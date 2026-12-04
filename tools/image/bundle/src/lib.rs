@@ -42,7 +42,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use oer_tools_os_durable::{FileSystem, Kind, jsonl::Durability};
+use oer_tools_os_durable::{FileSystem, Kind};
 use serde::{Deserialize, Serialize};
 
 pub use oer_chips_family_facts::{Boot, FlashMap};
@@ -480,80 +480,6 @@ impl ImageBundle {
         self.staged
             .as_ref()
             .map(|_| self.path(files::BOOTSTRAP_ELF))
-    }
-
-    /// The bundle of this bundle's flash files published in `output`, with
-    /// the bytes of `application` (an archived copy of this bundle's) as its
-    /// application: what a run flashes, so it writes exactly the bytes it
-    /// archived even when a later build replaces this bundle. The ELF files,
-    /// and reports stay here. `output` is emptied first, so one that holds
-    /// this bundle is refused; the flash files are read before it is.
-    pub fn with_application(
-        &self,
-        fs: &dyn FileSystem,
-        application: &Path,
-        output: &Path,
-    ) -> Result<Self> {
-        if self.directory.starts_with(output) {
-            return Err(format!(
-                "{} holds the bundle it would copy, {}",
-                output.display(),
-                self.directory.display()
-            )
-            .into());
-        }
-        let archived = fs.read(application)?;
-        if archived != fs.read(&self.application())? {
-            return Err(format!(
-                "{} is not the application of the bundle in {}",
-                application.display(),
-                self.directory.display()
-            )
-            .into());
-        }
-        let boot = [
-            Some(files::BOOTLOADER),
-            Some(files::PARTITIONS),
-            self.otadata.then_some(files::OTADATA),
-        ]
-        .into_iter()
-        .flatten()
-        .map(|file| Ok((file, fs.read(&self.path(file))?)))
-        .collect::<Result<Vec<_>>>()?;
-        remove_directory(fs, output)?;
-        oer_tools_os_durable::create_directories(fs, output, Durability::Cached)?;
-        let mut bundle = Self::new_like(self, output);
-        for (file, bytes) in std::iter::once((files::APPLICATION, archived.as_slice()))
-            .chain(boot.iter().map(|(file, bytes)| (*file, bytes.as_slice())))
-        {
-            let path = bundle.path(file);
-            oer_tools_os_durable::write(fs, &path, bytes, oer_tools_os_durable::NEW_FILE_MODE)
-                .map_err(|error| format!("{}: {error}", path.display()))?;
-        }
-        bundle.otadata = self.otadata;
-        bundle.publish(fs)
-    }
-
-    fn new_like(other: &Self, directory: &Path) -> Self {
-        Self {
-            schema: SCHEMA,
-            purpose: other.purpose,
-            directory: directory.to_owned(),
-            chip: other.chip.clone(),
-            rust_target: other.rust_target.clone(),
-            boot: other.boot,
-            flash: other.flash.clone(),
-            staged: None,
-            otadata: false,
-            reports: Vec::new(),
-            layout_seed: other.layout_seed,
-            rom_summaries: BTreeSet::new(),
-            coverage_reviews: BTreeSet::new(),
-            checks: Vec::new(),
-            warnings: Vec::new(),
-            flash_files: Vec::new(),
-            build: other.build.clone(),
-        }
     }
 
     /// What a flash writes, in order: the bootloader, the partition table,

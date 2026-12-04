@@ -166,20 +166,26 @@ pub fn lld(parent: Parent) -> Result<PathBuf> {
 }
 
 /// `<sysroot>/lib/rustlib/<host>/bin` of `rustc` started at the root of
-/// the checkout this tool was built from, so that rustup's `rustc` selects
-/// the toolchain that checkout's `rust-toolchain.toml` pins, wherever the
-/// tool runs.
+/// the checkout this tool was built from ([`printed`]).
 fn sysroot_bin(parent: Parent, rustc: &OsStr) -> Result<PathBuf> {
     sysroot_bin_at(
         &oer_tools_repository_checkout::built_root(),
-        |directory, arguments| {
-            let output = oer_tools_os_process::capture(
-                parent,
-                Program::new(rustc).current_dir(directory).args(arguments),
-            )?;
-            Ok(String::from_utf8(output.stdout)?)
-        },
+        printed(parent, rustc),
     )
+}
+
+/// What `program` prints for `arguments` when it is started in `directory`,
+/// which its callers make the root of the checkout this tool was built
+/// from: rustup's `rustc` and `cargo` then select the toolchain that
+/// checkout's `rust-toolchain.toml` pins, wherever the tool runs.
+fn printed(parent: Parent, program: &OsStr) -> impl Fn(&Path, &[&str]) -> Result<String> {
+    move |directory, arguments| {
+        let output = oer_tools_os_process::capture(
+            parent,
+            Program::new(program).current_dir(directory).args(arguments),
+        )?;
+        Ok(String::from_utf8(output.stdout)?)
+    }
 }
 
 /// `<sysroot>/lib/rustlib/<host>/bin` from what `text` answers for rustc's
@@ -201,12 +207,21 @@ fn host_of(verbose: &str) -> Result<String> {
         .to_owned())
 }
 
-/// The host target triple of the active Rust toolchain, for a build of a
-/// workspace whose Cargo configuration defaults to a chip target.
+/// The host target triple of the Rust toolchain the checkout this tool was
+/// built from pins (`rustc` is asked at its root, [`printed`]), for a build
+/// of a workspace whose Cargo configuration defaults to a chip target.
 pub fn host_target(parent: Parent) -> Result<String> {
     let rustc = program(parent, Tool::Rustc)?;
-    let output = oer_tools_os_process::capture(parent, Program::new(rustc).arg("-vV"))?;
-    host_of(&String::from_utf8(output.stdout)?)
+    host_target_at(
+        &oer_tools_repository_checkout::built_root(),
+        printed(parent, &rustc),
+    )
+}
+
+/// The host target triple from what `text` answers for rustc's `-vV`
+/// started in `root`.
+fn host_target_at(root: &Path, text: impl Fn(&Path, &[&str]) -> Result<String>) -> Result<String> {
+    host_of(&text(root, &["-vV"])?)
 }
 
 /// Fails unless `tool` is present and runs.
@@ -239,15 +254,44 @@ pub struct ToolVersion {
     pub version: Option<String>,
 }
 
-/// Every tool of [`Tool::ALL`] with the version it reports now. Call it when
-/// a build runs, so the record names the tools that produced the image.
+/// Every tool of [`Tool::ALL`] with the version it reports now, started at
+/// the root of the checkout this tool was built from, as the build runs it
+/// ([`printed`]). Call it when a build runs, so the record names the tools
+/// that produced the image.
 pub fn versions(parent: Parent) -> Vec<ToolVersion> {
+    versions_at(
+        &oer_tools_repository_checkout::built_root(),
+        |tool| program(parent, tool),
+        |program, directory, arguments| {
+            let mut command = Program::new(program);
+            command.current_dir(directory).args(arguments);
+            let output = oer_tools_os_process::output(
+                parent,
+                &mut command,
+                std::time::Duration::from_secs(60),
+            )
+            .ok()?;
+            output
+                .status
+                .success()
+                .then(|| String::from_utf8_lossy(&output.stdout).trim().to_owned())
+        },
+    )
+}
+
+/// Every tool of [`Tool::ALL`] as `locate` finds it, with what `version`
+/// answers for its version arguments started in `root`.
+fn versions_at(
+    root: &Path,
+    locate: impl Fn(Tool) -> Result<OsString>,
+    version: impl Fn(&OsStr, &Path, &[&str]) -> Option<String>,
+) -> Vec<ToolVersion> {
     Tool::ALL
         .into_iter()
-        .map(|tool| match program(parent, tool) {
+        .map(|tool| match locate(tool) {
             Ok(program) => ToolVersion {
                 tool,
-                version: version_of(parent, &program, tool),
+                version: version(&program, root, tool.version_arguments()),
                 program: program.to_string_lossy().into_owned(),
             },
             Err(_) => ToolVersion {
@@ -257,18 +301,6 @@ pub fn versions(parent: Parent) -> Vec<ToolVersion> {
             },
         })
         .collect()
-}
-
-fn version_of(parent: Parent, program: &OsStr, tool: Tool) -> Option<String> {
-    let mut command = Program::new(program);
-    command.args(tool.version_arguments());
-    let output =
-        oer_tools_os_process::output(parent, &mut command, std::time::Duration::from_secs(60))
-            .ok()?;
-    output
-        .status
-        .success()
-        .then(|| String::from_utf8_lossy(&output.stdout).trim().to_owned())
 }
 
 #[cfg(test)]

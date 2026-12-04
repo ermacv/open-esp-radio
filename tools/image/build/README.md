@@ -205,9 +205,9 @@ and writes the bundle there, its manifest last
 short writes no manifest: the output keeps its `build.log` and, when a
 requested check failed, `checks.json`, and loads as no bundle (``image `<name>` is
 not built``) until the next build of that output writes it again.
-`around` makes the bundle of an application encoded earlier (a run's archive,
-a vendor ESP-IDF build), so replays and foreign applications are flashed the
-same way.
+A catalog ESP-IDF build's bundle is made around its application and the
+bootloader and partition table of its own build, so a foreign application is
+flashed the same way.
 
 ## Flash map
 

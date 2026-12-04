@@ -111,3 +111,72 @@ fn the_sysroot_is_asked_of_rustc_at_the_checkout_root() {
     // directory.
     assert_eq!(asked.into_inner(), [root, root]);
 }
+
+#[test]
+fn the_host_target_is_asked_of_rustc_at_the_checkout_root() {
+    let root = Path::new("/checkout");
+    let asked = std::cell::RefCell::new(Vec::new());
+    let host = host_target_at(root, |directory, arguments| {
+        asked.borrow_mut().push(directory.to_owned());
+        match arguments {
+            ["-vV"] => Ok("rustc 1.0\nhost: riscv64gc-unknown-linux-gnu\n".to_owned()),
+            _ => Err("an unexpected question".into()),
+        }
+    })
+    .unwrap();
+    assert_eq!(host, "riscv64gc-unknown-linux-gnu");
+    assert_eq!(asked.into_inner(), [root]);
+}
+
+#[test]
+fn every_version_is_asked_at_the_checkout_root_and_a_missing_tool_has_none() {
+    let root = Path::new("/checkout");
+    let asked = std::cell::RefCell::new(Vec::new());
+    let versions = versions_at(
+        root,
+        |tool| match tool {
+            Tool::LlvmNm => Err("no llvm-tools in this test".into()),
+            _ => Ok(OsString::from(format!("/bin/{}", tool.name()))),
+        },
+        |program, directory, arguments| {
+            asked.borrow_mut().push((
+                program.to_owned(),
+                directory.to_owned(),
+                arguments.join(" "),
+            ));
+            (program != "/bin/llvm-objcopy").then(|| format!("{} 1.0", program.display()))
+        },
+    );
+    let expected = Tool::ALL
+        .into_iter()
+        .map(|tool| match tool {
+            Tool::LlvmNm => ToolVersion {
+                tool,
+                program: "llvm-nm".to_owned(),
+                version: None,
+            },
+            Tool::LlvmObjcopy => ToolVersion {
+                tool,
+                program: "/bin/llvm-objcopy".to_owned(),
+                version: None,
+            },
+            _ => ToolVersion {
+                tool,
+                program: format!("/bin/{}", tool.name()),
+                version: Some(format!("/bin/{} 1.0", tool.name())),
+            },
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(versions, expected);
+    // Every tool found is asked where the pin lies, with its own arguments.
+    let asked = asked.into_inner();
+    assert_eq!(asked.len(), Tool::ALL.len() - 1);
+    for (program, directory, arguments) in asked {
+        assert_eq!(directory, root, "{}", program.display());
+        let tool = Tool::ALL
+            .into_iter()
+            .find(|tool| program == format!("/bin/{}", tool.name()).as_str())
+            .unwrap();
+        assert_eq!(arguments, tool.version_arguments().join(" "));
+    }
+}

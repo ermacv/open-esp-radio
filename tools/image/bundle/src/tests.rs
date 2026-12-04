@@ -1,5 +1,5 @@
 use super::*;
-use oer_tools_os_durable::Memory;
+use oer_tools_os_durable::{Memory, jsonl::Durability};
 
 /// A chip with a flash map, whose bundles hold an OTA selection, from the
 /// layer files this build compiled in.
@@ -108,22 +108,6 @@ fn a_build_cut_short_leaves_no_loadable_bundle_and_the_next_build_writes_it_agai
 }
 
 #[test]
-fn a_copy_into_the_directory_of_the_bundle_it_copies_is_refused() {
-    let fs = Memory::new();
-    let output = root().join("bundle");
-    let bundle = staged(&fs, &output, b"app").publish(&fs).unwrap();
-    for into in [output.clone(), root().to_owned()] {
-        assert!(
-            bundle
-                .with_application(&fs, &bundle.application(), &into)
-                .is_err()
-        );
-    }
-    // The bundle stays whole.
-    assert_eq!(ImageBundle::load(&fs, &output).unwrap(), bundle);
-}
-
-#[test]
 fn purpose_round_trips_and_the_shared_flash_reader_refuses_analysis() {
     let fs = Memory::new();
     for purpose in [Purpose::Flash, Purpose::Analysis] {
@@ -145,15 +129,6 @@ fn purpose_round_trips_and_the_shared_flash_reader_refuses_analysis() {
                     error.contains("purpose Analysis") && error.contains("cannot be flashed"),
                     "{error}"
                 );
-                // Copies for archived HIL applications keep the restriction.
-                let copy = loaded
-                    .with_application(&fs, &loaded.application(), &root().join("copy"))
-                    .unwrap();
-                assert_eq!(
-                    ImageBundle::load(&fs, &copy.directory).unwrap().purpose,
-                    Purpose::Analysis
-                );
-                assert!(copy.snapshot(&fs).is_err());
             }
         }
         // Ordinary loading still checks file integrity for either purpose.

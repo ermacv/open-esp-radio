@@ -98,7 +98,6 @@ use oer_tools_chip_profile::policy::StackPolicy;
 
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
-pub use around::{BootFiles, around};
 use oer_tools_image_bundle::{CheckRecord, CheckResult, CheckedElf};
 pub use oer_tools_image_checks::{Check, CheckInput, CheckOutcome, Enforced, Gates};
 

@@ -1,6 +1,6 @@
 use super::*;
+use crate::around::tests::given;
 use crate::exclusion::tests::lease;
-use crate::{BootFiles, around};
 use oer_tools_os_durable::{FileSystem, Memory};
 use std::path::PathBuf;
 
@@ -84,21 +84,17 @@ fn the_boot_files_are_encoded_into_the_bundle() {
         let directory = Path::new("/work");
         let application = directory.join("app.bin");
         fs.put(&application, b"application").unwrap();
-        let elf_path = directory.join("bootstrap.elf");
-        fs.put(&elf_path, &elf()).unwrap();
         let output = directory.join("bundle");
-        let bundle = around(
-            &fs,
-            lease(&output),
-            root,
+        fs.create_dir(&output).unwrap();
+        let mut bundle = ImageBundle::new(
+            &output,
             &profile,
-            &application,
-            BootFiles::Encode {
-                elf: &elf_path,
-                build: crate::tests::package_build(),
-            },
-        )
-        .unwrap();
+            flash.clone(),
+            crate::tests::package_build(),
+        );
+        crate::write_over(&fs, &bundle.application(), b"application").unwrap();
+        encode_boot_files(&fs, root, &profile, &elf(), &mut bundle).unwrap();
+        let bundle = bundle.publish(&fs).unwrap();
         // The ROM reads the bootloader in the flash map's bootloader mode,
         // and it ends at its digest.
         let bootloader = fs.read(&bundle.bootloader()).unwrap();
@@ -133,48 +129,39 @@ fn the_boot_files_are_encoded_into_the_bundle() {
         );
         // Boot files that are not the chip's are refused.
         assert!(
-            around(
+            given(
                 &fs,
-                lease(&directory.join("other")),
-                root,
+                &directory.join("other"),
                 &profile,
                 &application,
-                BootFiles::Given {
-                    bootloader: &application,
-                    partition_table: &application,
-                },
+                &application,
+                &application
             )
             .is_err()
         );
         // The chip's own boot files are taken as given, for the ESP-IDF
         // bootloader.
-        let given = around(
+        let taken = given(
             &fs,
-            lease(&directory.join("given")),
-            root,
+            &directory.join("given"),
             &profile,
             &application,
-            BootFiles::Given {
-                bootloader: &bundle.bootloader(),
-                partition_table: &bundle.partitions(),
-            },
+            &bundle.bootloader(),
+            &bundle.partitions(),
         )
         .unwrap();
-        assert_eq!(given.boot, crate::Boot::EspIdfBootloader);
-        assert_eq!(fs.read(&given.bootloader()).unwrap(), bootloader);
+        assert_eq!(taken.boot, crate::Boot::EspIdfBootloader);
+        assert_eq!(fs.read(&taken.bootloader()).unwrap(), bootloader);
         // A valid bootloader with something else as its partition table is
         // refused too.
         assert!(
-            around(
+            given(
                 &fs,
-                lease(&directory.join("half")),
-                root,
+                &directory.join("half"),
                 &profile,
                 &application,
-                BootFiles::Given {
-                    bootloader: &bundle.bootloader(),
-                    partition_table: &application,
-                },
+                &bundle.bootloader(),
+                &application
             )
             .is_err()
         );
