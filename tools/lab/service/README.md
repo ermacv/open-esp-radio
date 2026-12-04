@@ -14,8 +14,8 @@ needs to.
 
 ## Running it
 
-`cargo stand install` builds `oer-tools-lab-service` from `main` and installs
-two systemd user units:
+`cargo stand install` builds `oer-tools-lab-service` from
+`origin/clean-architecture` and installs two systemd user units:
 
 - `oer-lab.socket` holds the stand model's socket,
   `$XDG_RUNTIME_DIR/open-esp-radio/lab.sock`, and hands it to the service: a
