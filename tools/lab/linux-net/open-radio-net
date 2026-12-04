@@ -11,26 +11,50 @@ export LC_ALL
 # (`oer_tools_lab_fixture::linux_net` names the same places).
 SELF=$(/usr/bin/readlink -f "$0")
 ROOT=${SELF%/tools/lab/linux-net/open-radio-net}
-RUN_DIR="${XDG_RUNTIME_DIR:?}/open-esp-radio/linux-net"
-LAUNCHER="${HOME:?}/.local/libexec/oer-net-caps"
 # CAP_NET_BIND_SERVICE (10), CAP_NET_ADMIN (12) and CAP_NET_RAW (13).
 AMBIENT=0x3400
 HOSTAPD="$ROOT/target/hil/hostapd/hostapd"
 UDHCPC="$ROOT/target/hil/udhcpc/busybox"
 CLIENT_TOOL="$ROOT/target/debug/open-radio-net-client"
-HOSTAPD_PID="$RUN_DIR/hostapd.pid"
-DNSMASQ_PID="$RUN_DIR/dnsmasq.pid"
-DNSMASQ_LEASES="$RUN_DIR/dnsmasq.leases"
-CTRL_DIR="$RUN_DIR/hostapd"
-STATE_DIR="$RUN_DIR"
-PHY_STATE="$STATE_DIR/phy"
-MAC_STATE="$STATE_DIR/mac"
-RFKILL_ID_STATE="$STATE_DIR/rfkill-id"
-RFKILL_SOFT_STATE="$STATE_DIR/rfkill-soft"
-WPA_PID="$STATE_DIR/wpa-supplicant.pid"
-WPA_CONFIG="$STATE_DIR/wpa-supplicant.conf"
-AP_CONFIG="$STATE_DIR/hostapd.conf"
-WPA_CTRL="$RUN_DIR/wpa-control"
+README=tools/lab/linux-net/README.md
+
+# The state's places, for the operations that keep state.
+use_state() {
+    RUN_DIR="${XDG_RUNTIME_DIR:?}/open-esp-radio/linux-net"
+    HOSTAPD_PID="$RUN_DIR/hostapd.pid"
+    DNSMASQ_PID="$RUN_DIR/dnsmasq.pid"
+    DNSMASQ_LEASES="$RUN_DIR/dnsmasq.leases"
+    CTRL_DIR="$RUN_DIR/hostapd"
+    STATE_DIR="$RUN_DIR"
+    PHY_STATE="$STATE_DIR/phy"
+    MAC_STATE="$STATE_DIR/mac"
+    RFKILL_ID_STATE="$STATE_DIR/rfkill-id"
+    RFKILL_SOFT_STATE="$STATE_DIR/rfkill-soft"
+    WPA_PID="$STATE_DIR/wpa-supplicant.pid"
+    WPA_CONFIG="$STATE_DIR/wpa-supplicant.conf"
+    AP_CONFIG="$STATE_DIR/hostapd.conf"
+    WPA_CTRL="$RUN_DIR/wpa-control"
+    /bin/mkdir -p -m 0700 "$RUN_DIR"
+}
+
+# Whether the checkout's build $1 is there; else name it and the command $2
+# that makes it.
+built() {
+    if test -x "$1"; then
+        return 0
+    fi
+    echo "open-radio-net: $1 is missing; build it with \`$2\` ($README)" >&2
+    return 1
+}
+
+HOSTAPD_BUILD="cargo stand fixture build-hostapd"
+UDHCPC_BUILD="cargo stand fixture build-udhcpc"
+CLIENT_BUILD="CARGO_TARGET_DIR=target cargo build --locked -p oer-tools-lab-fixture-helpers"
+
+# An operation's build, which it cannot run without.
+need() {
+    built "$1" "$2" || exit 69
+}
 
 usage() {
     echo "usage: open-radio-net {capabilities|identity|ap|client|client-dhcp|monitor|monitor-1|monitor-6|monitor-11|observer|managed|stop|status|usb-reset|kernel-log}" >&2
@@ -66,7 +90,11 @@ stop_pidfile() {
 stop_radio_services() {
     radio_cleanup_status=0
     if test -f "$STATE_DIR/client-session.json" || test -f "$STATE_DIR/client-lease.json"; then
-        "$CLIENT_TOOL" stop-dhcp || radio_cleanup_status=1
+        if built "$CLIENT_TOOL" "$CLIENT_BUILD"; then
+            "$CLIENT_TOOL" stop-dhcp || radio_cleanup_status=1
+        else
+            radio_cleanup_status=1
+        fi
     fi
     stop_pidfile "$WPA_PID" || radio_cleanup_status=1
     stop_pidfile "$DNSMASQ_PID" || radio_cleanup_status=1
@@ -328,8 +356,13 @@ if test "$1" != capabilities; then
     # call re-enters through the launcher once.
     ambient=$(/usr/bin/awk '$1 == "CapAmb:" { print $2 }' /proc/self/status)
     if test "$(( 0x$ambient & AMBIENT ))" -ne "$(( AMBIENT ))"; then
+        LAUNCHER="${HOME:?}/.local/libexec/oer-net-caps"
         if test "${OPEN_RADIO_NET_ENTERED-}" = 1; then
-            echo "open-radio-net: $LAUNCHER did not raise its capabilities (tools/lab/linux-net/README.md)" >&2
+            echo "open-radio-net: $LAUNCHER did not raise its capabilities ($README)" >&2
+            exit 77
+        fi
+        if test ! -x "$LAUNCHER"; then
+            echo "open-radio-net: $LAUNCHER is missing or not executable ($README, one-time setup)" >&2
             exit 77
         fi
         OPEN_RADIO_NET_ENTERED=1
@@ -340,10 +373,6 @@ if test "$1" != capabilities; then
             -- /bin/sh "$SELF" "$@"
     fi
     unset OPEN_RADIO_NET_ENTERED
-    test -x "$HOSTAPD"
-    test -x "$CLIENT_TOOL"
-    test -x "$UDHCPC"
-    /bin/mkdir -p -m 0700 "$RUN_DIR"
 fi
 
 case "$1" in
@@ -354,6 +383,7 @@ case "$1" in
         if test -e /sys/class/net/wlan0/phy80211; then
             /usr/bin/basename "$(/usr/bin/readlink /sys/class/net/wlan0/phy80211)"
         else
+            use_state
             phy=$(/bin/cat "$PHY_STATE")
             case "$phy" in phy[0-9]*) ;; *) exit 1;; esac
             test -d "/sys/class/ieee80211/$phy"
@@ -361,12 +391,18 @@ case "$1" in
         fi
         ;;
     ap)
+        need "$HOSTAPD" "$HOSTAPD_BUILD"
+        use_state
         start_ap
         ;;
     client)
+        need "$CLIENT_TOOL" "$CLIENT_BUILD"
+        use_state
         start_client
         ;;
     client-dhcp)
+        need "$CLIENT_TOOL" "$CLIENT_BUILD"
+        need "$UDHCPC" "$UDHCPC_BUILD"
         exec "$CLIENT_TOOL" dhcp
         ;;
     monitor)
@@ -379,12 +415,15 @@ case "$1" in
         /usr/bin/ip link set mon0 up
         ;;
     monitor-1)
+        use_state
         start_monitor 2412 HT20
         ;;
     monitor-6)
+        use_state
         start_monitor 2437 HT20
         ;;
     monitor-11)
+        use_state
         start_monitor 2462 HT20
         ;;
     observer)
@@ -392,12 +431,15 @@ case "$1" in
         test -z "$extra"
         case "$frequency" in 24[1-6][27]|2472) ;; *) usage;; esac
         case "$width" in HT20|HT40+|HT40-) ;; *) usage;; esac
+        use_state
         start_monitor "$frequency" "$width"
         ;;
     managed)
+        use_state
         restore_managed
         ;;
     stop)
+        use_state
         stop_status=0
         stop_radio_services || stop_status=1
         discard_pending_client || stop_status=1

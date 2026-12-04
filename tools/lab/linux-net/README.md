@@ -18,6 +18,20 @@ control socket is its `wpa-control/`
 The helper is restricted to `wlan0`; the capabilities are not: they reach
 every interface and every port below 1024 of the host.
 
+Every operation but `capabilities` re-enters through the launcher when its
+capabilities are not raised; `capabilities` needs neither the launcher nor
+`$HOME` nor `$XDG_RUNTIME_DIR`. A launcher that is missing or not
+executable, or one that did not raise the capabilities, ends the helper
+with exit 77 and a line naming its path and this README. An operation
+reads `$XDG_RUNTIME_DIR` only when it keeps state (`identity` without
+`wlan0`, `ap`, `client`, `monitor-1|6|11`, `observer`, `managed`, `stop`),
+and checks only the builds it runs: `ap` hostapd, `client` the client
+tool, `client-dhcp` the client tool and udhcpc. A missing build ends the
+operation with exit 69 and a line naming its path and the command that
+builds it. `stop` and `managed` need the client tool only to end a DHCP
+session left behind; without it they name it the same way, do the rest of
+their work and end with exit 1.
+
 ## One-time setup
 
 As the operator, from the checkout root. The helper takes its programs
@@ -53,6 +67,10 @@ sudo loginctl enable-linger "$USER"
   `adm` or `wheel` reads it already. A new group takes effect at the next
   login.
 - `enable-linger` keeps `$XDG_RUNTIME_DIR` from boot, without a login.
+
+Daemons of a run from before this setup (root `hostapd`, `dnsmasq` or
+`wpa_supplicant`, with pid files in `/run`) are not reached by the
+operator's `stop`: reboot once before the first run.
 
 `cargo stand doctor` checks each of them and names the command that is
 missing. NetworkManager leaves `wlan0` to the helper through the stand's

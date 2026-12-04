@@ -336,7 +336,6 @@ monitor interface without a channel.
   interface=wlan0
   driver=nl80211
   ctrl_interface=<dir>
-  ctrl_interface_group=network
   noscan=<0|1>
   ht_coex=1
   auth_algs=1
@@ -375,9 +374,8 @@ monitor interface without a channel.
   before starting one on the same interface; racing it gave an intermittent
   20 s scan with no frame sent.
 - NetworkManager's global supplicant lives in `/run/wpa_supplicant`: use a
-  private `ctrl_interface=DIR=<dir> GROUP=network` and remove the
-  interface from the global one
-  (`wpa_cli -g /run/wpa_supplicant/global interface_remove wlan0`).
+  private `ctrl_interface=DIR=<dir>`, a directory of the operator's. The
+  permanent `unmanaged-devices` keeps `wlan0` out of the global one.
 - Global options `p2p_disabled=1` (a P2P wdev raced teardown on the Intel
   PHY), `mac_addr=0`, `preassoc_mac_addr=0` (no randomization); network
   block `disabled=1`, `key_mgmt=WPA-PSK`, `proto=RSN`, `pairwise=CCMP`,

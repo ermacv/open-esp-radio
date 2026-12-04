@@ -257,10 +257,10 @@ mod tests {
             permitted(&record(CAPABILITIES | 1 << 40)),
             Some(CAPABILITIES | 1 << 40)
         );
-        let mut namespaced = record(CAPABILITIES);
+        let mut namespaced = record(CAPABILITIES | 1 << 33);
         namespaced[3] = 0x03;
         namespaced.extend_from_slice(&1000_u32.to_le_bytes());
-        assert_eq!(permitted(&namespaced), Some(CAPABILITIES));
+        assert_eq!(permitted(&namespaced), Some(CAPABILITIES | 1 << 33));
         let first = [0x0100_0000_u32, 0x3400, 0]
             .iter()
             .flat_map(|word| word.to_le_bytes())

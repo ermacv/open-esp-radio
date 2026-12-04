@@ -110,7 +110,7 @@ mod tests {
             format!("AMBIENT=0x{CAPABILITIES:x}"),
             "UDHCPC=\"$ROOT/target/hil/udhcpc/busybox\"".to_owned(),
         ] {
-            assert!(SCRIPT.lines().any(|found| found == line), "{line}");
+            assert!(SCRIPT.lines().any(|found| found.trim() == line), "{line}");
         }
         let contract = format!("/usr/bin/printf '{}\\n'", crate::network_client::CONTRACT);
         assert!(
@@ -118,5 +118,35 @@ mod tests {
             "{contract}"
         );
         assert!(UDHCPC.ends_with("/target/hil/udhcpc/busybox"));
+    }
+
+    #[test]
+    fn the_helper_keeps_nothing_outside_the_runtime_directory() {
+        for root in ["/run/", "/var/"] {
+            assert!(
+                !SCRIPT.contains(root),
+                "the helper names a path under {root}"
+            );
+        }
+        for line in [
+            "DNSMASQ_LEASES=\"$RUN_DIR/dnsmasq.leases\"",
+            "--dhcp-leasefile=\"$DNSMASQ_LEASES\" \\",
+        ] {
+            assert!(SCRIPT.lines().any(|found| found.trim() == line), "{line}");
+        }
+    }
+
+    #[test]
+    fn each_operation_names_the_build_it_needs() {
+        for line in [
+            "HOSTAPD_BUILD=\"cargo stand fixture build-hostapd\"",
+            "UDHCPC_BUILD=\"cargo stand fixture build-udhcpc\"",
+            "CLIENT_BUILD=\"CARGO_TARGET_DIR=target cargo build --locked -p oer-tools-lab-fixture-helpers\"",
+            "need \"$HOSTAPD\" \"$HOSTAPD_BUILD\"",
+            "need \"$CLIENT_TOOL\" \"$CLIENT_BUILD\"",
+            "need \"$UDHCPC\" \"$UDHCPC_BUILD\"",
+        ] {
+            assert!(SCRIPT.lines().any(|found| found.trim() == line), "{line}");
+        }
     }
 }

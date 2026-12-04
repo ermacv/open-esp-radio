@@ -33,12 +33,9 @@
 
 pub mod hostapd;
 pub mod linux_net;
-mod model;
 pub mod network_client;
 #[cfg(target_os = "linux")]
 pub mod probe;
 pub mod udhcpc;
-
-pub use model::Provider;
 
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
