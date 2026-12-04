@@ -27,9 +27,11 @@ pub enum WaitSite {
     RxGain,
     /// A force test of the RX saturation detector.
     RxSaturation,
-    /// A force test of the RX IQ gain.
+    /// A force test, an estimate's ready poll or a field's read or write
+    /// of the RX IQ's gain search and its measurements.
     RxIqGain,
-    /// A force test of the RX IQ initialization.
+    /// A force test of the RX IQ initialization's receive path, or its
+    /// TX capacitance byte's write.
     RxIqInit,
     /// A force test of the RX DC offset.
     RxDcOffset,
@@ -41,7 +43,7 @@ pub enum WaitSite {
     TxDcPowerDetector,
     /// A force test or a conversion of the TX DC power detector's search.
     TxDcPowerDetectorSearch,
-    /// A force test of the TX IQ.
+    /// A force test or a conversion of the TX IQ.
     TxIq,
     /// A force test or a conversion of the TX power detector.
     TxPowerDetector,
@@ -57,7 +59,8 @@ pub enum WaitSite {
     TrackingField,
     /// A field write of the TX calibration.
     TxCalibrationField,
-    /// A field write of the TX IQ.
+    /// A field write of the TX IQ: its loopback's (in the RX IQ's root
+    /// too), its D-codes' and its capacitance byte's.
     TxIqField,
     /// The channel frequency's initialization of the cold RF-init prefix.
     ChannelFrequencyInit,

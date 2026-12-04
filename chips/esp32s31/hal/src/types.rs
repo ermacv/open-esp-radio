@@ -73,7 +73,6 @@ pub use oer_chips_esp32s31_pac::{
 pub use crate::radio::phy::restore::{
     BluetoothTxPowerControlPrepareError, BluetoothTxPowerControlRestoreError,
     TxDcPwdetLifecycleError, TxDcPwdetPrepareError, TxDcPwdetRestoreError,
-    TxIqToneControlPrepareError, TxIqToneControlRestoreError,
 };
 
 pub use crate::radio::ieee80211::registers::WifiRxCsiControlMask;

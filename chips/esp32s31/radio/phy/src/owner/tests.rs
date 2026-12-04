@@ -143,7 +143,6 @@ fn a_threshold_reaches_the_registered_state() {
 #[derive(Debug, PartialEq)]
 enum Wrote {
     TxDc,
-    TxIq,
     Read(oer_chips_esp32s31_hal::radio::phy::i2c::BluetoothTxPowerControlRegister),
     Write(
         oer_chips_esp32s31_hal::radio::phy::i2c::BluetoothTxPowerControlRegister,
@@ -180,12 +179,6 @@ impl WriteBackPort for Record {
     fn txdc(&mut self, _fields: oer_chips_esp32s31_hal::radio::phy::baseband::TxDcPwdetFields) {
         self.wrote.push(Wrote::TxDc);
     }
-    fn txiq(
-        &mut self,
-        _fields: oer_chips_esp32s31_hal::radio::phy::baseband::TxIqToneControlFields,
-    ) {
-        self.wrote.push(Wrote::TxIq);
-    }
     fn read(
         &mut self,
         register: oer_chips_esp32s31_hal::radio::phy::i2c::BluetoothTxPowerControlRegister,
@@ -207,10 +200,6 @@ fn what_was_owed_is_written_back() {
     let cases = [
         (Owed::Nothing, std::vec![]),
         (Owed::TxDcPwdet(Default::default()), std::vec![Wrote::TxDc]),
-        (
-            Owed::TxIqToneControl(Default::default()),
-            std::vec![Wrote::TxIq],
-        ),
     ];
     for (owed, expected) in cases {
         let mut record = Record::new(0, usize::MAX);

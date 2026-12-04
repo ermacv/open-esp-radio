@@ -328,6 +328,29 @@ A read precedes the bound's end, so a sample that reads ready succeeds,
 and the bound ends only the not-ready case, `PhyFault::SarReady`, with no
 result read. Nothing of a conversion yields; the stand's pair reports each
 tracked pass's conversions (`hil/scenarios/radio-pair`, R6).
+The IQ calibrations are plain procedures in the same form, called whole by
+the baseband initialization of cold registration: the TX IQ's linear and
+mismatch powers, its cover, its loopback, its calibration in both forms and
+its root ([`tx::iq`](src/tx/iq/procedure.rs)), and the RX IQ's estimates, its
+adjusted TX coefficient, its cover, its RF calibration, its data, its gain
+search and its root ([`rx::iq`](src/rx/iq/procedure.rs)). Their levels are
+run by [`scope::within`](src/scope.rs): the TX IQ's correction mode and,
+inside it, in the Initial form the first tone path's control word and the TX
+calibration's environment, in the Loopback form one level that holds the word
+and sets up PBUS's debug mode, the loopback and its seven gain forces in the
+vendor's order, and takes down the calibration's exit, the word and the
+loopback in the vendor's order; the RX IQ's one level of the root's status,
+the receive path and the loopback, the correction mode inside it, and the wide
+calibration tone. A level whose set-up fails in its middle is taken down
+whole, so no fault leaves a level up. Both forms read the tone word where
+their level is made and write it back at its take-down, so no calibration
+leaves the word owed to the PHY's take-down. That value read for its
+take-down is debt: what removes it is the table of the word's fields'
+readers after the write-back and a stand reading of the word in the
+calibration's region. Each procedure declares its longest run, held by a
+test against a journal run that spins long; where each fault leaves PBUS's
+mode, the loopback, the tone and the correction modes is held by a test of
+each fault point.
 Interrupts remain enabled and the physical owner remains held until terminal
 restoration. Longer registration, tracking and lifecycle operations wait on
 the caller's `oer_portable_clock::Timer` through `executor::wait::delay` and its
