@@ -8,11 +8,15 @@
 //! behind it, and nothing on the port's USB 3 companion (its sysfs `peer`),
 //! which `uhubctl` switches with it. A port the stand file marks `protected`,
 //! one missing from a hub's `switchable` list when it has one, and one known
-//! to keep its power (`keeps-power`) are refused too.
+//! to keep its power (`keeps-power`) are refused too, and so is a port
+//! whose sysfs could not be read ([`Refusal::Unreadable`]): what hangs on
+//! it is then unknown.
 
 use std::path::{Path, PathBuf};
 
 use oer_tools_lab_model::{Hub, Stand, hubs::HubStatus};
+
+use crate::host::{self, Unreadable};
 
 /// The sysfs USB device directory of this host.
 pub const SYSFS_USB_DEVICES: &str = "/sys/bus/usb/devices";
@@ -45,6 +49,32 @@ pub fn parent(location: &str) -> Option<(&str, u8)> {
     Some((hub, port.parse().ok()?))
 }
 
+/// Why the hub port that powers a board may not be switched off.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum Refusal {
+    /// The hub, the stand file's hub policy or what hangs on the port
+    /// refuses to switch it.
+    Refused(String),
+    /// What the decision needs could not be read: whatever hangs on the
+    /// port is unknown, so it is not switched.
+    Unreadable(Unreadable),
+}
+
+impl std::fmt::Display for Refusal {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Refused(why) => formatter.write_str(why),
+            Self::Unreadable(unreadable) => write!(formatter, "{unreadable}"),
+        }
+    }
+}
+
+impl From<Unreadable> for Refusal {
+    fn from(unreadable: Unreadable) -> Self {
+        Self::Unreadable(unreadable)
+    }
+}
+
 /// The hub port that powers the board at USB `location` in the sysfs device
 /// directory `devices`, as `report` (`uhubctl`'s, read by
 /// `oer_tools_lab_model::hubs::parse`) and `stand` describe the hubs, or why
@@ -54,23 +84,24 @@ pub fn power_port(
     report: &[HubStatus],
     stand: Option<&Stand>,
     location: &str,
-) -> Result<PowerPort, String> {
+) -> Result<PowerPort, Refusal> {
+    let refused = |why: String| Refusal::Refused(why);
     let (hub, port) =
-        parent(location).ok_or_else(|| format!("USB {location} hangs on no hub port"))?;
+        parent(location).ok_or_else(|| refused(format!("USB {location} hangs on no hub port")))?;
     let status = report
         .iter()
         .find(|status| status.location == hub)
-        .ok_or_else(|| format!("uhubctl reports no hub {hub}"))?;
+        .ok_or_else(|| refused(format!("uhubctl reports no hub {hub}")))?;
     if !status.per_port_power {
-        return Err(format!("hub {hub} does not switch power per port"));
+        return Err(refused(format!("hub {hub} does not switch power per port")));
     }
     if !status.ports.iter().any(|candidate| candidate.port == port) {
-        return Err(format!("hub {hub} has no port {port}"));
+        return Err(refused(format!("hub {hub} has no port {port}")));
     }
     let described =
         stand.and_then(|stand| stand.hubs.iter().find(|candidate| candidate.usb2 == hub));
     if let Some(described) = described {
-        refused_by_stand(described, port)?;
+        refused_by_stand(described, port).map_err(refused)?;
     }
     only_the_board_below(devices, hub, port, location)?;
     Ok(PowerPort {
@@ -106,88 +137,110 @@ fn refused_by_stand(hub: &Hub, port: u8) -> Result<(), String> {
 
 /// The one device below `hub`'s `port` is the board at `location`, which is
 /// no hub and carries nothing, and the port's USB 3 companion is empty.
-fn only_the_board_below(devices: &Path, hub: &str, port: u8, location: &str) -> Result<(), String> {
-    let node = port_node(devices, hub, port)
-        .ok_or_else(|| format!("sysfs has no port {port} of hub {hub}"))?;
-    match linked_name(&node.join("device")) {
+/// Every read that fails, but for the absence each one asks about, refuses.
+fn only_the_board_below(
+    devices: &Path,
+    hub: &str,
+    port: u8,
+    location: &str,
+) -> Result<(), Refusal> {
+    let node = port_node(devices, hub, port)?
+        .ok_or_else(|| Refusal::Refused(format!("sysfs has no port {port} of hub {hub}")))?;
+    // The kernel links `device` only while the port carries one.
+    match linked_name(&node.join("device"))? {
         Some(attached) if attached == location => {}
         Some(attached) => {
-            return Err(format!(
+            return Err(Refusal::Refused(format!(
                 "port {port} of hub {hub} carries USB {attached}, not the board"
-            ));
+            )));
         }
-        None => return Err(format!("port {port} of hub {hub} carries no device")),
+        None => {
+            return Err(Refusal::Refused(format!(
+                "port {port} of hub {hub} carries no device"
+            )));
+        }
     }
-    let device = devices.join(location);
-    if read(&device.join("bDeviceClass")).as_deref() == Some(HUB_CLASS) {
-        return Err(format!("USB {location} is a hub, not a board"));
+    // Every USB device node has its class: one that is missing could not be
+    // read.
+    let class = devices.join(location).join("bDeviceClass");
+    if host::required(&class, std::fs::read_to_string(&class))?.trim() == HUB_CLASS {
+        return Err(Refusal::Refused(format!(
+            "USB {location} is a hub, not a board"
+        )));
     }
     let below = format!("{location}.");
-    if let Some(other) = names(devices)
+    if let Some(other) = names(devices)?
         .into_iter()
         .find(|name| name.starts_with(&below))
     {
-        return Err(format!("USB {other} hangs behind the board's port"));
+        return Err(Refusal::Refused(format!(
+            "USB {other} hangs behind the board's port"
+        )));
     }
-    if let Some(peer) = linked_path(&node.join("peer"))
-        && let Some(attached) = linked_name(&peer.join("device"))
+    // A USB 2 port without a USB 3 companion has no `peer` link.
+    if let Some(peer) = linked_path(&node.join("peer"))?
+        && let Some(attached) = linked_name(&peer.join("device"))?
     {
-        return Err(format!(
+        return Err(Refusal::Refused(format!(
             "the USB 3 companion of port {port} of hub {hub} carries USB {attached}"
-        ));
+        )));
     }
     Ok(())
 }
 
-/// The sysfs node of `hub`'s `port`: `<hub>/<hub>:<interface>/<hub>-port<port>`.
-fn port_node(devices: &Path, hub: &str, port: u8) -> Option<PathBuf> {
+/// The sysfs node of `hub`'s `port`: `<hub>/<hub>:<interface>/<hub>-port<port>`,
+/// absent when the hub's node or that port is not in sysfs.
+fn port_node(devices: &Path, hub: &str, port: u8) -> Result<Option<PathBuf>, Unreadable> {
     let name = format!("{hub}-port{port}");
     let interface_prefix = format!("{hub}:");
-    std::fs::read_dir(devices.join(hub))
-        .ok()?
-        .flatten()
-        .filter(|entry| {
-            entry
-                .file_name()
-                .to_string_lossy()
-                .starts_with(&interface_prefix)
-        })
-        .map(|entry| entry.path().join(&name))
-        .find(|node| node.is_dir())
-}
-
-fn linked_path(link: &Path) -> Option<PathBuf> {
-    let target = std::fs::read_link(link).ok()?;
-    let parent = link.parent()?;
-    Some(parent.join(target))
-}
-
-fn linked_name(link: &Path) -> Option<String> {
-    Some(
-        std::fs::read_link(link)
-            .ok()?
-            .file_name()?
+    let Some(entries) = host::entries_if_present(&devices.join(hub))? else {
+        return Ok(None);
+    };
+    for entry in entries {
+        if !entry
+            .file_name()
             .to_string_lossy()
-            .into_owned(),
+            .starts_with(&interface_prefix)
+        {
+            continue;
+        }
+        let node = entry.path().join(&name);
+        if host::present(&node, std::fs::metadata(&node))?.is_some_and(|node| node.is_dir()) {
+            return Ok(Some(node));
+        }
+    }
+    Ok(None)
+}
+
+/// Where the link at `link` points, absent where there is no link.
+fn linked_path(link: &Path) -> Result<Option<PathBuf>, Unreadable> {
+    Ok(
+        host::present(link, std::fs::read_link(link))?.map(|target| match link.parent() {
+            Some(parent) => parent.join(target),
+            None => target,
+        }),
     )
 }
 
-fn names(devices: &Path) -> Vec<String> {
-    std::fs::read_dir(devices)
-        .map(|entries| {
-            entries
-                .flatten()
-                .map(|entry| entry.file_name().to_string_lossy().into_owned())
-                .filter(|name| !name.contains(':'))
-                .collect()
-        })
-        .unwrap_or_default()
+/// The name of what the link at `link` points to, absent where there is no
+/// link.
+fn linked_name(link: &Path) -> Result<Option<String>, Unreadable> {
+    Ok(
+        host::present(link, std::fs::read_link(link))?.and_then(|target| {
+            target
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+        }),
+    )
 }
 
-fn read(path: &Path) -> Option<String> {
-    std::fs::read_to_string(path)
-        .ok()
-        .map(|text| text.trim().to_owned())
+/// The USB device nodes in `devices`, without their interfaces.
+fn names(devices: &Path) -> Result<Vec<String>, Unreadable> {
+    Ok(host::entries(devices)?
+        .into_iter()
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .filter(|name| !name.contains(':'))
+        .collect())
 }
 
 #[cfg(test)]

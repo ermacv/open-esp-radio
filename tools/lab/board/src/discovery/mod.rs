@@ -12,6 +12,8 @@ use std::{
 
 use serde::Serialize;
 
+use crate::host::{self, Unreadable};
+
 /// Where udev names serial ports by their device.
 pub const BY_ID: &str = "/dev/serial/by-id";
 
@@ -27,10 +29,11 @@ pub struct AttachedPort {
     pub product: Option<String>,
 }
 
-/// The USB serial ports attached to the host.
-pub fn attached() -> Vec<AttachedPort> {
-    serialport::available_ports()
-        .unwrap_or_default()
+/// The USB serial ports attached to the host, or why they could not be
+/// enumerated.
+pub fn attached() -> Result<Vec<AttachedPort>, Unreadable> {
+    Ok(serialport::available_ports()
+        .map_err(|error| Unreadable::Ports(error.to_string()))?
         .into_iter()
         .filter_map(|port| match port.port_type {
             serialport::SerialPortType::UsbPort(usb) => Some(AttachedPort {
@@ -44,58 +47,76 @@ pub fn attached() -> Vec<AttachedPort> {
             }),
             _ => None,
         })
-        .collect()
+        .collect())
 }
 
 /// Whether the board with `mac` is attached now.
-pub fn is_attached(mac: &DeviceId) -> bool {
-    attached().iter().any(|port| port.mac.as_ref() == Some(mac))
+pub fn is_attached(mac: &DeviceId) -> Result<bool, Unreadable> {
+    Ok(attached()?
+        .iter()
+        .any(|port| port.mac.as_ref() == Some(mac)))
 }
 
-/// The port of the attached board with `mac`: its `/dev/serial/by-id` link,
-/// else the port the enumeration names.
-pub fn port_of(mac: &DeviceId) -> crate::Result<PathBuf> {
-    let port = attached()
+/// The port of the attached board with `mac`, absent when it is not
+/// attached.
+pub fn port_of(mac: &DeviceId) -> Result<Option<PathBuf>, Unreadable> {
+    attached()?
         .into_iter()
         .find(|port| port.mac.as_ref() == Some(mac))
-        .map(|port| PathBuf::from(port.port))
-        .ok_or_else(|| format!("the board {mac} is not attached"))?;
-    Ok(by_id(Path::new(BY_ID), mac).unwrap_or(port))
+        .map(|port| named(&port.port, mac))
+        .transpose()
+}
+
+/// The name a board with `mac`, enumerated at `port`, is reached by: its
+/// `/dev/serial/by-id` link, else, where udev made no such link, `port`.
+pub(crate) fn named(port: &str, mac: &DeviceId) -> Result<PathBuf, Unreadable> {
+    Ok(by_id(Path::new(BY_ID), mac)?.unwrap_or_else(|| PathBuf::from(port)))
 }
 
 /// The port of the board with `mac` once it is attached, polling for
 /// `within`: a reset or a power cycle can make its port re-enumerate.
-pub fn wait_for(mac: &DeviceId, within: Duration) -> Option<PathBuf> {
+/// Absent when it did not attach within `within`; an enumeration that
+/// failed, or a cancellation, is the error.
+pub fn wait_for(mac: &DeviceId, within: Duration) -> crate::Result<Option<PathBuf>> {
     let started = Instant::now();
     loop {
-        if let Ok(port) = port_of(mac) {
-            return Some(port);
+        if let Some(port) = port_of(mac)? {
+            return Ok(Some(port));
         }
-        if started.elapsed() >= within
-            || oer_tools_os_process::sleep(Duration::from_millis(250)).is_err()
-        {
-            return None;
+        if started.elapsed() >= within {
+            return Ok(None);
         }
+        oer_tools_os_process::sleep(Duration::from_millis(250))?;
     }
 }
 
 /// The MAC of the board behind `path`, following symlinks such as
-/// `/dev/serial/by-id`.
-pub fn mac_of(path: &Path) -> Option<DeviceId> {
-    let canonical = fs::canonicalize(path).ok()?;
-    attached().into_iter().find_map(|port| {
-        (fs::canonicalize(&port.port).ok().as_ref() == Some(&canonical))
-            .then_some(port.mac)
-            .flatten()
-    })
+/// `/dev/serial/by-id`: absent when `path` does not exist or no attached
+/// board with a MAC is behind it.
+pub fn mac_of(path: &Path) -> Result<Option<DeviceId>, Unreadable> {
+    let Some(canonical) = host::present(path, fs::canonicalize(path))? else {
+        return Ok(None);
+    };
+    for port in attached()? {
+        let name = Path::new(&port.port);
+        // A port that left since the enumeration is not it.
+        if host::present(name, fs::canonicalize(name))?.as_ref() == Some(&canonical) {
+            return Ok(port.mac);
+        }
+    }
+    Ok(None)
 }
 
 /// The link in `directory` that names the USB Serial/JTAG port of the board
-/// with `mac`.
-fn by_id(directory: &Path, mac: &str) -> Option<PathBuf> {
-    let mut links = fs::read_dir(directory)
-        .ok()?
-        .filter_map(|entry| entry.ok().map(|entry| entry.path()))
+/// with `mac`; absent when there is none, the directory included: udev makes
+/// it with its first link.
+fn by_id(directory: &Path, mac: &str) -> Result<Option<PathBuf>, Unreadable> {
+    let Some(entries) = host::entries_if_present(directory)? else {
+        return Ok(None);
+    };
+    let mut links = entries
+        .into_iter()
+        .map(|entry| entry.path())
         .filter(|path| {
             path.file_name()
                 .and_then(|name| name.to_str())
@@ -103,7 +124,7 @@ fn by_id(directory: &Path, mac: &str) -> Option<PathBuf> {
         })
         .collect::<Vec<_>>();
     links.sort();
-    links.into_iter().next()
+    Ok(links.into_iter().next())
 }
 
 #[cfg(test)]
@@ -119,12 +140,38 @@ mod tests {
         ] {
             std::fs::write(directory.path().join(name), "").unwrap();
         }
-        let link = by_id(directory.path(), "02:00:00:00:25:64").unwrap();
+        let link = by_id(directory.path(), "02:00:00:00:25:64")
+            .unwrap()
+            .unwrap();
         assert!(link.to_string_lossy().contains("02:00:00:00:25:64"));
-        assert_eq!(by_id(directory.path(), "AA:AA:AA:AA:AA:AA"), None);
+        assert_eq!(by_id(directory.path(), "AA:AA:AA:AA:AA:AA"), Ok(None));
         assert_eq!(
             by_id(&directory.path().join("absent"), "02:00:00:00:25:64"),
-            None
+            Ok(None)
         );
+    }
+
+    #[test]
+    fn a_by_id_directory_that_cannot_be_read_is_no_missing_link() {
+        let dev = tempfile::tempdir().unwrap();
+        let directory = dev.path().join("by-id");
+        std::fs::write(&directory, "").unwrap();
+        assert!(matches!(
+            by_id(&directory, "02:00:00:00:25:64"),
+            Err(Unreadable::Path { path, .. }) if path == directory
+        ));
+    }
+
+    #[test]
+    fn a_port_path_that_cannot_be_resolved_is_no_missing_board() {
+        let dev = tempfile::tempdir().unwrap();
+        // No such path: no board behind it, the ports not even asked.
+        assert_eq!(mac_of(&dev.path().join("ttyACM9")), Ok(None));
+        let looping = dev.path().join("loop");
+        std::os::unix::fs::symlink(&looping, &looping).unwrap();
+        assert!(matches!(
+            mac_of(&looping),
+            Err(Unreadable::Path { path, .. }) if path == looping
+        ));
     }
 }

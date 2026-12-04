@@ -60,3 +60,50 @@ fn a_power_loss_also_needs_a_power_on_reset() {
     assert!(unread.contains("could not be read: no JTAG"), "{unread}");
     assert!(loss(true, Some(after), None).verdict().is_err());
 }
+
+#[test]
+fn a_watch_that_cannot_be_read_powers_the_port_on_again_and_is_the_fault() {
+    let switched = std::cell::RefCell::new(Vec::new());
+    let fault = observed_cycle(
+        |action| {
+            switched.borrow_mut().push(action.to_owned());
+            Ok(())
+        },
+        || Err(crate::host::Unreadable::Ports("no udev".to_owned())),
+    )
+    .unwrap_err()
+    .to_string();
+    // Never "the board left" or "did not return": the cycle is named done
+    // and the enumeration's cause given.
+    assert!(fault.contains("switched off and on again"), "{fault}");
+    assert!(
+        fault.contains("could not be enumerated: no udev"),
+        "{fault}"
+    );
+    assert_eq!(*switched.borrow(), ["off", "on"]);
+    // An `off` that failed is the error, and nothing else is switched.
+    let switched = std::cell::RefCell::new(Vec::new());
+    let error = observed_cycle(
+        |action| {
+            switched.borrow_mut().push(action.to_owned());
+            Err("uhubctl could not off".into())
+        },
+        || Ok(true),
+    )
+    .unwrap_err()
+    .to_string();
+    assert_eq!(error, "uhubctl could not off");
+    assert_eq!(*switched.borrow(), ["off"]);
+}
+
+#[test]
+fn a_wait_ends_with_the_error_of_its_condition() {
+    let asked = std::cell::Cell::new(0);
+    let waited = wait_until(Duration::from_secs(60), || {
+        asked.set(asked.get() + 1);
+        Err::<bool, _>("unread")
+    });
+    assert_eq!(waited, Err("unread"));
+    assert_eq!(asked.get(), 1);
+    assert_eq!(wait_until(Duration::ZERO, || Ok::<_, ()>(false)), Ok(false));
+}

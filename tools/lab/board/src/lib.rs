@@ -43,6 +43,7 @@
 )]
 
 pub mod boards;
+pub mod host;
 pub mod hub;
 pub mod power;
 pub mod stand;

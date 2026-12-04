@@ -86,6 +86,22 @@ fn stand_tree() -> Tree {
     tree
 }
 
+/// The policy refusal of `result`, which must be one.
+fn refused(result: Result<PowerPort, Refusal>) -> String {
+    match result {
+        Err(Refusal::Refused(why)) => why,
+        other => panic!("not a policy refusal: {other:?}"),
+    }
+}
+
+/// The unreadable path `result` refuses on, which must be one.
+fn unreadable(result: Result<PowerPort, Refusal>) -> PathBuf {
+    match result {
+        Err(Refusal::Unreadable(crate::host::Unreadable::Path { path, .. })) => path,
+        other => panic!("not an unreadable refusal: {other:?}"),
+    }
+}
+
 fn stand(hub: &str) -> Stand {
     Stand::parse(&format!(
         "schema = 2\n[[hub]]\nid = \"bottom\"\nusb2 = \"3-8.3.4\"\n{hub}"
@@ -116,25 +132,25 @@ fn a_port_carrying_more_than_the_board_is_refused() {
     let report = oer_tools_lab_model::hubs::parse(STATUS).unwrap();
     // A hub: the port of hub `3-8.3` that carries `3-8.3.4`.
     let tree = stand_tree();
-    let error = power_port(tree.root(), &report, None, "3-8.3.4").unwrap_err();
+    let error = refused(power_port(tree.root(), &report, None, "3-8.3.4"));
     assert!(error.contains("is a hub"), "{error}");
     // Something behind the board.
     let tree = stand_tree();
     tree.device("3-8.3.4.4.1", "00");
-    let error = power_port(tree.root(), &report, None, "3-8.3.4.4").unwrap_err();
+    let error = refused(power_port(tree.root(), &report, None, "3-8.3.4.4"));
     assert!(error.contains("3-8.3.4.4.1 hangs behind"), "{error}");
     // A device on the USB 3 companion of the port.
     let tree = stand_tree();
     tree.device("4-1.3.4.4", "00")
         .plug("4-1.3.4", 4, "4-1.3.4.4");
-    let error = power_port(tree.root(), &report, None, "3-8.3.4.4").unwrap_err();
+    let error = refused(power_port(tree.root(), &report, None, "3-8.3.4.4"));
     assert!(error.contains("companion"), "{error}");
     // The port links another device than the board.
     let tree = stand_tree();
     std::fs::remove_file(tree.port("3-8.3.4", 4).join("device")).unwrap();
     tree.device("3-8.3.4.9", "00")
         .plug("3-8.3.4", 4, "3-8.3.4.9");
-    let error = power_port(tree.root(), &report, None, "3-8.3.4.4").unwrap_err();
+    let error = refused(power_port(tree.root(), &report, None, "3-8.3.4.4"));
     assert!(error.contains("not the board"), "{error}");
 }
 
@@ -142,11 +158,11 @@ fn a_port_carrying_more_than_the_board_is_refused() {
 fn a_hub_without_per_port_power_or_the_port_is_refused() {
     let tree = stand_tree();
     let report = oer_tools_lab_model::hubs::parse(STATUS).unwrap();
-    let error = power_port(tree.root(), &report, None, "3-9.1").unwrap_err();
+    let error = refused(power_port(tree.root(), &report, None, "3-9.1"));
     assert!(error.contains("does not switch power per port"), "{error}");
-    let error = power_port(tree.root(), &report, None, "3-7.1").unwrap_err();
+    let error = refused(power_port(tree.root(), &report, None, "3-7.1"));
     assert!(error.contains("reports no hub 3-7"), "{error}");
-    let error = power_port(tree.root(), &report, None, "3-8.3.4.5").unwrap_err();
+    let error = refused(power_port(tree.root(), &report, None, "3-8.3.4.5"));
     assert!(error.contains("has no port 5"), "{error}");
 }
 
@@ -159,7 +175,12 @@ fn the_stand_file_s_hub_policy_is_kept() {
         ("switchable = [1, 2]\n", "not in its switchable list"),
         ("keeps-power = [4]\n", "keeps its power"),
     ] {
-        let error = power_port(tree.root(), &report, Some(&stand(hub)), "3-8.3.4.4").unwrap_err();
+        let error = refused(power_port(
+            tree.root(),
+            &report,
+            Some(&stand(hub)),
+            "3-8.3.4.4",
+        ));
         assert!(error.contains(reason), "{reason}: {error}");
     }
     power_port(
@@ -281,4 +302,123 @@ fn why_the_port_of_a_board_with_power_in_its_ladder_is_unknown_is_named() {
         matches!(&why, PortUnknown::Refused(text) if text.contains("is protected")),
         "{why:?}"
     );
+}
+
+/// Replace the file, link or directory at `path` by a regular file: a read
+/// of a directory or a link there then fails for another reason than its
+/// absence, as root too.
+fn replace_by_a_file(path: &Path) {
+    if path.is_dir() && !path.is_symlink() {
+        std::fs::remove_dir_all(path).unwrap();
+    } else {
+        std::fs::remove_file(path).unwrap();
+    }
+    std::fs::write(path, "").unwrap();
+}
+
+#[test]
+fn a_sysfs_that_cannot_be_read_below_the_port_refuses_its_switch() {
+    let report = oer_tools_lab_model::hubs::parse(STATUS).unwrap();
+    let decide = |tree: &Tree| power_port(tree.root(), &report, None, "3-8.3.4.4");
+    // The hub's node.
+    let tree = stand_tree();
+    let hub = tree.root().join("3-8.3.4");
+    replace_by_a_file(&hub);
+    assert_eq!(unreadable(decide(&tree)), hub);
+    // The port's node.
+    let tree = stand_tree();
+    let node = tree.port("3-8.3.4", 4);
+    std::fs::remove_dir_all(&node).unwrap();
+    symlink(&node, &node).unwrap();
+    assert_eq!(unreadable(decide(&tree)), node);
+    // The port's `device` link.
+    let tree = stand_tree();
+    let device = tree.port("3-8.3.4", 4).join("device");
+    replace_by_a_file(&device);
+    assert_eq!(unreadable(decide(&tree)), device);
+    // The board's class, which every device node has: unreadable or missing.
+    let tree = stand_tree();
+    let class = tree.root().join("3-8.3.4.4/bDeviceClass");
+    std::fs::remove_file(&class).unwrap();
+    assert_eq!(unreadable(decide(&tree)), class);
+    std::fs::create_dir(&class).unwrap();
+    assert_eq!(unreadable(decide(&tree)), class);
+    // The USB 3 companion's link, and what the companion carries.
+    let tree = stand_tree();
+    let peer = tree.port("3-8.3.4", 4).join("peer");
+    replace_by_a_file(&peer);
+    assert_eq!(unreadable(decide(&tree)), peer);
+    let tree = stand_tree();
+    let companion = tree.port("4-1.3.4", 4).join("device");
+    std::fs::write(&companion, "").unwrap();
+    assert!(
+        unreadable(decide(&tree)).ends_with("4-1.3.4-port4/device"),
+        "{companion:?}"
+    );
+    // The device directory, which every host with USB has.
+    let tree = stand_tree();
+    let absent = tree.root().join("absent");
+    assert!(matches!(
+        names(&absent),
+        Err(crate::host::Unreadable::Path { path, .. }) if path == absent
+    ));
+}
+
+#[test]
+fn what_is_absent_where_its_absence_is_asked_stays_an_answer() {
+    let report = oer_tools_lab_model::hubs::parse(STATUS).unwrap();
+    // No hub node, and no node of the port: no port to switch.
+    let tree = stand_tree();
+    std::fs::remove_dir_all(tree.root().join("3-8.3.4")).unwrap();
+    let why = refused(power_port(tree.root(), &report, None, "3-8.3.4.4"));
+    assert!(why.contains("sysfs has no port 4 of hub 3-8.3.4"), "{why}");
+    let tree = stand_tree();
+    std::fs::remove_dir_all(tree.port("3-8.3.4", 4)).unwrap();
+    let why = refused(power_port(tree.root(), &report, None, "3-8.3.4.4"));
+    assert!(why.contains("sysfs has no port 4"), "{why}");
+    // No `device` link: the port carries nothing.
+    let tree = stand_tree();
+    std::fs::remove_file(tree.port("3-8.3.4", 4).join("device")).unwrap();
+    let why = refused(power_port(tree.root(), &report, None, "3-8.3.4.4"));
+    assert!(why.contains("carries no device"), "{why}");
+    // No companion: a USB 2 port alone, which may be switched.
+    let tree = stand_tree();
+    std::fs::remove_file(tree.port("3-8.3.4", 4).join("peer")).unwrap();
+    power_port(tree.root(), &report, None, "3-8.3.4.4").unwrap();
+}
+
+#[test]
+fn a_board_whose_sysfs_cannot_be_read_has_no_port_and_its_report_is_not_read() {
+    use crate::power::{BoardPower, PortUnknown};
+    let stand = stand_with_board("", "[\"power\"]");
+    // The board's own node, then the port below its hub.
+    for path in ["3-8.3.4.4/idVendor", "3-8.3.4.4/serial"] {
+        let tree = attached_tree();
+        let unread = tree.root().join(path);
+        std::fs::remove_file(&unread).unwrap();
+        std::fs::create_dir(&unread).unwrap();
+        let read = std::cell::Cell::new(false);
+        let power = board_power(&tree, &stand, || {
+            read.set(true);
+            Ok(STATUS.to_owned())
+        });
+        assert!(
+            matches!(&power, BoardPower::Unknown(PortUnknown::Unreadable(
+                crate::host::Unreadable::Path { path, .. })) if *path == unread),
+            "{path}: {power:?}"
+        );
+        assert!(!read.get(), "{path}: the report was read");
+    }
+    let tree = attached_tree();
+    let device = tree.port("3-8.3.4", 4).join("device");
+    replace_by_a_file(&device);
+    let power = board_power(&tree, &stand, || Ok(STATUS.to_owned()));
+    let BoardPower::Unknown(why) = power else {
+        panic!("a port to switch: {power:?}");
+    };
+    assert!(matches!(why, PortUnknown::Unreadable(_)), "{why:?}");
+    // Its cause names the path; its next step is the read's, not the hub
+    // policy's.
+    assert!(why.to_string().contains("could not be read"), "{why}");
+    assert!(why.fix().contains("readable"), "{}", why.fix());
 }

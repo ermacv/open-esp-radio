@@ -125,7 +125,9 @@ impl Board {
         query: &str,
     ) -> crate::stand::Result<Self> {
         let board = stand.resolve(query)?;
-        let port = crate::discovery::port_of(&board.device_id()?)?;
+        let mac = board.device_id()?;
+        let port = crate::discovery::port_of(&mac)?
+            .ok_or_else(|| format!("the board {mac} is not attached"))?;
         Self::new(parent, stand, board, port)
     }
 
@@ -233,10 +235,11 @@ impl std::ops::Deref for BoardLines {
 
 impl Board {
     /// The board's port now: where it was while that exists, else its port
-    /// once it is attached again within `within`.
-    pub fn current_port(&self, within: Duration) -> Option<PathBuf> {
-        if self.port.exists() {
-            return Some(self.port.clone());
+    /// once it is attached again within `within`; absent when it did not
+    /// return. A port or an enumeration that could not be read is the error.
+    pub fn current_port(&self, within: Duration) -> crate::stand::Result<Option<PathBuf>> {
+        if crate::host::required(&self.port, self.port.try_exists())? {
+            return Ok(Some(self.port.clone()));
         }
         crate::discovery::wait_for(self.mac(), within)
     }
@@ -253,19 +256,38 @@ impl Board {
     }
 
     /// The board's console read for `watch` without resetting it, once its
-    /// port is back.
-    pub fn console(&self, watch: Duration) -> String {
-        self.current_port(REATTACH)
-            .and_then(|port| reset::open_without_reset(&port).ok())
-            .map(|serial| console::read_for(serial, watch))
-            .unwrap_or_default()
+    /// port is back; a port that did not return or could not be opened is
+    /// the error, never an empty console.
+    pub fn console(&self, watch: Duration) -> crate::stand::Result<String> {
+        let port = self
+            .current_port(REATTACH)?
+            .ok_or("the board's port did not return")?;
+        let serial = reset::open_without_reset(&port)?;
+        Ok(console::read_for(serial, watch))
+    }
+
+    /// The ROM's reset line after a reset whose own read gave `banner`. A
+    /// chip whose USB Serial/JTAG port re-enumerates prints its banner
+    /// before the port returns: where `banner` holds no line, the console
+    /// is read again once the port is back, and a console that could not
+    /// be read then is a fault that names the reset as done.
+    fn line_after(&self, banner: Option<&str>) -> crate::stand::Result<Option<String>> {
+        if let Some(line) = banner.and_then(oer_tools_lab_model::rom::reset_line) {
+            return Ok(Some(line));
+        }
+        let console = self.console(BANNER).map_err(|error| {
+            format!(
+                "the board was reset, but its console could not be read for the ROM's line: {error}"
+            )
+        })?;
+        Ok(oer_tools_lab_model::rom::reset_line(&console))
     }
 
     /// Open the board's console without a reset, retrying while the port is
     /// still held by the reader of a previous reset or returning after one.
     pub fn open_console(&self) -> crate::stand::Result<BoardConsole> {
         let port = self
-            .current_port(REATTACH)
+            .current_port(REATTACH)?
             .ok_or("the board's port is gone")?;
         let port = retrying(PORT_ACCESS, || reset::open_without_reset(&port))?;
         Ok(BoardConsole { port })
@@ -297,7 +319,7 @@ impl Board {
     pub fn power_on(&self) -> crate::stand::Result<()> {
         self.power_cycle_observed()?.verdict()?;
         let port = self
-            .current_port(REATTACH)
+            .current_port(REATTACH)?
             .ok_or("the board's port did not return after its power")?;
         // udev hands the returned port to the stand's group a moment after
         // it appears.
@@ -311,7 +333,7 @@ impl Board {
     /// reset line is read from the console once the port is back.
     pub fn power_reset(&self) -> crate::stand::Result<Option<String>> {
         Power(self).reset()?;
-        Ok(oer_tools_lab_model::rom::reset_line(&self.console(BANNER)))
+        self.line_after(None)
     }
 }
 
@@ -418,7 +440,7 @@ impl ProfiledBoard {
             (Start::PowerOn, BoardPower::Port(_)) => self.power_on(),
             (Start::PowerOn, BoardPower::NotInLadder) => {
                 let port = self
-                    .current_port(REATTACH)
+                    .current_port(REATTACH)?
                     .ok_or("the board's port is gone")?;
                 drop(reset::reset_into_application(&port)?);
                 Ok(())
@@ -436,7 +458,9 @@ impl ProfiledBoard {
     /// The port a write goes through: the board's port, or, when the board
     /// is not on USB, its port after a download entry.
     fn flashable_port(&self) -> crate::stand::Result<PathBuf> {
-        if let Some(port) = self.current_port(Duration::ZERO) {
+        // A port that could not be read refuses here: the board is not
+        // power-cycled into its download mode on it.
+        if let Some(port) = self.current_port(Duration::ZERO)? {
             return Ok(port);
         }
         if matches!(self.power, BoardPower::NotInLadder) {
@@ -454,7 +478,7 @@ impl ProfiledBoard {
                 .as_deref()
                 .unwrap_or("no reset line")
         );
-        self.current_port(REATTACH)
+        self.current_port(REATTACH)?
             .ok_or_else(|| "the board's port did not return after its download entry".into())
     }
 
@@ -462,16 +486,16 @@ impl ProfiledBoard {
     /// `power` rung whose hub port is not known stays, and its reset fails
     /// with the cause.
     pub fn rungs(&self) -> Vec<Box<dyn Rung + '_>> {
-        self.reset
-            .iter()
-            .map(|step| -> Box<dyn Rung + '_> {
-                match step {
-                    ResetStep::UsbJtagRts => Box::new(Rts(self)),
-                    ResetStep::Jtag => Box::new(Jtag(self)),
-                    ResetStep::Power => Box::new(Power(self)),
-                }
-            })
-            .collect()
+        self.reset.iter().map(|step| self.rung(*step)).collect()
+    }
+
+    /// The rung of `step`.
+    fn rung(&self, step: ResetStep) -> Box<dyn Rung + '_> {
+        match step {
+            ResetStep::UsbJtagRts => Box::new(Rts(self)),
+            ResetStep::Jtag => Box::new(Jtag(self)),
+            ResetStep::Power => Box::new(Power(self)),
+        }
     }
 
     /// Reset the board through `path` and return the ROM's reset line it
@@ -484,26 +508,18 @@ impl ProfiledBoard {
             ResetPath::Power => return self.power_reset(),
             ResetPath::Download => Some(self.download_entry()?),
         };
-        // A chip whose USB Serial/JTAG port re-enumerates prints its banner
-        // before the port returns: read the console again once it is back.
-        Ok(banner
-            .as_deref()
-            .and_then(oer_tools_lab_model::rom::reset_line)
-            .or_else(|| oer_tools_lab_model::rom::reset_line(&self.console(BANNER))))
+        self.line_after(banner.as_deref())
     }
 
-    /// Reset the board through the first reset its stand file lists, into
-    /// its image, and return the ROM's reset line it printed.
+    /// Reset the board into its image through the first reset its stand
+    /// file lists, its one rung: the ROM's reset line it printed, or its
+    /// failure ([`RestartFailed`]). A ladder without a reset is refused
+    /// before any act; a rung that fails says in its own error whether it
+    /// touched the board. No later rung is tried on a failure.
     pub fn restart(&self) -> crate::stand::Result<Option<String>> {
-        let rungs = self.rungs();
-        let rung = rungs
-            .first()
-            .ok_or("the board's stand file lists no reset")?;
-        let banner = rung.reset()?;
-        Ok(banner
-            .as_deref()
-            .and_then(oer_tools_lab_model::rom::reset_line)
-            .or_else(|| oer_tools_lab_model::rom::reset_line(&self.console(BANNER))))
+        let step = *self.reset.first().ok_or(RestartFailed::NoReset)?;
+        let banner = first_rung(step, &*self.rung(step))?;
+        self.line_after(banner.as_deref())
     }
 
     /// Reset the board into its flashed application over RTS and return
@@ -511,7 +527,7 @@ impl ProfiledBoard {
     /// missed.
     pub fn reset_into_console(&self) -> crate::stand::Result<BoardConsole> {
         let port = self
-            .current_port(REATTACH)
+            .current_port(REATTACH)?
             .ok_or("the board's port is gone")?;
         let port = retrying(PORT_ACCESS, || reset::reset_into_application(&port))?;
         Ok(BoardConsole { port })
@@ -564,13 +580,65 @@ impl ProfiledBoard {
     pub fn download_entry(&self) -> crate::stand::Result<String> {
         self.power_cycle_observed()?.verdict()?;
         let port = self
-            .current_port(REATTACH)
+            .current_port(REATTACH)?
             .ok_or("the board's port did not return after its power")?;
         // udev hands the returned port to the stand's group a moment after
         // it appears: retry the open briefly, then reset at once.
         let serial = retrying(PORT_ACCESS, || reset::reset_into_download(&port))?;
         Ok(console::read_for(serial, BANNER))
     }
+}
+
+/// Why [`ProfiledBoard::restart`] gave no reset through the board's first
+/// rung. No later rung was tried.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum RestartFailed {
+    /// The board's ladder lists no reset: the one refusal, before any act.
+    NoReset,
+    /// The ladder's first rung, `step`, failed with `why`, the rung's own
+    /// error, which says whether the board was touched: a refusal before
+    /// the rung acted, or a fault after it (a port switched off, a reset
+    /// under way, an open retried after the reset).
+    FirstRung { step: ResetStep, why: String },
+}
+
+impl RestartFailed {
+    /// What the stand's owner does next.
+    pub fn fix(&self) -> &'static str {
+        match self {
+            Self::NoReset => "list the board's resets in its `reset` in the stand file",
+            Self::FirstRung { .. } => {
+                "its error says whether the board was touched; mend what that reset needs, or put \
+                 first in the board's `reset` in the stand file a reset this host can take; \
+                 `cargo stand board reset --via` takes any one of them"
+            }
+        }
+    }
+}
+
+impl std::fmt::Display for RestartFailed {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NoReset => write!(formatter, "the board's stand file lists no reset"),
+            Self::FirstRung { step, why } => write!(
+                formatter,
+                "the board's first reset, `{}`, failed: {why}; no other reset was tried",
+                step.as_str()
+            ),
+        }?;
+        write!(formatter, "; {}", self.fix())
+    }
+}
+
+impl std::error::Error for RestartFailed {}
+
+/// Take `rung`, the first of the ladder, of `step`: its read console, or its
+/// error, as it came, inside the failure that names the rung.
+fn first_rung(step: ResetStep, rung: &dyn Rung) -> Result<Option<String>, RestartFailed> {
+    rung.reset().map_err(|error| RestartFailed::FirstRung {
+        step,
+        why: error.to_string(),
+    })
 }
 
 struct Rts<'a>(&'a Board);
@@ -583,7 +651,7 @@ impl Rung for Rts<'_> {
     fn reset(&self) -> crate::stand::Result<Option<String>> {
         let port = self
             .0
-            .current_port(Duration::from_secs(5))
+            .current_port(Duration::from_secs(5))?
             .ok_or("the board's port is gone")?;
         let serial = retrying(PORT_ACCESS, || reset::reset_into_application(&port))?;
         Ok(Some(console::read_for(serial, BANNER)))
@@ -598,13 +666,20 @@ impl Rung for Jtag<'_> {
     }
 
     /// The console is opened first, without touching the reset lines, so
-    /// the read starts before the reset's banner.
+    /// the read starts before the reset's banner. A board off USB has no
+    /// console to read and is reset all the same; a console that is there
+    /// and cannot be opened refuses the reset.
     fn reset(&self) -> crate::stand::Result<Option<String>> {
         let openocd = Openocd::locate(self.0.parent)?;
-        let serial = self
-            .0
-            .current_port(Duration::ZERO)
-            .and_then(|port| reset::open_without_reset(&port).ok());
+        let serial = match self.0.current_port(Duration::ZERO)? {
+            Some(port) => Some(reset::open_without_reset(&port).map_err(|error| {
+                format!(
+                    "the board's console could not be opened before its JTAG reset: {error}; the \
+                     board was not reset"
+                )
+            })?),
+            None => None,
+        };
         openocd.reset(self.0.chip(), self.0.mac())?;
         Ok(serial.map(|serial| console::read_for(serial, BANNER)))
     }

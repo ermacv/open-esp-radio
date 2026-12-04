@@ -44,7 +44,8 @@ usb-serial = "02:00:00:00:00:01"
 chip = "esp32s31"
 radios = ["wifi-2g4", "ble", "ieee802154"]
 roles = ["dut", "peer"]
-# Tried in order.
+# The first resets it into its image; no other is tried when the first
+# cannot be taken.
 reset = ["usb-jtag-rts", "jtag", "power"]
 
 [[board]]

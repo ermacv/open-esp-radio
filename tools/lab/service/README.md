@@ -102,9 +102,9 @@ the air, shared at least.
 - **Boards.** Each board has one owner in the service: its operations take
   turns in the order they asked (two operations of one lease never drive one
   board at once). After a lease, a board that resets over its USB
-  Serial/JTAG (`usb-jtag-rts`) is reset into its image, which stops what
-  the lease left running; it is ready again whatever the reset did, and a
-  failed reset is only logged. Any other board (an ESP32-C5, reset only by
+  Serial/JTAG (`usb-jtag-rts`, wherever its ladder lists it) is reset into
+  its image over RTS, which stops what the lease left running; it is ready
+  again whatever the reset did, and a failed reset is only logged. Any other board (an ESP32-C5, reset only by
   JTAG and power) is not reset: it is ready at once. A release that
   answers without an unavailable resource does not confirm a reset.
 

@@ -139,17 +139,5 @@ pub fn parse(report: &str) -> Result<Vec<HubStatus>, UnreadLine> {
     Ok(hubs)
 }
 
-/// Whether port `port` of hub `location` is powered in `report`: that
-/// hub's own section, not its USB 3 companion's.
-pub fn powered(report: &[HubStatus], location: &str, port: u8) -> Option<bool> {
-    report
-        .iter()
-        .find(|hub| hub.location == location)?
-        .ports
-        .iter()
-        .find(|status| status.port == port)
-        .map(|status| status.powered)
-}
-
 #[cfg(test)]
 mod tests;

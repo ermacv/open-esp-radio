@@ -4,9 +4,9 @@
 //! Each board has one owner here ([`BoardOwner`]): its operations take
 //! turns on it in the order they asked. A board's radio works only on its
 //! image's command, so a board has no end state to prove: after a lease
-//! one that resets over its USB Serial/JTAG (`usb-jtag-rts`) is reset into
-//! its image, which stops whatever the lease left running, and is ready
-//! again whatever the reset did.
+//! one that resets over its USB Serial/JTAG (`usb-jtag-rts`, wherever its
+//! ladder lists it) is reset into its image over RTS, which stops whatever
+//! the lease left running, and is ready again whatever the reset did.
 
 use std::{
     collections::{BTreeMap, VecDeque},
@@ -172,6 +172,7 @@ impl StandDrivers {
         // does not is an error, never a stand-in path a reset would open.
         let port =
             oer_tools_lab_board::discovery::wait_for(&entry.device_id().map_err(text)?, REATTACH)
+                .map_err(text)?
                 .ok_or_else(|| format!("board `{}` is not attached", entry.id))?;
         Ok((
             Board::new(self.parent, &stand, entry, port).map_err(text)?,
@@ -195,26 +196,28 @@ impl StandDrivers {
         Ok((board, turn))
     }
 
-    /// After a lease: reset `mac`'s board into its image when it resets
-    /// over its USB Serial/JTAG, on its turn. Nothing is proven: it is
-    /// ready whatever the reset did, and a failure is only reported.
+    /// After a lease: reset `mac`'s board into its image over RTS when its
+    /// ladder lists `usb-jtag-rts`, wherever it stands in the ladder, on its
+    /// turn. Nothing is proven: it is ready whatever the reset did, and a
+    /// failure, a stand file that could not be read included, is only
+    /// reported.
     fn settle(&self, mac: &str) -> Confirmation {
-        let resets_over_usb = self.stand().ok().is_some_and(|stand| {
-            stand
-                .resolve(mac)
-                .is_ok_and(|entry| entry.reset.contains(&ResetStep::UsbJtagRts))
-        });
-        if resets_over_usb {
-            let reset = self
-                .owner(mac)
-                .take(&AtomicBool::new(false))
-                .and_then(|_turn| {
-                    let (board, _) = self.described(mac, &[Claim::board(mac)])?;
-                    self.profiled(board)?.restart().map_err(text)
-                });
-            if let Err(error) = reset {
-                eprintln!("lab-service: board {mac} was not reset after its lease: {error}");
-            }
+        let reset = self
+            .stand()
+            .and_then(|stand| settling(&stand, mac))
+            .and_then(|path| {
+                let Some(path) = path else {
+                    return Ok(());
+                };
+                self.owner(mac)
+                    .take(&AtomicBool::new(false))
+                    .and_then(|_turn| {
+                        let (board, _) = self.described(mac, &[Claim::board(mac)])?;
+                        self.profiled(board)?.reset(path).map(drop).map_err(text)
+                    })
+            });
+        if let Err(error) = reset {
+            eprintln!("lab-service: board {mac} was not reset after its lease: {error}");
         }
         Confirmation::Ready
     }
@@ -224,7 +227,7 @@ impl StandDrivers {
     fn detect(&self, stop: &AtomicBool) -> Result<serde_json::Value> {
         let chips = oer_tools_chip_profile::Profile::all(&self.root).map_err(text)?;
         let mut found = Vec::new();
-        for device in oer_tools_lab_board::devices() {
+        for device in oer_tools_lab_board::devices().map_err(text)? {
             let mac = device.mac.to_string();
             let _turn = self.owner(&mac).take(stop)?;
             let chip = match device.chip.clone() {
@@ -336,6 +339,16 @@ impl StandDrivers {
     }
 }
 
+/// How `mac`'s board of `stand` is reset after a lease: over RTS when its
+/// ladder lists `usb-jtag-rts`, else not at all.
+fn settling(stand: &Stand, mac: &str) -> Result<Option<ResetPath>> {
+    let entry = stand.resolve(mac).map_err(text)?;
+    Ok(entry
+        .reset
+        .contains(&ResetStep::UsbJtagRts)
+        .then_some(ResetPath::Rts))
+}
+
 /// What `board`'s flash holds, as its receipt says; the journal is history.
 fn carried(board: &Board) -> Result<String> {
     use oer_tools_lab_board::image::State;
@@ -387,17 +400,20 @@ impl Drivers for StandDrivers {
         }
     }
 
-    fn inventory(&self) -> Vec<oer_tools_lab_client::protocol::AttachedBoard> {
+    fn inventory(&self) -> Result<Vec<oer_tools_lab_client::protocol::AttachedBoard>> {
         let stand = self.stand().ok();
+        // A sysfs that could not be read refuses the inventory: no board is
+        // listed as absent on it.
+        let boards = oer_tools_lab_board::boards::attached().map_err(text)?;
         // Read once: a report that could not be read or parsed is every
         // board's cause.
         let report = oer_tools_lab_board::power::hubs(self.parent).map_err(text);
-        inventory(
+        Ok(inventory(
             stand.as_ref(),
             report.as_deref().map_err(String::as_str),
             Path::new(oer_tools_lab_board::hub::SYSFS_USB_DEVICES),
-            &oer_tools_lab_board::boards::attached(),
-        )
+            &boards,
+        ))
     }
 
     fn hubs(&self) -> std::result::Result<String, String> {
@@ -415,11 +431,12 @@ impl Drivers for StandDrivers {
         Ok(())
     }
 
-    fn attached(&self) -> Vec<(String, String)> {
-        oer_tools_lab_board::discovery::attached()
+    fn attached(&self) -> Result<Vec<(String, String)>> {
+        Ok(oer_tools_lab_board::discovery::attached()
+            .map_err(text)?
             .into_iter()
             .filter_map(|port| Some((port.port, port.mac?.to_string())))
-            .collect()
+            .collect())
     }
 
     fn run(
@@ -500,7 +517,9 @@ impl Drivers for StandDrivers {
             Operation::ReadConsole { board, watch_ms } => {
                 let (board, _turn) = self.board(board, claims, &stop)?;
                 Ok(serde_json::json!(
-                    board.console(Duration::from_millis(*watch_ms))
+                    board
+                        .console(Duration::from_millis(*watch_ms))
+                        .map_err(text)?
                 ))
             }
             Operation::PowerCycle { board } => {
@@ -563,7 +582,8 @@ impl Drivers for StandDrivers {
             Operation::Describe { board } => {
                 let (board, _) = self.described(board, claims)?;
                 let port = oer_tools_lab_board::discovery::port_of(board.mac())
-                    .map_or_else(|_| "no port".to_owned(), |port| port.display().to_string());
+                    .map_err(text)?
+                    .map_or_else(|| "no port".to_owned(), |port| port.display().to_string());
                 let image = carried(&board)?;
                 // Why the chip-dependent operations are refused, if they are.
                 let without_profile = self.profiled(board).err();
@@ -738,6 +758,7 @@ fn inventory(
                 power: report.map_err(str::to_owned).and_then(|report| {
                     oer_tools_lab_board::hub::power_port(devices, report, stand, &attached.location)
                         .map(drop)
+                        .map_err(|why| why.to_string())
                 }),
                 warning: board
                     .and_then(|board| board.ignored_port(hub_port.as_deref().unwrap_or("-"))),

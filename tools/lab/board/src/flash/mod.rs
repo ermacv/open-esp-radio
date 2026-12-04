@@ -65,6 +65,21 @@ pub fn detect(port: &Path) -> crate::Result<String> {
     })
 }
 
+/// Whether the enumerated port `enumerated` is `port`, by name or by what
+/// both resolve to. A path that does not exist resolves to nothing, so two
+/// such paths are no match; one that cannot be resolved for another reason
+/// is the error.
+fn same_port(enumerated: &Path, port: &Path) -> Result<bool, crate::host::Unreadable> {
+    if enumerated == port {
+        return Ok(true);
+    }
+    let resolved = |path: &Path| crate::host::present(path, std::fs::canonicalize(path));
+    Ok(match (resolved(enumerated)?, resolved(port)?) {
+        (Some(enumerated), Some(port)) => enumerated == port,
+        _ => false,
+    })
+}
+
 fn connect(
     port: &Path,
     after: After,
@@ -77,12 +92,14 @@ fn connect(
     use serialport::SerialPortType;
 
     let port_name = port.to_string_lossy().into_owned();
-    let usb = serialport::available_ports()?
-        .into_iter()
-        .find(|info| {
-            info.port_name == port_name
-                || std::fs::canonicalize(&info.port_name).ok() == std::fs::canonicalize(port).ok()
-        })
+    let mut found = None;
+    for info in serialport::available_ports()? {
+        if same_port(Path::new(&info.port_name), port)? {
+            found = Some(info);
+            break;
+        }
+    }
+    let usb = found
         .and_then(|info| match info.port_type {
             SerialPortType::UsbPort(usb) => Some(usb),
             _ => None,

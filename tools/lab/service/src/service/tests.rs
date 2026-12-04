@@ -115,6 +115,8 @@ struct Fake {
     written: Steps,
     /// The `episodes` operation waits for one after each burst.
     go: Steps,
+    /// Why the attached boards could not be read, when they could not.
+    unread: Mutex<Option<String>>,
 }
 
 impl Fake {
@@ -130,6 +132,7 @@ impl Fake {
             unavailable: Mutex::new(Vec::new()),
             written: Steps::default(),
             go: Steps::default(),
+            unread: Mutex::new(None),
         })
     }
 }
@@ -157,12 +160,12 @@ impl Drivers for Fake {
         lock(&self.confirmation).clone()
     }
 
-    fn attached(&self) -> Vec<(String, String)> {
-        Vec::new()
+    fn attached(&self) -> Result<Vec<(String, String)>, String> {
+        lock(&self.unread).clone().map_or(Ok(Vec::new()), Err)
     }
 
-    fn inventory(&self) -> Vec<oer_tools_lab_client::protocol::AttachedBoard> {
-        Vec::new()
+    fn inventory(&self) -> Result<Vec<oer_tools_lab_client::protocol::AttachedBoard>, String> {
+        lock(&self.unread).clone().map_or(Ok(Vec::new()), Err)
     }
 
     fn hubs(&self) -> Result<String, String> {
@@ -1213,4 +1216,18 @@ fn a_cut_is_reported_with_its_log_its_bytes_and_its_kept_file() {
         "lab-service: state/board.jsonl ended in a torn tail of 17 bytes; it was cut off \
          and kept in state/board.jsonl.torn-at-120-1700000000000"
     );
+}
+
+#[test]
+fn boards_that_could_not_be_read_refuse_the_inventory_and_the_report() {
+    let directory = tempfile::tempdir().unwrap();
+    let fake = Fake::new();
+    let service = open(directory.path(), &fake);
+    let mut client = client(&service);
+    assert_eq!(client.inventory(), Ok(Vec::new()));
+    let cause = "the host's serial ports could not be enumerated: no udev";
+    *lock(&fake.unread) = Some(cause.to_owned());
+    // Never an empty inventory or every board "not attached".
+    assert_eq!(client.inventory(), Err(cause.to_owned()));
+    assert_eq!(client.report().map(drop), Err(cause.to_owned()));
 }
