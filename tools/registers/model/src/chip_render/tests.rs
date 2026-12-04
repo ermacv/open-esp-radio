@@ -3,21 +3,49 @@
 //! against the workspace's `oer-portable-mmio` and `oer-portable-memory` and run on host memory; compile-fail
 //! programs show what an owner cannot do.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
+
+use oer_tools_os_durable::Memory;
 
 use super::{names, render};
 use crate::{RegisterEvidenceSet, chip_model::ChipModel, chip_policy::ChipPolicy};
 
-fn fixture() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("src/chip_render/fixture")
+/// Where a test's file system holds the fixture.
+const DIR: &str = "/fixture";
+
+/// The synthetic chip's files (`fixture/`), by their paths below [`DIR`].
+const FIXTURE: [(&str, &str); 7] = [
+    ("evidence.toml", include_str!("fixture/evidence.toml")),
+    ("chip.toml", include_str!("fixture/chip.toml")),
+    ("policy.toml", include_str!("fixture/policy.toml")),
+    ("types/radio.toml", include_str!("fixture/types/radio.toml")),
+    ("types/etm.toml", include_str!("fixture/types/etm.toml")),
+    (
+        "types/counter.toml",
+        include_str!("fixture/types/counter.toml"),
+    ),
+    (
+        "layouts/rx-descriptor.toml",
+        include_str!("fixture/layouts/rx-descriptor.toml"),
+    ),
+];
+
+/// The fixture's file `relative` in a test's file system.
+fn at(relative: &str) -> std::path::PathBuf {
+    Path::new(DIR).join(relative)
 }
 
-fn load(directory: &Path) -> (ChipModel, ChipPolicy) {
-    let evidence = RegisterEvidenceSet::load_all(&[directory.join("evidence.toml")])
+/// The fixture as it is.
+fn fixture() -> Memory {
+    edited(&[])
+}
+
+fn load(fs: &Memory) -> (ChipModel, ChipPolicy) {
+    let evidence = RegisterEvidenceSet::load_all(fs, &[at("evidence.toml")])
         .expect("the fixture evidence loads");
-    let model = ChipModel::load(&directory.join("chip.toml"), &evidence)
+    let model = ChipModel::load(fs, &at("chip.toml"), &evidence)
         .unwrap_or_else(|error| panic!("the fixture root loads: {error}"));
-    let policy = ChipPolicy::load(&directory.join("policy.toml"), &model, &evidence)
+    let policy = ChipPolicy::load(fs, &at("policy.toml"), &model, &evidence)
         .unwrap_or_else(|error| panic!("the fixture policy loads: {error}"));
     (model, policy)
 }
@@ -30,39 +58,29 @@ fn rendered() -> String {
 
 /// The edited fixture's rendering.
 fn rendered_with(edits: &[(&str, &str, &str)]) -> String {
-    let directory = edited(edits);
-    let (model, policy) = load(directory.path());
+    let (model, policy) = load(&edited(edits));
     render(&model, &policy).unwrap_or_else(|error| panic!("the edited fixture renders: {error}"))
 }
 
-/// A copy of the fixture in its own temporary directory, each edit
+/// The fixture in its own file system at [`DIR`], each edit
 /// `(path, from, to)` applied to the file `path` (relative to the fixture).
-fn edited(edits: &[(&str, &str, &str)]) -> tempfile::TempDir {
-    let directory = tempfile::tempdir().expect("a temporary directory");
-    for relative in [
-        "evidence.toml",
-        "chip.toml",
-        "policy.toml",
-        "types/radio.toml",
-        "types/etm.toml",
-        "types/counter.toml",
-        "layouts/rx-descriptor.toml",
-    ] {
-        let target = directory.path().join(relative);
-        std::fs::create_dir_all(target.parent().expect("a parent")).expect("the directory");
-        let text = std::fs::read_to_string(fixture().join(relative)).expect("the fixture reads");
-        let mut text = text;
+fn edited(edits: &[(&str, &str, &str)]) -> Memory {
+    let fs = Memory::new();
+    for (relative, text) in FIXTURE {
+        let mut text = text.to_owned();
         for (path, from, to) in edits.iter().filter(|(path, ..)| *path == relative) {
             assert!(text.contains(from), "{path} holds {from:?}");
             text = text.replacen(from, to, 1);
         }
-        std::fs::write(target, text).expect("the copy is written");
+        fs.put(&at(relative), text.as_bytes())
+            .expect("the copy is written");
     }
     // An edit of a file the fixture lacks, from nothing, writes it.
     for (path, _, text) in edits.iter().filter(|(_, from, _)| from.is_empty()) {
-        std::fs::write(directory.path().join(path), text).expect("the new file is written");
+        fs.put(&at(path), text.as_bytes())
+            .expect("the new file is written");
     }
-    directory
+    fs
 }
 
 /// Builds `rendered` with the workspace's MMIO/memory crates and `main` into a
@@ -125,8 +143,7 @@ fn cargo(directory: &Path, rendered: &str, main: &str, command: &str) -> std::pr
 
 /// The render error of the fixture with `edits`.
 fn rejection(edits: &[(&str, &str, &str)]) -> super::Error {
-    let directory = edited(edits);
-    let (model, policy) = load(directory.path());
+    let (model, policy) = load(&edited(edits));
     match render(&model, &policy) {
         Ok(_) => panic!("the edited fixture renders"),
         Err(error) => error,
@@ -173,7 +190,7 @@ fn a_policy_record_that_renders_nothing_is_refused() {
         "[[fixed-register-sequences]]",
         "[[fixed-register-images]]\nname = \"set_slow_mode\"\nregister = \"RADIO0.RAD_ENABLE\"\nvalue = 0x00000001\nsources = [\"SRC_DRIVER\"]\n\n[[fixed-register-sequences]]",
     )]);
-    let (model, policy) = load(plain_image.path());
+    let (model, policy) = load(&plain_image);
     let error = render(&model, &policy).expect_err("a plain image renders nothing");
     assert!(error.to_string().contains("set_slow_mode"), "{error}");
 
@@ -182,11 +199,11 @@ fn a_policy_record_that_renders_nothing_is_refused() {
         "[[fixed-register-sequences]]",
         "[[zero-register-writes]]\nname = \"clear_command\"\nregister = \"RADIO0.RAD_COMMAND\"\nsources = [\"SRC_DRIVER\"]\n\n[[fixed-register-sequences]]",
     )]);
-    let evidence = RegisterEvidenceSet::load_all(&[plain_zero.path().join("evidence.toml")])
+    let evidence = RegisterEvidenceSet::load_all(&plain_zero, &[at("evidence.toml")])
         .expect("the fixture evidence loads");
-    let model = ChipModel::load(&plain_zero.path().join("chip.toml"), &evidence)
-        .expect("the fixture root loads");
-    let error = ChipPolicy::load(&plain_zero.path().join("policy.toml"), &model, &evidence)
+    let model =
+        ChipModel::load(&plain_zero, &at("chip.toml"), &evidence).expect("the fixture root loads");
+    let error = ChipPolicy::load(&plain_zero, &at("policy.toml"), &model, &evidence)
         .expect_err("a zero write of a plain word renders nothing");
     assert!(error.to_string().contains("clear_command"), "{error}");
 }
@@ -401,12 +418,11 @@ fn observed_words_reject_other_policy_writes_even_in_mixed_words() {
                 ("types/radio.toml", "class = \"unknown\"", &observed),
                 ("policy.toml", "chip = \"testchip\"", &policy),
             ]);
-            let evidence = RegisterEvidenceSet::load_all(&[directory.path().join("evidence.toml")])
+            let evidence = RegisterEvidenceSet::load_all(&directory, &[at("evidence.toml")])
                 .expect("evidence");
-            let model =
-                ChipModel::load(&directory.path().join("chip.toml"), &evidence).expect("model");
+            let model = ChipModel::load(&directory, &at("chip.toml"), &evidence).expect("model");
             assert!(
-                ChipPolicy::load(&directory.path().join("policy.toml"), &model, &evidence).is_err(),
+                ChipPolicy::load(&directory, &at("policy.toml"), &model, &evidence).is_err(),
                 "{publication} beside {sibling} was admitted"
             );
         }
@@ -432,7 +448,7 @@ fn a_template_beside_its_single_register_keeps_its_index_place() {
             "\"RAD_PORT\", \"RAD_SLOT%s\", \"RAD_SLOT\", \"RAD_MIXED\"",
         ),
     ]);
-    let (model, policy) = load(directory.path());
+    let (model, policy) = load(&directory);
     let rust = render(&model, &policy).expect("the edited fixture renders");
     assert!(
         rust.contains("pub fn read_slot(&self) -> slot::R"),
@@ -1731,15 +1747,17 @@ fn symbolic_hart_fields_preserve_every_other_lane_for_n_one_and_three() {
                 "name = \"STEP%s\"\ndim = { count = \"harts\", stride = 4 }",
             ),
         ]);
-        std::fs::write(
-            directory.path().join("platform.toml"),
-            format!(
-                "[interrupts]\nboot-hart = 0\nharts = {:?}\n",
-                (0..n).collect::<Vec<_>>()
-            ),
-        )
-        .unwrap();
-        let (model, policy) = load(directory.path());
+        directory
+            .put(
+                &at("platform.toml"),
+                format!(
+                    "[interrupts]\nboot-hart = 0\nharts = {:?}\n",
+                    (0..n).collect::<Vec<_>>()
+                )
+                .as_bytes(),
+            )
+            .unwrap();
+        let (model, policy) = load(&directory);
         let rust = render(&model, &policy).unwrap();
         run(
             &rust,
@@ -1775,14 +1793,14 @@ fn instance_families_follow_one_and_three_harts_and_invalid_lists_are_refused() 
                 "name = \"COUNTER%s\"\ndim = { count = \"harts\", stride = 0x1000 }",
             ),
         ]);
-        std::fs::write(
-            directory.path().join("platform.toml"),
-            format!("[interrupts]\nboot-hart = 0\nharts = {harts:?}\n"),
-        )
-        .unwrap();
-        let evidence =
-            RegisterEvidenceSet::load_all(&[directory.path().join("evidence.toml")]).unwrap();
-        let model = ChipModel::load(&directory.path().join("chip.toml"), &evidence);
+        directory
+            .put(
+                &at("platform.toml"),
+                format!("[interrupts]\nboot-hart = 0\nharts = {harts:?}\n").as_bytes(),
+            )
+            .unwrap();
+        let evidence = RegisterEvidenceSet::load_all(&directory, &[at("evidence.toml")]).unwrap();
+        let model = ChipModel::load(&directory, &at("chip.toml"), &evidence);
         if harts == [0] || harts == [0, 1, 2] {
             let model = model.unwrap();
             assert_eq!(
@@ -1805,14 +1823,14 @@ fn hart_local(harts: u32, local: &[&str]) -> Result<String, String> {
     hart_local_with(harts, local, &[])
 }
 
-/// The fixture in `directory`, loaded and rendered, or the first refusal
-/// of the policy's loader or of the renderer.
-fn try_render(directory: &Path) -> Result<String, String> {
-    let evidence = RegisterEvidenceSet::load_all(&[directory.join("evidence.toml")])
+/// The fixture in `fs`, loaded and rendered, or the first refusal of the
+/// policy's loader or of the renderer.
+fn try_render(fs: &Memory) -> Result<String, String> {
+    let evidence = RegisterEvidenceSet::load_all(fs, &[at("evidence.toml")])
         .map_err(|error| error.to_string())?;
-    let model = ChipModel::load(&directory.join("chip.toml"), &evidence)
-        .map_err(|error| error.to_string())?;
-    let policy = ChipPolicy::load(&directory.join("policy.toml"), &model, &evidence)
+    let model =
+        ChipModel::load(fs, &at("chip.toml"), &evidence).map_err(|error| error.to_string())?;
+    let policy = ChipPolicy::load(fs, &at("policy.toml"), &model, &evidence)
         .map_err(|error| error.to_string())?;
     render(&model, &policy).map_err(|error| error.to_string())
 }
@@ -1843,15 +1861,17 @@ fn hart_local_with(
     );
     edits.extend_from_slice(extra);
     let directory = edited(&edits);
-    std::fs::write(
-        directory.path().join("platform.toml"),
-        format!(
-            "[interrupts]\nboot-hart = 0\nharts = {:?}\n",
-            (0..harts).collect::<Vec<_>>()
-        ),
-    )
-    .expect("the platform facts are written");
-    try_render(directory.path())
+    directory
+        .put(
+            &at("platform.toml"),
+            format!(
+                "[interrupts]\nboot-hart = 0\nharts = {:?}\n",
+                (0..harts).collect::<Vec<_>>()
+            )
+            .as_bytes(),
+        )
+        .expect("the platform facts are written");
+    try_render(&directory)
 }
 
 #[test]
@@ -2707,9 +2727,9 @@ fn a_complete_dictionary_has_no_conversion_into_a_number() {
 /// The model's load error of the fixture with `edits`.
 fn model_rejection(edits: &[(&str, &str, &str)]) -> String {
     let directory = edited(edits);
-    let evidence = RegisterEvidenceSet::load_all(&[directory.path().join("evidence.toml")])
+    let evidence = RegisterEvidenceSet::load_all(&directory, &[at("evidence.toml")])
         .expect("the fixture evidence loads");
-    match ChipModel::load(&directory.path().join("chip.toml"), &evidence) {
+    match ChipModel::load(&directory, &at("chip.toml"), &evidence) {
         Ok(_) => panic!("the edited fixture loads"),
         Err(error) => error.to_string(),
     }

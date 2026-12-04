@@ -9,7 +9,11 @@ pub struct Geometry {
     pub boot_hart: u32,
 }
 
-pub(super) fn count(base: &Path, file: Option<&str>) -> Result<Option<Geometry>, Error> {
+pub(super) fn count(
+    fs: &dyn oer_tools_os_durable::FileSystem,
+    base: &Path,
+    file: Option<&str>,
+) -> Result<Option<Geometry>, Error> {
     let Some(file) = file else { return Ok(None) };
     let path = base.join(file);
     #[derive(Deserialize)]
@@ -22,8 +26,8 @@ pub(super) fn count(base: &Path, file: Option<&str>) -> Result<Option<Geometry>,
         harts: Vec<u32>,
         boot_hart: u32,
     }
-    let text = std::fs::read_to_string(&path)
-        .map_err(|e| Error::new(&path, "harts", ErrorKind::Read(e)))?;
+    let text =
+        crate::read_text(fs, &path).map_err(|e| Error::new(&path, "harts", ErrorKind::Read(e)))?;
     let platform: Platform = toml_edit::de::from_str(&text)
         .map_err(|e| Error::new(&path, "harts", ErrorKind::Parse(e.to_string())))?;
     let n = u32::try_from(platform.interrupts.harts.len())
@@ -259,13 +263,15 @@ mod tests {
 
     #[test]
     fn boot_hart_is_required_and_uses_the_platform_key() {
-        let directory = tempfile::tempdir().unwrap();
-        let path = directory.path().join("platform.toml");
-        std::fs::write(&path, "[interrupts]\nharts = [0, 1, 2]\n").unwrap();
-        let error = count(directory.path(), Some("platform.toml")).unwrap_err();
+        let fs = oer_tools_os_durable::Memory::new();
+        let directory = Path::new("/registers");
+        let path = directory.join("platform.toml");
+        fs.put(&path, b"[interrupts]\nharts = [0, 1, 2]\n").unwrap();
+        let error = count(&fs, directory, Some("platform.toml")).unwrap_err();
         assert!(error.to_string().contains("boot-hart"), "{error}");
-        std::fs::write(&path, "[interrupts]\nharts = [0, 1, 2]\nboot-hart = 2\n").unwrap();
-        let geometry = count(directory.path(), Some("platform.toml"))
+        fs.put(&path, b"[interrupts]\nharts = [0, 1, 2]\nboot-hart = 2\n")
+            .unwrap();
+        let geometry = count(&fs, directory, Some("platform.toml"))
             .unwrap()
             .unwrap();
         assert_eq!(geometry.boot_hart, 2);

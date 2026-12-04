@@ -70,14 +70,15 @@ pub struct ChipPolicy {
 }
 
 impl ChipPolicy {
-    /// Load the policy at `path` over `model` and check every rule. Every
-    /// `sources` entry must be an ID of `evidence`.
+    /// Load the policy at `path` in `fs` over `model` and check every rule.
+    /// Every `sources` entry must be an ID of `evidence`.
     pub fn load(
+        fs: &dyn oer_tools_os_durable::FileSystem,
         path: &Path,
         model: &ChipModel,
         evidence: &RegisterEvidenceSet,
     ) -> Result<Self, Error> {
-        let text = std::fs::read_to_string(path)
+        let text = crate::read_text(fs, path)
             .map_err(|error| Error::new(path, "", ErrorKind::Read(error)))?;
         let mut file: PolicyFile = toml_edit::de::from_str(&text)
             .map_err(|error| Error::new(path, "", ErrorKind::Parse(error.to_string())))?;

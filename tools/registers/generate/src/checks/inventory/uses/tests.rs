@@ -774,38 +774,23 @@ fn coverage_and_assumptions_survive_the_report() {
 }
 
 #[test]
-fn violations_are_errors_after_both_reports_are_written() {
+fn violations_are_errors_beside_both_reports() {
     let report = run(vec![constant(1)], Some(0), 0);
-    let directory = tempfile::tempdir().expect("test report directory");
-    let error = crate::checks::inventory::run::write_report(
-        directory.path(),
-        "fixture",
-        &report,
-        &resources(),
-    )
-    .expect_err("absent-bit use fails the check");
+    let violated = reports(&report, &resources());
+    let error = violated
+        .verdict
+        .expect_err("absent-bit use fails the check");
     assert!(
-        error
-            .to_string()
-            .contains("vendor uses reserved or absent bits")
+        error.contains("vendor uses reserved or absent bits"),
+        "{error}"
     );
-    assert!(
-        std::fs::read_to_string(directory.path().join("report.txt"))
-            .expect("text report")
-            .contains("VIOLATION")
-    );
-    let json: Value = serde_json::from_str(
-        &std::fs::read_to_string(directory.path().join("report.json")).expect("JSON report"),
-    )
-    .expect("valid report JSON");
+    assert!(error.contains("/reports/report.txt"), "{error}");
+    assert!(violated.text.contains("VIOLATION"));
+    let json: Value = serde_json::from_str(&violated.json).expect("valid report JSON");
     assert_eq!(json["check"]["words"][0]["violation_bits"], 1);
-    crate::checks::inventory::run::write_report(
-        directory.path(),
-        "fixture",
-        &run(vec![constant(0)], None, 0),
-        &resources(),
-    )
-    .expect("unknown alone is not a use violation");
+    reports(&run(vec![constant(0)], None, 0), &resources())
+        .verdict
+        .expect("unknown alone is not a use violation");
 }
 
 #[test]
@@ -912,18 +897,11 @@ fn signature_conflicts_fail_only_after_complete_reports_are_written() {
             },
         })
         .to_vec();
-    let directory = tempfile::tempdir().unwrap();
-    let error = crate::checks::inventory::run::write_report(
-        directory.path(),
-        "fixture",
-        &report,
-        &resources(),
-    )
-    .unwrap_err();
-    assert!(error.to_string().contains("2 signature conflicts"));
-    let json: Value =
-        serde_json::from_slice(&std::fs::read(directory.path().join("report.json")).unwrap())
-            .unwrap();
+    let reports = reports(&report, &resources());
+    let error = reports.verdict.unwrap_err();
+    assert!(error.contains("2 signature conflicts"), "{error}");
+    assert!(error.contains("/reports/report.json"), "{error}");
+    let json: Value = serde_json::from_str(&reports.json).unwrap();
     assert_eq!(
         json["check"]["corpus"]["summary"]["signature_conflicts"]
             .as_array()
@@ -931,7 +909,7 @@ fn signature_conflicts_fail_only_after_complete_reports_are_written() {
             .len(),
         2
     );
-    let text = std::fs::read_to_string(directory.path().join("report.txt")).unwrap();
+    let text = reports.text;
     assert!(text.contains("SIGNATURE CONFLICT function synthetic"));
     assert!(text.contains("entry a0") && text.contains("entry a1"));
 }
@@ -977,12 +955,9 @@ fn rom_header_diagnostics_do_not_fail_the_inventory() {
                 ),
             },
         );
-    let directory = tempfile::tempdir().unwrap();
-    crate::checks::inventory::run::write_report(directory.path(), "fixture", &report, &resources())
-        .unwrap();
-    let json: Value =
-        serde_json::from_slice(&std::fs::read(directory.path().join("report.json")).unwrap())
-            .unwrap();
+    let reports = reports(&report, &resources());
+    reports.verdict.unwrap();
+    let json: Value = serde_json::from_str(&reports.json).unwrap();
     assert_eq!(
         json["check"]["corpus"]["summary"]["rom_signature_diagnostic_count"],
         1
@@ -991,10 +966,25 @@ fn rom_header_diagnostics_do_not_fail_the_inventory() {
         json["check"]["corpus"]["summary"]["rom_signature_diagnostics"][0]["register"],
         12
     );
-    let text = std::fs::read_to_string(directory.path().join("report.txt")).unwrap();
+    let text = reports.text;
     assert!(text.contains("ROM/HEADER synthetic_rom"));
     assert!(text.contains("Exact"));
     assert!(text.contains("UNAVAILABLE ROM SUMMARY large_synthetic_rom"));
+}
+
+/// The reports of `report` on the fixture chip, for the directory
+/// `/reports`.
+fn reports(
+    report: &crate::checks::inventory::uses::Report,
+    resources: &oer_tools_analysis_riscv_model::AnalysisResources,
+) -> crate::checks::inventory::run::Reports {
+    crate::checks::inventory::run::reports(
+        std::path::Path::new("/reports"),
+        "fixture",
+        report,
+        resources,
+    )
+    .expect("the reports render")
 }
 
 fn resources() -> oer_tools_analysis_riscv_model::AnalysisResources {
@@ -1034,17 +1024,9 @@ fn independent_input_limits_are_summed_and_retained_in_inventory_json() {
     }
     let mut resources = resources();
     *resources.limited = total;
-    let directory = tempfile::tempdir().unwrap();
-    crate::checks::inventory::run::write_report(
-        directory.path(),
-        "fixture",
-        &run(vec![], None, 0),
-        &resources,
-    )
-    .unwrap();
-    let json: Value =
-        serde_json::from_slice(&std::fs::read(directory.path().join("report.json")).unwrap())
-            .unwrap();
+    let reports = reports(&run(vec![], None, 0), &resources);
+    reports.verdict.unwrap();
+    let json: Value = serde_json::from_str(&reports.json).unwrap();
     assert_eq!(json["schema"], 2);
     let limited = &json["analysis_resources"]["limited"];
     assert_eq!(limited["functions"], 2);

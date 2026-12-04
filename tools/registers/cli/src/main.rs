@@ -79,11 +79,23 @@ fn run(parent: oer_tools_os_process::Parent) -> oer_tools_registers_generate::Re
     let ctx = oer_tools_repository_checkout::Checkout::discover("registers")?;
     match Cli::parse().command {
         Command::Validate { chip } => {
-            oer_tools_registers_generate::validate(&ctx.root, &chip)?;
+            oer_tools_registers_generate::validate(&oer_tools_os_durable::Host, &ctx.root, &chip)?;
             println!("register model of {chip} valid");
         }
         Command::Generate { chip, check } => {
-            oer_tools_registers_generate::generate(parent, &ctx.root, &chip, check)?;
+            // rustfmt formats the whole PAC well within a minute.
+            let deadline = oer_tools_os_process::deadline::Deadline::after(
+                std::time::Instant::now(),
+                std::time::Duration::from_secs(60),
+            );
+            oer_tools_registers_generate::generate(
+                parent,
+                &oer_tools_os_durable::Host,
+                &ctx.root,
+                &chip,
+                check,
+                deadline,
+            )?;
             println!(
                 "register outputs of {chip} {}",
                 if check { "verified" } else { "written" }

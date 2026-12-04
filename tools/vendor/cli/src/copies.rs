@@ -647,7 +647,8 @@ pub fn run(root: &Path, chip: &str, budget: &Budget) -> Result<()> {
     }
     let unbuilt_images = oer_tools_pins_artifacts::artifacts::unbuilt_firmware(root, chip)?;
     // The MMIO windows: every instance of the chip root.
-    let model = oer_tools_registers_model::Chip::load(root, chip)?.model;
+    let model =
+        oer_tools_registers_model::Chip::load(&oer_tools_os_durable::Host, root, chip)?.model;
     let windows = model
         .instances()
         .iter()

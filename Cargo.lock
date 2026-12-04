@@ -3022,6 +3022,7 @@ name = "oer-tools-registers-cli"
 version = "0.1.0"
 dependencies = [
  "clap",
+ "oer-tools-os-durable",
  "oer-tools-os-process",
  "oer-tools-registers-generate",
  "oer-tools-repository-checkout",
@@ -3052,10 +3053,10 @@ dependencies = [
  "oer-tools-os-durable",
  "oer-tools-os-process",
  "oer-tools-pins-artifacts",
- "oer-tools-registers-contracts",
  "oer-tools-registers-model",
  "oer-tools-repository-checkout",
  "oer-tools-repository-toolchain",
+ "rustix",
  "serde",
  "serde_json",
  "tempfile",
@@ -3067,6 +3068,7 @@ name = "oer-tools-registers-model"
 version = "0.1.0"
 dependencies = [
  "oer-chips-family-facts",
+ "oer-tools-os-durable",
  "oer-tools-registers-contracts",
  "serde",
  "syn 2.0.119",
@@ -3117,6 +3119,10 @@ dependencies = [
  "cargo-platform",
  "oer-tools-image-build",
  "oer-tools-os-durable",
+ "oer-tools-os-process",
+ "oer-tools-registers-contracts",
+ "oer-tools-registers-generate",
+ "oer-tools-registers-model",
  "proc-macro2",
  "syn 2.0.119",
  "toml",

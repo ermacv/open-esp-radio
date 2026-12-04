@@ -47,6 +47,8 @@
 
 use std::path::{Path, PathBuf};
 
+use oer_tools_os_durable::FileSystem;
+use oer_tools_os_process::deadline::Deadline;
 use oer_tools_registers_model::Chip;
 
 pub mod checks;
@@ -73,28 +75,35 @@ impl Outputs {
     }
 }
 
-/// Load `chip`'s model and policy below the checkout `root`, checking every
-/// rule of both, and render the PAC in memory: a policy record that renders
-/// nothing is refused there.
-pub fn validate(root: &Path, chip: &str) -> Result<()> {
-    let chip = Chip::load(root, chip)?;
-    let policy = chip.policy()?;
+/// Load `chip`'s model and policy below the checkout `root` in `fs`,
+/// checking every rule of both, and render the PAC in memory: a policy
+/// record that renders nothing is refused there.
+pub fn validate(fs: &dyn FileSystem, root: &Path, chip: &str) -> Result<()> {
+    let chip = Chip::load(fs, root, chip)?;
+    let policy = chip.policy(fs)?;
     oer_tools_registers_model::chip_render::render(&chip.model, &policy)?;
     Ok(())
 }
 
-/// Render every output of `chip` and write them, or with `check` compare
-/// them with the files as they are. Nothing is written unless every output
-/// renders. `rustfmt` starts under `parent`.
-pub fn generate(
+/// The outputs of a chip's register model as the generator writes them.
+pub struct Rendered {
+    /// The thin PAC's generated module, formatted.
+    pub pac: String,
+    /// The linker fragment of the chip's images.
+    pub linker: String,
+}
+
+/// Render every output of `chip` from its model below the checkout `root`
+/// in `fs`. `rustfmt` starts under `parent` and must end by `deadline`.
+pub fn render(
     parent: oer_tools_os_process::Parent,
+    fs: &dyn FileSystem,
     root: &Path,
     chip: &str,
-    check: bool,
-) -> Result<()> {
-    let outputs = Outputs::of(root, chip);
-    let loaded = Chip::load(root, chip)?;
-    let policy = loaded.policy()?;
+    deadline: Deadline,
+) -> Result<Rendered> {
+    let loaded = Chip::load(fs, root, chip)?;
+    let policy = loaded.policy(fs)?;
     let rust = oer_tools_registers_model::chip_render::render(&loaded.model, &policy)?;
     let pac = host::format(
         parent,
@@ -103,9 +112,30 @@ pub fn generate(
              // chips/{chip}/registers; do not edit.\n\n{rust}"
         ),
         "2024",
+        deadline,
     )?;
     let linker = oer_tools_registers_model::chip_render::dma_window(&loaded.model)?;
-    let pac_path = host::destination(&outputs.pac)?;
-    let linker_path = host::destination(&outputs.linker)?;
-    host::publish(&[(&pac_path, pac), (&linker_path, linker)], check)
+    Ok(Rendered { pac, linker })
+}
+
+/// Render every output of `chip` ([`render`]) and write them in `fs`, or
+/// with `check` compare them with the files as they are. Nothing is
+/// written unless every output renders.
+pub fn generate(
+    parent: oer_tools_os_process::Parent,
+    fs: &dyn FileSystem,
+    root: &Path,
+    chip: &str,
+    check: bool,
+    deadline: Deadline,
+) -> Result<()> {
+    let outputs = Outputs::of(root, chip);
+    let rendered = render(parent, fs, root, chip, deadline)?;
+    let pac_path = host::destination(fs, &outputs.pac)?;
+    let linker_path = host::destination(fs, &outputs.linker)?;
+    host::publish(
+        fs,
+        &[(&pac_path, rendered.pac), (&linker_path, rendered.linker)],
+        check,
+    )
 }

@@ -20,10 +20,17 @@ cargo registers generate --chip esp32s31 --check
 | `chips/<chip>/pac/src/generated.rs` | The thin PAC (`chip_render::render`): typed blocks, field accessors, value domains, typed pointers, interrupt sources, instances, ownership parts and partitions, the irreducible policy items, memory layouts and the analog-I2C dictionary |
 | `chips/<chip>/platform/layout/linker/dma-window.x` | The DMA window and the low address bits its pointers keep (`chip_render::dma_window`), which the images' link checks DMA storage against |
 
-Every output is rendered before any is written; each file is replaced
-atomically. `--check` writes nothing and fails if an output is missing or
-differs; the crate's test `committed_outputs` runs it for the S31, so the host
-tests fail when a committed output differs from what the model renders. Host tools read the register model itself
+Every output is rendered (`render`) before any is written. Each is written
+to its temporary `.<file>.tmp-<pid>-<n>` beside it, created at 0600, set to
+0644 and synced; only then is each renamed into place and its directory
+synced. A refusal before the first rename leaves the outputs as they were
+and removes the temporaries made. `rustfmt` runs over memory files and must
+end by the deadline the caller gives. `--check` writes nothing and fails if
+an output is missing or differs. The layer test `committed_register_outputs`
+(`tools/test/layers`) renders the S31's outputs and compares them with the
+committed files, so the host tests fail when a committed output differs from
+what the model renders. Every reader and writer takes the file system its
+caller passes: `Host` in production, `Memory` in a test. Host tools read the register model itself
 (`oer_tools_registers_model::Chip::load`), each register's address, width and
 fields from `ChipModel::registers()`.
 

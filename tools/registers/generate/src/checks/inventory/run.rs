@@ -152,51 +152,78 @@ pub fn run(ctx: &Checkout, chip: &str, output: Option<PathBuf>) -> Result<()> {
     write_report(&directory, chip, &report, &resources)
 }
 
-pub(super) fn write_report(
+/// The inventory's two reports and its verdict over them.
+pub(super) struct Reports {
+    /// `report.txt`.
+    pub(super) text: String,
+    /// `report.json`.
+    pub(super) json: String,
+    /// What the inventory answers once both are written: a refusal names
+    /// its report in the directory they are written to.
+    pub(super) verdict: std::result::Result<(), String>,
+}
+
+/// The reports of `report` on `chip`, to be written to `directory`, and
+/// the verdict over them.
+pub(super) fn reports(
+    directory: &Path,
+    chip: &str,
+    report: &inventory::uses::Report,
+    resources: &AnalysisResources,
+) -> Result<Reports> {
+    let text = report.render(chip);
+    let json = serde_json::to_string_pretty(
+        &serde_json::json!({"schema": 2, "analysis_resources": resources, "chip": chip, "check": report}),
+    )?;
+    let summary = &report.corpus.summary;
+    let verdict = if !summary.signature_conflicts.is_empty() {
+        Err(format!(
+            "{} signature conflicts; full report: {}",
+            summary.signature_conflicts.len(),
+            directory.join("report.json").display()
+        ))
+    } else if !summary.signature_audit_incomplete.is_empty() {
+        Err(format!(
+            "{} incomplete signature audits; full report: {}",
+            summary.signature_audit_incomplete.len(),
+            directory.join("report.json").display()
+        ))
+    } else if report.violations() != 0 {
+        Err(format!(
+            "vendor uses reserved or absent bits in {} MMIO words; see {}",
+            report.violations(),
+            directory.join("report.txt").display()
+        ))
+    } else {
+        Ok(())
+    };
+    Ok(Reports {
+        text,
+        json,
+        verdict,
+    })
+}
+
+/// Write the [`reports`] of `report` to `directory`, then answer their
+/// verdict.
+fn write_report(
     directory: &Path,
     chip: &str,
     report: &inventory::uses::Report,
     resources: &AnalysisResources,
 ) -> Result<()> {
-    let text = report.render(chip);
-    fs::write(directory.join("report.txt"), &text)?;
-    fs::write(
-        directory.join("report.json"),
-        serde_json::to_string_pretty(
-            &serde_json::json!({"schema": 2, "analysis_resources": resources, "chip": chip, "check": report}),
-        )?,
-    )?;
+    let reports = reports(directory, chip, report, resources)?;
+    fs::write(directory.join("report.txt"), &reports.text)?;
+    fs::write(directory.join("report.json"), &reports.json)?;
     print!(
         "{}",
-        text.lines()
+        reports
+            .text
+            .lines()
             .take(5)
             .map(|l| format!("{l}\n"))
             .collect::<String>()
     );
     println!("report: {}", directory.join("report.txt").display());
-    if !report.corpus.summary.signature_conflicts.is_empty() {
-        return Err(format!(
-            "{} signature conflicts; full report: {}",
-            report.corpus.summary.signature_conflicts.len(),
-            directory.join("report.json").display()
-        )
-        .into());
-    }
-    if !report.corpus.summary.signature_audit_incomplete.is_empty() {
-        return Err(format!(
-            "{} incomplete signature audits; full report: {}",
-            report.corpus.summary.signature_audit_incomplete.len(),
-            directory.join("report.json").display()
-        )
-        .into());
-    }
-    if report.violations() != 0 {
-        return Err(format!(
-            "vendor uses reserved or absent bits in {} MMIO words; see {}",
-            report.violations(),
-            directory.join("report.txt").display()
-        )
-        .into());
-    }
-    Ok(())
+    Ok(reports.verdict?)
 }

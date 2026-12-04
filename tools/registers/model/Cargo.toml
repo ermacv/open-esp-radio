@@ -14,9 +14,11 @@ oer-tools-registers-contracts = { path = "../contracts" }
 serde = { workspace = true, features = ["derive"] }
 toml_edit = { workspace = true, features = ["serde"] }
 thiserror = { workspace = true }
+oer-tools-os-durable = { path = "../../os/durable" }
 syn = { workspace = true, features = ["full"] }
 
 [dev-dependencies]
+oer-tools-os-durable = { path = "../../os/durable", features = ["test-support"] }
 tempfile = { workspace = true }
 
 [lints]
