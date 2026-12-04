@@ -97,9 +97,7 @@ fn git(directory: &Path) -> Program {
 /// Run `command` under `parent` to its end; `what` failed unless it exits
 /// with success.
 fn run(parent: Parent, command: &mut Program, what: &str) -> Result<()> {
-    let mut child = Child::spawn(parent, command)
-        .map_err(|error| format!("{}: {error}", command.get_program().to_string_lossy()))?;
-    if !child.wait()?.success() {
+    if !Child::spawn(parent, command)?.wait()?.success() {
         return Err(format!("{what} failed").into());
     }
     Ok(())

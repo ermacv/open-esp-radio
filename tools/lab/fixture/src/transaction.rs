@@ -1598,8 +1598,8 @@ mod linux {
         Ok(rustix::fs::openat(parent, name, flags, Mode::empty())?.into())
     }
 
-    /// The operator's user identifier, once `id` (started under `parent`)
-    /// and `sudo`'s variables name the same non-root user.
+    /// The operator's user identifier, once `/usr/bin/id` (started under
+    /// `parent`) and `sudo`'s variables name the same non-root user.
     fn verify_operator(parent: oer_tools_os_process::Parent, operator: &str) -> Result<u32> {
         validate_operator(operator)?;
         if !rustix::process::geteuid().is_root() {
@@ -1612,8 +1612,13 @@ mod linux {
         if sudo_uid == 0 {
             return Err("SUDO_UID must identify a non-root operator".into());
         }
-        let named = crate::operator::uid(parent, Path::new(crate::operator::ID), operator)?;
-        if named != Some(sudo_uid.to_string()) {
+        let mut command = oer_tools_os_process::Program::new("/usr/bin/id");
+        command.args(["-u", operator]);
+        let output =
+            oer_tools_os_process::output(parent, &mut command, std::time::Duration::from_secs(5))?;
+        if !output.status.success()
+            || String::from_utf8(output.stdout)?.trim() != sudo_uid.to_string()
+        {
             return Err("SUDO_USER and SUDO_UID do not identify the same operator".into());
         }
         Ok(sudo_uid)

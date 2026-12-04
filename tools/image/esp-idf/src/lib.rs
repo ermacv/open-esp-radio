@@ -240,9 +240,7 @@ fn bash(parent: Parent, script: &str, env: &[(&str, &Path)], log: &Path) -> Resu
         .envs(env.iter().map(|(k, v)| (*k, v.as_os_str())))
         .stdout(file.try_clone()?)
         .stderr(file);
-    let status = oer_tools_os_process::owned::Child::spawn(parent, &mut command)
-        .map_err(|error| format!("bash: {error}"))?
-        .wait()?;
+    let status = oer_tools_os_process::owned::Child::spawn(parent, &mut command)?.wait()?;
     if !status.success() {
         return Err(format!("command failed; see {}", log.display()).into());
     }

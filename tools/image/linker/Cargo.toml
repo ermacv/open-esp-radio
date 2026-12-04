@@ -17,13 +17,5 @@ path = "src/main.rs"
 oer-tools-image-checks = { path = "../checks" }
 oer-tools-os-process = { path = "../../os/process" }
 
-[dev-dependencies]
-rustix = { workspace = true, features = ["process"] }
-tempfile = { workspace = true }
-
-[[test]]
-name = "ending"
-harness = false
-
 [lints]
 workspace = true

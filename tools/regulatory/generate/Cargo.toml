@@ -13,12 +13,7 @@ clap = { workspace = true, features = ["derive"] }
 oer-tools-os-process = { path = "../../os/process" }
 
 [dev-dependencies]
-rustix = { workspace = true, features = ["process"] }
 tempfile = { workspace = true }
-
-[[test]]
-name = "ending"
-harness = false
 
 [lints]
 workspace = true

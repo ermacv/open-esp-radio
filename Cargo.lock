@@ -2747,7 +2747,6 @@ dependencies = [
  "oer-tools-os-process",
  "oer-tools-pins-artifacts",
  "oer-tools-repository-checkout",
- "rustix",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -2770,8 +2769,6 @@ version = "0.1.0"
 dependencies = [
  "oer-tools-image-checks",
  "oer-tools-os-process",
- "rustix",
- "tempfile",
 ]
 
 [[package]]
@@ -3002,7 +2999,6 @@ dependencies = [
  "oer-tools-chip-profile",
  "oer-tools-os-durable",
  "oer-tools-os-process",
- "rustix",
  "serde",
  "tempfile",
  "toml",
@@ -3055,7 +3051,6 @@ dependencies = [
  "oer-tools-registers-model",
  "oer-tools-repository-checkout",
  "oer-tools-repository-toolchain",
- "rustix",
  "serde",
  "serde_json",
  "tempfile",
@@ -3081,7 +3076,6 @@ version = "0.1.0"
 dependencies = [
  "clap",
  "oer-tools-os-process",
- "rustix",
  "tempfile",
 ]
 

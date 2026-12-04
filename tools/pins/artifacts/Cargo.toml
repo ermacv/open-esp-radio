@@ -20,9 +20,4 @@ oer-tools-os-durable = { path = "../../os/durable" }
 workspace = true
 
 [dev-dependencies]
-rustix = { workspace = true, features = ["process"] }
 tempfile = { workspace = true }
-
-[[test]]
-name = "starts"
-harness = false

@@ -55,19 +55,19 @@ fn write(path: &std::path::Path, content: &str, check: bool) -> Result<()> {
     Ok(())
 }
 
-/// The signature tests' recorded compiler trees, relative to the
-/// repository root.
-pub const FIXTURES: &str = "tools/registers/generate/src/signatures/fixtures";
-
 /// Record the signature tests' compiler trees again with `clang` into
-/// `directory` (`cargo registers signature-fixtures` names the checkout's
-/// [`FIXTURES`]). The compiler starts under `parent`.
+/// `src/signatures/fixtures/` of this crate (`cargo registers
+/// signature-fixtures`).
+/// The compiler starts under `parent`.
 pub fn record_fixtures(
     parent: oer_tools_os_process::Parent,
     clang: &std::ffi::OsStr,
-    directory: &std::path::Path,
 ) -> Result<()> {
-    headers::record_cases(parent, clang, directory)
+    headers::record_cases(
+        parent,
+        clang,
+        &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/signatures/fixtures"),
+    )
 }
 
 /// Capture all externally linked named call targets in every pinned binary,
