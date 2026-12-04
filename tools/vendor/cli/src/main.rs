@@ -146,7 +146,7 @@ fn verified_chips(ctx: &Checkout) -> Result<Vec<String>> {
 
 fn provenance(parent: oer_tools_os_process::Parent, ctx: &Checkout, chip: &str) -> Result<()> {
     if !oer_tools_pins_artifacts::artifacts::unfetched(&ctx.root, chip)?.is_empty() {
-        oer_tools_pins_artifacts::artifacts::fetch_vendor_sources(&ctx.root, chip)?;
+        oer_tools_pins_artifacts::artifacts::fetch_vendor_sources(parent, &ctx.root, chip)?;
     }
     oer_tools_vendor_provenance::registry::check(parent, &ctx.root, chip)
 }

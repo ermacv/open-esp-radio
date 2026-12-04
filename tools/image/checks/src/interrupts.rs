@@ -718,6 +718,7 @@ fn reject_unstacked_cores(
 /// empty is one the image's stack policy declares unused, which the image
 /// gate proved at build time; it has no stack to bound.
 pub fn interrupt_stacks(
+    parent: oer_tools_os_process::Parent,
     root: &Path,
     profile: &oer_tools_chip_profile::Profile,
     elf: Vec<u8>,
@@ -738,7 +739,7 @@ pub fn interrupt_stacks(
         }
         contract.harts = harts;
     }
-    interrupt_stacks_of(&Image::of_bytes(root, &profile, elf)?)
+    interrupt_stacks_of(&Image::of_bytes(parent, root, &profile, elf)?)
 }
 
 /// [`interrupt_stacks`] of an analysed runtime image.

@@ -18,6 +18,7 @@
 use crate::{
     Artifact, CACHE, FetchedSource, Manifest, Origin, Source, SourceKind, cache_directory,
 };
+use oer_tools_os_process::{Parent, Program, owned::Child};
 use std::path::{Path, PathBuf};
 
 pub mod conformance;
@@ -121,22 +122,24 @@ fn github(repository: &str) -> Result<&str> {
         .ok_or_else(|| format!("unsupported repository {repository}").into())
 }
 
-pub(crate) fn download(url: &str, destination: &Path) -> Result<()> {
-    if let Some(parent) = destination.parent() {
-        std::fs::create_dir_all(parent)?;
+/// Download `url` into `destination` through a `.partial` file; `curl`
+/// starts under `parent`.
+pub(crate) fn download(parent: Parent, url: &str, destination: &Path) -> Result<()> {
+    if let Some(directory) = destination.parent() {
+        std::fs::create_dir_all(directory)?;
     }
     let partial = destination.with_extension("partial");
-    let status = oer_tools_os_process::command("curl")
-        .args([
-            "--fail",
-            "--silent",
-            "--show-error",
-            "--location",
-            "--output",
-        ])
-        .arg(&partial)
-        .arg(url)
-        .status()?;
+    let mut curl = Program::new("curl");
+    curl.args([
+        "--fail",
+        "--silent",
+        "--show-error",
+        "--location",
+        "--output",
+    ])
+    .arg(&partial)
+    .arg(url);
+    let status = Child::spawn(parent, &mut curl)?.wait()?;
     if !status.success() {
         return Err(after_cleanup(
             format!("download failed: {url}"),
@@ -161,8 +164,15 @@ fn after_cleanup(refusal: String, left: &Path, cleanup: std::io::Result<()>) -> 
 }
 
 /// The artifact of `source` pinned as `pin`, fetched into the checkout's
-/// cache unless it already lies there as pinned.
-fn fetch(root: &Path, artifact: &Artifact, source: &FetchedSource, pin: &str) -> Result<PathBuf> {
+/// cache unless it already lies there as pinned; `curl` and `tar` start
+/// under `parent`.
+fn fetch(
+    parent: Parent,
+    root: &Path,
+    artifact: &Artifact,
+    source: &FetchedSource,
+    pin: &str,
+) -> Result<PathBuf> {
     let directory = cache_directory(&root.join(CACHE), source)?;
     let destination = directory.join(&artifact.path);
     if verified(&destination, pin)? {
@@ -175,6 +185,7 @@ fn fetch(root: &Path, artifact: &Artifact, source: &FetchedSource, pin: &str) ->
     let revision = source.revision.as_deref().unwrap_or_default();
     match source.kind {
         SourceKind::Git => download(
+            parent,
             &format!(
                 "https://raw.githubusercontent.com/{}/{revision}/{}",
                 github(repository)?,
@@ -194,6 +205,7 @@ fn fetch(root: &Path, artifact: &Artifact, source: &FetchedSource, pin: &str) ->
                 .ok_or_else(|| format!("{} lacks `sha256`", source.id))?;
             if !verified(&tarball, expected)? {
                 download(
+                    parent,
                     &format!("{repository}/releases/download/{revision}/{asset}"),
                     &tarball,
                 )?;
@@ -202,13 +214,13 @@ fn fetch(root: &Path, artifact: &Artifact, source: &FetchedSource, pin: &str) ->
                     return Err(format!("{asset}: sha256 {actual}, pinned {expected}").into());
                 }
             }
-            let status = oer_tools_os_process::command("tar")
-                .arg("-xzf")
+            let mut tar = Program::new("tar");
+            tar.arg("-xzf")
                 .arg(&tarball)
                 .arg("-C")
                 .arg(&directory)
-                .arg(&artifact.path)
-                .status()?;
+                .arg(&artifact.path);
+            let status = Child::spawn(parent, &mut tar)?.wait()?;
             if !status.success() {
                 return Err(format!("{asset} lacks member {}", artifact.path).into());
             }
@@ -255,7 +267,8 @@ pub fn unbuilt_firmware(root: &Path, chip: &str) -> Result<Vec<String>> {
 
 /// Fetches every pinned vendor artifact of `chip` into the shared store,
 /// leaving firmware outputs alone; fails when one cannot be fetched as pinned.
-pub fn fetch_vendor_sources(root: &Path, chip: &str) -> Result<()> {
+/// The downloads start under `parent`.
+pub fn fetch_vendor_sources(parent: Parent, root: &Path, chip: &str) -> Result<()> {
     link_store(root, &store()?)?;
     let manifest = Manifest::load(root, chip)?;
     let mut failures = vec![];
@@ -263,7 +276,7 @@ pub fn fetch_vendor_sources(root: &Path, chip: &str) -> Result<()> {
         let Origin::Fetched { source, sha256 } = &artifact.origin else {
             continue;
         };
-        if let Err(error) = fetch(root, artifact, source, sha256) {
+        if let Err(error) = fetch(parent, root, artifact, source, sha256) {
             failures.push(format!("{}: {error}", artifact.id));
         }
     }
@@ -279,9 +292,11 @@ pub fn fetch_vendor_sources(root: &Path, chip: &str) -> Result<()> {
 }
 
 /// The pinned fetched artifact `id` of `chip`, downloaded into the store
-/// first when it is missing or differs from its pin.
-pub fn ensure(root: &Path, chip: &str, id: &str) -> Result<PathBuf> {
+/// first when it is missing or differs from its pin; the download starts
+/// under `parent`.
+pub fn ensure(parent: Parent, root: &Path, chip: &str, id: &str) -> Result<PathBuf> {
     ensure_with_inputs(
+        parent,
         root,
         chip,
         id,
@@ -291,6 +306,7 @@ pub fn ensure(root: &Path, chip: &str, id: &str) -> Result<PathBuf> {
 
 /// Resolve the artifact while recording the pins used by the caller's analysis.
 pub fn ensure_with_inputs(
+    parent: Parent,
     root: &Path,
     chip: &str,
     id: &str,
@@ -302,7 +318,7 @@ pub fn ensure_with_inputs(
     let Origin::Fetched { source, sha256 } = &artifact.origin else {
         return Err(format!("`{id}` is a firmware build output, not a fetched artifact").into());
     };
-    fetch(root, artifact, source, sha256)
+    fetch(parent, root, artifact, source, sha256)
 }
 
 /// The firmware catalog images whose outputs `chip` pins, in pin order:
@@ -375,7 +391,8 @@ fn resolve_manifest(root: &Path, manifest: &Manifest) -> Result<Resolved> {
 
 /// Fetch and verify every artifact of `chip`; report firmware outputs that
 /// are not built. Fails when any fetched artifact is not available as pinned.
-pub fn run(root: &Path, chip: &str, only: &[String]) -> Result<()> {
+/// The downloads start under `parent`.
+pub fn run(parent: Parent, root: &Path, chip: &str, only: &[String]) -> Result<()> {
     link_store(root, &store()?)?;
     let manifest = Manifest::load(root, chip)?;
     let artifacts = selected(manifest.artifact.clone(), only)?;
@@ -395,7 +412,7 @@ pub fn run(root: &Path, chip: &str, only: &[String]) -> Result<()> {
                 }
                 Ok(path)
             }
-            Origin::Fetched { source, sha256 } => fetch(root, artifact, source, sha256),
+            Origin::Fetched { source, sha256 } => fetch(parent, root, artifact, source, sha256),
         };
         match result {
             Ok(path) => println!("{:<16} {}", artifact.id, path.display()),

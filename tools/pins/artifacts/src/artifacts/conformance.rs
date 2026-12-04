@@ -5,6 +5,7 @@
 //! verified against its SHA-256. Both live in the host-wide store
 //! ([`crate::artifacts::store`]) like every other pinned input.
 
+use oer_tools_os_process::{Parent, Program, owned::Child};
 use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
@@ -87,14 +88,16 @@ pub fn inputs(root: &Path) -> Result<Inputs> {
     Ok(inputs)
 }
 
-fn git(directory: &Path) -> std::process::Command {
-    let mut command = oer_tools_os_process::command("git");
+fn git(directory: &Path) -> Program {
+    let mut command = Program::new("git");
     command.arg("-C").arg(directory);
     command
 }
 
-fn run(command: &mut std::process::Command, what: &str) -> Result<()> {
-    if !command.status()?.success() {
+/// Run `command` under `parent` to its end; `what` failed unless it exits
+/// with success.
+fn run(parent: Parent, command: &mut Program, what: &str) -> Result<()> {
+    if !Child::spawn(parent, command)?.wait()?.success() {
         return Err(format!("{what} failed").into());
     }
     Ok(())
@@ -124,8 +127,9 @@ fn fetch_arch_test(
     let staging = destination.with_extension("partial");
     clear(&staging)?;
     std::fs::create_dir_all(&staging)?;
-    run(git(&staging).arg("init").arg("--quiet"), "git init")?;
+    run(parent, git(&staging).arg("init").arg("--quiet"), "git init")?;
     run(
+        parent,
         git(&staging).args(["remote", "add", "origin", &arch.repository]),
         "git remote add",
     )?;
@@ -136,12 +140,14 @@ fn fetch_arch_test(
             .map(|suite| format!("riscv-test-suite/rv32i_m/{}", suite.name)),
     );
     run(
+        parent,
         git(&staging)
             .args(["sparse-checkout", "set", "--no-cone"])
             .args(&paths),
         "git sparse-checkout",
     )?;
     run(
+        parent,
         git(&staging)
             .args([
                 "fetch",
@@ -155,6 +161,7 @@ fn fetch_arch_test(
         "git fetch of the arch-test revision",
     )?;
     run(
+        parent,
         git(&staging).args(["checkout", "--quiet", "FETCH_HEAD"]),
         "git checkout",
     )?;
@@ -181,18 +188,20 @@ fn fetch_arch_test(
 
 /// Download the Sail release archive, verify it and unpack it into
 /// `directory`.
-fn fetch_sail(sail: &Sail, directory: &Path) -> Result<()> {
+/// `curl` and `tar` start under `parent`.
+fn fetch_sail(parent: Parent, sail: &Sail, directory: &Path) -> Result<()> {
     let staging = directory.with_extension("partial");
     clear(&staging)?;
     std::fs::create_dir_all(&staging)?;
     let archive = staging.join("sail.tar.gz");
-    crate::artifacts::download(&sail.url, &archive)?;
+    crate::artifacts::download(parent, &sail.url, &archive)?;
     let actual = oer_tools_os_durable::sha256_file(&archive)?;
     if actual != sail.sha256 {
         return Err(format!("{}: sha256 {actual}, pinned {}", sail.url, sail.sha256).into());
     }
     run(
-        oer_tools_os_process::command("tar")
+        parent,
+        Program::new("tar")
             .arg("-xzf")
             .arg(&archive)
             .arg("-C")
@@ -214,7 +223,11 @@ pub fn fetch(parent: oer_tools_os_process::Parent, root: &Path) -> Result<Inputs
         fetch_arch_test(parent, &pin.arch_test, &inputs.arch_test)?;
     }
     if !inputs.sail.is_file() {
-        fetch_sail(&pin.sail, &store.join("sail-riscv").join(&pin.sail.sha256))?;
+        fetch_sail(
+            parent,
+            &pin.sail,
+            &store.join("sail-riscv").join(&pin.sail.sha256),
+        )?;
         if !inputs.sail.is_file() {
             return Err(format!("the Sail archive holds no {}", pin.sail.binary).into());
         }

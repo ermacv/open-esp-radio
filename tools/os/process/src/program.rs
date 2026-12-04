@@ -73,8 +73,7 @@ pub(crate) enum Base {
 
 /// A program with its arguments, environment, directory and standard
 /// streams. Every program starts as the leader of
-/// a process group of its own, with the operation context
-/// ([`crate::Context`]) removed from its environment.
+/// a process group of its own.
 #[derive(Debug)]
 pub struct Program {
     pub(crate) program: OsString,
@@ -90,15 +89,13 @@ pub struct Program {
 
 impl Program {
     /// `program`, found as `std`'s `Command` finds it, with the tool's
-    /// streams and environment, the operation context removed.
+    /// streams and environment.
     pub fn new(program: impl AsRef<OsStr>) -> Self {
-        let mut vars = BTreeMap::new();
-        vars.insert(OsString::from(crate::context::ENV), None);
         Self {
             program: program.as_ref().to_owned(),
             args: Vec::new(),
             base: Base::Inherited,
-            vars,
+            vars: BTreeMap::new(),
             current_dir: None,
             stdin: Stream::Inherit,
             stdout: Stream::Inherit,

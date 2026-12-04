@@ -14,9 +14,6 @@ linux-socket = []
 # they turn it on under `[dev-dependencies]`, and no product build does.
 test-support = []
 
-[dependencies]
-serde_json = { workspace = true }
-
 [target.'cfg(unix)'.dependencies]
 signal-hook = { workspace = true }
 libc = { workspace = true }

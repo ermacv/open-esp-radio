@@ -2505,6 +2505,7 @@ dependencies = [
  "oer-tools-analysis-blobray-domain",
  "oer-tools-analysis-riscv-lift",
  "oer-tools-analysis-riscv-model",
+ "oer-tools-os-process",
  "oer-tools-pins-artifacts",
  "serde",
  "serde_json",
@@ -2745,6 +2746,7 @@ name = "oer-tools-image-linker"
 version = "0.1.0"
 dependencies = [
  "oer-tools-image-checks",
+ "oer-tools-os-process",
 ]
 
 [[package]]
@@ -2957,7 +2959,6 @@ version = "0.1.0"
 dependencies = [
  "libc",
  "rustix",
- "serde_json",
  "signal-hook",
  "tempfile",
 ]
@@ -3053,6 +3054,7 @@ name = "oer-tools-regulatory-generate"
 version = "0.1.0"
 dependencies = [
  "clap",
+ "oer-tools-os-process",
  "tempfile",
 ]
 

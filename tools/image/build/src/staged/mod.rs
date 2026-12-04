@@ -166,18 +166,21 @@ pub(crate) fn build(
     }
     if let Some(checks) = &spec.checks {
         let outcome = checks
-            .bootstrap(&crate::CheckInput {
-                root,
-                profile,
-                policy: &policy,
-                elf: &bootstrap_elf,
-                flat: None,
-                output: &output,
-                task_stack_proven: false,
-                critical_section_hart,
-                stage_two_elf: Some(&runtime_elf),
-                panics: Some(panics),
-            })
+            .bootstrap(
+                parent,
+                &crate::CheckInput {
+                    root,
+                    profile,
+                    policy: &policy,
+                    elf: &bootstrap_elf,
+                    flat: None,
+                    output: &output,
+                    task_stack_proven: false,
+                    critical_section_hart,
+                    stage_two_elf: Some(&runtime_elf),
+                    panics: Some(panics),
+                },
+            )
             .map_err(|error| log.failed("bootstrap checks", error))?;
         if let Some(measured) = &outcome.sizes {
             sizes.elfs.insert("bootstrap".into(), measured.clone());
