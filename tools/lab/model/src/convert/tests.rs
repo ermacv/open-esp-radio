@@ -1,5 +1,6 @@
 use super::*;
 
+/// The keys of `table`, for a test that compares sections.
 fn keys(table: &toml_edit::Table) -> Vec<&str> {
     table.iter().map(|(key, _)| key).collect()
 }
