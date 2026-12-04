@@ -67,6 +67,10 @@ pub fn build_plan(
 }
 
 /// Prepare `provider`'s bundle; its helpers and Git start under `parent`.
+/// The bundle is written plainly into its directory, named by its
+/// generation. One there is an earlier run's: whole, it is kept; cut short
+/// or changed, it is removed and written again. An error removes the part
+/// this run wrote.
 pub fn prepare(parent: Parent, root: &Path, provider: Provider, operator: &str) -> Result<PathBuf> {
     validate_operator(operator)?;
     let output = root.join("target/lab/fixture-install");
@@ -78,11 +82,6 @@ pub fn prepare(parent: Parent, root: &Path, provider: Provider, operator: &str) 
     )?;
 
     let source = source_identity(parent, root)?;
-    let temporary = tempfile::Builder::new()
-        .prefix(&format!("{}-", provider.as_str()))
-        .tempdir_in(&output)?;
-    let artifact_directory = temporary.path().join("artifacts");
-    fs::create_dir(&artifact_directory)?;
     let mut artifacts = Vec::new();
     for spec in provider.artifact_specs() {
         let source_path = root.join(spec.source);
@@ -99,10 +98,7 @@ pub fn prepare(parent: Parent, root: &Path, provider: Provider, operator: &str) 
             )
             .into());
         }
-        let destination = artifact_directory.join(spec.name);
-        copy_and_hash(&source_path, &destination)?;
-        fs::set_permissions(&destination, fs::Permissions::from_mode(spec.mode))?;
-        let bytes = fs::read(&destination)?;
+        let bytes = fs::read(&source_path)?;
         artifacts.push(Artifact {
             role: spec.role,
             file_name: spec.name.to_owned(),
@@ -112,8 +108,6 @@ pub fn prepare(parent: Parent, root: &Path, provider: Provider, operator: &str) 
             mode: spec.mode,
         });
     }
-    validate_prepared_contract(parent, provider, &artifact_directory, &artifacts)?;
-
     let mut bundle = Bundle {
         schema: BUNDLE_SCHEMA,
         provider,
@@ -125,17 +119,70 @@ pub fn prepare(parent: Parent, root: &Path, provider: Provider, operator: &str) 
         artifacts,
     };
     bundle.generation = bundle_identity(&bundle)?;
-    let final_directory = output.join(provider.as_str()).join(&bundle.generation);
+    let bundles = output.join(provider.as_str());
+    let final_directory = bundles.join(&bundle.generation);
     if final_directory.exists() {
-        validate_existing_bundle(parent, &final_directory, &bundle)?;
-        lock.release()?;
-        return Ok(final_directory);
+        match validate_existing_bundle(parent, &final_directory, &bundle) {
+            Ok(()) => {
+                lock.release()?;
+                return Ok(final_directory);
+            }
+            Err(error) => {
+                eprintln!(
+                    "fixture: writing the bundle {} again: {error}",
+                    final_directory.display()
+                );
+                fs::remove_dir_all(&final_directory)?;
+            }
+        }
     }
-    fs::create_dir_all(final_directory.parent().expect("generation parent"))?;
-    write_json(&temporary.path().join("bundle.json"), &bundle)?;
-    fs::rename(temporary.keep(), &final_directory)?;
+    fs::create_dir_all(&bundles)?;
+    fs::create_dir(&final_directory)?;
+    if let Err(error) = write_bundle(parent, root, &final_directory, &bundle) {
+        return Err(match fs::remove_dir_all(&final_directory) {
+            Ok(()) => error,
+            Err(removal) => format!(
+                "{error}; the bundle it began, {}, was not removed: {removal}",
+                final_directory.display()
+            )
+            .into(),
+        });
+    }
     lock.release()?;
     Ok(final_directory)
+}
+
+/// Write `bundle`, prepared from the checkout at `root`, into its new
+/// `directory`: each artifact copied and checked against the digest the
+/// bundle names, the helpers' contracts checked, then the manifest.
+fn write_bundle(parent: Parent, root: &Path, directory: &Path, bundle: &Bundle) -> Result<()> {
+    let artifact_directory = directory.join("artifacts");
+    fs::create_dir(&artifact_directory)?;
+    for (spec, artifact) in bundle
+        .provider
+        .artifact_specs()
+        .iter()
+        .zip(&bundle.artifacts)
+    {
+        let source_path = root.join(spec.source);
+        let destination = artifact_directory.join(spec.name);
+        let (size, digest) = copy_and_hash(&source_path, &destination)?;
+        if size != artifact.size_bytes || digest != artifact.sha256 {
+            return Err(format!(
+                "prepared artifact changed during preparation: {}",
+                source_path.display()
+            )
+            .into());
+        }
+        fs::set_permissions(&destination, fs::Permissions::from_mode(spec.mode))?;
+    }
+    validate_prepared_contract(
+        parent,
+        bundle.provider,
+        &artifact_directory,
+        &bundle.artifacts,
+    )?;
+    write_json(&directory.join("bundle.json"), bundle)
 }
 
 fn validate_prepared_contract(
@@ -302,10 +349,13 @@ fn bundle_identity(bundle: &Bundle) -> Result<String> {
     )?))
 }
 
-fn copy_and_hash(source: &Path, destination: &Path) -> Result<String> {
+/// Copy `source` to the new file `destination`: the bytes copied and
+/// their digest.
+fn copy_and_hash(source: &Path, destination: &Path) -> Result<(u64, String)> {
     let mut source = File::open(source)?;
     let mut destination = File::create(destination)?;
     let mut digest = Sha256::new();
+    let mut size = 0_u64;
     let mut buffer = [0_u8; 64 * 1024];
     loop {
         let count = source.read(&mut buffer)?;
@@ -314,16 +364,15 @@ fn copy_and_hash(source: &Path, destination: &Path) -> Result<String> {
         }
         destination.write_all(&buffer[..count])?;
         digest.update(&buffer[..count]);
+        size += count as u64;
     }
-    destination.sync_all()?;
-    Ok(format!("{:x}", digest.finalize()))
+    Ok((size, format!("{:x}", digest.finalize())))
 }
 
 fn write_json(path: &Path, value: &impl serde::Serialize) -> Result<()> {
     let mut file = File::create(path)?;
     serde_json::to_writer_pretty(&mut file, value)?;
     file.write_all(b"\n")?;
-    file.sync_all()?;
     Ok(())
 }
 

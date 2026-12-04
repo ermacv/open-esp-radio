@@ -88,10 +88,18 @@ fn now() -> Result<u64> {
         rustix::time::clock_gettime(rustix::time::ClockId::Boottime).tv_sec,
     )?)
 }
+/// Write `bytes` to `path` plainly, a file of root alone (mode 0600). A
+/// reader that reads it while it is written may see a part, which does not
+/// parse and fails that read.
 fn write_private(path: impl AsRef<Path>, bytes: &[u8]) -> Result<()> {
-    let mut tmp = tempfile::NamedTempFile::new_in(STATE)?;
-    tmp.write_all(bytes)?;
-    tmp.persist(path)?;
+    use std::os::unix::fs::OpenOptionsExt as _;
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(path)?;
+    file.write_all(bytes)?;
     Ok(())
 }
 fn remove(path: impl AsRef<Path>) -> Result<()> {

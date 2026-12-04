@@ -100,13 +100,21 @@ service's flash and for `cargo stand lease --flashed`; `Journal::record_by`
 records every other change and refuses a flash. The board image store's
 receipts decide what a board currently carries. The JSON-lines files keep
 their newest 2000 records once they exceed 1 MiB. A record is committed by
-its newline: a write cut short leaves a torn tail, which the next append,
-trim or rename of an owner cuts off and keeps beside the file as
+its newline. In the board journal a write cut short leaves a torn tail,
+which its next append or trim cuts off and keeps beside the file as
 `<file>.torn-at-<offset>-<unix ms>`; the service reports each cut on its
-standard error. The board journal's appends are
-synced, under its lock `board.lock`; the history's are not, and its one
-writer is the service. The newest flash is read strictly, a committed
-line that does not parse failing it; history views skip such lines.
+standard error. The board journal's appends are synced, under its lock
+`board.lock`. The history is written plainly by its one writer, the
+service: a line cut short is glued to the next record, and history views
+skip the line that does not parse. The newest flash is read strictly, a
+committed line that does not parse failing it.
+
+`service.json` and `owners.json` are written plainly, in place. A
+`service.json` cut short does not parse and refuses the service's start,
+never read as a new state. `owners.json` is written under `owners.lock`
+and read without it: a lookup that reads it while it is written fails and
+is run again; one cut short is refused with its remedy, to remove it and
+register each checkout again, since it is the registry's only copy.
 
 ## Limitations
 

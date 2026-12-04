@@ -143,7 +143,16 @@ impl Scheduler {
     ) -> crate::Result<(Self, Resumed)> {
         let state = match fs.read(path) {
             Ok(bytes) => {
-                let value: serde_json::Value = serde_json::from_slice(&bytes)?;
+                // A save cut short leaves a part: the state's only copy, so
+                // its start is refused and a person decides.
+                let value: serde_json::Value = serde_json::from_slice(&bytes).map_err(|error| {
+                    format!(
+                        "{} does not parse ({error}); it is the service's only state: \
+                             repair it, or remove it to start with no balances, maintenance \
+                             or readiness",
+                        path.display()
+                    )
+                })?;
                 let schema = value.get("schema").cloned().unwrap_or_default();
                 if schema.as_u64() != Some(u64::from(STATE_SCHEMA)) {
                     return Err(crate::state::unreadable(path, &schema).into());
@@ -156,22 +165,17 @@ impl Scheduler {
         Ok(Self::resume(state, stand, now_ms))
     }
 
-    /// Persist the state at `path` of `fs`, atomically.
+    /// Persist the state at `path` of `fs`, in a directory that exists,
+    /// written plainly: a save cut short leaves a part, which
+    /// [`Scheduler::open`] refuses.
     pub fn save(&self, fs: &dyn FileSystem, path: &Path) -> crate::Result<()> {
-        oer_tools_os_durable::atomic_write(
+        oer_tools_os_durable::write(
             fs,
             path,
             &serde_json::to_vec_pretty(&self.state)?,
             oer_tools_os_durable::NEW_FILE_MODE,
         )
-        .map_err(|error| match error {
-            // Not replaced, or replaced and not known to be durable: either
-            // fails this call.
-            error @ (oer_tools_os_durable::ReplaceError::NotReplaced(_)
-            | oer_tools_os_durable::ReplaceError::NotKnownDurable(_)) => {
-                Box::<dyn std::error::Error + Send + Sync>::from(error)
-            }
-        })?;
+        .map_err(|error| format!("write {}: {error}", path.display()))?;
         Ok(())
     }
 

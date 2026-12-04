@@ -88,17 +88,28 @@ fn a_queue_with_leases_held_is_not_imported() {
 
 #[test]
 fn an_import_that_cannot_write_its_state_leaves_the_previous_directory() {
-    let fs = Arc::new(Memory::new());
-    let old = Path::new("/root/cache/arbiter");
-    previous(&fs, old, "");
-    let arbiter = Arbiter::at(fs.clone(), "/root/state/arbiter").unwrap();
-    fs.fail(Operation::CreateNew, Fault::Refuse(Errno::NOSPC));
-    assert!(super::previous(old, &arbiter).is_err());
-    fs.heal();
-    assert_eq!(fs.kind(old).unwrap(), Some(Kind::Directory));
-    assert_eq!(fs.kind(&arbiter.state_path()).unwrap(), None);
-    // The next start imports it.
-    assert!(super::previous(old, &arbiter).unwrap().is_some());
+    for fault in [
+        (Operation::Create, Fault::Refuse(Errno::NOSPC)),
+        (
+            Operation::Write,
+            Fault::Short {
+                written: 3,
+                error: Errno::NOSPC,
+            },
+        ),
+    ] {
+        let fs = Arc::new(Memory::new());
+        let old = Path::new("/root/cache/arbiter");
+        previous(&fs, old, "");
+        let arbiter = Arbiter::at(fs.clone(), "/root/state/arbiter").unwrap();
+        fs.fail(fault.0, fault.1);
+        assert!(super::previous(old, &arbiter).is_err());
+        fs.heal();
+        // Nothing of the state is left: the next start imports it.
+        assert_eq!(fs.kind(old).unwrap(), Some(Kind::Directory));
+        assert_eq!(fs.kind(&arbiter.state_path()).unwrap(), None);
+        assert!(super::previous(old, &arbiter).unwrap().is_some());
+    }
 }
 
 #[test]

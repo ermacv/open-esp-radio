@@ -10,14 +10,18 @@ pub enum ExistingInstallation {
     Versioned(String),
 }
 
-// Installation uses one persisted journal and immutable, root-owned generations.
-// Publishing `current` is the commit point. Stable operational entry points
-// trampoline through fixed launchers, which select `current` only after shared
-// admission; auxiliary stable paths still resolve through it. Failures before
-// the commit restore the previous entries and policy; failures after it either
-// verify the new generation, roll back, or retain the journal as an explicit
-// recovery-required state. The next apply recovers that journal before starting
-// new work, and the previous generation is not removed.
+// Installation imports an immutable, root-owned generation; publishing
+// `current` is the commit point. Stable operational entry points trampoline
+// through fixed launchers, which select `current` only after shared
+// admission; auxiliary stable paths still resolve through it. Files are
+// written plainly. An error within a run restores the previous entries and
+// policy before the commit; after it the run verifies the new generation or
+// rolls back. A run cut after its commit leaves `current` on its generation,
+// perhaps without its receipt: applying the same bundle again verifies what is
+// installed and writes the receipt. A run cut before its commit leaves stable
+// entries the installer cannot prove it wrote: the next apply refuses them,
+// naming each, until a person removes or restores them. A generation `current`
+// does not name is written again; the previous generation is not removed.
 #[cfg(target_os = "linux")]
 pub(crate) mod linux {
     use std::{
@@ -29,7 +33,7 @@ pub(crate) mod linux {
 
     use oer_tools_os_durable::{FileSystem, Host, Kind, Metadata};
     use rustix::fs::{Mode, OFlags};
-    use serde::{Deserialize, Serialize};
+    use serde::Serialize;
     use sha2::{Digest as _, Sha256};
 
     use super::{ExistingInstallation, InstallResult, Provider, Result};
@@ -39,33 +43,21 @@ pub(crate) mod linux {
         prepare::{Helper, require_capabilities, validate_operator},
     };
 
-    const JOURNAL_SCHEMA: u32 = 1;
     const MAX_MANIFEST_BYTES: u64 = 1024 * 1024;
 
-    #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
-    enum Phase {
-        Imported,
-        LinksPrepared,
-        PolicyPublished,
-        Activated,
-    }
-
-    #[derive(Clone, Debug, Deserialize, Serialize)]
-    #[serde(deny_unknown_fields)]
-    struct Journal {
-        schema: u32,
+    /// One run's installation, as its rollback reads it: what it installs
+    /// and what it replaced.
+    #[derive(Debug)]
+    struct Transaction {
         provider: Provider,
         transaction: String,
         bundle: Bundle,
-        previous_generation: Option<String>,
         previous_current: Option<String>,
-        phase: Phase,
         stable_backups: Vec<FileBackup>,
         policy_backup: FileBackup,
     }
 
-    #[derive(Clone, Debug, Deserialize, Serialize)]
-    #[serde(rename_all = "kebab-case", tag = "kind", content = "value")]
+    #[derive(Debug)]
     enum FileBackup {
         Absent,
         Regular { name: String, mode: u32 },
@@ -156,7 +148,7 @@ pub(crate) mod linux {
                 layout.sudoers_main.display(),
                 candidate.display()
             );
-            atomic_write(
+            write_file(
                 &Host,
                 &composite,
                 policy.as_bytes(),
@@ -410,10 +402,6 @@ pub(crate) mod linux {
             self.state_root.join("current")
         }
 
-        fn journal(&self) -> PathBuf {
-            self.state_root.join("transaction.json")
-        }
-
         fn session_lock(&self) -> PathBuf {
             self.state_root.join("session.lock")
         }
@@ -476,10 +464,16 @@ pub(crate) mod linux {
     ) -> Result<InstallResult> {
         effects.require_provider_idle(provider)?;
 
-        recover_if_needed(fs, layout, provider, effects)?;
         let bundle = load_bundle(source, provider, operator, operator_uid)?;
         let transaction = format!("{}-{:08x}", &bundle.generation[..16], std::process::id());
-        let existing = classify_existing(fs, layout, provider)?;
+        // A run cut after its commit left `current` on this bundle's
+        // generation, perhaps without its receipt: the repeat below verifies
+        // what is installed and writes the receipt again.
+        let existing = if read_current(fs, layout)?.as_deref() == Some(bundle.generation.as_str()) {
+            ExistingInstallation::Versioned(bundle.generation.clone())
+        } else {
+            classify_existing(fs, layout, provider)?
+        };
         let previous_current = match &existing {
             ExistingInstallation::Versioned(generation) => Some(generation.clone()),
             ExistingInstallation::Fresh => None,
@@ -526,14 +520,12 @@ pub(crate) mod linux {
             return Ok(base);
         }
 
-        let transaction_directory = layout.transactions().join(&transaction);
-        if fs.metadata(&transaction_directory).is_ok() {
-            return Err(format!(
-                "unowned transaction directory requires operator recovery: {}",
-                transaction_directory.display()
-            )
-            .into());
+        // Under the installation lock, a transaction directory there is a
+        // cut run's: its backups and candidate are of no later use.
+        for leftover in fs.read_dir(&layout.transactions())? {
+            fs.remove_dir_all(&layout.transactions().join(leftover))?;
         }
+        let transaction_directory = layout.transactions().join(&transaction);
         fs.create_dir(&transaction_directory)?;
         set_owner_mode(
             fs,
@@ -544,15 +536,7 @@ pub(crate) mod linux {
         )?;
         require_secure_directory(fs, layout, &transaction_directory, 0o700)?;
 
-        import_generation(
-            fs,
-            layout,
-            &transaction_directory,
-            source,
-            &bundle,
-            &policy,
-            operator_uid,
-        )?;
+        import_generation(fs, layout, source, &bundle, &policy, operator_uid)?;
         let stable_backups = backup_stable_targets(fs, layout, &transaction_directory, &bundle)?;
         let policy_backup = backup_file(
             fs,
@@ -561,29 +545,22 @@ pub(crate) mod linux {
             &transaction_directory,
             "policy",
         )?;
-        base.previous_generation = previous_generation.clone();
-        let mut journal = Journal {
-            schema: JOURNAL_SCHEMA,
+        let plan = Transaction {
             provider,
             transaction: transaction.clone(),
             bundle: bundle.clone(),
-            previous_generation,
             previous_current,
-            phase: Phase::Imported,
             stable_backups,
             policy_backup,
         };
-        write_journal(fs, layout, &journal)?;
 
         let result = (|| -> Result<()> {
             effects.checkpoint(Stage::Imported)?;
-            prepare_stable_entries(fs, layout, &journal)?;
-            journal.phase = Phase::LinksPrepared;
-            write_journal(fs, layout, &journal)?;
+            prepare_stable_entries(fs, layout, &plan)?;
             effects.checkpoint(Stage::LinksPrepared)?;
 
             let candidate = transaction_directory.join("sudoers.candidate");
-            atomic_write(
+            write_file(
                 fs,
                 &candidate,
                 &policy,
@@ -594,16 +571,12 @@ pub(crate) mod linux {
             require_secure_file(fs, layout, &candidate, 0o440)?;
             effects.validate_candidate(layout, &candidate)?;
             effects.checkpoint(Stage::CandidateValidated)?;
-            publish_policy(fs, layout, &journal, &candidate)?;
+            publish_policy(fs, layout, &plan, &candidate)?;
             effects.validate_effective(layout)?;
-            journal.phase = Phase::PolicyPublished;
-            write_journal(fs, layout, &journal)?;
             effects.checkpoint(Stage::PolicyPublished)?;
 
             switch_current(fs, layout, &bundle.generation)?;
             base.activation_committed = true;
-            journal.phase = Phase::Activated;
-            write_journal(fs, layout, &journal)?;
             effects.checkpoint(Stage::Activated)?;
 
             verify_installation(fs, layout, &bundle, &policy, effects)?;
@@ -612,17 +585,19 @@ pub(crate) mod linux {
             base.state = InstallState::SoftwareVerified;
             effects.checkpoint(Stage::Receipt)?;
             write_receipt(fs, layout, &base)?;
-            clear_journal(fs, layout, &journal)?;
+            remove_transaction(fs, layout, &plan)?;
             Ok(())
         })();
 
         if let Err(error) = result {
             base.primary_error = Some(error.to_string());
-            if journal.phase == Phase::Activated && base.state == InstallState::SoftwareVerified {
+            // Verified after its commit: applying the same bundle again
+            // writes what is missing.
+            if base.state == InstallState::SoftwareVerified {
                 base.state = InstallState::RecoveryRequired;
                 return Ok(base);
             }
-            match rollback(fs, layout, &journal, effects) {
+            match rollback(fs, layout, &plan, effects) {
                 Ok(()) => {
                     base.state = InstallState::RolledBack;
                     base.activation_committed = false;
@@ -952,29 +927,62 @@ pub(crate) mod linux {
         Ok(())
     }
 
+    /// Write the generation of `bundle` from `source` into its directory,
+    /// at 0700 while it is written, then read-only (0555). One there, which
+    /// `current` does not name, is an earlier run's, whole or cut: it is
+    /// removed and written again. An error removes the part this run wrote.
     fn import_generation(
         fs: &dyn FileSystem,
         layout: &Layout,
-        transaction: &Path,
         source: &impl Prepared,
         bundle: &Bundle,
         policy: &[u8],
         operator_uid: u32,
     ) -> Result<PathBuf> {
         let final_path = layout.generations().join(&bundle.generation);
-        if fs.metadata(&final_path).is_ok() {
-            verify_generation(fs, layout, &final_path, &bundle.artifacts)?;
-            require_secure_file(fs, layout, &final_path.join("sudoers.policy"), 0o440)?;
-            if fs.read(&final_path.join("sudoers.policy"))? != policy {
-                return Err("installed generation policy identity mismatch".into());
-            }
-            return Ok(final_path);
+        match fs.symlink_metadata(&final_path) {
+            Ok(_) => fs.remove_dir_all(&final_path)?,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error.into()),
         }
-        let staging = transaction.join("generation");
-        fs.create_dir(&staging)?;
+        fs.create_dir(&final_path)?;
+        if let Err(error) = write_generation(
+            fs,
+            layout,
+            &final_path,
+            source,
+            bundle,
+            policy,
+            operator_uid,
+        ) {
+            return Err(match fs.remove_dir_all(&final_path) {
+                Ok(()) => error,
+                Err(removal) => format!(
+                    "{error}; the generation it began, {}, was not removed: {removal}",
+                    final_path.display()
+                )
+                .into(),
+            });
+        }
+        verify_generation(fs, layout, &final_path, &bundle.artifacts)?;
+        require_secure_file(fs, layout, &final_path.join("sudoers.policy"), 0o440)?;
+        Ok(final_path)
+    }
+
+    /// The generation's files in its new directory `generation`, which is
+    /// made read-only last.
+    fn write_generation(
+        fs: &dyn FileSystem,
+        layout: &Layout,
+        generation: &Path,
+        source: &impl Prepared,
+        bundle: &Bundle,
+        policy: &[u8],
+        operator_uid: u32,
+    ) -> Result<()> {
         set_owner_mode(
             fs,
-            &staging,
+            generation,
             layout.expected_uid,
             layout.expected_gid,
             0o700,
@@ -997,7 +1005,7 @@ pub(crate) mod linux {
                     format!("bundle artifact is not regular: {}", artifact.file_name).into(),
                 );
             }
-            let destination = staging.join(&artifact.file_name);
+            let destination = generation.join(&artifact.file_name);
             let mut target = fs.create_new(&destination, 0o600)?;
             let mut digest = Sha256::new();
             let mut size = 0_u64;
@@ -1011,7 +1019,6 @@ pub(crate) mod linux {
                 digest.update(&buffer[..count]);
                 size += count as u64;
             }
-            target.sync_all()?;
             if size != artifact.size_bytes || format!("{:x}", digest.finalize()) != artifact.sha256
             {
                 return Err(format!(
@@ -1028,20 +1035,16 @@ pub(crate) mod linux {
                 artifact.mode,
             )?;
         }
-        atomic_write(
+        write_file(
             fs,
-            &staging.join("sudoers.policy"),
+            &generation.join("sudoers.policy"),
             policy,
             0o440,
             layout.expected_uid,
             layout.expected_gid,
         )?;
-        fs.rename(&staging, &final_path)?;
-        fs.set_mode(&final_path, 0o555)?;
-        sync_parent(fs, &final_path)?;
-        verify_generation(fs, layout, &final_path, &bundle.artifacts)?;
-        require_secure_file(fs, layout, &final_path.join("sudoers.policy"), 0o440)?;
-        Ok(final_path)
+        fs.set_mode(generation, 0o555)?;
+        Ok(())
     }
 
     fn verify_generation(
@@ -1083,18 +1086,15 @@ pub(crate) mod linux {
                 Err(error) => return Err(error.into()),
             }
         }
-        match fs.symlink_metadata(&layout.journal()) {
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => return Err(error.into()),
-            Ok(_) => {
-                return Err("unfinished fixture transaction requires installer recovery".into());
-            }
-        }
         let current = read_current(fs, layout)?;
         let receipt = current
             .as_deref()
             .map(|generation| installed_receipt(fs, layout, provider, generation))
             .transpose()?;
+        // What a run cut before its commit leaves: stable paths this
+        // installation cannot prove it wrote, each with its remedy. The
+        // installer replaces none of them.
+        let mut unproven = Vec::new();
         let specs = provider.artifact_specs();
         for spec in specs {
             let target = PathBuf::from(spec.target);
@@ -1123,31 +1123,45 @@ pub(crate) mod linux {
                 Err(error) => return Err(error.into()),
                 Ok(metadata) => metadata,
             };
-            let Some(installed) = installed else {
-                return Err(format!(
-                    "unmanaged fixture file requires explicit recovery: {}",
+            let (Some(installed), Some(generation)) = (installed, current.as_deref()) else {
+                unproven.push(format!(
+                    "unmanaged fixture file {}: remove it",
                     target.display()
-                )
-                .into());
+                ));
+                continue;
             };
             if spec.role.is_launcher() {
                 require_secure_file(fs, layout, &target, spec.mode)?;
                 if oer_tools_os_durable::sha256_bytes(&fs.read(&target)?) != installed.sha256 {
-                    return Err(format!(
-                        "installed launcher identity mismatch: {}",
-                        target.display()
-                    )
-                    .into());
+                    unproven.push(format!(
+                        "installed launcher identity mismatch at {}: copy {} over it",
+                        target.display(),
+                        layout
+                            .generations()
+                            .join(generation)
+                            .join(spec.name)
+                            .display()
+                    ));
                 }
             } else if metadata.kind != Kind::Link
                 || fs.read_link(&target)? != layout.current().join(spec.name)
             {
-                return Err(format!(
-                    "fixture stable path does not select the installed generation: {}",
-                    target.display()
-                )
-                .into());
+                unproven.push(format!(
+                    "fixture stable path {} does not select the installed generation: make it a \
+                     symbolic link to {}",
+                    target.display(),
+                    layout.current().join(spec.name).display()
+                ));
             }
+        }
+        if !unproven.is_empty() {
+            return Err(format!(
+                "the installation of provider {provider} holds files it cannot prove it wrote, \
+                 as a run cut short leaves them: {}; then run `cargo stand fixture install \
+                 --provider {provider}` again",
+                unproven.join("; ")
+            )
+            .into());
         }
         Ok(match current {
             Some(generation) => ExistingInstallation::Versioned(generation),
@@ -1180,9 +1194,19 @@ pub(crate) mod linux {
             (ExistingInstallation::Versioned(_), true) | (ExistingInstallation::Fresh, false) => {
                 Ok(existing)
             }
-            _ => {
-                Err("partial or inconsistent fixture installation requires manual recovery".into())
-            }
+            (ExistingInstallation::Fresh, true) => Err(format!(
+                "the installation of provider {provider} holds files it cannot prove it wrote, \
+                 as a run cut short leaves them: unmanaged fixture policy {}: remove it; then \
+                 run `cargo stand fixture install --provider {provider}` again",
+                policy.display()
+            )
+            .into()),
+            (ExistingInstallation::Versioned(_), false) => Err(format!(
+                "partial or inconsistent fixture installation: the installed policy {} is \
+                 missing",
+                policy.display()
+            )
+            .into()),
         }
     }
 
@@ -1304,9 +1328,9 @@ pub(crate) mod linux {
     fn prepare_stable_entries(
         fs: &dyn FileSystem,
         layout: &Layout,
-        journal: &Journal,
+        plan: &Transaction,
     ) -> Result<()> {
-        for artifact in &journal.bundle.artifacts {
+        for artifact in &plan.bundle.artifacts {
             let target = layout.stable_target(artifact);
             let parent = target.parent().ok_or("stable target has no parent")?;
             require_existing_secure_parent(fs, layout, parent)?;
@@ -1314,14 +1338,14 @@ pub(crate) mod linux {
                 let bytes = fs.read(
                     &layout
                         .generations()
-                        .join(&journal.bundle.generation)
+                        .join(&plan.bundle.generation)
                         .join(&artifact.file_name),
                 )?;
                 let temporary = parent.join(format!(
                     ".open-radio-launcher-{}.{}",
-                    journal.provider, journal.transaction
+                    plan.provider, plan.transaction
                 ));
-                atomic_write(
+                write_file(
                     fs,
                     &temporary,
                     &bytes,
@@ -1330,10 +1354,9 @@ pub(crate) mod linux {
                     layout.expected_gid,
                 )?;
                 fs.rename(&temporary, &target)?;
-                sync_parent(fs, &target)?;
             } else {
                 let link_target = layout.current().join(&artifact.file_name);
-                atomic_symlink(fs, &link_target, &target, &journal.transaction)?;
+                atomic_symlink(fs, &link_target, &target, &plan.transaction)?;
             }
         }
         Ok(())
@@ -1342,18 +1365,18 @@ pub(crate) mod linux {
     fn publish_policy(
         fs: &dyn FileSystem,
         layout: &Layout,
-        journal: &Journal,
+        plan: &Transaction,
         candidate: &Path,
     ) -> Result<()> {
-        let policy = layout.policy(journal.provider);
+        let policy = layout.policy(plan.provider);
         let parent = policy.parent().ok_or("policy path has no parent")?;
         require_existing_secure_parent(fs, layout, parent)?;
         let temporary = parent.join(format!(
             ".open-radio-{}.{}",
-            journal.provider, journal.transaction
+            plan.provider, plan.transaction
         ));
         let bytes = fs.read(candidate)?;
-        atomic_write(
+        write_file(
             fs,
             &temporary,
             &bytes,
@@ -1363,7 +1386,7 @@ pub(crate) mod linux {
         )?;
         require_secure_file(fs, layout, &temporary, 0o440)?;
         fs.rename(&temporary, &policy)?;
-        sync_parent(fs, &policy)
+        Ok(())
     }
 
     fn switch_current(fs: &dyn FileSystem, layout: &Layout, generation: &str) -> Result<()> {
@@ -1422,63 +1445,24 @@ pub(crate) mod linux {
         effects.verify_capabilities(&generation.join(helper_name), &bundle.runtime_contract)
     }
 
-    fn recover_if_needed(
-        fs: &dyn FileSystem,
-        layout: &Layout,
-        provider: Provider,
-        effects: &mut impl Effects,
-    ) -> Result<()> {
-        let journal_path = layout.journal();
-        match fs.symlink_metadata(&journal_path) {
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-            Err(error) => return Err(error.into()),
-            Ok(_) => require_secure_file(fs, layout, &journal_path, 0o600)?,
-        }
-        let bytes = fs.read(&journal_path)?;
-        let journal: Journal = serde_json::from_slice(&bytes)?;
-        if journal.schema != JOURNAL_SCHEMA || journal.provider != provider {
-            return Err("unsupported persisted fixture transaction journal".into());
-        }
-        if journal.phase == Phase::Activated {
-            let policy = policy_bytes(&journal.bundle)?;
-            match verify_installation(fs, layout, &journal.bundle, &policy, effects) {
-                Ok(()) => {
-                    let result =
-                        result_from_journal(&journal, InstallState::SoftwareVerified, None, None);
-                    write_receipt(fs, layout, &result)?;
-                    clear_journal(fs, layout, &journal)?;
-                    return Ok(());
-                }
-                Err(primary) => {
-                    rollback(fs, layout, &journal, effects).map_err(|recovery| -> Box<dyn std::error::Error + Send + Sync> {
-                        format!("interrupted activated transaction failed verification ({primary}) and rollback ({recovery})").into()
-                    })?;
-                    return Ok(());
-                }
-            }
-        }
-        rollback(fs, layout, &journal, effects)
-    }
-
     fn rollback(
         fs: &dyn FileSystem,
         layout: &Layout,
-        journal: &Journal,
+        plan: &Transaction,
         effects: &mut impl Effects,
     ) -> Result<()> {
         effects.checkpoint(Stage::Rollback)?;
-        if let Some(previous) = &journal.previous_current {
+        if let Some(previous) = &plan.previous_current {
             switch_current(fs, layout, previous)?;
         } else if fs.symlink_metadata(&layout.current()).is_ok() {
             fs.remove_file(&layout.current())?;
-            sync_parent(fs, &layout.current())?;
         }
-        let transaction = layout.transactions().join(&journal.transaction);
-        for (index, (artifact, backup)) in journal
+        let transaction = layout.transactions().join(&plan.transaction);
+        for (index, (artifact, backup)) in plan
             .bundle
             .artifacts
             .iter()
-            .zip(&journal.stable_backups)
+            .zip(&plan.stable_backups)
             .enumerate()
         {
             restore_backup(
@@ -1493,13 +1477,13 @@ pub(crate) mod linux {
         restore_backup(
             fs,
             layout,
-            &layout.policy(journal.provider),
+            &layout.policy(plan.provider),
             &transaction,
-            &journal.policy_backup,
+            &plan.policy_backup,
             "restore-policy",
         )?;
         effects.validate_effective(layout)?;
-        clear_journal(fs, layout, journal)
+        remove_transaction(fs, layout, plan)
     }
 
     fn restore_backup(
@@ -1535,7 +1519,7 @@ pub(crate) mod linux {
                 fs.rename(&temporary, target)?;
             }
         }
-        sync_parent(fs, target)
+        Ok(())
     }
 
     fn read_current(fs: &dyn FileSystem, layout: &Layout) -> Result<Option<String>> {
@@ -1606,19 +1590,8 @@ pub(crate) mod linux {
         Ok(format!("{}\n", lines.join("\n")).into_bytes())
     }
 
-    fn write_journal(fs: &dyn FileSystem, layout: &Layout, journal: &Journal) -> Result<()> {
-        atomic_json(
-            fs,
-            &layout.journal(),
-            journal,
-            0o600,
-            layout.expected_uid,
-            layout.expected_gid,
-        )
-    }
-
     fn write_receipt(fs: &dyn FileSystem, layout: &Layout, result: &InstallResult) -> Result<()> {
-        atomic_json(
+        write_json(
             fs,
             &layout
                 .receipts()
@@ -1628,7 +1601,7 @@ pub(crate) mod linux {
             layout.expected_uid,
             layout.expected_gid,
         )?;
-        atomic_json(
+        write_json(
             fs,
             &layout.state_root.join("receipt.json"),
             result,
@@ -1638,59 +1611,16 @@ pub(crate) mod linux {
         )
     }
 
-    fn clear_journal(fs: &dyn FileSystem, layout: &Layout, journal: &Journal) -> Result<()> {
-        match fs.symlink_metadata(&layout.journal()) {
-            Ok(_) => {
-                fs.remove_file(&layout.journal())?;
-                sync_parent(fs, &layout.journal())?;
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => return Err(error.into()),
-        }
-        let transaction = layout.transactions().join(&journal.transaction);
+    /// Remove the run's transaction directory: its backups and candidate.
+    fn remove_transaction(fs: &dyn FileSystem, layout: &Layout, plan: &Transaction) -> Result<()> {
+        let transaction = layout.transactions().join(&plan.transaction);
         if fs.metadata(&transaction).is_ok() {
             fs.remove_dir_all(&transaction)?;
         }
         Ok(())
     }
 
-    fn result_from_journal(
-        journal: &Journal,
-        state: InstallState,
-        primary_error: Option<String>,
-        recovery_error: Option<String>,
-    ) -> InstallResult {
-        let policy_sha256 = policy_bytes(&journal.bundle)
-            .map(|bytes| oer_tools_os_durable::sha256_bytes(&bytes))
-            .unwrap_or_default();
-        InstallResult {
-            schema: RECEIPT_SCHEMA,
-            provider: journal.provider,
-            transaction: journal.transaction.clone(),
-            generation: journal.bundle.generation.clone(),
-            source: journal.bundle.source.clone(),
-            artifacts: journal.bundle.artifacts.clone(),
-            runtime_contract: journal.bundle.runtime_contract.clone(),
-            policy_sha256,
-            previous_generation: journal.previous_generation.clone(),
-            checks: vec![
-                "imported-artifact-identity".to_owned(),
-                "candidate-effective-policy".to_owned(),
-                "published-owner-mode".to_owned(),
-                "effective-policy".to_owned(),
-                "finite-helper-capabilities".to_owned(),
-            ],
-            state,
-            changed: true,
-            activation_committed: true,
-            software_verified: state == InstallState::SoftwareVerified,
-            hardware_acceptance_performed: false,
-            primary_error,
-            recovery_error,
-        }
-    }
-
-    fn atomic_json(
+    fn write_json(
         fs: &dyn FileSystem,
         path: &Path,
         value: &impl Serialize,
@@ -1700,10 +1630,13 @@ pub(crate) mod linux {
     ) -> Result<()> {
         let mut bytes = serde_json::to_vec_pretty(value)?;
         bytes.push(b'\n');
-        atomic_write(fs, path, &bytes, mode, uid, gid)
+        write_file(fs, path, &bytes, mode, uid, gid)
     }
 
-    fn atomic_write(
+    /// Write `bytes` to `path` plainly as a new file of `uid` and `gid` at
+    /// `mode`: a file there is removed first, so the new one is made
+    /// without following a link (`O_EXCL`).
+    fn write_file(
         fs: &dyn FileSystem,
         path: &Path,
         bytes: &[u8],
@@ -1711,21 +1644,19 @@ pub(crate) mod linux {
         uid: u32,
         gid: u32,
     ) -> Result<()> {
-        let parent = path.parent().ok_or("atomic output has no parent")?;
-        let name = path
-            .file_name()
-            .and_then(|name| name.to_str())
-            .ok_or("output name is not UTF-8")?;
-        let temporary = parent.join(format!(".{name}.new"));
-        let _ = fs.remove_file(&temporary);
-        let mut file = fs.create_new(&temporary, mode)?;
+        match fs.remove_file(path) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error.into()),
+        }
+        let mut file = fs.create_new(path, mode)?;
         file.write_all(bytes)?;
-        file.sync_all()?;
-        set_owner_mode(fs, &temporary, uid, gid, mode)?;
-        fs.rename(&temporary, path)?;
-        sync_parent(fs, path)
+        set_owner_mode(fs, path, uid, gid, mode)
     }
 
+    /// Point the symbolic link `path` at `target`: a new link beside it,
+    /// renamed over it, so that a launcher resolving it never finds it
+    /// missing.
     fn atomic_symlink(
         fs: &dyn FileSystem,
         target: &Path,
@@ -1740,11 +1671,6 @@ pub(crate) mod linux {
         let _ = fs.remove_file(&temporary);
         fs.create_symlink(target, &temporary)?;
         fs.rename(&temporary, path)?;
-        sync_parent(fs, path)
-    }
-
-    fn sync_parent(fs: &dyn FileSystem, path: &Path) -> Result<()> {
-        fs.sync_directory(path.parent().ok_or("path has no parent")?)?;
         Ok(())
     }
 

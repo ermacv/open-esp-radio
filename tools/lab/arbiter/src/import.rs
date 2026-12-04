@@ -146,20 +146,27 @@ pub fn previous(previous: &Path, arbiter: &Arbiter) -> crate::Result<Option<Impo
             imported.records.push(record.to_owned());
         }
     }
-    oer_tools_os_durable::atomic_write(
+    // A state this import could not write whole is removed, so that the
+    // next start imports again.
+    let state_path = arbiter.state_path();
+    if let Err(error) = oer_tools_os_durable::write(
         fs,
-        &arbiter.state_path(),
+        &state_path,
         &serde_json::to_vec_pretty(&state)?,
         oer_tools_os_durable::NEW_FILE_MODE,
-    )
-    .map_err(|error| match error {
-        // Not replaced, or replaced and not known to be durable: either
-        // fails this call.
-        error @ (oer_tools_os_durable::ReplaceError::NotReplaced(_)
-        | oer_tools_os_durable::ReplaceError::NotKnownDurable(_)) => {
-            Box::<dyn std::error::Error + Send + Sync>::from(error)
+    ) {
+        return Err(match fs.remove_file(&state_path) {
+            Ok(()) => format!("write {}: {error}", state_path.display()),
+            Err(removal) if removal.kind() == std::io::ErrorKind::NotFound => {
+                format!("write {}: {error}", state_path.display())
+            }
+            Err(removal) => format!(
+                "write {}: {error}; the part written was not removed: {removal}",
+                state_path.display()
+            ),
         }
-    })?;
+        .into());
+    }
     let parent = previous
         .parent()
         .ok_or("the previous arbiter directory has no parent")?;

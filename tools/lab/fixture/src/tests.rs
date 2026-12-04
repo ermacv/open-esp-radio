@@ -597,12 +597,7 @@ fn six_artifact_generation_is_classified_readonly_and_upgrades_to_nine() {
     // The inspection changes nothing.
     assert_eq!(written(&fs), before);
     assert_eq!(fs.read(&state("receipt.json")).unwrap(), receipt_before);
-    for absent in [
-        "session.lock",
-        "transactions",
-        "transaction.json",
-        "receipts",
-    ] {
+    for absent in ["session.lock", "transactions", "receipts"] {
         assert_eq!(fs.kind(&state(absent)).unwrap(), None, "{absent}");
     }
     for spec in Provider::LinuxNet.artifact_specs() {
@@ -670,7 +665,6 @@ fn failed_six_to_nine_upgrade_restores_six_and_removes_added_paths() {
             inspect_existing(&fs, &layout(), Provider::LinuxNet).unwrap(),
             ExistingInstallation::Versioned(old.generation)
         );
-        assert!(fs.symlink_metadata(&state("transaction.json")).is_err());
         for role in [
             ArtifactRole::NetworkClient,
             ArtifactRole::Udhcpc,
@@ -1076,42 +1070,105 @@ fn every_control_stage_fails_closed_and_rollback_failure_is_reported() {
     assert_eq!(result.state, InstallState::RecoveryRequired);
     assert!(result.primary_error.is_some());
     assert!(result.recovery_error.is_some());
-    assert_eq!(
-        fs.kind(&state("transaction.json")).unwrap(),
-        Some(Kind::File)
-    );
     assert!(admit(&fs).is_err());
 }
 
-#[test]
-fn abrupt_process_loss_is_recovered_from_persisted_journal() {
-    for stage in [Stage::PolicyPublished, Stage::Activated] {
-        let fs = system();
-        let (bundle, expected) = make_bundle(&fs, Provider::LinuxNet, "crash");
-        let mut crashing = TestEffects::passing(&fs);
-        crashing.panic = Some(stage);
-        let crashed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            let _ = try_apply(&fs, &bundle, OPERATOR, &mut crashing);
-        }));
-        assert!(crashed.is_err());
-        assert_eq!(
-            fs.kind(&state("transaction.json")).unwrap(),
-            Some(Kind::File)
-        );
-        assert!(admit(&fs).is_err());
+/// Apply `bundle` in `fs` with effects that end the process at `stage`, as
+/// a kill does: nothing of the run's own error handling runs.
+fn cut_at(fs: &Memory, bundle: &InMemory, stage: Stage) {
+    let mut cut = TestEffects::passing(fs);
+    cut.panic = Some(stage);
+    let cut = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _ = try_apply(fs, bundle, OPERATOR, &mut cut);
+    }));
+    assert!(cut.is_err());
+}
 
-        let recovered = passing_apply(&fs, &bundle);
-        assert_eq!(recovered.state, InstallState::SoftwareVerified);
-        assert_eq!(
-            current(&fs),
-            PathBuf::from("generations").join(expected.generation)
+#[test]
+fn a_run_cut_before_its_commit_is_refused_naming_each_path_it_left() {
+    // A fresh installation cut after its stable entries: none of them is
+    // proven the installer's, so none is replaced.
+    let fs = system();
+    let (bundle, _) = make_bundle(&fs, Provider::LinuxNet, "cut");
+    cut_at(&fs, &bundle, Stage::LinksPrepared);
+    let admitted = admit(&fs).err().unwrap().to_string();
+    assert!(
+        admitted.ends_with("run `cargo stand fixture install --provider linux-net` again"),
+        "{admitted}"
+    );
+    let refused = try_apply(&fs, &bundle, OPERATOR, &mut TestEffects::passing(&fs))
+        .unwrap_err()
+        .to_string();
+    for spec in Provider::LinuxNet.artifact_specs() {
+        assert!(
+            refused.contains(&format!(
+                "unmanaged fixture file {}: remove it",
+                spec.target
+            )),
+            "{refused}"
         );
-        assert_eq!(fs.kind(&state("transaction.json")).unwrap(), None);
+    }
+    assert!(
+        refused.ends_with("then run `cargo stand fixture install --provider linux-net` again"),
+        "{refused}"
+    );
+    // Removed as it says, the next apply installs it.
+    for spec in Provider::LinuxNet.artifact_specs() {
+        fs.remove_file(Path::new(spec.target)).unwrap();
+    }
+    assert_eq!(
+        passing_apply(&fs, &bundle).state,
+        InstallState::SoftwareVerified
+    );
+    assert!(admit(&fs).is_ok());
+
+    // An upgrade cut after its stable entries: each launcher it replaced
+    // names the installed generation's copy to restore.
+    let (fs, old) = six_artifact_installation();
+    let (bundle, _) = make_bundle(&fs, Provider::LinuxNet, "nine");
+    cut_at(&fs, &bundle, Stage::LinksPrepared);
+    let refused = try_apply(&fs, &bundle, OPERATOR, &mut TestEffects::passing(&fs))
+        .unwrap_err()
+        .to_string();
+    for artifact in &old.artifacts {
+        if artifact.role.is_launcher() {
+            assert!(
+                refused.contains(&format!(
+                    "installed launcher identity mismatch at {}: copy {}/generations/{}/{} over it",
+                    artifact.target.display(),
+                    STATE,
+                    old.generation,
+                    artifact.file_name
+                )),
+                "{refused}"
+            );
+        }
     }
 }
 
 #[test]
-fn receipt_failure_after_commit_preserves_truth_and_next_apply_finishes_recovery() {
+fn a_run_cut_after_its_commit_is_finished_by_applying_its_bundle_again() {
+    for stage in [Stage::Activated, Stage::Receipt] {
+        let fs = system();
+        let (bundle, expected) = make_bundle(&fs, Provider::LinuxNet, "cut");
+        cut_at(&fs, &bundle, stage);
+        assert_eq!(
+            current(&fs),
+            PathBuf::from("generations").join(&expected.generation)
+        );
+        let admitted = admit(&fs).err().unwrap().to_string();
+        assert!(
+            admitted.ends_with("run `cargo stand fixture install --provider linux-net` again"),
+            "{stage:?}: {admitted}"
+        );
+        let finished = passing_apply(&fs, &bundle);
+        assert_eq!(finished.state, InstallState::SoftwareVerified, "{stage:?}");
+        assert!(admit(&fs).is_ok(), "{stage:?}");
+    }
+}
+
+#[test]
+fn receipt_failure_after_commit_preserves_truth_and_next_apply_writes_it() {
     let fs = system();
     let (bundle, expected) = make_bundle(&fs, Provider::LinuxNet, "receipt");
     let mut effects = TestEffects::passing(&fs);
@@ -1130,10 +1187,6 @@ fn receipt_failure_after_commit_preserves_truth_and_next_apply_finishes_recovery
         current(&fs),
         PathBuf::from("generations").join(&expected.generation)
     );
-    assert_eq!(
-        fs.kind(&state("transaction.json")).unwrap(),
-        Some(Kind::File)
-    );
     assert_eq!(fs.kind(&state("receipt.json")).unwrap(), None);
     assert!(admit(&fs).is_err());
 
@@ -1141,6 +1194,33 @@ fn receipt_failure_after_commit_preserves_truth_and_next_apply_finishes_recovery
     let recovered = passing_apply(&fs, &bundle);
     assert_eq!(recovered.state, InstallState::SoftwareVerified);
     assert_eq!(fs.kind(&state("receipt.json")).unwrap(), Some(Kind::File));
+    assert!(admit(&fs).is_ok());
+}
+
+#[test]
+fn a_generation_an_earlier_run_left_is_written_again_and_an_error_removes_its_part() {
+    let fs = system();
+    let (bundle, expected) = make_bundle(&fs, Provider::LinuxNet, "left");
+    let generation = state("generations").join(&expected.generation);
+    // An import that fails removes the generation it began.
+    fs.fail(Operation::CreateNew, Fault::Refuse(Errno::NOSPC));
+    assert!(try_apply(&fs, &bundle, OPERATOR, &mut TestEffects::passing(&fs)).is_err());
+    fs.heal();
+    assert_eq!(fs.kind(&generation).unwrap(), None);
+    // One a cut run left, writable and partial, is removed and written
+    // again.
+    passing_apply(&fs, &bundle);
+    let (other, _) = make_bundle(&fs, Provider::LinuxNet, "other");
+    passing_apply(&fs, &other);
+    fs.set_mode(&generation, 0o700).unwrap();
+    fs.remove_file(&generation.join("sudoers.policy")).unwrap();
+    fs.put(&generation.join("left-over"), b"part").unwrap();
+    assert_eq!(
+        passing_apply(&fs, &bundle).state,
+        InstallState::SoftwareVerified
+    );
+    assert_eq!(fs.metadata(&generation).unwrap().mode, 0o555);
+    assert_eq!(fs.kind(&generation.join("left-over")).unwrap(), None);
     assert!(admit(&fs).is_ok());
 }
 
@@ -1553,10 +1633,9 @@ fn admission_rejects_pending_or_invalid_committed_state_without_fallback() {
     assert!(admit(&fs).is_err());
 
     let fs = installed_root();
-    fs.create_symlink(Path::new("missing"), &state("transaction.json"))
-        .unwrap();
+    fs.remove_file(&state("receipt.json")).unwrap();
     let error = admit(&fs).err().unwrap().to_string();
-    assert!(error.contains("recovery-required"));
+    assert!(error.contains("recovery-required"), "{error}");
 
     let fs = installed_root();
     fs.put(&state("receipt.json"), b"{}\n").unwrap();

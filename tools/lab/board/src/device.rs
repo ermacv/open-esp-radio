@@ -103,15 +103,24 @@ pub fn remember_chip(fs: &dyn FileSystem, mac: &DeviceId, chip: &str) -> crate::
     remember_in(fs, &chip_record(mac)?, chip)
 }
 
-/// Replace the record at `record` of `fs` by `chip`, durable once this
-/// returns: a reader sees the old record or the new one, never a part.
+/// Write `chip` to the record at `record` of `fs` plainly, its directory
+/// made where missing: a write cut short leaves a part of the name, which
+/// the next write or probe of the board replaces.
 fn remember_in(fs: &dyn FileSystem, record: &Path, chip: &str) -> crate::Result<()> {
-    oer_tools_os_durable::atomic_write(
+    if let Some(directory) = record.parent() {
+        oer_tools_os_durable::create_directories(
+            fs,
+            directory,
+            oer_tools_os_durable::jsonl::Durability::Cached,
+        )?;
+    }
+    oer_tools_os_durable::write(
         fs,
         record,
         chip.as_bytes(),
         oer_tools_os_durable::NEW_FILE_MODE,
-    )?;
+    )
+    .map_err(|error| format!("write {}: {error}", record.display()))?;
     Ok(())
 }
 
@@ -144,18 +153,20 @@ mod tests {
     }
 
     #[test]
-    fn a_remembered_chip_survives_a_crash_and_a_failed_write_keeps_the_last() {
+    fn a_remembered_chip_replaces_the_last_and_a_failed_write_is_an_error() {
         let fs = Memory::new();
         let record = Path::new(RECORD);
         // The cache's directories are made with the record.
         remember_in(&fs, record, "esp32s31").unwrap();
-        fs.crash();
         assert_eq!(chip_in(&fs, record), Ok(Some("esp32s31".to_owned())));
-        // A write that fails before its rename leaves the record it found.
-        fs.fail(Operation::Rename, Fault::Refuse(Errno::IO));
-        remember_in(&fs, record, "esp32c5").unwrap_err();
+        remember_in(&fs, record, "esp32c5").unwrap();
+        assert_eq!(chip_in(&fs, record), Ok(Some("esp32c5".to_owned())));
+        fs.fail(Operation::Create, Fault::Refuse(Errno::IO));
+        let error = remember_in(&fs, record, "esp32s31")
+            .unwrap_err()
+            .to_string();
+        assert!(error.starts_with(&format!("write {RECORD}: ")), "{error}");
         fs.heal();
-        assert_eq!(chip_in(&fs, record), Ok(Some("esp32s31".to_owned())));
         assert_eq!(
             fs.names(Path::new("/cache/oer/devices")).unwrap(),
             [std::ffi::OsString::from("020000000001.chip")]

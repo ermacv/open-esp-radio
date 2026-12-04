@@ -52,9 +52,10 @@ pub fn build(parent: Parent, root: &Path) -> Result<()> {
         lock.release()?;
         return Ok(());
     }
+    // The archive is a cache, verified on use: one absent, or cut short by
+    // an earlier run, is downloaded again.
     let archive = out.join("busybox-1.38.0.tar.bz2");
-    if !archive.exists() {
-        let tmp = tempfile::NamedTempFile::new_in(&out)?;
+    if fs::read(&archive).map_or(true, |bytes| verify(&bytes).is_err()) {
         process::run(
             parent,
             command(root, "curl")
@@ -67,13 +68,11 @@ pub fn build(parent: Parent, root: &Path) -> Result<()> {
                     "120",
                     "--output",
                 ])
-                .arg(tmp.path())
+                .arg(&archive)
                 .arg(URL),
         )?;
-        verify(&fs::read(tmp.path())?)?;
-        tmp.persist(&archive)?;
+        verify(&fs::read(&archive)?)?;
     }
-    verify(&fs::read(&archive)?)?;
     let work = tempfile::tempdir_in(&out)?;
     process::run(
         parent,
@@ -117,11 +116,11 @@ pub fn build(parent: Parent, root: &Path) -> Result<()> {
     }
     let bytes = fs::read(source.join("busybox"))?;
     let provenance = serde_json::json!({"inputs":inputs,"binary_sha256":oer_tools_os_durable::sha256_bytes(&bytes),"applets":["udhcpc"]});
-    let mut staged = tempfile::NamedTempFile::new_in(&out)?;
-    std::io::Write::write_all(&mut staged, &bytes)?;
+    // Written plainly, the provenance last: a binary or a provenance cut
+    // short fails the check above, and the next run builds again.
     use std::os::unix::fs::PermissionsExt as _;
-    fs::set_permissions(staged.path(), fs::Permissions::from_mode(0o755))?;
-    staged.persist(binary)?;
+    fs::write(&binary, &bytes)?;
+    fs::set_permissions(&binary, fs::Permissions::from_mode(0o755))?;
     fs::write(record, serde_json::to_vec_pretty(&provenance)?)?;
     eprintln!("udhcpc built and applet set verified");
     lock.release()?;
