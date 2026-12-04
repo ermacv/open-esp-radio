@@ -5,6 +5,7 @@ use super::{CompileInput, Compiled};
 use crate::encode::stage_two::pack_runtime;
 use crate::{Result, strict};
 use oer_tools_image_bundle::{ImageBundle, files};
+use oer_tools_os_durable::Host;
 
 pub(crate) fn cargo(
     parent: oer_tools_os_process::Parent,
@@ -59,7 +60,7 @@ pub(crate) fn cargo(
             task_stack_reserve_bytes: task_stack_reserve,
             hot,
         };
-        let specification = strict::configure(&mut runtime, &analysis, output, strict)?;
+        let specification = strict::configure(&Host, &mut runtime, &analysis, output, strict)?;
         crate::cargo::ensure_fetched(parent, root)?;
         let mut build = |invalidate| -> Result<()> {
             if invalidate {
@@ -102,6 +103,7 @@ pub(crate) fn cargo(
         if strict {
             strict::build_with_retry(&mut build, || {
                 strict::restore_if_matching(
+                    &Host,
                     output,
                     &spec.output,
                     &release.join(&spec.application.binary),
@@ -175,6 +177,7 @@ pub(crate) fn cargo(
             sizes.elfs.insert("runtime".into(), measured.clone());
         }
         crate::apply_outcome(
+            &Host,
             gates,
             crate::CheckedElf::Runtime,
             outcome,
@@ -188,7 +191,7 @@ pub(crate) fn cargo(
     // bootstrap fresh.
     let bootstrap_cache = crate::compiler::lock_compile_cache(&cache)?;
     let embedded = std::path::absolute(cache.join("stage-two-runtime.bin"))?;
-    crate::replace_if_changed(&runtime_bin, &embedded)?;
+    crate::replace_if_changed(&Host, &runtime_bin, &embedded)?;
     let mut bootstrap = crate::cargo::command(parent);
     bootstrap
         .current_dir(root)

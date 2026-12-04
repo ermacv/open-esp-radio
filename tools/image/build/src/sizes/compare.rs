@@ -2,6 +2,7 @@
 use super::{Provenance, Summary};
 use crate::Result;
 use oer_tools_image_checks::sizes::{Measurements, Section};
+use oer_tools_os_durable::{FileSystem, Kind};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fmt::Write as _,
@@ -29,9 +30,11 @@ pub struct Comparison {
     pub output: String,
 }
 
-pub fn compare_directories(base: &Path, head: &Path) -> Result<Comparison> {
-    let base = summaries(base)?;
-    let head = summaries(head)?;
+/// The size comparison of every image summary below `head` in `fs` with
+/// the one of the same image below `base`.
+pub fn compare_directories(fs: &dyn FileSystem, base: &Path, head: &Path) -> Result<Comparison> {
+    let base = summaries(fs, base)?;
+    let head = summaries(fs, head)?;
     if base.keys().ne(head.keys()) {
         return Err("incompatible image sets in size output directories".into());
     }
@@ -51,10 +54,14 @@ pub fn compare_directories(base: &Path, head: &Path) -> Result<Comparison> {
     Ok(result)
 }
 
-fn summaries(directory: &Path) -> Result<BTreeMap<String, Summary>> {
-    fn visit(directory: &Path, out: &mut BTreeMap<String, Summary>) -> Result<()> {
-        if directory.join(super::FILE).is_file() {
-            let summary = Summary::read(directory)?;
+fn summaries(fs: &dyn FileSystem, directory: &Path) -> Result<BTreeMap<String, Summary>> {
+    fn visit(
+        fs: &dyn FileSystem,
+        directory: &Path,
+        out: &mut BTreeMap<String, Summary>,
+    ) -> Result<()> {
+        if fs.kind(&directory.join(super::FILE))? == Some(Kind::File) {
+            let summary = Summary::read(fs, directory)?;
             let p = &summary.provenance;
             let key = format!(
                 "{}/{} [{}; {}]",
@@ -71,25 +78,27 @@ fn summaries(directory: &Path) -> Result<BTreeMap<String, Summary>> {
             }
             return Ok(());
         }
-        if directory.join(oer_tools_image_bundle::MANIFEST).is_file() {
+        if fs.kind(&directory.join(oer_tools_image_bundle::MANIFEST))? == Some(Kind::File) {
             return Err(format!(
                 "missing sizes.json beside {}",
                 directory.join(oer_tools_image_bundle::MANIFEST).display()
             )
             .into());
         }
-        let mut children = std::fs::read_dir(directory)?.collect::<std::io::Result<Vec<_>>>()?;
-        children.sort_by_key(|e| e.file_name());
+        let mut children = fs.read_dir(directory)?;
+        children.sort();
         for child in children {
-            if child.file_type()?.is_dir() && !child.file_name().to_string_lossy().starts_with('.')
+            let path = directory.join(&child);
+            if fs.symlink_metadata(&path)?.kind == Kind::Directory
+                && !child.to_string_lossy().starts_with('.')
             {
-                visit(&child.path(), out)?;
+                visit(fs, &path, out)?;
             }
         }
         Ok(())
     }
     let mut out = BTreeMap::new();
-    visit(directory, &mut out)?;
+    visit(fs, directory, &mut out)?;
     if out.is_empty() {
         return Err(format!("no sizes.json in {}", directory.display()).into());
     }

@@ -378,8 +378,7 @@ impl ImageBundle {
                 .into());
             }
             let recorded = bundle.recorded(&segment)?;
-            if oer_tools_os_durable::sha256_file(fs, &segment.file)? != recorded.sha256
-            {
+            if oer_tools_os_durable::sha256_file(fs, &segment.file)? != recorded.sha256 {
                 return Err(bundle.changed(&segment).into());
             }
         }
@@ -484,15 +483,16 @@ impl ImageBundle {
                 })
             })
             .collect::<Result<Vec<_>>>()?;
-        oer_tools_os_durable::atomic_json(fs, &self.directory.join(MANIFEST), &self)
-        .map_err(|error| match error {
-            // Not replaced, or replaced and not known to be durable: either
-            // fails this call.
-            error @ (oer_tools_os_durable::ReplaceError::NotReplaced(_)
-            | oer_tools_os_durable::ReplaceError::NotKnownDurable(_)) => {
-                Box::<dyn std::error::Error + Send + Sync>::from(error)
-            }
-        })?;
+        oer_tools_os_durable::atomic_json(fs, &self.directory.join(MANIFEST), &self).map_err(
+            |error| match error {
+                // Not replaced, or replaced and not known to be durable: either
+                // fails this call.
+                error @ (oer_tools_os_durable::ReplaceError::NotReplaced(_)
+                | oer_tools_os_durable::ReplaceError::NotKnownDurable(_)) => {
+                    Box::<dyn std::error::Error + Send + Sync>::from(error)
+                }
+            },
+        )?;
         // The replaced bundle moves aside first: a rename does not replace a
         // non-empty directory.
         let replaced = sibling(output, "replaced")?;

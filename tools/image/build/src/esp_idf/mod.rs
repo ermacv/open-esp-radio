@@ -7,14 +7,20 @@ pub mod catalog;
 
 use std::path::{Path, PathBuf};
 
+use oer_tools_os_durable::FileSystem;
+
 use crate::{FlashMap, Result};
 
-/// The bootloader and partition table the ESP-IDF build at `build` flashes,
-/// refused unless its `flasher_args.json` places them and the application
-/// at `flash`'s offsets.
-pub fn flash_files(build: &Path, flash: &FlashMap) -> Result<(PathBuf, PathBuf)> {
+/// The bootloader and partition table the ESP-IDF build at `build` in `fs`
+/// flashes, refused unless its `flasher_args.json` places them and the
+/// application at `flash`'s offsets.
+pub fn flash_files(
+    fs: &dyn FileSystem,
+    build: &Path,
+    flash: &FlashMap,
+) -> Result<(PathBuf, PathBuf)> {
     let arguments: serde_json::Value =
-        serde_json::from_slice(&std::fs::read(build.join("flasher_args.json"))?)?;
+        serde_json::from_slice(&fs.read(&build.join("flasher_args.json"))?)?;
     let entry = |name: &str, expected: u32| -> Result<PathBuf> {
         let offset = arguments[name]["offset"]
             .as_str()
@@ -61,10 +67,13 @@ mod tests {
         }
     }
 
-    fn build_with(arguments: &str) -> tempfile::TempDir {
-        let build = tempfile::tempdir().unwrap();
-        std::fs::write(build.path().join("flasher_args.json"), arguments).unwrap();
-        build
+    /// A file system holding the build `/build` whose `flasher_args.json`
+    /// is `arguments`.
+    fn build_with(arguments: &str) -> oer_tools_os_durable::Memory {
+        let fs = oer_tools_os_durable::Memory::new();
+        fs.put(Path::new("/build/flasher_args.json"), arguments.as_bytes())
+            .unwrap();
+        fs
     }
 
     #[test]
@@ -76,11 +85,12 @@ mod tests {
                 "app": { "offset": "0x10000", "file": "app.bin" }
             }"#,
         );
-        let (bootloader, partition_table) = flash_files(build.path(), &layout()).unwrap();
-        assert_eq!(bootloader, build.path().join("bootloader/bootloader.bin"));
+        let directory = Path::new("/build");
+        let (bootloader, partition_table) = flash_files(&build, directory, &layout()).unwrap();
+        assert_eq!(bootloader, directory.join("bootloader/bootloader.bin"));
         assert_eq!(
             partition_table,
-            build.path().join("partition_table/partition-table.bin")
+            directory.join("partition_table/partition-table.bin")
         );
 
         let moved = build_with(
@@ -90,10 +100,12 @@ mod tests {
                 "app": { "offset": "0x10000", "file": "app.bin" }
             }"#,
         );
-        let error = flash_files(moved.path(), &layout())
+        let error = flash_files(&moved, directory, &layout())
             .unwrap_err()
             .to_string();
         assert!(error.contains("bootloader at 0x0"), "{error}");
-        assert!(flash_files(build_with("{}").path(), &layout()).is_err());
+        assert!(flash_files(&build_with("{}"), directory, &layout()).is_err());
+        // A build without its arguments file is refused.
+        assert!(flash_files(&build, Path::new("/other"), &layout()).is_err());
     }
 }

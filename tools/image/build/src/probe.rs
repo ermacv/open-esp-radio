@@ -152,7 +152,13 @@ pub fn build(parent: Parent, root: &Path, package: &str, jobs: Option<usize>) ->
         },
     )?;
     cargo.env(crate::compiler::ZEROED_INPUTS_ENV, profile.zeroed_inputs());
-    let specification = strict::configure(&mut cargo, &analysis, &output, true)?;
+    let specification = strict::configure(
+        &oer_tools_os_durable::Host,
+        &mut cargo,
+        &analysis,
+        &output,
+        true,
+    )?;
     let mut cargo = command(cargo, root, package, target, jobs)?;
     let images = RefCell::new(Vec::new());
     let values = RefCell::new(crate::large_values::Report::new(policy.max_move_bytes));
@@ -203,6 +209,7 @@ pub fn build(parent: Parent, root: &Path, package: &str, jobs: Option<usize>) ->
         },
         || {
             runtime_links_match(
+                &oer_tools_os_durable::Host,
                 &images.borrow(),
                 &output,
                 &specification,
@@ -297,19 +304,22 @@ fn linked_images(messages: &[u8]) -> Result<Vec<PathBuf>> {
     Ok(images)
 }
 
+/// Whether every runtime image of `images` in `fs` keeps the link its
+/// placement record in `output` names (`strict::restore_if_matching`).
 fn runtime_links_match(
+    fs: &dyn oer_tools_os_durable::FileSystem,
     images: &[PathBuf],
     output: &Path,
     specification: &Path,
     linker: &Path,
 ) -> Result<bool> {
     for image in images {
-        let bytes = std::fs::read(image)?;
+        let bytes = fs.read(image)?;
         let elf = oer_tools_analysis_elf::Elf::parse(&bytes)?;
         // The runtime script defines this boundary. The package's other
         // binary uses a standalone script and writes no placement record.
         if elf.symbol("__runtime_image_start").is_some()
-            && !strict::restore_if_matching(output, output, image, specification, linker)?
+            && !strict::restore_if_matching(fs, output, output, image, specification, linker)?
         {
             return Ok(false);
         }
@@ -436,8 +446,8 @@ mod tests {
         };
         use oer_tools_image_checks::linker::strict::{FRAGMENT, Fingerprint, PLACEMENT, Placement};
 
-        let directory = tempfile::tempdir().unwrap();
-        let root = directory.path();
+        let fs = oer_tools_os_durable::Memory::new();
+        let root = Path::new("/probes");
         let ordinary = root.join("probe");
         let runtime = root.join("probe-dma");
         let make_elf = |symbol: &str, value: u8| {
@@ -457,56 +467,37 @@ mod tests {
             });
             object.write().unwrap()
         };
-        std::fs::write(&ordinary, make_elf("ordinary_entry", 0)).unwrap();
-        std::fs::write(&runtime, make_elf("__runtime_image_start", 0)).unwrap();
+        fs.put(&ordinary, &make_elf("ordinary_entry", 0)).unwrap();
+        fs.put(&runtime, &make_elf("__runtime_image_start", 0))
+            .unwrap();
         let specification = root.join("image-linker.toml");
         let linker = root.join("linker");
         for path in [&specification, &linker] {
-            std::fs::write(path, b"analysis").unwrap();
+            fs.put(path, b"analysis").unwrap();
         }
+        let matches = |images: &[PathBuf]| {
+            runtime_links_match(&fs, images, root, &specification, &linker).unwrap()
+        };
         // A standalone bin needs no record, but a reused runtime without
         // one must invalidate the package instead of passing unexamined.
-        assert!(
-            runtime_links_match(
-                std::slice::from_ref(&ordinary),
-                root,
-                &specification,
-                &linker
-            )
-            .unwrap()
-        );
-        assert!(
-            !runtime_links_match(
-                std::slice::from_ref(&runtime),
-                root,
-                &specification,
-                &linker
-            )
-            .unwrap()
-        );
+        assert!(matches(std::slice::from_ref(&ordinary)));
+        assert!(!matches(std::slice::from_ref(&runtime)));
+        let digest = |path: &Path| oer_tools_os_durable::sha256_file(&fs, path).unwrap();
         let placement = Placement {
             fingerprint: Some(Fingerprint {
-                elf_sha256: oer_tools_os_durable::sha256_file(
-                    &oer_tools_os_durable::Host,
-                    &runtime,
-                )
-                .unwrap(),
-                linker_sha256: oer_tools_os_durable::sha256_file(
-                    &oer_tools_os_durable::Host,
-                    &linker,
-                )
-                .unwrap(),
-                inputs: [(
-                    specification.clone(),
-                    oer_tools_os_durable::sha256_file(&oer_tools_os_durable::Host, &specification)
-                        .unwrap(),
-                )]
-                .into(),
+                elf_sha256: digest(&runtime),
+                linker_sha256: digest(&linker),
+                inputs: [(specification.clone(), digest(&specification))].into(),
             }),
             ..Placement::default()
         };
-        std::fs::write(root.join(PLACEMENT), toml::to_string(&placement).unwrap()).unwrap();
-        std::fs::write(root.join(FRAGMENT), placement.fragment()).unwrap();
+        fs.put(
+            &root.join(PLACEMENT),
+            toml::to_string(&placement).unwrap().as_bytes(),
+        )
+        .unwrap();
+        fs.put(&root.join(FRAGMENT), placement.fragment().as_bytes())
+            .unwrap();
         for fresh in [false, true] {
             let messages = [
                 serde_json::json!({"reason":"compiler-artifact", "executable":null}),
@@ -516,10 +507,12 @@ mod tests {
             ].map(|message| message.to_string()).join("\n");
             let images = linked_images(messages.as_bytes()).unwrap();
             assert_eq!(images, [ordinary.clone(), runtime.clone()]);
-            assert!(runtime_links_match(&images, root, &specification, &linker).unwrap());
-            std::fs::write(&runtime, make_elf("__runtime_image_start", 1)).unwrap();
-            assert!(!runtime_links_match(&images, root, &specification, &linker).unwrap());
-            std::fs::write(&runtime, make_elf("__runtime_image_start", 0)).unwrap();
+            assert!(matches(&images));
+            fs.put(&runtime, &make_elf("__runtime_image_start", 1))
+                .unwrap();
+            assert!(!matches(&images));
+            fs.put(&runtime, &make_elf("__runtime_image_start", 0))
+                .unwrap();
         }
         assert!(linked_images(b"{\"reason\":\"build-finished\"}\n").is_err());
         assert!(linked_images(b"invalid JSON\n").is_err());

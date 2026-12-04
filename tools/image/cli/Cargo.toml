@@ -16,6 +16,7 @@ path = "src/main.rs"
 oer-portable-diagnostics = { path = "../../../portable/diagnostics", features = ["render"] }
 oer-portable-trace = { path = "../../../portable/trace" }
 jiff = { workspace = true, features = ["std"] }
+oer-tools-chip-profile = { path = "../../chip/profile" }
 oer-tools-image-build = { path = "../build" }
 oer-tools-image-bundle = { path = "../bundle" }
 oer-tools-image-checks = { path = "../checks" }
@@ -33,9 +34,7 @@ oer-tools-repository-command-tree = { path = "../../repository/command-tree" }
 clap = { workspace = true, features = ["derive"] }
 
 [dev-dependencies]
-tempfile = { workspace = true }
-oer-chips-family-facts = { path = "../../../chips/family/facts" }
-oer-tools-chip-profile = { path = "../../chip/profile" }
+oer-tools-os-durable = { path = "../../os/durable", features = ["test-support"] }
 
 [lints]
 workspace = true

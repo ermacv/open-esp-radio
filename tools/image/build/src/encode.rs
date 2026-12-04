@@ -17,6 +17,7 @@ use espflash::{
     image_format::idf::IdfBootloaderFormat,
     target::Chip,
 };
+use oer_tools_os_durable::FileSystem;
 use sha2::{Digest as _, Sha256};
 
 mod partition_table;
@@ -189,9 +190,9 @@ pub fn encode(
     })
 }
 
-/// The binary form of the partition table CSV at `csv`.
-pub fn partition_table(csv: &Path) -> Result<Vec<u8>> {
-    Ok(partition_table::Table::read_csv(csv)?.to_binary()?)
+/// The binary form of the partition table CSV at `csv` in `fs`.
+pub fn partition_table(fs: &dyn FileSystem, csv: &Path) -> Result<Vec<u8>> {
+    Ok(partition_table::Table::read_csv(fs, csv)?.to_binary()?)
 }
 
 /// One partition of a partition table.
@@ -206,9 +207,9 @@ pub struct Partition {
     pub otadata: bool,
 }
 
-/// The partitions of the table CSV at `csv`, in table order.
-pub fn partitions(csv: &Path) -> Result<Vec<Partition>> {
-    Ok(partition_table::Table::read_csv(csv)?.partitions()?)
+/// The partitions of the table CSV at `csv` in `fs`, in table order.
+pub fn partitions(fs: &dyn FileSystem, csv: &Path) -> Result<Vec<Partition>> {
+    Ok(partition_table::Table::read_csv(fs, csv)?.partitions()?)
 }
 
 /// A warning when an application image of `bytes` fills at least

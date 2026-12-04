@@ -84,7 +84,7 @@ fn write_image(
     board: &stand::Board,
     client: &mut Client,
 ) -> Result<()> {
-    let bundle = image::bundle(root, image)?;
+    let bundle = image::bundle(&oer_tools_os_durable::Host, root, image)?;
     eprintln!("fw: writing {image} to {}", board.id);
     let git =
         |arguments: &[&str]| oer_tools_repository_checkout::git::text(parent, root, arguments).ok();
@@ -438,7 +438,10 @@ pub fn build(
         parent,
         root,
         image_name,
-        build_enforcement(&image::package(root, image_name)?, diagnostic)?,
+        build_enforcement(
+            &image::package(&oer_tools_os_durable::Host, root, image_name)?,
+            diagnostic,
+        )?,
         binary,
         choice,
     )?;

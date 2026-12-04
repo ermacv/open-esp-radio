@@ -235,15 +235,14 @@ impl Summary {
         Ok(())
     }
 
-    pub(crate) fn publish(&self, output: &Path) -> Result<()> {
+    pub(crate) fn publish(
+        &self,
+        fs: &dyn oer_tools_os_durable::FileSystem,
+        output: &Path,
+    ) -> Result<()> {
         let mut measured = self.clone();
-        measured.contents(output)?;
-        oer_tools_os_durable::atomic_json(
-            &oer_tools_os_durable::Host,
-            &output.join(FILE),
-            &measured,
-        )
-        .map_err(|error| {
+        measured.contents(fs, output)?;
+        oer_tools_os_durable::atomic_json(fs, &output.join(FILE), &measured).map_err(|error| {
             match error {
                 // Not replaced, or replaced and not known to be durable: either
                 // fails this call.
@@ -256,27 +255,35 @@ impl Summary {
         Ok(())
     }
 
-    fn contents(&mut self, directory: &Path) -> Result<()> {
+    /// Measure the image files of `directory` in `fs` and the runtime copy
+    /// its bootstrap embeds.
+    fn contents(
+        &mut self,
+        fs: &dyn oer_tools_os_durable::FileSystem,
+        directory: &Path,
+    ) -> Result<()> {
         use oer_tools_image_bundle::files;
+        use oer_tools_os_durable::Kind;
         self.image_files.clear();
         self.embedded_payloads.clear();
+        let is_file = |path: &Path| -> Result<bool> { Ok(fs.kind(path)? == Some(Kind::File)) };
         for name in [files::RUNTIME_BIN, files::APPLICATION] {
             let path = directory.join(name);
-            if path.is_file() {
+            if is_file(&path)? {
                 self.image_files
-                    .insert(name.into(), std::fs::metadata(path)?.len());
+                    .insert(name.into(), fs.metadata(&path)?.len);
             }
         }
         let bootstrap = directory.join(files::BOOTSTRAP_ELF);
         let runtime = directory.join(files::RUNTIME_BIN);
-        if !bootstrap.is_file() || !runtime.is_file() {
+        if !is_file(&bootstrap)? || !is_file(&runtime)? {
             return Ok(());
         }
-        let payload = std::fs::read(runtime)?;
+        let payload = fs.read(&runtime)?;
         if payload.is_empty() {
             return Err("sizes: embedded runtime payload is empty".into());
         }
-        let data = std::fs::read(bootstrap)?;
+        let data = fs.read(&bootstrap)?;
         let elf = oer_tools_analysis_elf::Elf::parse(&data)?;
         for section in elf
             .sections()
@@ -307,9 +314,10 @@ impl Summary {
         Ok(())
     }
 
-    pub fn read(directory: &Path) -> Result<Self> {
-        let value: serde_json::Value =
-            serde_json::from_slice(&std::fs::read(directory.join(FILE))?)?;
+    /// The summary `directory` in `fs` holds, refused where its schema or
+    /// type threshold is not this build's.
+    pub fn read(fs: &dyn oer_tools_os_durable::FileSystem, directory: &Path) -> Result<Self> {
+        let value: serde_json::Value = serde_json::from_slice(&fs.read(&directory.join(FILE))?)?;
         if value["schema"].as_u64() != Some(u64::from(SCHEMA)) {
             return Err("incompatible sizes schema; regenerate with cargo fw sizes-refresh".into());
         }

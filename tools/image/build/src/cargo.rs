@@ -12,10 +12,21 @@ pub const LAYOUT_SEED_ENV: &str = "OER_LAYOUT_SEED";
 
 /// A Cargo command for an image: inherited variables that would change the
 /// image without appearing in the checkout are removed, and so is any
-/// layout seed (a seed reaches a build only as its recorded seed).
+/// layout seed (a seed reaches a build only as its recorded seed). The thin
+/// line of [`command_of`]: it asks the process for its Cargo and its
+/// variables.
 pub fn command(parent: Parent) -> Program {
-    let mut command = Program::new(oer_tools_repository_toolchain::cargo_program(parent));
-    for variable in inherited_build_overrides(env::vars_os().map(|(name, _)| name)) {
+    command_of(
+        oer_tools_repository_toolchain::cargo_program(parent),
+        env::vars_os().map(|(name, _)| name),
+    )
+}
+
+/// The Cargo command of [`command`] running `cargo` in a process that
+/// inherits the variables `inherited`.
+fn command_of(cargo: OsString, inherited: impl Iterator<Item = OsString>) -> Program {
+    let mut command = Program::new(cargo);
+    for variable in inherited_build_overrides(inherited) {
         command.env_remove(variable);
     }
     command.env_remove(LAYOUT_SEED_ENV);
@@ -101,15 +112,32 @@ mod tests {
 
     #[test]
     fn an_inherited_layout_seed_never_reaches_a_build() {
-        let command = command(Parent::test_owner());
-        assert!(
+        let command = command_of(
+            "cargo".into(),
+            [LAYOUT_SEED_ENV, "CARGO_PROFILE_FIRMWARE_LTO", "PATH"]
+                .map(OsString::from)
+                .into_iter(),
+        );
+        assert_eq!(command.get_program(), "cargo");
+        let removed = |asked: &str| {
             command
                 .get_envs()
-                .any(|(name, value)| name == LAYOUT_SEED_ENV && value.is_none()),
+                .any(|(name, value)| name == asked && value.is_none())
+        };
+        assert!(
+            removed(LAYOUT_SEED_ENV),
             "the image's Cargo command must remove {LAYOUT_SEED_ENV}"
         );
-        assert!(command.get_envs().any(|(name, value)| name
-            == oer_tools_image_checks::linker::strict::SPEC_ENV
-            && value.is_none()));
+        assert!(removed(oer_tools_image_checks::linker::strict::SPEC_ENV));
+        // An inherited override is removed, and the rest is inherited.
+        assert!(removed("CARGO_PROFILE_FIRMWARE_LTO"));
+        assert!(!command.get_envs().any(|(name, _)| name == "PATH"));
+        // Neither is ever only inherited: a process without them removes
+        // them too.
+        let bare = command_of("cargo".into(), std::iter::empty());
+        assert!(
+            bare.get_envs()
+                .any(|(name, value)| name == LAYOUT_SEED_ENV && value.is_none())
+        );
     }
 }

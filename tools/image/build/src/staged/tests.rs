@@ -1,4 +1,5 @@
 use super::*;
+use crate::exclusion::tests::lease;
 use crate::{BootFiles, around};
 
 fn repository() -> tempfile::TempDir {
@@ -66,11 +67,11 @@ pub(crate) fn elf() -> Vec<u8> {
 
 #[test]
 fn the_flash_map_is_the_partition_tables() {
-    let repository = repository();
-    let root = repository.path();
-    for profile in chips(root) {
+    let fs = crate::tests::partition_tables();
+    let root = Path::new(crate::tests::ROOT);
+    for profile in crate::tests::flash_profiles() {
         let flash = profile.facts.flash.unwrap();
-        let table = partitions(root, &flash).unwrap();
+        let table = partitions(&fs, root, &flash).unwrap();
         let application = table
             .iter()
             .find(|partition| partition.application)
@@ -88,6 +89,9 @@ fn the_flash_map_is_the_partition_tables() {
 
 #[test]
 fn the_boot_files_are_encoded_into_the_bundle() {
+    // espflash reads the partition table from a path alone (a test of
+    // the host's files until it takes the table's bytes).
+    let host = &oer_tools_os_durable::Host;
     let repository = repository();
     let root = repository.path();
     for profile in chips(root) {
@@ -99,14 +103,15 @@ fn the_boot_files_are_encoded_into_the_bundle() {
         std::fs::write(&elf_path, elf()).unwrap();
         let output = directory.path().join("bundle");
         let bundle = around(
+            host,
+            lease(&output),
             root,
-            &profile.facts.id,
+            &profile,
             &application,
             BootFiles::Encode {
                 elf: &elf_path,
                 build: crate::tests::package_build(),
             },
-            &output,
         )
         .unwrap();
         // The ROM reads the bootloader in the flash map's bootloader mode,
@@ -117,7 +122,7 @@ fn the_boot_files_are_encoded_into_the_bundle() {
         let csv = root.join(&bundle.flash.partitions);
         assert_eq!(
             std::fs::read(bundle.partitions()).unwrap(),
-            encode::partition_table(&csv).unwrap()
+            encode::partition_table(host, &csv).unwrap()
         );
         assert_eq!(
             std::fs::read(bundle.otadata().unwrap()).unwrap(),
@@ -138,34 +143,36 @@ fn the_boot_files_are_encoded_into_the_bundle() {
             ]
         );
         assert_eq!(
-            oer_tools_image_bundle::ImageBundle::load(&output).unwrap(),
+            oer_tools_image_bundle::ImageBundle::load(host, &output).unwrap(),
             bundle
         );
         // Boot files that are not the chip's are refused.
         assert!(
             around(
+                host,
+                lease(&directory.path().join("other")),
                 root,
-                &profile.facts.id,
+                &profile,
                 &application,
                 BootFiles::Given {
                     bootloader: &application,
                     partition_table: &application,
                 },
-                &directory.path().join("other"),
             )
             .is_err()
         );
         // The chip's own boot files are taken as given, for the ESP-IDF
         // bootloader.
         let given = around(
+            host,
+            lease(&directory.path().join("given")),
             root,
-            &profile.facts.id,
+            &profile,
             &application,
             BootFiles::Given {
                 bootloader: &bundle.bootloader(),
                 partition_table: &bundle.partitions(),
             },
-            &directory.path().join("given"),
         )
         .unwrap();
         assert_eq!(given.boot, crate::Boot::EspIdfBootloader);
@@ -174,14 +181,15 @@ fn the_boot_files_are_encoded_into_the_bundle() {
         // refused too.
         assert!(
             around(
+                host,
+                lease(&directory.path().join("half")),
                 root,
-                &profile.facts.id,
+                &profile,
                 &application,
                 BootFiles::Given {
                     bootloader: &bundle.bootloader(),
                     partition_table: &application,
                 },
-                &directory.path().join("half"),
             )
             .is_err()
         );
@@ -265,8 +273,12 @@ fn build_refuses_a_cached_bootstrap_even_with_no_or_reported_gates() {
         let section_headers = u32::from_le_bytes(cached[32..36].try_into().unwrap()) as usize;
         let text_address = section_headers + 40 + 12;
         cached[text_address..text_address + 4].copy_from_slice(&address.to_le_bytes());
+        // The stack policy and the placement audit read the host's files
+        // (`StackPolicy::load`, `placement::bootstrap`).
         let error = build(
             oer_tools_os_process::Parent::test_owner(),
+            &oer_tools_os_durable::Host,
+            lease(&spec.output),
             &spec,
             &profile,
             Declared {
@@ -336,135 +348,6 @@ fn build_refuses_a_cached_bootstrap_even_with_no_or_reported_gates() {
     }
 }
 
-/// Link real read-only payload/reference inputs through the shared script,
-/// or an old contiguous-data layout. The real espflash encoder then decides
-/// how many mapped ESP records the loader sees; ELF section count is not it.
-fn loader_fixture(
-    directory: &Path,
-    profile: &oer_tools_chip_profile::Profile,
-    split: bool,
-) -> Vec<u8> {
-    use object::write::{Object, Symbol, SymbolSection};
-    use object::{
-        Architecture, BinaryFormat, Endianness, SectionKind, SymbolFlags, SymbolKind, SymbolScope,
-    };
-    let mut object = Object::new(BinaryFormat::Elf, Architecture::Riscv32, Endianness::Little);
-    let code = object.add_section(vec![], b".text.entry".to_vec(), SectionKind::Text);
-    object.append_section_data(code, &0x00008067_u32.to_le_bytes(), 4);
-    object.add_symbol(Symbol {
-        name: b"_start".to_vec(),
-        value: 0,
-        size: 4,
-        kind: SymbolKind::Text,
-        scope: SymbolScope::Linkage,
-        weak: false,
-        section: SymbolSection::Section(code),
-        flags: SymbolFlags::None,
-    });
-    let mut descriptor = vec![0; 256];
-    descriptor[..4].copy_from_slice(&0xabcd5432_u32.to_le_bytes());
-    descriptor[180] = 16;
-    let staged = profile.facts.staged.as_ref().unwrap();
-    for (name, bytes) in [
-        (".flash.appdesc", descriptor),
-        (".psram.runtime.payload", vec![0x31; 64]),
-        (
-            ".flash.tuning.reference",
-            vec![0x53; staged.flash_tuning_reference_bytes as usize],
-        ),
-    ] {
-        let section =
-            object.add_section(vec![], name.as_bytes().to_vec(), SectionKind::ReadOnlyData);
-        object.append_section_data(section, &bytes, 4);
-    }
-    let input = directory.join("loader.o");
-    std::fs::write(&input, object.write().unwrap()).unwrap();
-    let memory = profile.facts.memory.as_ref().unwrap();
-    let chain = profile.facts.boot_chain.as_ref().unwrap();
-    let script = directory.join("loader.x");
-    let body = if split {
-        "INCLUDE bootstrap/sections.x"
-    } else {
-        "SECTIONS { .rwtext : { *(.text*) } > SRAM
- .flash.appdesc : { *(.flash.appdesc) } > RODATA
- .flash.rodata : { *(.psram.runtime.payload) *(.flash.tuning.reference) } > RODATA }"
-    };
-    std::fs::write(&script, format!(
-        "OUTPUT_ARCH(riscv)\nENTRY(_start)\nMEMORY {{ SRAM (rwx) : ORIGIN = {}, LENGTH = {}\n RODATA (r) : ORIGIN = {}, LENGTH = {}\n PSRAM (rw) : ORIGIN = {}, LENGTH = {}\n RETAINED (rw) : ORIGIN = {}, LENGTH = {} }}\n{body}\n",
-        memory.sram.origin(), memory.sram.length(),
-        memory.flash_xip.origin() + staged.image_segment_header_bytes, memory.flash_xip.length() - staged.image_segment_header_bytes,
-        memory.psram.unwrap().origin(), memory.psram.unwrap().length(),
-        memory.retained.unwrap().origin(), memory.retained.unwrap().length(),
-    )).unwrap();
-    let output = directory.join("loader.elf");
-    let scripts =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../chips/family/platform/layout/linker");
-    let result = std::process::Command::new(
-        oer_tools_repository_toolchain::lld(oer_tools_os_process::Parent::test_owner()).unwrap(),
-    )
-    .arg("-L")
-    .arg(scripts)
-    .arg("-T")
-    .arg(script)
-    .arg(format!("--defsym=MMU_PAGE_BYTES={}", staged.mmu_page_bytes))
-    .arg(format!(
-        "--defsym=IMAGE_SEGMENT_HEADER_BYTES={}",
-        staged.image_segment_header_bytes
-    ))
-    .arg(format!(
-        "--defsym=FLASH_TUNING_REFERENCE_BYTES={}",
-        staged.flash_tuning_reference_bytes
-    ))
-    .arg(format!(
-        "--defsym=RETAINED_ORIGIN={}",
-        memory.retained.unwrap().origin()
-    ))
-    .arg(format!(
-        "--defsym=SECOND_STAGE_LOADER_START={}",
-        chain.second_stage_loader_start
-    ))
-    .arg(input)
-    .arg("-o")
-    .arg(&output)
-    .output()
-    .unwrap();
-    assert!(
-        result.status.success(),
-        "{}",
-        String::from_utf8_lossy(&result.stderr)
-    );
-    oer_tools_image_checks::placement::bootstrap(memory.sram, memory.flash_xip, &output).unwrap();
-    std::fs::read(output).unwrap()
-}
-
-#[test]
-fn the_shared_script_encodes_two_read_only_mappings_and_the_loader_rejects_one() {
-    let repository = repository();
-    let root = repository.path();
-    let profile = oer_tools_chip_profile::Profile::load(root, "esp32s31").unwrap();
-    for split in [false, true] {
-        let directory = tempfile::tempdir().unwrap();
-        let bytes = loader_fixture(directory.path(), &profile, split);
-        let bundle = ImageBundle::new(
-            directory.path(),
-            &profile,
-            profile.facts.flash.clone().unwrap(),
-            crate::tests::package_build(),
-        );
-        let result = encode_application(root, &profile, &bytes, &bundle);
-        if split {
-            let (_, report) = result.unwrap();
-            assert!(report.unwrap().contains("mapped-segments=2 expected=2"));
-        } else {
-            let error = result.unwrap_err().to_string();
-            assert!(
-                error.contains("requires 2 mapped ESP segments, found 1"),
-                "{error}"
-            );
-        }
-    }
-}
-
 #[test]
 fn the_loader_count_gate_rejects_one_and_three_mappings_without_executable_code() {
     let profile = oer_tools_chip_profile::Profile::tracked("esp32s31").unwrap();
@@ -494,18 +377,22 @@ fn the_loader_count_gate_rejects_one_and_three_mappings_without_executable_code(
 #[test]
 fn a_linked_bootstrap_encodes_to_the_held_application_image_and_boot_file_header() {
     use sha2::{Digest as _, Sha256};
+    // The linked bootstrap is committed input (`fixtures/README.md`);
+    // espflash reads the partition table from a path alone (a test of the
+    // host's files until it takes the table's bytes).
+    let host = &oer_tools_os_durable::Host;
     let repository = repository();
     let root = repository.path();
-    let profile = oer_tools_chip_profile::Profile::load(root, "esp32s31").unwrap();
+    let profile = oer_tools_chip_profile::Profile::tracked("esp32s31").unwrap();
     let directory = tempfile::tempdir().unwrap();
-    let elf = loader_fixture(directory.path(), &profile, true);
+    let elf = include_bytes!("fixtures/bootstrap-loader.elf");
     let mut bundle = ImageBundle::new(
         directory.path(),
         &profile,
         profile.facts.flash.clone().unwrap(),
         crate::tests::package_build(),
     );
-    let (application, _) = encode_application(root, &profile, &elf, &bundle).unwrap();
+    let (application, _) = encode_application(host, root, &profile, elf, &bundle).unwrap();
     let digest = Sha256::digest(&application)
         .iter()
         .map(|byte| format!("{byte:02x}"))
@@ -514,7 +401,7 @@ fn a_linked_bootstrap_encodes_to_the_held_application_image_and_boot_file_header
         digest,
         "8f34bdbfe5d4b93d8ed523ef2800ff363b3bce9802a49580e22957c577b1f37c"
     );
-    encode_boot_files(root, &profile, &elf, &mut bundle).unwrap();
+    encode_boot_files(host, root, &profile, elf, &mut bundle).unwrap();
     let boot = std::fs::read(bundle.bootloader()).unwrap();
     assert_eq!(boot.len(), 20832);
     // Magic, three segments, DIO, the flash map's size and clock (16 MiB,

@@ -123,12 +123,18 @@ pub fn seed_build_cache(parent: Parent, from: &Path, to: &Path) -> Result<()> {
     .map_err(|error| format!("seeding the build cache of {}: {error}", to.display()).into())
 }
 
+/// The lock file of the compile cache `cache`, inside it: each cache has
+/// its own.
+pub(crate) fn compile_cache_lock(cache: &Path) -> PathBuf {
+    cache.join("build.lock")
+}
+
 /// The lock of the compile cache `cache`: one build at a time, the next
 /// waiting for it. The cache lies in the checkout's `target/`
 /// ([`compile_cache`]).
 pub fn lock_compile_cache(cache: &Path) -> Result<oer_tools_os_process::lock::FileLock> {
     oer_tools_os_process::lock::FileLock::wait(
-        &cache.join("build.lock"),
+        &compile_cache_lock(cache),
         oer_tools_os_process::lock::Mode::Exclusive,
         oer_tools_os_process::lock::Moved::Checkout,
         || eprintln!("waiting for another build in {}", cache.display()),
@@ -315,7 +321,11 @@ fn inherited_rustflags(plain: Option<OsString>, encoded: Option<OsString>) -> Re
 ///
 /// Shared generics avoid duplicate instances after fat LTO. MergeFunctions
 /// must not conflate functions whose DWARF scopes identify different calls.
-fn rustflags(
+///
+/// Public as the pipeline's statement of the flags an image is compiled
+/// with: what rustc does under them is checked against the pinned
+/// toolchain (`tests/toolchain.rs`).
+pub fn rustflags(
     mut flags: Vec<String>,
     max_move_bytes: u64,
     linker: &Path,
@@ -415,69 +425,6 @@ mod tests {
     }
 
     #[test]
-    fn image_moves_above_the_policy_limit_warn_and_compile() {
-        let directory = tempfile::tempdir().unwrap();
-        let source = directory.path().join("move_limit.rs");
-        let rustc = oer_tools_repository_toolchain::program(
-            Parent::test_owner(),
-            oer_tools_repository_toolchain::Tool::Rustc,
-        )
-        .unwrap();
-        for limit in [64, 4096] {
-            let flags = rustflags(
-                vec!["-A".into(), "large-assignments".into()],
-                limit,
-                Path::new("/unused-image-linker"),
-                &Instrumentation::default(),
-            )
-            .unwrap();
-            for bytes in [limit, limit + 1] {
-                std::fs::write(
-                    &source,
-                    format!(
-                        "#![no_std]\n\
-                         #[unsafe(no_mangle)]\n\
-                         pub fn move_value(value: &[u8; {bytes}]) -> u8 {{\n\
-                             let copied = core::hint::black_box(*value);\n\
-                             copied[core::hint::black_box(1)]\n\
-                         }}\n"
-                    ),
-                )
-                .unwrap();
-                // Object emission runs code generation's move lint without
-                // invoking the image linker or depending on a chip's inputs.
-                let output = std::process::Command::new(&rustc)
-                    .env("RUSTC_BOOTSTRAP", "1")
-                    .args(["--edition=2024", "--crate-type=lib", "--emit=obj"])
-                    .args(["-C", "opt-level=3"])
-                    .args(&flags)
-                    .arg(&source)
-                    .arg("--out-dir")
-                    .arg(directory.path())
-                    .output()
-                    .unwrap();
-                let diagnostics = String::from_utf8_lossy(&output.stderr);
-                assert!(
-                    output.status.success(),
-                    "{bytes}-byte move with limit {limit}: {diagnostics}"
-                );
-                if bytes > limit {
-                    assert!(
-                        diagnostics.contains(&format!("warning: moving {bytes} bytes")),
-                        "{diagnostics}"
-                    );
-                    assert!(
-                        diagnostics.contains(&format!("current maximum size is {limit}")),
-                        "{diagnostics}"
-                    );
-                } else {
-                    assert!(!diagnostics.contains("warning: moving"), "{diagnostics}");
-                }
-            }
-        }
-    }
-
-    #[test]
     fn an_instrumented_image_compiles_its_cfgs_in_a_cache_of_its_own() {
         use crate::instrumentation::Class;
         let instrumentation: Instrumentation =
@@ -556,76 +503,6 @@ mod tests {
             assert!(
                 error.downcast_ref::<CodegenPrecondition>().is_some(),
                 "{variable}: {error}"
-            );
-        }
-    }
-
-    #[test]
-    fn pinned_codegen_keeps_different_callback_origins_in_distinct_functions() {
-        let directory = tempfile::tempdir().unwrap();
-        let source = directory.path().join("origins.rs");
-        std::fs::write(
-            &source,
-            r#"
-            #![no_std]
-            pub trait A { fn m(&self) -> u32; }
-            pub trait B { fn n(&self) -> u32; }
-            #[inline(never)] pub fn call_a(x: &dyn A) -> u32 { x.m().wrapping_add(5) }
-            #[inline(never)] pub fn call_b(x: &dyn B) -> u32 { x.n().wrapping_add(5) }
-        "#,
-        )
-        .unwrap();
-        let rustc =
-            oer_tools_repository_toolchain::program(Parent::test_owner(), Tool::Rustc).unwrap();
-        for merge_disabled in [false, true] {
-            let mut flags = rustflags(
-                Vec::new(),
-                4096,
-                Path::new("/unused-linker"),
-                &Instrumentation::default(),
-            )
-            .unwrap();
-            if !merge_disabled {
-                flags.retain(|flag| flag != "-Zmerge-functions=disabled");
-            }
-            let object = directory.path().join(format!("origins-{merge_disabled}.o"));
-            let output = std::process::Command::new(&rustc)
-                .env("RUSTC_BOOTSTRAP", "1")
-                .args([
-                    "--edition=2024",
-                    "--crate-type=lib",
-                    "--emit=obj",
-                    "--target",
-                    "riscv32imafc-unknown-none-elf",
-                    "-Copt-level=3",
-                    "-Cdebuginfo=2",
-                ])
-                .args(flags)
-                .arg(&source)
-                .arg("-o")
-                .arg(&object)
-                .output()
-                .unwrap();
-            assert!(
-                output.status.success(),
-                "{}",
-                String::from_utf8_lossy(&output.stderr)
-            );
-            let bytes = std::fs::read(object).unwrap();
-            let elf = oer_tools_analysis_elf::Elf::parse(&bytes).unwrap();
-            let origins = elf
-                .symbols()
-                .filter(|symbol| {
-                    symbol.defined
-                        && (symbol.demangled().ends_with("::call_a")
-                            || symbol.demangled().ends_with("::call_b"))
-                })
-                .map(|symbol| (symbol.section, symbol.address))
-                .collect::<std::collections::BTreeSet<_>>();
-            assert_eq!(
-                origins.len(),
-                if merge_disabled { 2 } else { 1 },
-                "MergeFunctions disabled: {merge_disabled}"
             );
         }
     }

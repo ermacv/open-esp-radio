@@ -350,7 +350,15 @@ fn build(
     default_features: bool,
 ) -> Result<ImageBundle> {
     eprintln!("hil: building {image}");
-    let mut spec = images::spec(root, image, oer_tools_image_checks::Enforced::Reported)?;
+    // The tree is the host's.
+    let profile = oer_tools_image_build::profile(root, images::CHIP)?;
+    let mut spec = images::spec(
+        &oer_tools_os_durable::Host,
+        root,
+        &profile,
+        image,
+        oer_tools_image_checks::Enforced::Reported,
+    )?;
     spec.application.features.extend(features.iter().cloned());
     spec.application.default_features = default_features;
     let bundle = oer_tools_image_build::build(parent, &spec)?;

@@ -55,7 +55,10 @@ fn a_snapshot_holds_the_published_bytes_in_write_order() {
     let fs = Memory::new();
     let output = root().join("bundle");
     let bundle = staged(&fs, &output, b"app").publish(&fs, &output).unwrap();
-    let snapshot = ImageBundle::load(&fs, &output).unwrap().snapshot(&fs).unwrap();
+    let snapshot = ImageBundle::load(&fs, &output)
+        .unwrap()
+        .snapshot(&fs)
+        .unwrap();
     assert_eq!(bundle.directory, output);
     assert_eq!(
         snapshot
@@ -91,13 +94,23 @@ fn a_flash_file_changed_after_publication_is_refused() {
 fn a_publication_replaces_the_bundle_whole() {
     let fs = Memory::new();
     let output = root().join("bundle");
-    staged(&fs, &output, b"first").publish(&fs, &output).unwrap();
+    staged(&fs, &output, b"first")
+        .publish(&fs, &output)
+        .unwrap();
     // A build that fails leaves its staging directory unpublished.
     drop(staged(&fs, &output, b"half"));
-    let snapshot = ImageBundle::load(&fs, &output).unwrap().snapshot(&fs).unwrap();
+    let snapshot = ImageBundle::load(&fs, &output)
+        .unwrap()
+        .snapshot(&fs)
+        .unwrap();
     assert_eq!(snapshot.segments[2].data, b"first");
-    staged(&fs, &output, b"second").publish(&fs, &output).unwrap();
-    let snapshot = ImageBundle::load(&fs, &output).unwrap().snapshot(&fs).unwrap();
+    staged(&fs, &output, b"second")
+        .publish(&fs, &output)
+        .unwrap();
+    let snapshot = ImageBundle::load(&fs, &output)
+        .unwrap()
+        .snapshot(&fs)
+        .unwrap();
     assert_eq!(snapshot.segments[2].data, b"second");
     assert_eq!(fs.kind(&staging_directory(&output).unwrap()).unwrap(), None);
 }
@@ -175,18 +188,19 @@ fn schema_six_and_missing_purpose_cannot_default_to_flash() {
     let output = root().join("bundle");
     staged(&fs, &output, b"app").publish(&fs, &output).unwrap();
     let path = output.join(MANIFEST);
-    let mut manifest: serde_json::Value =
-        serde_json::from_slice(&fs.read(&path).unwrap()).unwrap();
+    let mut manifest: serde_json::Value = serde_json::from_slice(&fs.read(&path).unwrap()).unwrap();
     manifest.as_object_mut().unwrap().remove("purpose");
     manifest["schema"] = 6.into();
-    fs.put(&path, &serde_json::to_vec(&manifest).unwrap()).unwrap();
+    fs.put(&path, &serde_json::to_vec(&manifest).unwrap())
+        .unwrap();
     let error = ImageBundle::load(&fs, &output).unwrap_err().to_string();
     assert!(
         error.contains("has schema 6") && error.contains("reads schema 9"),
         "{error}"
     );
     manifest["schema"] = SCHEMA.into();
-    fs.put(&path, &serde_json::to_vec(&manifest).unwrap()).unwrap();
+    fs.put(&path, &serde_json::to_vec(&manifest).unwrap())
+        .unwrap();
     let error = ImageBundle::load(&fs, &output).unwrap_err().to_string();
     assert!(error.contains("missing field `purpose`"), "{error}");
 }
@@ -197,10 +211,10 @@ fn a_manifest_without_its_schema_is_refused_by_the_key_s_name() {
     let output = root().join("bundle");
     staged(&fs, &output, b"app").publish(&fs, &output).unwrap();
     let path = output.join(MANIFEST);
-    let mut manifest: serde_json::Value =
-        serde_json::from_slice(&fs.read(&path).unwrap()).unwrap();
+    let mut manifest: serde_json::Value = serde_json::from_slice(&fs.read(&path).unwrap()).unwrap();
     manifest.as_object_mut().unwrap().remove("schema");
-    fs.put(&path, &serde_json::to_vec(&manifest).unwrap()).unwrap();
+    fs.put(&path, &serde_json::to_vec(&manifest).unwrap())
+        .unwrap();
     let error = ImageBundle::load(&fs, &output).unwrap_err().to_string();
     assert!(
         error.contains("has no `schema`") && error.contains("reads schema 9"),
@@ -216,23 +230,28 @@ fn a_bundle_says_what_it_was_built_from_and_one_that_does_not_is_refused() {
     assert_eq!(ImageBundle::load(&fs, &output).unwrap().build, measuring());
 
     let path = output.join(MANIFEST);
-    let mut manifest: serde_json::Value =
-        serde_json::from_slice(&fs.read(&path).unwrap()).unwrap();
+    let mut manifest: serde_json::Value = serde_json::from_slice(&fs.read(&path).unwrap()).unwrap();
     // A catalog project's bundle says so, with no choice of features.
     manifest["build"] = serde_json::json!("esp-idf");
-    fs.put(&path, &serde_json::to_vec(&manifest).unwrap()).unwrap();
-    assert_eq!(ImageBundle::load(&fs, &output).unwrap().build, Build::EspIdf);
+    fs.put(&path, &serde_json::to_vec(&manifest).unwrap())
+        .unwrap();
+    assert_eq!(
+        ImageBundle::load(&fs, &output).unwrap().build,
+        Build::EspIdf
+    );
 
     // A schema-9 bundle without its build is refused, not read as no
     // features: the field has no default.
     manifest.as_object_mut().unwrap().remove("build");
-    fs.put(&path, &serde_json::to_vec(&manifest).unwrap()).unwrap();
+    fs.put(&path, &serde_json::to_vec(&manifest).unwrap())
+        .unwrap();
     let error = ImageBundle::load(&fs, &output).unwrap_err().to_string();
     assert!(error.contains("missing field `build`"), "{error}");
 
     // So is a bundle of schema 8, written before bundles said it.
     manifest["schema"] = 8.into();
-    fs.put(&path, &serde_json::to_vec(&manifest).unwrap()).unwrap();
+    fs.put(&path, &serde_json::to_vec(&manifest).unwrap())
+        .unwrap();
     let error = ImageBundle::load(&fs, &output).unwrap_err().to_string();
     assert!(error.contains("has schema 8"), "{error}");
 }

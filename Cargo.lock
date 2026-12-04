@@ -2662,7 +2662,6 @@ dependencies = [
  "oer-tools-image-esp-idf",
  "oer-tools-os-durable",
  "oer-tools-os-process",
- "oer-tools-repository-checkout",
  "oer-tools-repository-toolchain",
  "serde",
  "serde_json",
@@ -2715,7 +2714,6 @@ version = "0.1.0"
 dependencies = [
  "clap",
  "jiff",
- "oer-chips-family-facts",
  "oer-portable-diagnostics",
  "oer-portable-trace",
  "oer-tools-chip-profile",
@@ -2733,7 +2731,6 @@ dependencies = [
  "oer-tools-repository-checkout",
  "oer-tools-repository-command-tree",
  "serde_json",
- "tempfile",
 ]
 
 [[package]]

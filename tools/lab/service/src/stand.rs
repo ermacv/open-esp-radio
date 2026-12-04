@@ -275,7 +275,11 @@ impl StandDrivers {
         via: FlashVia,
         skip_carried: bool,
     ) -> Result<serde_json::Value> {
-        let bundle = oer_tools_image_bundle::ImageBundle::load(&oer_tools_os_durable::Host, Path::new(bundle)).map_err(text)?;
+        let bundle = oer_tools_image_bundle::ImageBundle::load(
+            &oer_tools_os_durable::Host,
+            Path::new(bundle),
+        )
+        .map_err(text)?;
         let store = self.store()?;
         if skip_carried && let Some(receipt) = board.carries(&store, &bundle).map_err(text)? {
             return Ok(serde_json::json!({ "written": false, "receipt": receipt }));
@@ -486,8 +490,11 @@ impl Drivers for StandDrivers {
             } => {
                 let (board, _turn) = self.board(board, claims, &stop)?;
                 let board = self.profiled(board)?;
-                let bundle =
-                    oer_tools_image_bundle::ImageBundle::load(&oer_tools_os_durable::Host, Path::new(bundle)).map_err(text)?;
+                let bundle = oer_tools_image_bundle::ImageBundle::load(
+                    &oer_tools_os_durable::Host,
+                    Path::new(bundle),
+                )
+                .map_err(text)?;
                 let store = self.store()?;
                 into_console(&mut BoardIntoConsole {
                     stand: self,

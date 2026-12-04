@@ -7,6 +7,7 @@ use std::path::Path;
 pub use oer_tools_image_build::images::{CHIP, bundle, package};
 use oer_tools_image_build::{Enforced, Result, images};
 use oer_tools_image_bundle::ImageBundle;
+use oer_tools_os_durable::{FileSystem, Host};
 
 /// The features a build asks of the image package, in Cargo's words.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -26,27 +27,32 @@ pub fn build(
     binary: Option<&str>,
     choice: &Choice,
 ) -> Result<ImageBundle> {
+    // The tree and the bundle are the host's.
+    let profile = oer_tools_image_build::profile(root, CHIP)?;
     let bundle = oer_tools_image_build::build(
         parent,
-        &specification(root, image, enforced, binary, choice)?,
+        &specification(&Host, root, &profile, image, enforced, binary, choice)?,
     )?;
     for warning in &bundle.warnings {
         eprintln!("warning: {warning}");
     }
-    write_analysis_reports(&bundle, &mut std::io::stderr().lock())?;
+    write_analysis_reports(&Host, &bundle, &mut std::io::stderr().lock())?;
     Ok(bundle)
 }
 
-/// The pipeline's spec of `image`: its package's `binary` instead of the
-/// default one, and the features of `choice`.
+/// The pipeline's spec of `image` in the tree at `root` in `fs`, whose
+/// chip has `profile`: its package's `binary` instead of the default one,
+/// and the features of `choice`.
 fn specification(
+    fs: &dyn FileSystem,
     root: &Path,
+    profile: &oer_tools_chip_profile::Profile,
     image: &str,
     enforced: Enforced,
     binary: Option<&str>,
     choice: &Choice,
 ) -> Result<oer_tools_image_build::ImageSpec> {
-    let mut specification = images::spec(root, image, enforced)?;
+    let mut specification = images::spec(fs, root, profile, image, enforced)?;
     if let Some(binary) = binary {
         specification.application.binary = binary.to_owned();
     }
@@ -58,8 +64,13 @@ fn specification(
     Ok(specification)
 }
 
-/// Print the frame and panic inventories, including every reported location.
-fn write_analysis_reports(bundle: &ImageBundle, output: &mut impl std::io::Write) -> Result<()> {
+/// Print the frame and panic inventories of `bundle` in `fs`, including
+/// every reported location.
+fn write_analysis_reports(
+    fs: &dyn FileSystem,
+    bundle: &ImageBundle,
+    output: &mut impl std::io::Write,
+) -> Result<()> {
     use oer_tools_image_checks::{panics, stack::frames};
 
     for report in &bundle.reports {
@@ -74,7 +85,7 @@ fn write_analysis_reports(bundle: &ImageBundle, output: &mut impl std::io::Write
             writeln!(
                 output,
                 "fw: {report}\n{}",
-                std::fs::read_to_string(bundle.path(report))?
+                String::from_utf8(fs.read(&bundle.path(report))?)?
             )?;
         }
     }
@@ -86,14 +97,14 @@ mod tests {
     use super::*;
     use oer_tools_image_build::images::output;
     use oer_tools_image_bundle::Purpose;
+    use oer_tools_os_durable::Memory;
 
-    fn repository() -> tempfile::TempDir {
-        let directory = tempfile::tempdir().unwrap();
-        for (path, text) in oer_chips_family_facts::tracked::FILES {
-            let path = directory.path().join(path);
-            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-            std::fs::write(path, text).unwrap();
-        }
+    /// The repository's root in a test's file system.
+    const ROOT: &str = "/repository";
+
+    /// A repository holding two probes' manifests.
+    fn repository() -> Memory {
+        let fs = Memory::new();
         for (directory_name, package) in [
             (
                 "hil/probes/esp32s31-boot-smoke",
@@ -104,19 +115,28 @@ mod tests {
                 "oer-hil-probes-esp32s31-timer-facts",
             ),
         ] {
-            let manifest = directory.path().join(directory_name).join("Cargo.toml");
-            std::fs::create_dir_all(manifest.parent().unwrap()).unwrap();
-            std::fs::write(manifest, format!("[package]\nname = \"{package}\"\n")).unwrap();
+            fs.put(
+                &Path::new(ROOT).join(directory_name).join("Cargo.toml"),
+                format!("[package]\nname = \"{package}\"\n").as_bytes(),
+            )
+            .unwrap();
         }
-        directory
+        fs
+    }
+
+    fn profile() -> oer_tools_chip_profile::Profile {
+        oer_tools_chip_profile::Profile::tracked(CHIP).unwrap()
     }
 
     #[test]
     fn the_features_join_the_package_defaults() {
-        let directory = repository();
+        let fs = repository();
+        let root = Path::new(ROOT);
         let features = ["station".to_owned()];
         let spec = specification(
-            directory.path(),
+            &fs,
+            root,
+            &profile(),
             "esp32s31-boot-smoke",
             Enforced::Reported,
             None,
@@ -129,7 +149,9 @@ mod tests {
         assert_eq!(spec.application.features, features);
         assert!(spec.application.default_features);
         let plain = specification(
-            directory.path(),
+            &fs,
+            root,
+            &profile(),
             "esp32s31-boot-smoke",
             Enforced::Reported,
             None,
@@ -141,7 +163,9 @@ mod tests {
         .unwrap();
         assert!(plain.application.features.is_empty());
         let measuring = specification(
-            directory.path(),
+            &fs,
+            root,
+            &profile(),
             "esp32s31-boot-smoke",
             Enforced::Reported,
             None,
@@ -155,6 +179,17 @@ mod tests {
             !measuring.application.default_features,
             "--no-default-features"
         );
+        let binary = specification(
+            &fs,
+            root,
+            &profile(),
+            "esp32s31-boot-smoke",
+            Enforced::Reported,
+            Some("other"),
+            &Choice::default(),
+        )
+        .unwrap();
+        assert_eq!(binary.application.binary, "other");
     }
 
     /// The build of a test's bundle: a package with its defaults.
@@ -168,10 +203,10 @@ mod tests {
 
     #[test]
     fn frame_and_panic_reports_print_locations_for_both_elfs() {
-        let directory = repository();
-        let profile = oer_tools_chip_profile::Profile::load(directory.path(), CHIP).unwrap();
+        let fs = Memory::new();
+        let profile = profile();
         let mut bundle = ImageBundle::new(
-            directory.path(),
+            Path::new("/bundle"),
             &profile,
             profile.facts.flash.clone().unwrap(),
             package_build(),
@@ -188,13 +223,13 @@ mod tests {
                 "unnamed\t1\t0\ncompiler-async-fn-resumed\t0\texcluded\n_start at 0x00001028 calls panic",
             ),
         ] {
-            std::fs::write(bundle.path(name), text).unwrap();
+            fs.put(&bundle.path(name), text.as_bytes()).unwrap();
             bundle.reports.push(name.into());
         }
         // Unrelated reports are handled by their own output paths.
         bundle.reports.push("placement.txt".into());
         let mut output = Vec::new();
-        write_analysis_reports(&bundle, &mut output).unwrap();
+        write_analysis_reports(&fs, &bundle, &mut output).unwrap();
         let text = String::from_utf8(output).unwrap();
         for expected in [
             "runtime::large",
@@ -208,16 +243,16 @@ mod tests {
         ] {
             assert!(text.contains(expected), "{text}");
         }
+        assert!(!text.contains("placement.txt"), "{text}");
     }
 
     #[test]
     fn flash_loads_reported_failures_without_enforcing_checks() {
-        let directory = repository();
-        let root = directory.path();
-        let profile = oer_tools_chip_profile::Profile::load(root, CHIP).unwrap();
+        let fs = repository();
+        let root = Path::new(ROOT);
+        let profile = profile();
         let output = output(root, "esp32s31-boot-smoke");
         let staging = oer_tools_image_bundle::staging_directory(&output).unwrap();
-        std::fs::create_dir_all(&staging).unwrap();
         let mut built = ImageBundle::new(
             &staging,
             &profile,
@@ -225,28 +260,27 @@ mod tests {
             package_build(),
         );
         for segment in built.segments() {
-            std::fs::write(segment.file, b"fixture").unwrap();
+            fs.put(&segment.file, b"fixture").unwrap();
         }
         built.checks.push(oer_tools_image_bundle::CheckRecord {
             elf: oer_tools_image_bundle::CheckedElf::Runtime,
             check: "interrupts".into(),
             result: oer_tools_image_bundle::CheckResult::Failed("no bound".into()),
         });
-        let published = built.publish(&output).unwrap();
-        let loaded = bundle(root, "esp32s31-boot-smoke").unwrap();
+        let published = built.publish(&fs, &output).unwrap();
+        let loaded = bundle(&fs, root, "esp32s31-boot-smoke").unwrap();
         assert_eq!(loaded.checks, published.checks);
-        assert!(loaded.snapshot().is_ok());
+        assert!(loaded.snapshot(&fs).is_ok());
     }
 
     #[test]
     fn flash_and_run_cannot_write_an_analysis_bundle_in_the_normal_directory() {
-        let directory = repository();
-        let root = directory.path();
-        let profile = oer_tools_chip_profile::Profile::load(root, CHIP).unwrap();
+        let fs = repository();
+        let root = Path::new(ROOT);
+        let profile = profile();
         let output = output(root, "esp32s31-timer-facts");
         let staging = oer_tools_image_bundle::staging_directory(&output).unwrap();
         for purpose in [Purpose::Analysis, Purpose::Flash] {
-            std::fs::create_dir_all(&staging).unwrap();
             let mut built = ImageBundle::new(
                 &staging,
                 &profile,
@@ -255,13 +289,13 @@ mod tests {
             );
             built.purpose = purpose;
             for segment in built.segments() {
-                std::fs::write(segment.file, b"fixture").unwrap();
+                fs.put(&segment.file, b"fixture").unwrap();
             }
-            built.publish(&output).unwrap();
+            built.publish(&fs, &output).unwrap();
             // Both commands' write_image uses this loader, then the common
             // board writer requests a flash snapshot before writing.
-            let loaded = bundle(root, "esp32s31-timer-facts").unwrap();
-            let snapshot = loaded.snapshot();
+            let loaded = bundle(&fs, root, "esp32s31-timer-facts").unwrap();
+            let snapshot = loaded.snapshot(&fs);
             if purpose == Purpose::Analysis {
                 assert!(
                     snapshot

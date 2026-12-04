@@ -42,7 +42,8 @@ pub fn of_image(
     root: &std::path::Path,
     image: &str,
 ) -> Result<Console> {
-    let package = crate::images::package(root, image)?;
+    // The workspace is the host's, as `cargo metadata` reads it.
+    let package = crate::images::package(&oer_tools_os_durable::Host, root, image)?;
     of_metadata(
         &crate::manifest::workspace_metadata(parent, root)?,
         &package,
