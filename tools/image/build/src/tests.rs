@@ -47,6 +47,8 @@ fn an_unchanged_embedded_runtime_keeps_its_timestamp() {
     replace_if_changed(&fs, source, target).unwrap();
     assert_eq!(fs.read(target).unwrap(), b"runtime");
     assert_eq!(fs.asked(Operation::Rename).len(), 1);
+    // The owner's alone, as the temporary file it was before.
+    assert_eq!(fs.metadata(target).unwrap().mode & 0o7777, 0o600);
     // The same bytes again: nothing is written, so the timestamp Cargo
     // compares stays.
     replace_if_changed(&fs, source, target).unwrap();
@@ -56,6 +58,7 @@ fn an_unchanged_embedded_runtime_keeps_its_timestamp() {
     replace_if_changed(&fs, source, target).unwrap();
     assert_eq!(fs.read(target).unwrap(), b"changed");
     assert_eq!(fs.asked(Operation::Rename).len(), 2);
+    assert_eq!(fs.metadata(target).unwrap().mode & 0o7777, 0o600);
     // A source that cannot be read replaces nothing.
     assert!(replace_if_changed(&fs, Path::new("/cache/missing.bin"), target).is_err());
     assert_eq!(fs.read(target).unwrap(), b"changed");

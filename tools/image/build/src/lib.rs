@@ -410,9 +410,13 @@ pub(crate) fn output(
         .wait_with_output_until(oer_tools_os_process::deadline::Deadline::never())
 }
 
+/// The mode of a replaced file of the compile cache: its owner's alone.
+const REPLACED_FILE_MODE: u32 = 0o600;
+
 /// Copy `source` to `target` in `fs` unless `target` already holds the same
 /// bytes, so that an unchanged file keeps the timestamp Cargo compares. A
-/// changed one is replaced atomically and durably.
+/// changed one is replaced atomically and durably, with
+/// [`REPLACED_FILE_MODE`].
 fn replace_if_changed(
     fs: &dyn oer_tools_os_durable::FileSystem,
     source: &Path,
@@ -422,7 +426,23 @@ fn replace_if_changed(
     if fs.read(target).is_ok_and(|existing| existing == bytes) {
         return Ok(());
     }
-    Ok(oer_tools_os_durable::atomic_write(fs, target, &bytes)?)
+    oer_tools_os_durable::atomic_write(fs, target, &bytes)?;
+    Ok(fs.set_mode(target, REPLACED_FILE_MODE)?)
+}
+
+/// What `path` itself names, without following a link: `None` when nothing
+/// is there (`ENOENT`, such as an entry removed since it was listed); any
+/// other error stays the error, as [`oer_tools_os_durable::FileSystem::kind`]
+/// answers for what a link names.
+pub(crate) fn entry_kind(
+    fs: &dyn oer_tools_os_durable::FileSystem,
+    path: &Path,
+) -> std::io::Result<Option<oer_tools_os_durable::Kind>> {
+    match fs.symlink_metadata(path) {
+        Ok(metadata) => Ok(Some(metadata.kind)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
 }
 
 /// Write `bytes` as the new file `path` in `fs`: a file of a fresh staging

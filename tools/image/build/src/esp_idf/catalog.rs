@@ -106,7 +106,8 @@ pub fn entries(fs: &dyn FileSystem, root: &Path) -> Result<Vec<Entry>> {
 }
 
 /// The directories in `directory`, none where it cannot be listed; a
-/// symbolic link is not one.
+/// symbolic link is not one, and an entry removed since it was listed is
+/// none.
 fn subdirectories(fs: &dyn FileSystem, directory: &Path) -> Result<Vec<PathBuf>> {
     let Ok(listing) = fs.read_dir(directory) else {
         return Ok(Vec::new());
@@ -114,7 +115,7 @@ fn subdirectories(fs: &dyn FileSystem, directory: &Path) -> Result<Vec<PathBuf>>
     let mut directories = Vec::new();
     for name in listing {
         let path = directory.join(name);
-        if fs.symlink_metadata(&path)?.kind == Kind::Directory {
+        if crate::entry_kind(fs, &path)? == Some(Kind::Directory) {
             directories.push(path);
         }
     }
@@ -311,6 +312,21 @@ fn only_boot_files(fs: &dyn FileSystem, build: &Path) -> Result<()> {
 mod tests {
     use super::*;
     use oer_tools_os_durable::{Host, Memory};
+
+    #[test]
+    fn a_directory_removed_since_it_was_listed_is_none_and_any_other_failure_is_kept() {
+        use oer_tools_os_durable::{Errno, Fault, Operation};
+        let fs = Memory::new();
+        let peers = Path::new("/r/tools/lab/peers");
+        for name in ["a", "b"] {
+            fs.put(&peers.join(name).join(MANIFEST), b"").unwrap();
+        }
+        // `a` is looked at; `b` is gone by then.
+        fs.fail_after(Operation::SymlinkMetadata, 1, Fault::Refuse(Errno::NOENT));
+        assert_eq!(subdirectories(&fs, peers).unwrap(), [peers.join("a")]);
+        fs.fail_after(Operation::SymlinkMetadata, 1, Fault::Refuse(Errno::ACCESS));
+        assert!(subdirectories(&fs, peers).is_err());
+    }
 
     fn project(root: &Path, directory: &str, manifest: &str) {
         let directory = root.join(directory);

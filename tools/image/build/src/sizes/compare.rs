@@ -89,7 +89,7 @@ fn summaries(fs: &dyn FileSystem, directory: &Path) -> Result<BTreeMap<String, S
         children.sort();
         for child in children {
             let path = directory.join(&child);
-            if fs.symlink_metadata(&path)?.kind == Kind::Directory
+            if crate::entry_kind(fs, &path)? == Some(Kind::Directory)
                 && !child.to_string_lossy().starts_with('.')
             {
                 visit(fs, &path, out)?;

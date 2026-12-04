@@ -758,3 +758,31 @@ fn an_unused_interrupt_stack_is_an_allocation_difference_not_an_incompatible_bui
         .insert("hart1_irq".into(), 0);
     assert!(compare(&a, &b).is_ok());
 }
+
+#[test]
+fn an_entry_removed_during_the_walk_is_absent_and_any_other_failure_is_kept() {
+    use oer_tools_os_durable::{Errno, Fault, Operation};
+    let fs = Memory::new();
+    let root = Path::new("/sizes/head");
+    let image = root.join("nested/image");
+    oer_tools_os_durable::create_directories(
+        &fs,
+        &image,
+        oer_tools_os_durable::jsonl::Durability::Cached,
+    )
+    .unwrap();
+    summary().publish(&fs, &image).unwrap();
+    // Listed after `nested`: an image directory another job removes.
+    oer_tools_os_durable::create_directories(
+        &fs,
+        &root.join("vanished"),
+        oer_tools_os_durable::jsonl::Durability::Cached,
+    )
+    .unwrap();
+    // `nested` and `nested/image` are looked at; `vanished` is gone by then.
+    fs.fail_after(Operation::SymlinkMetadata, 2, Fault::Refuse(Errno::NOENT));
+    assert_eq!(summaries(&fs, root).unwrap().len(), 1);
+    fs.fail_after(Operation::SymlinkMetadata, 2, Fault::Refuse(Errno::ACCESS));
+    let error = summaries(&fs, root).unwrap_err().to_string();
+    assert!(error.contains("denied"), "{error}");
+}
