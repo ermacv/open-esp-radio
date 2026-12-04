@@ -294,6 +294,7 @@ pub(crate) fn dc_iq<D: PhyShortDelay, K: SettleCounter + WaitTally + ?Sized>(
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub enum PhyDcIqDelayPhase {
     Start,
     Stop,

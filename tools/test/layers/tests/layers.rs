@@ -6257,7 +6257,6 @@ const ERROR_STATES: &[(&str, usize, &str)] = &[
         1,
         BY_PHY_PROGRAMS,
     ),
-    ("chips/esp32s31/radio/phy/src/rx/iq.rs", 7, BY_PHY_PROGRAMS),
     (
         "chips/esp32s31/radio/phy/src/tracking/calibration.rs",
         1,
@@ -6288,12 +6287,6 @@ const ERROR_STATES: &[(&str, usize, &str)] = &[
         1,
         BY_PHY_PROGRAMS,
     ),
-    (
-        "chips/esp32s31/radio/phy/src/tx/calibration.rs",
-        3,
-        BY_PHY_PROGRAMS,
-    ),
-    ("chips/esp32s31/radio/phy/src/tx/iq.rs", 6, BY_PHY_PROGRAMS),
     (
         "chips/family/drivers/watchdog/src/policy.rs",
         1,
@@ -6343,18 +6336,11 @@ const STATUS_FAILURES: &[(&str, usize, &str)] = &[
         1,
         BY_PHY_PROGRAMS,
     ),
-    ("chips/esp32s31/radio/phy/src/rx/iq.rs", 6, BY_PHY_PROGRAMS),
     (
         "chips/esp32s31/radio/phy/src/tracking/calibration.rs",
         1,
         BY_PHY_PROGRAMS,
     ),
-    (
-        "chips/esp32s31/radio/phy/src/tx/calibration.rs",
-        3,
-        BY_PHY_PROGRAMS,
-    ),
-    ("chips/esp32s31/radio/phy/src/tx/iq.rs", 5, BY_PHY_PROGRAMS),
     (
         "chips/family/platform/executor/src/observation/timer.rs",
         1,

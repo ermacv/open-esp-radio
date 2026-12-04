@@ -29,23 +29,27 @@ pub struct PhyTxCalibrationParameters {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub enum PhyTxCalibrationEnvironment {
     Debug,
     Work,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub enum PhyTxCalibrationEnvironmentFailure {
     PbusTimedOut(ForceTest),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub enum PhyTxCalibrationEnvironmentDelayPhase {
     PbusWorkMode,
     PbusWorkModePulse,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub enum PhyTxCalibrationEnvironmentAction {
     ConfigurePbusDebugMode,
     ForcePbus(ForceTest),
@@ -67,6 +71,7 @@ pub enum PhyTxCalibrationEnvironmentAction {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub enum PhyTxCalibrationEnvironmentCompletion {
     PbusDebugModeConfigured,
     PbusCompleted(ForceTest),
@@ -89,12 +94,14 @@ pub enum PhyTxCalibrationEnvironmentCompletion {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub enum PhyTxCalibrationEnvironmentTransitionError {
     WrongCompletion,
     AlreadyComplete,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 enum EnvironmentStep {
     Debug,
     EnterPbus(u8),
@@ -164,12 +171,15 @@ const fn tx_work_pbus(index: u8, parameters: PhyTxCalibrationParameters) -> Forc
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub struct PhyTxCalibrationEnvironmentTransition {
     parameters: PhyTxCalibrationParameters,
     step: EnvironmentStep,
 }
 
+#[cfg(test)]
 impl PhyTxCalibrationEnvironmentTransition {
+    #[cfg(test)]
     pub const fn enter(parameters: PhyTxCalibrationParameters) -> Self {
         Self {
             parameters,
@@ -177,6 +187,7 @@ impl PhyTxCalibrationEnvironmentTransition {
         }
     }
 
+    #[cfg(test)]
     pub const fn exit(parameters: PhyTxCalibrationParameters) -> Self {
         Self {
             parameters,
@@ -184,6 +195,7 @@ impl PhyTxCalibrationEnvironmentTransition {
         }
     }
 
+    #[cfg(test)]
     pub const fn action(self) -> PhyTxCalibrationEnvironmentAction {
         match self.step {
             EnvironmentStep::Debug => PhyTxCalibrationEnvironmentAction::ConfigurePbusDebugMode,
@@ -233,6 +245,7 @@ impl PhyTxCalibrationEnvironmentTransition {
         }
     }
 
+    #[cfg(test)]
     pub fn advance(
         &mut self,
         completion: PhyTxCalibrationEnvironmentCompletion,
@@ -341,6 +354,7 @@ impl PhyTxCalibrationEnvironmentTransition {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub struct PhyToneSarRequest {
     pub measurement: u8,
     pub samples: u8,
@@ -348,16 +362,15 @@ pub struct PhyToneSarRequest {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub struct PhyToneSarOutcome {
     pub request: PhyToneSarRequest,
     pub sample: u16,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub enum PhyToneSarFailure {
-    /// The timer-woken direct TX path did not observe readiness by its
-    /// measured elapsed-time deadline. No SAR result was consumed.
-    ReadyDeadlineExceeded { measurement: u8, sample: u8 },
     /// Readiness was not observed within the bounded sample budget. This is
     /// independent of elapsed time and must not be reported as a timer expiry.
     ReadyObservationLimit {
@@ -368,12 +381,14 @@ pub enum PhyToneSarFailure {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub enum PhyToneSarDelayPhase {
     ToneArmed,
     SarTriggered,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub enum PhyToneSarAction {
     ArmTone {
         measurement: u8,
@@ -406,6 +421,7 @@ pub enum PhyToneSarAction {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub enum PhyToneSarCompletion {
     ToneArmed {
         measurement: u8,
@@ -438,6 +454,7 @@ pub enum PhyToneSarCompletion {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub enum PhyToneSarTransitionError {
     WrongCompletion,
     #[cfg(test)]
@@ -446,6 +463,7 @@ pub enum PhyToneSarTransitionError {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 enum ToneSarStep {
     Arm,
     ArmDelay,
@@ -465,6 +483,7 @@ enum ToneSarStep {
 /// observations per conversion; an async owner may additionally supply an
 /// external deadline. Neither mechanism fabricates a hardware completion.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub struct PhyToneSarTransition {
     request: PhyToneSarRequest,
     step: ToneSarStep,
@@ -473,6 +492,7 @@ pub struct PhyToneSarTransition {
     ready_observations: u16,
 }
 
+#[cfg(test)]
 impl PhyToneSarTransition {
     /// Construct a transition when the caller proves the sample count in its
     /// type-local control flow.
@@ -480,6 +500,7 @@ impl PhyToneSarTransition {
     /// Calibration roots use fixed counts of two or four. Keeping this
     /// constructor separate removes runtime `unwrap`/`expect` paths without
     /// weakening the checked public constructor used for dynamic requests.
+    #[cfg(test)]
     pub const fn new_nonzero(request: PhyToneSarRequest) -> Self {
         debug_assert!(request.samples != 0);
         Self {
@@ -500,6 +521,7 @@ impl PhyToneSarTransition {
         }
     }
 
+    #[cfg(test)]
     pub const fn action(self) -> PhyToneSarAction {
         let measurement = self.request.measurement;
         let sample = self.sample;
@@ -541,6 +563,7 @@ impl PhyToneSarTransition {
         }
     }
 
+    #[cfg(test)]
     pub fn advance(
         &mut self,
         completion: PhyToneSarCompletion,
@@ -670,6 +693,7 @@ pub struct PhyPowerAttenuationOutcome {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub enum PhyPowerAttenuationAction {
     ConfigureTone {
         iteration: u8,
@@ -682,6 +706,7 @@ pub enum PhyPowerAttenuationAction {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub enum PhyPowerAttenuationCompletion {
     ToneConfigured {
         iteration: u8,
@@ -692,12 +717,14 @@ pub enum PhyPowerAttenuationCompletion {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub enum PhyPowerAttenuationTransitionError {
     WrongCompletion,
     AlreadyComplete,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 enum Step {
     Tone,
     ToneSar(PhyToneSarTransition),
@@ -706,6 +733,7 @@ enum Step {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub struct PhyPowerAttenuationTransition {
     request: PhyPowerAttenuationRequest,
     iteration: u8,
@@ -715,7 +743,9 @@ pub struct PhyPowerAttenuationTransition {
     step: Step,
 }
 
+#[cfg(test)]
 impl PhyPowerAttenuationTransition {
+    #[cfg(test)]
     pub const fn new(request: PhyPowerAttenuationRequest) -> Self {
         Self {
             request,
@@ -727,6 +757,7 @@ impl PhyPowerAttenuationTransition {
         }
     }
 
+    #[cfg(test)]
     pub const fn action(self) -> PhyPowerAttenuationAction {
         match self.step {
             Step::Tone => PhyPowerAttenuationAction::ConfigureTone {
@@ -740,6 +771,7 @@ impl PhyPowerAttenuationTransition {
         }
     }
 
+    #[cfg(test)]
     pub fn advance(
         &mut self,
         completion: PhyPowerAttenuationCompletion,
@@ -1250,6 +1282,18 @@ pub(crate) const POWER_ATTENUATION_BOUND: oer_portable_time::Duration =
             * crate::tx::sar::TONE_CONVERSION_BOUND.as_micros(),
     );
 
+/// The tone's attenuation byte of an attenuation the search holds as 16
+/// bits: its low byte. Below zero, which the back-off by 20 reaches from
+/// below 20, the byte wraps as the vendor's does (19 − 20 → 0xff).
+///
+/// SOURCE: rev0 ROM `phy_get_power_atten` (0x2f82_b0c8): the back-off is a
+/// 16-bit subtraction (`addi s9, t1, -20` at +0x88, then a sign extension
+/// from bit 15), and the tone's argument is its low byte (`andi a2, s9,
+/// 255` at +0x42, before `phy_start_tx_tone_step`).
+pub(crate) const fn attenuation_byte(attenuation: i16) -> u8 {
+    attenuation.to_le_bytes()[0]
+}
+
 /// `phy_get_power_atten`, whole: up to
 /// [`PHY_POWER_ATTENUATION_MAX_ITERATIONS`] of the tone at an attenuation
 /// and two tone conversions, the attenuation moved by the measured power's
@@ -1279,7 +1323,7 @@ pub(crate) fn power_attenuation<
         crate::hardware::configure_phy_power_control_tone(
             registers,
             request.tone_selector,
-            attenuation as u8,
+            attenuation_byte(attenuation),
         );
         let sample = crate::tx::sar::tone_sar::<D, K>(
             counter,
@@ -1298,7 +1342,7 @@ pub(crate) fn power_attenuation<
         let output = attenuation;
         if (-3..=3).contains(&error) {
             return Ok(PhyPowerAttenuationOutcome {
-                attenuation: output as u8,
+                attenuation: attenuation_byte(output),
                 iterations: iteration.wrapping_add(1),
             });
         }
@@ -1314,7 +1358,7 @@ pub(crate) fn power_attenuation<
         iteration = iteration.wrapping_add(1);
         if iteration == PHY_POWER_ATTENUATION_MAX_ITERATIONS {
             return Ok(PhyPowerAttenuationOutcome {
-                attenuation: next as u8,
+                attenuation: attenuation_byte(next),
                 iterations: iteration,
             });
         }
@@ -1500,12 +1544,14 @@ pub(crate) fn tx_cap<
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub enum PhyPowerAttenuationBindingError {
     NotDirectMmio,
 }
 
 /// The actions this binding admits.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 enum PhyPowerAttenuationMmioAction {
     ConfigureTone {
         iteration: u8,
@@ -1515,11 +1561,14 @@ enum PhyPowerAttenuationMmioAction {
 }
 
 #[derive(Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub struct PhyPowerAttenuationMmioBinding {
     action: PhyPowerAttenuationMmioAction,
 }
 
+#[cfg(test)]
 impl PhyPowerAttenuationMmioBinding {
+    #[cfg(test)]
     pub fn new(action: PhyPowerAttenuationAction) -> Result<Self, PhyPowerAttenuationBindingError> {
         let action = match action {
             PhyPowerAttenuationAction::ConfigureTone {
@@ -1536,6 +1585,7 @@ impl PhyPowerAttenuationMmioBinding {
         Ok(Self { action })
     }
 
+    #[cfg(test)]
     pub fn execute_target(
         self,
         registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyContext,
@@ -1558,12 +1608,14 @@ impl PhyPowerAttenuationMmioBinding {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub enum PhyToneSarBindingError {
     NotDirectMmio,
 }
 
 /// The actions this binding admits.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 enum PhyToneSarMmioAction {
     ArmTone { measurement: u8, sample: u8 },
     TriggerSar { measurement: u8, sample: u8 },
@@ -1573,11 +1625,14 @@ enum PhyToneSarMmioAction {
 }
 
 #[derive(Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub struct PhyToneSarMmioBinding {
     action: PhyToneSarMmioAction,
 }
 
+#[cfg(test)]
 impl PhyToneSarMmioBinding {
+    #[cfg(test)]
     pub fn new(action: PhyToneSarAction) -> Result<Self, PhyToneSarBindingError> {
         let action = match action {
             PhyToneSarAction::ArmTone {
@@ -1620,6 +1675,7 @@ impl PhyToneSarMmioBinding {
         Ok(Self { action })
     }
 
+    #[cfg(test)]
     pub fn execute_target(
         self,
         registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,
@@ -1676,12 +1732,14 @@ impl PhyToneSarMmioBinding {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub enum PhyTxCalibrationBindingError {
     NotDirectMmio,
 }
 
 /// The actions this binding admits.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 enum PhyTxCalibrationEnvironmentMmioAction {
     ConfigurePbusDebugMode,
     ConfigureTxClock { state: PhyClockPair },
@@ -1697,11 +1755,14 @@ enum PhyTxCalibrationEnvironmentMmioAction {
 /// PBus force commands and both one-microsecond intervals stay separately
 /// bound to the async executor.
 #[derive(Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub struct PhyTxCalibrationEnvironmentMmioBinding {
     action: PhyTxCalibrationEnvironmentMmioAction,
 }
 
+#[cfg(test)]
 impl PhyTxCalibrationEnvironmentMmioBinding {
+    #[cfg(test)]
     pub fn new(
         action: PhyTxCalibrationEnvironmentAction,
     ) -> Result<Self, PhyTxCalibrationBindingError> {
@@ -1735,6 +1796,7 @@ impl PhyTxCalibrationEnvironmentMmioBinding {
         Ok(Self { action })
     }
 
+    #[cfg(test)]
     pub fn execute_target(
         self,
         registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyContext,
@@ -1784,6 +1846,7 @@ impl PhyTxCalibrationEnvironmentMmioBinding {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub enum PhyTxCapExternalBindingError {
     UnsupportedAction,
 }
@@ -1791,11 +1854,14 @@ pub enum PhyTxCapExternalBindingError {
 /// The force test of one action: its command, and the parent's two
 /// inputs, done or its wait run out.
 #[derive(Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub struct PhyTxCalibrationEnvironmentPbusBinding {
     transaction: ForceTest,
 }
 
+#[cfg(test)]
 impl PhyTxCalibrationEnvironmentPbusBinding {
+    #[cfg(test)]
     pub fn new(
         action: PhyTxCalibrationEnvironmentAction,
     ) -> Result<Self, PhyTxCapExternalBindingError> {
@@ -1806,6 +1872,7 @@ impl PhyTxCalibrationEnvironmentPbusBinding {
     }
 }
 
+#[cfg(test)]
 impl crate::analog::pbus::ParentForceTest for PhyTxCalibrationEnvironmentPbusBinding {
     type Completion = PhyTxCalibrationEnvironmentCompletion;
 
@@ -1823,12 +1890,15 @@ impl crate::analog::pbus::ParentForceTest for PhyTxCalibrationEnvironmentPbusBin
 }
 
 #[derive(Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub struct PhyTxCalibrationEnvironmentTimerBinding {
     phase: PhyTxCalibrationEnvironmentDelayPhase,
     micros: u32,
 }
 
+#[cfg(test)]
 impl PhyTxCalibrationEnvironmentTimerBinding {
+    #[cfg(test)]
     pub fn new(
         action: PhyTxCalibrationEnvironmentAction,
     ) -> Result<Self, PhyTxCapExternalBindingError> {
@@ -1840,10 +1910,12 @@ impl PhyTxCalibrationEnvironmentTimerBinding {
         }
     }
 
+    #[cfg(test)]
     pub const fn micros(&self) -> u32 {
         self.micros
     }
 
+    #[cfg(test)]
     pub const fn into_completion(self) -> PhyTxCalibrationEnvironmentCompletion {
         PhyTxCalibrationEnvironmentCompletion::DelayElapsed {
             phase: self.phase,
@@ -1853,13 +1925,16 @@ impl PhyTxCalibrationEnvironmentTimerBinding {
 }
 
 #[derive(Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub enum PhyTxCalibrationEnvironmentExternalBinding {
     Mmio(PhyTxCalibrationEnvironmentMmioBinding),
     Pbus(PhyTxCalibrationEnvironmentPbusBinding),
     Timer(PhyTxCalibrationEnvironmentTimerBinding),
 }
 
+#[cfg(test)]
 impl PhyTxCalibrationEnvironmentExternalBinding {
+    #[cfg(test)]
     pub fn lower(
         action: PhyTxCalibrationEnvironmentAction,
     ) -> Result<Self, PhyTxCapExternalBindingError> {
@@ -1877,6 +1952,7 @@ impl PhyTxCalibrationEnvironmentExternalBinding {
 }
 
 #[derive(Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub struct PhyToneSarTimerBinding {
     measurement: u8,
     sample: u8,
@@ -1884,11 +1960,14 @@ pub struct PhyToneSarTimerBinding {
     micros: u32,
 }
 
+#[cfg(test)]
 impl PhyToneSarTimerBinding {
+    #[cfg(test)]
     pub const fn phase(&self) -> PhyToneSarDelayPhase {
         self.phase
     }
 
+    #[cfg(test)]
     pub fn new(action: PhyToneSarAction) -> Result<Self, PhyTxCapExternalBindingError> {
         match action {
             PhyToneSarAction::DelayMicros {
@@ -1906,10 +1985,12 @@ impl PhyToneSarTimerBinding {
         }
     }
 
+    #[cfg(test)]
     pub const fn micros(&self) -> u32 {
         self.micros
     }
 
+    #[cfg(test)]
     pub const fn into_completion(self) -> PhyToneSarCompletion {
         PhyToneSarCompletion::DelayElapsed {
             measurement: self.measurement,
@@ -1921,12 +2002,15 @@ impl PhyToneSarTimerBinding {
 }
 
 #[derive(Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub enum PhyToneSarExternalBinding {
     Mmio(PhyToneSarMmioBinding),
     Timer(PhyToneSarTimerBinding),
 }
 
+#[cfg(test)]
 impl PhyToneSarExternalBinding {
+    #[cfg(test)]
     pub fn lower(action: PhyToneSarAction) -> Result<Self, PhyTxCapExternalBindingError> {
         if let Ok(binding) = PhyToneSarMmioBinding::new(action) {
             return Ok(Self::Mmio(binding));
@@ -1939,12 +2023,15 @@ impl PhyToneSarExternalBinding {
 }
 
 #[derive(Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub enum PhyPowerAttenuationExternalBinding {
     Mmio(PhyPowerAttenuationMmioBinding),
     ToneSar(PhyToneSarExternalBinding),
 }
 
+#[cfg(test)]
 impl PhyPowerAttenuationExternalBinding {
+    #[cfg(test)]
     pub fn lower(action: PhyPowerAttenuationAction) -> Result<Self, PhyTxCapExternalBindingError> {
         match action {
             PhyPowerAttenuationAction::ConfigureTone { .. } => {

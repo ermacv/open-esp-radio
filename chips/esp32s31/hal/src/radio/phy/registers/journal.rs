@@ -616,6 +616,15 @@ pub fn tone_path_0_steps(accesses: &[oer_portable_mmio::journal::Access]) -> Vec
         .collect()
 }
 
+/// Whether `access` reaches the first tone path's control word, and in
+/// which direction: none for an access of another word.
+pub fn tone_path_0_control(
+    access: &oer_portable_mmio::journal::Access,
+) -> Option<oer_portable_mmio::journal::Direction> {
+    use pac::fe::tone_path_0_control as control;
+    (access.block == "fe" && access.offset == control::OFFSET).then_some(access.direction)
+}
+
 /// The IQ correction's modes as the last write of each of their words left
 /// them: whether both RX and both TX mode bits are set; none for a word
 /// not written.

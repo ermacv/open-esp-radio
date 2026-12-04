@@ -18,6 +18,9 @@ use crate::{
         registration::{PhyRegisterCompletion, PhyRegisterFinalI2cBinding},
     },
     channel::{PhyChipChannelCompletion, PhyChipChannelI2cBinding},
+};
+#[cfg(test)]
+use crate::{
     rx::iq::{
         PhyRxIqAdjustedTxCompletion, PhyRxIqAdjustedTxI2cBinding, PhyRxIqGainCompletion,
         PhyRxIqGainI2cBinding, PhyRxIqInitCompletion, PhyRxIqInitI2cBinding,
@@ -203,11 +206,6 @@ pub async fn complete_final_i2c<D: PhyShortDelay>(
 // An I2C binding whose completion names its own timeout ends an exhausted
 // wait with that completion; the others end it with the executor error.
 macro_rules! define_i2c_executor {
-    ($function:ident, $binding:ty, $completion:ty) => {
-        define_i2c_executor!(@ $function, $binding, $completion, |_binding: $binding| Err(
-            PhyTargetPortError::HardwareEdgeTimedOut
-        ));
-    };
     ($function:ident, $binding:ty, $completion:ty, typed_timeout) => {
         define_i2c_executor!(@ $function, $binding, $completion, |binding: $binding| Ok(
             binding.into_timeout_completion()
@@ -290,26 +288,22 @@ pub async fn complete_bluetooth_i2c<D: PhyShortDelay>(
     Err(PhyTargetPortError::HardwareEdgeTimedOut)
 }
 
-define_i2c_executor!(
-    complete_txiq_init_i2c,
-    PhyTxIqInitI2cBinding,
-    PhyTxIqInitCompletion
-);
-define_i2c_executor!(
-    complete_rxiq_adjusted_tx_i2c,
-    PhyRxIqAdjustedTxI2cBinding,
-    PhyRxIqAdjustedTxCompletion
-);
-define_i2c_executor!(
-    complete_rxiq_gain_i2c,
-    PhyRxIqGainI2cBinding,
-    PhyRxIqGainCompletion
-);
-define_i2c_executor!(
-    complete_rxiq_init_i2c,
-    PhyRxIqInitI2cBinding,
-    PhyRxIqInitCompletion
-);
+#[cfg(test)]
+define_i2c_executor!(@ complete_txiq_init_i2c, PhyTxIqInitI2cBinding, PhyTxIqInitCompletion, |_binding: PhyTxIqInitI2cBinding| Err(
+    PhyTargetPortError::HardwareEdgeTimedOut
+));
+#[cfg(test)]
+define_i2c_executor!(@ complete_rxiq_adjusted_tx_i2c, PhyRxIqAdjustedTxI2cBinding, PhyRxIqAdjustedTxCompletion, |_binding: PhyRxIqAdjustedTxI2cBinding| Err(
+    PhyTargetPortError::HardwareEdgeTimedOut
+));
+#[cfg(test)]
+define_i2c_executor!(@ complete_rxiq_gain_i2c, PhyRxIqGainI2cBinding, PhyRxIqGainCompletion, |_binding: PhyRxIqGainI2cBinding| Err(
+    PhyTargetPortError::HardwareEdgeTimedOut
+));
+#[cfg(test)]
+define_i2c_executor!(@ complete_rxiq_init_i2c, PhyRxIqInitI2cBinding, PhyRxIqInitCompletion, |_binding: PhyRxIqInitI2cBinding| Err(
+    PhyTargetPortError::HardwareEdgeTimedOut
+));
 define_i2c_executor!(
     complete_channel_i2c,
     PhyChipChannelI2cBinding,

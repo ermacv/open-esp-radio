@@ -11,13 +11,11 @@
 //! cover iterations are explicit state, so advancing this module never polls,
 //! sleeps, allocates, or runs an unbounded loop.
 
-use crate::analog::pbus::{PbusPath, PbusPoint, Selector};
+#[cfg(test)]
 use crate::{
     analog::{
         i2c::{Address, Field, analog_i2c},
-        pbus::ForceTest,
         rfpll::{RfpllFrequencyOutcome, RfpllFrequencyRequest},
-        temperature::PhyTemperatureOutcome,
     },
     tx::{
         calibration::{
@@ -26,20 +24,43 @@ use crate::{
             PhyToneSarFailure, PhyToneSarRequest, PhyToneSarTransition,
             PhyTxCalibrationEnvironment, PhyTxCalibrationEnvironmentAction,
             PhyTxCalibrationEnvironmentCompletion, PhyTxCalibrationEnvironmentFailure,
-            PhyTxCalibrationEnvironmentTransition, PhyTxCalibrationParameters,
+            PhyTxCalibrationEnvironmentTransition,
         },
         power_detector::sar_signal_reference,
     },
 };
+use crate::{
+    analog::{
+        pbus::{ForceTest, PbusPath, PbusPoint, Selector},
+        temperature::PhyTemperatureOutcome,
+    },
+    tx::calibration::PhyTxCalibrationParameters,
+};
+#[cfg(test)]
 use oer_chips_esp32s31_hal::types::PhyClockPair;
 use oer_chips_esp32s31_hal::types::TxIqMismatchPolarity;
 
+#[cfg(test)]
 const TX_CAP_ADDRESS: Address = analog_i2c::txrf::tx_capacitor_low::ADDRESS;
+#[cfg(test)]
 const D_CODE_0_ADDRESS: Address =
     analog_i2c::rfpll::dcode_0_source_select::EXTERNAL_DCODE_0.address();
+#[cfg(test)]
 const D_CODE_1_ADDRESS: Address =
     analog_i2c::rfpll::dcode_1_source_select::EXTERNAL_DCODE_1.address();
 const TXIQ_COVER_ITERATIONS: u8 = 7;
+
+mod procedure;
+pub(crate) use procedure::{
+    Dcodes, TX_CAP_BYTE, read_dcodes, tx_iq_init, tx_iq_loopback, write_external_dcodes,
+};
+#[cfg(test)]
+pub(crate) use procedure::{
+    TX_IQ_CALIBRATION_BOUND, TX_IQ_COVER_BOUND, TX_IQ_INIT_BOUND, TX_IQ_LINEAR_POWER_BOUND,
+    TX_IQ_LOOPBACK_BOUND, TX_IQ_MIS_POWER_BOUND,
+};
+#[cfg(test)]
+pub(crate) use procedure::{tx_iq_calibration, tx_iq_cover, tx_iq_linear_power, tx_iq_mis_power};
 
 const fn txiq_coefficient(value: i16, kind: PhyTxIqCoefficientKind) -> i8 {
     match kind {
@@ -53,6 +74,7 @@ const fn txiq_coefficient(value: i16, kind: PhyTxIqCoefficientKind) -> i8 {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub struct PhyTxIqLinearPowerRequest {
     pub identity: u8,
     pub reference_codes: [i16; 2],
@@ -60,12 +82,14 @@ pub struct PhyTxIqLinearPowerRequest {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub struct PhyTxIqLinearPowerOutcome {
     pub identity: u8,
     pub power: i16,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub enum PhyTxIqLinearPowerAction {
     ToneSar(PhyToneSarAction),
     Complete(PhyTxIqLinearPowerOutcome),
@@ -73,17 +97,20 @@ pub enum PhyTxIqLinearPowerAction {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub enum PhyTxIqLinearPowerCompletion {
     ToneSar(PhyToneSarCompletion),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub enum PhyTxIqLinearPowerTransitionError {
     WrongCompletion,
     AlreadyComplete,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 enum LinearPowerStep {
     Sample {
         pass: u8,
@@ -95,13 +122,16 @@ enum LinearPowerStep {
 
 /// Complete bounded translation of ROM `phy_txtone_linear_pwr`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub struct PhyTxIqLinearPowerTransition {
     request: PhyTxIqLinearPowerRequest,
     step: LinearPowerStep,
     accumulator: i16,
 }
 
+#[cfg(test)]
 impl PhyTxIqLinearPowerTransition {
+    #[cfg(test)]
     fn sample(request: PhyTxIqLinearPowerRequest, pass: u8) -> PhyToneSarTransition {
         PhyToneSarTransition::new_nonzero(PhyToneSarRequest {
             measurement: request.identity.wrapping_mul(2).wrapping_add(pass),
@@ -110,6 +140,7 @@ impl PhyTxIqLinearPowerTransition {
         })
     }
 
+    #[cfg(test)]
     pub fn new(request: PhyTxIqLinearPowerRequest) -> Self {
         Self {
             request,
@@ -121,6 +152,7 @@ impl PhyTxIqLinearPowerTransition {
         }
     }
 
+    #[cfg(test)]
     pub const fn action(&self) -> PhyTxIqLinearPowerAction {
         match self.step {
             LinearPowerStep::Sample { transition, .. } => {
@@ -136,6 +168,7 @@ impl PhyTxIqLinearPowerTransition {
         }
     }
 
+    #[cfg(test)]
     pub fn advance(
         &mut self,
         completion: PhyTxIqLinearPowerCompletion,
@@ -198,12 +231,14 @@ pub struct PhyTxIqMisPowerOutcome {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub enum PhyTxIqMisPowerDelayPhase {
     FirstPolarity,
     SecondPolarity,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub enum PhyTxIqMisPowerAction {
     Configure {
         identity: u8,
@@ -223,6 +258,7 @@ pub enum PhyTxIqMisPowerAction {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub enum PhyTxIqMisPowerCompletion {
     Configured {
         identity: u8,
@@ -240,12 +276,14 @@ pub enum PhyTxIqMisPowerCompletion {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub enum PhyTxIqMisPowerTransitionError {
     WrongCompletion,
     AlreadyComplete,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 enum MisPowerStep {
     ConfigureFirst,
     DelayFirst,
@@ -259,13 +297,16 @@ enum MisPowerStep {
 
 /// Complete translation of ROM `phy_txiq_get_mis_pwr`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub struct PhyTxIqMisPowerTransition {
     request: PhyTxIqMisPowerRequest,
     step: MisPowerStep,
     power: [i16; 2],
 }
 
+#[cfg(test)]
 impl PhyTxIqMisPowerTransition {
+    #[cfg(test)]
     pub const fn new(request: PhyTxIqMisPowerRequest) -> Self {
         Self {
             request,
@@ -274,6 +315,7 @@ impl PhyTxIqMisPowerTransition {
         }
     }
 
+    #[cfg(test)]
     fn linear(&self, phase: u8) -> PhyTxIqLinearPowerTransition {
         PhyTxIqLinearPowerTransition::new(PhyTxIqLinearPowerRequest {
             identity: self.request.identity.wrapping_mul(2).wrapping_add(phase),
@@ -282,6 +324,7 @@ impl PhyTxIqMisPowerTransition {
         })
     }
 
+    #[cfg(test)]
     pub const fn action(&self) -> PhyTxIqMisPowerAction {
         match self.step {
             MisPowerStep::ConfigureFirst => PhyTxIqMisPowerAction::Configure {
@@ -319,6 +362,7 @@ impl PhyTxIqMisPowerTransition {
         }
     }
 
+    #[cfg(test)]
     pub fn advance(
         &mut self,
         completion: PhyTxIqMisPowerCompletion,
@@ -449,6 +493,7 @@ pub struct PhyTxIqCoverOutcome {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub enum PhyTxIqCoverAction {
     ConfigureCoefficient {
         identity: u8,
@@ -462,6 +507,7 @@ pub enum PhyTxIqCoverAction {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub enum PhyTxIqCoverCompletion {
     CoefficientConfigured {
         identity: u8,
@@ -473,12 +519,14 @@ pub enum PhyTxIqCoverCompletion {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub enum PhyTxIqCoverTransitionError {
     WrongCompletion,
     AlreadyComplete,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 enum CoverStep {
     Gain,
     Phase,
@@ -492,6 +540,7 @@ enum CoverStep {
 
 /// Exact seven-iteration coefficient solver from ROM `phy_txiq_cover`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub struct PhyTxIqCoverTransition {
     request: PhyTxIqCoverRequest,
     step: CoverStep,
@@ -503,7 +552,9 @@ pub struct PhyTxIqCoverTransition {
     gain_delta: i8,
 }
 
+#[cfg(test)]
 impl PhyTxIqCoverTransition {
+    #[cfg(test)]
     pub const fn new(request: PhyTxIqCoverRequest) -> Self {
         Self {
             request,
@@ -517,6 +568,7 @@ impl PhyTxIqCoverTransition {
         }
     }
 
+    #[cfg(test)]
     const fn mis_identity(&self, phase: u8) -> u8 {
         self.request
             .identity
@@ -525,6 +577,7 @@ impl PhyTxIqCoverTransition {
             .wrapping_add(phase)
     }
 
+    #[cfg(test)]
     fn mis(&self, phase: u8) -> PhyTxIqMisPowerTransition {
         let gain_path = phase == 0;
         PhyTxIqMisPowerTransition::new(PhyTxIqMisPowerRequest {
@@ -547,6 +600,7 @@ impl PhyTxIqCoverTransition {
         })
     }
 
+    #[cfg(test)]
     pub const fn action(&self) -> PhyTxIqCoverAction {
         match self.step {
             CoverStep::Gain | CoverStep::FinalGain => PhyTxIqCoverAction::ConfigureCoefficient {
@@ -574,6 +628,7 @@ impl PhyTxIqCoverTransition {
         }
     }
 
+    #[cfg(test)]
     fn finish_iteration(&mut self, phase_delta: i8) {
         if self.iteration < 3 {
             self.gain = self.gain.wrapping_sub(self.gain_delta);
@@ -596,6 +651,7 @@ impl PhyTxIqCoverTransition {
         self.step = CoverStep::Gain;
     }
 
+    #[cfg(test)]
     pub fn advance(
         &mut self,
         completion: PhyTxIqCoverCompletion,
@@ -708,6 +764,7 @@ impl PhyTxIqCoverTransition {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub enum PhyTxIqLoopbackAction {
     /// The loopback's enable, one field write, whole.
     WriteField(crate::analog::i2c::FieldValue),
@@ -723,6 +780,7 @@ pub enum PhyTxIqLoopbackAction {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub enum PhyTxIqLoopbackCompletion {
     FieldWritten,
     TxClockConfigured { state: PhyClockPair },
@@ -730,12 +788,14 @@ pub enum PhyTxIqLoopbackCompletion {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub enum PhyTxIqLoopbackTransitionError {
     WrongCompletion,
     AlreadyComplete,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 enum LoopbackStep {
     Field,
     TxClock,
@@ -745,12 +805,15 @@ enum LoopbackStep {
 
 /// Exact three-edge expansion of ROM `phy_loopback_mode_en`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub struct PhyTxIqLoopbackTransition {
     enabled: bool,
     step: LoopbackStep,
 }
 
+#[cfg(test)]
 impl PhyTxIqLoopbackTransition {
+    #[cfg(test)]
     pub fn new(enabled: bool) -> Self {
         Self {
             enabled,
@@ -759,6 +822,7 @@ impl PhyTxIqLoopbackTransition {
     }
 
     /// The loopback's enable as the transition asks for it.
+    #[cfg(test)]
     const fn enable(self) -> crate::analog::i2c::FieldValue {
         use analog_i2c::bbtop::tx_iq_loopback_enable::TX_IQ_LOOPBACK_ENABLE as ENABLE;
         if self.enabled {
@@ -769,6 +833,7 @@ impl PhyTxIqLoopbackTransition {
     }
 
     /// The clock pairs' state the loopback's enable asks for.
+    #[cfg(test)]
     const fn clocks(self) -> PhyClockPair {
         if self.enabled {
             PhyClockPair::Enabled
@@ -777,6 +842,7 @@ impl PhyTxIqLoopbackTransition {
         }
     }
 
+    #[cfg(test)]
     pub const fn action(self) -> PhyTxIqLoopbackAction {
         match self.step {
             LoopbackStep::Field => PhyTxIqLoopbackAction::WriteField(self.enable()),
@@ -792,6 +858,7 @@ impl PhyTxIqLoopbackTransition {
         }
     }
 
+    #[cfg(test)]
     pub fn advance(
         &mut self,
         completion: PhyTxIqLoopbackCompletion,
@@ -847,6 +914,7 @@ pub struct PhyTxIqCalibrationOutcome {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub enum PhyTxIqCalibrationFailure {
     Environment(PhyTxCalibrationEnvironmentFailure),
     PbusTimedOut(ForceTest),
@@ -854,6 +922,7 @@ pub enum PhyTxIqCalibrationFailure {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub enum PhyTxIqCalibrationAction {
     ConfigureCorrection { begin: bool },
     ConfigurePbusDebugMode,
@@ -869,6 +938,7 @@ pub enum PhyTxIqCalibrationAction {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub enum PhyTxIqCalibrationCompletion {
     CorrectionConfigured { begin: bool },
     PbusDebugModeConfigured,
@@ -883,18 +953,21 @@ pub enum PhyTxIqCalibrationCompletion {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub enum PhyTxIqCalibrationTransitionError {
     WrongCompletion,
     AlreadyComplete,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 enum CalibrationTerminal {
     Complete,
     Failed(PhyTxIqCalibrationFailure),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 enum CalibrationStep {
     Begin,
     Enter(PhyTxCalibrationEnvironmentTransition),
@@ -941,6 +1014,7 @@ const fn loopback_gain_transaction(index: u8, parameter_002: u8) -> ForceTest {
 
 /// Complete heap-free composition of ROM `phy_rfcal_txiq`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub struct PhyTxIqCalibrationTransition {
     request: PhyTxIqCalibrationRequest,
     step: CalibrationStep,
@@ -950,7 +1024,9 @@ pub struct PhyTxIqCalibrationTransition {
     phase: i8,
 }
 
+#[cfg(test)]
 impl PhyTxIqCalibrationTransition {
+    #[cfg(test)]
     pub const fn new(request: PhyTxIqCalibrationRequest) -> Self {
         Self {
             request,
@@ -962,10 +1038,12 @@ impl PhyTxIqCalibrationTransition {
         }
     }
 
+    #[cfg(test)]
     const fn coefficient(&self) -> u16 {
         ((self.gain as u8 as u16 & 0x3f) << 7) | (self.phase as u8 as u16 & 0x7f)
     }
 
+    #[cfg(test)]
     fn fail(&mut self, failure: PhyTxIqCalibrationFailure) {
         self.step = CalibrationStep::Exit {
             terminal: CalibrationTerminal::Failed(failure),
@@ -973,6 +1051,7 @@ impl PhyTxIqCalibrationTransition {
         };
     }
 
+    #[cfg(test)]
     fn after_exit(&mut self, terminal: CalibrationTerminal) {
         self.step = if self.tone_control_restore_prepared {
             CalibrationStep::Restore { terminal }
@@ -986,6 +1065,7 @@ impl PhyTxIqCalibrationTransition {
         };
     }
 
+    #[cfg(test)]
     fn after_restore(&mut self, terminal: CalibrationTerminal) {
         self.step = if self.request.variant == PhyTxIqCalibrationVariant::Loopback {
             CalibrationStep::DisableLoopback {
@@ -997,6 +1077,7 @@ impl PhyTxIqCalibrationTransition {
         };
     }
 
+    #[cfg(test)]
     pub const fn action(&self) -> PhyTxIqCalibrationAction {
         match self.step {
             CalibrationStep::Begin => PhyTxIqCalibrationAction::ConfigureCorrection { begin: true },
@@ -1035,6 +1116,7 @@ impl PhyTxIqCalibrationTransition {
         }
     }
 
+    #[cfg(test)]
     fn power_attenuation(&self) -> PhyPowerAttenuationTransition {
         PhyPowerAttenuationTransition::new(PhyPowerAttenuationRequest {
             tone_selector: self.request.selector,
@@ -1045,6 +1127,7 @@ impl PhyTxIqCalibrationTransition {
         })
     }
 
+    #[cfg(test)]
     fn cover(&self) -> PhyTxIqCoverTransition {
         PhyTxIqCoverTransition::new(PhyTxIqCoverRequest {
             identity: self.request.identity,
@@ -1055,6 +1138,7 @@ impl PhyTxIqCalibrationTransition {
         })
     }
 
+    #[cfg(test)]
     pub fn advance(
         &mut self,
         completion: PhyTxIqCalibrationCompletion,
@@ -1282,6 +1366,7 @@ pub struct PhyTxIqInitOutcome {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub enum PhyTxIqInitFailure {
     /// The direct frequency; the record keeps
     /// [`crate::record::WaitSite::TxIqInitFrequency`].
@@ -1293,6 +1378,7 @@ pub enum PhyTxIqInitFailure {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub enum PhyTxIqInitAction {
     /// The direct frequency, whole: its driver runs
     /// [`crate::analog::rfpll::set_frequency`].
@@ -1313,6 +1399,7 @@ pub enum PhyTxIqInitAction {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub enum PhyTxIqInitCompletion {
     Rfpll(Result<RfpllFrequencyOutcome, crate::fault::PhyFault>),
     I2cWritten { address: Address, value: u8 },
@@ -1322,12 +1409,14 @@ pub enum PhyTxIqInitCompletion {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub enum PhyTxIqInitTransitionError {
     WrongCompletion,
     AlreadyComplete,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 enum InitStep {
     Rfpll,
     TxCap,
@@ -1351,6 +1440,7 @@ enum InitStep {
 
 /// Complete Rust-owned composition of archive `phy_txiq_cal_init`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub struct PhyTxIqInitTransition {
     parameters: PhyTxIqInitParameters,
     step: InitStep,
@@ -1360,7 +1450,9 @@ pub struct PhyTxIqInitTransition {
     temperature: Option<PhyTemperatureOutcome>,
 }
 
+#[cfg(test)]
 impl PhyTxIqInitTransition {
+    #[cfg(test)]
     pub const fn new(parameters: PhyTxIqInitParameters) -> Self {
         let attenuation = crate::calibration::math::saturate_signed(
             parameters.initial_attenuation as i32,
@@ -1382,6 +1474,7 @@ impl PhyTxIqInitTransition {
         }
     }
 
+    #[cfg(test)]
     const fn outcome(&self) -> PhyTxIqInitOutcome {
         PhyTxIqInitOutcome {
             coefficient: self.coefficient,
@@ -1391,6 +1484,7 @@ impl PhyTxIqInitTransition {
         }
     }
 
+    #[cfg(test)]
     fn calibration(&self, phase: u8) -> PhyTxIqCalibrationTransition {
         PhyTxIqCalibrationTransition::new(PhyTxIqCalibrationRequest {
             identity: phase,
@@ -1412,6 +1506,7 @@ impl PhyTxIqInitTransition {
         })
     }
 
+    #[cfg(test)]
     pub const fn action(&self) -> PhyTxIqInitAction {
         match self.step {
             InitStep::Rfpll => PhyTxIqInitAction::Rfpll(RfpllFrequencyRequest {
@@ -1457,6 +1552,7 @@ impl PhyTxIqInitTransition {
         }
     }
 
+    #[cfg(test)]
     pub fn advance(
         &mut self,
         completion: PhyTxIqInitCompletion,
@@ -1587,6 +1683,7 @@ impl PhyTxIqInitTransition {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub enum PhyTxIqBindingError {
     NotDirectMmio,
 }
@@ -1597,6 +1694,7 @@ pub enum PhyTxIqBindingError {
 /// instead of attempting ordinary cleanup, and the take-down writes back
 /// what the restore slot owed.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub enum PhyTxIqHardwareInvariant {
     /// A second calibration tried to replace a pending restore image.
     RestoreAlreadyPending,
@@ -1606,6 +1704,7 @@ pub enum PhyTxIqHardwareInvariant {
 
 /// The actions this binding admits.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 enum PhyTxIqMmioAction {
     ConfigureCorrection { begin: bool },
     ConfigurePbusDebugMode,
@@ -1615,11 +1714,14 @@ enum PhyTxIqMmioAction {
 
 /// Non-cloneable direct-MMIO token for TXIQ-specific register edges.
 #[derive(Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub struct PhyTxIqMmioBinding {
     action: PhyTxIqMmioAction,
 }
 
+#[cfg(test)]
 impl PhyTxIqMmioBinding {
+    #[cfg(test)]
     pub fn new(action: PhyTxIqCalibrationAction) -> Result<Self, PhyTxIqBindingError> {
         let action = match action {
             PhyTxIqCalibrationAction::ConfigureCorrection { begin } => {
@@ -1637,6 +1739,7 @@ impl PhyTxIqMmioBinding {
         Ok(Self { action })
     }
 
+    #[cfg(test)]
     pub fn execute_target(
         self,
         registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,
@@ -1668,6 +1771,7 @@ impl PhyTxIqMmioBinding {
 
 /// The actions this binding admits.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 enum PhyTxIqMisPowerMmioAction {
     Configure {
         identity: u8,
@@ -1679,11 +1783,14 @@ enum PhyTxIqMisPowerMmioAction {
 }
 
 #[derive(Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub struct PhyTxIqMisPowerMmioBinding {
     action: PhyTxIqMisPowerMmioAction,
 }
 
+#[cfg(test)]
 impl PhyTxIqMisPowerMmioBinding {
+    #[cfg(test)]
     pub fn new(action: PhyTxIqMisPowerAction) -> Result<Self, PhyTxIqBindingError> {
         let action = match action {
             PhyTxIqMisPowerAction::Configure {
@@ -1704,6 +1811,7 @@ impl PhyTxIqMisPowerMmioBinding {
         Ok(Self { action })
     }
 
+    #[cfg(test)]
     pub fn execute_target(
         self,
         registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,
@@ -1737,6 +1845,7 @@ impl PhyTxIqMisPowerMmioBinding {
 
 /// The actions this binding admits.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 enum PhyTxIqCoverMmioAction {
     ConfigureCoefficient {
         identity: u8,
@@ -1747,11 +1856,14 @@ enum PhyTxIqCoverMmioAction {
 }
 
 #[derive(Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub struct PhyTxIqCoverMmioBinding {
     action: PhyTxIqCoverMmioAction,
 }
 
+#[cfg(test)]
 impl PhyTxIqCoverMmioBinding {
+    #[cfg(test)]
     pub fn new(action: PhyTxIqCoverAction) -> Result<Self, PhyTxIqBindingError> {
         let action = match action {
             PhyTxIqCoverAction::ConfigureCoefficient {
@@ -1770,6 +1882,7 @@ impl PhyTxIqCoverMmioBinding {
         Ok(Self { action })
     }
 
+    #[cfg(test)]
     pub fn execute_target(
         self,
         registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,
@@ -1795,17 +1908,21 @@ impl PhyTxIqCoverMmioBinding {
 
 /// The actions this binding admits.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 enum PhyTxIqLoopbackMmioAction {
     ConfigureTxClock { state: PhyClockPair },
     ConfigureRxClock { state: PhyClockPair },
 }
 
 #[derive(Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub struct PhyTxIqLoopbackMmioBinding {
     action: PhyTxIqLoopbackMmioAction,
 }
 
+#[cfg(test)]
 impl PhyTxIqLoopbackMmioBinding {
+    #[cfg(test)]
     pub fn new(action: PhyTxIqLoopbackAction) -> Result<Self, PhyTxIqBindingError> {
         let action = match action {
             PhyTxIqLoopbackAction::ConfigureTxClock { state } => {
@@ -1819,6 +1936,7 @@ impl PhyTxIqLoopbackMmioBinding {
         Ok(Self { action })
     }
 
+    #[cfg(test)]
     pub fn execute_target(
         self,
         registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,
@@ -1837,6 +1955,7 @@ impl PhyTxIqLoopbackMmioBinding {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub enum PhyTxIqExternalBindingError {
     UnsupportedAction,
     IncompleteTransaction,
@@ -1844,11 +1963,14 @@ pub enum PhyTxIqExternalBindingError {
 }
 
 #[derive(Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub enum PhyTxIqLinearPowerExternalBinding {
     ToneSar(crate::tx::calibration::PhyToneSarExternalBinding),
 }
 
+#[cfg(test)]
 impl PhyTxIqLinearPowerExternalBinding {
+    #[cfg(test)]
     pub fn lower(action: PhyTxIqLinearPowerAction) -> Result<Self, PhyTxIqExternalBindingError> {
         match action {
             PhyTxIqLinearPowerAction::ToneSar(action) => {
@@ -1864,13 +1986,16 @@ impl PhyTxIqLinearPowerExternalBinding {
 }
 
 #[derive(Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub struct PhyTxIqMisPowerTimerBinding {
     identity: u8,
     phase: PhyTxIqMisPowerDelayPhase,
     micros: u32,
 }
 
+#[cfg(test)]
 impl PhyTxIqMisPowerTimerBinding {
+    #[cfg(test)]
     pub fn new(action: PhyTxIqMisPowerAction) -> Result<Self, PhyTxIqExternalBindingError> {
         match action {
             PhyTxIqMisPowerAction::DelayMicros {
@@ -1886,10 +2011,12 @@ impl PhyTxIqMisPowerTimerBinding {
         }
     }
 
+    #[cfg(test)]
     pub const fn micros(&self) -> u32 {
         self.micros
     }
 
+    #[cfg(test)]
     pub const fn into_completion(self) -> PhyTxIqMisPowerCompletion {
         PhyTxIqMisPowerCompletion::DelayElapsed {
             identity: self.identity,
@@ -1900,13 +2027,16 @@ impl PhyTxIqMisPowerTimerBinding {
 }
 
 #[derive(Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub enum PhyTxIqMisPowerExternalBinding {
     Mmio(PhyTxIqMisPowerMmioBinding),
     Timer(PhyTxIqMisPowerTimerBinding),
     LinearPower(PhyTxIqLinearPowerExternalBinding),
 }
 
+#[cfg(test)]
 impl PhyTxIqMisPowerExternalBinding {
+    #[cfg(test)]
     pub fn lower(action: PhyTxIqMisPowerAction) -> Result<Self, PhyTxIqExternalBindingError> {
         match action {
             PhyTxIqMisPowerAction::Configure { .. } => PhyTxIqMisPowerMmioBinding::new(action)
@@ -1926,12 +2056,15 @@ impl PhyTxIqMisPowerExternalBinding {
 }
 
 #[derive(Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub enum PhyTxIqCoverExternalBinding {
     Mmio(PhyTxIqCoverMmioBinding),
     MisPower(PhyTxIqMisPowerExternalBinding),
 }
 
+#[cfg(test)]
 impl PhyTxIqCoverExternalBinding {
+    #[cfg(test)]
     pub fn lower(action: PhyTxIqCoverAction) -> Result<Self, PhyTxIqExternalBindingError> {
         match action {
             PhyTxIqCoverAction::ConfigureCoefficient { .. } => PhyTxIqCoverMmioBinding::new(action)
@@ -1948,12 +2081,15 @@ impl PhyTxIqCoverExternalBinding {
 }
 
 #[derive(Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub enum PhyTxIqLoopbackExternalBinding {
     Field(crate::analog::i2c::FieldValue),
     Mmio(PhyTxIqLoopbackMmioBinding),
 }
 
+#[cfg(test)]
 impl PhyTxIqLoopbackExternalBinding {
+    #[cfg(test)]
     pub fn lower(action: PhyTxIqLoopbackAction) -> Result<Self, PhyTxIqExternalBindingError> {
         match action {
             PhyTxIqLoopbackAction::WriteField(value) => Ok(Self::Field(value)),
@@ -1973,11 +2109,14 @@ impl PhyTxIqLoopbackExternalBinding {
 /// The force test of one action: its command, and the parent's two
 /// inputs, done or its wait run out.
 #[derive(Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub struct PhyTxIqPbusBinding {
     transaction: ForceTest,
 }
 
+#[cfg(test)]
 impl PhyTxIqPbusBinding {
+    #[cfg(test)]
     pub fn new(action: PhyTxIqCalibrationAction) -> Result<Self, PhyTxIqExternalBindingError> {
         let PhyTxIqCalibrationAction::ForcePbus(transaction) = action else {
             return Err(PhyTxIqExternalBindingError::UnsupportedAction);
@@ -1986,6 +2125,7 @@ impl PhyTxIqPbusBinding {
     }
 }
 
+#[cfg(test)]
 impl crate::analog::pbus::ParentForceTest for PhyTxIqPbusBinding {
     type Completion = PhyTxIqCalibrationCompletion;
 
@@ -2003,6 +2143,7 @@ impl crate::analog::pbus::ParentForceTest for PhyTxIqPbusBinding {
 }
 
 #[derive(Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub enum PhyTxIqCalibrationExternalBinding {
     Mmio(PhyTxIqMmioBinding),
     Loopback(PhyTxIqLoopbackExternalBinding),
@@ -2012,7 +2153,9 @@ pub enum PhyTxIqCalibrationExternalBinding {
     Cover(PhyTxIqCoverExternalBinding),
 }
 
+#[cfg(test)]
 impl PhyTxIqCalibrationExternalBinding {
+    #[cfg(test)]
     pub fn lower(action: PhyTxIqCalibrationAction) -> Result<Self, PhyTxIqExternalBindingError> {
         if let Ok(binding) = PhyTxIqMmioBinding::new(action) {
             return Ok(Self::Mmio(binding));
@@ -2046,12 +2189,15 @@ impl PhyTxIqCalibrationExternalBinding {
 }
 
 #[derive(Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub struct PhyTxIqInitI2cBinding {
     outer_action: PhyTxIqInitAction,
     transaction: crate::calibration::cold::PhyColdI2cTransaction,
 }
 
+#[cfg(test)]
 impl PhyTxIqInitI2cBinding {
+    #[cfg(test)]
     pub fn new(action: PhyTxIqInitAction) -> Result<Self, PhyTxIqExternalBindingError> {
         let request = match action {
             PhyTxIqInitAction::WriteI2c { address, value } => {
@@ -2068,10 +2214,12 @@ impl PhyTxIqInitI2cBinding {
         })
     }
 
+    #[cfg(test)]
     pub const fn action(&self) -> crate::calibration::cold::PhyColdI2cAction {
         self.transaction.action()
     }
 
+    #[cfg(test)]
     pub fn start_target<P: oer_chips_esp32s31_hal::system::owner::SharedPhyAccess>(
         &mut self,
         platform: &mut P,
@@ -2079,6 +2227,7 @@ impl PhyTxIqInitI2cBinding {
         self.transaction.start_target(platform)
     }
 
+    #[cfg(test)]
     pub fn observe_target_edge<P: oer_chips_esp32s31_hal::system::owner::SharedPhyAccess>(
         &mut self,
         platform: &mut P,
@@ -2089,6 +2238,7 @@ impl PhyTxIqInitI2cBinding {
         self.transaction.observe_target_edge(platform)
     }
 
+    #[cfg(test)]
     pub fn into_completion(self) -> Result<PhyTxIqInitCompletion, PhyTxIqExternalBindingError> {
         let crate::calibration::cold::PhyColdI2cAction::Complete(outcome) =
             self.transaction.action()
@@ -2116,6 +2266,7 @@ impl PhyTxIqInitI2cBinding {
 
 /// Exhaustive lowering of every non-terminal `phy_txiq_cal_init` action.
 #[derive(Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub enum PhyTxIqInitExternalBinding {
     Rfpll(RfpllFrequencyRequest),
     I2c(PhyTxIqInitI2cBinding),
@@ -2125,7 +2276,9 @@ pub enum PhyTxIqInitExternalBinding {
     Temperature,
 }
 
+#[cfg(test)]
 impl PhyTxIqInitExternalBinding {
+    #[cfg(test)]
     pub fn lower(action: PhyTxIqInitAction) -> Result<Self, PhyTxIqExternalBindingError> {
         match action {
             PhyTxIqInitAction::Rfpll(request) => Ok(Self::Rfpll(request)),

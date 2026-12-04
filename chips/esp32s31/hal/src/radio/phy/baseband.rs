@@ -24,6 +24,16 @@ pub fn write_back_txdc_power_detector(
     );
 }
 
+/// Read every field of the first tone path's control (fe
+/// `TONE_PATH_0_CONTROL`): one read, no write. The TX-IQ calibration's
+/// set-up, which [`write_back_txiq_tone_control`] undoes.
+///
+/// SOURCE: rev0 ROM `phy_rfcal_txiq` (0x2f82_b1de) loads the word at +0x72
+/// and stores it back at +0xca.
+pub fn read_txiq_tone_control(registers: &impl SharedPhyAccess) -> TxIqToneControlFields {
+    TxIqToneControlFields::capture(&crate::phy_blocks(registers).phy_baseband_config_oracle)
+}
+
 /// Write back the TX-IQ tone-control image a calibration saved: the PHY's
 /// take-down's atom for what the restore slot owed.
 pub fn write_back_txiq_tone_control(

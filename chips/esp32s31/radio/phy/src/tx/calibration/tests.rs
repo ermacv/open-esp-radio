@@ -313,3 +313,12 @@ fn tone_sar_observation_budget_restarts_for_each_conversion() {
         PhyToneSarAction::Complete(PhyToneSarOutcome { sample: 123, .. })
     ));
 }
+
+#[test]
+fn the_back_off_by_20_from_19_wraps_to_the_byte_0xff_and_from_20_reaches_0() {
+    // SOURCE: rev0 ROM `phy_get_power_atten`: the back-off is a 16-bit
+    // subtraction and the tone takes its low byte.
+    assert_eq!(super::attenuation_byte(19_i16.wrapping_sub(20)), 0xff);
+    assert_eq!(super::attenuation_byte(20_i16.wrapping_sub(20)), 0);
+    assert_eq!(super::attenuation_byte(120), 120);
+}

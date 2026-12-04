@@ -1,0 +1,853 @@
+//! The TX-IQ calibration as plain procedures over the lent registers:
+//! `phy_txtone_linear_pwr`, `phy_txiq_get_mis_pwr`, `phy_txiq_cover`,
+//! `phy_loopback_mode_en`, `phy_rfcal_txiq` and `phy_txiq_cal_init`, each
+//! whole, each with its declared longest run.
+//!
+//! `phy_rfcal_txiq` runs as four levels through [`within`], nested from
+//! the outside in: the correction mode, the loopback (its Loopback form
+//! only), the first tone path's control word, and the environment (its
+//! Initial form the TX calibration's, its Loopback form the loopback's
+//! seven gain forces). Every level is taken down on every way out, in the
+//! reverse of its set-up.
+
+use oer_chips_esp32s31_hal::{
+    radio::phy::baseband::TxIqToneControlFields,
+    system::owner::{SharedPhyAccess, SharedPhyContext},
+    types::{PhyClockPair, TxIqMismatchPolarity},
+};
+use oer_portable_settle::SettleCounter;
+
+use super::{
+    PhyTxIqCalibrationOutcome, PhyTxIqCalibrationRequest, PhyTxIqCalibrationVariant,
+    PhyTxIqCoefficientKind, PhyTxIqCoverOutcome, PhyTxIqCoverRequest, PhyTxIqInitOutcome,
+    PhyTxIqInitParameters, PhyTxIqMisPowerOutcome, PhyTxIqMisPowerRequest, TXIQ_COVER_ITERATIONS,
+    loopback_gain_transaction, txiq_coefficient,
+};
+use crate::{
+    analog::i2c::{Byte, RoutedField, analog_i2c},
+    executor::wait::{PhyShortDelay, WaitTally},
+    fault::PhyFault,
+    record::{PhyRecord, WaitSite},
+    scope::{Level, within},
+    tx::{
+        calibration::{PhyPowerAttenuationRequest, PhyTxCalibrationParameters, tone_arm},
+        power_detector::sar_signal_reference,
+        sar::{ReadyPoll, ToneArm},
+    },
+};
+
+/// The two conversions a linear power's pass averages.
+const TWO_SAMPLES: core::num::NonZeroU8 = match core::num::NonZeroU8::new(2) {
+    Some(samples) => samples,
+    None => panic!("two is not zero"),
+};
+
+/// The passes of one linear power.
+const LINEAR_POWER_PASSES: u8 = 2;
+
+/// The hold after each polarity's configuration. SOURCE: libphy
+/// `phy_txiq_get_mis_pwr`, `ets_delay_us(2)` after each.
+const POLARITY_SETTLE_MICROS: u64 = 2;
+
+/// The loopback's seven gain forces (`phy_set_loopback_gain`).
+const LOOPBACK_GAIN_FORCES: u8 = 7;
+
+/// The power a calibration's attenuation search aims at. SOURCE: libphy
+/// `phy_rfcal_txiq`'s call of `phy_get_power_atten`.
+const TARGET_POWER: i16 = 0x40;
+
+/// The tone selector of both phases. SOURCE: libphy `phy_txiq_cal_init`.
+const SELECTOR: u16 = 0x80;
+
+/// The second phase's attenuation below the first's. SOURCE: libphy
+/// `phy_txiq_cal_init`.
+const LOOPBACK_ATTENUATION_STEP: u8 = 0x28;
+
+/// The frequency code both phases calibrate at. SOURCE: libphy
+/// `phy_txiq_cal_init`'s `phy_set_rf_freq_offset_new(0x985, 0)`.
+const FREQUENCY_CODE: u16 = 0x985;
+
+/// The TX capacitance's byte both IQ calibrations write first.
+pub(crate) const TX_CAP_BYTE: Byte = routed_byte!(analog_i2c::txrf::tx_capacitor_low::ADDRESS);
+const DCODE_0_BYTE: Byte =
+    routed_byte!(analog_i2c::rfpll::dcode_0_source_select::EXTERNAL_DCODE_0.address());
+const DCODE_1_BYTE: Byte =
+    routed_byte!(analog_i2c::rfpll::dcode_1_source_select::EXTERNAL_DCODE_1.address());
+const DCODE_SOURCE: RoutedField =
+    routed_field!(analog_i2c::rfpll::dcode_0_source_select::DCODE_0_SOURCE_SELECT);
+const EXTERNAL_DCODE_0: RoutedField =
+    routed_field!(analog_i2c::rfpll::dcode_0_source_select::EXTERNAL_DCODE_0);
+const EXTERNAL_DCODE_1: RoutedField =
+    routed_field!(analog_i2c::rfpll::dcode_1_source_select::EXTERNAL_DCODE_1);
+const INTERNAL_DCODE_0: RoutedField =
+    routed_field!(analog_i2c::rfpll::internal_dcode_0::INTERNAL_DCODE_0);
+const INTERNAL_DCODE_1: RoutedField =
+    routed_field!(analog_i2c::rfpll::internal_dcode_1::INTERNAL_DCODE_1);
+
+/// The longest [`tx_iq_linear_power`] spins: its two passes, two tone
+/// conversions each.
+#[cfg(test)]
+pub(crate) const TX_IQ_LINEAR_POWER_BOUND: oer_portable_time::Duration =
+    oer_portable_time::Duration::from_micros(
+        LINEAR_POWER_PASSES as u64 * 2 * crate::tx::sar::TONE_CONVERSION_BOUND.as_micros(),
+    );
+
+/// The longest [`tx_iq_mis_power`] spins: each polarity's hold and linear
+/// power.
+#[cfg(test)]
+pub(crate) const TX_IQ_MIS_POWER_BOUND: oer_portable_time::Duration =
+    oer_portable_time::Duration::from_micros(
+        2 * (POLARITY_SETTLE_MICROS + TX_IQ_LINEAR_POWER_BOUND.as_micros()),
+    );
+
+/// The longest [`tx_iq_cover`] spins: its iterations, two mismatch powers
+/// each; the coefficients' writes are writes.
+#[cfg(test)]
+pub(crate) const TX_IQ_COVER_BOUND: oer_portable_time::Duration =
+    oer_portable_time::Duration::from_micros(
+        TXIQ_COVER_ITERATIONS as u64 * 2 * TX_IQ_MIS_POWER_BOUND.as_micros(),
+    );
+
+/// The longest [`tx_iq_loopback`] waits: its field write's waits.
+#[cfg(test)]
+pub(crate) const TX_IQ_LOOPBACK_BOUND: oer_portable_time::Duration =
+    oer_portable_time::Duration::from_micros(
+        crate::analog::i2c::FIELD_WRITE_WAITS * crate::executor::wait::poll::OBSERVATION_MICROS,
+    );
+
+/// The longest [`tx_iq_calibration`] spins, its Loopback form's ends
+/// beside its Initial form's: the longer entry, the exit, the loopback's
+/// two ends, the attenuation's search and the cover.
+#[cfg(test)]
+pub(crate) const TX_IQ_CALIBRATION_BOUND: oer_portable_time::Duration = {
+    let enter = crate::tx::calibration::ENTER_TX_CALIBRATION_BOUND.as_micros();
+    let gain = LOOPBACK_GAIN_FORCES as u64 * crate::analog::pbus::FORCE_TEST_BOUND.as_micros();
+    let entry = if enter > gain { enter } else { gain };
+    oer_portable_time::Duration::from_micros(
+        entry
+            + crate::tx::calibration::EXIT_TX_CALIBRATION_BOUND.as_micros()
+            + 2 * TX_IQ_LOOPBACK_BOUND.as_micros()
+            + crate::tx::calibration::POWER_ATTENUATION_BOUND.as_micros()
+            + TX_IQ_COVER_BOUND.as_micros(),
+    )
+};
+
+/// The longest [`tx_iq_init`] spins: the frequency, three byte writes and
+/// three field reads, both phases and the temperature between them.
+#[cfg(test)]
+pub(crate) const TX_IQ_INIT_BOUND: oer_portable_time::Duration =
+    oer_portable_time::Duration::from_micros(
+        crate::analog::rfpll::SET_FREQUENCY_BOUND.as_micros()
+            + 6 * crate::analog::i2c::COMMAND_WAITS
+                * crate::executor::wait::poll::OBSERVATION_MICROS
+            + 2 * TX_IQ_CALIBRATION_BOUND.as_micros()
+            + crate::analog::temperature::TEMPERATURE_BOUND.as_micros(),
+    );
+
+/// `phy_txtone_linear_pwr`, whole: two passes of two tone conversions
+/// each, their signal against the reference as a ratio `<< 10`, summed
+/// with the vendor's 16-bit wrap.
+///
+/// # Errors
+///
+/// [`PhyFault::SarReady`]: a conversion's poll never saw ready; the record
+/// keeps `site`.
+pub(crate) fn tx_iq_linear_power<D: PhyShortDelay, K: SettleCounter + WaitTally + ?Sized>(
+    counter: &K,
+    registers: &mut impl SharedPhyAccess,
+    reference_codes: [i16; 2],
+    arm: ToneArm,
+    record: &mut PhyRecord,
+    site: WaitSite,
+) -> Result<i16, PhyFault> {
+    let mut power = 0_i16;
+    for _ in 0..LINEAR_POWER_PASSES {
+        let sample = crate::tx::sar::tone_sar::<D, K>(
+            counter,
+            registers,
+            TWO_SAMPLES,
+            ReadyPoll::Tone,
+            arm,
+            record,
+            site,
+        )?;
+        let [signal, reference] = sar_signal_reference(sample, reference_codes);
+        // SOURCE: libphy `phy_txtone_linear_pwr`, a zero reference read as one.
+        let reference = if reference == 0 { 1 } else { reference };
+        // The signal `<< 10` lies within 26 bits, so the quotient of the
+        // non-zero reference cannot wrap; the vendor keeps its low 16 bits.
+        let ratio = (i32::from(signal) << 10).wrapping_div(i32::from(reference)) as i16;
+        power = power.wrapping_add(ratio);
+    }
+    Ok(power)
+}
+
+/// `phy_txiq_get_mis_pwr`, whole: for each polarity its configuration, its
+/// two microseconds and its linear power.
+///
+/// # Errors
+///
+/// [`PhyFault::SarReady`]: a conversion's poll never saw ready; the record
+/// keeps `site`.
+pub(crate) fn tx_iq_mis_power<D: PhyShortDelay, K: SettleCounter + WaitTally + ?Sized>(
+    counter: &K,
+    registers: &mut impl SharedPhyAccess,
+    request: PhyTxIqMisPowerRequest,
+    record: &mut PhyRecord,
+    site: WaitSite,
+) -> Result<PhyTxIqMisPowerOutcome, PhyFault> {
+    const {
+        if (D::MAX_MICROS as u64) < POLARITY_SETTLE_MICROS {
+            panic!("the backend completes the polarity's two-microsecond settle");
+        }
+    }
+    let arm = tone_arm(request.clear_tone_after_ready);
+    let mut power = [0_i16; 2];
+    for (first, power) in [true, false].into_iter().zip(power.iter_mut()) {
+        crate::hardware::configure_phy_txiq_mis_power(
+            registers,
+            first,
+            request.polarity,
+            request.attenuation,
+            request.selector,
+        );
+        D::settle(counter, crate::executor::wait::SETTLE_TWO_MICROS);
+        *power = tx_iq_linear_power::<D, K>(
+            counter,
+            registers,
+            request.reference_codes,
+            arm,
+            record,
+            site,
+        )?;
+    }
+    Ok(PhyTxIqMisPowerOutcome {
+        identity: request.identity,
+        power,
+    })
+}
+
+/// The gain's correction from the inverted polarity's mismatch powers.
+/// SOURCE: libphy `phy_txiq_cover`, the minimum's zero read as one.
+fn gain_delta([first, second]: [i16; 2]) -> i8 {
+    let minimum = i32::from(first.min(second));
+    let minimum = if minimum == 0 { 1 } else { minimum };
+    // Two 16-bit powers' difference times 0x800 lies within 28 bits.
+    (i32::from(second)
+        .wrapping_sub(i32::from(first))
+        .wrapping_mul(0x800)
+        .wrapping_div(minimum)
+        .wrapping_add(0x10)
+        >> 5) as i8
+}
+
+/// The phase's correction from the normal polarity's mismatch powers.
+/// SOURCE: libphy `phy_txiq_cover`, the 16-bit sum's zero read as one.
+fn phase_delta([first, second]: [i16; 2]) -> i8 {
+    let sum = first.wrapping_add(second);
+    let sum = if sum == 0 { 1 } else { sum };
+    // Two 16-bit powers' difference times 0x1000 lies within 29 bits.
+    (i32::from(first)
+        .wrapping_sub(i32::from(second))
+        .wrapping_mul(0x1000)
+        .wrapping_div(i32::from(sum))
+        .wrapping_add(8)
+        >> 4) as i8
+}
+
+/// `phy_txiq_cover`, whole: seven iterations of the coefficients written,
+/// the gain's mismatch power (the inverted polarity, 12 below the
+/// request's attenuation) and the phase's (the normal polarity, at it).
+/// The first three iterations move the coefficients by each correction;
+/// the last four accumulate them and move by their rounded average at the
+/// end. The final coefficients, bounded, are written last.
+///
+/// # Errors
+///
+/// [`PhyFault::SarReady`]: a conversion's poll never saw ready; the record
+/// keeps `site`.
+pub(crate) fn tx_iq_cover<D: PhyShortDelay, K: SettleCounter + WaitTally + ?Sized>(
+    counter: &K,
+    registers: &mut impl SharedPhyAccess,
+    request: PhyTxIqCoverRequest,
+    record: &mut PhyRecord,
+    site: WaitSite,
+) -> Result<PhyTxIqCoverOutcome, PhyFault> {
+    let mismatch = |identity, polarity, attenuation| PhyTxIqMisPowerRequest {
+        identity,
+        polarity,
+        attenuation,
+        selector: request.selector,
+        reference_codes: request.reference_codes,
+        clear_tone_after_ready: request.clear_tone_after_ready,
+    };
+    let mut gain = 0_i8;
+    let mut phase = 0_i8;
+    let mut gain_sum = 0_i8;
+    let mut phase_sum = 0_i8;
+    for iteration in 0..TXIQ_COVER_ITERATIONS {
+        gain = txiq_coefficient(i16::from(gain), PhyTxIqCoefficientKind::Gain);
+        crate::hardware::configure_phy_txiq_coefficient(
+            registers,
+            PhyTxIqCoefficientKind::Gain,
+            gain,
+        );
+        phase = txiq_coefficient(i16::from(phase), PhyTxIqCoefficientKind::Phase);
+        crate::hardware::configure_phy_txiq_coefficient(
+            registers,
+            PhyTxIqCoefficientKind::Phase,
+            phase,
+        );
+        let identity = request
+            .identity
+            .wrapping_mul(16)
+            .wrapping_add(iteration.wrapping_mul(2));
+        let inverted = tx_iq_mis_power::<D, K>(
+            counter,
+            registers,
+            mismatch(
+                identity,
+                TxIqMismatchPolarity::Inverted,
+                request.attenuation.saturating_sub(12),
+            ),
+            record,
+            site,
+        )?;
+        let gain_correction = gain_delta(inverted.power);
+        let normal = tx_iq_mis_power::<D, K>(
+            counter,
+            registers,
+            mismatch(
+                identity.wrapping_add(1),
+                TxIqMismatchPolarity::Normal,
+                request.attenuation,
+            ),
+            record,
+            site,
+        )?;
+        let phase_correction = phase_delta(normal.power);
+        if iteration < 3 {
+            gain = gain.wrapping_sub(gain_correction);
+            phase = phase.wrapping_sub(phase_correction);
+        } else {
+            gain_sum = gain_sum.wrapping_add(gain_correction);
+            phase_sum = phase_sum.wrapping_add(phase_correction);
+        }
+    }
+    gain = txiq_coefficient(
+        i16::from(gain.wrapping_sub(gain_sum.wrapping_add(2) >> 2)),
+        PhyTxIqCoefficientKind::Gain,
+    );
+    phase = txiq_coefficient(
+        i16::from(phase.wrapping_sub(phase_sum.wrapping_add(2) >> 2)),
+        PhyTxIqCoefficientKind::Phase,
+    );
+    crate::hardware::configure_phy_txiq_coefficient(registers, PhyTxIqCoefficientKind::Gain, gain);
+    crate::hardware::configure_phy_txiq_coefficient(
+        registers,
+        PhyTxIqCoefficientKind::Phase,
+        phase,
+    );
+    Ok(PhyTxIqCoverOutcome {
+        identity: request.identity,
+        gain,
+        phase,
+        iterations: TXIQ_COVER_ITERATIONS,
+    })
+}
+
+/// `phy_loopback_mode_en`, whole: the loopback's enable as `state` names
+/// it, then the TX and RX clock pairs in that state. Every write runs; the
+/// answer is the field write's.
+///
+/// # Errors
+///
+/// [`PhyFault::AnalogBus`]: the field write's wait ran out; the record
+/// keeps its byte and `site`.
+pub(crate) fn tx_iq_loopback<K: SettleCounter + WaitTally + ?Sized>(
+    counter: &K,
+    registers: &mut impl SharedPhyAccess,
+    state: PhyClockPair,
+    record: &mut PhyRecord,
+    site: WaitSite,
+) -> Result<(), PhyFault> {
+    use analog_i2c::bbtop::tx_iq_loopback_enable::TX_IQ_LOOPBACK_ENABLE as ENABLE;
+    let enable = match state {
+        PhyClockPair::Enabled => routed!(ENABLE, 1),
+        PhyClockPair::Disabled => routed!(ENABLE, 0),
+    };
+    let written = crate::analog::i2c::write_field(counter, registers, enable, record, site);
+    oer_chips_esp32s31_hal::radio::phy::pbus::configure_tx_clock(registers, state);
+    oer_chips_esp32s31_hal::radio::phy::pbus::configure_rx_clock(registers, state);
+    written
+}
+
+/// The TX-IQ correction mode, a level run by [`within`]: its begin the
+/// set-up, its end the take-down; neither fails.
+struct Correction<'a, R> {
+    registers: &'a mut R,
+    record: &'a mut PhyRecord,
+}
+
+impl<R> Correction<'_, R> {
+    fn parts(&mut self) -> (&mut R, &mut PhyRecord) {
+        (self.registers, self.record)
+    }
+}
+
+impl<R: SharedPhyAccess> Level for Correction<'_, R> {
+    fn set_up(&mut self) -> Result<(), PhyFault> {
+        crate::hardware::configure_phy_txiq_correction(self.registers, true);
+        Ok(())
+    }
+
+    fn take_down(&mut self) -> Option<PhyFault> {
+        crate::hardware::configure_phy_txiq_correction(self.registers, false);
+        None
+    }
+}
+
+/// The loopback of the calibration's Loopback form, a level run by
+/// [`within`]: PBUS in its debug mode and the loopback enabled its set-up,
+/// the loopback disabled its take-down. PBUS leaves its debug mode in the
+/// environment's take-down inside it, as the vendor's `phy_txcal_work_mode`
+/// does before `phy_loopback_mode_en(0)`.
+struct Loopback<'a, K: ?Sized, R> {
+    counter: &'a K,
+    registers: &'a mut R,
+    record: &'a mut PhyRecord,
+}
+
+impl<K: ?Sized, R> Loopback<'_, K, R> {
+    fn parts(&mut self) -> (&mut R, &mut PhyRecord) {
+        (self.registers, self.record)
+    }
+}
+
+impl<K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext> Level for Loopback<'_, K, R> {
+    fn set_up(&mut self) -> Result<(), PhyFault> {
+        oer_chips_family_radio_phy::pbus::configure_debug_mode(
+            &mut oer_chips_esp32s31_hal::radio::phy::pbus::port(self.registers),
+        );
+        tx_iq_loopback(
+            self.counter,
+            self.registers,
+            PhyClockPair::Enabled,
+            self.record,
+            WaitSite::TxIqField,
+        )
+    }
+
+    fn take_down(&mut self) -> Option<PhyFault> {
+        tx_iq_loopback(
+            self.counter,
+            self.registers,
+            PhyClockPair::Disabled,
+            self.record,
+            WaitSite::TxIqField,
+        )
+        .err()
+    }
+}
+
+/// The first tone path's control word, a level run by [`within`]: read
+/// whole when the level is made, written back whole at its take-down; its
+/// set-up writes nothing.
+///
+/// DEBT ("Set up, take down": a value kept from before a set-up for its
+/// take-down). The vendor reads the word after its environment's entry and
+/// stores it back after the exit; here the read comes before the entry,
+/// so the levels nest. What removes the read: the table of the word's
+/// readers after the write-back, and a stand read of the word in the
+/// calibration area, which together name the known value the take-down
+/// writes.
+struct ToneWord<'a, R> {
+    registers: &'a mut R,
+    record: &'a mut PhyRecord,
+    saved: TxIqToneControlFields,
+}
+
+impl<'a, R: SharedPhyAccess> ToneWord<'a, R> {
+    fn read(registers: &'a mut R, record: &'a mut PhyRecord) -> Self {
+        let saved = oer_chips_esp32s31_hal::radio::phy::baseband::read_txiq_tone_control(registers);
+        Self {
+            registers,
+            record,
+            saved,
+        }
+    }
+
+    fn parts(&mut self) -> (&mut R, &mut PhyRecord) {
+        (self.registers, self.record)
+    }
+}
+
+impl<R: SharedPhyAccess> Level for ToneWord<'_, R> {
+    fn set_up(&mut self) -> Result<(), PhyFault> {
+        Ok(())
+    }
+
+    fn take_down(&mut self) -> Option<PhyFault> {
+        oer_chips_esp32s31_hal::radio::phy::baseband::write_back_txiq_tone_control(
+            self.registers,
+            self.saved,
+        );
+        None
+    }
+}
+
+/// The Loopback form's environment, a level run by [`within`]: the
+/// loopback's seven gain forces (`phy_set_loopback_gain`) its set-up, the
+/// TX calibration's exit (`phy_txcal_work_mode`) its take-down.
+struct LoopbackGain<'a, D, K: ?Sized, R> {
+    counter: &'a K,
+    registers: &'a mut R,
+    record: &'a mut PhyRecord,
+    parameters: PhyTxCalibrationParameters,
+    delay: core::marker::PhantomData<D>,
+}
+
+impl<D, K: ?Sized, R> LoopbackGain<'_, D, K, R> {
+    fn parts(&mut self) -> (&mut R, &mut PhyRecord) {
+        (self.registers, self.record)
+    }
+}
+
+impl<D: PhyShortDelay, K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext> Level
+    for LoopbackGain<'_, D, K, R>
+{
+    fn set_up(&mut self) -> Result<(), PhyFault> {
+        for index in 0..LOOPBACK_GAIN_FORCES {
+            crate::analog::pbus::force(
+                self.counter,
+                self.registers,
+                loopback_gain_transaction(index, self.parameters.pbus_rx_path_value),
+                self.record,
+                WaitSite::TxIq,
+            )?;
+        }
+        Ok(())
+    }
+
+    fn take_down(&mut self) -> Option<PhyFault> {
+        crate::tx::calibration::exit_tx_calibration::<D, K>(
+            self.counter,
+            self.registers,
+            self.parameters,
+            self.record,
+            WaitSite::TxCalibrationEnvironment,
+        )
+    }
+}
+
+/// What a calibration measured in its environment: the attenuation's
+/// search, then the cover at the attenuation found.
+fn measure<D: PhyShortDelay, K: SettleCounter + WaitTally + ?Sized>(
+    counter: &K,
+    registers: &mut impl SharedPhyAccess,
+    request: PhyTxIqCalibrationRequest,
+    record: &mut PhyRecord,
+) -> Result<PhyTxIqCalibrationOutcome, PhyFault> {
+    let attenuation = crate::tx::calibration::power_attenuation::<D, K>(
+        counter,
+        registers,
+        PhyPowerAttenuationRequest {
+            tone_selector: request.selector,
+            initial_attenuation: request.attenuation,
+            target_power: TARGET_POWER,
+            power_offset: request.power_offset,
+            reference_codes: request.reference_codes,
+        },
+        record,
+        WaitSite::TxIq,
+    )?
+    .attenuation;
+    let cover = tx_iq_cover::<D, K>(
+        counter,
+        registers,
+        PhyTxIqCoverRequest {
+            identity: request.identity,
+            attenuation,
+            selector: request.selector,
+            reference_codes: request.reference_codes,
+            clear_tone_after_ready: request.clear_tone_after_ready,
+        },
+        record,
+        WaitSite::TxIq,
+    )?;
+    let gain = txiq_coefficient(i16::from(cover.gain), PhyTxIqCoefficientKind::Gain);
+    let phase = txiq_coefficient(i16::from(cover.phase), PhyTxIqCoefficientKind::Phase);
+    Ok(PhyTxIqCalibrationOutcome {
+        identity: request.identity,
+        // SOURCE: libphy `phy_rfcal_txiq`, the gain's six bits over the
+        // phase's seven.
+        coefficient: ((u16::from(gain as u8) & 0x3f) << 7) | (u16::from(phase as u8) & 0x7f),
+        gain,
+        phase,
+        attenuation,
+    })
+}
+
+/// The tone word's level and, inside it, the environment of the
+/// request's form around [`measure`].
+fn in_environment<D: PhyShortDelay, K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext>(
+    counter: &K,
+    registers: &mut R,
+    request: PhyTxIqCalibrationRequest,
+    record: &mut PhyRecord,
+) -> Result<PhyTxIqCalibrationOutcome, PhyFault> {
+    within(ToneWord::read(registers, record), |tone| {
+        let (registers, record) = tone.parts();
+        match request.variant {
+            PhyTxIqCalibrationVariant::Initial => within(
+                crate::tx::calibration::TxCalibration::<D, K, _>::new(
+                    counter,
+                    registers,
+                    record,
+                    request.environment,
+                ),
+                |environment| {
+                    let (registers, record) = environment.parts();
+                    measure::<D, K>(counter, registers, request, record)
+                },
+            ),
+            PhyTxIqCalibrationVariant::Loopback => within(
+                LoopbackGain::<D, K, _> {
+                    counter,
+                    registers,
+                    record,
+                    parameters: request.environment,
+                    delay: core::marker::PhantomData,
+                },
+                |environment| {
+                    let (registers, record) = environment.parts();
+                    measure::<D, K>(counter, registers, request, record)
+                },
+            ),
+        }
+    })
+}
+
+/// `phy_rfcal_txiq`, whole, in its four levels (the module's head): the
+/// correction mode; the loopback in the Loopback form; the tone word; the
+/// environment; inside them the attenuation's search at target 0x40 and
+/// the cover. The outcome is the bounded coefficients, packed.
+///
+/// # Errors
+///
+/// - [`PhyFault::Pbus`]: a force test of the environment ran out; the
+///   record keeps its command and its site
+///   ([`WaitSite::TxCalibrationEnvironment`], or [`WaitSite::TxIq`] for
+///   the loopback's gain).
+/// - [`PhyFault::AnalogBus`]: the loopback's field write ran out; the
+///   record keeps its byte and [`WaitSite::TxIqField`].
+/// - [`PhyFault::SarReady`]: a conversion's poll never saw ready; the
+///   record keeps [`WaitSite::TxIq`].
+///
+/// Every level set up is taken down first.
+pub(crate) fn tx_iq_calibration<
+    D: PhyShortDelay,
+    K: SettleCounter + WaitTally + ?Sized,
+    R: SharedPhyContext,
+>(
+    counter: &K,
+    registers: &mut R,
+    request: PhyTxIqCalibrationRequest,
+    record: &mut PhyRecord,
+) -> Result<PhyTxIqCalibrationOutcome, PhyFault> {
+    within(Correction { registers, record }, |correction| {
+        let (registers, record) = correction.parts();
+        match request.variant {
+            PhyTxIqCalibrationVariant::Initial => {
+                in_environment::<D, K, R>(counter, registers, request, record)
+            }
+            PhyTxIqCalibrationVariant::Loopback => within(
+                Loopback {
+                    counter,
+                    registers,
+                    record,
+                },
+                |loopback| {
+                    let (registers, record) = loopback.parts();
+                    in_environment::<D, K, R>(counter, registers, request, record)
+                },
+            ),
+        }
+    })
+}
+
+/// The two D-codes the RFPLL holds now and where they come from.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct Dcodes {
+    /// The source selects the external codes.
+    pub(crate) external: bool,
+    /// The codes of the selected source, six bits each.
+    pub(crate) codes: [u8; 2],
+}
+
+/// The D-codes' three field reads of `phy_txiq_cal_init` and
+/// `phy_get_txiq_set`: the source's select, then the selected source's
+/// two codes.
+///
+/// # Errors
+///
+/// [`PhyFault::AnalogBus`]: a read's wait ran out; the record keeps its
+/// byte and `site`.
+pub(crate) fn read_dcodes<K: SettleCounter + WaitTally + ?Sized>(
+    counter: &K,
+    registers: &mut impl SharedPhyAccess,
+    record: &mut PhyRecord,
+    site: WaitSite,
+) -> Result<Dcodes, PhyFault> {
+    use crate::analog::i2c::read_field;
+    let external = read_field(counter, registers, DCODE_SOURCE, record, site)? & 1 != 0;
+    let (first, second) = if external {
+        (EXTERNAL_DCODE_0, EXTERNAL_DCODE_1)
+    } else {
+        (INTERNAL_DCODE_0, INTERNAL_DCODE_1)
+    };
+    let codes = [
+        read_field(counter, registers, first, record, site)? & 0x3f,
+        read_field(counter, registers, second, record, site)? & 0x3f,
+    ];
+    Ok(Dcodes { external, codes })
+}
+
+/// The external D-codes' two byte writes, each its code with the external
+/// select bit: `phy_txiq_cal_init`'s and `phy_set_rx_gain_cal_iq`'s, when
+/// both of channel six's codes are known.
+///
+/// # Errors
+///
+/// [`PhyFault::AnalogBus`]: a write's wait ran out; the record keeps its
+/// byte and `site`.
+pub(crate) fn write_external_dcodes<K: SettleCounter + WaitTally + ?Sized>(
+    counter: &K,
+    registers: &mut impl SharedPhyAccess,
+    [first, second]: [u8; 2],
+    record: &mut PhyRecord,
+    site: WaitSite,
+) -> Result<(), PhyFault> {
+    use crate::analog::i2c::write_byte;
+    write_byte(
+        counter,
+        registers,
+        DCODE_0_BYTE,
+        (first & 0x3f) | 0x40,
+        record,
+        site,
+    )?;
+    write_byte(
+        counter,
+        registers,
+        DCODE_1_BYTE,
+        (second & 0x3f) | 0x40,
+        record,
+        site,
+    )
+}
+
+/// `phy_txiq_cal_init`, whole: nothing when the parameters say the PHY is
+/// already calibrated; otherwise the direct frequency 0x985, the TX
+/// capacitance, channel six's D-codes when both are known, the D-codes'
+/// source and both codes read back, the Initial phase at the initial
+/// attenuation bounded to 0..=0x78, the temperature, and the Loopback
+/// phase 0x28 below.
+///
+/// # Errors
+///
+/// [`PhyFault`] of the frequency (the record keeps
+/// [`WaitSite::TxIqInitFrequency`]), of a bus byte (the record keeps
+/// [`WaitSite::TxIqField`]), of a phase ([`tx_iq_calibration`]) or of the
+/// temperature (the record keeps [`WaitSite::TxIqTemperature`]).
+pub(crate) fn tx_iq_init<
+    D: PhyShortDelay,
+    K: SettleCounter + WaitTally + ?Sized,
+    R: SharedPhyContext,
+>(
+    counter: &K,
+    registers: &mut R,
+    parameters: PhyTxIqInitParameters,
+    record: &mut PhyRecord,
+) -> Result<PhyTxIqInitOutcome, PhyFault> {
+    use crate::analog::i2c::write_byte;
+    if parameters.already_calibrated {
+        return Ok(PhyTxIqInitOutcome {
+            coefficient: [0; 2],
+            external_dcode: [0; 2],
+            temperature: None,
+            calibration_performed: false,
+        });
+    }
+    let site = WaitSite::TxIqField;
+    let attenuation = crate::calibration::math::saturate_signed(
+        i32::from(parameters.initial_attenuation),
+        0x78,
+        0,
+    ) as u8;
+    crate::analog::rfpll::set_frequency::<D, K>(
+        counter,
+        registers,
+        crate::analog::rfpll::RfpllFrequencyRequest {
+            crystal_selector: parameters.crystal_selector,
+            frequency_code: FREQUENCY_CODE,
+            offset: 0,
+        },
+        record,
+        WaitSite::TxIqInitFrequency,
+    )?;
+    let [_, _, capacitance, ..] = parameters.capacitance;
+    write_byte(
+        counter,
+        registers,
+        TX_CAP_BYTE,
+        capacitance | 0xc0,
+        record,
+        site,
+    )?;
+    if parameters.channel_6_dcode.iter().all(|code| *code != 0) {
+        write_external_dcodes(counter, registers, parameters.channel_6_dcode, record, site)?;
+    }
+    let Dcodes {
+        codes: external_dcode,
+        ..
+    } = read_dcodes(counter, registers, record, site)?;
+    let phase = |identity, variant, attenuation| PhyTxIqCalibrationRequest {
+        identity,
+        variant,
+        environment: parameters.environment,
+        attenuation,
+        selector: SELECTOR,
+        power_offset: parameters.power_offset,
+        reference_codes: parameters.reference_codes,
+        clear_tone_after_ready: parameters.clear_tone_after_ready,
+    };
+    let initial = tx_iq_calibration::<D, K, R>(
+        counter,
+        registers,
+        phase(0, PhyTxIqCalibrationVariant::Initial, attenuation),
+        record,
+    )?;
+    let temperature = crate::analog::temperature::temperature(
+        counter,
+        registers,
+        record,
+        WaitSite::TxIqTemperature,
+    )?;
+    let loopback = tx_iq_calibration::<D, K, R>(
+        counter,
+        registers,
+        phase(
+            1,
+            PhyTxIqCalibrationVariant::Loopback,
+            attenuation.saturating_sub(LOOPBACK_ATTENUATION_STEP),
+        ),
+        record,
+    )?;
+    Ok(PhyTxIqInitOutcome {
+        coefficient: [initial.coefficient, loopback.coefficient],
+        external_dcode,
+        temperature: Some(temperature),
+        calibration_performed: true,
+    })
+}

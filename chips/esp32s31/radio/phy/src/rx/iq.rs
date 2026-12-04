@@ -11,26 +11,36 @@
 //! Each observation is an identity-bound external edge, and an owner-supplied
 //! deadline can enter the complete estimator cleanup path.
 
-use crate::analog::pbus::{PbusPath, PbusPoint, Selector};
-use crate::calibration::estimator::PhyDcIqEnable;
-use oer_chips_esp32s31_hal::types::{PhyEstimatorMeasurement, PhyEstimatorStart};
-
+use crate::analog::pbus::{ForceTest, PbusPath, PbusPoint, Selector};
+#[cfg(test)]
 use crate::{
     analog::{
         i2c::{Address, Field, analog_i2c},
-        pbus::ForceTest,
         rfpll::{RfpllFrequencyOutcome, RfpllFrequencyRequest},
     },
-    calibration::estimator::{PhyDcIqDelayPhase, PhyDcIqReadinessSnapshot},
+    calibration::estimator::{PhyDcIqDelayPhase, PhyDcIqEnable, PhyDcIqReadinessSnapshot},
     rx::dc_offset::PhyRxDcoOutcome,
     tx::iq::{
         PhyTxIqCoefficientKind, PhyTxIqLoopbackAction, PhyTxIqLoopbackCompletion,
         PhyTxIqLoopbackTransition,
     },
 };
+#[cfg(test)]
+use oer_chips_esp32s31_hal::types::{PhyEstimatorMeasurement, PhyEstimatorStart};
 
+mod procedure;
+pub(crate) use procedure::rx_iq_init;
+#[cfg(test)]
+pub(crate) use procedure::{
+    RX_IQ_ADJUSTED_TX_BOUND, RX_IQ_COVER_BOUND, RX_IQ_DATA_BOUND, RX_IQ_ESTIMATE_BOUND,
+    RX_IQ_GAIN_BOUND, RX_IQ_INIT_BOUND, RX_IQ_RF_CALIBRATION_BOUND, rx_iq_adjusted_tx, rx_iq_cover,
+    rx_iq_data, rx_iq_gain, rx_iq_mismatch, rx_iq_rf_calibration, rx_iq_total_power,
+};
+
+#[cfg(test)]
 const EXTERNAL_DCODE_0: Address =
     analog_i2c::rfpll::dcode_0_source_select::EXTERNAL_DCODE_0.address();
+#[cfg(test)]
 const EXTERNAL_DCODE_1: Address =
     analog_i2c::rfpll::dcode_1_source_select::EXTERNAL_DCODE_1.address();
 
@@ -53,12 +63,14 @@ pub struct PhyRxIqMismatchSnapshot {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub enum PhyRxIqEstimatorKind {
     TotalPower,
     Mismatch { exponent: u8 },
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub struct PhyRxIqEstimatorRequest {
     pub identity: u8,
     pub control: u16,
@@ -66,12 +78,14 @@ pub struct PhyRxIqEstimatorRequest {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub enum PhyRxIqMeasurement {
     TotalPower(i32),
     Mismatch([i8; 2]),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub struct PhyRxIqEstimatorOutcome {
     pub request: PhyRxIqEstimatorRequest,
     pub measurement: PhyRxIqMeasurement,
@@ -79,12 +93,14 @@ pub struct PhyRxIqEstimatorOutcome {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub struct PhyRxIqEstimatorFailure {
     pub request: PhyRxIqEstimatorRequest,
     pub readiness_activity_edges: u16,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub enum PhyRxIqEstimatorAction {
     Configure(PhyRxIqEstimatorRequest),
     SetEnable {
@@ -108,6 +124,7 @@ pub enum PhyRxIqEstimatorAction {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub enum PhyRxIqEstimatorCompletion {
     Configured(PhyRxIqEstimatorRequest),
     EnableSet {
@@ -135,18 +152,21 @@ pub enum PhyRxIqEstimatorCompletion {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub enum PhyRxIqEstimatorTransitionError {
     WrongCompletion,
     AlreadyComplete,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 enum EstimatorTerminal {
     Complete(PhyRxIqMeasurement),
     Failed,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 enum EstimatorStep {
     Configure,
     EnableStart,
@@ -200,6 +220,7 @@ pub fn rxiq_mismatch(exponent: u8, snapshot: PhyRxIqMismatchSnapshot) -> [i8; 2]
 /// Event-driven expansion of `phy_iq_est_enable`/read/`phy_iq_est_disable`
 /// for the two RXIQ consumers.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub struct PhyRxIqEstimatorTransition {
     request: PhyRxIqEstimatorRequest,
     step: EstimatorStep,
@@ -207,7 +228,9 @@ pub struct PhyRxIqEstimatorTransition {
     readiness_samples: u16,
 }
 
+#[cfg(test)]
 impl PhyRxIqEstimatorTransition {
+    #[cfg(test)]
     pub const fn new(request: PhyRxIqEstimatorRequest) -> Self {
         Self {
             request,
@@ -217,6 +240,7 @@ impl PhyRxIqEstimatorTransition {
         }
     }
 
+    #[cfg(test)]
     pub const fn action(self) -> PhyRxIqEstimatorAction {
         match self.step {
             EstimatorStep::Configure => PhyRxIqEstimatorAction::Configure(self.request),
@@ -273,6 +297,7 @@ impl PhyRxIqEstimatorTransition {
         }
     }
 
+    #[cfg(test)]
     pub fn advance(
         &mut self,
         completion: PhyRxIqEstimatorCompletion,
@@ -412,23 +437,27 @@ pub struct PhyRxIqAdjustedTxOutcome {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub enum PhyRxIqAdjustedTxAction {
     ReadI2cMasked { field: Field },
     Complete(PhyRxIqAdjustedTxOutcome),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub enum PhyRxIqAdjustedTxCompletion {
     I2cMaskedRead { field: Field, value: u8 },
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub enum PhyRxIqAdjustedTxTransitionError {
     WrongCompletion,
     AlreadyComplete,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 enum AdjustedTxStep {
     ReadMode,
     ReadFirst { external: bool },
@@ -502,6 +531,7 @@ pub fn adjusted_txiq_coefficient(
 
 /// Three separately completed I2C reads around the pure TXIQ adjustment.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub struct PhyRxIqAdjustedTxTransition {
     parameters: PhyRxIqAdjustedTxParameters,
     step: AdjustedTxStep,
@@ -509,6 +539,7 @@ pub struct PhyRxIqAdjustedTxTransition {
     external: bool,
 }
 
+#[cfg(test)]
 impl PhyRxIqAdjustedTxTransition {
     pub const fn new(parameters: PhyRxIqAdjustedTxParameters) -> Self {
         Self {
@@ -620,6 +651,7 @@ pub struct PhyRxIqCoverOutcome {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub enum PhyRxIqCoverAction {
     ConfigureCoefficient {
         identity: u8,
@@ -634,6 +666,7 @@ pub enum PhyRxIqCoverAction {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub enum PhyRxIqCoverCompletion {
     CoefficientConfigured {
         identity: u8,
@@ -646,12 +679,14 @@ pub enum PhyRxIqCoverCompletion {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub enum PhyRxIqCoverTransitionError {
     WrongCompletion,
     AlreadyComplete,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 enum CoverStep {
     Gain,
     Phase,
@@ -664,6 +699,7 @@ enum CoverStep {
 
 /// Complete two-pass translation of ROM `phy_rxiq_cover_mg_mp`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub struct PhyRxIqCoverTransition {
     request: PhyRxIqCoverRequest,
     step: CoverStep,
@@ -672,7 +708,9 @@ pub struct PhyRxIqCoverTransition {
     phase: i8,
 }
 
+#[cfg(test)]
 impl PhyRxIqCoverTransition {
+    #[cfg(test)]
     pub const fn new(request: PhyRxIqCoverRequest) -> Self {
         Self {
             request,
@@ -683,6 +721,7 @@ impl PhyRxIqCoverTransition {
         }
     }
 
+    #[cfg(test)]
     const fn estimator(self) -> PhyRxIqEstimatorTransition {
         PhyRxIqEstimatorTransition::new(PhyRxIqEstimatorRequest {
             identity: self
@@ -697,6 +736,7 @@ impl PhyRxIqCoverTransition {
         })
     }
 
+    #[cfg(test)]
     pub const fn action(self) -> PhyRxIqCoverAction {
         match self.step {
             CoverStep::Gain => PhyRxIqCoverAction::ConfigureCoefficient {
@@ -737,6 +777,7 @@ impl PhyRxIqCoverTransition {
         }
     }
 
+    #[cfg(test)]
     pub fn advance(
         &mut self,
         completion: PhyRxIqCoverCompletion,
@@ -852,6 +893,7 @@ pub struct PhyRxIqRfCalibrationOutcome {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub enum PhyRxIqRfCalibrationAction {
     ConfigureCalibrationMode,
     ConfigureTone {
@@ -865,6 +907,7 @@ pub enum PhyRxIqRfCalibrationAction {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub enum PhyRxIqRfCalibrationCompletion {
     CalibrationModeConfigured,
     ToneConfigured {
@@ -876,18 +919,21 @@ pub enum PhyRxIqRfCalibrationCompletion {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub enum PhyRxIqRfCalibrationTransitionError {
     WrongCompletion,
     AlreadyComplete,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 enum RfCalibrationTerminal {
     Complete([i8; 2]),
     Failed(PhyRxIqEstimatorFailure),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 enum RfCalibrationStep {
     Configure,
     StartTone,
@@ -899,12 +945,15 @@ enum RfCalibrationStep {
 
 /// Exact composition of ROM `phy_rfcal_rxiq`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub struct PhyRxIqRfCalibrationTransition {
     request: PhyRxIqRfCalibrationRequest,
     step: RfCalibrationStep,
 }
 
+#[cfg(test)]
 impl PhyRxIqRfCalibrationTransition {
+    #[cfg(test)]
     pub const fn new(request: PhyRxIqRfCalibrationRequest) -> Self {
         Self {
             request,
@@ -912,6 +961,7 @@ impl PhyRxIqRfCalibrationTransition {
         }
     }
 
+    #[cfg(test)]
     pub const fn action(self) -> PhyRxIqRfCalibrationAction {
         match self.step {
             RfCalibrationStep::Configure => PhyRxIqRfCalibrationAction::ConfigureCalibrationMode,
@@ -938,6 +988,7 @@ impl PhyRxIqRfCalibrationTransition {
         }
     }
 
+    #[cfg(test)]
     pub fn advance(
         &mut self,
         completion: PhyRxIqRfCalibrationCompletion,
@@ -1022,6 +1073,7 @@ pub struct PhyRxIqDataOutcome {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub enum PhyRxIqDataAction {
     Calibration(PhyRxIqRfCalibrationAction),
     Complete(PhyRxIqDataOutcome),
@@ -1029,17 +1081,20 @@ pub enum PhyRxIqDataAction {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub enum PhyRxIqDataCompletion {
     Calibration(PhyRxIqRfCalibrationCompletion),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub enum PhyRxIqDataTransitionError {
     WrongCompletion,
     AlreadyComplete,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 enum DataStep {
     Calibration(PhyRxIqRfCalibrationTransition),
     Complete(PhyRxIqDataOutcome),
@@ -1048,6 +1103,7 @@ enum DataStep {
 
 /// Bounded four-sample translation of `phy_get_rfcal_rxiq_data`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub struct PhyRxIqDataTransition {
     request: PhyRxIqDataRequest,
     step: DataStep,
@@ -1056,7 +1112,9 @@ pub struct PhyRxIqDataTransition {
     sum: [i16; 2],
 }
 
+#[cfg(test)]
 impl PhyRxIqDataTransition {
+    #[cfg(test)]
     pub const fn new(request: PhyRxIqDataRequest) -> Self {
         Self {
             request,
@@ -1067,6 +1125,7 @@ impl PhyRxIqDataTransition {
         }
     }
 
+    #[cfg(test)]
     const fn calibration(
         request: PhyRxIqDataRequest,
         attempt: u8,
@@ -1079,6 +1138,7 @@ impl PhyRxIqDataTransition {
         })
     }
 
+    #[cfg(test)]
     const fn outcome(gain: i8, phase: i8, attempts: u8, converged: bool) -> PhyRxIqDataOutcome {
         let gain = bounded_rxiq_coefficient(gain, PhyRxIqCoefficientKind::Gain);
         let phase = bounded_rxiq_coefficient(phase, PhyRxIqCoefficientKind::Phase);
@@ -1091,6 +1151,7 @@ impl PhyRxIqDataTransition {
         }
     }
 
+    #[cfg(test)]
     pub const fn action(self) -> PhyRxIqDataAction {
         match self.step {
             DataStep::Calibration(transition) => {
@@ -1101,6 +1162,7 @@ impl PhyRxIqDataTransition {
         }
     }
 
+    #[cfg(test)]
     pub fn advance(
         &mut self,
         completion: PhyRxIqDataCompletion,
@@ -1189,6 +1251,7 @@ pub struct PhyRxIqGainOutcome {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub enum PhyRxIqGainFailure {
     Pbus(ForceTest),
     /// The RX DC offset's calibration ended in this fault.
@@ -1197,6 +1260,7 @@ pub enum PhyRxIqGainFailure {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub enum PhyRxIqGainAction {
     ForcePbus {
         pass: u8,
@@ -1225,6 +1289,7 @@ pub enum PhyRxIqGainAction {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub enum PhyRxIqGainCompletion {
     PbusCompleted {
         pass: u8,
@@ -1254,18 +1319,21 @@ pub enum PhyRxIqGainCompletion {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub enum PhyRxIqGainTransitionError {
     WrongCompletion,
     AlreadyComplete,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 enum GainToneTerminal {
     Power(i32),
     Failed(PhyRxIqGainFailure),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 enum GainStep {
     LoopbackGain {
         pass: u8,
@@ -1338,6 +1406,7 @@ const fn tone_pbus_transaction(index: u8) -> ForceTest {
 /// The omitted `param_1` and debug arguments are constants in the archive
 /// parent; their only extra effects are one temporary I2C mask and formatting.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub struct PhyRxIqGainTransition {
     parameters: PhyRxIqGainParameters,
     step: GainStep,
@@ -1346,7 +1415,9 @@ pub struct PhyRxIqGainTransition {
     dco_configuration: [u32; 2],
 }
 
+#[cfg(test)]
 impl PhyRxIqGainTransition {
+    #[cfg(test)]
     pub const fn new(parameters: PhyRxIqGainParameters) -> Self {
         Self {
             parameters,
@@ -1357,6 +1428,7 @@ impl PhyRxIqGainTransition {
         }
     }
 
+    #[cfg(test)]
     const fn power_estimator(pass: u8) -> PhyRxIqEstimatorTransition {
         PhyRxIqEstimatorTransition::new(PhyRxIqEstimatorRequest {
             identity: pass,
@@ -1365,6 +1437,7 @@ impl PhyRxIqGainTransition {
         })
     }
 
+    #[cfg(test)]
     pub fn action(self) -> PhyRxIqGainAction {
         match self.step {
             GainStep::LoopbackGain { pass, index } => PhyRxIqGainAction::ForcePbus {
@@ -1416,6 +1489,7 @@ impl PhyRxIqGainTransition {
         }
     }
 
+    #[cfg(test)]
     fn after_power(&mut self, pass: u8, power: i32) {
         if pass == 1 || (power > 0x0fff && power <= 0x20_000) {
             self.step = GainStep::Data(PhyRxIqDataTransition::new(PhyRxIqDataRequest {
@@ -1436,6 +1510,7 @@ impl PhyRxIqGainTransition {
         self.step = GainStep::LoopbackGain { pass: 1, index: 0 };
     }
 
+    #[cfg(test)]
     pub fn advance(
         &mut self,
         completion: PhyRxIqGainCompletion,
@@ -1664,6 +1739,7 @@ pub struct PhyRxIqInitOutcome {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub enum PhyRxIqInitFailure {
     /// The direct frequency; the record keeps
     /// [`crate::record::WaitSite::RxIqInitFrequency`].
@@ -1673,12 +1749,14 @@ pub enum PhyRxIqInitFailure {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub enum PhyRxIqWorkModeDelayPhase {
     Settle,
     Pulse,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub enum PhyRxIqInitAction {
     /// The direct frequency, whole: its driver runs
     /// [`crate::analog::rfpll::set_frequency`].
@@ -1707,6 +1785,7 @@ pub enum PhyRxIqInitAction {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub enum PhyRxIqInitCompletion {
     Rfpll(Result<RfpllFrequencyOutcome, crate::fault::PhyFault>),
     TxCapWritten {
@@ -1734,18 +1813,21 @@ pub enum PhyRxIqInitCompletion {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub enum PhyRxIqInitTransitionError {
     WrongCompletion,
     AlreadyComplete,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 enum InitTerminal {
     Complete,
     Failed(PhyRxIqInitFailure),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 enum InitStep {
     Rfpll,
     TxCap,
@@ -1775,6 +1857,7 @@ enum InitStep {
     Failed(PhyRxIqInitFailure),
 }
 
+#[cfg(test)]
 const RXIQ_TX_CAP_ADDRESS: Address = analog_i2c::txrf::tx_capacitor_low::ADDRESS;
 
 const fn root_rx_on(index: u8, pbus_rx_path_value: u8) -> ForceTest {
@@ -1811,6 +1894,7 @@ const fn convert_rxiq_coefficient(value: u16) -> u16 {
 /// The live parent calls `(0, &flags, 0)`, so the optional PBus read/OR branch
 /// and the skip-cleanup branch are not part of this Wi-Fi profile.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub struct PhyRxIqInitTransition {
     parameters: PhyRxIqInitParameters,
     step: InitStep,
@@ -1818,7 +1902,9 @@ pub struct PhyRxIqInitTransition {
     coefficients: [u16; 4],
 }
 
+#[cfg(test)]
 impl PhyRxIqInitTransition {
+    #[cfg(test)]
     pub const fn new(parameters: PhyRxIqInitParameters) -> Self {
         Self {
             parameters,
@@ -1834,6 +1920,7 @@ impl PhyRxIqInitTransition {
         }
     }
 
+    #[cfg(test)]
     const fn outcome(self) -> PhyRxIqInitOutcome {
         PhyRxIqInitOutcome {
             coefficients: self.coefficients,
@@ -1842,14 +1929,17 @@ impl PhyRxIqInitTransition {
         }
     }
 
+    #[cfg(test)]
     fn cleanup_after_correction(&mut self, terminal: InitTerminal) {
         self.step = InitStep::CorrectionEnd(terminal);
     }
 
+    #[cfg(test)]
     fn cleanup_before_loopback(&mut self, terminal: InitTerminal) {
         self.step = InitStep::TxOff { terminal, index: 0 };
     }
 
+    #[cfg(test)]
     fn finish_work_mode(&mut self, terminal: InitTerminal) {
         self.step = match terminal {
             InitTerminal::Complete => InitStep::Complete,
@@ -1857,6 +1947,7 @@ impl PhyRxIqInitTransition {
         };
     }
 
+    #[cfg(test)]
     pub fn action(self) -> PhyRxIqInitAction {
         match self.step {
             InitStep::Rfpll => PhyRxIqInitAction::Rfpll(RfpllFrequencyRequest {
@@ -1896,6 +1987,7 @@ impl PhyRxIqInitTransition {
         }
     }
 
+    #[cfg(test)]
     pub fn advance(
         &mut self,
         completion: PhyRxIqInitCompletion,
@@ -2080,12 +2172,14 @@ impl PhyRxIqInitTransition {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub enum PhyRxIqEstimatorBindingError {
     NotDirectMmio,
 }
 
 /// The actions this binding admits.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 enum PhyRxIqEstimatorMmioAction {
     Configure(PhyRxIqEstimatorRequest),
     SetEnable {
@@ -2098,11 +2192,14 @@ enum PhyRxIqEstimatorMmioAction {
 
 /// Non-cloneable target token for one direct estimator MMIO edge.
 #[derive(Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub struct PhyRxIqEstimatorMmioBinding {
     action: PhyRxIqEstimatorMmioAction,
 }
 
+#[cfg(test)]
 impl PhyRxIqEstimatorMmioBinding {
+    #[cfg(test)]
     pub fn new(action: PhyRxIqEstimatorAction) -> Result<Self, PhyRxIqEstimatorBindingError> {
         let action = match action {
             PhyRxIqEstimatorAction::Configure(v0) => PhyRxIqEstimatorMmioAction::Configure(v0),
@@ -2120,6 +2217,7 @@ impl PhyRxIqEstimatorMmioBinding {
         Ok(Self { action })
     }
 
+    #[cfg(test)]
     pub fn execute_target(
         self,
         registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyContext,
@@ -2160,6 +2258,7 @@ impl PhyRxIqEstimatorMmioBinding {
 
 /// The actions this binding admits.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 enum PhyRxIqEstimatorReadinessAction {
     AwaitReadinessEdge {
         request: PhyRxIqEstimatorRequest,
@@ -2170,11 +2269,14 @@ enum PhyRxIqEstimatorReadinessAction {
 
 /// Non-cloneable async boundary for one scheduled RXIQ readiness observation.
 #[derive(Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub struct PhyRxIqEstimatorReadinessBinding {
     action: PhyRxIqEstimatorReadinessAction,
 }
 
+#[cfg(test)]
 impl PhyRxIqEstimatorReadinessBinding {
+    #[cfg(test)]
     pub fn new(action: PhyRxIqEstimatorAction) -> Result<Self, PhyRxIqEstimatorBindingError> {
         let action = match action {
             PhyRxIqEstimatorAction::AwaitReadinessEdge {
@@ -2191,6 +2293,7 @@ impl PhyRxIqEstimatorReadinessBinding {
         Ok(Self { action })
     }
 
+    #[cfg(test)]
     pub const fn samples(&self) -> u16 {
         match self.action {
             PhyRxIqEstimatorReadinessAction::AwaitReadinessEdge {
@@ -2199,6 +2302,7 @@ impl PhyRxIqEstimatorReadinessBinding {
         }
     }
 
+    #[cfg(test)]
     pub fn execute_target(
         self,
         registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,
@@ -2210,6 +2314,7 @@ impl PhyRxIqEstimatorReadinessBinding {
         }
     }
 
+    #[cfg(test)]
     pub fn into_timeout_completion(self) -> PhyRxIqEstimatorCompletion {
         let PhyRxIqEstimatorReadinessAction::AwaitReadinessEdge { request, .. } = self.action;
         PhyRxIqEstimatorCompletion::ReadinessTimedOut(request)
@@ -2217,13 +2322,16 @@ impl PhyRxIqEstimatorReadinessBinding {
 }
 
 #[derive(Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub struct PhyRxIqEstimatorTimerBinding {
     request: PhyRxIqEstimatorRequest,
     phase: PhyDcIqDelayPhase,
     micros: u32,
 }
 
+#[cfg(test)]
 impl PhyRxIqEstimatorTimerBinding {
+    #[cfg(test)]
     pub fn new(action: PhyRxIqEstimatorAction) -> Result<Self, PhyRxIqEstimatorBindingError> {
         match action {
             PhyRxIqEstimatorAction::DelayMicros {
@@ -2239,10 +2347,12 @@ impl PhyRxIqEstimatorTimerBinding {
         }
     }
 
+    #[cfg(test)]
     pub const fn micros(&self) -> u32 {
         self.micros
     }
 
+    #[cfg(test)]
     pub const fn into_completion(self) -> PhyRxIqEstimatorCompletion {
         PhyRxIqEstimatorCompletion::DelayElapsed {
             request: self.request,
@@ -2253,13 +2363,16 @@ impl PhyRxIqEstimatorTimerBinding {
 }
 
 #[derive(Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub enum PhyRxIqEstimatorExternalBinding {
     Mmio(PhyRxIqEstimatorMmioBinding),
     Timer(PhyRxIqEstimatorTimerBinding),
     Readiness(PhyRxIqEstimatorReadinessBinding),
 }
 
+#[cfg(test)]
 impl PhyRxIqEstimatorExternalBinding {
+    #[cfg(test)]
     pub fn lower(action: PhyRxIqEstimatorAction) -> Result<Self, PhyRxIqEstimatorBindingError> {
         if let Ok(binding) = PhyRxIqEstimatorReadinessBinding::new(action) {
             return Ok(Self::Readiness(binding));
@@ -2276,6 +2389,7 @@ impl PhyRxIqEstimatorExternalBinding {
 
 /// The actions this binding admits.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 enum PhyRxIqCalibrationMmioAction {
     ConfigureCalibrationMode,
     ConfigureTone {
@@ -2287,11 +2401,14 @@ enum PhyRxIqCalibrationMmioAction {
 
 /// Non-cloneable target token for RXIQ mode and tone edges.
 #[derive(Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub struct PhyRxIqCalibrationMmioBinding {
     action: PhyRxIqCalibrationMmioAction,
 }
 
+#[cfg(test)]
 impl PhyRxIqCalibrationMmioBinding {
+    #[cfg(test)]
     pub fn new(action: PhyRxIqRfCalibrationAction) -> Result<Self, PhyRxIqEstimatorBindingError> {
         let action = match action {
             PhyRxIqRfCalibrationAction::ConfigureCalibrationMode => {
@@ -2311,6 +2428,7 @@ impl PhyRxIqCalibrationMmioBinding {
         Ok(Self { action })
     }
 
+    #[cfg(test)]
     pub fn execute_target(
         self,
         registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,
@@ -2343,6 +2461,7 @@ impl PhyRxIqCalibrationMmioBinding {
 
 /// The actions this binding admits.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 enum PhyRxIqCoverMmioAction {
     ConfigureCoefficient {
         identity: u8,
@@ -2355,11 +2474,14 @@ enum PhyRxIqCoverMmioAction {
 
 /// Non-cloneable target token for one RXIQ coefficient publication.
 #[derive(Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub struct PhyRxIqCoverMmioBinding {
     action: PhyRxIqCoverMmioAction,
 }
 
+#[cfg(test)]
 impl PhyRxIqCoverMmioBinding {
+    #[cfg(test)]
     pub fn new(action: PhyRxIqCoverAction) -> Result<Self, PhyRxIqEstimatorBindingError> {
         let action = match action {
             PhyRxIqCoverAction::ConfigureCoefficient {
@@ -2380,6 +2502,7 @@ impl PhyRxIqCoverMmioBinding {
         Ok(Self { action })
     }
 
+    #[cfg(test)]
     pub fn execute_target(
         self,
         registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,
@@ -2407,6 +2530,7 @@ impl PhyRxIqCoverMmioBinding {
 
 /// The actions this binding admits.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 enum PhyRxIqGainMmioAction {
     ConfigureTxIq {
         kind: PhyTxIqCoefficientKind,
@@ -2422,11 +2546,14 @@ enum PhyRxIqGainMmioAction {
 /// Non-cloneable direct-MMIO token for the power-selection portion of
 /// `phy_set_rx_gain_cal_iq`.
 #[derive(Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub struct PhyRxIqGainMmioBinding {
     action: PhyRxIqGainMmioAction,
 }
 
+#[cfg(test)]
 impl PhyRxIqGainMmioBinding {
+    #[cfg(test)]
     pub fn new(action: PhyRxIqGainAction) -> Result<Self, PhyRxIqEstimatorBindingError> {
         let action = match action {
             PhyRxIqGainAction::ConfigureTxIq { kind, value } => {
@@ -2446,6 +2573,7 @@ impl PhyRxIqGainMmioBinding {
         Ok(Self { action })
     }
 
+    #[cfg(test)]
     pub fn execute_target(
         self,
         registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,
@@ -2478,6 +2606,7 @@ impl PhyRxIqGainMmioBinding {
 
 /// The actions this binding admits.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 enum PhyRxIqInitMmioAction {
     ConfigureRootStatus,
     ConfigurePbusDebugMode,
@@ -2489,11 +2618,14 @@ enum PhyRxIqInitMmioAction {
 
 /// Non-cloneable direct-MMIO token for the RXIQ archive root.
 #[derive(Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub struct PhyRxIqInitMmioBinding {
     action: PhyRxIqInitMmioAction,
 }
 
+#[cfg(test)]
 impl PhyRxIqInitMmioBinding {
+    #[cfg(test)]
     pub fn new(action: PhyRxIqInitAction) -> Result<Self, PhyRxIqEstimatorBindingError> {
         let action = match action {
             PhyRxIqInitAction::ConfigureRootStatus => PhyRxIqInitMmioAction::ConfigureRootStatus,
@@ -2517,6 +2649,7 @@ impl PhyRxIqInitMmioBinding {
         Ok(Self { action })
     }
 
+    #[cfg(test)]
     pub fn execute_target(
         self,
         registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyContext,
@@ -2564,6 +2697,7 @@ impl PhyRxIqInitMmioBinding {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub enum PhyRxIqExternalBindingError {
     UnsupportedAction,
     IncompleteTransaction,
@@ -2571,12 +2705,15 @@ pub enum PhyRxIqExternalBindingError {
 }
 
 #[derive(Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub struct PhyRxIqAdjustedTxI2cBinding {
     field: Field,
     transaction: crate::calibration::cold::PhyColdI2cTransaction,
 }
 
+#[cfg(test)]
 impl PhyRxIqAdjustedTxI2cBinding {
+    #[cfg(test)]
     pub fn new(action: PhyRxIqAdjustedTxAction) -> Result<Self, PhyRxIqExternalBindingError> {
         let PhyRxIqAdjustedTxAction::ReadI2cMasked { field } = action else {
             return Err(PhyRxIqExternalBindingError::UnsupportedAction);
@@ -2588,10 +2725,12 @@ impl PhyRxIqAdjustedTxI2cBinding {
         })
     }
 
+    #[cfg(test)]
     pub const fn action(&self) -> crate::calibration::cold::PhyColdI2cAction {
         self.transaction.action()
     }
 
+    #[cfg(test)]
     pub fn start_target<P: oer_chips_esp32s31_hal::system::owner::SharedPhyAccess>(
         &mut self,
         platform: &mut P,
@@ -2599,6 +2738,7 @@ impl PhyRxIqAdjustedTxI2cBinding {
         self.transaction.start_target(platform)
     }
 
+    #[cfg(test)]
     pub fn observe_target_edge<P: oer_chips_esp32s31_hal::system::owner::SharedPhyAccess>(
         &mut self,
         platform: &mut P,
@@ -2609,6 +2749,7 @@ impl PhyRxIqAdjustedTxI2cBinding {
         self.transaction.observe_target_edge(platform)
     }
 
+    #[cfg(test)]
     pub fn into_completion(
         self,
     ) -> Result<PhyRxIqAdjustedTxCompletion, PhyRxIqExternalBindingError> {
@@ -2630,12 +2771,15 @@ impl PhyRxIqAdjustedTxI2cBinding {
 }
 
 #[derive(Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub enum PhyRxIqCoverExternalBinding {
     Mmio(PhyRxIqCoverMmioBinding),
     Estimator(PhyRxIqEstimatorExternalBinding),
 }
 
+#[cfg(test)]
 impl PhyRxIqCoverExternalBinding {
+    #[cfg(test)]
     pub fn lower(action: PhyRxIqCoverAction) -> Result<Self, PhyRxIqExternalBindingError> {
         match action {
             PhyRxIqCoverAction::ConfigureCoefficient { .. } => PhyRxIqCoverMmioBinding::new(action)
@@ -2652,12 +2796,15 @@ impl PhyRxIqCoverExternalBinding {
 }
 
 #[derive(Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub enum PhyRxIqRfCalibrationExternalBinding {
     Mmio(PhyRxIqCalibrationMmioBinding),
     Cover(PhyRxIqCoverExternalBinding),
 }
 
+#[cfg(test)]
 impl PhyRxIqRfCalibrationExternalBinding {
+    #[cfg(test)]
     pub fn lower(action: PhyRxIqRfCalibrationAction) -> Result<Self, PhyRxIqExternalBindingError> {
         match action {
             PhyRxIqRfCalibrationAction::ConfigureCalibrationMode
@@ -2677,11 +2824,14 @@ impl PhyRxIqRfCalibrationExternalBinding {
 }
 
 #[derive(Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub enum PhyRxIqDataExternalBinding {
     Calibration(PhyRxIqRfCalibrationExternalBinding),
 }
 
+#[cfg(test)]
 impl PhyRxIqDataExternalBinding {
+    #[cfg(test)]
     pub fn lower(action: PhyRxIqDataAction) -> Result<Self, PhyRxIqExternalBindingError> {
         match action {
             PhyRxIqDataAction::Calibration(action) => {
@@ -2697,12 +2847,15 @@ impl PhyRxIqDataExternalBinding {
 /// The force test of one action: its command, and the parent's two
 /// inputs, done or its wait run out.
 #[derive(Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub struct PhyRxIqGainPbusBinding {
     pass: u8,
     transaction: ForceTest,
 }
 
+#[cfg(test)]
 impl PhyRxIqGainPbusBinding {
+    #[cfg(test)]
     pub fn new(action: PhyRxIqGainAction) -> Result<Self, PhyRxIqExternalBindingError> {
         let PhyRxIqGainAction::ForcePbus { pass, transaction } = action else {
             return Err(PhyRxIqExternalBindingError::UnsupportedAction);
@@ -2711,6 +2864,7 @@ impl PhyRxIqGainPbusBinding {
     }
 }
 
+#[cfg(test)]
 impl crate::analog::pbus::ParentForceTest for PhyRxIqGainPbusBinding {
     type Completion = PhyRxIqGainCompletion;
 
@@ -2734,13 +2888,16 @@ impl crate::analog::pbus::ParentForceTest for PhyRxIqGainPbusBinding {
 }
 
 #[derive(Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub struct PhyRxIqGainI2cBinding {
     address: Address,
     value: u8,
     transaction: crate::calibration::cold::PhyColdI2cTransaction,
 }
 
+#[cfg(test)]
 impl PhyRxIqGainI2cBinding {
+    #[cfg(test)]
     pub fn new(action: PhyRxIqGainAction) -> Result<Self, PhyRxIqExternalBindingError> {
         let PhyRxIqGainAction::WriteI2c { address, value } = action else {
             return Err(PhyRxIqExternalBindingError::UnsupportedAction);
@@ -2754,10 +2911,12 @@ impl PhyRxIqGainI2cBinding {
         })
     }
 
+    #[cfg(test)]
     pub const fn action(&self) -> crate::calibration::cold::PhyColdI2cAction {
         self.transaction.action()
     }
 
+    #[cfg(test)]
     pub fn start_target<P: oer_chips_esp32s31_hal::system::owner::SharedPhyAccess>(
         &mut self,
         platform: &mut P,
@@ -2765,6 +2924,7 @@ impl PhyRxIqGainI2cBinding {
         self.transaction.start_target(platform)
     }
 
+    #[cfg(test)]
     pub fn observe_target_edge<P: oer_chips_esp32s31_hal::system::owner::SharedPhyAccess>(
         &mut self,
         platform: &mut P,
@@ -2775,6 +2935,7 @@ impl PhyRxIqGainI2cBinding {
         self.transaction.observe_target_edge(platform)
     }
 
+    #[cfg(test)]
     pub fn into_completion(self) -> Result<PhyRxIqGainCompletion, PhyRxIqExternalBindingError> {
         match self.transaction.action() {
             crate::calibration::cold::PhyColdI2cAction::Complete(
@@ -2792,6 +2953,7 @@ impl PhyRxIqGainI2cBinding {
 }
 
 #[derive(Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub enum PhyRxIqGainExternalBinding {
     Pbus(PhyRxIqGainPbusBinding),
     I2c(PhyRxIqGainI2cBinding),
@@ -2804,7 +2966,9 @@ pub enum PhyRxIqGainExternalBinding {
     Data(PhyRxIqDataExternalBinding),
 }
 
+#[cfg(test)]
 impl PhyRxIqGainExternalBinding {
+    #[cfg(test)]
     pub fn lower(action: PhyRxIqGainAction) -> Result<Self, PhyRxIqExternalBindingError> {
         if let Ok(binding) = PhyRxIqGainMmioBinding::new(action) {
             return Ok(Self::Mmio(binding));
@@ -2835,11 +2999,14 @@ impl PhyRxIqGainExternalBinding {
 /// The force test of one action: its command, and the parent's two
 /// inputs, done or its wait run out.
 #[derive(Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub struct PhyRxIqInitPbusBinding {
     transaction: ForceTest,
 }
 
+#[cfg(test)]
 impl PhyRxIqInitPbusBinding {
+    #[cfg(test)]
     pub fn new(action: PhyRxIqInitAction) -> Result<Self, PhyRxIqExternalBindingError> {
         let PhyRxIqInitAction::ForcePbus(transaction) = action else {
             return Err(PhyRxIqExternalBindingError::UnsupportedAction);
@@ -2848,6 +3015,7 @@ impl PhyRxIqInitPbusBinding {
     }
 }
 
+#[cfg(test)]
 impl crate::analog::pbus::ParentForceTest for PhyRxIqInitPbusBinding {
     type Completion = PhyRxIqInitCompletion;
 
@@ -2865,13 +3033,16 @@ impl crate::analog::pbus::ParentForceTest for PhyRxIqInitPbusBinding {
 }
 
 #[derive(Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub struct PhyRxIqInitI2cBinding {
     address: Address,
     value: u8,
     transaction: crate::calibration::cold::PhyColdI2cTransaction,
 }
 
+#[cfg(test)]
 impl PhyRxIqInitI2cBinding {
+    #[cfg(test)]
     pub fn new(action: PhyRxIqInitAction) -> Result<Self, PhyRxIqExternalBindingError> {
         let PhyRxIqInitAction::WriteTxCap { address, value } = action else {
             return Err(PhyRxIqExternalBindingError::UnsupportedAction);
@@ -2885,10 +3056,12 @@ impl PhyRxIqInitI2cBinding {
         })
     }
 
+    #[cfg(test)]
     pub const fn action(&self) -> crate::calibration::cold::PhyColdI2cAction {
         self.transaction.action()
     }
 
+    #[cfg(test)]
     pub fn start_target<P: oer_chips_esp32s31_hal::system::owner::SharedPhyAccess>(
         &mut self,
         platform: &mut P,
@@ -2896,6 +3069,7 @@ impl PhyRxIqInitI2cBinding {
         self.transaction.start_target(platform)
     }
 
+    #[cfg(test)]
     pub fn observe_target_edge<P: oer_chips_esp32s31_hal::system::owner::SharedPhyAccess>(
         &mut self,
         platform: &mut P,
@@ -2906,6 +3080,7 @@ impl PhyRxIqInitI2cBinding {
         self.transaction.observe_target_edge(platform)
     }
 
+    #[cfg(test)]
     pub fn into_completion(self) -> Result<PhyRxIqInitCompletion, PhyRxIqExternalBindingError> {
         match self.transaction.action() {
             crate::calibration::cold::PhyColdI2cAction::Complete(
@@ -2923,12 +3098,15 @@ impl PhyRxIqInitI2cBinding {
 }
 
 #[derive(Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub struct PhyRxIqInitTimerBinding {
     phase: PhyRxIqWorkModeDelayPhase,
     micros: u32,
 }
 
+#[cfg(test)]
 impl PhyRxIqInitTimerBinding {
+    #[cfg(test)]
     pub fn new(action: PhyRxIqInitAction) -> Result<Self, PhyRxIqExternalBindingError> {
         match action {
             PhyRxIqInitAction::DelayMicros { phase, micros } => Ok(Self { phase, micros }),
@@ -2936,10 +3114,12 @@ impl PhyRxIqInitTimerBinding {
         }
     }
 
+    #[cfg(test)]
     pub const fn micros(&self) -> u32 {
         self.micros
     }
 
+    #[cfg(test)]
     pub const fn into_completion(self) -> PhyRxIqInitCompletion {
         PhyRxIqInitCompletion::DelayElapsed {
             phase: self.phase,
@@ -2950,6 +3130,7 @@ impl PhyRxIqInitTimerBinding {
 
 /// Exhaustive lowering of every non-terminal `phy_rxiq_cal_init` action.
 #[derive(Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub enum PhyRxIqInitExternalBinding {
     Rfpll(RfpllFrequencyRequest),
     I2c(PhyRxIqInitI2cBinding),
@@ -2960,7 +3141,9 @@ pub enum PhyRxIqInitExternalBinding {
     Timer(PhyRxIqInitTimerBinding),
 }
 
+#[cfg(test)]
 impl PhyRxIqInitExternalBinding {
+    #[cfg(test)]
     pub fn lower(action: PhyRxIqInitAction) -> Result<Self, PhyRxIqExternalBindingError> {
         if let Ok(binding) = PhyRxIqInitMmioBinding::new(action) {
             return Ok(Self::Mmio(binding));

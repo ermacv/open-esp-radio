@@ -7,7 +7,9 @@
 //! an optional observer; they must not reconstruct the recovered hardware
 //! contract.
 
-use crate::executor::wait::{Kind, PhyShortDelay, Polled, delay, polled};
+use crate::executor::wait::{Kind, PhyShortDelay, delay};
+#[cfg(test)]
+use crate::executor::wait::{Polled, polled};
 use oer_portable_cooperate::CooperativeTimer as Timer;
 
 use core::marker::PhantomData;
@@ -41,18 +43,10 @@ use crate::{
         run_phy_calibration_tracking, run_phy_param_tracking, run_phy_register,
     },
     record::{PhyRecord, WaitSite},
-    rx::iq::{
-        PhyRxIqCoverCompletion, PhyRxIqCoverExternalBinding, PhyRxIqDataCompletion,
-        PhyRxIqDataExternalBinding, PhyRxIqEstimatorCompletion, PhyRxIqEstimatorExternalBinding,
-        PhyRxIqGainCompletion, PhyRxIqGainExternalBinding, PhyRxIqInitCompletion,
-        PhyRxIqInitExternalBinding, PhyRxIqRfCalibrationCompletion,
-        PhyRxIqRfCalibrationExternalBinding,
-    },
     state::{PhyCalibrationCache, PhyState},
     target_executor::{
         PhyTargetPortError, complete_bluetooth_i2c, complete_channel_i2c, complete_final_i2c,
-        complete_rxiq_adjusted_tx_i2c, complete_rxiq_gain_i2c, complete_rxiq_init_i2c,
-        complete_txiq_init_i2c, read_i2c_direct, write_i2c_direct,
+        read_i2c_direct, write_i2c_direct,
     },
     tracking::parameters::PhyParamTrackingTransition,
     tracking::{
@@ -64,6 +58,21 @@ use crate::{
             PhyParamTrackingAction, PhyParamTrackingCalibrationTransition,
             PhyParamTrackingCompletion, PhyParamTrackingOutcome, PhyParamTrackingRfpllTransition,
         },
+    },
+};
+
+#[cfg(test)]
+use crate::{
+    rx::iq::{
+        PhyRxIqCoverCompletion, PhyRxIqCoverExternalBinding, PhyRxIqDataCompletion,
+        PhyRxIqDataExternalBinding, PhyRxIqEstimatorCompletion, PhyRxIqEstimatorExternalBinding,
+        PhyRxIqGainCompletion, PhyRxIqGainExternalBinding, PhyRxIqInitCompletion,
+        PhyRxIqInitExternalBinding, PhyRxIqRfCalibrationCompletion,
+        PhyRxIqRfCalibrationExternalBinding,
+    },
+    target_executor::{
+        complete_rxiq_adjusted_tx_i2c, complete_rxiq_gain_i2c, complete_rxiq_init_i2c,
+        complete_txiq_init_i2c,
     },
     tx::{
         calibration::{
@@ -388,6 +397,7 @@ impl<
     T: Timer + oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally,
 > TargetCompleter<'_, D, T>
 {
+    #[cfg(test)]
     async fn complete_tx_calibration_environment(
         &self,
         binding: PhyTxCalibrationEnvironmentExternalBinding,
@@ -414,6 +424,7 @@ impl<
         }
     }
 
+    #[cfg(test)]
     async fn complete_tone_sar(
         &self,
         binding: PhyToneSarExternalBinding,
@@ -425,6 +436,7 @@ impl<
         .await
     }
 
+    #[cfg(test)]
     async fn complete_tone_sar_with<
         F: core::future::Future<Output = Result<(), crate::executor::wait::PhyWaitRefused>>,
     >(
@@ -577,6 +589,7 @@ impl<
         }
     }
 
+    #[cfg(test)]
     async fn complete_power_attenuation(
         &self,
         binding: PhyPowerAttenuationExternalBinding,
@@ -593,6 +606,7 @@ impl<
         }
     }
 
+    #[cfg(test)]
     async fn complete_txiq_linear_power(
         &self,
         binding: PhyTxIqLinearPowerExternalBinding,
@@ -607,6 +621,7 @@ impl<
         }
     }
 
+    #[cfg(test)]
     async fn complete_txiq_mis_power(
         &self,
         binding: PhyTxIqMisPowerExternalBinding,
@@ -626,6 +641,7 @@ impl<
         }
     }
 
+    #[cfg(test)]
     async fn complete_txiq_cover(
         &self,
         binding: PhyTxIqCoverExternalBinding,
@@ -639,6 +655,7 @@ impl<
         }
     }
 
+    #[cfg(test)]
     async fn complete_txiq_loopback<P>(
         &self,
         binding: PhyTxIqLoopbackExternalBinding,
@@ -662,6 +679,7 @@ impl<
         }
     }
 
+    #[cfg(test)]
     async fn complete_txiq_calibration<P>(
         &self,
         binding: PhyTxIqCalibrationExternalBinding,
@@ -707,6 +725,7 @@ impl<
         }
     }
 
+    #[cfg(test)]
     async fn complete_txiq<P>(
         &self,
         binding: PhyTxIqInitExternalBinding,
@@ -747,6 +766,7 @@ impl<
         }
     }
 
+    #[cfg(test)]
     async fn complete_rxiq_estimator(
         &self,
         binding: PhyRxIqEstimatorExternalBinding,
@@ -769,6 +789,7 @@ impl<
         }
     }
 
+    #[cfg(test)]
     async fn complete_rxiq_cover(
         &self,
         binding: PhyRxIqCoverExternalBinding,
@@ -784,6 +805,7 @@ impl<
         }
     }
 
+    #[cfg(test)]
     async fn complete_rxiq_rf_calibration(
         &self,
         binding: PhyRxIqRfCalibrationExternalBinding,
@@ -801,6 +823,7 @@ impl<
         }
     }
 
+    #[cfg(test)]
     async fn complete_rxiq_data(
         &self,
         binding: PhyRxIqDataExternalBinding,
@@ -816,6 +839,7 @@ impl<
         }
     }
 
+    #[cfg(test)]
     async fn complete_rxiq_gain<P>(
         &self,
         binding: PhyRxIqGainExternalBinding,
@@ -865,6 +889,7 @@ impl<
         }
     }
 
+    #[cfg(test)]
     async fn complete_rxiq<P>(
         &self,
         binding: PhyRxIqInitExternalBinding,
@@ -1170,10 +1195,15 @@ impl<
                     WaitSite::BasebandDcode,
                 )))
             }
-            PhyBbExternalBinding::TxIq(binding) => Ok(PhyBbInitCompletion::TxIq(
-                self.complete_txiq(binding, platform, registers, record)
-                    .await?,
-            )),
+            PhyBbExternalBinding::TxIq(parameters) => {
+                Ok(PhyBbInitCompletion::TxIq(crate::tx::iq::tx_iq_init::<
+                    D,
+                    _,
+                    _,
+                >(
+                    self.timer, registers, parameters, record,
+                )))
+            }
             PhyBbExternalBinding::TxCfr(binding) => Ok(PhyBbInitCompletion::TxCfr(
                 binding.execute_target(registers),
             )),
@@ -1187,10 +1217,15 @@ impl<
                 crate::analog::pbus::memory::pbus_memory(registers, parameters);
                 Ok(PhyBbInitCompletion::PbusMemoryProgrammed)
             }
-            PhyBbExternalBinding::RxIq(binding) => Ok(PhyBbInitCompletion::RxIq(
-                self.complete_rxiq(binding, platform, registers, record)
-                    .await?,
-            )),
+            PhyBbExternalBinding::RxIq(parameters) => {
+                Ok(PhyBbInitCompletion::RxIq(crate::rx::iq::rx_iq_init::<
+                    D,
+                    _,
+                    _,
+                >(
+                    self.timer, registers, parameters, record,
+                )))
+            }
             PhyBbExternalBinding::RxSaturation(parameter_002) => Ok(
                 PhyBbInitCompletion::RxSaturation(crate::rx::saturation::rx_saturation::<D, _>(
                     self.timer,

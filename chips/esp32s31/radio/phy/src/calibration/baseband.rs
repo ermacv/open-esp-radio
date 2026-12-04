@@ -609,9 +609,13 @@ pub enum PhyBbInitFailure {
     TxDcPwdet(crate::fault::PhyFault),
     /// The D-code; the record keeps [`crate::record::WaitSite::BasebandDcode`].
     Dcode(crate::fault::PhyFault),
-    TxIq(crate::tx::iq::PhyTxIqInitFailure),
+    /// The TX IQ; the record keeps the site (see
+    /// [`crate::tx::iq::tx_iq_init`]).
+    TxIq(crate::fault::PhyFault),
     BluetoothTxGain(crate::calibration::bluetooth::PhyBluetoothTxGainInitFailure),
-    RxIq(crate::rx::iq::PhyRxIqInitFailure),
+    /// The RX IQ; the record keeps the site (see
+    /// [`crate::rx::iq::rx_iq_init`]).
+    RxIq(crate::fault::PhyFault),
     /// The RX saturation check; the record keeps
     /// [`crate::record::WaitSite::RxSaturation`].
     RxSaturation(crate::fault::PhyFault),
@@ -656,13 +660,15 @@ pub enum PhyBbInitAction {
     TxDcPwdet(crate::tx::dc_power_detector::PhyTxDcPwdetParameters),
     /// The D-code, whole: its driver runs [`crate::analog::dcode::dcode`].
     Dcode,
-    TxIq(crate::tx::iq::PhyTxIqInitAction),
+    /// The TX IQ, whole: its driver runs [`crate::tx::iq::tx_iq_init`].
+    TxIq(crate::tx::iq::PhyTxIqInitParameters),
     TxCfr(PhyTxCfrAction),
     BluetoothTxGain(crate::calibration::bluetooth::PhyBluetoothTxGainInitAction),
     /// The PBUS memory table, whole: its driver runs
     /// [`crate::analog::pbus::memory::pbus_memory`].
     PbusMemory(crate::analog::pbus::memory::PhyPbusMemoryParameters),
-    RxIq(crate::rx::iq::PhyRxIqInitAction),
+    /// The RX IQ, whole: its driver runs [`crate::rx::iq::rx_iq_init`].
+    RxIq(crate::rx::iq::PhyRxIqInitParameters),
     /// The RX saturation check, whole, with its PBUS parameter: its
     /// driver runs [`crate::rx::saturation::rx_saturation`].
     RxSaturation(u8),
@@ -680,11 +686,11 @@ pub enum PhyBbInitCompletion {
     TxPower(Result<crate::tx::power::PhyTxPowerOutcome, crate::fault::PhyFault>),
     TxDcPwdet(Result<crate::tx::dc_power_detector::PhyTxDcPwdetOutcome, crate::fault::PhyFault>),
     Dcode(Result<crate::analog::dcode::PhyDcodeOutcome, crate::fault::PhyFault>),
-    TxIq(crate::tx::iq::PhyTxIqInitCompletion),
+    TxIq(Result<crate::tx::iq::PhyTxIqInitOutcome, crate::fault::PhyFault>),
     TxCfr(PhyTxCfrCompletion),
     BluetoothTxGain(crate::calibration::bluetooth::PhyBluetoothTxGainInitCompletion),
     PbusMemoryProgrammed,
-    RxIq(crate::rx::iq::PhyRxIqInitCompletion),
+    RxIq(Result<crate::rx::iq::PhyRxIqInitOutcome, crate::fault::PhyFault>),
     RxSaturation(Result<crate::rx::saturation::PhyRxSaturation, crate::fault::PhyFault>),
     /// The RX gain, whole; its tables are published by its caller.
     RxGain(Result<crate::rx::gain::PhyRxGainInitOutcome, crate::fault::PhyFault>),
@@ -712,11 +718,11 @@ pub enum PhyBbExternalBinding {
     TxPower(crate::tx::power::PhyTxPowerParameters),
     TxDcPwdet(crate::tx::dc_power_detector::PhyTxDcPwdetParameters),
     Dcode,
-    TxIq(crate::tx::iq::PhyTxIqInitExternalBinding),
+    TxIq(crate::tx::iq::PhyTxIqInitParameters),
     TxCfr(PhyTxCfrMmioBinding),
     BluetoothTxGain(crate::calibration::bluetooth::PhyBluetoothTxGainInitExternalBinding),
     PbusMemory(crate::analog::pbus::memory::PhyPbusMemoryParameters),
-    RxIq(crate::rx::iq::PhyRxIqInitExternalBinding),
+    RxIq(crate::rx::iq::PhyRxIqInitParameters),
     RxSaturation(u8),
     Channel(crate::channel::PhyChipChannelExternalBinding),
 }
@@ -732,11 +738,7 @@ impl PhyBbExternalBinding {
             PhyBbInitAction::TxPower(parameters) => Ok(Self::TxPower(parameters)),
             PhyBbInitAction::TxDcPwdet(parameters) => Ok(Self::TxDcPwdet(parameters)),
             PhyBbInitAction::Dcode => Ok(Self::Dcode),
-            PhyBbInitAction::TxIq(action) => {
-                crate::tx::iq::PhyTxIqInitExternalBinding::lower(action)
-                    .map(Self::TxIq)
-                    .map_err(|_| PhyBbExternalBindingError::UnsupportedAction)
-            }
+            PhyBbInitAction::TxIq(parameters) => Ok(Self::TxIq(parameters)),
             PhyBbInitAction::TxCfr(action) => PhyTxCfrMmioBinding::new(action)
                 .map(Self::TxCfr)
                 .map_err(|_| PhyBbExternalBindingError::UnsupportedAction),
@@ -746,11 +748,7 @@ impl PhyBbExternalBinding {
                     .map_err(|_| PhyBbExternalBindingError::UnsupportedAction)
             }
             PhyBbInitAction::PbusMemory(parameters) => Ok(Self::PbusMemory(parameters)),
-            PhyBbInitAction::RxIq(action) => {
-                crate::rx::iq::PhyRxIqInitExternalBinding::lower(action)
-                    .map(Self::RxIq)
-                    .map_err(|_| PhyBbExternalBindingError::UnsupportedAction)
-            }
+            PhyBbInitAction::RxIq(parameters) => Ok(Self::RxIq(parameters)),
             PhyBbInitAction::RxSaturation(parameter_002) => Ok(Self::RxSaturation(parameter_002)),
 
             PhyBbInitAction::Channel(action) => {
@@ -781,12 +779,12 @@ enum PhyBbInitStep {
     TxPower(crate::tx::power::PhyTxPowerParameters),
     TxDcPwdet(crate::tx::dc_power_detector::PhyTxDcPwdetParameters),
     Dcode,
-    TxIq(crate::tx::iq::PhyTxIqInitTransition),
+    TxIq(crate::tx::iq::PhyTxIqInitParameters),
     TxCfr(PhyTxCfrTransition),
     BluetoothTxGain(crate::calibration::bluetooth::PhyBluetoothTxGainInitTransition),
     PbusMemory(crate::analog::pbus::memory::PhyPbusMemoryParameters),
     TemperatureSecond,
-    RxIq(crate::rx::iq::PhyRxIqInitTransition),
+    RxIq(crate::rx::iq::PhyRxIqInitParameters),
     RxTable(PhyRxTableInitParameters),
     RxSaturationPrepare,
     RxSaturation(u8),
@@ -910,20 +908,9 @@ impl PhyBbInitTransition {
                 PhyBbInitLocalStep::External(PhyBbInitAction::TxDcPwdet(*parameters))
             }
             PhyBbInitStep::Dcode => PhyBbInitLocalStep::External(PhyBbInitAction::Dcode),
-            PhyBbInitStep::TxIq(transition) => match transition.action() {
-                crate::tx::iq::PhyTxIqInitAction::Complete(outcome) => {
-                    state.apply_tx_iq_outcome(outcome);
-                    state.mark_baseband_calibration_complete();
-                    self.calibration_performed = true;
-                    self.step = PhyBbInitStep::TxCfr(PhyTxCfrTransition::new());
-                    PhyBbInitLocalStep::StateAdvanced
-                }
-                crate::tx::iq::PhyTxIqInitAction::Failed(failure) => {
-                    self.begin_failure(PhyBbInitFailure::TxIq(failure));
-                    PhyBbInitLocalStep::StateAdvanced
-                }
-                action => PhyBbInitLocalStep::External(PhyBbInitAction::TxIq(action)),
-            },
+            PhyBbInitStep::TxIq(parameters) => {
+                PhyBbInitLocalStep::External(PhyBbInitAction::TxIq(*parameters))
+            }
             PhyBbInitStep::TxCfr(transition) => match transition.action() {
                 // The vendor runs this step in the PHY's common calibration,
                 // whichever radio enabled the PHY; whether Wi-Fi needs what it
@@ -971,19 +958,9 @@ impl PhyBbInitTransition {
             PhyBbInitStep::TemperatureSecond => PhyBbInitLocalStep::External(
                 PhyBbInitAction::Temperature(PhyBbTemperaturePass::Second),
             ),
-            PhyBbInitStep::RxIq(transition) => match transition.action() {
-                crate::rx::iq::PhyRxIqInitAction::Complete(outcome) => {
-                    state.apply_rx_iq_outcome(outcome);
-                    let parameters = state.prepare_rx_table_init();
-                    self.step = PhyBbInitStep::RxTable(parameters);
-                    PhyBbInitLocalStep::StateAdvanced
-                }
-                crate::rx::iq::PhyRxIqInitAction::Failed(failure) => {
-                    self.begin_failure(PhyBbInitFailure::RxIq(failure));
-                    PhyBbInitLocalStep::StateAdvanced
-                }
-                action => PhyBbInitLocalStep::External(PhyBbInitAction::RxIq(action)),
-            },
+            PhyBbInitStep::RxIq(parameters) => {
+                PhyBbInitLocalStep::External(PhyBbInitAction::RxIq(*parameters))
+            }
             PhyBbInitStep::RxSaturation(parameter_002) => {
                 PhyBbInitLocalStep::External(PhyBbInitAction::RxSaturation(*parameter_002))
             }
@@ -1146,20 +1123,23 @@ impl PhyBbInitTransition {
             (PhyBbInitStep::Dcode, PhyBbInitCompletion::Dcode(result)) => match result {
                 Ok(outcome) => {
                     state.apply_dcode_outcome(outcome);
-                    PhyBbInitStep::TxIq(crate::tx::iq::PhyTxIqInitTransition::new(
-                        state.tx_iq_parameters(),
-                    ))
+                    PhyBbInitStep::TxIq(state.tx_iq_parameters())
                 }
                 Err(fault) => {
                     PhyBbInitStep::FailureDisableForcedDigitalGain(PhyBbInitFailure::Dcode(fault))
                 }
             },
-            (PhyBbInitStep::TxIq(transition), PhyBbInitCompletion::TxIq(completed)) => {
-                transition
-                    .advance(completed)
-                    .map_err(|_| PhyBbInitTransitionError::WrongCompletion)?;
-                PhyBbInitStep::TxIq(*transition)
-            }
+            (PhyBbInitStep::TxIq(_), PhyBbInitCompletion::TxIq(result)) => match result {
+                Ok(outcome) => {
+                    state.apply_tx_iq_outcome(outcome);
+                    state.mark_baseband_calibration_complete();
+                    self.calibration_performed = true;
+                    PhyBbInitStep::TxCfr(PhyTxCfrTransition::new())
+                }
+                Err(fault) => {
+                    PhyBbInitStep::FailureDisableForcedDigitalGain(PhyBbInitFailure::TxIq(fault))
+                }
+            },
             (PhyBbInitStep::TxCfr(transition), PhyBbInitCompletion::TxCfr(completed)) => {
                 transition
                     .advance(completed)
@@ -1182,9 +1162,7 @@ impl PhyBbInitTransition {
                 match result {
                     Ok(outcome) => {
                         state.apply_temperature_outcome(outcome);
-                        PhyBbInitStep::RxIq(crate::rx::iq::PhyRxIqInitTransition::new(
-                            state.rx_iq_parameters(),
-                        ))
+                        PhyBbInitStep::RxIq(state.rx_iq_parameters())
                     }
                     Err(fault) => PhyBbInitStep::FailureDisableForcedDigitalGain(
                         PhyBbInitFailure::Temperature {
@@ -1194,12 +1172,15 @@ impl PhyBbInitTransition {
                     ),
                 }
             }
-            (PhyBbInitStep::RxIq(transition), PhyBbInitCompletion::RxIq(completed)) => {
-                transition
-                    .advance(completed)
-                    .map_err(|_| PhyBbInitTransitionError::WrongCompletion)?;
-                PhyBbInitStep::RxIq(*transition)
-            }
+            (PhyBbInitStep::RxIq(_), PhyBbInitCompletion::RxIq(result)) => match result {
+                Ok(outcome) => {
+                    state.apply_rx_iq_outcome(outcome);
+                    PhyBbInitStep::RxTable(state.prepare_rx_table_init())
+                }
+                Err(fault) => {
+                    PhyBbInitStep::FailureDisableForcedDigitalGain(PhyBbInitFailure::RxIq(fault))
+                }
+            },
             (PhyBbInitStep::RxTable(parameters), PhyBbInitCompletion::Mmio(completed))
                 if completed.action
                     == PhyBbMmioAction::ConfigureRxTable {
