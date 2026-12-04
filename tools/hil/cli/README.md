@@ -18,6 +18,13 @@ its session before it is killed, which the tool says on stderr; the exit
 code is the program's in every case. A tool that dies any other way takes
 the group with it.
 
+The run of the program to its end is the package's library
+(`oer_tools_hil_cli::owned`); the binary finds the checkout and the
+scenario. `tests/ending.rs` plays the tool around the library in a role of
+its own binary, on pipes and pidfds, and checks that a stopped or a killed
+tool leaves no scenario or descendant; finding the checkout and running
+`cargo` are the thin line no test holds.
+
 ```console
 cargo test -p oer-tools-hil-cli
 ```

@@ -277,12 +277,25 @@ fn open_on(
     now: Arc<AtomicU64>,
     time: Arc<VirtualTime>,
 ) -> Service {
+    open_reporting(fs, fake, now, time, AfterConfirmation::Returns)
+}
+
+/// As [`open_on`], with what each recovery's worker does once it published
+/// its confirmation.
+fn open_reporting(
+    fs: &Arc<Memory>,
+    fake: &Arc<Fake>,
+    now: Arc<AtomicU64>,
+    time: Arc<VirtualTime>,
+    after_confirmation: AfterConfirmation,
+) -> Service {
     Service::open(
         oer_tools_lab_arbiter::Arbiter::at(fs.clone(), ARBITER).unwrap(),
         vec![board(A)],
         fake.clone(),
         Box::new(move || now.load(Ordering::SeqCst)),
         time,
+        after_confirmation,
     )
     .unwrap()
 }
@@ -1087,40 +1100,46 @@ fn a_recovery_releases_its_board_before_the_board_is_offered_again() {
     use oer_tools_lab_records::readiness::Readiness;
     let fs = Arc::new(Memory::new());
     let fake = Fake::new();
-    let service = open(&fs, &fake);
+    let (reports, reported) = mpsc::channel::<Held>();
+    let service = open_reporting(
+        &fs,
+        &fake,
+        Arc::new(AtomicU64::new(START_MS)),
+        VirtualTime::new(),
+        AfterConfirmation::Reports(reports),
+    );
     service.wait_until(ready);
     let Readiness::Ready { generation } = readiness(&service) else {
         panic!("the board is not ready");
     };
-    // The board's first recovery after this one, the first lease's, stops
-    // right after it published its confirmation, until the test lets it
-    // return.
-    let resume = Arc::new(Gate::default());
-    let (stepped, step) = mpsc::channel();
-    let held = resume.clone();
-    let armed = AtomicBool::new(true);
-    *lock(&service.shared.published) = Some(Arc::new(move |recovery: &Recovery| {
-        if recovery.resource == board(A)
-            && recovery.generation > generation
-            && armed.swap(false, Ordering::SeqCst)
-        {
-            let _ = stepped.send(());
-            held.pass();
+    // Every worker reports its recovery once it published its
+    // confirmation. The board's first recovery after this one, the first
+    // lease's, is held until the test lets it go; every other is let go as
+    // it comes.
+    let (to_test, held) = mpsc::channel();
+    std::thread::spawn(move || {
+        let mut to_test = Some(to_test);
+        for report in reported {
+            if report.recovery.resource == board(A)
+                && report.recovery.generation > generation
+                && let Some(to_test) = to_test.take()
+            {
+                let _ = to_test.send(report);
+            }
         }
-    }));
-    let resumed = OpenOnDrop(&resume);
+    });
 
     let mut first = client(&service);
     first.acquire(request("ann"), &mut |_| {}).unwrap();
     first.release().unwrap();
     // 1. Its confirmation is out and its worker has not returned.
-    step.recv().unwrap();
+    let held = held.recv().unwrap();
     // 2. The confirmation ended the lease and the board is granted again.
     let mut second = client(&service);
     second.acquire(request("bob"), &mut |_| {}).unwrap();
     // 3, 4. The next release finds no earlier recovery holding the board.
     let released = second.release();
-    drop(resumed);
+    drop(held);
     service.wait_until(|status| status.recovering.is_empty());
     assert_eq!(released, Ok(()));
     // The end the release heard came with the board's confirmation.
@@ -1303,6 +1322,7 @@ fn a_board_alone_is_granted_and_used_while_the_router_is_unreachable() {
         fake.clone(),
         Box::new(|| START_MS),
         VirtualTime::new(),
+        AfterConfirmation::Returns,
     )
     .unwrap();
     service.wait_until(|status| {

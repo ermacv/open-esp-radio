@@ -91,16 +91,6 @@ impl IgnoredSignals {
     }
 }
 
-/// Whether process `pid` runs: it exists and has not exited.
-#[cfg(test)]
-pub(crate) fn runs(pid: u32) -> bool {
-    stat_fields(pid).is_some_and(|fields| {
-        fields
-            .first()
-            .is_some_and(|state| state != "Z" && state != "X")
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -7,7 +7,7 @@
 //! process group the tool owns: a signal to the tool stops the group, with
 //! the grace of a tool that ends a stand session
 //! ([`oer_tools_os_process::grace::ENDS_A_STAND_SESSION`]), and the group
-//! dies with the tool however it ends.
+//! dies with the tool however it ends ([`oer_tools_hil_cli::owned`]).
 #![expect(
     clippy::print_stdout,
     reason = "host tool: the rule covers the code an image reaches"
@@ -30,7 +30,7 @@
 
 use std::process::ExitCode;
 
-use oer_tools_os_process::{Parent, Program, deadline::Deadline, ending::Ending, grace::Grace};
+use oer_tools_os_process::{Parent, Program};
 
 use clap::{Parser, Subcommand};
 
@@ -102,35 +102,15 @@ fn run(parent: Parent, cli: Cli) -> scenarios::Result<ExitCode> {
                 .args(arguments);
             // A stopped scenario finishes its session: it ends its
             // operations, brings the board back and releases its lease.
-            owned(
+            let ran = oer_tools_hil_cli::owned(
                 parent,
                 &mut command,
                 oer_tools_os_process::grace::ENDS_A_STAND_SESSION,
-            )
+            )?;
+            if let Some(note) = &ran.note {
+                eprintln!("{note}");
+            }
+            Ok(ran.code)
         }
     }
-}
-
-/// Run `command` in an owned process group to its end; its exit code, in
-/// every outcome. A cancelled tool gives the group `grace` before it kills
-/// it, and says so when it had to. Its parent is the stub under `parent`.
-fn owned(parent: Parent, command: &mut Program, grace: Grace) -> scenarios::Result<ExitCode> {
-    let mut child = oer_tools_os_process::owned::Child::spawn_with_grace(parent, command, grace)?;
-    let outcome = child.wait_or_end(Deadline::never())?;
-    match outcome.ending() {
-        Some(Ending::Killed { grace, .. }) => eprintln!(
-            "cargo hil: the scenario did not end within its grace of {} s and was killed",
-            grace.duration().as_secs()
-        ),
-        Some(Ending::Unseen {
-            grace, unlisted, ..
-        }) => eprintln!(
-            "cargo hil: the scenario's group could not be listed ({}) and was killed at the \
-             end of its grace of {} s",
-            unlisted.error(),
-            grace.duration().as_secs()
-        ),
-        Some(Ending::ExitedBefore(_) | Ending::WithinGrace(_)) | None => {}
-    }
-    Ok(oer_tools_os_process::exit_code(outcome.status()))
 }
