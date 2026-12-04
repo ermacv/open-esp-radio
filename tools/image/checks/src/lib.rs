@@ -996,6 +996,32 @@ pub(crate) fn write_over(
 }
 
 #[cfg(test)]
+mod write_over_tests {
+    use oer_tools_os_durable::{FileSystem as _, Memory};
+
+    #[test]
+    fn a_report_written_again_replaces_the_last_build_s_and_a_new_one_is_created() {
+        let fs = Memory::default();
+        fs.put(
+            "/out/report.txt".as_ref(),
+            b"the last build's report, longer",
+        )
+        .unwrap();
+        super::write_over(&fs, "/out/report.txt", b"this build's").unwrap();
+        assert_eq!(
+            fs.read("/out/report.txt".as_ref()).unwrap(),
+            b"this build's"
+        );
+        super::write_over(&fs, "/out/new.txt", b"first").unwrap();
+        assert_eq!(fs.read("/out/new.txt".as_ref()).unwrap(), b"first");
+        // A directory under the name is not removed for the report.
+        fs.put("/out/held/inner".as_ref(), b"").unwrap();
+        assert!(super::write_over(&fs, "/out/held", b"x").is_err());
+        assert_eq!(fs.read("/out/held/inner".as_ref()).unwrap(), b"");
+    }
+}
+
+#[cfg(test)]
 mod enforcement_tests {
     use super::*;
 
