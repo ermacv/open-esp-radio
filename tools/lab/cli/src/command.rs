@@ -22,7 +22,7 @@ enum OwnerCommand {
 
 /// `cargo stand owner [set NAME | merge OLD NEW | forget NAME]`.
 pub(crate) fn owner(ctx: &Checkout, cli: OwnerCli) -> Result<std::process::ExitCode> {
-    let owners = oer_tools_lab_client::owner::Owners::open()?;
+    let owners = oer_tools_lab_client::owner::Owners::open(&oer_tools_os_durable::Host)?;
     let parse = |name: &str| oer_tools_lab_records::owner::Owner::new(name);
     match cli.command {
         None => match owners.of(&ctx.root)? {
@@ -112,7 +112,10 @@ pub(crate) struct WaitCli {
 /// boards (every board when none is named) or the stand out of service and
 /// none of them is unavailable.
 pub(crate) fn wait_for_service(cli: WaitCli) -> Result<std::process::ExitCode> {
-    let stand = oer_tools_lab_model::Stand::load(&oer_tools_lab_model::paths::stand_file()?)?;
+    let stand = oer_tools_lab_model::Stand::load(
+        &oer_tools_os_durable::Host,
+        &oer_tools_lab_model::paths::stand_file()?,
+    )?;
     let macs = cli
         .boards
         .iter()
@@ -324,7 +327,9 @@ impl FlashedArgs {
             return Ok(None);
         };
         let sha256 = match (&self.application, &self.sha256) {
-            (Some(application), None) => oer_tools_os_durable::sha256_file(application)?,
+            (Some(application), None) => {
+                oer_tools_os_durable::sha256_file(&oer_tools_os_durable::Host, application)?
+            }
             (None, Some(hash)) => hash.clone(),
             _ => return Err("a recorded flash needs --application or --sha256".into()),
         };
@@ -421,7 +426,10 @@ pub(crate) fn lease(
         .collect::<Vec<_>>()
         .join(" ");
     let owner = options.owner(parent, ctx)?;
-    let stand = oer_tools_lab_model::Stand::load(&oer_tools_lab_model::paths::stand_file()?)?;
+    let stand = oer_tools_lab_model::Stand::load(
+        &oer_tools_os_durable::Host,
+        &oer_tools_lab_model::paths::stand_file()?,
+    )?;
     let mut client = crate::service::lease(
         owner.clone(),
         work.clone(),
@@ -483,7 +491,10 @@ pub(crate) fn devices(
     cli: DevicesCli,
 ) -> Result<std::process::ExitCode> {
     let stand = || -> Result<oer_tools_lab_model::Stand> {
-        oer_tools_lab_model::Stand::load(&oer_tools_lab_model::paths::stand_file()?)
+        oer_tools_lab_model::Stand::load(
+            &oer_tools_os_durable::Host,
+            &oer_tools_lab_model::paths::stand_file()?,
+        )
     };
     let mut client = crate::service::client()?;
     match cli.command {

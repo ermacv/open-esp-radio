@@ -7,7 +7,7 @@ use oer_tools_lab_model::equipment::{Fixture, interfaces_or_names, radio_switch}
 /// The fixtures of this host the stand file at `lab` uses: its Wi-Fi radios
 /// and its Bluetooth adapter; the radios' probe starts under `parent`.
 pub(crate) fn probe_local(parent: oer_tools_os_process::Parent, lab: &Path) -> Vec<Fixture> {
-    let adapter = oer_tools_lab_model::Stand::load(lab)
+    let adapter = oer_tools_lab_model::Stand::load(&oer_tools_os_durable::Host, lab)
         .ok()
         .and_then(|stand| stand.bluetooth)
         .map(|bluetooth| bluetooth.adapter);

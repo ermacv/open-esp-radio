@@ -5,6 +5,7 @@ use std::sync::atomic::AtomicU64;
 
 use super::*;
 use oer_tools_lab_client::client::{Client, Event, ROUTE_BUDGET};
+use oer_tools_os_durable::{Errno, Fault, FileSystem as _, Memory};
 
 const A: &str = "02:00:00:00:00:0a";
 
@@ -96,7 +97,8 @@ impl Drop for ReleaseOnDrop<'_> {
 
 /// Recoveries pass `recovery` and confirm `confirmation`; a `hold`
 /// operation keeps its hardware busy until `hardware` opens, whether or not
-/// it was asked to stop; `wait` runs until it is asked to stop; `echo`
+/// it was asked to stop; `wait` runs until it is asked to stop, which closes
+/// its input; `echo`
 /// returns its input; `flood` writes `flood` bytes at once; `episodes`
 /// writes [`BURST`] bytes, posts `written` and waits for `go`, [`FLOOD`] in
 /// all. `claims` lists the claims each operation ran with.
@@ -117,6 +119,8 @@ struct Fake {
     go: Steps,
     /// Why the attached boards could not be read, when they could not.
     unread: Mutex<Option<String>>,
+    /// The `wait` operations that ended on their stop.
+    stopped: AtomicU64,
 }
 
 impl Fake {
@@ -133,6 +137,7 @@ impl Fake {
             written: Steps::default(),
             go: Steps::default(),
             unread: Mutex::new(None),
+            stopped: AtomicU64::new(0),
         })
     }
 }
@@ -198,10 +203,15 @@ impl Drivers for Fake {
                 Ok(serde_json::json!("released"))
             }
             "wait" => {
-                while !io.stop.load(Ordering::SeqCst) {
-                    std::thread::park_timeout(std::time::Duration::from_millis(1));
+                // A stop closes the operation's input: the fake waits for
+                // that end, then reads the stop it came with.
+                while io.input.recv().is_ok() {}
+                if io.stop.load(Ordering::SeqCst) {
+                    self.stopped.fetch_add(1, Ordering::SeqCst);
+                    Ok(serde_json::json!("stopped"))
+                } else {
+                    Err("the input closed without a stop".to_owned())
                 }
-                Ok(serde_json::json!("stopped"))
             }
             "flood" => {
                 for _ in 0..FLOOD / 1024 {
@@ -240,14 +250,17 @@ fn command(name: &str) -> Operation {
 
 const START_MS: u64 = 1_700_000_000_000;
 
-fn open(directory: &std::path::Path, fake: &Arc<Fake>) -> Service {
-    open_at(directory, fake, Arc::new(AtomicU64::new(START_MS)))
+/// The directory of the service's records in its file system.
+const ARBITER: &str = "/state/arbiter";
+
+fn open(fs: &Arc<Memory>, fake: &Arc<Fake>) -> Service {
+    open_at(fs, fake, Arc::new(AtomicU64::new(START_MS)))
 }
 
 /// A service whose clock reads `now`.
-fn open_at(directory: &std::path::Path, fake: &Arc<Fake>, now: Arc<AtomicU64>) -> Service {
+fn open_at(fs: &Arc<Memory>, fake: &Arc<Fake>, now: Arc<AtomicU64>) -> Service {
     Service::open(
-        oer_tools_lab_arbiter::Arbiter::at(directory).unwrap(),
+        oer_tools_lab_arbiter::Arbiter::at(fs.clone(), ARBITER).unwrap(),
         vec![board(A)],
         fake.clone(),
         Box::new(move || now.load(Ordering::SeqCst)),
@@ -292,8 +305,8 @@ fn readiness(service: &Service) -> oer_tools_lab_records::readiness::Readiness {
 
 #[test]
 fn a_client_of_another_protocol_is_refused_with_the_reason() {
-    let directory = tempfile::tempdir().unwrap();
-    let service = open(directory.path(), &Fake::new());
+    let fs = Arc::new(Memory::new());
+    let service = open(&fs, &Fake::new());
     let mut stream = service.connect().unwrap();
     Frame::message(&Request::Hello {
         protocol: PROTOCOL + 1,
@@ -322,9 +335,9 @@ fn a_client_of_protocol_4_is_refused_at_its_hello_before_any_operation() {
     // its requests at once: the service refuses the hello and ends the
     // connection, so nothing after it is served.
     assert_eq!(PROTOCOL, 5);
-    let directory = tempfile::tempdir().unwrap();
+    let fs = Arc::new(Memory::new());
     let fake = Fake::new();
-    let service = open(directory.path(), &fake);
+    let service = open(&fs, &fake);
     // Both frames are in the socket before the service reads any: its
     // refusal of the hello cannot close the connection under the second
     // write.
@@ -366,9 +379,9 @@ fn a_client_of_protocol_4_is_refused_at_its_hello_before_any_operation() {
 
 #[test]
 fn a_lost_client_releases_nothing_while_its_hardware_work_runs() {
-    let directory = tempfile::tempdir().unwrap();
+    let fs = Arc::new(Memory::new());
     let fake = Fake::new();
-    let service = open(directory.path(), &fake);
+    let service = open(&fs, &fake);
     service.wait_until(ready);
     fake.hardware.close();
 
@@ -413,15 +426,15 @@ fn a_lost_client_releases_nothing_while_its_hardware_work_runs() {
     fake.hardware.open();
     let _next = next.join().unwrap().unwrap();
     assert_eq!(fake.recoveries.load(Ordering::SeqCst), 2);
-    let history = std::fs::read_to_string(directory.path().join("history.jsonl")).unwrap();
+    let history = history(&fs);
     assert!(history.contains("\"abandoned\""), "{history}");
 }
 
 #[test]
 fn a_failed_recovery_holds_the_board_until_a_person_returns_it() {
-    let directory = tempfile::tempdir().unwrap();
+    let fs = Arc::new(Memory::new());
     let fake = Fake::new();
-    let service = open(directory.path(), &fake);
+    let service = open(&fs, &fake);
     service.wait_until(ready);
     *lock(&fake.confirmation) = Confirmation::Unavailable {
         reason: "neither its image nor its ROM answered".to_owned(),
@@ -461,16 +474,16 @@ fn a_failed_recovery_holds_the_board_until_a_person_returns_it() {
 
 #[test]
 fn a_restart_with_a_lease_held_recovers_its_board_before_the_next_grant() {
-    let directory = tempfile::tempdir().unwrap();
+    let fs = Arc::new(Memory::new());
     let fake = Fake::new();
-    let before = open(directory.path(), &fake);
+    let before = open(&fs, &fake);
     before.wait_until(ready);
     let mut holder = client(&before);
     holder.acquire(request("ann"), &mut |_| {}).unwrap();
 
     // The service stops with the lease held; a new one opens its state.
     fake.recovery.close();
-    let after = open(directory.path(), &fake);
+    let after = open(&fs, &fake);
     let waiter = after.clone();
     let next = std::thread::spawn(move || {
         let mut next = client(&waiter);
@@ -484,16 +497,16 @@ fn a_restart_with_a_lease_held_recovers_its_board_before_the_next_grant() {
     ));
     fake.recovery.open();
     let _next = next.join().unwrap().unwrap();
-    let history = std::fs::read_to_string(directory.path().join("history.jsonl")).unwrap();
+    let history = history(&fs);
     assert!(history.contains("\"abandoned\""), "{history}");
 }
 
 #[test]
 fn a_slow_reader_loses_output_visibly_and_never_holds_the_operation() {
-    let directory = tempfile::tempdir().unwrap();
+    let fs = Arc::new(Memory::new());
     let fake = Fake::new();
     let _released = (ReleaseOnDrop(&fake.written), ReleaseOnDrop(&fake.go));
-    let service = open(directory.path(), &fake);
+    let service = open(&fs, &fake);
     service.wait_until(ready);
     let mut slow = client(&service);
     slow.acquire(request("ann"), &mut |_| {}).unwrap();
@@ -567,9 +580,9 @@ fn output_beyond_the_budget_is_counted_as_lost_and_never_waited_for() {
 
 #[test]
 fn a_command_inside_the_lease_joins_it_and_its_loss_stops_only_its_work() {
-    let directory = tempfile::tempdir().unwrap();
+    let fs = Arc::new(Memory::new());
     let fake = Fake::new();
-    let service = open(directory.path(), &fake);
+    let service = open(&fs, &fake);
     service.wait_until(ready);
     let mut holder = client(&service);
     let granted = holder.acquire(request("ann"), &mut |_| {}).unwrap();
@@ -624,9 +637,9 @@ fn a_command_inside_the_lease_joins_it_and_its_loss_stops_only_its_work() {
 
 #[test]
 fn a_released_lease_waits_for_its_operations() {
-    let directory = tempfile::tempdir().unwrap();
+    let fs = Arc::new(Memory::new());
     let fake = Fake::new();
-    let service = open(directory.path(), &fake);
+    let service = open(&fs, &fake);
     service.wait_until(ready);
     fake.hardware.close();
     let mut holder = client(&service);
@@ -653,16 +666,19 @@ fn a_released_lease_waits_for_its_operations() {
     holder.ended().unwrap();
 }
 
-fn history(directory: &std::path::Path) -> String {
-    std::fs::read_to_string(directory.join("history.jsonl")).unwrap_or_default()
+/// The lease history the service in `fs` wrote.
+fn history(fs: &Memory) -> String {
+    let path = std::path::Path::new(ARBITER).join("history.jsonl");
+    fs.read(&path)
+        .map_or_else(|_| String::new(), |bytes| String::from_utf8(bytes).unwrap())
 }
 
 #[test]
 fn a_lease_at_the_hard_limit_is_revoked_and_its_work_stopped() {
-    let directory = tempfile::tempdir().unwrap();
+    let fs = Arc::new(Memory::new());
     let fake = Fake::new();
     let now = Arc::new(AtomicU64::new(START_MS));
-    let service = open_at(directory.path(), &fake, now.clone());
+    let service = open_at(&fs, &fake, now.clone());
     service.wait_until(ready);
     let mut holder = client(&service);
     holder.acquire(request("ann"), &mut |_| {}).unwrap();
@@ -678,15 +694,20 @@ fn a_lease_at_the_hard_limit_is_revoked_and_its_work_stopped() {
     now.fetch_add(HARD_LIMIT.as_millis() as u64, Ordering::SeqCst);
     service.tick();
     holder.ended().unwrap();
+    assert_eq!(
+        fake.stopped.load(Ordering::SeqCst),
+        1,
+        "its work ended on its stop"
+    );
     assert!(holder.revoked().unwrap().contains("hard limit"));
-    assert!(history(directory.path()).contains("\"hard-limit\""));
+    assert!(history(&fs).contains("\"hard-limit\""));
 }
 
 #[test]
 fn waiting_maintenance_preempts_the_holders_it_conflicts_with() {
-    let directory = tempfile::tempdir().unwrap();
+    let fs = Arc::new(Memory::new());
     let fake = Fake::new();
-    let service = open(directory.path(), &fake);
+    let service = open(&fs, &fake);
     service.wait_until(ready);
     let mut holder = client(&service);
     holder.acquire(request("ann"), &mut |_| {}).unwrap();
@@ -708,14 +729,14 @@ fn waiting_maintenance_preempts_the_holders_it_conflicts_with() {
             .contains("install fixture software")
     );
     let _maintenance = maintenance.join().unwrap().unwrap();
-    assert!(history(directory.path()).contains("\"preempted-on-request\""));
+    assert!(history(&fs).contains("\"preempted-on-request\""));
 }
 
 #[test]
 fn a_person_preempts_a_lease_and_its_client_hears_why() {
-    let directory = tempfile::tempdir().unwrap();
+    let fs = Arc::new(Memory::new());
     let fake = Fake::new();
-    let service = open(directory.path(), &fake);
+    let service = open(&fs, &fake);
     service.wait_until(ready);
     let mut holder = client(&service);
     let granted = holder.acquire(request("ann"), &mut |_| {}).unwrap();
@@ -732,10 +753,10 @@ fn a_person_preempts_a_lease_and_its_client_hears_why() {
 
 #[test]
 fn divisible_work_is_asked_to_yield_to_a_waiter_with_a_higher_balance() {
-    let directory = tempfile::tempdir().unwrap();
+    let fs = Arc::new(Memory::new());
     let fake = Fake::new();
     let now = Arc::new(AtomicU64::new(START_MS));
-    let service = open_at(directory.path(), &fake, now.clone());
+    let service = open_at(&fs, &fake, now.clone());
     service.wait_until(ready);
     let mut holder = client(&service);
     let divisible = LeaseRequest {
@@ -760,12 +781,12 @@ fn divisible_work_is_asked_to_yield_to_a_waiter_with_a_higher_balance() {
 
 #[test]
 fn a_recovery_past_its_deadline_leaves_the_board_unavailable_and_untouched() {
-    let directory = tempfile::tempdir().unwrap();
+    let fs = Arc::new(Memory::new());
     let fake = Fake::new();
     fake.recovery.close();
     let now = Arc::new(AtomicU64::new(START_MS));
     let service = Service::open_with(
-        oer_tools_lab_arbiter::Arbiter::at(directory.path()).unwrap(),
+        oer_tools_lab_arbiter::Arbiter::at(fs.clone(), ARBITER).unwrap(),
         vec![board(A)],
         fake.clone(),
         Box::new(move || now.load(Ordering::SeqCst)),
@@ -792,17 +813,18 @@ fn a_recovery_past_its_deadline_leaves_the_board_unavailable_and_untouched() {
 
 #[test]
 fn a_grant_the_service_cannot_record_is_refused() {
-    use std::os::unix::fs::PermissionsExt;
-    let directory = tempfile::tempdir().unwrap();
+    let fs = Arc::new(Memory::new());
     let fake = Fake::new();
-    let service = open(directory.path(), &fake);
+    let service = open(&fs, &fake);
     service.wait_until(ready);
-    let mode = |mode| {
-        std::fs::set_permissions(directory.path(), std::fs::Permissions::from_mode(mode)).unwrap()
-    };
-    mode(0o500);
+    // The state's directory refuses a new file, as the kernel refuses one
+    // in a directory the service may not write.
+    fs.fail(
+        oer_tools_os_durable::Operation::CreateNew,
+        Fault::Refuse(Errno::ACCESS),
+    );
     let refused = client(&service).acquire(request("ann"), &mut |_| {});
-    mode(0o700);
+    fs.heal();
     assert_eq!(
         refused.unwrap_err(),
         "the LAB service cannot record its state"
@@ -817,9 +839,9 @@ fn a_grant_the_service_cannot_record_is_refused() {
 #[test]
 fn an_operation_is_a_duplex_stream_for_its_client() {
     use std::io::{Read as _, Write as _};
-    let directory = tempfile::tempdir().unwrap();
+    let fs = Arc::new(Memory::new());
     let fake = Fake::new();
-    let service = open(directory.path(), &fake);
+    let service = open(&fs, &fake);
     service.wait_until(ready);
     let mut holder = client(&service);
     holder.acquire(request("ann"), &mut |_| {}).unwrap();
@@ -833,9 +855,9 @@ fn an_operation_is_a_duplex_stream_for_its_client() {
 
 #[test]
 fn a_joined_command_works_only_with_the_claims_it_joined_for() {
-    let directory = tempfile::tempdir().unwrap();
+    let fs = Arc::new(Memory::new());
     let fake = Fake::new();
-    let service = open(directory.path(), &fake);
+    let service = open(&fs, &fake);
     service.wait_until(ready);
     let mut holder = client(&service);
     let mut lease = request("ann");
@@ -871,9 +893,9 @@ fn a_joined_command_works_only_with_the_claims_it_joined_for() {
 
 #[test]
 fn input_beyond_the_window_flows_by_credit() {
-    let directory = tempfile::tempdir().unwrap();
+    let fs = Arc::new(Memory::new());
     let fake = Fake::new();
-    let service = open(directory.path(), &fake);
+    let service = open(&fs, &fake);
     service.wait_until(ready);
     let mut holder = client(&service);
     holder.acquire(request("ann"), &mut |_| {}).unwrap();
@@ -900,9 +922,9 @@ fn input_beyond_the_window_flows_by_credit() {
 
 #[test]
 fn input_sent_beyond_the_window_fails_the_operation() {
-    let directory = tempfile::tempdir().unwrap();
+    let fs = Arc::new(Memory::new());
     let fake = Fake::new();
-    let service = open(directory.path(), &fake);
+    let service = open(&fs, &fake);
     service.wait_until(ready);
     fake.hardware.close();
     // A client that ignores its credits, frame by frame.
@@ -966,9 +988,9 @@ fn input_sent_beyond_the_window_fails_the_operation() {
 
 #[test]
 fn a_release_answers_once_its_resources_recovered() {
-    let directory = tempfile::tempdir().unwrap();
+    let fs = Arc::new(Memory::new());
     let fake = Fake::new();
-    let service = open(directory.path(), &fake);
+    let service = open(&fs, &fake);
     service.wait_until(ready);
     let mut holder = client(&service);
     holder.acquire(request("ann"), &mut |_| {}).unwrap();
@@ -986,9 +1008,9 @@ fn a_release_answers_once_its_resources_recovered() {
 
 #[test]
 fn a_resource_that_cannot_be_prepared_refuses_the_lease_and_is_recovered_again() {
-    let directory = tempfile::tempdir().unwrap();
+    let fs = Arc::new(Memory::new());
     let fake = Fake::new();
-    let service = open(directory.path(), &fake);
+    let service = open(&fs, &fake);
     service.wait_until(ready);
     let recovered = fake.recoveries.load(Ordering::SeqCst);
     *lock(&fake.prepared) = Err("its power did not come back".to_owned());
@@ -1001,9 +1023,9 @@ fn a_resource_that_cannot_be_prepared_refuses_the_lease_and_is_recovered_again()
 
 #[test]
 fn the_first_operation_after_a_grant_is_never_refused_as_early() {
-    let directory = tempfile::tempdir().unwrap();
+    let fs = Arc::new(Memory::new());
     let fake = Fake::new();
-    let service = open(directory.path(), &fake);
+    let service = open(&fs, &fake);
     service.wait_until(ready);
     fake.preparation.close();
     let opener = OpenOnDrop(&fake.preparation);
@@ -1038,9 +1060,9 @@ impl Drop for OpenOnDrop<'_> {
 #[test]
 fn a_recovery_releases_its_board_before_the_board_is_offered_again() {
     use oer_tools_lab_records::readiness::Readiness;
-    let directory = tempfile::tempdir().unwrap();
+    let fs = Arc::new(Memory::new());
     let fake = Fake::new();
-    let service = open(directory.path(), &fake);
+    let service = open(&fs, &fake);
     service.wait_until(ready);
     let Readiness::Ready { generation } = readiness(&service) else {
         panic!("the board is not ready");
@@ -1082,9 +1104,9 @@ fn a_recovery_releases_its_board_before_the_board_is_offered_again() {
 
 #[test]
 fn an_unread_operation_never_holds_the_replies_behind_it() {
-    let directory = tempfile::tempdir().unwrap();
+    let fs = Arc::new(Memory::new());
     let fake = Fake::new();
-    let service = open(directory.path(), &fake);
+    let service = open(&fs, &fake);
     service.wait_until(ready);
     let mut holder = client(&service);
     holder.acquire(request("ann"), &mut |_| {}).unwrap();
@@ -1097,9 +1119,9 @@ fn an_unread_operation_never_holds_the_replies_behind_it() {
 
 #[test]
 fn a_drain_answers_only_once_every_recovery_returned() {
-    let directory = tempfile::tempdir().unwrap();
+    let fs = Arc::new(Memory::new());
     let fake = Fake::new();
-    let service = open(directory.path(), &fake);
+    let service = open(&fs, &fake);
     service.wait_until(ready);
     let mut holder = client(&service);
     holder.acquire(request("ann"), &mut |_| {}).unwrap();
@@ -1124,11 +1146,11 @@ fn a_drain_answers_only_once_every_recovery_returned() {
 #[test]
 fn a_board_alone_is_granted_and_used_while_the_router_is_unreachable() {
     use oer_tools_lab_records::readiness::{ROUTER, Readiness};
-    let directory = tempfile::tempdir().unwrap();
+    let fs = Arc::new(Memory::new());
     let fake = Fake::new();
     lock(&fake.unavailable).push(ROUTER.to_owned());
     let service = Service::open(
-        oer_tools_lab_arbiter::Arbiter::at(directory.path()).unwrap(),
+        oer_tools_lab_arbiter::Arbiter::at(fs.clone(), ARBITER).unwrap(),
         vec![board(A), ROUTER.to_owned()],
         fake.clone(),
         Box::new(|| START_MS),
@@ -1220,9 +1242,9 @@ fn a_cut_is_reported_with_its_log_its_bytes_and_its_kept_file() {
 
 #[test]
 fn boards_that_could_not_be_read_refuse_the_inventory_and_the_report() {
-    let directory = tempfile::tempdir().unwrap();
+    let fs = Arc::new(Memory::new());
     let fake = Fake::new();
-    let service = open(directory.path(), &fake);
+    let service = open(&fs, &fake);
     let mut client = client(&service);
     assert_eq!(client.inventory(), Ok(Vec::new()));
     let cause = "the host's serial ports could not be enumerated: no udev";

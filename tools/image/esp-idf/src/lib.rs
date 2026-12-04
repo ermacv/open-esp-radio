@@ -217,7 +217,10 @@ fn prepare_tree(parent: Parent, cache: &Path, pins: &[GitPin]) -> Result<(PathBu
             ["submodule", "init", "--quiet", path],
         )?;
         for (artifact, sha256) in &pin.artifacts {
-            let actual = oer_tools_os_durable::sha256_file(&directory.join(artifact))?;
+            let actual = oer_tools_os_durable::sha256_file(
+                &oer_tools_os_durable::Host,
+                &directory.join(artifact),
+            )?;
             if &actual != sha256 {
                 return Err(format!("{path}/{artifact}: sha256 {actual}, pinned {sha256}").into());
             }
@@ -356,7 +359,13 @@ fn unpinned_archives(map: &str, tree: &Path, pins: &[GitPin]) -> Result<Vec<Stri
             .map(|(_, sha256)| sha256.as_str())
             .collect::<Vec<_>>();
         if !digests.is_empty()
-            && !digests.contains(&oer_tools_os_durable::sha256_file(Path::new(&archive))?.as_str())
+            && !digests.contains(
+                &oer_tools_os_durable::sha256_file(
+                    &oer_tools_os_durable::Host,
+                    Path::new(&archive),
+                )?
+                .as_str(),
+            )
         {
             unpinned.push(archive);
         }
@@ -423,14 +432,15 @@ fn project_recipe(pins: &[GitPin], source: &Path, shared: &[PathBuf]) -> Result<
     files.sort();
     let mut text = format!("tree {}\n", tree_name(pins, revision));
     for file in files {
-        let digest = oer_tools_os_durable::sha256_file(&source.join(&file))?;
+        let digest =
+            oer_tools_os_durable::sha256_file(&oer_tools_os_durable::Host, &source.join(&file))?;
         text.push_str(&format!("{digest} {}\n", file.display()));
     }
     let mut shared = shared.to_vec();
     shared.sort();
     for file in shared {
         let path = source.join(&file);
-        let digest = oer_tools_os_durable::sha256_file(&path)
+        let digest = oer_tools_os_durable::sha256_file(&oer_tools_os_durable::Host, &path)
             .map_err(|error| format!("shared file {}: {error}", path.display()))?;
         text.push_str(&format!("{digest} shared {}\n", file.display()));
     }
@@ -585,7 +595,10 @@ idf.py --preview -C "$OER_PROJECT" -B "$OER_BUILD" -DIDF_TARGET="$OER_CHIP" -DSD
             idf_revision: revision.clone(),
             idf_tree: Some(tree.clone()),
             overrides: overrides.clone(),
-            application_sha256: oer_tools_os_durable::sha256_file(&application)?,
+            application_sha256: oer_tools_os_durable::sha256_file(
+                &oer_tools_os_durable::Host,
+                &application,
+            )?,
             application: application.display().to_string(),
             elf: elf.display().to_string(),
             recipe,
@@ -809,7 +822,7 @@ mod tests {
         let digest = |bytes: &[u8]| {
             let path = tree.join("digest");
             std::fs::write(&path, bytes).unwrap();
-            oer_tools_os_durable::sha256_file(&path).unwrap()
+            oer_tools_os_durable::sha256_file(&oer_tools_os_durable::Host, &path).unwrap()
         };
         let pins = [GitPin {
             id: "esp-phy-lib".into(),

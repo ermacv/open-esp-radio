@@ -11,6 +11,8 @@
 
 use std::{path::Path, time::Duration};
 
+use oer_tools_os_durable::FileSystem;
+
 use oer_tools_lab_records::{
     claims::{Claim, conflict, normalize},
     history::{GrantReason, LeaseOutcome, LeaseRecord, OwnerBalance},
@@ -131,10 +133,15 @@ impl Scheduler {
         )
     }
 
-    /// Resume from the state persisted at `path`, a new one when there is
-    /// none (see [`Scheduler::resume`]).
-    pub fn open(path: &Path, stand: Vec<String>, now_ms: u64) -> crate::Result<(Self, Resumed)> {
-        let state = match std::fs::read(path) {
+    /// Resume from the state persisted at `path` of `fs`, a new one when
+    /// there is none (see [`Scheduler::resume`]).
+    pub fn open(
+        fs: &dyn FileSystem,
+        path: &Path,
+        stand: Vec<String>,
+        now_ms: u64,
+    ) -> crate::Result<(Self, Resumed)> {
+        let state = match fs.read(path) {
             Ok(bytes) => {
                 let value: serde_json::Value = serde_json::from_slice(&bytes)?;
                 let schema = value.get("schema").cloned().unwrap_or_default();
@@ -149,9 +156,9 @@ impl Scheduler {
         Ok(Self::resume(state, stand, now_ms))
     }
 
-    /// Persist the state at `path`, atomically.
-    pub fn save(&self, path: &Path) -> crate::Result<()> {
-        oer_tools_os_durable::atomic_write(path, &serde_json::to_vec_pretty(&self.state)?)
+    /// Persist the state at `path` of `fs`, atomically.
+    pub fn save(&self, fs: &dyn FileSystem, path: &Path) -> crate::Result<()> {
+        oer_tools_os_durable::atomic_write(fs, path, &serde_json::to_vec_pretty(&self.state)?)
             .map_err(|error| match error {
                 // Not replaced, or replaced and not known to be durable: either
                 // fails this call.

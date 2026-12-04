@@ -115,7 +115,7 @@ impl Source for Tree<'_> {
     fn read(&mut self, path: &str) -> oer_chips_family_facts::Result<String> {
         let path = self.root.join(path);
         self.inputs
-            .read_to_string(&path)
+            .read_to_string(&oer_tools_os_durable::Host, &path)
             .map_err(|error| format!("cannot read {}: {error}", path.display()).into())
     }
 

@@ -467,7 +467,7 @@ impl StackPolicy {
         inputs: &mut oer_tools_os_durable::inputs::Inputs,
     ) -> Result<Self> {
         let source = inputs
-            .read_to_string(path)
+            .read_to_string(&oer_tools_os_durable::Host, path)
             .map_err(|error| format!("cannot read {}: {error}", path.display()))?;
         let table: toml::Table =
             toml::from_str(&source).map_err(|error| format!("{}: {error}", path.display()))?;
@@ -476,7 +476,7 @@ impl StackPolicy {
                 toml::from_str(&source).map_err(|error| format!("{}: {error}", path.display()))?;
             let base_path = parent(path).join(&extension.extends);
             let base_source = inputs
-                .read_to_string(&base_path)
+                .read_to_string(&oer_tools_os_durable::Host, &base_path)
                 .map_err(|error| format!("cannot read {}: {error}", base_path.display()))?;
             if toml::from_str::<toml::Table>(&base_source)
                 .is_ok_and(|base| base.contains_key("extends"))
@@ -1131,7 +1131,7 @@ mod tests {
         for path in layers.into_iter().chain([policy, base]) {
             assert_eq!(
                 digests[&path],
-                oer_tools_os_durable::sha256_file(&path).unwrap()
+                oer_tools_os_durable::sha256_file(&oer_tools_os_durable::Host, &path).unwrap()
             );
         }
     }

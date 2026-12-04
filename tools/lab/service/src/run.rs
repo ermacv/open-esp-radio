@@ -78,7 +78,7 @@ fn time_or_cause(
 pub fn serve(parent: oer_tools_os_process::Parent, root: PathBuf) -> Result<()> {
     let handed = activated()?;
     let _signals = oer_tools_os_process::install_signal_handlers()?;
-    let arbiter = Arbiter::open()?;
+    let arbiter = Arbiter::open(Arc::new(oer_tools_os_durable::Host))?;
     let instance = FileLock::try_acquire(
         &arbiter.directory().join("service.lock"),
         Mode::Exclusive,

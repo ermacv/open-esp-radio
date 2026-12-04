@@ -134,7 +134,7 @@ impl Session {
         let root = oer_tools_repository_checkout::Checkout::discover("HIL scenario")?.root;
         // Read before the build: the images are built from this checkout.
         let source = crate::source::Source::read(parent, &root)?;
-        let stand = Stand::load(&oer_tools_lab_model::path()?)?;
+        let stand = Stand::load(&oer_tools_os_durable::Host, &oer_tools_lab_model::path()?)?;
         let (boards, owner) = resolve(&stand, scenario, selection, || {
             Ok(oer_tools_lab_client::owner::from_environment()?.to_string())
         })?;

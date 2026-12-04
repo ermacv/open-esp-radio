@@ -494,6 +494,7 @@ pub(crate) fn apply_outcome(
         return Ok(());
     }
     oer_tools_os_durable::atomic_json(
+        &oer_tools_os_durable::Host,
         &bundle.path(oer_tools_image_bundle::files::CHECKS),
         &bundle.checks,
     )

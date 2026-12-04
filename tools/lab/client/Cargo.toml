@@ -18,7 +18,7 @@ serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 
 [dev-dependencies]
-tempfile = { workspace = true }
+oer-tools-os-durable = { path = "../../os/durable", features = ["test-support"] }
 
 [features]
 # What the service's own tests need of a client: a raw request, and a

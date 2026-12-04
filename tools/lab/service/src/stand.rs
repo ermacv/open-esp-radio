@@ -145,7 +145,7 @@ impl StandDrivers {
     }
 
     fn stand(&self) -> Result<Stand> {
-        Stand::load(&self.stand_file).map_err(text)
+        Stand::load(&oer_tools_os_durable::Host, &self.stand_file).map_err(text)
     }
 
     /// The owner of the board with `mac`.

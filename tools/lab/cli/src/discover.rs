@@ -43,7 +43,7 @@ pub(crate) fn stand(
             blink: Some(target),
             ..
         } => {
-            let stand = Stand::load(&path)?;
+            let stand = Stand::load(&oer_tools_os_durable::Host, &path)?;
             let (hub, port) = blink(&stand, &target, owner()?)?;
             println!(
                 "{}:{port} was off for {} s",
@@ -58,7 +58,7 @@ pub(crate) fn stand(
             // The ROM prints its reset reason before the board's own USB
             // enumerates; the board leaving USB, returning and reading a
             // power-on reset through its JTAG is the proof.
-            let stand = Stand::load(&path)?;
+            let stand = Stand::load(&oer_tools_os_durable::Host, &path)?;
             let after =
                 verify_power(&stand, &board, owner()?).map_err(|why| format!("{board}: {why}"))?;
             println!(
@@ -68,7 +68,7 @@ pub(crate) fn stand(
             );
         }
         StandCli::Discover { .. } => {
-            let stand = Stand::load(&path)?;
+            let stand = Stand::load(&oer_tools_os_durable::Host, &path)?;
             print!("{}", discover::describe(&stand, &discover::report(&stand)?));
         }
         StandCli::Doctor => {

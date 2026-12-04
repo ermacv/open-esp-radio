@@ -241,15 +241,15 @@ fn the_whole_stand_waits_for_every_resource() {
 
 #[test]
 fn a_restart_ends_held_leases_and_recovers_their_resources_first() {
-    let directory = tempfile::tempdir().unwrap();
-    let path = directory.path().join("state.json");
+    let fs = oer_tools_os_durable::Memory::new();
+    let path = std::path::Path::new("/arbiter/state.json");
     let mut scheduler = ready();
     let held = scheduler.enqueue(queued("ann", vec![Claim::board(&A[6..])]), 1);
     grant(&mut scheduler);
     scheduler.enqueue(queued("bob", vec![Claim::board(&B[6..])]), 2);
-    scheduler.save(&path).unwrap();
+    scheduler.save(&fs, path).unwrap();
 
-    let (mut scheduler, resumed) = Scheduler::open(&path, stand(), NOW + 5000).unwrap();
+    let (mut scheduler, resumed) = Scheduler::open(&fs, path, stand(), NOW + 5000).unwrap();
     assert_eq!(resumed.abandoned.len(), 1);
     assert_eq!(resumed.abandoned[0].id, held);
     assert_eq!(resumed.abandoned[0].outcome, LeaseOutcome::Abandoned);
@@ -269,8 +269,8 @@ fn a_restart_ends_held_leases_and_recovers_their_resources_first() {
 
 #[test]
 fn a_restart_runs_an_unfinished_recovery_again_under_a_new_generation() {
-    let directory = tempfile::tempdir().unwrap();
-    let path = directory.path().join("state.json");
+    let fs = oer_tools_os_durable::Memory::new();
+    let path = std::path::Path::new("/arbiter/state.json");
     let mut scheduler = ready();
     let first = scheduler.enqueue(queued("ann", vec![Claim::board(&A[6..])]), 1);
     grant(&mut scheduler);
@@ -279,9 +279,9 @@ fn a_restart_runs_an_unfinished_recovery_again_under_a_new_generation() {
         .unwrap()
         .recoveries
         .remove(0);
-    scheduler.save(&path).unwrap();
+    scheduler.save(&fs, path).unwrap();
 
-    let (mut scheduler, resumed) = Scheduler::open(&path, stand(), NOW).unwrap();
+    let (mut scheduler, resumed) = Scheduler::open(&fs, path, stand(), NOW).unwrap();
     assert!(resumed.abandoned.is_empty());
     let after = resumed
         .recoveries
@@ -297,11 +297,37 @@ fn a_restart_runs_an_unfinished_recovery_again_under_a_new_generation() {
 
 #[test]
 fn a_state_of_another_schema_is_refused() {
-    let directory = tempfile::tempdir().unwrap();
-    let path = directory.path().join("state.json");
-    std::fs::write(&path, br#"{"schema": 1}"#).unwrap();
-    let error = Scheduler::open(&path, stand(), NOW).unwrap_err();
+    let fs = oer_tools_os_durable::Memory::new();
+    let path = std::path::Path::new("/arbiter/state.json");
+    fs.put(path, br#"{"schema": 1}"#).unwrap();
+    let error = Scheduler::open(&fs, path, stand(), NOW).unwrap_err();
     assert!(error.to_string().contains("schema 1"), "{error}");
+}
+
+#[test]
+fn a_state_that_cannot_be_read_or_saved_is_an_error_and_the_saved_one_stays() {
+    use oer_tools_os_durable::{Errno, Fault, Operation};
+    let fs = oer_tools_os_durable::Memory::new();
+    let path = std::path::Path::new("/arbiter/state.json");
+    let (scheduler, _) = Scheduler::open(&fs, path, stand(), NOW).unwrap();
+    scheduler.save(&fs, path).unwrap();
+    let saved = fs.read(path).unwrap();
+    // A state that cannot be read is never taken for a new one.
+    fs.fail(Operation::Read, Fault::Refuse(Errno::ACCESS));
+    let error = Scheduler::open(&fs, path, stand(), NOW).unwrap_err();
+    let error = error.downcast_ref::<std::io::Error>().unwrap();
+    assert_eq!(error.raw_os_error(), Some(Errno::ACCESS.raw_os_error()));
+    fs.heal();
+    // A save refused before its rename leaves the saved state.
+    let (mut changed, _) = Scheduler::open(&fs, path, stand(), NOW).unwrap();
+    changed.enqueue(queued("ann", vec![Claim::board(&A[6..])]), 1);
+    fs.fail(Operation::Rename, Fault::Refuse(Errno::NOSPC));
+    assert!(changed.save(&fs, path).is_err());
+    assert_eq!(fs.read(path).unwrap(), saved);
+    fs.heal();
+    changed.save(&fs, path).unwrap();
+    fs.crash();
+    assert_ne!(fs.read(path).unwrap(), saved);
 }
 
 #[test]
@@ -341,8 +367,8 @@ fn a_merged_owner_keeps_one_balance() {
 
 #[test]
 fn a_restart_confirms_ready_resources_again_and_leaves_unavailable_ones() {
-    let directory = tempfile::tempdir().unwrap();
-    let path = directory.path().join("state.json");
+    let fs = oer_tools_os_durable::Memory::new();
+    let path = std::path::Path::new("/arbiter/state.json");
     let mut scheduler = ready();
     let b = scheduler.release(B);
     assert!(b.is_none());
@@ -360,8 +386,8 @@ fn a_restart_confirms_ready_resources_again_and_leaves_unavailable_ones() {
             emission: Emission::Unknown,
         },
     );
-    scheduler.save(&path).unwrap();
-    let (scheduler, resumed) = Scheduler::open(&path, stand(), NOW).unwrap();
+    scheduler.save(&fs, path).unwrap();
+    let (scheduler, resumed) = Scheduler::open(&fs, path, stand(), NOW).unwrap();
     let resources = resumed
         .recoveries
         .iter()

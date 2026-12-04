@@ -323,6 +323,11 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 /// The service's time, in Unix milliseconds.
 pub type Clock = Box<dyn Fn() -> u64 + Send + Sync>;
 
+/// The wall-clock time `clock` reads, for the names of the records it keeps.
+fn wall(clock: &Clock) -> std::time::SystemTime {
+    std::time::UNIX_EPOCH + std::time::Duration::from_millis(clock())
+}
+
 /// A running service.
 #[derive(Clone)]
 pub struct Service {
@@ -432,12 +437,13 @@ impl Service {
     ) -> oer_tools_lab_arbiter::Result<Self> {
         let state_path = arbiter.state_path();
         let history_path = arbiter.history_path();
-        let (scheduler, resumed) = Scheduler::open(&state_path, stand, clock())?;
-        scheduler.save(&state_path)?;
+        let fs = arbiter.fs();
+        let (scheduler, resumed) = Scheduler::open(fs, &state_path, stand, clock())?;
+        scheduler.save(fs, &state_path)?;
         for record in &resumed.abandoned {
             report_cut(
                 &history_path,
-                oer_tools_lab_arbiter::history::append(&history_path, record)?,
+                oer_tools_lab_arbiter::history::append(fs, &history_path, record, wall(&clock))?,
             );
         }
         let service = Self {
@@ -713,9 +719,11 @@ impl Service {
                 inner.scheduler.merge_owner(&old, &new);
                 self.persist(&inner);
                 match oer_tools_lab_arbiter::history::rename_owner(
+                    self.shared.arbiter.fs(),
                     &self.shared.history_path,
                     &old,
                     &new,
+                    wall(&self.shared.clock),
                 ) {
                     Ok(repair) => {
                         report_cut(&self.shared.history_path, repair);
@@ -852,8 +860,11 @@ impl Service {
             .clone()
             .map(|reason| (request.owner.clone(), reason));
         let divisible = request.divisible;
-        let history =
-            oer_tools_lab_arbiter::history::read(&self.shared.history_path).unwrap_or_default();
+        let history = oer_tools_lab_arbiter::history::read(
+            self.shared.arbiter.fs(),
+            &self.shared.history_path,
+        )
+        .unwrap_or_default();
         let estimate_secs =
             oer_tools_lab_arbiter::estimate(&request.work, &request.scenarios, &history)
                 .0
@@ -1110,7 +1121,12 @@ impl Service {
             return;
         };
         self.persist(inner);
-        match oer_tools_lab_arbiter::history::append(&self.shared.history_path, &ended.record) {
+        match oer_tools_lab_arbiter::history::append(
+            self.shared.arbiter.fs(),
+            &self.shared.history_path,
+            &ended.record,
+            wall(&self.shared.clock),
+        ) {
             Ok(repair) => report_cut(&self.shared.history_path, repair),
             Err(error) => eprintln!("lab-service: cannot record lease #{lease}: {error}"),
         }
@@ -1433,7 +1449,10 @@ impl Service {
 
     /// Persist the scheduler state; false, reported, when it failed.
     fn persist(&self, inner: &Inner) -> bool {
-        match inner.scheduler.save(&self.shared.state_path) {
+        match inner
+            .scheduler
+            .save(self.shared.arbiter.fs(), &self.shared.state_path)
+        {
             Ok(()) => true,
             Err(error) => {
                 eprintln!("lab-service: cannot persist its state: {error}");
