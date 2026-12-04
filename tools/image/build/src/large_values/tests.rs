@@ -563,3 +563,38 @@ fn a_fresh_build_renders_the_report_of_its_first_build() {
     assert_eq!(rendered(&fresh), (json, text.clone()));
     assert!(text.contains("external::generic::<[u8; 8192]>"), "{text}");
 }
+
+#[test]
+fn the_workspace_is_its_members_and_the_build_directory_cargo_names() {
+    let view = View::default();
+    let member = Path::new("/repository/tools/member/Cargo.toml");
+    let external = Path::new("/repository/external/Cargo.toml");
+    view.file(member, b"", 1);
+    view.file(external, b"", 1);
+    // `cargo metadata --no-deps` lists a path dependency below the root
+    // among the packages, but not among the workspace's members.
+    let stdout = serde_json::json!({
+        "packages": [
+            { "id": "path+file:///repository/tools/member#0.1.0", "name": "member",
+              "manifest_path": member },
+            { "id": "path+file:///repository/external#0.1.0", "name": "external",
+              "manifest_path": external },
+        ],
+        "workspace_members": ["path+file:///repository/tools/member#0.1.0"],
+        "build_directory": "/build",
+        "target_directory": "/cache",
+    })
+    .to_string();
+    let found = workspace(&view, stdout.as_bytes()).unwrap();
+    let names = found
+        .packages
+        .iter()
+        .map(|package| (package.name.as_str(), package.manifest_path.as_path()))
+        .collect::<Vec<_>>();
+    assert_eq!(names, [("member", member)]);
+    assert_eq!(found.build_directory, Path::new("/build"));
+    // A member's manifest the view cannot resolve is refused, not kept.
+    view.remove(member);
+    assert!(workspace(&view, stdout.as_bytes()).is_err());
+    assert!(workspace(&view, b"not metadata").is_err());
+}

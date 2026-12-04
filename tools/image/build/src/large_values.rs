@@ -96,13 +96,10 @@ struct Workspace {
     build_directory: PathBuf,
 }
 
-fn workspace(parent: Parent, root: &Path, cache: &Path) -> Result<Workspace> {
-    #[derive(Deserialize)]
-    struct Metadata {
-        packages: Vec<Package>,
-        workspace_members: BTreeSet<String>,
-        build_directory: PathBuf,
-    }
+/// What `cargo metadata` prints for the workspace at `root` with the target
+/// directory `cache`: a thin line, held by no test (what it prints is
+/// tested as data by [`workspace`]).
+fn metadata(parent: Parent, root: &Path, cache: &Path) -> Result<Vec<u8>> {
     let output = crate::output(
         parent,
         crate::cargo::command(parent)
@@ -126,13 +123,26 @@ fn workspace(parent: Parent, root: &Path, cache: &Path) -> Result<Workspace> {
         )
         .into());
     }
-    let metadata: Metadata = serde_json::from_slice(&output.stdout)?;
+    Ok(output.stdout)
+}
+
+/// The workspace `cargo metadata` printed as `stdout`: its members alone,
+/// each manifest by its canonical path in `cache`'s view, and the build
+/// directory.
+fn workspace(cache: &impl Cache, stdout: &[u8]) -> Result<Workspace> {
+    #[derive(Deserialize)]
+    struct Metadata {
+        packages: Vec<Package>,
+        workspace_members: BTreeSet<String>,
+        build_directory: PathBuf,
+    }
+    let metadata: Metadata = serde_json::from_slice(stdout)?;
     let packages = metadata
         .packages
         .into_iter()
         .filter(|package| metadata.workspace_members.contains(&package.id))
         .map(|mut package| {
-            package.manifest_path = package.manifest_path.canonicalize()?;
+            package.manifest_path = cache.canonical(&package.manifest_path)?;
             Ok(package)
         })
         .collect::<Result<_>>()?;
@@ -152,7 +162,7 @@ pub(crate) fn configure(
     limit: u64,
 ) -> Result<()> {
     let binary = crate::compiler::build_host_tool(parent, root, target, BINARY, BINARY)?;
-    let manifests: Vec<_> = workspace(parent, root, target)?
+    let manifests: Vec<_> = workspace(&HostCache, &metadata(parent, root, target)?)?
         .packages
         .into_iter()
         .map(|package| package.manifest_path)
@@ -330,7 +340,7 @@ impl Collector {
                     .map(|value| value.to_string_lossy().into_owned())
             })
         };
-        let workspace = workspace(parent, root, cache)?;
+        let workspace = workspace(&HostCache, &metadata(parent, root, cache)?)?;
         Ok(Self {
             packages: workspace
                 .packages
