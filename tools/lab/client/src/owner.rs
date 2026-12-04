@@ -9,11 +9,11 @@
 
 use std::{
     collections::BTreeMap,
-    fs,
     path::{Path, PathBuf},
 };
 
 use oer_tools_lab_records::owner::Owner;
+use oer_tools_os_durable::{FileSystem, Host, Kind, jsonl::Durability};
 use oer_tools_os_process::lock::{FileLock, Mode, Moved, Released};
 use serde::{Deserialize, Serialize};
 
@@ -46,27 +46,41 @@ struct Registry {
     checkouts: BTreeMap<PathBuf, Owner>,
 }
 
-/// The registry of every checkout's owner.
-#[derive(Clone, Debug)]
-pub struct Owners {
+/// The registry of every checkout's owner, in a file system.
+#[derive(Clone)]
+pub struct Owners<'a> {
+    fs: &'a dyn FileSystem,
     path: PathBuf,
 }
 
-impl Owners {
-    /// The registry in `path`: a test's own.
-    pub fn at(path: impl Into<PathBuf>) -> Self {
-        Self { path: path.into() }
+impl std::fmt::Debug for Owners<'_> {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("Owners")
+            .field("path", &self.path)
+            .finish_non_exhaustive()
+    }
+}
+
+impl<'a> Owners<'a> {
+    /// The registry in `path` of `fs`.
+    pub fn at(fs: &'a dyn FileSystem, path: impl Into<PathBuf>) -> Self {
+        Self {
+            fs,
+            path: path.into(),
+        }
     }
 
-    /// The stand's registry, `owners.json` in its state directory.
-    pub fn open() -> Result<Self> {
+    /// The stand's registry, `owners.json` in its state directory of `fs`.
+    pub fn open(fs: &'a dyn FileSystem) -> Result<Self> {
         Ok(Self::at(
+            fs,
             oer_tools_lab_model::paths::arbiter()?.join("owners.json"),
         ))
     }
 
     fn registry(&self) -> Result<Registry> {
-        match fs::read(&self.path) {
+        match self.fs.read(&self.path) {
             Ok(bytes) => Ok(serde_json::from_slice(&bytes)?),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Registry::default()),
             Err(error) => Err(error.into()),
@@ -75,46 +89,59 @@ impl Owners {
 
     /// Register `owner` as the owner of the checkout at `checkout`. The
     /// registration stands once written; the release of the registry's lock
-    /// answers beside it, for the caller to report.
+    /// answers beside it, for the caller to report. The lock is the host's.
     pub fn set(&self, checkout: &Path, owner: Owner) -> Result<Released> {
-        let checkout = checkout.canonicalize()?;
+        let checkout = self.fs.canonicalize(checkout)?;
         if let Some(parent) = self.path.parent() {
-            oer_tools_os_durable::create_directories(parent)?;
+            oer_tools_os_durable::create_directories(self.fs, parent, Durability::Synced)?;
         }
         let lock = FileLock::acquire(
             &self.path.with_extension("lock"),
             Mode::Exclusive,
             Moved::Variables(&oer_tools_lab_model::paths::ARBITER_VARIABLES),
         )?;
-        let mut registry = self.registry()?;
-        registry.schema = 1;
-        registry.checkouts.insert(checkout, owner);
-        oer_tools_os_durable::atomic_write(&self.path, &serde_json::to_vec_pretty(&registry)?)
-            .map_err(|error| match error {
-                // Not replaced, or replaced and not known to be durable: either
-                // fails this call.
-                error @ (oer_tools_os_durable::ReplaceError::NotReplaced(_)
-                | oer_tools_os_durable::ReplaceError::NotKnownDurable(_)) => {
-                    Box::<dyn std::error::Error + Send + Sync>::from(error)
-                }
-            })?;
+        self.register(checkout, owner)?;
         Ok(lock.release_beside())
     }
 
-    /// The registered checkouts that still exist.
+    /// Add `checkout`, canonical, and its `owner` to the registry. The
+    /// caller holds the registry's lock.
+    fn register(&self, checkout: PathBuf, owner: Owner) -> Result<()> {
+        let mut registry = self.registry()?;
+        registry.schema = 1;
+        registry.checkouts.insert(checkout, owner);
+        oer_tools_os_durable::atomic_write(
+            self.fs,
+            &self.path,
+            &serde_json::to_vec_pretty(&registry)?,
+        )
+        .map_err(|error| match error {
+            // Not replaced, or replaced and not known to be durable: either
+            // fails this call.
+            error @ (oer_tools_os_durable::ReplaceError::NotReplaced(_)
+            | oer_tools_os_durable::ReplaceError::NotKnownDurable(_)) => {
+                Box::<dyn std::error::Error + Send + Sync>::from(error)
+            }
+        })?;
+        Ok(())
+    }
+
+    /// The registered checkouts that are still directories. A checkout that
+    /// cannot be looked at is an error, never gone.
     pub fn checkouts(&self) -> Result<Vec<PathBuf>> {
-        Ok(self
-            .registry()?
-            .checkouts
-            .into_keys()
-            .filter(|checkout| checkout.is_dir())
-            .collect())
+        let mut checkouts = Vec::new();
+        for checkout in self.registry()?.checkouts.into_keys() {
+            if self.fs.kind(&checkout)? == Some(Kind::Directory) {
+                checkouts.push(checkout);
+            }
+        }
+        Ok(checkouts)
     }
 
     /// The owner registered for the checkout containing `directory`, the
     /// innermost one when checkouts nest.
     pub fn of(&self, directory: &Path) -> Result<Option<Owner>> {
-        let directory = directory.canonicalize()?;
+        let directory = self.fs.canonicalize(directory)?;
         Ok(self
             .registry()?
             .checkouts
@@ -141,7 +168,7 @@ pub fn resolve(
     }) {
         return Ok(Owner::new(owner.trim())?);
     }
-    let owners = Owners::open()?;
+    let owners = Owners::open(&Host)?;
     if let Some(owner) = owners.of(root)? {
         return Ok(owner);
     }
@@ -176,7 +203,9 @@ fn checkout_of_common_dir(common: &Path) -> Option<PathBuf> {
 /// The owner registered for the checkout this process runs in.
 pub fn of_current_checkout() -> Result<Owner> {
     let directory = std::env::current_dir()?;
-    Ok(Owners::open()?.of(&directory)?.ok_or(NoOwner(directory))?)
+    Ok(Owners::open(&Host)?
+        .of(&directory)?
+        .ok_or(NoOwner(directory))?)
 }
 
 /// The owner [`OWNER_ENV`] names, else the checkout's registered one.
@@ -193,20 +222,93 @@ pub fn from_environment() -> Result<Owner> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use oer_tools_os_durable::{Errno, Fault, Memory, Operation};
 
     #[test]
     fn a_checkout_names_its_owner_for_every_directory_inside_it() {
-        let directory = tempfile::tempdir().unwrap();
-        let owners = Owners::at(directory.path().join("arbiter/owners.json"));
-        let checkout = directory.path().join("checkout");
-        fs::create_dir_all(checkout.join("hil/host")).unwrap();
-        assert_eq!(owners.of(&checkout).unwrap(), None);
-        let released = owners.set(&checkout, Owner::new("wifi").unwrap()).unwrap();
-        assert!(matches!(released, Released::Unlocked));
+        let fs = Memory::new();
+        let owners = Owners::at(&fs, "/state/arbiter/owners.json");
+        let checkout = Path::new("/src/checkout");
+        fs.put(&checkout.join("hil/host/file"), b"").unwrap();
+        assert_eq!(owners.of(checkout).unwrap(), None);
+        owners
+            .register(
+                fs.canonicalize(checkout).unwrap(),
+                Owner::new("wifi").unwrap(),
+            )
+            .unwrap();
         assert_eq!(
             owners.of(&checkout.join("hil/host")).unwrap(),
             Some(Owner::new("wifi").unwrap())
         );
-        assert_eq!(owners.of(directory.path()).unwrap(), None);
+        // A directory named through `..` is the one it names.
+        assert_eq!(
+            owners
+                .of(Path::new("/src/checkout/hil/../hil/host"))
+                .unwrap(),
+            Some(Owner::new("wifi").unwrap())
+        );
+        // And one that leaves the checkout through `..` is outside it.
+        fs.put(Path::new("/src/other/file"), b"").unwrap();
+        assert_eq!(
+            owners.of(Path::new("/src/checkout/../other")).unwrap(),
+            None
+        );
+        assert_eq!(owners.of(Path::new("/src")).unwrap(), None);
+        assert_eq!(owners.checkouts().unwrap(), [checkout]);
+    }
+
+    #[test]
+    fn the_innermost_registered_checkout_owns_a_directory() {
+        let fs = Memory::new();
+        let owners = Owners::at(&fs, "/state/arbiter/owners.json");
+        fs.put(Path::new("/src/outer/inner/file"), b"").unwrap();
+        owners
+            .register(PathBuf::from("/src/outer"), Owner::new("outer").unwrap())
+            .unwrap();
+        owners
+            .register(
+                PathBuf::from("/src/outer/inner"),
+                Owner::new("inner").unwrap(),
+            )
+            .unwrap();
+        assert_eq!(
+            owners.of(Path::new("/src/outer/inner")).unwrap(),
+            Some(Owner::new("inner").unwrap())
+        );
+        assert_eq!(
+            owners.of(Path::new("/src/outer")).unwrap(),
+            Some(Owner::new("outer").unwrap())
+        );
+    }
+
+    #[test]
+    fn a_registry_that_cannot_be_read_is_refused_and_a_gone_checkout_is_left_out() {
+        let fs = Memory::new();
+        let owners = Owners::at(&fs, "/state/arbiter/owners.json");
+        owners
+            .register(PathBuf::from("/src/gone"), Owner::new("wifi").unwrap())
+            .unwrap();
+        assert!(owners.checkouts().unwrap().is_empty());
+        fs.fail(Operation::Read, Fault::Refuse(Errno::ACCESS));
+        let error = owners.checkouts().unwrap_err();
+        let error = error.downcast_ref::<std::io::Error>().unwrap();
+        assert_eq!(error.raw_os_error(), Some(Errno::ACCESS.raw_os_error()));
+    }
+
+    #[test]
+    fn a_checkout_that_cannot_be_looked_at_is_refused_not_gone() {
+        let fs = Memory::new();
+        let owners = Owners::at(&fs, "/state/arbiter/owners.json");
+        fs.put(Path::new("/src/checkout/file"), b"").unwrap();
+        owners
+            .register(PathBuf::from("/src/checkout"), Owner::new("wifi").unwrap())
+            .unwrap();
+        fs.fail(Operation::Metadata, Fault::Refuse(Errno::ACCESS));
+        let error = owners.checkouts().unwrap_err();
+        let error = error.downcast_ref::<std::io::Error>().unwrap();
+        assert_eq!(error.raw_os_error(), Some(Errno::ACCESS.raw_os_error()));
+        fs.heal();
+        assert_eq!(owners.checkouts().unwrap(), [Path::new("/src/checkout")]);
     }
 }

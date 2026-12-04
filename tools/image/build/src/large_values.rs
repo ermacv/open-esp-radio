@@ -100,7 +100,7 @@ pub(crate) fn configure(
         .env("OER_LARGE_VALUES_LIMIT", limit.to_string())
         .env(
             "OER_LARGE_VALUES_DRIVER_ID",
-            oer_tools_os_durable::sha256_file(&binary)?,
+            oer_tools_os_durable::sha256_file(&oer_tools_os_durable::Host, &binary)?,
         );
     Ok(())
 }
@@ -319,7 +319,8 @@ impl Collector {
             format!("lib{name}-")
         };
         let mut copies = Vec::new();
-        let selected_digest = oer_tools_os_durable::sha256_file(selected)?;
+        let selected_digest =
+            oer_tools_os_durable::sha256_file(&oer_tools_os_durable::Host, selected)?;
         for entry in fs::read_dir(&deps)? {
             let path = entry?.path();
             let Some(stem) = path.file_stem().and_then(|stem| stem.to_str()) else {
@@ -334,7 +335,9 @@ impl Collector {
                 {
                     return Ok(path);
                 }
-                if selected_digest == oer_tools_os_durable::sha256_file(&path)? {
+                if selected_digest
+                    == oer_tools_os_durable::sha256_file(&oer_tools_os_durable::Host, &path)?
+                {
                     copies.push(path);
                 }
             }
@@ -378,7 +381,8 @@ impl Collector {
         }
         let report = self.validate(&sidecar, manifest)?;
         if let Some(binary) = &artifact.executable
-            && report["binary_sha256"] != oer_tools_os_durable::sha256_file(binary)?
+            && report["binary_sha256"]
+                != oer_tools_os_durable::sha256_file(&oer_tools_os_durable::Host, binary)?
         {
             return Err("binary compiler facts do not match the ELF".into());
         }

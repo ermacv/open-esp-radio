@@ -327,6 +327,7 @@ impl Store {
         // The replacement creates the receipts' directory, each new link
         // synced.
         oer_tools_os_durable::atomic_json(
+            &oer_tools_os_durable::Host,
             &self.path(device),
             &File {
                 schema: SCHEMA,

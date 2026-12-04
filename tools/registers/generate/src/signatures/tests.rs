@@ -60,7 +60,8 @@ fn inspect(options: &Options, names: &[&str], output: &Path) -> headers::Finding
         );
         assert_eq!(
             recorded.header_sha256,
-            oer_tools_os_durable::sha256_file(&request.header).unwrap(),
+            oer_tools_os_durable::sha256_file(&oer_tools_os_durable::Host, &request.header)
+                .unwrap(),
             "{}: {relative} was recorded from another text",
             case.name
         );
@@ -139,8 +140,11 @@ fn compiler_resolves_typedefs_pointers_and_rv32_wide_argument_words() {
     );
     assert_eq!(
         r.signatures["wide"].sha256,
-        oer_tools_os_durable::sha256_file(&root.path().join("components/api/include/api.h"))
-            .unwrap()
+        oer_tools_os_durable::sha256_file(
+            &oer_tools_os_durable::Host,
+            &root.path().join("components/api/include/api.h")
+        )
+        .unwrap()
     );
 }
 

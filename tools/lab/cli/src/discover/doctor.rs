@@ -30,7 +30,7 @@ fn check(name: &'static str, result: Result<()>) -> Check {
 /// Every check of the host of the repository at `root` with the stand file
 /// at `path`; `nmcli` starts under `parent`.
 pub fn doctor(parent: oer_tools_os_process::Parent, root: &Path, path: &Path) -> Vec<Check> {
-    let stand = Stand::load(path);
+    let stand = Stand::load(&oer_tools_os_durable::Host, path);
     let stand_check = match &stand {
         Ok(stand) => oer_tools_chip_profile::Profile::all(root)
             .map_err(|error| error.to_string().into())

@@ -8,13 +8,15 @@ repository.workspace = true
 publish = false
 description = "Durable host files: atomic replacement, content digests, timestamps and the user's state directories"
 
+[features]
+# The file system in memory (`Memory`) other packages' tests pass.
+test-support = []
+
 [dependencies]
+rustix = { workspace = true, features = ["std"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = { workspace = true }
-
-[dev-dependencies]
-tempfile = { workspace = true }
 
 [lints]
 workspace = true

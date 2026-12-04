@@ -33,7 +33,7 @@ pub fn root() -> Result<PathBuf> {
 /// The stand board `selector` names, which this tool may reset and write.
 fn board(selector: &str) -> Result<stand::Board> {
     let path = stand::path()?;
-    let stand = stand::Stand::load(&path)?;
+    let stand = stand::Stand::load(&oer_tools_os_durable::Host, &path)?;
     let board = stand.board(selector).cloned().ok_or_else(|| {
         format!(
             "the stand file {} has no board `{selector}`",

@@ -1,7 +1,7 @@
 //! Bind the placement record to the final ELF and every byte of its analysis.
 
 use crate::Result;
-use oer_tools_os_durable::{inputs::Inputs, sha256_file};
+use oer_tools_os_durable::{Host, inputs::Inputs, sha256_file};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
@@ -19,8 +19,8 @@ pub struct Fingerprint {
 impl Fingerprint {
     pub(super) fn capture(elf: &Path, linker: &Path, inputs: Inputs) -> Result<Self> {
         Ok(Self {
-            elf_sha256: sha256_file(elf)?,
-            linker_sha256: sha256_file(linker)?,
+            elf_sha256: sha256_file(&Host, elf)?,
+            linker_sha256: sha256_file(&Host, linker)?,
             inputs: inputs.into_digests(),
         })
     }
@@ -42,7 +42,7 @@ impl Fingerprint {
                     .map(|(path, digest)| (path.as_path(), digest)),
             )
         {
-            match sha256_file(path) {
+            match sha256_file(&Host, path) {
                 Ok(digest) if &digest == expected => {}
                 Ok(_) => return Ok(false),
                 Err(error)
@@ -85,7 +85,7 @@ mod tests {
         }
         let mut inputs = Inputs::tracked();
         for path in &paths[2..] {
-            inputs.read(path).unwrap();
+            inputs.read(&Host, path).unwrap();
         }
         let record = Fingerprint::capture(&paths[0], &paths[1], inputs).unwrap();
         let matches = || record.matches(&paths[0], &paths[2], &paths[1]).unwrap();

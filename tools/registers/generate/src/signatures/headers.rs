@@ -824,7 +824,10 @@ pub(super) fn record_cases(
                     "{version}: {relative}, {} stage; the nodes the stage decides on",
                     request.stage
                 ),
-                header_sha256: oer_tools_os_durable::sha256_file(&request.header)?,
+                header_sha256: oer_tools_os_durable::sha256_file(
+                    &oer_tools_os_durable::Host,
+                    &request.header,
+                )?,
                 extra: request.extra.clone(),
                 tree: match &tree {
                     Ok(tree) => Some(reduce(tree, request.stage, &names, &compiler.root)?),

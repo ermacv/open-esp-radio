@@ -25,6 +25,7 @@ serde_json = { workspace = true }
 
 [dev-dependencies]
 oer-tools-lab-client = { path = "../client", features = ["testing"] }
+oer-tools-os-durable = { path = "../../os/durable", features = ["test-support"] }
 tempfile = { workspace = true }
 
 [lints]

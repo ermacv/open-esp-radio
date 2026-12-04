@@ -240,9 +240,11 @@ impl Image {
             &rom.elf,
             inputs,
         )?;
-        let rom_elf = inputs.read(&rom_path)?;
+        let rom_elf = inputs.read(&oer_tools_os_durable::Host, &rom_path)?;
         let summaries = match &rom.summaries {
-            Some(path) => parse_summaries(&inputs.read_to_string(&root.join(path))?)?,
+            Some(path) => parse_summaries(
+                &inputs.read_to_string(&oer_tools_os_durable::Host, &root.join(path))?,
+            )?,
             None => Vec::new(),
         };
         let contract = match (&profile.facts.memory, &profile.facts.interrupts) {

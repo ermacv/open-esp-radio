@@ -152,7 +152,7 @@ impl Summary {
             let relative = path.strip_prefix(&spec.root)?;
             stack_policy_sources.insert(
                 relative.to_string_lossy().into_owned(),
-                oer_tools_os_durable::sha256_file(&path)?,
+                oer_tools_os_durable::sha256_file(&oer_tools_os_durable::Host, &path)?,
             );
         }
         let manifest: toml::Table =
@@ -238,7 +238,12 @@ impl Summary {
     pub(crate) fn publish(&self, output: &Path) -> Result<()> {
         let mut measured = self.clone();
         measured.contents(output)?;
-        oer_tools_os_durable::atomic_json(&output.join(FILE), &measured).map_err(|error| {
+        oer_tools_os_durable::atomic_json(
+            &oer_tools_os_durable::Host,
+            &output.join(FILE),
+            &measured,
+        )
+        .map_err(|error| {
             match error {
                 // Not replaced, or replaced and not known to be durable: either
                 // fails this call.
