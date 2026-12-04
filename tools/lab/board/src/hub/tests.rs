@@ -551,6 +551,10 @@ impl FileSystem for Reversed {
         self.0.metadata(path)
     }
 
+    fn symlink_metadata(&self, path: &Path) -> std::io::Result<oer_tools_os_durable::Metadata> {
+        self.0.symlink_metadata(path)
+    }
+
     fn canonicalize(&self, path: &Path) -> std::io::Result<PathBuf> {
         self.0.canonicalize(path)
     }
@@ -567,6 +571,22 @@ impl FileSystem for Reversed {
 
     fn create_dir(&self, path: &Path) -> std::io::Result<()> {
         self.0.create_dir(path)
+    }
+
+    fn remove_dir(&self, path: &Path) -> std::io::Result<()> {
+        self.0.remove_dir(path)
+    }
+
+    fn create_symlink(&self, target: &Path, link: &Path) -> std::io::Result<()> {
+        self.0.create_symlink(target, link)
+    }
+
+    fn set_mode(&self, path: &Path, mode: u32) -> std::io::Result<()> {
+        self.0.set_mode(path, mode)
+    }
+
+    fn set_owner(&self, path: &Path, uid: u32, gid: u32) -> std::io::Result<()> {
+        self.0.set_owner(path, uid, gid)
     }
 
     fn create_new(
