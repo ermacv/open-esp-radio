@@ -2301,7 +2301,7 @@ const EXCEPTIONS: &[Exception] = &[
         "tools/test/layers/tests/layers.rs",
         "Command::new",
         1,
-        "test/layers: its synthetic trees in memory (no group yet)",
+        "stays: the pinned rustc's cfg set is the subject; resolved by path after tasks/h042",
     ),
     (
         "tools/test/layers/tests/layers.rs",
