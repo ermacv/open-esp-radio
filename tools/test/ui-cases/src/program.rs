@@ -47,9 +47,14 @@ impl Libraries {
             .find_map(|line| line.strip_prefix("host: "))
             .expect("rustc names its host")
             .to_owned();
+        // The linker driver that links build scripts and proc macros writes
+        // its temporaries below `TMPDIR`: they stay in this build.
+        let temporaries = build.join("tmp");
+        std::fs::create_dir_all(&temporaries).expect("the build's temporary directory");
         let mut cargo = Command::new("cargo");
         cargo
             .current_dir(root)
+            .env("TMPDIR", &temporaries)
             .args(["build", "--lib", "--message-format=json", "--target"])
             .arg(&host)
             .arg("--target-dir")
