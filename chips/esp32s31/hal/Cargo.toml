@@ -54,7 +54,10 @@ oer-protocols-radio-regulatory = { path = "../../../protocols/radio/regulatory",
 critical-section = { version = "1.2.0", features = ["std"] }
 oer-tools-test-ui-cases = { path = "../../../tools/test/ui-cases" }
 oer-portable-bounded = { path = "../../../portable/bounded" }
-oer-portable-mmio = { path = "../../../portable/mmio" }
+# What `test-support` gives the crate's own tests: a package's tests build
+# alone, not through a feature another package unifies into the workspace.
+oer-portable-mmio = { path = "../../../portable/mmio", features = ["journal"] }
+oer-portable-riscv = { path = "../../../portable/riscv", features = ["host-hart"] }
 serde_json = "=1.0.151"
 tempfile = "=3.27.0"
 

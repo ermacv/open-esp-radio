@@ -6,7 +6,7 @@ use oer_portable_mmio::{Fixed, Placement};
 
 #[cfg(test)]
 pub(crate) mod host;
-#[cfg(feature = "test-support")]
+#[cfg(any(test, feature = "test-support"))]
 pub mod journal;
 
 /// Placements of the physical blocks a PHY operation spans.
