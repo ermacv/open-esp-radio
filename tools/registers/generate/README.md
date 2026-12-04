@@ -108,7 +108,9 @@ A test fails when the request's text or the header differs from the
 record's. After changing a case, the stage texts the inspection asks for, or
 the compiler, record them again with
 `cargo registers signature-fixtures [--clang <clang>]`. It writes every
-case's directory anew; review the diff of `fixtures/` with the change.
+case's directory anew; review the diff of `fixtures/` with the change. The
+tests take the records into their source (`RECORDED` in
+`src/signatures/tests.rs`), so a record file a case gains is listed there.
 
 The SDK configuration is an explicit input. The checked-in facts use the
 generated configuration of `tools/vendor/references/esp32s31/ble-scan-reference`,
