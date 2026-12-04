@@ -601,6 +601,14 @@ impl FileSystem for Reversed {
         self.0.create_new(path, mode)
     }
 
+    fn create(
+        &self,
+        path: &Path,
+        mode: u32,
+    ) -> std::io::Result<Box<dyn oer_tools_os_durable::File>> {
+        self.0.create(path, mode)
+    }
+
     fn open_append(
         &self,
         path: &Path,

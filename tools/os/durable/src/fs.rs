@@ -78,6 +78,11 @@ pub trait FileSystem: Send + Sync {
     /// the umask), open for writing.
     fn create_new(&self, path: &Path, mode: u32) -> io::Result<Box<dyn File>>;
 
+    /// The file `path` open for writing and cut to empty, through a
+    /// symbolic link: one already there keeps its mode, a new one is made
+    /// with `mode` (before the umask) in a directory that exists.
+    fn create(&self, path: &Path, mode: u32) -> io::Result<Box<dyn File>>;
+
     /// The file `path` open for reading and appending: a new one
     /// ([`Creation::New`], which must not exist) or the one there
     /// ([`Creation::Existing`]).
@@ -266,6 +271,16 @@ impl FileSystem for Host {
         let file = OpenOptions::new()
             .write(true)
             .create_new(true)
+            .mode(mode)
+            .open(path)?;
+        Ok(Box::new(HostFile(file)))
+    }
+
+    fn create(&self, path: &Path, mode: u32) -> io::Result<Box<dyn File>> {
+        let file = OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
             .mode(mode)
             .open(path)?;
         Ok(Box::new(HostFile(file)))

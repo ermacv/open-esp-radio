@@ -205,6 +205,14 @@ fn after_cleanup(
     }
 }
 
+/// Write `bytes` to the file `path` of `fs` plainly: the file is cut to
+/// empty, or made at `mode` (less the umask) in a directory that exists,
+/// then written. A write cut short leaves a part of `bytes`, which a
+/// reader of the file sees; the next write replaces it.
+pub fn write(fs: &dyn FileSystem, path: &Path, bytes: &[u8], mode: u32) -> std::io::Result<()> {
+    fs.create(path, mode)?.write_all(bytes)
+}
+
 /// The SHA-256 of the file at `path` in `fs`, as lowercase hex.
 pub fn sha256_file(fs: &dyn FileSystem, path: &Path) -> Result<String> {
     sha256_reader(fs.open(path)?.as_mut())
@@ -319,6 +327,34 @@ mod tests {
             .into_iter()
             .map(|name| name.into_string().unwrap())
             .collect()
+    }
+
+    #[test]
+    fn a_plain_write_replaces_the_content_in_place_and_a_cut_one_leaves_a_part() {
+        let fs = Memory::new();
+        fs.create_dir(Path::new("/state")).unwrap();
+        let path = Path::new("/state/record");
+        write(&fs, path, b"first", 0o600).unwrap();
+        assert_eq!(fs.metadata(path).unwrap().mode, 0o600);
+        write(&fs, path, b"two", NEW_FILE_MODE).unwrap();
+        assert_eq!(fs.read(path).unwrap(), b"two");
+        // The file keeps the mode it was made with; nothing else is made.
+        assert_eq!(fs.metadata(path).unwrap().mode, 0o600);
+        assert_eq!(names(&fs, "/state"), ["record"]);
+        fs.fail(
+            Operation::Write,
+            Fault::Short {
+                written: 2,
+                error: Errno::NOSPC,
+            },
+        );
+        let error = write(&fs, path, b"third", NEW_FILE_MODE).unwrap_err();
+        assert_eq!(error.raw_os_error(), Some(Errno::NOSPC.raw_os_error()));
+        fs.heal();
+        assert_eq!(fs.read(path).unwrap(), b"th");
+        // A write makes no directory.
+        let error = write(&fs, Path::new("/none/record"), b"", NEW_FILE_MODE).unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::NotFound);
     }
 
     #[test]

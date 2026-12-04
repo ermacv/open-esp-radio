@@ -86,6 +86,7 @@ pub enum Operation {
     SetMode,
     SetOwner,
     CreateNew,
+    Create,
     OpenAppend,
     Copy,
     Rename,
@@ -379,7 +380,7 @@ impl Memory {
     }
 
     /// A new file at `path` with `mode`, in a directory that exists.
-    fn create(&self, operation: Operation, path: &Path, mode: u32) -> io::Result<u64> {
+    fn create_file(&self, operation: Operation, path: &Path, mode: u32) -> io::Result<u64> {
         let mut tree = self.ask(operation, path)?;
         let (directory, _, name) = tree.holder(path, Errno::EXIST)?;
         if tree.entry(directory, &name)?.is_some() {
@@ -764,13 +765,44 @@ impl FileSystem for Memory {
     }
 
     fn create_new(&self, path: &Path, mode: u32) -> io::Result<Box<dyn File>> {
-        let node = self.create(Operation::CreateNew, path, mode)?;
+        let node = self.create_file(Operation::CreateNew, path, mode)?;
+        Ok(self.handle(node, path, Access::Write))
+    }
+
+    fn create(&self, path: &Path, mode: u32) -> io::Result<Box<dyn File>> {
+        let mut tree = self.ask(Operation::Create, path)?;
+        // The file is opened through a link, as the kernel's open does.
+        let node = match tree.resolve(path, Last::Follow) {
+            Ok(resolved) => {
+                match tree.nodes.get_mut(&resolved.node) {
+                    Some(Node::File { data, .. }) => data.clear(),
+                    Some(Node::Directory { .. }) => return Err(refused(Errno::ISDIR)),
+                    Some(Node::Link { .. }) => return Err(refused(Errno::LOOP)),
+                    None => return Err(refused(Errno::NOENT)),
+                }
+                resolved.node
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                let (directory, _, name) = tree.holder(path, Errno::ISDIR)?;
+                tree.link(
+                    directory,
+                    &name,
+                    Node::File {
+                        data: Vec::new(),
+                        durable: Vec::new(),
+                        mode: mode & !UMASK & 0o7777,
+                    },
+                )?
+            }
+            Err(error) => return Err(error),
+        };
+        drop(tree);
         Ok(self.handle(node, path, Access::Write))
     }
 
     fn open_append(&self, path: &Path, creation: Creation) -> io::Result<Box<dyn File>> {
         let node = match creation {
-            Creation::New => self.create(Operation::OpenAppend, path, NEW_FILE_MODE)?,
+            Creation::New => self.create_file(Operation::OpenAppend, path, NEW_FILE_MODE)?,
             Creation::Existing => {
                 let tree = self.ask(Operation::OpenAppend, path)?;
                 let node = tree.resolve(path, Last::Follow)?.node;
@@ -1431,6 +1463,16 @@ mod tests {
         appending.write_all(b"z").unwrap();
         assert_eq!(appending.size().unwrap(), 3);
         assert_eq!(fs.read(path).unwrap(), b"abz");
+        // A creation cuts a file there to empty and keeps its mode; a new
+        // one takes the mode asked, less the umask.
+        let mut created = fs.create(path, 0o600).unwrap();
+        assert_eq!(fs.read(path).unwrap(), b"");
+        created.write_all(b"abz").unwrap();
+        assert_eq!(fs.metadata(path).unwrap().mode, 0o640);
+        fs.create(Path::new("/h"), 0o666).unwrap();
+        assert_eq!(fs.metadata(Path::new("/h")).unwrap().mode, 0o644);
+        assert_eq!(errno(fs.create(Path::new("/"), 0o666)), Errno::ISDIR);
+        assert_eq!(errno(fs.create(Path::new("/none/f"), 0o666)), Errno::NOENT);
         // A copy takes the content and the mode, and replaces a file.
         fs.put(Path::new("/g"), b"old").unwrap();
         assert_eq!(fs.copy(path, Path::new("/g")).unwrap(), 3);
