@@ -1323,6 +1323,7 @@ fn start_fails_before_handshake_role(parent: Parent) -> Checked {
     // two ends and the two `/dev/null`s of the stub's spawn; after the
     // spawn, the channel, the first pipe and a copy of standard output. The
     // second pipe finds no room.
+    let held = held_descriptors()?;
     let room = open_descriptors()?.saturating_add(4);
     let limit = rustix::process::getrlimit(rustix::process::Resource::Nofile);
     rustix::process::setrlimit(
@@ -1339,7 +1340,21 @@ fn start_fails_before_handshake_role(parent: Parent) -> Checked {
     };
     rustix::process::setrlimit(rustix::process::Resource::Nofile, limit).unwrap_or_default();
     let children = children()?;
+    mark(&format!("held {held}; limit {room}"))?;
     mark(&format!("verdict {answer} children {children}"))
+}
+
+/// The descriptors this process holds, each with what it names.
+fn held_descriptors() -> Result<String, String> {
+    let mut held = Vec::new();
+    for entry in std::fs::read_dir("/proc/self/fd").map_err(|error| error.to_string())? {
+        let entry = entry.map_err(|error| error.to_string())?;
+        let named = std::fs::read_link(entry.path())
+            .map(|target| target.display().to_string())
+            .unwrap_or_else(|error| error.to_string());
+        held.push(format!("{}={named}", entry.file_name().to_string_lossy()));
+    }
+    Ok(held.join(" "))
 }
 
 /// An owner that starts `marks` through the crate, with the shortest
@@ -1634,12 +1649,14 @@ fn start_fails_before_handshake(_: Parent) -> Checked {
     let mut owner = command.spawn().map_err(|error| format!("owner: {error}"))?;
     drop(command);
     let mut marks = Marks::new(std::fs::File::from(marks));
+    let held = marks.next();
     let verdict = marks.next();
     owner.wait().map_err(|error| format!("owner: {error}"))?;
+    let held = held?;
     let verdict = verdict?;
     check(
         verdict == format!("verdict refused {} children 0", libc::EMFILE),
-        &format!("the start answered {verdict}"),
+        &format!("the start answered {verdict}; the owner {held}"),
     )?;
     // The owner is gone, and a program would hold its stdout.
     nothing_marked(&mut marks)
