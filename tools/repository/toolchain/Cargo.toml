@@ -6,7 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 publish = false
-description = "The host tools repository builds run: their lookup and recorded versions"
+description = "The host tools repository builds run: their lookup"
 
 [dependencies]
 oer-tools-os-process = { path = "../../os/process" }
