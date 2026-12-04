@@ -117,11 +117,20 @@ fn run(parent: Parent, cli: Cli) -> scenarios::Result<ExitCode> {
 fn owned(parent: Parent, command: &mut Program, grace: Grace) -> scenarios::Result<ExitCode> {
     let mut child = oer_tools_os_process::owned::Child::spawn_with_grace(parent, command, grace)?;
     let outcome = child.wait_or_end(Deadline::never())?;
-    if let Some(Ending::Killed { grace, .. }) = outcome.ending() {
-        eprintln!(
+    match outcome.ending() {
+        Some(Ending::Killed { grace, .. }) => eprintln!(
             "cargo hil: the scenario did not end within its grace of {} s and was killed",
             grace.duration().as_secs()
-        );
+        ),
+        Some(Ending::Unseen {
+            grace, unlisted, ..
+        }) => eprintln!(
+            "cargo hil: the scenario's group could not be listed ({}) and was killed at the \
+             end of its grace of {} s",
+            unlisted.error(),
+            grace.duration().as_secs()
+        ),
+        Some(Ending::ExitedBefore(_) | Ending::WithinGrace(_)) | None => {}
     }
     Ok(oer_tools_os_process::exit_code(outcome.status()))
 }

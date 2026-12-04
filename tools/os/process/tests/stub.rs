@@ -4,6 +4,20 @@
 //! processes a case needs. No check depends on how long anything took: a
 //! wait for a process to publish or to be gone is bounded only so that a
 //! fault fails the case instead of hanging it.
+//!
+//! Most cases create no file: `--piped-role` makes this binary a process
+//! that marks what it does on pipes the case reads, and a program that
+//! cannot be executed is memory (a memfd). The cases in a temporary
+//! directory, whose roles publish files in it, are the ones this binary
+//! had before that form.
+//!
+//! What the cases need of the host beyond Linux with `/proc`: two of them
+//! (a start that fails before its handshake, an owner killed before it)
+//! count children through `/proc/<pid>/task/<pid>/children`, which needs
+//! the kernel's `CONFIG_PROC_CHILDREN`; two take a descriptor with
+//! `pidfd_getfd`, of this process itself (an exit sent before the stub
+//! died), which needs no permission, and of a stub (an end that crosses the
+//! leader's exit), which needs ptrace's attach access to it.
 
 use oer_tools_os_process::{
     Parent, Program, Stream,
@@ -33,17 +47,24 @@ fn main() -> Role<ExitCode> {
 
 type Checked = Result<(), String>;
 
-/// A case: its name and its check.
+/// A case: its name and its check, in a temporary directory of its own.
 type Case = (&'static str, fn(Parent, &Path) -> Checked);
+
+/// A case that creates no file: its name and its check.
+type PipedCase = (&'static str, fn(Parent) -> Checked);
 
 /// A grace that must not pass in a case.
 const LONG: Grace = grace::ENDS_A_STAND_SESSION;
+
 /// The bound on a wait for a process to publish something or to be gone.
 const PATIENCE: Duration = Duration::from_secs(30);
+
 /// How long a role that must be ended sleeps at most.
 const AWHILE: Duration = Duration::from_secs(120);
+
 /// The bytes a printing role writes: more than a pipe holds.
 const PRINTED: usize = 1 << 20;
+
 /// The code of a role that exits on SIGTERM.
 const ON_TERM: u8 = 7;
 
@@ -51,6 +72,7 @@ fn tool(parent: Parent) -> ExitCode {
     let mut arguments = std::env::args_os().skip(1);
     match arguments.next() {
         Some(first) if first == "--role" => role(parent, arguments.collect()),
+        Some(first) if first == "--piped-role" => piped_role(parent, arguments.collect()),
         first => cases(parent, first.into_iter().chain(arguments).collect()),
     }
 }
@@ -64,14 +86,10 @@ fn cases(parent: Parent, arguments: Vec<OsString>) -> ExitCode {
         .filter(|argument| !argument.starts_with('-'))
         .map(str::to_owned)
         .collect();
-    let all: [Case; 12] = [
+    let all: [Case; 7] = [
         (
             "a_program_that_does_not_exist_is_refused_as_not_found",
             not_found,
-        ),
-        (
-            "an_owner_killed_before_the_handshake_leaves_no_child",
-            owner_before_handshake,
         ),
         (
             "a_stub_on_a_channel_its_parent_did_not_make_starts_nothing",
@@ -90,12 +108,20 @@ fn cases(parent: Parent, arguments: Vec<OsString>) -> ExitCode {
             exits_by_itself,
         ),
         (
-            "a_child_that_ignores_sigterm_is_killed_with_its_descendant",
-            ignores_sigterm,
-        ),
-        (
             "a_child_that_exits_while_it_is_signalled_is_answered_within_its_grace",
             exits_on_term,
+        ),
+        ("captured_output_reaches_the_owner_whole", output_whole),
+    ];
+    // The cases that create no file: their marks are bytes on pipes.
+    let piped: [PipedCase; 28] = [
+        (
+            "an_owner_killed_before_the_handshake_leaves_no_child",
+            owner_before_handshake,
+        ),
+        (
+            "a_child_that_ignores_sigterm_is_killed_with_its_descendant",
+            ignores_sigterm,
         ),
         (
             "a_stub_that_dies_first_is_answered_and_nothing_is_signalled",
@@ -105,11 +131,105 @@ fn cases(parent: Parent, arguments: Vec<OsString>) -> ExitCode {
             "the_destructor_kills_the_group_without_the_owner_waiting",
             destructor,
         ),
-        ("captured_output_reaches_the_owner_whole", output_whole),
         ("the_reader_ends_when_the_group_ends", reader_ends),
+        (
+            "a_start_that_fails_before_its_handshake_leaves_no_child_and_no_stub",
+            start_fails_before_handshake,
+        ),
+        (
+            "a_status_read_before_a_failed_end_stays_with_its_failure",
+            status_stays_with_failure,
+        ),
+        (
+            "two_ends_answer_the_same_and_a_wait_after_them_answers_it",
+            two_ends,
+        ),
+        (
+            "a_stop_and_a_look_after_the_child_exited_by_itself_answer_its_status",
+            stop_after_exit,
+        ),
+        (
+            "an_owner_killed_after_its_leader_exited_has_the_descendants_ended",
+            owner_after_exit,
+        ),
+        (
+            "a_stub_killed_fails_every_end_without_a_wait",
+            stub_killed_ends,
+        ),
+        (
+            "a_stub_killed_during_a_grace_fails_the_end_and_leaves_the_group",
+            stub_killed_during_grace,
+        ),
+        (
+            "the_destructor_after_an_answering_end_or_racing_the_exit_returns",
+            destructor_after_end,
+        ),
+        ("piped_standard_input_reaches_the_child", piped_stdin),
+        (
+            "a_descriptor_stream_is_the_childs_output",
+            descriptor_stream,
+        ),
+        ("an_inherited_stream_is_the_tools_own", inherited_stream),
+        (
+            "the_child_holds_no_descriptor_of_the_crates",
+            no_descriptor_of_ours,
+        ),
+        (
+            "a_program_that_cannot_be_executed_is_refused_as_not_permitted",
+            not_permitted,
+        ),
+        (
+            "a_request_longer_than_one_byte_is_no_request",
+            request_too_long,
+        ),
+        ("a_start_longer_than_a_start_is_refused", start_too_long),
+        (
+            "a_start_with_more_descriptors_than_streams_is_refused",
+            start_too_many_descriptors,
+        ),
+        (
+            "a_grace_of_a_second_of_nanoseconds_or_more_is_refused",
+            grace_of_no_form,
+        ),
+        (
+            "a_stub_out_of_descriptors_refuses_the_start_with_the_systems_error",
+            out_of_descriptors,
+        ),
+        (
+            "a_child_that_exited_before_its_owner_looked_late_is_answered_its_exit",
+            exited_before_a_late_look,
+        ),
+        (
+            "a_capture_whose_stub_died_answers_without_waiting_for_the_child",
+            capture_without_stub,
+        ),
+        (
+            "an_end_that_crosses_the_leaders_exit_answers_that_it_had_exited",
+            end_crosses_exit,
+        ),
+        (
+            "an_exit_the_stub_sent_before_it_died_stays_with_every_failed_end",
+            exit_sent_before_stub_died,
+        ),
+        (
+            "a_capture_whose_end_failed_after_the_exit_keeps_what_it_read",
+            capture_keeps_output,
+        ),
     ];
     let mut failed = 0_usize;
     let mut report = String::new();
+    for (name, case) in piped {
+        if !filters.iter().all(|filter| name.contains(filter.as_str())) {
+            continue;
+        }
+        report.push_str(&match case(parent) {
+            Ok(()) => format!("test {name} ... ok\n"),
+            Err(why) => {
+                failed = failed.saturating_add(1);
+                format!("test {name} ... FAILED: {why}\n")
+            }
+        });
+    }
     for (name, case) in all {
         if !filters.iter().all(|filter| name.contains(filter.as_str())) {
             continue;
@@ -265,19 +385,6 @@ fn not_found(parent: Parent, directory: &Path) -> Checked {
     }
 }
 
-fn owner_before_handshake(_: Parent, directory: &Path) -> Checked {
-    let mut owner = role_command("owner-before-handshake", directory, &[])?
-        .spawn()
-        .map_err(|error| format!("owner: {error}"))?;
-    let stub = published_pid(directory, "stub")?;
-    kill_owner(&mut owner, directory, "stub")?;
-    gone(&[stub], "the stub")?;
-    check(
-        !directory.join("marked").exists(),
-        "the child started without a handshake",
-    )
-}
-
 /// This process makes the pair and sends a valid start; another process,
 /// the stub's parent, starts the stub on the pair's other end.
 fn foreign_channel(_: Parent, directory: &Path) -> Checked {
@@ -371,21 +478,6 @@ fn exits_by_itself(parent: Parent, directory: &Path) -> Checked {
     gone(&[descendant], "the descendant")
 }
 
-fn ignores_sigterm(parent: Parent, directory: &Path) -> Checked {
-    let mut program = role_program("leader", directory, &["ignores"])?;
-    let mut child = Child::spawn_with_grace(parent, &mut program, grace::NOTHING_TO_RELEASE)
-        .map_err(|e| e.to_string())?;
-    let leader = published_pid(directory, "leader")?;
-    let descendant = published_pid(directory, "descendant")?;
-    match child.stop() {
-        Ok(Ending::Killed { status, grace })
-            if status.signal() == Some(libc::SIGKILL) && grace == grace::NOTHING_TO_RELEASE => {}
-        Ok(_) => return Err("the stop did not kill after the spawn's grace".to_owned()),
-        Err(error) => return Err(error.to_string()),
-    }
-    gone(&[leader, descendant], "the group")
-}
-
 fn exits_on_term(parent: Parent, directory: &Path) -> Checked {
     let mut program = role_program("exits-on-term", directory, &[])?;
     let mut child =
@@ -396,44 +488,6 @@ fn exits_on_term(parent: Parent, directory: &Path) -> Checked {
         Ok(_) => Err("the child's exit on SIGTERM was not answered within the grace".to_owned()),
         Err(error) => Err(error.to_string()),
     }
-}
-
-fn stub_dies_first(parent: Parent, directory: &Path) -> Checked {
-    let mut program = role_program("leader", directory, &["records"])?;
-    let mut child =
-        Child::spawn_with_grace(parent, &mut program, LONG).map_err(|e| e.to_string())?;
-    let leader = published_pid(directory, "leader")?;
-    let descendant = published_pid(directory, "descendant")?;
-    let stub = parent_of(leader).ok_or("the leader has no parent")?;
-    kill(stub)?;
-    let answer = child.stop();
-    let ran = alive(leader) && alive(descendant);
-    let signalled =
-        directory.join("term-leader").exists() || directory.join("term-descendant").exists();
-    // The group is this case's to end now.
-    rustix::process::kill_process_group(leader, Signal::KILL)
-        .map_err(|error| format!("kill: {error}"))?;
-    match answer {
-        Err(failed) => check(failed.left() == Left::Group, "the failure leaves no group")?,
-        Ok(_) => return Err("an end without its stub answered an ending".to_owned()),
-    }
-    check(ran, "the group did not outlive its stub")?;
-    check(!signalled, "an end without its stub signalled the group")?;
-    gone(&[leader, descendant], "the group")
-}
-
-fn destructor(parent: Parent, directory: &Path) -> Checked {
-    let mut program = role_program("leader", directory, &["records"])?;
-    let child = Child::spawn_with_grace(parent, &mut program, LONG).map_err(|e| e.to_string())?;
-    let leader = published_pid(directory, "leader")?;
-    let descendant = published_pid(directory, "descendant")?;
-    drop(child);
-    gone(&[leader, descendant], "the group")?;
-    // Killed at once: no SIGTERM and no grace, which is long.
-    check(
-        !directory.join("term-leader").exists() && !directory.join("term-descendant").exists(),
-        "the destructor signalled SIGTERM",
-    )
 }
 
 fn output_whole(parent: Parent, directory: &Path) -> Checked {
@@ -450,18 +504,6 @@ fn output_whole(parent: Parent, directory: &Path) -> Checked {
             .all(|(index, byte)| *byte == pattern(index)),
         "the output is not what was printed",
     )
-}
-
-fn reader_ends(parent: Parent, directory: &Path) -> Checked {
-    let mut program = role_program("prints-and-leaves", directory, &[])?;
-    let output =
-        oer_tools_os_process::output(parent, &mut program, PATIENCE).map_err(|e| e.to_string())?;
-    let descendant = published_pid(directory, "descendant")?;
-    check(
-        output.stdout == b"left\n",
-        "the output is not what was printed",
-    )?;
-    gone(&[descendant], "the descendant")
 }
 
 /// The byte a printing role writes at `index`.
@@ -485,8 +527,6 @@ fn role(parent: Parent, arguments: Vec<OsString>) -> ExitCode {
         Some("descendant") => descendant(&directory, first),
         Some("exits-on-term") => return exits_on_term_role(&directory),
         Some("prints") => prints(),
-        Some("prints-and-leaves") => prints_and_leaves(&directory),
-        Some("owner-before-handshake") => owner_before_handshake_role(&directory),
         Some("starts-a-stub") => starts_a_stub_role(&directory),
         Some("owner-after-handshake") => owner_after_handshake_role(parent, &directory),
         Some("owner-during-grace") => owner_during_grace_role(parent, &directory),
@@ -610,48 +650,6 @@ fn prints() -> Checked {
         .map_err(|error| error.to_string())
 }
 
-/// Write a line to the descriptor whose number `argument` names.
-/// Print a line and exit, leaving a descendant that holds standard output.
-fn prints_and_leaves(directory: &Path) -> Checked {
-    let mut command = role_command("descendant", directory, &["exits"])?;
-    command.stdout(std::process::Stdio::inherit());
-    let mut descendant = command.spawn().map_err(|error| error.to_string())?;
-    published(directory, "descendant")?;
-    descendant.try_wait().map_err(|error| error.to_string())?;
-    std::io::stdout()
-        .lock()
-        .write_all(b"left\n")
-        .map_err(|error| error.to_string())
-}
-
-/// An owner that starts a stub of this binary as the crate does and dies
-/// before it sends the start: a channel on the stub's standard input,
-/// never written.
-fn owner_before_handshake_role(directory: &Path) -> Checked {
-    let (_ours, theirs) = rustix::net::socketpair(
-        rustix::net::AddressFamily::UNIX,
-        rustix::net::SocketType::SEQPACKET,
-        rustix::net::SocketFlags::CLOEXEC,
-        None,
-    )
-    .map_err(|error| error.to_string())?;
-    let mut command = std::process::Command::new("/proc/self/exe");
-    command
-        .arg(oer_tools_os_process::stub::ARGUMENT)
-        .arg(this_binary()?)
-        .args(["--role", "marks"])
-        .arg(directory)
-        .stdin(std::process::Stdio::from(theirs))
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null());
-    let mut stub = command.spawn().map_err(|error| error.to_string())?;
-    drop(command);
-    publish(directory, "stub", &stub.id().to_string())?;
-    std::thread::sleep(AWHILE);
-    stub.wait().map_err(|error| error.to_string())?;
-    Ok(())
-}
-
 /// The parent of a stub whose channel (this process's standard input) was
 /// made by another process: it starts the stub on it and waits for it.
 fn starts_a_stub_role(directory: &Path) -> Checked {
@@ -691,4 +689,1598 @@ fn owner_during_grace_role(parent: Parent, directory: &Path) -> Checked {
     published(directory, "leader")?;
     child.stop().map_err(|error| error.to_string())?;
     Ok(())
+}
+
+// The cases and roles below create no file: a mark is a line written on a
+// pipe, and a SIGTERM's mark is the byte its handler writes there.
+
+/// The process group of `pid`.
+fn group_of(pid: Pid) -> Option<Pid> {
+    stat(pid)?
+        .get(2)?
+        .parse::<i32>()
+        .ok()
+        .and_then(Pid::from_raw)
+}
+
+/// The state of `pid` (`R`, `S`, `T`, `Z`, ...).
+fn state_of(pid: Pid) -> Option<String> {
+    stat(pid)?.first().cloned()
+}
+
+/// Wait until `pid` is in `state`.
+fn in_state(pid: Pid, state: &str, what: &str) -> Checked {
+    let bound = Bound::after(Instant::now(), PATIENCE);
+    while state_of(pid).as_deref() != Some(state) {
+        if bound.has_passed(Instant::now()) {
+            return Err(format!("{what} is not in state {state}"));
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    Ok(())
+}
+
+fn signal(pid: Pid, signal: Signal) -> Checked {
+    rustix::process::kill_process(pid, signal).map_err(|error| format!("signal: {error}"))
+}
+
+/// Stop `pid` and wait until it is stopped.
+fn stop_process(pid: Pid) -> Checked {
+    signal(pid, Signal::STOP)?;
+    in_state(pid, "T", "the stopped process")
+}
+
+/// Wait until `child` has exited by itself; its status.
+fn exited(child: &mut Child) -> Result<std::process::ExitStatus, String> {
+    let bound = Bound::after(Instant::now(), PATIENCE);
+    loop {
+        match child.try_wait().map_err(|error| error.to_string())? {
+            Some(status) => return Ok(status),
+            None if bound.has_passed(Instant::now()) => return Err("the child did not exit".into()),
+            None => std::thread::sleep(Duration::from_millis(20)),
+        }
+    }
+}
+
+/// Read `input` to its end on a thread; the flag it raises at the end.
+fn reader(
+    mut input: impl std::io::Read + Send + 'static,
+) -> (Arc<AtomicBool>, std::thread::JoinHandle<Vec<u8>>) {
+    let done = Arc::new(AtomicBool::new(false));
+    let raised = Arc::clone(&done);
+    let handle = std::thread::spawn(move || {
+        let mut bytes = Vec::new();
+        drop(input.read_to_end(&mut bytes));
+        raised.store(true, Ordering::SeqCst);
+        bytes
+    });
+    (done, handle)
+}
+
+/// Whether `flag` is raised within [`PATIENCE`].
+fn within_patience(flag: &AtomicBool) -> bool {
+    let bound = Bound::after(Instant::now(), PATIENCE);
+    while !flag.load(Ordering::SeqCst) {
+        if bound.has_passed(Instant::now()) {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    true
+}
+
+/// The operating system's error of `error`, where it is one.
+fn errno_of(error: &(dyn std::error::Error + 'static)) -> Option<i32> {
+    error
+        .downcast_ref::<std::io::Error>()
+        .and_then(std::io::Error::raw_os_error)
+}
+
+/// The device and inode of `descriptor`'s file.
+fn identity(descriptor: impl rustix::fd::AsFd) -> Result<String, String> {
+    let stat = rustix::fs::fstat(descriptor).map_err(|error| error.to_string())?;
+    Ok(format!("{} {}", stat.st_dev, stat.st_ino))
+}
+
+/// The descriptors of this process from 3 on, each with its target,
+/// leaving out the one that lists them.
+fn descriptors() -> Result<Vec<(i32, PathBuf)>, String> {
+    let mut listed = Vec::new();
+    for entry in std::fs::read_dir("/proc/self/fd").map_err(|error| error.to_string())? {
+        let entry = entry.map_err(|error| error.to_string())?;
+        let Some(number) = entry
+            .file_name()
+            .to_str()
+            .and_then(|name| name.parse().ok())
+        else {
+            continue;
+        };
+        // The listing's own descriptor is gone once it is read.
+        let Ok(target) = std::fs::read_link(entry.path()) else {
+            continue;
+        };
+        if number >= 3 && !target.starts_with("/proc/") {
+            listed.push((number, target));
+        }
+    }
+    listed.sort();
+    Ok(listed)
+}
+
+/// Whether this process's descriptor `number` is left to a child: its
+/// `flags` in `/proc/self/fdinfo` carry no `O_CLOEXEC`.
+fn inheritable_descriptor(number: i32) -> bool {
+    std::fs::read_to_string(format!("/proc/self/fdinfo/{number}"))
+        .ok()
+        .and_then(|info| {
+            info.lines()
+                .find_map(|line| line.strip_prefix("flags:"))
+                .and_then(|flags| i32::from_str_radix(flags.trim(), 8).ok())
+        })
+        .is_some_and(|flags| flags & libc::O_CLOEXEC == 0)
+}
+
+/// A start of `grace` (seconds and nanoseconds, as the wire holds them)
+/// with the streams' `kinds` (0: `/dev/null`, 1: the next descriptor).
+fn start_bytes(seconds: u64, nanoseconds: u32, kinds: [u8; 3]) -> Vec<u8> {
+    let mut start = vec![b'S'];
+    start.extend_from_slice(&seconds.to_le_bytes());
+    start.extend_from_slice(&nanoseconds.to_le_bytes());
+    start.extend_from_slice(&kinds);
+    start
+}
+
+/// Send `bytes` with `descriptors` on `channel`.
+fn send_with(
+    channel: &rustix::fd::OwnedFd,
+    bytes: &[u8],
+    descriptors: &[rustix::fd::BorrowedFd<'_>],
+) -> Checked {
+    let mut space =
+        vec![std::mem::MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(descriptors.len()))];
+    let mut control = rustix::net::SendAncillaryBuffer::new(&mut space);
+    if !descriptors.is_empty()
+        && !control.push(rustix::net::SendAncillaryMessage::ScmRights(descriptors))
+    {
+        return Err("no room for the descriptors".to_owned());
+    }
+    rustix::net::sendmsg(
+        channel,
+        &[std::io::IoSlice::new(bytes)],
+        &mut control,
+        rustix::net::SendFlags::NOSIGNAL,
+    )
+    .map(drop)
+    .map_err(|error| format!("send: {error}"))
+}
+
+/// The stub's next answer on `channel`: its bytes, or none at the
+/// channel's end.
+fn raw_answer(channel: &rustix::fd::OwnedFd) -> Result<Option<Vec<u8>>, String> {
+    let mut fds = [rustix::event::PollFd::new(
+        channel,
+        rustix::event::PollFlags::IN,
+    )];
+    let patience = rustix::time::Timespec {
+        tv_sec: PATIENCE.as_secs().try_into().unwrap_or(i64::MAX),
+        tv_nsec: 0,
+    };
+    match rustix::event::poll(&mut fds, Some(&patience)) {
+        Ok(0) => return Err("the stub did not answer".to_owned()),
+        Ok(_) => {}
+        Err(error) => return Err(error.to_string()),
+    }
+    let mut bytes = [0_u8; 64];
+    let length = match rustix::net::recv(channel, &mut bytes, rustix::net::RecvFlags::empty()) {
+        Ok((_, length)) => length,
+        // A stub that left with the start unread: the end, without an answer.
+        Err(rustix::io::Errno::CONNRESET) => 0,
+        Err(error) => return Err(error.to_string()),
+    };
+    Ok(match length {
+        0 => None,
+        _ => Some(bytes.get(..length).unwrap_or_default().to_vec()),
+    })
+}
+
+/// A refusal's bytes: `R` and the operating system's error.
+fn refusal(errno: i32) -> Vec<u8> {
+    let mut bytes = vec![b'R'];
+    bytes.extend_from_slice(&errno.to_le_bytes());
+    bytes
+}
+
+/// How many descriptors this process holds.
+fn open_descriptors() -> Result<u64, String> {
+    let listed = std::fs::read_dir("/proc/self/fd")
+        .map_err(|error| error.to_string())?
+        .count();
+    // The listing's own descriptor is closed now.
+    u64::try_from(listed.saturating_sub(1)).map_err(|error| error.to_string())
+}
+
+/// How many children this process has.
+fn children() -> Result<usize, String> {
+    let pid = std::process::id();
+    std::fs::read_to_string(format!("/proc/{pid}/task/{pid}/children"))
+        .map(|children| children.split_whitespace().count())
+        .map_err(|error| error.to_string())
+}
+
+/// The children of `pid`'s main thread.
+fn children_of(pid: Pid) -> Vec<Pid> {
+    let pid = pid.as_raw_nonzero();
+    std::fs::read_to_string(format!("/proc/{pid}/task/{pid}/children"))
+        .unwrap_or_default()
+        .split_whitespace()
+        .filter_map(|child| child.parse().ok().and_then(Pid::from_raw))
+        .collect()
+}
+
+/// Copy standard input to standard output.
+fn echoes() -> Checked {
+    std::io::copy(&mut std::io::stdin().lock(), &mut std::io::stdout().lock())
+        .map(drop)
+        .map_err(|error| error.to_string())
+}
+
+/// Print this process's descriptors from 3 on, one a line.
+fn lists_descriptors() -> Checked {
+    let mut printed = String::new();
+    for (number, target) in descriptors()? {
+        printed.push_str(&format!("{number} {}\n", target.display()));
+    }
+    std::io::stdout()
+        .lock()
+        .write_all(printed.as_bytes())
+        .map_err(|error| error.to_string())
+}
+
+/// What starts a mark's line.
+const MARK: &str = "mark: ";
+
+/// The unit a SIGTERM handler writes (`signal_hook`'s pipe), as
+/// [`Marks::next`] answers it.
+const SIGTERM_MARK: &str = "SIGTERM";
+
+/// A pipe: its read end and its write end.
+fn pipe() -> Result<(rustix::fd::OwnedFd, rustix::fd::OwnedFd), String> {
+    rustix::pipe::pipe_with(rustix::pipe::PipeFlags::CLOEXEC)
+        .map_err(|error| format!("pipe: {error}"))
+}
+
+/// This binary as the piped role `role` with `arguments`, as a program of
+/// the crate.
+fn piped_program(role: &str, arguments: &[&str]) -> Result<Program, String> {
+    let mut program = Program::new(this_binary()?);
+    program
+        .args(["--piped-role", role])
+        .args(arguments)
+        .stdin(Stream::null())
+        .stdout(Stream::null())
+        .stderr(Stream::null());
+    Ok(program)
+}
+
+/// This binary as the piped role `role`, as a `std` command, its marks on
+/// a pipe this process reads.
+fn piped_command(role: &str) -> Result<std::process::Command, String> {
+    let mut command = std::process::Command::new(this_binary()?);
+    command
+        .args(["--piped-role", role])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null());
+    Ok(command)
+}
+
+/// Write `text` as a mark on `output`, in one write.
+fn mark_on(mut output: impl Write, text: &str) -> Checked {
+    output
+        .write_all(format!("{MARK}{text}\n").as_bytes())
+        .map_err(|error| format!("mark: {error}"))
+}
+
+/// Write `text` as a mark on this process's stdout.
+fn mark(text: &str) -> Checked {
+    mark_on(std::io::stdout().lock(), text)
+}
+
+/// Write a byte on this process's stdout when SIGTERM is delivered: the
+/// signal's mark, made by its handler. SIGTERM no longer ends the process.
+fn mark_sigterm() -> Checked {
+    use rustix::fd::AsFd;
+    let stdout = std::io::stdout()
+        .as_fd()
+        .try_clone_to_owned()
+        .map_err(|error| error.to_string())?;
+    signal_hook::low_level::pipe::register(signal_hook::consts::SIGTERM, stdout)
+        .map(drop)
+        .map_err(|error| error.to_string())
+}
+
+/// What [`Marks::next`] answers at the marks' end, every writer gone.
+const ENDED: &str = "the marks ended";
+
+/// The marks a role writes on a pipe: whole lines and handlers' bytes, each
+/// in one write.
+struct Marks<R> {
+    input: R,
+    held: Vec<u8>,
+}
+
+impl<R: std::io::Read + rustix::fd::AsFd> Marks<R> {
+    fn new(input: R) -> Self {
+        Self {
+            input,
+            held: Vec::new(),
+        }
+    }
+
+    /// The next mark, [`SIGTERM_MARK`] for a handler's byte, within
+    /// [`PATIENCE`]; at the marks' end the error [`ENDED`].
+    fn next(&mut self) -> Result<String, String> {
+        let bound = Bound::after(Instant::now(), PATIENCE);
+        loop {
+            if self.held.first() == Some(&b'X') {
+                self.held.remove(0);
+                return Ok(SIGTERM_MARK.to_owned());
+            }
+            if let Some(end) = self.held.iter().position(|byte| *byte == b'\n') {
+                let line: Vec<u8> = self.held.drain(..=end).collect();
+                let line = String::from_utf8_lossy(&line).trim_end().to_owned();
+                return line
+                    .strip_prefix(MARK)
+                    .map(str::to_owned)
+                    .ok_or_else(|| format!("not a mark: {line}"));
+            }
+            if bound.has_passed(Instant::now()) || !readable_within_patience(&self.input) {
+                return Err("no mark came".to_owned());
+            }
+            let mut chunk = [0_u8; 512];
+            let length = self
+                .input
+                .read(&mut chunk)
+                .map_err(|error| format!("marks: {error}"))?;
+            if length == 0 {
+                return Err(ENDED.to_owned());
+            }
+            self.held.extend(chunk.iter().take(length));
+        }
+    }
+
+    /// The pid the next mark gives `name`.
+    fn pid(&mut self, name: &str) -> Result<Pid, String> {
+        let mark = self.next()?;
+        mark.strip_prefix(name)
+            .and_then(|pid| pid.trim().parse::<i32>().ok())
+            .and_then(Pid::from_raw)
+            .ok_or_else(|| format!("{mark} names no pid of {name}"))
+    }
+
+    /// The marks' end, every writer gone; a mark that came first is an
+    /// error that names it.
+    fn end(&mut self) -> Checked {
+        match self.next() {
+            Err(why) if why == ENDED => Ok(()),
+            Err(why) => Err(why),
+            Ok(mark) => Err(format!("{mark} came before the marks' end")),
+        }
+    }
+}
+
+/// That no program marked itself (`marked <pid>`) on `marks` before every
+/// writer was gone; a program that did is killed.
+fn nothing_marked<R: std::io::Read + rustix::fd::AsFd>(marks: &mut Marks<R>) -> Checked {
+    let ended = marks.end();
+    if let Err(why) = &ended {
+        let marked = why
+            .strip_prefix("marked ")
+            .and_then(|rest| rest.split_whitespace().next())
+            .and_then(|pid| pid.parse::<i32>().ok())
+            .and_then(Pid::from_raw);
+        if let Some(pid) = marked {
+            kill(pid).unwrap_or_default();
+        }
+    }
+    ended.map_err(|why| format!("the stub started its program: {why}"))
+}
+
+/// The pid the mark of `name` gives among the marks a role wrote on a
+/// stream that was captured.
+fn pid_in(bytes: &[u8], name: &str) -> Result<Pid, String> {
+    let text = String::from_utf8_lossy(bytes);
+    text.lines()
+        .find_map(|line| line.strip_prefix(MARK)?.strip_prefix(name))
+        .and_then(|pid| pid.trim().parse::<i32>().ok())
+        .and_then(Pid::from_raw)
+        .ok_or_else(|| format!("no mark gives the pid of {name}: {text}"))
+}
+
+/// A child, and the marks on its stdout and on its stderr.
+type Marked = (Child, Marks<std::fs::File>, Marks<std::fs::File>);
+
+/// `role` as a child of `parent` with a long grace and `stdin`, its stdout
+/// and its stderr a pipe each, which this process reads.
+fn marked_child(parent: Parent, role: &str, stdin: Stream) -> Result<Marked, String> {
+    let (stdout_marks, stdout_writes) = pipe()?;
+    let (stderr_marks, stderr_writes) = pipe()?;
+    let mut program = piped_program(role, &[])?;
+    program
+        .stdin(stdin)
+        .stdout(Stream::Descriptor(stdout_writes))
+        .stderr(Stream::Descriptor(stderr_writes));
+    let child = Child::spawn_with_grace(parent, &mut program, LONG).map_err(|e| e.to_string())?;
+    // The write ends are the child's alone now: the marks end with it.
+    drop(program);
+    Ok((
+        child,
+        Marks::new(std::fs::File::from(stdout_marks)),
+        Marks::new(std::fs::File::from(stderr_marks)),
+    ))
+}
+
+/// Whether `descriptor` is readable within [`PATIENCE`]; nothing is read.
+fn readable_within_patience(descriptor: &impl rustix::fd::AsFd) -> bool {
+    let mut fds = [rustix::event::PollFd::new(
+        descriptor,
+        rustix::event::PollFlags::IN,
+    )];
+    let patience = rustix::time::Timespec {
+        tv_sec: PATIENCE.as_secs().try_into().unwrap_or(i64::MAX),
+        tv_nsec: 0,
+    };
+    matches!(rustix::event::poll(&mut fds, Some(&patience)), Ok(1))
+}
+
+/// A stopped process, resumed when this goes, on every path.
+struct Stopped(Pid);
+
+impl Stopped {
+    fn stop(pid: Pid) -> Result<Self, String> {
+        let stopped = Self(pid);
+        stop_process(pid)?;
+        Ok(stopped)
+    }
+}
+
+impl Drop for Stopped {
+    fn drop(&mut self) {
+        rustix::process::kill_process(self.0, Signal::CONT).unwrap_or_default();
+    }
+}
+
+/// The processes the piped cases need.
+fn piped_role(parent: Parent, arguments: Vec<OsString>) -> ExitCode {
+    let name = arguments.into_iter().next().unwrap_or_default();
+    let me = std::process::id();
+    let played = match name.to_str() {
+        Some("leader-marking-sigterm") => leader_marking_sigterm(),
+        Some("marks-sigterm") => mark_sigterm()
+            .and_then(|()| mark(&format!("descendant {me}")))
+            .and_then(|()| answer_probes(None))
+            .and_then(|()| sleeps()),
+        Some("leaves-one-marking-sigterm") => leaves_one_marking_sigterm(),
+        Some("marks") => mark(&format!("marked {me}")).and_then(|()| sleeps()),
+        Some("marks-on-stderr") => {
+            mark_on(std::io::stderr().lock(), &format!("descendant {me}")).and_then(|()| sleeps())
+        }
+        Some("exits-on-term") => return exits_on_term_piped(),
+        Some("marks-and-exits") => marks_and_exits(),
+        Some("exits-on-release") => exits_on_release_piped(),
+        Some("prints") => prints(),
+        Some("prints-and-leaves") => prints_and_leaves(),
+        Some("echoes") => echoes(),
+        Some("lists-descriptors") => lists_descriptors(),
+        Some("describes-stdout") => identity(std::io::stdout())
+            .and_then(|ours| mark_on(std::io::stderr().lock(), &format!("stdout {ours}"))),
+        Some("start-fails-before-handshake") => start_fails_before_handshake_role(parent),
+        Some("owner-before-handshake") => owner_before_handshake_role(parent),
+        Some("reaps-a-killed-owner") => reaps_a_killed_owner_role(),
+        Some("owner-after-exit") => owner_after_exit_role(parent),
+        Some("starts-out-of-descriptors") => starts_out_of_descriptors_role(),
+        Some("cancelled-after-a-sent-exit") => cancelled_after_a_sent_exit_role(parent),
+        Some(_) | None => Err("no such role".to_owned()),
+    };
+    match played {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(_) => ExitCode::FAILURE,
+    }
+}
+
+/// Answer each byte on stdin with the mark `probed`, after handing the byte
+/// to `next`; return at stdin's end. A role is one thread: a SIGTERM sent
+/// before the byte was written is delivered before the read returns the
+/// byte, so its handler's mark comes before `probed`.
+fn answer_probes(mut next: Option<std::fs::File>) -> Checked {
+    let mut byte = [0_u8; 1];
+    loop {
+        match std::io::Read::read(&mut std::io::stdin(), &mut byte) {
+            Ok(0) => return Ok(()),
+            Ok(_) => {
+                if let Some(next) = next.as_mut() {
+                    next.write_all(&byte)
+                        .map_err(|error| format!("probe: {error}"))?;
+                }
+                mark("probed")?;
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(error) => return Err(error.to_string()),
+        }
+    }
+}
+
+/// The role `marks-sigterm` as this process's descendant: its stdout this
+/// process's stderr, its stdin `probes`.
+fn marking_descendant(probes: std::process::Stdio) -> Result<std::process::Child, String> {
+    use rustix::fd::AsFd;
+    let stderr = std::io::stderr()
+        .as_fd()
+        .try_clone_to_owned()
+        .map_err(|error| error.to_string())?;
+    let mut command = piped_command("marks-sigterm")?;
+    command
+        .stdin(probes)
+        .stdout(std::process::Stdio::from(stderr));
+    command.spawn().map_err(|error| error.to_string())
+}
+
+/// A leader that marks SIGTERM on its stdout, with a descendant that marks
+/// it on the leader's stderr: one pipe each. Each answers a probe on its
+/// stdin, the leader handing its probe to the descendant first.
+fn leader_marking_sigterm() -> Checked {
+    mark_sigterm()?;
+    let (probes, probe) = pipe()?;
+    let mut descendant = marking_descendant(std::process::Stdio::from(probes))?;
+    mark(&format!("leader {}", std::process::id()))?;
+    // It runs on: this does not wait for it.
+    descendant.try_wait().map_err(|error| error.to_string())?;
+    answer_probes(Some(std::fs::File::from(probe)))?;
+    sleeps()
+}
+
+/// A leader that leaves a descendant marking SIGTERM on the leader's
+/// stderr, marks itself on its stdout and exits by itself.
+fn leaves_one_marking_sigterm() -> Checked {
+    let mut descendant = marking_descendant(std::process::Stdio::null())?;
+    mark(&format!("leader {}", std::process::id()))?;
+    // It runs on: this does not wait for it.
+    descendant.try_wait().map_err(|error| error.to_string())?;
+    Ok(())
+}
+
+/// Mark this process as `leader`, and exit with [`ON_TERM`] on SIGTERM:
+/// the exit happens while the stop signals.
+fn exits_on_term_piped() -> ExitCode {
+    let Ok(flag) = term_flag() else {
+        return ExitCode::FAILURE;
+    };
+    if mark(&format!("leader {}", std::process::id())).is_err() {
+        return ExitCode::FAILURE;
+    }
+    let bound = Bound::after(Instant::now(), AWHILE);
+    while !bound.has_passed(Instant::now()) {
+        if flag.load(Ordering::SeqCst) {
+            return ExitCode::from(ON_TERM);
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    ExitCode::SUCCESS
+}
+
+/// Mark this process as `leader` on stdout, say a line on stderr and exit
+/// with success.
+fn marks_and_exits() -> Checked {
+    mark(&format!("leader {}", std::process::id()))?;
+    std::io::stderr()
+        .lock()
+        .write_all(b"said\n")
+        .map_err(|error| error.to_string())
+}
+
+/// Mark this process as `leader`, then exit with success once a byte (or
+/// the end) comes on stdin.
+fn exits_on_release_piped() -> Checked {
+    mark(&format!("leader {}", std::process::id()))?;
+    let mut byte = [0_u8; 1];
+    std::io::Read::read(&mut std::io::stdin(), &mut byte)
+        .map(drop)
+        .map_err(|error| error.to_string())
+}
+
+/// Print a line and exit, leaving a descendant that holds stdout and has
+/// marked itself on this process's stderr.
+fn prints_and_leaves() -> Checked {
+    let mut command = piped_command("marks-on-stderr")?;
+    command
+        .stdout(std::process::Stdio::inherit())
+        .stderr(std::process::Stdio::piped());
+    let mut descendant = command.spawn().map_err(|error| error.to_string())?;
+    let marked = match descendant.stderr.take() {
+        Some(theirs) => Marks::new(theirs).next(),
+        None => Err("the descendant has no stderr".to_owned()),
+    };
+    // It runs on: this does not wait for it.
+    descendant.try_wait().map_err(|error| error.to_string())?;
+    mark_on(std::io::stderr().lock(), &marked?)?;
+    std::io::stdout()
+        .lock()
+        .write_all(b"left\n")
+        .map_err(|error| error.to_string())
+}
+
+/// An owner whose start fails before its handshake: with room for the
+/// stub's channel and nothing more, the pipe of the program's last stream
+/// cannot be made. It marks the refusal and the children it has left; the
+/// program, had it started, would mark itself on this process's stdout.
+fn start_fails_before_handshake_role(parent: Parent) -> Checked {
+    let mut program = piped_program("marks", &[])?;
+    program
+        .stdin(Stream::piped())
+        .stdout(Stream::inherit())
+        .stderr(Stream::piped());
+    // The descriptors this process holds now, and four more: the channel's
+    // two ends and the two `/dev/null`s of the stub's spawn; after the
+    // spawn, the channel, the first pipe and a copy of standard output. The
+    // second pipe finds no room.
+    let room = open_descriptors()?.saturating_add(4);
+    let limit = rustix::process::getrlimit(rustix::process::Resource::Nofile);
+    rustix::process::setrlimit(
+        rustix::process::Resource::Nofile,
+        rustix::process::Rlimit {
+            current: Some(room),
+            maximum: limit.maximum,
+        },
+    )
+    .map_err(|error| error.to_string())?;
+    let answer = match Child::spawn(parent, &mut program) {
+        Ok(_) => "started".to_owned(),
+        Err(error) => format!("refused {}", errno_of(&*error).unwrap_or(0)),
+    };
+    rustix::process::setrlimit(rustix::process::Resource::Nofile, limit).unwrap_or_default();
+    let children = children()?;
+    mark(&format!("verdict {answer} children {children}"))
+}
+
+/// An owner that starts `marks` through the crate, with the shortest
+/// grace, its stdout this process's, and lives until it is killed.
+fn owner_before_handshake_role(parent: Parent) -> Checked {
+    let mut program = piped_program("marks", &[])?;
+    program.stdout(Stream::inherit());
+    let child = Child::spawn_with_grace(parent, &mut program, grace::NOTHING_TO_RELEASE)
+        .map_err(|error| error.to_string())?;
+    sleeps()?;
+    drop(child);
+    Ok(())
+}
+
+/// A reaper of orphans (`PR_SET_CHILD_SUBREAPER`) that starts the owner
+/// role on its own stdout, kills it as soon as its stub exists, reaps the
+/// stub, which is then its child, and marks the stub's exit code and how
+/// many of the owner's descendants it is left with.
+fn reaps_a_killed_owner_role() -> Checked {
+    rustix::process::set_child_subreaper(rustix::process::getpid().into())
+        .map_err(|error| format!("subreaper: {error}"))?;
+    let mut command = piped_command("owner-before-handshake")?;
+    command.stdout(std::process::Stdio::inherit());
+    let mut owner = command.spawn().map_err(|error| format!("owner: {error}"))?;
+    let owner_pid = Pid::from_child(&owner);
+    let bound = Bound::after(Instant::now(), PATIENCE);
+    let stub = loop {
+        if let Some(stub) = children_of(owner_pid).first() {
+            break *stub;
+        }
+        if bound.has_passed(Instant::now()) {
+            drop(owner.kill());
+            drop(owner.wait());
+            return Err("the owner started no stub".to_owned());
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    };
+    kill(owner_pid)?;
+    owner.wait().map_err(|error| format!("owner: {error}"))?;
+    let exited = rustix::process::waitpid(Some(stub), rustix::process::WaitOptions::empty())
+        .map_err(|error| format!("the stub: {error}"))?
+        .and_then(|(_, status)| status.exit_status())
+        .ok_or("the stub did not exit")?;
+    let left = children_of(rustix::process::getpid()).len();
+    mark(&format!("verdict stub exited {exited} children {left}"))
+}
+
+/// An owner whose leader exits by itself and leaves a descendant that
+/// marks SIGTERM on the owner's stderr; it marks `exited` on its stdout
+/// once it saw the exit, and is killed before it ends the group.
+fn owner_after_exit_role(parent: Parent) -> Checked {
+    let mut program = piped_program("leaves-one-marking-sigterm", &[])?;
+    program.stderr(Stream::inherit());
+    let mut child = Child::spawn_with_grace(parent, &mut program, grace::NOTHING_TO_RELEASE)
+        .map_err(|error| error.to_string())?;
+    exited(&mut child)?;
+    mark("exited")?;
+    sleeps()?;
+    drop(child);
+    Ok(())
+}
+
+/// A stub of this binary started by this process on a pair this process
+/// made, its program this binary as the piped role `role`: this process is
+/// its parent and its channel's maker, so it is served. Standard output
+/// and error are this process's, so that the spawn opens no descriptor.
+fn raw_stub(role: &str) -> Result<(rustix::fd::OwnedFd, std::process::Child), String> {
+    use std::os::unix::process::CommandExt;
+    let (ours, theirs) = rustix::net::socketpair(
+        rustix::net::AddressFamily::UNIX,
+        rustix::net::SocketType::SEQPACKET,
+        rustix::net::SocketFlags::CLOEXEC,
+        None,
+    )
+    .map_err(|error| error.to_string())?;
+    let mut command = std::process::Command::new("/proc/self/exe");
+    command
+        .arg(oer_tools_os_process::stub::ARGUMENT)
+        .arg(this_binary()?)
+        .args(["--piped-role", role])
+        .stdin(std::process::Stdio::from(theirs))
+        .process_group(0);
+    let stub = command.spawn().map_err(|error| error.to_string())?;
+    drop(command);
+    Ok((ours, stub))
+}
+
+/// Send `start` to a raw stub of `marks` with `descriptors` copies of a
+/// pipe's write end, where its program would mark itself; the stub's
+/// answer, once the stub ended and the pipe showed that nothing marked.
+fn refused_start(start: &[u8], descriptors: usize) -> Result<Option<Vec<u8>>, String> {
+    use rustix::fd::AsFd;
+    let (marks, writes) = pipe()?;
+    let (ours, mut stub) = raw_stub("marks")?;
+    let sent = send_with(&ours, start, &vec![writes.as_fd(); descriptors]);
+    drop(writes);
+    let answer = sent.and_then(|()| raw_answer(&ours));
+    drop(ours);
+    stub.wait().map_err(|error| format!("stub: {error}"))?;
+    nothing_marked(&mut Marks::new(std::fs::File::from(marks)))?;
+    answer
+}
+
+/// A raw stub whose descriptor limit leaves room for its channel and one
+/// received descriptor, sent a start that carries three: this process's
+/// stdout each, where its program would mark itself. It marks the answer.
+fn starts_out_of_descriptors_role() -> Checked {
+    let limit = rustix::process::getrlimit(rustix::process::Resource::Nofile);
+    // The stub holds its three standard streams and its channel's copy
+    // (fds 0 to 3) when the start arrives; one more fits.
+    rustix::process::setrlimit(
+        rustix::process::Resource::Nofile,
+        rustix::process::Rlimit {
+            current: Some(5),
+            maximum: limit.maximum,
+        },
+    )
+    .map_err(|error| error.to_string())?;
+    let started = raw_stub("marks");
+    rustix::process::setrlimit(rustix::process::Resource::Nofile, limit).unwrap_or_default();
+    let (ours, mut stub) = started?;
+    let stdout = std::io::stdout();
+    let stdout = rustix::fd::AsFd::as_fd(&stdout);
+    let answer = send_with(
+        &ours,
+        &start_bytes(0, 0, [1, 1, 1]),
+        &[stdout, stdout, stdout],
+    )
+    .and_then(|()| raw_answer(&ours));
+    drop(ours);
+    stub.wait().map_err(|error| format!("stub: {error}"))?;
+    mark(&format!("answer {:?}", answer?))
+}
+
+/// An owner that starts its child with the crate's own start is killed as
+/// soon as its stub exists, before it read "started": the stub either
+/// starts nothing (no start yet, or its parent is no longer the channel's
+/// maker) or had the start (it starts the program and ends its group on
+/// the owner's death). Either way nothing is left running.
+fn owner_before_handshake(_: Parent) -> Checked {
+    let (marks, writes) = pipe()?;
+    let mut command = piped_command("reaps-a-killed-owner")?;
+    command.stdout(std::process::Stdio::from(writes));
+    let mut reaper = command
+        .spawn()
+        .map_err(|error| format!("reaper: {error}"))?;
+    drop(command);
+    let mut marks = Marks::new(std::fs::File::from(marks));
+    // A program that started marked itself before the verdict: its stub
+    // ended it before the stub exited and was reaped.
+    let mut marked = Vec::new();
+    let verdict = loop {
+        match marks.next() {
+            Ok(mark) => match mark.strip_prefix("marked ") {
+                Some(pid) => marked.extend(pid.trim().parse::<i32>().ok().and_then(Pid::from_raw)),
+                None => break Ok(mark),
+            },
+            Err(why) => break Err(why),
+        }
+    };
+    reaper.wait().map_err(|error| format!("reaper: {error}"))?;
+    let verdict = verdict?;
+    // Before its start, or its parent no longer the channel's maker: the
+    // stub started nothing; with the start, it ended its group.
+    check(
+        verdict == "verdict stub exited 1 children 0"
+            || verdict == "verdict stub exited 0 children 0",
+        &format!("the stub left: {verdict}"),
+    )?;
+    gone(&marked, "the program")
+}
+
+fn stub_dies_first(parent: Parent) -> Checked {
+    let (mut child, mut leader_marks, mut descendant_marks) =
+        marked_child(parent, "leader-marking-sigterm", Stream::piped())?;
+    let mut probe = child.stdin.take().ok_or("no stdin")?;
+    let leader = leader_marks.pid("leader")?;
+    let descendant = descendant_marks.pid("descendant")?;
+    let stub = parent_of(leader).ok_or("the leader has no parent")?;
+    kill(stub)?;
+    gone(&[stub], "the stub")?;
+    let answer = child.stop();
+    let ran = alive(leader) && alive(descendant);
+    // A SIGTERM the end sent was delivered to each role before it read the
+    // probe: its mark comes before `probed`.
+    let probed = (|| -> Result<(String, String), String> {
+        probe
+            .write_all(b"p")
+            .map_err(|error| format!("probe: {error}"))?;
+        Ok((leader_marks.next()?, descendant_marks.next()?))
+    })();
+    // The group is this case's to end now.
+    rustix::process::kill_process_group(leader, Signal::KILL)
+        .map_err(|error| format!("kill: {error}"))?;
+    let (leader_saw, descendant_saw) = probed?;
+    match answer {
+        Err(failed) => check(failed.left() == Left::Group, "the failure leaves no group")?,
+        Ok(_) => return Err("an end without its stub answered an ending".to_owned()),
+    }
+    check(ran, "the group did not outlive its stub")?;
+    check(
+        leader_saw == "probed" && descendant_saw == "probed",
+        &format!(
+            "an end without its stub signalled the group: the leader marked {leader_saw}, \
+             the descendant {descendant_saw}"
+        ),
+    )?;
+    gone(&[leader, descendant], "the group")
+}
+
+fn destructor(parent: Parent) -> Checked {
+    let (child, mut leader_marks, mut descendant_marks) =
+        marked_child(parent, "leader-marking-sigterm", Stream::null())?;
+    let leader = leader_marks.pid("leader")?;
+    let descendant = descendant_marks.pid("descendant")?;
+    let stub = parent_of(leader).ok_or("the leader has no parent")?;
+    // A stopped stub reads nothing: a drop that waited for it would return
+    // only once the stub is resumed after the case's patience, too late.
+    stop_process(stub)?;
+    let dropped = Arc::new(AtomicBool::new(false));
+    let resumer = {
+        let dropped = Arc::clone(&dropped);
+        std::thread::spawn(move || {
+            if !within_patience(&dropped) {
+                rustix::process::kill_process(stub, Signal::CONT).unwrap_or_default();
+            }
+        })
+    };
+    drop(child);
+    let ran = alive(leader) && alive(descendant);
+    dropped.store(true, Ordering::SeqCst);
+    resumer.join().map_err(|_| "the resumer panicked")?;
+    signal(stub, Signal::CONT)?;
+    check(ran, "the group was gone before its stub read the kill")?;
+    gone(&[leader, descendant], "the group")?;
+    // Killed at once: no SIGTERM and no grace, which is long. Every writer
+    // is gone, so each role's marks end, without a SIGTERM's.
+    leader_marks
+        .end()
+        .map_err(|why| format!("the destructor signalled the leader: {why}"))?;
+    descendant_marks
+        .end()
+        .map_err(|why| format!("the destructor signalled the descendant: {why}"))
+}
+
+fn reader_ends(parent: Parent) -> Checked {
+    let mut program = piped_program("prints-and-leaves", &[])?;
+    let output =
+        oer_tools_os_process::output(parent, &mut program, PATIENCE).map_err(|e| e.to_string())?;
+    // The capture holds the descendant's mark on stderr.
+    let descendant = pid_in(&output.stderr, "descendant")?;
+    check(
+        output.stdout == b"left\n",
+        "the output is not what was printed",
+    )?;
+    gone(&[descendant], "the descendant")?;
+    // The same group, its members ended by this case while its stub still
+    // runs: the reader ends then, unless the stub kept a copy of the pipe.
+    let (marks, writes) = pipe()?;
+    let mut program = piped_program("prints-and-leaves", &[])?;
+    program
+        .stdout(Stream::piped())
+        .stderr(Stream::Descriptor(writes));
+    let mut child = Child::spawn(parent, &mut program).map_err(|e| e.to_string())?;
+    drop(program);
+    let stdout = child.take_stdout().ok_or("no stdout")?;
+    let (read, reader) = reader(stdout);
+    let descendant = Marks::new(std::fs::File::from(marks)).pid("descendant")?;
+    exited(&mut child)?;
+    // The leader is unreaped: its identifier is the group's, and its
+    // parent the stub.
+    let leader = group_of(descendant).ok_or("the descendant has no group")?;
+    let stub = parent_of(leader).ok_or("the leader has no parent")?;
+    rustix::process::kill_process_group(leader, Signal::KILL)
+        .map_err(|error| format!("kill: {error}"))?;
+    gone(&[descendant], "the descendant")?;
+    let ended = within_patience(&read);
+    let stub_ran = alive(stub);
+    child.stop().map_err(|error| error.to_string())?;
+    drop(reader.join());
+    check(stub_ran, "the stub was gone before the reader was asked")?;
+    check(
+        ended,
+        "the reader did not end while the stub ran: it kept the pipe",
+    )
+}
+
+fn start_fails_before_handshake(_: Parent) -> Checked {
+    let (marks, writes) = pipe()?;
+    let mut command = piped_command("start-fails-before-handshake")?;
+    command.stdout(std::process::Stdio::from(writes));
+    let mut owner = command.spawn().map_err(|error| format!("owner: {error}"))?;
+    drop(command);
+    let mut marks = Marks::new(std::fs::File::from(marks));
+    let verdict = marks.next();
+    owner.wait().map_err(|error| format!("owner: {error}"))?;
+    let verdict = verdict?;
+    check(
+        verdict == format!("verdict refused {} children 0", libc::EMFILE),
+        &format!("the start answered {verdict}"),
+    )?;
+    // The owner is gone, and a program would hold its stdout.
+    nothing_marked(&mut marks)
+}
+
+fn status_stays_with_failure(parent: Parent) -> Checked {
+    let (mut child, mut leader_marks, mut descendant_marks) =
+        marked_child(parent, "leaves-one-marking-sigterm", Stream::null())?;
+    let leader = leader_marks.pid("leader")?;
+    let descendant = descendant_marks.pid("descendant")?;
+    let status = exited(&mut child)?;
+    let stub = parent_of(leader).ok_or("the leader has no parent")?;
+    kill(stub)?;
+    gone(&[stub], "the stub")?;
+    let waited = child.wait_or_end(Deadline::never());
+    let stopped = child.stop();
+    rustix::process::kill_process_group(leader, Signal::KILL).unwrap_or_default();
+    gone(&[descendant], "the descendant")?;
+    for answer in [waited.map(drop), stopped.map(drop)] {
+        match answer {
+            Ok(()) => return Err("an end without its stub answered".to_owned()),
+            Err(failed) => check(
+                failed.exited() == Some(status) && failed.left() == Left::Group,
+                &format!("the failure lost the status: {failed}"),
+            )?,
+        }
+    }
+    check(
+        status.code() == Some(0),
+        "the leader did not exit by itself",
+    )
+}
+
+fn two_ends(parent: Parent) -> Checked {
+    let (mut child, mut marks, _stderr) = marked_child(parent, "exits-on-term", Stream::null())?;
+    marks.pid("leader")?;
+    let first = child.stop().map_err(|error| error.to_string())?;
+    let second = child.stop().map_err(|error| error.to_string())?;
+    let waited = child
+        .wait_or_end(Deadline::never())
+        .map_err(|error| error.to_string())?;
+    let looked = child.try_wait().map_err(|error| error.to_string())?;
+    check(
+        matches!(first, Ending::WithinGrace(status) if status.code() == Some(i32::from(ON_TERM))),
+        &format!("the first end answered {first:?}"),
+    )?;
+    check(second == first, "the second end answered otherwise")?;
+    check(
+        waited == Outcome::EndedBefore(first),
+        "the wait after the ends answered otherwise",
+    )?;
+    check(
+        looked == Some(first.status()),
+        "the look after the ends answered otherwise",
+    )
+}
+
+fn stop_after_exit(parent: Parent) -> Checked {
+    let (mut child, mut marks, _stderr) =
+        marked_child(parent, "exits-on-release", Stream::piped())?;
+    marks.pid("leader")?;
+    // The release: the leader's stdin ends.
+    drop(child.stdin.take());
+    let status = exited(&mut child)?;
+    let ending = child.stop().map_err(|error| error.to_string())?;
+    let looked = child.try_wait().map_err(|error| error.to_string())?;
+    check(status.code() == Some(0), "the child did not exit by itself")?;
+    check(
+        ending == Ending::ExitedBefore(status),
+        &format!("the stop answered {ending:?}"),
+    )?;
+    check(
+        looked == Some(status),
+        "the look after the stop answered otherwise",
+    )
+}
+
+fn owner_after_exit(_: Parent) -> Checked {
+    let (owner_marks, owner_writes) = pipe()?;
+    let (descendant_marks, descendant_writes) = pipe()?;
+    let mut command = piped_command("owner-after-exit")?;
+    command
+        .stdout(std::process::Stdio::from(owner_writes))
+        .stderr(std::process::Stdio::from(descendant_writes));
+    let mut owner = command.spawn().map_err(|error| format!("owner: {error}"))?;
+    drop(command);
+    let mut descendant_marks = Marks::new(std::fs::File::from(descendant_marks));
+    let descendant = descendant_marks.pid("descendant");
+    let exited = Marks::new(std::fs::File::from(owner_marks)).next();
+    kill(Pid::from_child(&owner))?;
+    owner.wait().map_err(|error| format!("owner: {error}"))?;
+    let descendant = descendant?;
+    check(exited? == "exited", "the owner did not see the exit")?;
+    // The stub ends what is left: SIGTERM first, then, the spawn's short
+    // grace spent, SIGKILL.
+    check(
+        descendant_marks.next()? == SIGTERM_MARK,
+        "the descendant marked no SIGTERM",
+    )?;
+    gone(&[descendant], "the descendant")
+}
+
+fn stub_killed_ends(parent: Parent) -> Checked {
+    let (mut child, mut leader_marks, mut descendant_marks) =
+        marked_child(parent, "leader-marking-sigterm", Stream::null())?;
+    let leader = leader_marks.pid("leader")?;
+    let descendant = descendant_marks.pid("descendant")?;
+    let stub = parent_of(leader).ok_or("the leader has no parent")?;
+    kill(stub)?;
+    gone(&[stub], "the stub")?;
+    let waited = child.wait_or_end(Deadline::never()).map(drop);
+    let first = child.stop().map(drop);
+    let second = child.stop().map(drop);
+    drop(child);
+    let ran = alive(leader) && alive(descendant);
+    rustix::process::kill_process_group(leader, Signal::KILL)
+        .map_err(|error| format!("kill: {error}"))?;
+    gone(&[leader, descendant], "the group")?;
+    for answer in [waited, first, second] {
+        match answer {
+            Ok(()) => return Err("an end without its stub answered".to_owned()),
+            Err(failed) => check(failed.left() == Left::Group, "the failure leaves no group")?,
+        }
+    }
+    check(ran, "the group did not outlive its stub")
+}
+
+fn stub_killed_during_grace(parent: Parent) -> Checked {
+    let (mut child, mut leader_marks, mut descendant_marks) =
+        marked_child(parent, "leader-marking-sigterm", Stream::null())?;
+    let leader = leader_marks.pid("leader")?;
+    let descendant = descendant_marks.pid("descendant")?;
+    let stub = parent_of(leader).ok_or("the leader has no parent")?;
+    // The stub is killed once the leader marked the SIGTERM of the end.
+    let killer = std::thread::spawn(move || -> Checked {
+        check(
+            leader_marks.next()? == SIGTERM_MARK,
+            "the leader marked no SIGTERM",
+        )?;
+        kill(stub)
+    });
+    let answer = child.stop();
+    killer.join().map_err(|_| "the killer panicked")??;
+    let ran = alive(leader) && alive(descendant);
+    rustix::process::kill_process_group(leader, Signal::KILL)
+        .map_err(|error| format!("kill: {error}"))?;
+    gone(&[leader, descendant], "the group")?;
+    match answer {
+        Err(failed) => check(failed.left() == Left::Group, "the failure leaves no group")?,
+        Ok(ending) => return Err(format!("an end whose stub died answered {ending:?}")),
+    }
+    check(ran, "the group did not outlive its stub")
+}
+
+fn destructor_after_end(parent: Parent) -> Checked {
+    let (mut child, mut marks, _stderr) = marked_child(parent, "exits-on-term", Stream::null())?;
+    let leader = marks.pid("leader")?;
+    child.stop().map_err(|error| error.to_string())?;
+    drop(child);
+    gone(&[leader], "the ended leader")?;
+    // A child that exits at once, dropped while it may be exiting.
+    let (child, _leader_marks, mut descendant_marks) =
+        marked_child(parent, "leaves-one-marking-sigterm", Stream::null())?;
+    let descendant = descendant_marks.pid("descendant")?;
+    drop(child);
+    gone(&[descendant], "the racing group")
+}
+
+fn piped_stdin(parent: Parent) -> Checked {
+    let mut program = piped_program("echoes", &[])?;
+    program.stdin(Stream::piped()).stdout(Stream::piped());
+    let mut child = Child::spawn(parent, &mut program).map_err(|e| e.to_string())?;
+    let mut stdin = child.stdin.take().ok_or("no stdin")?;
+    let stdout = child.take_stdout().ok_or("no stdout")?;
+    let (_, read) = reader(stdout);
+    let sent: Vec<u8> = (0..PRINTED).map(pattern).collect();
+    stdin.write_all(&sent).map_err(|error| error.to_string())?;
+    drop(stdin);
+    let echoed = read.join().map_err(|_| "the reader panicked")?;
+    let status = child.wait().map_err(|error| error.to_string())?;
+    check(status.success(), "the echoing child failed")?;
+    check(echoed == sent, "the child did not read what was written")
+}
+
+fn descriptor_stream(parent: Parent) -> Checked {
+    let (printed, prints) = pipe()?;
+    let mut program = piped_program("prints", &[])?;
+    program.stdout(Stream::Descriptor(prints));
+    let mut child = Child::spawn(parent, &mut program).map_err(|e| e.to_string())?;
+    // The write end is the child's alone now: the pipe ends with it.
+    drop(program);
+    let (_, read) = reader(std::fs::File::from(printed));
+    let status = child.wait().map_err(|e| e.to_string())?;
+    let printed = read.join().map_err(|_| "the reader panicked")?;
+    check(status.success(), "the printing child failed")?;
+    check(
+        printed.len() == PRINTED
+            && printed
+                .iter()
+                .enumerate()
+                .all(|(index, byte)| *byte == pattern(index)),
+        "the pipe does not hold what was printed",
+    )
+}
+
+fn inherited_stream(parent: Parent) -> Checked {
+    let (marks, writes) = pipe()?;
+    let mut program = piped_program("describes-stdout", &[])?;
+    program
+        .stdout(Stream::inherit())
+        .stderr(Stream::Descriptor(writes));
+    let status = Child::spawn(parent, &mut program)
+        .and_then(|mut child| child.wait())
+        .map_err(|e| e.to_string())?;
+    drop(program);
+    let theirs = Marks::new(std::fs::File::from(marks)).next()?;
+    let ours = identity(std::io::stdout())?;
+    check(status.success(), "the describing child failed")?;
+    check(
+        theirs == format!("stdout {ours}"),
+        "the child's standard output is not the tool's",
+    )
+}
+
+fn no_descriptor_of_ours(parent: Parent) -> Checked {
+    let mut program = piped_program("lists-descriptors", &[])?;
+    let output =
+        oer_tools_os_process::output(parent, &mut program, PATIENCE).map_err(|e| e.to_string())?;
+    check(output.status.success(), "the listing child failed")?;
+    let theirs = String::from_utf8(output.stdout).map_err(|error| error.to_string())?;
+    // What the child may hold beyond its standard streams: what this
+    // process leaves inheritable, which is not the crate's.
+    let inheritable: Vec<String> = descriptors()?
+        .into_iter()
+        .filter(|(number, _)| inheritable_descriptor(*number))
+        .map(|(number, target)| format!("{number} {}", target.display()))
+        .collect();
+    for line in theirs.lines() {
+        check(
+            inheritable.iter().any(|ours| ours == line),
+            &format!("the child holds {line}, which this process does not leave it"),
+        )?;
+    }
+    Ok(())
+}
+
+/// A program that cannot be executed: memory without the execute bits (a
+/// memfd), reached through this process's descriptor in `/proc`, which
+/// the stub, another process, opens as the program.
+fn not_permitted(parent: Parent) -> Checked {
+    use std::os::fd::AsRawFd;
+    let memory = rustix::fs::memfd_create("not-executable", rustix::fs::MemfdFlags::CLOEXEC)
+        .map_err(|error| format!("memfd: {error}"))?;
+    rustix::fs::fchmod(&memory, rustix::fs::Mode::from_raw_mode(0o644))
+        .map_err(|error| format!("fchmod: {error}"))?;
+    let path = format!("/proc/{}/fd/{}", std::process::id(), memory.as_raw_fd());
+    match Child::spawn(parent, &mut Program::new(path)) {
+        Ok(_) => Err("a program that cannot be executed started".to_owned()),
+        Err(error) => match error.downcast_ref::<std::io::Error>() {
+            Some(error) => check(
+                error.kind() == std::io::ErrorKind::PermissionDenied,
+                &format!("the refusal is {error}"),
+            ),
+            None => Err(format!("the refusal is no io::Error: {error}")),
+        },
+    }
+}
+
+fn request_too_long(_: Parent) -> Checked {
+    use rustix::fd::AsFd;
+    let (marks, writes) = pipe()?;
+    let (ours, mut stub) = raw_stub("marks")?;
+    let checked = (|| -> Result<(Pid, Option<Vec<u8>>), String> {
+        send_with(&ours, &start_bytes(0, 0, [0, 1, 0]), &[writes.as_fd()])?;
+        let started = raw_answer(&ours)?;
+        check(
+            started.as_ref().and_then(|answer| answer.first()) == Some(&b'S'),
+            "the start was not answered started",
+        )?;
+        let marked = Marks::new(std::fs::File::from(marks)).pid("marked")?;
+        rustix::net::send(&ours, b"EX", rustix::net::SendFlags::NOSIGNAL)
+            .map_err(|error| format!("send: {error}"))?;
+        // What no owner sends ends the group as the owner's death does:
+        // with the grace, here none, and no answer.
+        Ok((marked, raw_answer(&ours)?))
+    })();
+    drop(writes);
+    drop(ours);
+    stub.wait().map_err(|error| format!("stub: {error}"))?;
+    match checked? {
+        (marked, None) => gone(&[marked], "the program"),
+        (_, Some(answer)) => Err(format!("a request of two bytes was answered {answer:?}")),
+    }
+}
+
+fn start_too_long(_: Parent) -> Checked {
+    let mut start = start_bytes(0, 0, [0, 1, 0]);
+    start.push(0);
+    let answer = refused_start(&start, 1)?;
+    check(
+        answer == Some(refusal(libc::EMSGSIZE)),
+        &format!("a long start was answered {answer:?}"),
+    )
+}
+
+fn start_too_many_descriptors(_: Parent) -> Checked {
+    let answer = refused_start(&start_bytes(0, 0, [1, 1, 1]), 4)?;
+    check(
+        answer == Some(refusal(libc::EPROTO)),
+        &format!("a start with four descriptors was answered {answer:?}"),
+    )
+}
+
+fn grace_of_no_form(_: Parent) -> Checked {
+    let answer = refused_start(&start_bytes(u64::MAX, 1_000_000_000, [0, 1, 0]), 1)?;
+    check(
+        answer == Some(refusal(libc::EPROTO)),
+        &format!("a grace of no form was answered {answer:?}"),
+    )
+}
+
+fn out_of_descriptors(_: Parent) -> Checked {
+    let (marks, writes) = pipe()?;
+    let mut command = piped_command("starts-out-of-descriptors")?;
+    command.stdout(std::process::Stdio::from(writes));
+    let mut sender = command
+        .spawn()
+        .map_err(|error| format!("sender: {error}"))?;
+    drop(command);
+    let mut marks = Marks::new(std::fs::File::from(marks));
+    let answer = marks.next();
+    sender.wait().map_err(|error| format!("sender: {error}"))?;
+    let answer = answer?;
+    check(
+        answer == format!("answer {:?}", Some(refusal(libc::EMFILE))),
+        &format!("a stub out of descriptors answered {answer}"),
+    )?;
+    // The sender and its stub are gone, and a program would hold the
+    // sender's stdout.
+    nothing_marked(&mut marks)
+}
+
+/// A child of a spent lifetime that marked itself, said a line and exited
+/// by itself before its owner first looked: every wait answers its exit,
+/// and a capture keeps its output.
+fn exited_before_a_late_look(parent: Parent) -> Checked {
+    let spawn = || -> Result<Child, String> {
+        let (marks, writes) = pipe()?;
+        let mut program = piped_program("marks-and-exits", &[])?;
+        program
+            .stdout(Stream::Descriptor(writes))
+            .stderr(Stream::piped());
+        let child = Child::spawn_with_grace(parent, &mut program, LONG)
+            .map_err(|e| e.to_string())?
+            .with_timeout(Duration::ZERO);
+        drop(program);
+        let leader = Marks::new(std::fs::File::from(marks)).pid("leader")?;
+        // Exited and unreaped: its stub reaps it only at the end.
+        in_state(leader, "Z", "the leader")?;
+        Ok(child)
+    };
+    let output = spawn()?
+        .wait_with_output_until(Deadline::never())
+        .map_err(|error| format!("the capture: {error}"))?;
+    check(output.status.success(), "the captured child failed")?;
+    check(output.stderr == b"said\n", "the capture lost the output")?;
+    let outcome = spawn()?
+        .wait_or_end(Deadline::never())
+        .map_err(|error| error.to_string())?;
+    check(
+        matches!(outcome, Outcome::Exited(status) if status.success()),
+        &format!("the late wait answered {outcome:?}"),
+    )?;
+    let status = spawn()?
+        .wait_until(Deadline::never())
+        .map_err(|error| format!("the late wait: {error}"))?;
+    check(status.success(), "the late wait answered a failure")
+}
+
+fn ignores_sigterm(parent: Parent) -> Checked {
+    // Each marks SIGTERM in its handler, on a pipe of its own; neither
+    // ends on it. The spawn's grace is only the bound that ends the case.
+    let (leader_marks, leader_writes) = pipe()?;
+    let (descendant_marks, descendant_writes) = pipe()?;
+    let mut program = piped_program("leader-marking-sigterm", &[])?;
+    program
+        .stdout(Stream::Descriptor(leader_writes))
+        .stderr(Stream::Descriptor(descendant_writes));
+    let mut child = Child::spawn_with_grace(parent, &mut program, grace::RELEASES_ON_SIGTERM)
+        .map_err(|e| e.to_string())?;
+    drop(program);
+    let mut leader_marks = Marks::new(std::fs::File::from(leader_marks));
+    let mut descendant_marks = Marks::new(std::fs::File::from(descendant_marks));
+    let leader = leader_marks.pid("leader")?;
+    let descendant = descendant_marks.pid("descendant")?;
+    let stopped = child.stop();
+    gone(&[leader, descendant], "the group")?;
+    // Each handler marked SIGTERM, which came before the SIGKILL.
+    check(
+        leader_marks.next()? == SIGTERM_MARK,
+        "the leader marked no SIGTERM",
+    )?;
+    check(
+        descendant_marks.next()? == SIGTERM_MARK,
+        "the descendant marked no SIGTERM",
+    )?;
+    match stopped {
+        Ok(Ending::Killed { status, grace })
+            if status.signal() == Some(libc::SIGKILL) && grace == grace::RELEASES_ON_SIGTERM =>
+        {
+            Ok(())
+        }
+        Ok(ending) => Err(format!("the stop answered {ending:?}")),
+        Err(error) => Err(error.to_string()),
+    }
+}
+
+fn capture_without_stub(parent: Parent) -> Checked {
+    // The leader marks on a pipe of the case's; its descendant holds the
+    // captured stderr: a capture that waited for the group would wait for
+    // it.
+    let (marks, writes) = pipe()?;
+    let mut program = piped_program("leader-marking-sigterm", &[])?;
+    program
+        .stdout(Stream::Descriptor(writes))
+        .stderr(Stream::piped());
+    let child = Child::spawn_with_grace(parent, &mut program, LONG).map_err(|e| e.to_string())?;
+    drop(program);
+    let leader = Marks::new(std::fs::File::from(marks)).pid("leader")?;
+    let returned = Arc::new(AtomicBool::new(false));
+    let killer = {
+        let returned = Arc::clone(&returned);
+        std::thread::spawn(move || -> Result<bool, String> {
+            let stub = parent_of(leader).ok_or("the leader has no parent")?;
+            kill(stub)?;
+            let answered = within_patience(&returned);
+            if !answered {
+                rustix::process::kill_process_group(leader, Signal::KILL)
+                    .map_err(|error| format!("kill: {error}"))?;
+            }
+            Ok(answered)
+        })
+    };
+    let output = child.wait_with_output_until(Deadline::never());
+    returned.store(true, Ordering::SeqCst);
+    let answered = killer.join().map_err(|_| "the killer panicked")??;
+    rustix::process::kill_process_group(leader, Signal::KILL).unwrap_or_default();
+    check(answered, "the capture waited for the group its stub left")?;
+    match output {
+        Ok(_) => Err("a capture without its stub answered an output".to_owned()),
+        Err(error) => match error.downcast_ref::<oer_tools_os_process::CaptureFailed>() {
+            // The descendant still holds stderr: the reader stopped before
+            // its end, and says so.
+            Some(failed) => check(
+                failed.end_failed().left() == Left::Group
+                    && failed.end_failed().exited().is_none()
+                    && failed.stderr().stopped.is_some(),
+                &format!("the capture failed otherwise: {failed}"),
+            ),
+            None => Err(format!("the capture failed otherwise: {error}")),
+        },
+    }
+}
+
+/// This process's end of the channel of the one stub it runs: the one
+/// sequenced-packet socket it holds whose pair it made itself
+/// (`SO_PEERCRED`), taken from this process through its own pidfd, which
+/// needs no permission beyond the process's own.
+fn own_channel() -> Result<rustix::fd::OwnedFd, String> {
+    let me = rustix::process::getpid();
+    let pidfd = rustix::process::pidfd_open(me, rustix::process::PidfdFlags::empty())
+        .map_err(|error| format!("pidfd: {error}"))?;
+    let mut found = Vec::new();
+    for (number, target) in descriptors()? {
+        if !target.to_string_lossy().starts_with("socket:") {
+            continue;
+        }
+        let socket =
+            rustix::process::pidfd_getfd(&pidfd, number, rustix::process::PidfdGetfdFlags::empty())
+                .map_err(|error| format!("descriptor {number}: {error}"))?;
+        let channel = rustix::net::sockopt::socket_type(&socket)
+            == Ok(rustix::net::SocketType::SEQPACKET)
+            && rustix::net::sockopt::socket_peercred(&socket).is_ok_and(|peer| peer.pid == me);
+        if channel {
+            found.push(socket);
+        }
+    }
+    match <[_; 1]>::try_from(found) {
+        Ok([channel]) => Ok(channel),
+        Err(found) => Err(format!("{} channels instead of one", found.len())),
+    }
+}
+
+/// A child whose leader exited by itself after saying a line on its
+/// captured stderr, whose stub sent that exit and was then killed: the
+/// exit lies in the channel, unread by the owner.
+fn exit_sent_then_stub_killed(parent: Parent) -> Result<Child, String> {
+    let (marks, writes) = pipe()?;
+    let mut program = piped_program("marks-and-exits", &[])?;
+    program
+        .stdout(Stream::Descriptor(writes))
+        .stderr(Stream::piped());
+    let child = Child::spawn_with_grace(parent, &mut program, LONG).map_err(|e| e.to_string())?;
+    drop(program);
+    let leader = Marks::new(std::fs::File::from(marks)).pid("leader")?;
+    let stub = parent_of(leader).ok_or("the leader has no parent")?;
+    // Before an end is asked the stub sends nothing but the leader's exit.
+    check(
+        readable_within_patience(&own_channel()?),
+        "the stub sent no exit",
+    )?;
+    kill(stub)?;
+    gone(&[stub], "the stub")?;
+    Ok(child)
+}
+
+/// What a failed end tells of the leader's exit.
+fn told_exit(answer: Result<(), oer_tools_os_process::ending::EndFailed>) -> String {
+    match answer {
+        Ok(()) => "answered".to_owned(),
+        Err(failed) => format!(
+            "failed, leaving {:?}, exited {:?}",
+            failed.left(),
+            failed.exited().map(|status| status.code())
+        ),
+    }
+}
+
+/// What every end of a child whose exit was sent, but not read, before its
+/// stub died tells.
+const TOLD_EXIT: &str = "failed, leaving Group, exited Some(Some(0))";
+
+fn exit_sent_before_stub_died(parent: Parent) -> Checked {
+    type End = fn(&mut Child) -> Result<(), oer_tools_os_process::ending::EndFailed>;
+    let ends: [(&str, End); 2] = [
+        ("stop", |child| child.stop().map(drop)),
+        ("deadline", |child| {
+            child
+                .wait_or_end(Deadline::after(Instant::now(), Duration::ZERO))
+                .map(drop)
+        }),
+    ];
+    for (name, end) in ends {
+        let mut child = exit_sent_then_stub_killed(parent)?;
+        let first = told_exit(end(&mut child));
+        let again = told_exit(child.stop().map(drop));
+        check(first == TOLD_EXIT, &format!("the {name} {first}"))?;
+        check(
+            again == TOLD_EXIT,
+            &format!("a stop after the {name} {again}"),
+        )?;
+    }
+    let mut tool = piped_command("cancelled-after-a-sent-exit")?
+        .spawn()
+        .map_err(|error| format!("tool: {error}"))?;
+    let answer = Marks::new(tool.stdout.take().ok_or("the tool has no stdout")?).next();
+    let status = tool.wait().map_err(|error| format!("tool: {error}"))?;
+    let answer = answer?;
+    check(status.success(), "the cancelled tool failed")?;
+    check(answer == TOLD_EXIT, &format!("the cancellation {answer}"))
+}
+
+/// A tool whose child's exit its stub sent before it was killed, cancelled
+/// before the tool looked: it marks what its wait told.
+fn cancelled_after_a_sent_exit_role(parent: Parent) -> Checked {
+    let _signals =
+        oer_tools_os_process::install_signal_handlers().map_err(|error| error.to_string())?;
+    let mut child = exit_sent_then_stub_killed(parent)?;
+    signal(rustix::process::getpid(), Signal::TERM)?;
+    let bound = Bound::after(Instant::now(), PATIENCE);
+    while oer_tools_os_process::check_cancelled().is_ok() {
+        if bound.has_passed(Instant::now()) {
+            return Err("not cancelled".to_owned());
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    mark(&told_exit(child.wait_or_end(Deadline::never()).map(drop)))
+}
+
+fn capture_keeps_output(parent: Parent) -> Checked {
+    let child = exit_sent_then_stub_killed(parent)?;
+    match child.wait_with_output_until(Deadline::never()) {
+        Ok(_) => Err("a capture without its stub answered an output".to_owned()),
+        Err(error) => match error.downcast_ref::<oer_tools_os_process::CaptureFailed>() {
+            // The leader and its stub are gone: the reader read stderr to
+            // its end.
+            Some(failed) => check(
+                failed.end_failed().exited().map(|status| status.code()) == Some(Some(0))
+                    && failed.stderr().bytes == b"said\n"
+                    && failed.stderr().stopped.is_none(),
+                &format!(
+                    "the capture lost what it read: {failed}, stderr {:?}",
+                    failed.stderr()
+                ),
+            ),
+            None => Err(format!("the capture failed otherwise: {error}")),
+        },
+    }
+}
+
+/// The leader's exit and the end cross: the stub is stopped while the
+/// leader exits, and resumed once the end is in its channel.
+///
+/// Taking the stub's channel (`pidfd_getfd`) needs ptrace's attach access
+/// to the stub (`PTRACE_MODE_ATTACH_REALCREDS`): the stub is this
+/// process's child, which Yama's `ptrace_scope` 0 and 1 allow, 2 only with
+/// `CAP_SYS_PTRACE`, and 3 never; a seccomp profile may refuse the call.
+fn end_crosses_exit(parent: Parent) -> Checked {
+    let (marks, writes) = pipe()?;
+    let mut program = piped_program("exits-on-release", &[])?;
+    program
+        .stdin(Stream::piped())
+        .stdout(Stream::Descriptor(writes));
+    let mut child =
+        Child::spawn_with_grace(parent, &mut program, LONG).map_err(|e| e.to_string())?;
+    drop(program);
+    let leader = Marks::new(std::fs::File::from(marks)).pid("leader")?;
+    let stub = parent_of(leader).ok_or("the leader has no parent")?;
+    let stub_pidfd = rustix::process::pidfd_open(stub, rustix::process::PidfdFlags::empty())
+        .map_err(|error| format!("pidfd: {error}"))?;
+    // The stub's channel: its standard input.
+    let channel =
+        rustix::process::pidfd_getfd(&stub_pidfd, 0, rustix::process::PidfdGetfdFlags::empty())
+            .map_err(|error| format!("the stub's channel: {error}"))?;
+    let stopped = Stopped::stop(stub)?;
+    // The release: the leader's stdin ends.
+    drop(child.stdin.take());
+    in_state(leader, "Z", "the leader")?;
+    // The stub resumes once the end is in its channel: it then sees the
+    // leader's exit and the request at once.
+    let resumer = std::thread::spawn(move || {
+        let crossed = readable_within_patience(&channel);
+        drop(stopped);
+        crossed
+    });
+    let answer = child.stop();
+    let crossed = resumer.join().map_err(|_| "the resumer panicked")?;
+    check(crossed, "the end did not reach the stopped stub")?;
+    match answer {
+        Ok(Ending::ExitedBefore(status)) if status.code() == Some(0) => Ok(()),
+        Ok(ending) => Err(format!("the crossing end answered {ending:?}")),
+        Err(error) => Err(error.to_string()),
+    }
 }

@@ -26,6 +26,13 @@ any program with my rights" for whoever starts it with the hidden argument.
 This holds where a privilege changes the user identifier (`sudo`, a
 set-user-ID file), not where it leaves it (file capabilities).
 
+The stub is started with the program's environment and directory, so what
+is meant for the program reaches the tool's own binary first: a variable of
+the dynamic loader (`LD_PRELOAD`, `LD_LIBRARY_PATH`) applies to the stub as
+well, and a cleared environment is the stub's too. No program of this
+repository sets such a variable; one that does would load it into the stub
+before its program.
+
 A program is a `Program`, which holds what `std`'s `Command` holds as values
 the crate can read: arguments, environment (`env_clear` included),
 directory and the three `Stream`s. The child gets its three standard
@@ -34,36 +41,93 @@ and `exec` can be given to a spawn of this crate, and what
 a child is set up with is what the stub is told. The spawn's acceptance point
 is the stub's answer "started": before it a refusal with the operating
 system's error of the failed step (a program that is not found is
-`io::ErrorKind::NotFound`) and no child left running. After it, the child
-ends by exactly one of three ends:
+`io::ErrorKind::NotFound`) and no child left running. A stub that another
+process kills before it answers is the one exception: the refusal is
+`io::ErrorKind::BrokenPipe` ("the process stub ended before it answered the
+start"), and the program may have started; the owner never learned its
+group's identifier, and the group runs with no owner. A process that
+ignores SIGCHLD (a disposition whoever started it set, which `exec` keeps)
+starts no child, owned or foreground: the spawn is refused with
+`owned::SigchldIgnored`, since the kernel would reap the child at its exit:
+a stub could neither read the leader's exit nor keep the group's identifier
+while it ends the group, and a foreground child's `terminate` could signal a
+pid another process holds by then. What the crate reads is the ignored
+disposition (`SigIgn` in `/proc/self/status`); a SIGCHLD handler installed
+with `SA_NOCLDWAIT`, which reaps the same way, is not seen. A stub never has
+one (`exec` resets a handled signal); a tool that installs one for itself
+loses its foreground children's and, under the test owner, its leaders'
+exits. After the acceptance point, the child ends by exactly one of three
+ends:
 
 - **The answering end**, an explicit call that answers what happened.
   `wait_or_end(deadline)` waits for the child's own exit, woken by the
   stub's channel, and answers an `ending::Outcome`: it exited by itself,
   with its status; the deadline passed and the group was ended; the tool
-  was cancelled and the group was ended. `stop()` ends the group now and
+  was cancelled and the group was ended. An exit that happened is the
+  outcome: a leader that had exited by itself before the deadline's or the
+  cancellation's end found it (however late its owner first looked) is
+  answered as exited, and `wait_until` and the captures answer its status
+  and its output. `stop()` ends the group now and
   answers an `ending::Ending`: the leader had already exited by itself; the
-  group was gone within the grace; or the grace passed and the group was
-  killed. Each carries the leader's status, and a second stop answers what
-  the first did. The stub does the end: SIGTERM, the grace, SIGKILL while
-  the leader is unreaped (`waitid` with `WNOWAIT`, so the group's identifier
-  stays the child's), then it reaps the leader. `try_wait` observes the
-  same way; after it answers, the owner still calls `stop`. An end that
-  cannot be done answers `ending::EndFailed`, with the operating system's
-  error and what is known to be left; a stub that died first is such an
-  end (`Left::Group`: the group may be left running), and nothing is
-  signalled.
+  group was gone within the grace; the grace passed and the group was
+  killed; or the group's members could not be listed when the grace reached
+  its bound (`Ending::Unseen`, with the last listing's error, `Unlisted`).
+  A listing of `/proc` that fails does not cut the grace short: the leader
+  is still watched through its pidfd and the bound is time, so the grace
+  runs to its bound unless a later listing sees the group gone, and the
+  group is then killed and the leader reaped. Each carries the leader's
+  status, and a second stop answers what the first did. The stub does the
+  end: SIGTERM, the grace, SIGKILL while the leader is unreaped (`waitid`
+  with `WNOWAIT`, so the group's identifier stays the child's), then it
+  reaps the leader. `try_wait` observes the same way; after it answers, the
+  owner still calls `stop`. An end that cannot be done answers
+  `ending::EndFailed`, with the operating system's error and what is known
+  to be left; a stub that died first is such an end (`Left::Group`: the
+  group may be left running), and nothing is signalled. `EndFailed` keeps
+  the leader's status where its exit by itself was read before the end
+  failed (`EndFailed::exited`), an exit the stub sent before it died among
+  them: the end takes what the channel holds before it asks.
 - **The last resort**, the destructor: one write telling the stub "kill",
-  and no wait. The stub sends SIGKILL to the group and reaps. When the stub
-  has died, the write finds the channel closed and the destructor does
+  and no wait. The stub sends SIGKILL to the group and reaps, the leader's
+  exit it sent and the owner never read among the cases: the channel's
+  reset that closing over an unread answer causes is reported once, and
+  the stub reads the kill after it (the owner reads an exit the stub sent
+  past the same reset). When the stub has died, the write finds the channel closed and the destructor does
   nothing else. Nothing reaps a stub after the last resort or after it
-  died: it stays a zombie until the tool exits.
+  died: it stays a zombie until the tool exits. A tool that lives long
+  holds one such zombie against its user's process limit for each child
+  it dropped without an answering end and for each end that failed
+  without the stub's answer (`EndFailed` of a stub that died first, or of
+  a channel that failed); an end the stub answered, a failure among them,
+  reaps it. In the lab service that is: a capture through `output` (the
+  board's power and OpenOCD commands, the arbiter's notification) whose end
+  failed that way or whose output reader could not start, the router's SSH
+  `output` whose capture failed that way, and a router SSH stream or
+  monitor whose `stop` failed that way before it was dropped; every other
+  end of theirs reaps its stub.
 - **The owner's death**: the stub reads the end of its channel without
   having been told anything, and ends the group with the spawn's grace.
 
 `wait`, `wait_until`, `wait_with_output_until`, `run`, `capture`, `output`
 and `Program::supervised_output` are built on `wait_or_end` and answer a
-status or an error.
+status or an error: a passed deadline is `owned::DeadlineExceeded`, a
+cancellation `Cancelled`, and a failed end the boxed `ending::EndFailed`
+(from `wait`, `wait_until` and `run`), which the caller downcasts to read
+`EndFailed::exited`. A capture (`wait_with_output_until`, `capture`,
+`output`, `supervised_output`) answers a failed end as `CaptureFailed`: the
+`EndFailed`, and what each reader had read when it was abandoned
+(`StreamRead`: the bytes, and why the reader stopped where its stream had
+not ended). An answered exit whose stream was not read to its end is
+`OutputCut`: the status, beside both streams' `StreamRead`. A passed
+deadline or a cancellation is answered without the output.
+`Child::wait_with_output_or_end` answers the wait's own `Outcome` or
+`EndFailed` beside what was read of both streams (`Captured`), whatever
+the wait answered. A wait that did not answer the child's exit abandons the
+readers, which read without waiting what their pipes still hold, in a
+bounded number of reads, and answer at once: where those end before the
+stream's end (a pipe a privileged holder made larger, a writer that still
+runs), `stopped` says so. After an answered exit the readers read the
+streams to their ends.
 
 A spawn takes a `Parent`, the proof that the process routes the stub. The
 call that routes it is the first of a `main` that spawns:
@@ -84,6 +148,29 @@ the one the stub runs) and nothing covers the test binary's own death. The
 crate's own stub
 tests are `tests/stub.rs`, a test with `harness = false` whose `main`
 routes the stub first.
+
+A tool B that a tool A starts starts its own children through its own
+stub, in groups of their own. When A's end reaches SIGKILL (B's grace
+passed, or A dropped B), A is answered `Killed` while B's stubs only then
+read their owner's death and begin their children's SIGTERM and grace: B's
+children outlive A's answer by up to their own grace and the kill's settle
+of a second. The same holds whenever a tool leaves without its
+destructors. What reuses a board or a port right after `Ending::Killed`
+can meet them. The tools of this repository that nest:
+
+| A | B (A's grace for it) | B's children (their grace) |
+|---|---|---|
+| `cargo stand lease -- …` | the lease's command, e.g. `cargo hil run` (`RUNS_A_SESSION_ENDER`, 65 s) | `cargo hil`'s Cargo and scenario (`ENDS_A_STAND_SESSION`, 60 s) |
+| `cargo hil run` | Cargo running the scenario's harness, one group (`ENDS_A_STAND_SESSION`, 60 s) | the harness's own children: image builds' Cargo, `git` (`NOTHING_TO_RELEASE`, 1 s) |
+| `cargo stand lease -- cargo fw …` | Cargo running the image pipeline, one group (`RUNS_A_SESSION_ENDER`, 65 s) | the pipeline's Cargo builds (`NOTHING_TO_RELEASE`, 1 s), their compilers and build scripts in each build's group |
+
+On a terminal, `cargo stand lease` runs its command as a
+`foreground::Child` instead, with the same grace: no stub, and its
+`terminate` signals the command alone, SIGTERM and after 65 s SIGKILL. The
+command's own children in groups of their own are then ended as above
+(through their stubs: by the command's answering end within its grace, or
+at its SIGKILL by their owner's death); a process the command started in
+its own process group without this crate is not signalled at all.
 
 A child's grace is a fact of the program it runs: its spawn names a rung of
 `grace`, and its ends take none. The rungs are const items, each made from
