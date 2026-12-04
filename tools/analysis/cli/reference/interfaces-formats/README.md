@@ -53,7 +53,7 @@ schema.
 | Document | Schema | Shape |
 | --- | --- | --- |
 | `register-accesses` | `REGISTER_ACCESSES_SCHEMA` 13 | `{schema, analysis_resources, inputs, abi, call_summaries, read_only, symbolic_stores?, pointer_chains?, analyzed_functions?, call_results?, records, groups?, summary}`, records streamed; `groups` only with `--group-by`; a store observation carries `stored`, a load its typed bit classes in `reads` (`uses`, `unknown`, `preserved`, `unused`); a `call-argument` sink carries nullable `callee: {address, function, name}`; an unresolved observation carries its `indexed` progression when it has one; `summary` (its own `schema` 4) carries `partial_causes`, `indexed_addresses` both `contract_narrowed_bits` / `contract_may_narrowed_bits`, all `signature_conflicts` and `signature_audit_incomplete` |
-| `function-records` | `FUNCTION_RECORDS_SCHEMA` 11 | `{schema, analysis_resources, inputs, abi, call_summaries, pointer_chains?, read_only, functions, missing}`; an analyzed function carries every record of its analysis (a table dispatch as a `dispatch` record: `{offset, base, index, scale, displacement}`) and `jump_tables` it followed: tagged `table` with ordered `entries`/`first_case`, or `target-set` with `targets` and no index mapping |
+| `function-records` | `FUNCTION_RECORDS_SCHEMA` 12 | `{schema, analysis_resources, inputs, abi, call_summaries, pointer_chains?, read_only, functions}`; an analyzed function carries every record of its analysis (a table dispatch as a `dispatch` record: `{offset, base, index, scale, displacement}`) and `jump_tables` it followed: tagged `table` with ordered `entries`/`first_case`, or `target-set` with `targets` and no index mapping |
 | `mmio-diff` | `MMIO_DIFF_SCHEMA` 6 | `{schema, analysis_resources, old, new, abi, call_summaries, pointer_chains?, read_only, ranges, functions, changes, uncertain, blocked, gaps}`, each gap `{input, object, reason}`; each uncertain function `{function, state, complete}`; each change `{function, state, complete, removed, added, unresolved}`, `state` the old and new build's `analyzed`, `blocked` or `absent`, an access `{location, operation, width?, mask?, reads?, stored?}`, a load's `reads` masks `{used, preserved, unknown, unused}` omit sinks and limit reasons; a stored run `{low, width, source}` with `source` `constant` (`{value, symbol?: {name, offset}}`), `entry-register`, `load` or `unknown` |
 | `field-accesses` | `FIELD_ACCESSES_SCHEMA` 7 | `{schema, analysis_resources, inputs, abi, call_summaries, pointer_chains?, read_only, offset, width, functions, blocked, partial, partial_causes, gaps, unknown_addresses}` |
 | `callers` | `CALLERS_SCHEMA` 6 | `{schema, analysis_resources, inputs, abi, call_summaries, pointer_chains?, read_only, symbols, callers, stored, scan, functions, blocked, partial, partial_causes, gaps}`; references carry `kind`, `destination`, `relocation_kind`, `alternatives`, `offset` and `site`; `stored` carries candidate `stored-word` / `materialized` records, never call proof |
@@ -77,6 +77,34 @@ causes as `(by cause: …)`.
 
 Partial research exits 0. Failures print the error document and exit nonzero.
 Error codes are machine interfaces; descriptive prose is not a parsing key.
+A command writes its document only once it has succeeded: a failure after the
+first record leaves stdout empty, in both formats.
+
+### Names and exit status
+
+A name a command takes as a query must be held by some input, or the command
+refuses it with `not-found` before the analysis, naming every absent name by
+its option. `--function` (`register-accesses`, `function-records`) needs a
+function symbol defined in a nonempty executable section; `--symbol`
+(`callers`, `call-arguments`) and `--call-results` need any symbol table
+entry, defined or referenced; `strings --object` needs an archive member of
+that name. `symbols --match` is a search, and its empty answer is an answer;
+the names of a `--signatures` file are a dictionary, not a query.
+
+| Exit | Meaning | Error codes |
+| --- | --- | --- |
+| 0 | The answer, partial research included | |
+| 1 | The request cannot be answered as asked | `invalid-request`, `not-found`, `incompatible`, `disk-full`, `unavailable`, `link-blocked`, `needs-extent`, `conflict` |
+| 2 | The command line does not parse | (clap) |
+| 3 | An input is not what it claims, or cannot be read | `integrity`, `io` |
+| 4 | The work units or the working memory are spent | `resource-limited`, `local-budget-exceeded` |
+| 5 | The deadline passed | `timed-out` |
+| 70 | The tool's own invariant broke | `invariant` |
+
+`--width` takes 1, 2 or 4, the widths of a load or store, and
+`--min-length` at least 1. `--timeout-secs` refuses a timeout whose
+milliseconds the report cannot hold or whose deadline the clock cannot
+represent.
 
 ```console
 cargo test --manifest-path tools/analysis/cli/Cargo.toml --workspace

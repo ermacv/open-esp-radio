@@ -387,7 +387,7 @@ fn captured_preparation_verifies_identity_reuses_metadata_and_releases_admission
     )
     .err()
     .expect("identity mismatch");
-    assert_eq!(error.code, ErrorCode::Integrity);
+    assert_eq!(error.code, ErrorCode::Invariant);
     assert_eq!(memory.used(), 0);
     let mut prepared = prepare_captured(&bytes, &payload, &[], &memory, &mut || Ok(()))
         .expect("captured metadata");

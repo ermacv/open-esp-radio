@@ -92,7 +92,7 @@ fn index_admission_cancellation_and_record_failure_preserve_usable_owner() {
     let mut cancel = || {
         calls += 1;
         if calls == 20 {
-            Err(Error::new(ErrorCode::Cancelled, "test cancellation"))
+            Err(Error::new(ErrorCode::TimedOut, "test cancellation"))
         } else {
             Ok(())
         }
@@ -102,7 +102,7 @@ fn index_admission_cancellation_and_record_failure_preserve_usable_owner() {
             .expression(128, expression(32), &mut cancel)
             .unwrap_err()
             .code,
-        ErrorCode::Cancelled
+        ErrorCode::TimedOut
     );
     assert_eq!(memory.used(), before);
     assert_eq!(symbols.records.len(), 32);
@@ -186,7 +186,7 @@ fn index_admission_cancellation_and_record_failure_preserve_usable_owner() {
     for code in [
         ErrorCode::ResourceLimited,
         ErrorCode::TimedOut,
-        ErrorCode::Cancelled,
+        ErrorCode::Invariant,
     ] {
         let expected = code;
         let mut failure = || Err(Error::new(code, "caller failure"));

@@ -612,7 +612,7 @@ fn normalization_and_proof_temporary_storage_obey_resource_limits() {
                         checkpoints += 1;
                         if checkpoints == stop {
                             Err(oer_tools_analysis_riscv_model::Error::new(
-                                ErrorCode::Cancelled,
+                                ErrorCode::TimedOut,
                                 "cancelled",
                             ))
                         } else {
@@ -621,7 +621,7 @@ fn normalization_and_proof_temporary_storage_obey_resource_limits() {
                     })
                     .err()
                     .expect("cancelled audit");
-                assert_eq!(error.code, ErrorCode::Cancelled);
+                assert_eq!(error.code, ErrorCode::TimedOut);
             }
             assert_eq!(memory.used(), 0);
         }

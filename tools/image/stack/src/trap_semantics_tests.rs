@@ -292,7 +292,7 @@ fn trap_proof_preserves_cancellation_and_memory_errors() {
     let (elf, entries) = fixture(&[&[0x0000_006f]], true);
     with_facts(&elf, |image| {
         let unknown = analyze(&elf, &[], &[])?;
-        let mut cancelled = || Err(Error::new(ErrorCode::Cancelled, "test cancellation"));
+        let mut cancelled = || Err(Error::new(ErrorCode::TimedOut, "test cancellation"));
         assert_eq!(
             crate::prove_traps(
                 image,
@@ -304,7 +304,7 @@ fn trap_proof_preserves_cancellation_and_memory_errors() {
             )
             .unwrap_err()
             .code,
-            ErrorCode::Cancelled
+            ErrorCode::TimedOut
         );
         let tiny = WorkingMemory::new(1)?;
         let mut keep = kept(&tiny);

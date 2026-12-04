@@ -360,10 +360,10 @@ fn validate(op: SemanticOp) -> Result<()> {
                 && source.is_none_or(|r| r < 32)
                 && match kind {
                     MemoryKind::Load => {
-                        matches!(width, 1 | 2 | 4) && dest.is_some() && source.is_none()
+                        ACCESS_WIDTHS.contains(&width) && dest.is_some() && source.is_none()
                     }
                     MemoryKind::Store => {
-                        matches!(width, 1 | 2 | 4) && dest.is_none() && source.is_some()
+                        ACCESS_WIDTHS.contains(&width) && dest.is_none() && source.is_some()
                     }
                     MemoryKind::LoadReserved => width == 4 && dest.is_some() && source.is_none(),
                     MemoryKind::StoreConditional | MemoryKind::Atomic => {
@@ -381,11 +381,15 @@ fn validate(op: SemanticOp) -> Result<()> {
         } => fm < 16 && predecessor < 16 && successor < 16,
         SemanticOp::None | SemanticOp::Unsupported => true,
     };
+    // INVARIANT: the semantic producer is this tool's lifter, whose operands
+    // name registers 0 to 31 (0 to 15 for some fields) and widths of
+    // `ACCESS_WIDTHS`. Removed by typed register and width operands in
+    // `SemanticOp`.
     if valid {
         Ok(())
     } else {
         Err(Error::new(
-            ErrorCode::Integrity,
+            ErrorCode::Invariant,
             "semantic producer returned invalid operands",
         ))
     }
@@ -3073,7 +3077,7 @@ mod tests {
             external: false,
         }];
         for code in [
-            ErrorCode::Cancelled,
+            ErrorCode::Invariant,
             ErrorCode::ResourceLimited,
             ErrorCode::TimedOut,
         ] {
@@ -3103,7 +3107,7 @@ mod tests {
         }
         assert_eq!(
             validate(SemanticOp::Link { dest: 32 }).unwrap_err().code,
-            ErrorCode::Integrity
+            ErrorCode::Invariant
         );
     }
 

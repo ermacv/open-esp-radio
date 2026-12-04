@@ -8,7 +8,8 @@ Bound an operation's work, time and working memory, and read its failures.
 
 Every operation runs in its caller's process and charges one `RunControl` the
 caller supplies. `oer_tools_analysis_blobray_application::in_process::Limits::new(max_work_units,
-timeout)` is the control the CLI uses: it counts work
+deadline)` is the control the CLI uses, its deadline an `Instant` the caller
+computes with `checked_add`: it counts work
 units against their limit on every checkpoint, checks the wall-clock deadline
 every 256 checkpoints, and keeps the run position a failure reports. The CLI
 exposes `--working-memory-mib` (default 256), `--timeout-secs` (default 900) and
@@ -16,8 +17,9 @@ exposes `--working-memory-mib` (default 256), `--timeout-secs` (default 900) and
 `blobray-cli` (the default) or `signature-corpus` (256 MiB, 1,000,000,000 work
 units, 3600 seconds). Defaults come from `AnalysisProfile::limits` in
 `oer-tools-analysis-riscv-model`; each explicit limit flag overrides that profile.
-JSON records the selected profile and effective values in `analysis_resources`. Reaching a limit fails the operation with
-`resource-limited`; no automatic limit increase or reduced scope occurs.
+JSON records the selected profile and effective values in `analysis_resources`. Reaching the work or memory limit fails the operation with
+`resource-limited` (exit 4), and a passed deadline with `timed-out` (exit 5);
+no automatic limit increase or reduced scope occurs.
 
 Work policy 1 charges one unit per visited structural record and one per block of
 up to 4096 bytes for each read, hash, copy or delimiter scan. Repeated processing

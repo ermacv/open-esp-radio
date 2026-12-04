@@ -201,8 +201,8 @@ enum Command {
         /// The field's byte displacement from its pointer or root.
         #[arg(long, allow_negative_numbers = true)]
         offset: i64,
-        /// Only accesses of this many bytes.
-        #[arg(long)]
+        /// Only accesses of this many bytes: 1, 2 or 4.
+        #[arg(long, value_parser = parse_width)]
         width: Option<u8>,
         #[command(flatten)]
         assumptions: Assumptions,
@@ -268,7 +268,7 @@ enum Command {
         object: Option<String>,
         /// The shortest string reported.
         #[arg(long = "min-length", default_value_t = app::symbols::MIN_STRING)]
-        min_length: usize,
+        min_length: std::num::NonZeroUsize,
         #[command(flatten)]
         limits: InProcessOptions,
     },
@@ -287,6 +287,39 @@ enum Command {
         #[command(flatten)]
         limits: InProcessOptions,
     },
+}
+
+impl Command {
+    /// The names this command takes as a query, each of which some input
+    /// must hold before the analysis runs.
+    fn named(&self) -> Vec<app::names::Named> {
+        use app::names::{Held, Named};
+        let named = |option, held, names: &[String]| Named {
+            option,
+            held,
+            names: names.to_vec(),
+        };
+        match self {
+            Command::RegisterAccesses {
+                call_results,
+                functions,
+                ..
+            } => vec![
+                named("--call-results", Held::Symbol, call_results),
+                named("--function", Held::Function, functions),
+            ],
+            Command::FunctionRecords { functions, .. } => {
+                vec![named("--function", Held::Function, functions)]
+            }
+            Command::Callers { symbols, .. } | Command::CallArguments { symbols, .. } => {
+                vec![named("--symbol", Held::Symbol, symbols)]
+            }
+            Command::FieldAccesses { .. }
+            | Command::MmioDiff { .. }
+            | Command::Symbols { .. }
+            | Command::Strings { .. } => Vec::new(),
+        }
+    }
 }
 
 /// The `--group-by` key of `register-accesses`.
@@ -315,10 +348,39 @@ struct InProcessOptions {
     analysis_profile: AnalysisProfile,
     #[arg(long)]
     working_memory_mib: Option<u64>,
-    #[arg(long)]
-    timeout_secs: Option<u64>,
+    /// Wall-clock limit of the operation; one whose milliseconds or whose
+    /// deadline the clock cannot represent is refused.
+    #[arg(long, value_parser = parse_timeout)]
+    timeout_secs: Option<Timeout>,
     #[arg(long)]
     max_work_units: Option<u64>,
+}
+
+/// A `--timeout-secs` value whose milliseconds fit the resource report.
+#[derive(Clone, Copy)]
+struct Timeout {
+    duration: std::time::Duration,
+    ms: u64,
+}
+
+fn parse_timeout(text: &str) -> std::result::Result<Timeout, String> {
+    let secs: u64 = text.parse().map_err(|error| format!("{error}"))?;
+    let ms = secs
+        .checked_mul(1000)
+        .ok_or_else(|| format!("{secs} seconds exceed the milliseconds the report holds"))?;
+    Ok(Timeout {
+        duration: std::time::Duration::from_secs(secs),
+        ms,
+    })
+}
+
+fn parse_width(text: &str) -> std::result::Result<u8, String> {
+    let width: u8 = text.parse().map_err(|error| format!("{error}"))?;
+    if oer_tools_analysis_riscv_model::ACCESS_WIDTHS.contains(&width) {
+        Ok(width)
+    } else {
+        Err(format!("{width}: a load or store moves 1, 2 or 4 bytes"))
+    }
 }
 
 fn parse_analysis_profile(name: &str) -> std::result::Result<AnalysisProfile, String> {
@@ -337,9 +399,14 @@ impl InProcessOptions {
         self.max_work_units
             .unwrap_or(self.analysis_profile.limits().work_units)
     }
-    fn timeout_secs(&self) -> u64 {
-        self.timeout_secs
-            .unwrap_or(self.analysis_profile.limits().timeout_ms / 1000)
+    fn timeout(&self) -> Timeout {
+        self.timeout_secs.unwrap_or_else(|| {
+            let ms = self.analysis_profile.limits().timeout_ms;
+            Timeout {
+                duration: std::time::Duration::from_millis(ms),
+                ms,
+            }
+        })
     }
     fn resources(
         &self,
@@ -352,10 +419,7 @@ impl InProcessOptions {
             OperationLimits {
                 work_units: self.work_units(),
                 working_memory_bytes: memory.observation().limit_bytes,
-                timeout_ms: self
-                    .timeout_secs()
-                    .checked_mul(1000)
-                    .ok_or_else(|| invalid("timeout milliseconds overflow"))?,
+                timeout_ms: self.timeout().ms,
             },
             AnalysisUsage {
                 work_units: control.used(),
@@ -372,11 +436,19 @@ impl InProcessOptions {
                 .ok_or_else(|| invalid("working memory limit overflow"))?,
         )
     }
-    fn control(&self) -> app::in_process::Limits {
-        app::in_process::Limits::new(
-            self.work_units(),
-            std::time::Duration::from_secs(self.timeout_secs()),
-        )
+    /// The operation's limits, its deadline counted from now; a deadline
+    /// the clock cannot represent is refused naming `--timeout-secs`.
+    fn control(&self) -> Result<app::in_process::Limits> {
+        let timeout = self.timeout().duration;
+        let deadline = std::time::Instant::now()
+            .checked_add(timeout)
+            .ok_or_else(|| {
+                invalid(&format!(
+                    "--timeout-secs {}: the clock cannot represent a deadline that far ahead",
+                    timeout.as_secs()
+                ))
+            })?;
+        Ok(app::in_process::Limits::new(self.work_units(), deadline))
     }
 }
 
@@ -409,8 +481,29 @@ fn blobray(parent: oer_tools_os_process::Parent) -> ExitCode {
                 Format::Human => eprintln!("blobray: {error}"),
                 Format::Json => eprintln!("{}", serde_json::json!({"schema": 1, "error": error})),
             }
-            ExitCode::FAILURE
+            ExitCode::from(exit_status(error.code))
         }
+    }
+}
+
+/// The exit status of a run that failed with `code`: 1 a request the
+/// inputs refuse (an absent name, a conflict), 3 an input that cannot be
+/// read, 4 a spent work or memory budget, 5 a passed deadline, 70 a fault
+/// of the tool itself. Clap's usage errors are 2.
+fn exit_status(code: ErrorCode) -> u8 {
+    match code {
+        ErrorCode::Integrity | ErrorCode::Io => 3,
+        ErrorCode::ResourceLimited | ErrorCode::LocalBudgetExceeded(_) => 4,
+        ErrorCode::TimedOut => 5,
+        ErrorCode::Invariant => 70,
+        ErrorCode::InvalidRequest
+        | ErrorCode::NotFound
+        | ErrorCode::Incompatible
+        | ErrorCode::DiskFull
+        | ErrorCode::Unavailable
+        | ErrorCode::LinkBlocked
+        | ErrorCode::NeedsExtent
+        | ErrorCode::Conflict => 1,
     }
 }
 
@@ -428,6 +521,7 @@ fn parse_error_json(args: &[OsString], error: &clap::Error) -> Option<String> {
 /// The command's body; a pinned input the store lacks is fetched under
 /// `parent`.
 fn run(parent: oer_tools_os_process::Parent, command: Command, format: Format) -> Result<ExitCode> {
+    let named = command.named();
     match command {
         Command::RegisterAccesses {
             inputs,
@@ -457,9 +551,12 @@ fn run(parent: oer_tools_os_process::Parent, command: Command, format: Format) -
             let filter = app::access_groups::AccessFilter { words, functions };
             register_accesses(
                 parse_inputs(parent, inputs)?,
-                ranges,
-                filter,
-                group_by.map(GroupKey::by),
+                RegisterQuery {
+                    named: &named,
+                    ranges,
+                    filter,
+                    group_by: group_by.map(GroupKey::by),
+                },
                 app::library::Assumptions {
                     functions: &analyzed,
                     call_results: &call_results,
@@ -477,6 +574,7 @@ fn run(parent: oer_tools_os_process::Parent, command: Command, format: Format) -
             limits,
         } => function_records(
             parse_inputs(parent, inputs)?,
+            &named,
             functions,
             assumptions.analysis(),
             limits,
@@ -503,6 +601,7 @@ fn run(parent: oer_tools_os_process::Parent, command: Command, format: Format) -
             limits,
         } => callers(
             parse_inputs(parent, inputs)?,
+            &named,
             symbols,
             assumptions.analysis(),
             limits,
@@ -515,6 +614,7 @@ fn run(parent: oer_tools_os_process::Parent, command: Command, format: Format) -
             limits,
         } => call_arguments(
             parse_inputs(parent, inputs)?,
+            &named,
             symbols,
             assumptions.analysis(),
             limits,
@@ -573,7 +673,7 @@ fn field_accesses(
         })
         .collect::<Result<Vec<_>>>()?;
     let memory = limits.memory()?;
-    let mut control = limits.control();
+    let mut control = limits.control()?;
     let mut functions = Vec::new();
     let mut blocked = Vec::new();
     let summary = app::library::field_accesses(
@@ -685,6 +785,7 @@ fn field_accesses(
 /// records of the functions `names` names.
 fn function_records(
     inputs: Vec<Input>,
+    named: &[app::names::Named],
     names: Vec<String>,
     assumptions: app::library::Assumptions<'_>,
     limits: InProcessOptions,
@@ -699,7 +800,8 @@ fn function_records(
         })
         .collect::<Result<Vec<_>>>()?;
     let memory = limits.memory()?;
-    let mut control = limits.control();
+    let mut control = limits.control()?;
+    app::names::refuse_absent(&executables, named, &memory, &mut control)?;
     // Image names are presentation, built before the analysis on the same
     // control: one budget for the whole operation, and a completed analysis
     // is never lost to them.
@@ -760,19 +862,6 @@ fn function_records(
             Ok(())
         },
     )?;
-    let found = |name: &str| {
-        functions.iter().any(|function| {
-            let (oer_tools_analysis_cli::wire::NamedFunction::Analyzed { function, .. }
-            | oer_tools_analysis_cli::wire::NamedFunction::Blocked { function, .. }) = function;
-            function.name.as_deref() == Some(name.as_bytes())
-        })
-    };
-    let missing: Vec<String> = names.iter().filter(|name| !found(name)).cloned().collect();
-    let status = if missing.is_empty() {
-        ExitCode::SUCCESS
-    } else {
-        ExitCode::FAILURE
-    };
     let mut projected = AnalysisLimited::default();
     for function in &functions {
         if let oer_tools_analysis_cli::wire::NamedFunction::Analyzed { records, .. } = function {
@@ -809,7 +898,6 @@ fn function_records(
                 pointer_chains: assumptions.pointer_chains,
                 read_only: assumptions.read_only.to_vec(),
                 functions,
-                missing,
             };
             serde_json::to_writer(&mut out, &document).map_err(json_error)?;
             writeln!(out).map_err(io_error)?;
@@ -856,13 +944,10 @@ fn function_records(
                 }
                 .map_err(io_error)?;
             }
-            for name in &missing {
-                writeln!(out, "{name}: no input defines it").map_err(io_error)?;
-            }
         }
     }
     out.flush().map_err(io_error)?;
-    Ok(status)
+    Ok(ExitCode::SUCCESS)
 }
 
 /// Compare the MMIO behavior of the builds `old` and `new` names.
@@ -888,7 +973,7 @@ fn mmio_diff(
     let (old_inputs, old) = read(old)?;
     let (new_inputs, new) = read(new)?;
     let memory = limits.memory()?;
-    let mut control = limits.control();
+    let mut control = limits.control()?;
     let (diff, limited) = app::mmio_diff::mmio_diff(
         &old,
         &new,
@@ -940,7 +1025,7 @@ fn symbols(
         })
         .collect::<Result<Vec<_>>>()?;
     let memory = limits.memory()?;
-    let mut control = limits.control();
+    let mut control = limits.control()?;
     let mut rows = Vec::new();
     for (index, (input, executable)) in inputs.iter().zip(&executables).enumerate() {
         let inventory = app::captured::inventory(executable, &memory, &mut control)?;
@@ -991,7 +1076,7 @@ fn symbols(
 fn strings(
     inputs: Vec<Input>,
     member: Option<String>,
-    minimum: usize,
+    minimum: std::num::NonZeroUsize,
     limits: InProcessOptions,
     format: Format,
 ) -> Result<ExitCode> {
@@ -1004,7 +1089,7 @@ fn strings(
         })
         .collect::<Result<Vec<_>>>()?;
     let memory = limits.memory()?;
-    let mut control = limits.control();
+    let mut control = limits.control()?;
     let rows = app::symbols::string_rows(
         &executables,
         member.as_deref(),
@@ -1188,11 +1273,18 @@ fn json_error(e: serde_json::Error) -> Error {
     invalid(&e.to_string())
 }
 
-fn register_accesses(
-    inputs: Vec<Input>,
+/// What `register-accesses` asks of the analysis, besides its assumptions.
+struct RegisterQuery<'a> {
+    /// The names the request gives, each of which some input must hold.
+    named: &'a [app::names::Named],
     ranges: Vec<oer_tools_analysis_blobray_domain::ImageRegion>,
     filter: app::access_groups::AccessFilter,
     group_by: Option<app::access_groups::GroupBy>,
+}
+
+fn register_accesses(
+    inputs: Vec<Input>,
+    query: RegisterQuery<'_>,
     assumptions: app::library::Assumptions<'_>,
     limits: InProcessOptions,
     format: Format,
@@ -1205,9 +1297,40 @@ fn register_accesses(
                 .map_err(io_error)
         })
         .collect::<Result<Vec<_>>>()?;
+    let roles: Vec<&str> = inputs.iter().map(|input| input.role.as_str()).collect();
+    register_accesses_document(
+        &roles,
+        &executables,
+        query,
+        assumptions,
+        &limits,
+        format,
+        &mut std::io::stdout().lock(),
+    )
+}
+
+/// The `register-accesses` answer over `executables`, written to `sink` in
+/// `format` once the whole analysis has succeeded: a failure after the first
+/// record leaves `sink` untouched. The document is built in memory first,
+/// outside the operation's `WorkingMemory`.
+fn register_accesses_document(
+    roles: &[&str],
+    executables: &[app::in_process::Executable],
+    RegisterQuery {
+        named,
+        ranges,
+        filter,
+        group_by,
+    }: RegisterQuery<'_>,
+    assumptions: app::library::Assumptions<'_>,
+    limits: &InProcessOptions,
+    format: Format,
+    sink: &mut impl Write,
+) -> Result<ExitCode> {
     let memory = limits.memory()?;
-    let mut control = limits.control();
-    let mut out = std::io::BufWriter::new(std::io::stdout().lock());
+    let mut control = limits.control()?;
+    app::names::refuse_absent(executables, named, &memory, &mut control)?;
+    let mut out: Vec<u8> = Vec::new();
     let json = matches!(format, Format::Json);
     let filtered = !filter.words.is_empty() || !filter.functions.is_empty();
     let group_by = match (group_by, json, filtered) {
@@ -1216,12 +1339,12 @@ fn register_accesses(
     };
     let mut groups = group_by.map(app::access_groups::AccessGroups::new);
     if json {
-        let described: Vec<_> = inputs
+        let described: Vec<_> = roles
             .iter()
-            .zip(&executables)
+            .zip(executables)
             .map(
-                |(input, executable)| oer_tools_analysis_cli::wire::RegisterAccessInput {
-                    role: input.role.clone(),
+                |(role, executable)| oer_tools_analysis_cli::wire::RegisterAccessInput {
+                    role: (*role).to_owned(),
                     sha256: executable.id().clone(),
                 },
             )
@@ -1267,7 +1390,7 @@ fn register_accesses(
     let mut first = true;
     let mut projected = AnalysisLimited::default();
     let (summary, mut limited) = app::library::register_accesses(
-        &executables,
+        executables,
         assumptions,
         &ranges,
         &oer_tools_analysis_riscv_lift::RiscvDecoder,
@@ -1391,7 +1514,9 @@ fn register_accesses(
         )
         .map_err(io_error)?;
     }
-    out.flush().map_err(io_error)?;
+    sink.write_all(&out)
+        .and_then(|()| sink.flush())
+        .map_err(io_error)?;
     Ok(
         if summary.signature_conflicts.is_empty() && summary.signature_audit_incomplete.is_empty() {
             ExitCode::SUCCESS
@@ -1405,6 +1530,7 @@ fn register_accesses(
 /// every call site of a function `symbols` names.
 fn call_arguments(
     inputs: Vec<Input>,
+    named: &[app::names::Named],
     symbols: Vec<String>,
     assumptions: app::library::Assumptions<'_>,
     limits: InProcessOptions,
@@ -1419,7 +1545,8 @@ fn call_arguments(
         })
         .collect::<Result<Vec<_>>>()?;
     let memory = limits.memory()?;
-    let mut control = limits.control();
+    let mut control = limits.control()?;
+    app::names::refuse_absent(&executables, named, &memory, &mut control)?;
     let mut callers = Vec::new();
     let mut blocked = Vec::new();
     let app::library::QuerySummary {
@@ -1532,6 +1659,7 @@ fn call_arguments(
 /// reference their functions make to a symbol `symbols` names.
 fn callers(
     inputs: Vec<Input>,
+    named: &[app::names::Named],
     symbols: Vec<String>,
     assumptions: app::library::Assumptions<'_>,
     limits: InProcessOptions,
@@ -1546,7 +1674,8 @@ fn callers(
         })
         .collect::<Result<Vec<_>>>()?;
     let memory = limits.memory()?;
-    let mut control = limits.control();
+    let mut control = limits.control()?;
+    app::names::refuse_absent(&executables, named, &memory, &mut control)?;
     let mut callers = Vec::new();
     let mut blocked = Vec::new();
     let mut stored = Vec::new();
@@ -1795,7 +1924,11 @@ mod cli_tests {
         };
         let memory = limits.memory().expect("memory");
         let resources = limits
-            .resources(&memory, &limits.control(), AnalysisLimited::default())
+            .resources(
+                &memory,
+                &limits.control().expect("deadline"),
+                AnalysisLimited::default(),
+            )
             .expect("resource report");
         assert_eq!(resources.profile, AnalysisProfile::BlobrayCli);
         for (name, profile) in [
@@ -1816,7 +1949,11 @@ mod cli_tests {
             };
             let memory = limits.memory().expect("memory");
             let report = limits
-                .resources(&memory, &limits.control(), AnalysisLimited::default())
+                .resources(
+                    &memory,
+                    &limits.control().expect("deadline"),
+                    AnalysisLimited::default(),
+                )
                 .expect("report");
             assert_eq!(report.profile, profile);
             assert_eq!(report.limits.operation, profile.limits());
@@ -1855,5 +1992,282 @@ mod cli_tests {
         }
         let error = Cli::try_parse_from(["blobray", "unknown"]).err().unwrap();
         assert!(parse_error_json(&["blobray".into(), "unknown".into()], &error).is_none());
+    }
+
+    #[test]
+    fn a_field_width_is_a_load_or_store_width() {
+        let parse = |width: &str| {
+            Cli::try_parse_from([
+                "blobray",
+                "field-accesses",
+                "--input",
+                "library=a.elf",
+                "--offset",
+                "8",
+                "--width",
+                width,
+            ])
+        };
+        for width in ["1", "2", "4"] {
+            let Command::FieldAccesses { width: parsed, .. } = parse(width).expect(width).command
+            else {
+                panic!("field-accesses");
+            };
+            assert_eq!(parsed.map(u32::from), width.parse().ok());
+        }
+        for width in ["0", "3", "8"] {
+            let error = parse(width).err().expect(width);
+            assert_eq!(error.exit_code(), 2);
+            assert!(error.to_string().contains("1, 2 or 4"), "{error}");
+        }
+    }
+
+    #[test]
+    fn a_string_has_at_least_one_byte() {
+        let parse = |minimum: &str| {
+            Cli::try_parse_from([
+                "blobray",
+                "strings",
+                "--input",
+                "library=a.elf",
+                "--min-length",
+                minimum,
+            ])
+        };
+        let error = parse("0").err().expect("zero");
+        assert_eq!(error.exit_code(), 2);
+        let Command::Strings { min_length, .. } = parse("1").expect("one").command else {
+            panic!("strings");
+        };
+        assert_eq!(min_length.get(), 1);
+    }
+
+    #[test]
+    fn the_largest_timeout_is_refused_without_a_panic() {
+        let parse = |secs: String| {
+            Cli::try_parse_from([
+                "blobray",
+                "symbols",
+                "--input",
+                "library=a.elf",
+                "--timeout-secs",
+                &secs,
+            ])
+        };
+        let error = parse(u64::MAX.to_string()).err().expect("largest timeout");
+        assert_eq!(error.exit_code(), 2);
+        assert!(error.to_string().contains("milliseconds"), "{error}");
+        let Command::Symbols { limits, .. } = parse((u64::MAX / 1000).to_string())
+            .expect("the largest representable timeout")
+            .command
+        else {
+            panic!("symbols");
+        };
+        assert_eq!(limits.timeout().ms, u64::MAX / 1000 * 1000);
+        // The clock decides whether it holds a deadline this far ahead; either
+        // answer is a value, and asking cannot panic.
+        let _deadline = limits.control();
+    }
+
+    /// An object of two functions, `first` and `second`, each loading the
+    /// word at 0x6000_0000.
+    fn two_loads() -> app::in_process::Executable {
+        use object::write::{Symbol, SymbolSection};
+        let mut object = object::write::Object::new(
+            object::BinaryFormat::Elf,
+            object::Architecture::Riscv32,
+            object::Endianness::Little,
+        );
+        // lui a0, 0x60000; lw a1, 0(a0); ret
+        let code: Vec<u8> = [0x6000_0537_u32, 0x0005_2583, 0x0000_8067]
+            .iter()
+            .flat_map(|word| word.to_le_bytes())
+            .collect();
+        for name in ["first", "second"] {
+            let section = object.add_section(
+                Vec::new(),
+                format!(".text.{name}").into_bytes(),
+                object::SectionKind::Text,
+            );
+            object.append_section_data(section, &code, 4);
+            object.add_symbol(Symbol {
+                name: name.as_bytes().to_vec(),
+                value: 0,
+                size: code.len() as u64,
+                kind: object::SymbolKind::Text,
+                scope: object::SymbolScope::Linkage,
+                weak: false,
+                section: SymbolSection::Section(section),
+                flags: object::SymbolFlags::None,
+            });
+        }
+        app::in_process::Executable::new(object.write().unwrap())
+    }
+
+    /// The `register-accesses` document over [`two_loads`] with a budget of
+    /// `work` units, in `format`, and what reached the sink.
+    fn accesses(work: u64, format: Format) -> (Result<ExitCode>, Vec<u8>) {
+        let cli = Cli::try_parse_from([
+            "blobray",
+            "register-accesses",
+            "--input",
+            "library=a.elf",
+            "--max-work-units",
+            &work.to_string(),
+        ])
+        .unwrap();
+        let Command::RegisterAccesses {
+            assumptions,
+            limits,
+            ..
+        } = cli.command
+        else {
+            panic!("register-accesses");
+        };
+        let mut sink = Vec::new();
+        let result = register_accesses_document(
+            &["library"],
+            &[two_loads()],
+            RegisterQuery {
+                named: &[],
+                ranges: Vec::new(),
+                filter: app::access_groups::AccessFilter::default(),
+                group_by: None,
+            },
+            assumptions.analysis(),
+            &limits,
+            format,
+            &mut sink,
+        );
+        (result, sink)
+    }
+
+    #[test]
+    fn a_run_that_fails_after_its_first_record_writes_nothing() {
+        let (result, document) = accesses(
+            oer_tools_analysis_riscv_model::DEFAULT_WORK_UNITS,
+            Format::Json,
+        );
+        result.expect("the whole analysis");
+        let parsed: serde_json::Value = serde_json::from_slice(&document).unwrap();
+        assert_eq!(parsed["records"].as_array().map(Vec::len), Some(2));
+        // The smallest budget the whole run fits in, then one unit less.
+        let (mut low, mut high) = (0, oer_tools_analysis_riscv_model::DEFAULT_WORK_UNITS);
+        while high - low > 1 {
+            let middle = low + (high - low) / 2;
+            if accesses(middle, Format::Json).0.is_ok() {
+                high = middle;
+            } else {
+                low = middle;
+            }
+        }
+        // Under that budget the analysis gives its first record before it
+        // stops.
+        let memory = oer_tools_analysis_riscv_model::WorkingMemory::new(64 << 20).unwrap();
+        let mut records = 0;
+        let error = app::library::register_accesses(
+            &[two_loads()],
+            app::library::Assumptions::default(),
+            &[],
+            &oer_tools_analysis_riscv_lift::RiscvDecoder,
+            &memory,
+            &mut app::in_process::Limits::new(
+                low,
+                std::time::Instant::now() + std::time::Duration::from_secs(60),
+            ),
+            &mut |_, _| {
+                records += 1;
+                Ok(())
+            },
+        )
+        .expect_err("one unit short");
+        assert_eq!(error.code, ErrorCode::ResourceLimited);
+        assert!(records >= 1, "a record precedes the failure");
+        for format in [Format::Json, Format::Human] {
+            let (result, document) = accesses(low, format);
+            assert_eq!(
+                result.err().map(|error| error.code),
+                Some(ErrorCode::ResourceLimited)
+            );
+            assert!(
+                document.is_empty(),
+                "{}",
+                String::from_utf8_lossy(&document)
+            );
+        }
+    }
+
+    #[test]
+    fn an_absent_name_is_refused_by_each_command_that_takes_one() {
+        let memory = oer_tools_analysis_riscv_model::WorkingMemory::new(64 << 20).unwrap();
+        let refuse = |args: &[&str]| {
+            let mut argv = vec!["blobray"];
+            argv.extend_from_slice(args);
+            argv.extend_from_slice(&["--input", "library=a.elf"]);
+            let named = Cli::try_parse_from(argv).unwrap().command.named();
+            app::names::refuse_absent(&[two_loads()], &named, &memory, &mut || Ok(()))
+        };
+        for (present, absent, option) in [
+            (
+                &["register-accesses", "--function", "first"][..],
+                &["register-accesses", "--function", "absent"][..],
+                "--function absent",
+            ),
+            (
+                &[
+                    "register-accesses",
+                    "--function",
+                    "first",
+                    "--analyze-named",
+                ],
+                &[
+                    "register-accesses",
+                    "--function",
+                    "absent",
+                    "--analyze-named",
+                ],
+                "--function absent",
+            ),
+            (
+                &["register-accesses", "--call-results", "second"],
+                &["register-accesses", "--call-results", "absent"],
+                "--call-results absent",
+            ),
+            (
+                &["function-records", "--function", "second"],
+                &["function-records", "--function", "absent"],
+                "--function absent",
+            ),
+            (
+                &["callers", "--symbol", "first"],
+                &["callers", "--symbol", "absent"],
+                "--symbol absent",
+            ),
+            (
+                &["call-arguments", "--symbol", "second"],
+                &["call-arguments", "--symbol", "absent"],
+                "--symbol absent",
+            ),
+        ] {
+            refuse(present).expect("a held name");
+            let error = refuse(absent).expect_err(option);
+            assert_eq!(error.code, ErrorCode::NotFound);
+            assert!(error.message.starts_with(option), "{}", error.message);
+        }
+    }
+
+    #[test]
+    fn each_failure_class_has_its_exit_status() {
+        for (code, status) in [
+            (ErrorCode::InvalidRequest, 1),
+            (ErrorCode::NotFound, 1),
+            (ErrorCode::Integrity, 3),
+            (ErrorCode::Io, 3),
+            (ErrorCode::ResourceLimited, 4),
+            (ErrorCode::TimedOut, 5),
+            (ErrorCode::Invariant, 70),
+        ] {
+            assert_eq!(exit_status(code), status, "{code:?}");
+        }
     }
 }

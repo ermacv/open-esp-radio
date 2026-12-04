@@ -77,7 +77,7 @@ the operation, and a completed analysis is never discarded for them. A
 relocation to a `.L` local label in a read-only string section
 (`SHF_STRINGS`) shows the escaped text there in quotes; labels of other data,
 such as jump tables, get no text. The JSON document is
-`{"schema":11,"analysis_resources":{...},"inputs":[...],"abi":...,"call_summaries":...,"read_only":[...],"functions":[...],"missing":[...]}`:
+`{"schema":12,"analysis_resources":{...},"inputs":[...],"abi":...,"call_summaries":...,"read_only":[...],"functions":[...]}`:
 an `analyzed` function carries its coverage, its value-semantics summary,
 `complete` and every record (instructions, blocks, edges, references,
 expressions, values, memory accesses, conditions and return values); a
@@ -86,8 +86,9 @@ expressions, values, memory accesses, conditions and return values); a
 duplicates) from `{kind: "target-set", site, targets}` (the complete sorted
 union of possible targets, without entry or case numbers). The human view
 prints table entries/cases only for `table`, and `jump targets` for a set.
-`missing` lists the names no
-input defines, and the command then exits with failure. `--working-memory-mib`,
+A `--function` name that no input defines as a function is refused with
+`not-found` before the analysis, as every query by name is (see
+[names](../interfaces-formats/README.md#names-and-exit-status)). `--working-memory-mib`,
 `--timeout-secs` and `--max-work-units` bound the analysis cooperatively.
 
 ### Field accesses

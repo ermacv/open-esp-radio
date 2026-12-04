@@ -345,8 +345,13 @@ impl<'a> MemberIndex<'a> {
                 }
                 Err(error) => return Err(error),
             };
+            // INVARIANT: the cursor numbers its members one by one from 0.
+            // Removed by an index that takes the ordinal from its own length.
             if member.ordinal != ranges.len() as u64 {
-                return Err(malformed("archive ordinal discontinuity"));
+                return Err(Error::new(
+                    ErrorCode::Invariant,
+                    "archive ordinal discontinuity",
+                ));
             }
             ranges.push(member.payload, c.position())?;
         }
@@ -360,14 +365,19 @@ impl<'a> MemberIndex<'a> {
     pub fn terminal_error(&self) -> Option<&Error> {
         self.terminal_error.as_ref()
     }
+    /// INVARIANT: `ordinal` is one an inventory of the same bytes gave, so
+    /// it is in the index unless the archive's tail is malformed, which
+    /// answers with that input's own error. Removed by an ordinal type this
+    /// index issues.
     pub fn get(&self, ordinal: u64) -> Result<Option<(u64, u64)>> {
+        let invariant = |message| Error::new(ErrorCode::Invariant, message);
         self.ranges
-            .get(usize::try_from(ordinal).map_err(|_| malformed("member ordinal overflow"))?)
+            .get(usize::try_from(ordinal).map_err(|_| invariant("member ordinal overflow"))?)
             .copied()
             .ok_or_else(|| {
                 self.terminal_error
                     .clone()
-                    .unwrap_or_else(|| malformed("captured archive member missing"))
+                    .unwrap_or_else(|| invariant("captured archive member missing"))
             })
     }
 }

@@ -238,7 +238,7 @@ fn function_facts<'a, 'm>(
     control: &mut dyn RunControl,
 ) -> Result<Facts<'a, 'm>> {
     Facts::new(records, memory, control).map_err(|mut error| {
-        if error.code == ErrorCode::Integrity {
+        if error.code == ErrorCode::Invariant {
             error.message = format!(
                 "function {:?}, name {:?}: {}",
                 function.symbol,
@@ -409,7 +409,10 @@ impl ElfSink for Selection {
     fn section(&mut self, r: &SectionRecord, c: &mut dyn RunControl) -> Result<()> {
         if elf::SectionFlags(r.flags).executable() && r.size != 0 {
             match self.executable.binary_search(&r.index) {
-                Ok(_) => return Err(Error::new(ErrorCode::Integrity, "duplicate section index")),
+                // INVARIANT: the ELF reader gives each section its own
+                // index. Removed by a section index type that reader issues
+                // once per section.
+                Ok(_) => return Err(Error::new(ErrorCode::Invariant, "duplicate section index")),
                 Err(i) => self.executable.insert(i, r.index),
             }
         }
@@ -822,8 +825,11 @@ pub fn register_accesses(
             if !assumptions.selects(analyzed.function.name.as_deref()) {
                 input_limits
                     .get_mut(analyzed.function.input as usize)
+                    // INVARIANT: an outcome's input is the position the
+                    // analysis itself enumerated. Removed by an outcome that
+                    // carries its input's limits.
                     .ok_or_else(|| {
-                        Error::new(ErrorCode::Integrity, "analyzed function has no input")
+                        Error::new(ErrorCode::Invariant, "analyzed function has no input")
                     })?
                     .function(&analyzed.limits);
                 return Ok(());
@@ -873,7 +879,7 @@ pub fn register_accesses(
                 }
                 conflict_memory.admit(
                     serde_json::to_vec(&failure)
-                        .map_err(|e| Error::new(ErrorCode::Integrity, e.to_string()))?
+                        .map_err(summaries::serialized)?
                         .len(),
                     c,
                 )?;
@@ -882,7 +888,7 @@ pub fn register_accesses(
             for conflict in analyzed.conflicts {
                 conflict_memory.admit(
                     serde_json::to_vec(conflict)
-                        .map_err(|e| Error::new(ErrorCode::Integrity, e.to_string()))?
+                        .map_err(summaries::serialized)?
                         .len(),
                     c,
                 )?;
@@ -891,7 +897,7 @@ pub fn register_accesses(
             for diagnostic in analyzed.rom_signature_diagnostics {
                 conflict_memory.admit(
                     serde_json::to_vec(diagnostic)
-                        .map_err(|e| Error::new(ErrorCode::Integrity, e.to_string()))?
+                        .map_err(summaries::serialized)?
                         .len(),
                     c,
                 )?;
@@ -964,7 +970,8 @@ pub fn register_accesses(
             }
             input_limits
                 .get_mut(analyzed.function.input as usize)
-                .ok_or_else(|| Error::new(ErrorCode::Integrity, "analyzed function has no input"))?
+                // INVARIANT: as above, the input is one the analysis enumerated.
+                .ok_or_else(|| Error::new(ErrorCode::Invariant, "analyzed function has no input"))?
                 .function(&function_limits);
             let [direct, may] = reads.contract_narrowed_bits();
             summary.contract_narrowed_bits += direct;
@@ -1069,7 +1076,7 @@ mod tests {
     }
 
     #[test]
-    fn navigation_integrity_errors_name_the_physical_function_and_records() {
+    fn navigation_invariant_errors_name_the_physical_function_and_records() {
         let mut function = function();
         function.name = Some(b"mixed_targets".to_vec());
         let records = [1, 2].map(|value| FunctionRecord::CallInputs {
@@ -1081,7 +1088,7 @@ mod tests {
             Err(error) => error,
             Ok(_) => panic!("duplicate inputs must fail"),
         };
-        assert_eq!(error.code, ErrorCode::Integrity);
+        assert_eq!(error.code, ErrorCode::Invariant);
         for expected in [
             format!("function {:?}", function.symbol),
             "mixed_targets".into(),

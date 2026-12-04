@@ -198,7 +198,7 @@ impl<'m> Domain<'m> for Provenance<'m> {
         let size = count
             .max(1)
             .checked_next_power_of_two()
-            .ok_or_else(read_integrity)?;
+            .ok_or_else(read_invariant)?;
         let mut buckets = AdmittedVec::new(e.domain.memory);
         let mut next = AdmittedVec::new(e.domain.memory);
         for _ in 0..size {
@@ -210,7 +210,7 @@ impl<'m> Domain<'m> for Provenance<'m> {
         for (id, source) in e.sources.iter().enumerate() {
             c.checkpoint(0)?;
             let ReadOrigin::Load { address, width, .. } = source.origin else {
-                return Err(read_integrity());
+                return Err(read_invariant());
             };
             let mut hash = std::collections::hash_map::DefaultHasher::new();
             width.hash(&mut hash);
@@ -221,7 +221,7 @@ impl<'m> Domain<'m> for Provenance<'m> {
                 address.hash(&mut hash);
             }
             let bucket = (hash.finish() as usize) % size;
-            let head = *buckets.get(bucket).ok_or_else(read_integrity)?;
+            let head = *buckets.get(bucket).ok_or_else(read_invariant)?;
             let mut candidate = head;
             let mut word = id;
             while candidate != 0 {
@@ -230,19 +230,19 @@ impl<'m> Domain<'m> for Provenance<'m> {
                     address: a,
                     width: w,
                     ..
-                } = e.sources.get(other).ok_or_else(read_integrity)?.origin
+                } = e.sources.get(other).ok_or_else(read_invariant)?.origin
                 else {
-                    return Err(read_integrity());
+                    return Err(read_invariant());
                 };
                 if same_provenance_word(a, w, address, width) {
                     word = other;
                     break;
                 }
-                candidate = *next.get(other).ok_or_else(read_integrity)?;
+                candidate = *next.get(other).ok_or_else(read_invariant)?;
             }
             if word == id {
-                *next.get_mut(id).ok_or_else(read_integrity)? = head;
-                *buckets.get_mut(bucket).ok_or_else(read_integrity)? = id + 1;
+                *next.get_mut(id).ok_or_else(read_invariant)? = head;
+                *buckets.get_mut(bucket).ok_or_else(read_invariant)? = id + 1;
             }
             e.domain.words.push(word, c.position())?;
         }
@@ -578,7 +578,7 @@ impl StoredProvenanceEvaluator<'_, '_, '_> {
                             .engine
                             .sources
                             .get(id)
-                            .ok_or_else(read_integrity)?
+                            .ok_or_else(read_invariant)?
                             .origin
                         {
                             ReadOrigin::MissingResult { .. } | ReadOrigin::CallResult { .. } => {
