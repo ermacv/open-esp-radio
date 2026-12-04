@@ -973,12 +973,12 @@ pub(super) fn analyze(
     )
 }
 #[allow(clippy::too_many_arguments)]
-pub(super) fn analyze_with<'m>(
+pub(super) fn analyze_with(
     input: &FunctionInput<'_>,
     nodes: &[Node],
     edges: &[Edge],
     isa: &dyn FunctionSemantics,
-    memory: &'m WorkingMemory,
+    memory: &WorkingMemory,
     control: &mut dyn RunControl,
     sink: &mut dyn FunctionSink,
     symbolic: bool,
@@ -2793,9 +2793,9 @@ mod tests {
                 false,
                 false,
                 &mut AdmittedVec::new(&memory),
-                edges.iter().all(|edge| {
-                    closes_local_edge(edge.target, edge.relation, edge.external)
-                }),
+                edges
+                    .iter()
+                    .all(|edge| closes_local_edge(edge.target, edge.relation, edge.external)),
             )
             .unwrap();
             (summary.complete, sink.0)

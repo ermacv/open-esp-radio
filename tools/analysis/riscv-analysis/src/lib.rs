@@ -26,10 +26,6 @@
     reason = "host tool: the rule covers the code an image reaches"
 )]
 #![expect(
-    clippy::match_wildcard_for_single_variants,
-    reason = "host tool: the rule covers the code an image reaches"
-)]
-#![expect(
     clippy::unwrap_in_result,
     reason = "host tool: the rule covers the code an image reaches"
 )]
@@ -286,10 +282,10 @@ pub fn research_with_options(
     )
 }
 #[allow(clippy::too_many_arguments)]
-fn analyze_with<'m>(
+fn analyze_with(
     input: FunctionInput<'_>,
     decoder: &dyn FunctionSemantics,
-    memory: &'m WorkingMemory,
+    memory: &WorkingMemory,
     control: &mut dyn RunControl,
     sink: &mut dyn FunctionSink,
     symbolic: bool,

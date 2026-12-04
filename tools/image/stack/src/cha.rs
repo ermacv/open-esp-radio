@@ -729,6 +729,6 @@ mod tests {
 }
 
 #[cfg(test)]
-mod pcrel_tests;
-#[cfg(test)]
 mod audit_tests;
+#[cfg(test)]
+mod pcrel_tests;

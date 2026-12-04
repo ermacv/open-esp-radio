@@ -81,23 +81,7 @@ resolved singleton. Public alternatives are nonrecursive and validated on decode
 The optional `ResearchOptions::symbolic_spills` profile reuses those same bounded
 entry-stack words for captured expression values, with exact width/overlap
 checks and existing join, alias-write and call invalidation. The default profile
-is unchanged. `writes::function_writes` describes argument/field-snapshot-to-store
-events over a canonical `FunctionIndex`; `writes::call_writes` substitutes the
-call's actual integer ABI inputs and unions its callee effects. These summaries
-retain conditional writes and unknown effects; they do not forward mutable
-memory contents or establish subsequent reads.
-
-`function_writes` also accepts already available callee summaries for one level
-of transparent tail composition. Canonical facts must prove exactly one
-unconditional jump, a closed graph and exact external target, unchanged input
-registers and only an architectural x0 destination. `link=false` alone is
-insufficient. Additional instructions, state changes, gaps and unknown targets
-retain barriers. Missing summaries, cycles and further trampoline chains remain
-explicitly unknown. Composition uses the same argument/stack substitution as
-`call_writes`: entry sp is equal, but stack coordinates change owner. Original
-store/load PCs, expression owners, widths, occurrence and every target barrier
-are retained with the tail proof in `WriteOrigin`. Only this jump's transfer and
-synthetic `OpaqueCall` barriers are removed.
+is unchanged.
 
 The common value pass additionally proves a bounded byte-store footprint for a
 straight unit-stride alignment loop. It uses the already prepared semantics,
@@ -106,9 +90,8 @@ external entry must reach the shared masked test before the body. Exactly one
 `+1` pointer definition, a power-of-two alignment mask (1, 3 or 7), the matching
 nonzero back edge and all body/exit edges are required. Unsupported forms keep
 the original memory observation. `StoreAddressRange` retains the initial value,
-wrapping displacement, bound and structural proof; `function_writes` expands it
-into ordinary `May` effects with `WriteProof::AlignmentLoop`. An open graph
-discards those addresses. Store contents remain independent and unknown.
+wrapping displacement, bound and structural proof. An open graph discards
+those addresses. Store contents remain independent and unknown.
 
 That same induction witness supplies the pointer's value on its exit edge:
 `(initial.wrapping_add(mask)) & !mask`, aligned with a forward modular
@@ -123,15 +106,3 @@ their function owner, original initial value, ordinary Add/And DAG expression
 and the shared `AlignmentLoopProof`. They are conditional control-point facts,
 not architectural `Value` writes or assertions that the point is reachable.
 The scalar and memory observations retain their conservative contracts.
-
-`ResearchOptions::stack_calls` optionally retains an existing stack word when
-`writes::stack_calls` prepared a complete disjoint call footprint from the
-canonical caller index and callee `FunctionWrites`. Every target is required;
-actual targets and exact sp/argument leaves are rechecked at the live call.
-Callee stack coordinates are translated through actual sp. Byte ranges must
-exclude the whole word without overflow or modular aliases. Unknown ranges,
-internal calls and other barriers kill knowledge. Unknown stored contents have
-an explicit `UnknownValue` barrier and do not prevent exclusion of a known
-range. The bounded stack model, original load PCs, register clobbering and
-return/behavior ports keep their existing contracts. No ROM memory contract is
-selected automatically.

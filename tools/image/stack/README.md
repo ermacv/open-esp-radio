@@ -1,10 +1,5 @@
 # RV32 stack bounds
 
-The opt-in stack-address context
-connects canonical machine setup and call inputs to numerical word-proof
-premises. It is scoped to an image capture and invocation; placement or a
-partial stack budget alone never establishes a current-SP interval.
-
 `oer-tools-image-stack` computes worst-case stack bounds of a static RV32 image from
 its machine code, over the program model of
 [`oer-tools-analysis-riscv-program`](../../analysis/riscv-program/README.md),
@@ -52,7 +47,7 @@ function entry. Both the callback and task-spawn audits retain arithmetic, odd, 
 unknown-role uses, which cannot prove an exact typed materialization.
 They project onto the joint analysis's numerical function catalog without
 interpreting another ELF's section identities. Field-type, executor and
-instruction-pattern proofs remain in their consumers. The callback audit is shared by the global and experimental local resolver.
+instruction-pattern proofs remain in their consumers. The callback audit is the global resolver's.
 
 `analyze` works in the caller's `WorkingMemory` and charges the caller's
 `RunControl`, as Blobray's analyses do: running out of either fails it with
@@ -87,11 +82,10 @@ function with target loads, where a Waker proof joins neighbouring entries.
 Every other location is one each consumer skips on its own conditions, so
 their answers are those of the complete collection.
 `audit_function_addresses` prepares instruction aliases once and audits the
-existing `ImageFacts::address_uses` observations. Both resolvers accept this
-same `FunctionPointerAudit`; neither loads DWARF or rebuilds an ELF/symbol
+existing `ImageFacts::address_uses` observations. The resolver accepts this
+`FunctionPointerAudit`; it loads no DWARF and rebuilds no ELF/symbol
 index. Callers that read no locations leave their code stores unknown to the
-audit. The experimental local resolver requires read local locations. No
-global cache is used.
+audit. No global cache is used.
 
 Local locations preserve exact half-open PC ranges, location-list gaps and
 independent byte-aligned aggregate pieces. Missing or unsupported pieces
@@ -424,12 +418,9 @@ the proof; indirect and mutual recursion remain unresolved.
 `function_pointer_resolutions` discovers fields through absolute globals:
 the sweep's load address, or the value analysis's base register plus the
 load displacement. Merged/split global pieces retain their own DWARF rules.
-`typed_function_pointer_resolutions` separately discovers fields through
-PC-specific pointer/aggregate locations and complete reaching target loads.
-These APIs intentionally recognize different sites; neither discovery rule
-is extended by the shared audit.
+The shared audit does not extend this discovery rule.
 
-Both use `audit_function_addresses` and exactly one candidate rule: a
+It uses `audit_function_addresses` and exactly one candidate rule: a
 function leaves a call site's candidates only when every place that takes its
 address provably keeps its type. Each
 relocated use of a function address retains its original index and either
@@ -460,9 +451,7 @@ arity alone prove no pointer provenance. Empty candidate sets still leave
 `Fact::FieldType` calls unresolved. Memory recovered through an erased
 pointer retains the existing executor-invariant assumption.
 
-The firmware gate continues to use global field discovery. The experimental
-local resolver remains available separately; its current address-use coverage
-leaves candidate sets too broad for useful bounds. It does not model
+The firmware gate uses this global field discovery. It does not model
 interprocedural pointer propagation or constructor summaries.
 
 `interrupt_stacks` bounds each hart's interrupt stack (`Stacks`): one
@@ -544,8 +533,3 @@ gate refuses it, and requires a review for every function without a record.
 ```console
 cargo test -p oer-tools-image-stack
 ```
-
-The optional stack-call research reuses
-`FunctionWrites` and `call_writes` to preserve a captured entry-stack word only
-through complete disjoint effects. Reviewed frame/call
-summaries alone do not establish memory noninterference.

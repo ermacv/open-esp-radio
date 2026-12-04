@@ -10350,12 +10350,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     ),
     (
         "tools/analysis/riscv-analysis/src/lib.rs",
-        "clippy::match_wildcard_for_single_variants",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "tools/analysis/riscv-analysis/src/lib.rs",
         "clippy::too_many_arguments",
         2,
         "unknown, to read",
@@ -11433,12 +11427,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "unsafe_code",
         1,
         "adopts the port descriptor serialport hands over",
-    ),
-    (
-        "tools/pins/artifacts/src/lib.rs",
-        "clippy::allow_attributes",
-        1,
-        "host tool: the rule covers the code an image reaches",
     ),
     (
         "tools/pins/artifacts/src/lib.rs",

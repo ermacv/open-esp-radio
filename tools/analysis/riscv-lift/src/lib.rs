@@ -417,4 +417,3 @@ impl FunctionSemantics for StructuralRiscvDecoder {
         RiscvDecoder.value_relocation(relocation, operation)
     }
 }
-
