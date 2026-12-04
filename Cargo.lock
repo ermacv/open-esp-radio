@@ -2637,7 +2637,10 @@ name = "oer-tools-hil-link"
 version = "0.1.0"
 dependencies = [
  "mio",
+ "oer-portable-clock",
  "oer-portable-diagnostics",
+ "oer-portable-time",
+ "oer-portable-time-virtual",
  "oer-protocols-hil-protocol",
  "oer-tools-os-process",
  "postcard",

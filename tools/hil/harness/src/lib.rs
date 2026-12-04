@@ -583,6 +583,7 @@ fn scenario_main(
                             device.board(),
                             device.image_crc32(),
                             device.built().clone(),
+                            dut::RECONNECT,
                         )
                     })
                     .collect::<Vec<_>>();

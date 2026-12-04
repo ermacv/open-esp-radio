@@ -8,7 +8,7 @@ that a call decodes as its request's response type. It stores nothing.
 
 | Item | Owns |
 | --- | --- |
-| `Link::start` | The worker thread that owns the serial line the stand opened |
+| `Link::start` | The worker thread that owns the serial line the stand opened, and the clock every wait of a caller is bounded by (`HostClock` in production) |
 | `Link::boot`, `Link::running_boot_id` | The running boot: its own Hello, or the answer to `base::GetHello` asked once at half the timeout; the boot of the frames seen so far, without asking |
 | `Link::call` | One request and its typed response or `Rejected`, in a slot reserved before the request leaves; `NotSent` when it did not leave the host, `Unconfirmed` without a response, `Rebooted` when another boot's frame arrives |
 | `Health` | Decoder counters, boots seen, the running boot's and the last ended boots' missing and unawaited messages, lost diagnostic lines |
@@ -31,7 +31,11 @@ sequence fails the link. A late response to an unconfirmed request answers no
 later request. Every wait ends on cancellation.
 
 `test-support` provides a simulated device on a socket pair for other
-packages' tests.
+packages' tests. Its link runs on virtual time (`VirtualTime`, over
+`oer-portable-time-virtual`): time stands still until the device says it
+answers nothing to what the link waits for (`Device::unanswered`), which
+moves it to that wait's deadline; an answered wait never sees its deadline.
+`PATIENCE`, of the host's time, only ends a hung test.
 
 ```console
 cargo test -p oer-tools-hil-link

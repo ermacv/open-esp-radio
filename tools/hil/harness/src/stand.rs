@@ -33,7 +33,7 @@ use crate::finish::{self, Cleanup, Ending, Waits};
 pub(crate) type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
 /// How finishing waits for the device under test.
-const WAITS: Waits = Waits {
+pub(crate) const WAITS: Waits = Waits {
     probe: Duration::from_secs(2),
 };
 
@@ -306,7 +306,11 @@ impl StandBoard {
         })?;
         let line =
             oer_tools_lab_client::line::bridge(console).map_err(|error| error.to_string())?;
-        Link::start(Box::new(line)).map_err(|error| error.to_string())
+        Link::start(
+            Box::new(line),
+            std::sync::Arc::new(oer_tools_hil_link::HostClock::new()),
+        )
+        .map_err(|error| error.to_string())
     }
 }
 
