@@ -890,13 +890,31 @@ fn refusal(errno: i32) -> Vec<u8> {
     bytes
 }
 
-/// How many descriptors this process holds.
-fn open_descriptors() -> Result<u64, String> {
-    let listed = std::fs::read_dir("/proc/self/fd")
+/// The limit on descriptor numbers that leaves this process room for
+/// `count` more descriptors and no more: one past the number the
+/// `count`th of them takes. A new descriptor takes the lowest number this
+/// process does not hold (`open(2)`), so the numbers are found by taking
+/// them, as copies of standard input, and given back when the copies
+/// close. A descriptor the process holds above the limit stays open and
+/// leaves no room; how many the process holds is no part of it, since
+/// the limit bounds numbers, not a count (`getrlimit(2)`,
+/// `RLIMIT_NOFILE`).
+fn room_for(count: usize) -> Result<u64, String> {
+    let mut taken = Vec::new();
+    for _ in 0..count {
+        taken.push(
+            rustix::io::fcntl_dupfd_cloexec(std::io::stdin(), 0)
+                .map_err(|error| format!("a free number: {error}"))?,
+        );
+    }
+    let last = taken
+        .last()
+        .map(|copy| rustix::fd::AsRawFd::as_raw_fd(copy))
+        .ok_or("no number was taken")?;
+    u64::try_from(last)
         .map_err(|error| error.to_string())?
-        .count();
-    // The listing's own descriptor is closed now.
-    u64::try_from(listed.saturating_sub(1)).map_err(|error| error.to_string())
+        .checked_add(1)
+        .ok_or_else(|| "no limit past the last number".to_owned())
 }
 
 /// How many children this process has.
@@ -1319,12 +1337,13 @@ fn start_fails_before_handshake_role(parent: Parent) -> Checked {
         .stdin(Stream::piped())
         .stdout(Stream::inherit())
         .stderr(Stream::piped());
-    // The descriptors this process holds now, and four more: the channel's
-    // two ends and the two `/dev/null`s of the stub's spawn; after the
-    // spawn, the channel, the first pipe and a copy of standard output. The
-    // second pipe finds no room.
+    // Room for four descriptors: the channel's two ends and the two
+    // `/dev/null`s of the stub's spawn; after the spawn, the channel, the
+    // first pipe and a copy of standard output. The second pipe finds no
+    // room. The role is one thread, so nothing takes a number between
+    // here and the spawn.
     let held = held_descriptors()?;
-    let room = open_descriptors()?.saturating_add(4);
+    let room = room_for(4)?;
     let limit = rustix::process::getrlimit(rustix::process::Resource::Nofile);
     rustix::process::setrlimit(
         rustix::process::Resource::Nofile,
@@ -1340,8 +1359,9 @@ fn start_fails_before_handshake_role(parent: Parent) -> Checked {
     };
     rustix::process::setrlimit(rustix::process::Resource::Nofile, limit).unwrap_or_default();
     let children = children()?;
-    mark(&format!("held {held}; limit {room}"))?;
-    mark(&format!("verdict {answer} children {children}"))
+    mark(&format!(
+        "verdict {answer} children {children} holding {held} limit {room}"
+    ))
 }
 
 /// The descriptors this process holds, each with what it names.
@@ -1649,14 +1669,15 @@ fn start_fails_before_handshake(_: Parent) -> Checked {
     let mut owner = command.spawn().map_err(|error| format!("owner: {error}"))?;
     drop(command);
     let mut marks = Marks::new(std::fs::File::from(marks));
-    let held = marks.next();
     let verdict = marks.next();
     owner.wait().map_err(|error| format!("owner: {error}"))?;
-    let held = held?;
     let verdict = verdict?;
     check(
-        verdict == format!("verdict refused {} children 0", libc::EMFILE),
-        &format!("the start answered {verdict}; the owner {held}"),
+        verdict.starts_with(&format!(
+            "verdict refused {} children 0 holding ",
+            libc::EMFILE
+        )),
+        &format!("the start answered {verdict}"),
     )?;
     // The owner is gone, and a program would hold its stdout.
     nothing_marked(&mut marks)
