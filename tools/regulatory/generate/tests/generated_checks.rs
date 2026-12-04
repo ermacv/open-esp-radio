@@ -25,47 +25,13 @@ mod render;
 
 use std::{
     io::Write as _,
-    path::{Path, PathBuf},
+    path::Path,
     process::{Command, Output, Stdio},
 };
 
+use oer_tools_test_build_directory::{Build, OnFailure};
 use regdb::Rule;
 use render::render;
-
-/// This process's own directory below the one Cargo gives this package's
-/// integration tests, which its drop removes, passed or not.
-struct Build(PathBuf);
-
-impl Build {
-    /// `generated-checks-<pid>`, emptied first: a directory of this name is
-    /// left by an ended process whose process number this one has now.
-    fn new() -> Self {
-        let directory = Path::new(env!("CARGO_TARGET_TMPDIR"))
-            .join(format!("generated-checks-{}", std::process::id()));
-        if let Err(error) = std::fs::remove_dir_all(&directory) {
-            assert_eq!(error.kind(), std::io::ErrorKind::NotFound, "{error}");
-        }
-        Self(directory)
-    }
-
-    /// The build directory of the case `name`, made.
-    fn case(&self, name: &str) -> PathBuf {
-        let directory = self.0.join(name);
-        std::fs::create_dir_all(&directory).unwrap();
-        directory
-    }
-}
-
-impl Drop for Build {
-    fn drop(&mut self) {
-        if let Err(error) = std::fs::remove_dir_all(&self.0)
-            && error.kind() != std::io::ErrorKind::NotFound
-            && !std::thread::panicking()
-        {
-            panic!("remove {}: {error}", self.0.display());
-        }
-    }
-}
 
 /// rustc's metadata check of the regulatory crate with `countries`
 /// rendered as its generated module, in the build directory of the case
@@ -120,7 +86,11 @@ fn generated_checks_accept_valid_tables_and_reject_invalid_constants() {
         dfs: false,
         no_outdoor: false,
     };
-    let build = Build::new();
+    let build = Build::new(
+        Path::new(env!("CARGO_TARGET_TMPDIR")),
+        "generated-checks",
+        OnFailure::Remove,
+    );
     let valid = compile_generated(&build, "valid", &[("DE", std::slice::from_ref(&rule))]);
     assert!(
         valid.status.success(),

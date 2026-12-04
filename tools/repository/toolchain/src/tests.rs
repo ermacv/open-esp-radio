@@ -89,3 +89,25 @@ fn the_host_triple_is_the_host_line_of_rustc_verbose_version() {
     assert_eq!(super::host_of(verbose).unwrap(), "x86_64-unknown-linux-gnu");
     assert!(super::host_of("rustc 1.95.0\n").is_err());
 }
+
+#[test]
+fn the_sysroot_is_asked_of_rustc_at_the_checkout_root() {
+    let root = Path::new("/checkout");
+    let asked = std::cell::RefCell::new(Vec::new());
+    let bin = sysroot_bin_at(root, |directory, arguments| {
+        asked.borrow_mut().push(directory.to_owned());
+        Ok(match arguments {
+            ["--print", "sysroot"] => "/pinned/sysroot\n".to_owned(),
+            ["-vV"] => "rustc 1.0\nhost: x86_64-unknown-linux-gnu\n".to_owned(),
+            _ => return Err("an unexpected question".into()),
+        })
+    })
+    .unwrap();
+    assert_eq!(
+        bin,
+        Path::new("/pinned/sysroot/lib/rustlib/x86_64-unknown-linux-gnu/bin")
+    );
+    // Both questions are asked where the pin lies, never in the caller's
+    // directory.
+    assert_eq!(asked.into_inner(), [root, root]);
+}

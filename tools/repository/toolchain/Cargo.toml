@@ -10,6 +10,7 @@ description = "The host tools repository builds run: their lookup and recorded v
 
 [dependencies]
 oer-tools-os-process = { path = "../../os/process" }
+oer-tools-repository-checkout = { path = "../checkout" }
 
 [lints]
 workspace = true

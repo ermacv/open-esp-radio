@@ -25,15 +25,14 @@ fn measuring() -> Build {
     })
 }
 
-/// A bundle staged in `fs` for `output` whose application holds
-/// `application`.
+/// A bundle written in `fs` in `output`, emptied first as a build does,
+/// whose application holds `application`; its manifest is not written yet.
 fn staged(fs: &Memory, output: &Path, application: &[u8]) -> ImageBundle {
     let profile = profile();
-    let staging = staging_directory(output).unwrap();
-    remove_directory(fs, &staging).unwrap();
-    oer_tools_os_durable::create_directories(fs, &staging, Durability::Cached).unwrap();
+    remove_directory(fs, output).unwrap();
+    oer_tools_os_durable::create_directories(fs, output, Durability::Cached).unwrap();
     let mut bundle = ImageBundle::new(
-        &staging,
+        output,
         &profile,
         profile.facts.flash.clone().unwrap(),
         measuring(),
@@ -54,7 +53,7 @@ fn staged(fs: &Memory, output: &Path, application: &[u8]) -> ImageBundle {
 fn a_snapshot_holds_the_published_bytes_in_write_order() {
     let fs = Memory::new();
     let output = root().join("bundle");
-    let bundle = staged(&fs, &output, b"app").publish(&fs, &output).unwrap();
+    let bundle = staged(&fs, &output, b"app").publish(&fs).unwrap();
     let snapshot = ImageBundle::load(&fs, &output)
         .unwrap()
         .snapshot(&fs)
@@ -84,42 +83,42 @@ fn a_snapshot_holds_the_published_bytes_in_write_order() {
 fn a_flash_file_changed_after_publication_is_refused() {
     let fs = Memory::new();
     let output = root().join("bundle");
-    let bundle = staged(&fs, &output, b"app").publish(&fs, &output).unwrap();
+    let bundle = staged(&fs, &output, b"app").publish(&fs).unwrap();
     fs.put(&bundle.application(), b"other").unwrap();
     assert!(ImageBundle::load(&fs, &output).is_err());
     assert!(bundle.snapshot(&fs).is_err());
 }
 
 #[test]
-fn a_publication_replaces_the_bundle_whole() {
+fn a_build_cut_short_leaves_no_loadable_bundle_and_the_next_build_writes_it_again() {
     let fs = Memory::new();
     let output = root().join("bundle");
-    staged(&fs, &output, b"first")
-        .publish(&fs, &output)
-        .unwrap();
-    // A build that fails leaves its staging directory unpublished.
+    staged(&fs, &output, b"first").publish(&fs).unwrap();
+    // A build that stops before its manifest leaves no bundle to load.
     drop(staged(&fs, &output, b"half"));
-    let snapshot = ImageBundle::load(&fs, &output)
-        .unwrap()
-        .snapshot(&fs)
-        .unwrap();
-    assert_eq!(snapshot.segments[2].data, b"first");
-    staged(&fs, &output, b"second")
-        .publish(&fs, &output)
-        .unwrap();
+    assert!(ImageBundle::load(&fs, &output).is_err());
+    staged(&fs, &output, b"second").publish(&fs).unwrap();
     let snapshot = ImageBundle::load(&fs, &output)
         .unwrap()
         .snapshot(&fs)
         .unwrap();
     assert_eq!(snapshot.segments[2].data, b"second");
-    assert_eq!(fs.kind(&staging_directory(&output).unwrap()).unwrap(), None);
 }
 
 #[test]
-fn only_its_own_staging_directory_publishes() {
+fn a_copy_into_the_directory_of_the_bundle_it_copies_is_refused() {
     let fs = Memory::new();
-    let bundle = staged(&fs, &root().join("bundle"), b"app");
-    assert!(bundle.publish(&fs, &root().join("elsewhere")).is_err());
+    let output = root().join("bundle");
+    let bundle = staged(&fs, &output, b"app").publish(&fs).unwrap();
+    for into in [output.clone(), root().to_owned()] {
+        assert!(
+            bundle
+                .with_application(&fs, &bundle.application(), &into)
+                .is_err()
+        );
+    }
+    // The bundle stays whole.
+    assert_eq!(ImageBundle::load(&fs, &output).unwrap(), bundle);
 }
 
 #[test]
@@ -129,7 +128,7 @@ fn purpose_round_trips_and_the_shared_flash_reader_refuses_analysis() {
         let output = root().join(format!("{purpose:?}"));
         let mut bundle = staged(&fs, &output, b"app");
         bundle.purpose = purpose;
-        let published = bundle.publish(&fs, &output).unwrap();
+        let published = bundle.publish(&fs).unwrap();
         let manifest: serde_json::Value =
             serde_json::from_slice(&fs.read(&output.join(MANIFEST)).unwrap()).unwrap();
         assert_eq!(manifest["schema"], 9);
@@ -165,7 +164,7 @@ fn purpose_round_trips_and_the_shared_flash_reader_refuses_analysis() {
 fn schema_six_and_missing_purpose_cannot_default_to_flash() {
     let fs = Memory::new();
     let output = root().join("bundle");
-    staged(&fs, &output, b"app").publish(&fs, &output).unwrap();
+    staged(&fs, &output, b"app").publish(&fs).unwrap();
     let path = output.join(MANIFEST);
     let mut manifest: serde_json::Value = serde_json::from_slice(&fs.read(&path).unwrap()).unwrap();
     manifest.as_object_mut().unwrap().remove("purpose");
@@ -188,7 +187,7 @@ fn schema_six_and_missing_purpose_cannot_default_to_flash() {
 fn a_manifest_without_its_schema_is_refused_by_the_key_s_name() {
     let fs = Memory::new();
     let output = root().join("bundle");
-    staged(&fs, &output, b"app").publish(&fs, &output).unwrap();
+    staged(&fs, &output, b"app").publish(&fs).unwrap();
     let path = output.join(MANIFEST);
     let mut manifest: serde_json::Value = serde_json::from_slice(&fs.read(&path).unwrap()).unwrap();
     manifest.as_object_mut().unwrap().remove("schema");
@@ -205,7 +204,7 @@ fn a_manifest_without_its_schema_is_refused_by_the_key_s_name() {
 fn a_bundle_says_what_it_was_built_from_and_one_that_does_not_is_refused() {
     let fs = Memory::new();
     let output = root().join("bundle");
-    staged(&fs, &output, b"app").publish(&fs, &output).unwrap();
+    staged(&fs, &output, b"app").publish(&fs).unwrap();
     assert_eq!(ImageBundle::load(&fs, &output).unwrap().build, measuring());
 
     let path = output.join(MANIFEST);

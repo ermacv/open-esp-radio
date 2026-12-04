@@ -144,13 +144,13 @@ fn github(repository: &str) -> Result<&str> {
         .ok_or_else(|| format!("unsupported repository {repository}").into())
 }
 
-/// Download `url` into `destination` through a `.partial` file; `curl`
-/// starts under `parent`.
+/// Download `url` into `destination`, written plainly; `curl` starts under
+/// `parent`. A download that fails or is cut short leaves a file its pin
+/// refuses on use, which the next fetch writes again.
 pub(crate) fn download(parent: Parent, url: &str, destination: &Path) -> Result<()> {
     if let Some(directory) = destination.parent() {
         std::fs::create_dir_all(directory)?;
     }
-    let partial = destination.with_extension("partial");
     let mut curl = Program::new("curl");
     curl.args([
         "--fail",
@@ -159,30 +159,12 @@ pub(crate) fn download(parent: Parent, url: &str, destination: &Path) -> Result<
         "--location",
         "--output",
     ])
-    .arg(&partial)
+    .arg(destination)
     .arg(url);
-    let status = Child::spawn(parent, &mut curl)?.wait()?;
-    if !status.success() {
-        return Err(after_cleanup(
-            format!("download failed: {url}"),
-            &partial,
-            std::fs::remove_file(&partial),
-        )
-        .into());
+    if !Child::spawn(parent, &mut curl)?.wait()?.success() {
+        return Err(format!("download failed: {url}").into());
     }
-    std::fs::rename(&partial, destination)?;
     Ok(())
-}
-
-/// `refusal` once the file it would leave at `left` was removed: itself when
-/// nothing stays there (the file is gone, or was never made), else with the
-/// file that stays and why.
-fn after_cleanup(refusal: String, left: &Path, cleanup: std::io::Result<()>) -> String {
-    match cleanup {
-        Ok(()) => refusal,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => refusal,
-        Err(error) => format!("{refusal}; {} was not removed: {error}", left.display()),
-    }
 }
 
 /// The artifact of `source` pinned as `pin`, fetched into the checkout's
@@ -567,31 +549,6 @@ mod tests {
                 }
             }
         }
-    }
-
-    #[test]
-    fn a_refusal_names_the_file_its_cleanup_could_not_remove() {
-        let refusal = || "download failed: u".to_owned();
-        let partial = Path::new("/store/a.partial");
-        // Nothing was written, or it is gone: the refusal alone.
-        assert_eq!(
-            after_cleanup(refusal(), partial, Err(std::io::ErrorKind::NotFound.into())),
-            refusal()
-        );
-        assert_eq!(after_cleanup(refusal(), partial, Ok(())), refusal());
-        // What the host refuses to remove stays, and is named.
-        let left = after_cleanup(
-            refusal(),
-            partial,
-            Err(std::io::ErrorKind::IsADirectory.into()),
-        );
-        assert!(
-            left.starts_with(&format!(
-                "download failed: u; {} was not removed: ",
-                partial.display()
-            )),
-            "{left}"
-        );
     }
 
     #[test]

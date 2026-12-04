@@ -51,10 +51,14 @@ the original purpose and build.
 
 ## Publication
 
-A bundle is published whole. A builder fills the staging directory
-(`staging_directory`: `.<name>.staging` beside the output) and
-`ImageBundle::publish` records each flash file's SHA-256 and length in
-`bundle.json` and renames the staging directory into place. A build that fails
-never publishes, so the bundle published before stays as it was.
+A bundle is written plainly in its output directory. A builder empties the
+directory and writes the bundle's files there, and `ImageBundle::publish`
+records each flash file's SHA-256 and length in `bundle.json`, the bundle's
+last file. A build that fails or is cut short leaves an incomplete bundle:
+without `bundle.json` it does not load, and a flash file rewritten under an
+older manifest fails its digest. The next build of the output empties it and
+writes it again. `with_application` empties its output the same way, after
+reading the files it copies, and refuses an output that holds the bundle it
+copies.
 
 Run host regressions with `cargo test -p oer-tools-image-bundle`.

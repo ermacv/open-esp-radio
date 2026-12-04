@@ -28,14 +28,6 @@ pub fn refresh(
     Ok(count)
 }
 
-/// Write `bytes` as the file `path` in `fs`, a plain write as
-/// `std::fs::write` makes: a new file, or the one already there emptied and
-/// written.
-fn write(fs: &dyn oer_tools_os_durable::FileSystem, path: &Path, bytes: &[u8]) -> Result<()> {
-    oer_tools_os_durable::write(fs, path, bytes, oer_tools_os_durable::NEW_FILE_MODE)
-        .map_err(|error| format!("{}: {error}", path.display()).into())
-}
-
 /// The instrumentation classes of the build `provenance` (a summary of
 /// schema 1 or 2, which did not record them) describes: what `root`'s
 /// manifest declares for its package and features, `root` being the
@@ -211,7 +203,7 @@ fn one(
     )?;
     let mut bytes = serde_json::to_vec_pretty(&summary)?;
     bytes.push(b'\n');
-    write(fs, &output.join(FILE), &bytes)?;
+    crate::write_over(fs, &output.join(FILE), &bytes)?;
     eprintln!("sizes-refresh: {} → {}", input.display(), output.display());
     Ok(())
 }
@@ -219,8 +211,6 @@ fn one(
 #[cfg(test)]
 mod tests {
     use super::recorded_application;
-    use oer_tools_os_durable::{FileSystem as _, Memory};
-    use std::path::Path;
 
     #[test]
     fn an_older_summary_names_its_application_or_its_refresh_fails() {
@@ -241,21 +231,5 @@ mod tests {
             .remove("default_features");
         let error = recorded_application(&provenance).unwrap_err().to_string();
         assert!(error.contains("no default_features"), "{error}");
-    }
-
-    #[test]
-    fn a_summary_written_again_replaces_the_last_one_and_a_new_one_is_created() {
-        let fs = Memory::default();
-        let path = Path::new("/sizes/summary.json");
-        fs.put(path, b"the last refresh's summary, longer").unwrap();
-        super::write(&fs, path, b"this one").unwrap();
-        assert_eq!(fs.read(path).unwrap(), b"this one");
-        let new = Path::new("/sizes/new.json");
-        super::write(&fs, new, b"first").unwrap();
-        assert_eq!(fs.read(new).unwrap(), b"first");
-        // A directory under the name is refused and kept.
-        fs.put(Path::new("/sizes/held/inner"), b"").unwrap();
-        assert!(super::write(&fs, Path::new("/sizes/held"), b"x").is_err());
-        assert_eq!(fs.read(Path::new("/sizes/held/inner")).unwrap(), b"");
     }
 }

@@ -199,10 +199,12 @@ the runtime's fragment and placement record.
 A build takes its output's lease (`.<name>.build.lease` beside it: a second
 build of the same output is refused at once with `another build holds
 <output>: run this build again once that build ends`, exit code 1; the
-kernel's lock keeps no holder, so the refusal names none), fills the sibling staging directory
-`.<name>.staging` and publishes it whole ([publication](../bundle/README.md#publication)).
-A build that fails publishes nothing: the staging directory keeps the failed
-build's `build.log` and `checks.json` until the next build of that output.
+kernel's lock keeps no holder, so the refusal names none), empties the output
+and writes the bundle there, its manifest last
+([publication](../bundle/README.md#publication)). A build that fails or is cut
+short writes no manifest: the output keeps its `build.log` and, when a
+requested check failed, `checks.json`, and loads as no bundle (``image `<name>` is
+not built``) until the next build of that output writes it again.
 `around` makes the bundle of an application encoded earlier (a run's archive,
 a vendor ESP-IDF build), so replays and foreign applications are flashed the
 same way.

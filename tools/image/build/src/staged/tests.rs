@@ -318,24 +318,21 @@ fn build_refuses_a_cached_bootstrap_even_with_no_or_reported_gates() {
             "{error}"
         );
         assert!(error.contains(".text"), "{error}");
+        // An invalid bundle has no manifest: it does not load.
+        assert!(oer_tools_image_bundle::ImageBundle::load(&fs, &spec.output).is_err());
+        let output = &spec.output;
         assert_eq!(
-            fs.kind(&spec.output).unwrap(),
-            None,
-            "an invalid bundle must not be published"
-        );
-        let staging = oer_tools_image_bundle::staging_directory(&spec.output).unwrap();
-        assert_eq!(
-            fs.kind(&staging.join(files::APPLICATION)).unwrap(),
+            fs.kind(&output.join(files::APPLICATION)).unwrap(),
             None,
             "audit precedes encoding"
         );
         assert_eq!(
-            fs.kind(&staging.join(oer_tools_image_bundle::MANIFEST))
+            fs.kind(&output.join(oer_tools_image_bundle::MANIFEST))
                 .unwrap(),
             None
         );
         // The log names the step that failed.
-        let log = fs.read(&staging.join(files::BUILD_LOG)).unwrap();
+        let log = fs.read(&output.join(files::BUILD_LOG)).unwrap();
         assert!(
             String::from_utf8(log)
                 .unwrap()

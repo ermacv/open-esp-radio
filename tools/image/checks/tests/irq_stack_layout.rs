@@ -80,6 +80,7 @@ fn link_stacks(
     // else is read through it.
     static LINKS: AtomicUsize = AtomicUsize::new(0);
     let build = Build::new(
+        std::path::Path::new(env!("CARGO_TARGET_TMPDIR")),
         &format!("irq-stack-layout-{}", LINKS.fetch_add(1, Ordering::Relaxed)),
         OnFailure::Remove,
     );

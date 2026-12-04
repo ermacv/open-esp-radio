@@ -9,68 +9,13 @@
 //! writes only its output, into a build directory of this process under
 //! `CARGO_TARGET_TMPDIR`, where a later compile of the same test reads it
 //! (the rlib through `--extern`).
-use std::{
-    collections::HashSet,
-    io::Write as _,
-    path::{Path, PathBuf},
-    process::Command,
-};
+use std::{collections::HashSet, path::Path, process::Command};
 
+use oer_tools_test_build_directory::{Build, OnFailure, held};
 use serde_json::Value;
 
 const TARGET: &str = "riscv32imafc-unknown-none-elf";
 const DRIVER: &str = env!("CARGO_BIN_EXE_oer-tools-image-large-values");
-
-/// The build directory `large-values-<name>-<pid>` of this process, below
-/// the one Cargo gives this package's integration tests, emptied first (an
-/// ended process of this number may have left it); its drop removes it.
-struct Build(PathBuf);
-
-impl Build {
-    fn new(name: &str) -> Self {
-        let directory = Path::new(env!("CARGO_TARGET_TMPDIR"))
-            .join(format!("large-values-{name}-{}", std::process::id()));
-        if let Err(error) = std::fs::remove_dir_all(&directory) {
-            assert_eq!(error.kind(), std::io::ErrorKind::NotFound, "{error}");
-        }
-        std::fs::create_dir_all(&directory).expect("the build directory is made");
-        Self(directory)
-    }
-}
-
-impl std::ops::Deref for Build {
-    type Target = Path;
-
-    fn deref(&self) -> &Path {
-        &self.0
-    }
-}
-
-impl Drop for Build {
-    fn drop(&mut self) {
-        if let Err(error) = std::fs::remove_dir_all(&self.0)
-            && error.kind() != std::io::ErrorKind::NotFound
-            && !std::thread::panicking()
-        {
-            panic!("remove {}: {error}", self.0.display());
-        }
-    }
-}
-
-/// `bytes` held in memory, and the path another process reads them by.
-fn held(name: &str, bytes: &[u8]) -> (std::fs::File, PathBuf) {
-    use std::os::fd::AsRawFd as _;
-    let mut memory = std::fs::File::from(
-        rustix::fs::memfd_create(name, rustix::fs::MemfdFlags::CLOEXEC).expect("a memfd"),
-    );
-    memory.write_all(bytes).expect("the memfd holds the bytes");
-    let path = PathBuf::from(format!(
-        "/proc/{}/fd/{}",
-        std::process::id(),
-        memory.as_raw_fd()
-    ));
-    (memory, path)
-}
 
 /// The report of the crate `name` of `source`, compiled into `directory`.
 /// The crate stands for this package: the driver reports a crate of the
@@ -87,10 +32,7 @@ fn compile(directory: &Path, source: &str, name: &str, extra: &[&str]) -> Value 
         .current_dir(package.join("../../.."))
         .arg("rustc")
         .arg(&source_path)
-        .arg(format!(
-            "--remap-path-prefix={}={name}.rs",
-            source_path.display()
-        ))
+        .arg(format!("--remap-path-prefix={}={name}.rs", source_path))
         .args(["--crate-name", name, "--crate-type=lib", "--edition=2024"])
         .args(["--target", TARGET, "--emit=link", "--out-dir"])
         .arg(directory)
@@ -125,7 +67,12 @@ fn compile(directory: &Path, source: &str, name: &str, extra: &[&str]) -> Value 
 
 #[test]
 fn reports_concrete_values_and_call_operands_with_source_locations() {
-    let directory = Build::new("values");
+    let build = Build::new(
+        Path::new(env!("CARGO_TARGET_TMPDIR")),
+        "large-values-values",
+        OnFailure::Remove,
+    );
+    let directory = build.case("build");
     let source = include_str!("fixtures/values.rs");
     let report = compile(&directory, source, "values", &[]);
     assert_eq!(report["errors"], serde_json::json!([]));
@@ -207,7 +154,12 @@ fn reports_concrete_values_and_call_operands_with_source_locations() {
 
 #[test]
 fn sees_a_capped_foreign_generic_instantiated_by_a_workspace_crate() {
-    let directory = Build::new("capped-foreign-generic");
+    let build = Build::new(
+        Path::new(env!("CARGO_TARGET_TMPDIR")),
+        "large-values-capped-foreign-generic",
+        OnFailure::Remove,
+    );
+    let directory = build.case("build");
     let source = "#![no_std]\n#[inline(never)] pub fn generic<T: Copy>(x: &T) { let y = *x; core::hint::black_box(&y); }";
     let report = compile(&directory, source, "foreign", &["--cap-lints=allow"]);
     assert!(
@@ -237,7 +189,12 @@ fn sees_a_capped_foreign_generic_instantiated_by_a_workspace_crate() {
 
 #[test]
 fn imported_constructor_arguments_and_returns_need_no_exported_mir_body() {
-    let directory = Build::new("imported-constructor");
+    let build = Build::new(
+        Path::new(env!("CARGO_TARGET_TMPDIR")),
+        "large-values-imported-constructor",
+        OnFailure::Remove,
+    );
+    let directory = build.case("build");
     compile(
         &directory,
         "#![no_std]\npub enum Envelope<T> { Item(T) }",

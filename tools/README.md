@@ -9,7 +9,8 @@ tools/
   os/         operating-system bindings: processes, serial ports, durable files
   repository/ what a tool knows of this repository: its checkout and Git, the pinned
               toolchain's programs, the command tree every tool prints
-  test/       the layer test (names, unsafe boundary) and the compile-fail test support
+  test/       the layer test (names, unsafe boundary), the compile-fail test support and
+              the build directories of the toolchain tests
   analysis/   binary analysis: ELF, RV32 decoding, lifting, the program model;
               cli/ is `blobray`
   chip/       the supported chips' profiles and stack policy

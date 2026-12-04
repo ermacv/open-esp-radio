@@ -3,7 +3,8 @@
 //! Every tool has an override variable ([`Tool::variable`]); a non-empty
 //! value names the program. Otherwise Cargo and `rustc` are looked up on
 //! `PATH`, and the LLVM tools are the `llvm-tools` component of
-//! the active Rust toolchain (`rust-toolchain.toml` pins it): its sysroot's
+//! the Rust toolchain `rust-toolchain.toml` pins at the root of the checkout
+//! the tool was built from (`rustc` is asked there): its sysroot's
 //! `lib/rustlib/<host>/bin`, never an unrelated LLVM on `PATH`, whose bitcode
 //! and relocation support need not match the compiler's.
 //!
@@ -164,16 +165,30 @@ pub fn lld(parent: Parent) -> Result<PathBuf> {
     }
 }
 
-/// `<sysroot>/lib/rustlib/<host>/bin` of `rustc`.
+/// `<sysroot>/lib/rustlib/<host>/bin` of `rustc` started at the root of
+/// the checkout this tool was built from, so that rustup's `rustc` selects
+/// the toolchain that checkout's `rust-toolchain.toml` pins, wherever the
+/// tool runs.
 fn sysroot_bin(parent: Parent, rustc: &OsStr) -> Result<PathBuf> {
-    let text = |arguments: &[&str]| -> Result<String> {
-        let output = oer_tools_os_process::capture(parent, Program::new(rustc).args(arguments))?;
-        Ok(String::from_utf8(output.stdout)?)
-    };
-    let sysroot = text(&["--print", "sysroot"])?;
+    sysroot_bin_at(
+        &oer_tools_repository_checkout::built_root(),
+        |directory, arguments| {
+            let output = oer_tools_os_process::capture(
+                parent,
+                Program::new(rustc).current_dir(directory).args(arguments),
+            )?;
+            Ok(String::from_utf8(output.stdout)?)
+        },
+    )
+}
+
+/// `<sysroot>/lib/rustlib/<host>/bin` from what `text` answers for rustc's
+/// `arguments` started in `root`.
+fn sysroot_bin_at(root: &Path, text: impl Fn(&Path, &[&str]) -> Result<String>) -> Result<PathBuf> {
+    let sysroot = text(root, &["--print", "sysroot"])?;
     Ok(Path::new(sysroot.trim())
         .join("lib/rustlib")
-        .join(host_of(&text(&["-vV"])?)?)
+        .join(host_of(&text(root, &["-vV"])?)?)
         .join("bin"))
 }
 

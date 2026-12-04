@@ -20,7 +20,7 @@ use oer_tools_os_durable::FileSystem;
 use crate::{
     ImageSpec, Result,
     build_log::BuildLog,
-    exclusion::{Hold, Lease, Staging},
+    exclusion::{Building, Hold, Lease},
     instrumentation::Instrumentation,
     write_new,
 };
@@ -94,10 +94,10 @@ pub(crate) fn build<H: Hold>(
     let root = spec.root.as_path();
     let bootstrap_package = profile.bootstrap_package();
     let flash = profile.facts.flash.clone().ok_or("no flash map")?;
-    // Every file goes into the staging directory; the bundle is published
-    // only once the whole build succeeded.
-    let staging = Staging::begin(fs, lease)?;
-    let output = staging.directory().to_owned();
+    // Every file goes into the emptied output; the manifest is written only
+    // once the whole build succeeded.
+    let building = Building::begin(fs, lease)?;
+    let output = building.directory().to_owned();
     let build = oer_tools_image_bundle::Build::Package(oer_tools_image_bundle::BuildChoice {
         features: spec.application.features.clone(),
         default_features: spec.application.default_features,
@@ -230,7 +230,7 @@ pub(crate) fn build<H: Hold>(
 
     sizes.publish(fs, &output)?;
     bundle.reports.push(crate::sizes::FILE.into());
-    staging.publish(fs, bundle)
+    building.publish(fs, bundle)
 }
 
 /// The QIO application image of the bootstrap ELF `elf` for the partition

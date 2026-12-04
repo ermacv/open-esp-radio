@@ -135,7 +135,11 @@ fn link(input: &str, fragment: &str, output: &Path) -> Vec<u8> {
 /// Only the pinned compiler and its LLD run, each in this test's own directory.
 #[test]
 fn two_handlers_at_one_level_are_both_linked_into_sram() {
-    let build = Build::new("strict-link", OnFailure::Remove);
+    let build = Build::new(
+        std::path::Path::new(env!("CARGO_TARGET_TMPDIR")),
+        "strict-link",
+        OnFailure::Remove,
+    );
     let directory = build.case("link");
     let object = compiled(&directory);
     let archived = held("libfixture.a", &archive(&std::fs::read(&object).unwrap()));

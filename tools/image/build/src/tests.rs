@@ -44,24 +44,48 @@ fn an_unchanged_embedded_runtime_keeps_its_timestamp() {
     let source = Path::new("/cache/runtime.bin");
     let target = Path::new("/cache/bootstrap/stage-two-runtime.bin");
     fs.put(source, b"runtime").unwrap();
+    fs.create_dir(Path::new("/cache/bootstrap")).unwrap();
     replace_if_changed(&fs, source, target).unwrap();
     assert_eq!(fs.read(target).unwrap(), b"runtime");
-    assert_eq!(fs.asked(Operation::Rename).len(), 1);
-    // The owner's alone, as the temporary file it was before.
+    assert_eq!(fs.asked(Operation::Create).len(), 1);
+    // The owner's alone.
     assert_eq!(fs.metadata(target).unwrap().mode & 0o7777, 0o600);
     // The same bytes again: nothing is written, so the timestamp Cargo
     // compares stays.
     replace_if_changed(&fs, source, target).unwrap();
-    assert_eq!(fs.asked(Operation::Rename).len(), 1);
-    assert_eq!(fs.asked(Operation::CreateNew).len(), 1);
+    assert_eq!(fs.asked(Operation::Create).len(), 1);
     fs.put(source, b"changed").unwrap();
     replace_if_changed(&fs, source, target).unwrap();
     assert_eq!(fs.read(target).unwrap(), b"changed");
-    assert_eq!(fs.asked(Operation::Rename).len(), 2);
-    assert_eq!(fs.metadata(target).unwrap().mode & 0o7777, 0o600);
+    assert_eq!(fs.asked(Operation::Create).len(), 2);
+    // A copy cut short differs from its source: the next build writes it
+    // again.
+    fs.put(target, b"chan").unwrap();
+    replace_if_changed(&fs, source, target).unwrap();
+    assert_eq!(fs.read(target).unwrap(), b"changed");
     // A source that cannot be read replaces nothing.
     assert!(replace_if_changed(&fs, Path::new("/cache/missing.bin"), target).is_err());
     assert_eq!(fs.read(target).unwrap(), b"changed");
+}
+
+#[test]
+fn a_file_written_again_is_the_one_there_emptied_and_a_new_one_is_created() {
+    let fs = Memory::new();
+    let path = Path::new("/sizes/summary.json");
+    fs.put(path, b"the last summary, longer").unwrap();
+    fs.set_mode(path, 0o600).unwrap();
+    write_over(&fs, path, b"this one").unwrap();
+    assert_eq!(fs.read(path).unwrap(), b"this one");
+    // Written in place: nothing is removed, and the file keeps its mode.
+    assert!(fs.asked(Operation::RemoveFile).is_empty());
+    assert_eq!(fs.metadata(path).unwrap().mode & 0o7777, 0o600);
+    let new = Path::new("/sizes/new.json");
+    write_over(&fs, new, b"first").unwrap();
+    assert_eq!(fs.read(new).unwrap(), b"first");
+    // A directory under the name is refused and kept.
+    fs.put(Path::new("/sizes/held/inner"), b"").unwrap();
+    assert!(write_over(&fs, Path::new("/sizes/held"), b"x").is_err());
+    assert_eq!(fs.read(Path::new("/sizes/held/inner")).unwrap(), b"");
 }
 
 /// Enforced checks of the runtime's stack and its interrupt stacks, and

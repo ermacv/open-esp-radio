@@ -289,9 +289,8 @@ mod tests {
         for image in ["retired-wifi-station", "retired-bluetooth-controller"] {
             assert!(package(&fs, root, image).is_err());
             let output = output(root, image);
-            let staging = oer_tools_image_bundle::staging_directory(&output).unwrap();
             let built = ImageBundle::new(
-                &staging,
+                &output,
                 &profile,
                 profile.facts.flash.clone().unwrap(),
                 crate::tests::package_build(),
@@ -299,7 +298,7 @@ mod tests {
             for segment in built.segments() {
                 fs.put(&segment.file, b"fixture").unwrap();
             }
-            built.publish(&fs, &output).unwrap();
+            built.publish(&fs).unwrap();
             let error = bundle(&fs, root, image).unwrap_err().to_string();
             assert!(error.contains("no image"), "{error}");
         }

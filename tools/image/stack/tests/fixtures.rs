@@ -19,7 +19,7 @@ mod toolchain;
 mod catalog;
 
 use catalog::{Build as Recipe, FIXTURES, Fixture};
-use toolchain::{Build, OnFailure};
+use oer_tools_test_build_directory::{Build, OnFailure};
 
 /// The source `name` of `fixture`.
 fn source<'a>(fixture: &'a Fixture, name: &str) -> &'a str {
@@ -154,7 +154,11 @@ fn stripped(elf: &Path, directory: &Path) -> PathBuf {
 
 #[test]
 fn every_fixture_is_the_pinned_toolchains_build_of_its_sources() {
-    let build = Build::new("stack-fixtures", OnFailure::Keep);
+    let build = Build::new(
+        std::path::Path::new(env!("CARGO_TARGET_TMPDIR")),
+        "stack-fixtures",
+        OnFailure::Keep,
+    );
     let mut differ = Vec::new();
     for fixture in FIXTURES {
         let directory = build.case(fixture.name);
