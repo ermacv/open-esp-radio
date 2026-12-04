@@ -29,6 +29,7 @@ pub mod hot;
 pub mod irq_stacks;
 pub mod strict;
 pub mod task_stack;
+use oer_tools_analysis_elf::Reason;
 use oer_tools_os_process::{Parent, Program, owned::Child};
 use strict::InputSection;
 
@@ -97,13 +98,20 @@ pub fn run(parent: Parent, arguments: Vec<OsString>, zeroed: &[String]) -> i32 {
         eprintln!("oer-image-linker: {error}");
         return 1;
     }
-    let (violations, sections) = match inspect_inputs(&arguments, zeroed) {
-        Ok(inputs) => inputs,
+    let Inspection {
+        violations,
+        sections,
+        notes,
+    } = match inspect_inputs(&arguments, zeroed) {
+        Ok(inspection) => inspection,
         Err(error) => {
             eprintln!("oer-image-linker: {error}");
             return 1;
         }
     };
+    for note in &notes {
+        eprintln!("oer-image-linker: {note}");
+    }
     if !violations.is_empty() {
         for violation in &violations {
             eprintln!("oer-image-linker: {violation}");
@@ -412,9 +420,6 @@ pub fn inputs(arguments: &[OsString]) -> Vec<PathBuf> {
     files
 }
 
-/// The initialized zero sections of every ELF object among the inputs and
-/// their archive members; other inputs (linker scripts, metadata, bitcode)
-/// are not objects and carry no sections.
 /// The zeroed input patterns the image pipeline handed over.
 pub fn zeroed_inputs() -> Vec<String> {
     std::env::var("OER_IMAGE_ZEROED_INPUTS")
@@ -438,74 +443,102 @@ pub fn is_zeroed_input(zeroed: &[String], name: &str) -> bool {
         })
 }
 
+/// The initialized zero sections of every ELF object among the inputs and
+/// their archive members. An input that cannot be read, a malformed object,
+/// a thin archive and LLVM bitcode are refused by name; see
+/// [`inspect_inputs`].
 pub fn check_inputs(
     arguments: &[OsString],
     zeroed: &[String],
 ) -> Result<Vec<InitializedZeroSection>, String> {
-    inspect_inputs(arguments, zeroed).map(|(violations, _)| violations)
+    inspect_inputs(arguments, zeroed).map(|inspection| inspection.violations)
 }
 
-fn inspect_inputs(
-    arguments: &[OsString],
-    zeroed: &[String],
-) -> Result<(Vec<InitializedZeroSection>, Vec<InputSection>), String> {
-    let mut violations = Vec::new();
-    let mut sections = Vec::new();
+/// What the link check read from the link's inputs.
+#[derive(Default)]
+struct Inspection {
+    violations: Vec<InitializedZeroSection>,
+    sections: Vec<InputSection>,
+    /// Each input that is no ELF object, named with what lld does with it.
+    notes: Vec<String>,
+}
+
+/// Every input of the link, checked: an ELF object's sections are read, an
+/// input that is no ELF is noted (lld reads it as a linker script), and an
+/// input the check cannot read is refused by name with its reason.
+fn inspect_inputs(arguments: &[OsString], zeroed: &[String]) -> Result<Inspection, String> {
+    let mut inspection = Inspection::default();
     for input in inputs(arguments) {
         let data = fs::read(&input)
             .map_err(|error| format!("cannot read {}: {error}", input.display()))?;
-        check_file(
-            &input.display().to_string(),
-            &data,
-            zeroed,
-            &mut violations,
-            &mut sections,
-        );
+        check_file(&input.display().to_string(), &data, zeroed, &mut inspection)?;
     }
-    Ok((violations, sections))
+    Ok(inspection)
 }
 
+/// Checks one input `name`: each ELF object in it, or the input itself.
+/// Bitcode is refused: lld would compile it itself, after this check, so its
+/// sections would go unchecked.
 fn check_file(
     name: &str,
     data: &[u8],
     zeroed: &[String],
-    violations: &mut Vec<InitializedZeroSection>,
-    sections: &mut Vec<InputSection>,
-) {
-    if data.starts_with(b"!<arch>\n") {
-        // A thin archive holds no members of its own to check.
-        for (member, member_data) in oer_tools_analysis_elf::members(data).unwrap_or_default() {
-            check_object(
-                &format!("{name}({member})"),
-                &format!("{name}:{member}"),
-                member_data,
-                zeroed,
-                violations,
-                sections,
-            );
+    inspection: &mut Inspection,
+) -> Result<(), String> {
+    let objects = oer_tools_analysis_elf::objects(data)
+        .map_err(|error| format!("cannot read the archive {name}: {error}"))?;
+    for object in objects {
+        match object {
+            Ok(object) => {
+                let (shown, selector) = if object.member.is_empty() {
+                    (name.to_owned(), name.to_owned())
+                } else {
+                    (
+                        format!("{name}({})", object.member),
+                        format!("{name}:{}", object.member),
+                    )
+                };
+                check_object(&shown, &selector, &object.elf, zeroed, inspection)?;
+            }
+            Err(not) => {
+                let shown = if not.member.is_empty() {
+                    name.to_owned()
+                } else {
+                    format!("{name}({})", not.member)
+                };
+                match not.reason {
+                    Reason::NotElf if not.member.is_empty() => inspection
+                        .notes
+                        .push(format!("{shown}: not ELF, lld reads it as a linker script")),
+                    Reason::NotElf => inspection.notes.push(format!(
+                        "{shown}: not ELF, no object lld takes from the archive"
+                    )),
+                    Reason::Bitcode(_)
+                    | Reason::Thin
+                    | Reason::Malformed(_)
+                    | Reason::Unreadable(_) => {
+                        return Err(format!(
+                            "{shown}: {}; the zero-init check cannot read it",
+                            not.reason
+                        ));
+                    }
+                }
+            }
         }
-        return;
     }
-    check_object(name, name, data, zeroed, violations, sections);
+    Ok(())
 }
 
 fn check_object(
     name: &str,
     selector: &str,
-    data: &[u8],
+    file: &oer_tools_analysis_elf::Elf<'_>,
     zeroed: &[String],
-    violations: &mut Vec<InitializedZeroSection>,
-    sections: &mut Vec<InputSection>,
-) {
-    if !data.starts_with(b"\x7fELF") {
-        return;
-    }
-    let Ok(file) = oer_tools_analysis_elf::Elf::parse(data) else {
-        return;
-    };
+    inspection: &mut Inspection,
+) -> Result<(), String> {
     for section in file.sections() {
         if section.executable && section.size > 0 {
-            sections.push(InputSection {
+            inspection.sections.push(InputSection {
                 file: selector.to_owned(),
                 index: section.index,
                 name: section.name.to_owned(),
@@ -524,7 +557,13 @@ fn check_object(
         let nonzero_bytes = section.data.iter().filter(|&&byte| byte != 0).count() as u64;
         let relocations = file
             .relocations(section.index)
-            .map_or(0, |relocations| relocations.count() as u64);
+            .map_err(|error| {
+                format!(
+                    "{name}: the relocations of {} cannot be read: {error}",
+                    section.name
+                )
+            })?
+            .count() as u64;
         if nonzero_bytes == 0 && relocations == 0 {
             continue;
         }
@@ -534,7 +573,7 @@ fn check_object(
             .map(|symbol| symbol.name.to_owned())
             .filter(|symbol| !symbol.is_empty() && !symbol.starts_with('$'))
             .collect();
-        violations.push(InitializedZeroSection {
+        inspection.violations.push(InitializedZeroSection {
             file: name.to_owned(),
             section: section.name.to_owned(),
             nonzero_bytes,
@@ -542,6 +581,7 @@ fn check_object(
             symbols,
         });
     }
+    Ok(())
 }
 
 #[cfg(test)]

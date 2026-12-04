@@ -230,7 +230,9 @@ fn two_handlers_at_one_level_are_both_linked_into_sram() {
             }
         });
         let code = crate::interrupts::same_level_handler_placement(handlers.clone());
-        let (_, sections) = crate::linker::inspect_inputs(&[input.into()], &[]).unwrap();
+        let sections = crate::linker::inspect_inputs(&[input.into()], &[])
+            .unwrap()
+            .sections;
         let requests: Vec<_> = code
             .strict_cached()
             .map(|(address, size)| {
