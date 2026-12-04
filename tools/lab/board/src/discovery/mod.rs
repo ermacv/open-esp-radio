@@ -5,11 +5,11 @@
 pub use oer_tools_lab_model::device_id::DeviceId;
 
 use std::{
-    fs,
     path::{Path, PathBuf},
     time::{Duration, Instant},
 };
 
+use oer_tools_os_durable::{FileSystem, Host};
 use serde::Serialize;
 
 use crate::host::{self, Unreadable};
@@ -70,7 +70,7 @@ pub fn port_of(mac: &DeviceId) -> Result<Option<PathBuf>, Unreadable> {
 /// The name a board with `mac`, enumerated at `port`, is reached by: its
 /// `/dev/serial/by-id` link, else, where udev made no such link, `port`.
 pub(crate) fn named(port: &str, mac: &DeviceId) -> Result<PathBuf, Unreadable> {
-    Ok(by_id(Path::new(BY_ID), mac)?.unwrap_or_else(|| PathBuf::from(port)))
+    Ok(by_id(&Host, Path::new(BY_ID), mac)?.unwrap_or_else(|| PathBuf::from(port)))
 }
 
 /// The port of the board with `mac` once it is attached, polling for
@@ -94,29 +94,34 @@ pub fn wait_for(mac: &DeviceId, within: Duration) -> crate::Result<Option<PathBu
 /// `/dev/serial/by-id`: absent when `path` does not exist or no attached
 /// board with a MAC is behind it.
 pub fn mac_of(path: &Path) -> Result<Option<DeviceId>, Unreadable> {
-    let Some(canonical) = host::present(path, fs::canonicalize(path))? else {
+    mac_of_in(&Host, path)
+}
+
+/// [`mac_of`], `path` and the ports resolved in `fs`.
+fn mac_of_in(fs: &dyn FileSystem, path: &Path) -> Result<Option<DeviceId>, Unreadable> {
+    let Some(canonical) = host::present(path, fs.canonicalize(path))? else {
         return Ok(None);
     };
     for port in attached()? {
         let name = Path::new(&port.port);
         // A port that left since the enumeration is not it.
-        if host::present(name, fs::canonicalize(name))?.as_ref() == Some(&canonical) {
+        if host::present(name, fs.canonicalize(name))?.as_ref() == Some(&canonical) {
             return Ok(port.mac);
         }
     }
     Ok(None)
 }
 
-/// The link in `directory` that names the USB Serial/JTAG port of the board
+/// The link in `directory` of `fs` that names the USB Serial/JTAG port of the board
 /// with `mac`; absent when there is none, the directory included: udev makes
 /// it with its first link.
-fn by_id(directory: &Path, mac: &str) -> Result<Option<PathBuf>, Unreadable> {
-    let Some(entries) = host::entries_if_present(directory)? else {
+fn by_id(fs: &dyn FileSystem, directory: &Path, mac: &str) -> Result<Option<PathBuf>, Unreadable> {
+    let Some(entries) = host::entries_if_present(fs, directory)? else {
         return Ok(None);
     };
     let mut links = entries
         .into_iter()
-        .map(|entry| entry.path())
+        .map(|entry| directory.join(entry))
         .filter(|path| {
             path.file_name()
                 .and_then(|name| name.to_str())
@@ -129,48 +134,56 @@ fn by_id(directory: &Path, mac: &str) -> Result<Option<PathBuf>, Unreadable> {
 
 #[cfg(test)]
 mod tests {
+    use oer_tools_os_durable::Memory;
+
     use super::*;
 
     #[test]
     fn a_board_s_port_is_its_by_id_link() {
-        let directory = tempfile::tempdir().unwrap();
+        let fs = Memory::new();
+        let directory = Path::new(BY_ID);
         for name in [
-            "usb-Espressif_USB_JTAG_serial_debug_unit_02:00:00:00:25:64-if00",
             "usb-Espressif_USB_JTAG_serial_debug_unit_02:00:00:00:F6:D0-if00",
+            "usb-Espressif_USB_JTAG_serial_debug_unit_02:00:00:00:25:64-if02",
+            "usb-Espressif_USB_JTAG_serial_debug_unit_02:00:00:00:25:64-if00",
         ] {
-            std::fs::write(directory.path().join(name), "").unwrap();
+            fs.symlink(Path::new("../../ttyACM0"), &directory.join(name))
+                .unwrap();
         }
-        let link = by_id(directory.path(), "02:00:00:00:25:64")
-            .unwrap()
-            .unwrap();
-        assert!(link.to_string_lossy().contains("02:00:00:00:25:64"));
-        assert_eq!(by_id(directory.path(), "AA:AA:AA:AA:AA:AA"), Ok(None));
+        // Of two links naming the board, the first by name.
         assert_eq!(
-            by_id(&directory.path().join("absent"), "02:00:00:00:25:64"),
+            by_id(&fs, directory, "02:00:00:00:25:64"),
+            Ok(Some(directory.join(
+                "usb-Espressif_USB_JTAG_serial_debug_unit_02:00:00:00:25:64-if00"
+            )))
+        );
+        assert_eq!(by_id(&fs, directory, "AA:AA:AA:AA:AA:AA"), Ok(None));
+        assert_eq!(
+            by_id(&fs, &directory.join("absent"), "02:00:00:00:25:64"),
             Ok(None)
         );
     }
 
     #[test]
     fn a_by_id_directory_that_cannot_be_read_is_no_missing_link() {
-        let dev = tempfile::tempdir().unwrap();
-        let directory = dev.path().join("by-id");
-        std::fs::write(&directory, "").unwrap();
+        let fs = Memory::new();
+        let directory = Path::new(BY_ID);
+        fs.put(directory, b"").unwrap();
         assert!(matches!(
-            by_id(&directory, "02:00:00:00:25:64"),
+            by_id(&fs, directory, "02:00:00:00:25:64"),
             Err(Unreadable::Path { path, .. }) if path == directory
         ));
     }
 
     #[test]
     fn a_port_path_that_cannot_be_resolved_is_no_missing_board() {
-        let dev = tempfile::tempdir().unwrap();
+        let fs = Memory::new();
         // No such path: no board behind it, the ports not even asked.
-        assert_eq!(mac_of(&dev.path().join("ttyACM9")), Ok(None));
-        let looping = dev.path().join("loop");
-        std::os::unix::fs::symlink(&looping, &looping).unwrap();
+        assert_eq!(mac_of_in(&fs, Path::new("/dev/ttyACM9")), Ok(None));
+        let looping = Path::new("/dev/loop");
+        fs.symlink(looping, looping).unwrap();
         assert!(matches!(
-            mac_of(&looping),
+            mac_of_in(&fs, looping),
             Err(Unreadable::Path { path, .. }) if path == looping
         ));
     }

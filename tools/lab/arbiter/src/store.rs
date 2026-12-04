@@ -76,6 +76,11 @@ impl Arbiter {
         &*self.fs
     }
 
+    /// The same file system, for a store that keeps it.
+    pub fn shared_fs(&self) -> Arc<dyn FileSystem> {
+        Arc::clone(&self.fs)
+    }
+
     /// The same directory with the stand's boards from `stand_file`.
     pub fn with_stand_file(mut self, stand_file: PathBuf) -> Self {
         self.stand_file = stand_file;

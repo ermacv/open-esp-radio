@@ -105,6 +105,7 @@ pub fn serve(parent: oer_tools_os_process::Parent, root: PathBuf) -> Result<()> 
     };
     let drivers = Arc::new(StandDrivers::new(
         parent,
+        arbiter.shared_fs(),
         root,
         arbiter.stand_file().to_owned(),
         arbiter.journal(),

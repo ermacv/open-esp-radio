@@ -28,7 +28,7 @@ serde_json = { workspace = true }
 oer-tools-os-clock = { path = "../../os/clock", features = ["test-support"] }
 oer-tools-lab-client = { path = "../client", features = ["testing"] }
 oer-tools-os-durable = { path = "../../os/durable", features = ["test-support"] }
-tempfile = { workspace = true }
+oer-tools-os-process = { path = "../../os/process", features = ["test-support"] }
 
 [lints]
 workspace = true

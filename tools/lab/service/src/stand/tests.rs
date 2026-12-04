@@ -1,3 +1,5 @@
+use oer_tools_os_durable::{Errno, Fault, FileSystem as _, Memory};
+
 use super::*;
 
 #[test]
@@ -257,6 +259,9 @@ fn the_owners_reset_failure_after_the_edge_is_never_not_started() {
     );
 }
 
+/// Where the made-up sysfs lies.
+const DEVICES: &str = "/sys/bus/usb/devices";
+
 fn attached(location: &str, mac: &str) -> oer_tools_lab_board::boards::Attached {
     oer_tools_lab_board::boards::Attached {
         location: location.to_owned(),
@@ -267,7 +272,6 @@ fn attached(location: &str, mac: &str) -> oer_tools_lab_board::boards::Attached 
 
 #[test]
 fn a_hub_report_that_could_not_be_read_is_every_attached_board_s_power_cause() {
-    let devices = tempfile::tempdir().unwrap();
     let stand = Stand::parse(
         "schema = 2\n[[board]]\nid = \"b\"\nusb-serial = \"02:00:00:00:01:D0\"\nchip = \"esp32s31\"\n",
     )
@@ -277,7 +281,13 @@ fn a_hub_report_that_could_not_be_read_is_every_attached_board_s_power_cause() {
         attached("3-9.1", "02:00:00:00:03:00"),
     ];
     let cause = "uhubctl's report line 3 `x` is neither a hub's header nor a port";
-    let listed = inventory(Some(&stand), Err(cause), devices.path(), &boards);
+    let listed = inventory(
+        &Memory::new(),
+        Some(&stand),
+        Err(cause),
+        Path::new(DEVICES),
+        &boards,
+    );
     assert_eq!(listed.len(), 2);
     for board in &listed {
         assert_eq!(board.power, Err(cause.to_owned()), "{board:?}");
@@ -291,16 +301,16 @@ fn a_hub_report_that_could_not_be_read_is_every_attached_board_s_power_cause() {
 
 #[test]
 fn a_read_hub_report_answers_each_board_s_power_by_its_own_port() {
-    let devices = tempfile::tempdir().unwrap();
     let report = oer_tools_lab_model::hubs::parse(
         "Current status for hub 3-9 [1a40:0101 Hub, USB 2.00, 4 ports, nops]\n\
          \x20 Port 1: 0103 power enable connect [303a:1001 x 02:00:00:00:03:00]\n",
     )
     .unwrap();
     let listed = inventory(
+        &Memory::new(),
         None,
         Ok(&report),
-        devices.path(),
+        Path::new(DEVICES),
         &[
             attached("3-9.1", "02:00:00:00:03:00"),
             attached("3-7.1", "02:00:00:00:01:D0"),
@@ -320,25 +330,28 @@ fn a_read_hub_report_answers_each_board_s_power_by_its_own_port() {
 
 #[test]
 fn no_attached_board_lists_nothing_whatever_the_report() {
-    let devices = tempfile::tempdir().unwrap();
-    assert_eq!(inventory(None, Err("unread"), devices.path(), &[]), []);
+    assert_eq!(
+        inventory(&Memory::new(), None, Err("unread"), Path::new(DEVICES), &[]),
+        []
+    );
 }
 
 #[test]
 fn a_sysfs_that_could_not_be_read_is_the_board_s_power_cause_with_its_next_step() {
-    let devices = tempfile::tempdir().unwrap();
     let report = oer_tools_lab_model::hubs::parse(
         "Current status for hub 3-9 [1a40:0101 Hub, USB 2.00, 4 ports, ppps]\n\
          \x20 Port 1: 0103 power enable connect [303a:1001 x 02:00:00:00:03:00]\n",
     )
     .unwrap();
     // The hub's node is a file: what hangs on its port is unknown.
-    let hub = devices.path().join("3-9");
-    std::fs::write(&hub, "").unwrap();
+    let fs = Memory::new();
+    let hub = Path::new(DEVICES).join("3-9");
+    fs.put(&hub, b"").unwrap();
     let listed = inventory(
+        &fs,
         None,
         Ok(&report),
-        devices.path(),
+        Path::new(DEVICES),
         &[attached("3-9.1", "02:00:00:00:03:00")],
     );
     let why = listed[0].power.clone().unwrap_err();
@@ -372,4 +385,45 @@ fn a_lease_s_end_resets_over_rts_where_the_ladder_lists_it_wherever_it_stands() 
     // A board the stand file does not name is the error, never "no reset".
     let error = settling(&stand("[]"), "02:00:00:00:09:09").unwrap_err();
     assert!(!error.is_empty());
+}
+
+/// The stand's drivers on `fs`, its stand file at [`STAND_FILE`].
+fn drivers(fs: &Memory) -> StandDrivers {
+    let fs: Arc<dyn oer_tools_os_durable::FileSystem> = Arc::new(fs.clone());
+    StandDrivers::new(
+        oer_tools_os_process::Parent::test_owner(),
+        Arc::clone(&fs),
+        PathBuf::from("/repository"),
+        PathBuf::from(STAND_FILE),
+        Journal::at(fs, "/state/journal.jsonl"),
+    )
+}
+
+const STAND_FILE: &str = "/config/stand.toml";
+
+#[test]
+fn a_stand_file_that_cannot_be_looked_at_refuses_the_resources() {
+    let fs = Memory::new();
+    // No stand file yet: no resource.
+    assert_eq!(Drivers::resources(&drivers(&fs)), Ok(Vec::new()));
+    // The stand file holds credentials: it is the user's alone.
+    fs.create_dir(Path::new("/config")).unwrap();
+    fs.create_new(Path::new(STAND_FILE), 0o600)
+        .unwrap()
+        .write_all(
+            b"schema = 2\n[[board]]\nid = \"b\"\nusb-serial = \"02:00:00:00:01:D0\"\nchip = \"esp32s31\"\n",
+        )
+        .unwrap();
+    assert_eq!(
+        Drivers::resources(&drivers(&fs)),
+        Ok(vec!["board:02:00:00:00:01:D0".to_owned()])
+    );
+    // One that cannot be looked at is no missing stand file.
+    fs.fail(
+        oer_tools_os_durable::Operation::Metadata,
+        Fault::Refuse(Errno::ACCESS),
+    );
+    let refusal = Drivers::resources(&drivers(&fs)).unwrap_err();
+    assert!(refusal.contains(STAND_FILE), "{refusal}");
+    assert!(refusal.contains("ermission denied"), "{refusal}");
 }

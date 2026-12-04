@@ -123,22 +123,22 @@ fn connection_context_preserves_the_typed_cause_and_diagnostic() {
 
 #[test]
 fn two_ports_that_resolve_to_nothing_are_not_the_same_port() {
-    let dev = tempfile::tempdir().unwrap();
-    let tty = dev.path().join("ttyACM0");
-    std::fs::write(&tty, "").unwrap();
-    let link = dev.path().join("by-id-link");
-    std::os::unix::fs::symlink(&tty, &link).unwrap();
-    assert_eq!(same_port(&tty, &tty), Ok(true));
-    assert_eq!(same_port(&tty, &link), Ok(true));
+    let fs = oer_tools_os_durable::Memory::new();
+    let tty = Path::new("/dev/ttyACM0");
+    fs.put(tty, b"").unwrap();
+    let link = Path::new("/dev/serial/by-id/link");
+    fs.symlink(Path::new("../../ttyACM0"), link).unwrap();
+    assert_eq!(same_port(&fs, tty, tty), Ok(true));
+    assert_eq!(same_port(&fs, tty, link), Ok(true));
     // Gone, both: no match, never the first port enumerated.
-    let gone = dev.path().join("ttyACM1");
-    assert_eq!(same_port(&gone, &dev.path().join("ttyACM2")), Ok(false));
-    assert_eq!(same_port(&gone, &tty), Ok(false));
+    let gone = Path::new("/dev/ttyACM1");
+    assert_eq!(same_port(&fs, gone, Path::new("/dev/ttyACM2")), Ok(false));
+    assert_eq!(same_port(&fs, gone, tty), Ok(false));
     // A link that cannot be resolved is the refusal.
-    let looping = dev.path().join("loop");
-    std::os::unix::fs::symlink(&looping, &looping).unwrap();
+    let looping = Path::new("/dev/loop");
+    fs.symlink(looping, looping).unwrap();
     assert!(matches!(
-        same_port(&tty, &looping),
+        same_port(&fs, tty, looping),
         Err(crate::host::Unreadable::Path { path, .. }) if path == looping
     ));
 }
