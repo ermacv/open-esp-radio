@@ -3,13 +3,16 @@
 //! resolves from the chip facts (`tools/image/build`, `critical_section`).
 //!
 //! The set of the workspace's manifests is the subject: the test walks the
-//! members of the root manifest.
+//! members of the root manifest through `Host`; the synthetic case walks a
+//! `Memory` tree the same way.
 #![allow(clippy::expect_used, reason = "test code: a test may panic")]
 
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::Path,
 };
+
+use oer_tools_os_durable::{FileSystem, Host, Memory};
 
 /// The directories of image packages (`oer_tools_image_build::images`'s
 /// `DIRECTORIES`), and the chips' bootstraps.
@@ -108,10 +111,12 @@ fn parse(text: &str) -> toml::Value {
     toml::from_str(text).expect("valid TOML")
 }
 
-#[test]
-fn every_runtime_dependent_image_declares_the_fact_derived_boot_role() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
-    let read = |path: &Path| parse(&std::fs::read_to_string(path).expect("read a manifest"));
+/// The workspace manifest below `root` of the tree `fs` holds, and its
+/// members' manifests by their paths.
+fn manifests(fs: &dyn FileSystem, root: &Path) -> (toml::Value, BTreeMap<String, toml::Value>) {
+    let read = |path: &Path| {
+        parse(&String::from_utf8(fs.read(path).expect("read a manifest")).expect("UTF-8"))
+    };
     let workspace = read(&root.join("Cargo.toml"));
     let members = workspace
         .get("workspace")
@@ -127,6 +132,13 @@ fn every_runtime_dependent_image_declares_the_fact_derived_boot_role() {
             )
         })
         .collect();
+    (workspace, members)
+}
+
+#[test]
+fn every_runtime_dependent_image_declares_the_fact_derived_boot_role() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    let (workspace, members) = manifests(&Host, &root);
     let packages = runtime_images(&workspace, &members);
     assert!(!packages.is_empty());
     for package in packages {
@@ -141,15 +153,17 @@ fn every_runtime_dependent_image_declares_the_fact_derived_boot_role() {
 
 #[test]
 fn discovery_includes_new_target_and_inherited_dependencies_without_metadata() {
-    let workspace = parse(
-        r#"
+    let fs = Memory::new();
+    let root = Path::new("/tree");
+    let workspace = r#"
 [workspace]
 members = ["examples/new", "hil/probes/new", "tools/host", "chips/adapter"]
 [workspace.dependencies]
 rt = { package = "oer-chips-family-platform-runtime", version = "0.1" }
-"#,
-    );
-    let members = [
+"#;
+    fs.put(&root.join("Cargo.toml"), workspace.as_bytes())
+        .expect("the workspace manifest");
+    for (member, text) in [
         (
             "examples/new",
             r#"
@@ -186,10 +200,11 @@ name = "host-tool"
 oer-chips-family-platform-runtime = "0.1"
 "#,
         ),
-    ]
-    .into_iter()
-    .map(|(member, text)| (member.to_owned(), parse(text)))
-    .collect();
+    ] {
+        fs.put(&root.join(member).join("Cargo.toml"), text.as_bytes())
+            .expect("a member manifest");
+    }
+    let (workspace, members) = manifests(&fs, root);
     let packages = runtime_images(&workspace, &members);
     let names = packages
         .iter()

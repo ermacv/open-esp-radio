@@ -5,13 +5,16 @@
 //! build recipe (`tools/image/build`, `esp_idf::catalog`).
 //!
 //! The set of the catalog's projects and the files they read is the
-//! subject: the test walks the checkout.
+//! subject: the test walks the checkout through `Host`; the synthetic
+//! cases walk a `Memory` tree the same way.
 #![allow(clippy::expect_used, reason = "test code: a test may panic")]
 
 use std::{
     collections::BTreeMap,
     path::{Component, Path, PathBuf},
 };
+
+use oer_tools_os_durable::{FileSystem, Host, Kind, Memory};
 
 /// A catalog manifest's name.
 const MANIFEST: &str = "firmware.toml";
@@ -139,32 +142,39 @@ fn unnamed_outside_files(
     problems
 }
 
-/// The directories in `directory`, sorted.
-fn subdirectories(directory: &Path) -> Vec<PathBuf> {
-    let Ok(listing) = std::fs::read_dir(directory) else {
+/// The directories in `directory` of the tree `fs` holds, sorted.
+fn subdirectories(fs: &dyn FileSystem, directory: &Path) -> Vec<PathBuf> {
+    let Ok(names) = fs.read_dir(directory) else {
         return Vec::new();
     };
-    let mut directories = listing
-        .map(|entry| entry.expect("a directory entry"))
-        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
-        .map(|entry| entry.path())
+    let mut directories = names
+        .into_iter()
+        .map(|name| directory.join(name))
+        .filter(|path| {
+            fs.kind(path)
+                .is_ok_and(|kind| kind == Some(Kind::Directory))
+        })
         .collect::<Vec<_>>();
     directories.sort();
     directories
 }
 
-/// Every file below `directory`, by its path, with its text where it is
-/// UTF-8 (empty otherwise).
-fn files_below(directory: &Path, files: &mut BTreeMap<PathBuf, String>) {
-    let Ok(listing) = std::fs::read_dir(directory) else {
+/// Every file below `directory` of the tree `fs` holds, by its path, with
+/// its text where it is UTF-8 (empty otherwise).
+fn files_below(fs: &dyn FileSystem, directory: &Path, files: &mut BTreeMap<PathBuf, String>) {
+    let Ok(names) = fs.read_dir(directory) else {
         return;
     };
-    for entry in listing {
-        let path = entry.expect("a directory entry").path();
-        match std::fs::metadata(&path) {
-            Ok(metadata) if metadata.is_dir() => files_below(&path, files),
-            Ok(metadata) if metadata.is_file() => {
-                let text = std::fs::read_to_string(&path).unwrap_or_default();
+    for name in names {
+        let path = directory.join(name);
+        match fs.metadata(&path).map(|metadata| metadata.kind) {
+            Ok(Kind::Directory) => files_below(fs, &path, files),
+            Ok(Kind::File) => {
+                let text = fs
+                    .read(&path)
+                    .ok()
+                    .and_then(|bytes| String::from_utf8(bytes).ok())
+                    .unwrap_or_default();
                 files.insert(path, text);
             }
             _ => {}
@@ -172,27 +182,41 @@ fn files_below(directory: &Path, files: &mut BTreeMap<PathBuf, String>) {
     }
 }
 
-#[test]
-fn every_tracked_entry_names_the_outside_files_its_build_reads() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../..")
-        .canonicalize()
-        .expect("repository root");
-    let mut projects = subdirectories(&root.join("tools/lab/peers"));
-    for chip in subdirectories(&root.join("tools/vendor/references")) {
-        projects.extend(subdirectories(&chip));
+/// The catalog's projects below the repository `root` of the tree `fs`
+/// holds: the directories of the peers and of each chip's references that
+/// hold a manifest.
+fn projects(fs: &dyn FileSystem, root: &Path) -> Vec<PathBuf> {
+    let mut projects = subdirectories(fs, &root.join("tools/lab/peers"));
+    for chip in subdirectories(fs, &root.join("tools/vendor/references")) {
+        projects.extend(subdirectories(fs, &chip));
     }
-    let projects = projects
+    projects
         .into_iter()
-        .filter(|project| project.join(MANIFEST).is_file())
-        .collect::<Vec<_>>();
-    assert!(!projects.is_empty());
-    // What a project reads lies in the trees of the peers, the references
-    // and the chips' facts.
+        .filter(|project| {
+            fs.kind(&project.join(MANIFEST))
+                .is_ok_and(|kind| kind == Some(Kind::File))
+        })
+        .collect()
+}
+
+/// What a project reads, from the trees of the peers, the references and
+/// the chips' facts below `root` of the tree `fs` holds.
+fn readable(fs: &dyn FileSystem, root: &Path) -> BTreeMap<PathBuf, String> {
     let mut files = BTreeMap::new();
     for tree in ["tools/lab/peers", "tools/vendor/references", "chips"] {
-        files_below(&root.join(tree), &mut files);
+        files_below(fs, &root.join(tree), &mut files);
     }
+    files
+}
+
+#[test]
+fn every_tracked_entry_names_the_outside_files_its_build_reads() {
+    let root = Host
+        .canonicalize(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.."))
+        .expect("repository root");
+    let projects = projects(&Host, &root);
+    assert!(!projects.is_empty());
+    let files = readable(&Host, &root);
     for project in projects {
         let manifest: toml::Value =
             toml::from_str(files.get(&project.join(MANIFEST)).expect("a manifest"))
@@ -211,29 +235,33 @@ fn every_tracked_entry_names_the_outside_files_its_build_reads() {
 
 #[test]
 fn the_outside_check_follows_sources_and_sdkconfig_references() {
+    let root = Path::new("/r");
     let project = Path::new("/r/tools/lab/peers/peer");
     let table = "/r/chips/chip-a/facts/partitions/applications.csv";
     let reference = "../../../../chips/chip-a/facts/partitions/applications.csv";
     let check = |shared: &[&str], cmake: &str, main: &str, extra: &[(&str, &str)]| {
-        let mut files = BTreeMap::from([
+        let fs = Memory::new();
+        let defaults = format!("CONFIG_PARTITION_TABLE_CUSTOM_FILENAME=\"{reference}\"\n");
+        let files = [
             (
                 PathBuf::from(table),
-                "ota_0, app, ota_0, 0x20000, 0x400000,\n".to_owned(),
+                "ota_0, app, ota_0, 0x20000, 0x400000,\n",
             ),
-            (project.join("CMakeLists.txt"), cmake.to_owned()),
-            (project.join("main/CMakeLists.txt"), main.to_owned()),
-            (
-                project.join("sdkconfig.defaults"),
-                format!("CONFIG_PARTITION_TABLE_CUSTOM_FILENAME=\"{reference}\"\n"),
-            ),
-        ]);
-        files.extend(
-            extra
-                .iter()
-                .map(|(path, text)| (PathBuf::from(path), (*text).to_owned())),
-        );
+            (project.join(MANIFEST), ""),
+            (project.join("CMakeLists.txt"), cmake),
+            (project.join("main/CMakeLists.txt"), main),
+            (project.join("sdkconfig.defaults"), defaults.as_str()),
+        ];
+        let extra = extra
+            .iter()
+            .map(|(path, text)| (PathBuf::from(path), *text));
+        for (path, text) in files.into_iter().chain(extra) {
+            fs.put(&path, text.as_bytes()).expect("a file of the tree");
+        }
+        // The one project is the directory with a manifest.
+        assert_eq!(projects(&fs, root), [project]);
         let shared = shared.iter().map(PathBuf::from).collect::<Vec<_>>();
-        unnamed_outside_files(&files, project, &shared)
+        unnamed_outside_files(&readable(&fs, root), project, &shared)
     };
     let problems = check(&[], "", "", &[]);
     assert_eq!(problems.len(), 1, "{problems:?}");
