@@ -413,7 +413,7 @@ debug_assert_with_mut_call = "deny"
 disallowed_methods = "deny"
 # `clippy.toml` lists the types product code does not name: `ManuallyDrop`
 # (a guard is never forgotten) and `RefCell` (one owner); a site the rules
-# allow carries a local `allow` with its reason at its unsafe home.
+# allow expects the lint with its reason at its unsafe home.
 disallowed_types = "deny"
 # A state is a sum (CLAUDE.md): flags in a struct and a `bool` parameter
 # that selects behaviour are errors. The root `clippy.toml` sets the
