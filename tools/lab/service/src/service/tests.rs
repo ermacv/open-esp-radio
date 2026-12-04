@@ -122,6 +122,8 @@ struct Fake {
     unread: Mutex<Option<String>>,
     /// The `wait` operations that ended on their stop.
     stopped: AtomicU64,
+    /// Its recoveries panic: their driver ends without a confirmation.
+    panics: AtomicBool,
 }
 
 impl Fake {
@@ -139,6 +141,7 @@ impl Fake {
             go: Steps::default(),
             unread: Mutex::new(None),
             stopped: AtomicU64::new(0),
+            panics: AtomicBool::new(false),
         })
     }
 }
@@ -157,6 +160,9 @@ impl Drivers for Fake {
     fn recover(&self, recovery: &Recovery) -> Confirmation {
         self.recovery.pass();
         self.recoveries.fetch_add(1, Ordering::SeqCst);
+        if self.panics.load(Ordering::SeqCst) {
+            panic!("the fake's driver ends without a confirmation");
+        }
         if lock(&self.unavailable).contains(&recovery.resource) {
             return Confirmation::Unavailable {
                 reason: "unreachable".to_owned(),
@@ -342,11 +348,12 @@ fn a_client_of_another_protocol_is_refused_with_the_reason() {
 }
 
 #[test]
-fn a_client_of_protocol_5_is_refused_at_its_hello_before_any_operation() {
-    // A client built before the drain's report greets with protocol 5 and
-    // sends its requests at once: the service refuses the hello and ends
-    // the connection, so nothing after it is served.
-    assert_eq!(PROTOCOL, 6);
+fn a_client_of_protocol_4_is_refused_at_its_hello_before_any_operation() {
+    // A client built before the queue files' cut rows greets with protocol 4
+    // and sends
+    // its requests at once: the service refuses the hello and ends the
+    // connection, so nothing after it is served.
+    assert_eq!(PROTOCOL, 5);
     let fs = Arc::new(Memory::new());
     let fake = Fake::new();
     let service = open(&fs, &fake);
@@ -356,7 +363,7 @@ fn a_client_of_protocol_5_is_refused_at_its_hello_before_any_operation() {
     let (mut stream, served) = std::os::unix::net::UnixStream::pair().unwrap();
     for request in [
         Request::Hello {
-            protocol: 5,
+            protocol: 4,
             client: "beacon-stamp".to_owned(),
         },
         Request::Start {
@@ -377,7 +384,7 @@ fn a_client_of_protocol_5_is_refused_at_its_hello_before_any_operation() {
         panic!("not refused");
     };
     assert!(
-        reason.contains("protocol 5") && reason.contains("service 6"),
+        reason.contains("protocol 4") && reason.contains("service 5"),
         "{reason}"
     );
     // The connection ends: its end, or a reset for the request the
@@ -1135,46 +1142,152 @@ fn an_unread_operation_never_holds_the_replies_behind_it() {
     drop(flood);
 }
 
+/// Write `requests` as one connection's frames before the service reads
+/// any, attach the connection, and read its replies one by one.
+fn connection(service: &Service, requests: &[Request]) -> std::os::unix::net::UnixStream {
+    let (mut stream, served) = std::os::unix::net::UnixStream::pair().unwrap();
+    for request in requests {
+        Frame::message(request).unwrap().write(&mut stream).unwrap();
+    }
+    service.attach(served).unwrap();
+    stream
+}
+
+fn reply(stream: &mut std::os::unix::net::UnixStream) -> Reply {
+    let Some(Frame::Message(json)) = Frame::read(stream).unwrap() else {
+        panic!("no reply");
+    };
+    serde_json::from_slice(&json).unwrap()
+}
+
+fn hello() -> Request {
+    Request::Hello {
+        protocol: PROTOCOL,
+        client: "test".to_owned(),
+    }
+}
+
 #[test]
 fn a_drain_answers_only_once_every_recovery_returned() {
     let fs = Arc::new(Memory::new());
     let fake = Fake::new();
-    let time = VirtualTime::new();
-    let start = (&*time as &dyn WaitClock).now();
-    let service = open_on(
-        &fs,
-        &fake,
-        Arc::new(AtomicU64::new(START_MS)),
-        Arc::clone(&time),
-    );
+    let service = open(&fs, &fake);
     service.wait_until(ready);
     let mut holder = client(&service);
     holder.acquire(request("ann"), &mut |_| {}).unwrap();
     fake.recovery.close();
+    let reopened = OpenOnDrop(&fake.recovery);
     drop(holder);
     service.wait_until(|status| status.holders.is_empty() && !status.recovering.is_empty());
-    assert!(!service.status().draining);
-    let (drained, done) = std::sync::mpsc::channel();
-    let draining = service.clone();
-    std::thread::spawn(move || {
-        let result = client(&draining).administer(Request::Drain);
-        let _ = drained.send(result.is_ok());
-    });
-    // The drain was taken while the board's recovery runs. The look that
-    // follows sees an early answer only when it came before it: it can miss
-    // a wrong one, and never fails a right one, which cannot answer before
-    // the recovery returns.
-    service.wait_until(|status| status.draining && !status.recovering.is_empty());
-    // The status was seen before any wait of the service gave up: the
-    // drain's own report woke it.
-    assert_eq!((&*time as &dyn WaitClock).now(), start);
+    // One connection's replies come in its requests' order, and the
+    // service decides the drain while it serves the request: a drain
+    // answered before the recovery returned comes before the status.
+    let mut first = connection(&service, &[hello(), Request::Drain, Request::Status]);
+    let mut second = connection(&service, &[hello(), Request::Drain, Request::Status]);
+    for stream in [&mut first, &mut second] {
+        assert!(matches!(reply(stream), Reply::Welcome { .. }));
+        let Reply::Status { status } = reply(stream) else {
+            panic!("drained while the board's recovery ran");
+        };
+        assert_eq!(status.recovering, vec![board(A)]);
+    }
+    drop(reopened);
+    // Each connection that asked hears the drain.
+    for stream in [&mut first, &mut second] {
+        assert!(matches!(reply(stream), Reply::Done { changed: true }));
+    }
+    // The confirmation was persisted before the drain was answered.
+    assert!(matches!(
+        persisted(&fs, &board(A)),
+        oer_tools_lab_records::readiness::Readiness::Ready { .. }
+    ));
+}
+
+/// The readiness of `resource` in the service's persisted state.
+fn persisted(fs: &Memory, resource: &str) -> oer_tools_lab_records::readiness::Readiness {
+    let path = std::path::Path::new(ARBITER).join("service.json");
+    let state: serde_json::Value = serde_json::from_slice(&fs.read(&path).unwrap()).unwrap();
+    serde_json::from_value(state["readiness"][resource].clone()).unwrap()
+}
+
+#[test]
+fn a_drain_of_an_idle_service_answers_at_once() {
+    let fs = Arc::new(Memory::new());
+    let fake = Fake::new();
+    let service = open(&fs, &fake);
+    service.wait_until(ready);
+    let mut stream = connection(&service, &[hello(), Request::Drain, Request::Status]);
+    assert!(matches!(reply(&mut stream), Reply::Welcome { .. }));
+    assert!(matches!(reply(&mut stream), Reply::Done { changed: true }));
+    assert!(matches!(reply(&mut stream), Reply::Status { .. }));
+}
+
+#[test]
+fn a_drain_waits_for_the_last_lease_and_grants_nothing_after_it() {
+    let fs = Arc::new(Memory::new());
+    let fake = Fake::new();
+    let service = open(&fs, &fake);
+    service.wait_until(ready);
+    let mut holder = client(&service);
+    holder.acquire(request("ann"), &mut |_| {}).unwrap();
+    let mut stream = connection(&service, &[hello(), Request::Drain, Request::Status]);
+    assert!(matches!(reply(&mut stream), Reply::Welcome { .. }));
+    let Reply::Status { status } = reply(&mut stream) else {
+        panic!("drained while a lease was held");
+    };
+    assert_eq!(status.holders.len(), 1);
+    holder.release().unwrap();
+    assert!(matches!(reply(&mut stream), Reply::Done { changed: true }));
+    // The ready board is not granted again: the lease waits, and the
+    // status after it holds no lease.
+    for request in [
+        Request::Acquire {
+            lease: request("bob"),
+        },
+        Request::Status,
+    ] {
+        Frame::message(&request)
+            .unwrap()
+            .write(&mut stream)
+            .unwrap();
+    }
+    assert!(matches!(reply(&mut stream), Reply::Waiting { .. }));
+    let Reply::Status { status } = reply(&mut stream) else {
+        panic!("granted while draining");
+    };
+    assert!(status.holders.is_empty());
+    assert_eq!(status.waiting.len(), 1);
+}
+
+#[test]
+fn a_driver_that_ends_without_a_confirmation_leaves_its_board_to_be_returned() {
+    use oer_tools_lab_records::readiness::Readiness;
+    let fs = Arc::new(Memory::new());
+    let fake = Fake::new();
+    let service = open(&fs, &fake);
+    service.wait_until(ready);
+    let mut holder = client(&service);
+    holder.acquire(request("ann"), &mut |_| {}).unwrap();
+    fake.panics.store(true, Ordering::SeqCst);
+    let ended = holder.release();
+    // The release hears the board's end, and the board's mark is gone.
     assert_eq!(
-        done.try_recv(),
-        Err(std::sync::mpsc::TryRecvError::Empty),
-        "drained while the board's recovery ran"
+        ended,
+        Err(format!(
+            "the lease ended with {} (its recovery's driver ended without a confirmation) left \
+             unavailable",
+            board(A)
+        ))
     );
-    fake.recovery.open();
-    assert_eq!(done.recv(), Ok(true));
+    service.wait_until(|status| status.recovering.is_empty());
+    let Readiness::Unavailable { reason, .. } = readiness(&service) else {
+        panic!("the board is not unavailable");
+    };
+    assert_eq!(reason, "its recovery's driver ended without a confirmation");
+    // A person returns it, and its next recovery makes it ready.
+    fake.panics.store(false, Ordering::SeqCst);
+    client(&service).return_resource(&board(A)).unwrap();
+    service.wait_until(ready);
 }
 
 #[test]

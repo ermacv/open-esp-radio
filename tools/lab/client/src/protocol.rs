@@ -398,7 +398,8 @@ pub struct AttachedBoard {
     pub warning: Option<String>,
 }
 
-/// The service's state, for `cargo stand queue` and the tests.
+/// The service's state, which `Client::status` reads and the service's
+/// tests wait for; `cargo stand queue` reads the report instead.
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 pub struct Status {
     pub holders: Vec<HolderStatus>,
