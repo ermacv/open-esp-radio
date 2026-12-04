@@ -6,6 +6,7 @@ fn observation(records: &[FunctionRecord]) -> Observation {
     let mut observer = Observer {
         ledger: &mut ledger,
         deepest: 0,
+        shallowest: 0,
         dynamic: false,
         expression_limited: false,
         unexpanded: Vec::new(),
@@ -21,6 +22,7 @@ fn observation(records: &[FunctionRecord]) -> Observation {
     Observation {
         depth: Some(0),
         complete: false,
+        keeps_sp: false,
         expression_limited: observer.expression_limited,
         limit_events: [0; 2],
         resolved: observer.transfers,

@@ -32,6 +32,8 @@ pub(in crate::interrupts) fn facts(address: u32, size: u32) -> FunctionFacts {
         level_drops: Vec::new(),
         float_sites: Vec::new(),
         holes: Vec::new(),
+        alternate_links: Vec::new(),
+        keeps_sp: false,
     }
 }
 

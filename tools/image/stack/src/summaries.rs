@@ -98,9 +98,16 @@ pub(crate) fn apply(
                 })?;
                 scratch.add(&mut calls, call, control)?;
             }
+            let preserved = analysis.functions.get(&address).is_some_and(|facts| {
+                facts
+                    .transfers
+                    .iter()
+                    .all(|transfer| analysis.preserves(facts, transfer))
+            });
             let facts = analysis.functions.get_mut(&address).expect("checked above");
             let bounded = facts.frame.is_some()
                 && facts.holes.is_empty()
+                && preserved
                 && facts.transfers.iter().all(|t| t.target.is_some());
             // A target the machine code resolved outside the function that
             // the summary does not name: the summary leaves out a callee.
@@ -140,10 +147,15 @@ pub(crate) fn apply(
             } else {
                 keep.admit(calls.len() * size_of::<Transfer>(), control)?;
                 // The summary stands for the function's code, its holes
-                // included.
+                // and its calls through `t0` included. Its calls count below
+                // its whole frame: a depth the machine code measured at the
+                // summary's site, such as 0 before a `jal t0,
+                // __riscv_save_N` at the entry, is not where they run.
                 let name = keep.string(&summary.name, control)?;
                 keep.add(&mut used, name, control)?;
                 facts.holes = Vec::new();
+                facts.alternate_links = Vec::new();
+                facts.site_depths = std::collections::BTreeMap::new();
                 facts.frame = Some(summary.frame);
                 facts.source = Some(FrameSource::Summary);
                 facts.transfers = calls

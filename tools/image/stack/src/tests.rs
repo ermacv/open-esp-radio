@@ -516,6 +516,7 @@ fn every_reason_names_the_proof_it_needs_and_promises_no_stage() {
         Reason::NoCandidate,
         Reason::Undecoded,
         Reason::SummaryOmits,
+        Reason::UnpreservedCall,
     ];
     let hints: BTreeSet<&str> = reasons.iter().map(|reason| reason.needs()).collect();
     // Each reason has its own hint.
@@ -1341,6 +1342,99 @@ fn a_summary_that_leaves_out_a_resolved_callee_is_refused() {
     assert_eq!(applied.summaries, BTreeSet::from(["dispatch".to_owned()]));
     assert!(applied.functions[&ROM].holes.is_empty());
     let bound = applied.bound(TEXT, &mut ledger(), &mut || Ok(())).unwrap();
+    assert_eq!(bound.bytes, Some(64));
+}
+
+/// `jal t0, target` at `site`: a call linking the alternate link register.
+fn call_t0(site: u32, target: u32) -> u32 {
+    call(site, target) & !(31 << 7) | (5 << 7)
+}
+
+/// `jalr zero, 0(t0)`: the return of a callee linked through `t0`.
+const RETURN_T0: u32 = 0x0002_8067;
+
+/// `root` (16-byte record) calls `callee` (at `TEXT + 28`) through `t0`,
+/// then `leaf` through `ra`.
+fn calls_through_t0(callee: Symbol) -> Vec<u8> {
+    let callee_address = TEXT + 28;
+    let leaf_address = callee_address + 4 * callee.words.len() as u32;
+    executable(&[
+        Symbol {
+            name: "root",
+            words: vec![
+                SP_DOWN_16,
+                SAVE_RA,
+                call_t0(TEXT + 8, callee_address),
+                call(TEXT + 12, leaf_address),
+                LOAD_RA,
+                SP_UP_16,
+                RET,
+            ],
+            frame: Some(16),
+        },
+        callee,
+        leaf(Some(32)),
+    ])
+}
+
+#[test]
+fn a_call_through_t0_is_unresolved_unless_its_callee_keeps_sp() {
+    // Millicode's shape: the callee lowers `sp` and returns through `t0`
+    // with it lowered, so every later depth of the caller is short.
+    let save = Symbol {
+        name: "save",
+        words: vec![SP_DOWN_16, RETURN_T0],
+        frame: None,
+    };
+    let analysis = analyze(&calls_through_t0(save), &[], &[]).unwrap();
+    assert!(!analysis.functions[&(TEXT + 28)].keeps_sp);
+    let bound = analysis.bound(TEXT, &mut ledger(), &mut || Ok(())).unwrap();
+    assert_eq!(bound.bytes, None);
+    assert_eq!(bound.unresolved, [(TEXT + 8, Reason::UnpreservedCall)]);
+    // An outlined body's shape: it never moves `sp`, so the contract holds.
+    let outlined = Symbol {
+        name: "outlined",
+        words: vec![0x0006_8793, RETURN_T0], // mv a5, a3
+        frame: None,
+    };
+    let analysis = analyze(&calls_through_t0(outlined), &[], &[]).unwrap();
+    assert!(analysis.functions[&(TEXT + 28)].keeps_sp);
+    let bound = analysis.bound(TEXT, &mut ledger(), &mut || Ok(())).unwrap();
+    assert_eq!(bound.bytes, Some(48));
+}
+
+/// A companion at `ROM` whose `saving` starts with `jal t0, save`, as
+/// `__riscv_save_N` callers of the ROM do, then calls `leaf` and returns.
+fn rom_saving() -> Vec<u8> {
+    let saving = Symbol {
+        name: "saving",
+        words: vec![call_t0(ROM, ROM + 12), call(ROM + 4, ROM + 20), RET],
+        frame: None,
+    };
+    let save = Symbol {
+        name: "save",
+        words: vec![SP_DOWN_16, RETURN_T0],
+        frame: None,
+    };
+    placed(ROM, &[saving, save, leaf(None)], &[], false, false)
+}
+
+#[test]
+fn a_summary_s_calls_run_below_its_frame_whatever_depth_its_entry_measured() {
+    let rom = rom_saving();
+    let image = calls_rom();
+    let alone = analyze(&image, &[&rom], &[]).unwrap();
+    // The value analysis measures 0 at the entry's `jal t0`, the summary's
+    // site, and keeps `sp` there across it.
+    assert_eq!(alone.functions[&ROM].site_depths.get(&ROM), Some(&0));
+    let bound = alone.bound(TEXT, &mut ledger(), &mut || Ok(())).unwrap();
+    assert!(bound.unresolved.contains(&(ROM, Reason::UnpreservedCall)));
+    let mut reviewed = summary("saving", ROM, 16);
+    reviewed.calls = vec!["save".into(), "leaf".into()];
+    let analysis = analyze(&image, &[&rom], &[reviewed]).unwrap();
+    assert_eq!(analysis.functions[&ROM].source, Some(FrameSource::Summary));
+    // root's 16 bytes, the summary's 16, then `leaf`'s 32 below them.
+    let bound = analysis.bound(TEXT, &mut ledger(), &mut || Ok(())).unwrap();
     assert_eq!(bound.bytes, Some(64));
 }
 

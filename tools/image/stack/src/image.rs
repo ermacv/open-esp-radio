@@ -201,6 +201,9 @@ pub(crate) struct Observation {
     /// The deepest entry-relative `sp`, unless some `sp` value is not entry-relative.
     pub depth: Option<u64>,
     pub complete: bool,
+    /// The complete graph never moves `sp` from its entry value: every
+    /// return leaves it there, whichever register it returns through.
+    pub keeps_sp: bool,
     pub expression_limited: bool,
     pub limit_events: [u64; 2],
     /// Transfers whose target the value analysis resolved.
@@ -303,6 +306,7 @@ impl OpenGraph {
 struct Observer<'l, 'm> {
     ledger: &'l mut Ledger<'m>,
     deepest: i64,
+    shallowest: i64,
     dynamic: bool,
     expression_limited: bool,
     unexpanded: Vec<u32>,
@@ -342,7 +346,10 @@ impl FunctionSink for Observer<'_, '_> {
                 value,
                 ..
             } => match value {
-                AbstractValue::EntryStack { offset } => self.deepest = self.deepest.min(*offset),
+                AbstractValue::EntryStack { offset } => {
+                    self.deepest = self.deepest.min(*offset);
+                    self.shallowest = self.shallowest.max(*offset);
+                }
                 _ => self.dynamic = true,
             },
             FunctionRecord::Transfer {
@@ -465,6 +472,7 @@ pub(crate) fn observing<R>(
         let mut observer = Observer {
             ledger,
             deepest: 0,
+            shallowest: 0,
             dynamic: false,
             expression_limited: false,
             unexpanded: Vec::new(),
@@ -513,7 +521,9 @@ pub(crate) fn observing<R>(
                 .ledger
                 .push(&mut local_jumps, table.site() as u32, control)?;
         }
+        let keeps_sp = complete && observer.deepest == 0 && observer.shallowest == 0;
         Ok(Observation {
+            keeps_sp,
             expression_limited: observer.expression_limited,
             limit_events: summary.limit_events,
             depth,

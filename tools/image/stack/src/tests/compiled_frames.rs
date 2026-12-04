@@ -157,7 +157,7 @@ fn sp_writes(code: &[u8]) -> Vec<SpWrite> {
 }
 
 #[test]
-fn a_realigned_frame_s_record_leaves_out_its_realignment_slack() {
+fn a_realigned_frame_counts_its_realignment_slack() {
     let elf = compiled(REALIGNED);
     let analysis = analyze(&elf, &[], &[]).unwrap();
     let realigned = address(&analysis, "realigned");
@@ -173,9 +173,19 @@ fn a_realigned_frame_s_record_leaves_out_its_realignment_slack() {
         sp_writes(&code),
         [SpWrite::Add(-128), SpWrite::Align(-64), SpWrite::Add(128)]
     );
-    // The record is the 128 bytes alone.
+    // LLVM's record is the 128 bytes alone; after the realignment `sp` is
+    // not entry-relative, so no observed depth contradicts it.
     assert_eq!(stack_sizes(&elf).unwrap().get(&realigned), Some(&128));
-    // After the realignment `sp` is not entry-relative: no observed depth
-    // can contradict the record.
-    assert_eq!(analysis.functions[&realigned].observed, None);
+    let facts = &analysis.functions[&realigned];
+    assert_eq!(facts.observed, None);
+    // The frame adds the slack, and `memset`, called after the
+    // realignment, runs below all of it.
+    assert_eq!(
+        (facts.frame, facts.source),
+        (Some(176), Some(FrameSource::StackSizes))
+    );
+    let bound = analysis
+        .bound(realigned, &mut ledger(), &mut || Ok(()))
+        .unwrap();
+    assert_eq!(bound.bytes, Some(176));
 }

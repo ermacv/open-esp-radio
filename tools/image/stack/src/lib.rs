@@ -16,9 +16,8 @@
 //! stays unresolved. A function's bound is its frame or, if
 //! deeper, a callee's bound below the `sp` of the transfer that reaches it: the
 //! value analysis's depth at that site, or the whole frame at a site it did not
-//! reach. It never underestimates the code it reaches, but for the
-//! realignment slack of a frame the code realigns, which LLVM's record
-//! leaves out.
+//! reach; a frame the code realigns adds the realignment's slack to its
+//! record. It never underestimates the code it reaches.
 //!
 //! Bounds fail closed: a root has a number only when nothing it reaches is
 //! unresolved. Otherwise [`Bound::reasons`] counts what is, by reason, and
@@ -243,6 +242,14 @@ pub struct FunctionFacts {
     /// summary leaves out ([`Reason::SummaryOmits`]). Each leaves every bound
     /// that reaches the function partial.
     pub holes: Vec<(u32, Reason)>,
+    /// Calls that link `t0` (x5), by site in ascending order: the psABI's
+    /// preserved-register contract holds across one only when its callee
+    /// [keeps `sp`](Self::keeps_sp).
+    pub alternate_links: Vec<u32>,
+    /// The complete control-flow graph never moves `sp` from its entry
+    /// value, so the function returns with `sp` where it found it through
+    /// whichever register it returns.
+    pub keeps_sp: bool,
 }
 
 /// How the machine code itself gives an indirect site's targets, with no
@@ -320,6 +327,11 @@ pub enum Reason {
     /// reviewed summary of its function does not name: the summary is
     /// refused and the function keeps its machine code's facts.
     SummaryOmits,
+    /// A call outside the psABI's preserved-register contract: one that
+    /// links `t0` (x5), as millicode does (`__riscv_save_N` returns with
+    /// `sp` lowered by its frame), to a callee whose own code does not
+    /// prove it returns with `sp` at its entry value.
+    UnpreservedCall,
 }
 
 impl Reason {
@@ -361,6 +373,10 @@ impl Reason {
                 "the encoding decoded, or a summary of the function that names every callee"
             }
             Reason::SummaryOmits => "the target among the calls of the function's summary",
+            Reason::UnpreservedCall => {
+                "a callee whose complete graph never moves `sp`, or a summary of the calling \
+                 function"
+            }
         }
     }
 }
@@ -379,6 +395,7 @@ impl fmt::Display for Reason {
             Reason::NoCandidate => "indirect site whose facts found no target",
             Reason::Undecoded => "encoding the decoder does not know",
             Reason::SummaryOmits => "resolved target its function's summary leaves out",
+            Reason::UnpreservedCall => "call outside the psABI's preserved-register contract",
         })
     }
 }
@@ -995,7 +1012,21 @@ fn function_facts(
                 ),
             ));
         }
-        (Some(recorded), _) => (Some(recorded), Some(FrameSource::StackSizes)),
+        // The record is the frame below a realigned `sp`; the realignment
+        // may lower it by its slack beyond that, and every site after it
+        // lies that much deeper, as the frame counts them.
+        (Some(recorded), _) => (
+            Some(recorded.checked_add(swept.realignment).ok_or_else(|| {
+                Error::new(
+                    ErrorCode::Integrity,
+                    format!(
+                        "{}: .stack_sizes {recorded} and its realignment overflow",
+                        function.label()
+                    ),
+                )
+            })?),
+            Some(FrameSource::StackSizes),
+        ),
         (None, Some(depth)) if observation.complete => (Some(depth), Some(FrameSource::Observed)),
         (None, _) => (None, None),
     };
@@ -1032,6 +1063,8 @@ fn function_facts(
         level_drops: swept.level_drops,
         float_sites: swept.float_sites,
         holes,
+        alternate_links: swept.alternate_links,
+        keeps_sp: observation.keeps_sp,
     })
 }
 
@@ -1071,6 +1104,7 @@ impl FunctionFacts {
             + self.level_drops.capacity() * size_of::<(u32, LevelDrop)>()
             + self.float_sites.capacity() * size_of::<u32>()
             + self.holes.capacity() * size_of::<(u32, Reason)>()
+            + self.alternate_links.capacity() * size_of::<u32>()
     }
 }
 
@@ -1205,6 +1239,17 @@ impl Analysis {
         Ok(values)
     }
 
+    /// Whether the psABI's preserved-register contract holds across
+    /// `transfer` of `facts`: it links `ra`, or links `t0` to a callee that
+    /// keeps `sp`.
+    pub(crate) fn preserves(&self, facts: &FunctionFacts, transfer: &Transfer) -> bool {
+        facts.alternate_links.binary_search(&transfer.site).is_err()
+            || transfer
+                .target
+                .and_then(|target| self.functions.get(&target))
+                .is_some_and(|callee| callee.keeps_sp)
+    }
+
     fn in_code(&self, address: u32) -> bool {
         self.code
             .iter()
@@ -1269,6 +1314,11 @@ impl Walk<'_, '_, '_> {
                 && transfer.target == Some(address)
                 && facts.terminal_recursive_callees;
             if terminal && direct_self {
+                continue;
+            }
+            if !self.analysis.preserves(facts, transfer) {
+                self.unresolved
+                    .insert((transfer.site, Reason::UnpreservedCall));
                 continue;
             }
             let targets: Vec<u32> = match (transfer.target, self.resolutions.get(transfer.site)) {

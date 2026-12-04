@@ -412,6 +412,35 @@ pub(crate) struct Swept {
     /// Encodings the decoder refuses that are not known to carry no
     /// transfer, by site: each may hide a callee.
     pub undecoded: Vec<u32>,
+    /// Calls that link `t0` (x5), the alternate link register of millicode
+    /// such as `__riscv_save_N`, by site in ascending order.
+    pub alternate_links: Vec<u32>,
+    /// The bytes an `andi sp, sp, -N` (`N` a power of two above 16) may
+    /// lower `sp` beyond a 16-byte aligned value, `N - 16`, for the largest
+    /// such `N`; zero without one.
+    pub realignment: u64,
+}
+
+/// `sp`'s alignment at a function's entry, which a realignment's slack is
+/// counted from. SOURCE: RISC-V ELF psABI, RISC-V Calling Conventions,
+/// Integer Calling Convention: "the stack pointer shall be aligned to a
+/// 128-bit boundary upon procedure entry" (the ILP32F ABI of our targets).
+const ENTRY_ALIGNMENT: u64 = 16;
+
+/// The slack of `andi sp, sp, imm` beyond [`ENTRY_ALIGNMENT`], when the
+/// mask is `-N` for a power of two `N` above it.
+fn realignment(instruction: &Instruction) -> Option<u64> {
+    let Instruction::Base(Inst::Andi {
+        dest: Reg(2),
+        src1: Reg(2),
+        imm,
+    }) = *instruction
+    else {
+        return None;
+    };
+    let alignment = u64::from(imm.as_i32().unsigned_abs());
+    (imm.as_i32() < 0 && alignment.is_power_of_two() && alignment > ENTRY_ALIGNMENT)
+        .then(|| alignment - ENTRY_ALIGNMENT)
 }
 
 pub(crate) fn transfers(
@@ -435,6 +464,8 @@ pub(crate) fn transfers(
     let mut level_drops = Vec::new();
     let mut float_sites = Vec::new();
     let mut undecoded = Vec::new();
+    let mut alternate_links = Vec::new();
+    let mut realigned = 0;
     while offset < bytes.len() {
         let pc = start + offset as u32;
         if merges.contains(&pc) {
@@ -476,6 +507,14 @@ pub(crate) fn transfers(
                 })
         ) {
             ledger.push(&mut float_sites, pc, control)?;
+        }
+        if let Some(slack) = realignment(&instruction) {
+            realigned = realigned.max(slack);
+        }
+        if let Instruction::Base(Inst::Jal { dest: Reg(5), .. } | Inst::Jalr { dest: Reg(5), .. }) =
+            instruction
+        {
+            ledger.push(&mut alternate_links, pc, control)?;
         }
         let resolved = |target: u32, kind| Transfer {
             site: pc,
@@ -684,5 +723,7 @@ pub(crate) fn transfers(
         level_drops,
         float_sites,
         undecoded,
+        alternate_links,
+        realignment: realigned,
     })
 }
