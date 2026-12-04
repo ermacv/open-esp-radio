@@ -426,12 +426,6 @@ pub enum CallAbi {
 }
 
 impl CallAbi {
-    /// Standard RV32 integer calling convention (not the reduced-register ABI).
-    pub const fn stack_alignment(self) -> u32 {
-        match self {
-            Self::RiscvInteger => 16,
-        }
-    }
     /// The integer registers that carry a call's first argument words, in
     /// order (`a0` to `a7`).
     pub const fn arguments(self) -> [u8; 8] {
@@ -461,11 +455,6 @@ impl CallAbi {
         match self {
             Self::RiscvInteger => [1, 5, 6, 7, 10, 11, 12, 13, 14, 15, 16, 17, 28, 29, 30, 31],
         }
-    }
-
-    /// The argument word `register` carries, if it carries one.
-    pub fn argument_word(self, register: u8) -> Option<usize> {
-        self.arguments().iter().position(|&r| r == register)
     }
 }
 /// Flat DAG. References must point to earlier records in the same function.
@@ -724,7 +713,6 @@ mod tests {
     #[test]
     fn the_psabi_register_roles_partition_the_integer_registers() {
         let abi = CallAbi::RiscvInteger;
-        assert_eq!(abi.stack_alignment(), 16);
         let mut roles: Vec<u8> = abi.preserved().into_iter().chain(abi.clobbered()).collect();
         roles.sort_unstable();
         assert_eq!(roles, (1..32).collect::<Vec<u8>>());
@@ -732,9 +720,6 @@ mod tests {
         for register in abi.arguments().into_iter().chain(abi.results()) {
             assert!(clobbered.contains(&register), "x{register}");
         }
-        assert_eq!(abi.argument_word(10), Some(0));
-        assert_eq!(abi.argument_word(17), Some(7));
-        assert_eq!(abi.argument_word(18), None);
         assert_eq!(abi.results(), [abi.arguments()[0], abi.arguments()[1]]);
     }
 }

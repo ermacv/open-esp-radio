@@ -36,8 +36,8 @@ pub(crate) struct Location {
 /// of the complete collection.
 #[derive(Debug, Default)]
 pub struct LocationQueries {
-    /// PCs at which a register of any place may be asked (`fields`,
-    /// `value_field`): sorted and unique once finished.
+    /// PCs at which a register of any place may be asked (`fields`):
+    /// sorted and unique once finished.
     points: Vec<u32>,
     /// Half-open PC ranges in which a complete register word may be asked
     /// with its continuation (`waker_register`): sorted, disjoint and

@@ -21,7 +21,6 @@ use crate::{
 use oer_tools_os_process::{Parent, Program, owned::Child};
 use std::path::{Path, PathBuf};
 
-pub mod conformance;
 pub mod project;
 
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
@@ -467,10 +466,6 @@ pub(crate) fn repository() -> tempfile::TempDir {
             (
                 "chips/esp32s31/facts/partitions/applications.csv",
                 include_str!("../../../../chips/esp32s31/facts/partitions/applications.csv"),
-            ),
-            (
-                "tools/analysis/cli/tests/riscv_conformance/inputs.toml",
-                include_str!("../../../analysis/cli/tests/riscv_conformance/inputs.toml"),
             ),
         ])
     {

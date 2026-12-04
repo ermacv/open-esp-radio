@@ -104,8 +104,6 @@ mod trap;
 mod trap_semantics;
 mod waker_locations;
 mod wakers;
-#[cfg(test)]
-mod write_summary_tests;
 
 use oer_tools_analysis_riscv_model::{
     CallBehavior, CodeRange, Error, ErrorCode, FunctionRecord, JumpDispatch, Ledger, Result,
@@ -116,9 +114,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 pub use cha::{
-    AddressUseAudit, CallbackLoadField, FunctionPointerAudit, FunctionPointerType, PcRelativeUse,
-    StorageEvidence, TypeFacts, TypedStore, UnknownUse, audit_function_addresses,
-    function_pointer_resolutions, location_queries, typed_function_pointer_resolutions,
+    AddressUseAudit, FunctionPointerAudit, FunctionPointerType, PcRelativeUse, StorageEvidence,
+    TypeFacts, TypedStore, UnknownUse, audit_function_addresses, function_pointer_resolutions,
+    location_queries,
 };
 pub use contexts::{HartStack, LevelStack, Stacks, Vector, exception_copies, interrupt_stacks};
 pub use dwarf::locations::LocationQueries;
@@ -679,7 +677,7 @@ pub fn inspect_function(
     image: &ImageFacts<'_>,
     function: &Function,
     call_behavior: &dyn CallBehavior,
-    options: oer_tools_analysis_riscv_analysis::ResearchOptions<'_>,
+    options: oer_tools_analysis_riscv_analysis::ResearchOptions,
     memory: &WorkingMemory,
     control: &mut dyn RunControl,
     sink: &mut dyn oer_tools_analysis_riscv_model::FunctionSink,
@@ -698,38 +696,12 @@ pub fn inspect_function(
     )
 }
 
-/// The same pipeline after a checked terminal-transfer refinement.
-#[allow(clippy::too_many_arguments)]
-pub fn inspect_stack_context(
-    image: &ImageFacts<'_>,
-    function: &Function,
-    call_behavior: &dyn CallBehavior,
-    options: oer_tools_analysis_riscv_analysis::ResearchOptions<'_>,
-    extra: &[KnownJump],
-    memory: &WorkingMemory,
-    control: &mut dyn RunControl,
-    sink: &mut dyn oer_tools_analysis_riscv_model::FunctionSink,
-) -> Result<()> {
-    inspect_function_as(
-        image,
-        function,
-        call_behavior,
-        options,
-        extra,
-        &oer_tools_analysis_riscv_lift::StackRiscvDecoder,
-        TrapSemantics::Unknown,
-        memory,
-        control,
-        sink,
-    )
-}
-
 #[allow(clippy::too_many_arguments)]
 fn inspect_function_as(
     image: &ImageFacts<'_>,
     function: &Function,
     call_behavior: &dyn CallBehavior,
-    options: oer_tools_analysis_riscv_analysis::ResearchOptions<'_>,
+    options: oer_tools_analysis_riscv_analysis::ResearchOptions,
     extra: &[KnownJump],
     decoder: &dyn oer_tools_analysis_riscv_model::FunctionSemantics,
     traps: TrapSemantics,

@@ -97,8 +97,6 @@ pub fn research_following_tables<'m, S: JumpTableSource + ?Sized>(
             abi,
             symbolic_spills: false,
             relocated_loads: false,
-            stack_calls: None,
-            stack_context: None,
         },
     )
 }
@@ -112,7 +110,7 @@ pub fn research_following_tables_with_options<'m, S: JumpTableSource + ?Sized>(
     memory: &'m WorkingMemory,
     control: &mut dyn RunControl,
     sink: &mut dyn FunctionSink,
-    options: ResearchOptions<'_>,
+    options: ResearchOptions,
 ) -> Result<(AnalysisSummary, ProvenTables<'m, S::Table>)> {
     let known = input.jumps;
     let pass = |jumps: &[KnownJump], control: &mut dyn RunControl, sink: &mut dyn FunctionSink| {
