@@ -389,6 +389,13 @@ impl std::fmt::Display for LevelDrop {
     }
 }
 
+/// The words outside the decoder's set that transfer no control: `wfi`
+/// (`0x10500073`, privileged ISA, its own encoding with every other field
+/// zero), which waits and continues at the next instruction, and `fence.i`
+/// (`0x0000100f`, Zifencei, with its reserved fields zero). The trap returns
+/// are [`LevelDrop::Return`].
+const NO_TRANSFER: [u32; 2] = [0x1050_0073, 0x0000_100f];
+
 /// Every call and out-of-function jump of `function` in `elf`.
 /// What a sweep finds in one function.
 pub(crate) struct Swept {
@@ -402,6 +409,9 @@ pub(crate) struct Swept {
     /// Floating-point instructions and accesses of the floating-point CSRs
     /// (`fflags`, `frm`, `fcsr`): each traps while `mstatus.FS` is off.
     pub float_sites: Vec<u32>,
+    /// Encodings the decoder refuses that are not known to carry no
+    /// transfer, by site: each may hide a callee.
+    pub undecoded: Vec<u32>,
 }
 
 pub(crate) fn transfers(
@@ -424,6 +434,7 @@ pub(crate) fn transfers(
     let mut loads = [None::<Load>; 32];
     let mut level_drops = Vec::new();
     let mut float_sites = Vec::new();
+    let mut undecoded = Vec::new();
     while offset < bytes.len() {
         let pc = start + offset as u32;
         if merges.contains(&pc) {
@@ -431,14 +442,17 @@ pub(crate) fn transfers(
             loads = [None; 32];
         }
         let Some((instruction, length)) = decode(&bytes[offset..], Extensions::ALL) else {
-            // An encoding outside the decoder's set (a trap return, say) still
-            // has its length in its low bits; it carries no direct transfer,
-            // and the value analysis classifies it.
-            if let Some(word) = bytes.get(offset..offset + 4)
-                && let Some(drop) =
-                    LevelDrop::of_word(u32::from_le_bytes(word.try_into().expect("4 bytes")))
-            {
-                ledger.push(&mut level_drops, (pc, drop), control)?;
+            // An encoding outside the decoder's set has its length in its low
+            // bits. A trap return, `wfi` or `fence.i` carries no direct
+            // transfer; any other may be a call or jump the sweep cannot
+            // see, such as a Zcmt `cm.jalt`, and is recorded as undecoded.
+            let word = bytes
+                .get(offset..offset + 4)
+                .map(|word| u32::from_le_bytes(word.try_into().expect("4 bytes")));
+            match word.and_then(LevelDrop::of_word) {
+                Some(drop) => ledger.push(&mut level_drops, (pc, drop), control)?,
+                None if word.is_some_and(|word| NO_TRANSFER.contains(&word)) => {}
+                None => ledger.push(&mut undecoded, pc, control)?,
             }
             offset += if bytes[offset] & 3 == 3 { 4 } else { 2 };
             previous = None;
@@ -669,5 +683,6 @@ pub(crate) fn transfers(
         tables,
         level_drops,
         float_sites,
+        undecoded,
     })
 }

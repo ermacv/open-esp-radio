@@ -31,6 +31,7 @@ pub(in crate::interrupts) fn facts(address: u32, size: u32) -> FunctionFacts {
         unresolved_registers: BTreeMap::new(),
         level_drops: Vec::new(),
         float_sites: Vec::new(),
+        holes: Vec::new(),
     }
 }
 

@@ -1,7 +1,7 @@
 //! Reviewed summaries of companion functions, such as the chip's ROM, that
 //! the machine-code analysis cannot bound alone: each one's frame and the
 //! functions it calls, checked against the companion where the analysis can.
-use crate::{Analysis, FrameSource, Transfer, TransferKind};
+use crate::{Analysis, FrameSource, Reason, Transfer, TransferKind};
 use oer_tools_analysis_riscv_model::{Error, ErrorCode, Ledger, Result, RunControl};
 use serde::Deserialize;
 use std::collections::BTreeSet;
@@ -41,9 +41,12 @@ fn integrity(message: String) -> Error {
 /// image's own. Every summary must name its function's address. A summary of
 /// a function the image reaches applies: where the analysis bounds the
 /// function itself, the two must agree, and otherwise the summary stands for
-/// it. The names of the summaries that applied are returned: a summary no
-/// image of the platform uses is stale, which the platform's audit checks
-/// over all its images.
+/// it, unless the machine code resolves a target outside the function that
+/// the summary does not name: then the function keeps its machine code's
+/// facts with a [`Reason::SummaryOmits`] hole at each such site. The names of
+/// the summaries that applied are returned: a summary no image of the
+/// platform uses is stale, which the platform's audit checks over all its
+/// images.
 pub(crate) fn apply(
     analysis: &mut Analysis,
     image: &BTreeSet<u32>,
@@ -88,8 +91,6 @@ pub(crate) fn apply(
         if let Some(summary) = summaries.iter().find(|s| s.address == address)
             && !used.contains(&summary.name)
         {
-            let name = keep.string(&summary.name, control)?;
-            keep.add(&mut used, name, control)?;
             let mut calls = BTreeSet::new();
             for name in &summary.calls {
                 let call = address_of(analysis, name).ok_or_else(|| {
@@ -98,8 +99,23 @@ pub(crate) fn apply(
                 scratch.add(&mut calls, call, control)?;
             }
             let facts = analysis.functions.get_mut(&address).expect("checked above");
-            let bounded =
-                facts.frame.is_some() && facts.transfers.iter().all(|t| t.target.is_some());
+            let bounded = facts.frame.is_some()
+                && facts.holes.is_empty()
+                && facts.transfers.iter().all(|t| t.target.is_some());
+            // A target the machine code resolved outside the function that
+            // the summary does not name: the summary leaves out a callee.
+            // An address inside the function is its own code, which the
+            // summary's frame covers; a summary names other functions only.
+            let function = &facts.function;
+            let mut omitted = Vec::new();
+            for transfer in &facts.transfers {
+                if let Some(target) = transfer.target
+                    && (target < function.address || target - function.address >= function.size)
+                    && !calls.contains(&target)
+                {
+                    scratch.push(&mut omitted, transfer.site, control)?;
+                }
+            }
             if bounded {
                 let mut targets = BTreeSet::new();
                 for target in facts.transfers.iter().filter_map(|t| t.target) {
@@ -112,8 +128,22 @@ pub(crate) fn apply(
                         summary.name, facts.frame, summary.frame
                     )));
                 }
+                let name = keep.string(&summary.name, control)?;
+                keep.add(&mut used, name, control)?;
+            } else if !omitted.is_empty() {
+                // Refused: the function keeps its machine code's facts, and
+                // each site whose target the summary leaves out is a hole.
+                keep.admit(omitted.len() * size_of::<(u32, Reason)>(), control)?;
+                facts
+                    .holes
+                    .extend(omitted.into_iter().map(|site| (site, Reason::SummaryOmits)));
             } else {
                 keep.admit(calls.len() * size_of::<Transfer>(), control)?;
+                // The summary stands for the function's code, its holes
+                // included.
+                let name = keep.string(&summary.name, control)?;
+                keep.add(&mut used, name, control)?;
+                facts.holes = Vec::new();
                 facts.frame = Some(summary.frame);
                 facts.source = Some(FrameSource::Summary);
                 facts.transfers = calls

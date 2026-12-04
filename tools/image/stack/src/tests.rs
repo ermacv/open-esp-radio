@@ -513,6 +513,8 @@ fn every_reason_names_the_proof_it_needs_and_promises_no_stage() {
         Reason::Unframed,
         Reason::Recursion,
         Reason::NoCandidate,
+        Reason::Undecoded,
+        Reason::SummaryOmits,
     ];
     let hints: BTreeSet<&str> = reasons.iter().map(|reason| reason.needs()).collect();
     // Each reason has its own hint.
@@ -742,6 +744,43 @@ fn an_external_tail_does_not_hide_unknown_targets_stack_writes_or_decode_gaps() 
         let bound = analysis.bound(TEXT, &mut ledger(), &mut || Ok(())).unwrap();
         assert_eq!(bound.bytes, None);
         assert!(bound.reasons().contains_key(&Reason::Unframed));
+    }
+}
+
+/// `cm.jalt 32`, a Zcmt call through the jump-vector table the decoder
+/// refuses, then `c.nop`.
+const CM_JALT_NOP: u32 = 0x0001_a082;
+/// A word of the custom-0 major opcode.
+const CUSTOM_0: u32 = 0x0000_000b;
+const WFI: u32 = 0x1050_0073;
+const FENCE_I: u32 = 0x0000_100f;
+
+/// `root` with a 16-byte record and `word` between its prologue and epilogue.
+fn holding(word: u32) -> Vec<u8> {
+    executable(&[Symbol {
+        name: "root",
+        words: vec![SP_DOWN_16, SAVE_RA, word, LOAD_RA, SP_UP_16, RET],
+        frame: Some(16),
+    }])
+}
+
+#[test]
+fn an_undecoded_encoding_leaves_a_recorded_function_s_bound_partial() {
+    for word in [CM_JALT_NOP, CUSTOM_0] {
+        let analysis = analyze(&holding(word), &[], &[]).unwrap();
+        assert_eq!(analysis.functions[&TEXT].frame, Some(16));
+        let bound = analysis.bound(TEXT, &mut ledger(), &mut || Ok(())).unwrap();
+        assert_eq!(bound.bytes, None, "{word:#010x}");
+        assert_eq!(bound.partial, 16);
+        assert_eq!(bound.unresolved, [(TEXT + 8, Reason::Undecoded)]);
+    }
+    // The words known to transfer no control keep the number.
+    for word in [WFI, FENCE_I, MRET] {
+        let bound = analyze(&holding(word), &[], &[])
+            .unwrap()
+            .bound(TEXT, &mut ledger(), &mut || Ok(()))
+            .unwrap();
+        assert_eq!(bound.bytes, Some(16), "{word:#010x}");
     }
 }
 
@@ -1256,6 +1295,73 @@ fn a_summary_stands_for_a_companion_function_the_code_does_not_bound() {
             .bytes,
         Some(16)
     );
+}
+
+/// A companion at `ROM` whose `dispatch` calls `leaf` (at `ROM + 32`) and
+/// its own `ret` at `ROM + 28`, then jumps through `a0`, which nothing
+/// resolves.
+fn rom_calling_leaf() -> Vec<u8> {
+    let dispatch = Symbol {
+        name: "dispatch",
+        words: vec![
+            SP_DOWN_16,
+            SAVE_RA,
+            call(ROM + 8, ROM + 32),
+            call(ROM + 12, ROM + 28),
+            LOAD_RA,
+            SP_UP_16,
+            0x0005_0067, // jalr zero, 0(a0)
+            RET,
+        ],
+        frame: None,
+    };
+    placed(ROM, &[dispatch, leaf(None)], &[], false, false)
+}
+
+#[test]
+fn a_summary_that_leaves_out_a_resolved_callee_is_refused() {
+    let rom = rom_calling_leaf();
+    let image = calls_rom();
+    let refused = analyze(&image, &[&rom], &[summary("dispatch", ROM, 16)]).unwrap();
+    assert!(refused.summaries.is_empty());
+    let facts = &refused.functions[&ROM];
+    assert_ne!(facts.source, Some(FrameSource::Summary));
+    // The call of `leaf` is the hole; the call of the function's own code
+    // is not.
+    assert_eq!(facts.holes, [(ROM + 8, Reason::SummaryOmits)]);
+    let bound = refused.bound(TEXT, &mut ledger(), &mut || Ok(())).unwrap();
+    assert_eq!(bound.bytes, None);
+    assert!(bound.unresolved.contains(&(ROM + 8, Reason::SummaryOmits)));
+    // Naming the callee admits the summary: root's 16 bytes, the summary's
+    // 16, then `leaf`'s 32 below the summary's frame.
+    let mut naming = summary("dispatch", ROM, 16);
+    naming.calls = vec!["leaf".into()];
+    let applied = analyze(&image, &[&rom], &[naming]).unwrap();
+    assert_eq!(applied.summaries, BTreeSet::from(["dispatch".to_owned()]));
+    assert!(applied.functions[&ROM].holes.is_empty());
+    let bound = applied.bound(TEXT, &mut ledger(), &mut || Ok(())).unwrap();
+    assert_eq!(bound.bytes, Some(64));
+}
+
+#[test]
+fn a_summary_stands_for_an_undecoded_encoding() {
+    let rom = placed(
+        ROM,
+        &[Symbol {
+            name: "opaque",
+            words: vec![CUSTOM_0, RET],
+            // A record bounds the frame, yet the hole keeps the machine
+            // code from bounding the function.
+            frame: Some(8),
+        }],
+        &[],
+        false,
+        false,
+    );
+    let analysis = analyze(&calls_rom(), &[&rom], &[summary("opaque", ROM, 8)]).unwrap();
+    assert!(analysis.functions[&ROM].holes.is_empty());
+    let bound = analysis.bound(TEXT, &mut ledger(), &mut || Ok(())).unwrap();
+    assert_eq!(bound.bytes, Some(24));
 }
 
 #[test]

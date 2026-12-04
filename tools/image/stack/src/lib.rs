@@ -16,7 +16,9 @@
 //! stays unresolved. A function's bound is its frame or, if
 //! deeper, a callee's bound below the `sp` of the transfer that reaches it: the
 //! value analysis's depth at that site, or the whole frame at a site it did not
-//! reach. It never underestimates the code it reaches.
+//! reach. It never underestimates the code it reaches, but for the
+//! realignment slack of a frame the code realigns, which LLVM's record
+//! leaves out.
 //!
 //! Bounds fail closed: a root has a number only when nothing it reaches is
 //! unresolved. Otherwise [`Bound::reasons`] counts what is, by reason, and
@@ -235,6 +237,12 @@ pub struct FunctionFacts {
     pub level_drops: Vec<(u32, LevelDrop)>,
     /// Floating-point instructions and floating-point CSR accesses, by site.
     pub float_sites: Vec<u32>,
+    /// What the analysis could not follow in the function's own code, by
+    /// site, besides its unresolved transfers: an encoding the decoder
+    /// refuses ([`Reason::Undecoded`]), or a resolved target a refused
+    /// summary leaves out ([`Reason::SummaryOmits`]). Each leaves every bound
+    /// that reaches the function partial.
+    pub holes: Vec<(u32, Reason)>,
 }
 
 /// How the machine code itself gives an indirect site's targets, with no
@@ -304,6 +312,14 @@ pub enum Reason {
     /// An indirect site whose facts found no target and do not prove it
     /// reaches none: a waker call without vtables, a field without candidates.
     NoCandidate,
+    /// An encoding inside a function the decoder does not know and that is
+    /// not known to transfer no control: it may be a call or a jump the
+    /// sweep cannot see, such as a Zcmt `cm.jalt`.
+    Undecoded,
+    /// A transfer whose target the machine code resolves, which the
+    /// reviewed summary of its function does not name: the summary is
+    /// refused and the function keeps its machine code's facts.
+    SummaryOmits,
 }
 
 impl Reason {
@@ -341,6 +357,10 @@ impl Reason {
             Reason::NoCandidate => {
                 "a fact that names at least one target, or a proof that the site reaches none"
             }
+            Reason::Undecoded => {
+                "the encoding decoded, or a summary of the function that names every callee"
+            }
+            Reason::SummaryOmits => "the target among the calls of the function's summary",
         }
     }
 }
@@ -357,6 +377,8 @@ impl fmt::Display for Reason {
             Reason::Unframed => "function without a frame",
             Reason::Recursion => "recursion",
             Reason::NoCandidate => "indirect site whose facts found no target",
+            Reason::Undecoded => "encoding the decoder does not know",
+            Reason::SummaryOmits => "resolved target its function's summary leaves out",
         })
     }
 }
@@ -977,6 +999,10 @@ fn function_facts(
         (None, Some(depth)) if observation.complete => (Some(depth), Some(FrameSource::Observed)),
         (None, _) => (None, None),
     };
+    let mut holes = Vec::new();
+    for &site in &swept.undecoded {
+        work.push(&mut holes, (site, Reason::Undecoded), control)?;
+    }
     let terminal_recursive_callees =
         recursion::terminal_callees(elf, &function, &transfers, &swept.jumps, work, control)?;
     let target_predecessors = if target_loads.is_empty() && open_exit_target_loads.is_empty() {
@@ -1005,6 +1031,7 @@ fn function_facts(
         site_depths: observation.site_depths,
         level_drops: swept.level_drops,
         float_sites: swept.float_sites,
+        holes,
     })
 }
 
@@ -1043,6 +1070,7 @@ impl FunctionFacts {
             + self.unresolved_registers.len() * size_of::<(u32, [Option<u32>; 32])>()
             + self.level_drops.capacity() * size_of::<(u32, LevelDrop)>()
             + self.float_sites.capacity() * size_of::<u32>()
+            + self.holes.capacity() * size_of::<(u32, Reason)>()
     }
 }
 
@@ -1229,6 +1257,7 @@ impl Walk<'_, '_, '_> {
             self.unresolved.insert((address, Reason::Unframed));
             0
         });
+        self.unresolved.extend(facts.holes.iter().copied());
         self.stack.push(key);
         // The deepest point of this function alone is its frame.
         let mut deepest = (frame, Vec::new());
