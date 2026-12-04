@@ -40,8 +40,7 @@ const SCENARIO: Scenario = Scenario::new(
     "hil-wifi-access-point",
     &[oer_hil_services_wifi_access_point::Request::KEYS],
 )
-.using_air_exclusively()
-.using_linux_net_station();
+.using_air_exclusively();
 
 const CASES: [Case; 5] = [
     Case {
@@ -89,7 +88,8 @@ const PINGS: u32 = 20;
 const REPLIES: u32 = 19;
 /// The fixture's station program and its private supplicant socket
 /// (`tools/lab/linux-net/README.md`).
-const FIXTURE: &str = oer_tools_lab_fixture::linux_net::HELPER;
+const FIXTURE: &str = "/usr/local/sbin/open-radio-net";
+const SUPPLICANT: &str = "/run/open-radio-wpa-control";
 
 /// The run's network, generated once.
 static NETWORK: std::sync::OnceLock<(String, String, u8)> = std::sync::OnceLock::new();
@@ -252,8 +252,8 @@ fn associate(cx: &mut Cx<'_>) -> Result<(), Failure> {
     });
     STATION.store(true, Ordering::SeqCst);
     // The passphrase goes over the fixture's stdin only.
-    let mut client = Command::new(FIXTURE)
-        .arg("client")
+    let mut client = Command::new("sudo")
+        .args(["-n", FIXTURE, "client"])
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
         .spawn()
@@ -385,13 +385,7 @@ fn stop(cx: &mut Cx<'_>) -> Result<(), Failure> {
 /// One command of the fixture's private supplicant: its output.
 fn supplicant(arguments: &[&str]) -> Result<String, Failure> {
     let output = Command::new("wpa_cli")
-        .arg("-p")
-        .arg(
-            oer_tools_lab_fixture::linux_net::supplicant_dir().map_err(|error| {
-                Failure::Incomplete(format!("the supplicant's socket: {error}"))
-            })?,
-        )
-        .args(["-i", "wlan0"])
+        .args(["-p", SUPPLICANT, "-i", "wlan0"])
         .args(arguments)
         .stdin(Stdio::null())
         .output()
@@ -408,8 +402,8 @@ fn supplicant(arguments: &[&str]) -> Result<String, Failure> {
 /// Stop the fixture's station and return `wlan0` to its managed state.
 fn release_station() -> Result<(), String> {
     for operation in ["stop", "managed"] {
-        let exited = Command::new(FIXTURE)
-            .arg(operation)
+        let exited = Command::new("sudo")
+            .args(["-n", FIXTURE, operation])
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .status()

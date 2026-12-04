@@ -9,10 +9,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
-/// The helper in the checkout this crate was built from.
-pub const HELPER: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../linux-net/open-radio-net");
-
-/// The pinned DHCP client (`crate::udhcpc::build`) in that checkout.
+/// The pinned DHCP client (`crate::udhcpc::build`) in the checkout this
+/// crate was built from.
 pub const UDHCPC: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../../../target/hil/udhcpc/busybox"
@@ -120,6 +118,5 @@ mod tests {
             "{contract}"
         );
         assert!(UDHCPC.ends_with("/target/hil/udhcpc/busybox"));
-        assert!(HELPER.ends_with("/tools/lab/fixture/../linux-net/open-radio-net"));
     }
 }

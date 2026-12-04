@@ -23,7 +23,7 @@ use oer_tools_lab_client::{
 };
 use oer_tools_lab_model::{BoardRole, Stand};
 use oer_tools_lab_records::{
-    claims::{AIR, Claim, LINUX_NET_STATION},
+    claims::{AIR, Claim},
     journal::ImageIdentity,
 };
 
@@ -328,8 +328,7 @@ impl finish::Board for StandBoard {
 }
 
 /// What a run of `scenario` on the boards with `macs` leases: the boards,
-/// the air as the scenario uses it, and the stand's Linux station
-/// exclusively when its cases drive it.
+/// and the air as the scenario uses it.
 fn claims(macs: &[String], scenario: &Scenario) -> Vec<Claim> {
     let mut claims = macs.iter().map(|mac| Claim::board(mac)).collect::<Vec<_>>();
     if let Some(mode) = scenario.air {
@@ -337,10 +336,6 @@ fn claims(macs: &[String], scenario: &Scenario) -> Vec<Claim> {
             resource: AIR.to_owned(),
             mode,
         });
-    }
-    match scenario.station {
-        crate::Station::Unused => {}
-        crate::Station::LinuxNet => claims.push(Claim::exclusive(LINUX_NET_STATION)),
     }
     claims
 }
@@ -565,36 +560,6 @@ mod tests {
         assert_eq!(
             claims(&macs, &quiet.using_air_exclusively()),
             [Claim::board(mac), Claim::exclusive(AIR)]
-        );
-    }
-
-    #[test]
-    fn a_run_claims_the_linux_station_exclusively_only_for_a_scenario_that_drives_it() {
-        let mac = "02:00:00:00:00:01";
-        let macs = [mac.to_owned()];
-        let quiet = Scenario::new("aes", "hil-aes", &[]);
-        assert_eq!(
-            claims(&macs, &quiet.using_linux_net_station()),
-            [
-                Claim::board(mac),
-                Claim::exclusive("station:linux-net:wlan0")
-            ]
-        );
-        assert_eq!(
-            claims(
-                &macs,
-                &quiet.using_air_exclusively().using_linux_net_station()
-            ),
-            [
-                Claim::board(mac),
-                Claim::exclusive(AIR),
-                Claim::exclusive("station:linux-net:wlan0")
-            ]
-        );
-        assert_eq!(
-            claims(&macs, &quiet.using_air_exclusively()),
-            [Claim::board(mac), Claim::exclusive(AIR)],
-            "a scenario that does not drive the station leaves it to others"
         );
     }
 

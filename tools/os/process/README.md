@@ -201,8 +201,8 @@ started by the stub, with these exceptions, each named at its site:
 - test code: the tests' own commands and `tools/test/ui-cases`, a harness
   only tests reach, whose owner is the test binary;
 - the HIL scenarios outside the workspace (`hil/scenarios/wifi-access-point`,
-  `sdk-station`, `wifi-load`), which start `ip`, `ping`, `wpa_cli` and the
-  `linux-net` helper with `std`'s `Command`.
+  `sdk-station`, `wifi-load`), which start `ip`, `ping`, `wpa_cli` and
+  `sudo` with `std`'s `Command`.
 
 `Program::supervised_output` is a bounded output probe.
 Captured stdout and stderr are drained concurrently. Background captures should

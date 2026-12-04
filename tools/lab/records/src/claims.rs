@@ -12,9 +12,6 @@ pub const STAND: &str = "stand";
 /// The shared radio environment. RF-sensitive work claims it exclusively;
 /// other radio work claims it shared.
 pub const AIR: &str = "air";
-/// The stand host's Linux station, the `linux-net` helper's `wlan0`. A run
-/// that drives it claims it exclusively.
-pub const LINUX_NET_STATION: &str = "station:linux-net:wlan0";
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "kebab-case")]

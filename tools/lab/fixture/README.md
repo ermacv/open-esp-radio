@@ -19,9 +19,7 @@ them and nothing runs as root. The library's repository dependencies are
 The helper keeps its state, its daemons' control sockets, pid files and
 leases in `$XDG_RUNTIME_DIR/open-esp-radio/linux-net/`, a directory of the
 operator alone. `linux_net` names the same places as the script, and its
-tests hold the two to the same words. A run that drives the station claims
-it exclusively from the LAB service through the harness
-(`Scenario::using_linux_net_station`, the claim `station:linux-net:wlan0`).
+tests hold the two to the same words.
 
 The pinned `hostapd` and `udhcpc` builds download an archive again when it
 is absent or fails its digest.

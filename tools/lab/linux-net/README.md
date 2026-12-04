@@ -16,10 +16,7 @@ control socket is its `wpa-control/`
 (`oer_tools_lab_fixture::linux_net::supplicant_dir`).
 
 The helper is restricted to `wlan0`; the capabilities are not: they reach
-every interface and every port below 1024 of the host. A run that drives
-the station claims it exclusively from the LAB service
-(`station:linux-net:wlan0`, through the harness's
-`Scenario::using_linux_net_station`).
+every interface and every port below 1024 of the host.
 
 ## One-time setup
 
