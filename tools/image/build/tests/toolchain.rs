@@ -2,8 +2,9 @@
 //! them: rustc with the flags of an image build, ld.lld with the shared
 //! bootstrap script. Each test runs its program into a build directory of
 //! its own below `CARGO_TARGET_TMPDIR`, the one exception of the
-//! repository's test rule for a program of the pinned toolchain; the lld
-//! test also writes there the object it hands lld, its build input.
+//! repository's test rule for a program of the pinned toolchain. Its
+//! inputs stay in this process's memory: rustc reads its source on its
+//! standard input, lld its object and script from memfds.
 #![allow(
     clippy::arithmetic_side_effects,
     clippy::indexing_slicing,
@@ -170,9 +171,9 @@ fn pinned_codegen_keeps_different_callback_origins_in_distinct_functions() {
 /// The relocatable object of the bootstrap loader fixture: an entry, the
 /// ESP-IDF application descriptor and read-only payload and tuning
 /// reference inputs of `profile`'s sizes. The committed
-/// `src/staged/fixtures/bootstrap-loader.o` is this object for the
-/// esp32s31 profile, and `bootstrap-loader.elf` its link by
-/// [`loader_fixture`] (`src/staged/fixtures/README.md`).
+/// `src/staged/fixtures/bootstrap-loader.elf` is its link by
+/// [`loader_fixture`] for the esp32s31 profile
+/// (`src/staged/fixtures/README.md`).
 fn loader_object(profile: &oer_tools_chip_profile::Profile) -> Vec<u8> {
     use object::write::{Object, Symbol, SymbolSection};
     use object::{
@@ -210,11 +211,9 @@ fn loader_object(profile: &oer_tools_chip_profile::Profile) -> Vec<u8> {
     object.write().unwrap()
 }
 
-/// The committed fixtures of the staged encoder's test
-/// (`src/staged/fixtures/README.md`): the loader object, its script and
-/// their link through the shared script.
-const FIXTURE_OBJECT: &[u8] = include_bytes!("../src/staged/fixtures/bootstrap-loader.o");
-const FIXTURE_SCRIPT: &str = include_str!("../src/staged/fixtures/bootstrap-loader.x");
+/// The committed fixture of the staged encoder's test
+/// (`src/staged/fixtures/README.md`): the loader object's link through the
+/// shared script for the esp32s31 profile.
 const FIXTURE_ELF: &[u8] = include_bytes!("../src/staged/fixtures/bootstrap-loader.elf");
 
 /// `bytes` in a memfd of this process, and the path a child opens it by:
@@ -237,11 +236,10 @@ fn held(name: &str, bytes: &[u8]) -> (std::fs::File, PathBuf) {
 /// Link the loader object through the shared script (`split`), or an old
 /// contiguous-data layout, into `directory`. The real espflash encoder then
 /// decides how many mapped ESP records the loader sees; ELF section count is
-/// not it. The object is the build input in `directory` (`loader.o`), the
-/// script a memfd of this process, and lld writes its output there
-/// (`loader.elf`). Through the shared script, the object and the script are
-/// the committed fixtures, and the link is the committed ELF; on a mismatch
-/// both files stay to replace them (`src/staged/fixtures/README.md`).
+/// not it. The object and the script are memfds of this process, and
+/// `directory` holds lld's output alone (`loader.elf`). Through the shared
+/// script, the link is the committed ELF; on a mismatch the output stays
+/// to replace it (`src/staged/fixtures/README.md`).
 fn loader_fixture(
     directory: &Path,
     profile: &oer_tools_chip_profile::Profile,
@@ -269,8 +267,7 @@ fn loader_fixture(
         memory.retained.unwrap().origin(),
         memory.retained.unwrap().length(),
     );
-    let object_path = directory.join("loader.o");
-    std::fs::write(&object_path, &object).unwrap();
+    let (_object, object_path) = held("loader-object", &object);
     let (_script, script_path) = held("loader-script", script.as_bytes());
     let output = directory.join("loader.elf");
     // The shared script is the subject: the checkout's own.
@@ -311,12 +308,6 @@ fn loader_fixture(
     oer_tools_image_checks::placement::bootstrap(memory.sram, memory.flash_xip, &output).unwrap();
     let linked = std::fs::read(&output).unwrap();
     if split {
-        assert_eq!(script, FIXTURE_SCRIPT, "bootstrap-loader.x");
-        assert!(
-            object == FIXTURE_OBJECT,
-            "bootstrap-loader.o is not loader_object's: copy {} over it (fixtures/README.md)",
-            object_path.display()
-        );
         assert!(
             linked == FIXTURE_ELF,
             "bootstrap-loader.elf is not the shared script's link: copy {} over it (fixtures/README.md)",
