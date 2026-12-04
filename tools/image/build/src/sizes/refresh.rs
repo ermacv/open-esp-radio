@@ -32,19 +32,8 @@ pub fn refresh(
 /// `std::fs::write` makes: a new file, or the one already there emptied and
 /// written.
 fn write(fs: &dyn oer_tools_os_durable::FileSystem, path: &Path, bytes: &[u8]) -> Result<()> {
-    let named = |error: std::io::Error| format!("{}: {error}", path.display());
-    let mut file = match fs.open_append(path, oer_tools_os_durable::Creation::New) {
-        Ok(file) => file,
-        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
-            let mut file = fs
-                .open_append(path, oer_tools_os_durable::Creation::Existing)
-                .map_err(named)?;
-            file.set_len(0).map_err(named)?;
-            file
-        }
-        Err(error) => return Err(named(error).into()),
-    };
-    Ok(file.write_all(bytes).map_err(named)?)
+    oer_tools_os_durable::write(fs, path, bytes, oer_tools_os_durable::NEW_FILE_MODE)
+        .map_err(|error| format!("{}: {error}", path.display()).into())
 }
 
 /// The instrumentation classes of the build `provenance` (a summary of

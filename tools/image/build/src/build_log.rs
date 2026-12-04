@@ -42,17 +42,8 @@ impl<'a> BuildLog<'a> {
     /// Start an empty log at `path` in `fs`: a new file, or the one already
     /// there emptied.
     pub fn create(parent: Parent, fs: &'a dyn FileSystem, path: &Path) -> Result<Self> {
-        let named = |error: std::io::Error| format!("{}: {error}", path.display());
-        match fs.open_append(path, Creation::New) {
-            Ok(_) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
-                fs.open_append(path, Creation::Existing)
-                    .map_err(named)?
-                    .set_len(0)
-                    .map_err(named)?;
-            }
-            Err(error) => return Err(named(error).into()),
-        }
+        fs.create(path, oer_tools_os_durable::NEW_FILE_MODE)
+            .map_err(|error| format!("{}: {error}", path.display()))?;
         Ok(Self {
             parent,
             fs,

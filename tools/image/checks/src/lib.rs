@@ -991,18 +991,13 @@ pub(crate) fn write_over(
     let named = |error: std::io::Error| -> Box<dyn std::error::Error + Send + Sync> {
         format!("{}: {error}", path.display()).into()
     };
-    let mut file = match fs.open_append(path, oer_tools_os_durable::Creation::New) {
-        Ok(file) => file,
-        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
-            let mut file = fs
-                .open_append(path, oer_tools_os_durable::Creation::Existing)
-                .map_err(named)?;
-            file.set_len(0).map_err(named)?;
-            file
-        }
-        Err(error) => return Err(named(error)),
-    };
-    file.write_all(bytes.as_ref()).map_err(named)
+    oer_tools_os_durable::write(
+        fs,
+        path,
+        bytes.as_ref(),
+        oer_tools_os_durable::NEW_FILE_MODE,
+    )
+    .map_err(named)
 }
 
 #[cfg(test)]
