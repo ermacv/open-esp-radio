@@ -2,7 +2,8 @@
 //! them: rustc with the flags of an image build, ld.lld with the shared
 //! bootstrap script. Each test runs its program into a build directory of
 //! its own below `CARGO_TARGET_TMPDIR`, the one exception of the
-//! repository's test rule for a program of the pinned toolchain.
+//! repository's test rule for a program of the pinned toolchain; the lld
+//! test also writes there the object it hands lld, its build input.
 #![allow(
     clippy::arithmetic_side_effects,
     clippy::indexing_slicing,
@@ -236,9 +237,11 @@ fn held(name: &str, bytes: &[u8]) -> (std::fs::File, PathBuf) {
 /// Link the loader object through the shared script (`split`), or an old
 /// contiguous-data layout, into `directory`. The real espflash encoder then
 /// decides how many mapped ESP records the loader sees; ELF section count is
-/// not it. lld reads its object and script from memfds of this process and
-/// writes only its output. Through the shared script, the object and the
-/// script are the committed fixtures, and the link is the committed ELF.
+/// not it. The object is the build input in `directory` (`loader.o`), the
+/// script a memfd of this process, and lld writes its output there
+/// (`loader.elf`). Through the shared script, the object and the script are
+/// the committed fixtures, and the link is the committed ELF; on a mismatch
+/// both files stay to replace them (`src/staged/fixtures/README.md`).
 fn loader_fixture(
     directory: &Path,
     profile: &oer_tools_chip_profile::Profile,
@@ -266,14 +269,8 @@ fn loader_fixture(
         memory.retained.unwrap().origin(),
         memory.retained.unwrap().length(),
     );
-    if split {
-        assert!(
-            object == FIXTURE_OBJECT,
-            "bootstrap-loader.o is not loader_object's: regenerate it (fixtures/README.md)"
-        );
-        assert_eq!(script, FIXTURE_SCRIPT, "bootstrap-loader.x");
-    }
-    let (_object, object_path) = held("loader-object", &object);
+    let object_path = directory.join("loader.o");
+    std::fs::write(&object_path, &object).unwrap();
     let (_script, script_path) = held("loader-script", script.as_bytes());
     let output = directory.join("loader.elf");
     // The shared script is the subject: the checkout's own.
@@ -301,7 +298,7 @@ fn loader_fixture(
             "--defsym=SECOND_STAGE_LOADER_START={}",
             chain.second_stage_loader_start
         ))
-        .arg(object_path)
+        .arg(&object_path)
         .arg("-o")
         .arg(&output)
         .output()
@@ -312,28 +309,21 @@ fn loader_fixture(
         String::from_utf8_lossy(&result.stderr)
     );
     oer_tools_image_checks::placement::bootstrap(memory.sram, memory.flash_xip, &output).unwrap();
-    let linked = std::fs::read(output).unwrap();
+    let linked = std::fs::read(&output).unwrap();
     if split {
+        assert_eq!(script, FIXTURE_SCRIPT, "bootstrap-loader.x");
+        assert!(
+            object == FIXTURE_OBJECT,
+            "bootstrap-loader.o is not loader_object's: copy {} over it (fixtures/README.md)",
+            object_path.display()
+        );
         assert!(
             linked == FIXTURE_ELF,
-            "bootstrap-loader.elf is not the shared script's link: regenerate it (fixtures/README.md)"
+            "bootstrap-loader.elf is not the shared script's link: copy {} over it (fixtures/README.md)",
+            output.display()
         );
     }
     linked
-}
-
-/// The README's command for `bootstrap-loader.o`: [`loader_object`] of the
-/// esp32s31 profile, printed in upper-case hex (what coreutils' `basenc
-/// --base16` decodes) on one line after `loader-object `.
-#[test]
-#[ignore = "prints the fixture object for src/staged/fixtures/README.md"]
-fn print_the_loader_object() {
-    let profile = oer_tools_chip_profile::Profile::tracked("esp32s31").unwrap();
-    let hex = loader_object(&profile)
-        .iter()
-        .map(|byte| format!("{byte:02X}"))
-        .collect::<String>();
-    println!("\nloader-object {hex}");
 }
 
 /// Hand `profile`'s partition table `text` to espflash, which reads it
