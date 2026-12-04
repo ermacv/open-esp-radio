@@ -2601,7 +2601,6 @@ dependencies = [
  "oer-tools-repository-checkout",
  "rustix",
  "serde_json",
- "tempfile",
 ]
 
 [[package]]
@@ -2985,7 +2984,6 @@ dependencies = [
  "libc",
  "rustix",
  "signal-hook",
- "tempfile",
 ]
 
 [[package]]

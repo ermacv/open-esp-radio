@@ -1,28 +1,40 @@
 //! The answering ends through the public API, with real children, under
 //! the test owner: the owner is its children's parent. The test binary
 //! plays every process: `role` is a test that does nothing unless [`ROLE`]
-//! names a part. No assertion depends on how long anything took: a grace
-//! that must pass is spent at once, one that must not is long.
+//! names a part, in the environment the child is spawned with. A role marks
+//! on a pipe the test made; a role that must be ended parks until a signal
+//! ends it, and a role this test process started itself is killed when the
+//! thread that started it ends ([`DIES_WITH`]): a test that fails leaves no
+//! parked child of its own. A descendant a role leaves is not: its leader's
+//! end is what the test checks, and a failed test may leave it. A wait for
+//! a mark is a blocking read, a wait for a process's end
+//! its pidfd, opened while the mark says the process runs. No wait has a
+//! deadline: a fault hangs the test, and no assertion depends on how long
+//! anything took. A grace that must pass is spent at once, one that must
+//! not is long.
 
 use super::Child;
 use crate::{
     Parent, Program, Stream,
     deadline::Deadline,
     ending::{Ending, Outcome},
-    grace::{self, Grace},
+    grace::{self, Grace, tests::SPENT},
     group::Group,
-    proc::runs,
 };
 use std::{
-    os::unix::process::ExitStatusExt,
-    path::{Path, PathBuf},
+    os::{fd::OwnedFd, unix::process::ExitStatusExt},
     process::Command,
     sync::{Arc, atomic::AtomicBool},
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 const ROLE: &str = "OER_TOOLS_OS_PROCESS_TEST_ROLE";
-const DIRECTORY: &str = "OER_TOOLS_OS_PROCESS_TEST_DIRECTORY";
+
+/// The pid of the process that started a role itself: the role asks to be
+/// killed when the thread that started it ends, and fails at once where
+/// that process had gone before it asked. A descendant a role leaves does
+/// not carry it.
+const DIES_WITH: &str = "OER_TOOLS_OS_PROCESS_TEST_DIES_WITH";
 
 /// What a role that ends by itself panics with: libtest then exits with
 /// [`FAILED`].
@@ -41,46 +53,18 @@ const ROLE_ONLY: [&str; 4] = [
     "--test-threads=1",
 ];
 
-/// This binary running only the `role` test as `role`.
-fn this_binary(role: &str, directory: &Path) -> Command {
-    let mut command = Command::new(std::env::current_exe().unwrap());
-    command
-        .args(ROLE_ONLY)
-        .env(ROLE, role)
-        .env(DIRECTORY, directory)
-        // A role's own report, a failure among them, is not this test's.
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null());
-    command
-}
-
-/// [`this_binary`] as a program of this crate.
-fn this_program(role: &str, directory: &Path) -> Program {
+/// This binary running only the `role` test as `role`, as a program of this
+/// crate with no stream: a role whose marks nobody reads.
+fn this_program(role: &str) -> Program {
     let mut program = Program::new(std::env::current_exe().unwrap());
     program
         .args(ROLE_ONLY)
         .env(ROLE, role)
-        .env(DIRECTORY, directory)
+        .env(DIES_WITH, std::process::id().to_string())
+        .stdin(Stream::null())
         .stdout(Stream::null())
         .stderr(Stream::null());
     program
-}
-
-/// Write `text` to `name` in `directory` at once, so a reader sees all of it
-/// or nothing.
-fn publish(directory: &Path, name: &str, text: &str) {
-    let temporary = directory.join(format!("{name}.tmp"));
-    std::fs::write(&temporary, text).unwrap();
-    std::fs::rename(temporary, directory.join(name)).unwrap();
-}
-
-/// The pid `name` in `directory` holds, once it is there.
-fn published_pid(path: PathBuf) -> u32 {
-    let deadline = Instant::now() + Duration::from_secs(30);
-    while !path.exists() && Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(20));
-    }
-    std::fs::read_to_string(&path).unwrap().parse().unwrap()
 }
 
 /// SIGTERM does not end this process.
@@ -92,15 +76,11 @@ fn ignore_sigterm() {
     .unwrap();
 }
 
-/// Whether `pid` has exited and is not yet reaped.
-fn is_zombie(pid: u32) -> bool {
-    std::fs::read_to_string(format!("/proc/{pid}/stat"))
-        .ok()
-        .and_then(|stat| {
-            let (_, fields) = stat.rsplit_once(')')?;
-            fields.split_whitespace().next().map(|state| state == "Z")
-        })
-        .unwrap_or(false)
+/// Wait for no time and for nothing: a parked role ends by a signal.
+fn park() -> ! {
+    loop {
+        std::thread::park();
+    }
 }
 
 /// What starts a line a piped role writes as a mark: libtest prints other
@@ -115,6 +95,7 @@ fn this_role(role: &str) -> Command {
     command
         .args(ROLE_ONLY)
         .env(ROLE, role)
+        .env(DIES_WITH, std::process::id().to_string())
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped());
@@ -127,6 +108,7 @@ fn this_role_program(role: &str) -> Program {
     program
         .args(ROLE_ONLY)
         .env(ROLE, role)
+        .env(DIES_WITH, std::process::id().to_string())
         .stdin(Stream::null())
         .stdout(Stream::piped())
         .stderr(Stream::null());
@@ -134,10 +116,13 @@ fn this_role_program(role: &str) -> Program {
 }
 
 /// This binary as `role`, its streams this process's: a descendant marks
-/// on its leader's pipes.
+/// on its leader's pipes, and outlives its leader.
 fn descendant_role(role: &str) -> Command {
     let mut command = Command::new(std::env::current_exe().unwrap());
-    command.args(ROLE_ONLY).env(ROLE, role);
+    command
+        .args(ROLE_ONLY)
+        .env(ROLE, role)
+        .env_remove(DIES_WITH);
     command
 }
 
@@ -166,7 +151,7 @@ struct Marks<R> {
     held: Vec<u8>,
 }
 
-impl<R: std::io::Read + std::os::fd::AsFd> Marks<R> {
+impl<R: std::io::Read> Marks<R> {
     fn new(input: R) -> Self {
         Self {
             input,
@@ -174,9 +159,8 @@ impl<R: std::io::Read + std::os::fd::AsFd> Marks<R> {
         }
     }
 
-    /// The next mark; a test that waits 30 s for it fails.
+    /// The next mark, read until it comes.
     fn next(&mut self) -> String {
-        let deadline = Instant::now() + Duration::from_secs(30);
         loop {
             while let Some(end) = self.held.iter().position(|byte| *byte == b'\n') {
                 let line: Vec<u8> = self.held.drain(..=end).collect();
@@ -185,11 +169,6 @@ impl<R: std::io::Read + std::os::fd::AsFd> Marks<R> {
                     return mark.to_owned();
                 }
             }
-            let left = deadline.saturating_duration_since(Instant::now());
-            assert!(
-                crate::stub::readable(self.input.as_fd(), Some(left)).unwrap(),
-                "no mark within 30 s"
-            );
             let mut chunk = [0_u8; 512];
             let length = self.input.read(&mut chunk).unwrap();
             assert!(length > 0, "the pipe ended before a mark");
@@ -211,36 +190,86 @@ impl<R: std::io::Read + std::os::fd::AsFd> Marks<R> {
     }
 }
 
-/// Wait for the byte a SIGTERM handler wrote on `term`; a test that waits
-/// 30 s for it fails.
-fn signalled(term: &mut (impl std::io::Read + std::os::fd::AsFd)) {
-    assert!(
-        crate::stub::readable(term.as_fd(), Some(Duration::from_secs(30))).unwrap(),
-        "no SIGTERM was marked within 30 s"
-    );
+/// The pidfd of `pid`, which a mark says runs: it names that process
+/// whatever happens to the pid after.
+fn pidfd(pid: u32) -> OwnedFd {
+    let pid = rustix::process::Pid::from_raw(i32::try_from(pid).unwrap()).unwrap();
+    rustix::process::pidfd_open(pid, rustix::process::PidfdFlags::empty()).unwrap()
+}
+
+/// Wait until the process of `pidfd` has exited.
+fn ended(pidfd: &OwnedFd) {
+    use std::os::fd::AsFd as _;
+    assert!(crate::stub::readable(pidfd.as_fd(), None).unwrap());
+}
+
+/// Whether the process of `pidfd` has exited, looked at without a wait.
+fn gone(pidfd: &OwnedFd) -> bool {
+    use std::os::fd::AsFd as _;
+    crate::stub::readable(pidfd.as_fd(), Some(Duration::ZERO)).unwrap()
+}
+
+/// Whether `pid` runs as an end sees its group's members: its state in
+/// `/proc` is neither a zombie's nor a dead process's. A process whose main
+/// thread has exited while its other threads still end runs no more here,
+/// though its pidfd is not yet readable.
+fn runs(pid: u32) -> bool {
+    std::fs::read_to_string(format!("/proc/{pid}/stat"))
+        .ok()
+        .and_then(|stat| {
+            let (_, fields) = stat.rsplit_once(')')?;
+            fields
+                .split_whitespace()
+                .next()
+                .map(|state| state != "Z" && state != "X")
+        })
+        .unwrap_or(false)
+}
+
+/// Wait for the byte a SIGTERM handler wrote on `term`.
+fn signalled(term: &mut impl std::io::Read) {
     let mut byte = [0_u8; 1];
     assert_eq!(term.read(&mut byte).unwrap(), 1, "the pipe ended unmarked");
 }
 
-/// Wait until `pid` no longer runs; a test that waits 30 s for it fails.
-fn ended(pid: u32, what: &str) {
-    let deadline = Instant::now() + Duration::from_secs(30);
-    while runs(pid) {
-        assert!(Instant::now() < deadline, "{what} still runs");
-        std::thread::sleep(Duration::from_millis(20));
-    }
-}
-
-/// The roles that mark on pipes and create no file; whether `role` is one.
-fn piped_role(role: &str) -> bool {
+/// Play `role`.
+fn play(role: &str) {
     let me = std::process::id();
     match role {
-        "leaves-one-released-on-sigterm" => {
-            let mut descendant = descendant_role("released-on-sigterm").spawn().unwrap();
-            mark(&format!("leader {me}"));
-            std::thread::sleep(Duration::from_secs(120));
+        "parks" => {
+            mark(&format!("parked {me}"));
+            park()
+        }
+        "fails" => {
+            mark(&format!("failing {me}"));
+            panic!("{FAILS}")
+        }
+        "fails-leaving-a-descendant" => {
+            // It parks, marked on this process's stdout, and is left.
+            let mut descendant = descendant_role("parks").spawn().unwrap();
             // It runs on: this does not wait for it.
             drop(descendant.try_wait());
+            panic!("{FAILS}");
+        }
+        "ignores-sigterm" => {
+            ignore_sigterm();
+            let mut descendant = descendant_role("ignores-sigterm-alone").spawn().unwrap();
+            // It runs on: this does not wait for it.
+            drop(descendant.try_wait());
+            mark(&format!("leader {me}"));
+            park()
+        }
+        "ignores-sigterm-alone" => {
+            ignore_sigterm();
+            mark(&format!("descendant {me}"));
+            park()
+        }
+        "leaves-one-released-on-sigterm" => {
+            let mut descendant = descendant_role("released-on-sigterm").spawn().unwrap();
+            // It runs on: this does not wait for it.
+            drop(descendant.try_wait());
+            mark(&format!("leader {me}"));
+            park()
         }
         "released-on-sigterm" => {
             mark_sigterm();
@@ -251,143 +280,105 @@ fn piped_role(role: &str) -> bool {
             mark("released");
         }
         "leaves-one-ignoring-sigterm" => {
-            let mut descendant = descendant_role("ignores-sigterm-saying").spawn().unwrap();
-            mark(&format!("leader {me}"));
-            std::thread::sleep(Duration::from_secs(120));
+            let mut descendant = descendant_role("ignores-sigterm-alone").spawn().unwrap();
             // It runs on: this does not wait for it.
             drop(descendant.try_wait());
-        }
-        "ignores-sigterm-saying" => {
-            ignore_sigterm();
-            mark(&format!("descendant {me}"));
-            std::thread::sleep(Duration::from_secs(120));
-        }
-        "fails-saying" => {
-            mark(&format!("failing {me}"));
-            panic!("{FAILS}")
-        }
-        "tool-after-exit" => {
-            let _signals = crate::install_signal_handlers().unwrap();
-            let mut child = Child::spawn_with_grace(
-                Parent::test_owner(),
-                &mut this_role_program("fails-saying"),
-                LONG,
-            )
-            .unwrap();
-            let [leader] = Marks::new(child.take_stdout().unwrap()).pids(["failing"]);
-            // The child has exited by itself, unreaped, before its owner
-            // first looks; then the tool is cancelled.
-            let deadline = Instant::now() + Duration::from_secs(30);
-            while !is_zombie(leader) {
-                assert!(Instant::now() < deadline, "the child did not exit");
-                std::thread::sleep(Duration::from_millis(20));
-            }
-            mark("exited");
-            while crate::check_cancelled().is_ok() {
-                assert!(Instant::now() < deadline, "the tool was not cancelled");
-                std::thread::sleep(Duration::from_millis(20));
-            }
-            match child.wait_or_end(Deadline::never()) {
-                Ok(Outcome::Exited(status)) => mark(&format!("exited with {:?}", status.code())),
-                other => mark(&format!("unexpected {other:?}")),
-            }
-        }
-        _ => return false,
-    }
-    true
-}
-
-#[test]
-fn role() {
-    let Some(role) = std::env::var_os(ROLE) else {
-        return;
-    };
-    if piped_role(role.to_str().unwrap()) {
-        return;
-    }
-    let directory = PathBuf::from(std::env::var_os(DIRECTORY).unwrap());
-    let me = std::process::id().to_string();
-    match role.to_str().unwrap() {
-        "sleeps" => {
-            publish(&directory, "sleeper", &me);
-            std::thread::sleep(Duration::from_secs(120));
-        }
-        "fails" => {
-            publish(&directory, "failing", &me);
-            panic!("{FAILS}")
-        }
-        "fails-leaving-a-descendant" => {
-            let mut descendant = this_binary("sleeps", &directory).spawn().unwrap();
-            published_pid(directory.join("sleeper"));
-            publish(&directory, "descendant", &descendant.id().to_string());
-            // It runs: this does not wait, and the descendant is left.
-            let _ = descendant.try_wait();
-            panic!("{FAILS}");
-        }
-        "ignores-sigterm" => {
-            ignore_sigterm();
-            let mut descendant = this_binary("ignores-sigterm-alone", &directory)
-                .spawn()
-                .unwrap();
-            published_pid(directory.join("descendant"));
-            publish(&directory, "leader", &me);
-            std::thread::sleep(Duration::from_secs(120));
-            let _ = descendant.wait();
-        }
-        "ignores-sigterm-alone" => {
-            ignore_sigterm();
-            publish(&directory, "descendant", &me);
-            std::thread::sleep(Duration::from_secs(120));
+            mark(&format!("leader {me}"));
+            park()
         }
         "tool" => {
             let _signals = crate::install_signal_handlers().unwrap();
             let mut child = Child::spawn_with_grace(
                 Parent::test_owner(),
-                &mut this_program("sleeps", &directory),
+                &mut this_role_program("parks"),
                 LONG,
             )
             .unwrap();
-            let answer = match child.wait_or_end(Deadline::never()) {
-                Ok(Outcome::Cancelled(Ending::WithinGrace(status))) => {
-                    format!("cancelled within its grace by {:?}", status.signal())
-                }
-                other => format!("unexpected {other:?}"),
-            };
-            publish(&directory, "answer", &answer);
+            Marks::new(child.take_stdout().unwrap()).pids(["parked"]);
+            mark("started");
+            match child.wait_or_end(Deadline::never()) {
+                Ok(Outcome::Cancelled(Ending::WithinGrace(status))) => mark(&format!(
+                    "cancelled within its grace by {:?}",
+                    status.signal()
+                )),
+                other => mark(&format!("unexpected {other:?}")),
+            }
+        }
+        "tool-after-exit" => {
+            let _signals = crate::install_signal_handlers().unwrap();
+            let (cancel, cancelled) = std::sync::mpsc::channel();
+            let _cancelled = crate::notify_on_cancel(move || {
+                let _ = cancel.send(());
+            });
+            let mut child = Child::spawn_with_grace(
+                Parent::test_owner(),
+                &mut this_role_program("fails"),
+                LONG,
+            )
+            .unwrap();
+            let [leader] = Marks::new(child.take_stdout().unwrap()).pids(["failing"]);
+            // The child has exited by itself, unreaped (its owner has not
+            // looked: its pid is its own), before its owner first looks;
+            // then the tool is cancelled.
+            ended(&pidfd(leader));
+            mark("exited");
+            cancelled.recv().unwrap();
+            match child.wait_or_end(Deadline::never()) {
+                Ok(Outcome::Exited(status)) => mark(&format!("exited with {:?}", status.code())),
+                other => mark(&format!("unexpected {other:?}")),
+            }
         }
         other => panic!("unknown role {other}"),
     }
 }
 
 #[test]
+fn role() {
+    if let Some(role) = std::env::var_os(ROLE) {
+        if let Some(parent) = std::env::var_os(DIES_WITH) {
+            dies_with(parent.to_str().unwrap().parse().unwrap());
+        }
+        play(role.to_str().unwrap());
+    }
+}
+
+/// Be killed when the thread of `parent` that started this process ends;
+/// a parent that had gone before the ask is this process's end too.
+fn dies_with(parent: i32) {
+    rustix::process::set_parent_process_death_signal(Some(rustix::process::Signal::KILL)).unwrap();
+    assert_eq!(
+        rustix::process::Pid::as_raw(rustix::process::getppid()),
+        parent,
+        "the parent had gone"
+    );
+}
+
+#[test]
 fn a_child_that_exits_by_itself_is_answered_and_its_descendant_ended() {
-    let directory = tempfile::tempdir().unwrap();
     let mut child = Child::spawn_with_grace(
         Parent::test_owner(),
-        &mut this_program("fails-leaving-a-descendant", directory.path()),
+        &mut this_role_program("fails-leaving-a-descendant"),
         LONG,
     )
     .unwrap();
+    let [pid] = Marks::new(child.take_stdout().unwrap()).pids(["parked"]);
+    let descendant = pidfd(pid);
     let outcome = child.wait_or_end(Deadline::never()).unwrap();
     assert!(
         matches!(outcome, Outcome::Exited(status) if status.code() == Some(FAILED)),
         "{outcome:?}"
     );
-    let descendant = published_pid(directory.path().join("descendant"));
-    assert!(!runs(descendant), "the descendant outlived the wait");
+    // The end saw the group gone, as this look does; the descendant (a test
+    // binary, whose test runs on a thread of its own) then ends whole.
+    assert!(!runs(pid), "the descendant outlived the wait");
+    ended(&descendant);
 }
 
 #[test]
 fn a_passed_deadline_ends_the_child_on_sigterm_within_its_grace() {
-    let directory = tempfile::tempdir().unwrap();
-    let mut child = Child::spawn_with_grace(
-        Parent::test_owner(),
-        &mut this_program("sleeps", directory.path()),
-        LONG,
-    )
-    .unwrap();
-    let passed = Deadline::after(Instant::now(), Duration::ZERO);
-    let outcome = child.wait_or_end(passed).unwrap();
+    let mut child =
+        Child::spawn_with_grace(Parent::test_owner(), &mut this_program("parks"), LONG).unwrap();
+    let outcome = child.wait_or_end(Deadline::passed()).unwrap();
     assert!(
         matches!(
             outcome,
@@ -400,37 +391,34 @@ fn a_passed_deadline_ends_the_child_on_sigterm_within_its_grace() {
 
 #[test]
 fn a_child_that_ignores_sigterm_is_killed_with_its_descendant_once_its_grace_is_spent() {
-    let directory = tempfile::tempdir().unwrap();
     let mut child = Child::spawn_with_grace(
         Parent::test_owner(),
-        &mut this_program("ignores-sigterm", directory.path()),
-        grace::SPENT,
+        &mut this_role_program("ignores-sigterm"),
+        SPENT,
     )
     .unwrap();
-    let leader = published_pid(directory.path().join("leader"));
-    let descendant = published_pid(directory.path().join("descendant"));
+    let [leader, descendant] =
+        Marks::new(child.take_stdout().unwrap()).pids(["leader", "descendant"]);
+    let (leader, descendant) = (pidfd(leader), pidfd(descendant));
     let ending = child.stop().unwrap();
     assert!(
         matches!(
             ending,
             Ending::Killed { status, grace }
-                if status.signal() == Some(libc::SIGKILL) && grace == grace::SPENT
+                if status.signal() == Some(libc::SIGKILL) && grace == SPENT
         ),
         "{ending:?}"
     );
-    assert!(!runs(leader), "the leader outlived the stop");
-    assert!(!runs(descendant), "the descendant outlived the stop");
+    // The SIGKILL ends both; the end does not wait for the descendant
+    // beyond its settle, so this does.
+    assert!(gone(&leader), "the leader outlived the stop");
+    ended(&descendant);
 }
 
 #[test]
 fn a_stop_ends_a_running_child_within_its_grace_and_a_second_answers_the_same() {
-    let directory = tempfile::tempdir().unwrap();
-    let mut child = Child::spawn_with_grace(
-        Parent::test_owner(),
-        &mut this_program("sleeps", directory.path()),
-        LONG,
-    )
-    .unwrap();
+    let mut child =
+        Child::spawn_with_grace(Parent::test_owner(), &mut this_program("parks"), LONG).unwrap();
     let first = child.stop().unwrap();
     assert!(
         matches!(first, Ending::WithinGrace(status) if status.signal() == Some(libc::SIGTERM)),
@@ -446,40 +434,32 @@ fn a_stop_ends_a_running_child_within_its_grace_and_a_second_answers_the_same() 
 
 #[test]
 fn a_stop_after_the_child_exited_by_itself_answers_its_status() {
-    let directory = tempfile::tempdir().unwrap();
-    let mut child = Child::spawn_with_grace(
-        Parent::test_owner(),
-        &mut this_program("fails", directory.path()),
-        LONG,
-    )
-    .unwrap();
-    let deadline = Instant::now() + Duration::from_secs(30);
-    let exited = loop {
-        match child.try_wait().unwrap() {
-            Some(status) => break status,
-            None if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(20)),
-            None => panic!("the child did not exit"),
-        }
-    };
+    let mut child =
+        Child::spawn_with_grace(Parent::test_owner(), &mut this_role_program("fails"), LONG)
+            .unwrap();
+    let [failing] = Marks::new(child.take_stdout().unwrap()).pids(["failing"]);
+    // Unreaped until its owner looks: its pid is its own.
+    ended(&pidfd(failing));
+    let exited = child.try_wait().unwrap().unwrap();
     assert_eq!(exited.code(), Some(FAILED));
     assert_eq!(child.stop().unwrap(), Ending::ExitedBefore(exited));
 }
 
 #[test]
 fn a_cancelled_tool_ends_its_child_and_answers_cancelled() {
-    let directory = tempfile::tempdir().unwrap();
-    let mut tool = this_binary("tool", directory.path()).spawn().unwrap();
-    published_pid(directory.path().join("sleeper"));
+    let mut tool = this_role("tool").spawn().unwrap();
+    let mut marks = Marks::new(tool.stdout.take().unwrap());
+    assert_eq!(marks.next(), "started");
     rustix::process::kill_process(
         rustix::process::Pid::from_child(&tool),
         rustix::process::Signal::TERM,
     )
     .unwrap();
-    assert!(tool.wait().unwrap().success());
     assert_eq!(
-        std::fs::read_to_string(directory.path().join("answer")).unwrap(),
+        marks.next(),
         format!("cancelled within its grace by {:?}", Some(libc::SIGTERM))
     );
+    assert!(tool.wait().unwrap().success());
 }
 
 #[test]
@@ -490,6 +470,7 @@ fn a_listing_that_fails_during_the_grace_keeps_the_grace() {
     let mut term = group.leader().stderr.take().unwrap();
     let mut release = group.leader().stdin.take().unwrap();
     let [_, descendant] = marks.pids(["leader", "descendant"]);
+    let descendant = pidfd(descendant);
     let released = AtomicBool::new(false);
     let failed = AtomicUsize::new(0);
     let (listing_failed, a_listing_failed) = std::sync::mpsc::channel();
@@ -499,9 +480,7 @@ fn a_listing_that_fails_during_the_grace_keeps_the_grace() {
         let released = &released;
         let releaser = scope.spawn(move || {
             signalled(&mut term);
-            a_listing_failed
-                .recv_timeout(Duration::from_secs(30))
-                .unwrap();
+            a_listing_failed.recv().unwrap();
             std::io::Write::write_all(&mut release, b"r").unwrap();
             assert_eq!(marks.next(), "released");
             released.store(true, Ordering::SeqCst);
@@ -527,7 +506,7 @@ fn a_listing_that_fails_during_the_grace_keeps_the_grace() {
         ),
         "{answer:?}"
     );
-    ended(descendant, "the released descendant");
+    ended(&descendant);
 }
 
 #[test]
@@ -535,6 +514,7 @@ fn a_listing_that_fails_to_the_graces_bound_is_answered_with_the_kill() {
     let mut group = Group::start(&mut this_role("leaves-one-ignoring-sigterm")).unwrap();
     let [_, descendant] =
         Marks::new(group.leader().stdout.take().unwrap()).pids(["leader", "descendant"]);
+    let descendant = pidfd(descendant);
     // A grace that is spent at once, and no listing that succeeds.
     let answer = group
         .end_listing(None, Duration::ZERO, |_| {
@@ -553,7 +533,7 @@ fn a_listing_that_fails_to_the_graces_bound_is_answered_with_the_kill() {
         other => panic!("{other:?}"),
     }
     // Only the SIGKILL ends the descendant, which ignores SIGTERM.
-    ended(descendant, "the descendant");
+    ended(&descendant);
 }
 
 #[test]

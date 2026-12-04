@@ -15,8 +15,7 @@ clap = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 
 [dev-dependencies]
-rustix = { workspace = true, features = ["process"] }
-tempfile = { workspace = true }
+rustix = { workspace = true, features = ["event", "pipe", "process"] }
 
 [[test]]
 name = "ending"

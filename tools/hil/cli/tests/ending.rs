@@ -1,41 +1,45 @@
-//! The tool's process group outlives no ending of the tool, through the
-//! built `cargo hil` itself. This test binary is the runner of the cases
-//! and, under [`DIRECTORY`], the `cargo` the tool runs (`CARGO`): it answers
-//! `metadata` with one scenario and, as `run`, is the scenario, which
-//! leaves a descendant. No check depends on how long anything took: a wait
-//! for a process to publish or to be gone is bounded only so that a fault
-//! fails the case instead of hanging it.
+//! The tool's process group outlives no ending of the tool. This test
+//! binary routes the stub first in its `main`, as `cargo hil` does, so it
+//! is the runner of the cases and, under `--role`, the tool and its
+//! scenario. The tool installs the signal handlers and runs the scenario
+//! with [`oer_tools_hil_cli::owned`] and the grace `cargo hil run` gives
+//! it, as the binary does once it has found its checkout and the scenario;
+//! the scenario leaves a descendant. Both mark themselves on a pipe the
+//! case made and park until a signal ends them. The tool, the one process
+//! a case starts itself, is killed when the case's thread ends, so a
+//! runner that is killed leaves none: its stub then ends the scenario.
+//!
+//! No wait has a deadline: a wait for a mark is a blocking read, a wait for
+//! a process's end its pidfd, opened while the process parks. A fault
+//! hangs the case instead of failing it. No check depends on how long
+//! anything took.
 
-use oer_tools_os_process::deadline::Bound;
-use rustix::process::{Pid, Signal, kill_process, test_kill_process};
+use oer_tools_os_process::{Parent, Program, Stream, grace, stub::Role};
+use rustix::{
+    fd::OwnedFd,
+    process::{Pid, PidfdFlags, Signal, kill_process, pidfd_open},
+};
 use std::{
     ffi::OsString,
-    io::Write as _,
-    path::{Path, PathBuf},
+    io::{BufRead as _, Write as _},
+    path::PathBuf,
     process::ExitCode,
-    time::{Duration, Instant},
 };
-
-/// The directory of a case: set, this binary is the tool's `cargo`.
-const DIRECTORY: &str = "OER_HIL_CLI_ENDING_DIRECTORY";
-/// The bound on a wait for a process to publish something or to be gone.
-const PATIENCE: Duration = Duration::from_secs(30);
-/// How long the scenario and its descendant sleep at most.
-const AWHILE: Duration = Duration::from_secs(120);
-/// The one scenario the fake `cargo metadata` lists.
-const METADATA: &str = r#"{"packages":[{"name":"oer-hil-scenarios-ending","description":"ends with the tool","metadata":{"open-radio":{"hil-scenario":true}}}]}"#;
 
 type Checked = Result<(), String>;
 
-fn main() -> ExitCode {
+/// What starts a mark's line.
+const MARK: &str = "mark: ";
+
+fn main() -> Role<ExitCode> {
+    oer_tools_os_process::route(tool)
+}
+
+fn tool(parent: Parent) -> ExitCode {
     let mut arguments = std::env::args_os().skip(1);
-    let verdict = match std::env::var_os(DIRECTORY) {
-        Some(directory) => role(Path::new(&directory), arguments.next()),
-        None => return cases(arguments.collect()),
-    };
-    match verdict {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(_) => ExitCode::FAILURE,
+    match arguments.next() {
+        Some(first) if first == "--role" => role(parent, arguments.next(), arguments.next()),
+        first => cases(first.into_iter().chain(arguments).collect()),
     }
 }
 
@@ -64,11 +68,7 @@ fn cases(arguments: Vec<OsString>) -> ExitCode {
         if !filters.iter().all(|filter| name.contains(filter.as_str())) {
             continue;
         }
-        let verdict = match tempfile::tempdir() {
-            Ok(directory) => ending_the_tool_ends_its_scenario(directory.path(), signal),
-            Err(error) => Err(format!("no directory: {error}")),
-        };
-        report.push_str(&match &verdict {
+        report.push_str(&match ending_the_tool_ends_its_scenario(signal) {
             Ok(()) => format!("test {name} ... ok\n"),
             Err(why) => {
                 failed = failed.saturating_add(1);
@@ -86,95 +86,175 @@ fn cases(arguments: Vec<OsString>) -> ExitCode {
     }
 }
 
-/// This binary as the tool's `cargo` given `first`: `metadata`, `run` (the
-/// scenario) or `descendant`.
-fn role(directory: &Path, first: Option<OsString>) -> Checked {
-    match first.as_ref().and_then(|first| first.to_str()) {
-        Some("metadata") => std::io::stdout()
-            .lock()
-            .write_all(METADATA.as_bytes())
-            .map_err(|error| error.to_string()),
-        Some("run") => scenario(directory),
-        Some("descendant") => {
-            std::thread::sleep(AWHILE);
-            Ok(())
-        }
+/// This binary as `name`: `tool`, which `starter` started, `scenario` or
+/// `descendant`.
+fn role(parent: Parent, name: Option<OsString>, starter: Option<OsString>) -> ExitCode {
+    let played = match name.as_ref().and_then(|name| name.to_str()) {
+        Some("tool") => match dies_with(starter) {
+            Ok(()) => return the_tool(parent),
+            Err(why) => Err(why),
+        },
+        Some("scenario") => scenario(),
+        Some("descendant") => mark(&format!("descendant {}", std::process::id()))
+            .and_then(|()| -> Checked { parks() }),
         _ => Err("an unknown role".to_owned()),
+    };
+    match played {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(_) => ExitCode::FAILURE,
     }
 }
 
-/// The scenario: a descendant of its own, both published, then a sleep.
-fn scenario(directory: &Path) -> Checked {
+/// Be killed when the thread of `starter` that started this process ends;
+/// a starter that had gone before the ask is a failure.
+fn dies_with(starter: Option<OsString>) -> Checked {
+    let starter = starter
+        .as_ref()
+        .and_then(|starter| starter.to_str()?.parse::<i32>().ok())
+        .ok_or("no starter")?;
+    rustix::process::set_parent_process_death_signal(Some(Signal::KILL))
+        .map_err(|error| error.to_string())?;
+    match Pid::as_raw(rustix::process::getppid()) == starter {
+        true => Ok(()),
+        false => Err("the starter had gone".to_owned()),
+    }
+}
+
+/// The tool: its signal handlers, and the scenario run to its end in a
+/// group it owns, with the grace of `cargo hil run`; the scenario's exit
+/// code is its own.
+fn the_tool(parent: Parent) -> ExitCode {
+    let Ok(_signals) = oer_tools_os_process::install_signal_handlers() else {
+        return ExitCode::FAILURE;
+    };
+    let Ok(mut scenario) = role_program("scenario") else {
+        return ExitCode::FAILURE;
+    };
+    oer_tools_hil_cli::owned(parent, &mut scenario, grace::ENDS_A_STAND_SESSION)
+        .map_or(ExitCode::FAILURE, |ran| ran.code)
+}
+
+/// The scenario: a descendant of its own, both marked, then it parks.
+fn scenario() -> Checked {
     let mut descendant = std::process::Command::new(this_binary()?)
-        .arg("descendant")
-        .env(DIRECTORY, directory)
+        .args(["--role", "descendant"])
         .spawn()
         .map_err(|error| error.to_string())?;
-    let pids = format!("{} {}", std::process::id(), descendant.id());
-    std::fs::write(directory.join("pids.tmp"), pids).map_err(|error| error.to_string())?;
-    std::fs::rename(directory.join("pids.tmp"), directory.join("pids"))
-        .map_err(|error| error.to_string())?;
-    std::thread::sleep(AWHILE);
-    descendant.wait().map_err(|error| error.to_string())?;
-    Ok(())
+    mark(&format!("scenario {}", std::process::id()))?;
+    // It runs on: this does not wait for it.
+    descendant.try_wait().map_err(|error| error.to_string())?;
+    parks()
+}
+
+/// Wait for nothing: a parked role ends by a signal.
+fn parks() -> ! {
+    loop {
+        std::thread::park();
+    }
+}
+
+/// Write `text` as a mark on this process's stdout, in one write.
+fn mark(text: &str) -> Checked {
+    std::io::stdout()
+        .lock()
+        .write_all(format!("{MARK}{text}\n").as_bytes())
+        .map_err(|error| format!("mark: {error}"))
 }
 
 fn this_binary() -> Result<PathBuf, String> {
     std::env::current_exe().map_err(|error| format!("no current exe: {error}"))
 }
 
-/// `condition` within [`PATIENCE`].
-fn within(mut condition: impl FnMut() -> bool) -> bool {
-    let bound = Bound::after(Instant::now(), PATIENCE);
-    while !bound.has_passed(Instant::now()) {
-        if condition() {
-            return true;
-        }
-        std::thread::sleep(Duration::from_millis(20));
-    }
-    condition()
+/// This binary as the role `name`, as a program of the process crate, its
+/// stdout the tool's.
+fn role_program(name: &str) -> Result<Program, String> {
+    let mut program = Program::new(this_binary()?);
+    program
+        .args(["--role", name])
+        .stdin(Stream::null())
+        .stdout(Stream::inherit())
+        .stderr(Stream::null());
+    Ok(program)
 }
 
-fn pid(text: &str) -> Result<Pid, String> {
-    text.parse::<i32>()
+/// The pidfd of `pid`, which a mark says parks.
+fn watch(pid: u32) -> Result<OwnedFd, String> {
+    let pid = i32::try_from(pid)
         .ok()
         .and_then(Pid::from_raw)
-        .ok_or_else(|| format!("not a pid: {text}"))
+        .ok_or_else(|| format!("not a pid: {pid}"))?;
+    pidfd_open(pid, PidfdFlags::empty()).map_err(|error| format!("pidfd of {pid:?}: {error}"))
 }
 
-/// Start the built tool on the fake scenario, wait for the scenario and its
-/// descendant, end the tool with `signal` and require that both are gone.
-fn ending_the_tool_ends_its_scenario(directory: &Path, signal: Signal) -> Checked {
-    let mut tool = std::process::Command::new(env!("CARGO_BIN_EXE_oer-tools-hil-cli"))
-        .args(["run", "ending"])
-        .env("CARGO", this_binary()?)
-        .env(DIRECTORY, directory)
-        .stdout(std::process::Stdio::null())
+/// Wait until the process of `pidfd` has exited.
+fn ended(pidfd: &OwnedFd) -> Checked {
+    loop {
+        let mut fds = [rustix::event::PollFd::new(
+            pidfd,
+            rustix::event::PollFlags::IN,
+        )];
+        match rustix::event::poll(&mut fds, None) {
+            Ok(_) => return Ok(()),
+            Err(rustix::io::Errno::INTR) => {}
+            Err(error) => return Err(format!("poll: {error}")),
+        }
+    }
+}
+
+/// Start the tool on the scenario, read the marks of the scenario and its
+/// descendant, end the tool with `signal` and wait until both are gone.
+fn ending_the_tool_ends_its_scenario(signal: Signal) -> Checked {
+    let (marks, writes) = rustix::pipe::pipe_with(rustix::pipe::PipeFlags::CLOEXEC)
+        .map_err(|error| format!("pipe: {error}"))?;
+    let mut tool = std::process::Command::new(this_binary()?)
+        .args(["--role", "tool", &std::process::id().to_string()])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::from(writes))
         .stderr(std::process::Stdio::null())
         .spawn()
         .map_err(|error| error.to_string())?;
-    let published = directory.join("pids");
-    if !within(|| published.exists()) {
-        let killed = kill_process(pid(&tool.id().to_string())?, Signal::KILL);
-        let waited = tool.wait();
-        return Err(format!(
-            "the scenario did not publish its pids (the tool's kill: {killed:?}, its wait: \
-             {waited:?})"
-        ));
-    }
-    let pids = std::fs::read_to_string(&published)
-        .map_err(|error| error.to_string())?
-        .split(' ')
-        .map(pid)
-        .collect::<Result<Vec<_>, _>>()?;
-    kill_process(pid(&tool.id().to_string())?, signal).map_err(|error| error.to_string())?;
-    if !within(|| tool.try_wait().is_ok_and(|status| status.is_some())) {
-        return Err(format!("the tool outlived {signal:?}"));
-    }
-    for pid in pids {
-        if !within(|| test_kill_process(pid).is_err()) {
-            return Err(format!("{pid:?} outlived the tool ended by {signal:?}"));
+    let marked = (|| -> Result<[OwnedFd; 2], String> {
+        let mut lines = std::io::BufReader::new(std::fs::File::from(marks)).lines();
+        let mut scenario = None;
+        let mut descendant = None;
+        while scenario.is_none() || descendant.is_none() {
+            let line = lines
+                .next()
+                .ok_or("the marks ended")?
+                .map_err(|error| error.to_string())?;
+            let Some((name, pid)) = line
+                .strip_prefix(MARK)
+                .and_then(|mark| mark.split_once(' '))
+            else {
+                return Err(format!("not a mark: {line}"));
+            };
+            let pid = pid
+                .parse::<u32>()
+                .map_err(|_| format!("not a pid: {pid}"))?;
+            match name {
+                "scenario" => scenario = Some(watch(pid)?),
+                "descendant" => descendant = Some(watch(pid)?),
+                _ => return Err(format!("not a role: {name}")),
+            }
         }
+        match (scenario, descendant) {
+            (Some(scenario), Some(descendant)) => Ok([scenario, descendant]),
+            _ => Err("the scenario did not mark itself".to_owned()),
+        }
+    })();
+    let tool_pid = Pid::from_child(&tool);
+    let ending = match &marked {
+        // The tool is ended with `signal` once its scenario runs.
+        Ok(_) => kill_process(tool_pid, signal),
+        // A case that failed leaves nothing running.
+        Err(_) => kill_process(tool_pid, Signal::KILL),
+    };
+    let waited = tool.wait();
+    let marked = marked?;
+    ending.map_err(|error| format!("{signal:?}: {error}"))?;
+    waited.map_err(|error| format!("the tool: {error}"))?;
+    for pidfd in &marked {
+        ended(pidfd)?;
     }
     Ok(())
 }

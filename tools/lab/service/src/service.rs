@@ -352,14 +352,31 @@ struct Shared {
     /// monotonic span, which a change of the wall clock neither cuts nor
     /// stretches, and which a test moves itself.
     wait_clock: Arc<dyn WaitClock>,
-    /// A step a recovery worker takes once it published its confirmation,
-    /// before it returns: the tests order other threads against it.
-    #[cfg(test)]
-    published: Mutex<Option<Step>>,
+    /// What a recovery's worker does once it published its confirmation.
+    after_confirmation: AfterConfirmation,
 }
 
-#[cfg(test)]
-type Step = Arc<dyn Fn(&Recovery) + Send + Sync>;
+/// What a recovery's worker does once it published its confirmation,
+/// before it returns. The service's caller chooses it at
+/// [`Service::open`].
+pub enum AfterConfirmation {
+    /// The worker returns at once.
+    Returns,
+    /// The worker sends its recovery to the receiver in a [`Held`] and
+    /// returns once the receiver let the `Held` go (or is gone itself), so
+    /// the receiver orders its own work against the worker's return.
+    Reports(mpsc::Sender<Held>),
+}
+
+/// A recovery whose confirmation is published and whose worker waits, until
+/// this value is let go, before it returns.
+pub struct Held {
+    /// The recovery the worker confirmed.
+    pub recovery: Recovery,
+    /// The worker waits on this channel's other end, which hears nothing
+    /// but its close.
+    _release: mpsc::SyncSender<std::convert::Infallible>,
+}
 
 struct Inner {
     scheduler: Scheduler,
@@ -434,13 +451,16 @@ impl Service {
     /// the stand's stateful resources `stand`: leases it held end as
     /// abandoned, and every resource left without a confirmed end state is
     /// recovered before it is granted. `clock` is its wall time, which its
-    /// records name; `wait_clock` bounds its waits for recoveries.
+    /// records name; `wait_clock` bounds its waits for recoveries, and
+    /// `after_confirmation` is what each recovery's worker does once it
+    /// published its confirmation.
     pub fn open(
         arbiter: oer_tools_lab_arbiter::Arbiter,
         stand: Vec<String>,
         drivers: Arc<dyn Drivers>,
         clock: Clock,
         wait_clock: Arc<dyn WaitClock>,
+        after_confirmation: AfterConfirmation,
     ) -> oer_tools_lab_arbiter::Result<Self> {
         let state_path = arbiter.state_path();
         let history_path = arbiter.history_path();
@@ -475,8 +495,7 @@ impl Service {
                 history_path,
                 arbiter,
                 wait_clock,
-                #[cfg(test)]
-                published: Mutex::new(None),
+                after_confirmation,
             }),
         };
         {
@@ -1226,8 +1245,7 @@ impl Service {
                 driver.recovered(&mut inner, &running, lease, confirmation);
             }
             drop(driving);
-            #[cfg(test)]
-            driver.published(&running);
+            driver.published(running);
         });
         let service = self.clone();
         std::thread::spawn(move || {
@@ -1307,12 +1325,25 @@ impl Service {
         }
     }
 
-    /// The test's step after a recovery worker published its confirmation.
-    #[cfg(test)]
-    fn published(&self, recovery: &Recovery) {
-        let step = lock(&self.shared.published).clone();
-        if let Some(step) = step {
-            step(recovery);
+    /// A recovery worker's step once it published its confirmation of
+    /// `recovery`, before it returns.
+    fn published(&self, recovery: Recovery) {
+        let AfterConfirmation::Reports(reports) = &self.shared.after_confirmation else {
+            return;
+        };
+        let (release, released) = mpsc::sync_channel(0);
+        // A receiver that is gone hears no report and holds no worker: the
+        // worker returns.
+        if reports
+            .send(Held {
+                recovery,
+                _release: release,
+            })
+            .is_ok()
+        {
+            // Nothing is ever sent: the receive returns when the `Held` is
+            // let go.
+            let Err(mpsc::RecvError) = released.recv();
         }
     }
 

@@ -37,13 +37,12 @@ pub const ENDS_A_STAND_SESSION: Grace = RELEASES_ON_SIGTERM.above(Duration::from
 /// of a lease).
 pub const RUNS_A_SESSION_ENDER: Grace = ENDS_A_STAND_SESSION.above(Duration::from_secs(5));
 
-/// A grace spent at once, for this crate's tests of a kill.
 #[cfg(test)]
-pub(crate) const SPENT: Grace = Grace(Duration::ZERO);
-
-#[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+
+    /// A grace spent at once, for this crate's tests of a kill.
+    pub(crate) const SPENT: Grace = Grace(Duration::ZERO);
 
     #[test]
     fn each_rung_holds_the_one_beneath_it_and_its_margin() {
