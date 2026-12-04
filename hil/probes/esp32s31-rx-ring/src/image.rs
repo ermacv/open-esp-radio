@@ -1133,10 +1133,7 @@ oer_protocols_hil_agent::image_keys! {
 }
 
 /// What the receiver announces in its Hello.
-const IMAGE: oer_hil_agent::Image = oer_hil_agent::Image {
-    keys: KEYS,
-    maximum_payload_bytes: service::MAXIMUM_PAYLOAD_BYTES,
-};
+const IMAGE: oer_hil_agent::Image = oer_hil_agent::Image { keys: KEYS };
 
 /// The console's state: only the console's task touches it.
 static WRITER: static_cell::ConstStaticCell<oer_hil_agent::Writer> =
@@ -1160,6 +1157,13 @@ pub(crate) enum Answer {
     Resetting(service::Resetting),
     LevelWaited(service::LevelWaited),
     LevelRestarted(service::LevelRestarted),
+    RestoreTable(service::RestoreTable),
+}
+
+impl From<service::RestoreTable> for Answer {
+    fn from(answer: service::RestoreTable) -> Self {
+        Self::RestoreTable(answer)
+    }
 }
 
 impl From<service::LevelRestarted> for Answer {
@@ -1288,6 +1292,7 @@ impl oer_hil_agent::serve::Answer for Answer {
             Self::Resetting(answer) => frame.write(answer),
             Self::LevelWaited(answer) => frame.write(answer),
             Self::LevelRestarted(answer) => frame.write(answer),
+            Self::RestoreTable(answer) => frame.write(answer),
         }
     }
 }
@@ -1788,6 +1793,9 @@ fn refuse(
 ) {
     match request {
         ReceiverCommand::RegistrationWaits(_) => answer(identity, book.registration()),
+        ReceiverCommand::RestoreFields(_) => {
+            answer(identity, service::RestoreTable::Refused(Refusal::NotBuilt));
+        }
         ReceiverCommand::SnapshotUp(_) => {
             answer(identity, service::SnapshotPage::Refused(refusal));
         }
@@ -2822,6 +2830,9 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
                     }
                 };
                 match other {
+                    ReceiverCommand::RestoreFields(_) => {
+                        answer(id, service::RestoreTable::Refused(Refusal::NotBuilt));
+                    }
                     ReceiverCommand::Expect(expect) => {
                         sender = Some(expect.sender);
                         answer(id, service::Expecting::Expecting);
