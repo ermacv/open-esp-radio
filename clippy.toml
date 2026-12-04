@@ -448,8 +448,10 @@ disallowed-macros = [
 
 # A level is a guard (CLAUDE.md): a guard is never forgotten, and
 # `ManuallyDrop` is forgetting's other spelling. One owner: a `RefCell` is a
-# state several hands enter. A site the rules allow says so at its unsafe home
-# (`allow(clippy::disallowed_types, reason = …)`), as a method's home does.
+# state several hands enter. A site the rules allow expects the lint at its
+# unsafe home (`expect(clippy::disallowed_types, reason = …)`), as a method's
+# home does; a site of debt expects it at the site, naming the step that
+# removes it.
 disallowed-types = [
     { path = "core::mem::ManuallyDrop", reason = "A level is a guard: a guard is never forgotten" },
     { path = "core::cell::RefCell", reason = "One owner: a state has one owner, which holds it by `&mut`" },
