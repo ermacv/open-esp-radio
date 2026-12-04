@@ -152,11 +152,11 @@ pub struct PhyTxIqInitOutcome {
 mod tests {
     use super::{PhyTxIqCoefficientKind, txiq_coefficient};
 
-    /// The TX-IQ coefficients are bounded to ±31 (the gain) and ±63 (the
+    /// The TX-IQ coefficients are held to ±31 (the gain) and ±63 (the
     /// phase), each bound kept and the next value past it brought back.
     /// SOURCE: libphy `phy_txiq_cover`.
     #[test]
-    fn the_coefficients_stop_at_their_bounds() {
+    fn the_coefficients_stop_at_their_limits() {
         for (value, gain, phase) in [
             (31, 31, 31),
             (32, 31, 32),
