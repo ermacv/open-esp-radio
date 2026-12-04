@@ -106,9 +106,7 @@ fails it, and so does a stale entry.
 | | `layers.rs` `hal_code_that_decides_is_listed_and_only_shrinks` (`HAL_DECISIONS`) | build |
 | Air formats | `layers.rs`: `raw_byte_access_in_protocols_is_listed_and_only_shrinks`, `the_strict_codecs_depend_on_oer_wire_and_on_the_ieee802_wire_alone`; the lint `host_endian_bytes` | build |
 | | That each field names its clause | review |
-| Tests | `hermetic_tests.rs`, under `tools/` and `hil/`: `test_code_creates_no_file_and_reaches_no_shared_state_time_program_or_network` (the marks of a file the test creates, process-wide state, real time, a program but the own binary and the pinned toolchain's, the network, and a `cfg(test)` path in production code, in `EXCEPTIONS`, which only shrinks) and `no_member_takes_tempfile_for_its_tests_but_a_listed_one` (`TEMPFILE_DEV_DEPENDENCIES`, which only shrinks) | build |
-| | What the scan misses ([layer tests](../tools/test/layers/README.md#hermetic-tests)); the tests of `chips/`, `portable/` and `protocols/`; that a test checks behaviour and takes its time from `oer-portable-time-virtual` | review |
-| | A verdict that depends on the runner's identity, or on the order of tests: the executor's runs as root and unprivileged, twice, at the default thread count and at 1; CI's `host` job once, unprivileged | review |
+| Tests | That a test is hermetic (no file it creates, no program it starts but the package's own binary and the pinned toolchain's), checks behaviour and takes its time from `oer-portable-time-virtual` | review |
 | Generated files | The build scripts' outputs, made at every build | build |
 | | The PAC (`generated.rs`) and `dma-window.x` against the model: `tools/registers/generate/tests/committed_outputs.rs` renders them and fails on a difference | build |
 | Sources | `effective_licenses.rs`: the license of every crate an Apache consumer reaches | build |
