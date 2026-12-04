@@ -1,4 +1,4 @@
-//! Install `cargo stand` as a prebuilt tool from `main`, and the LAB
+//! Install `cargo stand` as a prebuilt tool from [`BRANCH`], and the LAB
 //! service (`oer-tools-lab-service`) as two systemd user units: `oer-lab.socket`
 //! holds the service's socket and hands it over, `oer-lab.service` runs the
 //! service.
@@ -20,7 +20,7 @@
 //! first: a rebuild after every edit of a stand package, unavailable while
 //! that code does not compile, and six checkouts on six commits writing the
 //! one shared arbiter state with six different binaries. `cargo stand
-//! install` builds the `oer-tools-lab-cli` of `origin/main` once, beside its
+//! install` builds the `oer-tools-lab-cli` of `origin/clean-architecture` once, beside its
 //! own clone, and installs `oer-tools-lab-cli` on the user's PATH: a wrapper that runs
 //! that binary against the caller's checkout (`--root` is the caller's Git
 //! top level, so owners and local paths stay the caller's).
@@ -39,6 +39,8 @@ const BINARY: &str = "stand";
 /// The LAB service's package and binary.
 const SERVICE_PACKAGE: &str = "oer-tools-lab-service";
 const SERVICE_BINARY: &str = "oer-tools-lab-service";
+/// The branch of `origin` the tool and the service are built from.
+const BRANCH: &str = "clean-architecture";
 
 fn home() -> Result<PathBuf> {
     std::env::var_os("HOME")
@@ -192,7 +194,7 @@ pub fn wrapper(binary: &Path, fallback_root: &Path) -> String {
     )
 }
 
-/// Build `main` into the tool's directory and install it; Git, Cargo and
+/// Build [`BRANCH`] into the tool's directory and install it; Git, Cargo and
 /// `systemctl` start under `parent`.
 pub fn run(parent: oer_tools_os_process::Parent, ctx: &Checkout) -> Result<()> {
     let tool = tool_directory()?;
@@ -222,7 +224,7 @@ pub fn run(parent: oer_tools_os_process::Parent, ctx: &Checkout) -> Result<()> {
     process::run(
         parent,
         oer_tools_repository_checkout::git::command(&source)
-            .args(["fetch", "--quiet", "origin", "main"]),
+            .args(["fetch", "--quiet", "origin", BRANCH]),
     )?;
     let commit = String::from_utf8(
         process::capture(
@@ -295,7 +297,7 @@ pub fn run(parent: oer_tools_os_process::Parent, ctx: &Checkout) -> Result<()> {
     }
     fs::write(tool.join("installed-commit"), &commit)?;
     println!(
-        "installed oer-tools-lab-cli from main {short} ({})",
+        "installed oer-tools-lab-cli from {BRANCH} {short} ({})",
         script.display()
     );
     install_service(parent, &service, &source)
