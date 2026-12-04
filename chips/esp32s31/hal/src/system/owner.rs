@@ -178,6 +178,12 @@ pub trait SharedPhyAccess: sealed::SharedPhyAccess {
         bb_ops::stop_power_detector_tone(&mut phy_blocks_mut(self).phy_baseband_config_oracle);
     }
 
+    /// The complete pinned libphy `phy_stop_tx_tone_new` leaf: both tone
+    /// paths off, the DAC scale and the TX gain compensation untouched.
+    fn stop_calibration_tone_paths(&mut self) {
+        bb_ops::stop_calibration_tone_paths(&mut phy_blocks_mut(self).phy_baseband_config_oracle);
+    }
+
     fn trigger_tx_dc_measurement(&mut self) {
         bb_ops::trigger_tx_dc_measurement(&mut phy_blocks_mut(self).phy_baseband_config_oracle);
     }

@@ -17,20 +17,10 @@ mod procedure;
 pub(crate) use procedure::rx_iq_init;
 #[cfg(test)]
 pub(crate) use procedure::{
-    RX_IQ_ADJUSTED_TX_BOUND, RX_IQ_COVER_BOUND, RX_IQ_DATA_BOUND, RX_IQ_ESTIMATE_BOUND,
-    RX_IQ_GAIN_BOUND, RX_IQ_INIT_BOUND, RX_IQ_RF_CALIBRATION_BOUND, rx_iq_adjusted_tx, rx_iq_cover,
-    rx_iq_data, rx_iq_gain, rx_iq_mismatch, rx_iq_rf_calibration, rx_iq_total_power,
+    RX_IQ_COVER_BOUND, RX_IQ_DATA_BOUND, RX_IQ_ESTIMATE_BOUND, RX_IQ_GAIN_BOUND, RX_IQ_INIT_BOUND,
+    RX_IQ_RF_CALIBRATION_BOUND, rx_iq_cover, rx_iq_data, rx_iq_gain, rx_iq_mismatch,
+    rx_iq_rf_calibration, rx_iq_total_power,
 };
-
-const fn channel_to_frequency(channel: u16) -> u16 {
-    if channel > 14 {
-        channel
-    } else if channel == 14 {
-        2484
-    } else {
-        2407_u16.wrapping_add(channel.wrapping_mul(5))
-    }
-}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyRxIqMismatchSnapshot {
@@ -76,23 +66,10 @@ pub fn rxiq_mismatch(exponent: u8, snapshot: PhyRxIqMismatchSnapshot) -> [i8; 2]
     ]
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct PhyRxIqAdjustedTxParameters {
-    pub coefficient: u16,
-    pub current_channel: u16,
-    pub current_temperature: u16,
-    pub calibration_temperature: u16,
-    pub calibration_dcode: [u8; 2],
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct PhyRxIqAdjustedTxOutcome {
-    pub coefficient: [i8; 2],
-    pub external_dcode: bool,
-    pub observed_dcode: [u8; 2],
-}
-
-fn decode_txiq_coefficient(value: u16) -> [i8; 2] {
+/// The loopback TX-IQ word (the vendor's `LB_TXIQ`, `phy_param+230`)
+/// decoded as ROM `phy_get_iq_value` decodes it: the gain its six-bit
+/// signed field at bit 7, the phase its seven-bit signed field at bit 0.
+pub(crate) fn decode_txiq_coefficient(value: u16) -> [i8; 2] {
     let gain = (((value >> 7) & 0x3f) as u8) as i8;
     let gain = if gain & 0x20 != 0 {
         gain.wrapping_sub(0x40)
@@ -106,54 +83,6 @@ fn decode_txiq_coefficient(value: u16) -> [i8; 2] {
         phase
     };
     [gain, phase]
-}
-
-/// Exact non-I/O arithmetic from `phy_get_txiq_set`.
-pub fn adjusted_txiq_coefficient(
-    parameters: PhyRxIqAdjustedTxParameters,
-    observed_dcode: [u8; 2],
-) -> [i8; 2] {
-    let mut coefficient = decode_txiq_coefficient(parameters.coefficient);
-    let temperature_delta = parameters
-        .current_temperature
-        .wrapping_sub(parameters.calibration_temperature) as i16;
-    let absolute_temperature =
-        crate::calibration::math::absolute_temperature(i32::from(temperature_delta)) as i32;
-    let temperature_correction = if absolute_temperature < 20 {
-        temperature_delta / -3
-    } else {
-        ((i32::from(temperature_delta) / absolute_temperature) * 3
-            - i32::from(temperature_delta) / 2) as i16
-    };
-    let second_low = i32::from(observed_dcode[1])
-        .wrapping_sub(i32::from(parameters.calibration_dcode[1]))
-        .wrapping_mul(3);
-    let second_high = i32::from(observed_dcode[1] >> 3)
-        .wrapping_sub(i32::from(parameters.calibration_dcode[1] >> 3))
-        .wrapping_mul(9);
-    let first = if absolute_temperature > 19 {
-        i32::from(observed_dcode[0] >> 3)
-            .wrapping_sub(i32::from(parameters.calibration_dcode[0] >> 3))
-            .wrapping_mul(6)
-            .wrapping_add(
-                i32::from(parameters.calibration_dcode[0])
-                    .wrapping_sub(i32::from(observed_dcode[0])),
-            )
-    } else {
-        0
-    };
-    let frequency =
-        (i32::from(0x985_u16) - i32::from(channel_to_frequency(parameters.current_channel))) / 5;
-    let phase = i32::from(
-        frequency
-            .wrapping_add(i32::from(coefficient[1]))
-            .wrapping_add(second_low)
-            .wrapping_add(second_high)
-            .wrapping_add(i32::from(temperature_correction))
-            .wrapping_add(first) as i16,
-    );
-    coefficient[1] = crate::calibration::math::saturate_signed(phase, 60, -60) as i8;
-    coefficient
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -219,7 +148,10 @@ pub struct PhyRxIqDataOutcome {
 pub struct PhyRxIqGainParameters {
     pub pbus_rx_path_value: u8,
     pub channel_6_dcode: [u8; 2],
-    pub adjusted_tx: PhyRxIqAdjustedTxParameters,
+    /// The loopback TX-IQ word the search writes before its first tone:
+    /// the vendor's `LB_TXIQ` (`phy_param+230`), what TX-IQ's loopback
+    /// calibration stored.
+    pub loopback_tx_iq: u16,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -267,7 +199,8 @@ pub struct PhyRxIqInitParameters {
     pub pbus_rx_path_value: u8,
     pub capacitance: [u8; 6],
     pub channel_6_dcode: [u8; 2],
-    pub adjusted_tx: PhyRxIqAdjustedTxParameters,
+    /// As [`PhyRxIqGainParameters::loopback_tx_iq`].
+    pub loopback_tx_iq: u16,
     pub coefficients: [u16; 4],
 }
 

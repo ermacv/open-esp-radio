@@ -24,14 +24,12 @@ use oer_chips_esp32s31_hal::types::TxIqMismatchPolarity;
 const TXIQ_COVER_ITERATIONS: u8 = 7;
 
 mod procedure;
-pub(crate) use procedure::{
-    Dcodes, TX_CAP_BYTE, read_dcodes, tx_iq_init, tx_iq_loopback, write_external_dcodes,
-};
 #[cfg(test)]
 pub(crate) use procedure::{
-    TX_IQ_CALIBRATION_BOUND, TX_IQ_COVER_BOUND, TX_IQ_INIT_BOUND, TX_IQ_LINEAR_POWER_BOUND,
-    TX_IQ_LOOPBACK_BOUND, TX_IQ_MIS_POWER_BOUND,
+    Dcodes, TX_IQ_CALIBRATION_BOUND, TX_IQ_COVER_BOUND, TX_IQ_INIT_BOUND, TX_IQ_LINEAR_POWER_BOUND,
+    TX_IQ_LOOPBACK_BOUND, TX_IQ_MIS_POWER_BOUND, read_dcodes,
 };
+pub(crate) use procedure::{TX_CAP_BYTE, tx_iq_init, tx_iq_loopback, write_external_dcodes};
 #[cfg(test)]
 pub(crate) use procedure::{tx_iq_calibration, tx_iq_cover, tx_iq_linear_power, tx_iq_mis_power};
 

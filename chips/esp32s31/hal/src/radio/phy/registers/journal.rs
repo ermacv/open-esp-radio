@@ -1938,6 +1938,73 @@ impl TransmitEvent {
     }
 }
 
+/// One write of the calibration tone's words a run made, read from its
+/// journal: what a tone's start and stop write, and nothing else. The
+/// tone's two paths' arms, its stop field, the TX gain compensation's two
+/// words and the DAC scale's two fields.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ToneEvent {
+    /// A write of the first tone path's control: its arm.
+    Path0 {
+        /// The arm.
+        armed: bool,
+    },
+    /// A write of the second tone path's control: its arm.
+    Path1 {
+        /// The arm.
+        armed: bool,
+    },
+    /// A write of the tone's stop field.
+    Stop(u8),
+    /// A write of the TX gain compensation's first word, whole.
+    Compensation(u32),
+    /// A write of the TX gain compensation's second word, whole.
+    CompensationAux(u32),
+    /// A write of the DAC scale's word: its two scale fields.
+    DacScale {
+        /// The field at bits 16 to 23.
+        high: u8,
+        /// The field at bits 8 to 15.
+        low: u8,
+    },
+}
+
+impl ToneEvent {
+    /// The tone events of `accesses`, in their order.
+    pub fn of(accesses: &[oer_portable_mmio::journal::Access]) -> Vec<Self> {
+        use oer_portable_mmio::journal::Direction;
+        use pac::fe::{
+            dac_scale_control as dac, front_end_and_tone_stop_control as stop,
+            tone_path_0_control as path_0, tone_path_1_control as path_1,
+            tx_gain_compensation as compensation, tx_gain_compensation_aux as compensation_aux,
+        };
+        let field = |value: u32, mask: u32| (value & mask) >> mask.trailing_zeros();
+        accesses
+            .iter()
+            .filter(|access| access.block == "fe" && access.direction == Direction::Write)
+            .filter_map(|access| {
+                let value = access.value;
+                Some(match access.offset {
+                    path_0::OFFSET => Self::Path0 {
+                        armed: value & path_0::TONE_ENABLE_OR_ARM_MASK != 0,
+                    },
+                    path_1::OFFSET => Self::Path1 {
+                        armed: value & path_1::TONE_ENABLE_OR_ARM_MASK != 0,
+                    },
+                    stop::OFFSET => Self::Stop(field(value, stop::BITS_0_1_OPAQUE_MASK) as u8),
+                    compensation::OFFSET => Self::Compensation(value),
+                    compensation_aux::OFFSET => Self::CompensationAux(value),
+                    dac::OFFSET => Self::DacScale {
+                        high: field(value, dac::BITS_16_23_OPAQUE_MASK) as u8,
+                        low: field(value, dac::BITS_8_15_OPAQUE_MASK) as u8,
+                    },
+                    _ => return None,
+                })
+            })
+            .collect()
+    }
+}
+
 /// One write of the IQ calibrations' words a run made, read from its
 /// journal: either IQ correction word, with its two coefficients as their
 /// fields hold them (signed) and its two modes, or the first tone path's

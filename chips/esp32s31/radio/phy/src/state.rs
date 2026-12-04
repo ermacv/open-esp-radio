@@ -29,7 +29,7 @@ use crate::{
     },
     rx::gain::{PhyRxGainInitOutcome, PhyRxGainInitParameters},
     rx::gain_calibration::{PhyRxGainDcParameters, PhyRxGainTables},
-    rx::iq::{PhyRxIqAdjustedTxParameters, PhyRxIqInitOutcome, PhyRxIqInitParameters},
+    rx::iq::{PhyRxIqInitOutcome, PhyRxIqInitParameters},
     rx::saturation::PhyRxSaturation,
     tracking::calibration::{PhyCalibrationTrackingOutcome, PhyCalibrationTrackingParameters},
     tracking::i2c::{
@@ -1359,13 +1359,7 @@ impl PhyState {
             pbus_rx_path_value: self.config.pbus_rx_path,
             capacitance: self.wifi.tx_capacitance,
             channel_6_dcode: [self.common.dcode[2], self.common.dcode[3]],
-            adjusted_tx: PhyRxIqAdjustedTxParameters {
-                coefficient: self.wifi.tx_iq_coefficient,
-                current_channel: self.wifi.current_channel,
-                current_temperature: self.common.temperature as u16,
-                calibration_temperature: self.wifi.calibration_temperature as u16,
-                calibration_dcode: self.wifi.external_dcode,
-            },
+            loopback_tx_iq: self.wifi.tx_iq_coefficient,
             coefficients: self.wifi.rx_iq_coefficients,
         }
     }

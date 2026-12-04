@@ -686,8 +686,7 @@ pub(crate) struct Dcodes {
     pub(crate) codes: [u8; 2],
 }
 
-/// The D-codes' three field reads of `phy_txiq_cal_init` and
-/// `phy_get_txiq_set`: the source's select, then the selected source's
+/// The D-codes' three field reads of `phy_txiq_cal_init`: the source's select, then the selected source's
 /// two codes.
 ///
 /// # Errors

@@ -7,7 +7,7 @@
 use core::cell::{Cell, RefCell};
 
 use oer_chips_esp32s31_hal::radio::phy::registers::journal::{
-    AnalogCommand, ClockPairs, EstimatorControl, IqEvent, PbusCommand, TransmitEvent,
+    AnalogCommand, ClockPairs, EstimatorControl, IqEvent, PbusCommand, ToneEvent, TransmitEvent,
 };
 use oer_portable_time::Instant;
 
@@ -138,6 +138,36 @@ fn traced<A: Answers, T>(
     .expect("each memory holds its block's window");
     let marks = counter.marks.into_inner();
     (result, record, timeline(&log.accesses(), &marks))
+}
+
+/// As [`traced`], with the tone's writes of the run in their order.
+fn traced_tones<A: Answers, T>(
+    answers: A,
+    run: impl FnOnce(&Marking<'_>, &mut Hardware<'_, '_, A>, &mut PhyRecord) -> T,
+) -> (T, Vec<Step>, Vec<ToneEvent>) {
+    let mut log = JournalLog::new(answers);
+    let memories = RadioMemories::new(&mut log, 0);
+    let log = &log;
+    let length = || log.accesses().len();
+    let counter = Marking {
+        micros: Cell::new(0),
+        length: &length,
+        marks: RefCell::new(Vec::new()),
+    };
+    let mut record = PhyRecord::Clean;
+    let result = with_hardware(log, memories, |hardware| {
+        oer_chips_esp32s31_hal::radio::phy::temperature::acquire(hardware, || {})
+            .expect("TSENS is idle");
+        run(&counter, hardware, &mut record)
+    })
+    .expect("each memory holds its block's window");
+    let marks = counter.marks.into_inner();
+    let accesses = log.accesses();
+    (
+        result,
+        timeline(&accesses, &marks),
+        ToneEvent::of(&accesses),
+    )
 }
 
 /// The force test of `value` at `selector` on `path` as published.
@@ -1281,9 +1311,9 @@ mod receive {
     use super::*;
     use crate::record::{ExhaustedWait, Transaction};
     use crate::rx::iq::{
-        PhyRxIqAdjustedTxParameters, PhyRxIqCoverRequest, PhyRxIqDataRequest,
-        PhyRxIqGainParameters, PhyRxIqInitParameters, PhyRxIqRfCalibrationRequest, rx_iq_cover,
-        rx_iq_data, rx_iq_gain, rx_iq_init, rx_iq_rf_calibration, rx_iq_total_power,
+        PhyRxIqCoverRequest, PhyRxIqDataRequest, PhyRxIqGainParameters, PhyRxIqInitParameters,
+        PhyRxIqRfCalibrationRequest, rx_iq_cover, rx_iq_data, rx_iq_gain, rx_iq_init,
+        rx_iq_rf_calibration, rx_iq_total_power,
     };
     use oer_chips_esp32s31_hal::radio::phy::registers::journal::{
         EstimatorAnswers, EstimatorReady, SignalWords,
@@ -1561,7 +1591,15 @@ mod receive {
     /// stop's clear, both selectors, the first path armed; off, the same
     /// with the path disarmed and the stop's last value.
     fn tone(on: bool, step: u8) -> Vec<Step> {
-        let mut steps = std::vec![
+        if !on {
+            // SOURCE: ROM `phy_stop_tx_tone(1)`: the paths off, then the
+            // stop field; no selector is written.
+            return std::vec![
+                path_0(false, 0x80, step),
+                Step::Tx(TransmitEvent::ToneStop(3))
+            ];
+        }
+        std::vec![
             Step::Tx(TransmitEvent::ToneStop(0)),
             Step::Tx(TransmitEvent::ToneSelectors {
                 path_0: 0,
@@ -1572,11 +1610,174 @@ mod receive {
                 path_1: 0,
             }),
             path_0(on, 0x80, step),
-        ];
-        if !on {
-            steps.push(Step::Tx(TransmitEvent::ToneStop(3)));
+        ]
+    }
+
+    /// ROM `phy_start_tx_tone_step(1, …)`'s tone words: the stop field
+    /// zero, the DAC scale's two fields zero (the high, then the low, over
+    /// `scale`), the compensation's two words zero, the paths armed.
+    fn rom_start(scale: u8) -> [ToneEvent; 7] {
+        [
+            ToneEvent::Stop(0),
+            ToneEvent::DacScale {
+                high: 0,
+                low: scale,
+            },
+            ToneEvent::DacScale { high: 0, low: 0 },
+            ToneEvent::Compensation(0),
+            ToneEvent::CompensationAux(0),
+            ToneEvent::Path0 { armed: true },
+            ToneEvent::Path1 { armed: false },
+        ]
+    }
+
+    /// ROM `phy_stop_tx_tone(1)`'s: the paths off, the stop field three,
+    /// the DAC scale's two fields 0xff; the compensation not written.
+    const ROM_STOP: [ToneEvent; 5] = [
+        ToneEvent::Path0 { armed: false },
+        ToneEvent::Path1 { armed: false },
+        ToneEvent::Stop(3),
+        ToneEvent::DacScale { high: 0xff, low: 0 },
+        ToneEvent::DacScale {
+            high: 0xff,
+            low: 0xff,
+        },
+    ];
+
+    /// libphy `phy_start_tx_tone_step_new(1, …)`'s: the stop field zero,
+    /// the compensation's two words zero, the paths armed; the DAC scale
+    /// not written.
+    const LIBRARY_START: [ToneEvent; 5] = [
+        ToneEvent::Stop(0),
+        ToneEvent::Compensation(0),
+        ToneEvent::CompensationAux(0),
+        ToneEvent::Path0 { armed: true },
+        ToneEvent::Path1 { armed: false },
+    ];
+
+    /// libphy `phy_stop_tx_tone_new`'s: the paths off, the stop field
+    /// three; neither the compensation nor the DAC scale written.
+    const LIBRARY_STOP: [ToneEvent; 3] = [
+        ToneEvent::Path0 { armed: false },
+        ToneEvent::Path1 { armed: false },
+        ToneEvent::Stop(3),
+    ];
+
+    /// `phy_rfcal_rxiq`'s tone is the ROM's start and stop pair, word for
+    /// word, and so on every way out: a cover's fault takes it down with
+    /// the same words. The compensation stays cleared after it.
+    #[test]
+    fn the_rf_calibration_s_tone_writes_the_rom_s_start_and_stop() {
+        for answers in [
+            estimating(0, SignalWords::Constant(words(259, 2))),
+            estimating_when(
+                EstimatorReady::Never,
+                0,
+                SignalWords::Constant(words(259, 2)),
+            ),
+        ] {
+            let (_, _, events) = traced_tones(answers, |counter, registers, record| {
+                rx_iq_rf_calibration::<RomShortDelay, _>(
+                    counter,
+                    registers,
+                    PhyRxIqRfCalibrationRequest {
+                        identity: 2,
+                        selector: 0x80,
+                        attenuation: 0x30,
+                        exponent: 14,
+                    },
+                    record,
+                    WaitSite::RxIqGain,
+                )
+            });
+            let mut expected = rom_start(0).to_vec();
+            expected.extend(ROM_STOP);
+            assert_eq!(events, expected);
         }
-        steps
+    }
+
+    /// `phy_set_rx_gain_cal_iq_new`: each pass's tone is the library's
+    /// start and stop pair, and the data's two RF calibrations are the
+    /// ROM's, the second's start over the first's stop's DAC scale. No
+    /// write restores the compensation: its next writer is the
+    /// registration's `ConfigureI2cTxRate`.
+    #[test]
+    fn the_gain_search_s_tones_write_the_library_s_and_the_rom_s_pairs() {
+        for (accumulator, passes) in [(0x0008_0000, 1), (0x0007_ff80, 2)] {
+            let (result, _, events) = traced_tones(
+                estimating(accumulator, SignalWords::Constant(words(259, 2))),
+                |counter, registers, record| {
+                    rx_iq_gain::<RomShortDelay, _>(
+                        counter,
+                        registers,
+                        PhyRxIqGainParameters {
+                            pbus_rx_path_value: 0x21,
+                            channel_6_dcode: [0x21, 0x1e],
+                            loopback_tx_iq: LOOPBACK,
+                        },
+                        record,
+                    )
+                },
+            );
+            result.expect("the search ends");
+            let mut expected = Vec::new();
+            for _ in 0..passes {
+                expected.extend(LIBRARY_START);
+                expected.extend(LIBRARY_STOP);
+            }
+            expected.extend(rom_start(0));
+            expected.extend(ROM_STOP);
+            expected.extend(rom_start(0xff));
+            expected.extend(ROM_STOP);
+            assert_eq!(events, expected, "{accumulator:#x}");
+        }
+    }
+
+    /// `phy_set_lb_txiq_new`: the loopback word's two fields written as
+    /// they are, the gain then the phase, before the first tone, with no
+    /// analog bus read anywhere in the search.
+    #[test]
+    fn the_gain_search_writes_the_loopback_word_and_reads_no_d_code() {
+        for (word, written) in [
+            (LOOPBACK, [(20, 0), (20, 53)]),
+            // 0x3b is -5, 0x45 is -59.
+            ((0x3b << 7) | 0x45, [(-5, 0), (-5, -59)]),
+        ] {
+            let (result, _, steps) = traced(
+                estimating(0x0008_0000, SignalWords::Constant(words(259, 2))),
+                |counter, registers, record| {
+                    rx_iq_gain::<RomShortDelay, _>(
+                        counter,
+                        registers,
+                        PhyRxIqGainParameters {
+                            pbus_rx_path_value: 0x21,
+                            channel_6_dcode: [0x21, 0x1e],
+                            loopback_tx_iq: word,
+                        },
+                        record,
+                    )
+                },
+            );
+            result.expect("the search ends");
+            assert_eq!(tx_coefficients(&steps), written, "{word:#x}");
+            let first_tone = steps
+                .iter()
+                .position(|step| {
+                    matches!(step, Step::Tx(TransmitEvent::TonePath0 { armed: true, .. }))
+                })
+                .expect("a tone");
+            let last_coefficient = steps
+                .iter()
+                .rposition(|step| matches!(step, Step::Iq(IqEvent::TxCorrection { .. })))
+                .expect("the coefficient is written");
+            assert!(last_coefficient < first_tone, "{word:#x}");
+            assert!(
+                !steps
+                    .iter()
+                    .any(|step| matches!(step, Step::Analog(AnalogCommand { written: None, .. }))),
+                "{word:#x}"
+            );
+        }
     }
 
     /// The tone's steps of `steps`.
@@ -1767,15 +1968,8 @@ mod receive {
         }
     }
 
-    const ADJUSTED: PhyRxIqAdjustedTxParameters = PhyRxIqAdjustedTxParameters {
-        // The gain 20 over the phase 53.
-        coefficient: 0x0a35,
-        current_channel: 6,
-        // No temperature's, D-code's or channel's adjustment.
-        current_temperature: 30,
-        calibration_temperature: 30,
-        calibration_dcode: [0, 0],
-    };
+    /// The loopback TX-IQ word: the gain 20 over the phase 53.
+    const LOOPBACK: u16 = 0x0a35;
 
     /// The loopback's seven gain forces of the receive search at the
     /// baseband gain `baseband`.
@@ -1794,7 +1988,7 @@ mod receive {
     /// `phy_set_rx_gain_cal_iq_new(0, …)`: the window's power is above 0xfff
     /// and at most 0x20000. Inside it one pass; below it a second pass
     /// 0x18 lower; above it a second pass at the baseband gain zero. The
-    /// first pass alone writes channel six's D-codes and the adjusted TX
+    /// first pass alone writes channel six's D-codes and the loopback TX
     /// coefficient, gain then phase; every pass ends with the tone's two
     /// forces and the power inside the tone; the data follows at the
     /// search's attenuation.
@@ -1819,7 +2013,7 @@ mod receive {
                         PhyRxIqGainParameters {
                             pbus_rx_path_value: 0x21,
                             channel_6_dcode: [0x21, 0x1e],
-                            adjusted_tx: ADJUSTED,
+                            loopback_tx_iq: LOOPBACK,
                         },
                         record,
                     )
@@ -1925,7 +2119,7 @@ mod receive {
                     PhyRxIqGainParameters {
                         pbus_rx_path_value: 0x21,
                         channel_6_dcode: [0x21, 0],
-                        adjusted_tx: ADJUSTED,
+                        loopback_tx_iq: LOOPBACK,
                     },
                     record,
                 )
@@ -1957,7 +2151,7 @@ mod receive {
                 PhyRxIqGainParameters {
                     pbus_rx_path_value: 0x21,
                     channel_6_dcode: [0x21, 0x1e],
-                    adjusted_tx: ADJUSTED,
+                    loopback_tx_iq: LOOPBACK,
                 },
                 record,
             )
@@ -2041,10 +2235,7 @@ mod receive {
                         pbus_rx_path_value: 0x21,
                         capacitance: [0x11, 0x12, 0x13, 0x14, 0x15, 0x16],
                         channel_6_dcode: [0x21, 0x1e],
-                        adjusted_tx: PhyRxIqAdjustedTxParameters {
-                            current_channel: 1,
-                            ..ADJUSTED
-                        },
+                        loopback_tx_iq: LOOPBACK,
                         coefficients: [0, 0xffff, 0x0080, 0x007f],
                     },
                     record,
@@ -2209,7 +2400,7 @@ mod receive {
                     pbus_rx_path_value: 0x21,
                     capacitance: [0x11, 0x12, 0x13, 0x14, 0x15, 0x16],
                     channel_6_dcode: [0x21, 0x1e],
-                    adjusted_tx: ADJUSTED,
+                    loopback_tx_iq: LOOPBACK,
                     coefficients: [0; 4],
                 },
                 record,
@@ -2237,7 +2428,7 @@ mod receive {
                         pbus_rx_path_value: 0x21,
                         capacitance: [0x11, 0x12, 0x93, 0x14, 0x15, 0x16],
                         channel_6_dcode: [0x21, 0x1e],
-                        adjusted_tx: ADJUSTED,
+                        loopback_tx_iq: LOOPBACK,
                         coefficients: [0; 4],
                     },
                     record,
