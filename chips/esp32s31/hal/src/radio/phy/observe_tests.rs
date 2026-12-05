@@ -1,7 +1,7 @@
 //! The probes' read-only observers of the restore slot's fields: each reads
 //! its own word and writes nothing.
 
-use oer_portable_mmio::journal::{Direction, JournalLog, Read};
+use oer_tools_test_journal::{Direction, JournalLog, Read};
 
 use crate::radio::phy::registers::journal::{RadioMemories, with_hardware};
 use crate::radio::phy::{baseband, rx_dco};

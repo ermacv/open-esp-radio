@@ -8,8 +8,8 @@ use core::cell::{Cell, RefCell};
 use oer_chips_esp32s31_hal::radio::phy::registers::journal::{
     AnalogCommand, ClockPairs, PbusCommand, TransmitEvent,
 };
-use oer_portable_mmio::journal::{Access, Answers, JournalLog};
 use oer_portable_time::Instant;
+use oer_tools_test_journal::{Access, Answers, JournalLog};
 
 use super::*;
 use crate::analog::pbus::{ForceTest, PbusPath, PbusPoint, Selector};

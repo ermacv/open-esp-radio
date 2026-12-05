@@ -13,8 +13,8 @@ use oer_chips_esp32s31_hal::radio::phy::{
         with_hardware,
     },
 };
-use oer_portable_mmio::journal::{Access, Answers, JournalLog};
 use oer_portable_time::Instant;
+use oer_tools_test_journal::{Access, Answers, JournalLog};
 
 use super::{
     Address, CHARGE_PUMP_BOUND, FilterDcapParameters, OPEN_I2C_POWER_BOUND,
@@ -128,7 +128,11 @@ fn on<A: Answers, T>(
         &Ticking,
         &mut oer_chips_esp32s31_hal::radio::domain::PhyHardware<
             '_,
-            oer_chips_esp32s31_hal::radio::phy::registers::journal::JournalPlacement<'_, A>,
+            oer_chips_esp32s31_hal::radio::phy::registers::journal::JournalPlacement<
+                '_,
+                A,
+                oer_tools_test_journal::Unmarked,
+            >,
         >,
         &mut PhyRecord,
     ) -> Result<T, PhyFault>,

@@ -11,8 +11,8 @@ use oer_chips_esp32s31_hal::radio::phy::{
     i2c::{Address, analog_i2c},
     registers::journal::{RadioMemories, ReadyAtOnce, with_hardware},
 };
-use oer_portable_mmio::journal::{Answers, JournalLog, compare_runs};
 use oer_portable_time::Instant;
+use oer_tools_test_journal::{Answers, JournalLog, compare_runs};
 
 use super::radio_lifecycle;
 use crate::{PhyConfig, PhyState, RomShortDelay};
@@ -146,7 +146,7 @@ fn todays_close_and_wake_run_end_to_end_on_the_journal() {
 #[test]
 fn two_runs_of_the_same_path_over_the_same_answers_make_the_same_journal() {
     let difference = compare_runs(
-        ready_at_once(),
+        ready_at_once,
         |log| {
             close_and_wake(log);
         },
@@ -166,7 +166,7 @@ fn the_comparison_names_the_first_access_where_two_paths_part() {
     wake(&mut log);
     let wake_first = log.accesses();
     let difference = compare_runs(
-        ready_at_once(),
+        ready_at_once,
         |log| {
             close_and_wake(log);
         },
@@ -174,8 +174,20 @@ fn the_comparison_names_the_first_access_where_two_paths_part() {
     )
     .expect("a close's first access is not a wake's");
     assert_eq!(difference.index, 0);
-    assert_eq!(difference.first, close_first.first().copied());
-    assert_eq!(difference.second, wake_first.first().copied());
+    assert_eq!(
+        difference.first,
+        close_first
+            .first()
+            .copied()
+            .map(oer_tools_test_journal::Entry::Access)
+    );
+    assert_eq!(
+        difference.second,
+        wake_first
+            .first()
+            .copied()
+            .map(oer_tools_test_journal::Entry::Access)
+    );
 }
 
 /// The front end's register update, lowered from the RF-init prefix to its
@@ -211,7 +223,7 @@ fn the_front_end_update_s_binding_writes_the_update() {
     };
     assert_eq!(
         compare_runs(
-            ready_at_once(),
+            ready_at_once,
             bound(PhyRfInitPrefixAction::ConfigureFrontEndRegisterUpdate),
             direct
         ),
@@ -241,8 +253,8 @@ mod analog_bus {
         },
     };
     use oer_chips_family_registers_analog_i2c::{AnalogField, FieldValue};
-    use oer_portable_mmio::journal::{Answers, JournalLog, compare_runs};
     use oer_portable_settle::Unsettled;
+    use oer_tools_test_journal::{Answers, JournalLog, compare_runs};
 
     use super::{Address, Stepping, analog_i2c};
     use crate::{
@@ -430,7 +442,7 @@ mod analog_bus {
                 let old = Cell::new(None);
                 let new = Cell::new(None);
                 let difference = compare_runs(
-                    answers(idle),
+                    || answers(idle),
                     |log| old.set(Some(today(log, case.request()))),
                     |log| {
                         let outcome = on_the_bus(log, case);

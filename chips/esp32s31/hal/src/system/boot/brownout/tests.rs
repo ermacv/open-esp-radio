@@ -9,8 +9,8 @@ use oer_chips_family_boot::{
     wait::{BootDeadline, BootWait, WaitFailure},
 };
 use oer_portable_clock::Clock;
-use oer_portable_mmio::journal::{Answers, JournalLog};
 use oer_portable_time::{Duration, Instant};
+use oer_tools_test_journal::{Answers, JournalLog};
 
 use super::{BROWNOUT_THRESHOLD, BrownoutLevel};
 use crate::peripherals::analog_bus::{

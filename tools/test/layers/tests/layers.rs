@@ -1007,18 +1007,15 @@ const ROLES: &[(&str, Role)] = &[
     ("hil/scenarios/aes", Role::Tool),
     ("hil/scenarios/radio-pair", Role::Tool),
     ("hil/scenarios/timer-facts", Role::Tool),
+    // The register journal's record, memories and comparison: the HAL's
+    // `test-support` names it for the device models it gives its own and
+    // the radio crates' tests.
+    ("tools/test/journal", Role::TestSupport),
 ];
 
 /// Roles fixed before their package exists, with what creates it. When the
 /// package joins the workspace its entry moves to [`ROLES`].
-const AWAITED_ROLES: &[(&str, Role, &str)] = &[(
-    // The register journal's record, memories and comparison: the HAL's
-    // `test-support` names it for the device models it gives its own and
-    // the radio crates' tests.
-    "tools/test/journal",
-    Role::TestSupport,
-    "tasks/600: the journal's record leaves portable/mmio",
-)];
+const AWAITED_ROLES: &[(&str, Role, &str)] = &[];
 
 /// Whether `path` is a package that [`ROLES`] must name.
 fn listed_role_required(path: &str) -> bool {

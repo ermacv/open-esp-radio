@@ -1,10 +1,10 @@
 //! The force test on the journal of register accesses: its endings and
 //! its observations.
 
-use oer_portable_mmio::journal::JournalLog;
 use oer_portable_settle::{Settle, SettleLimit, Unsettled};
 use oer_portable_time::Duration;
 use oer_portable_time_virtual::VirtualCounter;
+use oer_tools_test_journal::JournalLog;
 
 use super::{Fault, ForceTest, PbusPath, PbusPoint, Selector, force_test};
 use crate::radio::phy::registers::journal::{
@@ -51,7 +51,11 @@ fn on_journal<R>(
     force: impl FnOnce(
         &mut crate::radio::domain::PhyHardware<
             '_,
-            crate::radio::phy::registers::journal::JournalPlacement<'_, PbusAnswers>,
+            crate::radio::phy::registers::journal::JournalPlacement<
+                '_,
+                PbusAnswers,
+                oer_tools_test_journal::Unmarked,
+            >,
         >,
     ) -> R,
 ) -> R {
@@ -135,7 +139,7 @@ fn a_force_test_s_first_observation_is_its_wait_s_first_attempt() {
 
 #[test]
 fn each_point_reads_its_own_result_and_the_fifth_selector_one_for_both_paths() {
-    use oer_portable_mmio::journal::Read;
+    use oer_tools_test_journal::Read;
     // Every word answers an image of its own: a field read from it names
     // the word and its place in it.
     let answers = |read: &Read<'_>| {

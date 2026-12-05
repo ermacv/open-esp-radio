@@ -10,8 +10,12 @@ description = "Ownership and async HAL boundaries for the ESP32-S31 radio"
 [features]
 # Synthetic Wi-Fi observations and DMA bindings for explicit test builds.
 # The journal of register accesses, over which the PHY's operations run on
-# the host.
-test-support = ["oer-portable-riscv/test-support", "oer-portable-mmio/journal"]
+# the host, and the device models that answer its reads.
+test-support = [
+    "oer-portable-riscv/test-support",
+    "oer-portable-mmio/test-support",
+    "dep:oer-tools-test-journal",
+]
 
 [dependencies]
 oer-portable-clock = { path = "../../../portable/clock" }
@@ -28,6 +32,7 @@ oer-portable-mmio = { path = "../../../portable/mmio" }
 oer-chips-family-platform-interrupt-table = { path = "../../family/platform/interrupt-table" }
 oer-portable-riscv = { path = "../../../portable/riscv" }
 static_cell = { workspace = true }
+oer-tools-test-journal = { path = "../../../tools/test/journal", optional = true }
 bytemuck = { version = "1.25.2", default-features = false, features = ["derive", "min_const_generics", "zeroable_atomics", "zeroable_maybe_uninit"] }
 pin-project = "1.1.13"
 oer-chips-family-registers-analog-i2c = { path = "../../family/registers/analog-i2c" }
@@ -56,8 +61,9 @@ oer-tools-test-ui-cases = { path = "../../../tools/test/ui-cases" }
 oer-portable-bounded = { path = "../../../portable/bounded" }
 # What `test-support` gives the crate's own tests: a package's tests build
 # alone, not through a feature another package unifies into the workspace.
-oer-portable-mmio = { path = "../../../portable/mmio", features = ["journal"] }
+oer-portable-mmio = { path = "../../../portable/mmio", features = ["test-support"] }
 oer-portable-riscv = { path = "../../../portable/riscv", features = ["test-support"] }
+oer-tools-test-journal = { path = "../../../tools/test/journal" }
 serde_json = "=1.0.151"
 tempfile = "=3.27.0"
 

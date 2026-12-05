@@ -6,8 +6,8 @@ use oer_chips_esp32s31_hal::radio::phy::registers::journal::{
     HostIdle, PbusAnswers, PbusEnd, PbusTableEntry, RadioMemories, WifiBasebandEnabled,
     group_boundary_accesses, with_hardware,
 };
-use oer_portable_mmio::journal::{Access, Answers, Direction, JournalLog};
 use oer_portable_time_virtual::VirtualCounter;
+use oer_tools_test_journal::{Access, Answers, Direction, JournalLog};
 use std::vec::Vec;
 
 use super::{

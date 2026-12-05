@@ -37,7 +37,7 @@ tools/pins/{artifacts, cli}/
 tools/registers/{cli, contracts, generate, model}/
 tools/repository/{checkout, command-tree, toolchain}/
 tools/regulatory/generate/
-tools/test/{layers, ui-cases}/
+tools/test/{journal, layers, ui-cases}/
 tools/vendor/{cli, lineage, provenance}/
 portable/{aes-software, bounded, clock, cooperate, crypto, diagnostics, events,
     hand-over, hot, memory, mmio, receive-keeper, riscv, settle, sync, time,
