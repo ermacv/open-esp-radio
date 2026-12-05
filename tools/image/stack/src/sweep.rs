@@ -3,8 +3,8 @@
 use crate::image::{Function, function_bytes};
 use oer_portable_riscv::{clic, machine::float};
 use oer_tools_analysis_riscv_decode::{
-    Atomic, Base, Csr, Extensions, Float, Instruction, Integer, Multiply, Reg, Register, Stack,
-    decode, length,
+    Access, AccessKind, Base, Csr, Direction, Extensions, Instruction, Memory, Reg, Register, SP,
+    Stack, StackAccess, decode, length, list_registers,
 };
 use oer_tools_analysis_riscv_model::Ledger;
 use oer_tools_analysis_riscv_model::*;
@@ -86,87 +86,31 @@ enum Write {
     Other,
 }
 
-/// The integer register `instruction` writes, and how.
-fn write(instruction: &Instruction) -> Option<(u8, Write)> {
-    let other = |dest: u8| Some((dest, Write::Other));
-    match *instruction {
-        Instruction::I(inst) => match inst {
-            Base::Lb { dest, base, .. }
-            | Base::Lbu { dest, base, .. }
-            | Base::Lh { dest, base, .. }
-            | Base::Lhu { dest, base, .. }
-            | Base::Lw { dest, base, .. } => Some((
-                dest.0,
-                Write::Load {
-                    from_sp: base.0 == 2,
+/// How `instruction` writes the integer `register`, one of its writes: a
+/// load from memory, from an `sp`-relative slot when its base is `sp` or
+/// it is a Zcmp pop, or any other way.
+fn write(instruction: Instruction, register: u8) -> Write {
+    match instruction.memory() {
+        Memory::Access(Access {
+            base,
+            kind:
+                AccessKind::Load {
+                    into: Register::Integer(into),
+                    ..
                 },
-            )),
-            Base::Lui { dest, .. }
-            | Base::Auipc { dest, .. }
-            | Base::Jal { dest, .. }
-            | Base::Jalr { dest, .. }
-            | Base::Addi { dest, .. }
-            | Base::Slti { dest, .. }
-            | Base::Sltiu { dest, .. }
-            | Base::Xori { dest, .. }
-            | Base::Ori { dest, .. }
-            | Base::Andi { dest, .. }
-            | Base::Slli { dest, .. }
-            | Base::Srli { dest, .. }
-            | Base::Srai { dest, .. }
-            | Base::Add { dest, .. }
-            | Base::Sub { dest, .. }
-            | Base::Sll { dest, .. }
-            | Base::Slt { dest, .. }
-            | Base::Sltu { dest, .. }
-            | Base::Xor { dest, .. }
-            | Base::Srl { dest, .. }
-            | Base::Sra { dest, .. }
-            | Base::Or { dest, .. }
-            | Base::And { dest, .. } => other(dest.0),
-            Base::Beq { .. }
-            | Base::Bne { .. }
-            | Base::Blt { .. }
-            | Base::Bge { .. }
-            | Base::Bltu { .. }
-            | Base::Bgeu { .. }
-            | Base::Sb { .. }
-            | Base::Sh { .. }
-            | Base::Sw { .. }
-            | Base::Fence { .. }
-            | Base::Ecall
-            | Base::Ebreak => None,
-        },
-        Instruction::M(
-            Multiply::Mul { dest, .. }
-            | Multiply::Mulh { dest, .. }
-            | Multiply::Mulhsu { dest, .. }
-            | Multiply::Mulhu { dest, .. }
-            | Multiply::Div { dest, .. }
-            | Multiply::Divu { dest, .. }
-            | Multiply::Rem { dest, .. }
-            | Multiply::Remu { dest, .. },
-        )
-        | Instruction::A(
-            Atomic::LrW { dest, .. } | Atomic::ScW { dest, .. } | Atomic::AmoW { dest, .. },
-        ) => other(dest.0),
-        Instruction::Zicsr(Csr { dest, .. })
-        | Instruction::Zba(Integer { dest, .. })
-        | Instruction::Zbb(Integer { dest, .. })
-        | Instruction::Zbs(Integer { dest, .. }) => other(dest),
-        Instruction::F(Float::Operation {
-            operands: [Some(Register::Integer(dest)), ..],
             ..
-        }) => other(dest),
-        // The Zcmp forms write several registers; none is a dispatch's
-        // target source.
-        Instruction::F(_) | Instruction::Zcmp(_) | Instruction::Unimp => None,
+        }) if into == register => Write::Load {
+            from_sp: base == SP,
+        },
+        Memory::Stack(StackAccess {
+            list,
+            direction: Direction::Pop,
+            ..
+        }) if list_registers(list).any(|loaded| loaded == register) => {
+            Write::Load { from_sp: true }
+        }
+        _ => Write::Other,
     }
-}
-
-/// The integer register `instruction` writes.
-pub(crate) fn destination(instruction: &Instruction) -> Option<u8> {
-    write(instruction).map(|(register, _)| register)
 }
 
 /// Table lengths beyond this are not taken from a bound.
@@ -382,8 +326,8 @@ impl LevelDrop {
     /// `csrrs`/`csrrc` of `x0` or 0, has no effect on either).
     pub(crate) fn of_csr(access: Csr) -> Option<Self> {
         match access.csr {
-            clic::MNXTI if access.writes() => Some(Self::NextInterrupt),
-            clic::MINTSTATUS if access.writes() => Some(Self::Status),
+            clic::MNXTI if access.writes_csr() => Some(Self::NextInterrupt),
+            clic::MINTSTATUS if access.writes_csr() => Some(Self::Status),
             _ => None,
         }
     }
@@ -686,8 +630,8 @@ pub(crate) fn transfers(
             }),
             _ => None,
         };
-        if let Some((register, how)) = write(&instruction) {
-            writes[register as usize] = Some(how);
+        for register in instruction.writes().integers() {
+            writes[register as usize] = Some(write(instruction, register));
             // A load based on this register no longer names its address,
             // unless the address was known when it loaded.
             for entry in &mut loads {

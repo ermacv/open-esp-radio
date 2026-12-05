@@ -10,6 +10,7 @@
 //! <https://docs.riscv.org/reference/isa/unpriv/c-st-ext.html>. The D, Q and
 //! Zfh formats and `C.FLD`/`C.FSD` are not single precision and stay
 //! undecoded.
+use crate::effects::{Access, AccessKind, LoadWidth, Memory, Registers, Width};
 use crate::{field, prime};
 use core::fmt;
 
@@ -62,6 +63,48 @@ pub enum Float {
         /// A static rounding mode; `None` for the dynamic mode or a form without one.
         rounding: Option<Rounding>,
     },
+}
+
+impl Float {
+    /// The registers the instruction writes: a load's destination, an
+    /// operation's first operand, a store none.
+    pub const fn writes(self) -> Registers {
+        match self {
+            Self::Load { dest, .. } => Registers::of(Register::Float(dest)),
+            Self::Store { .. } => Registers::NONE,
+            Self::Operation { operands, .. } => match operands[0] {
+                Some(register) => Registers::of(register),
+                None => Registers::NONE,
+            },
+        }
+    }
+
+    /// The instruction's memory access: a load or a store of one word.
+    pub const fn memory(self) -> Memory {
+        match self {
+            Self::Load { dest, base, offset } => Memory::Access(Access {
+                base,
+                displacement: offset,
+                kind: AccessKind::Load {
+                    into: Register::Float(dest),
+                    width: LoadWidth::Word,
+                },
+            }),
+            Self::Store {
+                source,
+                base,
+                offset,
+            } => Memory::Access(Access {
+                base,
+                displacement: offset,
+                kind: AccessKind::Store {
+                    from: Register::Float(source),
+                    width: Width::Word,
+                },
+            }),
+            Self::Operation { .. } => Memory::None,
+        }
+    }
 }
 
 /// The rounding-mode field of `word`: 0–4 name a mode, 7 selects `frm`, 5

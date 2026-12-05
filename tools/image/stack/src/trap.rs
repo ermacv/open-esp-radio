@@ -37,7 +37,6 @@
 //! `ra`. The entry never reads it, and the exception entry may not store
 //! into it.
 use crate::image::Function;
-use crate::sweep::destination;
 use oer_portable_riscv::clic::MINTTHRESH;
 use oer_portable_riscv::machine::{MCAUSE, MEPC, MSCRATCH, MSTATUS, status};
 use oer_portable_riscv::trigger::TCONTROL;
@@ -857,13 +856,27 @@ impl State {
                 }
                 Rv32i::Fence { .. } => Step::Next,
                 Rv32i::Ecall | Rv32i::Ebreak => Step::Fail("a nested trap in a trap entry"),
-                other => match destination(&Instruction::I(other)) {
-                    Some(dest) => {
+                other @ (Rv32i::Slti { .. }
+                | Rv32i::Sltiu { .. }
+                | Rv32i::Xori { .. }
+                | Rv32i::Ori { .. }
+                | Rv32i::Andi { .. }
+                | Rv32i::Slli { .. }
+                | Rv32i::Srli { .. }
+                | Rv32i::Srai { .. }
+                | Rv32i::Sub { .. }
+                | Rv32i::Sll { .. }
+                | Rv32i::Slt { .. }
+                | Rv32i::Sltu { .. }
+                | Rv32i::Srl { .. }
+                | Rv32i::Sra { .. }
+                | Rv32i::Or { .. }
+                | Rv32i::And { .. }) => {
+                    for dest in Instruction::I(other).writes().integers() {
                         self.set(dest, Value::Unknown);
-                        Step::Next
                     }
-                    None => Step::Fail("an instruction the trap-entry check does not model"),
-                },
+                    Step::Next
+                }
             },
             Instruction::Zicsr(
                 access @ Csr {
@@ -878,7 +891,7 @@ impl State {
                     Operand::Register(register) => self.get(register),
                     Operand::Immediate(value) => Value::Constant(value),
                 };
-                let writes = access.writes();
+                let writes = access.writes_csr();
                 if crate::LevelDrop::of_csr(access).is_some() {
                     return Step::Fail("an entry that lowers the interrupt level");
                 }
@@ -892,13 +905,10 @@ impl State {
                 | Stack::MoveFromSaved { .. },
             ) => Step::Fail("a Zcmp instruction in a trap entry"),
             Instruction::M(_) | Instruction::Zba(_) | Instruction::Zbb(_) | Instruction::Zbs(_) => {
-                match destination(instruction) {
-                    Some(dest) => {
-                        self.set(dest, Value::Unknown);
-                        Step::Next
-                    }
-                    None => Step::Fail("an instruction the trap-entry check does not model"),
+                for dest in instruction.writes().integers() {
+                    self.set(dest, Value::Unknown);
                 }
+                Step::Next
             }
             // Every floating-point instruction reads or changes a register
             // or `fcsr` of the interrupted code, which no trap saves.

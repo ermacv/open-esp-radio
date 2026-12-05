@@ -46,6 +46,16 @@ The `float` module decodes the single-precision F extension
 `C.FSWSP`, the fused multiply-adds and every OP-FP form. Other formats (D, Q,
 Zfh), `C.FLD`/`C.FSD` and the reserved rounding modes 5 and 6 stay undecoded.
 
+An instruction answers what it does, each extension's type in its own
+module and `Instruction` by one exhaustive match. `writes()` is every
+register it writes (`Registers`, both files, never `x0`): the empty set is
+"writes nothing", and a Zcmp form names its whole list, `sp` and, for
+`cm.popretz`, `a0`. `memory()` is its access (`Memory`): one `Access` at
+`base + displacement` whose kind names the register it loads into or
+stores from (an AMO and `sc.w` name both), a Zcmp `cm.push` or `cm.pop`
+with its list and frame, or none. `Csr::writes_csr()` says whether a CSR
+access writes its CSR.
+
 The text of a 16-bit form is the operation it encodes, one rule for C and
 Zcb: rv-asm's for base forms, which prints compressed forms expanded and uses
 its aliases (`li`, `mv`, `ret`, `j`, `nop`), and the assembler's for the

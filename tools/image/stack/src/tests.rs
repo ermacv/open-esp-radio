@@ -3297,3 +3297,25 @@ fn past_an_instruction_longer_than_32_bits_the_sweep_records_the_hole_and_no_cal
         []
     );
 }
+
+#[test]
+fn a_zcmp_pop_writes_its_list_so_an_earlier_load_is_not_the_call_target() {
+    // lw s0, 0(a0); cm.pop {ra, s0}, 16 and c.nop; jalr ra, 0(s0); ret.
+    // The pop loads s0 from the frame: the call's target comes from a stack
+    // slot, not from the earlier load through a0.
+    let image = executable(&[Symbol {
+        name: "root",
+        words: vec![0x0005_2403, 0x0001_ba52, 0x0004_00e7, RET],
+        frame: None,
+    }]);
+    let swept = swept(&image).unwrap();
+    let call = swept
+        .transfers
+        .iter()
+        .find(|transfer| transfer.site == TEXT + 8)
+        .unwrap();
+    assert_eq!(call.kind, sweep::TransferKind::Call);
+    assert_eq!(call.target, None);
+    assert_eq!(call.source, Some(sweep::TargetSource::StackSlot));
+    assert_eq!(call.load, None);
+}
