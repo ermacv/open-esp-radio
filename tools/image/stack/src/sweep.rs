@@ -228,7 +228,7 @@ fn fact(
             _ => None,
         },
         Instruction::I(Base::Andi { imm, .. }) if imm.as_i32() >= 0 => bounded(imm.as_u32() + 1),
-        Instruction::I(Base::Slli { imm, src1, .. }) if imm.as_u32() == 2 => Some(Fact::Scaled {
+        Instruction::I(Base::Slli { shamt, src1, .. }) if shamt.get() == 2 => Some(Fact::Scaled {
             entries: match get(src1.0) {
                 Some(Fact::Bounded { entries }) => Some(entries),
                 _ => None,

@@ -52,7 +52,7 @@ mod base;
 mod extensions;
 mod float;
 
-pub use base::{Atomic, Base, Multiply};
+pub use base::{Atomic, Base, Multiply, ShiftAmount};
 pub use extensions::{
     A0, A1, AddressOp, BasicOp, Csr, CsrOp, Integer, RA, RegisterList, SingleBitOp, Stack,
     list_registers, register_name,

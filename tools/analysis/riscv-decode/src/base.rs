@@ -8,6 +8,31 @@
 use crate::Extensions;
 use rv_asm::{AmoOp, AmoOrdering, Fence, Imm, Inst, Reg};
 
+/// An immediate shift's amount: 0 to 31, as RV32 shifts. rv-asm keeps it
+/// as an `Imm`, which also holds RV64's 32 to 63; such a form is RV64's
+/// and is no `Base`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct ShiftAmount(u8);
+
+impl ShiftAmount {
+    /// The amount `imm` holds, if RV32 shifts by it.
+    const fn of(imm: Imm) -> Option<Self> {
+        let amount = imm.as_u32();
+        let [low, _, _, _] = amount.to_le_bytes();
+        if amount < 32 { Some(Self(low)) } else { None }
+    }
+
+    /// An amount of 0 to 31; none for a larger one.
+    pub const fn new(amount: u32) -> Option<Self> {
+        Self::of(Imm::new_u32(amount))
+    }
+
+    /// The amount.
+    pub const fn get(self) -> u32 {
+        u32::from_le_bytes([self.0, 0, 0, 0])
+    }
+}
+
 /// One type of rv-asm forms: each variant with its fields, translated into
 /// and out of `Inst` by name.
 macro_rules! forms {
@@ -16,12 +41,14 @@ macro_rules! forms {
         $name:ident {
             $($variant:ident { $($field:ident: $type:ty),* $(,)? }),* $(,)?
         }
+        $(shifts { $($shift:ident),* $(,)? })?
         $(units { $($unit:ident),* $(,)? })?
     ) => {
         $(#[$meta])*
         #[derive(Clone, Copy, PartialEq, Eq, Hash)]
         pub enum $name {
             $($variant { $($field: $type),* },)*
+            $($($shift { shamt: ShiftAmount, dest: Reg, src1: Reg },)*)?
             $($($unit,)*)?
         }
 
@@ -30,6 +57,10 @@ macro_rules! forms {
             const fn of(inst: Inst) -> Option<Self> {
                 match inst {
                     $(Inst::$variant { $($field),* } => Some(Self::$variant { $($field),* }),)*
+                    $($(Inst::$shift { imm, dest, src1 } => match ShiftAmount::of(imm) {
+                        Some(shamt) => Some(Self::$shift { shamt, dest, src1 }),
+                        None => None,
+                    },)*)?
                     $($(Inst::$unit => Some(Self::$unit),)*)?
                     _ => None,
                 }
@@ -39,6 +70,11 @@ macro_rules! forms {
             pub(crate) const fn inst(self) -> Inst {
                 match self {
                     $(Self::$variant { $($field),* } => Inst::$variant { $($field),* },)*
+                    $($(Self::$shift { shamt, dest, src1 } => Inst::$shift {
+                        imm: Imm::new_u32(shamt.get()),
+                        dest,
+                        src1,
+                    },)*)?
                     $($(Self::$unit => Inst::$unit,)*)?
                 }
             }
@@ -80,9 +116,6 @@ forms! {
         Xori { imm: Imm, dest: Reg, src1: Reg },
         Ori { imm: Imm, dest: Reg, src1: Reg },
         Andi { imm: Imm, dest: Reg, src1: Reg },
-        Slli { imm: Imm, dest: Reg, src1: Reg },
-        Srli { imm: Imm, dest: Reg, src1: Reg },
-        Srai { imm: Imm, dest: Reg, src1: Reg },
         Add { dest: Reg, src1: Reg, src2: Reg },
         Sub { dest: Reg, src1: Reg, src2: Reg },
         Sll { dest: Reg, src1: Reg, src2: Reg },
@@ -95,6 +128,7 @@ forms! {
         And { dest: Reg, src1: Reg, src2: Reg },
         Fence { fence: Fence },
     }
+    shifts { Slli, Srli, Srai }
     units { Ecall, Ebreak }
 }
 
