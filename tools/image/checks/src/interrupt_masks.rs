@@ -45,20 +45,15 @@ impl Mask {
 
 /// What `instruction` does to the interrupts, if anything.
 pub(crate) fn mask_of(instruction: &Instruction) -> Option<Mask> {
-    let Instruction::Zicsr(Csr {
-        op, source, csr, ..
-    }) = instruction
+    let Instruction::Zicsr(
+        access @ Csr {
+            op, source, csr, ..
+        },
+    ) = instruction
     else {
         return None;
     };
-    // A set or a clear by `x0` or by the immediate 0 reads only.
-    let writes = !matches!(
-        (op, source),
-        (
-            CsrOp::Set | CsrOp::Clear,
-            Operand::Register(0) | Operand::Immediate(0)
-        )
-    );
+    let writes = access.writes();
     match (*csr, op, source) {
         (oer_portable_riscv::machine::MSTATUS, CsrOp::Clear, Operand::Immediate(bits))
             if bits & MIE != 0 =>

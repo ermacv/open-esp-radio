@@ -261,3 +261,24 @@ fn a_length_is_read_from_the_low_bits_alone() {
     assert_eq!(length(0x0b).map(Length::bytes), Ok(4));
     assert_eq!(length(0x01).map(Length::bytes), Ok(2));
 }
+
+#[test]
+fn a_set_or_a_clear_by_zero_does_not_write_its_csr() {
+    let writes = |word: u32| match decode(&word.to_le_bytes(), Extensions::ALL) {
+        Some((Instruction::Zicsr(access), 4)) => access.writes(),
+        other => panic!("{word:#010x} decodes to {other:?}"),
+    };
+    // csrrw zero, mscratch, sp: a write whose old value nobody takes.
+    assert!(writes(0x3401_1073));
+    // csrrwi a0, mstatus, 0: a write of zero is a write.
+    assert!(writes(0x3000_5573));
+    // csrrs a3, mhartid, zero and csrrc a0, mstatus, zero: reads.
+    assert!(!writes(0xf140_26f3));
+    assert!(!writes(0x3000_3573));
+    // csrrsi a0, mstatus, 0 and csrrci a0, mstatus, 0: reads.
+    assert!(!writes(0x3000_6573));
+    assert!(!writes(0x3000_7573));
+    // csrrs zero, mstatus, a0; csrrci a0, mstatus, 8: writes.
+    assert!(writes(0x3005_2073));
+    assert!(writes(0x3004_7573));
+}

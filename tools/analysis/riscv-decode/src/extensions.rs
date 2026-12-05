@@ -94,6 +94,26 @@ pub struct Csr {
     pub csr: u16,
 }
 
+impl Csr {
+    /// Whether the access writes its CSR: a write always does, even one
+    /// whose `dest` is `x0`; a set or a clear does unless its source is
+    /// `x0` or the immediate 0.
+    ///
+    /// SOURCE: the unprivileged ISA, Zicsr, "CSR Instructions": "For both
+    /// CSRRS and CSRRC, if rs1=x0, then the instruction will not write to
+    /// the CSR at all"; "For CSRRSI and CSRRCI, if the uimm[4:0] field is
+    /// zero, then these instructions will not write to the CSR".
+    pub const fn writes(self) -> bool {
+        !matches!(
+            (self.op, self.source),
+            (
+                CsrOp::Set | CsrOp::Clear,
+                Operand::Register(0) | Operand::Immediate(0)
+            )
+        )
+    }
+}
+
 /// How a Zicsr access changes its CSR.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub enum CsrOp {

@@ -5,7 +5,7 @@ impl FunctionSemantics for RiscvDecoder {
     fn scratch_write(&self, bytes: &[u8]) -> Option<Operand> {
         match decode_instruction(bytes)?.0 {
             Instruction::Zicsr(oer_tools_analysis_riscv_decode::Csr {
-                csr: 0x340,
+                csr: oer_portable_riscv::machine::MSCRATCH,
                 op: oer_tools_analysis_riscv_decode::CsrOp::Write,
                 dest: 0,
                 source,
