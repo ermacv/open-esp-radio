@@ -106,14 +106,6 @@ impl Region {
     pub const fn bytes(self) -> usize {
         self.bytes
     }
-
-    /// Whether `address` lies in it.
-    const fn holds(self, address: usize) -> bool {
-        match address.checked_sub(self.base) {
-            Some(offset) => offset < self.bytes,
-            None => false,
-        }
-    }
 }
 
 /// The region of a memory a journal does not hold: a [`JournalBlock`] of
@@ -429,13 +421,17 @@ impl<A: Answers, M: Copy> JournalLog<A, M> {
         memory.words.get(offset / 4).map(|word| word.value.get())
     }
 
-    /// The placed region that holds `address`; none where no memory of the
-    /// journal stands.
-    pub fn region_at(&self, address: usize) -> Option<Region> {
+    /// The memory that holds `address`, with the address's byte offset in
+    /// it, for a reader that reaches the memories by address (a machine's
+    /// bus); none where no memory of the journal stands.
+    pub fn block_at(&self, address: usize) -> Option<(JournalBlock, usize)> {
         self.memories
             .iter()
-            .map(|memory| memory.region)
-            .find(|region| region.holds(address))
+            .enumerate()
+            .find_map(|(index, memory)| {
+                let offset = address.checked_sub(memory.region.base)?;
+                (offset < memory.region.bytes).then_some((JournalBlock { index }, offset))
+            })
     }
 
     fn count_accesses(&self) -> usize {

@@ -1,0 +1,30 @@
+[package]
+name = "oer-tools-analysis-vendor-run"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "Apache-2.0"
+repository.workspace = true
+publish = false
+description = "cargo vendor-run: the vendor's procedure executed from its pinned bytes and our procedure, over the same journal models, compared in two planes"
+
+[dependencies]
+oer-chips-esp32s31-hal = { path = "../../../chips/esp32s31/hal", features = ["test-support"] }
+oer-chips-esp32s31-radio-phy = { path = "../../../chips/esp32s31/radio/phy" }
+oer-portable-mmio = { path = "../../../portable/mmio", features = ["test-support"] }
+oer-portable-settle = { path = "../../../portable/settle" }
+oer-portable-time = { path = "../../../portable/time" }
+oer-tools-analysis-elf = { path = "../elf" }
+oer-tools-analysis-riscv-execute = { path = "../riscv-execute" }
+oer-tools-chip-profile = { path = "../../chip/profile" }
+oer-tools-pins-artifacts = { path = "../../pins/artifacts" }
+oer-tools-repository-checkout = { path = "../../repository/checkout" }
+oer-tools-test-journal = { path = "../../test/journal" }
+clap = { workspace = true, features = ["derive"] }
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "oer-tools-analysis-vendor-run"
+path = "src/main.rs"

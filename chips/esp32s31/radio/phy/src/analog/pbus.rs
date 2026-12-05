@@ -137,7 +137,7 @@ pub(crate) fn force_for_parent<B: ParentForceTest, K: SettleCounter + WaitTally 
 /// # Errors
 ///
 /// [`PhyFault::Pbus`]: a force test stayed busy past its wait.
-pub(crate) fn pbus_clear<D: PhyShortDelay, K: SettleCounter + WaitTally + ?Sized>(
+pub fn pbus_clear<D: PhyShortDelay, K: SettleCounter + WaitTally + ?Sized>(
     counter: &K,
     registers: &mut impl SharedPhyContext,
     record: &mut PhyRecord,

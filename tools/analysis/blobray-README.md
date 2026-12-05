@@ -104,7 +104,10 @@ Unresolved addresses remain in the output and cannot identify a register bit.
 ## Two different choices
 
 - **Research method:** static analysis. An analysis is not an executed trace
-  or an equivalence proof.
+  or an equivalence proof. An executed run of a vendor procedure, beside
+  these analyses, is `cargo vendor-run`'s
+  ([`vendor-run`](vendor-run/README.md)): the vendor's bytes run on the
+  evaluator over our device models and compared with our procedure.
 - **Output format:** `--format human` or `--format json`; this changes presentation,
   not the research method.
 

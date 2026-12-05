@@ -155,6 +155,11 @@ mod journal_runs;
 
 /// Vendor RF-calibration version stamped into calibration caches.
 pub use analog::rfpll::phy_get_rf_cal_version;
+// The procedures a reader outside the crate runs against the vendor's own
+// (`tools/analysis/vendor-run`), each opened by the consumer that compares
+// it. Each takes `&mut impl SharedPhyContext`, which only the holder of the
+// PHY's state right (or the HAL's journal in a test) is lent.
+pub use analog::pbus::pbus_clear;
 // Value results of registration children that protocol reports and hardware
 // evidence carry. The transitions that produce them stay crate-private.
 #[cfg(oer_trace)]

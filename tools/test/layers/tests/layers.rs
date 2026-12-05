@@ -1581,6 +1581,9 @@ fn may_settle(path: &str) -> bool {
         || path.starts_with("chips/family/radio/")
         || path.starts_with("hil/probes/")
         || path == "portable/time-virtual"
+        // A host tool lends a settle counter to the hardware code it runs on
+        // the host (`tools/analysis/vendor-run`); it reaches no image.
+        || role(path) == Some(Role::Tool)
 }
 
 /// The packages whose normal or build dependencies name the settle and may
@@ -1635,6 +1638,7 @@ pause = { package = "oer-portable-settle", version = "1", optional = true }
         "chips/family/radio/power",
         "hil/probes/esp32s31-case-c-sender",
         "portable/time-virtual",
+        "tools/analysis/vendor-run",
     ] {
         assert!(of(&[hardware]).is_empty(), "{hardware}");
     }
@@ -3310,6 +3314,14 @@ fn portable_reaches_a_protocol_or_a_chip(from: &Member, to: &Member) -> bool {
         && ((!embassy && to.path.starts_with("protocols/")) || to.path.starts_with("chips/"))
 }
 
+/// A package that is no host tool depends on no host tool (role `Tool`,
+/// `hil/scenarios/*` among them) through a normal dependency: so what a host
+/// tool takes, test support and a dependency's `test-support` among it,
+/// reaches no image and no library build of a product package.
+fn product_reaches_a_tool(from: &Member, to: &Member) -> bool {
+    role(&to.path) == Some(Role::Tool) && role(&from.path) != Some(Role::Tool)
+}
+
 /// Nothing depends on an image or on a program of `tools/` (a package with a
 /// binary target) through a normal dependency.
 const NO_EDGE_ON_AN_IMAGE_OR_PROGRAM: &[Deviation] = &[];
@@ -3321,6 +3333,45 @@ const FAMILY_BELOW_THE_CHIPS: &[Deviation] = &[];
 /// `portable` depends on no protocol and no chip; `portable/embassy` alone
 /// adapts protocol boundaries.
 const PORTABLE_BELOW_THE_PROTOCOLS: &[Deviation] = &[];
+
+#[test]
+fn no_product_package_reaches_a_host_tool() {
+    let found = forbidden_edges(&workspace_members(), product_reaches_a_tool);
+    assert!(found.is_empty(), "{found:?}");
+}
+
+#[test]
+fn the_tool_rule_refuses_an_edge_from_a_product_and_takes_one_between_tools() {
+    let member = |path: &str, dependencies: &[&str]| Member {
+        path: path.to_owned(),
+        name: path.to_owned(),
+        executable: false,
+        dependencies: dependencies.iter().map(|name| (*name).to_owned()).collect(),
+        build_dependencies: BTreeSet::new(),
+    };
+    let tool = "tools/analysis/vendor-run";
+    let members = [
+        member(tool, &["tools/test/journal", "tools/analysis/elf"]),
+        member("tools/analysis/elf", &[]),
+        member("hil/scenarios/aes", &["tools/analysis/elf"]),
+        member("chips/esp32s31/hal", &["tools/test/journal", tool]),
+        member("portable/time", &["tools/analysis/elf"]),
+        member("tools/test/journal", &["tools/analysis/elf"]),
+        member("examples/wifi-station", &["hil/scenarios/aes"]),
+    ];
+    assert_eq!(
+        forbidden_edges(&members, product_reaches_a_tool),
+        BTreeSet::from(
+            [
+                ("chips/esp32s31/hal", tool),
+                ("portable/time", "tools/analysis/elf"),
+                ("tools/test/journal", "tools/analysis/elf"),
+                ("examples/wifi-station", "hil/scenarios/aes"),
+            ]
+            .map(|(from, to)| (from.to_owned(), to.to_owned()))
+        )
+    );
+}
 
 #[test]
 fn no_normal_edge_reaches_an_image_or_a_program() {
@@ -3647,7 +3698,9 @@ fn test_support_breaches(
     let mut breaches = Vec::new();
     let entries = dependency_entries(manifest, workspace);
     for (alias, package, entry) in &entries {
-        if role_of_package(package) != Some(Role::TestSupport) {
+        // A host tool reaches no image: it takes test support as a normal
+        // dependency (`tools/analysis/vendor-run` runs the HAL's models).
+        if role_of_package(package) != Some(Role::TestSupport) || role(path) == Some(Role::Tool) {
             continue;
         }
         if role(path) != Some(Role::Hal) {
@@ -3791,6 +3844,23 @@ below = { path = "b", features = ["test-support"] }
     assert_eq!(
         breaches("chips/esp32s31/radio/phy", kept),
         ["chips/esp32s31/radio/phy: only the HAL takes support"]
+    );
+    // A host tool takes test support as a normal dependency, with a
+    // dependency's test-support; a package that is not one may not.
+    let tool = r#"
+[dependencies]
+support = { path = "s" }
+below = { path = "b", features = ["test-support"] }
+"#;
+    assert!(breaches("tools/analysis/vendor-run", tool).is_empty());
+    assert_eq!(
+        breaches("chips/esp32s31/radio/phy", tool),
+        [
+            "chips/esp32s31/radio/phy: only the HAL takes support",
+            "chips/esp32s31/radio/phy: support is not optional",
+            "chips/esp32s31/radio/phy: test-support does not name dep:support",
+            "chips/esp32s31/radio/phy: below is taken with test-support",
+        ]
     );
     assert_eq!(
         breaches(
@@ -4816,8 +4886,14 @@ fn the_hals_host_constructors_are_reached_only_by_tests() {
     let mut found = Vec::new();
     let mut tests = 0;
     for (path, manifest) in &packages {
+        // A host tool runs the HAL's models on the host and reaches no
+        // image (`tools/analysis/vendor-run`).
+        let tool = role(path) == Some(Role::Tool);
         for (package, feature) in &reaching {
             for table in ["dependencies", "build-dependencies"] {
+                if tool {
+                    continue;
+                }
                 if enables_feature_where(manifest, workspace, table, package, feature, |key| {
                     image.reaches(key)
                 }) {
