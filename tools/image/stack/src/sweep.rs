@@ -382,8 +382,8 @@ impl LevelDrop {
     /// `csrrs`/`csrrc` of `x0` or 0, has no effect on either).
     pub(crate) fn of_csr(access: Csr) -> Option<Self> {
         match access.csr {
-            clic::MNXTI if access.writes() => Some(Self::NextInterrupt),
-            clic::MINTSTATUS if access.writes() => Some(Self::Status),
+            clic::MNXTI if access.writes_csr() => Some(Self::NextInterrupt),
+            clic::MINTSTATUS if access.writes_csr() => Some(Self::Status),
             _ => None,
         }
     }

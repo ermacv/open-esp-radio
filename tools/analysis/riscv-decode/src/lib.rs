@@ -49,12 +49,16 @@
 use core::fmt;
 
 mod base;
+mod effects;
 mod extensions;
 mod float;
 
 pub use base::{Atomic, Base, Multiply, ShiftAmount};
+pub use effects::{
+    Access, AccessKind, Direction, Extend, LoadWidth, Memory, Registers, StackAccess, Width,
+};
 pub use extensions::{
-    A0, A1, AddressOp, BasicOp, Csr, CsrOp, Integer, RA, RegisterList, SingleBitOp, Stack,
+    A0, A1, AddressOp, BasicOp, Csr, CsrOp, Integer, RA, RegisterList, SP, SingleBitOp, Stack,
     list_registers, register_name,
 };
 pub use float::{Float, Register, Rounding};
@@ -155,6 +159,41 @@ pub enum Instruction {
     Zbb(Integer<BasicOp>),
     Zbs(Integer<SingleBitOp>),
     Zcmp(Stack),
+}
+
+impl Instruction {
+    /// Every register the instruction writes. The empty set is "writes
+    /// nothing": a branch, a store, `unimp`.
+    pub fn writes(self) -> Registers {
+        match self {
+            Self::Unimp => Registers::NONE,
+            Self::I(base) => base.writes(),
+            Self::M(multiply) => multiply.writes(),
+            Self::A(atomic) => atomic.writes(),
+            Self::F(float) => float.writes(),
+            Self::Zicsr(csr) => csr.writes(),
+            Self::Zba(integer) => integer.writes(),
+            Self::Zbb(integer) => integer.writes(),
+            Self::Zbs(integer) => integer.writes(),
+            Self::Zcmp(stack) => stack.writes(),
+        }
+    }
+
+    /// The instruction's memory access.
+    pub fn memory(self) -> Memory {
+        match self {
+            Self::I(base) => base.memory(),
+            Self::A(atomic) => atomic.memory(),
+            Self::F(float) => float.memory(),
+            Self::Zcmp(stack) => stack.memory(),
+            Self::Unimp
+            | Self::M(_)
+            | Self::Zicsr(_)
+            | Self::Zba(_)
+            | Self::Zbb(_)
+            | Self::Zbs(_) => Memory::None,
+        }
+    }
 }
 
 impl fmt::Display for Instruction {

@@ -53,7 +53,7 @@ pub(crate) fn mask_of(instruction: &Instruction) -> Option<Mask> {
     else {
         return None;
     };
-    let writes = access.writes();
+    let writes = access.writes_csr();
     match (*csr, op, source) {
         (oer_portable_riscv::machine::MSTATUS, CsrOp::Clear, Operand::Immediate(bits))
             if bits & MIE != 0 =>

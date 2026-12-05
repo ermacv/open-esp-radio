@@ -9,6 +9,7 @@
 //! <https://docs.riscv.org/reference/isa/unpriv/zc.html> and
 //! <https://docs.riscv.org/reference/isa/unpriv/zicsr.html>.
 use crate::base::{Base, Multiply};
+use crate::effects::{Direction, Memory, Registers, StackAccess};
 use crate::{Extensions, Instruction, Operand, field, prime};
 use core::fmt;
 use rv_asm::{Imm, Reg};
@@ -103,7 +104,7 @@ impl Csr {
     /// CSRRS and CSRRC, if rs1=x0, then the instruction will not write to
     /// the CSR at all"; "For CSRRSI and CSRRCI, if the uimm[4:0] field is
     /// zero, then these instructions will not write to the CSR".
-    pub const fn writes(self) -> bool {
+    pub const fn writes_csr(self) -> bool {
         !matches!(
             (self.op, self.source),
             (
@@ -111,6 +112,68 @@ impl Csr {
                 Operand::Register(0) | Operand::Immediate(0)
             )
         )
+    }
+}
+
+impl<Op> Integer<Op> {
+    /// The registers the instruction writes: its destination.
+    pub const fn writes(&self) -> Registers {
+        Registers::integer(self.dest)
+    }
+}
+
+impl Csr {
+    /// The registers the access writes: its destination, which takes the
+    /// CSR's old value.
+    pub const fn writes(self) -> Registers {
+        Registers::integer(self.dest)
+    }
+}
+
+impl Stack {
+    /// The registers the form writes.
+    ///
+    /// SOURCE: the unprivileged ISA, Zcmp: `cm.push` lowers `sp`; `cm.pop`
+    /// loads its list and raises `sp`, `cm.popretz` also zeroes `a0`, and
+    /// the returning forms write no register by their jump; `cm.mvsa01`
+    /// writes its two saved registers, `cm.mva01s` `a0` and `a1`.
+    pub fn writes(self) -> Registers {
+        let sp = Registers::integer(SP);
+        match self {
+            Self::Push { .. } => sp,
+            Self::Pop { list, ret, .. } => {
+                let zeroed = match ret {
+                    Some(true) => Registers::integer(A0),
+                    Some(false) | None => Registers::NONE,
+                };
+                list_registers(list)
+                    .map(Registers::integer)
+                    .fold(sp.union(zeroed), Registers::union)
+            }
+            Self::MoveToSaved { first, second } => {
+                Registers::integer(first).union(Registers::integer(second))
+            }
+            Self::MoveFromSaved { .. } => Registers::integer(A0).union(Registers::integer(A1)),
+        }
+    }
+
+    /// The form's memory accesses: the stack forms' list, the moves none.
+    pub const fn memory(self) -> Memory {
+        match self {
+            Self::Push { list, adjustment } => Memory::Stack(StackAccess {
+                list,
+                adjustment,
+                direction: Direction::Push,
+            }),
+            Self::Pop {
+                list, adjustment, ..
+            } => Memory::Stack(StackAccess {
+                list,
+                adjustment,
+                direction: Direction::Pop,
+            }),
+            Self::MoveToSaved { .. } | Self::MoveFromSaved { .. } => Memory::None,
+        }
     }
 }
 
@@ -136,6 +199,7 @@ pub(crate) enum Classified {
 pub const A0: u8 = 10;
 pub const A1: u8 = 11;
 pub const RA: u8 = 1;
+pub const SP: u8 = 2;
 
 /// The saved registers `s0`..`s11`, in their order.
 const SAVED: [u8; 12] = [8, 9, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27];

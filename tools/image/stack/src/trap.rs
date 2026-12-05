@@ -878,7 +878,7 @@ impl State {
                     Operand::Register(register) => self.get(register),
                     Operand::Immediate(value) => Value::Constant(value),
                 };
-                let writes = access.writes();
+                let writes = access.writes_csr();
                 if crate::LevelDrop::of_csr(access).is_some() {
                     return Step::Fail("an entry that lowers the interrupt level");
                 }

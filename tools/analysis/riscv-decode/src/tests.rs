@@ -265,7 +265,7 @@ fn a_length_is_read_from_the_low_bits_alone() {
 #[test]
 fn a_set_or_a_clear_by_zero_does_not_write_its_csr() {
     let writes = |word: u32| match decode(&word.to_le_bytes(), Extensions::ALL) {
-        Some((Instruction::Zicsr(access), 4)) => access.writes(),
+        Some((Instruction::Zicsr(access), 4)) => access.writes_csr(),
         other => panic!("{word:#010x} decodes to {other:?}"),
     };
     // csrrw zero, mscratch, sp: a write whose old value nobody takes.

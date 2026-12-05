@@ -6,6 +6,8 @@
 //! the extension it handles. The translation back gives rv-asm's assembler
 //! text unchanged.
 use crate::Extensions;
+use crate::effects::{Access, AccessKind, Extend, LoadWidth, Memory, Registers, Width};
+use crate::float::Register;
 use rv_asm::{AmoOp, AmoOrdering, Fence, Imm, Inst, Reg};
 
 /// An immediate shift's amount: 0 to 31, as RV32 shifts. rv-asm keeps it
@@ -168,5 +170,149 @@ pub(crate) const fn of(inst: Inst) -> Option<(crate::Instruction, Extensions)> {
     match Atomic::of(inst) {
         Some(atomic) => Some((crate::Instruction::A(atomic), Extensions::A)),
         None => None,
+    }
+}
+
+impl Base {
+    /// The registers the instruction writes: its destination, if it has
+    /// one.
+    pub const fn writes(self) -> Registers {
+        match self {
+            Self::Lui { dest, .. }
+            | Self::Auipc { dest, .. }
+            | Self::Jal { dest, .. }
+            | Self::Jalr { dest, .. }
+            | Self::Lb { dest, .. }
+            | Self::Lbu { dest, .. }
+            | Self::Lh { dest, .. }
+            | Self::Lhu { dest, .. }
+            | Self::Lw { dest, .. }
+            | Self::Addi { dest, .. }
+            | Self::Slti { dest, .. }
+            | Self::Sltiu { dest, .. }
+            | Self::Xori { dest, .. }
+            | Self::Ori { dest, .. }
+            | Self::Andi { dest, .. }
+            | Self::Slli { dest, .. }
+            | Self::Srli { dest, .. }
+            | Self::Srai { dest, .. }
+            | Self::Add { dest, .. }
+            | Self::Sub { dest, .. }
+            | Self::Sll { dest, .. }
+            | Self::Slt { dest, .. }
+            | Self::Sltu { dest, .. }
+            | Self::Xor { dest, .. }
+            | Self::Srl { dest, .. }
+            | Self::Sra { dest, .. }
+            | Self::Or { dest, .. }
+            | Self::And { dest, .. } => Registers::integer(dest.0),
+            Self::Beq { .. }
+            | Self::Bne { .. }
+            | Self::Blt { .. }
+            | Self::Bge { .. }
+            | Self::Bltu { .. }
+            | Self::Bgeu { .. }
+            | Self::Sb { .. }
+            | Self::Sh { .. }
+            | Self::Sw { .. }
+            | Self::Fence { .. }
+            | Self::Ecall
+            | Self::Ebreak => Registers::NONE,
+        }
+    }
+
+    /// The instruction's memory access: a load or a store.
+    pub fn memory(self) -> Memory {
+        let access = |base: Reg, offset: Imm, kind| {
+            Memory::Access(Access {
+                base: base.0,
+                displacement: offset.as_i32(),
+                kind,
+            })
+        };
+        let load = |dest: Reg, width| AccessKind::Load {
+            into: Register::Integer(dest.0),
+            width,
+        };
+        let store = |src: Reg, width| AccessKind::Store {
+            from: Register::Integer(src.0),
+            width,
+        };
+        match self {
+            Self::Lb { offset, dest, base } => {
+                access(base, offset, load(dest, LoadWidth::Byte(Extend::Sign)))
+            }
+            Self::Lbu { offset, dest, base } => {
+                access(base, offset, load(dest, LoadWidth::Byte(Extend::Zero)))
+            }
+            Self::Lh { offset, dest, base } => {
+                access(base, offset, load(dest, LoadWidth::Half(Extend::Sign)))
+            }
+            Self::Lhu { offset, dest, base } => {
+                access(base, offset, load(dest, LoadWidth::Half(Extend::Zero)))
+            }
+            Self::Lw { offset, dest, base } => access(base, offset, load(dest, LoadWidth::Word)),
+            Self::Sb { offset, src, base } => access(base, offset, store(src, Width::Byte)),
+            Self::Sh { offset, src, base } => access(base, offset, store(src, Width::Half)),
+            Self::Sw { offset, src, base } => access(base, offset, store(src, Width::Word)),
+            _ => Memory::None,
+        }
+    }
+}
+
+impl Multiply {
+    /// The registers the instruction writes: its destination.
+    pub const fn writes(self) -> Registers {
+        match self {
+            Self::Mul { dest, .. }
+            | Self::Mulh { dest, .. }
+            | Self::Mulhsu { dest, .. }
+            | Self::Mulhu { dest, .. }
+            | Self::Div { dest, .. }
+            | Self::Divu { dest, .. }
+            | Self::Rem { dest, .. }
+            | Self::Remu { dest, .. } => Registers::integer(dest.0),
+        }
+    }
+}
+
+impl Atomic {
+    /// The registers the instruction writes: its destination.
+    pub const fn writes(self) -> Registers {
+        match self {
+            Self::LrW { dest, .. } | Self::ScW { dest, .. } | Self::AmoW { dest, .. } => {
+                Registers::integer(dest.0)
+            }
+        }
+    }
+
+    /// The instruction's memory access, at the address `addr` holds.
+    pub fn memory(self) -> Memory {
+        let (addr, kind) = match self {
+            Self::LrW { dest, addr, .. } => (addr, AccessKind::LoadReserved { into: dest.0 }),
+            Self::ScW {
+                dest, addr, src, ..
+            } => (
+                addr,
+                AccessKind::StoreConditional {
+                    from: src.0,
+                    result: dest.0,
+                },
+            ),
+            Self::AmoW {
+                dest, addr, src, ..
+            } => (
+                addr,
+                AccessKind::Atomic {
+                    from: src.0,
+                    into: dest.0,
+                },
+            ),
+        };
+        Memory::Access(Access {
+            base: addr.0,
+            displacement: 0,
+            kind,
+        })
     }
 }
