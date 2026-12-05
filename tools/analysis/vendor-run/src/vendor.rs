@@ -169,9 +169,14 @@ pub struct Run {
     pub labels: Vec<(usize, u32)>,
 }
 
-/// Run the ROM's function at `entry`, which takes no argument, on `log`,
-/// whose memories the caller placed as our side's.
-pub fn run<A: Answers>(rom: &Rom, entry: u32, log: &JournalLog<A, Mark>) -> Run {
+/// Run the function at `entry` of `rom` with `arguments` in its argument
+/// registers on `log`, whose memories the caller placed as our side's.
+pub fn run<A: Answers>(
+    rom: &Rom,
+    entry: u32,
+    arguments: &[(Reg, u32)],
+    log: &JournalLog<A, Mark>,
+) -> Run {
     let mut bus = VendorBus::new(log, rom.function("ets_delay_us"));
     let Ok(mut machine) = Machine::new(rom.memory.clone(), entry, SENTINEL, RUNS) else {
         return Run {
@@ -186,6 +191,9 @@ pub fn run<A: Answers>(rom: &Rom, entry: u32, log: &JournalLog<A, Mark>) -> Run 
             saved_value(register)
         };
         machine.registers_mut().set(Reg(register), value);
+    }
+    for &(register, value) in arguments {
+        machine.registers_mut().set(register, value);
     }
     let ended = match machine.run(&mut bus, BUDGET) {
         End::Returned { registers, steps } => {

@@ -14,12 +14,8 @@ const STATUS: Region = Region::new("status", 0x6000_0000, 0x10);
 const CODE: u32 = 0x4000_0100;
 
 /// Names one function, at CODE.
-struct OneFunction;
-
-impl Names for OneFunction {
-    fn name_at(&self, pc: u32) -> Option<&str> {
-        (pc == CODE).then_some("vendor_fn")
-    }
+fn one_function(pc: u32) -> Option<&'static str> {
+    (pc == CODE).then_some("vendor_fn")
 }
 
 fn write(value: u32) -> Entry<Mark> {
@@ -51,7 +47,7 @@ fn compared(ours: &[Entry<Mark>], vendor: &[Entry<Mark>], ended: vendor::Ended) 
 
 fn judged(compared: &Compared) -> (Verdict, String) {
     let mut out = String::new();
-    let verdict = case(&mut out, compared, &OneFunction);
+    let verdict = case(&mut out, compared, &one_function);
     (verdict, out)
 }
 
