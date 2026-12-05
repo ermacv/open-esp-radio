@@ -2555,6 +2555,7 @@ dependencies = [
 name = "oer-tools-analysis-riscv-decode"
 version = "0.1.0"
 dependencies = [
+ "oer-portable-riscv",
  "rv-asm",
 ]
 
