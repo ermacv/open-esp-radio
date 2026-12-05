@@ -424,12 +424,4 @@ pub(crate) const FIXTURES: &[Fixture] = &[
         },
         ["main.rs"]
     ),
-    fixture!(
-        "writer-compressed",
-        Build::Program {
-            optimization: "s",
-            link: &["--compress-debug-sections=zlib"]
-        },
-        ["main.rs"]
-    ),
 ];

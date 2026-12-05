@@ -82,21 +82,13 @@ with the rest.
 | `writable-vtable` | `main.rs` | program, opt-level s | `abbrev`, `info`, `line`, `loc`, `ranges`, `str` | yes |
 | `writable-vtable-second` | `main.rs` | program, opt-level s, linked with `--undefined=keep_other` | `abbrev`, `info`, `line`, `loc`, `ranges`, `str` | yes |
 | `writer` | `main.rs` | program, opt-level s | `abbrev`, `info`, `line`, `ranges`, `str` | no |
-| `writer-compressed` | `main.rs` | program, opt-level s, linked with `--compress-debug-sections=zlib` | `abbrev`, `info`, `line`, `ranges`, `str` | no |
 
 `every_fixture_is_the_pinned_toolchains_build_of_its_sources` in
 `../tests/fixtures.rs` rebuilds every fixture from its sources, each into
 its own directory of the build `stack-fixtures-<pid>` of the test process,
-and compares the result with `fixture.elf`, byte for byte. A fixture with a
-compressed section (`SHF_COMPRESSED`, `writer-compressed`) is compared
-decompressed, because deflate output depends on the host's zlib, which the
-pinned LLD loads from the system (classic zlib and zlib-ng deflate the same
-sections to different bytes): its ELF header but the section header table's
-offset, its program headers, its sections' names, types, flags, addresses,
-links, alignments and order, every uncompressed section's bytes, and each
-compressed section's compression header and decompressed bytes. Every
-program starts at the checkout's root, so `rust-toolchain.toml` pins rustc
-as it pins Cargo's. The paths of lld, llvm-objcopy and llc come from the sysroot
+and compares the result with `fixture.elf`, byte for byte. Every program
+starts at the checkout's root, so `rust-toolchain.toml` pins rustc as it
+pins Cargo's. The paths of lld, llvm-objcopy and llc come from the sysroot
 rustc prints when the test asks it in its own working directory, so they
 are the pinned toolchain's when the test runs under Cargo, and only then.
 rustc and llc read their sources on standard

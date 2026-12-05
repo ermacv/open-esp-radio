@@ -3034,11 +3034,37 @@ fn the_analyzers_own_structures_fail_on_working_memory() {
     assert_eq!(memory.used(), before);
 }
 
+/// The ELF32 `elf` with its section `name` marked compressed
+/// (`SHF_COMPRESSED`, ELF gABI "Section Compression"): its first bytes
+/// become a compression header naming zlib and the section's size, and no
+/// deflate stream follows. A reader that refuses compressed sections
+/// refuses it by the mark and the header alone.
+fn marked_compressed(elf: &[u8], name: &str) -> Vec<u8> {
+    use object::{Object, ObjectSection};
+    let file = object::read::elf::ElfFile32::<object::Endianness>::parse(elf).expect("ELF32");
+    let section = file.section_by_name(name).expect("the section");
+    let (offset, size) = section.file_range().expect("bytes in the file");
+    let index = section.index().0;
+    let word = |at: usize| u32::from_le_bytes(elf[at..at + 4].try_into().expect("four bytes"));
+    let half = |at: usize| u16::from_le_bytes(elf[at..at + 2].try_into().expect("two bytes"));
+    // Elf32_Ehdr: e_shoff at 32, e_shentsize at 46; Elf32_Shdr: sh_flags at 8.
+    let header = word(32) as usize + index * usize::from(half(46));
+    let mut marked = elf.to_vec();
+    let flags =
+        word(header + 8) | u32::try_from(object::elf::SHF_COMPRESSED.0).expect("a 32-bit flag");
+    marked[header + 8..header + 12].copy_from_slice(&flags.to_le_bytes());
+    // Elf32_Chdr: ch_type, ch_size, ch_addralign.
+    let at = offset as usize;
+    marked[at..at + 4].copy_from_slice(&object::elf::ELFCOMPRESS_ZLIB.0.to_le_bytes());
+    marked[at + 4..at + 8].copy_from_slice(&(size as u32).to_le_bytes());
+    marked[at + 8..at + 12].copy_from_slice(&1u32.to_le_bytes());
+    marked
+}
+
 #[test]
 fn a_compressed_debug_section_is_an_error_not_a_read() {
     // `oer-tools-analysis-elf` reads no compressed section; the analysis fails closed.
-    // The writer linked with `--compress-debug-sections=zlib`.
-    let compressed = fixture("writer-compressed");
+    let compressed = marked_compressed(&fixture("writer"), ".debug_info");
     let error = crate::read_debug(
         &std::rc::Rc::from(&compressed[..]),
         &mut ledger(),
