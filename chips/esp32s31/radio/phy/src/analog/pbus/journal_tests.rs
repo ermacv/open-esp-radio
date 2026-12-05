@@ -446,6 +446,55 @@ fn the_table_stores_sixty_entries_in_the_rom_s_twelve_groups() {
 }
 
 #[test]
+fn the_table_programs_its_sixty_entries_by_index_each_group_s_boundary_at_its_first() {
+    use oer_chips_esp32s31_hal::radio::phy::memory::{
+        PbusMemoryCommand, program_pbus_memory_entry,
+    };
+    let parameters = super::memory::PhyPbusMemoryParameters {
+        parameter_002: 0x5a,
+        parameter_014: 0xa5,
+    };
+    // The data words as the table's memory holds them after the procedure:
+    // their content is the parameters' test's; here they only fill the
+    // expectation's entries.
+    let stored = table(parameters).answers().pbus_table.entries();
+    let difference = compare_runs(
+        || {
+            devices(
+                PbusScript::Idle(HostIdle::AtFirstRead),
+                WifiBaseband::Enabled,
+            )
+        },
+        |log| {
+            marked(log, |_, _, hardware| {
+                super::memory::pbus_memory(hardware, parameters);
+            });
+        },
+        |log| {
+            marked(log, |_, log, hardware| {
+                // SOURCE: ROM_REV0_PHY_SET_PBUS_MEM, ROM_REV0_PHY_WRITE_PBUS_MEM:
+                // entries 0 to 59 in the order of their index, each group's
+                // boundary at its first entry, the command `0x200 | index`.
+                log.label("phy_set_pbus_mem: sixty entries by index");
+                for index in 0..60u8 {
+                    let boundary = GROUPS.iter().find(|&&(_, first, _)| first == index).map(
+                        |&(group, first, last)| {
+                            PbusMemoryGroupBoundary::new(group, first, last)
+                                .expect("a group of the twelve")
+                        },
+                    );
+                    let data = stored[usize::from(index)].expect("the procedure stored the entry");
+                    let command =
+                        PbusMemoryCommand::new(0x200 | u16::from(index)).expect("ten bits");
+                    program_pbus_memory_entry(hardware, boundary, data, command);
+                }
+            });
+        },
+    );
+    assert_eq!(difference, None);
+}
+
+#[test]
 fn each_parameter_changes_its_own_words_and_no_other() {
     let words = |parameters| -> Vec<Option<u32>> {
         table(parameters).answers().pbus_table.entries().to_vec()

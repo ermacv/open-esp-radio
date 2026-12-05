@@ -245,60 +245,118 @@ fn a_force_txrx_phase_replaces_its_four_bits() {
     }
 }
 
+/// An answer that gives every nine-bit field of every word a value of its
+/// own: word `n`'s fields at bits 0, 9 and 18 read `3n + 1`, `3n + 2` and
+/// `3n + 3`.
+fn every_field_its_own(read: &oer_tools_test_journal::Read<'_>) -> u32 {
+    let word = u32::try_from(read.offset / 4).unwrap_or(u32::MAX);
+    let field = |place: u32| word.wrapping_mul(3).wrapping_add(place) & 0x1ff;
+    field(1) | field(2) << 9 | field(3) << 18
+}
+
+type Answer = fn(&oer_tools_test_journal::Read<'_>) -> u32;
+type Answered<'h, 'a> = PhyHardware<'h, JournalPlacement<'a, Answer, Unmarked>>;
+
 #[test]
-fn each_point_reads_its_own_window() {
+fn each_point_reads_its_own_field() {
     // SOURCE: ROM_REV0_PHY_PBUS (`phy_pbus_rd` and its jump tables at
-    // 0x2f84d910 and 0x2f84d924): one read of the point's result word.
+    // 0x2f84d910 and 0x2f84d924): one read of the point's result word, the
+    // point's nine-bit field of it.
     use PbusPath::{First, Second};
     use Selector::{Bb, DcoA, DcoB, Rfrx, RftxA, RftxB};
-    type Window = fn(&Hardware<'_, '_>);
-    let windows: [(Selector, PbusPath, Window); 12] = [
+    type Field = fn(&Answered<'_, '_>) -> oer_chips_esp32s31_pac::Bits<9>;
+    let fields: [(Selector, PbusPath, Field); 12] = [
         (Rfrx, First, |h| {
-            let _ = phy_blocks(h).phy_pbus.read_read_result_3();
+            phy_blocks(h)
+                .phy_pbus
+                .read_read_result_3()
+                .bits_18_26_opaque()
         }),
         (Rfrx, Second, |h| {
-            let _ = phy_blocks(h).phy_pbus.read_read_result_3();
+            phy_blocks(h)
+                .phy_pbus
+                .read_read_result_3()
+                .bits_9_17_opaque()
         }),
         (Bb, First, |h| {
-            let _ = phy_blocks(h).phy_pbus.read_read_result_0();
+            phy_blocks(h)
+                .phy_pbus
+                .read_read_result_0()
+                .bits_9_17_opaque()
         }),
         (Bb, Second, |h| {
-            let _ = phy_blocks(h).phy_pbus.read_read_result_0();
+            phy_blocks(h)
+                .phy_pbus
+                .read_read_result_0()
+                .result_window_0_rx_dco()
         }),
         (DcoA, First, |h| {
-            let _ = phy_blocks(h).phy_pbus.read_read_result_1();
+            phy_blocks(h)
+                .phy_pbus
+                .read_read_result_1()
+                .bits_0_8_opaque()
         }),
         (DcoA, Second, |h| {
-            let _ = phy_blocks(h).phy_pbus.read_read_result_2();
+            phy_blocks(h)
+                .phy_pbus
+                .read_read_result_2()
+                .bits_18_26_opaque()
         }),
         (DcoB, First, |h| {
-            let _ = phy_blocks(h).phy_pbus.read_read_result_2();
+            phy_blocks(h)
+                .phy_pbus
+                .read_read_result_2()
+                .bits_9_17_opaque()
         }),
         (DcoB, Second, |h| {
-            let _ = phy_blocks(h).phy_pbus.read_read_result_2();
+            phy_blocks(h)
+                .phy_pbus
+                .read_read_result_2()
+                .bits_0_8_opaque()
         }),
         (RftxA, First, |h| {
-            let _ = phy_blocks(h).phy_pbus.read_read_result_3();
+            phy_blocks(h)
+                .phy_pbus
+                .read_read_result_3()
+                .bits_0_8_opaque()
         }),
         (RftxA, Second, |h| {
-            let _ = phy_blocks(h).phy_pbus.read_read_result_4();
+            phy_blocks(h)
+                .phy_pbus
+                .read_read_result_4()
+                .bits_18_26_opaque()
         }),
         (RftxB, First, |h| {
-            let _ = phy_blocks(h).phy_pbus.read_read_result_4();
+            phy_blocks(h)
+                .phy_pbus
+                .read_read_result_4()
+                .bits_9_17_opaque()
         }),
         (RftxB, Second, |h| {
-            let _ = phy_blocks(h).phy_pbus.read_read_result_4();
+            phy_blocks(h)
+                .phy_pbus
+                .read_read_result_4()
+                .bits_9_17_opaque()
         }),
     ];
-    for (selector, path, window) in windows {
-        same_accesses(
-            PbusScript::Idle(HostIdle::AtFirstRead),
-            WifiBaseband::Enabled,
-            |hardware| {
-                let _ = super::read_result(hardware, PbusPoint::new(selector, path));
+    let on = |log: &mut JournalLog<Answer>, run: &dyn Fn(&Answered<'_, '_>) -> u32| {
+        let memories = RadioMemories::new(log, 0);
+        with_hardware(log, memories, |hardware| run(hardware))
+            .expect("each memory holds its block's window")
+    };
+    for (selector, path, field) in fields {
+        let (mut read, mut expected) = (0, 0);
+        let difference = compare_runs(
+            || every_field_its_own as Answer,
+            |log| {
+                read = on(log, &|hardware| {
+                    u32::from(super::read_result(hardware, PbusPoint::new(selector, path)))
+                });
             },
-            |hardware| window(hardware),
+            |log| expected = on(log, &|hardware| field(hardware).get()),
         );
+        assert_eq!(difference, None, "{selector:?} {path:?}");
+        assert_eq!(read, expected, "{selector:?} {path:?}");
     }
 }
 
@@ -443,16 +501,23 @@ fn the_port_sets_the_work_and_debug_modes_and_reads_the_baseband_s_enable() {
         (WifiBaseband::Enabled, true),
         (WifiBaseband::Disabled, false),
     ] {
+        let (mut read, mut expected) = (None, None);
         same_accesses(
             PbusScript::Idle(HostIdle::AtFirstRead),
             baseband,
+            |hardware| read = Some(super::port(hardware).wifi_baseband_enabled()),
             |hardware| {
-                assert_eq!(super::port(hardware).wifi_baseband_enabled(), enabled);
-            },
-            |hardware| {
-                let _ = phy_blocks(hardware).modem_syscon_radio.read_wifi_bb_cfg();
+                expected = Some(
+                    phy_blocks(hardware)
+                        .modem_syscon_radio
+                        .read_wifi_bb_cfg()
+                        .wifi_enable()
+                        == oer_chips_esp32s31_pac::modem_syscon::wifi_bb_cfg::WifiEnable::Enabled,
+                );
             },
         );
+        assert_eq!(read, expected, "{baseband:?}");
+        assert_eq!(read, Some(enabled), "{baseband:?}");
     }
 }
 
