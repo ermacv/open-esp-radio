@@ -7,6 +7,12 @@
 //! Compressed forms decode to these same operations and are not run again.
 //! Zba, Zbb and Zbs have no evaluator yet and are not compared.
 
+#![allow(
+    clippy::panic,
+    clippy::unwrap_used,
+    reason = "test code: a test may panic"
+)]
+
 use oer_tools_analysis_riscv_execute::{
     Bus, Called, Contents, End, Loaded, M, Machine, Memory, Reg, Registers, Repeat, Runs, Segment,
     Stored, Width,
