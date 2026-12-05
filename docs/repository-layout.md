@@ -40,8 +40,8 @@ tools/regulatory/generate/
 tools/test/{journal, layers, ui-cases}/
 tools/vendor/{cli, lineage, provenance}/
 portable/{aes-software, bounded, clock, cooperate, crypto, diagnostics, events,
-    hand-over, hot, memory, mmio, receive-keeper, riscv, settle, sync, time,
-    time-virtual, trace, waker, wire}/
+    hand-over, hot, memory, mmio, receive-keeper, riscv, riscv-isa, settle,
+    sync, time, time-virtual, trace, waker, wire}/
 portable/embassy/time/
 protocols/bridges/ieee80211-ethernet/
 protocols/hil/{agent, protocol}/

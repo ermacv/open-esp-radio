@@ -35,6 +35,7 @@ use alloc::{
     vec::Vec,
 };
 
+use oer_portable_riscv_isa::{Isa, Xlen};
 use serde::Deserialize;
 use toml::{Table, Value};
 
@@ -93,24 +94,6 @@ pub fn platform_dir(id: &str) -> String {
 /// The chip layer of `id`, relative to the root.
 pub fn chip_file(id: &str) -> String {
     format!("{}/chip.toml", platform_dir(id))
-}
-
-/// The single-letter extensions of an RV32 ISA string in the standard's
-/// naming (`rv32` and the base `i`, single letters, then `_`-separated
-/// multi-letter extensions, each a lowercase letter and lowercase letters or
-/// digits); none for a string of another form.
-fn single_letter_extensions(isa: &str) -> Option<&str> {
-    let mut parts = isa.split('_');
-    let letters = parts.next()?.strip_prefix("rv32")?;
-    let single = letters.starts_with('i') && letters.chars().all(|c| c.is_ascii_lowercase());
-    let multi = parts.all(|name| {
-        name.starts_with(|c: char| c.is_ascii_lowercase())
-            && name.len() > 1
-            && name
-                .chars()
-                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
-    });
-    (single && multi).then_some(letters)
 }
 
 /// A chip or family identifier: a lowercase ASCII letter, then lowercase
@@ -485,8 +468,9 @@ impl Facts {
         if !valid_identifier(&self.family) {
             return Err(format!("names invalid family `{}`", self.family).into());
         }
-        let Some(harts) = single_letter_extensions(&self.isa) else {
-            return Err(format!("names invalid ISA `{}`", self.isa).into());
+        let harts = match Isa::parse(&self.isa) {
+            Ok(isa) if isa.xlen() == Xlen::Rv32 => isa,
+            _ => return Err(format!("names invalid ISA `{}`", self.isa).into()),
         };
         if let Some(name) = self.vendor_extensions.iter().find(|name| {
             !(name.len() > 1
@@ -506,7 +490,13 @@ impl Facts {
             .strip_prefix("riscv32")
             .and_then(|rest| rest.strip_suffix("-unknown-none-elf"))
             .filter(|letters| letters.starts_with('i'));
-        if !target.is_some_and(|letters| letters.chars().all(|letter| harts.contains(letter))) {
+        if !target.is_some_and(|letters| {
+            letters.char_indices().all(|(at, _)| {
+                letters
+                    .get(at..=at)
+                    .is_some_and(|letter| harts.holds(letter))
+            })
+        }) {
             return Err(format!(
                 "Rust target `{}` is no bare-metal RV32 target within ISA `{}`",
                 self.rust_target, self.isa
@@ -1083,6 +1073,11 @@ pub(crate) mod tests {
             facts(&wider).is_ok(),
             "the harts may hold more than the target"
         );
+        // The one parser reads versions and what `g` stands for.
+        for isa in ["rv32i2p1_m2p0_a2p1_c2p0", "rv32gc"] {
+            let read = CHIP.replace("'rv32imac'", &format!("'{isa}'"));
+            assert!(facts(&read).is_ok(), "{isa}");
+        }
         let smaller = CHIP.replace("riscv32imac-unknown", "riscv32imc-unknown");
         assert!(facts(&smaller).is_ok(), "a target may build for less");
         for (target, why) in [
@@ -1124,6 +1119,8 @@ pub(crate) mod tests {
             "rv32imac_",
             "rv32imac_z",
             "rv32imac_Zicsr",
+            "rv32imam",
+            "rv32i_zicsr_m",
         ] {
             let wrong = CHIP.replace("'rv32imac'", &format!("'{isa}'"));
             let error = facts(&wrong).expect_err(isa);
