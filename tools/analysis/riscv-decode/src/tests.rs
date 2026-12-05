@@ -500,6 +500,38 @@ fn what_is_not_decoded_says_why_and_its_length_where_the_encoding_gives_one() {
 }
 
 #[test]
+fn what_an_encoding_needs_is_its_own_set_never_the_caller_s() {
+    // `mul a0, a0, a1` under a set with C and A but no M: it needs M alone.
+    assert_eq!(
+        decode(
+            &0x02b5_0533u32.to_le_bytes(),
+            Extensions::C.union(Extensions::A)
+        ),
+        Err(Undecoded::NotSelected {
+            length: Length::Bits32,
+            needs: Extensions::M
+        })
+    );
+    // `c.addi a0, 1` under M and A: C alone.
+    assert_eq!(
+        decode(&0x0505u16.to_le_bytes(), Extensions::M.union(Extensions::A)),
+        Err(Undecoded::NotSelected {
+            length: Length::Bits16,
+            needs: Extensions::C
+        })
+    );
+    // Zcb's `c.mul a0, a1` under RV32IMAC, which lacks Zcb: C, Zcb and M,
+    // and nothing of A the caller has.
+    assert_eq!(
+        decode(&0x9d4du16.to_le_bytes(), Extensions::RV32IMAC),
+        Err(Undecoded::NotSelected {
+            length: Length::Bits16,
+            needs: Extensions::C.union(Extensions::ZCB).union(Extensions::M)
+        })
+    );
+}
+
+#[test]
 fn a_register_is_one_of_32_made_from_its_field() {
     assert_eq!(
         Reg::every().map(Reg::number),
