@@ -2784,7 +2784,6 @@ name = "oer-tools-image-stack"
 version = "0.1.0"
 dependencies = [
  "gimli",
- "miniz_oxide",
  "object",
  "oer-chips-family-facts",
  "oer-portable-riscv",
