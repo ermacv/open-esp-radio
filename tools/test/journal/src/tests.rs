@@ -485,3 +485,52 @@ fn two_runs_compared_by_a_view_part_where_the_views_part_with_its_step() {
         })
     );
 }
+
+#[test]
+fn a_byte_write_keeps_every_other_byte_of_its_word() {
+    let (log, memory) = log(AsWritten, 0x5555_5555);
+    let mut block = Block::<_, Words>::hooked(&log, memory).unwrap();
+    block.write_byte::<9>(0xab);
+    assert_eq!(log.word(REGION, 8), Some(0x5555_ab55));
+}
+
+#[test]
+fn a_read_sees_the_words_and_the_history_of_its_memory() {
+    // Word 0 written 1, word 4 written 2; the read of word 8 answers the
+    // word at 4, and how many accesses came before it.
+    let answers = |read: &Read<'_>| match read.offset {
+        8 => read.word(REGION, 4).unwrap_or(0) * 100 + u32::try_from(read.history().len()).unwrap(),
+        _ => read.written(),
+    };
+    let (log, memory) = log(answers, 0);
+    let mut block = Block::<_, WordsTo8>::hooked(&log, memory).unwrap();
+    block.write::<0>(1);
+    block.write::<4>(2);
+    assert_eq!(block.read::<8>(), 202);
+}
+
+#[test]
+fn reads_since_the_write_of_another_word_count_this_word_s_reads() {
+    // Word 4 written, then two reads of word 8 and one of word 0; the
+    // third read of word 8 sees two of its word since the write of word 4.
+    let answers = |read: &Read<'_>| match read.offset {
+        8 => read.since_write_of(4).map_or(99, |reads| reads),
+        _ => 0,
+    };
+    let (log, memory) = log(answers, 0);
+    let mut block = Block::<_, WordsTo8>::hooked(&log, memory).unwrap();
+    block.write::<4>(1);
+    let first = block.read::<8>();
+    block.read::<0>();
+    let second = block.read::<8>();
+    let third = block.read::<8>();
+    assert_eq!((first, second, third), (0, 1, 2));
+}
+
+struct WordsTo8;
+
+impl Registers for WordsTo8 {
+    type Sharing = Owned;
+    const WORDS: &'static [usize] = &[0, 4, 8];
+    const BYTES: &'static [usize] = &[];
+}
