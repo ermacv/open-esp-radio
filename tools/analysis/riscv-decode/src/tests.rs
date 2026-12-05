@@ -183,3 +183,61 @@ fn illegal_instruction_traps_have_their_own_instruction() {
         Some((Instruction::Zicsr(_), 4))
     ));
 }
+
+#[test]
+fn an_immediate_shift_s_amount_is_rv32_s() {
+    let amount = |value| ShiftAmount::new(value).expect("RV32 shifts by it");
+    assert_eq!(ShiftAmount::new(31).map(ShiftAmount::get), Some(31));
+    assert_eq!(ShiftAmount::new(32), None);
+    let (a0, all) = (Reg(10), Extensions::ALL);
+    for (bytes, expected) in [
+        (
+            0x01f5_1513_u32.to_le_bytes().to_vec(),
+            Base::Slli {
+                shamt: amount(31),
+                dest: a0,
+                src1: a0,
+            },
+        ),
+        (
+            0x01f5_5513_u32.to_le_bytes().to_vec(),
+            Base::Srli {
+                shamt: amount(31),
+                dest: a0,
+                src1: a0,
+            },
+        ),
+        (
+            0x41f5_5513_u32.to_le_bytes().to_vec(),
+            Base::Srai {
+                shamt: amount(31),
+                dest: a0,
+                src1: a0,
+            },
+        ),
+        // c.slli a0, 31 (CI: funct3 000, shamt[5] 0, rd a0, shamt[4:0] 31).
+        (
+            0x057e_u16.to_le_bytes().to_vec(),
+            Base::Slli {
+                shamt: amount(31),
+                dest: a0,
+                src1: a0,
+            },
+        ),
+    ] {
+        assert_eq!(
+            decode(&bytes, all),
+            Some((Instruction::I(expected), bytes.len())),
+            "{bytes:02x?}"
+        );
+    }
+    // The same forms by 32: RV64's, no RV32 instruction.
+    for bytes in [
+        0x0205_1513_u32.to_le_bytes().to_vec(),
+        0x0205_5513_u32.to_le_bytes().to_vec(),
+        0x4205_5513_u32.to_le_bytes().to_vec(),
+        0x157e_u16.to_le_bytes().to_vec(),
+    ] {
+        assert_eq!(decode(&bytes, all), None, "{bytes:02x?}");
+    }
+}

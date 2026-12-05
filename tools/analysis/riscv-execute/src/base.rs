@@ -148,12 +148,17 @@ impl Machine {
         Ok(())
     }
 
+    /// Write `value` into `dest` and go on at `next`.
+    fn write(&mut self, dest: Reg, value: u32, next: u32) -> u32 {
+        self.registers.set(dest, value);
+        next
+    }
+
     /// One instruction of the set: control, an access, or a value.
     pub(crate) fn execute(
         &mut self,
         inst: Base,
         next: u32,
-        parcel: u32,
         bus: &mut impl Bus,
     ) -> Result<(), Stop> {
         let pc = self.pc;
@@ -186,112 +191,138 @@ impl Machine {
             }
             Base::Bltu { offset, src1, src2 } => branch(r(src1)? < r(src2)?, offset),
             Base::Bgeu { offset, src1, src2 } => branch(r(src1)? >= r(src2)?, offset),
-            Base::Lb { offset, dest, base }
-            | Base::Lbu { offset, dest, base }
-            | Base::Lh { offset, dest, base }
-            | Base::Lhu { offset, dest, base }
-            | Base::Lw { offset, dest, base } => {
-                let (width, signed) = match inst {
-                    Base::Lb { .. } => (Width::Byte, true),
-                    Base::Lbu { .. } => (Width::Byte, false),
-                    Base::Lh { .. } => (Width::Half, true),
-                    Base::Lhu { .. } => (Width::Half, false),
-                    _ => (Width::Word, false),
-                };
-                let address = r(base)?.wrapping_add(offset.as_u32());
-                let value = self.load(address, width, dest, bus)?;
-                let value = if signed { extend(value, width) } else { value };
-                self.registers.set(dest, value);
+            Base::Lb { offset, dest, base } => {
+                let value = self.load(
+                    r(base)?.wrapping_add(offset.as_u32()),
+                    Width::Byte,
+                    dest,
+                    bus,
+                )?;
+                self.write(dest, extend(value, Width::Byte), next)
+            }
+            Base::Lbu { offset, dest, base } => {
+                let value = self.load(
+                    r(base)?.wrapping_add(offset.as_u32()),
+                    Width::Byte,
+                    dest,
+                    bus,
+                )?;
+                self.write(dest, value, next)
+            }
+            Base::Lh { offset, dest, base } => {
+                let value = self.load(
+                    r(base)?.wrapping_add(offset.as_u32()),
+                    Width::Half,
+                    dest,
+                    bus,
+                )?;
+                self.write(dest, extend(value, Width::Half), next)
+            }
+            Base::Lhu { offset, dest, base } => {
+                let value = self.load(
+                    r(base)?.wrapping_add(offset.as_u32()),
+                    Width::Half,
+                    dest,
+                    bus,
+                )?;
+                self.write(dest, value, next)
+            }
+            Base::Lw { offset, dest, base } => {
+                let value = self.load(
+                    r(base)?.wrapping_add(offset.as_u32()),
+                    Width::Word,
+                    dest,
+                    bus,
+                )?;
+                self.write(dest, value, next)
+            }
+            Base::Sb { offset, src, base } => {
+                self.store(
+                    r(base)?.wrapping_add(offset.as_u32()),
+                    Width::Byte,
+                    r(src)?,
+                    bus,
+                )?;
                 next
             }
-            Base::Sb { offset, src, base }
-            | Base::Sh { offset, src, base }
-            | Base::Sw { offset, src, base } => {
-                let width = match inst {
-                    Base::Sb { .. } => Width::Byte,
-                    Base::Sh { .. } => Width::Half,
-                    _ => Width::Word,
-                };
-                let address = r(base)?.wrapping_add(offset.as_u32());
-                let value = r(src)?;
-                self.store(address, width, value, bus)?;
+            Base::Sh { offset, src, base } => {
+                self.store(
+                    r(base)?.wrapping_add(offset.as_u32()),
+                    Width::Half,
+                    r(src)?,
+                    bus,
+                )?;
+                next
+            }
+            Base::Sw { offset, src, base } => {
+                self.store(
+                    r(base)?.wrapping_add(offset.as_u32()),
+                    Width::Word,
+                    r(src)?,
+                    bus,
+                )?;
                 next
             }
             // One hart, and its bus sees each access in program order.
             Base::Fence { .. } => next,
             Base::Ecall => return Err(Stop::Trap(Trap::Ecall)),
             Base::Ebreak => return Err(Stop::Trap(Trap::Ebreak)),
-            Base::Lui { .. }
-            | Base::Auipc { .. }
-            | Base::Addi { .. }
-            | Base::Slti { .. }
-            | Base::Sltiu { .. }
-            | Base::Xori { .. }
-            | Base::Ori { .. }
-            | Base::Andi { .. }
-            | Base::Slli { .. }
-            | Base::Srli { .. }
-            | Base::Srai { .. }
-            | Base::Add { .. }
-            | Base::Sub { .. }
-            | Base::Sll { .. }
-            | Base::Slt { .. }
-            | Base::Sltu { .. }
-            | Base::Xor { .. }
-            | Base::Srl { .. }
-            | Base::Sra { .. }
-            | Base::Or { .. }
-            | Base::And { .. } => {
-                let (dest, value) = integer(inst, pc, parcel, &registers)?;
-                self.registers.set(dest, value);
-                next
+            Base::Lui { uimm, dest } => self.write(dest, uimm.as_u32(), next),
+            Base::Auipc { uimm, dest } => self.write(dest, pc.wrapping_add(uimm.as_u32()), next),
+            Base::Addi { imm, dest, src1 } => {
+                self.write(dest, r(src1)?.wrapping_add(imm.as_u32()), next)
             }
+            Base::Slti { imm, dest, src1 } => {
+                self.write(dest, u32::from(r(src1)?.cast_signed() < imm.as_i32()), next)
+            }
+            Base::Sltiu { imm, dest, src1 } => {
+                self.write(dest, u32::from(r(src1)? < imm.as_u32()), next)
+            }
+            Base::Xori { imm, dest, src1 } => self.write(dest, r(src1)? ^ imm.as_u32(), next),
+            Base::Ori { imm, dest, src1 } => self.write(dest, r(src1)? | imm.as_u32(), next),
+            Base::Andi { imm, dest, src1 } => self.write(dest, r(src1)? & imm.as_u32(), next),
+            Base::Slli { shamt, dest, src1 } => self.write(dest, r(src1)? << shamt.get(), next),
+            Base::Srli { shamt, dest, src1 } => self.write(dest, r(src1)? >> shamt.get(), next),
+            Base::Srai { shamt, dest, src1 } => self.write(
+                dest,
+                (r(src1)?.cast_signed() >> shamt.get()).cast_unsigned(),
+                next,
+            ),
+            Base::Add { dest, src1, src2 } => {
+                self.write(dest, r(src1)?.wrapping_add(r(src2)?), next)
+            }
+            Base::Sub { dest, src1, src2 } => {
+                self.write(dest, r(src1)?.wrapping_sub(r(src2)?), next)
+            }
+            Base::Sll { dest, src1, src2 } => {
+                self.write(dest, r(src1)?.wrapping_shl(r(src2)?), next)
+            }
+            Base::Slt { dest, src1, src2 } => self.write(
+                dest,
+                u32::from(r(src1)?.cast_signed() < r(src2)?.cast_signed()),
+                next,
+            ),
+            Base::Sltu { dest, src1, src2 } => {
+                self.write(dest, u32::from(r(src1)? < r(src2)?), next)
+            }
+            Base::Xor { dest, src1, src2 } => self.write(dest, r(src1)? ^ r(src2)?, next),
+            Base::Srl { dest, src1, src2 } => {
+                self.write(dest, r(src1)?.wrapping_shr(r(src2)?), next)
+            }
+            Base::Sra { dest, src1, src2 } => self.write(
+                dest,
+                r(src1)?
+                    .cast_signed()
+                    .wrapping_shr(r(src2)?)
+                    .cast_unsigned(),
+                next,
+            ),
+            Base::Or { dest, src1, src2 } => self.write(dest, r(src1)? | r(src2)?, next),
+            Base::And { dest, src1, src2 } => self.write(dest, r(src1)? & r(src2)?, next),
         };
         self.pc = then;
         Ok(())
     }
-}
-
-/// The value of an RV32I instruction that writes a register from
-/// registers and immediates: its destination and value. `execute` hands it
-/// those forms alone and takes every other form itself.
-fn integer(inst: Base, pc: u32, parcel: u32, registers: &Registers) -> Result<(Reg, u32), Stop> {
-    let r = |register| registers.read(register);
-    let shamt = |amount: Imm| shamt(amount.as_u32(), parcel);
-    Ok(match inst {
-        Base::Lui { uimm, dest } => (dest, uimm.as_u32()),
-        Base::Auipc { uimm, dest } => (dest, pc.wrapping_add(uimm.as_u32())),
-        Base::Addi { imm, dest, src1 } => (dest, r(src1)?.wrapping_add(imm.as_u32())),
-        Base::Slti { imm, dest, src1 } => (dest, u32::from(r(src1)?.cast_signed() < imm.as_i32())),
-        Base::Sltiu { imm, dest, src1 } => (dest, u32::from(r(src1)? < imm.as_u32())),
-        Base::Xori { imm, dest, src1 } => (dest, r(src1)? ^ imm.as_u32()),
-        Base::Ori { imm, dest, src1 } => (dest, r(src1)? | imm.as_u32()),
-        Base::Andi { imm, dest, src1 } => (dest, r(src1)? & imm.as_u32()),
-        Base::Slli { imm, dest, src1 } => (dest, r(src1)? << shamt(imm)?),
-        Base::Srli { imm, dest, src1 } => (dest, r(src1)? >> shamt(imm)?),
-        Base::Srai { imm, dest, src1 } => {
-            let shift = shamt(imm)?;
-            (dest, (r(src1)?.cast_signed() >> shift).cast_unsigned())
-        }
-        Base::Add { dest, src1, src2 } => (dest, r(src1)?.wrapping_add(r(src2)?)),
-        Base::Sub { dest, src1, src2 } => (dest, r(src1)?.wrapping_sub(r(src2)?)),
-        Base::Sll { dest, src1, src2 } => (dest, r(src1)?.wrapping_shl(r(src2)?)),
-        Base::Slt { dest, src1, src2 } => (
-            dest,
-            u32::from(r(src1)?.cast_signed() < r(src2)?.cast_signed()),
-        ),
-        Base::Sltu { dest, src1, src2 } => (dest, u32::from(r(src1)? < r(src2)?)),
-        Base::Xor { dest, src1, src2 } => (dest, r(src1)? ^ r(src2)?),
-        Base::Srl { dest, src1, src2 } => (dest, r(src1)?.wrapping_shr(r(src2)?)),
-        Base::Sra { dest, src1, src2 } => {
-            let value = r(src1)?.cast_signed().wrapping_shr(r(src2)?);
-            (dest, value.cast_unsigned())
-        }
-        Base::Or { dest, src1, src2 } => (dest, r(src1)? | r(src2)?),
-        Base::And { dest, src1, src2 } => (dest, r(src1)? & r(src2)?),
-        // The forms `execute` takes itself.
-        _ => return Err(Stop::Undecoded { parcel }),
-    })
 }
 
 /// `value`'s low `width` bytes, sign-extended.
@@ -301,16 +332,5 @@ const fn extend(value: u32, width: Width) -> u32 {
         Width::Byte => (low.cast_signed() as i32).cast_unsigned(),
         Width::Half => (i16::from_le_bytes([low, next]) as i32).cast_unsigned(),
         Width::Word => value,
-    }
-}
-
-/// An immediate shift's amount: RV32 shifts by 0 to 31. A larger one is
-/// RV64's form, which the decoder does not give for RV32; its type admits
-/// it, so it ends as a parcel outside the set.
-pub(crate) const fn shamt(amount: u32, parcel: u32) -> Result<u32, Stop> {
-    if amount < 32 {
-        Ok(amount)
-    } else {
-        Err(Stop::Undecoded { parcel })
     }
 }

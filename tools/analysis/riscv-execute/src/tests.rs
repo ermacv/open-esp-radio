@@ -853,16 +853,11 @@ fn each_immediate_operation_gives_the_isa_s_result_at_its_edges() {
 
 #[test]
 fn an_immediate_shift_past_31_is_a_parcel_outside_rv32() {
-    // `slli a0, a0, 32` is RV64's form; its type admits the amount.
+    // `slli a0, a0, 32` is RV64's form: the decoder gives no RV32 one.
     let parcel = 0x0205_1513;
-    assert_eq!(super::base::shamt(31, parcel), Ok(31));
-    assert_eq!(
-        super::base::shamt(32, parcel),
-        Err(Stop::Undecoded { parcel })
-    );
     assert_eq!(
         stopped(run_bytes(
-            parcel.to_le_bytes().to_vec(),
+            u32::to_le_bytes(parcel).to_vec(),
             vec![0; 4],
             &[(A0, 1)],
             &mut NoBus

@@ -144,23 +144,23 @@ fn lift_base(base: Base) -> SemanticOp {
             left: Reg(src1.0),
             right: Imm(imm.as_u32()),
         },
-        Base::Slli { imm, dest, src1 } => SemanticOp::Integer {
+        Base::Slli { shamt, dest, src1 } => SemanticOp::Integer {
             op: IntegerOp::Shl,
             dest: dest.0,
             left: Reg(src1.0),
-            right: Imm(imm.as_u32()),
+            right: Imm(shamt.get()),
         },
-        Base::Srli { imm, dest, src1 } => SemanticOp::Integer {
+        Base::Srli { shamt, dest, src1 } => SemanticOp::Integer {
             op: IntegerOp::Shr,
             dest: dest.0,
             left: Reg(src1.0),
-            right: Imm(imm.as_u32()),
+            right: Imm(shamt.get()),
         },
-        Base::Srai { imm, dest, src1 } => SemanticOp::Integer {
+        Base::Srai { shamt, dest, src1 } => SemanticOp::Integer {
             op: IntegerOp::Sar,
             dest: dest.0,
             left: Reg(src1.0),
-            right: Imm(imm.as_u32()),
+            right: Imm(shamt.get()),
         },
         Base::Add { dest, src1, src2 } => SemanticOp::Integer {
             op: IntegerOp::Add,

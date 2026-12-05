@@ -277,7 +277,7 @@ impl Machine {
         let (instruction, length, parcel) = self.fetch()?;
         let next = self.pc.wrapping_add(length);
         match instruction {
-            Instruction::I(base) => self.execute(base, next, parcel, bus),
+            Instruction::I(base) => self.execute(base, next, bus),
             Instruction::M(form) => {
                 let (dest, value) = m::multiply(form, &self.registers)?;
                 self.registers.set(dest, value);
