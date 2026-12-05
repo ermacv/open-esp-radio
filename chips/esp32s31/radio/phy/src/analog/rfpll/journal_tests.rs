@@ -7,7 +7,6 @@ use oer_chips_esp32s31_hal::radio::phy::registers::journal::{
     AnalogCommand, CountedHostAnswers, FrequencyAnswers, FrequencyReady, HostAnswers, HostEnd,
     HostIdle, RadioMemories, with_hardware,
 };
-use oer_portable_time_virtual::VirtualCounter;
 use oer_tools_test_journal::{Access, Answers, JournalLog};
 use std::vec::Vec;
 
@@ -23,8 +22,20 @@ use crate::{
     record::{PhyRecord, Transaction, WaitSite},
 };
 
-/// The observation settle's attempts on a counter a microsecond a sample.
-pub(crate) const ATTEMPTS: u32 = 20;
+/// The observation settle's bound, on a counter a microsecond a sample.
+pub(crate) const OBSERVATION_BOUND: oer_portable_time::Duration =
+    oer_portable_time::Duration::from_micros(20);
+
+/// The settle's last read after its command: a microsecond past its bound
+/// (the command's write and the first sample take no time, the first read
+/// follows the second sample, the read after the sample that sees the
+/// bound is the last).
+pub(crate) const LAST_READ: oer_portable_time::Duration =
+    oer_portable_time::Duration::from_micros(OBSERVATION_BOUND.as_micros() + 1);
+
+/// A host busy a microsecond past the last read: the wait runs out.
+pub(crate) const PAST_LAST_READ: oer_portable_time::Duration =
+    oer_portable_time::Duration::from_micros(LAST_READ.as_micros() + 1);
 
 /// Each settle's last sample, past its limit, on a counter a microsecond a
 /// sample.
@@ -211,10 +222,10 @@ pub(crate) fn longest(
 fn direct<A: Answers>(answers: A) -> Direct {
     let mut log = JournalLog::new(answers);
     let memories = RadioMemories::new(&mut log, 0);
-    let counter = VirtualCounter::new(0, 1);
+    let counter = log.time();
     let mut record = PhyRecord::Clean;
     let result = with_hardware(&log, memories, |hardware| {
-        set_frequency::<RomShortDelay, _>(&counter, hardware, REQUEST, &mut record, SITE)
+        set_frequency::<RomShortDelay, _>(counter, hardware, REQUEST, &mut record, SITE)
     })
     .expect("each memory holds its block's window");
     Direct {
@@ -412,7 +423,7 @@ fn the_direct_frequency_waits_at_most_its_bound() {
     // its limit ran out, with its record.
     let waits = u64::from(LOCK_ATTEMPTS) + 2 * u64::from(CAP_SEARCH_SAMPLES_PER_DIRECTION) + 1;
     let mut done = 0;
-    for idle in HostIdle::every_for(ATTEMPTS) {
+    for idle in HostIdle::every_for(OBSERVATION_BOUND) {
         let run = direct(
             Synthesizer {
                 lock: Lock::Never,
@@ -447,7 +458,7 @@ fn the_direct_frequency_waits_at_most_its_bound() {
     }
     assert!(done > 1);
     // A host that never answers within a wait runs the first one out.
-    let out = direct(Synthesizer::SHORT.answers(HostIdle::AfterEachCommand(ATTEMPTS)));
+    let out = direct(Synthesizer::SHORT.answers(HostIdle::AfterEachCommand(PAST_LAST_READ)));
     assert_eq!(out.result, Err(PhyFault::AnalogBus));
 }
 
@@ -462,11 +473,11 @@ fn table(
         rest: HostAnswers::new(HostIdle::AtFirstRead, |_| None),
     });
     let memories = RadioMemories::new(&mut log, 0);
-    let counter = VirtualCounter::new(0, 1);
+    let counter = log.time();
     let mut record = PhyRecord::Clean;
     let result = with_hardware(&log, memories, |hardware| {
         set_table_frequency::<RomShortDelay, _>(
-            &counter,
+            counter,
             hardware,
             frequency,
             &mut record,
@@ -525,13 +536,13 @@ fn nrx_write(mhz: Option<u32>) -> Access {
         rest: HostAnswers::new(HostIdle::AtFirstRead, |_| None),
     });
     let memories = RadioMemories::new(&mut log, 0);
-    let counter = VirtualCounter::new(0, 1);
+    let counter = log.time();
     let mut record = PhyRecord::Clean;
     let result = with_hardware(&log, memories, |hardware| {
         initialize_nrx_baseband(hardware);
         match mhz {
             None => set_table_frequency::<RomShortDelay, _>(
-                &counter,
+                counter,
                 hardware,
                 table_frequency!(6),
                 &mut record,
@@ -596,10 +607,10 @@ macro_rules! done_with {
             rest: Synthesizer::SHORT.answers(HostIdle::AtFirstRead),
         });
         let memories = RadioMemories::new(&mut log, 0);
-        let counter = VirtualCounter::new(0, 1);
+        let counter = log.time();
         let mut record = PhyRecord::Clean;
         let done = with_hardware(&log, memories, |hardware| {
-            done_with!(@run $delay, &counter, hardware, &mut record, $($run)*)
+            done_with!(@run $delay, counter, hardware, &mut record, $($run)*)
         })
         .expect("each memory holds its block's window");
         assert!(done);

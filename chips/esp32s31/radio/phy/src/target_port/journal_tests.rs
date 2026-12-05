@@ -1,7 +1,6 @@
 //! Today's close and wake, run on the journal of register accesses.
 
 use core::{
-    cell::Cell,
     future::Future,
     pin::pin,
     task::{Context, Poll, Waker},
@@ -12,50 +11,48 @@ use oer_chips_esp32s31_hal::radio::phy::{
     registers::journal::{RadioMemories, ReadyAtOnce, with_hardware},
 };
 use oer_portable_time::Instant;
+use oer_portable_time_virtual::VirtualCounter;
 use oer_tools_test_journal::{Answers, JournalLog, compare_runs};
 
 use super::radio_lifecycle;
 use crate::{PhyConfig, PhyState, RomShortDelay};
 
-/// A timer whose time moves by a microsecond at each sample of its settle
-/// counter, and whose waits end at once at their deadline: a settle ends
-/// after its count of samples, and no poll waits for the time.
-#[derive(Default)]
-struct Stepping {
-    micros: Cell<u64>,
-}
+/// A timer over a run's time: each sample of its settle counter moves it
+/// a microsecond, and its waits end at once at their deadline, the time
+/// moved to it.
+struct Stepping<'t>(&'t VirtualCounter);
 
-impl oer_portable_clock::Clock for Stepping {
+impl oer_portable_clock::Clock for Stepping<'_> {
     fn now(&self) -> Instant {
-        Instant::from_micros(self.micros.get())
+        Instant::from_micros(u64::from(self.0.now()))
     }
 }
 
-impl oer_portable_clock::Timer for Stepping {
+impl oer_portable_clock::Timer for Stepping<'_> {
     fn wait_until(&self, at: Instant) -> impl Future<Output = ()> {
-        self.micros.set(self.micros.get().max(at.as_micros()));
+        let ahead = at.as_micros().saturating_sub(u64::from(self.0.now()));
+        self.0
+            .advance(u32::try_from(ahead).expect("a test's wait fits the run's time"));
         core::future::ready(())
     }
 }
 
-impl oer_portable_settle::SettleCounter for Stepping {
+impl oer_portable_settle::SettleCounter for Stepping<'_> {
     fn cycles(&self, limit: oer_portable_settle::SettleLimit) -> u32 {
         limit.micros()
     }
     fn sample(&self) -> u32 {
-        let micros = self.micros.get().wrapping_add(1);
-        self.micros.set(micros);
-        crate::executor::test_clock::sample_at(Instant::from_micros(micros))
+        self.0.sample()
     }
 }
 
-impl oer_portable_cooperate::CooperativeTimer for Stepping {
+impl oer_portable_cooperate::CooperativeTimer for Stepping<'_> {
     fn should_yield(&self) -> bool {
         false
     }
 }
 
-impl crate::executor::wait::WaitTally for Stepping {
+impl crate::executor::wait::WaitTally for Stepping<'_> {
     const COUNTS: bool = false;
     fn waited(&self, _kind: crate::executor::wait::Waited, _asked: u64, _taken: u64) {}
     fn polled(&self, _kind: crate::executor::wait::Polled, _reads: u32, _ready: bool, _taken: u64) {
@@ -86,7 +83,8 @@ struct Outcomes {
 /// guards run them, over the chip's blocks added to `log`.
 fn close_and_wake<A: Answers>(log: &mut JournalLog<A>) -> Outcomes {
     let memories = RadioMemories::new(log, 0);
-    let timer = Stepping::default();
+    let log = &*log;
+    let timer = Stepping(log.time());
     let mut state = PhyState::new(PhyConfig::esp32s31_default());
     with_hardware(log, memories, |hardware| {
         let closed = radio_lifecycle::observe_temperature_with_hal(&timer, hardware, &mut state)
@@ -109,7 +107,8 @@ fn close_and_wake<A: Answers>(log: &mut JournalLog<A>) -> Outcomes {
 /// Today's wake alone, over the chip's blocks added to `log`.
 fn wake<A: Answers>(log: &mut JournalLog<A>) {
     let memories = RadioMemories::new(log, 0);
-    let timer = Stepping::default();
+    let log = &*log;
+    let timer = Stepping(log.time());
     let mut state = PhyState::new(PhyConfig::esp32s31_default());
     let woken = with_hardware(log, memories, |hardware| {
         run(radio_lifecycle::execute_rf_wake_with_hal::<RomShortDelay>(
@@ -320,7 +319,8 @@ mod analog_bus {
         request: PhyColdI2cRequest,
     ) -> Option<PhyColdI2cOutcome> {
         let memories = RadioMemories::new(log, 0);
-        let timer = Stepping::default();
+        let log = &*log;
+        let timer = Stepping(log.time());
         with_hardware(log, memories, |hardware| {
             let mut transaction = PhyColdI2cTransaction::new(request);
             let completed = crate::executor::wait::i2c::complete(
@@ -408,7 +408,7 @@ mod analog_bus {
         fn on_the_bus<P: oer_portable_mmio::Placement>(
             self,
             master: bus::Master<'_, P>,
-            settle: oer_portable_settle::Settle<'_, Stepping>,
+            settle: oer_portable_settle::Settle<'_, Stepping<'_>>,
         ) -> Result<Option<u8>, Fault<Unsettled>> {
             match self {
                 Self::ReadByte => read_byte(master, BYTE, settle).map(Some),
@@ -426,7 +426,8 @@ mod analog_bus {
         case: Case,
     ) -> Result<Option<u8>, Fault<Unsettled>> {
         let memories = RadioMemories::new(log, 0);
-        let timer = Stepping::default();
+        let log = &*log;
+        let timer = Stepping(log.time());
         with_hardware(log, memories, |hardware| {
             case.on_the_bus(analog_master(hardware), observation_settle(&timer))
         })
@@ -438,7 +439,9 @@ mod analog_bus {
         let mut apart = std::vec::Vec::new();
         for case in Case::ALL {
             let mut ends = std::collections::BTreeSet::new();
-            for idle in HostIdle::every_for(SETTLE_ATTEMPTS) {
+            for idle in HostIdle::every_for(oer_portable_time::Duration::from_micros(u64::from(
+                SETTLE_ATTEMPTS,
+            ))) {
                 let old = Cell::new(None);
                 let new = Cell::new(None);
                 let difference = compare_runs(
@@ -450,9 +453,18 @@ mod analog_bus {
                     },
                 );
                 let (old, (new, end)) = (old.get().expect("ran"), new.get().expect("ran"));
-                if let Some(difference) = difference {
-                    // Today's journal ends where the bus's goes on.
-                    assert_eq!(difference.first, None, "{case:?} {idle:?}");
+                // The two observe the host at other instants of the run's
+                // time: today's at its command's own instant and then once
+                // a microsecond, in one window for every command; the
+                // bus's from 2 µs after each command, in a settle of its
+                // own. Their accesses part only over a host busy for a
+                // time after its command; there their outcomes are
+                // compared.
+                assert!(
+                    difference.is_none() || matches!(idle, HostIdle::AfterEachCommand(_)),
+                    "{case:?} {idle:?}: {difference:?}"
+                );
+                if old.is_some() != new.is_ok() {
                     apart.push((case, idle, old.is_some(), new.is_ok(), end));
                     continue;
                 }
@@ -476,36 +488,45 @@ mod analog_bus {
                 );
             }
         }
-        // Where the bus ends otherwise than `0b100518b`: a field write over a
-        // host busy for 10 to 19 reads after each command. Today's one
-        // settle, as `0b100518b`'s one window, held both commands up to 9
-        // reads a command and ended in a fault; each wait now has its own
-        // settle and holds up to 19, so the write ends done.
+        // Where the bus ends otherwise than `0b100518b`. Today's one window,
+        // as `0b100518b`'s, spans 20 µs from the first command: a host busy
+        // for 20 or 21 µs after its one command, or for 10 to 21 µs after
+        // each of a field write's two, outlasts it and ends in a fault. The
+        // bus observes each command from 2 µs to 21 µs after it, so the
+        // transaction ends done.
+        let busy =
+            |micros| HostIdle::AfterEachCommand(oer_portable_time::Duration::from_micros(micros));
+        let single =
+            |case| (20..=21).map(move |micros| (case, busy(micros), false, true, end(1, false)));
         assert_eq!(
             apart,
-            (10..=19)
-                .map(|reads| (
+            single(Case::ReadByte)
+                .chain(single(Case::WriteByte))
+                .chain(single(Case::ReadField))
+                .chain((10..=21).map(|micros| (
                     Case::WriteField,
-                    HostIdle::AfterEachCommand(reads),
+                    busy(micros),
                     false,
                     true,
                     end(2, false)
-                ))
+                )))
                 .collect::<std::vec::Vec<_>>()
         );
     }
 
-    /// The PHY's field write over a host that takes fifteen observations a
-    /// command ends done, each wait an observation settle of its own; one
-    /// that outlasts its settle ends in the bus's fault, written to the
-    /// record.
+    /// The PHY's field write over a host busy for 17 µs after each command
+    /// (fifteen observations) ends done, each wait an observation settle of
+    /// its own; one busy for 22 µs outlasts its settle and ends in the
+    /// bus's fault, written to the record.
     #[test]
     fn the_phy_s_field_write_gives_each_wait_its_observation_settle() {
         use crate::record::{ExhaustedWait, PhyRecord, Transaction, WaitSite};
-        for idle in [15, SETTLE_ATTEMPTS + 1].map(HostIdle::AfterEachCommand) {
+        for idle in [17, 22].map(|micros| {
+            HostIdle::AfterEachCommand(oer_portable_time::Duration::from_micros(micros))
+        }) {
             let mut log = JournalLog::new(answers(idle));
             let memories = RadioMemories::new(&mut log, 0);
-            let timer = Stepping::default();
+            let timer = Stepping(log.time());
             let mut record = PhyRecord::Clean;
             let written = with_hardware(&log, memories, |hardware| {
                 crate::analog::i2c::write_field(
@@ -517,7 +538,7 @@ mod analog_bus {
                 )
             })
             .expect("each memory holds its block's window");
-            if idle == HostIdle::AfterEachCommand(15) {
+            if idle == HostIdle::AfterEachCommand(oer_portable_time::Duration::from_micros(17)) {
                 assert_eq!(written, Ok(()));
                 assert_eq!(record, PhyRecord::Clean);
             } else {

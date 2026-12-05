@@ -8,14 +8,13 @@ use oer_chips_esp32s31_hal::radio::phy::registers::journal::{
     AnalogCommand, CountedHostAnswers, HostAnswers, HostEnd, HostIdle, RadioMemories, SensorCode,
     with_hardware,
 };
-use oer_portable_time_virtual::VirtualCounter;
 use oer_tools_test_journal::{Access, Answers, JournalLog};
 
 use super::{PhyTemperatureOutcome, TEMPERATURE_BOUND, temperature};
 use crate::{
     analog::{
         i2c::{Address, analog_i2c},
-        rfpll::journal_tests::{ATTEMPTS, COMMAND_LONGEST, SAMPLE_PAST},
+        rfpll::journal_tests::{COMMAND_LONGEST, OBSERVATION_BOUND, SAMPLE_PAST},
     },
     fault::PhyFault,
     record::{PhyRecord, Transaction, WaitSite},
@@ -53,17 +52,17 @@ impl Run {
     fn sampled(&self) -> bool {
         self.accesses
             .iter()
-            .any(|access| access.region == regions::LP_TSENS)
+            .any(|access| access.region == regions::lp_tsens::REGION)
     }
 }
 
 fn read<A: Answers>(answers: A) -> Run {
     let mut log = JournalLog::new(answers);
     let memories = RadioMemories::new(&mut log, 0);
-    let counter = VirtualCounter::new(0, 1);
+    let counter = log.time();
     let mut record = PhyRecord::Clean;
     let result = with_hardware(&log, memories, |hardware| {
-        temperature(&counter, hardware, &mut record, SITE)
+        temperature(counter, hardware, &mut record, SITE)
     })
     .expect("each memory holds its block's window");
     Run {
@@ -198,7 +197,7 @@ fn the_read_s_bound_is_its_longest_run_each_wait_at_its_longest() {
         longest.commands().len() as u64 * COMMAND_LONGEST,
         TEMPERATURE_BOUND.as_micros()
     );
-    for idle in HostIdle::every_for(ATTEMPTS) {
+    for idle in HostIdle::every_for(OBSERVATION_BOUND) {
         let run = read(sensor(0, 0, idle));
         let waits = run.commands().len() as u64 * crate::analog::i2c::COMMAND_WAITS;
         assert!(

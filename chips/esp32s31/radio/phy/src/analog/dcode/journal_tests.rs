@@ -6,7 +6,6 @@ use oer_chips_esp32s31_hal::radio::phy::registers::journal::{
     AnalogCommand, FrequencyAnswers, FrequencyReady, HostAnswers, HostEnd, HostIdle, RadioMemories,
     channel_switches, with_hardware,
 };
-use oer_portable_time_virtual::VirtualCounter;
 use oer_tools_test_journal::{Access, Answers, JournalLog};
 use std::vec::Vec;
 
@@ -17,7 +16,7 @@ use crate::{
         i2c::{Address, analog_i2c},
         rfpll::{
             FREQUENCY_READY_SAMPLES, SET_TABLE_FREQUENCY_BOUND,
-            journal_tests::{ATTEMPTS, COMMAND_LONGEST, SAMPLE_PAST},
+            journal_tests::{COMMAND_LONGEST, OBSERVATION_BOUND, SAMPLE_PAST},
         },
     },
     fault::PhyFault,
@@ -43,10 +42,10 @@ struct Run {
 fn run<A: Answers>(answers: A) -> Run {
     let mut log = JournalLog::new(answers);
     let memories = RadioMemories::new(&mut log, 0);
-    let counter = VirtualCounter::new(0, 1);
+    let counter = log.time();
     let mut record = PhyRecord::Clean;
     let result = with_hardware(&log, memories, |hardware| {
-        dcode::<RomShortDelay, _>(&counter, hardware, &mut record, WaitSite::BasebandDcode)
+        dcode::<RomShortDelay, _>(counter, hardware, &mut record, WaitSite::BasebandDcode)
     })
     .expect("each memory holds its block's window");
     Run {
@@ -181,7 +180,7 @@ fn the_dcode_waits_at_most_its_bound() {
     // host answer: a run ends done, or at the command whose wait ran out
     // with its record.
     let mut done = 0;
-    for idle in HostIdle::every_for(ATTEMPTS) {
+    for idle in HostIdle::every_for(OBSERVATION_BOUND) {
         let run = run(ready(
             FrequencyReady::After(FREQUENCY_READY_SAMPLES - 1),
             HostAnswers::new(idle, byte),
@@ -246,15 +245,10 @@ fn the_clock_generator_reset_s_bound_is_its_commands_with_each_wait_at_its_longe
 fn reset<A: Answers>(answers: A) -> (Result<(), PhyFault>, PhyRecord, u32, HostEnd) {
     let mut log = JournalLog::new(answers);
     let memories = RadioMemories::new(&mut log, 0);
-    let counter = VirtualCounter::new(0, 1);
+    let counter = log.time();
     let mut record = PhyRecord::Clean;
     let result = with_hardware(&log, memories, |hardware| {
-        reset_ckgen(
-            &counter,
-            hardware,
-            &mut record,
-            WaitSite::WakeClockGenerator,
-        )
+        reset_ckgen(counter, hardware, &mut record, WaitSite::WakeClockGenerator)
     })
     .expect("each memory holds its block's window");
     (result, record, counter.now(), HostEnd::of(&log.accesses()))
@@ -262,7 +256,7 @@ fn reset<A: Answers>(answers: A) -> (Result<(), PhyFault>, PhyRecord, u32, HostE
 
 #[test]
 fn the_clock_generator_reset_ends_done_or_at_the_command_that_ran_out() {
-    for idle in HostIdle::every_for(ATTEMPTS) {
+    for idle in HostIdle::every_for(OBSERVATION_BOUND) {
         let (result, record, micros, end) = reset(HostAnswers::new(idle, byte));
         // Two waits a command, each past its limit by its last sample.
         let waits = end.commands as u64 * crate::analog::i2c::COMMAND_WAITS;

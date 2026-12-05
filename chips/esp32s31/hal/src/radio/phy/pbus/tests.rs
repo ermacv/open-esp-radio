@@ -10,6 +10,7 @@ use oer_chips_esp32s31_pac::{
         status_clock_force::{Bit14Opaque, Bit15Opaque, TxClockEnablePair},
     },
 };
+use oer_portable_settle::SettleCounter;
 use oer_portable_settle::{Settle, SettleLimit, Unsettled};
 use oer_portable_time::Duration;
 use oer_portable_time_virtual::VirtualCounter;
@@ -30,12 +31,22 @@ use crate::{
     wait::tests::Jumping,
 };
 
-/// A wait's attempts in the tests: twenty on a counter a microsecond a
-/// sample.
-const ATTEMPTS: u32 = 20;
+/// The tests' wait: its bound.
+const BOUND: Duration = Duration::from_micros(20);
+
+/// When a wait's last read falls after its command, on the journal's time:
+/// the command's write and the wait's first sample take no time, each
+/// sample one microsecond, the first read follows the second sample, and
+/// the read after the sample that sees the bound is the last: a
+/// microsecond past the bound.
+const LAST_READ: Duration = Duration::from_micros(BOUND.as_micros() + 1);
+
+/// The reads of a wait that runs out, derived from its bound: one a
+/// microsecond, from two microseconds after its command to its last read.
+const OBSERVATIONS: usize = (LAST_READ.as_micros() - 1) as usize;
 
 fn settle(counter: &VirtualCounter) -> Settle<'_, VirtualCounter> {
-    const LIMIT: SettleLimit = match SettleLimit::new(Duration::from_micros(ATTEMPTS as u64)) {
+    const LIMIT: SettleLimit = match SettleLimit::new(BOUND) {
         Some(limit) => limit,
         None => panic!("the test wait is within the settle bound"),
     };
@@ -50,10 +61,16 @@ fn devices(script: PbusScript, baseband: WifiBaseband) -> Devices {
     PhyDevices::new(script, baseband, AsWritten)
 }
 
-/// Run `run` on a PHY over `log`, and what it returned.
-fn on_journal<R>(log: &mut JournalLog<Devices>, run: impl FnOnce(&mut Hardware<'_, '_>) -> R) -> R {
+/// Run `run` on a PHY over `log`, lent the run's time, and what it
+/// returned.
+fn on_journal<R>(
+    log: &mut JournalLog<Devices>,
+    run: impl FnOnce(&mut Hardware<'_, '_>, &VirtualCounter) -> R,
+) -> R {
     let memories = RadioMemories::new(log, 0);
-    with_hardware(log, memories, run).expect("each memory holds its block's window")
+    let log = &*log;
+    with_hardware(log, memories, |hardware| run(hardware, log.time()))
+        .expect("each memory holds its block's window")
 }
 
 /// `operation` and `expected`, each on a journal of its own over fresh
@@ -62,8 +79,8 @@ fn on_journal<R>(log: &mut JournalLog<Devices>, run: impl FnOnce(&mut Hardware<'
 fn same_accesses(
     script: PbusScript,
     baseband: WifiBaseband,
-    operation: impl FnOnce(&mut Hardware<'_, '_>),
-    expected: impl FnOnce(&mut Hardware<'_, '_>),
+    operation: impl FnOnce(&mut Hardware<'_, '_>, &VirtualCounter),
+    expected: impl FnOnce(&mut Hardware<'_, '_>, &VirtualCounter),
 ) {
     let difference = compare_runs(
         || devices(script, baseband),
@@ -96,13 +113,12 @@ fn commands() -> impl Iterator<Item = ForceTest> {
 
 #[test]
 fn a_force_test_ends_done_or_with_its_command_and_its_exhaustion() {
-    for (idle, command) in HostIdle::every_for(ATTEMPTS)
-        .flat_map(|idle| commands().map(move |command| (idle, command)))
+    for (idle, command) in
+        HostIdle::every_for(BOUND).flat_map(|idle| commands().map(move |command| (idle, command)))
     {
         let mut log = JournalLog::new(devices(PbusScript::Idle(idle), WifiBaseband::Enabled));
-        let counter = VirtualCounter::new(0, 1);
-        let forced = on_journal(&mut log, |hardware| {
-            force_test(hardware, command, settle(&counter))
+        let forced = on_journal(&mut log, |hardware, counter| {
+            force_test(hardware, command, settle(counter))
         });
         let pbus = &log.answers().pbus;
         assert_eq!(pbus.commands(), 1, "{idle:?}");
@@ -127,7 +143,7 @@ fn a_force_test_ends_done_or_with_its_command_and_its_exhaustion() {
                 assert!(pbus.open(), "{idle:?}");
                 assert!(
                     matches!(idle, HostIdle::Never | HostIdle::NeverAfterCommand)
-                        || matches!(idle, HostIdle::AfterEachCommand(reads) if reads >= ATTEMPTS),
+                        || matches!(idle, HostIdle::AfterEachCommand(busy) if busy > LAST_READ),
                     "{idle:?}"
                 );
             }
@@ -151,18 +167,20 @@ fn a_force_test_publishes_its_command_observes_until_idle_and_closes_it() {
                 .set_path_of_command(0b11);
         });
     };
-    // Busy for two reads after its command: three observations, the
-    // command closed.
-    let counter = VirtualCounter::new(0, 1);
+    // Busy for 4 µs after its command: the wait's start sample, then one
+    // sample before each observation, the third at 4 µs idle; the command
+    // closed.
     same_accesses(
-        PbusScript::Idle(HostIdle::AfterEachCommand(2)),
+        PbusScript::Idle(HostIdle::AfterEachCommand(Duration::from_micros(4))),
         WifiBaseband::Enabled,
-        |hardware| {
-            assert_eq!(force_test(hardware, command, settle(&counter)), Ok(()));
+        |hardware, counter| {
+            assert_eq!(force_test(hardware, command, settle(counter)), Ok(()));
         },
-        |hardware| {
+        |hardware, counter| {
             publish(hardware);
+            counter.sample();
             for _ in 0..3 {
+                counter.sample();
                 let _ = phy_blocks(hardware).phy_pbus.read_status_clock_force();
             }
             phy_blocks_mut(hardware).phy_pbus.modify_pbus_command(|w| {
@@ -170,18 +188,17 @@ fn a_force_test_publishes_its_command_observes_until_idle_and_closes_it() {
             });
         },
     );
-    // Never idle: one observation an attempt of the wait, the command
+    // Never idle: one observation a microsecond of the wait, the command
     // left open.
-    let counter = VirtualCounter::new(0, 1);
     same_accesses(
         PbusScript::Idle(HostIdle::Never),
         WifiBaseband::Enabled,
-        |hardware| {
-            assert!(force_test(hardware, command, settle(&counter)).is_err());
+        |hardware, counter| {
+            assert!(force_test(hardware, command, settle(counter)).is_err());
         },
-        |hardware| {
+        |hardware, _| {
             publish(hardware);
-            for _ in 0..ATTEMPTS {
+            for _ in 0..OBSERVATIONS {
                 let _ = phy_blocks(hardware).phy_pbus.read_status_clock_force();
             }
         },
@@ -193,31 +210,34 @@ fn a_force_test_s_first_observation_is_its_wait_s_first_attempt() {
     let command = ForceTest::new(PbusPoint::new(Selector::Rfrx, PbusPath::First), 0);
     let observations = |idle| {
         let mut log = JournalLog::new(devices(PbusScript::Idle(idle), WifiBaseband::Enabled));
-        let counter = VirtualCounter::new(0, 1);
-        let forced = on_journal(&mut log, |hardware| {
-            force_test(hardware, command, settle(&counter))
+        let forced = on_journal(&mut log, |hardware, counter| {
+            force_test(hardware, command, settle(counter))
         });
         let reads = log
             .accesses()
             .iter()
             .filter(|access| {
-                access.region == regions::FE
+                access.region == regions::fe::REGION
                     && access.offset == oer_chips_esp32s31_pac::fe::status_clock_force::OFFSET
             })
             .count();
         (forced.is_ok(), reads)
     };
-    // A device never idle is observed once an attempt of the wait: its
-    // twenty, and the one after the limit was seen.
-    assert_eq!(observations(HostIdle::Never), (false, ATTEMPTS as usize));
-    // Busy for all but the last attempt: done at the wait's last sample.
+    // A device never idle is observed once a microsecond of the wait, to
+    // its last read.
+    assert_eq!(observations(HostIdle::Never), (false, OBSERVATIONS));
+    // Busy until the last read: done at it.
     assert_eq!(
-        observations(HostIdle::AfterEachCommand(ATTEMPTS - 1)),
-        (true, ATTEMPTS as usize)
+        observations(HostIdle::AfterEachCommand(LAST_READ)),
+        (true, OBSERVATIONS)
     );
     assert_eq!(
-        observations(HostIdle::AfterEachCommand(ATTEMPTS)),
-        (false, ATTEMPTS as usize)
+        observations(HostIdle::AfterEachCommand(
+            LAST_READ
+                .checked_add(Duration::from_micros(1))
+                .expect("a test's time fits")
+        )),
+        (false, OBSERVATIONS)
     );
 }
 
@@ -234,8 +254,8 @@ fn a_force_txrx_phase_replaces_its_four_bits() {
         same_accesses(
             PbusScript::Idle(HostIdle::AtFirstRead),
             WifiBaseband::Enabled,
-            |hardware| super::configure_force_txrx(hardware, phase),
-            |hardware| {
+            |hardware, _| super::configure_force_txrx(hardware, phase),
+            |hardware, _| {
                 phy_blocks_mut(hardware)
                     .phy_pbus
                     .modify_status_clock_force(|w| {
@@ -434,8 +454,8 @@ fn the_rx_clock_pair_sets_both_its_bits_together() {
         same_accesses(
             PbusScript::Idle(HostIdle::AtFirstRead),
             WifiBaseband::Enabled,
-            |hardware| super::configure_rx_clock(hardware, pair),
-            |hardware| {
+            |hardware, _| super::configure_rx_clock(hardware, pair),
+            |hardware, _| {
                 phy_blocks_mut(hardware)
                     .phy_pbus
                     .modify_status_clock_force(|w| {
@@ -457,8 +477,8 @@ fn the_tx_clock_pair_sets_its_field() {
         same_accesses(
             PbusScript::Idle(HostIdle::AtFirstRead),
             WifiBaseband::Enabled,
-            |hardware| super::configure_tx_clock(hardware, pair),
-            |hardware| {
+            |hardware, _| super::configure_tx_clock(hardware, pair),
+            |hardware, _| {
                 phy_blocks_mut(hardware)
                     .phy_pbus
                     .modify_status_clock_force(|w| {
@@ -482,12 +502,12 @@ fn the_port_sets_the_work_and_debug_modes_and_reads_the_baseband_s_enable() {
         same_accesses(
             PbusScript::Idle(HostIdle::AtFirstRead),
             WifiBaseband::Enabled,
-            |hardware| {
+            |hardware, _| {
                 let mut port = super::port(hardware);
                 port.set_work_mode(enabled);
                 port.set_debug_mode(enabled);
             },
-            |hardware| {
+            |hardware, _| {
                 let pbus = &mut phy_blocks_mut(hardware).phy_pbus;
                 pbus.modify_mode(|w| {
                     w.set_work_mode_enable(work);
@@ -506,8 +526,8 @@ fn the_port_sets_the_work_and_debug_modes_and_reads_the_baseband_s_enable() {
         same_accesses(
             PbusScript::Idle(HostIdle::AtFirstRead),
             baseband,
-            |hardware| read = Some(super::port(hardware).wifi_baseband_enabled()),
-            |hardware| {
+            |hardware, _| read = Some(super::port(hardware).wifi_baseband_enabled()),
+            |hardware, _| {
                 expected = Some(
                     phy_blocks(hardware)
                         .modem_syscon_radio
@@ -529,12 +549,12 @@ fn the_rxiq_root_status_sets_its_two_bits_one_after_the_other_and_clears_the_sec
     same_accesses(
         PbusScript::Idle(HostIdle::AtFirstRead),
         WifiBaseband::Enabled,
-        |hardware| {
+        |hardware, _| {
             let pbus = &mut phy_blocks_mut(hardware).phy_pbus;
             super::ops::configure_rxiq_root_status(pbus);
             super::ops::clear_rxiq_root_status_second(pbus);
         },
-        |hardware| {
+        |hardware, _| {
             let pbus = &mut phy_blocks_mut(hardware).phy_pbus;
             pbus.modify_status_clock_force(|w| {
                 w.set_bit_14_opaque(Bit14Opaque::Enabled);
@@ -555,8 +575,8 @@ fn the_front_end_s_pbus_edge_sets_bit_20_of_the_first_result_word() {
     same_accesses(
         PbusScript::Idle(HostIdle::AtFirstRead),
         WifiBaseband::Enabled,
-        |hardware| super::ops::initialize_front_end(&mut phy_blocks_mut(hardware).phy_pbus),
-        |hardware| {
+        |hardware, _| super::ops::initialize_front_end(&mut phy_blocks_mut(hardware).phy_pbus),
+        |hardware, _| {
             phy_blocks_mut(hardware).phy_pbus.modify_read_result_0(|w| {
                 w.set_bit_20_opaque(true);
             });
@@ -575,7 +595,7 @@ fn a_jump_at_any_sample_leaves_a_force_test_done_with_the_same_accesses() {
             PbusScript::Idle(HostIdle::AtFirstRead),
             WifiBaseband::Enabled,
         ));
-        let forced = on_journal(&mut log, |hardware| {
+        let forced = on_journal(&mut log, |hardware, _| {
             force_test(hardware, command, counter.settle())
         });
         (forced, log.accesses())

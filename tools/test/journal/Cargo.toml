@@ -10,6 +10,7 @@ description = "The register journal for tests: memories behind portable/mmio's h
 
 [dependencies]
 oer-portable-mmio = { path = "../../../portable/mmio", features = ["test-support"] }
+oer-portable-time-virtual = { path = "../../../portable/time-virtual" }
 
 [lints]
 workspace = true

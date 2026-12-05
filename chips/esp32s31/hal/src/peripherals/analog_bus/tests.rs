@@ -19,7 +19,9 @@ use oer_portable_mmio::{Block, hook::Hooked};
 use oer_portable_settle::{Settle, SettleLimit, Unsettled};
 use oer_portable_time::Duration;
 use oer_portable_time_virtual::VirtualCounter;
-use oer_tools_test_journal::{Answers, Direction, Entry, JournalLog, Unmarked, compare_runs};
+use oer_tools_test_journal::{
+    Answers, Direction, Entry, JournalBlock, JournalLog, Unmarked, compare_runs,
+};
 
 use super::{
     Fault, Master, configure_clock_selection, configure_host_map, configure_master_registers, data,
@@ -37,7 +39,11 @@ pub(crate) const ANSWERED: u8 = 0b1010_0101;
 
 /// The answers of the direct tests: idle at the first read, at a later
 /// read, and never.
-pub(crate) const IDLE: [HostIdle; 3] = [HostIdle::AtFirstRead, HostIdle::After(5), HostIdle::Never];
+pub(crate) const IDLE: [HostIdle; 3] = [
+    HostIdle::AtFirstRead,
+    HostIdle::After(Duration::from_micros(5)),
+    HostIdle::Never,
+];
 
 /// The master's model: its hosts idle as `idle` says, every register read
 /// as written, [`ANSWERED`] before.
@@ -51,11 +57,16 @@ fn scripted(script: HostScript) -> AnalogMaster<AnalogAsWritten> {
     AnalogMaster::new(script, AnalogAsWritten::new(ANSWERED))
 }
 
-pub(crate) fn master<A: Answers, M: Copy>(
-    log: &mut JournalLog<A, M>,
-) -> I2cAnaMst<Hooked<'_, JournalLog<A, M>>> {
-    let memory = log.block(regions::I2C_ANA_MST, 0);
+pub(crate) fn master<'l, A: Answers, M: Copy>(
+    log: &'l JournalLog<A, M>,
+    memory: JournalBlock,
+) -> I2cAnaMst<Hooked<'l, JournalLog<A, M>>> {
     I2cAnaMst::new(Block::hooked(log, memory).expect("the memory holds the master's words"))
+}
+
+/// The master's memory on `log`.
+pub(crate) fn memory<A: Answers, M: Copy>(log: &mut JournalLog<A, M>) -> JournalBlock {
+    log.block(regions::i2c_ana_mst::REGION, 0)
 }
 
 /// A settle on a counter that moves a microsecond at each sample.
@@ -124,14 +135,22 @@ type Logged<'a, A> = I2cAnaMst<Hooked<'a, JournalLog<A, Unmarked>>>;
 /// the same value.
 fn same<A: Answers, T: PartialEq + core::fmt::Debug>(
     make: impl Fn() -> A,
-    operation: impl FnOnce(&mut Logged<'_, A>) -> T,
-    expected: impl FnOnce(&mut Logged<'_, A>) -> T,
+    operation: impl FnOnce(&mut Logged<'_, A>, &VirtualCounter) -> T,
+    expected: impl FnOnce(&mut Logged<'_, A>, &VirtualCounter) -> T,
 ) -> T {
     let (one, other) = (Cell::new(None), Cell::new(None));
     let difference = compare_runs(
         make,
-        |log| one.set(Some(operation(&mut master(log)))),
-        |log| other.set(Some(expected(&mut master(log)))),
+        |log| {
+            let memory = memory(log);
+            let log = &*log;
+            one.set(Some(operation(&mut master(log, memory), log.time())));
+        },
+        |log| {
+            let memory = memory(log);
+            let log = &*log;
+            other.set(Some(expected(&mut master(log, memory), log.time())));
+        },
     );
     assert_eq!(difference, None);
     let (one, other) = (one.into_inner(), other.into_inner());
@@ -146,10 +165,10 @@ fn same<A: Answers, T: PartialEq + core::fmt::Debug>(
 fn the_host_map_selects_host_0_for_bbpll_saradc_and_dig_reg() {
     same(
         || answers(HostIdle::AtFirstRead),
-        |master| {
+        |master, _| {
             configure_host_map(master);
         },
-        |master| {
+        |master, _| {
             master.modify_ana_conf2(|w| {
                 w.set_bbtop_mst0_select(false)
                     .set_txrf_mst0_select(false)
@@ -171,10 +190,10 @@ fn the_host_map_selects_host_0_for_bbpll_saradc_and_dig_reg() {
 fn the_parallel_host_map_selects_host_0_for_txrf_and_rfpll() {
     same(
         || answers(HostIdle::AtFirstRead),
-        |master| {
+        |master, _| {
             select_parallel_host_map(master);
         },
-        |master| {
+        |master, _| {
             master.modify_ana_conf2(|w| {
                 w.set_bbtop_mst0_select(false)
                     .set_txrf_mst0_select(true)
@@ -201,8 +220,8 @@ fn the_read_mask_is_the_route_s_selection_complemented() {
     ] {
         same(
             || answers(HostIdle::AtFirstRead),
-            |master| publish_read_mask(master, route),
-            |master| master.publish_phy_i2c_read_mask(Bits::from_le_bytes(octets)),
+            |master, _| publish_read_mask(master, route),
+            |master, _| master.publish_phy_i2c_read_mask(Bits::from_le_bytes(octets)),
         );
     }
 }
@@ -212,8 +231,10 @@ fn a_command_is_one_write_of_its_host_s_control_word() {
     for direction in [ReadWrite::Read, ReadWrite::Write] {
         same(
             || answers(HostIdle::AtFirstRead),
-            |master| publish_command(master, Host::Host0, Address::new(0x69, 4), 0x5a, direction),
-            |master| {
+            |master, _| {
+                publish_command(master, Host::Host0, Address::new(0x69, 4), 0x5a, direction)
+            },
+            |master, _| {
                 master.write_i2c0_ctrl(|w| {
                     w.set_slave_addr(0x69)
                         .set_slave_reg_addr(4)
@@ -225,8 +246,10 @@ fn a_command_is_one_write_of_its_host_s_control_word() {
         );
         same(
             || answers(HostIdle::AtFirstRead),
-            |master| publish_command(master, Host::Host1, Address::new(0x67, 2), 0xa5, direction),
-            |master| {
+            |master, _| {
+                publish_command(master, Host::Host1, Address::new(0x67, 2), 0xa5, direction)
+            },
+            |master, _| {
                 master.write_i2c1_ctrl(|w| {
                     w.set_slave_addr(0x67)
                         .set_slave_reg_addr(2)
@@ -243,8 +266,8 @@ fn a_command_is_one_write_of_its_host_s_control_word() {
 fn a_master_reset_is_its_host_s_start_bit_alone() {
     same(
         || answers(HostIdle::AtFirstRead),
-        |master| pulse_master_reset(master, Host::Host0),
-        |master| {
+        |master, _| pulse_master_reset(master, Host::Host0),
+        |master, _| {
             master.write_i2c0_ctrl(|w| {
                 w.set_start_or_reset(true);
             });
@@ -252,8 +275,8 @@ fn a_master_reset_is_its_host_s_start_bit_alone() {
     );
     same(
         || answers(HostIdle::AtFirstRead),
-        |master| pulse_master_reset(master, Host::Host1),
-        |master| {
+        |master, _| pulse_master_reset(master, Host::Host1),
+        |master, _| {
             master.write_i2c1_ctrl(|w| {
                 w.set_start_or_reset(true);
             });
@@ -265,10 +288,10 @@ fn a_master_reset_is_its_host_s_start_bit_alone() {
 fn the_clock_selection_is_six_writes_guard_then_pulse_of_each_host() {
     same(
         || answers(HostIdle::AtFirstRead),
-        |master| {
+        |master, _| {
             configure_clock_selection(master);
         },
-        |master| {
+        |master, _| {
             master.modify_i2c0_ctrl1(|w| {
                 w.set_i2c0_sda_side_guard(Bits::constant::<2>());
             });
@@ -295,10 +318,10 @@ fn the_clock_selection_is_six_writes_guard_then_pulse_of_each_host() {
 fn the_master_registers_are_mode_two_then_the_enable() {
     same(
         || answers(HostIdle::AtFirstRead),
-        |master| {
+        |master, _| {
             configure_master_registers(master);
         },
-        |master| {
+        |master, _| {
             master.modify_ana_conf0(|w| {
                 w.set_phy_register_mode(Bits::constant::<2>());
             });
@@ -318,8 +341,8 @@ fn the_bbpll_calibration_writes_its_mode() {
     ] {
         same(
             || answers(HostIdle::AtFirstRead),
-            |master| set_bbpll_calibration(master, mode),
-            |master| {
+            |master, _| set_bbpll_calibration(master, mode),
+            |master, _| {
                 master.modify_ana_conf0(|w| {
                     w.set_bbpll_cal_mode(code);
                 });
@@ -333,8 +356,8 @@ fn a_busy_sample_is_one_read_of_the_host_s_busy_bit() {
     for (idle, busy) in [(HostIdle::AtFirstRead, false), (HostIdle::Never, true)] {
         let found = same(
             || answers(idle),
-            |master| (is_busy(master, Host::Host0), is_busy(master, Host::Host1)),
-            |master| {
+            |master, _| (is_busy(master, Host::Host0), is_busy(master, Host::Host1)),
+            |master, _| {
                 (
                     master.read_i2c0_ctrl().i2c0_busy(),
                     master.read_i2c1_ctrl().i2c1_busy(),
@@ -364,8 +387,8 @@ fn the_data_is_one_read_of_the_host_s_data_field() {
     /// SARADC's register 4 reads 0x3c, BBTOP's register 2 0xc3.
     struct TwoRegisters;
     impl AnalogSpace for TwoRegisters {
-        fn written(&self, _: Address, _: u8) {}
-        fn answer(&self, address: Address) -> u8 {
+        fn written(&self, _: Address, _: u8, _: u32) {}
+        fn answer(&self, address: Address, _: u32) -> u8 {
             match (address.block(), address.index()) {
                 (0x69, 4) => 0x3c,
                 (0x67, 2) => 0xc3,
@@ -376,11 +399,11 @@ fn the_data_is_one_read_of_the_host_s_data_field() {
     let make = || AnalogMaster::new(HostScript::Idle(HostIdle::AtFirstRead), TwoRegisters);
     let found = same(
         make,
-        |master| {
+        |master, _| {
             read(master);
             (data(master, Host::Host0), data(master, Host::Host1))
         },
-        |master| {
+        |master, _| {
             read(master);
             (
                 master.read_i2c0_ctrl().data(),
@@ -419,7 +442,7 @@ fn the_command_memory_holds_each_slot_s_entry_in_slot_order() {
 fn command_memory<A: Answers>(
     log: &mut JournalLog<A, Unmarked>,
 ) -> PhyI2cCommandRam<Hooked<'_, JournalLog<A, Unmarked>>> {
-    let memory = log.block(regions::I2C_ANA_MST_MEM, 0);
+    let memory = log.block(regions::i2c_ana_mst_mem::REGION, 0);
     PhyI2cCommandRam::new(Block::hooked(log, memory).expect("the memory holds the slots"))
 }
 
@@ -444,11 +467,8 @@ fn a_byte_read_is_the_map_the_mask_the_command_and_the_data() {
     // command, its completion, the data; ours samples the host before.
     let read = same(
         || answers(HostIdle::AtFirstRead),
-        |master| {
-            let counter = VirtualCounter::new(0, 1);
-            read_byte(Master::new(master), BYTE, settle(&counter))
-        },
-        |master| {
+        |master, counter| read_byte(Master::new(master), BYTE, settle(counter)),
+        |master, _| {
             let _ = is_busy(master, Host::Host1);
             configure_host_map(master);
             publish_read_mask(master, BBTOP_ROUTE);
@@ -472,11 +492,8 @@ fn a_byte_write_is_the_map_and_the_command() {
     // with its host's sample before and after; the read mask is kept.
     let written = same(
         || answers(HostIdle::AtFirstRead),
-        |master| {
-            let counter = VirtualCounter::new(0, 1);
-            write_byte(Master::new(master), HOST_0_BYTE, 0x5a, settle(&counter))
-        },
-        |master| {
+        |master, counter| write_byte(Master::new(master), HOST_0_BYTE, 0x5a, settle(counter)),
+        |master, _| {
             command(master, Host::Host0, |master| {
                 configure_host_map(master);
                 publish_command(
@@ -497,11 +514,8 @@ fn a_byte_write_is_the_map_and_the_command() {
 fn a_field_read_extracts_its_bits_from_the_byte() {
     let read = same(
         || answers(HostIdle::AtFirstRead),
-        |master| {
-            let counter = VirtualCounter::new(0, 1);
-            read_field(Master::new(master), FIELD, settle(&counter))
-        },
-        |master| {
+        |master, counter| read_field(Master::new(master), FIELD, settle(counter)),
+        |master, _| {
             let _ = is_busy(master, Host::Host1);
             configure_host_map(master);
             publish_read_mask(master, TXRF_ROUTE);
@@ -527,15 +541,14 @@ fn a_field_write_reads_the_byte_and_writes_it_back_with_the_field_replaced() {
     // 5..3 set to 1 and every other lane kept: 0b1010_0101 → 0b1000_1101.
     let written = same(
         || answers(HostIdle::AtFirstRead),
-        |master| {
-            let counter = VirtualCounter::new(0, 1);
+        |master, counter| {
             write_field(
                 Master::new(master),
                 FIELD.place(1).expect("one fits the field"),
-                settle(&counter),
+                settle(counter),
             )
         },
-        |master| {
+        |master, _| {
             let _ = is_busy(master, Host::Host1);
             configure_host_map(master);
             publish_read_mask(master, TXRF_ROUTE);
@@ -571,9 +584,11 @@ fn a_field_write_reads_the_byte_and_writes_it_back_with_the_field_replaced() {
 fn a_byte_read_answers_the_byte_or_its_fault() {
     for idle in IDLE {
         let mut log = JournalLog::new(answers(idle));
-        let mut master = master(&mut log);
-        let counter = VirtualCounter::new(0, 1);
-        let read = read_byte(Master::new(&mut master), BYTE, settle(&counter));
+        let memory = memory(&mut log);
+        let log = &log;
+        let mut master = master(log, memory);
+        let counter = log.time();
+        let read = read_byte(Master::new(&mut master), BYTE, settle(counter));
         match idle {
             HostIdle::Never => assert_eq!(
                 read,
@@ -590,9 +605,11 @@ fn a_byte_read_answers_the_byte_or_its_fault() {
 #[test]
 fn a_host_never_idle_ends_a_byte_write_at_its_start_within_its_wait() {
     let mut log = JournalLog::new(answers(HostIdle::Never));
-    let mut master = master(&mut log);
-    let counter = VirtualCounter::new(0, 1);
-    let written = write_byte(Master::new(&mut master), BYTE, ANSWERED, settle(&counter));
+    let memory = memory(&mut log);
+    let log = &log;
+    let mut master = master(log, memory);
+    let counter = log.time();
+    let written = write_byte(Master::new(&mut master), BYTE, ANSWERED, settle(counter));
     assert_eq!(written.map_err(|fault| fault.exhausted), Err(Unsettled));
     // Nothing was published: every access is a busy sample, one an attempt,
     // the settle's twenty and the one after the limit was seen.
@@ -604,10 +621,12 @@ fn a_host_never_idle_ends_a_byte_write_at_its_start_within_its_wait() {
 
 #[test]
 fn a_field_read_extracts_its_field_from_the_byte_after_a_busy_host() {
-    let mut log = JournalLog::new(answers(HostIdle::After(3)));
-    let mut master = master(&mut log);
-    let counter = VirtualCounter::new(0, 1);
-    let read = read_field(Master::new(&mut master), FIELD, settle(&counter));
+    let mut log = JournalLog::new(answers(HostIdle::After(Duration::from_micros(3))));
+    let memory = memory(&mut log);
+    let log = &log;
+    let mut master = master(log, memory);
+    let counter = log.time();
+    let read = read_field(Master::new(&mut master), FIELD, settle(counter));
     assert_eq!(read, Ok(FIELD.extract(ANSWERED)));
 }
 
@@ -615,21 +634,27 @@ fn a_field_read_extracts_its_field_from_the_byte_after_a_busy_host() {
 /// outcome, and the model after it.
 fn written(script: HostScript) -> (Result<(), Fault<Unsettled>>, Log) {
     let mut log = JournalLog::new(scripted(script));
-    let mut master = master(&mut log);
-    let counter = VirtualCounter::new(0, 1);
-    let written = write_field(
-        Master::new(&mut master),
-        FIELD.place(1).expect("one fits the field"),
-        settle(&counter),
-    );
+    let memory = memory(&mut log);
+    let written = {
+        let log = &log;
+        let mut master = master(log, memory);
+        write_field(
+            Master::new(&mut master),
+            FIELD.place(1).expect("one fits the field"),
+            settle(log.time()),
+        )
+    };
     (written, log)
 }
 
 #[test]
 fn a_field_write_gives_each_command_its_own_waits() {
-    // Fifteen observations a command: thirty in all, more than one 20 µs
-    // settle holds, and each command within its own wait.
-    let (written, log) = written(HostScript::Idle(HostIdle::AfterEachCommand(15)));
+    // Busy for 17 µs after each command: fifteen observations a command,
+    // thirty in all, more than one 20 µs settle holds, and each command
+    // within its own wait.
+    let (written, log) = written(HostScript::Idle(HostIdle::AfterEachCommand(
+        Duration::from_micros(17),
+    )));
     assert_eq!(written, Ok(()));
     let model = log.answers();
     assert_eq!(model.commands(), 2);
@@ -660,7 +685,7 @@ fn a_field_write_gives_each_command_its_own_waits() {
 fn a_field_write_whose_read_outlasts_its_wait_ends_there_with_nothing_written() {
     let (written, log) = written(HostScript::BusyAfter {
         commands: &[0],
-        reads: 25,
+        busy: Duration::from_micros(27),
     });
     assert_eq!(
         written,
@@ -678,7 +703,7 @@ fn a_field_write_whose_read_outlasts_its_wait_ends_there_with_nothing_written() 
 fn a_field_write_whose_write_outlasts_its_wait_ends_at_the_write() {
     let (written, log) = written(HostScript::BusyAfter {
         commands: &[1],
-        reads: 25,
+        busy: Duration::from_micros(27),
     });
     assert_eq!(
         written,
@@ -718,7 +743,8 @@ impl Transaction {
         std::vec::Vec<oer_tools_test_journal::Access>,
     ) {
         let mut log = JournalLog::new(answers(HostIdle::AtFirstRead));
-        let mut master = master(&mut log);
+        let memory = memory(&mut log);
+        let mut master = master(&log, memory);
         let master = Master::new(&mut master);
         let settle = counter.settle();
         let result = match self {
@@ -772,16 +798,18 @@ fn commands(log: &Log) -> std::vec::Vec<Command> {
 #[test]
 fn the_registers_read_as_written_and_the_fill_before() {
     let mut log = JournalLog::new(AnalogMaster::idle());
-    let mut master = master(&mut log);
-    let counter = VirtualCounter::new(0, 1);
+    let memory = memory(&mut log);
+    let log = &log;
+    let mut master = master(log, memory);
+    let counter = log.time();
     let address = BYTE.address();
     assert_eq!(
-        read_byte(Master::new(&mut master), BYTE, settle(&counter)),
+        read_byte(Master::new(&mut master), BYTE, settle(counter)),
         Ok(0)
     );
-    write_byte(Master::new(&mut master), BYTE, 0x5a, settle(&counter)).expect("idle at once");
+    write_byte(Master::new(&mut master), BYTE, 0x5a, settle(counter)).expect("idle at once");
     assert_eq!(
-        read_byte(Master::new(&mut master), BYTE, settle(&counter)),
+        read_byte(Master::new(&mut master), BYTE, settle(counter)),
         Ok(0x5a)
     );
     let model = log.answers();
@@ -792,22 +820,35 @@ fn the_registers_read_as_written_and_the_fill_before() {
 #[test]
 fn the_bus_s_view_is_each_command_with_its_byte_and_drops_the_polls() {
     // A host busy until its fifth read: a read command, polled until idle,
-    // then a write. The map and the read mask stay as accesses; every read
-    // of the control word leaves; the read's byte is the idle read's.
-    let mut log = JournalLog::new(AnalogMaster::new(
-        HostScript::Idle(HostIdle::After(5)),
+    // a mark, then a write. The map and the read mask stay as accesses;
+    // every read of the control word leaves; the read's byte is the idle
+    // read's; the mark stays where it was made.
+    let mut log = JournalLog::<_, u8>::marked(AnalogMaster::new(
+        HostScript::Idle(HostIdle::After(Duration::from_micros(5))),
         AnalogAsWritten::new(ANSWERED),
     ));
-    let mut master = master(&mut log);
-    let counter = VirtualCounter::new(0, 1);
+    let memory = memory(&mut log);
+    let log = &log;
+    let mut master = master(log, memory);
+    let counter = log.time();
     assert_eq!(
-        read_byte(Master::new(&mut master), BYTE, settle(&counter)),
+        read_byte(Master::new(&mut master), BYTE, settle(counter)),
         Ok(ANSWERED)
     );
-    write_byte(Master::new(&mut master), BYTE, 0x5a, settle(&counter)).expect("idle by then");
+    log.mark(7);
+    write_byte(Master::new(&mut master), BYTE, 0x5a, settle(counter)).expect("idle by then");
     let address = BYTE.address();
+    let entries = log.entries();
+    let view = bus_view(&entries);
+    let commands: std::vec::Vec<_> = view
+        .iter()
+        .filter_map(|(_, entry)| match *entry {
+            Entry::Mark(OnTheBus::Command(command)) => Some(command),
+            _ => None,
+        })
+        .collect();
     assert_eq!(
-        commands(&log),
+        commands,
         [
             Command {
                 host: Host::Host1,
@@ -823,8 +864,6 @@ fn the_bus_s_view_is_each_command_with_its_byte_and_drops_the_polls() {
             },
         ]
     );
-    let entries = log.entries();
-    let view = bus_view(&entries);
     // Of the master's accesses, the control words' leave: their writes
     // become the two commands, their reads (the busy and the data) leave;
     // every other access of the master stays, in its order.
@@ -838,16 +877,53 @@ fn the_bus_s_view_is_each_command_with_its_byte_and_drops_the_polls() {
         match (entry, entries.get(*at)) {
             (Entry::Access(access), Some(Entry::Access(source))) => assert_eq!(access, source),
             (Entry::Mark(OnTheBus::Command(_)), Some(Entry::Access(source))) => {
-                assert!(source.region == regions::I2C_ANA_MST && control(source.offset));
+                assert!(source.region == regions::i2c_ana_mst::REGION && control(source.offset));
                 assert_eq!(source.direction, Direction::Write);
+            }
+            (Entry::Mark(OnTheBus::Mark(mark)), Some(Entry::Mark(source))) => {
+                assert_eq!(mark, source);
             }
             (entry, source) => panic!("view entry {entry:?} at {at} stands for {source:?}"),
         }
     }
+    // The indices themselves: each command's is its own control word's
+    // write, in order, and the mark's is the mark's.
+    let writes: std::vec::Vec<usize> = entries
+        .iter()
+        .enumerate()
+        .filter_map(|(at, entry)| match entry {
+            Entry::Access(access)
+                if access.region == regions::i2c_ana_mst::REGION
+                    && control(access.offset)
+                    && access.direction == Direction::Write =>
+            {
+                Some(at)
+            }
+            _ => None,
+        })
+        .collect();
+    let command_indices: std::vec::Vec<usize> = view
+        .iter()
+        .filter_map(|(at, entry)| matches!(entry, Entry::Mark(OnTheBus::Command(_))).then_some(*at))
+        .collect();
+    assert_eq!(command_indices, writes);
+    let marked = entries
+        .iter()
+        .position(|entry| matches!(entry, Entry::Mark(7)))
+        .expect("the mark is in the record");
+    assert!(marked > 0, "the mark follows the read's accesses");
+    assert_eq!(
+        view.iter()
+            .filter(|(_, entry)| matches!(entry, Entry::Mark(OnTheBus::Mark(_))))
+            .map(|(at, _)| *at)
+            .collect::<std::vec::Vec<_>>(),
+        [marked]
+    );
+    assert!(command_indices[0] < marked && marked < command_indices[1]);
     let others: std::vec::Vec<_> = log
         .accesses()
         .into_iter()
-        .filter(|access| !(access.region == regions::I2C_ANA_MST && control(access.offset)))
+        .filter(|access| !(access.region == regions::i2c_ana_mst::REGION && control(access.offset)))
         .collect();
     let kept: std::vec::Vec<_> = view
         .iter()

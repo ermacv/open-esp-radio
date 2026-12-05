@@ -12,7 +12,7 @@ use crate::regions;
 /// anything was written.
 fn observed_with_ones_at(offset: usize) -> ((u32, (u8, u8), u32), bool) {
     let answers = move |read: &Read<'_>| {
-        if read.region == regions::FE && read.offset == offset {
+        if read.region == regions::fe::REGION && read.offset == offset {
             u32::MAX
         } else {
             0
@@ -68,7 +68,7 @@ fn the_rx_dco_observer_reads_what_the_set_up_and_the_take_down_write() {
     use oer_chips_esp32s31_pac::fe;
     for take_down in [false, true] {
         let answers = |read: &Read<'_>| {
-            if read.region == regions::FE
+            if read.region == regions::fe::REGION
                 && read.offset == fe::control::OFFSET
                 && read.since_write.is_none()
             {

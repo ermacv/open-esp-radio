@@ -16,16 +16,27 @@
 //! its name.
 //!
 //! - A write stores its value in the memory, then tells the answers of it
-//!   ([`Answers::written`]), so a model keeps its device's state as the
-//!   writes make it.
+//!   ([`Answers::written`]) with the run's time, so a model keeps its
+//!   device's state as the writes make it.
 //! - A read is answered by [`Answers::answer`], which sees the read: its
-//!   word, how many reads of the word came before, how many since its last
-//!   write, and every memory as written so far.
+//!   word, the run's time, and every memory as written so far.
+//!
 //! - A test's mark ([`JournalLog::mark`]), a value of the test's own type,
 //!   takes its place among the accesses and takes part in equality: a
 //!   settle with its microseconds is one.
 //! - A label ([`JournalLog::label`]) names the step of the run that begins
 //!   at the next entry, for the message of a difference only.
+//!
+//! **The run's time.** A run has one time, the journal's
+//! ([`JournalLog::time`]): a counter of one cycle a microsecond that the
+//! code under test is lent as its settle counter, its clock and its timer.
+//! Three things advance it: a settle's or a timed poll's sample (one
+//! microsecond each), and a timer's wait, which moves it to the wait's end.
+//! A device model reads it with each access ([`Write::now`],
+//! [`Read::now`]): a device ready after a time is ready after that many
+//! microseconds of this counter. Between two waits the code takes no device
+//! time: what depends on how long the code runs against the hardware is
+//! outside the model and is the stand's.
 //!
 //! Two runs over the same models are compared by [`compare_runs`], each run
 //! on a journal whose models the same constructor made; it names the first
@@ -44,6 +55,7 @@ use alloc::{boxed::Box, vec::Vec};
 use core::{cell::Cell, fmt::Debug};
 
 use oer_portable_mmio::hook::Hook;
+use oer_portable_time_virtual::VirtualCounter;
 
 /// The width of one access.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -148,6 +160,8 @@ struct Word {
     value: Cell<u32>,
     reads: Cell<u32>,
     since_write: Cell<Option<u32>>,
+    /// The run's time of the word's last write; none before it.
+    written_at: Cell<Option<u32>>,
 }
 
 /// One memory of a [`JournalLog`], as [`JournalLog::block`] made it.
@@ -169,6 +183,8 @@ pub struct Write {
     pub value: u32,
     /// The whole word at the offset as it stands now.
     pub word: u32,
+    /// The run's time, in microseconds, when it was made.
+    pub now: u32,
 }
 
 /// A read the journal asks its [`Answers`] for.
@@ -184,6 +200,12 @@ pub struct Read<'m> {
     /// How many reads of the same word came between its last write and this
     /// one; none while the word was not written.
     pub since_write: Option<u32>,
+    /// The run's time, in microseconds, when it is made.
+    pub now: u32,
+    /// The run's time of the word's last write; none while it was not
+    /// written. Its readers are the answer types that are not yet device
+    /// models.
+    pub written_at: Option<u32>,
     memories: &'m [Memory],
     index: usize,
     history: &'m [Access],
@@ -215,6 +237,16 @@ impl Read<'_> {
             }
         }
         None
+    }
+
+    /// The run's time of the last write of the word at byte `offset` of the
+    /// same memory; none while that word was not written. Its readers are
+    /// the answer types that are not yet device models.
+    pub fn written_at_of(&self, offset: usize) -> Option<u32> {
+        self.memories
+            .get(self.index)
+            .and_then(|memory| memory.words.get(offset / 4))
+            .and_then(|word| word.written_at.get())
     }
 
     /// The value this read finds in memory: what was last written there,
@@ -273,6 +305,8 @@ impl Answers for AsWritten {
 pub struct JournalLog<A: Answers, M = Unmarked> {
     memories: Vec<Memory>,
     answers: A,
+    /// The run's time.
+    time: VirtualCounter,
     accesses: Cell<Vec<Access>>,
     /// Each mark with the number of accesses made before it.
     marks: Cell<Vec<(usize, M)>>,
@@ -295,6 +329,7 @@ impl<A: Answers, M: Copy> JournalLog<A, M> {
         Self {
             memories: Vec::new(),
             answers,
+            time: VirtualCounter::new(0, 1),
             accesses: Cell::new(Vec::new()),
             marks: Cell::new(Vec::new()),
             labels: Cell::new(Vec::new()),
@@ -308,6 +343,7 @@ impl<A: Answers, M: Copy> JournalLog<A, M> {
                 value: Cell::new(fill),
                 reads: Cell::new(0),
                 since_write: Cell::new(None),
+                written_at: Cell::new(None),
             })
             .collect();
         self.memories.push(Memory { region, words });
@@ -320,6 +356,13 @@ impl<A: Answers, M: Copy> JournalLog<A, M> {
     /// state the test reads after a run.
     pub fn answers(&self) -> &A {
         &self.answers
+    }
+
+    /// The run's time: the counter the code under test is lent, one cycle a
+    /// microsecond, each sample one microsecond on, at zero when the
+    /// journal is made.
+    pub fn time(&self) -> &VirtualCounter {
+        &self.time
     }
 
     /// Mark the record here with `mark`.
@@ -417,15 +460,15 @@ impl<A: Answers, M: Copy> JournalLog<A, M> {
 
     fn read(&self, index: usize, offset: usize, width: Width) -> u32 {
         let memory = self.memories.get(index);
-        let (earlier, since_write) = memory
+        let (earlier, since_write, written_at) = memory
             .and_then(|memory| memory.words.get(offset / 4))
-            .map_or((0, None), |word| {
+            .map_or((0, None, None), |word| {
                 let earlier = word.reads.get();
                 word.reads.set(earlier.saturating_add(1));
                 let since_write = word.since_write.get();
                 word.since_write
                     .set(since_write.map(|reads| reads.saturating_add(1)));
-                (earlier, since_write)
+                (earlier, since_write, word.written_at.get())
             });
         let mut accesses = self.accesses.take();
         let read = Read {
@@ -434,6 +477,8 @@ impl<A: Answers, M: Copy> JournalLog<A, M> {
             width,
             earlier,
             since_write,
+            now: self.time.now(),
+            written_at,
             memories: &self.memories,
             index,
             history: &accesses,
@@ -473,6 +518,7 @@ impl<A: Answers, M: Copy> JournalLog<A, M> {
             };
             word.value.set(stored);
             word.since_write.set(Some(0));
+            word.written_at.set(Some(self.time.now()));
         }
         let region = self.region(index);
         let mut accesses = self.accesses.take();
@@ -490,6 +536,7 @@ impl<A: Answers, M: Copy> JournalLog<A, M> {
             width,
             value,
             word: word.map_or(0, |word| word.value.get()),
+            now: self.time.now(),
         });
     }
 }

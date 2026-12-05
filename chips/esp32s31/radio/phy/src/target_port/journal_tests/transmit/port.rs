@@ -50,11 +50,11 @@ impl<A: Answers> crate::executor::step::Registers for Hardware<'_, '_, A> {
 /// result, its record and its accesses after the acquisition.
 fn journal<A: Answers, R>(
     answers: A,
-    run: impl FnOnce(&super::super::Stepping, &mut Hardware<'_, '_, A>, &mut PhyRecord) -> R,
+    run: impl FnOnce(&super::super::Stepping<'_>, &mut Hardware<'_, '_, A>, &mut PhyRecord) -> R,
 ) -> (R, PhyRecord, std::vec::Vec<Access>) {
     let mut log = JournalLog::new(answers);
     let memories = RadioMemories::new(&mut log, 0);
-    let timer = super::super::Stepping::default();
+    let timer = super::super::Stepping(log.time());
     let mut record = PhyRecord::Clean;
     let log = &log;
     let (result, start) = with_hardware(log, memories, |hardware| {
@@ -98,7 +98,7 @@ fn through_port<A: Answers>(
 fn same_as_direct<C: core::fmt::Debug + PartialEq>(
     binding: impl Fn() -> PhyBbExternalBinding,
     completion: impl Fn(PhyBbInitCompletion) -> Option<C>,
-    direct: impl Fn(&super::super::Stepping, &mut Hardware<'_, '_, Ready>, &mut PhyRecord) -> C,
+    direct: impl Fn(&super::super::Stepping<'_>, &mut Hardware<'_, '_, Ready>, &mut PhyRecord) -> C,
     site: Site,
 ) {
     for (ready, pbus) in [
@@ -454,7 +454,7 @@ fn the_wrapper_prepares_the_slot_s_fields_and_restores_them() {
 fn the_slot_s_refusal_is_the_wrapper_s_answer_before_any_write() {
     let mut log = JournalLog::new(answers(ReadyAfter::After(0), IDLE));
     let memories = RadioMemories::new(&mut log, 0);
-    let timer = super::super::Stepping::default();
+    let timer = super::super::Stepping(log.time());
     let mut record = PhyRecord::Clean;
     let result = with_hardware(&log, memories, |hardware| {
         super::super::super::calibration::tx_dc_pwdet::<RomShortDelay, _, _>(

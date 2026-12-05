@@ -71,7 +71,7 @@ impl PbusTable {
     /// Told of `write`: a write of the data, the command or a boundary
     /// word.
     pub fn written(&self, write: &Write) {
-        if write.region != regions::FE {
+        if write.region != regions::fe::REGION {
             return;
         }
         let word = write.offset / 4;

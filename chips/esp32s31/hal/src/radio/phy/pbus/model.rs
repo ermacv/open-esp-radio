@@ -25,8 +25,8 @@ const MODEM_SYSCON_WORDS: usize = instances::modem_syscon::SIZE / 4;
 /// gives no count of its own).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PbusScript {
-    /// Idle as [`HostIdle`] says: a command is a write of the command word,
-    /// and the reads counted are the status word's.
+    /// Idle as [`HostIdle`] says, by the run's time: a command is a write of
+    /// the command word.
     Idle(HostIdle),
     /// Idle for the commands before this one, counted from 0, and busy from
     /// it on.
@@ -36,8 +36,10 @@ pub enum PbusScript {
 /// PBUS's force test as its device holds it.
 ///
 /// - A write of the command word that sets its transaction bit publishes a
-///   force test; any write of the word starts the status's count again.
-/// - The status word's busy bit reads as the script says.
+///   force test; any write of the word is the command the script's time
+///   counts from.
+/// - The status word's busy bit reads as the script says at the read's
+///   time.
 ///
 /// SOURCE: ROM_REV0_PHY_PBUS (`phy_pbus_force_test` at `0x2f824228`: the
 /// publication, the busy poll on `STATUS_CLOCK_FORCE.BUSY`, the clear of the
@@ -45,11 +47,9 @@ pub enum PbusScript {
 #[derive(Debug)]
 pub struct Pbus {
     script: PbusScript,
-    /// The reads of the status word so far.
-    status_reads: Cell<u32>,
-    /// The reads of the status word since the last write of the command
-    /// word; none before the first.
-    reads_since_command_word: Cell<Option<u32>>,
+    /// The run's time of the last write of the command word; none before
+    /// the first.
+    command_word_at: Cell<Option<u32>>,
     /// The force tests published.
     commands: Cell<usize>,
     /// Whether the last write of the command word set its transaction bit.
@@ -64,8 +64,7 @@ impl Pbus {
     pub const fn new(script: PbusScript) -> Self {
         Self {
             script,
-            status_reads: Cell::new(0),
-            reads_since_command_word: Cell::new(None),
+            command_word_at: Cell::new(None),
             commands: Cell::new(0),
             open: Cell::new(false),
             busy_at_last_read: Cell::new(None),
@@ -90,10 +89,10 @@ impl Pbus {
 
     /// Told of `write`: a write of the command word.
     pub fn written(&self, write: &Write) {
-        if write.region != regions::FE || write.offset / 4 != pbus_command::OFFSET / 4 {
+        if write.region != regions::fe::REGION || write.offset / 4 != pbus_command::OFFSET / 4 {
             return;
         }
-        self.reads_since_command_word.set(Some(0));
+        self.command_word_at.set(Some(write.now));
         let Some(open) = with_fe(write.word, pbus_command::OFFSET, |pbus| {
             pbus.read_pbus_command().transaction_start()
         }) else {
@@ -108,16 +107,11 @@ impl Pbus {
     /// The answer of `read` if it reads the status word: what was written,
     /// with the busy bit the script gives.
     pub fn answer(&self, read: &Read<'_>) -> Option<u32> {
-        if read.region != regions::FE || read.offset / 4 != status_clock_force::OFFSET / 4 {
+        if read.region != regions::fe::REGION || read.offset / 4 != status_clock_force::OFFSET / 4 {
             return None;
         }
-        let earlier = self.status_reads.get();
-        self.status_reads.set(earlier.saturating_add(1));
-        let since = self.reads_since_command_word.get();
-        self.reads_since_command_word
-            .set(since.map(|reads| reads.saturating_add(1)));
         let idle = match self.script {
-            PbusScript::Idle(idle) => idle.idle(earlier, since),
+            PbusScript::Idle(idle) => idle.idle(read.now, self.command_word_at.get()),
             PbusScript::StuckFrom(command) => self.commands.get() <= command,
         };
         self.busy_at_last_read.set(Some(!idle));
@@ -187,7 +181,9 @@ impl ModemEnables {
 
     /// Told of `write`: a write of the configuration word sets the enable.
     pub fn written(&self, write: &Write) {
-        if write.region != regions::MODEM_SYSCON || write.offset / 4 != wifi_bb_cfg::OFFSET / 4 {
+        if write.region != regions::modem_syscon::REGION
+            || write.offset / 4 != wifi_bb_cfg::OFFSET / 4
+        {
             return;
         }
         let mut words = [0; MODEM_SYSCON_WORDS];
@@ -208,7 +204,9 @@ impl ModemEnables {
     /// The answer of `read` if it reads the configuration word: what was
     /// written, with the Wi-Fi baseband's enable as it stands.
     pub fn answer(&self, read: &Read<'_>) -> Option<u32> {
-        if read.region != regions::MODEM_SYSCON || read.offset / 4 != wifi_bb_cfg::OFFSET / 4 {
+        if read.region != regions::modem_syscon::REGION
+            || read.offset / 4 != wifi_bb_cfg::OFFSET / 4
+        {
             return None;
         }
         let mut words = [0; MODEM_SYSCON_WORDS];

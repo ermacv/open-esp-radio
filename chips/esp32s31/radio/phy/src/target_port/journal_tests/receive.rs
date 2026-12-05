@@ -5,8 +5,6 @@
 //! reads, its analog commands) and its result and record, against what the
 //! vendor's procedure does, written out here.
 
-use core::cell::Cell;
-
 use oer_chips_esp32s31_hal::radio::{
     domain::PhyHardware,
     phy::registers::journal::{
@@ -16,6 +14,7 @@ use oer_chips_esp32s31_hal::radio::{
     },
 };
 use oer_portable_time::Instant;
+use oer_portable_time_virtual::VirtualCounter;
 use oer_tools_test_journal::{Answers, JournalLog};
 
 use crate::{
@@ -26,30 +25,25 @@ use crate::{
     record::{ExhaustedWait, PhyRecord, Transaction, WaitSite},
 };
 
-/// A counter whose time moves a microsecond at each sample.
-#[derive(Default)]
-struct Ticking {
-    micros: Cell<u64>,
-}
+/// A counter over a run's time: each sample moves it a microsecond.
+struct Ticking<'t>(&'t VirtualCounter);
 
-impl oer_portable_settle::SettleCounter for Ticking {
+impl oer_portable_settle::SettleCounter for Ticking<'_> {
     fn cycles(&self, limit: oer_portable_settle::SettleLimit) -> u32 {
         limit.micros()
     }
     fn sample(&self) -> u32 {
-        let micros = self.micros.get().wrapping_add(1);
-        self.micros.set(micros);
-        crate::executor::test_clock::sample_at(Instant::from_micros(micros))
+        self.0.sample()
     }
 }
 
-impl oer_portable_clock::Clock for Ticking {
+impl oer_portable_clock::Clock for Ticking<'_> {
     fn now(&self) -> Instant {
-        Instant::from_micros(self.micros.get())
+        Instant::from_micros(u64::from(self.0.now()))
     }
 }
 
-impl crate::executor::wait::WaitTally for Ticking {
+impl crate::executor::wait::WaitTally for Ticking<'_> {
     const COUNTS: bool = false;
     fn waited(&self, _kind: crate::executor::wait::Waited, _asked: u64, _taken: u64) {}
     fn polled(&self, _kind: crate::executor::wait::Polled, _reads: u32, _ready: bool, _taken: u64) {
@@ -71,7 +65,7 @@ struct Mark {
 /// place in the journal: every hold, settle and poll of a procedure asks
 /// its counter for its limit before its first sample.
 struct Marking<'a> {
-    ticking: Ticking,
+    ticking: Ticking<'a>,
     length: &'a dyn Fn() -> usize,
     marks: core::cell::RefCell<std::vec::Vec<Mark>>,
 }
@@ -112,7 +106,7 @@ fn on_marked<A: Answers, T>(
     let log = &*log;
     let length = || log.accesses().len();
     let counter = Marking {
-        ticking: Ticking::default(),
+        ticking: Ticking(log.time()),
         length: &length,
         marks: core::cell::RefCell::new(std::vec::Vec::new()),
     };
@@ -189,10 +183,11 @@ fn timeline(accesses: &[oer_tools_test_journal::Access], marks: &[Mark]) -> std:
 /// left beside its result.
 fn on<A: Answers, T>(
     log: &mut JournalLog<A>,
-    run: impl FnOnce(&Ticking, &mut Hardware<'_, '_, A>, &mut PhyRecord) -> T,
+    run: impl FnOnce(&Ticking<'_>, &mut Hardware<'_, '_, A>, &mut PhyRecord) -> T,
 ) -> (T, PhyRecord) {
     let memories = RadioMemories::new(log, 0);
-    let counter = Ticking::default();
+    let log = &*log;
+    let counter = Ticking(log.time());
     let mut record = PhyRecord::Clean;
     let result = with_hardware(log, memories, |hardware| {
         // TSENS is held from the cold RF-init's acquisition on, as the
@@ -1319,7 +1314,7 @@ mod crystal_duty {
                 record,
                 WaitSite::CrystalDuty,
             );
-            (result, counter.micros.get())
+            (result, u64::from(counter.0.now()))
         });
         let (outcome, micros) = result;
         assert!(outcome.is_ok(), "{outcome:?}");
@@ -1366,7 +1361,7 @@ mod crystal_duty {
     fn a_force_test_that_runs_out_in_the_take_down_is_the_crystal_duty_s_fault() {
         let whole = || answers(0x1e, EstimatorReady::After(0), Signal::Flat);
         fn run<A: Answers>(
-            counter: &Ticking,
+            counter: &Ticking<'_>,
             registers: &mut Hardware<'_, '_, A>,
             record: &mut PhyRecord,
         ) -> Result<(), PhyFault> {
@@ -1454,7 +1449,7 @@ mod rx_gain {
 
     /// The procedure over `tables`, as its bridge lends them.
     pub(super) fn procedure(
-        counter: &Ticking,
+        counter: &Ticking<'_>,
         registers: &mut impl SharedPhyContext,
         parameters: PhyRxGainInitParameters,
         mut tables: PhyRxGainTables,
@@ -1680,7 +1675,9 @@ mod rx_gain {
     fn a_shared_field_off_whose_completion_runs_out_is_still_set_on() {
         use crate::rx::gain::SharedCalibrationOff;
         use oer_chips_esp32s31_hal::radio::phy::registers::journal::HostAnswers;
-        const BUSY: u32 = (crate::executor::wait::poll::OBSERVATION_MICROS * 3 / 2) as u32;
+        const BUSY: oer_portable_time::Duration = oer_portable_time::Duration::from_micros(
+            crate::executor::wait::poll::OBSERVATION_MICROS * 3 / 2,
+        );
         // The commands TSENS's acquisition publishes come first.
         let mut log = JournalLog::new(answers(EstimatorReady::After(0), NEAR));
         on(&mut log, |_, _, _| {});
@@ -2748,7 +2745,7 @@ mod rx_gain {
             state.publish_rx_gain_tables(&tables());
             let mut log = JournalLog::new(answers(ready, NEAR));
             let memories = RadioMemories::new(&mut log, 0);
-            let counter = Ticking::default();
+            let counter = Ticking(log.time());
             with_hardware(&log, memories, |hardware| {
                 oer_chips_esp32s31_hal::radio::phy::temperature::acquire(hardware, || {})
                     .expect("TSENS is idle");
@@ -2805,12 +2802,12 @@ mod bounds {
     /// `run` over `answers`: its result, its accesses and its microseconds.
     fn timed<A: Answers, T>(
         answers: A,
-        run: impl FnOnce(&Ticking, &mut Hardware<'_, '_, A>, &mut PhyRecord) -> T,
+        run: impl FnOnce(&Ticking<'_>, &mut Hardware<'_, '_, A>, &mut PhyRecord) -> T,
     ) -> (T, Vec<Access>, u64) {
         let mut log = JournalLog::new(answers);
         let ((result, micros), _) = on(&mut log, |counter, registers, record| {
             let result = run(counter, registers, record);
-            (result, counter.micros.get())
+            (result, u64::from(counter.0.now()))
         });
         (result, log.accesses(), micros)
     }
@@ -2873,13 +2870,15 @@ mod bounds {
 
     /// The saturation's bound is its eleven force tests at their longest
     /// and its settle; the run with every force test idle at its last
-    /// attempt spins within it, and a force test that never ends ends it.
+    /// read spins within it, and a force test that never ends ends it.
     #[test]
     fn the_rx_saturation_spins_within_its_bound() {
-        let attempts =
-            u32::try_from(crate::executor::wait::poll::OBSERVATION_MICROS).expect("a small count");
         let longest = EstimatorAnswers {
-            rest: PbusAnswers::Idle(HostIdle::AfterEachCommand(attempts - 1)),
+            rest: PbusAnswers::Idle(HostIdle::AfterEachCommand(
+                oer_portable_time::Duration::from_micros(
+                    crate::executor::wait::poll::OBSERVATION_MICROS + 1,
+                ),
+            )),
             ..estimator(EstimatorReady::Never, 0)
         };
         let (result, accesses, micros) = timed(longest, |counter, registers, record| {
@@ -2917,7 +2916,7 @@ mod bounds {
 
     /// The RX gain's bound counts its longest run: no search accepts a
     /// round, every DC search takes its eight attempts, every force test
-    /// is idle at its last attempt. The run makes the bound's counts and
+    /// is idle at its last read. The run makes the bound's counts and
     /// spins within it with its estimates ready at once.
     #[test]
     fn the_rx_gain_spins_within_its_bound() {
@@ -2926,8 +2925,6 @@ mod bounds {
             gain::{BASEBAND_ROUNDS, RADIO_ROUNDS, RX_GAIN_BOUND, SEARCH_SETTLE_MICROS},
             gain_calibration::FINE_CODES,
         };
-        let attempts =
-            u32::try_from(crate::executor::wait::poll::OBSERVATION_MICROS).expect("a small count");
         let whole = super::rx_gain::answers(EstimatorReady::After(0), super::rx_gain::LOUD);
         let longest = EstimatorAnswers {
             ready: whole.ready,
@@ -2935,7 +2932,11 @@ mod bounds {
             dc: whole.dc,
             signal: whole.signal,
             rest: PbusOver {
-                pbus: PbusAnswers::Idle(HostIdle::AfterEachCommand(attempts - 1)),
+                pbus: PbusAnswers::Idle(HostIdle::AfterEachCommand(
+                    oer_portable_time::Duration::from_micros(
+                        crate::executor::wait::poll::OBSERVATION_MICROS + 1,
+                    ),
+                )),
                 rest: whole.rest,
             },
         };
@@ -2998,11 +2999,13 @@ mod bounds {
     /// its estimates ready at once.
     #[test]
     fn the_rx_dc_offset_spins_within_its_bound() {
-        let attempts =
-            u32::try_from(crate::executor::wait::poll::OBSERVATION_MICROS).expect("a small count");
         // An offset far outside every threshold: no round converges.
         let longest = EstimatorAnswers {
-            rest: PbusAnswers::Idle(HostIdle::AfterEachCommand(attempts - 1)),
+            rest: PbusAnswers::Idle(HostIdle::AfterEachCommand(
+                oer_portable_time::Duration::from_micros(
+                    crate::executor::wait::poll::OBSERVATION_MICROS + 1,
+                ),
+            )),
             dc: [0x3fff_0000, -0x3fff_0000, 0x7fff_ffff],
             ..estimator(EstimatorReady::After(0), 0)
         };

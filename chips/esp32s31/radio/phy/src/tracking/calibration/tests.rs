@@ -468,11 +468,11 @@ fn force_txrx_parent_proof_requires_both_writes_and_timer_edges() {
     );
     let memories =
         oer_chips_esp32s31_hal::radio::phy::registers::journal::RadioMemories::new(&mut log, 0);
-    let counter = oer_portable_time_virtual::VirtualCounter::new(0, 1);
+    let counter = log.time();
     let completion = oer_chips_esp32s31_hal::radio::phy::registers::journal::with_hardware(
         &log,
         memories,
-        |hardware| child.run::<crate::RomShortDelay, _>(&counter, hardware),
+        |hardware| child.run::<crate::RomShortDelay, _>(counter, hardware),
     )
     .unwrap();
     assert_eq!(log.accesses().len(), 4);
@@ -518,10 +518,10 @@ fn dcode_parent_proof_runs_the_dcode_whole_and_records_its_fault() {
             rest: HostAnswers::new(HostIdle::AtFirstRead, |_| Some(0)),
         });
         let memories = RadioMemories::new(&mut log, 0);
-        let counter = oer_portable_time_virtual::VirtualCounter::new(0, 1);
+        let counter = log.time();
         let mut record = crate::record::PhyRecord::Clean;
         let completion = with_hardware(&log, memories, |hardware| {
-            child.run::<crate::RomShortDelay, _>(&counter, hardware, &mut record)
+            child.run::<crate::RomShortDelay, _>(counter, hardware, &mut record)
         })
         .expect("each memory holds its block's window");
         let PhyCalibrationTrackingCompletion::DcodeCompleted(PhyCalibrationDcodeCompletion {
@@ -945,9 +945,9 @@ fn class_pbus_timeout_restores_force_frequency_and_gain_before_failure() {
     let mut record = crate::record::PhyRecord::Clean;
     let mut log = oer_tools_test_journal::JournalLog::new(PbusAnswers::Idle(HostIdle::Never));
     let memories = RadioMemories::new(&mut log, 0);
-    let counter = oer_portable_time_virtual::VirtualCounter::new(0, 1);
+    let counter = log.time();
     let completion = with_hardware(&log, memories, |hardware| {
-        child.run::<crate::RomShortDelay, _>(&counter, hardware, &mut record)
+        child.run::<crate::RomShortDelay, _>(counter, hardware, &mut record)
     })
     .expect("each memory holds its block's window");
     transition.advance(completion).unwrap();

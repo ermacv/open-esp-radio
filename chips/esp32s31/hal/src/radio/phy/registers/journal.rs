@@ -6,6 +6,7 @@
 use crate::regions;
 use oer_chips_esp32s31_pac::{self as pac, instances};
 use oer_portable_mmio::{Block, HostTooSmall, hook::Hooked};
+use oer_portable_time::Duration;
 use oer_tools_test_journal::{Answers, JournalBlock, JournalLog, Read, Write};
 
 extern crate alloc;
@@ -71,22 +72,22 @@ impl RadioMemories {
     /// Add to `log` a memory for each block, every word `fill`.
     pub fn new<A: Answers, M: Copy>(log: &mut JournalLog<A, M>, fill: u32) -> Self {
         Self {
-            bt_bb: log.block(regions::BT_BB, fill),
-            fe: log.block(regions::FE, fill),
-            hp_sys_clkrst: log.block(regions::HP_SYS_CLKRST, fill),
-            i2c_ana_mst: log.block(regions::I2C_ANA_MST, fill),
-            i2c_ana_mst_mem: log.block(regions::I2C_ANA_MST_MEM, fill),
-            lp_aon_clkrst: log.block(regions::LP_AON_CLKRST, fill),
-            lp_periclkrst: log.block(regions::LP_PERICLKRST, fill),
-            lp_tsens: log.block(regions::LP_TSENS, fill),
-            modem_datadump: log.block(regions::MODEM_DATADUMP, fill),
-            modem_lpcon: log.block(regions::MODEM_LPCON, fill),
-            modem_pwr: log.block(regions::MODEM_PWR, fill),
-            modem_syscon: log.block(regions::MODEM_SYSCON, fill),
-            pmu: log.block(regions::PMU, fill),
-            wifi_bb: log.block(regions::WIFI_BB, fill),
-            wifi_bb_brx: log.block(regions::WIFI_BB_BRX, fill),
-            wifi_mac: log.block(regions::WIFI_MAC, fill),
+            bt_bb: log.block(regions::bt_bb::REGION, fill),
+            fe: log.block(regions::fe::REGION, fill),
+            hp_sys_clkrst: log.block(regions::hp_sys_clkrst::REGION, fill),
+            i2c_ana_mst: log.block(regions::i2c_ana_mst::REGION, fill),
+            i2c_ana_mst_mem: log.block(regions::i2c_ana_mst_mem::REGION, fill),
+            lp_aon_clkrst: log.block(regions::lp_aon_clkrst::REGION, fill),
+            lp_periclkrst: log.block(regions::lp_periclkrst::REGION, fill),
+            lp_tsens: log.block(regions::lp_tsens::REGION, fill),
+            modem_datadump: log.block(regions::modem_datadump::REGION, fill),
+            modem_lpcon: log.block(regions::modem_lpcon::REGION, fill),
+            modem_pwr: log.block(regions::modem_pwr::REGION, fill),
+            modem_syscon: log.block(regions::modem_syscon::REGION, fill),
+            pmu: log.block(regions::pmu::REGION, fill),
+            wifi_bb: log.block(regions::wifi_bb::REGION, fill),
+            wifi_bb_brx: log.block(regions::wifi_bb_brx::REGION, fill),
+            wifi_mac: log.block(regions::wifi_mac::REGION, fill),
         }
     }
 }
@@ -236,51 +237,55 @@ impl<F: Fn(crate::radio::phy::i2c::Address) -> Option<u8>> ReadyAtOnce<F> {
     }
 }
 
-/// When a host reads idle: from which read of its control word on. A
-/// command is a write of that word.
+/// When a device's status reads idle, by the run's time (made up for a
+/// test: no device gives a figure here). A command is a write of the
+/// device's command word.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum HostIdle {
     /// From the first read.
     AtFirstRead,
-    /// From the read that follows this many reads of the same word, counted
-    /// from the journal's beginning.
-    After(u32),
-    /// Idle until its first command; after each command, busy for this many
-    /// reads of the word, then idle until the next.
-    AfterEachCommand(u32),
+    /// From this long after the run's start on.
+    After(Duration),
+    /// Idle until its first command; after each command, busy for this
+    /// long, then idle until the next.
+    AfterEachCommand(Duration),
     /// Idle until its first command, busy from it on.
     NeverAfterCommand,
-    /// Never: every read finds the host busy.
+    /// Never: every read finds the device busy.
     Never,
 }
 
 impl HostIdle {
-    /// The answers a comparison runs over a window of at most `attempts`
-    /// attempts: idle at once, after five reads, never; a host busy for
-    /// each count from 0 to `attempts + 1` after every command, so that the
-    /// window's limit passes in every place of a transaction; and a host
-    /// that is idle at the start and never after its command.
-    pub fn every_for(attempts: u32) -> impl Iterator<Item = Self> {
+    /// The scripts a comparison runs over a wait of `bound`: idle at once,
+    /// after 5 µs, never; busy for each length from 0 to two microseconds
+    /// past `bound` after every command, so that the bound passes at every
+    /// point of a transaction (a poll's last read is a microsecond past its
+    /// bound); and idle at the start and never after a command.
+    pub fn every_for(bound: Duration) -> impl Iterator<Item = Self> {
         [
             Self::AtFirstRead,
-            Self::After(5),
+            Self::After(Duration::from_micros(5)),
             Self::Never,
             Self::NeverAfterCommand,
         ]
         .into_iter()
-        .chain((0..=attempts.saturating_add(1)).map(Self::AfterEachCommand))
+        .chain(
+            (0..=bound.as_micros().saturating_add(2))
+                .map(|micros| Self::AfterEachCommand(Duration::from_micros(micros))),
+        )
     }
-}
 
-impl HostIdle {
-    /// Whether a read finds the device idle: the `earlier` reads of its
-    /// status word, and the reads of it `since` the last command.
-    pub(crate) fn idle(self, earlier: u32, since: Option<u32>) -> bool {
+    /// Whether a read at the run's time `now` finds the device idle, its
+    /// last command made at `command`; none before the first.
+    pub(crate) fn idle(self, now: u32, command: Option<u32>) -> bool {
+        let at_least = |since: u32, length: Duration| u64::from(since) >= length.as_micros();
         match self {
             Self::AtFirstRead => true,
-            Self::After(reads) => earlier >= reads,
-            Self::AfterEachCommand(reads) => since.is_none_or(|since| since >= reads),
-            Self::NeverAfterCommand => since.is_none(),
+            Self::After(length) => at_least(now, length),
+            Self::AfterEachCommand(length) => {
+                command.is_none_or(|at| at_least(now.wrapping_sub(at), length))
+            }
+            Self::NeverAfterCommand => command.is_none(),
             Self::Never => false,
         }
     }
@@ -304,16 +309,16 @@ impl Answers for PbusAnswers {
     fn answer(&self, read: &Read<'_>) -> u32 {
         use oer_tools_test_journal::Direction;
         use pac::fe::{pbus_command, status_clock_force};
-        if read.region != regions::FE || read.offset != status_clock_force::OFFSET {
+        if read.region != regions::fe::REGION || read.offset != status_clock_force::OFFSET {
             return read.written();
         }
         let idle = match *self {
-            Self::Idle(idle) => idle.idle(read.earlier, read.since_write_of(pbus_command::OFFSET)),
+            Self::Idle(idle) => idle.idle(read.now, read.written_at_of(pbus_command::OFFSET)),
             Self::StuckFrom(command) => {
                 read.history()
                     .iter()
                     .filter(|access| {
-                        access.region == regions::FE
+                        access.region == regions::fe::REGION
                             && access.offset == pbus_command::OFFSET
                             && access.direction == Direction::Write
                             && access.value & pbus_command::TRANSACTION_START_MASK != 0
@@ -344,7 +349,7 @@ impl<A: Answers> Answers for PbusOver<A> {
 
     fn answer(&self, read: &Read<'_>) -> u32 {
         use pac::fe::status_clock_force;
-        if read.region == regions::FE && read.offset == status_clock_force::OFFSET {
+        if read.region == regions::fe::REGION && read.offset == status_clock_force::OFFSET {
             self.pbus.answer(read)
         } else {
             self.rest.answer(read)
@@ -383,7 +388,7 @@ impl PbusEnd {
         };
         for access in accesses
             .iter()
-            .filter(|access| access.region == regions::FE)
+            .filter(|access| access.region == regions::fe::REGION)
         {
             match (access.offset, access.direction) {
                 (pbus_command::OFFSET, Direction::Write) => {
@@ -430,7 +435,7 @@ impl PbusCommand {
         accesses
             .iter()
             .filter(|access| {
-                access.region == regions::FE
+                access.region == regions::fe::REGION
                     && access.offset == command::OFFSET
                     && access.direction == Direction::Write
                     && access.value & command::TRANSACTION_START_MASK != 0
@@ -491,7 +496,7 @@ impl EstimatorControl {
         accesses
             .iter()
             .filter(|access| {
-                access.region == regions::FE
+                access.region == regions::fe::REGION
                     && access.offset == control::OFFSET
                     && access.direction == Direction::Write
             })
@@ -528,7 +533,7 @@ fn written<'a>(
 pub fn rx_dco_controls(accesses: &[oer_tools_test_journal::Access]) -> Vec<u8> {
     use pac::fe::control;
     let mask = control::BITS_22_23_OPAQUE_MASK;
-    written(accesses, regions::FE, control::OFFSET)
+    written(accesses, regions::fe::REGION, control::OFFSET)
         .map(|value| ((value & mask) >> mask.trailing_zeros()) as u8)
         .collect()
 }
@@ -538,7 +543,7 @@ pub fn rx_dco_controls(accesses: &[oer_tools_test_journal::Access]) -> Vec<u8> {
 pub fn power_detector_table_lows(accesses: &[oer_tools_test_journal::Access]) -> Vec<u8> {
     use pac::fe::power_detector_table_1 as table;
     let mask = table::BITS_0_7_OPAQUE_MASK;
-    written(accesses, regions::FE, table::OFFSET)
+    written(accesses, regions::fe::REGION, table::OFFSET)
         .map(|value| ((value & mask) >> mask.trailing_zeros()) as u8)
         .collect()
 }
@@ -548,7 +553,7 @@ pub fn power_detector_table_lows(accesses: &[oer_tools_test_journal::Access]) ->
 pub fn power_detector_calibrations(accesses: &[oer_tools_test_journal::Access]) -> Vec<u8> {
     use pac::fe::power_detector_control as control;
     let mask = control::BITS_4_11_OPAQUE_MASK;
-    written(accesses, regions::FE, control::OFFSET)
+    written(accesses, regions::fe::REGION, control::OFFSET)
         .map(|value| ((value & mask) >> mask.trailing_zeros()) as u8)
         .collect()
 }
@@ -573,7 +578,7 @@ impl ClockPairs {
             bits if bits == mask => Some(PhyClockPair::Enabled),
             _ => None,
         };
-        written(accesses, regions::FE, force::OFFSET)
+        written(accesses, regions::fe::REGION, force::OFFSET)
             .map(|value| Self {
                 rx: pair(value, force::BIT_14_OPAQUE_MASK | force::BIT_15_OPAQUE_MASK),
                 tx: pair(value, force::TX_CLOCK_ENABLE_PAIR_MASK),
@@ -590,7 +595,7 @@ pub fn rx_gain_dc_calibrations(
 ) -> Vec<Option<crate::types::PhyRxGainDcCalibration>> {
     use crate::types::PhyRxGainDcCalibration as Calibration;
     use pac::fe::rx_gain_dc_control as control;
-    written(accesses, regions::FE, control::OFFSET)
+    written(accesses, regions::fe::REGION, control::OFFSET)
         .map(|value| {
             [Calibration::Disabled, Calibration::Enabled]
                 .into_iter()
@@ -604,7 +609,7 @@ pub fn rx_gain_dc_calibrations(
 pub fn tone_path_0_steps(accesses: &[oer_tools_test_journal::Access]) -> Vec<u8> {
     use pac::fe::tone_path_0_control as control;
     let mask = control::NEGATED_STEP_OR_ATTENUATION_MASK;
-    written(accesses, regions::FE, control::OFFSET)
+    written(accesses, regions::fe::REGION, control::OFFSET)
         .map(|value| (((value & mask) >> mask.trailing_zeros()) as u8).wrapping_neg())
         .collect()
 }
@@ -615,7 +620,8 @@ pub fn tone_path_0_control(
     access: &oer_tools_test_journal::Access,
 ) -> Option<oer_tools_test_journal::Direction> {
     use pac::fe::tone_path_0_control as control;
-    (access.region == regions::FE && access.offset == control::OFFSET).then_some(access.direction)
+    (access.region == regions::fe::REGION && access.offset == control::OFFSET)
+        .then_some(access.direction)
 }
 
 /// The IQ correction's modes as the last write of each of their words left
@@ -635,7 +641,7 @@ impl IqCorrectionModes {
         use pac::fe::{iq_correction_aux as tx, iq_correction_control as rx};
         let both = |value: u32, mask: u32| value & mask == mask;
         Self {
-            rx: written(accesses, regions::FE, rx::OFFSET)
+            rx: written(accesses, regions::fe::REGION, rx::OFFSET)
                 .last()
                 .map(|value| {
                     both(
@@ -643,7 +649,7 @@ impl IqCorrectionModes {
                         rx::RX_IQ_CORRECTION_MODE_LOW_MASK | rx::RX_IQ_CORRECTION_MODE_HIGH_MASK,
                     )
                 }),
-            tx: written(accesses, regions::FE, tx::OFFSET)
+            tx: written(accesses, regions::fe::REGION, tx::OFFSET)
                 .last()
                 .map(|value| {
                     both(
@@ -672,10 +678,10 @@ impl RxGainLimits {
         use pac::wifi_bb::{agc_shared_control as shared, rx_gain_limit_control as limit};
         let field = |value: u32, mask: u32| ((value & mask) >> mask.trailing_zeros()) as u8;
         Self {
-            max_index: written(accesses, regions::WIFI_BB, shared::OFFSET)
+            max_index: written(accesses, regions::wifi_bb::REGION, shared::OFFSET)
                 .last()
                 .map(|value| field(value, shared::WIFI_MAX_GAIN_INDEX_MASK)),
-            initial_index: written(accesses, regions::WIFI_BB, limit::OFFSET)
+            initial_index: written(accesses, regions::wifi_bb::REGION, limit::OFFSET)
                 .last()
                 .map(|value| field(value, limit::INITIAL_GAIN_INDEX_MASK)),
         }
@@ -722,7 +728,7 @@ impl PbusTableEntry {
         let (mut data, mut boundaries, mut read) = (None, Vec::new(), None);
         for access in accesses
             .iter()
-            .filter(|access| access.region == regions::FE)
+            .filter(|access| access.region == regions::fe::REGION)
         {
             match access.direction {
                 Direction::Read => read = Some(*access),
@@ -792,7 +798,9 @@ impl FrequencyMemoryWrite {
         };
         let written: Vec<_> = accesses
             .iter()
-            .filter(|access| access.region == regions::FE && access.direction == Direction::Write)
+            .filter(|access| {
+                access.region == regions::fe::REGION && access.direction == Direction::Write
+            })
             .collect();
         written
             .iter()
@@ -832,7 +840,7 @@ pub fn channel_switches(accesses: &[oer_tools_test_journal::Access]) -> Vec<u8> 
     accesses
         .iter()
         .filter(|access| {
-            access.region == regions::FE
+            access.region == regions::fe::REGION
                 && access.direction == Direction::Write
                 && access.offset == control::OFFSET
                 && access.value & control::CHANNEL_SWITCH_PULSE_MASK != 0
@@ -856,7 +864,7 @@ pub fn last_channel_index(accesses: &[oer_tools_test_journal::Access]) -> Option
         .iter()
         .rev()
         .find(|access| {
-            access.region == regions::FE
+            access.region == regions::fe::REGION
                 && access.direction == Direction::Write
                 && access.offset == control::OFFSET
         })
@@ -902,7 +910,7 @@ impl HostEnd {
         };
         for access in accesses
             .iter()
-            .filter(|access| access.region == regions::I2C_ANA_MST)
+            .filter(|access| access.region == regions::i2c_ana_mst::REGION)
         {
             let Some(mask) = busy(access.offset) else {
                 continue;
@@ -933,11 +941,11 @@ enum HostBusy {
     /// Idle for the commands of either host before this one, counted from
     /// 0, and busy from it on.
     StuckFrom(usize),
-    /// Idle but for the first `reads` reads of the host's word after each
-    /// of `commands`, counted from 0 over both hosts.
+    /// Idle but for `busy` after each of `commands`, counted from 0 over
+    /// both hosts.
     BusyAfter {
         commands: &'static [usize],
-        reads: u32,
+        busy: Duration,
     },
 }
 
@@ -959,13 +967,13 @@ impl<F: Fn(crate::radio::phy::i2c::Address) -> Option<u8>> HostAnswers<F> {
         }
     }
 
-    /// Answers whose hosts read idle but for the first `reads` reads of
-    /// the host's word after each of `commands`, counted from 0 over both
-    /// hosts: completions that run out, each host idle again after them.
-    pub const fn busy_after(commands: &'static [usize], reads: u32, analog: F) -> Self {
+    /// Answers whose hosts read idle but for `busy` after each of
+    /// `commands`, counted from 0 over both hosts: completions that run
+    /// out, each host idle again after them.
+    pub const fn busy_after(commands: &'static [usize], busy: Duration, analog: F) -> Self {
         Self {
             analog,
-            idle: HostBusy::BusyAfter { commands, reads },
+            idle: HostBusy::BusyAfter { commands, busy },
         }
     }
 }
@@ -980,34 +988,34 @@ impl<F: Fn(crate::radio::phy::i2c::Address) -> Option<u8>> Answers for HostAnswe
             read.history()
                 .iter()
                 .filter(|access| {
-                    access.region == regions::I2C_ANA_MST
+                    access.region == regions::i2c_ana_mst::REGION
                         && matches!(access.offset, i2c0_ctrl::OFFSET | i2c1_ctrl::OFFSET)
                         && access.direction == Direction::Write
                 })
                 .count()
         };
         let idle = match self.idle {
-            HostBusy::Idle(idle) => idle.idle(read.earlier, read.since_write),
+            HostBusy::Idle(idle) => idle.idle(read.now, read.written_at),
             HostBusy::StuckFrom(command) => commands() <= command,
             HostBusy::BusyAfter {
-                commands: busy,
-                reads,
+                commands: listed,
+                busy,
             } => {
                 let published = commands();
-                !busy
+                !listed
                     .iter()
                     .any(|command| published == command.saturating_add(1))
-                    || read.since_write.is_none_or(|since| since >= reads)
+                    || HostIdle::AfterEachCommand(busy).idle(read.now, read.written_at)
             }
         };
         match read.region {
-            regions::I2C_ANA_MST if read.offset == i2c0_ctrl::OFFSET => host_word(
+            regions::i2c_ana_mst::REGION if read.offset == i2c0_ctrl::OFFSET => host_word(
                 &self.analog,
                 read.written(),
                 crate::radio::phy::i2c::Host::Host0,
                 idle,
             ),
-            regions::I2C_ANA_MST if read.offset == i2c1_ctrl::OFFSET => host_word(
+            regions::i2c_ana_mst::REGION if read.offset == i2c1_ctrl::OFFSET => host_word(
                 &self.analog,
                 read.written(),
                 crate::radio::phy::i2c::Host::Host1,
@@ -1038,7 +1046,8 @@ impl AnalogCommand {
         accesses
             .iter()
             .filter(|access| {
-                access.region == regions::I2C_ANA_MST && access.direction == Direction::Write
+                access.region == regions::i2c_ana_mst::REGION
+                    && access.direction == Direction::Write
             })
             .filter_map(|access| {
                 let host = match access.offset {
@@ -1158,7 +1167,7 @@ impl<G: Fn(crate::radio::phy::i2c::Address, u32) -> Option<u8>> Answers for Coun
             _ => None,
         };
         let host = match (read.region, host_of(read.offset)) {
-            (regions::I2C_ANA_MST, Some(host)) => host,
+            (regions::i2c_ana_mst::REGION, Some(host)) => host,
             _ => return read.written(),
         };
         let written = read.written();
@@ -1167,7 +1176,8 @@ impl<G: Fn(crate::radio::phy::i2c::Address, u32) -> Option<u8>> Answers for Coun
                 .history()
                 .iter()
                 .filter(|access| {
-                    access.region == regions::I2C_ANA_MST && access.direction == Direction::Write
+                    access.region == regions::i2c_ana_mst::REGION
+                        && access.direction == Direction::Write
                 })
                 .filter_map(|access| host_command(access.value, host_of(access.offset)?))
                 .filter(|&(direction, command, _)| {
@@ -1182,7 +1192,7 @@ impl<G: Fn(crate::radio::phy::i2c::Address, u32) -> Option<u8>> Answers for Coun
             &|address| (self.analog)(address, earlier),
             written,
             host,
-            self.idle.idle(read.earlier, read.since_write),
+            self.idle.idle(read.now, read.written_at),
         )
     }
 }
@@ -1196,16 +1206,16 @@ impl<F: Fn(crate::radio::phy::i2c::Address) -> Option<u8>> Answers for ReadyAtOn
             i2c_ana_mst::{i2c0_ctrl, i2c1_ctrl},
         };
         match read.region {
-            regions::I2C_ANA_MST if read.offset == i2c0_ctrl::OFFSET => {
+            regions::i2c_ana_mst::REGION if read.offset == i2c0_ctrl::OFFSET => {
                 self.host(read.written(), crate::radio::phy::i2c::Host::Host0)
             }
-            regions::I2C_ANA_MST if read.offset == i2c1_ctrl::OFFSET => {
+            regions::i2c_ana_mst::REGION if read.offset == i2c1_ctrl::OFFSET => {
                 self.host(read.written(), crate::radio::phy::i2c::Host::Host1)
             }
-            regions::FE if read.offset == frequency::OFFSET => {
+            regions::fe::REGION if read.offset == frequency::OFFSET => {
                 read.written() | frequency::FREQUENCY_READY_MASK
             }
-            regions::MODEM_PWR => read.earlier,
+            regions::modem_pwr::REGION => read.earlier,
             _ => read.written(),
         }
     }
@@ -1240,7 +1250,7 @@ impl<A: Answers> Answers for FrequencyAnswers<A> {
 
     fn answer(&self, read: &Read<'_>) -> u32 {
         use pac::fe::{frequency_control, frequency_parameter_1_status as status};
-        if read.region != regions::FE || read.offset != status::OFFSET {
+        if read.region != regions::fe::REGION || read.offset != status::OFFSET {
             return self.rest.answer(read);
         }
         let since = read
@@ -1252,7 +1262,7 @@ impl<A: Answers> Answers for FrequencyAnswers<A> {
                 read.history()
                     .iter()
                     .filter(|access| {
-                        access.region == regions::FE
+                        access.region == regions::fe::REGION
                             && access.offset == frequency_control::OFFSET
                             && access.direction == oer_tools_test_journal::Direction::Write
                             && access.value & frequency_control::CHANNEL_SWITCH_PULSE_MASK != 0
@@ -1285,7 +1295,7 @@ impl<A: Answers> Answers for SensorCode<A> {
 
     fn answer(&self, read: &Read<'_>) -> u32 {
         use pac::tsens::ctrl;
-        if read.region == regions::LP_TSENS && read.offset == ctrl::OFFSET {
+        if read.region == regions::lp_tsens::REGION && read.offset == ctrl::OFFSET {
             (read.written() & !ctrl::OUT_MASK) | u32::from(self.code)
         } else {
             self.rest.answer(read)
@@ -1407,7 +1417,7 @@ impl EstimatorReads {
             accesses
                 .iter()
                 .filter(|access| {
-                    access.region == regions::FE
+                    access.region == regions::fe::REGION
                         && access.offset == offset
                         && access.direction == Direction::Read
                 })
@@ -1439,7 +1449,7 @@ impl<A: Answers> Answers for BbResults<A> {
 
     fn answer(&self, read: &Read<'_>) -> u32 {
         use pac::fe::read_result_0 as result;
-        if read.region != regions::FE || read.offset != result::OFFSET {
+        if read.region != regions::fe::REGION || read.offset != result::OFFSET {
             return self.rest.answer(read);
         }
         let place = |value: u16, mask: u32| (u32::from(value) << mask.trailing_zeros()) & mask;
@@ -1469,7 +1479,7 @@ impl<A: Answers> Answers for DcFrom<A> {
         use pac::fe::{dc_i_accumulator, dc_q_accumulator, power_accumulator};
         let [i, q, power] = self.dc;
         let value = match read.offset {
-            _ if read.region != regions::FE || read.earlier < self.from => None,
+            _ if read.region != regions::fe::REGION || read.earlier < self.from => None,
             dc_i_accumulator::OFFSET => Some(i),
             dc_q_accumulator::OFFSET => Some(q),
             power_accumulator::OFFSET => Some(power),
@@ -1497,14 +1507,14 @@ impl<A: Answers> Answers for ActiveFrom<A> {
         use oer_tools_test_journal::Direction;
         use pac::fe::{dc_i_accumulator, word_08d0_opaque};
         let answer = self.rest.answer(read);
-        if read.region != regions::FE || read.offset != word_08d0_opaque::OFFSET {
+        if read.region != regions::fe::REGION || read.offset != word_08d0_opaque::OFFSET {
             return answer;
         }
         let estimates = read
             .history()
             .iter()
             .filter(|access| {
-                access.region == regions::FE
+                access.region == regions::fe::REGION
                     && access.offset == dc_i_accumulator::OFFSET
                     && access.direction == Direction::Read
             })
@@ -1535,7 +1545,7 @@ impl<A: Answers> Answers for DcByLevel<A> {
     fn answer(&self, read: &Read<'_>) -> u32 {
         use crate::radio::phy::pbus::{ForceTest, PbusPath, PbusPoint, Selector};
         use pac::fe::{dc_i_accumulator, dc_q_accumulator, power_accumulator};
-        let accumulator = read.region == regions::FE
+        let accumulator = read.region == regions::fe::REGION
             && [
                 dc_i_accumulator::OFFSET,
                 dc_q_accumulator::OFFSET,
@@ -1591,7 +1601,7 @@ impl<A: Answers> Answers for DcByCodes<A> {
         use crate::radio::phy::pbus::{ForceTest, PbusPath, PbusPoint, Selector};
         use pac::fe::{dc_i_accumulator, dc_q_accumulator};
         let side = match read.offset {
-            _ if read.region != regions::FE => return self.rest.answer(read),
+            _ if read.region != regions::fe::REGION => return self.rest.answer(read),
             dc_i_accumulator::OFFSET => 0,
             dc_q_accumulator::OFFSET => 1,
             _ => return self.rest.answer(read),
@@ -1629,7 +1639,7 @@ impl<A: Answers> Answers for EstimatorAnswers<A> {
             power_accumulator, signal_power_difference_i, signal_power_difference_q,
             signal_power_sum_i, signal_power_sum_q, word_08d0_opaque,
         };
-        if read.region != regions::FE {
+        if read.region != regions::fe::REGION {
             return self.rest.answer(read);
         }
         let [i, q, power] = self.dc;
@@ -1713,7 +1723,7 @@ impl<A: Answers, S: Fn(u32) -> u16> Answers for SarAnswers<A, S> {
             power_detector_control, power_detector_sar_control_status as status,
             power_detector_sar_result as result,
         };
-        if read.region != regions::FE {
+        if read.region != regions::fe::REGION {
             return self.rest.answer(read);
         }
         match read.offset {
@@ -1757,7 +1767,7 @@ impl<A: Answers, C: Fn(u32) -> [bool; 2]> Answers for TxDcAnswers<A, C> {
 
     fn answer(&self, read: &Read<'_>) -> u32 {
         use pac::fe::tx_dc_measurement_control_status as word;
-        if read.region != regions::FE || read.offset != word::OFFSET {
+        if read.region != regions::fe::REGION || read.offset != word::OFFSET {
             return self.rest.answer(read);
         }
         let [i, q] = (self.comparators)(read.earlier);
@@ -1793,7 +1803,7 @@ impl<A: Answers> Answers for BasebandFirstResult<A> {
 
     fn answer(&self, read: &Read<'_>) -> u32 {
         use pac::fe::read_result_0 as result;
-        if read.region != regions::FE || read.offset != result::OFFSET {
+        if read.region != regions::fe::REGION || read.offset != result::OFFSET {
             return self.rest.answer(read);
         }
         (self.rest.answer(read) & !result::BITS_9_17_OPAQUE_MASK)
@@ -1819,7 +1829,7 @@ impl<A: Answers, S: Fn([u16; 2]) -> u16> Answers for DcoSamples<A, S> {
     fn answer(&self, read: &Read<'_>) -> u32 {
         use crate::radio::phy::pbus::{ForceTest, PbusPath, PbusPoint, Selector};
         use pac::fe::power_detector_sar_result as result;
-        if read.region != regions::FE || read.offset != result::OFFSET {
+        if read.region != regions::fe::REGION || read.offset != result::OFFSET {
             return self.rest.answer(read);
         }
         let forced = PbusCommand::of(read.history());
@@ -1909,7 +1919,7 @@ impl TransmitEvent {
             .iter()
             .filter_map(|access| {
                 let value = access.value;
-                if access.region == regions::LP_AON_CLKRST {
+                if access.region == regions::lp_aon_clkrst::REGION {
                     return (access.direction == Direction::Write
                         && access.offset == circuit::OFFSET)
                         .then(|| {
@@ -1919,7 +1929,7 @@ impl TransmitEvent {
                             ) as u8)
                         });
                 }
-                if access.region != regions::FE {
+                if access.region != regions::fe::REGION {
                     return None;
                 }
                 Some(match (access.direction, access.offset) {
@@ -2002,7 +2012,9 @@ impl ToneEvent {
         let field = |value: u32, mask: u32| (value & mask) >> mask.trailing_zeros();
         accesses
             .iter()
-            .filter(|access| access.region == regions::FE && access.direction == Direction::Write)
+            .filter(|access| {
+                access.region == regions::fe::REGION && access.direction == Direction::Write
+            })
             .filter_map(|access| {
                 let value = access.value;
                 Some(match access.offset {
@@ -2079,7 +2091,9 @@ impl IqEvent {
         };
         accesses
             .iter()
-            .filter(|access| access.region == regions::FE && access.direction == Direction::Write)
+            .filter(|access| {
+                access.region == regions::fe::REGION && access.direction == Direction::Write
+            })
             .filter_map(|access| {
                 let value = access.value;
                 Some(match access.offset {
