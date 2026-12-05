@@ -477,10 +477,18 @@ fn no_protocol_names_a_critical_section_or_a_blocking_mutex() {
     assert!(offending.is_empty(), "{offending:#?}");
 }
 
+/// A package a sans-IO crate never reaches: a terminal-fault or platform
+/// owner, by a part of its name, and the architecture's instructions
+/// (`oer-portable-riscv`) by its exact name. A package whose name merely
+/// holds `riscv` is not one: the ISA string's reader
+/// (`oer-portable-riscv-isa`) is portable data, and the `riscv-*` crates of
+/// `tools/analysis` are host tools, which no product reaches
+/// (`no_product_package_reaches_a_host_tool`).
 fn forbidden_dependency(name: &str) -> bool {
     name.split('-')
-        .any(|part| ["fatal", "reset", "hal", "pac", "mmio", "riscv"].contains(&part))
+        .any(|part| ["fatal", "reset", "hal", "pac", "mmio"].contains(&part))
         || name.contains("retained-record")
+        || name == "oer-portable-riscv"
 }
 
 fn forbidden_paths(
@@ -543,6 +551,61 @@ fn sans_io_has_no_normal_dependency_on_platform_or_terminal_fault_owners() {
         "forbidden normal dependencies:\n{}",
         violations.join("\n")
     );
+}
+
+#[test]
+fn a_sans_io_package_reaches_the_isa_reader_and_neither_the_instructions_nor_a_riscv_tool() {
+    let facts = "chips/family/facts";
+    assert!(sans_io(facts));
+    let graph = |dependency: &str| {
+        BTreeMap::from([
+            ("facts".to_owned(), BTreeSet::from([dependency.to_owned()])),
+            (dependency.to_owned(), BTreeSet::new()),
+        ])
+    };
+    // The architecture's instructions: refused by name.
+    assert_eq!(
+        forbidden_paths(&graph("oer-portable-riscv"), "facts", forbidden_dependency),
+        ["facts -> oer-portable-riscv"]
+    );
+    // The ISA string's reader: taken.
+    assert_eq!(
+        forbidden_paths(
+            &graph("oer-portable-riscv-isa"),
+            "facts",
+            forbidden_dependency
+        ),
+        Vec::<String>::new()
+    );
+    // A riscv-* crate of the tools: not by its name any more, but by its
+    // role, as every host tool.
+    let decode = "tools/analysis/riscv-decode";
+    assert!(!forbidden_dependency("oer-tools-analysis-riscv-decode"));
+    let member = |path: &str, dependencies: &[&str]| Member {
+        path: path.to_owned(),
+        name: path.to_owned(),
+        executable: false,
+        dependencies: dependencies.iter().map(|name| (*name).to_owned()).collect(),
+        build_dependencies: BTreeSet::new(),
+    };
+    let isa = "portable/riscv-isa";
+    let members = [
+        member(facts, &[isa, decode]),
+        member(isa, &[]),
+        member(decode, &[isa]),
+    ];
+    assert_eq!(
+        forbidden_edges(&members, product_reaches_a_tool),
+        BTreeSet::from([(facts.to_owned(), decode.to_owned())])
+    );
+    // The other parts still refuse.
+    for name in [
+        "oer-chips-esp32s31-hal",
+        "oer-portable-mmio",
+        "oer-chips-family-fatal",
+    ] {
+        assert!(forbidden_dependency(name), "{name}");
+    }
 }
 
 #[test]
