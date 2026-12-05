@@ -20,12 +20,12 @@ use oer_portable_mmio::{Block, hook::Hooked};
 use oer_portable_settle::{Settle, SettleLimit, Unsettled};
 use oer_portable_time::Duration;
 use oer_portable_time_virtual::VirtualCounter;
-use oer_tools_test_journal::{Answers, JournalLog, Unmarked, compare_runs};
+use oer_tools_test_journal::{Answers, Entry, JournalLog, Unmarked, compare_runs};
 
 use super::{
     Fault, Master, configure_clock_selection, configure_host_map, configure_master_registers, data,
     is_busy, load_command_memory,
-    model::{AnalogMaster, HostScript, Register},
+    model::{AnalogAsWritten, AnalogMaster, AnalogSpace, Command, HostScript, OnTheBus, bus_view},
     publish_command, publish_read_mask, pulse_master_reset, read_byte, read_field, routed,
     routed_field, select_parallel_host_map, set_bbpll_calibration, write_byte, write_field,
 };
@@ -40,15 +40,15 @@ pub(crate) const ANSWERED: u8 = 0b1010_0101;
 pub(crate) const IDLE: [HostIdle; 3] = [HostIdle::AtFirstRead, HostIdle::After(5), HostIdle::Never];
 
 /// The master's model: its hosts idle as `idle` says, every register read
-/// as [`ANSWERED`].
-pub(crate) fn answers(idle: HostIdle) -> AnalogMaster<impl Fn(Register) -> u8> {
+/// as written, [`ANSWERED`] before.
+pub(crate) fn answers(idle: HostIdle) -> AnalogMaster<AnalogAsWritten> {
     scripted(HostScript::Idle(idle))
 }
 
 /// The master's model: its hosts as `script` says, every register read as
-/// [`ANSWERED`].
-fn scripted(script: HostScript) -> AnalogMaster<impl Fn(Register) -> u8> {
-    AnalogMaster::new(script, |_| ANSWERED)
+/// written, [`ANSWERED`] before.
+fn scripted(script: HostScript) -> AnalogMaster<AnalogAsWritten> {
+    AnalogMaster::new(script, AnalogAsWritten::new(ANSWERED))
 }
 
 pub(crate) fn master<A: Answers, M: Copy>(
@@ -146,7 +146,9 @@ fn same<A: Answers, T: PartialEq + core::fmt::Debug>(
 fn the_host_map_selects_host_0_for_bbpll_saradc_and_dig_reg() {
     same(
         || answers(HostIdle::AtFirstRead),
-        |master| configure_host_map(master),
+        |master| {
+            configure_host_map(master);
+        },
         |master| {
             master.modify_ana_conf2(|w| {
                 w.set_bbtop_mst0_select(false)
@@ -169,7 +171,9 @@ fn the_host_map_selects_host_0_for_bbpll_saradc_and_dig_reg() {
 fn the_parallel_host_map_selects_host_0_for_txrf_and_rfpll() {
     same(
         || answers(HostIdle::AtFirstRead),
-        |master| select_parallel_host_map(master),
+        |master| {
+            select_parallel_host_map(master);
+        },
         |master| {
             master.modify_ana_conf2(|w| {
                 w.set_bbtop_mst0_select(false)
@@ -261,7 +265,9 @@ fn a_master_reset_is_its_host_s_start_bit_alone() {
 fn the_clock_selection_is_six_writes_guard_then_pulse_of_each_host() {
     same(
         || answers(HostIdle::AtFirstRead),
-        |master| configure_clock_selection(master),
+        |master| {
+            configure_clock_selection(master);
+        },
         |master| {
             master.modify_i2c0_ctrl1(|w| {
                 w.set_i2c0_sda_side_guard(Bits::constant::<2>());
@@ -289,7 +295,9 @@ fn the_clock_selection_is_six_writes_guard_then_pulse_of_each_host() {
 fn the_master_registers_are_mode_two_then_the_enable() {
     same(
         || answers(HostIdle::AtFirstRead),
-        |master| configure_master_registers(master),
+        |master| {
+            configure_master_registers(master);
+        },
         |master| {
             master.modify_ana_conf0(|w| {
                 w.set_phy_register_mode(Bits::constant::<2>());
@@ -353,16 +361,19 @@ fn the_data_is_one_read_of_the_host_s_data_field() {
                 .set_read_write(ReadWrite::Read);
         });
     };
-    let make = || {
-        AnalogMaster::new(
-            HostScript::Idle(HostIdle::AtFirstRead),
-            |register: Register| match (register.address.block(), register.address.index()) {
+    /// SARADC's register 4 reads 0x3c, BBTOP's register 2 0xc3.
+    struct TwoRegisters;
+    impl AnalogSpace for TwoRegisters {
+        fn written(&self, _: Address, _: u8) {}
+        fn answer(&self, address: Address) -> u8 {
+            match (address.block(), address.index()) {
                 (0x69, 4) => 0x3c,
                 (0x67, 2) => 0xc3,
                 _ => 0,
-            },
-        )
-    };
+            }
+        }
+    }
+    let make = || AnalogMaster::new(HostScript::Idle(HostIdle::AtFirstRead), TwoRegisters);
     let found = same(
         make,
         |master| {
@@ -417,10 +428,10 @@ fn command_memory<A: Answers>(
 
 /// The atoms of one command on a host idle at once: the sample before the
 /// start, `publish`, the sample of its completion.
-fn command<F: Fn(Register) -> u8>(
-    master: &mut Logged<'_, AnalogMaster<F>>,
+fn command<S: AnalogSpace>(
+    master: &mut Logged<'_, AnalogMaster<S>>,
     host: Host,
-    publish: impl FnOnce(&mut Logged<'_, AnalogMaster<F>>),
+    publish: impl FnOnce(&mut Logged<'_, AnalogMaster<S>>),
 ) {
     let _ = is_busy(master, host);
     publish(master);
@@ -602,12 +613,7 @@ fn a_field_read_extracts_its_field_from_the_byte_after_a_busy_host() {
 
 /// A field write over hosts as `script` says, each wait a 20 µs settle: its
 /// outcome, and the model after it.
-fn written(
-    script: HostScript,
-) -> (
-    Result<(), Fault<Unsettled>>,
-    JournalLog<AnalogMaster<impl Fn(Register) -> u8>>,
-) {
+fn written(script: HostScript) -> (Result<(), Fault<Unsettled>>, Log) {
     let mut log = JournalLog::new(scripted(script));
     let mut master = master(&mut log);
     let counter = VirtualCounter::new(0, 1);
@@ -627,12 +633,27 @@ fn a_field_write_gives_each_command_its_own_waits() {
     assert_eq!(written, Ok(()));
     let model = log.answers();
     assert_eq!(model.commands(), 2);
-    assert_eq!(model.reads_of(FIELD.address().address()), 1);
-    // The write carries the answered byte with the field replaced.
+    // The read of the byte, then its write with the field replaced.
+    let address = FIELD.address().address();
+    let byte = FIELD.place(1).expect("one fits the field").apply(ANSWERED);
     assert_eq!(
-        model.register(FIELD.address().address()),
-        Some(FIELD.place(1).expect("one fits the field").apply(ANSWERED))
+        commands(&log),
+        [
+            Command {
+                host: Host::Host1,
+                direction: ReadWrite::Read,
+                address,
+                byte: ANSWERED
+            },
+            Command {
+                host: Host::Host1,
+                direction: ReadWrite::Write,
+                address,
+                byte
+            },
+        ]
     );
+    assert_eq!(model.space().byte(address), Some(byte));
 }
 
 #[test]
@@ -650,7 +671,7 @@ fn a_field_write_whose_read_outlasts_its_wait_ends_there_with_nothing_written() 
     );
     let model = log.answers();
     assert_eq!(model.commands(), 1, "only the read was published");
-    assert_eq!(model.register(FIELD.address().address()), None);
+    assert_eq!(model.space().byte(FIELD.address().address()), None);
 }
 
 #[test]
@@ -732,10 +753,24 @@ fn a_jump_at_any_sample_leaves_a_transaction_done_with_the_same_accesses() {
 }
 
 // ---------------------------------------------------------------------------
-// The model's own rules.
+// The model's own rules and the bus's view.
+
+/// A journal over the master and registers read as written.
+type Log = JournalLog<AnalogMaster<AnalogAsWritten>>;
+
+/// The commands of `log`'s record, in order, by the bus's view.
+fn commands(log: &Log) -> std::vec::Vec<Command> {
+    bus_view(&log.entries())
+        .into_iter()
+        .filter_map(|entry| match entry {
+            Entry::Mark(OnTheBus::Command(command)) => Some(command),
+            _ => None,
+        })
+        .collect()
+}
 
 #[test]
-fn the_model_s_register_file_holds_the_last_write_and_counts_the_reads() {
+fn the_registers_read_as_written_and_the_fill_before() {
     let mut log = JournalLog::new(AnalogMaster::idle());
     let mut master = master(&mut log);
     let counter = VirtualCounter::new(0, 1);
@@ -750,7 +785,64 @@ fn the_model_s_register_file_holds_the_last_write_and_counts_the_reads() {
         Ok(0x5a)
     );
     let model = log.answers();
-    assert_eq!(model.register(address), Some(0x5a));
-    assert_eq!(model.reads_of(address), 2);
+    assert_eq!(model.space().byte(address), Some(0x5a));
     assert_eq!(model.commands(), 3);
+}
+
+#[test]
+fn the_bus_s_view_is_each_command_with_its_byte_and_drops_the_polls() {
+    // A host busy until its fifth read: a read command, polled until idle,
+    // then a write. The map and the read mask stay as accesses; every read
+    // of the control word leaves; the read's byte is the idle read's.
+    let mut log = JournalLog::new(AnalogMaster::new(
+        HostScript::Idle(HostIdle::After(5)),
+        AnalogAsWritten::new(ANSWERED),
+    ));
+    let mut master = master(&mut log);
+    let counter = VirtualCounter::new(0, 1);
+    assert_eq!(
+        read_byte(Master::new(&mut master), BYTE, settle(&counter)),
+        Ok(ANSWERED)
+    );
+    write_byte(Master::new(&mut master), BYTE, 0x5a, settle(&counter)).expect("idle by then");
+    let address = BYTE.address();
+    assert_eq!(
+        commands(&log),
+        [
+            Command {
+                host: Host::Host1,
+                direction: ReadWrite::Read,
+                address,
+                byte: ANSWERED
+            },
+            Command {
+                host: Host::Host1,
+                direction: ReadWrite::Write,
+                address,
+                byte: 0x5a
+            },
+        ]
+    );
+    let view = bus_view(&log.entries());
+    // Of the master's accesses, the control words' leave: their writes
+    // become the two commands, their reads (the busy and the data) leave;
+    // every other access of the master stays, in its order.
+    let control = |offset: usize| {
+        offset == oer_chips_esp32s31_pac::i2c_ana_mst::i2c0_ctrl::OFFSET
+            || offset == oer_chips_esp32s31_pac::i2c_ana_mst::i2c1_ctrl::OFFSET
+    };
+    let others: std::vec::Vec<_> = log
+        .accesses()
+        .into_iter()
+        .filter(|access| !(access.block == "i2c_ana_mst" && control(access.offset)))
+        .collect();
+    let kept: std::vec::Vec<_> = view
+        .iter()
+        .filter_map(|entry| match entry {
+            Entry::Access(access) => Some(*access),
+            Entry::Mark(_) => None,
+        })
+        .collect();
+    assert_eq!(kept, others);
+    assert!(!others.is_empty(), "the host map and the read mask stay");
 }

@@ -4,9 +4,11 @@
 //! record of a write that ran out.
 
 use oer_chips_esp32s31_hal::{
-    peripherals::analog_bus::{self, routed_field},
+    peripherals::analog_bus::{self, model::bus_view, routed_field},
     radio::phy::{
-        devices::{AnalogMaster, HostScript, PbusScript, PhyDevices, Register, WifiBaseband},
+        devices::{
+            AnalogAsWritten, AnalogMaster, HostScript, PbusScript, PhyDevices, WifiBaseband,
+        },
         registers::{
             analog_master,
             journal::{HostIdle, RadioMemories, with_hardware},
@@ -14,7 +16,7 @@ use oer_chips_esp32s31_hal::{
     },
 };
 use oer_portable_time_virtual::VirtualCounter;
-use oer_tools_test_journal::{AsWritten, JournalLog, compare_runs};
+use oer_tools_test_journal::{AsWritten, JournalLog, first_difference};
 
 use super::*;
 use crate::{
@@ -52,12 +54,15 @@ fn child(state: &mut PhyState) -> PhyParamTrackingWifiI2cTransition<'_> {
     parent.begin_wifi_i2c_tracking(state).expect("T3 selected")
 }
 
-/// The models: the hosts idle as `idle` says, every register read 0xa5.
-fn devices(idle: HostIdle) -> PhyDevices<AsWritten, fn(Register) -> u8> {
+type Devices = PhyDevices<AsWritten, AnalogAsWritten>;
+
+/// The models: the hosts idle as `idle` says, every register read as
+/// written, 0xa5 before.
+fn devices(idle: HostIdle) -> Devices {
     PhyDevices::with_analog(
         PbusScript::Idle(HostIdle::AtFirstRead),
         WifiBaseband::Enabled,
-        AnalogMaster::new(HostScript::Idle(idle), |_| 0xa5),
+        AnalogMaster::new(HostScript::Idle(idle), AnalogAsWritten::new(0xa5)),
         AsWritten,
     )
 }
@@ -69,7 +74,7 @@ fn run(
     idle: HostIdle,
 ) -> (
     Result<PhyParamTrackingCompletion, Failure>,
-    JournalLog<PhyDevices<AsWritten, fn(Register) -> u8>>,
+    JournalLog<Devices>,
 ) {
     let mut log = JournalLog::new(devices(idle));
     let memories = RadioMemories::new(&mut log, 0);
@@ -89,40 +94,45 @@ fn a_changed_band_writes_the_hot_band_s_two_fields_as_the_vendor_does() {
         wifi_tx_temperature_tracking_0::WIFI_TX_TEMPERATURE_TRACKING_0 as FIRST,
         wifi_tx_temperature_tracking_1::WIFI_TX_TEMPERATURE_TRACKING_1 as SECOND,
     };
-    let difference = compare_runs(
-        || devices(HostIdle::AtFirstRead),
-        |log| {
-            let mut state = state(100);
-            let memories = RadioMemories::new(log, 0);
-            let log = &*log;
-            let counter = Marking::new(log);
-            let result = with_hardware(log, memories, |hardware| {
-                super::super::wifi_i2c::run_param_wifi_i2c(&counter, child(&mut state), hardware)
-            })
-            .expect("each memory holds its block's window");
-            assert!(result.is_ok());
-        },
-        |log| {
-            let memories = RadioMemories::new(log, 0);
-            let log = &*log;
-            let counter = Marking::new(log);
-            with_hardware(log, memories, |hardware| {
-                for (field, value) in [(FIRST, 6), (SECOND, 15)] {
-                    analog_bus::write_field(
-                        analog_master(hardware),
-                        routed_field(field)
-                            .expect("a host serves TXRF")
-                            .place(value)
-                            .expect("the value fits its field"),
-                        poll(&counter, 20),
-                    )
-                    .expect("the host idles");
-                }
-            })
-            .expect("each memory holds its block's window");
-        },
+    // Each run on a journal of its own, compared by the bus's view.
+    let mut one = JournalLog::marked(devices(HostIdle::AtFirstRead));
+    let mut other = JournalLog::marked(devices(HostIdle::AtFirstRead));
+    {
+        let log = &mut one;
+        let mut state = state(100);
+        let memories = RadioMemories::new(log, 0);
+        let log = &*log;
+        let counter = Marking::new(log);
+        let result = with_hardware(log, memories, |hardware| {
+            super::super::wifi_i2c::run_param_wifi_i2c(&counter, child(&mut state), hardware)
+        })
+        .expect("each memory holds its block's window");
+        assert!(result.is_ok());
+    }
+    {
+        let log = &mut other;
+        let memories = RadioMemories::new(log, 0);
+        let log = &*log;
+        let counter = Marking::new(log);
+        with_hardware(log, memories, |hardware| {
+            for (field, value) in [(FIRST, 6), (SECOND, 15)] {
+                analog_bus::write_field(
+                    analog_master(hardware),
+                    routed_field(field)
+                        .expect("a host serves TXRF")
+                        .place(value)
+                        .expect("the value fits its field"),
+                    poll(&counter, 20),
+                )
+                .expect("the host idles");
+            }
+        })
+        .expect("each memory holds its block's window");
+    }
+    assert_eq!(
+        first_difference(&bus_view(&one.entries()), &bus_view(&other.entries())),
+        None
     );
-    assert_eq!(difference, None);
 }
 
 #[test]

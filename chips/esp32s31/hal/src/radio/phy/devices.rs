@@ -5,7 +5,9 @@
 
 use oer_tools_test_journal::{Answers, Read, Write};
 
-pub use crate::peripherals::analog_bus::model::{AnalogMaster, AsStored, HostScript, Register};
+pub use crate::peripherals::analog_bus::model::{
+    AnalogAsWritten, AnalogMaster, AnalogSpace, HostScript,
+};
 
 pub use super::{
     memory::model::PbusTable,
@@ -14,9 +16,9 @@ pub use super::{
 
 /// The device models of a run, and `rest`, the answers of every other word.
 #[derive(Debug)]
-pub struct PhyDevices<A, F = AsStored> {
-    /// The analog I2C master and the register file behind it.
-    pub analog: AnalogMaster<F>,
+pub struct PhyDevices<A, S = AnalogAsWritten> {
+    /// The analog I2C master and the devices behind it.
+    pub analog: AnalogMaster<S>,
     /// PBUS's force test.
     pub pbus: Pbus,
     /// The modem's enables.
@@ -29,19 +31,19 @@ pub struct PhyDevices<A, F = AsStored> {
 
 impl<A> PhyDevices<A> {
     /// The models scripted by `pbus` and `wifi_baseband`, the analog master
-    /// idle at once with its registers as written, over `rest`.
+    /// idle at once over registers that read as written, over `rest`.
     pub const fn new(pbus: PbusScript, wifi_baseband: WifiBaseband, rest: A) -> Self {
         Self::with_analog(pbus, wifi_baseband, AnalogMaster::idle(), rest)
     }
 }
 
-impl<A, F> PhyDevices<A, F> {
+impl<A, S: AnalogSpace> PhyDevices<A, S> {
     /// The models scripted by `pbus` and `wifi_baseband`, the analog master
     /// `analog`, over `rest`.
     pub const fn with_analog(
         pbus: PbusScript,
         wifi_baseband: WifiBaseband,
-        analog: AnalogMaster<F>,
+        analog: AnalogMaster<S>,
         rest: A,
     ) -> Self {
         Self {
@@ -54,7 +56,7 @@ impl<A, F> PhyDevices<A, F> {
     }
 }
 
-impl<A: Answers, F: Fn(Register) -> u8> Answers for PhyDevices<A, F> {
+impl<A: Answers, S: AnalogSpace> Answers for PhyDevices<A, S> {
     fn written(&self, write: &Write) {
         self.analog.written(write);
         self.pbus.written(write);

@@ -55,6 +55,9 @@
 #[cfg(any(test, all(feature = "test-support", not(target_arch = "riscv32"))))]
 extern crate std;
 
+#[cfg(any(test, feature = "test-support"))]
+extern crate alloc;
+
 use core::future::Future;
 
 use crate::radio::ieee80211::registers::{

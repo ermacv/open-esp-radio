@@ -119,7 +119,7 @@ fn the_boot_threshold_writes_the_level_over_the_byte_it_read() {
     let mut log = JournalLog::new(answers(HostIdle::AtFirstRead));
     assert_eq!(threshold(&mut log), Ok(()));
     assert_eq!(
-        log.answers().register(Address::new(0x61, 5)),
+        log.answers().space().byte(Address::new(0x61, 5)),
         Some(0b1010_0111)
     );
 }

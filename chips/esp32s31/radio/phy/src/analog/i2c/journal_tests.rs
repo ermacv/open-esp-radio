@@ -9,11 +9,14 @@ use std::vec::Vec;
 
 use oer_chips_esp32s31_hal::system::owner::SharedPhyAccess;
 use oer_chips_esp32s31_hal::{
-    peripherals::analog_bus::{self, routed, routed_field},
+    peripherals::analog_bus::{self, model::bus_view, routed, routed_field},
     radio::{
         domain::PhyHardware,
         phy::{
-            devices::{AnalogMaster, HostScript, PbusScript, PhyDevices, Register, WifiBaseband},
+            devices::{
+                AnalogAsWritten, AnalogMaster, AnalogSpace, HostScript, PbusScript, PhyDevices,
+                WifiBaseband,
+            },
             i2c::{
                 PhyAdcRate, PhyFilterDcapInputs, PhyI2cConfigurationOperation,
                 PhyI2cInitializationStageOneInputs, RoutedCommand,
@@ -26,7 +29,7 @@ use oer_chips_esp32s31_hal::{
     },
 };
 use oer_portable_time::Instant;
-use oer_tools_test_journal::{AsWritten, JournalLog, Unmarked, compare_runs};
+use oer_tools_test_journal::{AsWritten, JournalLog, Unmarked, first_difference};
 
 use super::{
     Address, CHARGE_PUMP_BOUND, FilterDcapParameters, OPEN_I2C_POWER_BOUND,
@@ -97,34 +100,34 @@ fn run<F: Future>(future: F) -> F::Output {
     }
 }
 
-/// The models of a run: the analog master as `script` says, a read
-/// command's byte as `bytes` gives it; PBUS idle and the baseband enabled,
-/// which these procedures do not reach.
-type Devices<F> = PhyDevices<AsWritten, F>;
+/// The models of a run: the analog master as `script` says over the
+/// devices of `space`; PBUS idle and the baseband enabled, which these
+/// procedures do not reach.
+type Devices<S> = PhyDevices<AsWritten, S>;
 
-fn devices<F: Fn(Register) -> u8>(script: HostScript, bytes: F) -> Devices<F> {
+fn devices<S: AnalogSpace>(script: HostScript, space: S) -> Devices<S> {
     PhyDevices::with_analog(
         PbusScript::Idle(HostIdle::AtFirstRead),
         WifiBaseband::Enabled,
-        AnalogMaster::new(script, bytes),
+        AnalogMaster::new(script, space),
         AsWritten,
     )
 }
 
-type Hardware<'h, 'a, F, M> = PhyHardware<'h, JournalPlacement<'a, Devices<F>, M>>;
+type Hardware<'h, 'a, S, M> = PhyHardware<'h, JournalPlacement<'a, Devices<S>, M>>;
 
 /// What a run ended in: its result, its record, the timer's microseconds
 /// and delays, and its journal with the models after it.
-struct Run<T, F: Fn(Register) -> u8> {
+struct Run<T, S: AnalogSpace> {
     result: Result<T, PhyFault>,
     record: PhyRecord,
     micros: u64,
     delays: Vec<u64>,
-    log: JournalLog<Devices<F>>,
+    log: JournalLog<Devices<S>>,
 }
 
-impl<T, F: Fn(Register) -> u8> Run<T, F> {
-    fn analog(&self) -> &AnalogMaster<F> {
+impl<T, S: AnalogSpace> Run<T, S> {
+    fn analog(&self) -> &AnalogMaster<S> {
         &self.log.answers().analog
     }
 
@@ -152,14 +155,14 @@ impl<T, F: Fn(Register) -> u8> Run<T, F> {
 }
 
 /// `procedure` over the chip's blocks on a journal of `devices`.
-fn on<T, F: Fn(Register) -> u8>(
-    devices: Devices<F>,
+fn on<T, S: AnalogSpace>(
+    devices: Devices<S>,
     procedure: impl FnOnce(
         &Ticking,
-        &mut Hardware<'_, '_, F, Unmarked>,
+        &mut Hardware<'_, '_, S, Unmarked>,
         &mut PhyRecord,
     ) -> Result<T, PhyFault>,
-) -> Run<T, F> {
+) -> Run<T, S> {
     let mut log = JournalLog::new(devices);
     let memories = RadioMemories::new(&mut log, 0);
     let timer = Ticking::default();
@@ -178,59 +181,51 @@ fn on<T, F: Fn(Register) -> u8>(
 }
 
 /// `body` over the chip's blocks on `log`, its settles and waits marked.
-fn marked<T, F: Fn(Register) -> u8>(
-    log: &mut JournalLog<Devices<F>, Mark>,
-    body: impl FnOnce(
-        &Marking<'_, Devices<F>>,
-        &JournalLog<Devices<F>, Mark>,
-        &mut Hardware<'_, '_, F, Mark>,
-    ) -> T,
+fn marked<T, S: AnalogSpace>(
+    log: &mut JournalLog<Devices<S>, Mark>,
+    body: impl FnOnce(&Marking<'_, Devices<S>>, &mut Hardware<'_, '_, S, Mark>) -> T,
 ) -> T {
     let memories = RadioMemories::new(log, 0);
     let log = &*log;
     let counter = Marking::new(log);
-    with_hardware(log, memories, |hardware| body(&counter, log, hardware))
+    with_hardware(log, memories, |hardware| body(&counter, hardware))
         .expect("each memory holds its block's window")
 }
 
 /// `procedure` and `expected`, each on a journal of its own over fresh
-/// models of `make`, make the same accesses, settles and waits in the same
-/// order.
-fn same_order<F: Fn(Register) -> u8>(
-    make: impl Fn() -> Devices<F>,
-    procedure: impl FnOnce(&Marking<'_, Devices<F>>, &mut Hardware<'_, '_, F, Mark>),
-    expected: impl FnOnce(
-        &Marking<'_, Devices<F>>,
-        &JournalLog<Devices<F>, Mark>,
-        &mut Hardware<'_, '_, F, Mark>,
-    ),
+/// models of `make`, make the same bus commands, direct accesses, settles
+/// and waits in the same order: the bus's view of each record.
+fn same_order<S: AnalogSpace>(
+    make: impl Fn() -> Devices<S>,
+    procedure: impl FnOnce(&Marking<'_, Devices<S>>, &mut Hardware<'_, '_, S, Mark>),
+    expected: impl FnOnce(&Marking<'_, Devices<S>>, &mut Hardware<'_, '_, S, Mark>),
 ) {
-    let difference = compare_runs(
-        make,
-        |log| marked(log, |counter, _, hardware| procedure(counter, hardware)),
-        |log| marked(log, expected),
+    let mut one = JournalLog::marked(make());
+    marked(&mut one, procedure);
+    let mut other = JournalLog::marked(make());
+    marked(&mut other, expected);
+    assert_eq!(
+        first_difference(&bus_view(&one.entries()), &bus_view(&other.entries())),
+        None
     );
-    assert_eq!(difference, None);
 }
 
 /// The byte every analog read finds.
 const ANSWERED: u8 = 0b1010_0101;
 
-/// Every register reads [`ANSWERED`].
-fn answered(_: Register) -> u8 {
-    ANSWERED
-}
-
 /// The models with the hosts idle as `idle` says, every register read as
-/// [`ANSWERED`].
-fn idle(idle: HostIdle) -> Devices<fn(Register) -> u8> {
-    devices(HostScript::Idle(idle), answered)
+/// written, [`ANSWERED`] before.
+fn idle(idle: HostIdle) -> Devices<AnalogAsWritten> {
+    devices(HostScript::Idle(idle), AnalogAsWritten::new(ANSWERED))
 }
 
 /// The models with the hosts idle for the commands before `command` and
-/// busy from it on, every register read as [`ANSWERED`].
-fn stuck(command: usize) -> Devices<fn(Register) -> u8> {
-    devices(HostScript::StuckFrom(command), answered)
+/// busy from it on, every register read as written, [`ANSWERED`] before.
+fn stuck(command: usize) -> Devices<AnalogAsWritten> {
+    devices(
+        HostScript::StuckFrom(command),
+        AnalogAsWritten::new(ANSWERED),
+    )
 }
 
 /// The new run spun within `bound`: each settle and each wait may end a
@@ -247,9 +242,9 @@ fn within(micros: u64, bound: u64, waits: u64) {
 const OBSERVATION: u64 = 20;
 
 /// `byte` read by the bus's byte read, its wait the observation's.
-fn read_byte<F: Fn(Register) -> u8>(
-    counter: &Marking<'_, Devices<F>>,
-    hardware: &mut Hardware<'_, '_, F, Mark>,
+fn read_byte<S: AnalogSpace>(
+    counter: &Marking<'_, Devices<S>>,
+    hardware: &mut Hardware<'_, '_, S, Mark>,
     address: Address,
 ) -> u8 {
     analog_bus::read_byte(
@@ -261,9 +256,9 @@ fn read_byte<F: Fn(Register) -> u8>(
 }
 
 /// `field` read by the bus's field read.
-fn read_field<F: Fn(Register) -> u8>(
-    counter: &Marking<'_, Devices<F>>,
-    hardware: &mut Hardware<'_, '_, F, Mark>,
+fn read_field<S: AnalogSpace>(
+    counter: &Marking<'_, Devices<S>>,
+    hardware: &mut Hardware<'_, '_, S, Mark>,
     field: super::Field,
 ) -> u8 {
     analog_bus::read_field(
@@ -275,9 +270,9 @@ fn read_field<F: Fn(Register) -> u8>(
 }
 
 /// `value` written to `field` by the bus's field write.
-fn write_field<F: Fn(Register) -> u8>(
-    counter: &Marking<'_, Devices<F>>,
-    hardware: &mut Hardware<'_, '_, F, Mark>,
+fn write_field<S: AnalogSpace>(
+    counter: &Marking<'_, Devices<S>>,
+    hardware: &mut Hardware<'_, '_, S, Mark>,
     field: super::Field,
     value: u8,
 ) {
@@ -318,9 +313,9 @@ fn operations() -> [PhyI2cConfigurationOperation; 8] {
 /// each step one bus transaction, a read's byte dropped. The table's
 /// entries are the HAL's commands (`radio/phy/i2c/commands.rs`); the
 /// subject here is the walk, each step a whole transaction with its waits.
-fn the_table<F: Fn(Register) -> u8>(
-    counter: &Marking<'_, Devices<F>>,
-    hardware: &mut Hardware<'_, '_, F, Mark>,
+fn the_table<S: AnalogSpace>(
+    counter: &Marking<'_, Devices<S>>,
+    hardware: &mut Hardware<'_, '_, S, Mark>,
     operation: PhyI2cConfigurationOperation,
 ) {
     for index in 0..=u8::MAX {
@@ -338,10 +333,10 @@ fn the_table<F: Fn(Register) -> u8>(
     }
 }
 
-fn configuration<F: Fn(Register) -> u8>(
-    devices: Devices<F>,
+fn configuration<S: AnalogSpace>(
+    devices: Devices<S>,
     operation: PhyI2cConfigurationOperation,
-) -> Run<(), F> {
+) -> Run<(), S> {
     on(devices, |timer, hardware, record| {
         i2c_configuration(timer, hardware, operation, record, SITE)
     })
@@ -359,7 +354,7 @@ fn a_configuration_runs_its_table_s_commands_in_order_each_a_whole_transaction()
                         .expect("the hosts idle");
                     assert_eq!(record, PhyRecord::Clean);
                 },
-                |counter, _, hardware| the_table(counter, hardware, operation),
+                |counter, hardware| the_table(counter, hardware, operation),
             );
         }
         // Each byte's command one, each field's two: the table's length.
@@ -417,10 +412,10 @@ fn the_adc_rate_writes_its_field_then_its_registers_and_none_after_a_fault() {
                 let mut record = PhyRecord::Clean;
                 adc_rate(counter, hardware, rate, &mut record, SITE).expect("the hosts idle");
             },
-            |counter, log, hardware| {
-                log.label("phy_adc_rate_set: the rate's field");
+            |counter, hardware| {
+                // phy_adc_rate_set: the rate's field
                 write_field(counter, hardware, ADC_RATE_CONFIGURATION, code);
-                log.label("phy_adc_rate_set: its two registers");
+                // phy_adc_rate_set: its two registers
                 hardware.configure_adc_rate(rate);
             },
         );
@@ -436,7 +431,7 @@ fn the_adc_rate_writes_its_field_then_its_registers_and_none_after_a_fault() {
                         Err(PhyFault::AnalogBus)
                     );
                 },
-                |counter, _, hardware| {
+                |counter, hardware| {
                     let field = routed_field(ADC_RATE_CONFIGURATION)
                         .expect("a host serves the block")
                         .place(code)
@@ -475,7 +470,7 @@ fn the_filter_and_i2c_init1_are_their_tables_over_their_parameters() {
             let mut record = PhyRecord::Clean;
             filter_dcap(counter, hardware, FILTER, &mut record, SITE).expect("the hosts idle");
         },
-        |counter, _, hardware| the_table(counter, hardware, filter),
+        |counter, hardware| the_table(counter, hardware, filter),
     );
     same_order(
         || idle(HostIdle::AtFirstRead),
@@ -483,7 +478,7 @@ fn the_filter_and_i2c_init1_are_their_tables_over_their_parameters() {
             let mut record = PhyRecord::Clean;
             i2c_init1(counter, hardware, SNAPSHOT, &mut record, SITE).expect("the hosts idle");
         },
-        |counter, _, hardware| the_table(counter, hardware, init1),
+        |counter, hardware| the_table(counter, hardware, init1),
     );
     for command in [0, 8, 17] {
         on(stuck(command), |timer, hardware, record| {
@@ -520,7 +515,7 @@ fn a_prefix_read_reads_its_byte_or_its_field() {
                     SITE,
                 )));
             },
-            |counter, _, hardware| match read {
+            |counter, hardware| match read {
                 // The charge pump's value byte, whole.
                 PhyRfInitPrefixRead::Parameter18e => {
                     read_byte(
@@ -553,20 +548,31 @@ fn a_prefix_read_reads_its_byte_or_its_field() {
 const RC_SITE: WaitSite = WaitSite::ColdRcCalibration;
 const RC_RESULT: u8 = 0x2a;
 
-/// The RC result's register reads `RC_RESULT` in its field over `fill`;
-/// every other register reads `fill`.
-fn rc_bytes(fill: u8) -> impl Fn(Register) -> u8 + Copy {
-    move |register| {
+/// The RC calibration's registers: its result's reads `RC_RESULT` in its
+/// field over `fill`; every other register reads `fill`, whatever was
+/// written.
+#[derive(Clone, Copy)]
+struct Rc {
+    fill: u8,
+}
+
+impl AnalogSpace for Rc {
+    fn written(&self, _: Address, _: u8) {}
+
+    fn answer(&self, address: Address) -> u8 {
         let field = analog_i2c::txrf::rc_calibration_result::RC_CALIBRATION_RESULT;
-        if register.address == field.address() {
-            field.place(RC_RESULT).expect("fits its field").apply(fill)
+        if address == field.address() {
+            field
+                .place(RC_RESULT)
+                .expect("fits its field")
+                .apply(self.fill)
         } else {
-            fill
+            self.fill
         }
     }
 }
 
-fn rc<F: Fn(Register) -> u8>(devices: Devices<F>) -> Run<u8, F> {
+fn rc<S: AnalogSpace>(devices: Devices<S>) -> Run<u8, S> {
     on(devices, |timer, hardware, record| {
         run(rc_calibration::<RomShortDelay, _>(
             timer, hardware, record, RC_SITE,
@@ -579,7 +585,7 @@ fn rc<F: Fn(Register) -> u8>(devices: Devices<F>) -> Run<u8, F> {
 fn the_rc_calibration_pulses_waits_its_delay_reads_its_result_and_ends() {
     let done = rc(devices(
         HostScript::Idle(HostIdle::AtFirstRead),
-        rc_bytes(0),
+        Rc { fill: 0 },
     ));
     assert_eq!(done.result, Ok(RC_RESULT));
     assert_eq!(done.record, PhyRecord::Clean);
@@ -588,7 +594,7 @@ fn the_rc_calibration_pulses_waits_its_delay_reads_its_result_and_ends() {
     assert_eq!(done.commands(), 13);
     // The delay lies between the start's writes and the result's read.
     for (command, delays) in [(0, 0), (7, 0), (8, 1), (12, 1)] {
-        let run = rc(devices(HostScript::StuckFrom(command), rc_bytes(0)));
+        let run = rc(devices(HostScript::StuckFrom(command), Rc { fill: 0 }));
         run.ends_at_the_bus(command + 1, RC_SITE);
         assert_eq!(run.delays.len(), delays, "{command}");
     }
@@ -634,7 +640,7 @@ fn the_rc_calibration_runs_the_rom_s_order() {
     // another's byte differs from the right one in at least one fill.
     for fill in [ANSWERED, !ANSWERED] {
         same_order(
-            || devices(HostScript::Idle(HostIdle::AtFirstRead), rc_bytes(fill)),
+            || devices(HostScript::Idle(HostIdle::AtFirstRead), Rc { fill }),
             |counter, hardware| {
                 let mut record = PhyRecord::Clean;
                 let result = run(rc_calibration::<RomShortDelay, _>(
@@ -646,20 +652,20 @@ fn the_rc_calibration_runs_the_rom_s_order() {
                 .expect("the marking timer takes every delay");
                 assert_eq!(result, Ok(RC_RESULT));
             },
-            |counter, log, hardware| {
-                log.label("phy_get_rc_dout: the dout path, the enable, the pulse");
+            |counter, hardware| {
+                // phy_get_rc_dout: the dout path, the enable, the pulse
                 for (field, value) in RC_START_WRITES {
                     write_field(counter, hardware, field, value);
                 }
-                log.label("phy_get_rc_dout: its 100 µs");
+                // phy_get_rc_dout: its 100 µs
                 wait(counter, 100);
-                log.label("phy_get_rc_dout: the result");
+                // phy_get_rc_dout: the result
                 read_field(
                     counter,
                     hardware,
                     analog_i2c::txrf::rc_calibration_result::RC_CALIBRATION_RESULT,
                 );
-                log.label("phy_get_rc_dout: the dout path and the enable cleared");
+                // phy_get_rc_dout: the dout path and the enable cleared
                 for (field, value) in RC_END_WRITES {
                     write_field(counter, hardware, field, value);
                 }
@@ -672,14 +678,14 @@ fn the_rc_calibration_runs_the_rom_s_order() {
 fn the_rc_calibration_s_bound_is_its_commands_each_wait_at_its_longest() {
     let done = rc(devices(
         HostScript::Idle(HostIdle::AtFirstRead),
-        rc_bytes(0),
+        Rc { fill: 0 },
     ));
     assert_eq!(
         done.commands() as u64 * COMMAND_LONGEST,
         RC_CALIBRATION_BOUND.as_micros()
     );
     for host in HostIdle::every_for(ATTEMPTS) {
-        let run = rc(devices(HostScript::Idle(host), rc_bytes(0)));
+        let run = rc(devices(HostScript::Idle(host), Rc { fill: 0 }));
         let waits = run.commands() as u64 * super::COMMAND_WAITS;
         let delayed: u64 = run.delays.iter().sum();
         within(
@@ -707,36 +713,63 @@ enum Lock {
 /// other lanes set, its field clear.
 const VALUE_BYTE: u8 = 0xe0;
 
-/// The charge pump's registers: the value's byte as written, [`VALUE_BYTE`]
-/// before; the status with its lock as `lock` says and the result `result`.
-fn pump(lock: Lock, result: u8) -> impl Fn(Register) -> u8 + Copy {
-    move |register| {
+/// The charge pump: its value's byte as written, [`VALUE_BYTE`] before; its
+/// status with the lock as `lock` says, counted over the status's reads,
+/// and the result `result`. Every other register reads [`ANSWERED`].
+struct Pump {
+    lock: Lock,
+    result: u8,
+    /// The status's reads so far.
+    status_reads: Cell<u32>,
+    /// The value's byte as last written; none before.
+    value: Cell<Option<u8>>,
+}
+
+fn pump(lock: Lock, result: u8) -> Pump {
+    Pump {
+        lock,
+        result,
+        status_reads: Cell::new(0),
+        value: Cell::new(None),
+    }
+}
+
+impl AnalogSpace for Pump {
+    fn written(&self, address: Address, byte: u8) {
+        if address == analog_i2c::rfpll::charge_pump_calibration_enable::ADDRESS {
+            self.value.set(Some(byte));
+        }
+    }
+
+    fn answer(&self, address: Address) -> u8 {
         use analog_i2c::rfpll::charge_pump_lock_status::{
             ADDRESS, CHARGE_PUMP_LOCK_STATUS, CHARGE_PUMP_RESULT,
         };
-        if register.address == analog_i2c::rfpll::charge_pump_calibration_enable::ADDRESS {
-            return register.stored.unwrap_or(VALUE_BYTE);
+        if address == analog_i2c::rfpll::charge_pump_calibration_enable::ADDRESS {
+            return self.value.get().unwrap_or(VALUE_BYTE);
         }
-        if register.address != ADDRESS {
+        if address != ADDRESS {
             return ANSWERED;
         }
-        let locked = match lock {
-            Lock::SeenAt(reads) => register.earlier >= reads,
+        let earlier = self.status_reads.get();
+        self.status_reads.set(earlier.saturating_add(1));
+        let locked = match self.lock {
+            Lock::SeenAt(reads) => earlier >= reads,
             Lock::Never => false,
         };
         let lock = CHARGE_PUMP_LOCK_STATUS
             .place(u8::from(locked))
             .expect("one bit");
         let result = CHARGE_PUMP_RESULT
-            .place(result)
+            .place(self.result)
             .expect("the result fits its field");
         result.apply(lock.apply(0))
     }
 }
 
-fn charge_pump<F: Fn(Register) -> u8>(
-    devices: Devices<F>,
-) -> Run<crate::analog::i2c::RfpllChargePumpOutcome, F> {
+fn charge_pump<S: AnalogSpace>(
+    devices: Devices<S>,
+) -> Run<crate::analog::i2c::RfpllChargePumpOutcome, S> {
     on(devices, |timer, hardware, record| {
         rfpll_charge_pump::<RomShortDelay, _>(timer, hardware, record, PUMP_SITE)
     })
@@ -744,7 +777,6 @@ fn charge_pump<F: Fn(Register) -> u8>(
 
 #[test]
 fn the_charge_pump_polls_its_lock_and_goes_on_without_it() {
-    let status = analog_i2c::rfpll::charge_pump_lock_status::ADDRESS;
     for (lock, observed, lock_reads) in [
         (Lock::SeenAt(0), true, 1),
         (Lock::SeenAt(4), true, 5),
@@ -761,7 +793,7 @@ fn the_charge_pump_polls_its_lock_and_goes_on_without_it() {
         assert_eq!(run.commands(), 12 + lock_reads, "{lock:?}");
         // The lock reads, and the result's read, of the status byte.
         assert_eq!(
-            run.analog().reads_of(status),
+            run.analog().space().status_reads.get(),
             u32::try_from(lock_reads + 1).expect("small"),
             "{lock:?}"
         );
@@ -774,10 +806,9 @@ fn the_charge_pump_polls_its_lock_and_goes_on_without_it() {
         assert!(run.micros >= lock_reads as u64 * 20, "{lock:?}");
         // The parameter is the value's byte as read back last: the byte
         // the run wrote there.
-        let value_byte = analog_i2c::rfpll::charge_pump_calibration_enable::ADDRESS;
         assert_eq!(
             Some(outcome.parameter_18e),
-            run.analog().register(value_byte),
+            run.analog().space().value.get(),
             "{lock:?}"
         );
     }
@@ -808,21 +839,21 @@ fn the_charge_pump_runs_the_rom_s_order() {
                     .expect("the hosts idle");
             assert!(outcome.lock_observed);
         },
-        |counter, log, hardware| {
-            log.label("phy_rfpll_chgp_cal: the enable cleared, the pulse");
+        |counter, hardware| {
+            // phy_rfpll_chgp_cal: the enable cleared, the pulse
             write_field(counter, hardware, CHARGE_PUMP_CALIBRATION_ENABLE, 0);
             write_field(counter, hardware, CHARGE_PUMP_CALIBRATION_PULSE, 0);
             write_field(counter, hardware, CHARGE_PUMP_CALIBRATION_PULSE, 1);
-            log.label("phy_rfpll_chgp_cal: the lock, each read after 20 µs");
+            // phy_rfpll_chgp_cal: the lock, each read after 20 µs
             for _ in 0..3 {
                 settle(counter, 20);
                 read_field(counter, hardware, CHARGE_PUMP_LOCK_STATUS);
             }
-            log.label("phy_rfpll_chgp_cal: the result, the enable, the value");
+            // phy_rfpll_chgp_cal: the result, the enable, the value
             read_field(counter, hardware, CHARGE_PUMP_RESULT);
             write_field(counter, hardware, CHARGE_PUMP_CALIBRATION_ENABLE, 1);
             write_field(counter, hardware, CHARGE_PUMP_VALUE, 12);
-            log.label("phy_rfpll_chgp_cal: the value's byte read back");
+            // phy_rfpll_chgp_cal: the value's byte read back
             read_byte(counter, hardware, VALUE_ADDRESS);
         },
     );
@@ -840,7 +871,9 @@ fn the_charge_pump_writes_its_adjusted_value_at_most_the_field_s_largest() {
         assert!(run.result.is_ok());
         let byte = run
             .analog()
-            .register(value.address())
+            .space()
+            .value
+            .get()
             .expect("the run wrote the value's byte");
         assert_eq!(value.extract(byte), adjusted, "{result}");
     }
@@ -879,14 +912,32 @@ fn the_charge_pump_s_bound_is_its_settles_and_commands_each_at_its_longest() {
 // ---------------------------------------------------------------------------
 // The analog supply's opening.
 
-/// The SDM sample reads stable from the read that follows this many.
-fn sdm(stable: Lock) -> impl Fn(Register) -> u8 + Copy {
-    move |register| {
-        if register.address != analog_i2c::sdm::update_enable::UPDATE_ENABLE.address() {
+/// The SDM: its sample reads stable from the read that follows this many,
+/// counted over its reads. Every other register reads [`ANSWERED`].
+struct Sdm {
+    stable: Lock,
+    /// The sample's reads so far.
+    samples: Cell<u32>,
+}
+
+fn sdm(stable: Lock) -> Sdm {
+    Sdm {
+        stable,
+        samples: Cell::new(0),
+    }
+}
+
+impl AnalogSpace for Sdm {
+    fn written(&self, _: Address, _: u8) {}
+
+    fn answer(&self, address: Address) -> u8 {
+        if address != analog_i2c::sdm::update_enable::UPDATE_ENABLE.address() {
             return ANSWERED;
         }
-        match stable {
-            Lock::SeenAt(reads) if register.earlier >= reads => PHY_I2C_SDM_STABLE_VALUE,
+        let earlier = self.samples.get();
+        self.samples.set(earlier.saturating_add(1));
+        match self.stable {
+            Lock::SeenAt(reads) if earlier >= reads => PHY_I2C_SDM_STABLE_VALUE,
             _ => !PHY_I2C_SDM_STABLE_VALUE,
         }
     }
@@ -901,7 +952,7 @@ enum Opening {
     Power,
 }
 
-fn opening<F: Fn(Register) -> u8>(devices: Devices<F>, opening: Opening) -> Run<SdmStability, F> {
+fn opening<S: AnalogSpace>(devices: Devices<S>, opening: Opening) -> Run<SdmStability, S> {
     let site = WaitSite::ColdOpenI2c;
     on(devices, |timer, hardware, record| match opening {
         Opening::Whole => run(open_i2c_xpd::<RomShortDelay, _>(
@@ -914,7 +965,6 @@ fn opening<F: Fn(Register) -> u8>(devices: Devices<F>, opening: Opening) -> Run<
 
 #[test]
 fn the_sdm_poll_samples_until_stable_and_goes_on_without_it() {
-    let sample = analog_i2c::sdm::update_enable::UPDATE_ENABLE.address();
     for kind in [Opening::Whole, Opening::Power] {
         for (stable, stability, samples) in [
             (Lock::SeenAt(0), SdmStability::Stable, 1),
@@ -931,7 +981,7 @@ fn the_sdm_poll_samples_until_stable_and_goes_on_without_it() {
             // Each sample one read of the SDM's byte, and no other command.
             assert_eq!(run.commands(), samples, "{kind:?} {stable:?}");
             assert_eq!(
-                run.analog().reads_of(sample),
+                run.analog().space().samples.get(),
                 u32::try_from(samples).expect("small"),
                 "{kind:?} {stable:?}"
             );
