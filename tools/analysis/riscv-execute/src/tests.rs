@@ -1625,6 +1625,14 @@ fn each_stop_names_its_pc_and_what_was_attempted() {
             (CODE, Stop::Undecoded { parcel: 0 }, 0),
         ),
         (
+            // Bits [4:0] = 11111 begin a 48-bit or longer instruction: the
+            // first parcel stops, and the next is not read as its half.
+            "a parcel longer than 32 bits",
+            vec![0x1f, 0x00, 0x01, 0x00],
+            &[],
+            (CODE, Stop::Undecoded { parcel: 0x1f }, 0),
+        ),
+        (
             "a single-precision add",
             0x0000_0053_u32.to_le_bytes().to_vec(),
             &[],
