@@ -1,11 +1,24 @@
 # RV32 concrete execution
 
-`oer-tools-analysis-riscv-execute` runs one RV32IMAC function on concrete
-values, as the [unprivileged ISA](https://docs.riscv.org/reference/isa/unpriv/)
+`oer-tools-analysis-riscv-execute` runs one RV32 function on concrete
+values, under the extensions its user gives it, as the [unprivileged ISA](https://docs.riscv.org/reference/isa/unpriv/)
 defines each instruction. It decodes through
 [`oer-tools-analysis-riscv-decode`](../riscv-decode/README.md), which is its
 only dependency; it reads no file and knows no ELF. Its user hands it memory
 as segments and owns the rest of the address space through a `Bus`.
+
+## The set it runs
+
+A machine is given its set as a `Runs`, a const item at its caller:
+`const RUNS: Runs = Runs::base().with(M).with(C);`. The set holds the RV32I
+base and only the extensions this machine implements, each a marker type of
+the sealed trait `Implemented`. Asking for another, such as A or F, does not
+compile; a doctest holds it. The machine decodes with exactly this set.
+
+Each extension has one module: `base.rs` holds the integer registers and
+RV32I's control, accesses and values, and `m.rs` holds the M extension's
+multiplication and division. C has no module, since the decoder gives the
+operation each 16-bit form encodes.
 
 ## Memory
 
@@ -35,7 +48,7 @@ starts in a segment and runs past its end stops at the first address past it.
 
 ## A run
 
-`Machine::new(memory, entry, sentinel)` sets `ra` to `sentinel`, which no
+`Machine::new(memory, entry, sentinel, runs)` sets `ra` to `sentinel`, which no
 segment may hold, and leaves every register but `x0` unset; the user sets the
 entry's arguments and `sp`. `run(bus, budget)` steps until control reaches
 the sentinel (`End::Returned`, with the registers and the instructions run)
@@ -52,9 +65,11 @@ Nothing is guessed. The run stops at:
 - a register read before the entry or an instruction set it (`UnsetRegister`);
 - a stack byte read before it was written (`UnwrittenStack`);
 - a fetch, load or store nobody owns, or misaligned to its width;
-- a parcel outside RV32IMAC, including F, Zicsr, Zb* and Zc* forms
-  (`Undecoded`), and `ecall`, `ebreak` and the A extension's forms
-  (`Outside`): this machine is one hart with no traps;
+- a parcel outside the machine's set (`Undecoded`): an extension it was not
+  given or does not implement (A, F, Zicsr, Zb*, Zcmp), RV64's shift past 31
+  and `unimp`;
+- `ecall` and `ebreak` (`Trap`), whose meaning is a trap, which this machine,
+  one hart, does not have;
 - the step budget.
 
 `fence` changes nothing: one hart's bus sees each access in program order.
