@@ -1,7 +1,7 @@
 //! A file's set, read from the architecture it declares: the names
-//! `oer_portable_riscv::isa` reads, turned into what this crate decodes.
+//! `oer_portable_riscv_isa` reads, turned into what this crate decodes.
 
-use oer_portable_riscv::isa::{BaseIsa, Isa, IsaError, Xlen};
+use oer_portable_riscv_isa::{BaseIsa, Isa, IsaError, Xlen};
 
 use crate::Extensions;
 
@@ -83,7 +83,7 @@ impl<'a> FileSet<'a> {
 /// `zcb`, `zcmp`), `zicsr` of `f`, and `zcf` of `c` with `f`.
 fn implied_by_decoded(isa: &Isa<'_>, name: &str) -> bool {
     DECODED.iter().any(|(decoded, _)| {
-        isa.holds(decoded) && oer_portable_riscv::isa::implied(decoded).contains(&name)
+        isa.holds(decoded) && oer_portable_riscv_isa::implied(decoded).contains(&name)
     }) || (name == "zcf" && isa.holds("c") && isa.holds("f"))
 }
 

@@ -1545,6 +1545,7 @@ dependencies = [
 name = "oer-chips-family-facts"
 version = "0.1.0"
 dependencies = [
+ "oer-portable-riscv-isa",
  "proc-macro2",
  "serde",
  "syn 2.0.119",
@@ -2036,6 +2037,10 @@ dependencies = [
 
 [[package]]
 name = "oer-portable-riscv"
+version = "0.1.0"
+
+[[package]]
+name = "oer-portable-riscv-isa"
 version = "0.1.0"
 
 [[package]]
@@ -2555,7 +2560,7 @@ dependencies = [
 name = "oer-tools-analysis-riscv-decode"
 version = "0.1.0"
 dependencies = [
- "oer-portable-riscv",
+ "oer-portable-riscv-isa",
  "rv-asm",
 ]
 

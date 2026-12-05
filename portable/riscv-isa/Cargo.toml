@@ -1,0 +1,11 @@
+[package]
+name = "oer-portable-riscv-isa"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "The names of a RISC-V ISA read from the standard's string, with the names the standard implies"
+
+[lints]
+workspace = true
