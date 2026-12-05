@@ -380,7 +380,7 @@ fn the_programs_no_owner_may_build_are_refused() {
             ("oer-portable-mmio", &[]),
             ("oer-portable-bounded", &[]),
             ("oer-portable-memory", &[]),
-            ("oer-portable-riscv", &["host-hart"]),
+            ("oer-portable-riscv", &["test-support"]),
             ("bytemuck", &["derive", "min_const_generics"]),
         ],
     );

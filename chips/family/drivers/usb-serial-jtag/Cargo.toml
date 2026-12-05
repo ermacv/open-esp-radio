@@ -15,7 +15,7 @@ oer-chips-family-platform-interrupt-table = { path = "../../platform/interrupt-t
 oer-portable-memory = { path = "../../../../portable/memory" }
 
 [dev-dependencies]
-oer-chips-family-platform-interrupt-table = { path = "../../platform/interrupt-table", features = ["host-signal"] }
+oer-chips-family-platform-interrupt-table = { path = "../../platform/interrupt-table", features = ["test-support"] }
 
 [lints]
 workspace = true

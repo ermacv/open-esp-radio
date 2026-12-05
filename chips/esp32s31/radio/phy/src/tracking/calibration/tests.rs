@@ -461,7 +461,7 @@ fn force_txrx_parent_proof_requires_both_writes_and_timer_edges() {
     let child = transition.begin_force_txrx().unwrap();
     assert_eq!(child.parent_action(), transition.action());
     // The whole force over the journal: two phases of one word.
-    let mut log = oer_portable_mmio::journal::JournalLog::new(
+    let mut log = oer_tools_test_journal::JournalLog::new(
         oer_chips_esp32s31_hal::radio::phy::registers::journal::PbusAnswers::Idle(
             oer_chips_esp32s31_hal::radio::phy::registers::journal::HostIdle::AtFirstRead,
         ),
@@ -513,7 +513,7 @@ fn dcode_parent_proof_runs_the_dcode_whole_and_records_its_fault() {
         (FrequencyReady::Never, false),
     ] {
         let child = transition.begin_dcode().unwrap();
-        let mut log = oer_portable_mmio::journal::JournalLog::new(FrequencyAnswers {
+        let mut log = oer_tools_test_journal::JournalLog::new(FrequencyAnswers {
             ready,
             rest: HostAnswers::new(HostIdle::AtFirstRead, |_| Some(0)),
         });
@@ -943,7 +943,7 @@ fn class_pbus_timeout_restores_force_frequency_and_gain_before_failure() {
     // test runs out and is recorded.
     let child = transition.begin_pbus_clear().unwrap();
     let mut record = crate::record::PhyRecord::Clean;
-    let mut log = oer_portable_mmio::journal::JournalLog::new(PbusAnswers::Idle(HostIdle::Never));
+    let mut log = oer_tools_test_journal::JournalLog::new(PbusAnswers::Idle(HostIdle::Never));
     let memories = RadioMemories::new(&mut log, 0);
     let counter = oer_portable_time_virtual::VirtualCounter::new(0, 1);
     let completion = with_hardware(&log, memories, |hardware| {

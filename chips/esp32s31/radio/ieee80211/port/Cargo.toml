@@ -21,8 +21,8 @@ oer-portable-receive-keeper = { workspace = true }
 
 
 [dev-dependencies]
-oer-chips-family-platform-interrupt-table = { path = "../../../../family/platform/interrupt-table", features = ["host-signal"] }
-oer-portable-riscv = { path = "../../../../../portable/riscv", features = ["host-hart"] }
+oer-chips-family-platform-interrupt-table = { path = "../../../../family/platform/interrupt-table", features = ["test-support"] }
+oer-portable-riscv = { path = "../../../../../portable/riscv", features = ["test-support"] }
 
 [lints]
 workspace = true

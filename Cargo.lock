@@ -1350,6 +1350,7 @@ dependencies = [
  "oer-portable-time-virtual",
  "oer-protocols-radio-coex",
  "oer-protocols-radio-regulatory",
+ "oer-tools-test-journal",
  "oer-tools-test-ui-cases",
  "pin-project",
  "serde_json",
@@ -1462,6 +1463,7 @@ dependencies = [
  "oer-portable-settle",
  "oer-portable-time",
  "oer-portable-time-virtual",
+ "oer-tools-test-journal",
  "oer-tools-test-ui-cases",
  "pin-project-lite",
  "tempfile",
@@ -3113,6 +3115,13 @@ version = "0.1.0"
 dependencies = [
  "oer-tools-os-process",
  "oer-tools-repository-checkout",
+]
+
+[[package]]
+name = "oer-tools-test-journal"
+version = "0.1.0"
+dependencies = [
+ "oer-portable-mmio",
 ]
 
 [[package]]

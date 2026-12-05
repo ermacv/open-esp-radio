@@ -54,7 +54,7 @@ fn doorbell_constructor_checks_direction_and_urgent_source_identity() {
             &format!("include!(\"{}/tests/ui/support/", manifest.display()),
         );
         fs::write(scratch.path().join("Cargo.toml"), format!(
-        "[package]\nname = \"doorbell-direction\"\nversion = \"0.0.0\"\nedition = \"2024\"\n[workspace]\n[lib]\npath = \"case.rs\"\n[dependencies]\noer-chips-family-platform-interrupt-table = {{ path = {:?}, features = [\"host-signal\"] }}\noer-chips-family-platform-port = {{ path = {:?} }}\noer-portable-riscv = {{ path = {:?} }}\n",
+        "[package]\nname = \"doorbell-direction\"\nversion = \"0.0.0\"\nedition = \"2024\"\n[workspace]\n[lib]\npath = \"case.rs\"\n[dependencies]\noer-chips-family-platform-interrupt-table = {{ path = {:?}, features = [\"test-support\"] }}\noer-chips-family-platform-port = {{ path = {:?} }}\noer-portable-riscv = {{ path = {:?} }}\n",
         manifest.join("../interrupt-table"),
         manifest.join("../port"),
         manifest.join("../../../../portable/riscv")

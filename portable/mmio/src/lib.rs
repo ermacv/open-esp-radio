@@ -355,8 +355,8 @@ pub trait Sharing: sealed::Sharing {}
 mod volatile;
 pub use volatile::{read_volatile, write_volatile};
 
-#[cfg(any(test, feature = "journal"))]
-pub mod journal;
+#[cfg(any(test, feature = "test-support"))]
+pub mod hook;
 
 pub mod sharing {
     use core::{cell::Cell, marker::PhantomData};

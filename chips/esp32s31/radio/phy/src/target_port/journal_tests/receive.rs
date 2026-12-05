@@ -15,8 +15,8 @@ use oer_chips_esp32s31_hal::radio::{
         PbusEnd, PbusOver, RadioMemories, SignalWords, with_hardware,
     },
 };
-use oer_portable_mmio::journal::{Answers, JournalLog};
 use oer_portable_time::Instant;
+use oer_tools_test_journal::{Answers, JournalLog};
 
 use crate::{
     RomShortDelay,
@@ -56,7 +56,8 @@ impl crate::executor::wait::WaitTally for Ticking {
     }
 }
 
-type Hardware<'a, 'b, A> = PhyHardware<'a, JournalPlacement<'b, A>>;
+type Hardware<'a, 'b, A> =
+    PhyHardware<'a, JournalPlacement<'b, A, oer_tools_test_journal::Unmarked>>;
 
 /// A settle or a poll's bound as a [`Marking`] counter was asked for it:
 /// how many accesses the journal held then, and its limit in microseconds.
@@ -125,6 +126,17 @@ fn on_marked<A: Answers, T>(
     (result, record, counter.marks.into_inner())
 }
 
+/// The record of a run without marks, from its accesses.
+fn entries(
+    accesses: &[oer_tools_test_journal::Access],
+) -> std::vec::Vec<oer_tools_test_journal::Entry<oer_tools_test_journal::Unmarked>> {
+    accesses
+        .iter()
+        .copied()
+        .map(oer_tools_test_journal::Entry::Access)
+        .collect()
+}
+
 /// One step of a run as [`timeline`] reads it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Step {
@@ -145,10 +157,7 @@ enum Step {
 
 /// The force tests, the estimator's control writes, its ready and activity
 /// reads, the analog commands and the marks of a run, in their order.
-fn timeline(
-    accesses: &[oer_portable_mmio::journal::Access],
-    marks: &[Mark],
-) -> std::vec::Vec<Step> {
+fn timeline(accesses: &[oer_tools_test_journal::Access], marks: &[Mark]) -> std::vec::Vec<Step> {
     use oer_chips_esp32s31_hal::radio::phy::registers::journal::AnalogCommand;
     let mut steps = std::vec::Vec::new();
     let mut marks = marks.iter().peekable();
@@ -214,7 +223,7 @@ fn estimator(ready: EstimatorReady, active: u32) -> EstimatorAnswers<PbusAnswers
 }
 
 /// The force tests `accesses` published.
-fn forces(accesses: &[oer_portable_mmio::journal::Access]) -> std::vec::Vec<PbusCommand> {
+fn forces(accesses: &[oer_tools_test_journal::Access]) -> std::vec::Vec<PbusCommand> {
     PbusCommand::of(accesses)
 }
 
@@ -231,7 +240,7 @@ fn selector(selector: Selector) -> u8 {
 
 /// The estimator's control writes of `accesses`: the start's and the
 /// measurement's enable each leaves.
-fn enables(accesses: &[oer_portable_mmio::journal::Access]) -> std::vec::Vec<(bool, bool)> {
+fn enables(accesses: &[oer_tools_test_journal::Access]) -> std::vec::Vec<(bool, bool)> {
     EstimatorControl::of(accesses)
         .into_iter()
         .map(|write| (write.start, write.measurement))
@@ -240,7 +249,7 @@ fn enables(accesses: &[oer_portable_mmio::journal::Access]) -> std::vec::Vec<(bo
 
 /// The control values the estimator's control word took, in their order:
 /// each write that changed it, from the zero of a fresh journal.
-fn controls(accesses: &[oer_portable_mmio::journal::Access]) -> std::vec::Vec<u16> {
+fn controls(accesses: &[oer_tools_test_journal::Access]) -> std::vec::Vec<u16> {
     let mut last = 0;
     let mut values = std::vec::Vec::new();
     for write in EstimatorControl::of(accesses) {
@@ -370,7 +379,7 @@ mod rx_dc_offset {
         Result<crate::rx::dc_offset::PhyRxDcoOutcome, PhyFault>,
         std::vec::Vec<u8>,
         PhyRecord,
-        std::vec::Vec<oer_portable_mmio::journal::Access>,
+        std::vec::Vec<oer_tools_test_journal::Access>,
     ) {
         let mut log = JournalLog::new(answers);
         let (result, record) = on(&mut log, |counter, registers, record| {
@@ -1004,7 +1013,7 @@ mod crystal_duty {
     }
 
     /// The candidate byte's writes of a run.
-    fn duties(accesses: &[oer_portable_mmio::journal::Access]) -> std::vec::Vec<u8> {
+    fn duties(accesses: &[oer_tools_test_journal::Access]) -> std::vec::Vec<u8> {
         let duty = analog_i2c_duty();
         AnalogCommand::of(accesses)
             .into_iter()
@@ -1018,7 +1027,7 @@ mod crystal_duty {
     ) -> (
         Result<crate::analog::crystal_duty::XtalDutyCalibrationOutcome, PhyFault>,
         PhyRecord,
-        std::vec::Vec<oer_portable_mmio::journal::Access>,
+        std::vec::Vec<oer_tools_test_journal::Access>,
     ) {
         let mut log = JournalLog::new(answers);
         let (result, record) = on(&mut log, |counter, registers, record| {
@@ -1286,7 +1295,7 @@ mod crystal_duty {
     }
 
     /// The writes of the candidate's byte and the measurements of a run.
-    fn counts(accesses: &[oer_portable_mmio::journal::Access]) -> (usize, usize) {
+    fn counts(accesses: &[oer_tools_test_journal::Access]) -> (usize, usize) {
         let duty = analog_i2c_duty();
         let writes = AnalogCommand::of(accesses)
             .into_iter()
@@ -1542,7 +1551,7 @@ mod rx_gain {
 
     /// The accesses of the shared field set on, alone: what follows TSENS's
     /// acquisition.
-    fn field_on() -> std::vec::Vec<oer_portable_mmio::journal::Access> {
+    fn field_on() -> std::vec::Vec<oer_tools_test_journal::Access> {
         let mut log = JournalLog::new(answers(EstimatorReady::After(0), LOUD));
         on(&mut log, |_, _, _| {});
         let acquired = log.accesses().len();
@@ -1735,7 +1744,7 @@ mod rx_gain {
         Result<PhyRxGainInitOutcome, PhyFault>,
         PhyRxGainTables,
         PhyRecord,
-        std::vec::Vec<oer_portable_mmio::journal::Access>,
+        std::vec::Vec<oer_tools_test_journal::Access>,
     ) {
         let mut log = JournalLog::new(answers);
         let ((result, tables), record) = on(&mut log, |counter, registers, record| {
@@ -2477,7 +2486,10 @@ mod rx_gain {
             assert_eq!(left, stale_left);
             assert_eq!(record, stale_record);
             assert_eq!(
-                oer_portable_mmio::journal::first_difference(&accesses, &stale_accesses),
+                oer_tools_test_journal::first_difference(
+                    &entries(&accesses),
+                    &entries(&stale_accesses)
+                ),
                 None
             );
         }
@@ -2497,7 +2509,10 @@ mod rx_gain {
             p,
             PhyRxGainTables::CLEARED,
         );
-        assert!(oer_portable_mmio::journal::first_difference(&accesses, &cleared).is_some());
+        assert!(
+            oer_tools_test_journal::first_difference(&entries(&accesses), &entries(&cleared))
+                .is_some()
+        );
     }
 
     /// Initialized tables: no force test, no estimate, no analog command;
@@ -2566,9 +2581,10 @@ mod rx_gain {
             ));
             // The run is the whole run's up to the status's read after the
             // force test that ran out.
-            let at = oer_portable_mmio::journal::first_difference(&whole_run, &accesses)
-                .map(|difference| difference.index)
-                .expect("the runs part");
+            let at =
+                oer_tools_test_journal::first_difference(&entries(&whole_run), &entries(&accesses))
+                    .map(|difference| difference.index)
+                    .expect("the runs part");
             assert_eq!(forces(&accesses[..at]).len(), stuck + 1, "{stuck}");
             let end = PbusEnd::of(&accesses);
             // The work mode's rewrite of the command word with the last
@@ -2775,7 +2791,7 @@ mod bounds {
             DC_IQ_BOUND, ENABLE_SETTLE_MICROS, READINESS_HOLD_MICROS, READINESS_SAMPLES,
         },
     };
-    use oer_portable_mmio::journal::Access;
+    use oer_tools_test_journal::Access;
     use std::vec::Vec;
 
     fn ready_reads(accesses: &[Access]) -> u64 {

@@ -5,6 +5,9 @@ use crate::{phy_blocks, phy_blocks_mut, system::owner::SharedPhyAccess};
 
 pub mod ops;
 
+#[cfg(any(test, feature = "test-support"))]
+pub mod model;
+
 pub use ops::{
     PbusMemoryCommand, PbusMemoryGroupBoundary, PhyGainMemoryEntry, pbus_memory_parameter_002_data,
     pbus_memory_parameter_014_data,
@@ -81,3 +84,6 @@ pub fn program_tx_cfr_entry(registers: &mut impl SharedPhyAccess, data: u32, ind
 pub fn program_gain_memory_entry(registers: &mut impl SharedPhyAccess, entry: PhyGainMemoryEntry) {
     ops::program_gain_memory_entry(&mut phy_blocks_mut(registers).phy_memory, entry);
 }
+
+#[cfg(test)]
+mod tests;

@@ -15,7 +15,7 @@ bytemuck = { version = "1.25.2", default-features = false, features = ["const_ze
 
 [features]
 default = []
-host-context = []
+test-support = []
 
 [dev-dependencies]
 oer-tools-test-ui-cases = { path = "../../tools/test/ui-cases" }

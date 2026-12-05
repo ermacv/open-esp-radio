@@ -1,91 +1,126 @@
-//! The PBUS procedures on the journal of register accesses: the endings
-//! each reaches, read from the journal, its record, and its bound; the
-//! table's publications and the wake's restore of its boundaries.
+//! The PBUS procedures on the journal of register accesses, over the PBUS,
+//! modem and table models: each order against the vendor's, written out as
+//! HAL operations on a second journal; the endings each reaches, its record
+//! and its bound, read from the models; the table's entries and groups as
+//! its memory holds them.
 
-use oer_chips_esp32s31_hal::radio::phy::registers::journal::{
-    HostIdle, PbusAnswers, PbusEnd, PbusTableEntry, RadioMemories, WifiBasebandEnabled,
-    group_boundary_accesses, with_hardware,
+use oer_chips_esp32s31_hal::radio::{
+    domain::PhyHardware,
+    phy::{
+        agc,
+        devices::{PbusScript, PhyDevices, WifiBaseband},
+        memory::{PbusMemoryGroupBoundary, configure_pbus_memory_group_boundary},
+        pbus::{configure_force_txrx, force_test, port},
+        registers::journal::{HostIdle, JournalPlacement, RadioMemories, with_hardware},
+    },
 };
-use oer_portable_mmio::journal::{Access, Answers, Direction, JournalLog};
+use oer_chips_esp32s31_hal::types::PhyForceTxRxPhase;
+use oer_chips_family_radio_phy::pbus::{PbusAccess, PbusContext};
 use oer_portable_time_virtual::VirtualCounter;
+use oer_tools_test_journal::{AsWritten, JournalLog, compare_runs};
 use std::vec::Vec;
 
 use super::{
-    CLEAR, FORCE_TEST_BOUND, FORCE_TXRX_BOUND, ForceTxRx, PBUS_CLEAR_BOUND, force, force_txrx,
-    pbus_clear,
+    CLEAR, FORCE_TEST_BOUND, FORCE_TXRX_BOUND, ForceTest, ForceTxRx, PBUS_CLEAR_BOUND, PbusPath,
+    PbusPoint, Selector, force, force_txrx, pbus_clear,
 };
 use crate::{
     RomShortDelay,
     fault::PhyFault,
+    journal_runs::{Mark, Marking, poll, settle},
     record::{PhyRecord, Transaction, WaitSite},
 };
 
 /// The observation settle's attempts on a counter a microsecond a sample.
 const ATTEMPTS: u32 = 20;
 
-/// What a run of the clear ended in: its result, its record, where it left
-/// PBUS, the microseconds its counter moved, and its accesses.
-struct Run {
-    cleared: Result<(), PhyFault>,
-    record: PhyRecord,
-    end: PbusEnd,
-    micros: u32,
-    accesses: usize,
-}
-
 /// Each settle's last sample, past its limit, on a counter a microsecond a
 /// sample.
 const SAMPLE_PAST: u64 = 1;
 
-/// The clear over `answers`, the Wi-Fi baseband read disabled or enabled.
-fn clear(answers: PbusAnswers, baseband: bool) -> Run {
-    if baseband {
-        clear_over(WifiBasebandEnabled(answers))
-    } else {
-        clear_over(answers)
-    }
+type Devices = PhyDevices<AsWritten>;
+type Hardware<'h, 'a, M> = PhyHardware<'h, JournalPlacement<'a, Devices, M>>;
+
+/// The models: PBUS as `script` says, the Wi-Fi baseband as `baseband`.
+fn devices(script: PbusScript, baseband: WifiBaseband) -> Devices {
+    PhyDevices::new(script, baseband, AsWritten)
 }
 
-fn clear_over<A: Answers>(answers: A) -> Run {
-    let mut log = JournalLog::new(answers);
-    let memories = RadioMemories::new(&mut log, 0);
+/// `body` over the chip's blocks on `log`, a counter a microsecond a
+/// sample: what it returned and the microseconds the counter moved.
+fn timed<T>(
+    log: &mut JournalLog<Devices>,
+    body: impl FnOnce(&VirtualCounter, &mut Hardware<'_, '_, oer_tools_test_journal::Unmarked>) -> T,
+) -> (T, u32) {
+    let memories = RadioMemories::new(log, 0);
     let counter = VirtualCounter::new(0, 1);
+    let result = with_hardware(log, memories, |hardware| body(&counter, hardware))
+        .expect("each memory holds its block's window");
+    (result, counter.now())
+}
+
+/// `body` over the chip's blocks on `log`, its settles marked.
+fn marked<T>(
+    log: &mut JournalLog<Devices, Mark>,
+    body: impl FnOnce(
+        &Marking<'_, Devices>,
+        &JournalLog<Devices, Mark>,
+        &mut Hardware<'_, '_, Mark>,
+    ) -> T,
+) -> T {
+    let memories = RadioMemories::new(log, 0);
+    let log = &*log;
+    let counter = Marking::new(log);
+    with_hardware(log, memories, |hardware| body(&counter, log, hardware))
+        .expect("each memory holds its block's window")
+}
+
+/// What a run of the clear ended in: its result, its record, its journal
+/// with the models after it, and the microseconds its counter moved.
+struct Run {
+    cleared: Result<(), PhyFault>,
+    record: PhyRecord,
+    log: JournalLog<Devices>,
+    micros: u32,
+}
+
+/// The clear over PBUS as `script` says, the Wi-Fi baseband as `baseband`.
+fn clear(script: PbusScript, baseband: WifiBaseband) -> Run {
+    let mut log = JournalLog::new(devices(script, baseband));
     let mut record = PhyRecord::Clean;
-    let cleared = with_hardware(&log, memories, |hardware| {
-        pbus_clear::<RomShortDelay, _>(&counter, hardware, &mut record, WaitSite::WakePbusClear)
-    })
-    .expect("each memory holds its block's window");
-    let accesses = log.accesses();
+    let (cleared, micros) = timed(&mut log, |counter, hardware| {
+        pbus_clear::<RomShortDelay, _>(counter, hardware, &mut record, WaitSite::WakePbusClear)
+    });
     Run {
         cleared,
         record,
-        end: PbusEnd::of(&accesses),
-        micros: counter.now(),
-        accesses: accesses.len(),
+        log,
+        micros,
     }
 }
 
 #[test]
 fn the_clear_ends_done_with_or_without_its_pulse_or_at_the_test_that_ran_out() {
-    for baseband in [false, true] {
+    for baseband in [WifiBaseband::Disabled, WifiBaseband::Enabled] {
         for idle in HostIdle::every_for(ATTEMPTS) {
-            let run = clear(PbusAnswers::Idle(idle), baseband);
+            let run = clear(PbusScript::Idle(idle), baseband);
+            let pbus = &run.log.answers().pbus;
             match run.cleared {
                 Ok(()) => {
                     // Done: all twelve published and closed, the last idle,
                     // nothing recorded.
-                    assert_eq!(run.end.commands, CLEAR.len(), "{idle:?}");
-                    assert!(!run.end.open, "{idle:?}");
-                    assert_eq!(run.end.busy_at_last_read, Some(false), "{idle:?}");
+                    assert_eq!(pbus.commands(), CLEAR.len(), "{idle:?}");
+                    assert!(!pbus.open(), "{idle:?}");
+                    assert_eq!(pbus.busy_at_last_read(), Some(false), "{idle:?}");
                     assert_eq!(run.record, PhyRecord::Clean, "{idle:?}");
                 }
                 Err(fault) => {
                     // The first force test ran out: one command, left open,
                     // its last observation busy, the command recorded.
                     assert_eq!(fault, PhyFault::Pbus);
-                    assert_eq!(run.end.commands, 1, "{idle:?}");
-                    assert!(run.end.open, "{idle:?}");
-                    assert_eq!(run.end.busy_at_last_read, Some(true), "{idle:?}");
+                    assert_eq!(pbus.commands(), 1, "{idle:?}");
+                    assert!(pbus.open(), "{idle:?}");
+                    assert_eq!(pbus.busy_at_last_read(), Some(true), "{idle:?}");
                     assert_eq!(run.record.count(), 1);
                     assert_eq!(
                         run.record.last().map(|last| last.transaction),
@@ -95,21 +130,126 @@ fn the_clear_ends_done_with_or_without_its_pulse_or_at_the_test_that_ran_out() {
             }
         }
     }
-    // The pulse: with the baseband enabled the done clear makes more
-    // accesses than without, over the same PBUS.
-    let without = clear(PbusAnswers::Idle(HostIdle::AtFirstRead), false);
-    let with = clear(PbusAnswers::Idle(HostIdle::AtFirstRead), true);
-    assert_eq!((without.cleared, with.cleared), (Ok(()), Ok(())));
-    assert!(with.accesses > without.accesses);
+}
+
+/// The clear as complete rev0 ROM `phy_pbus_clear_reg` (0x2f824572, size
+/// 0x90) runs it, as HAL operations: the debug mode, the twelve force
+/// tests each in its 20 µs observation, the work mode, and with the Wi-Fi
+/// baseband enabled the pulse between its 1 µs and 2 µs delays.
+fn the_rom_s_clear(
+    counter: &Marking<'_, Devices>,
+    log: &JournalLog<Devices, Mark>,
+    hardware: &mut Hardware<'_, '_, Mark>,
+    baseband: WifiBaseband,
+) {
+    use PbusPath::{First, Second};
+    use Selector::{Bb, DcoA, DcoB, Rfrx, RftxA, RftxB};
+    log.label("phy_pbus_clear_reg: debug mode");
+    let mut bus = port(hardware);
+    bus.set_work_mode(false);
+    bus.set_debug_mode(true);
+    for (label, selector, path, value) in [
+        ("force test 1 of 12: RFTX A, first path, 0", RftxA, First, 0),
+        (
+            "force test 2 of 12: RFTX A, second path, 0",
+            RftxA,
+            Second,
+            0,
+        ),
+        ("force test 3 of 12: RFTX B, first path, 0", RftxB, First, 0),
+        (
+            "force test 4 of 12: RFTX B, second path, 0",
+            RftxB,
+            Second,
+            0,
+        ),
+        ("force test 5 of 12: RFRX, first path, 0", Rfrx, First, 0),
+        ("force test 6 of 12: RFRX, second path, 0", Rfrx, Second, 0),
+        ("force test 7 of 12: BB, first path, 0", Bb, First, 0),
+        ("force test 8 of 12: BB, second path, 0", Bb, Second, 0),
+        (
+            "force test 9 of 12: DCO A, first path, 0x100",
+            DcoA,
+            First,
+            0x100,
+        ),
+        (
+            "force test 10 of 12: DCO B, first path, 0x100",
+            DcoB,
+            First,
+            0x100,
+        ),
+        (
+            "force test 11 of 12: DCO A, second path, 0x100",
+            DcoA,
+            Second,
+            0x100,
+        ),
+        (
+            "force test 12 of 12: DCO B, second path, 0x100",
+            DcoB,
+            Second,
+            0x100,
+        ),
+    ] {
+        log.label(label);
+        force_test(
+            hardware,
+            ForceTest::new(PbusPoint::new(selector, path), value),
+            poll(counter, 20),
+        )
+        .expect("the force test ends idle");
+    }
+    log.label("phy_pbus_clear_reg: work mode");
+    let mut bus = port(hardware);
+    bus.set_debug_mode(false);
+    bus.set_work_mode(true);
+    let _ = bus.wifi_baseband_enabled();
+    if baseband == WifiBaseband::Enabled {
+        log.label("phy_pbus_clear_reg: the work mode's pulse");
+        settle(counter, 1);
+        agc::configure_pbus_work_mode_pulse(hardware);
+        settle(counter, 2);
+        agc::clear_pbus_work_mode_pulse(hardware);
+    }
+}
+
+#[test]
+fn the_clear_runs_the_rom_s_debug_mode_twelve_force_tests_and_work_mode() {
+    for baseband in [WifiBaseband::Disabled, WifiBaseband::Enabled] {
+        for idle in [HostIdle::AtFirstRead, HostIdle::AfterEachCommand(3)] {
+            let difference = compare_runs(
+                || devices(PbusScript::Idle(idle), baseband),
+                |log| {
+                    marked(log, |counter, _, hardware| {
+                        let mut record = PhyRecord::Clean;
+                        pbus_clear::<RomShortDelay, _>(
+                            counter,
+                            hardware,
+                            &mut record,
+                            WaitSite::WakePbusClear,
+                        )
+                    })
+                    .expect("the clear ends done");
+                },
+                |log| {
+                    marked(log, |counter, log, hardware| {
+                        the_rom_s_clear(counter, log, hardware, baseband);
+                    });
+                },
+            );
+            assert_eq!(difference, None, "{baseband:?} {idle:?}");
+        }
+    }
 }
 
 #[test]
 fn the_clear_stops_at_the_force_test_that_runs_out_and_records_it() {
     for (stuck, &command) in CLEAR.iter().enumerate() {
-        let run = clear(PbusAnswers::StuckFrom(stuck), true);
+        let run = clear(PbusScript::StuckFrom(stuck), WifiBaseband::Enabled);
         assert_eq!(run.cleared, Err(PhyFault::Pbus), "{stuck}");
-        assert_eq!(run.end.commands, stuck + 1, "{stuck}");
-        assert!(run.end.open, "{stuck}");
+        assert_eq!(run.log.answers().pbus.commands(), stuck + 1, "{stuck}");
+        assert!(run.log.answers().pbus.open(), "{stuck}");
         assert_eq!(
             run.record.last().map(|last| (last.site, last.transaction)),
             Some((WaitSite::WakePbusClear, Transaction::Pbus(command))),
@@ -123,8 +263,8 @@ fn the_clear_waits_at_most_its_bound() {
     // The longest done clear: every force test idle at its wait's last
     // attempt, and the pulse's settles.
     let longest = clear(
-        PbusAnswers::Idle(HostIdle::AfterEachCommand(ATTEMPTS - 1)),
-        true,
+        PbusScript::Idle(HostIdle::AfterEachCommand(ATTEMPTS - 1)),
+        WifiBaseband::Enabled,
     );
     assert_eq!(longest.cleared, Ok(()));
     // Twelve waits and two settles, each past its limit by its last sample.
@@ -135,8 +275,8 @@ fn the_clear_waits_at_most_its_bound() {
     );
     // One attempt more in each force test runs the first out.
     let out = clear(
-        PbusAnswers::Idle(HostIdle::AfterEachCommand(ATTEMPTS)),
-        true,
+        PbusScript::Idle(HostIdle::AfterEachCommand(ATTEMPTS)),
+        WifiBaseband::Enabled,
     );
     assert_eq!(out.cleared, Err(PhyFault::Pbus));
 }
@@ -145,15 +285,12 @@ fn the_clear_waits_at_most_its_bound() {
 fn a_force_test_waits_at_most_its_bound_and_records_its_command() {
     let command = CLEAR[0];
     let run = |idle| {
-        let mut log = JournalLog::new(PbusAnswers::Idle(idle));
-        let memories = RadioMemories::new(&mut log, 0);
-        let counter = VirtualCounter::new(0, 1);
+        let mut log = JournalLog::new(devices(PbusScript::Idle(idle), WifiBaseband::Enabled));
         let mut record = PhyRecord::Clean;
-        let forced = with_hardware(&log, memories, |hardware| {
-            force(&counter, hardware, command, &mut record, WaitSite::RxGain)
-        })
-        .expect("each memory holds its block's window");
-        (forced, record, counter.now())
+        let (forced, micros) = timed(&mut log, |counter, hardware| {
+            force(counter, hardware, command, &mut record, WaitSite::RxGain)
+        });
+        (forced, record, micros)
     };
     let (forced, record, micros) = run(HostIdle::AfterEachCommand(ATTEMPTS - 1));
     assert_eq!((forced, record), (Ok(()), PhyRecord::Clean));
@@ -175,29 +312,49 @@ fn a_force_test_waits_at_most_its_bound_and_records_its_command() {
 
 #[test]
 fn a_force_and_its_release_write_two_phases_each_within_their_bound() {
-    let mut words = [None; 2];
-    for (place, force) in words.iter_mut().zip([ForceTxRx::Hold, ForceTxRx::Release]) {
-        let mut log = JournalLog::new(PbusAnswers::Idle(HostIdle::AtFirstRead));
-        let memories = RadioMemories::new(&mut log, 0);
-        let counter = VirtualCounter::new(0, 1);
-        with_hardware(&log, memories, |hardware| {
-            force_txrx::<RomShortDelay, _>(&counter, hardware, force);
-        })
-        .expect("each memory holds its block's window");
-        let accesses = log.accesses();
-        // Two fresh-read replacements of one word.
-        assert_eq!(accesses.len(), 4, "{force:?}");
-        assert!(
-            accesses
-                .iter()
-                .all(|access| access.offset == accesses[0].offset),
-            "{force:?}"
+    // Complete rev0 ROM `phy_force_txrx_off` (0x2f827bb0, size 0x66): two
+    // replacements of bits 11:8, each followed by a 1 µs delay; the force
+    // writes the enable's phases, the release the disable's.
+    for (force, phases) in [
+        (
+            ForceTxRx::Hold,
+            [
+                PhyForceTxRxPhase::EnableInitialPhase,
+                PhyForceTxRxPhase::EnableFinalPhase,
+            ],
+        ),
+        (
+            ForceTxRx::Release,
+            [
+                PhyForceTxRxPhase::DisableInitialPhase,
+                PhyForceTxRxPhase::DisableFinalPhase,
+            ],
+        ),
+    ] {
+        let script = PbusScript::Idle(HostIdle::AtFirstRead);
+        let difference = compare_runs(
+            || devices(script, WifiBaseband::Enabled),
+            |log| {
+                marked(log, |counter, _, hardware| {
+                    force_txrx::<RomShortDelay, _>(counter, hardware, force);
+                });
+            },
+            |log| {
+                marked(log, |counter, _, hardware| {
+                    for phase in phases {
+                        configure_force_txrx(hardware, phase);
+                        settle(counter, 1);
+                    }
+                });
+            },
         );
-        assert!(u64::from(counter.now()) <= FORCE_TXRX_BOUND.as_micros() + 2 * SAMPLE_PAST);
-        *place = accesses.last().map(|access| access.value);
+        assert_eq!(difference, None, "{force:?}");
+        let mut log = JournalLog::new(devices(script, WifiBaseband::Enabled));
+        let ((), micros) = timed(&mut log, |counter, hardware| {
+            force_txrx::<RomShortDelay, _>(counter, hardware, force);
+        });
+        assert!(u64::from(micros) <= FORCE_TXRX_BOUND.as_micros() + 2 * SAMPLE_PAST);
     }
-    // The force and the release leave the word apart.
-    assert_ne!(words[0], words[1]);
 }
 
 #[test]
@@ -234,16 +391,37 @@ fn a_pair_runs_by_its_depth_the_force_and_release_or_the_force_again_or_nothing(
     assert_eq!((deeper.enter(), deeper.leave()), (None, None));
 }
 
-/// The table's programming with `parameters` over fresh memories: its
-/// accesses.
-fn table(parameters: super::memory::PhyPbusMemoryParameters) -> Vec<Access> {
-    let mut log = JournalLog::new(PbusAnswers::Idle(HostIdle::AtFirstRead));
-    let memories = RadioMemories::new(&mut log, 0);
-    with_hardware(&log, memories, |hardware| {
+/// The groups of complete rev0 ROM `phy_set_pbus_mem`: each group's
+/// number, first and last entry, of 8, 5, 8, 5, 3 and 1 entries twice,
+/// laid one after another from entry 0.
+///
+/// SOURCE: ROM_REV0_PHY_SET_PBUS_MEM.
+const GROUPS: [(u8, u8, u8); 12] = [
+    (0, 0, 7),
+    (1, 8, 12),
+    (2, 13, 20),
+    (3, 21, 25),
+    (4, 26, 28),
+    (5, 29, 29),
+    (6, 30, 37),
+    (7, 38, 42),
+    (8, 43, 50),
+    (9, 51, 55),
+    (10, 56, 58),
+    (11, 59, 59),
+];
+
+/// The table's programming with `parameters` over fresh models: its
+/// journal, the table memory's model after it.
+fn table(parameters: super::memory::PhyPbusMemoryParameters) -> JournalLog<Devices> {
+    let mut log = JournalLog::new(devices(
+        PbusScript::Idle(HostIdle::AtFirstRead),
+        WifiBaseband::Enabled,
+    ));
+    timed(&mut log, |_, hardware| {
         super::memory::pbus_memory(hardware, parameters);
-    })
-    .expect("each memory holds its block's window");
-    log.accesses()
+    });
+    log
 }
 
 const NO_PARAMETERS: super::memory::PhyPbusMemoryParameters =
@@ -253,52 +431,82 @@ const NO_PARAMETERS: super::memory::PhyPbusMemoryParameters =
     };
 
 #[test]
-fn the_table_publishes_sixty_entries_in_order_each_group_s_first_after_its_boundary() {
-    let entries = PbusTableEntry::of(&table(NO_PARAMETERS));
-    assert_eq!(entries.len(), 60);
-    let mut groups = Vec::new();
-    for (position, entry) in entries.iter().enumerate() {
-        // The commands run from 0x200 on: the index is the entry's place,
-        // bit 9 set, bit 8 clear, each after its data word.
-        assert_eq!(usize::from(entry.index), position);
-        assert_eq!(entry.command, (false, true), "{position}");
-        assert!(entry.data.is_some(), "{position}");
-        match entry.boundaries.as_slice() {
-            [] => {}
-            [boundary] => {
-                let (first, last) = boundary.changed.expect("one half changed");
-                // The boundary written before an entry names it as its
-                // group's first.
-                assert_eq!(usize::from(first), position);
-                groups.push((first, last));
-            }
-            more => panic!("{position}: {} boundaries before one entry", more.len()),
-        }
+fn the_table_stores_sixty_entries_in_the_rom_s_twelve_groups() {
+    let log = table(NO_PARAMETERS);
+    let devices = log.answers();
+    // Entries 0 to 59 stored, no other.
+    for (index, entry) in devices.pbus_table.entries().iter().enumerate() {
+        assert_eq!(entry.is_some(), index < 60, "{index}");
     }
-    // Twelve groups laid one after another over the sixty entries.
-    assert_eq!(groups.len(), 12);
-    assert_eq!(groups.first().map(|group| group.0), Some(0));
-    assert_eq!(groups.last().map(|group| group.1), Some(59));
-    for pair in groups.windows(2) {
-        assert_eq!(pair[1].0, pair[0].1 + 1, "{pair:?}");
-    }
+    let groups: Vec<(u8, u8)> = GROUPS
+        .iter()
+        .map(|&(_, first, last)| (first, last))
+        .collect();
+    assert_eq!(devices.pbus_table.groups().to_vec(), groups);
+}
+
+#[test]
+fn the_table_programs_its_sixty_entries_by_index_each_group_s_boundary_at_its_first() {
+    use oer_chips_esp32s31_hal::radio::phy::memory::{
+        PbusMemoryCommand, program_pbus_memory_entry,
+    };
+    let parameters = super::memory::PhyPbusMemoryParameters {
+        parameter_002: 0x5a,
+        parameter_014: 0xa5,
+    };
+    // The data words as the table's memory holds them after the procedure:
+    // their content is the parameters' test's; here they only fill the
+    // expectation's entries.
+    let stored = table(parameters).answers().pbus_table.entries();
+    let difference = compare_runs(
+        || {
+            devices(
+                PbusScript::Idle(HostIdle::AtFirstRead),
+                WifiBaseband::Enabled,
+            )
+        },
+        |log| {
+            marked(log, |_, _, hardware| {
+                super::memory::pbus_memory(hardware, parameters);
+            });
+        },
+        |log| {
+            marked(log, |_, log, hardware| {
+                // SOURCE: ROM_REV0_PHY_SET_PBUS_MEM, ROM_REV0_PHY_WRITE_PBUS_MEM:
+                // entries 0 to 59 in the order of their index, each group's
+                // boundary at its first entry, the command `0x200 | index`.
+                log.label("phy_set_pbus_mem: sixty entries by index");
+                for index in 0..60u8 {
+                    let boundary = GROUPS.iter().find(|&&(_, first, _)| first == index).map(
+                        |&(group, first, last)| {
+                            PbusMemoryGroupBoundary::new(group, first, last)
+                                .expect("a group of the twelve")
+                        },
+                    );
+                    let data = stored[usize::from(index)].expect("the procedure stored the entry");
+                    let command =
+                        PbusMemoryCommand::new(0x200 | u16::from(index)).expect("ten bits");
+                    program_pbus_memory_entry(hardware, boundary, data, command);
+                }
+            });
+        },
+    );
+    assert_eq!(difference, None);
 }
 
 #[test]
 fn each_parameter_changes_its_own_words_and_no_other() {
     let words = |parameters| -> Vec<Option<u32>> {
-        PbusTableEntry::of(&table(parameters))
-            .into_iter()
-            .map(|entry| entry.data)
-            .collect()
+        table(parameters).answers().pbus_table.entries().to_vec()
     };
     let base = words(NO_PARAMETERS);
-    // Each group's first entry, from the boundaries the table wrote.
-    let firsts: Vec<usize> = PbusTableEntry::of(&table(NO_PARAMETERS))
+    // Each group's first entry, as the table's memory holds its groups.
+    let firsts: Vec<usize> = table(NO_PARAMETERS)
+        .answers()
+        .pbus_table
+        .groups()
         .iter()
-        .enumerate()
-        .filter(|(_, entry)| !entry.boundaries.is_empty())
-        .map(|(position, _)| position)
+        .map(|&(first, _)| usize::from(first))
         .collect();
     // SOURCE: ROM_REV0_PHY_SET_PBUS_MEM: the first parameter is the first
     // word of groups 0 and 6, the second the third word of group 8.
@@ -334,34 +542,44 @@ fn each_parameter_changes_its_own_words_and_no_other() {
 }
 
 #[test]
-fn the_restore_is_the_twelve_boundary_writes_of_the_table() {
-    let expected = group_boundary_accesses(&table(NO_PARAMETERS));
-    assert_eq!(
-        expected
-            .iter()
-            .filter(|access| access.direction == Direction::Write)
-            .count(),
-        12
+fn the_restore_writes_the_rom_s_twelve_group_boundaries() {
+    // Current libphy `phy_wakeup_init` calls `phy_set_pbus_reg`, which
+    // restores the boundaries cold `phy_set_pbus_mem` packed: the twelve
+    // groups, in their order.
+    let difference = compare_runs(
+        || {
+            devices(
+                PbusScript::Idle(HostIdle::AtFirstRead),
+                WifiBaseband::Enabled,
+            )
+        },
+        |log| {
+            marked(log, |_, _, hardware| {
+                super::memory::pbus_boundary_restore(hardware);
+            });
+        },
+        |log| {
+            marked(log, |_, _, hardware| {
+                for (group, first, last) in GROUPS {
+                    configure_pbus_memory_group_boundary(
+                        hardware,
+                        PbusMemoryGroupBoundary::new(group, first, last)
+                            .expect("a group of the twelve"),
+                    );
+                }
+            });
+        },
     );
-    let mut log = JournalLog::new(PbusAnswers::Idle(HostIdle::AtFirstRead));
-    let memories = RadioMemories::new(&mut log, 0);
-    with_hardware(&log, memories, |hardware| {
-        super::memory::pbus_boundary_restore(hardware);
-    })
-    .expect("each memory holds its block's window");
-    assert_eq!(log.accesses(), expected);
+    assert_eq!(difference, None);
 }
 
 /// A parent of the test: its inputs name the ending and the command.
-struct Parent(oer_chips_esp32s31_hal::radio::phy::pbus::ForceTest);
+struct Parent(ForceTest);
 
 impl super::ParentForceTest for Parent {
-    type Completion = Result<
-        oer_chips_esp32s31_hal::radio::phy::pbus::ForceTest,
-        oer_chips_esp32s31_hal::radio::phy::pbus::ForceTest,
-    >;
+    type Completion = Result<ForceTest, ForceTest>;
 
-    fn command(&self) -> oer_chips_esp32s31_hal::radio::phy::pbus::ForceTest {
+    fn command(&self) -> ForceTest {
         self.0
     }
 
@@ -378,27 +596,25 @@ impl super::ParentForceTest for Parent {
 fn a_parent_s_force_test_runs_on_the_bus_and_gives_the_parent_its_ending() {
     let command = CLEAR[3];
     let run = |idle| {
-        let mut log = JournalLog::new(PbusAnswers::Idle(idle));
-        let memories = RadioMemories::new(&mut log, 0);
-        let counter = VirtualCounter::new(0, 1);
+        let mut log = JournalLog::new(devices(PbusScript::Idle(idle), WifiBaseband::Enabled));
         let mut record = PhyRecord::Clean;
-        let completion = with_hardware(&log, memories, |hardware| {
+        let (completion, _) = timed(&mut log, |counter, hardware| {
             super::force_for_parent(
-                &counter,
+                counter,
                 hardware,
                 Parent(command),
                 &mut record,
                 WaitSite::TxIq,
             )
-        })
-        .expect("each memory holds its block's window");
-        (completion, record, PbusEnd::of(&log.accesses()))
+        });
+        let pbus = &log.answers().pbus;
+        (completion, record, (pbus.commands(), pbus.open()))
     };
     // Idle: the command published and closed, the parent's completed input.
     let (completion, record, end) = run(HostIdle::AfterEachCommand(ATTEMPTS - 1));
     assert_eq!(completion, Ok(command));
     assert_eq!(record, PhyRecord::Clean);
-    assert_eq!((end.commands, end.open), (1, false));
+    assert_eq!(end, (1, false));
     // Never idle: the command left open, recorded at the parent's site, the
     // parent's timed-out input.
     let (completion, record, end) = run(HostIdle::Never);
@@ -407,5 +623,5 @@ fn a_parent_s_force_test_runs_on_the_bus_and_gives_the_parent_its_ending() {
         record.last().map(|last| (last.site, last.transaction)),
         Some((WaitSite::TxIq, Transaction::Pbus(command)))
     );
-    assert_eq!((end.commands, end.open), (1, true));
+    assert_eq!(end, (1, true));
 }

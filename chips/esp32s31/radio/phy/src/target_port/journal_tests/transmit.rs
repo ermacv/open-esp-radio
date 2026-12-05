@@ -17,7 +17,7 @@ use oer_chips_esp32s31_hal::radio::{
         },
     },
 };
-use oer_portable_mmio::journal::{Answers, JournalLog};
+use oer_tools_test_journal::{Answers, JournalLog};
 
 use crate::{
     RomShortDelay,
@@ -26,7 +26,8 @@ use crate::{
     tx::calibration::PhyTxCalibrationParameters,
 };
 
-type Hardware<'a, 'b, A> = PhyHardware<'a, JournalPlacement<'b, A>>;
+type Hardware<'a, 'b, A> =
+    PhyHardware<'a, JournalPlacement<'b, A, oer_tools_test_journal::Unmarked>>;
 
 type Rest = PbusOver<ReadyAtOnce<fn(Address) -> Option<u8>>>;
 

@@ -9,7 +9,7 @@ use oer_chips_esp32s31_hal::radio::phy::registers::journal::PbusAnswers;
 use oer_chips_esp32s31_hal::radio::phy::registers::journal::{
     power_detector_calibrations, power_detector_table_lows,
 };
-use oer_portable_mmio::journal::Access;
+use oer_tools_test_journal::Access;
 
 use super::*;
 use crate::{
@@ -439,7 +439,7 @@ fn the_wrapper_prepares_the_slot_s_fields_and_restores_them() {
         // The two fields first: the run's first two writes are theirs.
         let writes: std::vec::Vec<Access> = accesses
             .iter()
-            .filter(|access| access.direction == oer_portable_mmio::journal::Direction::Write)
+            .filter(|access| access.direction == oer_tools_test_journal::Direction::Write)
             .take(2)
             .cloned()
             .collect();
@@ -472,6 +472,6 @@ fn the_slot_s_refusal_is_the_wrapper_s_answer_before_any_write() {
     assert!(
         log.accesses()
             .iter()
-            .all(|access| access.direction != oer_portable_mmio::journal::Direction::Write)
+            .all(|access| access.direction != oer_tools_test_journal::Direction::Write)
     );
 }

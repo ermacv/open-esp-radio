@@ -11,13 +11,11 @@ use oer_chips_esp32s31_pac::{
     instances,
 };
 use oer_chips_family_registers_analog_i2c::AnalogField;
-use oer_portable_mmio::{
-    Block,
-    journal::{Access, Answers, Direction, JournalLog, Read},
-};
+use oer_portable_mmio::{Block, hook::Hooked};
 use oer_portable_settle::{Settle, SettleLimit, Unsettled};
 use oer_portable_time::Duration;
 use oer_portable_time_virtual::VirtualCounter;
+use oer_tools_test_journal::{Access, Answers, Direction, JournalLog, Read};
 
 use super::{Fault, Master, read_byte, routed, routed_field, write_byte, write_field};
 use crate::radio::phy::registers::journal::{HostAnswers, HostIdle};
@@ -36,11 +34,9 @@ pub(crate) fn answers(
     HostAnswers::new(idle, |_| Some(ANSWERED))
 }
 
-pub(crate) fn master<A: Answers>(
-    log: &mut JournalLog<A>,
-) -> I2cAnaMst<oer_portable_mmio::journal::Journal<'_, A>> {
+pub(crate) fn master<A: Answers>(log: &mut JournalLog<A>) -> I2cAnaMst<Hooked<'_, JournalLog<A>>> {
     let memory = log.block("i2c_ana_mst", instances::i2c_ana_mst::SIZE, 0);
-    I2cAnaMst::new(Block::journal(log, memory).expect("the memory holds the master's words"))
+    I2cAnaMst::new(Block::hooked(log, memory).expect("the memory holds the master's words"))
 }
 
 /// A settle on a counter that moves a microsecond at each sample.
@@ -97,7 +93,7 @@ fn a_host_never_idle_ends_a_byte_write_at_its_start_within_its_wait() {
     assert!(
         accesses
             .iter()
-            .all(|access| access.direction == oer_portable_mmio::journal::Direction::Read)
+            .all(|access| access.direction == oer_tools_test_journal::Direction::Read)
     );
     assert_eq!(accesses.len(), 20);
 }
@@ -128,6 +124,8 @@ fn is_command(access: &Access) -> bool {
 }
 
 impl Answers for PerCommand {
+    fn written(&self, _: &oer_tools_test_journal::Write) {}
+
     fn answer(&self, read: &Read<'_>) -> u32 {
         let commands = read
             .history()

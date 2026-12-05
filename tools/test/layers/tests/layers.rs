@@ -946,6 +946,10 @@ enum Role {
     /// `portable/mmio` and `portable/riscv`: volatile register access and
     /// architectural instructions.
     HardwareAccess,
+    /// A host library that only tests build into a product package: what it
+    /// gives is reached through that package's `test-support` feature
+    /// ([`test_support_breaches`]).
+    TestSupport,
     Image,
     Tool,
 }
@@ -1003,6 +1007,10 @@ const ROLES: &[(&str, Role)] = &[
     ("hil/scenarios/aes", Role::Tool),
     ("hil/scenarios/radio-pair", Role::Tool),
     ("hil/scenarios/timer-facts", Role::Tool),
+    // The register journal's record, memories and comparison: the HAL's
+    // `test-support` names it for the device models it gives its own and
+    // the radio crates' tests.
+    ("tools/test/journal", Role::TestSupport),
 ];
 
 /// Roles fixed before their package exists, with what creates it. When the
@@ -1108,7 +1116,8 @@ fn role_allows(from: Role, to: Role, to_path: &str) -> bool {
             Role::PlatformContract | Role::Facts | Role::Portable | Role::HardwareAccess
         ),
         // The HAL implements the register ports of the family drivers; it
-        // runs no chip driver and no protocol.
+        // runs no chip driver and no protocol. It alone takes test support,
+        // under its `test-support` feature.
         Role::Hal => {
             family_driver
                 || matches!(
@@ -1118,8 +1127,11 @@ fn role_allows(from: Role, to: Role, to_path: &str) -> bool {
                         | Role::Facts
                         | Role::Portable
                         | Role::HardwareAccess
+                        | Role::TestSupport
                 )
         }
+        // Test support records what hooked placements load and store.
+        Role::TestSupport => matches!(to, Role::HardwareAccess | Role::Portable),
         Role::HardwareDriver => below_a_driver,
         Role::ChipAdapter => below_a_driver || to == Role::ChipAdapter,
         Role::CoreSidePolicy => matches!(
@@ -3527,6 +3539,351 @@ fn every_chip_and_hil_package_depends_only_on_what_its_role_allows() {
     assert!(differences.is_empty(), "{}", differences.join("\n"));
 }
 
+/// The feature through which a package gives its tests' support to the
+/// tests of the packages above it.
+const TEST_SUPPORT: &str = "test-support";
+
+/// A manifest's normal and build dependency entries, target-specific ones
+/// included: `(alias, package, entry)`, an inherited entry read from the
+/// workspace with the member's own keys over it.
+fn dependency_entries(
+    manifest: &toml::Value,
+    workspace: &toml::Value,
+) -> Vec<(String, String, toml::Table)> {
+    let targets = manifest
+        .get("target")
+        .and_then(toml::Value::as_table)
+        .into_iter()
+        .flat_map(|targets| targets.values());
+    core::iter::once(manifest)
+        .chain(targets)
+        .flat_map(|scope| {
+            ["dependencies", "build-dependencies"]
+                .into_iter()
+                .filter_map(move |table| scope.get(table).and_then(toml::Value::as_table))
+        })
+        .flat_map(|dependencies| dependencies.iter())
+        .map(|(alias, spec)| {
+            let own = spec.as_table().cloned().unwrap_or_default();
+            let mut entry = if own.get("workspace").and_then(toml::Value::as_bool) == Some(true) {
+                workspace
+                    .get("dependencies")
+                    .and_then(|dependencies| dependencies.get(alias))
+                    .and_then(toml::Value::as_table)
+                    .cloned()
+                    .unwrap_or_default()
+            } else {
+                toml::Table::new()
+            };
+            for (key, value) in own {
+                match (key.as_str(), entry.get_mut("features"), &value) {
+                    ("features", Some(toml::Value::Array(features)), toml::Value::Array(more)) => {
+                        features.extend(more.iter().cloned());
+                    }
+                    _ => {
+                        entry.insert(key, value);
+                    }
+                }
+            }
+            let package = entry
+                .get("package")
+                .and_then(toml::Value::as_str)
+                .unwrap_or(alias)
+                .to_owned();
+            (alias.clone(), package, entry)
+        })
+        .collect()
+}
+
+/// Whether the feature value `entry` names the dependency `alias`: enables it
+/// (`dep:alias`, `alias`) or one of its features (`alias/f`, `alias?/f`).
+fn feature_names_dependency(entry: &str, alias: &str) -> bool {
+    entry == alias
+        || entry.strip_prefix("dep:") == Some(alias)
+        || entry
+            .split_once('/')
+            .is_some_and(|(name, _)| name.strip_suffix('?').unwrap_or(name) == alias)
+}
+
+/// Whether the feature value `entry` enables a dependency's `test-support`.
+fn feature_enables_test_support(entry: &str) -> bool {
+    entry
+        .split_once('/')
+        .is_some_and(|(_, feature)| feature == TEST_SUPPORT)
+}
+
+/// What the package at `path` breaks of the test-support rules:
+/// - only the HAL has a normal edge to a [`Role::TestSupport`] package; the
+///   edge is optional, and only the HAL's own `test-support` feature names
+///   it, as `dep:`;
+/// - outside the host tools and the test-support packages, a dependency's
+///   `test-support` is enabled only by a dev-dependency or by the package's
+///   own `test-support` feature, and `default` does not contain it, so no
+///   image or library build of a product package reaches test support. A
+///   host tool (`tools/registers/model-rendered`'s build-dependency is the
+///   one today) and a test-support package (`tools/test/journal` takes
+///   `portable/mmio`'s) are built for the host alone.
+fn test_support_breaches(
+    path: &str,
+    manifest: &toml::Value,
+    workspace: &toml::Value,
+    role_of_package: impl Fn(&str) -> Option<Role>,
+) -> Vec<String> {
+    let features = manifest
+        .get("features")
+        .and_then(toml::Value::as_table)
+        .cloned()
+        .unwrap_or_default();
+    let feature_entries = |name: &str| -> Vec<String> {
+        features
+            .get(name)
+            .and_then(toml::Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(toml::Value::as_str)
+            .map(str::to_owned)
+            .collect()
+    };
+    let mut breaches = Vec::new();
+    let entries = dependency_entries(manifest, workspace);
+    for (alias, package, entry) in &entries {
+        if role_of_package(package) != Some(Role::TestSupport) {
+            continue;
+        }
+        if role(path) != Some(Role::Hal) {
+            breaches.push(format!("{path}: only the HAL takes {alias}"));
+        }
+        if entry.get("optional").and_then(toml::Value::as_bool) != Some(true) {
+            breaches.push(format!("{path}: {alias} is not optional"));
+        }
+        for (name, _) in &features {
+            let names = feature_entries(name)
+                .iter()
+                .any(|value| feature_names_dependency(value, alias));
+            if names && name != TEST_SUPPORT {
+                breaches.push(format!("{path}: feature {name} names {alias}"));
+            }
+        }
+        if !feature_entries(TEST_SUPPORT).contains(&format!("dep:{alias}")) {
+            breaches.push(format!("{path}: {TEST_SUPPORT} does not name dep:{alias}"));
+        }
+    }
+    if matches!(role(path), Some(Role::Tool | Role::TestSupport)) {
+        return breaches;
+    }
+    for (alias, _, entry) in &entries {
+        let enables = entry
+            .get("features")
+            .and_then(toml::Value::as_array)
+            .into_iter()
+            .flatten()
+            .any(|feature| feature.as_str() == Some(TEST_SUPPORT));
+        if enables {
+            breaches.push(format!("{path}: {alias} is taken with {TEST_SUPPORT}"));
+        }
+    }
+    for (name, _) in &features {
+        let values = feature_entries(name);
+        if name != TEST_SUPPORT {
+            for value in values
+                .iter()
+                .filter(|value| feature_enables_test_support(value))
+            {
+                breaches.push(format!("{path}: feature {name} enables {value}"));
+            }
+        }
+        if name == "default" && values.iter().any(|value| value == TEST_SUPPORT) {
+            breaches.push(format!("{path}: default contains {TEST_SUPPORT}"));
+        }
+    }
+    breaches
+}
+
+/// The packages of the workspace by name, each with its role.
+fn role_by_package(root: &Path) -> BTreeMap<String, Role> {
+    packages(root)
+        .into_iter()
+        .filter_map(|(path, manifest)| {
+            let name = manifest
+                .get("package")
+                .and_then(|package| package.get("name"))
+                .and_then(toml::Value::as_str)?
+                .to_owned();
+            Some((name, role(&path)?))
+        })
+        .collect()
+}
+
+#[test]
+fn test_support_is_reached_only_by_tests() {
+    let root = root();
+    let workspace = read_toml(&root.join("Cargo.toml"))
+        .get("workspace")
+        .cloned()
+        .unwrap_or_else(|| toml::Value::Table(toml::Table::new()));
+    let roles = role_by_package(&root);
+    let breaches: Vec<String> = packages(&root)
+        .iter()
+        .flat_map(|(path, manifest)| {
+            test_support_breaches(path, manifest, &workspace, |name| roles.get(name).copied())
+        })
+        .collect();
+    assert!(breaches.is_empty(), "{}", breaches.join("\n"));
+}
+
+#[test]
+fn only_the_hal_takes_test_support() {
+    let journal = "tools/test/journal";
+    assert_eq!(role(journal), Some(Role::TestSupport));
+    assert!(role_allows(Role::Hal, Role::TestSupport, journal));
+    for from in [
+        Role::Facts,
+        Role::Pac,
+        Role::HardwareDriver,
+        Role::ChipAdapter,
+        Role::CoreSidePolicy,
+        Role::PlatformContract,
+        Role::Platform,
+        Role::Composition,
+        Role::Sdk,
+        Role::ObservationContract,
+        Role::HilProtocol,
+        Role::HilAgent,
+        Role::HilBinding,
+        Role::HilSdkAgent,
+        Role::HilImage,
+        Role::Bridge,
+        Role::TestSupport,
+    ] {
+        assert!(!role_allows(from, Role::TestSupport, journal), "{from:?}");
+    }
+    assert!(role_allows(
+        Role::TestSupport,
+        Role::HardwareAccess,
+        "portable/mmio"
+    ));
+    assert!(!role_allows(
+        Role::TestSupport,
+        Role::Hal,
+        "chips/esp32s31/hal"
+    ));
+}
+
+#[test]
+fn a_test_support_edge_or_feature_outside_tests_is_refused() {
+    let workspace = toml::Value::Table(toml::Table::new());
+    let role_of = |name: &str| (name == "support").then_some(Role::TestSupport);
+    let hal = "chips/esp32s31/hal";
+    let breaches = |path: &str, source: &str| {
+        let manifest: toml::Value = toml::from_str(source).expect("manifest");
+        test_support_breaches(path, &manifest, &workspace, role_of)
+    };
+    let kept = r#"
+[features]
+test-support = ["dep:support", "below/test-support"]
+[dependencies]
+support = { path = "s", optional = true }
+below = { path = "b" }
+[dev-dependencies]
+below = { path = "b", features = ["test-support"] }
+"#;
+    assert!(breaches(hal, kept).is_empty());
+    assert_eq!(
+        breaches("chips/esp32s31/radio/phy", kept),
+        ["chips/esp32s31/radio/phy: only the HAL takes support"]
+    );
+    assert_eq!(
+        breaches(
+            hal,
+            r#"
+[features]
+test-support = []
+[dependencies]
+support = { path = "s" }
+"#
+        ),
+        [
+            "chips/esp32s31/hal: support is not optional",
+            "chips/esp32s31/hal: test-support does not name dep:support"
+        ]
+    );
+    assert_eq!(
+        breaches(
+            hal,
+            r#"
+[features]
+test-support = ["dep:support"]
+journal = ["support?/record"]
+[dependencies]
+support = { path = "s", optional = true }
+"#
+        ),
+        ["chips/esp32s31/hal: feature journal names support"]
+    );
+    assert_eq!(
+        breaches(
+            hal,
+            r#"
+[target.'cfg(not(target_os = "none"))'.dependencies]
+below = { path = "b", features = ["test-support"] }
+"#
+        ),
+        ["chips/esp32s31/hal: below is taken with test-support"]
+    );
+    assert_eq!(
+        breaches(
+            hal,
+            r#"
+[features]
+default = ["test-support"]
+host = ["below/test-support"]
+test-support = []
+[dependencies]
+below = { path = "b" }
+"#
+        ),
+        [
+            "chips/esp32s31/hal: default contains test-support",
+            "chips/esp32s31/hal: feature host enables below/test-support"
+        ]
+    );
+    let inherited = toml::Value::Table(
+        toml::from_str(r#"dependencies = { below = { path = "b", features = ["test-support"] } }"#)
+            .expect("workspace"),
+    );
+    let manifest: toml::Value =
+        toml::from_str("[build-dependencies]\nbelow = { workspace = true }").expect("manifest");
+    assert_eq!(
+        test_support_breaches(hal, &manifest, &inherited, role_of),
+        ["chips/esp32s31/hal: below is taken with test-support"]
+    );
+    // A host tool and a test-support package take a dependency's
+    // test-support; a product package with the same entry does not.
+    let takes = r#"
+[dependencies]
+below = { path = "b", features = ["test-support"] }
+"#;
+    assert!(
+        breaches(
+            "tools/image/x",
+            r#"
+[build-dependencies]
+below = { path = "b", features = ["test-support"] }
+"#
+        )
+        .is_empty()
+    );
+    assert!(breaches("tools/test/journal", takes).is_empty());
+    assert_eq!(
+        breaches(hal, takes),
+        ["chips/esp32s31/hal: below is taken with test-support"]
+    );
+    assert_eq!(
+        breaches("portable/mmio", takes),
+        ["portable/mmio: below is taken with test-support"]
+    );
+}
+
 /// A role's allowed and forbidden direct dependencies: `(dependency role,
 /// dependency path, allowed)`.
 type RoleCases = &'static [(Role, &'static str, bool)];
@@ -4972,12 +5329,12 @@ const TRAIT_OBJECTS: &[(&str, usize, &str)] = &[
     (
         "chips/esp32s31/hal/src/radio/ieee80211/dma/tx_storage.rs",
         2,
-        "product: `&mut dyn FnMut(&[u8])` of `read_chain`, removed by transmit",
+        "chips/esp32s31/hal: `&mut dyn FnMut(&[u8])` of `read_chain`, removed by transmit",
     ),
     (
         "chips/esp32s31/platform/runtime/src/sampler.rs",
         1,
-        "product: `&mut dyn FnMut()` of the masked section, removed by the pump, the entry and the images",
+        "chips/esp32s31/hal: `&mut dyn FnMut()` of the masked section, removed by the pump, the entry and the images",
     ),
     (
         "chips/esp32s31/platform/layout/src/lib.rs",

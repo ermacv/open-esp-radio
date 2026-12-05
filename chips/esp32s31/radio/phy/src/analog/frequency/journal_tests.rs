@@ -7,8 +7,8 @@ use oer_chips_esp32s31_hal::radio::phy::registers::journal::{
     AnalogCommand, CountedHostAnswers, FrequencyMemoryWrite, HostAnswers, HostEnd, HostIdle,
     RadioMemories, last_channel_index, with_hardware,
 };
-use oer_portable_mmio::journal::{Access, Answers, JournalLog};
 use oer_portable_time_virtual::VirtualCounter;
+use oer_tools_test_journal::{Access, Answers, JournalLog};
 use std::vec::Vec;
 
 use super::{

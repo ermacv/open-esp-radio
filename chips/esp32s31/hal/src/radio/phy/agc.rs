@@ -9,6 +9,8 @@
 use crate::{phy_blocks_mut, system::owner::SharedPhyAccess};
 
 pub mod ops;
+#[cfg(test)]
+mod tests;
 
 /// Apply complete rev0 ROM `phy_bb_agc_reg_update`.
 ///

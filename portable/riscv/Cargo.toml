@@ -10,7 +10,7 @@ description = "Architectural RISC-V constants: CSR numbers and fields of the pri
 [features]
 ## A host test's proof of a hart (`OnHart::host`): for test builds only,
 ## never on the target.
-host-hart = []
+test-support = []
 
 [lints]
 workspace = true

@@ -57,9 +57,9 @@ unsafe impl ExecutionContext for Never {
 /// The constructing thread's local execution, for host signal owners.
 /// Cells using this context are !Send and !Sync; only their atomic raisers
 /// may cross threads. This context supplies no globally shareable proof.
-#[cfg(any(test, feature = "host-context"))]
+#[cfg(any(test, feature = "test-support"))]
 pub enum HostContext {}
-#[cfg(any(test, feature = "host-context"))]
+#[cfg(any(test, feature = "test-support"))]
 #[expect(
     unsafe_code,
     reason = "non-shareable cells stay on their creating thread"

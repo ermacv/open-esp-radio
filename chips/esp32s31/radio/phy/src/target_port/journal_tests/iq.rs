@@ -17,7 +17,7 @@ use oer_chips_esp32s31_hal::{
     },
     types::{PhyClockPair, TxIqMismatchPolarity},
 };
-use oer_portable_mmio::journal::{Access, Answers, Direction, JournalLog};
+use oer_tools_test_journal::{Access, Answers, Direction, JournalLog};
 use std::vec::Vec;
 
 use super::Stepping;
@@ -28,7 +28,8 @@ use crate::{
     tx::calibration::PhyTxCalibrationParameters,
 };
 
-type Hardware<'a, 'b, A> = PhyHardware<'a, JournalPlacement<'b, A>>;
+type Hardware<'a, 'b, A> =
+    PhyHardware<'a, JournalPlacement<'b, A, oer_tools_test_journal::Unmarked>>;
 
 /// `run` over the chip's blocks on `log`; the record it left beside its
 /// result.

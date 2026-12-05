@@ -313,15 +313,13 @@ impl<'a> MacLocalTime<oer_portable_mmio::Host<'a>> {
 }
 
 #[cfg(any(test, feature = "test-support"))]
-impl<'a, A: oer_portable_mmio::journal::Answers>
-    MacLocalTime<oer_portable_mmio::journal::Journal<'a, A>>
-{
-    /// The counter's read over the memory `block` of a journal.
-    pub(crate) fn journal(
-        log: &'a oer_portable_mmio::journal::JournalLog<A>,
-        block: oer_portable_mmio::journal::JournalBlock,
+impl<'a, H: oer_portable_mmio::hook::Hook> MacLocalTime<oer_portable_mmio::hook::Hooked<'a, H>> {
+    /// The counter's read over `memory` of a test's hook.
+    pub(crate) fn hooked(
+        hook: &'a H,
+        memory: H::Memory,
     ) -> Result<Self, oer_portable_mmio::HostTooSmall> {
-        oer_portable_mmio::Block::journal(log, block)
+        oer_portable_mmio::Block::hooked(hook, memory)
             .map(|block| Self(WifiMacLocalTime::new(block)))
     }
 }

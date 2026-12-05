@@ -8,7 +8,7 @@ README or its crate documentation covers its API.
 
 | Root | Contents |
 | --- | --- |
-| `tools/` | Host libraries and programs, grouped by domain; see [tools](../tools/README.md) |
+| `tools/` | Host libraries and programs, grouped by domain; see [tools](../tools/README.md). Of them only `tools/test/journal`, the register journal's test support, is a dependency of a product package: the HAL takes it, optionally, under its `test-support` feature, which only tests enable ([layer tests](../tools/test/layers/README.md#test-support)) |
 | `portable/` | Libraries bound to no chip, no vendor, no radio and no image: values and time, formats and records, the architecture's instructions and volatile access, memory and the hand-over |
 | `protocols/` | Radio and network formats, ports, cores, runtimes, host models and the HIL protocol and agent |
 | `chips/` | The hardware layers: `family/` what every chip of the family shares, `<chip>/` one chip's register model, PAC, HAL, PHY, drivers, compositions, bootstrap and application entry (`app`) |
@@ -37,7 +37,7 @@ tools/pins/{artifacts, cli}/
 tools/registers/{cli, contracts, generate, model}/
 tools/repository/{checkout, command-tree, toolchain}/
 tools/regulatory/generate/
-tools/test/{layers, ui-cases}/
+tools/test/{journal, layers, ui-cases}/
 tools/vendor/{cli, lineage, provenance}/
 portable/{aes-software, bounded, clock, cooperate, crypto, diagnostics, events,
     hand-over, hot, memory, mmio, receive-keeper, riscv, settle, sync, time,

@@ -4,12 +4,8 @@
 //! words.
 
 use oer_chips_esp32s31_pac::{self as pac, instances};
-use oer_portable_mmio::{
-    Block, HostTooSmall,
-    journal::{Answers, Journal, JournalBlock, JournalLog},
-};
-
-use oer_portable_mmio::journal::Read;
+use oer_portable_mmio::{Block, HostTooSmall, hook::Hooked};
+use oer_tools_test_journal::{Answers, JournalBlock, JournalLog, Read, Write};
 
 extern crate alloc;
 use alloc::vec::Vec;
@@ -20,29 +16,33 @@ use super::{
 };
 use crate::radio::{domain::PhyHardware, phy::restore::PhyRouteState};
 
-/// The placement of every block over one journal.
-pub struct JournalPlacement<'a, A: Answers>(core::marker::PhantomData<&'a JournalLog<A>>);
+/// A register block's placement over one memory of a journal whose test
+/// marks it with `M`.
+type Journal<'a, A, M> = Hooked<'a, JournalLog<A, M>>;
 
-impl<'a, A: Answers> PhyPlacement for JournalPlacement<'a, A> {
-    type Fe = Journal<'a, A>;
-    type WifiBb = Journal<'a, A>;
-    type WifiBbBrx = Journal<'a, A>;
-    type WifiMac = Journal<'a, A>;
+/// The placement of every block over one journal.
+pub struct JournalPlacement<'a, A: Answers, M>(core::marker::PhantomData<&'a JournalLog<A, M>>);
+
+impl<'a, A: Answers, M: Copy> PhyPlacement for JournalPlacement<'a, A, M> {
+    type Fe = Journal<'a, A, M>;
+    type WifiBb = Journal<'a, A, M>;
+    type WifiBbBrx = Journal<'a, A, M>;
+    type WifiMac = Journal<'a, A, M>;
 }
 
-impl<'a, A: Answers> RadioPlacement for JournalPlacement<'a, A> {
-    type HpClock = Journal<'a, A>;
-    type Pmu = Journal<'a, A>;
-    type ModemSyscon = Journal<'a, A>;
-    type ModemLpcon = Journal<'a, A>;
-    type LpAon = Journal<'a, A>;
-    type LpPeri = Journal<'a, A>;
-    type Tsens = Journal<'a, A>;
-    type I2c = Journal<'a, A>;
-    type I2cRam = Journal<'a, A>;
-    type ModemPwr = Journal<'a, A>;
-    type BtBb = Journal<'a, A>;
-    type ModemDatadump = Journal<'a, A>;
+impl<'a, A: Answers, M: Copy> RadioPlacement for JournalPlacement<'a, A, M> {
+    type HpClock = Journal<'a, A, M>;
+    type Pmu = Journal<'a, A, M>;
+    type ModemSyscon = Journal<'a, A, M>;
+    type ModemLpcon = Journal<'a, A, M>;
+    type LpAon = Journal<'a, A, M>;
+    type LpPeri = Journal<'a, A, M>;
+    type Tsens = Journal<'a, A, M>;
+    type I2c = Journal<'a, A, M>;
+    type I2cRam = Journal<'a, A, M>;
+    type ModemPwr = Journal<'a, A, M>;
+    type BtBb = Journal<'a, A, M>;
+    type ModemDatadump = Journal<'a, A, M>;
 }
 
 /// The memories of the blocks the PHY's parts stand over, one a block.
@@ -68,7 +68,7 @@ pub struct RadioMemories {
 
 impl RadioMemories {
     /// Add to `log` a memory for each block, every word `fill`.
-    pub fn new<A: Answers>(log: &mut JournalLog<A>, fill: u32) -> Self {
+    pub fn new<A: Answers, M: Copy>(log: &mut JournalLog<A, M>, fill: u32) -> Self {
         Self {
             bt_bb: log.block("bt_bb", instances::bt_bb::SIZE, fill),
             fe: log.block("fe", instances::fe::SIZE, fill),
@@ -92,15 +92,15 @@ impl RadioMemories {
 
 /// Lend `run` the PHY's registers over `memories` of `log`, with a fresh
 /// route state, as the radio domain lends them to the PHY's right.
-pub fn with_hardware<A: Answers, R>(
-    log: &JournalLog<A>,
+pub fn with_hardware<A: Answers, M: Copy, R>(
+    log: &JournalLog<A, M>,
     memories: RadioMemories,
-    run: impl FnOnce(&mut PhyHardware<'_, JournalPlacement<'_, A>>) -> R,
+    run: impl FnOnce(&mut PhyHardware<'_, JournalPlacement<'_, A, M>>) -> R,
 ) -> Result<R, HostTooSmall> {
     macro_rules! parts {
         ($($name:ident: $module:ident::$part:ident @ $memory:ident),* $(,)?) => {
             $(
-                let $name = pac::$module::$part::new(Block::journal(log, memories.$memory)?);
+                let $name = pac::$module::$part::new(Block::hooked(log, memories.$memory)?);
             )*
         };
     }
@@ -149,7 +149,7 @@ pub fn with_hardware<A: Answers, R>(
         phy_rx_dco_oracle: fe::PhyRxDcoOracle @ fe,
     }
     let mac_local_time =
-        crate::radio::ieee80211::registers::MacLocalTime::journal(log, memories.modem_pwr)?;
+        crate::radio::ieee80211::registers::MacLocalTime::hooked(log, memories.modem_pwr)?;
     let mut registers = RadioPhyRegisters {
         peripherals: RadioPhyParts {
             phy_agc_oracle: AgcRegisters {
@@ -274,7 +274,7 @@ impl HostIdle {
 impl HostIdle {
     /// Whether a read finds the device idle: the `earlier` reads of its
     /// status word, and the reads of it `since` the last command.
-    fn idle(self, earlier: u32, since: Option<u32>) -> bool {
+    pub(crate) fn idle(self, earlier: u32, since: Option<u32>) -> bool {
         match self {
             Self::AtFirstRead => true,
             Self::After(reads) => earlier >= reads,
@@ -298,8 +298,10 @@ pub enum PbusAnswers {
 }
 
 impl Answers for PbusAnswers {
+    fn written(&self, _: &Write) {}
+
     fn answer(&self, read: &Read<'_>) -> u32 {
-        use oer_portable_mmio::journal::Direction;
+        use oer_tools_test_journal::Direction;
         use pac::fe::{pbus_command, status_clock_force};
         if read.block != "fe" || read.offset != status_clock_force::OFFSET {
             return read.written();
@@ -327,23 +329,6 @@ impl Answers for PbusAnswers {
     }
 }
 
-/// Answers `A`, with the Wi-Fi baseband's enable read set: the PBUS work
-/// mode's pulse runs.
-#[derive(Clone, Copy, Debug)]
-pub struct WifiBasebandEnabled<A>(pub A);
-
-impl<A: Answers> Answers for WifiBasebandEnabled<A> {
-    fn answer(&self, read: &Read<'_>) -> u32 {
-        use pac::modem_syscon::wifi_bb_cfg;
-        match read.block {
-            "modem_syscon" if read.offset == wifi_bb_cfg::OFFSET => {
-                self.0.answer(read) | wifi_bb_cfg::WIFI_ENABLE_MASK
-            }
-            _ => self.0.answer(read),
-        }
-    }
-}
-
 /// PBUS's status answered as `pbus` says, every other word as `rest`.
 #[derive(Clone, Copy, Debug)]
 pub struct PbusOver<A> {
@@ -354,6 +339,8 @@ pub struct PbusOver<A> {
 }
 
 impl<A: Answers> Answers for PbusOver<A> {
+    fn written(&self, _: &Write) {}
+
     fn answer(&self, read: &Read<'_>) -> u32 {
         use pac::fe::status_clock_force;
         if read.block == "fe" && read.offset == status_clock_force::OFFSET {
@@ -384,8 +371,8 @@ pub struct PbusEnd {
 
 impl PbusEnd {
     /// Where the run of `accesses` left PBUS.
-    pub fn of(accesses: &[oer_portable_mmio::journal::Access]) -> Self {
-        use oer_portable_mmio::journal::Direction;
+    pub fn of(accesses: &[oer_tools_test_journal::Access]) -> Self {
+        use oer_tools_test_journal::Direction;
         use pac::fe::{mode, pbus_command, status_clock_force};
         let mut end = Self {
             commands: 0,
@@ -432,8 +419,8 @@ pub struct PbusCommand {
 
 impl PbusCommand {
     /// The force tests of `accesses`, in their order.
-    pub fn of(accesses: &[oer_portable_mmio::journal::Access]) -> Vec<Self> {
-        use oer_portable_mmio::journal::Direction;
+    pub fn of(accesses: &[oer_tools_test_journal::Access]) -> Vec<Self> {
+        use oer_tools_test_journal::Direction;
         use pac::fe::pbus_command as command;
         let field = |value: u32, mask: u32| (value & mask) >> mask.trailing_zeros();
         accesses
@@ -493,8 +480,8 @@ pub struct EstimatorControl {
 
 impl EstimatorControl {
     /// The control word's writes of `accesses`, in their order.
-    pub fn of(accesses: &[oer_portable_mmio::journal::Access]) -> Vec<Self> {
-        use oer_portable_mmio::journal::Direction;
+    pub fn of(accesses: &[oer_tools_test_journal::Access]) -> Vec<Self> {
+        use oer_tools_test_journal::Direction;
         use pac::fe::estimator_control as control;
         let field = |value: u32, mask: u32| (value & mask) >> mask.trailing_zeros();
         accesses
@@ -517,11 +504,11 @@ impl EstimatorControl {
 /// The values `accesses` wrote to the word at `offset` of `block`, in
 /// their order.
 fn written<'a>(
-    accesses: &'a [oer_portable_mmio::journal::Access],
+    accesses: &'a [oer_tools_test_journal::Access],
     block: &'static str,
     offset: usize,
 ) -> impl Iterator<Item = u32> + 'a {
-    use oer_portable_mmio::journal::Direction;
+    use oer_tools_test_journal::Direction;
     accesses
         .iter()
         .filter(move |access| {
@@ -532,7 +519,7 @@ fn written<'a>(
 
 /// The RX-DCO control field's writes of `accesses`, in their order: the
 /// value each write of its word left in the field.
-pub fn rx_dco_controls(accesses: &[oer_portable_mmio::journal::Access]) -> Vec<u8> {
+pub fn rx_dco_controls(accesses: &[oer_tools_test_journal::Access]) -> Vec<u8> {
     use pac::fe::control;
     let mask = control::BITS_22_23_OPAQUE_MASK;
     written(accesses, "fe", control::OFFSET)
@@ -542,7 +529,7 @@ pub fn rx_dco_controls(accesses: &[oer_portable_mmio::journal::Access]) -> Vec<u
 
 /// The power detector's first table's low byte at each write of its word
 /// in `accesses`, in their order.
-pub fn power_detector_table_lows(accesses: &[oer_portable_mmio::journal::Access]) -> Vec<u8> {
+pub fn power_detector_table_lows(accesses: &[oer_tools_test_journal::Access]) -> Vec<u8> {
     use pac::fe::power_detector_table_1 as table;
     let mask = table::BITS_0_7_OPAQUE_MASK;
     written(accesses, "fe", table::OFFSET)
@@ -552,7 +539,7 @@ pub fn power_detector_table_lows(accesses: &[oer_portable_mmio::journal::Access]
 
 /// The power detector control's calibration field (11:4) at each write of
 /// its word in `accesses`, in their order.
-pub fn power_detector_calibrations(accesses: &[oer_portable_mmio::journal::Access]) -> Vec<u8> {
+pub fn power_detector_calibrations(accesses: &[oer_tools_test_journal::Access]) -> Vec<u8> {
     use pac::fe::power_detector_control as control;
     let mask = control::BITS_4_11_OPAQUE_MASK;
     written(accesses, "fe", control::OFFSET)
@@ -572,7 +559,7 @@ pub struct ClockPairs {
 
 impl ClockPairs {
     /// The clock-force word's writes of `accesses`, in their order.
-    pub fn of(accesses: &[oer_portable_mmio::journal::Access]) -> Vec<Self> {
+    pub fn of(accesses: &[oer_tools_test_journal::Access]) -> Vec<Self> {
         use crate::types::PhyClockPair;
         use pac::fe::status_clock_force as force;
         let pair = |value: u32, mask: u32| match value & mask {
@@ -593,7 +580,7 @@ impl ClockPairs {
 /// each write of its field's word, by the generated name it holds (none
 /// for a code without one).
 pub fn rx_gain_dc_calibrations(
-    accesses: &[oer_portable_mmio::journal::Access],
+    accesses: &[oer_tools_test_journal::Access],
 ) -> Vec<Option<crate::types::PhyRxGainDcCalibration>> {
     use crate::types::PhyRxGainDcCalibration as Calibration;
     use pac::fe::rx_gain_dc_control as control;
@@ -608,7 +595,7 @@ pub fn rx_gain_dc_calibrations(
 
 /// The steps the first tone path's control word was written with, in
 /// their order: each write's negated step, negated back.
-pub fn tone_path_0_steps(accesses: &[oer_portable_mmio::journal::Access]) -> Vec<u8> {
+pub fn tone_path_0_steps(accesses: &[oer_tools_test_journal::Access]) -> Vec<u8> {
     use pac::fe::tone_path_0_control as control;
     let mask = control::NEGATED_STEP_OR_ATTENUATION_MASK;
     written(accesses, "fe", control::OFFSET)
@@ -619,8 +606,8 @@ pub fn tone_path_0_steps(accesses: &[oer_portable_mmio::journal::Access]) -> Vec
 /// Whether `access` reaches the first tone path's control word, and in
 /// which direction: none for an access of another word.
 pub fn tone_path_0_control(
-    access: &oer_portable_mmio::journal::Access,
-) -> Option<oer_portable_mmio::journal::Direction> {
+    access: &oer_tools_test_journal::Access,
+) -> Option<oer_tools_test_journal::Direction> {
     use pac::fe::tone_path_0_control as control;
     (access.block == "fe" && access.offset == control::OFFSET).then_some(access.direction)
 }
@@ -638,7 +625,7 @@ pub struct IqCorrectionModes {
 
 impl IqCorrectionModes {
     /// The modes `accesses` left.
-    pub fn of(accesses: &[oer_portable_mmio::journal::Access]) -> Self {
+    pub fn of(accesses: &[oer_tools_test_journal::Access]) -> Self {
         use pac::fe::{iq_correction_aux as tx, iq_correction_control as rx};
         let both = |value: u32, mask: u32| value & mask == mask;
         Self {
@@ -671,7 +658,7 @@ pub struct RxGainLimits {
 
 impl RxGainLimits {
     /// The limits `accesses` left.
-    pub fn of(accesses: &[oer_portable_mmio::journal::Access]) -> Self {
+    pub fn of(accesses: &[oer_tools_test_journal::Access]) -> Self {
         use pac::wifi_bb::{agc_shared_control as shared, rx_gain_limit_control as limit};
         let field = |value: u32, mask: u32| ((value & mask) >> mask.trailing_zeros()) as u8;
         Self {
@@ -712,8 +699,8 @@ pub struct GroupBoundaryWrite {
 
 impl PbusTableEntry {
     /// The entries the run of `accesses` published, in their order.
-    pub fn of(accesses: &[oer_portable_mmio::journal::Access]) -> Vec<Self> {
-        use oer_portable_mmio::journal::Direction;
+    pub fn of(accesses: &[oer_tools_test_journal::Access]) -> Vec<Self> {
+        use oer_tools_test_journal::Direction;
         use pac::fe::{data_0, group_boundary as boundary, memory_command as command};
         let field = |value: u32, mask: u32| (value & mask) >> mask.trailing_zeros();
         // Every field read here is eight bits wide: its low byte is all of it.
@@ -782,12 +769,12 @@ pub struct FrequencyMemoryWrite {
 impl FrequencyMemoryWrite {
     /// The memory writes of `accesses`, in their order: each write of the
     /// control word with its write pulse set.
-    pub fn of(accesses: &[oer_portable_mmio::journal::Access]) -> Vec<Self> {
+    pub fn of(accesses: &[oer_tools_test_journal::Access]) -> Vec<Self> {
         use crate::radio::phy::frequency::FrequencyMemoryAddress;
-        use oer_portable_mmio::journal::Direction;
+        use oer_tools_test_journal::Direction;
         use pac::fe::{frequency_control as control, frequency_memory_data as memory};
         let field = |value: u32, mask: u32| (value & mask) >> mask.trailing_zeros();
-        let pulse = |access: &&oer_portable_mmio::journal::Access| {
+        let pulse = |access: &&oer_tools_test_journal::Access| {
             access.offset == control::OFFSET && access.value & control::MEMORY_WRITE_PULSE_MASK != 0
         };
         let written: Vec<_> = accesses
@@ -826,8 +813,8 @@ impl FrequencyMemoryWrite {
 /// The frequency indices the channel switches of `accesses` started, in
 /// their order: each write of the frequency control word with its switch
 /// pulse set.
-pub fn channel_switches(accesses: &[oer_portable_mmio::journal::Access]) -> Vec<u8> {
-    use oer_portable_mmio::journal::Direction;
+pub fn channel_switches(accesses: &[oer_tools_test_journal::Access]) -> Vec<u8> {
+    use oer_tools_test_journal::Direction;
     use pac::fe::frequency_control as control;
     accesses
         .iter()
@@ -849,8 +836,8 @@ pub fn channel_switches(accesses: &[oer_portable_mmio::journal::Access]) -> Vec<
 
 /// The channel index the last write of the frequency control word in
 /// `accesses` left, none without such a write.
-pub fn last_channel_index(accesses: &[oer_portable_mmio::journal::Access]) -> Option<u8> {
-    use oer_portable_mmio::journal::Direction;
+pub fn last_channel_index(accesses: &[oer_tools_test_journal::Access]) -> Option<u8> {
+    use oer_tools_test_journal::Direction;
     use pac::fe::frequency_control as control;
     accesses
         .iter()
@@ -867,17 +854,6 @@ pub fn last_channel_index(accesses: &[oer_portable_mmio::journal::Access]) -> Op
             )
             .ok()
         })
-}
-
-/// The accesses of `accesses` to the group-boundary words, in their order.
-pub fn group_boundary_accesses(
-    accesses: &[oer_portable_mmio::journal::Access],
-) -> Vec<oer_portable_mmio::journal::Access> {
-    accesses
-        .iter()
-        .filter(|access| access.block == "fe" && is_group_boundary(access.offset))
-        .copied()
-        .collect()
 }
 
 /// Whether `offset` in the FE block is one of the group-boundary words.
@@ -899,8 +875,8 @@ pub struct HostEnd {
 
 impl HostEnd {
     /// Where the run of `accesses` left the master's hosts.
-    pub fn of(accesses: &[oer_portable_mmio::journal::Access]) -> Self {
-        use oer_portable_mmio::journal::Direction;
+    pub fn of(accesses: &[oer_tools_test_journal::Access]) -> Self {
+        use oer_tools_test_journal::Direction;
         use pac::i2c_ana_mst::{i2c0_ctrl, i2c1_ctrl};
         let busy = |offset| match offset {
             i2c0_ctrl::OFFSET => Some(i2c0_ctrl::I2C0_BUSY_MASK),
@@ -982,8 +958,10 @@ impl<F: Fn(crate::radio::phy::i2c::Address) -> Option<u8>> HostAnswers<F> {
 }
 
 impl<F: Fn(crate::radio::phy::i2c::Address) -> Option<u8>> Answers for HostAnswers<F> {
+    fn written(&self, _: &Write) {}
+
     fn answer(&self, read: &Read<'_>) -> u32 {
-        use oer_portable_mmio::journal::Direction;
+        use oer_tools_test_journal::Direction;
         use pac::i2c_ana_mst::{i2c0_ctrl, i2c1_ctrl};
         let commands = || {
             read.history()
@@ -1040,9 +1018,9 @@ pub struct AnalogCommand {
 impl AnalogCommand {
     /// The commands of `accesses`, in their order: each write of a host's
     /// control word.
-    pub fn of(accesses: &[oer_portable_mmio::journal::Access]) -> Vec<Self> {
+    pub fn of(accesses: &[oer_tools_test_journal::Access]) -> Vec<Self> {
         use crate::radio::phy::i2c::Host;
-        use oer_portable_mmio::journal::Direction;
+        use oer_tools_test_journal::Direction;
         use pac::i2c_ana_mst::{dictionaries::ReadWrite, i2c0_ctrl, i2c1_ctrl};
         accesses
             .iter()
@@ -1153,9 +1131,11 @@ impl<G: Fn(crate::radio::phy::i2c::Address, u32) -> Option<u8>> CountedHostAnswe
 }
 
 impl<G: Fn(crate::radio::phy::i2c::Address, u32) -> Option<u8>> Answers for CountedHostAnswers<G> {
+    fn written(&self, _: &Write) {}
+
     fn answer(&self, read: &Read<'_>) -> u32 {
         use crate::radio::phy::i2c::Host;
-        use oer_portable_mmio::journal::Direction;
+        use oer_tools_test_journal::Direction;
         use pac::i2c_ana_mst::{dictionaries::ReadWrite, i2c0_ctrl, i2c1_ctrl};
         let host_of = |offset| match offset {
             i2c0_ctrl::OFFSET => Some(Host::Host0),
@@ -1193,6 +1173,8 @@ impl<G: Fn(crate::radio::phy::i2c::Address, u32) -> Option<u8>> Answers for Coun
 }
 
 impl<F: Fn(crate::radio::phy::i2c::Address) -> Option<u8>> Answers for ReadyAtOnce<F> {
+    fn written(&self, _: &Write) {}
+
     fn answer(&self, read: &Read<'_>) -> u32 {
         use pac::{
             fe::frequency_parameter_1_status as frequency,
@@ -1239,6 +1221,8 @@ pub struct FrequencyAnswers<A> {
 }
 
 impl<A: Answers> Answers for FrequencyAnswers<A> {
+    fn written(&self, _: &Write) {}
+
     fn answer(&self, read: &Read<'_>) -> u32 {
         use pac::fe::{frequency_control, frequency_parameter_1_status as status};
         if read.block != "fe" || read.offset != status::OFFSET {
@@ -1255,7 +1239,7 @@ impl<A: Answers> Answers for FrequencyAnswers<A> {
                     .filter(|access| {
                         access.block == "fe"
                             && access.offset == frequency_control::OFFSET
-                            && access.direction == oer_portable_mmio::journal::Direction::Write
+                            && access.direction == oer_tools_test_journal::Direction::Write
                             && access.value & frequency_control::CHANNEL_SWITCH_PULSE_MASK != 0
                     })
                     .count()
@@ -1282,6 +1266,8 @@ pub struct SensorCode<A> {
 }
 
 impl<A: Answers> Answers for SensorCode<A> {
+    fn written(&self, _: &Write) {}
+
     fn answer(&self, read: &Read<'_>) -> u32 {
         use pac::tsens::ctrl;
         if read.block == "lp_tsens" && read.offset == ctrl::OFFSET {
@@ -1397,8 +1383,8 @@ pub struct EstimatorReads {
 
 impl EstimatorReads {
     /// What the run of `accesses` asked of the estimator.
-    pub fn of(accesses: &[oer_portable_mmio::journal::Access]) -> Self {
-        use oer_portable_mmio::journal::Direction;
+    pub fn of(accesses: &[oer_tools_test_journal::Access]) -> Self {
+        use oer_tools_test_journal::Direction;
         use pac::fe::{
             dc_i_accumulator, estimator_ready_status, signal_power_sum_i, word_08d0_opaque,
         };
@@ -1434,6 +1420,8 @@ pub struct BbResults<A> {
 }
 
 impl<A: Answers> Answers for BbResults<A> {
+    fn written(&self, _: &Write) {}
+
     fn answer(&self, read: &Read<'_>) -> u32 {
         use pac::fe::read_result_0 as result;
         if read.block != "fe" || read.offset != result::OFFSET {
@@ -1460,6 +1448,8 @@ pub struct DcFrom<A> {
 }
 
 impl<A: Answers> Answers for DcFrom<A> {
+    fn written(&self, _: &Write) {}
+
     fn answer(&self, read: &Read<'_>) -> u32 {
         use pac::fe::{dc_i_accumulator, dc_q_accumulator, power_accumulator};
         let [i, q, power] = self.dc;
@@ -1486,8 +1476,10 @@ pub struct ActiveFrom<A> {
 }
 
 impl<A: Answers> Answers for ActiveFrom<A> {
+    fn written(&self, _: &Write) {}
+
     fn answer(&self, read: &Read<'_>) -> u32 {
-        use oer_portable_mmio::journal::Direction;
+        use oer_tools_test_journal::Direction;
         use pac::fe::{dc_i_accumulator, word_08d0_opaque};
         let answer = self.rest.answer(read);
         if read.block != "fe" || read.offset != word_08d0_opaque::OFFSET {
@@ -1523,6 +1515,8 @@ pub struct DcByLevel<A> {
 }
 
 impl<A: Answers> Answers for DcByLevel<A> {
+    fn written(&self, _: &Write) {}
+
     fn answer(&self, read: &Read<'_>) -> u32 {
         use crate::radio::phy::pbus::{ForceTest, PbusPath, PbusPoint, Selector};
         use pac::fe::{dc_i_accumulator, dc_q_accumulator, power_accumulator};
@@ -1576,6 +1570,8 @@ pub struct DcByCodes<A> {
 }
 
 impl<A: Answers> Answers for DcByCodes<A> {
+    fn written(&self, _: &Write) {}
+
     fn answer(&self, read: &Read<'_>) -> u32 {
         use crate::radio::phy::pbus::{ForceTest, PbusPath, PbusPoint, Selector};
         use pac::fe::{dc_i_accumulator, dc_q_accumulator};
@@ -1610,6 +1606,8 @@ impl<A: Answers> Answers for DcByCodes<A> {
 }
 
 impl<A: Answers> Answers for EstimatorAnswers<A> {
+    fn written(&self, _: &Write) {}
+
     fn answer(&self, read: &Read<'_>) -> u32 {
         use pac::fe::{
             dc_i_accumulator, dc_q_accumulator, estimator_control, estimator_ready_status,
@@ -1693,6 +1691,8 @@ pub struct SarAnswers<A, S = fn(u32) -> u16> {
 }
 
 impl<A: Answers, S: Fn(u32) -> u16> Answers for SarAnswers<A, S> {
+    fn written(&self, _: &Write) {}
+
     fn answer(&self, read: &Read<'_>) -> u32 {
         use pac::fe::{
             power_detector_control, power_detector_sar_control_status as status,
@@ -1738,6 +1738,8 @@ pub struct TxDcAnswers<A, C = fn(u32) -> [bool; 2]> {
 }
 
 impl<A: Answers, C: Fn(u32) -> [bool; 2]> Answers for TxDcAnswers<A, C> {
+    fn written(&self, _: &Write) {}
+
     fn answer(&self, read: &Read<'_>) -> u32 {
         use pac::fe::tx_dc_measurement_control_status as word;
         if read.block != "fe" || read.offset != word::OFFSET {
@@ -1772,6 +1774,8 @@ pub struct BasebandFirstResult<A> {
 }
 
 impl<A: Answers> Answers for BasebandFirstResult<A> {
+    fn written(&self, _: &Write) {}
+
     fn answer(&self, read: &Read<'_>) -> u32 {
         use pac::fe::read_result_0 as result;
         if read.block != "fe" || read.offset != result::OFFSET {
@@ -1795,6 +1799,8 @@ pub struct DcoSamples<A, S> {
 }
 
 impl<A: Answers, S: Fn([u16; 2]) -> u16> Answers for DcoSamples<A, S> {
+    fn written(&self, _: &Write) {}
+
     fn answer(&self, read: &Read<'_>) -> u32 {
         use crate::radio::phy::pbus::{ForceTest, PbusPath, PbusPoint, Selector};
         use pac::fe::power_detector_sar_result as result;
@@ -1874,8 +1880,8 @@ pub enum TransmitEvent {
 
 impl TransmitEvent {
     /// The transmit events of `accesses`, in their order.
-    pub fn of(accesses: &[oer_portable_mmio::journal::Access]) -> Vec<Self> {
-        use oer_portable_mmio::journal::Direction;
+    pub fn of(accesses: &[oer_tools_test_journal::Access]) -> Vec<Self> {
+        use oer_tools_test_journal::Direction;
         use pac::fe::{
             front_end_and_tone_stop_control as stop, mode, power_detector_control as control,
             power_detector_reference as reference, power_detector_sar_control_status as status,
@@ -1971,8 +1977,8 @@ pub enum ToneEvent {
 
 impl ToneEvent {
     /// The tone events of `accesses`, in their order.
-    pub fn of(accesses: &[oer_portable_mmio::journal::Access]) -> Vec<Self> {
-        use oer_portable_mmio::journal::Direction;
+    pub fn of(accesses: &[oer_tools_test_journal::Access]) -> Vec<Self> {
+        use oer_tools_test_journal::Direction;
         use pac::fe::{
             dac_scale_control as dac, front_end_and_tone_stop_control as stop,
             tone_path_0_control as path_0, tone_path_1_control as path_1,
@@ -2045,8 +2051,8 @@ pub enum IqEvent {
 
 impl IqEvent {
     /// The IQ events of `accesses`, in their order.
-    pub fn of(accesses: &[oer_portable_mmio::journal::Access]) -> Vec<Self> {
-        use oer_portable_mmio::journal::Direction;
+    pub fn of(accesses: &[oer_tools_test_journal::Access]) -> Vec<Self> {
+        use oer_tools_test_journal::Direction;
         use pac::fe::{
             iq_correction_aux as tx, iq_correction_control as rx, tone_path_0_control as path,
         };
