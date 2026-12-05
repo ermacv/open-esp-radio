@@ -274,7 +274,7 @@ impl HostIdle {
 impl HostIdle {
     /// Whether a read finds the device idle: the `earlier` reads of its
     /// status word, and the reads of it `since` the last command.
-    fn idle(self, earlier: u32, since: Option<u32>) -> bool {
+    pub(crate) fn idle(self, earlier: u32, since: Option<u32>) -> bool {
         match self {
             Self::AtFirstRead => true,
             Self::After(reads) => earlier >= reads,
@@ -325,25 +325,6 @@ impl Answers for PbusAnswers {
             read.written() & !status_clock_force::BUSY_MASK
         } else {
             read.written() | status_clock_force::BUSY_MASK
-        }
-    }
-}
-
-/// Answers `A`, with the Wi-Fi baseband's enable read set: the PBUS work
-/// mode's pulse runs.
-#[derive(Clone, Copy, Debug)]
-pub struct WifiBasebandEnabled<A>(pub A);
-
-impl<A: Answers> Answers for WifiBasebandEnabled<A> {
-    fn written(&self, _: &Write) {}
-
-    fn answer(&self, read: &Read<'_>) -> u32 {
-        use pac::modem_syscon::wifi_bb_cfg;
-        match read.block {
-            "modem_syscon" if read.offset == wifi_bb_cfg::OFFSET => {
-                self.0.answer(read) | wifi_bb_cfg::WIFI_ENABLE_MASK
-            }
-            _ => self.0.answer(read),
         }
     }
 }
@@ -873,17 +854,6 @@ pub fn last_channel_index(accesses: &[oer_tools_test_journal::Access]) -> Option
             )
             .ok()
         })
-}
-
-/// The accesses of `accesses` to the group-boundary words, in their order.
-pub fn group_boundary_accesses(
-    accesses: &[oer_tools_test_journal::Access],
-) -> Vec<oer_tools_test_journal::Access> {
-    accesses
-        .iter()
-        .filter(|access| access.block == "fe" && is_group_boundary(access.offset))
-        .copied()
-        .collect()
 }
 
 /// Whether `offset` in the FE block is one of the group-boundary words.

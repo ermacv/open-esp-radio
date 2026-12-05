@@ -150,6 +150,9 @@ pub mod record;
 
 mod size_limits;
 
+#[cfg(test)]
+mod journal_runs;
+
 /// Vendor RF-calibration version stamped into calibration caches.
 pub use analog::rfpll::phy_get_rf_cal_version;
 // Value results of registration children that protocol reports and hardware

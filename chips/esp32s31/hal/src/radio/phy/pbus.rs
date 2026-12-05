@@ -11,6 +11,9 @@ pub use oer_chips_esp32s31_pac::fe::pbus_command::Selector;
 
 pub mod ops;
 
+#[cfg(any(test, feature = "test-support"))]
+pub mod model;
+
 /// The path a command takes in its group: the register model's names, the
 /// two the vendor's debug printer exercises. Their meaning is not
 /// established; the values are cited configuration.

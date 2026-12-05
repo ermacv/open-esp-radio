@@ -16,6 +16,8 @@ pub mod iq_estimator;
 
 pub mod memory;
 
+#[cfg(any(test, feature = "test-support"))]
+pub mod devices;
 pub mod pbus;
 
 /// The PHY's own power, enable and reset fields, written off by the
