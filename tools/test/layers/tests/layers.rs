@@ -3314,6 +3314,14 @@ fn portable_reaches_a_protocol_or_a_chip(from: &Member, to: &Member) -> bool {
         && ((!embassy && to.path.starts_with("protocols/")) || to.path.starts_with("chips/"))
 }
 
+/// A package that is no host tool depends on no host tool (role `Tool`,
+/// `hil/scenarios/*` among them) through a normal dependency: so what a host
+/// tool takes, test support and a dependency's `test-support` among it,
+/// reaches no image and no library build of a product package.
+fn product_reaches_a_tool(from: &Member, to: &Member) -> bool {
+    role(&to.path) == Some(Role::Tool) && role(&from.path) != Some(Role::Tool)
+}
+
 /// Nothing depends on an image or on a program of `tools/` (a package with a
 /// binary target) through a normal dependency.
 const NO_EDGE_ON_AN_IMAGE_OR_PROGRAM: &[Deviation] = &[];
@@ -3325,6 +3333,45 @@ const FAMILY_BELOW_THE_CHIPS: &[Deviation] = &[];
 /// `portable` depends on no protocol and no chip; `portable/embassy` alone
 /// adapts protocol boundaries.
 const PORTABLE_BELOW_THE_PROTOCOLS: &[Deviation] = &[];
+
+#[test]
+fn no_product_package_reaches_a_host_tool() {
+    let found = forbidden_edges(&workspace_members(), product_reaches_a_tool);
+    assert!(found.is_empty(), "{found:?}");
+}
+
+#[test]
+fn the_tool_rule_refuses_an_edge_from_a_product_and_takes_one_between_tools() {
+    let member = |path: &str, dependencies: &[&str]| Member {
+        path: path.to_owned(),
+        name: path.to_owned(),
+        executable: false,
+        dependencies: dependencies.iter().map(|name| (*name).to_owned()).collect(),
+        build_dependencies: BTreeSet::new(),
+    };
+    let tool = "tools/analysis/vendor-run";
+    let members = [
+        member(tool, &["tools/test/journal", "tools/analysis/elf"]),
+        member("tools/analysis/elf", &[]),
+        member("hil/scenarios/aes", &["tools/analysis/elf"]),
+        member("chips/esp32s31/hal", &["tools/test/journal", tool]),
+        member("portable/time", &["tools/analysis/elf"]),
+        member("tools/test/journal", &["tools/analysis/elf"]),
+        member("examples/wifi-station", &["hil/scenarios/aes"]),
+    ];
+    assert_eq!(
+        forbidden_edges(&members, product_reaches_a_tool),
+        BTreeSet::from(
+            [
+                ("chips/esp32s31/hal", tool),
+                ("portable/time", "tools/analysis/elf"),
+                ("tools/test/journal", "tools/analysis/elf"),
+                ("examples/wifi-station", "hil/scenarios/aes"),
+            ]
+            .map(|(from, to)| (from.to_owned(), to.to_owned()))
+        )
+    );
+}
 
 #[test]
 fn no_normal_edge_reaches_an_image_or_a_program() {

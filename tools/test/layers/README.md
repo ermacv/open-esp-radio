@@ -94,6 +94,13 @@ member's manifest:
   the hooked placement. `the_hals_host_constructors_are_reached_only_by_tests`
   passes over the host tools for the same reason.
 
+`no_product_package_reaches_a_host_tool`: a package whose role is not
+`Tool` has no normal dependency on one of role `Tool` (`tools/*` and
+`hil/scenarios/*`), so what a host tool takes reaches no product package;
+`the_tool_rule_refuses_an_edge_from_a_product_and_takes_one_between_tools`
+holds the refused edges (from a chip package, a portable package, test
+support and an example) and the accepted ones (between tools).
+
 So no image and no library build of a product package reaches test
 support. `a_test_support_edge_or_feature_outside_tests_is_refused` holds
 the refused manifests: a required edge, an edge from another package, an

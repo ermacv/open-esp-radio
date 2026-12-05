@@ -385,25 +385,6 @@ fn a_difference_names_the_step_it_lies_in_and_labels_are_not_entries() {
 }
 
 #[test]
-fn a_journal_gives_the_placed_region_that_holds_an_address() {
-    let mut log = JournalLog::new(AsWritten);
-    let low = Region::new("low", 0x6000_0000, 0x10);
-    let high = Region::new("high", 0x6000_0100, 8);
-    log.block(low, 0);
-    log.block(high, 0);
-    // Each region's first and last byte; the byte past each; below both.
-    assert_eq!(log.region_at(0x6000_0000), Some(low));
-    assert_eq!(log.region_at(0x6000_000f), Some(low));
-    assert_eq!(log.region_at(0x6000_0010), None);
-    assert_eq!(log.region_at(0x6000_0100), Some(high));
-    assert_eq!(log.region_at(0x6000_0107), Some(high));
-    assert_eq!(log.region_at(0x6000_0108), None);
-    assert_eq!(log.region_at(0x5fff_ffff), None);
-    // A region not placed is not given.
-    assert_eq!(JournalLog::new(AsWritten).region_at(0x6000_0000), None);
-}
-
-#[test]
 fn a_journal_gives_the_memory_and_offset_that_hold_an_address() {
     let mut log = JournalLog::new(AsWritten);
     let low = log.block(Region::new("low", 0x6000_0000, 0x10), 0);
@@ -411,9 +392,14 @@ fn a_journal_gives_the_memory_and_offset_that_hold_an_address() {
     assert_eq!(log.block_at(0x6000_0000), Some((low, 0)));
     assert_eq!(log.block_at(0x6000_000f), Some((low, 0xf)));
     assert_eq!(log.block_at(0x6000_0010), None);
+    // Each memory's first and last byte; the byte past each; below both.
+    assert_eq!(log.block_at(0x6000_0100), Some((high, 0)));
     assert_eq!(log.block_at(0x6000_0104), Some((high, 4)));
+    assert_eq!(log.block_at(0x6000_0107), Some((high, 7)));
     assert_eq!(log.block_at(0x6000_0108), None);
     assert_eq!(log.block_at(0x5fff_ffff), None);
+    // A journal with no memory placed gives none.
+    assert_eq!(JournalLog::new(AsWritten).block_at(0x6000_0000), None);
     // An access by the memory found reaches the word at that offset.
     log.store(high, 4, 7);
     assert_eq!(log.word(Region::new("high", 0x6000_0100, 8), 4), Some(7));

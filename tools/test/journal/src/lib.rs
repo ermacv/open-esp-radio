@@ -106,14 +106,6 @@ impl Region {
     pub const fn bytes(self) -> usize {
         self.bytes
     }
-
-    /// Whether `address` lies in it.
-    const fn holds(self, address: usize) -> bool {
-        match address.checked_sub(self.base) {
-            Some(offset) => offset < self.bytes,
-            None => false,
-        }
-    }
 }
 
 /// The region of a memory a journal does not hold: a [`JournalBlock`] of
@@ -427,15 +419,6 @@ impl<A: Answers, M: Copy> JournalLog<A, M> {
             .iter()
             .find(|memory| memory.region == region)?;
         memory.words.get(offset / 4).map(|word| word.value.get())
-    }
-
-    /// The placed region that holds `address`; none where no memory of the
-    /// journal stands.
-    pub fn region_at(&self, address: usize) -> Option<Region> {
-        self.memories
-            .iter()
-            .map(|memory| memory.region)
-            .find(|region| region.holds(address))
     }
 
     /// The memory that holds `address`, with the address's byte offset in
