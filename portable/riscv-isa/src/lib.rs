@@ -664,6 +664,8 @@ mod tests {
         }
         assert_eq!(Name::B.implies(), names(&[Name::Zba, Name::Zbb, Name::Zbs]));
         assert_eq!(Name::Zcmt.implies(), names(&[Name::Zca, Name::Zicsr]));
+        // Adding a name a set has leaves the set as it was.
+        assert_eq!(names(&[Name::M]).with(Name::M), names(&[Name::M]));
         assert!(names(&[Name::M, Name::A]).includes(names(&[Name::A])));
         assert!(!names(&[Name::M]).includes(names(&[Name::M, Name::A])));
         assert!(names(&[Name::Zba, Name::M]).iter().eq([Name::M, Name::Zba]));
