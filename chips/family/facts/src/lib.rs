@@ -167,6 +167,10 @@ pub struct Facts {
     /// `rv32imafc_zicsr_zifencei`: the RV32I base, its single-letter
     /// extensions and its multi-letter ones, each after `_`.
     pub isa: String,
+    /// The harts' non-standard extensions beside [`Facts::isa`], by the
+    /// names the vendor's toolchain gives them (`xesploop`): facts of the
+    /// hart that no tool of ours decodes.
+    pub vendor_extensions: Vec<String>,
     /// The Rust target triple of its firmware: a bare-metal RV32 target
     /// whose single-letter extensions the harts' ISA holds.
     pub rust_target: String,
@@ -228,6 +232,7 @@ struct Stated {
     id: String,
     family: String,
     isa: String,
+    vendor_extensions: Vec<String>,
     rust_target: String,
     boot: Boot,
     espflash_chip: String,
@@ -440,6 +445,7 @@ impl Facts {
             id: stated.id,
             family: stated.family,
             isa: stated.isa,
+            vendor_extensions: stated.vendor_extensions,
             rust_target: stated.rust_target,
             boot: stated.boot,
             espflash_chip: stated.espflash_chip,
@@ -482,6 +488,19 @@ impl Facts {
         let Some(harts) = single_letter_extensions(&self.isa) else {
             return Err(format!("names invalid ISA `{}`", self.isa).into());
         };
+        if let Some(name) = self.vendor_extensions.iter().find(|name| {
+            !(name.len() > 1
+                && name.starts_with('x')
+                && name
+                    .chars()
+                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit()))
+        }) {
+            return Err(format!(
+                "names vendor extension `{name}`: a non-standard extension is `x` and lowercase \
+                 letters or digits"
+            )
+            .into());
+        }
         let target = self
             .rust_target
             .strip_prefix("riscv32")
@@ -671,7 +690,7 @@ pub(crate) mod tests {
     }
 
     const CHIP: &str = "id = 'chip-x'\nobserved-functions = []\nfamily = 'f'\nisa = 'rv32imac'\n\
-        rust-target = 'riscv32imac-unknown-none-elf'\nboot = 'staged'\nespflash-chip = 'x'\n\
+        vendor-extensions = []\nrust-target = 'riscv32imac-unknown-none-elf'\nboot = 'staged'\nespflash-chip = 'x'\n\
         revisions = []\n[properties]\nwifi-bands = []\nbluetooth = []\nieee802154 = false\n\
         cores = 1\n";
 
@@ -1082,6 +1101,22 @@ pub(crate) mod tests {
                 "{why}: {error}"
             );
         }
+        for name in ["espv", "x", "xEspv", "x_espv"] {
+            let wrong = CHIP.replace(
+                "vendor-extensions = []",
+                &format!("vendor-extensions = ['{name}']"),
+            );
+            let error = facts(&wrong).expect_err(name);
+            assert!(
+                error.to_string().contains("vendor extension"),
+                "{name}: {error}"
+            );
+        }
+        let named = CHIP.replace(
+            "vendor-extensions = []",
+            "vendor-extensions = ['xesploop', 'xespv']",
+        );
+        assert!(facts(&named).is_ok());
         for isa in [
             "rv64imac",
             "rv32mac",

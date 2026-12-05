@@ -9,18 +9,30 @@ id = "esp32s31"
 extends = ["../../family/facts/layers/isa/rv32imafc.toml", "../../family/facts/layers/family.toml"]
 espflash-chip = "esp32s31"
 
-# The ISA of the HP harts: only what a source names.
+# The ISA of the HP harts and their non-standard extensions.
+# SOURCE: the vendor SDK, pinned ESP-IDF 4d80c1b2,
+# `components/soc/project_include.cmake`: the S31's `-march` is
+# `rv32imafcb`, then `_zicsr_zifencei`, then `_zcb_zcmp_zcmt` (a chip with
+# `SOC_CPU_HAS_ZC_EXTENSIONS` and without `SOC_CPU_ZCMP_WORKAROUND`), then
+# `_xesploop` (`SOC_CPU_HAS_HWLOOP`) and `_xespv` (`SOC_CPU_HAS_PIE`);
+# `components/soc/esp32s31/include/soc/soc_caps.h` sets
+# `SOC_CPU_HAS_ZC_EXTENSIONS`, `SOC_CPU_HAS_HWLOOP` and `SOC_CPU_HAS_PIE`
+# and no `SOC_CPU_ZCMP_WORKAROUND`.
 # SOURCE: ESP32-S31 Series Datasheet, Pre-release v0.6 (2026-11-20),
 # section 4.1.1.1 "High-Performance CPU", feature list: "RV32IMAFC ISA",
-# "Zc extensions (Zcb, Zcmp, and Zcmt)".
-# SOURCE: the pinned ROM ELF (`rom-rev0.toml`), `Tag_RISCV_arch` of its
-# `.riscv.attributes`: `rv32i2p1_m2p0_a2p1_f2p2_c2p0_zicsr2p0_zifencei2p0`
-# (Zicsr and Zifencei).
-# The same list's "Zb extensions" names no member, so no `zb...` token
-# stands until a source names them. Its custom XespV and XespLoop are no
-# standard extension and no tool decodes them: they are left to the task
-# that first reads them.
-isa = "rv32imafc_zicsr_zifencei_zcb_zcmp_zcmt"
+# "Zc extensions (Zcb, Zcmp, and Zcmt)", "Zb extensions", "Custom AI and
+# DSP extension (XespV)", "Custom hardware loop instructions (XespLoop)".
+# SOURCE: the vendor's UDP receiver built from that SDK and run on our
+# stand (notes `research/vendor-udp-rx.md`, evidence
+# `vendor-udp-rx/eb6e7b593/oer_wifi_udp_rx_peer.elf`), `Tag_RISCV_arch`:
+# `rv32i2p1_m2p0_a2p1_f2p2_c2p0_b1p0_zicsr2p0_zifencei2p0_zmmul1p0_`
+# `zaamo1p0_zalrsc1p0_zca1p0_zcb1p0_zcf1p0_zcmp1p0_zcmt1p0_zba1p0_zbb1p0_`
+# `zbs1p0_xesploop1p0_xespv2p2`: its B is Zba, Zbb and Zbs.
+# SOURCE: the pinned ROM ELF (`rom-rev0.toml`), `Tag_RISCV_arch`:
+# `rv32i2p1_m2p0_a2p1_f2p2_c2p0_zicsr2p0_zifencei2p0`.
+isa = "rv32imafc_zicsr_zifencei_zba_zbb_zbs_zcb_zcmp_zcmt"
+# The same sources as `isa`.
+vendor-extensions = ["xesploop", "xespv"]
 revisions = ["rev0"]
 
 # Current startup policy: keep the XTAL frequency used after the bootloader.
