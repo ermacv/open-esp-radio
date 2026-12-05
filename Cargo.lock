@@ -2558,6 +2558,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "oer-tools-analysis-riscv-execute"
+version = "0.1.0"
+dependencies = [
+ "oer-tools-analysis-riscv-decode",
+ "rv-asm",
+]
+
+[[package]]
 name = "oer-tools-analysis-riscv-lift"
 version = "0.1.0"
 dependencies = [
