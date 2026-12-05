@@ -1,0 +1,272 @@
+use super::*;
+use oer_tools_test_journal::Width;
+
+const STATUS: Region = Region::new("status", 0x1000, 0x100);
+
+fn read(offset: usize, value: u32) -> Entry<Mark> {
+    Entry::Access(Access {
+        region: STATUS,
+        offset,
+        width: Width::Word,
+        direction: Direction::Read,
+        value,
+    })
+}
+
+fn write(offset: usize, value: u32) -> Entry<Mark> {
+    Entry::Access(Access {
+        direction: Direction::Write,
+        ..match read(offset, value) {
+            Entry::Access(access) => access,
+            Entry::Mark(_) => unreachable!(),
+        }
+    })
+}
+
+fn entries(view: &[Viewed]) -> Vec<Planed> {
+    view.iter().map(|viewed| viewed.entry).collect()
+}
+
+fn accessed(entry: Entry<Mark>) -> Planed {
+    match entry {
+        Entry::Access(access) => Planed::Access(access),
+        Entry::Mark(_) => unreachable!(),
+    }
+}
+
+const WORD: Word = Word {
+    region: STATUS,
+    offset: 8,
+};
+
+#[test]
+fn our_poll_keeps_its_first_read_and_counts_the_rest_as_its_wait_s_samples() {
+    let record = [
+        write(4, 1),
+        Entry::Mark(Mark::Settle(20)),
+        read(8, 0x8000_0000),
+        read(8, 0x8000_0000),
+        read(8, 0),
+        Entry::Mark(Mark::Polled {
+            reads: 3,
+            ready: true,
+        }),
+        write(4, 0),
+    ];
+    let view = view(&record);
+    assert_eq!(
+        entries(&view),
+        [
+            accessed(write(4, 1)),
+            accessed(read(8, 0x8000_0000)),
+            Planed::Time(Time::Wait {
+                word: WORD,
+                bound: Some(20),
+                ended: Ended::Ready
+            }),
+            accessed(write(4, 0)),
+        ]
+    );
+    // The wait stands at its first read, with every read of the poll.
+    assert_eq!((view[2].at, view[2].samples), (2, 3));
+    assert_eq!(view[3].at, 6);
+}
+
+#[test]
+fn a_poll_that_runs_out_ends_so_and_another_word_read_in_it_stays_an_access() {
+    let record = [
+        Entry::Mark(Mark::Settle(20)),
+        read(8, 1),
+        read(12, 7),
+        read(8, 1),
+        Entry::Mark(Mark::Polled {
+            reads: 2,
+            ready: false,
+        }),
+    ];
+    assert_eq!(
+        entries(&view(&record)),
+        [
+            accessed(read(8, 1)),
+            Planed::Time(Time::Wait {
+                word: WORD,
+                bound: Some(20),
+                ended: Ended::RanOut
+            }),
+            accessed(read(12, 7)),
+        ]
+    );
+}
+
+#[test]
+fn a_settle_no_poll_ends_is_a_hold_and_so_is_the_vendor_s_delay() {
+    let record = [
+        Entry::Mark(Mark::Settle(1)),
+        write(0, 1),
+        Entry::Mark(Mark::Settle(2)),
+        Entry::Mark(Mark::Delay(2)),
+        Entry::Mark(Mark::Timer(50)),
+    ];
+    assert_eq!(
+        entries(&view(&record)),
+        [
+            Planed::Time(Time::Hold(1)),
+            accessed(write(0, 1)),
+            Planed::Time(Time::Hold(2)),
+            Planed::Time(Time::Hold(2)),
+            Planed::Time(Time::Timer(50)),
+        ]
+    );
+}
+
+#[test]
+fn the_vendor_s_repeats_of_a_read_are_the_samples_of_a_wait_without_a_bound() {
+    let record = [
+        write(4, 1),
+        read(8, 0x8000_0000),
+        Entry::Mark(Mark::Repeat),
+        read(8, 0x8000_0000),
+        Entry::Mark(Mark::Repeat),
+        read(8, 0),
+        read(8, 0),
+    ];
+    let view = view(&record);
+    assert_eq!(
+        entries(&view),
+        [
+            accessed(write(4, 1)),
+            accessed(read(8, 0x8000_0000)),
+            Planed::Time(Time::Wait {
+                word: WORD,
+                bound: None,
+                ended: Ended::Ready
+            }),
+            // A read after the loop, not a repeat: an access.
+            accessed(read(8, 0)),
+        ]
+    );
+    assert_eq!((view[2].at, view[2].samples), (1, 3));
+    assert_eq!(view[3].at, 6);
+}
+
+#[test]
+fn a_read_no_repeat_follows_is_an_access_alone() {
+    let record = [read(8, 0), read(8, 0)];
+    assert_eq!(
+        entries(&view(&record)),
+        [accessed(read(8, 0)), accessed(read(8, 0))]
+    );
+}
+
+#[test]
+fn a_mark_no_rule_places_is_kept_as_itself() {
+    let polled = Mark::Polled {
+        reads: 1,
+        ready: true,
+    };
+    let record = [
+        Entry::Mark(Mark::Repeat),
+        write(0, 0),
+        Entry::Mark(polled),
+        Entry::Mark(Mark::Settle(20)),
+        write(0, 1),
+        Entry::Mark(polled),
+    ];
+    assert_eq!(
+        entries(&view(&record)),
+        [
+            Planed::Time(Time::Unplaced(Mark::Repeat)),
+            accessed(write(0, 0)),
+            Planed::Time(Time::Unplaced(polled)),
+            accessed(write(0, 1)),
+            Planed::Time(Time::Unplaced(Mark::Settle(20))),
+            Planed::Time(Time::Unplaced(polled)),
+        ]
+    );
+}
+
+#[test]
+fn the_access_plane_parts_at_its_first_difference_and_ignores_time() {
+    let ours = view(&[
+        write(4, 1),
+        Entry::Mark(Mark::Settle(20)),
+        read(8, 0),
+        Entry::Mark(Mark::Polled {
+            reads: 1,
+            ready: true,
+        }),
+        write(4, 2),
+    ]);
+    let vendor = view(&[
+        write(4, 1),
+        read(8, 0),
+        Entry::Mark(Mark::Repeat),
+        read(8, 0),
+        write(4, 3),
+    ]);
+    let parting = first_parting(&ours, &vendor).expect("the last writes differ");
+    assert_eq!(parting.index, 2);
+    assert_eq!(
+        parting.ours.map(|viewed| viewed.entry),
+        Some(accessed(write(4, 2)))
+    );
+    assert_eq!(
+        parting.vendor.map(|viewed| viewed.entry),
+        Some(accessed(write(4, 3)))
+    );
+    assert_eq!(first_parting(&ours, &ours), None);
+    // A side whose accesses end early parts where they ended.
+    let shorter = first_parting(&ours, &ours[..1]).expect("more accesses");
+    assert_eq!((shorter.index, shorter.vendor), (1, None));
+    assert!(shorter.ours.is_some());
+}
+
+#[test]
+fn the_time_plane_is_compared_at_each_place_and_a_wait_one_side_lacks_shifts_nothing() {
+    // Ours: a bounded wait after the command, then a hold of 1 and 2 µs.
+    let ours = view(&[
+        write(4, 1),
+        Entry::Mark(Mark::Settle(20)),
+        read(8, 0),
+        Entry::Mark(Mark::Polled {
+            reads: 1,
+            ready: true,
+        }),
+        Entry::Mark(Mark::Settle(1)),
+        write(0, 1),
+        Entry::Mark(Mark::Settle(2)),
+    ]);
+    // The vendor's: its read found ready at once (no wait seen), and the
+    // holds the other way round.
+    let vendor = view(&[
+        write(4, 1),
+        read(8, 0),
+        Entry::Mark(Mark::Delay(2)),
+        write(0, 1),
+        Entry::Mark(Mark::Delay(1)),
+    ]);
+    let places = time_places(&ours, &vendor);
+    let wait = Planed::Time(Time::Wait {
+        word: WORD,
+        bound: Some(20),
+        ended: Ended::Ready,
+    });
+    let entries = |viewed: &[Viewed]| viewed.iter().map(|viewed| viewed.entry).collect::<Vec<_>>();
+    assert_eq!(places.len(), 2);
+    assert_eq!(places[0].after, 2);
+    assert_eq!(
+        entries(&places[0].ours),
+        [wait, Planed::Time(Time::Hold(1))]
+    );
+    assert_eq!(entries(&places[0].vendor), [Planed::Time(Time::Hold(2))]);
+    assert!(!places[0].same());
+    assert_eq!(places[1].after, 3);
+    assert_eq!(entries(&places[1].ours), [Planed::Time(Time::Hold(2))]);
+    assert_eq!(entries(&places[1].vendor), [Planed::Time(Time::Hold(1))]);
+    assert!(!places[1].same());
+    // The same run on both sides is the same at every place, samples aside.
+    assert!(time_places(&ours, &ours).iter().all(Place::same));
+    let mut sampled = ours.clone();
+    sampled[2].samples = 9;
+    assert!(time_places(&ours, &sampled).iter().all(Place::same));
+}

@@ -438,6 +438,19 @@ impl<A: Answers, M: Copy> JournalLog<A, M> {
             .find(|region| region.holds(address))
     }
 
+    /// The memory that holds `address`, with the address's byte offset in
+    /// it, for a reader that reaches the memories by address (a machine's
+    /// bus); none where no memory of the journal stands.
+    pub fn block_at(&self, address: usize) -> Option<(JournalBlock, usize)> {
+        self.memories
+            .iter()
+            .enumerate()
+            .find_map(|(index, memory)| {
+                let offset = address.checked_sub(memory.region.base)?;
+                (offset < memory.region.bytes).then_some((JournalBlock { index }, offset))
+            })
+    }
+
     fn count_accesses(&self) -> usize {
         let accesses = self.accesses.take();
         let count = accesses.len();

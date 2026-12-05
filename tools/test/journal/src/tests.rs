@@ -404,6 +404,22 @@ fn a_journal_gives_the_placed_region_that_holds_an_address() {
 }
 
 #[test]
+fn a_journal_gives_the_memory_and_offset_that_hold_an_address() {
+    let mut log = JournalLog::new(AsWritten);
+    let low = log.block(Region::new("low", 0x6000_0000, 0x10), 0);
+    let high = log.block(Region::new("high", 0x6000_0100, 8), 0);
+    assert_eq!(log.block_at(0x6000_0000), Some((low, 0)));
+    assert_eq!(log.block_at(0x6000_000f), Some((low, 0xf)));
+    assert_eq!(log.block_at(0x6000_0010), None);
+    assert_eq!(log.block_at(0x6000_0104), Some((high, 4)));
+    assert_eq!(log.block_at(0x6000_0108), None);
+    assert_eq!(log.block_at(0x5fff_ffff), None);
+    // An access by the memory found reaches the word at that offset.
+    log.store(high, 4, 7);
+    assert_eq!(log.word(Region::new("high", 0x6000_0100, 8), 4), Some(7));
+}
+
+#[test]
 fn two_regions_at_one_base_are_two_memories() {
     // The same base and bytes with another name is another region: a model
     // compares regions, and the name is part of the value.

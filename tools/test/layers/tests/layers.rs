@@ -1581,6 +1581,9 @@ fn may_settle(path: &str) -> bool {
         || path.starts_with("chips/family/radio/")
         || path.starts_with("hil/probes/")
         || path == "portable/time-virtual"
+        // A host tool lends a settle counter to the hardware code it runs on
+        // the host (`tools/analysis/vendor-run`); it reaches no image.
+        || role(path) == Some(Role::Tool)
 }
 
 /// The packages whose normal or build dependencies name the settle and may
@@ -1635,6 +1638,7 @@ pause = { package = "oer-portable-settle", version = "1", optional = true }
         "chips/family/radio/power",
         "hil/probes/esp32s31-case-c-sender",
         "portable/time-virtual",
+        "tools/analysis/vendor-run",
     ] {
         assert!(of(&[hardware]).is_empty(), "{hardware}");
     }
@@ -3647,7 +3651,9 @@ fn test_support_breaches(
     let mut breaches = Vec::new();
     let entries = dependency_entries(manifest, workspace);
     for (alias, package, entry) in &entries {
-        if role_of_package(package) != Some(Role::TestSupport) {
+        // A host tool reaches no image: it takes test support as a normal
+        // dependency (`tools/analysis/vendor-run` runs the HAL's models).
+        if role_of_package(package) != Some(Role::TestSupport) || role(path) == Some(Role::Tool) {
             continue;
         }
         if role(path) != Some(Role::Hal) {
@@ -3791,6 +3797,23 @@ below = { path = "b", features = ["test-support"] }
     assert_eq!(
         breaches("chips/esp32s31/radio/phy", kept),
         ["chips/esp32s31/radio/phy: only the HAL takes support"]
+    );
+    // A host tool takes test support as a normal dependency, with a
+    // dependency's test-support; a package that is not one may not.
+    let tool = r#"
+[dependencies]
+support = { path = "s" }
+below = { path = "b", features = ["test-support"] }
+"#;
+    assert!(breaches("tools/analysis/vendor-run", tool).is_empty());
+    assert_eq!(
+        breaches("chips/esp32s31/radio/phy", tool),
+        [
+            "chips/esp32s31/radio/phy: only the HAL takes support",
+            "chips/esp32s31/radio/phy: support is not optional",
+            "chips/esp32s31/radio/phy: test-support does not name dep:support",
+            "chips/esp32s31/radio/phy: below is taken with test-support",
+        ]
     );
     assert_eq!(
         breaches(
@@ -4816,8 +4839,14 @@ fn the_hals_host_constructors_are_reached_only_by_tests() {
     let mut found = Vec::new();
     let mut tests = 0;
     for (path, manifest) in &packages {
+        // A host tool runs the HAL's models on the host and reaches no
+        // image (`tools/analysis/vendor-run`).
+        let tool = role(path) == Some(Role::Tool);
         for (package, feature) in &reaching {
             for table in ["dependencies", "build-dependencies"] {
+                if tool {
+                    continue;
+                }
                 if enables_feature_where(manifest, workspace, table, package, feature, |key| {
                     image.reaches(key)
                 }) {
