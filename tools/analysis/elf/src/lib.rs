@@ -33,9 +33,12 @@ use object::{
 use std::collections::BTreeMap;
 use std::fmt;
 
+mod attributes;
 pub mod classify;
 pub mod dwarf;
 pub mod rv32;
+
+pub use attributes::Architecture;
 
 /// Why a file could not be read.
 #[derive(Clone, Debug, Eq, PartialEq)]
