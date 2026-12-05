@@ -29,56 +29,16 @@ fn the_mismatch_is_the_vendor_s_ratio_of_the_shifted_words() {
     assert_eq!(rxiq_mismatch(14, zero), [0, 0]);
 }
 
-/// `phy_get_txiq_set`: the coefficient's six-bit gain kept, its seven-bit
-/// phase moved by the channel's distance from 0x985, the second D-code's
-/// change, and the temperature's change (a third of it against the sign
-/// below 20, beyond it three of its sign less its half, with the first
-/// D-code's change), bounded to ±60.
+/// `phy_get_iq_value`: the gain the six-bit signed field at bit 7, the
+/// phase the seven-bit signed field at bit 0, the bits above ignored.
 #[test]
-fn the_adjusted_tx_coefficient_follows_channel_temperature_and_d_codes() {
-    let at = |coefficient: u16,
-              current_channel: u16,
-              current_temperature: u16,
-              calibration_dcode: [u8; 2],
-              observed: [u8; 2]| {
-        adjusted_txiq_coefficient(
-            PhyRxIqAdjustedTxParameters {
-                coefficient,
-                current_channel,
-                current_temperature,
-                calibration_temperature: 90,
-                calibration_dcode,
-            },
-            observed,
-        )
-    };
-    let coefficient = (5 << 7) | 7;
-    for (temperature, phase) in [
-        // 7 + (21 - 18) * 3, and -10 / 3.
-        (100, 13),
-        // 10 / -3 = 3 the other way.
-        (80, 19),
-        // 19: still a third, -6.
-        (109, 10),
-        // 20: (20 / 20) * 3 - 10, and (12 - 14) of the first D-code.
-        (110, 7),
-        // 30: 3 - 15 - 2.
-        (120, 2),
-    ] {
-        assert_eq!(
-            at(coefficient, 6, temperature, [12, 18], [14, 21]),
-            [5, phase],
-            "{temperature}"
-        );
-    }
-    // The second D-code's high part: 8 is 8 * 3 low and (8 >> 3) * 9
-    // high, 7 + 24 + 9.
-    assert_eq!(at(coefficient, 6, 90, [0, 0], [0, 8]), [5, 40]);
-    // Channel one: (0x985 - 2412) / 5 = 5 more.
-    assert_eq!(at(coefficient, 1, 90, [0, 0], [0, 0]), [5, 12]);
-    // The signed fields: 0x3b is -5, 0x45 is -59.
-    assert_eq!(at((0x3b << 7) | 0x45, 6, 90, [0, 0], [0, 0]), [-5, -59]);
-    // The bounds: 58 + 120 + 45 and -59 - 120 - 45.
-    assert_eq!(at((5 << 7) | 0x3a, 6, 90, [0, 0], [0, 40]), [5, 60]);
-    assert_eq!(at((5 << 7) | 0x45, 6, 90, [0, 40], [0, 0]), [5, -60]);
+fn the_loopback_word_decodes_as_the_vendor_s_two_signed_fields() {
+    assert_eq!(decode_txiq_coefficient((5 << 7) | 7), [5, 7]);
+    // 0x3b is -5, 0x45 is -59.
+    assert_eq!(decode_txiq_coefficient((0x3b << 7) | 0x45), [-5, -59]);
+    // The extremes: 0x20 is -32, 0x40 is -64; 0x1f and 0x3f the top.
+    assert_eq!(decode_txiq_coefficient((0x20 << 7) | 0x40), [-32, -64]);
+    assert_eq!(decode_txiq_coefficient((0x1f << 7) | 0x3f), [31, 63]);
+    // Bits 13 to 15 are not the word's.
+    assert_eq!(decode_txiq_coefficient(0xe000 | (5 << 7) | 7), [5, 7]);
 }

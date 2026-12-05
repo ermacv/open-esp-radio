@@ -352,6 +352,13 @@ pub(crate) fn stop_phy_power_detector_tone(registers: &mut impl SharedPhyAccess)
     registers.stop_power_detector_tone();
 }
 
+/// Stop the calibration tone exactly as libphy `phy_stop_tx_tone_new`:
+/// both paths off, the DAC scale and the TX gain compensation left as
+/// they are.
+pub(crate) fn stop_phy_calibration_tone_paths(registers: &mut impl SharedPhyAccess) {
+    registers.stop_calibration_tone_paths();
+}
+
 /// Trigger one TX-DC comparator measurement using the three fresh-read writes
 /// at rev0 ROM `phy_txdc_cal+0x9c..=0xbe`.
 pub(crate) fn trigger_phy_tx_dc_measurement(registers: &mut impl SharedPhyAccess) {

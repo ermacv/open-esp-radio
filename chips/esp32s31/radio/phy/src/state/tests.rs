@@ -630,6 +630,21 @@ fn registration_restarts_power_tracking_from_the_power_reference() {
     assert_eq!(power.previous_tracking_temperature, 23);
 }
 
+/// The RX-IQ root's gain search writes the loopback TX-IQ word (the
+/// vendor's `LB_TXIQ`, `phy_param+230`): the second of TX-IQ's two
+/// coefficients, not the first (`phy_param+208`).
+#[test]
+fn the_rx_iq_root_carries_tx_iq_s_loopback_coefficient() {
+    let mut state = PhyState::default();
+    state.apply_tx_iq_outcome(crate::tx::iq::PhyTxIqInitOutcome {
+        coefficient: [0x0123, 0x0a35],
+        external_dcode: [0, 0],
+        temperature: None,
+        calibration_performed: true,
+    });
+    assert_eq!(state.rx_iq_parameters().loopback_tx_iq, 0x0a35);
+}
+
 #[test]
 fn rx_table_preparation_updates_both_semantic_indices() {
     let mut state = PhyState::default();

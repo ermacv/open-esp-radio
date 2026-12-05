@@ -296,18 +296,6 @@ mod bounds {
         });
         assert!(result.is_ok());
         assert!(micros <= RX_IQ_ESTIMATE_BOUND.as_micros(), "{micros}");
-        let adjusted = PhyRxIqAdjustedTxParameters {
-            coefficient: 0x0a35,
-            current_channel: 6,
-            current_temperature: 31,
-            calibration_temperature: 7,
-            calibration_dcode: [0x21, 0x1e],
-        };
-        let (result, micros) = spun(slow_receive(), |counter, registers, record| {
-            rx_iq_adjusted_tx(counter, registers, adjusted, record, WaitSite::RxIqGain)
-        });
-        assert!(result.is_ok());
-        assert!(micros <= RX_IQ_ADJUSTED_TX_BOUND.as_micros(), "{micros}");
         let (result, micros) = spun(slow_receive(), |counter, registers, record| {
             rx_iq_cover::<RomShortDelay, _>(
                 counter,
@@ -354,7 +342,7 @@ mod bounds {
         let gain = PhyRxIqGainParameters {
             pbus_rx_path_value: 0x21,
             channel_6_dcode: [0x21, 0x1e],
-            adjusted_tx: adjusted,
+            loopback_tx_iq: 0x0a35,
         };
         let (result, micros) = spun(slow_receive(), |counter, registers, record| {
             rx_iq_gain::<RomShortDelay, _>(counter, registers, gain, record)
@@ -375,7 +363,7 @@ mod bounds {
             pbus_rx_path_value: 0x21,
             capacitance: [0x11, 0x12, 0x13, 0x14, 0x15, 0x16],
             channel_6_dcode: [0x21, 0x1e],
-            adjusted_tx: adjusted,
+            loopback_tx_iq: 0x0a35,
             coefficients: [0; 4],
         };
         let (result, micros) = spun(slow_receive(), |counter, registers, record| {
@@ -423,16 +411,14 @@ mod bounds {
             frequency + 6 * command + 2 * calibration + temperature
         );
         assert_eq!(micros(RX_IQ_ESTIMATE_BOUND), estimate);
-        assert_eq!(micros(RX_IQ_ADJUSTED_TX_BOUND), 3 * command);
         let cover = 2 * estimate;
         assert_eq!(micros(RX_IQ_COVER_BOUND), cover);
         assert_eq!(micros(RX_IQ_RF_CALIBRATION_BOUND), cover);
         let data = 4 * cover;
         assert_eq!(micros(RX_IQ_DATA_BOUND), data);
         // Two passes of nine force tests, the DC offset and the power's
-        // estimate; the first pass's two D-code writes and adjusted
-        // coefficient; the data.
-        let gain = 2 * (9 * 20 + dco + estimate) + 2 * command + 3 * command + data;
+        // estimate; the first pass's two D-code writes; the data.
+        let gain = 2 * (9 * 20 + dco + estimate) + 2 * command + data;
         assert_eq!(micros(RX_IQ_GAIN_BOUND), gain);
         // The frequency, the capacitance's byte, seven RX-on and five
         // TX-off force tests, the loopback's two ends, the search and the
@@ -638,13 +624,7 @@ mod endings {
             pbus_rx_path_value: 0x21,
             capacitance: [0x11, 0x12, 0x13, 0x14, 0x15, 0x16],
             channel_6_dcode: [0x21, 0x1e],
-            adjusted_tx: crate::rx::iq::PhyRxIqAdjustedTxParameters {
-                coefficient: 0x0a35,
-                current_channel: 6,
-                current_temperature: 31,
-                calibration_temperature: 7,
-                calibration_dcode: [0x21, 0x1e],
-            },
+            loopback_tx_iq: 0x0a35,
             coefficients: [0; 4],
         }
     }
