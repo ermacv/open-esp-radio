@@ -483,15 +483,12 @@ fn version(rest: &str) -> Result<&str, IsaError> {
     let Some(minor_text) = after.strip_prefix('p') else {
         return Ok(after);
     };
-    let minor_end = digits(minor_text);
-    if minor_end == 0 {
-        // `p` after a number is the version's point, never the extension:
-        // the standard asks for an underscore before such a `P`.
-        return Err(IsaError::Version);
-    }
     let (minor, after) = minor_text
-        .split_at_checked(minor_end)
+        .split_at_checked(digits(minor_text))
         .ok_or(IsaError::Version)?;
+    // `p` after a number is the version's point, never the extension: the
+    // standard asks for an underscore before such a `P`. A `p` without
+    // digits leaves an empty minor, which is no number.
     minor.parse::<u16>().map_err(|_| IsaError::Version)?;
     Ok(after)
 }
@@ -653,6 +650,38 @@ mod tests {
                 Name::Zcd,
             ])
         );
+    }
+
+    /// Each name's row of `implies`, written out: what the standard says
+    /// it implies, and nothing for a name that implies nothing.
+    #[test]
+    fn each_name_implies_what_its_chapter_says() {
+        use Name::*;
+        for (name, implied) in [
+            (M, &[Zmmul][..]),
+            (A, &[Zaamo, Zalrsc]),
+            (F, &[Zicsr]),
+            (D, &[F, Zicsr]),
+            (Q, &[D, F, Zicsr]),
+            (C, &[Zca]),
+            (B, &[Zba, Zbb, Zbs]),
+            (Zicsr, &[]),
+            (Zifencei, &[]),
+            (Zmmul, &[]),
+            (Zaamo, &[]),
+            (Zalrsc, &[]),
+            (Zca, &[]),
+            (Zcf, &[Zca]),
+            (Zcd, &[Zca]),
+            (Zcb, &[Zca]),
+            (Zcmp, &[Zca]),
+            (Zcmt, &[Zca, Zicsr]),
+            (Zba, &[]),
+            (Zbb, &[]),
+            (Zbs, &[]),
+        ] {
+            assert_eq!(name.implies(), names(implied), "{name:?}");
+        }
     }
 
     #[test]
