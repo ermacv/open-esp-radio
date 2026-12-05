@@ -57,6 +57,7 @@ members = [
     "tools/vendor/provenance",
     "tools/vendor/lineage",
     "portable/events",
+    "portable/riscv-isa",
     "portable/trace",
     "portable/diagnostics",
     "portable/memory",
