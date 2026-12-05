@@ -367,5 +367,8 @@ pub(crate) fn set_bbpll_calibration<P: Placement>(
     });
 }
 
+#[cfg(any(test, feature = "test-support"))]
+pub mod model;
+
 #[cfg(test)]
 pub(crate) mod tests;

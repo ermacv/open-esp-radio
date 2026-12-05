@@ -1,15 +1,25 @@
-//! The T3 family on the journal of register accesses: its two field writes,
-//! whole, the band's commit, and the record of a write that ran out.
+//! The T3 family on the journal of register accesses, over the analog
+//! master's model: its two field writes against the vendor's, written out
+//! as HAL operations on a second journal, the band's commit, and the
+//! record of a write that ran out.
 
-use oer_chips_esp32s31_hal::radio::phy::registers::journal::{
-    HostAnswers, HostEnd, HostIdle, RadioMemories, with_hardware,
+use oer_chips_esp32s31_hal::{
+    peripherals::analog_bus::{self, routed_field},
+    radio::phy::{
+        devices::{AnalogMaster, HostScript, PbusScript, PhyDevices, Register, WifiBaseband},
+        registers::{
+            analog_master,
+            journal::{HostIdle, RadioMemories, with_hardware},
+        },
+    },
 };
 use oer_portable_time_virtual::VirtualCounter;
-use oer_tools_test_journal::JournalLog;
+use oer_tools_test_journal::{AsWritten, JournalLog, compare_runs};
 
 use super::*;
 use crate::{
-    analog::i2c::{Address, analog_i2c},
+    analog::i2c::analog_i2c,
+    journal_runs::{Marking, poll},
     record::{PhyRecord, Transaction, WaitSite},
     state::{PhyConfig, PhyState},
     tracking::{
@@ -42,39 +52,91 @@ fn child(state: &mut PhyState) -> PhyParamTrackingWifiI2cTransition<'_> {
     parent.begin_wifi_i2c_tracking(state).expect("T3 selected")
 }
 
-/// The family's run over hosts idle as `idle` says, every read answered
-/// 0xa5: its result, where it left the hosts, and its accesses' count.
+/// The models: the hosts idle as `idle` says, every register read 0xa5.
+fn devices(idle: HostIdle) -> PhyDevices<AsWritten, fn(Register) -> u8> {
+    PhyDevices::with_analog(
+        PbusScript::Idle(HostIdle::AtFirstRead),
+        WifiBaseband::Enabled,
+        AnalogMaster::new(HostScript::Idle(idle), |_| 0xa5),
+        AsWritten,
+    )
+}
+
+/// The family's run over hosts idle as `idle` says: its result, and its
+/// journal with the models after it.
 fn run(
     state: &mut PhyState,
     idle: HostIdle,
-) -> (Result<PhyParamTrackingCompletion, Failure>, HostEnd, usize) {
-    let mut log = JournalLog::new(HostAnswers::new(idle, |_: Address| Some(0xa5)));
+) -> (
+    Result<PhyParamTrackingCompletion, Failure>,
+    JournalLog<PhyDevices<AsWritten, fn(Register) -> u8>>,
+) {
+    let mut log = JournalLog::new(devices(idle));
     let memories = RadioMemories::new(&mut log, 0);
     let counter = VirtualCounter::new(0, 1);
     let result = with_hardware(&log, memories, |hardware| {
         super::super::wifi_i2c::run_param_wifi_i2c(&counter, child(state), hardware)
     })
     .expect("each memory holds its block's window");
-    let accesses = log.accesses();
-    (result, HostEnd::of(&accesses), accesses.len())
+    (result, log)
+}
+
+#[test]
+fn a_changed_band_writes_the_hot_band_s_two_fields_as_the_vendor_does() {
+    // The hot band: the first field 6, the second 15, each one field
+    // write of the bus.
+    use analog_i2c::txrf::{
+        wifi_tx_temperature_tracking_0::WIFI_TX_TEMPERATURE_TRACKING_0 as FIRST,
+        wifi_tx_temperature_tracking_1::WIFI_TX_TEMPERATURE_TRACKING_1 as SECOND,
+    };
+    let difference = compare_runs(
+        || devices(HostIdle::AtFirstRead),
+        |log| {
+            let mut state = state(100);
+            let memories = RadioMemories::new(log, 0);
+            let log = &*log;
+            let counter = Marking::new(log);
+            let result = with_hardware(log, memories, |hardware| {
+                super::super::wifi_i2c::run_param_wifi_i2c(&counter, child(&mut state), hardware)
+            })
+            .expect("each memory holds its block's window");
+            assert!(result.is_ok());
+        },
+        |log| {
+            let memories = RadioMemories::new(log, 0);
+            let log = &*log;
+            let counter = Marking::new(log);
+            with_hardware(log, memories, |hardware| {
+                for (field, value) in [(FIRST, 6), (SECOND, 15)] {
+                    analog_bus::write_field(
+                        analog_master(hardware),
+                        routed_field(field)
+                            .expect("a host serves TXRF")
+                            .place(value)
+                            .expect("the value fits its field"),
+                        poll(&counter, 20),
+                    )
+                    .expect("the host idles");
+                }
+            })
+            .expect("each memory holds its block's window");
+        },
+    );
+    assert_eq!(difference, None);
 }
 
 #[test]
 fn a_changed_band_writes_both_fields_then_commits_it() {
     let mut state = state(100);
-    let (result, end, _) = run(&mut state, HostIdle::AtFirstRead);
+    let (result, log) = run(&mut state, HostIdle::AtFirstRead);
     assert_eq!(
         result,
         Ok(PhyParamTrackingCompletion::WifiI2cTracked { band_changed: true })
     );
     // Two field writes, each a read command and a write command.
-    assert_eq!(
-        end,
-        HostEnd {
-            commands: 4,
-            busy_at_last_read: Some(false)
-        }
-    );
+    let analog = &log.answers().analog;
+    assert_eq!(analog.commands(), 4);
+    assert_eq!(analog.busy_at_last_read(), Some(false));
     assert_eq!(
         state.wifi_i2c_tracking_parameters().previous_band,
         Band::Hot
@@ -85,23 +147,23 @@ fn a_changed_band_writes_both_fields_then_commits_it() {
 #[test]
 fn an_unchanged_band_finishes_without_hardware() {
     let mut state = state(25);
-    let (result, _, accesses) = run(&mut state, HostIdle::AtFirstRead);
+    let (result, log) = run(&mut state, HostIdle::AtFirstRead);
     assert_eq!(
         result,
         Ok(PhyParamTrackingCompletion::WifiI2cTracked {
             band_changed: false
         })
     );
-    assert_eq!(accesses, 0);
+    assert_eq!(log.accesses().len(), 0);
 }
 
 #[test]
 fn a_write_that_runs_out_leaves_the_band_and_is_recorded() {
     let mut state = state(100);
-    let (result, end, _) = run(&mut state, HostIdle::Never);
+    let (result, log) = run(&mut state, HostIdle::Never);
     assert_eq!(result, Err(Failure::TimedOut));
     // The host never idle at the start: no command was published.
-    assert_eq!(end.commands, 0);
+    assert_eq!(log.answers().analog.commands(), 0);
     assert_eq!(
         state.wifi_i2c_tracking_parameters().previous_band,
         Band::Nominal
