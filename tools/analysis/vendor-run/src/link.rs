@@ -14,7 +14,7 @@ use std::{
     process::Command,
 };
 
-use oer_tools_analysis_elf::{Elf, SymbolKind};
+use oer_tools_analysis_elf::{Elf, Symbol, SymbolKind};
 
 /// The names the library calls that neither it nor the ROM defines, each
 /// at an address no segment holds.
@@ -33,7 +33,13 @@ fn plain(name: &str) -> bool {
 /// The ROM's global names and their addresses: a library's outside name
 /// binds to a global, never to a file's static.
 pub fn defined<'e>(rom: &'e Elf<'_>) -> impl Iterator<Item = (&'e str, u64)> + 'e {
-    rom.symbols()
+    provided(rom.symbols())
+}
+
+/// Of `symbols`, the names a script provides: defined, global, and
+/// neither a section's nor a file's.
+fn provided<'s>(symbols: impl Iterator<Item = Symbol<'s>>) -> impl Iterator<Item = (&'s str, u64)> {
+    symbols
         .filter(|symbol| {
             symbol.defined
                 && symbol.global
@@ -195,6 +201,35 @@ pub fn link(library: &Path, script: &str, directory: &Path) -> Result<Vec<u8>, L
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn symbol(name: &str, kind: SymbolKind, defined: bool, global: bool) -> Symbol<'_> {
+        Symbol {
+            index: 0,
+            name,
+            address: 0x4000_0000,
+            size: 0,
+            kind,
+            defined,
+            global,
+            section: None,
+        }
+    }
+
+    #[test]
+    fn only_a_defined_global_that_is_no_section_or_file_is_provided() {
+        let symbols = [
+            symbol("kept_text", SymbolKind::Text, true, true),
+            symbol("kept_data", SymbolKind::Data, true, true),
+            symbol("local", SymbolKind::Text, true, false),
+            symbol("undefined", SymbolKind::Text, false, true),
+            symbol("section", SymbolKind::Section, true, true),
+            symbol("file", SymbolKind::File, true, true),
+        ];
+        let names: Vec<_> = provided(symbols.into_iter())
+            .map(|(name, _)| name)
+            .collect();
+        assert_eq!(names, ["kept_text", "kept_data"]);
+    }
 
     #[test]
     fn each_global_is_provided_at_its_address_and_the_outside_names_after() {

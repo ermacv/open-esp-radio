@@ -280,6 +280,18 @@ impl Rom {
         })
     }
 
+    /// A ROM of `memory` alone, its stack's top at `stack_top` and no
+    /// function named: a test's hand-built image.
+    #[cfg(test)]
+    pub(crate) fn of(memory: Memory, stack_top: u32) -> Self {
+        Self {
+            memory,
+            stack_top,
+            functions: BTreeMap::new(),
+            skipped: Vec::new(),
+        }
+    }
+
     /// The function named `name`'s first address.
     pub fn function(&self, name: &str) -> Option<u32> {
         self.functions
