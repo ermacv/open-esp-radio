@@ -150,6 +150,50 @@ fn the_vendor_s_repeats_of_a_read_are_the_samples_of_a_wait_without_a_bound() {
 }
 
 #[test]
+fn a_repeat_followed_by_a_read_of_another_word_is_no_sample() {
+    let record = [
+        read(8, 1),
+        Entry::Mark(Mark::Repeat),
+        read(12, 1),
+        Entry::Mark(Mark::Repeat),
+        write(8, 1),
+    ];
+    assert_eq!(
+        entries(&view(&record)),
+        [
+            accessed(read(8, 1)),
+            Planed::Time(Time::Unplaced(Mark::Repeat)),
+            accessed(read(12, 1)),
+            Planed::Time(Time::Unplaced(Mark::Repeat)),
+            accessed(write(8, 1)),
+        ]
+    );
+}
+
+#[test]
+fn places_of_different_lengths_are_not_the_same() {
+    let hold = |micros| time(0, Time::Hold(micros));
+    let shorter = Place {
+        after: 0,
+        ours: vec![hold(1)],
+        vendor: vec![hold(1), hold(2)],
+    };
+    assert!(!shorter.same());
+    let longer = Place {
+        after: 0,
+        ours: vec![hold(1), hold(2)],
+        vendor: vec![hold(1)],
+    };
+    assert!(!longer.same());
+    let empty = Place {
+        after: 0,
+        ours: Vec::new(),
+        vendor: vec![hold(1)],
+    };
+    assert!(!empty.same());
+}
+
+#[test]
 fn a_read_no_repeat_follows_is_an_access_alone() {
     let record = [read(8, 0), read(8, 0)];
     assert_eq!(

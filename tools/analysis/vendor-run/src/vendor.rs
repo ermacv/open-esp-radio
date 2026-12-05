@@ -20,6 +20,9 @@ use oer_tools_test_journal::{Answers, JournalLog};
 
 use crate::{planes::Mark, rom::Rom};
 
+#[cfg(test)]
+mod tests;
+
 /// The set the vendor's code is run with.
 const RUNS: Runs = Runs::base().with(M).with(C);
 
@@ -64,27 +67,32 @@ pub enum Ended {
 }
 
 /// The vendor's bus onto a journal.
-struct VendorBus<'l, 'r, A: Answers> {
+struct VendorBus<'l, A: Answers> {
     log: &'l JournalLog<A, Mark>,
-    rom: &'r Rom,
     /// `ets_delay_us`'s first address.
     delay: Option<u32>,
     /// The entries the run made.
     entries: usize,
-    /// Each function the accesses were made from, with the index of the
-    /// entry it begins at.
-    labels: Vec<(usize, String)>,
+    /// The address each run of entries was made from, with the index of
+    /// the entry it begins at; the report names its function.
+    labels: Vec<(usize, u32)>,
 }
 
-impl<A: Answers> VendorBus<'_, '_, A> {
-    /// Name the function whose code holds `pc` from the next entry on.
+impl<'l, A: Answers> VendorBus<'l, A> {
+    /// The bus onto `log`, taking each call to `delay` as `ets_delay_us`.
+    const fn new(log: &'l JournalLog<A, Mark>, delay: Option<u32>) -> Self {
+        Self {
+            log,
+            delay,
+            entries: 0,
+            labels: Vec::new(),
+        }
+    }
+
+    /// The next entry is made from `pc`.
     fn label(&mut self, pc: u32) {
-        let name = self
-            .rom
-            .function_at(pc)
-            .map_or_else(|| format!("{pc:#010x}"), |function| function.name.clone());
-        if self.labels.last().is_none_or(|(_, last)| *last != name) {
-            self.labels.push((self.entries, name));
+        if self.labels.last().is_none_or(|&(_, last)| last != pc) {
+            self.labels.push((self.entries, pc));
         }
     }
 
@@ -94,7 +102,7 @@ impl<A: Answers> VendorBus<'_, '_, A> {
     }
 }
 
-impl<A: Answers> Bus for VendorBus<'_, '_, A> {
+impl<A: Answers> Bus for VendorBus<'_, A> {
     fn load(&mut self, address: u32, width: Width, pc: u32, repeat: Repeat) -> Loaded {
         let Some((memory, offset)) = usize::try_from(address)
             .ok()
@@ -154,22 +162,17 @@ impl<A: Answers> Bus for VendorBus<'_, '_, A> {
     }
 }
 
-/// What the vendor's run left: how it ended and its functions' labels.
+/// What the vendor's run left: how it ended and the address each run of
+/// its entries was made from, with the index of the entry it begins at.
 pub struct Run {
     pub ended: Ended,
-    pub labels: Vec<(usize, String)>,
+    pub labels: Vec<(usize, u32)>,
 }
 
 /// Run the ROM's function at `entry`, which takes no argument, on `log`,
 /// whose memories the caller placed as our side's.
 pub fn run<A: Answers>(rom: &Rom, entry: u32, log: &JournalLog<A, Mark>) -> Run {
-    let mut bus = VendorBus {
-        log,
-        rom,
-        delay: rom.function("ets_delay_us"),
-        entries: 0,
-        labels: Vec::new(),
-    };
+    let mut bus = VendorBus::new(log, rom.function("ets_delay_us"));
     let Ok(mut machine) = Machine::new(rom.memory.clone(), entry, SENTINEL, RUNS) else {
         return Run {
             ended: Ended::Unmade,

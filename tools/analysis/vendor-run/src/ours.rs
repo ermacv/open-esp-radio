@@ -95,4 +95,22 @@ mod tests {
         // The hold's samples moved the time past its limit.
         assert!(log.time().now() >= 2);
     }
+
+    #[test]
+    fn a_poll_s_end_forgets_the_conversion_asked_before_it() {
+        let log = JournalLog::marked(AsWritten);
+        let counter = Counting::new(&log);
+        // A tally's conversion, the poll's end, then a sample of another
+        // reader: no settle began.
+        counter.cycles(limit(1));
+        counter.polled(Polled::PbusForceTest, 1, true, 0);
+        counter.sample();
+        assert_eq!(
+            log.entries(),
+            [Entry::Mark(Mark::Polled {
+                reads: 1,
+                ready: true
+            })]
+        );
+    }
 }

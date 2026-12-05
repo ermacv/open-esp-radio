@@ -7,8 +7,23 @@ use oer_tools_test_journal::{Access, Direction, Width};
 use crate::{
     pbus_clear::Compared,
     planes::{self, Ended, Parting, Planed, Time, Viewed},
+    rom::Rom,
     vendor,
 };
+
+#[cfg(test)]
+mod tests;
+
+/// What names the function at a vendor's address: the ROM.
+pub trait Names {
+    fn name_at(&self, pc: u32) -> Option<&str>;
+}
+
+impl Names for Rom {
+    fn name_at(&self, pc: u32) -> Option<&str> {
+        self.function_at(pc).map(|function| function.name.as_str())
+    }
+}
 
 /// A case's verdict, for the exit code.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, PartialOrd, Ord)]
@@ -72,15 +87,22 @@ fn viewed(viewed: Option<&Viewed>) -> String {
 }
 
 /// The vendor's function in force at record entry `at`.
-fn label(labels: &[(usize, String)], at: usize) -> &str {
+fn label(names: &impl Names, labels: &[(usize, u32)], at: usize) -> String {
     labels
         .iter()
         .take_while(|(from, _)| *from <= at)
         .last()
-        .map_or("(before its first access)", |(_, name)| name.as_str())
+        .map_or_else(
+            || "(before its first access)".to_owned(),
+            |&(_, pc)| {
+                names
+                    .name_at(pc)
+                    .map_or_else(|| format!("{pc:#010x}"), str::to_owned)
+            },
+        )
 }
 
-fn accesses(out: &mut String, compared: &Compared, parting: Option<Parting>) {
+fn accesses(out: &mut String, compared: &Compared, names: &impl Names, parting: Option<Parting>) {
     let count = |view: &[Viewed]| view.iter().filter(|v| planes::of_accesses(v)).count();
     let (ours, vendor) = (count(&compared.ours_view), count(&compared.vendor_view));
     match parting {
@@ -99,7 +121,7 @@ fn accesses(out: &mut String, compared: &Compared, parting: Option<Parting>) {
                 viewed(parting.vendor.as_ref()),
                 parting.vendor.map_or_else(String::new, |vendor| format!(
                     "   in {}",
-                    label(&compared.vendor.labels, vendor.at)
+                    label(names, &compared.vendor.labels, vendor.at)
                 ))
             ));
         }
@@ -126,7 +148,7 @@ fn entries(view: &[Viewed]) -> String {
 }
 
 /// The time plane by place: each place where the sides differ, both sides.
-fn times(out: &mut String, compared: &Compared) -> bool {
+fn times(out: &mut String, compared: &Compared, names: &impl Names) -> bool {
     let places = planes::time_places(&compared.ours_view, &compared.vendor_view);
     let differing: Vec<&planes::Place> = places.iter().filter(|place| !place.same()).collect();
     if differing.is_empty() {
@@ -143,6 +165,7 @@ fn times(out: &mut String, compared: &Compared) -> bool {
             "    after access {:>3}, in {}\n      ours   {}\n      vendor {}\n",
             place.after,
             label(
+                names,
                 &compared.vendor.labels,
                 vendor_at(&compared.vendor_view, place.after)
             ),
@@ -153,7 +176,7 @@ fn times(out: &mut String, compared: &Compared) -> bool {
     false
 }
 
-fn ends(out: &mut String, compared: &Compared) -> bool {
+fn ends(out: &mut String, compared: &Compared, names: &impl Names) -> bool {
     let ours = match &compared.ours {
         Ok((cleared, record)) => format!("{cleared:?}, record {record:?}"),
         Err(error) => format!("not run: {error:?}"),
@@ -170,7 +193,7 @@ fn ends(out: &mut String, compared: &Compared) -> bool {
         vendor::Ended::Stopped { pc, stop, steps } => (
             format!(
                 "stopped at {pc:#010x} in {} after {steps} steps: {stop:?}",
-                label(&compared.vendor.labels, usize::MAX)
+                label(names, &compared.vendor.labels, usize::MAX)
             ),
             false,
         ),
@@ -182,16 +205,17 @@ fn ends(out: &mut String, compared: &Compared) -> bool {
     ran && compared.ours.is_ok()
 }
 
-/// Write `compared`'s report to `out` and give its verdict.
-pub fn case(out: &mut String, compared: &Compared) -> Verdict {
+/// Write `compared`'s report to `out`, the vendor's functions named by
+/// `names`, and give its verdict.
+pub fn case(out: &mut String, compared: &Compared, names: &impl Names) -> Verdict {
     out.push_str(&format!(
         "case   baseband {:?}, PBUS idle {:?}\n",
         compared.case.baseband, compared.case.idle
     ));
-    let ran = ends(out, compared);
+    let ran = ends(out, compared, names);
     let parting = planes::first_parting(&compared.ours_view, &compared.vendor_view);
-    accesses(out, compared, parting);
-    let same_time = times(out, compared);
+    accesses(out, compared, names, parting);
+    let same_time = times(out, compared, names);
     if !ran {
         Verdict::Stopped
     } else if parting.is_some() || !same_time {

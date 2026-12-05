@@ -106,7 +106,7 @@ fn run(cli: &Cli) -> Result<(String, Verdict), String> {
             ));
             for case in pbus_clear::CASES {
                 let compared = pbus_clear::compare(&rom, entry, case);
-                verdict = verdict.max(report::case(&mut out, &compared));
+                verdict = verdict.max(report::case(&mut out, &compared, &rom));
             }
         }
     }
