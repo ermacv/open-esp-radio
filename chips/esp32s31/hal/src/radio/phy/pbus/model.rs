@@ -89,7 +89,7 @@ impl Pbus {
 
     /// Told of `write`: a write of the command word.
     pub fn written(&self, write: &Write) {
-        if write.region != regions::FE || write.offset / 4 != pbus_command::OFFSET / 4 {
+        if write.region != regions::fe::REGION || write.offset / 4 != pbus_command::OFFSET / 4 {
             return;
         }
         self.command_word_at.set(Some(write.now));
@@ -107,7 +107,7 @@ impl Pbus {
     /// The answer of `read` if it reads the status word: what was written,
     /// with the busy bit the script gives.
     pub fn answer(&self, read: &Read<'_>) -> Option<u32> {
-        if read.region != regions::FE || read.offset / 4 != status_clock_force::OFFSET / 4 {
+        if read.region != regions::fe::REGION || read.offset / 4 != status_clock_force::OFFSET / 4 {
             return None;
         }
         let idle = match self.script {
@@ -181,7 +181,9 @@ impl ModemEnables {
 
     /// Told of `write`: a write of the configuration word sets the enable.
     pub fn written(&self, write: &Write) {
-        if write.region != regions::MODEM_SYSCON || write.offset / 4 != wifi_bb_cfg::OFFSET / 4 {
+        if write.region != regions::modem_syscon::REGION
+            || write.offset / 4 != wifi_bb_cfg::OFFSET / 4
+        {
             return;
         }
         let mut words = [0; MODEM_SYSCON_WORDS];
@@ -202,7 +204,9 @@ impl ModemEnables {
     /// The answer of `read` if it reads the configuration word: what was
     /// written, with the Wi-Fi baseband's enable as it stands.
     pub fn answer(&self, read: &Read<'_>) -> Option<u32> {
-        if read.region != regions::MODEM_SYSCON || read.offset / 4 != wifi_bb_cfg::OFFSET / 4 {
+        if read.region != regions::modem_syscon::REGION
+            || read.offset / 4 != wifi_bb_cfg::OFFSET / 4
+        {
             return None;
         }
         let mut words = [0; MODEM_SYSCON_WORDS];

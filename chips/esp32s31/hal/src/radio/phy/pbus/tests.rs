@@ -31,18 +31,22 @@ use crate::{
     wait::tests::Jumping,
 };
 
-/// A wait's attempts in the tests: twenty on a counter a microsecond a
-/// sample.
-const ATTEMPTS: u32 = 20;
+/// The tests' wait: its bound.
+const BOUND: Duration = Duration::from_micros(20);
 
 /// When a wait's last read falls after its command, on the journal's time:
 /// the command's write and the wait's first sample take no time, each
 /// sample one microsecond, the first read follows the second sample, and
-/// the read after the sample that sees the limit is the last.
-const LAST_READ: Duration = Duration::from_micros(ATTEMPTS as u64 + 1);
+/// the read after the sample that sees the bound is the last: a
+/// microsecond past the bound.
+const LAST_READ: Duration = Duration::from_micros(BOUND.as_micros() + 1);
+
+/// The reads of a wait that runs out, derived from its bound: one a
+/// microsecond, from two microseconds after its command to its last read.
+const OBSERVATIONS: usize = (LAST_READ.as_micros() - 1) as usize;
 
 fn settle(counter: &VirtualCounter) -> Settle<'_, VirtualCounter> {
-    const LIMIT: SettleLimit = match SettleLimit::new(Duration::from_micros(ATTEMPTS as u64)) {
+    const LIMIT: SettleLimit = match SettleLimit::new(BOUND) {
         Some(limit) => limit,
         None => panic!("the test wait is within the settle bound"),
     };
@@ -109,8 +113,8 @@ fn commands() -> impl Iterator<Item = ForceTest> {
 
 #[test]
 fn a_force_test_ends_done_or_with_its_command_and_its_exhaustion() {
-    for (idle, command) in HostIdle::every_for(Duration::from_micros(u64::from(ATTEMPTS)))
-        .flat_map(|idle| commands().map(move |command| (idle, command)))
+    for (idle, command) in
+        HostIdle::every_for(BOUND).flat_map(|idle| commands().map(move |command| (idle, command)))
     {
         let mut log = JournalLog::new(devices(PbusScript::Idle(idle), WifiBaseband::Enabled));
         let forced = on_journal(&mut log, |hardware, counter| {
@@ -184,7 +188,7 @@ fn a_force_test_publishes_its_command_observes_until_idle_and_closes_it() {
             });
         },
     );
-    // Never idle: one observation an attempt of the wait, the command
+    // Never idle: one observation a microsecond of the wait, the command
     // left open.
     same_accesses(
         PbusScript::Idle(HostIdle::Never),
@@ -194,7 +198,7 @@ fn a_force_test_publishes_its_command_observes_until_idle_and_closes_it() {
         },
         |hardware, _| {
             publish(hardware);
-            for _ in 0..ATTEMPTS {
+            for _ in 0..OBSERVATIONS {
                 let _ = phy_blocks(hardware).phy_pbus.read_status_clock_force();
             }
         },
@@ -213,19 +217,19 @@ fn a_force_test_s_first_observation_is_its_wait_s_first_attempt() {
             .accesses()
             .iter()
             .filter(|access| {
-                access.region == regions::FE
+                access.region == regions::fe::REGION
                     && access.offset == oer_chips_esp32s31_pac::fe::status_clock_force::OFFSET
             })
             .count();
         (forced.is_ok(), reads)
     };
-    // A device never idle is observed once an attempt of the wait: its
-    // twenty, and the one after the limit was seen.
-    assert_eq!(observations(HostIdle::Never), (false, ATTEMPTS as usize));
-    // Busy for all but the last attempt: done at the wait's last sample.
+    // A device never idle is observed once a microsecond of the wait, to
+    // its last read.
+    assert_eq!(observations(HostIdle::Never), (false, OBSERVATIONS));
+    // Busy until the last read: done at it.
     assert_eq!(
         observations(HostIdle::AfterEachCommand(LAST_READ)),
-        (true, ATTEMPTS as usize)
+        (true, OBSERVATIONS)
     );
     assert_eq!(
         observations(HostIdle::AfterEachCommand(
@@ -233,7 +237,7 @@ fn a_force_test_s_first_observation_is_its_wait_s_first_attempt() {
                 .checked_add(Duration::from_micros(1))
                 .expect("a test's time fits")
         )),
-        (false, ATTEMPTS as usize)
+        (false, OBSERVATIONS)
     );
 }
 

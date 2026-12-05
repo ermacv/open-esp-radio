@@ -14,7 +14,7 @@ use super::{PhyTemperatureOutcome, TEMPERATURE_BOUND, temperature};
 use crate::{
     analog::{
         i2c::{Address, analog_i2c},
-        rfpll::journal_tests::{ATTEMPTS, COMMAND_LONGEST, SAMPLE_PAST},
+        rfpll::journal_tests::{COMMAND_LONGEST, OBSERVATION_BOUND, SAMPLE_PAST},
     },
     fault::PhyFault,
     record::{PhyRecord, Transaction, WaitSite},
@@ -52,7 +52,7 @@ impl Run {
     fn sampled(&self) -> bool {
         self.accesses
             .iter()
-            .any(|access| access.region == regions::LP_TSENS)
+            .any(|access| access.region == regions::lp_tsens::REGION)
     }
 }
 
@@ -197,9 +197,7 @@ fn the_read_s_bound_is_its_longest_run_each_wait_at_its_longest() {
         longest.commands().len() as u64 * COMMAND_LONGEST,
         TEMPERATURE_BOUND.as_micros()
     );
-    for idle in HostIdle::every_for(oer_portable_time::Duration::from_micros(u64::from(
-        ATTEMPTS,
-    ))) {
+    for idle in HostIdle::every_for(OBSERVATION_BOUND) {
         let run = read(sensor(0, 0, idle));
         let waits = run.commands().len() as u64 * crate::analog::i2c::COMMAND_WAITS;
         assert!(

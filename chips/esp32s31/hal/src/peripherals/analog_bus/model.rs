@@ -369,7 +369,7 @@ fn control_word(access: &Access) -> Option<Host> {
 
 /// The host whose control word is at `offset` of `region`.
 fn host_of(region: Region, offset: usize) -> Option<Host> {
-    if region != regions::I2C_ANA_MST {
+    if region != regions::i2c_ana_mst::REGION {
         return None;
     }
     match offset / 4 {

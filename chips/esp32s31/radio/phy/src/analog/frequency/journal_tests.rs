@@ -27,8 +27,8 @@ use crate::{
         rfpll::{
             CAP_SEARCH_SAMPLES_PER_DIRECTION, LOCK_ATTEMPTS,
             journal_tests::{
-                ATTEMPTS, CAP_SETTLE_LONGEST, COMMAND_LONGEST, Lock, SAMPLE_PAST, Synthesizer,
-                longest, longest_waits, programmed,
+                CAP_SETTLE_LONGEST, COMMAND_LONGEST, Lock, OBSERVATION_BOUND, SAMPLE_PAST,
+                Synthesizer, longest, longest_waits, programmed,
             },
         },
     },
@@ -294,9 +294,7 @@ fn a_cold_publication_writes_the_command_memory_and_a_wake_s_does_not() {
 fn the_wake_s_publication_ends_done_or_at_the_command_that_ran_out_within_its_bound() {
     for bit in [false, true] {
         let request = PhyFrequencyI2cRequest::retained_wake(bit);
-        for idle in HostIdle::every_for(oer_portable_time::Duration::from_micros(u64::from(
-            ATTEMPTS,
-        ))) {
+        for idle in HostIdle::every_for(OBSERVATION_BOUND) {
             let run = publish(HostAnswers::new(idle, snapshot), request);
             // Two waits a command, each past its limit by its last sample.
             let commands =
@@ -595,9 +593,7 @@ fn the_initialization_waits_at_most_its_bound() {
     let settles =
         3 * (u64::from(LOCK_ATTEMPTS) + 2 * u64::from(CAP_SEARCH_SAMPLES_PER_DIRECTION) + 1);
     let mut done = 0;
-    for idle in HostIdle::every_for(oer_portable_time::Duration::from_micros(u64::from(
-        ATTEMPTS,
-    ))) {
+    for idle in HostIdle::every_for(OBSERVATION_BOUND) {
         let run = initialize(
             Synthesizer {
                 lock: Lock::Never,

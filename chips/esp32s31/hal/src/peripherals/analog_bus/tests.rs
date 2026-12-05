@@ -66,7 +66,7 @@ pub(crate) fn master<'l, A: Answers, M: Copy>(
 
 /// The master's memory on `log`.
 pub(crate) fn memory<A: Answers, M: Copy>(log: &mut JournalLog<A, M>) -> JournalBlock {
-    log.block(regions::I2C_ANA_MST, 0)
+    log.block(regions::i2c_ana_mst::REGION, 0)
 }
 
 /// A settle on a counter that moves a microsecond at each sample.
@@ -442,7 +442,7 @@ fn the_command_memory_holds_each_slot_s_entry_in_slot_order() {
 fn command_memory<A: Answers>(
     log: &mut JournalLog<A, Unmarked>,
 ) -> PhyI2cCommandRam<Hooked<'_, JournalLog<A, Unmarked>>> {
-    let memory = log.block(regions::I2C_ANA_MST_MEM, 0);
+    let memory = log.block(regions::i2c_ana_mst_mem::REGION, 0);
     PhyI2cCommandRam::new(Block::hooked(log, memory).expect("the memory holds the slots"))
 }
 
@@ -820,9 +820,10 @@ fn the_registers_read_as_written_and_the_fill_before() {
 #[test]
 fn the_bus_s_view_is_each_command_with_its_byte_and_drops_the_polls() {
     // A host busy until its fifth read: a read command, polled until idle,
-    // then a write. The map and the read mask stay as accesses; every read
-    // of the control word leaves; the read's byte is the idle read's.
-    let mut log = JournalLog::new(AnalogMaster::new(
+    // a mark, then a write. The map and the read mask stay as accesses;
+    // every read of the control word leaves; the read's byte is the idle
+    // read's; the mark stays where it was made.
+    let mut log = JournalLog::<_, u8>::marked(AnalogMaster::new(
         HostScript::Idle(HostIdle::After(Duration::from_micros(5))),
         AnalogAsWritten::new(ANSWERED),
     ));
@@ -834,10 +835,20 @@ fn the_bus_s_view_is_each_command_with_its_byte_and_drops_the_polls() {
         read_byte(Master::new(&mut master), BYTE, settle(counter)),
         Ok(ANSWERED)
     );
+    log.mark(7);
     write_byte(Master::new(&mut master), BYTE, 0x5a, settle(counter)).expect("idle by then");
     let address = BYTE.address();
+    let entries = log.entries();
+    let view = bus_view(&entries);
+    let commands: std::vec::Vec<_> = view
+        .iter()
+        .filter_map(|(_, entry)| match *entry {
+            Entry::Mark(OnTheBus::Command(command)) => Some(command),
+            _ => None,
+        })
+        .collect();
     assert_eq!(
-        commands(log),
+        commands,
         [
             Command {
                 host: Host::Host1,
@@ -853,8 +864,6 @@ fn the_bus_s_view_is_each_command_with_its_byte_and_drops_the_polls() {
             },
         ]
     );
-    let entries = log.entries();
-    let view = bus_view(&entries);
     // Of the master's accesses, the control words' leave: their writes
     // become the two commands, their reads (the busy and the data) leave;
     // every other access of the master stays, in its order.
@@ -868,16 +877,53 @@ fn the_bus_s_view_is_each_command_with_its_byte_and_drops_the_polls() {
         match (entry, entries.get(*at)) {
             (Entry::Access(access), Some(Entry::Access(source))) => assert_eq!(access, source),
             (Entry::Mark(OnTheBus::Command(_)), Some(Entry::Access(source))) => {
-                assert!(source.region == regions::I2C_ANA_MST && control(source.offset));
+                assert!(source.region == regions::i2c_ana_mst::REGION && control(source.offset));
                 assert_eq!(source.direction, Direction::Write);
+            }
+            (Entry::Mark(OnTheBus::Mark(mark)), Some(Entry::Mark(source))) => {
+                assert_eq!(mark, source);
             }
             (entry, source) => panic!("view entry {entry:?} at {at} stands for {source:?}"),
         }
     }
+    // The indices themselves: each command's is its own control word's
+    // write, in order, and the mark's is the mark's.
+    let writes: std::vec::Vec<usize> = entries
+        .iter()
+        .enumerate()
+        .filter_map(|(at, entry)| match entry {
+            Entry::Access(access)
+                if access.region == regions::i2c_ana_mst::REGION
+                    && control(access.offset)
+                    && access.direction == Direction::Write =>
+            {
+                Some(at)
+            }
+            _ => None,
+        })
+        .collect();
+    let command_indices: std::vec::Vec<usize> = view
+        .iter()
+        .filter_map(|(at, entry)| matches!(entry, Entry::Mark(OnTheBus::Command(_))).then_some(*at))
+        .collect();
+    assert_eq!(command_indices, writes);
+    let marked = entries
+        .iter()
+        .position(|entry| matches!(entry, Entry::Mark(7)))
+        .expect("the mark is in the record");
+    assert!(marked > 0, "the mark follows the read's accesses");
+    assert_eq!(
+        view.iter()
+            .filter(|(_, entry)| matches!(entry, Entry::Mark(OnTheBus::Mark(_))))
+            .map(|(at, _)| *at)
+            .collect::<std::vec::Vec<_>>(),
+        [marked]
+    );
+    assert!(command_indices[0] < marked && marked < command_indices[1]);
     let others: std::vec::Vec<_> = log
         .accesses()
         .into_iter()
-        .filter(|access| !(access.region == regions::I2C_ANA_MST && control(access.offset)))
+        .filter(|access| !(access.region == regions::i2c_ana_mst::REGION && control(access.offset)))
         .collect();
     let kept: std::vec::Vec<_> = view
         .iter()

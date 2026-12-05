@@ -16,7 +16,7 @@ use crate::{
         i2c::{Address, analog_i2c},
         rfpll::{
             FREQUENCY_READY_SAMPLES, SET_TABLE_FREQUENCY_BOUND,
-            journal_tests::{ATTEMPTS, COMMAND_LONGEST, SAMPLE_PAST},
+            journal_tests::{COMMAND_LONGEST, OBSERVATION_BOUND, SAMPLE_PAST},
         },
     },
     fault::PhyFault,
@@ -180,9 +180,7 @@ fn the_dcode_waits_at_most_its_bound() {
     // host answer: a run ends done, or at the command whose wait ran out
     // with its record.
     let mut done = 0;
-    for idle in HostIdle::every_for(oer_portable_time::Duration::from_micros(u64::from(
-        ATTEMPTS,
-    ))) {
+    for idle in HostIdle::every_for(OBSERVATION_BOUND) {
         let run = run(ready(
             FrequencyReady::After(FREQUENCY_READY_SAMPLES - 1),
             HostAnswers::new(idle, byte),
@@ -258,9 +256,7 @@ fn reset<A: Answers>(answers: A) -> (Result<(), PhyFault>, PhyRecord, u32, HostE
 
 #[test]
 fn the_clock_generator_reset_ends_done_or_at_the_command_that_ran_out() {
-    for idle in HostIdle::every_for(oer_portable_time::Duration::from_micros(u64::from(
-        ATTEMPTS,
-    ))) {
+    for idle in HostIdle::every_for(OBSERVATION_BOUND) {
         let (result, record, micros, end) = reset(HostAnswers::new(idle, byte));
         // Two waits a command, each past its limit by its last sample.
         let waits = end.commands as u64 * crate::analog::i2c::COMMAND_WAITS;

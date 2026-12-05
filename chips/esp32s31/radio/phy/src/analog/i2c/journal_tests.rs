@@ -41,7 +41,9 @@ use super::{
 };
 use crate::{
     RomShortDelay,
-    analog::rfpll::journal_tests::{ATTEMPTS, COMMAND_LONGEST, LOCK_SETTLE_LONGEST, SAMPLE_PAST},
+    analog::rfpll::journal_tests::{
+        COMMAND_LONGEST, LOCK_SETTLE_LONGEST, OBSERVATION_BOUND, SAMPLE_PAST,
+    },
     fault::PhyFault,
     journal_runs::{Mark, Marking, poll, settle, wait},
     record::{PhyRecord, Transaction, WaitSite},
@@ -399,9 +401,7 @@ fn a_configuration_s_bound_is_its_commands_each_wait_at_its_longest() {
             configuration_bound(operation).as_micros(),
             "{operation:?}"
         );
-        for host in HostIdle::every_for(oer_portable_time::Duration::from_micros(u64::from(
-            ATTEMPTS,
-        ))) {
+        for host in HostIdle::every_for(OBSERVATION_BOUND) {
             let run = configuration(idle(host), operation);
             let waits = run.commands() as u64 * super::COMMAND_WAITS;
             within(
@@ -702,9 +702,7 @@ fn the_rc_calibration_s_bound_is_its_commands_each_wait_at_its_longest() {
         done.commands() as u64 * COMMAND_LONGEST,
         RC_CALIBRATION_BOUND.as_micros()
     );
-    for host in HostIdle::every_for(oer_portable_time::Duration::from_micros(u64::from(
-        ATTEMPTS,
-    ))) {
+    for host in HostIdle::every_for(OBSERVATION_BOUND) {
         let run = rc(devices(HostScript::Idle(host), Rc { fill: 0 }));
         let waits = run.commands() as u64 * super::COMMAND_WAITS;
         let delayed: u64 = run.delays.iter().sum();
@@ -955,9 +953,7 @@ fn the_charge_pump_s_bound_is_its_settles_and_commands_each_at_its_longest() {
         100 * LOCK_SETTLE_LONGEST + commands * COMMAND_LONGEST,
         CHARGE_PUMP_BOUND.as_micros()
     );
-    for host in HostIdle::every_for(oer_portable_time::Duration::from_micros(u64::from(
-        ATTEMPTS,
-    ))) {
+    for host in HostIdle::every_for(OBSERVATION_BOUND) {
         let run = charge_pump(devices(HostScript::Idle(host), pump(Lock::Never, 3)));
         let waits = 100 + run.commands() as u64 * super::COMMAND_WAITS;
         within(run.micros, CHARGE_PUMP_BOUND.as_micros(), waits);
@@ -1092,7 +1088,7 @@ fn the_sdm_poll_samples_until_stable_and_goes_on_without_it() {
                 run.log
                     .accesses()
                     .iter()
-                    .all(|access| access.region != regions::MODEM_PWR)
+                    .all(|access| access.region != regions::modem_pwr::REGION)
             );
             // The whole opening waits the vendor's 100 µs before the power.
             let delays: &[u64] = match kind {
@@ -1143,9 +1139,7 @@ fn the_opening_s_bound_is_its_samples_each_with_its_hold_and_waits_at_their_long
         samples * (HOLD_LONGEST + COMMAND_LONGEST),
         OPEN_I2C_POWER_BOUND.as_micros()
     );
-    for host in HostIdle::every_for(oer_portable_time::Duration::from_micros(u64::from(
-        ATTEMPTS,
-    ))) {
+    for host in HostIdle::every_for(OBSERVATION_BOUND) {
         let run = opening(
             devices(HostScript::Idle(host), sdm(Lock::Never)),
             Opening::Power,
