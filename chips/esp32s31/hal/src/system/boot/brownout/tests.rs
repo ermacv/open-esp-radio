@@ -4,13 +4,17 @@
 
 use core::cell::Cell;
 
+use oer_chips_esp32s31_pac::{
+    analog_i2c::{Address, Host, Route},
+    i2c_ana_mst::dictionaries::ReadWrite,
+};
 use oer_chips_family_boot::{
     drivers::brownout::ThresholdBus,
     wait::{BootDeadline, BootWait, WaitFailure},
 };
 use oer_portable_clock::Clock;
 use oer_portable_time::{Duration, Instant};
-use oer_tools_test_journal::{Answers, JournalLog};
+use oer_tools_test_journal::{Answers, JournalLog, Unmarked, compare_runs};
 
 use super::{BROWNOUT_THRESHOLD, BrownoutLevel};
 use crate::peripherals::analog_bus::{
@@ -52,7 +56,7 @@ fn deadline<'clock>(clock: &'clock Ticking) -> BootDeadline<'clock, Ticking> {
 
 /// The threshold port's write of the level, each wait a poll of the
 /// threshold's wait.
-fn threshold<A: Answers>(log: &mut JournalLog<A>) -> Result<(), Fault<WaitFailure>> {
+fn threshold<A: Answers>(log: &mut JournalLog<A, Unmarked>) -> Result<(), Fault<WaitFailure>> {
     let mut master = master(log);
     let clock = Ticking::default();
     let deadline = deadline(&clock);
@@ -77,24 +81,47 @@ fn the_boot_threshold_ends_for_a_host_that_idles_and_faults_for_one_that_never_d
     }
 }
 
+/// ULP_BOD's route, written out: host 1, the selection 0x100.
+/// SOURCE: ROM_REV0_PHY_I2C (the normal profile's block table).
+const ULP_BOD_ROUTE: Route = Route {
+    request_code: 0x61,
+    command_code: 0x61,
+    host: Host::Host1,
+    read_select: 0x100,
+    read_mask_bits: 24,
+};
+
 #[test]
 fn the_boot_threshold_writes_the_level_over_the_byte_it_read() {
+    // The level 7 in bits 2..0 of ULP_BOD's register 5: the byte read,
+    // 0b1010_0101, written back as 0b1010_0111, each command between its
+    // host's samples.
+    let difference = compare_runs(
+        || answers(HostIdle::AtFirstRead),
+        |log| assert_eq!(threshold(log), Ok(())),
+        |log| {
+            let mut master = master(log);
+            let master = &mut master;
+            let byte = Address::new(0x61, 5);
+            let _ = analog_bus::is_busy(master, Host::Host1);
+            analog_bus::configure_host_map(master);
+            analog_bus::publish_read_mask(master, ULP_BOD_ROUTE);
+            analog_bus::publish_command(master, Host::Host1, byte, 0, ReadWrite::Read);
+            let _ = analog_bus::is_busy(master, Host::Host1);
+            assert_eq!(master.read_i2c1_ctrl().data(), ANSWERED);
+            let _ = analog_bus::is_busy(master, Host::Host1);
+            analog_bus::configure_host_map(master);
+            analog_bus::publish_command(master, Host::Host1, byte, 0b1010_0111, ReadWrite::Write);
+            let _ = analog_bus::is_busy(master, Host::Host1);
+        },
+    );
+    assert_eq!(difference, None);
     let mut log = JournalLog::new(answers(HostIdle::AtFirstRead));
     assert_eq!(threshold(&mut log), Ok(()));
-    // The last command is the write of the read byte with the level in its
-    // field: its data field holds what `apply` composes.
-    let mut copy = JournalLog::new(answers(HostIdle::AtFirstRead));
-    let mut expected = master(&mut copy);
-    analog_bus::publish_command(
-        &mut expected,
-        LEVEL.address().route().host,
-        LEVEL.address().address(),
-        LEVEL.apply(ANSWERED),
-        oer_chips_esp32s31_pac::i2c_ana_mst::dictionaries::ReadWrite::Write,
+    assert_eq!(
+        log.answers().space().byte(Address::new(0x61, 5)),
+        Some(0b1010_0111)
     );
-    let written = copy.accesses();
-    let last = written.last().expect("one command written");
-    assert!(log.accesses().contains(last));
 }
 
 #[test]

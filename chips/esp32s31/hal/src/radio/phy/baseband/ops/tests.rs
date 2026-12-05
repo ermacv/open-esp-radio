@@ -101,3 +101,71 @@ fn rx_gain_dc_calibration_writes_its_named_state_and_keeps_the_word() {
         }
     }
 }
+
+/// The ADC rate's two registers on the journal of register accesses,
+/// against the PAC's accessors with literal values on a second journal.
+mod adc_rate {
+    use oer_chips_esp32s31_pac::fe::adc_rate_and_front_end_control::{Bit0Opaque, Bit1Opaque};
+    use oer_tools_test_journal::{AsWritten, JournalLog, Unmarked, compare_runs};
+
+    use crate::{
+        phy_blocks_mut,
+        radio::{
+            domain::PhyHardware,
+            phy::{
+                devices::{PbusScript, PhyDevices, WifiBaseband},
+                i2c::PhyAdcRate,
+                registers::journal::{HostIdle, JournalPlacement, RadioMemories, with_hardware},
+            },
+        },
+        system::owner::SharedPhyAccess,
+    };
+
+    type Devices = PhyDevices<AsWritten>;
+    type Hardware<'h, 'a> = PhyHardware<'h, JournalPlacement<'a, Devices, Unmarked>>;
+
+    fn on_journal(log: &mut JournalLog<Devices>, run: impl FnOnce(&mut Hardware<'_, '_>)) {
+        let memories = RadioMemories::new(log, 0);
+        with_hardware(log, memories, run).expect("each memory holds its block's window");
+    }
+
+    #[test]
+    fn the_owner_s_adc_rate_writes_bit_1_then_bit_0_of_its_word() {
+        // SOURCE: ROM_REV0 `phy_adc_rate_set` (0x2f82_a6d2): two fresh-read
+        // writes, bit 1 first, each one for the high rate, zero for the low.
+        for (rate, high) in [(PhyAdcRate::High, true), (PhyAdcRate::Low, false)] {
+            let difference = compare_runs(
+                || {
+                    PhyDevices::new(
+                        PbusScript::Idle(HostIdle::AtFirstRead),
+                        WifiBaseband::Enabled,
+                        AsWritten,
+                    )
+                },
+                |log| {
+                    on_journal(log, |hardware| hardware.configure_adc_rate(rate));
+                },
+                |log| {
+                    on_journal(log, |hardware| {
+                        let fe = &mut phy_blocks_mut(hardware).phy_baseband_config_oracle.fe;
+                        fe.modify_adc_rate_and_front_end_control(|w| {
+                            w.set_bit_1_opaque(if high {
+                                Bit1Opaque::High
+                            } else {
+                                Bit1Opaque::Low
+                            });
+                        });
+                        fe.modify_adc_rate_and_front_end_control(|w| {
+                            w.set_bit_0_opaque(if high {
+                                Bit0Opaque::High
+                            } else {
+                                Bit0Opaque::Low
+                            });
+                        });
+                    });
+                },
+            );
+            assert_eq!(difference, None, "{rate:?}");
+        }
+    }
+}

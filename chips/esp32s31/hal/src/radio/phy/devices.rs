@@ -5,6 +5,10 @@
 
 use oer_tools_test_journal::{Answers, Read, Write};
 
+pub use crate::peripherals::analog_bus::model::{
+    AnalogAsWritten, AnalogMaster, AnalogSpace, HostScript,
+};
+
 pub use super::{
     memory::model::PbusTable,
     pbus::model::{ModemEnables, Pbus, PbusScript, WifiBaseband},
@@ -12,7 +16,9 @@ pub use super::{
 
 /// The device models of a run, and `rest`, the answers of every other word.
 #[derive(Debug)]
-pub struct PhyDevices<A> {
+pub struct PhyDevices<A, S = AnalogAsWritten> {
+    /// The analog I2C master and the devices behind it.
+    pub analog: AnalogMaster<S>,
     /// PBUS's force test.
     pub pbus: Pbus,
     /// The modem's enables.
@@ -24,9 +30,24 @@ pub struct PhyDevices<A> {
 }
 
 impl<A> PhyDevices<A> {
-    /// The models scripted by `pbus` and `wifi_baseband`, over `rest`.
+    /// The models scripted by `pbus` and `wifi_baseband`, the analog master
+    /// idle at once over registers that read as written, over `rest`.
     pub const fn new(pbus: PbusScript, wifi_baseband: WifiBaseband, rest: A) -> Self {
+        Self::with_analog(pbus, wifi_baseband, AnalogMaster::idle(), rest)
+    }
+}
+
+impl<A, S: AnalogSpace> PhyDevices<A, S> {
+    /// The models scripted by `pbus` and `wifi_baseband`, the analog master
+    /// `analog`, over `rest`.
+    pub const fn with_analog(
+        pbus: PbusScript,
+        wifi_baseband: WifiBaseband,
+        analog: AnalogMaster<S>,
+        rest: A,
+    ) -> Self {
         Self {
+            analog,
             pbus: Pbus::new(pbus),
             modem: ModemEnables::new(wifi_baseband),
             pbus_table: PbusTable::new(),
@@ -35,8 +56,9 @@ impl<A> PhyDevices<A> {
     }
 }
 
-impl<A: Answers> Answers for PhyDevices<A> {
+impl<A: Answers, S: AnalogSpace> Answers for PhyDevices<A, S> {
     fn written(&self, write: &Write) {
+        self.analog.written(write);
         self.pbus.written(write);
         self.modem.written(write);
         self.pbus_table.written(write);
@@ -44,8 +66,9 @@ impl<A: Answers> Answers for PhyDevices<A> {
     }
 
     fn answer(&self, read: &Read<'_>) -> u32 {
-        self.pbus
+        self.analog
             .answer(read)
+            .or_else(|| self.pbus.answer(read))
             .or_else(|| self.modem.answer(read))
             .unwrap_or_else(|| self.rest.answer(read))
     }

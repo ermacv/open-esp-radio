@@ -13,6 +13,8 @@ use oer_tools_test_journal::{Answers, JournalLog};
 pub(crate) enum Mark {
     /// A settle of these microseconds: a hold, or a poll's bound.
     Settle(u32),
+    /// A timer's wait of these microseconds.
+    Wait(u64),
 }
 
 /// A counter whose time moves a microsecond at each sample and that marks
@@ -45,6 +47,24 @@ impl<A: Answers> oer_portable_settle::SettleCounter for Marking<'_, A> {
     }
 }
 
+impl<A: Answers> oer_portable_clock::Clock for Marking<'_, A> {
+    fn now(&self) -> oer_portable_time::Instant {
+        oer_portable_time::Instant::from_micros(u64::from(self.micros.get()))
+    }
+}
+
+impl<A: Answers> oer_portable_clock::Timer for Marking<'_, A> {
+    /// Marks the wait's length at its place and ends it at once.
+    fn wait_until(&self, at: oer_portable_time::Instant) -> impl Future<Output = ()> {
+        let now = u64::from(self.micros.get());
+        self.log
+            .mark(Mark::Wait(at.as_micros().saturating_sub(now)));
+        self.micros
+            .set(u32::try_from(at.as_micros().max(now)).expect("a test's time fits the counter"));
+        core::future::ready(())
+    }
+}
+
 impl<A: Answers> crate::executor::wait::WaitTally for Marking<'_, A> {
     const COUNTS: bool = false;
     fn waited(&self, _kind: crate::executor::wait::Waited, _asked: u64, _taken: u64) {}
@@ -71,4 +91,17 @@ pub(crate) fn poll<'c, 'l, A: Answers>(
         oer_portable_settle::SettleLimit::new(oer_portable_time::Duration::from_micros(micros))
             .expect("the poll is within the settle bound");
     oer_portable_settle::Settle::new(limit, counter)
+}
+
+/// A timer's wait of `micros` on `counter`, as an expectation writes the
+/// vendor's delay that a timer takes.
+pub(crate) fn wait<A: Answers>(counter: &Marking<'_, A>, micros: u64) {
+    use oer_portable_clock::{Clock, Timer};
+    let at = counter
+        .now()
+        .checked_add(oer_portable_time::Duration::from_micros(micros))
+        .expect("a test's time fits");
+    let mut wait = core::pin::pin!(counter.wait_until(at));
+    let mut context = core::task::Context::from_waker(core::task::Waker::noop());
+    assert!(wait.as_mut().poll(&mut context).is_ready());
 }
