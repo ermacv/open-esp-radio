@@ -9,9 +9,10 @@
     )
 )]
 
-//! The names of a RISC-V ISA: a base and its extensions, each with its
-//! version, read from the standard's string (`rv32imafc_zicsr_zifencei`,
-//! `rv32i2p1_m2p0_a2p1_c2p0_zmmul1p0`), and the names the standard implies.
+//! The names of a RISC-V ISA, read once from the standard's string
+//! (`rv32imafc_zicsr_zifencei`, `rv32i2p1_m2p0_a2p1_c2p0_zmmul1p0`) into a
+//! width, a base and a set of [`Name`]s, closed over what each name
+//! implies.
 //!
 //! SOURCE: The RISC-V Instruction Set Manual, Volume I: Unprivileged ISA
 //! (version 20250508), chapter "ISA Extension Naming Conventions": the
@@ -22,8 +23,11 @@
 //! names are case-insensitive, written here in lowercase as compilers and
 //! the ELF attribute `Tag_RISCV_arch` write them.
 //!
-//! The module knows names, not what a tool does with them: it holds no
-//! decoder's flag and allocates nothing.
+//! The string is text only here: [`Isa::parse`] turns it into values, and
+//! what the enum does not hold (a vendor's name, a newer standard's) stays
+//! text for a report ([`Isa::unknown`]). The module knows names, not what
+//! a tool does with them: it holds no decoder's flag and allocates
+//! nothing.
 
 /// The width of the base integer ISA.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -41,21 +45,204 @@ pub enum BaseIsa {
     E,
 }
 
-/// A name's version: `<major>` or `<major>p<minor>`.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct Version {
-    pub major: u16,
-    pub minor: Option<u16>,
+/// An extension this crate knows: what `g` stands for, every name the
+/// implications reach, and the names its readers ask.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
+pub enum Name {
+    M,
+    A,
+    F,
+    D,
+    Q,
+    C,
+    B,
+    Zicsr,
+    Zifencei,
+    Zmmul,
+    Zaamo,
+    Zalrsc,
+    Zca,
+    Zcf,
+    Zcd,
+    Zcb,
+    Zcmp,
+    Zcmt,
+    Zba,
+    Zbb,
+    Zbs,
 }
 
-/// One extension the string names, with its version where it gives one.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct Extension<'a> {
-    /// The lowercase name: one letter (`m`) or a multi-letter one
-    /// (`zicsr`).
-    pub name: &'a str,
-    pub version: Option<Version>,
+impl Name {
+    /// Every name, in the order of the enum.
+    pub const ALL: [Self; 21] = [
+        Self::M,
+        Self::A,
+        Self::F,
+        Self::D,
+        Self::Q,
+        Self::C,
+        Self::B,
+        Self::Zicsr,
+        Self::Zifencei,
+        Self::Zmmul,
+        Self::Zaamo,
+        Self::Zalrsc,
+        Self::Zca,
+        Self::Zcf,
+        Self::Zcd,
+        Self::Zcb,
+        Self::Zcmp,
+        Self::Zcmt,
+        Self::Zba,
+        Self::Zbb,
+        Self::Zbs,
+    ];
+
+    /// The name as the string writes it, lowercase.
+    pub const fn text(self) -> &'static str {
+        match self {
+            Self::M => "m",
+            Self::A => "a",
+            Self::F => "f",
+            Self::D => "d",
+            Self::Q => "q",
+            Self::C => "c",
+            Self::B => "b",
+            Self::Zicsr => "zicsr",
+            Self::Zifencei => "zifencei",
+            Self::Zmmul => "zmmul",
+            Self::Zaamo => "zaamo",
+            Self::Zalrsc => "zalrsc",
+            Self::Zca => "zca",
+            Self::Zcf => "zcf",
+            Self::Zcd => "zcd",
+            Self::Zcb => "zcb",
+            Self::Zcmp => "zcmp",
+            Self::Zcmt => "zcmt",
+            Self::Zba => "zba",
+            Self::Zbb => "zbb",
+            Self::Zbs => "zbs",
+        }
+    }
+
+    /// The name `text` writes, if this crate knows it.
+    pub fn parse(text: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|name| name.text() == text)
+    }
+
+    /// The names this one implies, closed: each holds every name it
+    /// reaches. A name implied only beside another (`zcf`, `zcd`) is
+    /// [`Isa::parse`]'s.
+    ///
+    /// SOURCE: Unprivileged ISA, each arm's chapter, quoted at the arm.
+    pub const fn implies(self) -> Names {
+        match self {
+            // "M" Extension for Integer Multiplication and Division: "The
+            // Zmmul extension implements the multiplication subset".
+            Self::M => Names::of(&[Self::Zmmul]),
+            // "A" Extension for Atomic Instructions: "comprises
+            // instructions provided by the Zaamo and Zalrsc extensions".
+            Self::A => Names::of(&[Self::Zaamo, Self::Zalrsc]),
+            // "F" Standard Extension: "depends on the Zicsr extension".
+            Self::F => Names::of(&[Self::Zicsr]),
+            // "D" Standard Extension: "depends on the base single-precision
+            // instruction subset F".
+            Self::D => Names::of(&[Self::F, Self::Zicsr]),
+            // "Q" Standard Extension: "depends on the double-precision
+            // floating-point extension D".
+            Self::Q => Names::of(&[Self::D, Self::F, Self::Zicsr]),
+            // "Zc*": "The C extension is the superset of ... Zca, Zcf if F
+            // is specified (RV32 only), Zcd if D is specified".
+            Self::C => Names::of(&[Self::Zca]),
+            // "B" Extension for Bit Manipulation: "comprises instructions
+            // provided by the Zba, Zbb, and Zbs extensions".
+            Self::B => Names::of(&[Self::Zba, Self::Zbb, Self::Zbs]),
+            // "Zc*": "Zcb requires Zca", "Zcmp requires Zca", "Zcf",
+            // "Zcd" each "requires Zca".
+            Self::Zcb | Self::Zcmp | Self::Zcf | Self::Zcd => Names::of(&[Self::Zca]),
+            // "Zc*": "Zcmt requires Zca and Zicsr".
+            Self::Zcmt => Names::of(&[Self::Zca, Self::Zicsr]),
+            Self::Zicsr
+            | Self::Zifencei
+            | Self::Zmmul
+            | Self::Zaamo
+            | Self::Zalrsc
+            | Self::Zca
+            | Self::Zba
+            | Self::Zbb
+            | Self::Zbs => Names::NONE,
+        }
+    }
+
+    const fn bit(self) -> u32 {
+        1 << (self as u32)
+    }
 }
+
+/// A set of [`Name`]s.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct Names(u32);
+
+impl Names {
+    pub const NONE: Self = Self(0);
+
+    /// The set of `names`.
+    pub const fn of(names: &[Name]) -> Self {
+        let mut set = 0;
+        let mut rest = names;
+        while let [first, tail @ ..] = rest {
+            set |= first.bit();
+            rest = tail;
+        }
+        Self(set)
+    }
+
+    #[must_use]
+    pub const fn with(self, name: Name) -> Self {
+        Self(self.0 | name.bit())
+    }
+
+    #[must_use]
+    pub const fn union(self, other: Self) -> Self {
+        Self(self.0 | other.0)
+    }
+
+    pub const fn contains(self, name: Name) -> bool {
+        self.0 & name.bit() != 0
+    }
+
+    /// Every name of `other` is in this set.
+    pub const fn includes(self, other: Self) -> bool {
+        other.0 & !self.0 == 0
+    }
+
+    /// Its names, in the order of the enum.
+    pub fn iter(self) -> impl Iterator<Item = Name> {
+        Name::ALL
+            .into_iter()
+            .filter(move |name| self.contains(*name))
+    }
+
+    /// This set and what each of its names implies.
+    #[must_use]
+    pub fn closed(self) -> Self {
+        self.iter()
+            .fold(self, |set, name| set.union(name.implies()))
+    }
+}
+
+/// What `G` stands for besides the base `I`.
+///
+/// SOURCE: Unprivileged ISA, "ISA Extension Naming Conventions" ("Base
+/// Integer ISA"): `G` is `IMAFD_Zicsr_Zifencei`.
+const GENERAL: Names = Names::of(&[
+    Name::M,
+    Name::A,
+    Name::F,
+    Name::D,
+    Name::Zicsr,
+    Name::Zifencei,
+]);
 
 /// Why a string is no ISA string.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -80,69 +267,19 @@ pub enum IsaError {
     Twice,
 }
 
-/// A parsed ISA string: it holds the string and answers from it.
+/// An ISA string read: its width, its base, the names it writes and the
+/// names it holds.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Isa<'a> {
     xlen: Xlen,
     base: BaseIsa,
-    base_version: Option<Version>,
-    /// The string after the base and its version.
+    /// The names the string writes that this crate knows.
+    written: Names,
+    /// What the ISA holds: the names written, `g`'s, and what they imply.
+    held: Names,
+    /// The string after the base and its version: read again only for the
+    /// names this crate does not know.
     rest: &'a str,
-    /// `g`: the base implies `imafd_zicsr_zifencei`.
-    general: bool,
-}
-
-/// What `G` stands for.
-///
-/// SOURCE: Unprivileged ISA, "ISA Extension Naming Conventions" ("Base
-/// Integer ISA"): `G` is `IMAFD_Zicsr_Zifencei`.
-const GENERAL: &[&str] = &["i", "m", "a", "f", "d", "zicsr", "zifencei"];
-
-/// The names an extension implies, closed: each row holds every name its
-/// name reaches through the rows. A conditional name (`zcf`, `zcd`) is
-/// answered by [`Isa::holds`].
-///
-/// SOURCE: Unprivileged ISA, each row's chapter:
-/// - `m`: "M" Extension for Integer Multiplication and Division ("The
-///   Zmmul extension implements the multiplication subset").
-/// - `a`: "A" Extension for Atomic Instructions ("The A extension
-///   comprises instructions provided by the Zaamo and Zalrsc extensions").
-/// - `f`: "F" Standard Extension for Single-Precision Floating-Point
-///   ("The F extension depends on the Zicsr extension").
-/// - `d`: "D" Standard Extension for Double-Precision Floating-Point
-///   ("The D extension depends on the base single-precision instruction
-///   subset F").
-/// - `q`: "Q" Standard Extension for Quad-Precision Floating-Point
-///   ("depends on the double-precision floating-point extension D").
-/// - `c`: "Zc*" Extension for Code Size Reduction ("The C extension is the
-///   superset of the following extensions: Zca, Zcf if F is specified
-///   (RV32 only), Zcd if D is specified").
-/// - `b`: "B" Extension for Bit Manipulation ("comprises instructions
-///   provided by the Zba, Zbb, and Zbs extensions").
-/// - `zcb`, `zcmp`: "Zc*" ("Zcb requires Zca", "Zcmp requires Zca").
-/// - `zcmt`: "Zc*" ("Zcmt requires Zca and Zicsr").
-/// - `zcf`, `zcd`: "Zc*" (each "requires Zca").
-const IMPLIED: &[(&str, &[&str])] = &[
-    ("m", &["zmmul"]),
-    ("a", &["zaamo", "zalrsc"]),
-    ("f", &["zicsr"]),
-    ("d", &["f", "zicsr"]),
-    ("q", &["d", "f", "zicsr"]),
-    ("c", &["zca"]),
-    ("b", &["zba", "zbb", "zbs"]),
-    ("zcb", &["zca"]),
-    ("zcmp", &["zca"]),
-    ("zcmt", &["zca", "zicsr"]),
-    ("zcf", &["zca"]),
-    ("zcd", &["zca"]),
-];
-
-/// The names `name` implies, closed; none for a name without a row.
-pub fn implied(name: &str) -> &'static [&'static str] {
-    IMPLIED
-        .iter()
-        .find_map(|(row, names)| (*row == name).then_some(*names))
-        .unwrap_or(&[])
 }
 
 impl<'a> Isa<'a> {
@@ -160,23 +297,47 @@ impl<'a> Isa<'a> {
             (None, None) => return Err(IsaError::NoWidth),
         };
         let (base, general, after) = match after.strip_prefix('i') {
-            Some(after) => (BaseIsa::I, false, after),
+            Some(after) => (BaseIsa::I, Names::NONE, after),
             None => match (after.strip_prefix('e'), after.strip_prefix('g')) {
-                (Some(after), _) => (BaseIsa::E, false, after),
-                (None, Some(after)) => (BaseIsa::I, true, after),
+                (Some(after), _) => (BaseIsa::E, Names::NONE, after),
+                (None, Some(after)) => (BaseIsa::I, GENERAL, after),
                 (None, None) => return Err(IsaError::NoBase),
             },
         };
-        let (base_version, rest) = version(after)?;
-        let isa = Self {
+        let rest = version(after)?;
+        let mut written = Names::NONE;
+        for (index, extension) in written_names(rest).enumerate() {
+            let text = extension?;
+            match Name::parse(text) {
+                Some(name) if written.contains(name) => return Err(IsaError::Twice),
+                Some(name) => written = written.with(name),
+                None => {
+                    if written_names(rest)
+                        .take(index)
+                        .any(|earlier| earlier == Ok(text))
+                    {
+                        return Err(IsaError::Twice);
+                    }
+                }
+            }
+        }
+        let closed = written.union(general).closed();
+        // "Zc*": Zcf with C and F on RV32 alone, Zcd with C and D.
+        let zcf = xlen == Xlen::Rv32 && closed.contains(Name::C) && closed.contains(Name::F);
+        let zcd = closed.contains(Name::C) && closed.contains(Name::D);
+        let held = match (zcf, zcd) {
+            (true, true) => closed.with(Name::Zcf).with(Name::Zcd),
+            (true, false) => closed.with(Name::Zcf),
+            (false, true) => closed.with(Name::Zcd),
+            (false, false) => closed,
+        };
+        Ok(Self {
             xlen,
             base,
-            base_version,
+            written,
+            held,
             rest,
-            general,
-        };
-        isa.check()?;
-        Ok(isa)
+        })
     }
 
     pub const fn xlen(&self) -> Xlen {
@@ -187,73 +348,46 @@ impl<'a> Isa<'a> {
         self.base
     }
 
-    pub const fn base_version(&self) -> Option<Version> {
-        self.base_version
+    /// The names the string writes that this crate knows; `g`'s are not
+    /// among them.
+    pub const fn written(&self) -> Names {
+        self.written
     }
 
-    /// The extensions the string names, in its order; `g`'s names are not
-    /// among them (see [`Isa::holds`]).
-    pub fn extensions(&self) -> Extensions<'a> {
-        Extensions {
-            rest: self.rest,
-            multi: false,
-        }
+    /// Every name the ISA holds: written, `g`'s, and what they imply.
+    pub const fn held(&self) -> Names {
+        self.held
     }
 
-    /// Whether the ISA holds the extension `name` (lowercase), named or
-    /// implied: by `g`, by the closed table, or as `zcf` (`c` and `f` on
-    /// RV32) and `zcd` (`c` and `d`).
-    pub fn holds(&self, name: &str) -> bool {
-        let named = |wanted: &str| {
-            (self.general && GENERAL.contains(&wanted))
-                || self
-                    .extensions()
-                    .filter_map(Result::ok)
-                    .any(|extension| extension.name == wanted)
-        };
-        let given = |wanted: &str| {
-            named(wanted)
-                || IMPLIED
-                    .iter()
-                    .any(|(row, names)| names.contains(&wanted) && named(row))
-        };
-        match name {
-            "i" => self.base == BaseIsa::I,
-            "e" => self.base == BaseIsa::E,
-            "zcf" => given("zcf") || (self.xlen == Xlen::Rv32 && given("c") && given("f")),
-            "zcd" => given("zcd") || (given("c") && given("d")),
-            other => given(other),
-        }
+    /// Whether the ISA holds `name`.
+    pub const fn holds(&self, name: Name) -> bool {
+        self.held.contains(name)
     }
 
-    /// Every name parses, none is given twice, and no single letter follows
-    /// a multi-letter name.
-    fn check(&self) -> Result<(), IsaError> {
-        for (index, extension) in self.extensions().enumerate() {
-            let extension = extension?;
-            if self
-                .extensions()
-                .take(index)
-                .filter_map(Result::ok)
-                .any(|other| other.name == extension.name)
-            {
-                return Err(IsaError::Twice);
-            }
-        }
-        Ok(())
+    /// The names the string writes that this crate does not know, as they
+    /// are written, in its order.
+    pub fn unknown(&self) -> impl Iterator<Item = &'a str> + 'a {
+        written_names(self.rest)
+            .filter_map(Result::ok)
+            .filter(|text| Name::parse(text).is_none())
     }
 }
 
-/// The extensions of an [`Isa`], in the string's order.
+/// The names `rest` writes, in its order, each without its version.
+fn written_names(rest: &str) -> WrittenNames<'_> {
+    WrittenNames { rest, multi: false }
+}
+
+/// The names of the string after its base, in its order.
 #[derive(Clone, Debug)]
-pub struct Extensions<'a> {
+struct WrittenNames<'a> {
     rest: &'a str,
     /// A multi-letter name was read: a single letter may not follow.
     multi: bool,
 }
 
-impl<'a> Iterator for Extensions<'a> {
-    type Item = Result<Extension<'a>, IsaError>;
+impl<'a> Iterator for WrittenNames<'a> {
+    type Item = Result<&'a str, IsaError>;
 
     fn next(&mut self) -> Option<Self::Item> {
         let at_separator = self.rest.starts_with('_');
@@ -284,9 +418,9 @@ impl<'a> Iterator for Extensions<'a> {
             single(rest, first)
         };
         match read {
-            Ok((extension, after)) => {
+            Ok((name, after)) => {
                 self.rest = after;
-                Some(Ok(extension))
+                Some(Ok(name))
             }
             Err(error) => {
                 self.rest = "";
@@ -297,18 +431,17 @@ impl<'a> Iterator for Extensions<'a> {
 }
 
 /// A single-letter name at the start of `rest` (its first character
-/// `letter`) and its version.
-fn single(rest: &str, letter: char) -> Result<(Extension<'_>, &str), IsaError> {
+/// `letter`), checked with its version, and what follows them.
+fn single(rest: &str, letter: char) -> Result<(&str, &str), IsaError> {
     let (name, after) = rest
         .split_at_checked(letter.len_utf8())
         .ok_or(IsaError::EmptyName)?;
-    let (version, after) = version(after)?;
-    Ok((Extension { name, version }, after))
+    Ok((name, version(after)?))
 }
 
 /// A multi-letter name at the start of `rest`, up to the next underscore,
-/// with the version at its end.
-fn multi(rest: &str) -> Result<(Extension<'_>, &str), IsaError> {
+/// its version at its end checked, and what follows them.
+fn multi(rest: &str) -> Result<(&str, &str), IsaError> {
     let end = rest.find('_').unwrap_or(rest.len());
     let (word, after) = rest.split_at_checked(end).ok_or(IsaError::EmptyName)?;
     // The version is the word's trailing `<digits>[p<digits>]`.
@@ -328,28 +461,27 @@ fn multi(rest: &str) -> Result<(Extension<'_>, &str), IsaError> {
     if name.len() < 2 {
         return Err(IsaError::MultiLetterName);
     }
-    let (version, left) = version(tail)?;
-    if !left.is_empty() {
+    if !version(tail)?.is_empty() {
         return Err(IsaError::Version);
     }
-    Ok((Extension { name, version }, after))
+    Ok((name, after))
 }
 
-/// A version at the start of `rest`, if it begins with a digit, and what
-/// follows it.
-fn version(rest: &str) -> Result<(Option<Version>, &str), IsaError> {
+/// What follows a version at the start of `rest`, checked, if it begins
+/// with a digit. The version itself has no reader yet.
+fn version(rest: &str) -> Result<&str, IsaError> {
     let digits = |text: &str| {
         text.find(|c: char| !c.is_ascii_digit())
             .unwrap_or(text.len())
     };
     let major_end = digits(rest);
     if major_end == 0 {
-        return Ok((None, rest));
+        return Ok(rest);
     }
     let (major, after) = rest.split_at_checked(major_end).ok_or(IsaError::Version)?;
-    let major = major.parse().map_err(|_| IsaError::Version)?;
+    major.parse::<u16>().map_err(|_| IsaError::Version)?;
     let Some(minor_text) = after.strip_prefix('p') else {
-        return Ok((Some(Version { major, minor: None }), after));
+        return Ok(after);
     };
     let minor_end = digits(minor_text);
     if minor_end == 0 {
@@ -360,87 +492,66 @@ fn version(rest: &str) -> Result<(Option<Version>, &str), IsaError> {
     let (minor, after) = minor_text
         .split_at_checked(minor_end)
         .ok_or(IsaError::Version)?;
-    let minor = minor.parse().map_err(|_| IsaError::Version)?;
-    Ok((
-        Some(Version {
-            major,
-            minor: Some(minor),
-        }),
-        after,
-    ))
+    minor.parse::<u16>().map_err(|_| IsaError::Version)?;
+    Ok(after)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn names<'a>(isa: &Isa<'a>) -> [Option<(&'a str, Option<Version>)>; 8] {
-        let mut found = [None; 8];
-        for (slot, extension) in found.iter_mut().zip(isa.extensions()) {
-            let extension = extension.unwrap();
-            *slot = Some((extension.name, extension.version));
-        }
-        found
-    }
-
-    const fn v(major: u16, minor: u16) -> Option<Version> {
-        Some(Version {
-            major,
-            minor: Some(minor),
-        })
+    fn names(names: &[Name]) -> Names {
+        Names::of(names)
     }
 
     #[test]
-    fn a_compiler_s_attribute_is_read_with_its_versions() {
+    fn every_name_is_read_from_its_text_and_back() {
+        for name in Name::ALL {
+            assert_eq!(Name::parse(name.text()), Some(name));
+        }
+        assert_eq!(Name::parse("zfoo"), None);
+        assert_eq!(Name::parse("M"), None);
+        // No two names share a bit.
+        for (index, name) in Name::ALL.into_iter().enumerate() {
+            let others = Name::ALL
+                .into_iter()
+                .enumerate()
+                .filter(|(other, _)| *other != index)
+                .fold(Names::NONE, |set, (_, other)| set.with(other));
+            assert!(!others.contains(name), "{name:?}");
+        }
+    }
+
+    #[test]
+    fn a_compiler_s_attribute_is_read_with_its_versions_checked() {
         // The complete rev0 ROM's `Tag_RISCV_arch`.
         let isa = Isa::parse("rv32i2p1_m2p0_a2p1_f2p2_c2p0_zicsr2p0_zifencei2p0").unwrap();
         assert_eq!((isa.xlen(), isa.base()), (Xlen::Rv32, BaseIsa::I));
-        assert_eq!(isa.base_version(), v(2, 1));
         assert_eq!(
-            names(&isa),
-            [
-                Some(("m", v(2, 0))),
-                Some(("a", v(2, 1))),
-                Some(("f", v(2, 2))),
-                Some(("c", v(2, 0))),
-                Some(("zicsr", v(2, 0))),
-                Some(("zifencei", v(2, 0))),
-                None,
-                None,
-            ]
+            isa.written(),
+            names(&[
+                Name::M,
+                Name::A,
+                Name::F,
+                Name::C,
+                Name::Zicsr,
+                Name::Zifencei
+            ])
         );
+        assert_eq!(isa.unknown().count(), 0);
     }
 
     #[test]
     fn a_multi_letter_name_s_own_digits_and_p_are_not_its_version() {
-        fn first(string: &str) -> Extension<'_> {
-            Isa::parse(string)
-                .unwrap()
-                .extensions()
-                .next()
-                .unwrap()
-                .unwrap()
-        }
+        let unknown = |string| Isa::parse(string).unwrap().unknown().next();
         // A name ending in `p` with a major version: the `p` is the name's.
-        let zfoop = first("rv32i_zfoop1");
-        assert_eq!(
-            (zfoop.name, zfoop.version),
-            (
-                "zfoop",
-                Some(Version {
-                    major: 1,
-                    minor: None
-                })
-            )
-        );
+        assert_eq!(unknown("rv32i_zfoop1"), Some("zfoop"));
         // Digits then `p` and no minor: no version, the whole word a name,
         // as the digits inside `zve32x`.
-        let zfoo2p = first("rv32i_zfoo2p");
-        assert_eq!((zfoo2p.name, zfoo2p.version), ("zfoo2p", None));
-        assert_eq!(first("rv32i_zve32x").name, "zve32x");
+        assert_eq!(unknown("rv32i_zfoo2p"), Some("zfoo2p"));
+        assert_eq!(unknown("rv32i_zve32x"), Some("zve32x"));
         // The shortest multi-letter name has two letters (Zk).
-        let isa = Isa::parse("rv32i_zk").unwrap();
-        assert!(isa.holds("zk"));
+        assert_eq!(unknown("rv32i_zk"), Some("zk"));
         assert_eq!(Isa::parse("rv32i_z"), Err(IsaError::MultiLetterName));
     }
 
@@ -448,54 +559,114 @@ mod tests {
     fn a_string_without_versions_is_read_letter_by_letter() {
         // The S31 facts' `isa`.
         let isa = Isa::parse("rv32imafc_zicsr_zifencei_zba_zbb_zbs_zcb_zcmp_zcmt").unwrap();
-        assert_eq!(isa.base_version(), None);
-        let all: [&str; 12] = [
-            "m", "a", "f", "c", "zicsr", "zifencei", "zba", "zbb", "zbs", "zcb", "zcmp", "zcmt",
-        ];
-        assert!(isa.extensions().map(Result::unwrap).map(|e| e.name).eq(all));
-        assert!(isa.extensions().all(|e| e.unwrap().version.is_none()));
-        // A major version alone.
+        assert_eq!(
+            isa.written(),
+            names(&[
+                Name::M,
+                Name::A,
+                Name::F,
+                Name::C,
+                Name::Zicsr,
+                Name::Zifencei,
+                Name::Zba,
+                Name::Zbb,
+                Name::Zbs,
+                Name::Zcb,
+                Name::Zcmp,
+                Name::Zcmt,
+            ])
+        );
         let major = Isa::parse("rv64e2_m").unwrap();
         assert_eq!((major.xlen(), major.base()), (Xlen::Rv64, BaseIsa::E));
-        assert_eq!(
-            major.base_version(),
-            Some(Version {
-                major: 2,
-                minor: None
-            })
-        );
+        assert_eq!(major.written(), names(&[Name::M]));
+    }
+
+    #[test]
+    fn a_name_outside_the_enum_is_kept_as_written_in_its_order() {
+        let isa = Isa::parse("rv32imac_xespv_zicsr_zfoo1p0").unwrap();
+        let mut unknown = isa.unknown();
+        assert_eq!(unknown.next(), Some("xespv"));
+        assert_eq!(unknown.next(), Some("zfoo"));
+        assert_eq!(unknown.next(), None);
+        assert!(isa.holds(Name::Zicsr));
     }
 
     #[test]
     fn the_implied_names_are_held() {
         let isa = Isa::parse("rv32imafc_zcmp").unwrap();
-        for held in [
-            "i", "m", "zmmul", "a", "zaamo", "zalrsc", "f", "zicsr", "c", "zca", "zcf", "zcmp",
-        ] {
-            assert!(isa.holds(held), "{held}");
-        }
-        for not in ["e", "d", "zcd", "zba", "zifencei", "b", "zcb", "q"] {
-            assert!(!isa.holds(not), "{not}");
-        }
+        assert_eq!(
+            isa.held(),
+            names(&[
+                Name::M,
+                Name::Zmmul,
+                Name::A,
+                Name::Zaamo,
+                Name::Zalrsc,
+                Name::F,
+                Name::Zicsr,
+                Name::C,
+                Name::Zca,
+                Name::Zcf,
+                Name::Zcmp,
+            ])
+        );
         // `zcf` is RV32's alone; `zcd` needs `d`.
-        assert!(!Isa::parse("rv64ifc").unwrap().holds("zcf"));
-        assert!(Isa::parse("rv64ifdc").unwrap().holds("zcd"));
-        // `b`, `q` and `zcmt` close over their rows.
+        assert!(!Isa::parse("rv64ifc").unwrap().holds(Name::Zcf));
+        assert!(!Isa::parse("rv32ic").unwrap().holds(Name::Zcf));
+        assert!(Isa::parse("rv64ifdc").unwrap().holds(Name::Zcd));
+        assert!(!Isa::parse("rv64ifd").unwrap().holds(Name::Zcd));
+        // Closed over chains: `q` reaches `d`, `f` and `zicsr`.
         let wide = Isa::parse("rv32iqb_zcmt").unwrap();
-        for held in ["zba", "zbb", "zbs", "d", "f", "zicsr", "zca"] {
-            assert!(wide.holds(held), "{held}");
-        }
+        assert_eq!(
+            wide.held(),
+            names(&[
+                Name::Q,
+                Name::D,
+                Name::F,
+                Name::Zicsr,
+                Name::B,
+                Name::Zba,
+                Name::Zbb,
+                Name::Zbs,
+                Name::Zcmt,
+                Name::Zca,
+            ])
+        );
         // `g` is `imafd_zicsr_zifencei` and what those imply.
         let general = Isa::parse("rv32gc").unwrap();
-        for held in [
-            "i", "m", "a", "f", "d", "zicsr", "zifencei", "zmmul", "zaamo", "c", "zca", "zcf",
-            "zcd",
-        ] {
-            assert!(general.holds(held), "{held}");
+        assert_eq!(general.written(), names(&[Name::C]));
+        assert_eq!(
+            general.held(),
+            names(&[
+                Name::M,
+                Name::Zmmul,
+                Name::A,
+                Name::Zaamo,
+                Name::Zalrsc,
+                Name::F,
+                Name::D,
+                Name::Zicsr,
+                Name::Zifencei,
+                Name::C,
+                Name::Zca,
+                Name::Zcf,
+                Name::Zcd,
+            ])
+        );
+    }
+
+    #[test]
+    fn what_a_name_implies_is_closed() {
+        for name in Name::ALL {
+            let implied = name.implies();
+            assert_eq!(implied.closed(), implied, "{name:?}");
+            assert!(!implied.contains(name), "{name:?}");
         }
-        assert!(!general.holds("e") && !general.holds("q"));
-        assert_eq!(implied("b"), ["zba", "zbb", "zbs"]);
-        assert_eq!(implied("zba"), [] as [&str; 0]);
+        assert_eq!(Name::B.implies(), names(&[Name::Zba, Name::Zbb, Name::Zbs]));
+        assert_eq!(Name::Zcmt.implies(), names(&[Name::Zca, Name::Zicsr]));
+        assert!(names(&[Name::M, Name::A]).includes(names(&[Name::A])));
+        assert!(!names(&[Name::M]).includes(names(&[Name::M, Name::A])));
+        assert!(names(&[Name::Zba, Name::M]).iter().eq([Name::M, Name::Zba]));
     }
 
     #[test]
@@ -515,9 +686,13 @@ mod tests {
             ("rv32i_zicsr_m", IsaError::Order),
             ("rv32i2p", IsaError::Version),
             ("rv32i99999", IsaError::Version),
+            ("rv32im2p", IsaError::Version),
+            ("rv32i_zicsr99999", IsaError::Version),
+            ("rv32i_zicsr2p99999", IsaError::Version),
             ("rv32imam", IsaError::Twice),
             ("rv32im2p0m", IsaError::Twice),
             ("rv32i_zicsr_zicsr2p0", IsaError::Twice),
+            ("rv32i_zfoo_zfoo1", IsaError::Twice),
         ] {
             assert_eq!(Isa::parse(string), Err(error), "{string}");
         }

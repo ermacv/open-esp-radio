@@ -485,18 +485,21 @@ impl Facts {
             )
             .into());
         }
+        // The target's letters are an ISA string after `rv32`: read by the
+        // same reader into the same set, and held by the harts.
         let target = self
             .rust_target
             .strip_prefix("riscv32")
             .and_then(|rest| rest.strip_suffix("-unknown-none-elf"))
-            .filter(|letters| letters.starts_with('i'));
-        if !target.is_some_and(|letters| {
-            letters.char_indices().all(|(at, _)| {
-                letters
-                    .get(at..=at)
-                    .is_some_and(|letter| harts.holds(letter))
+            .map(|letters| format!("rv32{letters}"));
+        let within = target.as_deref().map(Isa::parse).is_some_and(|read| {
+            read.is_ok_and(|target| {
+                target.base() == harts.base()
+                    && target.unknown().next().is_none()
+                    && harts.held().includes(target.held())
             })
-        }) {
+        });
+        if !within {
             return Err(format!(
                 "Rust target `{}` is no bare-metal RV32 target within ISA `{}`",
                 self.rust_target, self.isa
@@ -1088,6 +1091,15 @@ pub(crate) mod tests {
             ("riscv32imac-unknown-linux-gnu", "not bare metal"),
             ("riscv64imac-unknown-none-elf", "not RV32"),
             ("riscv32mac-unknown-none-elf", "no base"),
+            ("riscv32emac-unknown-none-elf", "another base"),
+            (
+                "riscv32imac_xfoo-unknown-none-elf",
+                "a name the reader does not know",
+            ),
+            (
+                "riscv32gc-unknown-none-elf",
+                "what `g` stands for, beyond the harts",
+            ),
         ] {
             let wrong = CHIP.replace("riscv32imac-unknown-none-elf", target);
             let error = facts(&wrong).expect_err(why);
