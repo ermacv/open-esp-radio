@@ -35,7 +35,7 @@ pub use oer_tools_analysis_riscv_decode::Reg;
 pub use runs::{C, Implemented, M, Runs};
 
 use memory::Fault;
-use oer_tools_analysis_riscv_decode::{Instruction, decode};
+use oer_tools_analysis_riscv_decode::{Instruction, Length, LongerThan32Bits, decode, length};
 use std::collections::BTreeMap;
 
 /// The width of an access.
@@ -308,21 +308,18 @@ impl Machine {
             });
         }
         let low = self.fetch_parcel(pc, Width::Half)?;
-        let (parcel, width) = if low & 0b11 == 0b11 {
-            (self.fetch_parcel(pc, Width::Word)?, Width::Word)
-        } else {
-            (low, Width::Half)
+        let [first, ..] = low.to_le_bytes();
+        let (parcel, width) = match length(first) {
+            Ok(Length::Bits16) => (low, Width::Half),
+            Ok(Length::Bits32) => (self.fetch_parcel(pc, Width::Word)?, Width::Word),
+            // Where a longer instruction ends is not the decoder's to guess:
+            // its first parcel is what stops.
+            Err(LongerThan32Bits) => return Err(Stop::Undecoded { parcel: low }),
         };
-        let bytes = parcel.to_le_bytes();
-        let bytes = bytes
-            .get(..usize::try_from(width.bytes()).unwrap_or(0))
-            .unwrap_or(&[]);
-        match decode(bytes, self.runs.extensions()) {
-            Some((instruction, length)) => Ok((
-                instruction,
-                u32::try_from(length).unwrap_or(width.bytes()),
-                parcel,
-            )),
+        // A half's parcel has its upper bytes zero, past the instruction:
+        // `decode` reads only the length the low bits give.
+        match decode(&parcel.to_le_bytes(), self.runs.extensions()) {
+            Some((instruction, _)) => Ok((instruction, width.bytes(), parcel)),
             None => Err(Stop::Undecoded { parcel }),
         }
     }

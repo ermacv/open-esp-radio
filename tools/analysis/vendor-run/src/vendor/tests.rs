@@ -146,3 +146,39 @@ fn a_byte_is_read_and_written_in_its_place_and_the_rest_of_its_word_is_kept() {
     assert_eq!(log.word(STATUS, 0), Some(0x55));
     assert_eq!(log.word(STATUS, 8), Some(0x55));
 }
+
+#[test]
+fn each_argument_is_given_in_its_register() {
+    use oer_tools_analysis_riscv_execute::{Contents, Memory, Segment};
+
+    // `lw t0, 0(a2)`: the first instruction reads where the third
+    // argument points, which no segment and no block holds.
+    let load = 0x0006_2283_u32;
+    let memory = Memory::new(vec![
+        Segment::new(CODE, Contents::Code(load.to_le_bytes().to_vec())),
+        Segment::stack(0x3000_0000, 0x100),
+    ])
+    .unwrap();
+    let rom = Rom::of(memory, 0x3000_0100);
+    let arguments = [
+        (Reg(10), 0x7000_0000),
+        (Reg(11), 0x7100_0000),
+        (Reg(12), 0x7200_0000),
+    ];
+    let run = run(&rom, CODE, &arguments, &log());
+    assert!(
+        matches!(
+            run.ended,
+            Ended::Stopped {
+                pc: CODE,
+                stop: Stop::Unmapped {
+                    address: 0x7200_0000,
+                    ..
+                },
+                steps: 0,
+            }
+        ),
+        "{:?}",
+        run.ended
+    );
+}

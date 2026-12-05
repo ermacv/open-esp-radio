@@ -8,17 +8,21 @@
 //! (the `.data` sections carry no `ALLOC`). So each section is placed by
 //! its name's family, and every section that is not placed is named in
 //! [`Rom::skipped`].
+//!
+//! The library linked over the ROM (`link`) is laid out the same way, its
+//! sections at the addresses its script gave them; the evaluator refuses
+//! a layout where two files share an address.
 
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, fmt};
 
 use oer_tools_analysis_elf::{Elf, SectionKind, SymbolKind};
-use oer_tools_analysis_riscv_execute::{Contents, Memory, Segment};
+use oer_tools_analysis_riscv_execute::{Contents, Layout, Memory, Segment};
 
 /// The tool's stack: 64 KiB, enough for a PHY function's frames (the
 /// ROM's own stacks are 8 KiB each).
 pub const STACK_BYTES: u32 = 0x1_0000;
 
-/// One function of the ROM's symbol table.
+/// One function of a symbol table.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Function {
     pub start: u32,
@@ -26,7 +30,101 @@ pub struct Function {
     pub name: String,
 }
 
-/// The ROM laid out for a run.
+/// The files laid out: the ROM, and the library linked over it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum File {
+    Rom,
+    Library,
+}
+
+/// Why a RAM image could not be made of a file's RAM sections.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RamError {
+    /// The file has no RAM section.
+    None,
+    /// A section ends past RV32's addresses.
+    PastAddresses,
+    /// Two sections give the byte at `address` two values.
+    TwoValues { address: u32 },
+    /// A section's bytes run past its size, from `address`.
+    PastSize { address: u32 },
+}
+
+/// Why the image could not be laid out.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum LoadError {
+    /// The file is no RV32 executable.
+    Elf {
+        file: File,
+        error: oer_tools_analysis_elf::Error,
+    },
+    /// A section's address or size lies past RV32's addresses.
+    PastAddresses { file: File, section: String },
+    /// The file's RAM sections make no image.
+    Ram { file: File, error: RamError },
+    /// A file's RAM lies outside the internal SRAM.
+    OutsideSram { file: File, base: u32, end: u32 },
+    /// The internal SRAM has no room for the stack below the ROM's RAM.
+    NoRoomForStack,
+    /// The segments the evaluator refuses: two files' sections share an
+    /// address, or one runs past the address space.
+    Layout(Layout),
+}
+
+impl fmt::Display for File {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Rom => "the ROM",
+            Self::Library => "the library",
+        })
+    }
+}
+
+impl fmt::Display for LoadError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Elf { file, error } => write!(f, "{file}: {error}"),
+            Self::PastAddresses { file, section } => {
+                write!(f, "{file}: {section} lies past RV32's addresses")
+            }
+            Self::Ram { file, error } => match error {
+                RamError::None => write!(f, "{file} has no RAM section"),
+                RamError::PastAddresses => {
+                    write!(f, "{file}: a RAM section ends past RV32's addresses")
+                }
+                RamError::TwoValues { address } => {
+                    write!(
+                        f,
+                        "{file}: two RAM sections give {address:#010x} two values"
+                    )
+                }
+                RamError::PastSize { address } => {
+                    write!(
+                        f,
+                        "{file}: a RAM section's bytes pass its size at {address:#010x}"
+                    )
+                }
+            },
+            Self::OutsideSram { file, base, end } => write!(
+                f,
+                "{file}'s RAM {base:#010x}..{end:#010x} lies outside the internal SRAM"
+            ),
+            Self::NoRoomForStack => f.write_str("no room for the stack below the ROM's RAM"),
+            Self::Layout(Layout::Empty { base }) => {
+                write!(f, "a section of no bytes at {base:#010x}")
+            }
+            Self::Layout(Layout::PastAddressSpace { base }) => {
+                write!(f, "the section at {base:#010x} runs past the address space")
+            }
+            Self::Layout(Layout::Overlap { first, second }) => write!(
+                f,
+                "the sections at {first:#010x} and {second:#010x} share an address"
+            ),
+        }
+    }
+}
+
+/// The image laid out for a run.
 #[derive(Clone, Debug)]
 pub struct Rom {
     /// Its code, constants and RAM, and the tool's stack.
@@ -50,10 +148,14 @@ enum Place {
 fn place(name: &str, executable: bool, kind: SectionKind) -> Place {
     match kind {
         SectionKind::Program | SectionKind::NoBits if executable => Place::Code,
-        SectionKind::Program if name.starts_with(".rodata") => Place::ReadOnly,
+        SectionKind::Program if name.starts_with(".rodata") || name.starts_with(".srodata") => {
+            Place::ReadOnly
+        }
         SectionKind::Program | SectionKind::NoBits
             if name.starts_with(".data")
+                || name.starts_with(".sdata")
                 || name.starts_with(".bss")
+                || name.starts_with(".sbss")
                 || name.starts_with(".stack") =>
         {
             Place::Ram
@@ -62,62 +164,69 @@ fn place(name: &str, executable: bool, kind: SectionKind) -> Place {
     }
 }
 
-impl Rom {
-    /// The ROM of `bytes`, its RAM within the chip's internal SRAM
-    /// `sram` (origin and end).
-    ///
-    /// # Errors
-    ///
-    /// Not an RV32 executable; a section outside the address space; two
-    /// RAM sections that give one byte two values; RAM outside `sram`; no
-    /// room for the stack below the RAM; a layout the evaluator refuses.
-    pub fn load(bytes: &[u8], sram: (u32, u32)) -> Result<Self, String> {
-        let elf = Elf::executable(bytes).map_err(|error| error.to_string())?;
-        let mut segments = Vec::new();
-        let mut ram: Vec<(u32, u32, Option<&[u8]>)> = Vec::new();
-        let mut skipped = Vec::new();
-        for section in elf.sections() {
-            if section.size == 0 {
-                continue;
-            }
-            let base = u32::try_from(section.address)
-                .map_err(|_| format!("{} lies outside RV32's addresses", section.name))?;
-            let size = u32::try_from(section.size)
-                .map_err(|_| format!("{} is larger than RV32's addresses", section.name))?;
-            match place(section.name, section.executable, section.kind) {
-                Place::Code => {
-                    segments.push(Segment::new(base, Contents::Code(section.data.to_vec())));
-                }
-                Place::ReadOnly => segments.push(Segment::new(
-                    base,
-                    Contents::ReadOnly(section.data.to_vec()),
-                )),
-                Place::Ram => ram.push((
-                    base,
-                    size,
-                    (section.kind == SectionKind::Program).then_some(section.data),
-                )),
-                Place::Skipped => skipped.push(section.name.to_owned()),
-            }
+/// One file's part of the image.
+struct Placed {
+    segments: Vec<Segment>,
+    /// Its RAM's base and end.
+    ram: (u32, u32),
+}
+
+/// Lay out `file`'s sections, its RAM within `sram`; its functions go to
+/// `functions`, its sections not placed to `skipped`.
+fn lay_out(
+    file: File,
+    bytes: &[u8],
+    sram: (u32, u32),
+    functions: &mut BTreeMap<u32, Function>,
+    skipped: &mut Vec<String>,
+) -> Result<Placed, LoadError> {
+    let elf = Elf::executable(bytes).map_err(|error| LoadError::Elf { file, error })?;
+    let mut segments = Vec::new();
+    let mut ram: Vec<(u32, u32, Option<&[u8]>)> = Vec::new();
+    for section in elf.sections() {
+        if section.size == 0 {
+            continue;
         }
-        let (ram_base, ram_bytes) = ram_image(&ram)?;
-        let ram_end = ram_base
-            .checked_add(u32::try_from(ram_bytes.len()).map_err(|_| "the RAM is too large")?)
-            .ok_or("the RAM ends past RV32's addresses")?;
-        if ram_base < sram.0 || ram_end > sram.1 {
-            return Err(format!(
-                "the ROM's RAM {ram_base:#010x}..{ram_end:#010x} lies outside the internal SRAM"
-            ));
+        let past = || LoadError::PastAddresses {
+            file,
+            section: section.name.to_owned(),
+        };
+        let base = u32::try_from(section.address).map_err(|_| past())?;
+        let size = u32::try_from(section.size).map_err(|_| past())?;
+        match place(section.name, section.executable, section.kind) {
+            Place::Code => {
+                segments.push(Segment::new(base, Contents::Code(section.data.to_vec())));
+            }
+            Place::ReadOnly => segments.push(Segment::new(
+                base,
+                Contents::ReadOnly(section.data.to_vec()),
+            )),
+            Place::Ram => ram.push((
+                base,
+                size,
+                (section.kind == SectionKind::Program).then_some(section.data),
+            )),
+            Place::Skipped => skipped.push(section.name.to_owned()),
         }
-        let stack_base = ram_base
-            .checked_sub(STACK_BYTES)
-            .filter(|&base| base >= sram.0)
-            .ok_or("no room for the stack below the ROM's RAM")?;
-        segments.push(Segment::new(ram_base, Contents::Data(ram_bytes)));
-        segments.push(Segment::stack(stack_base, STACK_BYTES));
-        let memory = Memory::new(segments).map_err(|layout| format!("{layout:?}"))?;
-        let functions = elf
-            .symbols()
+    }
+    let (ram_base, ram_bytes) = ram_image(&ram).map_err(|error| LoadError::Ram { file, error })?;
+    let ram_end = u32::try_from(ram_bytes.len())
+        .ok()
+        .and_then(|length| ram_base.checked_add(length))
+        .ok_or(LoadError::Ram {
+            file,
+            error: RamError::PastAddresses,
+        })?;
+    if ram_base < sram.0 || ram_end > sram.1 {
+        return Err(LoadError::OutsideSram {
+            file,
+            base: ram_base,
+            end: ram_end,
+        });
+    }
+    segments.push(Segment::new(ram_base, Contents::Data(ram_bytes)));
+    functions.extend(
+        elf.symbols()
             .filter(|symbol| symbol.kind == SymbolKind::Text && symbol.defined && symbol.size > 0)
             .filter_map(|symbol| {
                 let start = u32::try_from(symbol.address).ok()?;
@@ -130,14 +239,57 @@ impl Rom {
                         name: symbol.name.to_owned(),
                     },
                 ))
-            })
-            .collect();
+            }),
+    );
+    Ok(Placed {
+        segments,
+        ram: (ram_base, ram_end),
+    })
+}
+
+impl Rom {
+    /// The ROM of `rom`, with the library linked over it (`library`) where
+    /// one is given, its RAM within the chip's internal SRAM `sram`
+    /// (origin and end); the stack lies below the ROM's RAM.
+    ///
+    /// # Errors
+    ///
+    /// The refusal names its file and what it found.
+    pub fn load(rom: &[u8], library: Option<&[u8]>, sram: (u32, u32)) -> Result<Self, LoadError> {
+        let mut functions = BTreeMap::new();
+        let mut skipped = Vec::new();
+        let placed = lay_out(File::Rom, rom, sram, &mut functions, &mut skipped)?;
+        let mut segments = placed.segments;
+        let (ram_base, _) = placed.ram;
+        let stack_base = ram_base
+            .checked_sub(STACK_BYTES)
+            .filter(|&base| base >= sram.0)
+            .ok_or(LoadError::NoRoomForStack)?;
+        segments.push(Segment::stack(stack_base, STACK_BYTES));
+        if let Some(library) = library {
+            segments.extend(
+                lay_out(File::Library, library, sram, &mut functions, &mut skipped)?.segments,
+            );
+        }
+        let memory = Memory::new(segments).map_err(LoadError::Layout)?;
         Ok(Self {
             memory,
             stack_top: ram_base,
             functions,
             skipped,
         })
+    }
+
+    /// A ROM of `memory` alone, its stack's top at `stack_top` and no
+    /// function named: a test's hand-built image.
+    #[cfg(test)]
+    pub(crate) fn of(memory: Memory, stack_top: u32) -> Self {
+        Self {
+            memory,
+            stack_top,
+            functions: BTreeMap::new(),
+            skipped: Vec::new(),
+        }
     }
 
     /// The function named `name`'s first address.
@@ -160,39 +312,35 @@ impl Rom {
 
 /// One RAM image over every RAM section: zero where no section gives a
 /// byte, each section's bytes where it does.
-fn ram_image(sections: &[(u32, u32, Option<&[u8]>)]) -> Result<(u32, Vec<u8>), String> {
+fn ram_image(sections: &[(u32, u32, Option<&[u8]>)]) -> Result<(u32, Vec<u8>), RamError> {
     let base = sections
         .iter()
         .map(|(base, _, _)| *base)
         .min()
-        .ok_or("the ROM has no RAM section")?;
+        .ok_or(RamError::None)?;
     let end = sections
         .iter()
         .map(|(base, size, _)| base.checked_add(*size))
         .try_fold(base, |end, section| section.map(|section| end.max(section)))
-        .ok_or("a RAM section ends past RV32's addresses")?;
-    let length = usize::try_from(end.wrapping_sub(base)).map_err(|_| "the RAM is too large")?;
+        .ok_or(RamError::PastAddresses)?;
+    let length = usize::try_from(end.wrapping_sub(base)).map_err(|_| RamError::PastAddresses)?;
     let mut bytes = vec![0_u8; length];
     let mut given: Vec<Option<u8>> = vec![None; length];
-    for (section_base, _, data) in sections {
+    for (section_base, size, data) in sections {
         let Some(data) = data else { continue };
-        let offset =
-            usize::try_from(section_base.wrapping_sub(base)).map_err(|_| "the RAM is too large")?;
-        for (index, &byte) in data.iter().enumerate() {
-            let at = offset.checked_add(index).ok_or("the RAM is too large")?;
+        if u32::try_from(data.len()).map_or(true, |length| length > *size) {
+            return Err(RamError::PastSize {
+                address: *section_base,
+            });
+        }
+        for (address, &byte) in (*section_base..).zip(data.iter()) {
+            let at =
+                usize::try_from(address.wrapping_sub(base)).map_err(|_| RamError::PastAddresses)?;
             match given.get_mut(at) {
                 Some(slot @ None) => *slot = Some(byte),
                 Some(Some(earlier)) if *earlier == byte => {}
-                Some(Some(_)) => {
-                    return Err(format!(
-                        "two RAM sections give {:#010x} two values",
-                        u32::try_from(at)
-                            .ok()
-                            .and_then(|at| base.checked_add(at))
-                            .unwrap_or(base)
-                    ));
-                }
-                None => return Err("a RAM section's bytes pass its size".to_owned()),
+                Some(Some(_)) => return Err(RamError::TwoValues { address }),
+                None => return Err(RamError::PastSize { address }),
             }
             if let Some(place) = bytes.get_mut(at) {
                 *place = byte;
@@ -223,9 +371,17 @@ mod tests {
         assert!(ram_image(&[(0x100, 2, Some(&[1, 2])), (0x101, 1, Some(&[2]))]).is_ok());
         assert_eq!(
             ram_image(&[(0x100, 2, Some(&[1, 2])), (0x101, 1, Some(&[3]))]),
-            Err("two RAM sections give 0x00000101 two values".to_owned())
+            Err(RamError::TwoValues { address: 0x101 })
         );
-        assert!(ram_image(&[]).is_err());
+        assert_eq!(ram_image(&[]), Err(RamError::None));
+        assert_eq!(
+            ram_image(&[(0x100, 1, Some(&[1, 2]))]),
+            Err(RamError::PastSize { address: 0x100 })
+        );
+        assert_eq!(
+            ram_image(&[(0xffff_fff0, 0x20, None)]),
+            Err(RamError::PastAddresses)
+        );
     }
 
     #[test]

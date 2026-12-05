@@ -2,28 +2,18 @@
 //! place the sides part, and the time plane of both sides in full. It
 //! shows our models' register accesses and nothing of the vendor's bytes.
 
+use oer_tools_analysis_riscv_execute::Stop;
 use oer_tools_test_journal::{Access, Direction, Width};
 
 use crate::{
     pbus_clear::Compared,
     planes::{self, Ended, Parting, Planed, Time, Viewed},
-    rom::Rom,
+    registration::{self, Ending, Owner},
     vendor,
 };
 
 #[cfg(test)]
 mod tests;
-
-/// What names the function at a vendor's address: the ROM.
-pub trait Names {
-    fn name_at(&self, pc: u32) -> Option<&str>;
-}
-
-impl Names for Rom {
-    fn name_at(&self, pc: u32) -> Option<&str> {
-        self.function_at(pc).map(|function| function.name.as_str())
-    }
-}
 
 /// A case's verdict, for the exit code.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, PartialOrd, Ord)]
@@ -34,6 +24,17 @@ pub enum Verdict {
     Differs,
     /// A side did not run to its end.
     Stopped,
+}
+
+impl Verdict {
+    /// The comparison's exit code: 0 same, 1 differs, 2 stopped.
+    pub const fn code(self) -> u8 {
+        match self {
+            Self::Same => 0,
+            Self::Differs => 1,
+            Self::Stopped => 2,
+        }
+    }
 }
 
 fn access(access: &Access) -> String {
@@ -87,22 +88,27 @@ fn viewed(viewed: Option<&Viewed>) -> String {
 }
 
 /// The vendor's function in force at record entry `at`.
-fn label(names: &impl Names, labels: &[(usize, u32)], at: usize) -> String {
+fn label<'n>(
+    names: &impl Fn(u32) -> Option<&'n str>,
+    labels: &[(usize, u32)],
+    at: usize,
+) -> String {
     labels
         .iter()
         .take_while(|(from, _)| *from <= at)
         .last()
         .map_or_else(
             || "(before its first access)".to_owned(),
-            |&(_, pc)| {
-                names
-                    .name_at(pc)
-                    .map_or_else(|| format!("{pc:#010x}"), str::to_owned)
-            },
+            |&(_, pc)| names(pc).map_or_else(|| format!("{pc:#010x}"), str::to_owned),
         )
 }
 
-fn accesses(out: &mut String, compared: &Compared, names: &impl Names, parting: Option<Parting>) {
+fn accesses<'n>(
+    out: &mut String,
+    compared: &Compared,
+    names: &impl Fn(u32) -> Option<&'n str>,
+    parting: Option<Parting>,
+) {
     let count = |view: &[Viewed]| view.iter().filter(|v| planes::of_accesses(v)).count();
     let (ours, vendor) = (count(&compared.ours_view), count(&compared.vendor_view));
     match parting {
@@ -148,7 +154,11 @@ fn entries(view: &[Viewed]) -> String {
 }
 
 /// The time plane by place: each place where the sides differ, both sides.
-fn times(out: &mut String, compared: &Compared, names: &impl Names) -> bool {
+fn times<'n>(
+    out: &mut String,
+    compared: &Compared,
+    names: &impl Fn(u32) -> Option<&'n str>,
+) -> bool {
     let places = planes::time_places(&compared.ours_view, &compared.vendor_view);
     let differing: Vec<&planes::Place> = places.iter().filter(|place| !place.same()).collect();
     if differing.is_empty() {
@@ -176,7 +186,11 @@ fn times(out: &mut String, compared: &Compared, names: &impl Names) -> bool {
     false
 }
 
-fn ends(out: &mut String, compared: &Compared, names: &impl Names) -> bool {
+fn ends<'n>(
+    out: &mut String,
+    compared: &Compared,
+    names: &impl Fn(u32) -> Option<&'n str>,
+) -> bool {
     let ours = match &compared.ours {
         Ok((cleared, record)) => format!("{cleared:?}, record {record:?}"),
         Err(error) => format!("not run: {error:?}"),
@@ -206,8 +220,12 @@ fn ends(out: &mut String, compared: &Compared, names: &impl Names) -> bool {
 }
 
 /// Write `compared`'s report to `out`, the vendor's functions named by
-/// `names`, and give its verdict.
-pub fn case(out: &mut String, compared: &Compared, names: &impl Names) -> Verdict {
+/// `names` (the function at a vendor's address), and give its verdict.
+pub fn case<'n>(
+    out: &mut String,
+    compared: &Compared,
+    names: &impl Fn(u32) -> Option<&'n str>,
+) -> Verdict {
     out.push_str(&format!(
         "case   baseband {:?}, PBUS idle {:?}\n",
         compared.case.baseband, compared.case.idle
@@ -222,5 +240,75 @@ pub fn case(out: &mut String, compared: &Compared, names: &impl Names) -> Verdic
         Verdict::Differs
     } else {
         Verdict::Same
+    }
+}
+
+/// The address a stop names, where it names one.
+const fn stopped_at(stop: Stop) -> Option<u32> {
+    match stop {
+        Stop::Unmapped { address, .. }
+        | Stop::Misaligned { address, .. }
+        | Stop::ReadOnly { address }
+        | Stop::NotCode { address }
+        | Stop::UnwrittenStack { address }
+        | Stop::BusRefused { address, .. } => Some(address),
+        Stop::Undecoded { .. } | Stop::Trap(_) | Stop::UnsetRegister { .. } | Stop::Budget => None,
+    }
+}
+
+/// Write the registration's run to `out`, its functions named by
+/// `names`: how it ended, the function it was in, and what the address
+/// of its stop is; how the run ended. A stop is this consumer's result.
+pub fn registration<'n>(
+    out: &mut String,
+    ran: &registration::Ran,
+    names: &impl Fn(u32) -> Option<&'n str>,
+) -> Ending {
+    let name = |pc: u32| names(pc).map_or_else(|| format!("{pc:#010x}"), str::to_owned);
+    out.push_str(&format!(
+        "  models {} accesses on the journal, the last made in {}; delays {:?} µs; {} samples of a wait\n",
+        ran.accesses,
+        label(names, &ran.run.labels, usize::MAX),
+        ran.delays,
+        ran.samples,
+    ));
+    match &ran.run.ended {
+        vendor::Ended::Returned { steps } => {
+            out.push_str(&format!(
+                "  ends   returned in {steps} steps, sp and s0-s11 as given\n"
+            ));
+            Ending::Returned
+        }
+        vendor::Ended::Clobbered { steps, registers } => {
+            out.push_str(&format!(
+                "  ends   returned in {steps} steps with callee-saved registers changed: {registers:?}\n"
+            ));
+            Ending::Clobbered
+        }
+        vendor::Ended::Stopped { pc, stop, steps } => {
+            out.push_str(&format!(
+                "  ends   stopped at {pc:#010x} in {} after {steps} steps: {stop:?}\n",
+                name(*pc)
+            ));
+            if let Some(address) = stopped_at(*stop) {
+                let what = match registration::owner(address) {
+                    Owner::InitData(offset) => format!("init_data + {offset:#x}"),
+                    Owner::CalData(offset) => format!("cal_data + {offset:#x}"),
+                    Owner::Outside(outside) => {
+                        format!("`{outside}`, outside the library and the ROM")
+                    }
+                    Owner::Nothing => names(address).map_or_else(
+                        || "nothing the run was given: no segment, no model".to_owned(),
+                        |function| format!("in {function}"),
+                    ),
+                };
+                out.push_str(&format!("  reads  {address:#010x}: {what}\n"));
+            }
+            Ending::Stopped
+        }
+        vendor::Ended::Unmade => {
+            out.push_str("  ends   not run: the sentinel lies in a segment\n");
+            Ending::Unmade
+        }
     }
 }

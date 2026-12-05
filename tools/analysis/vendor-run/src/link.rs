@@ -1,0 +1,288 @@
+//! The pinned library linked over the pinned ROM (`tasks/603`, "Q4": the
+//! pinned toolchain's `rust-lld` and a script this tool writes).
+//!
+//! The library's outside names are the ROM's, by the ROM ELF's own symbol
+//! table, and the three it calls that neither holds ([`OUTSIDE`]), each at
+//! an address no segment holds: a call there is the bus's to take, or
+//! stops the run at the name. Its sections lie in the internal SRAM from
+//! the base the caller gives, and a section the script does not place
+//! fails the link.
+
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+    process::Command,
+};
+
+use oer_tools_analysis_elf::{Elf, Symbol, SymbolKind};
+
+/// The names the library calls that neither it nor the ROM defines, each
+/// at an address no segment holds.
+pub const OUTSIDE: [(&str, u32); 3] = [
+    ("phy_printf", 0xfffe_0000),
+    ("sprintf", 0xfffe_0010),
+    ("rtc_clk_xtal_freq_get", 0xfffe_0020),
+];
+
+/// Whether `name` can stand in a linker script unquoted.
+fn plain(name: &str) -> bool {
+    name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
+/// The ROM's global names and their addresses: a library's outside name
+/// binds to a global, never to a file's static.
+pub fn defined<'e>(rom: &'e Elf<'_>) -> impl Iterator<Item = (&'e str, u64)> + 'e {
+    provided(rom.symbols())
+}
+
+/// Of `symbols`, the names a script provides: defined, global, and
+/// neither a section's nor a file's.
+fn provided<'s>(symbols: impl Iterator<Item = Symbol<'s>>) -> impl Iterator<Item = (&'s str, u64)> {
+    symbols
+        .filter(|symbol| {
+            symbol.defined
+                && symbol.global
+                && !matches!(symbol.kind, SymbolKind::Section | SymbolKind::File)
+        })
+        .map(|symbol| (symbol.name, symbol.address))
+}
+
+/// The script that links the library over the ROM's global `names` at
+/// `base`, kept alive by `entry`: each name provided at its address, each
+/// of [`OUTSIDE`] provided, the library's code, constants and data placed
+/// from `base` in that order, and its notes and unwind tables discarded.
+///
+/// # Errors
+///
+/// A name given at two addresses, which the script could bind only by a
+/// choice; a name a script cannot hold unquoted.
+pub fn script<'n>(
+    names: impl Iterator<Item = (&'n str, u64)>,
+    base: u32,
+    entry: &str,
+) -> Result<String, LinkError> {
+    let mut out = String::from(
+        "/* Written by cargo vendor-run: the pinned library over the pinned ROM. */\n",
+    );
+    out.push_str(&format!("ENTRY({entry})\n"));
+    let mut given = BTreeMap::new();
+    for (name, address) in names {
+        if !plain(name) {
+            return Err(LinkError::Unscriptable(name.to_owned()));
+        }
+        match given.insert(name, address) {
+            None => out.push_str(&format!("PROVIDE({name} = {address:#010x});\n")),
+            Some(earlier) if earlier == address => {}
+            Some(earlier) => {
+                return Err(LinkError::TwoAddresses {
+                    name: name.to_owned(),
+                    first: earlier,
+                    second: address,
+                });
+            }
+        }
+    }
+    for (name, address) in OUTSIDE {
+        out.push_str(&format!("PROVIDE({name} = {address:#010x});\n"));
+    }
+    out.push_str(&format!(
+        "SECTIONS {{
+  . = {base:#010x};
+  .text : {{ *(.text .text.* .iram1 .iram1.*) }}
+  .rodata : {{ *(.rodata .rodata.* .srodata .srodata.*) }}
+  .data : {{ *(.data .data.* .sdata .sdata.* .dram1 .dram1.*) }}
+  .bss : {{ *(.bss .bss.* .sbss .sbss.* COMMON) }}
+  .symtab 0 : {{ *(.symtab) }}
+  .strtab 0 : {{ *(.strtab) }}
+  .shstrtab 0 : {{ *(.shstrtab) }}
+  /DISCARD/ : {{ *(.comment) *(.eh_frame) }}
+}}\n"
+    ));
+    Ok(out)
+}
+
+/// Why the link could not be made.
+#[derive(Debug)]
+pub enum LinkError {
+    /// The ROM gives a global name at two addresses.
+    TwoAddresses {
+        name: String,
+        first: u64,
+        second: u64,
+    },
+    /// The ROM gives a global name a linker script cannot hold unquoted.
+    Unscriptable(String),
+    /// The pinned toolchain's linker could not be found or started.
+    Toolchain(String),
+    /// The linker refused, with its own words.
+    Refused(String),
+    /// A file could not be written or read.
+    File(PathBuf, std::io::Error),
+}
+
+impl std::fmt::Display for LinkError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::TwoAddresses {
+                name,
+                first,
+                second,
+            } => write!(
+                f,
+                "the ROM gives the global `{name}` two addresses, {first:#010x} and {second:#010x}"
+            ),
+            Self::Unscriptable(name) => {
+                write!(
+                    f,
+                    "the ROM's global `{name}` cannot stand in a linker script"
+                )
+            }
+            Self::Toolchain(why) => write!(f, "the pinned toolchain's rust-lld: {why}"),
+            Self::Refused(words) => write!(f, "rust-lld refused the link:\n{words}"),
+            Self::File(path, error) => write!(f, "{}: {error}", path.display()),
+        }
+    }
+}
+
+/// The pinned toolchain's `rust-lld`: `rustc`'s sysroot, its host's
+/// `bin`.
+fn lld() -> Result<PathBuf, LinkError> {
+    let rustc = std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into());
+    let ask = |arguments: &[&str]| -> Result<String, LinkError> {
+        let output = Command::new(&rustc)
+            .args(arguments)
+            .output()
+            .map_err(|error| LinkError::Toolchain(error.to_string()))?;
+        String::from_utf8(output.stdout)
+            .map_err(|error| LinkError::Toolchain(error.to_string()))
+            .map(|text| text.trim().to_owned())
+    };
+    let sysroot = ask(&["--print", "sysroot"])?;
+    let version = ask(&["-vV"])?;
+    let host = version
+        .lines()
+        .find_map(|line| line.strip_prefix("host: "))
+        .ok_or_else(|| LinkError::Toolchain("rustc names no host".to_owned()))?;
+    Ok(PathBuf::from(sysroot)
+        .join("lib/rustlib")
+        .join(host)
+        .join("bin/rust-lld"))
+}
+
+/// Link `library` by `script` into `directory` and return the linked
+/// file's bytes. The script and the image stay in `directory`, which lies
+/// under the checkout's `target/`.
+pub fn link(library: &Path, script: &str, directory: &Path) -> Result<Vec<u8>, LinkError> {
+    std::fs::create_dir_all(directory)
+        .map_err(|error| LinkError::File(directory.to_owned(), error))?;
+    let script_path = directory.join("link.ld");
+    std::fs::write(&script_path, script)
+        .map_err(|error| LinkError::File(script_path.clone(), error))?;
+    let image = directory.join("library.elf");
+    let output = Command::new(lld()?)
+        .args(["-flavor", "gnu", "-m", "elf32lriscv", "--no-relax"])
+        .arg("--orphan-handling=error")
+        .arg("-T")
+        .arg(&script_path)
+        .arg(library)
+        .arg("-o")
+        .arg(&image)
+        .output()
+        .map_err(|error| LinkError::Toolchain(error.to_string()))?;
+    if !output.status.success() {
+        return Err(LinkError::Refused(
+            String::from_utf8_lossy(&output.stderr).into_owned(),
+        ));
+    }
+    std::fs::read(&image).map_err(|error| LinkError::File(image, error))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn symbol(name: &str, kind: SymbolKind, defined: bool, global: bool) -> Symbol<'_> {
+        Symbol {
+            index: 0,
+            name,
+            address: 0x4000_0000,
+            size: 0,
+            kind,
+            defined,
+            global,
+            section: None,
+        }
+    }
+
+    #[test]
+    fn only_a_defined_global_that_is_no_section_or_file_is_provided() {
+        let symbols = [
+            symbol("kept_text", SymbolKind::Text, true, true),
+            symbol("kept_data", SymbolKind::Data, true, true),
+            symbol("local", SymbolKind::Text, true, false),
+            symbol("undefined", SymbolKind::Text, false, true),
+            symbol("section", SymbolKind::Section, true, true),
+            symbol("file", SymbolKind::File, true, true),
+        ];
+        let names: Vec<_> = provided(symbols.into_iter())
+            .map(|(name, _)| name)
+            .collect();
+        assert_eq!(names, ["kept_text", "kept_data"]);
+    }
+
+    #[test]
+    fn each_global_is_provided_at_its_address_and_the_outside_names_after() {
+        let script = script(
+            [
+                ("ets_delay_us", 0x2f80_36b8),
+                ("ets_delay_us", 0x2f80_36b8),
+                ("rom_phyFuns", 0x2f07_fc3c),
+            ]
+            .into_iter(),
+            0x2f00_0000,
+            "register_chipv7_phy",
+        )
+        .unwrap();
+        let provided: Vec<&str> = script
+            .lines()
+            .filter(|line| line.starts_with("PROVIDE("))
+            .collect();
+        assert_eq!(
+            provided,
+            [
+                "PROVIDE(ets_delay_us = 0x2f8036b8);",
+                "PROVIDE(rom_phyFuns = 0x2f07fc3c);",
+                "PROVIDE(phy_printf = 0xfffe0000);",
+                "PROVIDE(sprintf = 0xfffe0010);",
+                "PROVIDE(rtc_clk_xtal_freq_get = 0xfffe0020);",
+            ]
+        );
+        assert!(script.contains("ENTRY(register_chipv7_phy)\n"));
+        assert!(script.contains("  . = 0x2f000000;\n  .text : "));
+    }
+
+    #[test]
+    fn a_global_at_two_addresses_or_one_a_script_cannot_hold_refuses_the_link() {
+        let two = script([("f", 0x10), ("g", 0x20), ("f", 0x14)].into_iter(), 0, "f");
+        assert!(matches!(
+            two,
+            Err(LinkError::TwoAddresses { name, first: 0x10, second: 0x14 }) if name == "f"
+        ));
+        let unscriptable = script([("f", 0x10), (".Lanchor", 0x20)].into_iter(), 0, "f");
+        assert!(matches!(
+            unscriptable,
+            Err(LinkError::Unscriptable(name)) if name == ".Lanchor"
+        ));
+    }
+
+    #[test]
+    fn a_name_the_script_cannot_hold_is_not_plain() {
+        assert!(plain("phy_pbus_clear_reg"));
+        assert!(plain("_start"));
+        assert!(!plain(".Lanchor"));
+        assert!(!plain("a$b"));
+        assert!(!plain("0x"));
+        assert!(!plain(""));
+    }
+}
