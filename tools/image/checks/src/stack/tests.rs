@@ -537,6 +537,7 @@ schema = 2
 id = "esp32s31"
 family = "espressif"
 isa = "rv32imac"
+vendor-extensions = []
 rust-target = "riscv32imac-unknown-none-elf"
 boot = "staged"
 espflash-chip = "esp32s31"
