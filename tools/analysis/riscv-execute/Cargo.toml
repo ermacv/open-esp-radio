@@ -1,0 +1,18 @@
+[package]
+name = "oer-tools-analysis-riscv-execute"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "Concrete RV32IMAC execution of a function over typed memory segments and a bus, ending in its return or a typed stop"
+
+[dependencies]
+oer-tools-analysis-riscv-decode = { path = "../riscv-decode" }
+
+[dev-dependencies]
+rv-asm = { workspace = true }
+
+[lints]
+workspace = true
