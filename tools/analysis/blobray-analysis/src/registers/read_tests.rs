@@ -24,9 +24,6 @@ fn read_flow_uses_the_formula_written_in_the_report() {
 
 struct Decoder;
 impl FunctionDecoder for Decoder {
-    fn identity(&self) -> &'static str {
-        "read-flow-fixture"
-    }
     fn decode(&self, _bytes: &[u8]) -> Option<DecodedOp> {
         None
     }
@@ -41,9 +38,6 @@ impl FunctionDecoder for Decoder {
     }
 }
 impl FunctionSemantics for Decoder {
-    fn semantic_identity(&self) -> &'static str {
-        "read-flow-fixture"
-    }
     fn branch(&self, bytes: &[u8]) -> Option<(BranchTest, Operand, Operand)> {
         (bytes.first() == Some(&3)).then_some((
             BranchTest::Ne,

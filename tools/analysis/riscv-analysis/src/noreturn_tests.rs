@@ -3,10 +3,6 @@ use super::*;
 /// A two-byte relocated call followed by an unsupported instruction.
 struct Isa;
 impl FunctionDecoder for Isa {
-    fn identity(&self) -> &'static str {
-        "noreturn-test"
-    }
-
     fn decode(&self, bytes: &[u8]) -> Option<DecodedOp> {
         (bytes[0] == 0).then(|| DecodedOp {
             length: 2,
@@ -35,9 +31,6 @@ impl FunctionDecoder for Isa {
     }
 }
 impl FunctionSemantics for Isa {
-    fn semantic_identity(&self) -> &'static str {
-        "noreturn-test"
-    }
     fn lift(&self, _: &[u8]) -> SemanticOp {
         SemanticOp::Link { dest: 1 }
     }

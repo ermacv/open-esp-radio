@@ -32,9 +32,6 @@ impl FunctionSemantics for RiscvDecoder {
         Some((test, Operand::Register(a.0), Operand::Register(b.0)))
     }
 
-    fn semantic_identity(&self) -> &'static str {
-        "rv32imafc-zicsr-zba-zbb-zbs-zcb-zcmp/values-12/rv-asm-0.2.1"
-    }
     fn lift(&self, bytes: &[u8]) -> SemanticOp {
         match decode_instruction(bytes) {
             Some((Instruction::Unimp, _)) => SemanticOp::None,

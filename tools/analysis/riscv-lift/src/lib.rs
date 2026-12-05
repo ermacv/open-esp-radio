@@ -44,9 +44,6 @@ use oer_tools_analysis_riscv_decode::{Base, Extensions, Instruction, Stack};
 use oer_tools_analysis_riscv_model::*;
 pub struct RiscvDecoder;
 impl FunctionDecoder for RiscvDecoder {
-    fn identity(&self) -> &'static str {
-        "rv32imafc-zicsr-zba-zbb-zbs-zcb-zcmp/rv-asm-0.2.1/policy-9"
-    }
     fn unsupported_flow(&self, bytes: &[u8]) -> UnsupportedFlow {
         // ISA structure only, not CSR/privileged execution support. Zicsr:
         // https://docs.riscv.org/reference/isa/unpriv/zicsr.html
@@ -355,9 +352,6 @@ mod semantics;
 /// edge (for example the executor loop's `wfi`).
 pub struct StructuralRiscvDecoder;
 impl FunctionDecoder for StructuralRiscvDecoder {
-    fn identity(&self) -> &'static str {
-        "rv32/structural-proof-2"
-    }
     fn decode(&self, bytes: &[u8]) -> Option<DecodedOp> {
         RiscvDecoder.decode(bytes).or_else(|| {
             let half = u16::from_le_bytes(bytes.get(..2)?.try_into().ok()?);
@@ -393,9 +387,6 @@ impl FunctionSemantics for StructuralRiscvDecoder {
     }
     fn scratch_write(&self, bytes: &[u8]) -> Option<Operand> {
         RiscvDecoder.scratch_write(bytes)
-    }
-    fn semantic_identity(&self) -> &'static str {
-        "rv32/conservative-proof-3"
     }
     fn branch(&self, bytes: &[u8]) -> Option<(BranchTest, Operand, Operand)> {
         RiscvDecoder.branch(bytes)

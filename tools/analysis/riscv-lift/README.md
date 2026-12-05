@@ -28,10 +28,6 @@ A `jalr` through `ra` or `t0` at offset zero that links neither decodes as
 every other `jalr` is `Indirect`, so no consumer recognizes returns by
 register.
 
-The decoder and semantic identities (`policy-9` and `values-12`, each over
-rv-asm 0.2.1) cover every behavior below; any change to decoding or lifting
-changes its identity.
-
 `is_base_instruction` is the provenance consumers' classification: an
 `Instruction::I`, `M` or `A` operation, of either length (a C or Zcb form is
 the operation it encodes). It excludes Zicsr, Zba, Zbb, Zbs, Zcmp and
@@ -45,6 +41,6 @@ shared normalized operands, including the decoder's signed C.ANDI immediate.
 The backend declares relocation roles;
 analysis validates the flowing address relationship and owns abstract states.
 
-The semantic identity includes typed fence mode/predecessor/successor
-sets. Analysis consumes the typed fence record; it never parses
+A fence lifts to its typed mode, predecessor and successor sets.
+Analysis consumes the typed fence record; it never parses
 instruction display strings.

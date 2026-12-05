@@ -144,7 +144,6 @@ pub enum UnsupportedFlow {
 }
 /// Receives captured bytes/structural records only. No project, filesystem or discovery authority.
 pub trait FunctionDecoder {
-    fn identity(&self) -> &'static str;
     /// Unknown is mandatory unless the ISA proves the encoding's control class.
     fn unsupported_flow(&self, _bytes: &[u8]) -> UnsupportedFlow {
         UnsupportedFlow::Unknown
