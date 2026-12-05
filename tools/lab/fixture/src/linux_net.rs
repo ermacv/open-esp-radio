@@ -16,6 +16,9 @@ pub const UDHCPC: &str = concat!(
     "/../../../target/hil/udhcpc/busybox"
 );
 
+/// The variable that places the helper's state directory.
+pub const RUNTIME: &str = "XDG_RUNTIME_DIR";
+
 /// The state directory below `$XDG_RUNTIME_DIR`, as the helper names it.
 pub const STATE: &str = "open-esp-radio/linux-net";
 
@@ -53,7 +56,7 @@ pub fn launcher_in(variable: impl Fn(&str) -> Option<OsString>) -> crate::Result
 /// is the runtime directory's alone: without `$XDG_RUNTIME_DIR` the helper
 /// has no place, and neither has this.
 pub fn state_dir_in(variable: impl Fn(&str) -> Option<OsString>) -> crate::Result<PathBuf> {
-    let runtime = variable("XDG_RUNTIME_DIR")
+    let runtime = variable(RUNTIME)
         .filter(|runtime| Path::new(runtime).is_absolute())
         .ok_or(
             "XDG_RUNTIME_DIR is not set to an absolute path: the linux-net helper keeps its \

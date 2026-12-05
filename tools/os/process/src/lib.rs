@@ -44,7 +44,7 @@ pub mod grace;
 mod group;
 #[allow(
     unsafe_code,
-    reason = "adopts the inherited lease descriptor and clears its variable"
+    reason = "adopts the socket descriptor systemd passes and clears its variables"
 )]
 pub mod launch_handoff;
 #[cfg(all(target_os = "linux", feature = "linux-socket"))]

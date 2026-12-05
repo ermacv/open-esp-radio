@@ -31,7 +31,7 @@ tools/
 
 A program is one package: `main.rs` and its own modules. Code moves into a
 library of its domain only when a second program or a library needs it. A
-program called by name (a privileged helper, the linker) keeps that name
+program called by name (the image linker, which rustc runs) keeps that name
 with `[[bin]] name`. The aliases in `.cargo/config.toml` run the programs.
 
 A tool is a small, fast program that does its work; it is not built to

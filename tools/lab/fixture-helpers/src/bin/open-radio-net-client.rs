@@ -355,7 +355,7 @@ fn session(parent: Parent) -> Result<()> {
     let lock = process::lock::FileLock::try_acquire(
         &state()?.join("client-session.lock"),
         process::lock::Mode::Exclusive,
-        process::lock::Moved::Fixed,
+        process::lock::Moved::Variables(&[oer_tools_lab_fixture::linux_net::RUNTIME]),
     )?
     .ok_or("another station DHCP session is running")?;
     let mut session = Session::start(parent)?;

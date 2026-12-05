@@ -138,8 +138,7 @@ impl Journal {
     /// unreadable committed line is an error, not an older flash; a torn
     /// tail is no record (the module's note).
     pub fn latest_flash(&self, mac: &str) -> Result<Option<BoardEvent>> {
-        let events =
-            oer_tools_os_durable::jsonl::read_strict::<BoardEvent>(&*self.fs, &self.path)?.records;
+        let events = oer_tools_os_durable::jsonl::read_strict::<BoardEvent>(&*self.fs, &self.path)?;
         Ok(events.into_iter().rev().find(|event| {
             event.device.as_deref() == Some(mac)
                 && matches!(event.kind, BoardEventKind::Flashed { .. })

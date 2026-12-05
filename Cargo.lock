@@ -2885,7 +2885,6 @@ dependencies = [
 name = "oer-tools-lab-fixture-helpers"
 version = "0.1.0"
 dependencies = [
- "libc",
  "oer-tools-lab-fixture",
  "oer-tools-os-process",
  "rustix",

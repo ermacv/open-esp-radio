@@ -332,11 +332,10 @@ impl Answer for Option<FileLock> {
 
 /// The destructor's unlock: a second descriptor of the lock's open file
 /// description, so that [`FileLock`] needs no destructor of its own and
-/// gives its file away whole.
+/// [`FileLock::release`] takes it apart.
 ///
-/// `None` once a consuming hand-over ([`FileLock::into_file`],
-/// [`FileLock::release`]) took the duty: the owner a consuming hand-over
-/// gives away (`CLAUDE.md`, "A state is a sum"). No method but the
+/// `None` once [`FileLock::release`] took the duty: the owner a consuming
+/// hand-over gives away (`CLAUDE.md`, "A state is a sum"). No method but the
 /// destructor reads it.
 #[derive(Debug)]
 struct Unlock(Option<OwnedFd>);
@@ -430,48 +429,6 @@ impl FileLock {
         Err(LockError::LostName {
             path: path.to_owned(),
         })
-    }
-
-    /// Lock `file`, which the caller opened (with its own flags, such as a
-    /// privileged helper's `O_NOFOLLOW` and mode, or an inherited
-    /// descriptor), as the lock file `path`; `None` while a conflicting lock
-    /// is held. A file `path` no longer names is refused.
-    pub fn try_lock(
-        file: File,
-        path: &Path,
-        mode: Mode,
-        moved: Moved,
-    ) -> Result<Option<Self>, LockError> {
-        Self::caller_opened(&Host, file, path, mode, moved)
-    }
-
-    /// Lock `file` as [`Self::try_lock`], blocking until conflicting
-    /// holders release it.
-    pub fn lock(file: File, path: &Path, mode: Mode, moved: Moved) -> Result<Self, LockError> {
-        Self::caller_opened(&Host, file, path, mode, moved)
-    }
-
-    /// The lock of `file`, the caller's, as the file `path` names in
-    /// `names`.
-    fn caller_opened<A: Answer>(
-        names: &impl Names,
-        file: File,
-        path: &Path,
-        mode: Mode,
-        moved: Moved,
-    ) -> Result<A, LockError> {
-        local(&file, path, moved)?;
-        let answer = A::request(file, path, mode)?;
-        let Some(lock) = answer.lock() else {
-            return Ok(answer);
-        };
-        match names.name(&lock.file, path)? {
-            Name::Held => Ok(answer),
-            // The destructor unlocks the file the caller opened.
-            Name::Lost => Err(LockError::LostName {
-                path: path.to_owned(),
-            }),
-        }
     }
 
     /// The lock of `path` in `mode`, polling until it is free or this
@@ -569,23 +526,9 @@ impl FileLock {
         self.mode
     }
 
-    /// The lock file, for an owner record written into it.
-    pub fn file(&self) -> &File {
-        &self.file
-    }
-
     /// The lock file's path.
     pub fn path(&self) -> &Path {
         &self.path
-    }
-
-    /// The descriptor with the lock still held: the lock then lasts as long
-    /// as its open file description, for a descriptor handed to a program
-    /// this process executes.
-    pub fn into_file(self) -> File {
-        let Self { file, unlock, .. } = self;
-        unlock.hand_over();
-        file
     }
 }
 

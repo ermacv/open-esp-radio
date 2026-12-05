@@ -1,14 +1,13 @@
 //! A file system held in memory, for tests: a tree of directories and files
 //! that answers each operation as Linux does, with the kernel's own error
-//! numbers, and that a test can make fail ([`Memory::fail`]), ask what it
-//! was asked ([`Memory::asked`]) and crash ([`Memory::crash`]).
+//! numbers, and that a test can make fail ([`Memory::fail`]) and ask what
+//! it was asked ([`Memory::asked`]).
 //!
 //! What it models: names, contents, the permission bits (a new file or
-//! directory takes its mode less a umask of [`UMASK`]), owners (a new node
-//! is the user's and group's [`OWNER`], until [`FileSystem::set_owner`]
-//! gives it away) and what is durable.
-//! A file's content is durable once a handle synced it; a directory's names
-//! once the directory was synced. A crash keeps only what is durable.
+//! directory takes its mode less a umask of [`UMASK`]) and owners (a new
+//! node is the user's and group's [`OWNER`], until
+//! [`FileSystem::set_owner`] gives it away). A sync is recorded and may be
+//! failed, and changes nothing: no crash of the host is modelled.
 //! Symbolic links ([`Memory::symlink`], [`FileSystem::create_symlink`]) are
 //! followed as the kernel follows them: on every component of a path, and
 //! on its last unless the operation names the link itself (`read_link`,
@@ -143,16 +142,16 @@ struct Tree {
 enum Node {
     File {
         data: Vec<u8>,
-        durable: Vec<u8>,
         mode: u32,
     },
     Directory {
         entries: BTreeMap<OsString, u64>,
-        durable: BTreeMap<OsString, u64>,
         mode: u32,
     },
     /// A symbolic link; its target is resolved where it is followed.
-    Link { target: PathBuf },
+    Link {
+        target: PathBuf,
+    },
 }
 
 /// Whether a resolution follows a symbolic link that is its last component.
@@ -239,11 +238,10 @@ impl Default for Memory {
 }
 
 impl Memory {
-    /// An empty tree: the root directory alone, durable.
+    /// An empty tree: the root directory alone.
     pub fn new() -> Self {
         let root = Node::Directory {
             entries: BTreeMap::new(),
-            durable: BTreeMap::new(),
             mode: 0o755,
         };
         Self {
@@ -262,8 +260,7 @@ impl Memory {
     }
 
     /// Place `bytes` at `path` as a file already on the disk: every missing
-    /// directory is made, and the file and every name on its way are
-    /// durable. Nothing is recorded or failed.
+    /// directory is made. Nothing is recorded or failed.
     pub fn put(&self, path: &Path, bytes: &[u8]) -> io::Result<()> {
         let names = plain_names(path)?;
         let (name, directories) = names.split_last().ok_or_else(|| refused(Errno::ISDIR))?;
@@ -276,7 +273,6 @@ impl Memory {
                 name,
                 Node::File {
                     data: Vec::new(),
-                    durable: Vec::new(),
                     mode: NEW_FILE_MODE & !UMASK,
                 },
             )?,
@@ -287,14 +283,12 @@ impl Memory {
             Some(Node::Link { .. }) => return Err(refused(Errno::EXIST)),
             None => return Err(refused(Errno::NOENT)),
         }
-        tree.make_durable(file);
-        tree.make_durable_on_the_way(directories)
+        Ok(())
     }
 
     /// Place a symbolic link at `link` that names `target`, as one already
-    /// on the disk: every missing directory is made, and the link and every
-    /// name on its way are durable. A name already there is refused
-    /// (`EEXIST`). Nothing is recorded or failed.
+    /// on the disk: every missing directory is made. A name already there
+    /// is refused (`EEXIST`). Nothing is recorded or failed.
     pub fn symlink(&self, target: &Path, link: &Path) -> io::Result<()> {
         let names = plain_names(link)?;
         let (name, directories) = names.split_last().ok_or_else(|| refused(Errno::EXIST))?;
@@ -310,7 +304,7 @@ impl Memory {
                 target: target.to_owned(),
             },
         )?;
-        tree.make_durable_on_the_way(directories)
+        Ok(())
     }
 
     /// Fail every later call of `operation` with `fault`, until
@@ -338,21 +332,6 @@ impl Memory {
             .filter(|(asked, _)| *asked == operation)
             .map(|(_, path)| path.clone())
             .collect()
-    }
-
-    /// Lose what is not durable, as a crash of the host does: each file
-    /// keeps the content it last synced, each directory the names it last
-    /// synced. Open handles name what they named.
-    pub fn crash(&self) {
-        for node in self.lock().nodes.values_mut() {
-            match node {
-                Node::File { data, durable, .. } => durable.clone_into(data),
-                Node::Directory {
-                    entries, durable, ..
-                } => durable.clone_into(entries),
-                Node::Link { .. } => {}
-            }
-        }
     }
 
     /// The names in the directory `path`, in order.
@@ -391,7 +370,6 @@ impl Memory {
             &name,
             Node::File {
                 data: Vec::new(),
-                durable: Vec::new(),
                 mode: mode & !UMASK & 0o7777,
             },
         )
@@ -546,26 +524,12 @@ impl Tree {
                     next,
                     Node::Directory {
                         entries: BTreeMap::new(),
-                        durable: BTreeMap::new(),
                         mode: NEW_DIRECTORY_MODE & !UMASK,
                     },
                 )?,
             };
         }
         Ok(directory)
-    }
-
-    /// Make the root and every directory `names` lead to durable.
-    fn make_durable_on_the_way(&mut self, names: &[OsString]) -> io::Result<()> {
-        let mut directory = ROOT;
-        self.make_durable(directory);
-        for next in names {
-            directory = self
-                .entry(directory, next)?
-                .ok_or_else(|| refused(Errno::NOENT))?;
-            self.make_durable(directory);
-        }
-        Ok(())
     }
 
     /// Add `node` to the directory `directory` as `name`.
@@ -586,16 +550,6 @@ impl Tree {
     fn unlink(&mut self, directory: u64, name: &OsString) {
         if let Some(Node::Directory { entries, .. }) = self.nodes.get_mut(&directory) {
             entries.remove(name);
-        }
-    }
-
-    fn make_durable(&mut self, node: u64) {
-        match self.nodes.get_mut(&node) {
-            Some(Node::File { data, durable, .. }) => data.clone_into(durable),
-            Some(Node::Directory {
-                entries, durable, ..
-            }) => entries.clone_into(durable),
-            Some(Node::Link { .. }) | None => {}
         }
     }
 
@@ -714,7 +668,6 @@ impl FileSystem for Memory {
             &name,
             Node::Directory {
                 entries: BTreeMap::new(),
-                durable: BTreeMap::new(),
                 mode: NEW_DIRECTORY_MODE & !UMASK,
             },
         )?;
@@ -740,10 +693,8 @@ impl FileSystem for Memory {
     fn remove_dir_all(&self, path: &Path) -> io::Result<()> {
         let mut tree = self.ask(Operation::RemoveDirAll, path)?;
         let (directory, _, name) = tree.holder(path, Errno::BUSY)?;
-        // What lay below it is reached by no name once its own is gone,
-        // and a crash brings it back as its directories last synced it, as
-        // it would after the host's walk: unlinking its name is the whole
-        // removal.
+        // What lay below it is reached by no name once its own is gone:
+        // unlinking its name is the whole removal.
         tree.entry(directory, &name)?
             .ok_or_else(|| refused(Errno::NOENT))?;
         tree.unlink(directory, &name);
@@ -812,7 +763,6 @@ impl FileSystem for Memory {
                     &name,
                     Node::File {
                         data: Vec::new(),
-                        durable: Vec::new(),
                         mode: mode & !UMASK & 0o7777,
                     },
                 )?
@@ -869,7 +819,6 @@ impl FileSystem for Memory {
                     &name,
                     Node::File {
                         data: bytes,
-                        durable: Vec::new(),
                         mode: source_mode,
                     },
                 )?;
@@ -929,9 +878,8 @@ impl FileSystem for Memory {
     }
 
     fn sync_directory(&self, path: &Path) -> io::Result<()> {
-        let mut tree = self.ask(Operation::SyncDirectory, path)?;
-        let node = tree.resolve(path, Last::Follow)?.node;
-        tree.make_durable(node);
+        let tree = self.ask(Operation::SyncDirectory, path)?;
+        tree.resolve(path, Last::Follow)?;
         Ok(())
     }
 }
@@ -1043,15 +991,11 @@ impl File for Handle {
     }
 
     fn sync_data(&self) -> io::Result<()> {
-        let (mut tree, _) = self.ask(Operation::SyncData)?;
-        tree.make_durable(self.node);
-        Ok(())
+        self.ask(Operation::SyncData).map(drop)
     }
 
     fn sync_all(&self) -> io::Result<()> {
-        let (mut tree, _) = self.ask(Operation::SyncAll)?;
-        tree.make_durable(self.node);
-        Ok(())
+        self.ask(Operation::SyncAll).map(drop)
     }
 }
 
@@ -1257,27 +1201,6 @@ mod tests {
     }
 
     #[test]
-    fn a_directory_removed_and_never_synced_is_back_whole_after_a_crash() {
-        let fs = Memory::new();
-        fs.put(Path::new("/d/e/f"), b"x").unwrap();
-        fs.remove_file(Path::new("/d/e/f")).unwrap();
-        fs.remove_dir(Path::new("/d/e")).unwrap();
-        fs.crash();
-        assert_eq!(fs.kind(Path::new("/d/e")).unwrap(), Some(Kind::Directory));
-        assert_eq!(fs.names(Path::new("/d")).unwrap(), ["e"]);
-        assert_eq!(fs.read(Path::new("/d/e/f")).unwrap(), b"x");
-        // Synced, the removal survives the crash.
-        fs.remove_file(Path::new("/d/e/f")).unwrap();
-        fs.remove_dir(Path::new("/d/e")).unwrap();
-        fs.sync_directory(Path::new("/d")).unwrap();
-        fs.crash();
-        assert_eq!(fs.kind(Path::new("/d/e")).unwrap(), None);
-        assert!(fs.names(Path::new("/d")).unwrap().is_empty());
-        assert_eq!(errno(fs.create_dir(Path::new("/d/e/g"))), Errno::NOENT);
-        fs.create_dir(Path::new("/d/e")).unwrap();
-    }
-
-    #[test]
     fn a_tree_is_removed_with_each_link_in_it_as_itself() {
         let fs = Memory::new();
         fs.put(Path::new("/t/a/b"), b"b").unwrap();
@@ -1300,14 +1223,8 @@ mod tests {
         assert_eq!(fs.read(Path::new("/keep/k")).unwrap(), b"k");
         assert_eq!(errno(fs.remove_dir_all(Path::new("/t"))), Errno::NOENT);
         assert_eq!(errno(fs.remove_dir_all(Path::new("/"))), Errno::BUSY);
-        // Never synced, the removal is undone by a crash.
-        fs.crash();
-        assert_eq!(fs.read(Path::new("/t/a/b")).unwrap(), b"b");
-        assert_eq!(fs.read(Path::new("/t/c")).unwrap(), b"c");
-        assert_eq!(
-            fs.read_link(Path::new("/t/a/link")).unwrap(),
-            Path::new("/keep")
-        );
+        // A refused removal removes nothing.
+        fs.put(Path::new("/t/a/b"), b"b").unwrap();
         fs.fail(Operation::RemoveDirAll, Fault::Refuse(Errno::IO));
         assert_eq!(errno(fs.remove_dir_all(Path::new("/t"))), Errno::IO);
         assert_eq!(fs.read(Path::new("/t/a/b")).unwrap(), b"b");
@@ -1392,34 +1309,6 @@ mod tests {
         assert_eq!(fs.kind(Path::new("/a")).unwrap(), None);
         fs.rename(Path::new("/full"), Path::new("/empty")).unwrap();
         assert_eq!(fs.read(Path::new("/empty/x")).unwrap(), b"/full/x");
-    }
-
-    #[test]
-    fn a_crash_keeps_what_was_synced_alone() {
-        let fs = Memory::new();
-        fs.put(Path::new("/d/kept"), b"old").unwrap();
-        // Written, never synced: its content and its name are lost.
-        let mut lost = fs.create_new(Path::new("/d/lost"), 0o666).unwrap();
-        lost.write_all(b"lost").unwrap();
-        // Synced, its name never synced: lost too.
-        let mut unnamed = fs.create_new(Path::new("/d/unnamed"), 0o666).unwrap();
-        unnamed.write_all(b"data").unwrap();
-        unnamed.sync_all().unwrap();
-        // A durable file's new content, never synced, is lost.
-        let mut kept = fs
-            .open_append(Path::new("/d/kept"), Creation::Existing)
-            .unwrap();
-        kept.write_all(b" new").unwrap();
-        fs.crash();
-        assert_eq!(fs.names(Path::new("/d")).unwrap(), ["kept"]);
-        assert_eq!(fs.read(Path::new("/d/kept")).unwrap(), b"old");
-        // Synced, then named: both survive.
-        let mut named = fs.create_new(Path::new("/d/named"), 0o666).unwrap();
-        named.write_all(b"data").unwrap();
-        named.sync_data().unwrap();
-        fs.sync_directory(Path::new("/d")).unwrap();
-        fs.crash();
-        assert_eq!(fs.read(Path::new("/d/named")).unwrap(), b"data");
     }
 
     #[test]

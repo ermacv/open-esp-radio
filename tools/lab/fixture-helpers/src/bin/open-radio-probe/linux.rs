@@ -118,7 +118,7 @@ fn socket() -> Result<OwnedFd> {
 pub fn run(parent: Parent) -> Result<()> {
     let _signals = oer_tools_os_process::install_signal_handlers()?;
     let control = Control::new(std::io::stdin())?;
-    use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _};
+    use std::os::unix::fs::DirBuilderExt as _;
     // The probe's lock lies in the network helper's state directory.
     let state = oer_tools_lab_fixture::linux_net::state_dir()?;
     std::fs::DirBuilder::new()
@@ -126,19 +126,11 @@ pub fn run(parent: Parent) -> Result<()> {
         .mode(0o700)
         .create(&state)?;
     let path = state.join("probe.lock");
-    let lock = std::fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .mode(0o600)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
-        .open(&path)?;
-    let lock = oer_tools_os_process::lock::FileLock::try_lock(
-        lock,
+    use oer_tools_os_process::lock::{FileLock, Mode, Moved};
+    let lock = FileLock::try_acquire(
         &path,
-        oer_tools_os_process::lock::Mode::Exclusive,
-        oer_tools_os_process::lock::Moved::Fixed,
+        Mode::Exclusive,
+        Moved::Variables(&[oer_tools_lab_fixture::linux_net::RUNTIME]),
     )?
     .ok_or_else(|| format!("another probe holds {}", path.display()))?;
     let config: Config =
