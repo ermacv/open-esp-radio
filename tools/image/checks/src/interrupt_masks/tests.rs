@@ -89,3 +89,26 @@ fn an_image_without_a_mask_says_so() {
     assert!(scan(0, &code(&[NOP, READ_MSTATUS, READ_THRESHOLD])).is_empty());
     assert!(render(&[]).ends_with("none\n"));
 }
+
+/// A 32-bit parcel the decoder refuses (custom-0, opcode `0001011`) whose
+/// upper half ends in `11`: read on its own, that half begins a 32-bit
+/// `lb` that swallows the low half of the next instruction.
+const REFUSED_WORD: u32 = 0x0003_000b;
+
+#[test]
+fn a_mask_write_after_a_refused_word_is_reported() {
+    let code = code(&[REFUSED_WORD, CLEAR_MIE]);
+    assert_eq!(
+        oer_tools_analysis_riscv_decode::decode(&code, Extensions::ALL),
+        None,
+        "the fixture's first word is one the decoder refuses"
+    );
+    let sites = scan(0x4000_0000, &code);
+    assert_eq!(
+        sites
+            .iter()
+            .map(|site| (site.address, site.mask))
+            .collect::<Vec<_>>(),
+        [(0x4000_0004, Mask::ClearsMie)]
+    );
+}
