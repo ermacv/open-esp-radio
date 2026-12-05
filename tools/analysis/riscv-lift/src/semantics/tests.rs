@@ -9,6 +9,8 @@ fn base_classification_preserves_the_provenance_instruction_restriction() {
         &0x02c5_8533u32.to_le_bytes(),     // mul a0, a1, a2
         &0x1005_252fu32.to_le_bytes(),     // lr.w a0, (a0)
         &0x0000_0073u32.to_le_bytes(),     // ecall: base, but unsupported semantics
+        &0x81e8u16.to_le_bytes(),          // c.lbu a0, 3(a1): Zcb, the base load it encodes
+        &0x9ed9u16.to_le_bytes(),          // c.mul a3, a4: Zcb, the M operation it encodes
     ] {
         assert!(is_base_instruction(bytes), "{bytes:02x?}");
     }

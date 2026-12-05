@@ -28,14 +28,15 @@ A `jalr` through `ra` or `t0` at offset zero that links neither decodes as
 every other `jalr` is `Indirect`, so no consumer recognizes returns by
 register.
 
-The decoder and semantic identities (`policy-7` and `values-10`, each over
+The decoder and semantic identities (`policy-9` and `values-12`, each over
 rv-asm 0.2.1) cover every behavior below; any change to decoding or lifting
 changes its identity.
 
-`is_base_instruction` shares the provenance consumers' classification of
-`Instruction::Base`, including expanded compressed RV32IMAC forms. It
-excludes extension and floating-point forms even when their semantics are
-supported; it does not assert complete register effects. Queries over
+`is_base_instruction` is the provenance consumers' classification: an
+`Instruction::I`, `M` or `A` operation, of either length (a C or Zcb form is
+the operation it encodes). It excludes Zicsr, Zba, Zbb, Zbs, Zcmp and
+floating-point forms even when their semantics are supported; it does not
+assert complete register effects. Queries over
 `SemanticOp` live in the model, independently of this machine classification.
 
 Lifting returns bounded typed operations over RV32 registers. Loads, stores and

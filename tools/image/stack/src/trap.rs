@@ -42,7 +42,7 @@ use oer_portable_riscv::clic::MINTTHRESH;
 use oer_portable_riscv::machine::{MCAUSE, MEPC, MSCRATCH, MSTATUS, status};
 use oer_portable_riscv::trigger::TCONTROL;
 use oer_tools_analysis_elf::rv32::{self, Role};
-use oer_tools_analysis_riscv_decode::{Extension, Extensions, Inst, Instruction, decode};
+use oer_tools_analysis_riscv_decode::{Base as Rv32i, Csr, Extensions, Instruction, Stack, decode};
 use oer_tools_analysis_riscv_model::{Error, ErrorCode, Result, RunControl};
 use oer_tools_analysis_riscv_program::facts::ImageFacts;
 use std::collections::BTreeMap;
@@ -753,42 +753,39 @@ impl State {
     fn step(&mut self, instruction: &Instruction, pc: u32) -> Step {
         match *instruction {
             Instruction::Unimp => Step::Fail("traps before calling its handler"),
-            Instruction::Base(inst) => match inst {
-                Inst::Lb { offset, base, dest } | Inst::Lbu { offset, base, dest } => {
+            Instruction::I(inst) => match inst {
+                Rv32i::Lb { offset, base, dest } | Rv32i::Lbu { offset, base, dest } => {
                     self.load(base.0, offset.as_i32().into(), 1, dest.0)
                 }
-                Inst::Lh { offset, base, dest } | Inst::Lhu { offset, base, dest } => {
+                Rv32i::Lh { offset, base, dest } | Rv32i::Lhu { offset, base, dest } => {
                     self.load(base.0, offset.as_i32().into(), 2, dest.0)
                 }
-                Inst::Lw { offset, base, dest } => {
+                Rv32i::Lw { offset, base, dest } => {
                     self.load(base.0, offset.as_i32().into(), 4, dest.0)
                 }
-                Inst::Sb { offset, base, src } => {
+                Rv32i::Sb { offset, base, src } => {
                     self.store(base.0, offset.as_i32().into(), 1, self.get(src.0))
                 }
-                Inst::Sh { offset, base, src } => {
+                Rv32i::Sh { offset, base, src } => {
                     self.store(base.0, offset.as_i32().into(), 2, self.get(src.0))
                 }
-                Inst::Sw { offset, base, src } => {
+                Rv32i::Sw { offset, base, src } => {
                     self.store(base.0, offset.as_i32().into(), 4, self.get(src.0))
                 }
-                Inst::LrW { .. } | Inst::ScW { .. } | Inst::AmoW { .. } => {
-                    Step::Fail("an atomic access in a trap entry")
-                }
-                Inst::Lui { uimm, dest } => {
+                Rv32i::Lui { uimm, dest } => {
                     self.set(dest.0, Value::Constant(uimm.as_u32()));
                     Step::Next
                 }
-                Inst::Auipc { uimm, dest } => {
+                Rv32i::Auipc { uimm, dest } => {
                     self.set(dest.0, Value::Constant(pc.wrapping_add(uimm.as_u32())));
                     Step::Next
                 }
-                Inst::Addi { imm, dest, src1 } => {
+                Rv32i::Addi { imm, dest, src1 } => {
                     let value = self.get(src1.0).add(imm.as_i32().into());
                     self.set(dest.0, value);
                     Step::Next
                 }
-                Inst::Add { dest, src1, src2 } => {
+                Rv32i::Add { dest, src1, src2 } => {
                     let value = match (self.get(src1.0), self.get(src2.0)) {
                         (Value::Constant(c), other) | (other, Value::Constant(c)) => {
                             other.add(i64::from(c as i32))
@@ -798,12 +795,12 @@ impl State {
                     self.set(dest.0, value);
                     Step::Next
                 }
-                Inst::Xor { dest, src1, src2 } => {
+                Rv32i::Xor { dest, src1, src2 } => {
                     let value = self.get(src1.0).xor(self.get(src2.0));
                     self.set(dest.0, value);
                     Step::Next
                 }
-                Inst::Jal { offset, dest } => {
+                Rv32i::Jal { offset, dest } => {
                     let target = pc.wrapping_add(offset.as_u32());
                     match dest.0 {
                         0 => Step::Jump(target),
@@ -811,7 +808,7 @@ impl State {
                         _ => Step::Fail("a jump that links a register other than ra"),
                     }
                 }
-                Inst::Jalr { offset, base, dest } => {
+                Rv32i::Jalr { offset, base, dest } => {
                     let Value::Constant(target) = self.get(base.0).add(offset.as_i32().into())
                     else {
                         return Step::Fail("an indirect transfer to an unknown target");
@@ -822,9 +819,9 @@ impl State {
                         _ => Step::Fail("a jump that links a register other than ra"),
                     }
                 }
-                Inst::Bltu { offset, src1, src2 } | Inst::Bgeu { offset, src1, src2 } => {
+                Rv32i::Bltu { offset, src1, src2 } | Rv32i::Bgeu { offset, src1, src2 } => {
                     let target = pc.wrapping_add(offset.as_u32());
-                    let below = matches!(inst, Inst::Bltu { .. });
+                    let below = matches!(inst, Rv32i::Bltu { .. });
                     let Some((lower_first, lower_second)) =
                         self.compare(self.get(src1.0), self.get(src2.0))
                     else {
@@ -841,12 +838,12 @@ impl State {
                     *self = fallthrough;
                     Step::Branch(Box::new(taken))
                 }
-                Inst::Beq { offset, src1, src2 } | Inst::Bne { offset, src1, src2 } => {
+                Rv32i::Beq { offset, src1, src2 } | Rv32i::Bne { offset, src1, src2 } => {
                     let target = pc.wrapping_add(offset.as_u32());
                     // A flag the frame holds decides the branch.
                     match (self.get(src1.0), self.get(src2.0)) {
                         (Value::Constant(a), Value::Constant(b)) => {
-                            if (a == b) == matches!(inst, Inst::Beq { .. }) {
+                            if (a == b) == matches!(inst, Rv32i::Beq { .. }) {
                                 Step::Jump(target)
                             } else {
                                 Step::Next
@@ -855,12 +852,12 @@ impl State {
                         _ => self.fork(target),
                     }
                 }
-                Inst::Blt { offset, .. } | Inst::Bge { offset, .. } => {
+                Rv32i::Blt { offset, .. } | Rv32i::Bge { offset, .. } => {
                     self.fork(pc.wrapping_add(offset.as_u32()))
                 }
-                Inst::Fence { .. } => Step::Next,
-                Inst::Ecall | Inst::Ebreak => Step::Fail("a nested trap in a trap entry"),
-                other => match destination(&Instruction::Base(other)) {
+                Rv32i::Fence { .. } => Step::Next,
+                Rv32i::Ecall | Rv32i::Ebreak => Step::Fail("a nested trap in a trap entry"),
+                other => match destination(&Instruction::I(other)) {
                     Some(dest) => {
                         self.set(dest, Value::Unknown);
                         Step::Next
@@ -868,7 +865,7 @@ impl State {
                     None => Step::Fail("an instruction the trap-entry check does not model"),
                 },
             },
-            Instruction::Extension(Extension::Csr {
+            Instruction::Zicsr(Csr {
                 op,
                 dest,
                 source,
@@ -891,33 +888,25 @@ impl State {
                 }
                 self.csr(op, dest, operand, writes, csr)
             }
-            Instruction::Extension(Extension::Memory {
-                load,
-                register,
-                base,
-                offset,
-                width,
-                ..
-            }) => {
-                if load {
-                    self.load(base, offset.into(), width.into(), register)
-                } else {
-                    self.store(base, offset.into(), width.into(), self.get(register))
-                }
-            }
-            Instruction::Extension(
-                Extension::Push { .. }
-                | Extension::Pop { .. }
-                | Extension::MoveToSaved { .. }
-                | Extension::MoveFromSaved { .. },
+            Instruction::A(_) => Step::Fail("an atomic access in a trap entry"),
+            Instruction::Zcmp(
+                Stack::Push { .. }
+                | Stack::Pop { .. }
+                | Stack::MoveToSaved { .. }
+                | Stack::MoveFromSaved { .. },
             ) => Step::Fail("a Zcmp instruction in a trap entry"),
-            Instruction::Extension(Extension::Integer { dest, .. }) => {
-                self.set(dest, Value::Unknown);
-                Step::Next
+            Instruction::M(_) | Instruction::Zba(_) | Instruction::Zbb(_) | Instruction::Zbs(_) => {
+                match destination(instruction) {
+                    Some(dest) => {
+                        self.set(dest, Value::Unknown);
+                        Step::Next
+                    }
+                    None => Step::Fail("an instruction the trap-entry check does not model"),
+                }
             }
             // Every floating-point instruction reads or changes a register
             // or `fcsr` of the interrupted code, which no trap saves.
-            Instruction::Float(_) => {
+            Instruction::F(_) => {
                 Step::Fail("a floating-point instruction, whose state no trap saves")
             }
         }

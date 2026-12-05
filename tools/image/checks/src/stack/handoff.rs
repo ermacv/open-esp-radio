@@ -16,7 +16,7 @@
 use std::collections::BTreeSet;
 
 use oer_tools_analysis_elf::Elf;
-use oer_tools_analysis_riscv_decode::{Extensions, Inst, Instruction, decode};
+use oer_tools_analysis_riscv_decode::{Base, Extensions, Instruction, decode};
 use oer_tools_analysis_riscv_lift::RiscvDecoder;
 use oer_tools_analysis_riscv_model::{Fact, FunctionSemantics, SemanticOp};
 
@@ -145,12 +145,12 @@ pub(super) fn constant_jump_target(
     else {
         return None;
     };
-    let Instruction::Base(Inst::Jalr { offset, base, dest }) = *jump else {
+    let Instruction::I(Base::Jalr { offset, base, dest }) = *jump else {
         return None;
     };
     let (
-        Instruction::Base(Inst::Lui { uimm, dest: upper }),
-        Instruction::Base(Inst::Addi {
+        Instruction::I(Base::Lui { uimm, dest: upper }),
+        Instruction::I(Base::Addi {
             imm,
             dest: low,
             src1,
@@ -173,9 +173,9 @@ pub(super) fn constant_jump_target(
         matches!(
             (previous[0].1, previous[1].1, instructions[index].1),
             (
-                Instruction::Base(Inst::Lui { dest: a, .. }),
-                Instruction::Base(Inst::Addi { dest: b, src1: c, .. }),
-                Instruction::Base(Inst::Jalr { base, .. }),
+                Instruction::I(Base::Lui { dest: a, .. }),
+                Instruction::I(Base::Addi { dest: b, src1: c, .. }),
+                Instruction::I(Base::Jalr { base, .. }),
             ) if a.0 == b.0 && b.0 == c.0 && c.0 == base.0
         )
     };
@@ -183,17 +183,17 @@ pub(super) fn constant_jump_target(
         .iter()
         .enumerate()
         .any(|(index, &(pc, instruction, _))| match instruction {
-            Instruction::Base(
-                Inst::Jal { offset, .. }
-                | Inst::Beq { offset, .. }
-                | Inst::Bne { offset, .. }
-                | Inst::Blt { offset, .. }
-                | Inst::Bge { offset, .. }
-                | Inst::Bltu { offset, .. }
-                | Inst::Bgeu { offset, .. },
+            Instruction::I(
+                Base::Jal { offset, .. }
+                | Base::Beq { offset, .. }
+                | Base::Bne { offset, .. }
+                | Base::Blt { offset, .. }
+                | Base::Bge { offset, .. }
+                | Base::Bltu { offset, .. }
+                | Base::Bgeu { offset, .. },
             ) => [*addi_pc, site].contains(&pc.wrapping_add(offset.as_u32())),
             // A computed jump inside the function could land anywhere.
-            Instruction::Base(Inst::Jalr { dest, base, .. }) => {
+            Instruction::I(Base::Jalr { dest, base, .. }) => {
                 dest.0 == 0 && !matches!(base.0, 1 | 5) && !constant_jump(index)
             }
             _ => false,
@@ -253,7 +253,7 @@ pub(super) fn installs_stack_pointer(
         let relative = |displacement: u32| pc.wrapping_add(displacement);
         let within = |target: u32| target >= entry && target < end;
         match instruction {
-            Instruction::Base(Inst::Jal { offset, dest }) => {
+            Instruction::I(Base::Jal { offset, dest }) => {
                 let target = relative(offset.as_u32());
                 if dest.0 == 0 {
                     if !within(target) {
@@ -266,7 +266,7 @@ pub(super) fn installs_stack_pointer(
                 }
                 continue;
             }
-            Instruction::Base(Inst::Jalr { offset, base, dest }) => match (upper, dest.0) {
+            Instruction::I(Base::Jalr { offset, base, dest }) => match (upper, dest.0) {
                 (Some((register, value)), 1) if register == base.0 => {
                     let target = value.wrapping_add(offset.as_u32()) & !1;
                     call(elf, target, top, depth, calls, pc)?;
@@ -278,13 +278,13 @@ pub(super) fn installs_stack_pointer(
                     ));
                 }
             },
-            Instruction::Base(
-                Inst::Beq { offset, src1, src2 }
-                | Inst::Bne { offset, src1, src2 }
-                | Inst::Blt { offset, src1, src2 }
-                | Inst::Bge { offset, src1, src2 }
-                | Inst::Bltu { offset, src1, src2 }
-                | Inst::Bgeu { offset, src1, src2 },
+            Instruction::I(
+                Base::Beq { offset, src1, src2 }
+                | Base::Bne { offset, src1, src2 }
+                | Base::Blt { offset, src1, src2 }
+                | Base::Bge { offset, src1, src2 }
+                | Base::Bltu { offset, src1, src2 }
+                | Base::Bgeu { offset, src1, src2 },
             ) => {
                 if src1.0 == 2 || src2.0 == 2 {
                     return Err(format!("the branch at {pc:#010x} reads sp"));
@@ -301,11 +301,11 @@ pub(super) fn installs_stack_pointer(
         }
         // The installation: `auipc sp, hi` followed by `addi sp, sp, lo`
         // forms `top`; nothing else may write or read `sp`.
-        if let Instruction::Base(Inst::Auipc { uimm, dest }) = instruction
+        if let Instruction::I(Base::Auipc { uimm, dest }) = instruction
             && dest.0 == 2
         {
             let value = relative(uimm.as_u32());
-            let Some(&(Instruction::Base(Inst::Addi { imm, dest, src1 }), _)) = code
+            let Some(&(Instruction::I(Base::Addi { imm, dest, src1 }), _)) = code
                 .get(offset + length..)
                 .and_then(|rest| decode(rest, Extensions::ALL))
                 .as_ref()
@@ -323,17 +323,13 @@ pub(super) fn installs_stack_pointer(
         }
         let operation = RiscvDecoder.lift(bytes);
         let upper_now = match instruction {
-            Instruction::Base(Inst::Lui { uimm, dest }) => Some((dest.0, uimm.as_u32())),
-            Instruction::Base(Inst::Auipc { uimm, dest }) => {
-                Some((dest.0, relative(uimm.as_u32())))
-            }
+            Instruction::I(Base::Lui { uimm, dest }) => Some((dest.0, uimm.as_u32())),
+            Instruction::I(Base::Auipc { uimm, dest }) => Some((dest.0, relative(uimm.as_u32()))),
             _ => None,
         };
         // A CSR access (`csrr t0, mhartid`) touches no memory: it may not
         // write `sp`, and the `reads_register` check below covers its reads.
-        if let Instruction::Extension(oer_tools_analysis_riscv_decode::Extension::Csr { .. }) =
-            instruction
-        {
+        if let Instruction::Zicsr(_) = instruction {
             if matches!(operation, SemanticOp::Opaque { dest: 2 }) {
                 return Err(format!("sp is written at {pc:#010x} by a CSR access"));
             }

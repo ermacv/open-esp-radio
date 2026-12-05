@@ -84,21 +84,22 @@ const WORDS: &[(u32, &str)] = &[
     (0x28c59553, "fmax.s fa0, fa1, fa2"),
 ];
 
-/// The Zcb forms, every Zcmp form with every register list at its least and
+/// The Zcb forms, each printed as the operation it encodes (one rule for C
+/// and Zcb), every Zcmp form with every register list at its least and
 /// greatest adjustment, every pair of the Zcmp moves' saved registers, and
 /// the compressed single-precision loads and stores.
 const HALVES: &[(u16, &str)] = &[
-    (0x9c61, "zext.b s0, s0"),
+    (0x9c61, "andi s0, s0, 255"),
     (0x9ce5, "sext.b s1, s1"),
     (0x9d69, "zext.h a0, a0"),
     (0x9ded, "sext.h a1, a1"),
-    (0x9e75, "not a2, a2"),
+    (0x9e75, "xori a2, a2, -1"),
     (0x9ed9, "mul a3, a3, a4"),
-    (0x81e8, "c.lbu a0, 3(a1)"),
-    (0x8430, "c.lhu a2, 2(s0)"),
-    (0x87d4, "c.lh a3, 0(a5)"),
-    (0x88d8, "c.sb a4, 1(s1)"),
-    (0x8d3c, "c.sh a5, 2(a0)"),
+    (0x81e8, "lbu a0, 3(a1)"),
+    (0x8430, "lhu a2, 2(s0)"),
+    (0x87d4, "lh a3, 0(a5)"),
+    (0x88d8, "sb a4, 1(s1)"),
+    (0x8d3c, "sh a5, 2(a0)"),
     (0xb842, "cm.push {ra}, -16"),
     (0xb84e, "cm.push {ra}, -64"),
     (0xb852, "cm.push {ra, s0}, -16"),
@@ -318,7 +319,7 @@ fn every_register_has_its_name_in_every_place() {
         for (encoding, expected) in [
             (
                 0x8000 | (field << 7) | (field << 2),
-                format!("c.lbu {x}, 0({x})"),
+                format!("lbu {x}, 0({x})"),
             ),
             (
                 0x6000 | (field << 7) | (field << 2),
@@ -328,7 +329,7 @@ fn every_register_has_its_name_in_every_place() {
                 0xe000 | (field << 7) | (field << 2),
                 format!("fsw {f}, 0({x})"),
             ),
-            (0x9c61 | (field << 7), format!("zext.b {x}, {x}")),
+            (0x9c61 | (field << 7), format!("andi {x}, {x}, 255")),
         ] {
             assert_eq!(
                 text(&encoding.to_le_bytes()),
@@ -452,53 +453,53 @@ fn the_encoding_spaces_decode_as_they_did() {
 }
 
 const HALVES_HELD: Digest = Digest {
-    text: 0xa7d4_1f70_60e7_f547,
-    structure: 0x9f4d_a557_a38d_906b,
+    text: 0x6194_3d18_e96a_fe9d,
+    structure: 0xf42b_2e49_d979_560f,
 };
 const SHORT_HELD: Digest = Digest {
     text: 0xc8fc_6446_6a20_8287,
-    structure: 0x3869_632b_e77f_52db,
+    structure: 0x3ce8_371f_2b8d_8c93,
 };
 /// In the order of [`MAJORS`].
 const MAJORS_HELD: [Digest; 10] = [
     Digest {
         text: 0xe216_3ea8_66de_8b9b,
-        structure: 0xb58c_ccc2_1240_0dc1,
+        structure: 0x0a38_2e0a_1a19_8f7e,
     },
     Digest {
         text: 0x6b12_5c99_ec6c_96a3,
-        structure: 0x2446_449a_0b4c_f1b0,
+        structure: 0x7ffa_bd53_1af2_47ab,
     },
     Digest {
         text: 0x5e1f_2fc0_72df_2b3b,
-        structure: 0xf9e2_9274_5783_74cc,
+        structure: 0xe4f3_10ed_3479_159c,
     },
     Digest {
         text: 0x1f1f_5a84_c386_e8b3,
-        structure: 0xfcc0_4506_7601_417b,
+        structure: 0x88d8_be11_cb36_7c1b,
     },
     Digest {
         text: 0xe340_178e_e71d_18bd,
-        structure: 0xbb99_e8fe_9f1c_5763,
+        structure: 0xdad8_0ed4_76e7_8f93,
     },
     Digest {
         text: 0xde0d_35e2_4538_6ec5,
-        structure: 0x1607_5f1b_aec6_735d,
+        structure: 0xb9f9_3836_565e_9b7d,
     },
     Digest {
         text: 0x600e_9e01_3ce5_5fa5,
-        structure: 0xaaa5_43cc_6212_7645,
+        structure: 0xed1b_d207_8c19_8955,
     },
     Digest {
         text: 0x4c6b_1d96_93b9_4435,
-        structure: 0x0841_d859_5150_2d25,
+        structure: 0x8399_3b4d_f121_9ba5,
     },
     Digest {
         text: 0x3174_26e0_5719_6bb5,
-        structure: 0x4186_8580_d67a_b7fd,
+        structure: 0xb14f_4055_3422_903d,
     },
     Digest {
         text: 0x3624_b524_1874_5c89,
-        structure: 0xb28d_c703_3cf6_a0da,
+        structure: 0xc4a8_b7f9_9d86_fbca,
     },
 ];

@@ -1794,16 +1794,16 @@ impl<'f, 'a, 'm> ReadUsesEvaluator<'f, 'a, 'm> {
 
 fn opaque_read_registers(bytes: &[u8], operation: SemanticOp) -> u32 {
     use oer_tools_analysis_riscv_decode::{
-        Extension, Extensions, Float, Instruction, Operand as IsaOperand, Register,
+        Csr, Extensions, Float, Instruction, Operand as IsaOperand, Register,
     };
     match oer_tools_analysis_riscv_decode::decode(bytes, Extensions::ALL)
         .map(|(instruction, _)| instruction)
     {
-        Some(Instruction::Extension(Extension::Csr {
+        Some(Instruction::Zicsr(Csr {
             source: IsaOperand::Register(register),
             ..
         })) => 1u32.wrapping_shl(u32::from(register)) & !1,
-        Some(Instruction::Float(Float::Operation { operands, .. })) => operands
+        Some(Instruction::F(Float::Operation { operands, .. })) => operands
             .iter()
             .skip(1)
             .filter_map(|operand| match operand {

@@ -74,12 +74,42 @@ fn compressed_andi_has_the_signed_six_bit_immediate() {
             let (full, four) = decode(&word.to_le_bytes(), Extensions::ALL).unwrap();
             assert_eq!(compressed, full);
             assert_eq!((two, four), (2, 4));
-            let Instruction::Base(Inst::Andi { imm, .. }) = compressed else {
+            let Instruction::I(Base::Andi { imm, .. }) = compressed else {
                 panic!("{compressed:?}");
             };
             assert_eq!(imm.as_i32(), signed);
         }
     }
+}
+
+#[test]
+fn a_zcb_form_needs_zcb_whatever_it_decodes_to() {
+    // Every other extension, C among them: only Zcb is missing.
+    let without = Extensions::RV32IMAC
+        .union(Extensions::F)
+        .union(Extensions::ZICSR)
+        .union(Extensions::ZBA)
+        .union(Extensions::ZBB)
+        .union(Extensions::ZBS)
+        .union(Extensions::ZCMP);
+    // c.zext.b, c.sext.b, c.zext.h, c.sext.h, c.not, c.mul, c.lbu, c.lhu,
+    // c.lh, c.sb, c.sh (LLVM's encodings).
+    for half in [
+        0x9c61u16, 0x9ce5, 0x9d69, 0x9ded, 0x9e75, 0x9ed9, 0x81e8, 0x8430, 0x87d4, 0x88d8, 0x8d3c,
+    ] {
+        let bytes = half.to_le_bytes();
+        assert_eq!(decode(&bytes, without), None, "{half:#06x}");
+        assert!(
+            decodes(&bytes, without.union(Extensions::ZCB)),
+            "{half:#06x}"
+        );
+    }
+    // The base C form that decodes to the same kind of instruction keeps
+    // C's set: c.andi s0, -1 is an `andi` too.
+    assert!(matches!(
+        decode(&0x987du16.to_le_bytes(), Extensions::C),
+        Some((Instruction::I(Base::Andi { .. }), 2))
+    ));
 }
 
 #[test]
@@ -119,7 +149,7 @@ fn zicsr_accesses_decode_with_their_csr_and_source() {
         decode(&0x3401_1073u32.to_le_bytes(), Extensions::ZICSR)
             .unwrap()
             .0,
-        Instruction::Extension(Extension::Csr {
+        Instruction::Zicsr(Csr {
             op: CsrOp::Write,
             dest: 0,
             source: Operand::Register(2),
@@ -145,11 +175,11 @@ fn illegal_instruction_traps_have_their_own_instruction() {
     );
     assert!(matches!(
         decode(&[1, 0], Extensions::C),
-        Some((Instruction::Base(_), 2))
+        Some((Instruction::I(_), 2))
     ));
     // Nearby CSR reads and writes keep their original meaning.
     assert!(matches!(
         decode(&0xc000_2073u32.to_le_bytes(), Extensions::ALL),
-        Some((Instruction::Extension(_), 4))
+        Some((Instruction::Zicsr(_), 4))
     ));
 }

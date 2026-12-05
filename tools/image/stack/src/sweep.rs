@@ -3,7 +3,8 @@
 use crate::image::{Function, function_bytes};
 use oer_portable_riscv::{clic, machine::float};
 use oer_tools_analysis_riscv_decode::{
-    CsrOp, Extension, Extensions, Float, Inst, Instruction, Operand, Reg, Register, decode,
+    Atomic, Base, Csr, CsrOp, Extensions, Float, Instruction, Integer, Multiply, Operand, Reg,
+    Register, Stack, decode,
 };
 use oer_tools_analysis_riscv_model::Ledger;
 use oer_tools_analysis_riscv_model::*;
@@ -89,67 +90,77 @@ enum Write {
 fn write(instruction: &Instruction) -> Option<(u8, Write)> {
     let other = |dest: u8| Some((dest, Write::Other));
     match *instruction {
-        Instruction::Base(inst) => match inst {
-            Inst::Lb { dest, base, .. }
-            | Inst::Lbu { dest, base, .. }
-            | Inst::Lh { dest, base, .. }
-            | Inst::Lhu { dest, base, .. }
-            | Inst::Lw { dest, base, .. } => Some((
+        Instruction::I(inst) => match inst {
+            Base::Lb { dest, base, .. }
+            | Base::Lbu { dest, base, .. }
+            | Base::Lh { dest, base, .. }
+            | Base::Lhu { dest, base, .. }
+            | Base::Lw { dest, base, .. } => Some((
                 dest.0,
                 Write::Load {
                     from_sp: base.0 == 2,
                 },
             )),
-            Inst::Lui { dest, .. }
-            | Inst::Auipc { dest, .. }
-            | Inst::Jal { dest, .. }
-            | Inst::Jalr { dest, .. }
-            | Inst::Addi { dest, .. }
-            | Inst::Slti { dest, .. }
-            | Inst::Sltiu { dest, .. }
-            | Inst::Xori { dest, .. }
-            | Inst::Ori { dest, .. }
-            | Inst::Andi { dest, .. }
-            | Inst::Slli { dest, .. }
-            | Inst::Srli { dest, .. }
-            | Inst::Srai { dest, .. }
-            | Inst::Add { dest, .. }
-            | Inst::Sub { dest, .. }
-            | Inst::Sll { dest, .. }
-            | Inst::Slt { dest, .. }
-            | Inst::Sltu { dest, .. }
-            | Inst::Xor { dest, .. }
-            | Inst::Srl { dest, .. }
-            | Inst::Sra { dest, .. }
-            | Inst::Or { dest, .. }
-            | Inst::And { dest, .. }
-            | Inst::Mul { dest, .. }
-            | Inst::Mulh { dest, .. }
-            | Inst::Mulhsu { dest, .. }
-            | Inst::Mulhu { dest, .. }
-            | Inst::Div { dest, .. }
-            | Inst::Divu { dest, .. }
-            | Inst::Rem { dest, .. }
-            | Inst::Remu { dest, .. }
-            | Inst::LrW { dest, .. }
-            | Inst::ScW { dest, .. }
-            | Inst::AmoW { dest, .. } => other(dest.0),
-            _ => None,
+            Base::Lui { dest, .. }
+            | Base::Auipc { dest, .. }
+            | Base::Jal { dest, .. }
+            | Base::Jalr { dest, .. }
+            | Base::Addi { dest, .. }
+            | Base::Slti { dest, .. }
+            | Base::Sltiu { dest, .. }
+            | Base::Xori { dest, .. }
+            | Base::Ori { dest, .. }
+            | Base::Andi { dest, .. }
+            | Base::Slli { dest, .. }
+            | Base::Srli { dest, .. }
+            | Base::Srai { dest, .. }
+            | Base::Add { dest, .. }
+            | Base::Sub { dest, .. }
+            | Base::Sll { dest, .. }
+            | Base::Slt { dest, .. }
+            | Base::Sltu { dest, .. }
+            | Base::Xor { dest, .. }
+            | Base::Srl { dest, .. }
+            | Base::Sra { dest, .. }
+            | Base::Or { dest, .. }
+            | Base::And { dest, .. } => other(dest.0),
+            Base::Beq { .. }
+            | Base::Bne { .. }
+            | Base::Blt { .. }
+            | Base::Bge { .. }
+            | Base::Bltu { .. }
+            | Base::Bgeu { .. }
+            | Base::Sb { .. }
+            | Base::Sh { .. }
+            | Base::Sw { .. }
+            | Base::Fence { .. }
+            | Base::Ecall
+            | Base::Ebreak => None,
         },
-        Instruction::Extension(Extension::Integer { dest, .. } | Extension::Csr { dest, .. }) => {
-            other(dest)
-        }
-        Instruction::Extension(Extension::Memory {
-            load: true,
-            register,
-            base,
-            ..
-        }) => Some((register, Write::Load { from_sp: base == 2 })),
-        Instruction::Float(Float::Operation {
+        Instruction::M(
+            Multiply::Mul { dest, .. }
+            | Multiply::Mulh { dest, .. }
+            | Multiply::Mulhsu { dest, .. }
+            | Multiply::Mulhu { dest, .. }
+            | Multiply::Div { dest, .. }
+            | Multiply::Divu { dest, .. }
+            | Multiply::Rem { dest, .. }
+            | Multiply::Remu { dest, .. },
+        )
+        | Instruction::A(
+            Atomic::LrW { dest, .. } | Atomic::ScW { dest, .. } | Atomic::AmoW { dest, .. },
+        ) => other(dest.0),
+        Instruction::Zicsr(Csr { dest, .. })
+        | Instruction::Zba(Integer { dest, .. })
+        | Instruction::Zbb(Integer { dest, .. })
+        | Instruction::Zbs(Integer { dest, .. }) => other(dest),
+        Instruction::F(Float::Operation {
             operands: [Some(Register::Integer(dest)), ..],
             ..
         }) => other(dest),
-        _ => None,
+        // The Zcmp forms write several registers; none is a dispatch's
+        // target source.
+        Instruction::F(_) | Instruction::Zcmp(_) | Instruction::Unimp => None,
     }
 }
 
@@ -208,24 +219,22 @@ fn fact(
         }
     };
     match *instruction {
-        Instruction::Base(Inst::Lui { uimm, .. }) => Some(Fact::Constant(uimm.as_u32())),
-        Instruction::Base(Inst::Auipc { uimm, .. }) => {
+        Instruction::I(Base::Lui { uimm, .. }) => Some(Fact::Constant(uimm.as_u32())),
+        Instruction::I(Base::Auipc { uimm, .. }) => {
             Some(Fact::Constant(pc.wrapping_add(uimm.as_u32())))
         }
-        Instruction::Base(Inst::Addi { imm, src1, .. }) => match get(src1.0) {
+        Instruction::I(Base::Addi { imm, src1, .. }) => match get(src1.0) {
             Some(Fact::Constant(value)) => Some(Fact::Constant(value.wrapping_add(imm.as_u32()))),
             _ => None,
         },
-        Instruction::Base(Inst::Andi { imm, .. }) if imm.as_i32() >= 0 => bounded(imm.as_u32() + 1),
-        Instruction::Base(Inst::Slli { imm, src1, .. }) if imm.as_u32() == 2 => {
-            Some(Fact::Scaled {
-                entries: match get(src1.0) {
-                    Some(Fact::Bounded { entries }) => Some(entries),
-                    _ => None,
-                },
-            })
-        }
-        Instruction::Base(Inst::Add { src1, src2, .. }) => {
+        Instruction::I(Base::Andi { imm, .. }) if imm.as_i32() >= 0 => bounded(imm.as_u32() + 1),
+        Instruction::I(Base::Slli { imm, src1, .. }) if imm.as_u32() == 2 => Some(Fact::Scaled {
+            entries: match get(src1.0) {
+                Some(Fact::Bounded { entries }) => Some(entries),
+                _ => None,
+            },
+        }),
+        Instruction::I(Base::Add { src1, src2, .. }) => {
             let base = |r: u8| match get(r) {
                 Some(Fact::Constant(address)) => Some(TableBase::Address(address)),
                 Some(Fact::Scaled { .. }) => None,
@@ -244,7 +253,7 @@ fn fact(
             };
             Some(Fact::TableAddress { base, entries })
         }
-        Instruction::Base(Inst::Lw { offset, base, .. }) => match get(base.0) {
+        Instruction::I(Base::Lw { offset, base, .. }) => match get(base.0) {
             // An index offset by a constant still selects an entry of the
             // compiler's table.
             Some(Fact::TableAddress {
@@ -288,14 +297,14 @@ fn merges(
             continue;
         };
         let displacement = match instruction {
-            Instruction::Base(
-                Inst::Jal { offset, .. }
-                | Inst::Beq { offset, .. }
-                | Inst::Bne { offset, .. }
-                | Inst::Blt { offset, .. }
-                | Inst::Bge { offset, .. }
-                | Inst::Bltu { offset, .. }
-                | Inst::Bgeu { offset, .. },
+            Instruction::I(
+                Base::Jal { offset, .. }
+                | Base::Beq { offset, .. }
+                | Base::Bne { offset, .. }
+                | Base::Blt { offset, .. }
+                | Base::Bge { offset, .. }
+                | Base::Bltu { offset, .. }
+                | Base::Bgeu { offset, .. },
             ) => Some(offset.as_u32()),
             _ => None,
         };
@@ -320,10 +329,10 @@ fn fall_through(instruction: &Instruction, facts: &[Option<Fact>; 32]) -> Option
         _ => None,
     };
     let (index, entries) = match *instruction {
-        Instruction::Base(Inst::Bltu { src1, src2, .. }) => {
+        Instruction::I(Base::Bltu { src1, src2, .. }) => {
             (src2.0, constant(src1.0)?.checked_add(1)?)
         }
-        Instruction::Base(Inst::Bgeu { src1, src2, .. }) => (src1.0, constant(src2.0)?),
+        Instruction::I(Base::Bgeu { src1, src2, .. }) => (src1.0, constant(src2.0)?),
         _ => return None,
     };
     (index != 0).then_some((index, bounded(entries)?))
@@ -333,8 +342,8 @@ fn fall_through(instruction: &Instruction, facts: &[Option<Fact>; 32]) -> Option
 /// of the immediately following `jalr`.
 fn upper(instruction: &Instruction, pc: u32) -> Option<(u8, u32)> {
     match instruction {
-        Instruction::Base(Inst::Lui { uimm, dest }) => Some((dest.0, uimm.as_u32())),
-        Instruction::Base(Inst::Auipc { uimm, dest }) => {
+        Instruction::I(Base::Lui { uimm, dest }) => Some((dest.0, uimm.as_u32())),
+        Instruction::I(Base::Auipc { uimm, dest }) => {
             Some((dest.0, pc.wrapping_add(uimm.as_u32())))
         }
         _ => None,
@@ -430,7 +439,7 @@ const ENTRY_ALIGNMENT: u64 = 16;
 /// The slack of `andi sp, sp, imm` beyond [`ENTRY_ALIGNMENT`], when the
 /// mask is `-N` for a power of two `N` above it.
 fn realignment(instruction: &Instruction) -> Option<u64> {
-    let Instruction::Base(Inst::Andi {
+    let Instruction::I(Base::Andi {
         dest: Reg(2),
         src1: Reg(2),
         imm,
@@ -491,7 +500,7 @@ pub(crate) fn transfers(
             loads = [None; 32];
             continue;
         };
-        if let Instruction::Extension(Extension::Csr {
+        if let Instruction::Zicsr(Csr {
             op, source, csr, ..
         }) = instruction
             && let Some(drop) = LevelDrop::of_csr(csr, op, source)
@@ -500,8 +509,8 @@ pub(crate) fn transfers(
         }
         if matches!(
             instruction,
-            Instruction::Float(_)
-                | Instruction::Extension(Extension::Csr {
+            Instruction::F(_)
+                | Instruction::Zicsr(Csr {
                     csr: float::FFLAGS..=float::FCSR,
                     ..
                 })
@@ -511,7 +520,7 @@ pub(crate) fn transfers(
         if let Some(slack) = realignment(&instruction) {
             realigned = realigned.max(slack);
         }
-        if let Instruction::Base(Inst::Jal { dest: Reg(5), .. } | Inst::Jalr { dest: Reg(5), .. }) =
+        if let Instruction::I(Base::Jal { dest: Reg(5), .. } | Base::Jalr { dest: Reg(5), .. }) =
             instruction
         {
             ledger.push(&mut alternate_links, pc, control)?;
@@ -525,13 +534,13 @@ pub(crate) fn transfers(
             load: None,
         };
         match instruction {
-            Instruction::Base(
-                Inst::Beq { offset, .. }
-                | Inst::Bne { offset, .. }
-                | Inst::Blt { offset, .. }
-                | Inst::Bge { offset, .. }
-                | Inst::Bltu { offset, .. }
-                | Inst::Bgeu { offset, .. },
+            Instruction::I(
+                Base::Beq { offset, .. }
+                | Base::Bne { offset, .. }
+                | Base::Blt { offset, .. }
+                | Base::Bge { offset, .. }
+                | Base::Bltu { offset, .. }
+                | Base::Bgeu { offset, .. },
             ) => {
                 let target = pc.wrapping_add(offset.as_u32());
                 if outside(target) {
@@ -542,7 +551,7 @@ pub(crate) fn transfers(
                     )?;
                 }
             }
-            Instruction::Base(Inst::Jal {
+            Instruction::I(Base::Jal {
                 offset: displacement,
                 dest,
             }) => {
@@ -561,7 +570,7 @@ pub(crate) fn transfers(
                     )?;
                 }
             }
-            Instruction::Base(Inst::Jalr {
+            Instruction::I(Base::Jalr {
                 offset: displacement,
                 base,
                 dest,
@@ -655,13 +664,13 @@ pub(crate) fn transfers(
                 }
             }
             // cm.popret and cm.popretz return through ra.
-            Instruction::Extension(Extension::Pop { ret: Some(_), .. }) => {}
+            Instruction::Zcmp(Stack::Pop { ret: Some(_), .. }) => {}
             _ => {}
         }
         previous = upper(&instruction, pc);
         let next = fact(&instruction, pc, &facts, image);
         let load = match instruction {
-            Instruction::Base(Inst::Lw { offset, base, .. }) => Some(Load {
+            Instruction::I(Base::Lw { offset, base, .. }) => Some(Load {
                 site: pc,
                 exclusive_producer: false,
                 base: base.0,
@@ -708,8 +717,7 @@ pub(crate) fn transfers(
         // Code after a trap or unconditional transfer needs independent facts.
         if matches!(
             instruction,
-            Instruction::Unimp
-                | Instruction::Base(Inst::Jal { dest: Reg(0), .. } | Inst::Jalr { .. })
+            Instruction::Unimp | Instruction::I(Base::Jal { dest: Reg(0), .. } | Base::Jalr { .. })
         ) {
             facts = [None; 32];
             loads = [None; 32];
