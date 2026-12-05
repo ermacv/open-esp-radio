@@ -175,7 +175,7 @@ impl<E: SignalExecutor> IrqSignal<E> {
     }
 
     /// A synthetic host signal without a chip table. Test support only.
-    #[cfg(any(test, feature = "host-signal"))]
+    #[cfg(any(test, feature = "test-support"))]
     pub const fn for_host_test() -> Self {
         Self::empty()
     }
@@ -380,7 +380,7 @@ pub fn service<E: SignalExecutor>() {
 /// Host executors for tests of signal users. Constructors return a local
 /// owner (!Send/!Sync) and a Send + Sync atomic raiser. Only the owner may
 /// take, poll or service payload. Cross-thread raises wait for owner service.
-#[cfg(any(test, feature = "host-signal"))]
+#[cfg(any(test, feature = "test-support"))]
 pub mod host {
     extern crate std;
     use super::{ContextToken, ForeignTask, IrqSignal, SignalExecutor};

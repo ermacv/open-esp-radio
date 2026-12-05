@@ -365,7 +365,7 @@ hart starts (the platform runtime's `Hart<H>::on_hart`, with no `unsafe` of
 its own), by reading `mhartid`; `OnHart::assume` is the `unsafe` promise of
 code that runs on its hart by construction, which only the interrupt
 table's entry witness calls; a host test makes one with the test-only
-`host-hart` feature (`OnHart::host`), never on the target. The proof
+`test-support` feature (`OnHart::host`), never on the target. The proof
 guards stores that would reach another hart's copy of a hart-local block
 (the CLIC's pending bytes); a read needs none. The crate has 34 unsafe
 sites, the promise's declaration among them. Installing trap vectors and `mscratch` is unsafe because the

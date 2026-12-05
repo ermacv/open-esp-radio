@@ -14,7 +14,7 @@ oer-portable-waker = { path = "../../../portable/waker" }
 static_cell.workspace = true
 
 [dev-dependencies]
-oer-portable-memory = { path = "../../../portable/memory", features = ["host-context"] }
+oer-portable-memory = { path = "../../../portable/memory", features = ["test-support"] }
 
 [lints]
 workspace = true

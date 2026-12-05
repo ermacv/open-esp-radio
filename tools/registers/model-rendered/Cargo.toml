@@ -16,7 +16,7 @@ oer-chips-family-facts = { path = "../../../chips/family/facts" }
 oer-portable-mmio = { path = "../../../portable/mmio" }
 oer-portable-bounded = { path = "../../../portable/bounded" }
 oer-portable-memory = { path = "../../../portable/memory" }
-oer-portable-riscv = { path = "../../../portable/riscv", features = ["host-hart"] }
+oer-portable-riscv = { path = "../../../portable/riscv", features = ["test-support"] }
 bytemuck = { version = "1.25.2", default-features = false, features = ["derive", "min_const_generics"] }
 oer-tools-test-ui-cases = { path = "../../test/ui-cases" }
 

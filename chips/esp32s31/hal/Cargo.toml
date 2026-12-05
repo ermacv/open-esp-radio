@@ -11,7 +11,7 @@ description = "Ownership and async HAL boundaries for the ESP32-S31 radio"
 # Synthetic Wi-Fi observations and DMA bindings for explicit test builds.
 # The journal of register accesses, over which the PHY's operations run on
 # the host.
-test-support = ["oer-portable-riscv/host-hart", "oer-portable-mmio/journal"]
+test-support = ["oer-portable-riscv/test-support", "oer-portable-mmio/journal"]
 
 [dependencies]
 oer-portable-clock = { path = "../../../portable/clock" }
@@ -57,7 +57,7 @@ oer-portable-bounded = { path = "../../../portable/bounded" }
 # What `test-support` gives the crate's own tests: a package's tests build
 # alone, not through a feature another package unifies into the workspace.
 oer-portable-mmio = { path = "../../../portable/mmio", features = ["journal"] }
-oer-portable-riscv = { path = "../../../portable/riscv", features = ["host-hart"] }
+oer-portable-riscv = { path = "../../../portable/riscv", features = ["test-support"] }
 serde_json = "=1.0.151"
 tempfile = "=3.27.0"
 

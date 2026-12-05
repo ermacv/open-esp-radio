@@ -34,7 +34,7 @@ other `portable/` support, firmware images and tools.
 | --- | --- | --- |
 | `Facts` | `espressif/{facts,efuse}`, `esp32s31/knowledge` | facts, portable, shared vocabulary, wire |
 | `Pac` | `esp32s31/pac` | facts, portable, hardware access |
-| `Hal` | `esp32s31/hal` | PAC, facts, platform contracts, family hardware drivers (their register ports), portable, hardware access |
+| `Hal` | `esp32s31/hal` | PAC, facts, platform contracts, family hardware drivers (their register ports), portable, hardware access, test support (under its `test-support` feature only) |
 | `HardwareDriver` | `espressif/{analog,boot,coex,modem-clock,usb-serial-jtag,watchdog}`, `esp32s31/{boot,crypto,phy}` | HAL, hardware drivers, platform contracts, facts, observation contracts, portable, shared vocabulary, wire, port, cipher |
 | `ChipAdapter` | `esp32s31/radio/ieee80211/port` | as a hardware driver, and chip adapters |
 | `CoreSidePolicy` | `espressif/ieee80211-policy` | wire, port, cipher, cores, facts, observation contracts, portable, shared vocabulary |
@@ -46,6 +46,8 @@ other `portable/` support, firmware images and tools.
 | `HilAgent` | `protocols/hil/agent` | HIL protocol, portable |
 | `HilBinding` | `hil/services/{aes,radio-pair,timer-facts}`: the AES service's dictionary and handler over the crypto engine contract, and the pair probes' and the timer probe's dictionaries | HIL protocol and agent, observation contracts, shared vocabulary, wire, port, runtime, portable without `portable/clock` and `portable/time-virtual` (the values of `portable/time`, not its ports) |
 | `HilImage` | `hil/images/*` | the application entry (each depends on it), the HIL agent on the entry, HIL bindings, agent and protocol, portable, Embassy adapters |
+
+| `TestSupport` | `tools/test/journal` | portable, hardware access |
 
 Roles outside this table keep their own rules. The backend rule holds for
 facts, PAC, HAL, drivers, adapters, platform, platform contracts, observation
@@ -64,6 +66,35 @@ dependency on `oer-portable-clock`, the monotonic clock and timer ports, or
 on `oer-portable-settle`; it takes time as values from `oer-portable-time`.
 The strict codecs may take those values and nothing else beyond their lists,
 and the IEEE 802.11 wire reaches the ports of time by no path.
+
+## Test support
+
+`TestSupport` is the role of a host library that a product package builds
+only for tests: the register journal's record, memories and comparison
+(`tools/test/journal`). `test_support_is_reached_only_by_tests` reads every
+member's manifest:
+
+- only the HAL has a normal edge to a `TestSupport` package; the edge is
+  optional, and only the HAL's own `test-support` feature names it, as
+  `dep:`. No other feature names it, so no implicit feature enables it;
+- outside the host tools (role `Tool`) and the test-support packages
+  (role `TestSupport`), a dependency's `test-support` feature is enabled
+  only by a dev-dependency or by the package's own `test-support` feature:
+  no normal or build dependency entry, inherited ones included, takes it,
+  no other feature enables it, and no `default` contains `test-support`.
+  Both kinds are built for the host alone; the one tool that takes a
+  dependency's `test-support` is `tools/registers/model-rendered` (a
+  build-dependency), and `tools/test/journal` takes `portable/mmio`'s,
+  the hooked placement.
+
+So no image and no library build of a product package reaches test
+support. `a_test_support_edge_or_feature_outside_tests_is_refused` holds
+the refused manifests: a required edge, an edge from another package, an
+edge another feature names, a dependency taken with `test-support` (direct,
+target-specific and inherited), a feature that enables a dependency's
+`test-support`, and a `default` that contains it; and the same dependency entry
+accepted from a tool and from a test-support package but refused from a
+product package.
 
 ## Deviation lists
 

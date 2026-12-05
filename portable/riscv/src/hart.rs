@@ -74,9 +74,9 @@ impl<const H: u8> OnHart<H> {
     }
 
     /// A proof for a host test, which has no `mhartid`: only with the
-    /// `host-hart` feature, which only test builds enable, and never on
+    /// `test-support` feature, which only test builds enable, and never on
     /// the target.
-    #[cfg(all(not(target_arch = "riscv32"), feature = "host-hart"))]
+    #[cfg(all(not(target_arch = "riscv32"), feature = "test-support"))]
     pub const fn host() -> Self {
         Self { _here: PhantomData }
     }

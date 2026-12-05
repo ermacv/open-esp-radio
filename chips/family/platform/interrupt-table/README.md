@@ -274,7 +274,7 @@ both entry and every `ContextCell` access.
 and intrusive links and carry that context type, so one context's token
 cannot access another's state.
 
-With `host-signal`, `host::signal()` and `host::deferred_signal()` return
+With `test-support`, `host::signal()` and `host::deferred_signal()` return
 `(owner, raiser)`. The owner is a local `&'static IrqSignal` that is !Send
 and !Sync: only its creating thread takes, polls or services payload.
 The `oer_portable_memory::signal::Raiser` is Send + Sync and contains only the atomic
