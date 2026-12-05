@@ -6,6 +6,7 @@
 use crate::regions;
 use oer_chips_esp32s31_pac::{self as pac, instances};
 use oer_portable_mmio::{Block, HostTooSmall, hook::Hooked};
+use oer_portable_time::Duration;
 use oer_tools_test_journal::{Answers, JournalBlock, JournalLog, Read, Write};
 
 extern crate alloc;
@@ -236,51 +237,55 @@ impl<F: Fn(crate::radio::phy::i2c::Address) -> Option<u8>> ReadyAtOnce<F> {
     }
 }
 
-/// When a host reads idle: from which read of its control word on. A
-/// command is a write of that word.
+/// When a device's status reads idle, by the run's time (made up for a
+/// test: no device gives a figure here). A command is a write of the
+/// device's command word.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum HostIdle {
     /// From the first read.
     AtFirstRead,
-    /// From the read that follows this many reads of the same word, counted
-    /// from the journal's beginning.
-    After(u32),
-    /// Idle until its first command; after each command, busy for this many
-    /// reads of the word, then idle until the next.
-    AfterEachCommand(u32),
+    /// From this long after the run's start on.
+    After(Duration),
+    /// Idle until its first command; after each command, busy for this
+    /// long, then idle until the next.
+    AfterEachCommand(Duration),
     /// Idle until its first command, busy from it on.
     NeverAfterCommand,
-    /// Never: every read finds the host busy.
+    /// Never: every read finds the device busy.
     Never,
 }
 
 impl HostIdle {
-    /// The answers a comparison runs over a window of at most `attempts`
-    /// attempts: idle at once, after five reads, never; a host busy for
-    /// each count from 0 to `attempts + 1` after every command, so that the
-    /// window's limit passes in every place of a transaction; and a host
-    /// that is idle at the start and never after its command.
-    pub fn every_for(attempts: u32) -> impl Iterator<Item = Self> {
+    /// The scripts a comparison runs over a wait of `bound`: idle at once,
+    /// after 5 µs, never; busy for each length from 0 to two microseconds
+    /// past `bound` after every command, so that the bound passes at every
+    /// point of a transaction (a poll's last read is a microsecond past its
+    /// bound); and idle at the start and never after a command.
+    pub fn every_for(bound: Duration) -> impl Iterator<Item = Self> {
         [
             Self::AtFirstRead,
-            Self::After(5),
+            Self::After(Duration::from_micros(5)),
             Self::Never,
             Self::NeverAfterCommand,
         ]
         .into_iter()
-        .chain((0..=attempts.saturating_add(1)).map(Self::AfterEachCommand))
+        .chain(
+            (0..=bound.as_micros().saturating_add(2))
+                .map(|micros| Self::AfterEachCommand(Duration::from_micros(micros))),
+        )
     }
-}
 
-impl HostIdle {
-    /// Whether a read finds the device idle: the `earlier` reads of its
-    /// status word, and the reads of it `since` the last command.
-    pub(crate) fn idle(self, earlier: u32, since: Option<u32>) -> bool {
+    /// Whether a read at the run's time `now` finds the device idle, its
+    /// last command made at `command`; none before the first.
+    pub(crate) fn idle(self, now: u32, command: Option<u32>) -> bool {
+        let at_least = |since: u32, length: Duration| u64::from(since) >= length.as_micros();
         match self {
             Self::AtFirstRead => true,
-            Self::After(reads) => earlier >= reads,
-            Self::AfterEachCommand(reads) => since.is_none_or(|since| since >= reads),
-            Self::NeverAfterCommand => since.is_none(),
+            Self::After(length) => at_least(now, length),
+            Self::AfterEachCommand(length) => {
+                command.is_none_or(|at| at_least(now.wrapping_sub(at), length))
+            }
+            Self::NeverAfterCommand => command.is_none(),
             Self::Never => false,
         }
     }
@@ -308,7 +313,7 @@ impl Answers for PbusAnswers {
             return read.written();
         }
         let idle = match *self {
-            Self::Idle(idle) => idle.idle(read.earlier, read.since_write_of(pbus_command::OFFSET)),
+            Self::Idle(idle) => idle.idle(read.now, read.written_at_of(pbus_command::OFFSET)),
             Self::StuckFrom(command) => {
                 read.history()
                     .iter()
@@ -933,11 +938,11 @@ enum HostBusy {
     /// Idle for the commands of either host before this one, counted from
     /// 0, and busy from it on.
     StuckFrom(usize),
-    /// Idle but for the first `reads` reads of the host's word after each
-    /// of `commands`, counted from 0 over both hosts.
+    /// Idle but for `busy` after each of `commands`, counted from 0 over
+    /// both hosts.
     BusyAfter {
         commands: &'static [usize],
-        reads: u32,
+        busy: Duration,
     },
 }
 
@@ -959,13 +964,13 @@ impl<F: Fn(crate::radio::phy::i2c::Address) -> Option<u8>> HostAnswers<F> {
         }
     }
 
-    /// Answers whose hosts read idle but for the first `reads` reads of
-    /// the host's word after each of `commands`, counted from 0 over both
-    /// hosts: completions that run out, each host idle again after them.
-    pub const fn busy_after(commands: &'static [usize], reads: u32, analog: F) -> Self {
+    /// Answers whose hosts read idle but for `busy` after each of
+    /// `commands`, counted from 0 over both hosts: completions that run
+    /// out, each host idle again after them.
+    pub const fn busy_after(commands: &'static [usize], busy: Duration, analog: F) -> Self {
         Self {
             analog,
-            idle: HostBusy::BusyAfter { commands, reads },
+            idle: HostBusy::BusyAfter { commands, busy },
         }
     }
 }
@@ -987,17 +992,17 @@ impl<F: Fn(crate::radio::phy::i2c::Address) -> Option<u8>> Answers for HostAnswe
                 .count()
         };
         let idle = match self.idle {
-            HostBusy::Idle(idle) => idle.idle(read.earlier, read.since_write),
+            HostBusy::Idle(idle) => idle.idle(read.now, read.written_at),
             HostBusy::StuckFrom(command) => commands() <= command,
             HostBusy::BusyAfter {
-                commands: busy,
-                reads,
+                commands: listed,
+                busy,
             } => {
                 let published = commands();
-                !busy
+                !listed
                     .iter()
                     .any(|command| published == command.saturating_add(1))
-                    || read.since_write.is_none_or(|since| since >= reads)
+                    || HostIdle::AfterEachCommand(busy).idle(read.now, read.written_at)
             }
         };
         match read.region {
@@ -1182,7 +1187,7 @@ impl<G: Fn(crate::radio::phy::i2c::Address, u32) -> Option<u8>> Answers for Coun
             &|address| (self.analog)(address, earlier),
             written,
             host,
-            self.idle.idle(read.earlier, read.since_write),
+            self.idle.idle(read.now, read.written_at),
         )
     }
 }

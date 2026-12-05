@@ -13,13 +13,15 @@ use oer_chips_family_boot::{
     wait::{BootDeadline, BootWait, WaitFailure},
 };
 use oer_portable_clock::Clock;
+use oer_portable_settle::SettleCounter;
 use oer_portable_time::{Duration, Instant};
+use oer_portable_time_virtual::VirtualCounter;
 use oer_tools_test_journal::{Answers, JournalLog, Unmarked, compare_runs};
 
 use super::{BROWNOUT_THRESHOLD, BrownoutLevel};
 use crate::peripherals::analog_bus::{
     self, Fault, Master,
-    tests::{ANSWERED, IDLE, answers, master},
+    tests::{ANSWERED, IDLE, answers, master, memory},
 };
 use crate::radio::phy::registers::journal::HostIdle;
 use crate::wait::Wait;
@@ -36,29 +38,26 @@ const BOD_THRESHOLD: BootWait = match BootWait::new("bod-threshold", Duration::f
     Err(_) => panic!("nonzero threshold bound"),
 };
 
-/// A boot clock that moves a microsecond at each reading.
-#[derive(Default)]
-struct Ticking {
-    micros: Cell<u64>,
-}
+/// The boot's clock over a run's time: each reading one microsecond on.
+struct Ticking<'t>(&'t VirtualCounter);
 
-impl Clock for Ticking {
+impl Clock for Ticking<'_> {
     fn now(&self) -> Instant {
-        let micros = self.micros.get().wrapping_add(1);
-        self.micros.set(micros);
-        Instant::from_micros(micros)
+        Instant::from_micros(u64::from(self.0.sample()))
     }
 }
 
-fn deadline<'clock>(clock: &'clock Ticking) -> BootDeadline<'clock, Ticking> {
+fn deadline<'clock, 't>(clock: &'clock Ticking<'t>) -> BootDeadline<'clock, Ticking<'t>> {
     BootDeadline::start(clock, crate::system::boot::BOOT_BUDGET)
 }
 
 /// The threshold port's write of the level, each wait a poll of the
 /// threshold's wait.
 fn threshold<A: Answers>(log: &mut JournalLog<A, Unmarked>) -> Result<(), Fault<WaitFailure>> {
-    let mut master = master(log);
-    let clock = Ticking::default();
+    let memory = memory(log);
+    let log = &*log;
+    let mut master = master(log, memory);
+    let clock = Ticking(log.time());
     let deadline = deadline(&clock);
     Master::new(&mut master).write_field(LEVEL, deadline.bounded(BOD_THRESHOLD))
 }
@@ -100,7 +99,8 @@ fn the_boot_threshold_writes_the_level_over_the_byte_it_read() {
         || answers(HostIdle::AtFirstRead),
         |log| assert_eq!(threshold(log), Ok(())),
         |log| {
-            let mut master = master(log);
+            let memory = memory(log);
+            let mut master = master(log, memory);
             let master = &mut master;
             let byte = Address::new(0x61, 5);
             let _ = analog_bus::is_busy(master, Host::Host1);
@@ -126,7 +126,8 @@ fn the_boot_threshold_writes_the_level_over_the_byte_it_read() {
 
 #[test]
 fn a_boot_wait_counts_its_bound_from_its_own_start() {
-    let clock = Ticking::default();
+    let counter = VirtualCounter::new(0, 1);
+    let clock = Ticking(&counter);
     let deadline = deadline(&clock);
     const SHORT: BootWait = match BootWait::new("short", Duration::from_micros(2)) {
         Ok(wait) => wait,

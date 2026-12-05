@@ -1680,7 +1680,9 @@ mod rx_gain {
     fn a_shared_field_off_whose_completion_runs_out_is_still_set_on() {
         use crate::rx::gain::SharedCalibrationOff;
         use oer_chips_esp32s31_hal::radio::phy::registers::journal::HostAnswers;
-        const BUSY: u32 = (crate::executor::wait::poll::OBSERVATION_MICROS * 3 / 2) as u32;
+        const BUSY: oer_portable_time::Duration = oer_portable_time::Duration::from_micros(
+            crate::executor::wait::poll::OBSERVATION_MICROS * 3 / 2,
+        );
         // The commands TSENS's acquisition publishes come first.
         let mut log = JournalLog::new(answers(EstimatorReady::After(0), NEAR));
         on(&mut log, |_, _, _| {});

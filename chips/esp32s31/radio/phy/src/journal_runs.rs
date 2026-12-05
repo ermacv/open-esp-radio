@@ -4,8 +4,6 @@
 //! the same device models, and the two records are compared, the marks
 //! taking part.
 
-use core::cell::Cell;
-
 use oer_tools_test_journal::{Answers, JournalLog};
 
 /// A mark a run makes beside its accesses.
@@ -17,20 +15,17 @@ pub(crate) enum Mark {
     Wait(u64),
 }
 
-/// A counter whose time moves a microsecond at each sample and that marks
-/// each settle it is asked for at its place in the journal.
+/// The run's counter: it owns no time of its own, but samples and
+/// advances the journal's ([`JournalLog::time`]), and marks each settle and
+/// each wait it is asked for at its place in the journal.
 pub(crate) struct Marking<'a, A: Answers> {
-    micros: Cell<u32>,
     log: &'a JournalLog<A, Mark>,
 }
 
 impl<'a, A: Answers> Marking<'a, A> {
-    /// The counter at zero, marking on `log`.
+    /// The counter of `log`'s time, marking on `log`.
     pub(crate) const fn new(log: &'a JournalLog<A, Mark>) -> Self {
-        Self {
-            micros: Cell::new(0),
-            log,
-        }
+        Self { log }
     }
 
     /// Name the step of the run that begins at the next entry.
@@ -46,26 +41,25 @@ impl<A: Answers> oer_portable_settle::SettleCounter for Marking<'_, A> {
     }
 
     fn sample(&self) -> u32 {
-        let micros = self.micros.get().wrapping_add(1);
-        self.micros.set(micros);
-        micros
+        self.log.time().sample()
     }
 }
 
 impl<A: Answers> oer_portable_clock::Clock for Marking<'_, A> {
     fn now(&self) -> oer_portable_time::Instant {
-        oer_portable_time::Instant::from_micros(u64::from(self.micros.get()))
+        oer_portable_time::Instant::from_micros(u64::from(self.log.time().now()))
     }
 }
 
 impl<A: Answers> oer_portable_clock::Timer for Marking<'_, A> {
     /// Marks the wait's length at its place and ends it at once.
     fn wait_until(&self, at: oer_portable_time::Instant) -> impl Future<Output = ()> {
-        let now = u64::from(self.micros.get());
+        let now = u64::from(self.log.time().now());
+        let length = at.as_micros().saturating_sub(now);
+        self.log.mark(Mark::Wait(length));
         self.log
-            .mark(Mark::Wait(at.as_micros().saturating_sub(now)));
-        self.micros
-            .set(u32::try_from(at.as_micros().max(now)).expect("a test's time fits the counter"));
+            .time()
+            .advance(u32::try_from(length).expect("a test's wait fits the counter"));
         core::future::ready(())
     }
 }

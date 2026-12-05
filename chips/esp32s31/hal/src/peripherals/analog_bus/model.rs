@@ -27,19 +27,23 @@ use oer_chips_esp32s31_pac::{
 };
 use oer_tools_test_journal::{Access, Answers, Direction, Entry, Read, Region, Width, Write};
 
+use oer_portable_time::Duration;
+
 use crate::{radio::phy::registers::journal::HostIdle, regions};
 
 /// The words of the master a copy holds: its block's window.
 const WORDS: usize = instances::i2c_ana_mst::SIZE / 4;
 
 /// The devices behind the bus, as the master meets them: a write command
-/// leaves a byte at an address, a read command is answered a byte.
+/// leaves a byte at an address, a read command is answered a byte, each at
+/// the run's time `now` of the command (microseconds of the journal's
+/// time), which the master passes on.
 pub trait AnalogSpace {
-    /// A write command left `byte` at `address`.
-    fn written(&self, address: Address, byte: u8);
+    /// A write command left `byte` at `address` at `now`.
+    fn written(&self, address: Address, byte: u8, now: u32);
 
-    /// The byte a read command of `address` finds.
-    fn answer(&self, address: Address) -> u8;
+    /// The byte a read command of `address` finds at `now`.
+    fn answer(&self, address: Address, now: u32) -> u8;
 }
 
 /// The analog registers as a register file alone: each reads the byte its
@@ -76,13 +80,13 @@ impl AnalogAsWritten {
 }
 
 impl AnalogSpace for AnalogAsWritten {
-    fn written(&self, address: Address, byte: u8) {
+    fn written(&self, address: Address, byte: u8, _: u32) {
         let mut bytes = self.bytes.take();
         bytes.insert(address, byte);
         self.bytes.set(bytes);
     }
 
-    fn answer(&self, address: Address) -> u8 {
+    fn answer(&self, address: Address, _: u32) -> u8 {
         self.byte(address).unwrap_or(self.fill)
     }
 }
@@ -91,29 +95,27 @@ impl AnalogSpace for AnalogAsWritten {
 /// of its own).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum HostScript {
-    /// Idle as [`HostIdle`] says of each host's control word: a command is
-    /// a write of the word, the reads counted are that word's.
+    /// Idle as [`HostIdle`] says of each host, by the run's time: a command
+    /// is a write of its control word.
     Idle(HostIdle),
     /// Idle for the commands of either host before this one, counted from
     /// 0, and busy from it on.
     StuckFrom(usize),
-    /// Idle but for the first `reads` reads of the host's word after each
-    /// of `commands`, counted from 0 over both hosts: completions that run
-    /// out, each host idle again after them.
+    /// Idle but for `busy` after each of `commands`, counted from 0 over
+    /// both hosts: completions that run out, each host idle again after
+    /// them. The ordinal names the transaction's command whose completion
+    /// runs out.
     BusyAfter {
         commands: &'static [usize],
-        reads: u32,
+        busy: Duration,
     },
 }
 
 /// One host's state.
 #[derive(Clone, Copy, Debug, Default)]
 struct HostState {
-    /// The reads of its control word so far.
-    reads: u32,
-    /// The reads of its control word since its last write; none before the
-    /// first.
-    since_command: Option<u32>,
+    /// The run's time of its last command; none before the first.
+    command_at: Option<u32>,
     /// The byte the space answered its last command, a read; none after a
     /// write command.
     read: Option<u8>,
@@ -173,8 +175,7 @@ impl<S: AnalogSpace> AnalogMaster<S> {
             space,
             hosts: Cell::new(
                 [HostState {
-                    reads: 0,
-                    since_command: None,
+                    command_at: None,
                     read: None,
                 }; 2],
             ),
@@ -208,14 +209,14 @@ impl<S: AnalogSpace> AnalogMaster<S> {
         self.commands.set(self.commands.get().saturating_add(1));
         let read = match command(write.word, host) {
             Some((ReadWrite::Write, address, byte)) => {
-                self.space.written(address, byte);
+                self.space.written(address, byte, write.now);
                 None
             }
-            Some((ReadWrite::Read, address, _)) => Some(self.space.answer(address)),
+            Some((ReadWrite::Read, address, _)) => Some(self.space.answer(address, write.now)),
             None => None,
         };
         self.update(host, |state| {
-            state.since_command = Some(0);
+            state.command_at = Some(write.now);
             state.read = read;
         });
     }
@@ -226,19 +227,15 @@ impl<S: AnalogSpace> AnalogMaster<S> {
     pub fn answer(&self, read: &Read<'_>) -> Option<u32> {
         let host = host_of(read.region, read.offset)?;
         let state = self.state(host);
-        self.update(host, |state| {
-            state.reads = state.reads.saturating_add(1);
-            state.since_command = state.since_command.map(|reads| reads.saturating_add(1));
-        });
         let idle = match self.script {
-            HostScript::Idle(idle) => idle.idle(state.reads, state.since_command),
+            HostScript::Idle(idle) => idle.idle(read.now, state.command_at),
             HostScript::StuckFrom(command) => self.commands.get() <= command,
-            HostScript::BusyAfter { commands, reads } => {
+            HostScript::BusyAfter { commands, busy } => {
                 let published = self.commands.get();
                 !commands
                     .iter()
                     .any(|&command| published == command.saturating_add(1))
-                    || state.since_command.is_none_or(|since| since >= reads)
+                    || HostIdle::AfterEachCommand(busy).idle(read.now, state.command_at)
             }
         };
         self.busy_at_last_read.set(Some(!idle));
