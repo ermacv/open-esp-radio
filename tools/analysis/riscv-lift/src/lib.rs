@@ -40,12 +40,12 @@
 )]
 use oer_tools_analysis_elf::rv32::{self, Role};
 pub use oer_tools_analysis_riscv_decode::register_name;
-use oer_tools_analysis_riscv_decode::{Extension, Extensions, Inst, Instruction};
+use oer_tools_analysis_riscv_decode::{Base, Extensions, Instruction, Stack};
 use oer_tools_analysis_riscv_model::*;
 pub struct RiscvDecoder;
 impl FunctionDecoder for RiscvDecoder {
     fn identity(&self) -> &'static str {
-        "rv32imafc-zicsr-zba-zbb-zbs-zcb-zcmp/rv-asm-0.2.1/policy-8"
+        "rv32imafc-zicsr-zba-zbb-zbs-zcb-zcmp/rv-asm-0.2.1/policy-9"
     }
     fn unsupported_flow(&self, bytes: &[u8]) -> UnsupportedFlow {
         // ISA structure only, not CSR/privileged execution support. Zicsr:
@@ -89,67 +89,25 @@ impl FunctionDecoder for RiscvDecoder {
         UnsupportedFlow::Unknown
     }
     fn decode(&self, bytes: &[u8]) -> Option<DecodedOp> {
-        let (inst, width) = match decode_instruction(bytes)? {
-            (Instruction::Unimp, width) => {
-                return Some(DecodedOp {
-                    length: width as u8,
-                    text: "unimp".into(),
-                    flow: InstructionFlow::Trap,
-                });
-            }
-            (Instruction::Base(inst), width) => (inst, width),
-            (Instruction::Extension(extension), width) => {
-                let flow = match extension {
-                    Extension::Pop { ret: Some(_), .. } => InstructionFlow::Return {
-                        base: oer_tools_analysis_riscv_decode::RA,
-                    },
-                    _ => InstructionFlow::Next,
-                };
-                return Some(DecodedOp {
-                    length: width as u8,
-                    text: extension.to_string(),
-                    flow,
-                });
-            }
-            (Instruction::Float(float), width) => {
-                return Some(DecodedOp {
-                    length: width as u8,
-                    text: float.to_string(),
-                    flow: InstructionFlow::Next,
-                });
-            }
-        };
-        let flow = match inst {
-            Inst::Jal { offset, dest } => InstructionFlow::Jump {
-                displacement: offset.as_i32(),
-                link: matches!(dest.0, 1 | 5),
+        let (instruction, width) = decode_instruction(bytes)?;
+        let flow = match instruction {
+            Instruction::Unimp => InstructionFlow::Trap,
+            Instruction::I(base) => base_flow(base),
+            Instruction::Zcmp(Stack::Pop { ret: Some(_), .. }) => InstructionFlow::Return {
+                base: oer_tools_analysis_riscv_decode::RA,
             },
-            // A jump through a link register that links none returns: the
-            // pop hint of the unprivileged ISA's `jalr` table.
-            Inst::Jalr { offset, base, dest }
-                if offset.as_i32() == 0 && matches!(base.0, 1 | 5) && !matches!(dest.0, 1 | 5) =>
-            {
-                InstructionFlow::Return { base: base.0 }
-            }
-            Inst::Jalr { offset, base, dest } => InstructionFlow::Indirect {
-                base: base.0,
-                offset: offset.as_i32(),
-                link: matches!(dest.0, 1 | 5),
-            },
-            Inst::Beq { offset, .. }
-            | Inst::Bne { offset, .. }
-            | Inst::Blt { offset, .. }
-            | Inst::Bge { offset, .. }
-            | Inst::Bltu { offset, .. }
-            | Inst::Bgeu { offset, .. } => InstructionFlow::Branch {
-                displacement: offset.as_i32(),
-            },
-            Inst::Ecall | Inst::Ebreak => InstructionFlow::Stop,
-            _ => InstructionFlow::Next,
+            Instruction::M(_)
+            | Instruction::A(_)
+            | Instruction::F(_)
+            | Instruction::Zicsr(_)
+            | Instruction::Zba(_)
+            | Instruction::Zbb(_)
+            | Instruction::Zbs(_)
+            | Instruction::Zcmp(_) => InstructionFlow::Next,
         };
         Some(DecodedOp {
             length: width as u8,
-            text: inst.to_string(),
+            text: instruction.to_string(),
             flow,
         })
     }
@@ -339,18 +297,54 @@ mod tests {
     }
 }
 
+/// The control flow of an RV32I operation.
+fn base_flow(base: Base) -> InstructionFlow {
+    match base {
+        Base::Jal { offset, dest } => InstructionFlow::Jump {
+            displacement: offset.as_i32(),
+            link: matches!(dest.0, 1 | 5),
+        },
+        // A jump through a link register that links none returns: the
+        // pop hint of the unprivileged ISA's `jalr` table.
+        Base::Jalr { offset, base, dest }
+            if offset.as_i32() == 0 && matches!(base.0, 1 | 5) && !matches!(dest.0, 1 | 5) =>
+        {
+            InstructionFlow::Return { base: base.0 }
+        }
+        Base::Jalr { offset, base, dest } => InstructionFlow::Indirect {
+            base: base.0,
+            offset: offset.as_i32(),
+            link: matches!(dest.0, 1 | 5),
+        },
+        Base::Beq { offset, .. }
+        | Base::Bne { offset, .. }
+        | Base::Blt { offset, .. }
+        | Base::Bge { offset, .. }
+        | Base::Bltu { offset, .. }
+        | Base::Bgeu { offset, .. } => InstructionFlow::Branch {
+            displacement: offset.as_i32(),
+        },
+        Base::Ecall | Base::Ebreak => InstructionFlow::Stop,
+        _ => InstructionFlow::Next,
+    }
+}
+
 /// Every form the decoder knows: `rv32imafc` with the bit-manipulation and
 /// code-size extensions, without Zcmt.
 pub fn decode_instruction(bytes: &[u8]) -> Option<(Instruction, usize)> {
     oer_tools_analysis_riscv_decode::decode(bytes, Extensions::ALL)
 }
 
-/// Whether the decoder classifies the next instruction as a base RV32IMAC
-/// form, including expanded compressed forms. Extension and floating-point
-/// forms are excluded even when they lift to supported integer operations.
-/// This classification does not imply that all semantic effects are known.
+/// Whether the next instruction is an RV32I, M or A operation, of either
+/// length: a 16-bit C or Zcb form is the operation it encodes. Zicsr, Zba,
+/// Zbb, Zbs, Zcmp and floating-point forms are excluded even when they
+/// lift to supported integer operations. This classification does not
+/// imply that all semantic effects are known.
 pub fn is_base_instruction(bytes: &[u8]) -> bool {
-    matches!(decode_instruction(bytes), Some((Instruction::Base(_), _)))
+    matches!(
+        decode_instruction(bytes),
+        Some((Instruction::I(_) | Instruction::M(_) | Instruction::A(_), _))
+    )
 }
 
 mod semantics;

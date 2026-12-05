@@ -3,10 +3,11 @@
 //! over a bus held in memory.
 
 use super::{
-    Attempt, Bus, Called, Contents, End, Inst, Layout, Loaded, Machine, Memory, Reg, Registers,
-    Repeat, Segment, SentinelHeld, Stop, Stored, Width,
+    Attempt, Base, Bus, Called, Contents, End, Instruction, Layout, Loaded, Machine, Memory, Reg,
+    Registers, Repeat, Segment, SentinelHeld, Stop, Stored, Width,
 };
-use rv_asm::{AmoOp, AmoOrdering, Fence, FenceSet, Imm, Xlen};
+use oer_tools_analysis_riscv_decode::Atomic;
+use rv_asm::{AmoOp, AmoOrdering, Fence, FenceSet, Imm, Inst, Xlen};
 
 const CODE: u32 = 0x1000;
 const DATA: u32 = 0x2000;
@@ -840,13 +841,16 @@ fn each_immediate_operation_gives_the_isa_s_result_at_its_edges() {
 
 #[test]
 fn an_immediate_shift_past_31_is_outside_rv32() {
-    let inst = Inst::Slli {
+    let inst = Base::Slli {
         imm: imm(32),
         dest: A0,
         src1: A0,
     };
     assert_eq!(super::shamt(inst, 31), Ok(31));
-    assert_eq!(super::shamt(inst, 32), Err(Stop::Outside(inst)));
+    assert_eq!(
+        super::shamt(inst, 32),
+        Err(Stop::Outside(Instruction::I(inst)))
+    );
 }
 
 #[test]
@@ -1628,13 +1632,13 @@ fn each_stop_names_its_pc_and_what_was_attempted() {
             "ecall",
             encode(&[Inst::Ecall]),
             &[],
-            (CODE, Stop::Outside(Inst::Ecall), 0),
+            (CODE, Stop::Outside(Instruction::I(Base::Ecall)), 0),
         ),
         (
             "ebreak",
             encode(&[Inst::Ebreak]),
             &[],
-            (CODE, Stop::Outside(Inst::Ebreak), 0),
+            (CODE, Stop::Outside(Instruction::I(Base::Ebreak)), 0),
         ),
         (
             "a register nobody set",
@@ -1682,9 +1686,16 @@ fn an_atomic_is_outside_the_set() {
         addr: A1,
         src: A2,
     };
+    let decoded = Atomic::AmoW {
+        order: AmoOrdering::Relaxed,
+        op: AmoOp::Add,
+        dest: A0,
+        addr: A1,
+        src: A2,
+    };
     assert_eq!(
         stopped(run(&[amo], &[(A1, DATA), (A2, 1)])),
-        (CODE, Stop::Outside(amo), 0)
+        (CODE, Stop::Outside(Instruction::A(decoded)), 0)
     );
 }
 

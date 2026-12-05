@@ -7,7 +7,7 @@
 
 use std::fmt::Write as _;
 
-use oer_tools_analysis_riscv_decode::{CsrOp, Extension, Extensions, Instruction, Operand};
+use oer_tools_analysis_riscv_decode::{Csr, CsrOp, Extensions, Instruction, Operand};
 
 use crate::{Result, stack::Image};
 
@@ -45,7 +45,7 @@ impl Mask {
 
 /// What `instruction` does to the interrupts, if anything.
 pub(crate) fn mask_of(instruction: &Instruction) -> Option<Mask> {
-    let Instruction::Extension(Extension::Csr {
+    let Instruction::Zicsr(Csr {
         op, source, csr, ..
     }) = instruction
     else {

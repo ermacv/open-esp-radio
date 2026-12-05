@@ -31,7 +31,7 @@ const FORMS: &[(&[u8], &str)] = &[
 fn single_precision_forms_decode_as_the_assembler_wrote_them() {
     for (bytes, text) in FORMS {
         let (instruction, width) = decode(bytes, Extensions::ALL).unwrap();
-        assert!(matches!(instruction, Instruction::Float(_)), "{text}");
+        assert!(matches!(instruction, Instruction::F(_)), "{text}");
         assert_eq!(instruction.to_string(), *text);
         assert_eq!(width, bytes.len());
     }
@@ -41,7 +41,7 @@ fn single_precision_forms_decode_as_the_assembler_wrote_them() {
 fn only_an_integer_destination_names_an_integer_register() {
     // fmv.x.w a0, fa0 writes a0; fadd.s ft0, ft1, ft2 writes no integer register.
     let destination = |bytes: &[u8]| match decode(bytes, Extensions::ALL) {
-        Some((Instruction::Float(Float::Operation { operands, .. }), _)) => operands[0],
+        Some((Instruction::F(Float::Operation { operands, .. }), _)) => operands[0],
         other => panic!("{other:?}"),
     };
     assert_eq!(
@@ -54,7 +54,7 @@ fn only_an_integer_destination_names_an_integer_register() {
     );
     assert_eq!(
         decode(&[0x07, 0x25, 0xc1, 0xff], Extensions::ALL).map(|(i, _)| i),
-        Some(Instruction::Float(Float::Load {
+        Some(Instruction::F(Float::Load {
             dest: 10,
             base: 2,
             offset: -4

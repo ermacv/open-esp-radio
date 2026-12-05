@@ -27,10 +27,10 @@ mod memory;
 mod tests;
 
 pub use memory::{Contents, Layout, Memory, Segment};
-pub use oer_tools_analysis_riscv_decode::{Inst, Reg};
+pub use oer_tools_analysis_riscv_decode::{Base, Instruction, Multiply, Reg};
 
 use memory::Fault;
-use oer_tools_analysis_riscv_decode::{Extensions, Imm, Instruction, decode};
+use oer_tools_analysis_riscv_decode::{Extensions, Imm, decode};
 use std::collections::BTreeMap;
 
 /// The width of an access.
@@ -183,7 +183,7 @@ pub enum Stop {
     /// another extension. The parcel's 16 or 32 bits.
     Undecoded { parcel: u32 },
     /// An instruction decoded but outside the set this machine runs.
-    Outside(Inst),
+    Outside(Instruction),
     /// A read of a stack byte never written.
     UnwrittenStack { address: u32 },
     /// A read of a register the entry did not give and no instruction set.
@@ -294,10 +294,21 @@ impl Machine {
         let (instruction, length, parcel) = self.fetch()?;
         let next = self.pc.wrapping_add(length);
         match instruction {
-            Instruction::Base(inst) => self.execute(inst, next, bus),
-            Instruction::Unimp | Instruction::Extension(_) | Instruction::Float(_) => {
-                Err(Stop::Undecoded { parcel })
+            Instruction::I(base) => self.execute(base, next, bus),
+            Instruction::M(form) => {
+                let (dest, value) = multiply(form, &self.registers)?;
+                self.registers.set(dest, value);
+                self.pc = next;
+                Ok(())
             }
+            Instruction::A(_) => Err(Stop::Outside(instruction)),
+            Instruction::Unimp
+            | Instruction::F(_)
+            | Instruction::Zicsr(_)
+            | Instruction::Zba(_)
+            | Instruction::Zbb(_)
+            | Instruction::Zbs(_)
+            | Instruction::Zcmp(_) => Err(Stop::Undecoded { parcel }),
         }
     }
 
@@ -448,7 +459,7 @@ impl Machine {
     }
 
     /// One instruction of the set: control, an access, or a value.
-    fn execute(&mut self, inst: Inst, next: u32, bus: &mut impl Bus) -> Result<(), Stop> {
+    fn execute(&mut self, inst: Base, next: u32, bus: &mut impl Bus) -> Result<(), Stop> {
         let pc = self.pc;
         // An instruction reads its sources before it writes: they are
         // read from the registers as they stood at its start.
@@ -462,33 +473,33 @@ impl Machine {
             }
         };
         let then = match inst {
-            Inst::Jal { offset, dest } => {
+            Base::Jal { offset, dest } => {
                 return self.transfer(pc.wrapping_add(offset.as_u32()), dest, next, bus);
             }
-            Inst::Jalr { offset, base, dest } => {
+            Base::Jalr { offset, base, dest } => {
                 let target = r(base)?.wrapping_add(offset.as_u32()) & !1;
                 return self.transfer(target, dest, next, bus);
             }
-            Inst::Beq { offset, src1, src2 } => branch(r(src1)? == r(src2)?, offset),
-            Inst::Bne { offset, src1, src2 } => branch(r(src1)? != r(src2)?, offset),
-            Inst::Blt { offset, src1, src2 } => {
+            Base::Beq { offset, src1, src2 } => branch(r(src1)? == r(src2)?, offset),
+            Base::Bne { offset, src1, src2 } => branch(r(src1)? != r(src2)?, offset),
+            Base::Blt { offset, src1, src2 } => {
                 branch(r(src1)?.cast_signed() < r(src2)?.cast_signed(), offset)
             }
-            Inst::Bge { offset, src1, src2 } => {
+            Base::Bge { offset, src1, src2 } => {
                 branch(r(src1)?.cast_signed() >= r(src2)?.cast_signed(), offset)
             }
-            Inst::Bltu { offset, src1, src2 } => branch(r(src1)? < r(src2)?, offset),
-            Inst::Bgeu { offset, src1, src2 } => branch(r(src1)? >= r(src2)?, offset),
-            Inst::Lb { offset, dest, base }
-            | Inst::Lbu { offset, dest, base }
-            | Inst::Lh { offset, dest, base }
-            | Inst::Lhu { offset, dest, base }
-            | Inst::Lw { offset, dest, base } => {
+            Base::Bltu { offset, src1, src2 } => branch(r(src1)? < r(src2)?, offset),
+            Base::Bgeu { offset, src1, src2 } => branch(r(src1)? >= r(src2)?, offset),
+            Base::Lb { offset, dest, base }
+            | Base::Lbu { offset, dest, base }
+            | Base::Lh { offset, dest, base }
+            | Base::Lhu { offset, dest, base }
+            | Base::Lw { offset, dest, base } => {
                 let (width, signed) = match inst {
-                    Inst::Lb { .. } => (Width::Byte, true),
-                    Inst::Lbu { .. } => (Width::Byte, false),
-                    Inst::Lh { .. } => (Width::Half, true),
-                    Inst::Lhu { .. } => (Width::Half, false),
+                    Base::Lb { .. } => (Width::Byte, true),
+                    Base::Lbu { .. } => (Width::Byte, false),
+                    Base::Lh { .. } => (Width::Half, true),
+                    Base::Lhu { .. } => (Width::Half, false),
                     _ => (Width::Word, false),
                 };
                 let address = r(base)?.wrapping_add(offset.as_u32());
@@ -497,12 +508,12 @@ impl Machine {
                 self.registers.set(dest, value);
                 next
             }
-            Inst::Sb { offset, src, base }
-            | Inst::Sh { offset, src, base }
-            | Inst::Sw { offset, src, base } => {
+            Base::Sb { offset, src, base }
+            | Base::Sh { offset, src, base }
+            | Base::Sw { offset, src, base } => {
                 let width = match inst {
-                    Inst::Sb { .. } => Width::Byte,
-                    Inst::Sh { .. } => Width::Half,
+                    Base::Sb { .. } => Width::Byte,
+                    Base::Sh { .. } => Width::Half,
                     _ => Width::Word,
                 };
                 let address = r(base)?.wrapping_add(offset.as_u32());
@@ -511,12 +522,10 @@ impl Machine {
                 next
             }
             // One hart, and its bus sees each access in program order.
-            Inst::Fence { .. } => next,
+            Base::Fence { .. } => next,
             _ => {
-                let (dest, value) = match integer(inst, pc, &registers)? {
-                    Some(result) => result,
-                    None => multiply(inst, &registers)?.ok_or(Stop::Outside(inst))?,
-                };
+                let (dest, value) =
+                    integer(inst, pc, &registers)?.ok_or(Stop::Outside(Instruction::I(inst)))?;
                 self.registers.set(dest, value);
                 next
             }
@@ -528,63 +537,62 @@ impl Machine {
 
 /// The value of an RV32I instruction that writes a register from
 /// registers and immediates: its destination and value; none for another.
-fn integer(inst: Inst, pc: u32, registers: &Registers) -> Result<Option<(Reg, u32)>, Stop> {
+fn integer(inst: Base, pc: u32, registers: &Registers) -> Result<Option<(Reg, u32)>, Stop> {
     let r = |register| registers.read(register);
     Ok(Some(match inst {
-        Inst::Lui { uimm, dest } => (dest, uimm.as_u32()),
-        Inst::Auipc { uimm, dest } => (dest, pc.wrapping_add(uimm.as_u32())),
-        Inst::Addi { imm, dest, src1 } => (dest, r(src1)?.wrapping_add(imm.as_u32())),
-        Inst::Slti { imm, dest, src1 } => (dest, u32::from(r(src1)?.cast_signed() < imm.as_i32())),
-        Inst::Sltiu { imm, dest, src1 } => (dest, u32::from(r(src1)? < imm.as_u32())),
-        Inst::Xori { imm, dest, src1 } => (dest, r(src1)? ^ imm.as_u32()),
-        Inst::Ori { imm, dest, src1 } => (dest, r(src1)? | imm.as_u32()),
-        Inst::Andi { imm, dest, src1 } => (dest, r(src1)? & imm.as_u32()),
-        Inst::Slli { imm, dest, src1 } => (dest, r(src1)? << shamt(inst, imm.as_u32())?),
-        Inst::Srli { imm, dest, src1 } => (dest, r(src1)? >> shamt(inst, imm.as_u32())?),
-        Inst::Srai { imm, dest, src1 } => {
+        Base::Lui { uimm, dest } => (dest, uimm.as_u32()),
+        Base::Auipc { uimm, dest } => (dest, pc.wrapping_add(uimm.as_u32())),
+        Base::Addi { imm, dest, src1 } => (dest, r(src1)?.wrapping_add(imm.as_u32())),
+        Base::Slti { imm, dest, src1 } => (dest, u32::from(r(src1)?.cast_signed() < imm.as_i32())),
+        Base::Sltiu { imm, dest, src1 } => (dest, u32::from(r(src1)? < imm.as_u32())),
+        Base::Xori { imm, dest, src1 } => (dest, r(src1)? ^ imm.as_u32()),
+        Base::Ori { imm, dest, src1 } => (dest, r(src1)? | imm.as_u32()),
+        Base::Andi { imm, dest, src1 } => (dest, r(src1)? & imm.as_u32()),
+        Base::Slli { imm, dest, src1 } => (dest, r(src1)? << shamt(inst, imm.as_u32())?),
+        Base::Srli { imm, dest, src1 } => (dest, r(src1)? >> shamt(inst, imm.as_u32())?),
+        Base::Srai { imm, dest, src1 } => {
             let shift = shamt(inst, imm.as_u32())?;
             (dest, (r(src1)?.cast_signed() >> shift).cast_unsigned())
         }
-        Inst::Add { dest, src1, src2 } => (dest, r(src1)?.wrapping_add(r(src2)?)),
-        Inst::Sub { dest, src1, src2 } => (dest, r(src1)?.wrapping_sub(r(src2)?)),
-        Inst::Sll { dest, src1, src2 } => (dest, r(src1)?.wrapping_shl(r(src2)?)),
-        Inst::Slt { dest, src1, src2 } => (
+        Base::Add { dest, src1, src2 } => (dest, r(src1)?.wrapping_add(r(src2)?)),
+        Base::Sub { dest, src1, src2 } => (dest, r(src1)?.wrapping_sub(r(src2)?)),
+        Base::Sll { dest, src1, src2 } => (dest, r(src1)?.wrapping_shl(r(src2)?)),
+        Base::Slt { dest, src1, src2 } => (
             dest,
             u32::from(r(src1)?.cast_signed() < r(src2)?.cast_signed()),
         ),
-        Inst::Sltu { dest, src1, src2 } => (dest, u32::from(r(src1)? < r(src2)?)),
-        Inst::Xor { dest, src1, src2 } => (dest, r(src1)? ^ r(src2)?),
-        Inst::Srl { dest, src1, src2 } => (dest, r(src1)?.wrapping_shr(r(src2)?)),
-        Inst::Sra { dest, src1, src2 } => {
+        Base::Sltu { dest, src1, src2 } => (dest, u32::from(r(src1)? < r(src2)?)),
+        Base::Xor { dest, src1, src2 } => (dest, r(src1)? ^ r(src2)?),
+        Base::Srl { dest, src1, src2 } => (dest, r(src1)?.wrapping_shr(r(src2)?)),
+        Base::Sra { dest, src1, src2 } => {
             let value = r(src1)?.cast_signed().wrapping_shr(r(src2)?);
             (dest, value.cast_unsigned())
         }
-        Inst::Or { dest, src1, src2 } => (dest, r(src1)? | r(src2)?),
-        Inst::And { dest, src1, src2 } => (dest, r(src1)? & r(src2)?),
+        Base::Or { dest, src1, src2 } => (dest, r(src1)? | r(src2)?),
+        Base::And { dest, src1, src2 } => (dest, r(src1)? & r(src2)?),
         _ => return Ok(None),
     }))
 }
 
-/// The value of an M-extension instruction: its destination and value;
-/// none for another.
-fn multiply(inst: Inst, registers: &Registers) -> Result<Option<(Reg, u32)>, Stop> {
+/// The value of an M-extension instruction: its destination and value.
+fn multiply(inst: Multiply, registers: &Registers) -> Result<(Reg, u32), Stop> {
     let r = |register| registers.read(register);
     let signed = |register| r(register).map(|value| i64::from(value.cast_signed()));
-    Ok(Some(match inst {
-        Inst::Mul { dest, src1, src2 } => (dest, r(src1)?.wrapping_mul(r(src2)?)),
-        Inst::Mulh { dest, src1, src2 } => {
+    Ok(match inst {
+        Multiply::Mul { dest, src1, src2 } => (dest, r(src1)?.wrapping_mul(r(src2)?)),
+        Multiply::Mulh { dest, src1, src2 } => {
             let product = signed(src1)?.wrapping_mul(signed(src2)?);
             (dest, high(product.cast_unsigned()))
         }
-        Inst::Mulhsu { dest, src1, src2 } => {
+        Multiply::Mulhsu { dest, src1, src2 } => {
             let product = signed(src1)?.wrapping_mul(i64::from(r(src2)?));
             (dest, high(product.cast_unsigned()))
         }
-        Inst::Mulhu { dest, src1, src2 } => {
+        Multiply::Mulhu { dest, src1, src2 } => {
             let product = u64::from(r(src1)?).wrapping_mul(u64::from(r(src2)?));
             (dest, high(product))
         }
-        Inst::Div { dest, src1, src2 } => {
+        Multiply::Div { dest, src1, src2 } => {
             let (dividend, divisor) = (r(src1)?, r(src2)?);
             // ISA, M: by zero all ones; MIN by -1 overflows to MIN.
             let value = match divisor {
@@ -596,10 +604,10 @@ fn multiply(inst: Inst, registers: &Registers) -> Result<Option<(Reg, u32)>, Sto
             };
             (dest, value)
         }
-        Inst::Divu { dest, src1, src2 } => {
+        Multiply::Divu { dest, src1, src2 } => {
             (dest, r(src1)?.checked_div(r(src2)?).unwrap_or(u32::MAX))
         }
-        Inst::Rem { dest, src1, src2 } => {
+        Multiply::Rem { dest, src1, src2 } => {
             let (dividend, divisor) = (r(src1)?, r(src2)?);
             // ISA, M: by zero the dividend; MIN by -1 leaves zero.
             let value = match divisor {
@@ -611,12 +619,11 @@ fn multiply(inst: Inst, registers: &Registers) -> Result<Option<(Reg, u32)>, Sto
             };
             (dest, value)
         }
-        Inst::Remu { dest, src1, src2 } => {
+        Multiply::Remu { dest, src1, src2 } => {
             let dividend = r(src1)?;
             (dest, dividend.checked_rem(r(src2)?).unwrap_or(dividend))
         }
-        _ => return Ok(None),
-    }))
+    })
 }
 
 /// `address` aligned to `width`, or the stop that names it.
@@ -639,11 +646,11 @@ const fn extend(value: u32, width: Width) -> u32 {
 }
 
 /// An immediate shift's amount: RV32 shifts by 0 to 31.
-fn shamt(inst: Inst, amount: u32) -> Result<u32, Stop> {
+fn shamt(inst: Base, amount: u32) -> Result<u32, Stop> {
     if amount < 32 {
         Ok(amount)
     } else {
-        Err(Stop::Outside(inst))
+        Err(Stop::Outside(Instruction::I(inst)))
     }
 }
 

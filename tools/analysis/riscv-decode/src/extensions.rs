@@ -1,36 +1,73 @@
 //! RV32 bit-manipulation (Zba, Zbb, Zbs), code-size (Zcb, Zcmp) and CSR
 //! access (Zicsr) encodings, which the pinned rv-asm 0.2.1 does not decode.
 //!
-//! ESP-IDF builds for the `rv32imafc_zba_zbb_zbs_zcb_zcmp_zcmt` chip
-//! targets. Zcmp occupies the 16-bit encoding
+//! Zcmp occupies the 16-bit encoding
 //! space rv-asm reads as C.FSDSP, and Zcb the reserved space of quadrants 0
 //! and 1, so those spaces are classified here before rv-asm sees them. Zcmt
 //! table jumps need the `jvt` CSR and stay unsupported.
 //! Encodings: <https://docs.riscv.org/reference/isa/unpriv/b-st-ext.html> and
 //! <https://docs.riscv.org/reference/isa/unpriv/zc.html> and
 //! <https://docs.riscv.org/reference/isa/unpriv/zicsr.html>.
-use crate::{ExtensionOp as IntegerOp, Operand, field, prime};
+use crate::base::{Base, Multiply};
+use crate::{Extensions, Instruction, Operand, field, prime};
 use core::fmt;
+use rv_asm::{Imm, Reg};
 
-/// One decoded extension instruction.
+/// `dest = left op right`, the integer form of a Zba, Zbb or Zbs
+/// operation; a unary operation's `right` is `Immediate(0)`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
-pub enum Extension {
-    /// `dest = left op right`; unary operations ignore `right`.
-    Integer {
-        op: IntegerOp,
-        dest: u8,
-        left: u8,
-        right: Operand,
-    },
-    /// Zcb byte and halfword loads and stores.
-    Memory {
-        load: bool,
-        register: u8,
-        base: u8,
-        offset: u8,
-        width: u8,
-        signed: bool,
-    },
+pub struct Integer<Op> {
+    pub op: Op,
+    pub dest: u8,
+    pub left: u8,
+    pub right: Operand,
+}
+
+/// A Zba operation: `shNadd`, the left operand shifted by N, plus the
+/// right.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum AddressOp {
+    ShiftAdd1,
+    ShiftAdd2,
+    ShiftAdd3,
+}
+
+/// A Zbb operation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum BasicOp {
+    /// Logic with an inverted right operand.
+    AndNot,
+    OrNot,
+    XorNot,
+    Min,
+    Minu,
+    Max,
+    Maxu,
+    RotateLeft,
+    RotateRight,
+    CountLeadingZeros,
+    CountTrailingZeros,
+    PopCount,
+    SignExtendByte,
+    SignExtendHalf,
+    /// `zext.h`: the left operand's low half.
+    ZeroExtendHalf,
+    OrCombineBytes,
+    ByteReverse,
+}
+
+/// A Zbs operation on the bit the right operand names.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum SingleBitOp {
+    Set,
+    Clear,
+    Invert,
+    Extract,
+}
+
+/// A Zcmp form: the stack forms have no 32-bit counterpart.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+pub enum Stack {
     /// `cm.push`: store the listed registers below `sp`, then lower `sp`.
     Push { list: RegisterList, adjustment: u32 },
     /// `cm.pop`, `cm.popret` and `cm.popretz`: raise `sp` after loading the
@@ -45,14 +82,16 @@ pub enum Extension {
     MoveToSaved { first: u8, second: u8 },
     /// `cm.mva01s`: `a0` and `a1` take two saved registers.
     MoveFromSaved { first: u8, second: u8 },
-    /// `csrrw`, `csrrs`, `csrrc` and their immediate forms: `dest` takes
-    /// the old value of `csr`, which `source` then writes, sets or clears.
-    Csr {
-        op: CsrOp,
-        dest: u8,
-        source: Operand,
-        csr: u16,
-    },
+}
+
+/// `csrrw`, `csrrs`, `csrrc` and their immediate forms: `dest` takes the
+/// old value of `csr`, which `source` then writes, sets or clears.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+pub struct Csr {
+    pub op: CsrOp,
+    pub dest: u8,
+    pub source: Operand,
+    pub csr: u16,
 }
 
 /// How a Zicsr access changes its CSR.
@@ -65,7 +104,9 @@ pub enum CsrOp {
 
 /// How a word falls into the extension spaces.
 pub(crate) enum Classified {
-    Extension(Extension, usize),
+    /// The instruction, its length and the extensions its encoding needs
+    /// beside the base and, for a 16-bit encoding, C.
+    Found(Instruction, usize, Extensions),
     /// Inside a space this module owns but not a supported encoding.
     Reserved,
     /// Not an extension encoding; the base decoder applies.
@@ -211,68 +252,99 @@ pub(crate) fn classify(bytes: &[u8]) -> Classified {
         return Classified::Base;
     };
     match word(u32::from_le_bytes(*raw)) {
-        Some(extension) => Classified::Extension(extension, 4),
+        Some((instruction, needs)) => Classified::Found(instruction, 4, needs),
         None => Classified::Base,
     }
 }
 
 fn compressed(half: u16) -> Classified {
     let word = u32::from(half);
-    let found = |extension| Classified::Extension(extension, 2);
+    let found = |instruction, needs| Classified::Found(instruction, 2, needs);
+    let zcb = |instruction| found(instruction, Extensions::ZCB);
     match (field::<0, 2>(word), field::<13, 3>(word)) {
-        // Zcb loads and stores.
+        // Zcb loads and stores: the base loads and stores they encode.
         (0, 4) => {
-            let (base, register) = (prime::<7>(word), prime::<2>(word));
+            let (base, register) = (Reg(prime::<7>(word)), Reg(prime::<2>(word)));
             let (bit5, bit6) = (field::<5, 1>(word), field::<6, 1>(word));
-            let byte_offset = bit6 | (bit5 << 1);
-            let half_offset = bit5 << 1;
-            let memory = |load, offset, width, signed| {
-                found(Extension::Memory {
-                    load,
-                    register,
-                    base,
-                    offset,
-                    width,
-                    signed,
-                })
-            };
+            let byte = Imm::new_u32(u32::from(bit6 | (bit5 << 1)));
+            let half = Imm::new_u32(u32::from(bit5 << 1));
+            let load_store = |form| zcb(Instruction::I(form));
             match field::<10, 6>(word) {
-                0b100000 => memory(true, byte_offset, 1, false),
-                0b100001 => memory(true, half_offset, 2, bit6 == 1),
-                0b100010 => memory(false, byte_offset, 1, false),
-                0b100011 if bit6 == 0 => memory(false, half_offset, 2, false),
+                0b100000 => load_store(Base::Lbu {
+                    offset: byte,
+                    dest: register,
+                    base,
+                }),
+                0b100001 if bit6 == 0 => load_store(Base::Lhu {
+                    offset: half,
+                    dest: register,
+                    base,
+                }),
+                0b100001 => load_store(Base::Lh {
+                    offset: half,
+                    dest: register,
+                    base,
+                }),
+                0b100010 => load_store(Base::Sb {
+                    offset: byte,
+                    src: register,
+                    base,
+                }),
+                0b100011 if bit6 == 0 => load_store(Base::Sh {
+                    offset: half,
+                    src: register,
+                    base,
+                }),
                 _ => Classified::Reserved,
             }
         }
         // Zcb arithmetic; other quadrant-1 funct3=4 forms are base C.
         (1, 4) if field::<10, 6>(word) == 0b100111 => {
             let dest = prime::<7>(word);
-            let integer = |op, right| {
-                found(Extension::Integer {
-                    op,
-                    dest,
-                    left: dest,
-                    right,
-                })
+            let basic = |op| {
+                found(
+                    Instruction::Zbb(Integer {
+                        op,
+                        dest,
+                        left: dest,
+                        right: Operand::Immediate(0),
+                    }),
+                    Extensions::ZCB.union(Extensions::ZBB),
+                )
             };
-            let unary = |op| integer(op, Operand::Immediate(0));
+            let (rd, rs2) = (Reg(dest), Reg(prime::<2>(word)));
             match (field::<5, 2>(word), field::<2, 3>(word)) {
-                (3, 0) => unary(IntegerOp::ZeroExtendByte),
-                (3, 1) => unary(IntegerOp::SignExtendByte),
-                (3, 2) => unary(IntegerOp::ZeroExtendHalf),
-                (3, 3) => unary(IntegerOp::SignExtendHalf),
-                (3, 5) => integer(IntegerOp::Xor, Operand::Immediate(u32::MAX)),
-                (2, _) => integer(IntegerOp::Mul, Operand::Register(prime::<2>(word))),
+                (3, 0) => zcb(Instruction::I(Base::Andi {
+                    imm: Imm::new_i32(0xff),
+                    dest: rd,
+                    src1: rd,
+                })),
+                (3, 1) => basic(BasicOp::SignExtendByte),
+                (3, 2) => basic(BasicOp::ZeroExtendHalf),
+                (3, 3) => basic(BasicOp::SignExtendHalf),
+                (3, 5) => zcb(Instruction::I(Base::Xori {
+                    imm: Imm::new_i32(-1),
+                    dest: rd,
+                    src1: rd,
+                })),
+                (2, _) => found(
+                    Instruction::M(Multiply::Mul {
+                        dest: rd,
+                        src1: rd,
+                        src2: rs2,
+                    }),
+                    Extensions::ZCB.union(Extensions::M),
+                ),
                 _ => Classified::Reserved,
             }
         }
         // Zcmp and Zcmt.
         (2, 5) => {
+            let zcmp = |stack| found(Instruction::Zcmp(stack), Extensions::ZCMP);
             let frame = RegisterList::of(word).map(|list| (list, list.adjustment(word)));
-            let stack =
-                |extension: Option<Extension>| extension.map_or(Classified::Reserved, found);
+            let stack = |form: Option<Stack>| form.map_or(Classified::Reserved, zcmp);
             let pop = |ret| {
-                stack(frame.map(|(list, adjustment)| Extension::Pop {
+                stack(frame.map(|(list, adjustment)| Stack::Pop {
                     list,
                     adjustment,
                     ret,
@@ -284,18 +356,18 @@ fn compressed(half: u16) -> Classified {
                 field::<5, 2>(word),
             ) {
                 (0b11000, ..) => {
-                    stack(frame.map(|(list, adjustment)| Extension::Push { list, adjustment }))
+                    stack(frame.map(|(list, adjustment)| Stack::Push { list, adjustment }))
                 }
                 (0b11010, ..) => pop(None),
                 (0b11100, ..) => pop(Some(true)),
                 (0b11110, ..) => pop(Some(false)),
                 (_, 0b101011, 1) if field::<7, 3>(word) != field::<2, 3>(word) => {
-                    found(Extension::MoveToSaved {
+                    zcmp(Stack::MoveToSaved {
                         first: saved_prime::<7>(word),
                         second: saved_prime::<2>(word),
                     })
                 }
-                (_, 0b101011, 3) => found(Extension::MoveFromSaved {
+                (_, 0b101011, 3) => zcmp(Stack::MoveFromSaved {
                     first: saved_prime::<7>(word),
                     second: saved_prime::<2>(word),
                 }),
@@ -312,71 +384,100 @@ const fn csr(word: u32) -> u16 {
     u16::from_le_bytes([low, high])
 }
 
-fn word(word: u32) -> Option<Extension> {
+/// A Zba, Zbb, Zbs or Zicsr word, with the extension it needs.
+fn word(word: u32) -> Option<(Instruction, Extensions)> {
     let dest = field::<7, 5>(word);
     let funct3 = field::<12, 3>(word);
     let left = field::<15, 5>(word);
     let rs2 = field::<20, 5>(word);
     let funct7 = field::<25, 7>(word);
-    let integer = |op, right| {
-        Some(Extension::Integer {
-            op,
-            dest,
-            left,
-            right,
-        })
-    };
     let register = Operand::Register(rs2);
     let shamt = Operand::Immediate(u32::from(rs2));
     let none = Operand::Immediate(0);
-    use IntegerOp::*;
+    let address = |op| {
+        Some((
+            Instruction::Zba(Integer {
+                op,
+                dest,
+                left,
+                right: register,
+            }),
+            Extensions::ZBA,
+        ))
+    };
+    let basic = |op, right| {
+        Some((
+            Instruction::Zbb(Integer {
+                op,
+                dest,
+                left,
+                right,
+            }),
+            Extensions::ZBB,
+        ))
+    };
+    let bit = |op, right| {
+        Some((
+            Instruction::Zbs(Integer {
+                op,
+                dest,
+                left,
+                right,
+            }),
+            Extensions::ZBS,
+        ))
+    };
+    use BasicOp::*;
     match (field::<0, 7>(word), funct7, funct3) {
-        (0x33, 0x10, 2) => integer(ShiftAdd1, register),
-        (0x33, 0x10, 4) => integer(ShiftAdd2, register),
-        (0x33, 0x10, 6) => integer(ShiftAdd3, register),
-        (0x33, 0x20, 7) => integer(AndNot, register),
-        (0x33, 0x20, 6) => integer(OrNot, register),
-        (0x33, 0x20, 4) => integer(XorNot, register),
-        (0x33, 0x05, 4) => integer(Min, register),
-        (0x33, 0x05, 5) => integer(Minu, register),
-        (0x33, 0x05, 6) => integer(Max, register),
-        (0x33, 0x05, 7) => integer(Maxu, register),
-        (0x33, 0x30, 1) => integer(RotateLeft, register),
-        (0x33, 0x30, 5) => integer(RotateRight, register),
-        (0x33, 0x04, 4) if rs2 == 0 => integer(ZeroExtendHalf, none),
-        (0x33, 0x14, 1) => integer(BitSet, register),
-        (0x33, 0x24, 1) => integer(BitClear, register),
-        (0x33, 0x34, 1) => integer(BitInvert, register),
-        (0x33, 0x24, 5) => integer(BitExtract, register),
+        (0x33, 0x10, 2) => address(AddressOp::ShiftAdd1),
+        (0x33, 0x10, 4) => address(AddressOp::ShiftAdd2),
+        (0x33, 0x10, 6) => address(AddressOp::ShiftAdd3),
+        (0x33, 0x20, 7) => basic(AndNot, register),
+        (0x33, 0x20, 6) => basic(OrNot, register),
+        (0x33, 0x20, 4) => basic(XorNot, register),
+        (0x33, 0x05, 4) => basic(Min, register),
+        (0x33, 0x05, 5) => basic(Minu, register),
+        (0x33, 0x05, 6) => basic(Max, register),
+        (0x33, 0x05, 7) => basic(Maxu, register),
+        (0x33, 0x30, 1) => basic(RotateLeft, register),
+        (0x33, 0x30, 5) => basic(RotateRight, register),
+        (0x33, 0x04, 4) if rs2 == 0 => basic(ZeroExtendHalf, none),
+        (0x33, 0x14, 1) => bit(SingleBitOp::Set, register),
+        (0x33, 0x24, 1) => bit(SingleBitOp::Clear, register),
+        (0x33, 0x34, 1) => bit(SingleBitOp::Invert, register),
+        (0x33, 0x24, 5) => bit(SingleBitOp::Extract, register),
         (0x13, 0x30, 1) => match rs2 {
-            0 => integer(CountLeadingZeros, none),
-            1 => integer(CountTrailingZeros, none),
-            2 => integer(PopCount, none),
-            4 => integer(SignExtendByte, none),
-            5 => integer(SignExtendHalf, none),
+            0 => basic(CountLeadingZeros, none),
+            1 => basic(CountTrailingZeros, none),
+            2 => basic(PopCount, none),
+            4 => basic(SignExtendByte, none),
+            5 => basic(SignExtendHalf, none),
             _ => None,
         },
-        (0x13, 0x14, 1) => integer(BitSet, shamt),
-        (0x13, 0x24, 1) => integer(BitClear, shamt),
-        (0x13, 0x34, 1) => integer(BitInvert, shamt),
-        (0x13, 0x24, 5) => integer(BitExtract, shamt),
-        (0x13, 0x30, 5) => integer(RotateRight, shamt),
-        (0x13, 0x14, 5) if rs2 == 7 => integer(OrCombineBytes, none),
-        (0x13, 0x34, 5) if rs2 == 0x18 => integer(ByteReverse, none),
-        (0x73, _, 1..=3 | 5..=7) => Some(Extension::Csr {
-            op: match funct3 & 3 {
-                1 => CsrOp::Write,
-                2 => CsrOp::Set,
-                _ => CsrOp::Clear,
-            },
-            dest,
-            source: if funct3 & 4 == 0 {
-                Operand::Register(left)
-            } else {
-                Operand::Immediate(u32::from(left))
-            },
-            csr: csr(word),
-        }),
+        (0x13, 0x14, 1) => bit(SingleBitOp::Set, shamt),
+        (0x13, 0x24, 1) => bit(SingleBitOp::Clear, shamt),
+        (0x13, 0x34, 1) => bit(SingleBitOp::Invert, shamt),
+        (0x13, 0x24, 5) => bit(SingleBitOp::Extract, shamt),
+        (0x13, 0x30, 5) => basic(RotateRight, shamt),
+        (0x13, 0x14, 5) if rs2 == 7 => basic(OrCombineBytes, none),
+        (0x13, 0x34, 5) if rs2 == 0x18 => basic(ByteReverse, none),
+        (0x73, _, 1..=3 | 5..=7) => Some((
+            Instruction::Zicsr(Csr {
+                op: match funct3 & 3 {
+                    1 => CsrOp::Write,
+                    2 => CsrOp::Set,
+                    _ => CsrOp::Clear,
+                },
+                dest,
+                source: if funct3 & 4 == 0 {
+                    Operand::Register(left)
+                } else {
+                    Operand::Immediate(u32::from(left))
+                },
+                csr: csr(word),
+            }),
+            Extensions::ZICSR,
+        )),
         _ => None,
     }
 }
@@ -392,114 +493,119 @@ pub fn register_name(register: u8) -> &'static str {
     ABI[register as usize]
 }
 
-impl fmt::Display for Extension {
+/// `mnemonic dest, left[, right]`: an integer form's text; a unary
+/// operation prints no right operand.
+fn integer(
+    f: &mut fmt::Formatter<'_>,
+    mnemonic: &str,
+    unary: bool,
+    dest: u8,
+    left: u8,
+    right: Operand,
+) -> fmt::Result {
+    write!(
+        f,
+        "{mnemonic} {}, {}",
+        register_name(dest),
+        register_name(left)
+    )?;
+    match right {
+        _ if unary => Ok(()),
+        Operand::Register(r) => write!(f, ", {}", register_name(r)),
+        Operand::Immediate(v) => write!(f, ", {v}"),
+    }
+}
+
+impl fmt::Display for Integer<AddressOp> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mnemonic = match self.op {
+            AddressOp::ShiftAdd1 => "sh1add",
+            AddressOp::ShiftAdd2 => "sh2add",
+            AddressOp::ShiftAdd3 => "sh3add",
+        };
+        integer(f, mnemonic, false, self.dest, self.left, self.right)
+    }
+}
+
+impl fmt::Display for Integer<BasicOp> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        use BasicOp::*;
+        let immediate = matches!(self.right, Operand::Immediate(_));
+        let (mnemonic, unary) = match self.op {
+            AndNot => ("andn", false),
+            OrNot => ("orn", false),
+            XorNot => ("xnor", false),
+            Min => ("min", false),
+            Minu => ("minu", false),
+            Max => ("max", false),
+            Maxu => ("maxu", false),
+            RotateLeft => ("rol", false),
+            RotateRight if immediate => ("rori", false),
+            RotateRight => ("ror", false),
+            CountLeadingZeros => ("clz", true),
+            CountTrailingZeros => ("ctz", true),
+            PopCount => ("cpop", true),
+            SignExtendByte => ("sext.b", true),
+            SignExtendHalf => ("sext.h", true),
+            ZeroExtendHalf => ("zext.h", true),
+            OrCombineBytes => ("orc.b", true),
+            ByteReverse => ("rev8", true),
+        };
+        integer(f, mnemonic, unary, self.dest, self.left, self.right)
+    }
+}
+
+impl fmt::Display for Integer<SingleBitOp> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let immediate = matches!(self.right, Operand::Immediate(_));
+        let mnemonic = match (self.op, immediate) {
+            (SingleBitOp::Set, true) => "bseti",
+            (SingleBitOp::Set, false) => "bset",
+            (SingleBitOp::Clear, true) => "bclri",
+            (SingleBitOp::Clear, false) => "bclr",
+            (SingleBitOp::Invert, true) => "binvi",
+            (SingleBitOp::Invert, false) => "binv",
+            (SingleBitOp::Extract, true) => "bexti",
+            (SingleBitOp::Extract, false) => "bext",
+        };
+        integer(f, mnemonic, false, self.dest, self.left, self.right)
+    }
+}
+
+impl fmt::Display for Csr {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Self {
+            op,
+            dest,
+            source,
+            csr,
+        } = *self;
+        let mnemonic = match op {
+            CsrOp::Write => "csrrw",
+            CsrOp::Set => "csrrs",
+            CsrOp::Clear => "csrrc",
+        };
+        match source {
+            Operand::Register(r) => write!(
+                f,
+                "{mnemonic} {}, {csr:#x}, {}",
+                register_name(dest),
+                register_name(r)
+            ),
+            Operand::Immediate(v) => {
+                write!(f, "{mnemonic}i {}, {csr:#x}, {v}", register_name(dest))
+            }
+        }
+    }
+}
+
+impl fmt::Display for Stack {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match *self {
-            Extension::Integer {
-                op,
-                dest,
-                left,
-                right,
-            } => {
-                use IntegerOp::*;
-                let immediate = matches!(right, Operand::Immediate(_));
-                let (mnemonic, unary) = match op {
-                    ZeroExtendByte => ("zext.b", true),
-                    ZeroExtendHalf => ("zext.h", true),
-                    Xor => ("not", true),
-                    Mul => ("mul", false),
-                    ShiftAdd1 => ("sh1add", false),
-                    ShiftAdd2 => ("sh2add", false),
-                    ShiftAdd3 => ("sh3add", false),
-                    AndNot => ("andn", false),
-                    OrNot => ("orn", false),
-                    XorNot => ("xnor", false),
-                    Min => ("min", false),
-                    Minu => ("minu", false),
-                    Max => ("max", false),
-                    Maxu => ("maxu", false),
-                    RotateLeft => ("rol", false),
-                    RotateRight if immediate => ("rori", false),
-                    RotateRight => ("ror", false),
-                    CountLeadingZeros => ("clz", true),
-                    CountTrailingZeros => ("ctz", true),
-                    PopCount => ("cpop", true),
-                    SignExtendByte => ("sext.b", true),
-                    SignExtendHalf => ("sext.h", true),
-                    OrCombineBytes => ("orc.b", true),
-                    ByteReverse => ("rev8", true),
-                    BitSet if immediate => ("bseti", false),
-                    BitSet => ("bset", false),
-                    BitClear if immediate => ("bclri", false),
-                    BitClear => ("bclr", false),
-                    BitInvert if immediate => ("binvi", false),
-                    BitInvert => ("binv", false),
-                    BitExtract if immediate => ("bexti", false),
-                    BitExtract => ("bext", false),
-                };
-                write!(
-                    f,
-                    "{mnemonic} {}, {}",
-                    register_name(dest),
-                    register_name(left)
-                )?;
-                match right {
-                    _ if unary => Ok(()),
-                    Operand::Register(r) => write!(f, ", {}", register_name(r)),
-                    Operand::Immediate(v) => write!(f, ", {v}"),
-                }
-            }
-            Extension::Csr {
-                op,
-                dest,
-                source,
-                csr,
-            } => {
-                let mnemonic = match op {
-                    CsrOp::Write => "csrrw",
-                    CsrOp::Set => "csrrs",
-                    CsrOp::Clear => "csrrc",
-                };
-                match source {
-                    Operand::Register(r) => {
-                        write!(
-                            f,
-                            "{mnemonic} {}, {csr:#x}, {}",
-                            register_name(dest),
-                            register_name(r)
-                        )
-                    }
-                    Operand::Immediate(v) => {
-                        write!(f, "{mnemonic}i {}, {csr:#x}, {v}", register_name(dest))
-                    }
-                }
-            }
-            Extension::Memory {
-                load,
-                register,
-                base,
-                offset,
-                width,
-                signed,
-            } => {
-                let kind = match (load, width, signed) {
-                    (true, 1, _) => "c.lbu",
-                    (true, _, false) => "c.lhu",
-                    (true, _, true) => "c.lh",
-                    (false, 1, _) => "c.sb",
-                    (false, ..) => "c.sh",
-                };
-                write!(
-                    f,
-                    "{kind} {}, {offset}({})",
-                    register_name(register),
-                    register_name(base)
-                )
-            }
-            Extension::Push { list, adjustment } => {
+            Stack::Push { list, adjustment } => {
                 write!(f, "cm.push {}, -{adjustment}", list.name())
             }
-            Extension::Pop {
+            Stack::Pop {
                 list,
                 adjustment,
                 ret,
@@ -511,22 +617,18 @@ impl fmt::Display for Extension {
                 };
                 write!(f, "{kind} {}, {adjustment}", list.name())
             }
-            Extension::MoveToSaved { first, second } => {
-                write!(
-                    f,
-                    "cm.mvsa01 {}, {}",
-                    register_name(first),
-                    register_name(second)
-                )
-            }
-            Extension::MoveFromSaved { first, second } => {
-                write!(
-                    f,
-                    "cm.mva01s {}, {}",
-                    register_name(first),
-                    register_name(second)
-                )
-            }
+            Stack::MoveToSaved { first, second } => write!(
+                f,
+                "cm.mvsa01 {}, {}",
+                register_name(first),
+                register_name(second)
+            ),
+            Stack::MoveFromSaved { first, second } => write!(
+                f,
+                "cm.mva01s {}, {}",
+                register_name(first),
+                register_name(second)
+            ),
         }
     }
 }

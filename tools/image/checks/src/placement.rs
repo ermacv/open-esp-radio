@@ -343,7 +343,7 @@ fn audit_stack_swap_entries(
     symbols: &BTreeMap<&str, u64>,
     entries: &[Symbols],
 ) -> Result<()> {
-    use oer_tools_analysis_riscv_decode::{CsrOp, Extension, Extensions, Instruction, Operand};
+    use oer_tools_analysis_riscv_decode::{Csr, CsrOp, Extensions, Instruction, Operand};
     const SP: u8 = 2;
     const MSCRATCH: u16 = 0x340;
     for name in entries.iter().flat_map(Symbols::names) {
@@ -363,7 +363,7 @@ fn audit_stack_swap_entries(
             .ok_or_else(|| format!("the code has no instruction for `{name}`"))?;
         let swaps = matches!(
             instruction,
-            Instruction::Extension(Extension::Csr {
+            Instruction::Zicsr(Csr {
                 op: CsrOp::Write,
                 dest: SP,
                 source: Operand::Register(SP),
