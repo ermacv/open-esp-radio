@@ -6,9 +6,7 @@
 //! same extensions, except for the differences `expected` names. Field values
 //! are covered by the unit tests; this checks the accepted encoding space.
 //!
-//! Run this exhaustive check explicitly with
-//! `cargo test -p oer-tools-analysis-riscv-decode --test llvm_reference -- --ignored`.
-//! It uses only the pinned toolchain's llvm-tools component, with no
+//! It runs with the crate's tests (a few seconds). It uses only the pinned toolchain's llvm-tools component, with no
 //! environment override, and hands it the probes through a pipe: no file is
 //! written.
 #![cfg_attr(
@@ -142,9 +140,8 @@ fn disassemble(code: &[u8], slot: usize) -> Vec<Option<String>> {
 }
 
 fn llvm_decodes(text: &Option<String>) -> bool {
-    text.as_deref().is_some_and(|text| {
-        !text.is_empty() && !text.starts_with("<unknown>") && !text.starts_with("c.unimp")
-    })
+    text.as_deref()
+        .is_some_and(|text| !text.is_empty() && !text.starts_with("<unknown>"))
 }
 
 /// Why the decoder and LLVM may disagree about `encoding`, given whether the
@@ -158,7 +155,9 @@ fn expected(encoding: u32, compressed: bool, decoded: bool) -> Option<&'static s
     }
     let (major, funct3) = (encoding & 0x7f, (encoding >> 12) & 7);
     match (major, funct3, decoded) {
-        (0x73, _, false) => Some("Zicsr and privileged instructions are outside Extensions::ALL"),
+        (0x73, _, false) => {
+            Some("privileged instructions (mret, wfi, sret, sfence.vma) are not decoded")
+        }
         (0x0f, 1, false) => Some("Zifencei is outside Extensions::ALL"),
         (0x0f, 0, true) => Some(
             "FENCE with nonzero rd, rs1 or a reserved fm: base implementations ignore \
@@ -201,7 +200,6 @@ fn compare(encodings: &[u32], compressed: bool, unexpected: &mut Vec<String>) {
 }
 
 #[test]
-#[ignore = "exhaustive encoding-space comparison; run explicitly"]
 fn the_accepted_encodings_are_llvm_s() {
     let mut unexpected = Vec::new();
     let halves: Vec<u32> = (0..=u16::MAX)

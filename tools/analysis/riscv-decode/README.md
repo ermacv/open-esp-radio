@@ -55,13 +55,14 @@ consumers read the typed instruction.
 The `llvm_reference` test checks the accepted encoding space against the
 `llvm-objdump` of the pinned toolchain's `llvm-tools`: every 16-bit encoding,
 and every major opcode, `funct3` and bits 31:20 with sampled register fields.
-It compares which encodings decode, not their text, so a Zcb form printed
-as its operation reads as before. It names the expected differences: Zicsr, Zifencei and privileged instructions
-are outside `Extensions::ALL`, FENCE decodes with the reserved `rd`, `rs1` and
+It runs with the crate's tests, in a few seconds. It compares which encodings
+decode, not their text, so a Zcb form printed as its operation reads as
+before. It names the expected differences: Zifencei is outside
+`Extensions::ALL`, privileged instructions (`mret`, `wfi`, …) are not decoded,
+FENCE decodes with the reserved `rd`, `rs1` and
 `fm` values base implementations ignore, and `cm.mvsa01` with equal registers
 is reserved.
 
 ```console
 cargo test -p oer-tools-analysis-riscv-decode
-cargo test -p oer-tools-analysis-riscv-decode --test llvm_reference -- --ignored
 ```
