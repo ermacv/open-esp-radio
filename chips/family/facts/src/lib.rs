@@ -1,6 +1,6 @@
 //! The facts of the Espressif chips, in one layered model.
 //!
-//! Each fact has one layer (README): the ISA of the harts
+//! Each fact has one layer (README): the Rust target of the firmware
 //! (`chips/family/facts/layers/isa/`), the family
 //! (`chips/family/facts/layers/family.toml`), the chip
 //! (`chips/<id>/facts/chip.toml`), the module that carries it
@@ -95,6 +95,24 @@ pub fn chip_file(id: &str) -> String {
     format!("{}/chip.toml", platform_dir(id))
 }
 
+/// The single-letter extensions of an RV32 ISA string in the standard's
+/// naming (`rv32` and the base `i`, single letters, then `_`-separated
+/// multi-letter extensions, each a lowercase letter and lowercase letters or
+/// digits); none for a string of another form.
+fn single_letter_extensions(isa: &str) -> Option<&str> {
+    let mut parts = isa.split('_');
+    let letters = parts.next()?.strip_prefix("rv32")?;
+    let single = letters.starts_with('i') && letters.chars().all(|c| c.is_ascii_lowercase());
+    let multi = parts.all(|name| {
+        name.starts_with(|c: char| c.is_ascii_lowercase())
+            && name.len() > 1
+            && name
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
+    });
+    (single && multi).then_some(letters)
+}
+
 /// A chip or family identifier: a lowercase ASCII letter, then lowercase
 /// letters, digits or hyphens.
 pub fn valid_identifier(id: &str) -> bool {
@@ -145,9 +163,12 @@ pub struct Facts {
     /// The family whose shared code the chip uses: a `family` package
     /// declaring this id builds for, and may be used by, every chip of it.
     pub family: String,
-    /// The ISA of the chip's harts, such as `rv32imafc`.
+    /// The ISA of the chip's harts in the standard's naming, such as
+    /// `rv32imafc_zicsr_zifencei`: the RV32I base, its single-letter
+    /// extensions and its multi-letter ones, each after `_`.
     pub isa: String,
-    /// The Rust target triple of its firmware: the ISA's.
+    /// The Rust target triple of its firmware: a bare-metal RV32 target
+    /// whose single-letter extensions the harts' ISA holds.
     pub rust_target: String,
     /// How the chip's images start: [`Boot::Staged`].
     pub boot: Boot,
@@ -458,13 +479,17 @@ impl Facts {
         if !valid_identifier(&self.family) {
             return Err(format!("names invalid family `{}`", self.family).into());
         }
+        let Some(harts) = single_letter_extensions(&self.isa) else {
+            return Err(format!("names invalid ISA `{}`", self.isa).into());
+        };
         let target = self
-            .isa
-            .strip_prefix("rv32i")
-            .map(|extensions| format!("riscv32i{extensions}-unknown-none-elf"));
-        if target.as_deref() != Some(self.rust_target.as_str()) {
+            .rust_target
+            .strip_prefix("riscv32")
+            .and_then(|rest| rest.strip_suffix("-unknown-none-elf"))
+            .filter(|letters| letters.starts_with('i'));
+        if !target.is_some_and(|letters| letters.chars().all(|letter| harts.contains(letter))) {
             return Err(format!(
-                "Rust target `{}` is not the bare-metal target of ISA `{}`",
+                "Rust target `{}` is no bare-metal RV32 target within ISA `{}`",
                 self.rust_target, self.isa
             )
             .into());
@@ -1032,11 +1057,43 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn the_rust_target_is_the_isa_s() {
-        let wrong = CHIP.replace("riscv32imac-unknown", "riscv32imafc-unknown");
-        let error = facts(&wrong).expect_err("another ISA's target");
-        assert!(error.to_string().contains("ISA `rv32imac`"), "{error}");
+    fn the_rust_target_is_within_the_harts_isa() {
         assert!(facts(CHIP).is_ok());
+        let wider = CHIP.replace("'rv32imac'", "'rv32imafc_zicsr_zifencei'");
+        assert!(
+            facts(&wider).is_ok(),
+            "the harts may hold more than the target"
+        );
+        let smaller = CHIP.replace("riscv32imac-unknown", "riscv32imc-unknown");
+        assert!(facts(&smaller).is_ok(), "a target may build for less");
+        for (target, why) in [
+            (
+                "riscv32imafc-unknown-none-elf",
+                "a target extension the harts lack",
+            ),
+            ("riscv32imac-unknown-linux-gnu", "not bare metal"),
+            ("riscv64imac-unknown-none-elf", "not RV32"),
+            ("riscv32mac-unknown-none-elf", "no base"),
+        ] {
+            let wrong = CHIP.replace("riscv32imac-unknown-none-elf", target);
+            let error = facts(&wrong).expect_err(why);
+            assert!(
+                error.to_string().contains("within ISA `rv32imac`"),
+                "{why}: {error}"
+            );
+        }
+        for isa in [
+            "rv64imac",
+            "rv32mac",
+            "rv32iMac",
+            "rv32imac_",
+            "rv32imac_z",
+            "rv32imac_Zicsr",
+        ] {
+            let wrong = CHIP.replace("'rv32imac'", &format!("'{isa}'"));
+            let error = facts(&wrong).expect_err(isa);
+            assert!(error.to_string().contains("invalid ISA"), "{isa}: {error}");
+        }
     }
 
     #[test]

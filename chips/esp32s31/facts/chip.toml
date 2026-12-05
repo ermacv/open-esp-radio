@@ -1,5 +1,6 @@
 # The chip layer of the ESP32-S31's facts: what host tools cannot derive from
-# the chip id. It extends the ISA of its harts and the Espressif family; its
+# the chip id. It extends the Rust target of its firmware and the Espressif
+# family; its
 # ROM layer (rom-<revision>.toml), module and board (modules/, boards/)
 # extend it. Paths follow the id by
 # convention, such as registers/<id>.
@@ -7,6 +8,13 @@ schema = 2
 id = "esp32s31"
 extends = ["../../family/facts/layers/isa/rv32imafc.toml", "../../family/facts/layers/family.toml"]
 espflash-chip = "esp32s31"
+
+# The ISA of the harts: only what a source names. Zba, Zbb, Zbs, Zcb and Zcmp
+# enter with a source for the hart (the vendor's document, or a stand run
+# that executes one instruction of each).
+# SOURCE: the pinned ROM ELF (`rom-rev0.toml`), `Tag_RISCV_arch` of its
+# `.riscv.attributes`: `rv32i2p1_m2p0_a2p1_f2p2_c2p0_zicsr2p0_zifencei2p0`.
+isa = "rv32imafc_zicsr_zifencei"
 revisions = ["rev0"]
 
 # Current startup policy: keep the XTAL frequency used after the bootloader.
