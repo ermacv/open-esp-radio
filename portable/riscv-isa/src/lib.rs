@@ -412,6 +412,39 @@ mod tests {
     }
 
     #[test]
+    fn a_multi_letter_name_s_own_digits_and_p_are_not_its_version() {
+        fn first(string: &str) -> Extension<'_> {
+            Isa::parse(string)
+                .unwrap()
+                .extensions()
+                .next()
+                .unwrap()
+                .unwrap()
+        }
+        // A name ending in `p` with a major version: the `p` is the name's.
+        let zfoop = first("rv32i_zfoop1");
+        assert_eq!(
+            (zfoop.name, zfoop.version),
+            (
+                "zfoop",
+                Some(Version {
+                    major: 1,
+                    minor: None
+                })
+            )
+        );
+        // Digits then `p` and no minor: no version, the whole word a name,
+        // as the digits inside `zve32x`.
+        let zfoo2p = first("rv32i_zfoo2p");
+        assert_eq!((zfoo2p.name, zfoo2p.version), ("zfoo2p", None));
+        assert_eq!(first("rv32i_zve32x").name, "zve32x");
+        // The shortest multi-letter name has two letters (Zk).
+        let isa = Isa::parse("rv32i_zk").unwrap();
+        assert!(isa.holds("zk"));
+        assert_eq!(Isa::parse("rv32i_z"), Err(IsaError::MultiLetterName));
+    }
+
+    #[test]
     fn a_string_without_versions_is_read_letter_by_letter() {
         // The S31 facts' `isa`.
         let isa = Isa::parse("rv32imafc_zicsr_zifencei_zba_zbb_zbs_zcb_zcmp_zcmt").unwrap();
