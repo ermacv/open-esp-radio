@@ -4,7 +4,7 @@
 
 use super::{
     Attempt, Bus, Called, Contents, End, Inst, Layout, Loaded, Machine, Memory, Reg, Registers,
-    Segment, SentinelHeld, Stop, Stored, Width,
+    Repeat, Segment, SentinelHeld, Stop, Stored, Width,
 };
 use rv_asm::{AmoOp, AmoOrdering, Fence, FenceSet, Imm, Xlen};
 
@@ -72,7 +72,7 @@ fn memory(code: Vec<u8>, data: Vec<u8>) -> Memory {
 struct NoBus;
 
 impl Bus for NoBus {
-    fn load(&mut self, _: u32, _: Width, _: u32) -> Loaded {
+    fn load(&mut self, _: u32, _: Width, _: u32, _: Repeat) -> Loaded {
         Loaded::NotMine
     }
     fn store(&mut self, _: u32, _: Width, _: u32, _: u32) -> Stored {
@@ -1708,11 +1708,14 @@ struct Device {
     refuse: bool,
     stores: Vec<(u32, Width, u32, u32)>,
     loads: Vec<(u32, Width, u32)>,
+    repeats: Vec<Repeat>,
+    /// Answers taken from the end before `value`.
+    answers: Vec<u32>,
     calls: Vec<(u32, Option<u32>)>,
 }
 
 impl Bus for Device {
-    fn load(&mut self, address: u32, width: Width, pc: u32) -> Loaded {
+    fn load(&mut self, address: u32, width: Width, pc: u32, repeat: Repeat) -> Loaded {
         if address & 0xf000_0000 != DEVICE {
             return Loaded::NotMine;
         }
@@ -1720,6 +1723,10 @@ impl Bus for Device {
             return Loaded::Refused;
         }
         self.loads.push((address, width, pc));
+        self.repeats.push(repeat);
+        if let Some(next) = self.answers.pop() {
+            return Loaded::Value(next);
+        }
         Loaded::Value(self.value)
     }
     fn store(&mut self, address: u32, width: Width, value: u32, pc: u32) -> Stored {
@@ -1962,5 +1969,190 @@ fn the_widths_are_their_bytes() {
     assert_eq!(
         [Width::Byte, Width::Half, Width::Word].map(Width::bytes),
         [1, 2, 4]
+    );
+}
+
+/// The repeats a program's bus loads were given, its device answering
+/// `answers` in order and then `value`.
+fn repeats(program: &[Inst], set: &[(Reg, u32)], answers: &[u32], value: u32) -> Vec<Repeat> {
+    let mut device = Device {
+        value,
+        answers: answers.iter().rev().copied().collect(),
+        ..Device::default()
+    };
+    returned(run_bytes(
+        encode(program),
+        vec![0; 4],
+        &[(A1, DEVICE), (S0, DATA)]
+            .iter()
+            .chain(set)
+            .copied()
+            .collect::<Vec<_>>(),
+        &mut device,
+    ));
+    device.repeats
+}
+
+const C: Repeat = Repeat::Changed;
+const U: Repeat = Repeat::Unchanged;
+
+/// `lw a0, 0(a1)`: the device's status word.
+const STATUS: Inst = Inst::Lw {
+    offset: imm(0),
+    dest: A0,
+    base: A1,
+};
+
+#[test]
+fn a_wait_loop_s_reads_are_unchanged_from_their_second_arrival() {
+    // 1: lw a0, 0(a1); bne a0, zero, 1b; ret: busy three reads, then idle.
+    let wait = [
+        STATUS,
+        Inst::Bne {
+            offset: imm(-4),
+            src1: A0,
+            src2: Reg::ZERO,
+        },
+        RET,
+    ];
+    // The first arrival has none before it; the second differs from it
+    // only in a0, the read's own destination, which is left out.
+    assert_eq!(repeats(&wait, &[], &[1, 1, 1], 0), [C, U, U, U]);
+}
+
+#[test]
+fn a_counted_loop_s_reads_are_changed() {
+    // 1: lw a0, 0(a1); addi a2, a2, -1; bne a2, zero, 1b: eight reads to
+    // average, the counter moves between them.
+    let counted = [
+        STATUS,
+        Inst::Addi {
+            imm: imm(-1),
+            dest: A2,
+            src1: A2,
+        },
+        Inst::Bne {
+            offset: imm(-8),
+            src1: A2,
+            src2: Reg::ZERO,
+        },
+        RET,
+    ];
+    assert_eq!(repeats(&counted, &[(A2, 8)], &[], 5), [C; 8]);
+}
+
+#[test]
+fn a_store_or_a_call_between_two_reads_makes_the_second_changed() {
+    // 1: lw a0, 0(a1); sw a0, 0(s0); bne a0, zero, 1b: the store is to
+    // memory, not to the device, and still breaks the repeat.
+    let stored = [
+        STATUS,
+        Inst::Sw {
+            offset: imm(0),
+            src: A0,
+            base: S0,
+        },
+        Inst::Bne {
+            offset: imm(-8),
+            src1: A0,
+            src2: Reg::ZERO,
+        },
+        RET,
+    ];
+    assert_eq!(repeats(&stored, &[], &[1, 1, 1], 0), [C; 4]);
+    // 1: lw a0, 0(a1); jal t1, 2f; 2: bne a0, zero, 1b: a jump that
+    // links is a call, though it lands on the next instruction.
+    let called = [
+        STATUS,
+        Inst::Jal {
+            offset: imm(4),
+            dest: T1,
+        },
+        Inst::Bne {
+            offset: imm(-8),
+            src1: A0,
+            src2: Reg::ZERO,
+        },
+        RET,
+    ];
+    assert_eq!(repeats(&called, &[], &[1, 1, 1], 0), [C; 4]);
+    // The same loop with a jump that links nothing: the reads repeat.
+    let jumped = [
+        STATUS,
+        Inst::Jal {
+            offset: imm(4),
+            dest: Reg::ZERO,
+        },
+        Inst::Bne {
+            offset: imm(-8),
+            src1: A0,
+            src2: Reg::ZERO,
+        },
+        RET,
+    ];
+    assert_eq!(repeats(&jumped, &[], &[1, 1, 1], 0), [C, U, U, U]);
+}
+
+#[test]
+fn a_read_whose_address_moves_is_changed() {
+    // 1: lw a1, 0(a1); bne a1, a2, 1b: the destination is the base, so the
+    // registers but the destination agree; the address does not.
+    let chase = [
+        Inst::Lw {
+            offset: imm(0),
+            dest: A1,
+            base: A1,
+        },
+        Inst::Bne {
+            offset: imm(-4),
+            src1: A1,
+            src2: A2,
+        },
+        RET,
+    ];
+    assert_eq!(
+        repeats(
+            &chase,
+            &[(A2, DEVICE + 12)],
+            &[DEVICE + 4, DEVICE + 8],
+            DEVICE + 12
+        ),
+        [C, C, C]
+    );
+    // The same read of one address stays a repeat.
+    assert_eq!(
+        repeats(
+            &chase,
+            &[(A2, DEVICE + 4)],
+            &[DEVICE, DEVICE, DEVICE],
+            DEVICE + 4
+        ),
+        [C, U, U, U]
+    );
+}
+
+#[test]
+fn two_reads_of_one_loop_are_compared_each_with_its_own_last_arrival() {
+    // 1: lw a0, 0(a1); lw a2, 4(a1); bne a0, zero, 1b.
+    let two = [
+        STATUS,
+        Inst::Lw {
+            offset: imm(4),
+            dest: A2,
+            base: A1,
+        },
+        Inst::Bne {
+            offset: imm(-8),
+            src1: A0,
+            src2: Reg::ZERO,
+        },
+        RET,
+    ];
+    // Answers in order: status, other, status, other, then 0 for both. The
+    // status read's second arrival differs in a2, which the other read
+    // wrote; the last other read differs in a0, which went from 1 to 0.
+    assert_eq!(
+        repeats(&two, &[], &[1, 7, 1, 7, 1, 7], 0),
+        [C, C, C, U, U, U, U, C]
     );
 }

@@ -22,6 +22,13 @@ space and apart; it refuses any other layout with a `Layout`. Each segment's
 
 A load or store at an address no segment holds goes to the bus with its
 width, its address and the program counter of the instruction that makes it.
+A load also says whether it repeats one that changed nothing (`Repeat`): its
+instruction is reached with the same address and registers as at its
+previous arrival, but for its own destination, with no store (to the bus or
+to a segment) and no call (a jump that links) between. Only the device's
+answer can end such a loop; a counted loop moves its counter, and its loads
+are `Changed`. The machine decides this itself, since the bus does not see
+stores to segments.
 The bus answers with the value, with "not mine" (the run stops as
 `Unmapped`) or with a refusal of the width (`BusRefused`). An access that
 starts in a segment and runs past its end stops at the first address past it.
@@ -62,4 +69,5 @@ by rv-asm (a dev-dependency), two-byte forms as the C extension's table gives
 them, over buses held in memory. They cover each operation at its edges,
 each load's extension, each store's width, each branch both ways, the links
 of `jal`, `jalr` and their compressed forms, the bus's loads, stores and calls,
-and every `Stop`.
+every `Stop`, and `Repeat` on a wait loop, a counted loop, a loop with a store
+or a call, a read whose address moves, and two reads in one loop.

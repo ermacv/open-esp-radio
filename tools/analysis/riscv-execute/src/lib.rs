@@ -30,7 +30,8 @@ pub use memory::{Contents, Layout, Memory, Segment};
 pub use oer_tools_analysis_riscv_decode::{Inst, Reg};
 
 use memory::Fault;
-use oer_tools_analysis_riscv_decode::{Extensions, Instruction, decode};
+use oer_tools_analysis_riscv_decode::{Extensions, Imm, Instruction, decode};
+use std::collections::BTreeMap;
 
 /// The width of an access.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -99,11 +100,26 @@ pub enum Called {
     NotTaken,
 }
 
+/// Whether a load to the bus repeats one that changed nothing.
+///
+/// A load is `Unchanged` when its instruction is reached again with the
+/// same address and the same registers as at its previous arrival, but for
+/// its own destination, and with no store (to the bus or to a segment) and
+/// no call (a jump that links) between the two. Only the device's answer
+/// can end such a loop; a counted loop moves its counter, and its loads are
+/// `Changed`. The first arrival at a load is `Changed`.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Repeat {
+    Changed,
+    Unchanged,
+}
+
 /// What the machine reaches outside its own memory: every address no
 /// segment holds, and each transfer of control, which it may take.
 pub trait Bus {
-    /// A load of `width` at `address`, by the instruction at `pc`.
-    fn load(&mut self, address: u32, width: Width, pc: u32) -> Loaded;
+    /// A load of `width` at `address`, by the instruction at `pc`, and
+    /// whether it repeats one that changed nothing.
+    fn load(&mut self, address: u32, width: Width, pc: u32, repeat: Repeat) -> Loaded;
     /// A store of the low `width` bytes of `value` at `address`, by the
     /// instruction at `pc`.
     fn store(&mut self, address: u32, width: Width, value: u32, pc: u32) -> Stored;
@@ -205,6 +221,9 @@ pub struct Machine {
     registers: Registers,
     pc: u32,
     sentinel: u32,
+    /// Each bus load's last arrival since the last store or call: its
+    /// address and the registers but its destination.
+    arrivals: BTreeMap<u32, (u32, Registers)>,
 }
 
 impl Machine {
@@ -226,6 +245,7 @@ impl Machine {
             registers,
             pc: entry,
             sentinel,
+            arrivals: BTreeMap::new(),
         })
     }
 
@@ -325,7 +345,13 @@ impl Machine {
         }
     }
 
-    fn load(&self, address: u32, width: Width, bus: &mut impl Bus) -> Result<u32, Stop> {
+    fn load(
+        &mut self,
+        address: u32,
+        width: Width,
+        dest: Reg,
+        bus: &mut impl Bus,
+    ) -> Result<u32, Stop> {
         aligned(address, width, Attempt::Load)?;
         match self.memory.load(address, width) {
             Some(Ok(value)) => Ok(value),
@@ -338,7 +364,7 @@ impl Machine {
                 address,
                 attempt: Attempt::Load,
             }),
-            None => match bus.load(address, width, self.pc) {
+            None => match bus.load(address, width, self.pc, self.arrive(address, dest)) {
                 Loaded::Value(value) => Ok(value & width.mask()),
                 Loaded::NotMine => Err(Stop::Unmapped {
                     address,
@@ -357,6 +383,7 @@ impl Machine {
         bus: &mut impl Bus,
     ) -> Result<(), Stop> {
         aligned(address, width, Attempt::Store)?;
+        self.arrivals.clear();
         let value = value & width.mask();
         match self.memory.store(address, width, value) {
             Some(Ok(())) => Ok(()),
@@ -380,6 +407,22 @@ impl Machine {
         }
     }
 
+    /// Record the bus load's arrival at the program counter and say whether
+    /// it repeats the previous one unchanged.
+    fn arrive(&mut self, address: u32, dest: Reg) -> Repeat {
+        let mut registers = self.registers;
+        if let Some(place) = registers.0.get_mut(usize::from(dest.0))
+            && dest != Reg::ZERO
+        {
+            *place = None;
+        }
+        let arrival = (address, registers);
+        match self.arrivals.insert(self.pc, arrival) {
+            Some(previous) if previous == arrival => Repeat::Unchanged,
+            Some(_) | None => Repeat::Changed,
+        }
+    }
+
     /// A jump to `target` linking `next` into `link`: to the sentinel it
     /// ends the run; the bus may take it, and the run goes on at `ra`.
     fn transfer(
@@ -390,6 +433,9 @@ impl Machine {
         bus: &mut impl Bus,
     ) -> Result<(), Stop> {
         self.registers.set(link, next);
+        if link != Reg::ZERO {
+            self.arrivals.clear();
+        }
         if target == self.sentinel {
             self.pc = target;
             return Ok(());
@@ -401,20 +447,21 @@ impl Machine {
         Ok(())
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "one arm an instruction of the set, as the ISA lists them"
-    )]
+    /// One instruction of the set: control, an access, or a value.
     fn execute(&mut self, inst: Inst, next: u32, bus: &mut impl Bus) -> Result<(), Stop> {
         let pc = self.pc;
         // An instruction reads its sources before it writes: they are
         // read from the registers as they stood at its start.
         let registers = self.registers;
         let r = |register| registers.read(register);
-        let mut then = next;
-        match inst {
-            Inst::Lui { uimm, dest } => self.registers.set(dest, uimm.as_u32()),
-            Inst::Auipc { uimm, dest } => self.registers.set(dest, pc.wrapping_add(uimm.as_u32())),
+        let branch = |taken: bool, offset: Imm| {
+            if taken {
+                pc.wrapping_add(offset.as_u32())
+            } else {
+                next
+            }
+        };
+        let then = match inst {
             Inst::Jal { offset, dest } => {
                 return self.transfer(pc.wrapping_add(offset.as_u32()), dest, next, bus);
             }
@@ -422,215 +469,154 @@ impl Machine {
                 let target = r(base)?.wrapping_add(offset.as_u32()) & !1;
                 return self.transfer(target, dest, next, bus);
             }
-            Inst::Beq { offset, src1, src2 } => {
-                if r(src1)? == r(src2)? {
-                    then = pc.wrapping_add(offset.as_u32());
-                }
-            }
-            Inst::Bne { offset, src1, src2 } => {
-                if r(src1)? != r(src2)? {
-                    then = pc.wrapping_add(offset.as_u32());
-                }
-            }
+            Inst::Beq { offset, src1, src2 } => branch(r(src1)? == r(src2)?, offset),
+            Inst::Bne { offset, src1, src2 } => branch(r(src1)? != r(src2)?, offset),
             Inst::Blt { offset, src1, src2 } => {
-                if r(src1)?.cast_signed() < r(src2)?.cast_signed() {
-                    then = pc.wrapping_add(offset.as_u32());
-                }
+                branch(r(src1)?.cast_signed() < r(src2)?.cast_signed(), offset)
             }
             Inst::Bge { offset, src1, src2 } => {
-                if r(src1)?.cast_signed() >= r(src2)?.cast_signed() {
-                    then = pc.wrapping_add(offset.as_u32());
-                }
+                branch(r(src1)?.cast_signed() >= r(src2)?.cast_signed(), offset)
             }
-            Inst::Bltu { offset, src1, src2 } => {
-                if r(src1)? < r(src2)? {
-                    then = pc.wrapping_add(offset.as_u32());
-                }
-            }
-            Inst::Bgeu { offset, src1, src2 } => {
-                if r(src1)? >= r(src2)? {
-                    then = pc.wrapping_add(offset.as_u32());
-                }
-            }
-            Inst::Lb { offset, dest, base } => {
-                let address = r(base)?.wrapping_add(offset.as_u32());
-                let byte = self.load(address, Width::Byte, bus)?;
-                self.registers.set(dest, extend(byte, Width::Byte));
-            }
-            Inst::Lbu { offset, dest, base } => {
-                let address = r(base)?.wrapping_add(offset.as_u32());
-                let byte = self.load(address, Width::Byte, bus)?;
-                self.registers.set(dest, byte);
-            }
-            Inst::Lh { offset, dest, base } => {
-                let address = r(base)?.wrapping_add(offset.as_u32());
-                let half = self.load(address, Width::Half, bus)?;
-                self.registers.set(dest, extend(half, Width::Half));
-            }
-            Inst::Lhu { offset, dest, base } => {
-                let address = r(base)?.wrapping_add(offset.as_u32());
-                let half = self.load(address, Width::Half, bus)?;
-                self.registers.set(dest, half);
-            }
-            Inst::Lw { offset, dest, base } => {
-                let address = r(base)?.wrapping_add(offset.as_u32());
-                let word = self.load(address, Width::Word, bus)?;
-                self.registers.set(dest, word);
-            }
-            Inst::Sb { offset, src, base } => {
-                let address = r(base)?.wrapping_add(offset.as_u32());
-                let value = r(src)?;
-                self.store(address, Width::Byte, value, bus)?;
-            }
-            Inst::Sh { offset, src, base } => {
-                let address = r(base)?.wrapping_add(offset.as_u32());
-                let value = r(src)?;
-                self.store(address, Width::Half, value, bus)?;
-            }
-            Inst::Sw { offset, src, base } => {
-                let address = r(base)?.wrapping_add(offset.as_u32());
-                let value = r(src)?;
-                self.store(address, Width::Word, value, bus)?;
-            }
-            Inst::Addi { imm, dest, src1 } => {
-                let value = r(src1)?.wrapping_add(imm.as_u32());
-                self.registers.set(dest, value);
-            }
-            Inst::Slti { imm, dest, src1 } => {
-                let value = u32::from(r(src1)?.cast_signed() < imm.as_i32());
-                self.registers.set(dest, value);
-            }
-            Inst::Sltiu { imm, dest, src1 } => {
-                let value = u32::from(r(src1)? < imm.as_u32());
-                self.registers.set(dest, value);
-            }
-            Inst::Xori { imm, dest, src1 } => {
-                let value = r(src1)? ^ imm.as_u32();
-                self.registers.set(dest, value);
-            }
-            Inst::Ori { imm, dest, src1 } => {
-                let value = r(src1)? | imm.as_u32();
-                self.registers.set(dest, value);
-            }
-            Inst::Andi { imm, dest, src1 } => {
-                let value = r(src1)? & imm.as_u32();
-                self.registers.set(dest, value);
-            }
-            Inst::Slli { imm, dest, src1 } => {
-                let shift = shamt(inst, imm.as_u32())?;
-                let value = r(src1)? << shift;
-                self.registers.set(dest, value);
-            }
-            Inst::Srli { imm, dest, src1 } => {
-                let shift = shamt(inst, imm.as_u32())?;
-                let value = r(src1)? >> shift;
-                self.registers.set(dest, value);
-            }
-            Inst::Srai { imm, dest, src1 } => {
-                let shift = shamt(inst, imm.as_u32())?;
-                let value = (r(src1)?.cast_signed() >> shift).cast_unsigned();
-                self.registers.set(dest, value);
-            }
-            Inst::Add { dest, src1, src2 } => {
-                let value = r(src1)?.wrapping_add(r(src2)?);
-                self.registers.set(dest, value);
-            }
-            Inst::Sub { dest, src1, src2 } => {
-                let value = r(src1)?.wrapping_sub(r(src2)?);
-                self.registers.set(dest, value);
-            }
-            Inst::Sll { dest, src1, src2 } => {
-                let value = r(src1)?.wrapping_shl(r(src2)?);
-                self.registers.set(dest, value);
-            }
-            Inst::Slt { dest, src1, src2 } => {
-                let value = u32::from(r(src1)?.cast_signed() < r(src2)?.cast_signed());
-                self.registers.set(dest, value);
-            }
-            Inst::Sltu { dest, src1, src2 } => {
-                let value = u32::from(r(src1)? < r(src2)?);
-                self.registers.set(dest, value);
-            }
-            Inst::Xor { dest, src1, src2 } => {
-                let value = r(src1)? ^ r(src2)?;
-                self.registers.set(dest, value);
-            }
-            Inst::Srl { dest, src1, src2 } => {
-                let value = r(src1)?.wrapping_shr(r(src2)?);
-                self.registers.set(dest, value);
-            }
-            Inst::Sra { dest, src1, src2 } => {
-                let value = r(src1)?
-                    .cast_signed()
-                    .wrapping_shr(r(src2)?)
-                    .cast_unsigned();
-                self.registers.set(dest, value);
-            }
-            Inst::Or { dest, src1, src2 } => {
-                let value = r(src1)? | r(src2)?;
-                self.registers.set(dest, value);
-            }
-            Inst::And { dest, src1, src2 } => {
-                let value = r(src1)? & r(src2)?;
-                self.registers.set(dest, value);
-            }
-            Inst::Mul { dest, src1, src2 } => {
-                let value = r(src1)?.wrapping_mul(r(src2)?);
-                self.registers.set(dest, value);
-            }
-            Inst::Mulh { dest, src1, src2 } => {
-                let product = i64::from(r(src1)?.cast_signed())
-                    .wrapping_mul(i64::from(r(src2)?.cast_signed()));
-                self.registers.set(dest, high(product.cast_unsigned()));
-            }
-            Inst::Mulhsu { dest, src1, src2 } => {
-                let product = i64::from(r(src1)?.cast_signed()).wrapping_mul(i64::from(r(src2)?));
-                self.registers.set(dest, high(product.cast_unsigned()));
-            }
-            Inst::Mulhu { dest, src1, src2 } => {
-                let product = u64::from(r(src1)?).wrapping_mul(u64::from(r(src2)?));
-                self.registers.set(dest, high(product));
-            }
-            Inst::Div { dest, src1, src2 } => {
-                let (dividend, divisor) = (r(src1)?, r(src2)?);
-                // ISA, M: by zero all ones; MIN by -1 overflows to MIN.
-                let value = match divisor {
-                    0 => u32::MAX,
-                    _ => dividend
-                        .cast_signed()
-                        .checked_div(divisor.cast_signed())
-                        .map_or(dividend, i32::cast_unsigned),
+            Inst::Bltu { offset, src1, src2 } => branch(r(src1)? < r(src2)?, offset),
+            Inst::Bgeu { offset, src1, src2 } => branch(r(src1)? >= r(src2)?, offset),
+            Inst::Lb { offset, dest, base }
+            | Inst::Lbu { offset, dest, base }
+            | Inst::Lh { offset, dest, base }
+            | Inst::Lhu { offset, dest, base }
+            | Inst::Lw { offset, dest, base } => {
+                let (width, signed) = match inst {
+                    Inst::Lb { .. } => (Width::Byte, true),
+                    Inst::Lbu { .. } => (Width::Byte, false),
+                    Inst::Lh { .. } => (Width::Half, true),
+                    Inst::Lhu { .. } => (Width::Half, false),
+                    _ => (Width::Word, false),
                 };
+                let address = r(base)?.wrapping_add(offset.as_u32());
+                let value = self.load(address, width, dest, bus)?;
+                let value = if signed { extend(value, width) } else { value };
                 self.registers.set(dest, value);
+                next
             }
-            Inst::Divu { dest, src1, src2 } => {
-                let value = r(src1)?.checked_div(r(src2)?).unwrap_or(u32::MAX);
-                self.registers.set(dest, value);
-            }
-            Inst::Rem { dest, src1, src2 } => {
-                let (dividend, divisor) = (r(src1)?, r(src2)?);
-                // ISA, M: by zero the dividend; MIN by -1 leaves zero.
-                let value = match divisor {
-                    0 => dividend,
-                    _ => dividend
-                        .cast_signed()
-                        .checked_rem(divisor.cast_signed())
-                        .map_or(0, i32::cast_unsigned),
+            Inst::Sb { offset, src, base }
+            | Inst::Sh { offset, src, base }
+            | Inst::Sw { offset, src, base } => {
+                let width = match inst {
+                    Inst::Sb { .. } => Width::Byte,
+                    Inst::Sh { .. } => Width::Half,
+                    _ => Width::Word,
                 };
-                self.registers.set(dest, value);
-            }
-            Inst::Remu { dest, src1, src2 } => {
-                let dividend = r(src1)?;
-                let value = dividend.checked_rem(r(src2)?).unwrap_or(dividend);
-                self.registers.set(dest, value);
+                let address = r(base)?.wrapping_add(offset.as_u32());
+                let value = r(src)?;
+                self.store(address, width, value, bus)?;
+                next
             }
             // One hart, and its bus sees each access in program order.
-            Inst::Fence { .. } => {}
-            _ => return Err(Stop::Outside(inst)),
-        }
+            Inst::Fence { .. } => next,
+            _ => {
+                let (dest, value) = match integer(inst, pc, &registers)? {
+                    Some(result) => result,
+                    None => multiply(inst, &registers)?.ok_or(Stop::Outside(inst))?,
+                };
+                self.registers.set(dest, value);
+                next
+            }
+        };
         self.pc = then;
         Ok(())
     }
+}
+
+/// The value of an RV32I instruction that writes a register from
+/// registers and immediates: its destination and value; none for another.
+fn integer(inst: Inst, pc: u32, registers: &Registers) -> Result<Option<(Reg, u32)>, Stop> {
+    let r = |register| registers.read(register);
+    Ok(Some(match inst {
+        Inst::Lui { uimm, dest } => (dest, uimm.as_u32()),
+        Inst::Auipc { uimm, dest } => (dest, pc.wrapping_add(uimm.as_u32())),
+        Inst::Addi { imm, dest, src1 } => (dest, r(src1)?.wrapping_add(imm.as_u32())),
+        Inst::Slti { imm, dest, src1 } => (dest, u32::from(r(src1)?.cast_signed() < imm.as_i32())),
+        Inst::Sltiu { imm, dest, src1 } => (dest, u32::from(r(src1)? < imm.as_u32())),
+        Inst::Xori { imm, dest, src1 } => (dest, r(src1)? ^ imm.as_u32()),
+        Inst::Ori { imm, dest, src1 } => (dest, r(src1)? | imm.as_u32()),
+        Inst::Andi { imm, dest, src1 } => (dest, r(src1)? & imm.as_u32()),
+        Inst::Slli { imm, dest, src1 } => (dest, r(src1)? << shamt(inst, imm.as_u32())?),
+        Inst::Srli { imm, dest, src1 } => (dest, r(src1)? >> shamt(inst, imm.as_u32())?),
+        Inst::Srai { imm, dest, src1 } => {
+            let shift = shamt(inst, imm.as_u32())?;
+            (dest, (r(src1)?.cast_signed() >> shift).cast_unsigned())
+        }
+        Inst::Add { dest, src1, src2 } => (dest, r(src1)?.wrapping_add(r(src2)?)),
+        Inst::Sub { dest, src1, src2 } => (dest, r(src1)?.wrapping_sub(r(src2)?)),
+        Inst::Sll { dest, src1, src2 } => (dest, r(src1)?.wrapping_shl(r(src2)?)),
+        Inst::Slt { dest, src1, src2 } => (
+            dest,
+            u32::from(r(src1)?.cast_signed() < r(src2)?.cast_signed()),
+        ),
+        Inst::Sltu { dest, src1, src2 } => (dest, u32::from(r(src1)? < r(src2)?)),
+        Inst::Xor { dest, src1, src2 } => (dest, r(src1)? ^ r(src2)?),
+        Inst::Srl { dest, src1, src2 } => (dest, r(src1)?.wrapping_shr(r(src2)?)),
+        Inst::Sra { dest, src1, src2 } => {
+            let value = r(src1)?.cast_signed().wrapping_shr(r(src2)?);
+            (dest, value.cast_unsigned())
+        }
+        Inst::Or { dest, src1, src2 } => (dest, r(src1)? | r(src2)?),
+        Inst::And { dest, src1, src2 } => (dest, r(src1)? & r(src2)?),
+        _ => return Ok(None),
+    }))
+}
+
+/// The value of an M-extension instruction: its destination and value;
+/// none for another.
+fn multiply(inst: Inst, registers: &Registers) -> Result<Option<(Reg, u32)>, Stop> {
+    let r = |register| registers.read(register);
+    let signed = |register| r(register).map(|value| i64::from(value.cast_signed()));
+    Ok(Some(match inst {
+        Inst::Mul { dest, src1, src2 } => (dest, r(src1)?.wrapping_mul(r(src2)?)),
+        Inst::Mulh { dest, src1, src2 } => {
+            let product = signed(src1)?.wrapping_mul(signed(src2)?);
+            (dest, high(product.cast_unsigned()))
+        }
+        Inst::Mulhsu { dest, src1, src2 } => {
+            let product = signed(src1)?.wrapping_mul(i64::from(r(src2)?));
+            (dest, high(product.cast_unsigned()))
+        }
+        Inst::Mulhu { dest, src1, src2 } => {
+            let product = u64::from(r(src1)?).wrapping_mul(u64::from(r(src2)?));
+            (dest, high(product))
+        }
+        Inst::Div { dest, src1, src2 } => {
+            let (dividend, divisor) = (r(src1)?, r(src2)?);
+            // ISA, M: by zero all ones; MIN by -1 overflows to MIN.
+            let value = match divisor {
+                0 => u32::MAX,
+                _ => dividend
+                    .cast_signed()
+                    .checked_div(divisor.cast_signed())
+                    .map_or(dividend, i32::cast_unsigned),
+            };
+            (dest, value)
+        }
+        Inst::Divu { dest, src1, src2 } => {
+            (dest, r(src1)?.checked_div(r(src2)?).unwrap_or(u32::MAX))
+        }
+        Inst::Rem { dest, src1, src2 } => {
+            let (dividend, divisor) = (r(src1)?, r(src2)?);
+            // ISA, M: by zero the dividend; MIN by -1 leaves zero.
+            let value = match divisor {
+                0 => dividend,
+                _ => dividend
+                    .cast_signed()
+                    .checked_rem(divisor.cast_signed())
+                    .map_or(0, i32::cast_unsigned),
+            };
+            (dest, value)
+        }
+        Inst::Remu { dest, src1, src2 } => {
+            let dividend = r(src1)?;
+            (dest, dividend.checked_rem(r(src2)?).unwrap_or(dividend))
+        }
+        _ => return Ok(None),
+    }))
 }
 
 /// `address` aligned to `width`, or the stop that names it.
