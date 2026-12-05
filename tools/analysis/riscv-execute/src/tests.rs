@@ -3,10 +3,9 @@
 //! over a bus held in memory.
 
 use super::{
-    Attempt, Base, Bus, Called, Contents, End, Instruction, Layout, Loaded, Machine, Memory, Reg,
-    Registers, Repeat, Segment, SentinelHeld, Stop, Stored, Width,
+    Attempt, Bus, C as Compressed, Called, Contents, End, Layout, Loaded, M, Machine, Memory, Reg,
+    Registers, Repeat, Runs, Segment, SentinelHeld, Stop, Stored, Trap, Width,
 };
-use oer_tools_analysis_riscv_decode::Atomic;
 use rv_asm::{AmoOp, AmoOrdering, Fence, FenceSet, Imm, Inst, Xlen};
 
 const CODE: u32 = 0x1000;
@@ -20,6 +19,8 @@ const DEVICE: u32 = 0x6000_0000;
 /// A function the bus takes in the bus tests.
 const HOOK: u32 = 0x7777_0000;
 const BUDGET: u64 = 1000;
+/// The set the tests run, but where a test names its own.
+const RUNS: Runs = Runs::base().with(M).with(Compressed);
 
 const A0: Reg = Reg(10);
 const A1: Reg = Reg(11);
@@ -87,8 +88,19 @@ impl Bus for NoBus {
 /// `code` over `data`, from `CODE`, with `sp` at the stack's top and
 /// `set` given.
 fn run_bytes(code: Vec<u8>, data: Vec<u8>, set: &[(Reg, u32)], bus: &mut impl Bus) -> End {
-    let mut machine =
-        Machine::new(memory(code, data), CODE, SENTINEL).expect("no segment holds the sentinel");
+    run_under(RUNS, code, data, set, bus)
+}
+
+/// `run_bytes` with the extensions of `runs`.
+fn run_under(
+    runs: Runs,
+    code: Vec<u8>,
+    data: Vec<u8>,
+    set: &[(Reg, u32)],
+    bus: &mut impl Bus,
+) -> End {
+    let mut machine = Machine::new(memory(code, data), CODE, SENTINEL, runs)
+        .expect("no segment holds the sentinel");
     machine.registers_mut().set(Reg::SP, STACK + STACK_BYTES);
     for &(register, value) in set {
         machine.registers_mut().set(register, value);
@@ -840,16 +852,22 @@ fn each_immediate_operation_gives_the_isa_s_result_at_its_edges() {
 }
 
 #[test]
-fn an_immediate_shift_past_31_is_outside_rv32() {
-    let inst = Base::Slli {
-        imm: imm(32),
-        dest: A0,
-        src1: A0,
-    };
-    assert_eq!(super::shamt(inst, 31), Ok(31));
+fn an_immediate_shift_past_31_is_a_parcel_outside_rv32() {
+    // `slli a0, a0, 32` is RV64's form; its type admits the amount.
+    let parcel = 0x0205_1513;
+    assert_eq!(super::base::shamt(31, parcel), Ok(31));
     assert_eq!(
-        super::shamt(inst, 32),
-        Err(Stop::Outside(Instruction::I(inst)))
+        super::base::shamt(32, parcel),
+        Err(Stop::Undecoded { parcel })
+    );
+    assert_eq!(
+        stopped(run_bytes(
+            parcel.to_le_bytes().to_vec(),
+            vec![0; 4],
+            &[(A0, 1)],
+            &mut NoBus
+        )),
+        (CODE, Stop::Undecoded { parcel }, 0)
     );
 }
 
@@ -1032,6 +1050,7 @@ fn each_store_writes_its_width_s_low_bytes() {
         ),
         CODE,
         SENTINEL,
+        RUNS,
     )
     .expect("no segment holds the sentinel");
     machine.registers_mut().set(A0, 0x1234_5678);
@@ -1632,13 +1651,13 @@ fn each_stop_names_its_pc_and_what_was_attempted() {
             "ecall",
             encode(&[Inst::Ecall]),
             &[],
-            (CODE, Stop::Outside(Instruction::I(Base::Ecall)), 0),
+            (CODE, Stop::Trap(Trap::Ecall), 0),
         ),
         (
             "ebreak",
             encode(&[Inst::Ebreak]),
             &[],
-            (CODE, Stop::Outside(Instruction::I(Base::Ebreak)), 0),
+            (CODE, Stop::Trap(Trap::Ebreak), 0),
         ),
         (
             "a register nobody set",
@@ -1678,25 +1697,85 @@ fn each_stop_names_its_pc_and_what_was_attempted() {
 }
 
 #[test]
-fn an_atomic_is_outside_the_set() {
-    let amo = Inst::AmoW {
+fn an_atomic_is_outside_every_set_the_machine_runs() {
+    let code = encode(&[Inst::AmoW {
         order: AmoOrdering::Relaxed,
         op: AmoOp::Add,
         dest: A0,
         addr: A1,
         src: A2,
-    };
-    let decoded = Atomic::AmoW {
-        order: AmoOrdering::Relaxed,
-        op: AmoOp::Add,
-        dest: A0,
-        addr: A1,
-        src: A2,
-    };
+    }]);
+    let parcel = u32::from_le_bytes(code.clone().try_into().expect("one word"));
     assert_eq!(
-        stopped(run(&[amo], &[(A1, DATA), (A2, 1)])),
-        (CODE, Stop::Outside(Instruction::A(decoded)), 0)
+        stopped(run_bytes(
+            code,
+            vec![0; 4],
+            &[(A1, DATA), (A2, 1)],
+            &mut NoBus
+        )),
+        (CODE, Stop::Undecoded { parcel }, 0)
     );
+}
+
+#[test]
+fn an_extension_left_out_of_the_set_is_not_run() {
+    let mul = encode(&[Inst::Mul {
+        dest: A0,
+        src1: A1,
+        src2: A2,
+    }]);
+    let parcel = u32::from_le_bytes(mul.clone().try_into().expect("one word"));
+    let set = [(A1, 6), (A2, 7)];
+    for runs in [Runs::base(), Runs::base().with(Compressed)] {
+        assert_eq!(
+            stopped(run_under(runs, mul.clone(), vec![0; 4], &set, &mut NoBus)),
+            (CODE, Stop::Undecoded { parcel }, 0),
+            "{runs:?}"
+        );
+    }
+    let mut product = mul.clone();
+    product.extend(encode(&[RET]));
+    let registers = returned(run_under(
+        Runs::base().with(M),
+        product,
+        vec![0; 4],
+        &set,
+        &mut NoBus,
+    ));
+    assert_eq!(registers.get(A0), Some(42));
+    // c.li a0, 5 (CI: funct3 010, rd a0, imm 5): C's form of `addi`.
+    let li = 0x4515_u16.to_le_bytes().to_vec();
+    for runs in [Runs::base(), Runs::base().with(M)] {
+        assert_eq!(
+            stopped(run_under(runs, li.clone(), vec![0; 4], &[], &mut NoBus)),
+            (CODE, Stop::Undecoded { parcel: 0x4515 }, 0),
+            "{runs:?}"
+        );
+    }
+    let mut five = li;
+    five.extend(encode(&[RET]));
+    let registers = returned(run_under(
+        Runs::base().with(Compressed),
+        five,
+        vec![0; 4],
+        &[],
+        &mut NoBus,
+    ));
+    assert_eq!(registers.get(A0), Some(5));
+}
+
+#[test]
+fn a_set_holds_what_it_was_built_with_and_nothing_else() {
+    use oer_tools_analysis_riscv_decode::Extensions;
+    assert_eq!(Runs::base().extensions(), Extensions::NONE);
+    assert_eq!(Runs::base().with(M).extensions(), Extensions::M);
+    assert_eq!(
+        RUNS.extensions(),
+        Extensions::M.union(Extensions::C),
+        "the order of `with` does not matter"
+    );
+    assert_eq!(Runs::base().with(Compressed).with(M), RUNS);
+    assert_eq!(RUNS.with(M), RUNS);
 }
 
 #[test]
@@ -1970,7 +2049,7 @@ fn the_memory_reads_what_it_holds_and_nothing_else() {
 fn a_sentinel_a_segment_holds_is_refused() {
     let memory = memory(vec![0x13, 0, 0, 0], vec![0; 4]);
     assert_eq!(
-        Machine::new(memory, CODE, DATA).err(),
+        Machine::new(memory, CODE, DATA, RUNS).err(),
         Some(SentinelHeld { sentinel: DATA })
     );
 }

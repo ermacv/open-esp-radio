@@ -6,7 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 publish = false
-description = "Concrete RV32IMAC execution of a function over typed memory segments and a bus, ending in its return or a typed stop"
+description = "Concrete RV32 execution of a function, under the extensions its caller gives, over typed memory segments and a bus, ending in its return or a typed stop"
 
 [dependencies]
 oer-tools-analysis-riscv-decode = { path = "../riscv-decode" }
