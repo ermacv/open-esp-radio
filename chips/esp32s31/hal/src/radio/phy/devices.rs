@@ -12,8 +12,10 @@ pub use crate::peripherals::analog_bus::model::{
 pub use super::{
     memory::model::PbusTable,
     pbus::model::{ModemEnables, Pbus, PbusScript, WifiBaseband},
-    temperature::model::{SensorOutput, TemperatureSensor},
 };
+pub use temperature::{SensorOutput, TemperatureSensor};
+
+mod temperature;
 
 /// The device models of a run, and `rest`, the answers of every other word.
 #[derive(Debug)]

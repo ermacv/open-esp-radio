@@ -12,8 +12,6 @@ use oer_chips_esp32s31_pac::{
     dictionaries::Reset, lp_peri_clkrst::tsens_ctrl::LpTsensClkEn, tsens::ctrl::PowerUp,
 };
 
-#[cfg(any(test, feature = "test-support"))]
-pub mod model;
 pub mod ops;
 
 /// Named minimum settle between asserting SAR-I2C reset and enabling power.

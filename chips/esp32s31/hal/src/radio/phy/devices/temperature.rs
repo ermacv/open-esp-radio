@@ -43,7 +43,7 @@ impl TemperatureSensor {
         let SensorOutput::Code(code) = self.output else {
             return None;
         };
-        if read.region != regions::lp_tsens::REGION || read.offset / 4 != ctrl::OFFSET / 4 {
+        if read.region != regions::lp_tsens::REGION || read.offset != ctrl::OFFSET {
             return None;
         }
         Some(
