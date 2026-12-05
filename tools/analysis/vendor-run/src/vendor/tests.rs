@@ -1,0 +1,117 @@
+//! The bus's rules, through `Bus`, without the ROM.
+
+use super::*;
+use oer_tools_test_journal::{Access, AsWritten, Direction, Entry, Region};
+
+const STATUS: Region = Region::new("status", 0x6000_0000, 0x10);
+/// `ets_delay_us`'s address in these tests.
+const DELAY: u32 = 0x4000_1000;
+const CODE: u32 = 0x4000_0100;
+
+fn log() -> JournalLog<AsWritten, Mark> {
+    let mut log = JournalLog::marked(AsWritten);
+    log.block(STATUS, 0x55);
+    log
+}
+
+fn read(offset: usize) -> Entry<Mark> {
+    Entry::Access(Access {
+        region: STATUS,
+        offset,
+        width: oer_tools_test_journal::Width::Word,
+        direction: Direction::Read,
+        value: 0x55,
+    })
+}
+
+#[test]
+fn a_half_word_is_refused_and_leaves_nothing() {
+    let log = log();
+    let mut bus = VendorBus::new(&log, Some(DELAY));
+    assert_eq!(
+        bus.load(0x6000_0004, Width::Half, CODE, Repeat::Changed),
+        Loaded::Refused
+    );
+    assert_eq!(
+        bus.store(0x6000_0004, Width::Half, 1, CODE),
+        Stored::Refused
+    );
+    assert_eq!(log.entries(), []);
+    assert_eq!(bus.labels, []);
+}
+
+#[test]
+fn an_address_no_memory_holds_is_not_the_bus_s() {
+    let log = log();
+    let mut bus = VendorBus::new(&log, Some(DELAY));
+    for address in [0x5fff_fffc, 0x6000_0010, 0x7000_0000] {
+        assert_eq!(
+            bus.load(address, Width::Word, CODE, Repeat::Changed),
+            Loaded::NotMine
+        );
+        assert_eq!(bus.store(address, Width::Word, 1, CODE), Stored::NotMine);
+    }
+    assert_eq!(log.entries(), []);
+}
+
+#[test]
+fn a_repeat_moves_one_microsecond_and_is_marked_before_its_read() {
+    let log = log();
+    let mut bus = VendorBus::new(&log, Some(DELAY));
+    assert_eq!(
+        bus.load(0x6000_0008, Width::Word, CODE, Repeat::Changed),
+        Loaded::Value(0x55)
+    );
+    assert_eq!(log.time().now(), 0, "a first read moves no time");
+    assert_eq!(
+        bus.load(0x6000_0008, Width::Word, CODE, Repeat::Unchanged),
+        Loaded::Value(0x55)
+    );
+    assert_eq!(log.time().now(), 1);
+    assert_eq!(log.entries(), [read(8), Entry::Mark(Mark::Repeat), read(8)]);
+    // One address, one label, from the first entry.
+    assert_eq!(bus.labels, [(0, CODE)]);
+}
+
+#[test]
+fn a_delay_is_marked_moves_its_microseconds_and_is_taken() {
+    let log = log();
+    let mut bus = VendorBus::new(&log, Some(DELAY));
+    let mut registers = Registers::new();
+    registers.set(Reg(10), 7);
+    // A `jal` of four bytes at CODE + 2 links CODE + 6; the label is the
+    // address two bytes before the link.
+    registers.set(Reg::RA, CODE.wrapping_add(6));
+    assert_eq!(bus.call(DELAY, &mut registers), Called::Taken);
+    assert_eq!(log.time().now(), 7);
+    assert_eq!(log.entries(), [Entry::Mark(Mark::Delay(7))]);
+    assert_eq!(bus.labels, [(0, CODE.wrapping_add(4))]);
+    // A store after it is the next entry, from another address.
+    assert_eq!(
+        bus.store(0x6000_0000, Width::Word, 1, CODE.wrapping_add(8)),
+        Stored::Done
+    );
+    assert_eq!(
+        bus.labels,
+        [(0, CODE.wrapping_add(4)), (1, CODE.wrapping_add(8))]
+    );
+}
+
+#[test]
+fn a_delay_whose_argument_is_unset_and_another_call_are_not_taken() {
+    let log = log();
+    let mut bus = VendorBus::new(&log, Some(DELAY));
+    let mut registers = Registers::new();
+    registers.set(Reg::RA, CODE);
+    assert_eq!(bus.call(DELAY, &mut registers), Called::NotTaken);
+    registers.set(Reg(10), 7);
+    assert_eq!(
+        bus.call(DELAY.wrapping_add(4), &mut registers),
+        Called::NotTaken
+    );
+    // A ROM without `ets_delay_us` takes no call.
+    let mut without = VendorBus::new(&log, None);
+    assert_eq!(without.call(DELAY, &mut registers), Called::NotTaken);
+    assert_eq!(log.time().now(), 0);
+    assert_eq!(log.entries(), []);
+}

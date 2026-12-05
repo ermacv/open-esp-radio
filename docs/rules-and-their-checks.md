@@ -111,7 +111,7 @@ fails it, and so does a stale entry.
 | | The PAC (`generated.rs`) and `dma-window.x` against the model: `tools/test/layers/tests/committed_register_outputs.rs` renders them and fails on a difference | build |
 | Sources | `effective_licenses.rs`: the license of every crate an Apache consumer reaches | build |
 | | No vendor binary, disassembly or credential in git; facts only from unlicensed sources | review |
-| Where code goes | `layers.rs`: `the_name_follows_the_path`, `every_package_is_named_by_its_path`, the role tables (`every_chip_and_hil_package_has_a_listed_role`, `every_chip_and_hil_package_depends_only_on_what_its_role_allows`), the edge rules (`portable_depends_on_no_protocol_and_no_chip_except_the_embassy_adapters`, `the_espressif_family_depends_on_no_chip`, `no_normal_edge_reaches_an_image_or_a_program`), `the_name_rule_tells_libraries_from_programs_by_their_binary_targets` | build |
+| Where code goes | `layers.rs`: `the_name_follows_the_path`, `every_package_is_named_by_its_path`, the role tables (`every_chip_and_hil_package_has_a_listed_role`, `every_chip_and_hil_package_depends_only_on_what_its_role_allows`), the edge rules (`portable_depends_on_no_protocol_and_no_chip_except_the_embassy_adapters`, `the_espressif_family_depends_on_no_chip`, `no_normal_edge_reaches_an_image_or_a_program`, `no_product_package_reaches_a_host_tool`), `the_name_rule_tells_libraries_from_programs_by_their_binary_targets` | build |
 | | Lints: `wildcard_imports`, `enum_glob_use`, `macro_use_extern_crate`, `unused_macro_rules` | build |
 | | A module read by one crate lives in that crate; `portable/` holds no mechanism of the platform | review |
 | Names of standard mechanisms | The lint `non_ascii_idents` | build |

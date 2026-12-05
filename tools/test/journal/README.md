@@ -13,8 +13,9 @@ the journal records, answers and compares.
   difference's message alone; it names no kind of contents. The journal
   holds one memory a region (`JournalLog::block`); several register blocks
   or parts stand over one. A model knows a block by its region, never by
-  its name. `JournalLog::region_at` gives the placed region that holds an
-  address.
+  its name. `JournalLog::block_at` gives the memory that holds an address,
+  with the address's offset in it, for a reader that reaches the memories
+  by address (a machine's bus: `tools/analysis/vendor-run`).
 - **The record.** Each access (region, byte offset, width, direction,
   value) in its order, and the test's marks among them
   (`JournalLog::mark`): a value of the test's own type, such as a settle

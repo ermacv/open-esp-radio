@@ -57,7 +57,9 @@ runtimes with backends.
 
 `portable/settle`, the one busy-wait a driver may make, is hardware code's: the
 chip's HAL, drivers and radio crates, the family's drivers and radio crates, the probes and
-`portable/time-virtual` may depend on it, and no other package does, a
+`portable/time-virtual` may depend on it, and so may a host tool (role `Tool`),
+which lends a settle counter to the hardware code it runs on the host
+(`tools/analysis/vendor-run`) and reaches no image; no other package does, a
 protocol package among them.
 
 `a_package_that_must_not_wait_takes_neither_the_clock_nor_the_settle`: no
@@ -74,18 +76,30 @@ only for tests: the register journal's record, memories and comparison
 (`tools/test/journal`). `test_support_is_reached_only_by_tests` reads every
 member's manifest:
 
-- only the HAL has a normal edge to a `TestSupport` package; the edge is
-  optional, and only the HAL's own `test-support` feature names it, as
-  `dep:`. No other feature names it, so no implicit feature enables it;
+- only the HAL and the host tools have a normal edge to a `TestSupport`
+  package. The HAL's edge is optional, and only the HAL's own
+  `test-support` feature names it, as `dep:`; no other feature names it, so
+  no implicit feature enables it. A host tool reaches no image and takes
+  the edge plainly (`tools/analysis/vendor-run`, which runs our procedure
+  and the vendor's over the HAL's models);
 - outside the host tools (role `Tool`) and the test-support packages
   (role `TestSupport`), a dependency's `test-support` feature is enabled
   only by a dev-dependency or by the package's own `test-support` feature:
   no normal or build dependency entry, inherited ones included, takes it,
   no other feature enables it, and no `default` contains `test-support`.
-  Both kinds are built for the host alone; the one tool that takes a
-  dependency's `test-support` is `tools/registers/model-rendered` (a
-  build-dependency), and `tools/test/journal` takes `portable/mmio`'s,
-  the hooked placement.
+  Both kinds are built for the host alone; the tools that take a
+  dependency's `test-support` are `tools/registers/model-rendered` (a
+  build-dependency) and `tools/analysis/vendor-run` (the HAL's and
+  `portable/mmio`'s), and `tools/test/journal` takes `portable/mmio`'s,
+  the hooked placement. `the_hals_host_constructors_are_reached_only_by_tests`
+  passes over the host tools for the same reason.
+
+`no_product_package_reaches_a_host_tool`: a package whose role is not
+`Tool` has no normal dependency on one of role `Tool` (`tools/*` and
+`hil/scenarios/*`), so what a host tool takes reaches no product package;
+`the_tool_rule_refuses_an_edge_from_a_product_and_takes_one_between_tools`
+holds the refused edges (from a chip package, a portable package, test
+support and an example) and the accepted ones (between tools).
 
 So no image and no library build of a product package reaches test
 support. `a_test_support_edge_or_feature_outside_tests_is_refused` holds
@@ -94,7 +108,7 @@ edge another feature names, a dependency taken with `test-support` (direct,
 target-specific and inherited), a feature that enables a dependency's
 `test-support`, and a `default` that contains it; and the same dependency entry
 accepted from a tool and from a test-support package but refused from a
-product package.
+product package, a plain edge to test support among them.
 
 ## Deviation lists
 
