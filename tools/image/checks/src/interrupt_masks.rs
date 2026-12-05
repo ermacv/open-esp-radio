@@ -7,7 +7,7 @@
 
 use std::fmt::Write as _;
 
-use oer_tools_analysis_riscv_decode::{Csr, CsrOp, Extensions, Instruction, Operand, length};
+use oer_tools_analysis_riscv_decode::{Csr, CsrOp, Extensions, Instruction, Operand, Reg};
 
 use crate::{Result, stack::Image};
 
@@ -61,7 +61,7 @@ pub(crate) fn mask_of(instruction: &Instruction) -> Option<Mask> {
             Some(Mask::ClearsMie)
         }
         (oer_portable_riscv::machine::MSTATUS, CsrOp::Clear, Operand::Register(register))
-            if *register != 0 =>
+            if *register != Reg::ZERO =>
         {
             Some(Mask::ClearsMstatusBits)
         }
@@ -108,17 +108,22 @@ impl Site {
 pub(crate) fn scan(address: u32, code: &[u8]) -> Vec<Site> {
     let mut sites = Vec::new();
     let mut at = 0_usize;
-    while let Some(bytes @ &[low, ..]) = code.get(at..) {
+    while let Some(bytes @ &[_, ..]) = code.get(at..) {
         let here = address.saturating_add(u32::try_from(at).unwrap_or(u32::MAX));
-        let Ok(length) = length(low) else {
+        let decoded = oer_tools_analysis_riscv_decode::decode(bytes, Extensions::ALL);
+        let Some(length) =
+            decoded.map_or_else(|refusal| refusal.length(), |decoded| Some(decoded.length()))
+        else {
             sites.push(Site {
                 address: here,
                 found: Found::Unread,
             });
             break;
         };
-        if let Some(mask) = oer_tools_analysis_riscv_decode::decode(bytes, Extensions::ALL)
-            .and_then(|(instruction, _)| Some((instruction, mask_of(&instruction)?)))
+        if let Some(mask) = decoded
+            .ok()
+            .map(oer_tools_analysis_riscv_decode::Decoded::instruction)
+            .and_then(|instruction| Some((instruction, mask_of(&instruction)?)))
             .map(|(instruction, mask)| Found::Mask {
                 instruction: instruction.to_string(),
                 mask,

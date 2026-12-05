@@ -7,10 +7,12 @@ impl FunctionSemantics for RiscvDecoder {
             Instruction::Zicsr(oer_tools_analysis_riscv_decode::Csr {
                 csr: oer_portable_riscv::machine::MSCRATCH,
                 op: oer_tools_analysis_riscv_decode::CsrOp::Write,
-                dest: 0,
+                dest: oer_tools_analysis_riscv_decode::Reg::ZERO,
                 source,
             }) => Some(match source {
-                oer_tools_analysis_riscv_decode::Operand::Register(r) => Operand::Register(r),
+                oer_tools_analysis_riscv_decode::Operand::Register(r) => {
+                    Operand::Register(r.number())
+                }
                 oer_tools_analysis_riscv_decode::Operand::Immediate(v) => Operand::Immediate(v),
             }),
             _ => None,
@@ -29,7 +31,11 @@ impl FunctionSemantics for RiscvDecoder {
             Base::Bgeu { src1, src2, .. } => (BranchTest::Geu, src1, src2),
             _ => return None,
         };
-        Some((test, Operand::Register(a.0), Operand::Register(b.0)))
+        Some((
+            test,
+            Operand::Register(a.number()),
+            Operand::Register(b.number()),
+        ))
     }
 
     fn lift(&self, bytes: &[u8]) -> SemanticOp {
@@ -47,7 +53,9 @@ impl FunctionSemantics for RiscvDecoder {
             Some((Instruction::Zcmp(_), _)) | None => SemanticOp::Unsupported,
             // A CSR access's only integer-register effect is the old CSR
             // value, outside the integer model.
-            Some((Instruction::Zicsr(csr), _)) => SemanticOp::Opaque { dest: csr.dest },
+            Some((Instruction::Zicsr(csr), _)) => SemanticOp::Opaque {
+                dest: csr.dest.number(),
+            },
         }
     }
 
@@ -95,207 +103,209 @@ fn lift_base(base: Base) -> SemanticOp {
     use Operand::{Immediate as Imm, Register as Reg};
     match base {
         Base::Lui { uimm, dest } => SemanticOp::Upper {
-            dest: dest.0,
+            dest: dest.number(),
             value: uimm.as_u32(),
             pc_relative: false,
         },
         Base::Auipc { uimm, dest } => SemanticOp::Upper {
-            dest: dest.0,
+            dest: dest.number(),
             value: uimm.as_u32(),
             pc_relative: true,
         },
-        Base::Jal { dest, .. } | Base::Jalr { dest, .. } => SemanticOp::Link { dest: dest.0 },
+        Base::Jal { dest, .. } | Base::Jalr { dest, .. } => SemanticOp::Link {
+            dest: dest.number(),
+        },
         Base::Addi { imm, dest, src1 } => SemanticOp::Integer {
             op: IntegerOp::Add,
-            dest: dest.0,
-            left: Reg(src1.0),
+            dest: dest.number(),
+            left: Reg(src1.number()),
             right: Imm(imm.as_u32()),
         },
         Base::Slti { imm, dest, src1 } => SemanticOp::Integer {
             op: IntegerOp::Lt,
-            dest: dest.0,
-            left: Reg(src1.0),
+            dest: dest.number(),
+            left: Reg(src1.number()),
             right: Imm(imm.as_u32()),
         },
         Base::Sltiu { imm, dest, src1 } => SemanticOp::Integer {
             op: IntegerOp::Ltu,
-            dest: dest.0,
-            left: Reg(src1.0),
+            dest: dest.number(),
+            left: Reg(src1.number()),
             right: Imm(imm.as_u32()),
         },
         Base::Xori { imm, dest, src1 } => SemanticOp::Integer {
             op: IntegerOp::Xor,
-            dest: dest.0,
-            left: Reg(src1.0),
+            dest: dest.number(),
+            left: Reg(src1.number()),
             right: Imm(imm.as_u32()),
         },
         Base::Ori { imm, dest, src1 } => SemanticOp::Integer {
             op: IntegerOp::Or,
-            dest: dest.0,
-            left: Reg(src1.0),
+            dest: dest.number(),
+            left: Reg(src1.number()),
             right: Imm(imm.as_u32()),
         },
         Base::Andi { imm, dest, src1 } => SemanticOp::Integer {
             op: IntegerOp::And,
-            dest: dest.0,
-            left: Reg(src1.0),
+            dest: dest.number(),
+            left: Reg(src1.number()),
             right: Imm(imm.as_u32()),
         },
         Base::Slli { shamt, dest, src1 } => SemanticOp::Integer {
             op: IntegerOp::Shl,
-            dest: dest.0,
-            left: Reg(src1.0),
+            dest: dest.number(),
+            left: Reg(src1.number()),
             right: Imm(shamt.get()),
         },
         Base::Srli { shamt, dest, src1 } => SemanticOp::Integer {
             op: IntegerOp::Shr,
-            dest: dest.0,
-            left: Reg(src1.0),
+            dest: dest.number(),
+            left: Reg(src1.number()),
             right: Imm(shamt.get()),
         },
         Base::Srai { shamt, dest, src1 } => SemanticOp::Integer {
             op: IntegerOp::Sar,
-            dest: dest.0,
-            left: Reg(src1.0),
+            dest: dest.number(),
+            left: Reg(src1.number()),
             right: Imm(shamt.get()),
         },
         Base::Add { dest, src1, src2 } => SemanticOp::Integer {
             op: IntegerOp::Add,
-            dest: dest.0,
-            left: Reg(src1.0),
-            right: Reg(src2.0),
+            dest: dest.number(),
+            left: Reg(src1.number()),
+            right: Reg(src2.number()),
         },
         Base::Sub { dest, src1, src2 } => SemanticOp::Integer {
             op: IntegerOp::Sub,
-            dest: dest.0,
-            left: Reg(src1.0),
-            right: Reg(src2.0),
+            dest: dest.number(),
+            left: Reg(src1.number()),
+            right: Reg(src2.number()),
         },
         Base::Slt { dest, src1, src2 } => SemanticOp::Integer {
             op: IntegerOp::Lt,
-            dest: dest.0,
-            left: Reg(src1.0),
-            right: Reg(src2.0),
+            dest: dest.number(),
+            left: Reg(src1.number()),
+            right: Reg(src2.number()),
         },
         Base::Sltu { dest, src1, src2 } => SemanticOp::Integer {
             op: IntegerOp::Ltu,
-            dest: dest.0,
-            left: Reg(src1.0),
-            right: Reg(src2.0),
+            dest: dest.number(),
+            left: Reg(src1.number()),
+            right: Reg(src2.number()),
         },
         Base::Xor { dest, src1, src2 } => SemanticOp::Integer {
             op: IntegerOp::Xor,
-            dest: dest.0,
-            left: Reg(src1.0),
-            right: Reg(src2.0),
+            dest: dest.number(),
+            left: Reg(src1.number()),
+            right: Reg(src2.number()),
         },
         Base::Or { dest, src1, src2 } => SemanticOp::Integer {
             op: IntegerOp::Or,
-            dest: dest.0,
-            left: Reg(src1.0),
-            right: Reg(src2.0),
+            dest: dest.number(),
+            left: Reg(src1.number()),
+            right: Reg(src2.number()),
         },
         Base::And { dest, src1, src2 } => SemanticOp::Integer {
             op: IntegerOp::And,
-            dest: dest.0,
-            left: Reg(src1.0),
-            right: Reg(src2.0),
+            dest: dest.number(),
+            left: Reg(src1.number()),
+            right: Reg(src2.number()),
         },
         Base::Sll { dest, src1, src2 } => SemanticOp::Integer {
             op: IntegerOp::Shl,
-            dest: dest.0,
-            left: Reg(src1.0),
-            right: Reg(src2.0),
+            dest: dest.number(),
+            left: Reg(src1.number()),
+            right: Reg(src2.number()),
         },
         Base::Srl { dest, src1, src2 } => SemanticOp::Integer {
             op: IntegerOp::Shr,
-            dest: dest.0,
-            left: Reg(src1.0),
-            right: Reg(src2.0),
+            dest: dest.number(),
+            left: Reg(src1.number()),
+            right: Reg(src2.number()),
         },
         Base::Sra { dest, src1, src2 } => SemanticOp::Integer {
             op: IntegerOp::Sar,
-            dest: dest.0,
-            left: Reg(src1.0),
-            right: Reg(src2.0),
+            dest: dest.number(),
+            left: Reg(src1.number()),
+            right: Reg(src2.number()),
         },
         Base::Lb { offset, dest, base } => SemanticOp::Memory {
             kind: MemoryKind::Load,
-            base: base.0,
+            base: base.number(),
             displacement: offset.as_i32(),
             width: 1,
-            dest: Some(dest.0),
+            dest: Some(dest.number()),
             source: None,
             swap: false,
             signed: true,
         },
         Base::Lbu { offset, dest, base } => SemanticOp::Memory {
             kind: MemoryKind::Load,
-            base: base.0,
+            base: base.number(),
             displacement: offset.as_i32(),
             width: 1,
-            dest: Some(dest.0),
+            dest: Some(dest.number()),
             source: None,
             swap: false,
             signed: false,
         },
         Base::Lh { offset, dest, base } => SemanticOp::Memory {
             kind: MemoryKind::Load,
-            base: base.0,
+            base: base.number(),
             displacement: offset.as_i32(),
             width: 2,
-            dest: Some(dest.0),
+            dest: Some(dest.number()),
             source: None,
             swap: false,
             signed: true,
         },
         Base::Lhu { offset, dest, base } => SemanticOp::Memory {
             kind: MemoryKind::Load,
-            base: base.0,
+            base: base.number(),
             displacement: offset.as_i32(),
             width: 2,
-            dest: Some(dest.0),
+            dest: Some(dest.number()),
             source: None,
             swap: false,
             signed: false,
         },
         Base::Lw { offset, dest, base } => SemanticOp::Memory {
             kind: MemoryKind::Load,
-            base: base.0,
+            base: base.number(),
             displacement: offset.as_i32(),
             width: 4,
-            dest: Some(dest.0),
+            dest: Some(dest.number()),
             source: None,
             swap: false,
             signed: false,
         },
         Base::Sb { offset, src, base } => SemanticOp::Memory {
             kind: MemoryKind::Store,
-            base: base.0,
+            base: base.number(),
             displacement: offset.as_i32(),
             width: 1,
             dest: None,
-            source: Some(src.0),
+            source: Some(src.number()),
             swap: false,
             signed: false,
         },
         Base::Sh { offset, src, base } => SemanticOp::Memory {
             kind: MemoryKind::Store,
-            base: base.0,
+            base: base.number(),
             displacement: offset.as_i32(),
             width: 2,
             dest: None,
-            source: Some(src.0),
+            source: Some(src.number()),
             swap: false,
             signed: false,
         },
         Base::Sw { offset, src, base } => SemanticOp::Memory {
             kind: MemoryKind::Store,
-            base: base.0,
+            base: base.number(),
             displacement: offset.as_i32(),
             width: 4,
             dest: None,
-            source: Some(src.0),
+            source: Some(src.number()),
             swap: false,
             signed: false,
         },
@@ -328,51 +338,51 @@ fn lift_multiply(multiply: Multiply) -> SemanticOp {
     match multiply {
         Multiply::Mul { dest, src1, src2 } => SemanticOp::Integer {
             op: IntegerOp::Mul,
-            dest: dest.0,
-            left: Reg(src1.0),
-            right: Reg(src2.0),
+            dest: dest.number(),
+            left: Reg(src1.number()),
+            right: Reg(src2.number()),
         },
         Multiply::Mulh { dest, src1, src2 } => SemanticOp::Integer {
             op: IntegerOp::Mulh,
-            dest: dest.0,
-            left: Reg(src1.0),
-            right: Reg(src2.0),
+            dest: dest.number(),
+            left: Reg(src1.number()),
+            right: Reg(src2.number()),
         },
         Multiply::Mulhsu { dest, src1, src2 } => SemanticOp::Integer {
             op: IntegerOp::Mulhsu,
-            dest: dest.0,
-            left: Reg(src1.0),
-            right: Reg(src2.0),
+            dest: dest.number(),
+            left: Reg(src1.number()),
+            right: Reg(src2.number()),
         },
         Multiply::Mulhu { dest, src1, src2 } => SemanticOp::Integer {
             op: IntegerOp::Mulhu,
-            dest: dest.0,
-            left: Reg(src1.0),
-            right: Reg(src2.0),
+            dest: dest.number(),
+            left: Reg(src1.number()),
+            right: Reg(src2.number()),
         },
         Multiply::Div { dest, src1, src2 } => SemanticOp::Integer {
             op: IntegerOp::Div,
-            dest: dest.0,
-            left: Reg(src1.0),
-            right: Reg(src2.0),
+            dest: dest.number(),
+            left: Reg(src1.number()),
+            right: Reg(src2.number()),
         },
         Multiply::Divu { dest, src1, src2 } => SemanticOp::Integer {
             op: IntegerOp::Divu,
-            dest: dest.0,
-            left: Reg(src1.0),
-            right: Reg(src2.0),
+            dest: dest.number(),
+            left: Reg(src1.number()),
+            right: Reg(src2.number()),
         },
         Multiply::Rem { dest, src1, src2 } => SemanticOp::Integer {
             op: IntegerOp::Rem,
-            dest: dest.0,
-            left: Reg(src1.0),
-            right: Reg(src2.0),
+            dest: dest.number(),
+            left: Reg(src1.number()),
+            right: Reg(src2.number()),
         },
         Multiply::Remu { dest, src1, src2 } => SemanticOp::Integer {
             op: IntegerOp::Remu,
-            dest: dest.0,
-            left: Reg(src1.0),
-            right: Reg(src2.0),
+            dest: dest.number(),
+            left: Reg(src1.number()),
+            right: Reg(src2.number()),
         },
     }
 }
@@ -382,10 +392,10 @@ fn lift_atomic(atomic: Atomic) -> SemanticOp {
     match atomic {
         Atomic::LrW { dest, addr, .. } => SemanticOp::Memory {
             kind: MemoryKind::LoadReserved,
-            base: addr.0,
+            base: addr.number(),
             displacement: 0,
             width: 4,
-            dest: Some(dest.0),
+            dest: Some(dest.number()),
             source: None,
             swap: false,
             signed: false,
@@ -394,11 +404,11 @@ fn lift_atomic(atomic: Atomic) -> SemanticOp {
             dest, addr, src, ..
         } => SemanticOp::Memory {
             kind: MemoryKind::StoreConditional,
-            base: addr.0,
+            base: addr.number(),
             displacement: 0,
             width: 4,
-            dest: Some(dest.0),
-            source: Some(src.0),
+            dest: Some(dest.number()),
+            source: Some(src.number()),
             swap: false,
             signed: false,
         },
@@ -410,11 +420,11 @@ fn lift_atomic(atomic: Atomic) -> SemanticOp {
             ..
         } => SemanticOp::Memory {
             kind: MemoryKind::Atomic,
-            base: addr.0,
+            base: addr.number(),
             displacement: 0,
             width: 4,
-            dest: Some(dest.0),
-            source: Some(src.0),
+            dest: Some(dest.number()),
+            source: Some(src.number()),
             swap: op == oer_tools_analysis_riscv_decode::AmoOp::Swap,
             signed: false,
         },
@@ -424,13 +434,13 @@ fn lift_atomic(atomic: Atomic) -> SemanticOp {
 /// A Zba, Zbb or Zbs integer form lifted as the domain operation `op`.
 fn lift_integer<Op>(op: IntegerOp, integer: Integer<Op>) -> SemanticOp {
     let right = match integer.right {
-        oer_tools_analysis_riscv_decode::Operand::Register(r) => Operand::Register(r),
+        oer_tools_analysis_riscv_decode::Operand::Register(r) => Operand::Register(r.number()),
         oer_tools_analysis_riscv_decode::Operand::Immediate(v) => Operand::Immediate(v),
     };
     SemanticOp::Integer {
         op,
-        dest: integer.dest,
-        left: Operand::Register(integer.left),
+        dest: integer.dest.number(),
+        left: Operand::Register(integer.left.number()),
         right,
     }
 }
@@ -462,8 +472,8 @@ fn lift_basic(integer: Integer<BasicOp>) -> SemanticOp {
         B::ZeroExtendHalf => {
             return SemanticOp::Integer {
                 op: IntegerOp::And,
-                dest: integer.dest,
-                left: Operand::Register(integer.left),
+                dest: integer.dest.number(),
+                left: Operand::Register(integer.left.number()),
                 right: Operand::Immediate(0xffff),
             };
         }
@@ -502,10 +512,10 @@ fn lift_float(float: oer_tools_analysis_riscv_decode::Float) -> SemanticOp {
     };
     match float {
         oer_tools_analysis_riscv_decode::Float::Load { base, offset, .. } => {
-            memory(MemoryKind::FloatLoad, base, offset)
+            memory(MemoryKind::FloatLoad, base.number(), offset)
         }
         oer_tools_analysis_riscv_decode::Float::Store { base, offset, .. } => {
-            memory(MemoryKind::FloatStore, base, offset)
+            memory(MemoryKind::FloatStore, base.number(), offset)
         }
         oer_tools_analysis_riscv_decode::Float::Operation {
             operands:
@@ -514,7 +524,9 @@ fn lift_float(float: oer_tools_analysis_riscv_decode::Float) -> SemanticOp {
                     ..,
                 ],
             ..
-        } => SemanticOp::Opaque { dest },
+        } => SemanticOp::Opaque {
+            dest: dest.number(),
+        },
         oer_tools_analysis_riscv_decode::Float::Operation { .. } => SemanticOp::None,
     }
 }

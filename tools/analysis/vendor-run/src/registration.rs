@@ -36,9 +36,9 @@ pub const PHY_RF_CAL_FULL: u32 = 2;
 /// esp_phy_calibration_data_t *cal_data, esp_phy_calibration_mode_t
 /// cal_mode)`.
 pub const ARGUMENTS: [(Reg, u32); 3] = [
-    (Reg(10), INIT_DATA),
-    (Reg(11), CAL_DATA),
-    (Reg(12), PHY_RF_CAL_FULL),
+    (Reg::A0, INIT_DATA),
+    (Reg::A1, CAL_DATA),
+    (Reg::constant::<12>(), PHY_RF_CAL_FULL),
 ];
 
 /// The models: PBUS idle at its first read, the Wi-Fi baseband enabled.

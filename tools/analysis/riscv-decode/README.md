@@ -6,9 +6,22 @@ ELF knowledge and builds for the host and `no_std`; its only dependency is the
 pinned rv-asm 0.2.1, which is itself `no_std` and dependency-free. Blobray's
 RV32 backend decodes through it.
 
-`decode(bytes, extensions)` returns `None` for an encoding outside the selected
-`Extensions`, a reserved encoding, an encoding longer than 32 bits and a slice
-shorter than the instruction. `Extensions::ALL` is the ESP32-S31's
+`decode(bytes, extensions)` returns a `Decoded`, the instruction and its
+`Length`, or an `Undecoded` that says why not: no bytes (`Empty`), fewer
+bytes than the length the first byte encodes (`Truncated`), an encoding
+longer than 32 bits (`LongerThan32Bits`), a reserved encoding or one no
+extension of the crate defines (`Outside`), or an encoding whose extensions
+lie outside the selected set (`NotSelected`, with the set it `needs`).
+`Undecoded::length()` is the length wherever the encoding gives one, so a
+reader steps over what it does not decode. A register is `Reg` in the
+integer file and `FReg` in the float file, each an
+`oer_portable_bounded::Index<32>` made only from the encoding: a five-bit
+field is the residue of the shifted word by 32, a compressed form's
+three-bit field names `x8`..`x15` (or `f8`..`f15`), a Zcmp saved-register
+field `s0`..`s7`, and rv-asm's register, the one boundary to that crate,
+enters in the `base` module. `Reg::SP`, `Reg::RA`, `Reg::A0`, `Reg::A1` and
+`constant::<N>()` are checked by the build; `get()` indexes a table of 32.
+`Extensions::ALL` is the ESP32-S31's
 `rv32imafc_zicsr_zba_zbb_zbs_zcb_zcmp` without Zcmt; `Extensions::RV32IMAC` is the
 base with M, A and C.
 

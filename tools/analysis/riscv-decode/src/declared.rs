@@ -47,7 +47,7 @@ const fn decoding(name: Name) -> Decoding {
 
 /// A name a file declares that the decoder does not decode.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Undecoded<'a> {
+pub enum NotDecoded<'a> {
     /// A name the ISA reader knows.
     Name(Name),
     /// A name outside it (a vendor's, a newer standard's), as written.
@@ -78,14 +78,14 @@ impl<'a> Declared<'a> {
     /// the string's. A name wholly made of decoded parts (`b`), or a part
     /// of a decoded name the ISA holds (`zmmul` of `m`, `zca` of `c`,
     /// `zcf` of `c` with `f`), is decoded.
-    pub fn not_decoded(&self) -> impl Iterator<Item = Undecoded<'a>> + 'a {
+    pub fn not_decoded(&self) -> impl Iterator<Item = NotDecoded<'a>> + 'a {
         let parts = parts_of_decoded(self.isa.held());
         self.isa
             .written()
             .iter()
             .filter(move |name| !decoded(*name, parts))
-            .map(Undecoded::Name)
-            .chain(self.isa.unknown().map(Undecoded::Written))
+            .map(NotDecoded::Name)
+            .chain(self.isa.unknown().map(NotDecoded::Written))
     }
 }
 
@@ -155,7 +155,7 @@ impl<'a> FileSet<'a> {
 mod tests {
     use super::*;
 
-    fn not_decoded<'a>(declared: &Declared<'a>) -> Vec<Undecoded<'a>> {
+    fn not_decoded<'a>(declared: &Declared<'a>) -> Vec<NotDecoded<'a>> {
         declared.not_decoded().collect()
     }
 
@@ -183,7 +183,7 @@ mod tests {
                 .union(Extensions::C)
                 .union(Extensions::ZICSR)
         );
-        assert_eq!(not_decoded(&rom), [Undecoded::Name(Name::Zifencei)]);
+        assert_eq!(not_decoded(&rom), [NotDecoded::Name(Name::Zifencei)]);
     }
 
     #[test]
@@ -213,23 +213,23 @@ mod tests {
         // `zmmul` alone is not M: the decoder's M would also take division.
         let multiply = declared("rv32i_zmmul");
         assert_eq!(multiply.set, Extensions::NONE);
-        assert_eq!(not_decoded(&multiply), [Undecoded::Name(Name::Zmmul)]);
+        assert_eq!(not_decoded(&multiply), [NotDecoded::Name(Name::Zmmul)]);
         // The S31 harts' set: Zcmt and D are not decoded.
         let harts = declared("rv32imafdc_zicsr_zifencei_zba_zbb_zbs_zcb_zcmp_zcmt");
         assert_eq!(
             not_decoded(&harts),
             [
-                Undecoded::Name(Name::D),
-                Undecoded::Name(Name::Zifencei),
-                Undecoded::Name(Name::Zcmt)
+                NotDecoded::Name(Name::D),
+                NotDecoded::Name(Name::Zifencei),
+                NotDecoded::Name(Name::Zcmt)
             ]
         );
         // A name outside the reader's enum is reported as written.
         let vendor = declared("rv32imac_xespv");
-        assert_eq!(not_decoded(&vendor), [Undecoded::Written("xespv")]);
+        assert_eq!(not_decoded(&vendor), [NotDecoded::Written("xespv")]);
         // `zcf` without `f` is no part of the decoder's C.
         let no_float = declared("rv32ic_zcf");
-        assert_eq!(not_decoded(&no_float), [Undecoded::Name(Name::Zcf)]);
+        assert_eq!(not_decoded(&no_float), [NotDecoded::Name(Name::Zcf)]);
         assert!(harts.set.contains(Extensions::ZCMP.union(Extensions::ZCB)));
     }
 

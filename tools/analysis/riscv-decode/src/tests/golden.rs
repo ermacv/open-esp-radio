@@ -11,7 +11,9 @@ use crate::{Extensions, decode};
 
 /// The width and text of the instruction at the start of `bytes`.
 fn text(bytes: &[u8]) -> Option<(usize, String)> {
-    decode(bytes, Extensions::ALL).map(|(instruction, width)| (width, instruction.to_string()))
+    decode(bytes, Extensions::ALL)
+        .ok()
+        .map(|decoded| (decoded.length().bytes(), decoded.instruction().to_string()))
 }
 
 /// A 32-bit word of the R format from its fields.
@@ -376,11 +378,14 @@ const EMPTY: Digest = Digest {
 /// `digest` continued with what `bytes` decode to, or that they do not.
 fn decoded(digest: Digest, bytes: &[u8]) -> Digest {
     let (text, structure) = match decode(bytes, Extensions::ALL) {
-        Some((instruction, width)) => (
-            format!("{bytes:02x?} {width} {instruction}\n"),
-            format!("{bytes:02x?} {width} {instruction:?}\n"),
-        ),
-        None => (
+        Ok(decoded) => {
+            let (instruction, width) = (decoded.instruction(), decoded.length().bytes());
+            (
+                format!("{bytes:02x?} {width} {instruction}\n"),
+                format!("{bytes:02x?} {width} {instruction:?}\n"),
+            )
+        }
+        Err(_) => (
             format!("{bytes:02x?} none\n"),
             format!("{bytes:02x?} none\n"),
         ),

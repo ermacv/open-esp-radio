@@ -39,7 +39,6 @@
     reason = "host tool: the ban covers the code an image reaches"
 )]
 use oer_tools_analysis_elf::rv32::{self, Role};
-pub use oer_tools_analysis_riscv_decode::register_name;
 use oer_tools_analysis_riscv_decode::{Base, Extensions, Instruction, Stack};
 use oer_tools_analysis_riscv_model::*;
 pub struct RiscvDecoder;
@@ -91,7 +90,7 @@ impl FunctionDecoder for RiscvDecoder {
             Instruction::Unimp => InstructionFlow::Trap,
             Instruction::I(base) => base_flow(base),
             Instruction::Zcmp(Stack::Pop { ret: Some(_), .. }) => InstructionFlow::Return {
-                base: oer_tools_analysis_riscv_decode::RA,
+                base: oer_tools_analysis_riscv_decode::Reg::RA.number(),
             },
             Instruction::M(_)
             | Instruction::A(_)
@@ -299,19 +298,23 @@ fn base_flow(base: Base) -> InstructionFlow {
     match base {
         Base::Jal { offset, dest } => InstructionFlow::Jump {
             displacement: offset.as_i32(),
-            link: matches!(dest.0, 1 | 5),
+            link: matches!(dest.number(), 1 | 5),
         },
         // A jump through a link register that links none returns: the
         // pop hint of the unprivileged ISA's `jalr` table.
         Base::Jalr { offset, base, dest }
-            if offset.as_i32() == 0 && matches!(base.0, 1 | 5) && !matches!(dest.0, 1 | 5) =>
+            if offset.as_i32() == 0
+                && matches!(base.number(), 1 | 5)
+                && !matches!(dest.number(), 1 | 5) =>
         {
-            InstructionFlow::Return { base: base.0 }
+            InstructionFlow::Return {
+                base: base.number(),
+            }
         }
         Base::Jalr { offset, base, dest } => InstructionFlow::Indirect {
-            base: base.0,
+            base: base.number(),
             offset: offset.as_i32(),
-            link: matches!(dest.0, 1 | 5),
+            link: matches!(dest.number(), 1 | 5),
         },
         Base::Beq { offset, .. }
         | Base::Bne { offset, .. }
@@ -330,6 +333,8 @@ fn base_flow(base: Base) -> InstructionFlow {
 /// code-size extensions, without Zcmt.
 pub fn decode_instruction(bytes: &[u8]) -> Option<(Instruction, usize)> {
     oer_tools_analysis_riscv_decode::decode(bytes, Extensions::ALL)
+        .ok()
+        .map(|decoded| (decoded.instruction(), decoded.length().bytes()))
 }
 
 /// Whether the next instruction is an RV32I, M or A operation, of either

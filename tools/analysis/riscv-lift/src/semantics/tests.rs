@@ -149,6 +149,7 @@ fn stack_forms_decode_as_the_assembler_wrote_them() {
         oer_tools_analysis_riscv_decode::list_registers(
             oer_tools_analysis_riscv_decode::RegisterList::S4
         )
+        .map(oer_tools_analysis_riscv_decode::Reg::number)
         .collect::<Vec<_>>(),
         [20, 19, 18, 9, 8, 1]
     );

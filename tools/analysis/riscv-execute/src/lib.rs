@@ -319,8 +319,8 @@ impl Machine {
         // A half's parcel has its upper bytes zero, past the instruction:
         // `decode` reads only the length the low bits give.
         match decode(&parcel.to_le_bytes(), self.runs.extensions()) {
-            Some((instruction, _)) => Ok((instruction, width.bytes(), parcel)),
-            None => Err(Stop::Undecoded { parcel }),
+            Ok(decoded) => Ok((decoded.instruction(), width.bytes(), parcel)),
+            Err(_) => Err(Stop::Undecoded { parcel }),
         }
     }
 

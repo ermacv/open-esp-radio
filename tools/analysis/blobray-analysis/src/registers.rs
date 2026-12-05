@@ -1797,17 +1797,20 @@ fn opaque_read_registers(bytes: &[u8], operation: SemanticOp) -> u32 {
         Csr, Extensions, Float, Instruction, Operand as IsaOperand, Register,
     };
     match oer_tools_analysis_riscv_decode::decode(bytes, Extensions::ALL)
-        .map(|(instruction, _)| instruction)
+        .ok()
+        .map(oer_tools_analysis_riscv_decode::Decoded::instruction)
     {
         Some(Instruction::Zicsr(Csr {
             source: IsaOperand::Register(register),
             ..
-        })) => 1u32.wrapping_shl(u32::from(register)) & !1,
+        })) => 1u32.wrapping_shl(u32::from(register.number())) & !1,
         Some(Instruction::F(Float::Operation { operands, .. })) => operands
             .iter()
             .skip(1)
             .filter_map(|operand| match operand {
-                Some(Register::Integer(register)) => Some(1u32.wrapping_shl(u32::from(*register))),
+                Some(Register::Integer(register)) => {
+                    Some(1u32.wrapping_shl(u32::from(register.number())))
+                }
                 _ => None,
             })
             .fold(0, |a, b| a | b),

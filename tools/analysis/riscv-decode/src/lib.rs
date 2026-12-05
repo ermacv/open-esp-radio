@@ -5,10 +5,10 @@
 //! crate decodes the forms it lacks: the Zba, Zbb and Zbs integer forms, the
 //! Zcb loads, stores and arithmetic, the Zcmp push, pop and register moves,
 //! the Zicsr CSR accesses and the single-precision F extension with its compressed loads and stores.
-//! The caller selects the instruction set with [`Extensions`]; an encoding
-//! outside it, a reserved encoding or an incomplete instruction decodes to
-//! `None`. Neither this crate nor rv-asm has I/O, ELF knowledge or a `std`
-//! dependency.
+//! The caller selects the instruction set with [`Extensions`]; what does
+//! not decode is an [`Undecoded`] that says why, with the length wherever
+//! the encoding gives one. Neither this crate nor rv-asm has I/O, ELF
+//! knowledge or a `std` dependency.
 //!
 //! Encodings: the unprivileged ISA, <https://docs.riscv.org/reference/isa/unpriv/>.
 #![cfg_attr(
@@ -53,18 +53,20 @@ mod declared;
 mod effects;
 mod extensions;
 mod float;
+mod reg;
 
 pub use base::{Atomic, Base, Multiply, ShiftAmount};
-pub use declared::{Declared, DeclaredError, FileSet, Undecoded};
+pub use declared::{Declared, DeclaredError, FileSet, NotDecoded};
 pub use effects::{
     Access, AccessKind, Direction, Extend, LoadWidth, Memory, Registers, StackAccess, Width,
 };
 pub use extensions::{
-    A0, A1, AddressOp, BasicOp, Csr, CsrOp, Integer, RA, RegisterList, SP, SingleBitOp, Stack,
-    list_registers, register_name,
+    AddressOp, BasicOp, Csr, CsrOp, Integer, RegisterList, SingleBitOp, Stack, list_registers,
+    register_name,
 };
 pub use float::{Float, Register, Rounding};
-pub use rv_asm::{AmoOp, AmoOrdering, Fence, FenceSet, Imm, Reg};
+pub use reg::{FReg, Reg};
+pub use rv_asm::{AmoOp, AmoOrdering, Fence, FenceSet, Imm};
 
 /// A set of instruction-set extensions beside the RV32I base.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -122,26 +124,11 @@ pub(crate) const fn field<const AT: u32, const WIDTH: u32>(word: u32) -> u8 {
     low & mask
 }
 
-/// The register a compressed form's three-bit field at bit `AT` names:
-/// `x8`..`x15`, in either file.
-pub(crate) const fn prime<const AT: u32>(word: u32) -> u8 {
-    match field::<AT, 3>(word) {
-        0 => 8,
-        1 => 9,
-        2 => 10,
-        3 => 11,
-        4 => 12,
-        5 => 13,
-        6 => 14,
-        _ => 15,
-    }
-}
-
 /// The right operand of a Zba, Zbb or Zbs integer form, or a CSR access's
 /// source.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Operand {
-    Register(u8),
+    Register(Reg),
     Immediate(u32),
 }
 
@@ -254,44 +241,94 @@ pub const fn length(low: u8) -> Result<Length, LongerThan32Bits> {
     }
 }
 
-/// Decode the instruction at the start of `bytes` within `extensions`: the
-/// instruction and its length, 2 or 4 bytes.
-///
-/// `bytes` may extend past the instruction. `None` when the encoding is
-/// outside the set, reserved, longer than 32 bits, or `bytes` is shorter than
-/// the instruction.
-pub fn decode(bytes: &[u8], extensions: Extensions) -> Option<(Instruction, usize)> {
-    let (instruction, width, needs) = decode_any(bytes)?;
-    let needs = if width == 2 {
-        needs.union(Extensions::C)
-    } else {
-        needs
+/// One decoded instruction: what it is, and its length, which the
+/// instruction does not say (a compressed form and its expansion are one
+/// [`Instruction`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Decoded {
+    instruction: Instruction,
+    length: Length,
+}
+
+impl Decoded {
+    pub const fn instruction(self) -> Instruction {
+        self.instruction
+    }
+
+    pub const fn length(self) -> Length {
+        self.length
+    }
+}
+
+/// Why the bytes at the start of a slice are no instruction this crate
+/// describes, with the length wherever the encoding gives one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Undecoded {
+    /// No bytes.
+    Empty,
+    /// Fewer bytes than the `length` the first byte encodes.
+    Truncated { length: Length },
+    /// The first byte encodes a length above 32 bits ([`LongerThan32Bits`]).
+    LongerThan32Bits,
+    /// A reserved encoding, or one no extension of this crate defines.
+    Outside { length: Length },
+    /// An encoding of this crate whose extensions, `needs`, are outside the
+    /// caller's set.
+    NotSelected { length: Length, needs: Extensions },
+}
+
+impl Undecoded {
+    /// The length the encoding gives: none for no bytes and for an
+    /// encoding longer than 32 bits.
+    pub const fn length(self) -> Option<Length> {
+        match self {
+            Self::Empty | Self::LongerThan32Bits => None,
+            Self::Truncated { length }
+            | Self::Outside { length }
+            | Self::NotSelected { length, .. } => Some(length),
+        }
+    }
+}
+
+/// Decode the instruction at the start of `bytes` within `extensions`.
+/// `bytes` may extend past the instruction.
+pub fn decode(bytes: &[u8], extensions: Extensions) -> Result<Decoded, Undecoded> {
+    let &low = bytes.first().ok_or(Undecoded::Empty)?;
+    let length = length(low).map_err(|LongerThan32Bits| Undecoded::LongerThan32Bits)?;
+    let bytes = bytes
+        .get(..length.bytes())
+        .ok_or(Undecoded::Truncated { length })?;
+    let (instruction, needs) = decode_any(bytes, length).ok_or(Undecoded::Outside { length })?;
+    let needs = match length {
+        Length::Bits16 => needs.union(Extensions::C),
+        Length::Bits32 => needs,
     };
-    extensions.contains(needs).then_some((instruction, width))
+    if extensions.contains(needs) {
+        Ok(Decoded {
+            instruction,
+            length,
+        })
+    } else {
+        Err(Undecoded::NotSelected { length, needs })
+    }
 }
 
 /// Every form this crate decodes, before the extension selection: the
-/// instruction, its length and the extensions beside the base (and C for
-/// a 16-bit encoding) that the matched encoding needs. The set is named
-/// where the encoding is matched, never derived from the instruction: a
-/// 16-bit `andi` is C's `c.andi` or Zcb's `c.zext.b`.
-fn decode_any(bytes: &[u8]) -> Option<(Instruction, usize, Extensions)> {
-    if bytes.starts_with(&[0, 0]) {
-        return Some((Instruction::Unimp, 2, Extensions::NONE));
+/// instruction in `bytes`, exactly `length` long, and the extensions beside
+/// the base (and C for a 16-bit encoding) that the matched encoding needs.
+/// The set is named where the encoding is matched, never derived from the
+/// instruction: a 16-bit `andi` is C's `c.andi` or Zcb's `c.zext.b`.
+fn decode_any(bytes: &[u8], length: Length) -> Option<(Instruction, Extensions)> {
+    if bytes == [0, 0] || bytes == 0xc000_1073u32.to_le_bytes() {
+        return Some((Instruction::Unimp, Extensions::NONE));
     }
-    if bytes.starts_with(&0xc000_1073u32.to_le_bytes()) {
-        return Some((Instruction::Unimp, 4, Extensions::NONE));
-    }
-    match extensions::classify(bytes) {
-        extensions::Classified::Found(instruction, width, needs) => {
-            return (bytes.len() >= width).then_some((instruction, width, needs));
-        }
+    match extensions::classify(bytes, length) {
+        extensions::Classified::Found(instruction, needs) => return Some((instruction, needs)),
         extensions::Classified::Reserved => return None,
         extensions::Classified::Base => {}
     }
     let &[low, high] = bytes.first_chunk()?;
     let half = u16::from_le_bytes([low, high]);
-    let length = length(low).ok()?;
     let float = match length {
         Length::Bits16 => float::compressed(half),
         Length::Bits32 => bytes
@@ -299,14 +336,13 @@ fn decode_any(bytes: &[u8]) -> Option<(Instruction, usize, Extensions)> {
             .and_then(|word| float::word(u32::from_le_bytes(*word))),
     };
     if let Some(float) = float {
-        return Some((Instruction::F(float), length.bytes(), Extensions::F));
+        return Some((Instruction::F(float), Extensions::F));
     }
     // The instruction's bytes as a word: a 16-bit encoding is its low half.
     let code = match length {
         Length::Bits16 => [low, high, 0, 0],
         Length::Bits32 => *bytes.first_chunk()?,
     };
-    let width = length.bytes();
     // C.ADDI16SP with a zero immediate is reserved; rv-asm 0.2.1 decodes it
     // as `addi sp, sp, 0`.
     if half == 0x6101 {
@@ -314,21 +350,20 @@ fn decode_any(bytes: &[u8]) -> Option<(Instruction, usize, Extensions)> {
     }
     let (inst, compressed) =
         rv_asm::Inst::decode(u32::from_le_bytes(code), rv_asm::Xlen::Rv32).ok()?;
-    if (compressed == rv_asm::IsCompressed::Yes) != (width == 2) {
+    if (compressed == rv_asm::IsCompressed::Yes) != (length == Length::Bits16) {
         return None;
     }
     // rv-asm 0.2.1 zero-extends C.ANDI's six-bit immediate. Normalize here so
     // every consumer sees the ISA's signed immediate (C extension, integer ALU).
-    let inst = match (width, inst) {
-        (2, rv_asm::Inst::Andi { imm, dest, src1 }) => rv_asm::Inst::Andi {
+    let inst = match (length, inst) {
+        (Length::Bits16, rv_asm::Inst::Andi { imm, dest, src1 }) => rv_asm::Inst::Andi {
             imm: Imm::new_i32((imm.as_u32() << 26).cast_signed() >> 26),
             dest,
             src1,
         },
         (_, inst) => inst,
     };
-    let (instruction, needs) = base::of(inst)?;
-    Some((instruction, width, needs))
+    base::of(inst)
 }
 
 #[cfg(test)]

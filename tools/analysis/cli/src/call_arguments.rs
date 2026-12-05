@@ -20,10 +20,7 @@ pub fn human(value: &ArgumentValue) -> String {
         ),
         ArgumentValue::EntryArgument { index } => format!("arg{index}"),
         ArgumentValue::EntryRegister { register } => {
-            format!(
-                "entry {}",
-                oer_tools_analysis_riscv_lift::register_name(*register)
-            )
+            format!("entry {}", crate::register_name(*register))
         }
         ArgumentValue::Unknown => String::from("?"),
     }

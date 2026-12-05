@@ -78,7 +78,7 @@ fn a_delay_is_marked_moves_its_microseconds_and_is_taken() {
     let log = log();
     let mut bus = VendorBus::new(&log, Some(DELAY));
     let mut registers = Registers::new();
-    registers.set(Reg(10), 7);
+    registers.set(Reg::A0, 7);
     // A `jal` of four bytes at CODE + 2 links CODE + 6; the label is the
     // address two bytes before the link.
     registers.set(Reg::RA, CODE.wrapping_add(6));
@@ -104,7 +104,7 @@ fn a_delay_whose_argument_is_unset_and_another_call_are_not_taken() {
     let mut registers = Registers::new();
     registers.set(Reg::RA, CODE);
     assert_eq!(bus.call(DELAY, &mut registers), Called::NotTaken);
-    registers.set(Reg(10), 7);
+    registers.set(Reg::A0, 7);
     assert_eq!(
         bus.call(DELAY.wrapping_add(4), &mut registers),
         Called::NotTaken
@@ -161,9 +161,9 @@ fn each_argument_is_given_in_its_register() {
     .unwrap();
     let rom = Rom::of(memory, 0x3000_0100);
     let arguments = [
-        (Reg(10), 0x7000_0000),
-        (Reg(11), 0x7100_0000),
-        (Reg(12), 0x7200_0000),
+        (Reg::A0, 0x7000_0000),
+        (Reg::A1, 0x7100_0000),
+        (Reg::constant::<12>(), 0x7200_0000),
     ];
     let run = run(&rom, CODE, &arguments, &log());
     assert!(

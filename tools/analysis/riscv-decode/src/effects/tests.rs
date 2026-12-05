@@ -1,10 +1,20 @@
 use super::*;
-use crate::{Extensions, Instruction, Register::Float as F, Register::Integer as X, decode};
+use crate::{Extensions, FReg, Instruction, Reg, Register, decode};
+
+/// Integer register `n`.
+fn x(n: u8) -> Register {
+    Register::Integer(Reg::x(n))
+}
+
+/// Floating-point register `n`.
+fn f(n: u8) -> Register {
+    Register::Float(FReg::f(n))
+}
 
 fn instruction(bytes: &[u8]) -> Instruction {
     match decode(bytes, Extensions::ALL) {
-        Some((instruction, _)) => instruction,
-        None => panic!("{bytes:02x?} does not decode"),
+        Ok(decoded) => decoded.instruction(),
+        Err(undecoded) => panic!("{bytes:02x?} does not decode: {undecoded:?}"),
     }
 }
 
@@ -20,13 +30,13 @@ fn every_zcmp_form_writes_its_list_its_moved_registers_and_sp() {
     // Encodings from LLVM's assembler; registers by the ABI's numbers:
     // ra x1, sp x2, s0 x8, s1 x9, s2 x18, s7 x23, a0 x10, a1 x11.
     for (half, written) in [
-        (0xb892_u16, &[X(2)][..]),           // cm.push {ra, s0-s4}, -32
-        (0xb8fe, &[X(2)]),                   // cm.push {ra, s0-s11}, -112
-        (0xba52, &[X(1), X(8), X(2)]),       // cm.pop {ra, s0}, 16
-        (0xbe66, &[X(1), X(8), X(9), X(2)]), // cm.popret {ra, s0-s1}, 32
-        (0xbc72, &[X(1), X(8), X(9), X(18), X(2), X(10)]), // cm.popretz {ra, s0-s2}, 16
-        (0xaca2, &[X(9), X(8)]),             // cm.mvsa01 s1, s0
-        (0xad7e, &[X(10), X(11)]),           // cm.mva01s s2, s7
+        (0xb892_u16, &[x(2)][..]),           // cm.push {ra, s0-s4}, -32
+        (0xb8fe, &[x(2)]),                   // cm.push {ra, s0-s11}, -112
+        (0xba52, &[x(1), x(8), x(2)]),       // cm.pop {ra, s0}, 16
+        (0xbe66, &[x(1), x(8), x(9), x(2)]), // cm.popret {ra, s0-s1}, 32
+        (0xbc72, &[x(1), x(8), x(9), x(18), x(2), x(10)]), // cm.popretz {ra, s0-s2}, 16
+        (0xaca2, &[x(9), x(8)]),             // cm.mvsa01 s1, s0
+        (0xad7e, &[x(10), x(11)]),           // cm.mva01s s2, s7
     ] {
         let instruction = instruction(&half.to_le_bytes());
         assert_eq!(instruction.writes(), set(written), "{instruction}");
@@ -59,26 +69,29 @@ fn the_zcmp_stack_forms_access_their_list_and_the_moves_none() {
 #[test]
 fn writes_nothing_is_the_empty_set_and_x0_is_never_written() {
     for (word, written) in [
-        (0x00b5_0533_u32, &[X(10)][..]), // add a0, a0, a1
+        (0x00b5_0533_u32, &[x(10)][..]), // add a0, a0, a1
         (0x0000_0013, &[]),              // addi zero, zero, 0
         (0x00b5_2023, &[]),              // sw a1, 0(a0)
         (0x0000_0063, &[]),              // beq zero, zero, 0
-        (0x1005_252f, &[X(10)]),         // lr.w a0, (a0)
-        (0x0005_2507, &[F(10)]),         // flw fa0, 0(a0)
+        (0x1005_252f, &[x(10)]),         // lr.w a0, (a0)
+        (0x0005_2507, &[f(10)]),         // flw fa0, 0(a0)
         (0x00a5_2027, &[]),              // fsw fa0, 0(a0)
-        (0xa0b5_2553, &[X(10)]),         // feq.s a0, fa0, fa1
-        (0x3000_2573, &[X(10)]),         // csrr a0, mstatus
+        (0xa0b5_2553, &[x(10)]),         // feq.s a0, fa0, fa1
+        (0x3000_2573, &[x(10)]),         // csrr a0, mstatus
         (0x3405_1073, &[]),              // csrw mscratch, a0
         (0xc000_1073, &[]),              // unimp
     ] {
         let instruction = instruction(&word.to_le_bytes());
         assert_eq!(instruction.writes(), set(written), "{instruction}");
     }
-    assert!(!Registers::integer(0).contains(X(0)));
-    assert!(Registers::integer(0).is_empty());
-    assert!(!set(&[X(10)]).contains(F(10)));
+    assert!(!Registers::integer(Reg::x(0)).contains(x(0)));
+    assert!(Registers::integer(Reg::x(0)).is_empty());
+    assert!(!set(&[x(10)]).contains(f(10)));
     assert_eq!(
-        set(&[X(9), X(2), X(31)]).integers().collect::<Vec<_>>(),
+        set(&[x(9), x(2), x(31)])
+            .integers()
+            .map(Reg::number)
+            .collect::<Vec<_>>(),
         [2, 9, 31]
     );
 }
@@ -88,7 +101,7 @@ fn an_access_names_its_base_displacement_and_the_register_it_moves() {
     let access = |word: u32| instruction(&word.to_le_bytes()).memory();
     let at = |base, displacement, kind| {
         Memory::Access(Access {
-            base,
+            base: Reg::x(base),
             displacement,
             kind,
         })
@@ -100,7 +113,7 @@ fn an_access_names_its_base_displacement_and_the_register_it_moves() {
             11,
             1,
             AccessKind::Load {
-                into: X(10),
+                into: x(10),
                 width: LoadWidth::Byte(Extend::Zero),
             }
         )
@@ -112,7 +125,7 @@ fn an_access_names_its_base_displacement_and_the_register_it_moves() {
             10,
             0,
             AccessKind::Store {
-                from: X(11),
+                from: x(11),
                 width: Width::Word,
             }
         )
@@ -124,7 +137,7 @@ fn an_access_names_its_base_displacement_and_the_register_it_moves() {
             10,
             0,
             AccessKind::Store {
-                from: X(10),
+                from: x(10),
                 width: Width::Word,
             }
         )
@@ -136,7 +149,7 @@ fn an_access_names_its_base_displacement_and_the_register_it_moves() {
             10,
             0,
             AccessKind::Load {
-                into: F(10),
+                into: f(10),
                 width: LoadWidth::Word,
             }
         )
@@ -144,12 +157,19 @@ fn an_access_names_its_base_displacement_and_the_register_it_moves() {
     // lr.w a0, (a0)
     assert_eq!(
         access(0x1005_252f),
-        at(10, 0, AccessKind::LoadReserved { into: 10 })
+        at(10, 0, AccessKind::LoadReserved { into: Reg::x(10) })
     );
     // amoadd.w a0, a1, (a2)
     assert_eq!(
         access(0x00b6_252f),
-        at(12, 0, AccessKind::Atomic { from: 11, into: 10 })
+        at(
+            12,
+            0,
+            AccessKind::Atomic {
+                from: Reg::x(11),
+                into: Reg::x(10)
+            }
+        )
     );
     // add a0, a0, a1; fence; csrr a0, mstatus
     for word in [0x00b5_0533, 0x0ff0_000f, 0x3000_2573] {
@@ -269,7 +289,7 @@ fn every_form_of_the_base_m_a_and_zb_writes_its_destination_and_no_other_registe
         let instruction = instruction(&word.to_le_bytes());
         assert_eq!(
             instruction.writes(),
-            Registers::integer(12),
+            Registers::integer(Reg::x(12)),
             "{instruction} ({word:#010x})"
         );
         match instruction {
@@ -319,7 +339,7 @@ fn every_store_has_its_width_and_every_load_its_width_and_extension() {
     for (f3, width) in [(0, Width::Byte), (1, Width::Half), (2, Width::Word)] {
         assert_eq!(
             access(r(0, 11, 10, f3, 4, 0x23)),
-            AccessKind::Store { from: X(11), width }
+            AccessKind::Store { from: x(11), width }
         );
     }
     // lb, lh, lw, lbu, lhu x12, 4(x10)
@@ -332,15 +352,15 @@ fn every_store_has_its_width_and_every_load_its_width_and_extension() {
     ] {
         assert_eq!(
             access(i(4, 10, f3, DEST, 0x03)),
-            AccessKind::Load { into: X(12), width }
+            AccessKind::Load { into: x(12), width }
         );
     }
     // sc.w x12, x11, (x10): the result register is not the stored one.
     assert_eq!(
         access(r(0x0c, 11, 10, 2, DEST, 0x2f)),
         AccessKind::StoreConditional {
-            from: 11,
-            result: 12,
+            from: Reg::x(11),
+            result: Reg::x(12),
         }
     );
 }

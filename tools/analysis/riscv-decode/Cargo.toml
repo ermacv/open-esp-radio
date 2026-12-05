@@ -9,6 +9,7 @@ publish = false
 description = "RV32 instruction decoding over rv-asm with the F, Zicsr, Zba, Zbb, Zbs, Zcb and Zcmp forms it lacks"
 
 [dependencies]
+oer-portable-bounded = { path = "../../../portable/bounded" }
 oer-portable-riscv-isa = { path = "../../../portable/riscv-isa" }
 rv-asm = { workspace = true }
 

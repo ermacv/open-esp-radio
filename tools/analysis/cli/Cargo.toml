@@ -19,6 +19,7 @@ oer-tools-os-clock = { path = "../../os/clock" }
 oer-tools-os-durable = { path = "../../os/durable" }
 oer-portable-clock = { path = "../../../portable/clock" }
 oer-tools-pins-artifacts = { path = "../../pins/artifacts" }
+oer-tools-analysis-riscv-decode = { path = "../riscv-decode" }
 oer-tools-analysis-riscv-lift = { path = "../riscv-lift" }
 oer-tools-analysis-blobray-application = { path = "../blobray-application" }
 oer-tools-analysis-blobray-domain = { path = "../blobray-domain" }

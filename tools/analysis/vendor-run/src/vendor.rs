@@ -34,17 +34,31 @@ pub const BUDGET: u64 = 10_000_000;
 
 /// The callee-saved registers the entry gives named values, checked after
 /// the return: `sp`, `s0`–`s1` and `s2`–`s11`.
-const SAVED: [u8; 13] = [2, 8, 9, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27];
+const SAVED: [Reg; 13] = [
+    Reg::SP,
+    Reg::constant::<8>(),
+    Reg::constant::<9>(),
+    Reg::constant::<18>(),
+    Reg::constant::<19>(),
+    Reg::constant::<20>(),
+    Reg::constant::<21>(),
+    Reg::constant::<22>(),
+    Reg::constant::<23>(),
+    Reg::constant::<24>(),
+    Reg::constant::<25>(),
+    Reg::constant::<26>(),
+    Reg::constant::<27>(),
+];
 
 /// The value the entry gives callee-saved register `x<n>`, but `sp`.
-const fn saved_value(register: u8) -> u32 {
-    0x5eed_0000 | (register as u32)
+const fn saved_value(register: Reg) -> u32 {
+    0x5eed_0000 | (register.number() as u32)
 }
 
 /// A callee-saved register the function did not restore.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Clobbered {
-    pub register: u8,
+    pub register: Reg,
     pub given: u32,
     pub returned: Option<u32>,
 }
@@ -149,7 +163,7 @@ impl<A: Answers> Bus for VendorBus<'_, A> {
         if Some(target) != self.delay {
             return Called::NotTaken;
         }
-        let Some(micros) = registers.get(Reg(10)) else {
+        let Some(micros) = registers.get(Reg::A0) else {
             // Its argument unset: its own code runs, and stops at the read.
             return Called::NotTaken;
         };
@@ -185,12 +199,12 @@ pub fn run<A: Answers>(
         };
     };
     for register in SAVED {
-        let value = if register == 2 {
+        let value = if register == Reg::SP {
             rom.stack_top
         } else {
             saved_value(register)
         };
-        machine.registers_mut().set(Reg(register), value);
+        machine.registers_mut().set(register, value);
     }
     for &(register, value) in arguments {
         machine.registers_mut().set(register, value);
@@ -200,12 +214,12 @@ pub fn run<A: Answers>(
             let clobbered: Vec<Clobbered> = SAVED
                 .iter()
                 .filter_map(|&register| {
-                    let given = if register == 2 {
+                    let given = if register == Reg::SP {
                         rom.stack_top
                     } else {
                         saved_value(register)
                     };
-                    let returned = registers.get(Reg(register));
+                    let returned = registers.get(register);
                     (returned != Some(given)).then_some(Clobbered {
                         register,
                         given,

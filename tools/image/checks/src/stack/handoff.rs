@@ -16,7 +16,7 @@
 use std::collections::BTreeSet;
 
 use oer_tools_analysis_elf::Elf;
-use oer_tools_analysis_riscv_decode::{Base, Extensions, Instruction, decode, length};
+use oer_tools_analysis_riscv_decode::{Base, Extensions, Instruction, Reg, decode};
 use oer_tools_analysis_riscv_lift::RiscvDecoder;
 use oer_tools_analysis_riscv_model::{Fact, FunctionSemantics, SemanticOp};
 
@@ -134,8 +134,8 @@ pub(super) fn constant_jump_target(
         // low bits and cannot be a branch the scan misses. Past one longer
         // than 32 bits nothing is read: a site there is not a constant's.
         let (instruction, length) = match decode(&code[offset..], Extensions::ALL) {
-            Some(decoded) => decoded,
-            None => (Instruction::Unimp, length(code[offset]).ok()?.bytes()),
+            Ok(decoded) => (decoded.instruction(), decoded.length().bytes()),
+            Err(refusal) => (Instruction::Unimp, refusal.length()?.bytes()),
         };
         instructions.push((function.address + offset as u32, instruction, length as u32));
         offset += length;
@@ -160,7 +160,7 @@ pub(super) fn constant_jump_target(
     else {
         return None;
     };
-    if dest.0 != 0 || upper.0 != base.0 || low.0 != base.0 || src1.0 != base.0 {
+    if dest != Reg::ZERO || upper != base || low != base || src1 != base {
         return None;
     }
     // An `li`-then-`jr` pair jumps to a constant; a return jumps out.
@@ -177,7 +177,7 @@ pub(super) fn constant_jump_target(
                 Instruction::I(Base::Lui { dest: a, .. }),
                 Instruction::I(Base::Addi { dest: b, src1: c, .. }),
                 Instruction::I(Base::Jalr { base, .. }),
-            ) if a.0 == b.0 && b.0 == c.0 && c.0 == base.0
+            ) if a == b && b == c && c == base
         )
     };
     let joined = instructions
@@ -195,7 +195,7 @@ pub(super) fn constant_jump_target(
             ) => [*addi_pc, site].contains(&pc.wrapping_add(offset.as_u32())),
             // A computed jump inside the function could land anywhere.
             Instruction::I(Base::Jalr { dest, base, .. }) => {
-                dest.0 == 0 && !matches!(base.0, 1 | 5) && !constant_jump(index)
+                dest == Reg::ZERO && !matches!(base, Reg::RA | Reg::T0) && !constant_jump(index)
             }
             _ => false,
         });
@@ -236,7 +236,7 @@ pub(super) fn installs_stack_pointer(
     let code = function_code(elf, &function).ok_or("the function's bytes are not in the file")?;
     let end = entry + function.size;
     let mut seen = BTreeSet::new();
-    let mut pending = vec![(entry, None::<(u8, u32)>)];
+    let mut pending = vec![(entry, None::<(Reg, u32)>)];
     while let Some((pc, upper)) = pending.pop() {
         if !seen.insert((pc, upper)) {
             continue;
@@ -248,15 +248,16 @@ pub(super) fn installs_stack_pointer(
         let Some(bytes) = code.get(offset..) else {
             return Err(format!("control leaves the function at {pc:#010x}"));
         };
-        let (instruction, length) = decode(bytes, Extensions::ALL)
-            .ok_or_else(|| format!("undecodable instruction at {pc:#010x}"))?;
+        let decoded = decode(bytes, Extensions::ALL)
+            .map_err(|_| format!("undecodable instruction at {pc:#010x}"))?;
+        let (instruction, length) = (decoded.instruction(), decoded.length().bytes());
         let next = pc + length as u32;
         let relative = |displacement: u32| pc.wrapping_add(displacement);
         let within = |target: u32| target >= entry && target < end;
         match instruction {
             Instruction::I(Base::Jal { offset, dest }) => {
                 let target = relative(offset.as_u32());
-                if dest.0 == 0 {
+                if dest == Reg::ZERO {
                     if !within(target) {
                         return Err(format!("the jump at {pc:#010x} leaves the function"));
                     }
@@ -267,8 +268,8 @@ pub(super) fn installs_stack_pointer(
                 }
                 continue;
             }
-            Instruction::I(Base::Jalr { offset, base, dest }) => match (upper, dest.0) {
-                (Some((register, value)), 1) if register == base.0 => {
+            Instruction::I(Base::Jalr { offset, base, dest }) => match (upper, dest) {
+                (Some((register, value)), Reg::RA) if register == base => {
                     let target = value.wrapping_add(offset.as_u32()) & !1;
                     call(elf, target, top, depth, calls, pc)?;
                     continue;
@@ -287,7 +288,7 @@ pub(super) fn installs_stack_pointer(
                 | Base::Bltu { offset, src1, src2 }
                 | Base::Bgeu { offset, src1, src2 },
             ) => {
-                if src1.0 == 2 || src2.0 == 2 {
+                if src1 == Reg::SP || src2 == Reg::SP {
                     return Err(format!("the branch at {pc:#010x} reads sp"));
                 }
                 let target = relative(offset.as_u32());
@@ -303,19 +304,19 @@ pub(super) fn installs_stack_pointer(
         // The installation: `auipc sp, hi` followed by `addi sp, sp, lo`
         // forms `top`; nothing else may write or read `sp`.
         if let Instruction::I(Base::Auipc { uimm, dest }) = instruction
-            && dest.0 == 2
+            && dest == Reg::SP
         {
             let value = relative(uimm.as_u32());
-            let Some(&(Instruction::I(Base::Addi { imm, dest, src1 }), _)) = code
+            let Some(Instruction::I(Base::Addi { imm, dest, src1 })) = code
                 .get(offset + length..)
-                .and_then(|rest| decode(rest, Extensions::ALL))
-                .as_ref()
+                .and_then(|rest| decode(rest, Extensions::ALL).ok())
+                .map(oer_tools_analysis_riscv_decode::Decoded::instruction)
             else {
                 return Err(format!(
                     "the write of sp at {pc:#010x} is not `la sp, symbol`"
                 ));
             };
-            if dest.0 != 2 || src1.0 != 2 || value.wrapping_add(imm.as_u32()) != top {
+            if dest != Reg::SP || src1 != Reg::SP || value.wrapping_add(imm.as_u32()) != top {
                 return Err(format!(
                     "sp is not set to the boot hart task stack's top at {pc:#010x}"
                 ));
@@ -324,8 +325,8 @@ pub(super) fn installs_stack_pointer(
         }
         let operation = RiscvDecoder.lift(bytes);
         let upper_now = match instruction {
-            Instruction::I(Base::Lui { uimm, dest }) => Some((dest.0, uimm.as_u32())),
-            Instruction::I(Base::Auipc { uimm, dest }) => Some((dest.0, relative(uimm.as_u32()))),
+            Instruction::I(Base::Lui { uimm, dest }) => Some((dest, uimm.as_u32())),
+            Instruction::I(Base::Auipc { uimm, dest }) => Some((dest, relative(uimm.as_u32()))),
             _ => None,
         };
         // A CSR access (`csrr t0, mhartid`) touches no memory: it may not

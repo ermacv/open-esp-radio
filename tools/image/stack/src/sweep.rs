@@ -3,8 +3,8 @@
 use crate::image::{Function, function_bytes};
 use oer_portable_riscv::{clic, machine::float};
 use oer_tools_analysis_riscv_decode::{
-    Access, AccessKind, Base, Csr, Direction, Extensions, Instruction, Memory, Reg, Register, SP,
-    Stack, StackAccess, decode, length, list_registers,
+    Access, AccessKind, Base, Csr, Direction, Extensions, Instruction, Memory, Reg, Register,
+    Stack, StackAccess, decode, list_registers,
 };
 use oer_tools_analysis_riscv_model::Ledger;
 use oer_tools_analysis_riscv_model::*;
@@ -89,7 +89,7 @@ enum Write {
 /// How `instruction` writes the integer `register`, one of its writes: a
 /// load from memory, from an `sp`-relative slot when its base is `sp` or
 /// it is a Zcmp pop, or any other way.
-fn write(instruction: Instruction, register: u8) -> Write {
+fn write(instruction: Instruction, register: Reg) -> Write {
     match instruction.memory() {
         Memory::Access(Access {
             base,
@@ -100,7 +100,7 @@ fn write(instruction: Instruction, register: u8) -> Write {
                 },
             ..
         }) if into == register => Write::Load {
-            from_sp: base == SP,
+            from_sp: base == Reg::SP,
         },
         Memory::Stack(StackAccess {
             list,
@@ -155,11 +155,11 @@ fn fact(
     facts: &[Option<Fact>; 32],
     image: &ImageFacts<'_>,
 ) -> Option<Fact> {
-    let get = |r: u8| {
-        if r == 0 {
+    let get = |r: Reg| {
+        if r == Reg::ZERO {
             Some(Fact::Constant(0))
         } else {
-            facts[r as usize]
+            facts[r.get()]
         }
     };
     match *instruction {
@@ -167,26 +167,26 @@ fn fact(
         Instruction::I(Base::Auipc { uimm, .. }) => {
             Some(Fact::Constant(pc.wrapping_add(uimm.as_u32())))
         }
-        Instruction::I(Base::Addi { imm, src1, .. }) => match get(src1.0) {
+        Instruction::I(Base::Addi { imm, src1, .. }) => match get(src1) {
             Some(Fact::Constant(value)) => Some(Fact::Constant(value.wrapping_add(imm.as_u32()))),
             _ => None,
         },
         Instruction::I(Base::Andi { imm, .. }) if imm.as_i32() >= 0 => bounded(imm.as_u32() + 1),
         Instruction::I(Base::Slli { shamt, src1, .. }) if shamt.get() == 2 => Some(Fact::Scaled {
-            entries: match get(src1.0) {
+            entries: match get(src1) {
                 Some(Fact::Bounded { entries }) => Some(entries),
                 _ => None,
             },
         }),
         Instruction::I(Base::Add { src1, src2, .. }) => {
-            let base = |r: u8| match get(r) {
+            let base = |r: Reg| match get(r) {
                 Some(Fact::Constant(address)) => Some(TableBase::Address(address)),
                 Some(Fact::Scaled { .. }) => None,
-                _ => Some(TableBase::Register(r)),
+                _ => Some(TableBase::Register(r.number())),
             };
-            let (base, entries) = match (get(src1.0), get(src2.0)) {
-                (Some(Fact::Scaled { entries }), _) => (base(src2.0)?, entries),
-                (_, Some(Fact::Scaled { entries })) => (base(src1.0)?, entries),
+            let (base, entries) = match (get(src1), get(src2)) {
+                (Some(Fact::Scaled { entries }), _) => (base(src2)?, entries),
+                (_, Some(Fact::Scaled { entries })) => (base(src1)?, entries),
                 // A compiler jump table indexed however the code likes.
                 (Some(Fact::Constant(table)), _) | (_, Some(Fact::Constant(table)))
                     if image.is_jump_table(table) =>
@@ -197,7 +197,7 @@ fn fact(
             };
             Some(Fact::TableAddress { base, entries })
         }
-        Instruction::I(Base::Lw { offset, base, .. }) => match get(base.0) {
+        Instruction::I(Base::Lw { offset, base, .. }) => match get(base) {
             // An index offset by a constant still selects an entry of the
             // compiler's table.
             Some(Fact::TableAddress {
@@ -236,15 +236,18 @@ fn merges(
     let mut offset = 0usize;
     while offset < bytes.len() {
         let pc = start + offset as u32;
-        let Some((instruction, length)) = decode(&bytes[offset..], Extensions::ALL) else {
+        let (instruction, length) = match decode(&bytes[offset..], Extensions::ALL) {
+            Ok(decoded) => (decoded.instruction(), decoded.length().bytes()),
             // An encoding outside the decoder's set has its length in its
             // low bits; past one longer than 32 bits nothing is read, and
             // the sweep records a hole there.
-            let Ok(length) = length(bytes[offset]) else {
-                break;
-            };
-            offset += length.bytes();
-            continue;
+            Err(undecoded) => {
+                let Some(length) = undecoded.length() else {
+                    break;
+                };
+                offset += length.bytes();
+                continue;
+            }
         };
         let displacement = match instruction {
             Instruction::I(
@@ -272,30 +275,26 @@ fn merges(
 /// The fact an index takes on the fall-through path of a bounds check:
 /// `bltu limit, index` falls through when `index <= limit`, `bgeu index,
 /// limit` when `index < limit`.
-fn fall_through(instruction: &Instruction, facts: &[Option<Fact>; 32]) -> Option<(u8, Fact)> {
-    let constant = |r: u8| match (r, facts[r as usize]) {
-        (0, _) => Some(0),
+fn fall_through(instruction: &Instruction, facts: &[Option<Fact>; 32]) -> Option<(Reg, Fact)> {
+    let constant = |r: Reg| match (r, facts[r.get()]) {
+        (Reg::ZERO, _) => Some(0),
         (_, Some(Fact::Constant(value))) => Some(value),
         _ => None,
     };
     let (index, entries) = match *instruction {
-        Instruction::I(Base::Bltu { src1, src2, .. }) => {
-            (src2.0, constant(src1.0)?.checked_add(1)?)
-        }
-        Instruction::I(Base::Bgeu { src1, src2, .. }) => (src1.0, constant(src2.0)?),
+        Instruction::I(Base::Bltu { src1, src2, .. }) => (src2, constant(src1)?.checked_add(1)?),
+        Instruction::I(Base::Bgeu { src1, src2, .. }) => (src1, constant(src2)?),
         _ => return None,
     };
-    (index != 0).then_some((index, bounded(entries)?))
+    (index != Reg::ZERO).then_some((index, bounded(entries)?))
 }
 
 /// The upper-immediate value `auipc`/`lui` gave a register, as the target base
 /// of the immediately following `jalr`.
-fn upper(instruction: &Instruction, pc: u32) -> Option<(u8, u32)> {
+fn upper(instruction: &Instruction, pc: u32) -> Option<(Reg, u32)> {
     match instruction {
-        Instruction::I(Base::Lui { uimm, dest }) => Some((dest.0, uimm.as_u32())),
-        Instruction::I(Base::Auipc { uimm, dest }) => {
-            Some((dest.0, pc.wrapping_add(uimm.as_u32())))
-        }
+        Instruction::I(Base::Lui { uimm, dest }) => Some((*dest, uimm.as_u32())),
+        Instruction::I(Base::Auipc { uimm, dest }) => Some((*dest, pc.wrapping_add(uimm.as_u32()))),
         _ => None,
     }
 }
@@ -385,8 +384,8 @@ const ENTRY_ALIGNMENT: u64 = 16;
 /// mask is `-N` for a power of two `N` above it.
 fn realignment(instruction: &Instruction) -> Option<u64> {
     let Instruction::I(Base::Andi {
-        dest: Reg(2),
-        src1: Reg(2),
+        dest: Reg::SP,
+        src1: Reg::SP,
         imm,
     }) = *instruction
     else {
@@ -410,7 +409,7 @@ pub(crate) fn transfers(
     let mut jumps = Vec::new();
     let mut tables = Vec::new();
     let mut offset = 0usize;
-    let mut previous: Option<(u8, u32)> = None;
+    let mut previous: Option<(Reg, u32)> = None;
     let mut writes = [None::<Write>; 32];
     let merges = merges(bytes, start, end, ledger, control)?;
     let mut facts = [None::<Fact>; 32];
@@ -426,29 +425,32 @@ pub(crate) fn transfers(
             facts = [None; 32];
             loads = [None; 32];
         }
-        let Some((instruction, length)) = decode(&bytes[offset..], Extensions::ALL) else {
-            // An encoding outside the decoder's set has its length in its low
-            // bits. A trap return, `wfi` or `fence.i` carries no direct
-            // transfer; any other may be a call or jump the sweep cannot
-            // see, such as a Zcmt `cm.jalt`, and is recorded as undecoded.
-            let word = bytes
-                .get(offset..offset + 4)
-                .map(|word| u32::from_le_bytes(word.try_into().expect("4 bytes")));
-            match word.and_then(LevelDrop::of_word) {
-                Some(drop) => ledger.push(&mut level_drops, (pc, drop), control)?,
-                None if word.is_some_and(|word| NO_TRANSFER.contains(&word)) => {}
-                None => ledger.push(&mut undecoded, pc, control)?,
+        let (instruction, length) = match decode(&bytes[offset..], Extensions::ALL) {
+            Ok(decoded) => (decoded.instruction(), decoded.length().bytes()),
+            Err(refusal) => {
+                // An encoding outside the decoder's set has its length in its low
+                // bits. A trap return, `wfi` or `fence.i` carries no direct
+                // transfer; any other may be a call or jump the sweep cannot
+                // see, such as a Zcmt `cm.jalt`, and is recorded as undecoded.
+                let word = bytes
+                    .get(offset..offset + 4)
+                    .map(|word| u32::from_le_bytes(word.try_into().expect("4 bytes")));
+                match word.and_then(LevelDrop::of_word) {
+                    Some(drop) => ledger.push(&mut level_drops, (pc, drop), control)?,
+                    None if word.is_some_and(|word| NO_TRANSFER.contains(&word)) => {}
+                    None => ledger.push(&mut undecoded, pc, control)?,
+                }
+                // Past an instruction longer than 32 bits nothing is read: its
+                // hole, recorded above, stands for the rest of the function.
+                let Some(length) = refusal.length() else {
+                    break;
+                };
+                offset += length.bytes();
+                previous = None;
+                facts = [None; 32];
+                loads = [None; 32];
+                continue;
             }
-            // Past an instruction longer than 32 bits nothing is read: its
-            // hole, recorded above, stands for the rest of the function.
-            let Ok(length) = length(bytes[offset]) else {
-                break;
-            };
-            offset += length.bytes();
-            previous = None;
-            facts = [None; 32];
-            loads = [None; 32];
-            continue;
         };
         if let Instruction::Zicsr(access) = instruction
             && let Some(drop) = LevelDrop::of_csr(access)
@@ -468,7 +470,7 @@ pub(crate) fn transfers(
         if let Some(slack) = realignment(&instruction) {
             realigned = realigned.max(slack);
         }
-        if let Instruction::I(Base::Jal { dest: Reg(5), .. } | Base::Jalr { dest: Reg(5), .. }) =
+        if let Instruction::I(Base::Jal { dest: Reg::T0, .. } | Base::Jalr { dest: Reg::T0, .. }) =
             instruction
         {
             ledger.push(&mut alternate_links, pc, control)?;
@@ -504,7 +506,7 @@ pub(crate) fn transfers(
                 dest,
             }) => {
                 let target = pc.wrapping_add(displacement.as_u32());
-                if matches!(dest.0, 1 | 5) {
+                if matches!(dest, Reg::RA | Reg::T0) {
                     ledger.push(
                         &mut transfers,
                         resolved(target, TransferKind::Call),
@@ -523,10 +525,10 @@ pub(crate) fn transfers(
                 base,
                 dest,
             }) => {
-                let link = matches!(dest.0, 1 | 5);
+                let link = matches!(dest, Reg::RA | Reg::T0);
                 // The link's relocations name a compiler table exactly; a
                 // bounds check or mask only bounds the index.
-                let dispatched = match facts[base.0 as usize] {
+                let dispatched = match facts[base.get()] {
                     Some(Fact::TableEntry {
                         base: TableBase::Address(table),
                         entries,
@@ -553,14 +555,16 @@ pub(crate) fn transfers(
                     TransferKind::Tail
                 };
                 match previous {
-                    Some((register, value)) if register == base.0 => {
+                    Some((register, value)) if register == base => {
                         let target = value.wrapping_add(displacement.as_u32()) & !1;
                         if link || outside(target) {
                             ledger.push(&mut transfers, resolved(target, kind), control)?;
                         }
                     }
                     // `ret`: a return, not a transfer.
-                    _ if dest.0 == 0 && matches!(base.0, 1 | 5) && displacement.as_i32() == 0 => {}
+                    _ if dest == Reg::ZERO
+                        && matches!(base, Reg::RA | Reg::T0)
+                        && displacement.as_i32() == 0 => {}
                     // A table of exactly known length: each entry is a
                     // call, or a jump out of the function; the sweep
                     // already covers jumps inside it.
@@ -594,17 +598,17 @@ pub(crate) fn transfers(
                             site: pc,
                             target: None,
                             kind,
-                            source: Some(match writes[base.0 as usize] {
+                            source: Some(match writes[base.get()] {
                                 Some(Write::Load { from_sp: true }) => TargetSource::StackSlot,
                                 Some(Write::Load { from_sp: false }) => TargetSource::Memory,
                                 _ => TargetSource::Register,
                             }),
-                            table: match facts[base.0 as usize] {
+                            table: match facts[base.get()] {
                                 Some(Fact::TableEntry { base, .. }) => Some(base),
                                 _ => None,
                             },
                             load: (displacement.as_i32() == 0)
-                                .then_some(loads[base.0 as usize])
+                                .then_some(loads[base.get()])
                                 .flatten(),
                         },
                         control,
@@ -621,9 +625,9 @@ pub(crate) fn transfers(
             Instruction::I(Base::Lw { offset, base, .. }) => Some(Load {
                 site: pc,
                 exclusive_producer: false,
-                base: base.0,
+                base: base.number(),
                 offset: offset.as_i32(),
-                address: match facts[base.0 as usize] {
+                address: match facts[base.get()] {
                     Some(Fact::Constant(value)) => Some(value.wrapping_add(offset.as_u32())),
                     _ => None,
                 },
@@ -631,15 +635,17 @@ pub(crate) fn transfers(
             _ => None,
         };
         for register in instruction.writes().integers() {
-            writes[register as usize] = Some(write(instruction, register));
+            writes[register.get()] = Some(write(instruction, register));
             // A load based on this register no longer names its address,
             // unless the address was known when it loaded.
             for entry in &mut loads {
-                if entry.is_some_and(|load| load.base == register && load.address.is_none()) {
+                if entry
+                    .is_some_and(|load| load.base == register.number() && load.address.is_none())
+                {
                     *entry = None;
                 }
             }
-            loads[register as usize] = load;
+            loads[register.get()] = load;
             // A fact indexed off this register no longer holds.
             for fact in &mut facts {
                 if let Some(
@@ -652,20 +658,26 @@ pub(crate) fn transfers(
                         ..
                     },
                 ) = *fact
-                    && r == register
+                    && r == register.number()
                 {
                     *fact = None;
                 }
             }
-            facts[register as usize] = next;
+            facts[register.get()] = next;
         }
         if let Some((index, fact)) = fall_through(&instruction, &facts) {
-            facts[index as usize] = Some(fact);
+            facts[index.get()] = Some(fact);
         }
         // Code after a trap or unconditional transfer needs independent facts.
         if matches!(
             instruction,
-            Instruction::Unimp | Instruction::I(Base::Jal { dest: Reg(0), .. } | Base::Jalr { .. })
+            Instruction::Unimp
+                | Instruction::I(
+                    Base::Jal {
+                        dest: Reg::ZERO,
+                        ..
+                    } | Base::Jalr { .. }
+                )
         ) {
             facts = [None; 32];
             loads = [None; 32];

@@ -100,7 +100,7 @@ fn a_side_not_run_to_its_end_is_stopped_whatever_its_planes() {
     let clobbered = vendor::Ended::Clobbered {
         steps: 10,
         registers: vec![vendor::Clobbered {
-            register: 8,
+            register: oer_tools_analysis_riscv_execute::Reg::constant::<8>(),
             given: 0x5eed_0008,
             returned: Some(0),
         }],
@@ -175,7 +175,7 @@ fn each_ending_of_the_registration_is_its_own_and_printed_as_it_ended() {
     let (out, ending) = registered(vendor::Ended::Clobbered {
         steps: 10,
         registers: vec![vendor::Clobbered {
-            register: 8,
+            register: oer_tools_analysis_riscv_execute::Reg::constant::<8>(),
             given: 0x5eed_0008,
             returned: None,
         }],
