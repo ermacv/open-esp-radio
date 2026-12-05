@@ -90,6 +90,7 @@ pub mod machine {
 
 /// Core-Local Interrupt Controller CSRs and typed line encodings.
 pub mod clic;
+pub mod isa;
 
 mod hart;
 pub use hart::{OnHart, OtherHart};
