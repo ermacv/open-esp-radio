@@ -2068,6 +2068,7 @@ dependencies = [
  "oer-portable-clock",
  "oer-portable-settle",
  "oer-portable-time",
+ "oer-tools-test-ui-cases",
  "tempfile",
 ]
 

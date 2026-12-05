@@ -683,6 +683,8 @@ error: aborting due to 3 previous errors
     }
 }
 
+mod build_in;
+pub use build_in::BuildIn;
 mod chip;
 pub use chip::run_chip;
 mod program;

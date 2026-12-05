@@ -1,5 +1,6 @@
 //! Chip ownership twins checked as metadata, so a rejected borrow cannot
 //! pass merely because a no_std executable would fail to link.
+use crate::BuildIn;
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::Path,
@@ -30,12 +31,7 @@ pub fn run_chip(
         target,
         "--message-format=json",
     ]);
-    cargo
-        .arg("--target-dir")
-        .arg(&build)
-        // A configured build-dir otherwise escapes the case's private build.
-        .arg("--config")
-        .arg(format!("build.build-dir={build:?}"));
+    cargo.build_in(&build);
     for (package, feature) in packages {
         cargo.args(["-p", package, "--features", &format!("{package}/{feature}")]);
     }

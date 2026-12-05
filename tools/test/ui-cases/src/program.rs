@@ -5,6 +5,7 @@
 //! an error of post-monomorphization constant evaluation (E0080) is
 //! reported too. Nothing but the compilers' output is written, only in that
 //! directory, and the libraries' drop removes it.
+use crate::BuildIn;
 use std::{
     collections::{BTreeMap, BTreeSet},
     io::Write as _,
@@ -73,11 +74,7 @@ impl Libraries {
                 "--target",
             ])
             .arg(&host)
-            .arg("--target-dir")
-            .arg(&build)
-            // A configured build-dir otherwise escapes this build.
-            .arg("--config")
-            .arg(format!("build.build-dir={}", toml_string(&build)));
+            .build_in(&build);
         for (package, features) in packages {
             cargo.args(["-p", package]);
             for feature in *features {
@@ -175,29 +172,6 @@ impl Drop for Libraries {
     }
 }
 
-/// `path` as a TOML basic string: quoted, with `"`, `\` and control
-/// characters escaped.
-///
-/// # Panics
-/// When `path` is not UTF-8, which TOML cannot name.
-fn toml_string(path: &Path) -> String {
-    let text = path.to_str().expect("a build directory TOML can name");
-    let mut quoted = String::with_capacity(text.len().saturating_add(2));
-    quoted.push('"');
-    for character in text.chars() {
-        match character {
-            '"' => quoted.push_str("\\\""),
-            '\\' => quoted.push_str("\\\\"),
-            control if control.is_control() => {
-                quoted.push_str(&format!("\\u{:04X}", u32::from(control)));
-            }
-            other => quoted.push(other),
-        }
-    }
-    quoted.push('"');
-    quoted
-}
-
 /// The host rlib of every library cargo reports in `stdout` (its JSON
 /// messages), by crate name, and the directories of every artifact, proc
 /// macros included.
@@ -244,15 +218,6 @@ fn artifacts(stdout: &[u8], host: &str) -> (BTreeMap<String, PathBuf>, BTreeSet<
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_build_directory_is_a_toml_basic_string() {
-        assert_eq!(toml_string(Path::new("/a b/c")), r#""/a b/c""#);
-        assert_eq!(
-            toml_string(Path::new("/q\"u\\o\tt")),
-            r#""/q\"u\\o\u0009t""#
-        );
-    }
 
     #[test]
     fn the_host_rlibs_are_the_externs_and_every_directory_is_searched() {
