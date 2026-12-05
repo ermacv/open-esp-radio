@@ -1127,7 +1127,6 @@ mod tests {
         StackPolicy::load_with_inputs(&fs, &policy, &mut inputs).unwrap();
         let digests = inputs.into_digests();
         let layers = [
-            "chips/family/facts/layers/isa/rv32imafc.toml",
             "chips/family/facts/layers/family.toml",
             "chips/esp32s31/facts/chip.toml",
             "chips/esp32s31/facts/rom-rev0.toml",

@@ -21,14 +21,6 @@ pub const FILES: &[(&str, &str)] = &[
         include_str!("../layers/family.toml"),
     ),
     (
-        "chips/family/facts/layers/isa/rv32imac.toml",
-        include_str!("../layers/isa/rv32imac.toml"),
-    ),
-    (
-        "chips/family/facts/layers/isa/rv32imafc.toml",
-        include_str!("../layers/isa/rv32imafc.toml"),
-    ),
-    (
         "chips/esp32s31/facts/chip.toml",
         include_str!("../../../esp32s31/facts/chip.toml"),
     ),

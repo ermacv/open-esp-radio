@@ -416,7 +416,6 @@ mod tests {
         Profile::load_with_inputs(&fs, root, "esp32s31", &mut inputs).unwrap();
         let read: Vec<PathBuf> = inputs.into_digests().into_keys().collect();
         let mut expected: Vec<PathBuf> = [
-            "chips/family/facts/layers/isa/rv32imafc.toml",
             "chips/family/facts/layers/family.toml",
             "chips/esp32s31/facts/chip.toml",
             "chips/esp32s31/facts/rom-rev0.toml",

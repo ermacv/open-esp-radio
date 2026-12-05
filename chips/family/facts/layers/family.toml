@@ -1,7 +1,7 @@
 # The Espressif family layer of the chip facts: what every chip of the family
 # shares, its staged boot's contracts with the host tools included. Each
-# chip's `chips/<id>/facts/chip.toml` extends this file and the ISA of its
-# harts (`isa/`); chips/family/facts/README.md describes the layers.
+# chip's `chips/<id>/facts/chip.toml` extends this file;
+# chips/family/facts/README.md describes the layers.
 schema = 2
 # The family whose shared code the chips use (`platform = "family"` packages).
 family = "espressif"
