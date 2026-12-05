@@ -115,3 +115,34 @@ fn a_delay_whose_argument_is_unset_and_another_call_are_not_taken() {
     assert_eq!(log.time().now(), 0);
     assert_eq!(log.entries(), []);
 }
+
+#[test]
+fn a_byte_is_read_and_written_in_its_place_and_the_rest_of_its_word_is_kept() {
+    let log = log();
+    let mut bus = VendorBus::new(&log, Some(DELAY));
+    assert_eq!(
+        bus.store(0x6000_0004, Width::Word, 0x1122_3344, CODE),
+        Stored::Done
+    );
+    // Each byte of the word, little-endian.
+    for (byte, value) in [0_u32, 1, 2, 3].into_iter().zip([0x44, 0x33, 0x22, 0x11]) {
+        assert_eq!(
+            bus.load(0x6000_0004 + byte, Width::Byte, CODE, Repeat::Changed),
+            Loaded::Value(value),
+            "byte {byte}"
+        );
+    }
+    // A byte stored into the third byte changes it alone.
+    assert_eq!(
+        bus.store(0x6000_0006, Width::Byte, 0xab, CODE),
+        Stored::Done
+    );
+    assert_eq!(log.word(STATUS, 4), Some(0x11ab_3344));
+    assert_eq!(
+        bus.load(0x6000_0006, Width::Byte, CODE, Repeat::Changed),
+        Loaded::Value(0xab)
+    );
+    // The word beside it is untouched.
+    assert_eq!(log.word(STATUS, 0), Some(0x55));
+    assert_eq!(log.word(STATUS, 8), Some(0x55));
+}

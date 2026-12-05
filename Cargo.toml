@@ -208,6 +208,7 @@ default-members = [
     "tools/analysis/riscv-lift",
     "tools/analysis/riscv-model",
     "tools/analysis/riscv-program",
+    "tools/analysis/vendor-run",
     "tools/image/stack",
     "tools/analysis/blobray-analysis",
     "tools/analysis/blobray-application",
