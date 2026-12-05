@@ -12,7 +12,6 @@ use oer_chips_esp32s31_pac::{
     analog_i2c::{self, Address, Host, Request, Route},
     i2c_ana_mst::{I2cAnaMst, ana_conf0::BbpllCalMode, dictionaries::ReadWrite},
     i2c_ana_mst_mem::PhyI2cCommandRam,
-    instances,
 };
 use oer_chips_family_registers_analog_i2c::AnalogField;
 use oer_portable_bounded::Index;
@@ -20,7 +19,7 @@ use oer_portable_mmio::{Block, hook::Hooked};
 use oer_portable_settle::{Settle, SettleLimit, Unsettled};
 use oer_portable_time::Duration;
 use oer_portable_time_virtual::VirtualCounter;
-use oer_tools_test_journal::{Answers, Entry, JournalLog, Unmarked, compare_runs};
+use oer_tools_test_journal::{Answers, Direction, Entry, JournalLog, Unmarked, compare_runs};
 
 use super::{
     Fault, Master, configure_clock_selection, configure_host_map, configure_master_registers, data,
@@ -30,6 +29,7 @@ use super::{
     routed_field, select_parallel_host_map, set_bbpll_calibration, write_byte, write_field,
 };
 use crate::radio::phy::registers::journal::HostIdle;
+use crate::regions;
 use crate::wait::tests::Jumping;
 
 /// The byte an analog read is answered with.
@@ -54,7 +54,7 @@ fn scripted(script: HostScript) -> AnalogMaster<AnalogAsWritten> {
 pub(crate) fn master<A: Answers, M: Copy>(
     log: &mut JournalLog<A, M>,
 ) -> I2cAnaMst<Hooked<'_, JournalLog<A, M>>> {
-    let memory = log.block("i2c_ana_mst", instances::i2c_ana_mst::SIZE, 0);
+    let memory = log.block(regions::I2C_ANA_MST, 0);
     I2cAnaMst::new(Block::hooked(log, memory).expect("the memory holds the master's words"))
 }
 
@@ -419,7 +419,7 @@ fn the_command_memory_holds_each_slot_s_entry_in_slot_order() {
 fn command_memory<A: Answers>(
     log: &mut JournalLog<A, Unmarked>,
 ) -> PhyI2cCommandRam<Hooked<'_, JournalLog<A, Unmarked>>> {
-    let memory = log.block("i2c_ana_mst_mem", instances::i2c_ana_mst_mem::SIZE, 0);
+    let memory = log.block(regions::I2C_ANA_MST_MEM, 0);
     PhyI2cCommandRam::new(Block::hooked(log, memory).expect("the memory holds the slots"))
 }
 
@@ -762,7 +762,7 @@ type Log = JournalLog<AnalogMaster<AnalogAsWritten>>;
 fn commands(log: &Log) -> std::vec::Vec<Command> {
     bus_view(&log.entries())
         .into_iter()
-        .filter_map(|entry| match entry {
+        .filter_map(|(_, entry)| match entry {
             Entry::Mark(OnTheBus::Command(command)) => Some(command),
             _ => None,
         })
@@ -823,7 +823,8 @@ fn the_bus_s_view_is_each_command_with_its_byte_and_drops_the_polls() {
             },
         ]
     );
-    let view = bus_view(&log.entries());
+    let entries = log.entries();
+    let view = bus_view(&entries);
     // Of the master's accesses, the control words' leave: their writes
     // become the two commands, their reads (the busy and the data) leave;
     // every other access of the master stays, in its order.
@@ -831,14 +832,26 @@ fn the_bus_s_view_is_each_command_with_its_byte_and_drops_the_polls() {
         offset == oer_chips_esp32s31_pac::i2c_ana_mst::i2c0_ctrl::OFFSET
             || offset == oer_chips_esp32s31_pac::i2c_ana_mst::i2c1_ctrl::OFFSET
     };
+    // Each entry of the view stands for the record's entry at its index: an
+    // access kept is that entry, a command is the write of its control word.
+    for (at, entry) in &view {
+        match (entry, entries.get(*at)) {
+            (Entry::Access(access), Some(Entry::Access(source))) => assert_eq!(access, source),
+            (Entry::Mark(OnTheBus::Command(_)), Some(Entry::Access(source))) => {
+                assert!(source.region == regions::I2C_ANA_MST && control(source.offset));
+                assert_eq!(source.direction, Direction::Write);
+            }
+            (entry, source) => panic!("view entry {entry:?} at {at} stands for {source:?}"),
+        }
+    }
     let others: std::vec::Vec<_> = log
         .accesses()
         .into_iter()
-        .filter(|access| !(access.block == "i2c_ana_mst" && control(access.offset)))
+        .filter(|access| !(access.region == regions::I2C_ANA_MST && control(access.offset)))
         .collect();
     let kept: std::vec::Vec<_> = view
         .iter()
-        .filter_map(|entry| match entry {
+        .filter_map(|(_, entry)| match entry {
             Entry::Access(access) => Some(*access),
             Entry::Mark(_) => None,
         })

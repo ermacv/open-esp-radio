@@ -32,6 +32,11 @@ impl<'a, A: Answers> Marking<'a, A> {
             log,
         }
     }
+
+    /// Name the step of the run that begins at the next entry.
+    pub(crate) fn label(&self, label: &'static str) {
+        self.log.label(label);
+    }
 }
 
 impl<A: Answers> oer_portable_settle::SettleCounter for Marking<'_, A> {

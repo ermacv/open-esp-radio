@@ -20,6 +20,7 @@ use crate::{
     fault::PhyFault,
     record::{PhyRecord, Transaction, WaitSite},
 };
+use oer_chips_esp32s31_hal::regions;
 
 const SITE: WaitSite = WaitSite::ChannelTemperature;
 
@@ -52,7 +53,7 @@ impl Run {
     fn sampled(&self) -> bool {
         self.accesses
             .iter()
-            .any(|access| access.block == "lp_tsens")
+            .any(|access| access.region == regions::LP_TSENS)
     }
 }
 

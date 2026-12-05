@@ -3,12 +3,17 @@
 //! comparison of two runs.
 //!
 //! A test makes a [`JournalLog`] with its [`Answers`] (its device models),
-//! adds one memory for each block of the hardware it stands for
+//! adds one memory for each [`Region`] of the hardware it stands for
 //! ([`JournalLog::block`]), and places register blocks over them through
 //! `portable/mmio`'s hooked placement (`Block::hooked`). Several blocks or
 //! parts may stand over one memory, as several parts of one device block
 //! stand over its words. Each access is then an [`Access`]: the memory's
-//! name, the byte offset, its width, its direction and its value.
+//! region, the byte offset, its width, its direction and its value.
+//!
+//! A region is a value made once, from the instance it stands for: its base
+//! address and its bytes, and a name for a difference's message alone. It
+//! names no kind of contents; a model knows a block by its region, never by
+//! its name.
 //!
 //! - A write stores its value in the memory, then tells the answers of it
 //!   ([`Answers::written`]), so a model keeps its device's state as the
@@ -24,7 +29,8 @@
 //!
 //! Two runs over the same models are compared by [`compare_runs`], each run
 //! on a journal whose models the same constructor made; it names the first
-//! entry where they part and the step it lies in.
+//! entry where they part and the step it lies in. [`compare_runs_by`]
+//! compares them by a view of the caller's, keeping the steps' labels.
 //!
 //! The record is safe code: the memories are cells, and the journal is
 //! neither `Send` nor `Sync`.
@@ -57,11 +63,56 @@ pub enum Direction {
     Write,
 }
 
+/// A region of the address space a journal's memory stands for: its base
+/// address and its bytes, and a name for a difference's message alone.
+/// Two regions are the same when all three are; a test makes each once,
+/// from the instance it stands for, and compares regions, never names.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Region {
+    name: &'static str,
+    base: usize,
+    bytes: usize,
+}
+
+impl Region {
+    /// The region of `bytes` bytes from `base`, named `name`.
+    pub const fn new(name: &'static str, base: usize, bytes: usize) -> Self {
+        Self { name, base, bytes }
+    }
+
+    /// Its name, for a message.
+    pub const fn name(self) -> &'static str {
+        self.name
+    }
+
+    /// Its base address.
+    pub const fn base(self) -> usize {
+        self.base
+    }
+
+    /// Its bytes.
+    pub const fn bytes(self) -> usize {
+        self.bytes
+    }
+
+    /// Whether `address` lies in it.
+    const fn holds(self, address: usize) -> bool {
+        match address.checked_sub(self.base) {
+            Some(offset) => offset < self.bytes,
+            None => false,
+        }
+    }
+}
+
+/// The region of a memory a journal does not hold: a [`JournalBlock`] of
+/// another journal.
+const UNHELD: Region = Region::new("unheld", 0, 0);
+
 /// One access, in the order it was made.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Access {
-    /// The name of the memory it reached: the hardware block it stands for.
-    pub block: &'static str,
+    /// The region of the memory it reached.
+    pub region: Region,
     /// Its byte offset from the block's base.
     pub offset: usize,
     /// Word or byte.
@@ -88,7 +139,7 @@ pub enum Unmarked {}
 /// The memory of one block: each word's value and how many times it was
 /// read.
 struct Memory {
-    name: &'static str,
+    region: Region,
     words: Box<[Word]>,
 }
 
@@ -108,8 +159,8 @@ pub struct JournalBlock {
 /// A write the journal tells its [`Answers`] of, after the memory holds it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Write {
-    /// The name of the memory written.
-    pub block: &'static str,
+    /// The region of the memory written.
+    pub region: Region,
     /// Its byte offset.
     pub offset: usize,
     /// Word or byte.
@@ -122,8 +173,8 @@ pub struct Write {
 
 /// A read the journal asks its [`Answers`] for.
 pub struct Read<'m> {
-    /// The name of the memory read.
-    pub block: &'static str,
+    /// The region of the memory read.
+    pub region: Region,
     /// Its byte offset.
     pub offset: usize,
     /// Word or byte.
@@ -152,7 +203,7 @@ impl Read<'_> {
     pub fn since_write_of(&self, offset: usize) -> Option<u32> {
         let mut reads: u32 = 0;
         for access in self.history.iter().rev() {
-            if access.block != self.block {
+            if access.region != self.region {
                 continue;
             }
             match access.direction {
@@ -172,10 +223,13 @@ impl Read<'_> {
         value_at(self.memories.get(self.index), self.offset, self.width)
     }
 
-    /// The word at byte `offset` of the memory named `block`, as written so
+    /// The word at byte `offset` of the memory of `region`, as written so
     /// far; none for a memory or word the journal does not hold.
-    pub fn word(&self, block: &str, offset: usize) -> Option<u32> {
-        let memory = self.memories.iter().find(|memory| memory.name == block)?;
+    pub fn word(&self, region: Region, offset: usize) -> Option<u32> {
+        let memory = self
+            .memories
+            .iter()
+            .find(|memory| memory.region == region)?;
         memory.words.get(offset / 4).map(|word| word.value.get())
     }
 }
@@ -247,16 +301,16 @@ impl<A: Answers, M: Copy> JournalLog<A, M> {
         }
     }
 
-    /// Add a memory of `bytes` bytes named `name`, every word `fill`.
-    pub fn block(&mut self, name: &'static str, bytes: usize, fill: u32) -> JournalBlock {
-        let words = (0..bytes.saturating_add(3) / 4)
+    /// Add a memory for `region`, every word `fill`.
+    pub fn block(&mut self, region: Region, fill: u32) -> JournalBlock {
+        let words = (0..region.bytes.saturating_add(3) / 4)
             .map(|_| Word {
                 value: Cell::new(fill),
                 reads: Cell::new(0),
                 since_write: Cell::new(None),
             })
             .collect();
-        self.memories.push(Memory { name, words });
+        self.memories.push(Memory { region, words });
         JournalBlock {
             index: self.memories.len().wrapping_sub(1),
         }
@@ -322,11 +376,23 @@ impl<A: Answers, M: Copy> JournalLog<A, M> {
         label
     }
 
-    /// The word at byte `offset` of the memory named `block`, as written so
+    /// The word at byte `offset` of the memory of `region`, as written so
     /// far.
-    pub fn word(&self, block: &str, offset: usize) -> Option<u32> {
-        let memory = self.memories.iter().find(|memory| memory.name == block)?;
+    pub fn word(&self, region: Region, offset: usize) -> Option<u32> {
+        let memory = self
+            .memories
+            .iter()
+            .find(|memory| memory.region == region)?;
         memory.words.get(offset / 4).map(|word| word.value.get())
+    }
+
+    /// The placed region that holds `address`; none where no memory of the
+    /// journal stands.
+    pub fn region_at(&self, address: usize) -> Option<Region> {
+        self.memories
+            .iter()
+            .map(|memory| memory.region)
+            .find(|region| region.holds(address))
     }
 
     fn count_accesses(&self) -> usize {
@@ -343,8 +409,10 @@ impl<A: Answers, M: Copy> JournalLog<A, M> {
         self.count_accesses().saturating_add(count)
     }
 
-    fn name(&self, index: usize) -> &'static str {
-        self.memories.get(index).map_or("", |memory| memory.name)
+    fn region(&self, index: usize) -> Region {
+        self.memories
+            .get(index)
+            .map_or(UNHELD, |memory| memory.region)
     }
 
     fn read(&self, index: usize, offset: usize, width: Width) -> u32 {
@@ -361,7 +429,7 @@ impl<A: Answers, M: Copy> JournalLog<A, M> {
             });
         let mut accesses = self.accesses.take();
         let read = Read {
-            block: self.name(index),
+            region: self.region(index),
             offset,
             width,
             earlier,
@@ -374,9 +442,9 @@ impl<A: Answers, M: Copy> JournalLog<A, M> {
             Width::Word => self.answers.answer(&read),
             Width::Byte => self.answers.answer(&read) & 0xff,
         };
-        let block = read.block;
+        let region = read.region;
         accesses.push(Access {
-            block,
+            region,
             offset,
             width,
             direction: Direction::Read,
@@ -406,10 +474,10 @@ impl<A: Answers, M: Copy> JournalLog<A, M> {
             word.value.set(stored);
             word.since_write.set(Some(0));
         }
-        let block = self.name(index);
+        let region = self.region(index);
         let mut accesses = self.accesses.take();
         accesses.push(Access {
-            block,
+            region,
             offset,
             width,
             direction: Direction::Write,
@@ -417,7 +485,7 @@ impl<A: Answers, M: Copy> JournalLog<A, M> {
         });
         self.accesses.set(accesses);
         self.answers.written(&Write {
-            block,
+            region,
             offset,
             width,
             value,
@@ -523,6 +591,35 @@ pub fn compare_runs<A: Answers, M: Copy + Eq + Debug>(
         label: other
             .label_at(difference.index)
             .or_else(|| one.label_at(difference.index)),
+        ..difference
+    })
+}
+
+/// Run `first` and `second` as [`compare_runs`] does and compare `view` of
+/// each record: the first entry of the views at which they part, with the
+/// step it lies in. `view` gives each entry it keeps with the index of the
+/// record's entry it stands for, in order; the label is that entry's.
+pub fn compare_runs_by<A: Answers, M: Copy + Eq + Debug, V: Copy + Eq>(
+    make: impl Fn() -> A,
+    view: impl Fn(&[Entry<M>]) -> Vec<(usize, Entry<V>)>,
+    first: impl FnOnce(&mut JournalLog<A, M>),
+    second: impl FnOnce(&mut JournalLog<A, M>),
+) -> Option<Difference<V>> {
+    let mut one = JournalLog::marked(make());
+    first(&mut one);
+    let mut other = JournalLog::marked(make());
+    second(&mut other);
+    let (one_view, other_view) = (view(&one.entries()), view(&other.entries()));
+    let entries = |view: &[(usize, Entry<V>)]| -> Vec<Entry<V>> {
+        view.iter().map(|(_, entry)| *entry).collect()
+    };
+    let difference = first_difference(&entries(&one_view), &entries(&other_view))?;
+    let source = |view: &[(usize, Entry<V>)]| view.get(difference.index).map(|(at, _)| *at);
+    let label = source(&other_view)
+        .and_then(|at| other.label_at(at))
+        .or_else(|| source(&one_view).and_then(|at| one.label_at(at)));
+    Some(Difference {
+        label,
         ..difference
     })
 }

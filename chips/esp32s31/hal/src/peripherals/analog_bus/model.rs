@@ -25,12 +25,9 @@ use oer_chips_esp32s31_pac::{
     i2c_ana_mst::{I2cAnaMst, dictionaries::ReadWrite, i2c0_ctrl, i2c1_ctrl},
     instances,
 };
-use oer_tools_test_journal::{Access, Answers, Direction, Entry, Read, Width, Write};
+use oer_tools_test_journal::{Access, Answers, Direction, Entry, Read, Region, Width, Write};
 
-use crate::radio::phy::registers::journal::HostIdle;
-
-/// The name of the master's block in the journal.
-const BLOCK: &str = "i2c_ana_mst";
+use crate::{radio::phy::registers::journal::HostIdle, regions};
 
 /// The words of the master a copy holds: its block's window.
 const WORDS: usize = instances::i2c_ana_mst::SIZE / 4;
@@ -205,7 +202,7 @@ impl<S: AnalogSpace> AnalogMaster<S> {
     /// Told of `write`: a write of a host's control word publishes its
     /// command.
     pub fn written(&self, write: &Write) {
-        let Some(host) = host_of(write.block, write.offset) else {
+        let Some(host) = host_of(write.region, write.offset) else {
             return;
         };
         self.commands.set(self.commands.get().saturating_add(1));
@@ -227,7 +224,7 @@ impl<S: AnalogSpace> AnalogMaster<S> {
     /// as written, busy as the script says, and idle after a read command
     /// the space's byte in its data field.
     pub fn answer(&self, read: &Read<'_>) -> Option<u32> {
-        let host = host_of(read.block, read.offset)?;
+        let host = host_of(read.region, read.offset)?;
         let state = self.state(host);
         self.update(host, |state| {
             state.reads = state.reads.saturating_add(1);
@@ -309,21 +306,24 @@ pub enum OnTheBus<M> {
 
 /// The bus's level of a journal's `entries`: each write of a host's control
 /// word becomes its command, the reads of that word (the busy poll) leave,
-/// and every other access and every mark stays where it was.
-pub fn bus_view<M: Copy>(entries: &[Entry<M>]) -> Vec<Entry<OnTheBus<M>>> {
+/// and every other access and every mark stays where it was. Each entry of
+/// the view comes with the index of the record's entry it stands for (a
+/// command's is its write), so a comparison by the view
+/// (`compare_runs_by`) names the step a difference lies in.
+pub fn bus_view<M: Copy>(entries: &[Entry<M>]) -> Vec<(usize, Entry<OnTheBus<M>>)> {
     let mut view = Vec::with_capacity(entries.len());
     // The view's index of each host's last read command.
     let mut reading: [Option<usize>; 2] = [None, None];
-    for entry in entries {
+    for (at, entry) in entries.iter().enumerate() {
         let access = match *entry {
             Entry::Mark(mark) => {
-                view.push(Entry::Mark(OnTheBus::Mark(mark)));
+                view.push((at, Entry::Mark(OnTheBus::Mark(mark))));
                 continue;
             }
             Entry::Access(access) => access,
         };
         let Some(host) = control_word(&access) else {
-            view.push(Entry::Access(access));
+            view.push((at, Entry::Access(access)));
             continue;
         };
         let slot = match host {
@@ -339,15 +339,18 @@ pub fn bus_view<M: Copy>(entries: &[Entry<M>]) -> Vec<Entry<OnTheBus<M>>> {
                     ReadWrite::Read => Some(view.len()),
                     ReadWrite::Write => None,
                 };
-                view.push(Entry::Mark(OnTheBus::Command(Command {
-                    host,
-                    direction,
-                    address,
-                    byte,
-                })));
+                view.push((
+                    at,
+                    Entry::Mark(OnTheBus::Command(Command {
+                        host,
+                        direction,
+                        address,
+                        byte,
+                    })),
+                ));
             }
             Direction::Read if !busy(access.value, host) => {
-                if let Some(Entry::Mark(OnTheBus::Command(command))) =
+                if let Some((_, Entry::Mark(OnTheBus::Command(command)))) =
                     slot.and_then(|index| view.get_mut(index))
                 {
                     command.byte = byte;
@@ -362,14 +365,14 @@ pub fn bus_view<M: Copy>(entries: &[Entry<M>]) -> Vec<Entry<OnTheBus<M>>> {
 /// The host whose control word `access` reaches, a whole word.
 fn control_word(access: &Access) -> Option<Host> {
     match access.width {
-        Width::Word => host_of(access.block, access.offset),
+        Width::Word => host_of(access.region, access.offset),
         Width::Byte => None,
     }
 }
 
-/// The host whose control word is at `offset` of `block`.
-fn host_of(block: &str, offset: usize) -> Option<Host> {
-    if block != BLOCK {
+/// The host whose control word is at `offset` of `region`.
+fn host_of(region: Region, offset: usize) -> Option<Host> {
+    if region != regions::I2C_ANA_MST {
         return None;
     }
     match offset / 4 {

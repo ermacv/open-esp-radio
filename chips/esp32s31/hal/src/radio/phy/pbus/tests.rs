@@ -16,6 +16,7 @@ use oer_portable_time_virtual::VirtualCounter;
 use oer_tools_test_journal::{AsWritten, JournalLog, Unmarked, compare_runs};
 
 use super::{Fault, ForceTest, PbusPath, PbusPoint, PhyClockPair, Selector, force_test};
+use crate::regions;
 use crate::{
     phy_blocks, phy_blocks_mut,
     radio::{
@@ -200,7 +201,7 @@ fn a_force_test_s_first_observation_is_its_wait_s_first_attempt() {
             .accesses()
             .iter()
             .filter(|access| {
-                access.block == "fe"
+                access.region == regions::FE
                     && access.offset == oer_chips_esp32s31_pac::fe::status_clock_force::OFFSET
             })
             .count();

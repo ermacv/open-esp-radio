@@ -8,9 +8,14 @@ its reads, and the comparison of two runs. It stands behind
 keeps the placement sealed and calls the journal on each load and store;
 the journal records, answers and compares.
 
-- **Memories.** One a hardware block, named by the test
-  (`JournalLog::block`); several register blocks or parts stand over one.
-- **The record.** Each access (memory, byte offset, width, direction,
+- **Regions and memories.** A `Region` is a value made once from the
+  instance it stands for: its base address and bytes, and a name for a
+  difference's message alone; it names no kind of contents. The journal
+  holds one memory a region (`JournalLog::block`); several register blocks
+  or parts stand over one. A model knows a block by its region, never by
+  its name. `JournalLog::region_at` gives the placed region that holds an
+  address.
+- **The record.** Each access (region, byte offset, width, direction,
   value) in its order, and the test's marks among them
   (`JournalLog::mark`): a value of the test's own type, such as a settle
   with its microseconds, which takes part in equality. A test without
@@ -28,6 +33,10 @@ the journal records, answers and compares.
   journal of its own over answers `make` builds fresh, and returns the
   first entry where the records part with the label in force there
   (`Difference`); `first_difference` compares two records.
+  `compare_runs_by(make, view, first, second)` compares a view of each
+  record instead: the caller's function of the entries, giving each entry
+  it keeps with the index of the record's entry it stands for, so the
+  difference keeps the step's label.
 
 The HAL takes the crate only under its `test-support` feature, and the
 layer tests hold that no image and no library build of a product package

@@ -6,6 +6,7 @@
 
 use core::cell::Cell;
 
+use crate::regions;
 use oer_chips_esp32s31_pac::{
     fe::{PhyMemory, data_0, group_boundary, memory_command},
     instances,
@@ -70,7 +71,7 @@ impl PbusTable {
     /// Told of `write`: a write of the data, the command or a boundary
     /// word.
     pub fn written(&self, write: &Write) {
-        if write.block != "fe" {
+        if write.region != regions::FE {
             return;
         }
         let word = write.offset / 4;
