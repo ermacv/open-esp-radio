@@ -141,3 +141,26 @@ fn a_parcel_longer_than_32_bits_ends_the_scan_with_a_row_of_its_own() {
         "{report}"
     );
 }
+
+#[test]
+fn a_decoded_instruction_is_stepped_whole_and_no_row_comes_from_inside_it() {
+    // `addi x0, x6, 0x707` (a hint), whose upper half is the low half of
+    // `csrrci x0, mstatus, 8`; then the halfword 0x3004, which completes that
+    // write when read from inside the `addi`, and `c.nop`.
+    const ADDI_HIDING_HALF_A_MASK: u32 = 0x7073_0013;
+    let mut bytes = code(&[ADDI_HIDING_HALF_A_MASK]);
+    bytes.extend([0x04, 0x30, 0x01, 0x00]);
+    assert_eq!(
+        oer_tools_analysis_riscv_decode::decode(&bytes, Extensions::ALL).map(|(_, length)| length),
+        Some(4),
+        "the fixture's first word decodes as one 32-bit instruction"
+    );
+    let inside = oer_tools_analysis_riscv_decode::decode(&bytes[2..], Extensions::ALL)
+        .map(|(instruction, _)| mask_of(&instruction));
+    assert_eq!(
+        inside,
+        Some(Some(Mask::ClearsMie)),
+        "read from inside, a mask write"
+    );
+    assert!(scan(0x4000_0000, &bytes).is_empty());
+}

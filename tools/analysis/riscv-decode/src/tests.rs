@@ -282,3 +282,53 @@ fn a_set_or_a_clear_by_zero_does_not_write_its_csr() {
     assert!(writes(0x3005_2073));
     assert!(writes(0x3004_7573));
 }
+
+#[test]
+fn every_zicsr_encoding_is_a_csr_access_but_unimp() {
+    // The scan of masks reports every mask write because no Zicsr encoding
+    // is refused: every CSR number, funct3 1 to 3 and 5 to 7, and registers
+    // at their edges, decode as the access they encode. The one exception
+    // is `csrrw x0, cycle, x0`, the defined illegal instruction.
+    const UNIMP: u32 = 0xc000_1073;
+    for csr in 0..4096_u16 {
+        for funct3 in [1_u32, 2, 3, 5, 6, 7] {
+            for dest in [0_u8, 1, 10, 31] {
+                for left in [0_u8, 1, 10, 31] {
+                    let word = u32::from(csr) << 20
+                        | u32::from(left) << 15
+                        | funct3 << 12
+                        | u32::from(dest) << 7
+                        | 0x73;
+                    let decoded = decode(&word.to_le_bytes(), Extensions::ALL);
+                    if word == UNIMP {
+                        assert_eq!(decoded, Some((Instruction::Unimp, 4)));
+                        continue;
+                    }
+                    let op = match funct3 & 3 {
+                        1 => CsrOp::Write,
+                        2 => CsrOp::Set,
+                        _ => CsrOp::Clear,
+                    };
+                    let source = if funct3 & 4 == 0 {
+                        Operand::Register(left)
+                    } else {
+                        Operand::Immediate(u32::from(left))
+                    };
+                    assert_eq!(
+                        decoded,
+                        Some((
+                            Instruction::Zicsr(Csr {
+                                op,
+                                dest,
+                                source,
+                                csr,
+                            }),
+                            4
+                        )),
+                        "{word:#010x}"
+                    );
+                }
+            }
+        }
+    }
+}
