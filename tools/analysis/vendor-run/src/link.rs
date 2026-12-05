@@ -9,7 +9,7 @@
 //! fails the link.
 
 use std::{
-    collections::BTreeSet,
+    collections::BTreeMap,
     path::{Path, PathBuf},
     process::Command,
 };
@@ -30,32 +30,52 @@ fn plain(name: &str) -> bool {
         && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
-/// The ROM's defined names and their addresses: neither a section's nor
-/// a file's.
+/// The ROM's global names and their addresses: a library's outside name
+/// binds to a global, never to a file's static.
 pub fn defined<'e>(rom: &'e Elf<'_>) -> impl Iterator<Item = (&'e str, u64)> + 'e {
     rom.symbols()
         .filter(|symbol| {
-            symbol.defined && !matches!(symbol.kind, SymbolKind::Section | SymbolKind::File)
+            symbol.defined
+                && symbol.global
+                && !matches!(symbol.kind, SymbolKind::Section | SymbolKind::File)
         })
         .map(|symbol| (symbol.name, symbol.address))
 }
 
-/// The script that links the library over the ROM's `names` at `base`,
-/// kept alive by `entry`: each name a script can hold provided at its
-/// first address (a name given twice keeps its first), each of
-/// [`OUTSIDE`] provided, the library's code, constants and data placed
+/// The script that links the library over the ROM's global `names` at
+/// `base`, kept alive by `entry`: each name provided at its address, each
+/// of [`OUTSIDE`] provided, the library's code, constants and data placed
 /// from `base` in that order, and its notes and unwind tables discarded.
-pub fn script<'n>(names: impl Iterator<Item = (&'n str, u64)>, base: u32, entry: &str) -> String {
+///
+/// # Errors
+///
+/// A name given at two addresses, which the script could bind only by a
+/// choice; a name a script cannot hold unquoted.
+pub fn script<'n>(
+    names: impl Iterator<Item = (&'n str, u64)>,
+    base: u32,
+    entry: &str,
+) -> Result<String, LinkError> {
     let mut out = String::from(
         "/* Written by cargo vendor-run: the pinned library over the pinned ROM. */\n",
     );
     out.push_str(&format!("ENTRY({entry})\n"));
-    let mut given = BTreeSet::new();
+    let mut given = BTreeMap::new();
     for (name, address) in names {
-        if !plain(name) || !given.insert(name) {
-            continue;
+        if !plain(name) {
+            return Err(LinkError::Unscriptable(name.to_owned()));
         }
-        out.push_str(&format!("PROVIDE({name} = {address:#010x});\n"));
+        match given.insert(name, address) {
+            None => out.push_str(&format!("PROVIDE({name} = {address:#010x});\n")),
+            Some(earlier) if earlier == address => {}
+            Some(earlier) => {
+                return Err(LinkError::TwoAddresses {
+                    name: name.to_owned(),
+                    first: earlier,
+                    second: address,
+                });
+            }
+        }
     }
     for (name, address) in OUTSIDE {
         out.push_str(&format!("PROVIDE({name} = {address:#010x});\n"));
@@ -73,12 +93,20 @@ pub fn script<'n>(names: impl Iterator<Item = (&'n str, u64)>, base: u32, entry:
   /DISCARD/ : {{ *(.comment) *(.eh_frame) }}
 }}\n"
     ));
-    out
+    Ok(out)
 }
 
 /// Why the link could not be made.
 #[derive(Debug)]
 pub enum LinkError {
+    /// The ROM gives a global name at two addresses.
+    TwoAddresses {
+        name: String,
+        first: u64,
+        second: u64,
+    },
+    /// The ROM gives a global name a linker script cannot hold unquoted.
+    Unscriptable(String),
     /// The pinned toolchain's linker could not be found or started.
     Toolchain(String),
     /// The linker refused, with its own words.
@@ -90,6 +118,20 @@ pub enum LinkError {
 impl std::fmt::Display for LinkError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            Self::TwoAddresses {
+                name,
+                first,
+                second,
+            } => write!(
+                f,
+                "the ROM gives the global `{name}` two addresses, {first:#010x} and {second:#010x}"
+            ),
+            Self::Unscriptable(name) => {
+                write!(
+                    f,
+                    "the ROM's global `{name}` cannot stand in a linker script"
+                )
+            }
             Self::Toolchain(why) => write!(f, "the pinned toolchain's rust-lld: {why}"),
             Self::Refused(words) => write!(f, "rust-lld refused the link:\n{words}"),
             Self::File(path, error) => write!(f, "{}: {error}", path.display()),
@@ -155,18 +197,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn each_plain_name_is_provided_once_at_its_first_address_and_the_outside_names_after() {
+    fn each_global_is_provided_at_its_address_and_the_outside_names_after() {
         let script = script(
             [
                 ("ets_delay_us", 0x2f80_36b8),
-                (".Lanchor", 0x10),
-                ("ets_delay_us", 0x2f80_0000),
+                ("ets_delay_us", 0x2f80_36b8),
                 ("rom_phyFuns", 0x2f07_fc3c),
             ]
             .into_iter(),
             0x2f00_0000,
             "register_chipv7_phy",
-        );
+        )
+        .unwrap();
         let provided: Vec<&str> = script
             .lines()
             .filter(|line| line.starts_with("PROVIDE("))
@@ -183,6 +225,20 @@ mod tests {
         );
         assert!(script.contains("ENTRY(register_chipv7_phy)\n"));
         assert!(script.contains("  . = 0x2f000000;\n  .text : "));
+    }
+
+    #[test]
+    fn a_global_at_two_addresses_or_one_a_script_cannot_hold_refuses_the_link() {
+        let two = script([("f", 0x10), ("g", 0x20), ("f", 0x14)].into_iter(), 0, "f");
+        assert!(matches!(
+            two,
+            Err(LinkError::TwoAddresses { name, first: 0x10, second: 0x14 }) if name == "f"
+        ));
+        let unscriptable = script([("f", 0x10), (".Lanchor", 0x20)].into_iter(), 0, "f");
+        assert!(matches!(
+            unscriptable,
+            Err(LinkError::Unscriptable(name)) if name == ".Lanchor"
+        ));
     }
 
     #[test]

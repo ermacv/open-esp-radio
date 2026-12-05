@@ -6,9 +6,11 @@
 //! An executed run, beside Blobray's static analyses
 //! (`tools/analysis/blobray-README.md`). It reads the pinned vendor files
 //! from the host-wide store; its report goes in a pull request, as a stand
-//! file does, and is no gate. The exit code: 0 both planes the same in
-//! every case, 1 a plane differs, 2 a side stopped before its end or the
-//! tool could not run.
+//! file does, and is no gate. The exit code of a comparison: 0 both planes
+//! the same in every case, 1 a plane differs, 2 a side stopped before its
+//! end or the tool could not run. The registration's: 0 the run stopped
+//! (its result: what it read that nothing defines), 1 it returned, 2 it
+//! could not be run.
 
 #![forbid(unsafe_code)]
 #![cfg_attr(
@@ -84,7 +86,7 @@ fn read(path: &std::path::Path) -> Result<Vec<u8>, String> {
     std::fs::read(path).map_err(|error| format!("{}: {error}", path.display()))
 }
 
-fn run(cli: &Cli) -> Result<(String, Verdict), String> {
+fn run(cli: &Cli) -> Result<(String, u8), String> {
     let checkout = match &cli.root {
         Some(root) => Checkout::new(root),
         None => Checkout::discover("vendor-run"),
@@ -129,14 +131,15 @@ fn run(cli: &Cli) -> Result<(String, Verdict), String> {
                 }));
             }
             out.push_str(&format!("verdict {verdict:?}\n"));
-            Ok((out, verdict))
+            Ok((out, verdict.code()))
         }
         Consumer::Registration => {
             let (library_path, library_pin) = pinned(&checkout.root, LIBRARY)?;
             out.push_str(&library_pin);
             let elf = oer_tools_analysis_elf::Elf::executable(&rom_bytes)
                 .map_err(|error| format!("the ROM: {error}"))?;
-            let script = link::script(link::defined(&elf), sram.0, registration::VENDOR);
+            let script = link::script(link::defined(&elf), sram.0, registration::VENDOR)
+                .map_err(|error| error.to_string())?;
             let directory = checkout.root.join("target/vendor-run/registration");
             let library = link::link(&library_path, &script, &directory)
                 .map_err(|error| error.to_string())?;
@@ -161,11 +164,10 @@ fn run(cli: &Cli) -> Result<(String, Verdict), String> {
                 registration::PHY_RF_CAL_FULL
             ));
             let ran = registration::run(&image, entry);
-            let verdict = report::registration(&mut out, &ran, &|pc| {
+            let ending = report::registration(&mut out, &ran, &|pc| {
                 image.function_at(pc).map(|function| function.name.as_str())
             });
-            out.push_str(&format!("verdict {verdict:?}\n"));
-            Ok((out, verdict))
+            Ok((out, ending.code()))
         }
     }
 }
@@ -173,14 +175,7 @@ fn run(cli: &Cli) -> Result<(String, Verdict), String> {
 fn main() -> ExitCode {
     let cli = Cli::parse();
     let (text, code) = match run(&cli) {
-        Ok((text, verdict)) => (
-            text,
-            match verdict {
-                Verdict::Same => 0,
-                Verdict::Differs => 1,
-                Verdict::Stopped => 2,
-            },
-        ),
+        Ok(done) => done,
         Err(error) => (format!("vendor-run: {error}\n"), 2),
     };
     match std::io::stdout().write_all(text.as_bytes()) {

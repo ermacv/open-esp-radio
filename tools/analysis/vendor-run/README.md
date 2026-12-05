@@ -15,7 +15,7 @@ trace, a record in full, a listing, a dump) enters git or the notes.
 | Hop | Owner |
 | --- | --- |
 | The pinned ROM ELF, verified by its SHA-256 in the host-wide store | `oer-tools-pins-artifacts` (`cargo pins fetch --chip esp32s31 rom` writes it) |
-| The pinned `libphy.a` (from `registration`), linked over the ROM by the pinned toolchain's `rust-lld` with a script this tool writes from the ROM ELF's symbol table: the ROM's names at their addresses, the three names neither defines (`phy_printf`, `sprintf`, `rtc_clk_xtal_freq_get`) at addresses no segment holds, the library's sections from the internal SRAM's origin, and any section the script does not place a refused link; the script and the image stay in `target/vendor-run/` | this tool (`link.rs`) |
+| The pinned `libphy.a` (from `registration`), linked over the ROM by the pinned toolchain's `rust-lld` with a script this tool writes from the ROM ELF's symbol table: the ROM's global names at their addresses (a library's outside name binds to a global, never to a file's static), the three names neither defines (`phy_printf`, `sprintf`, `rtc_clk_xtal_freq_get`) at addresses no segment holds, the library's sections from the internal SRAM's origin; a global the ROM gives two addresses, or one a script cannot hold, refuses the link, and so does any section the script does not place; the script and the image stay in `target/vendor-run/` | this tool (`link.rs`) |
 | The ROM laid out as the evaluator's memory, by sections: code, constants, its RAM (each `.data` section's bytes, the rest zero), and the tool's 64 KiB stack below the ROM's RAM, all within the chip facts' internal SRAM; the linked library laid out the same way beside it | this tool (`rom.rs`) |
 | The vendor's function run: entry by symbol, `ra` the sentinel, `sp` and `s0`–`s11` given named values and checked after the return; every other register unset | `oer-tools-analysis-riscv-execute`, `Runs::base().with(M).with(C)` |
 | The vendor's bus: an address a journal memory holds is its access (`JournalLog::block_at`); a half-word is refused; `ets_delay_us(n)` is taken | this tool (`vendor.rs`) |
@@ -78,8 +78,15 @@ and `cal_mode` `PHY_RF_CAL_FULL`: a read of either table stops the run
 at its offset. Its report names the function the run stopped in, the
 address it read and what that address is (a table's offset, a name
 outside the library and the ROM, or nothing the run was given), the
-accesses it made on the models, its delays and its waits' samples. A stop
-is its result: the exit code is 2.
+accesses it made on the models, its delays and its waits' samples. It has
+no second side and no verdict: its result is how the run ended, with its
+own exit code.
+
+| Exit | `registration` |
+| --- | --- |
+| 0 | the run stopped: its result, named in the report |
+| 1 | it returned, with or without callee-saved registers changed |
+| 2 | it could not be run |
 
 A consumer opens its own procedure in the PHY crate (`pub`, re-exported at
 the crate's root), whose argument `&mut impl SharedPhyContext` only the

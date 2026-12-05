@@ -8,7 +8,7 @@ use oer_tools_test_journal::{Access, Direction, Width};
 use crate::{
     pbus_clear::Compared,
     planes::{self, Ended, Parting, Planed, Time, Viewed},
-    registration::{self, Owner},
+    registration::{self, Ending, Owner},
     vendor,
 };
 
@@ -24,6 +24,17 @@ pub enum Verdict {
     Differs,
     /// A side did not run to its end.
     Stopped,
+}
+
+impl Verdict {
+    /// The comparison's exit code: 0 same, 1 differs, 2 stopped.
+    pub const fn code(self) -> u8 {
+        match self {
+            Self::Same => 0,
+            Self::Differs => 1,
+            Self::Stopped => 2,
+        }
+    }
 }
 
 fn access(access: &Access) -> String {
@@ -247,12 +258,12 @@ const fn stopped_at(stop: Stop) -> Option<u32> {
 
 /// Write the registration's run to `out`, its functions named by
 /// `names`: how it ended, the function it was in, and what the address
-/// of its stop is. A stop is this consumer's result.
+/// of its stop is; how the run ended. A stop is this consumer's result.
 pub fn registration<'n>(
     out: &mut String,
     ran: &registration::Ran,
     names: &impl Fn(u32) -> Option<&'n str>,
-) -> Verdict {
+) -> Ending {
     let name = |pc: u32| names(pc).map_or_else(|| format!("{pc:#010x}"), str::to_owned);
     out.push_str(&format!(
         "  models {} accesses on the journal, the last made in {}; delays {:?} µs; {} samples of a wait\n",
@@ -263,14 +274,16 @@ pub fn registration<'n>(
     ));
     match &ran.run.ended {
         vendor::Ended::Returned { steps } => {
-            out.push_str(&format!("  ends   returned in {steps} steps\n"));
-            Verdict::Same
+            out.push_str(&format!(
+                "  ends   returned in {steps} steps, sp and s0-s11 as given\n"
+            ));
+            Ending::Returned
         }
         vendor::Ended::Clobbered { steps, registers } => {
             out.push_str(&format!(
                 "  ends   returned in {steps} steps with callee-saved registers changed: {registers:?}\n"
             ));
-            Verdict::Differs
+            Ending::Clobbered
         }
         vendor::Ended::Stopped { pc, stop, steps } => {
             out.push_str(&format!(
@@ -291,11 +304,11 @@ pub fn registration<'n>(
                 };
                 out.push_str(&format!("  reads  {address:#010x}: {what}\n"));
             }
-            Verdict::Stopped
+            Ending::Stopped
         }
         vendor::Ended::Unmade => {
             out.push_str("  ends   not run: the sentinel lies in a segment\n");
-            Verdict::Stopped
+            Ending::Unmade
         }
     }
 }

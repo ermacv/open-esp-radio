@@ -82,6 +82,33 @@ pub fn owner(address: u32) -> Owner {
         .map_or(Owner::Nothing, |&(name, _)| Owner::Outside(name))
 }
 
+/// How the registration's run ended. It has no second side: no verdict
+/// of a comparison.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Ending {
+    /// It stopped: at a read nothing defines, or an instruction outside
+    /// the set, or its budget. The report names which.
+    Stopped,
+    /// It returned, every callee-saved register as given.
+    Returned,
+    /// It returned with callee-saved registers changed.
+    Clobbered,
+    /// The machine could not be made.
+    Unmade,
+}
+
+impl Ending {
+    /// Its exit code: 0 stopped (this consumer's result), 1 returned, 2
+    /// not run.
+    pub const fn code(self) -> u8 {
+        match self {
+            Self::Stopped => 0,
+            Self::Returned | Self::Clobbered => 1,
+            Self::Unmade => 2,
+        }
+    }
+}
+
 /// What the run made: how it ended and its accesses on the journal.
 pub struct Ran {
     pub run: vendor::Run,
