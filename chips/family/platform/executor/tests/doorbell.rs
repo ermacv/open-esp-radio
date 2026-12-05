@@ -14,6 +14,7 @@
 // monomorphized. A metadata-only UI check cannot observe their rejection.
 #[test]
 fn doorbell_constructor_checks_direction_and_urgent_source_identity() {
+    use oer_tools_test_ui_cases::BuildIn;
     use std::{fs, path::Path, process::Command};
 
     let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -68,8 +69,7 @@ fn doorbell_constructor_checks_direction_and_urgent_source_identity() {
             let result = Command::new("cargo")
                 .args(["build", "--offline", "--lib", "--manifest-path"])
                 .arg(scratch.path().join("Cargo.toml"))
-                .arg("--target-dir")
-                .arg(scratch.path().join("build"))
+                .build_in(&scratch.path().join("build"))
                 .output()
                 .expect("run pinned compiler");
             fs::write(scratch.path().join(format!("{mode}.log")), &result.stderr)

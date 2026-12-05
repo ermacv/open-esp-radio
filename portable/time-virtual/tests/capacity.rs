@@ -1,6 +1,7 @@
 #![allow(clippy::disallowed_macros, reason = "test code: a test may panic")]
 //! Inline const geometry must reject ordinary constructor calls at codegen,
 //! including constructors that are not used in a const initializer.
+use oer_tools_test_ui_cases::BuildIn;
 use std::{fs, path::Path, process::Command};
 
 #[test]
@@ -24,8 +25,7 @@ fn every_constructor_rejects_zero_capacity_during_codegen() {
             let output = Command::new("cargo")
                 .args(["build", "--offline", "--lib", "--manifest-path"])
                 .arg(scratch.path().join("Cargo.toml"))
-                .arg("--target-dir")
-                .arg(scratch.path().join("build"))
+                .build_in(&scratch.path().join("build"))
                 .output()
                 .unwrap();
             let stderr = String::from_utf8_lossy(&output.stderr);

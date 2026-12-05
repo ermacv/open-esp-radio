@@ -11,6 +11,7 @@
 )]
 #![forbid(unsafe_code)]
 
+use oer_tools_test_ui_cases::BuildIn;
 use std::{fs, path::Path, process::Command};
 
 // Both the policy and the ABI are checked through an external expansion:
@@ -57,6 +58,7 @@ dependencies = ["oer-chips-family-platform-interrupt-table", "oer-portable-memor
             "--manifest-path",
         ])
         .arg(scratch.path().join("Cargo.toml"))
+        .build_dir_in(&scratch.path().join("build"))
         .output()
         .unwrap();
     assert!(
@@ -113,8 +115,7 @@ oer_chips_family_platform_interrupt_table::interrupt_table! {
             .args(args)
             .args(["--offline", "--locked", "--lib", "--manifest-path"])
             .arg(scratch.path().join("Cargo.toml"))
-            .arg("--target-dir")
-            .arg(scratch.path().join("build"))
+            .build_in(&scratch.path().join("build"))
             .env("CLIPPY_CONF_DIR", manifest.ancestors().nth(3).unwrap())
             .args(if args == ["rustc"] {
                 &export_args[..]
