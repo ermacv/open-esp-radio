@@ -343,9 +343,9 @@ fn audit_stack_swap_entries(
     symbols: &BTreeMap<&str, u64>,
     entries: &[Symbols],
 ) -> Result<()> {
+    use oer_portable_riscv::machine::MSCRATCH;
     use oer_tools_analysis_riscv_decode::{Csr, CsrOp, Extensions, Instruction, Operand};
     const SP: u8 = 2;
-    const MSCRATCH: u16 = 0x340;
     for name in entries.iter().flat_map(Symbols::names) {
         let address = *symbols
             .get(name.as_str())

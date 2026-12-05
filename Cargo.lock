@@ -2562,6 +2562,8 @@ name = "oer-tools-analysis-riscv-execute"
 version = "0.1.0"
 dependencies = [
  "oer-tools-analysis-riscv-decode",
+ "oer-tools-analysis-riscv-lift",
+ "oer-tools-analysis-riscv-model",
  "rv-asm",
 ]
 
@@ -2569,6 +2571,7 @@ dependencies = [
 name = "oer-tools-analysis-riscv-lift"
 version = "0.1.0"
 dependencies = [
+ "oer-portable-riscv",
  "oer-tools-analysis-elf",
  "oer-tools-analysis-riscv-decode",
  "oer-tools-analysis-riscv-model",

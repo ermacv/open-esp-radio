@@ -94,6 +94,26 @@ pub struct Csr {
     pub csr: u16,
 }
 
+impl Csr {
+    /// Whether the access writes its CSR: a write always does, even one
+    /// whose `dest` is `x0`; a set or a clear does unless its source is
+    /// `x0` or the immediate 0.
+    ///
+    /// SOURCE: the unprivileged ISA, Zicsr, "CSR Instructions": "For both
+    /// CSRRS and CSRRC, if rs1=x0, then the instruction will not write to
+    /// the CSR at all"; "For CSRRSI and CSRRCI, if the uimm[4:0] field is
+    /// zero, then these instructions will not write to the CSR".
+    pub const fn writes(self) -> bool {
+        !matches!(
+            (self.op, self.source),
+            (
+                CsrOp::Set | CsrOp::Clear,
+                Operand::Register(0) | Operand::Immediate(0)
+            )
+        )
+    }
+}
+
 /// How a Zicsr access changes its CSR.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub enum CsrOp {
@@ -244,9 +264,10 @@ pub(crate) fn classify(bytes: &[u8]) -> Classified {
     let Some(&[low, high]) = bytes.first_chunk() else {
         return Classified::Base;
     };
-    let half = u16::from_le_bytes([low, high]);
-    if half & 3 != 3 {
-        return compressed(half);
+    match crate::length(low) {
+        Ok(crate::Length::Bits16) => return compressed(u16::from_le_bytes([low, high])),
+        Ok(crate::Length::Bits32) => {}
+        Err(crate::LongerThan32Bits) => return Classified::Base,
     }
     let Some(raw) = bytes.first_chunk() else {
         return Classified::Base;

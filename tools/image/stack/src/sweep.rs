@@ -3,8 +3,8 @@
 use crate::image::{Function, function_bytes};
 use oer_portable_riscv::{clic, machine::float};
 use oer_tools_analysis_riscv_decode::{
-    Atomic, Base, Csr, CsrOp, Extensions, Float, Instruction, Integer, Multiply, Operand, Reg,
-    Register, Stack, decode,
+    Atomic, Base, Csr, Extensions, Float, Instruction, Integer, Multiply, Reg, Register, Stack,
+    decode, length,
 };
 use oer_tools_analysis_riscv_model::Ledger;
 use oer_tools_analysis_riscv_model::*;
@@ -293,7 +293,13 @@ fn merges(
     while offset < bytes.len() {
         let pc = start + offset as u32;
         let Some((instruction, length)) = decode(&bytes[offset..], Extensions::ALL) else {
-            offset += if bytes[offset] & 3 == 3 { 4 } else { 2 };
+            // An encoding outside the decoder's set has its length in its
+            // low bits; past one longer than 32 bits nothing is read, and
+            // the sweep records a hole there.
+            let Ok(length) = length(bytes[offset]) else {
+                break;
+            };
+            offset += length.bytes();
             continue;
         };
         let displacement = match instruction {
@@ -374,15 +380,10 @@ impl LevelDrop {
 
     /// The drop a CSR access is: a write of `mnxti` or `mintstatus` (a read,
     /// `csrrs`/`csrrc` of `x0` or 0, has no effect on either).
-    pub(crate) fn of_csr(csr: u16, op: CsrOp, source: Operand) -> Option<Self> {
-        let writes = match (op, source) {
-            (CsrOp::Write, _) => true,
-            (_, Operand::Register(register)) => register != 0,
-            (_, Operand::Immediate(value)) => value != 0,
-        };
-        match csr {
-            clic::MNXTI if writes => Some(Self::NextInterrupt),
-            clic::MINTSTATUS if writes => Some(Self::Status),
+    pub(crate) fn of_csr(access: Csr) -> Option<Self> {
+        match access.csr {
+            clic::MNXTI if access.writes() => Some(Self::NextInterrupt),
+            clic::MINTSTATUS if access.writes() => Some(Self::Status),
             _ => None,
         }
     }
@@ -494,16 +495,19 @@ pub(crate) fn transfers(
                 None if word.is_some_and(|word| NO_TRANSFER.contains(&word)) => {}
                 None => ledger.push(&mut undecoded, pc, control)?,
             }
-            offset += if bytes[offset] & 3 == 3 { 4 } else { 2 };
+            // Past an instruction longer than 32 bits nothing is read: its
+            // hole, recorded above, stands for the rest of the function.
+            let Ok(length) = length(bytes[offset]) else {
+                break;
+            };
+            offset += length.bytes();
             previous = None;
             facts = [None; 32];
             loads = [None; 32];
             continue;
         };
-        if let Instruction::Zicsr(Csr {
-            op, source, csr, ..
-        }) = instruction
-            && let Some(drop) = LevelDrop::of_csr(csr, op, source)
+        if let Instruction::Zicsr(access) = instruction
+            && let Some(drop) = LevelDrop::of_csr(access)
         {
             ledger.push(&mut level_drops, (pc, drop), control)?;
         }

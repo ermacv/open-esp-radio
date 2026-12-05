@@ -174,6 +174,45 @@ impl fmt::Display for Instruction {
     }
 }
 
+/// The length of an instruction this crate can read: 16 or 32 bits.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Length {
+    Bits16,
+    Bits32,
+}
+
+impl Length {
+    /// The length in bytes: 2 or 4.
+    pub const fn bytes(self) -> usize {
+        match self {
+            Self::Bits16 => 2,
+            Self::Bits32 => 4,
+        }
+    }
+}
+
+/// An instruction whose low bits encode a length above 32 bits (48, 64,
+/// 80 to 176, or the space reserved for 192 bits and more): no ratified
+/// extension defines one, and where it ends is not this crate's to guess.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct LongerThan32Bits;
+
+/// The length of the instruction whose first byte is `low`, from its low
+/// bits alone: whether the encoding is one this crate decodes does not
+/// matter.
+///
+/// SOURCE: the unprivileged ISA, "Expanded Instruction-Length Encoding"
+/// (its figure of instruction lengths): bits `[1:0]` other than `11` are a
+/// 16-bit instruction; `11` with bits `[4:2]` other than `111` a 32-bit
+/// one; bits `[4:0]` = `11111` begin every longer length.
+pub const fn length(low: u8) -> Result<Length, LongerThan32Bits> {
+    match (low & 0b11, low & 0b1_1100) {
+        (0b11, 0b1_1100) => Err(LongerThan32Bits),
+        (0b11, _) => Ok(Length::Bits32),
+        _ => Ok(Length::Bits16),
+    }
+}
+
 /// Decode the instruction at the start of `bytes` within `extensions`: the
 /// instruction and its length, 2 or 4 bytes.
 ///
@@ -211,25 +250,22 @@ fn decode_any(bytes: &[u8]) -> Option<(Instruction, usize, Extensions)> {
     }
     let &[low, high] = bytes.first_chunk()?;
     let half = u16::from_le_bytes([low, high]);
-    let float = if half & 3 != 3 {
-        float::compressed(half).map(|float| (float, 2))
-    } else {
-        bytes
+    let length = length(low).ok()?;
+    let float = match length {
+        Length::Bits16 => float::compressed(half),
+        Length::Bits32 => bytes
             .first_chunk()
-            .and_then(|word| float::word(u32::from_le_bytes(*word)))
-            .map(|float| (float, 4))
+            .and_then(|word| float::word(u32::from_le_bytes(*word))),
     };
-    if let Some((float, width)) = float {
-        return Some((Instruction::F(float), width, Extensions::F));
+    if let Some(float) = float {
+        return Some((Instruction::F(float), length.bytes(), Extensions::F));
     }
     // The instruction's bytes as a word: a 16-bit encoding is its low half.
-    let (code, width) = if half & 3 != 3 {
-        ([low, high, 0, 0], 2)
-    } else if half & 0x1f != 0x1f {
-        (*bytes.first_chunk()?, 4)
-    } else {
-        return None;
+    let code = match length {
+        Length::Bits16 => [low, high, 0, 0],
+        Length::Bits32 => *bytes.first_chunk()?,
     };
+    let width = length.bytes();
     // C.ADDI16SP with a zero immediate is reserved; rv-asm 0.2.1 decodes it
     // as `addi sp, sp, 0`.
     if half == 0x6101 {

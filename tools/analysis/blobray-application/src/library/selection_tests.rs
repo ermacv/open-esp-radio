@@ -73,9 +73,6 @@ fn fixture() -> Executable {
 #[derive(Default)]
 struct Decoder(RefCell<BTreeSet<u32>>);
 impl FunctionDecoder for Decoder {
-    fn identity(&self) -> &'static str {
-        RiscvDecoder.identity()
-    }
     fn decode(&self, bytes: &[u8]) -> Option<DecodedOp> {
         if let Some(word) = bytes.get(..4).and_then(|bytes| bytes.try_into().ok()) {
             self.0.borrow_mut().insert(u32::from_le_bytes(word));
@@ -96,9 +93,6 @@ impl FunctionDecoder for Decoder {
     }
 }
 impl FunctionSemantics for Decoder {
-    fn semantic_identity(&self) -> &'static str {
-        RiscvDecoder.semantic_identity()
-    }
     fn lift(&self, bytes: &[u8]) -> SemanticOp {
         RiscvDecoder.lift(bytes)
     }

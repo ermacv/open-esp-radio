@@ -865,25 +865,21 @@ impl State {
                     None => Step::Fail("an instruction the trap-entry check does not model"),
                 },
             },
-            Instruction::Zicsr(Csr {
-                op,
-                dest,
-                source,
-                csr,
-            }) => {
-                use oer_tools_analysis_riscv_decode::{CsrOp, Operand};
+            Instruction::Zicsr(
+                access @ Csr {
+                    op,
+                    dest,
+                    source,
+                    csr,
+                },
+            ) => {
+                use oer_tools_analysis_riscv_decode::Operand;
                 let operand = match source {
                     Operand::Register(register) => self.get(register),
                     Operand::Immediate(value) => Value::Constant(value),
                 };
-                let writes = !matches!(
-                    (op, source),
-                    (
-                        CsrOp::Set | CsrOp::Clear,
-                        Operand::Register(0) | Operand::Immediate(0)
-                    )
-                );
-                if crate::LevelDrop::of_csr(csr, op, source).is_some() {
+                let writes = access.writes();
+                if crate::LevelDrop::of_csr(access).is_some() {
                     return Step::Fail("an entry that lowers the interrupt level");
                 }
                 self.csr(op, dest, operand, writes, csr)

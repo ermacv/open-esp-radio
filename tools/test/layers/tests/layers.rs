@@ -11289,12 +11289,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     ),
     (
         "tools/image/checks/src/lib.rs",
-        "clippy::mixed_read_write_in_expression",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "tools/image/checks/src/lib.rs",
         "clippy::print_stderr",
         1,
         "host tool: the rule covers the code an image reaches",

@@ -859,9 +859,6 @@ mod tests {
     /// A decoder the analysis must never reach.
     struct Unreached;
     impl FunctionDecoder for Unreached {
-        fn identity(&self) -> &'static str {
-            "unreached"
-        }
         fn decode(&self, _: &[u8]) -> Option<DecodedOp> {
             unreachable!("the graph's capacity is admitted before decoding")
         }
@@ -876,9 +873,6 @@ mod tests {
         }
     }
     impl FunctionSemantics for Unreached {
-        fn semantic_identity(&self) -> &'static str {
-            "unreached"
-        }
         fn lift(&self, _: &[u8]) -> SemanticOp {
             unreachable!()
         }
@@ -897,9 +891,6 @@ mod tests {
     /// falls through.
     struct Jalr;
     impl FunctionDecoder for Jalr {
-        fn identity(&self) -> &'static str {
-            "jalr"
-        }
         fn decode(&self, bytes: &[u8]) -> Option<DecodedOp> {
             Some(DecodedOp {
                 length: 2,
@@ -926,9 +917,6 @@ mod tests {
         }
     }
     impl FunctionSemantics for Jalr {
-        fn semantic_identity(&self) -> &'static str {
-            "jalr"
-        }
         fn lift(&self, _: &[u8]) -> SemanticOp {
             SemanticOp::None
         }

@@ -254,7 +254,6 @@ pub trait FunctionSemantics: FunctionDecoder {
     fn branch(&self, _bytes: &[u8]) -> Option<(BranchTest, Operand, Operand)> {
         None
     }
-    fn semantic_identity(&self) -> &'static str;
     fn lift(&self, bytes: &[u8]) -> SemanticOp;
     fn value_relocation(
         &self,

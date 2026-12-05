@@ -34,10 +34,6 @@
     reason = "host tool: the rule covers the code an image reaches"
 )]
 #![expect(
-    clippy::mixed_read_write_in_expression,
-    reason = "host tool: the rule covers the code an image reaches"
-)]
-#![expect(
     clippy::string_slice,
     reason = "host tool: the rule covers the code an image reaches"
 )]

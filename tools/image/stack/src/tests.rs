@@ -765,7 +765,10 @@ fn holding(word: u32) -> Vec<u8> {
 
 #[test]
 fn an_undecoded_encoding_leaves_a_recorded_function_s_bound_partial() {
-    for word in [CM_JALT_NOP, CUSTOM_0] {
+    // The first byte of a 48-bit encoding (`011111`): nothing after it is
+    // read, and its hole stands for the rest.
+    const LONGER_THAN_32_BITS: u32 = 0x0000_001f;
+    for word in [CM_JALT_NOP, CUSTOM_0, LONGER_THAN_32_BITS] {
         let analysis = analyze(&holding(word), &[], &[]).unwrap();
         assert_eq!(analysis.functions[&TEXT].frame, Some(16));
         let bound = analysis.bound(TEXT, &mut ledger(), &mut || Ok(())).unwrap();
@@ -3266,3 +3269,31 @@ fn removing_unproven_declaration_exclusion_exposes_an_unresolved_callee() {
 
 #[path = "trap_semantics_tests.rs"]
 mod trap_semantics_tests;
+
+#[test]
+fn past_an_instruction_longer_than_32_bits_the_sweep_records_the_hole_and_no_call() {
+    // The first byte of a 48-bit encoding (`011111`), then a call: where the
+    // call begins is unknown, so the sweep records the hole and ends there.
+    let image = executable(&[
+        Symbol {
+            name: "root",
+            words: vec![0x0000_001f, call(TEXT + 4, TEXT + 12), RET],
+            frame: None,
+        },
+        Symbol {
+            name: "callee",
+            words: vec![RET],
+            frame: None,
+        },
+    ]);
+    let swept = swept(&image).unwrap();
+    assert_eq!(swept.undecoded, [TEXT]);
+    assert_eq!(
+        swept
+            .transfers
+            .iter()
+            .map(|transfer| transfer.site)
+            .collect::<Vec<_>>(),
+        []
+    );
+}

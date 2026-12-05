@@ -178,6 +178,17 @@ fn a_verified_jump_to_the_declared_entry_ends_the_bootstrap_path_and_any_other_s
 }
 
 #[test]
+fn a_jump_past_an_instruction_longer_than_32_bits_names_no_target() {
+    // The first byte of a 48-bit encoding (`011111`): where the next
+    // instruction begins is unknown, so the `lui` after it is not read.
+    let words = vec![0x0000_001f, LUI_T1_0X50014000, ADDI_T1_MINUS_0X300, JR_T1];
+    assert_eq!(jump_target(words, TEXT + 12), None);
+    // A refused 32-bit word has its length and is stepped over.
+    let words = vec![0x0003_000b, LUI_T1_0X50014000, ADDI_T1_MINUS_0X300, JR_T1];
+    assert_eq!(jump_target(words, TEXT + 12), Some(0x5001_3d00));
+}
+
+#[test]
 fn a_functions_bytes_come_from_its_address_whatever_section_index_it_carries() {
     // The C5 bootstrap's shape: the section the function's index names starts
     // above the function. The bytes are still the function's own.

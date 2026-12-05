@@ -2156,9 +2156,6 @@ mod tests {
     }
     struct Isa(Vec<SemanticOp>);
     impl FunctionDecoder for Isa {
-        fn identity(&self) -> &'static str {
-            "test"
-        }
         fn decode(&self, _: &[u8]) -> Option<DecodedOp> {
             unreachable!()
         }
@@ -2173,9 +2170,6 @@ mod tests {
         }
     }
     impl FunctionSemantics for Isa {
-        fn semantic_identity(&self) -> &'static str {
-            "test-values"
-        }
         fn lift(&self, b: &[u8]) -> SemanticOp {
             self.0[b[0] as usize]
         }

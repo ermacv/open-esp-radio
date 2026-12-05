@@ -241,3 +241,94 @@ fn an_immediate_shift_s_amount_is_rv32_s() {
         assert_eq!(decode(&bytes, all), None, "{bytes:02x?}");
     }
 }
+
+#[test]
+fn a_length_is_read_from_the_low_bits_alone() {
+    // Every low byte, against the figure's three rows: `aa` != `11`;
+    // `bbb11` with `bbb` != `111`; `11111`.
+    for low in 0..=u8::MAX {
+        let expected = match low & 0x1f {
+            0x1f => Err(LongerThan32Bits),
+            bits if bits & 3 == 3 => Ok(Length::Bits32),
+            _ => Ok(Length::Bits16),
+        };
+        assert_eq!(length(low), expected, "{low:#04x}");
+    }
+    // A 48-bit (`011111`) and a 64-bit (`0111111`) first byte are refused,
+    // and a refused 32-bit word still has its length.
+    assert_eq!(length(0x1f), Err(LongerThan32Bits));
+    assert_eq!(length(0x3f), Err(LongerThan32Bits));
+    assert_eq!(length(0x0b).map(Length::bytes), Ok(4));
+    assert_eq!(length(0x01).map(Length::bytes), Ok(2));
+}
+
+#[test]
+fn a_set_or_a_clear_by_zero_does_not_write_its_csr() {
+    let writes = |word: u32| match decode(&word.to_le_bytes(), Extensions::ALL) {
+        Some((Instruction::Zicsr(access), 4)) => access.writes(),
+        other => panic!("{word:#010x} decodes to {other:?}"),
+    };
+    // csrrw zero, mscratch, sp: a write whose old value nobody takes.
+    assert!(writes(0x3401_1073));
+    // csrrwi a0, mstatus, 0: a write of zero is a write.
+    assert!(writes(0x3000_5573));
+    // csrrs a3, mhartid, zero and csrrc a0, mstatus, zero: reads.
+    assert!(!writes(0xf140_26f3));
+    assert!(!writes(0x3000_3573));
+    // csrrsi a0, mstatus, 0 and csrrci a0, mstatus, 0: reads.
+    assert!(!writes(0x3000_6573));
+    assert!(!writes(0x3000_7573));
+    // csrrs zero, mstatus, a0; csrrci a0, mstatus, 8: writes.
+    assert!(writes(0x3005_2073));
+    assert!(writes(0x3004_7573));
+}
+
+#[test]
+fn every_zicsr_encoding_is_a_csr_access_but_unimp() {
+    // The scan of masks reports every mask write because no Zicsr encoding
+    // is refused: every CSR number, funct3 1 to 3 and 5 to 7, and registers
+    // at their edges, decode as the access they encode. The one exception
+    // is `csrrw x0, cycle, x0`, the defined illegal instruction.
+    const UNIMP: u32 = 0xc000_1073;
+    for csr in 0..4096_u16 {
+        for funct3 in [1_u32, 2, 3, 5, 6, 7] {
+            for dest in [0_u8, 1, 10, 31] {
+                for left in [0_u8, 1, 10, 31] {
+                    let word = u32::from(csr) << 20
+                        | u32::from(left) << 15
+                        | funct3 << 12
+                        | u32::from(dest) << 7
+                        | 0x73;
+                    let decoded = decode(&word.to_le_bytes(), Extensions::ALL);
+                    if word == UNIMP {
+                        assert_eq!(decoded, Some((Instruction::Unimp, 4)));
+                        continue;
+                    }
+                    let op = match funct3 & 3 {
+                        1 => CsrOp::Write,
+                        2 => CsrOp::Set,
+                        _ => CsrOp::Clear,
+                    };
+                    let source = if funct3 & 4 == 0 {
+                        Operand::Register(left)
+                    } else {
+                        Operand::Immediate(u32::from(left))
+                    };
+                    assert_eq!(
+                        decoded,
+                        Some((
+                            Instruction::Zicsr(Csr {
+                                op,
+                                dest,
+                                source,
+                                csr,
+                            }),
+                            4
+                        )),
+                        "{word:#010x}"
+                    );
+                }
+            }
+        }
+    }
+}
