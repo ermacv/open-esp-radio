@@ -45,20 +45,20 @@ fn a_fixture_that_masks_in_two_functions_is_reported_by_function_and_address() {
     assert_eq!(
         first
             .iter()
-            .map(|site| (site.address, site.mask))
+            .map(|site| (site.address, site.mask()))
             .collect::<Vec<_>>(),
         [
-            (0x4000_0008, Mask::ClearsMie),
-            (0x4000_0010, Mask::ClearsMstatusBits),
-            (0x4000_0018, Mask::WritesMstatus)
+            (0x4000_0008, Some(Mask::ClearsMie)),
+            (0x4000_0010, Some(Mask::ClearsMstatusBits)),
+            (0x4000_0018, Some(Mask::WritesMstatus))
         ]
     );
     assert_eq!(
         second
             .iter()
-            .map(|site| (site.address, site.mask))
+            .map(|site| (site.address, site.mask()))
             .collect::<Vec<_>>(),
-        [(0x4000_0104, Mask::WritesThreshold)]
+        [(0x4000_0104, Some(Mask::WritesThreshold))]
     );
     let rows: Vec<_> = first
         .into_iter()
@@ -107,8 +107,37 @@ fn a_mask_write_after_a_refused_word_is_reported() {
     assert_eq!(
         sites
             .iter()
-            .map(|site| (site.address, site.mask))
+            .map(|site| (site.address, site.mask()))
             .collect::<Vec<_>>(),
-        [(0x4000_0004, Mask::ClearsMie)]
+        [(0x4000_0004, Some(Mask::ClearsMie))]
+    );
+}
+
+#[test]
+fn a_parcel_longer_than_32_bits_ends_the_scan_with_a_row_of_its_own() {
+    // A 48-bit first parcel (`011111`), a halfword of it, then a mask write
+    // the scan cannot place.
+    let mut bytes = vec![0x1f, 0x00, 0x00, 0x00];
+    bytes.extend(code(&[CLEAR_MIE]));
+    let sites = scan(
+        0x4000_0000,
+        &code(&[CLEAR_MIE])
+            .into_iter()
+            .chain(bytes)
+            .collect::<Vec<_>>(),
+    );
+    assert_eq!(
+        sites
+            .iter()
+            .map(|site| (site.address, site.mask()))
+            .collect::<Vec<_>>(),
+        [(0x4000_0000, Some(Mask::ClearsMie)), (0x4000_0004, None)]
+    );
+    let report = render(&[(sites.into_iter().nth(1).unwrap(), "long".to_owned())]);
+    assert!(
+        report.contains(
+            "0x40000004\tlonger than 32 bits\tunknown: the rest of the function is not read\tlong\n"
+        ),
+        "{report}"
     );
 }

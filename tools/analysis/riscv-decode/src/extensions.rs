@@ -244,9 +244,10 @@ pub(crate) fn classify(bytes: &[u8]) -> Classified {
     let Some(&[low, high]) = bytes.first_chunk() else {
         return Classified::Base;
     };
-    let half = u16::from_le_bytes([low, high]);
-    if half & 3 != 3 {
-        return compressed(half);
+    match crate::length(low) {
+        Ok(crate::Length::Bits16) => return compressed(u16::from_le_bytes([low, high])),
+        Ok(crate::Length::Bits32) => {}
+        Err(crate::LongerThan32Bits) => return Classified::Base,
     }
     let Some(raw) = bytes.first_chunk() else {
         return Classified::Base;

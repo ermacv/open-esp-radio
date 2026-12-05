@@ -7,7 +7,7 @@
 
 use std::fmt::Write as _;
 
-use oer_tools_analysis_riscv_decode::{Csr, CsrOp, Extensions, Instruction, Operand};
+use oer_tools_analysis_riscv_decode::{Csr, CsrOp, Extensions, Instruction, Operand, length};
 
 use crate::{Result, stack::Image};
 
@@ -76,36 +76,65 @@ pub(crate) fn mask_of(instruction: &Instruction) -> Option<Mask> {
     }
 }
 
-/// One masking instruction: its address, its text, its kind.
+/// What the scan found at one address.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) enum Found {
+    /// A masking instruction: its text, its kind.
+    Mask { instruction: String, mask: Mask },
+    /// An instruction longer than 32 bits: where the next one begins is
+    /// unknown, so the rest of the function is not read.
+    Unread,
+}
+
+/// One row of the scan: its address and what is there.
 pub(crate) struct Site {
     pub(crate) address: u32,
-    pub(crate) instruction: String,
-    pub(crate) mask: Mask,
+    pub(crate) found: Found,
+}
+
+impl Site {
+    /// The mask written here; `None` for an unread rest.
+    #[cfg(test)]
+    pub(crate) fn mask(&self) -> Option<Mask> {
+        match self.found {
+            Found::Mask { mask, .. } => Some(mask),
+            Found::Unread => None,
+        }
+    }
 }
 
 /// Every masking instruction of the function whose code is `code`, at
-/// `address`, decoded from its start.
+/// `address`, decoded from its start, each instruction stepped over by
+/// the length its low bits give. A 16- or 32-bit instruction the decoder
+/// refuses is stepped over and not reported: the decoder reads every
+/// Zicsr encoding, so it accesses no CSR. One longer than 32 bits ends
+/// the scan with a row of its own, so that the report says what it did not
+/// read.
 pub(crate) fn scan(address: u32, code: &[u8]) -> Vec<Site> {
     let mut sites = Vec::new();
     let mut at = 0_usize;
-    while at < code.len() {
-        let Some((instruction, length)) = code
-            .get(at..)
-            .and_then(|bytes| oer_tools_analysis_riscv_decode::decode(bytes, Extensions::ALL))
-        else {
-            // Not an instruction the decoder knows: the next halfword.
-            at = at.saturating_add(2);
-            continue;
-        };
-        if let Some(mask) = mask_of(&instruction) {
-            let offset = u32::try_from(at).unwrap_or(u32::MAX);
+    while let Some(bytes @ &[low, ..]) = code.get(at..) {
+        let here = address.saturating_add(u32::try_from(at).unwrap_or(u32::MAX));
+        let Ok(length) = length(low) else {
             sites.push(Site {
-                address: address.saturating_add(offset),
+                address: here,
+                found: Found::Unread,
+            });
+            break;
+        };
+        if let Some(mask) = oer_tools_analysis_riscv_decode::decode(bytes, Extensions::ALL)
+            .and_then(|(instruction, _)| Some((instruction, mask_of(&instruction)?)))
+            .map(|(instruction, mask)| Found::Mask {
                 instruction: instruction.to_string(),
                 mask,
+            })
+        {
+            sites.push(Site {
+                address: here,
+                found: mask,
             });
         }
-        at = at.saturating_add(length.max(2));
+        at = at.saturating_add(length.bytes());
     }
     sites
 }
@@ -148,13 +177,18 @@ pub(crate) fn render(rows: &[(Site, String)]) -> String {
         report.push_str("none\n");
     }
     for (site, function) in rows {
+        let (instruction, does) = match &site.found {
+            Found::Mask { instruction, mask } => (instruction.as_str(), mask.name()),
+            Found::Unread => (
+                "longer than 32 bits",
+                "unknown: the rest of the function is not read",
+            ),
+        };
         // Writing into a String cannot fail.
         let _ = writeln!(
             report,
-            "{:#010x}\t{}\t{}\t{function}",
-            site.address,
-            site.instruction,
-            site.mask.name()
+            "{:#010x}\t{instruction}\t{does}\t{function}",
+            site.address
         );
     }
     report

@@ -358,7 +358,8 @@ fn instruction_length(elf: &oer_tools_analysis_elf::Elf<'_>, address: u32) -> Op
         .segments()
         .filter(|segment| segment.executable)
         .find_map(|segment| segment.bytes(u64::from(address), 2))?;
-    Some(if half.first()? & 3 == 3 { 4 } else { 2 })
+    let length = oer_tools_analysis_riscv_decode::length(*half.first()?).ok()?;
+    u32::try_from(length.bytes()).ok()
 }
 
 /// The machine-readable sites of `image`.

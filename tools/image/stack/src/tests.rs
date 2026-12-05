@@ -765,7 +765,10 @@ fn holding(word: u32) -> Vec<u8> {
 
 #[test]
 fn an_undecoded_encoding_leaves_a_recorded_function_s_bound_partial() {
-    for word in [CM_JALT_NOP, CUSTOM_0] {
+    // The first byte of a 48-bit encoding (`011111`): nothing after it is
+    // read, and its hole stands for the rest.
+    const LONGER_THAN_32_BITS: u32 = 0x0000_001f;
+    for word in [CM_JALT_NOP, CUSTOM_0, LONGER_THAN_32_BITS] {
         let analysis = analyze(&holding(word), &[], &[]).unwrap();
         assert_eq!(analysis.functions[&TEXT].frame, Some(16));
         let bound = analysis.bound(TEXT, &mut ledger(), &mut || Ok(())).unwrap();

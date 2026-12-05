@@ -354,14 +354,9 @@ pub struct StructuralRiscvDecoder;
 impl FunctionDecoder for StructuralRiscvDecoder {
     fn decode(&self, bytes: &[u8]) -> Option<DecodedOp> {
         RiscvDecoder.decode(bytes).or_else(|| {
-            let half = u16::from_le_bytes(bytes.get(..2)?.try_into().ok()?);
-            let length = if half & 3 != 3 {
-                2
-            } else if half & 0x1f != 0x1f {
-                4
-            } else {
-                return None;
-            };
+            let length = oer_tools_analysis_riscv_decode::length(*bytes.first()?)
+                .ok()?
+                .bytes();
             (RiscvDecoder.unsupported_flow(bytes.get(..length)?) == UnsupportedFlow::NonControl)
                 .then_some(DecodedOp {
                     length: length as u8,

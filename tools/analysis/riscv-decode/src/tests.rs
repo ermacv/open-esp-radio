@@ -241,3 +241,23 @@ fn an_immediate_shift_s_amount_is_rv32_s() {
         assert_eq!(decode(&bytes, all), None, "{bytes:02x?}");
     }
 }
+
+#[test]
+fn a_length_is_read_from_the_low_bits_alone() {
+    // Every low byte, against the figure's three rows: `aa` != `11`;
+    // `bbb11` with `bbb` != `111`; `11111`.
+    for low in 0..=u8::MAX {
+        let expected = match low & 0x1f {
+            0x1f => Err(LongerThan32Bits),
+            bits if bits & 3 == 3 => Ok(Length::Bits32),
+            _ => Ok(Length::Bits16),
+        };
+        assert_eq!(length(low), expected, "{low:#04x}");
+    }
+    // A 48-bit (`011111`) and a 64-bit (`0111111`) first byte are refused,
+    // and a refused 32-bit word still has its length.
+    assert_eq!(length(0x1f), Err(LongerThan32Bits));
+    assert_eq!(length(0x3f), Err(LongerThan32Bits));
+    assert_eq!(length(0x0b).map(Length::bytes), Ok(4));
+    assert_eq!(length(0x01).map(Length::bytes), Ok(2));
+}

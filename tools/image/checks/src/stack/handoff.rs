@@ -16,7 +16,7 @@
 use std::collections::BTreeSet;
 
 use oer_tools_analysis_elf::Elf;
-use oer_tools_analysis_riscv_decode::{Base, Extensions, Instruction, decode};
+use oer_tools_analysis_riscv_decode::{Base, Extensions, Instruction, decode, length};
 use oer_tools_analysis_riscv_lift::RiscvDecoder;
 use oer_tools_analysis_riscv_model::{Fact, FunctionSemantics, SemanticOp};
 
@@ -131,11 +131,12 @@ pub(super) fn constant_jump_target(
     let mut offset = 0;
     while offset < code.len() {
         // An encoding outside the decoder's set still has its length in its
-        // low bits and cannot be a branch the scan misses.
-        let (instruction, length) = decode(&code[offset..], Extensions::ALL).unwrap_or((
-            Instruction::Unimp,
-            if code[offset] & 3 == 3 { 4 } else { 2 },
-        ));
+        // low bits and cannot be a branch the scan misses. Past one longer
+        // than 32 bits nothing is read: a site there is not a constant's.
+        let (instruction, length) = match decode(&code[offset..], Extensions::ALL) {
+            Some(decoded) => decoded,
+            None => (Instruction::Unimp, length(code[offset]).ok()?.bytes()),
+        };
         instructions.push((function.address + offset as u32, instruction, length as u32));
         offset += length;
     }
