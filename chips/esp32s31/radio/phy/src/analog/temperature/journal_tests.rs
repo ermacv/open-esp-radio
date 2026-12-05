@@ -8,7 +8,6 @@ use oer_chips_esp32s31_hal::radio::phy::registers::journal::{
     AnalogCommand, CountedHostAnswers, HostAnswers, HostEnd, HostIdle, RadioMemories, SensorCode,
     with_hardware,
 };
-use oer_portable_time_virtual::VirtualCounter;
 use oer_tools_test_journal::{Access, Answers, JournalLog};
 
 use super::{PhyTemperatureOutcome, TEMPERATURE_BOUND, temperature};
@@ -60,10 +59,10 @@ impl Run {
 fn read<A: Answers>(answers: A) -> Run {
     let mut log = JournalLog::new(answers);
     let memories = RadioMemories::new(&mut log, 0);
-    let counter = VirtualCounter::new(0, 1);
+    let counter = log.time();
     let mut record = PhyRecord::Clean;
     let result = with_hardware(&log, memories, |hardware| {
-        temperature(&counter, hardware, &mut record, SITE)
+        temperature(counter, hardware, &mut record, SITE)
     })
     .expect("each memory holds its block's window");
     Run {
@@ -198,7 +197,9 @@ fn the_read_s_bound_is_its_longest_run_each_wait_at_its_longest() {
         longest.commands().len() as u64 * COMMAND_LONGEST,
         TEMPERATURE_BOUND.as_micros()
     );
-    for idle in HostIdle::every_for(ATTEMPTS) {
+    for idle in HostIdle::every_for(oer_portable_time::Duration::from_micros(u64::from(
+        ATTEMPTS,
+    ))) {
         let run = read(sensor(0, 0, idle));
         let waits = run.commands().len() as u64 * crate::analog::i2c::COMMAND_WAITS;
         assert!(

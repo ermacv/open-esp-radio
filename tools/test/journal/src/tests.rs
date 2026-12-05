@@ -534,3 +534,89 @@ impl Registers for WordsTo8 {
     const WORDS: &'static [usize] = &[0, 4, 8];
     const BYTES: &'static [usize] = &[];
 }
+
+/// What a model saw of the run's time: each write's, and each read's with
+/// its word's last write and word 0's.
+#[derive(Default)]
+struct Clocked {
+    writes: RefCell<Vec<(usize, u32)>>,
+    reads: RefCell<Vec<ClockedRead>>,
+}
+
+/// A read's offset, its time, its word's last write and word 0's.
+type ClockedRead = (usize, u32, Option<u32>, Option<u32>);
+
+impl Answers for Clocked {
+    fn written(&self, write: &Write) {
+        self.writes.borrow_mut().push((write.offset, write.now));
+    }
+
+    fn answer(&self, read: &Read<'_>) -> u32 {
+        self.reads.borrow_mut().push((
+            read.offset,
+            read.now,
+            read.written_at,
+            read.written_at_of(0),
+        ));
+        0
+    }
+}
+
+#[test]
+fn a_run_s_time_starts_at_zero_and_moves_only_when_moved() {
+    let (log, memory) = log(AsWritten, 0);
+    assert_eq!(log.time().now(), 0);
+    let mut block = Block::<_, Words>::hooked(&log, memory).unwrap();
+    block.write::<0>(1);
+    block.read::<0>();
+    assert_eq!(log.time().now(), 0);
+    log.time().advance(10);
+    assert_eq!(log.time().now(), 10);
+}
+
+#[test]
+fn each_access_carries_the_run_s_time_and_its_word_s_last_write() {
+    let (log, memory) = log(Clocked::default(), 0);
+    let mut block = Block::<_, Words>::hooked(&log, memory).unwrap();
+    // Nothing written yet at 0 µs.
+    block.read::<4>();
+    log.time().advance(3);
+    block.write::<0>(1);
+    log.time().advance(4);
+    block.read::<4>();
+    block.read::<0>();
+    // A byte's write is a write of its word, at its own time.
+    log.time().advance(2);
+    block.write_byte::<9>(5);
+    block.read_byte::<9>();
+    // Another write of word 0 moves its time; no access moves the run's.
+    block.write::<0>(2);
+    block.read::<4>();
+    assert_eq!(*log.answers().writes.borrow(), [(0, 3), (9, 9), (0, 9)]);
+    assert_eq!(
+        *log.answers().reads.borrow(),
+        [
+            (4, 0, None, None),
+            (4, 7, None, Some(3)),
+            (0, 7, Some(3), Some(3)),
+            (9, 9, Some(9), Some(3)),
+            (4, 9, None, Some(9)),
+        ]
+    );
+    assert_eq!(log.time().now(), 9);
+}
+
+#[test]
+fn each_run_compared_has_a_time_of_its_own() {
+    let seen = RefCell::new(Vec::new());
+    let difference = compare_runs(
+        AsWritten::default,
+        |log: &mut JournalLog<AsWritten>| {
+            log.time().advance(5);
+            seen.borrow_mut().push(log.time().now());
+        },
+        |log| seen.borrow_mut().push(log.time().now()),
+    );
+    assert_eq!(difference, None);
+    assert_eq!(*seen.borrow(), [5, 0]);
+}

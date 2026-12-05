@@ -109,7 +109,7 @@ fn commands() -> impl Iterator<Item = ForceTest> {
 
 #[test]
 fn a_force_test_ends_done_or_with_its_command_and_its_exhaustion() {
-    for (idle, command) in HostIdle::every_for(Duration::from_micros(ATTEMPTS as u64))
+    for (idle, command) in HostIdle::every_for(Duration::from_micros(u64::from(ATTEMPTS)))
         .flat_map(|idle| commands().map(move |command| (idle, command)))
     {
         let mut log = JournalLog::new(devices(PbusScript::Idle(idle), WifiBaseband::Enabled));

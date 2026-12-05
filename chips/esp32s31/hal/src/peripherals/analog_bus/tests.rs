@@ -649,8 +649,9 @@ fn written(script: HostScript) -> (Result<(), Fault<Unsettled>>, Log) {
 
 #[test]
 fn a_field_write_gives_each_command_its_own_waits() {
-    // Fifteen observations a command: thirty in all, more than one 20 µs
-    // settle holds, and each command within its own wait.
+    // Busy for 17 µs after each command: fifteen observations a command,
+    // thirty in all, more than one 20 µs settle holds, and each command
+    // within its own wait.
     let (written, log) = written(HostScript::Idle(HostIdle::AfterEachCommand(
         Duration::from_micros(17),
     )));
@@ -836,7 +837,7 @@ fn the_bus_s_view_is_each_command_with_its_byte_and_drops_the_polls() {
     write_byte(Master::new(&mut master), BYTE, 0x5a, settle(counter)).expect("idle by then");
     let address = BYTE.address();
     assert_eq!(
-        commands(&log),
+        commands(log),
         [
             Command {
                 host: Host::Host1,

@@ -3122,6 +3122,7 @@ name = "oer-tools-test-journal"
 version = "0.1.0"
 dependencies = [
  "oer-portable-mmio",
+ "oer-portable-time-virtual",
 ]
 
 [[package]]

@@ -21,6 +21,12 @@
 //! - A read is answered by [`Answers::answer`], which sees the read: its
 //!   word, the run's time, and every memory as written so far.
 //!
+//! - A test's mark ([`JournalLog::mark`]), a value of the test's own type,
+//!   takes its place among the accesses and takes part in equality: a
+//!   settle with its microseconds is one.
+//! - A label ([`JournalLog::label`]) names the step of the run that begins
+//!   at the next entry, for the message of a difference only.
+//!
 //! **The run's time.** A run has one time, the journal's
 //! ([`JournalLog::time`]): a counter of one cycle a microsecond that the
 //! code under test is lent as its settle counter, its clock and its timer.
@@ -31,11 +37,6 @@
 //! microseconds of this counter. Between two waits the code takes no device
 //! time: what depends on how long the code runs against the hardware is
 //! outside the model and is the stand's.
-//! - A test's mark ([`JournalLog::mark`]), a value of the test's own type,
-//!   takes its place among the accesses and takes part in equality: a
-//!   settle with its microseconds is one.
-//! - A label ([`JournalLog::label`]) names the step of the run that begins
-//!   at the next entry, for the message of a difference only.
 //!
 //! Two runs over the same models are compared by [`compare_runs`], each run
 //! on a journal whose models the same constructor made; it names the first

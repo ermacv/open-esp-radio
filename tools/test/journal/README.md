@@ -20,6 +20,15 @@ the journal records, answers and compares.
   (`JournalLog::mark`): a value of the test's own type, such as a settle
   with its microseconds, which takes part in equality. A test without
   marks uses `JournalLog::new`, whose mark type is `Unmarked`.
+- **The run's time.** A run has one time, `JournalLog::time`: a counter
+  of one cycle a microsecond that the code under test is lent as its
+  settle counter, clock and timer. A settle's or a timed poll's sample
+  moves it one microsecond, a timer's wait to the wait's end. Each write
+  and read carries it (`Write::now`, `Read::now`), with the time of the
+  word's last write (`Read::written_at`, `Read::written_at_of`), so a
+  device ready after a time is ready after that many microseconds. Between
+  two waits the code takes no device time: what depends on how long the
+  code runs against the hardware is the stand's.
 - **Labels.** `JournalLog::label` names the step that begins at the next
   entry; a label is for the message of a difference and takes no part in
   equality.

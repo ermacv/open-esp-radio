@@ -28,7 +28,8 @@ use oer_chips_esp32s31_hal::{
         },
     },
 };
-use oer_portable_time::Instant;
+use oer_portable_time::{Duration, Instant};
+use oer_portable_time_virtual::VirtualCounter;
 use oer_tools_test_journal::{AsWritten, JournalLog, Unmarked, compare_runs_by};
 
 use super::{
@@ -47,43 +48,49 @@ use crate::{
 };
 use oer_chips_esp32s31_hal::regions;
 
-/// A timer whose time moves a microsecond at each sample of its settle
-/// counter, and whose waits end at once at their deadline, each kept.
-#[derive(Default)]
-struct Ticking {
-    micros: Cell<u64>,
+/// A timer over a run's time: each sample of its settle counter moves it
+/// a microsecond, and its waits end at once at their deadline, the time
+/// moved to it and each wait kept.
+struct Ticking<'t> {
+    time: &'t VirtualCounter,
     delays: RefCell<Vec<u64>>,
 }
 
-impl oer_portable_clock::Clock for Ticking {
-    fn now(&self) -> Instant {
-        Instant::from_micros(self.micros.get())
+impl<'t> Ticking<'t> {
+    fn over(time: &'t VirtualCounter) -> Self {
+        Self {
+            time,
+            delays: RefCell::new(Vec::new()),
+        }
     }
 }
 
-impl oer_portable_clock::Timer for Ticking {
+impl oer_portable_clock::Clock for Ticking<'_> {
+    fn now(&self) -> Instant {
+        Instant::from_micros(u64::from(self.time.now()))
+    }
+}
+
+impl oer_portable_clock::Timer for Ticking<'_> {
     fn wait_until(&self, at: Instant) -> impl Future<Output = ()> {
-        let now = self.micros.get();
-        self.delays
-            .borrow_mut()
-            .push(at.as_micros().saturating_sub(now));
-        self.micros.set(now.max(at.as_micros()));
+        let ahead = at.as_micros().saturating_sub(u64::from(self.time.now()));
+        self.delays.borrow_mut().push(ahead);
+        self.time
+            .advance(u32::try_from(ahead).expect("a test's wait fits the run's time"));
         core::future::ready(())
     }
 }
 
-impl oer_portable_settle::SettleCounter for Ticking {
+impl oer_portable_settle::SettleCounter for Ticking<'_> {
     fn cycles(&self, limit: oer_portable_settle::SettleLimit) -> u32 {
         limit.micros()
     }
     fn sample(&self) -> u32 {
-        let micros = self.micros.get().wrapping_add(1);
-        self.micros.set(micros);
-        crate::executor::test_clock::sample_at(Instant::from_micros(micros))
+        self.time.sample()
     }
 }
 
-impl crate::executor::wait::WaitTally for Ticking {
+impl crate::executor::wait::WaitTally for Ticking<'_> {
     const COUNTS: bool = false;
     fn waited(&self, _kind: crate::executor::wait::Waited, _asked: u64, _taken: u64) {}
     fn polled(&self, _kind: crate::executor::wait::Polled, _reads: u32, _ready: bool, _taken: u64) {
@@ -159,24 +166,27 @@ impl<T, S: AnalogSpace> Run<T, S> {
 fn on<T, S: AnalogSpace>(
     devices: Devices<S>,
     procedure: impl FnOnce(
-        &Ticking,
+        &Ticking<'_>,
         &mut Hardware<'_, '_, S, Unmarked>,
         &mut PhyRecord,
     ) -> Result<T, PhyFault>,
 ) -> Run<T, S> {
     let mut log = JournalLog::new(devices);
     let memories = RadioMemories::new(&mut log, 0);
-    let timer = Ticking::default();
     let mut record = PhyRecord::Clean;
-    let result = with_hardware(&log, memories, |hardware| {
-        procedure(&timer, hardware, &mut record)
-    })
-    .expect("each memory holds its block's window");
+    let (result, delays) = {
+        let timer = Ticking::over(log.time());
+        let result = with_hardware(&log, memories, |hardware| {
+            procedure(&timer, hardware, &mut record)
+        })
+        .expect("each memory holds its block's window");
+        (result, timer.delays.take())
+    };
     Run {
         result,
         record,
-        micros: timer.micros.get(),
-        delays: timer.delays.take(),
+        micros: u64::from(log.time().now()),
+        delays,
         log,
     }
 }
@@ -348,7 +358,10 @@ fn configuration<S: AnalogSpace>(
 #[test]
 fn a_configuration_runs_its_table_s_commands_in_order_each_a_whole_transaction() {
     for (operation, commands) in operations().into_iter().zip([2, 3, 6, 3, 2, 2, 18, 26]) {
-        for host in [HostIdle::AtFirstRead, HostIdle::AfterEachCommand(3)] {
+        for host in [
+            HostIdle::AtFirstRead,
+            HostIdle::AfterEachCommand(oer_portable_time::Duration::from_micros(5)),
+        ] {
             same_order(
                 || idle(host),
                 |counter, hardware| {
@@ -386,7 +399,9 @@ fn a_configuration_s_bound_is_its_commands_each_wait_at_its_longest() {
             configuration_bound(operation).as_micros(),
             "{operation:?}"
         );
-        for host in HostIdle::every_for(ATTEMPTS) {
+        for host in HostIdle::every_for(oer_portable_time::Duration::from_micros(u64::from(
+            ATTEMPTS,
+        ))) {
             let run = configuration(idle(host), operation);
             let waits = run.commands() as u64 * super::COMMAND_WAITS;
             within(
@@ -560,9 +575,9 @@ struct Rc {
 }
 
 impl AnalogSpace for Rc {
-    fn written(&self, _: Address, _: u8) {}
+    fn written(&self, _: Address, _: u8, _: u32) {}
 
-    fn answer(&self, address: Address) -> u8 {
+    fn answer(&self, address: Address, _: u32) -> u8 {
         let field = analog_i2c::txrf::rc_calibration_result::RC_CALIBRATION_RESULT;
         if address == field.address() {
             field
@@ -687,7 +702,9 @@ fn the_rc_calibration_s_bound_is_its_commands_each_wait_at_its_longest() {
         done.commands() as u64 * COMMAND_LONGEST,
         RC_CALIBRATION_BOUND.as_micros()
     );
-    for host in HostIdle::every_for(ATTEMPTS) {
+    for host in HostIdle::every_for(oer_portable_time::Duration::from_micros(u64::from(
+        ATTEMPTS,
+    ))) {
         let run = rc(devices(HostScript::Idle(host), Rc { fill: 0 }));
         let waits = run.commands() as u64 * super::COMMAND_WAITS;
         let delayed: u64 = run.delays.iter().sum();
@@ -704,12 +721,29 @@ fn the_rc_calibration_s_bound_is_its_commands_each_wait_at_its_longest() {
 
 const PUMP_SITE: WaitSite = WaitSite::ColdChargePump;
 
-/// When the charge pump's lock reads locked: from the read that follows
-/// this many lock reads, or never.
+/// When a device's state reads reached: from this long after its start
+/// on the run's time, or never.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Lock {
-    SeenAt(u32),
+    After(Duration),
     Never,
+}
+
+impl Lock {
+    /// Reached at `now`, started at `start`; never before a start.
+    fn reached(self, now: u32, start: Option<u32>) -> bool {
+        match (self, start) {
+            (Lock::After(after), Some(start)) => {
+                u64::from(now.wrapping_sub(start)) >= after.as_micros()
+            }
+            _ => false,
+        }
+    }
+}
+
+/// `micros` microseconds.
+const fn micros(micros: u64) -> Duration {
+    Duration::from_micros(micros)
 }
 
 /// The value's byte as the bus reads it before the run writes it: its
@@ -717,8 +751,13 @@ enum Lock {
 const VALUE_BYTE: u8 = 0xe0;
 
 /// The charge pump: its value's byte as written, [`VALUE_BYTE`] before; its
-/// status with the lock as `lock` says, counted over the status's reads,
-/// and the result `result`. Every other register reads [`ANSWERED`].
+/// status with the lock as `lock` says, from the last write of the
+/// calibration's byte, and the result `result`. Every other register reads
+/// [`ANSWERED`].
+///
+/// SOURCE: ROM_REV0_PHY_RFPLL_CHGP_CAL (`phy_rfpll_chgp_cal`): the
+/// calibration starts at its pulse's rising edge, the last write of that
+/// byte before the lock poll; the lock is polled after it.
 struct Pump {
     lock: Lock,
     result: u8,
@@ -726,6 +765,8 @@ struct Pump {
     status_reads: Cell<u32>,
     /// The value's byte as last written; none before.
     value: Cell<Option<u8>>,
+    /// When the calibration's byte was last written; none before.
+    pulsed_at: Cell<Option<u32>>,
 }
 
 fn pump(lock: Lock, result: u8) -> Pump {
@@ -734,17 +775,19 @@ fn pump(lock: Lock, result: u8) -> Pump {
         result,
         status_reads: Cell::new(0),
         value: Cell::new(None),
+        pulsed_at: Cell::new(None),
     }
 }
 
 impl AnalogSpace for Pump {
-    fn written(&self, address: Address, byte: u8) {
+    fn written(&self, address: Address, byte: u8, now: u32) {
         if address == analog_i2c::rfpll::charge_pump_calibration_enable::ADDRESS {
             self.value.set(Some(byte));
+            self.pulsed_at.set(Some(now));
         }
     }
 
-    fn answer(&self, address: Address) -> u8 {
+    fn answer(&self, address: Address, now: u32) -> u8 {
         use analog_i2c::rfpll::charge_pump_lock_status::{
             ADDRESS, CHARGE_PUMP_LOCK_STATUS, CHARGE_PUMP_RESULT,
         };
@@ -754,12 +797,9 @@ impl AnalogSpace for Pump {
         if address != ADDRESS {
             return ANSWERED;
         }
-        let earlier = self.status_reads.get();
-        self.status_reads.set(earlier.saturating_add(1));
-        let locked = match self.lock {
-            Lock::SeenAt(reads) => earlier >= reads,
-            Lock::Never => false,
-        };
+        self.status_reads
+            .set(self.status_reads.get().saturating_add(1));
+        let locked = self.lock.reached(now, self.pulsed_at.get());
         let lock = CHARGE_PUMP_LOCK_STATUS
             .place(u8::from(locked))
             .expect("one bit");
@@ -778,13 +818,22 @@ fn charge_pump<S: AnalogSpace>(
     })
 }
 
+/// A lock read's time after the one before it, or after the pulse: its
+/// 20 µs settle, the settle's start sample and the read's command over a
+/// host idle at its first observation, 5 µs.
+const LOCK_READ_PERIOD: u64 = 25;
+
 #[test]
 fn the_charge_pump_polls_its_lock_and_goes_on_without_it() {
+    // The lock read `n` falls `n` periods after the pulse: a lock from that
+    // time on is seen by it, a lock a microsecond later by the next.
     for (lock, observed, lock_reads) in [
-        (Lock::SeenAt(0), true, 1),
-        (Lock::SeenAt(4), true, 5),
-        (Lock::SeenAt(99), true, 100),
-        (Lock::SeenAt(100), false, 100),
+        (Lock::After(micros(0)), true, 1),
+        (Lock::After(micros(LOCK_READ_PERIOD)), true, 1),
+        (Lock::After(micros(LOCK_READ_PERIOD + 1)), true, 2),
+        (Lock::After(micros(5 * LOCK_READ_PERIOD)), true, 5),
+        (Lock::After(micros(100 * LOCK_READ_PERIOD)), true, 100),
+        (Lock::After(micros(100 * LOCK_READ_PERIOD + 1)), false, 100),
         (Lock::Never, false, 100),
     ] {
         let run = charge_pump(devices(
@@ -832,7 +881,7 @@ fn the_charge_pump_runs_the_rom_s_order() {
         || {
             devices(
                 HostScript::Idle(HostIdle::AtFirstRead),
-                pump(Lock::SeenAt(2), 3),
+                pump(Lock::After(micros(3 * LOCK_READ_PERIOD)), 3),
             )
         },
         |counter, hardware| {
@@ -869,7 +918,7 @@ fn the_charge_pump_writes_its_adjusted_value_at_most_the_field_s_largest() {
     for (result, adjusted) in [(0, 9), (3, 12), (18, 30), (19, 31), (20, 31), (0x1f, 31)] {
         let run = charge_pump(devices(
             HostScript::Idle(HostIdle::AtFirstRead),
-            pump(Lock::SeenAt(0), result),
+            pump(Lock::After(micros(0)), result),
         ));
         assert!(run.result.is_ok());
         let byte = run
@@ -888,7 +937,8 @@ fn the_charge_pump_stops_at_each_command_and_records_it() {
     for command in 0..commands {
         charge_pump(devices(
             HostScript::StuckFrom(command),
-            pump(Lock::SeenAt(1), 3),
+            // Seen at its second read.
+            pump(Lock::After(micros(2 * LOCK_READ_PERIOD)), 3),
         ))
         .ends_at_the_bus(command + 1, PUMP_SITE);
     }
@@ -905,7 +955,9 @@ fn the_charge_pump_s_bound_is_its_settles_and_commands_each_at_its_longest() {
         100 * LOCK_SETTLE_LONGEST + commands * COMMAND_LONGEST,
         CHARGE_PUMP_BOUND.as_micros()
     );
-    for host in HostIdle::every_for(ATTEMPTS) {
+    for host in HostIdle::every_for(oer_portable_time::Duration::from_micros(u64::from(
+        ATTEMPTS,
+    ))) {
         let run = charge_pump(devices(HostScript::Idle(host), pump(Lock::Never, 3)));
         let waits = 100 + run.commands() as u64 * super::COMMAND_WAITS;
         within(run.micros, CHARGE_PUMP_BOUND.as_micros(), waits);
@@ -915,8 +967,10 @@ fn the_charge_pump_s_bound_is_its_settles_and_commands_each_at_its_longest() {
 // ---------------------------------------------------------------------------
 // The analog supply's opening.
 
-/// The SDM: its sample reads stable from the read that follows this many,
-/// counted over its reads. Every other register reads [`ANSWERED`].
+/// The SDM: its sample reads stable as `stable` says, from the run's start,
+/// which stands for the opening's pulse: the SDM's start is a direct
+/// register write the analog space does not see, and the run's first act.
+/// Every other register reads [`ANSWERED`].
 struct Sdm {
     stable: Lock,
     /// The sample's reads so far.
@@ -931,17 +985,17 @@ fn sdm(stable: Lock) -> Sdm {
 }
 
 impl AnalogSpace for Sdm {
-    fn written(&self, _: Address, _: u8) {}
+    fn written(&self, _: Address, _: u8, _: u32) {}
 
-    fn answer(&self, address: Address) -> u8 {
+    fn answer(&self, address: Address, now: u32) -> u8 {
         if address != analog_i2c::sdm::update_enable::UPDATE_ENABLE.address() {
             return ANSWERED;
         }
-        let earlier = self.samples.get();
-        self.samples.set(earlier.saturating_add(1));
-        match self.stable {
-            Lock::SeenAt(reads) if earlier >= reads => PHY_I2C_SDM_STABLE_VALUE,
-            _ => !PHY_I2C_SDM_STABLE_VALUE,
+        self.samples.set(self.samples.get().saturating_add(1));
+        if self.stable.reached(now, Some(0)) {
+            PHY_I2C_SDM_STABLE_VALUE
+        } else {
+            !PHY_I2C_SDM_STABLE_VALUE
         }
     }
 }
@@ -966,14 +1020,54 @@ fn opening<S: AnalogSpace>(devices: Devices<S>, opening: Opening) -> Run<SdmStab
     })
 }
 
+/// A sample's time after the one before it: the 20 µs hold, the hold's
+/// start sample and the sample's command over a host idle at its first
+/// observation, 5 µs.
+const SAMPLE_PERIOD: u64 = 25;
+
+/// The run's time of the opening's sample `n`, from 1: the whole opening's
+/// first sample follows 100 µs of its earlier steps, the power's at once;
+/// each sample's command observes the host 2 µs after its write.
+const fn sample_at(kind: Opening, n: u64) -> u64 {
+    let first = match kind {
+        Opening::Whole => 102,
+        Opening::Power => 2,
+    };
+    first + (n - 1) * SAMPLE_PERIOD
+}
+
 #[test]
 fn the_sdm_poll_samples_until_stable_and_goes_on_without_it() {
     for kind in [Opening::Whole, Opening::Power] {
+        // A sample sees the SDM stable from its own time on; a time a
+        // microsecond later is seen by the next sample.
         for (stable, stability, samples) in [
-            (Lock::SeenAt(0), SdmStability::Stable, 1),
-            (Lock::SeenAt(4), SdmStability::Stable, 5),
-            (Lock::SeenAt(499), SdmStability::Stable, 500),
-            (Lock::SeenAt(500), SdmStability::NotSeen, 500),
+            (Lock::After(micros(0)), SdmStability::Stable, 1),
+            (
+                Lock::After(micros(sample_at(kind, 1))),
+                SdmStability::Stable,
+                1,
+            ),
+            (
+                Lock::After(micros(sample_at(kind, 1) + 1)),
+                SdmStability::Stable,
+                2,
+            ),
+            (
+                Lock::After(micros(sample_at(kind, 5))),
+                SdmStability::Stable,
+                5,
+            ),
+            (
+                Lock::After(micros(sample_at(kind, 500))),
+                SdmStability::Stable,
+                500,
+            ),
+            (
+                Lock::After(micros(sample_at(kind, 500) + 1)),
+                SdmStability::NotSeen,
+                500,
+            ),
             (Lock::Never, SdmStability::NotSeen, 500),
         ] {
             let run = opening(
@@ -1025,7 +1119,11 @@ fn the_opening_stops_at_each_sample_and_records_it() {
     for kind in [Opening::Whole, Opening::Power] {
         for command in [0, 1, 4] {
             opening(
-                devices(HostScript::StuckFrom(command), sdm(Lock::SeenAt(5))),
+                // Stable from the sixth sample on, past every stop.
+                devices(
+                    HostScript::StuckFrom(command),
+                    sdm(Lock::After(micros(sample_at(kind, 6)))),
+                ),
                 kind,
             )
             .ends_at_the_bus(command + 1, WaitSite::ColdOpenI2c);
@@ -1045,7 +1143,9 @@ fn the_opening_s_bound_is_its_samples_each_with_its_hold_and_waits_at_their_long
         samples * (HOLD_LONGEST + COMMAND_LONGEST),
         OPEN_I2C_POWER_BOUND.as_micros()
     );
-    for host in HostIdle::every_for(ATTEMPTS) {
+    for host in HostIdle::every_for(oer_portable_time::Duration::from_micros(u64::from(
+        ATTEMPTS,
+    ))) {
         let run = opening(
             devices(HostScript::Idle(host), sdm(Lock::Never)),
             Opening::Power,

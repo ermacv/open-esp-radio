@@ -87,29 +87,27 @@ mod bounds {
     use super::*;
     use core::cell::Cell;
 
-    /// A counter a microsecond a sample that counts the settles it is
+    /// A counter over a run's time, a microsecond a sample, that counts the
+    /// settles it is
     /// asked for: each settle, hold and poll asks its limit once and takes
     /// at most one sample past it, so its run less that count is at most
     /// the sum of their limits.
-    #[derive(Default)]
-    struct Counting {
-        micros: Cell<u64>,
+    struct Counting<'t> {
+        time: &'t oer_portable_time_virtual::VirtualCounter,
         settles: Cell<u64>,
     }
 
-    impl oer_portable_settle::SettleCounter for Counting {
+    impl oer_portable_settle::SettleCounter for Counting<'_> {
         fn cycles(&self, limit: oer_portable_settle::SettleLimit) -> u32 {
             self.settles.set(self.settles.get() + 1);
             limit.micros()
         }
         fn sample(&self) -> u32 {
-            let micros = self.micros.get().wrapping_add(1);
-            self.micros.set(micros);
-            crate::executor::test_clock::sample_at(oer_portable_time::Instant::from_micros(micros))
+            self.time.sample()
         }
     }
 
-    impl crate::executor::wait::WaitTally for Counting {
+    impl crate::executor::wait::WaitTally for Counting<'_> {
         const COUNTS: bool = false;
         fn waited(&self, _kind: crate::executor::wait::Waited, _asked: u64, _taken: u64) {}
         fn polled(
@@ -127,11 +125,14 @@ mod bounds {
     /// off.
     fn spun<A: Answers, T>(
         answers: A,
-        run: impl FnOnce(&Counting, &mut Hardware<'_, '_, A>, &mut PhyRecord) -> T,
+        run: impl FnOnce(&Counting<'_>, &mut Hardware<'_, '_, A>, &mut PhyRecord) -> T,
     ) -> (T, u64) {
         let mut log = JournalLog::new(answers);
         let memories = RadioMemories::new(&mut log, 0);
-        let counter = Counting::default();
+        let counter = Counting {
+            time: log.time(),
+            settles: Cell::new(0),
+        };
         let mut record = PhyRecord::Clean;
         let result = with_hardware(&log, memories, |hardware| {
             oer_chips_esp32s31_hal::radio::phy::temperature::acquire(hardware, || {})
@@ -139,15 +140,18 @@ mod bounds {
             run(&counter, hardware, &mut record)
         })
         .expect("each memory holds its block's window");
-        let micros = counter.micros.get() - counter.settles.get();
+        let micros = u64::from(counter.time.now()) - counter.settles.get();
         (result, micros)
     }
 
-    /// A force test idle at its window's last attempt.
+    /// A force test idle at its window's last read, 21 µs after its
+    /// command.
     fn slow_pbus() -> PbusAnswers {
-        let attempts =
-            u32::try_from(crate::executor::wait::poll::OBSERVATION_MICROS).expect("a small count");
-        PbusAnswers::Idle(HostIdle::AfterEachCommand(attempts - 1))
+        PbusAnswers::Idle(HostIdle::AfterEachCommand(
+            oer_portable_time::Duration::from_micros(
+                crate::executor::wait::poll::OBSERVATION_MICROS + 1,
+            ),
+        ))
     }
 
     /// A conversion ready at its poll's last read.

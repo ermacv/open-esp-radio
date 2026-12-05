@@ -18,7 +18,6 @@ use oer_chips_esp32s31_hal::{
         },
     },
 };
-use oer_portable_time_virtual::VirtualCounter;
 use oer_tools_test_journal::{AsWritten, JournalLog, compare_runs_by};
 
 use super::*;
@@ -93,9 +92,9 @@ fn run(
 ) {
     let mut log = JournalLog::new(devices(idle));
     let memories = RadioMemories::new(&mut log, 0);
-    let counter = VirtualCounter::new(0, 1);
+    let counter = log.time();
     let result = with_hardware(&log, memories, |hardware| {
-        super::super::wifi_i2c::run_param_wifi_i2c(&counter, child(state), hardware)
+        super::super::wifi_i2c::run_param_wifi_i2c(counter, child(state), hardware)
     })
     .expect("each memory holds its block's window");
     (result, log)

@@ -91,7 +91,7 @@ impl AnalogSpace for AnalogAsWritten {
     }
 }
 
-/// When a host reads busy (made up for a test: the device gives no count
+/// When a host reads busy (made up for a test: the device gives no figure
 /// of its own).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum HostScript {

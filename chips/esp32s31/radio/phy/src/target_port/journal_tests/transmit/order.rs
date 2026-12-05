@@ -3,12 +3,12 @@
 //! the TX DC measurement's accesses and the settles, in their order,
 //! against what the vendor's procedure does, written out here.
 
-use core::cell::{Cell, RefCell};
+use core::cell::RefCell;
 
 use oer_chips_esp32s31_hal::radio::phy::registers::journal::{
     AnalogCommand, ClockPairs, PbusCommand, TransmitEvent,
 };
-use oer_portable_time::Instant;
+use oer_portable_time_virtual::VirtualCounter;
 use oer_tools_test_journal::{Access, Answers, JournalLog};
 
 use super::*;
@@ -23,10 +23,10 @@ struct Mark {
     micros: u32,
 }
 
-/// A counter whose time moves a microsecond at each sample, marking each
+/// A counter over a run's time, a microsecond a sample, marking each
 /// limit it is asked for at its place in the journal.
 struct Marking<'a> {
-    micros: Cell<u64>,
+    time: &'a VirtualCounter,
     length: &'a dyn Fn() -> usize,
     marks: RefCell<std::vec::Vec<Mark>>,
 }
@@ -40,9 +40,7 @@ impl oer_portable_settle::SettleCounter for Marking<'_> {
         limit.micros()
     }
     fn sample(&self) -> u32 {
-        let micros = self.micros.get().wrapping_add(1);
-        self.micros.set(micros);
-        crate::executor::test_clock::sample_at(Instant::from_micros(micros))
+        self.time.sample()
     }
 }
 
@@ -108,7 +106,7 @@ fn traced<A: Answers, T>(
     let log = &log;
     let length = || log.accesses().len();
     let counter = Marking {
-        micros: Cell::new(0),
+        time: log.time(),
         length: &length,
         marks: RefCell::new(std::vec::Vec::new()),
     };

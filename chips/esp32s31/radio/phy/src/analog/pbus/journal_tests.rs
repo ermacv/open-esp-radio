@@ -53,8 +53,9 @@ fn timed<T>(
     body: impl FnOnce(&VirtualCounter, &mut Hardware<'_, '_, oer_tools_test_journal::Unmarked>) -> T,
 ) -> (T, u32) {
     let memories = RadioMemories::new(log, 0);
-    let counter = VirtualCounter::new(0, 1);
-    let result = with_hardware(log, memories, |hardware| body(&counter, hardware))
+    let log = &*log;
+    let counter = log.time();
+    let result = with_hardware(log, memories, |hardware| body(counter, hardware))
         .expect("each memory holds its block's window");
     (result, counter.now())
 }
@@ -102,7 +103,9 @@ fn clear(script: PbusScript, baseband: WifiBaseband) -> Run {
 #[test]
 fn the_clear_ends_done_with_or_without_its_pulse_or_at_the_test_that_ran_out() {
     for baseband in [WifiBaseband::Disabled, WifiBaseband::Enabled] {
-        for idle in HostIdle::every_for(ATTEMPTS) {
+        for idle in HostIdle::every_for(oer_portable_time::Duration::from_micros(u64::from(
+            ATTEMPTS,
+        ))) {
             let run = clear(PbusScript::Idle(idle), baseband);
             let pbus = &run.log.answers().pbus;
             match run.cleared {
@@ -217,7 +220,10 @@ fn the_rom_s_clear(
 #[test]
 fn the_clear_runs_the_rom_s_debug_mode_twelve_force_tests_and_work_mode() {
     for baseband in [WifiBaseband::Disabled, WifiBaseband::Enabled] {
-        for idle in [HostIdle::AtFirstRead, HostIdle::AfterEachCommand(3)] {
+        for idle in [
+            HostIdle::AtFirstRead,
+            HostIdle::AfterEachCommand(oer_portable_time::Duration::from_micros(5)),
+        ] {
             let difference = compare_runs(
                 || devices(PbusScript::Idle(idle), baseband),
                 |log| {
@@ -261,9 +267,11 @@ fn the_clear_stops_at_the_force_test_that_runs_out_and_records_it() {
 #[test]
 fn the_clear_waits_at_most_its_bound() {
     // The longest done clear: every force test idle at its wait's last
-    // attempt, and the pulse's settles.
+    // read, 21 µs after its command, and the pulse's settles.
     let longest = clear(
-        PbusScript::Idle(HostIdle::AfterEachCommand(ATTEMPTS - 1)),
+        PbusScript::Idle(HostIdle::AfterEachCommand(
+            oer_portable_time::Duration::from_micros(u64::from(ATTEMPTS) + 1),
+        )),
         WifiBaseband::Enabled,
     );
     assert_eq!(longest.cleared, Ok(()));
@@ -273,9 +281,11 @@ fn the_clear_waits_at_most_its_bound() {
         "{} µs",
         longest.micros
     );
-    // One attempt more in each force test runs the first out.
+    // A microsecond more in each force test runs the first out.
     let out = clear(
-        PbusScript::Idle(HostIdle::AfterEachCommand(ATTEMPTS)),
+        PbusScript::Idle(HostIdle::AfterEachCommand(
+            oer_portable_time::Duration::from_micros(u64::from(ATTEMPTS) + 2),
+        )),
         WifiBaseband::Enabled,
     );
     assert_eq!(out.cleared, Err(PhyFault::Pbus));
@@ -292,7 +302,9 @@ fn a_force_test_waits_at_most_its_bound_and_records_its_command() {
         });
         (forced, record, micros)
     };
-    let (forced, record, micros) = run(HostIdle::AfterEachCommand(ATTEMPTS - 1));
+    let (forced, record, micros) = run(HostIdle::AfterEachCommand(
+        oer_portable_time::Duration::from_micros(u64::from(ATTEMPTS) + 1),
+    ));
     assert_eq!((forced, record), (Ok(()), PhyRecord::Clean));
     assert!(
         u64::from(micros) <= FORCE_TEST_BOUND.as_micros() + SAMPLE_PAST,
@@ -611,7 +623,9 @@ fn a_parent_s_force_test_runs_on_the_bus_and_gives_the_parent_its_ending() {
         (completion, record, (pbus.commands(), pbus.open()))
     };
     // Idle: the command published and closed, the parent's completed input.
-    let (completion, record, end) = run(HostIdle::AfterEachCommand(ATTEMPTS - 1));
+    let (completion, record, end) = run(HostIdle::AfterEachCommand(
+        oer_portable_time::Duration::from_micros(u64::from(ATTEMPTS) + 1),
+    ));
     assert_eq!(completion, Ok(command));
     assert_eq!(record, PhyRecord::Clean);
     assert_eq!(end, (1, false));
