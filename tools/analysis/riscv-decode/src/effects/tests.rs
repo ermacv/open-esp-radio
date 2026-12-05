@@ -156,3 +156,191 @@ fn an_access_names_its_base_displacement_and_the_register_it_moves() {
         assert_eq!(access(word), Memory::None, "{word:#010x}");
     }
 }
+
+/// An R-type word: `funct7 rs2 rs1 funct3 rd opcode`.
+const fn r(funct7: u32, rs2: u32, rs1: u32, funct3: u32, rd: u32, opcode: u32) -> u32 {
+    funct7 << 25 | rs2 << 20 | rs1 << 15 | funct3 << 12 | rd << 7 | opcode
+}
+
+/// An I-type word: a twelve-bit immediate in place of `funct7 rs2`.
+const fn i(immediate: u32, rs1: u32, funct3: u32, rd: u32, opcode: u32) -> u32 {
+    immediate << 20 | rs1 << 15 | funct3 << 12 | rd << 7 | opcode
+}
+
+/// The destination of every form below, apart from its sources `x10`
+/// and `x11`.
+const DEST: u32 = 12;
+
+/// Every form of the base, M, A, Zba, Zbb and Zbs that writes a register,
+/// with `x12` as its destination, `x10` and `x11` as its sources.
+fn forms_writing_x12() -> Vec<u32> {
+    let (d, a, b) = (DEST, 10, 11);
+    let mut words = vec![
+        0x1234_5000 | d << 7 | 0x37, // lui
+        0x1234_5000 | d << 7 | 0x17, // auipc
+        0x0080_0000 | d << 7 | 0x6f, // jal x12, 8
+        i(4, a, 0, d, 0x67),         // jalr x12, 4(x10)
+        i(3, a, 1, d, 0x13),         // slli
+        i(3, a, 5, d, 0x13),         // srli
+        i(0x403, a, 5, d, 0x13),     // srai
+    ];
+    // lb, lh, lw, lbu, lhu
+    words.extend([0, 1, 2, 4, 5].map(|f3| i(4, a, f3, d, 0x03)));
+    // addi, slti, sltiu, xori, ori, andi
+    words.extend([0, 2, 3, 4, 6, 7].map(|f3| i(5, a, f3, d, 0x13)));
+    // add, sub, sll, slt, sltu, xor, srl, sra, or, and
+    words.extend(
+        [
+            (0, 0),
+            (0x20, 0),
+            (0, 1),
+            (0, 2),
+            (0, 3),
+            (0, 4),
+            (0, 5),
+            (0x20, 5),
+            (0, 6),
+            (0, 7),
+        ]
+        .map(|(f7, f3)| r(f7, b, a, f3, d, 0x33)),
+    );
+    // mul, mulh, mulhsu, mulhu, div, divu, rem, remu
+    words.extend((0..8).map(|f3| r(1, b, a, f3, d, 0x33)));
+    // lr.w x12, (x10); sc.w x12, x11, (x10); amoadd.w x12, x11, (x10)
+    words.extend([
+        r(0x08, 0, a, 2, d, 0x2f),
+        r(0x0c, b, a, 2, d, 0x2f),
+        r(0, b, a, 2, d, 0x2f),
+    ]);
+    // sh1add, sh2add, sh3add
+    words.extend([2, 4, 6].map(|f3| r(0x10, b, a, f3, d, 0x33)));
+    // andn, orn, xnor, min, minu, max, maxu, rol, ror, zext.h
+    words.extend(
+        [
+            (0x20, b, 7),
+            (0x20, b, 6),
+            (0x20, b, 4),
+            (0x05, b, 4),
+            (0x05, b, 5),
+            (0x05, b, 6),
+            (0x05, b, 7),
+            (0x30, b, 1),
+            (0x30, b, 5),
+            (0x04, 0, 4),
+        ]
+        .map(|(f7, rs2, f3)| r(f7, rs2, a, f3, d, 0x33)),
+    );
+    // rori, clz, ctz, cpop, sext.b, sext.h, orc.b, rev8
+    words.extend(
+        [
+            (0x603, 5),
+            (0x600, 1),
+            (0x601, 1),
+            (0x602, 1),
+            (0x604, 1),
+            (0x605, 1),
+            (0x287, 5),
+            (0x698, 5),
+        ]
+        .map(|(immediate, f3)| i(immediate, a, f3, d, 0x13)),
+    );
+    // bset, bclr, binv, bext; bseti, bclri, binvi, bexti
+    words.extend(
+        [(0x14, 1), (0x24, 1), (0x34, 1), (0x24, 5)].map(|(f7, f3)| r(f7, b, a, f3, d, 0x33)),
+    );
+    words.extend(
+        [(0x283, 1), (0x483, 1), (0x683, 1), (0x483, 5)]
+            .map(|(immediate, f3)| i(immediate, a, f3, d, 0x13)),
+    );
+    words
+}
+
+#[test]
+fn every_form_of_the_base_m_a_and_zb_writes_its_destination_and_no_other_register() {
+    use core::mem::discriminant;
+    use std::collections::HashSet;
+    let mut base = HashSet::new();
+    let mut multiply = HashSet::new();
+    let mut atomic = HashSet::new();
+    let mut address = HashSet::new();
+    let mut basic = HashSet::new();
+    let mut bit = HashSet::new();
+    for word in forms_writing_x12() {
+        let instruction = instruction(&word.to_le_bytes());
+        assert_eq!(
+            instruction.writes(),
+            Registers::integer(12),
+            "{instruction} ({word:#010x})"
+        );
+        match instruction {
+            Instruction::I(form) => base.insert(discriminant(&form)),
+            Instruction::M(form) => multiply.insert(discriminant(&form)),
+            Instruction::A(form) => atomic.insert(discriminant(&form)),
+            Instruction::Zba(form) => address.insert(discriminant(&form.op)),
+            Instruction::Zbb(form) => basic.insert(discriminant(&form.op)),
+            Instruction::Zbs(form) => bit.insert(discriminant(&form.op)),
+            other => panic!("{other} is not a form of this test"),
+        };
+    }
+    // Every form that has a destination: the base's 40 forms but the six
+    // branches, three stores, fence, ecall and ebreak; M's 8; A's 3;
+    // Zba's 3; Zbb's 17; Zbs's 4.
+    assert_eq!(
+        [
+            base.len(),
+            multiply.len(),
+            atomic.len(),
+            address.len(),
+            basic.len(),
+            bit.len()
+        ],
+        [28, 8, 3, 3, 17, 4]
+    );
+    // The forms without one write nothing: beq, bne, blt, bge, bltu,
+    // bgeu, sb, sh, sw, fence, ecall, ebreak.
+    let mut none: Vec<u32> = [0, 1, 4, 5, 6, 7]
+        .map(|f3| r(0, 11, 10, f3, 4 << 1, 0x63))
+        .to_vec();
+    none.extend([0, 1, 2].map(|f3| r(0, 11, 10, f3, 4, 0x23)));
+    none.extend([0x0ff0_000f, 0x0000_0073, 0x0010_0073]);
+    for word in none {
+        let instruction = instruction(&word.to_le_bytes());
+        assert_eq!(instruction.writes(), Registers::NONE, "{instruction}");
+    }
+}
+
+#[test]
+fn every_store_has_its_width_and_every_load_its_width_and_extension() {
+    let access = |word: u32| match instruction(&word.to_le_bytes()).memory() {
+        Memory::Access(access) => access.kind,
+        other => panic!("{word:#010x}: {other:?}"),
+    };
+    // sb, sh, sw x11, 4(x10)
+    for (f3, width) in [(0, Width::Byte), (1, Width::Half), (2, Width::Word)] {
+        assert_eq!(
+            access(r(0, 11, 10, f3, 4, 0x23)),
+            AccessKind::Store { from: X(11), width }
+        );
+    }
+    // lb, lh, lw, lbu, lhu x12, 4(x10)
+    for (f3, width) in [
+        (0, LoadWidth::Byte(Extend::Sign)),
+        (1, LoadWidth::Half(Extend::Sign)),
+        (2, LoadWidth::Word),
+        (4, LoadWidth::Byte(Extend::Zero)),
+        (5, LoadWidth::Half(Extend::Zero)),
+    ] {
+        assert_eq!(
+            access(i(4, 10, f3, DEST, 0x03)),
+            AccessKind::Load { into: X(12), width }
+        );
+    }
+    // sc.w x12, x11, (x10): the result register is not the stored one.
+    assert_eq!(
+        access(r(0x0c, 11, 10, 2, DEST, 0x2f)),
+        AccessKind::StoreConditional {
+            from: 11,
+            result: 12,
+        }
+    );
+}
