@@ -5,13 +5,14 @@ use oer_tools_test_journal::{Direction, JournalLog, Read};
 
 use crate::radio::phy::registers::journal::{RadioMemories, with_hardware};
 use crate::radio::phy::{baseband, rx_dco};
+use crate::regions;
 
 /// What the three observers read over a journal that answers every bit set
 /// in the fe word at `offset` alone, every other word clear; and whether
 /// anything was written.
 fn observed_with_ones_at(offset: usize) -> ((u32, (u8, u8), u32), bool) {
     let answers = move |read: &Read<'_>| {
-        if read.block == "fe" && read.offset == offset {
+        if read.region == regions::FE && read.offset == offset {
             u32::MAX
         } else {
             0
@@ -67,7 +68,7 @@ fn the_rx_dco_observer_reads_what_the_set_up_and_the_take_down_write() {
     use oer_chips_esp32s31_pac::fe;
     for take_down in [false, true] {
         let answers = |read: &Read<'_>| {
-            if read.block == "fe"
+            if read.region == regions::FE
                 && read.offset == fe::control::OFFSET
                 && read.since_write.is_none()
             {

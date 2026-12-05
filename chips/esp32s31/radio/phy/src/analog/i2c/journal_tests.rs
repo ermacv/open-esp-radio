@@ -29,7 +29,7 @@ use oer_chips_esp32s31_hal::{
     },
 };
 use oer_portable_time::Instant;
-use oer_tools_test_journal::{AsWritten, JournalLog, Unmarked, first_difference};
+use oer_tools_test_journal::{AsWritten, JournalLog, Unmarked, compare_runs_by};
 
 use super::{
     Address, CHARGE_PUMP_BOUND, FilterDcapParameters, OPEN_I2C_POWER_BOUND,
@@ -45,6 +45,7 @@ use crate::{
     journal_runs::{Mark, Marking, poll, settle, wait},
     record::{PhyRecord, Transaction, WaitSite},
 };
+use oer_chips_esp32s31_hal::regions;
 
 /// A timer whose time moves a microsecond at each sample of its settle
 /// counter, and whose waits end at once at their deadline, each kept.
@@ -194,18 +195,20 @@ fn marked<T, S: AnalogSpace>(
 
 /// `procedure` and `expected`, each on a journal of its own over fresh
 /// models of `make`, make the same bus commands, direct accesses, settles
-/// and waits in the same order: the bus's view of each record.
+/// and waits in the same order: the bus's view of each record, a
+/// difference named by the expectation's step.
 fn same_order<S: AnalogSpace>(
     make: impl Fn() -> Devices<S>,
     procedure: impl FnOnce(&Marking<'_, Devices<S>>, &mut Hardware<'_, '_, S, Mark>),
     expected: impl FnOnce(&Marking<'_, Devices<S>>, &mut Hardware<'_, '_, S, Mark>),
 ) {
-    let mut one = JournalLog::marked(make());
-    marked(&mut one, procedure);
-    let mut other = JournalLog::marked(make());
-    marked(&mut other, expected);
     assert_eq!(
-        first_difference(&bus_view(&one.entries()), &bus_view(&other.entries())),
+        compare_runs_by(
+            make,
+            bus_view,
+            |log| marked(log, procedure),
+            |log| marked(log, expected),
+        ),
         None
     );
 }
@@ -413,9 +416,9 @@ fn the_adc_rate_writes_its_field_then_its_registers_and_none_after_a_fault() {
                 adc_rate(counter, hardware, rate, &mut record, SITE).expect("the hosts idle");
             },
             |counter, hardware| {
-                // phy_adc_rate_set: the rate's field
+                counter.label("phy_adc_rate_set: the rate's field");
                 write_field(counter, hardware, ADC_RATE_CONFIGURATION, code);
-                // phy_adc_rate_set: its two registers
+                counter.label("phy_adc_rate_set: its two registers");
                 hardware.configure_adc_rate(rate);
             },
         );
@@ -653,19 +656,19 @@ fn the_rc_calibration_runs_the_rom_s_order() {
                 assert_eq!(result, Ok(RC_RESULT));
             },
             |counter, hardware| {
-                // phy_get_rc_dout: the dout path, the enable, the pulse
+                counter.label("phy_get_rc_dout: the dout path, the enable, the pulse");
                 for (field, value) in RC_START_WRITES {
                     write_field(counter, hardware, field, value);
                 }
-                // phy_get_rc_dout: its 100 µs
+                counter.label("phy_get_rc_dout: its 100 µs");
                 wait(counter, 100);
-                // phy_get_rc_dout: the result
+                counter.label("phy_get_rc_dout: the result");
                 read_field(
                     counter,
                     hardware,
                     analog_i2c::txrf::rc_calibration_result::RC_CALIBRATION_RESULT,
                 );
-                // phy_get_rc_dout: the dout path and the enable cleared
+                counter.label("phy_get_rc_dout: the dout path and the enable cleared");
                 for (field, value) in RC_END_WRITES {
                     write_field(counter, hardware, field, value);
                 }
@@ -840,20 +843,20 @@ fn the_charge_pump_runs_the_rom_s_order() {
             assert!(outcome.lock_observed);
         },
         |counter, hardware| {
-            // phy_rfpll_chgp_cal: the enable cleared, the pulse
+            counter.label("phy_rfpll_chgp_cal: the enable cleared, the pulse");
             write_field(counter, hardware, CHARGE_PUMP_CALIBRATION_ENABLE, 0);
             write_field(counter, hardware, CHARGE_PUMP_CALIBRATION_PULSE, 0);
             write_field(counter, hardware, CHARGE_PUMP_CALIBRATION_PULSE, 1);
-            // phy_rfpll_chgp_cal: the lock, each read after 20 µs
+            counter.label("phy_rfpll_chgp_cal: the lock, each read after 20 µs");
             for _ in 0..3 {
                 settle(counter, 20);
                 read_field(counter, hardware, CHARGE_PUMP_LOCK_STATUS);
             }
-            // phy_rfpll_chgp_cal: the result, the enable, the value
+            counter.label("phy_rfpll_chgp_cal: the result, the enable, the value");
             read_field(counter, hardware, CHARGE_PUMP_RESULT);
             write_field(counter, hardware, CHARGE_PUMP_CALIBRATION_ENABLE, 1);
             write_field(counter, hardware, CHARGE_PUMP_VALUE, 12);
-            // phy_rfpll_chgp_cal: the value's byte read back
+            counter.label("phy_rfpll_chgp_cal: the value's byte read back");
             read_byte(counter, hardware, VALUE_ADDRESS);
         },
     );
@@ -995,7 +998,7 @@ fn the_sdm_poll_samples_until_stable_and_goes_on_without_it() {
                 run.log
                     .accesses()
                     .iter()
-                    .all(|access| access.block != "modem_pwr")
+                    .all(|access| access.region != regions::MODEM_PWR)
             );
             // The whole opening waits the vendor's 100 µs before the power.
             let delays: &[u64] = match kind {

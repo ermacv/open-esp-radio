@@ -58,6 +58,9 @@ extern crate std;
 #[cfg(any(test, feature = "test-support"))]
 extern crate alloc;
 
+#[cfg(any(test, feature = "test-support"))]
+pub mod regions;
+
 use core::future::Future;
 
 use crate::radio::ieee80211::registers::{

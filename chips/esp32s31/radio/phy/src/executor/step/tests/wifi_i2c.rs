@@ -5,23 +5,26 @@
 
 use oer_chips_esp32s31_hal::{
     peripherals::analog_bus::{self, model::bus_view, routed_field},
-    radio::phy::{
-        devices::{
-            AnalogAsWritten, AnalogMaster, HostScript, PbusScript, PhyDevices, WifiBaseband,
-        },
-        registers::{
-            analog_master,
-            journal::{HostIdle, RadioMemories, with_hardware},
+    radio::{
+        domain::PhyHardware,
+        phy::{
+            devices::{
+                AnalogAsWritten, AnalogMaster, HostScript, PbusScript, PhyDevices, WifiBaseband,
+            },
+            registers::{
+                analog_master,
+                journal::{HostIdle, JournalPlacement, RadioMemories, with_hardware},
+            },
         },
     },
 };
 use oer_portable_time_virtual::VirtualCounter;
-use oer_tools_test_journal::{AsWritten, JournalLog, first_difference};
+use oer_tools_test_journal::{AsWritten, JournalLog, compare_runs_by};
 
 use super::*;
 use crate::{
     analog::i2c::analog_i2c,
-    journal_runs::{Marking, poll},
+    journal_runs::{Mark, Marking, poll},
     record::{PhyRecord, Transaction, WaitSite},
     state::{PhyConfig, PhyState},
     tracking::{
@@ -67,6 +70,18 @@ fn devices(idle: HostIdle) -> Devices {
     )
 }
 
+/// `body` over the chip's blocks on `log`, its settles and waits marked.
+fn marked(
+    log: &mut JournalLog<Devices, Mark>,
+    body: impl FnOnce(&Marking<'_, Devices>, &mut PhyHardware<'_, JournalPlacement<'_, Devices, Mark>>),
+) {
+    let memories = RadioMemories::new(log, 0);
+    let log = &*log;
+    let counter = Marking::new(log);
+    with_hardware(log, memories, |hardware| body(&counter, hardware))
+        .expect("each memory holds its block's window");
+}
+
 /// The family's run over hosts idle as `idle` says: its result, and its
 /// journal with the models after it.
 fn run(
@@ -95,42 +110,41 @@ fn a_changed_band_writes_the_hot_band_s_two_fields_as_the_vendor_does() {
         wifi_tx_temperature_tracking_1::WIFI_TX_TEMPERATURE_TRACKING_1 as SECOND,
     };
     // Each run on a journal of its own, compared by the bus's view.
-    let mut one = JournalLog::marked(devices(HostIdle::AtFirstRead));
-    let mut other = JournalLog::marked(devices(HostIdle::AtFirstRead));
-    {
-        let log = &mut one;
-        let mut state = state(100);
-        let memories = RadioMemories::new(log, 0);
-        let log = &*log;
-        let counter = Marking::new(log);
-        let result = with_hardware(log, memories, |hardware| {
-            super::super::wifi_i2c::run_param_wifi_i2c(&counter, child(&mut state), hardware)
-        })
-        .expect("each memory holds its block's window");
-        assert!(result.is_ok());
-    }
-    {
-        let log = &mut other;
-        let memories = RadioMemories::new(log, 0);
-        let log = &*log;
-        let counter = Marking::new(log);
-        with_hardware(log, memories, |hardware| {
-            for (field, value) in [(FIRST, 6), (SECOND, 15)] {
-                analog_bus::write_field(
-                    analog_master(hardware),
-                    routed_field(field)
-                        .expect("a host serves TXRF")
-                        .place(value)
-                        .expect("the value fits its field"),
-                    poll(&counter, 20),
-                )
-                .expect("the host idles");
-            }
-        })
-        .expect("each memory holds its block's window");
-    }
     assert_eq!(
-        first_difference(&bus_view(&one.entries()), &bus_view(&other.entries())),
+        compare_runs_by(
+            || devices(HostIdle::AtFirstRead),
+            bus_view,
+            |log| {
+                marked(log, |counter, hardware| {
+                    let mut state = state(100);
+                    let result = super::super::wifi_i2c::run_param_wifi_i2c(
+                        counter,
+                        child(&mut state),
+                        hardware,
+                    );
+                    assert!(result.is_ok());
+                })
+            },
+            |log| {
+                marked(log, |counter, hardware| {
+                    for (label, field, value) in [
+                        ("phy_wifi_i2c: the first field", FIRST, 6),
+                        ("phy_wifi_i2c: the second field", SECOND, 15),
+                    ] {
+                        counter.label(label);
+                        analog_bus::write_field(
+                            analog_master(hardware),
+                            routed_field(field)
+                                .expect("a host serves TXRF")
+                                .place(value)
+                                .expect("the value fits its field"),
+                            poll(counter, 20),
+                        )
+                        .expect("the host idles");
+                    }
+                })
+            },
+        ),
         None
     );
 }
