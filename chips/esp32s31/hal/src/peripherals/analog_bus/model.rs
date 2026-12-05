@@ -130,6 +130,15 @@ struct HostState {
 /// - A read of the word answers its busy bit as the script says; idle after
 ///   a read command, the word's data field holds the space's byte.
 ///
+/// The instant of the latch is a rule of this model: the master takes a
+/// command, its register and a write's byte, at the write of the control
+/// word, and the space is told of the write or asked for the read's byte
+/// there, once. The device fixes a read's byte somewhere inside its busy
+/// window, which no record observes; the model's instant gives the same
+/// byte because no other path reaches the register while its host is busy
+/// (a block is served by one host, and the code under test waits for the
+/// host's idle before its next command).
+///
 /// SOURCE: ROM_REV0_PHY_I2C (`phy_chip_i2c_readReg_org` at 0x2f829ffa, the
 /// command and its busy poll and data; `phy_chip_i2c_writeReg` at
 /// 0x2f82a30e), BX12_S31_I2C_HOST_PUBLICATION_20261027
