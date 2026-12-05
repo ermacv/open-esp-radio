@@ -12,6 +12,7 @@ pub use crate::peripherals::analog_bus::model::{
 pub use super::{
     memory::model::PbusTable,
     pbus::model::{ModemEnables, Pbus, PbusScript, WifiBaseband},
+    temperature::model::{SensorOutput, TemperatureSensor},
 };
 
 /// The device models of a run, and `rest`, the answers of every other word.
@@ -25,6 +26,9 @@ pub struct PhyDevices<A, S = AnalogAsWritten> {
     pub modem: ModemEnables,
     /// The PBUS table memory.
     pub pbus_table: PbusTable,
+    /// The temperature sensor, its output as written unless a test
+    /// scripts a code.
+    pub temperature: TemperatureSensor,
     /// The answers of the words no model owns.
     pub rest: A,
 }
@@ -51,6 +55,7 @@ impl<A, S: AnalogSpace> PhyDevices<A, S> {
             pbus: Pbus::new(pbus),
             modem: ModemEnables::new(wifi_baseband),
             pbus_table: PbusTable::new(),
+            temperature: TemperatureSensor::new(SensorOutput::AsWritten),
             rest,
         }
     }
@@ -70,6 +75,7 @@ impl<A: Answers, S: AnalogSpace> Answers for PhyDevices<A, S> {
             .answer(read)
             .or_else(|| self.pbus.answer(read))
             .or_else(|| self.modem.answer(read))
+            .or_else(|| self.temperature.answer(read))
             .unwrap_or_else(|| self.rest.answer(read))
     }
 }

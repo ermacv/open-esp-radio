@@ -253,3 +253,84 @@ fn idle_resources_reject_calibration_before_capturing_fields() {
         assert_eq!(port.edges, before);
     }
 }
+
+mod on_the_journal {
+    //! The temperature operations on the journal of register accesses,
+    //! over the sensor's model.
+
+    use oer_chips_esp32s31_pac::tsens::ctrl::PowerUp;
+    use oer_tools_test_journal::{AsWritten, JournalLog, Unmarked, compare_runs};
+
+    use super::super::{model::SensorOutput, model::TemperatureSensor, ops, read_code};
+    use crate::{
+        phy_blocks, phy_blocks_mut,
+        radio::{
+            domain::PhyHardware,
+            phy::{
+                devices::{PbusScript, PhyDevices, WifiBaseband},
+                registers::journal::{HostIdle, JournalPlacement, RadioMemories, with_hardware},
+            },
+        },
+    };
+
+    type Devices = PhyDevices<AsWritten>;
+    type Hardware<'h, 'a> = PhyHardware<'h, JournalPlacement<'a, Devices, Unmarked>>;
+
+    /// The models with the sensor's output as `output` says.
+    fn devices(output: SensorOutput) -> Devices {
+        let mut devices = PhyDevices::new(
+            PbusScript::Idle(HostIdle::AtFirstRead),
+            WifiBaseband::Enabled,
+            AsWritten,
+        );
+        devices.temperature = TemperatureSensor::new(output);
+        devices
+    }
+
+    fn on_journal<R>(
+        log: &mut JournalLog<Devices>,
+        run: impl FnOnce(&mut Hardware<'_, '_>) -> R,
+    ) -> R {
+        let memories = RadioMemories::new(log, 0);
+        with_hardware(&*log, memories, run).expect("each memory holds its block's window")
+    }
+
+    #[test]
+    fn the_code_is_the_sensor_s_output_read_once() {
+        for code in [0, 0x5a, 0xff] {
+            let mut log = JournalLog::new(devices(SensorOutput::Code(code)));
+            assert_eq!(on_journal(&mut log, |hardware| read_code(hardware)), code);
+            let difference = compare_runs(
+                || devices(SensorOutput::Code(code)),
+                |log| {
+                    on_journal(log, |hardware| {
+                        read_code(hardware);
+                    })
+                },
+                |log| {
+                    on_journal(log, |hardware| {
+                        phy_blocks(hardware).lp_tsens.read_ctrl();
+                    })
+                },
+            );
+            assert_eq!(difference, None, "{code}");
+        }
+    }
+
+    #[test]
+    fn the_sensor_answers_its_code_over_the_control_word_as_written() {
+        let mut log = JournalLog::new(devices(SensorOutput::Code(0xa5)));
+        let word = on_journal(&mut log, |hardware| {
+            ops::set_power(&mut phy_blocks_mut(hardware).lp_tsens, PowerUp::Enabled);
+            phy_blocks(hardware).lp_tsens.read_ctrl()
+        });
+        assert_eq!((word.out(), word.power_up()), (0xa5, PowerUp::Enabled));
+        // Unscripted, the output reads as written: nothing wrote it.
+        let mut log = JournalLog::new(devices(SensorOutput::AsWritten));
+        let word = on_journal(&mut log, |hardware| {
+            ops::set_power(&mut phy_blocks_mut(hardware).lp_tsens, PowerUp::Enabled);
+            phy_blocks(hardware).lp_tsens.read_ctrl()
+        });
+        assert_eq!((word.out(), word.power_up()), (0, PowerUp::Enabled));
+    }
+}
