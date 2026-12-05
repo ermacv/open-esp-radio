@@ -10,9 +10,9 @@ tools load.
 
 | Layer | File | Holds |
 | --- | --- | --- |
-| ISA | `chips/family/facts/layers/isa/<isa>.toml` | the ISA of the harts and its bare-metal Rust target |
+| ISA | `chips/family/facts/layers/isa/<isa>.toml` | the bare-metal Rust target of the chip's firmware |
 | family | `chips/family/facts/layers/family.toml` | the boot flow, the CLIC's lines and levels, the interrupt-table layout and symbols, the placement contract, the staged boot's host contract (MMU page, image headers, probe page), the reachability report's observed functions |
-| chip | `chips/<id>/facts/chip.toml` | the chip's properties, flash map, address map (internal SRAM, flash window, retained memory) with each region's attributes, what the boot chain keeps and requires (`[boot-chain]`), harts, core start, reset cause, the application entry's interrupt layout (`[interrupt-layout]`: each context's level, each entry's line and hart) |
+| chip | `chips/<id>/facts/chip.toml` | the ISA of its harts and their non-standard extensions (`vendor-extensions`), each with its sources, the chip's properties, flash map, address map (internal SRAM, flash window, retained memory) with each region's attributes, what the boot chain keeps and requires (`[boot-chain]`), harts, core start, reset cause, the application entry's interrupt layout (`[interrupt-layout]`: each context's level, each entry's line and hart) |
 | ROM | `chips/<id>/facts/rom-<revision>.toml` | the mask ROM of one chip revision: its pinned ELF, symbol script, sourced entry points (`[[rom.functions]]`), function summaries, forbidden code and what it uses of the internal SRAM (`[rom] sram`) |
 | module | `chips/<id>/facts/modules/<module>.toml` | the module that carries the chip: its flash and PSRAM |
 | board | `chips/<id>/facts/boards/<board>.toml` | the board that carries the module |
@@ -36,6 +36,15 @@ the chip layer to the ISA and the family.
 - A required key missing after resolution and a key the model does not know
   are refused by name.
 
+## Checked facts
+
+- `isa` is in the standard's naming: `rv32`, the base `i` and single-letter
+  extensions, then multi-letter extensions after `_`. The Rust target is a
+  bare-metal RV32 target whose single-letter extensions `isa` holds: the
+  firmware may build for less than the harts run.
+- `vendor-extensions` names the harts' non-standard extensions as the
+  vendor's toolchain does: `x` and lowercase letters or digits.
+
 ## Derived facts
 
 - `[flash] application-encoding.size-mib` is the module's flash size.
@@ -52,7 +61,7 @@ the chip layer to the ISA and the family.
   `bytes-per-hart` gives a rule `bytes` of that many per hart.
 - A rule with `per-line = true` numbers `{n}` by every vector-entry line, 1
   to `[interrupts] lines` less one.
-- `rust-target` is checked against `isa`; `[core-start]` is named by exactly
+- `rust-target` lies within `isa` (above); `[core-start]` is named by exactly
   the chips with more than one core; SRAM lies below PSRAM, and the boot
   chain's loader and retained tail in the bootstrap's SRAM and the retained
   memory.

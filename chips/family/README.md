@@ -7,7 +7,7 @@ hold a directory the family lacks.
 
 | Directory | Holds |
 | --- | --- |
-| `facts/` | The layered chip facts and their family and ISA layers |
+| `facts/` | The layered chip facts and their family and Rust-target layers |
 | `platform/` | Startup and execution: the platform port, the staged layout, bootstrap and runtime, the interrupt table, the executor |
 | `boot/` | Cold-start sequences and runtime adoption |
 | `drivers/` | One block each: regi2c, eFuse, PMU sleep, system timer, USB Serial/JTAG, watchdog |
