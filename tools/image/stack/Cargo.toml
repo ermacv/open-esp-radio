@@ -22,6 +22,9 @@ serde = { workspace = true, features = ["derive"] }
 toml = { workspace = true }
 
 [dev-dependencies]
+# The fixtures test's decompression of compressed sections, and its deflate
+# of them again in memory.
+miniz_oxide = { workspace = true, features = ["with-alloc"] }
 oer-chips-family-facts = { path = "../../../chips/family/facts" }
 oer-tools-os-process = { path = "../../os/process", features = ["test-support"] }
 oer-tools-repository-toolchain = { path = "../../repository/toolchain" }
