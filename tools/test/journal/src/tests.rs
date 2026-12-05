@@ -543,8 +543,8 @@ struct Clocked {
     reads: RefCell<Vec<ClockedRead>>,
 }
 
-/// A read's offset, its time, its word's last write and word 0's.
-type ClockedRead = (usize, u32, Option<u32>, Option<u32>);
+/// A read's offset, its time, its word's last write, word 0's and word 4's.
+type ClockedRead = (usize, u32, Option<u32>, Option<u32>, Option<u32>);
 
 impl Answers for Clocked {
     fn written(&self, write: &Write) {
@@ -557,6 +557,7 @@ impl Answers for Clocked {
             read.now,
             read.written_at,
             read.written_at_of(0),
+            read.written_at_of(4),
         ));
         0
     }
@@ -592,18 +593,26 @@ fn each_access_carries_the_run_s_time_and_its_word_s_last_write() {
     // Another write of word 0 moves its time; no access moves the run's.
     block.write::<0>(2);
     block.read::<4>();
-    assert_eq!(*log.answers().writes.borrow(), [(0, 3), (9, 9), (0, 9)]);
+    // Word 4's own write, seen from word 0 by its offset.
+    log.time().advance(1);
+    block.write::<4>(6);
+    block.read::<0>();
+    assert_eq!(
+        *log.answers().writes.borrow(),
+        [(0, 3), (9, 9), (0, 9), (4, 10)]
+    );
     assert_eq!(
         *log.answers().reads.borrow(),
         [
-            (4, 0, None, None),
-            (4, 7, None, Some(3)),
-            (0, 7, Some(3), Some(3)),
-            (9, 9, Some(9), Some(3)),
-            (4, 9, None, Some(9)),
+            (4, 0, None, None, None),
+            (4, 7, None, Some(3), None),
+            (0, 7, Some(3), Some(3), None),
+            (9, 9, Some(9), Some(3), None),
+            (4, 9, None, Some(9), None),
+            (0, 10, Some(9), Some(9), Some(10)),
         ]
     );
-    assert_eq!(log.time().now(), 9);
+    assert_eq!(log.time().now(), 10);
 }
 
 #[test]
