@@ -255,7 +255,38 @@ impl Base {
             Self::Sb { offset, src, base } => access(base, offset, store(src, Width::Byte)),
             Self::Sh { offset, src, base } => access(base, offset, store(src, Width::Half)),
             Self::Sw { offset, src, base } => access(base, offset, store(src, Width::Word)),
-            _ => Memory::None,
+            Self::Lui { .. }
+            | Self::Auipc { .. }
+            | Self::Jal { .. }
+            | Self::Jalr { .. }
+            | Self::Beq { .. }
+            | Self::Bne { .. }
+            | Self::Blt { .. }
+            | Self::Bge { .. }
+            | Self::Bltu { .. }
+            | Self::Bgeu { .. }
+            | Self::Addi { .. }
+            | Self::Slti { .. }
+            | Self::Sltiu { .. }
+            | Self::Xori { .. }
+            | Self::Ori { .. }
+            | Self::Andi { .. }
+            | Self::Slli { .. }
+            | Self::Srli { .. }
+            | Self::Srai { .. }
+            | Self::Add { .. }
+            | Self::Sub { .. }
+            | Self::Sll { .. }
+            | Self::Slt { .. }
+            | Self::Sltu { .. }
+            | Self::Xor { .. }
+            | Self::Srl { .. }
+            | Self::Sra { .. }
+            | Self::Or { .. }
+            | Self::And { .. }
+            | Self::Fence { .. }
+            | Self::Ecall
+            | Self::Ebreak => Memory::None,
         }
     }
 }

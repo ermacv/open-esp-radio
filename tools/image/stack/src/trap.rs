@@ -856,7 +856,22 @@ impl State {
                 }
                 Rv32i::Fence { .. } => Step::Next,
                 Rv32i::Ecall | Rv32i::Ebreak => Step::Fail("a nested trap in a trap entry"),
-                other => {
+                other @ (Rv32i::Slti { .. }
+                | Rv32i::Sltiu { .. }
+                | Rv32i::Xori { .. }
+                | Rv32i::Ori { .. }
+                | Rv32i::Andi { .. }
+                | Rv32i::Slli { .. }
+                | Rv32i::Srli { .. }
+                | Rv32i::Srai { .. }
+                | Rv32i::Sub { .. }
+                | Rv32i::Sll { .. }
+                | Rv32i::Slt { .. }
+                | Rv32i::Sltu { .. }
+                | Rv32i::Srl { .. }
+                | Rv32i::Sra { .. }
+                | Rv32i::Or { .. }
+                | Rv32i::And { .. }) => {
                     for dest in Instruction::I(other).writes().integers() {
                         self.set(dest, Value::Unknown);
                     }
