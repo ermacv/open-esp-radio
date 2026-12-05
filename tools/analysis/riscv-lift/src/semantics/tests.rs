@@ -328,3 +328,44 @@ fn only_an_integer_destination_is_an_integer_effect() {
         SemanticOp::None
     );
 }
+
+#[test]
+fn every_immediate_shift_lifts_its_own_amount() {
+    // a1 = a2 op amount, and a compressed a0 = a0 op amount (`c.srli` and
+    // `c.srai` name a0 as x8 + 2), for every amount RV32 admits.
+    for amount in 0..32u32 {
+        for (op, funct7, funct3, compressed) in [
+            (IntegerOp::Shl, 0x00, 1, 0x0002 | (10 << 7)),
+            (IntegerOp::Shr, 0x00, 5, 0x8001 | (2 << 7)),
+            (IntegerOp::Sar, 0x20, 5, 0x8401 | (2 << 7)),
+        ] {
+            let word =
+                (funct7 << 25) | (amount << 20) | (12 << 15) | (funct3 << 12) | (11 << 7) | 0x13;
+            assert_eq!(
+                RiscvDecoder.lift(&word.to_le_bytes()),
+                SemanticOp::Integer {
+                    op,
+                    dest: 11,
+                    left: Operand::Register(12),
+                    right: Operand::Immediate(amount),
+                },
+                "{word:#010x}"
+            );
+            if amount == 0 {
+                // A compressed shift by zero is a hint, not this shift.
+                continue;
+            }
+            let half = u16::try_from(compressed | ((amount & 0x1f) << 2)).unwrap();
+            assert_eq!(
+                RiscvDecoder.lift(&half.to_le_bytes()),
+                SemanticOp::Integer {
+                    op,
+                    dest: 10,
+                    left: Operand::Register(10),
+                    right: Operand::Immediate(amount),
+                },
+                "{half:#06x}"
+            );
+        }
+    }
+}

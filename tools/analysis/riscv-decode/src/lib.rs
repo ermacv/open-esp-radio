@@ -49,11 +49,13 @@
 use core::fmt;
 
 mod base;
+mod declared;
 mod effects;
 mod extensions;
 mod float;
 
 pub use base::{Atomic, Base, Multiply, ShiftAmount};
+pub use declared::{Declared, DeclaredError, FileSet, Undecoded};
 pub use effects::{
     Access, AccessKind, Direction, Extend, LoadWidth, Memory, Registers, StackAccess, Width,
 };

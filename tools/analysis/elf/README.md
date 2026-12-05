@@ -19,6 +19,13 @@ through; nothing else parses `llvm-nm` or `llvm-objdump` output or walks
   `is_executable_image` recognizes little-endian executables without another
   inventory pass. Consumers of captured ELF facts share these classifications
   without depending on `object`.
+- `architecture()`: what the file declares of the architecture it was
+  built for, from the file-scoped `Tag_RISCV_arch` of its RISC-V build
+  attributes (`SHT_RISCV_ATTRIBUTES`, the psABI's "Attributes"):
+  `Architecture::Declared` with the string as the file holds it, or
+  `Undeclared` (no attributes section, or none of that tag). Two sections,
+  two strings or a section that does not parse are refused. An archive's
+  members are asked one by one.
 - Symbols: `symbols()`, `symbol(name)`, `address(name)`, `addresses()`,
   `demangle(name)`. `functions()` merges every code symbol at one address
   into one `Function` with all its names (identical-code-folded aliases),

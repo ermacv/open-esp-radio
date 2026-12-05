@@ -112,6 +112,87 @@ fn a_zcb_form_needs_zcb_whatever_it_decodes_to() {
     ));
 }
 
+/// Every extension this crate decodes but `missing`.
+fn all_but(missing: Extensions) -> Extensions {
+    [
+        Extensions::M,
+        Extensions::A,
+        Extensions::F,
+        Extensions::C,
+        Extensions::ZBA,
+        Extensions::ZBB,
+        Extensions::ZBS,
+        Extensions::ZCB,
+        Extensions::ZCMP,
+        Extensions::ZICSR,
+    ]
+    .into_iter()
+    .filter(|single| *single != missing)
+    .fold(Extensions::NONE, Extensions::union)
+}
+
+/// Each form is refused under every other extension and taken with its
+/// own: a form named as another extension's is caught either way.
+fn needs_only(missing: Extensions, forms: &[&[u8]]) {
+    for bytes in forms {
+        assert_eq!(decode(bytes, all_but(missing)), None, "{bytes:02x?}");
+        assert!(
+            decodes(bytes, all_but(missing).union(missing)),
+            "{bytes:02x?}"
+        );
+    }
+}
+
+#[test]
+fn a_zba_form_needs_zba() {
+    // sh1add, sh2add, sh3add a0, a1, a2 (LLVM's encodings).
+    needs_only(
+        Extensions::ZBA,
+        &[
+            &0x20c5_a533u32.to_le_bytes(),
+            &0x20c5_c533u32.to_le_bytes(),
+            &0x20c5_e533u32.to_le_bytes(),
+        ],
+    );
+}
+
+#[test]
+fn a_zbs_form_needs_zbs() {
+    // bset, bclr, binv, bext a0, a1, a2; bseti, bclri, binvi, bexti
+    // a0, a1, 3 (LLVM's encodings).
+    needs_only(
+        Extensions::ZBS,
+        &[
+            &0x28c5_9533u32.to_le_bytes(),
+            &0x48c5_9533u32.to_le_bytes(),
+            &0x68c5_9533u32.to_le_bytes(),
+            &0x48c5_d533u32.to_le_bytes(),
+            &0x2835_9513u32.to_le_bytes(),
+            &0x4835_9513u32.to_le_bytes(),
+            &0x6835_9513u32.to_le_bytes(),
+            &0x4835_d513u32.to_le_bytes(),
+        ],
+    );
+}
+
+#[test]
+fn a_zcmp_form_needs_zcmp() {
+    // cm.push {ra}, -16; cm.pop {ra, s0}, 16; cm.popret {ra, s0-s1}, 32;
+    // cm.popretz {ra, s0-s2}, 16; cm.mvsa01 s1, s0; cm.mva01s s2, s7
+    // (LLVM's encodings).
+    needs_only(
+        Extensions::ZCMP,
+        &[
+            &0xb842u16.to_le_bytes(),
+            &0xba52u16.to_le_bytes(),
+            &0xbe66u16.to_le_bytes(),
+            &0xbc72u16.to_le_bytes(),
+            &0xaca2u16.to_le_bytes(),
+            &0xad7eu16.to_le_bytes(),
+        ],
+    );
+}
+
 #[test]
 fn truncated_and_long_encodings_do_not_decode() {
     assert_eq!(decode(&[1, 0], Extensions::ALL).unwrap().1, 2);
