@@ -19,7 +19,7 @@
 
 use oer_tools_analysis_elf::{Code, Reference, Site, rv32};
 use sha2::{Digest, Sha256};
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Similarity prefilters use runs of this many instruction tokens.
 const SHINGLE: usize = 4;
@@ -102,7 +102,7 @@ impl Function {
     }
 
     /// Hashed runs of instruction tokens, a cheap similarity prefilter.
-    pub fn shingles(&self) -> HashSet<u64> {
+    pub fn shingles(&self) -> BTreeSet<u64> {
         self.tokens
             .windows(SHINGLE)
             .map(|window| {
