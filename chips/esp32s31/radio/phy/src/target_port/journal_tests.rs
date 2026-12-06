@@ -1,4 +1,5 @@
-//! Today's close and wake, run on the journal of register accesses.
+//! Today's close and wake, run on the journal of register accesses over
+//! the devices' models.
 
 use core::{
     future::Future,
@@ -7,12 +8,18 @@ use core::{
 };
 
 use oer_chips_esp32s31_hal::radio::phy::{
+    devices::{
+        AnalogAsWritten, AnalogMaster, AnalogSpace, HostScript, PbusScript, PhyDevices,
+        WifiBaseband,
+    },
     i2c::{Address, analog_i2c},
-    registers::journal::{RadioMemories, ReadyAtOnce, with_hardware},
+    registers::journal::{
+        FrequencyAnswers, FrequencyReady, HostIdle, RadioMemories, with_hardware,
+    },
 };
 use oer_portable_time::Instant;
 use oer_portable_time_virtual::VirtualCounter;
-use oer_tools_test_journal::{Answers, JournalLog, compare_runs};
+use oer_tools_test_journal::{Answers, AsWritten, JournalLog, compare_runs};
 
 use super::radio_lifecycle;
 use crate::{PhyConfig, PhyState, RomShortDelay};
@@ -119,13 +126,49 @@ fn wake<A: Answers>(log: &mut JournalLog<A>) {
     assert_eq!(woken, Ok(()));
 }
 
-/// Every wait over at its first read: the hosts idle, the synthesizer
-/// ready, and the SDM's sample stable at once.
-fn ready_at_once() -> ReadyAtOnce<impl Fn(Address) -> Option<u8> + Clone> {
-    ReadyAtOnce::new(|address| {
-        (address == analog_i2c::sdm::update_enable::UPDATE_ENABLE.address())
-            .then_some(crate::analog::i2c::PHY_I2C_SDM_STABLE_VALUE)
-    })
+/// The analog registers as written, but the SDM's sample, which reads
+/// stable at once.
+struct SdmStable(AnalogAsWritten);
+
+impl AnalogSpace for SdmStable {
+    fn written(&self, address: Address, byte: u8, now: u32) {
+        self.0.written(address, byte, now);
+    }
+
+    fn answer(&self, address: Address, now: u32) -> u8 {
+        if address == analog_i2c::sdm::update_enable::UPDATE_ENABLE.address() {
+            crate::analog::i2c::PHY_I2C_SDM_STABLE_VALUE
+        } else {
+            self.0.answer(address, now)
+        }
+    }
+}
+
+/// The models of a run whose every wait is over at its first read.
+type Devices = PhyDevices<FrequencyAnswers<AsWritten>, SdmStable>;
+
+/// Every wait over at its first read: the hosts and PBUS idle, the
+/// baseband enabled, the synthesizer ready and the SDM's sample stable at
+/// once. The MAC's local time reads as written: its one read on these
+/// paths, at the software frequency boundary, keeps no value.
+fn ready_at_once() -> Devices {
+    frequency_ready(FrequencyReady::After(0))
+}
+
+/// As [`ready_at_once`], the synthesizer ready as `ready` says.
+fn frequency_ready(ready: FrequencyReady) -> Devices {
+    PhyDevices::with_analog(
+        PbusScript::Idle(HostIdle::AtFirstRead),
+        WifiBaseband::Enabled,
+        AnalogMaster::new(
+            HostScript::Idle(HostIdle::AtFirstRead),
+            SdmStable(AnalogAsWritten::new(0)),
+        ),
+        FrequencyAnswers {
+            ready,
+            rest: AsWritten,
+        },
+    )
 }
 
 #[test]
@@ -189,6 +232,268 @@ fn the_comparison_names_the_first_access_where_two_paths_part() {
     );
 }
 
+/// Run `body` over the chip's blocks added to `log`, with a stepping timer.
+fn on<A: Answers, R>(
+    log: &mut JournalLog<A>,
+    body: impl FnOnce(
+        &Stepping<'_>,
+        &mut oer_chips_esp32s31_hal::radio::domain::PhyHardware<
+            '_,
+            oer_chips_esp32s31_hal::radio::phy::registers::journal::JournalPlacement<
+                '_,
+                A,
+                oer_tools_test_journal::Unmarked,
+            >,
+        >,
+    ) -> R,
+) -> R {
+    let memories = RadioMemories::new(log, 0);
+    let log = &*log;
+    let timer = Stepping(log.time());
+    with_hardware(log, memories, |hardware| body(&timer, hardware))
+        .expect("each memory holds its block's window")
+}
+
+/// The close's observation is the temperature procedure's, at its own
+/// site.
+#[test]
+fn the_close_observes_the_temperature_through_its_procedure() {
+    let difference = compare_runs(
+        ready_at_once,
+        |log| {
+            let mut state = PhyState::new(PhyConfig::esp32s31_default());
+            let observed = on(log, |timer, hardware| {
+                radio_lifecycle::observe_temperature_with_hal(timer, hardware, &mut state)
+            });
+            assert!(observed.is_ok());
+        },
+        |log| {
+            let mut record = crate::record::PhyRecord::Clean;
+            let observed = on(log, |timer, hardware| {
+                crate::analog::temperature::temperature(
+                    timer,
+                    hardware,
+                    &mut record,
+                    crate::record::WaitSite::CloseTemperature,
+                )
+            });
+            assert!(observed.is_ok());
+        },
+    );
+    assert_eq!(difference, None);
+}
+
+/// The close's edges in the vendor's order, each an operation of the HAL
+/// or the PHY's direct analog write with its literal address and value.
+///
+/// SOURCE: the vendor's `phy_close_rf` as `lifecycle`'s close graph
+/// recovered it (no evidence record names the function yet); the
+/// immediate clock power's write of zero writes nothing
+/// (BLOB_LIBPHY_PHY_XPD_RF_NEW_20260907, S31_PMU_HEADERS).
+fn vendor_close<A: Answers>(log: &mut JournalLog<A>) {
+    use oer_chips_esp32s31_hal::{
+        radio::phy::{agc, analog_i2c as rf, clock, frequency, i2c},
+        types::{PhyBbpllCalibration, PhyFrequencyControl},
+    };
+    let written = on(log, |timer, hardware| {
+        frequency::set_hardware_control(hardware, PhyFrequencyControl::Software);
+        agc::disable(hardware);
+        clock::clear_rf_baseband_control(hardware);
+        <RomShortDelay as crate::executor::wait::PhyShortDelay>::settle(
+            timer,
+            crate::executor::wait::SETTLE_ONE_MICRO,
+        );
+        crate::target_executor::write_i2c_direct(
+            timer,
+            hardware,
+            analog_i2c::bbtop::rf_close_control::ADDRESS,
+            0x07,
+        )?;
+        rf::power_off_rf_circuits(hardware);
+        clock::close_frontend_baseband(hardware);
+        i2c::configure_bbpll_calibration(hardware, PhyBbpllCalibration::Enabled);
+        crate::target_executor::write_i2c_direct(
+            timer,
+            hardware,
+            analog_i2c::bias::i2c_bias_dreg_1p6::ADDRESS,
+            0x77,
+        )?;
+        crate::target_executor::write_i2c_direct(
+            timer,
+            hardware,
+            analog_i2c::bias::i2c_bias_dreg_1p1_pvt::ADDRESS,
+            0x77,
+        )
+    });
+    assert_eq!(written, Ok(()));
+}
+
+#[test]
+fn the_close_s_order_is_the_vendor_s() {
+    let difference = compare_runs(
+        ready_at_once,
+        |log| {
+            let closed = on(log, |timer, hardware| {
+                radio_lifecycle::execute_rf_close_with_hal::<RomShortDelay, _>(timer, hardware)
+            });
+            assert_eq!(closed, Ok(()));
+        },
+        vendor_close,
+    );
+    assert_eq!(difference, None);
+}
+
+/// The wake's reset of the analog master over hosts idle as `idle` says:
+/// its result and the commands (the control-word writes, here the reset's
+/// pulses) the master saw.
+fn master_reset(idle: HostIdle) -> (Result<(), super::PhyTargetPortError>, usize) {
+    let mut log = JournalLog::new(PhyDevices::with_analog(
+        PbusScript::Idle(HostIdle::AtFirstRead),
+        WifiBaseband::Enabled,
+        AnalogMaster::new(HostScript::Idle(idle), AnalogAsWritten::new(0)),
+        AsWritten,
+    ));
+    let reset = on(&mut log, |timer, hardware| {
+        radio_lifecycle::reset_wake_i2c_master(timer, hardware)
+    });
+    (reset, log.answers().analog.commands())
+}
+
+/// An idle host is left as it is: no reset pulse.
+#[test]
+fn the_wake_s_master_reset_pulses_no_idle_host() {
+    assert_eq!(master_reset(HostIdle::AtFirstRead), (Ok(()), 0));
+}
+
+/// Hosts busy for the run's first microsecond: the first is pulsed and
+/// waited for, the second, read after it, is idle and left.
+#[test]
+fn the_wake_s_master_reset_pulses_a_busy_host_and_waits_for_it() {
+    assert_eq!(
+        master_reset(HostIdle::After(oer_portable_time::Duration::from_micros(1))),
+        (Ok(()), 1)
+    );
+}
+
+/// A host busy after its pulse ends the reset at that host, the edge timed
+/// out, the second host not pulsed.
+#[test]
+fn a_host_busy_after_its_reset_pulse_ends_the_reset_at_that_host() {
+    assert_eq!(
+        master_reset(HostIdle::Never),
+        (Err(super::PhyTargetPortError::HardwareEdgeTimedOut), 1)
+    );
+}
+
+/// The wake ends with the synthesizer at the state's channel: its control
+/// word's channel index is the channel's.
+#[test]
+fn the_wake_restores_the_state_s_channel() {
+    let mut log = JournalLog::new(ready_at_once());
+    wake(&mut log);
+    let channel = PhyState::new(PhyConfig::esp32s31_default()).current_wifi_channel();
+    assert_eq!(
+        log.answers().frequency.channel_index(),
+        Some(crate::analog::frequency::phy_frequency_channel_index(
+            channel
+        ))
+    );
+}
+
+/// Today's wake alone over `devices`, its result.
+fn woken(devices: Devices) -> Result<(), super::PhyTargetPortError> {
+    let mut log = JournalLog::new(devices);
+    let mut state = PhyState::new(PhyConfig::esp32s31_default());
+    on(&mut log, |timer, hardware| {
+        run(radio_lifecycle::execute_rf_wake_with_hal::<RomShortDelay>(
+            timer, hardware, &mut state,
+        ))
+    })
+}
+
+/// The wake's wait for the frequency reads it again after its cadence
+/// while its 20 µs last: ready at the second read, the wake ends done;
+/// never ready, at the edge's timeout.
+#[test]
+fn the_wake_s_frequency_wait_reads_again_within_its_deadline() {
+    assert_eq!(woken(frequency_ready(FrequencyReady::After(1))), Ok(()));
+    assert_eq!(
+        woken(frequency_ready(FrequencyReady::Never)),
+        Err(super::PhyTargetPortError::HardwareEdgeTimedOut)
+    );
+}
+
+/// A timer at the end of its range: every deadline after it overflows.
+struct AtEnd<'t>(Stepping<'t>);
+
+impl oer_portable_clock::Clock for AtEnd<'_> {
+    fn now(&self) -> Instant {
+        Instant::from_micros(u64::MAX)
+    }
+}
+
+impl oer_portable_clock::Timer for AtEnd<'_> {
+    fn wait_until(&self, _: Instant) -> impl Future<Output = ()> {
+        core::future::ready(())
+    }
+}
+
+impl oer_portable_settle::SettleCounter for AtEnd<'_> {
+    fn cycles(&self, limit: oer_portable_settle::SettleLimit) -> u32 {
+        self.0.cycles(limit)
+    }
+    fn sample(&self) -> u32 {
+        self.0.sample()
+    }
+}
+
+impl oer_portable_cooperate::CooperativeTimer for AtEnd<'_> {
+    fn should_yield(&self) -> bool {
+        false
+    }
+}
+
+impl crate::executor::wait::WaitTally for AtEnd<'_> {
+    const COUNTS: bool = false;
+    fn waited(&self, _kind: crate::executor::wait::Waited, _asked: u64, _taken: u64) {}
+    fn polled(&self, _kind: crate::executor::wait::Polled, _reads: u32, _ready: bool, _taken: u64) {
+    }
+}
+
+/// The wake's second I2C stage over hosts busy for 2 µs after each
+/// command waits between its observations; a timer whose deadline
+/// overflows refuses that wait, and the wake ends at the refusal, not at
+/// an edge's timeout. The bus's transactions before it wait on the settle
+/// counter and pass.
+#[test]
+fn the_wake_ends_at_its_second_i2c_stage_s_refused_wait() {
+    let mut log = JournalLog::new(PhyDevices::with_analog(
+        PbusScript::Idle(HostIdle::AtFirstRead),
+        WifiBaseband::Enabled,
+        AnalogMaster::new(
+            HostScript::Idle(HostIdle::AfterEachCommand(
+                oer_portable_time::Duration::from_micros(2),
+            )),
+            SdmStable(AnalogAsWritten::new(0)),
+        ),
+        FrequencyAnswers {
+            ready: FrequencyReady::After(0),
+            rest: AsWritten,
+        },
+    ));
+    let mut state = PhyState::new(PhyConfig::esp32s31_default());
+    let memories = RadioMemories::new(&mut log, 0);
+    let log = &log;
+    let timer = AtEnd(Stepping(log.time()));
+    let woken = with_hardware(log, memories, |hardware| {
+        run(radio_lifecycle::execute_rf_wake_with_hal::<RomShortDelay>(
+            &timer, hardware, &mut state,
+        ))
+    })
+    .expect("each memory holds its block's window");
+    assert_eq!(woken, Err(super::PhyTargetPortError::DeadlineOverflow));
+}
+
 /// The front end's register update, lowered from the RF-init prefix to its
 /// MMIO binding, writes what the update writes and completes as the
 /// update.
@@ -244,16 +549,19 @@ mod analog_bus {
             write_field,
         },
         radio::phy::{
+            devices::{
+                AnalogMaster, AnalogSpace, HostScript, PbusScript, PhyDevices, WifiBaseband,
+            },
             i2c::{Field, Placed},
             registers::{
                 analog_master,
-                journal::{HostAnswers, HostEnd, HostIdle, RadioMemories, with_hardware},
+                journal::{HostIdle, RadioMemories, with_hardware},
             },
         },
     };
     use oer_chips_family_registers_analog_i2c::{AnalogField, FieldValue};
     use oer_portable_settle::Unsettled;
-    use oer_tools_test_journal::{Answers, JournalLog, compare_runs};
+    use oer_tools_test_journal::{Answers, AsWritten, JournalLog, compare_runs};
 
     use super::{Address, Stepping, analog_i2c};
     use crate::{
@@ -271,15 +579,53 @@ mod analog_bus {
     /// counter, a microsecond each.
     const SETTLE_ATTEMPTS: u32 = 20;
 
-    const fn end(commands: usize, busy: bool) -> HostEnd {
-        HostEnd {
-            commands,
-            busy_at_last_read: Some(busy),
+    /// The analog registers, each read answered [`ANSWERED`].
+    struct Answered;
+
+    impl AnalogSpace for Answered {
+        fn written(&self, _: Address, _: u8, _: u32) {}
+
+        fn answer(&self, _: Address, _: u32) -> u8 {
+            ANSWERED
         }
     }
 
-    fn answers(idle: HostIdle) -> HostAnswers<impl Fn(Address) -> Option<u8> + Copy> {
-        HostAnswers::new(idle, |_| Some(ANSWERED))
+    /// The models of a run: the hosts idle as the script says over
+    /// [`Answered`], PBUS idle, the baseband enabled, every other word as
+    /// written.
+    type Devices = PhyDevices<AsWritten, Answered>;
+
+    fn answers(idle: HostIdle) -> Devices {
+        PhyDevices::with_analog(
+            PbusScript::Idle(HostIdle::AtFirstRead),
+            WifiBaseband::Enabled,
+            AnalogMaster::new(HostScript::Idle(idle), Answered),
+            AsWritten,
+        )
+    }
+
+    /// Where a run left the master: the commands it published, and whether
+    /// the last read of a host's control word found it busy.
+    #[derive(Clone, Copy, Debug, Eq, PartialEq, PartialOrd, Ord)]
+    struct End {
+        commands: usize,
+        busy_at_last_read: Option<bool>,
+    }
+
+    impl End {
+        fn of(master: &AnalogMaster<Answered>) -> Self {
+            Self {
+                commands: master.commands(),
+                busy_at_last_read: master.busy_at_last_read(),
+            }
+        }
+    }
+
+    const fn end(commands: usize, busy: bool) -> End {
+        End {
+            commands,
+            busy_at_last_read: Some(busy),
+        }
     }
 
     #[test]
@@ -376,13 +722,13 @@ mod analog_bus {
         /// fault with no command and in its first command. They keep a host
         /// busy alike after each command, so a field write's read runs out
         /// first: the write's own fault is the bus's tests' (`PerCommand`).
-        fn ends(self) -> &'static [(bool, HostEnd)] {
-            const ONE: [(bool, HostEnd); 3] = [
+        fn ends(self) -> &'static [(bool, End)] {
+            const ONE: [(bool, End); 3] = [
                 (true, end(1, false)),
                 (false, end(0, true)),
                 (false, end(1, true)),
             ];
-            const TWO: [(bool, HostEnd); 3] = [
+            const TWO: [(bool, End); 3] = [
                 (true, end(2, false)),
                 (false, end(0, true)),
                 (false, end(1, true)),
@@ -449,7 +795,7 @@ mod analog_bus {
                     |log| old.set(Some(today(log, case.request()))),
                     |log| {
                         let outcome = on_the_bus(log, case);
-                        new.set(Some((outcome, HostEnd::of(&log.accesses()))));
+                        new.set(Some((outcome, End::of(&log.answers().analog))));
                     },
                 );
                 let (old, (new, end)) = (old.get().expect("ran"), new.get().expect("ran"));

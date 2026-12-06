@@ -804,47 +804,6 @@ fn is_group_boundary(offset: usize) -> bool {
     (0..boundary::COUNT).any(|word| offset == boundary::OFFSET + word * boundary::STRIDE)
 }
 
-/// Where a run left the analog master's hosts, read from its journal: how
-/// many commands it published, and whether the last read of a host's
-/// control word found the host busy (none without such a read).
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, PartialOrd, Ord)]
-pub struct HostEnd {
-    /// The commands published: the writes of a host's control word.
-    pub commands: usize,
-    /// Whether the last read of a host's control word found it busy.
-    pub busy_at_last_read: Option<bool>,
-}
-
-impl HostEnd {
-    /// Where the run of `accesses` left the master's hosts.
-    pub fn of(accesses: &[oer_tools_test_journal::Access]) -> Self {
-        use oer_tools_test_journal::Direction;
-        use pac::i2c_ana_mst::{i2c0_ctrl, i2c1_ctrl};
-        let busy = |offset| match offset {
-            i2c0_ctrl::OFFSET => Some(i2c0_ctrl::I2C0_BUSY_MASK),
-            i2c1_ctrl::OFFSET => Some(i2c1_ctrl::I2C1_BUSY_MASK),
-            _ => None,
-        };
-        let mut end = Self {
-            commands: 0,
-            busy_at_last_read: None,
-        };
-        for access in accesses
-            .iter()
-            .filter(|access| access.region == regions::i2c_ana_mst::REGION)
-        {
-            let Some(mask) = busy(access.offset) else {
-                continue;
-            };
-            match access.direction {
-                Direction::Write => end.commands = end.commands.saturating_add(1),
-                Direction::Read => end.busy_at_last_read = Some(access.value & mask != 0),
-            }
-        }
-        end
-    }
-}
-
 /// The answers of the analog I2C master alone: each host reads busy until
 /// `idle` says, then idle with the byte `analog` gives for a read command
 /// (none: the command's own data); every other word reads as written.
