@@ -376,6 +376,43 @@ fn the_band_reaches_twenty_above_the_least() {
     assert_eq!(scanned(outside, 0x102), Ok([0x100, 0x100, 0x102, 0x100]));
 }
 
+/// The band is the scans' first points' difference where that is more
+/// than 20: first points 40 apart let in what lies up to 40 above the
+/// least, where a band of 20 would let in the least alone.
+#[test]
+fn the_band_is_the_first_points_difference_past_twenty() {
+    // The prechecks narrow the upper step twice (171 above 100 at 0x10a,
+    // then at 0x105): up from 0x100 at 140, 40 above the least, to 0x106,
+    // 31 above it; down from 0xf6 at 100, then 30 above to 0xf1 and 31
+    // above at 0xf0, the seventh. Within 40 the codes reach 0x100 up and
+    // 0xf0 down, their middle 0xf8; within 20, 0xf6 alone, its middle
+    // with the upper step 0xfb.
+    let result = searched(
+        || {
+            powered(|[a, _]| match a {
+                0x100 => 140,
+                0x101..=u16::MAX => 171,
+                0xf1..=0xf5 => 130,
+                0xf0 => 131,
+                _ => 100,
+            })
+        },
+        [
+            scan(&[0x10a, 0xf6, 0x105, 0xf6], 0x100..=0x106, 0xf0..=0xf6),
+            flat(0x100),
+        ],
+        [0xf8, 0x100],
+    );
+    assert_eq!(
+        result,
+        (
+            Ok(outcome([0x100, 0x100, 0xf8, 0x100], 4 + 7 + 7 + 102)),
+            PhyRecord::Clean,
+            0
+        )
+    );
+}
+
 /// A fault ends the search where it happened: a conversion never ready
 /// at the first measurement, or a force test that runs out at the first
 /// measurement's first, fourth, or the second's first.
