@@ -33,7 +33,7 @@ impl<'a> Meter<'a> {
         self.control.borrow_mut().set_position(position);
     }
     pub fn with_control<T>(&self, f: impl FnOnce(&mut Work) -> Result<T>) -> Result<T> {
-        let result = f(&mut **self.control.borrow_mut());
+        let result = f(&mut self.control.borrow_mut());
         if let Err(error) = &result {
             *self.error.borrow_mut() = Some(error.clone());
         }
