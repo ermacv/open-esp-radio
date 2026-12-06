@@ -501,18 +501,17 @@ A page never relaxes a rule above: where they differ, the rule above holds.
   `<XDG data>/open-esp-radio/evidence/<task>/` with one SHA-256 line in the
   notes; nothing else is hashed or inventoried. `target/` holds only output
   that can be rebuilt.
-- **Checks on the host:** `cargo test -p <pkg>`, `cargo clippy -p <pkg>
-  --all-targets -- -D warnings` and `cargo fmt --check` for what you changed, plus `cargo
-  test -p oer-tools-test-layers`. A pull request that changes a sans-IO
-  crate also runs `cargo mutants --in-diff` over its own diff for that
-  crate, and lists every missed mutant with its outcome: a test added, the
-  code removed, or equivalent with its reason. It is a report, never a
-  gate ([mutation testing](tools/README.md#mutation-testing)). Images,
-  image checks and sizes are built by
-  CI's chip job, on a push to `main` or by hand. Changed chip packages may also run `cargo check` and `cargo clippy`
-  with `--target riscv32imafc-unknown-none-elf -p <pkg>` as type-checks
-  only, without images or linking. Judge a check only by its own exit code,
-  never through a pipe (redirect to a file and print `exit=$?`).
+- **Checks on the host:** `cargo fmt --check`, `cargo test -p <pkg>` and
+  `cargo clippy -p <pkg> --all-targets -- -D warnings` for the packages
+  changed, and `cargo test -p oer-tools-test-layers`: nothing else. No
+  workspace-wide run, no second configuration (a feature set, a `--cfg`,
+  the chip target) and no long check runs on the host: CI's jobs hold
+  them. Mutants run in CI's `mutants` job on a pull request that changes a
+  sans-IO crate, over its diff: a report, never a gate, and nobody runs
+  them locally ([mutation testing](tools/README.md#mutation-testing)).
+  Images, image checks and sizes are built by CI's chip job, on a push to
+  `main` or by hand. Judge a check only by its own exit code, never
+  through a pipe (redirect to a file and print `exit=$?`).
 - **Image builds.** A targeted image build measures one concrete change in
   one image, with its reason and expected result recorded in the PR before
   the build. First inspect captured ELF/type evidence. Image builds never
@@ -542,11 +541,12 @@ A page never relaxes a rule above: where they differ, the rule above holds.
 - **Pull requests.** Conventional Commit subjects (`fix(esp32s31): …`). Open
   the PR as a draft at the start, mark it ready when done (`gh pr ready`). The
   owner or the architect merges, after reviewing the exact revision and
-  repeating its host checks; an executor never merges. CI runs the host
+  repeating its fast host checks; an executor never merges. CI runs the host
   checks on every pull request and on every push to `main` and
-  `clean-architecture`, and everything on a push to `main` or by hand;
-  nobody waits for it, a merge included: a PR is ready when its host checks
-  pass. A red CI is fixed by whoever broke it. Rebase only on a conflict or
+  `clean-architecture`, the mutants of a pull request's sans-IO diff, and
+  everything on a push to `main` or by hand; nobody waits for it, a merge included: a PR is ready when its host checks
+  pass. A red CI is fixed by whoever broke it and holds no merge and no
+  next task. Rebase only on a conflict or
   when main changed the same files. Cite commit hashes as `git` prints them.
   Pass lists of paths as arrays, not one string.
 - **GitHub.** Act only in the owner's repositories; upstream projects are
