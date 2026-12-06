@@ -50,8 +50,8 @@
 use clap::{Parser, Subcommand, ValueEnum};
 use oer_tools_analysis_blobray_application as app;
 use oer_tools_analysis_riscv_model::{
-    AnalysisLimited, AnalysisProfile, AnalysisResources, AnalysisUsage, CallAbi, Error, ErrorCode,
-    LimitReason, OperationLimits, ReadOnlyWindow, Result, Work,
+    AnalysisLimited, AnalysisResources, AnalysisUsage, CallAbi, Error, ErrorCode, LimitReason,
+    OperationLimits, ReadOnlyWindow, Result, Work,
 };
 use std::io::Write;
 use std::{ffi::OsString, path::PathBuf, process::ExitCode};
@@ -342,14 +342,21 @@ impl GroupKey {
     }
 }
 
+/// The work one command may spend when `--max-work-units` does not say:
+/// 10⁹ units, a bound on a run rather than a measured need. A program that
+/// runs Blobray for its own analysis passes its own figure.
+const WORK_UNITS: u64 = 1_000_000_000;
+
 /// Cooperative limits of an operation that runs in this process.
 #[derive(clap::Args)]
 struct InProcessOptions {
-    /// Resource profile; explicit limit flags override its defaults.
-    #[arg(long, default_value = "blobray-cli", value_parser = parse_analysis_profile)]
-    analysis_profile: AnalysisProfile,
-    #[arg(long)]
-    max_work_units: Option<u64>,
+    /// The analysis's name in the report: `blobray-cli`, or the one a
+    /// program that runs Blobray for its own analysis gives.
+    #[arg(long, default_value = "blobray-cli")]
+    analysis_profile: String,
+    /// The work units the operation may spend.
+    #[arg(long, default_value_t = WORK_UNITS)]
+    max_work_units: u64,
 }
 
 fn parse_width(text: &str) -> std::result::Result<u8, String> {
@@ -361,27 +368,12 @@ fn parse_width(text: &str) -> std::result::Result<u8, String> {
     }
 }
 
-fn parse_analysis_profile(name: &str) -> std::result::Result<AnalysisProfile, String> {
-    [
-        AnalysisProfile::BlobrayCli,
-        AnalysisProfile::SignatureCorpus,
-        AnalysisProfile::RegisterInventory,
-    ]
-    .into_iter()
-    .find(|profile| profile.name() == name)
-    .ok_or_else(|| "expected blobray-cli, signature-corpus or register-inventory".into())
-}
-
 impl InProcessOptions {
-    fn work_units(&self) -> u64 {
-        self.max_work_units
-            .unwrap_or(self.analysis_profile.limits().work_units)
-    }
     fn resources(&self, control: &Work, limited: AnalysisLimited) -> AnalysisResources {
         AnalysisResources::new(
-            self.analysis_profile,
+            &self.analysis_profile,
             OperationLimits {
-                work_units: self.work_units(),
+                work_units: self.max_work_units,
             },
             AnalysisUsage {
                 work_units: control.spent(),
@@ -391,7 +383,7 @@ impl InProcessOptions {
     }
     /// The operation's work limit.
     fn control(&self) -> Work {
-        Work::new(self.work_units())
+        Work::new(self.max_work_units)
     }
 }
 
@@ -1929,36 +1921,6 @@ mod cli_tests {
     use clap::CommandFactory as _;
 
     #[test]
-    fn the_inventory_profile_is_a_profile_of_the_command_line() {
-        for name in ["blobray-cli", "signature-corpus", "register-inventory"] {
-            let cli = Cli::try_parse_from([
-                "blobray",
-                "register-accesses",
-                "--analysis-profile",
-                name,
-                "--input",
-                "library=a.elf",
-            ])
-            .unwrap();
-            let Command::RegisterAccesses { limits, .. } = cli.command else {
-                panic!("register-accesses");
-            };
-            assert_eq!(limits.analysis_profile.name(), name);
-        }
-        assert!(
-            Cli::try_parse_from([
-                "blobray",
-                "register-accesses",
-                "--analysis-profile",
-                "image-checks",
-                "--input",
-                "library=a.elf",
-            ])
-            .is_err()
-        );
-    }
-
-    #[test]
     fn grammar_and_successful_format_are_owned_by_clap() {
         Cli::command().debug_assert();
         let cli = Cli::try_parse_from([
@@ -1987,27 +1949,27 @@ mod cli_tests {
             panic!("symbols command")
         };
         let resources = limits.resources(&limits.control(), AnalysisLimited::default());
-        assert_eq!(resources.profile, AnalysisProfile::BlobrayCli);
-        for (name, profile) in [
-            ("blobray-cli", AnalysisProfile::BlobrayCli),
-            ("signature-corpus", AnalysisProfile::SignatureCorpus),
-        ] {
-            let cli = Cli::try_parse_from([
-                "blobray",
-                "symbols",
-                "--input",
-                "library=a.elf",
-                "--analysis-profile",
-                name,
-            ])
-            .expect("profile");
-            let Command::Symbols { limits, .. } = cli.command else {
-                panic!("symbols command")
-            };
-            let report = limits.resources(&limits.control(), AnalysisLimited::default());
-            assert_eq!(report.profile, profile);
-            assert_eq!(report.limits.operation, profile.limits());
-        }
+        assert_eq!(resources.profile, "blobray-cli");
+        let cli = Cli::try_parse_from([
+            "blobray",
+            "symbols",
+            "--input",
+            "library=a.elf",
+            "--analysis-profile",
+            "a-caller",
+        ])
+        .expect("profile");
+        let Command::Symbols { limits, .. } = cli.command else {
+            panic!("symbols command")
+        };
+        let report = limits.resources(&limits.control(), AnalysisLimited::default());
+        assert_eq!(report.profile, "a-caller");
+        assert_eq!(
+            report.limits.operation,
+            OperationLimits {
+                work_units: WORK_UNITS
+            }
+        );
         assert_eq!(
             resources.limits.operation,
             OperationLimits { work_units: 12345 }
@@ -2165,15 +2127,12 @@ mod cli_tests {
 
     #[test]
     fn a_run_that_fails_after_its_first_record_writes_nothing() {
-        let (result, document) = accesses(
-            oer_tools_analysis_riscv_model::DEFAULT_WORK_UNITS,
-            Format::Json,
-        );
+        let (result, document) = accesses(WORK_UNITS, Format::Json);
         result.expect("the whole analysis");
         let parsed: serde_json::Value = serde_json::from_slice(&document).unwrap();
         assert_eq!(parsed["records"].as_array().map(Vec::len), Some(2));
         // The smallest budget the whole run fits in, then one unit less.
-        let (mut low, mut high) = (0, oer_tools_analysis_riscv_model::DEFAULT_WORK_UNITS);
+        let (mut low, mut high) = (0, WORK_UNITS);
         while high - low > 1 {
             let middle = low + (high - low) / 2;
             if accesses(middle, Format::Json).0.is_ok() {

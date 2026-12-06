@@ -19,8 +19,8 @@ use oer_tools_analysis_blobray_domain::{
     MmioFunctionState, MmioGap, MmioOperation, MmioStoredSource, MmioUncertainFunction,
 };
 use oer_tools_analysis_riscv_model::{
-    AnalysisLimited, AnalysisProfile, AnalysisResources, AnalysisUsage, CallAbi, OperationLimits,
-    ReadOnlyWindow, Work,
+    AnalysisLimited, AnalysisResources, AnalysisUsage, CallAbi, OperationLimits, ReadOnlyWindow,
+    Work,
 };
 use serde::Serialize;
 
@@ -754,18 +754,26 @@ pub fn human(report: &Report) -> String {
     out
 }
 
+/// The comparisons' name in their reports.
+pub const PROFILE: &str = "copies";
+
+/// The work one comparison may spend: 10¹² units. The comparison of the ROM
+/// with every vendor library is one operation, which spends about 1.9 × 10¹⁰,
+/// above the 10⁹ the other analyses take.
+pub const WORK_UNITS: u64 = 1_000_000_000_000;
+
 /// The Blobray budget of the comparisons.
 #[derive(Clone, Copy, Debug, clap::Args)]
 pub struct Budget {
     /// Work-unit budget of each comparison.
-    #[arg(long, default_value_t = AnalysisProfile::Copies.limits().work_units)]
+    #[arg(long, default_value_t = WORK_UNITS)]
     pub max_work_units: u64,
 }
 
 impl Budget {
     fn resources(self, control: &Work, limited: AnalysisLimited) -> AnalysisResources {
         AnalysisResources::new(
-            AnalysisProfile::Copies,
+            PROFILE,
             OperationLimits {
                 work_units: self.max_work_units,
             },

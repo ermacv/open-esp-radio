@@ -4,15 +4,22 @@
 //! check reads its image facts within the same limit.
 use oer_tools_analysis_riscv_model::Work;
 
+/// The analysis's name in the report.
+pub const NAME: &str = "image-checks";
+
+/// The work one image analysis may spend: 10⁹ units, a bound on a run
+/// rather than a measured need, the same for every image.
 pub const LIMITS: oer_tools_analysis_riscv_model::OperationLimits =
-    oer_tools_analysis_riscv_model::AnalysisProfile::ImageChecks.limits();
+    oer_tools_analysis_riscv_model::OperationLimits {
+        work_units: 1_000_000_000,
+    };
 
 pub fn resources(
     work_units: u64,
     limited: oer_tools_analysis_riscv_model::AnalysisLimited,
 ) -> oer_tools_analysis_riscv_model::AnalysisResources {
     oer_tools_analysis_riscv_model::AnalysisResources::new(
-        oer_tools_analysis_riscv_model::AnalysisProfile::ImageChecks,
+        NAME,
         LIMITS,
         oer_tools_analysis_riscv_model::AnalysisUsage { work_units },
         limited,

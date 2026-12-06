@@ -41,6 +41,9 @@ use oer_tools_analysis_blobray_application::library::{
 use oer_tools_analysis_riscv_model::Work;
 use oer_tools_analysis_riscv_model::*;
 
+/// The work a test operation may spend: far above what any fixture needs.
+const WORK_UNITS: u64 = 1_000_000_000;
+
 fn symbol(name: &[u8], section: SymbolSection, size: u64, kind: SymbolKind) -> Symbol {
     Symbol {
         name: name.into(),
@@ -157,7 +160,7 @@ fn analyze_with(object: Vec<u8>, control: &mut Work) -> Result<Analysis> {
 }
 
 fn limits() -> Work {
-    Work::new(DEFAULT_WORK_UNITS)
+    Work::new(WORK_UNITS)
 }
 
 fn analyze(object: Vec<u8>) -> Analysis {

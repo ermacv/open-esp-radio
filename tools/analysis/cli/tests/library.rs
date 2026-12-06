@@ -49,6 +49,9 @@ use oer_tools_analysis_blobray_application::library::{Assumptions, register_acce
 use oer_tools_analysis_blobray_domain::*;
 use oer_tools_analysis_riscv_model::*;
 
+/// The work a test operation may spend: far above what any fixture needs.
+const WORK_UNITS: u64 = 1_000_000_000;
+
 /// A relocatable object with one function `entry` of `size` bytes over `code`.
 fn object(code: &[u32], size: u64) -> Vec<u8> {
     let bytes: Vec<u8> = code.iter().flat_map(|w| w.to_le_bytes()).collect();
@@ -87,7 +90,7 @@ fn accesses_with(
     ranges: &[ImageRegion],
     assumptions: Assumptions<'_>,
 ) -> Result<(RegisterAccessSummary, Vec<RegisterAccess>)> {
-    let mut control = Work::new(DEFAULT_WORK_UNITS);
+    let mut control = Work::new(WORK_UNITS);
     let mut records = Vec::new();
     let (summary, _) = register_accesses(
         inputs,
@@ -898,7 +901,7 @@ fn independent_inputs_merge_typed_local_exhaustion_without_reanalysis() {
             Assumptions::default(),
             &ranges,
             &oer_tools_analysis_riscv_lift::RiscvDecoder,
-            &mut Work::new(DEFAULT_WORK_UNITS),
+            &mut Work::new(WORK_UNITS),
             &mut |_, _| Ok(()),
         )
         .unwrap()

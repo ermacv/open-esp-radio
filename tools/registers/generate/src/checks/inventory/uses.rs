@@ -103,9 +103,15 @@ pub struct Report {
     pub all_reads: read_policy::Accounting,
 }
 
-/// The analysis profile of the native inventory run.
-pub const PROFILE: oer_tools_analysis_riscv_model::AnalysisProfile =
-    oer_tools_analysis_riscv_model::AnalysisProfile::RegisterInventory;
+/// The native inventory run's name in its report.
+pub const PROFILE: &str = "register-inventory";
+
+/// The work the native inventory run may spend: 10⁹ units, a bound on a run
+/// rather than a measured need.
+pub const LIMITS: oer_tools_analysis_riscv_model::OperationLimits =
+    oer_tools_analysis_riscv_model::OperationLimits {
+        work_units: 1_000_000_000,
+    };
 
 /// The chip's IDF function contracts, relative to the repository root, which
 /// the native run always loads.
@@ -250,11 +256,12 @@ impl Report {
                 .map(|word| word.absent_violation_bits.count_ones())
                 .sum::<u32>(),
         ));
-        // The profile and the chip's IDF contracts are what the native run
-        // used (`inventory::run`); the limits come from the profile.
+        // The name, the limit and the chip's IDF contracts are what the
+        // native run used (`inventory::run`).
         let mut command = format!(
-            "  Reproduce JSON: cargo blobray --format json register-accesses --analysis-profile {} --signatures {}",
-            PROFILE.name(),
+            "  Reproduce JSON: cargo blobray --format json register-accesses --analysis-profile {} --max-work-units {} --signatures {}",
+            PROFILE,
+            LIMITS.work_units,
             signatures_file(chip),
         );
         if let Some(CallAbi::RiscvInteger) = self.corpus.abi {
