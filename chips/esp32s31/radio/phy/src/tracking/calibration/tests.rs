@@ -520,28 +520,25 @@ fn dcode_parent_proof_runs_the_dcode_whole_and_records_its_fault() {
 
     // The proof runs the D-code whole, at the tracking's site: a frequency
     // never ready ends it with its fault and its record.
-    use oer_chips_esp32s31_hal::radio::phy::registers::journal::{
-        FrequencyAnswers, FrequencyReady,
-    };
+    use oer_chips_esp32s31_hal::radio::phy::devices::{FrequencyReadiness, FrequencySynthesizer};
     for (ready, done) in [
-        (FrequencyReady::After(0), true),
-        (FrequencyReady::Never, false),
+        (FrequencyReadiness::After(0), true),
+        (FrequencyReadiness::Never, false),
     ] {
         let child = transition.begin_dcode().unwrap();
         // The hosts idle at once over analog registers that read zero
         // before their first write: the codes read zero.
-        let mut log = oer_tools_test_journal::JournalLog::new(PhyDevices::with_analog(
+        let mut devices = PhyDevices::with_analog(
             PbusScript::Idle(HostIdle::AtFirstRead),
             WifiBaseband::Enabled,
             AnalogMaster::new(
                 HostScript::Idle(HostIdle::AtFirstRead),
                 AnalogAsWritten::new(0),
             ),
-            FrequencyAnswers {
-                ready,
-                rest: AsWritten,
-            },
-        ));
+            AsWritten,
+        );
+        devices.frequency = FrequencySynthesizer::with_readiness(0, ready);
+        let mut log = oer_tools_test_journal::JournalLog::new(devices);
         let memories = RadioMemories::new(&mut log, 0);
         let counter = log.time();
         let mut record = crate::record::PhyRecord::Clean;

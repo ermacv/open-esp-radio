@@ -6,11 +6,11 @@
 use oer_chips_esp32s31_hal::radio::{
     domain::PhyHardware,
     phy::{
-        devices::{AnalogMaster, HostScript, PbusScript, PhyDevices, WifiBaseband},
-        registers::journal::{
-            FrequencyAnswers, FrequencyReady, HostIdle, JournalPlacement, RadioMemories,
-            with_hardware,
+        devices::{
+            AnalogMaster, FrequencyReadiness, FrequencySynthesizer, HostScript, PbusScript,
+            PhyDevices, WifiBaseband,
         },
+        registers::journal::{HostIdle, JournalPlacement, RadioMemories, with_hardware},
     },
 };
 use oer_tools_test_journal::{AsWritten, JournalLog};
@@ -45,18 +45,17 @@ type Bytes = CountedSpace<fn(Address, u32) -> Option<u8>>;
 /// The models of a run: the frequency ready as `ready` says, the analog
 /// master's hosts as `script` says over [`byte`], PBUS idle, the baseband
 /// enabled, every other word as written.
-type Devices = FrequencyAnswers<PhyDevices<AsWritten, Bytes>>;
+type Devices = PhyDevices<AsWritten, Bytes>;
 
-fn devices(ready: FrequencyReady, script: HostScript) -> Devices {
-    FrequencyAnswers {
-        ready,
-        rest: PhyDevices::with_analog(
-            PbusScript::Idle(HostIdle::AtFirstRead),
-            WifiBaseband::Enabled,
-            AnalogMaster::new(script, CountedSpace::new(|address, _| byte(address))),
-            AsWritten,
-        ),
-    }
+fn devices(ready: FrequencyReadiness, script: HostScript) -> Devices {
+    let mut devices: Devices = PhyDevices::with_analog(
+        PbusScript::Idle(HostIdle::AtFirstRead),
+        WifiBaseband::Enabled,
+        AnalogMaster::new(script, CountedSpace::new(|address, _| byte(address))),
+        AsWritten,
+    );
+    devices.frequency = FrequencySynthesizer::with_readiness(0, ready);
+    devices
 }
 
 /// The hosts idle at once.
@@ -71,7 +70,7 @@ struct Run {
 
 impl Run {
     fn analog(&self) -> &AnalogMaster<Bytes> {
-        &self.log.answers().rest.analog
+        &self.log.answers().analog
     }
 }
 
@@ -187,7 +186,7 @@ fn the_dcode_s_order_is_the_vendor_s() {
             .expect("each memory holds its block's window");
     }
     let difference = compare_runs_by(
-        || devices(FrequencyReady::After(0), AT_ONCE),
+        || devices(FrequencyReadiness::After(0), AT_ONCE),
         bus_view,
         |log| {
             marked(log, |counter, hardware| {
@@ -208,7 +207,7 @@ fn the_dcode_s_order_is_the_vendor_s() {
 
 #[test]
 fn each_channel_s_two_codes_are_their_six_bit_fields() {
-    let run = run(devices(FrequencyReady::After(0), AT_ONCE));
+    let run = run(devices(FrequencyReadiness::After(0), AT_ONCE));
     // The two bytes' six-bit fields, written out: 0b1110_1011 and
     // 0b0101_0110.
     let (low, high) = (0b10_1011, 0b01_0110);
@@ -225,7 +224,7 @@ fn each_channel_s_two_codes_are_their_six_bit_fields() {
 #[test]
 fn the_dcode_ends_at_the_channel_whose_frequency_is_not_ready() {
     for channel in 0..4 {
-        let run = run(devices(FrequencyReady::StuckFrom(channel), AT_ONCE));
+        let run = run(devices(FrequencyReadiness::StuckFrom(channel), AT_ONCE));
         assert_eq!(run.result, Err(PhyFault::FrequencyReady), "{channel}");
         assert_eq!(
             run.record.last().map(|last| (last.site, last.transaction)),
@@ -246,7 +245,7 @@ fn the_dcode_stops_at_each_command_and_records_it() {
     // The question is the n-th command: the script names it by its ordinal.
     for command in 0..4 * CHANNEL_COMMANDS {
         let run = run(devices(
-            FrequencyReady::After(0),
+            FrequencyReadiness::After(0),
             HostScript::StuckFrom(command),
         ));
         assert_eq!(run.result, Err(PhyFault::AnalogBus), "{command}");
@@ -270,7 +269,7 @@ fn the_dcode_waits_at_most_its_bound() {
     let mut done = 0;
     for idle in HostIdle::every_for(OBSERVATION_BOUND) {
         let run = run(devices(
-            FrequencyReady::After(FREQUENCY_READY_SAMPLES - 1),
+            FrequencyReadiness::After(FREQUENCY_READY_SAMPLES - 1),
             HostScript::Idle(idle),
         ));
         // A table's settles and samples a channel, and each wait of the bus,
@@ -305,7 +304,7 @@ fn the_dcode_s_bound_is_its_longest_run_with_each_wait_at_its_longest() {
     // frequency's bound for each of the four switches the order test
     // holds, and a command's two waits a command.
     let run = run(devices(
-        FrequencyReady::After(FREQUENCY_READY_SAMPLES - 1),
+        FrequencyReadiness::After(FREQUENCY_READY_SAMPLES - 1),
         AT_ONCE,
     ));
     assert!(run.result.is_ok());
@@ -328,7 +327,7 @@ struct Reset {
 }
 
 fn reset(script: HostScript) -> Reset {
-    let mut log = JournalLog::new(devices(FrequencyReady::After(0), script));
+    let mut log = JournalLog::new(devices(FrequencyReadiness::After(0), script));
     let memories = RadioMemories::new(&mut log, 0);
     let mut record = PhyRecord::Clean;
     let result = {
@@ -347,7 +346,7 @@ fn reset(script: HostScript) -> Reset {
         result,
         record,
         micros: log.time().now(),
-        commands: log.answers().rest.analog.commands(),
+        commands: log.answers().analog.commands(),
     }
 }
 

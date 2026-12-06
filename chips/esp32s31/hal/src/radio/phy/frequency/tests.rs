@@ -279,3 +279,21 @@ fn the_frequency_reads_ready_as_its_readiness_says() {
         assert_eq!(found, expected, "{readiness:?}");
     }
 }
+
+/// Stuck from a switch: ready at once after each switch before it, never
+/// after it or any later one.
+#[test]
+fn the_frequency_sticks_from_the_switch_its_readiness_names() {
+    use crate::radio::phy::devices::FrequencyReadiness;
+    let mut d = devices(0);
+    d.frequency = FrequencySynthesizer::with_readiness(0, FrequencyReadiness::StuckFrom(1));
+    let mut log = JournalLog::new(d);
+    let found = on_journal(&mut log, |hardware| {
+        [0x31, 0x32, 0x33].map(|index| {
+            start_channel_switch(hardware, index);
+            clear_channel_switch(hardware);
+            sample_frequency_ready(hardware)
+        })
+    });
+    assert_eq!(found, [true, false, false]);
+}

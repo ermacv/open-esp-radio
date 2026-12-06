@@ -9,13 +9,11 @@ use core::{
 
 use oer_chips_esp32s31_hal::radio::phy::{
     devices::{
-        AnalogAsWritten, AnalogMaster, AnalogSpace, HostScript, PbusScript, PhyDevices,
-        WifiBaseband,
+        AnalogAsWritten, AnalogMaster, AnalogSpace, FrequencyReadiness, FrequencySynthesizer,
+        HostScript, PbusScript, PhyDevices, WifiBaseband,
     },
     i2c::{Address, analog_i2c},
-    registers::journal::{
-        FrequencyAnswers, FrequencyReady, HostIdle, RadioMemories, with_hardware,
-    },
+    registers::journal::{HostIdle, RadioMemories, with_hardware},
 };
 use oer_portable_time::Instant;
 use oer_tools_test_journal::{Answers, AsWritten, JournalLog, compare_runs};
@@ -148,30 +146,36 @@ impl AnalogSpace for SdmStable {
 }
 
 /// The models of a run whose every wait is over at its first read.
-type Devices = PhyDevices<FrequencyAnswers<AsWritten>, SdmStable>;
+type Devices = PhyDevices<AsWritten, SdmStable>;
 
 /// Every wait over at its first read: the hosts and PBUS idle, the
 /// baseband enabled, the synthesizer ready and the SDM's sample stable at
 /// once. The MAC's local time reads as written: its one read on these
 /// paths, at the software frequency boundary, keeps no value.
 fn ready_at_once() -> Devices {
-    frequency_ready(FrequencyReady::After(0))
+    frequency_ready(FrequencyReadiness::After(0))
 }
 
 /// As [`ready_at_once`], the synthesizer ready as `ready` says.
-fn frequency_ready(ready: FrequencyReady) -> Devices {
-    PhyDevices::with_analog(
-        PbusScript::Idle(HostIdle::AtFirstRead),
-        WifiBaseband::Enabled,
-        AnalogMaster::new(
-            HostScript::Idle(HostIdle::AtFirstRead),
-            SdmStable(AnalogAsWritten::new(0)),
+fn frequency_ready(ready: FrequencyReadiness) -> Devices {
+    with_frequency(
+        PhyDevices::with_analog(
+            PbusScript::Idle(HostIdle::AtFirstRead),
+            WifiBaseband::Enabled,
+            AnalogMaster::new(
+                HostScript::Idle(HostIdle::AtFirstRead),
+                SdmStable(AnalogAsWritten::new(0)),
+            ),
+            AsWritten,
         ),
-        FrequencyAnswers {
-            ready,
-            rest: AsWritten,
-        },
+        ready,
     )
+}
+
+/// `devices` with the synthesizer ready as `ready` says.
+fn with_frequency(mut devices: Devices, ready: FrequencyReadiness) -> Devices {
+    devices.frequency = FrequencySynthesizer::with_readiness(0, ready);
+    devices
 }
 
 #[test]
@@ -458,9 +462,9 @@ fn woken(devices: Devices) -> Result<(), super::PhyTargetPortError> {
 /// never ready, at the edge's timeout.
 #[test]
 fn the_wake_s_frequency_wait_reads_again_within_its_deadline() {
-    assert_eq!(woken(frequency_ready(FrequencyReady::After(1))), Ok(()));
+    assert_eq!(woken(frequency_ready(FrequencyReadiness::After(1))), Ok(()));
     assert_eq!(
-        woken(frequency_ready(FrequencyReady::Never)),
+        woken(frequency_ready(FrequencyReadiness::Never)),
         Err(super::PhyTargetPortError::HardwareEdgeTimedOut)
     );
 }
@@ -509,19 +513,19 @@ impl<A: Answers> crate::executor::wait::WaitTally for AtEnd<'_, A> {
 /// counter and pass.
 #[test]
 fn the_wake_ends_at_its_second_i2c_stage_s_refused_wait() {
-    let mut log = JournalLog::marked(PhyDevices::with_analog(
-        PbusScript::Idle(HostIdle::AtFirstRead),
-        WifiBaseband::Enabled,
-        AnalogMaster::new(
-            HostScript::Idle(HostIdle::AfterEachCommand(
-                oer_portable_time::Duration::from_micros(2),
-            )),
-            SdmStable(AnalogAsWritten::new(0)),
+    let mut log = JournalLog::marked(with_frequency(
+        PhyDevices::with_analog(
+            PbusScript::Idle(HostIdle::AtFirstRead),
+            WifiBaseband::Enabled,
+            AnalogMaster::new(
+                HostScript::Idle(HostIdle::AfterEachCommand(
+                    oer_portable_time::Duration::from_micros(2),
+                )),
+                SdmStable(AnalogAsWritten::new(0)),
+            ),
+            AsWritten,
         ),
-        FrequencyAnswers {
-            ready: FrequencyReady::After(0),
-            rest: AsWritten,
-        },
+        FrequencyReadiness::After(0),
     ));
     let mut state = PhyState::new(PhyConfig::esp32s31_default());
     let memories = RadioMemories::new(&mut log, 0);

@@ -45,6 +45,10 @@ pub struct MemoryWord {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum FrequencyReadiness {
     After(u32),
+    /// Ready at once for the channel switches before this one, counted
+    /// from 0 (a write of the control word with its switch pulse set is
+    /// one), and never from it on.
+    StuckFrom(usize),
     Never,
     Unanswered,
 }
@@ -85,6 +89,8 @@ pub struct FrequencySynthesizer {
     memory: Cell<BTreeMap<u16, MemoryWord>>,
     /// The read result the last read pulse latched; none before the first.
     result: Cell<Option<u32>>,
+    /// The channel switches the control word's pulse started.
+    switches: Cell<usize>,
 }
 
 impl core::fmt::Debug for FrequencySynthesizer {
@@ -115,6 +121,7 @@ impl FrequencySynthesizer {
             data: Cell::new(MemoryWord { data: 0, mode: 0 }),
             memory: Cell::new(BTreeMap::new()),
             result: Cell::new(None),
+            switches: Cell::new(0),
         }
     }
 
@@ -180,6 +187,9 @@ impl FrequencySynthesizer {
                 let Some(block) = Self::over(&mut words, write.offset, write.word) else {
                     return;
                 };
+                if block.read_frequency_control().channel_switch_pulse() {
+                    self.switches.set(self.switches.get().saturating_add(1));
+                }
                 if block.read_frequency_control().memory_write_pulse() {
                     let Some(address) = self.address() else {
                         return;
@@ -241,6 +251,7 @@ impl FrequencySynthesizer {
                     .unwrap_or(read.earlier);
                 let ready = match self.readiness {
                     FrequencyReadiness::After(not_ready) => reads >= not_ready,
+                    FrequencyReadiness::StuckFrom(switch) => self.switches.get() <= switch,
                     FrequencyReadiness::Never => false,
                     FrequencyReadiness::Unanswered => return None,
                 };
