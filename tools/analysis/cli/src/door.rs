@@ -1127,23 +1127,15 @@ impl<B: Binding> clap::builder::TypedValueParser for BindingParser<B> {
         value: &OsStr,
     ) -> std::result::Result<B, clap::Error> {
         parse_binding::<B>(value).map_err(|refusal| {
-            let mut error =
-                clap::Error::new(clap::error::ErrorKind::ValueValidation).with_cmd(command);
-            if let Some(argument) = argument {
-                error.insert(
-                    clap::error::ContextKind::InvalidArg,
-                    clap::error::ContextValue::String(argument.to_string()),
-                );
-            }
-            error.insert(
-                clap::error::ContextKind::InvalidValue,
-                clap::error::ContextValue::String(value.to_string_lossy().into_owned()),
-            );
-            error.insert(
-                clap::error::ContextKind::Custom,
-                clap::error::ContextValue::String(refusal),
-            );
-            error
+            let argument = argument.map_or_else(String::new, ToString::to_string);
+            clap::Error::raw(
+                clap::error::ErrorKind::ValueValidation,
+                format!(
+                    "invalid value '{}' for '{argument}': {refusal}\n",
+                    value.to_string_lossy()
+                ),
+            )
+            .with_cmd(command)
         })
     }
 }
@@ -1755,6 +1747,43 @@ fn alternatives_human(count: Option<usize>) -> String {
 mod cli_tests {
     use super::*;
     use clap::CommandFactory as _;
+
+    #[test]
+    fn a_malformed_binding_is_refused_by_the_grammar_with_its_reason() {
+        for (value, reason) in [
+            ("image.elf", "expected ROLE=PATH"),
+            ("image=", "input path is empty"),
+        ] {
+            let Err(error) =
+                Cli::<PathBinding>::try_parse_from(["blobray", "symbols", "--input", value])
+            else {
+                panic!("{value} parsed")
+            };
+            assert_eq!(error.kind(), clap::error::ErrorKind::ValueValidation);
+            let text = error.to_string();
+            assert!(
+                text.contains(&format!(
+                    "invalid value '{value}' for '--input <ROLE=PATH>': {reason}"
+                )),
+                "{value}: {text}"
+            );
+        }
+        let Ok(cli) =
+            Cli::<PathBinding>::try_parse_from(["blobray", "symbols", "--input", "image=a=b.elf"])
+        else {
+            panic!("a path with `=` parsed")
+        };
+        let Command::Symbols { inputs, .. } = cli.command else {
+            panic!("symbols command")
+        };
+        assert_eq!(
+            inputs,
+            [PathBinding {
+                role: "image".into(),
+                path: "a=b.elf".into()
+            }]
+        );
+    }
 
     #[test]
     fn grammar_and_successful_format_are_owned_by_clap() {
