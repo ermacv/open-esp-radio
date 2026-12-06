@@ -477,19 +477,6 @@ pub enum Expression {
         callsite: u64,
         register: u8,
     },
-    /// A word captured by a checked normal-return memory postcondition.
-    /// The source names the callee's load-time memory, never entry contents.
-    CallWord {
-        callsite: u64,
-        owner: u64,
-        load: u64,
-        load_order: u32,
-        store: u64,
-        store_order: u32,
-        width: u8,
-        source: AbstractValue,
-        stack_assumption: Option<crate::Assumption>,
-    },
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -533,10 +520,7 @@ impl Expression {
     pub fn allocated_bytes(&self) -> u64 {
         match self {
             Self::Integer { left, right, .. } => left.allocated_bytes() + right.allocated_bytes(),
-            Self::Load { address, .. }
-            | Self::CallWord {
-                source: address, ..
-            } => address.allocated_bytes(),
+            Self::Load { address, .. } => address.allocated_bytes(),
             _ => 0,
         }
     }

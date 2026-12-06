@@ -18,7 +18,8 @@ use std::collections::BTreeSet;
 use oer_tools_analysis_elf::Elf;
 use oer_tools_analysis_riscv_decode::{Base, Extensions, Instruction, Reg, decode};
 use oer_tools_analysis_riscv_lift::RiscvDecoder;
-use oer_tools_analysis_riscv_model::{Fact, FunctionSemantics, SemanticOp};
+use oer_tools_analysis_riscv_model::{FunctionSemantics, SemanticOp};
+use oer_tools_image_stack::Fact;
 
 use super::{Image, Result};
 

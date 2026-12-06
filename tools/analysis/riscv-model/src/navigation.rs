@@ -131,10 +131,7 @@ impl<'a> FunctionIndex<'a> {
                             Expression::Integer { left, right, .. } => {
                                 earlier(left) && earlier(right)
                             }
-                            Expression::Load { address, .. }
-                            | Expression::CallWord {
-                                source: address, ..
-                            } => earlier(address),
+                            Expression::Load { address, .. } => earlier(address),
                             _ => true,
                         } {
                             return Err(invariant("forward or cyclic navigation expression"));
