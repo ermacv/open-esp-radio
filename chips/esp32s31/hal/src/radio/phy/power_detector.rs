@@ -132,4 +132,8 @@ pub fn sample_sar(registers: &mut impl SharedPhyAccess) -> u16 {
     ops::power_detector_sar_sample(&phy_blocks_mut(registers).phy_baseband_config_oracle)
 }
 
+#[cfg(any(test, feature = "test-support"))]
+pub mod model;
 pub mod platform;
+#[cfg(test)]
+mod tests;

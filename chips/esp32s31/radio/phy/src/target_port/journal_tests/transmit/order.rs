@@ -5,13 +5,62 @@
 
 use core::cell::RefCell;
 
-use oer_chips_esp32s31_hal::radio::phy::registers::journal::{
-    AnalogCommand, ClockPairs, PbusCommand, TransmitEvent,
+use oer_chips_esp32s31_hal::radio::phy::{
+    i2c::Address,
+    registers::journal::{
+        AnalogCommand, ClockPairs, PbusAnswers, PbusCommand, PbusOver, ReadyAfter, ReadyAtOnce,
+        SarAnswers, TransmitEvent, TxDcAnswers,
+    },
 };
 use oer_portable_time_virtual::VirtualCounter;
 use oer_tools_test_journal::{Access, Answers, JournalLog};
 
 use super::*;
+
+// The answers this file's runs read; they leave with its migration to the
+// device models.
+
+type Rest = PbusOver<ReadyAtOnce<fn(Address) -> Option<u8>>>;
+
+/// No analog register's byte: a read command's own data.
+fn no_analog(_: Address) -> Option<u8> {
+    None
+}
+
+/// The rest of the hardware: PBUS as `pbus` says, every analog host idle
+/// and the synthesizer ready at once.
+fn rest(pbus: PbusAnswers) -> Rest {
+    PbusOver {
+        pbus,
+        rest: ReadyAtOnce::new(no_analog as fn(Address) -> Option<u8>),
+    }
+}
+
+/// A SAR sample that moves with each conversion.
+fn moving_sample(conversion: u32) -> u16 {
+    (0x0f0 + conversion.wrapping_mul(37) % 211) as u16
+}
+
+/// TX DC comparators that move with each read.
+fn moving_comparators(read: u32) -> [bool; 2] {
+    [read.is_multiple_of(3), read % 5 < 2]
+}
+
+/// The answers of the transmit path: the SAR and the TX DC comparators
+/// ready as `ready` says, over `pbus`.
+fn answers(ready: ReadyAfter, pbus: PbusAnswers) -> SarAnswers<TxDcAnswers<Rest>> {
+    SarAnswers {
+        ready,
+        sample: moving_sample,
+        rest: TxDcAnswers {
+            ready,
+            comparators: moving_comparators,
+            rest: rest(pbus),
+        },
+    }
+}
+
+const IDLE: PbusAnswers = PbusAnswers::Idle(HostIdle::AtFirstRead);
 use crate::analog::pbus::{ForceTest, PbusPath, PbusPoint, Selector};
 use crate::record::ExhaustedWait;
 

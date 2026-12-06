@@ -10,10 +10,12 @@ pub use crate::peripherals::analog_bus::model::{
 };
 
 pub use super::{
+    baseband::model::{Comparator, Measurement, TxDcMeasurement, TxDcScript},
     frequency::model::{FrequencyReadiness, FrequencySynthesizer, MemoryWord},
     iq_estimator::model::{Accumulators, Activity, Estimator, EstimatorScript, Readiness, Signal},
     memory::model::PbusTable,
     pbus::model::{ModemEnables, Pbus, PbusScript, Published, WifiBaseband},
+    power_detector::model::{Conversion, Samples, Sar, SarScript},
 };
 pub use temperature::{SensorOutput, TemperatureSensor};
 
@@ -38,6 +40,12 @@ pub struct PhyDevices<A, S = AnalogAsWritten> {
     pub frequency: FrequencySynthesizer,
     /// The DC/IQ estimator, quiet unless a test scripts it.
     pub estimator: Estimator,
+    /// The power detector's SAR, each conversion ready at once and every
+    /// sample zero unless a test scripts it.
+    pub sar: Sar,
+    /// The TX DC measurement, each ready at once and both comparators low
+    /// unless a test scripts it.
+    pub tx_dc: TxDcMeasurement,
     /// The answers of the words no model owns.
     pub rest: A,
 }
@@ -67,6 +75,8 @@ impl<A, S: AnalogSpace> PhyDevices<A, S> {
             temperature: TemperatureSensor::new(SensorOutput::AsWritten),
             frequency: FrequencySynthesizer::new(0),
             estimator: Estimator::new(EstimatorScript::QUIET),
+            sar: Sar::new(SarScript::QUIET),
+            tx_dc: TxDcMeasurement::new(TxDcScript::QUIET),
             rest,
         }
     }
@@ -80,6 +90,8 @@ impl<A: Answers, S: AnalogSpace> Answers for PhyDevices<A, S> {
         self.pbus_table.written(write);
         self.frequency.written(write);
         self.estimator.written(write);
+        self.sar.written(write);
+        self.tx_dc.written(write);
         self.rest.written(write);
     }
 
@@ -91,6 +103,8 @@ impl<A: Answers, S: AnalogSpace> Answers for PhyDevices<A, S> {
             .or_else(|| self.temperature.answer(read))
             .or_else(|| self.frequency.answer(read))
             .or_else(|| self.estimator.answer(read, &self.pbus))
+            .or_else(|| self.sar.answer(read))
+            .or_else(|| self.tx_dc.answer(read))
             .unwrap_or_else(|| self.rest.answer(read))
     }
 }
