@@ -214,3 +214,28 @@ fn a_tx_cfr_entry_writes_its_word_its_index_then_pulses_the_commit() {
         },
     );
 }
+
+#[test]
+fn the_table_base_index_is_one_read_of_its_field_and_reads_what_was_written() {
+    same_over_fills(
+        |hardware| {
+            let _index = super::read_table_memory_base_index(hardware);
+        },
+        |hardware| {
+            let _source = phy_blocks_mut(hardware)
+                .phy_clock_oracle
+                .fe
+                .read_table_memory_index_source();
+        },
+    );
+    let mut log = JournalLog::new(AsWritten);
+    crate::radio::phy::on_journal::on_journal(&mut log, 0, |hardware| {
+        phy_blocks_mut(hardware)
+            .phy_clock_oracle
+            .fe
+            .modify_table_memory_index_source(|w| {
+                w.set_base_index(0xa0);
+            });
+        assert_eq!(super::read_table_memory_base_index(hardware), 0xa0);
+    });
+}

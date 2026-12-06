@@ -27,3 +27,6 @@ pub fn clear_rf_baseband_control(registers: &mut impl SharedPhyAccess) {
 pub fn close_frontend_baseband(registers: &mut impl SharedPhyAccess) {
     ops::close_frontend_baseband_clocks(&mut phy_blocks_mut(registers).phy_clock_oracle);
 }
+
+#[cfg(test)]
+mod tests;

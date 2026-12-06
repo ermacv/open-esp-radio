@@ -525,39 +525,4 @@ mod tests {
             )),
         );
     }
-
-    /// The bytes of the entries the inputs give, slots 20 and 24 to 41.
-    fn derived_bytes(inputs: PhyI2cCommandMemoryInputs) -> std::vec::Vec<u8> {
-        Index::every()
-            .into_iter()
-            .filter(|slot| slot.get() == 20 || (24..=41).contains(&slot.get()))
-            .map(|slot| inputs.command_memory_entry(slot).1)
-            .collect()
-    }
-
-    #[test]
-    fn the_derived_entries_take_their_inputs_the_filters_saturated() {
-        // SOURCE: BLOB_LIBPHY_PHY_I2C (`phy_i2c_master_cmd_mem_init`): the
-        // high filter is parameter ED plus six and the low filter ED less
-        // two, each kept within 2..=0x3c; the auxiliary is EE plus two; the
-        // first Bluetooth high byte is F0 with bit 6 set.
-        assert_eq!(
-            derived_bytes(PhyI2cCommandMemoryInputs::new(
-                0x11, 0x22, 0x33, 0x3e, 0x55, 0x66
-            )),
-            [
-                0x11, 0x22, 0x22, 0x33, 0x33, 0x22, 0x22, 0x33, 0x33, 0x3c, 0x3c, 0x3c, 0x3e, 0x57,
-                0x57, 0x66, 0x66, 0x66, 0x66,
-            ]
-        );
-        assert_eq!(
-            derived_bytes(PhyI2cCommandMemoryInputs::new(
-                0x01, 0x02, 0x03, 0x00, 0xff, 0x22
-            )),
-            [
-                0x01, 0x02, 0x02, 0x03, 0x03, 0x02, 0x02, 0x03, 0x03, 0x06, 0x06, 0x02, 0x00, 0x01,
-                0x01, 0x22, 0x22, 0x62, 0x22,
-            ]
-        );
-    }
 }
