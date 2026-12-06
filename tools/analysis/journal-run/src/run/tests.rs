@@ -4,8 +4,8 @@ use super::*;
 use oer_tools_test_journal::{Access, AsWritten, Direction, Entry, Region};
 
 const STATUS: Region = Region::new("status", 0x6000_0000, 0x10);
-/// `ets_delay_us`'s address in these tests.
-const DELAY: u32 = 0x4000_1000;
+/// The held function's address in these tests.
+const HOLD: u32 = 0x4000_1000;
 const CODE: u32 = 0x4000_0100;
 
 fn log() -> JournalLog<AsWritten, Mark> {
@@ -27,7 +27,7 @@ fn read(offset: usize) -> Entry<Mark> {
 #[test]
 fn a_half_word_is_refused_and_leaves_nothing() {
     let log = log();
-    let mut bus = JournalBus::new(&log, Some(DELAY));
+    let mut bus = JournalBus::new(&log, Some(HOLD));
     assert_eq!(
         bus.load(0x6000_0004, Width::Half, CODE, Repeat::Changed),
         Loaded::Refused
@@ -43,7 +43,7 @@ fn a_half_word_is_refused_and_leaves_nothing() {
 #[test]
 fn an_address_no_memory_holds_is_not_the_bus_s() {
     let log = log();
-    let mut bus = JournalBus::new(&log, Some(DELAY));
+    let mut bus = JournalBus::new(&log, Some(HOLD));
     for address in [0x5fff_fffc, 0x6000_0010, 0x7000_0000] {
         assert_eq!(
             bus.load(address, Width::Word, CODE, Repeat::Changed),
@@ -57,7 +57,7 @@ fn an_address_no_memory_holds_is_not_the_bus_s() {
 #[test]
 fn a_repeat_moves_one_microsecond_and_is_marked_before_its_read() {
     let log = log();
-    let mut bus = JournalBus::new(&log, Some(DELAY));
+    let mut bus = JournalBus::new(&log, Some(HOLD));
     assert_eq!(
         bus.load(0x6000_0008, Width::Word, CODE, Repeat::Changed),
         Loaded::Value(0x55)
@@ -74,15 +74,15 @@ fn a_repeat_moves_one_microsecond_and_is_marked_before_its_read() {
 }
 
 #[test]
-fn a_delay_is_marked_moves_its_microseconds_and_is_taken() {
+fn a_hold_is_marked_moves_its_microseconds_and_is_taken() {
     let log = log();
-    let mut bus = JournalBus::new(&log, Some(DELAY));
+    let mut bus = JournalBus::new(&log, Some(HOLD));
     let mut registers = Registers::new();
     registers.set(Reg::A0, 7);
     // A `jal` of four bytes at CODE + 2 links CODE + 6; the label is the
     // address two bytes before the link.
     registers.set(Reg::RA, CODE.wrapping_add(6));
-    assert_eq!(bus.call(DELAY, &mut registers), Called::Taken);
+    assert_eq!(bus.call(HOLD, &mut registers), Called::Taken);
     assert_eq!(log.time().now(), 7);
     assert_eq!(log.entries(), [Entry::Mark(Mark::Hold(7))]);
     assert_eq!(bus.labels, [(0, CODE.wrapping_add(4))]);
@@ -98,20 +98,20 @@ fn a_delay_is_marked_moves_its_microseconds_and_is_taken() {
 }
 
 #[test]
-fn a_delay_whose_argument_is_unset_and_another_call_are_not_taken() {
+fn a_hold_whose_argument_is_unset_and_another_call_are_not_taken() {
     let log = log();
-    let mut bus = JournalBus::new(&log, Some(DELAY));
+    let mut bus = JournalBus::new(&log, Some(HOLD));
     let mut registers = Registers::new();
     registers.set(Reg::RA, CODE);
-    assert_eq!(bus.call(DELAY, &mut registers), Called::NotTaken);
+    assert_eq!(bus.call(HOLD, &mut registers), Called::NotTaken);
     registers.set(Reg::A0, 7);
     assert_eq!(
-        bus.call(DELAY.wrapping_add(4), &mut registers),
+        bus.call(HOLD.wrapping_add(4), &mut registers),
         Called::NotTaken
     );
-    // A ROM without `ets_delay_us` takes no call.
+    // A run without a held function takes no call.
     let mut without = JournalBus::new(&log, None);
-    assert_eq!(without.call(DELAY, &mut registers), Called::NotTaken);
+    assert_eq!(without.call(HOLD, &mut registers), Called::NotTaken);
     assert_eq!(log.time().now(), 0);
     assert_eq!(log.entries(), []);
 }
@@ -119,7 +119,7 @@ fn a_delay_whose_argument_is_unset_and_another_call_are_not_taken() {
 #[test]
 fn a_byte_is_read_and_written_in_its_place_and_the_rest_of_its_word_is_kept() {
     let log = log();
-    let mut bus = JournalBus::new(&log, Some(DELAY));
+    let mut bus = JournalBus::new(&log, Some(HOLD));
     assert_eq!(
         bus.store(0x6000_0004, Width::Word, 0x1122_3344, CODE),
         Stored::Done

@@ -37,8 +37,8 @@ caller cancellation and deadlines throughout. On a provenance limit, only the
 forward closure of pending transfers loses its proof; independent stores and
 literal numeric facts remain available.
 
-Application resolves call-argument callees against captured input and ROM
-symbols. The read domain also computes argument consumption and returned bit
+Application resolves call-argument callees against the symbols of captured
+inputs, executable ones included. The read domain also computes argument consumption and returned bit
 mappings, including inversion, through `riscv-model::calls::CallSummaries`.
 Application computes the call graph without summaries, then analyzes functions
 in callee-first SCC order with completed contracts. Owned argument CFG recipes

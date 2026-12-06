@@ -8,7 +8,7 @@ pub enum AnalysisProfile {
     ImageChecks,
     RegisterInventory,
     SignatureCorpus,
-    VendorCopies,
+    Copies,
 }
 
 /// Defaults are policy, independent of clocks and of the reporting adapter.
@@ -27,7 +27,7 @@ impl AnalysisProfile {
             Self::ImageChecks => "image-checks",
             Self::RegisterInventory => "register-inventory",
             Self::SignatureCorpus => "signature-corpus",
-            Self::VendorCopies => "vendor-copies",
+            Self::Copies => "copies",
         }
     }
 
@@ -48,7 +48,7 @@ impl AnalysisProfile {
                 working_memory_bytes: DEFAULT_WORKING_BYTES,
                 timeout_ms: 3_600_000,
             },
-            Self::VendorCopies => OperationLimits {
+            Self::Copies => OperationLimits {
                 work_units: 1_000_000_000_000,
                 working_memory_bytes: 8192 << 20,
                 timeout_ms: 1_200_000,
@@ -524,7 +524,8 @@ mod tests {
     fn failure_results_are_added_to_a_projection_by_reason() {
         let argument = LimitReason::LocalBudget(LocalBudgetScope::ArgumentSummary);
         let read_flow = LimitReason::LocalBudget(LocalBudgetScope::ReadFlow);
-        // The library counted a failed ROM summary as a result of its scope.
+        // The library counted a failed summary of an executable input's
+        // function as a result of its scope.
         let mut failures = AnalysisLimited::default();
         failures.result(argument);
         failures.result(argument);
@@ -558,7 +559,7 @@ mod tests {
             AnalysisProfile::ImageChecks,
             AnalysisProfile::RegisterInventory,
             AnalysisProfile::SignatureCorpus,
-            AnalysisProfile::VendorCopies,
+            AnalysisProfile::Copies,
         ] {
             assert_eq!(
                 serde_json::to_string(&profile).unwrap(),
@@ -582,7 +583,7 @@ mod tests {
             );
         }
         assert_eq!(
-            AnalysisProfile::VendorCopies.limits(),
+            AnalysisProfile::Copies.limits(),
             OperationLimits {
                 work_units: 1_000_000_000_000,
                 working_memory_bytes: 8192 << 20,

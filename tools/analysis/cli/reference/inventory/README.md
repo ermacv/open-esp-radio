@@ -29,7 +29,7 @@ the call rather than truncating the inventory.
 ### Symbols and strings
 
 Two read-only commands present the inventory without extracting members or
-running external tools on vendor objects:
+running external tools on captured objects:
 
 ```console
 blobray symbols --input librftest=/path/to/librftest.a --match 'rx_*_gain'

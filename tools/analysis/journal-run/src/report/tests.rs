@@ -6,10 +6,15 @@ use oer_tools_test_journal::{Entry, Region};
 
 const STATUS: Region = Region::new("status", 0x6000_0000, 0x10);
 const CODE: u32 = 0x4000_0100;
+const OTHER: u32 = 0x4000_0200;
 
-/// Names one function, at CODE.
-fn one_function(pc: u32) -> Option<&'static str> {
-    (pc == CODE).then_some("vendor_fn")
+/// Names two functions, at CODE and at OTHER.
+fn two_functions(pc: u32) -> Option<&'static str> {
+    match pc {
+        CODE => Some("one_fn"),
+        OTHER => Some("other_fn"),
+        _ => None,
+    }
 }
 
 fn write(value: u32) -> Entry<Mark> {
@@ -22,24 +27,107 @@ fn write(value: u32) -> Entry<Mark> {
     })
 }
 
+fn printed(first: Side<'_>, second: Side<'_>) -> (Verdict, String) {
+    let mut out = String::new();
+    let verdict = planes(&mut out, first, second, &two_functions);
+    (verdict, out)
+}
+
 #[test]
-fn a_function_the_rom_does_not_name_is_its_address() {
+fn a_function_no_name_is_given_for_is_its_address() {
     let first = view(&[write(1), write(2)]);
     let second = view(&[write(1), write(3)]);
-    let mut out = String::new();
-    let verdict = planes(
-        &mut out,
+    let (verdict, out) = printed(
         Side {
-            label: "ours",
+            label: "first",
             view: &first,
+            functions: None,
         },
         Side {
-            label: "vendor",
+            label: "second",
             view: &second,
+            functions: Some(&[(0, 0x4000_0300)]),
         },
-        &[(0, 0x4000_0200)],
-        &one_function,
     );
     assert_eq!(verdict, Verdict::Differs, "{out}");
-    assert!(out.contains("in 0x40000200"), "{out}");
+    assert!(out.contains("in 0x40000300"), "{out}");
+}
+
+#[test]
+fn two_views_that_part_are_printed_each_under_its_own_label() {
+    // The first: a write, a hold of 1 µs, a write of 2, a write of 4.
+    let first = view(&[write(1), Entry::Mark(Mark::Hold(1)), write(2), write(4)]);
+    // The second: the same first write, a hold of 3 µs, then a write of 5.
+    let second = view(&[write(1), Entry::Mark(Mark::Hold(3)), write(5)]);
+    let (verdict, out) = printed(
+        Side {
+            label: "a",
+            view: &first,
+            functions: None,
+        },
+        Side {
+            label: "bb",
+            view: &second,
+            functions: Some(&[(0, CODE), (2, OTHER)]),
+        },
+    );
+    assert_eq!(verdict, Verdict::Differs);
+    assert_eq!(
+        out,
+        "  accesses differ at 1 (a 3 entries, bb 2)\n\
+         \x20          a      write word status+0x004 = 0x00000002\n\
+         \x20          bb     write word status+0x004 = 0x00000005   in other_fn\n\
+         \x20 time     differs at 1 of 1 places\n\
+         \x20   after access   1, in one_fn\n\
+         \x20     a      hold 1 µs\n\
+         \x20     bb     hold 3 µs\n"
+    );
+}
+
+#[test]
+fn each_side_that_knows_its_functions_places_its_entries_in_them() {
+    let first = view(&[write(1), write(2)]);
+    let second = view(&[write(1), write(3)]);
+    let (_, out) = printed(
+        Side {
+            label: "a",
+            view: &first,
+            functions: Some(&[(0, OTHER)]),
+        },
+        Side {
+            label: "b",
+            view: &second,
+            functions: None,
+        },
+    );
+    assert!(
+        out.contains("           a      write word status+0x004 = 0x00000002   in other_fn\n"),
+        "{out}"
+    );
+    assert!(
+        out.contains("           b      write word status+0x004 = 0x00000003\n"),
+        "{out}"
+    );
+}
+
+#[test]
+fn the_same_views_are_same_and_print_no_side() {
+    let first = view(&[write(1), Entry::Mark(Mark::Hold(1)), write(2)]);
+    let (verdict, out) = printed(
+        Side {
+            label: "a",
+            view: &first,
+            functions: None,
+        },
+        Side {
+            label: "b",
+            view: &first,
+            functions: Some(&[(0, CODE)]),
+        },
+    );
+    assert_eq!(verdict, Verdict::Same);
+    assert_eq!(
+        out,
+        "  accesses same (2 entries)\n  time     same (1 places)\n"
+    );
 }

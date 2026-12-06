@@ -24,7 +24,7 @@ use crate::{image::Image, planes::Mark};
 #[cfg(test)]
 mod tests;
 
-/// The set the vendor's code is run with.
+/// The set a function is run with.
 const RUNS: Runs = Runs::base().with(M).with(C);
 
 /// The address a return to ends the run at: one no segment holds.
@@ -64,7 +64,7 @@ pub struct Clobbered {
     pub returned: Option<u32>,
 }
 
-/// How the vendor's run ended.
+/// How a run ended.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Ended {
     /// It returned, every callee-saved register as given.

@@ -9,7 +9,7 @@ and `phy-archive` ([PHY archive audit](PHY_ARCHIVE.md)). The pins come from
 
 `cargo vendor-check copies --chip <chip>` writes schema 3
 `target/verification/<chip>/copies.json`. Its `analysis_resources` lists the
-`vendor-copies` resources and input identities of each MMIO comparison or
+`copies` resources and input identities of each MMIO comparison or
 gap inventory; repeated ROM comparisons stay separate. The defaults are
 8192 MiB, 1,000,000,000,000 work units and 1200 seconds, and
 `--working-memory-mib`, `--max-work-units` and `--timeout-secs` override

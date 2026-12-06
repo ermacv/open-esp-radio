@@ -10,7 +10,7 @@ This document owns purpose, component boundaries and dependency direction.
 
 ## Purpose and success conditions
 
-Blobray supports reproducible investigation of compiled vendor software. Every
+Blobray supports reproducible investigation of compiled software. Every
 operation
 runs inside its caller's process over executables the caller supplies as
 bytes, identified by their SHA-256 content. A result is useful without being a
@@ -26,7 +26,7 @@ The architecture satisfies these conditions:
 - Each resource has a named owner for acquisition, completion and release.
 - An uncertainty or unsupported operation remains visible at every projection.
 
-Blobray covers RV32 and the ESP32-S31 investigation; no other ISA is
+Blobray covers RV32; no other ISA is
 implemented. Container formats, ISA semantics, ABI, ecosystem models and chip
 facts have separate interfaces. There is no project repository, distributed
 execution, network service or concurrent collaborative editing.
@@ -34,7 +34,7 @@ execution, network service or concurrent collaborative editing.
 SVD/PAC publication belongs to the register tool, which consumes reviewed
 hardware models rather than investigations; its publication policies do not
 shape the analysis engine.
-The manual vendor comparison prints its verdicts.
+An executed comparison (`tools/analysis/journal-run`) prints its verdicts.
 
 ## Information boundaries
 
@@ -59,7 +59,7 @@ The command line package is `oer-tools-analysis-cli` and its executable is `blob
 Resource provenance is `oer-tools-analysis-riscv-model::AnalysisResources`, under
 `analysis_resources` in CLI JSON and the first line of image analysis reports.
 The named `blobray-cli`, `image-checks`, `register-inventory`,
-`signature-corpus` and `vendor-copies` profiles select defaults;
+`signature-corpus` and `copies` profiles select defaults;
 the report records effective work units (work policy 1), admitted working-memory
 bytes and timeout milliseconds, local function-budget formulas and the value
 alternative capacity. Admission is not process RSS. An event is each fresh
@@ -188,7 +188,7 @@ admission are safeguards: their errors terminate the operation with the original
 code and message, never an unavailable summary or a successful partial result.
 Summary catalogs distinguish a proved summary, absence of proof and local budget
 exhaustion. Register reports count functions in each outcome and split unavailable
-ROM summaries and incomplete signature audits by reason.
+summaries of executable inputs and incomplete signature audits by reason.
 
 Each question about analyzed code has one owning module; a new analysis extends
 that owner. A second implementation of the same question requires an explicit

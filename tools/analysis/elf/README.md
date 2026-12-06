@@ -52,8 +52,8 @@ through; nothing else parses `llvm-nm` or `llvm-objdump` output or walks
   one RV32 relocation table: each type's patched `Field` and its target's
   `Role` (call, jump, branch, absolute or PC-relative address halves, data
   word, hint, other), and `mask`, which clears exactly the patched bits.
-  An unknown type masks its whole word. The vendor fingerprints, the stack
-  analysis, the lifter and the vendor report all classify relocations
+  An unknown type masks its whole word. The fingerprints, the stack
+  analysis, the lifter and the copies report all classify relocations
   through it; a test pins every row.
 - `code(member)`: the defined, sized, named functions of a relocatable
   object with their symbol index, bytes and relocation `Site`s, each target

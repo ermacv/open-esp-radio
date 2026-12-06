@@ -449,7 +449,7 @@ pub(crate) mod tests {
         assert_eq!(view(&wide, &[word]).unwrap(), None);
     }
     #[test]
-    fn an_esp_idf_layout_loads_by_its_sections() {
+    fn a_layout_that_loads_by_its_sections() {
         // Code at 0x2000 and data at 0x3000 in one RWE segment; flash code
         // at 0x4000 and a rodata segment from the same address, whose
         // reservation (NOBITS) covers the code; a thread-local template and

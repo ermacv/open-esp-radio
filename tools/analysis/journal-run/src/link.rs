@@ -1,8 +1,8 @@
-//! The pinned library linked over the pinned ROM (`tasks/603`, "Q4": the
-//! pinned toolchain's `rust-lld` and a script this tool writes).
+//! An archive linked over a base image by the pinned toolchain's `rust-lld`
+//! and a script this crate writes.
 //!
-//! The library's outside names are the ROM's, by the ROM ELF's own symbol
-//! table, and those the caller gives that neither holds, each at an
+//! The archive's outside names are the base image's, by its ELF's own
+//! symbol table, and those the caller gives that neither holds, each at an
 //! address no segment holds: a call there is the bus's to take, or stops
 //! the run at the name. Its sections lie from the base the caller gives,
 //! the input families the caller gives beside the toolchain's, and a
@@ -38,10 +38,10 @@ fn plain(name: &str) -> bool {
         && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
-/// The ROM's global names and their addresses: a library's outside name
-/// binds to a global, never to a file's static.
-pub fn defined<'e>(rom: &'e Elf<'_>) -> impl Iterator<Item = (&'e str, u64)> + 'e {
-    provided(rom.symbols())
+/// A base image's global names and their addresses: an archive's outside
+/// name binds to a global, never to a file's static.
+pub fn defined<'e>(base: &'e Elf<'_>) -> impl Iterator<Item = (&'e str, u64)> + 'e {
+    provided(base.symbols())
 }
 
 /// Of `symbols`, the names a script provides: defined, global, and
@@ -56,7 +56,7 @@ fn provided<'s>(symbols: impl Iterator<Item = Symbol<'s>>) -> impl Iterator<Item
         .map(|symbol| (symbol.name, symbol.address))
 }
 
-/// The script that links the library over the ROM's global `names` at
+/// The script that links the archive over the base image's global `names` at
 /// `base`, kept alive by `entry`: each name provided at its address, each
 /// of `outside` provided after them, the library's code, constants and
 /// data placed from `base` in that order (with `families` beside the
@@ -73,9 +73,8 @@ pub fn script<'n>(
     entry: &str,
     families: Families<'_>,
 ) -> Result<String, LinkError> {
-    let mut out = String::from(
-        "/* Written by cargo vendor-run: the pinned library over the pinned ROM. */\n",
-    );
+    let mut out =
+        String::from("/* Written by journal-run: an archive linked over a base image. */\n");
     out.push_str(&format!("ENTRY({entry})\n"));
     let mut given = BTreeMap::new();
     for (name, address) in names {
@@ -118,13 +117,14 @@ pub fn script<'n>(
 /// Why the link could not be made.
 #[derive(Debug)]
 pub enum LinkError {
-    /// The ROM gives a global name at two addresses.
+    /// The base image gives a global name at two addresses.
     TwoAddresses {
         name: String,
         first: u64,
         second: u64,
     },
-    /// The ROM gives a global name a linker script cannot hold unquoted.
+    /// The base image gives a global name a linker script cannot hold
+    /// unquoted.
     Unscriptable(String),
     /// The pinned toolchain's linker could not be found or started.
     Toolchain(String),
@@ -143,12 +143,12 @@ impl std::fmt::Display for LinkError {
                 second,
             } => write!(
                 f,
-                "the ROM gives the global `{name}` two addresses, {first:#010x} and {second:#010x}"
+                "the base image gives the global `{name}` two addresses, {first:#010x} and {second:#010x}"
             ),
             Self::Unscriptable(name) => {
                 write!(
                     f,
-                    "the ROM's global `{name}` cannot stand in a linker script"
+                    "the base image's global `{name}` cannot stand in a linker script"
                 )
             }
             Self::Toolchain(why) => write!(f, "the pinned toolchain's rust-lld: {why}"),
@@ -253,18 +253,18 @@ mod tests {
     fn each_global_is_provided_at_its_address_and_the_outside_names_after() {
         let script = script(
             [
-                ("ets_delay_us", 0x2f80_36b8),
-                ("ets_delay_us", 0x2f80_36b8),
-                ("rom_phyFuns", 0x2f07_fc3c),
+                ("hold_us", 0x2f80_36b8),
+                ("hold_us", 0x2f80_36b8),
+                ("table", 0x2f07_fc3c),
             ]
             .into_iter(),
             &[
-                ("phy_printf", 0xfffe_0000),
-                ("sprintf", 0xfffe_0010),
-                ("rtc_clk_xtal_freq_get", 0xfffe_0020),
+                ("print", 0xfffe_0000),
+                ("format", 0xfffe_0010),
+                ("clock_get", 0xfffe_0020),
             ],
             0x2f00_0000,
-            "register_chipv7_phy",
+            "entry",
             NONE,
         )
         .unwrap();
@@ -275,14 +275,14 @@ mod tests {
         assert_eq!(
             provided,
             [
-                "PROVIDE(ets_delay_us = 0x2f8036b8);",
-                "PROVIDE(rom_phyFuns = 0x2f07fc3c);",
-                "PROVIDE(phy_printf = 0xfffe0000);",
-                "PROVIDE(sprintf = 0xfffe0010);",
-                "PROVIDE(rtc_clk_xtal_freq_get = 0xfffe0020);",
+                "PROVIDE(hold_us = 0x2f8036b8);",
+                "PROVIDE(table = 0x2f07fc3c);",
+                "PROVIDE(print = 0xfffe0000);",
+                "PROVIDE(format = 0xfffe0010);",
+                "PROVIDE(clock_get = 0xfffe0020);",
             ]
         );
-        assert!(script.contains("ENTRY(register_chipv7_phy)\n"));
+        assert!(script.contains("ENTRY(entry)\n"));
         assert!(script.contains("  . = 0x2f000000;\n  .text : "));
     }
 
@@ -329,7 +329,7 @@ mod tests {
 
     #[test]
     fn a_name_the_script_cannot_hold_is_not_plain() {
-        assert!(plain("phy_pbus_clear_reg"));
+        assert!(plain("clear_register"));
         assert!(plain("_start"));
         assert!(!plain(".Lanchor"));
         assert!(!plain("a$b"));

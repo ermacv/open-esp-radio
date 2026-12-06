@@ -4,7 +4,7 @@
 //! Source: the RISC-V ELF psABI, "Relocations"
 //! (<https://github.com/riscv-non-isa/riscv-elf-psabi-doc/blob/master/riscv-elf.adoc#relocations>).
 //! Every reader of RV32 relocations (fingerprints, the stack analysis, the
-//! lifter, the vendor report) asks this table; none keeps its own list.
+//! lifter, the copies report) asks this table; none keeps its own list.
 //!
 //! [`mask`] clears exactly the bits a relocation patches, so two objects
 //! built from the same source compare equal before link-time values are

@@ -36,11 +36,11 @@ up through the main image. The separately checked relocated-word index
 continues to supply table contents.
 
 `ProgramView` lays an image's memory out by its sections, as a firmware
-packer such as esptool loads it: every allocated section with file contents.
+packer loads it: every allocated section with file contents.
 A section's own flags say whether it is code or writable data, whatever the
-flags of the load segment holding it, so an ESP-IDF image whose one segment
-holds IRAM code and DRAM data (RWE) loads; a reservation without contents
-(`NOBITS`, such as `.flash_rodata_dummy`) is no memory and may overlap code.
+flags of the load segment holding it, so an image whose one segment holds
+code and data (RWE) loads; a reservation without contents
+(`NOBITS`, such as a reservation in a flash window) is no memory and may overlap code.
 Each loaded section must still be the bytes a `PT_LOAD` segment carries at
 its address, and code must lie in an executable segment, so the bytes
 analyzed are the bytes loaded. Loaded sections must not overlap, code must
@@ -48,7 +48,7 @@ not be writable, and dynamic loading and runtime relocations are refused. A
 thread-local template (`.tdata`) is ordinary data; thread-local storage is
 never memory. Constants are the bytes of a section neither executable nor
 writable, or of a writable one that a `ReadOnlyWindow` the caller asserts
-read-only covers whole (flash mapped for reading, whose sections ESP-IDF flags writable);
+read-only covers whole (flash mapped for reading, whose sections a build may flag writable);
 code loaded into RAM may hold tables the program rewrites, such as an
 interrupt vector table, so it never holds constants. `ImageFacts` takes the
 same windows for its read-only words.

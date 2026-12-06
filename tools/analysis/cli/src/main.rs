@@ -1307,12 +1307,12 @@ struct Binding {
 enum Location {
     /// A path the caller gives.
     Path(PathBuf),
-    /// The pinned vendor artifact `id` of `chip`.
+    /// The pinned artifact `id` of `chip`.
     Pin { chip: String, id: String },
 }
 
 /// Where the inputs a command names come from: the host's files and the
-/// vendor store ([`HostInputs`]), or bytes in memory in a test.
+/// pins' store ([`HostInputs`]), or bytes in memory in a test.
 trait Inputs {
     /// The file `binding` names.
     fn resolve(&mut self, binding: Binding) -> Result<Input>;
@@ -1320,7 +1320,7 @@ trait Inputs {
     fn read(&mut self, path: &std::path::Path) -> Result<Vec<u8>>;
 }
 
-/// The host's files, and the vendor store whose pins are fetched under
+/// The host's files, and the pins' store whose pins are fetched under
 /// `parent`; held by no test.
 struct HostInputs {
     parent: oer_tools_os_process::Parent,
@@ -1328,7 +1328,7 @@ struct HostInputs {
 
 impl Inputs for HostInputs {
     /// A pin fetched and verified against its SHA-256; a path that does
-    /// not lie in the vendor store, which a vendor artifact is read by its
+    /// not lie in the pins' store, which a pinned artifact is read by its
     /// pin instead.
     fn resolve(&mut self, Binding { role, location }: Binding) -> Result<Input> {
         let path = match location {
@@ -1357,7 +1357,7 @@ impl Inputs for HostInputs {
     }
 }
 
-/// The repository this tool runs in, whose pins name the vendor artifacts.
+/// The repository this tool runs in, whose pins name the pinned artifacts.
 fn root() -> Result<PathBuf> {
     std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../..")
@@ -1374,7 +1374,7 @@ fn parse_inputs(files: &mut impl Inputs, values: Vec<OsString>) -> Result<Vec<In
         .collect()
 }
 
-/// `ROLE=PATH`, or `ROLE=pin:CHIP/ID` for the pinned vendor artifact `ID`
+/// `ROLE=PATH`, or `ROLE=pin:CHIP/ID` for the pinned artifact `ID`
 /// of `CHIP`.
 fn parse_binding(value: OsString) -> Result<Binding> {
     use std::os::unix::ffi::{OsStrExt, OsStringExt};
@@ -1409,11 +1409,11 @@ fn parse_binding(value: OsString) -> Result<Binding> {
     })
 }
 
-/// Refuse `path` when it lies in the vendor store: a vendor artifact is
+/// Refuse `path` when it lies in the pins' store: a pinned artifact is
 /// read by its pin, which verifies it.
 fn refuse_store_path(path: &std::path::Path) -> Result<()> {
     let store = oer_tools_pins_artifacts::artifacts::store()
-        .map_err(|error| invalid(&format!("vendor store: {error}")))?;
+        .map_err(|error| invalid(&format!("the pins' store: {error}")))?;
     refuse_inside(
         &oer_tools_os_durable::Host,
         path,
@@ -1435,7 +1435,7 @@ fn refuse_inside(
             .is_ok_and(|store| resolved.starts_with(store))
     }) {
         return Err(invalid(&format!(
-            "{} is a vendor artifact: name it by its pin, ROLE=pin:CHIP/ID",
+            "{} is a pinned artifact: name it by its pin, ROLE=pin:CHIP/ID",
             path.display()
         )));
     }
@@ -2052,7 +2052,7 @@ mod input_tests {
     use super::*;
 
     #[test]
-    fn a_path_into_a_vendor_store_is_refused_and_others_pass() {
+    fn a_path_into_the_pins_store_is_refused_and_others_pass() {
         let fs = oer_tools_os_durable::Memory::new();
         let store = std::path::Path::new("/cache/vendor");
         let pinned = store.join("libphy.a");

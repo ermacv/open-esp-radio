@@ -15,7 +15,8 @@ struct Definition {
     binding: u8,
 }
 
-/// One operation's symbol index, including absolute ROM symbols. Relocatable
+/// One operation's symbol index, including the absolute symbols of an
+/// executable input. Relocatable
 /// section offsets never enter the image-address index.
 pub(crate) struct Callees<'m> {
     definitions: AdmittedVec<'m, Definition>,
@@ -591,7 +592,7 @@ mod tests {
                         },
                         RunPosition::default(),
                     )
-                    .expect("ROM definition");
+                    .expect("executable input's definition");
                 callees
                     .addresses
                     .push(input as usize, RunPosition::default())
@@ -607,7 +608,11 @@ mod tests {
                 .at_address(0x4000, 1, &mut || Ok(()))
                 .expect("same-image target");
             assert_eq!(local.function.expect("defining function").input, 1);
-            callees.definitions.get_mut(1).expect("second ROM").name = Some(b"memcpy".to_vec());
+            callees
+                .definitions
+                .get_mut(1)
+                .expect("second executable input")
+                .name = Some(b"memcpy".to_vec());
             assert_eq!(
                 callees
                     .at_address(0x4000, 2, &mut || Ok(()))

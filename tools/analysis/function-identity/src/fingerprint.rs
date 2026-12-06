@@ -1,4 +1,4 @@
-//! Relocation-normalized fingerprints of vendor RV32 functions.
+//! Relocation-normalized fingerprints of RV32 functions.
 //!
 //! Relocatable objects leave every relocated field unresolved, so identical
 //! source produces identical bytes except inside those fields. A function's

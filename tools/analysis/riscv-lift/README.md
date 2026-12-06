@@ -8,9 +8,9 @@ explicit gaps. Relocation types are classified by the one RV32 relocation
 table of [`oer-tools-analysis-elf`](../elf/README.md) (`rv32::kind`), never a local list.
 
 Decoding belongs to [`oer-tools-analysis-riscv-decode`](../riscv-decode/README.md),
-selected with every extension it decodes: ESP-IDF builds the ESP32-S31 for
-`rv32imafc_zba_zbb_zbs_zcb_zcmp_zcmt` with Zicsr, and only the Zcmt table
-jumps stay undecoded. Integer and Zcb memory forms lift to single operations;
+selected with every extension it decodes: of code built for
+`rv32imafc_zba_zbb_zbs_zcb_zcmp_zcmt` with Zicsr, only the Zcmt table jumps
+stay undecoded. Integer and Zcb memory forms lift to single operations;
 `IntegerOp::evaluate` in the model is the one concrete definition the
 analyses share. The Zcmp forms move several registers and lift to
 `Unsupported`, so abstract analysis keeps a gap for them: pushes store the

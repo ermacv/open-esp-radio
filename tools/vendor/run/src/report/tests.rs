@@ -216,3 +216,11 @@ fn a_stop_s_address_is_printed_as_what_owns_it() {
     );
     assert_eq!(reads(stopped(Stop::UnsetRegister { register: 10 })), None);
 }
+
+#[test]
+fn each_verdict_has_its_own_exit_code() {
+    assert_eq!(
+        [Verdict::Same, Verdict::Differs, Verdict::Stopped].map(code),
+        [0, 1, 2]
+    );
+}

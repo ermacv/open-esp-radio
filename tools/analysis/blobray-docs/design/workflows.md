@@ -38,7 +38,7 @@ association correct.
 
 ## Inspect inputs
 
-The caller supplies vendor libraries or linked images as bytes. Inventory
+The caller supplies libraries or linked images as bytes. Inventory
 reports every object, member ordinal, symbol, section, relocation, unsupported
 content and missing thin member. A malformed member is an inventory outcome; it
 cannot disappear from archive-wide coverage. A thin archive's members are given
@@ -64,7 +64,7 @@ identity, purpose, representation and applicability under the
 [source policy](../../../../docs/source-policy.md). Their binary origin does not
 justify dropping them or substituting another profile.
 
-## Update a vendor library or interpretation input
+## Update a library or interpretation input
 
 A changed library is different content with its own identities. Reviewed
 contracts and register models change through Git review. No correspondence or
@@ -74,7 +74,7 @@ automatic transfer of research between library versions exists.
 
 Each scenario states observable behavior Blobray guarantees; the table is not a
 record of tests already run. Synthetic ELF/AR fixtures exercise contracts
-without vendor inputs. Tests assert observable behavior and ownership rather
+without captured inputs. Tests assert observable behavior and ownership rather
 than internal layout or generated register constants.
 
 | Contract | Scenario | Required observable result | Responsible boundary |
@@ -105,7 +105,7 @@ modules.
 
 Tests use synthetic AR/ELF inputs for structural contracts. Nested/compressed
 formats not supported by a parser test explicit coverage gaps, not nonexistent
-decompression behavior. Real vendor cases supplement these tests without
+decompression behavior. Real captured cases supplement these tests without
 replacing them or entering tracked fixtures. Documentation validation alone
 establishes neither runtime guarantees nor hardware qualification.
 

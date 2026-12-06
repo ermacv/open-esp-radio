@@ -58,7 +58,7 @@ enables it for `fields` and `show`.
 ### Function records
 
 `function-records` runs that analysis in its own process and prints the complete
-records of the functions it names, so an investigation can read how a vendor
+records of the functions it names, so an investigation can read how a captured
 function derives its addresses and values:
 
 ```console
@@ -147,7 +147,7 @@ or conditional branch) relocation's own offset; a site never takes another
 transfer's state, so a jump the analysis kept no state for has no arguments.
 Both `call-arguments` and `callers` select transfer records against exact
 addresses of named `STT_FUNC` or absolute (`SHN_ABS`, including `PROVIDE`)
-symbols from every executable input, a ROM image included. Function
+symbols from every executable input, a base image included. Function
 symbols need not have a size. A matching image-address transfer is `transfer`;
 a matching address in a finite target set is `transfer-may`, with
 `alternatives` giving the full number of possible targets. Tail transfers are
@@ -175,7 +175,7 @@ through `s0` after a call has no address and is missing from
 calling convention instead: such a call keeps `sp`, `gp`, `tp` and `s0`-`s11`,
 and `a0`/`a1` become the call's result. It is an explicit assumption, never
 inferred from ELF flags, and every JSON document records it as `abi`
-(`"riscv-integer"` or `null`). On the pinned ESP32-S31 `libpp.a` it turns
+(`"riscv-integer"` or `null`). On a captured Wi-Fi library archive it turns
 8000-odd accesses at unknown addresses into known ones.
 
 ### Callee summaries
@@ -208,15 +208,15 @@ no summaries are supplied. JSON records the option in the `call_summaries` membe
 ### Read-only windows
 
 A linked image is analyzed by its sections, as a firmware packer loads it
-([static RV32 images](../../../riscv-program/README.md)), so an ESP-IDF
-firmware ELF, with its IRAM code and DRAM data in one segment, its flash
-rodata placed after a reservation that overlaps code and its thread-local
-template, is analyzed whole. ESP-IDF flags its flash rodata writable, so no
-constant would be read from it: `--read-only START:LENGTH` on every analysis
+([static RV32 images](../../../riscv-program/README.md)), so a firmware
+ELF with its code and data in one segment, its flash rodata placed after a
+reservation that overlaps code and its thread-local template, is analyzed
+whole. A firmware may flag its flash rodata writable, so that no constant
+would be read from it: `--read-only START:LENGTH` on every analysis
 command asserts a range read-only at run time whatever the section flags say,
 and constants and jump tables are read from the sections it covers whole. Take it
-from the chip's memory map, the flash window (on ESP32-S31 the XIP window
-`0x40000000:0x4000000`); Blobray never infers it from section names. It is an
+from the chip's memory map, the flash window; Blobray never infers it from
+section names. It is an
 explicit assumption, and every JSON document records it as `read_only`.
 
 ```console
