@@ -131,3 +131,90 @@ fn the_same_views_are_same_and_print_no_side() {
         "  accesses same (2 entries)\n  time     same (1 places)\n"
     );
 }
+
+#[test]
+fn both_sides_place_their_entries_in_their_own_functions_in_the_sides_order() {
+    let first = view(&[write(1), Entry::Mark(Mark::Hold(1)), write(2)]);
+    let second = view(&[write(1), Entry::Mark(Mark::Hold(3)), write(5), write(6)]);
+    // The parting's entry of each side begins a function of its own, and
+    // the second side's next entry begins another.
+    let (verdict, out) = printed(
+        Side {
+            label: "a",
+            view: &first,
+            functions: Some(&[(0, CODE), (2, OTHER)]),
+        },
+        Side {
+            label: "bb",
+            view: &second,
+            functions: Some(&[(0, OTHER), (2, CODE), (3, OTHER)]),
+        },
+    );
+    assert_eq!(verdict, Verdict::Differs);
+    assert_eq!(
+        out,
+        "  accesses differ at 1 (a 2 entries, bb 3)\n\
+         \x20          a      write word status+0x004 = 0x00000002   in other_fn\n\
+         \x20          bb     write word status+0x004 = 0x00000005   in one_fn\n\
+         \x20 time     differs at 1 of 1 places\n\
+         \x20   after access   1, in one_fn, in other_fn\n\
+         \x20     a      hold 1 µs\n\
+         \x20     bb     hold 3 µs\n"
+    );
+}
+
+#[test]
+fn a_side_that_ended_at_the_parting_is_in_no_function() {
+    let first = view(&[write(1), write(2)]);
+    let second = view(&[write(1)]);
+    let (_, out) = printed(
+        Side {
+            label: "a",
+            view: &first,
+            functions: None,
+        },
+        Side {
+            label: "bb",
+            view: &second,
+            functions: Some(&[(0, CODE)]),
+        },
+    );
+    assert!(out.contains("\n           bb     (ended)\n"), "{out}");
+}
+
+#[test]
+fn only_the_places_that_differ_are_counted_and_printed() {
+    let first = view(&[
+        write(1),
+        Entry::Mark(Mark::Hold(1)),
+        write(2),
+        Entry::Mark(Mark::Hold(2)),
+    ]);
+    let second = view(&[
+        write(1),
+        Entry::Mark(Mark::Hold(1)),
+        write(2),
+        Entry::Mark(Mark::Hold(5)),
+    ]);
+    let (verdict, out) = printed(
+        Side {
+            label: "a",
+            view: &first,
+            functions: None,
+        },
+        Side {
+            label: "b",
+            view: &second,
+            functions: None,
+        },
+    );
+    assert_eq!(verdict, Verdict::Differs);
+    assert_eq!(
+        out,
+        "  accesses same (2 entries)\n\
+         \x20 time     differs at 1 of 2 places\n\
+         \x20   after access   2\n\
+         \x20     a      hold 2 µs\n\
+         \x20     b      hold 5 µs\n"
+    );
+}

@@ -62,7 +62,7 @@ records of the functions it names, so an investigation can read how a captured
 function derives its addresses and values:
 
 ```console
-blobray --format json function-records --input libpp=/path/to/libpp.a --function lmacAdjustTimestamp
+blobray --format json function-records --input libradio=/path/to/libradio.a --function adjust_timestamp
 ```
 
 Each `--input ROLE=PATH` is an archive or ELF; repeat `--function NAME` for
@@ -108,7 +108,7 @@ A `--function` name that no input defines as a function is refused with
 function that owns it is unknown:
 
 ```console
-blobray field-accesses --input libnet80211=/path/to/libnet80211.a --offset 148 --width 1
+blobray field-accesses --input libnet=/path/to/libnet.a --offset 148 --width 1
 ```
 
 It analyzes every function and folds the address of each memory access
@@ -134,10 +134,10 @@ address is not known at all. Any of them means the list may be incomplete.
 
 `call-arguments` reports the argument registers `a0`..`a7` at every call site
 of the named functions, so writes made through calls such as
-`phy_i2c_writeReg(block, host, register, value)` become a query:
+`bus_write(block, host, register, value)` become a query:
 
 ```console
-blobray call-arguments --abi riscv-integer --input rom=/path/to/rom.elf --symbol phy_i2c_writeReg_Mask
+blobray call-arguments --abi riscv-integer --input rom=/path/to/rom.elf --symbol bus_write_mask
 ```
 
 In a relocatable object a call site is a `call` or `branch` relocation to the
@@ -175,7 +175,7 @@ through `s0` after a call has no address and is missing from
 calling convention instead: such a call keeps `sp`, `gp`, `tp` and `s0`-`s11`,
 and `a0`/`a1` become the call's result. It is an explicit assumption, never
 inferred from ELF flags, and every JSON document records it as `abi`
-(`"riscv-integer"` or `null`). On a captured Wi-Fi library archive it turns
+(`"riscv-integer"` or `null`). On a captured library archive it turns
 8000-odd accesses at unknown addresses into known ones.
 
 ### Callee summaries
@@ -220,7 +220,7 @@ section names. It is an
 explicit assumption, and every JSON document records it as `read_only`.
 
 ```console
-blobray register-accesses --abi riscv-integer --read-only 0x40000000:0x4000000 --range 0x20000000:0x1000000 --input image=phy_tracking_reference.elf
+blobray register-accesses --abi riscv-integer --read-only 0x40000000:0x4000000 --range 0x20000000:0x1000000 --input image=tracking_reference.elf
 ```
 
 ### Callers
@@ -229,7 +229,7 @@ blobray register-accesses --abi riscv-integer --read-only 0x40000000:0x4000000 -
 symbols:
 
 ```console
-blobray callers --input libpp=/path/to/libpp.a --symbol pm_scale_listen_interval
+blobray callers --input libradio=/path/to/libradio.a --symbol dev_scale_interval
 ```
 
 Call and branch relocations and proven call/tail-transfer records use the

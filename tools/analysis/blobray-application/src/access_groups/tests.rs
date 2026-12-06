@@ -59,21 +59,21 @@ const REPLACE: Option<RegisterMask> = Some(RegisterMask {
 
 fn records() -> Vec<RegisterAccess> {
     vec![
-        observation("rx_init_gain", MemoryKind::Load, Some(0x2010_713c), None),
+        observation("init_rx_gain", MemoryKind::Load, Some(0x2010_713c), None),
         observation(
-            "rx_init_gain",
+            "init_rx_gain",
             MemoryKind::Store,
             Some(0x2010_713c),
             REPLACE,
         ),
-        observation("rx_init_gain", MemoryKind::Store, Some(0x2010_7094), None),
+        observation("init_rx_gain", MemoryKind::Store, Some(0x2010_7094), None),
         observation(
-            "phy_set_rx_gain_table",
+            "dev_set_rx_gain_table",
             MemoryKind::Store,
             Some(0x2010_713e),
             REPLACE,
         ),
-        observation("phy_set_rx_gain_table", MemoryKind::Load, None, None),
+        observation("dev_set_rx_gain_table", MemoryKind::Load, None, None),
         RegisterAccess::Blocked {
             function: function("blocked_leaf"),
             reason: FunctionBlock::UnknownExtent,
@@ -109,7 +109,7 @@ fn a_word_filter_keeps_its_observations_and_every_blocked_function_and_gap() {
 fn a_function_filter_keeps_only_that_functions_observations_and_blocks() {
     let filter = AccessFilter {
         words: Vec::new(),
-        functions: vec!["phy_set_rx_gain_table".into()],
+        functions: vec!["dev_set_rx_gain_table".into()],
     };
     let kept: Vec<_> = records().into_iter().filter(|r| filter.keeps(r)).collect();
     assert_eq!(
@@ -149,20 +149,20 @@ fn address_groups_list_each_accessing_function_by_access_and_mask() {
             AccessGroup {
                 word: None,
                 function: None,
-                entries: vec![entry("phy_set_rx_gain_table", "load", None, 1)],
+                entries: vec![entry("dev_set_rx_gain_table", "load", None, 1)],
             },
             AccessGroup {
                 word: Some(0x2010_7094),
                 function: None,
-                entries: vec![entry("rx_init_gain", "store", None, 1)],
+                entries: vec![entry("init_rx_gain", "store", None, 1)],
             },
             AccessGroup {
                 word: Some(0x2010_713c),
                 function: None,
                 entries: vec![
-                    entry("phy_set_rx_gain_table", "store", REPLACE, 1),
-                    entry("rx_init_gain", "load", None, 1),
-                    entry("rx_init_gain", "store", REPLACE, 1),
+                    entry("dev_set_rx_gain_table", "store", REPLACE, 1),
+                    entry("init_rx_gain", "load", None, 1),
+                    entry("init_rx_gain", "store", REPLACE, 1),
                 ],
             },
         ]
@@ -179,7 +179,7 @@ fn function_groups_list_each_accessed_word() {
             .iter()
             .map(|g| g.function.as_ref().unwrap().name.as_str())
             .collect::<Vec<_>>(),
-        ["phy_set_rx_gain_table", "rx_init_gain"]
+        ["dev_set_rx_gain_table", "init_rx_gain"]
     );
     assert_eq!(
         groups[0]

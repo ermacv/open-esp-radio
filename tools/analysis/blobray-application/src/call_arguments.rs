@@ -1,7 +1,7 @@
 //! The argument registers at every call site of named functions.
 //!
 //! Analog PHY-I2C, PBus and RFPLL registers are written through calls such as
-//! `phy_i2c_writeReg(block, host, register, value)`, which no memory access
+//! `bus_write(block, host, register, value)`, which no memory access
 //! records. The analysis keeps the register state before each opaque
 //! transfer (`CallInputs`); this view reads `a0`..`a7` there.
 //!

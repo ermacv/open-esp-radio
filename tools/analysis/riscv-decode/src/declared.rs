@@ -225,8 +225,8 @@ mod tests {
             ]
         );
         // A name outside the reader's enum is reported as written.
-        let vendor = declared("rv32imac_xespv");
-        assert_eq!(not_decoded(&vendor), [NotDecoded::Written("xespv")]);
+        let vendor = declared("rv32imac_xmadeup");
+        assert_eq!(not_decoded(&vendor), [NotDecoded::Written("xmadeup")]);
         // `zcf` without `f` is no part of the decoder's C.
         let no_float = declared("rv32ic_zcf");
         assert_eq!(not_decoded(&no_float), [NotDecoded::Name(Name::Zcf)]);

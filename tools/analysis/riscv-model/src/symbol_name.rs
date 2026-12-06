@@ -78,11 +78,14 @@ mod tests {
     #[test]
     fn a_utf8_name_is_a_string_and_other_bytes_stay_an_array() {
         let named = Named {
-            name: b"pm_update_next_tbtt".to_vec(),
+            name: b"dev_update_next_beacon".to_vec(),
             alias: Some(vec![0xff, 0x41]),
         };
         let json = serde_json::to_string(&named).unwrap();
-        assert_eq!(json, r#"{"name":"pm_update_next_tbtt","alias":[255,65]}"#);
+        assert_eq!(
+            json,
+            r#"{"name":"dev_update_next_beacon","alias":[255,65]}"#
+        );
         assert_eq!(serde_json::from_str::<Named>(&json).unwrap(), named);
         let none = Named {
             name: b"x".to_vec(),

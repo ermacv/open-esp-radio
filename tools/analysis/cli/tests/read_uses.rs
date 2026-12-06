@@ -1548,7 +1548,7 @@ ret
 }
 
 #[test]
-fn idf_contracts_narrow_external_arguments_returns_and_reject_conflicts() {
+fn header_contracts_narrow_external_arguments_returns_and_reject_conflicts() {
     use oer_tools_analysis_blobray_application::{
         library::{LibraryOutcome, analyze_library},
         signatures::Signatures,

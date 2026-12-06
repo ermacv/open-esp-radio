@@ -62,13 +62,13 @@ fn constant(value: u32) -> AbstractValue {
 #[test]
 fn a_relocated_call_reports_each_argument_kind() {
     let records = vec![
-        reference(0x10, "phy_param", 2, ReferenceKind::Address),
+        reference(0x10, "dev_param", 2, ReferenceKind::Address),
         FunctionRecord::Expression {
             id: 5,
             offset: 0,
             expression: Expression::EntryRegister { register: 10 },
         },
-        reference(0x28, "phy_i2c_writeReg", 1, ReferenceKind::Call),
+        reference(0x28, "bus_write", 1, ReferenceKind::Call),
         inputs(
             0x2c,
             &[
@@ -94,15 +94,15 @@ fn a_relocated_call_reports_each_argument_kind() {
                 ),
             ],
         ),
-        reference(0x40, "phy_i2c_writeReg", 1, ReferenceKind::Call),
-        reference(0x50, "phy_other", 3, ReferenceKind::Call),
+        reference(0x40, "bus_write", 1, ReferenceKind::Call),
+        reference(0x50, "dev_other", 3, ReferenceKind::Call),
         inputs(0x54, &[(10, constant(9))]),
     ];
-    let sites = call_sites(&records, &["phy_i2c_writeReg".into()], None);
+    let sites = call_sites(&records, &["bus_write".into()], None);
     assert_eq!(
         sites.len(),
         2,
-        "two calls of the named function; phy_other is not named"
+        "two calls of the named function; dev_other is not named"
     );
     assert_eq!(
         sites[0].offset, 0x2c,
@@ -121,7 +121,7 @@ fn a_relocated_call_reports_each_argument_kind() {
                 ]
             },
             ArgumentValue::Symbol {
-                name: b"phy_param".to_vec(),
+                name: b"dev_param".to_vec(),
                 addend: 0xef,
             },
             ArgumentValue::Unknown,
@@ -133,7 +133,7 @@ fn a_relocated_call_reports_each_argument_kind() {
         sites[1],
         CallSite {
             offset: 0x44,
-            target: b"phy_i2c_writeReg".to_vec(),
+            target: b"bus_write".to_vec(),
             kind: crate::references::Kind::Relocation,
             destination: None,
             alternatives: None,
@@ -146,7 +146,7 @@ fn a_relocated_call_reports_each_argument_kind() {
 
 #[test]
 fn an_image_transfer_to_a_named_function_is_a_call_site() {
-    let image = Vec::from([(0x2f82_a3a8, 0x2c, "phy_i2c_writeReg_Mask".to_string())]);
+    let image = Vec::from([(0x2f82_a3a8, 0x2c, "bus_write_mask".to_string())]);
     let records = vec![
         FunctionRecord::Transfer {
             offset: 0x2f82_a64e,
@@ -167,10 +167,10 @@ fn an_image_transfer_to_a_named_function_is_a_call_site() {
             call: true,
         },
     ];
-    let sites = call_sites(&records, &["phy_i2c_writeReg_Mask".into()], Some(&image));
+    let sites = call_sites(&records, &["bus_write_mask".into()], Some(&image));
     assert_eq!(sites.len(), 1);
     assert_eq!(sites[0].offset, 0x2f82_a64e);
-    assert_eq!(sites[0].target, b"phy_i2c_writeReg_Mask");
+    assert_eq!(sites[0].target, b"bus_write_mask");
     assert_eq!(
         &sites[0].arguments[..3],
         [
@@ -179,35 +179,35 @@ fn an_image_transfer_to_a_named_function_is_a_call_site() {
             ArgumentValue::Constant { value: 17 },
         ]
     );
-    assert!(call_sites(&records, &["phy_i2c_writeReg_Mask".into()], None).is_empty());
+    assert!(call_sites(&records, &["bus_write_mask".into()], None).is_empty());
 }
 
 #[test]
 fn a_jump_without_its_own_register_state_never_borrows_the_next_call() {
     let records = vec![
-        reference(0x40, "phy_i2c_writeReg", 1, ReferenceKind::Branch),
+        reference(0x40, "bus_write", 1, ReferenceKind::Branch),
         reference(0x44, "other", 3, ReferenceKind::Call),
         inputs(0x44, &[(10, constant(9))]),
         inputs(0x48, &[(10, constant(7))]),
     ];
     assert_eq!(
-        call_sites(&records, &["phy_i2c_writeReg".into()], None),
+        call_sites(&records, &["bus_write".into()], None),
         [CallSite {
             offset: 0x40,
-            target: b"phy_i2c_writeReg".to_vec(),
+            target: b"bus_write".to_vec(),
             kind: crate::references::Kind::Relocation,
             destination: None,
             alternatives: None,
             arguments: Vec::new(),
         }],
-        "`j phy_i2c_writeReg` at 0x40 has no state; 0x44 and 0x48 belong to other transfers"
+        "`j bus_write` at 0x40 has no state; 0x44 and 0x48 belong to other transfers"
     );
     let jal = vec![
-        reference(0x40, "phy_i2c_writeReg", 1, ReferenceKind::Branch),
+        reference(0x40, "bus_write", 1, ReferenceKind::Branch),
         inputs(0x40, &[(10, constant(0x67))]),
     ];
     assert_eq!(
-        call_sites(&jal, &["phy_i2c_writeReg".into()], None)[0].arguments[0],
+        call_sites(&jal, &["bus_write".into()], None)[0].arguments[0],
         ArgumentValue::Constant { value: 0x67 },
         "a linked `jal` relocation carries its own state"
     );

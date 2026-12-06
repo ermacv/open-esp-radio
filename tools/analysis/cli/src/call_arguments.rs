@@ -2,7 +2,7 @@
 use crate::listing::signed_hex;
 use oer_tools_analysis_blobray_domain::ArgumentValue;
 
-/// `0x6b`, `arg0`, `phy_param+0xef`, `one-of{0x2 | 0x40}`, `?`.
+/// `0x6b`, `arg0`, `dev_param+0xef`, `one-of{0x2 | 0x40}`, `?`.
 pub fn human(value: &ArgumentValue) -> String {
     match value {
         ArgumentValue::Constant { value } => format!("{value:#x}"),
