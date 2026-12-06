@@ -4,7 +4,7 @@ extern crate rustc_interface;
 extern crate rustc_middle;
 extern crate rustc_span;
 
-use std::{collections::HashSet, process::ExitCode};
+use std::{collections::BTreeSet, process::ExitCode};
 
 use rustc_driver::{Callbacks, Compilation};
 use rustc_middle::{mono::MonoItem, ty::TyCtxt};
@@ -28,7 +28,9 @@ impl<F: FnMut(&[Instance], &dyn Fn(Span) -> String)> Callbacks for Reporter<F> {
         tcx: TyCtxt<'tcx>,
     ) -> Compilation {
         rustc_public::rustc_internal::run(tcx, || {
-            let mut seen = HashSet::new();
+            // An instance shared between codegen units is visited once, told
+            // by its symbol, which names it alone in its crate.
+            let mut seen = BTreeSet::new();
             // The pinned public API cannot enumerate codegen instances.
             let instances: Vec<Instance> = tcx
                 .collect_and_partition_mono_items(())
@@ -36,7 +38,7 @@ impl<F: FnMut(&[Instance], &dyn Fn(Span) -> String)> Callbacks for Reporter<F> {
                 .iter()
                 .flat_map(|unit| unit.items().keys())
                 .filter_map(|item| match *item {
-                    MonoItem::Fn(instance) if seen.insert(instance) => {
+                    MonoItem::Fn(instance) if seen.insert(tcx.symbol_name(instance)) => {
                         Some(rustc_public::rustc_internal::stable(instance))
                     }
                     _ => None,

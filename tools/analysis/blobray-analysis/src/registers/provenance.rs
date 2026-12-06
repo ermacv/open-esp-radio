@@ -213,8 +213,8 @@ impl<'m> Domain<'m> for Provenance<'m> {
                 return Err(read_invariant());
             };
             #[expect(
-                clippy::disallowed_methods,
-                reason = "a hash whose algorithm is not ours to state; an ordered map, or a hashed one only asked: tasks/612 PR 3"
+                clippy::disallowed_types,
+                reason = "the same input, the same bytes: a hash whose algorithm is not ours to state; ordered in tasks/612 PR 3"
             )]
             let mut hash = std::collections::hash_map::DefaultHasher::new();
             width.hash(&mut hash);
