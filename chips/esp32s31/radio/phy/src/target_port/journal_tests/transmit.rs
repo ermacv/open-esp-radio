@@ -20,8 +20,10 @@ use oer_chips_esp32s31_hal::radio::{
 };
 use oer_tools_test_journal::{Answers, AsWritten, JournalLog};
 
+use crate::journal_runs::{self as runs, marked, same, settle, vendor_force, work_mode};
 use crate::{
     RomShortDelay,
+    analog::pbus::{PbusPath, Selector},
     fault::PhyFault,
     record::{PhyRecord, Transaction, WaitSite},
     tx::calibration::PhyTxCalibrationParameters,
@@ -80,6 +82,222 @@ const ENVIRONMENT: PhyTxCalibrationParameters = PhyTxCalibrationParameters {
 };
 
 const REFERENCE_CODES: [i16; 2] = [0x040, 0x180];
+
+/// The chip's blocks over the models, marked.
+type Marked<'h, 'a, A = Devices> = runs::Marked<'h, 'a, A>;
+
+/// The vendor's SAR conversion (`phy_pwdet_tone_start`): the tone's first
+/// path armed, 1 µs, the SAR's trigger, 2 µs, then its ready status polled;
+/// ready, the arm cleared when `cleared` and the sample read. A tone's poll
+/// reads up to forty times, 1 µs between, a reference's for one
+/// observation settle of 20 µs: the counts and the holds are ours
+/// (`READY_SAMPLES`, `READY_HOLD`, the observation settle). None: never
+/// ready.
+///
+/// SOURCE: ROM_REV0_PHY_POWER_DETECTOR (`phy_pwdet_tone_start`, which
+/// spins on the ready field).
+fn vendor_conversion<A: Answers>(
+    counter: &runs::Marking<'_, A>,
+    hardware: &mut Marked<'_, '_, A>,
+    poll: crate::tx::sar::ReadyPoll,
+    cleared: bool,
+) -> Option<u16> {
+    use oer_chips_esp32s31_hal::{
+        radio::phy::power_detector, system::owner::SharedPhyAccess, types::PhyTone,
+    };
+    hardware.set_power_detector_tone(PhyTone::Armed);
+    settle(counter, 1);
+    power_detector::trigger_sar(hardware);
+    settle(counter, 2);
+    let ready = match poll {
+        crate::tx::sar::ReadyPoll::Tone => {
+            let mut ready = false;
+            for read in 1..=40 {
+                if power_detector::sample_ready(hardware) {
+                    ready = true;
+                    break;
+                }
+                if read < 40 {
+                    settle(counter, 1);
+                }
+            }
+            ready
+        }
+        crate::tx::sar::ReadyPoll::Reference => {
+            oer_portable_settle::settle(runs::poll(counter, 20), || {
+                power_detector::sample_ready(hardware).then_some(())
+            })
+            .is_ok()
+        }
+    };
+    if !ready {
+        return None;
+    }
+    if cleared {
+        hardware.set_power_detector_tone(PhyTone::Disarmed);
+    }
+    Some(power_detector::sample_sar(hardware))
+}
+
+/// The vendor's tone average (`phy_get_tone_sar_dout_`): `count` tone
+/// conversions, their sum over their count rounded down; a conversion
+/// never ready ends it.
+///
+/// SOURCE: ROM_REV0_PHY_POWER_DETECTOR (`phy_get_tone_sar_dout_`).
+fn vendor_average<A: Answers>(
+    counter: &runs::Marking<'_, A>,
+    hardware: &mut Marked<'_, '_, A>,
+    count: u32,
+    cleared: bool,
+) -> Option<u16> {
+    let mut sum = 0_u32;
+    for _ in 0..count {
+        sum += u32::from(vendor_conversion(
+            counter,
+            hardware,
+            crate::tx::sar::ReadyPoll::Tone,
+            cleared,
+        )?);
+    }
+    Some(u16::try_from(sum / count).expect("an average of samples"))
+}
+
+/// The vendor's TX calibration entry (`phy_txcal_debuge_mode_`): PBUS in
+/// its debug mode, its fifteen force tests in order, one that runs out
+/// ending it; then the TX clock on, the power detector enabled and its
+/// circuit in the calibration mode. Whether it ended.
+///
+/// SOURCE: rev0 ROM `phy_txcal_debuge_mode_` (0x2f82_44fe).
+fn vendor_entry<A: Answers>(
+    counter: &runs::Marking<'_, A>,
+    hardware: &mut Marked<'_, '_, A>,
+    environment: PhyTxCalibrationParameters,
+) -> bool {
+    use oer_chips_esp32s31_hal::{
+        radio::phy::{pbus, power_detector},
+        types::PhyClockPair,
+    };
+    oer_chips_family_radio_phy::pbus::configure_debug_mode(&mut pbus::port(hardware));
+    for (selector, path, value) in debug_forces(environment) {
+        if vendor_force(counter, hardware, selector, path, value).is_err() {
+            return false;
+        }
+    }
+    pbus::configure_tx_clock(hardware, PhyClockPair::Enabled);
+    power_detector::configure_enabled(hardware);
+    power_detector::configure_calibration_mode(hardware);
+    true
+}
+
+/// The vendor's TX calibration exit (`phy_txcal_work_mode`): the tone
+/// stopped, the TX clock off, its seven force tests each whatever the
+/// others did, then PBUS back in its work mode.
+///
+/// SOURCE: rev0 ROM `phy_txcal_work_mode`.
+fn vendor_exit<A: Answers>(
+    counter: &runs::Marking<'_, A>,
+    hardware: &mut Marked<'_, '_, A>,
+    environment: PhyTxCalibrationParameters,
+) {
+    use oer_chips_esp32s31_hal::{
+        radio::phy::pbus, system::owner::SharedPhyAccess, types::PhyClockPair,
+    };
+    hardware.stop_power_detector_tone();
+    pbus::configure_tx_clock(hardware, PhyClockPair::Disabled);
+    for (selector, path, value) in work_forces(environment.pbus_rx_path_value) {
+        let _ended = vendor_force(counter, hardware, selector, path, value);
+    }
+    work_mode(counter, hardware);
+}
+
+/// The vendor's TX calibration entry's fifteen force tests, with the
+/// environment's paths and codes.
+///
+/// SOURCE: rev0 ROM `phy_txcal_debuge_mode_` (0x2f82_44fe).
+fn debug_forces(environment: PhyTxCalibrationParameters) -> [(Selector, PbusPath, u16); 15] {
+    use PbusPath::{First, Second};
+    use Selector::{Bb, DcoA, DcoB, Rfrx, RftxA, RftxB};
+    let [a, b, c, d] = environment.dco;
+    [
+        (Rfrx, First, 0x80),
+        (Rfrx, Second, 0),
+        (RftxA, Second, 0),
+        (Bb, First, 0x7c),
+        (DcoA, First, 0x100),
+        (DcoB, First, 0x100),
+        (DcoA, Second, 0x100),
+        (DcoB, Second, 0x100),
+        (Bb, Second, 0),
+        (RftxA, First, 0x0b),
+        (
+            RftxB,
+            First,
+            u16::from(environment.pbus_tx_path_value) + 0x1c0,
+        ),
+        (DcoA, First, a),
+        (DcoB, First, b),
+        (DcoA, Second, c),
+        (DcoB, Second, d),
+    ]
+}
+
+/// The vendor's TX calibration exit's seven force tests, with the
+/// environment's RX path.
+///
+/// SOURCE: rev0 ROM `phy_txcal_work_mode`.
+fn work_forces(rx_path_value: u8) -> [(Selector, PbusPath, u16); 7] {
+    use PbusPath::{First, Second};
+    use Selector::{Bb, Rfrx, RftxA, RftxB};
+    [
+        (RftxA, First, 0),
+        (RftxA, Second, 1),
+        (RftxB, First, 0),
+        (Rfrx, First, 0x40),
+        (Rfrx, Second, u16::from(rx_path_value)),
+        (Bb, First, 0x189),
+        (Bb, Second, 0),
+    ]
+}
+
+/// The vendor's write of an analog field `value`, its bus waits 20 µs
+/// each, ours: whether it ended.
+fn vendor_field<A: Answers>(
+    counter: &runs::Marking<'_, A>,
+    hardware: &mut Marked<'_, '_, A>,
+    value: crate::analog::i2c::FieldValue,
+) -> bool {
+    oer_chips_esp32s31_hal::peripherals::analog_bus::write_field(
+        oer_chips_esp32s31_hal::radio::phy::registers::analog_master(hardware),
+        value,
+        runs::poll(counter, 20),
+    )
+    .is_ok()
+}
+
+/// A capacitance field of `bank` (0, the low; 1, the high) at `value`.
+fn capacitance(bank: u8, value: u8) -> crate::analog::i2c::FieldValue {
+    use crate::analog::i2c::analog_i2c::txrf::tx_capacitor_low::{
+        TX_CAPACITOR_HIGH, TX_CAPACITOR_LOW,
+    };
+    oer_chips_esp32s31_hal::peripherals::analog_bus::routed_field(if bank == 0 {
+        TX_CAPACITOR_LOW
+    } else {
+        TX_CAPACITOR_HIGH
+    })
+    .and_then(|field| field.place(value))
+    .expect("a capacitance of four bits")
+}
+
+/// A SAR sample whose power, with [`REFERENCE_CODES`] and an offset of 3,
+/// is `power` in the attenuation's quarter units: the vendor's
+/// `phy_tx_power_db` read back.
+fn sample_of(power: i16) -> u16 {
+    (0..0x2000)
+        .find(|&sample| {
+            crate::tx::calibration::phy_tx_power_db(sample, REFERENCE_CODES, 3) >> 2 == power
+        })
+        .expect("a sample of that power")
+}
 
 /// Each procedure's declared longest run against a run that spins long:
 /// every conversion ready at its poll's last read, every force test idle
@@ -517,5 +735,7 @@ mod bounds {
     }
 }
 
+mod calibration;
 mod order;
 mod port;
+mod sar;

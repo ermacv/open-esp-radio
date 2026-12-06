@@ -14,7 +14,7 @@ use oer_chips_esp32s31_hal::radio::{
 };
 use oer_portable_time::Instant;
 use oer_portable_time_virtual::VirtualCounter;
-use oer_tools_test_journal::{Answers, AsWritten, JournalLog, compare_runs};
+use oer_tools_test_journal::{Answers, AsWritten, JournalLog};
 
 use oer_chips_esp32s31_hal::radio::phy::{
     devices::{
@@ -24,10 +24,10 @@ use oer_chips_esp32s31_hal::radio::phy::{
     pbus::model::Pbus,
 };
 
-use crate::journal_runs::{self as runs, poll, settle};
+use crate::journal_runs::{self as runs, marked, poll, same, settle, vendor_force};
 use crate::{
     RomShortDelay,
-    analog::pbus::{ForceTest, PbusPath, PbusPoint, Selector},
+    analog::pbus::{PbusPath, PbusPoint, Selector},
     calibration::estimator::PhyDcIqEstimateRequest,
     fault::PhyFault,
     record::{ExhaustedWait, PhyRecord, Transaction, WaitSite},
@@ -103,7 +103,7 @@ fn estimator(ready: EstimatorReady, active: u32) -> EstimatorAnswers<PbusAnswers
 type Devices = PhyDevices<AsWritten>;
 
 /// The chip's blocks over the models, marked.
-type Marked<'h, 'a, A = Devices> = PhyHardware<'h, JournalPlacement<'a, A, runs::Mark>>;
+type Marked<'h, 'a, A = Devices> = runs::Marked<'h, 'a, A>;
 
 /// The accumulators and the signal words the runs read.
 const DC: [i32; 3] = [0x1234, -0x0567, 0x0089_abcd];
@@ -140,66 +140,6 @@ fn devices(estimator: EstimatorScript) -> Devices {
         Pbus::new(PbusScript::Idle(HostIdle::AtFirstRead)),
         estimator,
     )
-}
-
-/// `run` over the chip's blocks on `log`, TSENS acquired as the leaves run
-/// under it, on a marking counter: its result and the record it left.
-fn marked<A: Answers, T>(
-    log: &mut JournalLog<A, runs::Mark>,
-    run: impl FnOnce(&runs::Marking<'_, A>, &mut Marked<'_, '_, A>, &mut PhyRecord) -> T,
-) -> (T, PhyRecord) {
-    let memories = RadioMemories::new(log, 0);
-    let log = &*log;
-    let counter = runs::Marking::new(log);
-    let mut record = PhyRecord::Clean;
-    let result = with_hardware(log, memories, |hardware| {
-        oer_chips_esp32s31_hal::radio::phy::temperature::acquire(hardware, || {})
-            .expect("TSENS is idle");
-        run(&counter, hardware, &mut record)
-    })
-    .expect("each memory holds its block's window");
-    (result, record)
-}
-
-/// The procedure `run` and the vendor's order `vendor`, each on a journal
-/// of its own over the models `make` makes, make the same accesses and
-/// marks in the same order: the procedure's result and its record.
-fn same<A: Answers, T>(
-    make: impl Fn() -> A,
-    run: impl FnOnce(&runs::Marking<'_, A>, &mut Marked<'_, '_, A>, &mut PhyRecord) -> T,
-    vendor: impl FnOnce(&runs::Marking<'_, A>, &mut Marked<'_, '_, A>),
-) -> (T, PhyRecord) {
-    let mut ran = None;
-    let difference = compare_runs(
-        make,
-        |log| {
-            ran = Some(marked(log, run));
-        },
-        |log| {
-            let ((), _) = marked(log, |counter, hardware, _| vendor(counter, hardware));
-        },
-    );
-    assert_eq!(difference, None);
-    ran.expect("the procedure ran")
-}
-
-/// The vendor's force test of `value` at `selector` on `path`, its busy
-/// poll in the force test's 20 µs.
-///
-/// SOURCE: ROM_REV0_PHY_PBUS (`phy_pbus_force_test`).
-fn vendor_force<A: Answers>(
-    counter: &runs::Marking<'_, A>,
-    hardware: &mut Marked<'_, '_, A>,
-    selector: Selector,
-    path: PbusPath,
-    value: u16,
-) -> Result<(), ()> {
-    oer_chips_esp32s31_hal::radio::phy::pbus::force_test(
-        hardware,
-        ForceTest::new(PbusPoint::new(selector, path), value),
-        poll(counter, 20),
-    )
-    .map_err(|_| ())
 }
 
 /// The vendor's `phy_iq_est_enable` at `control`: the configuration and

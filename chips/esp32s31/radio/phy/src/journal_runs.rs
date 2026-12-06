@@ -2,9 +2,14 @@
 //! marks a run makes beside its accesses, and the counter that makes them.
 //! A procedure and its expectation each run on a journal of their own over
 //! the same device models, and the two records are compared, the marks
-//! taking part.
+//! taking part. The vendor's steps that several leaves share are written
+//! here once.
 
-use oer_tools_test_journal::{Answers, JournalLog};
+use oer_chips_esp32s31_hal::radio::phy::registers::journal::{RadioMemories, with_hardware};
+use oer_tools_test_journal::{Answers, JournalLog, compare_runs};
+
+use crate::analog::pbus::{ForceTest, PbusPath, PbusPoint, Selector};
+use crate::record::PhyRecord;
 
 /// A mark a run makes beside its accesses.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -110,4 +115,83 @@ pub(crate) fn wait<A: Answers>(counter: &Marking<'_, A>, micros: u64) {
     let mut wait = core::pin::pin!(counter.wait_until(at));
     let mut context = core::task::Context::from_waker(core::task::Waker::noop());
     assert!(wait.as_mut().poll(&mut context).is_ready());
+}
+
+/// The chip's blocks over the models `A`, marked.
+pub(crate) type Marked<'h, 'a, A> = oer_chips_esp32s31_hal::radio::domain::PhyHardware<
+    'h,
+    oer_chips_esp32s31_hal::radio::phy::registers::journal::JournalPlacement<'a, A, Mark>,
+>;
+
+/// `run` over the chip's blocks on `log`, TSENS acquired as the leaves run
+/// under it, on a marking counter: its result and the record it left.
+pub(crate) fn marked<A: Answers, T>(
+    log: &mut JournalLog<A, Mark>,
+    run: impl FnOnce(&Marking<'_, A>, &mut Marked<'_, '_, A>, &mut PhyRecord) -> T,
+) -> (T, PhyRecord) {
+    let memories = RadioMemories::new(log, 0);
+    let log = &*log;
+    let counter = Marking::new(log);
+    let mut record = PhyRecord::Clean;
+    let result = with_hardware(log, memories, |hardware| {
+        oer_chips_esp32s31_hal::radio::phy::temperature::acquire(hardware, || {})
+            .expect("TSENS is idle");
+        run(&counter, hardware, &mut record)
+    })
+    .expect("each memory holds its block's window");
+    (result, record)
+}
+
+/// The procedure `run` and the vendor's order `vendor`, each on a journal
+/// of its own over the models `make` makes, make the same accesses and
+/// marks in the same order: the procedure's result and its record.
+pub(crate) fn same<A: Answers, T>(
+    make: impl Fn() -> A,
+    run: impl FnOnce(&Marking<'_, A>, &mut Marked<'_, '_, A>, &mut PhyRecord) -> T,
+    vendor: impl FnOnce(&Marking<'_, A>, &mut Marked<'_, '_, A>),
+) -> (T, PhyRecord) {
+    let mut ran = None;
+    let difference = compare_runs(
+        make,
+        |log| {
+            ran = Some(marked(log, run));
+        },
+        |log| {
+            let ((), _) = marked(log, |counter, hardware, _| vendor(counter, hardware));
+        },
+    );
+    assert_eq!(difference, None);
+    ran.expect("the procedure ran")
+}
+
+/// The vendor's force test of `value` at `selector` on `path`, its busy
+/// poll in the force test's 20 µs.
+///
+/// SOURCE: ROM_REV0_PHY_PBUS (`phy_pbus_force_test`).
+pub(crate) fn vendor_force<A: Answers>(
+    counter: &Marking<'_, A>,
+    hardware: &mut Marked<'_, '_, A>,
+    selector: Selector,
+    path: PbusPath,
+    value: u16,
+) -> Result<(), ()> {
+    oer_chips_esp32s31_hal::radio::phy::pbus::force_test(
+        hardware,
+        ForceTest::new(PbusPoint::new(selector, path), value),
+        poll(counter, 20),
+    )
+    .map_err(|_| ())
+}
+
+/// PBUS's work mode, with its pulse when the mode's write asks for it.
+///
+/// SOURCE: ROM_REV0_PHY_PBUS (`phy_pbus_work_mode`).
+pub(crate) fn work_mode<A: Answers>(counter: &Marking<'_, A>, hardware: &mut Marked<'_, '_, A>) {
+    use oer_chips_esp32s31_hal::radio::phy::{agc, pbus};
+    if oer_chips_family_radio_phy::pbus::configure_work_mode(&mut pbus::port(hardware)) {
+        settle(counter, 1);
+        agc::configure_pbus_work_mode_pulse(hardware);
+        settle(counter, 2);
+        agc::clear_pbus_work_mode_pulse(hardware);
+    }
 }

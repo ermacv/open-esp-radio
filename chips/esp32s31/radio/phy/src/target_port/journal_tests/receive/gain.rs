@@ -4,6 +4,7 @@
 
 use super::*;
 use crate::calibration::baseband::PhyRxGainMemoryParameters;
+use crate::journal_runs::work_mode;
 use crate::rx::{
     gain::{PhyRxGainInitOutcome, PhyRxGainInitParameters},
     gain_calibration::{PhyRxGainDcParameters, PhyRxGainTables},
@@ -234,19 +235,6 @@ fn forced_each<A: Answers>(
         run = run.and(vendor_force(counter, hardware, selector, path, value));
     }
     run
-}
-
-/// PBUS's work mode, with its pulse when the mode's write asks for it.
-///
-/// SOURCE: ROM_REV0_PHY_PBUS (`phy_pbus_work_mode`).
-fn work_mode<A: Answers>(counter: &runs::Marking<'_, A>, hardware: &mut Marked<'_, '_, A>) {
-    use oer_chips_esp32s31_hal::radio::phy::{agc, pbus};
-    if oer_chips_family_radio_phy::pbus::configure_work_mode(&mut pbus::port(hardware)) {
-        settle(counter, 1);
-        agc::configure_pbus_work_mode_pulse(hardware);
-        settle(counter, 2);
-        agc::clear_pbus_work_mode_pulse(hardware);
-    }
 }
 
 /// The shared calibration's enable written `value`, its bus waits 20 µs
