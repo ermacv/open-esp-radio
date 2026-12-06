@@ -61,21 +61,21 @@ const REPLACE: Option<RegisterMask> = Some(RegisterMask {
 
 fn records() -> Vec<RegisterAccess> {
     vec![
-        observation("rx_init_gain", MemoryKind::Load, Some(0x2010_713c), None),
+        observation("init_rx_gain", MemoryKind::Load, Some(0x2010_713c), None),
         observation(
-            "rx_init_gain",
+            "init_rx_gain",
             MemoryKind::Store,
             Some(0x2010_713c),
             REPLACE,
         ),
-        observation("rx_init_gain", MemoryKind::Store, Some(0x2010_7094), None),
+        observation("init_rx_gain", MemoryKind::Store, Some(0x2010_7094), None),
         observation(
-            "phy_set_rx_gain_table",
+            "dev_set_rx_gain_table",
             MemoryKind::Store,
             Some(0x2010_713e),
             REPLACE,
         ),
-        observation("phy_set_rx_gain_table", MemoryKind::Load, None, None),
+        observation("dev_set_rx_gain_table", MemoryKind::Load, None, None),
         RegisterAccess::Blocked {
             function: function("blocked_leaf"),
             reason: FunctionBlock::UnknownExtent,
@@ -113,20 +113,20 @@ fn address_groups_list_each_accessing_function_by_access_and_mask() {
             AccessGroup {
                 word: None,
                 function: None,
-                entries: vec![entry("phy_set_rx_gain_table", "load", None, 1)],
+                entries: vec![entry("dev_set_rx_gain_table", "load", None, 1)],
             },
             AccessGroup {
                 word: Some(0x2010_7094),
                 function: None,
-                entries: vec![entry("rx_init_gain", "store", None, 1)],
+                entries: vec![entry("init_rx_gain", "store", None, 1)],
             },
             AccessGroup {
                 word: Some(0x2010_713c),
                 function: None,
                 entries: vec![
-                    entry("phy_set_rx_gain_table", "store", REPLACE, 1),
-                    entry("rx_init_gain", "load", None, 1),
-                    entry("rx_init_gain", "store", REPLACE, 1),
+                    entry("dev_set_rx_gain_table", "store", REPLACE, 1),
+                    entry("init_rx_gain", "load", None, 1),
+                    entry("init_rx_gain", "store", REPLACE, 1),
                 ],
             },
         ]
@@ -135,13 +135,13 @@ fn address_groups_list_each_accessing_function_by_access_and_mask() {
         super::human(&groups),
         [
             "unresolved",
-            "  phy_set_rx_gain_table (input 0, member 0) load 4B x1",
+            "  dev_set_rx_gain_table (input 0, member 0) load 4B x1",
             "0x20107094",
-            "  rx_init_gain (input 0, member 0) store 4B x1",
+            "  init_rx_gain (input 0, member 0) store 4B x1",
             "0x2010713c",
-            "  phy_set_rx_gain_table (input 0, member 0) store 4B replace 0x01fc0000 x1",
-            "  rx_init_gain (input 0, member 0) load 4B x1",
-            "  rx_init_gain (input 0, member 0) store 4B replace 0x01fc0000 x1",
+            "  dev_set_rx_gain_table (input 0, member 0) store 4B replace 0x01fc0000 x1",
+            "  init_rx_gain (input 0, member 0) load 4B x1",
+            "  init_rx_gain (input 0, member 0) store 4B replace 0x01fc0000 x1",
         ]
     );
 }
@@ -153,10 +153,10 @@ fn function_groups_list_each_accessed_word() {
     assert_eq!(
         super::human(&groups),
         [
-            "phy_set_rx_gain_table (input 0, member 0)",
+            "dev_set_rx_gain_table (input 0, member 0)",
             "  unresolved load 4B x1",
             "  0x2010713c store 4B replace 0x01fc0000 x1",
-            "rx_init_gain (input 0, member 0)",
+            "init_rx_gain (input 0, member 0)",
             "  0x20107094 store 4B x1",
             "  0x2010713c load 4B x1",
             "  0x2010713c store 4B replace 0x01fc0000 x1",

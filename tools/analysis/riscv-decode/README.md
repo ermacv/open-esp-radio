@@ -21,7 +21,7 @@ three-bit field names `x8`..`x15` (or `f8`..`f15`), a Zcmp saved-register
 field `s0`..`s7`, and rv-asm's register, the one boundary to that crate,
 enters in the `base` module. `Reg::SP`, `Reg::RA`, `Reg::A0`, `Reg::A1` and
 `constant::<N>()` are checked by the build; `get()` indexes a table of 32.
-`Extensions::ALL` is the ESP32-S31's
+`Extensions::ALL` is
 `rv32imafc_zicsr_zba_zbb_zbs_zcb_zcmp` without Zcmt; `Extensions::RV32IMAC` is the
 base with M, A and C.
 

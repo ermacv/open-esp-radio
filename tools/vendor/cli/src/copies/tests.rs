@@ -445,15 +445,15 @@ fn copies_report_actual_limits_and_keep_repeated_comparisons_separate() {
     let defaults = Cli::parse_from(["copies"]).budget;
     assert_eq!(
         defaults.max_work_units,
-        AnalysisProfile::VendorCopies.limits().work_units
+        AnalysisProfile::Copies.limits().work_units
     );
     assert_eq!(
         defaults.working_memory_mib << 20,
-        AnalysisProfile::VendorCopies.limits().working_memory_bytes
+        AnalysisProfile::Copies.limits().working_memory_bytes
     );
     assert_eq!(
         defaults.timeout_secs * 1000,
-        AnalysisProfile::VendorCopies.limits().timeout_ms
+        AnalysisProfile::Copies.limits().timeout_ms
     );
     let bytes = object(&[("f", &store(1))]);
     let report = compare(
@@ -473,7 +473,7 @@ fn copies_report_actual_limits_and_keep_repeated_comparisons_separate() {
     assert_eq!(report.analysis_resources.len(), 2);
     for (operation, rom) in report.analysis_resources.iter().zip(["rom-a", "rom-b"]) {
         assert_eq!(operation.inputs, [rom, "lib"]);
-        assert_eq!(operation.resources.profile, AnalysisProfile::VendorCopies);
+        assert_eq!(operation.resources.profile, AnalysisProfile::Copies);
         assert_eq!(
             operation.resources.limits.operation,
             OperationLimits {

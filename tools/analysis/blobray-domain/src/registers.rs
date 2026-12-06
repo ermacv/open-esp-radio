@@ -106,11 +106,13 @@ impl std::fmt::Debug for ReadSink {
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CallTarget {
-    /// The target address when the transfer resolves to one (ROM included).
+    /// The target address when the transfer resolves to one (an executable
+    /// input's included).
     pub address: Option<u32>,
     /// The defining function among the analyzed inputs, when it is one.
     pub function: Option<LibraryFunction>,
-    /// The symbol at the target (an input's or the ROM's), when one names it.
+    /// The symbol at the target (an analyzed input's or an executable
+    /// input's), when one names it.
     pub name: Option<String>,
 }
 
@@ -568,7 +570,8 @@ pub struct RegisterAccessSummary {
     /// Source-register/sink events, including both Exact and May precision.
     pub rom_signature_diagnostics: Vec<RomSignatureDiagnostic>,
     pub rom_signature_diagnostic_count: u64,
-    /// ROM diagnostics reuse the original summary pass; unavailable summaries
+    /// Diagnostics of executable inputs reuse the original summary pass;
+    /// unavailable summaries
     /// stay explicit and never become a contract audit or error.
     pub rom_signature_summary_unavailable: Vec<SignatureAuditIncomplete>,
     /// Audits that could not reach a fixed point within the existing resource bounds.

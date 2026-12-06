@@ -16,7 +16,7 @@ choosing protocol behavior belongs to the portable protocol layer.
 
 ## Choose a task
 
-Real input needs your own identified vendor artifacts.
+Real input needs your own identified binaries.
 
 | Task | Interface | Reference |
 | --- | --- | --- |
@@ -141,7 +141,7 @@ a rebuild.
 
 ```console
 cargo build --profile tools -p oer-tools-analysis-cli --bin blobray
-cargo blobray --format json register-accesses --input vendor=/path/to/lib.a --range 0x60000000:0x100000
+cargo blobray --format json register-accesses --input lib=/path/to/lib.a --range 0x60000000:0x100000
 ```
 
 `--working-memory-mib`, `--timeout-secs` and `--max-work-units` bound each
@@ -160,10 +160,10 @@ analysis; [library register accesses](cli/reference/registers-data/README.md#lib
 
 Register source publication belongs to the independent
 [register tool](../registers/generate/README.md). It consumes reviewed hardware models and
-policies, without loading an investigation or executing vendor code.
+policies, without loading an investigation or executing captured code.
 
 ```console
-cargo registers generate --chip esp32s31 --check
+cargo registers generate --chip <chip> --check
 ```
 
 The [architecture](blobray-docs/design/architecture.md), [contracts](blobray-docs/design/contracts.md)

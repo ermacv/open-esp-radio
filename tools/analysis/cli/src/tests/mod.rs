@@ -25,7 +25,7 @@ impl Inputs for Memory {
         match location {
             Location::Path(path) => Ok(Input { role, path }),
             Location::Pin { chip, id } => Err(invalid(&format!(
-                "pin {chip}/{id}: no vendor store in memory"
+                "pin {chip}/{id}: no pins' store in memory"
             ))),
         }
     }

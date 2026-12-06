@@ -1,7 +1,7 @@
 # Shared RV32 layer
 
 The `oer-analysis-riscv-*` packages are the RV32 analysis layer that two tools share:
-[Blobray](cli/README.md), which researches and compares vendor code,
+[Blobray](cli/README.md), which researches and compares captured code,
 and the stack analyzer [`oer-tools-image-stack`](../image/stack/README.md), which bounds the
 stacks of our firmware images. Both read ELF through [`oer-tools-analysis-elf`](elf/README.md),
 whose `rv32` table is the one classification of RV32 relocations.
@@ -18,7 +18,7 @@ that result with a typed reason and a report count. The operation-wide work,
 deadline, cancellation and admitted-memory limits are safeguards whose original
 errors terminate the operation. Summary catalogs retain proved, no-proof and
 local-budget outcomes; register reports count these functions and the reasons for
-unavailable ROM summaries and incomplete signature audits. See the
+unavailable summaries of executable inputs and incomplete signature audits. See the
 [limit contract](blobray-docs/design/architecture.md#question-owners).
 
 | Package | Owns |

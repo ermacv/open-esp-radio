@@ -864,7 +864,7 @@ pub fn register_accesses(
                 (
                     analyzed.rom_signature_summary_outcome,
                     &mut summary.rom_signature_summary_unavailable,
-                    "computed ROM summary unavailable within the original per-function budget",
+                    "computed summary of an executable input unavailable within the original per-function budget",
                     false,
                 ),
             ] {

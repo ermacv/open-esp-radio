@@ -216,3 +216,30 @@ fn a_stop_s_address_is_printed_as_what_owns_it() {
     );
     assert_eq!(reads(stopped(Stop::UnsetRegister { register: 10 })), None);
 }
+
+#[test]
+fn each_verdict_has_its_own_exit_code() {
+    assert_eq!(
+        [Verdict::Same, Verdict::Differs, Verdict::Stopped].map(code),
+        [0, 1, 2]
+    );
+}
+
+#[test]
+fn the_vendor_s_side_alone_is_placed_in_functions_and_each_view_under_its_label() {
+    let vendor = vec![write(1), Entry::Mark(Mark::Hold(2)), write(3)];
+    let (verdict, out) = judged(&compared(&ours_run(), &vendor, returned()));
+    assert_eq!(verdict, Verdict::Differs, "{out}");
+    assert!(
+        out.ends_with(
+            "  accesses differ at 1 (ours 2 entries, vendor 2)\n\
+             \x20          ours   write word status+0x004 = 0x00000002\n\
+             \x20          vendor write word status+0x004 = 0x00000003   in vendor_fn\n\
+             \x20 time     differs at 1 of 1 places\n\
+             \x20   after access   1, in vendor_fn\n\
+             \x20     ours   hold 1 µs\n\
+             \x20     vendor hold 2 µs\n"
+        ),
+        "{out}"
+    );
+}

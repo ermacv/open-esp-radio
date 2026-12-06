@@ -304,7 +304,7 @@ fn unanalyzable_functions_and_foreign_objects_are_reported_not_skipped() {
     assert_eq!(summary.blocked_functions, 1);
 }
 
-/// `caller`: `li a0, 0x67; li a1, 1; mv a2, a5; call phy_i2c_writeReg; ret`.
+/// `caller`: `li a0, 0x67; li a1, 1; mv a2, a5; call bus_write; ret`.
 fn calling_object() -> Vec<u8> {
     use object::write::{Object, Relocation, Symbol, SymbolSection};
     use object::{
@@ -334,7 +334,7 @@ fn calling_object() -> Vec<u8> {
         flags: SymbolFlags::None,
     });
     let callee = object.add_symbol(Symbol {
-        name: b"phy_i2c_writeReg".to_vec(),
+        name: b"bus_write".to_vec(),
         value: 0,
         size: 0,
         kind: SymbolKind::Unknown,

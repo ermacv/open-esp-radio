@@ -764,13 +764,13 @@ pub fn human(report: &Report) -> String {
 #[derive(Clone, Copy, Debug, clap::Args)]
 pub struct Budget {
     /// Wall-clock deadline of each comparison.
-    #[arg(long, default_value_t = AnalysisProfile::VendorCopies.limits().timeout_ms / 1000)]
+    #[arg(long, default_value_t = AnalysisProfile::Copies.limits().timeout_ms / 1000)]
     pub timeout_secs: u64,
     /// Algorithm working memory of each comparison.
-    #[arg(long, default_value_t = AnalysisProfile::VendorCopies.limits().working_memory_bytes >> 20)]
+    #[arg(long, default_value_t = AnalysisProfile::Copies.limits().working_memory_bytes >> 20)]
     pub working_memory_mib: u64,
     /// Work-unit budget of each comparison.
-    #[arg(long, default_value_t = AnalysisProfile::VendorCopies.limits().work_units)]
+    #[arg(long, default_value_t = AnalysisProfile::Copies.limits().work_units)]
     pub max_work_units: u64,
 }
 
@@ -782,7 +782,7 @@ impl Budget {
         limited: AnalysisLimited,
     ) -> Result<AnalysisResources> {
         Ok(AnalysisResources::new(
-            AnalysisProfile::VendorCopies,
+            AnalysisProfile::Copies,
             OperationLimits {
                 work_units: self.max_work_units,
                 working_memory_bytes: memory.observation().limit_bytes,

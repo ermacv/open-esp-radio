@@ -1,7 +1,8 @@
 //! The two planes of two views printed: the access plane's verdict with
 //! the first place the sides part, and each place of the time plane where
-//! they differ. Each side is printed under the label its caller gives; the
-//! second side's entries are placed in its functions.
+//! they differ. Each side is printed under the label its caller gives, and
+//! a side that knows the functions its entries were made in places them
+//! there.
 
 use oer_tools_test_journal::{Access, Direction, Width};
 
@@ -21,11 +22,15 @@ pub enum Verdict {
     Stopped,
 }
 
-/// One side of a comparison: its label and its view.
+/// One side of a comparison: its label, its view, and the functions its
+/// entries were made in, where it knows them: the address each run of its
+/// entries was made from, with the index of the record's entry it begins
+/// at.
 #[derive(Clone, Copy, Debug)]
 pub struct Side<'s> {
     pub label: &'s str,
     pub view: &'s [Viewed],
+    pub functions: Option<&'s [(usize, u32)]>,
 }
 
 fn access(access: &Access) -> String {
@@ -96,10 +101,22 @@ pub fn made_in<'n>(
         )
 }
 
+/// `   in <function>` of `side`'s record entry `at`, where `side` knows its
+/// functions and has an entry there.
+fn in_function<'n>(
+    side: Side<'_>,
+    names: &impl Fn(u32) -> Option<&'n str>,
+    at: Option<usize>,
+) -> String {
+    match (side.functions, at) {
+        (Some(functions), Some(at)) => format!("   in {}", made_in(names, functions, at)),
+        _ => String::new(),
+    }
+}
+
 fn accesses<'n>(
     out: &mut String,
     (first, second): (Side<'_>, Side<'_>),
-    functions: &[(usize, u32)],
     names: &impl Fn(u32) -> Option<&'n str>,
     parting: Option<Parting>,
 ) {
@@ -112,20 +129,14 @@ fn accesses<'n>(
                 "  accesses differ at {} ({} {first_count} entries, {} {second_count})\n",
                 parting.index, first.label, second.label
             ));
-            out.push_str(&format!(
-                "           {:<6} {}\n",
-                first.label,
-                viewed(parting.first.as_ref())
-            ));
-            out.push_str(&format!(
-                "           {:<6} {}{}\n",
-                second.label,
-                viewed(parting.second.as_ref()),
-                parting.second.map_or_else(String::new, |second| format!(
-                    "   in {}",
-                    made_in(names, functions, second.at)
-                ))
-            ));
+            for (side, entry) in [(first, parting.first), (second, parting.second)] {
+                out.push_str(&format!(
+                    "           {:<6} {}{}\n",
+                    side.label,
+                    viewed(entry.as_ref()),
+                    in_function(side, names, entry.map(|entry| entry.at))
+                ));
+            }
         }
     }
 }
@@ -149,11 +160,30 @@ fn entries(view: &[Viewed]) -> String {
         .join("; ")
 }
 
+/// `, in <function>` of the place after access `after`, for each side that
+/// knows its functions, in the sides' order.
+fn place_in<'n>(
+    sides: [Side<'_>; 2],
+    names: &impl Fn(u32) -> Option<&'n str>,
+    after: usize,
+) -> String {
+    sides
+        .iter()
+        .filter_map(|side| {
+            side.functions.map(|functions| {
+                format!(
+                    ", in {}",
+                    made_in(names, functions, nth_access(side.view, after))
+                )
+            })
+        })
+        .collect()
+}
+
 /// The time plane by place: each place where the sides differ, both sides.
 fn times<'n>(
     out: &mut String,
     (first, second): (Side<'_>, Side<'_>),
-    functions: &[(usize, u32)],
     names: &impl Fn(u32) -> Option<&'n str>,
 ) -> bool {
     let places = planes::time_places(first.view, second.view);
@@ -169,9 +199,9 @@ fn times<'n>(
     ));
     for place in differing {
         out.push_str(&format!(
-            "    after access {:>3}, in {}\n      {:<6} {}\n      {:<6} {}\n",
+            "    after access {:>3}{}\n      {:<6} {}\n      {:<6} {}\n",
             place.after,
-            made_in(names, functions, nth_access(second.view, place.after)),
+            place_in([first, second], names, place.after),
             first.label,
             entries(&place.first),
             second.label,
@@ -181,20 +211,18 @@ fn times<'n>(
     false
 }
 
-/// Write the two planes of `first` and `second` to `out`, the second
-/// side's entries placed in its `functions` (the address each run of its
-/// entries was made from, with the index of the entry it begins at) and
-/// named by `names`; [`Verdict::Same`] or [`Verdict::Differs`].
+/// Write the two planes of `first` and `second` to `out`, each side's
+/// entries placed in its functions where it knows them, named by `names`;
+/// [`Verdict::Same`] or [`Verdict::Differs`].
 pub fn planes<'n>(
     out: &mut String,
     first: Side<'_>,
     second: Side<'_>,
-    functions: &[(usize, u32)],
     names: &impl Fn(u32) -> Option<&'n str>,
 ) -> Verdict {
     let parting = planes::first_parting(first.view, second.view);
-    accesses(out, (first, second), functions, names, parting);
-    let same_time = times(out, (first, second), functions, names);
+    accesses(out, (first, second), names, parting);
+    let same_time = times(out, (first, second), names);
     if parting.is_some() || !same_time {
         Verdict::Differs
     } else {

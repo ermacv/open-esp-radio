@@ -61,7 +61,7 @@ fn records() -> Vec<FunctionRecord> {
         instruction(0, "lui a5, 0"),
         reference(0, "g_pm", 52, ReferenceKind::Address),
         instruction(4, "auipc ra, 0"),
-        reference(4, "pm_scale_listen_interval", 0, ReferenceKind::Call),
+        reference(4, "dev_scale_interval", 0, ReferenceKind::Call),
         instruction(8, "ret"),
     ]
 }
@@ -72,7 +72,7 @@ fn the_listing_names_each_instructions_relocated_symbols() {
         listing(&records(), None, &BTreeMap::new()),
         [
             format!("{:6x}  {:<40} g_pm+52", 0, "lui a5, 0"),
-            format!("{:6x}  {:<40} pm_scale_listen_interval", 4, "auipc ra, 0"),
+            format!("{:6x}  {:<40} dev_scale_interval", 4, "auipc ra, 0"),
             format!("{:6x}  ret", 8),
         ]
     );
@@ -162,13 +162,13 @@ fn the_listing_annotates_exact_values_and_addresses_in_hexadecimal() {
 
 #[test]
 fn a_symbol_value_is_named_with_its_addend() {
-    let symbol = match reference(0, "phy_param", 0, ReferenceKind::Address) {
+    let symbol = match reference(0, "dev_param", 0, ReferenceKind::Address) {
         FunctionRecord::Reference { target, .. } => target.symbol.clone(),
         _ => unreachable!(),
     };
     let records = vec![
         instruction(0, "lui s0, 0"),
-        reference(0, "phy_param", 0, ReferenceKind::Address),
+        reference(0, "dev_param", 0, ReferenceKind::Address),
         value(
             0,
             8,
@@ -181,7 +181,7 @@ fn a_symbol_value_is_named_with_its_addend() {
     assert_eq!(
         listing(&records, None, &BTreeMap::new()),
         [format!(
-            "{:6x}  {:<40} phy_param  # s0=phy_param+0xef",
+            "{:6x}  {:<40} dev_param  # s0=dev_param+0xef",
             0, "lui s0, 0"
         )]
     );
@@ -190,7 +190,7 @@ fn a_symbol_value_is_named_with_its_addend() {
 #[test]
 fn a_pcrel_low_value_is_named_by_its_high_target_not_the_label() {
     let FunctionRecord::Reference { target: high, .. } =
-        reference(0, "phy_param", 0, ReferenceKind::Address)
+        reference(0, "dev_param", 0, ReferenceKind::Address)
     else {
         unreachable!()
     };
@@ -219,7 +219,7 @@ fn a_pcrel_low_value_is_named_by_its_high_target_not_the_label() {
     };
     let records = vec![
         instruction(0, "auipc a5, 0"),
-        reference(0, "phy_param", 0, ReferenceKind::Address),
+        reference(0, "dev_param", 0, ReferenceKind::Address),
         instruction(4, "addi a5, a5, 0"),
         low,
         value(
@@ -234,7 +234,7 @@ fn a_pcrel_low_value_is_named_by_its_high_target_not_the_label() {
     assert_eq!(
         listing(&records, None, &BTreeMap::new())[1],
         format!(
-            "{:6x}  {:<40} .Lpcrel_hi0  # a5=phy_param+0x10",
+            "{:6x}  {:<40} .Lpcrel_hi0  # a5=dev_param+0x10",
             4, "addi a5, a5, 0"
         ),
         "the relocation column keeps its own label; the value names the HI20 target"
@@ -244,12 +244,12 @@ fn a_pcrel_low_value_is_named_by_its_high_target_not_the_label() {
 #[test]
 fn image_transfers_and_branches_are_named_from_the_function_symbols() {
     let image = ImageSymbols::new([
-        (0x2f82_6024, 0xe, "phy_get_data_sat".to_string()),
-        (0x2f82_6242, 0x108, "phy_rc_cal".to_string()),
+        (0x2f82_6024, 0xe, "dev_get_saturation".to_string()),
+        (0x2f82_6242, 0x108, "dev_range_cal".to_string()),
         (
             0x2f82_6242,
             0x108,
-            "phy_rc_cal_alias_with_longer_name".to_string(),
+            "dev_range_cal_alias_with_longer_name".to_string(),
         ),
         (0x2f82_7000, 0, "unsized".to_string()),
     ]);
@@ -288,11 +288,11 @@ fn image_transfers_and_branches_are_named_from_the_function_symbols() {
         listing(&records, Some(&image), &BTreeMap::new()),
         [
             format!(
-                "{:6x}  {:<40}  # -> phy_get_data_sat",
+                "{:6x}  {:<40}  # -> dev_get_saturation",
                 0x2f82_62ac_u64, "jal ra, -648"
             ),
             format!(
-                "{:6x}  {:<40}  # -> phy_rc_cal+0xf4",
+                "{:6x}  {:<40}  # -> dev_range_cal+0xf4",
                 0x2f82_6264_u64, "blt a4, zero, 210"
             ),
             format!(

@@ -6,7 +6,7 @@ One function identity across binaries: what a function is
 [`oer-tools-vendor-provenance`](../../vendor/provenance/README.md) (the
 registry's fingerprints and `vendor-check diff`),
 [`oer-tools-vendor-lineage`](../../vendor/lineage/README.md) (source names
-across archive revisions), the vendor command line's `copies` and
+across archive revisions), `cargo vendor-check`'s `copies` and
 `lineage`, and Blobray's `mmio-diff`
 ([`oer-tools-analysis-blobray-application`](../blobray-application)).
 

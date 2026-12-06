@@ -29,11 +29,11 @@ the call rather than truncating the inventory.
 ### Symbols and strings
 
 Two read-only commands present the inventory without extracting members or
-running external tools on vendor objects:
+running external tools on captured objects:
 
 ```console
-blobray symbols --input librftest=/path/to/librftest.a --match 'rx_*_gain'
-blobray strings --input librftest=/path/to/librftest.a --object phy_test.o
+blobray symbols --input libtest=/path/to/libtest.a --match 'rx_*_gain'
+blobray strings --input libtest=/path/to/libtest.a --object unit.o
 ```
 
 `symbols` lists every defined, named function and data symbol with its input,

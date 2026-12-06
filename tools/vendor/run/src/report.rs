@@ -75,12 +75,13 @@ pub fn case<'n>(
         Side {
             label: "ours",
             view: &compared.ours_view,
+            functions: None,
         },
         Side {
             label: "vendor",
             view: &compared.vendor_view,
+            functions: Some(&compared.vendor.labels),
         },
-        &compared.vendor.labels,
         names,
     );
     if ran { planes } else { Verdict::Stopped }

@@ -4,7 +4,7 @@ The tests of `oer-tools-analysis-cli` read RV32 objects that LLVM made, so
 that Blobray is checked against LLVM's own encodings, sections, symbols and
 relocations. Each object here was assembled by the pinned toolchain
 (`rust-toolchain.toml`) from the source beside it, which is this
-repository's own text: these are our objects, not vendor binaries. A test
+repository's own text: these are our objects, not captured binaries. A test
 finds the object by its source's text (`read_uses.rs`'s `FIXTURES`), so a
 source that changes without its object fails the test that uses it.
 
@@ -16,7 +16,7 @@ rustc --target riscv32imac-unknown-none-elf --crate-type lib --emit=obj \
   --edition=2024 -C panic=abort NAME.rs -o NAME.o
 ```
 
-and the linked ROM image:
+and the linked image `linked_rom.elf`:
 
 ```sh
 rustc --target riscv32imac-unknown-none-elf --crate-type bin --edition=2024 \
@@ -25,7 +25,7 @@ rustc --target riscv32imac-unknown-none-elf --crate-type bin --edition=2024 \
 ```
 
 `linked_alias_caller.rs` names `rom_body`'s address in `linked_rom.elf`
-(`0x40000000`); a ROM linked anew is followed by that source and its object.
+(`0x40000000`); an image linked anew is followed by that source and its object.
 
 | Object | Source | Bytes |
 |---|---|---|

@@ -244,7 +244,8 @@ impl<'a> ImageFacts<'a> {
     /// The little-endian word at `address` of an allocated section with file
     /// contents that is neither writable nor executable, such as `.rodata`,
     /// or writable and covered whole by a read-only window given to
-    /// [`ImageFacts::new`], such as ESP-IDF's flash rodata: code loaded into
+    /// [`ImageFacts::new`], such as a flash window's constants a loader maps
+    /// for reading: code loaded into
     /// RAM may hold tables the program rewrites, such as a vector table in an
     /// `AX` section.
     pub fn read_only_word(&self, address: u32) -> Option<u32> {

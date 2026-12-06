@@ -40,7 +40,7 @@ const WORD: Word = Word {
 };
 
 #[test]
-fn our_poll_keeps_its_first_read_and_counts_the_rest_as_its_wait_s_samples() {
+fn a_poll_keeps_its_first_read_and_counts_the_rest_as_its_wait_s_samples() {
     let record = [
         write(4, 1),
         Entry::Mark(Mark::Settle(20)),
@@ -99,7 +99,7 @@ fn a_poll_that_runs_out_ends_so_and_another_word_read_in_it_stays_an_access() {
 }
 
 #[test]
-fn a_settle_no_poll_ends_is_a_hold_and_so_is_the_vendor_s_delay() {
+fn a_settle_no_poll_ends_is_a_hold_and_so_is_a_taken_call() {
     let record = [
         Entry::Mark(Mark::Settle(1)),
         write(0, 1),
@@ -120,7 +120,7 @@ fn a_settle_no_poll_ends_is_a_hold_and_so_is_the_vendor_s_delay() {
 }
 
 #[test]
-fn the_vendor_s_repeats_of_a_read_are_the_samples_of_a_wait_without_a_bound() {
+fn the_machine_s_repeats_of_a_read_are_the_samples_of_a_wait_without_a_bound() {
     let record = [
         write(4, 1),
         read(8, 0x8000_0000),
@@ -231,7 +231,7 @@ fn a_mark_no_rule_places_is_kept_as_itself() {
 
 #[test]
 fn the_access_plane_parts_at_its_first_difference_and_ignores_time() {
-    let ours = view(&[
+    let first = view(&[
         write(4, 1),
         Entry::Mark(Mark::Settle(20)),
         read(8, 0),
@@ -241,14 +241,14 @@ fn the_access_plane_parts_at_its_first_difference_and_ignores_time() {
         }),
         write(4, 2),
     ]);
-    let vendor = view(&[
+    let second = view(&[
         write(4, 1),
         read(8, 0),
         Entry::Mark(Mark::Repeat),
         read(8, 0),
         write(4, 3),
     ]);
-    let parting = first_parting(&ours, &vendor).expect("the last writes differ");
+    let parting = first_parting(&first, &second).expect("the last writes differ");
     assert_eq!(parting.index, 2);
     assert_eq!(
         parting.first.map(|viewed| viewed.entry),
@@ -258,17 +258,17 @@ fn the_access_plane_parts_at_its_first_difference_and_ignores_time() {
         parting.second.map(|viewed| viewed.entry),
         Some(accessed(write(4, 3)))
     );
-    assert_eq!(first_parting(&ours, &ours), None);
+    assert_eq!(first_parting(&first, &first), None);
     // A side whose accesses end early parts where they ended.
-    let shorter = first_parting(&ours, &ours[..1]).expect("more accesses");
+    let shorter = first_parting(&first, &first[..1]).expect("more accesses");
     assert_eq!((shorter.index, shorter.second), (1, None));
     assert!(shorter.first.is_some());
 }
 
 #[test]
 fn the_time_plane_is_compared_at_each_place_and_a_wait_one_side_lacks_shifts_nothing() {
-    // Ours: a bounded wait after the command, then a hold of 1 and 2 µs.
-    let ours = view(&[
+    // The first: a bounded wait after the command, then a hold of 1 and 2 µs.
+    let first = view(&[
         write(4, 1),
         Entry::Mark(Mark::Settle(20)),
         read(8, 0),
@@ -280,16 +280,16 @@ fn the_time_plane_is_compared_at_each_place_and_a_wait_one_side_lacks_shifts_not
         write(0, 1),
         Entry::Mark(Mark::Settle(2)),
     ]);
-    // The vendor's: its read found ready at once (no wait seen), and the
+    // The second: its read found ready at once (no wait seen), and the
     // holds the other way round.
-    let vendor = view(&[
+    let second = view(&[
         write(4, 1),
         read(8, 0),
         Entry::Mark(Mark::Hold(2)),
         write(0, 1),
         Entry::Mark(Mark::Hold(1)),
     ]);
-    let places = time_places(&ours, &vendor);
+    let places = time_places(&first, &second);
     let wait = Planed::Time(Time::Wait {
         word: WORD,
         bound: Some(20),
@@ -309,8 +309,8 @@ fn the_time_plane_is_compared_at_each_place_and_a_wait_one_side_lacks_shifts_not
     assert_eq!(entries(&places[1].second), [Planed::Time(Time::Hold(1))]);
     assert!(!places[1].same());
     // The same run on both sides is the same at every place, samples aside.
-    assert!(time_places(&ours, &ours).iter().all(Place::same));
-    let mut sampled = ours.clone();
+    assert!(time_places(&first, &first).iter().all(Place::same));
+    let mut sampled = first.clone();
     sampled[2].samples = 9;
-    assert!(time_places(&ours, &sampled).iter().all(Place::same));
+    assert!(time_places(&first, &sampled).iter().all(Place::same));
 }

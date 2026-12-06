@@ -829,7 +829,7 @@ impl<'data> Elf<'data> {
     /// The defined code symbols of an executable as functions, ascending by
     /// address: its function symbols, and its global untyped symbols in an
     /// executable section outside every sized function, such as assembly
-    /// entries and the ROM's `__call_*` trampolines. Symbols at one address
+    /// entries and a linked image's `__call_*` trampolines. Symbols at one address
     /// are one function with all their names. A symbol without a size
     /// extends to the next code symbol of its section, or to the section's
     /// end. Mapping symbols (`$x`, `$d`) and local labels (`.L`) are not

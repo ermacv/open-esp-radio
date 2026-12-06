@@ -61,7 +61,7 @@ process and reports the memory addresses they access. Inputs are read once and
 identified by content, and nothing is retained.
 
 ```console
-blobray --format json register-accesses --input libphy=/path/to/libphy.a --range 0x20000000:0x9c00
+blobray --format json register-accesses --input lib=/path/to/lib.a --range 0x20000000:0x9c00
 ```
 
 Each `--input ROLE=PATH` is an archive or ELF; a function names its input by
@@ -203,7 +203,7 @@ errors. Application owns this parser; the register checker uses it too.
 
 Contracts apply to functions without a captured body and to bodies in ELF
 relocatable objects (`e_type = ET_REL`), including archive members. A body in a
-linked executable (`ET_EXEC`, including every ROM revision) receives no header
+linked executable (`ET_EXEC`, a base image among them) receives no header
 contract: its computed summary remains authoritative, and calls to it from
 libraries use that summary too. An unavailable, recursive or ambiguous linked
 summary never falls back to the header, even when the call names an alias.
@@ -251,8 +251,8 @@ register, bit mask, sink and Exact or May precision. These are observations of
 the unmodified computed flow, never errors or reasons to narrow it.
 `summary.rom_signature_diagnostic_count` counts those source-register/sink events;
 two precisions at a sink count separately. They appear in both inventory reports
-and do not change the exit status. ROM diagnostics reuse the ordinary computed
-summary pass; there is no additional ROM audit. Original summaries unavailable
+and do not change the exit status. Diagnostics of executable inputs reuse the
+ordinary computed summary pass; there is no additional audit of them. Original summaries unavailable
 within their normal budget appear in `summary.rom_signature_summary_unavailable`
 with a reason and are nonfatal. Applicable contract audits remain distinct.
 No `noreturn` facts are inferred or added.
@@ -294,7 +294,7 @@ hardware coverage or absence of register accesses.
 The independent [register tool](../../../../registers/generate/README.md)
 validates the chip model and its schema-7 policy and renders the thin PAC
 and DMA-window linker fragment. Hardware facts and their applicability live
-in the [chip register model](../../../../../chips/esp32s31/registers/README.md).
+in each chip's register model (`chips/<chip>/registers/`).
 A Blobray observation is research evidence, not an automatic hardware-source
 promotion.
 

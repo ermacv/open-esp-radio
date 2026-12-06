@@ -1,16 +1,17 @@
-//! The ROM as the evaluator's memory, laid out from its ELF by sections, as
-//! the ROM's own startup lays it: its code, its constants, and its RAM
-//! (each `.data` section's bytes copied to its RAM address, the rest of
-//! its RAM zeroed), with the tool's stack below the ROM's RAM.
+//! A base image as the evaluator's memory, laid out from its ELF by
+//! sections, as a startup that copies its data lays it: its code, its
+//! constants, and its RAM (each `.data` section's bytes copied to its RAM
+//! address, the rest of its RAM zeroed), with the tool's stack below the
+//! base image's RAM.
 //!
-//! The ROM ELF's program headers give its RAM data a file size of zero:
-//! the bytes are in the sections, whose flags do not say which are loaded
-//! (the `.data` sections carry no `ALLOC`). So each section is placed by
+//! An image whose program headers give its RAM data a file size of zero
+//! keeps the bytes in the sections, whose flags need not say which are
+//! loaded (a `.data` section may carry no `ALLOC`). So each section is placed by
 //! its name's family (the toolchain's, and the RAM families the caller
 //! gives), and every section that is not placed is named in
 //! [`Image::skipped`].
 //!
-//! The library linked over the ROM (`link`) is laid out the same way, its
+//! An archive linked over the base image (`link`) is laid out the same way, its
 //! sections at the addresses its script gave them; the evaluator refuses
 //! a layout where two files share an address.
 
@@ -19,8 +20,8 @@ use std::{collections::BTreeMap, fmt};
 use oer_tools_analysis_elf::{Elf, SectionKind, SymbolKind};
 use oer_tools_analysis_riscv_execute::{Contents, Layout, Memory, Segment};
 
-/// The tool's stack: 64 KiB, enough for a PHY function's frames (the
-/// ROM's own stacks are 8 KiB each).
+/// The tool's stack: 64 KiB, eight times a stack of 8 KiB that a base
+/// image's own code may assume.
 pub const STACK_BYTES: u32 = 0x1_0000;
 
 /// One function of a symbol table.
@@ -76,8 +77,8 @@ pub enum LoadError {
 impl fmt::Display for File {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
-            Self::Base => "the ROM",
-            Self::Linked => "the library",
+            Self::Base => "the base image",
+            Self::Linked => "the linked archive",
         })
     }
 }
@@ -109,9 +110,9 @@ impl fmt::Display for LoadError {
             },
             Self::OutsideRam { file, base, end } => write!(
                 f,
-                "{file}'s RAM {base:#010x}..{end:#010x} lies outside the internal SRAM"
+                "{file}'s RAM {base:#010x}..{end:#010x} lies outside the RAM given"
             ),
-            Self::NoRoomForStack => f.write_str("no room for the stack below the ROM's RAM"),
+            Self::NoRoomForStack => f.write_str("no room for the stack below the base image's RAM"),
             Self::Layout(Layout::Empty { base }) => {
                 write!(f, "a section of no bytes at {base:#010x}")
             }
@@ -423,7 +424,7 @@ mod tests {
             Place::ReadOnly
         ));
         assert!(matches!(
-            place(".data_phyrom", false, SectionKind::Program, &[]),
+            place(".data_shared", false, SectionKind::Program, &[]),
             Place::Ram
         ));
         assert!(matches!(

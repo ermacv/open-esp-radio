@@ -172,18 +172,18 @@ mod tests {
     }
 
     #[test]
-    fn the_rom_s_declaration_decodes_imafc_and_zicsr_and_names_zifencei() {
-        // The complete rev0 ROM's `Tag_RISCV_arch`.
-        let rom = declared("rv32i2p1_m2p0_a2p1_f2p2_c2p0_zicsr2p0_zifencei2p0");
+    fn a_versioned_declaration_decodes_imafc_and_zicsr_and_names_zifencei() {
+        // A `Tag_RISCV_arch` with every version written.
+        let base = declared("rv32i2p1_m2p0_a2p1_f2p2_c2p0_zicsr2p0_zifencei2p0");
         assert_eq!(
-            rom.set,
+            base.set,
             Extensions::M
                 .union(Extensions::A)
                 .union(Extensions::F)
                 .union(Extensions::C)
                 .union(Extensions::ZICSR)
         );
-        assert_eq!(not_decoded(&rom), [NotDecoded::Name(Name::Zifencei)]);
+        assert_eq!(not_decoded(&base), [NotDecoded::Name(Name::Zifencei)]);
     }
 
     #[test]
@@ -214,10 +214,10 @@ mod tests {
         let multiply = declared("rv32i_zmmul");
         assert_eq!(multiply.set, Extensions::NONE);
         assert_eq!(not_decoded(&multiply), [NotDecoded::Name(Name::Zmmul)]);
-        // The S31 harts' set: Zcmt and D are not decoded.
-        let harts = declared("rv32imafdc_zicsr_zifencei_zba_zbb_zbs_zcb_zcmp_zcmt");
+        // A set with D, Zifencei and Zcmt: none of the three is decoded.
+        let wide = declared("rv32imafdc_zicsr_zifencei_zba_zbb_zbs_zcb_zcmp_zcmt");
         assert_eq!(
-            not_decoded(&harts),
+            not_decoded(&wide),
             [
                 NotDecoded::Name(Name::D),
                 NotDecoded::Name(Name::Zifencei),
@@ -225,12 +225,12 @@ mod tests {
             ]
         );
         // A name outside the reader's enum is reported as written.
-        let vendor = declared("rv32imac_xespv");
-        assert_eq!(not_decoded(&vendor), [NotDecoded::Written("xespv")]);
+        let vendor = declared("rv32imac_xmadeup");
+        assert_eq!(not_decoded(&vendor), [NotDecoded::Written("xmadeup")]);
         // `zcf` without `f` is no part of the decoder's C.
         let no_float = declared("rv32ic_zcf");
         assert_eq!(not_decoded(&no_float), [NotDecoded::Name(Name::Zcf)]);
-        assert!(harts.set.contains(Extensions::ZCMP.union(Extensions::ZCB)));
+        assert!(wide.set.contains(Extensions::ZCMP.union(Extensions::ZCB)));
     }
 
     #[test]

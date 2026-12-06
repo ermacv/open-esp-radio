@@ -1,7 +1,7 @@
 //! Symbol tables and read-only strings of captured inputs.
 //!
 //! These views replace extracting archive members and running `nm` or
-//! `strings` on vendor objects: the bytes stay inside the process.
+//! `strings` on input objects: the bytes stay inside the process.
 use crate::in_process::Executable;
 use oer_tools_analysis_blobray_domain::{
     ArtifactInventory, ElfInventory, LibraryFunction, SectionRecord,
@@ -38,7 +38,7 @@ pub struct SymbolRow {
     /// `local`, `global` or `weak`.
     pub binding: String,
     pub name: String,
-    /// `ROLE[member]::name`, the form vendor provenance checks print when the
+    /// `ROLE[member]::name`, the form the provenance checks print when the
     /// input's role is the pinned artifact's id.
     pub citation: String,
 }

@@ -255,7 +255,7 @@ fn rust_names_demangle_without_their_hash() {
     assert_eq!(demangle("memcpy"), "memcpy");
 }
 
-/// The table, pinned: a changed row changes every vendor fingerprint and
+/// The table, pinned: a changed row changes every registered fingerprint and
 /// must be a deliberate change of this test and of the registered
 /// fingerprints together.
 #[test]

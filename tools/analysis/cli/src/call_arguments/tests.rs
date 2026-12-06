@@ -13,7 +13,7 @@ fn argument_values_keep_their_exact_spelling() {
             ],
         },
         ArgumentValue::Symbol {
-            name: b"phy_param".to_vec(),
+            name: b"dev_param".to_vec(),
             addend: 0xef,
         },
         ArgumentValue::Unknown,
@@ -27,7 +27,7 @@ fn argument_values_keep_their_exact_spelling() {
             "0x1",
             "arg0",
             "one-of{0x4 | 0x5}",
-            "phy_param+0xef",
+            "dev_param+0xef",
             "?",
             "?",
             "?"

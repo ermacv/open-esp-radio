@@ -2,11 +2,11 @@ use super::{MIN_STRING, matches, string_at, strings};
 
 #[test]
 fn a_pattern_without_a_star_matches_a_substring_and_a_star_globs_the_whole_name() {
-    assert!(matches("rx_gain", "phy_set_rx_gain_table"));
-    assert!(!matches("tx_gain", "phy_set_rx_gain_table"));
-    assert!(matches("phy_*_table", "phy_set_rx_gain_table"));
-    assert!(!matches("phy_*_tab", "phy_set_rx_gain_table"));
-    assert!(matches("*gain*", "rx_init_gain"));
+    assert!(matches("rx_gain", "dev_set_rx_gain_table"));
+    assert!(!matches("tx_gain", "dev_set_rx_gain_table"));
+    assert!(matches("dev_*_table", "dev_set_rx_gain_table"));
+    assert!(!matches("dev_*_tab", "dev_set_rx_gain_table"));
+    assert!(matches("*gain*", "init_rx_gain"));
     assert!(matches("*", "anything"));
     assert!(
         !matches("ab*ba", "aba"),
