@@ -1,13 +1,19 @@
 //! The D-code and the clock generator's reset on the journal of register
-//! accesses: the commands each channel makes, the codes read, the channel
-//! whose frequency is not ready, the fault at each command, and the bounds.
+//! accesses, over the analog master's model: the vendor's order of each
+//! channel's switch, reset and reads, the codes read, the channel whose
+//! frequency is not ready, the fault at each command, and the bounds.
 
-use oer_chips_esp32s31_hal::radio::phy::registers::journal::{
-    AnalogCommand, FrequencyAnswers, FrequencyReady, HostAnswers, HostEnd, HostIdle, RadioMemories,
-    channel_switches, with_hardware,
+use oer_chips_esp32s31_hal::radio::{
+    domain::PhyHardware,
+    phy::{
+        devices::{AnalogMaster, HostScript, PbusScript, PhyDevices, WifiBaseband},
+        registers::journal::{
+            FrequencyAnswers, FrequencyReady, HostIdle, JournalPlacement, RadioMemories,
+            with_hardware,
+        },
+    },
 };
-use oer_tools_test_journal::{Access, Answers, JournalLog};
-use std::vec::Vec;
+use oer_tools_test_journal::{AsWritten, JournalLog};
 
 use super::{DCODE_BOUND, PhyDcodeOutcome, RESET_CKGEN_BOUND, dcode, reset_ckgen};
 use crate::{
@@ -16,10 +22,11 @@ use crate::{
         i2c::{Address, analog_i2c},
         rfpll::{
             FREQUENCY_READY_SAMPLES, SET_TABLE_FREQUENCY_BOUND,
-            journal_tests::{COMMAND_LONGEST, OBSERVATION_BOUND, SAMPLE_PAST},
+            journal_tests::{COMMAND_LONGEST, CountedSpace, OBSERVATION_BOUND, SAMPLE_PAST},
         },
     },
     fault::PhyFault,
+    journal_runs::{Mark, Marking},
     record::{PhyRecord, Transaction, WaitSite},
 };
 
@@ -32,51 +39,179 @@ fn byte(address: Address) -> Option<u8> {
     })
 }
 
+/// The analog registers: each byte as [`byte`] gives it.
+type Bytes = CountedSpace<fn(Address, u32) -> Option<u8>>;
+
+/// The models of a run: the frequency ready as `ready` says, the analog
+/// master's hosts as `script` says over [`byte`], PBUS idle, the baseband
+/// enabled, every other word as written.
+type Devices = FrequencyAnswers<PhyDevices<AsWritten, Bytes>>;
+
+fn devices(ready: FrequencyReady, script: HostScript) -> Devices {
+    FrequencyAnswers {
+        ready,
+        rest: PhyDevices::with_analog(
+            PbusScript::Idle(HostIdle::AtFirstRead),
+            WifiBaseband::Enabled,
+            AnalogMaster::new(script, CountedSpace::new(|address, _| byte(address))),
+            AsWritten,
+        ),
+    }
+}
+
+/// The hosts idle at once.
+const AT_ONCE: HostScript = HostScript::Idle(HostIdle::AtFirstRead);
+
 struct Run {
     result: Result<PhyDcodeOutcome, PhyFault>,
     record: PhyRecord,
     micros: u32,
-    accesses: Vec<Access>,
+    log: JournalLog<Devices>,
 }
 
-fn run<A: Answers>(answers: A) -> Run {
-    let mut log = JournalLog::new(answers);
-    let memories = RadioMemories::new(&mut log, 0);
-    let counter = log.time();
-    let mut record = PhyRecord::Clean;
-    let result = with_hardware(&log, memories, |hardware| {
-        dcode::<RomShortDelay, _>(counter, hardware, &mut record, WaitSite::BasebandDcode)
-    })
-    .expect("each memory holds its block's window");
-    Run {
-        result,
-        record,
-        micros: counter.now(),
-        accesses: log.accesses(),
+impl Run {
+    fn analog(&self) -> &AnalogMaster<Bytes> {
+        &self.log.answers().rest.analog
     }
 }
 
-fn ready<A>(ready: FrequencyReady, rest: A) -> FrequencyAnswers<A> {
-    FrequencyAnswers { ready, rest }
+fn run(devices: Devices) -> Run {
+    let mut log = JournalLog::new(devices);
+    let memories = RadioMemories::new(&mut log, 0);
+    let mut record = PhyRecord::Clean;
+    let result = {
+        let log = &log;
+        with_hardware(log, memories, |hardware| {
+            dcode::<RomShortDelay, _>(log.time(), hardware, &mut record, WaitSite::BasebandDcode)
+        })
+        .expect("each memory holds its block's window")
+    };
+    Run {
+        result,
+        record,
+        micros: log.time().now(),
+        log,
+    }
 }
 
 /// The commands of one channel: the reset's four field writes, each read
 /// then written, and the two codes' reads.
 const CHANNEL_COMMANDS: usize = 10;
 
-#[test]
-fn each_channel_resets_the_clock_generator_and_reads_its_two_codes() {
+type MarkedHardware<'h, 'a> = PhyHardware<'h, JournalPlacement<'a, Devices, Mark>>;
+
+/// The bus's observation wait of a command, as an expectation writes it:
+/// the vendor's busy poll, 20 µs.
+const OBSERVATION: u64 = 20;
+
+/// The vendor's D-code over [`byte`], each frequency ready at its first
+/// sample, as the HAL's operations with literal values and the vendor's
+/// delays.
+///
+/// SOURCE: rev0 ROM `phy_dcode_cal_init` at `0x2f82_b8da`: for channels 1,
+/// 5, 10 and 14 (indices 12, 32, 57 and 84 from 2 400 MHz) the table
+/// frequency (`phy_set_chan_freq_sw_start`: the switch started, 1 µs, the
+/// clear, 10 µs; `phy_wait_freq_set_busy`: the ready read;
+/// `phy_nrx_freq_set`: the NRX's MHz), `phy_reset_ckgen` (the two D-code
+/// sources off, the clock generator's reset low then high), and the two
+/// D-codes read.
+fn vendor_dcode(counter: &Marking<'_, Devices>, hardware: &mut MarkedHardware<'_, '_>) {
+    use crate::journal_runs::{poll, settle};
     use analog_i2c::rfpll::{
         dcode_0_source_select::DCODE_0_SOURCE_SELECT, dcode_1_source_select::DCODE_1_SOURCE_SELECT,
-        dcode_ckgen_reset::DCODE_CKGEN_RESET, internal_dcode_0, internal_dcode_1,
+        dcode_ckgen_reset::DCODE_CKGEN_RESET, internal_dcode_0::INTERNAL_DCODE_0,
+        internal_dcode_1::INTERNAL_DCODE_1,
     };
-    let run = run(ready(
-        FrequencyReady::After(0),
-        HostAnswers::new(HostIdle::AtFirstRead, byte),
-    ));
-    let low = internal_dcode_0::INTERNAL_DCODE_0.extract(0b1110_1011);
-    let high = internal_dcode_1::INTERNAL_DCODE_1.extract(0b0101_0110);
-    assert!(low <= 0x3f && high <= 0x3f);
+    use oer_chips_esp32s31_hal::{
+        peripherals::analog_bus::{self, routed_field},
+        radio::phy::{
+            frequency::{
+                clear_channel_switch, configure_nrx_frequency, sample_frequency_ready,
+                start_channel_switch,
+            },
+            registers::analog_master,
+        },
+    };
+    for (label, index, mhz) in [
+        ("channel 1", 12, 2_412),
+        ("channel 5", 32, 2_432),
+        ("channel 10", 57, 2_457),
+        ("channel 14", 84, 2_484),
+    ] {
+        counter.label(label);
+        start_channel_switch(hardware, index);
+        settle(counter, 1);
+        clear_channel_switch(hardware);
+        settle(counter, 10);
+        let _ready = sample_frequency_ready(hardware);
+        configure_nrx_frequency(hardware, mhz);
+        for (written, value) in [
+            (DCODE_0_SOURCE_SELECT, 0),
+            (DCODE_1_SOURCE_SELECT, 0),
+            (DCODE_CKGEN_RESET, 0),
+            (DCODE_CKGEN_RESET, 1),
+        ] {
+            analog_bus::write_field(
+                analog_master(hardware),
+                routed_field(written)
+                    .expect("a host serves the block")
+                    .place(value)
+                    .expect("one bit"),
+                poll(counter, OBSERVATION),
+            )
+            .expect("the bus is idle");
+        }
+        for read in [INTERNAL_DCODE_0, INTERNAL_DCODE_1] {
+            let _code = analog_bus::read_field(
+                analog_master(hardware),
+                routed_field(read).expect("a host serves the block"),
+                poll(counter, OBSERVATION),
+            )
+            .expect("the bus is idle");
+        }
+    }
+}
+
+#[test]
+fn the_dcode_s_order_is_the_vendor_s() {
+    use oer_chips_esp32s31_hal::peripherals::analog_bus::model::bus_view;
+    use oer_tools_test_journal::compare_runs_by;
+    fn marked(
+        log: &mut JournalLog<Devices, Mark>,
+        body: impl FnOnce(&Marking<'_, Devices>, &mut MarkedHardware<'_, '_>),
+    ) {
+        let memories = RadioMemories::new(log, 0);
+        let log = &*log;
+        let counter = Marking::new(log);
+        with_hardware(log, memories, |hardware| body(&counter, hardware))
+            .expect("each memory holds its block's window");
+    }
+    let difference = compare_runs_by(
+        || devices(FrequencyReady::After(0), AT_ONCE),
+        bus_view,
+        |log| {
+            marked(log, |counter, hardware| {
+                // The outcome is the next test's subject; here the order.
+                let mut record = PhyRecord::Clean;
+                let _outcome = dcode::<RomShortDelay, _>(
+                    counter,
+                    hardware,
+                    &mut record,
+                    WaitSite::BasebandDcode,
+                );
+            })
+        },
+        |log| marked(log, vendor_dcode),
+    );
+    assert_eq!(difference, None);
+}
+
+#[test]
+fn each_channel_s_two_codes_are_their_six_bit_fields() {
+    let run = run(devices(FrequencyReady::After(0), AT_ONCE));
+    // The two bytes' six-bit fields, written out: 0b1110_1011 and
+    // 0b0101_0110.
+    let (low, high) = (0b10_1011, 0b01_0110);
     assert_eq!(
         run.result,
         Ok(PhyDcodeOutcome {
@@ -84,57 +219,13 @@ fn each_channel_resets_the_clock_generator_and_reads_its_two_codes() {
         })
     );
     assert_eq!(run.record, PhyRecord::Clean);
-    // Channels 1, 5, 10 and 14: their indices are MHz offsets from 2400.
-    assert_eq!(channel_switches(&run.accesses), [12, 32, 57, 84]);
-    let commands = AnalogCommand::of(&run.accesses);
-    assert_eq!(commands.len(), 4 * CHANNEL_COMMANDS);
-    // Each channel: both sources off, the reset pulsed low then high, each
-    // a read of its byte and the write of its field; then the two reads.
-    let written = |field: oer_chips_esp32s31_hal::radio::phy::i2c::Field, value| {
-        move |command: &AnalogCommand| {
-            command.address == field.address()
-                && command.written.map(|byte| field.extract(byte)) == Some(value)
-        }
-    };
-    let read = |address: Address| {
-        move |command: &AnalogCommand| command.address == address && command.written.is_none()
-    };
-    for channel in commands.chunks(CHANNEL_COMMANDS) {
-        let [
-            source_0_read,
-            source_0,
-            source_1_read,
-            source_1,
-            reset_low_read,
-            reset_low,
-            reset_high_read,
-            reset_high,
-            code_0,
-            code_1,
-        ] = channel
-        else {
-            panic!("ten commands a channel: {channel:?}");
-        };
-        assert!(read(DCODE_0_SOURCE_SELECT.address())(source_0_read));
-        assert!(written(DCODE_0_SOURCE_SELECT, 0)(source_0));
-        assert!(read(DCODE_1_SOURCE_SELECT.address())(source_1_read));
-        assert!(written(DCODE_1_SOURCE_SELECT, 0)(source_1));
-        assert!(read(DCODE_CKGEN_RESET.address())(reset_low_read));
-        assert!(written(DCODE_CKGEN_RESET, 0)(reset_low));
-        assert!(read(DCODE_CKGEN_RESET.address())(reset_high_read));
-        assert!(written(DCODE_CKGEN_RESET, 1)(reset_high));
-        assert!(read(internal_dcode_0::ADDRESS)(code_0));
-        assert!(read(internal_dcode_1::ADDRESS)(code_1));
-    }
+    assert_eq!(run.analog().commands(), 4 * CHANNEL_COMMANDS);
 }
 
 #[test]
 fn the_dcode_ends_at_the_channel_whose_frequency_is_not_ready() {
     for channel in 0..4 {
-        let run = run(ready(
-            FrequencyReady::StuckFrom(channel),
-            HostAnswers::new(HostIdle::AtFirstRead, byte),
-        ));
+        let run = run(devices(FrequencyReady::StuckFrom(channel), AT_ONCE));
         assert_eq!(run.result, Err(PhyFault::FrequencyReady), "{channel}");
         assert_eq!(
             run.record.last().map(|last| (last.site, last.transaction)),
@@ -143,7 +234,7 @@ fn the_dcode_ends_at_the_channel_whose_frequency_is_not_ready() {
         );
         // The channels before it, whole.
         assert_eq!(
-            HostEnd::of(&run.accesses).commands,
+            run.analog().commands(),
             channel * CHANNEL_COMMANDS,
             "{channel}"
         );
@@ -152,9 +243,12 @@ fn the_dcode_ends_at_the_channel_whose_frequency_is_not_ready() {
 
 #[test]
 fn the_dcode_stops_at_each_command_and_records_it() {
-    let answers = |rest| ready(FrequencyReady::After(0), rest);
+    // The question is the n-th command: the script names it by its ordinal.
     for command in 0..4 * CHANNEL_COMMANDS {
-        let run = run(answers(HostAnswers::stuck_from(command, byte)));
+        let run = run(devices(
+            FrequencyReady::After(0),
+            HostScript::StuckFrom(command),
+        ));
         assert_eq!(run.result, Err(PhyFault::AnalogBus), "{command}");
         assert!(
             matches!(
@@ -163,14 +257,8 @@ fn the_dcode_stops_at_each_command_and_records_it() {
             ),
             "{command}"
         );
-        assert_eq!(
-            HostEnd::of(&run.accesses),
-            HostEnd {
-                commands: command + 1,
-                busy_at_last_read: Some(true)
-            },
-            "{command}"
-        );
+        assert_eq!(run.analog().commands(), command + 1, "{command}");
+        assert_eq!(run.analog().busy_at_last_read(), Some(true), "{command}");
     }
 }
 
@@ -181,14 +269,13 @@ fn the_dcode_waits_at_most_its_bound() {
     // with its record.
     let mut done = 0;
     for idle in HostIdle::every_for(OBSERVATION_BOUND) {
-        let run = run(ready(
+        let run = run(devices(
             FrequencyReady::After(FREQUENCY_READY_SAMPLES - 1),
-            HostAnswers::new(idle, byte),
+            HostScript::Idle(idle),
         ));
         // A table's settles and samples a channel, and each wait of the bus,
         // past its limit by its last sample.
-        let commands =
-            HostEnd::of(&run.accesses).commands as u64 * crate::analog::i2c::COMMAND_WAITS;
+        let commands = run.analog().commands() as u64 * crate::analog::i2c::COMMAND_WAITS;
         let slack = (4 * (u64::from(FREQUENCY_READY_SAMPLES) + 2) + commands) * SAMPLE_PAST;
         assert!(
             u64::from(run.micros) <= DCODE_BOUND.as_micros() + slack,
@@ -215,65 +302,86 @@ fn the_dcode_waits_at_most_its_bound() {
 #[test]
 fn the_dcode_s_bound_is_its_longest_run_with_each_wait_at_its_longest() {
     // Each channel's frequency ready at its poll's last sample: a table
-    // frequency's bound a switch, and a command's two waits a command.
-    let run = run(ready(
+    // frequency's bound for each of the four switches the order test
+    // holds, and a command's two waits a command.
+    let run = run(devices(
         FrequencyReady::After(FREQUENCY_READY_SAMPLES - 1),
-        HostAnswers::new(HostIdle::AtFirstRead, byte),
+        AT_ONCE,
     ));
     assert!(run.result.is_ok());
-    let switches = channel_switches(&run.accesses).len() as u64;
-    let commands = AnalogCommand::of(&run.accesses).len() as u64;
-    assert_eq!((switches, commands), (4, 4 * CHANNEL_COMMANDS as u64));
+    let commands = run.analog().commands() as u64;
+    assert_eq!(commands, 4 * CHANNEL_COMMANDS as u64);
     assert_eq!(
-        switches * SET_TABLE_FREQUENCY_BOUND.as_micros() + commands * COMMAND_LONGEST,
+        4 * SET_TABLE_FREQUENCY_BOUND.as_micros() + commands * COMMAND_LONGEST,
         DCODE_BOUND.as_micros()
     );
 }
 
-#[test]
-fn the_clock_generator_reset_s_bound_is_its_commands_with_each_wait_at_its_longest() {
-    let (result, record, _, end) = reset(HostAnswers::new(HostIdle::AtFirstRead, byte));
-    assert_eq!((result, record), (Ok(()), PhyRecord::Clean));
-    assert_eq!(
-        end.commands as u64 * COMMAND_LONGEST,
-        RESET_CKGEN_BOUND.as_micros()
-    );
+/// What the reset alone ended in, as the wake runs it: its result, its
+/// record, the microseconds its counter moved, and the commands the
+/// master published.
+struct Reset {
+    result: Result<(), PhyFault>,
+    record: PhyRecord,
+    micros: u32,
+    commands: usize,
 }
 
-/// The reset alone, as the wake runs it: its result, its record, the
-/// microseconds its counter moved, and where it left the hosts.
-fn reset<A: Answers>(answers: A) -> (Result<(), PhyFault>, PhyRecord, u32, HostEnd) {
-    let mut log = JournalLog::new(answers);
+fn reset(script: HostScript) -> Reset {
+    let mut log = JournalLog::new(devices(FrequencyReady::After(0), script));
     let memories = RadioMemories::new(&mut log, 0);
-    let counter = log.time();
     let mut record = PhyRecord::Clean;
-    let result = with_hardware(&log, memories, |hardware| {
-        reset_ckgen(counter, hardware, &mut record, WaitSite::WakeClockGenerator)
-    })
-    .expect("each memory holds its block's window");
-    (result, record, counter.now(), HostEnd::of(&log.accesses()))
+    let result = {
+        let log = &log;
+        with_hardware(log, memories, |hardware| {
+            reset_ckgen(
+                log.time(),
+                hardware,
+                &mut record,
+                WaitSite::WakeClockGenerator,
+            )
+        })
+        .expect("each memory holds its block's window")
+    };
+    Reset {
+        result,
+        record,
+        micros: log.time().now(),
+        commands: log.answers().rest.analog.commands(),
+    }
+}
+
+#[test]
+fn the_clock_generator_reset_s_bound_is_its_commands_with_each_wait_at_its_longest() {
+    let run = reset(AT_ONCE);
+    assert_eq!((run.result, run.record), (Ok(()), PhyRecord::Clean));
+    assert_eq!(
+        run.commands as u64 * COMMAND_LONGEST,
+        RESET_CKGEN_BOUND.as_micros()
+    );
 }
 
 #[test]
 fn the_clock_generator_reset_ends_done_or_at_the_command_that_ran_out() {
     for idle in HostIdle::every_for(OBSERVATION_BOUND) {
-        let (result, record, micros, end) = reset(HostAnswers::new(idle, byte));
+        let run = reset(HostScript::Idle(idle));
         // Two waits a command, each past its limit by its last sample.
-        let waits = end.commands as u64 * crate::analog::i2c::COMMAND_WAITS;
+        let waits = run.commands as u64 * crate::analog::i2c::COMMAND_WAITS;
         assert!(
-            u64::from(micros) <= RESET_CKGEN_BOUND.as_micros() + waits * SAMPLE_PAST,
-            "{idle:?}: {micros} µs"
+            u64::from(run.micros) <= RESET_CKGEN_BOUND.as_micros() + waits * SAMPLE_PAST,
+            "{idle:?}: {} µs",
+            run.micros
         );
-        match result {
+        match run.result {
             Ok(()) => {
-                assert_eq!(record, PhyRecord::Clean, "{idle:?}");
-                assert_eq!(end.commands, 8, "{idle:?}");
+                assert_eq!(run.record, PhyRecord::Clean, "{idle:?}");
+                assert_eq!(run.commands, 8, "{idle:?}");
             }
             Err(fault) => {
                 assert_eq!(fault, PhyFault::AnalogBus, "{idle:?}");
                 assert!(
                     matches!(
-                        record.last().map(|last| (last.site, last.transaction)),
+                        run.record.last().map(|last| (last.site, last.transaction)),
                         Some((WaitSite::WakeClockGenerator, Transaction::AnalogBus(_)))
                     ),
                     "{idle:?}"
@@ -281,9 +389,10 @@ fn the_clock_generator_reset_ends_done_or_at_the_command_that_ran_out() {
             }
         }
     }
+    // The question is the n-th command: the script names it by its ordinal.
     for command in 0..8 {
-        let (result, _, _, end) = reset(HostAnswers::stuck_from(command, byte));
-        assert_eq!(result, Err(PhyFault::AnalogBus), "{command}");
-        assert_eq!(end.commands, command + 1, "{command}");
+        let run = reset(HostScript::StuckFrom(command));
+        assert_eq!(run.result, Err(PhyFault::AnalogBus), "{command}");
+        assert_eq!(run.commands, command + 1, "{command}");
     }
 }

@@ -536,3 +536,41 @@ comparisons check semantic state and ordered effects under modeled inputs;
 they do not establish RF quality, physical exclusion or elapsed hardware timing.
 [Tracking](src/tracking/README.md) and [RFPLL](src/tracking/rfpll/README.md)
 describe the production algorithms and their terminal obligations.
+
+## The vendor's sequence and a departure from it
+
+Every procedure follows the vendor's trace: its order tests hold the bus's
+sequence to the vendor's, to the transaction, on two journals, and hold
+nothing of the code's structure. The vendor's trace is the one sequence known
+to work on undocumented hardware. A deliberate departure changes what is
+compared, by its kind; the vendor's trace stays the reference only where the
+code follows it, and the departed part's reference is a stand record. No
+procedure departs today.
+
+| Kind | Example | The claim about the hardware | Host test | Stand |
+|---|---|---|---|---|
+| 1. The same trace | every procedure | none | two journals, the vendor's order | none |
+| 2. The same state, another trace | two fields of one byte written in one transaction | the hardware does not need the state between | the journal against our own literal expectation; a second run of the vendor's order on a second model, the models' final states compared | builds alternated (A, B, A, B, A) from a verified power cycle: the registers' snapshot after the procedure, and its outcome (the lock, the calibration's codes) |
+| 3. The same result, another algorithm | a search along a parabola in place of a sweep | the algorithm's premise (the response is unimodal) on every board, channel and temperature | a property over a family of device models: the result equals the exhaustive search written in the test, an oracle of its own; the count of measurements is at most the declared bound | first the whole curves recorded, the premise's proof; then builds alternated: the codes found and the radio's quality |
+
+- **A model cannot say that a departure is safe.** It reads as written; the
+  analog part may need the state between. The host tests of kinds 2 and 3
+  hold the code to our claim; the claim is the stand's.
+- **Kind 3 rests on "measure, decide, execute".** A faster search changes
+  "decide" alone: which point is measured next, a pure function with no bus,
+  held by the property. One measurement and the result's write stay the
+  vendor's atoms, with their trace tests. A heavy branch is therefore cut
+  into the three from its first writing, and the unit of trace equality is
+  the atom, not the procedure.
+- **Adverse models are part of a kind 3 test**: a flat response, two minima,
+  noise, a minimum at the edge. The outcome is a result or a handled error.
+  What the search does when its premise fails is decided for each case with
+  the owner; a silent return to the exhaustive search is a fallback, not
+  written without that word.
+- **A departure is recorded at its site**: its `SOURCE:` names the stand run
+  and says in one line what the vendor does. There is no list of departures.
+- **Each departure changes on-hardware behaviour** and has the owner's word
+  before its code.
+- **Its costs are said with it:** a departed procedure no longer follows a
+  vendor's update mechanically, and its premise may fail on a board the
+  stand does not hold.
