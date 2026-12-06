@@ -19,6 +19,9 @@ mod task_polls;
 #[path = "reached_cut_tests.rs"]
 mod reached_cut;
 
+#[path = "budget_sweep_tests.rs"]
+mod budget_sweep;
+
 /// Working memory of a test's analysis: no test comes near it.
 const TEST_MEMORY: u64 = 1 << 32;
 
@@ -97,6 +100,36 @@ fn analyze_within(
     let mut keep = Ledger::new(memory, control)?;
     let (dwarf, _) = crate::read_debug(&std::rc::Rc::from(elf), &mut keep, control)?;
     crate::analyze(&image, &companions, summaries, &dwarf, &mut keep, control)
+}
+
+/// A limit of work and what was spent against it.
+struct Limited {
+    spent: u64,
+    limit: u64,
+}
+
+impl RunControl for Limited {
+    fn checkpoint(&mut self, units: u64) -> Result<()> {
+        self.spent = self.spent.saturating_add(units);
+        if self.spent > self.limit {
+            return Err(Error::new(
+                ErrorCode::ResourceLimited,
+                "work budget exhausted",
+            ));
+        }
+        Ok(())
+    }
+}
+
+/// [`crate::analyze`] of `elf`, its facts and its debug information read
+/// under one limit of `limit` units: the analysis or its refusal, and the
+/// units spent. The budget sweep (`budget_sweep_tests.rs`) reaches the
+/// analysis through this alone.
+pub(crate) fn analyze_limited(elf: &[u8], limit: u64) -> (Result<Analysis>, u64) {
+    let memory = WorkingMemory::new(TEST_MEMORY).expect("the test's working memory");
+    let mut control = Limited { spent: 0, limit };
+    let analysis = analyze_within(elf, &[], &[], &memory, &mut control);
+    (analysis, control.spent)
 }
 
 /// [`crate::analyze`] without a work budget.
