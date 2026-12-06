@@ -772,65 +772,6 @@ impl PbusTableEntry {
     }
 }
 
-/// One word the frequency memory was written, read from its journal: the
-/// address the write pulse carried, and the data word and mode written
-/// before it.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct FrequencyMemoryWrite {
-    /// The memory address the pulse's control word carried.
-    pub address: crate::radio::phy::frequency::FrequencyMemoryAddress,
-    /// The data written before the pulse: its 24 bits.
-    pub data: u32,
-    /// The mode written with the data.
-    pub mode: u8,
-}
-
-impl FrequencyMemoryWrite {
-    /// The memory writes of `accesses`, in their order: each write of the
-    /// control word with its write pulse set.
-    pub fn of(accesses: &[oer_tools_test_journal::Access]) -> Vec<Self> {
-        use crate::radio::phy::frequency::FrequencyMemoryAddress;
-        use oer_tools_test_journal::Direction;
-        use pac::fe::{frequency_control as control, frequency_memory_data as memory};
-        let field = |value: u32, mask: u32| (value & mask) >> mask.trailing_zeros();
-        let pulse = |access: &&oer_tools_test_journal::Access| {
-            access.offset == control::OFFSET && access.value & control::MEMORY_WRITE_PULSE_MASK != 0
-        };
-        let written: Vec<_> = accesses
-            .iter()
-            .filter(|access| {
-                access.region == regions::fe::REGION && access.direction == Direction::Write
-            })
-            .collect();
-        written
-            .iter()
-            .enumerate()
-            .filter(|(_, access)| pulse(access))
-            .filter_map(|(at, access)| {
-                // The data word of this pulse: the last one written since
-                // the pulse before it.
-                let word = written
-                    .get(..at)?
-                    .iter()
-                    .rev()
-                    .take_while(|before| !pulse(before))
-                    .find(|before| before.offset == memory::OFFSET)?
-                    .value;
-                let address = field(access.value, control::MEMORY_ADDRESS_LOW_MASK)
-                    | (field(access.value, control::MEMORY_ADDRESS_HIGH_MASK)
-                        << control::MEMORY_ADDRESS_LOW_MASK.count_ones());
-                Some(Self {
-                    address: u16::try_from(address)
-                        .ok()
-                        .and_then(FrequencyMemoryAddress::new)?,
-                    data: field(word, memory::DATA_MASK),
-                    mode: u8::try_from(field(word, memory::MODE_MASK)).ok()?,
-                })
-            })
-            .collect()
-    }
-}
-
 /// The frequency indices the channel switches of `accesses` started, in
 /// their order: each write of the frequency control word with its switch
 /// pulse set.
@@ -853,28 +794,6 @@ pub fn channel_switches(accesses: &[oer_tools_test_journal::Access]) -> Vec<u8> 
             .ok()
         })
         .collect()
-}
-
-/// The channel index the last write of the frequency control word in
-/// `accesses` left, none without such a write.
-pub fn last_channel_index(accesses: &[oer_tools_test_journal::Access]) -> Option<u8> {
-    use oer_tools_test_journal::Direction;
-    use pac::fe::frequency_control as control;
-    accesses
-        .iter()
-        .rev()
-        .find(|access| {
-            access.region == regions::fe::REGION
-                && access.direction == Direction::Write
-                && access.offset == control::OFFSET
-        })
-        .and_then(|access| {
-            u8::try_from(
-                (access.value & control::CHANNEL_INDEX_MASK)
-                    >> control::CHANNEL_INDEX_MASK.trailing_zeros(),
-            )
-            .ok()
-        })
 }
 
 /// Whether `offset` in the FE block is one of the group-boundary words.

@@ -280,7 +280,7 @@ impl FrequencyMemoryAddress {
 /// The read mode of `phy_read_rf_freq_mem`.
 ///
 /// SOURCE: ROM_REV0_PHY_FREQUENCY_CHANNEL.
-const RF_MEMORY_READ_MODE: Bits<2> = Bits::constant::<2>();
+pub(crate) const RF_MEMORY_READ_MODE: Bits<2> = Bits::constant::<2>();
 
 /// The read mode the P-FREQ diagnostic sheet held for its reads.
 ///
