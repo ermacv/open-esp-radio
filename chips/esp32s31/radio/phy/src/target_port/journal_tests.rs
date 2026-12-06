@@ -24,7 +24,7 @@ use oer_portable_time_virtual::VirtualCounter;
 use crate::journal_runs::{self as runs, Mark, Marking};
 use crate::{PhyConfig, PhyState, RomShortDelay};
 
-/// The IQ and transmit tests' timer (they move onto [`Marking`] with
+/// The transmit tests' timer (they move onto [`Marking`] with
 /// their own migration): a timer over a run's time: each sample of its settle counter moves it
 /// a microsecond, and its waits end at once at their deadline, the time
 /// moved to it.
