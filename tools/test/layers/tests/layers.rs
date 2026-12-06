@@ -10108,6 +10108,12 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "each is one owner the preparation borrows",
     ),
     (
+        "hil/probes/esp32s31-hart-extensions/src/main.rs",
+        "unsafe_code",
+        1,
+        "the probe owns its cases' machine code and trap handler",
+    ),
+    (
         "hil/probes/esp32s31-peer-overdue/src/main.rs",
         "clippy::cast_possible_truncation",
         1,

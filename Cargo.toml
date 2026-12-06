@@ -9,6 +9,7 @@ members = [
     "hil/probes/esp32s31-rx-ring",
     "hil/probes/esp32s31-peer-overdue",
     "hil/probes/esp32s31-timer-facts",
+    "hil/probes/esp32s31-hart-extensions",
     "tools/vendor/cli",
     "tools/vendor/blobray",
     "tools/hil/cli",

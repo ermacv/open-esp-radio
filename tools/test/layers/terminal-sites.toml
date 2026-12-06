@@ -162,6 +162,14 @@ invalid-hart = "HW_PANIC_SOURCE: chips/esp32s31/facts/chip.toml [interrupts], SO
 "hil/probes/esp32s31-timer-facts/src/image.rs:crate::image::main:reset-method:reset:3" = { owner = "hil/probes/esp32s31-timer-facts", classes = ["configuration-boot", "software-invariant", "unexpected-hardware"] }
 "hil/probes/esp32s31-timer-facts/src/image.rs:crate::image::fail:terminal-reference:boot_failure:1" = { owner = "hil/probes/esp32s31-timer-facts", classes = ["configuration-boot"] }
 "hil/probes/esp32s31-timer-facts/src/image.rs:crate::image::hart1_main:terminal-entry:hart1_main:1" = { owner = "hil/probes/esp32s31-timer-facts", classes = ["configuration-boot"] }
+# hil/probes/esp32s31-hart-extensions/src/entry.rs
+"hil/probes/esp32s31-hart-extensions/src/entry.rs:crate::fail:terminal-entry:fail:1" = { owner = "hil/probes/esp32s31-hart-extensions", classes = ["configuration-boot"] }
+"hil/probes/esp32s31-hart-extensions/src/entry.rs:crate:terminal-binding:entry:1" = { owner = "hil/probes/esp32s31-hart-extensions", classes = ["rust-panic"] }
+"hil/probes/esp32s31-hart-extensions/src/entry.rs:crate::main:terminal-entry:main:1" = { owner = "hil/probes/esp32s31-hart-extensions", classes = ["configuration-boot"] }
+"hil/probes/esp32s31-hart-extensions/src/entry.rs:crate::main:reset-method:reset:1" = { owner = "hil/probes/esp32s31-hart-extensions", classes = ["configuration-boot", "software-invariant", "unexpected-hardware"] }
+"hil/probes/esp32s31-hart-extensions/src/entry.rs:crate::main:reset-method:reset:2" = { owner = "hil/probes/esp32s31-hart-extensions", classes = ["configuration-boot", "software-invariant", "unexpected-hardware"] }
+"hil/probes/esp32s31-hart-extensions/src/entry.rs:crate::main:terminal-reference:reset_binding:1" = { owner = "hil/probes/esp32s31-hart-extensions", classes = ["configuration-boot", "unexpected-hardware", "software-invariant"] }
+"hil/probes/esp32s31-hart-extensions/src/entry.rs:crate::fail:terminal-reference:boot_failure:1" = { owner = "hil/probes/esp32s31-hart-extensions", classes = ["configuration-boot"] }
 # hil/probes/esp32s31-boot-smoke/src/entry.rs
 "hil/probes/esp32s31-boot-smoke/src/entry.rs:crate::fail:terminal-entry:fail:1" = { owner = "hil/probes/esp32s31-boot-smoke", classes = ["configuration-boot"] }
 "hil/probes/esp32s31-boot-smoke/src/entry.rs:crate:terminal-binding:entry:1" = { owner = "hil/probes/esp32s31-boot-smoke", classes = ["rust-panic"] }
