@@ -59,15 +59,14 @@
 //! grow; the caller may stop the correspondence with its own error.
 
 use std::cmp::Ordering;
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-use std::hash::{Hash, Hasher};
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
 use crate::fingerprint::{Function, similarity_ppm};
 
 /// A function with its four-instruction shingles.
-type Shingled<'a, T> = (Node<'a, T>, HashSet<u64>);
+type Shingled<'a, T> = (Node<'a, T>, BTreeSet<u64>);
 
 /// Candidates kept after the shingle prefilter.
 const PREFILTER_CANDIDATES: usize = 6;
@@ -375,12 +374,6 @@ impl<T> Ord for Node<'_, T> {
     }
 }
 
-impl<T> Hash for Node<'_, T> {
-    fn hash<H: Hasher>(&self, state: &mut H) {
-        self.place.hash(state);
-    }
-}
-
 /// Whether a node has a name to pair by: an unnamed function has none.
 fn named<T: Fingerprinted>(node: &Node<'_, T>) -> bool {
     !node.function().name.is_empty()
@@ -410,11 +403,11 @@ struct Found<'a, T> {
 struct State<'a, T> {
     left: &'a [T],
     right: &'a [T],
-    left_names: HashMap<&'a str, Node<'a, T>>,
-    right_names: HashMap<&'a str, Node<'a, T>>,
+    left_names: BTreeMap<&'a str, Node<'a, T>>,
+    right_names: BTreeMap<&'a str, Node<'a, T>>,
     /// The pair of every paired left function.
     pairs: BTreeMap<Node<'a, T>, Found<'a, T>>,
-    right_paired: HashSet<Node<'a, T>>,
+    right_paired: BTreeSet<Node<'a, T>>,
 }
 
 impl<'a, T: Fingerprinted> State<'a, T> {
@@ -425,7 +418,7 @@ impl<'a, T: Fingerprinted> State<'a, T> {
             left_names: unique_names(left),
             right_names: unique_names(right),
             pairs: BTreeMap::new(),
-            right_paired: HashSet::new(),
+            right_paired: BTreeSet::new(),
         }
     }
 
@@ -551,14 +544,14 @@ impl<'a, T: Fingerprinted> State<'a, T> {
     }
 
     fn pair_exact_bodies<E>(&mut self, charge: &mut Charge<'_, E>) -> Result<(), E> {
-        let mut left_bodies: HashMap<&str, Vec<Node<'a, T>>> = HashMap::new();
+        let mut left_bodies: BTreeMap<&str, Vec<Node<'a, T>>> = BTreeMap::new();
         for node in self.unpaired_left().filter(bodied) {
             left_bodies
                 .entry(node.function().code.as_str())
                 .or_default()
                 .push(node);
         }
-        let mut right_bodies: HashMap<&str, Vec<Node<'a, T>>> = HashMap::new();
+        let mut right_bodies: BTreeMap<&str, Vec<Node<'a, T>>> = BTreeMap::new();
         for node in self.unpaired_right().filter(bodied) {
             right_bodies
                 .entry(node.function().code.as_str())
@@ -706,17 +699,17 @@ impl<'a, T: Fingerprinted> State<'a, T> {
         spend(charge, calls(self.left).saturating_add(calls(self.right)))?;
         let left_calls = Calls::new(self.left, &self.left_names);
         let right_calls = Calls::new(self.right, &self.right_names);
-        let left_to_right: HashMap<Node<'a, T>, Node<'a, T>> = self
+        let left_to_right: BTreeMap<Node<'a, T>, Node<'a, T>> = self
             .pairs
             .iter()
             .map(|(left, found)| (*left, found.right))
             .collect();
-        let right_to_left: HashMap<Node<'a, T>, Node<'a, T>> = self
+        let right_to_left: BTreeMap<Node<'a, T>, Node<'a, T>> = self
             .pairs
             .iter()
             .map(|(left, found)| (found.right, *left))
             .collect();
-        let left_paired: HashSet<Node<'a, T>> = self.pairs.keys().copied().collect();
+        let left_paired: BTreeSet<Node<'a, T>> = self.pairs.keys().copied().collect();
         let mut accepted: Vec<(Node<'a, T>, Node<'a, T>, Evidence)> = Vec::new();
         let lefts: Vec<Node<'a, T>> = self.unpaired_left().collect();
         for left in lefts {
@@ -793,8 +786,8 @@ impl<'a, T: Fingerprinted> State<'a, T> {
     fn pair_similar<E>(&mut self, policy: Policy, charge: &mut Charge<'_, E>) -> Result<(), E> {
         let rights = self.right_shingles(charge)?;
         // Best and second-best score per function, in both directions.
-        let mut best_right: HashMap<Node<'a, T>, (Node<'a, T>, u32, u32)> = HashMap::new();
-        let mut best_left: HashMap<Node<'a, T>, (Node<'a, T>, u32, u32)> = HashMap::new();
+        let mut best_right: BTreeMap<Node<'a, T>, (Node<'a, T>, u32, u32)> = BTreeMap::new();
+        let mut best_left: BTreeMap<Node<'a, T>, (Node<'a, T>, u32, u32)> = BTreeMap::new();
         let lefts: Vec<Node<'a, T>> = self.unpaired_left().filter(bodied).collect();
         for left in lefts {
             for right in Self::prefiltered(left, &rights, charge)? {
@@ -1006,13 +999,13 @@ impl<'a, T: Fingerprinted> State<'a, T> {
 
 /// The tokens of one body, counted, and how many there are.
 struct Tokens {
-    counts: HashMap<u64, usize>,
+    counts: BTreeMap<u64, usize>,
     length: usize,
 }
 
 impl Tokens {
     fn of(function: &Function) -> Self {
-        let mut counts: HashMap<u64, usize> = HashMap::new();
+        let mut counts: BTreeMap<u64, usize> = BTreeMap::new();
         for token in &function.tokens {
             let count = counts.entry(*token).or_default();
             *count = count.saturating_add(1);
@@ -1144,8 +1137,8 @@ fn anchors<L, R>(
     anchors
 }
 
-fn unique_names<T: Fingerprinted>(functions: &[T]) -> HashMap<&str, Node<'_, T>> {
-    let mut seen: HashMap<&str, Option<Node<'_, T>>> = HashMap::new();
+fn unique_names<T: Fingerprinted>(functions: &[T]) -> BTreeMap<&str, Node<'_, T>> {
+    let mut seen: BTreeMap<&str, Option<Node<'_, T>>> = BTreeMap::new();
     for node in nodes(functions).filter(named) {
         seen.entry(node.function().name.as_str())
             .and_modify(|slot| *slot = None)
@@ -1179,7 +1172,7 @@ fn comparable(left: usize, right: usize) -> bool {
         .is_some_and(|limit| large <= limit)
 }
 
-fn jaccard_ppm(left: &HashSet<u64>, right: &HashSet<u64>) -> u64 {
+fn jaccard_ppm(left: &BTreeSet<u64>, right: &BTreeSet<u64>) -> u64 {
     // In a width that holds the product. Two empty sets have no quotient,
     // and share nothing.
     let wide = |count: usize| u128::try_from(count).ok();
@@ -1193,7 +1186,7 @@ fn jaccard_ppm(left: &HashSet<u64>, right: &HashSet<u64>) -> u64 {
 
 /// Keep the best candidate and the best score among the others.
 fn record<'a, T>(
-    table: &mut HashMap<Node<'a, T>, (Node<'a, T>, u32, u32)>,
+    table: &mut BTreeMap<Node<'a, T>, (Node<'a, T>, u32, u32)>,
     key: Node<'a, T>,
     candidate: Node<'a, T>,
     score: u32,
@@ -1212,14 +1205,14 @@ fn record<'a, T>(
 /// function that calls none of them, or that none of them calls, has no
 /// entry.
 struct Calls<'a, T> {
-    callees: HashMap<Node<'a, T>, BTreeSet<Node<'a, T>>>,
-    callers: HashMap<Node<'a, T>, BTreeSet<Node<'a, T>>>,
+    callees: BTreeMap<Node<'a, T>, BTreeSet<Node<'a, T>>>,
+    callers: BTreeMap<Node<'a, T>, BTreeSet<Node<'a, T>>>,
 }
 
 impl<'a, T: Fingerprinted> Calls<'a, T> {
-    fn new(functions: &'a [T], names: &HashMap<&str, Node<'a, T>>) -> Self {
-        let mut callees: HashMap<Node<'a, T>, BTreeSet<Node<'a, T>>> = HashMap::new();
-        let mut callers: HashMap<Node<'a, T>, BTreeSet<Node<'a, T>>> = HashMap::new();
+    fn new(functions: &'a [T], names: &BTreeMap<&str, Node<'a, T>>) -> Self {
+        let mut callees: BTreeMap<Node<'a, T>, BTreeSet<Node<'a, T>>> = BTreeMap::new();
+        let mut callers: BTreeMap<Node<'a, T>, BTreeSet<Node<'a, T>>> = BTreeMap::new();
         for caller in nodes(functions) {
             for callee in &caller.function().calls {
                 if let Some(&callee) = names.get(callee.as_str()) {
@@ -1239,8 +1232,8 @@ fn expected<'a, T>(
     node: Node<'a, T>,
     this: &Calls<'a, T>,
     other: &Calls<'a, T>,
-    counterpart: &HashMap<Node<'a, T>, Node<'a, T>>,
-    other_paired: &HashSet<Node<'a, T>>,
+    counterpart: &BTreeMap<Node<'a, T>, Node<'a, T>>,
+    other_paired: &BTreeSet<Node<'a, T>>,
 ) -> Vec<(Node<'a, T>, usize)> {
     // Every candidate with the counterparts that expect it, one for each
     // relation it is expected through.
@@ -1320,7 +1313,7 @@ mod tests {
     };
     use crate::fingerprint::Function;
     use oer_tools_analysis_elf::Code;
-    use std::collections::{BTreeSet, HashSet};
+    use std::collections::BTreeSet;
     use std::convert::Infallible;
 
     /// A function of `name` in member `member` at symbol `symbol`, one
@@ -2045,7 +2038,7 @@ mod tests {
 
     #[test]
     fn the_shared_part_of_two_sets_is_held_in_parts_per_million() {
-        let set = |tokens: &[u64]| tokens.iter().copied().collect::<HashSet<u64>>();
+        let set = |tokens: &[u64]| tokens.iter().copied().collect::<BTreeSet<u64>>();
         for (left, right, expected) in [
             (&[1, 2, 3][..], &[2, 3, 4][..], 500_000),
             (&[1, 2, 3], &[1, 2, 3], 1_000_000),
