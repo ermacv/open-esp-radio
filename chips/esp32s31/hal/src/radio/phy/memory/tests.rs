@@ -115,3 +115,102 @@ fn an_entry_writes_its_boundary_then_its_data_then_its_command() {
         |hardware| expected_entry(hardware, 0x0054_01ff, 0x3b, true, false),
     );
 }
+
+/// `operation` and `expected` make the same accesses over memory of no
+/// bits and of every bit set.
+fn same_over_fills(
+    operation: impl Fn(&mut Hardware<'_, '_>),
+    expected: impl Fn(&mut Hardware<'_, '_>),
+) {
+    for fill in [0, u32::MAX] {
+        crate::radio::phy::on_journal::same_accesses(|| AsWritten, fill, &operation, &expected);
+    }
+}
+
+/// The gain entry's three data words written whole, then one fresh read
+/// of the command: its low field cleared, the index, the write bit.
+fn gain_entry(hardware: &mut Hardware<'_, '_>, [data_0, data_1, data_2]: [u32; 3], index: u8) {
+    let memory = &mut phy_blocks_mut(hardware).phy_memory;
+    memory.write_data_0(|w| {
+        w.set_value(data_0);
+    });
+    memory.write_data_1(|w| {
+        w.set_value(data_1);
+    });
+    memory.write_data_2(|w| {
+        w.set_value(data_2);
+    });
+    memory.modify_memory_command(|w| {
+        w.set_bits_0_10_opaque(oer_chips_esp32s31_pac::Bits::constant::<0>())
+            .set_memory_index(index)
+            .set_gain_write_or_pbus_command_bit_8(true);
+    });
+}
+
+#[test]
+fn a_transmit_gain_entry_writes_its_packed_words_then_its_command() {
+    // SOURCE: ROM_REV0_PHY_WRITE_GAIN_MEM; the words are the transmit
+    // encoder's packing of the fields below.
+    same_over_fills(
+        |hardware| {
+            super::program_gain_memory_entry(
+                hardware,
+                super::PhyGainMemoryEntry::transmit(
+                    0x33,
+                    0x1ab,
+                    0x2cd,
+                    0x7e,
+                    [0x101, 0x203, 0x305, 0x407],
+                    0x1abc,
+                ),
+            );
+        },
+        |hardware| gain_entry(hardware, [0xc1c0_fabc, 0x90d7_0101, 0x003f_7f95], 0x33),
+    );
+}
+
+#[test]
+fn a_receive_gain_entry_writes_its_packed_words_then_its_command() {
+    // SOURCE: ROM_REV0_PHY_WRITE_GAIN_MEM; the words are the receive
+    // encoder's packing of the fields below.
+    same_over_fills(
+        |hardware| {
+            super::program_gain_memory_entry(
+                hardware,
+                super::PhyGainMemoryEntry::generated_receive(
+                    0x44,
+                    [0x1f3, 0x0e1],
+                    [0x55, 0x66],
+                    0x1234,
+                    0x0001_f8a7,
+                    0x5,
+                    0xc4,
+                ),
+            );
+        },
+        |hardware| gain_entry(hardware, [0x999c_3234, 0xa0ae_55f9, 0x0000_007f], 0x44),
+    );
+}
+
+#[test]
+fn a_tx_cfr_entry_writes_its_word_its_index_then_pulses_the_commit() {
+    // SOURCE: BLOB_LIBPHY_PHY_SET_TX_CFR_MEM.
+    same_over_fills(
+        |hardware| super::program_tx_cfr_entry(hardware, 0xdead_beef, 0x9c),
+        |hardware| {
+            let memory = &mut phy_blocks_mut(hardware).phy_memory;
+            memory.write_data_0(|w| {
+                w.set_value(0xdead_beef);
+            });
+            memory.modify_memory_command(|w| {
+                w.set_memory_index(0x9c);
+            });
+            memory.modify_memory_command(|w| {
+                w.set_tx_cfr_commit(true);
+            });
+            memory.modify_memory_command(|w| {
+                w.set_tx_cfr_commit(false);
+            });
+        },
+    );
+}
