@@ -10,10 +10,10 @@ pub use crate::peripherals::analog_bus::model::{
 };
 
 pub use super::{
-    frequency::model::{FrequencySynthesizer, MemoryWord},
+    frequency::model::{FrequencyReadiness, FrequencySynthesizer, MemoryWord},
     iq_estimator::model::{Accumulators, Activity, Estimator, EstimatorScript, Readiness, Signal},
     memory::model::PbusTable,
-    pbus::model::{ModemEnables, Pbus, PbusScript, WifiBaseband},
+    pbus::model::{ModemEnables, Pbus, PbusScript, Published, WifiBaseband},
 };
 pub use temperature::{SensorOutput, TemperatureSensor};
 

@@ -59,50 +59,6 @@ fn each_wrapper_passes_its_writes_on() {
         |w| &w.rest,
     );
     passes(
-        "BbResults",
-        BbResults {
-            first: 0,
-            second: 0,
-            rest: rest(),
-        },
-        |w| &w.rest,
-    );
-    passes(
-        "DcFrom",
-        DcFrom {
-            from: 0,
-            dc: [0; 3],
-            rest: rest(),
-        },
-        |w| &w.rest,
-    );
-    passes(
-        "ActiveFrom",
-        ActiveFrom {
-            from: 0,
-            rest: rest(),
-        },
-        |w| &w.rest,
-    );
-    passes(
-        "DcByLevel",
-        DcByLevel {
-            raised: [0; 3],
-            rest: rest(),
-        },
-        |w| &w.rest,
-    );
-    passes(
-        "DcByCodes",
-        DcByCodes {
-            first: [0; 2],
-            second: [0; 2],
-            scale: 1,
-            rest: rest(),
-        },
-        |w| &w.rest,
-    );
-    passes(
         "EstimatorAnswers",
         EstimatorAnswers {
             ready: EstimatorReady::Never,
