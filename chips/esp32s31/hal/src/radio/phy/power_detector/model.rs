@@ -39,6 +39,9 @@ pub enum Samples {
     /// `base` and, at the read that follows `n` reads, `n` times `step`
     /// modulo `period` above it: a sample that moves with each read.
     Cycling { base: u16, step: u32, period: u32 },
+    /// The list's sample at the read that follows as many reads as its
+    /// place, its last past its end; an empty list reads zero.
+    Listed(&'static [u16]),
 }
 
 impl Samples {
@@ -50,6 +53,12 @@ impl Samples {
                 let above = earlier.wrapping_mul(step).checked_rem(period).unwrap_or(0);
                 base.wrapping_add(u16::try_from(above).unwrap_or(u16::MAX))
             }
+            Self::Listed(list) => usize::try_from(earlier)
+                .ok()
+                .and_then(|place| list.get(place))
+                .or(list.last())
+                .copied()
+                .unwrap_or(0),
         }
     }
 }

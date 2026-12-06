@@ -294,6 +294,11 @@ fn the_samples_follow_their_script() {
         }),
         [0x0f0, 0x0f0 + 37, 0x0f0 + 24, 0x0f0 + 11]
     );
+    assert_eq!(
+        samples(Samples::Listed(&[0x101, 0x102])),
+        [0x101, 0x102, 0x102, 0x102]
+    );
+    assert_eq!(samples(Samples::Listed(&[])), [0; 4]);
 }
 
 #[test]
@@ -337,4 +342,153 @@ fn a_measurement_reads_ready_and_its_comparators_as_its_script_says() {
         [0; 3].map(|_: u8| hardware.tx_dc_measurement_is_ready())
     });
     assert_eq!(ready, [false; 3]);
+}
+
+#[test]
+fn the_power_control_tone_clears_its_stop_and_scales_then_arms_its_first_path_at_the_step() {
+    // SOURCE: ROM_REV0_PHY_START_STOP_TX_TONE: the stop field cleared, the
+    // two DAC scale bytes 0, the TX gain compensation 0, the two paths'
+    // selectors' low bits, then the first path armed at the step negated
+    // with the selector's upper byte, the second path cleared. Selector
+    // 0x103 at step 40: low bits 3, upper byte 0x40, negated step 0xd8.
+    use oer_chips_esp32s31_pac::fe::tone_path_1_control as path_1;
+    same_accesses(
+        u32::MAX,
+        |hardware| hardware.configure_power_control_tone(0x103, 40),
+        |hardware| {
+            let fe = &mut phy_blocks_mut(hardware).phy_baseband_config_oracle.fe;
+            fe.modify_front_end_and_tone_stop_control(|w| {
+                w.set_bits_0_1_opaque(Bits::constant::<0>());
+            });
+            fe.modify_dac_scale_control(|w| {
+                w.set_bits_16_23_opaque(0);
+            });
+            fe.modify_dac_scale_control(|w| {
+                w.set_bits_8_15_opaque(0);
+            });
+            fe.modify_tx_gain_compensation(|w| {
+                w.set_bits_0_7_opaque(0)
+                    .set_bits_8_15_opaque(0)
+                    .set_bits_16_23_opaque(0)
+                    .set_bits_24_31_opaque(0);
+            });
+            fe.write_tx_gain_compensation_aux(|w| {
+                w.set_value(0);
+            });
+            fe.modify_tone_selector_control(|w| {
+                w.set_path_0_selector_low(Bits::constant::<3>());
+            });
+            fe.modify_tone_selector_control(|w| {
+                w.set_path_1_selector_low(Bits::constant::<0>());
+            });
+            fe.modify_tone_path_0_control(|w| {
+                w.set_selector_high(0x40)
+                    .set_bits_8_9_opaque(Bits::constant::<0>())
+                    .set_negated_step_or_attenuation(0xd8)
+                    .set_tone_enable_or_arm(crate::types::PhyTone::Armed)
+                    .set_bits_19_21_opaque(Bits::constant::<0>())
+                    .set_bits_22_23_opaque(Bits::constant::<0>())
+                    .set_txiq_polarity_image(Bits::constant::<0>());
+            });
+            fe.modify_tone_path_1_control(|w| {
+                w.set_selector_high(path_1::SelectorHigh::Cleared)
+                    .set_bits_8_9_opaque(path_1::Bits8_9Opaque::Cleared)
+                    .set_negated_step_or_attenuation(path_1::NegatedStepOrAttenuation::Cleared)
+                    .set_tone_enable_or_arm(false)
+                    .set_bits_19_27_opaque(path_1::Bits19_27Opaque::Cleared);
+            });
+        },
+    );
+}
+
+#[test]
+fn the_power_detector_s_tone_stop_disarms_both_paths_and_restores_the_scales() {
+    // SOURCE: ROM_REV0_PHY_START_STOP_TX_TONE (`phy_stop_tx_tone(1)`): both
+    // paths off, the stop field 3, then the two DAC scale bytes 0xff.
+    same_accesses(
+        0,
+        |hardware| hardware.stop_power_detector_tone(),
+        |hardware| {
+            let fe = &mut phy_blocks_mut(hardware).phy_baseband_config_oracle.fe;
+            fe.modify_tone_path_0_control(|w| {
+                w.set_tone_enable_or_arm(crate::types::PhyTone::Disarmed);
+            });
+            fe.modify_tone_path_1_control(|w| {
+                w.set_tone_enable_or_arm(false);
+            });
+            fe.modify_front_end_and_tone_stop_control(|w| {
+                w.set_bits_0_1_opaque(Bits::constant::<3>());
+            });
+            fe.modify_dac_scale_control(|w| {
+                w.set_bits_16_23_opaque(0xff);
+            });
+            fe.modify_dac_scale_control(|w| {
+                w.set_bits_8_15_opaque(0xff);
+            });
+        },
+    );
+}
+
+#[test]
+fn the_tone_s_arm_is_one_read_modify_write_of_its_bit() {
+    for tone in [
+        crate::types::PhyTone::Armed,
+        crate::types::PhyTone::Disarmed,
+    ] {
+        same_accesses(
+            0,
+            |hardware| hardware.set_power_detector_tone(tone),
+            |hardware| {
+                phy_blocks_mut(hardware)
+                    .phy_baseband_config_oracle
+                    .fe
+                    .modify_tone_path_0_control(|w| {
+                        w.set_tone_enable_or_arm(tone);
+                    });
+            },
+        );
+    }
+}
+
+#[test]
+fn the_power_detector_s_enable_clears_three_bits_sets_its_sar_and_reference_and_circuit_four() {
+    // SOURCE: ROM_REV0_PHY_POWER_DETECTOR (`phy_en_pwdet` and its
+    // `phy_pwdet_sar2_init`): bits 2, 1 and 3 of the control cleared, the
+    // SAR's mode 3 and its bit 9 cleared, the reference 0x16a, then the
+    // circuit's mode 4; `phy_txcal_debuge_mode_`: the circuit's mode 2.
+    same_accesses(
+        u32::MAX,
+        |hardware| {
+            super::configure_enabled(hardware);
+            super::configure_calibration_mode(hardware);
+        },
+        |hardware| {
+            let blocks = phy_blocks_mut(hardware);
+            let fe = &mut blocks.phy_baseband_config_oracle.fe;
+            fe.modify_power_detector_control(|w| {
+                w.set_bit_2_opaque(false);
+            });
+            fe.modify_power_detector_control(|w| {
+                w.set_bit_1_opaque(false);
+            });
+            fe.modify_power_detector_control(|w| {
+                w.set_bit_3_opaque(false);
+            });
+            fe.modify_power_detector_sar_control_status(|w| {
+                w.set_bits_12_13_opaque(Bits::constant::<3>());
+            });
+            fe.modify_power_detector_sar_control_status(|w| {
+                w.set_bit_9_opaque(false);
+            });
+            fe.write_power_detector_reference(|w| {
+                w.set_reference_code(0x016a);
+            });
+            blocks.lp_aon_clkrst.modify_rtc_sar2_pwdet_cct(|w| {
+                w.set_rtc_sar2_pwdet_cct(Bits::constant::<4>());
+            });
+            blocks.lp_aon_clkrst.modify_rtc_sar2_pwdet_cct(|w| {
+                w.set_rtc_sar2_pwdet_cct(Bits::constant::<2>());
+            });
+        },
+    );
 }
