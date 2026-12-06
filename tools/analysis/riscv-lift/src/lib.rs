@@ -385,9 +385,6 @@ impl FunctionSemantics for StructuralRiscvDecoder {
     fn interrupt_wait(&self, bytes: &[u8]) -> bool {
         RiscvDecoder.interrupt_wait(bytes)
     }
-    fn scratch_write(&self, bytes: &[u8]) -> Option<Operand> {
-        RiscvDecoder.scratch_write(bytes)
-    }
     fn branch(&self, bytes: &[u8]) -> Option<(BranchTest, Operand, Operand)> {
         RiscvDecoder.branch(bytes)
     }

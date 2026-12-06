@@ -264,13 +264,6 @@ pub fn stack_pointer() -> usize {
     value
 }
 
-/// An endless self-jump, preserving trap state for a debugger without sleeping.
-#[inline(always)]
-pub fn spin_forever() -> ! {
-    // SAFETY: the jump accesses neither memory nor stack and never returns.
-    unsafe { asm!("2: j 2b", options(noreturn, nomem, nostack)) }
-}
-
 /// Read this hart's `mcause` without accessing memory.
 #[inline(always)]
 pub fn read_mcause() -> usize {

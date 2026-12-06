@@ -243,7 +243,6 @@ fn terminal_api(name: &str) -> bool {
         "fatal_halt",
         "software_reset",
         "abort",
-        "spin_forever",
         "__oer_phy_transaction_fault",
     ]
     .contains(&name)
