@@ -10,3 +10,6 @@ readme = "README.md"
 
 [lints]
 workspace = true
+
+[package.metadata.open-radio]
+layer = "sans-io"

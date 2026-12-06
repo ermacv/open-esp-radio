@@ -12,3 +12,6 @@ oer-chips-family-registers-analog-i2c = { path = "../../registers/analog-i2c" }
 
 [lints]
 workspace = true
+
+[package.metadata.open-radio]
+layer = "sans-io"

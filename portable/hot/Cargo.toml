@@ -12,3 +12,6 @@ proc-macro = true
 
 [lints]
 workspace = true
+
+[package.metadata.open-radio]
+layer = "sans-io"

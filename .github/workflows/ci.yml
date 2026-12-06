@@ -312,6 +312,12 @@ jobs:
           jq -r --arg root "$PWD/" '.packages[]
             | (.manifest_path | rtrimstr("/Cargo.toml") | ltrimstr($root)) + " " + .name' \
             <<<"$meta" > target/mutants/workspace
+          # The sans-IO packages: each says so in its manifest,
+          # `[package.metadata.open-radio] layer = "sans-io"`.
+          jq -r --arg root "$PWD/" '.packages[]
+            | select(.metadata."open-radio".layer == "sans-io")
+            | (.manifest_path | rtrimstr("/Cargo.toml") | ltrimstr($root)) + " " + .name' \
+            <<<"$meta" > target/mutants/sans-io
           if [ "$EVENT" != pull_request ]; then
             # By hand: the package named, which must be one of the workspace.
             awk -v name="$PACKAGE" '$2 == name { print $2 }' target/mutants/workspace \
@@ -322,30 +328,14 @@ jobs:
             fi
             exit 0
           fi
-          # The sans-IO crates of docs/architecture.md, as the layers test
-          # `sans_io` names them (tools/test/layers/tests/layers.rs).
-          sans_io() {
-            case "$1" in
-              protocols/*) return 0 ;;
-              portable/mmio | portable/riscv | portable/hand-over | portable/memory | portable/waker) return 1 ;;
-              portable/*) return 0 ;;
-              chips/family/drivers/receive-list | chips/family/drivers/regi2c \
-                | chips/family/registers/analog-i2c | chips/family/boot \
-                | chips/family/radio/coex | chips/family/drivers/efuse \
-                | chips/family/facts | chips/family/radio/ieee80211/policy \
-                | chips/family/radio/modem-clock | chips/family/radio/power \
-                | chips/family/radio/phy | chips/family/drivers/system-timer) return 0 ;;
-            esac
-            return 1
-          }
           git diff "origin/$BASE...HEAD" > target/mutants/pr.diff
           changed=$(git diff --name-only "origin/$BASE...HEAD" -- '*.rs')
           : > target/mutants/packages
           while read -r directory name; do
-            if sans_io "$directory" && grep -q "^$directory/" <<<"$changed"; then
+            if grep -q "^$directory/" <<<"$changed"; then
               echo "$name" >> target/mutants/packages
             fi
-          done < target/mutants/workspace
+          done < target/mutants/sans-io
           echo "mutants: $(wc -l < target/mutants/packages) sans-IO package(s) changed"
           cat target/mutants/packages
       - name: Mutants

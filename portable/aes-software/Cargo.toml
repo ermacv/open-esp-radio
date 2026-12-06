@@ -17,3 +17,6 @@ oer-portable-crypto = { path = "../crypto", features = ["test-support"] }
 
 [lints]
 workspace = true
+
+[package.metadata.open-radio]
+layer = "sans-io"

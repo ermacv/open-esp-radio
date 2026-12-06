@@ -25,3 +25,6 @@ oer-portable-time-virtual = { path = "../../../portable/time-virtual" }
 
 [lints]
 workspace = true
+
+[package.metadata.open-radio]
+layer = "sans-io"

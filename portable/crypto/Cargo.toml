@@ -24,4 +24,5 @@ cmac = { version = "0.7.2", default-features = false }
 workspace = true
 
 [package.metadata.open-radio]
+layer = "sans-io"
 test-feature-sets = ["test-support"]

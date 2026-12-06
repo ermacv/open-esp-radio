@@ -265,28 +265,20 @@ including aliases, optional entries and target-specific entries:
   entry (`oer`), which re-exports the executors' clock;
   `embassy-time-driver` belongs to `chips/family/platform/executor`.
 
-The sans-IO safety and panic rules cover all crates under `protocols/` and
-`portable/`, except the unsafe homes `oer-portable-mmio`, `oer-portable-riscv`, `oer-portable-memory` and `oer-portable-waker`.
-They also cover the following Espressif crates: their ordinary dependency closures
-contain no PAC, HAL or mmio crate and not `oer-portable-riscv` (the ISA string's reader `oer-portable-riscv-isa` is portable data), and their roots forbid unsafe code.
-Build and development dependencies do not determine this membership.
+A crate is sans-IO when its manifest says so: `layer = "sans-io"` in
+`[package.metadata.open-radio]`. The manifests are the one list; the layer
+tests (`tools/test/layers`) and CI's `mutants` job read it, and the sans-IO
+safety and panic rules cover every crate on it. Every package under
+`protocols/`, and every one under `portable/` but the unsafe homes, declares
+it, which the layer tests check. A crate elsewhere declares it when its ordinary dependency closure contains no
+PAC, HAL or mmio crate and not `oer-portable-riscv` (the ISA string's reader
+`oer-portable-riscv-isa` is portable data) and its root forbids unsafe code;
+the layer tests check both for every crate that declares it. Build and
+development dependencies do not determine this membership.
 The workspace denies both `clippy::disallowed_methods` and
 `clippy::disallowed_macros` for every package; the root `clippy.toml` holds
 the whole catalogue for every product crate, and a sans-IO crate (testing
 packages aside) has no configuration of its own.
-
-| Package | Directory |
-| --- | --- |
-| `oer-chips-family-registers-analog-i2c` | `chips/family/registers/analog-i2c` |
-| `oer-chips-family-drivers-regi2c` | `chips/family/drivers/regi2c` |
-| `oer-chips-family-boot` | `chips/family/boot` |
-| `oer-chips-family-radio-coex` | `chips/family/radio/coex` |
-| `oer-chips-family-drivers-efuse` | `chips/family/drivers/efuse` |
-| `oer-chips-family-facts` | `chips/family/facts` |
-| `oer-chips-family-radio-ieee80211-policy` | `chips/family/radio/ieee80211/policy` |
-| `oer-chips-family-radio-modem-clock` | `chips/family/radio/modem-clock` |
-| `oer-chips-family-radio-power` | `chips/family/radio/power` |
-| `oer-chips-family-radio-phy` | `chips/family/radio/phy` |
 
 The console `oer-chips-family-drivers-usb-serial-jtag` depends transitively on mmio
 through `oer-chips-family-platform-interrupt-table`, which owns platform interrupt
