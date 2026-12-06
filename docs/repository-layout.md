@@ -8,7 +8,7 @@ README or its crate documentation covers its API.
 
 | Root | Contents |
 | --- | --- |
-| `tools/` | Host libraries and programs, grouped by domain; see [tools](../tools/README.md). Of them only `tools/test/journal`, the register journal's test support, is a dependency of a product package: the HAL takes it, optionally, under its `test-support` feature, which only tests enable ([layer tests](../tools/test/layers/README.md#test-support)). `tools/analysis` is a general-purpose analyzer of binaries: it names no vendor and no chip, and depends only on itself, `portable/`, `tools/os/` and `tools/test/journal`, but its command line, which reads the pins; what is specific to a vendor lives in `tools/vendor/` |
+| `tools/` | Host libraries and programs, grouped by domain; see [tools](../tools/README.md). Of them only `tools/test/journal`, the register journal's test support, is a dependency of a product package: the HAL takes it, optionally, under its `test-support` feature, which only tests enable ([layer tests](../tools/test/layers/README.md#test-support)). `tools/analysis` is a general-purpose analyzer of binaries: it names no vendor and no chip, and depends only on itself, `portable/`, `tools/os/` and `tools/test/journal`; what is specific to a vendor or to this repository lives in `tools/vendor/`, `cargo blobray` (`tools/vendor/blobray`) among it |
 | `portable/` | Libraries bound to no chip, no vendor, no radio and no image: values and time, formats and records, the architecture's instructions and volatile access, memory and the hand-over |
 | `protocols/` | Radio and network formats, ports, cores, runtimes, host models and the HIL protocol and agent |
 | `chips/` | The hardware layers: `family/` what every chip of the family shares, `<chip>/` one chip's register model, PAC, HAL, PHY, drivers, compositions, bootstrap and application entry (`app`) |
@@ -39,7 +39,7 @@ tools/registers/{cli, contracts, generate, model}/
 tools/repository/{checkout, command-tree, toolchain}/
 tools/regulatory/generate/
 tools/test/{journal, layers, ui-cases}/
-tools/vendor/{cli, lineage, provenance, run}/
+tools/vendor/{blobray, cli, lineage, provenance, run}/
 portable/{aes-software, bounded, clock, cooperate, crypto, diagnostics, events,
     hand-over, hot, memory, mmio, receive-keeper, riscv, riscv-isa, settle,
     sync, time, time-virtual, trace, waker, wire}/

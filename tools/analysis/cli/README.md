@@ -1,11 +1,16 @@
 # Blobray CLI: in-process operations over captured executables
 
-`oer-tools-analysis-cli` is the `blobray` command line and the JSON wire types in
-`oer_tools_analysis_cli::wire`. Every operation runs
+`oer-tools-analysis-cli` is Blobray's command line, its grammar, run and
+rendering in `oer_tools_analysis_cli::door`, and the JSON wire types in
+`oer_tools_analysis_cli::wire`. The grammar is generic over what one
+`--input` names (`door::Binding`): its own executable, `blobray-paths`, reads
+`ROLE=PATH` alone and knows no project. `cargo blobray` runs the repository's
+command, [`oer-tools-vendor-blobray`](../../vendor/blobray/README.md), which
+gives the same grammar a pinned input. Every operation runs
 in the calling process over executables given as bytes and identified by
 content: inventory, whole-library analysis and register accesses, exact data
 export and final-image target audits. Nothing is imported, stored or
-published. `cargo blobray` runs this CLI.
+published.
 
 The CLI owns arguments, file reads, JSON envelopes and human rendering.
 Whole-library field, call-argument and reference queries, inventory symbol

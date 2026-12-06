@@ -1,5 +1,5 @@
 //! The command line run in this process on inputs held in memory, as the
-//! `blobray` binary runs it on the host's files ([`HostInputs`]): the
+//! `blobray` binaries run it on the host's files: the
 //! arguments are parsed by [`Cli`], the command runs through [`run`], and
 //! a failure is rendered by [`rendered_error`].
 use super::*;
@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
     dead_code,
     reason = "each test module uses its own part of the shared fixtures"
 )]
-#[path = "../../tests/support/mod.rs"]
+#[path = "../../../tests/support/mod.rs"]
 mod support;
 
 mod callers;
@@ -17,19 +17,16 @@ mod contracts;
 mod flags;
 
 /// Inputs held in memory by path: a path that holds none is refused as the
-/// host refuses it (`ENOENT`), a pin is refused.
+/// host refuses it (`ENOENT`).
 struct Memory(BTreeMap<PathBuf, Vec<u8>>);
 
-impl Inputs for Memory {
-    fn resolve(&mut self, Binding { role, location }: Binding) -> Result<Input> {
-        match location {
-            Location::Path(path) => Ok(Input { role, path }),
-            Location::Pin { chip, id } => Err(invalid(&format!(
-                "pin {chip}/{id}: no pins' store in memory"
-            ))),
-        }
+impl Inputs<PathBinding> for Memory {
+    fn resolve(&mut self, PathBinding { role, path }: PathBinding) -> Result<Input> {
+        Ok(Input { role, path })
     }
+}
 
+impl Files for Memory {
     fn read(&mut self, path: &std::path::Path) -> Result<Vec<u8>> {
         self.0
             .get(path)
@@ -54,7 +51,9 @@ impl Output {
 
 /// `blobray ARGUMENTS` over `files`, each held at its path.
 fn blobray(arguments: &[&str], files: &[(&str, &[u8])]) -> Output {
-    match Cli::try_parse_from(std::iter::once("blobray").chain(arguments.iter().copied())) {
+    match Cli::<PathBinding>::try_parse_from(
+        std::iter::once("blobray").chain(arguments.iter().copied()),
+    ) {
         Ok(cli) => answer(cli, files),
         Err(error) => Output {
             status: error.exit_code() as u8,
@@ -65,7 +64,7 @@ fn blobray(arguments: &[&str], files: &[(&str, &[u8])]) -> Output {
 }
 
 /// The parsed command line `cli` run over `files`, each held at its path.
-fn answer(cli: Cli, files: &[(&str, &[u8])]) -> Output {
+fn answer(cli: Cli<PathBinding>, files: &[(&str, &[u8])]) -> Output {
     let mut inputs = Memory(
         files
             .iter()

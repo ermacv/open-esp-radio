@@ -9,14 +9,11 @@ publish = false
 description = "Blobray command line over its in-process operations"
 
 [[bin]]
-name = "blobray"
+name = "blobray-paths"
 path = "src/main.rs"
 
 [dependencies]
-oer-chips-family-facts = { path = "../../../chips/family/facts" }
 oer-tools-os-process = { path = "../../os/process" }
-oer-tools-os-durable = { path = "../../os/durable" }
-oer-tools-pins-artifacts = { path = "../../pins/artifacts" }
 oer-tools-analysis-riscv-decode = { path = "../riscv-decode" }
 oer-tools-analysis-riscv-lift = { path = "../riscv-lift" }
 oer-tools-analysis-blobray-application = { path = "../blobray-application" }
@@ -28,7 +25,6 @@ serde_json = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 
 [dev-dependencies]
-oer-tools-os-durable = { path = "../../os/durable", features = ["test-support"] }
 object = { workspace = true, features = ["elf", "read", "std", "write"] }
 
 [lints]

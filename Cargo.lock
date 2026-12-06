@@ -2510,16 +2510,13 @@ version = "0.1.0"
 dependencies = [
  "clap",
  "object",
- "oer-chips-family-facts",
  "oer-tools-analysis-blobray-application",
  "oer-tools-analysis-blobray-domain",
  "oer-tools-analysis-function-identity",
  "oer-tools-analysis-riscv-decode",
  "oer-tools-analysis-riscv-lift",
  "oer-tools-analysis-riscv-model",
- "oer-tools-os-durable",
  "oer-tools-os-process",
- "oer-tools-pins-artifacts",
  "serde",
  "serde_json",
 ]
@@ -3160,6 +3157,18 @@ dependencies = [
  "serde_json",
  "tempfile",
  "trybuild",
+]
+
+[[package]]
+name = "oer-tools-vendor-blobray"
+version = "0.1.0"
+dependencies = [
+ "oer-chips-family-facts",
+ "oer-tools-analysis-cli",
+ "oer-tools-analysis-riscv-model",
+ "oer-tools-os-durable",
+ "oer-tools-os-process",
+ "oer-tools-pins-artifacts",
 ]
 
 [[package]]

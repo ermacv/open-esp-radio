@@ -13,7 +13,7 @@ tools/
               the register journal (journal/): memories behind portable/mmio's hooked
               placement, the record, the device models' contract, the comparison of two runs
   analysis/   binary analysis: ELF, RV32 decoding, lifting, the program model;
-              cli/ is `blobray`
+              cli/ is Blobray's command line (`blobray-paths`)
   chip/       the supported chips' profiles and stack policy
   pins/       the vendor pins: artifacts/ reads and fetches them, cli/ is `cargo pins`
   regulatory/ `cargo regdb`: generate the regulatory domain tables from wireless-regdb
@@ -29,7 +29,8 @@ tools/
               cli/ is `cargo hil` (scenarios: hil/scenarios/)
   vendor/     the ROM and library copies, lineage, provenance and the PHY archive audit; cli/ is
               `cargo vendor-check`, run/ is `cargo vendor-run` (a vendor's functions run
-              against our procedures)
+              against our procedures), blobray/ is `cargo blobray` (Blobray over pinned
+              artifacts)
 ```
 
 A program is one package: `main.rs` and its own modules. Code moves into a

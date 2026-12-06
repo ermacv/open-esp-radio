@@ -1,0 +1,27 @@
+[package]
+name = "oer-tools-vendor-blobray"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "`cargo blobray`: Blobray's command line over this repository's files and its pinned artifacts, named by pin"
+
+[[bin]]
+name = "blobray"
+path = "src/main.rs"
+
+[dependencies]
+oer-chips-family-facts = { path = "../../../chips/family/facts" }
+oer-tools-analysis-cli = { path = "../../analysis/cli" }
+oer-tools-analysis-riscv-model = { path = "../../analysis/riscv-model" }
+oer-tools-os-durable = { path = "../../os/durable" }
+oer-tools-os-process = { path = "../../os/process" }
+oer-tools-pins-artifacts = { path = "../../pins/artifacts" }
+
+[dev-dependencies]
+oer-tools-os-durable = { path = "../../os/durable", features = ["test-support"] }
+
+[lints]
+workspace = true

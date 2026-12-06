@@ -10,6 +10,7 @@ members = [
     "hil/probes/esp32s31-peer-overdue",
     "hil/probes/esp32s31-timer-facts",
     "tools/vendor/cli",
+    "tools/vendor/blobray",
     "tools/hil/cli",
     "tools/lab/cli",
     "protocols/hil/agent",
@@ -176,6 +177,7 @@ exclude = [
 default-members = [
     "chips/esp32s31/knowledge",
     "tools/vendor/cli",
+    "tools/vendor/blobray",
     "tools/hil/cli",
     "tools/lab/cli",
     "protocols/hil/agent",
