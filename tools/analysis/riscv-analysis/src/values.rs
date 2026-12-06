@@ -2241,6 +2241,79 @@ mod tests {
         .unwrap();
         sink.0
     }
+    /// An ISA whose one instruction is `0` operations that do nothing.
+    struct Steps(usize);
+    impl FunctionDecoder for Steps {
+        fn decode(&self, _: &[u8]) -> Option<DecodedOp> {
+            unreachable!()
+        }
+        fn reference(
+            &self,
+            _: &FunctionRelocation,
+            _: &[FunctionRelocation],
+            _: u32,
+            _: &mut Work,
+        ) -> Result<NormalizedReference> {
+            unreachable!()
+        }
+    }
+    impl FunctionSemantics for Steps {
+        fn lift(&self, _: &[u8]) -> Lifted {
+            Lifted::steps_of(std::iter::repeat_n(SemanticOp::None, self.0))
+        }
+        fn value_relocation(&self, _: &FunctionRelocation, _: SemanticOp) -> ValueRelocation {
+            unreachable!()
+        }
+    }
+
+    /// The work the analysis of one instruction of `steps` steps spends.
+    fn spent(steps: usize) -> u64 {
+        let bytes = [0, 0];
+        let nodes = [Node {
+            offset: 0,
+            decoded: DecodedOp {
+                length: 2,
+                text: String::new(),
+                flow: InstructionFlow::Next,
+            },
+            conflict: false,
+        }];
+        let input = FunctionInput {
+            traps: crate::TrapSemantics::Unknown,
+            image: None,
+            section: 1,
+            extent: CodeRange {
+                start: 0,
+                length: 2,
+            },
+            bytes: &bytes,
+            relocations: &PreparedReferences::empty(),
+            data_ranges: &[],
+            jumps: &[],
+            returns: &NoSummaries,
+            call_behavior: &UnknownCallBehavior,
+        };
+        let mut work = Work::new(u64::MAX);
+        analyze(
+            &input,
+            &nodes,
+            &[],
+            &Steps(steps),
+            &mut work,
+            &mut Records::default(),
+        )
+        .unwrap();
+        work.spent()
+    }
+
+    #[test]
+    fn an_instruction_of_several_steps_is_charged_for_each_step_past_its_first() {
+        let one = spent(1);
+        for steps in [2, MAX_STEPS] {
+            assert_eq!(spent(steps) - one, steps as u64 - 1, "{steps}");
+        }
+    }
+
     #[test]
     fn expression_exhaustion_converges_to_unknown_and_stays_local() {
         let bytes = [0, 0, 1, 0, 2, 0];
