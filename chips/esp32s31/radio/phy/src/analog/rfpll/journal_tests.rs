@@ -776,6 +776,27 @@ fn vendor_direct<S: AnalogSpace>(
     counter: &crate::journal_runs::Marking<'_, Devices<S>>,
     hardware: &mut MarkedHardware<'_, '_, S>,
 ) {
+    vendor_direct_frequency(counter, hardware, [0x5c, 0xf9, 0x79, 0x05]);
+}
+
+/// The answers' blocks over a marked journal.
+pub(crate) type MarkedOver<'h, 'a, A> = oer_chips_esp32s31_hal::radio::domain::PhyHardware<
+    'h,
+    oer_chips_esp32s31_hal::radio::phy::registers::journal::JournalPlacement<
+        'a,
+        A,
+        crate::journal_runs::Mark,
+    >,
+>;
+
+/// [`vendor_direct`]'s order, the SDM's four values as `sdm` gives them
+/// (its most significant, upper and lower middle bytes and its low
+/// field), over the analog bytes of [`Synthesizer::SHORT`].
+pub(crate) fn vendor_direct_frequency<A: oer_tools_test_journal::Answers>(
+    counter: &crate::journal_runs::Marking<'_, A>,
+    hardware: &mut MarkedOver<'_, '_, A>,
+    sdm: [u8; 4],
+) {
     use crate::journal_runs::{poll, settle};
     use analog_i2c::{
         rfpll::{
@@ -798,7 +819,7 @@ fn vendor_direct<S: AnalogSpace>(
         peripherals::analog_bus::{self, routed, routed_field},
         radio::phy::registers::analog_master,
     };
-    let field = |hardware: &mut MarkedHardware<'_, '_, S>, written, value| {
+    let field = |hardware: &mut MarkedOver<'_, '_, A>, written, value| {
         analog_bus::write_field(
             analog_master(hardware),
             routed_field(written)
@@ -809,7 +830,7 @@ fn vendor_direct<S: AnalogSpace>(
         )
         .expect("the bus is idle");
     };
-    let byte = |hardware: &mut MarkedHardware<'_, '_, S>, address, value| {
+    let byte = |hardware: &mut MarkedOver<'_, '_, A>, address, value| {
         analog_bus::write_byte(
             analog_master(hardware),
             routed(address).expect("a host serves the block"),
@@ -818,7 +839,7 @@ fn vendor_direct<S: AnalogSpace>(
         )
         .expect("the bus is idle");
     };
-    let read = |hardware: &mut MarkedHardware<'_, '_, S>, read| {
+    let read = |hardware: &mut MarkedOver<'_, '_, A>, read| {
         let _byte = analog_bus::read_field(
             analog_master(hardware),
             routed_field(read).expect("a host serves the block"),
@@ -832,10 +853,11 @@ fn vendor_direct<S: AnalogSpace>(
     field(hardware, INITIAL_CONFIGURATION_LOW, 0x3f);
     counter.label("phy_write_rfpll_sdm");
     field(hardware, UPDATE_ENABLE, 0);
-    byte(hardware, most_significant_byte::ADDRESS, 0x5c);
-    byte(hardware, upper_middle_byte::ADDRESS, 0xf9);
-    byte(hardware, lower_middle_byte::ADDRESS, 0x79);
-    field(hardware, LOW, 0x05);
+    let [most, upper, lower, low] = sdm;
+    byte(hardware, most_significant_byte::ADDRESS, most);
+    byte(hardware, upper_middle_byte::ADDRESS, upper);
+    byte(hardware, lower_middle_byte::ADDRESS, lower);
+    field(hardware, LOW, low);
     field(hardware, UPDATE_ENABLE, 1);
     counter.label("phy_restart_cal");
     field(hardware, RESTART_HIGH, 0);

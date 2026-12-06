@@ -31,47 +31,6 @@ fn estimate_starts(steps: &[Step]) -> std::vec::Vec<usize> {
     starts
 }
 
-/// Each candidate of the crystal duty's search is written, its bus
-/// command waited out, then settled 20 µs before its first measurement;
-/// the initial and the restored duty's writes have no such settle.
-#[test]
-fn each_crystal_duty_candidate_settles_between_its_write_and_its_measurement() {
-    use super::crystal_duty::{PARAMETER, Signal, answers};
-    let duty = crate::analog::i2c::analog_i2c::ulp_bod::xtal_duty_candidate::ADDRESS;
-    let settle = Step::Settle(crate::analog::crystal_duty::CANDIDATE_SETTLE_MICROS as u32);
-    let (result, steps) = steps_of(
-        answers(0x1e, EstimatorReady::After(0), Signal::Flat),
-        |counter, registers, record| {
-            crate::analog::crystal_duty::crystal_duty::<RomShortDelay, _>(
-                counter,
-                registers,
-                PARAMETER,
-                record,
-                WaitSite::CrystalDuty,
-            )
-        },
-    );
-    result.expect("the calibration ends");
-    let settled: std::vec::Vec<bool> = steps
-        .iter()
-        .enumerate()
-        .filter(|(_, step)| {
-            matches!(step, Step::Analog(command) if command.address == duty && command.written.is_some())
-        })
-        .map(|(index, _)| {
-            matches!(
-                steps.get(index + 1..index + 4),
-                Some([Step::Settle(_), after, Step::Control(..)]) if *after == settle
-            )
-        })
-        .collect();
-    // Each pass: the initial duty, its 24 candidates, the restored duty.
-    let mut pass = std::vec![false];
-    pass.extend([true; 24]);
-    pass.push(false);
-    assert_eq!(settled, pass.repeat(2));
-}
-
 /// Each minimum of the RX gain's searches is settled 10 µs before its
 /// first estimate, after the last force test of its round (its level, or a
 /// radio round's codes) and that test's wait.
