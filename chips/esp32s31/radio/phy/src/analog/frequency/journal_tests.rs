@@ -937,19 +937,10 @@ fn a_cold_publication_s_order_is_the_vendor_s() {
     }
 }
 
-/// The RFPLL's short run's bytes, the publication's three snapshot bytes
-/// where it reads them, and the capacitor's high byte reading zero (made
-/// up for a test). Over a byte that holds what was written, the two
-/// initial-configuration writes after the nominal run put the same byte on
-/// the bus in either order: the nominal run's own set-up left both fields
-/// at their values already. Read as zero, each write carries its field
-/// alone, so their order shows.
+/// The RFPLL's short run's bytes, and the publication's three snapshot
+/// bytes where it reads them.
 fn cold_space() -> CountedSpace<impl Fn(Address, u32) -> Option<u8> + Copy> {
-    use analog_i2c::rfpll::capacitor_high::CAPACITOR_HIGH;
     CountedSpace::new(|address, earlier| {
-        if address == CAPACITOR_HIGH.address() {
-            return Some(0);
-        }
         snapshot(address).or_else(|| Synthesizer::SHORT.byte(address, earlier))
     })
 }
@@ -1089,6 +1080,8 @@ fn vendor_cold_initialization<S: AnalogSpace>(
     vendor_publication(counter, hardware, true);
 }
 
+// Not seen: range ↔ RFPLL on, ninth bit ↔ RFPLL off. Each pair is two fields of one byte already
+// at their values (zero, then the nominal run's own set-up): either order writes the same bytes.
 #[test]
 fn a_cold_initialization_s_order_is_the_vendor_s() {
     let difference = compare_runs_by(

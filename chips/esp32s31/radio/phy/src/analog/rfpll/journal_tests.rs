@@ -739,3 +739,166 @@ fn a_table_frequency_is_one_of_the_table_s_eighty_five() {
     assert_eq!(TableFrequency::new(2_485), None);
     assert_eq!(TableFrequency::new(5_180), None);
 }
+
+type MarkedHardware<'h, 'a, S> = oer_chips_esp32s31_hal::radio::domain::PhyHardware<
+    'h,
+    oer_chips_esp32s31_hal::radio::phy::registers::journal::JournalPlacement<
+        'a,
+        Devices<S>,
+        crate::journal_runs::Mark,
+    >,
+>;
+
+/// The bus's observation wait of a command, as an expectation writes it:
+/// the vendor's busy poll, 20 µs.
+const OBSERVATION: u64 = 20;
+
+/// The vendor's direct run of [`REQUEST`] over [`Synthesizer::SHORT`]'s
+/// bytes, as the HAL's operations with literal bytes and the vendor's
+/// delays: the SDM image of 0x985 at crystal 1 and offset 3 is
+/// `[0x05, 0x79, 0xf9, 0x5c]`; the lock is seen at its first read; the
+/// calibrated capacitor is 0x1fe; the search samples 0x1fe and 0x1fd down
+/// (two boundaries), 0x1ff up (the next is past nine bits), and programs
+/// 0x1fe, the initial code, none being accepted.
+///
+/// SOURCE: the pinned archive's `phy_set_rf_freq_offset_new` over rev0 ROM
+/// `phy_rfpll_set_freq` (the search's enable cleared, the initial
+/// configuration's high bit set and its low field 0x3f),
+/// `phy_write_rfpll_sdm` (the update off, the most significant, upper and
+/// lower middle bytes, the low field, the update on), `phy_restart_cal`
+/// (the restart's high bit cleared, its low bit cleared then set, its high
+/// bit set), `phy_wait_rfpll_cal_end` (20 µs before each lock read),
+/// `phy_read_pll_cap` (the low byte, then the ninth bit from the lock's
+/// byte) and `phy_rfpll_cap_init_cal_new` (the search's enable set; each
+/// candidate's low byte and ninth bit, 5 µs, its status; the final code,
+/// 5 µs).
+fn vendor_direct<S: AnalogSpace>(
+    counter: &crate::journal_runs::Marking<'_, Devices<S>>,
+    hardware: &mut MarkedHardware<'_, '_, S>,
+) {
+    use crate::journal_runs::{poll, settle};
+    use analog_i2c::{
+        rfpll::{
+            calibrated_capacitor_low,
+            capacitor_high::{
+                CAPACITOR_HIGH, INITIAL_CONFIGURATION_HIGH, INITIAL_CONFIGURATION_LOW,
+            },
+            capacitor_low,
+            capacitor_search_enable::CAPACITOR_SEARCH_ENABLE,
+            capacitor_search_status::CAPACITOR_SEARCH_STATUS,
+            lock_status::{CALIBRATED_CAPACITOR_HIGH, LOCK_STATUS},
+            restart_high::{RESTART_HIGH, RESTART_LOW},
+        },
+        sdm::{
+            low::LOW, lower_middle_byte, most_significant_byte, update_enable::UPDATE_ENABLE,
+            upper_middle_byte,
+        },
+    };
+    use oer_chips_esp32s31_hal::{
+        peripherals::analog_bus::{self, routed, routed_field},
+        radio::phy::registers::analog_master,
+    };
+    let field = |hardware: &mut MarkedHardware<'_, '_, S>, written, value| {
+        analog_bus::write_field(
+            analog_master(hardware),
+            routed_field(written)
+                .expect("a host serves the block")
+                .place(value)
+                .expect("within the field"),
+            poll(counter, OBSERVATION),
+        )
+        .expect("the bus is idle");
+    };
+    let byte = |hardware: &mut MarkedHardware<'_, '_, S>, address, value| {
+        analog_bus::write_byte(
+            analog_master(hardware),
+            routed(address).expect("a host serves the block"),
+            value,
+            poll(counter, OBSERVATION),
+        )
+        .expect("the bus is idle");
+    };
+    let read = |hardware: &mut MarkedHardware<'_, '_, S>, read| {
+        let _byte = analog_bus::read_field(
+            analog_master(hardware),
+            routed_field(read).expect("a host serves the block"),
+            poll(counter, OBSERVATION),
+        )
+        .expect("the bus is idle");
+    };
+    counter.label("phy_rfpll_set_freq: the initial writes");
+    field(hardware, CAPACITOR_SEARCH_ENABLE, 0);
+    field(hardware, INITIAL_CONFIGURATION_HIGH, 1);
+    field(hardware, INITIAL_CONFIGURATION_LOW, 0x3f);
+    counter.label("phy_write_rfpll_sdm");
+    field(hardware, UPDATE_ENABLE, 0);
+    byte(hardware, most_significant_byte::ADDRESS, 0x5c);
+    byte(hardware, upper_middle_byte::ADDRESS, 0xf9);
+    byte(hardware, lower_middle_byte::ADDRESS, 0x79);
+    field(hardware, LOW, 0x05);
+    field(hardware, UPDATE_ENABLE, 1);
+    counter.label("phy_restart_cal");
+    field(hardware, RESTART_HIGH, 0);
+    field(hardware, RESTART_LOW, 0);
+    field(hardware, RESTART_LOW, 1);
+    field(hardware, RESTART_HIGH, 1);
+    counter.label("phy_wait_rfpll_cal_end: 20 µs, the lock read");
+    settle(counter, 20);
+    read(hardware, LOCK_STATUS);
+    counter.label("phy_read_pll_cap: the low byte, then the ninth bit");
+    let _low = analog_bus::read_byte(
+        analog_master(hardware),
+        routed(calibrated_capacitor_low::ADDRESS).expect("a host serves the block"),
+        poll(counter, OBSERVATION),
+    )
+    .expect("the bus is idle");
+    read(hardware, CALIBRATED_CAPACITOR_HIGH);
+    counter.label("phy_rfpll_cap_init_cal_new: the search");
+    field(hardware, CAPACITOR_SEARCH_ENABLE, 1);
+    for low in [0xfe, 0xfd, 0xff] {
+        byte(hardware, capacitor_low::ADDRESS, low);
+        field(hardware, CAPACITOR_HIGH, 1);
+        settle(counter, 5);
+        read(hardware, CAPACITOR_SEARCH_STATUS);
+    }
+    counter.label("phy_rfpll_cap_init_cal_new: the final code");
+    byte(hardware, capacitor_low::ADDRESS, 0xfe);
+    field(hardware, CAPACITOR_HIGH, 1);
+    settle(counter, 5);
+}
+
+#[test]
+fn the_direct_frequency_s_order_is_the_vendor_s() {
+    use crate::journal_runs::{Mark, Marking};
+    use oer_chips_esp32s31_hal::peripherals::analog_bus::model::bus_view;
+    use oer_tools_test_journal::compare_runs_by;
+    fn marked<S: AnalogSpace>(
+        log: &mut JournalLog<Devices<S>, Mark>,
+        body: impl FnOnce(&Marking<'_, Devices<S>>, &mut MarkedHardware<'_, '_, S>),
+    ) {
+        let memories = RadioMemories::new(log, 0);
+        let log = &*log;
+        let counter = Marking::new(log);
+        with_hardware(log, memories, |hardware| body(&counter, hardware))
+            .expect("each memory holds its block's window");
+    }
+    let difference = compare_runs_by(
+        || Synthesizer::SHORT.models(AT_ONCE),
+        bus_view,
+        |log| {
+            marked(log, |counter, hardware| {
+                // The outcome is the other tests' subject; here the order.
+                let mut record = PhyRecord::Clean;
+                let _outcome = set_frequency::<RomShortDelay, _>(
+                    counter,
+                    hardware,
+                    REQUEST,
+                    &mut record,
+                    SITE,
+                );
+            })
+        },
+        |log| marked(log, vendor_direct),
+    );
+    assert_eq!(difference, None);
+}
