@@ -6,8 +6,6 @@
 use oer_chips_esp32s31_pac::tsens::ctrl;
 use oer_tools_test_journal::Read;
 
-use crate::regions;
-
 /// What the sensor's output reads (made up for a test: the code is the
 /// sensor's measure of a temperature, which no run has).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -39,11 +37,11 @@ impl TemperatureSensor {
 
     /// The answer of `read` if it reads the control word with a code
     /// scripted: the word as written, the code in its output field.
-    pub fn answer(&self, read: &Read<'_>) -> Option<u32> {
+    pub fn answer(&self, read: &Read) -> Option<u32> {
         let SensorOutput::Code(code) = self.output else {
             return None;
         };
-        if read.region != regions::lp_tsens::REGION || read.offset != ctrl::OFFSET {
+        if read.offset != ctrl::OFFSET {
             return None;
         }
         Some(

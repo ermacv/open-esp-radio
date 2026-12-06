@@ -36,8 +36,8 @@ fn devices(sar: SarScript, tx_dc: TxDcScript) -> Devices {
         WifiBaseband::Enabled,
         AsWritten,
     );
-    devices.sar = Sar::new(sar);
-    devices.tx_dc = TxDcMeasurement::new(tx_dc);
+    devices.fe.sar = Sar::new(sar);
+    devices.fe.tx_dc = TxDcMeasurement::new(tx_dc);
     devices
 }
 
@@ -224,7 +224,7 @@ fn sar_readiness(script: SarScript, triggers: usize, reads: usize) -> (Vec<bool>
         }
         seen
     });
-    (seen, log.answers().sar.conversions())
+    (seen, log.answers().fe.sar.conversions())
 }
 
 #[test]
@@ -266,7 +266,7 @@ fn a_write_that_keeps_the_trigger_set_starts_no_conversion() {
         [first, sample_ready(hardware)]
     });
     assert_eq!(seen, [false, true]);
-    assert_eq!(log.answers().sar.conversions(), 1);
+    assert_eq!(log.answers().fe.sar.conversions(), 1);
 }
 
 #[test]
@@ -282,7 +282,7 @@ fn the_samples_follow_their_script() {
         let read = on_journal(&mut log, 0, |hardware| {
             [0; 4].map(|_: u8| sample_sar(hardware))
         });
-        assert_eq!(log.answers().sar.samples(), 4);
+        assert_eq!(log.answers().fe.sar.samples(), 4);
         read
     };
     assert_eq!(samples(Samples::Constant(0x1abc)), [0x1abc; 4]);
@@ -398,7 +398,7 @@ fn a_measurement_reads_ready_and_its_comparators_as_its_script_says() {
         (before, ready, comparators)
     });
     assert_eq!(seen, (false, [false, true], [[true, false], [true, true]]));
-    assert_eq!(log.answers().tx_dc.measurements(), 1);
+    assert_eq!(log.answers().fe.tx_dc.measurements(), 1);
     let mut never = JournalLog::new(devices(
         SarScript::QUIET,
         TxDcScript {

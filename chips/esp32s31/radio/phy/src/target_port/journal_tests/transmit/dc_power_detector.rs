@@ -585,7 +585,7 @@ fn the_rows_are_searched_in_their_path() {
         let (result, record, _) = run(
             || {
                 let mut devices = powered(|_| 100);
-                devices.pbus = Pbus::with_bb_results(IDLE, Some([first, 0]));
+                devices.fe.pbus = Pbus::with_bb_results(IDLE, Some([first, 0]));
                 devices
             },
             mode,

@@ -120,7 +120,7 @@ fn a_force_test_ends_done_or_with_its_command_and_its_exhaustion() {
         let forced = on_journal(&mut log, |hardware, counter| {
             force_test(hardware, command, settle(counter))
         });
-        let pbus = &log.answers().pbus;
+        let pbus = &log.answers().fe.pbus;
         assert_eq!(pbus.commands(), 1, "{idle:?}");
         // A value of the field's nine bits is published at its point; a
         // wider one spills onto the path, as the vendor's packing does.
@@ -271,7 +271,7 @@ fn a_force_test_is_published_on_the_transaction_bit_s_rise_alone() {
         assert_eq!(force_test(hardware, second, settle(counter)), Ok(()));
     });
     assert_eq!(
-        log.answers().pbus.published(),
+        log.answers().fe.pbus.published(),
         [
             Published::at(first.point, 1),
             Published::at(second.point, 2)
@@ -282,7 +282,7 @@ fn a_force_test_is_published_on_the_transaction_bit_s_rise_alone() {
         assert!(force_test(hardware, first, settle(counter)).is_err());
         super::port(hardware).set_debug_mode(false);
     });
-    let pbus = &log.answers().pbus;
+    let pbus = &log.answers().fe.pbus;
     assert_eq!(pbus.published(), [Published::at(first.point, 1)]);
     assert!(pbus.open());
 }
@@ -315,13 +315,13 @@ fn a_force_txrx_phase_replaces_its_four_bits() {
 /// An answer that gives every nine-bit field of every word a value of its
 /// own: word `n`'s fields at bits 0, 9 and 18 read `3n + 1`, `3n + 2` and
 /// `3n + 3`.
-fn every_field_its_own(read: &oer_tools_test_journal::Read<'_>) -> u32 {
+fn every_field_its_own(read: &oer_tools_test_journal::Read) -> u32 {
     let word = u32::try_from(read.offset / 4).unwrap_or(u32::MAX);
     let field = |place: u32| word.wrapping_mul(3).wrapping_add(place) & 0x1ff;
     field(1) | field(2) << 9 | field(3) << 18
 }
 
-type Answer = fn(&oer_tools_test_journal::Read<'_>) -> u32;
+type Answer = fn(&oer_tools_test_journal::Read) -> u32;
 type Answered<'h, 'a> = PhyHardware<'h, JournalPlacement<'a, Answer, Unmarked>>;
 
 #[test]
@@ -432,7 +432,7 @@ fn each_point_reads_its_own_result_and_the_fifth_selector_one_for_both_paths() {
     use oer_tools_test_journal::Read;
     // Every word answers an image of its own: a field read from it names
     // the word and its place in it.
-    let answers = |read: &Read<'_>| {
+    let answers = |read: &Read| {
         u32::try_from(read.offset)
             .unwrap_or(u32::MAX)
             .wrapping_mul(0x9e37_79b1)

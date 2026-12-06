@@ -113,8 +113,8 @@ fn devices_with(pbus: Pbus, estimator: EstimatorScript) -> Devices {
         WifiBaseband::Enabled,
         AsWritten,
     );
-    devices.pbus = pbus;
-    devices.estimator = Estimator::new(estimator);
+    devices.fe.pbus = pbus;
+    devices.fe.estimator = Estimator::new(estimator);
     devices
 }
 
@@ -939,8 +939,8 @@ mod crystal_duty {
                 rest: AnalogAsWritten::new(0),
             },
         );
-        devices.pbus = Pbus::new(pbus);
-        devices.estimator = Estimator::new(EstimatorScript {
+        devices.fe.pbus = Pbus::new(pbus);
+        devices.fe.estimator = Estimator::new(EstimatorScript {
             signal: power.signal(),
             ..script(ready, 0)
         });
@@ -1500,8 +1500,8 @@ mod bounds {
         });
         Timed {
             result,
-            ready_reads: u64::from(log.answers().estimator.ready_reads()),
-            force_tests: log.answers().pbus.commands() as u64,
+            ready_reads: u64::from(log.answers().fe.estimator.ready_reads()),
+            force_tests: log.answers().fe.pbus.commands() as u64,
             micros,
         }
     }

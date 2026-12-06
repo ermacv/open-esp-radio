@@ -537,7 +537,7 @@ fn dcode_parent_proof_runs_the_dcode_whole_and_records_its_fault() {
             ),
             AsWritten,
         );
-        devices.frequency = FrequencySynthesizer::with_readiness(0, ready);
+        devices.fe.frequency = FrequencySynthesizer::with_readiness(0, ready);
         let mut log = oer_tools_test_journal::JournalLog::new(devices);
         let memories = RadioMemories::new(&mut log, 0);
         let counter = log.time();

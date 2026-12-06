@@ -349,7 +349,7 @@ mod tx_power {
             let (result, record) = run(
                 || {
                     let mut devices = models(mode, Conversion::After(0), IDLE);
-                    devices.frequency =
+                    devices.fe.frequency =
                         FrequencySynthesizer::with_readiness(0, FrequencyReadiness::Never);
                     devices
                 },

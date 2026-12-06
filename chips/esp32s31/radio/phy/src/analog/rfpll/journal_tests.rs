@@ -180,7 +180,7 @@ pub(crate) fn models<S: AnalogSpace>(script: HostScript, space: S) -> Devices<S>
 
 /// `devices` with the table frequency ready as `readiness` says.
 fn ready_as<S: AnalogSpace>(mut devices: Devices<S>, readiness: FrequencyReadiness) -> Devices<S> {
-    devices.frequency = FrequencySynthesizer::with_readiness(0, readiness);
+    devices.fe.frequency = FrequencySynthesizer::with_readiness(0, readiness);
     devices
 }
 

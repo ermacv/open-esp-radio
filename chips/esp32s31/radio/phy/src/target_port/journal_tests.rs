@@ -174,7 +174,7 @@ fn frequency_ready(ready: FrequencyReadiness) -> Devices {
 
 /// `devices` with the synthesizer ready as `ready` says.
 fn with_frequency(mut devices: Devices, ready: FrequencyReadiness) -> Devices {
-    devices.frequency = FrequencySynthesizer::with_readiness(0, ready);
+    devices.fe.frequency = FrequencySynthesizer::with_readiness(0, ready);
     devices
 }
 
@@ -439,7 +439,7 @@ fn the_wake_restores_the_state_s_channel() {
     wake(&mut log);
     let channel = PhyState::new(PhyConfig::esp32s31_default()).current_wifi_channel();
     assert_eq!(
-        log.answers().frequency.channel_index(),
+        log.answers().fe.frequency.channel_index(),
         Some(crate::analog::frequency::phy_frequency_channel_index(
             channel
         ))

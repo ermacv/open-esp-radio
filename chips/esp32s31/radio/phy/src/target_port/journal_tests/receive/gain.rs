@@ -129,7 +129,7 @@ fn faulty(receiver: Receiver, fault: Fault) -> Devices {
         accumulators: Accumulators::Constant(receiver.accumulators()),
         signal: Signal::Constant([0; 4]),
     });
-    devices.frequency = FrequencySynthesizer::with_readiness(
+    devices.fe.frequency = FrequencySynthesizer::with_readiness(
         0,
         match fault {
             Fault::Frequency(ready) => ready,
@@ -137,7 +137,7 @@ fn faulty(receiver: Receiver, fault: Fault) -> Devices {
         },
     );
     match fault {
-        Fault::Pbus(stuck) => devices.pbus = Pbus::new(PbusScript::StuckFrom(stuck)),
+        Fault::Pbus(stuck) => devices.fe.pbus = Pbus::new(PbusScript::StuckFrom(stuck)),
         Fault::Analog(stuck) => {
             devices.analog =
                 AnalogMaster::new(HostScript::StuckFrom(stuck), AnalogAsWritten::new(0));
@@ -152,7 +152,7 @@ fn faulty(receiver: Receiver, fault: Fault) -> Devices {
             );
         }
         Fault::Results(results) => {
-            devices.pbus =
+            devices.fe.pbus =
                 Pbus::with_bb_results(PbusScript::Idle(HostIdle::AtFirstRead), Some(results));
         }
         Fault::None | Fault::Estimator(_) | Fault::Frequency(_) => {}
@@ -885,15 +885,15 @@ fn alone(
     let ((result, left), record) = marked(&mut log, |counter, hardware, record| {
         procedure(counter, hardware, record, WHOLE, UNSET)
     });
-    (result, left, record, log.answers().pbus.published())
+    (result, left, record, log.answers().fe.pbus.published())
 }
 
 /// The models with the estimator's accumulators as `accumulators` say,
 /// and PBUS's BB group's results as `results` (none: as written).
 fn measuring(accumulators: Accumulators, results: Option<[u16; 2]>) -> Devices {
     let mut devices = models(Receiver::Quiet);
-    devices.pbus = Pbus::with_bb_results(PbusScript::Idle(HostIdle::AtFirstRead), results);
-    devices.estimator = Estimator::new(EstimatorScript {
+    devices.fe.pbus = Pbus::with_bb_results(PbusScript::Idle(HostIdle::AtFirstRead), results);
+    devices.fe.estimator = Estimator::new(EstimatorScript {
         ready: Readiness::After(0),
         activity: Activity::First(0),
         accumulators,
@@ -979,7 +979,7 @@ fn a_radio_minimum_without_an_estimate_answers_the_last_measurement() {
     // estimates.
     let first_radio = 2 * (11 + 1);
     let mut devices = measuring(Accumulators::Constant(radio_i(4)), None);
-    devices.estimator = Estimator::new(EstimatorScript {
+    devices.fe.estimator = Estimator::new(EstimatorScript {
         ready: Readiness::After(1),
         activity: Activity::FromEstimate(first_radio + 1),
         accumulators: Accumulators::Constant(radio_i(4)),
@@ -1154,7 +1154,7 @@ fn observed<T>(
         )
         .map(|_| ())
     });
-    (result, kept, log.answers().estimator.estimates())
+    (result, kept, log.answers().fe.estimator.estimates())
 }
 
 /// The observer is told each phase's edges: its start, and its completion
@@ -1364,7 +1364,7 @@ fn a_fault_at_each_estimate_leaves_the_state_s_tables() {
             .expect("the RX gain's action")
             .run::<RomShortDelay, _, _, _>(counter, hardware, &mut state, |_, _| {});
         });
-        let estimates = log.answers().estimator.estimates();
+        let estimates = log.answers().fe.estimator.estimates();
         (state.rx_gain_tables(), state.record().count(), estimates)
     };
     let (published, faults, estimates) = run(Fault::None);
@@ -1392,7 +1392,7 @@ fn the_rx_gain_spins_within_its_bound() {
         },
     };
     let mut devices = models(Receiver::Loud);
-    devices.pbus = Pbus::new(PbusScript::Idle(HostIdle::AfterEachCommand(
+    devices.fe.pbus = Pbus::new(PbusScript::Idle(HostIdle::AfterEachCommand(
         oer_portable_time::Duration::from_micros(
             crate::executor::wait::poll::OBSERVATION_MICROS + 1,
         ),
@@ -1408,13 +1408,13 @@ fn the_rx_gain_spins_within_its_bound() {
     let baseband = 19 * u64::from(BASEBAND_ROUNDS);
     let radio = 5 * u64::from(RADIO_ROUNDS);
     let minimums = 2 * baseband + radio;
-    let estimates = u64::from(log.answers().estimator.estimates());
+    let estimates = u64::from(log.answers().fe.estimator.estimates());
     assert_eq!(estimates, minimums * u64::from(RX_DC_MINIMUM_MAX_ATTEMPTS));
     // Each bank's seven RX-on and three RX-off, the shared force, each
     // gain's DCO and gain forces (and the shared mixer), each search's
     // rounds and its cleanup, each fine code's force, and each bank's
     // publication's twice seven RX-on.
-    let forces = u64::try_from(log.answers().pbus.commands()).expect("a small count");
+    let forces = u64::try_from(log.answers().fe.pbus.commands()).expect("a small count");
     assert_eq!(
         forces,
         2 * (7 + 3)

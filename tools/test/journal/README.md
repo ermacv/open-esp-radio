@@ -25,9 +25,9 @@ the journal records, answers and compares.
   of one cycle a microsecond that the code under test is lent as its
   settle counter, clock and timer. A settle's or a timed poll's sample
   moves it one microsecond, a timer's wait to the wait's end. Each write
-  and read carries it (`Write::now`, `Read::now`), with the time of the
-  word's last write (`Read::written_at`, `Read::written_at_of`), so a
-  device ready after a time is ready after that many microseconds. Between
+  and read carries it (`Write::now`, `Read::now`), so a device ready
+  after a time is ready after that many microseconds of its own count.
+  Between
   two waits the code takes no device time: what depends on how long the
   code runs against the hardware is the stand's.
 - **Labels.** `JournalLog::label` names the step that begins at the next
@@ -37,8 +37,11 @@ the journal records, answers and compares.
   memory holds it, and `Answers::answer` answers each read. Both take
   `&self`: every block reaches the journal by `&`, so a model keeps what
   its device holds now in cells of `Copy` values and no list of what
-  happened, which is the record's. `Read::history` and `Read::since_write_of`
-  serve the answer types not yet replaced by models.
+  happened, which is the record's. A read gives a model its word as
+  written (`Read::written`) and the run's time, nothing else: what a
+  device needs of another, the composition that holds both passes it by
+  name, and a composition routes each region's accesses to that region's
+  one model.
 - **Comparison.** `compare_runs(make, first, second)` runs each side on a
   journal of its own over answers `make` builds fresh, and returns the
   first entry where the records part with the label in force there

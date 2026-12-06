@@ -227,7 +227,7 @@ impl<S: AnalogSpace> AnalogMaster<S> {
     /// The answer of `read` if it reads a host's control word: the command
     /// as written, busy as the script says, and idle after a read command
     /// the space's byte in its data field.
-    pub fn answer(&self, read: &Read<'_>) -> Option<u32> {
+    pub fn answer(&self, read: &Read) -> Option<u32> {
         let host = host_of(read.region, read.offset)?;
         let state = self.state(host);
         let idle = match self.script {
@@ -274,7 +274,7 @@ impl<S: AnalogSpace> Answers for AnalogMaster<S> {
         Self::written(self, write);
     }
 
-    fn answer(&self, read: &Read<'_>) -> u32 {
+    fn answer(&self, read: &Read) -> u32 {
         Self::answer(self, read).unwrap_or_else(|| read.written())
     }
 }
