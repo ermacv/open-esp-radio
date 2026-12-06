@@ -6,8 +6,9 @@
 //! The ROM ELF's program headers give its RAM data a file size of zero:
 //! the bytes are in the sections, whose flags do not say which are loaded
 //! (the `.data` sections carry no `ALLOC`). So each section is placed by
-//! its name's family, and every section that is not placed is named in
-//! [`Rom::skipped`].
+//! its name's family (the toolchain's, and the RAM families the caller
+//! gives), and every section that is not placed is named in
+//! [`Image::skipped`].
 //!
 //! The library linked over the ROM (`link`) is laid out the same way, its
 //! sections at the addresses its script gave them; the evaluator refuses
@@ -30,11 +31,11 @@ pub struct Function {
     pub name: String,
 }
 
-/// The files laid out: the ROM, and the library linked over it.
+/// The files laid out: the base image, and the archive linked over it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum File {
-    Rom,
-    Library,
+    Base,
+    Linked,
 }
 
 /// Why a RAM image could not be made of a file's RAM sections.
@@ -62,9 +63,10 @@ pub enum LoadError {
     PastAddresses { file: File, section: String },
     /// The file's RAM sections make no image.
     Ram { file: File, error: RamError },
-    /// A file's RAM lies outside the internal SRAM.
-    OutsideSram { file: File, base: u32, end: u32 },
-    /// The internal SRAM has no room for the stack below the ROM's RAM.
+    /// A file's RAM lies outside the RAM the caller gives.
+    OutsideRam { file: File, base: u32, end: u32 },
+    /// The RAM the caller gives has no room for the stack below the base
+    /// image's RAM.
     NoRoomForStack,
     /// The segments the evaluator refuses: two files' sections share an
     /// address, or one runs past the address space.
@@ -74,8 +76,8 @@ pub enum LoadError {
 impl fmt::Display for File {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
-            Self::Rom => "the ROM",
-            Self::Library => "the library",
+            Self::Base => "the ROM",
+            Self::Linked => "the library",
         })
     }
 }
@@ -105,7 +107,7 @@ impl fmt::Display for LoadError {
                     )
                 }
             },
-            Self::OutsideSram { file, base, end } => write!(
+            Self::OutsideRam { file, base, end } => write!(
                 f,
                 "{file}'s RAM {base:#010x}..{end:#010x} lies outside the internal SRAM"
             ),
@@ -126,7 +128,7 @@ impl fmt::Display for LoadError {
 
 /// The image laid out for a run.
 #[derive(Clone, Debug)]
-pub struct Rom {
+pub struct Image {
     /// Its code, constants and RAM, and the tool's stack.
     pub memory: Memory,
     /// The top of the tool's stack: the entry's `sp`.
@@ -145,7 +147,10 @@ enum Place {
     Skipped,
 }
 
-fn place(name: &str, executable: bool, kind: SectionKind) -> Place {
+/// Where section `name` goes: by its flags, the toolchain's families, and
+/// the RAM families `ram_families` the caller gives (each a prefix of a
+/// section's name).
+fn place(name: &str, executable: bool, kind: SectionKind, ram_families: &[&str]) -> Place {
     match kind {
         SectionKind::Program | SectionKind::NoBits if executable => Place::Code,
         SectionKind::Program if name.starts_with(".rodata") || name.starts_with(".srodata") => {
@@ -156,7 +161,7 @@ fn place(name: &str, executable: bool, kind: SectionKind) -> Place {
                 || name.starts_with(".sdata")
                 || name.starts_with(".bss")
                 || name.starts_with(".sbss")
-                || name.starts_with(".stack") =>
+                || ram_families.iter().any(|family| name.starts_with(family)) =>
         {
             Place::Ram
         }
@@ -171,18 +176,19 @@ struct Placed {
     ram: (u32, u32),
 }
 
-/// Lay out `file`'s sections, its RAM within `sram`; its functions go to
+/// Lay out `file`'s sections, its RAM within `ram`; its functions go to
 /// `functions`, its sections not placed to `skipped`.
 fn lay_out(
     file: File,
     bytes: &[u8],
-    sram: (u32, u32),
+    ram: (u32, u32),
+    ram_families: &[&str],
     functions: &mut BTreeMap<u32, Function>,
     skipped: &mut Vec<String>,
 ) -> Result<Placed, LoadError> {
     let elf = Elf::executable(bytes).map_err(|error| LoadError::Elf { file, error })?;
     let mut segments = Vec::new();
-    let mut ram: Vec<(u32, u32, Option<&[u8]>)> = Vec::new();
+    let mut sections: Vec<(u32, u32, Option<&[u8]>)> = Vec::new();
     for section in elf.sections() {
         if section.size == 0 {
             continue;
@@ -193,7 +199,7 @@ fn lay_out(
         };
         let base = u32::try_from(section.address).map_err(|_| past())?;
         let size = u32::try_from(section.size).map_err(|_| past())?;
-        match place(section.name, section.executable, section.kind) {
+        match place(section.name, section.executable, section.kind, ram_families) {
             Place::Code => {
                 segments.push(Segment::new(base, Contents::Code(section.data.to_vec())));
             }
@@ -201,7 +207,7 @@ fn lay_out(
                 base,
                 Contents::ReadOnly(section.data.to_vec()),
             )),
-            Place::Ram => ram.push((
+            Place::Ram => sections.push((
                 base,
                 size,
                 (section.kind == SectionKind::Program).then_some(section.data),
@@ -209,7 +215,8 @@ fn lay_out(
             Place::Skipped => skipped.push(section.name.to_owned()),
         }
     }
-    let (ram_base, ram_bytes) = ram_image(&ram).map_err(|error| LoadError::Ram { file, error })?;
+    let (ram_base, ram_bytes) =
+        ram_image(&sections).map_err(|error| LoadError::Ram { file, error })?;
     let ram_end = u32::try_from(ram_bytes.len())
         .ok()
         .and_then(|length| ram_base.checked_add(length))
@@ -217,8 +224,8 @@ fn lay_out(
             file,
             error: RamError::PastAddresses,
         })?;
-    if ram_base < sram.0 || ram_end > sram.1 {
-        return Err(LoadError::OutsideSram {
+    if ram_base < ram.0 || ram_end > ram.1 {
+        return Err(LoadError::OutsideRam {
             file,
             base: ram_base,
             end: ram_end,
@@ -247,28 +254,49 @@ fn lay_out(
     })
 }
 
-impl Rom {
-    /// The ROM of `rom`, with the library linked over it (`library`) where
-    /// one is given, its RAM within the chip's internal SRAM `sram`
-    /// (origin and end); the stack lies below the ROM's RAM.
+impl Image {
+    /// The image of `base`, with the archive linked over it (`linked`)
+    /// where one is given, its RAM within `ram` (origin and end), sections
+    /// of `ram_families` laid out as RAM beside the toolchain's; the stack
+    /// lies below the base image's RAM.
     ///
     /// # Errors
     ///
     /// The refusal names its file and what it found.
-    pub fn load(rom: &[u8], library: Option<&[u8]>, sram: (u32, u32)) -> Result<Self, LoadError> {
+    pub fn load(
+        base: &[u8],
+        linked: Option<&[u8]>,
+        ram: (u32, u32),
+        ram_families: &[&str],
+    ) -> Result<Self, LoadError> {
         let mut functions = BTreeMap::new();
         let mut skipped = Vec::new();
-        let placed = lay_out(File::Rom, rom, sram, &mut functions, &mut skipped)?;
+        let placed = lay_out(
+            File::Base,
+            base,
+            ram,
+            ram_families,
+            &mut functions,
+            &mut skipped,
+        )?;
         let mut segments = placed.segments;
         let (ram_base, _) = placed.ram;
         let stack_base = ram_base
             .checked_sub(STACK_BYTES)
-            .filter(|&base| base >= sram.0)
+            .filter(|&base| base >= ram.0)
             .ok_or(LoadError::NoRoomForStack)?;
         segments.push(Segment::stack(stack_base, STACK_BYTES));
-        if let Some(library) = library {
+        if let Some(linked) = linked {
             segments.extend(
-                lay_out(File::Library, library, sram, &mut functions, &mut skipped)?.segments,
+                lay_out(
+                    File::Linked,
+                    linked,
+                    ram,
+                    ram_families,
+                    &mut functions,
+                    &mut skipped,
+                )?
+                .segments,
             );
         }
         let memory = Memory::new(segments).map_err(LoadError::Layout)?;
@@ -280,7 +308,7 @@ impl Rom {
         })
     }
 
-    /// A ROM of `memory` alone, its stack's top at `stack_top` and no
+    /// An image of `memory` alone, its stack's top at `stack_top` and no
     /// function named: a test's hand-built image.
     #[cfg(test)]
     pub(crate) fn of(memory: Memory, stack_top: u32) -> Self {
@@ -387,31 +415,36 @@ mod tests {
     #[test]
     fn sections_are_placed_by_their_family() {
         assert!(matches!(
-            place(".text", true, SectionKind::Program),
+            place(".text", true, SectionKind::Program, &[]),
             Place::Code
         ));
         assert!(matches!(
-            place(".rodata.interface", false, SectionKind::Program),
+            place(".rodata.interface", false, SectionKind::Program, &[]),
             Place::ReadOnly
         ));
         assert!(matches!(
-            place(".data_phyrom", false, SectionKind::Program),
+            place(".data_phyrom", false, SectionKind::Program, &[]),
             Place::Ram
         ));
         assert!(matches!(
-            place(".bss_shared_bufs", false, SectionKind::NoBits),
+            place(".bss_shared_bufs", false, SectionKind::NoBits, &[]),
+            Place::Ram
+        ));
+        // A family the caller gives is RAM, and only then.
+        assert!(matches!(
+            place(".stack_pro", false, SectionKind::NoBits, &[".stack"]),
             Place::Ram
         ));
         assert!(matches!(
-            place(".stack_pro", false, SectionKind::NoBits),
-            Place::Ram
-        ));
-        assert!(matches!(
-            place(".eh_frame", false, SectionKind::Program),
+            place(".stack_pro", false, SectionKind::NoBits, &[]),
             Place::Skipped
         ));
         assert!(matches!(
-            place(".symtab", false, SectionKind::SymbolTable),
+            place(".eh_frame", false, SectionKind::Program, &[]),
+            Place::Skipped
+        ));
+        assert!(matches!(
+            place(".symtab", false, SectionKind::SymbolTable, &[]),
             Place::Skipped
         ));
     }

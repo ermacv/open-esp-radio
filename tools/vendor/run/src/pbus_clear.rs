@@ -1,4 +1,4 @@
-//! The first consumer: the vendor's `phy_pbus_clear_reg` (complete rev0
+//! The first comparison: the vendor's `phy_pbus_clear_reg` (complete rev0
 //! ROM) against our `pbus_clear`, over `PhyDevices` scripted as the PHY's
 //! `the_clear_runs_the_rom_s_debug_mode_twelve_force_tests_and_work_mode`
 //! scripts them: both basebands, PBUS idle at its first read and 5 µs
@@ -16,19 +16,19 @@ use oer_chips_esp32s31_radio_phy::{
 };
 use oer_portable_mmio::HostTooSmall;
 use oer_portable_time::Duration;
+use oer_tools_analysis_journal_run::{
+    image::Image,
+    planes::{self, Viewed},
+    run,
+};
 use oer_tools_test_journal::{AsWritten, JournalLog};
 
-use crate::{
-    ours::Counting,
-    planes::{self, Viewed},
-    rom::Rom,
-    vendor,
-};
+use crate::ours::Counting;
 
 /// The vendor's function.
-pub const VENDOR: &str = "phy_pbus_clear_reg";
+pub const FUNCTION: &str = "phy_pbus_clear_reg";
 /// Ours, by its path.
-pub const OURS: &str = "oer_chips_esp32s31_radio_phy::pbus_clear";
+pub const PROCEDURE: &str = "oer_chips_esp32s31_radio_phy::pbus_clear";
 
 /// One case: the Wi-Fi baseband and when PBUS's force test reads idle.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -75,12 +75,13 @@ pub struct Compared {
     /// not hold the blocks.
     pub ours: Result<(Result<(), PhyFault>, PhyRecord), HostTooSmall>,
     pub ours_view: Vec<Viewed>,
-    pub vendor: vendor::Run,
+    pub vendor: run::Run,
     pub vendor_view: Vec<Viewed>,
 }
 
-/// Run `case` on both sides: ours, then the vendor's from `entry` of `rom`.
-pub fn compare(rom: &Rom, entry: u32, case: Case) -> Compared {
+/// Run `case` on both sides: ours, then the vendor's from `entry` of
+/// `image`, each call to `hold` taken as `ets_delay_us`.
+pub fn compare(image: &Image, entry: u32, hold: Option<u32>, case: Case) -> Compared {
     let mut ours_log = JournalLog::marked(devices(case));
     let memories = RadioMemories::new(&mut ours_log, 0);
     let ours = {
@@ -95,7 +96,7 @@ pub fn compare(rom: &Rom, entry: u32, case: Case) -> Compared {
     let mut vendor_log = JournalLog::marked(devices(case));
     // The same memories as ours, which the vendor's bus reaches by address.
     let _placed: RadioMemories = RadioMemories::new(&mut vendor_log, 0);
-    let vendor = vendor::run(rom, entry, &[], &vendor_log);
+    let vendor = run::run(image, entry, &[], hold, &vendor_log);
     Compared {
         case,
         ours,

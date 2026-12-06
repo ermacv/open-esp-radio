@@ -21,22 +21,21 @@
     )
 )]
 
-mod link;
 mod ours;
 mod pbus_clear;
-mod planes;
 mod registration;
 mod report;
-mod rom;
-mod vendor;
 
 use std::{io::Write as _, path::PathBuf, process::ExitCode};
 
 use clap::{Parser, Subcommand};
+use oer_tools_analysis_journal_run::{
+    image::Image,
+    link::{self, Families},
+    report::Verdict,
+};
 use oer_tools_pins_artifacts::{Manifest, Origin};
 use oer_tools_repository_checkout::Checkout;
-
-use report::Verdict;
 
 /// The chip whose ROM is run.
 const CHIP: &str = "esp32s31";
@@ -44,6 +43,22 @@ const CHIP: &str = "esp32s31";
 const ROM: &str = "rom";
 /// The pinned artifact of the PHY library.
 const LIBRARY: &str = "libphy";
+/// The ROM's function whose calls are taken as holds of `a0` microseconds:
+/// its own code reads the CPU's counter, which is no instruction of the
+/// set.
+const HOLD: &str = "ets_delay_us";
+/// The ROM's RAM sections the toolchain's families do not name: its stacks
+/// (`.stack_pro` in the pinned ROM ELF).
+const RAM_FAMILIES: [&str; 1] = [".stack"];
+/// ESP-IDF's attribute sections of the library: code placed in IRAM, data
+/// in DRAM.
+///
+/// SOURCE: ESP-IDF `components/esp_common/include/esp_attr.h`, `IRAM_ATTR`
+/// (`.iram1`) and `DRAM_ATTR` (`.dram1`).
+const LINKED_FAMILIES: Families<'static> = Families {
+    code: &[".iram1"],
+    data: &[".dram1"],
+};
 
 #[derive(Parser)]
 #[command(about = "Run a vendor procedure from its pinned bytes against ours")]
@@ -53,13 +68,13 @@ struct Cli {
     #[arg(long)]
     root: Option<PathBuf>,
     #[command(subcommand)]
-    consumer: Consumer,
+    comparison: Comparison,
 }
 
 /// The comparisons: each names the vendor's function, our procedure and
 /// the models' scripts.
 #[derive(Subcommand)]
-enum Consumer {
+enum Comparison {
     /// The vendor's `phy_pbus_clear_reg` (complete rev0 ROM) against our
     /// `pbus_clear`.
     PbusClear,
@@ -103,43 +118,50 @@ fn run(cli: &Cli) -> Result<(String, u8), String> {
     let mut out = String::new();
     out.push_str(&format!(
         "vendor-run {}\n{rom_pin}",
-        match cli.consumer {
-            Consumer::PbusClear => "pbus-clear",
-            Consumer::Registration => "registration",
+        match cli.comparison {
+            Comparison::PbusClear => "pbus-clear",
+            Comparison::Registration => "registration",
         },
     ));
-    match cli.consumer {
-        Consumer::PbusClear => {
-            let rom = rom::Rom::load(&rom_bytes, None, sram).map_err(|error| error.to_string())?;
+    match cli.comparison {
+        Comparison::PbusClear => {
+            let rom = Image::load(&rom_bytes, None, sram, &RAM_FAMILIES)
+                .map_err(|error| error.to_string())?;
             out.push_str(&format!(
                 "  rom    sections not placed: {}\n",
                 rom.skipped.join(", ")
             ));
             let entry = rom
-                .function(pbus_clear::VENDOR)
-                .ok_or_else(|| format!("the ROM has no `{}`", pbus_clear::VENDOR))?;
+                .function(pbus_clear::FUNCTION)
+                .ok_or_else(|| format!("the ROM has no `{}`", pbus_clear::FUNCTION))?;
             out.push_str(&format!(
                 "  vendor {} @ {entry:#010x}, no argument\n  ours   {}\n",
-                pbus_clear::VENDOR,
-                pbus_clear::OURS
+                pbus_clear::FUNCTION,
+                pbus_clear::PROCEDURE
             ));
             let mut verdict = Verdict::Same;
             for case in pbus_clear::CASES {
-                let compared = pbus_clear::compare(&rom, entry, case);
+                let compared = pbus_clear::compare(&rom, entry, rom.function(HOLD), case);
                 verdict = verdict.max(report::case(&mut out, &compared, &|pc| {
                     rom.function_at(pc).map(|function| function.name.as_str())
                 }));
             }
             out.push_str(&format!("verdict {verdict:?}\n"));
-            Ok((out, verdict.code()))
+            Ok((out, report::code(verdict)))
         }
-        Consumer::Registration => {
+        Comparison::Registration => {
             let (library_path, library_pin) = pinned(&checkout.root, LIBRARY)?;
             out.push_str(&library_pin);
             let elf = oer_tools_analysis_elf::Elf::executable(&rom_bytes)
                 .map_err(|error| format!("the ROM: {error}"))?;
-            let script = link::script(link::defined(&elf), sram.0, registration::VENDOR)
-                .map_err(|error| error.to_string())?;
+            let script = link::script(
+                link::defined(&elf),
+                &registration::OUTSIDE,
+                sram.0,
+                registration::FUNCTION,
+                LINKED_FAMILIES,
+            )
+            .map_err(|error| error.to_string())?;
             let directory = checkout.root.join("target/vendor-run/registration");
             let library = link::link(&library_path, &script, &directory)
                 .map_err(|error| error.to_string())?;
@@ -147,23 +169,23 @@ fn run(cli: &Cli) -> Result<(String, u8), String> {
                 "  link   {} (script and image, not in git)\n",
                 directory.display()
             ));
-            let image = rom::Rom::load(&rom_bytes, Some(&library), sram)
+            let image = Image::load(&rom_bytes, Some(&library), sram, &RAM_FAMILIES)
                 .map_err(|error| error.to_string())?;
             out.push_str(&format!(
                 "  image  sections not placed: {}\n",
                 image.skipped.join(", ")
             ));
             let entry = image
-                .function(registration::VENDOR)
-                .ok_or_else(|| format!("the image has no `{}`", registration::VENDOR))?;
+                .function(registration::FUNCTION)
+                .ok_or_else(|| format!("the image has no `{}`", registration::FUNCTION))?;
             out.push_str(&format!(
                 "  vendor {} @ {entry:#010x}, init_data {:#010x}, cal_data {:#010x}, cal_mode {}\n",
-                registration::VENDOR,
+                registration::FUNCTION,
                 registration::INIT_DATA,
                 registration::CAL_DATA,
                 registration::PHY_RF_CAL_FULL
             ));
-            let ran = registration::run(&image, entry);
+            let ran = registration::run(&image, entry, image.function(HOLD));
             let ending = report::registration(&mut out, &ran, &|pc| {
                 image.function_at(pc).map(|function| function.name.as_str())
             });

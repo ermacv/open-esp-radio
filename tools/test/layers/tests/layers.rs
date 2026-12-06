@@ -1645,7 +1645,7 @@ fn may_settle(path: &str) -> bool {
         || path.starts_with("hil/probes/")
         || path == "portable/time-virtual"
         // A host tool lends a settle counter to the hardware code it runs on
-        // the host (`tools/analysis/vendor-run`); it reaches no image.
+        // the host (`tools/vendor/run`); it reaches no image.
         || role(path) == Some(Role::Tool)
 }
 
@@ -1701,7 +1701,7 @@ pause = { package = "oer-portable-settle", version = "1", optional = true }
         "chips/family/radio/power",
         "hil/probes/esp32s31-case-c-sender",
         "portable/time-virtual",
-        "tools/analysis/vendor-run",
+        "tools/vendor/run",
     ] {
         assert!(of(&[hardware]).is_empty(), "{hardware}");
     }
@@ -3412,7 +3412,7 @@ fn the_tool_rule_refuses_an_edge_from_a_product_and_takes_one_between_tools() {
         dependencies: dependencies.iter().map(|name| (*name).to_owned()).collect(),
         build_dependencies: BTreeSet::new(),
     };
-    let tool = "tools/analysis/vendor-run";
+    let tool = "tools/vendor/run";
     let members = [
         member(tool, &["tools/test/journal", "tools/analysis/elf"]),
         member("tools/analysis/elf", &[]),
@@ -3433,6 +3433,147 @@ fn the_tool_rule_refuses_an_edge_from_a_product_and_takes_one_between_tools() {
             ]
             .map(|(from, to)| (from.to_owned(), to.to_owned()))
         )
+    );
+}
+
+/// The door of `tools/analysis` to this repository: the command line, by the
+/// pinned input it reads and the freshness of the facts a pin is read
+/// under.
+const ANALYSIS_DOOR: &str = "tools/analysis/cli";
+
+/// What the door takes beyond the analyzer's own: the pins' store, which
+/// gives a pinned input (`ROLE=pin:CHIP/ID`), and the family's facts, which
+/// say whether a chip's facts are fresh for it.
+const ANALYSIS_DOOR_TAKES: [&str; 2] = ["oer-tools-pins-artifacts", "oer-chips-family-facts"];
+
+/// Whether a package at `from` under `tools/analysis` may depend on the
+/// workspace package `name` at `path`: the analyzer, `portable/`, the host's
+/// operating system and the journal; the door takes its two besides.
+fn analysis_may_take(from: &str, name: &str, path: &str) -> bool {
+    path.starts_with("tools/analysis/")
+        || path.starts_with("portable/")
+        || path.starts_with("tools/os/")
+        || path == "tools/test/journal"
+        || (from == ANALYSIS_DOOR && ANALYSIS_DOOR_TAKES.contains(&name))
+}
+
+/// The edges, normal, build and dev, by which a package under
+/// `tools/analysis` takes a workspace package it may not.
+fn analysis_breaches(
+    packages: &BTreeMap<String, toml::Value>,
+    workspace: &toml::Value,
+    paths: &BTreeMap<String, String>,
+) -> BTreeSet<String> {
+    packages
+        .iter()
+        .filter(|(path, _)| path.starts_with("tools/analysis/"))
+        .flat_map(|(from, manifest)| {
+            ["dependencies", "build-dependencies", "dev-dependencies"]
+                .into_iter()
+                .flat_map(move |table| {
+                    disallowed_workspace_dependencies(
+                        &scoped_dependencies(manifest, workspace, table),
+                        paths,
+                        |name, path| analysis_may_take(from, name, path),
+                    )
+                    .into_iter()
+                    .map(move |breach| format!("{from} [{table}]: {breach}"))
+                })
+        })
+        .collect()
+}
+
+/// The analyzer names no vendor and no chip: a package under
+/// `tools/analysis` depends only on the analyzer, `portable/`, `tools/os/`
+/// and `tools/test/journal`, but the command line, which takes the pins and
+/// the family's facts.
+#[test]
+fn the_analyzer_takes_only_the_analyzer_portable_the_host_and_the_journal() {
+    let root = root();
+    let workspace = read_toml(&root.join("Cargo.toml"));
+    let packages = packages(&root);
+    assert!(packages.contains_key(ANALYSIS_DOOR));
+    let found = analysis_breaches(
+        &packages,
+        &workspace["workspace"],
+        &workspace_package_paths(),
+    );
+    assert!(found.is_empty(), "{found:?}");
+}
+
+#[test]
+fn the_analyzer_rule_refuses_every_edge_but_its_own_and_the_door_s_two() {
+    let paths: BTreeMap<String, String> = [
+        ("oer-tools-analysis-elf", "tools/analysis/elf"),
+        ("oer-portable-time", "portable/time"),
+        ("oer-tools-os-durable", "tools/os/durable"),
+        ("oer-tools-test-journal", "tools/test/journal"),
+        ("oer-tools-test-layers", "tools/test/layers"),
+        ("oer-chips-esp32s31-hal", "chips/esp32s31/hal"),
+        ("oer-chips-family-facts", "chips/family/facts"),
+        ("oer-tools-pins-artifacts", "tools/pins/artifacts"),
+        ("oer-tools-vendor-run", "tools/vendor/run"),
+        ("oer-tools-chip-profile", "tools/chip/profile"),
+    ]
+    .into_iter()
+    .map(|(name, path)| (name.to_owned(), path.to_owned()))
+    .collect();
+    let workspace: toml::Value = toml::from_str("[dependencies]").expect("workspace");
+    let manifest = |table: &str, names: &[&str]| -> toml::Value {
+        let entries: String = names
+            .iter()
+            .map(|name| format!("{name} = {{ path = \"x\" }}\n"))
+            .collect();
+        toml::from_str(&format!("[{table}]\n{entries}")).expect("manifest")
+    };
+    let of = |path: &str, manifest: toml::Value| {
+        analysis_breaches(
+            &BTreeMap::from([(path.to_owned(), manifest)]),
+            &workspace,
+            &paths,
+        )
+    };
+    let own = [
+        "oer-tools-analysis-elf",
+        "oer-portable-time",
+        "oer-tools-os-durable",
+        "oer-tools-test-journal",
+        "clap",
+    ];
+    for table in ["dependencies", "build-dependencies", "dev-dependencies"] {
+        assert!(of("tools/analysis/riscv-execute", manifest(table, &own)).is_empty());
+        for refused in [
+            "oer-chips-esp32s31-hal",
+            "oer-chips-family-facts",
+            "oer-tools-pins-artifacts",
+            "oer-tools-vendor-run",
+            "oer-tools-chip-profile",
+            "oer-tools-test-layers",
+        ] {
+            assert_eq!(
+                of("tools/analysis/riscv-execute", manifest(table, &[refused])).len(),
+                1,
+                "{table} {refused}"
+            );
+        }
+        // The door takes its two, and nothing else beyond the analyzer's.
+        let door = ["oer-tools-pins-artifacts", "oer-chips-family-facts"];
+        assert!(of(ANALYSIS_DOOR, manifest(table, &door)).is_empty());
+        for refused in ["oer-chips-esp32s31-hal", "oer-tools-chip-profile"] {
+            assert_eq!(
+                of(ANALYSIS_DOOR, manifest(table, &[refused])).len(),
+                1,
+                "{table} {refused}"
+            );
+        }
+    }
+    // A package outside `tools/analysis` is not judged.
+    assert!(
+        of(
+            "tools/vendor/run",
+            manifest("dependencies", &["oer-chips-esp32s31-hal"])
+        )
+        .is_empty()
     );
 }
 
@@ -3762,7 +3903,7 @@ fn test_support_breaches(
     let entries = dependency_entries(manifest, workspace);
     for (alias, package, entry) in &entries {
         // A host tool reaches no image: it takes test support as a normal
-        // dependency (`tools/analysis/vendor-run` runs the HAL's models).
+        // dependency (`tools/vendor/run` runs the HAL's models).
         if role_of_package(package) != Some(Role::TestSupport) || role(path) == Some(Role::Tool) {
             continue;
         }
@@ -3915,7 +4056,7 @@ below = { path = "b", features = ["test-support"] }
 support = { path = "s" }
 below = { path = "b", features = ["test-support"] }
 "#;
-    assert!(breaches("tools/analysis/vendor-run", tool).is_empty());
+    assert!(breaches("tools/vendor/run", tool).is_empty());
     assert_eq!(
         breaches("chips/esp32s31/radio/phy", tool),
         [
@@ -4950,7 +5091,7 @@ fn the_hals_host_constructors_are_reached_only_by_tests() {
     let mut tests = 0;
     for (path, manifest) in &packages {
         // A host tool runs the HAL's models on the host and reaches no
-        // image (`tools/analysis/vendor-run`).
+        // image (`tools/vendor/run`).
         let tool = role(path) == Some(Role::Tool);
         for (package, feature) in &reaching {
             for table in ["dependencies", "build-dependencies"] {

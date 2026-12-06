@@ -21,8 +21,8 @@ hil = "run --quiet --profile tools -p oer-tools-hil-cli --"
 # archive (tools/vendor/cli).
 vendor-check = "run --quiet --profile tools -p oer-tools-vendor-cli --"
 # A vendor procedure executed from its pinned bytes against ours, over the
-# same device models (tools/analysis/vendor-run).
-vendor-run = "run --quiet --profile tools -p oer-tools-analysis-vendor-run --"
+# same device models (tools/vendor/run).
+vendor-run = "run --quiet --profile tools -p oer-tools-vendor-run --"
 
 [net]
 # GitHub access uses HTTPS credentials managed by Git. Delegate git

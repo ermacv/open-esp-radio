@@ -8,13 +8,20 @@ use oer_chips_esp32s31_hal::radio::phy::{
     devices::{PbusScript, PhyDevices, WifiBaseband},
     registers::journal::{HostIdle, RadioMemories},
 };
+use oer_tools_analysis_journal_run::{image::Image, planes::Mark, run};
 use oer_tools_analysis_riscv_execute::Reg;
 use oer_tools_test_journal::{AsWritten, Entry, JournalLog};
 
-use crate::{link::OUTSIDE, planes::Mark, rom::Rom, vendor};
-
 /// The library's function.
-pub const VENDOR: &str = "register_chipv7_phy";
+pub const FUNCTION: &str = "register_chipv7_phy";
+
+/// The names the library calls that neither it nor the ROM defines, each
+/// at an address no segment holds.
+pub const OUTSIDE: [(&str, u32); 3] = [
+    ("phy_printf", 0xfffe_0000),
+    ("sprintf", 0xfffe_0010),
+    ("rtc_clk_xtal_freq_get", 0xfffe_0020),
+];
 
 /// The address given as `init_data`: no segment holds it, so the first
 /// read of the table stops the run at its offset.
@@ -98,7 +105,7 @@ pub enum Ending {
 }
 
 impl Ending {
-    /// Its exit code: 0 stopped (this consumer's result), 1 returned, 2
+    /// Its exit code: 0 stopped (this comparison's result), 1 returned, 2
     /// not run.
     pub const fn code(self) -> u8 {
         match self {
@@ -111,7 +118,7 @@ impl Ending {
 
 /// What the run made: how it ended and its accesses on the journal.
 pub struct Ran {
-    pub run: vendor::Run,
+    pub run: run::Run,
     /// The journal's accesses, each of a model.
     pub accesses: usize,
     /// The microseconds of each `ets_delay_us` it called.
@@ -121,11 +128,12 @@ pub struct Ran {
     pub samples: usize,
 }
 
-/// Run `register_chipv7_phy` at `entry` of `image`.
-pub fn run(image: &Rom, entry: u32) -> Ran {
+/// Run `register_chipv7_phy` at `entry` of `image`, each call to `hold`
+/// taken as `ets_delay_us`.
+pub fn run(image: &Image, entry: u32, hold: Option<u32>) -> Ran {
     let mut log = JournalLog::marked(devices());
     let _placed: RadioMemories = RadioMemories::new(&mut log, 0);
-    let run = vendor::run(image, entry, &ARGUMENTS, &log);
+    let run = run::run(image, entry, &ARGUMENTS, hold, &log);
     let entries = log.entries();
     let accesses = entries
         .iter()
@@ -134,7 +142,7 @@ pub fn run(image: &Rom, entry: u32) -> Ran {
     let delays = entries
         .iter()
         .filter_map(|entry| match entry {
-            Entry::Mark(Mark::Delay(micros)) => Some(*micros),
+            Entry::Mark(Mark::Hold(micros)) => Some(*micros),
             _ => None,
         })
         .collect();

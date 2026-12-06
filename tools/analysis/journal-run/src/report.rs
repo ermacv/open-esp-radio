@@ -1,0 +1,203 @@
+//! The two planes of two views printed: the access plane's verdict with
+//! the first place the sides part, and each place of the time plane where
+//! they differ. Each side is printed under the label its caller gives; the
+//! second side's entries are placed in its functions.
+
+use oer_tools_test_journal::{Access, Direction, Width};
+
+use crate::planes::{self, Ended, Parting, Planed, Time, Viewed};
+
+#[cfg(test)]
+mod tests;
+
+/// A comparison's verdict.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, PartialOrd, Ord)]
+pub enum Verdict {
+    /// Both planes the same.
+    Same,
+    /// A plane differs.
+    Differs,
+    /// A side did not run to its end.
+    Stopped,
+}
+
+/// One side of a comparison: its label and its view.
+#[derive(Clone, Copy, Debug)]
+pub struct Side<'s> {
+    pub label: &'s str,
+    pub view: &'s [Viewed],
+}
+
+fn access(access: &Access) -> String {
+    let width = match access.width {
+        Width::Word => "word",
+        Width::Byte => "byte",
+    };
+    let direction = match access.direction {
+        Direction::Read => "read ",
+        Direction::Write => "write",
+    };
+    format!(
+        "{direction} {width} {}+{:#05x} = {:#010x}",
+        access.region.name(),
+        access.offset,
+        access.value
+    )
+}
+
+fn time(time: &Time, samples: u32) -> String {
+    match time {
+        Time::Hold(micros) => format!("hold {micros} µs"),
+        Time::Timer(micros) => format!("timer {micros} µs"),
+        Time::Wait { word, bound, ended } => format!(
+            "wait {}+{:#05x}, bound {}, {}, {samples} samples",
+            word.region.name(),
+            word.offset,
+            bound.map_or_else(|| "none".to_owned(), |micros| format!("{micros} µs")),
+            match ended {
+                Ended::Ready => "ready",
+                Ended::RanOut => "ran out",
+            },
+        ),
+        Time::Unplaced(mark) => format!("unplaced mark {mark:?}"),
+    }
+}
+
+fn viewed(viewed: Option<&Viewed>) -> String {
+    match viewed {
+        None => "(ended)".to_owned(),
+        Some(Viewed {
+            entry: Planed::Access(entry),
+            ..
+        }) => access(entry),
+        Some(Viewed {
+            entry: Planed::Time(entry),
+            samples,
+            ..
+        }) => time(entry, *samples),
+    }
+}
+
+/// The function in force at record entry `at`, by `functions` (the address
+/// each run of entries was made from, with the index of the entry it
+/// begins at), named by `names` or by its address.
+pub fn made_in<'n>(
+    names: &impl Fn(u32) -> Option<&'n str>,
+    functions: &[(usize, u32)],
+    at: usize,
+) -> String {
+    functions
+        .iter()
+        .take_while(|(from, _)| *from <= at)
+        .last()
+        .map_or_else(
+            || "(before its first access)".to_owned(),
+            |&(_, pc)| names(pc).map_or_else(|| format!("{pc:#010x}"), str::to_owned),
+        )
+}
+
+fn accesses<'n>(
+    out: &mut String,
+    (first, second): (Side<'_>, Side<'_>),
+    functions: &[(usize, u32)],
+    names: &impl Fn(u32) -> Option<&'n str>,
+    parting: Option<Parting>,
+) {
+    let count = |view: &[Viewed]| view.iter().filter(|v| planes::of_accesses(v)).count();
+    let (first_count, second_count) = (count(first.view), count(second.view));
+    match parting {
+        None => out.push_str(&format!("  accesses same ({first_count} entries)\n")),
+        Some(parting) => {
+            out.push_str(&format!(
+                "  accesses differ at {} ({} {first_count} entries, {} {second_count})\n",
+                parting.index, first.label, second.label
+            ));
+            out.push_str(&format!(
+                "           {:<6} {}\n",
+                first.label,
+                viewed(parting.first.as_ref())
+            ));
+            out.push_str(&format!(
+                "           {:<6} {}{}\n",
+                second.label,
+                viewed(parting.second.as_ref()),
+                parting.second.map_or_else(String::new, |second| format!(
+                    "   in {}",
+                    made_in(names, functions, second.at)
+                ))
+            ));
+        }
+    }
+}
+
+/// The record index of the access `n` of `view` (counted from 1), or of its
+/// first entry: where a place of the time plane lies in its functions.
+fn nth_access(view: &[Viewed], after: usize) -> usize {
+    view.iter()
+        .filter(|viewed| planes::of_accesses(viewed))
+        .nth(after.saturating_sub(1))
+        .map_or(0, |viewed| viewed.at)
+}
+
+fn entries(view: &[Viewed]) -> String {
+    if view.is_empty() {
+        return "nothing".to_owned();
+    }
+    view.iter()
+        .map(|entry| viewed(Some(entry)))
+        .collect::<Vec<_>>()
+        .join("; ")
+}
+
+/// The time plane by place: each place where the sides differ, both sides.
+fn times<'n>(
+    out: &mut String,
+    (first, second): (Side<'_>, Side<'_>),
+    functions: &[(usize, u32)],
+    names: &impl Fn(u32) -> Option<&'n str>,
+) -> bool {
+    let places = planes::time_places(first.view, second.view);
+    let differing: Vec<&planes::Place> = places.iter().filter(|place| !place.same()).collect();
+    if differing.is_empty() {
+        out.push_str(&format!("  time     same ({} places)\n", places.len()));
+        return true;
+    }
+    out.push_str(&format!(
+        "  time     differs at {} of {} places\n",
+        differing.len(),
+        places.len()
+    ));
+    for place in differing {
+        out.push_str(&format!(
+            "    after access {:>3}, in {}\n      {:<6} {}\n      {:<6} {}\n",
+            place.after,
+            made_in(names, functions, nth_access(second.view, place.after)),
+            first.label,
+            entries(&place.first),
+            second.label,
+            entries(&place.second)
+        ));
+    }
+    false
+}
+
+/// Write the two planes of `first` and `second` to `out`, the second
+/// side's entries placed in its `functions` (the address each run of its
+/// entries was made from, with the index of the entry it begins at) and
+/// named by `names`; [`Verdict::Same`] or [`Verdict::Differs`].
+pub fn planes<'n>(
+    out: &mut String,
+    first: Side<'_>,
+    second: Side<'_>,
+    functions: &[(usize, u32)],
+    names: &impl Fn(u32) -> Option<&'n str>,
+) -> Verdict {
+    let parting = planes::first_parting(first.view, second.view);
+    accesses(out, (first, second), functions, names, parting);
+    let same_time = times(out, (first, second), functions, names);
+    if parting.is_some() || !same_time {
+        Verdict::Differs
+    } else {
+        Verdict::Same
+    }
+}

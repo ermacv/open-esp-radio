@@ -29,7 +29,7 @@ unavailable ROM summaries and incomplete signature audits. See the
 | [`oer-tools-analysis-riscv-lift`](riscv-lift/README.md) | Function decoding, relocation interpretation and instruction semantics |
 | [`oer-tools-analysis-riscv-analysis`](riscv-analysis/README.md) | The bounded control-flow and value analysis of one function |
 | [`oer-tools-analysis-riscv-program`](riscv-program/README.md) | The view of one static RV32 image: segments, image memory, code symbols and executable sections |
-| [`oer-tools-analysis-vendor-run`](vendor-run/README.md) | `cargo vendor-run`: a vendor procedure executed from its pinned bytes against ours over the same device models; a consumer of the layer, not part of Blobray |
+| [`oer-tools-analysis-journal-run`](journal-run/README.md) | A function of an image laid out from its ELF, run on a bus onto a journal over device models, and two journals compared in two planes; a consumer of the layer, not part of Blobray |
 | [`oer-tools-image-stack`](../image/stack/README.md) | Worst-case stack bounds of a static image; a consumer of the layer, not part of Blobray |
 
 The layer is Blobray's ISA layer: Blobray's application depends on the

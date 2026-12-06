@@ -2551,6 +2551,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "oer-tools-analysis-journal-run"
+version = "0.1.0"
+dependencies = [
+ "oer-portable-mmio",
+ "oer-tools-analysis-elf",
+ "oer-tools-analysis-riscv-execute",
+ "oer-tools-test-journal",
+]
+
+[[package]]
 name = "oer-tools-analysis-riscv-analysis"
 version = "0.1.0"
 dependencies = [
@@ -2604,24 +2614,6 @@ dependencies = [
  "object",
  "oer-tools-analysis-elf",
  "oer-tools-analysis-riscv-model",
-]
-
-[[package]]
-name = "oer-tools-analysis-vendor-run"
-version = "0.1.0"
-dependencies = [
- "clap",
- "oer-chips-esp32s31-hal",
- "oer-chips-esp32s31-radio-phy",
- "oer-portable-mmio",
- "oer-portable-settle",
- "oer-portable-time",
- "oer-tools-analysis-elf",
- "oer-tools-analysis-riscv-execute",
- "oer-tools-chip-profile",
- "oer-tools-pins-artifacts",
- "oer-tools-repository-checkout",
- "oer-tools-test-journal",
 ]
 
 [[package]]
@@ -3241,6 +3233,25 @@ dependencies = [
  "oer-tools-registers-model",
  "oer-tools-repository-checkout",
  "toml",
+]
+
+[[package]]
+name = "oer-tools-vendor-run"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "oer-chips-esp32s31-hal",
+ "oer-chips-esp32s31-radio-phy",
+ "oer-portable-mmio",
+ "oer-portable-settle",
+ "oer-portable-time",
+ "oer-tools-analysis-elf",
+ "oer-tools-analysis-journal-run",
+ "oer-tools-analysis-riscv-execute",
+ "oer-tools-chip-profile",
+ "oer-tools-pins-artifacts",
+ "oer-tools-repository-checkout",
+ "oer-tools-test-journal",
 ]
 
 [[package]]

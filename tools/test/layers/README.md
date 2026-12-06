@@ -59,7 +59,7 @@ runtimes with backends.
 chip's HAL, drivers and radio crates, the family's drivers and radio crates, the probes and
 `portable/time-virtual` may depend on it, and so may a host tool (role `Tool`),
 which lends a settle counter to the hardware code it runs on the host
-(`tools/analysis/vendor-run`) and reaches no image; no other package does, a
+(`tools/vendor/run`) and reaches no image; no other package does, a
 protocol package among them.
 
 `a_package_that_must_not_wait_takes_neither_the_clock_nor_the_settle`: no
@@ -80,7 +80,8 @@ member's manifest:
   package. The HAL's edge is optional, and only the HAL's own
   `test-support` feature names it, as `dep:`; no other feature names it, so
   no implicit feature enables it. A host tool reaches no image and takes
-  the edge plainly (`tools/analysis/vendor-run`, which runs our procedure
+  the edge plainly (`tools/analysis/journal-run`, whose bus records a
+  run onto the journal, and `tools/vendor/run`, which runs our procedure
   and the vendor's over the HAL's models);
 - outside the host tools (role `Tool`) and the test-support packages
   (role `TestSupport`), a dependency's `test-support` feature is enabled
@@ -89,7 +90,8 @@ member's manifest:
   no other feature enables it, and no `default` contains `test-support`.
   Both kinds are built for the host alone; the tools that take a
   dependency's `test-support` are `tools/registers/model-rendered` (a
-  build-dependency) and `tools/analysis/vendor-run` (the HAL's and
+  build-dependency), `tools/analysis/journal-run` (`portable/mmio`'s, the
+  hook its bus calls) and `tools/vendor/run` (the HAL's and
   `portable/mmio`'s), and `tools/test/journal` takes `portable/mmio`'s,
   the hooked placement. `the_hals_host_constructors_are_reached_only_by_tests`
   passes over the host tools for the same reason.

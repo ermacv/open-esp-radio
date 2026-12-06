@@ -156,7 +156,7 @@ mod journal_runs;
 /// Vendor RF-calibration version stamped into calibration caches.
 pub use analog::rfpll::phy_get_rf_cal_version;
 // The procedures a reader outside the crate runs against the vendor's own
-// (`tools/analysis/vendor-run`), each opened by the consumer that compares
+// (`tools/vendor/run`), each opened by the comparison that runs
 // it. Each takes `&mut impl SharedPhyContext`, which only the holder of the
 // PHY's state right (or the HAL's journal in a test) is lent.
 pub use analog::pbus::pbus_clear;
