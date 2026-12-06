@@ -38,3 +38,14 @@ pub mod mmio;
 pub mod partial;
 pub mod references;
 pub mod wire;
+
+/// The ABI name of the integer register `register`, or `x<n>` for a number
+/// no register has.
+fn register_name(register: u8) -> String {
+    oer_tools_analysis_riscv_decode::Reg::every()
+        .get(usize::from(register))
+        .map_or_else(
+            || format!("x{register}"),
+            |&register| oer_tools_analysis_riscv_decode::register_name(register).to_owned(),
+        )
+}

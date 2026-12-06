@@ -8,19 +8,20 @@
 //! Encodings: <https://docs.riscv.org/reference/isa/unpriv/b-st-ext.html> and
 //! <https://docs.riscv.org/reference/isa/unpriv/zc.html> and
 //! <https://docs.riscv.org/reference/isa/unpriv/zicsr.html>.
+use crate::Reg;
 use crate::base::{Base, Multiply};
 use crate::effects::{Direction, Memory, Registers, StackAccess};
-use crate::{Extensions, Instruction, Operand, field, prime};
+use crate::{Extensions, Instruction, Operand, field};
 use core::fmt;
-use rv_asm::{Imm, Reg};
+use rv_asm::Imm;
 
 /// `dest = left op right`, the integer form of a Zba, Zbb or Zbs
 /// operation; a unary operation's `right` is `Immediate(0)`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub struct Integer<Op> {
     pub op: Op,
-    pub dest: u8,
-    pub left: u8,
+    pub dest: Reg,
+    pub left: Reg,
     pub right: Operand,
 }
 
@@ -80,9 +81,9 @@ pub enum Stack {
         ret: Option<bool>,
     },
     /// `cm.mvsa01`: two saved registers take `a0` and `a1`.
-    MoveToSaved { first: u8, second: u8 },
+    MoveToSaved { first: Reg, second: Reg },
     /// `cm.mva01s`: `a0` and `a1` take two saved registers.
-    MoveFromSaved { first: u8, second: u8 },
+    MoveFromSaved { first: Reg, second: Reg },
 }
 
 /// `csrrw`, `csrrs`, `csrrc` and their immediate forms: `dest` takes the
@@ -90,7 +91,7 @@ pub enum Stack {
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub struct Csr {
     pub op: CsrOp,
-    pub dest: u8,
+    pub dest: Reg,
     pub source: Operand,
     pub csr: u16,
 }
@@ -109,7 +110,7 @@ impl Csr {
             (self.op, self.source),
             (
                 CsrOp::Set | CsrOp::Clear,
-                Operand::Register(0) | Operand::Immediate(0)
+                Operand::Register(Reg::ZERO) | Operand::Immediate(0)
             )
         )
     }
@@ -138,12 +139,12 @@ impl Stack {
     /// the returning forms write no register by their jump; `cm.mvsa01`
     /// writes its two saved registers, `cm.mva01s` `a0` and `a1`.
     pub fn writes(self) -> Registers {
-        let sp = Registers::integer(SP);
+        let sp = Registers::integer(Reg::SP);
         match self {
             Self::Push { .. } => sp,
             Self::Pop { list, ret, .. } => {
                 let zeroed = match ret {
-                    Some(true) => Registers::integer(A0),
+                    Some(true) => Registers::integer(Reg::A0),
                     Some(false) | None => Registers::NONE,
                 };
                 list_registers(list)
@@ -153,7 +154,9 @@ impl Stack {
             Self::MoveToSaved { first, second } => {
                 Registers::integer(first).union(Registers::integer(second))
             }
-            Self::MoveFromSaved { .. } => Registers::integer(A0).union(Registers::integer(A1)),
+            Self::MoveFromSaved { .. } => {
+                Registers::integer(Reg::A0).union(Registers::integer(Reg::A1))
+            }
         }
     }
 
@@ -187,34 +190,42 @@ pub enum CsrOp {
 
 /// How a word falls into the extension spaces.
 pub(crate) enum Classified {
-    /// The instruction, its length and the extensions its encoding needs
-    /// beside the base and, for a 16-bit encoding, C.
-    Found(Instruction, usize, Extensions),
+    /// The instruction and the extensions its encoding needs beside the
+    /// base and, for a 16-bit encoding, C.
+    Found(Instruction, Extensions),
     /// Inside a space this module owns but not a supported encoding.
     Reserved,
     /// Not an extension encoding; the base decoder applies.
     Base,
 }
 
-pub const A0: u8 = 10;
-pub const A1: u8 = 11;
-pub const RA: u8 = 1;
-pub const SP: u8 = 2;
-
 /// The saved registers `s0`..`s11`, in their order.
-const SAVED: [u8; 12] = [8, 9, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27];
+const SAVED: [Reg; 12] = [
+    Reg::constant::<8>(),
+    Reg::constant::<9>(),
+    Reg::constant::<18>(),
+    Reg::constant::<19>(),
+    Reg::constant::<20>(),
+    Reg::constant::<21>(),
+    Reg::constant::<22>(),
+    Reg::constant::<23>(),
+    Reg::constant::<24>(),
+    Reg::constant::<25>(),
+    Reg::constant::<26>(),
+    Reg::constant::<27>(),
+];
 
 /// Zcmp's three-bit saved-register field at bit `AT`: `s0`..`s7`.
-const fn saved_prime<const AT: u32>(word: u32) -> u8 {
+fn saved_prime<const AT: u32>(word: u32) -> Reg {
     match field::<AT, 3>(word) {
-        0 => 8,
-        1 => 9,
-        2 => 18,
-        3 => 19,
-        4 => 20,
-        5 => 21,
-        6 => 22,
-        _ => 23,
+        0 => Reg::constant::<8>(),
+        1 => Reg::constant::<9>(),
+        2 => Reg::constant::<18>(),
+        3 => Reg::constant::<19>(),
+        4 => Reg::constant::<20>(),
+        5 => Reg::constant::<21>(),
+        6 => Reg::constant::<22>(),
+        _ => Reg::constant::<23>(),
     }
 }
 
@@ -315,41 +326,40 @@ impl RegisterList {
 
 /// Registers of a Zcmp list in the order the specification stores them from
 /// the top of the frame down: the last saved register first, `ra` last.
-pub fn list_registers(list: RegisterList) -> impl Iterator<Item = u8> {
+pub fn list_registers(list: RegisterList) -> impl Iterator<Item = Reg> {
     SAVED
         .into_iter()
         .take(list.saved())
         .rev()
-        .chain(core::iter::once(RA))
+        .chain(core::iter::once(Reg::RA))
 }
 
-/// Classify one instruction's bytes.
-pub(crate) fn classify(bytes: &[u8]) -> Classified {
-    let Some(&[low, high]) = bytes.first_chunk() else {
-        return Classified::Base;
+/// Classify one instruction's bytes, `length` long.
+pub(crate) fn classify(bytes: &[u8], length: crate::Length) -> Classified {
+    let found = match length {
+        crate::Length::Bits16 => bytes
+            .first_chunk()
+            .map(|half| compressed(u16::from_le_bytes(*half))),
+        crate::Length::Bits32 => {
+            bytes
+                .first_chunk()
+                .map(|raw| match word(u32::from_le_bytes(*raw)) {
+                    Some((instruction, needs)) => Classified::Found(instruction, needs),
+                    None => Classified::Base,
+                })
+        }
     };
-    match crate::length(low) {
-        Ok(crate::Length::Bits16) => return compressed(u16::from_le_bytes([low, high])),
-        Ok(crate::Length::Bits32) => {}
-        Err(crate::LongerThan32Bits) => return Classified::Base,
-    }
-    let Some(raw) = bytes.first_chunk() else {
-        return Classified::Base;
-    };
-    match word(u32::from_le_bytes(*raw)) {
-        Some((instruction, needs)) => Classified::Found(instruction, 4, needs),
-        None => Classified::Base,
-    }
+    found.unwrap_or(Classified::Base)
 }
 
 fn compressed(half: u16) -> Classified {
     let word = u32::from(half);
-    let found = |instruction, needs| Classified::Found(instruction, 2, needs);
+    let found = |instruction, needs| Classified::Found(instruction, needs);
     let zcb = |instruction| found(instruction, Extensions::ZCB);
     match (field::<0, 2>(word), field::<13, 3>(word)) {
         // Zcb loads and stores: the base loads and stores they encode.
         (0, 4) => {
-            let (base, register) = (Reg(prime::<7>(word)), Reg(prime::<2>(word)));
+            let (base, register) = (Reg::prime::<7>(word), Reg::prime::<2>(word));
             let (bit5, bit6) = (field::<5, 1>(word), field::<6, 1>(word));
             let byte = Imm::new_u32(u32::from(bit6 | (bit5 << 1)));
             let half = Imm::new_u32(u32::from(bit5 << 1));
@@ -385,7 +395,7 @@ fn compressed(half: u16) -> Classified {
         }
         // Zcb arithmetic; other quadrant-1 funct3=4 forms are base C.
         (1, 4) if field::<10, 6>(word) == 0b100111 => {
-            let dest = prime::<7>(word);
+            let dest = Reg::prime::<7>(word);
             let basic = |op| {
                 found(
                     Instruction::Zbb(Integer {
@@ -397,7 +407,7 @@ fn compressed(half: u16) -> Classified {
                     Extensions::ZCB.union(Extensions::ZBB),
                 )
             };
-            let (rd, rs2) = (Reg(dest), Reg(prime::<2>(word)));
+            let (rd, rs2) = (dest, Reg::prime::<2>(word));
             match (field::<5, 2>(word), field::<2, 3>(word)) {
                 (3, 0) => zcb(Instruction::I(Base::Andi {
                     imm: Imm::new_i32(0xff),
@@ -471,12 +481,12 @@ const fn csr(word: u32) -> u16 {
 
 /// A Zba, Zbb, Zbs or Zicsr word, with the extension it needs.
 fn word(word: u32) -> Option<(Instruction, Extensions)> {
-    let dest = field::<7, 5>(word);
+    let dest = Reg::field::<7>(word);
     let funct3 = field::<12, 3>(word);
-    let left = field::<15, 5>(word);
+    let left = Reg::field::<15>(word);
     let rs2 = field::<20, 5>(word);
     let funct7 = field::<25, 7>(word);
-    let register = Operand::Register(rs2);
+    let register = Operand::Register(Reg::field::<20>(word));
     let shamt = Operand::Immediate(u32::from(rs2));
     let none = Operand::Immediate(0);
     let address = |op| {
@@ -557,7 +567,7 @@ fn word(word: u32) -> Option<(Instruction, Extensions)> {
                 source: if funct3 & 4 == 0 {
                     Operand::Register(left)
                 } else {
-                    Operand::Immediate(u32::from(left))
+                    Operand::Immediate(u32::from(left.number()))
                 },
                 csr: csr(word),
             }),
@@ -574,8 +584,8 @@ const ABI: [&str; 32] = [
 ];
 
 /// The ABI name of integer register `register` (`x0`..`x31`).
-pub fn register_name(register: u8) -> &'static str {
-    ABI[register as usize]
+pub fn register_name(register: Reg) -> &'static str {
+    ABI[register.get()]
 }
 
 /// `mnemonic dest, left[, right]`: an integer form's text; a unary
@@ -584,8 +594,8 @@ fn integer(
     f: &mut fmt::Formatter<'_>,
     mnemonic: &str,
     unary: bool,
-    dest: u8,
-    left: u8,
+    dest: Reg,
+    left: Reg,
     right: Operand,
 ) -> fmt::Result {
     write!(

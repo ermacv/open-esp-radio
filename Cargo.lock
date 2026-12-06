@@ -2520,6 +2520,7 @@ dependencies = [
  "oer-tools-analysis-blobray-application",
  "oer-tools-analysis-blobray-domain",
  "oer-tools-analysis-function-identity",
+ "oer-tools-analysis-riscv-decode",
  "oer-tools-analysis-riscv-lift",
  "oer-tools-analysis-riscv-model",
  "oer-tools-os-clock",
@@ -2560,6 +2561,7 @@ dependencies = [
 name = "oer-tools-analysis-riscv-decode"
 version = "0.1.0"
 dependencies = [
+ "oer-portable-bounded",
  "oer-portable-riscv-isa",
  "rv-asm",
 ]

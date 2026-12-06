@@ -3,10 +3,10 @@
 //! over a bus held in memory.
 
 use super::{
-    Attempt, Bus, C as Compressed, Called, Contents, End, Layout, Loaded, M, Machine, Memory, Reg,
+    Attempt, Bus, C as Compressed, Called, Contents, End, Layout, Loaded, M, Machine, Memory,
     Registers, Repeat, Runs, Segment, SentinelHeld, Stop, Stored, Trap, Width,
 };
-use rv_asm::{AmoOp, AmoOrdering, Fence, FenceSet, Imm, Inst, Xlen};
+use rv_asm::{AmoOp, AmoOrdering, Fence, FenceSet, Imm, Inst, Reg, Xlen};
 
 const CODE: u32 = 0x1000;
 const DATA: u32 = 0x2000;
@@ -30,6 +30,12 @@ const T0: Reg = Reg(5);
 const T1: Reg = Reg(6);
 const T2: Reg = Reg(7);
 const S0: Reg = Reg(8);
+
+/// The machine's register for rv-asm's register `register`, which the
+/// programs here are encoded with.
+fn x(register: Reg) -> super::Reg {
+    super::Reg::every()[usize::from(register.0)]
+}
 
 const fn imm(value: i32) -> Imm {
     Imm::new_i32(value)
@@ -101,9 +107,9 @@ fn run_under(
 ) -> End {
     let mut machine = Machine::new(memory(code, data), CODE, SENTINEL, runs)
         .expect("no segment holds the sentinel");
-    machine.registers_mut().set(Reg::SP, STACK + STACK_BYTES);
+    machine.registers_mut().set(x(Reg::SP), STACK + STACK_BYTES);
     for &(register, value) in set {
-        machine.registers_mut().set(register, value);
+        machine.registers_mut().set(x(register), value);
     }
     machine.run(bus, BUDGET)
 }
@@ -132,13 +138,13 @@ type OpImm = fn(Reg, Reg, Imm) -> Inst;
 /// `a2 = op(a0, a1)`.
 fn op(make: Op, a: u32, b: u32) -> u32 {
     let registers = returned(run(&[make(A2, A0, A1), RET], &[(A0, a), (A1, b)]));
-    registers.get(A2).expect("the result is written")
+    registers.get(x(A2)).expect("the result is written")
 }
 
 /// `a2 = op(a0, immediate)`.
 fn op_imm(make: OpImm, a: u32, immediate: i32) -> u32 {
     let registers = returned(run(&[make(A2, A0, imm(immediate)), RET], &[(A0, a)]));
-    registers.get(A2).expect("the result is written")
+    registers.get(x(A2)).expect("the result is written")
 }
 
 const MIN: u32 = 0x8000_0000;
@@ -882,8 +888,8 @@ fn upper_immediates_are_the_value_and_the_pc_plus_it() {
         ],
         &[],
     ));
-    assert_eq!(registers.get(A0), Some(0x1234_5000));
-    assert_eq!(registers.get(A1), Some(CODE + 4 + 0x2000));
+    assert_eq!(registers.get(x(A0)), Some(0x1234_5000));
+    assert_eq!(registers.get(x(A1)), Some(CODE + 4 + 0x2000));
 }
 
 #[test]
@@ -1015,7 +1021,7 @@ fn each_load_extends_by_its_width_and_its_sign() {
             &[(A1, base)],
             &mut NoBus,
         ));
-        assert_eq!(registers.get(A0), Some(expected), "{name}");
+        assert_eq!(registers.get(x(A0)), Some(expected), "{name}");
     }
 }
 
@@ -1048,8 +1054,8 @@ fn each_store_writes_its_width_s_low_bytes() {
         RUNS,
     )
     .expect("no segment holds the sentinel");
-    machine.registers_mut().set(A0, 0x1234_5678);
-    machine.registers_mut().set(A1, DATA);
+    machine.registers_mut().set(x(A0), 0x1234_5678);
+    machine.registers_mut().set(x(A1), DATA);
     assert!(matches!(
         machine.run(&mut NoBus, BUDGET),
         End::Returned { steps: 4, .. }
@@ -1078,7 +1084,7 @@ fn a_stack_byte_is_read_after_it_is_written_and_stops_the_run_before() {
         ],
         &[(A0, 0xcafe_f00d)],
     ));
-    assert_eq!(registers.get(A1), Some(0xcafe_f00d));
+    assert_eq!(registers.get(x(A1)), Some(0xcafe_f00d));
     // One byte written of a word: the next is the first unwritten.
     let (pc, stop, steps) = stopped(run(
         &[
@@ -1121,8 +1127,8 @@ fn the_links_are_the_next_instruction_s_and_jalr_clears_the_low_bit() {
         ],
         &[],
     ));
-    assert_eq!(registers.get(T0), Some(CODE + 4));
-    assert_eq!(registers.get(A0), None);
+    assert_eq!(registers.get(x(T0)), Some(CODE + 4));
+    assert_eq!(registers.get(x(A0)), None);
     // jalr t2, 0(t1) with t1 odd lands on the even address below it.
     let registers = returned(run(
         &[
@@ -1140,8 +1146,8 @@ fn the_links_are_the_next_instruction_s_and_jalr_clears_the_low_bit() {
         ],
         &[(T1, CODE + 9)],
     ));
-    assert_eq!(registers.get(T2), Some(CODE + 4));
-    assert_eq!(registers.get(A0), None);
+    assert_eq!(registers.get(x(T2)), Some(CODE + 4));
+    assert_eq!(registers.get(x(A0)), None);
     // jalr whose base is its link: the target is read before the link.
     let registers = returned(run(
         &[
@@ -1159,8 +1165,8 @@ fn the_links_are_the_next_instruction_s_and_jalr_clears_the_low_bit() {
         ],
         &[(T1, CODE)],
     ));
-    assert_eq!(registers.get(T1), Some(CODE + 4));
-    assert_eq!(registers.get(A0), None);
+    assert_eq!(registers.get(x(T1)), Some(CODE + 4));
+    assert_eq!(registers.get(x(A0)), None);
 }
 
 #[test]
@@ -1171,7 +1177,7 @@ fn a_compressed_jump_links_two_bytes_on() {
     code.extend(half(0x0001));
     code.extend(encode(&[RET_T0]));
     let registers = returned(run_bytes(code, vec![0; 4], &[(T0, SENTINEL)], &mut NoBus));
-    assert_eq!(registers.get(Reg::RA), Some(CODE + 2));
+    assert_eq!(registers.get(x(Reg::RA)), Some(CODE + 2));
     // c.jalr t1 (quadrant 2, funct4 1001, rs1 = 6, rs2 = 0).
     let mut code = half(0x9002 | (6 << 7));
     code.extend(encode(&[RET_T0]));
@@ -1181,7 +1187,7 @@ fn a_compressed_jump_links_two_bytes_on() {
         &[(T0, SENTINEL), (T1, CODE + 2)],
         &mut NoBus,
     ));
-    assert_eq!(registers.get(Reg::RA), Some(CODE + 2));
+    assert_eq!(registers.get(x(Reg::RA)), Some(CODE + 2));
 }
 
 #[test]
@@ -1202,13 +1208,11 @@ fn x0_stays_zero() {
         ],
         &[],
     ));
-    assert_eq!(registers.get(Reg::ZERO), Some(0));
-    assert_eq!(registers.get(A0), Some(0));
+    assert_eq!(registers.get(x(Reg::ZERO)), Some(0));
+    assert_eq!(registers.get(x(A0)), Some(0));
     let mut registers = Registers::default();
-    registers.set(Reg::ZERO, 9);
-    registers.set(Reg(32), 9);
+    registers.set(x(Reg::ZERO), 9);
     assert_eq!(registers, Registers::new());
-    assert_eq!(registers.get(Reg(32)), None);
 }
 
 type Branch = fn(Reg, Reg, Imm) -> Inst;
@@ -1407,7 +1411,7 @@ fn each_branch_is_taken_as_its_comparison_says() {
             ],
             &[(A0, a), (A1, b)],
         ));
-        assert_eq!(registers.get(A2).is_none(), taken, "{name}");
+        assert_eq!(registers.get(x(A2)).is_none(), taken, "{name}");
     }
 }
 
@@ -1434,7 +1438,7 @@ fn a_backward_branch_loops_until_its_condition_fails() {
         ],
         &[(A0, 5), (A1, 0)],
     ));
-    assert_eq!(registers.get(A1), Some(5));
+    assert_eq!(registers.get(x(A1)), Some(5));
 }
 
 #[test]
@@ -1463,7 +1467,7 @@ fn a_fence_changes_nothing_and_a_return_counts_its_steps() {
         panic!("{end:?}");
     };
     assert_eq!(steps, 2);
-    assert_eq!(registers.get(A0), Some(3));
+    assert_eq!(registers.get(x(A0)), Some(3));
 }
 
 #[test]
@@ -1745,7 +1749,7 @@ fn an_extension_left_out_of_the_set_is_not_run() {
         &set,
         &mut NoBus,
     ));
-    assert_eq!(registers.get(A0), Some(42));
+    assert_eq!(registers.get(x(A0)), Some(42));
     // c.li a0, 5 (CI: funct3 010, rd a0, imm 5): C's form of `addi`.
     let li = 0x4515_u16.to_le_bytes().to_vec();
     for runs in [Runs::base(), Runs::base().with(M)] {
@@ -1764,7 +1768,7 @@ fn an_extension_left_out_of_the_set_is_not_run() {
         &[],
         &mut NoBus,
     ));
-    assert_eq!(registers.get(A0), Some(5));
+    assert_eq!(registers.get(x(A0)), Some(5));
 }
 
 #[test]
@@ -1833,9 +1837,9 @@ impl Bus for Device {
         Stored::Done
     }
     fn call(&mut self, target: u32, registers: &mut Registers) -> Called {
-        self.calls.push((target, registers.get(Reg::RA)));
+        self.calls.push((target, registers.get(x(Reg::RA))));
         if target == HOOK {
-            registers.set(A0, 41);
+            registers.set(x(A0), 41);
             Called::Taken
         } else {
             Called::NotTaken
@@ -1872,8 +1876,8 @@ fn an_address_no_segment_holds_goes_to_the_bus_at_its_width() {
         &[(A1, DEVICE), (A3, 0x1234_5678)],
         &mut device,
     ));
-    assert_eq!(registers.get(A0), Some(0x80));
-    assert_eq!(registers.get(A2), Some(0xffff_ff80));
+    assert_eq!(registers.get(x(A0)), Some(0x80));
+    assert_eq!(registers.get(x(A2)), Some(0xffff_ff80));
     assert_eq!(
         device.loads,
         [
@@ -1959,7 +1963,7 @@ fn a_call_the_bus_takes_returns_to_its_link() {
         &[(S0, SENTINEL)],
         &mut device,
     ));
-    assert_eq!(registers.get(A1), Some(42));
+    assert_eq!(registers.get(x(A1)), Some(42));
     // The bus saw the call with its link written.
     assert_eq!(device.calls, [(HOOK, Some(CODE + 8))]);
     // A tail jump the bus takes returns to the caller's caller.
@@ -1972,7 +1976,7 @@ fn a_call_the_bus_takes_returns_to_its_link() {
     ];
     let mut device = Device::default();
     let registers = returned(run_bytes(encode(&tail), vec![0; 4], &[], &mut device));
-    assert_eq!(registers.get(A0), Some(41));
+    assert_eq!(registers.get(x(A0)), Some(41));
     assert_eq!(device.calls, [(HOOK, Some(SENTINEL))]);
 }
 
@@ -1997,7 +2001,7 @@ fn a_call_the_bus_leaves_runs_the_code_and_the_sentinel_never_reaches_the_bus() 
         &[],
         &mut device,
     ));
-    assert_eq!(registers.get(A0), Some(7));
+    assert_eq!(registers.get(x(A0)), Some(7));
     assert_eq!(device.calls, [(CODE + 8, Some(SENTINEL))]);
 }
 

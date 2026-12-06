@@ -14,18 +14,26 @@
 )]
 
 use oer_tools_analysis_riscv_execute::{
-    Bus, Called, Contents, End, Loaded, M, Machine, Memory, Reg, Registers, Repeat, Runs, Segment,
+    Bus, Called, Contents, End, Loaded, M, Machine, Memory, Registers, Repeat, Runs, Segment,
     Stored, Width,
 };
 use oer_tools_analysis_riscv_lift::RiscvDecoder;
 use oer_tools_analysis_riscv_model::{FunctionSemantics, Operand, SemanticOp};
-use rv_asm::{Imm, Inst, Xlen};
+use rv_asm::{Imm, Inst, Reg, Xlen};
 
 const CODE: u32 = 0x1000;
 const SENTINEL: u32 = 0xdead_0000;
 const LEFT: Reg = Reg(10);
 const RIGHT: Reg = Reg(11);
 const DEST: Reg = Reg(12);
+
+/// The machine's register for rv-asm's register `register`, which the
+/// programs here are encoded with.
+fn x(register: Reg) -> oer_tools_analysis_riscv_execute::Reg {
+    *oer_tools_analysis_riscv_execute::Reg::every()
+        .get(usize::from(register.0))
+        .unwrap()
+}
 
 /// Register operands at their edges: 0, 1, -1, the minimum, the maximum,
 /// and the shift amounts 31 and 32 (which a register shift takes modulo
@@ -101,10 +109,10 @@ fn executed(name: &str, inst: Inst, left: u32, right: u32) -> u32 {
         .collect();
     let memory = Memory::new(vec![Segment::new(CODE, Contents::Code(code))]).unwrap();
     let mut machine = Machine::new(memory, CODE, SENTINEL, Runs::base().with(M)).unwrap();
-    machine.registers_mut().set(LEFT, left);
-    machine.registers_mut().set(RIGHT, right);
+    machine.registers_mut().set(x(LEFT), left);
+    machine.registers_mut().set(x(RIGHT), right);
     match machine.run(&mut NoBus, 2) {
-        End::Returned { registers, .. } => registers.get(DEST).unwrap(),
+        End::Returned { registers, .. } => registers.get(x(DEST)).unwrap(),
         End::Stopped { pc, stop, .. } => panic!("{name}: stopped at {pc:#x}: {stop:?}"),
     }
 }

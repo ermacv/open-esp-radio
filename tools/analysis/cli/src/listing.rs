@@ -67,10 +67,10 @@ pub fn listing(
                 ..
             } if ![ZERO, RA, SP].contains(register) => {
                 if let Some(value) = render(value, &names) {
-                    notes.entry(*offset).or_default().push(format!(
-                        "{}={value}",
-                        oer_tools_analysis_riscv_lift::register_name(*register)
-                    ));
+                    notes
+                        .entry(*offset)
+                        .or_default()
+                        .push(format!("{}={value}", crate::register_name(*register)));
                 }
             }
             FunctionRecord::MemoryAccess {

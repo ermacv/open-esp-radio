@@ -6,9 +6,10 @@
 //! the extension it handles. The translation back gives rv-asm's assembler
 //! text unchanged.
 use crate::Extensions;
+use crate::Reg;
 use crate::effects::{Access, AccessKind, Extend, LoadWidth, Memory, Registers, Width};
 use crate::float::Register;
-use rv_asm::{AmoOp, AmoOrdering, Fence, Imm, Inst, Reg};
+use rv_asm::{AmoOp, AmoOrdering, Fence, Imm, Inst};
 
 /// An immediate shift's amount: 0 to 31, as RV32 shifts. rv-asm keeps it
 /// as an `Imm`, which also holds RV64's 32 to 63; such a form is RV64's
@@ -35,6 +36,44 @@ impl ShiftAmount {
     }
 }
 
+/// A field of an rv-asm form and of this crate's: the same value, or for a
+/// register this crate's type made from rv-asm's.
+trait Field: Sized {
+    type Asm;
+    fn from_asm(asm: Self::Asm) -> Self;
+    fn to_asm(self) -> Self::Asm;
+}
+
+/// rv-asm's register, `Reg(pub u8)`, which its decoder makes from a
+/// five-bit field: this module is the one boundary to it, and the field's
+/// value is the residue of its number by 32.
+impl Field for Reg {
+    type Asm = rv_asm::Reg;
+    fn from_asm(asm: rv_asm::Reg) -> Self {
+        Reg::field::<0>(u32::from(asm.0))
+    }
+    fn to_asm(self) -> rv_asm::Reg {
+        rv_asm::Reg(self.number())
+    }
+}
+
+/// Fields this crate keeps as rv-asm has them.
+macro_rules! same {
+    ($($type:ty),*) => {$(
+        impl Field for $type {
+            type Asm = $type;
+            fn from_asm(asm: $type) -> Self {
+                asm
+            }
+            fn to_asm(self) -> $type {
+                self
+            }
+        }
+    )*};
+}
+
+same!(Imm, Fence, AmoOrdering, AmoOp);
+
 /// One type of rv-asm forms: each variant with its fields, translated into
 /// and out of `Inst` by name.
 macro_rules! forms {
@@ -56,26 +95,31 @@ macro_rules! forms {
 
         impl $name {
             /// The form `inst` is, if it is one of this type's.
-            const fn of(inst: Inst) -> Option<Self> {
+            fn of(inst: Inst) -> Option<Self> {
                 match inst {
-                    $(Inst::$variant { $($field),* } => Some(Self::$variant { $($field),* }),)*
-                    $($(Inst::$shift { imm, dest, src1 } => match ShiftAmount::of(imm) {
-                        Some(shamt) => Some(Self::$shift { shamt, dest, src1 }),
-                        None => None,
-                    },)*)?
+                    $(Inst::$variant { $($field),* } => Some(Self::$variant {
+                        $($field: <$type as Field>::from_asm($field)),*
+                    }),)*
+                    $($(Inst::$shift { imm, dest, src1 } => Some(Self::$shift {
+                        shamt: ShiftAmount::of(imm)?,
+                        dest: Field::from_asm(dest),
+                        src1: Field::from_asm(src1),
+                    }),)*)?
                     $($(Inst::$unit => Some(Self::$unit),)*)?
                     _ => None,
                 }
             }
 
             /// rv-asm's form of the instruction, for its assembler text.
-            pub(crate) const fn inst(self) -> Inst {
+            pub(crate) fn inst(self) -> Inst {
                 match self {
-                    $(Self::$variant { $($field),* } => Inst::$variant { $($field),* },)*
+                    $(Self::$variant { $($field),* } => Inst::$variant {
+                        $($field: Field::to_asm($field)),*
+                    },)*
                     $($(Self::$shift { shamt, dest, src1 } => Inst::$shift {
                         imm: Imm::new_u32(shamt.get()),
-                        dest,
-                        src1,
+                        dest: Field::to_asm(dest),
+                        src1: Field::to_asm(src1),
                     },)*)?
                     $($(Self::$unit => Inst::$unit,)*)?
                 }
@@ -160,17 +204,14 @@ forms! {
 
 /// The instruction an RV32 form of rv-asm is, with the extension its
 /// encoding needs beside the base: none for an RV64 form.
-pub(crate) const fn of(inst: Inst) -> Option<(crate::Instruction, Extensions)> {
+pub(crate) fn of(inst: Inst) -> Option<(crate::Instruction, Extensions)> {
     if let Some(base) = Base::of(inst) {
         return Some((crate::Instruction::I(base), Extensions::NONE));
     }
     if let Some(multiply) = Multiply::of(inst) {
         return Some((crate::Instruction::M(multiply), Extensions::M));
     }
-    match Atomic::of(inst) {
-        Some(atomic) => Some((crate::Instruction::A(atomic), Extensions::A)),
-        None => None,
-    }
+    Atomic::of(inst).map(|atomic| (crate::Instruction::A(atomic), Extensions::A))
 }
 
 impl Base {
@@ -205,7 +246,7 @@ impl Base {
             | Self::Srl { dest, .. }
             | Self::Sra { dest, .. }
             | Self::Or { dest, .. }
-            | Self::And { dest, .. } => Registers::integer(dest.0),
+            | Self::And { dest, .. } => Registers::integer(dest),
             Self::Beq { .. }
             | Self::Bne { .. }
             | Self::Blt { .. }
@@ -225,17 +266,17 @@ impl Base {
     pub fn memory(self) -> Memory {
         let access = |base: Reg, offset: Imm, kind| {
             Memory::Access(Access {
-                base: base.0,
+                base,
                 displacement: offset.as_i32(),
                 kind,
             })
         };
         let load = |dest: Reg, width| AccessKind::Load {
-            into: Register::Integer(dest.0),
+            into: Register::Integer(dest),
             width,
         };
         let store = |src: Reg, width| AccessKind::Store {
-            from: Register::Integer(src.0),
+            from: Register::Integer(src),
             width,
         };
         match self {
@@ -302,7 +343,7 @@ impl Multiply {
             | Self::Div { dest, .. }
             | Self::Divu { dest, .. }
             | Self::Rem { dest, .. }
-            | Self::Remu { dest, .. } => Registers::integer(dest.0),
+            | Self::Remu { dest, .. } => Registers::integer(dest),
         }
     }
 }
@@ -312,7 +353,7 @@ impl Atomic {
     pub const fn writes(self) -> Registers {
         match self {
             Self::LrW { dest, .. } | Self::ScW { dest, .. } | Self::AmoW { dest, .. } => {
-                Registers::integer(dest.0)
+                Registers::integer(dest)
             }
         }
     }
@@ -320,14 +361,14 @@ impl Atomic {
     /// The instruction's memory access, at the address `addr` holds.
     pub fn memory(self) -> Memory {
         let (addr, kind) = match self {
-            Self::LrW { dest, addr, .. } => (addr, AccessKind::LoadReserved { into: dest.0 }),
+            Self::LrW { dest, addr, .. } => (addr, AccessKind::LoadReserved { into: dest }),
             Self::ScW {
                 dest, addr, src, ..
             } => (
                 addr,
                 AccessKind::StoreConditional {
-                    from: src.0,
-                    result: dest.0,
+                    from: src,
+                    result: dest,
                 },
             ),
             Self::AmoW {
@@ -335,13 +376,13 @@ impl Atomic {
             } => (
                 addr,
                 AccessKind::Atomic {
-                    from: src.0,
-                    into: dest.0,
+                    from: src,
+                    into: dest,
                 },
             ),
         };
         Memory::Access(Access {
-            base: addr.0,
+            base: addr,
             displacement: 0,
             kind,
         })

@@ -187,7 +187,7 @@ fn compare(encodings: &[u32], compressed: bool, unexpected: &mut Vec<String>) {
             encoding.to_le_bytes().to_vec()
         };
         let ours = decode(&probe, Extensions::ALL);
-        let decoded = ours.is_some_and(|(_, width)| width == probe.len());
+        let decoded = ours.is_ok_and(|ours| ours.length().bytes() == probe.len());
         if decoded != llvm_decodes(text) && expected(encoding, compressed, decoded).is_none() {
             unexpected.push(format!(
                 "{encoding:0width$x}: decoder {} LLVM {:?}",

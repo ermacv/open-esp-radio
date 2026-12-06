@@ -20,13 +20,13 @@ impl Registers {
 
     /// `register`'s value; none if it was never set.
     pub fn get(&self, register: Reg) -> Option<u32> {
-        self.0.get(usize::from(register.0)).copied().flatten()
+        self.0.get(register.get()).copied().flatten()
     }
 
     /// Set `register` to `value`; a write to `x0` has no effect.
     pub fn set(&mut self, register: Reg, value: u32) {
-        if register.0 != 0
-            && let Some(place) = self.0.get_mut(usize::from(register.0))
+        if register != Reg::ZERO
+            && let Some(place) = self.0.get_mut(register.get())
         {
             *place = Some(value);
         }
@@ -34,7 +34,7 @@ impl Registers {
 
     pub(crate) fn read(&self, register: Reg) -> Result<u32, Stop> {
         self.get(register).ok_or(Stop::UnsetRegister {
-            register: register.0,
+            register: register.number(),
         })
     }
 }
@@ -112,7 +112,7 @@ impl Machine {
     /// it repeats the previous one unchanged.
     fn arrive(&mut self, address: u32, dest: Reg) -> Repeat {
         let mut registers = self.registers;
-        if let Some(place) = registers.0.get_mut(usize::from(dest.0))
+        if let Some(place) = registers.0.get_mut(dest.get())
             && dest != Reg::ZERO
         {
             *place = None;

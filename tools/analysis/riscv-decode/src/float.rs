@@ -11,14 +11,14 @@
 //! Zfh formats and `C.FLD`/`C.FSD` are not single precision and stay
 //! undecoded.
 use crate::effects::{Access, AccessKind, LoadWidth, Memory, Registers, Width};
-use crate::{field, prime};
+use crate::{FReg, Reg, field};
 use core::fmt;
 
 /// One operand register and the file it names.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub enum Register {
-    Integer(u8),
-    Float(u8),
+    Integer(Reg),
+    Float(FReg),
 }
 
 /// A static rounding mode, by the name the assembler writes.
@@ -52,9 +52,13 @@ impl Rounding {
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub enum Float {
     /// `flw` and its compressed forms: FP `dest` takes the word at `base + offset`.
-    Load { dest: u8, base: u8, offset: i32 },
+    Load { dest: FReg, base: Reg, offset: i32 },
     /// `fsw` and its compressed forms: FP `source` is stored at `base + offset`.
-    Store { source: u8, base: u8, offset: i32 },
+    Store {
+        source: FReg,
+        base: Reg,
+        offset: i32,
+    },
     /// Every other form. The first operand is the destination; an integer
     /// destination is the only integer-register effect.
     Operation {
@@ -125,10 +129,11 @@ const fn rounding(word: u32) -> Option<Option<Rounding>> {
 /// and for reserved or non-single-precision encodings.
 pub(crate) fn word(word: u32) -> Option<Float> {
     use Register::{Float as F, Integer as X};
-    let rd = field::<7, 5>(word);
+    // A register field names a register of the file its operand is in.
+    let (xd, fd) = (Reg::field::<7>(word), FReg::field::<7>(word));
     let funct3 = field::<12, 3>(word);
-    let rs1 = field::<15, 5>(word);
-    let rs2 = field::<20, 5>(word);
+    let (x1, f1) = (Reg::field::<15>(word), FReg::field::<15>(word));
+    let f2 = FReg::field::<20>(word);
     let funct7 = field::<25, 7>(word);
     let operation = |mnemonic, operands, rounding| {
         Some(Float::Operation {
@@ -141,41 +146,41 @@ pub(crate) fn word(word: u32) -> Option<Float> {
         if field::<25, 2>(word) != 0 {
             return None;
         }
-        let rs3 = field::<27, 5>(word);
+        let f3 = FReg::field::<27>(word);
         operation(
             mnemonic,
-            [Some(F(rd)), Some(F(rs1)), Some(F(rs2)), Some(F(rs3))],
+            [Some(F(fd)), Some(F(f1)), Some(F(f2)), Some(F(f3))],
             rounding(word)?,
         )
     };
     match field::<0, 7>(word) {
         0x07 if funct3 == 2 => Some(Float::Load {
-            dest: rd,
-            base: rs1,
+            dest: fd,
+            base: x1,
             offset: word.cast_signed() >> 20,
         }),
         0x27 if funct3 == 2 => Some(Float::Store {
-            source: rs2,
-            base: rs1,
-            offset: ((word & 0xfe00_0000).cast_signed() >> 20) | i32::from(rd),
+            source: f2,
+            base: x1,
+            offset: ((word & 0xfe00_0000).cast_signed() >> 20) | i32::from(xd.number()),
         }),
         0x43 => fused("fmadd.s"),
         0x47 => fused("fmsub.s"),
         0x4b => fused("fnmsub.s"),
         0x4f => fused("fnmadd.s"),
         0x53 => {
-            let binary = [Some(F(rd)), Some(F(rs1)), Some(F(rs2)), None];
-            let to_float = [Some(F(rd)), Some(X(rs1)), None, None];
-            let to_integer = [Some(X(rd)), Some(F(rs1)), None, None];
-            let compared = [Some(X(rd)), Some(F(rs1)), Some(F(rs2)), None];
+            let binary = [Some(F(fd)), Some(F(f1)), Some(F(f2)), None];
+            let to_float = [Some(F(fd)), Some(X(x1)), None, None];
+            let to_integer = [Some(X(xd)), Some(F(f1)), None, None];
+            let compared = [Some(X(xd)), Some(F(f1)), Some(F(f2)), None];
             let rounded = |mnemonic, operands| operation(mnemonic, operands, rounding(word)?);
             let exact = |mnemonic, operands| operation(mnemonic, operands, None);
-            match (funct7, funct3, rs2) {
+            match (funct7, funct3, f2.number()) {
                 (0x00, ..) => rounded("fadd.s", binary),
                 (0x04, ..) => rounded("fsub.s", binary),
                 (0x08, ..) => rounded("fmul.s", binary),
                 (0x0c, ..) => rounded("fdiv.s", binary),
-                (0x2c, _, 0) => rounded("fsqrt.s", [Some(F(rd)), Some(F(rs1)), None, None]),
+                (0x2c, _, 0) => rounded("fsqrt.s", [Some(F(fd)), Some(F(f1)), None, None]),
                 (0x10, 0, _) => exact("fsgnj.s", binary),
                 (0x10, 1, _) => exact("fsgnjn.s", binary),
                 (0x10, 2, _) => exact("fsgnjx.s", binary),
@@ -208,27 +213,27 @@ pub(crate) fn compressed(half: u16) -> Option<Float> {
         | (i32::from(field::<5, 1>(word)) << 6);
     match (field::<0, 2>(word), field::<13, 3>(word)) {
         (0, 3) => Some(Float::Load {
-            dest: prime::<2>(word),
-            base: prime::<7>(word),
+            dest: FReg::prime::<2>(word),
+            base: Reg::prime::<7>(word),
             offset: register_offset,
         }),
         (0, 7) => Some(Float::Store {
-            source: prime::<2>(word),
-            base: prime::<7>(word),
+            source: FReg::prime::<2>(word),
+            base: Reg::prime::<7>(word),
             offset: register_offset,
         }),
         // C.FLWSP: uimm[5] = [12], uimm[4:2] = [6:4], uimm[7:6] = [3:2].
         (2, 3) => Some(Float::Load {
-            dest: field::<7, 5>(word),
-            base: 2,
+            dest: FReg::field::<7>(word),
+            base: Reg::SP,
             offset: (i32::from(field::<12, 1>(word)) << 5)
                 | (i32::from(field::<4, 3>(word)) << 2)
                 | (i32::from(field::<2, 2>(word)) << 6),
         }),
         // C.FSWSP: uimm[5:2] = [12:9], uimm[7:6] = [8:7].
         (2, 7) => Some(Float::Store {
-            source: field::<2, 5>(word),
-            base: 2,
+            source: FReg::field::<2>(word),
+            base: Reg::SP,
             offset: (i32::from(field::<9, 4>(word)) << 2) | (i32::from(field::<7, 2>(word)) << 6),
         }),
         _ => None,
@@ -245,7 +250,7 @@ impl fmt::Display for Register {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match *self {
             Register::Integer(r) => f.write_str(super::extensions::register_name(r)),
-            Register::Float(r) => f.write_str(FLOAT_ABI[r as usize]),
+            Register::Float(r) => f.write_str(FLOAT_ABI[r.get()]),
         }
     }
 }

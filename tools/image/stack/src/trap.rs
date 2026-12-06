@@ -41,7 +41,9 @@ use oer_portable_riscv::clic::MINTTHRESH;
 use oer_portable_riscv::machine::{MCAUSE, MEPC, MSCRATCH, MSTATUS, status};
 use oer_portable_riscv::trigger::TCONTROL;
 use oer_tools_analysis_elf::rv32::{self, Role};
-use oer_tools_analysis_riscv_decode::{Base as Rv32i, Csr, Extensions, Instruction, Stack, decode};
+use oer_tools_analysis_riscv_decode::{
+    Base as Rv32i, Csr, Extensions, Instruction, Reg, Stack, decode,
+};
 use oer_tools_analysis_riscv_model::{Error, ErrorCode, Result, RunControl};
 use oer_tools_analysis_riscv_program::facts::ImageFacts;
 use std::collections::BTreeMap;
@@ -204,9 +206,9 @@ fn check(
                     }
                 }
             }
-            let (instruction, length) =
-                decode(bytes, Extensions::ALL).ok_or_else(|| fail(pc, "undecodable"))?;
-            let next = pc.wrapping_add(length as u32);
+            let decoded = decode(bytes, Extensions::ALL).map_err(|_| fail(pc, "undecodable"))?;
+            let instruction = decoded.instruction();
+            let next = pc.wrapping_add(decoded.length().bytes() as u32);
             let step = state.step(&instruction, pc);
             state.deepen().map_err(|message| fail(pc, message))?;
             match step {
@@ -280,7 +282,7 @@ enum Value {
     /// The exclusive or of two entry values: half of a register swap.
     Xor(Base, Base),
     /// Register `n`'s value at the trap (other than `sp`).
-    Register(u8),
+    Register(Reg),
     /// A CSR's value at the trap.
     Csr(u16),
 }
@@ -450,10 +452,9 @@ fn preserved(register: usize) -> bool {
 
 impl State {
     fn entry(pc: u32, record: Option<std::ops::Range<u32>>) -> Self {
-        let mut registers: [Value; 32] =
-            std::array::from_fn(|register| Value::Register(register as u8));
-        registers[0] = Value::Constant(0);
-        registers[2] = Value::At(Base::Sp, 0);
+        let mut registers = Reg::every().map(Value::Register);
+        registers[Reg::ZERO.get()] = Value::Constant(0);
+        registers[Reg::SP.get()] = Value::At(Base::Sp, 0);
         Self {
             pc,
             phase: Phase::Entry,
@@ -525,7 +526,7 @@ impl State {
         if self.tcontrol != Value::Csr(TCONTROL) {
             return Err("returns without the trap's tcontrol");
         }
-        if self.get(2) != self.trap_sp {
+        if self.get(Reg::SP) != self.trap_sp {
             return Err("returns on another stack than the interrupted one");
         }
         if self.scratch != self.trap_scratch {
@@ -534,29 +535,29 @@ impl State {
         let lost = self
             .registers
             .iter()
-            .enumerate()
+            .zip(Reg::every())
             .skip(1)
-            .any(|(register, value)| register != 2 && *value != Value::Register(register as u8));
+            .any(|(value, register)| register != Reg::SP && *value != Value::Register(register));
         if lost {
             return Err("returns without restoring a register");
         }
         Ok(())
     }
 
-    fn get(&self, register: u8) -> Value {
-        self.registers[register as usize]
+    fn get(&self, register: Reg) -> Value {
+        self.registers[register.get()]
     }
 
-    fn set(&mut self, register: u8, value: Value) {
-        if register != 0 {
-            self.registers[register as usize] = value;
+    fn set(&mut self, register: Reg, value: Value) {
+        if register != Reg::ZERO {
+            self.registers[register.get()] = value;
         }
     }
 
     /// Bytes `sp` lies below the interrupt stack's position, once `sp` is
     /// there.
     fn frame(&self) -> Option<u64> {
-        match self.get(2) {
+        match self.get(Reg::SP) {
             Value::At(Base::Stack, offset) if offset <= 0 => Some(offset.unsigned_abs()),
             _ => None,
         }
@@ -565,7 +566,7 @@ impl State {
     /// The offset from the interrupt stack's position of `width` bytes at
     /// `base + offset`, when they lie in the frame: at or above `sp`, below
     /// the interrupt stack's position.
-    fn in_frame(&self, base: u8, offset: i64, width: i64) -> Option<i64> {
+    fn in_frame(&self, base: Reg, offset: i64, width: i64) -> Option<i64> {
         let (Value::At(Base::Stack, address), Some(frame)) =
             (self.get(base).add(offset), self.frame())
         else {
@@ -576,7 +577,7 @@ impl State {
 
     /// Load `width` bytes at `base + offset` into `dest`: a word the frame
     /// holds keeps its value.
-    fn load(&mut self, base: u8, offset: i64, width: i64, dest: u8) -> Step {
+    fn load(&mut self, base: Reg, offset: i64, width: i64, dest: Reg) -> Step {
         let Some(address) = self.in_frame(base, offset, width) else {
             return Step::Fail("accesses memory outside its frame on the interrupt stack");
         };
@@ -590,7 +591,7 @@ impl State {
 
     /// Whether `width` bytes at `base + offset` are an aligned word of the
     /// [`ENTRY_RECORD`], once `sp` is on the interrupt stack.
-    fn in_record(&self, base: u8, offset: i64, width: i64) -> bool {
+    fn in_record(&self, base: Reg, offset: i64, width: i64) -> bool {
         let (Some(record), Value::Constant(address)) = (&self.record, self.get(base).add(offset))
         else {
             return false;
@@ -603,7 +604,7 @@ impl State {
     }
 
     /// Store `width` bytes of `value` at `base + offset`.
-    fn store(&mut self, base: u8, offset: i64, width: i64, value: Value) -> Step {
+    fn store(&mut self, base: Reg, offset: i64, width: i64, value: Value) -> Step {
         let Some(address) = self.in_frame(base, offset, width) else {
             if self.in_record(base, offset, width) {
                 return Step::Next;
@@ -656,7 +657,7 @@ impl State {
     fn csr(
         &mut self,
         op: oer_tools_analysis_riscv_decode::CsrOp,
-        dest: u8,
+        dest: Reg,
         operand: Value,
         writes: bool,
         csr: u16,
@@ -754,67 +755,66 @@ impl State {
             Instruction::Unimp => Step::Fail("traps before calling its handler"),
             Instruction::I(inst) => match inst {
                 Rv32i::Lb { offset, base, dest } | Rv32i::Lbu { offset, base, dest } => {
-                    self.load(base.0, offset.as_i32().into(), 1, dest.0)
+                    self.load(base, offset.as_i32().into(), 1, dest)
                 }
                 Rv32i::Lh { offset, base, dest } | Rv32i::Lhu { offset, base, dest } => {
-                    self.load(base.0, offset.as_i32().into(), 2, dest.0)
+                    self.load(base, offset.as_i32().into(), 2, dest)
                 }
                 Rv32i::Lw { offset, base, dest } => {
-                    self.load(base.0, offset.as_i32().into(), 4, dest.0)
+                    self.load(base, offset.as_i32().into(), 4, dest)
                 }
                 Rv32i::Sb { offset, base, src } => {
-                    self.store(base.0, offset.as_i32().into(), 1, self.get(src.0))
+                    self.store(base, offset.as_i32().into(), 1, self.get(src))
                 }
                 Rv32i::Sh { offset, base, src } => {
-                    self.store(base.0, offset.as_i32().into(), 2, self.get(src.0))
+                    self.store(base, offset.as_i32().into(), 2, self.get(src))
                 }
                 Rv32i::Sw { offset, base, src } => {
-                    self.store(base.0, offset.as_i32().into(), 4, self.get(src.0))
+                    self.store(base, offset.as_i32().into(), 4, self.get(src))
                 }
                 Rv32i::Lui { uimm, dest } => {
-                    self.set(dest.0, Value::Constant(uimm.as_u32()));
+                    self.set(dest, Value::Constant(uimm.as_u32()));
                     Step::Next
                 }
                 Rv32i::Auipc { uimm, dest } => {
-                    self.set(dest.0, Value::Constant(pc.wrapping_add(uimm.as_u32())));
+                    self.set(dest, Value::Constant(pc.wrapping_add(uimm.as_u32())));
                     Step::Next
                 }
                 Rv32i::Addi { imm, dest, src1 } => {
-                    let value = self.get(src1.0).add(imm.as_i32().into());
-                    self.set(dest.0, value);
+                    let value = self.get(src1).add(imm.as_i32().into());
+                    self.set(dest, value);
                     Step::Next
                 }
                 Rv32i::Add { dest, src1, src2 } => {
-                    let value = match (self.get(src1.0), self.get(src2.0)) {
+                    let value = match (self.get(src1), self.get(src2)) {
                         (Value::Constant(c), other) | (other, Value::Constant(c)) => {
                             other.add(i64::from(c as i32))
                         }
                         _ => Value::Unknown,
                     };
-                    self.set(dest.0, value);
+                    self.set(dest, value);
                     Step::Next
                 }
                 Rv32i::Xor { dest, src1, src2 } => {
-                    let value = self.get(src1.0).xor(self.get(src2.0));
-                    self.set(dest.0, value);
+                    let value = self.get(src1).xor(self.get(src2));
+                    self.set(dest, value);
                     Step::Next
                 }
                 Rv32i::Jal { offset, dest } => {
                     let target = pc.wrapping_add(offset.as_u32());
-                    match dest.0 {
-                        0 => Step::Jump(target),
-                        1 => Step::Call(target),
+                    match dest {
+                        Reg::ZERO => Step::Jump(target),
+                        Reg::RA => Step::Call(target),
                         _ => Step::Fail("a jump that links a register other than ra"),
                     }
                 }
                 Rv32i::Jalr { offset, base, dest } => {
-                    let Value::Constant(target) = self.get(base.0).add(offset.as_i32().into())
-                    else {
+                    let Value::Constant(target) = self.get(base).add(offset.as_i32().into()) else {
                         return Step::Fail("an indirect transfer to an unknown target");
                     };
-                    match dest.0 {
-                        0 => Step::Jump(target & !1),
-                        1 => Step::Call(target & !1),
+                    match dest {
+                        Reg::ZERO => Step::Jump(target & !1),
+                        Reg::RA => Step::Call(target & !1),
                         _ => Step::Fail("a jump that links a register other than ra"),
                     }
                 }
@@ -822,7 +822,7 @@ impl State {
                     let target = pc.wrapping_add(offset.as_u32());
                     let below = matches!(inst, Rv32i::Bltu { .. });
                     let Some((lower_first, lower_second)) =
-                        self.compare(self.get(src1.0), self.get(src2.0))
+                        self.compare(self.get(src1), self.get(src2))
                     else {
                         return self.fork(target);
                     };
@@ -840,7 +840,7 @@ impl State {
                 Rv32i::Beq { offset, src1, src2 } | Rv32i::Bne { offset, src1, src2 } => {
                     let target = pc.wrapping_add(offset.as_u32());
                     // A flag the frame holds decides the branch.
-                    match (self.get(src1.0), self.get(src2.0)) {
+                    match (self.get(src1), self.get(src2)) {
                         (Value::Constant(a), Value::Constant(b)) => {
                             if (a == b) == matches!(inst, Rv32i::Beq { .. }) {
                                 Step::Jump(target)

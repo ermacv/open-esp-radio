@@ -5,7 +5,7 @@
 //! Each part is complete for every [`Instruction`](crate::Instruction):
 //! an empty set of written registers is "writes nothing", never "not
 //! described". What is not decoded has no description at all.
-use crate::{Register, RegisterList};
+use crate::{Reg, Register, RegisterList};
 
 /// A set of registers of both files. `x0` is never a member: a write to it
 /// is discarded and a read of it reads zero.
@@ -18,13 +18,10 @@ pub struct Registers {
     float: u32,
 }
 
-/// The bit of register `index` in a file's set. A register field of an
-/// encoding has five bits, so every index this crate decodes is below 32.
-const fn bit(index: u8) -> u32 {
-    match 1_u32.checked_shl(index as u32) {
-        Some(bit) => bit,
-        None => 0,
-    }
+/// The bit of register `number` in a file's set: a register's number is
+/// below 32, so the shift is exact.
+const fn bit(number: u8) -> u32 {
+    1_u32.wrapping_shl(number as u32)
 }
 
 impl Registers {
@@ -40,15 +37,15 @@ impl Registers {
             Register::Integer(index) => Self::integer(index),
             Register::Float(index) => Self {
                 integer: 0,
-                float: bit(index),
+                float: bit(index.number()),
             },
         }
     }
 
-    /// The set of the integer register `index` alone; empty for `x0`.
-    pub const fn integer(index: u8) -> Self {
+    /// The set of the integer register `register` alone; empty for `x0`.
+    pub const fn integer(register: Reg) -> Self {
         Self {
-            integer: bit(index) & !1,
+            integer: bit(register.number()) & !1,
             float: 0,
         }
     }
@@ -72,8 +69,10 @@ impl Registers {
     }
 
     /// The integer registers in the set, from `x1` up.
-    pub fn integers(self) -> impl Iterator<Item = u8> {
-        (1..32).filter(move |&index| self.integer & bit(index) != 0)
+    pub fn integers(self) -> impl Iterator<Item = Reg> {
+        Reg::every()
+            .into_iter()
+            .filter(move |&register| self.integer & bit(register.number()) & !1 != 0)
     }
 }
 
@@ -93,7 +92,7 @@ pub enum Memory {
 /// One memory access at the address `base + displacement`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Access {
-    pub base: u8,
+    pub base: Reg,
     pub displacement: i32,
     pub kind: AccessKind,
 }
@@ -107,13 +106,13 @@ pub enum AccessKind {
     Store { from: Register, width: Width },
     /// `lr.w`: `into` takes the word, and the hart registers its
     /// reservation.
-    LoadReserved { into: u8 },
+    LoadReserved { into: Reg },
     /// `sc.w`: `from` is written if the reservation holds, and `result`
     /// takes 0 for a write and nonzero for none.
-    StoreConditional { from: u8, result: u8 },
+    StoreConditional { from: Reg, result: Reg },
     /// An AMO: `into` takes the word, which becomes the operation of it
     /// and `from` (the operation is the instruction's).
-    Atomic { from: u8, into: u8 },
+    Atomic { from: Reg, into: Reg },
 }
 
 /// The width of a store.
