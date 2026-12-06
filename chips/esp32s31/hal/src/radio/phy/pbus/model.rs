@@ -7,7 +7,8 @@
 use core::cell::Cell;
 
 use oer_chips_esp32s31_pac::{
-    fe::{PhyPbus, pbus_command, status_clock_force},
+    Bits,
+    fe::{PhyPbus, pbus_command, read_result_0, status_clock_force},
     instances,
     modem_syscon::{ModemSysconRadio, wifi_bb_cfg},
 };
@@ -20,6 +21,10 @@ use crate::regions;
 const FE_WORDS: usize = instances::fe::SIZE / 4;
 /// The words of the modem's system configuration a copy holds.
 const MODEM_SYSCON_WORDS: usize = instances::modem_syscon::SIZE / 4;
+/// The points a command reaches: its selector field's values.
+const SELECTORS: usize = 1 << pbus_command::SELECTOR_WIDTH;
+/// The points a command reaches: its path field's values.
+const PATHS: usize = 1 << pbus_command::PATH_WIDTH;
 
 /// When a force test's status reads idle (made up for a test: the device
 /// gives no count of its own).
@@ -40,13 +45,24 @@ pub enum PbusScript {
 ///   counts from.
 /// - The status word's busy bit reads as the script says at the read's
 ///   time.
+/// - A published force test holds its value at its point, the command's
+///   selector and path fields, until the next test of that point.
+/// - The BB group's two results read as the run scripts them, or as
+///   written (made up for a test: what the paths carry is the receiver's).
 ///
 /// SOURCE: ROM_REV0_PHY_PBUS (`phy_pbus_force_test` at `0x2f824228`: the
 /// publication, the busy poll on `STATUS_CLOCK_FORCE.BUSY`, the clear of the
-/// transaction bit).
+/// transaction bit; `phy_pbus_rd` reads the BB group's results from
+/// `READ_RESULT_0`), ROM_REV0_PHY_RX_DCO (each code forced at its point and
+/// measured under it).
 #[derive(Debug)]
 pub struct Pbus {
     script: PbusScript,
+    /// The BB group's first and second results; none: as written.
+    bb_results: Option<[u16; 2]>,
+    /// The value each point holds, by its selector and path fields; none
+    /// before its first test.
+    forced: Cell<[[Option<u16>; PATHS]; SELECTORS]>,
     /// The run's time of the last write of the command word; none before
     /// the first.
     command_word_at: Cell<Option<u32>>,
@@ -62,8 +78,16 @@ pub struct Pbus {
 impl Pbus {
     /// PBUS idle, its status read as `script` says.
     pub const fn new(script: PbusScript) -> Self {
+        Self::with_bb_results(script, None)
+    }
+
+    /// PBUS idle, its status read as `script` says, the BB group's first
+    /// and second results reading `bb_results` (none: as written).
+    pub const fn with_bb_results(script: PbusScript, bb_results: Option<[u16; 2]>) -> Self {
         Self {
             script,
+            bb_results,
+            forced: Cell::new([[None; PATHS]; SELECTORS]),
             command_word_at: Cell::new(None),
             commands: Cell::new(0),
             open: Cell::new(false),
@@ -87,26 +111,64 @@ impl Pbus {
         self.busy_at_last_read.get()
     }
 
+    /// The value the last force test of `point` held there; none before
+    /// its first.
+    pub fn forced(&self, point: super::PbusPoint) -> Option<u16> {
+        let selector = usize::try_from(Bits::<4>::from(point.selector).get()).ok()?;
+        let path = usize::try_from(Bits::<2>::from(point.path).get()).ok()?;
+        *self.forced.get().get(selector)?.get(path)?
+    }
+
     /// Told of `write`: a write of the command word.
     pub fn written(&self, write: &Write) {
         if write.region != regions::fe::REGION || write.offset / 4 != pbus_command::OFFSET / 4 {
             return;
         }
         self.command_word_at.set(Some(write.now));
-        let Some(open) = with_fe(write.word, pbus_command::OFFSET, |pbus| {
-            pbus.read_pbus_command().transaction_start()
-        }) else {
+        let Some((open, selector, path, value)) =
+            with_fe(write.word, pbus_command::OFFSET, |pbus| {
+                let command = pbus.read_pbus_command();
+                (
+                    command.transaction_start(),
+                    command.selector().get(),
+                    command.path().get(),
+                    command.test_value().get(),
+                )
+            })
+        else {
             return;
         };
         self.open.set(open);
         if open {
             self.commands.set(self.commands.get().saturating_add(1));
+            let mut forced = self.forced.get();
+            let held = usize::try_from(selector)
+                .ok()
+                .and_then(|selector| forced.get_mut(selector))
+                .and_then(|paths| paths.get_mut(usize::try_from(path).ok()?));
+            if let (Some(held), Ok(value)) = (held, u16::try_from(value)) {
+                *held = Some(value);
+            }
+            self.forced.set(forced);
         }
     }
 
     /// The answer of `read` if it reads the status word: what was written,
     /// with the busy bit the script gives.
     pub fn answer(&self, read: &Read<'_>) -> Option<u32> {
+        if read.region == regions::fe::REGION && read.offset / 4 == read_result_0::OFFSET / 4 {
+            // Both results are read-only fields: placed by their generated
+            // masks over the word as written.
+            let [first, second] = self.bb_results?;
+            let place = |value: u16, mask: u32| (u32::from(value) << mask.trailing_zeros()) & mask;
+            return Some(
+                (read.written()
+                    & !(read_result_0::BITS_9_17_OPAQUE_MASK
+                        | read_result_0::RESULT_WINDOW_0_RX_DCO_MASK))
+                    | place(first, read_result_0::BITS_9_17_OPAQUE_MASK)
+                    | place(second, read_result_0::RESULT_WINDOW_0_RX_DCO_MASK),
+            );
+        }
         if read.region != regions::fe::REGION || read.offset / 4 != status_clock_force::OFFSET / 4 {
             return None;
         }

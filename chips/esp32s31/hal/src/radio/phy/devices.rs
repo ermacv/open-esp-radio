@@ -11,6 +11,7 @@ pub use crate::peripherals::analog_bus::model::{
 
 pub use super::{
     frequency::model::{FrequencySynthesizer, MemoryWord},
+    iq_estimator::model::{Accumulators, Activity, Estimator, EstimatorScript, Readiness, Signal},
     memory::model::PbusTable,
     pbus::model::{ModemEnables, Pbus, PbusScript, WifiBaseband},
 };
@@ -35,6 +36,8 @@ pub struct PhyDevices<A, S = AnalogAsWritten> {
     /// The frequency synthesizer's memory and channel control, its memory
     /// unwritten reading zero unless a test sets another.
     pub frequency: FrequencySynthesizer,
+    /// The DC/IQ estimator, quiet unless a test scripts it.
+    pub estimator: Estimator,
     /// The answers of the words no model owns.
     pub rest: A,
 }
@@ -63,6 +66,7 @@ impl<A, S: AnalogSpace> PhyDevices<A, S> {
             pbus_table: PbusTable::new(),
             temperature: TemperatureSensor::new(SensorOutput::AsWritten),
             frequency: FrequencySynthesizer::new(0),
+            estimator: Estimator::new(EstimatorScript::QUIET),
             rest,
         }
     }
@@ -75,6 +79,7 @@ impl<A: Answers, S: AnalogSpace> Answers for PhyDevices<A, S> {
         self.modem.written(write);
         self.pbus_table.written(write);
         self.frequency.written(write);
+        self.estimator.written(write);
         self.rest.written(write);
     }
 
@@ -85,6 +90,7 @@ impl<A: Answers, S: AnalogSpace> Answers for PhyDevices<A, S> {
             .or_else(|| self.modem.answer(read))
             .or_else(|| self.temperature.answer(read))
             .or_else(|| self.frequency.answer(read))
+            .or_else(|| self.estimator.answer(read, &self.pbus))
             .unwrap_or_else(|| self.rest.answer(read))
     }
 }
