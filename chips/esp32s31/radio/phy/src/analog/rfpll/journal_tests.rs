@@ -6,12 +6,10 @@
 use core::cell::Cell;
 use oer_chips_esp32s31_hal::radio::phy::{
     devices::{
-        AnalogAsWritten, AnalogMaster, AnalogSpace, HostScript, PbusScript, PhyDevices,
-        WifiBaseband,
+        AnalogAsWritten, AnalogMaster, AnalogSpace, FrequencyReadiness, FrequencySynthesizer,
+        HostScript, PbusScript, PhyDevices, WifiBaseband,
     },
-    registers::journal::{
-        AnalogCommand, FrequencyAnswers, FrequencyReady, HostIdle, RadioMemories, with_hardware,
-    },
+    registers::journal::{AnalogCommand, HostIdle, RadioMemories, with_hardware},
 };
 use oer_tools_test_journal::{Access, AsWritten, JournalLog};
 use std::{collections::BTreeMap, vec::Vec};
@@ -175,6 +173,12 @@ pub(crate) fn models<S: AnalogSpace>(script: HostScript, space: S) -> Devices<S>
         AnalogMaster::new(script, space),
         AsWritten,
     )
+}
+
+/// `devices` with the table frequency ready as `readiness` says.
+fn ready_as<S: AnalogSpace>(mut devices: Devices<S>, readiness: FrequencyReadiness) -> Devices<S> {
+    devices.frequency = FrequencySynthesizer::with_readiness(0, readiness);
+    devices
 }
 
 /// The models with the hosts idle at once over registers that read as
@@ -533,12 +537,9 @@ fn the_direct_frequency_waits_at_most_its_bound() {
 /// counter moved, and its accesses.
 fn table(
     frequency: TableFrequency,
-    ready: FrequencyReady,
+    ready: FrequencyReadiness,
 ) -> (Result<(), PhyFault>, PhyRecord, u32, Vec<Access>) {
-    let mut log = JournalLog::new(FrequencyAnswers {
-        ready,
-        rest: idle(),
-    });
+    let mut log = JournalLog::new(ready_as(idle(), ready));
     let memories = RadioMemories::new(&mut log, 0);
     let counter = log.time();
     let mut record = PhyRecord::Clean;
@@ -559,11 +560,11 @@ fn table(
 fn the_table_frequency_polls_its_ready_samples_and_records_a_frequency_not_ready() {
     let samples = FREQUENCY_READY_SAMPLES;
     for (ready, done) in [
-        (FrequencyReady::After(0), true),
-        (FrequencyReady::After(3), true),
-        (FrequencyReady::After(samples - 1), true),
-        (FrequencyReady::After(samples), false),
-        (FrequencyReady::Never, false),
+        (FrequencyReadiness::After(0), true),
+        (FrequencyReadiness::After(3), true),
+        (FrequencyReadiness::After(samples - 1), true),
+        (FrequencyReadiness::After(samples), false),
+        (FrequencyReadiness::Never, false),
     ] {
         let (result, record, micros, accesses) = table(table_frequency!(6), ready);
         if done {
@@ -587,8 +588,8 @@ fn the_table_frequency_polls_its_ready_samples_and_records_a_frequency_not_ready
         );
     }
     // A frequency not ready leaves the NRX unset: fewer accesses than done.
-    let done = table(table_frequency!(6), FrequencyReady::After(samples - 1)).3;
-    let not = table(table_frequency!(6), FrequencyReady::After(samples)).3;
+    let done = table(table_frequency!(6), FrequencyReadiness::After(samples - 1)).3;
+    let not = table(table_frequency!(6), FrequencyReadiness::After(samples)).3;
     assert!(done.len() > not.len());
 }
 
@@ -598,10 +599,7 @@ fn nrx_write(mhz: Option<u32>) -> Access {
     use oer_chips_esp32s31_hal::radio::phy::frequency::{
         configure_nrx_frequency, initialize_nrx_baseband,
     };
-    let mut log = JournalLog::new(FrequencyAnswers {
-        ready: FrequencyReady::After(0),
-        rest: idle(),
-    });
+    let mut log = JournalLog::new(ready_as(idle(), FrequencyReadiness::After(0)));
     let memories = RadioMemories::new(&mut log, 0);
     let counter = log.time();
     let mut record = PhyRecord::Clean;
@@ -641,10 +639,10 @@ fn a_table_frequency_sets_the_nrx_to_its_own_mhz() {
 fn the_ready_poll_settles_a_microsecond_between_each_two_samples_and_none_before_the_first() {
     // On a counter a microsecond a sample each settle ends a sample past
     // its limit: the switch's 1 µs and 10 µs, then 1 µs a busy sample.
-    let at_once = u64::from(table(table_frequency!(6), FrequencyReady::After(0)).2);
+    let at_once = u64::from(table(table_frequency!(6), FrequencyReadiness::After(0)).2);
     assert_eq!(at_once, 1 + 10 + 2 * SAMPLE_PAST);
     for busy in [1, 5, 40] {
-        let micros = u64::from(table(table_frequency!(6), FrequencyReady::After(busy)).2);
+        let micros = u64::from(table(table_frequency!(6), FrequencyReadiness::After(busy)).2);
         assert_eq!(
             micros - at_once,
             u64::from(busy) * (1 + SAMPLE_PAST),
@@ -669,10 +667,7 @@ impl<const MAX: u32> crate::executor::wait::PhyShortDelay for Completes<MAX> {
 /// The accesses of a done table run, or a done direct run, with `D`.
 macro_rules! done_with {
     ($delay:ty, $($run:tt)*) => {{
-        let mut log = JournalLog::new(FrequencyAnswers {
-            ready: FrequencyReady::After(0),
-            rest: Synthesizer::SHORT.models(AT_ONCE),
-        });
+        let mut log = JournalLog::new(ready_as(Synthesizer::SHORT.models(AT_ONCE), FrequencyReadiness::After(0)));
         let memories = RadioMemories::new(&mut log, 0);
         let counter = log.time();
         let mut record = PhyRecord::Clean;
@@ -719,8 +714,8 @@ fn a_channel_and_its_mhz_select_the_same_table_frequency() {
         assert_eq!(by_channel, by_mhz);
         assert_eq!(by_mhz.mhz(), mhz);
         assert_eq!(
-            table(by_channel, FrequencyReady::After(0)).3,
-            table(by_mhz, FrequencyReady::After(0)).3
+            table(by_channel, FrequencyReadiness::After(0)).3,
+            table(by_mhz, FrequencyReadiness::After(0)).3
         );
     }
 }
