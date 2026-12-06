@@ -10,12 +10,12 @@ use oer_chips_esp32s31_hal::{
             i2c::Address,
             registers::journal::{
                 EstimatorAnswers, EstimatorReady, HostIdle, JournalPlacement, PbusAnswers,
-                PbusOver, RadioMemories, ReadyAfter, ReadyAtOnce, SarAnswers, SignalWords,
-                tone_path_0_control, with_hardware,
+                PbusOver, RadioMemories, ReadyAtOnce, SignalWords, tone_path_0_control,
+                with_hardware,
             },
         },
     },
-    types::{PhyClockPair, TxIqMismatchPolarity},
+    types::PhyClockPair,
 };
 use oer_tools_test_journal::{Access, Answers, Direction, JournalLog};
 use std::vec::Vec;
@@ -25,7 +25,6 @@ use crate::{
     RomShortDelay,
     fault::PhyFault,
     record::{PhyRecord, WaitSite},
-    tx::calibration::PhyTxCalibrationParameters,
 };
 
 type Hardware<'a, 'b, A> =
@@ -58,23 +57,6 @@ type Rest = PbusOver<ReadyAtOnce<fn(Address) -> Option<u8>>>;
 fn no_analog(_: Address) -> Option<u8> {
     None
 }
-
-/// The rest of the hardware: PBUS idle at its first read, every analog
-/// host idle and the synthesizer ready at once.
-fn rest() -> Rest {
-    PbusOver {
-        pbus: PbusAnswers::Idle(HostIdle::AtFirstRead),
-        rest: ReadyAtOnce::new(no_analog as fn(Address) -> Option<u8>),
-    }
-}
-
-const ENVIRONMENT: PhyTxCalibrationParameters = PhyTxCalibrationParameters {
-    pbus_tx_path_value: 0x0c,
-    pbus_rx_path_value: 0x21,
-    dco: [0x101, 0x0ff, 0x102, 0x0fe],
-};
-
-const REFERENCE_CODES: [i16; 2] = [0x040, 0x180];
 
 /// Each procedure's declared longest run against a run that spins long:
 /// every conversion and estimate ready at its poll's last read, every
@@ -154,15 +136,6 @@ mod bounds {
         }
     }
 
-    /// Conversions ready at their poll's last read, their samples at zero.
-    fn slow_transmit() -> SarAnswers<Rest> {
-        SarAnswers {
-            ready: ReadyAfter::After(u32::from(crate::tx::sar::READY_SAMPLES) - 1),
-            sample: |_| 0,
-            rest: slow_rest(),
-        }
-    }
-
     /// Estimates ready at their poll's last read, the power above the
     /// data's window and the signal moving, so the search takes both its
     /// passes and the data its four attempts.
@@ -177,114 +150,6 @@ mod bounds {
             ),
             rest: slow_rest(),
         }
-    }
-
-    fn calibration(
-        variant: crate::tx::iq::PhyTxIqCalibrationVariant,
-    ) -> crate::tx::iq::PhyTxIqCalibrationRequest {
-        crate::tx::iq::PhyTxIqCalibrationRequest {
-            identity: 0,
-            variant,
-            environment: ENVIRONMENT,
-            attenuation: 0x40,
-            selector: 0x80,
-            power_offset: 3,
-            reference_codes: REFERENCE_CODES,
-            clear_tone_after_ready: true,
-        }
-    }
-
-    #[test]
-    fn the_tx_iq_s_procedures_spin_within_their_bounds() {
-        use crate::tx::iq::*;
-        let (result, micros) = spun(slow_transmit(), |counter, registers, record| {
-            tx_iq_linear_power::<RomShortDelay, _>(
-                counter,
-                registers,
-                REFERENCE_CODES,
-                crate::tx::calibration::tone_arm(true),
-                record,
-                WaitSite::TxIq,
-            )
-        });
-        assert!(result.is_ok());
-        assert!(micros <= TX_IQ_LINEAR_POWER_BOUND.as_micros(), "{micros}");
-        let mismatch = PhyTxIqMisPowerRequest {
-            identity: 0,
-            polarity: TxIqMismatchPolarity::Normal,
-            attenuation: 0x30,
-            selector: 0x80,
-            reference_codes: REFERENCE_CODES,
-            clear_tone_after_ready: true,
-        };
-        let (result, micros) = spun(slow_transmit(), |counter, registers, record| {
-            tx_iq_mis_power::<RomShortDelay, _>(
-                counter,
-                registers,
-                mismatch,
-                record,
-                WaitSite::TxIq,
-            )
-        });
-        assert!(result.is_ok());
-        assert!(micros <= TX_IQ_MIS_POWER_BOUND.as_micros(), "{micros}");
-        let cover = PhyTxIqCoverRequest {
-            identity: 0,
-            attenuation: 0x30,
-            selector: 0x80,
-            reference_codes: REFERENCE_CODES,
-            clear_tone_after_ready: true,
-        };
-        let (result, micros) = spun(slow_transmit(), |counter, registers, record| {
-            tx_iq_cover::<RomShortDelay, _>(counter, registers, cover, record, WaitSite::TxIq)
-        });
-        assert!(result.is_ok());
-        assert!(micros <= TX_IQ_COVER_BOUND.as_micros(), "{micros}");
-        let (result, micros) = spun(slow_transmit(), |counter, registers, record| {
-            tx_iq_loopback(
-                counter,
-                registers,
-                PhyClockPair::Enabled,
-                record,
-                WaitSite::TxIqField,
-            )
-        });
-        assert!(result.is_ok());
-        assert!(micros <= TX_IQ_LOOPBACK_BOUND.as_micros(), "{micros}");
-        for variant in [
-            PhyTxIqCalibrationVariant::Initial,
-            PhyTxIqCalibrationVariant::Loopback,
-        ] {
-            let (result, micros) = spun(slow_transmit(), |counter, registers, record| {
-                tx_iq_calibration::<RomShortDelay, _, _>(
-                    counter,
-                    registers,
-                    calibration(variant),
-                    record,
-                )
-            });
-            assert!(result.is_ok(), "{variant:?}");
-            assert!(
-                micros <= TX_IQ_CALIBRATION_BOUND.as_micros(),
-                "{variant:?}: {micros}"
-            );
-        }
-        let parameters = PhyTxIqInitParameters {
-            already_calibrated: false,
-            crystal_selector: 0,
-            capacitance: [0x11, 0x12, 0x13, 0x14, 0x15, 0x16],
-            channel_6_dcode: [0x21, 0x1e],
-            initial_attenuation: 0x50,
-            environment: ENVIRONMENT,
-            power_offset: 3,
-            reference_codes: REFERENCE_CODES,
-            clear_tone_after_ready: true,
-        };
-        let (result, micros) = spun(slow_transmit(), |counter, registers, record| {
-            tx_iq_init::<RomShortDelay, _, _>(counter, registers, parameters, record)
-        });
-        assert!(result.is_ok());
-        assert!(micros <= TX_IQ_INIT_BOUND.as_micros(), "{micros}");
     }
 
     #[test]
@@ -450,11 +315,6 @@ mod endings {
 
     type Stack = PbusOver<HostAnswers<fn(Address) -> Option<u8>>>;
 
-    /// A SAR sample that moves with each conversion.
-    fn moving_sample(conversion: u32) -> u16 {
-        (0x0f0 + conversion.wrapping_mul(37) % 211) as u16
-    }
-
     /// PBUS as `pbus` says over the analog hosts as `analog` says.
     fn stack(pbus: PbusAnswers, analog: HostAnswers<fn(Address) -> Option<u8>>) -> Stack {
         PbusOver { pbus, rest: analog }
@@ -490,136 +350,26 @@ mod endings {
     }
 
     /// The end of a run: PBUS's, the loopback clocks' last write, the
-    /// correction modes, and whether the tone word's last write gave back
-    /// what its first read found.
+    /// correction modes, and whether the tone's last write armed it.
     #[derive(Debug)]
     struct End {
         pbus: PbusEnd,
         clocks: Option<ClockPairs>,
         modes: IqCorrectionModes,
-        tone_written_back: Option<bool>,
         tone_armed_last: Option<bool>,
     }
 
     fn end(accesses: &[Access]) -> End {
-        let read = accesses
-            .iter()
-            .find(|access| tone_path_0_control(access) == Some(Direction::Read));
-        let written = accesses
-            .iter()
-            .rev()
-            .find(|access| tone_path_0_control(access) == Some(Direction::Write));
         End {
             pbus: PbusEnd::of(accesses),
             clocks: ClockPairs::of(accesses).last().copied(),
             modes: IqCorrectionModes::of(accesses),
-            tone_written_back: read
-                .zip(written)
-                .map(|(read, written)| read.value == written.value),
             tone_armed_last: TransmitEvent::of(accesses).iter().rev().find_map(
                 |event| match event {
                     TransmitEvent::TonePath0 { armed, .. } => Some(*armed),
                     _ => None,
                 },
             ),
-        }
-    }
-
-    fn calibration(
-        variant: crate::tx::iq::PhyTxIqCalibrationVariant,
-    ) -> crate::tx::iq::PhyTxIqCalibrationRequest {
-        crate::tx::iq::PhyTxIqCalibrationRequest {
-            identity: 0,
-            variant,
-            environment: ENVIRONMENT,
-            attenuation: 0x40,
-            selector: 0x80,
-            power_offset: 3,
-            reference_codes: REFERENCE_CODES,
-            clear_tone_after_ready: true,
-        }
-    }
-
-    #[test]
-    fn every_fault_of_the_tx_iq_calibration_ends_with_its_levels_down() {
-        use crate::tx::iq::PhyTxIqCalibrationVariant;
-        for variant in [
-            PhyTxIqCalibrationVariant::Initial,
-            PhyTxIqCalibrationVariant::Loopback,
-        ] {
-            let request = calibration(variant);
-            let calibrate = |log: &mut JournalLog<SarAnswers<Stack>>| {
-                on(log, |timer, registers, record| {
-                    crate::tx::iq::tx_iq_calibration::<RomShortDelay, _, _>(
-                        timer, registers, request, record,
-                    )
-                })
-            };
-            let sar = |rest: Stack| SarAnswers {
-                ready: ReadyAfter::After(0),
-                sample: moving_sample as fn(u32) -> u16,
-                rest,
-            };
-            let mut clean =
-                JournalLog::new(sar(stack(PbusAnswers::Idle(HostIdle::AtFirstRead), idle())));
-            assert!(calibrate(&mut clean).0.is_ok(), "{variant:?}");
-            let accesses = clean.accesses();
-            let mut points = faults(
-                PbusCommand::of(&accesses).len(),
-                AnalogCommand::of(&accesses).len(),
-            );
-            points.push((
-                "sar never".into(),
-                stack(PbusAnswers::Idle(HostIdle::AtFirstRead), idle()),
-            ));
-            for (name, answers) in points {
-                let mut answers = sar(answers);
-                if name == "sar never" {
-                    answers.ready = ReadyAfter::Never;
-                }
-                let mut log = JournalLog::new(answers);
-                let (result, record) = calibrate(&mut log);
-                let end = end(&log.accesses());
-                assert!(result.is_err(), "{variant:?} {name}");
-                if name.starts_with("pbus") {
-                    // The environment's exit runs last, every force of it
-                    // stuck: the record keeps the exit's site.
-                    assert_eq!(
-                        record.last().map(|last| last.site),
-                        Some(WaitSite::TxCalibrationEnvironment),
-                        "{variant:?} {name}"
-                    );
-                }
-                // The correction mode is left, the loopback's clocks are
-                // off and the tone is not armed at every fault.
-                assert_eq!(end.modes.tx, Some(true), "{variant:?} {name}: {end:?}");
-                assert_eq!(
-                    end.clocks,
-                    Some(ClockPairs {
-                        rx: Some(PhyClockPair::Disabled),
-                        tx: Some(PhyClockPair::Disabled),
-                    }),
-                    "{variant:?} {name}: {end:?}"
-                );
-                assert_ne!(
-                    end.tone_armed_last,
-                    Some(true),
-                    "{variant:?} {name}: {end:?}"
-                );
-                // PBUS is back in its work mode and the tone word is given
-                // back at every fault, the loopback's enable included: the
-                // Loopback form's one level is taken down whole.
-                assert_eq!(
-                    end.pbus.work_mode_after_last_command,
-                    Some(true),
-                    "{variant:?} {name}: {end:?}"
-                );
-                assert_eq!(
-                    end.tone_written_back,
-                    Some(true),
-                    "{variant:?} {name}: {end:?}"
-                );
-            }
         }
     }
 

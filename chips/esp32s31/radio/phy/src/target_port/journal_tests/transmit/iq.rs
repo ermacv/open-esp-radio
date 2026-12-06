@@ -1,0 +1,1115 @@
+//! The TX IQ's procedures over the models, each against the vendor's
+//! order written out on a journal of its own; the outcomes and the
+//! records against the vendor's arithmetic.
+//!
+//! The calibration reads the first tone path's control word before its
+//! environment's set-up, where the vendor reads it after (the debt at the
+//! procedure's `ToneWord`): its runs are compared without the word's
+//! reads ([`without_tone_word_reads`]), every write of the word kept, and
+//! each run first leaves the word holding a tone, so that the write back
+//! shows what the read found.
+
+use super::*;
+use crate::analog::rfpll::journal_tests::{AT_ONCE, CountedSpace, Synthesizer};
+use crate::tx::iq::{
+    PhyTxIqCalibrationOutcome, PhyTxIqCalibrationRequest, PhyTxIqCalibrationVariant,
+    PhyTxIqCoverRequest, PhyTxIqInitOutcome, PhyTxIqInitParameters, PhyTxIqMisPowerRequest,
+    tx_iq_calibration, tx_iq_cover, tx_iq_init, tx_iq_linear_power, tx_iq_loopback,
+    tx_iq_mis_power,
+};
+use crate::tx::sar::ReadyPoll;
+use PbusPath::{First, Second};
+use PhyTxIqCalibrationVariant::{Initial, Loopback};
+use Selector::{Bb, Rfrx, RftxA, RftxB};
+use oer_chips_esp32s31_hal::{
+    peripherals::analog_bus,
+    radio::phy::{
+        baseband::{
+            model::without_tone_word_reads, read_txiq_tone_control, write_back_txiq_tone_control,
+        },
+        devices::AnalogSpace,
+        i2c::Address,
+        pbus,
+        registers::analog_master,
+    },
+    system::owner::SharedPhyAccess,
+    types::{PhyClockPair, TxIqMismatchPolarity},
+};
+use std::vec::Vec;
+
+/// The SAR sample whose linear power's pass, against [`REFERENCE_CODES`]
+/// (a reference of 0x140), is `signal << 10 / 0x140`: the signal 39 below
+/// it.
+const fn sample_of_signal(signal: u16) -> u16 {
+    signal + 39
+}
+
+/// The power offset of every request here: with [`REFERENCE_CODES`] the
+/// samples reach the powers about the search's target 0x40.
+const POWER_OFFSET: i16 = 0x100;
+
+/// A SAR sample whose power, with [`REFERENCE_CODES`] and
+/// [`POWER_OFFSET`], is `power`: the vendor's `phy_tx_power_db` read back.
+fn at_power(power: i16) -> u16 {
+    (0..0x1000)
+        .find(|&sample| {
+            crate::tx::calibration::phy_tx_power_db(sample, REFERENCE_CODES, POWER_OFFSET) >> 2
+                == power
+        })
+        .expect("a sample of that power")
+}
+
+/// The samples `sample` gives each of the first `count` reads, the last
+/// past them.
+fn listed(count: u32, sample: impl Fn(u32) -> u16) -> Samples {
+    Samples::Listed((0..count).map(sample).collect::<Vec<_>>().leak())
+}
+
+/// The models, each conversion ready at its first read, its samples as
+/// `samples` says.
+fn models(samples: Samples) -> Devices {
+    sampled(Conversion::After(0), samples, IDLE)
+}
+
+/// A cover's sixteen conversions an iteration: the inverted polarity's
+/// pair 256, 288 (a gain correction of 8), then the normal's 288, 256 (a
+/// phase correction of 15).
+fn moving(conversion: u32) -> u16 {
+    sample_of_signal(match conversion % 16 {
+        0..=3 | 12..=15 => 40,
+        _ => 45,
+    })
+}
+
+/// The coefficients a cover over [`moving`] writes: each iteration's,
+/// then the last.
+const MOVED: [(i8, i8); 8] = [
+    (0, 0),
+    (-8, -15),
+    (-16, -30),
+    (-24, -45),
+    (-24, -45),
+    (-24, -45),
+    (-24, -45),
+    // -24 less (4 × 8 + 2) >> 2 = 8 is -32, bounded to -31; -45 less
+    // (4 × 15 + 2) >> 2 = 15 is -60.
+    (-31, -60),
+];
+
+/// The coefficients a cover over equal powers writes.
+const STILL: [(i8, i8); 8] = [(0, 0); 8];
+
+/// The vendor's linear power (`phy_txtone_linear_pwr`): two averages of
+/// two tone conversions. Whether it ended.
+///
+/// SOURCE: libphy `phy_txtone_linear_pwr`.
+fn vendor_linear_power<A: Answers>(
+    counter: &runs::Marking<'_, A>,
+    hardware: &mut Marked<'_, '_, A>,
+    cleared: bool,
+) -> bool {
+    (0..2).all(|_| vendor_average(counter, hardware, 2, ReadyPoll::Tone, cleared).is_some())
+}
+
+/// The vendor's mismatch power (`phy_txiq_get_mis_pwr`): the polarity's
+/// first image at `attenuation` with `selector`, 2 µs, a linear power;
+/// its second image, 2 µs, a linear power. Whether it ended.
+///
+/// SOURCE: libphy `phy_txiq_get_mis_pwr`.
+fn vendor_mis_power<A: Answers>(
+    counter: &runs::Marking<'_, A>,
+    hardware: &mut Marked<'_, '_, A>,
+    polarity: TxIqMismatchPolarity,
+    attenuation: u8,
+    selector: u16,
+    cleared: bool,
+) -> bool {
+    hardware.configure_txiq_mismatch_power_first(polarity, attenuation, selector);
+    settle(counter, 2);
+    if !vendor_linear_power(counter, hardware, cleared) {
+        return false;
+    }
+    hardware.configure_txiq_mismatch_power_second(polarity);
+    settle(counter, 2);
+    vendor_linear_power(counter, hardware, cleared)
+}
+
+/// The vendor's cover (`phy_txiq_cover`): seven iterations, each its
+/// coefficients of `written` (the gain, then the phase), the inverted
+/// polarity's mismatch power at `attenuations[0]` and the normal's at
+/// `attenuations[1]`; then the last coefficients of `written`. Whether it
+/// ended.
+///
+/// SOURCE: libphy `phy_txiq_cover`.
+fn vendor_cover<A: Answers>(
+    counter: &runs::Marking<'_, A>,
+    hardware: &mut Marked<'_, '_, A>,
+    [inverted, normal]: [u8; 2],
+    cleared: bool,
+    written: [(i8, i8); 8],
+) -> bool {
+    let [iterations @ .., (gain, phase)] = written;
+    for (gain, phase) in iterations {
+        hardware.set_tx_iq_gain_coefficient(gain);
+        hardware.set_tx_iq_phase_coefficient(phase);
+        if !vendor_mis_power(
+            counter,
+            hardware,
+            TxIqMismatchPolarity::Inverted,
+            inverted,
+            0x80,
+            cleared,
+        ) || !vendor_mis_power(
+            counter,
+            hardware,
+            TxIqMismatchPolarity::Normal,
+            normal,
+            0x80,
+            cleared,
+        ) {
+            return false;
+        }
+    }
+    hardware.set_tx_iq_gain_coefficient(gain);
+    hardware.set_tx_iq_phase_coefficient(phase);
+    true
+}
+
+/// The vendor's loopback (`phy_loopback_mode_en`): its enable field as
+/// `state` says, its bus waits 20 µs each, ours; then the TX and the RX
+/// clock pairs in `state`. Whether the field's write ended.
+///
+/// SOURCE: libphy `phy_loopback_mode_en`.
+fn vendor_loopback<A: Answers>(
+    counter: &runs::Marking<'_, A>,
+    hardware: &mut Marked<'_, '_, A>,
+    state: PhyClockPair,
+) -> bool {
+    use crate::analog::i2c::analog_i2c::bbtop::tx_iq_loopback_enable::TX_IQ_LOOPBACK_ENABLE;
+    let enable = analog_bus::routed_field(TX_IQ_LOOPBACK_ENABLE).expect("a host serves the block");
+    let enable = match state {
+        PhyClockPair::Enabled => enable.place(1),
+        PhyClockPair::Disabled => enable.place(0),
+    }
+    .expect("one bit");
+    let ended = vendor_field(counter, hardware, enable);
+    pbus::configure_tx_clock(hardware, state);
+    pbus::configure_rx_clock(hardware, state);
+    ended
+}
+
+/// The loopback's seven gain force tests, with [`ENVIRONMENT`]'s RX path.
+///
+/// SOURCE: libphy `phy_set_loopback_gain`.
+const LOOPBACK_GAIN: [(Selector, PbusPath, u16); 7] = [
+    (RftxA, Second, 1),
+    (RftxA, First, 0x83),
+    (RftxB, First, 0x1df),
+    (Rfrx, First, 0),
+    (Rfrx, Second, 0x21),
+    (Bb, First, 0x1f9),
+    (Bb, Second, 0),
+];
+
+/// What a calibration's measurement does: the attenuation's search at its
+/// `tones`, then the cover at `cover` (the inverted polarity's, then the
+/// normal's) writing `written`.
+#[derive(Clone, Copy)]
+struct Measured {
+    tones: &'static [u8],
+    cover: [u8; 2],
+    written: [(i8, i8); 8],
+}
+
+/// The vendor's calibration (`phy_rfcal_txiq`) in `variant`'s form: the
+/// correction mode; in the Initial form the TX calibration's entry, in the
+/// Loopback form PBUS's debug mode, the loopback enabled and its seven
+/// gain force tests; the tone word read; the attenuation's search, each
+/// tone at the selector 0x80 and two conversions with the arm kept; the
+/// cover; then the exit, the tone word written back, in the Loopback form
+/// the loopback disabled, and the correction mode left. A step that does
+/// not end ends the set-up or the measurement; the take-down runs whole.
+/// Whether it ended.
+///
+/// SOURCE: libphy `phy_rfcal_txiq`.
+fn vendor_calibration<A: Answers>(
+    counter: &runs::Marking<'_, A>,
+    hardware: &mut Marked<'_, '_, A>,
+    variant: PhyTxIqCalibrationVariant,
+    measured: Measured,
+) -> bool {
+    hardware.begin_tx_iq_correction();
+    let set_up = match variant {
+        Initial => vendor_entry(counter, hardware, ENVIRONMENT),
+        Loopback => {
+            oer_chips_family_radio_phy::pbus::configure_debug_mode(&mut pbus::port(hardware));
+            vendor_loopback(counter, hardware, PhyClockPair::Enabled)
+                && LOOPBACK_GAIN.iter().all(|&(selector, path, value)| {
+                    vendor_force(counter, hardware, selector, path, value).is_ok()
+                })
+        }
+    };
+    let word = read_txiq_tone_control(hardware);
+    let ended = set_up
+        && measured.tones.iter().all(|&step| {
+            hardware.configure_power_control_tone(0x80, step);
+            vendor_average(counter, hardware, 2, ReadyPoll::Tone, false).is_some()
+        })
+        && vendor_cover(counter, hardware, measured.cover, true, measured.written);
+    vendor_exit(counter, hardware, ENVIRONMENT);
+    write_back_txiq_tone_control(hardware, word);
+    if variant == Loopback {
+        let _ended = vendor_loopback(counter, hardware, PhyClockPair::Disabled);
+    }
+    hardware.end_tx_iq_correction();
+    ended
+}
+
+/// A tone left in the first tone path's control word before a run: the
+/// word the calibration reads is not zero.
+fn toned<A: Answers>(hardware: &mut Marked<'_, '_, A>) {
+    hardware.configure_power_control_tone(0x81, 0x2c);
+}
+
+fn calibration(variant: PhyTxIqCalibrationVariant) -> PhyTxIqCalibrationRequest {
+    PhyTxIqCalibrationRequest {
+        identity: 1,
+        variant,
+        environment: ENVIRONMENT,
+        attenuation: 0x40,
+        selector: 0x80,
+        power_offset: POWER_OFFSET,
+        reference_codes: REFERENCE_CODES,
+        clear_tone_after_ready: true,
+    }
+}
+
+/// The calibration in `variant`'s form over `make`, after [`toned`],
+/// against the vendor's measuring as `measured` says, compared without
+/// the tone word's reads: its result and its record.
+fn calibrated(
+    make: impl Fn() -> Devices,
+    variant: PhyTxIqCalibrationVariant,
+    measured: Measured,
+) -> (Result<PhyTxIqCalibrationOutcome, PhyFault>, PhyRecord) {
+    runs::same_by(
+        make,
+        without_tone_word_reads,
+        |counter, hardware, record| {
+            toned(hardware);
+            tx_iq_calibration::<RomShortDelay, _, _>(
+                counter,
+                hardware,
+                calibration(variant),
+                record,
+            )
+        },
+        |counter, hardware| {
+            toned(hardware);
+            let _ended = vendor_calibration(counter, hardware, variant, measured);
+        },
+    )
+}
+
+/// The search's samples, two at the power 0x40, then the cover's over
+/// [`moving`].
+fn found_at_once_then_moving() -> Samples {
+    let target = at_power(0x40);
+    listed(2 + 7 * 16, |conversion| match conversion {
+        0 | 1 => target,
+        _ => moving(conversion - 2),
+    })
+}
+
+/// `phy_txtone_linear_pwr`: two passes of two conversions, each pass's
+/// signal over the reference `<< 10`, summed in 16 bits; a zero reference
+/// counts as one.
+#[test]
+fn the_linear_power_sums_two_passes_of_the_signal_over_the_reference() {
+    for (codes, signal, power) in [
+        // 40 << 10 / 0x140 = 128, two passes.
+        (REFERENCE_CODES, 40, 256),
+        // 45 << 10 / 0x140 = 144.
+        (REFERENCE_CODES, 45, 288),
+        // A zero reference is one: 61 << 10 = 62 464 keeps its low 16
+        // bits, -3 072, and the two passes wrap to -6 144.
+        ([0x40, 0x40], 61, -6144),
+    ] {
+        for cleared in [false, true] {
+            let ran = same(
+                || models(Samples::Constant(sample_of_signal(signal))),
+                |counter, hardware, record| {
+                    tx_iq_linear_power::<RomShortDelay, _>(
+                        counter,
+                        hardware,
+                        codes,
+                        crate::tx::calibration::tone_arm(cleared),
+                        record,
+                        WaitSite::TxIq,
+                    )
+                },
+                |counter, hardware| {
+                    assert!(vendor_linear_power(counter, hardware, cleared));
+                },
+            );
+            assert_eq!(ran, (Ok(power), PhyRecord::Clean), "{codes:?} {signal}");
+        }
+    }
+}
+
+/// `phy_txiq_get_mis_pwr`: each polarity's two images, each 2 µs before
+/// its linear power.
+#[test]
+fn the_mismatch_power_measures_each_polarity_image_after_two_microseconds() {
+    for polarity in [TxIqMismatchPolarity::Inverted, TxIqMismatchPolarity::Normal] {
+        let (result, record) = same(
+            || {
+                models(listed(8, |conversion| {
+                    sample_of_signal(if conversion < 4 { 40 } else { 45 })
+                }))
+            },
+            |counter, hardware, record| {
+                tx_iq_mis_power::<RomShortDelay, _>(
+                    counter,
+                    hardware,
+                    PhyTxIqMisPowerRequest {
+                        identity: 5,
+                        polarity,
+                        attenuation: 0x2c,
+                        selector: 0x81,
+                        reference_codes: REFERENCE_CODES,
+                        clear_tone_after_ready: true,
+                    },
+                    record,
+                    WaitSite::TxIq,
+                )
+            },
+            |counter, hardware| {
+                assert!(vendor_mis_power(
+                    counter, hardware, polarity, 0x2c, 0x81, true
+                ));
+            },
+        );
+        assert_eq!(
+            result.map(|outcome| (outcome.identity, outcome.power)),
+            Ok((5, [256, 288])),
+            "{polarity:?}"
+        );
+        assert_eq!(record, PhyRecord::Clean);
+    }
+}
+
+/// The cover at 0x30 over `samples` against the vendor's writing
+/// `written`: its result and its record.
+fn covered(
+    samples: Samples,
+    written: [(i8, i8); 8],
+) -> (
+    Result<crate::tx::iq::PhyTxIqCoverOutcome, PhyFault>,
+    PhyRecord,
+) {
+    same(
+        || models(samples),
+        |counter, hardware, record| {
+            tx_iq_cover::<RomShortDelay, _>(
+                counter,
+                hardware,
+                PhyTxIqCoverRequest {
+                    identity: 1,
+                    attenuation: 0x30,
+                    selector: 0x80,
+                    reference_codes: REFERENCE_CODES,
+                    clear_tone_after_ready: true,
+                },
+                record,
+                WaitSite::TxIq,
+            )
+        },
+        |counter, hardware| {
+            assert!(vendor_cover(counter, hardware, [0x24, 0x30], true, written));
+        },
+    )
+}
+
+/// `phy_txiq_cover`: seven iterations; each writes the gain, then the
+/// phase, then measures the inverted polarity 12 below the attenuation
+/// and the normal at it. The first three move the coefficients by their
+/// corrections; the last four sum them, and their rounded quarter moves
+/// the coefficients last, bounded to ±31 and ±63.
+#[test]
+fn the_cover_moves_three_times_then_by_the_rounded_average_of_four() {
+    let (result, record) = covered(listed(7 * 16, moving), MOVED);
+    let outcome = result.expect("the cover ends");
+    assert_eq!(
+        (outcome.gain, outcome.phase, outcome.iterations),
+        (-31, -60, 7)
+    );
+    assert_eq!(record, PhyRecord::Clean);
+}
+
+/// `phy_txiq_cover`'s average: the last four gain corrections 2, 0, 0, 0
+/// sum to 2, whose rounded quarter `(2 + 2) >> 2` is 1; the first three
+/// move nothing.
+#[test]
+fn the_cover_rounds_its_average_at_the_half() {
+    // Every image at the signal 40 (a power of 256) but the fourth
+    // iteration's inverted second image, at 41 (262): a gain correction
+    // of (6 * 0x800 / 256 + 0x10) >> 5 = 2.
+    let samples = listed(7 * 16, |conversion| {
+        sample_of_signal(if (52..56).contains(&conversion) {
+            41
+        } else {
+            40
+        })
+    });
+    let mut written = STILL;
+    written[7] = (-1, 0);
+    let (result, record) = covered(samples, written);
+    let outcome = result.expect("the cover ends");
+    assert_eq!((outcome.gain, outcome.phase), (-1, 0));
+    assert_eq!(record, PhyRecord::Clean);
+}
+
+/// `phy_loopback_mode_en`: the loopback's enable field, then the TX and
+/// the RX clock pairs in the same state.
+#[test]
+fn the_loopback_writes_its_field_then_both_clock_pairs() {
+    for state in [PhyClockPair::Enabled, PhyClockPair::Disabled] {
+        let ran = same(
+            || models(Samples::Constant(0)),
+            |counter, hardware, record| {
+                tx_iq_loopback(counter, hardware, state, record, WaitSite::TxIqField)
+            },
+            |counter, hardware| assert!(vendor_loopback(counter, hardware, state)),
+        );
+        assert_eq!(ran, (Ok(()), PhyRecord::Clean), "{state:?}");
+    }
+}
+
+/// `phy_rfcal_txiq` in either form, its levels in the vendor's order both
+/// ways; the outcome is the cover's coefficients, the gain's six bits over
+/// the phase's seven, at the attenuation the search found.
+#[test]
+fn each_form_nests_its_levels_in_the_vendor_s_order() {
+    for variant in [Initial, Loopback] {
+        let (result, record) = calibrated(
+            || models(found_at_once_then_moving()),
+            variant,
+            Measured {
+                tones: &[0x40],
+                cover: [0x34, 0x40],
+                written: MOVED,
+            },
+        );
+        // SOURCE: libphy `phy_rfcal_txiq`: (-31 & 0x3f) << 7 is 0x1080,
+        // -60 & 0x7f is 0x44.
+        assert_eq!(
+            result,
+            Ok(PhyTxIqCalibrationOutcome {
+                identity: 1,
+                coefficient: 0x10c4,
+                gain: -31,
+                phase: -60,
+                attenuation: 0x40,
+            }),
+            "{variant:?}"
+        );
+        assert_eq!(record, PhyRecord::Clean, "{variant:?}");
+    }
+}
+
+/// The departure the comparison leaves out: the calibration's first
+/// difference from the vendor's whole order is its read of the tone word,
+/// in either form.
+#[test]
+fn the_calibration_departs_from_the_vendor_s_order_at_the_tone_word_s_read_alone() {
+    for variant in [Initial, Loopback] {
+        let measured = Measured {
+            tones: &[0x40],
+            cover: [0x34, 0x40],
+            written: MOVED,
+        };
+        let difference = oer_tools_test_journal::compare_runs(
+            || models(found_at_once_then_moving()),
+            |log| {
+                let (result, _) = marked(log, |counter, hardware, record| {
+                    toned(hardware);
+                    tx_iq_calibration::<RomShortDelay, _, _>(
+                        counter,
+                        hardware,
+                        calibration(variant),
+                        record,
+                    )
+                });
+                assert!(result.is_ok(), "{variant:?}");
+            },
+            |log| {
+                let ((), _) = marked(log, |counter, hardware, _| {
+                    toned(hardware);
+                    assert!(vendor_calibration(counter, hardware, variant, measured));
+                });
+            },
+        )
+        .expect("the read departs");
+        let read = difference.first.expect("the procedure's entry");
+        assert!(
+            without_tone_word_reads(&[read]).is_empty(),
+            "{variant:?}: {difference:?}"
+        );
+    }
+}
+
+/// The search of `phy_rfcal_txiq` aims at the power 0x40: a power within
+/// 3 of it stops the search at its start; 0x44, one past, moves it six
+/// times, and the cover runs at the attenuation found, the inverted
+/// polarity 12 below.
+#[test]
+fn the_calibration_aims_at_0x40_and_covers_at_the_attenuation_found() {
+    const MOVES: &[u8] = &[0x40, 0x44, 0x48, 0x4c, 0x50, 0x54];
+    for (power, tones, found) in [
+        (0x3d, &[0x40][..], 0x40),
+        (0x43, &[0x40][..], 0x40),
+        (0x44, MOVES, 0x58),
+    ] {
+        let (result, record) = calibrated(
+            || models(Samples::Constant(at_power(power))),
+            Initial,
+            Measured {
+                tones,
+                cover: [found - 12, found],
+                written: STILL,
+            },
+        );
+        assert_eq!(
+            result.map(|outcome| (outcome.attenuation, outcome.coefficient)),
+            Ok((found, 0)),
+            "{power:#x}"
+        );
+        assert_eq!(record, PhyRecord::Clean, "{power:#x}");
+    }
+}
+
+/// A fault ends the calibration where it happened and takes every level
+/// down in the vendor's order: each force test stuck from each of the
+/// run's, each analog command stuck from each of the run's, or a
+/// conversion never ready.
+#[test]
+fn every_fault_of_the_calibration_takes_its_levels_down() {
+    use oer_chips_esp32s31_hal::peripherals::analog_bus::model::{
+        AnalogAsWritten, AnalogMaster, HostScript,
+    };
+    const STOPPED: Measured = Measured {
+        tones: &[0x40],
+        cover: [0x34, 0x40],
+        written: STILL,
+    };
+    let on_target = || models(Samples::Constant(at_power(0x40)));
+    // The entry's fifteen force tests or the loopback's seven, and the
+    // exit's seven; the loopback's two field writes, two commands each.
+    for (variant, forces, commands) in [(Initial, 15 + 7, 0), (Loopback, 7 + 7, 4)] {
+        let mut log = JournalLog::marked(on_target());
+        let (result, _) = marked(&mut log, |counter, hardware, record| {
+            tx_iq_calibration::<RomShortDelay, _, _>(
+                counter,
+                hardware,
+                calibration(variant),
+                record,
+            )
+        });
+        assert!(result.is_ok(), "{variant:?}");
+        assert_eq!(
+            (
+                log.answers().pbus.commands(),
+                log.answers().analog.commands()
+            ),
+            (forces, commands),
+            "{variant:?}"
+        );
+        for stuck in 0..forces {
+            let (result, record) = calibrated(
+                || {
+                    let mut devices = on_target();
+                    devices.pbus = oer_chips_esp32s31_hal::radio::phy::pbus::model::Pbus::new(
+                        PbusScript::StuckFrom(stuck),
+                    );
+                    devices
+                },
+                variant,
+                STOPPED,
+            );
+            assert_eq!(
+                result.map(|_| ()),
+                Err(PhyFault::Pbus),
+                "{variant:?} {stuck}"
+            );
+            // The exit runs last, every force test of it stuck.
+            assert_eq!(
+                record.last().map(|last| last.site),
+                Some(WaitSite::TxCalibrationEnvironment),
+                "{variant:?} {stuck}"
+            );
+        }
+        for stuck in 0..commands {
+            let (result, record) = calibrated(
+                || {
+                    let mut devices = on_target();
+                    devices.analog =
+                        AnalogMaster::new(HostScript::StuckFrom(stuck), AnalogAsWritten::new(0));
+                    devices
+                },
+                variant,
+                STOPPED,
+            );
+            assert_eq!(
+                result.map(|_| ()),
+                Err(PhyFault::AnalogBus),
+                "{variant:?} {stuck}"
+            );
+            assert_eq!(
+                record.last().map(|last| last.site),
+                Some(WaitSite::TxIqField),
+                "{variant:?} {stuck}"
+            );
+        }
+        let (result, record) = calibrated(
+            || sampled(Conversion::Never, Samples::Constant(0), IDLE),
+            variant,
+            STOPPED,
+        );
+        assert_eq!(result.map(|_| ()), Err(PhyFault::SarReady), "{variant:?}");
+        assert_eq!(
+            record.last().map(|last| last.site),
+            Some(WaitSite::TxIq),
+            "{variant:?}"
+        );
+    }
+}
+
+fn parameters(initial_attenuation: i8, channel_6_dcode: [u8; 2]) -> PhyTxIqInitParameters {
+    PhyTxIqInitParameters {
+        already_calibrated: false,
+        crystal_selector: 0,
+        capacitance: [0x11, 0x12, 0x13, 0x14, 0x15, 0x16],
+        channel_6_dcode,
+        initial_attenuation,
+        environment: ENVIRONMENT,
+        power_offset: POWER_OFFSET,
+        reference_codes: REFERENCE_CODES,
+        clear_tone_after_ready: true,
+    }
+}
+
+/// The models of a root's run: the analog bytes as `space` gives them,
+/// the synthesizer ready at once, the SAR's samples as `samples` says.
+fn root_models<S: AnalogSpace>(
+    space: S,
+    samples: Samples,
+) -> oer_chips_esp32s31_hal::radio::phy::devices::PhyDevices<AsWritten, S> {
+    let mut devices = crate::analog::rfpll::journal_tests::models(AT_ONCE, space);
+    devices.frequency = FrequencySynthesizer::with_readiness(0, FrequencyReadiness::After(0));
+    devices.sar = Sar::new(SarScript {
+        ready: Conversion::After(0),
+        samples,
+    });
+    devices
+}
+
+/// The vendor's read of a field `field`, its bus waits 20 µs each, ours:
+/// the field's value, none where it did not end.
+fn vendor_read<A: Answers>(
+    counter: &runs::Marking<'_, A>,
+    hardware: &mut Marked<'_, '_, A>,
+    field: crate::analog::i2c::Field,
+) -> Option<u8> {
+    analog_bus::read_field(
+        analog_master(hardware),
+        analog_bus::routed_field(field).expect("a host serves the block"),
+        runs::poll(counter, 20),
+    )
+    .ok()
+}
+
+/// The vendor's write of the byte at `address`, whole, its bus waits
+/// 20 µs each, ours: whether it ended.
+fn vendor_write<A: Answers>(
+    counter: &runs::Marking<'_, A>,
+    hardware: &mut Marked<'_, '_, A>,
+    address: Address,
+    value: u8,
+) -> bool {
+    analog_bus::write_byte(
+        analog_master(hardware),
+        analog_bus::routed(address).expect("a host serves the block"),
+        value,
+        runs::poll(counter, 20),
+    )
+    .is_ok()
+}
+
+/// The vendor's read of the D-codes (`phy_txiq_cal_init`'s): the first
+/// code's source select, then the two codes of the source it names.
+/// Whether it ended.
+///
+/// SOURCE: libphy `phy_txiq_cal_init`.
+fn vendor_dcodes<A: Answers>(
+    counter: &runs::Marking<'_, A>,
+    hardware: &mut Marked<'_, '_, A>,
+) -> bool {
+    use crate::analog::i2c::analog_i2c::rfpll::{
+        dcode_0_source_select::{DCODE_0_SOURCE_SELECT, EXTERNAL_DCODE_0},
+        dcode_1_source_select::EXTERNAL_DCODE_1,
+        internal_dcode_0::INTERNAL_DCODE_0,
+        internal_dcode_1::INTERNAL_DCODE_1,
+    };
+    let Some(select) = vendor_read(counter, hardware, DCODE_0_SOURCE_SELECT) else {
+        return false;
+    };
+    let [first, second] = if select & 1 != 0 {
+        [EXTERNAL_DCODE_0, EXTERNAL_DCODE_1]
+    } else {
+        [INTERNAL_DCODE_0, INTERNAL_DCODE_1]
+    };
+    vendor_read(counter, hardware, first).is_some()
+        && vendor_read(counter, hardware, second).is_some()
+}
+
+/// What a root's run does: the D-codes' two bytes when it writes them,
+/// then each phase's measurement.
+struct Root {
+    dcodes: Option<[u8; 2]>,
+    phases: [Measured; 2],
+}
+
+/// The vendor's root (`phy_txiq_cal_init`): the direct frequency 0x985;
+/// the TX capacitance's byte 0xd3; the D-codes' bytes as `root` says; the
+/// D-codes read back; the Initial phase; the temperature; the Loopback
+/// phase. The frequency and the temperature are children with tests of
+/// their own: they run here as they are. A step that does not end ends
+/// it.
+///
+/// SOURCE: libphy `phy_txiq_cal_init`.
+fn vendor_root<A: Answers>(
+    counter: &runs::Marking<'_, A>,
+    hardware: &mut Marked<'_, '_, A>,
+    root: &Root,
+) {
+    use crate::analog::i2c::analog_i2c::rfpll::{
+        dcode_0_source_select::EXTERNAL_DCODE_0, dcode_1_source_select::EXTERNAL_DCODE_1,
+    };
+    let mut record = PhyRecord::Clean;
+    if crate::analog::rfpll::set_frequency::<RomShortDelay, _>(
+        counter,
+        hardware,
+        crate::analog::rfpll::RfpllFrequencyRequest {
+            crystal_selector: 0,
+            frequency_code: 0x985,
+            offset: 0,
+        },
+        &mut record,
+        WaitSite::TxIqInitFrequency,
+    )
+    .is_err()
+        || !vendor_byte(counter, hardware, 0xd3)
+    {
+        return;
+    }
+    if let Some([first, second]) = root.dcodes
+        && !(vendor_write(counter, hardware, EXTERNAL_DCODE_0.address(), first)
+            && vendor_write(counter, hardware, EXTERNAL_DCODE_1.address(), second))
+    {
+        return;
+    }
+    let [initial, loopback] = root.phases;
+    if !vendor_dcodes(counter, hardware)
+        || !vendor_calibration(counter, hardware, Initial, initial)
+        || crate::analog::temperature::temperature(
+            counter,
+            hardware,
+            &mut record,
+            WaitSite::TxIqTemperature,
+        )
+        .is_err()
+    {
+        return;
+    }
+    let _ended = vendor_calibration(counter, hardware, Loopback, loopback);
+}
+
+/// The root over `make` with `parameters`, against the vendor's as `root`
+/// says, compared without the tone word's reads: its result and its
+/// record.
+fn rooted<A: Answers>(
+    make: impl Fn() -> A,
+    parameters: PhyTxIqInitParameters,
+    root: &Root,
+) -> (Result<PhyTxIqInitOutcome, PhyFault>, PhyRecord) {
+    runs::same_by(
+        make,
+        without_tone_word_reads,
+        |counter, hardware, record| {
+            toned(hardware);
+            tx_iq_init::<RomShortDelay, _, _>(counter, hardware, parameters, record)
+        },
+        |counter, hardware| {
+            toned(hardware);
+            vendor_root(counter, hardware, root);
+        },
+    )
+}
+
+/// A phase whose search stops at once at `attenuation`, the cover's
+/// powers equal, its inverted polarity at `inverted`.
+fn still_at(inverted: u8, attenuation: u8) -> Measured {
+    Measured {
+        tones: std::vec![attenuation].leak(),
+        cover: [inverted, attenuation],
+        written: STILL,
+    }
+}
+
+/// `phy_txiq_cal_init`: nothing at all when already calibrated; otherwise
+/// the TX capacitance's third byte with its two top bits, channel six's
+/// D-codes with the external select when both are known (one zero writes
+/// none), the source and both codes read back, the Initial phase at the
+/// attenuation bounded to 0..=0x78, the temperature, the Loopback phase
+/// 0x28 below it, saturating at zero.
+#[test]
+fn the_root_writes_its_bytes_and_runs_both_phases_at_their_attenuations() {
+    let on_target = || {
+        root_models(
+            Synthesizer::SHORT.space(),
+            Samples::Constant(at_power(0x40)),
+        )
+    };
+    let ran = same(
+        on_target,
+        |counter, hardware, record| {
+            tx_iq_init::<RomShortDelay, _, _>(
+                counter,
+                hardware,
+                PhyTxIqInitParameters {
+                    already_calibrated: true,
+                    ..parameters(0x50, [0x21, 0x1e])
+                },
+                record,
+            )
+        },
+        |_, _| {},
+    );
+    assert_eq!(
+        ran.0.map(|outcome| outcome.calibration_performed),
+        Ok(false)
+    );
+    for (initial, dcode, dcodes, [first, second], external_dcode) in [
+        (
+            0x50,
+            [0x21, 0x1e],
+            Some([0x61, 0x5e]),
+            [still_at(0x44, 0x50), still_at(0x1c, 0x28)],
+            [0x21, 0x1e],
+        ),
+        // The signed attenuation bounded from both sides.
+        (
+            0x7f,
+            [0x21, 0x1e],
+            Some([0x61, 0x5e]),
+            [still_at(0x6c, 0x78), still_at(0x44, 0x50)],
+            [0x21, 0x1e],
+        ),
+        (
+            0x78,
+            [0x21, 0x1e],
+            Some([0x61, 0x5e]),
+            [still_at(0x6c, 0x78), still_at(0x44, 0x50)],
+            [0x21, 0x1e],
+        ),
+        (
+            -16,
+            [0x21, 0x1e],
+            Some([0x61, 0x5e]),
+            [still_at(0, 0), still_at(0, 0)],
+            [0x21, 0x1e],
+        ),
+        // The Loopback phase saturates at zero; one code zero writes
+        // none, and the internal codes read zero.
+        (
+            0x10,
+            [0x21, 0],
+            None,
+            [still_at(4, 0x10), still_at(0, 0)],
+            [0, 0],
+        ),
+        (
+            0x28,
+            [0x21, 0],
+            None,
+            [still_at(0x1c, 0x28), still_at(0, 0)],
+            [0, 0],
+        ),
+        (
+            0x29,
+            [0x21, 0],
+            None,
+            [still_at(0x1d, 0x29), still_at(0, 1)],
+            [0, 0],
+        ),
+        (
+            0x50,
+            [0, 0x1e],
+            None,
+            [still_at(0x44, 0x50), still_at(0x1c, 0x28)],
+            [0, 0],
+        ),
+    ] {
+        let (result, record) = rooted(
+            on_target,
+            parameters(initial, dcode),
+            &Root {
+                dcodes,
+                phases: [first, second],
+            },
+        );
+        let outcome = result.expect("the root ends");
+        assert_eq!(record, PhyRecord::Clean, "{initial:#x}");
+        assert_eq!(
+            (
+                outcome.coefficient,
+                outcome.external_dcode,
+                outcome.calibration_performed
+            ),
+            ([0, 0], external_dcode, true),
+            "{initial:#x} {dcode:?}"
+        );
+        assert!(outcome.temperature.is_some(), "{initial:#x}");
+    }
+}
+
+/// The root's outcome holds each phase's coefficients in their order: the
+/// first phase's cover moves, the second's stays.
+#[test]
+fn the_root_s_outcome_holds_each_phase_s_coefficients_in_order() {
+    let target = at_power(0x40);
+    let samples = listed(2 * (2 + 7 * 16), |conversion| match conversion {
+        0 | 1 | 114 | 115 => target,
+        2..114 => moving(conversion - 2),
+        _ => sample_of_signal(40),
+    });
+    let (result, record) = rooted(
+        || root_models(Synthesizer::SHORT.space(), samples),
+        parameters(0x50, [0x21, 0x1e]),
+        &Root {
+            dcodes: Some([0x61, 0x5e]),
+            phases: [
+                Measured {
+                    tones: &[0x50],
+                    cover: [0x44, 0x50],
+                    written: MOVED,
+                },
+                still_at(0x1c, 0x28),
+            ],
+        },
+    );
+    assert_eq!(result.map(|outcome| outcome.coefficient), Ok([0x10c4, 0]));
+    assert_eq!(record, PhyRecord::Clean);
+}
+
+/// The TX capacitance's byte carries its two top bits set, whatever the
+/// parameter's third byte holds there.
+#[test]
+fn the_root_s_capacitance_byte_sets_its_two_top_bits() {
+    let mut parameters = parameters(0x50, [0x21, 0x1e]);
+    parameters.capacitance[2] = 0x93;
+    let (result, _) = rooted(
+        || {
+            root_models(
+                Synthesizer::SHORT.space(),
+                Samples::Constant(at_power(0x40)),
+            )
+        },
+        parameters,
+        &Root {
+            dcodes: Some([0x61, 0x5e]),
+            phases: [still_at(0x44, 0x50), still_at(0x1c, 0x28)],
+        },
+    );
+    assert!(result.is_ok());
+}
+
+/// The D-codes' source select names the codes read: set, the external
+/// codes beside it; clear, the internal ones.
+#[test]
+fn the_d_codes_are_read_from_the_source_their_select_names() {
+    use crate::analog::i2c::analog_i2c::rfpll::{
+        dcode_0_source_select::{DCODE_0_SOURCE_SELECT, EXTERNAL_DCODE_0},
+        dcode_1_source_select::{DCODE_1_SOURCE_SELECT, EXTERNAL_DCODE_1},
+        internal_dcode_0::INTERNAL_DCODE_0,
+        internal_dcode_1::INTERNAL_DCODE_1,
+    };
+    for external in [true, false] {
+        let select = u8::from(external);
+        let bytes = move |address: Address, _| {
+            if address == EXTERNAL_DCODE_0.address() {
+                Some(
+                    EXTERNAL_DCODE_0
+                        .insert_truncated(DCODE_0_SOURCE_SELECT.insert_truncated(0, select), 0x15),
+                )
+            } else if address == EXTERNAL_DCODE_1.address() {
+                Some(
+                    EXTERNAL_DCODE_1
+                        .insert_truncated(DCODE_1_SOURCE_SELECT.insert_truncated(0, select), 0x2a),
+                )
+            } else if address == INTERNAL_DCODE_0.address() {
+                Some(INTERNAL_DCODE_0.insert_truncated(0, 0x0b))
+            } else if address == INTERNAL_DCODE_1.address() {
+                Some(INTERNAL_DCODE_1.insert_truncated(0, 0x31))
+            } else {
+                None
+            }
+        };
+        let ran = same(
+            || root_models(CountedSpace::new(bytes), Samples::Constant(0)),
+            |counter, hardware, record| {
+                crate::tx::iq::read_dcodes(counter, hardware, record, WaitSite::TxIqField)
+            },
+            |counter, hardware| assert!(vendor_dcodes(counter, hardware)),
+        );
+        assert_eq!(
+            ran,
+            (
+                Ok(crate::tx::iq::Dcodes {
+                    external,
+                    codes: if external { [0x15, 0x2a] } else { [0x0b, 0x31] },
+                }),
+                PhyRecord::Clean
+            ),
+            "{external}"
+        );
+    }
+}
+
+/// A temperature read between the phases that fails ends the root there
+/// with the root's temperature site: a DAC outside the sensor's table.
+#[test]
+fn the_root_s_temperature_fault_keeps_its_site() {
+    use crate::analog::i2c::analog_i2c::saradc::i2c_saradc_tsens_dac::I2C_SARADC_TSENS_DAC;
+    let bytes = |address: Address, earlier| {
+        if address == I2C_SARADC_TSENS_DAC.address() {
+            Some(I2C_SARADC_TSENS_DAC.insert_truncated(0, 1))
+        } else {
+            Synthesizer::SHORT.byte(address, earlier)
+        }
+    };
+    let (result, record) = rooted(
+        || root_models(CountedSpace::new(bytes), Samples::Constant(at_power(0x40))),
+        parameters(0x50, [0x21, 0x1e]),
+        &Root {
+            dcodes: Some([0x61, 0x5e]),
+            phases: [still_at(0x44, 0x50), still_at(0x1c, 0x28)],
+        },
+    );
+    assert_eq!(result.map(|_| ()), Err(PhyFault::TemperatureDac));
+    assert_eq!(
+        record.last().map(|last| (last.site, last.transaction)),
+        Some((WaitSite::TxIqTemperature, Transaction::TemperatureDac(1)))
+    );
+}

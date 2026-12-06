@@ -758,6 +758,113 @@ mod bounds {
     /// and limits it names: a force test's 20 µs, a tone conversion's
     /// 1 + 2 + 39, a reference conversion's 1 + 2 + 20, a field write's
     /// four observation settles and a byte write's two.
+    /// The TX IQ's procedures against their declared bounds: every power
+    /// far from the search's target, so the search takes its six
+    /// iterations.
+    #[test]
+    fn the_tx_iq_s_procedures_spin_within_their_bounds() {
+        use crate::tx::iq::*;
+        use oer_chips_esp32s31_hal::types::{PhyClockPair, TxIqMismatchPolarity};
+        let slow = || far(last_read(), slow_pbus());
+        let (result, micros) = spun(slow(), |counter, registers, record| {
+            tx_iq_linear_power::<RomShortDelay, _>(
+                counter,
+                registers,
+                REFERENCE_CODES,
+                crate::tx::calibration::tone_arm(true),
+                record,
+                WaitSite::TxIq,
+            )
+        });
+        assert!(result.is_ok());
+        assert!(micros <= TX_IQ_LINEAR_POWER_BOUND.as_micros(), "{micros}");
+        let mismatch = PhyTxIqMisPowerRequest {
+            identity: 0,
+            polarity: TxIqMismatchPolarity::Normal,
+            attenuation: 0x30,
+            selector: 0x80,
+            reference_codes: REFERENCE_CODES,
+            clear_tone_after_ready: true,
+        };
+        let (result, micros) = spun(slow(), |counter, registers, record| {
+            tx_iq_mis_power::<RomShortDelay, _>(
+                counter,
+                registers,
+                mismatch,
+                record,
+                WaitSite::TxIq,
+            )
+        });
+        assert!(result.is_ok());
+        assert!(micros <= TX_IQ_MIS_POWER_BOUND.as_micros(), "{micros}");
+        let cover = PhyTxIqCoverRequest {
+            identity: 0,
+            attenuation: 0x30,
+            selector: 0x80,
+            reference_codes: REFERENCE_CODES,
+            clear_tone_after_ready: true,
+        };
+        let (result, micros) = spun(slow(), |counter, registers, record| {
+            tx_iq_cover::<RomShortDelay, _>(counter, registers, cover, record, WaitSite::TxIq)
+        });
+        assert!(result.is_ok());
+        assert!(micros <= TX_IQ_COVER_BOUND.as_micros(), "{micros}");
+        let (result, micros) = spun(slow(), |counter, registers, record| {
+            tx_iq_loopback(
+                counter,
+                registers,
+                PhyClockPair::Enabled,
+                record,
+                WaitSite::TxIqField,
+            )
+        });
+        assert!(result.is_ok());
+        assert!(micros <= TX_IQ_LOOPBACK_BOUND.as_micros(), "{micros}");
+        for variant in [
+            PhyTxIqCalibrationVariant::Initial,
+            PhyTxIqCalibrationVariant::Loopback,
+        ] {
+            let (result, micros) = spun(slow(), |counter, registers, record| {
+                tx_iq_calibration::<RomShortDelay, _, _>(
+                    counter,
+                    registers,
+                    PhyTxIqCalibrationRequest {
+                        identity: 0,
+                        variant,
+                        environment: ENVIRONMENT,
+                        attenuation: 0x40,
+                        selector: 0x80,
+                        power_offset: 3,
+                        reference_codes: REFERENCE_CODES,
+                        clear_tone_after_ready: true,
+                    },
+                    record,
+                )
+            });
+            assert!(result.is_ok(), "{variant:?}");
+            assert!(
+                micros <= TX_IQ_CALIBRATION_BOUND.as_micros(),
+                "{variant:?}: {micros}"
+            );
+        }
+        let parameters = PhyTxIqInitParameters {
+            already_calibrated: false,
+            crystal_selector: 0,
+            capacitance: [0x11, 0x12, 0x13, 0x14, 0x15, 0x16],
+            channel_6_dcode: [0x21, 0x1e],
+            initial_attenuation: 0x50,
+            environment: ENVIRONMENT,
+            power_offset: 3,
+            reference_codes: REFERENCE_CODES,
+            clear_tone_after_ready: true,
+        };
+        let (result, micros) = spun(slow(), |counter, registers, record| {
+            tx_iq_init::<RomShortDelay, _, _>(counter, registers, parameters, record)
+        });
+        assert!(result.is_ok());
+        assert!(micros <= TX_IQ_INIT_BOUND.as_micros(), "{micros}");
+    }
+
     #[test]
     fn each_bound_is_its_exact_sum() {
         use crate::tx::{calibration, dc_offset, dc_power_detector, power, power_detector, sar};
@@ -815,6 +922,7 @@ mod bounds {
 mod calibration;
 mod dc_offset;
 mod dc_power_detector;
+mod iq;
 mod port;
 mod power;
 mod power_detector;

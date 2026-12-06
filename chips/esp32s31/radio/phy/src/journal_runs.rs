@@ -6,7 +6,7 @@
 //! here once.
 
 use oer_chips_esp32s31_hal::radio::phy::registers::journal::{RadioMemories, with_hardware};
-use oer_tools_test_journal::{Answers, JournalLog, compare_runs};
+use oer_tools_test_journal::{Answers, Entry, JournalLog, compare_runs, compare_runs_by};
 
 use crate::analog::pbus::{ForceTest, PbusPath, PbusPoint, Selector};
 use crate::record::PhyRecord;
@@ -168,6 +168,29 @@ pub(crate) fn same<A: Answers, T>(
     let mut ran = None;
     let difference = compare_runs(
         make,
+        |log| {
+            ran = Some(marked(log, run));
+        },
+        |log| {
+            let ((), _) = marked(log, |counter, hardware, _| vendor(counter, hardware));
+        },
+    );
+    assert_eq!(difference, None);
+    ran.expect("the procedure ran")
+}
+
+/// As [`same`], the two records compared by `view` of each: where a
+/// procedure departs from the vendor's order in what the view leaves out.
+pub(crate) fn same_by<A: Answers, T, V: Copy + Eq + core::fmt::Debug>(
+    make: impl Fn() -> A,
+    view: impl Fn(&[Entry<Mark>]) -> std::vec::Vec<(usize, Entry<V>)>,
+    run: impl FnOnce(&Marking<'_, A>, &mut Marked<'_, '_, A>, &mut PhyRecord) -> T,
+    vendor: impl FnOnce(&Marking<'_, A>, &mut Marked<'_, '_, A>),
+) -> (T, PhyRecord) {
+    let mut ran = None;
+    let difference = compare_runs_by(
+        make,
+        view,
         |log| {
             ran = Some(marked(log, run));
         },

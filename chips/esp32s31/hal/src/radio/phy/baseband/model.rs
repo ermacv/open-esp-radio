@@ -2,13 +2,15 @@
 //! accesses: told of the writes of its control and status word, it counts
 //! the measurements its start begins, and answers its ready flag and its I
 //! and Q comparators as the run scripts them. The word's other fields read
-//! as written.
+//! as written. Beside it, the view of a journal without the reads of the
+//! first tone path's control word.
 
 use core::cell::Cell;
 
+use alloc::vec::Vec;
 use oer_chips_esp32s31_pac::fe::{PhyBasebandConfigOracleFe, tx_dc_measurement_control_status};
 use oer_chips_esp32s31_pac::instances;
-use oer_tools_test_journal::{Read, Write};
+use oer_tools_test_journal::{Direction, Entry, Read, Write};
 
 use crate::regions;
 
@@ -166,5 +168,63 @@ impl TxDcMeasurement {
                 | flag(self.script.i.at(earlier), I_COMPARATOR_HIGH_MASK)
                 | flag(self.script.q.at(earlier), Q_COMPARATOR_HIGH_MASK),
         )
+    }
+}
+
+/// A journal's `entries` but the reads of the first tone path's control
+/// word, each with the index of the record's entry it stands for: a
+/// comparison by the view (`compare_runs_by`) of two runs that read the
+/// word in different places. Every write of the word stays, so a write
+/// back of what a read found shows what was written between the two
+/// places.
+pub fn without_tone_word_reads<M: Copy>(entries: &[Entry<M>]) -> Vec<(usize, Entry<M>)> {
+    use oer_chips_esp32s31_pac::fe::tone_path_0_control;
+    entries
+        .iter()
+        .copied()
+        .enumerate()
+        .filter(|(_, entry)| {
+            !matches!(entry, Entry::Access(access)
+                if access.region == regions::fe::REGION
+                    && access.offset == tone_path_0_control::OFFSET
+                    && access.direction == Direction::Read)
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::without_tone_word_reads;
+    use crate::radio::phy::baseband::{read_txiq_tone_control, write_back_txiq_tone_control};
+    use crate::radio::phy::registers::journal::{RadioMemories, with_hardware};
+    use crate::system::owner::SharedPhyAccess;
+    use oer_tools_test_journal::{AsWritten, Entry, JournalLog};
+
+    /// The view keeps every entry but the word's reads, each at its index;
+    /// the word's write and another word's read stay.
+    #[test]
+    fn the_view_leaves_out_the_tone_word_s_reads_alone() {
+        let mut log = JournalLog::<AsWritten, u8>::marked(AsWritten);
+        let memories = RadioMemories::new(&mut log, 0);
+        let log = &log;
+        with_hardware(log, memories, |hardware| {
+            let word = read_txiq_tone_control(hardware);
+            log.mark(1);
+            hardware.configure_power_control_tone(0x80, 0x30);
+            write_back_txiq_tone_control(hardware, word);
+            let _other = crate::radio::phy::baseband::observe_tx_dc_pwdet(hardware);
+        })
+        .expect("each memory holds its block's window");
+        let entries = log.entries();
+        let view = without_tone_word_reads(&entries);
+        let left: std::vec::Vec<usize> = (0..entries.len())
+            .filter(|at| !view.iter().any(|(kept, _)| kept == at))
+            .collect();
+        // The capture's read, the tone's read of the word before its
+        // write, and the write back's own.
+        assert_eq!(left, [0, 15, 19], "{entries:?}");
+        assert!(view.iter().all(|(at, entry)| entries[*at] == *entry));
+        assert!(view.iter().any(|(_, entry)| *entry == Entry::Mark(1)));
+        assert_eq!(view.len() + left.len(), entries.len());
     }
 }
