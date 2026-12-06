@@ -741,6 +741,15 @@ fn frame_records_decode_with_uleb128_sizes() {
 /// lw a0, 0(a0); jr a0`, then two returns as the table's arms; `bounded`
 /// first checks the index: `li a1, 1; bltu a1, a0, <first arm>`.
 fn dispatch(bounded: bool) -> Symbol {
+    indexed_dispatch(bounded, SCALED_ADD)
+}
+
+/// `slli a0, a0, 2` then `add a0, a0, a2`: the base set's word index.
+const SCALED_ADD: [u32; 2] = [0x0025_1513, 0x00c5_0533];
+
+/// `dispatch` with its index formed by `index`: the instruction in place of
+/// `slli` and the one in place of `add`, the arms at the same addresses.
+fn indexed_dispatch(bounded: bool, index: [u32; 2]) -> Symbol {
     let check: &[u32] = if bounded {
         &[0x0010_0593, 0x00a5_ee63]
     } else {
@@ -748,10 +757,10 @@ fn dispatch(bounded: bool) -> Symbol {
     };
     let mut words = check.to_vec();
     words.extend([
-        0x0025_1513,
+        index[0],
         0x0000_2637,
         0x0006_0613,
-        0x00c5_0533,
+        index[1],
         0x0005_2503,
         0x0005_0067,
         RET,
@@ -777,6 +786,115 @@ fn a_bounded_jump_table_reads_exactly_its_entries() {
             .bytes,
         Some(0)
     );
+}
+
+/// `nop` then Zba `sh2add a0, a0, a2`, the word index of `SCALED_ADD`.
+const SHIFT_ADD_2: [u32; 2] = [0x0000_0013, 0x20c5_4533];
+
+#[test]
+fn a_shift_add_jump_table_reads_exactly_its_entries() {
+    let image = image(
+        &[indexed_dispatch(true, SHIFT_ADD_2)],
+        &[TEXT + 32, TEXT + 36, 0x5000],
+        false,
+    );
+    let swept = swept(&image).unwrap();
+    assert_eq!(swept.transfers, []);
+    assert_eq!(swept.jumps, [(TEXT + 28, vec![TEXT + 32, TEXT + 36])]);
+    assert_eq!(
+        analyze(&image, &[], &[])
+            .unwrap()
+            .bound(TEXT, &mut crate::tests::ledger(), &mut || Ok(()))
+            .unwrap()
+            .bytes,
+        Some(0)
+    );
+}
+
+#[test]
+fn a_shift_add_jump_table_without_a_bound_stays_unknown() {
+    let image = image(
+        &[indexed_dispatch(false, SHIFT_ADD_2)],
+        &[TEXT + 24, TEXT + 28],
+        false,
+    );
+    let bound = analyze(&image, &[], &[])
+        .unwrap()
+        .bound(TEXT, &mut crate::tests::ledger(), &mut || Ok(()))
+        .unwrap();
+    assert_eq!(bound.bytes, None);
+    assert_eq!(bound.unresolved, [(TEXT + 20, Reason::IndirectJump)]);
+}
+
+#[test]
+fn only_a_word_scaled_shift_add_indexes_a_table() {
+    // `sh1add a0, a0, a2` and `sh3add a0, a0, a2` scale by a halfword and a
+    // doubleword: no word table's entry is selected.
+    for index in [[0x0000_0013, 0x20c5_2533], [0x0000_0013, 0x20c5_6533]] {
+        let image = image(
+            &[indexed_dispatch(true, index)],
+            &[TEXT + 32, TEXT + 36, 0x5000],
+            false,
+        );
+        assert!(swept(&image).unwrap().jumps.is_empty());
+    }
+}
+
+/// A word table indexed through `a3` and bounded by `bound`: `bound`;
+/// `lui a2, %hi(RODATA)`; `addi a2, a2, 0`; `sh2add a3, a3, a2`;
+/// `lw a3, 0(a3)`; `jr a3`, then two returns as the table's arms.
+fn byte_dispatch(bound: u32) -> Symbol {
+    Symbol {
+        name: "dispatch",
+        words: vec![
+            bound,
+            0x0000_2637,
+            0x0006_0613,
+            0x20c6_c6b3,
+            0x0006_a683,
+            0x0006_8067,
+            RET,
+            RET,
+        ],
+        frame: Some(0),
+    }
+}
+
+/// The 256 entries a byte index reads, each one of `byte_dispatch`'s arms.
+fn byte_table() -> Vec<u32> {
+    (0..256).map(|i| TEXT + 24 + 4 * (i % 2)).collect()
+}
+
+#[test]
+fn zext_b_is_andi_and_bounds_a_table_by_a_byte() {
+    // `93 f6 f6 0f`: `zext.b a3, a3` is `andi a3, a3, 255`.
+    let image = image(&[byte_dispatch(0x0ff6_f693)], &byte_table(), false);
+    let swept = swept(&image).unwrap();
+    assert_eq!(swept.jumps.len(), 1);
+    assert_eq!(swept.jumps[0].1.len(), 256);
+    assert_eq!(
+        analyze(&image, &[], &[])
+            .unwrap()
+            .bound(TEXT, &mut crate::tests::ledger(), &mut || Ok(()))
+            .unwrap()
+            .bytes,
+        Some(0)
+    );
+}
+
+#[test]
+fn compressed_zext_b_bounds_no_table() {
+    // `e1 9e 01 00`: Zcb `c.zext.b a3`, then `c.nop`. The decoder gives an
+    // extension `and` with 255, not the base `andi`, so neither the sweep
+    // nor the value analysis knows a bound.
+    let image = image(&[byte_dispatch(0x0001_9ee1)], &byte_table(), false);
+    assert!(swept(&image).unwrap().jumps.is_empty());
+    let bound = analyze(&image, &[], &[])
+        .unwrap()
+        .bound(TEXT, &mut crate::tests::ledger(), &mut || Ok(()))
+        .unwrap();
+    assert_eq!(bound.bytes, None);
+    assert_eq!(bound.unresolved, [(TEXT + 20, Reason::IndirectJump)]);
 }
 
 #[test]
