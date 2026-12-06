@@ -11020,7 +11020,7 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "host tool: the ban covers the code an image reaches",
     ),
     (
-        "tools/analysis/cli/src/main.rs",
+        "tools/analysis/blobray/src/main.rs",
         "clippy::print_stderr",
         1,
         "host tool: the rule covers the code an image reaches",

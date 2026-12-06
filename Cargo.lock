@@ -2456,6 +2456,15 @@ name = "oer-protocols-radio-regulatory"
 version = "0.1.0"
 
 [[package]]
+name = "oer-tools-analysis-blobray"
+version = "0.1.0"
+dependencies = [
+ "oer-tools-analysis-cli",
+ "oer-tools-analysis-riscv-model",
+ "oer-tools-os-process",
+]
+
+[[package]]
 name = "oer-tools-analysis-blobray-analysis"
 version = "0.1.0"
 dependencies = [
@@ -2516,7 +2525,6 @@ dependencies = [
  "oer-tools-analysis-riscv-decode",
  "oer-tools-analysis-riscv-lift",
  "oer-tools-analysis-riscv-model",
- "oer-tools-os-process",
  "serde",
  "serde_json",
 ]

@@ -1,7 +1,7 @@
 # `cargo blobray`
 
-`oer-tools-vendor-blobray` is the repository's Blobray command, the `blobray`
-binary that `cargo blobray` runs. Its grammar, run and output are those of
+`oer-tools-vendor-blobray` is the repository's Blobray command, the binary of
+the same name that `cargo blobray` runs. Its grammar, run and output are those of
 [`oer-tools-analysis-cli`](../../analysis/cli/README.md) (`door::blobray`): it
 adds no command and no option. What it adds is the input it reads. An
 `--input` (and `--old`, `--new`) is `ROLE=PATH` or `ROLE=pin:CHIP/ID`, the
@@ -18,7 +18,8 @@ verified against its SHA-256.
   (`oer-chips-family-facts`). A changed or added layer is refused with a
   `cargo blobray` rebuild message.
 
-The general command, `blobray-paths` of `oer-tools-analysis-cli`, reads only
+The general command, `blobray`
+([`oer-tools-analysis-blobray`](../../analysis/blobray/README.md)), reads only
 the files a caller names and knows neither pins nor chips.
 
 ```console

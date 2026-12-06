@@ -54,11 +54,11 @@ requires a reviewed change to the contract, not an automatic transfer.
 
 Crate boundaries enforce independent dependency and authority rules. Modules
 inside each crate divide implementation without acquiring extra capabilities.
-The command line package is `oer-tools-analysis-cli`: its library holds the
-grammar, the run and the rendering (`door`), generic over what an input names,
-and its executable `blobray-paths` reads the files a caller names. The
-repository's command, `blobray` of `oer-tools-vendor-blobray`, runs the same
-grammar over pinned artifacts too.
+The command line package is `oer-tools-analysis-cli`, a library: the grammar,
+the run and the rendering (`door`), generic over what an input names. The
+general command, `blobray` of `oer-tools-analysis-blobray`, reads the files a
+caller names. The repository's command, `oer-tools-vendor-blobray`, runs the
+same grammar over pinned artifacts too.
 
 Resource provenance is `oer-tools-analysis-riscv-model::AnalysisResources`, under
 `analysis_resources` in CLI JSON and the first line of image analysis reports.

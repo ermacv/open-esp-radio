@@ -9,7 +9,7 @@ publish = false
 description = "`cargo blobray`: Blobray's command line over this repository's files and its pinned artifacts, named by pin"
 
 [[bin]]
-name = "blobray"
+name = "oer-tools-vendor-blobray"
 path = "src/main.rs"
 
 [dependencies]

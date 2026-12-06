@@ -13,7 +13,8 @@ tools/
               the register journal (journal/): memories behind portable/mmio's hooked
               placement, the record, the device models' contract, the comparison of two runs
   analysis/   binary analysis: ELF, RV32 decoding, lifting, the program model;
-              cli/ is Blobray's command line (`blobray-paths`)
+              cli/ is Blobray's command line as a library, blobray/ its general
+              program `blobray`
   chip/       the supported chips' profiles and stack policy
   pins/       the vendor pins: artifacts/ reads and fetches them, cli/ is `cargo pins`
   regulatory/ `cargo regdb`: generate the regulatory domain tables from wireless-regdb

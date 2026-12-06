@@ -1,7 +1,7 @@
-//! The general `blobray`: Blobray's command line over the files a caller
+//! `blobray`: Blobray's general command line over the files a caller
 //! names, `ROLE=PATH` ([`oer_tools_analysis_cli::door`]). It knows no
-//! project: the repository's own command, which also reads pinned
-//! artifacts, is `oer-tools-vendor-blobray`.
+//! project: the repository's own command, `cargo blobray`, which also reads
+//! pinned artifacts, is `oer-tools-vendor-blobray`.
 #![expect(
     clippy::print_stderr,
     reason = "host tool: the rule covers the code an image reaches"

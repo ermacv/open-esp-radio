@@ -3,8 +3,9 @@
 `oer-tools-analysis-cli` is Blobray's command line, its grammar, run and
 rendering in `oer_tools_analysis_cli::door`, and the JSON wire types in
 `oer_tools_analysis_cli::wire`. The grammar is generic over what one
-`--input` names (`door::Binding`): its own executable, `blobray-paths`, reads
-`ROLE=PATH` alone and knows no project. `cargo blobray` runs the repository's
+`--input` names (`door::Binding`). The package is a library: the general
+command, `blobray` ([`oer-tools-analysis-blobray`](../blobray/README.md)),
+reads `ROLE=PATH` alone and knows no project. `cargo blobray` runs the repository's
 command, [`oer-tools-vendor-blobray`](../../vendor/blobray/README.md), which
 gives the same grammar a pinned input. Every operation runs
 in the calling process over executables given as bytes and identified by

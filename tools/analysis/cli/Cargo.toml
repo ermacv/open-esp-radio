@@ -6,14 +6,9 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 publish = false
-description = "Blobray command line over its in-process operations"
-
-[[bin]]
-name = "blobray-paths"
-path = "src/main.rs"
+description = "Blobray's command line as a library: its grammar, run and rendering over in-process operations, and its JSON wire types"
 
 [dependencies]
-oer-tools-os-process = { path = "../../os/process" }
 oer-tools-analysis-riscv-decode = { path = "../riscv-decode" }
 oer-tools-analysis-riscv-lift = { path = "../riscv-lift" }
 oer-tools-analysis-blobray-application = { path = "../blobray-application" }

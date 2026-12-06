@@ -128,7 +128,7 @@ pub(super) fn capture(
         parent,
         &ctx.root,
         "oer-tools-vendor-blobray",
-        "blobray",
+        "oer-tools-vendor-blobray",
     )?;
     let mut command = ctx.command(host);
     command.args([

@@ -23,7 +23,7 @@ Each path below contains a `Cargo.toml`. Braces list sibling package
 folders. This inventory corresponds to `cargo metadata --no-deps`.
 
 ```text
-tools/analysis/{blobray-analysis, blobray-application, blobray-artifacts,
+tools/analysis/{blobray, blobray-analysis, blobray-application, blobray-artifacts,
     blobray-domain, cli, elf, function-identity, journal-run,
     riscv-analysis, riscv-decode, riscv-execute, riscv-lift, riscv-model,
     riscv-program}/
