@@ -8,6 +8,9 @@ use crate::{phy_blocks_mut, system::owner::SharedPhyAccess};
 
 pub mod ops;
 
+#[cfg(any(test, feature = "test-support"))]
+pub mod model;
+
 /// Saved software configuration; restoring it preserves all other lanes.
 #[derive(Debug)]
 pub struct Configuration {
@@ -212,3 +215,6 @@ pub fn read_signal_power(registers: &mut impl SharedPhyAccess) -> SignalPowerSna
 pub fn sample_activity(registers: &mut impl SharedPhyAccess) -> bool {
     ops::active(&phy_blocks_mut(registers).phy_iq_estimator_oracle)
 }
+
+#[cfg(test)]
+mod tests;
