@@ -274,7 +274,7 @@ fn vendor_field<A: Answers>(
 
 /// The vendor's write of the TX capacitance's byte `value`, whole, its
 /// bus waits 20 µs each, ours: whether it ended.
-fn vendor_byte<A: Answers>(
+pub(super) fn vendor_byte<A: Answers>(
     counter: &runs::Marking<'_, A>,
     hardware: &mut Marked<'_, '_, A>,
     value: u8,
@@ -380,7 +380,7 @@ fn sample_of(power: i16) -> u16 {
 /// every conversion ready at its poll's last read, every force test idle
 /// at its window's last attempt, every point and attenuation iterating to
 /// its limit.
-mod bounds {
+pub(super) mod bounds {
     use super::*;
     use core::cell::Cell;
 
@@ -389,7 +389,7 @@ mod bounds {
     /// asked for: each settle, hold and poll asks its limit once and takes
     /// at most one sample past it, so its run less that count is at most
     /// the sum of their limits.
-    struct Counting<'t> {
+    pub(in crate::target_port::journal_tests) struct Counting<'t> {
         time: &'t oer_portable_time_virtual::VirtualCounter,
         settles: Cell<u64>,
     }
@@ -420,7 +420,7 @@ mod bounds {
     /// `run` over the chip's blocks answering `answers`: its result and
     /// its spun microseconds, each settle's sample past its limit taken
     /// off.
-    fn spun<A: Answers, T>(
+    pub(in crate::target_port::journal_tests) fn spun<A: Answers, T>(
         answers: A,
         run: impl FnOnce(&Counting<'_>, &mut Hardware<'_, '_, A>, &mut PhyRecord) -> T,
     ) -> (T, u64) {
@@ -443,7 +443,7 @@ mod bounds {
 
     /// A force test idle at its window's last read, 21 µs after its
     /// command.
-    fn slow_pbus() -> PbusScript {
+    pub(in crate::target_port::journal_tests) fn slow_pbus() -> PbusScript {
         PbusScript::Idle(HostIdle::AfterEachCommand(
             oer_portable_time::Duration::from_micros(
                 crate::executor::wait::poll::OBSERVATION_MICROS + 1,
@@ -922,7 +922,7 @@ mod bounds {
 mod calibration;
 mod dc_offset;
 mod dc_power_detector;
-mod iq;
+pub(super) mod iq;
 mod port;
 mod power;
 mod power_detector;

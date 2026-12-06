@@ -1,161 +1,1204 @@
-//! The IQ calibrations' procedures on the journal of register accesses,
-//! both ways: each procedure's declared longest run (`bounds`), where each
-//! fault of the TX IQ's calibration and of the RX IQ's root leaves the
-//! hardware (`endings`), and each procedure's order and tables (`order`).
+//! The RX IQ's procedures over the models, each against the vendor's
+//! order written out on a journal of its own; the outcomes and the
+//! records against the vendor's arithmetic; each procedure's declared
+//! longest run, and each IQ bound's sum ([`bounds`]).
 
-use oer_chips_esp32s31_hal::{
-    radio::{
-        domain::PhyHardware,
-        phy::{
-            i2c::Address,
-            registers::journal::{
-                EstimatorAnswers, EstimatorReady, HostIdle, JournalPlacement, PbusAnswers,
-                PbusOver, RadioMemories, ReadyAtOnce, SignalWords, tone_path_0_control,
-                with_hardware,
-            },
-        },
-    },
-    types::PhyClockPair,
+use super::receive::{vendor_disable, vendor_enable, vendor_poll};
+use super::transmit::{
+    iq::{vendor_loopback, vendor_write},
+    vendor_byte,
 };
-use oer_tools_test_journal::{Access, Answers, Direction, JournalLog};
-use std::vec::Vec;
-
-use super::Stepping;
+use crate::analog::rfpll::journal_tests::{AT_ONCE, CountedSpace, Synthesizer};
+use crate::journal_runs::{self as runs, same, settle, vendor_force, work_mode};
+use crate::rx::iq::{
+    PhyRxIqCoverOutcome, PhyRxIqCoverRequest, PhyRxIqDataOutcome, PhyRxIqDataRequest,
+    PhyRxIqGainOutcome, PhyRxIqGainParameters, PhyRxIqInitOutcome, PhyRxIqInitParameters,
+    PhyRxIqRfCalibrationRequest, rx_iq_cover, rx_iq_data, rx_iq_gain, rx_iq_init, rx_iq_mismatch,
+    rx_iq_rf_calibration, rx_iq_total_power,
+};
 use crate::{
     RomShortDelay,
+    analog::pbus::{PbusPath, PbusPoint, Selector},
     fault::PhyFault,
-    record::{PhyRecord, WaitSite},
+    record::{ExhaustedWait, PhyRecord, Transaction, WaitSite},
 };
+use PbusPath::{First, Second};
+use Selector::{Bb, DcoA, DcoB, Rfrx, RftxA, RftxB};
+use oer_chips_esp32s31_hal::{
+    radio::phy::{
+        baseband,
+        devices::{
+            Accumulators, Activity, Estimator, EstimatorScript, FrequencyReadiness,
+            FrequencySynthesizer, PhyDevices, Readiness, Signal,
+        },
+        i2c::Address,
+        iq_estimator, pbus, rx_dco,
+    },
+    system::owner::SharedPhyAccess,
+    types::PhyClockPair,
+};
+use oer_tools_test_journal::{Answers, AsWritten};
+use std::vec::Vec;
 
-type Hardware<'a, 'b, A> =
-    PhyHardware<'a, JournalPlacement<'b, A, oer_tools_test_journal::Unmarked>>;
+/// The chip's blocks over the models, marked.
+type Marked<'h, 'a, A> = runs::Marked<'h, 'a, A>;
 
-/// `run` over the chip's blocks on `log`; the record it left beside its
-/// result.
-fn on<A: Answers, T>(
-    log: &mut JournalLog<A>,
-    run: impl FnOnce(&Stepping<'_>, &mut Hardware<'_, '_, A>, &mut PhyRecord) -> T,
-) -> (T, PhyRecord) {
-    let memories = RadioMemories::new(log, 0);
-    let log = &*log;
-    let timer = Stepping(log.time());
-    let mut record = PhyRecord::Clean;
-    let result = with_hardware(log, memories, |hardware| {
-        // The TX IQ's temperature read is TSENS's, held from the cold
-        // RF-init's acquisition on.
-        oer_chips_esp32s31_hal::radio::phy::temperature::acquire(hardware, || {})
-            .expect("TSENS is idle");
-        run(&timer, hardware, &mut record)
-    })
-    .expect("each memory holds its block's window");
-    (result, record)
+/// The analog registers of every run: the synthesizer's bytes, locked at
+/// once, every other register as written.
+type Space = CountedSpace<fn(Address, u32) -> Option<u8>>;
+
+fn synthesizer(address: Address, earlier: u32) -> Option<u8> {
+    Synthesizer::SHORT.byte(address, earlier)
 }
 
-type Rest = PbusOver<ReadyAtOnce<fn(Address) -> Option<u8>>>;
+/// The models: the estimator as `estimator` says, PBUS and the analog
+/// hosts idle at once, the synthesizer ready at once.
+fn models(estimator: EstimatorScript) -> PhyDevices<AsWritten, Space> {
+    let mut devices = crate::analog::rfpll::journal_tests::models(
+        AT_ONCE,
+        CountedSpace::new(synthesizer as fn(Address, u32) -> Option<u8>),
+    );
+    devices.frequency = FrequencySynthesizer::with_readiness(0, FrequencyReadiness::After(0));
+    devices.estimator = Estimator::new(estimator);
+    devices
+}
 
-/// No analog register's byte: a read command's own data.
-fn no_analog(_: Address) -> Option<u8> {
-    None
+/// The estimator ready at its first read, never active, its I and Q
+/// accumulators zero, its power accumulator `power`, its signal words as
+/// `signal` says.
+fn estimating(power: i32, signal: Signal) -> EstimatorScript {
+    EstimatorScript {
+        ready: Readiness::After(0),
+        activity: Activity::First(0),
+        accumulators: Accumulators::Constant([0, 0, power]),
+        signal,
+    }
+}
+
+/// The signal words whose mismatch at exponent 14 (each word `>> 12`)
+/// corrects the gain by `sum - 256` and the phase by about `difference`:
+/// the sums of I and Q `sum` and `512 - sum`, the difference of I
+/// `difference`, of Q zero.
+const fn words(sum: i32, difference: i32) -> [i32; 4] {
+    [sum << 12, difference << 12, 0, (512 - sum) << 12]
+}
+
+/// The words of every run that does not say otherwise: corrections of 3
+/// and 2.
+const A: [i32; 4] = words(259, 2);
+
+/// A cover's three writes of the RX coefficients, gain over phase: each
+/// pass's, then the last.
+type Cover = [(i8, i8); 3];
+
+/// The cover over [`A`]: 3 and -2 a pass.
+const COVER_A: Cover = [(0, 0), (3, -2), (6, -4)];
+
+/// The vendor's estimate (`phy_iq_est_enable`, the poll, the read,
+/// `phy_iq_est_disable`) at `control`: ready, at its first read and then
+/// `read`; not, after the poll's 10 000 reads, with no read. The disable
+/// runs either way. Whether it was ready.
+///
+/// SOURCE: ROM_REV0_PHY_IQ_ESTIMATOR (`phy_iq_est_enable`,
+/// `phy_iq_est_disable`).
+fn vendor_estimate<A: Answers>(
+    counter: &runs::Marking<'_, A>,
+    hardware: &mut Marked<'_, '_, A>,
+    control: u16,
+    ready: bool,
+    read: impl FnOnce(&mut Marked<'_, '_, A>),
+) -> bool {
+    vendor_enable(counter, hardware, control);
+    vendor_poll(counter, hardware, if ready { 0 } else { 10_000 }, ready);
+    if ready {
+        read(hardware);
+    }
+    vendor_disable(counter, hardware);
+    ready
+}
+
+/// The vendor's mismatch (`phy_rxiq_get_mis`) at `control`: its estimate
+/// reading the four signal words.
+///
+/// SOURCE: ROM `phy_rxiq_get_mis`.
+fn vendor_mismatch<A: Answers>(
+    counter: &runs::Marking<'_, A>,
+    hardware: &mut Marked<'_, '_, A>,
+    control: u16,
+    ready: bool,
+) -> bool {
+    vendor_estimate(counter, hardware, control, ready, |hardware| {
+        let _words = iq_estimator::read_rxiq_mismatch(hardware);
+    })
+}
+
+/// The vendor's total power: its estimate at 0x3ff reading the power
+/// accumulator.
+///
+/// SOURCE: libphy `phy_set_rx_gain_cal_iq_new`.
+fn vendor_total_power<A: Answers>(
+    counter: &runs::Marking<'_, A>,
+    hardware: &mut Marked<'_, '_, A>,
+    ready: bool,
+) -> bool {
+    vendor_estimate(counter, hardware, 0x3ff, ready, |hardware| {
+        let _power = iq_estimator::read_total_power(hardware);
+    })
+}
+
+/// The vendor's cover (`phy_rxiq_cover_mg_mp`) at `control`: two passes
+/// of `writes`' coefficients, gain then phase, and the mismatch; then the
+/// last coefficients. Whether it ended.
+///
+/// SOURCE: ROM `phy_rxiq_cover_mg_mp`.
+fn vendor_cover<A: Answers>(
+    counter: &runs::Marking<'_, A>,
+    hardware: &mut Marked<'_, '_, A>,
+    control: u16,
+    [first, second, (gain, phase)]: Cover,
+    ready: bool,
+) -> bool {
+    for (gain, phase) in [first, second] {
+        hardware.set_rx_iq_gain_coefficient(gain);
+        hardware.set_rx_iq_phase_coefficient(phase);
+        if !vendor_mismatch(counter, hardware, control, ready) {
+            return false;
+        }
+    }
+    hardware.set_rx_iq_gain_coefficient(gain);
+    hardware.set_rx_iq_phase_coefficient(phase);
+    true
+}
+
+/// The vendor's RF calibration (`phy_rfcal_rxiq`) at `attenuation`: the
+/// calibration mode, the power control tone with the selector 0x80, the
+/// cover at exponent 14 writing `cover`, the tone stopped. Whether it
+/// ended.
+///
+/// SOURCE: ROM `phy_rfcal_rxiq`.
+fn vendor_rf_calibration<A: Answers>(
+    counter: &runs::Marking<'_, A>,
+    hardware: &mut Marked<'_, '_, A>,
+    attenuation: u8,
+    cover: Cover,
+    ready: bool,
+) -> bool {
+    hardware.configure_rx_iq_calibration_mode();
+    hardware.configure_power_control_tone(0x80, attenuation);
+    let ended = vendor_cover(counter, hardware, 0x4000, cover, ready);
+    hardware.stop_power_detector_tone();
+    ended
+}
+
+/// The vendor's data (`phy_get_rfcal_rxiq_data`) at `attenuation`: an RF
+/// calibration a cover of `covers`. Whether it ended.
+///
+/// SOURCE: libphy `phy_get_rfcal_rxiq_data`.
+fn vendor_data<A: Answers>(
+    counter: &runs::Marking<'_, A>,
+    hardware: &mut Marked<'_, '_, A>,
+    attenuation: u8,
+    covers: &[Cover],
+) -> bool {
+    covers
+        .iter()
+        .all(|&cover| vendor_rf_calibration(counter, hardware, attenuation, cover, true))
+}
+
+/// The vendor's RX DC offset under the search (`phy_pbus_rx_dco_cal`):
+/// the control cleared, the BB group's second result read, the set-up's
+/// four force tests (`initial` at the first paths, both second paths
+/// 0x100), each round's two codes of `rounds`, 10 µs and its estimate at
+/// 0x0fa0; the control left. Whether it ended.
+///
+/// SOURCE: ROM_REV0_PHY_RX_DCO_CAL.
+fn vendor_dc_offset<A: Answers>(
+    counter: &runs::Marking<'_, A>,
+    hardware: &mut Marked<'_, '_, A>,
+    [i, q]: [u16; 2],
+    rounds: &[[u16; 2]],
+    ready: bool,
+) -> bool {
+    rx_dco::clear_control(hardware);
+    let _result = pbus::read_result(hardware, PbusPoint::new(Bb, Second));
+    let ended = 'run: {
+        for (selector, path, value) in [
+            (DcoA, First, i),
+            (DcoB, First, q),
+            (DcoA, Second, 0x100),
+            (DcoB, Second, 0x100),
+        ] {
+            if vendor_force(counter, hardware, selector, path, value).is_err() {
+                break 'run false;
+            }
+        }
+        for &[i, q] in rounds {
+            if vendor_force(counter, hardware, DcoA, First, i).is_err()
+                || vendor_force(counter, hardware, DcoB, First, q).is_err()
+            {
+                break 'run false;
+            }
+            settle(counter, 10);
+            if !vendor_estimate(counter, hardware, 0x0fa0, ready, |hardware| {
+                let _accumulators = iq_estimator::read_dc_iq_accumulators(hardware);
+            }) {
+                break 'run false;
+            }
+        }
+        true
+    };
+    rx_dco::leave_control(hardware);
+    ended
+}
+
+/// The loopback's seven gain force tests of the search at the baseband
+/// gain `baseband`, with the RX path 0x21.
+///
+/// SOURCE: libphy `phy_set_rx_gain_cal_iq_new`.
+const fn loopback_gain(baseband: u16) -> [(Selector, PbusPath, u16); 7] {
+    [
+        (RftxA, Second, 1),
+        (RftxA, First, 0x83),
+        (RftxB, First, 0x1c0),
+        (Rfrx, First, 0x43),
+        (Rfrx, Second, 0x21),
+        (Bb, First, 0x1f9),
+        (Bb, Second, baseband),
+    ]
+}
+
+/// One pass of the search: its baseband gain, its tone's attenuation, its
+/// DC offset's first codes and rounds.
+#[derive(Clone, Copy)]
+struct Pass {
+    baseband: u16,
+    attenuation: u8,
+    dc_offset: [u16; 2],
+    rounds: &'static [[u16; 2]],
+}
+
+/// A pass whose DC offset is within its threshold at once, from I and Q
+/// 0x100.
+const fn pass(baseband: u16, attenuation: u8) -> Pass {
+    Pass {
+        baseband,
+        attenuation,
+        dc_offset: [0x100, 0x100],
+        rounds: &[[0x100, 0x100]],
+    }
+}
+
+/// What a search does: channel six's D-code bytes when it writes them,
+/// the loopback TX coefficients it writes, its passes, then the data at
+/// `attenuation` over `covers`.
+#[derive(Clone, Copy)]
+struct Search {
+    dcodes: Option<[u8; 2]>,
+    loopback: (i8, i8),
+    passes: &'static [Pass],
+    attenuation: u8,
+    covers: &'static [Cover],
+}
+
+/// The search of every run that does not say otherwise: one pass inside
+/// the window, the D-codes 0x21 and 0x1e, the loopback word [`LOOPBACK`],
+/// two calibrations over [`A`].
+const ONE_PASS: Search = Search {
+    dcodes: Some([0x61, 0x5e]),
+    loopback: (20, 53),
+    passes: &[pass(0x20, 0x30)],
+    attenuation: 0x30,
+    covers: &[COVER_A, COVER_A],
+};
+
+/// The loopback TX-IQ word: the gain 20 over the phase 53.
+const LOOPBACK: u16 = 0x0a35;
+
+/// The vendor's search (`phy_set_rx_gain_cal_iq_new(0, …)`) as `search`
+/// says: each pass's seven gain forces; on the first, the D-codes' bytes
+/// and the loopback TX coefficients, gain then phase; the DC offset; the
+/// tone's two forces; the library's tone at the pass's attenuation with
+/// the selector 0x80 around the total power; then the data. The first
+/// estimate ready as `ready` says. Whether it ended.
+///
+/// SOURCE: libphy `phy_set_rx_gain_cal_iq_new`, `phy_set_lb_txiq_new`.
+fn vendor_search<A: Answers>(
+    counter: &runs::Marking<'_, A>,
+    hardware: &mut Marked<'_, '_, A>,
+    search: Search,
+    ready: bool,
+) -> bool {
+    use crate::analog::i2c::analog_i2c::rfpll::{
+        dcode_0_source_select::EXTERNAL_DCODE_0, dcode_1_source_select::EXTERNAL_DCODE_1,
+    };
+    for (index, pass) in search.passes.iter().enumerate() {
+        for (selector, path, value) in loopback_gain(pass.baseband) {
+            if vendor_force(counter, hardware, selector, path, value).is_err() {
+                return false;
+            }
+        }
+        if index == 0 {
+            if let Some([first, second]) = search.dcodes
+                && !(vendor_write(counter, hardware, EXTERNAL_DCODE_0.address(), first)
+                    && vendor_write(counter, hardware, EXTERNAL_DCODE_1.address(), second))
+            {
+                return false;
+            }
+            let (gain, phase) = search.loopback;
+            hardware.set_tx_iq_gain_coefficient(gain);
+            hardware.set_tx_iq_phase_coefficient(phase);
+        }
+        if !vendor_dc_offset(counter, hardware, pass.dc_offset, pass.rounds, ready) {
+            return false;
+        }
+        for value in [0, 0x1f9] {
+            if vendor_force(counter, hardware, Bb, First, value).is_err() {
+                return false;
+            }
+        }
+        hardware.start_calibration_tone(0x80, pass.attenuation);
+        let ended = vendor_total_power(counter, hardware, true);
+        hardware.stop_calibration_tone_paths();
+        if !ended {
+            return false;
+        }
+    }
+    vendor_data(counter, hardware, search.attenuation, search.covers)
+}
+
+/// The root's seven force tests that turn the receive path on, with the
+/// RX path 0x21.
+///
+/// SOURCE: libphy `phy_rxiq_cal_init`.
+const RX_ON: [(Selector, PbusPath, u16); 7] = [
+    (RftxA, First, 0),
+    (RftxA, Second, 1),
+    (RftxB, First, 0),
+    (Rfrx, First, 0x40),
+    (Rfrx, Second, 0x21),
+    (Bb, First, 0x189),
+    (Bb, Second, 0),
+];
+
+/// The root's five force tests that turn the transmit path off.
+///
+/// SOURCE: libphy `phy_rxiq_cal_init`.
+const TX_OFF: [(Selector, PbusPath, u16); 5] = [
+    (RftxA, First, 0),
+    (RftxB, First, 0),
+    (Bb, First, 0),
+    (Bb, Second, 0),
+    (Rfrx, First, 0),
+];
+
+/// The vendor's root (`phy_rxiq_cal_init(0, …, 0)`): the direct frequency
+/// 0x985; the TX capacitance's byte `capacitance`; the root's status, PBUS
+/// in its debug mode, the receive path's seven forces, the loopback on;
+/// the correction mode's begin, the search as `search` says, its end;
+/// then, whatever came before, the loopback off, the transmit path's five
+/// forces each whatever the others did, PBUS's work mode. The frequency is
+/// a child with tests of its own: it runs here as it is. A step that does
+/// not end ends what follows it but the take-down.
+///
+/// SOURCE: libphy `phy_rxiq_cal_init`.
+fn vendor_root<A: Answers>(
+    counter: &runs::Marking<'_, A>,
+    hardware: &mut Marked<'_, '_, A>,
+    capacitance: u8,
+    search: Search,
+    ready: bool,
+) {
+    let mut record = PhyRecord::Clean;
+    if crate::analog::rfpll::set_frequency::<RomShortDelay, _>(
+        counter,
+        hardware,
+        crate::analog::rfpll::RfpllFrequencyRequest {
+            crystal_selector: 0,
+            frequency_code: 0x985,
+            offset: 0,
+        },
+        &mut record,
+        WaitSite::RxIqInitFrequency,
+    )
+    .is_err()
+        || !vendor_byte(counter, hardware, capacitance)
+    {
+        return;
+    }
+    baseband::configure_rxiq_root_status(hardware);
+    oer_chips_family_radio_phy::pbus::configure_debug_mode(&mut pbus::port(hardware));
+    let set_up = RX_ON.iter().all(|&(selector, path, value)| {
+        vendor_force(counter, hardware, selector, path, value).is_ok()
+    }) && vendor_loopback(counter, hardware, PhyClockPair::Enabled);
+    if set_up {
+        baseband::begin_rxiq_root_correction(hardware);
+        let _ended = vendor_search(counter, hardware, search, ready);
+        baseband::end_rxiq_root_correction(hardware);
+    }
+    let _ended = vendor_loopback(counter, hardware, PhyClockPair::Disabled);
+    for (selector, path, value) in TX_OFF {
+        let _ended = vendor_force(counter, hardware, selector, path, value);
+    }
+    work_mode(counter, hardware);
+}
+
+/// The root's parameters, the coefficients `coefficients`.
+fn root_parameters(coefficients: [u16; 4]) -> PhyRxIqInitParameters {
+    PhyRxIqInitParameters {
+        crystal_selector: 0,
+        pbus_rx_path_value: 0x21,
+        capacitance: [0x11, 0x12, 0x13, 0x14, 0x15, 0x16],
+        channel_6_dcode: [0x21, 0x1e],
+        loopback_tx_iq: LOOPBACK,
+        coefficients,
+    }
+}
+
+/// The root over `make` with `parameters`, against the vendor's writing
+/// the capacitance's byte `capacitance` and searching as `search` says:
+/// its result and its record.
+fn rooted<A: Answers>(
+    make: impl Fn() -> A,
+    parameters: PhyRxIqInitParameters,
+    capacitance: u8,
+    search: Search,
+    ready: bool,
+) -> (Result<PhyRxIqInitOutcome, PhyFault>, PhyRecord) {
+    same(
+        make,
+        |counter, hardware, record| {
+            rx_iq_init::<RomShortDelay, _, _>(counter, hardware, parameters, record)
+        },
+        |counter, hardware| vendor_root(counter, hardware, capacitance, search, ready),
+    )
+}
+
+/// The record of one estimate that never read ready, at `site`.
+fn never_ready(site: WaitSite) -> PhyRecord {
+    PhyRecord::Exhausted {
+        last: ExhaustedWait {
+            site,
+            transaction: Transaction::EstimatorReady,
+        },
+        count: core::num::NonZeroU16::MIN,
+    }
+}
+
+/// `phy_iq_est_enable`, the poll, the read and `phy_iq_est_disable`: the
+/// total power's accumulator `>> 7`, arithmetic; a poll that never sees
+/// ready disables the estimator all the same and answers its fault, the
+/// record keeping the site.
+#[test]
+fn the_total_power_is_one_estimate_whole_its_accumulator_over_128() {
+    let total = |script: EstimatorScript, ready| {
+        same(
+            || models(script),
+            |counter, hardware, record| {
+                rx_iq_total_power::<RomShortDelay, _>(
+                    counter,
+                    hardware,
+                    0x3ff,
+                    record,
+                    WaitSite::RxIqGain,
+                )
+            },
+            |counter, hardware| {
+                let _ended = vendor_total_power(counter, hardware, ready);
+            },
+        )
+    };
+    for (power, expected) in [(0x0123_4580, 0x0002_468b), (-0x100, -2), (0x7f, 0)] {
+        assert_eq!(
+            total(estimating(power, Signal::Constant([0; 4])), true),
+            (Ok(expected), PhyRecord::Clean),
+            "{power:#x}"
+        );
+    }
+    let never = EstimatorScript {
+        ready: Readiness::Never,
+        ..estimating(0x100, Signal::Constant([0; 4]))
+    };
+    assert_eq!(
+        total(never, false),
+        (
+            Err(PhyFault::EstimatorReady),
+            never_ready(WaitSite::RxIqGain)
+        )
+    );
+}
+
+/// `phy_rxiq_get_mis`: one estimate at its control, the four signal words
+/// read once it is ready and before its disable, the corrections of the
+/// ROM's arithmetic; one that never reads ready reads none.
+#[test]
+fn the_mismatch_reads_its_words_after_ready_and_before_its_disable() {
+    let at = |words| estimating(0, Signal::Constant(words));
+    for (script, ready, expected) in [
+        (at(A), true, Ok([3, 2])),
+        // At exponent 14 each word is `>> 12`: the low twelve bits of
+        // 0x3fff go, and I against Q is 3 against 1, not 0x3fff against
+        // 0x1000.
+        (at([0x3fff, 0, 0, 0x1000]), true, Ok([0, 0])),
+        // The gain's quotient is `(512 × 128 - 1) × 0x200 / 512²` = 127,
+        // the largest byte: halved and rounded, 64.
+        (at(words(320, 1)), true, Ok([64, 1])),
+        (
+            EstimatorScript {
+                ready: Readiness::Never,
+                ..estimating(0, Signal::Constant(A))
+            },
+            false,
+            Err(PhyFault::EstimatorReady),
+        ),
+    ] {
+        let (result, _) = same(
+            || models(script),
+            |counter, hardware, record| {
+                rx_iq_mismatch::<RomShortDelay, _>(
+                    counter,
+                    hardware,
+                    0x4000,
+                    14,
+                    record,
+                    WaitSite::RxIqGain,
+                )
+            },
+            |counter, hardware| {
+                let _ended = vendor_mismatch(counter, hardware, 0x4000, ready);
+            },
+        );
+        assert_eq!(result, expected, "{script:?}");
+    }
+}
+
+/// `phy_rxiq_cover_mg_mp`: the estimator's control `1 << exponent` in 16
+/// bits; two passes of the bounded coefficients written, gain then phase,
+/// and the mismatch measured, the gain moved by its correction and the
+/// phase against its own; the final bounded pair written last.
+#[test]
+fn the_cover_writes_bounded_coefficients_around_two_mismatches() {
+    let cover = |signal, exponent, control, writes: Cover| {
+        same(
+            || models(estimating(0, signal)),
+            |counter, hardware, record| {
+                rx_iq_cover::<RomShortDelay, _>(
+                    counter,
+                    hardware,
+                    PhyRxIqCoverRequest {
+                        identity: 4,
+                        exponent,
+                    },
+                    record,
+                    WaitSite::RxIqGain,
+                )
+            },
+            |counter, hardware| {
+                assert!(vendor_cover(counter, hardware, control, writes, true));
+            },
+        )
+    };
+    let outcome = |gain, phase| {
+        (
+            Ok(PhyRxIqCoverOutcome {
+                identity: 4,
+                gain,
+                phase,
+            }),
+            PhyRecord::Clean,
+        )
+    };
+    // The field holds the low fifteen bits: `1 << 15` writes zero. The
+    // corrections are ratios of the words: every exponent's shift gives
+    // the same.
+    for (exponent, control) in [(13, 0x2000), (14, 0x4000), (15, 0)] {
+        assert_eq!(
+            cover(Signal::Constant(A), exponent, control, COVER_A),
+            outcome(6, -4),
+            "{exponent}"
+        );
+    }
+    // Corrections 38 and 46: the second pass's gain is bounded to 31 as it
+    // is written, the final phase to -63.
+    assert_eq!(
+        cover(
+            Signal::Constant(words(296, 40)),
+            14,
+            0x4000,
+            [(0, 0), (31, -46), (31, -63)]
+        ),
+        outcome(31, -63)
+    );
+    // Corrections -41 and -33, the bounds from below and above.
+    assert_eq!(
+        cover(
+            Signal::Constant(words(216, -40)),
+            14,
+            0x4000,
+            [(0, 0), (-31, 33), (-31, 63)]
+        ),
+        outcome(-31, 63)
+    );
+}
+
+/// `phy_rfcal_rxiq`: the calibration mode first, then the ROM's power
+/// control tone, the cover inside it, the ROM's stop; a cover's fault
+/// stops the tone all the same.
+#[test]
+fn the_rf_calibration_runs_the_cover_inside_the_tone() {
+    let request = PhyRxIqRfCalibrationRequest {
+        identity: 2,
+        selector: 0x80,
+        attenuation: 0x30,
+        exponent: 14,
+    };
+    for (ready, expected) in [(true, Ok([6, -4])), (false, Err(PhyFault::EstimatorReady))] {
+        let (result, _) = same(
+            || {
+                models(EstimatorScript {
+                    ready: if ready {
+                        Readiness::After(0)
+                    } else {
+                        Readiness::Never
+                    },
+                    ..estimating(0, Signal::Constant(A))
+                })
+            },
+            |counter, hardware, record| {
+                rx_iq_rf_calibration::<RomShortDelay, _>(
+                    counter,
+                    hardware,
+                    request,
+                    record,
+                    WaitSite::RxIqGain,
+                )
+            },
+            |counter, hardware| {
+                let _ended = vendor_rf_calibration(counter, hardware, 0x30, COVER_A, ready);
+            },
+        );
+        assert_eq!(
+            result.map(|outcome| (outcome.request, outcome.coefficient)),
+            expected.map(|coefficient| (request, coefficient)),
+            "{ready}"
+        );
+    }
+}
+
+/// `phy_get_rfcal_rxiq_data`: up to four RF calibrations at exponent 14
+/// and the request's attenuation; two in a row within one of each other
+/// (a difference of 1, not of 2) end it with their rounded mean;
+/// otherwise the four's rounded mean, packed gain over phase.
+#[test]
+fn the_data_ends_at_two_calibrations_within_one_or_at_four() {
+    const B: Cover = [(0, 0), (5, -2), (10, -4)];
+    let dip = |low, from, count| Signal::Dip {
+        words: A,
+        low,
+        from,
+        count,
+    };
+    // Each signal, the covers the vendor writes, and the data's gain,
+    // phase, attempts and convergence.
+    type Case = (Signal, &'static [Cover], (i8, i8, u8, bool));
+    let cases: [Case; 9] = [
+        // (6, -4) twice.
+        (Signal::Constant(A), &[COVER_A, COVER_A], (6, -4, 2, true)),
+        // (6, -4), then (7, -4): the gain within one; (13 + 1) >> 1.
+        (
+            dip(words(260, 2), 3, 1),
+            &[COVER_A, [(0, 0), (3, -2), (7, -4)]],
+            (7, -4, 2, true),
+        ),
+        // (6, -4), then (6, -5): the phase within one; (-9 + 1) >> 1.
+        (
+            dip(words(259, 3), 3, 1),
+            &[COVER_A, [(0, 0), (3, -2), (6, -5)]],
+            (6, -4, 2, true),
+        ),
+        // (6, -4), (8, -4), (6, -4), (6, -4): a gain two apart goes on.
+        (
+            dip(words(261, 2), 3, 1),
+            &[COVER_A, [(0, 0), (3, -2), (8, -4)], COVER_A, COVER_A],
+            (6, -4, 4, true),
+        ),
+        // (6, -4), (6, -6), (6, -4), (6, -4): a phase two apart too.
+        (
+            dip(words(259, 4), 3, 1),
+            &[COVER_A, [(0, 0), (3, -2), (6, -6)], COVER_A, COVER_A],
+            (6, -4, 4, true),
+        ),
+        // (6, -4), (10, -4) in turn: (32 + 2) >> 2 and (-16 + 2) >> 2.
+        (
+            Signal::InPairs(A, words(261, 2)),
+            &[COVER_A, B, COVER_A, B],
+            (8, -4, 4, false),
+        ),
+        // (0, 0) twice: the first calibration is never near the zero before
+        // it; the second is.
+        (
+            Signal::Constant(words(256, 0)),
+            &[[(0, 0); 3], [(0, 0); 3]],
+            (0, 0, 2, true),
+        ),
+        // (6, -4), (10, -4), (8, -4), (6, -4): the gains' sum 30 rounds up
+        // at the half, (30 + 2) >> 2.
+        (
+            dip(words(261, 2), 2, 3),
+            &[COVER_A, B, [(0, 0), (5, -2), (8, -4)], COVER_A],
+            (8, -4, 4, false),
+        ),
+        // (6, -4), (10, -8), (8, -6), (6, -4): the phases' sum -22 rounds
+        // at the half, (-22 + 2) >> 2.
+        (
+            dip(words(261, 4), 2, 3),
+            &[
+                COVER_A,
+                [(0, 0), (5, -4), (10, -8)],
+                [(0, 0), (5, -4), (8, -6)],
+                COVER_A,
+            ],
+            (8, -5, 4, false),
+        ),
+    ];
+    for (signal, covers, (gain, phase, attempts, converged)) in cases {
+        let ran = same(
+            || models(estimating(0, signal)),
+            |counter, hardware, record| {
+                rx_iq_data::<RomShortDelay, _>(
+                    counter,
+                    hardware,
+                    PhyRxIqDataRequest {
+                        selector: 0x80,
+                        attenuation: 0x24,
+                    },
+                    record,
+                    WaitSite::RxIqGain,
+                )
+            },
+            |counter, hardware| assert!(vendor_data(counter, hardware, 0x24, covers)),
+        );
+        assert_eq!(
+            ran,
+            (
+                Ok(PhyRxIqDataOutcome {
+                    coefficient: (u16::from(gain as u8) << 8) | u16::from(phase as u8),
+                    gain,
+                    phase,
+                    attempts,
+                    converged,
+                }),
+                PhyRecord::Clean
+            ),
+            "{signal:?}"
+        );
+    }
+}
+
+/// The search over `script` with the D-codes `dcode` and the loopback
+/// word `loopback`, against the vendor's as `search` says.
+fn searched(
+    script: EstimatorScript,
+    dcode: [u8; 2],
+    loopback: u16,
+    search: Search,
+) -> (Result<PhyRxIqGainOutcome, PhyFault>, PhyRecord) {
+    same(
+        || models(script),
+        |counter, hardware, record| {
+            rx_iq_gain::<RomShortDelay, _>(
+                counter,
+                hardware,
+                PhyRxIqGainParameters {
+                    pbus_rx_path_value: 0x21,
+                    channel_6_dcode: dcode,
+                    loopback_tx_iq: loopback,
+                },
+                record,
+            )
+        },
+        |counter, hardware| assert!(vendor_search(counter, hardware, search, true)),
+    )
+}
+
+/// The search's outcome over [`ONE_PASS`]'s data at `attenuation` and
+/// `baseband`, its DC offset's configuration `dco`.
+fn found(attenuation: u8, baseband: u8, dco: [u32; 2]) -> PhyRxIqGainOutcome {
+    PhyRxIqGainOutcome {
+        coefficient: 0x06fc,
+        attenuation,
+        baseband_gain: baseband,
+        dco_configuration: dco,
+        rf_attempts: 2,
+    }
+}
+
+/// `phy_set_rx_gain_cal_iq_new(0, …)`: the window's power is above 0xfff
+/// and at most 0x20000. Inside it one pass; below it a second pass 0x18
+/// lower; above it a second pass at the baseband gain zero. The first
+/// pass alone writes channel six's D-codes and the loopback TX
+/// coefficient; the data follows at the search's attenuation.
+#[test]
+fn the_gain_search_takes_one_pass_inside_its_window_and_two_outside() {
+    const DCO: [u32; 2] = [0x0100_0100, 0];
+    for (accumulator, passes, attenuation, baseband) in [
+        // 0xfff.
+        (
+            0x0007_ff80,
+            &[pass(0x20, 0x30), pass(0x20, 0x18)][..],
+            0x18,
+            0x20,
+        ),
+        // 0x1000.
+        (0x0008_0000, &[pass(0x20, 0x30)][..], 0x30, 0x20),
+        // 0x20000.
+        (0x0100_0000, &[pass(0x20, 0x30)][..], 0x30, 0x20),
+        // 0x20001.
+        (0x0100_0080, &[pass(0x20, 0x30), pass(0, 0x30)][..], 0x30, 0),
+    ] {
+        let passes: &'static [Pass] = passes.to_vec().leak();
+        assert_eq!(
+            searched(
+                estimating(accumulator, Signal::Constant(A)),
+                [0x21, 0x1e],
+                LOOPBACK,
+                Search {
+                    passes,
+                    attenuation,
+                    ..ONE_PASS
+                },
+            ),
+            (Ok(found(attenuation, baseband, DCO)), PhyRecord::Clean),
+            "{accumulator:#x}"
+        );
+    }
+    // A zero D-code writes neither.
+    assert_eq!(
+        searched(
+            estimating(0x0008_0000, Signal::Constant(A)),
+            [0x21, 0],
+            LOOPBACK,
+            Search {
+                dcodes: None,
+                ..ONE_PASS
+            },
+        ),
+        (Ok(found(0x30, 0x20, DCO)), PhyRecord::Clean)
+    );
+}
+
+/// `phy_set_lb_txiq_new`: the loopback word's two fields written as they
+/// are, the gain then the phase, before the first tone, with no analog
+/// bus read anywhere in the search.
+#[test]
+fn the_gain_search_writes_the_loopback_word_and_reads_no_d_code() {
+    for (word, loopback) in [
+        (LOOPBACK, (20, 53)),
+        // 0x3b is -5, 0x45 is -59.
+        ((0x3b << 7) | 0x45, (-5, -59)),
+    ] {
+        let (result, record) = searched(
+            estimating(0x0008_0000, Signal::Constant(A)),
+            [0x21, 0x1e],
+            word,
+            Search {
+                loopback,
+                ..ONE_PASS
+            },
+        );
+        assert!(result.is_ok(), "{word:#x}");
+        assert_eq!(record, PhyRecord::Clean);
+    }
+}
+
+/// The search's DC offset begins at I and Q 0x100, and the second pass's
+/// begins where the first pass's ended: an I and a Q of
+/// `(0x004e_2500 >> 6) / 0xfa1` = 20 and -20, outside the offset's
+/// threshold, move I down and Q up by 20 for twelve rounds.
+#[test]
+fn the_gain_search_carries_its_dc_offset_into_its_second_pass() {
+    fn rounds([i, q]: [u16; 2]) -> &'static [[u16; 2]] {
+        (0..12_u16)
+            .map(|round| [i.wrapping_sub(20 * round), q.wrapping_add(20 * round)])
+            .collect::<Vec<_>>()
+            .leak()
+    }
+    let script = EstimatorScript {
+        accumulators: Accumulators::Constant([0x004e_2500, -0x004e_2500, 0x0007_ff80]),
+        ..estimating(0, Signal::Constant(A))
+    };
+    let first = Pass {
+        dc_offset: [0x100, 0x100],
+        rounds: rounds([0x100, 0x100]),
+        ..pass(0x20, 0x30)
+    };
+    // 256 - 240 and 256 + 240.
+    let second = Pass {
+        dc_offset: [16, 496],
+        rounds: rounds([16, 496]),
+        ..pass(0x20, 0x18)
+    };
+    let (result, record) = searched(
+        script,
+        [0x21, 0x1e],
+        LOOPBACK,
+        Search {
+            passes: [first, second].to_vec().leak(),
+            attenuation: 0x18,
+            ..ONE_PASS
+        },
+    );
+    assert_eq!(
+        result.map(|outcome| (outcome.attenuation, outcome.rf_attempts)),
+        Ok((0x18, 2))
+    );
+    assert_eq!(record, PhyRecord::Clean);
+}
+
+/// `phy_rxiq_cal_init(0, …, 0)`: the frequency 0x985, the TX
+/// capacitance's third byte with its two top bits; the root's status, the
+/// receive path, the loopback, the correction mode around the search;
+/// then the loopback off, the transmit path's five forces, PBUS's work
+/// mode. The four coefficients, the first the search's, are converted:
+/// bits 8 to 13 down to 7 to 12 over the low seven.
+#[test]
+fn the_root_nests_its_levels_and_converts_its_coefficients() {
+    let (result, record) = rooted(
+        || models(estimating(0x0080_0000, Signal::Constant(A))),
+        root_parameters([0, 0xffff, 0x0080, 0x007f]),
+        0xd3,
+        ONE_PASS,
+        true,
+    );
+    let outcome = result.expect("the root ends");
+    assert_eq!(record, PhyRecord::Clean);
+    assert_eq!(
+        (
+            outcome.coefficients,
+            outcome.current_channel,
+            outcome.gain.coefficient
+        ),
+        ([0x037c, 0x1fff, 0, 0x7f], 6, 0x06fc)
+    );
+}
+
+/// The RX root's TX capacitance byte carries its two top bits set,
+/// whatever the parameter's third byte holds there.
+#[test]
+fn the_root_s_capacitance_byte_sets_its_two_top_bits() {
+    let mut parameters = root_parameters([0; 4]);
+    parameters.capacitance[2] = 0x93;
+    let (result, _) = rooted(
+        || models(estimating(0x0080_0000, Signal::Constant(A))),
+        parameters,
+        0xd3,
+        ONE_PASS,
+        true,
+    );
+    assert!(result.is_ok());
+}
+
+/// A fault ends the root where it happened and takes every level down in
+/// the vendor's order: each force test stuck from each of the run's, each
+/// analog command stuck from each of the run's, or the first estimate
+/// never ready. The record's last is the frequency's before any level, the
+/// capacitance's byte's before the levels, then the take-down's: the
+/// transmit path's last force for PBUS, the loopback's field for the
+/// analog bus, the DC offset's estimate for the estimator.
+#[test]
+fn every_fault_of_the_root_takes_its_levels_down() {
+    use oer_chips_esp32s31_hal::{
+        peripherals::analog_bus::model::{AnalogMaster, HostScript},
+        radio::phy::{devices::PbusScript, pbus::model::Pbus},
+    };
+    let script = estimating(0x0080_0000, Signal::Constant(A));
+    let clean = || models(script);
+    // The clean run's commands; the frequency's analog commands alone.
+    let mut log = oer_tools_test_journal::JournalLog::marked(clean());
+    let (result, _) = runs::marked(&mut log, |counter, hardware, record| {
+        rx_iq_init::<RomShortDelay, _, _>(counter, hardware, root_parameters([0; 4]), record)
+    });
+    assert!(result.is_ok());
+    let (forces, commands) = (
+        log.answers().pbus.commands(),
+        log.answers().analog.commands(),
+    );
+    let mut log = oer_tools_test_journal::JournalLog::marked(clean());
+    let _frequency = runs::marked(&mut log, |counter, hardware, record| {
+        crate::analog::rfpll::set_frequency::<RomShortDelay, _>(
+            counter,
+            hardware,
+            crate::analog::rfpll::RfpllFrequencyRequest {
+                crystal_selector: 0,
+                frequency_code: 0x985,
+                offset: 0,
+            },
+            record,
+            WaitSite::RxIqInitFrequency,
+        )
+    });
+    let frequency = log.answers().analog.commands();
+    // The receive path's seven and the transmit path's five; the search's
+    // nine a pass and the DC offset's four and a round's two.
+    assert_eq!(forces, 7 + 7 + 4 + 2 + 2 + 5);
+    for stuck in 0..forces {
+        let (result, record) = rooted(
+            || {
+                let mut devices = clean();
+                devices.pbus = Pbus::new(PbusScript::StuckFrom(stuck));
+                devices
+            },
+            root_parameters([0; 4]),
+            0xd3,
+            ONE_PASS,
+            true,
+        );
+        assert_eq!(result.map(|_| ()), Err(PhyFault::Pbus), "{stuck}");
+        assert_eq!(
+            record.last().map(|last| last.site),
+            Some(WaitSite::RxIqInit),
+            "{stuck}"
+        );
+    }
+    for stuck in 0..commands {
+        let (result, record) = rooted(
+            || {
+                let mut devices = clean();
+                devices.analog = AnalogMaster::new(
+                    HostScript::StuckFrom(stuck),
+                    CountedSpace::new(synthesizer as fn(Address, u32) -> Option<u8>),
+                );
+                devices
+            },
+            root_parameters([0; 4]),
+            0xd3,
+            ONE_PASS,
+            true,
+        );
+        assert!(result.is_err(), "{stuck}");
+        let site = if stuck < frequency {
+            WaitSite::RxIqInitFrequency
+        } else if stuck == frequency {
+            WaitSite::RxIqInit
+        } else {
+            WaitSite::TxIqField
+        };
+        assert_eq!(record.last().map(|last| last.site), Some(site), "{stuck}");
+    }
+    let (result, record) = rooted(
+        || {
+            models(EstimatorScript {
+                ready: Readiness::Never,
+                ..script
+            })
+        },
+        root_parameters([0; 4]),
+        0xd3,
+        ONE_PASS,
+        false,
+    );
+    assert_eq!(result.map(|_| ()), Err(PhyFault::EstimatorReady));
+    assert_eq!(record, never_ready(WaitSite::RxDcOffset));
+    // The take-down goes on past every fault and the first answers: the
+    // loopback's last analog command stuck, and every transmit path's
+    // force after it, answer the loopback's fault, not a force's.
+    let loopback = |pbus: PbusScript| {
+        rooted(
+            || {
+                let mut devices = clean();
+                devices.analog = AnalogMaster::new(
+                    HostScript::StuckFrom(commands - 1),
+                    CountedSpace::new(synthesizer as fn(Address, u32) -> Option<u8>),
+                );
+                devices.pbus = Pbus::new(pbus);
+                devices
+            },
+            root_parameters([0; 4]),
+            0xd3,
+            ONE_PASS,
+            true,
+        )
+        .0
+        .map(|_| ())
+    };
+    let alone = loopback(PbusScript::Idle(
+        oer_chips_esp32s31_hal::radio::phy::registers::journal::HostIdle::AtFirstRead,
+    ));
+    assert!(alone.is_err());
+    assert_ne!(alone, Err(PhyFault::Pbus));
+    assert_eq!(loopback(PbusScript::StuckFrom(forces - 5)), alone);
+}
+
+/// A fault of the search ends it where it happened, against the vendor's,
+/// and the record keeps its site: each of the first pass's force tests
+/// stuck, the loopback's gain and the tone's at the search's site, the DC
+/// offset's at the offset's.
+#[test]
+fn every_force_fault_of_the_search_keeps_its_site() {
+    use oer_chips_esp32s31_hal::radio::phy::{devices::PbusScript, pbus::model::Pbus};
+    // The loopback's gain seven, the DC offset's four and its round's two,
+    // the tone's two.
+    for stuck in 0..15 {
+        let (result, record) = same(
+            || {
+                let mut devices = models(estimating(0x0008_0000, Signal::Constant(A)));
+                devices.pbus = Pbus::new(PbusScript::StuckFrom(stuck));
+                devices
+            },
+            |counter, hardware, record| {
+                rx_iq_gain::<RomShortDelay, _>(
+                    counter,
+                    hardware,
+                    PhyRxIqGainParameters {
+                        pbus_rx_path_value: 0x21,
+                        channel_6_dcode: [0x21, 0x1e],
+                        loopback_tx_iq: LOOPBACK,
+                    },
+                    record,
+                )
+            },
+            |counter, hardware| {
+                assert!(!vendor_search(counter, hardware, ONE_PASS, true));
+            },
+        );
+        assert_eq!(result.map(|_| ()), Err(PhyFault::Pbus), "{stuck}");
+        let site = if (7..13).contains(&stuck) {
+            WaitSite::RxDcOffset
+        } else {
+            WaitSite::RxIqGain
+        };
+        assert_eq!(record.last().map(|last| last.site), Some(site), "{stuck}");
+    }
 }
 
 /// Each procedure's declared longest run against a run that spins long:
-/// every conversion and estimate ready at its poll's last read, every
-/// force test idle at its window's last read, every search taking its
-/// most passes.
+/// every estimate ready at its poll's last read, every force test idle at
+/// its window's last read, every search taking its most passes; and each
+/// IQ bound's sum.
 mod bounds {
     use super::*;
-    use core::cell::Cell;
+    use crate::rx::iq::{
+        RX_IQ_COVER_BOUND, RX_IQ_DATA_BOUND, RX_IQ_ESTIMATE_BOUND, RX_IQ_GAIN_BOUND,
+        RX_IQ_INIT_BOUND, RX_IQ_RF_CALIBRATION_BOUND,
+    };
+    use crate::target_port::journal_tests::transmit::bounds::{slow_pbus, spun};
 
-    /// A counter over a run's time, a microsecond a sample, that counts the
-    /// settles it is
-    /// asked for: each settle, hold and poll asks its limit once and takes
-    /// at most one sample past it, so its run less that count is at most
-    /// the sum of their limits.
-    struct Counting<'t> {
-        time: &'t oer_portable_time_virtual::VirtualCounter,
-        settles: Cell<u64>,
-    }
-
-    impl oer_portable_settle::SettleCounter for Counting<'_> {
-        fn cycles(&self, limit: oer_portable_settle::SettleLimit) -> u32 {
-            self.settles.set(self.settles.get() + 1);
-            limit.micros()
-        }
-        fn sample(&self) -> u32 {
-            self.time.sample()
-        }
-    }
-
-    impl crate::executor::wait::WaitTally for Counting<'_> {
-        const COUNTS: bool = false;
-        fn waited(&self, _kind: crate::executor::wait::Waited, _asked: u64, _taken: u64) {}
-        fn polled(
-            &self,
-            _kind: crate::executor::wait::Polled,
-            _reads: u32,
-            _ready: bool,
-            _taken: u64,
-        ) {
-        }
-    }
-
-    /// `run` over the chip's blocks answering `answers`: its result and
-    /// its spun microseconds, each settle's sample past its limit taken
-    /// off.
-    fn spun<A: Answers, T>(
-        answers: A,
-        run: impl FnOnce(&Counting<'_>, &mut Hardware<'_, '_, A>, &mut PhyRecord) -> T,
-    ) -> (T, u64) {
-        let mut log = JournalLog::new(answers);
-        let memories = RadioMemories::new(&mut log, 0);
-        let counter = Counting {
-            time: log.time(),
-            settles: Cell::new(0),
-        };
-        let mut record = PhyRecord::Clean;
-        let result = with_hardware(&log, memories, |hardware| {
-            oer_chips_esp32s31_hal::radio::phy::temperature::acquire(hardware, || {})
-                .expect("TSENS is idle");
-            run(&counter, hardware, &mut record)
-        })
-        .expect("each memory holds its block's window");
-        let micros = u64::from(counter.time.now()) - counter.settles.get();
-        (result, micros)
-    }
-
-    /// The rest of the hardware with each force test idle at its window's
-    /// last read, 21 µs after its command.
-    fn slow_rest() -> Rest {
-        PbusOver {
-            pbus: PbusAnswers::Idle(HostIdle::AfterEachCommand(
-                oer_portable_time::Duration::from_micros(
-                    crate::executor::wait::poll::OBSERVATION_MICROS + 1,
-                ),
-            )),
-            rest: ReadyAtOnce::new(no_analog as fn(Address) -> Option<u8>),
-        }
-    }
-
-    /// Estimates ready at their poll's last read, the power above the
-    /// data's window and the signal moving, so the search takes both its
-    /// passes and the data its four attempts.
-    fn slow_receive() -> EstimatorAnswers<Rest> {
-        EstimatorAnswers {
-            ready: EstimatorReady::After(crate::calibration::estimator::READINESS_SAMPLES - 1),
-            active: 0,
-            dc: [0, 0, 0x0200_0000],
-            signal: SignalWords::InPairs(
-                [0x0004_5678, -0x0001_2345, 0x0002_3456, 0x0003_4567],
-                [0x0001_0000, 0x0000_4000, -0x0000_2000, 0x0002_0000],
-            ),
-            rest: slow_rest(),
-        }
+    /// The models of a long run: estimates ready at their poll's last
+    /// read, the power above the window and the signal moving, so the
+    /// search takes both its passes and the data its four attempts; force
+    /// tests idle at their window's last read.
+    fn slow() -> PhyDevices<AsWritten, Space> {
+        let mut devices = models(EstimatorScript {
+            ready: Readiness::After(crate::calibration::estimator::READINESS_SAMPLES - 1),
+            accumulators: Accumulators::Constant([0, 0, 0x0200_0000]),
+            ..estimating(0, Signal::InPairs(A, words(261, 2)))
+        });
+        devices.pbus = oer_chips_esp32s31_hal::radio::phy::pbus::model::Pbus::new(slow_pbus());
+        devices
     }
 
     #[test]
     fn the_rx_iq_s_procedures_spin_within_their_bounds() {
-        use crate::rx::iq::*;
-        let (result, micros) = spun(slow_receive(), |counter, registers, record| {
+        let (result, micros) = spun(slow(), |counter, registers, record| {
             rx_iq_total_power::<RomShortDelay, _>(
                 counter,
                 registers,
@@ -166,7 +1209,7 @@ mod bounds {
         });
         assert!(result.is_ok());
         assert!(micros <= RX_IQ_ESTIMATE_BOUND.as_micros(), "{micros}");
-        let (result, micros) = spun(slow_receive(), |counter, registers, record| {
+        let (result, micros) = spun(slow(), |counter, registers, record| {
             rx_iq_cover::<RomShortDelay, _>(
                 counter,
                 registers,
@@ -180,42 +1223,50 @@ mod bounds {
         });
         assert!(result.is_ok());
         assert!(micros <= RX_IQ_COVER_BOUND.as_micros(), "{micros}");
-        let rf = PhyRxIqRfCalibrationRequest {
-            identity: 0,
-            selector: 0x80,
-            attenuation: 0x30,
-            exponent: 14,
-        };
-        let (result, micros) = spun(slow_receive(), |counter, registers, record| {
+        let (result, micros) = spun(slow(), |counter, registers, record| {
             rx_iq_rf_calibration::<RomShortDelay, _>(
                 counter,
                 registers,
-                rf,
+                PhyRxIqRfCalibrationRequest {
+                    identity: 0,
+                    selector: 0x80,
+                    attenuation: 0x30,
+                    exponent: 14,
+                },
                 record,
                 WaitSite::RxIqGain,
             )
         });
         assert!(result.is_ok());
         assert!(micros <= RX_IQ_RF_CALIBRATION_BOUND.as_micros(), "{micros}");
-        let data = PhyRxIqDataRequest {
-            selector: 0x80,
-            attenuation: 0x30,
-        };
-        let (result, micros) = spun(slow_receive(), |counter, registers, record| {
-            rx_iq_data::<RomShortDelay, _>(counter, registers, data, record, WaitSite::RxIqGain)
+        let (result, micros) = spun(slow(), |counter, registers, record| {
+            rx_iq_data::<RomShortDelay, _>(
+                counter,
+                registers,
+                PhyRxIqDataRequest {
+                    selector: 0x80,
+                    attenuation: 0x30,
+                },
+                record,
+                WaitSite::RxIqGain,
+            )
         });
         assert!(
             matches!(result, Ok(PhyRxIqDataOutcome { attempts: 4, .. })),
             "{result:?}"
         );
         assert!(micros <= RX_IQ_DATA_BOUND.as_micros(), "{micros}");
-        let gain = PhyRxIqGainParameters {
-            pbus_rx_path_value: 0x21,
-            channel_6_dcode: [0x21, 0x1e],
-            loopback_tx_iq: 0x0a35,
-        };
-        let (result, micros) = spun(slow_receive(), |counter, registers, record| {
-            rx_iq_gain::<RomShortDelay, _>(counter, registers, gain, record)
+        let (result, micros) = spun(slow(), |counter, registers, record| {
+            rx_iq_gain::<RomShortDelay, _>(
+                counter,
+                registers,
+                PhyRxIqGainParameters {
+                    pbus_rx_path_value: 0x21,
+                    channel_6_dcode: [0x21, 0x1e],
+                    loopback_tx_iq: LOOPBACK,
+                },
+                record,
+            )
         });
         assert!(
             matches!(
@@ -228,16 +1279,8 @@ mod bounds {
             "{result:?}"
         );
         assert!(micros <= RX_IQ_GAIN_BOUND.as_micros(), "{micros}");
-        let init = PhyRxIqInitParameters {
-            crystal_selector: 0,
-            pbus_rx_path_value: 0x21,
-            capacitance: [0x11, 0x12, 0x13, 0x14, 0x15, 0x16],
-            channel_6_dcode: [0x21, 0x1e],
-            loopback_tx_iq: 0x0a35,
-            coefficients: [0; 4],
-        };
-        let (result, micros) = spun(slow_receive(), |counter, registers, record| {
-            rx_iq_init::<RomShortDelay, _, _>(counter, registers, init, record)
+        let (result, micros) = spun(slow(), |counter, registers, record| {
+            rx_iq_init::<RomShortDelay, _, _>(counter, registers, root_parameters([0; 4]), record)
         });
         assert!(result.is_ok(), "{result:?}");
         assert!(micros <= RX_IQ_INIT_BOUND.as_micros(), "{micros}");
@@ -250,7 +1293,10 @@ mod bounds {
     /// the temperature's bounds as their own modules declare them.
     #[test]
     fn each_iq_bound_is_its_exact_sum() {
-        use crate::{rx::iq::*, tx::iq::*};
+        use crate::tx::iq::{
+            TX_IQ_CALIBRATION_BOUND, TX_IQ_COVER_BOUND, TX_IQ_INIT_BOUND, TX_IQ_LINEAR_POWER_BOUND,
+            TX_IQ_LOOPBACK_BOUND, TX_IQ_MIS_POWER_BOUND,
+        };
         let micros = |bound: oer_portable_time::Duration| bound.as_micros();
         let tone = 1 + 2 + 39;
         let command = 2 * 20;
@@ -299,216 +1345,3 @@ mod bounds {
         );
     }
 }
-
-/// Where each fault of the TX IQ's calibration, in both its forms, and of
-/// the RX IQ's root leaves the hardware: PBUS's work mode, the loopback's
-/// clocks, the tone and the correction modes, read from the journal at the
-/// end of the run.
-mod endings {
-    use super::*;
-    use oer_chips_esp32s31_hal::radio::phy::registers::journal::{
-        AnalogCommand, ClockPairs, FrequencyAnswers, FrequencyReady, HostAnswers,
-        IqCorrectionModes, PbusCommand, PbusEnd, TransmitEvent,
-    };
-
-    use std::string::String;
-
-    type Stack = PbusOver<HostAnswers<fn(Address) -> Option<u8>>>;
-
-    /// PBUS as `pbus` says over the analog hosts as `analog` says.
-    fn stack(pbus: PbusAnswers, analog: HostAnswers<fn(Address) -> Option<u8>>) -> Stack {
-        PbusOver { pbus, rest: analog }
-    }
-
-    fn idle() -> HostAnswers<fn(Address) -> Option<u8>> {
-        HostAnswers::new(
-            HostIdle::AtFirstRead,
-            no_analog as fn(Address) -> Option<u8>,
-        )
-    }
-
-    /// The fault points of a run: each PBUS force from `pbus_commands` and
-    /// each analog command from `analog_commands` stuck from it on.
-    fn faults(pbus_commands: usize, analog_commands: usize) -> Vec<(String, Stack)> {
-        let mut faults = Vec::new();
-        for command in 0..pbus_commands {
-            faults.push((
-                std::format!("pbus {command}"),
-                stack(PbusAnswers::StuckFrom(command), idle()),
-            ));
-        }
-        for command in 0..analog_commands {
-            faults.push((
-                std::format!("analog {command}"),
-                stack(
-                    PbusAnswers::Idle(HostIdle::AtFirstRead),
-                    HostAnswers::stuck_from(command, no_analog as fn(Address) -> Option<u8>),
-                ),
-            ));
-        }
-        faults
-    }
-
-    /// The end of a run: PBUS's, the loopback clocks' last write, the
-    /// correction modes, and whether the tone's last write armed it.
-    #[derive(Debug)]
-    struct End {
-        pbus: PbusEnd,
-        clocks: Option<ClockPairs>,
-        modes: IqCorrectionModes,
-        tone_armed_last: Option<bool>,
-    }
-
-    fn end(accesses: &[Access]) -> End {
-        End {
-            pbus: PbusEnd::of(accesses),
-            clocks: ClockPairs::of(accesses).last().copied(),
-            modes: IqCorrectionModes::of(accesses),
-            tone_armed_last: TransmitEvent::of(accesses).iter().rev().find_map(
-                |event| match event {
-                    TransmitEvent::TonePath0 { armed, .. } => Some(*armed),
-                    _ => None,
-                },
-            ),
-        }
-    }
-
-    fn rx_parameters() -> crate::rx::iq::PhyRxIqInitParameters {
-        crate::rx::iq::PhyRxIqInitParameters {
-            crystal_selector: 0,
-            pbus_rx_path_value: 0x21,
-            capacitance: [0x11, 0x12, 0x13, 0x14, 0x15, 0x16],
-            channel_6_dcode: [0x21, 0x1e],
-            loopback_tx_iq: 0x0a35,
-            coefficients: [0; 4],
-        }
-    }
-
-    type Receive = EstimatorAnswers<FrequencyAnswers<Stack>>;
-
-    #[test]
-    fn every_fault_of_the_rx_iq_root_ends_with_its_levels_down() {
-        let root = |log: &mut JournalLog<Receive>| {
-            on(log, |timer, registers, record| {
-                crate::rx::iq::rx_iq_init::<RomShortDelay, _, _>(
-                    timer,
-                    registers,
-                    rx_parameters(),
-                    record,
-                )
-            })
-            .0
-        };
-        let estimator = |ready: EstimatorReady, rest: Stack| EstimatorAnswers {
-            ready,
-            active: 0,
-            dc: [0, 0, 0x0010_0000],
-            signal: SignalWords::InPairs(
-                [0x0004_5678, -0x0001_2345, 0x0002_3456, 0x0003_4567],
-                [0x0001_0000, 0x0000_4000, -0x0000_2000, 0x0002_0000],
-            ),
-            rest: FrequencyAnswers {
-                ready: FrequencyReady::After(0),
-                rest,
-            },
-        };
-        let mut clean = JournalLog::new(estimator(
-            EstimatorReady::After(0),
-            stack(PbusAnswers::Idle(HostIdle::AtFirstRead), idle()),
-        ));
-        assert!(root(&mut clean).is_ok());
-        let accesses = clean.accesses();
-        let clean_end = end(&accesses);
-        // The transmit path's five TX-off forces: the clean run's last.
-        let debug_forces = |accesses: &[Access]| -> Vec<PbusCommand> {
-            PbusCommand::of(accesses)
-                .into_iter()
-                .filter(|command| command.debug)
-                .collect()
-        };
-        let clean_forces = debug_forces(&accesses);
-        let tx_off = &clean_forces[clean_forces.len() - 5..];
-        let mut points: Vec<(String, Receive)> = faults(
-            PbusCommand::of(&accesses).len(),
-            AnalogCommand::of(&accesses).len(),
-        )
-        .into_iter()
-        .map(|(name, rest)| (name, estimator(EstimatorReady::After(0), rest)))
-        .collect();
-        points.push((
-            "estimator never".into(),
-            estimator(
-                EstimatorReady::Never,
-                stack(PbusAnswers::Idle(HostIdle::AtFirstRead), idle()),
-            ),
-        ));
-        // The receive path's set-up: its seven RX-on forces, PBUS's first.
-        let rx_on = |name: &str| (0..7).any(|force| name == std::format!("pbus {force}"));
-        // The loopback's enable: the read and the write of its field, the
-        // first analog commands after the receive path's forces.
-        let first_force = accesses
-            .iter()
-            .position(|access| !PbusCommand::of(core::slice::from_ref(access)).is_empty())
-            .expect("the receive path forces");
-        let before = AnalogCommand::of(&accesses[..first_force]).len();
-        let loopback_enable = |name: &str| {
-            [before, before + 1]
-                .iter()
-                .any(|command| name == std::format!("analog {command}"))
-        };
-        for (name, answers) in points {
-            let mut log = JournalLog::new(answers);
-            let result = root(&mut log);
-            let end = end(&log.accesses());
-            assert!(result.is_err(), "{name}");
-            assert_ne!(end.tone_armed_last, Some(true), "{name}: {end:?}");
-            if end.pbus.busy_at_last_read.is_none() {
-                // A fault before the receive path (the frequency, the TX
-                // capacitance byte): no level stood, none wrote.
-                assert_eq!(end.pbus.commands, 0, "{name}: {end:?}");
-                assert_eq!(end.clocks, None, "{name}: {end:?}");
-                assert_eq!(
-                    end.modes,
-                    IqCorrectionModes { rx: None, tx: None },
-                    "{name}: {end:?}"
-                );
-                continue;
-            }
-            // The take-down writes every TX-off force past a fault, a
-            // fault of these forces included: the last forces in the debug
-            // mode are the clean run's.
-            let forces = debug_forces(&log.accesses());
-            assert_eq!(
-                forces.get(forces.len().saturating_sub(5)..),
-                Some(tx_off),
-                "{name}"
-            );
-            // PBUS is back in its work mode at every fault of a level.
-            assert_eq!(
-                end.pbus.work_mode_after_last_command,
-                Some(true),
-                "{name}: {end:?}"
-            );
-            // Every fault ends with both clock pairs off, as the clean run
-            // does: the one level of the root's status, the receive path
-            // and the loopback is taken down whole, the loopback's disable
-            // first, even when its set-up failed at an RX-on force or at
-            // the loopback's enable.
-            assert_eq!(end.clocks, clean_end.clocks, "{name}: {end:?}");
-            if rx_on(&name) || loopback_enable(&name) {
-                // The correction inside the level never began.
-                assert_eq!(
-                    end.modes,
-                    IqCorrectionModes { rx: None, tx: None },
-                    "{name}: {end:?}"
-                );
-            } else {
-                // Every later fault leaves the correction mode as the clean
-                // run does.
-                assert_eq!(end.modes, clean_end.modes, "{name}: {end:?}");
-            }
-        }
-    }
-}
-
-mod order;

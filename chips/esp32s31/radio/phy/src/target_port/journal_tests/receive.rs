@@ -146,7 +146,7 @@ fn devices(estimator: EstimatorScript) -> Devices {
 /// the start's enable, 1 µs, the measurement's enable.
 ///
 /// SOURCE: ROM_REV0_PHY_IQ_ESTIMATOR (`phy_iq_est_enable`).
-fn vendor_enable<A: Answers>(
+pub(super) fn vendor_enable<A: Answers>(
     counter: &runs::Marking<'_, A>,
     hardware: &mut Marked<'_, '_, A>,
     control: u16,
@@ -167,7 +167,7 @@ fn vendor_enable<A: Answers>(
 ///
 /// SOURCE: ROM_REV0_PHY_IQ_ESTIMATOR (`phy_iq_est_enable` spins on the
 /// ready bit).
-fn vendor_poll<A: Answers>(
+pub(super) fn vendor_poll<A: Answers>(
     counter: &runs::Marking<'_, A>,
     hardware: &mut Marked<'_, '_, A>,
     not_ready: u32,
@@ -187,7 +187,10 @@ fn vendor_poll<A: Answers>(
 /// start's disable.
 ///
 /// SOURCE: ROM_REV0_PHY_IQ_ESTIMATOR (`phy_iq_est_disable`).
-fn vendor_disable<A: Answers>(counter: &runs::Marking<'_, A>, hardware: &mut Marked<'_, '_, A>) {
+pub(super) fn vendor_disable<A: Answers>(
+    counter: &runs::Marking<'_, A>,
+    hardware: &mut Marked<'_, '_, A>,
+) {
     use oer_chips_esp32s31_hal::{
         radio::phy::iq_estimator as estimator,
         types::{PhyEstimatorMeasurement, PhyEstimatorStart},

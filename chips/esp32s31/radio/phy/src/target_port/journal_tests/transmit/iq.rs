@@ -180,7 +180,7 @@ fn vendor_cover<A: Answers>(
 /// clock pairs in `state`. Whether the field's write ended.
 ///
 /// SOURCE: libphy `phy_loopback_mode_en`.
-fn vendor_loopback<A: Answers>(
+pub(in crate::target_port::journal_tests) fn vendor_loopback<A: Answers>(
     counter: &runs::Marking<'_, A>,
     hardware: &mut Marked<'_, '_, A>,
     state: PhyClockPair,
@@ -813,7 +813,7 @@ fn vendor_read<A: Answers>(
 
 /// The vendor's write of the byte at `address`, whole, its bus waits
 /// 20 µs each, ours: whether it ended.
-fn vendor_write<A: Answers>(
+pub(in crate::target_port::journal_tests) fn vendor_write<A: Answers>(
     counter: &runs::Marking<'_, A>,
     hardware: &mut Marked<'_, '_, A>,
     address: Address,
