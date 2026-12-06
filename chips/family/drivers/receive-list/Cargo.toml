@@ -17,3 +17,6 @@ oer-portable-hand-over = { path = "../../../../portable/hand-over" }
 
 [lints]
 workspace = true
+
+[package.metadata.open-radio]
+layer = "sans-io"

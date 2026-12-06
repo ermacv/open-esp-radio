@@ -12,3 +12,6 @@ oer-portable-waker = { path = "../waker" }
 
 [lints]
 workspace = true
+
+[package.metadata.open-radio]
+layer = "sans-io"

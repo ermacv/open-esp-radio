@@ -47,4 +47,5 @@ oer-protocols-ieee80211-testing-model = { path = "../../../testing/model" }
 workspace = true
 
 [package.metadata.open-radio]
+layer = "sans-io"
 test-feature-sets = ["test-support"]

@@ -170,34 +170,50 @@ fn the_boundary_is_named_by_package_or_domain() {
     }
 }
 
-// The metadata-derived Espressif value/algorithm crates in docs/architecture.md.
-const ESPRESSIF_SANS_IO: &[&str] = &[
-    "chips/family/drivers/receive-list",
-    "chips/family/drivers/regi2c",
-    "chips/family/registers/analog-i2c",
-    "chips/family/boot",
-    "chips/family/radio/coex",
-    "chips/family/drivers/efuse",
-    "chips/family/facts",
-    "chips/family/radio/ieee80211/policy",
-    "chips/family/radio/modem-clock",
-    "chips/family/radio/power",
-    "chips/family/radio/phy",
-    "chips/family/drivers/system-timer",
-];
+/// Whether the package of `manifest` is sans-IO: it says so itself,
+/// `layer = "sans-io"` in `[package.metadata.open-radio]`.
+fn sans_io(manifest: &toml::Value) -> bool {
+    manifest
+        .get("package")
+        .and_then(|package| package.get("metadata"))
+        .and_then(|metadata| metadata.get("open-radio"))
+        .and_then(|open_radio| open_radio.get("layer"))
+        .and_then(toml::Value::as_str)
+        == Some("sans-io")
+}
 
-fn sans_io(package: &str) -> bool {
-    package.starts_with("protocols/")
-        || (package.starts_with("portable/")
-            && ![
-                "portable/mmio",
-                "portable/riscv",
-                "portable/hand-over",
-                "portable/memory",
-                "portable/waker",
-            ]
-            .contains(&package))
-        || ESPRESSIF_SANS_IO.contains(&package)
+/// The values of `layer` in `[package.metadata.open-radio]`: `sans-io`,
+/// which [`sans_io`] reads, and `contract`, which nothing reads.
+const LAYERS: &[&str] = &["sans-io", "contract"];
+
+#[test]
+fn every_declared_layer_is_a_known_one() {
+    let unknown = packages(&root())
+        .into_iter()
+        .filter_map(|(path, manifest)| {
+            let layer = manifest
+                .get("package")?
+                .get("metadata")?
+                .get("open-radio")?
+                .get("layer")?;
+            (!layer.as_str().is_some_and(|layer| LAYERS.contains(&layer)))
+                .then(|| std::format!("{path}: {layer}"))
+        })
+        .collect::<Vec<_>>();
+    assert!(unknown.is_empty(), "unknown layers: {unknown:?}");
+}
+
+#[test]
+fn every_package_under_protocols_declares_it_is_sans_io() {
+    let undeclared = packages(&root())
+        .into_iter()
+        .filter(|(path, manifest)| path.starts_with("protocols/") && !sans_io(manifest))
+        .map(|(path, _)| path)
+        .collect::<Vec<_>>();
+    assert!(
+        undeclared.is_empty(),
+        "packages under protocols/ without `layer = \"sans-io\"`: {undeclared:?}"
+    );
 }
 
 fn root() -> PathBuf {
@@ -340,7 +356,7 @@ fn every_crate_above_the_unsafe_boundary_forbids_unsafe_code() {
     let root = root();
     let mut missing = Vec::new();
     for (package, manifest) in packages(&root) {
-        if below_the_boundary(&package) && !sans_io(&package) {
+        if below_the_boundary(&package) && !sans_io(&manifest) {
             continue;
         }
         let roots = crate_roots(&root.join(&package), &manifest);
@@ -537,7 +553,7 @@ fn sans_io_has_no_normal_dependency_on_platform_or_terminal_fault_owners() {
         .collect();
     let violations = packages
         .iter()
-        .filter(|(path, _)| sans_io(path))
+        .filter(|(_, manifest)| sans_io(manifest))
         .flat_map(|(_, manifest)| {
             forbidden_paths(
                 &graph,
@@ -556,7 +572,7 @@ fn sans_io_has_no_normal_dependency_on_platform_or_terminal_fault_owners() {
 #[test]
 fn a_sans_io_package_reaches_the_isa_reader_and_neither_the_instructions_nor_a_riscv_tool() {
     let facts = "chips/family/facts";
-    assert!(sans_io(facts));
+    assert!(sans_io(&read_toml(&root().join(facts).join("Cargo.toml"))));
     let graph = |dependency: &str| {
         BTreeMap::from([
             ("facts".to_owned(), BTreeSet::from([dependency.to_owned()])),
@@ -731,12 +747,12 @@ fn every_clippy_config_retains_all_common_method_bans() {
 fn a_local_clippy_configuration_is_the_exception_and_names_its_step() {
     let root = root();
     let mut problems = Vec::new();
-    for (package, _) in packages(&root) {
+    for (package, manifest) in packages(&root) {
         let path = root.join(&package).join("clippy.toml");
         if !path.is_file() {
             continue;
         }
-        if sans_io(&package) && !package.split('/').any(|part| part == "testing") {
+        if sans_io(&manifest) && !package.split('/').any(|part| part == "testing") {
             problems.push(std::format!(
                 "{package}: a sans-IO package has no clippy.toml"
             ));

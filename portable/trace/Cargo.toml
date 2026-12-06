@@ -12,3 +12,6 @@ tempfile = "=3.27.0"
 
 [lints]
 workspace = true
+
+[package.metadata.open-radio]
+layer = "sans-io"

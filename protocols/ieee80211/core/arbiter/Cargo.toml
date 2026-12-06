@@ -24,3 +24,6 @@ oer-tools-test-ui-cases = { path = "../../../../tools/test/ui-cases" }
 
 [lints]
 workspace = true
+
+[package.metadata.open-radio]
+layer = "sans-io"
