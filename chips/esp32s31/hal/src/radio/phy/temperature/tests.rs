@@ -253,3 +253,237 @@ fn idle_resources_reject_calibration_before_capturing_fields() {
         assert_eq!(port.edges, before);
     }
 }
+
+mod on_the_journal {
+    //! The temperature operations on the journal of register accesses,
+    //! over the sensor's model.
+
+    use oer_chips_esp32s31_pac::tsens::{self, ctrl::PowerUp};
+    use oer_tools_test_journal::{AsWritten, JournalLog, Unmarked, compare_runs};
+
+    use oer_chips_esp32s31_pac::{dictionaries::Reset, lp_peri_clkrst::tsens_ctrl::LpTsensClkEn};
+
+    use super::super::{TemperaturePowerError, acquire, initialize, ops, read_code, release};
+    use crate::radio::phy::devices::{SensorOutput, TemperatureSensor};
+    use crate::{
+        phy_blocks, phy_blocks_mut,
+        radio::{
+            domain::PhyHardware,
+            phy::{
+                devices::{PbusScript, PhyDevices, WifiBaseband},
+                registers::journal::{HostIdle, JournalPlacement, RadioMemories, with_hardware},
+            },
+        },
+    };
+
+    type Devices = PhyDevices<AsWritten>;
+    type Hardware<'h, 'a> = PhyHardware<'h, JournalPlacement<'a, Devices, Unmarked>>;
+
+    /// The models with the sensor's output as `output` says.
+    fn devices(output: SensorOutput) -> Devices {
+        let mut devices = PhyDevices::new(
+            PbusScript::Idle(HostIdle::AtFirstRead),
+            WifiBaseband::Enabled,
+            AsWritten,
+        );
+        devices.temperature = TemperatureSensor::new(output);
+        devices
+    }
+
+    fn on_journal<R>(
+        log: &mut JournalLog<Devices>,
+        run: impl FnOnce(&mut Hardware<'_, '_>) -> R,
+    ) -> R {
+        let memories = RadioMemories::new(log, 0);
+        with_hardware(&*log, memories, run).expect("each memory holds its block's window")
+    }
+
+    #[test]
+    fn the_code_is_the_sensor_s_output_read_once() {
+        for code in [0, 0x5a, 0xff] {
+            let mut log = JournalLog::new(devices(SensorOutput::Code(code)));
+            assert_eq!(on_journal(&mut log, |hardware| read_code(hardware)), code);
+            let difference = compare_runs(
+                || devices(SensorOutput::Code(code)),
+                |log| {
+                    on_journal(log, |hardware| {
+                        read_code(hardware);
+                    })
+                },
+                |log| {
+                    on_journal(log, |hardware| {
+                        phy_blocks(hardware).lp_tsens.read_ctrl();
+                    })
+                },
+            );
+            assert_eq!(difference, None, "{code}");
+        }
+    }
+
+    /// The control word and the clock word after the sensor's power and its
+    /// clock are enabled, the sensor's output as `output` says.
+    fn sensor_words(output: SensorOutput) -> (tsens::ctrl::R, tsens::clk_conf::R) {
+        let mut log = JournalLog::new(devices(output));
+        on_journal(&mut log, |hardware| {
+            let sensor = &mut phy_blocks_mut(hardware).lp_tsens;
+            ops::set_power(sensor, PowerUp::Enabled);
+            sensor.modify_clk_conf(|w| {
+                w.set_clk_en(true);
+            });
+            let sensor = &phy_blocks(hardware).lp_tsens;
+            (sensor.read_ctrl(), sensor.read_clk_conf())
+        })
+    }
+
+    #[test]
+    fn the_sensor_answers_its_code_over_the_control_word_as_written() {
+        let (word, clock) = sensor_words(SensorOutput::Code(0xa5));
+        let (written, written_clock) = sensor_words(SensorOutput::AsWritten);
+        // Unscripted, the output reads as written: nothing wrote it.
+        assert_eq!(written.out(), 0);
+        // Scripted, the output is the code, every other field as written.
+        assert_eq!(word.out(), 0xa5);
+        assert_eq!(
+            (
+                word.power_up(),
+                word.ready(),
+                word.sample_en(),
+                word.wakeup_mask()
+            ),
+            (
+                written.power_up(),
+                written.ready(),
+                written.sample_en(),
+                written.wakeup_mask()
+            )
+        );
+        assert_eq!(word.power_up(), PowerUp::Enabled);
+        // The block's other words read as written.
+        assert_eq!(clock, written_clock);
+    }
+
+    /// The sensor's acquisition after its SAR-I2C reset's settle, as the
+    /// PAC's accessors write it: the SAR-I2C's reset held, its power, the
+    /// reset released, then the sensor's clock, reset pulse and power.
+    fn acquired(hardware: &mut Hardware<'_, '_>) {
+        let blocks = phy_blocks_mut(hardware);
+        blocks.pmu_radio.modify_ana_peri_pwr_ctrl(|w| {
+            w.set_rstb_perif_i2c(false);
+        });
+        blocks.pmu_radio.modify_ana_peri_pwr_ctrl(|w| {
+            w.set_xpd_perif_i2c(true);
+        });
+        blocks.pmu_radio.modify_ana_peri_pwr_ctrl(|w| {
+            w.set_rstb_perif_i2c(true);
+        });
+        blocks.lp_periclkrst.modify_tsens_ctrl(|w| {
+            w.set_lp_tsens_clk_en(LpTsensClkEn::Enabled);
+        });
+        blocks.lp_periclkrst.modify_tsens_ctrl(|w| {
+            w.set_lp_tsens_rst_en(Reset::Asserted);
+        });
+        blocks.lp_periclkrst.modify_tsens_ctrl(|w| {
+            w.set_lp_tsens_rst_en(Reset::Released);
+        });
+        blocks.lp_tsens.modify_ctrl(|w| {
+            w.set_power_up(PowerUp::Enabled);
+        });
+    }
+
+    /// The sensor's release, as the PAC's accessors write it.
+    fn released(hardware: &mut Hardware<'_, '_>) {
+        let blocks = phy_blocks_mut(hardware);
+        blocks.lp_tsens.modify_ctrl(|w| {
+            w.set_power_up(PowerUp::Disabled);
+        });
+        blocks.lp_periclkrst.modify_tsens_ctrl(|w| {
+            w.set_lp_tsens_clk_en(LpTsensClkEn::Disabled);
+        });
+        blocks.pmu_radio.modify_ana_peri_pwr_ctrl(|w| {
+            w.set_xpd_perif_i2c(false);
+        });
+    }
+
+    fn same_accesses(
+        operation: impl FnOnce(&mut Hardware<'_, '_>),
+        expected: impl FnOnce(&mut Hardware<'_, '_>),
+    ) {
+        let difference = compare_runs(
+            || devices(SensorOutput::AsWritten),
+            |log| on_journal(log, operation),
+            |log| on_journal(log, expected),
+        );
+        assert_eq!(difference, None);
+    }
+
+    #[test]
+    fn the_cold_acquisition_opens_the_readout_path_then_acquires_and_a_second_is_refused() {
+        same_accesses(
+            |hardware| {
+                let mut settled = false;
+                assert_eq!(initialize(hardware, || settled = true), Ok(()));
+                assert!(settled);
+                // A second acquisition is refused, and writes nothing.
+                assert_eq!(
+                    initialize(hardware, || panic!("a refused acquisition does not settle")),
+                    Err(TemperaturePowerError::AlreadyAcquired)
+                );
+                assert_eq!(
+                    acquire(hardware, || panic!("a refused acquisition does not settle")),
+                    Err(TemperaturePowerError::AlreadyAcquired)
+                );
+            },
+            |hardware| {
+                let blocks = phy_blocks_mut(hardware);
+                blocks.lp_tsens.modify_clk_conf(|w| {
+                    w.set_clk_en(true);
+                });
+                blocks.lp_periclkrst.modify_tsens_ctrl(|w| {
+                    w.set_lp_tsens_clk_en(LpTsensClkEn::Enabled);
+                });
+                blocks.lp_tsens.modify_clk_conf(|w| {
+                    w.set_bit_23_opaque(true);
+                });
+                blocks.lp_tsens.modify_clk_conf(|w| {
+                    w.set_bit_9_opaque(true);
+                });
+                acquired(hardware);
+            },
+        );
+    }
+
+    #[test]
+    fn a_release_takes_the_sensor_down_and_a_warm_acquisition_brings_it_up_again() {
+        same_accesses(
+            |hardware| {
+                assert_eq!(initialize(hardware, || {}), Ok(()));
+                release(hardware);
+                // Released, a second release writes nothing.
+                release(hardware);
+                let mut settled = false;
+                assert_eq!(acquire(hardware, || settled = true), Ok(()));
+                assert!(settled);
+                release(hardware);
+            },
+            |hardware| {
+                let blocks = phy_blocks_mut(hardware);
+                blocks.lp_tsens.modify_clk_conf(|w| {
+                    w.set_clk_en(true);
+                });
+                blocks.lp_periclkrst.modify_tsens_ctrl(|w| {
+                    w.set_lp_tsens_clk_en(LpTsensClkEn::Enabled);
+                });
+                blocks.lp_tsens.modify_clk_conf(|w| {
+                    w.set_bit_23_opaque(true);
+                });
+                blocks.lp_tsens.modify_clk_conf(|w| {
+                    w.set_bit_9_opaque(true);
+                });
+                acquired(hardware);
+                released(hardware);
+                acquired(hardware);
+                released(hardware);
+            },
+        );
+    }
+}
