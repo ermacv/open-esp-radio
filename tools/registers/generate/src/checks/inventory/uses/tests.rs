@@ -252,7 +252,7 @@ fn the_reproduce_command_names_the_profile_and_the_chips_signatures() {
         .find(|line| line.contains("Reproduce JSON"))
         .unwrap();
     assert!(
-        command.contains(" --analysis-profile register-inventory --signatures chips/fixture/vendor/facts/idf-function-signatures.toml "),
+        command.contains(" --analysis-profile register-inventory --max-work-units 1000000000 --signatures chips/fixture/vendor/facts/idf-function-signatures.toml "),
         "{command}"
     );
 }
@@ -1023,13 +1023,8 @@ fn reports(
 }
 
 fn resources() -> oer_tools_analysis_riscv_model::AnalysisResources {
-    use oer_tools_analysis_riscv_model::{AnalysisProfile, AnalysisResources};
-    AnalysisResources::new(
-        AnalysisProfile::RegisterInventory,
-        AnalysisProfile::RegisterInventory.limits(),
-        Default::default(),
-        Default::default(),
-    )
+    use oer_tools_analysis_riscv_model::AnalysisResources;
+    AnalysisResources::new(PROFILE, LIMITS, Default::default(), Default::default())
 }
 
 #[test]

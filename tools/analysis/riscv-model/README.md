@@ -11,8 +11,9 @@ identities, and the shared `Error`, `ErrorCode` and `Result`.
 by `&mut`: what was spent, the limit and the run position with its phase,
 and the allowances of the functions inside it (`Work::within`, which charge
 their caller; `Work::outside` for work that is the operation's alone). Work
-policy 1 and the default work limit (`DEFAULT_WORK_UNITS`) live there. The
-application makes the `Work`; domain values enforce nothing.
+policy 1 lives there. The caller makes the `Work` with its own limit, a named
+constant beside its call, and names its analysis in the report
+(`AnalysisResources::new`); domain values enforce nothing.
 
 [Function values](src/function.rs) define physical symbol selectors, extents,
 address spaces, per-obligation coverage and the `FunctionDecoder` /

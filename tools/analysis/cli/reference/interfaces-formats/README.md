@@ -111,8 +111,8 @@ cargo clippy --manifest-path tools/analysis/cli/Cargo.toml --workspace --all-tar
 Tests use synthetic binaries.
 
 Every CLI analysis document carries `analysis_resources` from the shared RV32
-model: the `blobray-cli` profile, effective operation limits (including CLI
-overrides), local-budget formulas, the value-alternative capacity, charged work,
+model: the analysis's name (`blobray-cli` unless `--analysis-profile` gives
+another), the effective operation limits, local-budget formulas, the value-alternative capacity, charged work,
 typed-limit event counts, distinct affected functions and
 output records carrying a limit reason. `events_by_reason` also separates those
 three counts per reason. Filtering changes output counts, not analysis events.

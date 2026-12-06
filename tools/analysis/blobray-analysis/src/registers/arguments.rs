@@ -229,8 +229,8 @@ mod tests {
     #[test]
     fn summary_and_audit_apply_the_reported_formulas() {
         let report = AnalysisResources::new(
-            AnalysisProfile::BlobrayCli,
-            AnalysisProfile::BlobrayCli.limits(),
+            "test",
+            OperationLimits { work_units: 1 },
             AnalysisUsage::default(),
             AnalysisLimited::default(),
         );

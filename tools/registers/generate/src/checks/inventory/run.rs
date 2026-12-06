@@ -81,7 +81,7 @@ fn accesses(
         })
         .collect();
     let profile = inventory::uses::PROFILE;
-    let limits = profile.limits();
+    let limits = inventory::uses::LIMITS;
     let mut control = oer_tools_analysis_riscv_model::Work::new(limits.work_units);
     let mut check =
         inventory::uses::Accumulator::new(chip, inputs, assumptions, regions, declared, arrays)?;

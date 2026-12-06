@@ -58,9 +58,9 @@ The command line package is `oer-tools-analysis-cli` and its executable is `blob
 
 Resource provenance is `oer-tools-analysis-riscv-model::AnalysisResources`, under
 `analysis_resources` in CLI JSON and the first line of image analysis reports.
-The named `blobray-cli`, `image-checks`, `register-inventory`,
-`signature-corpus` and `copies` profiles select defaults;
-the report records effective work units (work policy 1), local
+Each caller gives its analysis a name and its own work limit, a named
+constant beside its call; the model holds no caller's figure. The report
+records the name, effective work units (work policy 1), local
 function-budget formulas and the value alternative capacity. An event is each
 typed local-budget outcome,
 including separate passes of the same function; propagation of an already
@@ -79,8 +79,8 @@ remain errors and never produce an ordinary resource-marked result.
 
 The register inventory folds existing typed counters by input with
 `AnalysisLimited::merge`; call summaries retain the whole corpus. Its JSON
-envelope and signature coverage are schema 1. The signature corpus selects the
-child CLI's `signature-corpus` profile and carries its resource document intact.
+envelope and signature coverage are schema 1. The signature corpus gives the
+child CLI its name and limit and carries its resource document intact.
 Scenario suite/failure JSON (schema 1) and copies JSON (schema 3) retain one
 resource document per operation. Repeated comparisons can analyze the same
 function again, so those operations are not merged as disjoint function sets.

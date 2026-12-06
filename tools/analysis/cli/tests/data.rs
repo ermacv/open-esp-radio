@@ -33,6 +33,9 @@ use oer_tools_analysis_blobray_domain::*;
 use oer_tools_analysis_riscv_model::Work;
 use oer_tools_analysis_riscv_model::*;
 
+/// The work a test operation may spend: far above what any fixture needs.
+const WORK_UNITS: u64 = 1_000_000_000;
+
 fn symbol(name: &[u8], section: SymbolSection, size: u64, kind: SymbolKind) -> Symbol {
     Symbol {
         name: name.into(),
@@ -95,7 +98,7 @@ fn data_object() -> Vec<u8> {
 fn objects(executable: &Executable) -> Vec<ObjectInventory> {
     oer_tools_analysis_blobray_application::captured::inventory(
         executable,
-        &mut Work::new(DEFAULT_WORK_UNITS),
+        &mut Work::new(WORK_UNITS),
     )
     .unwrap()
     .objects
@@ -115,7 +118,7 @@ fn named(object: &ObjectInventory, name: &[u8]) -> SymbolId {
 }
 
 fn read(request: &DataRequest, executables: &[Executable]) -> Result<DataExport> {
-    export(request, executables, &mut Work::new(DEFAULT_WORK_UNITS))
+    export(request, executables, &mut Work::new(WORK_UNITS))
 }
 
 #[test]

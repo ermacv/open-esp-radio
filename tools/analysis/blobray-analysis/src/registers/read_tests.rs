@@ -3,8 +3,8 @@ use super::*;
 #[test]
 fn read_flow_uses_the_formula_written_in_the_report() {
     let report = AnalysisResources::new(
-        AnalysisProfile::BlobrayCli,
-        AnalysisProfile::BlobrayCli.limits(),
+        "test",
+        OperationLimits { work_units: 1 },
         AnalysisUsage::default(),
         AnalysisLimited::default(),
     );

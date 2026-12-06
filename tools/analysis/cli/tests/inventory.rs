@@ -28,9 +28,12 @@ use oer_tools_analysis_blobray_domain::*;
 use oer_tools_analysis_riscv_model::Work;
 use oer_tools_analysis_riscv_model::*;
 
+/// The work a test operation may spend: far above what any fixture needs.
+const WORK_UNITS: u64 = 1_000_000_000;
+
 fn inventory_of(bytes: Vec<u8>) -> (Executable, ArtifactInventory) {
     let executable = Executable::new(bytes);
-    let mut control = Work::new(DEFAULT_WORK_UNITS);
+    let mut control = Work::new(WORK_UNITS);
     let inventory = inventory(&executable, &mut control).unwrap();
     (executable, inventory)
 }

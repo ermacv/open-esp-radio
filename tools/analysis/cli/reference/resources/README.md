@@ -13,11 +13,11 @@ every checkpoint and keeps the run position a failure reports. A function's
 local allowance is taken from it and charges it too; its refusal names the
 allowance's limit and scope. It reads no clock: a
 caller that gives up after a time ends the process. The CLI exposes
-`--max-work-units` (default 1,000,000,000). `--analysis-profile` selects
-`blobray-cli` (the default) or `signature-corpus` (1,000,000,000 work
-units). Defaults come from `AnalysisProfile::limits` in
-`oer-tools-analysis-riscv-model`; each explicit limit flag overrides that profile.
-JSON records the selected profile and effective values in `analysis_resources`. Reaching the work limit fails the operation with
+`--max-work-units` (default 1,000,000,000, the CLI's own figure) and
+`--analysis-profile`, the analysis's name in the report (default
+`blobray-cli`): a program that runs Blobray for its own analysis gives its
+name and its limit. JSON records the name and the effective values in
+`analysis_resources`. Reaching the work limit fails the operation with
 `resource-limited` (exit 4); no automatic limit increase or reduced scope occurs.
 
 Work policy 1 charges one unit per visited structural record and one per block of

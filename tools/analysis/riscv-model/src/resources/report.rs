@@ -1,52 +1,13 @@
 //! Resource provenance shared by host analysis reports.
 use crate::*;
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum AnalysisProfile {
-    BlobrayCli,
-    ImageChecks,
-    RegisterInventory,
-    SignatureCorpus,
-    Copies,
-}
-
-/// Defaults are policy, independent of the reporting adapter.
+/// The limits of one operation: the work units its caller gives it. Each
+/// caller holds its own figure, with its reason, beside its call.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct OperationLimits {
     pub work_units: u64,
 }
-impl AnalysisProfile {
-    /// The profile's name on a command line and in a report.
-    pub const fn name(self) -> &'static str {
-        match self {
-            Self::BlobrayCli => "blobray-cli",
-            Self::ImageChecks => "image-checks",
-            Self::RegisterInventory => "register-inventory",
-            Self::SignatureCorpus => "signature-corpus",
-            Self::Copies => "copies",
-        }
-    }
-
-    pub const fn limits(self) -> OperationLimits {
-        match self {
-            Self::BlobrayCli => OperationLimits {
-                work_units: DEFAULT_WORK_UNITS,
-            },
-            Self::ImageChecks => OperationLimits {
-                work_units: DEFAULT_WORK_UNITS,
-            },
-            Self::RegisterInventory | Self::SignatureCorpus => OperationLimits {
-                work_units: DEFAULT_WORK_UNITS,
-            },
-            Self::Copies => OperationLimits {
-                work_units: 1_000_000_000_000,
-            },
-        }
-    }
-}
-
 /// `max(minimum, per_instruction * N + constant) * multiplier`.
 /// N is the number of decoded instructions in the function.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -370,7 +331,8 @@ impl UnaccountedLimit {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AnalysisResources {
-    pub profile: AnalysisProfile,
+    /// The name the caller gives its analysis, for the report.
+    pub profile: String,
     pub limits: Box<AnalysisLimits>,
     pub usage: AnalysisUsage,
     pub limited: Box<AnalysisLimited>,
@@ -379,7 +341,7 @@ pub struct AnalysisResources {
 }
 impl AnalysisResources {
     pub fn new(
-        profile: AnalysisProfile,
+        profile: &str,
         operation: OperationLimits,
         usage: AnalysisUsage,
         limited: AnalysisLimited,
@@ -394,7 +356,7 @@ impl AnalysisResources {
         .map(LocalLimit::of)
         .collect();
         Self {
-            profile,
+            profile: profile.to_owned(),
             limits: Box::new(AnalysisLimits {
                 operation,
                 local,
@@ -413,8 +375,8 @@ mod tests {
     #[test]
     fn reported_local_formulas_preserve_the_existing_budgets() {
         let report = AnalysisResources::new(
-            AnalysisProfile::BlobrayCli,
-            AnalysisProfile::BlobrayCli.limits(),
+            "test",
+            OperationLimits { work_units: 1 },
             AnalysisUsage::default(),
             AnalysisLimited::default(),
         );
@@ -542,58 +504,10 @@ mod tests {
         assert_eq!(by(argument), Some((1, 2)));
     }
     #[test]
-    fn profile_names_round_trip_through_the_report_encoding() {
-        for profile in [
-            AnalysisProfile::BlobrayCli,
-            AnalysisProfile::ImageChecks,
-            AnalysisProfile::RegisterInventory,
-            AnalysisProfile::SignatureCorpus,
-            AnalysisProfile::Copies,
-        ] {
-            assert_eq!(
-                serde_json::to_string(&profile).unwrap(),
-                format!("\"{}\"", profile.name())
-            );
-        }
-    }
-    #[test]
-    fn profiles_keep_the_existing_operation_limits() {
-        for profile in [
-            AnalysisProfile::RegisterInventory,
-            AnalysisProfile::SignatureCorpus,
-        ] {
-            assert_eq!(
-                profile.limits(),
-                OperationLimits {
-                    work_units: 1_000_000_000,
-                }
-            );
-        }
-        assert_eq!(
-            AnalysisProfile::Copies.limits(),
-            OperationLimits {
-                work_units: 1_000_000_000_000,
-            }
-        );
-        assert_eq!(
-            AnalysisProfile::BlobrayCli.limits(),
-            OperationLimits {
-                work_units: 1_000_000_000,
-            }
-        );
-        assert_eq!(
-            AnalysisProfile::ImageChecks.limits(),
-            OperationLimits {
-                work_units: 1_000_000_000,
-            }
-        );
-    }
-
-    #[test]
     fn resource_document_round_trips_and_rejects_unknown_fields() {
         let resources = AnalysisResources::new(
-            AnalysisProfile::BlobrayCli,
-            AnalysisProfile::BlobrayCli.limits(),
+            "test",
+            OperationLimits { work_units: 1 },
             AnalysisUsage::default(),
             AnalysisLimited::default(),
         );

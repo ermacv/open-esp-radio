@@ -3,7 +3,16 @@
 //! names are candidates too: only Blobray decides whether a call targets one.
 use crate::Result;
 use oer_tools_analysis_elf::SymbolKind;
-use oer_tools_analysis_riscv_model::{AnalysisProfile, AnalysisResources};
+use oer_tools_analysis_riscv_model::{AnalysisResources, OperationLimits};
+
+/// The corpus run's name in its report, which the child Blobray is given.
+const PROFILE: &str = "signature-corpus";
+
+/// The work the child Blobray may spend on the corpus: 10⁹ units, a bound on
+/// a run rather than a measured need.
+const LIMITS: OperationLimits = OperationLimits {
+    work_units: 1_000_000_000,
+};
 use oer_tools_repository_checkout::Checkout;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -122,18 +131,17 @@ pub(super) fn capture(
         "blobray",
     )?;
     let mut command = ctx.command(host);
-    let limits = AnalysisProfile::SignatureCorpus.limits();
     command.args([
         "call-arguments",
         "--analysis-profile",
-        "signature-corpus",
+        PROFILE,
         "--format",
         "json",
         "--abi",
         "riscv-integer",
         "--call-summaries",
         "--max-work-units",
-        &limits.work_units.to_string(),
+        &LIMITS.work_units.to_string(),
     ]);
     for input in &inputs {
         command
@@ -172,7 +180,7 @@ fn finish(
     defined: &BTreeSet<String>,
 ) -> Result<Corpus> {
     if document.schema != 7
-        || document.analysis_resources.profile != AnalysisProfile::SignatureCorpus
+        || document.analysis_resources.profile != PROFILE
         || document.inputs != inputs
         || document.symbols != names
         || document.abi.as_deref() != Some("riscv-integer")
@@ -224,11 +232,9 @@ mod tests {
         function.result(&[reason]);
         let mut limited = AnalysisLimited::default();
         limited.function(&function);
-        let mut limits = AnalysisProfile::SignatureCorpus.limits();
-        limits.work_units = 12345;
         let resources = AnalysisResources::new(
-            AnalysisProfile::SignatureCorpus,
-            limits,
+            PROFILE,
+            OperationLimits { work_units: 12345 },
             AnalysisUsage { work_units: 123 },
             limited,
         );

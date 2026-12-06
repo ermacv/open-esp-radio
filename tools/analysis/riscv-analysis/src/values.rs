@@ -1959,8 +1959,8 @@ mod tests {
     #[test]
     fn expression_capacity_applies_the_reported_formula_and_rejects_overflow() {
         let report = AnalysisResources::new(
-            AnalysisProfile::BlobrayCli,
-            AnalysisProfile::BlobrayCli.limits(),
+            "test",
+            OperationLimits { work_units: 1 },
             AnalysisUsage::default(),
             AnalysisLimited::default(),
         );
