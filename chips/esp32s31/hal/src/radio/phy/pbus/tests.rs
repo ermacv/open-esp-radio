@@ -252,6 +252,41 @@ fn a_force_test_s_first_observation_is_its_wait_s_first_attempt() {
     );
 }
 
+/// The model publishes a force test on the transaction bit's rise alone: a
+/// mode's write between two force tests leaves two published; a mode's
+/// write that carries the bit of a command whose wait ran out publishes
+/// none.
+#[test]
+fn a_force_test_is_published_on_the_transaction_bit_s_rise_alone() {
+    use oer_chips_family_radio_phy::pbus::PbusAccess;
+    let first = ForceTest::new(PbusPoint::new(Selector::Rfrx, PbusPath::First), 1);
+    let second = ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::Second), 2);
+    let mut log = JournalLog::new(devices(
+        PbusScript::Idle(HostIdle::AtFirstRead),
+        WifiBaseband::Enabled,
+    ));
+    on_journal(&mut log, |hardware, counter| {
+        assert_eq!(force_test(hardware, first, settle(counter)), Ok(()));
+        super::port(hardware).set_debug_mode(true);
+        assert_eq!(force_test(hardware, second, settle(counter)), Ok(()));
+    });
+    assert_eq!(
+        log.answers().pbus.published(),
+        [
+            Published::at(first.point, 1),
+            Published::at(second.point, 2)
+        ]
+    );
+    let mut log = JournalLog::new(devices(PbusScript::StuckFrom(0), WifiBaseband::Enabled));
+    on_journal(&mut log, |hardware, counter| {
+        assert!(force_test(hardware, first, settle(counter)).is_err());
+        super::port(hardware).set_debug_mode(false);
+    });
+    let pbus = &log.answers().pbus;
+    assert_eq!(pbus.published(), [Published::at(first.point, 1)]);
+    assert!(pbus.open());
+}
+
 #[test]
 fn a_force_txrx_phase_replaces_its_four_bits() {
     // SOURCE: ROM_REV0_PHY_CLOCK_FORCE (`phy_force_txrx_off` at

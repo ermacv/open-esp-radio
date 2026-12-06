@@ -58,9 +58,11 @@ impl Published {
 
 /// PBUS's force test as its device holds it.
 ///
-/// - A write of the command word that sets its transaction bit publishes a
-///   force test; any write of the word is the command the script's time
-///   counts from.
+/// - A write of the command word whose transaction bit rises (set where the
+///   word as last written held it clear) publishes a force test; a write
+///   that carries the bit along, set before and after (a mode's write, or a
+///   command written over one whose wait ran out), publishes none. Any
+///   write of the word is the command the script's time counts from.
 /// - The status word's busy bit reads as the script says at the read's
 ///   time.
 /// - A published force test holds its value at its point, the command's
@@ -70,7 +72,10 @@ impl Published {
 ///
 /// SOURCE: ROM_REV0_PHY_PBUS (`phy_pbus_force_test` at `0x2f824228`: the
 /// publication, the busy poll on `STATUS_CLOCK_FORCE.BUSY`, the clear of the
-/// transaction bit; `phy_pbus_rd` reads the BB group's results from
+/// transaction bit after each command, so that each command is the bit's
+/// rise; the rise as the start is the model's reading of that order, no
+/// stand run tells it from a level; `phy_pbus_rd` reads the BB group's
+/// results from
 /// `READ_RESULT_0`), ROM_REV0_PHY_RX_DCO (each code forced at its point and
 /// measured under it).
 pub struct Pbus {
@@ -178,9 +183,10 @@ impl Pbus {
         else {
             return;
         };
-        self.open.set(open);
+        let was_open = self.open.replace(open);
+        let rises = open && !was_open;
         // The test value's field is narrower than a halfword: it fits.
-        if let (true, Ok(value)) = (open, u16::try_from(value)) {
+        if let (true, Ok(value)) = (rises, u16::try_from(value)) {
             let mut published = self.published.take();
             published.push(Published {
                 selector,
