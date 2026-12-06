@@ -58,8 +58,8 @@ fn models(estimator: EstimatorScript) -> PhyDevices<AsWritten, Space> {
         AT_ONCE,
         CountedSpace::new(synthesizer as fn(Address, u32) -> Option<u8>),
     );
-    devices.frequency = FrequencySynthesizer::with_readiness(0, FrequencyReadiness::After(0));
-    devices.estimator = Estimator::new(estimator);
+    devices.fe.frequency = FrequencySynthesizer::with_readiness(0, FrequencyReadiness::After(0));
+    devices.fe.estimator = Estimator::new(estimator);
     devices
 }
 
@@ -1019,7 +1019,7 @@ fn every_fault_of_the_root_takes_its_levels_down() {
     });
     assert!(result.is_ok());
     let (forces, commands) = (
-        log.answers().pbus.commands(),
+        log.answers().fe.pbus.commands(),
         log.answers().analog.commands(),
     );
     let mut log = oer_tools_test_journal::JournalLog::marked(clean());
@@ -1044,7 +1044,7 @@ fn every_fault_of_the_root_takes_its_levels_down() {
         let (result, record) = rooted(
             || {
                 let mut devices = clean();
-                devices.pbus = Pbus::new(PbusScript::StuckFrom(stuck));
+                devices.fe.pbus = Pbus::new(PbusScript::StuckFrom(stuck));
                 devices
             },
             root_parameters([0; 4]),
@@ -1098,6 +1098,35 @@ fn every_fault_of_the_root_takes_its_levels_down() {
     );
     assert_eq!(result.map(|_| ()), Err(PhyFault::EstimatorReady));
     assert_eq!(record, never_ready(WaitSite::RxDcOffset));
+    // The set-up's loopback alone refused: its first command's completion
+    // runs out (the ordinal names the transaction whose completion runs
+    // out), the take-down's loopback ends; the record keeps the loopback
+    // field's site, the set-up's.
+    let (result, record) = rooted(
+        || {
+            let mut devices = clean();
+            devices.analog = AnalogMaster::new(
+                HostScript::BusyAfter {
+                    commands: std::vec![frequency + 1].leak(),
+                    // Past the completion's window (from 22 µs on), and
+                    // over within the take-down's first command's wait for
+                    // idle (up to 42 µs).
+                    busy: oer_portable_time::Duration::from_micros(30),
+                },
+                CountedSpace::new(synthesizer as fn(Address, u32) -> Option<u8>),
+            );
+            devices
+        },
+        root_parameters([0; 4]),
+        0xd3,
+        ONE_PASS,
+        true,
+    );
+    assert!(result.is_err());
+    assert_eq!(
+        (record.count(), record.last().map(|last| last.site)),
+        (1, Some(WaitSite::TxIqField))
+    );
     // The take-down goes on past every fault and the first answers: the
     // loopback's last analog command stuck, and every transmit path's
     // force after it, answer the loopback's fault, not a force's.
@@ -1109,7 +1138,7 @@ fn every_fault_of_the_root_takes_its_levels_down() {
                     HostScript::StuckFrom(commands - 1),
                     CountedSpace::new(synthesizer as fn(Address, u32) -> Option<u8>),
                 );
-                devices.pbus = Pbus::new(pbus);
+                devices.fe.pbus = Pbus::new(pbus);
                 devices
             },
             root_parameters([0; 4]),
@@ -1141,7 +1170,7 @@ fn every_force_fault_of_the_search_keeps_its_site() {
         let (result, record) = same(
             || {
                 let mut devices = models(estimating(0x0008_0000, Signal::Constant(A)));
-                devices.pbus = Pbus::new(PbusScript::StuckFrom(stuck));
+                devices.fe.pbus = Pbus::new(PbusScript::StuckFrom(stuck));
                 devices
             },
             |counter, hardware, record| {
@@ -1192,7 +1221,7 @@ mod bounds {
             accumulators: Accumulators::Constant([0, 0, 0x0200_0000]),
             ..estimating(0, Signal::InPairs(A, words(261, 2)))
         });
-        devices.pbus = oer_chips_esp32s31_hal::radio::phy::pbus::model::Pbus::new(slow_pbus());
+        devices.fe.pbus = oer_chips_esp32s31_hal::radio::phy::pbus::model::Pbus::new(slow_pbus());
         devices
     }
 

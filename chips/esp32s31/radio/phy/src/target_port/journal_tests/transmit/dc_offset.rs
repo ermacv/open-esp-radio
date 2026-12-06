@@ -65,7 +65,7 @@ const UP: [u16; 12] = [256, 380, 443, 475, 492, 501, 506, 509, 511, 511, 511, 51
 /// `i` and `q` say, PBUS as `pbus` says.
 fn comparing(ready: Measurement, i: Comparator, q: Comparator, pbus: PbusScript) -> Devices {
     let mut devices = devices(Conversion::After(0), pbus);
-    devices.tx_dc = TxDcMeasurement::new(TxDcScript { ready, i, q });
+    devices.fe.tx_dc = TxDcMeasurement::new(TxDcScript { ready, i, q });
     devices
 }
 
@@ -299,7 +299,7 @@ fn bluetooth_s_graph_prepares_its_path_and_searches_three_gains() {
                     Comparator::Constant(true),
                     IDLE,
                 );
-                devices.pbus = Pbus::with_bb_results(IDLE, Some([first, 0]));
+                devices.fe.pbus = Pbus::with_bb_results(IDLE, Some([first, 0]));
                 devices
             },
             BLUETOOTH,

@@ -14,7 +14,6 @@ use oer_chips_esp32s31_pac::instances;
 use oer_tools_test_journal::{Read, Write};
 
 use crate::radio::phy::pbus::{PbusPath, PbusPoint, Selector, model::Pbus};
-use crate::regions;
 
 /// The words of the front-end block a copy holds: the block's window.
 const FE_WORDS: usize = instances::fe::SIZE / 4;
@@ -152,7 +151,7 @@ impl Sar {
 
     /// Told of `write`: a write of the control word.
     pub fn written(&self, write: &Write) {
-        if write.region != regions::fe::REGION || write.offset != power_detector_control::OFFSET {
+        if write.offset != power_detector_control::OFFSET {
             return;
         }
         if Self::triggered(write.word) && !Self::triggered(self.control.get()) {
@@ -164,10 +163,7 @@ impl Sar {
     }
 
     /// The answer of `read` if it reads the ready status or the sample.
-    pub fn answer(&self, read: &Read<'_>, pbus: &Pbus) -> Option<u32> {
-        if read.region != regions::fe::REGION {
-            return None;
-        }
+    pub fn answer(&self, read: &Read, pbus: &Pbus) -> Option<u32> {
         match read.offset {
             power_detector_sar_control_status::OFFSET => {
                 let since = self.since_trigger.get();

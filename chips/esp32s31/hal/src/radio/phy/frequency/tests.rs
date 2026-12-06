@@ -31,7 +31,7 @@ fn devices(unwritten: u32) -> Devices {
         WifiBaseband::Enabled,
         AsWritten,
     );
-    devices.frequency = FrequencySynthesizer::new(unwritten);
+    devices.fe.frequency = FrequencySynthesizer::new(unwritten);
     devices
 }
 
@@ -108,7 +108,7 @@ fn a_written_word_is_stored_at_its_address_with_its_mode() {
         write_memory(hardware, other, word(0x00_0043), 3);
     });
     assert_eq!(
-        log.answers().frequency.words(),
+        log.answers().fe.frequency.words(),
         [
             (
                 0x0a5,
@@ -207,9 +207,9 @@ fn the_channel_index_is_restored_without_a_switch() {
         },
     );
     let mut log = JournalLog::new(devices(0));
-    assert_eq!(log.answers().frequency.channel_index(), None);
+    assert_eq!(log.answers().fe.frequency.channel_index(), None);
     on_journal(&mut log, |hardware| restore_channel_index(hardware, 0x2c));
-    assert_eq!(log.answers().frequency.channel_index(), Some(0x2c));
+    assert_eq!(log.answers().fe.frequency.channel_index(), Some(0x2c));
 }
 
 #[test]
@@ -235,7 +235,7 @@ fn a_switch_selects_its_index_pulses_and_its_clear_ends_the_pulse() {
     );
     let mut log = JournalLog::new(devices(0));
     on_journal(&mut log, |hardware| start_channel_switch(hardware, 0x31));
-    assert_eq!(log.answers().frequency.channel_index(), Some(0x31));
+    assert_eq!(log.answers().fe.frequency.channel_index(), Some(0x31));
 }
 
 #[test]
@@ -267,7 +267,7 @@ fn the_frequency_reads_ready_as_its_readiness_says() {
         (FrequencyReadiness::Unanswered, [false, false, false]),
     ] {
         let mut d = devices(0);
-        d.frequency = FrequencySynthesizer::with_readiness(0, readiness);
+        d.fe.frequency = FrequencySynthesizer::with_readiness(0, readiness);
         let mut log = JournalLog::new(d);
         let found = on_journal(&mut log, |hardware| {
             start_channel_switch(hardware, 0x31);
@@ -286,7 +286,7 @@ fn the_frequency_reads_ready_as_its_readiness_says() {
 fn the_frequency_sticks_from_the_switch_its_readiness_names() {
     use crate::radio::phy::devices::FrequencyReadiness;
     let mut d = devices(0);
-    d.frequency = FrequencySynthesizer::with_readiness(0, FrequencyReadiness::StuckFrom(1));
+    d.fe.frequency = FrequencySynthesizer::with_readiness(0, FrequencyReadiness::StuckFrom(1));
     let mut log = JournalLog::new(d);
     let found = on_journal(&mut log, |hardware| {
         [0x31, 0x32, 0x33].map(|index| {

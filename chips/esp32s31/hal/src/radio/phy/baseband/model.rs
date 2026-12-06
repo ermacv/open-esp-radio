@@ -128,9 +128,7 @@ impl TxDcMeasurement {
 
     /// Told of `write`: a write of the word.
     pub fn written(&self, write: &Write) {
-        if write.region != regions::fe::REGION
-            || write.offset != tx_dc_measurement_control_status::OFFSET
-        {
+        if write.offset != tx_dc_measurement_control_status::OFFSET {
             return;
         }
         if Self::started(write.word) && !Self::started(self.control.get()) {
@@ -142,13 +140,11 @@ impl TxDcMeasurement {
     }
 
     /// The answer of `read` if it reads the word.
-    pub fn answer(&self, read: &Read<'_>) -> Option<u32> {
+    pub fn answer(&self, read: &Read) -> Option<u32> {
         use tx_dc_measurement_control_status::{
             I_COMPARATOR_HIGH_MASK, MEASUREMENT_READY_MASK, Q_COMPARATOR_HIGH_MASK,
         };
-        if read.region != regions::fe::REGION
-            || read.offset != tx_dc_measurement_control_status::OFFSET
-        {
+        if read.offset != tx_dc_measurement_control_status::OFFSET {
             return None;
         }
         let since = self.since_start.get();

@@ -54,9 +54,9 @@ fn devices(ready: Conversion, pbus: PbusScript) -> Devices {
 /// As [`devices`], the SAR's sample as `samples` says.
 fn sampled(ready: Conversion, samples: Samples, pbus: PbusScript) -> Devices {
     let mut devices = PhyDevices::new(pbus, WifiBaseband::Enabled, AsWritten);
-    devices.frequency = FrequencySynthesizer::with_readiness(0, FrequencyReadiness::After(0));
-    devices.sar = Sar::new(SarScript { ready, samples });
-    devices.tx_dc = TxDcMeasurement::new(TxDcScript {
+    devices.fe.frequency = FrequencySynthesizer::with_readiness(0, FrequencyReadiness::After(0));
+    devices.fe.sar = Sar::new(SarScript { ready, samples });
+    devices.fe.tx_dc = TxDcMeasurement::new(TxDcScript {
         ready: match ready {
             Conversion::After(reads) => Measurement::After(reads),
             Conversion::Never => Measurement::Never,

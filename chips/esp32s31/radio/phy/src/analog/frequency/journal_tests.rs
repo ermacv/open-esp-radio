@@ -23,9 +23,7 @@ use oer_chips_esp32s31_hal::{
             },
             registers::{
                 analog_master,
-                journal::{
-                    AnalogCommand, HostIdle, JournalPlacement, RadioMemories, with_hardware,
-                },
+                journal::{HostIdle, JournalPlacement, RadioMemories, with_hardware},
             },
         },
     },
@@ -53,7 +51,8 @@ use crate::{
             CAP_SEARCH_SAMPLES_PER_DIRECTION, LOCK_ATTEMPTS,
             journal_tests::{
                 CAP_SETTLE_LONGEST, COMMAND_LONGEST, CountedSpace, LONGEST, Lock,
-                OBSERVATION_BOUND, SAMPLE_PAST, Synthesizer, longest_waits, programmed,
+                OBSERVATION_BOUND, SAMPLE_PAST, Synthesizer, bus_commands, longest_waits,
+                programmed,
             },
         },
     },
@@ -73,7 +72,7 @@ fn devices<S: AnalogSpace>(script: HostScript, space: S, unwritten: u32) -> Devi
         AnalogMaster::new(script, space),
         AsWritten,
     );
-    devices.frequency = FrequencySynthesizer::new(unwritten);
+    devices.fe.frequency = FrequencySynthesizer::new(unwritten);
     devices
 }
 
@@ -162,7 +161,7 @@ fn the_table_stores_the_three_words_of_each_of_its_eighty_five_records() {
             high_frequency_cap: TABLE.high_frequency_cap,
         }
     );
-    let written = stored(&log.answers().frequency);
+    let written = stored(&log.answers().fe.frequency);
     assert_eq!(
         written.len(),
         3 * usize::from(PHY_FREQUENCY_TABLE_ENTRY_COUNT)
@@ -178,7 +177,7 @@ fn the_table_writes_each_record_s_three_words_entry_by_entry() {
     // content is the test above's; here they only fill the expectation.
     let mut log = JournalLog::new(idle(0));
     on_journal(&mut log, |hardware| frequency_table(hardware, TABLE));
-    let frequency = &log.answers().frequency;
+    let frequency = &log.answers().fe.frequency;
     let data = |address: u16| {
         frequency
             .word(address)
@@ -259,7 +258,7 @@ fn the_capacitor_correction_writes_each_entry_corrected_within_nine_bits_and_res
             ));
             entry = current.next();
         }
-        let frequency = &log.answers().frequency;
+        let frequency = &log.answers().fe.frequency;
         assert_eq!(stored(frequency), expected, "{fill:#x} {delta}");
         assert_eq!(outcome.entries_updated, PHY_FREQUENCY_TABLE_ENTRY_COUNT);
         assert_eq!(outcome.entries_out_of_range, 0);
@@ -286,7 +285,7 @@ fn an_entry_whose_corrected_code_leaves_nine_bits_is_not_written_and_is_counted(
             None
         );
         let (outcome, log) = corrected(fill, delta);
-        let frequency = &log.answers().frequency;
+        let frequency = &log.answers().fe.frequency;
         assert!(frequency.words().is_empty(), "{fill:#x}");
         assert_eq!(outcome.entries_updated, 0);
         assert_eq!(
@@ -422,7 +421,7 @@ fn a_cold_publication_writes_the_command_memory_and_a_wake_s_does_not() {
         // The cold publication writes each descriptor's copies from the
         // three bytes; the wake's writes none.
         let expected = publication_words(cold_outcome, bit);
-        let frequency = &cold.log.answers().frequency;
+        let frequency = &cold.log.answers().fe.frequency;
         assert_eq!(expected.len(), 13);
         assert_eq!(stored(frequency), by_address(&expected), "{bit}");
         // The command memory as the ROM's arithmetic gives it for these
@@ -446,7 +445,7 @@ fn a_cold_publication_writes_the_command_memory_and_a_wake_s_does_not() {
             ],
             "{bit}"
         );
-        assert!(wake.log.answers().frequency.words().is_empty(), "{bit}");
+        assert!(wake.log.answers().fe.frequency.words().is_empty(), "{bit}");
     }
 }
 
@@ -594,7 +593,7 @@ fn a_cold_initialization_calibrates_three_frequencies_and_publishes_the_table_fr
         outcome.i2c,
         CHANNEL_INIT.front_end_parameter_bit,
     ));
-    assert_eq!(stored(&run.log.answers().frequency), by_address(&writes));
+    assert_eq!(stored(&run.log.answers().fe.frequency), by_address(&writes));
 }
 
 #[test]
@@ -642,7 +641,7 @@ fn the_table_takes_its_low_capacitor_from_the_low_run_and_its_high_from_the_high
         outcome.i2c,
         CHANNEL_INIT.front_end_parameter_bit,
     ));
-    assert_eq!(stored(&run.log.answers().frequency), by_address(&writes));
+    assert_eq!(stored(&run.log.answers().fe.frequency), by_address(&writes));
 }
 
 #[test]
@@ -754,7 +753,7 @@ fn the_initialization_s_bound_is_its_longest_run_with_each_wait_at_its_longest()
     // of the capacitor (0xc8, the ninth bit off) is a code no settle
     // follows.
     let accesses = run.accesses();
-    let programmed = programmed(&AnalogCommand::of(&accesses));
+    let programmed = programmed(&bus_commands(&accesses));
     assert_eq!(programmed.first(), Some(&0x0c8));
     assert_eq!(
         longest_waits(&accesses, 3) - CAP_SETTLE_LONGEST,

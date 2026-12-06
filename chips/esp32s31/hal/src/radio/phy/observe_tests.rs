@@ -1,7 +1,9 @@
 //! The probes' read-only observers of the restore slot's fields: each reads
 //! its own word and writes nothing.
 
-use oer_tools_test_journal::{Direction, JournalLog, Read};
+use core::cell::Cell;
+
+use oer_tools_test_journal::{Answers, Direction, JournalLog, Read, Write};
 
 use crate::radio::phy::registers::journal::{RadioMemories, with_hardware};
 use crate::radio::phy::{baseband, rx_dco};
@@ -11,7 +13,7 @@ use crate::regions;
 /// in the fe word at `offset` alone, every other word clear; and whether
 /// anything was written.
 fn observed_with_ones_at(offset: usize) -> ((u32, (u8, u8), u32), bool) {
-    let answers = move |read: &Read<'_>| {
+    let answers = move |read: &Read| {
         if read.region == regions::fe::REGION && read.offset == offset {
             u32::MAX
         } else {
@@ -61,23 +63,39 @@ fn each_observer_reads_its_own_word_and_writes_nothing() {
     );
 }
 
+/// FE's word at `offset`, its bits all read set until it is written; every
+/// other word as written.
+struct OnesUntilWritten {
+    offset: usize,
+    written: Cell<bool>,
+}
+
+impl Answers for OnesUntilWritten {
+    fn written(&self, write: &Write) {
+        if write.region == regions::fe::REGION && write.offset == self.offset {
+            self.written.set(true);
+        }
+    }
+
+    fn answer(&self, read: &Read) -> u32 {
+        if read.region == regions::fe::REGION && read.offset == self.offset && !self.written.get() {
+            u32::MAX
+        } else {
+            read.written()
+        }
+    }
+}
+
 /// The observer reads what the set-up's clear and the take-down's write
 /// leave, each from a word whose bits all read set until it is written.
 #[test]
 fn the_rx_dco_observer_reads_what_the_set_up_and_the_take_down_write() {
     use oer_chips_esp32s31_pac::fe;
     for take_down in [false, true] {
-        let answers = |read: &Read<'_>| {
-            if read.region == regions::fe::REGION
-                && read.offset == fe::control::OFFSET
-                && read.since_write.is_none()
-            {
-                u32::MAX
-            } else {
-                read.written()
-            }
-        };
-        let mut log = JournalLog::new(answers);
+        let mut log = JournalLog::new(OnesUntilWritten {
+            offset: fe::control::OFFSET,
+            written: Cell::new(false),
+        });
         let memories = RadioMemories::new(&mut log, 0);
         let read = with_hardware(&log, memories, |hardware| {
             let before = rx_dco::observe_control(&*hardware).get();

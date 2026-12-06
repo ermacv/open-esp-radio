@@ -19,7 +19,9 @@
 //!   ([`Answers::written`]) with the run's time, so a model keeps its
 //!   device's state as the writes make it.
 //! - A read is answered by [`Answers::answer`], which sees the read: its
-//!   word, the run's time, and every memory as written so far.
+//!   word as written and the run's time, nothing else. A model keeps what
+//!   it needs of the past itself, told of the writes; what one device
+//!   needs of another the composition passes, named.
 //!
 //! - A test's mark ([`JournalLog::mark`]), a value of the test's own type,
 //!   takes its place among the accesses and takes part in equality: a
@@ -150,10 +152,6 @@ struct Memory {
 #[derive(Default)]
 struct Word {
     value: Cell<u32>,
-    reads: Cell<u32>,
-    since_write: Cell<Option<u32>>,
-    /// The run's time of the word's last write; none before it.
-    written_at: Cell<Option<u32>>,
 }
 
 /// One memory of a [`JournalLog`], as [`JournalLog::block`] made it.
@@ -179,82 +177,27 @@ pub struct Write {
     pub now: u32,
 }
 
-/// A read the journal asks its [`Answers`] for.
-pub struct Read<'m> {
+/// A read the journal asks its [`Answers`] for: its word as written and
+/// the run's time, nothing else. What a model needs of the past it keeps
+/// itself, told of the writes; what one device needs of another the
+/// composition passes, named.
+pub struct Read {
     /// The region of the memory read.
     pub region: Region,
     /// Its byte offset.
     pub offset: usize,
     /// Word or byte.
     pub width: Width,
-    /// How many reads of the same word came before this one.
-    pub earlier: u32,
-    /// How many reads of the same word came between its last write and this
-    /// one; none while the word was not written.
-    pub since_write: Option<u32>,
     /// The run's time, in microseconds, when it is made.
     pub now: u32,
-    /// The run's time of the word's last write; none while it was not
-    /// written. Its readers are the answer types that are not yet device
-    /// models.
-    pub written_at: Option<u32>,
-    memories: &'m [Memory],
-    index: usize,
-    history: &'m [Access],
+    written: u32,
 }
 
-impl Read<'_> {
-    /// The accesses before this read, in order. Its readers are the answer
-    /// types that are not yet device models.
-    pub fn history(&self) -> &[Access] {
-        self.history
-    }
-
-    /// How many reads of this word came between the last write of the word
-    /// at byte `offset` of the same memory and this read; none while that
-    /// word was not written. Its readers are the answer types that are not
-    /// yet device models.
-    pub fn since_write_of(&self, offset: usize) -> Option<u32> {
-        let mut reads: u32 = 0;
-        for access in self.history.iter().rev() {
-            if access.region != self.region {
-                continue;
-            }
-            match access.direction {
-                Direction::Write if access.offset / 4 == offset / 4 => return Some(reads),
-                Direction::Read if access.offset / 4 == self.offset / 4 => {
-                    reads = reads.saturating_add(1);
-                }
-                Direction::Read | Direction::Write => {}
-            }
-        }
-        None
-    }
-
-    /// The run's time of the last write of the word at byte `offset` of the
-    /// same memory; none while that word was not written. Its readers are
-    /// the answer types that are not yet device models.
-    pub fn written_at_of(&self, offset: usize) -> Option<u32> {
-        self.memories
-            .get(self.index)
-            .and_then(|memory| memory.words.get(offset / 4))
-            .and_then(|word| word.written_at.get())
-    }
-
+impl Read {
     /// The value this read finds in memory: what was last written there,
     /// or the memory's fill. A byte's is its byte, zero-extended.
     pub fn written(&self) -> u32 {
-        value_at(self.memories.get(self.index), self.offset, self.width)
-    }
-
-    /// The word at byte `offset` of the memory of `region`, as written so
-    /// far; none for a memory or word the journal does not hold.
-    pub fn word(&self, region: Region, offset: usize) -> Option<u32> {
-        let memory = self
-            .memories
-            .iter()
-            .find(|memory| memory.region == region)?;
-        memory.words.get(offset / 4).map(|word| word.value.get())
+        self.written
     }
 }
 
@@ -268,14 +211,14 @@ pub trait Answers {
     /// Told of `write` as it is made, after the memory holds it.
     fn written(&self, write: &Write);
     /// The value `read` is answered.
-    fn answer(&self, read: &Read<'_>) -> u32;
+    fn answer(&self, read: &Read) -> u32;
 }
 
 /// A function of the read is answers that keep no state.
-impl<F: Fn(&Read<'_>) -> u32> Answers for F {
+impl<F: Fn(&Read) -> u32> Answers for F {
     fn written(&self, _: &Write) {}
 
-    fn answer(&self, read: &Read<'_>) -> u32 {
+    fn answer(&self, read: &Read) -> u32 {
         self(read)
     }
 }
@@ -287,7 +230,7 @@ pub struct AsWritten;
 impl Answers for AsWritten {
     fn written(&self, _: &Write) {}
 
-    fn answer(&self, read: &Read<'_>) -> u32 {
+    fn answer(&self, read: &Read) -> u32 {
         read.written()
     }
 }
@@ -333,9 +276,6 @@ impl<A: Answers, M: Copy> JournalLog<A, M> {
         let words = (0..region.bytes.saturating_add(3) / 4)
             .map(|_| Word {
                 value: Cell::new(fill),
-                reads: Cell::new(0),
-                since_write: Cell::new(None),
-                written_at: Cell::new(None),
             })
             .collect();
         self.memories.push(Memory { region, words });
@@ -455,35 +395,19 @@ impl<A: Answers, M: Copy> JournalLog<A, M> {
     }
 
     fn read(&self, index: usize, offset: usize, width: Width) -> u32 {
-        let memory = self.memories.get(index);
-        let (earlier, since_write, written_at) = memory
-            .and_then(|memory| memory.words.get(offset / 4))
-            .map_or((0, None, None), |word| {
-                let earlier = word.reads.get();
-                word.reads.set(earlier.saturating_add(1));
-                let since_write = word.since_write.get();
-                word.since_write
-                    .set(since_write.map(|reads| reads.saturating_add(1)));
-                (earlier, since_write, word.written_at.get())
-            });
-        let mut accesses = self.accesses.take();
         let read = Read {
             region: self.region(index),
             offset,
             width,
-            earlier,
-            since_write,
             now: self.time.now(),
-            written_at,
-            memories: &self.memories,
-            index,
-            history: &accesses,
+            written: value_at(self.memories.get(index), offset, width),
         };
         let value = match width {
             Width::Word => self.answers.answer(&read),
             Width::Byte => self.answers.answer(&read) & 0xff,
         };
         let region = read.region;
+        let mut accesses = self.accesses.take();
         accesses.push(Access {
             region,
             offset,
@@ -513,8 +437,6 @@ impl<A: Answers, M: Copy> JournalLog<A, M> {
                 }
             };
             word.value.set(stored);
-            word.since_write.set(Some(0));
-            word.written_at.set(Some(self.time.now()));
         }
         let region = self.region(index);
         let mut accesses = self.accesses.take();
