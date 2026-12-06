@@ -2,7 +2,7 @@
 use super::*;
 use crate::{call_arguments, field, references};
 
-type Emit<'e, T> = dyn FnMut(&T, &mut dyn RunControl) -> Result<()> + 'e;
+type Emit<'e, T> = dyn FnMut(&T, &mut Work) -> Result<()> + 'e;
 
 /// Coverage of the whole query, independent of which functions matched.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -50,7 +50,7 @@ fn query(
     inputs: &[Executable],
     assumptions: Assumptions<'_>,
     decoder: &dyn FunctionSemantics,
-    control: &mut dyn RunControl,
+    control: &mut Work,
     visit: &mut Visit<'_>,
 ) -> Result<QuerySummary> {
     let mut summary = QuerySummary::default();
@@ -77,7 +77,7 @@ pub fn field_accesses(
     offset: i64,
     width: Option<u8>,
     decoder: &dyn FunctionSemantics,
-    control: &mut dyn RunControl,
+    control: &mut Work,
     emit: &mut Emit<'_, FunctionResult<field::FieldAccessFunction>>,
 ) -> Result<FieldSummary> {
     let mut unknown_addresses = 0;
@@ -124,7 +124,7 @@ pub fn call_arguments(
     assumptions: Assumptions<'_>,
     symbols: &[String],
     decoder: &dyn FunctionSemantics,
-    control: &mut dyn RunControl,
+    control: &mut Work,
     emit: &mut Emit<'_, FunctionResult<call_arguments::CallingFunction>>,
 ) -> Result<QuerySummary> {
     let targets = references::Targets::capture(inputs, symbols, control)?;
@@ -165,7 +165,7 @@ pub fn callers(
     assumptions: Assumptions<'_>,
     symbols: &[String],
     decoder: &dyn FunctionSemantics,
-    control: &mut dyn RunControl,
+    control: &mut Work,
     emit: &mut Emit<'_, CallerResult>,
 ) -> Result<CallersSummary> {
     let targets = references::Targets::capture(inputs, symbols, control)?;

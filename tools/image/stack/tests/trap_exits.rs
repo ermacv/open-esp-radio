@@ -15,6 +15,7 @@
 //! rustc writes only the linked program, into the process's build
 //! `trap-exits-<n>-<pid>` under `CARGO_TARGET_TMPDIR`.
 
+use oer_tools_analysis_riscv_model::Work;
 use std::io::Write as _;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -29,7 +30,7 @@ mod toolchain;
 
 /// Run `body` over the facts of `elf`, read without a work budget.
 fn with_facts<R>(elf: &[u8], body: impl FnOnce(&ImageFacts<'_>) -> Result<R>) -> Result<R> {
-    let facts = ImageFacts::new(elf, &[], &mut || Ok(()))?;
+    let facts = ImageFacts::new(elf, &[], &mut Work::new(u64::MAX))?;
     body(&facts)
 }
 
@@ -250,12 +251,13 @@ fn panic(_: &core::panic::PanicInfo<'_>) -> ! {{
 /// entry with the entry check; the vectors by slot.
 fn checked(elf: &[u8]) -> Result<(Vec<Option<TrapEntry>>, TrapEntry)> {
     with_facts(elf, |facts| {
-        let slots = oer_tools_image_stack::vector_table(facts, "_runtime_mtvt", &mut || Ok(()))?;
+        let slots =
+            oer_tools_image_stack::vector_table(facts, "_runtime_mtvt", &mut Work::new(u64::MAX))?;
         let vectors = slots
             .into_iter()
             .map(|slot| {
                 slot.map(|entry| {
-                    oer_tools_image_stack::interrupt_entry(facts, entry, &mut || Ok(()))
+                    oer_tools_image_stack::interrupt_entry(facts, entry, &mut Work::new(u64::MAX))
                 })
                 .transpose()
             })
@@ -266,7 +268,8 @@ fn checked(elf: &[u8]) -> Result<(Vec<Option<TrapEntry>>, TrapEntry)> {
             .ok_or_else(|| Error::new(ErrorCode::NotFound, "no _start_trap"))?;
         let exception = u32::try_from(exception)
             .map_err(|_| Error::new(ErrorCode::Integrity, "_start_trap beyond RV32"))?;
-        let exception = oer_tools_image_stack::trap_entry(facts, exception, &mut || Ok(()))?;
+        let exception =
+            oer_tools_image_stack::trap_entry(facts, exception, &mut Work::new(u64::MAX))?;
         Ok((vectors, exception))
     })
 }

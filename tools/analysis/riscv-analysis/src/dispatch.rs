@@ -63,7 +63,7 @@ impl JumpTableSource for RecognizedTables<'_> {
         &self,
         records: &[FunctionRecord],
         extent: CodeRange,
-        control: &mut dyn RunControl,
+        control: &mut Work,
     ) -> Result<ProvenTables<JumpDispatch>> {
         jump_tables(records, self.section, extent, self.entries, control)
     }
@@ -90,7 +90,7 @@ pub fn jump_tables<'r>(
     section: u32,
     extent: CodeRange,
     facts: &dyn TableEntries,
-    c: &mut dyn RunControl,
+    c: &mut Work,
 ) -> Result<ProvenTables<JumpDispatch>> {
     let mut expressions: Vec<&'r Expression> = Vec::new();
     let mut blocks: Vec<(u64, u64)> = Vec::new();
@@ -300,7 +300,7 @@ fn guarding_bound(
     records: &[FunctionRecord],
     index: &AbstractValue,
     block: u64,
-    c: &mut dyn RunControl,
+    c: &mut Work,
 ) -> Result<Option<u32>> {
     let mut incoming = None;
     for record in records {

@@ -45,7 +45,7 @@ fn named(option: &'static str, held: Held, names: &[&str]) -> Named {
 }
 
 fn refuse(options: &[Named]) -> Result<()> {
-    refuse_absent(&[object()], options, &mut || Ok(()))
+    refuse_absent(&[object()], options, &mut Work::new(u64::MAX))
 }
 
 #[test]
@@ -83,17 +83,14 @@ fn the_refusal_names_every_absent_name_by_its_option() {
 
 #[test]
 fn without_names_no_input_is_read() {
-    let mut read = 0;
+    let mut read = Work::new(u64::MAX);
     refuse_absent(
         &[object()],
         &[named("--function", Held::Function, &[])],
-        &mut || {
-            read += 1;
-            Ok(())
-        },
+        &mut read,
     )
     .expect("nothing to refuse");
-    assert_eq!(read, 0);
+    assert_eq!(read.spent(), 0);
 }
 
 #[test]
@@ -101,7 +98,7 @@ fn a_name_absent_from_one_input_is_held_by_another() {
     refuse_absent(
         &[Executable::new(b"not an object".to_vec()), object()],
         &[named("--function", Held::Function, &["entry"])],
-        &mut || Ok(()),
+        &mut Work::new(u64::MAX),
     )
     .expect("the second input holds it");
 }

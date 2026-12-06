@@ -61,7 +61,7 @@ impl Sets {
                 | Value::Stack(_)
         )
     }
-    fn intern(&mut self, set: Set, c: &mut dyn RunControl) -> Result<Value> {
+    fn intern(&mut self, set: Set, c: &mut Work) -> Result<Value> {
         if set.len == 1 {
             return Ok(set.values[0]);
         }
@@ -75,7 +75,7 @@ impl Sets {
         self.index.insert(set, id);
         Ok(Value::Set(id))
     }
-    pub fn join(&mut self, a: Value, b: Value, c: &mut dyn RunControl) -> Result<Value> {
+    pub fn join(&mut self, a: Value, b: Value, c: &mut Work) -> Result<Value> {
         c.checkpoint(1)?;
         if a == b {
             return Ok(a);
@@ -104,8 +104,8 @@ impl Sets {
     pub fn map(
         &mut self,
         v: Value,
-        c: &mut dyn RunControl,
-        mut f: impl FnMut(Value, &mut dyn RunControl) -> Result<Value>,
+        c: &mut Work,
+        mut f: impl FnMut(Value, &mut Work) -> Result<Value>,
     ) -> Result<Value> {
         let values = self.get(v);
         let mut out = Set::empty();
@@ -129,7 +129,7 @@ impl Sets {
         &mut self,
         a: Value,
         b: Value,
-        c: &mut dyn RunControl,
+        c: &mut Work,
         f: impl Fn(Value, Value) -> Value,
     ) -> Result<Value> {
         if a == Value::Widened || b == Value::Widened {
@@ -165,7 +165,7 @@ mod tests {
     fn finite_join_is_canonical_and_bounded() {
         {
             let mut sets = Sets::new();
-            let mut c = || Ok(());
+            let mut c = Work::new(u64::MAX);
             let a = sets
                 .join(Value::Constant(1), Value::Constant(2), &mut c)
                 .unwrap();
@@ -227,18 +227,9 @@ mod tests {
     fn a_cancelled_join_returns_the_control_s_error() {
         let mut sets = Sets::new();
         // The join's own step passes; the lookup's is refused.
-        let mut left = 2u64;
-        let result = sets.join(Value::Constant(1), Value::Constant(2), &mut || {
-            left = left.saturating_sub(1);
-            if left == 0 {
-                Err(Error::new(ErrorCode::ResourceLimited, "cancelled fixture"))
-            } else {
-                Ok(())
-            }
-        });
-        assert_eq!(
-            result.unwrap_err(),
-            Error::new(ErrorCode::ResourceLimited, "cancelled fixture")
-        );
+        let mut work = Work::new(1);
+        let result = sets.join(Value::Constant(1), Value::Constant(2), &mut work);
+        assert_eq!(result.unwrap_err().code, ErrorCode::ResourceLimited);
+        assert_eq!(work.spent(), 2);
     }
 }

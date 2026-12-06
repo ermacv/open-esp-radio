@@ -34,10 +34,11 @@ use object::{
     SymbolScope,
     write::{Object, Relocation, Symbol, SymbolSection},
 };
-use oer_tools_analysis_blobray_application::in_process::{Executable, Limits};
+use oer_tools_analysis_blobray_application::in_process::Executable;
 use oer_tools_analysis_blobray_application::library::{
     Assumptions, LibraryOutcome, analyze_library,
 };
+use oer_tools_analysis_riscv_model::Work;
 use oer_tools_analysis_riscv_model::*;
 
 fn symbol(name: &[u8], section: SymbolSection, size: u64, kind: SymbolKind) -> Symbol {
@@ -121,7 +122,7 @@ impl Analysis {
 }
 
 /// The analysis of `entry`, the one function of a library holding `object`.
-fn analyze_with(object: Vec<u8>, control: &mut Limits) -> Result<Analysis> {
+fn analyze_with(object: Vec<u8>, control: &mut Work) -> Result<Analysis> {
     let library = Executable::new(support::archive(&[(b"entry.o", &object)], false));
     let mut found = None;
     analyze_library(
@@ -155,8 +156,8 @@ fn analyze_with(object: Vec<u8>, control: &mut Limits) -> Result<Analysis> {
         .expect("entry is not blocked"))
 }
 
-fn limits() -> Limits {
-    Limits::new(DEFAULT_WORK_UNITS)
+fn limits() -> Work {
+    Work::new(DEFAULT_WORK_UNITS)
 }
 
 fn analyze(object: Vec<u8>) -> Analysis {
@@ -255,7 +256,7 @@ fn cycles_terminate_and_budgets_stop_the_analysis() {
     assert_eq!(f.instructions(), 1);
     let mut code = [1, 0].repeat(20000);
     code.extend_from_slice(&[0x67, 0x80, 0, 0]);
-    let error = analyze_with(object(&code, code.len() as u64, false), &mut Limits::new(1))
+    let error = analyze_with(object(&code, code.len() as u64, false), &mut Work::new(1))
         .err()
         .unwrap();
     assert_eq!(error.code, ErrorCode::ResourceLimited, "{error:?}");

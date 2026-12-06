@@ -119,7 +119,7 @@ impl Fixture {
     }
 }
 fn read_fixture(elf: &Rc<[u8]>) -> (Dwarf, TypeFacts) {
-    read(elf, &mut || Ok(())).unwrap()
+    read(elf, &mut Work::new(u64::MAX)).unwrap()
 }
 
 /// Every fixture PC asked: no location of the fixtures' code is filtered.
@@ -130,7 +130,7 @@ fn every_pc() -> LocationQueries {
 /// [`read_fixture`] with the locations [`every_pc`] asks for.
 fn read_typed(elf: &Rc<[u8]>) -> (Dwarf, TypeFacts) {
     let (dwarf, mut types) = read_fixture(elf);
-    read_locations(&mut types, &every_pc(), &mut || Ok(())).unwrap();
+    read_locations(&mut types, &every_pc(), &mut Work::new(u64::MAX)).unwrap();
     (dwarf, types)
 }
 
@@ -642,29 +642,18 @@ fn local_metadata_of_two_elfs_with_identical_die_offsets_is_independent() {
     assert!(!b.registers.contains_key(&10));
 }
 
-struct Units(u64);
-impl RunControl for Units {
-    fn checkpoint(&mut self, units: u64) -> Result<()> {
-        self.0 = self
-            .0
-            .checked_sub(units)
-            .ok_or_else(|| Error::new(ErrorCode::ResourceLimited, "work exhausted"))?;
-        Ok(())
-    }
-}
-
 #[test]
 fn read_locations_obey_the_work_limit() {
     let elf = local_image(100, 10, 64);
     let queries = every_pc();
     let (_, mut types) = read_fixture(&elf);
-    let mut control = Units(u64::MAX);
+    let mut control = Work::new(u64::MAX);
     read_locations(&mut types, &queries, &mut control).unwrap();
     assert_eq!(types.locations.as_ref().unwrap().registers[&10].len(), 64);
-    let work = u64::MAX - control.0;
+    let work = control.spent();
     assert!(work > 0);
     let (_, mut types) = read_fixture(&elf);
-    let mut control = Units(work - 1);
+    let mut control = Work::new(work - 1);
     let error = read_locations(&mut types, &queries, &mut control)
         .expect_err("requested locations cannot silently fall back");
     assert_eq!(error.code, ErrorCode::ResourceLimited);
@@ -687,9 +676,11 @@ fn the_type_read_does_not_decode_parameter_locations_and_the_location_read_does(
     let elf = fixture.finish();
     let (_, mut types) = read_fixture(&elf);
     // Asking nothing filters every location, but each is still decoded.
-    let error = read_locations(&mut types, &LocationQueries::asking(&[], &[]), &mut || {
-        Ok(())
-    })
+    let error = read_locations(
+        &mut types,
+        &LocationQueries::asking(&[], &[]),
+        &mut Work::new(u64::MAX),
+    )
     .err()
     .unwrap();
     assert_eq!(error.code, ErrorCode::Integrity);
@@ -698,7 +689,7 @@ fn the_type_read_does_not_decode_parameter_locations_and_the_location_read_does(
 #[test]
 fn a_second_location_read_is_refused() {
     let (_, mut types) = read_typed(&local_image(100, 10, 1));
-    let error = read_locations(&mut types, &every_pc(), &mut || Ok(()))
+    let error = read_locations(&mut types, &every_pc(), &mut Work::new(u64::MAX))
         .err()
         .unwrap();
     assert_eq!(error.code, ErrorCode::Incompatible);

@@ -171,7 +171,7 @@ fn image(
 }
 
 fn with_image(bytes: &[u8], body: impl FnOnce(&ImageFacts<'_>)) {
-    let image = ImageFacts::new(bytes, &[], &mut || Ok(())).unwrap();
+    let image = ImageFacts::new(bytes, &[], &mut Work::new(u64::MAX)).unwrap();
     body(&image);
 }
 
@@ -290,7 +290,7 @@ fn unsupported_targets_are_retained_and_numerical_projection_fails_explicitly() 
     let bytes = image(0x1000, false, false, &[]);
     let file = Elf::executable(&bytes).unwrap();
     let functions = file.functions().unwrap();
-    let lookup = FunctionLookup::new(&functions, &mut || Ok(())).unwrap();
+    let lookup = FunctionLookup::new(&functions, &mut Work::new(u64::MAX)).unwrap();
     let relocation = Relocation {
         section: 1,
         at: 0x1000,
@@ -299,7 +299,7 @@ fn unsupported_targets_are_retained_and_numerical_projection_fails_explicitly() 
         addend: 9,
         implicit_addend: true,
     };
-    let use_ = AddressUse::new(&file, relocation, &lookup, &mut || Ok(())).unwrap();
+    let use_ = AddressUse::new(&file, relocation, &lookup, &mut Work::new(u64::MAX)).unwrap();
     assert_eq!(use_.relocation, relocation);
     assert_eq!(use_.value, TargetValue::Unsupported);
     assert_eq!(
@@ -315,7 +315,7 @@ fn a_direct_section_target_resolves_its_addend_in_its_own_elf() {
     let file = Elf::executable(&bytes).unwrap();
     let functions = file.functions().unwrap();
     let section = file.section_by_name(".text").unwrap().index;
-    let lookup = FunctionLookup::new(&functions, &mut || Ok(())).unwrap();
+    let lookup = FunctionLookup::new(&functions, &mut Work::new(u64::MAX)).unwrap();
     let relocation = Relocation {
         section,
         at: 0x1004,
@@ -324,7 +324,7 @@ fn a_direct_section_target_resolves_its_addend_in_its_own_elf() {
         addend: 3,
         implicit_addend: false,
     };
-    let use_ = AddressUse::new(&file, relocation, &lookup, &mut || Ok(())).unwrap();
+    let use_ = AddressUse::new(&file, relocation, &lookup, &mut Work::new(u64::MAX)).unwrap();
     assert_eq!(use_.relocation, relocation);
     assert!(use_.symbol.is_none());
     assert_eq!(use_.value, TargetValue::Resolved(0x1003));
@@ -359,27 +359,16 @@ fn each_elf_owns_its_section_and_symbol_identities() {
     });
 }
 
-struct Units(u64);
-impl RunControl for Units {
-    fn checkpoint(&mut self, units: u64) -> Result<()> {
-        self.0 = self
-            .0
-            .checked_sub(units)
-            .ok_or_else(|| Error::new(ErrorCode::ResourceLimited, "work exhausted"))?;
-        Ok(())
-    }
-}
-
 #[test]
 fn building_address_uses_obeys_work_limits() {
     let entries = vec![(0, rv32::R_RISCV_HI20, Reference::Function, 0); 16];
     let bytes = image(0x1000, false, false, &entries);
-    let mut count = Units(u64::MAX);
+    let mut count = Work::new(u64::MAX);
     let facts = ImageFacts::new(&bytes, &[], &mut count).unwrap();
     assert_eq!(facts.address_uses().len(), 16);
-    let units = u64::MAX - count.0;
+    let units = count.spent();
     drop(facts);
-    let error = ImageFacts::new(&bytes, &[], &mut Units(units - 1))
+    let error = ImageFacts::new(&bytes, &[], &mut Work::new(units - 1))
         .err()
         .unwrap();
     assert_eq!(error.code, ErrorCode::ResourceLimited);

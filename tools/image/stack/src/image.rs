@@ -29,7 +29,7 @@ fn invalid(message: impl Into<String>) -> Error {
 pub(crate) fn table(
     image: &ImageFacts<'_>,
     address: u32,
-    control: &mut dyn RunControl,
+    control: &mut Work,
 ) -> Result<Option<Vec<u32>>> {
     let Some(size) = image.data_object(address) else {
         return Ok(None);
@@ -43,7 +43,7 @@ pub(crate) fn words(
     image: &ImageFacts<'_>,
     base: u32,
     count: u64,
-    control: &mut dyn RunControl,
+    control: &mut Work,
 ) -> Result<Option<Vec<u32>>> {
     let mut words = Vec::new();
     for i in 0..count {
@@ -61,7 +61,7 @@ pub(crate) fn words(
 pub(crate) fn jump_table(
     image: &ImageFacts<'_>,
     base: u32,
-    control: &mut dyn RunControl,
+    control: &mut Work,
 ) -> Result<Option<Vec<u32>>> {
     let Some(entries) = image.jump_table(base) else {
         return Ok(None);
@@ -93,7 +93,7 @@ impl TableEntries for ReadOnlyTables<'_, '_> {
         base: &AbstractValue,
         count: Option<u32>,
         section: u32,
-        control: &mut dyn RunControl,
+        control: &mut Work,
     ) -> Result<Option<TableWords>> {
         let Some(words) =
             oer_tools_analysis_riscv_program::tables::ImageTables { image: self.image }
@@ -142,10 +142,7 @@ fn uleb128(bytes: &[u8], at: &mut usize) -> Result<u64> {
 /// The compiler's frame record of each function: `.stack_sizes` entries of a
 /// 32-bit address followed by a ULEB128 size. An image without the section has
 /// no records; one function recorded twice with different sizes is an error.
-pub fn stack_sizes(
-    image: &ImageFacts<'_>,
-    control: &mut dyn RunControl,
-) -> Result<BTreeMap<u32, u64>> {
+pub fn stack_sizes(image: &ImageFacts<'_>, control: &mut Work) -> Result<BTreeMap<u32, u64>> {
     let file = image.file();
     let mut sizes = BTreeMap::new();
     let Some(section) = file.section_by_name(".stack_sizes") else {
@@ -305,7 +302,7 @@ struct Observer {
 }
 
 impl FunctionSink for Observer {
-    fn record(&mut self, record: &FunctionRecord, _: &mut dyn RunControl) -> Result<()> {
+    fn record(&mut self, record: &FunctionRecord, _: &mut Work) -> Result<()> {
         self.open_graph.record(record);
         match record {
             FunctionRecord::Edge {
@@ -403,8 +400,8 @@ pub(crate) type Tables<'a> = dyn JumpTableSource<Table = JumpDispatch> + 'a;
 /// The bounded value analysis of one function, its control-flow graph
 /// following the indirect jumps the given jumps name and the jump tables
 /// the given source proves ([`research_following_tables`]).
-pub(crate) type Observe<'a> = dyn FnMut(&Function, &[KnownJump], &Tables<'_>, &mut dyn RunControl) -> Result<Observation>
-    + 'a;
+pub(crate) type Observe<'a> =
+    dyn FnMut(&Function, &[KnownJump], &Tables<'_>, &mut Work) -> Result<Observation> + 'a;
 
 /// Run `body` with an observer of `image`'s functions: `observe(function,
 /// jumps, tables)` runs the bounded value analysis over one
@@ -414,8 +411,8 @@ pub(crate) fn observing<R>(
     image: &ImageFacts<'_>,
     call_behavior: &dyn CallBehavior,
     traps: oer_tools_analysis_riscv_analysis::TrapSemantics,
-    control: &mut dyn RunControl,
-    body: impl FnOnce(&mut Observe<'_>, &mut dyn RunControl) -> Result<R>,
+    control: &mut Work,
+    body: impl FnOnce(&mut Observe<'_>, &mut Work) -> Result<R>,
 ) -> Result<R> {
     let file = image.file();
     let view =
@@ -423,7 +420,7 @@ pub(crate) fn observing<R>(
     let mut observe = |function: &Function,
                        jumps: &[KnownJump],
                        tables: &Tables<'_>,
-                       control: &mut dyn RunControl|
+                       control: &mut Work|
      -> Result<Observation> {
         let code = function_bytes(file, function)?;
         let references =

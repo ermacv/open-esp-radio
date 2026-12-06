@@ -47,7 +47,7 @@ use crate::cha::TypeFacts;
 use crate::dwarf::{Dwarf, Returned};
 use crate::{Analysis, Fact, Resolutions, TransferKind};
 use oer_tools_analysis_elf::rv32::Role;
-use oer_tools_analysis_riscv_model::{Error, ErrorCode, Result, RunControl};
+use oer_tools_analysis_riscv_model::{Error, ErrorCode, Result, Work};
 use oer_tools_analysis_riscv_program::facts::ImageFacts;
 use oer_tools_analysis_riscv_program::facts::addresses::TargetValue;
 use std::collections::{BTreeMap, BTreeSet};
@@ -110,7 +110,7 @@ pub fn waker_vtable(
     dwarf: &Dwarf,
     types: &TypeFacts,
     analysis: &Analysis,
-    control: &mut dyn RunControl,
+    control: &mut Work,
 ) -> Result<Option<[u32; 4]>> {
     // Every relocated word of allocated data that names a function's entry:
     // its address and the function.
@@ -245,7 +245,7 @@ pub fn waker_resolutions(
     dwarf: &Dwarf,
     types: &TypeFacts,
     vtable: Option<&[u32; 4]>,
-    control: &mut dyn RunControl,
+    control: &mut Work,
 ) -> Result<Resolutions> {
     let file = types
         .source

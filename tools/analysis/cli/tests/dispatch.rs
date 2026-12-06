@@ -23,6 +23,7 @@ use oer_tools_analysis_blobray_application::{
 };
 use oer_tools_analysis_cli::{jump_table::human, wire::NamedFunction};
 use oer_tools_analysis_riscv_model::JumpDispatch;
+use oer_tools_analysis_riscv_model::Work;
 
 fn object(alternative: bool, displacement: i32) -> Vec<u8> {
     let mut code: Vec<u32> = vec![
@@ -112,7 +113,7 @@ fn blobray_and_both_cli_formats_preserve_the_dispatch_kind() {
             &[Executable::new(object(alternative, displacement))],
             Assumptions::default(),
             &oer_tools_analysis_riscv_lift::RiscvDecoder,
-            &mut || Ok(()),
+            &mut Work::new(u64::MAX),
             &mut |outcome, _| {
                 if let LibraryOutcome::Analyzed(analyzed) = outcome {
                     outcomes.push(NamedFunction::Analyzed {

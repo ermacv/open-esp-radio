@@ -10,7 +10,7 @@
 use crate::references::{self, Kind, Target, Targets};
 use oer_tools_analysis_blobray_domain::{ArgumentValue, LibraryFunction};
 use oer_tools_analysis_riscv_model::{
-    AbstractValue, Expression, FunctionIndex, Result, RunControl, ValueAlternative,
+    AbstractValue, Expression, FunctionIndex, Result, ValueAlternative, Work,
 };
 use serde::{Deserialize, Serialize};
 
@@ -39,7 +39,7 @@ pub fn call_sites(
     facts: &FunctionIndex<'_>,
     names: &[String],
     targets: &Targets,
-    c: &mut dyn RunControl,
+    c: &mut Work,
 ) -> Result<Vec<CallSite>> {
     references::call_sites(facts.records(), names, targets, c)?
         .into_iter()
@@ -69,7 +69,7 @@ pub fn call_sites(
 pub(crate) fn arguments(
     facts: &FunctionIndex<'_>,
     offset: u64,
-    c: &mut dyn RunControl,
+    c: &mut Work,
 ) -> Result<Vec<ArgumentValue>> {
     let Some(input) = facts.call_inputs(offset, c)? else {
         return Ok(Vec::new());
@@ -86,7 +86,7 @@ pub(crate) fn arguments(
 fn argument(
     value: &AbstractValue,
     facts: &FunctionIndex<'_>,
-    c: &mut dyn RunControl,
+    c: &mut Work,
 ) -> Result<ArgumentValue> {
     c.checkpoint(1)?;
     Ok(match value {
@@ -121,7 +121,7 @@ fn argument(
 fn leaf(
     value: &ValueAlternative,
     facts: &FunctionIndex<'_>,
-    c: &mut dyn RunControl,
+    c: &mut Work,
 ) -> Result<ArgumentValue> {
     c.checkpoint(1)?;
     Ok(match value {

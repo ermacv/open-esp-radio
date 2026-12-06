@@ -16,7 +16,7 @@ fn marked_image() -> Vec<u8> {
 /// The task polls of `elf`, which links the executor's waker or not.
 fn task_polls(elf: &[u8], analysis: &Analysis, executor: bool) -> Result<Resolutions> {
     let (dwarf, _) = debug(elf);
-    task_poll_resolutions(analysis, &dwarf, executor, &mut || Ok(()))
+    task_poll_resolutions(analysis, &dwarf, executor, &mut Work::new(u64::MAX))
 }
 
 /// The addresses of the functions `elf` names `boundary::<…>`.

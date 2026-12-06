@@ -188,7 +188,7 @@ impl Domain for Provenance {
     fn new() -> Self {
         Self { words: Vec::new() }
     }
-    fn prepare_sources(e: &mut FlowEngine<'_, '_, Self>, c: &mut dyn RunControl) -> Result<()> {
+    fn prepare_sources(e: &mut FlowEngine<'_, '_, Self>, c: &mut Work) -> Result<()> {
         // The first source of each word: its width, and its exact address or
         // else its address value (`same_provenance_word`).
         let mut first: BTreeMap<(u8, std::result::Result<u32, &AbstractValue>), usize> =
@@ -238,7 +238,7 @@ impl Domain for Provenance {
         _: &mut FlowEngine<'_, '_, Self>,
         a: Self::Flow,
         b: Self::Flow,
-        c: &mut dyn RunControl,
+        c: &mut Work,
     ) -> Result<Self::Flow> {
         if a == b {
             return Ok(a);
@@ -257,7 +257,7 @@ impl Domain for Provenance {
         a: Self::Flow,
         b: Self::Flow,
         op: ReadFlowOp,
-        c: &mut dyn RunControl,
+        c: &mut Work,
     ) -> Result<Self::Flow> {
         match op {
             ReadFlowOp::Join => Self::join(e, a, b, c),
@@ -284,7 +284,7 @@ impl Domain for Provenance {
         op: IntegerOp,
         a: ReadCell<Self::Flow>,
         b: ReadCell<Self::Flow>,
-        c: &mut dyn RunControl,
+        c: &mut Work,
     ) -> Result<Self::Flow> {
         c.checkpoint(1)?;
         let amount = b.known.constant_value();
@@ -309,7 +309,7 @@ impl Domain for Provenance {
         _: &mut FlowEngine<'_, '_, Self>,
         flow: Self::Flow,
         mapping: impl Fn(usize) -> Option<usize>,
-        c: &mut dyn RunControl,
+        c: &mut Work,
     ) -> Result<Self::Flow> {
         c.checkpoint(1)?;
         Ok(flow.wire(mapping, Tag::UNKNOWN))
@@ -320,7 +320,7 @@ impl Domain for Provenance {
         width: u8,
         signed: bool,
         outputs: u32,
-        c: &mut dyn RunControl,
+        c: &mut Work,
     ) -> Result<Self::Flow> {
         c.checkpoint(1)?;
         let source = e.domain.words.get(source).copied().unwrap_or(source);
@@ -347,7 +347,7 @@ impl Domain for Provenance {
         width: u8,
         signed: bool,
         forwarded: u32,
-        c: &mut dyn RunControl,
+        c: &mut Work,
     ) -> Result<Self::Flow> {
         let seed = Self::seed(e, source, width, signed, !forwarded, c)?;
         Ok(ProvenanceValue(std::array::from_fn(|i| {
@@ -387,7 +387,7 @@ impl Domain for Provenance {
         incoming: Self::Flow,
         mapping: &ReturnedArgument,
         covered: &mut u32,
-        c: &mut dyn RunControl,
+        c: &mut Work,
     ) -> Result<Self::Flow> {
         c.checkpoint(1)?;
         for (i, (output, (&exact, &may))) in result
@@ -470,7 +470,7 @@ impl<'f, 'a> StoredProvenanceEvaluator<'f, 'a> {
         abi: Option<CallAbi>,
         decoder: &dyn FunctionSemantics,
         calls: &dyn CallAt<'_>,
-        c: &mut dyn RunControl,
+        c: &mut Work,
     ) -> Result<()> {
         self.engine
             .analyze(abi, decoder, &mut |_, _, _| Ok(true), calls, c)
@@ -489,7 +489,7 @@ impl StoredProvenanceEvaluator<'_, '_> {
         address: &AbstractValue,
         width: u8,
         value: Option<&AbstractValue>,
-        c: &mut dyn RunControl,
+        c: &mut Work,
     ) -> Result<Vec<StoredBits>> {
         let Some(mask) = width_mask(width) else {
             return Ok(Vec::new());
@@ -653,13 +653,13 @@ mod tests {
                 &AbstractValue::Constant { value: 0x20000 },
                 4,
                 value,
-                &mut || Ok(()),
+                &mut Work::new(u64::MAX),
             )
             .expect("stored projection")
     }
     #[test]
     fn a_limit_invalidates_only_the_forward_closure_and_literal_facts_survive() {
-        let facts = Facts::new(&[], &mut || Ok(())).expect("facts");
+        let facts = Facts::new(&[], &mut Work::new(u64::MAX)).expect("facts");
         let mut reads = StoredProvenanceEvaluator::new(&facts);
         let entry = ReadCell::constant(42);
         store(&mut reads, entry, None);
@@ -682,20 +682,32 @@ mod tests {
         reads.engine.work_limit = true;
         reads
             .engine
-            .invalidate_pending(&mut || Ok(()))
+            .invalidate_pending(&mut Work::new(u64::MAX))
             .expect("pending closure");
         assert!(!reads.engine.nodes[0].unsettled);
         assert!(reads.engine.nodes[1].unsettled);
         assert_eq!(
             reads
-                .stored(0, &AbstractValue::Unknown, 4, None, &mut || Ok(()))
+                .stored(
+                    0,
+                    &AbstractValue::Unknown,
+                    4,
+                    None,
+                    &mut Work::new(u64::MAX)
+                )
                 .expect("stable store")[0]
                 .source,
             StoredBitsSource::Constant { value: 42 }
         );
         assert_eq!(
             reads
-                .stored(4, &AbstractValue::Unknown, 4, None, &mut || Ok(()))
+                .stored(
+                    4,
+                    &AbstractValue::Unknown,
+                    4,
+                    None,
+                    &mut Work::new(u64::MAX)
+                )
                 .expect("unsettled store")[0]
                 .source,
             StoredBitsSource::Unknown
@@ -707,7 +719,7 @@ mod tests {
                     &AbstractValue::Unknown,
                     4,
                     Some(&AbstractValue::Constant { value: 7 }),
-                    &mut || Ok(())
+                    &mut Work::new(u64::MAX)
                 )
                 .expect("independent literal")[0]
                 .source,
@@ -718,21 +730,23 @@ mod tests {
     fn fixed_cells_join_equal_tags_and_discard_conflicts_and_absence() {
         assert_eq!(std::mem::size_of::<ProvenanceValue>(), 32 * 4);
         assert_eq!(std::mem::size_of::<<Provenance as Domain>::Byte>(), 8 * 4);
-        let facts = Facts::new(&[], &mut || Ok(())).expect("facts");
+        let facts = Facts::new(&[], &mut Work::new(u64::MAX)).expect("facts");
         let mut engine = FlowEngine::<Provenance>::new(&facts);
-        let a =
-            Provenance::seed(&mut engine, 0, 4, false, u32::MAX, &mut || Ok(())).expect("source a");
-        let b =
-            Provenance::seed(&mut engine, 1, 4, false, u32::MAX, &mut || Ok(())).expect("source b");
+        let a = Provenance::seed(&mut engine, 0, 4, false, u32::MAX, &mut Work::new(u64::MAX))
+            .expect("source a");
+        let b = Provenance::seed(&mut engine, 1, 4, false, u32::MAX, &mut Work::new(u64::MAX))
+            .expect("source b");
         assert_eq!(
-            Provenance::join(&mut engine, a, a, &mut || Ok(())).expect("same"),
+            Provenance::join(&mut engine, a, a, &mut Work::new(u64::MAX)).expect("same"),
             a
         );
         for other in [b, ProvenanceValue::default()] {
-            let joined = Provenance::join(&mut engine, a, other, &mut || Ok(())).expect("conflict");
+            let joined = Provenance::join(&mut engine, a, other, &mut Work::new(u64::MAX))
+                .expect("conflict");
             assert_eq!(joined, ProvenanceValue::default());
             assert_eq!(
-                Provenance::join(&mut engine, joined, a, &mut || Ok(())).expect("remains unknown"),
+                Provenance::join(&mut engine, joined, a, &mut Work::new(u64::MAX))
+                    .expect("remains unknown"),
                 joined
             );
         }
@@ -743,7 +757,7 @@ mod tests {
             Some(0xff),
         );
         let shifted = masked.wire(|i| i.checked_sub(1), Tag::ZERO);
-        let joined = Provenance::join(&mut engine, masked, shifted, &mut || Ok(()))
+        let joined = Provenance::join(&mut engine, masked, shifted, &mut Work::new(u64::MAX))
             .expect("per-bit consensus");
         assert!(joined.0[..9].iter().all(|tag| *tag == Tag::UNKNOWN));
         assert!(joined.0[9..].iter().all(|tag| *tag == Tag::ZERO));
@@ -778,7 +792,7 @@ mod tests {
     }
     #[test]
     fn call_composition_keeps_unknown_contributions_from_other_arguments() {
-        let facts = Facts::new(&[], &mut || Ok(())).expect("facts");
+        let facts = Facts::new(&[], &mut Work::new(u64::MAX)).expect("facts");
         let mut engine = FlowEngine::<Provenance>::new(&facts);
         let mapping = ReturnedArgument {
             argument: 10,
@@ -787,8 +801,8 @@ mod tests {
             may: [0; 32],
             inverted: 0,
         };
-        let source =
-            Provenance::seed(&mut engine, 0, 4, false, u32::MAX, &mut || Ok(())).expect("seed");
+        let source = Provenance::seed(&mut engine, 0, 4, false, u32::MAX, &mut Work::new(u64::MAX))
+            .expect("seed");
         let mut covered = 0;
         let result = Provenance::call_mapping(
             &mut engine,
@@ -796,7 +810,7 @@ mod tests {
             ProvenanceValue::default(),
             &mapping,
             &mut covered,
-            &mut || Ok(()),
+            &mut Work::new(u64::MAX),
         )
         .expect("unknown argument");
         assert_eq!(covered, u32::MAX);
@@ -806,14 +820,14 @@ mod tests {
             source,
             &mapping,
             &mut covered,
-            &mut || Ok(()),
+            &mut Work::new(u64::MAX),
         )
         .expect("competing argument");
         assert_eq!(result, ProvenanceValue::default());
     }
     #[test]
     fn word_tags_normalize_numeric_addresses_and_keep_width_and_abstract_identity() {
-        let facts = Facts::new(&[], &mut || Ok(())).expect("facts");
+        let facts = Facts::new(&[], &mut Work::new(u64::MAX)).expect("facts");
         let mut engine = FlowEngine::<Provenance>::new(&facts);
         let addresses = [
             AbstractValue::Constant { value: 0x20000 },
@@ -836,10 +850,17 @@ mod tests {
                 event: 0,
             });
         }
-        Provenance::prepare_sources(&mut engine, &mut || Ok(())).expect("words");
+        Provenance::prepare_sources(&mut engine, &mut Work::new(u64::MAX)).expect("words");
         let mut seed = |source, width| {
-            Provenance::seed(&mut engine, source, width, false, u32::MAX, &mut || Ok(()))
-                .expect("word bits")
+            Provenance::seed(
+                &mut engine,
+                source,
+                width,
+                false,
+                u32::MAX,
+                &mut Work::new(u64::MAX),
+            )
+            .expect("word bits")
         };
         let numeric = seed(0, 4);
         assert_eq!(seed(1, 4), numeric);
@@ -896,21 +917,29 @@ mod tests {
     }
     #[test]
     fn a_stack_reload_keeps_forwarded_tags_including_unknown_and_constants() {
-        let facts = Facts::new(&[], &mut || Ok(())).expect("facts");
+        let facts = Facts::new(&[], &mut Work::new(u64::MAX)).expect("facts");
         let mut engine = FlowEngine::<Provenance>::new(&facts);
-        let word =
-            Provenance::seed(&mut engine, 0, 4, false, u32::MAX, &mut || Ok(())).expect("word");
-        let incoming_word = Provenance::seed(&mut engine, 1, 4, false, u32::MAX, &mut || Ok(()))
-            .expect("forwarded word");
+        let word = Provenance::seed(&mut engine, 0, 4, false, u32::MAX, &mut Work::new(u64::MAX))
+            .expect("word");
+        let incoming_word =
+            Provenance::seed(&mut engine, 1, 4, false, u32::MAX, &mut Work::new(u64::MAX))
+                .expect("forwarded word");
         for flow in [
             ProvenanceValue::default(),
             ProvenanceValue::constant(0xa5),
             incoming_word,
         ] {
             for forwarded in [0, 0xff, 0x00ff_00ff, u32::MAX] {
-                let actual =
-                    Provenance::load(&mut engine, flow, 0, 4, false, forwarded, &mut || Ok(()))
-                        .expect("reload");
+                let actual = Provenance::load(
+                    &mut engine,
+                    flow,
+                    0,
+                    4,
+                    false,
+                    forwarded,
+                    &mut Work::new(u64::MAX),
+                )
+                .expect("reload");
                 for bit in 0..32 {
                     assert_eq!(
                         actual.bit(bit),
@@ -927,17 +956,24 @@ mod tests {
             &mut engine,
             incoming_word,
             ProvenanceValue::constant(0),
-            &mut || Ok(()),
+            &mut Work::new(u64::MAX),
         )
         .expect("different incoming tags");
-        let reloaded =
-            Provenance::load(&mut engine, conflict, 0, 4, false, u32::MAX, &mut || Ok(()))
-                .expect("reload joined byte");
+        let reloaded = Provenance::load(
+            &mut engine,
+            conflict,
+            0,
+            4,
+            false,
+            u32::MAX,
+            &mut Work::new(u64::MAX),
+        )
+        .expect("reload joined byte");
         assert_eq!(reloaded, ProvenanceValue::default());
     }
     #[test]
     fn a_known_loaded_value_retains_its_word_identity_when_value_knowledge_joins_away() {
-        let facts = Facts::new(&[], &mut || Ok(())).expect("facts");
+        let facts = Facts::new(&[], &mut Work::new(u64::MAX)).expect("facts");
         let address = AbstractValue::Constant { value: 0x20000 };
         let mut evaluator = StoredProvenanceEvaluator::new(&facts);
         evaluator.engine.sources.push(ReadSource {
@@ -951,8 +987,15 @@ mod tests {
             limits: [0; 4],
             event: 0,
         });
-        let flow = Provenance::seed(&mut evaluator.engine, 0, 4, false, u32::MAX, &mut || Ok(()))
-            .expect("source");
+        let flow = Provenance::seed(
+            &mut evaluator.engine,
+            0,
+            4,
+            false,
+            u32::MAX,
+            &mut Work::new(u64::MAX),
+        )
+        .expect("source");
         let known = ReadKnown::constant(0);
         let flow = Provenance::refine(flow, known);
         assert_eq!(Provenance::known(flow, known), known);
@@ -968,7 +1011,7 @@ mod tests {
                     flow,
                     ..ReadCell::default()
                 },
-                &mut || Ok(()),
+                &mut Work::new(u64::MAX),
             )
             .expect("join independent knowledge");
         let stored = store(&mut evaluator, joined, None);
@@ -982,10 +1025,10 @@ mod tests {
     }
     #[test]
     fn a_known_neutral_word_operand_keeps_the_other_words_bits() {
-        let facts = Facts::new(&[], &mut || Ok(())).expect("facts");
+        let facts = Facts::new(&[], &mut Work::new(u64::MAX)).expect("facts");
         let mut engine = FlowEngine::<Provenance>::new(&facts);
         let a = ReadCell {
-            flow: Provenance::seed(&mut engine, 0, 4, false, u32::MAX, &mut || Ok(()))
+            flow: Provenance::seed(&mut engine, 0, 4, false, u32::MAX, &mut Work::new(u64::MAX))
                 .expect("word a"),
             ..ReadCell::default()
         };
@@ -995,15 +1038,22 @@ mod tests {
             (IntegerOp::And, u32::MAX),
         ] {
             let b = ReadCell {
-                flow: Provenance::seed(&mut engine, 1, 4, false, u32::MAX, &mut || Ok(()))
-                    .expect("word b"),
+                flow: Provenance::seed(
+                    &mut engine,
+                    1,
+                    4,
+                    false,
+                    u32::MAX,
+                    &mut Work::new(u64::MAX),
+                )
+                .expect("word b"),
                 known: ReadKnown::constant(value),
                 atom: ReadAtom::Constant(value),
             };
             for (left, right) in [(a, b), (b, a)] {
                 assert_eq!(
                     engine
-                        .integer(op, left, right, &mut || Ok(()))
+                        .integer(op, left, right, &mut Work::new(u64::MAX))
                         .expect("neutral operation")
                         .flow,
                     a.flow

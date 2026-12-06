@@ -19,7 +19,7 @@ pub(super) trait Domain: Sized {
     const RECOVER: bool = false;
     const EMIT: bool = true;
     const INSTRUCTION_WORK: bool = false;
-    fn prepare_sources(_e: &mut FlowEngine<'_, '_, Self>, _c: &mut dyn RunControl) -> Result<()> {
+    fn prepare_sources(_e: &mut FlowEngine<'_, '_, Self>, _c: &mut Work) -> Result<()> {
         Ok(())
     }
     fn new() -> Self;
@@ -42,27 +42,27 @@ pub(super) trait Domain: Sized {
         e: &mut FlowEngine<'_, '_, Self>,
         a: Self::Flow,
         b: Self::Flow,
-        c: &mut dyn RunControl,
+        c: &mut Work,
     ) -> Result<Self::Flow>;
     fn binary(
         e: &mut FlowEngine<'_, '_, Self>,
         a: Self::Flow,
         b: Self::Flow,
         op: ReadFlowOp,
-        c: &mut dyn RunControl,
+        c: &mut Work,
     ) -> Result<Self::Flow>;
     fn integer(
         e: &mut FlowEngine<'_, '_, Self>,
         op: IntegerOp,
         a: ReadCell<Self::Flow>,
         b: ReadCell<Self::Flow>,
-        c: &mut dyn RunControl,
+        c: &mut Work,
     ) -> Result<Self::Flow>;
     fn map(
         e: &mut FlowEngine<'_, '_, Self>,
         flow: Self::Flow,
         mapping: impl Fn(usize) -> Option<usize>,
-        c: &mut dyn RunControl,
+        c: &mut Work,
     ) -> Result<Self::Flow>;
     fn seed(
         e: &mut FlowEngine<'_, '_, Self>,
@@ -70,7 +70,7 @@ pub(super) trait Domain: Sized {
         width: u8,
         signed: bool,
         outputs: u32,
-        c: &mut dyn RunControl,
+        c: &mut Work,
     ) -> Result<Self::Flow>;
     fn load(
         e: &mut FlowEngine<'_, '_, Self>,
@@ -79,7 +79,7 @@ pub(super) trait Domain: Sized {
         width: u8,
         signed: bool,
         _forwarded: u32,
-        c: &mut dyn RunControl,
+        c: &mut Work,
     ) -> Result<Self::Flow> {
         let seed = Self::seed(e, source, width, signed, u32::MAX, c)?;
         Self::join(e, flow, seed, c)
@@ -92,7 +92,7 @@ pub(super) trait Domain: Sized {
         incoming: Self::Flow,
         mapping: &ReturnedArgument,
         covered: &mut u32,
-        c: &mut dyn RunControl,
+        c: &mut Work,
     ) -> Result<Self::Flow>;
     fn call_constants(_cell: &mut ReadCell<Self::Flow>, _summary: &CallSummary, _register: u8) {}
     fn sink(
@@ -100,7 +100,7 @@ pub(super) trait Domain: Sized {
         _flow: Self::Flow,
         _outputs: u32,
         _sink: ReadSink,
-        _c: &mut dyn RunControl,
+        _c: &mut Work,
     ) -> Result<()> {
         Ok(())
     }
@@ -108,7 +108,7 @@ pub(super) trait Domain: Sized {
         _e: &mut FlowEngine<'_, '_, Self>,
         _flow: Self::Flow,
         _reason: ReadLimitKind,
-        _c: &mut dyn RunControl,
+        _c: &mut Work,
     ) -> Result<()> {
         Ok(())
     }
@@ -127,7 +127,7 @@ pub(super) trait Domain: Sized {
         _instruction: ReadInstruction<'_>,
         _kind: MemoryKind,
         _width: u8,
-        _c: &mut dyn RunControl,
+        _c: &mut Work,
     ) -> Result<()> {
         Ok(())
     }
@@ -137,7 +137,7 @@ pub(super) trait Domain: Sized {
         _consumed: ArgumentConsumption,
         _site: u64,
         _register: u8,
-        _c: &mut dyn RunControl,
+        _c: &mut Work,
     ) -> Result<()> {
         Ok(())
     }
@@ -146,7 +146,7 @@ pub(super) trait Domain: Sized {
         _flow: Self::Flow,
         _outputs: u32,
         _from_may: bool,
-        _c: &mut dyn RunControl,
+        _c: &mut Work,
     ) -> Result<()> {
         Ok(())
     }
@@ -154,7 +154,7 @@ pub(super) trait Domain: Sized {
         _e: &mut FlowEngine<'_, '_, Self>,
         _flow: Self::Flow,
         _register: u8,
-        _c: &mut dyn RunControl,
+        _c: &mut Work,
     ) -> Result<()> {
         Ok(())
     }
@@ -177,12 +177,7 @@ impl Domain for Reads {
             returned: Vec::new(),
         }
     }
-    fn join(
-        e: &mut FlowEngine<'_, '_, Self>,
-        a: usize,
-        b: usize,
-        c: &mut dyn RunControl,
-    ) -> Result<usize> {
+    fn join(e: &mut FlowEngine<'_, '_, Self>, a: usize, b: usize, c: &mut Work) -> Result<usize> {
         e.read_join_flow(a, b, c)
     }
     fn binary(
@@ -190,7 +185,7 @@ impl Domain for Reads {
         a: usize,
         b: usize,
         op: ReadFlowOp,
-        c: &mut dyn RunControl,
+        c: &mut Work,
     ) -> Result<usize> {
         e.read_binary_flow(a, b, op, c)
     }
@@ -199,7 +194,7 @@ impl Domain for Reads {
         op: IntegerOp,
         a: ReadCell<usize>,
         b: ReadCell<usize>,
-        c: &mut dyn RunControl,
+        c: &mut Work,
     ) -> Result<usize> {
         e.read_integer(op, a, b, c)
     }
@@ -207,7 +202,7 @@ impl Domain for Reads {
         e: &mut FlowEngine<'_, '_, Self>,
         flow: usize,
         mapping: impl Fn(usize) -> Option<usize>,
-        c: &mut dyn RunControl,
+        c: &mut Work,
     ) -> Result<usize> {
         e.read_map_flow(flow, mapping, c)
     }
@@ -217,7 +212,7 @@ impl Domain for Reads {
         width: u8,
         signed: bool,
         _: u32,
-        c: &mut dyn RunControl,
+        c: &mut Work,
     ) -> Result<usize> {
         e.read_seed(source, width, signed, c)
     }
@@ -233,7 +228,7 @@ impl Domain for Reads {
         incoming: usize,
         mapping: &ReturnedArgument,
         _: &mut u32,
-        c: &mut dyn RunControl,
+        c: &mut Work,
     ) -> Result<usize> {
         e.read_call_mapping(result, incoming, mapping, c)
     }
@@ -242,7 +237,7 @@ impl Domain for Reads {
         flow: usize,
         outputs: u32,
         sink: ReadSink,
-        c: &mut dyn RunControl,
+        c: &mut Work,
     ) -> Result<()> {
         e.read_sink(flow, outputs, sink, c)
     }
@@ -250,7 +245,7 @@ impl Domain for Reads {
         e: &mut FlowEngine<'_, '_, Self>,
         flow: usize,
         reason: ReadLimitKind,
-        c: &mut dyn RunControl,
+        c: &mut Work,
     ) -> Result<()> {
         e.read_limit(flow, reason, c)
     }
@@ -269,7 +264,7 @@ impl Domain for Reads {
         instruction: ReadInstruction<'_>,
         kind: MemoryKind,
         width: u8,
-        c: &mut dyn RunControl,
+        c: &mut Work,
     ) -> Result<()> {
         e.read_store(flow, outputs, instruction, kind, width, c)
     }
@@ -279,7 +274,7 @@ impl Domain for Reads {
         consumed: ArgumentConsumption,
         site: u64,
         register: u8,
-        c: &mut dyn RunControl,
+        c: &mut Work,
     ) -> Result<()> {
         e.read_consume_argument(flow, consumed, site, register, c)
     }
@@ -288,7 +283,7 @@ impl Domain for Reads {
         flow: usize,
         outputs: u32,
         from_may: bool,
-        c: &mut dyn RunControl,
+        c: &mut Work,
     ) -> Result<()> {
         let len = e.domain.flows.values(flow)?.len();
         for index in 0..len {
@@ -312,14 +307,14 @@ impl Domain for Reads {
         e: &mut FlowEngine<'_, '_, Self>,
         flow: usize,
         register: u8,
-        c: &mut dyn RunControl,
+        c: &mut Work,
     ) -> Result<()> {
         e.read_return_value(flow, register, c)
     }
 }
 
 impl<'f, 'a> FlowEngine<'f, 'a, Reads> {
-    fn read_join_flow(&mut self, a: usize, b: usize, c: &mut dyn RunControl) -> Result<usize> {
+    fn read_join_flow(&mut self, a: usize, b: usize, c: &mut Work) -> Result<usize> {
         if a == b || b == 0 {
             return Ok(a);
         }
@@ -334,7 +329,7 @@ impl<'f, 'a> FlowEngine<'f, 'a, Reads> {
         left: usize,
         right: usize,
         operation: ReadFlowOp,
-        c: &mut dyn RunControl,
+        c: &mut Work,
     ) -> Result<usize> {
         let (mut l, mut r) = (0, 0);
         loop {
@@ -399,7 +394,7 @@ impl<'f, 'a> FlowEngine<'f, 'a, Reads> {
         &mut self,
         flow: usize,
         mapping: impl Fn(usize) -> Option<usize>,
-        c: &mut dyn RunControl,
+        c: &mut Work,
     ) -> Result<usize> {
         let len = self.domain.flows.values(flow)?.len();
         for index in 0..len {
@@ -419,13 +414,7 @@ impl<'f, 'a> FlowEngine<'f, 'a, Reads> {
         self.domain.flows.intern(c)
     }
 
-    fn read_seed(
-        &mut self,
-        source: usize,
-        width: u8,
-        signed: bool,
-        c: &mut dyn RunControl,
-    ) -> Result<usize> {
+    fn read_seed(&mut self, source: usize, width: u8, signed: bool, c: &mut Work) -> Result<usize> {
         let count = u32::from(width).saturating_mul(8).min(32) as usize;
         let mut dependency = ReadDependency::empty(source);
         for (i, bits) in dependency.exact.iter_mut().enumerate() {
@@ -446,7 +435,7 @@ impl<'f, 'a> FlowEngine<'f, 'a, Reads> {
         instruction: ReadInstruction<'_>,
         kind: MemoryKind,
         width: u8,
-        c: &mut dyn RunControl,
+        c: &mut Work,
     ) -> Result<()> {
         let len = self.domain.flows.values(flow)?.len();
         for index in 0..len {
@@ -520,12 +509,7 @@ impl<'f, 'a> FlowEngine<'f, 'a, Reads> {
         }
     }
 
-    fn read_limit(
-        &mut self,
-        flow: usize,
-        reason: ReadLimitKind,
-        c: &mut dyn RunControl,
-    ) -> Result<()> {
+    fn read_limit(&mut self, flow: usize, reason: ReadLimitKind, c: &mut Work) -> Result<()> {
         let len = self.domain.flows.values(flow)?.len();
         for index in 0..len {
             c.checkpoint(1)?;
@@ -542,13 +526,7 @@ impl<'f, 'a> FlowEngine<'f, 'a, Reads> {
         Ok(())
     }
 
-    fn read_sink(
-        &mut self,
-        flow: usize,
-        outputs: u32,
-        sink: ReadSink,
-        c: &mut dyn RunControl,
-    ) -> Result<()> {
+    fn read_sink(&mut self, flow: usize, outputs: u32, sink: ReadSink, c: &mut Work) -> Result<()> {
         let len = self.domain.flows.values(flow)?.len();
         for index in 0..len {
             c.checkpoint(1)?;
@@ -569,7 +547,7 @@ impl<'f, 'a> FlowEngine<'f, 'a, Reads> {
         dependency: ReadDependency,
         outputs: u32,
         sink: &ReadSink,
-        c: &mut dyn RunControl,
+        c: &mut Work,
     ) -> Result<()> {
         let (exact, may) = dependency.selected(outputs);
         for (bits, precision) in [(exact, ReadPrecision::Exact), (may, ReadPrecision::May)] {
@@ -640,7 +618,7 @@ impl<'f, 'a> FlowEngine<'f, 'a, Reads> {
         _address: &AbstractValue,
         width: u8,
         _access: MemoryKind,
-        c: &mut dyn RunControl,
+        c: &mut Work,
     ) -> Result<ReadUses> {
         self.source_reads(
             self.source_at(offset),
@@ -653,7 +631,7 @@ impl<'f, 'a> FlowEngine<'f, 'a, Reads> {
         &self,
         source: Option<usize>,
         mask: u32,
-        c: &mut dyn RunControl,
+        c: &mut Work,
     ) -> Result<ReadUses> {
         let source = source.and_then(|id| self.sources.get(id));
         let mut result = ReadUses {
@@ -714,7 +692,7 @@ impl<'f, 'a> FlowEngine<'f, 'a, Reads> {
         op: IntegerOp,
         left: ReadCell<usize>,
         right: ReadCell<usize>,
-        c: &mut dyn RunControl,
+        c: &mut Work,
     ) -> Result<usize> {
         let flow = if left.flow == 0 && right.flow == 0 {
             0
@@ -741,7 +719,7 @@ impl<'f, 'a> FlowEngine<'f, 'a, Reads> {
         consumed: ArgumentConsumption,
         site: u64,
         register: u8,
-        c: &mut dyn RunControl,
+        c: &mut Work,
     ) -> Result<()> {
         let sink = ReadSink::CallArgument {
             site,
@@ -793,12 +771,7 @@ impl<'f, 'a> FlowEngine<'f, 'a, Reads> {
         Ok(())
     }
 
-    fn read_return_value(
-        &mut self,
-        flow: usize,
-        register: u8,
-        c: &mut dyn RunControl,
-    ) -> Result<()> {
+    fn read_return_value(&mut self, flow: usize, register: u8, c: &mut Work) -> Result<()> {
         if !self.summary_mode {
             return self.read_sink(flow, u32::MAX, ReadSink::Return { register }, c);
         }
@@ -833,7 +806,7 @@ impl<'f, 'a> FlowEngine<'f, 'a, Reads> {
         result: usize,
         flow: usize,
         mapping: &ReturnedArgument,
-        c: &mut dyn RunControl,
+        c: &mut Work,
     ) -> Result<usize> {
         let len = self.domain.flows.values(flow)?.len();
         for index in 0..len {

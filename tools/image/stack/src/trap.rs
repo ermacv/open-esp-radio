@@ -44,7 +44,7 @@ use oer_tools_analysis_elf::rv32::{self, Role};
 use oer_tools_analysis_riscv_decode::{
     Base as Rv32i, Csr, Extensions, Instruction, Reg, Stack, decode,
 };
-use oer_tools_analysis_riscv_model::{Error, ErrorCode, Result, RunControl};
+use oer_tools_analysis_riscv_model::{Error, ErrorCode, Result, Work};
 use oer_tools_analysis_riscv_program::facts::ImageFacts;
 use std::collections::BTreeMap;
 
@@ -75,7 +75,7 @@ pub struct TrapEntry {
 pub fn vector_table(
     image: &ImageFacts<'_>,
     symbol: &str,
-    control: &mut dyn RunControl,
+    control: &mut Work,
 ) -> Result<Vec<Option<u32>>> {
     let file = image.file();
     let table = file
@@ -133,11 +133,7 @@ pub fn vector_table(
 }
 
 /// Check the trap entry at `entry` of `image` and measure its frame.
-pub fn trap_entry(
-    image: &ImageFacts<'_>,
-    entry: u32,
-    control: &mut dyn RunControl,
-) -> Result<TrapEntry> {
+pub fn trap_entry(image: &ImageFacts<'_>, entry: u32, control: &mut Work) -> Result<TrapEntry> {
     check(image, entry, false, control)
 }
 
@@ -146,7 +142,7 @@ pub fn trap_entry(
 pub fn interrupt_entry(
     image: &ImageFacts<'_>,
     entry: u32,
-    control: &mut dyn RunControl,
+    control: &mut Work,
 ) -> Result<TrapEntry> {
     check(image, entry, true, control)
 }
@@ -155,7 +151,7 @@ fn check(
     image: &ImageFacts<'_>,
     entry: u32,
     returns: bool,
-    control: &mut dyn RunControl,
+    control: &mut Work,
 ) -> Result<TrapEntry> {
     let (file, functions) = (image.file(), image.functions());
     let name = |address: u32| {

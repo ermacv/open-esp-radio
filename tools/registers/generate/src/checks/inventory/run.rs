@@ -7,7 +7,7 @@
 use super::{self as inventory, Region};
 use crate::Result;
 use oer_tools_analysis_blobray_application::{
-    in_process::{Executable, Limits},
+    in_process::Executable,
     library::{self, Assumptions},
 };
 use oer_tools_analysis_blobray_domain::ImageRegion;
@@ -82,7 +82,7 @@ fn accesses(
         .collect();
     let profile = inventory::uses::PROFILE;
     let limits = profile.limits();
-    let mut control = Limits::new(limits.work_units);
+    let mut control = oer_tools_analysis_riscv_model::Work::new(limits.work_units);
     let mut check =
         inventory::uses::Accumulator::new(chip, inputs, assumptions, regions, declared, arrays)?;
     let (summary, limited) = library::register_accesses(
@@ -101,7 +101,7 @@ fn accesses(
         profile,
         limits,
         AnalysisUsage {
-            work_units: control.used(),
+            work_units: control.spent(),
         },
         limited,
     );

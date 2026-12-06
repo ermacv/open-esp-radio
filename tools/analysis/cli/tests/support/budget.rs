@@ -7,7 +7,7 @@ use std::num::NonZeroUsize;
 use oer_tools_analysis_blobray_application::{
     captured,
     data::{self, DataExport},
-    in_process::{Executable, Limits},
+    in_process::Executable,
     library::{self, Assumptions},
     mmio_diff,
     names::{self, Named},
@@ -16,7 +16,7 @@ use oer_tools_analysis_blobray_application::{
 use oer_tools_analysis_blobray_domain::{
     ArtifactInventory, DataRequest, ImageRegion, SectionRecord,
 };
-use oer_tools_analysis_riscv_model::{Error, ObjectId};
+use oer_tools_analysis_riscv_model::{Error, ObjectId, Work};
 
 /// What one run of an operation ended with, and the work it spent.
 pub struct Ran<T> {
@@ -25,12 +25,12 @@ pub struct Ran<T> {
 }
 
 /// `operation` run under `limit` units of work.
-fn ran<T>(limit: u64, operation: impl FnOnce(&mut Limits) -> Result<T, Error>) -> Ran<T> {
-    let mut control = Limits::new(limit);
+fn ran<T>(limit: u64, operation: impl FnOnce(&mut Work) -> Result<T, Error>) -> Ran<T> {
+    let mut control = Work::new(limit);
     let answer = operation(&mut control);
     Ran {
         answer,
-        spent: control.used(),
+        spent: control.spent(),
     }
 }
 

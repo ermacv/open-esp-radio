@@ -24,7 +24,7 @@ pub struct DataExport {
 pub fn export(
     request: &DataRequest,
     executables: &[Executable],
-    control: &mut dyn RunControl,
+    control: &mut Work,
 ) -> Result<DataExport> {
     if request.ranges.is_empty() || request.ranges.len() > 32 {
         return Err(invalid("data export requires 1..32 ranges"));
@@ -52,7 +52,7 @@ fn read(
     request: &DataRequest,
     source: &dyn ByteSource,
     payload: ArtifactId,
-    control: &mut dyn RunControl,
+    control: &mut Work,
 ) -> Result<DataExport> {
     oer_tools_analysis_blobray_artifacts::with_prepared_object(
         source,

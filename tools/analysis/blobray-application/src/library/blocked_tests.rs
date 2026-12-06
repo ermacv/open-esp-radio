@@ -57,7 +57,7 @@ fn outcomes(inputs: &[Executable], call_summaries: bool) -> (Result<AnalysisLimi
             ..Assumptions::default()
         },
         &oer_tools_analysis_riscv_lift::RiscvDecoder,
-        &mut || Ok(()),
+        &mut Work::new(u64::MAX),
         &mut |outcome, _| {
             match outcome {
                 LibraryOutcome::Analyzed(analyzed) => {

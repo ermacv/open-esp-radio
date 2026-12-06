@@ -20,7 +20,7 @@ impl PreparedObject<'_> {
         &mut self,
         occurrence: &ObjectId,
         selector: &DataSelector,
-        control: &mut dyn RunControl,
+        control: &mut Work,
     ) -> Result<DataLocation> {
         if self.occurrence.as_ref().is_some_and(|id| id != occurrence) {
             return Err(invalid("prepared data belongs to another occurrence"));
@@ -130,8 +130,8 @@ impl PreparedObject<'_> {
         &mut self,
         occurrence: &ObjectId,
         selector: &DataSelector,
-        control: &mut dyn RunControl,
-        consume: impl FnOnce(DataView<'_>, &mut dyn RunControl) -> Result<T>,
+        control: &mut Work,
+        consume: impl FnOnce(DataView<'_>, &mut Work) -> Result<T>,
     ) -> Result<T> {
         let location = self.data_location(occurrence, selector, control)?;
         let index = object::SectionIndex(location.section as usize);

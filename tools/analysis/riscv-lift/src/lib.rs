@@ -112,7 +112,7 @@ impl FunctionDecoder for RiscvDecoder {
         r: &FunctionRelocation,
         all: &[FunctionRelocation],
         section: u32,
-        control: &mut dyn RunControl,
+        control: &mut Work,
     ) -> Result<NormalizedReference> {
         control.checkpoint(1)?;
         let mut target = r.target.clone();
@@ -207,14 +207,14 @@ mod tests {
         let other = relocation(20, R_RISCV_PCREL_HI20.0, 256);
         let all = [hi.clone(), other, lo.clone()];
         let r = RiscvDecoder
-            .reference(&lo, &all, 1, &mut || Ok(()))
+            .reference(&lo, &all, 1, &mut Work::new(u64::MAX))
             .unwrap();
         assert!(r.known);
         assert_eq!(r.target, hi.target);
         assert_eq!(r.addend, Some(4));
         assert_eq!(r.paired, Some((9, 0)));
         let r = RiscvDecoder
-            .reference(&lo, &[hi.clone(), hi], 1, &mut || Ok(()))
+            .reference(&lo, &[hi.clone(), hi], 1, &mut Work::new(u64::MAX))
             .unwrap();
         assert!(!r.known);
     }
@@ -375,7 +375,7 @@ impl FunctionDecoder for StructuralRiscvDecoder {
         relocation: &FunctionRelocation,
         all: &[FunctionRelocation],
         section: u32,
-        control: &mut dyn RunControl,
+        control: &mut Work,
     ) -> Result<NormalizedReference> {
         RiscvDecoder.reference(relocation, all, section, control)
     }

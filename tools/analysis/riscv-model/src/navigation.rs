@@ -96,11 +96,7 @@ fn lookup_work(len: usize) -> u64 {
 }
 
 impl<'a> FunctionIndex<'a> {
-    pub fn new(
-        records: &'a [FunctionRecord],
-        policy: RecordPolicy,
-        c: &mut dyn RunControl,
-    ) -> Result<Self> {
+    pub fn new(records: &'a [FunctionRecord], policy: RecordPolicy, c: &mut Work) -> Result<Self> {
         let mut out = Self {
             capture_id: None,
             extent: None,
@@ -231,7 +227,7 @@ impl<'a> FunctionIndex<'a> {
     }
 
     /// Borrow a saved expression by exact ID, charging before lookup.
-    pub fn expression(&self, id: u32, c: &mut dyn RunControl) -> Result<Option<&'a Expression>> {
+    pub fn expression(&self, id: u32, c: &mut Work) -> Result<Option<&'a Expression>> {
         c.checkpoint(match self.policy {
             RecordPolicy::Canonical => 1,
             RecordPolicy::Dictionary => lookup_work(self.expressions.len()),
@@ -267,7 +263,7 @@ impl<'a> FunctionIndex<'a> {
     pub fn reference(
         &self,
         symbol: &SymbolId,
-        c: &mut dyn RunControl,
+        c: &mut Work,
     ) -> Result<Option<&'a ReferenceTarget>> {
         c.checkpoint(lookup_work(self.references.len()))?;
         let end = self
@@ -284,7 +280,7 @@ impl<'a> FunctionIndex<'a> {
     pub fn call_inputs(
         &self,
         offset: u64,
-        c: &mut dyn RunControl,
+        c: &mut Work,
     ) -> Result<Option<CallInputObservation<'a>>> {
         c.checkpoint(lookup_work(self.inputs.len()))?;
         let end = self
@@ -297,11 +293,7 @@ impl<'a> FunctionIndex<'a> {
     }
 
     /// Exact recorded transfer; its target is an observation, not a selected callee.
-    pub fn transfer(
-        &self,
-        offset: u64,
-        c: &mut dyn RunControl,
-    ) -> Result<Option<TransferObservation<'a>>> {
+    pub fn transfer(&self, offset: u64, c: &mut Work) -> Result<Option<TransferObservation<'a>>> {
         c.checkpoint(lookup_work(self.transfers.len()))?;
         let end = self
             .transfers
@@ -314,8 +306,8 @@ impl<'a> FunctionIndex<'a> {
 
     pub fn accesses(
         &self,
-        c: &mut dyn RunControl,
-        emit: &mut dyn FnMut(MemoryObservation<'a>, &mut dyn RunControl) -> Result<()>,
+        c: &mut Work,
+        emit: &mut dyn FnMut(MemoryObservation<'a>, &mut Work) -> Result<()>,
     ) -> Result<()> {
         for (record, r) in self.records.iter().enumerate() {
             c.checkpoint(1)?;

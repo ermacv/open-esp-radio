@@ -9,7 +9,7 @@ use oer_tools_analysis_riscv_model::*;
 fn trap_encodings_end_only_paths_with_terminal_image_semantics() {
     struct Saved(Vec<FunctionRecord>);
     impl FunctionSink for Saved {
-        fn record(&mut self, r: &FunctionRecord, _: &mut dyn RunControl) -> Result<()> {
+        fn record(&mut self, r: &FunctionRecord, _: &mut Work) -> Result<()> {
             self.0.push(r.clone());
             Ok(())
         }
@@ -41,7 +41,7 @@ fn trap_encodings_end_only_paths_with_terminal_image_semantics() {
                     call_behavior: &UnknownCallBehavior,
                 },
                 &RiscvDecoder,
-                &mut || Ok(()),
+                &mut Work::new(u64::MAX),
                 &mut saved,
                 Some(CallAbi::RiscvInteger),
             )
@@ -133,9 +133,13 @@ fn proof(handlers: &[&[u32]], valid: bool) -> TrapFact {
     let (elf, entries) = fixture(handlers, valid);
     with_facts(&elf, |image| {
         let unknown = analyze(&elf, &[], &[])?;
-        crate::prove_traps(image, &unknown, &entries, &UnknownCallBehavior, &mut || {
-            Ok(())
-        })
+        crate::prove_traps(
+            image,
+            &unknown,
+            &entries,
+            &UnknownCallBehavior,
+            &mut Work::new(u64::MAX),
+        )
     })
     .unwrap()
 }
@@ -228,8 +232,13 @@ fn the_handlers_own_noreturn_flag_cannot_hide_a_return_or_trap() {
         let (elf, entries) = fixture(&[words], true);
         with_facts(&elf, |image| {
             let unknown = analyze(&elf, &[], &[])?;
-            let fact =
-                crate::prove_traps(image, &unknown, &entries, &ClaimsNoReturn, &mut || Ok(()))?;
+            let fact = crate::prove_traps(
+                image,
+                &unknown,
+                &entries,
+                &ClaimsNoReturn,
+                &mut Work::new(u64::MAX),
+            )?;
             assert!(matches!(fact.failure, Some(TrapFailure::Returns { .. })));
             Ok(())
         })
@@ -243,19 +252,26 @@ fn missing_hart_entries_and_terminal_input_never_establish_the_fact() {
     entries.push((1, None));
     with_facts(&elf, |image| {
         let mut unknown = analyze(&elf, &[], &[])?;
-        let fact =
-            crate::prove_traps(image, &unknown, &entries, &UnknownCallBehavior, &mut || {
-                Ok(())
-            })?;
+        let fact = crate::prove_traps(
+            image,
+            &unknown,
+            &entries,
+            &UnknownCallBehavior,
+            &mut Work::new(u64::MAX),
+        )?;
         assert!(matches!(
             fact.failure,
             Some(TrapFailure::Entry { hart: Some(1), .. })
         ));
         unknown.traps = TrapSemantics::Terminal;
         assert_eq!(
-            crate::prove_traps(image, &unknown, &entries, &UnknownCallBehavior, &mut || Ok(
-                ()
-            ))
+            crate::prove_traps(
+                image,
+                &unknown,
+                &entries,
+                &UnknownCallBehavior,
+                &mut Work::new(u64::MAX)
+            )
             .unwrap_err()
             .code,
             ErrorCode::Integrity
@@ -270,7 +286,7 @@ fn trap_proof_preserves_cancellation() {
     let (elf, entries) = fixture(&[&[0x0000_006f]], true);
     with_facts(&elf, |image| {
         let unknown = analyze(&elf, &[], &[])?;
-        let mut cancelled = || Err(Error::new(ErrorCode::ResourceLimited, "test cancellation"));
+        let mut cancelled = crate::exhausted();
         let error = crate::prove_traps(
             image,
             &unknown,

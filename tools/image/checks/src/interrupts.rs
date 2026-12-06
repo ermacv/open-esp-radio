@@ -17,7 +17,6 @@ use oer_tools_image_stack::{
 
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
-use crate::stack::budget::Budget;
 use crate::stack::{ADMITTED, Image, contract::Contract};
 use oer_tools_analysis_riscv_program::facts::ImageFacts;
 
@@ -764,7 +763,7 @@ pub fn interrupt_stacks_of(image: &Image) -> Result<InterruptStacks> {
             .ok_or_else(|| format!("the runtime has no `{name}`").into())
     };
     let field = |(offset, size): (u32, u32)| Field { offset, size };
-    let mut control = Budget::of_image();
+    let mut control = crate::stack::budget::of_image();
     let facts = ImageFacts::new(elf, &[], &mut control)?;
     let mut table = interrupt_table(
         &facts,

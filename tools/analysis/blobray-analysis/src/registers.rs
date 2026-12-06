@@ -184,7 +184,7 @@ impl<T: Copy + Ord> ReadSets<T> {
             .get(set.start..set.end)
             .ok_or_else(read_invariant)
     }
-    fn intern(&mut self, c: &mut dyn RunControl) -> Result<usize> {
+    fn intern(&mut self, c: &mut Work) -> Result<usize> {
         if self.scratch.is_empty() {
             return Ok(0);
         }
@@ -482,45 +482,7 @@ enum ReadFlowOp {
 fn read_work_limit(instructions: usize) -> u64 {
     LocalLimit::of(LocalBudgetScope::ReadFlow).limit(instructions as u64)
 }
-struct ReadWork<'c> {
-    caller: &'c mut dyn RunControl,
-    remaining: u64,
-    budget: LocalBudgetExceeded,
-    instruction_only: bool,
-}
-impl ReadWork<'_> {
-    fn charge(&mut self, units: u64) -> Result<()> {
-        let Some(remaining) = self.remaining.checked_sub(units) else {
-            self.caller.checkpoint(0)?;
-            return Err(Error::new(
-                ErrorCode::LocalBudgetExceeded(self.budget),
-                "read-use function work budget exhausted",
-            ));
-        };
-        self.remaining = remaining;
-        self.caller.checkpoint(units)
-    }
-    fn visit(&mut self) -> Result<()> {
-        self.charge(1)
-    }
-}
-impl RunControl for ReadWork<'_> {
-    fn checkpoint(&mut self, units: u64) -> Result<()> {
-        if self.instruction_only {
-            self.caller.checkpoint(0)
-        } else {
-            self.charge(units)
-        }
-    }
-    fn position(&self) -> RunPosition {
-        self.caller.position()
-    }
-    fn set_position(&mut self, position: RunPosition) {
-        self.caller.set_position(position);
-    }
-}
-
-type SelectRead<'s> = dyn FnMut(&AbstractValue, u8, &mut dyn RunControl) -> Result<bool> + 's;
+type SelectRead<'s> = dyn FnMut(&AbstractValue, u8, &mut Work) -> Result<bool> + 's;
 
 /// One instruction CFG interpreter, parameterized by register and stack-byte
 /// contents. Both passes share preparation, traversal, transfers, call-summary
@@ -574,7 +536,7 @@ impl<'f, 'a, D: Domain> FlowEngine<'f, 'a, D> {
         decoder: &dyn FunctionSemantics,
         select: &mut SelectRead<'_>,
         calls: &dyn CallAt<'_>,
-        c: &mut dyn RunControl,
+        c: &mut Work,
     ) -> Result<()> {
         if self.ready {
             return Ok(());
@@ -591,17 +553,20 @@ impl<'f, 'a, D: Domain> FlowEngine<'f, 'a, D> {
                 .iter()
                 .filter(|record| matches!(record, FunctionRecord::Instruction { .. }))
                 .count();
-            let mut work = ReadWork {
-                caller: c,
-                remaining: read_work_limit(instructions),
-                budget: LocalBudgetExceeded {
-                    limit: read_work_limit(instructions),
-                    scope: LocalBudgetScope::ReadFlow,
-                },
-                instruction_only: D::INSTRUCTION_WORK,
+            let counted = if D::INSTRUCTION_WORK {
+                Counted::Visits
+            } else {
+                Counted::Charges
             };
-            self.prepare(decoder, select, &mut work)?;
-            self.solve(abi, calls, &mut work)
+            c.within(
+                read_work_limit(instructions),
+                LocalBudgetScope::ReadFlow,
+                counted,
+                |work| {
+                    self.prepare(decoder, select, work)?;
+                    self.solve(abi, calls, work)
+                },
+            )
         })();
         match result {
             Err(error) if matches!(error.code, ErrorCode::LocalBudgetExceeded(_)) => {
@@ -614,7 +579,7 @@ impl<'f, 'a, D: Domain> FlowEngine<'f, 'a, D> {
             result => result,
         }
     }
-    fn invalidate_pending(&mut self, c: &mut dyn RunControl) -> Result<()> {
+    fn invalidate_pending(&mut self, c: &mut Work) -> Result<()> {
         if !self.prepared {
             for node in self.nodes.iter_mut() {
                 node.unsettled = true;
@@ -670,7 +635,7 @@ impl<'f, 'a, D: Domain> FlowEngine<'f, 'a, D> {
         &mut self,
         decoder: &dyn FunctionSemantics,
         select: &mut SelectRead<'_>,
-        c: &mut dyn RunControl,
+        c: &mut Work,
     ) -> Result<()> {
         let records = self.facts.records();
         for record in records {
@@ -834,7 +799,7 @@ impl<'f, 'a, D: Domain> FlowEngine<'f, 'a, D> {
         op: IntegerOp,
         left: ReadCell<D::Flow>,
         right: ReadCell<D::Flow>,
-        c: &mut dyn RunControl,
+        c: &mut Work,
     ) -> Result<ReadCell<D::Flow>> {
         let atom = match (op, left.atom, right.atom) {
             (_, ReadAtom::Constant(a), ReadAtom::Constant(b)) => {
@@ -866,7 +831,7 @@ impl<'f, 'a, D: Domain> FlowEngine<'f, 'a, D> {
         &mut self,
         a: ReadCell<D::Flow>,
         b: ReadCell<D::Flow>,
-        c: &mut dyn RunControl,
+        c: &mut Work,
     ) -> Result<ReadCell<D::Flow>> {
         Ok(ReadCell {
             flow: D::join(self, a.flow, b.flow, c)?,
@@ -881,7 +846,7 @@ impl<'f, 'a, D: Domain> FlowEngine<'f, 'a, D> {
             },
         })
     }
-    fn join_stacks(&mut self, a: usize, b: usize, c: &mut dyn RunControl) -> Result<usize> {
+    fn join_stacks(&mut self, a: usize, b: usize, c: &mut Work) -> Result<usize> {
         if a == b {
             return Ok(a);
         }
@@ -927,7 +892,7 @@ impl<'f, 'a, D: Domain> FlowEngine<'f, 'a, D> {
         stack: usize,
         offset: i64,
         cell: D::Byte,
-        c: &mut dyn RunControl,
+        c: &mut Work,
     ) -> Result<usize> {
         let len = self.stacks.values(stack)?.len();
         let keep = !self.audit_results || cell != D::Byte::default();
@@ -959,7 +924,7 @@ impl<'f, 'a, D: Domain> FlowEngine<'f, 'a, D> {
     /// CFG inputs. This runs between transfers, when no temporary state exists;
     /// rebasing ids preserves every byte and the fixed point. Ordinary #317
     /// summaries and selected-load analyses never take this path.
-    fn compact_audit_stacks(&mut self, c: &mut dyn RunControl) -> Result<()> {
+    fn compact_audit_stacks(&mut self, c: &mut Work) -> Result<()> {
         if !self.audit_results || self.stacks.entries.len() < self.audit_stack_gc_at {
             return Ok(());
         }
@@ -982,12 +947,7 @@ impl<'f, 'a, D: Domain> FlowEngine<'f, 'a, D> {
         self.audit_stack_gc_at = 131_072.max(self.stacks.entries.len().saturating_mul(2));
         Ok(())
     }
-    fn merge(
-        &mut self,
-        id: usize,
-        state: ReadState<D::Flow>,
-        c: &mut dyn RunControl,
-    ) -> Result<()> {
+    fn merge(&mut self, id: usize, state: ReadState<D::Flow>, c: &mut Work) -> Result<()> {
         let old = self.node(id)?.input;
         let joined = if let Some(old) = old {
             if old == state {
@@ -1019,12 +979,7 @@ impl<'f, 'a, D: Domain> FlowEngine<'f, 'a, D> {
         node.queued = true;
         Ok(())
     }
-    fn solve(
-        &mut self,
-        abi: Option<CallAbi>,
-        calls: &dyn CallAt<'_>,
-        c: &mut ReadWork<'_>,
-    ) -> Result<()> {
+    fn solve(&mut self, abi: Option<CallAbi>, calls: &dyn CallAt<'_>, c: &mut Work) -> Result<()> {
         if self.nodes.is_empty() {
             return Ok(());
         }
@@ -1146,7 +1101,7 @@ impl<'f, 'a, D: Domain> FlowEngine<'f, 'a, D> {
         abi: Option<CallAbi>,
         calls: &dyn CallAt<'_>,
         emit: bool,
-        c: &mut dyn RunControl,
+        c: &mut Work,
     ) -> Result<ReadState<D::Flow>> {
         let instruction = self.node(id)?.instruction;
         let mut output = input;
@@ -1560,12 +1515,7 @@ impl<'f, 'a, D: Domain> FlowEngine<'f, 'a, D> {
         }
         Ok(output)
     }
-    fn limit_slots(
-        &mut self,
-        slots: usize,
-        reason: ReadLimitKind,
-        c: &mut dyn RunControl,
-    ) -> Result<()> {
+    fn limit_slots(&mut self, slots: usize, reason: ReadLimitKind, c: &mut Work) -> Result<()> {
         let len = self.stacks.values(slots)?.len();
         for index in 0..len {
             let slot = self
@@ -1582,7 +1532,7 @@ impl<'f, 'a, D: Domain> FlowEngine<'f, 'a, D> {
         &mut self,
         state: ReadState<D::Flow>,
         reason: ReadLimitKind,
-        c: &mut dyn RunControl,
+        c: &mut Work,
     ) -> Result<()> {
         for register in state.registers {
             D::limit(self, register.flow, reason, c)?;
@@ -1595,7 +1545,7 @@ impl<'f, 'a, D: Domain> FlowEngine<'f, 'a, D> {
         site: u64,
         abi: CallAbi,
         calls: &dyn CallAt<'_>,
-        c: &mut dyn RunControl,
+        c: &mut Work,
     ) -> Result<()> {
         for register in abi.arguments() {
             let consumed = calls
@@ -1637,7 +1587,7 @@ impl<'f, 'a, D: Domain> FlowEngine<'f, 'a, D> {
         input: ReadState<D::Flow>,
         summary: &ArgumentSummary,
         register: u8,
-        c: &mut dyn RunControl,
+        c: &mut Work,
     ) -> Result<D::Flow> {
         let mut result = D::Flow::default();
         let mut covered = 0;
@@ -1671,16 +1621,11 @@ impl<'f, 'a> ReadUsesEvaluator<'f, 'a> {
         decoder: &dyn FunctionSemantics,
         select: &mut SelectRead<'_>,
         calls: &dyn CallAt<'_>,
-        c: &mut dyn RunControl,
+        c: &mut Work,
     ) -> Result<()> {
         self.engine.analyze(abi, decoder, select, calls, c)
     }
-    pub fn result_reads(
-        &self,
-        site: u64,
-        register: u8,
-        c: &mut dyn RunControl,
-    ) -> Result<ReadUses> {
+    pub fn result_reads(&self, site: u64, register: u8, c: &mut Work) -> Result<ReadUses> {
         let source = self
             .engine
             .result_sources
@@ -1710,7 +1655,7 @@ impl<'f, 'a> ReadUsesEvaluator<'f, 'a> {
         address: &AbstractValue,
         width: u8,
         access: MemoryKind,
-        c: &mut dyn RunControl,
+        c: &mut Work,
     ) -> Result<ReadUses> {
         self.engine.reads(offset, address, width, access, c)
     }
@@ -1908,7 +1853,7 @@ fn linear<'a>(
     value: &'a AbstractValue,
     depth: u8,
     memo: &mut Vec<Option<Decomposed<'a>>>,
-    c: &mut dyn RunControl,
+    c: &mut Work,
 ) -> Result<Decomposed<'a>> {
     if let Some(constant) = exact_address(value) {
         return Ok(Decomposed::Known(
@@ -1945,7 +1890,7 @@ fn linear<'a>(
         let mut height = 0u8;
         let mut operand = |v: &'a AbstractValue,
                            memo: &mut Vec<Option<Decomposed<'a>>>,
-                           c: &mut dyn RunControl|
+                           c: &mut Work|
          -> Result<Option<Option<Linear<'a>>>> {
             Ok(match linear(facts, v, depth - 1, memo, c)? {
                 Decomposed::Known(result, needs) if needs < depth => {
@@ -2064,7 +2009,7 @@ impl<'f, 'a> IndexedAddresses<'f, 'a> {
     pub fn address(
         &mut self,
         address: &'a AbstractValue,
-        c: &mut dyn RunControl,
+        c: &mut Work,
     ) -> Result<Option<IndexedAddress>> {
         let facts = self.facts;
         if facts.value_expression(address).is_none() {
@@ -2212,9 +2157,9 @@ mod tests {
     fn indexed(expressions: Vec<Expression>) -> Option<IndexedAddress> {
         let last = value(expressions.len() as u32 - 1);
         let records = records(expressions);
-        let facts = Facts::new(&records, &mut || Ok(())).unwrap();
+        let facts = Facts::new(&records, &mut Work::new(u64::MAX)).unwrap();
         IndexedAddresses::new(&facts)
-            .address(&last, &mut || Ok(()))
+            .address(&last, &mut Work::new(u64::MAX))
             .unwrap()
     }
     fn integer(op: IntegerOp, left: AbstractValue, right: AbstractValue) -> Expression {
@@ -2344,10 +2289,8 @@ mod tests {
             integer(IntegerOp::Shl, value(0), number(2)),
             integer(IntegerOp::Add, value(1), number(0x2010_0000)),
         ]);
-        let facts = Facts::new(&records, &mut || Ok(())).unwrap();
-        let refused = IndexedAddresses::new(&facts).address(&value(2), &mut || {
-            Err(Error::new(ErrorCode::ResourceLimited, "work budget"))
-        });
+        let facts = Facts::new(&records, &mut Work::new(u64::MAX)).unwrap();
+        let refused = IndexedAddresses::new(&facts).address(&value(2), &mut crate::exhausted());
         assert_eq!(refused.unwrap_err().code, ErrorCode::ResourceLimited);
     }
 
@@ -2367,12 +2310,8 @@ mod tests {
         let nodes = expressions.len() as u64;
         let last = value(expressions.len() as u32 - 1);
         let records = records(expressions);
-        let facts = Facts::new(&records, &mut || Ok(())).unwrap();
-        let mut checkpoints = 0u64;
-        let mut count = || {
-            checkpoints += 1;
-            Ok(())
-        };
+        let facts = Facts::new(&records, &mut Work::new(u64::MAX)).unwrap();
+        let mut count = Work::new(u64::MAX);
         let mut addresses = IndexedAddresses::new(&facts);
         assert_eq!(
             addresses.address(&last, &mut count).unwrap(),
@@ -2382,19 +2321,12 @@ mod tests {
                 count: Some(8),
             })
         );
-        assert!(
-            checkpoints <= 2 * nodes,
-            "{checkpoints} checkpoints for {nodes} nodes"
-        );
+        let units = count.spent();
+        assert!(units <= 2 * nodes, "{units} units for {nodes} nodes");
         // A second address of the function reuses the memo: no node is
         // decomposed again.
-        let before = checkpoints;
-        let mut count = || {
-            checkpoints += 1;
-            Ok(())
-        };
         addresses.address(&last, &mut count).unwrap();
-        assert_eq!(checkpoints, before);
+        assert_eq!(count.spent(), units);
     }
 }
 

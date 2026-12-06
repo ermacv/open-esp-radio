@@ -8,10 +8,10 @@ pub trait ByteSource {
     fn is_empty(&self) -> bool {
         self.len() == 0
     }
-    fn read_at(&self, offset: u64, bytes: &mut [u8], control: &mut dyn RunControl) -> Result<()>;
+    fn read_at(&self, offset: u64, bytes: &mut [u8], control: &mut Work) -> Result<()>;
 }
 
-pub fn hash_source(source: &dyn ByteSource, control: &mut dyn RunControl) -> Result<ArtifactId> {
+pub fn hash_source(source: &dyn ByteSource, control: &mut Work) -> Result<ArtifactId> {
     use sha2::{Digest, Sha256};
     let mut hash = Sha256::new();
     let mut buffer = [0; WORK_BLOCK];
@@ -30,12 +30,7 @@ impl ByteSource for &[u8] {
     fn len(&self) -> u64 {
         <[u8]>::len(self) as u64
     }
-    fn read_at(
-        &self,
-        offset: u64,
-        destination: &mut [u8],
-        control: &mut dyn RunControl,
-    ) -> Result<()> {
+    fn read_at(&self, offset: u64, destination: &mut [u8], control: &mut Work) -> Result<()> {
         let end = offset
             .checked_add(destination.len() as u64)
             .ok_or_else(|| Error::new(ErrorCode::Integrity, "borrowed range overflow"))?;

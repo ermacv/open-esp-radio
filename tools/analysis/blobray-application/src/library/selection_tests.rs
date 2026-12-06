@@ -87,7 +87,7 @@ impl FunctionDecoder for Decoder {
         relocation: &FunctionRelocation,
         all: &[FunctionRelocation],
         section: u32,
-        c: &mut dyn RunControl,
+        c: &mut Work,
     ) -> Result<NormalizedReference> {
         RiscvDecoder.reference(relocation, all, section, c)
     }
@@ -121,7 +121,7 @@ fn records(
             ..Assumptions::default()
         },
         decoder,
-        &mut || Ok(()),
+        &mut Work::new(u64::MAX),
         &mut |outcome, _| {
             match outcome {
                 LibraryOutcome::Analyzed(a) => {
@@ -222,7 +222,7 @@ fn symbolic_store_provenance_is_opt_in_and_preserves_the_same_word() {
             },
             &[],
             &RiscvDecoder,
-            &mut || Ok(()),
+            &mut Work::new(u64::MAX),
             &mut |r, _| {
                 observations.push(r.clone());
                 Ok(())

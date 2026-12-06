@@ -8,9 +8,7 @@ use oer_tools_analysis_blobray_domain::{
 };
 use oer_tools_analysis_elf::classify::{self, ObjectKind, SectionFlags};
 use oer_tools_analysis_elf::{SectionKind, SymbolKind};
-use oer_tools_analysis_riscv_model::{
-    Error, ErrorCode, FunctionRecord, ObjectId, Result, RunControl,
-};
+use oer_tools_analysis_riscv_model::{Error, ErrorCode, FunctionRecord, ObjectId, Result, Work};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::num::NonZeroUsize;
@@ -214,7 +212,7 @@ pub type StringSections = BTreeMap<(ObjectId, u32), Vec<u8>>;
 pub fn string_sections(
     executables: &[Executable],
     names: &[String],
-    control: &mut dyn RunControl,
+    control: &mut Work,
 ) -> Result<StringSections> {
     let mut sections = std::collections::BTreeMap::new();
     for executable in executables {
@@ -282,7 +280,7 @@ pub fn section_bytes(
     object: &ObjectId,
     section: &oer_tools_analysis_blobray_domain::SectionRecord,
     executables: &[Executable],
-    control: &mut dyn RunControl,
+    control: &mut Work,
 ) -> Result<Vec<u8>> {
     let request = oer_tools_analysis_blobray_domain::DataRequest {
         object: object.clone(),
@@ -305,7 +303,7 @@ pub type ImageFunctions = Vec<(u64, u64, String)>;
 /// no further.
 pub fn image_symbols(
     executable: &Executable,
-    control: &mut dyn RunControl,
+    control: &mut Work,
 ) -> Result<Option<ImageFunctions>> {
     // Decide from the ELF header alone, so an archive or relocatable object
     // costs no second inventory pass against the analysis' shared budget.
@@ -345,7 +343,7 @@ pub fn string_rows(
     executables: &[Executable],
     member: Option<&str>,
     minimum: NonZeroUsize,
-    control: &mut dyn RunControl,
+    control: &mut Work,
 ) -> Result<Vec<StringRow>> {
     let mut rows = Vec::new();
     let mut member_found = false;

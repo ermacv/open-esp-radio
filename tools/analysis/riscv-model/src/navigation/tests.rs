@@ -101,10 +101,11 @@ fn canonical_conflicts_identify_class_site_and_both_original_records() {
         ("transfer", vec![jump(4, 1), jump(4, 2)]),
         ("reference", vec![named(b"first"), named(b"second")]),
     ] {
-        let error = match FunctionIndex::new(&records, RecordPolicy::Canonical, &mut || Ok(())) {
-            Err(error) => error,
-            Ok(_) => panic!("conflicting records must fail"),
-        };
+        let error =
+            match FunctionIndex::new(&records, RecordPolicy::Canonical, &mut Work::new(u64::MAX)) {
+                Err(error) => error,
+                Ok(_) => panic!("conflicting records must fail"),
+            };
         assert_eq!(error.code, ErrorCode::Invariant);
         assert!(error.message.contains(&format!("class={class}")), "{error}");
         let offset = if class == "reference" { "0x0" } else { "0x4" };
@@ -149,11 +150,11 @@ fn canonical_graph_and_duplicate_contracts_are_preserved() {
         vec![named(b"first"), named(b"last")],
     ] {
         assert!(
-            matches!(FunctionIndex::new(&records, RecordPolicy::Canonical, &mut || Ok(())), Err(e) if e.code == ErrorCode::Invariant)
+            matches!(FunctionIndex::new(&records, RecordPolicy::Canonical, &mut Work::new(u64::MAX)), Err(e) if e.code == ErrorCode::Invariant)
         );
         // The same inputs were valid dictionary records before the move.
         drop(
-            FunctionIndex::new(&records, RecordPolicy::Dictionary, &mut || Ok(()))
+            FunctionIndex::new(&records, RecordPolicy::Dictionary, &mut Work::new(u64::MAX))
                 .expect("navigation fixture should succeed"),
         );
     }
@@ -172,42 +173,42 @@ fn dictionary_uses_exact_sparse_ids_and_last_source_definitions() {
         inputs(8, 3),
         jump(8, 4),
     ];
-    let index = FunctionIndex::new(&records, RecordPolicy::Dictionary, &mut || Ok(()))
+    let index = FunctionIndex::new(&records, RecordPolicy::Dictionary, &mut Work::new(u64::MAX))
         .expect("navigation fixture should succeed");
     assert_eq!(
         index
-            .expression(7, &mut || Ok(()))
+            .expression(7, &mut Work::new(u64::MAX))
             .expect("navigation fixture should succeed"),
         Some(&Expression::EntryRegister { register: 10 })
     );
     assert!(matches!(
         index
-            .expression(u32::MAX, &mut || Ok(()))
+            .expression(u32::MAX, &mut Work::new(u64::MAX))
             .expect("navigation fixture should succeed"),
         Some(Expression::Load { .. })
     ));
     assert!(
         index
-            .expression(0, &mut || Ok(()))
+            .expression(0, &mut Work::new(u64::MAX))
             .expect("navigation fixture should succeed")
             .is_none()
     );
     assert!(
         index
-            .expression(6, &mut || Ok(()))
+            .expression(6, &mut Work::new(u64::MAX))
             .expect("navigation fixture should succeed")
             .is_none()
     );
     assert!(
         index
-            .expression(8, &mut || Ok(()))
+            .expression(8, &mut Work::new(u64::MAX))
             .expect("navigation fixture should succeed")
             .is_none()
     );
     assert!(index.value_expression(&AbstractValue::Unknown).is_none());
     assert_eq!(
         index
-            .reference(&symbol(1), &mut || Ok(()))
+            .reference(&symbol(1), &mut Work::new(u64::MAX))
             .expect("navigation fixture should succeed")
             .expect("navigation fixture should succeed")
             .name,
@@ -215,24 +216,24 @@ fn dictionary_uses_exact_sparse_ids_and_last_source_definitions() {
     );
     assert!(
         index
-            .reference(&symbol(0), &mut || Ok(()))
+            .reference(&symbol(0), &mut Work::new(u64::MAX))
             .expect("navigation fixture should succeed")
             .is_none()
     );
     assert!(
         index
-            .reference(&symbol(2), &mut || Ok(()))
+            .reference(&symbol(2), &mut Work::new(u64::MAX))
             .expect("navigation fixture should succeed")
             .is_none()
     );
     let input = index
-        .call_inputs(8, &mut || Ok(()))
+        .call_inputs(8, &mut Work::new(u64::MAX))
         .expect("navigation fixture should succeed")
         .expect("navigation fixture should succeed");
     assert_eq!(input.record, 7);
     assert_eq!(input.registers, &[AbstractValue::Constant { value: 3 }]);
     let target = index
-        .transfer(8, &mut || Ok(()))
+        .transfer(8, &mut Work::new(u64::MAX))
         .expect("navigation fixture should succeed")
         .expect("navigation fixture should succeed");
     assert_eq!(target.record, 8);
@@ -241,13 +242,13 @@ fn dictionary_uses_exact_sparse_ids_and_last_source_definitions() {
     for offset in [0, 7, 9, u64::MAX] {
         assert!(
             index
-                .call_inputs(offset, &mut || Ok(()))
+                .call_inputs(offset, &mut Work::new(u64::MAX))
                 .expect("navigation fixture should succeed")
                 .is_none()
         );
         assert!(
             index
-                .transfer(offset, &mut || Ok(()))
+                .transfer(offset, &mut Work::new(u64::MAX))
                 .expect("navigation fixture should succeed")
                 .is_none()
         );
@@ -268,24 +269,24 @@ fn incomplete_records_equal_references_and_source_access_order_are_valid() {
         jump(4, 9),
     ];
     for policy in [RecordPolicy::Canonical, RecordPolicy::Dictionary] {
-        let index = FunctionIndex::new(&records, policy, &mut || Ok(()))
+        let index = FunctionIndex::new(&records, policy, &mut Work::new(u64::MAX))
             .expect("navigation fixture should succeed");
         assert_eq!(
             index
-                .expression(0, &mut || Ok(()))
+                .expression(0, &mut Work::new(u64::MAX))
                 .expect("navigation fixture should succeed"),
             Some(&Expression::EntryRegister { register: 10 })
         );
         assert!(
             index
-                .expression(99, &mut || Ok(()))
+                .expression(99, &mut Work::new(u64::MAX))
                 .expect("navigation fixture should succeed")
                 .is_none()
         );
         assert_eq!(index.records(), &records);
         let mut seen = Vec::new();
         index
-            .accesses(&mut || Ok(()), &mut |access, _| {
+            .accesses(&mut Work::new(u64::MAX), &mut |access, _| {
                 seen.push((access.record, access.offset));
                 Ok(())
             })
@@ -294,7 +295,7 @@ fn incomplete_records_equal_references_and_source_access_order_are_valid() {
         // No instruction or matching transfer is required to retain an input.
         assert_eq!(
             index
-                .call_inputs(12, &mut || Ok(()))
+                .call_inputs(12, &mut Work::new(u64::MAX))
                 .expect("navigation fixture should succeed")
                 .expect("navigation fixture should succeed")
                 .registers
@@ -303,51 +304,47 @@ fn incomplete_records_equal_references_and_source_access_order_are_valid() {
         );
         assert!(
             index
-                .call_inputs(4, &mut || Ok(()))
+                .call_inputs(4, &mut Work::new(u64::MAX))
                 .expect("navigation fixture should succeed")
                 .is_none()
         );
         drop(index);
     }
     for policy in [RecordPolicy::Canonical, RecordPolicy::Dictionary] {
-        let index = FunctionIndex::new(&[], policy, &mut || Ok(()))
+        let index = FunctionIndex::new(&[], policy, &mut Work::new(u64::MAX))
             .expect("navigation fixture should succeed");
         assert!(
             index
-                .expression(0, &mut || Ok(()))
+                .expression(0, &mut Work::new(u64::MAX))
                 .expect("navigation fixture should succeed")
                 .is_none()
         );
         assert!(
             index
-                .reference(&symbol(1), &mut || Ok(()))
+                .reference(&symbol(1), &mut Work::new(u64::MAX))
                 .expect("navigation fixture should succeed")
                 .is_none()
         );
         assert!(
             index
-                .call_inputs(0, &mut || Ok(()))
+                .call_inputs(0, &mut Work::new(u64::MAX))
                 .expect("navigation fixture should succeed")
                 .is_none()
         );
         assert!(
             index
-                .transfer(0, &mut || Ok(()))
+                .transfer(0, &mut Work::new(u64::MAX))
                 .expect("navigation fixture should succeed")
                 .is_none()
         );
     }
 }
 
-struct Budget(u64);
-impl RunControl for Budget {
-    fn checkpoint(&mut self, units: u64) -> Result<()> {
-        self.0 = self
-            .0
-            .checked_sub(units)
-            .ok_or_else(|| Error::new(ErrorCode::ResourceLimited, "work exhausted"))?;
-        Ok(())
-    }
+/// Work whose limit is already passed: every checkpoint refuses.
+fn exhausted() -> Work {
+    let mut work = Work::new(0);
+    work.checkpoint(1).expect_err("the limit is passed");
+    work
 }
 
 #[test]
@@ -360,40 +357,20 @@ fn cancellation_work_and_capacity_errors_release_all_preparation() {
         jump(0, 2),
     ];
     for policy in [RecordPolicy::Canonical, RecordPolicy::Dictionary] {
-        let mut count = 0;
-        drop(
-            FunctionIndex::new(&records, policy, &mut || {
-                count += 1;
-                Ok(())
-            })
-            .expect("navigation fixture should succeed"),
-        );
-        for fail_at in 0..count {
-            for code in [ErrorCode::Invariant, ErrorCode::ResourceLimited] {
-                let mut remaining = fail_at;
-                let error = FunctionIndex::new(&records, policy, &mut || {
-                    if remaining == 0 {
-                        return Err(Error::new(code, "stop"));
-                    }
-                    remaining -= 1;
-                    Ok(())
-                })
-                .err()
-                .expect("navigation fixture should succeed");
-                assert_eq!(error, Error::new(code, "stop"));
-            }
-        }
-        let mut measured = Budget(u64::MAX);
+        let mut measured = Work::new(u64::MAX);
         drop(
             FunctionIndex::new(&records, policy, &mut measured)
                 .expect("navigation fixture should succeed"),
         );
-        let work = u64::MAX - measured.0;
-        assert!(
-            matches!(FunctionIndex::new(&records, policy, &mut Budget(work - 1)), Err(e) if e.code == ErrorCode::ResourceLimited)
-        );
+        let work = measured.spent();
+        for limit in 0..work {
+            let error = FunctionIndex::new(&records, policy, &mut Work::new(limit))
+                .err()
+                .expect("navigation fixture should fail");
+            assert_eq!(error.code, ErrorCode::ResourceLimited);
+        }
         drop(
-            FunctionIndex::new(&records, policy, &mut Budget(work))
+            FunctionIndex::new(&records, policy, &mut Work::new(work))
                 .expect("navigation fixture should succeed"),
         );
     }
@@ -408,54 +385,57 @@ fn lookup_and_delivery_errors_are_never_an_empty_result() {
         jump(0, 2),
         access(0),
     ];
-    let index = FunctionIndex::new(&records, RecordPolicy::Canonical, &mut || Ok(()))
+    let index = FunctionIndex::new(&records, RecordPolicy::Canonical, &mut Work::new(u64::MAX))
         .expect("navigation fixture should succeed");
+    assert_eq!(
+        index
+            .expression(0, &mut exhausted())
+            .expect_err("navigation should fail")
+            .code,
+        ErrorCode::ResourceLimited
+    );
+    assert_eq!(
+        index
+            .reference(&symbol(1), &mut exhausted())
+            .expect_err("navigation should fail")
+            .code,
+        ErrorCode::ResourceLimited
+    );
+    assert_eq!(
+        index
+            .call_inputs(0, &mut exhausted())
+            .err()
+            .expect("navigation should fail")
+            .code,
+        ErrorCode::ResourceLimited
+    );
+    assert_eq!(
+        index
+            .transfer(0, &mut exhausted())
+            .err()
+            .expect("navigation should fail")
+            .code,
+        ErrorCode::ResourceLimited
+    );
+    assert_eq!(
+        index
+            .accesses(&mut exhausted(), &mut |_, _| panic!(
+                "cancel before delivery"
+            ))
+            .unwrap_err()
+            .code,
+        ErrorCode::ResourceLimited
+    );
     for code in [
         ErrorCode::Invariant,
         ErrorCode::ResourceLimited,
         ErrorCode::Integrity,
     ] {
-        let stop = || Err(Error::new(code, "stop"));
         assert_eq!(
             index
-                .expression(0, &mut { stop })
-                .expect_err("navigation should fail")
-                .code,
-            code
-        );
-        assert_eq!(
-            index
-                .reference(&symbol(1), &mut { stop })
-                .expect_err("navigation should fail")
-                .code,
-            code
-        );
-        assert_eq!(
-            index
-                .call_inputs(0, &mut { stop })
-                .err()
-                .expect("navigation should fail")
-                .code,
-            code
-        );
-        assert_eq!(
-            index
-                .transfer(0, &mut { stop })
-                .err()
-                .expect("navigation should fail")
-                .code,
-            code
-        );
-        assert_eq!(
-            index
-                .accesses(&mut { stop }, &mut |_, _| panic!("cancel before delivery"))
-                .unwrap_err()
-                .code,
-            code
-        );
-        assert_eq!(
-            index
-                .accesses(&mut || Ok(()), &mut |_, _| stop())
+                .accesses(&mut Work::new(u64::MAX), &mut |_, _| Err(Error::new(
+                    code, "stop"
+                )))
                 .unwrap_err()
                 .code,
             code

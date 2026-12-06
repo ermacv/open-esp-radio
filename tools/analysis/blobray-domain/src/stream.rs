@@ -28,7 +28,7 @@ impl ByteSource for SourceRange<'_> {
     fn len(&self) -> u64 {
         self.length
     }
-    fn read_at(&self, offset: u64, bytes: &mut [u8], control: &mut dyn RunControl) -> Result<()> {
+    fn read_at(&self, offset: u64, bytes: &mut [u8], control: &mut Work) -> Result<()> {
         // INVARIANT: every reader of a payload bounds its reads by `len`.
         // Removed by reads that take a range this source issued.
         if offset
@@ -44,7 +44,7 @@ impl ByteSource for SourceRange<'_> {
     }
 }
 
-pub fn read_scratch(source: &dyn ByteSource, control: &mut dyn RunControl) -> Result<Vec<u8>> {
+pub fn read_scratch(source: &dyn ByteSource, control: &mut Work) -> Result<Vec<u8>> {
     let length = usize::try_from(source.len()).map_err(|_| {
         Error::new(
             ErrorCode::ResourceLimited,
@@ -59,24 +59,23 @@ pub fn read_scratch(source: &dyn ByteSource, control: &mut dyn RunControl) -> Re
 /// A synchronous consumer must finish using each borrowed record before return.
 /// Retaining a clone requires the consumer's own admitted memory capacity.
 pub trait ElfSink {
-    fn section(&mut self, record: &SectionRecord, control: &mut dyn RunControl) -> Result<()>;
-    fn symbol(&mut self, record: &SymbolRecord, control: &mut dyn RunControl) -> Result<()>;
-    fn relocation(&mut self, record: &RelocationRecord, control: &mut dyn RunControl)
-    -> Result<()>;
-    fn diagnostic(&mut self, record: &Diagnostic, control: &mut dyn RunControl) -> Result<()>;
+    fn section(&mut self, record: &SectionRecord, control: &mut Work) -> Result<()>;
+    fn symbol(&mut self, record: &SymbolRecord, control: &mut Work) -> Result<()>;
+    fn relocation(&mut self, record: &RelocationRecord, control: &mut Work) -> Result<()>;
+    fn diagnostic(&mut self, record: &Diagnostic, control: &mut Work) -> Result<()>;
 }
 
 impl ElfSink for () {
-    fn section(&mut self, _: &SectionRecord, _: &mut dyn RunControl) -> Result<()> {
+    fn section(&mut self, _: &SectionRecord, _: &mut Work) -> Result<()> {
         Ok(())
     }
-    fn symbol(&mut self, _: &SymbolRecord, _: &mut dyn RunControl) -> Result<()> {
+    fn symbol(&mut self, _: &SymbolRecord, _: &mut Work) -> Result<()> {
         Ok(())
     }
-    fn relocation(&mut self, _: &RelocationRecord, _: &mut dyn RunControl) -> Result<()> {
+    fn relocation(&mut self, _: &RelocationRecord, _: &mut Work) -> Result<()> {
         Ok(())
     }
-    fn diagnostic(&mut self, _: &Diagnostic, _: &mut dyn RunControl) -> Result<()> {
+    fn diagnostic(&mut self, _: &Diagnostic, _: &mut Work) -> Result<()> {
         Ok(())
     }
 }

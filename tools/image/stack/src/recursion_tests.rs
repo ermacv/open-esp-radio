@@ -220,7 +220,7 @@ fn recursive_specialization_obeys_the_work_budget() {
                 load: None,
             }],
             &[],
-            &mut Units(1),
+            &mut Work::new(1),
         )
         .unwrap_err();
         assert_eq!(error.code, ErrorCode::ResourceLimited);

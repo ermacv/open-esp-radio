@@ -4,7 +4,7 @@ use crate::{captured, data, in_process::Executable};
 use oer_tools_analysis_blobray_domain::{DataRequest, DataSelector, LibraryFunction, SymbolRecord};
 use oer_tools_analysis_elf::{SymbolKind, classify as elf};
 use oer_tools_analysis_riscv_model::{
-    AbstractValue, FunctionRecord, MemoryKind, ReferenceKind, Result, RunControl, ValueAlternative,
+    AbstractValue, FunctionRecord, MemoryKind, ReferenceKind, Result, ValueAlternative, Work,
 };
 use serde::{Deserialize, Serialize};
 
@@ -24,11 +24,7 @@ pub struct Targets {
     entries: Vec<Target>,
 }
 impl Targets {
-    pub fn capture(
-        inputs: &[Executable],
-        names: &[String],
-        c: &mut dyn RunControl,
-    ) -> Result<Self> {
+    pub fn capture(inputs: &[Executable], names: &[String], c: &mut Work) -> Result<Self> {
         let mut entries = Vec::new();
         for (input, executable) in inputs.iter().enumerate() {
             let mut position = c.position();
@@ -75,7 +71,7 @@ impl Targets {
     }
 
     /// Build a target index from already captured named addresses.
-    pub fn new(entries: impl IntoIterator<Item = Target>, c: &mut dyn RunControl) -> Result<Self> {
+    pub fn new(entries: impl IntoIterator<Item = Target>, c: &mut Work) -> Result<Self> {
         let mut targets = Vec::new();
         for target in entries {
             c.checkpoint(1)?;
@@ -94,7 +90,7 @@ impl Targets {
         &self.entries
     }
 
-    fn at(&self, address: u64, c: &mut dyn RunControl) -> Result<&[Target]> {
+    fn at(&self, address: u64, c: &mut Work) -> Result<&[Target]> {
         c.checkpoint(2 * (self.entries.len().max(1).ilog2() as u64 + 1))?;
         let start = self
             .entries
@@ -158,7 +154,7 @@ pub fn call_sites(
     records: &[FunctionRecord],
     names: &[String],
     targets: &Targets,
-    c: &mut dyn RunControl,
+    c: &mut Work,
 ) -> Result<Vec<Reference>> {
     let mut found = Vec::new();
     for record in records {
@@ -233,7 +229,7 @@ fn transfer(
     address: u32,
     alternatives: Option<usize>,
     targets: &Targets,
-    c: &mut dyn RunControl,
+    c: &mut Work,
 ) -> Result<()> {
     for target in targets.at(u64::from(address), c)? {
         c.checkpoint(1)?;
@@ -296,7 +292,7 @@ impl StoredScan {
         &mut self,
         inputs: &[Executable],
         targets: &Targets,
-        c: &mut dyn RunControl,
+        c: &mut Work,
     ) -> Result<()> {
         for (input, executable) in inputs.iter().enumerate() {
             let mut position = c.position();
@@ -415,7 +411,7 @@ impl StoredScan {
         function: &LibraryFunction,
         records: &[FunctionRecord],
         targets: &Targets,
-        c: &mut dyn RunControl,
+        c: &mut Work,
     ) -> Result<()> {
         for record in records {
             c.checkpoint(1)?;
@@ -461,7 +457,7 @@ fn feeds_transfer(
     offset: u64,
     register: u8,
     address: u32,
-    c: &mut dyn RunControl,
+    c: &mut Work,
 ) -> Result<bool> {
     let mut end = u64::MAX;
     let mut transfer = None;

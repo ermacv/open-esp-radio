@@ -10,7 +10,7 @@ impl TableEntries for TwoTables {
         base: &AbstractValue,
         count: Option<u32>,
         section: u32,
-        _: &mut dyn RunControl,
+        _: &mut Work,
     ) -> Result<Option<TableWords>> {
         let AbstractValue::Symbol { symbol, addend } = base else {
             return Ok(None);
@@ -48,7 +48,7 @@ fn a_union_is_a_target_set_without_an_entry_index_mapping() {
             };
         }
     }
-    let found = jump_tables(&records, TEXT, EXTENT, &TwoTables, &mut || Ok(())).unwrap();
+    let found = jump_tables(&records, TEXT, EXTENT, &TwoTables, &mut Work::new(u64::MAX)).unwrap();
     assert_eq!(
         found.tables,
         [JumpDispatch::TargetSet {
@@ -82,7 +82,14 @@ fn a_union_is_a_target_set_without_an_entry_index_mapping() {
 
 #[test]
 fn a_single_table_keeps_original_order_and_duplicate_entries() {
-    let found = jump_tables(&records(true), TEXT, EXTENT, &TwoTables, &mut || Ok(())).unwrap();
+    let found = jump_tables(
+        &records(true),
+        TEXT,
+        EXTENT,
+        &TwoTables,
+        &mut Work::new(u64::MAX),
+    )
+    .unwrap();
     assert_eq!(
         found.tables,
         [JumpDispatch::Table {
@@ -222,7 +229,7 @@ impl TableEntries for Facts {
         base: &AbstractValue,
         count: Option<u32>,
         section: u32,
-        control: &mut dyn RunControl,
+        control: &mut Work,
     ) -> Result<Option<TableWords>> {
         let (AbstractValue::Symbol { symbol, addend: 0 }, Some(count)) = (base, count) else {
             return Ok(None);
@@ -259,7 +266,7 @@ fn facts(entries: u64, last: u64) -> Facts {
 }
 
 fn run(records: &[FunctionRecord], facts: &Facts) -> Vec<JumpDispatch> {
-    jump_tables(records, TEXT, EXTENT, facts, &mut || Ok(()))
+    jump_tables(records, TEXT, EXTENT, facts, &mut Work::new(u64::MAX))
         .unwrap()
         .tables
 }
@@ -367,7 +374,8 @@ fn a_rebased_switch_value_reports_its_first_case() {
 
 #[test]
 fn the_recognizer_stops_when_the_work_budget_does() {
-    let mut exhausted = || Err(Error::new(ErrorCode::ResourceLimited, "work budget"));
+    let mut exhausted = Work::new(0);
+    exhausted.checkpoint(1).expect_err("the limit is passed");
     let error = jump_tables(
         &records(true),
         TEXT,
@@ -428,7 +436,7 @@ fn an_unknown_index_proves_only_a_delimited_table_and_claims_no_case() {
             _: &AbstractValue,
             count: Option<u32>,
             _: u32,
-            control: &mut dyn RunControl,
+            control: &mut Work,
         ) -> Result<Option<TableWords>> {
             assert_eq!(count, None);
             control.checkpoint(3)?;
@@ -438,7 +446,7 @@ fn an_unknown_index_proves_only_a_delimited_table_and_claims_no_case() {
             }))
         }
     }
-    let tables = jump_tables(&unknown, TEXT, EXTENT, &Delimited, &mut || Ok(()))
+    let tables = jump_tables(&unknown, TEXT, EXTENT, &Delimited, &mut Work::new(u64::MAX))
         .unwrap()
         .tables;
     assert_eq!(
@@ -488,7 +496,7 @@ impl TableEntries for AddressTables {
         base: &AbstractValue,
         count: Option<u32>,
         _: u32,
-        control: &mut dyn RunControl,
+        control: &mut Work,
     ) -> Result<Option<TableWords>> {
         let (AbstractValue::Constant { value: address } | AbstractValue::ImageAddress { address }) =
             base
@@ -533,7 +541,7 @@ fn displaced_records(base: AbstractValue, d: i32, bounded: bool) -> Vec<Function
 }
 
 fn prove(records: &[FunctionRecord], facts: &dyn TableEntries) -> Vec<JumpDispatch> {
-    jump_tables(records, TEXT, EXTENT, facts, &mut || Ok(()))
+    jump_tables(records, TEXT, EXTENT, facts, &mut Work::new(u64::MAX))
         .unwrap()
         .tables
 }

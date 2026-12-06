@@ -19,7 +19,7 @@ Which crate may depend on which, the `oer-riscv-*` crates of the
 of [Blobray's architecture](../../../blobray-docs/design/architecture.md#crates-and-modules).
 
 Every operation is a function call over `oer_tools_analysis_blobray_application::in_process::Executable`
-values and a `RunControl`; the
+values and a `Work`; the
 [contracts](../../../blobray-docs/design/contracts.md#operations-in-process) list them.
 Libraries do not discover executables, install signal handlers or change
 process-global state. The host supplies the decoder.

@@ -170,7 +170,7 @@ fn a_waker_scope_ending_before_jalr_is_proved_by_its_exclusive_load() {
         &dwarf,
         &TypeFacts::default(),
         Some(&targets),
-        &mut || Ok(()),
+        &mut Work::new(u64::MAX),
     )
     .unwrap();
     assert_eq!(
@@ -196,7 +196,7 @@ fn a_branch_bypassing_the_load_cannot_borrow_its_waker_scope() {
         &dwarf,
         &TypeFacts::default(),
         Some(&targets),
-        &mut || Ok(()),
+        &mut Work::new(u64::MAX),
     )
     .unwrap();
     assert!(resolutions.get(TEXT + 8).is_none());
@@ -217,7 +217,7 @@ fn a_different_vtable_slot_is_not_the_waker_method_the_scope_names() {
         &dwarf,
         &TypeFacts::default(),
         Some(&targets),
-        &mut || Ok(()),
+        &mut Work::new(u64::MAX),
     )
     .unwrap();
     assert!(resolutions.is_empty());
@@ -231,7 +231,7 @@ fn an_adjusted_function_pointer_does_not_inherit_the_producers_scope() {
         &dwarf,
         &TypeFacts::default(),
         Some(&targets),
-        &mut || Ok(()),
+        &mut Work::new(u64::MAX),
     )
     .unwrap();
     assert!(resolutions.is_empty());
@@ -272,7 +272,7 @@ fn a_merged_tail_uses_both_slots_of_the_vtable_without_exposing_ordinary_loads()
         &dwarf,
         &TypeFacts::default(),
         Some(&first),
-        &mut || Ok(()),
+        &mut Work::new(u64::MAX),
     )
     .unwrap();
     let resolved = resolutions.get(site).unwrap();
@@ -310,7 +310,7 @@ fn another_unresolved_jump_blocks_the_merged_tail_loads() {
         &dwarf,
         &TypeFacts::default(),
         Some(&targets),
-        &mut || Ok(()),
+        &mut Work::new(u64::MAX),
     )
     .unwrap();
     assert!(resolutions.is_empty());
@@ -340,7 +340,7 @@ fn an_unresolved_call_still_requires_a_closed_graph() {
         &dwarf,
         &TypeFacts::default(),
         Some(&targets),
-        &mut || Ok(()),
+        &mut Work::new(u64::MAX),
     )
     .unwrap();
     assert!(resolutions.get(TEXT + 8).is_some());
@@ -365,7 +365,7 @@ fn a_compressed_tail_uses_the_same_target_load_proof() {
         &dwarf,
         &TypeFacts::default(),
         Some(&targets),
-        &mut || Ok(()),
+        &mut Work::new(u64::MAX),
     )
     .unwrap();
     assert_eq!(
@@ -387,7 +387,7 @@ fn any_selected_slot_inside_the_function_blocks_the_tail() {
                 &dwarf,
                 &TypeFacts::default(),
                 Some(&table),
-                &mut || Ok(()),
+                &mut Work::new(u64::MAX),
             )
             .unwrap();
             assert!(resolutions.get(TEXT + 16).is_none(), "{table:?}");
@@ -400,7 +400,7 @@ fn any_selected_slot_inside_the_function_blocks_the_tail() {
         &dwarf,
         &TypeFacts::default(),
         Some(&boundary),
-        &mut || Ok(()),
+        &mut Work::new(u64::MAX),
     )
     .unwrap();
     assert!(resolutions.get(TEXT + 16).unwrap().targets.contains(&end));
@@ -429,7 +429,7 @@ fn an_unknown_incoming_producer_keeps_a_tail_unresolved() {
         &dwarf,
         &TypeFacts::default(),
         Some(&targets),
-        &mut || Ok(()),
+        &mut Work::new(u64::MAX),
     )
     .unwrap();
     assert!(resolutions.is_empty());
@@ -449,7 +449,7 @@ fn an_object_call_requires_the_same_relocated_upper_on_every_path() {
     #[derive(Default)]
     struct Saved(Vec<FunctionRecord>);
     impl FunctionSink for Saved {
-        fn record(&mut self, record: &FunctionRecord, _: &mut dyn RunControl) -> Result<()> {
+        fn record(&mut self, record: &FunctionRecord, _: &mut Work) -> Result<()> {
             self.0.push(record.clone());
             Ok(())
         }
@@ -510,7 +510,9 @@ fn an_object_call_requires_the_same_relocated_upper_on_every_path() {
                 target: target.clone(),
             })
             .collect();
-        let refs = PreparedReferences::new(&relocations, 1, &RiscvDecoder, &mut || Ok(())).unwrap();
+        let refs =
+            PreparedReferences::new(&relocations, 1, &RiscvDecoder, &mut Work::new(u64::MAX))
+                .unwrap();
         let bytes: Vec<u8> = words.into_iter().flat_map(u32::to_le_bytes).collect();
         let mut saved = Saved::default();
         let summary = oer_tools_analysis_riscv_analysis::research(
@@ -530,7 +532,7 @@ fn an_object_call_requires_the_same_relocated_upper_on_every_path() {
                 call_behavior: &Behavior,
             },
             &RiscvDecoder,
-            &mut || Ok(()),
+            &mut Work::new(u64::MAX),
             &mut saved,
             Some(CallAbi::RiscvInteger),
         )
@@ -571,7 +573,7 @@ fn a_noreturn_panic_branch_preserves_the_waker_proof_and_the_callees_stack() {
         &dwarf,
         &TypeFacts::default(),
         Some(&targets),
-        &mut || Ok(()),
+        &mut Work::new(u64::MAX),
     )
     .unwrap();
     assert_eq!(
@@ -613,7 +615,7 @@ fn missing_false_or_ambiguous_noreturn_facts_keep_the_continuation() {
             &dwarf,
             &TypeFacts::default(),
             Some(&targets),
-            &mut || Ok(()),
+            &mut Work::new(u64::MAX),
         )
         .unwrap();
         assert!(resolutions.get(TEXT + 8).is_none(), "{proof:?}");
@@ -641,7 +643,7 @@ fn unimp_reachable_around_a_noreturn_call_still_blocks_the_waker_proof() {
         &dwarf,
         &TypeFacts::default(),
         Some(&targets),
-        &mut || Ok(()),
+        &mut Work::new(u64::MAX),
     )
     .unwrap();
     assert!(resolutions.get(TEXT + 12).is_none());
@@ -673,7 +675,7 @@ fn merging_wake_and_wake_by_ref_preserves_both_targets() {
         &dwarf,
         &TypeFacts::default(),
         Some(&targets),
-        &mut || Ok(()),
+        &mut Work::new(u64::MAX),
     )
     .unwrap();
     assert_eq!(
@@ -716,7 +718,7 @@ fn merged_waker_loads_outside_the_call_scope_use_both_slots_of_the_vtable() {
         &dwarf,
         &TypeFacts::default(),
         Some(&first),
-        &mut || Ok(()),
+        &mut Work::new(u64::MAX),
     )
     .unwrap();
     let resolution = resolutions.get(site).unwrap();
@@ -749,7 +751,7 @@ fn an_unknown_producer_at_a_waker_merge_keeps_the_call_unresolved() {
         &dwarf,
         &TypeFacts::default(),
         Some(&targets),
-        &mut || Ok(()),
+        &mut Work::new(u64::MAX),
     )
     .unwrap();
     assert!(resolutions.get(TEXT + 24).is_none());
@@ -775,7 +777,7 @@ fn a_proven_auipc_jalr_target_uses_its_noreturn_fact() {
         &dwarf,
         &TypeFacts::default(),
         Some(&targets),
-        &mut || Ok(()),
+        &mut Work::new(u64::MAX),
     )
     .unwrap();
     assert_eq!(
@@ -810,7 +812,7 @@ fn a_path_bypassing_auipc_does_not_prove_the_jalr_target_noreturn() {
         &dwarf,
         &TypeFacts::default(),
         Some(&targets),
-        &mut || Ok(()),
+        &mut Work::new(u64::MAX),
     )
     .unwrap();
     assert!(resolutions.get(TEXT + 12).is_none());
@@ -859,7 +861,7 @@ fn a_jump_table_edge_to_unimp_survives_noreturn_pruning() {
         &dwarf,
         &TypeFacts::default(),
         Some(&[TEXT; 4]),
-        &mut || Ok(()),
+        &mut Work::new(u64::MAX),
     )
     .unwrap();
     assert!(resolutions.get(TEXT + 8).is_none());
@@ -977,15 +979,21 @@ fn terminal_table_trap_allows_merged_waker_slots_one_and_two() {
     let table = [TEXT + 52, TEXT + 56, TEXT + 60, TEXT + 52];
     with_facts(&elf, |image| {
         for traps in [TrapSemantics::Unknown, TrapSemantics::Terminal] {
-            let analysis =
-                crate::analyze_with_traps(image, &[], &[], &dwarf, traps, &mut || Ok(()))?;
+            let analysis = crate::analyze_with_traps(
+                image,
+                &[],
+                &[],
+                &dwarf,
+                traps,
+                &mut Work::new(u64::MAX),
+            )?;
             let site = TEXT + 20;
             let resolutions = waker_resolutions(
                 &analysis,
                 &dwarf,
                 &TypeFacts::default(),
                 Some(&table),
-                &mut || Ok(()),
+                &mut Work::new(u64::MAX),
             )?;
             if traps == TrapSemantics::Terminal {
                 assert_eq!(
@@ -1084,11 +1092,17 @@ fn tail_merged_waker_calls_of_two_endings_stay_one_unresolved_site() {
     // The analyzer: the one vtable is found, and still no fact names the
     // merged call's callee.
     let table = census(&elf, &dwarf, &types, &analysis).unwrap().unwrap();
-    let mut resolutions =
-        waker_resolutions(&analysis, &dwarf, &types, Some(&table), &mut || Ok(())).unwrap();
+    let mut resolutions = waker_resolutions(
+        &analysis,
+        &dwarf,
+        &types,
+        Some(&table),
+        &mut Work::new(u64::MAX),
+    )
+    .unwrap();
     let pointers = with_facts(&elf, |image| {
-        let audit = audit_function_addresses(image, &analysis, &types, &mut || Ok(()))?;
-        crate::function_pointer_resolutions(&audit, &mut || Ok(()))
+        let audit = audit_function_addresses(image, &analysis, &types, &mut Work::new(u64::MAX))?;
+        crate::function_pointer_resolutions(&audit, &mut Work::new(u64::MAX))
     })
     .unwrap();
     resolutions.extend(pointers);

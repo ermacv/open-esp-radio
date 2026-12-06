@@ -59,7 +59,7 @@ impl LocationQueries {
 
     /// Sort the points and merge the windows in place; a union intersects a
     /// range exactly when one of its members does.
-    pub(crate) fn finish(&mut self, control: &mut dyn RunControl) -> Result<()> {
+    pub(crate) fn finish(&mut self, control: &mut Work) -> Result<()> {
         let charge = |count: usize| {
             (count as u64).saturating_mul(u64::from(usize::BITS - count.leading_zeros()))
         };
@@ -95,7 +95,7 @@ impl LocationQueries {
         for &(start, end) in windows {
             queries.window(start, end);
         }
-        queries.finish(&mut || Ok(())).unwrap();
+        queries.finish(&mut Work::new(u64::MAX)).unwrap();
         queries
     }
 
@@ -169,7 +169,7 @@ impl LocalLocations {
         owner: usize,
         ranges: &[(u32, u32)],
         queries: &LocationQueries,
-        control: &mut dyn RunControl,
+        control: &mut Work,
     ) -> Result<()> {
         let mut operations = expression.operations(encoding);
         let mut place = Place::Unknown;
@@ -280,7 +280,7 @@ impl<'f, 'q> LocationWalk<'f, 'q> {
         unit: &Unit<'d>,
         entry: &Entry<'d>,
         owner: usize,
-        control: &mut dyn RunControl,
+        control: &mut Work,
     ) -> Result<()> {
         let depth = entry.depth();
         self.scopes.retain(|(at, _)| *at < depth);

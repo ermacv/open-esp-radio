@@ -4,11 +4,11 @@ use oer_tools_analysis_riscv_model::*;
 use std::{cell::RefCell, ops::Range};
 
 pub(crate) struct Meter<'a> {
-    control: RefCell<&'a mut dyn RunControl>,
+    control: RefCell<&'a mut Work>,
     error: RefCell<Option<Error>>,
 }
 impl<'a> Meter<'a> {
-    pub fn new(control: &'a mut dyn RunControl) -> Self {
+    pub fn new(control: &'a mut Work) -> Self {
         Self {
             control: RefCell::new(control),
             error: RefCell::new(None),
@@ -32,7 +32,7 @@ impl<'a> Meter<'a> {
     pub fn set_position(&self, position: RunPosition) {
         self.control.borrow_mut().set_position(position);
     }
-    pub fn with_control<T>(&self, f: impl FnOnce(&mut dyn RunControl) -> Result<T>) -> Result<T> {
+    pub fn with_control<T>(&self, f: impl FnOnce(&mut Work) -> Result<T>) -> Result<T> {
         let result = f(&mut **self.control.borrow_mut());
         if let Err(error) = &result {
             *self.error.borrow_mut() = Some(error.clone());

@@ -46,7 +46,7 @@ pub trait JumpTableSource {
         &self,
         records: &[FunctionRecord],
         extent: CodeRange,
-        control: &mut dyn RunControl,
+        control: &mut Work,
     ) -> Result<ProvenTables<Self::Table>>;
 
     /// The jump the control-flow graph follows for `table`: its site and
@@ -58,7 +58,7 @@ pub trait JumpTableSource {
 pub(crate) struct Buffer<'a>(pub(crate) &'a mut Vec<FunctionRecord>);
 
 impl FunctionSink for Buffer<'_> {
-    fn record(&mut self, record: &FunctionRecord, control: &mut dyn RunControl) -> Result<()> {
+    fn record(&mut self, record: &FunctionRecord, control: &mut Work) -> Result<()> {
         control.checkpoint(1)?;
         self.0.push(record.clone());
         Ok(())
@@ -74,7 +74,7 @@ pub fn research_following_tables<S: JumpTableSource + ?Sized>(
     input: FunctionInput<'_>,
     source: &S,
     decoder: &dyn FunctionSemantics,
-    control: &mut dyn RunControl,
+    control: &mut Work,
     sink: &mut dyn FunctionSink,
     abi: Option<CallAbi>,
 ) -> Result<(AnalysisSummary, ProvenTables<S::Table>)> {
@@ -98,12 +98,12 @@ pub fn research_following_tables_with_options<S: JumpTableSource + ?Sized>(
     input: FunctionInput<'_>,
     source: &S,
     decoder: &dyn FunctionSemantics,
-    control: &mut dyn RunControl,
+    control: &mut Work,
     sink: &mut dyn FunctionSink,
     options: ResearchOptions,
 ) -> Result<(AnalysisSummary, ProvenTables<S::Table>)> {
     let known = input.jumps;
-    let pass = |jumps: &[KnownJump], control: &mut dyn RunControl, sink: &mut dyn FunctionSink| {
+    let pass = |jumps: &[KnownJump], control: &mut Work, sink: &mut dyn FunctionSink| {
         research_with_options(
             FunctionInput { jumps, ..input },
             decoder,

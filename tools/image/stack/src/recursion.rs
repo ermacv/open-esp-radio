@@ -207,12 +207,7 @@ impl Execution<'_, '_> {
             && self.index(target).is_none()
     }
 
-    fn effect(
-        &self,
-        state: &mut State,
-        operation: &Operation,
-        control: &mut dyn RunControl,
-    ) -> Result<bool> {
+    fn effect(&self, state: &mut State, operation: &Operation, control: &mut Work) -> Result<bool> {
         match operation.op {
             SemanticOp::Integer {
                 op,
@@ -302,12 +297,7 @@ impl Execution<'_, '_> {
 
     /// Collect all direct recursive callees, or prove that none is reached
     /// from `entry` when `terminal` is set.
-    fn run(
-        &self,
-        entry: State,
-        terminal: bool,
-        control: &mut dyn RunControl,
-    ) -> Result<Option<Vec<State>>> {
+    fn run(&self, entry: State, terminal: bool, control: &mut Work) -> Result<Option<Vec<State>>> {
         let mut pending = Vec::new();
         pending.push(Pending {
             at: 0,
@@ -470,7 +460,7 @@ pub(crate) fn terminal_callees(
     function: &Function,
     transfers: &[Transfer],
     jumps: &[(u32, Vec<u32>)],
-    control: &mut dyn RunControl,
+    control: &mut Work,
 ) -> Result<bool> {
     let mut self_sites = Vec::new();
     for transfer in transfers {

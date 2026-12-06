@@ -14,7 +14,7 @@
 //! library's own, which the working memory does not account.
 use crate::cha::{TypeFacts, TypeWalk};
 use oer_tools_analysis_elf::dwarf::{DebugSections, SliceReader, Symbolizer, gimli};
-use oer_tools_analysis_riscv_model::{CallBehavior, Callee, Error, ErrorCode, Result, RunControl};
+use oer_tools_analysis_riscv_model::{CallBehavior, Callee, Error, ErrorCode, Result, Work};
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
@@ -90,7 +90,7 @@ pub(crate) fn dwarf_error(error: gimli::Error) -> Error {
 /// and typed local pieces deliberately retain separate interpretation rules.
 pub(crate) fn next_operation<'d>(
     operations: &mut gimli::OperationIter<Reader<'d>>,
-    control: &mut dyn RunControl,
+    control: &mut Work,
 ) -> Result<Option<gimli::Operation<Reader<'d>>>> {
     let operation = operations.next().map_err(dwarf_error)?;
     if operation.is_some() {
@@ -161,7 +161,7 @@ pub(crate) fn origin_reference(unit: &Unit<'_>, entry: &Entry<'_>) -> Option<usi
 /// admitted in `keep`, which the caller holds while it keeps them. The
 /// PC-specific local/parameter locations are not read here: they need the
 /// instruction pass's [`LocationQueries`] ([`read_locations`]).
-pub fn read(elf: &Rc<[u8]>, control: &mut dyn RunControl) -> Result<(Dwarf, TypeFacts)> {
+pub fn read(elf: &Rc<[u8]>, control: &mut Work) -> Result<(Dwarf, TypeFacts)> {
     let file = oer_tools_analysis_elf::Elf::parse(elf).map_err(|_| invalid("invalid ELF"))?;
     let sections = DebugSections::load(&file).map_err(|error| invalid(error.to_string()))?;
     let dwarf = sections
@@ -221,7 +221,7 @@ pub fn read(elf: &Rc<[u8]>, control: &mut dyn RunControl) -> Result<(Dwarf, Type
 pub fn read_locations(
     types: &mut TypeFacts,
     queries: &LocationQueries,
-    control: &mut dyn RunControl,
+    control: &mut Work,
 ) -> Result<()> {
     if types.locations.is_some() {
         return Err(Error::new(
@@ -428,7 +428,7 @@ impl<'d> Returns<'d> {
 
     /// The copies of the subprograms a parameter of the type named `mark`
     /// marks, directly or along their origin chains.
-    fn marked(&mut self, mark: &str, control: &mut dyn RunControl) -> Result<Marked> {
+    fn marked(&mut self, mark: &str, control: &mut Work) -> Result<Marked> {
         for &(subprogram, parameter) in &self.parameters {
             control.checkpoint(1)?;
             if self.types.binary_search(&parameter).is_ok()
@@ -454,7 +454,7 @@ impl<'d> Returns<'d> {
 
     /// Whether the subprogram at `offset` or one along its origin chain is
     /// marked; a broken link or a cycle ends the chain unmarked.
-    fn chain_marked(&self, offset: usize, control: &mut dyn RunControl) -> Result<bool> {
+    fn chain_marked(&self, offset: usize, control: &mut Work) -> Result<bool> {
         let mut at = offset;
         for _ in 0..=self.subprograms.len() {
             control.checkpoint(1)?;
@@ -488,7 +488,7 @@ impl<'d> Returns<'d> {
     /// What the subprogram entry at `offset` returns: the first return type
     /// along its origin chain, or nothing where the chain ends in a typed
     /// unit without one.
-    fn resolve(&self, offset: usize, control: &mut dyn RunControl) -> Result<Return> {
+    fn resolve(&self, offset: usize, control: &mut Work) -> Result<Return> {
         let mut at = offset;
         // Stop at a reference to no subprogram, a broken link or a cycle.
         for _ in 0..=self.subprograms.len() {
@@ -522,7 +522,7 @@ impl<'d> Returns<'d> {
     /// DWARF 5 sections 2.13.2 and 3.3.8 allow declaration/origin facts
     /// to be omitted on a concrete subprogram. A present attribute wins;
     /// false or malformed flags never fall through to an inherited true.
-    fn resolve_noreturn(&self, offset: usize, control: &mut dyn RunControl) -> Result<bool> {
+    fn resolve_noreturn(&self, offset: usize, control: &mut Work) -> Result<bool> {
         let mut at = offset;
         for _ in 0..=self.subprograms.len() {
             control.checkpoint(1)?;
@@ -540,7 +540,7 @@ impl<'d> Returns<'d> {
         Ok(false)
     }
 
-    fn finish(self, out: &mut Dwarf, control: &mut dyn RunControl) -> Result<()> {
+    fn finish(self, out: &mut Dwarf, control: &mut Work) -> Result<()> {
         for &(low, offset) in &self.concrete {
             let proof = self.resolve_noreturn(offset, control)?;
             let proof = proof && out.noreturn.get(&low).copied().unwrap_or(true);
@@ -615,7 +615,7 @@ impl Copies {
         Ok(())
     }
 
-    fn resolve_origins(&mut self, control: &mut dyn RunControl) -> Result<()> {
+    fn resolve_origins(&mut self, control: &mut Work) -> Result<()> {
         for (_, origin) in &mut self.copies {
             // Stop at a named subprogram, a missing reference or a cycle.
             for _ in 0..=self.origins.len() {

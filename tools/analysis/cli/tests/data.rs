@@ -28,8 +28,9 @@ use object::{
     write::{Object, Symbol, SymbolSection},
 };
 use oer_tools_analysis_blobray_application::data::{DataExport, export};
-use oer_tools_analysis_blobray_application::in_process::{Executable, Limits};
+use oer_tools_analysis_blobray_application::in_process::Executable;
 use oer_tools_analysis_blobray_domain::*;
+use oer_tools_analysis_riscv_model::Work;
 use oer_tools_analysis_riscv_model::*;
 
 fn symbol(name: &[u8], section: SymbolSection, size: u64, kind: SymbolKind) -> Symbol {
@@ -94,7 +95,7 @@ fn data_object() -> Vec<u8> {
 fn objects(executable: &Executable) -> Vec<ObjectInventory> {
     oer_tools_analysis_blobray_application::captured::inventory(
         executable,
-        &mut Limits::new(DEFAULT_WORK_UNITS),
+        &mut Work::new(DEFAULT_WORK_UNITS),
     )
     .unwrap()
     .objects
@@ -114,7 +115,7 @@ fn named(object: &ObjectInventory, name: &[u8]) -> SymbolId {
 }
 
 fn read(request: &DataRequest, executables: &[Executable]) -> Result<DataExport> {
-    export(request, executables, &mut Limits::new(DEFAULT_WORK_UNITS))
+    export(request, executables, &mut Work::new(DEFAULT_WORK_UNITS))
 }
 
 #[test]

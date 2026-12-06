@@ -32,7 +32,7 @@ impl CallLinks {
         facts: &Facts<'_>,
         caller: &LibraryFunction,
         catalog: &Callees,
-        c: &mut dyn RunControl,
+        c: &mut Work,
     ) -> Result<Self> {
         let mut sites = callees::CallSites::new(facts);
         let mut links = Vec::new();

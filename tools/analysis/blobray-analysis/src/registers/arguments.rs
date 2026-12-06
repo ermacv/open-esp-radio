@@ -31,8 +31,7 @@ pub enum ArgumentSource {
     Entry(u8),
     MissingResult { site: u64, register: u8 },
 }
-type ObserveArgument<'v> =
-    dyn FnMut(ArgumentSource, &ReadUse, &mut dyn RunControl) -> Result<()> + 'v;
+type ObserveArgument<'v> = dyn FnMut(ArgumentSource, &ReadUse, &mut Work) -> Result<()> + 'v;
 
 /// A compact, owned recipe for the same CFG pass. Capture drops borrowed
 /// expression/address facts and keeps only lifted operations, stack/constant
@@ -46,7 +45,7 @@ impl ArgumentProgram {
     pub fn capture(
         facts: &Facts<'_>,
         decoder: &dyn FunctionSemantics,
-        c: &mut dyn RunControl,
+        c: &mut Work,
     ) -> Result<Self> {
         let mut evaluator = FlowEngine::<Reads>::new(facts);
         evaluator.prepare(decoder, &mut |_, _, _| Ok(false), c)?;
@@ -70,20 +69,24 @@ impl ArgumentProgram {
     pub fn summarize(
         self,
         calls: &dyn CallAt<'_>,
-        c: &mut dyn RunControl,
+        c: &mut Work,
     ) -> Result<SummaryOutcome<ArgumentSummary>> {
-        let mut work = self.work(c, false);
-        self.summarize_inner(calls, &mut work, None, false, u32::MAX)
+        let (limit, scope) = self.allowance(false);
+        c.within(limit, scope, Counted::Charges, |work| {
+            self.summarize_inner(calls, work, None, false, u32::MAX)
+        })
     }
 
     pub fn summarize_observed(
         self,
         calls: &dyn CallAt<'_>,
-        c: &mut dyn RunControl,
+        c: &mut Work,
         observe: &mut ObserveArgument<'_>,
     ) -> Result<SummaryOutcome<ArgumentSummary>> {
-        let mut work = self.work(c, false);
-        self.summarize_inner(calls, &mut work, Some(observe), false, u32::MAX)
+        let (limit, scope) = self.allowance(false);
+        c.within(limit, scope, Counted::Charges, |work| {
+            self.summarize_inner(calls, work, Some(observe), false, u32::MAX)
+        })
     }
 
     /// A separate bounded audit tracks only the invalid entry words and absent
@@ -91,33 +94,34 @@ impl ArgumentProgram {
     pub fn audit(
         self,
         calls: &dyn CallAt<'_>,
-        c: &mut dyn RunControl,
+        c: &mut Work,
         observe: &mut ObserveArgument<'_>,
         entry_registers: u32,
     ) -> Result<SummaryOutcome<ArgumentSummary>> {
-        let mut work = self.work(c, true);
-        self.summarize_inner(calls, &mut work, Some(observe), true, entry_registers)
+        let (limit, scope) = self.allowance(true);
+        c.within(limit, scope, Counted::Charges, |work| {
+            self.summarize_inner(calls, work, Some(observe), true, entry_registers)
+        })
     }
 
-    fn work<'c>(&self, c: &'c mut dyn RunControl, audit: bool) -> ReadWork<'c> {
+    /// The allowance of one summary or audit, taken from its caller's work:
+    /// its limit and the scope it names when it runs out.
+    fn allowance(&self, audit: bool) -> (u64, LocalBudgetScope) {
         let scope = if audit {
             LocalBudgetScope::SignatureAudit
         } else {
             LocalBudgetScope::ArgumentSummary
         };
-        let limit = LocalLimit::of(scope).limit(self.instructions.len() as u64);
-        ReadWork {
-            caller: c,
-            remaining: limit,
-            budget: LocalBudgetExceeded { limit, scope },
-            instruction_only: false,
-        }
+        (
+            LocalLimit::of(scope).limit(self.instructions.len() as u64),
+            scope,
+        )
     }
 
     fn summarize_inner(
         self,
         calls: &dyn CallAt<'_>,
-        work: &mut ReadWork<'_>,
+        work: &mut Work,
         mut observe: Option<&mut ObserveArgument<'_>>,
         audit_results: bool,
         entry_registers: u32,
@@ -125,7 +129,8 @@ impl ArgumentProgram {
         if self.instructions.is_empty() {
             return Ok(SummaryOutcome::NoProof);
         }
-        let facts = Facts::new(&[], work.caller)?;
+        // Reading the facts is the operation's work, outside this allowance.
+        let facts = work.outside(|operation| Facts::new(&[], operation))?;
         let mut evaluator = FlowEngine::<Reads>::new(&facts);
         evaluator.summary_mode = true;
         evaluator.audit_results = audit_results;
@@ -237,16 +242,14 @@ mod tests {
                 program.instructions.push(instruction);
             }
             for audit in [false, true] {
-                let mut control = || Ok(());
-                let work = program.work(&mut control, audit);
+                let (limit, scope) = program.allowance(audit);
                 let formula = report
                     .limits
                     .local
                     .iter()
-                    .find(|limit| limit.scope == work.budget.scope)
+                    .find(|limit| limit.scope == scope)
                     .expect("reported budget");
-                assert_eq!(work.budget.limit, formula.limit(instructions as u64));
-                assert_eq!(work.remaining, work.budget.limit);
+                assert_eq!(limit, formula.limit(instructions as u64));
             }
         }
     }
@@ -278,7 +281,7 @@ mod tests {
     #[test]
     fn return_contract_keeps_positions_without_consuming_entry_bits() {
         let SummaryOutcome::Available(summary) = returning()
-            .summarize(&|_| None, &mut || Ok(()))
+            .summarize(&|_| None, &mut Work::new(u64::MAX))
             .expect("summary")
         else {
             panic!("complete summary")
@@ -295,25 +298,12 @@ mod tests {
 
     #[test]
     fn a_failed_summary_s_work_releases_the_recipe() {
-        let mut calls = 0;
         let result = returning()
-            .summarize(&|_| None, &mut || {
-                calls += 1;
-                if calls > 3 {
-                    Err(Error::new(ErrorCode::ResourceLimited, "fixture work limit"))
-                } else {
-                    Ok(())
-                }
-            })
+            .summarize(&|_| None, &mut Work::new(3))
             .expect_err("operation failure");
-        assert_eq!(
-            result,
-            Error::new(ErrorCode::ResourceLimited, "fixture work limit")
-        );
+        assert_eq!(result.code, ErrorCode::ResourceLimited);
         let error = returning()
-            .summarize(&|_| None, &mut || {
-                Err(Error::new(ErrorCode::ResourceLimited, "cancelled"))
-            })
+            .summarize(&|_| None, &mut crate::exhausted())
             .expect_err("cancellation propagates");
         assert_eq!(error.code, ErrorCode::ResourceLimited);
     }
@@ -321,12 +311,13 @@ mod tests {
     fn local_summary_and_audit_exhaustion_are_distinct_from_no_proof() {
         for audit in [false, true] {
             let program = returning();
-            let mut caller = || Ok(());
-            let mut work = program.work(&mut caller, audit);
-            work.remaining = 1;
-            let reason = work.budget;
-            let outcome = program
-                .summarize_inner(&|_| None, &mut work, None, audit, u32::MAX)
+            let mut caller = Work::new(u64::MAX);
+            let (_, scope) = program.allowance(audit);
+            let reason = LocalBudgetExceeded { limit: 1, scope };
+            let outcome = caller
+                .within(1, scope, Counted::Charges, |work| {
+                    program.summarize_inner(&|_| None, work, None, audit, u32::MAX)
+                })
                 .expect("local degradation");
             assert_eq!(
                 outcome.status(),
@@ -347,7 +338,7 @@ mod tests {
         };
         assert_eq!(
             empty
-                .summarize(&|_| None, &mut || Ok(()))
+                .summarize(&|_| None, &mut Work::new(u64::MAX))
                 .expect("empty recipe")
                 .status(),
             SummaryOutcome::NoProof
@@ -356,28 +347,18 @@ mod tests {
 
     #[test]
     fn parent_failures_inside_summary_and_audit_are_unchanged() {
-        for expected in [
-            Error::new(ErrorCode::ResourceLimited, "work units exhausted"),
-            Error::new(ErrorCode::Invariant, "invariant fixture"),
-        ] {
-            for audit in [false, true] {
-                let mut checkpoints = 0;
-                let mut c = || {
-                    checkpoints += 1;
-                    if checkpoints > 3 {
-                        Err(expected.clone())
-                    } else {
-                        Ok(())
-                    }
-                };
-                let program = returning();
-                let result = if audit {
-                    program.audit(&|_| None, &mut c, &mut |_, _, _| Ok(()), u32::MAX)
-                } else {
-                    program.summarize(&|_| None, &mut c)
-                };
-                assert_eq!(result.expect_err("parent failure"), expected);
-            }
+        for audit in [false, true] {
+            let mut c = Work::new(3);
+            let program = returning();
+            let result = if audit {
+                program.audit(&|_| None, &mut c, &mut |_, _, _| Ok(()), u32::MAX)
+            } else {
+                program.summarize(&|_| None, &mut c)
+            };
+            assert_eq!(
+                result.expect_err("parent failure").code,
+                ErrorCode::ResourceLimited
+            );
         }
     }
 }

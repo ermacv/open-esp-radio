@@ -39,7 +39,7 @@ pub(super) fn prove(
     operations: &[Operation],
     states: &[Option<State>],
     isa: &dyn FunctionSemantics,
-    c: &mut dyn RunControl,
+    c: &mut Work,
 ) -> Result<Option<Bound>> {
     let SemanticOp::Memory {
         kind: MemoryKind::Store,

@@ -19,7 +19,7 @@ impl FunctionDecoder for Isa {
         raw: &FunctionRelocation,
         _: &[FunctionRelocation],
         _: u32,
-        _: &mut dyn RunControl,
+        _: &mut Work,
     ) -> Result<NormalizedReference> {
         Ok(NormalizedReference {
             kind: ReferenceKind::Branch,
@@ -49,7 +49,7 @@ impl CallBehavior for Proof {
 #[derive(Default)]
 struct Records(Vec<FunctionRecord>);
 impl FunctionSink for Records {
-    fn record(&mut self, record: &FunctionRecord, _: &mut dyn RunControl) -> Result<()> {
+    fn record(&mut self, record: &FunctionRecord, _: &mut Work) -> Result<()> {
         self.0.push(record.clone());
         Ok(())
     }
@@ -92,7 +92,7 @@ fn an_object_call_uses_explicit_behavior_independently_of_unknown_result_values(
                 target: target.clone(),
             })
             .collect();
-        let references = PreparedReferences::new(&raw, 1, &Isa, &mut || Ok(())).unwrap();
+        let references = PreparedReferences::new(&raw, 1, &Isa, &mut Work::new(u64::MAX)).unwrap();
         let mut records = Records::default();
         let summary = analyze(
             FunctionInput {
@@ -111,7 +111,7 @@ fn an_object_call_uses_explicit_behavior_independently_of_unknown_result_values(
                 call_behavior: &Proof(proof),
             },
             &Isa,
-            &mut || Ok(()),
+            &mut Work::new(u64::MAX),
             &mut records,
         )
         .unwrap();

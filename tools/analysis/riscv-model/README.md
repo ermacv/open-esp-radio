@@ -7,9 +7,12 @@ Blobray share. It has no internal dependency, no filesystem access and no ISA.
 [Identity types](src/lib.rs) retain content (`ArtifactId`), object and symbol
 identities, and the shared `Error`, `ErrorCode` and `Result`.
 
-[Resource ports](src/resources.rs) define `RunControl` with its run position
-and phase, work policy 1 and the default work limit (`DEFAULT_WORK_UNITS`). The application supplies the control; domain values
-enforce nothing.
+[Resource ports](src/resources.rs) define `Work`, one concrete type passed
+by `&mut`: what was spent, the limit and the run position with its phase,
+and the allowances of the functions inside it (`Work::within`, which charge
+their caller; `Work::outside` for work that is the operation's alone). Work
+policy 1 and the default work limit (`DEFAULT_WORK_UNITS`) live there. The
+application makes the `Work`; domain values enforce nothing.
 
 [Function values](src/function.rs) define physical symbol selectors, extents,
 address spaces, per-obligation coverage and the `FunctionDecoder` /
@@ -52,7 +55,7 @@ table holds, given its base (an object's symbol or an image address) and,
 when a bounds check states it, its entry count: the entries in index order
 (`TableWords`, with a `TableSource`
 of `Labelled`, `DataObject` or `Bound`) and charged to its
-`RunControl`. A build's facts implement it, as `ImageMemory` answers
+`Work`. A build's facts implement it, as `ImageMemory` answers
 constants; `NoTables` is a build whose facts hold no table. The value
 analysis locates tables for it with `FunctionRecord::Dispatch`: a jump
 through `load4[base + (index << scale) + displacement]` whose load, addition and scaling
@@ -62,7 +65,7 @@ its unique predecessor chain computes, from a constant, image-address or symbol 
 records and builds expression, symbol-reference, call-input and transfer indexes. Exact callsite offsets and original
 record positions are retained; absent facts stay absent. Construction, indexed
 expression/reference/callsite queries and memory-access visits charge the same
-`RunControl`. Blobray's canonical evaluators retain a borrowed constant-time
+`Work`. Blobray's canonical evaluators retain a borrowed constant-time
 operand primitive, `value_expression`, within their own metered traversals.
 
 `RecordPolicy::Canonical` requires sequential expression IDs in definition order

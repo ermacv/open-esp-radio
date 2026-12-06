@@ -6,10 +6,12 @@ Bound an operation's work and the tool's heap, and read their failures.
 
 ## Cooperative control and failure diagnostics
 
-Every operation runs in its caller's process and charges one `RunControl` the
-caller supplies. `oer_tools_analysis_blobray_application::in_process::Limits::new(max_work_units)`
-is the control the CLI uses: it counts work units against their limit on every
-checkpoint and keeps the run position a failure reports. It reads no clock: a
+Every operation runs in its caller's process and charges the one
+`oer_tools_analysis_riscv_model::Work` the caller supplies, made by
+`Work::new(max_work_units)`: it counts work units against their limit on
+every checkpoint and keeps the run position a failure reports. A function's
+local allowance is taken from it and charges it too; its refusal names the
+allowance's limit and scope. It reads no clock: a
 caller that gives up after a time ends the process. The CLI exposes
 `--max-work-units` (default 1,000,000,000). `--analysis-profile` selects
 `blobray-cli` (the default) or `signature-corpus` (1,000,000,000 work

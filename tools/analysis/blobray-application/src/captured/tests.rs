@@ -44,46 +44,10 @@ fn archive() -> Executable {
     Executable::new(bytes)
 }
 
-/// A control that fails with `code` at its `at`-th checkpoint inside the
-/// container and object parse (the phases `Members`, `ReadCaptured` and
-/// `Elf`), and counts those checkpoints.
-struct Fault {
-    code: ErrorCode,
-    at: u64,
-    seen: u64,
-    position: RunPosition,
-}
-impl RunControl for Fault {
-    fn checkpoint(&mut self, _: u64) -> Result<()> {
-        if !matches!(
-            self.position.phase,
-            RunPhase::Members | RunPhase::ReadCaptured | RunPhase::Elf
-        ) {
-            return Ok(());
-        }
-        self.seen += 1;
-        if self.seen == self.at {
-            return Err(Error::new(self.code, "injected fault"));
-        }
-        Ok(())
-    }
-    fn position(&self) -> RunPosition {
-        self.position
-    }
-    fn set_position(&mut self, position: RunPosition) {
-        self.position = position;
-    }
-}
-
-/// The analysis with `code` injected at the `at`-th parse checkpoint: its
-/// result and the gaps it reported.
-fn analyze(code: ErrorCode, at: u64) -> Run {
-    let mut control = Fault {
-        code,
-        at,
-        seen: 0,
-        position: RunPosition::default(),
-    };
+/// The analysis within a work limit of `limit`: its result, the gaps it
+/// reported and the work it spent.
+fn analyze(limit: u64) -> Run {
+    let mut control = Work::new(limit);
     let mut gaps = 0;
     let result = analyze_library(
         &[archive()],
@@ -98,36 +62,24 @@ fn analyze(code: ErrorCode, at: u64) -> Run {
         },
     )
     .map(|_| ());
-    Run(result, gaps, control.seen)
+    Run(result, gaps, control.spent())
 }
 
-/// A run's result, its gaps and its parse checkpoints.
+/// A run's result, its gaps and the work it spent.
 struct Run(Result<()>, u64, u64);
 
 #[test]
-fn a_tool_fault_inside_the_member_parse_is_never_an_input_gap() {
-    let Run(result, gaps, parse) = analyze(ErrorCode::Invariant, 0);
-    result.expect("no fault injected");
+fn a_cut_inside_the_member_parse_is_never_an_input_gap() {
+    let Run(result, gaps, spent) = analyze(u64::MAX);
+    result.expect("within its work");
     assert_eq!(gaps, 0);
-    assert!(parse > 2, "the parse has checkpoints to fail at");
-    let mut converted = 0;
-    for at in 1..=parse {
-        let Run(result, gaps, _) = analyze(ErrorCode::Invariant, at);
+    for limit in 0..spent {
+        let Run(result, gaps, _) = analyze(limit);
         assert_eq!(
             result.map_err(|error| error.code),
-            Err(ErrorCode::Invariant),
-            "a tool fault at parse checkpoint {at} fails the operation"
+            Err(ErrorCode::ResourceLimited),
+            "a cut at {limit} units fails the operation"
         );
-        assert_eq!(gaps, 0, "no gap for a tool fault at checkpoint {at}");
-        // The same place failing as the input does is a gap of that input
-        // wherever the container's framing turns it into one.
-        let Run(result, gaps, _) = analyze(ErrorCode::Integrity, at);
-        if result.is_ok() && gaps > 0 {
-            converted += 1;
-        }
+        assert_eq!(gaps, 0, "no gap for a cut at {limit} units");
     }
-    assert!(
-        converted > 0,
-        "some parse checkpoint reports an input fault as a gap"
-    );
 }

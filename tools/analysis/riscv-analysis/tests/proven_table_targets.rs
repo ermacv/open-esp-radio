@@ -23,7 +23,7 @@ const INDICES: [u32; 8] = [0, 1, 2, 3, 4, 5, 254, 255];
 struct Records(Vec<FunctionRecord>);
 
 impl FunctionSink for Records {
-    fn record(&mut self, record: &FunctionRecord, _: &mut dyn RunControl) -> Result<()> {
+    fn record(&mut self, record: &FunctionRecord, _: &mut Work) -> Result<()> {
         self.0.push(record.clone());
         Ok(())
     }
@@ -73,7 +73,7 @@ impl FunctionDecoder for Fixture {
         _: &FunctionRelocation,
         _: &[FunctionRelocation],
         _: u32,
-        _: &mut dyn RunControl,
+        _: &mut Work,
     ) -> Result<NormalizedReference> {
         unreachable!("fixture has no relocations")
     }
@@ -138,12 +138,7 @@ impl FunctionSemantics for Fixture {
 }
 
 impl ImageMemory for Fixture {
-    fn read_constant(
-        &self,
-        address: u32,
-        bytes: &mut [u8],
-        _: &mut dyn RunControl,
-    ) -> Result<bool> {
+    fn read_constant(&self, address: u32, bytes: &mut [u8], _: &mut Work) -> Result<bool> {
         let Some(index) = address.checked_sub(TABLE).filter(|offset| offset % 4 == 0) else {
             return Ok(false);
         };
@@ -176,7 +171,7 @@ impl TableEntries for Fixture {
         base: &AbstractValue,
         count: Option<u32>,
         _: u32,
-        control: &mut dyn RunControl,
+        control: &mut Work,
     ) -> Result<Option<TableWords>> {
         if *base != (AbstractValue::Constant { value: TABLE }) || count != Some(6) {
             return Ok(None);
@@ -219,16 +214,20 @@ fn proven_table_edges_replace_unfiltered_value_targets() {
                 section: 1,
             },
             &fixture,
-            &mut || Ok(()),
+            &mut Work::new(u64::MAX),
             &mut records,
             None,
         )
         .expect("table research");
-        let facts = FunctionIndex::new(&records.0, RecordPolicy::Canonical, &mut || Ok(()))
-            .expect("canonical dispatch facts");
+        let facts = FunctionIndex::new(
+            &records.0,
+            RecordPolicy::Canonical,
+            &mut Work::new(u64::MAX),
+        )
+        .expect("canonical dispatch facts");
         assert!(
             facts
-                .call_inputs(SITE, &mut || Ok(()))
+                .call_inputs(SITE, &mut Work::new(u64::MAX))
                 .expect("pre-jump inputs")
                 .is_some(),
             "retain the registers needed to revalidate the dispatch"

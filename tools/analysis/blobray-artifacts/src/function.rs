@@ -68,8 +68,8 @@ pub fn with_prepared_object<T>(
     source: &dyn ByteSource,
     payload: &ArtifactId,
     read_only: &[ReadOnlyWindow],
-    control: &mut dyn RunControl,
-    consume: impl FnOnce(&mut PreparedObject<'_>, &mut dyn RunControl) -> Result<T>,
+    control: &mut Work,
+    consume: impl FnOnce(&mut PreparedObject<'_>, &mut Work) -> Result<T>,
 ) -> Result<std::result::Result<T, OutsideProfile>> {
     control.phase(RunPhase::PrepareObject)?;
     // Lossless on the 64-bit host (the `compile_error!` above).
@@ -89,7 +89,7 @@ pub fn prepare_captured<'a>(
     bytes: &'a [u8],
     payload: &ArtifactId,
     read_only: &[ReadOnlyWindow],
-    control: &mut dyn RunControl,
+    control: &mut Work,
 ) -> Result<std::result::Result<PreparedObject<'a>, OutsideProfile>> {
     control.phase(RunPhase::PrepareObject)?;
     let actual = ArtifactId::of_bytes_controlled(bytes, control)?;
@@ -167,12 +167,7 @@ pub fn prepare_captured<'a>(
 }
 impl<'data> PreparedObject<'data> {
     /// Exact executable bytes for an ISA consumer; no instruction semantics here.
-    pub fn executable_bytes(
-        &self,
-        address: u32,
-        length: u8,
-        c: &mut dyn RunControl,
-    ) -> Result<&[u8]> {
+    pub fn executable_bytes(&self, address: u32, length: u8, c: &mut Work) -> Result<&[u8]> {
         self.image
             .as_ref()
             .ok_or_else(|| invalid("executable bytes require a linked image"))?
@@ -215,7 +210,7 @@ impl<'data> PreparedObject<'data> {
         &mut self,
         section_index: object::SectionIndex,
         occurrence: &ObjectId,
-        control: &mut dyn RunControl,
+        control: &mut Work,
     ) -> Result<std::result::Result<(), FunctionBlock>> {
         let file = &self.file;
         let section = file.section_by_index(section_index).map_err(parse)?;
@@ -412,8 +407,8 @@ impl<'data> PreparedObject<'data> {
     pub fn with_function<T>(
         &mut self,
         symbol: &SymbolId,
-        control: &mut dyn RunControl,
-        consume: impl FnOnce(FunctionView<'_>, &mut dyn RunControl) -> Result<T>,
+        control: &mut Work,
+        consume: impl FnOnce(FunctionView<'_>, &mut Work) -> Result<T>,
     ) -> Result<std::result::Result<T, FunctionBlock>> {
         let occurrence = &symbol.object;
         // INVARIANT: a prepared object serves the functions of the one

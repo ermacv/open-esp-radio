@@ -23,13 +23,14 @@
 #[allow(dead_code)]
 mod support;
 use oer_tools_analysis_blobray_application::captured::inventory;
-use oer_tools_analysis_blobray_application::in_process::{Executable, Limits};
+use oer_tools_analysis_blobray_application::in_process::Executable;
 use oer_tools_analysis_blobray_domain::*;
+use oer_tools_analysis_riscv_model::Work;
 use oer_tools_analysis_riscv_model::*;
 
 fn inventory_of(bytes: Vec<u8>) -> (Executable, ArtifactInventory) {
     let executable = Executable::new(bytes);
-    let mut control = Limits::new(DEFAULT_WORK_UNITS);
+    let mut control = Work::new(DEFAULT_WORK_UNITS);
     let inventory = inventory(&executable, &mut control).unwrap();
     (executable, inventory)
 }
@@ -138,7 +139,7 @@ fn thin_members_and_broken_framing_stay_visible_as_incomplete() {
 #[test]
 fn exhausted_budgets_fail_the_inventory() {
     let executable = Executable::new(support::archive(&[(b"a.o", &support::elf())], false));
-    let mut control = Limits::new(1);
+    let mut control = Work::new(1);
     let error = inventory(&executable, &mut control).unwrap_err();
     assert_eq!(error.code, ErrorCode::ResourceLimited);
 }

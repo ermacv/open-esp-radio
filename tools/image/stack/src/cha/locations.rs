@@ -29,7 +29,7 @@ impl Locations {
         pc: u32,
         base: u8,
         displacement: i32,
-        control: &mut dyn RunControl,
+        control: &mut Work,
     ) -> Result<BTreeSet<Field>> {
         let mut fields = BTreeSet::new();
         let Some(debug) = types.locations.as_ref() else {
@@ -96,7 +96,7 @@ impl Locations {
         pc: u32,
         base: u8,
         displacement: i32,
-        control: &mut dyn RunControl,
+        control: &mut Work,
     ) -> Result<Option<Field>> {
         let found = self.fields(types, pc, base, displacement, control)?;
         Ok(if found.len() == 1 {
@@ -109,7 +109,7 @@ impl Locations {
     pub(super) fn read_aliases(
         &mut self,
         image: &ImageFacts<'_>,
-        control: &mut dyn RunControl,
+        control: &mut Work,
     ) -> Result<()> {
         let identity = || std::array::from_fn::<_, 32, _>(|register| 1_u32 << register);
         for function in image.functions() {

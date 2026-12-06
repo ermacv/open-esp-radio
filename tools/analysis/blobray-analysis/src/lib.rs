@@ -57,3 +57,11 @@
 )]
 pub mod navigation;
 pub mod registers;
+
+/// Work whose limit is already passed: every checkpoint refuses.
+#[cfg(test)]
+fn exhausted() -> oer_tools_analysis_riscv_model::Work {
+    let mut work = oer_tools_analysis_riscv_model::Work::new(0);
+    work.checkpoint(1).expect_err("the limit is passed");
+    work
+}

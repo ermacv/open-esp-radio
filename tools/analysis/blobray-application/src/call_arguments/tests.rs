@@ -1,3 +1,4 @@
+use oer_tools_analysis_riscv_model::Work;
 use std::sync::Arc;
 
 use oer_tools_analysis_riscv_model::{
@@ -314,7 +315,7 @@ fn call_sites(
     let facts = oer_tools_analysis_riscv_model::FunctionIndex::new(
         records,
         oer_tools_analysis_riscv_model::RecordPolicy::Dictionary,
-        &mut || Ok(()),
+        &mut Work::new(u64::MAX),
     )
     .expect("navigation fixture should succeed");
     let entries = image
@@ -326,14 +327,14 @@ fn call_sites(
             input: 0,
             name: name.as_bytes().to_vec(),
         });
-    let targets_index = crate::references::Targets::new(entries, &mut || Ok(())).unwrap();
-    super::call_sites(&facts, targets, &targets_index, &mut || Ok(()))
+    let targets_index = crate::references::Targets::new(entries, &mut Work::new(u64::MAX)).unwrap();
+    super::call_sites(&facts, targets, &targets_index, &mut Work::new(u64::MAX))
         .expect("navigation fixture should succeed")
 }
 
 #[test]
 fn call_argument_lookup_errors_reach_the_caller_after_any_checkpoint() {
-    use oer_tools_analysis_riscv_model::{Error, ErrorCode, FunctionIndex, RecordPolicy};
+    use oer_tools_analysis_riscv_model::{ErrorCode, FunctionIndex, RecordPolicy};
     let records = [
         reference(0, "callee", 1, ReferenceKind::Call),
         inputs(
@@ -348,37 +349,21 @@ fn call_argument_lookup_errors_reach_the_caller_after_any_checkpoint() {
         ),
         reference(0, "data", 2, ReferenceKind::Address),
     ];
-    let facts = FunctionIndex::new(&records, RecordPolicy::Dictionary, &mut || Ok(()))
+    let facts = FunctionIndex::new(&records, RecordPolicy::Dictionary, &mut Work::new(u64::MAX))
         .expect("navigation fixture should succeed");
     let targets = ["callee".into()];
-    let targets_index = crate::references::Targets::new([], &mut || Ok(())).unwrap();
-    let mut checkpoints = 0;
+    let targets_index = crate::references::Targets::new([], &mut Work::new(u64::MAX)).unwrap();
+    let mut measured = Work::new(u64::MAX);
     assert_eq!(
-        super::call_sites(&facts, &targets, &targets_index, &mut || {
-            checkpoints += 1;
-            Ok(())
-        })
-        .expect("navigation fixture should succeed")
-        .len(),
+        super::call_sites(&facts, &targets, &targets_index, &mut measured)
+            .expect("navigation fixture should succeed")
+            .len(),
         1
     );
-    for fail_at in 0..checkpoints {
-        for code in [
-            ErrorCode::Invariant,
-            ErrorCode::ResourceLimited,
-            ErrorCode::Integrity,
-        ] {
-            let mut remaining = fail_at;
-            let error = super::call_sites(&facts, &targets, &targets_index, &mut || {
-                if remaining == 0 {
-                    return Err(Error::new(code, "stop"));
-                }
-                remaining -= 1;
-                Ok(())
-            })
-            .unwrap_err();
-            assert_eq!(error, Error::new(code, "stop"));
-        }
+    for limit in 0..measured.spent() {
+        let error =
+            super::call_sites(&facts, &targets, &targets_index, &mut Work::new(limit)).unwrap_err();
+        assert_eq!(error.code, ErrorCode::ResourceLimited);
     }
     drop(facts);
 }

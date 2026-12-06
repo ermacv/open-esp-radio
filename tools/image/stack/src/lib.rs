@@ -106,7 +106,7 @@ mod waker_locations;
 mod wakers;
 
 use oer_tools_analysis_riscv_model::{
-    CallBehavior, CodeRange, Error, ErrorCode, FunctionRecord, JumpDispatch, Result, RunControl,
+    CallBehavior, CodeRange, Error, ErrorCode, FunctionRecord, JumpDispatch, Result, Work,
 };
 use oer_tools_analysis_riscv_program::facts::ImageFacts;
 use std::collections::{BTreeMap, BTreeSet};
@@ -149,7 +149,7 @@ pub fn image_resolutions(
     analysis: &Analysis,
     dwarf: &Dwarf,
     types: &TypeFacts,
-    control: &mut dyn RunControl,
+    control: &mut Work,
 ) -> Result<Resolutions> {
     let vtable = waker_vtable(image, dwarf, types, analysis, control)?;
     let mut resolutions = waker_resolutions(analysis, dwarf, types, vtable.as_ref(), control)?;
@@ -497,7 +497,7 @@ pub fn analyze(
     companions: &[&ImageFacts<'_>],
     summaries: &[Summary],
     call_behavior: &dyn CallBehavior,
-    control: &mut dyn RunControl,
+    control: &mut Work,
 ) -> Result<Analysis> {
     analyze_with_traps(
         image,
@@ -524,7 +524,7 @@ pub fn analyze_with_traps(
     summaries: &[Summary],
     call_behavior: &dyn CallBehavior,
     traps: TrapSemantics,
-    control: &mut dyn RunControl,
+    control: &mut Work,
 ) -> Result<Analysis> {
     let mut analysis = Analysis {
         traps,
@@ -572,7 +572,7 @@ fn analyze_one(
     elf: &ImageFacts<'_>,
     call_behavior: &dyn CallBehavior,
     traps: TrapSemantics,
-    control: &mut dyn RunControl,
+    control: &mut Work,
 ) -> Result<Analysis> {
     let sizes = image::stack_sizes(elf, control)?;
     let functions = image::observing(elf, call_behavior, traps, control, |observe, control| {
@@ -611,7 +611,7 @@ fn table_entries(
     elf: &ImageFacts<'_>,
     transfer: &Transfer,
     registers: Option<&[Option<u32>; 32]>,
-    control: &mut dyn RunControl,
+    control: &mut Work,
 ) -> Result<Option<Vec<u32>>> {
     let Some(address) = table_base(transfer, registers) else {
         return Ok(None);
@@ -651,7 +651,7 @@ pub fn inspect_function(
     function: &Function,
     call_behavior: &dyn CallBehavior,
     options: oer_tools_analysis_riscv_analysis::ResearchOptions,
-    control: &mut dyn RunControl,
+    control: &mut Work,
     sink: &mut dyn oer_tools_analysis_riscv_model::FunctionSink,
 ) -> Result<()> {
     inspect_function_as(
@@ -676,7 +676,7 @@ fn inspect_function_as(
     extra: &[KnownJump],
     decoder: &dyn oer_tools_analysis_riscv_model::FunctionSemantics,
     traps: TrapSemantics,
-    control: &mut dyn RunControl,
+    control: &mut Work,
     sink: &mut dyn oer_tools_analysis_riscv_model::FunctionSink,
 ) -> Result<()> {
     use oer_tools_analysis_riscv_analysis::{
@@ -746,7 +746,7 @@ impl JumpTableSource for DispatchTables<'_> {
         &self,
         records: &[FunctionRecord],
         extent: CodeRange,
-        control: &mut dyn RunControl,
+        control: &mut Work,
     ) -> Result<ProvenTables<JumpDispatch>> {
         let mut found = self.recognized.tables(records, extent, control)?;
         found
@@ -769,7 +769,7 @@ fn function_facts(
     function: Function,
     sizes: &BTreeMap<u32, u64>,
     observe: &mut image::Observe<'_>,
-    control: &mut dyn RunControl,
+    control: &mut Work,
 ) -> Result<FunctionFacts> {
     control.checkpoint(u64::from(function.size))?;
     let swept = sweep::transfers(elf, &function, control)?;
@@ -1285,3 +1285,11 @@ impl Walk<'_> {
 
 #[cfg(test)]
 mod tests;
+
+/// Work whose limit is already passed: every checkpoint refuses.
+#[cfg(test)]
+fn exhausted() -> Work {
+    let mut work = Work::new(0);
+    work.checkpoint(1).expect_err("the limit is passed");
+    work
+}
