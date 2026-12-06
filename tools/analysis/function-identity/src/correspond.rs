@@ -66,7 +66,7 @@ use serde::{Deserialize, Serialize};
 use crate::fingerprint::{Function, similarity_ppm};
 
 /// A function with its four-instruction shingles.
-type Shingled<'a, T> = (Node<'a, T>, BTreeSet<u64>);
+type Shingled<'a, T> = (Node<'a, T>, Vec<u64>);
 
 /// Candidates kept after the shingle prefilter.
 const PREFILTER_CANDIDATES: usize = 6;
@@ -1172,13 +1172,37 @@ fn comparable(left: usize, right: usize) -> bool {
         .is_some_and(|limit| large <= limit)
 }
 
-fn jaccard_ppm(left: &BTreeSet<u64>, right: &BTreeSet<u64>) -> u64 {
+/// The share of two sets, each in ascending order and each value once (as
+/// [`Function::shingles`] gives them), counted in one pass of a merge.
+fn jaccard_ppm(left: &[u64], right: &[u64]) -> u64 {
+    let (mut l, mut r) = (left.iter().peekable(), right.iter().peekable());
+    let mut shared = 0usize;
+    while let (Some(a), Some(b)) = (l.peek(), r.peek()) {
+        match a.cmp(b) {
+            Ordering::Less => {
+                l.next();
+            }
+            Ordering::Greater => {
+                r.next();
+            }
+            Ordering::Equal => {
+                shared = shared.saturating_add(1);
+                l.next();
+                r.next();
+            }
+        }
+    }
+    // The union is both less what they share.
+    let union = left
+        .len()
+        .saturating_add(right.len())
+        .saturating_sub(shared);
     // In a width that holds the product. Two empty sets have no quotient,
     // and share nothing.
     let wide = |count: usize| u128::try_from(count).ok();
-    wide(left.intersection(right).count())
+    wide(shared)
         .and_then(|shared| shared.checked_mul(1_000_000))
-        .zip(wide(left.union(right).count()))
+        .zip(wide(union))
         .and_then(|(shared, union)| shared.checked_div(union))
         .and_then(|ppm| u64::try_from(ppm).ok())
         .unwrap_or(0)
@@ -2038,26 +2062,19 @@ mod tests {
 
     #[test]
     fn the_shared_part_of_two_sets_is_held_in_parts_per_million() {
-        let set = |tokens: &[u64]| tokens.iter().copied().collect::<BTreeSet<u64>>();
         for (left, right, expected) in [
             (&[1, 2, 3][..], &[2, 3, 4][..], 500_000),
             (&[1, 2, 3], &[1, 2, 3], 1_000_000),
             (&[1, 2, 3], &[3], 333_333),
             (&[1, 2], &[3, 4], 0),
+            // Interleaved, of two lengths: 3 and 7 shared of 7.
+            (&[1, 3, 5, 7], &[2, 3, 4, 7, 9], 285_714),
             (&[1], &[], 0),
             // Nothing to compare.
             (&[], &[], 0),
         ] {
-            assert_eq!(
-                jaccard_ppm(&set(left), &set(right)),
-                expected,
-                "{left:?} {right:?}"
-            );
-            assert_eq!(
-                jaccard_ppm(&set(right), &set(left)),
-                expected,
-                "{right:?} {left:?}"
-            );
+            assert_eq!(jaccard_ppm(left, right), expected, "{left:?} {right:?}");
+            assert_eq!(jaccard_ppm(right, left), expected, "{right:?} {left:?}");
         }
     }
 

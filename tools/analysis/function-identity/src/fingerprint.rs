@@ -101,9 +101,11 @@ impl Function {
         }
     }
 
-    /// Hashed runs of instruction tokens, a cheap similarity prefilter.
-    pub fn shingles(&self) -> BTreeSet<u64> {
-        self.tokens
+    /// Hashed runs of instruction tokens, a cheap similarity prefilter: in
+    /// ascending order, each once.
+    pub fn shingles(&self) -> Vec<u64> {
+        let mut shingles: Vec<u64> = self
+            .tokens
             .windows(SHINGLE)
             .map(|window| {
                 window
@@ -112,7 +114,10 @@ impl Function {
                         (hash ^ token).wrapping_mul(0x0000_0100_0000_01b3)
                     })
             })
-            .collect()
+            .collect();
+        shingles.sort_unstable();
+        shingles.dedup();
+        shingles
     }
 }
 
