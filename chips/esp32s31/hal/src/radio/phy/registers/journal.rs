@@ -1938,3 +1938,6 @@ impl IqEvent {
             .collect()
     }
 }
+
+#[cfg(test)]
+mod tests;
