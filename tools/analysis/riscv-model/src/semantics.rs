@@ -246,11 +246,6 @@ pub trait FunctionSemantics: FunctionDecoder {
     fn interrupt_wait(&self, _bytes: &[u8]) -> bool {
         false
     }
-    /// A pure write of mscratch, with no integer destination. Used to check
-    /// stack installation; the ordinary integer evaluator remains unchanged.
-    fn scratch_write(&self, _bytes: &[u8]) -> Option<Operand> {
-        None
-    }
     fn branch(&self, _bytes: &[u8]) -> Option<(BranchTest, Operand, Operand)> {
         None
     }

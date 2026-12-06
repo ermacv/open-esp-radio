@@ -2,22 +2,6 @@
 use super::*;
 use oer_tools_analysis_riscv_decode::{AddressOp, Atomic, BasicOp, Integer, Multiply, SingleBitOp};
 impl FunctionSemantics for RiscvDecoder {
-    fn scratch_write(&self, bytes: &[u8]) -> Option<Operand> {
-        match decode_instruction(bytes)?.0 {
-            Instruction::Zicsr(oer_tools_analysis_riscv_decode::Csr {
-                csr: oer_portable_riscv::machine::MSCRATCH,
-                op: oer_tools_analysis_riscv_decode::CsrOp::Write,
-                dest: oer_tools_analysis_riscv_decode::Reg::ZERO,
-                source,
-            }) => Some(match source {
-                oer_tools_analysis_riscv_decode::Operand::Register(r) => {
-                    Operand::Register(r.number())
-                }
-                oer_tools_analysis_riscv_decode::Operand::Immediate(v) => Operand::Immediate(v),
-            }),
-            _ => None,
-        }
-    }
     fn branch(&self, bytes: &[u8]) -> Option<(BranchTest, Operand, Operand)> {
         let (Instruction::I(inst), _) = decode_instruction(bytes)? else {
             return None;

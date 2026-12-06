@@ -5,7 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "Architectural RISC-V constants: CSR numbers and fields of the privileged, CLIC and Sdtrig specifications"
+description = "Architectural RISC-V instructions and constants: CSR access, local interrupt admission, waits, barriers, and CSR numbers and fields of the privileged, CLIC and Sdtrig specifications"
 
 [features]
 ## A host test's proof of a hart (`OnHart::host`): for test builds only,
