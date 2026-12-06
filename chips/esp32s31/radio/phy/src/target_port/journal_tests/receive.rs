@@ -246,7 +246,7 @@ fn selector(selector: Selector) -> u8 {
 type Devices = PhyDevices<AsWritten>;
 
 /// The chip's blocks over the models, marked.
-type Marked<'h, 'a> = PhyHardware<'h, JournalPlacement<'a, Devices, runs::Mark>>;
+type Marked<'h, 'a, A = Devices> = PhyHardware<'h, JournalPlacement<'a, A, runs::Mark>>;
 
 /// The accumulators and the signal words the runs read.
 const DC: [i32; 3] = [0x1234, -0x0567, 0x0089_abcd];
@@ -287,9 +287,9 @@ fn devices(estimator: EstimatorScript) -> Devices {
 
 /// `run` over the chip's blocks on `log`, TSENS acquired as the leaves run
 /// under it, on a marking counter: its result and the record it left.
-fn marked<T>(
-    log: &mut JournalLog<Devices, runs::Mark>,
-    run: impl FnOnce(&runs::Marking<'_, Devices>, &mut Marked<'_, '_>, &mut PhyRecord) -> T,
+fn marked<A: Answers, T>(
+    log: &mut JournalLog<A, runs::Mark>,
+    run: impl FnOnce(&runs::Marking<'_, A>, &mut Marked<'_, '_, A>, &mut PhyRecord) -> T,
 ) -> (T, PhyRecord) {
     let memories = RadioMemories::new(log, 0);
     let log = &*log;
@@ -307,10 +307,10 @@ fn marked<T>(
 /// The procedure `run` and the vendor's order `vendor`, each on a journal
 /// of its own over the models `make` makes, make the same accesses and
 /// marks in the same order: the procedure's result and its record.
-fn same<T>(
-    make: impl Fn() -> Devices,
-    run: impl FnOnce(&runs::Marking<'_, Devices>, &mut Marked<'_, '_>, &mut PhyRecord) -> T,
-    vendor: impl FnOnce(&runs::Marking<'_, Devices>, &mut Marked<'_, '_>),
+fn same<A: Answers, T>(
+    make: impl Fn() -> A,
+    run: impl FnOnce(&runs::Marking<'_, A>, &mut Marked<'_, '_, A>, &mut PhyRecord) -> T,
+    vendor: impl FnOnce(&runs::Marking<'_, A>, &mut Marked<'_, '_, A>),
 ) -> (T, PhyRecord) {
     let mut ran = None;
     let difference = compare_runs(
@@ -330,9 +330,9 @@ fn same<T>(
 /// poll in the force test's 20 µs.
 ///
 /// SOURCE: ROM_REV0_PHY_PBUS (`phy_pbus_force_test`).
-fn vendor_force(
-    counter: &runs::Marking<'_, Devices>,
-    hardware: &mut Marked<'_, '_>,
+fn vendor_force<A: Answers>(
+    counter: &runs::Marking<'_, A>,
+    hardware: &mut Marked<'_, '_, A>,
     selector: Selector,
     path: PbusPath,
     value: u16,
@@ -349,9 +349,9 @@ fn vendor_force(
 /// the start's enable, 1 µs, the measurement's enable.
 ///
 /// SOURCE: ROM_REV0_PHY_IQ_ESTIMATOR (`phy_iq_est_enable`).
-fn vendor_enable(
-    counter: &runs::Marking<'_, Devices>,
-    hardware: &mut Marked<'_, '_>,
+fn vendor_enable<A: Answers>(
+    counter: &runs::Marking<'_, A>,
+    hardware: &mut Marked<'_, '_, A>,
     control: u16,
 ) {
     use oer_chips_esp32s31_hal::{
@@ -370,9 +370,9 @@ fn vendor_enable(
 ///
 /// SOURCE: ROM_REV0_PHY_IQ_ESTIMATOR (`phy_iq_est_enable` spins on the
 /// ready bit).
-fn vendor_poll(
-    counter: &runs::Marking<'_, Devices>,
-    hardware: &mut Marked<'_, '_>,
+fn vendor_poll<A: Answers>(
+    counter: &runs::Marking<'_, A>,
+    hardware: &mut Marked<'_, '_, A>,
     not_ready: u32,
     ready: bool,
 ) {
@@ -390,7 +390,7 @@ fn vendor_poll(
 /// start's disable.
 ///
 /// SOURCE: ROM_REV0_PHY_IQ_ESTIMATOR (`phy_iq_est_disable`).
-fn vendor_disable(counter: &runs::Marking<'_, Devices>, hardware: &mut Marked<'_, '_>) {
+fn vendor_disable<A: Answers>(counter: &runs::Marking<'_, A>, hardware: &mut Marked<'_, '_, A>) {
     use oer_chips_esp32s31_hal::{
         radio::phy::iq_estimator as estimator,
         types::{PhyEstimatorMeasurement, PhyEstimatorStart},
@@ -405,9 +405,9 @@ fn vendor_disable(counter: &runs::Marking<'_, Devices>, hardware: &mut Marked<'_
 /// accumulators when `ready`), the disable.
 ///
 /// SOURCE: ROM_REV0_PHY_IQ_ESTIMATOR (`phy_dc_iq_est`).
-fn vendor_estimate(
-    counter: &runs::Marking<'_, Devices>,
-    hardware: &mut Marked<'_, '_>,
+fn vendor_estimate<A: Answers>(
+    counter: &runs::Marking<'_, A>,
+    hardware: &mut Marked<'_, '_, A>,
     control: u16,
     not_ready: u32,
     ready: bool,
@@ -422,9 +422,9 @@ fn vendor_estimate(
 
 /// The vendor's force tests of `forces` in order, the one counted `stuck`
 /// (from 0) running out and ending them: whether all ended.
-fn vendor_forces(
-    counter: &runs::Marking<'_, Devices>,
-    hardware: &mut Marked<'_, '_>,
+fn vendor_forces<A: Answers>(
+    counter: &runs::Marking<'_, A>,
+    hardware: &mut Marked<'_, '_, A>,
     forces: &[(Selector, PbusPath, u16)],
     stuck: Option<usize>,
 ) -> bool {
@@ -524,13 +524,14 @@ fn the_dc_iq_estimate_is_the_vendor_s() {
 /// `never` ready.
 ///
 /// SOURCE: ROM_REV0_PHY_RX_DCO_CAL, BLOB_LIBPHY_PHY_XTAL_DUTY_CAL.
-fn vendor_rx_dco(
-    counter: &runs::Marking<'_, Devices>,
-    hardware: &mut Marked<'_, '_>,
+fn vendor_rx_dco<A: Answers>(
+    counter: &runs::Marking<'_, A>,
+    hardware: &mut Marked<'_, '_, A>,
     initial: [u16; 2],
     rounds: &[[u16; 2]],
     stuck: Option<usize>,
     never: bool,
+    not_ready: u32,
 ) {
     use PbusPath::{First, Second};
     use Selector::{Bb, DcoA, DcoB};
@@ -538,7 +539,7 @@ fn vendor_rx_dco(
     rx_dco::clear_control(hardware);
     let _ = read_result(hardware, PbusPoint::new(Bb, Second));
     let mut forces = 0_usize;
-    let mut force = |counter, hardware: &mut Marked<'_, '_>, selector, path, value| {
+    let mut force = |counter, hardware: &mut Marked<'_, '_, A>, selector, path, value| {
         let failed = vendor_force(counter, hardware, selector, path, value).is_err();
         assert_eq!(failed, stuck == Some(forces), "force {forces}");
         forces += 1;
@@ -568,7 +569,7 @@ fn vendor_rx_dco(
                 vendor_estimate(counter, hardware, 0x0fa0, 10_000, false);
                 break 'run false;
             }
-            vendor_estimate(counter, hardware, 0x0fa0, 0, true);
+            vendor_estimate(counter, hardware, 0x0fa0, not_ready, true);
         }
         true
     };
@@ -611,7 +612,7 @@ mod rx_dc_offset {
                     WaitSite::RxDcOffset,
                 )
             },
-            |counter, hardware| vendor_rx_dco(counter, hardware, initial, rounds, stuck, never),
+            |counter, hardware| vendor_rx_dco(counter, hardware, initial, rounds, stuck, never, 0),
         );
         (result, record)
     }
@@ -1050,47 +1051,115 @@ mod signal_power {
 
 mod crystal_duty {
     use super::*;
-    use crate::analog::crystal_duty::XtalDutyCalibrationParameters;
+    use crate::analog::{
+        crystal_duty::{XtalDutyCalibrationOutcome, XtalDutyCalibrationParameters},
+        i2c::{Address, analog_i2c},
+        rfpll::journal_tests::{AT_ONCE, Synthesizer, models, vendor_direct_frequency},
+    };
     use PbusPath::{First, Second};
     use Selector::{Bb, Rfrx, RftxA, RftxB};
-    use oer_chips_esp32s31_hal::radio::phy::registers::journal::{AnalogCommand, ReadyAtOnce};
+    use oer_chips_esp32s31_hal::radio::phy::devices::{AnalogAsWritten, AnalogSpace};
 
-    /// The signal's power by measurement: constant; in pairs of 1 and
-    /// 1 600 in turn, so that every sample and every repeat of a candidate
-    /// lies outside its bounds; or constant but for the four samples of
-    /// one candidate of the first pass, which read 1. At shift 12 a power
-    /// is the square of the sum of I over 1 024.
+    /// The analog bytes of a run: the initial duty's field reads `initial`,
+    /// the RFPLL's bytes read as [`Synthesizer::SHORT`] gives them, every
+    /// other register as written (made up for a test).
+    pub(super) struct Bytes {
+        initial: u8,
+        reads: core::cell::Cell<std::collections::BTreeMap<Address, u32>>,
+        rest: AnalogAsWritten,
+    }
+
+    impl core::fmt::Debug for Bytes {
+        fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+            f.debug_struct("Bytes")
+                .field("initial", &self.initial)
+                .finish_non_exhaustive()
+        }
+    }
+
+    impl AnalogSpace for Bytes {
+        fn written(&self, address: Address, byte: u8, now: u32) {
+            self.rest.written(address, byte, now);
+        }
+
+        fn answer(&self, address: Address, now: u32) -> u8 {
+            let initial = analog_i2c::ulp_bod::xtal_duty_initial::XTAL_DUTY_INITIAL;
+            if address == initial.address() {
+                return initial
+                    .place(self.initial)
+                    .map_or(0, |field| field.apply(self.rest.answer(address, now)));
+            }
+            let mut reads = self.reads.take();
+            let earlier = reads.get(&address).copied().unwrap_or(0);
+            reads.insert(address, earlier.saturating_add(1));
+            self.reads.set(reads);
+            Synthesizer::SHORT
+                .byte(address, earlier)
+                .unwrap_or_else(|| self.rest.answer(address, now))
+        }
+    }
+
+    /// The models of a crystal duty's run.
+    pub(super) type Crystal = PhyDevices<AsWritten, Bytes>;
+
+    /// The signal's power by measurement: constant (49 at shift 12); in
+    /// pairs of 1 and 1 600 in turn, so that every sample and every repeat
+    /// of a candidate lies outside its bounds; or constant but for the four
+    /// samples of one candidate of the first pass, which read 1. At shift
+    /// 12 a power is the square of the sum of I over 1 024.
     #[derive(Clone, Copy, Debug)]
-    pub(super) enum Signal {
+    pub(super) enum Power {
         Flat,
         Alternating,
         Dip(u8),
+        /// Powers of 16 but for the first pass's first candidate's fourth
+        /// sample, 9: on its lower bound.
+        Edge,
     }
 
-    pub(super) fn answers(
-        initial: u8,
-        ready: EstimatorReady,
-        signal: Signal,
-    ) -> EstimatorAnswers<ReadyAtOnce<impl Fn(crate::analog::i2c::Address) -> Option<u8> + Copy>>
-    {
-        EstimatorAnswers {
-            ready,
-            active: 0,
-            dc: [0x1234, -0x0567, 0x0089_abcd],
-            signal: match signal {
-                Signal::Flat => SignalWords::Constant([7 << 10, 0, 0, 0]),
-                Signal::Alternating => {
-                    SignalWords::InPairs([1 << 10, 0, 0, 0], [40 << 10, 0, 0, 0])
-                }
-                Signal::Dip(candidate) => SignalWords::Dip {
+    impl Power {
+        const fn signal(self) -> Signal {
+            match self {
+                Self::Edge => Signal::Dip {
+                    words: [4 << 10, 0, 0, 0],
+                    low: [3 << 10, 0, 0, 0],
+                    from: 3,
+                    count: 1,
+                },
+                Self::Flat => Signal::Constant([7 << 10, 0, 0, 0]),
+                Self::Alternating => Signal::InPairs([1 << 10, 0, 0, 0], [40 << 10, 0, 0, 0]),
+                Self::Dip(candidate) => Signal::Dip {
                     words: [7 << 10, 0, 0, 0],
                     low: [1 << 10, 0, 0, 0],
-                    from: 4 * u32::from(candidate),
+                    from: 4 * candidate as u32,
                     count: 4,
                 },
-            },
-            rest: ReadyAtOnce::new(move |_| Some(initial)),
+            }
         }
+    }
+
+    /// The models: the initial duty `initial`, the estimator ready as
+    /// `ready` says, the signal as `power` says, PBUS as `pbus` says.
+    pub(super) fn crystal(
+        initial: u8,
+        ready: Readiness,
+        power: Power,
+        pbus: PbusScript,
+    ) -> Crystal {
+        let mut devices = models(
+            AT_ONCE,
+            Bytes {
+                initial,
+                reads: core::cell::Cell::new(std::collections::BTreeMap::new()),
+                rest: AnalogAsWritten::new(0),
+            },
+        );
+        devices.pbus = Pbus::new(pbus);
+        devices.estimator = Estimator::new(EstimatorScript {
+            signal: power.signal(),
+            ..script(ready, 0)
+        });
+        devices
     }
 
     pub(super) const PARAMETER: XtalDutyCalibrationParameters = XtalDutyCalibrationParameters {
@@ -1099,29 +1168,10 @@ mod crystal_duty {
         pbus_rx_path_value: 0x42,
     };
 
-    /// A pass's set-up's ten force tests, as the vendor's forces them.
-    fn prepared() -> [PbusCommand; 10] {
-        [
-            at(RftxA, First, 0),
-            at(RftxA, Second, 1),
-            at(RftxB, First, 0),
-            at(Rfrx, First, 0x40),
-            at(Rfrx, Second, u16::from(PARAMETER.pbus_rx_path_value)),
-            at(Bb, First, 0x189),
-            at(Bb, Second, 0xf0),
-            at(Rfrx, First, 0x43),
-            at(Bb, First, 0x38),
-            at(Bb, First, 0x189),
-        ]
-    }
-
-    /// A pass's take-down's three force tests.
-    fn restored() -> [PbusCommand; 3] {
-        [at(Rfrx, First, 0), at(Bb, First, 0), at(Bb, Second, 0)]
-    }
-
     /// The vendor's first candidate around the initial duty.
-    fn first(initial: u8) -> u8 {
+    ///
+    /// SOURCE: BLOB_LIBPHY_PHY_XTAL_DUTY_CAL.
+    const fn first(initial: u8) -> u8 {
         match initial {
             0..=11 => initial,
             12..=47 => initial - 12,
@@ -1129,66 +1179,278 @@ mod crystal_duty {
         }
     }
 
-    fn analog_i2c_duty() -> crate::analog::i2c::Address {
-        crate::analog::i2c::analog_i2c::ulp_bod::xtal_duty_candidate::ADDRESS
-    }
+    /// The analog bus's observation of a command, as the vendor's busy
+    /// poll: 20 µs, ours.
+    const OBSERVATION: u64 = 20;
 
-    /// The candidate byte's writes of a run.
-    fn duties(accesses: &[oer_tools_test_journal::Access]) -> std::vec::Vec<u8> {
-        let duty = analog_i2c_duty();
-        AnalogCommand::of(accesses)
-            .into_iter()
-            .filter(|command| command.address == duty)
-            .filter_map(|command| command.written)
-            .collect()
-    }
-
-    fn run<A: Answers>(
-        answers: A,
-    ) -> (
-        Result<crate::analog::crystal_duty::XtalDutyCalibrationOutcome, PhyFault>,
-        PhyRecord,
-        std::vec::Vec<oer_tools_test_journal::Access>,
+    fn duty_write<A: Answers>(
+        counter: &runs::Marking<'_, A>,
+        hardware: &mut Marked<'_, '_, A>,
+        duty: u8,
     ) {
-        let mut log = JournalLog::new(answers);
-        let (result, record) = on(&mut log, |counter, registers, record| {
-            crate::analog::crystal_duty::crystal_duty::<RomShortDelay, _>(
-                counter,
-                registers,
-                PARAMETER,
-                record,
-                WaitSite::CrystalDuty,
-            )
-        });
-        (result, record, log.accesses())
+        use oer_chips_esp32s31_hal::{
+            peripherals::analog_bus::{self, routed},
+            radio::phy::registers::analog_master,
+        };
+        analog_bus::write_byte(
+            analog_master(hardware),
+            routed(analog_i2c::ulp_bod::xtal_duty_candidate::ADDRESS).expect("a host serves it"),
+            duty,
+            runs::poll(counter, OBSERVATION),
+        )
+        .expect("the bus is idle");
     }
 
-    /// Two passes, at 0x988 and at 0x9b0: each writes the initial duty,
-    /// sets up (ten force tests), searches 24 candidates from the first
-    /// around the initial duty, writes the duty to restore and takes its
-    /// set-up down (three force tests). The candidate of least power wins,
-    /// the first of equals; the second pass restores the first's winner.
+    fn path_off<A: Answers>(counter: &runs::Marking<'_, A>, hardware: &mut Marked<'_, '_, A>) {
+        use oer_chips_esp32s31_hal::{
+            peripherals::analog_bus::{self, routed_field},
+            radio::phy::registers::analog_master,
+        };
+        analog_bus::write_field(
+            analog_master(hardware),
+            routed_field(
+                analog_i2c::ulp_bod::xtal_duty_calibration_path_enable::XTAL_DUTY_CALIBRATION_PATH_ENABLE,
+            )
+            .expect("a host serves it")
+            .place(0)
+            .expect("within the field"),
+            runs::poll(counter, OBSERVATION),
+        )
+        .expect("the bus is idle");
+    }
+
+    /// The vendor's `phy_get_rx_sig_pwr` at shift 12, `not_ready` samples
+    /// not ready before the ready one.
+    ///
+    /// SOURCE: ROM_REV0_PHY_IQ_ESTIMATOR (`phy_get_rx_sig_pwr`).
+    fn vendor_power<A: Answers>(
+        counter: &runs::Marking<'_, A>,
+        hardware: &mut Marked<'_, '_, A>,
+        not_ready: u32,
+    ) {
+        use oer_chips_esp32s31_hal::{
+            radio::phy::{iq_estimator, pbus},
+            types::PhyClockPair::Enabled,
+        };
+        pbus::configure_tx_clock(hardware, Enabled);
+        pbus::configure_rx_clock(hardware, Enabled);
+        vendor_disable(counter, hardware);
+        vendor_enable(counter, hardware, 0x1000);
+        vendor_poll(counter, hardware, not_ready, true);
+        let _ = iq_estimator::read_signal_power(hardware);
+    }
+
+    /// A pass's set-up's ten force tests.
+    ///
+    /// SOURCE: BLOB_LIBPHY_PHY_XTAL_DUTY_CAL.
+    const SET_UP: [(Selector, PbusPath, u16); 10] = [
+        (RftxA, First, 0),
+        (RftxA, Second, 1),
+        (RftxB, First, 0),
+        (Rfrx, First, 0x40),
+        (Rfrx, Second, PARAMETER.pbus_rx_path_value as u16),
+        (Bb, First, 0x189),
+        (Bb, Second, 0xf0),
+        (Rfrx, First, 0x43),
+        (Bb, First, 0x38),
+        (Bb, First, 0x189),
+    ];
+
+    /// Where a run of the vendor's order ends.
+    #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+    enum End {
+        /// Both passes whole.
+        Whole,
+        /// The first pass's first set-up force test runs out, and every one
+        /// after it.
+        SetUp,
+        /// The first pass's RX DC offset's first estimate never gets ready.
+        NeverReady,
+        /// The second pass's take-down's three force tests run out.
+        TakeDown,
+    }
+
+    /// A pass's take-down: the tone off, both clocks off, three force
+    /// tests (each running out when `stuck`), the work mode.
+    fn take_down<A: Answers>(
+        counter: &runs::Marking<'_, A>,
+        hardware: &mut Marked<'_, '_, A>,
+        stuck: bool,
+    ) {
+        use oer_chips_esp32s31_hal::{
+            radio::phy::{agc, pbus},
+            system::owner::SharedPhyAccess,
+            types::PhyClockPair::Disabled,
+        };
+        counter.label("the pass's take-down");
+        hardware.stop_calibration_tone(0x80, 0x28);
+        pbus::configure_rx_clock(hardware, Disabled);
+        pbus::configure_tx_clock(hardware, Disabled);
+        for (selector, path) in [(Rfrx, First), (Bb, First), (Bb, Second)] {
+            let ran_out = vendor_force(counter, hardware, selector, path, 0).is_err();
+            assert_eq!(ran_out, stuck);
+        }
+        assert!(oer_chips_family_radio_phy::pbus::configure_work_mode(
+            &mut pbus::port(hardware)
+        ));
+        settle(counter, 1);
+        agc::configure_pbus_work_mode_pulse(hardware);
+        settle(counter, 2);
+        agc::clear_pbus_work_mode_pulse(hardware);
+    }
+
+    /// The vendor's `phy_xtal_duty_cal`: the initial duty read, the path
+    /// off; then each pass at 0x988 and 0x9b0: the path off, the initial
+    /// duty, the frequency five codes below (its SDM's values `sdm`), the
+    /// tone and both clocks on, the debug mode and ten force tests, the RX
+    /// DC offset in its cleared control, 24 candidates (each written, 20
+    /// µs, `measurements` signal powers, each poll `not_ready` samples not
+    /// ready before the ready one), the duty to restore, and the
+    /// take-down. The second pass restores the first's winner `won`. A
+    /// fault ends the run at `end` after the pass's take-down.
+    ///
+    /// SOURCE: BLOB_LIBPHY_PHY_XTAL_DUTY_CAL, ROM_REV0_PHY_RX_DCO_CAL,
+    /// ROM_REV0_PHY_PBUS.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the vendor run's inputs, each a test's"
+    )]
+    fn vendor<A: Answers>(
+        counter: &runs::Marking<'_, A>,
+        hardware: &mut Marked<'_, '_, A>,
+        initial: u8,
+        not_ready: u32,
+        measurements: u32,
+        sdm: [[u8; 4]; 2],
+        won: u8,
+        end: End,
+    ) {
+        use oer_chips_esp32s31_hal::{
+            peripherals::analog_bus::{self, routed_field},
+            radio::phy::{pbus, registers::analog_master, rx_dco},
+            system::owner::SharedPhyAccess,
+            types::PhyClockPair::Enabled,
+        };
+        let _initial = analog_bus::read_field(
+            analog_master(hardware),
+            routed_field(analog_i2c::ulp_bod::xtal_duty_initial::XTAL_DUTY_INITIAL)
+                .expect("a host serves it"),
+            runs::poll(counter, OBSERVATION),
+        )
+        .expect("the bus is idle");
+        path_off(counter, hardware);
+        for (pass, restore) in [PARAMETER.restore_duty, won].into_iter().enumerate() {
+            counter.label("a pass: the path, the initial duty, the frequency");
+            path_off(counter, hardware);
+            duty_write(counter, hardware, initial);
+            vendor_direct_frequency(counter, hardware, sdm[pass]);
+            counter.label("the pass's set-up");
+            hardware.start_calibration_tone(0x80, 0);
+            pbus::configure_rx_clock(hardware, Enabled);
+            pbus::configure_tx_clock(hardware, Enabled);
+            oer_chips_family_radio_phy::pbus::configure_debug_mode(&mut pbus::port(hardware));
+            let forces = SET_UP;
+            if end == End::SetUp {
+                assert!(!vendor_forces(counter, hardware, &forces, Some(0)));
+                take_down(counter, hardware, true);
+                return;
+            }
+            assert!(vendor_forces(counter, hardware, &forces, None));
+            counter.label("the RX DC offset");
+            rx_dco::clear_control(hardware);
+            vendor_rx_dco(
+                counter,
+                hardware,
+                [0x100, 0x100],
+                &[[0x100, 0x100]],
+                None,
+                end == End::NeverReady,
+                not_ready,
+            );
+            rx_dco::leave_control(hardware);
+            if end == End::NeverReady {
+                take_down(counter, hardware, false);
+                return;
+            }
+            counter.label("the candidates");
+            for offset in 0..24 {
+                duty_write(counter, hardware, first(initial) + offset);
+                settle(counter, 20);
+                for _ in 0..measurements {
+                    vendor_power(counter, hardware, not_ready);
+                }
+            }
+            duty_write(counter, hardware, restore);
+            take_down(counter, hardware, end == End::TakeDown && pass == 1);
+        }
+    }
+
+    /// The SDM's values of each pass's frequency, 0x983 and 0x9ab at
+    /// crystal 0x31.
+    const SDM: [[u8; 4]; 2] = [[0x31, 0x2a, 0xaa, 0x05], [0x32, 0x80, 0x00, 0x00]];
+
+    /// The calibration on `make`'s models, against the vendor's order.
+    fn calibrated(
+        make: impl Fn() -> Crystal,
+        initial: u8,
+        not_ready: u32,
+        measurements: u32,
+        won: u8,
+        end: End,
+    ) -> (Result<XtalDutyCalibrationOutcome, PhyFault>, PhyRecord) {
+        same(
+            make,
+            |counter, hardware, record| {
+                crate::analog::crystal_duty::crystal_duty::<RomShortDelay, _>(
+                    counter,
+                    hardware,
+                    PARAMETER,
+                    record,
+                    WaitSite::CrystalDuty,
+                )
+            },
+            |counter, hardware| {
+                vendor(
+                    counter,
+                    hardware,
+                    initial,
+                    not_ready,
+                    measurements,
+                    SDM,
+                    won,
+                    end,
+                );
+            },
+        )
+    }
+
+    /// Two passes, at 0x988 and 0x9b0, in the vendor's order. The
+    /// candidate of least power wins, the first of equals; the second pass
+    /// restores the first's winner.
     #[test]
     fn two_passes_search_their_candidates_and_the_least_power_wins() {
-        // The initial duty's byte puts the first candidate in each of its
-        // three ranges, and on each side of each bound between them.
+        // The initial duty puts the first candidate in each of its three
+        // ranges, and on each side of each bound between them.
         for initial in [0x05, 11, 12, 0x1e, 47, 48, 0x3c] {
-            for ready in [EstimatorReady::After(0), EstimatorReady::After(2)] {
-                let (result, record, accesses) = run(answers(initial, ready, Signal::Dip(5)));
-                let outcome = result.expect("the calibration ends");
-                // The analog answers never show the RFPLL's lock: each
-                // pass's direct frequency records its poll and goes on.
-                assert!(
-                    record == PhyRecord::Clean
-                        || (record.count() <= 2
-                            && record.last()
-                                == Some(ExhaustedWait {
-                                    site: WaitSite::CrystalDutyFrequency,
-                                    transaction: Transaction::RfpllLock,
-                                })),
-                    "{record:?}"
-                );
+            for not_ready in [0, 2] {
                 let first = first(initial);
+                let (result, record) = calibrated(
+                    || {
+                        crystal(
+                            initial,
+                            Readiness::After(not_ready),
+                            Power::Dip(5),
+                            PbusScript::Idle(HostIdle::AtFirstRead),
+                        )
+                    },
+                    initial,
+                    not_ready,
+                    4,
+                    first + 5,
+                    End::Whole,
+                );
+                let outcome = result.expect("the calibration ends");
+                assert_eq!(record, PhyRecord::Clean);
                 assert_eq!(outcome.initial_duty, initial);
                 assert_eq!(outcome.low_frequency.frequency_code, 0x988);
                 assert_eq!(outcome.low_frequency.best_candidate, first + 5);
@@ -1196,31 +1458,31 @@ mod crystal_duty {
                 assert_eq!(outcome.high_frequency.frequency_code, 0x9b0);
                 assert_eq!(outcome.high_frequency.best_candidate, first);
                 assert_eq!(outcome.high_frequency.best_filtered_power, 49);
-                let candidates = (0..24).map(|offset| first + offset);
-                let mut expected = std::vec![initial];
-                expected.extend(candidates.clone());
-                expected.extend([PARAMETER.restore_duty, initial]);
-                expected.extend(candidates);
-                expected.push(first + 5);
-                assert_eq!(duties(&accesses), expected);
-                let published = forces(&accesses);
-                let half = published.len() / 2;
-                assert_eq!(published.len(), 2 * half);
-                for pass in [&published[..half], &published[half..]] {
-                    assert_eq!(pass[..10], prepared());
-                    assert_eq!(pass[pass.len() - 3..], restored());
-                }
-                assert_eq!(EstimatorReads::of(&accesses).measurements, 2 * 24 * 4);
             }
         }
     }
 
     /// A sample outside two thirds to three halves of its candidate's mean
     /// is measured again, twice at most, and the last measurement kept:
-    /// samples of 1 and 1 600 in pairs keep a mean of 800.
+    /// samples of 1 and 1 600 in pairs keep a mean of 800, each candidate
+    /// measured twelve times.
     #[test]
     fn a_sample_outside_its_bounds_is_measured_again() {
-        let (result, _, _) = run(answers(0x1e, EstimatorReady::After(0), Signal::Alternating));
+        let (result, _) = calibrated(
+            || {
+                crystal(
+                    0x1e,
+                    Readiness::After(0),
+                    Power::Alternating,
+                    PbusScript::Idle(HostIdle::AtFirstRead),
+                )
+            },
+            0x1e,
+            0,
+            12,
+            first(0x1e),
+            End::Whole,
+        );
         let outcome = result.expect("the calibration ends");
         assert_eq!(outcome.low_frequency.best_filtered_power, 800);
         assert_eq!(outcome.high_frequency.best_filtered_power, 800);
@@ -1231,225 +1493,120 @@ mod crystal_duty {
     /// candidate is measured again.
     #[test]
     fn a_sample_on_its_lower_bound_is_kept() {
-        let whole = answers(0x1e, EstimatorReady::After(0), Signal::Flat);
-        let (result, _, accesses) = run(EstimatorAnswers {
-            signal: SignalWords::Dip {
-                words: [4 << 10, 0, 0, 0],
-                low: [3 << 10, 0, 0, 0],
-                from: 3,
-                count: 1,
+        let (result, _) = calibrated(
+            || {
+                crystal(
+                    0x1e,
+                    Readiness::After(0),
+                    Power::Edge,
+                    PbusScript::Idle(HostIdle::AtFirstRead),
+                )
             },
-            ..whole
-        });
+            0x1e,
+            0,
+            4,
+            first(0x1e),
+            End::Whole,
+        );
         let outcome = result.expect("the calibration ends");
-        assert_eq!(EstimatorReads::of(&accesses).measurements, 2 * 24 * 4);
         assert_eq!(outcome.high_frequency.best_filtered_power, 16);
         // The first candidate's filtered power: its four samples, kept.
         assert_eq!(outcome.low_frequency.best_filtered_power, (3 * 16 + 9) / 4);
     }
 
-    /// A fault in a pass's set-up or in its search ends the calibration
-    /// with it, and the pass's take-down runs: its three force tests and
-    /// the work mode.
+    /// A fault ends the calibration with it, after its pass's take-down:
+    /// the first set-up force test running out, and every one after it;
+    /// the RX DC offset's first estimate never ready; the last pass's
+    /// take-down's three force tests running out, each a record, every
+    /// write after them made. A whole run publishes 38 force tests: each
+    /// pass ten of its set-up, six of its RX DC offset, three of its
+    /// take-down.
     #[test]
-    fn a_fault_inside_a_pass_takes_its_set_up_down() {
-        // The first set-up force test runs out, and so does every one
-        // after it.
-        let whole = answers(0x1e, EstimatorReady::After(0), Signal::Flat);
-        let (result, record, accesses) = run(EstimatorAnswers {
-            ready: whole.ready,
-            active: whole.active,
-            dc: whole.dc,
-            signal: whole.signal,
-            rest: PbusOver {
-                pbus: PbusAnswers::StuckFrom(0),
-                rest: whole.rest,
-            },
-        });
-        assert_eq!(result.map(|_| ()), Err(PhyFault::Pbus));
-        assert_eq!(record.count(), 1 + 3, "the set-up's and the take-down's");
-        let published = forces(&accesses);
-        let mut expected = std::vec![prepared()[0]];
-        expected.extend(restored());
-        // The work mode's rewrite of the command word with the last force
-        // test's transaction bit is one write more that sets it.
-        expected.push(PbusCommand {
-            debug: false,
-            ..restored()[2]
-        });
-        assert_eq!(published, expected);
-        assert_eq!(
-            PbusEnd::of(&accesses).work_mode_after_last_command,
-            Some(true)
-        );
-        // An estimate that never gets ready: the RX DC offset's, the first.
-        let (result, record, accesses) = run(answers(0x1e, EstimatorReady::Never, Signal::Flat));
-        assert_eq!(result.map(|_| ()), Err(PhyFault::EstimatorReady));
-        assert_eq!(record.count(), 1);
-        let published = forces(&accesses);
-        assert_eq!(published[..10], prepared());
-        assert_eq!(published[published.len() - 3..], restored());
-        assert_eq!(duties(&accesses), [0x1e]);
-    }
-
-    /// Each pass's set-up turns the tone on, then both clocks on, RX
-    /// first; its take-down turns the tone off, its step 0x28, then both
-    /// clocks off, RX first. Each measurement between turns both clocks on
-    /// again, and leaves them so.
-    #[test]
-    fn each_pass_sets_its_tone_and_its_clocks_up_and_down() {
-        use oer_chips_esp32s31_hal::radio::phy::registers::journal::{
-            ClockPairs, tone_path_0_steps,
-        };
-        use oer_chips_esp32s31_hal::types::PhyClockPair::{Disabled, Enabled};
-        let (result, _, accesses) = run(answers(0x1e, EstimatorReady::After(0), Signal::Flat));
-        result.expect("the calibration ends");
-        let pairs = |rx, tx| ClockPairs {
-            rx: Some(rx),
-            tx: Some(tx),
-        };
-        let changes: std::vec::Vec<ClockPairs> = ClockPairs::of(&accesses)
-            .into_iter()
-            .filter(|written| *written != pairs(Enabled, Enabled))
-            .collect();
-        assert_eq!(
-            changes,
-            [
-                pairs(Enabled, Disabled),
-                pairs(Disabled, Enabled),
-                pairs(Disabled, Disabled)
-            ]
-            .repeat(2)
-        );
-        assert_eq!(tone_path_0_steps(&accesses), [0, 0x28].repeat(2));
-    }
-
-    /// Each pass holds the RX DCO control cleared twice, its own level
-    /// around its RX DC offset and the offset's own inside it: a clear and
-    /// a write-back each, four writes of the field a pass.
-    #[test]
-    fn each_pass_writes_the_rx_dco_control_four_times() {
-        use oer_chips_esp32s31_hal::radio::phy::registers::journal::rx_dco_controls;
-        let (result, _, accesses) = run(answers(0x1e, EstimatorReady::After(0), Signal::Flat));
-        result.expect("the calibration ends");
-        assert_eq!(rx_dco_controls(&accesses), [0; 4].repeat(2));
-    }
-
-    /// Each pass's set-up arms the tone before its ten force tests: the
-    /// first ten force tests after each arming write are the set-up's.
-    #[test]
-    fn each_pass_arms_its_tone_before_its_force_tests() {
-        use oer_chips_esp32s31_hal::radio::phy::registers::journal::tone_path_0_steps;
-        let (result, _, accesses) = run(answers(0x1e, EstimatorReady::After(0), Signal::Flat));
-        result.expect("the calibration ends");
-        let armed: std::vec::Vec<usize> = accesses
-            .iter()
-            .enumerate()
-            .filter(|(_, access)| tone_path_0_steps(core::slice::from_ref(*access)) == [0])
-            .map(|(at, _)| at)
-            .collect();
-        assert_eq!(armed.len(), 2);
-        for at in armed {
-            let after = forces(&accesses[at..]);
-            assert_eq!(after.get(..10), Some(&prepared()[..]), "armed at {at}");
-        }
-    }
-
-    /// Each pass sets the synthesizer's frequency five codes below its own:
-    /// its analog commands hold, in their order, those of the direct
-    /// frequency alone at that code.
-    #[test]
-    fn each_pass_sets_the_frequency_five_codes_below_its_own() {
-        let whole = || answers(0x1e, EstimatorReady::After(0), Signal::Flat);
-        let (_, _, accesses) = run(whole());
-        let commands = AnalogCommand::of(&accesses);
-        let mut log = JournalLog::new(whole());
-        on(&mut log, |_, _, _| {});
-        let acquired = log.accesses().len();
-        for code in [0x988_u16, 0x9b0] {
-            let mut log = JournalLog::new(whole());
-            let (result, _) = on(&mut log, |counter, registers, record| {
-                crate::analog::rfpll::set_frequency::<RomShortDelay, _>(
-                    counter,
-                    registers,
-                    crate::analog::rfpll::RfpllFrequencyRequest {
-                        crystal_selector: PARAMETER.rf_frequency_offset_base,
-                        frequency_code: code - 5,
-                        offset: 0,
-                    },
-                    record,
-                    WaitSite::CrystalDutyFrequency,
-                )
-            });
-            result.expect("the frequency is set");
-            let alone = AnalogCommand::of(&log.accesses().split_off(acquired));
-            assert!(!alone.is_empty());
+    fn a_fault_ends_the_calibration_after_its_pass_s_take_down() {
+        let cases = [
+            (
+                End::SetUp,
+                Readiness::After(0),
+                PbusScript::StuckFrom(0),
+                PhyFault::Pbus,
+                1 + 3,
+            ),
+            (
+                End::NeverReady,
+                Readiness::Never,
+                PbusScript::Idle(HostIdle::AtFirstRead),
+                PhyFault::EstimatorReady,
+                1,
+            ),
+            (
+                End::TakeDown,
+                Readiness::After(0),
+                PbusScript::StuckFrom(38 - 3),
+                PhyFault::Pbus,
+                3,
+            ),
+        ];
+        for (end, ready, pbus, fault, records) in cases {
+            let (result, record) = calibrated(
+                || crystal(0x1e, ready, Power::Flat, pbus),
+                0x1e,
+                0,
+                4,
+                first(0x1e),
+                end,
+            );
+            assert_eq!(result.map(|_| ()), Err(fault), "{end:?}");
+            assert_eq!(record.count(), records, "{end:?}");
             assert!(
-                commands.windows(alone.len()).any(|window| window == alone),
-                "{code:#x}"
+                matches!(
+                    record.last(),
+                    Some(ExhaustedWait {
+                        site: WaitSite::CrystalDuty,
+                        ..
+                    })
+                ),
+                "{end:?}"
             );
         }
-    }
-
-    /// The calibration path is written off before the passes and again at
-    /// each pass's start, before the pass's initial duty.
-    #[test]
-    fn the_path_is_written_off_before_each_pass() {
-        let path = crate::analog::i2c::analog_i2c::ulp_bod::xtal_duty_calibration_path_enable::XTAL_DUTY_CALIBRATION_PATH_ENABLE.address();
-        let duty = analog_i2c_duty();
-        assert_ne!(path, duty);
-        let (result, _, accesses) = run(answers(0x1e, EstimatorReady::After(0), Signal::Flat));
-        result.expect("the calibration ends");
-        let writes: std::string::String = AnalogCommand::of(&accesses)
-            .into_iter()
-            .filter(|command| command.written.is_some())
-            .filter_map(|command| match command.address {
-                address if address == path => Some('p'),
-                address if address == duty => Some('d'),
-                _ => None,
-            })
-            .collect();
-        // Each pass: its initial duty, its 24 candidates, the restored
-        // duty.
-        let pass = "d".repeat(26);
-        assert_eq!(writes, std::format!("pp{pass}p{pass}"));
-    }
-
-    /// The writes of the candidate's byte and the measurements of a run.
-    fn counts(accesses: &[oer_tools_test_journal::Access]) -> (usize, usize) {
-        let duty = analog_i2c_duty();
-        let writes = AnalogCommand::of(accesses)
-            .into_iter()
-            .filter(|command| command.address == duty && command.written.is_some())
-            .count();
-        (writes, EstimatorReads::of(accesses).measurements)
     }
 
     /// The bound counts what the longest run does: in each pass 24
-    /// candidates, each with twelve measurements when every sample and
-    /// every repeat lies outside its bounds; it is the sum of that run's
-    /// counts, and that run spins within it.
+    /// candidates, each measured twelve times when every sample and every
+    /// repeat lies outside its bounds (the vendor's order above holds that
+    /// count); it is the sum of that run's counts, and that run spins
+    /// within it.
     #[test]
     fn the_crystal_duty_spins_within_its_bound() {
-        let mut log = JournalLog::new(answers(0x1e, EstimatorReady::After(0), Signal::Alternating));
-        let (result, _) = on(&mut log, |counter, registers, record| {
-            let result = crate::analog::crystal_duty::crystal_duty::<RomShortDelay, _>(
-                counter,
-                registers,
-                PARAMETER,
-                record,
-                WaitSite::CrystalDuty,
-            );
-            (result, u64::from(counter.0.now()))
-        });
-        let (outcome, micros) = result;
+        let ((outcome, micros), _) = same(
+            || {
+                crystal(
+                    0x1e,
+                    Readiness::After(0),
+                    Power::Alternating,
+                    PbusScript::Idle(HostIdle::AtFirstRead),
+                )
+            },
+            |counter, hardware, record| {
+                let outcome = crate::analog::crystal_duty::crystal_duty::<RomShortDelay, _>(
+                    counter,
+                    hardware,
+                    PARAMETER,
+                    record,
+                    WaitSite::CrystalDuty,
+                );
+                (outcome, oer_portable_clock::Clock::now(counter).as_micros())
+            },
+            |counter, hardware| {
+                vendor(counter, hardware, 0x1e, 0, 12, SDM, first(0x1e), End::Whole);
+            },
+        );
         assert!(outcome.is_ok(), "{outcome:?}");
-        let (writes, measurements) = counts(&log.accesses());
-        // The initial duty, 24 candidates and the restored duty, each pass.
-        assert_eq!(writes, 2 * (1 + 24 + 1));
-        assert_eq!(measurements, 2 * 24 * 12);
+        // Each pass: the initial duty, 24 candidates, the restored duty;
+        // 24 candidates measured twelve times.
+        let writes: u64 = 2 * (1 + 24 + 1);
+        let measurements: u64 = 2 * 24 * 12;
         assert_eq!(
-            measurements as u64 / 2,
+            measurements / 2,
             24 * crate::analog::crystal_duty::CANDIDATE_MEASUREMENTS
         );
         // The bound is these counts' sum: the initial duty's read and every
@@ -1463,9 +1620,9 @@ mod crystal_duty {
         let field = crate::analog::i2c::FIELD_WRITE_WAITS * OBSERVATION_MICROS;
         assert_eq!(
             crate::analog::crystal_duty::CRYSTAL_DUTY_BOUND.as_micros(),
-            (1 + writes as u64) * command
+            (1 + writes) * command
                 + 3 * field
-                + measurements as u64 * crate::rx::signal_power::SIGNAL_POWER_BOUND.as_micros()
+                + measurements * crate::rx::signal_power::SIGNAL_POWER_BOUND.as_micros()
                 + 2 * (crate::analog::rfpll::SET_FREQUENCY_BOUND.as_micros()
                     + (10 + 3) * crate::analog::pbus::FORCE_TEST_BOUND.as_micros()
                     + crate::rx::dc_offset::RX_DCO_BOUND.as_micros()
@@ -1479,85 +1636,48 @@ mod crystal_duty {
         );
     }
 
-    /// The take-down on the success arm: the first of its force tests
-    /// that runs out is the crystal duty's fault, by its own variant, and
-    /// every write after it runs: the two force tests left and the work
-    /// mode.
-    #[test]
-    fn a_force_test_that_runs_out_in_the_take_down_is_the_crystal_duty_s_fault() {
-        let whole = || answers(0x1e, EstimatorReady::After(0), Signal::Flat);
-        fn run<A: Answers>(
-            counter: &Ticking<'_>,
-            registers: &mut Hardware<'_, '_, A>,
-            record: &mut PhyRecord,
-        ) -> Result<(), PhyFault> {
-            crate::analog::crystal_duty::crystal_duty::<RomShortDelay, _>(
-                counter,
-                registers,
-                PARAMETER,
-                record,
-                WaitSite::CrystalDuty,
-            )
-            .map(|_| ())
-        }
-        let mut log = JournalLog::new(whole());
-        let (result, record) = on(&mut log, run);
-        assert!(result.is_ok(), "{result:?}");
-        assert_eq!(record, PhyRecord::Clean);
-        let commands = PbusEnd::of(&log.accesses()).commands;
-        // The last pass's take-down is the run's last three force tests.
-        let whole = whole();
-        let mut log = JournalLog::new(EstimatorAnswers {
-            ready: whole.ready,
-            active: whole.active,
-            dc: whole.dc,
-            signal: whole.signal,
-            rest: PbusOver {
-                pbus: PbusAnswers::StuckFrom(commands - 3),
-                rest: whole.rest,
-            },
-        });
-        let (result, record) = on(&mut log, run);
-        assert_eq!(result, Err(PhyFault::Pbus));
-        assert_eq!(record.count(), 3, "each force test that ran out");
-        assert!(matches!(
-            record.last(),
-            Some(ExhaustedWait {
-                site: WaitSite::CrystalDuty,
-                transaction: Transaction::Pbus(_),
-            })
-        ));
-        let end = PbusEnd::of(&log.accesses());
-        // The work mode's clear of the debug mode rewrites the command word
-        // whole, and the last force test that ran out left its transaction
-        // bit set there: one write more that sets it.
-        assert_eq!(end.commands, commands + 1);
-        assert_eq!(end.work_mode_after_last_command, Some(true));
-    }
-    /// A pass's set-up is taken down once on either arm: its three force
-    /// tests, once each, after the set-up's ten, by the scope on the
-    /// body's end and on its failure.
+    /// A pass's set-up is taken down once on either arm, by the scope on
+    /// the body's end and on its failure: the vendor's set-up, then its
+    /// take-down.
     #[test]
     fn a_pass_s_set_up_is_taken_down_once_on_either_arm() {
         use crate::analog::crystal_duty::Prepared;
+        use oer_chips_esp32s31_hal::{
+            radio::phy::pbus, system::owner::SharedPhyAccess, types::PhyClockPair::Enabled,
+        };
         for fails in [false, true] {
-            let mut log = JournalLog::new(answers(0x1e, EstimatorReady::After(0), Signal::Flat));
-            let (result, record) = on(&mut log, |counter, registers, record| {
-                let prepared = Prepared::<RomShortDelay, _, _>::new(
-                    counter,
-                    registers,
-                    record,
-                    WaitSite::CrystalDuty,
-                    PARAMETER.pbus_rx_path_value,
-                );
-                crate::scope::within(prepared, |_| body(fails))
-            });
+            let (result, record) = same(
+                || {
+                    crystal(
+                        0x1e,
+                        Readiness::After(0),
+                        Power::Flat,
+                        PbusScript::Idle(HostIdle::AtFirstRead),
+                    )
+                },
+                |counter, hardware, record| {
+                    let prepared = Prepared::<RomShortDelay, _, _>::new(
+                        counter,
+                        hardware,
+                        record,
+                        WaitSite::CrystalDuty,
+                        PARAMETER.pbus_rx_path_value,
+                    );
+                    crate::scope::within(prepared, |_| body(fails))
+                },
+                |counter, hardware| {
+                    hardware.start_calibration_tone(0x80, 0);
+                    pbus::configure_rx_clock(hardware, Enabled);
+                    pbus::configure_tx_clock(hardware, Enabled);
+                    oer_chips_family_radio_phy::pbus::configure_debug_mode(&mut pbus::port(
+                        hardware,
+                    ));
+                    assert!(vendor_forces(counter, hardware, &SET_UP, None));
+                    take_down(counter, hardware, false);
+                },
+            );
             assert_eq!(result, body(fails), "fails: {fails}");
             assert_eq!(record, PhyRecord::Clean, "fails: {fails}");
-            // The set-up's ten force tests, then the take-down's three.
-            let expected: std::vec::Vec<PbusCommand> =
-                prepared().into_iter().chain(restored()).collect();
-            assert_eq!(forces(&log.accesses()), expected, "fails: {fails}");
         }
     }
 }
