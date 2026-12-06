@@ -183,8 +183,8 @@ fn sans_io(manifest: &toml::Value) -> bool {
 }
 
 /// The values of `layer` in `[package.metadata.open-radio]`: `sans-io`,
-/// which [`sans_io`] reads, and `contract`, which nothing reads.
-const LAYERS: &[&str] = &["sans-io", "contract"];
+/// which [`sans_io`] reads.
+const LAYERS: &[&str] = &["sans-io"];
 
 #[test]
 fn every_declared_layer_is_a_known_one() {
@@ -203,16 +203,24 @@ fn every_declared_layer_is_a_known_one() {
     assert!(unknown.is_empty(), "unknown layers: {unknown:?}");
 }
 
+/// Whether the package at `path` must declare it is sans-IO: every package
+/// under `protocols/`, and every one under `portable/` above the unsafe
+/// boundary.
+fn must_be_sans_io(path: &str) -> bool {
+    path.starts_with("protocols/") || (path.starts_with("portable/") && !below_the_boundary(path))
+}
+
 #[test]
-fn every_package_under_protocols_declares_it_is_sans_io() {
+fn every_protocol_and_portable_package_above_the_boundary_declares_it_is_sans_io() {
     let undeclared = packages(&root())
         .into_iter()
-        .filter(|(path, manifest)| path.starts_with("protocols/") && !sans_io(manifest))
+        .filter(|(path, manifest)| must_be_sans_io(path) && !sans_io(manifest))
         .map(|(path, _)| path)
         .collect::<Vec<_>>();
     assert!(
         undeclared.is_empty(),
-        "packages under protocols/ without `layer = \"sans-io\"`: {undeclared:?}"
+        "packages under protocols/ or portable/ above the unsafe boundary without \
+         `layer = \"sans-io\"`: {undeclared:?}"
     );
 }
 

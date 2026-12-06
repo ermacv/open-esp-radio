@@ -15,4 +15,3 @@ workspace = true
 
 [package.metadata.open-radio]
 layer = "sans-io"
-platform = "portable"

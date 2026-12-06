@@ -269,8 +269,8 @@ A crate is sans-IO when its manifest says so: `layer = "sans-io"` in
 `[package.metadata.open-radio]`. The manifests are the one list; the layer
 tests (`tools/test/layers`) and CI's `mutants` job read it, and the sans-IO
 safety and panic rules cover every crate on it. Every package under
-`protocols/` declares it, which the layer tests check. A crate outside
-`protocols/` declares it when its ordinary dependency closure contains no
+`protocols/`, and every one under `portable/` but the unsafe homes, declares
+it, which the layer tests check. A crate elsewhere declares it when its ordinary dependency closure contains no
 PAC, HAL or mmio crate and not `oer-portable-riscv` (the ISA string's reader
 `oer-portable-riscv-isa` is portable data) and its root forbids unsafe code;
 the layer tests check both for every crate that declares it. Build and
