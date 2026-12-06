@@ -1,7 +1,9 @@
 use super::*;
-use oer_chips_esp32s31_hal::radio::phy::registers::journal::{
-    HostIdle, PbusAnswers, RadioMemories, with_hardware,
+use oer_chips_esp32s31_hal::radio::phy::{
+    devices::{AnalogAsWritten, AnalogMaster, HostScript, PbusScript, PhyDevices, WifiBaseband},
+    registers::journal::{HostIdle, RadioMemories, with_hardware},
 };
+use oer_tools_test_journal::AsWritten;
 use std::vec::Vec;
 
 const PARAMETERS: PhyCalibrationTrackingParameters = PhyCalibrationTrackingParameters {
@@ -460,22 +462,35 @@ fn force_txrx_parent_proof_requires_both_writes_and_timer_edges() {
 
     let child = transition.begin_force_txrx().unwrap();
     assert_eq!(child.parent_action(), transition.action());
-    // The whole force over the journal: two phases of one word.
-    let mut log = oer_tools_test_journal::JournalLog::new(
-        oer_chips_esp32s31_hal::radio::phy::registers::journal::PbusAnswers::Idle(
-            oer_chips_esp32s31_hal::radio::phy::registers::journal::HostIdle::AtFirstRead,
-        ),
-    );
-    let memories =
-        oer_chips_esp32s31_hal::radio::phy::registers::journal::RadioMemories::new(&mut log, 0);
+    // The proof runs the force whole: the journal of the PBUS force's own
+    // hold, over a PBUS idle at once.
+    let devices = || {
+        PhyDevices::new(
+            PbusScript::Idle(HostIdle::AtFirstRead),
+            WifiBaseband::Enabled,
+            AsWritten,
+        )
+    };
+    let mut log = oer_tools_test_journal::JournalLog::new(devices());
+    let memories = RadioMemories::new(&mut log, 0);
     let counter = log.time();
-    let completion = oer_chips_esp32s31_hal::radio::phy::registers::journal::with_hardware(
-        &log,
-        memories,
-        |hardware| child.run::<crate::RomShortDelay, _>(counter, hardware),
-    )
+    let completion = with_hardware(&log, memories, |hardware| {
+        child.run::<crate::RomShortDelay, _>(counter, hardware)
+    })
     .unwrap();
-    assert_eq!(log.accesses().len(), 4);
+    let mut hold = oer_tools_test_journal::JournalLog::new(devices());
+    let memories = RadioMemories::new(&mut hold, 0);
+    let counter = hold.time();
+    with_hardware(&hold, memories, |hardware| {
+        crate::analog::pbus::force_txrx::<crate::RomShortDelay, _>(
+            counter,
+            hardware,
+            crate::analog::pbus::ForceTxRx::Hold,
+        );
+    })
+    .unwrap();
+    assert!(!hold.accesses().is_empty());
+    assert_eq!(log.accesses(), hold.accesses());
     transition.advance(completion).unwrap();
     assert_eq!(
         transition.action(),
@@ -506,17 +521,27 @@ fn dcode_parent_proof_runs_the_dcode_whole_and_records_its_fault() {
     // The proof runs the D-code whole, at the tracking's site: a frequency
     // never ready ends it with its fault and its record.
     use oer_chips_esp32s31_hal::radio::phy::registers::journal::{
-        FrequencyAnswers, FrequencyReady, HostAnswers, HostIdle, RadioMemories, with_hardware,
+        FrequencyAnswers, FrequencyReady,
     };
     for (ready, done) in [
         (FrequencyReady::After(0), true),
         (FrequencyReady::Never, false),
     ] {
         let child = transition.begin_dcode().unwrap();
-        let mut log = oer_tools_test_journal::JournalLog::new(FrequencyAnswers {
-            ready,
-            rest: HostAnswers::new(HostIdle::AtFirstRead, |_| Some(0)),
-        });
+        // The hosts idle at once over analog registers that read zero
+        // before their first write: the codes read zero.
+        let mut log = oer_tools_test_journal::JournalLog::new(PhyDevices::with_analog(
+            PbusScript::Idle(HostIdle::AtFirstRead),
+            WifiBaseband::Enabled,
+            AnalogMaster::new(
+                HostScript::Idle(HostIdle::AtFirstRead),
+                AnalogAsWritten::new(0),
+            ),
+            FrequencyAnswers {
+                ready,
+                rest: AsWritten,
+            },
+        ));
         let memories = RadioMemories::new(&mut log, 0);
         let counter = log.time();
         let mut record = crate::record::PhyRecord::Clean;
@@ -943,7 +968,11 @@ fn class_pbus_timeout_restores_force_frequency_and_gain_before_failure() {
     // test runs out and is recorded.
     let child = transition.begin_pbus_clear().unwrap();
     let mut record = crate::record::PhyRecord::Clean;
-    let mut log = oer_tools_test_journal::JournalLog::new(PbusAnswers::Idle(HostIdle::Never));
+    let mut log = oer_tools_test_journal::JournalLog::new(PhyDevices::new(
+        PbusScript::Idle(HostIdle::Never),
+        WifiBaseband::Enabled,
+        AsWritten,
+    ));
     let memories = RadioMemories::new(&mut log, 0);
     let counter = log.time();
     let completion = with_hardware(&log, memories, |hardware| {
