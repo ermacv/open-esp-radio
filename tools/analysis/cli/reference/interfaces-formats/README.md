@@ -98,13 +98,10 @@ the names of a `--signatures` file are a dictionary, not a query.
 | 2 | The command line does not parse | (clap) |
 | 3 | An input is not what it claims, or the file system failed | `integrity`, `io`, `disk-full` |
 | 4 | The work units or the working memory are spent | `resource-limited`, `local-budget-exceeded` |
-| 5 | The deadline passed | `timed-out` |
 | 70 | The tool's own invariant broke | `invariant` |
 
 `--width` takes 1, 2 or 4, the widths of a load or store, and
-`--min-length` at least 1. `--timeout-secs` refuses a timeout whose
-milliseconds the report cannot hold or whose deadline the clock cannot
-represent.
+`--min-length` at least 1.
 
 ```console
 cargo test --manifest-path tools/analysis/cli/Cargo.toml --workspace

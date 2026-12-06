@@ -12,7 +12,7 @@ an unknown callee alone does not open its caller's local graph.
 The private `values` module owns finite-lattice register states and a bounded
 fixed-point queue. It emits values and accesses only after convergence, through
 the same borrowed sink as the CFG. Input-dependent allocations share the caller's
-working capacity, and all repeated visits share its work/deadline budget.
+working capacity, and all repeated visits share its work budget.
 See [value semantics and limits](../cli/reference/analysis/README.md#values-and-memory-effects).
 
 An optional borrowed `ImageMemory` port supplies immutable load bytes: loaded

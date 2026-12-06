@@ -348,7 +348,7 @@ Each ELF contains:
   identical layouts coalesce; ambiguous keys with different sizes fail summary
   generation with examples. Variant views are layouts, not separate allocations.
 - `resources`: actual work units and peak admitted working memory of the image
-  analysis, their limits/deadline, number of incomplete function facts (including
+  analysis, their limits, number of incomplete function facts (including
   the ROM companion) and partial roots. These are the analysis's existing
   counters, not process RSS or summary writer allocations. Following #369,
   local analysis can yield partial facts; operation exhaustion is an error and
@@ -417,7 +417,7 @@ deepest stack path. Reporting does not traverse call edges again. Predecessor
 storage is admitted through `Ledger` beside the retained image analysis,
 using the existing memory limit. The reports carry `analysis_resources`, including the accounted peak with
 witnesses. Charged work describes the original image analysis; bounds retain
-their existing separate work/deadline guards.
+their existing separate work guards.
 
 Schema 2 additionally records section classes (`code`, `read_only`, `writable`,
 `filler`), input-free filler ranges within sections, `NOBITS`, totals by class/memory, final binary sizes, and the

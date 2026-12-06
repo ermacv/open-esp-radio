@@ -299,11 +299,6 @@ fn response_files_expand_with_gnu_quoting_and_nesting() {
     assert!(error.contains("/link/gone.rsp"), "{error}");
 }
 
-/// The clock of a test's link, which no analysis it reaches waits on.
-fn clock() -> Rc<dyn Clock> {
-    Rc::new(oer_portable_time_virtual::VirtualClock::<1>::new())
-}
-
 /// A `.bss.x` that LLVM emitted as `PROGBITS` with an initializer.
 fn object_with_initialized_bss() -> Vec<u8> {
     let mut object = WriteObject::new(BinaryFormat::Elf, Architecture::Riscv32, Endianness::Little);
@@ -323,7 +318,6 @@ fn an_initialized_bss_section_fails_the_link_before_the_real_linker_runs() {
     let parent = oer_tools_os_process::Parent::test_owner();
     let status = crate::linker::run(
         parent,
-        &clock(),
         &fs,
         vec![
             OsString::from(object),
@@ -388,7 +382,6 @@ fn a_runtime_link_without_a_specification_fails_naming_the_bin() {
         .unwrap();
         let error = link(
             oer_tools_os_process::Parent::test_owner(),
-            &clock(),
             &fs,
             &mut arguments,
             &[],
@@ -444,7 +437,6 @@ fn a_nonruntime_link_ignores_the_specification_and_writes_no_fragment() {
         let mut links = Vec::new();
         let status = link(
             oer_tools_os_process::Parent::test_owner(),
-            &clock(),
             &fs,
             &mut arguments,
             &[],
@@ -497,7 +489,6 @@ fn the_analysis_only_first_pass_omits_guards_until_the_bound_is_known() {
         ];
         let status = link(
             oer_tools_os_process::Parent::test_owner(),
-            &clock(),
             &fs,
             &mut arguments,
             &[],
@@ -562,7 +553,6 @@ fn the_first_pass_links_the_hot_levels_the_image_takes() {
         let fragment = root.join(hot::FRAGMENT);
         let status = link(
             oer_tools_os_process::Parent::test_owner(),
-            &clock(),
             &fs,
             &mut arguments,
             &[],
@@ -604,7 +594,6 @@ fn folding_and_llvm_overrides_in_response_files_fail_before_lld_runs() {
         let mut arguments = expand_response_files(&fs, vec!["@/link/outer.rsp".into()]).unwrap();
         let error = link(
             oer_tools_os_process::Parent::test_owner(),
-            &clock(),
             &fs,
             &mut arguments,
             &[],
@@ -628,7 +617,6 @@ fn ordinary_link_arguments_pass_through_the_codegen_guard() {
     assert_eq!(
         link(
             oer_tools_os_process::Parent::test_owner(),
-            &clock(),
             &Memory::new(),
             &mut arguments,
             &[],

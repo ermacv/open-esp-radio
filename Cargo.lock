@@ -2469,9 +2469,6 @@ name = "oer-tools-analysis-blobray-application"
 version = "0.1.0"
 dependencies = [
  "object",
- "oer-portable-clock",
- "oer-portable-time",
- "oer-portable-time-virtual",
  "oer-tools-analysis-blobray-analysis",
  "oer-tools-analysis-blobray-artifacts",
  "oer-tools-analysis-blobray-domain",
@@ -2514,16 +2511,12 @@ dependencies = [
  "clap",
  "object",
  "oer-chips-family-facts",
- "oer-portable-clock",
- "oer-portable-time",
- "oer-portable-time-virtual",
  "oer-tools-analysis-blobray-application",
  "oer-tools-analysis-blobray-domain",
  "oer-tools-analysis-function-identity",
  "oer-tools-analysis-riscv-decode",
  "oer-tools-analysis-riscv-lift",
  "oer-tools-analysis-riscv-model",
- "oer-tools-os-clock",
  "oer-tools-os-durable",
  "oer-tools-os-process",
  "oer-tools-pins-artifacts",
@@ -2690,14 +2683,12 @@ dependencies = [
  "object",
  "oer-chips-esp32s31-platform-layout",
  "oer-chips-family-facts",
- "oer-portable-clock",
  "oer-portable-wire",
  "oer-tools-analysis-elf",
  "oer-tools-chip-profile",
  "oer-tools-image-bundle",
  "oer-tools-image-checks",
  "oer-tools-image-esp-idf",
- "oer-tools-os-clock",
  "oer-tools-os-durable",
  "oer-tools-os-process",
  "oer-tools-repository-toolchain",
@@ -2725,11 +2716,8 @@ version = "0.1.0"
 dependencies = [
  "object",
  "oer-chips-family-facts",
- "oer-portable-clock",
  "oer-portable-hot",
  "oer-portable-riscv",
- "oer-portable-time",
- "oer-portable-time-virtual",
  "oer-tools-analysis-elf",
  "oer-tools-analysis-riscv-decode",
  "oer-tools-analysis-riscv-lift",
@@ -2739,7 +2727,6 @@ dependencies = [
  "oer-tools-image-bundle",
  "oer-tools-image-checks",
  "oer-tools-image-stack",
- "oer-tools-os-clock",
  "oer-tools-os-durable",
  "oer-tools-os-process",
  "oer-tools-pins-artifacts",
@@ -2804,9 +2791,7 @@ dependencies = [
 name = "oer-tools-image-linker"
 version = "0.1.0"
 dependencies = [
- "oer-portable-clock",
  "oer-tools-image-checks",
- "oer-tools-os-clock",
  "oer-tools-os-durable",
  "oer-tools-os-process",
 ]
@@ -3066,13 +3051,11 @@ dependencies = [
 name = "oer-tools-registers-generate"
 version = "0.1.0"
 dependencies = [
- "oer-portable-clock",
  "oer-tools-analysis-blobray-application",
  "oer-tools-analysis-blobray-domain",
  "oer-tools-analysis-elf",
  "oer-tools-analysis-riscv-lift",
  "oer-tools-analysis-riscv-model",
- "oer-tools-os-clock",
  "oer-tools-os-durable",
  "oer-tools-os-process",
  "oer-tools-pins-artifacts",
@@ -3186,7 +3169,6 @@ version = "0.1.0"
 dependencies = [
  "clap",
  "object",
- "oer-portable-clock",
  "oer-tools-analysis-blobray-application",
  "oer-tools-analysis-blobray-domain",
  "oer-tools-analysis-elf",
@@ -3194,7 +3176,6 @@ dependencies = [
  "oer-tools-analysis-riscv-lift",
  "oer-tools-analysis-riscv-model",
  "oer-tools-chip-profile",
- "oer-tools-os-clock",
  "oer-tools-os-durable",
  "oer-tools-os-process",
  "oer-tools-pins-artifacts",

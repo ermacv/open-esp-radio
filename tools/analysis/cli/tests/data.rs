@@ -33,8 +33,6 @@ use object::{
 };
 use oer_tools_analysis_blobray_application::data::{DataExport, export};
 use oer_tools_analysis_blobray_application::in_process::{Executable, Limits};
-// Virtual time stands still: a deadline at its start never passes.
-use oer_portable_time_virtual::{START, VirtualClock};
 use oer_tools_analysis_blobray_domain::*;
 use oer_tools_analysis_riscv_model::*;
 
@@ -101,7 +99,7 @@ fn objects(executable: &Executable) -> Vec<ObjectInventory> {
     oer_tools_analysis_blobray_application::captured::inventory(
         executable,
         &WorkingMemory::new(16 * 1024 * 1024).unwrap(),
-        &mut Limits::new(DEFAULT_WORK_UNITS, VirtualClock::<1>::new(), START),
+        &mut Limits::new(DEFAULT_WORK_UNITS),
     )
     .unwrap()
     .objects
@@ -125,7 +123,7 @@ fn read(request: &DataRequest, executables: &[Executable], memory: u64) -> Resul
         request,
         executables,
         &WorkingMemory::new(memory).unwrap(),
-        &mut Limits::new(DEFAULT_WORK_UNITS, VirtualClock::<1>::new(), START),
+        &mut Limits::new(DEFAULT_WORK_UNITS),
     )
 }
 

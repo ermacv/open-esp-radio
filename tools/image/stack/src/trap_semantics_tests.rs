@@ -292,35 +292,32 @@ fn trap_proof_preserves_cancellation_and_memory_errors() {
     let (elf, entries) = fixture(&[&[0x0000_006f]], true);
     with_facts(&elf, |image| {
         let unknown = analyze(&elf, &[], &[])?;
-        let mut cancelled = || Err(Error::new(ErrorCode::TimedOut, "test cancellation"));
-        assert_eq!(
-            crate::prove_traps(
-                image,
-                &unknown,
-                &entries,
-                &UnknownCallBehavior,
-                &mut ledger(),
-                &mut cancelled
-            )
-            .unwrap_err()
-            .code,
-            ErrorCode::TimedOut
-        );
+        let mut cancelled = || Err(Error::new(ErrorCode::ResourceLimited, "test cancellation"));
+        let error = crate::prove_traps(
+            image,
+            &unknown,
+            &entries,
+            &UnknownCallBehavior,
+            &mut ledger(),
+            &mut cancelled,
+        )
+        .unwrap_err();
+        // The control's refusal, which carries no memory failure.
+        assert_eq!(error.code, ErrorCode::ResourceLimited);
+        assert!(error.memory.is_none(), "{error:?}");
         let tiny = WorkingMemory::new(1)?;
         let mut keep = kept(&tiny);
-        assert_eq!(
-            crate::prove_traps(
-                image,
-                &unknown,
-                &entries,
-                &UnknownCallBehavior,
-                &mut keep,
-                &mut || Ok(())
-            )
-            .unwrap_err()
-            .code,
-            ErrorCode::ResourceLimited
-        );
+        let error = crate::prove_traps(
+            image,
+            &unknown,
+            &entries,
+            &UnknownCallBehavior,
+            &mut keep,
+            &mut || Ok(()),
+        )
+        .unwrap_err();
+        assert_eq!(error.code, ErrorCode::ResourceLimited);
+        assert!(error.memory.is_some(), "{error:?}");
         Ok(())
     })
     .unwrap();

@@ -22,14 +22,7 @@ pub fn probe(
     elf: &std::path::Path,
     output: &std::path::Path,
 ) -> super::Result<()> {
-    let image = Image::read(
-        parent,
-        environment.clock,
-        environment.fs,
-        root,
-        profile,
-        elf,
-    )?;
+    let image = Image::read(parent, environment.fs, root, profile, elf)?;
     let report = Report::new(&image, policy);
     let (mut body, mut peak) = image.with_bounds(|keep, control| {
         let mut body = String::new();

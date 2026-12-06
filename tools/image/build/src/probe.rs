@@ -232,8 +232,6 @@ pub fn build(parent: Parent, root: &Path, package: &str, jobs: Option<usize>) ->
         if let Err(error) = oer_tools_image_checks::stack::reachability::probe(
             parent,
             oer_tools_image_checks::stack::Environment {
-                clock: &(std::rc::Rc::new(oer_tools_os_clock::HostClock::new())
-                    as std::rc::Rc<dyn oer_portable_clock::Clock>),
                 fs: &oer_tools_os_durable::Host,
             },
             root,

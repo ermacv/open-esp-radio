@@ -34,11 +34,7 @@ use object::{
     SymbolScope,
     write::{Object, Relocation, Symbol, SymbolSection},
 };
-use oer_portable_clock::Clock as _;
-use oer_portable_time::Duration;
 use oer_tools_analysis_blobray_application::in_process::{Executable, Limits};
-// Virtual time stands still: a deadline at its start never passes.
-use oer_portable_time_virtual::{START, VirtualClock};
 use oer_tools_analysis_blobray_application::library::{
     Assumptions, LibraryOutcome, analyze_library,
 };
@@ -125,11 +121,7 @@ impl Analysis {
 }
 
 /// The analysis of `entry`, the one function of a library holding `object`.
-fn analyze_with(
-    object: Vec<u8>,
-    memory: u64,
-    control: &mut Limits<VirtualClock<1>>,
-) -> Result<Analysis> {
+fn analyze_with(object: Vec<u8>, memory: u64, control: &mut Limits) -> Result<Analysis> {
     let library = Executable::new(support::archive(&[(b"entry.o", &object)], false));
     let memory = WorkingMemory::new(memory).unwrap();
     let mut found = None;
@@ -165,8 +157,8 @@ fn analyze_with(
         .expect("entry is not blocked"))
 }
 
-fn limits() -> Limits<VirtualClock<1>> {
-    Limits::new(DEFAULT_WORK_UNITS, VirtualClock::<1>::new(), START)
+fn limits() -> Limits {
+    Limits::new(DEFAULT_WORK_UNITS)
 }
 
 fn analyze(object: Vec<u8>) -> Analysis {
@@ -269,31 +261,14 @@ fn cycles_terminate_and_budgets_stop_the_analysis() {
     assert_eq!(error.code, ErrorCode::ResourceLimited);
     let mut code = [1, 0].repeat(20000);
     code.extend_from_slice(&[0x67, 0x80, 0, 0]);
-    for (mut control, expected) in [
-        (
-            Limits::new(1, VirtualClock::<1>::new(), START),
-            ErrorCode::ResourceLimited,
-        ),
-        (
-            {
-                // A deadline one microsecond behind the clock has passed.
-                let clock = VirtualClock::<1>::new();
-                let deadline = clock.now();
-                clock.advance(Duration::from_micros(1)).unwrap();
-                Limits::new(DEFAULT_WORK_UNITS, clock, deadline)
-            },
-            ErrorCode::TimedOut,
-        ),
-    ] {
-        let error = analyze_with(
-            object(&code, code.len() as u64, false),
-            32 * 1024 * 1024,
-            &mut control,
-        )
-        .err()
-        .unwrap();
-        assert_eq!(error.code, expected, "{error:?}");
-    }
+    let error = analyze_with(
+        object(&code, code.len() as u64, false),
+        32 * 1024 * 1024,
+        &mut Limits::new(1),
+    )
+    .err()
+    .unwrap();
+    assert_eq!(error.code, ErrorCode::ResourceLimited, "{error:?}");
 }
 
 #[test]

@@ -68,8 +68,8 @@ Each `--input ROLE=PATH` is an archive or ELF; a function names its input by
 position. Every STT_FUNC symbol of a nonempty executable section of every
 object is analyzed. Each `--range START:LENGTH` selects resolved addresses that
 overlap it; without a range every numeric address is reported, and unresolved
-addresses are reported either way. `--working-memory-mib`, `--timeout-secs`
-and `--max-work-units` bound the analysis cooperatively.
+addresses are reported either way. `--working-memory-mib` and
+`--max-work-units` bound the analysis cooperatively.
 
 An unresolved address that the analysis computes as a constant plus a
 nonzero multiple of one unknown index (through additions, subtractions,
@@ -131,7 +131,7 @@ address, load width and bit, so distinct loads of the same word agree at joins.
 Different tags merge to unknown. Bitwise wiring, constant shifts and low bits
 below the first possible carry/borrow of constant add/subtract remain exact.
 The provenance budget is `max(100000, 512 * instruction_count)` instruction
-visits per function; memory admission, cancellation and deadlines also apply.
+visits per function; memory admission and the caller's work limit also apply.
 The human groups print them high bits first, for example
 `[31:25]=kept [24:18]=arg0[6:0] [17:0]=kept`, and another word's bits with
 their load width (`load 1B 0xa[7:0]`); entries with different sources stay
@@ -185,7 +185,7 @@ The read pass follows instruction CFG edges, preserving sources across joins,
 known stack stores/reloads and ABI-preserved registers at calls. Differing
 mappings at a join become `may`; a source absent on another path is retained
 on its carrying paths. Only bits reaching a stopping point are unknown. It
-uses admitted state sets, caller work/deadline checks and a per-function
+uses admitted state sets, caller work checks and a per-function
 dependency budget of `max(100000, 512 * instruction_count)` units.
 With an ABI and `--call-summaries`, argument summaries use the same pass
 with entry-register sources.

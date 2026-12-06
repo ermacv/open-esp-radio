@@ -11,13 +11,12 @@ pub enum AnalysisProfile {
     Copies,
 }
 
-/// Defaults are policy, independent of clocks and of the reporting adapter.
+/// Defaults are policy, independent of the reporting adapter.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct OperationLimits {
     pub work_units: u64,
     pub working_memory_bytes: u64,
-    pub timeout_ms: u64,
 }
 impl AnalysisProfile {
     /// The profile's name on a command line and in a report.
@@ -36,22 +35,18 @@ impl AnalysisProfile {
             Self::BlobrayCli => OperationLimits {
                 work_units: DEFAULT_WORK_UNITS,
                 working_memory_bytes: DEFAULT_WORKING_BYTES,
-                timeout_ms: DEFAULT_TIMEOUT_MS,
             },
             Self::ImageChecks => OperationLimits {
                 work_units: DEFAULT_WORK_UNITS,
                 working_memory_bytes: 1024 << 20,
-                timeout_ms: 300_000,
             },
             Self::RegisterInventory | Self::SignatureCorpus => OperationLimits {
                 work_units: DEFAULT_WORK_UNITS,
                 working_memory_bytes: DEFAULT_WORKING_BYTES,
-                timeout_ms: 3_600_000,
             },
             Self::Copies => OperationLimits {
                 work_units: 1_000_000_000_000,
                 working_memory_bytes: 8192 << 20,
-                timeout_ms: 1_200_000,
             },
         }
     }
@@ -578,7 +573,6 @@ mod tests {
                 OperationLimits {
                     work_units: 1_000_000_000,
                     working_memory_bytes: 256 << 20,
-                    timeout_ms: 3_600_000,
                 }
             );
         }
@@ -587,7 +581,6 @@ mod tests {
             OperationLimits {
                 work_units: 1_000_000_000_000,
                 working_memory_bytes: 8192 << 20,
-                timeout_ms: 1_200_000,
             }
         );
         assert_eq!(
@@ -595,7 +588,6 @@ mod tests {
             OperationLimits {
                 work_units: 1_000_000_000,
                 working_memory_bytes: 256 << 20,
-                timeout_ms: 900_000
             }
         );
         assert_eq!(
@@ -603,7 +595,6 @@ mod tests {
             OperationLimits {
                 work_units: 1_000_000_000,
                 working_memory_bytes: 1024 << 20,
-                timeout_ms: 300_000
             }
         );
     }

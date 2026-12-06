@@ -100,8 +100,6 @@ pub enum ErrorCode {
     Io,
     DiskFull,
     Unavailable,
-    /// The operation's wall-clock deadline passed.
-    TimedOut,
     /// The operation's work units or working memory are spent.
     ResourceLimited,
     LocalBudgetExceeded(LocalBudgetExceeded),

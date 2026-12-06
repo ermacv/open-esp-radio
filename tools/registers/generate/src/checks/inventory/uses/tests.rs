@@ -255,7 +255,6 @@ fn the_reproduce_command_names_the_profile_and_the_chips_signatures() {
         command.contains(" --analysis-profile register-inventory --signatures chips/fixture/vendor/facts/idf-function-signatures.toml "),
         "{command}"
     );
-    assert!(!command.contains("--timeout-secs"), "{command}");
 }
 
 #[test]

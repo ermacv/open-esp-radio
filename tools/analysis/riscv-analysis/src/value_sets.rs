@@ -274,19 +274,16 @@ mod tests {
                 let result = sets.join(Value::Constant(1), Value::Constant(2), &mut || {
                     left = left.saturating_sub(1);
                     if left == 0 {
-                        Err(Error::new(ErrorCode::TimedOut, "cancelled fixture"))
+                        Err(Error::new(ErrorCode::ResourceLimited, "cancelled fixture"))
                     } else {
                         Ok(())
                     }
                 });
-                assert_eq!(
-                    result.unwrap_err().code,
-                    if bytes == 1 {
-                        ErrorCode::ResourceLimited
-                    } else {
-                        ErrorCode::TimedOut
-                    }
-                );
+                // Both refusals are of resources: the working memory's
+                // carries its failure, the control's does not.
+                let error = result.unwrap_err();
+                assert_eq!(error.code, ErrorCode::ResourceLimited);
+                assert_eq!(error.memory.is_some(), bytes == 1);
             }
             assert_eq!(memory.observation().reserved_bytes, 0);
         }

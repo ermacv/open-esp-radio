@@ -12,7 +12,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use oer_portable_clock::Clock as _;
 use oer_tools_analysis_blobray_application::in_process::{Executable, Limits};
 use oer_tools_analysis_blobray_application::library::Assumptions;
 use oer_tools_analysis_blobray_domain::{
@@ -23,7 +22,6 @@ use oer_tools_analysis_riscv_model::{
     AnalysisLimited, AnalysisProfile, AnalysisResources, AnalysisUsage, CallAbi, OperationLimits,
     ReadOnlyWindow, WorkingMemory,
 };
-use oer_tools_os_clock::HostClock;
 use serde::Serialize;
 
 use crate::Result;
@@ -228,7 +226,7 @@ fn members(
     resources: &std::cell::RefCell<Vec<OperationResources>>,
 ) -> Result<BTreeMap<oer_tools_analysis_riscv_model::ObjectId, String>> {
     let memory = budget.memory()?;
-    let mut control = budget.control()?;
+    let mut control = budget.control();
     let inventory = oer_tools_analysis_blobray_application::captured::inventory(
         &Executable::new(input.bytes.clone()),
         &memory,
@@ -431,7 +429,7 @@ pub fn compare(
         };
     let diff = |old: &Input, new: &[&Input], read_only: &[ReadOnlyWindow]| -> Result<Compared> {
         let memory = budget.memory()?;
-        let mut control = budget.control()?;
+        let mut control = budget.control();
         let (diff, limited): (MmioDiff, _) =
             oer_tools_analysis_blobray_application::mmio_diff::mmio_diff(
                 &[Executable::new(old.bytes.clone())],
@@ -763,9 +761,6 @@ pub fn human(report: &Report) -> String {
 /// The Blobray budget of the comparisons.
 #[derive(Clone, Copy, Debug, clap::Args)]
 pub struct Budget {
-    /// Wall-clock deadline of each comparison.
-    #[arg(long, default_value_t = AnalysisProfile::Copies.limits().timeout_ms / 1000)]
-    pub timeout_secs: u64,
     /// Algorithm working memory of each comparison.
     #[arg(long, default_value_t = AnalysisProfile::Copies.limits().working_memory_bytes >> 20)]
     pub working_memory_mib: u64,
@@ -778,7 +773,7 @@ impl Budget {
     fn resources(
         &self,
         memory: &WorkingMemory,
-        control: &Limits<HostClock>,
+        control: &Limits,
         limited: AnalysisLimited,
     ) -> Result<AnalysisResources> {
         Ok(AnalysisResources::new(
@@ -786,10 +781,6 @@ impl Budget {
             OperationLimits {
                 work_units: self.max_work_units,
                 working_memory_bytes: memory.observation().limit_bytes,
-                timeout_ms: self
-                    .timeout_secs
-                    .checked_mul(1000)
-                    .ok_or("timeout milliseconds overflow")?,
             },
             AnalysisUsage {
                 work_units: control.used(),
@@ -801,16 +792,8 @@ impl Budget {
     fn memory(&self) -> Result<WorkingMemory> {
         Ok(WorkingMemory::new(self.working_memory_mib << 20)?)
     }
-    fn control(&self) -> Result<Limits<HostClock>> {
-        let clock = HostClock::new();
-        let deadline = clock
-            .deadline_after(oer_tools_os_clock::span(std::time::Duration::from_secs(
-                self.timeout_secs,
-            )))
-            .map_err(|oer_portable_clock::TimeOverflow| {
-                "--timeout-secs: the clock cannot represent a deadline that far ahead"
-            })?;
-        Ok(Limits::new(self.max_work_units, clock, deadline))
+    fn control(&self) -> Limits {
+        Limits::new(self.max_work_units)
     }
 }
 

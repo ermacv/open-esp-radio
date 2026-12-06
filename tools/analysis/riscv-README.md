@@ -15,7 +15,7 @@ Limits distinguish input validation, resource budgets and precision bounds.
 Validation rejects invalid input; precision bounds leave explicit unknown
 evidence. Work budgets belong to a function or query: local exhaustion degrades
 that result with a typed reason and a report count. The operation-wide work,
-deadline, cancellation and admitted-memory limits are safeguards whose original
+cancellation and admitted-memory limits are safeguards whose original
 errors terminate the operation. Summary catalogs retain proved, no-proof and
 local-budget outcomes; register reports count these functions and the reasons for
 unavailable summaries of executable inputs and incomplete signature audits. See the

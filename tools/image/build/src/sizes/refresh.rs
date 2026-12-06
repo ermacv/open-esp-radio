@@ -135,11 +135,12 @@ fn one(
 ) -> Result<()> {
     let old: serde_json::Value = serde_json::from_slice(&fs.read(&input.join(FILE))?)?;
     let schema = old["schema"].as_u64();
-    if !matches!(schema, Some(1..=3)) || old["type_min_bytes"].as_u64() != Some(TYPE_MIN_BYTES) {
+    if !matches!(schema, Some(1..=4)) || old["type_min_bytes"].as_u64() != Some(TYPE_MIN_BYTES) {
         return Err("sizes-refresh: unsupported source schema or type threshold".into());
     }
     let mut provenance = old["provenance"].clone();
-    if schema != Some(SCHEMA.into()) {
+    // Schemas 1 and 2 did not record the instrumentation classes.
+    if matches!(schema, Some(1 | 2)) {
         provenance["instrumentation"] = recorded_classes(parent, &provenance, root)?.into();
     }
     let provenance: Provenance = serde_json::from_value(provenance)?;
@@ -171,11 +172,7 @@ fn one(
             name.clone(),
             Measurements::remeasure(
                 parent,
-                oer_tools_image_checks::stack::Environment {
-                    clock: &(std::rc::Rc::new(oer_tools_os_clock::HostClock::new())
-                        as std::rc::Rc<dyn oer_portable_clock::Clock>),
-                    fs,
-                },
+                oer_tools_image_checks::stack::Environment { fs },
                 root,
                 &profile,
                 &policy,

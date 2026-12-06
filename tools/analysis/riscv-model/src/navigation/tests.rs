@@ -382,7 +382,7 @@ fn cancellation_work_and_capacity_errors_release_all_preparation() {
             .expect("navigation fixture should succeed"),
         );
         for fail_at in 0..count {
-            for code in [ErrorCode::Invariant, ErrorCode::TimedOut] {
+            for code in [ErrorCode::Invariant, ErrorCode::ResourceLimited] {
                 let mut remaining = fail_at;
                 let error = FunctionIndex::new(&records, policy, &memory, &mut || {
                     if remaining == 0 {
@@ -440,7 +440,6 @@ fn lookup_and_delivery_errors_are_never_an_empty_result() {
         .expect("navigation fixture should succeed");
     for code in [
         ErrorCode::Invariant,
-        ErrorCode::TimedOut,
         ErrorCode::ResourceLimited,
         ErrorCode::Integrity,
     ] {

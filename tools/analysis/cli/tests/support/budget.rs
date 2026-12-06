@@ -5,7 +5,6 @@
 
 use std::num::NonZeroUsize;
 
-use oer_portable_time_virtual::{START, VirtualClock};
 use oer_tools_analysis_blobray_application::{
     captured,
     data::{self, DataExport},
@@ -32,7 +31,7 @@ const MEMORY: u64 = 1 << 30;
 /// `operation` run under `limit` units of work.
 fn ran<T>(
     limit: u64,
-    operation: impl FnOnce(&WorkingMemory, &mut Limits<VirtualClock<1>>) -> Result<T, Error>,
+    operation: impl FnOnce(&WorkingMemory, &mut Limits) -> Result<T, Error>,
 ) -> Ran<T> {
     let memory = match WorkingMemory::new(MEMORY) {
         Ok(memory) => memory,
@@ -44,8 +43,7 @@ fn ran<T>(
             };
         }
     };
-    // Virtual time stands still: a deadline at its start never passes.
-    let mut control = Limits::new(limit, VirtualClock::<1>::new(), START);
+    let mut control = Limits::new(limit);
     let answer = operation(&memory, &mut control);
     Ran {
         answer,

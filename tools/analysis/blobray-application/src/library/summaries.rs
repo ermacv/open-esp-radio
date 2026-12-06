@@ -1426,11 +1426,14 @@ mod tests {
                     offset: 0,
                     reason: SemanticGapReason::ExpressionLimit
                 },
-                &mut || Err(Error::new(ErrorCode::TimedOut, "caller cancellation"))
+                &mut || Err(Error::new(
+                    ErrorCode::ResourceLimited,
+                    "caller cancellation"
+                ))
             )
             .unwrap_err()
             .code,
-            ErrorCode::TimedOut
+            ErrorCode::ResourceLimited
         );
         assert!(
             !eligible(
@@ -1542,8 +1545,6 @@ mod tests {
             );
             for expected in [
                 Error::new(ErrorCode::ResourceLimited, "work units exhausted"),
-                Error::new(ErrorCode::TimedOut, "deadline exceeded"),
-                Error::new(ErrorCode::TimedOut, "deadline fixture"),
                 Error::new(ErrorCode::Invariant, "invariant fixture"),
             ] {
                 for fail_at in 1..=checkpoints {

@@ -19,7 +19,6 @@ pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + S
 
 use crate::stack::budget::{Budget, LIMITS};
 use crate::stack::{ADMITTED, Image, contract::Contract};
-use oer_portable_clock::Clock;
 use oer_tools_analysis_riscv_model::{Ledger, RunControl, WorkingMemory};
 use oer_tools_analysis_riscv_program::facts::ImageFacts;
 
@@ -718,11 +717,9 @@ fn reject_unstacked_cores(
 /// Bound every hart's interrupt stack of the runtime ELF bytes `elf`, with
 /// the pinned ROM of the repository at `root`. A hart whose linked stack is
 /// empty is one the image's stack policy declares unused, which the image
-/// gate proved at build time; it has no stack to bound. The analysis'
-/// deadline is on `clock`.
+/// gate proved at build time; it has no stack to bound.
 pub fn interrupt_stacks(
     parent: oer_tools_os_process::Parent,
-    clock: &std::rc::Rc<dyn Clock>,
     fs: &dyn oer_tools_os_durable::FileSystem,
     root: &Path,
     profile: &oer_tools_chip_profile::Profile,
@@ -744,7 +741,7 @@ pub fn interrupt_stacks(
         }
         contract.harts = harts;
     }
-    interrupt_stacks_of(&Image::of_bytes(parent, clock, fs, root, &profile, elf)?)
+    interrupt_stacks_of(&Image::of_bytes(parent, fs, root, &profile, elf)?)
 }
 
 /// [`interrupt_stacks`] of an analysed runtime image.
@@ -770,7 +767,7 @@ pub fn interrupt_stacks_of(image: &Image) -> Result<InterruptStacks> {
     };
     let field = |(offset, size): (u32, u32)| Field { offset, size };
     let memory = WorkingMemory::new(LIMITS.working_memory_bytes)?;
-    let mut control = Budget::of_image(&*image.clock)?;
+    let mut control = Budget::of_image();
     let _retained = memory.reserve(image.retained_bytes, control.position())?;
     let mut keep = Ledger::new(&memory, &mut control)?;
     let facts = ImageFacts::new(elf, &[], &memory, &mut control)?;
