@@ -10,3 +10,6 @@ description = "Espressif eFuse values as pure logic over the read words: the fac
 
 [lints]
 workspace = true
+
+[package.metadata.open-radio]
+layer = "sans-io"

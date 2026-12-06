@@ -9,3 +9,6 @@ description = "Chip-neutral modem clock reference-count accounting ported from E
 
 [lints]
 workspace = true
+
+[package.metadata.open-radio]
+layer = "sans-io"

@@ -9,3 +9,6 @@ description = "The names of a RISC-V ISA read from the standard's string, with t
 
 [lints]
 workspace = true
+
+[package.metadata.open-radio]
+layer = "sans-io"

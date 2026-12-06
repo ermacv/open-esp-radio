@@ -9,3 +9,6 @@ description = "The registration epoch and Wi-Fi low-power clock choice over owne
 
 [lints]
 workspace = true
+
+[package.metadata.open-radio]
+layer = "sans-io"

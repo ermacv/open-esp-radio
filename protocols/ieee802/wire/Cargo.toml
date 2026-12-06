@@ -12,3 +12,6 @@ oer-portable-wire = { path = "../../../portable/wire" }
 
 [lints]
 workspace = true
+
+[package.metadata.open-radio]
+layer = "sans-io"

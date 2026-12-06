@@ -14,5 +14,5 @@ oer-tools-test-ui-cases = { path = "../../tools/test/ui-cases" }
 workspace = true
 
 [package.metadata.open-radio]
-layer = "contract"
+layer = "sans-io"
 platform = "portable"

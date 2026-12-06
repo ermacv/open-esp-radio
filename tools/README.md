@@ -99,12 +99,10 @@ the package's tests against each change. It runs in CI's `mutants` job
 
 On a pull request the job takes the diff against the base and, for each
 sans-IO crate whose `.rs` files the diff changes, runs
-`cargo mutants -p <package> --in-diff` over it. The sans-IO crates are those
-of [docs/architecture.md](../docs/architecture.md), as the layers test
-`sans_io` names them: every package under `protocols/`, every one under
-`portable/` but `mmio`, `riscv`, `hand-over`, `memory` and `waker`, and the
-family's value and algorithm crates (`ESPRESSIF_SANS_IO` in
-`tools/test/layers/tests/layers.rs`). The HAL and the hardware crates are not
+`cargo mutants -p <package> --in-diff` over it. A crate is sans-IO when its
+manifest says so, `layer = "sans-io"` in `[package.metadata.open-radio]`
+([docs/architecture.md](../docs/architecture.md)); the job reads the key from
+`cargo metadata`, as the layer tests read it from the manifests. The HAL and the hardware crates are not
 mutated: their host tests are thin. A pull request of tests alone has no
 mutant in its diff; a run over code a diff does not touch is started by hand
 (`workflow_dispatch` with `mutants-package` and, optionally, `mutants-files`,

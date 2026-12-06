@@ -12,3 +12,6 @@ bytemuck = { version = "1.25.2", default-features = false }
 
 [lints]
 workspace = true
+
+[package.metadata.open-radio]
+layer = "sans-io"

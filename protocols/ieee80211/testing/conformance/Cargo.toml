@@ -17,3 +17,6 @@ oer-portable-time = { path = "../../../../portable/time" }
 
 [lints]
 workspace = true
+
+[package.metadata.open-radio]
+layer = "sans-io"

@@ -22,3 +22,6 @@ embassy-futures = "0.1.2"
 
 [lints]
 workspace = true
+
+[package.metadata.open-radio]
+layer = "sans-io"
