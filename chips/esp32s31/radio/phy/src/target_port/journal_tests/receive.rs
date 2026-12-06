@@ -242,29 +242,6 @@ fn selector(selector: Selector) -> u8 {
     at(selector, PbusPath::First, 0).selector
 }
 
-/// The estimator's control writes of `accesses`: the start's and the
-/// measurement's enable each leaves.
-fn enables(accesses: &[oer_tools_test_journal::Access]) -> std::vec::Vec<(bool, bool)> {
-    EstimatorControl::of(accesses)
-        .into_iter()
-        .map(|write| (write.start, write.measurement))
-        .collect()
-}
-
-/// The control values the estimator's control word took, in their order:
-/// each write that changed it, from the zero of a fresh journal.
-fn controls(accesses: &[oer_tools_test_journal::Access]) -> std::vec::Vec<u16> {
-    let mut last = 0;
-    let mut values = std::vec::Vec::new();
-    for write in EstimatorControl::of(accesses) {
-        if write.control != last {
-            values.push(write.control);
-            last = write.control;
-        }
-    }
-    values
-}
-
 /// The device models of the receive leaves' runs.
 type Devices = PhyDevices<AsWritten>;
 
@@ -368,21 +345,14 @@ fn vendor_force(
     .map_err(|_| ())
 }
 
-/// The vendor's `phy_dc_iq_est` at `control`: the configuration and the
-/// start's enable, 1 µs, the measurement's enable; the poll, here
-/// `not_ready` samples not ready, each with the poll's hold of 1 µs, then
-/// the ready one and the three accumulators when `ready`; then the
-/// measurement's disable, 1 µs, the start's disable.
+/// The vendor's `phy_iq_est_enable` at `control`: the configuration and
+/// the start's enable, 1 µs, the measurement's enable.
 ///
-/// SOURCE: ROM_REV0_PHY_IQ_ESTIMATOR (`phy_iq_est_enable`,
-/// `phy_dc_iq_est`, `phy_iq_est_disable`); the poll's hold and its count
-/// are ours (`READINESS_SAMPLES`).
-fn vendor_estimate(
+/// SOURCE: ROM_REV0_PHY_IQ_ESTIMATOR (`phy_iq_est_enable`).
+fn vendor_enable(
     counter: &runs::Marking<'_, Devices>,
     hardware: &mut Marked<'_, '_>,
     control: u16,
-    not_ready: u32,
-    ready: bool,
 ) {
     use oer_chips_esp32s31_hal::{
         radio::phy::iq_estimator as estimator,
@@ -392,17 +362,80 @@ fn vendor_estimate(
     estimator::set_start_enabled(hardware, PhyEstimatorStart::Enabled);
     settle(counter, 1);
     estimator::set_measurement_enabled(hardware, PhyEstimatorMeasurement::Enabled);
+}
+
+/// The vendor's wait for the estimator: here `not_ready` samples not
+/// ready, each with the poll's hold of 1 µs, then the ready one when
+/// `ready`. The hold and the count are ours (`READINESS_SAMPLES`).
+///
+/// SOURCE: ROM_REV0_PHY_IQ_ESTIMATOR (`phy_iq_est_enable` spins on the
+/// ready bit).
+fn vendor_poll(
+    counter: &runs::Marking<'_, Devices>,
+    hardware: &mut Marked<'_, '_>,
+    not_ready: u32,
+    ready: bool,
+) {
+    use oer_chips_esp32s31_hal::radio::phy::iq_estimator as estimator;
     for _ in 0..not_ready {
         let _ = estimator::sample_readiness(hardware);
         settle(counter, 1);
     }
     if ready {
         let _ = estimator::sample_readiness(hardware);
-        let _ = estimator::read_dc_iq_accumulators(hardware);
     }
+}
+
+/// The vendor's `phy_iq_est_disable`: the measurement's disable, 1 µs, the
+/// start's disable.
+///
+/// SOURCE: ROM_REV0_PHY_IQ_ESTIMATOR (`phy_iq_est_disable`).
+fn vendor_disable(counter: &runs::Marking<'_, Devices>, hardware: &mut Marked<'_, '_>) {
+    use oer_chips_esp32s31_hal::{
+        radio::phy::iq_estimator as estimator,
+        types::{PhyEstimatorMeasurement, PhyEstimatorStart},
+    };
     estimator::set_measurement_enabled(hardware, PhyEstimatorMeasurement::Disabled);
     settle(counter, 1);
     estimator::set_start_enabled(hardware, PhyEstimatorStart::Disabled);
+}
+
+/// The vendor's `phy_dc_iq_est` at `control`: the enable, the poll (here
+/// `not_ready` samples not ready, then the ready one and the three
+/// accumulators when `ready`), the disable.
+///
+/// SOURCE: ROM_REV0_PHY_IQ_ESTIMATOR (`phy_dc_iq_est`).
+fn vendor_estimate(
+    counter: &runs::Marking<'_, Devices>,
+    hardware: &mut Marked<'_, '_>,
+    control: u16,
+    not_ready: u32,
+    ready: bool,
+) {
+    vendor_enable(counter, hardware, control);
+    vendor_poll(counter, hardware, not_ready, ready);
+    if ready {
+        let _ = oer_chips_esp32s31_hal::radio::phy::iq_estimator::read_dc_iq_accumulators(hardware);
+    }
+    vendor_disable(counter, hardware);
+}
+
+/// The vendor's force tests of `forces` in order, the one counted `stuck`
+/// (from 0) running out and ending them: whether all ended.
+fn vendor_forces(
+    counter: &runs::Marking<'_, Devices>,
+    hardware: &mut Marked<'_, '_>,
+    forces: &[(Selector, PbusPath, u16)],
+    stuck: Option<usize>,
+) -> bool {
+    for (index, &(selector, path, value)) in forces.iter().enumerate() {
+        let failed = vendor_force(counter, hardware, selector, path, value).is_err();
+        assert_eq!(failed, stuck == Some(index), "force {index}");
+        if failed {
+            return false;
+        }
+    }
+    true
 }
 
 /// When the estimator reads ready, and the samples of its poll then not
@@ -861,93 +894,73 @@ mod control_cleared {
     }
 }
 
-/// When the estimator reads ready, and the reads of its ready status the
-/// poll makes: at once, after a few reads, at the poll's last read; one
-/// read after it, and never, both of which the poll runs out at.
-fn readiness_reads() -> [(EstimatorReady, Option<u32>); 5] {
-    let samples = crate::calibration::estimator::READINESS_SAMPLES;
-    [
-        (EstimatorReady::After(0), Some(1)),
-        (EstimatorReady::After(3), Some(4)),
-        (EstimatorReady::After(samples - 1), Some(samples)),
-        (EstimatorReady::After(samples), None),
-        (EstimatorReady::Never, None),
-    ]
-}
-
 /// The vendor's `phy_check_rx_sat`: PBUS in its debug mode, its eleven
-/// force tests, 100 samples of the activity indication, the work mode
-/// written back on every way out.
+/// force tests, 5 µs, 100 samples of the activity indication, the work
+/// mode written back on every way out.
 mod rx_saturation {
     use super::*;
     use PbusPath::{First, Second};
     use Selector::{Bb, DcoA, DcoB, Rfrx, RftxA, RftxB};
 
     /// The eleven force tests, as the vendor's check forces them.
-    fn expected(parameter_002: u8) -> [PbusCommand; 11] {
+    ///
+    /// SOURCE: BLOB_LIBPHY_PHY_CHECK_RX_SAT (`phy_check_rx_sat`).
+    fn forces(parameter_002: u8) -> [(Selector, PbusPath, u16); 11] {
         [
-            at(RftxA, First, 0),
-            at(RftxA, Second, 1),
-            at(RftxB, First, 0),
-            at(Rfrx, First, 0x40),
-            at(Rfrx, Second, u16::from(parameter_002)),
-            at(Bb, First, 0x189),
-            at(Bb, Second, 0),
-            at(DcoA, First, 0x100),
-            at(DcoB, First, 0x100),
-            at(DcoA, Second, 0x100),
-            at(DcoB, Second, 0x100),
+            (RftxA, First, 0),
+            (RftxA, Second, 1),
+            (RftxB, First, 0),
+            (Rfrx, First, 0x40),
+            (Rfrx, Second, u16::from(parameter_002)),
+            (Bb, First, 0x189),
+            (Bb, Second, 0),
+            (DcoA, First, 0x100),
+            (DcoB, First, 0x100),
+            (DcoA, Second, 0x100),
+            (DcoB, Second, 0x100),
         ]
     }
 
     #[test]
     fn the_rx_saturation_forces_samples_and_takes_the_debug_mode_down() {
+        use oer_chips_esp32s31_hal::radio::phy::{iq_estimator, pbus::port};
+        use oer_chips_family_radio_phy::pbus::{configure_debug_mode, configure_work_mode};
         for stuck in [None, Some(0), Some(5), Some(10)] {
             for active in [0, 1, 42, 100, 200] {
                 for parameter_002 in [0, 0x5a] {
-                    let mut log = JournalLog::new(EstimatorAnswers {
-                        rest: stuck.map_or(
-                            PbusAnswers::Idle(HostIdle::AtFirstRead),
-                            PbusAnswers::StuckFrom,
-                        ),
-                        ..estimator(EstimatorReady::Never, active)
+                    let pbus = stuck.map_or(PbusScript::Idle(HostIdle::AtFirstRead), |stuck| {
+                        PbusScript::StuckFrom(stuck)
                     });
-                    let (result, record) = on(&mut log, |counter, registers, record| {
-                        crate::rx::saturation::rx_saturation::<RomShortDelay, _>(
-                            counter,
-                            registers,
-                            parameter_002,
-                            record,
-                            WaitSite::RxSaturation,
-                        )
-                    });
-                    let accesses = log.accesses();
-                    let published = forces(&accesses);
-                    let end = PbusEnd::of(&accesses);
-                    assert_eq!(end.work_mode_after_last_command, Some(true));
+                    let (result, record) = same(
+                        || devices_with(Pbus::new(pbus), script(Readiness::Never, active)),
+                        |counter, hardware, record| {
+                            crate::rx::saturation::rx_saturation::<RomShortDelay, _>(
+                                counter,
+                                hardware,
+                                parameter_002,
+                                record,
+                                WaitSite::RxSaturation,
+                            )
+                        },
+                        |counter, hardware| {
+                            configure_debug_mode(&mut port(hardware));
+                            if vendor_forces(counter, hardware, &forces(parameter_002), stuck) {
+                                settle(counter, 5);
+                                for _ in 0..100 {
+                                    let _ = iq_estimator::sample_activity(hardware);
+                                }
+                            }
+                            let _ = configure_work_mode(&mut port(hardware));
+                        },
+                    );
                     match stuck {
                         None => {
-                            assert_eq!(published, expected(parameter_002));
                             let measured = result.expect("the check ends");
                             assert_eq!(u32::from(measured.saturated_samples), active.min(100));
                             assert_eq!(record, PhyRecord::Clean);
                         }
-                        Some(stuck) => {
+                        Some(_) => {
                             assert_eq!(result, Err(PhyFault::Pbus));
-                            let (prefix, rest) = published.split_at(stuck + 1);
-                            assert_eq!(prefix, &expected(parameter_002)[..=stuck]);
-                            // The work mode's clear of the debug mode
-                            // rewrites the command word whole, and the force
-                            // test that ran out left its transaction bit set
-                            // there: one write more that sets it.
-                            let last = prefix.last().copied().expect("a force test ran");
-                            assert_eq!(
-                                rest,
-                                [PbusCommand {
-                                    debug: false,
-                                    ..last
-                                }]
-                            );
                             assert_eq!(record.count(), 1);
                             assert!(matches!(
                                 record.last(),
@@ -964,12 +977,9 @@ mod rx_saturation {
     }
 }
 
-/// The signal power, as the vendor's `phy_get_signal_power` measures it.
+/// The signal power, as the vendor's `phy_get_rx_sig_pwr` measures it.
 mod signal_power {
     use super::*;
-
-    /// The signal words every measurement reads.
-    const WORDS: [i32; 4] = [0x0004_5678, -0x0001_2345, 0x0002_3456, 0x0003_4567];
 
     /// The vendor's power of `words` at `shift`: each word shifted right
     /// by the shift less two (five bits of it), the sums of I and Q and
@@ -986,70 +996,53 @@ mod signal_power {
     /// again with the shift's control, the poll; ready, one measurement and
     /// the estimator left enabled; not, the estimator disabled and the
     /// measurement's fault at its site.
+    ///
+    /// SOURCE: ROM_REV0_PHY_IQ_ESTIMATOR (`phy_get_rx_sig_pwr`).
     #[test]
     fn the_signal_power_enables_polls_and_measures() {
-        use oer_chips_esp32s31_hal::radio::phy::registers::journal::ClockPairs;
-        use oer_chips_esp32s31_hal::types::PhyClockPair::{Disabled, Enabled};
-        let samples = crate::calibration::estimator::READINESS_SAMPLES;
-        for (ready, reads) in readiness_reads() {
+        use oer_chips_esp32s31_hal::{
+            radio::phy::{iq_estimator, pbus},
+            types::PhyClockPair::Enabled,
+        };
+        for (ready, not_ready, readies) in readiness() {
             for (shift, control) in [(2, 0x4), (12, 0x1000), (33, 0x2)] {
-                let mut log = JournalLog::new(estimator(ready, 0));
-                let (result, record) = on(&mut log, |counter, registers, record| {
-                    crate::rx::signal_power::signal_power::<RomShortDelay, _>(
-                        counter,
-                        registers,
-                        shift,
-                        record,
-                        WaitSite::CrystalDuty,
-                    )
-                });
-                let accesses = log.accesses();
-                // The TX clock's write, then the RX clock's, over clocks off.
-                assert_eq!(
-                    ClockPairs::of(&accesses),
-                    [
-                        ClockPairs {
-                            rx: Some(Disabled),
-                            tx: Some(Enabled),
-                        },
-                        ClockPairs {
-                            rx: Some(Enabled),
-                            tx: Some(Enabled),
-                        },
-                    ],
-                    "{shift}"
+                let (result, record) = same(
+                    || devices(script(ready, 0)),
+                    |counter, hardware, record| {
+                        crate::rx::signal_power::signal_power::<RomShortDelay, _>(
+                            counter,
+                            hardware,
+                            shift,
+                            record,
+                            WaitSite::CrystalDuty,
+                        )
+                    },
+                    |counter, hardware| {
+                        pbus::configure_tx_clock(hardware, Enabled);
+                        pbus::configure_rx_clock(hardware, Enabled);
+                        vendor_disable(counter, hardware);
+                        vendor_enable(counter, hardware, control);
+                        vendor_poll(counter, hardware, not_ready, readies);
+                        if readies {
+                            let _ = iq_estimator::read_signal_power(hardware);
+                        } else {
+                            vendor_disable(counter, hardware);
+                        }
+                    },
                 );
-                let mut expected = std::vec![
-                    (false, false),
-                    (false, false),
-                    (false, false),
-                    (false, false),
-                    (true, false),
-                    (true, true),
-                ];
-                assert_eq!(controls(&accesses), [control], "{shift}");
-                let estimator = EstimatorReads::of(&accesses);
-                assert_eq!(estimator.ready as u32, reads.unwrap_or(samples));
-                match reads {
-                    Some(_) => {
-                        assert_eq!(result, Ok(power(shift, WORDS)), "{shift}");
-                        assert_eq!(estimator.measurements, 1);
-                        assert_eq!(record, PhyRecord::Clean);
-                    }
-                    None => {
-                        expected.extend([(true, false), (false, false)]);
-                        assert_eq!(result, Err(PhyFault::EstimatorReady));
-                        assert_eq!(estimator.measurements, 0);
-                        assert_eq!(
-                            record.last(),
-                            Some(ExhaustedWait {
-                                site: WaitSite::CrystalDuty,
-                                transaction: Transaction::EstimatorReady,
-                            })
-                        );
-                    }
+                if readies {
+                    assert_eq!(result, Ok(power(shift, WORDS)), "{shift}");
+                    assert_eq!(record, PhyRecord::Clean);
+                } else {
+                    assert_eq!(result, Err(PhyFault::EstimatorReady));
+                    assert_eq!(
+                        record.last(),
+                        Some(ExhaustedWait {
+                            site: WaitSite::CrystalDuty,
+                            transaction: Transaction::EstimatorReady,
+                        })
+                    );
                 }
-                assert_eq!(enables(&accesses), expected, "{ready:?}");
             }
         }
     }
