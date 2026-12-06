@@ -1,5 +1,5 @@
 //! All MIR inspection and layouts use rustc_public.
-use std::{collections::HashMap, ffi::OsString, path::PathBuf};
+use std::{ffi::OsString, path::PathBuf};
 
 use rustc_public::{
     CrateDef,
@@ -117,23 +117,22 @@ pub fn collect(
         errors: Vec::new(),
         records: Vec::new(),
     };
-    let mut sizes = HashMap::new();
     for instance in instances {
         let mut operand_errors = Vec::new();
         let name = instance.name();
         let mut record = |ty: Ty, role: &str, place: String, span: Span| {
-            let size = sizes.entry(ty).or_insert_with(|| {
-                ty.layout()
-                    .map(|layout| layout.shape().size.bytes() as u64)
-                    .map_err(|error| format!("{error:?}"))
-            });
+            // A type's layout is the compiler's query, which keeps its answer.
+            let size = ty
+                .layout()
+                .map(|layout| layout.shape().size.bytes() as u64)
+                .map_err(|error| format!("{error:?}"));
             match size {
-                Ok(bytes) if *bytes > configuration.limit => report.records.push(Record {
+                Ok(bytes) if bytes > configuration.limit => report.records.push(Record {
                     instance: name.clone(),
                     role: role.into(),
                     place,
                     ty: ty.to_string(),
-                    bytes: *bytes,
+                    bytes,
                     span: source_span(span),
                 }),
                 Err(error) => report.errors.push(format!("{name} {place} {ty}: {error}")),

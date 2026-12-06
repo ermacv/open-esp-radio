@@ -278,13 +278,18 @@ fn forms_writing_x12() -> Vec<u32> {
 #[test]
 fn every_form_of_the_base_m_a_and_zb_writes_its_destination_and_no_other_register() {
     use core::mem::discriminant;
-    use std::collections::HashSet;
-    let mut base = HashSet::new();
-    let mut multiply = HashSet::new();
-    let mut atomic = HashSet::new();
-    let mut address = HashSet::new();
-    let mut basic = HashSet::new();
-    let mut bit = HashSet::new();
+    use std::collections::BTreeSet;
+    // A form is told by its discriminant, which has no order: its printed
+    // form has one.
+    fn kind<T>(discriminant: core::mem::Discriminant<T>) -> String {
+        format!("{discriminant:?}")
+    }
+    let mut base = BTreeSet::new();
+    let mut multiply = BTreeSet::new();
+    let mut atomic = BTreeSet::new();
+    let mut address = BTreeSet::new();
+    let mut basic = BTreeSet::new();
+    let mut bit = BTreeSet::new();
     for word in forms_writing_x12() {
         let instruction = instruction(&word.to_le_bytes());
         assert_eq!(
@@ -293,12 +298,12 @@ fn every_form_of_the_base_m_a_and_zb_writes_its_destination_and_no_other_registe
             "{instruction} ({word:#010x})"
         );
         match instruction {
-            Instruction::I(form) => base.insert(discriminant(&form)),
-            Instruction::M(form) => multiply.insert(discriminant(&form)),
-            Instruction::A(form) => atomic.insert(discriminant(&form)),
-            Instruction::Zba(form) => address.insert(discriminant(&form.op)),
-            Instruction::Zbb(form) => basic.insert(discriminant(&form.op)),
-            Instruction::Zbs(form) => bit.insert(discriminant(&form.op)),
+            Instruction::I(form) => base.insert(kind(discriminant(&form))),
+            Instruction::M(form) => multiply.insert(kind(discriminant(&form))),
+            Instruction::A(form) => atomic.insert(kind(discriminant(&form))),
+            Instruction::Zba(form) => address.insert(kind(discriminant(&form.op))),
+            Instruction::Zbb(form) => basic.insert(kind(discriminant(&form.op))),
+            Instruction::Zbs(form) => bit.insert(kind(discriminant(&form.op))),
             other => panic!("{other} is not a form of this test"),
         };
     }

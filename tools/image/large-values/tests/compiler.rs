@@ -10,7 +10,7 @@
 //! `CARGO_TARGET_TMPDIR`, where a later compile of the same test reads it
 //! (the rlib through `--extern`).
 use std::{
-    collections::HashSet,
+    collections::BTreeSet,
     io::Write as _,
     path::{Path, PathBuf},
     process::Command,
@@ -184,7 +184,7 @@ fn reports_concrete_values_and_call_operands_with_source_locations() {
                 .contains("values.rs:")
         );
     }
-    let mut seen = HashSet::new();
+    let mut seen = BTreeSet::new();
     assert!(records.iter().all(|record| seen.insert(record.to_string())));
     let macro_line = source
         .lines()
