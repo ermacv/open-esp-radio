@@ -13,6 +13,7 @@ members = [
     "hil/probes/esp32s31-peer-overdue",
     "hil/probes/esp32s31-aes-timing",
     "hil/probes/esp32s31-mcycle",
+    "hil/probes/esp32s31-hart-extensions",
     "hil/probes/esp32s31-light-sleep",
     "tools/vendor/scenario-cli",
     "tools/vendor/cli",

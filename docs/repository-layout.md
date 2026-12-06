@@ -78,7 +78,7 @@ oer/
 examples/wifi-station/
 hil/agent/
 hil/images/{aes, wifi-station}/
-hil/probes/{esp32s31-aes-timing, esp32s31-boot-smoke, esp32s31-facts,
+hil/probes/{esp32s31-aes-timing, esp32s31-boot-smoke, esp32s31-facts, esp32s31-hart-extensions,
     esp32s31-light-sleep, esp32s31-mcycle, esp32s31-peer-overdue, esp32s31-radio, esp32s31-radio-root,
     esp32s31-register, esp32s31-rx-chain}/
 hil/scenarios/{aes, sdk-station, wifi-load, wifi-station}/
