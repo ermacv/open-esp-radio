@@ -194,3 +194,16 @@ fn modeled_frequency_i2c_commands_match_old_bytes_and_field_updates() {
         }
     }
 }
+
+#[test]
+fn an_extrapolated_capacitor_is_clamped_to_its_nine_bits() {
+    // Entries past the 64th extrapolate beyond the high capacitor: a code
+    // below zero becomes 0, one above nine bits 0x1ff.
+    // SOURCE: ROM_REV0_PHY_FREQUENCY_CHANNEL (`phy_get_rf_freq_init`'s clamp).
+    assert_eq!(super::interpolated_cap(256, 0, 84), 0);
+    assert_eq!(super::interpolated_cap(100, 0, 84), 0);
+    assert_eq!(super::interpolated_cap(256, 0, 64), 0);
+    assert_eq!(super::interpolated_cap(0, 511, 84), 0x1ff);
+    assert_eq!(super::interpolated_cap(0, 511, 64), 0x1ff);
+    assert_eq!(super::interpolated_cap(0, 511, 63), 503);
+}
