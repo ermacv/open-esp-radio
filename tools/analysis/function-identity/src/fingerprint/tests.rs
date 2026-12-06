@@ -329,3 +329,20 @@ fn the_fingerprints_of_a_space_of_bodies_are_held() {
     }
     assert_eq!(digest, 0x49f9_5fdb_ac2e_beac, "{digest:#018x}");
 }
+
+#[test]
+fn the_shingles_are_in_ascending_order_each_once() {
+    // Four instructions twice: five runs of four, of which four differ.
+    let four = [0x0010_0093_u32, 0x0020_0113, 0x0030_0193, 0x0040_0213];
+    let code: Vec<u8> = four
+        .iter()
+        .chain(&four)
+        .flat_map(|word| word.to_le_bytes())
+        .collect();
+    let shingles = function(&code, Vec::new()).shingles();
+    assert_eq!(shingles.len(), 4, "{shingles:?}");
+    assert!(
+        shingles.windows(2).all(|pair| pair[0] < pair[1]),
+        "{shingles:?}"
+    );
+}
