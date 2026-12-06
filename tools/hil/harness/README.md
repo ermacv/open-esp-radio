@@ -74,6 +74,13 @@ not finish and none failed. A passing scenario whose cleanup was not clean
 exits 2; a recovery never turns a failure into a pass. The one file it
 writes is the results file of step 6.
 
+`main` first lowers the program's heap to `TOOL_DATA_BYTES`
+(`oer_tools_os_process::heap`): the images are built and checked in its
+own process. At the limit an allocation fails with "memory allocation of
+N bytes failed" and the program aborts. A program it starts through the
+stub runs without the limit; one a case starts with `std`'s `Command`
+inherits it.
+
 A program killed outright leaves no child running (each child's parent is a
 stub of `oer-tools-os-process`, which ends its group when the program is
 gone), the arbiter powers the board's hub port back for the next holder,

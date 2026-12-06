@@ -508,9 +508,17 @@ struct Arguments {
 }
 
 /// Run the cases of `scenario`'s `groups` that are for this run's build on
-/// the stand, and exit with its verdict: a scenario's `main`, which routes
-/// the stub of `oer-tools-os-process` first.
+/// the stand, and exit with its verdict: a scenario's `main`, which lowers
+/// the heap's limit (`oer_tools_os_process::heap`) and then routes the stub
+/// of `oer-tools-os-process`. The scenario builds and checks its images in
+/// this process; a program the stub starts runs without the limit.
 pub fn main(scenario: &Scenario, groups: &[Group]) -> Main {
+    if let Err(error) =
+        oer_tools_os_process::heap::limit(oer_tools_os_process::heap::TOOL_DATA_BYTES)
+    {
+        eprintln!("error: the heap's limit: {error}");
+        return oer_tools_os_process::stub::Role::Tool(ExitCode::FAILURE);
+    }
     oer_tools_os_process::route(|parent| scenario_main(parent, scenario, groups))
 }
 
