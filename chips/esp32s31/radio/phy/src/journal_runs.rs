@@ -22,15 +22,30 @@ pub(crate) enum Mark {
 
 /// The run's counter: it owns no time of its own, but samples and
 /// advances the journal's ([`JournalLog::time`]), and marks each settle and
-/// each wait it is asked for at its place in the journal.
+/// each wait it is asked for at its place in the journal. A vendor's run
+/// counts on it the waits of its own that ran out.
 pub(crate) struct Marking<'a, A: Answers> {
     log: &'a JournalLog<A, Mark>,
+    ran_out: core::cell::Cell<u16>,
 }
 
 impl<'a, A: Answers> Marking<'a, A> {
     /// The counter of `log`'s time, marking on `log`.
     pub(crate) const fn new(log: &'a JournalLog<A, Mark>) -> Self {
-        Self { log }
+        Self {
+            log,
+            ran_out: core::cell::Cell::new(0),
+        }
+    }
+
+    /// A vendor's wait that ran out, counted.
+    pub(crate) fn ran_out(&self) {
+        self.ran_out.set(self.ran_out.get().saturating_add(1));
+    }
+
+    /// The vendor's waits that ran out so far.
+    pub(crate) fn waits_run_out(&self) -> u16 {
+        self.ran_out.get()
     }
 
     /// Name the step of the run that begins at the next entry.
@@ -165,7 +180,7 @@ pub(crate) fn same<A: Answers, T>(
 }
 
 /// The vendor's force test of `value` at `selector` on `path`, its busy
-/// poll in the force test's 20 µs.
+/// poll in the force test's 20 µs; one that runs out is counted.
 ///
 /// SOURCE: ROM_REV0_PHY_PBUS (`phy_pbus_force_test`).
 pub(crate) fn vendor_force<A: Answers>(
@@ -180,7 +195,7 @@ pub(crate) fn vendor_force<A: Answers>(
         ForceTest::new(PbusPoint::new(selector, path), value),
         poll(counter, 20),
     )
-    .map_err(|_| ())
+    .map_err(|_| counter.ran_out())
 }
 
 /// PBUS's work mode, with its pulse when the mode's write asks for it.

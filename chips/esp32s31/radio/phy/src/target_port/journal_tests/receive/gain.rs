@@ -238,7 +238,7 @@ fn forced_each<A: Answers>(
 }
 
 /// The shared calibration's enable written `value`, its bus waits 20 µs
-/// each, ours.
+/// each, ours; one that runs out is counted.
 fn shared_field<A: Answers>(
     counter: &runs::Marking<'_, A>,
     hardware: &mut Marked<'_, '_, A>,
@@ -257,7 +257,7 @@ fn shared_field<A: Answers>(
             .expect("within the field"),
         poll(counter, 20),
     )
-    .map_err(|_| ())
+    .map_err(|_| counter.ran_out())
 }
 
 /// The vendor's `phy_dc_iq_est` at control 0x800: the enable, the ready
@@ -280,7 +280,12 @@ fn estimate<A: Answers>(counter: &runs::Marking<'_, A>, hardware: &mut Marked<'_
         let _run = iq_estimator::read_dc_iq_accumulators(hardware);
     }
     vendor_disable(counter, hardware);
-    if ready { Ok(()) } else { Err(()) }
+    if ready {
+        Ok(())
+    } else {
+        counter.ran_out();
+        Err(())
+    }
 }
 
 /// `phy_rxdc_est_min`: `estimates` DC/IQ estimates.
@@ -395,6 +400,7 @@ fn bank_set_up<A: Answers>(
         }
     }
     if !ready {
+        counter.ran_out();
         return Err(());
     }
     frequency::configure_nrx_frequency(hardware, 2_484);
@@ -739,6 +745,7 @@ fn a_fault_ends_the_procedure_after_the_take_downs_open() {
         .chain(busy)
         .chain(results);
     for (fault, expected) in cases {
+        let ran_out = core::cell::Cell::new(0);
         let ((result, left), record) = same(
             || faulty(Receiver::Quiet, fault),
             |counter, hardware, record| procedure(counter, hardware, record, WHOLE, LENT),
@@ -750,6 +757,7 @@ fn a_fault_ends_the_procedure_after_the_take_downs_open() {
                     Parts::Whole,
                     [[0x100; 2]; 2],
                 );
+                ran_out.set(counter.waits_run_out());
             },
         );
         match expected {
@@ -767,9 +775,13 @@ fn a_fault_ends_the_procedure_after_the_take_downs_open() {
                 );
                 // A wait a fault: each busy completion, or the one estimate
                 // or frequency; a stuck device fails every wait after it,
-                // the take-downs' among them.
+                // the take-downs' among them, each recorded once: as many
+                // as the vendor's run counted.
                 match fault {
-                    Fault::Pbus(_) | Fault::Analog(_) => assert!(record.count() >= 1),
+                    Fault::Pbus(_) | Fault::Analog(_) => {
+                        assert!(ran_out.get() >= 1, "{fault:?}");
+                        assert_eq!(record.count(), ran_out.get(), "{fault:?}");
+                    }
                     Fault::AnalogBusy(busy) => {
                         assert_eq!(usize::from(record.count()), busy.len(), "{fault:?}");
                     }
