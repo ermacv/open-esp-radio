@@ -253,3 +253,29 @@ fn the_ready_sample_is_one_read_of_the_status() {
         },
     );
 }
+
+/// The ready field reads not ready for the reads its readiness names after
+/// a write of the control word, ready from then on; never ready, never;
+/// unanswered, as written.
+#[test]
+fn the_frequency_reads_ready_as_its_readiness_says() {
+    use crate::radio::phy::devices::FrequencyReadiness;
+    for (readiness, expected) in [
+        (FrequencyReadiness::After(0), [true, true, true]),
+        (FrequencyReadiness::After(2), [false, false, true]),
+        (FrequencyReadiness::Never, [false, false, false]),
+        (FrequencyReadiness::Unanswered, [false, false, false]),
+    ] {
+        let mut d = devices(0);
+        d.frequency = FrequencySynthesizer::with_readiness(0, readiness);
+        let mut log = JournalLog::new(d);
+        let found = on_journal(&mut log, |hardware| {
+            start_channel_switch(hardware, 0x31);
+            // Reads before the switch's clear do not count after it.
+            let _early = sample_frequency_ready(hardware);
+            clear_channel_switch(hardware);
+            [(); 3].map(|()| sample_frequency_ready(hardware))
+        });
+        assert_eq!(found, expected, "{readiness:?}");
+    }
+}

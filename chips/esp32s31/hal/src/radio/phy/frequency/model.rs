@@ -14,7 +14,8 @@ use alloc::vec::Vec;
 use oer_chips_esp32s31_pac::{
     fe::{
         PhyFrequencyChannelOracleFe, frequency_control, frequency_memory_data,
-        frequency_memory_read_control, frequency_memory_read_result, i2c_number_control,
+        frequency_memory_read_control, frequency_memory_read_result, frequency_parameter_1_status,
+        i2c_number_control,
     },
     instances,
 };
@@ -36,6 +37,18 @@ pub struct MemoryWord {
     pub mode: u8,
 }
 
+/// When the frequency-ready field reads ready, counted in reads of its word
+/// since the control word's last write (a channel switch's clear is one):
+/// after this many reads not ready, or never (made up for a test: how long
+/// a switch takes is the stand's); or not answered here, the word read as
+/// the run's other answers say.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum FrequencyReadiness {
+    After(u32),
+    Never,
+    Unanswered,
+}
+
 /// The frequency synthesizer's memory and channel control.
 ///
 /// - A write of the data word holds its data and mode for the next store.
@@ -47,6 +60,9 @@ pub struct MemoryWord {
 ///   `unwritten` (made up for a test: the memory's content before a run).
 ///   The mode is not part of the result (made up for a test).
 /// - The control word's channel index is the one selected.
+/// - The parameter status's frequency-ready field reads as its
+///   [`FrequencyReadiness`] says, the word's other fields as written; an
+///   unanswered readiness leaves the word to the run's other answers.
 ///
 /// SOURCE: ROM_REV0_PHY_FREQUENCY_CHANNEL (`phy_freq_i2c_mem_write`: the
 /// address, the data word, the pulse set then cleared;
@@ -57,6 +73,8 @@ pub struct MemoryWord {
 pub struct FrequencySynthesizer {
     /// What the read result latches at an address never written.
     unwritten: u32,
+    /// When the frequency-ready field reads ready.
+    readiness: FrequencyReadiness,
     /// The control word as last written; none before the first write.
     control: Cell<Option<u32>>,
     /// The number control as last written.
@@ -80,10 +98,18 @@ impl core::fmt::Debug for FrequencySynthesizer {
 }
 
 impl FrequencySynthesizer {
-    /// The memory with no word stored, each address latching `unwritten`.
+    /// The memory with no word stored, each address latching `unwritten`,
+    /// its readiness unanswered.
     pub const fn new(unwritten: u32) -> Self {
+        Self::with_readiness(unwritten, FrequencyReadiness::Unanswered)
+    }
+
+    /// The memory with no word stored, each address latching `unwritten`,
+    /// the frequency ready as `readiness` says.
+    pub const fn with_readiness(unwritten: u32, readiness: FrequencyReadiness) -> Self {
         Self {
             unwritten,
+            readiness,
             control: Cell::new(None),
             number: Cell::new(0),
             data: Cell::new(MemoryWord { data: 0, mode: 0 }),
@@ -202,12 +228,27 @@ impl FrequencySynthesizer {
     }
 
     /// The answer of `read` if it reads the read result after a read
-    /// pulse latched one.
+    /// pulse latched one, or the parameter status.
     pub fn answer(&self, read: &Read<'_>) -> Option<u32> {
-        if read.region != regions::fe::REGION || read.offset != frequency_memory_read_result::OFFSET
-        {
+        if read.region != regions::fe::REGION {
             return None;
         }
-        self.result.get()
+        match read.offset {
+            frequency_memory_read_result::OFFSET => self.result.get(),
+            frequency_parameter_1_status::OFFSET => {
+                let reads = read
+                    .since_write_of(frequency_control::OFFSET)
+                    .unwrap_or(read.earlier);
+                let ready = match self.readiness {
+                    FrequencyReadiness::After(not_ready) => reads >= not_ready,
+                    FrequencyReadiness::Never => false,
+                    FrequencyReadiness::Unanswered => return None,
+                };
+                // The field is read-only: placed by its generated mask.
+                let mask = frequency_parameter_1_status::FREQUENCY_READY_MASK;
+                Some(read.written() & !mask | if ready { mask } else { 0 })
+            }
+            _ => None,
+        }
     }
 }

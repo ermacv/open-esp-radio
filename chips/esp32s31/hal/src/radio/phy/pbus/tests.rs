@@ -23,7 +23,7 @@ use crate::{
     radio::{
         domain::PhyHardware,
         phy::{
-            devices::{PbusScript, PhyDevices, WifiBaseband},
+            devices::{PbusScript, PhyDevices, Published, WifiBaseband},
             registers::journal::{HostIdle, JournalPlacement, RadioMemories, with_hardware},
         },
     },
@@ -122,6 +122,17 @@ fn a_force_test_ends_done_or_with_its_command_and_its_exhaustion() {
         });
         let pbus = &log.answers().pbus;
         assert_eq!(pbus.commands(), 1, "{idle:?}");
+        // A value of the field's nine bits is published at its point; a
+        // wider one spills onto the path, as the vendor's packing does.
+        let expected = match command.value {
+            0xfe42 => Published {
+                path: Bits::constant::<3>(),
+                value: 0x42,
+                ..Published::at(command.point, 0)
+            },
+            value => Published::at(command.point, value),
+        };
+        assert_eq!(pbus.published(), [expected], "{idle:?}");
         match forced {
             Ok(()) => {
                 // Done: the last observation was idle and the transaction
