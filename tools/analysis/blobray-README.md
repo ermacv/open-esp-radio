@@ -118,8 +118,11 @@ Related tools have different owners: `cargo registers` publishes reviewed
 hardware interfaces; `cargo fw` builds repository images;
 `cargo hil` obtains device observations. Blobray does not decide product readiness.
 
-`cargo blobray` invokes `oer-tools-analysis-cli`; the
-[operator index](cli/README.md#reference-navigation) describes that interface.
+`cargo blobray` invokes the repository's command,
+[`oer-tools-vendor-blobray`](../vendor/blobray/README.md): the grammar and
+output of `oer-tools-analysis-cli`, whose
+[operator index](cli/README.md#reference-navigation) describes that interface,
+over this repository's files and its pinned artifacts (`ROLE=pin:CHIP/ID`).
 CLI and JSON use the same application operations. `--help` is available on the
 top-level command and subcommands. Blobray has no TUI or code generation.
 
@@ -127,8 +130,10 @@ top-level command and subcommands. Blobray has no TUI or code generation.
 
 The Blobray CLI is a member of the repository's root
 Cargo workspace. It shares its `Cargo.lock` and `target` directory. From the
-repository root, `cargo blobray` runs `oer-tools-analysis-cli` with the `tools`
-profile.
+repository root, `cargo blobray` runs `oer-tools-vendor-blobray` with the
+`tools` profile. The general command, `blobray` of
+`oer-tools-analysis-blobray`, reads only the files a caller names
+(`ROLE=PATH`).
 
 Use `cargo blobray` in the checkout: Cargo rebuilds the CLI when its Rust
 inputs or the tracked chip fact layers (`oer-chips-family-facts`) change. A
@@ -139,7 +144,7 @@ and debug profiles use this check; even a comment change in a layer requires
 a rebuild.
 
 ```console
-cargo build --profile tools -p oer-tools-analysis-cli --bin blobray
+cargo build --profile tools -p oer-tools-vendor-blobray
 cargo blobray --format json register-accesses --input lib=/path/to/lib.a --range 0x60000000:0x100000
 ```
 

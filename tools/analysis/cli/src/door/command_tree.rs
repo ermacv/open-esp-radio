@@ -11,10 +11,10 @@ use clap::CommandFactory as _;
 pub const REQUEST: &str = "__command-tree";
 
 /// Every visible command of the command line, depth first, as a JSON array.
-pub fn json() -> String {
+pub fn json<B: super::Binding>() -> String {
     let mut nodes = Vec::new();
     walk(
-        &super::Cli::command(),
+        &super::Cli::<B>::command(),
         vec![String::from("blobray")],
         &mut nodes,
     );
@@ -60,7 +60,7 @@ mod tests {
     #[test]
     fn result_names_are_repeatable_and_scoped_to_register_accesses() {
         use clap::Parser;
-        let cli = crate::Cli::try_parse_from([
+        let cli = crate::door::Cli::<crate::door::PathBinding>::try_parse_from([
             "blobray",
             "register-accesses",
             "--input",
@@ -72,12 +72,12 @@ mod tests {
             "third",
         ])
         .expect("result names");
-        let crate::Command::RegisterAccesses { call_results, .. } = cli.command else {
+        let crate::door::Command::RegisterAccesses { call_results, .. } = cli.command else {
             panic!("register-accesses command")
         };
         assert_eq!(call_results, ["read_word", "read_double", "third"]);
         assert!(
-            crate::Cli::try_parse_from([
+            crate::door::Cli::<crate::door::PathBinding>::try_parse_from([
                 "blobray",
                 "call-arguments",
                 "--input",
@@ -93,7 +93,8 @@ mod tests {
 
     #[test]
     fn the_tree_names_commands_and_global_flags() {
-        let nodes: Vec<serde_json::Value> = serde_json::from_str(&super::json()).unwrap();
+        let nodes: Vec<serde_json::Value> =
+            serde_json::from_str(&super::json::<super::super::PathBinding>()).unwrap();
         assert_eq!(nodes[0]["path"], serde_json::json!(["blobray"]));
         assert!(
             nodes[0]["flags"]

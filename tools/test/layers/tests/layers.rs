@@ -3460,25 +3460,14 @@ fn the_tool_rule_refuses_an_edge_from_a_product_and_takes_one_between_tools() {
     );
 }
 
-/// The door of `tools/analysis` to this repository: the command line, by the
-/// pinned input it reads and the freshness of the facts a pin is read
-/// under.
-const ANALYSIS_DOOR: &str = "tools/analysis/cli";
-
-/// What the door takes beyond the analyzer's own: the pins' store, which
-/// gives a pinned input (`ROLE=pin:CHIP/ID`), and the family's facts, which
-/// say whether a chip's facts are fresh for it.
-const ANALYSIS_DOOR_TAKES: [&str; 2] = ["oer-tools-pins-artifacts", "oer-chips-family-facts"];
-
-/// Whether a package at `from` under `tools/analysis` may depend on the
-/// workspace package `name` at `path`: the analyzer, `portable/`, the host's
-/// operating system and the journal; the door takes its two besides.
-fn analysis_may_take(from: &str, name: &str, path: &str) -> bool {
+/// Whether a package under `tools/analysis` may depend on the workspace
+/// package at `path`: the analyzer, `portable/`, the host's operating
+/// system and the journal.
+fn analysis_may_take(path: &str) -> bool {
     path.starts_with("tools/analysis/")
         || path.starts_with("portable/")
         || path.starts_with("tools/os/")
         || path == "tools/test/journal"
-        || (from == ANALYSIS_DOOR && ANALYSIS_DOOR_TAKES.contains(&name))
 }
 
 /// The edges, normal, build and dev, by which a package under
@@ -3498,7 +3487,7 @@ fn analysis_breaches(
                     disallowed_workspace_dependencies(
                         &scoped_dependencies(manifest, workspace, table),
                         paths,
-                        |name, path| analysis_may_take(from, name, path),
+                        |_, path| analysis_may_take(path),
                     )
                     .into_iter()
                     .map(move |breach| format!("{from} [{table}]: {breach}"))
@@ -3509,14 +3498,12 @@ fn analysis_breaches(
 
 /// The analyzer names no vendor and no chip: a package under
 /// `tools/analysis` depends only on the analyzer, `portable/`, `tools/os/`
-/// and `tools/test/journal`, but the command line, which takes the pins and
-/// the family's facts.
+/// and `tools/test/journal`, with no exception.
 #[test]
 fn the_analyzer_takes_only_the_analyzer_portable_the_host_and_the_journal() {
     let root = root();
     let workspace = read_toml(&root.join("Cargo.toml"));
     let packages = packages(&root);
-    assert!(packages.contains_key(ANALYSIS_DOOR));
     let found = analysis_breaches(
         &packages,
         &workspace["workspace"],
@@ -3526,7 +3513,7 @@ fn the_analyzer_takes_only_the_analyzer_portable_the_host_and_the_journal() {
 }
 
 #[test]
-fn the_analyzer_rule_refuses_every_edge_but_its_own_and_the_door_s_two() {
+fn the_analyzer_rule_refuses_every_edge_but_its_own() {
     let paths: BTreeMap<String, String> = [
         ("oer-tools-analysis-elf", "tools/analysis/elf"),
         ("oer-portable-time", "portable/time"),
@@ -3580,16 +3567,19 @@ fn the_analyzer_rule_refuses_every_edge_but_its_own_and_the_door_s_two() {
                 "{table} {refused}"
             );
         }
-        // The door takes its two, and nothing else beyond the analyzer's.
-        let door = ["oer-tools-pins-artifacts", "oer-chips-family-facts"];
-        assert!(of(ANALYSIS_DOOR, manifest(table, &door)).is_empty());
-        for refused in ["oer-chips-esp32s31-hal", "oer-tools-chip-profile"] {
-            assert_eq!(
-                of(ANALYSIS_DOOR, manifest(table, &[refused])).len(),
-                1,
-                "{table} {refused}"
-            );
-        }
+        // The command line is judged as every other package.
+        assert_eq!(
+            of(
+                "tools/analysis/cli",
+                manifest(
+                    table,
+                    &["oer-tools-pins-artifacts", "oer-chips-family-facts"]
+                )
+            )
+            .len(),
+            2,
+            "{table}"
+        );
     }
     // A package outside `tools/analysis` is not judged.
     assert!(
@@ -11006,61 +10996,55 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/analysis/cli/src/main.rs",
+        "tools/analysis/cli/src/lib.rs",
         "clippy::cast_possible_truncation",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/analysis/cli/src/main.rs",
+        "tools/analysis/cli/src/lib.rs",
         "clippy::cast_sign_loss",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/analysis/cli/src/main.rs",
-        "clippy::let_underscore_must_use",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "tools/analysis/cli/src/main.rs",
-        "clippy::arithmetic_side_effects",
-        1,
-        "host tool: the ban covers the code an image reaches",
-    ),
-    (
-        "tools/analysis/cli/src/main.rs",
+        "tools/analysis/cli/src/lib.rs",
         "clippy::expect_used",
         1,
         "host tool: the ban covers the code an image reaches",
     ),
     (
-        "tools/analysis/cli/src/main.rs",
+        "tools/analysis/cli/src/lib.rs",
         "clippy::indexing_slicing",
         1,
         "host tool: the ban covers the code an image reaches",
     ),
     (
-        "tools/analysis/cli/src/main.rs",
+        "tools/analysis/blobray/src/main.rs",
         "clippy::print_stderr",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/analysis/cli/src/main.rs",
+        "tools/analysis/cli/src/lib.rs",
+        "clippy::print_stderr",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/analysis/cli/src/lib.rs",
         "clippy::print_stdout",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/analysis/cli/src/main.rs",
+        "tools/analysis/cli/src/lib.rs",
         "clippy::use_debug",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/analysis/cli/src/main.rs",
+        "tools/analysis/cli/src/lib.rs",
         "let_underscore_drop",
         1,
         "host tool: the rule covers the code an image reaches",
@@ -12336,6 +12320,12 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "clippy::panic",
         1,
         "a test runner reports a broken case by panicking with its name",
+    ),
+    (
+        "tools/vendor/blobray/src/main.rs",
+        "clippy::print_stderr",
+        1,
+        "host tool: the rule covers the code an image reaches",
     ),
     (
         "tools/vendor/cli/src/copies.rs",

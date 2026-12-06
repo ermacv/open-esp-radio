@@ -181,7 +181,7 @@ fn a_named_analysis_without_a_name_is_refused() {
 
 fn help(command: &str) -> String {
     use clap::CommandFactory as _;
-    super::Cli::command()
+    super::Cli::<super::PathBinding>::command()
         .find_subcommand_mut(command)
         .expect("the command")
         .render_long_help()

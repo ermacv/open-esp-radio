@@ -1,6 +1,6 @@
 [alias]
 # The captured binary analysis tool (tools/analysis/blobray-README.md).
-blobray = "run --quiet --profile tools -p oer-tools-analysis-cli --"
+blobray = "run --quiet --profile tools -p oer-tools-vendor-blobray --"
 # The register tool: validate the register model and generate SVD, PAC and
 # bindings (tools/registers/generate/README.md).
 registers = "run --quiet --profile tools -p oer-tools-registers-cli --"

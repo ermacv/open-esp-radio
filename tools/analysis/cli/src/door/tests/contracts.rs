@@ -13,7 +13,7 @@ fn all_contract_conflicts_are_retained_before_the_cli_reports_failure() {
     use oer_tools_analysis_blobray_application::signatures::Signatures;
     // Assembled by the pinned toolchain from its source beside it
     // (`tests/fixtures/README.md`).
-    let object = include_bytes!("../../tests/fixtures/contract_conflicts.o").to_vec();
+    let object = include_bytes!("../../../tests/fixtures/contract_conflicts.o").to_vec();
     let text = ["first_bad", "second_bad"]
         .map(|name| {
             format!(
@@ -58,7 +58,7 @@ fn all_contract_conflicts_are_retained_before_the_cli_reports_failure() {
     // The command line on the same object, given the same contracts: the
     // file `--signatures` names is read when the line is parsed, so the
     // parsed contracts take its place.
-    let mut cli = super::Cli::try_parse_from([
+    let mut cli = super::Cli::<super::PathBinding>::try_parse_from([
         "blobray",
         "--format",
         "json",
@@ -81,7 +81,7 @@ fn all_contract_conflicts_are_retained_before_the_cli_reports_failure() {
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    let document: oer_tools_analysis_cli::wire::RegisterAccessDocument =
+    let document: crate::wire::RegisterAccessDocument =
         serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(document.summary.functions, 3);
     assert_eq!(

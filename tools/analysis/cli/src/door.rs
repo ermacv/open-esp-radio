@@ -1,52 +1,3 @@
-//! Command-line adapter for Blobray operations that run in this process.
-#![expect(
-    clippy::use_debug,
-    reason = "host tool: the rule covers the code an image reaches"
-)]
-#![expect(
-    clippy::print_stdout,
-    reason = "host tool: the rule covers the code an image reaches"
-)]
-#![expect(
-    clippy::print_stderr,
-    reason = "host tool: the rule covers the code an image reaches"
-)]
-#![expect(
-    let_underscore_drop,
-    reason = "host tool: the rule covers the code an image reaches"
-)]
-#![expect(
-    clippy::cast_possible_truncation,
-    reason = "host tool: the rule covers the code an image reaches"
-)]
-#![expect(
-    clippy::cast_sign_loss,
-    reason = "host tool: the rule covers the code an image reaches"
-)]
-#![expect(
-    clippy::let_underscore_must_use,
-    reason = "host tool: the rule covers the code an image reaches"
-)]
-#![forbid(unsafe_code)]
-#![cfg_attr(
-    test,
-    allow(
-        clippy::disallowed_methods,
-        clippy::disallowed_macros,
-        clippy::unreachable,
-        clippy::arithmetic_side_effects,
-        clippy::allow_attributes,
-        clippy::allow_attributes_without_reason,
-        reason = "test code: what the in-tests options of clippy.toml do not cover"
-    )
-)]
-#![expect(
-    clippy::arithmetic_side_effects,
-    clippy::expect_used,
-    clippy::indexing_slicing,
-    reason = "host tool: the ban covers the code an image reaches"
-)]
-
 use clap::{Parser, Subcommand, ValueEnum};
 use oer_tools_analysis_blobray_application as app;
 use oer_tools_analysis_riscv_model::{
@@ -54,8 +5,11 @@ use oer_tools_analysis_riscv_model::{
     OperationLimits, ReadOnlyWindow, Result, Work,
 };
 use std::io::Write;
-use std::{ffi::OsString, path::PathBuf, process::ExitCode};
-mod chip_facts;
+use std::{
+    ffi::{OsStr, OsString},
+    path::PathBuf,
+    process::ExitCode,
+};
 mod command_tree;
 #[cfg(test)]
 mod tests;
@@ -129,21 +83,21 @@ fn parse_signatures(path: &str) -> Result<app::signatures::Signatures> {
     name = "blobray",
     about = "Captured binary research inside this process: library register accesses and function records"
 )]
-struct Cli {
+struct Cli<B: Binding> {
     #[arg(long, global = true, value_enum, default_value = "human")]
     format: Format,
     #[command(subcommand)]
-    command: Command,
+    command: Command<B>,
 }
 
 #[derive(Subcommand)]
-enum Command {
+enum Command<B: Binding> {
     /// Analyze every function of captured libraries in this process and report
     /// the memory addresses they access, with blocked functions and gaps.
     RegisterAccesses {
-        /// Repeat ROLE=PATH or ROLE=pin:CHIP/ID; a function names its input by position.
-        #[arg(long = "input", required = true, value_name = "ROLE=PATH")]
-        inputs: Vec<OsString>,
+        /// Repeat; a function names its input by position.
+        #[arg(long = "input", required = true, value_name = "ROLE=PATH", value_parser = BindingParser::<B>::new())]
+        inputs: Vec<B>,
         /// START:LENGTH candidate interval; without one, every numeric address.
         #[arg(long = "range", value_parser = parse_range)]
         ranges: Vec<oer_tools_analysis_blobray_domain::ImageRegion>,
@@ -184,9 +138,9 @@ enum Command {
     /// and report their complete records: every fact, expression and value the
     /// analysis derived, with coverage and semantics completeness.
     FunctionRecords {
-        /// Repeat ROLE=PATH or ROLE=pin:CHIP/ID; a function names its input by position.
-        #[arg(long = "input", required = true, value_name = "ROLE=PATH")]
-        inputs: Vec<OsString>,
+        /// Repeat; a function names its input by position.
+        #[arg(long = "input", required = true, value_name = "ROLE=PATH", value_parser = BindingParser::<B>::new())]
+        inputs: Vec<B>,
         /// A function symbol name to report; repeat for several.
         #[arg(long = "function", required = true, value_name = "NAME")]
         functions: Vec<String>,
@@ -199,9 +153,9 @@ enum Command {
     /// every memory access that lands on one field offset, as a root symbol,
     /// register or stack and the path of loaded pointers to the field.
     FieldAccesses {
-        /// Repeat ROLE=PATH or ROLE=pin:CHIP/ID; a function names its input by position.
-        #[arg(long = "input", required = true, value_name = "ROLE=PATH")]
-        inputs: Vec<OsString>,
+        /// Repeat; a function names its input by position.
+        #[arg(long = "input", required = true, value_name = "ROLE=PATH", value_parser = BindingParser::<B>::new())]
+        inputs: Vec<B>,
         /// The field's byte displacement from its pointer or root.
         #[arg(long, allow_negative_numbers = true)]
         offset: i64,
@@ -217,9 +171,9 @@ enum Command {
     /// references through relocations, resolved transfers and stored-address
     /// candidates for the named functions.
     Callers {
-        /// Repeat ROLE=PATH or ROLE=pin:CHIP/ID; a function names its input by position.
-        #[arg(long = "input", required = true, value_name = "ROLE=PATH")]
-        inputs: Vec<OsString>,
+        /// Repeat; a function names its input by position.
+        #[arg(long = "input", required = true, value_name = "ROLE=PATH", value_parser = BindingParser::<B>::new())]
+        inputs: Vec<B>,
         /// A symbol name whose references to report; repeat for several.
         #[arg(long = "symbol", required = true, value_name = "NAME")]
         symbols: Vec<String>,
@@ -234,12 +188,12 @@ enum Command {
     /// offsets and the addresses of loaded data do not differ; a stored
     /// image address does only where no sized symbol names it.
     MmioDiff {
-        /// The old build: repeat ROLE=PATH or ROLE=pin:CHIP/ID.
-        #[arg(long = "old", required = true, value_name = "ROLE=PATH")]
-        old: Vec<OsString>,
-        /// The new build: repeat ROLE=PATH.
-        #[arg(long = "new", required = true, value_name = "ROLE=PATH")]
-        new: Vec<OsString>,
+        /// The old build; repeat.
+        #[arg(long = "old", required = true, value_name = "ROLE=PATH", value_parser = BindingParser::<B>::new())]
+        old: Vec<B>,
+        /// The new build; repeat.
+        #[arg(long = "new", required = true, value_name = "ROLE=PATH", value_parser = BindingParser::<B>::new())]
+        new: Vec<B>,
         /// START:LENGTH MMIO window; repeat for several.
         #[arg(long = "range", required = true, value_parser = parse_range)]
         ranges: Vec<oer_tools_analysis_blobray_domain::ImageRegion>,
@@ -251,10 +205,9 @@ enum Command {
     /// List the defined function and data symbols of captured inputs with
     /// member, section, address, size and their `ROLE[member]::name` citation.
     Symbols {
-        /// Repeat ROLE=PATH or ROLE=pin:CHIP/ID; use the pinned artifact id as ROLE to print the
-        /// citation form provenance checks use.
-        #[arg(long = "input", required = true, value_name = "ROLE=PATH")]
-        inputs: Vec<OsString>,
+        /// Repeat; a citation names its input by ROLE.
+        #[arg(long = "input", required = true, value_name = "ROLE=PATH", value_parser = BindingParser::<B>::new())]
+        inputs: Vec<B>,
         /// A substring of the name, or a whole-name pattern with `*`.
         #[arg(long = "match", value_name = "PATTERN")]
         pattern: Option<String>,
@@ -264,9 +217,9 @@ enum Command {
     /// List the NUL-terminated text in the read-only data sections of
     /// captured inputs, with member, section and offset.
     Strings {
-        /// Repeat ROLE=PATH or ROLE=pin:CHIP/ID; a string names its input by position.
-        #[arg(long = "input", required = true, value_name = "ROLE=PATH")]
-        inputs: Vec<OsString>,
+        /// Repeat; a string names its input by position.
+        #[arg(long = "input", required = true, value_name = "ROLE=PATH", value_parser = BindingParser::<B>::new())]
+        inputs: Vec<B>,
         /// Only this archive member.
         #[arg(long = "object", value_name = "MEMBER")]
         object: Option<String>,
@@ -280,9 +233,9 @@ enum Command {
     /// the argument registers a0..a7 at every call site of the named
     /// functions: constants, symbols, the caller's own arguments or unknown.
     CallArguments {
-        /// Repeat ROLE=PATH or ROLE=pin:CHIP/ID; a function names its input by position.
-        #[arg(long = "input", required = true, value_name = "ROLE=PATH")]
-        inputs: Vec<OsString>,
+        /// Repeat; a function names its input by position.
+        #[arg(long = "input", required = true, value_name = "ROLE=PATH", value_parser = BindingParser::<B>::new())]
+        inputs: Vec<B>,
         /// A called function's name; repeat for several.
         #[arg(long = "symbol", required = true, value_name = "NAME")]
         symbols: Vec<String>,
@@ -293,7 +246,7 @@ enum Command {
     },
 }
 
-impl Command {
+impl<B: Binding> Command<B> {
     /// The names this command takes as a query, each of which some input
     /// must hold before the analysis runs.
     fn named(&self) -> Vec<app::names::Named> {
@@ -387,28 +340,18 @@ impl InProcessOptions {
     }
 }
 
-fn main() -> oer_tools_os_process::stub::Role<ExitCode> {
-    // The heap's limit, first: a program the stub starts runs without it.
-    if let Err(error) =
-        oer_tools_os_process::heap::limit(oer_tools_os_process::heap::TOOL_DATA_BYTES)
-    {
-        eprintln!("error: the heap's limit: {error}");
-        return oer_tools_os_process::stub::Role::Tool(ExitCode::FAILURE);
-    }
-    oer_tools_os_process::route(blobray)
-}
-
-/// The tool, with the parent of the programs it starts.
-fn blobray(parent: oer_tools_os_process::Parent) -> ExitCode {
-    let args: Vec<_> = std::env::args_os().collect();
+/// The command line `args` (the program's name first) run over the inputs
+/// `files` gives, its answer on standard output and a failure on standard
+/// error: the whole program of a `blobray` whose inputs are bindings `B`.
+pub fn blobray<B: Binding>(args: &[OsString], files: &mut impl Inputs<B>) -> ExitCode {
     if args.len() == 2 && args[1] == command_tree::REQUEST {
-        print!("{}", command_tree::json());
+        print!("{}", command_tree::json::<B>());
         return ExitCode::SUCCESS;
     }
-    let cli = match Cli::try_parse_from(&args) {
+    let cli = match Cli::<B>::try_parse_from(args) {
         Ok(cli) => cli,
         Err(error) => {
-            if let Some(json) = parse_error_json(&args, &error) {
+            if let Some(json) = parse_error_json(args, &error) {
                 eprintln!("{json}");
             } else {
                 let _ = error.print();
@@ -418,7 +361,7 @@ fn blobray(parent: oer_tools_os_process::Parent) -> ExitCode {
     };
     match run(
         cli.command,
-        &mut HostInputs { parent },
+        files,
         Answer {
             format: cli.format,
             sink: &mut std::io::stdout().lock(),
@@ -491,9 +434,9 @@ struct Answer<'a, W> {
 
 /// The command's body over the inputs `files` gives, answered as `answer`
 /// says.
-fn run(
-    command: Command,
-    files: &mut impl Inputs,
+fn run<B: Binding>(
+    command: Command<B>,
+    files: &mut impl Inputs<B>,
     answer: Answer<'_, impl Write>,
 ) -> Result<ExitCode> {
     let Answer { format, sink } = answer;
@@ -651,7 +594,7 @@ fn field_accesses(
     width: Option<u8>,
     assumptions: app::library::Assumptions<'_>,
     limits: InProcessOptions,
-    files: &mut impl Inputs,
+    files: &mut impl Files,
     answer: Answer<'_, impl Write>,
 ) -> Result<ExitCode> {
     let Answer { format, sink } = answer;
@@ -694,18 +637,16 @@ fn field_accesses(
     let mut out = std::io::BufWriter::new(sink);
     match format {
         Format::Json => {
-            let document = oer_tools_analysis_cli::wire::FieldAccessesDocument {
-                schema: oer_tools_analysis_cli::wire::FIELD_ACCESSES_SCHEMA,
+            let document = crate::wire::FieldAccessesDocument {
+                schema: crate::wire::FIELD_ACCESSES_SCHEMA,
                 analysis_resources: limits.resources(&control, limited),
                 inputs: inputs
                     .iter()
                     .zip(&executables)
-                    .map(
-                        |(input, executable)| oer_tools_analysis_cli::wire::RegisterAccessInput {
-                            role: input.role.clone(),
-                            sha256: executable.id().clone(),
-                        },
-                    )
+                    .map(|(input, executable)| crate::wire::RegisterAccessInput {
+                        role: input.role.clone(),
+                        sha256: executable.id().clone(),
+                    })
                     .collect(),
                 abi: assumptions.abi,
                 call_summaries: assumptions.call_summaries,
@@ -755,7 +696,7 @@ fn field_accesses(
                 "{} functions access the field; {} functions blocked; {partial} functions analyzed incompletely{}; {gaps} gaps; {unknown_addresses} accesses at unknown addresses",
                 functions.len(),
                 blocked.len(),
-                oer_tools_analysis_cli::partial::human(&partial_causes),
+                crate::partial::human(&partial_causes),
             )
             .map_err(io_error)?;
             if assumptions.abi.is_none() && unknown_addresses > 0 {
@@ -778,7 +719,7 @@ fn function_records(
     names: Vec<String>,
     assumptions: app::library::Assumptions<'_>,
     limits: InProcessOptions,
-    files: &mut impl Inputs,
+    files: &mut impl Files,
     answer: Answer<'_, impl Write>,
 ) -> Result<ExitCode> {
     let Answer { format, sink } = answer;
@@ -800,7 +741,7 @@ fn function_records(
             .iter()
             .map(|executable| {
                 app::symbols::image_symbols(executable, &mut control)
-                    .map(|symbols| symbols.map(oer_tools_analysis_cli::listing::ImageSymbols::new))
+                    .map(|symbols| symbols.map(crate::listing::ImageSymbols::new))
             })
             .collect::<Result<Vec<_>>>()?,
         Format::Json => Vec::new(),
@@ -829,7 +770,7 @@ fn function_records(
         &mut |outcome, _| {
             match outcome {
                 app::library::LibraryOutcome::Analyzed(analyzed) if wanted(analyzed.function) => {
-                    functions.push(oer_tools_analysis_cli::wire::NamedFunction::Analyzed {
+                    functions.push(crate::wire::NamedFunction::Analyzed {
                         function: analyzed.function.clone(),
                         complete: analyzed.complete(),
                         coverage: analyzed.coverage,
@@ -841,7 +782,7 @@ fn function_records(
                 app::library::LibraryOutcome::Blocked {
                     function, reason, ..
                 } if wanted(function) => {
-                    functions.push(oer_tools_analysis_cli::wire::NamedFunction::Blocked {
+                    functions.push(crate::wire::NamedFunction::Blocked {
                         function: function.clone(),
                         reason,
                     });
@@ -853,7 +794,7 @@ fn function_records(
     )?;
     let mut projected = AnalysisLimited::default();
     for function in &functions {
-        if let oer_tools_analysis_cli::wire::NamedFunction::Analyzed { records, .. } = function {
+        if let crate::wire::NamedFunction::Analyzed { records, .. } = function {
             for record in records {
                 if let oer_tools_analysis_riscv_model::FunctionRecord::SemanticGap {
                     reason, ..
@@ -869,18 +810,16 @@ fn function_records(
     let mut out = std::io::BufWriter::new(sink);
     match format {
         Format::Json => {
-            let document = oer_tools_analysis_cli::wire::FunctionRecordsDocument {
-                schema: oer_tools_analysis_cli::wire::FUNCTION_RECORDS_SCHEMA,
+            let document = crate::wire::FunctionRecordsDocument {
+                schema: crate::wire::FUNCTION_RECORDS_SCHEMA,
                 analysis_resources: limits.resources(&control, limited),
                 inputs: inputs
                     .iter()
                     .zip(&executables)
-                    .map(
-                        |(input, executable)| oer_tools_analysis_cli::wire::RegisterAccessInput {
-                            role: input.role.clone(),
-                            sha256: executable.id().clone(),
-                        },
-                    )
+                    .map(|(input, executable)| crate::wire::RegisterAccessInput {
+                        role: input.role.clone(),
+                        sha256: executable.id().clone(),
+                    })
                     .collect(),
                 abi: assumptions.abi,
                 call_summaries: assumptions.call_summaries,
@@ -894,7 +833,7 @@ fn function_records(
         Format::Human => {
             for function in &functions {
                 match function {
-                    oer_tools_analysis_cli::wire::NamedFunction::Analyzed {
+                    crate::wire::NamedFunction::Analyzed {
                         function,
                         complete,
                         records,
@@ -909,7 +848,7 @@ fn function_records(
                         if *complete { "complete" } else { "incomplete" }
                     )
                     .and_then(|()| {
-                        oer_tools_analysis_cli::listing::listing(
+                        crate::listing::listing(
                             records,
                             images.get(function.input as usize).and_then(Option::as_ref),
                             &app::symbols::referenced_strings(function, records, &strings),
@@ -919,10 +858,10 @@ fn function_records(
                     })
                     .and_then(|()| {
                         jump_tables.iter().try_for_each(|table| {
-                            writeln!(out, "{}", oer_tools_analysis_cli::jump_table::human(table))
+                            writeln!(out, "{}", crate::jump_table::human(table))
                         })
                     }),
-                    oer_tools_analysis_cli::wire::NamedFunction::Blocked { function, reason } => {
+                    crate::wire::NamedFunction::Blocked { function, reason } => {
                         writeln!(
                             out,
                             "{} (input {}): blocked: {reason}",
@@ -946,7 +885,7 @@ fn mmio_diff(
     ranges: Vec<oer_tools_analysis_blobray_domain::ImageRegion>,
     assumptions: app::library::Assumptions<'_>,
     limits: InProcessOptions,
-    files: &mut impl Inputs,
+    files: &mut impl Files,
     answer: Answer<'_, impl Write>,
 ) -> Result<ExitCode> {
     let Answer { format, sink } = answer;
@@ -975,8 +914,8 @@ fn mmio_diff(
     let mut out = std::io::BufWriter::new(sink);
     match format {
         Format::Json => {
-            let document = oer_tools_analysis_cli::wire::MmioDiffDocument {
-                schema: oer_tools_analysis_cli::wire::MMIO_DIFF_SCHEMA,
+            let document = crate::wire::MmioDiffDocument {
+                schema: crate::wire::MMIO_DIFF_SCHEMA,
                 analysis_resources: limits.resources(&control, limited),
                 old: described(&old_inputs, &old),
                 new: described(&new_inputs, &new),
@@ -990,7 +929,7 @@ fn mmio_diff(
             writeln!(out).map_err(io_error)?;
         }
         Format::Human => {
-            out.write_all(oer_tools_analysis_cli::mmio::render(&diff).as_bytes())
+            out.write_all(crate::mmio::render(&diff).as_bytes())
                 .map_err(io_error)?;
         }
     }
@@ -1003,7 +942,7 @@ fn symbols(
     inputs: Vec<Input>,
     pattern: Option<String>,
     limits: InProcessOptions,
-    files: &mut impl Inputs,
+    files: &mut impl Files,
     answer: Answer<'_, impl Write>,
 ) -> Result<ExitCode> {
     let Answer { format, sink } = answer;
@@ -1029,8 +968,8 @@ fn symbols(
     let mut out = std::io::BufWriter::new(sink);
     match format {
         Format::Json => {
-            let document = oer_tools_analysis_cli::wire::SymbolsDocument {
-                schema: oer_tools_analysis_cli::wire::SYMBOLS_SCHEMA,
+            let document = crate::wire::SymbolsDocument {
+                schema: crate::wire::SYMBOLS_SCHEMA,
                 analysis_resources: limits.resources(&control, AnalysisLimited::default()),
                 inputs: described(&inputs, &executables),
                 symbols: rows,
@@ -1064,7 +1003,7 @@ fn strings(
     member: Option<String>,
     minimum: std::num::NonZeroUsize,
     limits: InProcessOptions,
-    files: &mut impl Inputs,
+    files: &mut impl Files,
     answer: Answer<'_, impl Write>,
 ) -> Result<ExitCode> {
     let Answer { format, sink } = answer;
@@ -1081,8 +1020,8 @@ fn strings(
     let mut out = std::io::BufWriter::new(sink);
     match format {
         Format::Json => {
-            let document = oer_tools_analysis_cli::wire::StringsDocument {
-                schema: oer_tools_analysis_cli::wire::STRINGS_SCHEMA,
+            let document = crate::wire::StringsDocument {
+                schema: crate::wire::STRINGS_SCHEMA,
                 analysis_resources: limits.resources(&control, AnalysisLimited::default()),
                 inputs: described(&inputs, &executables),
                 strings: rows,
@@ -1113,16 +1052,14 @@ fn strings(
 fn described(
     inputs: &[Input],
     executables: &[app::in_process::Executable],
-) -> Vec<oer_tools_analysis_cli::wire::RegisterAccessInput> {
+) -> Vec<crate::wire::RegisterAccessInput> {
     inputs
         .iter()
         .zip(executables)
-        .map(
-            |(input, executable)| oer_tools_analysis_cli::wire::RegisterAccessInput {
-                role: input.role.clone(),
-                sha256: executable.id().clone(),
-            },
-        )
+        .map(|(input, executable)| crate::wire::RegisterAccessInput {
+            role: input.role.clone(),
+            sha256: executable.id().clone(),
+        })
         .collect()
 }
 
@@ -1134,157 +1071,112 @@ fn invalid(message: &str) -> Error {
     Error::new(ErrorCode::InvalidRequest, message)
 }
 
-/// One `ROLE=PATH` or `ROLE=pin:CHIP/ID` input, at the file it names.
-struct Input {
-    role: String,
-    path: PathBuf,
+/// One input, at the file it names.
+pub struct Input {
+    pub role: String,
+    pub path: PathBuf,
 }
 
-/// What one `--input` names, before the file is looked for.
-#[derive(Debug, PartialEq)]
-struct Binding {
-    role: String,
-    location: Location,
+/// What one `--input` names, as the grammar parses it: `ROLE=` and the
+/// rest, which the binding reads. The general command's is [`PathBinding`];
+/// a project's command gives its own.
+pub trait Binding: Clone + Send + Sync + 'static {
+    /// The forms the binding takes, in a refusal.
+    const FORMS: &'static str;
+    /// The binding of `role` to `value`, the text after `ROLE=`, which is
+    /// not empty; or what `value` lacks.
+    fn parse(role: String, value: &OsStr) -> std::result::Result<Self, String>;
 }
 
-/// Where a binding's file lies.
-#[derive(Debug, PartialEq)]
-enum Location {
-    /// A path the caller gives.
-    Path(PathBuf),
-    /// The pinned artifact `id` of `chip`.
-    Pin { chip: String, id: String },
+/// `ROLE=PATH`: a file the caller names.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PathBinding {
+    pub role: String,
+    pub path: PathBuf,
 }
 
-/// Where the inputs a command names come from: the host's files and the
-/// pins' store ([`HostInputs`]), or bytes in memory in a test.
-trait Inputs {
-    /// The file `binding` names.
-    fn resolve(&mut self, binding: Binding) -> Result<Input>;
+impl Binding for PathBinding {
+    const FORMS: &'static str = "ROLE=PATH";
+
+    fn parse(role: String, value: &OsStr) -> std::result::Result<Self, String> {
+        Ok(Self {
+            role,
+            path: PathBuf::from(value),
+        })
+    }
+}
+
+/// The grammar's parser of a binding `B`: the role before the first `=`,
+/// UTF-8, and a value after it that is not empty, which `B` reads.
+#[derive(Clone)]
+struct BindingParser<B>(std::marker::PhantomData<B>);
+
+impl<B> BindingParser<B> {
+    fn new() -> Self {
+        Self(std::marker::PhantomData)
+    }
+}
+
+impl<B: Binding> clap::builder::TypedValueParser for BindingParser<B> {
+    type Value = B;
+
+    fn parse_ref(
+        &self,
+        command: &clap::Command,
+        argument: Option<&clap::Arg>,
+        value: &OsStr,
+    ) -> std::result::Result<B, clap::Error> {
+        parse_binding::<B>(value).map_err(|refusal| {
+            let argument = argument.map_or_else(String::new, ToString::to_string);
+            clap::Error::raw(
+                clap::error::ErrorKind::ValueValidation,
+                format!(
+                    "invalid value '{}' for '{argument}': {refusal}\n",
+                    value.to_string_lossy()
+                ),
+            )
+            .with_cmd(command)
+        })
+    }
+}
+
+/// The binding `value` names: `ROLE=` and the rest, which `B` reads.
+fn parse_binding<B: Binding>(value: &OsStr) -> std::result::Result<B, String> {
+    use std::os::unix::ffi::OsStrExt;
+    let bytes = value.as_bytes();
+    let split = bytes
+        .iter()
+        .position(|b| *b == b'=')
+        .ok_or_else(|| format!("expected {}", B::FORMS))?;
+    let role = std::str::from_utf8(&bytes[..split])
+        .map_err(|_| String::from("role must be UTF-8"))?
+        .to_owned();
+    if split + 1 == bytes.len() {
+        return Err(String::from("input path is empty"));
+    }
+    B::parse(role, OsStr::from_bytes(&bytes[split + 1..]))
+}
+
+/// The bytes of the files the inputs name: the host's, or bytes in memory
+/// in a test.
+pub trait Files {
     /// The bytes of the file at `path`.
     fn read(&mut self, path: &std::path::Path) -> Result<Vec<u8>>;
 }
 
-/// The host's files, and the pins' store whose pins are fetched under
-/// `parent`; held by no test.
-struct HostInputs {
-    parent: oer_tools_os_process::Parent,
+/// Where the inputs a command names come from: the file each binding `B`
+/// names, and its bytes.
+pub trait Inputs<B>: Files {
+    /// The file `binding` names.
+    fn resolve(&mut self, binding: B) -> Result<Input>;
 }
 
-impl Inputs for HostInputs {
-    /// A pin fetched and verified against its SHA-256; a path that does
-    /// not lie in the pins' store, which a pinned artifact is read by its
-    /// pin instead.
-    fn resolve(&mut self, Binding { role, location }: Binding) -> Result<Input> {
-        let path = match location {
-            Location::Pin { chip, id } => {
-                let root = root()?;
-                chip_facts::check(&oer_tools_os_durable::Host, &root, &chip)?;
-                oer_tools_pins_artifacts::artifacts::ensure(
-                    self.parent,
-                    &oer_tools_os_durable::Host,
-                    &root,
-                    &chip,
-                    &id,
-                )
-                .map_err(|error| invalid(&format!("pin {chip}/{id}: {error}")))?
-            }
-            Location::Path(path) => {
-                refuse_store_path(&path)?;
-                path
-            }
-        };
-        Ok(Input { role, path })
-    }
-
-    fn read(&mut self, path: &std::path::Path) -> Result<Vec<u8>> {
-        std::fs::read(path).map_err(io_error)
-    }
-}
-
-/// The repository this tool runs in, whose pins name the pinned artifacts.
-fn root() -> Result<PathBuf> {
-    std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../..")
-        .canonicalize()
-        .map_err(io_error)
-}
-
-/// The inputs `values` name, each read by [`parse_binding`] and resolved
-/// by `files` in turn.
-fn parse_inputs(files: &mut impl Inputs, values: Vec<OsString>) -> Result<Vec<Input>> {
-    values
+/// The inputs `bindings` name, each resolved by `files` in turn.
+fn parse_inputs<B>(files: &mut impl Inputs<B>, bindings: Vec<B>) -> Result<Vec<Input>> {
+    bindings
         .into_iter()
-        .map(|value| files.resolve(parse_binding(value)?))
+        .map(|binding| files.resolve(binding))
         .collect()
-}
-
-/// `ROLE=PATH`, or `ROLE=pin:CHIP/ID` for the pinned artifact `ID`
-/// of `CHIP`.
-fn parse_binding(value: OsString) -> Result<Binding> {
-    use std::os::unix::ffi::{OsStrExt, OsStringExt};
-    let bytes = value.as_os_str().as_bytes();
-    let split = bytes
-        .iter()
-        .position(|b| *b == b'=')
-        .ok_or_else(|| invalid("expected ROLE=PATH or ROLE=pin:CHIP/ID"))?;
-    let role = std::str::from_utf8(&bytes[..split])
-        .map_err(|_| invalid("role must be UTF-8"))?
-        .to_owned();
-    if split + 1 == bytes.len() {
-        return Err(invalid("input path is empty"));
-    }
-    let value = &bytes[split + 1..];
-    if let Some(pin) = value.strip_prefix(b"pin:") {
-        let pin = std::str::from_utf8(pin).map_err(|_| invalid("pin must be UTF-8"))?;
-        let (chip, id) = pin
-            .split_once('/')
-            .ok_or_else(|| invalid("expected pin:CHIP/ID"))?;
-        return Ok(Binding {
-            role,
-            location: Location::Pin {
-                chip: chip.to_owned(),
-                id: id.to_owned(),
-            },
-        });
-    }
-    Ok(Binding {
-        role,
-        location: Location::Path(PathBuf::from(OsString::from_vec(value.to_vec()))),
-    })
-}
-
-/// Refuse `path` when it lies in the pins' store: a pinned artifact is
-/// read by its pin, which verifies it.
-fn refuse_store_path(path: &std::path::Path) -> Result<()> {
-    let store = oer_tools_pins_artifacts::artifacts::store()
-        .map_err(|error| invalid(&format!("the pins' store: {error}")))?;
-    refuse_inside(
-        &oer_tools_os_durable::Host,
-        path,
-        &[&store, &root()?.join("target/vendor")],
-    )
-}
-
-/// Refuse `path` when it resolves in `fs` below one of `stores`.
-fn refuse_inside(
-    fs: &dyn oer_tools_os_durable::FileSystem,
-    path: &std::path::Path,
-    stores: &[&std::path::Path],
-) -> Result<()> {
-    let Ok(resolved) = fs.canonicalize(path) else {
-        return Ok(());
-    };
-    if stores.iter().any(|store| {
-        fs.canonicalize(store)
-            .is_ok_and(|store| resolved.starts_with(store))
-    }) {
-        return Err(invalid(&format!(
-            "{} is a pinned artifact: name it by its pin, ROLE=pin:CHIP/ID",
-            path.display()
-        )));
-    }
-    Ok(())
 }
 
 fn parse_number(v: &str) -> std::result::Result<u64, String> {
@@ -1335,7 +1227,7 @@ fn register_accesses(
     query: RegisterQuery<'_>,
     assumptions: app::library::Assumptions<'_>,
     limits: InProcessOptions,
-    files: &mut impl Inputs,
+    files: &mut impl Files,
     answer: Answer<'_, impl Write>,
 ) -> Result<ExitCode> {
     let Answer { format, sink } = answer;
@@ -1389,17 +1281,15 @@ fn register_accesses_document(
         let described: Vec<_> = roles
             .iter()
             .zip(executables)
-            .map(
-                |(role, executable)| oer_tools_analysis_cli::wire::RegisterAccessInput {
-                    role: (*role).to_owned(),
-                    sha256: executable.id().clone(),
-                },
-            )
+            .map(|(role, executable)| crate::wire::RegisterAccessInput {
+                role: (*role).to_owned(),
+                sha256: executable.id().clone(),
+            })
             .collect();
         write!(
             out,
             "{{\"schema\":{},\"inputs\":{},\"abi\":{},\"call_summaries\":{},\"read_only\":{}",
-            oer_tools_analysis_cli::wire::REGISTER_ACCESSES_SCHEMA,
+            crate::wire::REGISTER_ACCESSES_SCHEMA,
             serde_json::to_string(&described).map_err(json_error)?,
             serde_json::to_string(&assumptions.abi).map_err(json_error)?,
             assumptions.call_summaries,
@@ -1464,7 +1354,7 @@ fn register_accesses_document(
             {
                 let arguments = arguments
                     .iter()
-                    .map(oer_tools_analysis_cli::call_arguments::human)
+                    .map(crate::call_arguments::human)
                     .collect::<Vec<_>>()
                     .join(", ");
                 writeln!(
@@ -1472,7 +1362,7 @@ fn register_accesses_document(
                     "{} +{site:#x} {}({arguments}) -> x{register}: {}",
                     String::from_utf8_lossy(function.name.as_deref().unwrap_or(b"?")),
                     callee.name.as_deref().unwrap_or("?"),
-                    oer_tools_analysis_cli::mmio::reads(reads)
+                    crate::mmio::reads(reads)
                 )
                 .map_err(io_error)?;
             }
@@ -1510,7 +1400,7 @@ fn register_accesses_document(
         writeln!(out).map_err(io_error)?;
     } else {
         if let Some(groups) = &groups {
-            for line in oer_tools_analysis_cli::access_groups::human(groups) {
+            for line in crate::access_groups::human(groups) {
                 writeln!(out, "{line}").map_err(io_error)?;
             }
         }
@@ -1550,7 +1440,7 @@ fn register_accesses_document(
             "{} functions ({} partial{}, {} blocked), {} gaps, {} observations ({} unresolved, {} indexed)",
             summary.functions,
             summary.partial_functions,
-            oer_tools_analysis_cli::partial::human(&summary.partial_causes),
+            crate::partial::human(&summary.partial_causes),
             summary.blocked_functions,
             summary.gaps,
             summary.observations,
@@ -1579,7 +1469,7 @@ fn call_arguments(
     symbols: Vec<String>,
     assumptions: app::library::Assumptions<'_>,
     limits: InProcessOptions,
-    files: &mut impl Inputs,
+    files: &mut impl Files,
     answer: Answer<'_, impl Write>,
 ) -> Result<ExitCode> {
     let Answer { format, sink } = answer;
@@ -1620,18 +1510,16 @@ fn call_arguments(
     let mut out = std::io::BufWriter::new(sink);
     match format {
         Format::Json => {
-            let document = oer_tools_analysis_cli::wire::CallArgumentsDocument {
-                schema: oer_tools_analysis_cli::wire::CALL_ARGUMENTS_SCHEMA,
+            let document = crate::wire::CallArgumentsDocument {
+                schema: crate::wire::CALL_ARGUMENTS_SCHEMA,
                 analysis_resources: limits.resources(&control, limited),
                 inputs: inputs
                     .iter()
                     .zip(&executables)
-                    .map(
-                        |(input, executable)| oer_tools_analysis_cli::wire::RegisterAccessInput {
-                            role: input.role.clone(),
-                            sha256: executable.id().clone(),
-                        },
-                    )
+                    .map(|(input, executable)| crate::wire::RegisterAccessInput {
+                        role: input.role.clone(),
+                        sha256: executable.id().clone(),
+                    })
                     .collect(),
                 abi: assumptions.abi,
                 call_summaries: assumptions.call_summaries,
@@ -1665,10 +1553,7 @@ fn call_arguments(
                             .iter()
                             .enumerate()
                             .map(|(index, value)| {
-                                format!(
-                                    "a{index}={}",
-                                    oer_tools_analysis_cli::call_arguments::human(value)
-                                )
+                                format!("a{index}={}", crate::call_arguments::human(value))
                             })
                             .collect::<Vec<_>>()
                             .join(", ")
@@ -1678,7 +1563,7 @@ fn call_arguments(
                         "{name} (input {}) +{:x}: {} {}({arguments}){}{}",
                         caller.function.input,
                         site.offset,
-                        oer_tools_analysis_cli::references::kind_human(site.kind),
+                        crate::references::kind_human(site.kind),
                         String::from_utf8_lossy(&site.target),
                         destination_human(site.destination.as_ref()),
                         alternatives_human(site.alternatives),
@@ -1690,7 +1575,7 @@ fn call_arguments(
                 out,
                 "{count} call sites in {} functions; {partial} partial{}, {} blocked, {gaps} gaps",
                 callers.len(),
-                oer_tools_analysis_cli::partial::human(&partial_causes),
+                crate::partial::human(&partial_causes),
                 blocked.len(),
             )
             .map_err(io_error)?;
@@ -1708,7 +1593,7 @@ fn callers(
     symbols: Vec<String>,
     assumptions: app::library::Assumptions<'_>,
     limits: InProcessOptions,
-    files: &mut impl Inputs,
+    files: &mut impl Files,
     answer: Answer<'_, impl Write>,
 ) -> Result<ExitCode> {
     let Answer { format, sink } = answer;
@@ -1756,18 +1641,16 @@ fn callers(
     let mut out = std::io::BufWriter::new(sink);
     match format {
         Format::Json => {
-            let document = oer_tools_analysis_cli::wire::CallersDocument {
-                schema: oer_tools_analysis_cli::wire::CALLERS_SCHEMA,
+            let document = crate::wire::CallersDocument {
+                schema: crate::wire::CALLERS_SCHEMA,
                 analysis_resources: limits.resources(&control, summary.analysis.limited.clone()),
                 inputs: inputs
                     .iter()
                     .zip(&executables)
-                    .map(
-                        |(input, executable)| oer_tools_analysis_cli::wire::RegisterAccessInput {
-                            role: input.role.clone(),
-                            sha256: executable.id().clone(),
-                        },
-                    )
+                    .map(|(input, executable)| crate::wire::RegisterAccessInput {
+                        role: input.role.clone(),
+                        sha256: executable.id().clone(),
+                    })
                     .collect(),
                 abi: assumptions.abi,
                 call_summaries: assumptions.call_summaries,
@@ -1800,7 +1683,7 @@ fn callers(
                         "{name} (input {}) +{:x}: {}{} {}{}{}",
                         caller.function.input,
                         reference.offset,
-                        oer_tools_analysis_cli::references::kind_human(reference.kind),
+                        crate::references::kind_human(reference.kind),
                         reference
                             .relocation_kind
                             .map(|kind| format!(" {kind:?}"))
@@ -1838,7 +1721,7 @@ fn callers(
                 out,
                 "{} functions reference the symbols; {functions} analyzed, {partial} partial{}, {} blocked; {gaps} gaps",
                 callers.len(),
-                oer_tools_analysis_cli::partial::human(&partial_causes),
+                crate::partial::human(&partial_causes),
                 blocked.len()
             )
             .map_err(io_error)?;
@@ -1861,69 +1744,51 @@ fn alternatives_human(count: Option<usize>) -> String {
 }
 
 #[cfg(test)]
-mod input_tests {
-    use super::*;
-
-    #[test]
-    fn a_path_into_the_pins_store_is_refused_and_others_pass() {
-        let fs = oer_tools_os_durable::Memory::new();
-        let store = std::path::Path::new("/cache/vendor");
-        let pinned = store.join("libphy.a");
-        let own = std::path::Path::new("/work/image.elf");
-        fs.put(&pinned, b"x").unwrap();
-        fs.put(own, b"x").unwrap();
-        fs.symlink(store, std::path::Path::new("/checkout/target/vendor"))
-            .unwrap();
-        let error = refuse_inside(&fs, &pinned, &[store]).unwrap_err();
-        assert!(error.to_string().contains("ROLE=pin:CHIP/ID"), "{error}");
-        // A path through a link into the store is the store's.
-        let linked = std::path::Path::new("/checkout/target/vendor/libphy.a");
-        refuse_inside(&fs, linked, &[store]).unwrap_err();
-        refuse_inside(&fs, own, &[store]).unwrap();
-        // A path that names nothing is the reader's to refuse.
-        refuse_inside(&fs, std::path::Path::new("/work/none.elf"), &[store]).unwrap();
-    }
-
-    #[test]
-    fn a_pin_names_its_chip_and_id() {
-        let error = parse_binding("lib=pin:libphy".into()).unwrap_err();
-        assert!(error.to_string().contains("pin:CHIP/ID"), "{error}");
-        assert_eq!(
-            parse_binding("lib=pin:esp32s31/libphy".into()).unwrap(),
-            Binding {
-                role: "lib".into(),
-                location: Location::Pin {
-                    chip: "esp32s31".into(),
-                    id: "libphy".into()
-                }
-            }
-        );
-        assert_eq!(
-            parse_binding("image=a=b.elf".into()).unwrap(),
-            Binding {
-                role: "image".into(),
-                location: Location::Path("a=b.elf".into())
-            }
-        );
-        for (value, refusal) in [
-            ("image.elf", "expected ROLE=PATH"),
-            ("image=", "input path is empty"),
-        ] {
-            let error = parse_binding(value.into()).unwrap_err().to_string();
-            assert!(error.contains(refusal), "{value}: {error}");
-        }
-    }
-}
-
-#[cfg(test)]
 mod cli_tests {
     use super::*;
     use clap::CommandFactory as _;
 
     #[test]
+    fn a_malformed_binding_is_refused_by_the_grammar_with_its_reason() {
+        for (value, reason) in [
+            ("image.elf", "expected ROLE=PATH"),
+            ("image=", "input path is empty"),
+        ] {
+            let Err(error) =
+                Cli::<PathBinding>::try_parse_from(["blobray", "symbols", "--input", value])
+            else {
+                panic!("{value} parsed")
+            };
+            assert_eq!(error.kind(), clap::error::ErrorKind::ValueValidation);
+            let text = error.to_string();
+            assert!(
+                text.contains(&format!(
+                    "invalid value '{value}' for '--input <ROLE=PATH>': {reason}"
+                )),
+                "{value}: {text}"
+            );
+        }
+        let Ok(cli) =
+            Cli::<PathBinding>::try_parse_from(["blobray", "symbols", "--input", "image=a=b.elf"])
+        else {
+            panic!("a path with `=` parsed")
+        };
+        let Command::Symbols { inputs, .. } = cli.command else {
+            panic!("symbols command")
+        };
+        assert_eq!(
+            inputs,
+            [PathBinding {
+                role: "image".into(),
+                path: "a=b.elf".into()
+            }]
+        );
+    }
+
+    #[test]
     fn grammar_and_successful_format_are_owned_by_clap() {
-        Cli::command().debug_assert();
-        let cli = Cli::try_parse_from([
+        Cli::<PathBinding>::command().debug_assert();
+        let cli = Cli::<PathBinding>::try_parse_from([
             "blobray",
             "--format=json",
             "register-accesses",
@@ -1936,7 +1801,7 @@ mod cli_tests {
 
     #[test]
     fn cli_flags_are_the_effective_resource_limits() {
-        let cli = Cli::try_parse_from([
+        let cli = Cli::<PathBinding>::try_parse_from([
             "blobray",
             "symbols",
             "--input",
@@ -1950,7 +1815,7 @@ mod cli_tests {
         };
         let resources = limits.resources(&limits.control(), AnalysisLimited::default());
         assert_eq!(resources.profile, "blobray-cli");
-        let cli = Cli::try_parse_from([
+        let cli = Cli::<PathBinding>::try_parse_from([
             "blobray",
             "symbols",
             "--input",
@@ -1986,7 +1851,7 @@ mod cli_tests {
             vec!["blobray", "unknown", "--format", "json"],
         ] {
             let args: Vec<OsString> = args.into_iter().map(Into::into).collect();
-            let error = Cli::try_parse_from(&args)
+            let error = Cli::<PathBinding>::try_parse_from(&args)
                 .err()
                 .expect("invalid invocation");
             let json = parse_error_json(&args, &error).expect("JSON error");
@@ -1998,14 +1863,16 @@ mod cli_tests {
             );
             assert_eq!(error.exit_code(), 2);
         }
-        let error = Cli::try_parse_from(["blobray", "unknown"]).err().unwrap();
+        let error = Cli::<PathBinding>::try_parse_from(["blobray", "unknown"])
+            .err()
+            .unwrap();
         assert!(parse_error_json(&["blobray".into(), "unknown".into()], &error).is_none());
     }
 
     #[test]
     fn a_field_width_is_a_load_or_store_width() {
         let parse = |width: &str| {
-            Cli::try_parse_from([
+            Cli::<PathBinding>::try_parse_from([
                 "blobray",
                 "field-accesses",
                 "--input",
@@ -2033,7 +1900,7 @@ mod cli_tests {
     #[test]
     fn a_string_has_at_least_one_byte() {
         let parse = |minimum: &str| {
-            Cli::try_parse_from([
+            Cli::<PathBinding>::try_parse_from([
                 "blobray",
                 "strings",
                 "--input",
@@ -2088,7 +1955,7 @@ mod cli_tests {
     /// The `register-accesses` document over [`two_loads`] with a budget of
     /// `work` units, in `format`, and what reached the sink.
     fn accesses(work: u64, format: Format) -> (Result<ExitCode>, Vec<u8>) {
-        let cli = Cli::try_parse_from([
+        let cli = Cli::<PathBinding>::try_parse_from([
             "blobray",
             "register-accesses",
             "--input",
@@ -2178,7 +2045,10 @@ mod cli_tests {
             let mut argv = vec!["blobray"];
             argv.extend_from_slice(args);
             argv.extend_from_slice(&["--input", "library=a.elf"]);
-            let named = Cli::try_parse_from(argv).unwrap().command.named();
+            let named = Cli::<PathBinding>::try_parse_from(argv)
+                .unwrap()
+                .command
+                .named();
             app::names::refuse_absent(&[two_loads()], &named, &mut Work::new(u64::MAX))
         };
         for (present, absent, option) in [

@@ -127,8 +127,8 @@ pub(super) fn capture(
     let host = oer_tools_repository_toolchain::workspace::build(
         parent,
         &ctx.root,
-        "oer-tools-analysis-cli",
-        "blobray",
+        "oer-tools-vendor-blobray",
+        "oer-tools-vendor-blobray",
     )?;
     let mut command = ctx.command(host);
     command.args([
@@ -180,14 +180,14 @@ fn finish(
     defined: &BTreeSet<String>,
 ) -> Result<Corpus> {
     if document.schema != 7
-        || document.analysis_resources.profile != PROFILE
+        || document.analysis_resources.limits.operation != LIMITS
         || document.inputs != inputs
         || document.symbols != names
         || document.abi.as_deref() != Some("riscv-integer")
         || !document.call_summaries
     {
         return Err(
-            "call-arguments schema, pins, names or ABI differ from the requested full corpus"
+            "call-arguments schema, pins, names, ABI or work limit differ from the requested full corpus"
                 .into(),
         );
     }
@@ -224,20 +224,17 @@ mod tests {
         AnalysisLimited, AnalysisUsage, FunctionLimits, LimitReason, LocalBudgetScope,
     };
 
-    #[test]
-    fn corpus_preserves_the_child_resource_document_without_recounting() {
+    /// The child's document of a run under `limits`, which reports one
+    /// limited function.
+    fn document(limits: OperationLimits) -> (Document, AnalysisResources) {
         let mut function = FunctionLimits::default();
         let reason = LimitReason::LocalBudget(LocalBudgetScope::ArgumentSummary);
         function.event(reason);
         function.result(&[reason]);
         let mut limited = AnalysisLimited::default();
         limited.function(&function);
-        let resources = AnalysisResources::new(
-            PROFILE,
-            OperationLimits { work_units: 12345 },
-            AnalysisUsage { work_units: 123 },
-            limited,
-        );
+        let resources =
+            AnalysisResources::new(PROFILE, limits, AnalysisUsage { work_units: 123 }, limited);
         let document = Document {
             analysis_resources: resources.clone(),
             schema: 7,
@@ -251,6 +248,12 @@ mod tests {
             partial_causes: serde_json::json!({}),
             gaps: 0,
         };
+        (document, resources)
+    }
+
+    #[test]
+    fn corpus_preserves_the_child_resource_document_without_recounting() {
+        let (document, resources) = document(LIMITS);
         let corpus = finish(document, vec![], &[], &BTreeSet::new()).unwrap();
         assert_eq!(corpus.analysis_resources, resources);
         let json = serde_json::to_value(corpus).unwrap();
@@ -258,5 +261,17 @@ mod tests {
             json["analysis_resources"],
             serde_json::to_value(resources).unwrap()
         );
+    }
+
+    #[test]
+    fn a_child_that_ran_under_another_work_limit_is_refused() {
+        for work_units in [LIMITS.work_units - 1, LIMITS.work_units + 1] {
+            let (document, _) = document(OperationLimits { work_units });
+            let error = finish(document, vec![], &[], &BTreeSet::new())
+                .map(|_| ())
+                .unwrap_err()
+                .to_string();
+            assert!(error.contains("work limit"), "{work_units}: {error}");
+        }
     }
 }
