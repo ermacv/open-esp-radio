@@ -1,15 +1,27 @@
 # The host checks run on every pull request, whatever its base, and on the
-# result of every merge into `main` or `clean-architecture`. The chip
-# target, the image builds and their reports run on a push to `main` and
-# by hand. A red result tells whoever broke it to fix it.
+# result of every merge into `main` or `clean-architecture`. The mutants of
+# a pull request's diff in the sans-IO crates it changes run beside them,
+# a report. The chip target, the image builds and their reports run on a
+# push to `main` and by hand. A red result tells whoever broke it to fix it;
+# it holds nothing.
 name: ci
 
 on:
   pull_request:
   push:
     branches: [main, clean-architecture]
-  # A run of main or of a branch started by hand: both jobs.
+  # A run of main or of a branch started by hand: the host and chip jobs,
+  # or, given a package, its mutants alone.
   workflow_dispatch:
+    inputs:
+      mutants-package:
+        description: "The package whose mutants run, alone (empty: the host and chip jobs)"
+        required: false
+        default: ""
+      mutants-files:
+        description: "Globs of the package's files whose mutants run, by spaces (empty: every file)"
+        required: false
+        default: ""
 
 # A pull request's newer push cancels its older run (its ref is the pull
 # request's); runs of a branch queue behind each other; runs of different
@@ -25,6 +37,7 @@ permissions:
 
 jobs:
   host:
+    if: github.event_name != 'workflow_dispatch' || inputs.mutants-package == ''
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -93,7 +106,7 @@ jobs:
 
   chip:
     # Not on a pull request, nor on a push to clean-architecture.
-    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+    if: (github.event_name == 'workflow_dispatch' && inputs.mutants-package == '') || (github.event_name == 'push' && github.ref == 'refs/heads/main')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -255,4 +268,167 @@ jobs:
             target/fw/*/*.json
             target/fw/probes/*/*.txt
             target/fw/probes/*/*.json
+          if-no-files-found: warn
+
+  mutants:
+    # Mutation testing (tools/README.md, "Mutation testing"): on a pull
+    # request, the mutants of its diff in each sans-IO crate it changes; by
+    # hand, a package's mutants in the files its globs name. A report, never
+    # a gate: a missed mutant fails nothing, and the job fails only where a
+    # run could not be made.
+    if: github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.mutants-package != '')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # The pull request's base, for its diff.
+          fetch-depth: 0
+      - name: Toolchain from rust-toolchain.toml
+        run: rustup show active-toolchain || rustup toolchain install
+      - name: The mutation program, from the cache
+        id: mutants-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.cargo-mutants
+          key: cargo-mutants-27.1.0-${{ runner.os }}
+      - name: The mutation program, built
+        if: steps.mutants-cache.outputs.cache-hit != 'true'
+        run: cargo install cargo-mutants --locked --version 27.1.0 --root ~/.cargo-mutants
+      - name: The mutation program, into the cache
+        if: steps.mutants-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.cargo-mutants
+          key: cargo-mutants-27.1.0-${{ runner.os }}
+      - name: The packages and their mutants
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.base_ref }}
+          PACKAGE: ${{ inputs.mutants-package }}
+        run: |
+          mkdir -p target/mutants
+          meta=$(cargo metadata --format-version 1 --no-deps --locked)
+          # Each package: its directory in the repository and its name.
+          jq -r --arg root "$PWD/" '.packages[]
+            | (.manifest_path | rtrimstr("/Cargo.toml") | ltrimstr($root)) + " " + .name' \
+            <<<"$meta" > target/mutants/workspace
+          if [ "$EVENT" != pull_request ]; then
+            # By hand: the package named, which must be one of the workspace.
+            awk -v name="$PACKAGE" '$2 == name { print $2 }' target/mutants/workspace \
+              > target/mutants/packages
+            if [ ! -s target/mutants/packages ]; then
+              echo "mutants: no package of the workspace is named $PACKAGE" >&2
+              exit 1
+            fi
+            exit 0
+          fi
+          # The sans-IO crates of docs/architecture.md, as the layers test
+          # `sans_io` names them (tools/test/layers/tests/layers.rs).
+          sans_io() {
+            case "$1" in
+              protocols/*) return 0 ;;
+              portable/mmio | portable/riscv | portable/hand-over | portable/memory | portable/waker) return 1 ;;
+              portable/*) return 0 ;;
+              chips/family/drivers/receive-list | chips/family/drivers/regi2c \
+                | chips/family/registers/analog-i2c | chips/family/boot \
+                | chips/family/radio/coex | chips/family/drivers/efuse \
+                | chips/family/facts | chips/family/radio/ieee80211/policy \
+                | chips/family/radio/modem-clock | chips/family/radio/power \
+                | chips/family/radio/phy | chips/family/drivers/system-timer) return 0 ;;
+            esac
+            return 1
+          }
+          git diff "origin/$BASE...HEAD" > target/mutants/pr.diff
+          changed=$(git diff --name-only "origin/$BASE...HEAD" -- '*.rs')
+          : > target/mutants/packages
+          while read -r directory name; do
+            if sans_io "$directory" && grep -q "^$directory/" <<<"$changed"; then
+              echo "$name" >> target/mutants/packages
+            fi
+          done < target/mutants/workspace
+          echo "mutants: $(wc -l < target/mutants/packages) sans-IO package(s) changed"
+          cat target/mutants/packages
+      - name: Mutants
+        # Two stages, as .cargo/mutants.toml gives the first: the library's
+        # tests without the searches, then everything for what the first
+        # missed or timed out (`--iterate` keeps what was caught). 4 GiB a
+        # process and one job bound a run; a mutant's build has 20 minutes.
+        # Exit 2 (missed) and 3 (timed out) are a report; another code is a
+        # run not made, which fails the job after every package is tried.
+        env:
+          EVENT: ${{ github.event_name }}
+          FILES: ${{ inputs.mutants-files }}
+        run: |
+          mkdir -p target/mutants/tmp
+          status=0
+          while read -r package; do
+            arguments=(-p "$package" --output "target/mutants/$package" --jobs 1 --build-timeout 1200)
+            if [ "$EVENT" = pull_request ]; then
+              arguments+=(--in-diff target/mutants/pr.diff)
+            else
+              for glob in $FILES; do
+                arguments+=(--file "$glob")
+              done
+            fi
+            start=$(date +%s)
+            # The shell stops at a failed command: each exit is taken here.
+            first=0
+            (ulimit -v 4194304
+             export CARGO_BUILD_JOBS=4 TMPDIR=$PWD/target/mutants/tmp
+             cargo mutants "${arguments[@]}") || first=$?
+            second=none
+            case "$first" in
+              0) ;;
+              2 | 3)
+                second=0
+                (ulimit -v 4194304
+                 export CARGO_BUILD_JOBS=4 TMPDIR=$PWD/target/mutants/tmp
+                 cargo mutants "${arguments[@]}" --no-config --cap-lints true --iterate) || second=$?
+                case "$second" in 0 | 2 | 3) ;; *) status=1 ;; esac ;;
+              *) status=1 ;;
+            esac
+            echo "$package $first $second $(( $(date +%s) - start ))" >> target/mutants/runs
+          done < target/mutants/packages
+          exit "$status"
+      - name: Summary
+        if: ${{ !cancelled() }}
+        run: |
+          {
+            echo "## Mutants"
+            if [ ! -s target/mutants/runs ]; then
+              echo
+              echo "No sans-IO package changed: no mutant ran."
+            fi
+            while read -r package first second seconds; do
+              final="target/mutants/$package/mutants.out"
+              # The first stage's output, where the second ran over it.
+              earlier="target/mutants/$package/mutants.out.old"
+              lines() { cat "$@" 2>/dev/null | sort -u | grep -c . || true; }
+              echo
+              echo "### $package"
+              echo
+              echo "| Caught | Missed | Unviable | Timed out | Exits | Wall |"
+              echo "| ---: | ---: | ---: | ---: | --- | ---: |"
+              echo "| $(lines "$final/caught.txt" "$earlier/caught.txt") | $(lines "$final/missed.txt") | $(lines "$final/unviable.txt" "$earlier/unviable.txt") | $(lines "$final/timeout.txt") | $first, $second | ${seconds} s |"
+              if [ -s "$final/missed.txt" ]; then
+                echo
+                echo "Missed, by file and line:"
+                echo
+                echo '```'
+                cat "$final/missed.txt"
+                echo '```'
+              fi
+            done < <(cat target/mutants/runs 2>/dev/null)
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: The mutants' output
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: mutants
+          path: |
+            target/mutants/*/mutants.out
+            target/mutants/*/mutants.out.old
+            target/mutants/pr.diff
+            target/mutants/packages
+            target/mutants/runs
           if-no-files-found: warn
