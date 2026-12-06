@@ -1056,66 +1056,6 @@ fn host_word<F: Fn(crate::radio::phy::i2c::Address) -> Option<u8>>(
     }
 }
 
-/// The answers of the analog I2C master alone, as [`HostAnswers`] gives
-/// them, with the byte of a read command given by `analog` from its
-/// address and the count of read commands of that address the run
-/// published before it.
-#[derive(Clone, Copy, Debug)]
-pub struct CountedHostAnswers<G> {
-    analog: G,
-    idle: HostIdle,
-}
-
-impl<G: Fn(crate::radio::phy::i2c::Address, u32) -> Option<u8>> CountedHostAnswers<G> {
-    /// Answers whose hosts read idle as `idle` says.
-    pub const fn new(idle: HostIdle, analog: G) -> Self {
-        Self { analog, idle }
-    }
-}
-
-impl<G: Fn(crate::radio::phy::i2c::Address, u32) -> Option<u8>> Answers for CountedHostAnswers<G> {
-    fn written(&self, _: &Write) {}
-
-    fn answer(&self, read: &Read<'_>) -> u32 {
-        use crate::radio::phy::i2c::Host;
-        use oer_tools_test_journal::Direction;
-        use pac::i2c_ana_mst::{dictionaries::ReadWrite, i2c0_ctrl, i2c1_ctrl};
-        let host_of = |offset| match offset {
-            i2c0_ctrl::OFFSET => Some(Host::Host0),
-            i2c1_ctrl::OFFSET => Some(Host::Host1),
-            _ => None,
-        };
-        let host = match (read.region, host_of(read.offset)) {
-            (regions::i2c_ana_mst::REGION, Some(host)) => host,
-            _ => return read.written(),
-        };
-        let written = read.written();
-        let earlier = match host_command(written, host) {
-            Some((ReadWrite::Read, address, _)) => read
-                .history()
-                .iter()
-                .filter(|access| {
-                    access.region == regions::i2c_ana_mst::REGION
-                        && access.direction == Direction::Write
-                })
-                .filter_map(|access| host_command(access.value, host_of(access.offset)?))
-                .filter(|&(direction, command, _)| {
-                    direction == ReadWrite::Read && command == address
-                })
-                .count()
-                .saturating_sub(1),
-            Some((ReadWrite::Write, ..)) | None => 0,
-        };
-        let earlier = u32::try_from(earlier).unwrap_or(u32::MAX);
-        host_word(
-            &|address| (self.analog)(address, earlier),
-            written,
-            host,
-            self.idle.idle(read.now, read.written_at),
-        )
-    }
-}
-
 impl<F: Fn(crate::radio::phy::i2c::Address) -> Option<u8>> Answers for ReadyAtOnce<F> {
     fn written(&self, _: &Write) {}
 

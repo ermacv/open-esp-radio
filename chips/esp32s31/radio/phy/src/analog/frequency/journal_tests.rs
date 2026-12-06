@@ -52,8 +52,8 @@ use crate::{
         rfpll::{
             CAP_SEARCH_SAMPLES_PER_DIRECTION, LOCK_ATTEMPTS,
             journal_tests::{
-                CAP_SETTLE_LONGEST, COMMAND_LONGEST, CountedSpace, Lock, OBSERVATION_BOUND,
-                SAMPLE_PAST, Synthesizer, longest_waits, programmed,
+                CAP_SETTLE_LONGEST, COMMAND_LONGEST, CountedSpace, LONGEST, Lock,
+                OBSERVATION_BOUND, SAMPLE_PAST, Synthesizer, longest_waits, programmed,
             },
         },
     },
@@ -743,15 +743,6 @@ fn the_initialization_stops_at_each_command_and_records_it() {
     }
 }
 
-/// The longest direct run that ends done: the lock never seen, no
-/// capacitor accepted, so both directions run to their bound.
-const LONGEST: Synthesizer = Synthesizer {
-    lock: Lock::Never,
-    calibrated: 100,
-    statuses: &[],
-    then: 3,
-};
-
 #[test]
 fn the_initialization_s_bound_is_its_longest_run_with_each_wait_at_its_longest() {
     let run = initialize(
@@ -824,7 +815,7 @@ fn the_initialization_waits_at_most_its_bound() {
     assert!(done > 1);
 }
 
-type MarkedHardware<'h, 'a> = PhyHardware<'h, JournalPlacement<'a, Devices<Snapshot>, Mark>>;
+type MarkedHardware<'h, 'a, S = Snapshot> = PhyHardware<'h, JournalPlacement<'a, Devices<S>, Mark>>;
 
 /// The bus's observation wait of a command, as an expectation writes it:
 /// the vendor's busy poll, 20 µs.
@@ -837,9 +828,9 @@ const OBSERVATION: u64 = 20;
 /// search's enable set, the three bytes read, the eleven descriptors'
 /// command words written in their order, the last in three copies;
 /// `phy_freq_i2c_num_addr`: the eleven number addresses).
-fn vendor_publication(
-    counter: &Marking<'_, Devices<Snapshot>>,
-    hardware: &mut MarkedHardware<'_, '_>,
+fn vendor_publication<S: AnalogSpace>(
+    counter: &Marking<'_, Devices<S>>,
+    hardware: &mut MarkedHardware<'_, '_, S>,
     bit: bool,
 ) {
     use analog_i2c::{
@@ -905,17 +896,20 @@ fn vendor_publication(
     );
 }
 
+/// What a marked run does, given its counter and its hardware.
+type MarkedBody<'b, S> = dyn Fn(&Marking<'_, Devices<S>>, &mut MarkedHardware<'_, '_, S>) + 'b;
+
+/// Run `body` on a marked journal over `log`'s models.
+fn marked<S: AnalogSpace>(log: &mut JournalLog<Devices<S>, Mark>, body: &MarkedBody<'_, S>) {
+    let memories = RadioMemories::new(log, 0);
+    let log = &*log;
+    let counter = Marking::new(log);
+    with_hardware(log, memories, |hardware| body(&counter, hardware))
+        .expect("each memory holds its block's window");
+}
+
 #[test]
 fn a_cold_publication_s_order_is_the_vendor_s() {
-    let marked =
-        |log: &mut JournalLog<Devices<Snapshot>, Mark>,
-         body: &dyn Fn(&Marking<'_, Devices<Snapshot>>, &mut MarkedHardware<'_, '_>)| {
-            let memories = RadioMemories::new(log, 0);
-            let log = &*log;
-            let counter = Marking::new(log);
-            with_hardware(log, memories, |hardware| body(&counter, hardware))
-                .expect("each memory holds its block's window");
-        };
     for bit in [false, true] {
         let difference = compare_runs_by(
             || publication(HostScript::Idle(HostIdle::AtFirstRead)),
@@ -941,4 +935,182 @@ fn a_cold_publication_s_order_is_the_vendor_s() {
         );
         assert_eq!(difference, None, "{bit}");
     }
+}
+
+/// The RFPLL's short run's bytes, the publication's three snapshot bytes
+/// where it reads them, and the capacitor's high byte reading zero (made
+/// up for a test). Over a byte that holds what was written, the two
+/// initial-configuration writes after the nominal run put the same byte on
+/// the bus in either order: the nominal run's own set-up left both fields
+/// at their values already. Read as zero, each write carries its field
+/// alone, so their order shows.
+fn cold_space() -> CountedSpace<impl Fn(Address, u32) -> Option<u8> + Copy> {
+    use analog_i2c::rfpll::capacitor_high::CAPACITOR_HIGH;
+    CountedSpace::new(|address, earlier| {
+        if address == CAPACITOR_HIGH.address() {
+            return Some(0);
+        }
+        snapshot(address).or_else(|| Synthesizer::SHORT.byte(address, earlier))
+    })
+}
+
+/// The vendor's cold channel frequency initialization over [`cold_space`],
+/// as the HAL's operations and the RFPLL's direct runs at their literal
+/// codes.
+///
+/// SOURCE: ROM_REV0_PHY_FREQUENCY_CHANNEL (`phy_set_chan_freq_hw_init(2,
+/// 4)`: `phy_freq_reg_init(2, 4)`; the RFPLL's capacitor low byte 0xc8,
+/// its ninth bit and the initial configuration's high bit cleared;
+/// `phy_rfpll_set_freq` at 0x985; the initial configuration's low field
+/// 0x3f, then its high bit set; `phy_rfpll_set_freq` at 0x960, then at
+/// 0x9a0; the SDM's byte 6 read; `phy_freq_mem_init` from the low and the
+/// high run's capacitors; `phy_freq_i2c_mem_write` and
+/// `phy_freq_i2c_num_addr` cold).
+fn vendor_cold_initialization<S: AnalogSpace>(
+    counter: &Marking<'_, Devices<S>>,
+    hardware: &mut MarkedHardware<'_, '_, S>,
+) {
+    use crate::analog::rfpll::{RfpllFrequencyRequest, set_frequency};
+    use analog_i2c::{
+        rfpll::{
+            capacitor_high::{
+                CAPACITOR_HIGH, INITIAL_CONFIGURATION_HIGH, INITIAL_CONFIGURATION_LOW,
+            },
+            capacitor_low,
+        },
+        sdm::low::LOW,
+    };
+    use oer_chips_esp32s31_hal::{
+        layouts::PhyFrequencyMemoryRecordCapAndSdm,
+        radio::phy::frequency::{FrequencyMemoryPayload, initialize_registers},
+        types::FrequencyRegisterMode,
+    };
+    let field = |field, value| {
+        routed_field(field)
+            .expect("a host serves the block")
+            .place(value)
+            .expect("within the field")
+    };
+    counter.label("phy_freq_reg_init(2, 4)");
+    initialize_registers(hardware, FrequencyRegisterMode::ParameterOverride);
+    counter.label("the capacitor's low byte 0xc8");
+    analog_bus::write_byte(
+        analog_master(hardware),
+        routed(capacitor_low::ADDRESS).expect("a host serves the block"),
+        0xc8,
+        poll(counter, OBSERVATION),
+    )
+    .expect("the bus is idle");
+    for (label, written, value) in [
+        ("the capacitor's ninth bit cleared", CAPACITOR_HIGH, 0),
+        (
+            "the initial configuration's high bit cleared",
+            INITIAL_CONFIGURATION_HIGH,
+            0,
+        ),
+    ] {
+        counter.label(label);
+        analog_bus::write_field(
+            analog_master(hardware),
+            field(written, value),
+            poll(counter, OBSERVATION),
+        )
+        .expect("the bus is idle");
+    }
+    let mut record = PhyRecord::Clean;
+    let run = |code: u16, hardware: &mut MarkedHardware<'_, '_, S>, record: &mut PhyRecord| {
+        set_frequency::<RomShortDelay, _>(
+            counter,
+            hardware,
+            RfpllFrequencyRequest {
+                crystal_selector: 1,
+                frequency_code: code,
+                offset: 0,
+            },
+            record,
+            WaitSite::ChannelFrequencyInit,
+        )
+        .expect("the short run ends done");
+    };
+    counter.label("phy_rfpll_set_freq at 0x985");
+    run(0x985, hardware, &mut record);
+    for (label, written, value) in [
+        (
+            "the initial configuration's low field 0x3f",
+            INITIAL_CONFIGURATION_LOW,
+            0x3f,
+        ),
+        (
+            "the initial configuration's high bit set",
+            INITIAL_CONFIGURATION_HIGH,
+            1,
+        ),
+    ] {
+        counter.label(label);
+        analog_bus::write_field(
+            analog_master(hardware),
+            field(written, value),
+            poll(counter, OBSERVATION),
+        )
+        .expect("the bus is idle");
+    }
+    counter.label("phy_rfpll_set_freq at 0x960");
+    run(0x960, hardware, &mut record);
+    counter.label("phy_rfpll_set_freq at 0x9a0");
+    run(0x9a0, hardware, &mut record);
+    counter.label("the SDM's byte 6 read");
+    analog_bus::read_byte(
+        analog_master(hardware),
+        routed(LOW.address()).expect("a host serves the block"),
+        poll(counter, OBSERVATION),
+    )
+    .expect("the bus is idle");
+    counter.label("phy_freq_mem_init: the table");
+    // The short run ends at its initial code at each of the three points;
+    // the SDM's byte reads as written, zero.
+    let table = PhyFrequencyTableRequest {
+        parameters: PhyFrequencyTableParameters {
+            crystal_selector: 1,
+            middle_xtal_duty: 0x1b,
+            outer_xtal_duty: 0x24,
+            sdm_register_six_upper: 0,
+        },
+        low_frequency_cap: 0x1fe,
+        high_frequency_cap: 0x1fe,
+    };
+    for (address, data, mode) in table_words(table) {
+        write_memory(
+            hardware,
+            FrequencyMemoryAddress::new(address).expect("within the memory"),
+            FrequencyMemoryPayload::CapAndSdm(PhyFrequencyMemoryRecordCapAndSdm::from_bits(data)),
+            mode,
+        );
+    }
+    vendor_publication(counter, hardware, true);
+}
+
+#[test]
+fn a_cold_initialization_s_order_is_the_vendor_s() {
+    let difference = compare_runs_by(
+        || devices(HostScript::Idle(HostIdle::AtFirstRead), cold_space(), 0),
+        bus_view,
+        |log| {
+            marked(log, &|counter, hardware| {
+                // The outcome is the other tests' subject; here the order.
+                let mut record = PhyRecord::Clean;
+                let _outcome = channel_frequency_init::<RomShortDelay, _>(
+                    counter,
+                    hardware,
+                    CHANNEL_INIT,
+                    &mut record,
+                );
+            })
+        },
+        |log| {
+            marked(log, &|counter, hardware| {
+                vendor_cold_initialization(counter, hardware)
+            })
+        },
+    );
+    assert_eq!(difference, None);
 }
