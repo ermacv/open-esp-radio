@@ -186,12 +186,12 @@ fn transfer_equality(
     if operation.gap.is_some()
         || operation.opaque_call
         || operation.relocation.is_some()
-        || operation.op == SemanticOp::Unsupported
+        || operation.op() == SemanticOp::Unsupported
         || nodes[at].conflict
     {
         return Ok(0);
     }
-    let Some(dest) = operation.op.destination_register().filter(|r| *r != 0) else {
+    let Some(dest) = operation.op().destination_register().filter(|r| *r != 0) else {
         return Ok(bits);
     };
     let mut outgoing = bits & !(1u32 << dest);
@@ -205,7 +205,19 @@ fn transfer_equality(
         }
         // Reuse the full shared effect semantics for copies, arithmetic,
         // loads and opaque destinations, including architectural x0 rules.
-        let (out, _) = evaluate(operation, &nodes[at], input, state, c, symbols, true, abi)?;
+        let (out, _) = evaluate(
+            operation.op(),
+            Site {
+                op: operation,
+                node: &nodes[at],
+                input,
+            },
+            state,
+            c,
+            symbols,
+            true,
+            abi,
+        )?;
         if out[usize::from(dest)] == aligned {
             outgoing |= 1u32 << dest;
         }

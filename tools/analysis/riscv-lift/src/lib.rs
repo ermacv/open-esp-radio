@@ -236,8 +236,8 @@ mod tests {
                     left: Operand::Register(register as u8),
                     right: Operand::Immediate(signed as u32),
                 };
-                assert_eq!(RiscvDecoder.lift(&half.to_le_bytes()), expected);
-                assert_eq!(RiscvDecoder.lift(&word.to_le_bytes()), expected);
+                assert_eq!(RiscvDecoder.lift(&half.to_le_bytes()).operation(), expected);
+                assert_eq!(RiscvDecoder.lift(&word.to_le_bytes()).operation(), expected);
                 let compressed = RiscvDecoder.decode(&half.to_le_bytes()).unwrap();
                 let full = RiscvDecoder.decode(&word.to_le_bytes()).unwrap();
                 assert_eq!(compressed.text, full.text);
@@ -248,7 +248,7 @@ mod tests {
         // Ordinary ANDI has twelve immediate bits; it must not be truncated.
         for signed in [-2048i32, -33, 32, 63, 2047] {
             let word = ((signed as u32 & 0xfff) << 20) | 0x57513;
-            assert!(matches!(RiscvDecoder.lift(&word.to_le_bytes()),
+            assert!(matches!(RiscvDecoder.lift(&word.to_le_bytes()).operation(),
                 SemanticOp::Integer { right: Operand::Immediate(value), .. }
                 if value == signed as u32));
         }
@@ -388,7 +388,7 @@ impl FunctionSemantics for StructuralRiscvDecoder {
     fn branch(&self, bytes: &[u8]) -> Option<(BranchTest, Operand, Operand)> {
         RiscvDecoder.branch(bytes)
     }
-    fn lift(&self, bytes: &[u8]) -> SemanticOp {
+    fn lift(&self, bytes: &[u8]) -> Lifted {
         RiscvDecoder.lift(bytes)
     }
     fn value_relocation(

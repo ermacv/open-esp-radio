@@ -24,6 +24,13 @@ inferred function extents and cross-archive definition selection are not
 implicit in these values. Calls and possible continuations remain distinct
 graph observations.
 
+`FunctionSemantics::lift` answers with a `Lifted`: what one instruction does
+as plain operations in the order the ISA gives, at most `MAX_STEPS`, without
+allocating. Nearly every instruction is one step; a form that moves several
+registers (a Zcmp push, pop or pair of moves) is several. A reader of one
+operation takes `Lifted::operation`, which answers `Unsupported` for a form of
+several steps, so such a form is to it what an unsupported instruction is.
+
 `SemanticOp::reads_register` and `destination_register` in
 [semantics](src/semantics.rs) are the shared queries for described integer
 register effects. Integer operands and memory bases/sources count as reads;
@@ -72,6 +79,12 @@ operand primitive, `value_expression`, within their own metered traversals.
 `RecordPolicy::Canonical` requires sequential expression IDs in definition order
 and earlier Integer/Load operands, rejects duplicate instruction/input/transfer
 offsets and inconsistent symbol targets, and permits identical references.
+An instruction has a `Value` record for each register its steps write and a
+`MemoryAccess` record for each access, in the order of its steps
+([`Lifted`](src/semantics.rs)): one of each at most for an instruction of one
+operation, several for a Zcmp push or pop. Canonical records keep an
+offset's values and accesses together, with no other offset's between them;
+the offsets themselves may come in any order.
 `RecordPolicy::Dictionary` accepts sparse IDs, forward references and cycles and
 selects the last source definition for each expression, symbol and input offset.
 Neither mode requires complete instruction streams, symbol names, transfer states

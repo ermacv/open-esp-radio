@@ -477,7 +477,7 @@ fn code_use(
         dest: high_register,
         value,
         pc_relative,
-    } = RiscvDecoder.lift(bytes)
+    } = RiscvDecoder.lift(bytes).operation()
     else {
         unknown!(UnsupportedMaterialization, high.site);
     };
@@ -506,7 +506,7 @@ fn code_use(
         if decoded.flow != InstructionFlow::Next {
             unknown!(ControlFlow, site);
         }
-        let op = RiscvDecoder.lift(bytes);
+        let op = RiscvDecoder.lift(bytes).operation();
         if op.destination_register() == Some(high_register) {
             unknown!(RegisterClobbered, site);
         }
@@ -524,7 +524,7 @@ fn code_use(
     let Some(second) = RiscvDecoder.decode(bytes) else {
         unknown!(UnsupportedMaterialization, low.site);
     };
-    let op = RiscvDecoder.lift(bytes);
+    let op = RiscvDecoder.lift(bytes).operation();
     if pc_relative
         && low_reference.is_none_or(|reference| {
             RiscvDecoder.value_relocation(reference, op) != ValueRelocation::LowerPcRelative
@@ -637,7 +637,7 @@ pub(super) fn lifetime(
             return Ok(Lifetime::Unknown(UnknownUse::ControlFlow, site));
         }
         let next = site.wrapping_add(u32::from(decoded.length));
-        let op = RiscvDecoder.lift(bytes);
+        let op = RiscvDecoder.lift(bytes).operation();
         if op.reads_register(register) {
             match op {
                 SemanticOp::Memory {

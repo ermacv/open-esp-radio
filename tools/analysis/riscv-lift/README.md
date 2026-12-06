@@ -12,10 +12,12 @@ selected with every extension it decodes: of code built for
 `rv32imafc_zba_zbb_zbs_zcb_zcmp_zcmt` with Zicsr, only the Zcmt table jumps
 stay undecoded. Integer and Zcb memory forms lift to single operations;
 `IntegerOp::evaluate` in the model is the one concrete definition the
-analyses share. The Zcmp forms move several registers and lift to
-`Unsupported`, so abstract analysis keeps a gap for them: pushes store the
-listed registers from `s11` down to `ra` below `sp`, pops load them back, and
-the returning forms return through `ra`, as the decoded flow states.
+analyses share. A Zcmp form lifts to the steps its specification performs,
+each a plain operation: a push stores the listed registers from `s11` down to
+`ra` below `sp`, then lowers `sp`; a pop loads them back from the top of its
+frame down, `cm.popretz` zeroes `a0`, then `sp` is raised and the returning
+forms return through `ra`, as the decoded flow states; `cm.mvsa01` and
+`cm.mva01s` are two register copies.
 
 The FP register file is not modeled: single-precision loads and stores lift to
 `FloatLoad`/`FloatStore` accesses through their integer base, a form with an

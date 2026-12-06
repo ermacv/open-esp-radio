@@ -108,8 +108,17 @@ impl<'a> FunctionIndex<'a> {
             transfers: Vec::new(),
         };
         let mut instructions = Vec::new();
+        // Each value and memory access, by its offset and its place among
+        // them: an instruction's stand together, in its steps' order.
+        let mut effects = Vec::new();
         for (record, r) in records.iter().enumerate() {
             c.checkpoint(1)?;
+            if policy == RecordPolicy::Canonical
+                && let FunctionRecord::Value { offset, .. }
+                | FunctionRecord::MemoryAccess { offset, .. } = r
+            {
+                effects.push((*offset, effects.len(), record));
+            }
             match r {
                 FunctionRecord::ImageContext { capture_id, extent } => {
                     if out.capture_id.is_some() && policy == RecordPolicy::Canonical {
@@ -167,7 +176,19 @@ impl<'a> FunctionIndex<'a> {
             _ => unreachable!("instruction index contains only instruction positions"),
         };
         instructions.sort_unstable_by_key(|&r| (instruction_offset(r), r));
+        effects.sort_unstable();
         if policy == RecordPolicy::Canonical {
+            // An offset's effects are one run: next to each other among the
+            // values and accesses, whatever order the offsets come in.
+            for pair in effects.windows(2) {
+                let ((offset, place, a), (next, after, b)) = (pair[0], pair[1]);
+                if offset == next && place.checked_add(1) != Some(after) {
+                    return Err(invariant(&format!(
+                        "an instruction's effects are not together: offset={offset:#x}; \
+                         record[{a}] and record[{b}] have other effects between them"
+                    )));
+                }
+            }
             let conflict = |class: &str, offset: u64, a: usize, b: usize| {
                 invariant(&format!(
                     "duplicate or inconsistent navigation facts: class={class} offset={offset:#x}; \

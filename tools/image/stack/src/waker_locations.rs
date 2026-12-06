@@ -99,7 +99,7 @@ impl Proof<'_> {
             let Some(decoded) = RiscvDecoder.decode(bytes) else {
                 return Ok(None);
             };
-            let op = RiscvDecoder.lift(bytes);
+            let op = RiscvDecoder.lift(bytes).operation();
             if barrier(op, decoded.flow) {
                 return Ok(None);
             }
@@ -174,7 +174,7 @@ impl Proof<'_> {
             let Some(decoded) = RiscvDecoder.decode(bytes) else {
                 return Ok(false);
             };
-            let op = RiscvDecoder.lift(bytes);
+            let op = RiscvDecoder.lift(bytes).operation();
             if barrier(op, decoded.flow) {
                 return Ok(false);
             }

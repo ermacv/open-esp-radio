@@ -82,7 +82,7 @@ fn lifted(name: &str, inst: Inst, left: u32, right: u32) -> u32 {
         dest,
         left: lifted_left,
         right: lifted_right,
-    } = RiscvDecoder.lift(&bytes)
+    } = RiscvDecoder.lift(&bytes).operation()
     else {
         panic!("{name}: lifts to {:?}", RiscvDecoder.lift(&bytes));
     };

@@ -1,6 +1,8 @@
 //! RV32 instruction lifting. Compressed forms are expanded by the pinned decoder.
 use super::*;
-use oer_tools_analysis_riscv_decode::{AddressOp, Atomic, BasicOp, Integer, Multiply, SingleBitOp};
+use oer_tools_analysis_riscv_decode::{
+    AddressOp, Atomic, BasicOp, Integer, Multiply, SingleBitOp, list_registers,
+};
 impl FunctionSemantics for RiscvDecoder {
     fn branch(&self, bytes: &[u8]) -> Option<(BranchTest, Operand, Operand)> {
         let (Instruction::I(inst), _) = decode_instruction(bytes)? else {
@@ -22,8 +24,8 @@ impl FunctionSemantics for RiscvDecoder {
         ))
     }
 
-    fn lift(&self, bytes: &[u8]) -> SemanticOp {
-        match decode_instruction(bytes) {
+    fn lift(&self, bytes: &[u8]) -> Lifted {
+        Lifted::one(match decode_instruction(bytes) {
             Some((Instruction::Unimp, _)) => SemanticOp::None,
             Some((Instruction::I(base), _)) => lift_base(base),
             Some((Instruction::M(multiply), _)) => lift_multiply(multiply),
@@ -32,15 +34,14 @@ impl FunctionSemantics for RiscvDecoder {
             Some((Instruction::Zba(integer), _)) => lift_integer(address_op(integer.op), integer),
             Some((Instruction::Zbb(integer), _)) => lift_basic(integer),
             Some((Instruction::Zbs(integer), _)) => lift_integer(bit_op(integer.op), integer),
-            // The stack forms move several registers at once and have no
-            // single-operation lift.
-            Some((Instruction::Zcmp(_), _)) | None => SemanticOp::Unsupported,
+            Some((Instruction::Zcmp(stack), _)) => return lift_stack(stack),
+            None => SemanticOp::Unsupported,
             // A CSR access's only integer-register effect is the old CSR
             // value, outside the integer model.
             Some((Instruction::Zicsr(csr), _)) => SemanticOp::Opaque {
                 dest: csr.dest.number(),
             },
-        }
+        })
     }
 
     fn value_relocation(&self, r: &FunctionRelocation, operation: SemanticOp) -> ValueRelocation {
@@ -78,6 +79,103 @@ impl FunctionSemantics for RiscvDecoder {
             Role::AbsoluteLow => ValueRelocation::LowerAbsolute,
             Role::PcRelativeLow => ValueRelocation::LowerPcRelative,
             Role::Word | Role::Other => ValueRelocation::Unsupported,
+        }
+    }
+}
+
+/// The registers of the longest Zcmp list, `{ra, s0-s11}`.
+const LONGEST_LIST: usize = 13;
+
+// A returning pop of the longest list is its loads, the zeroed `a0`, the
+// raised `sp` and the return: every form fits a `Lifted`.
+const _: () = {
+    if LONGEST_LIST + 3 > MAX_STEPS {
+        panic!("a Zcmp form has more steps than a lifted instruction holds")
+    }
+};
+
+/// A Zcmp form as the plain operations its specification performs, in its
+/// order.
+///
+/// SOURCE: the RISC-V Code Size Reduction (Zc) specification v1.0, Zcmp,
+/// the pseudo-code of each instruction:
+/// - `cm.push`: `addr = sp - 4`; for `i` in 27, 26, ..., 8, 1, each listed
+///   `x[i]` is stored by `sw x[i], 0(addr)` and `addr -= 4`; then
+///   `sp -= stack_adj`;
+/// - `cm.pop`: `addr = sp + stack_adj - 4`; the same order of registers,
+///   each loaded by `lw x[i], 0(addr)` and `addr -= 4`; then
+///   `sp += stack_adj`;
+/// - `cm.popretz`: as `cm.pop`, with `li a0, 0` after the loads and before
+///   `sp += stack_adj`, then `ret`;
+/// - `cm.popret`: as `cm.pop`, then `ret`;
+/// - `cm.mvsa01 r1s', r2s'`: `x[r1s'] = x[10]; x[r2s'] = x[11]`;
+/// - `cm.mva01s r1s', r2s'`: `x[10] = x[r1s']; x[11] = x[r2s']`.
+///
+/// The registers 27 down to 8 and then 1 are the list's from its last saved
+/// register down to `ra` ([`list_registers`]); `stack_adj` is the decoded
+/// `adjustment`. `ret` is `jalr x0, 0(ra)`, which writes no register.
+fn lift_stack(stack: Stack) -> Lifted {
+    use Operand::{Immediate as Imm, Register as Reg};
+    let sp = oer_tools_analysis_riscv_decode::Reg::SP.number();
+    let word = |kind, displacement: i32, register: u8| SemanticOp::Memory {
+        kind,
+        base: sp,
+        displacement,
+        width: 4,
+        dest: (kind == MemoryKind::Load).then_some(register),
+        source: (kind == MemoryKind::Store).then_some(register),
+        swap: false,
+        signed: false,
+    };
+    let copy = |dest: u8, source: u8| SemanticOp::Integer {
+        op: IntegerOp::Add,
+        dest,
+        left: Reg(source),
+        right: Imm(0),
+    };
+    // `sp` moved by `by`, a two's-complement immediate as `addi` holds it.
+    let move_sp = |by: u32| SemanticOp::Integer {
+        op: IntegerOp::Add,
+        dest: sp,
+        left: Reg(sp),
+        right: Imm(by),
+    };
+    // The list's words, the first at `top - 4`, each next one word lower:
+    // at most 13 words below a top of at most 112 bytes.
+    let words = |list, kind, top: u32| {
+        list_registers(list)
+            .zip((1..).map(move |k: u32| top.wrapping_sub(k.wrapping_mul(4)).cast_signed()))
+            .map(move |(register, at)| word(kind, at, register.number()))
+    };
+    let a0 = oer_tools_analysis_riscv_decode::Reg::A0.number();
+    let a1 = oer_tools_analysis_riscv_decode::Reg::A1.number();
+    match stack {
+        Stack::Push { list, adjustment } => Lifted::steps_of(
+            words(list, MemoryKind::Store, 0)
+                .chain(core::iter::once(move_sp(adjustment.wrapping_neg()))),
+        ),
+        Stack::Pop {
+            list,
+            adjustment,
+            ret,
+        } => {
+            let zero = match ret {
+                Some(true) => Some(copy(a0, 0)),
+                Some(false) | None => None,
+            };
+            let ret = ret.map(|_| SemanticOp::Link { dest: 0 });
+            Lifted::steps_of(
+                words(list, MemoryKind::Load, adjustment)
+                    .chain(zero)
+                    .chain(core::iter::once(move_sp(adjustment)))
+                    .chain(ret),
+            )
+        }
+        Stack::MoveToSaved { first, second } => {
+            Lifted::steps_of([copy(first.number(), a0), copy(second.number(), a1)])
+        }
+        Stack::MoveFromSaved { first, second } => {
+            Lifted::steps_of([copy(a0, first.number()), copy(a1, second.number())])
         }
     }
 }

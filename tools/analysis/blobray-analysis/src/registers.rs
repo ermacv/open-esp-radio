@@ -648,8 +648,8 @@ impl<'f, 'a, D: Domain> FlowEngine<'f, 'a, D> {
                 } => self.nodes.push(ReadNode {
                     instruction: ReadInstruction {
                         site: *offset,
-                        opaque: opaque_read_registers(bytes, decoder.lift(bytes)),
-                        operation: decoder.lift(bytes),
+                        opaque: opaque_read_registers(bytes, decoder.lift(bytes).operation()),
+                        operation: decoder.lift(bytes).operation(),
                         branch: decoder.branch(bytes),
                         flow: decoded.flow,
                         address: None,

@@ -65,9 +65,9 @@ fn is_false(value: &bool) -> bool {
 }
 
 /// Schema of the `function-records` document
-/// (`{"schema":13,"inputs":[...],"abi":...,"call_summaries":...,"read_only":[...],"functions":[...]}`).
+/// (`{"schema":14,"inputs":[...],"abi":...,"call_summaries":...,"read_only":[...],"functions":[...]}`).
 /// A name no input defines is refused before the analysis.
-pub const FUNCTION_RECORDS_SCHEMA: u32 = 13;
+pub const FUNCTION_RECORDS_SCHEMA: u32 = 14;
 pub const FIELD_ACCESSES_SCHEMA: u32 = 7;
 pub const CALLERS_SCHEMA: u32 = 6;
 

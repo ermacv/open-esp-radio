@@ -47,7 +47,7 @@ pub(super) fn prove(
         displacement,
         width: 1,
         ..
-    } = operations[store].op
+    } = operations[store].op()
     else {
         return Ok(None);
     };
@@ -80,7 +80,7 @@ pub(super) fn prove(
         dest: residue,
         left: Operand::Register(base),
         right: Operand::Immediate(mask),
-    } = operations[guard].op
+    } = operations[guard].op()
     else {
         return Ok(None);
     };
@@ -104,13 +104,13 @@ pub(super) fn prove(
             || operation.opaque_call
             || operation.relocation.is_some()
             || nodes[at].conflict
-            || operation.op == SemanticOp::Unsupported
+            || operation.op() == SemanticOp::Unsupported
         {
             return Ok(None);
         }
-        if operation.op.destination_register() == Some(pointer) {
+        if operation.op().destination_register() == Some(pointer) {
             if step.is_some()
-                || !matches!(operation.op, SemanticOp::Integer {
+                || !matches!(operation.op(), SemanticOp::Integer {
                     op: IntegerOp::Add, dest, left: Operand::Register(source),
                     right: Operand::Immediate(1),
                 } if dest == pointer && source == pointer)
@@ -183,8 +183,8 @@ pub(super) fn prove(
     }
     let Some(entry) = entry else { return Ok(None) };
     let operation = operations[entry];
-    if operation.op.destination_register() == Some(pointer)
-        || operation.op == SemanticOp::Unsupported
+    if operation.op().destination_register() == Some(pointer)
+        || operation.op() == SemanticOp::Unsupported
         || operation.gap.is_some()
         || operation.opaque_call
         || operation.relocation.is_some()

@@ -25,7 +25,9 @@ use oer_tools_analysis_cli::{jump_table::human, wire::NamedFunction};
 use oer_tools_analysis_riscv_model::JumpDispatch;
 use oer_tools_analysis_riscv_model::Work;
 
-fn object(alternative: bool, displacement: i32) -> Vec<u8> {
+/// The dispatch function; `between` is a word placed between the table's
+/// load and the jump.
+fn object(alternative: bool, displacement: i32, between: Option<u32>) -> Vec<u8> {
     let mut code: Vec<u32> = vec![
         0x0000_0737, // lui a4, %hi(table)
         0x0007_0713, // addi a4, a4, %lo(table)
@@ -42,8 +44,9 @@ fn object(alternative: bool, displacement: i32) -> Vec<u8> {
         0x0025_1513, // slli a0, a0, 2
         0x00e5_0533, // add a0, a0, a4
         0x0005_2503 | ((displacement as u32 & 0xfff) << 20), // lw a0, d(a0)
-        0x0005_0067, // jr a0
     ];
+    code.extend(between);
+    code.push(0x0005_0067); // jr a0
     code.resize(0x5c / 4, 0x0000_0013);
     for offset in [0x40, 0x50, 0x58] {
         code[offset / 4] = 0x0000_8067;
@@ -110,7 +113,7 @@ fn blobray_and_both_cli_formats_preserve_the_dispatch_kind() {
     {
         let mut outcomes = Vec::new();
         analyze_library(
-            &[Executable::new(object(alternative, displacement))],
+            &[Executable::new(object(alternative, displacement, None))],
             Assumptions::default(),
             &oer_tools_analysis_riscv_lift::RiscvDecoder,
             &mut Work::new(u64::MAX),
@@ -145,7 +148,7 @@ fn blobray_and_both_cli_formats_preserve_the_dispatch_kind() {
         assert!(records.iter().any(|record| matches!(record,
             oer_tools_analysis_riscv_model::FunctionRecord::Dispatch { displacement: d, .. } if *d == displacement
         )));
-        assert_eq!(oer_tools_analysis_cli::wire::FUNCTION_RECORDS_SCHEMA, 13);
+        assert_eq!(oer_tools_analysis_cli::wire::FUNCTION_RECORDS_SCHEMA, 14);
         let expected = if alternative {
             JumpDispatch::TargetSet {
                 site: 0x2c,
@@ -216,4 +219,55 @@ fn blobray_and_both_cli_formats_preserve_the_dispatch_kind() {
         };
         assert_eq!(&decoded, jump_tables);
     }
+}
+
+/// The jump tables and dispatch records of the fixture with `between`.
+fn dispatches(between: u32) -> (Vec<JumpDispatch>, usize) {
+    let mut found = None;
+    analyze_library(
+        &[Executable::new(object(false, 0, Some(between)))],
+        Assumptions::default(),
+        &oer_tools_analysis_riscv_lift::RiscvDecoder,
+        &mut Work::new(u64::MAX),
+        &mut |outcome, _| {
+            // A blocked function leaves `found` empty, which the caller refuses.
+            let LibraryOutcome::Analyzed(analyzed) = outcome else {
+                return Ok(());
+            };
+            let records = analyzed
+                .records
+                .iter()
+                .filter(|record| {
+                    matches!(
+                        record,
+                        oer_tools_analysis_riscv_model::FunctionRecord::Dispatch { .. }
+                    )
+                })
+                .count();
+            found = Some((analyzed.jump_tables.to_vec(), records));
+            Ok(())
+        },
+    )
+    .expect("Blobray analysis");
+    found.expect("the fixture function is analyzed")
+}
+
+#[test]
+fn a_zcmp_form_between_the_table_load_and_the_jump_proves_no_table() {
+    // c.nop; c.nop: the jump reads the loaded entry, a proven table.
+    let (tables, records) = dispatches(0x0001_0001);
+    assert_eq!(records, 1);
+    assert_eq!(
+        tables,
+        [JumpDispatch::Table {
+            site: 0x30,
+            first_case: Some(0),
+            entries: vec![0x50, 0x40, 0x50],
+        }]
+    );
+    // cm.mva01s s0, s1 (LLVM: 0xac66); c.nop: the form writes a0 after the
+    // load, so the jump's target is s0's value, not the table's entry.
+    let (tables, records) = dispatches(0x0001_ac66);
+    assert_eq!(records, 0);
+    assert!(tables.is_empty(), "{tables:?}");
 }

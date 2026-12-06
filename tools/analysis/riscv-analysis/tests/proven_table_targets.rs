@@ -89,35 +89,37 @@ fn set(dest: u8, value: u32) -> SemanticOp {
 }
 
 impl FunctionSemantics for Fixture {
-    fn lift(&self, bytes: &[u8]) -> SemanticOp {
-        match u64::from(bytes[0]) * 2 {
-            at @ 16..=44 if at % 4 == 0 => set(11, INDICES[((at - 16) / 4) as usize]),
-            48 => set(12, 5),
-            52 => set(13, TABLE),
-            54 => SemanticOp::Integer {
-                op: IntegerOp::Shl,
-                dest: 14,
-                left: Operand::Register(11),
-                right: Operand::Immediate(2),
-            },
-            56 => SemanticOp::Integer {
-                op: IntegerOp::Add,
-                dest: 14,
-                left: Operand::Register(14),
-                right: Operand::Register(13),
-            },
-            58 => SemanticOp::Memory {
-                kind: MemoryKind::Load,
-                base: 14,
-                displacement: 0,
-                width: 4,
-                dest: Some(15),
-                source: None,
-                swap: false,
-                signed: false,
-            },
-            _ => SemanticOp::None,
-        }
+    fn lift(&self, bytes: &[u8]) -> Lifted {
+        Lifted::one({
+            match u64::from(bytes[0]) * 2 {
+                at @ 16..=44 if at % 4 == 0 => set(11, INDICES[((at - 16) / 4) as usize]),
+                48 => set(12, 5),
+                52 => set(13, TABLE),
+                54 => SemanticOp::Integer {
+                    op: IntegerOp::Shl,
+                    dest: 14,
+                    left: Operand::Register(11),
+                    right: Operand::Immediate(2),
+                },
+                56 => SemanticOp::Integer {
+                    op: IntegerOp::Add,
+                    dest: 14,
+                    left: Operand::Register(14),
+                    right: Operand::Register(13),
+                },
+                58 => SemanticOp::Memory {
+                    kind: MemoryKind::Load,
+                    base: 14,
+                    displacement: 0,
+                    width: 4,
+                    dest: Some(15),
+                    source: None,
+                    swap: false,
+                    signed: false,
+                },
+                _ => SemanticOp::None,
+            }
+        })
     }
 
     fn branch(&self, bytes: &[u8]) -> Option<(BranchTest, Operand, Operand)> {

@@ -18,7 +18,7 @@ fn base_classification_preserves_the_provenance_instruction_restriction() {
         &0x20c5_a533u32.to_le_bytes()[..], // sh1add: supported integer extension
         &0x3401_1073u32.to_le_bytes(),     // csrw mscratch, sp: opaque destination x0
         &0xffc1_2507u32.to_le_bytes(),     // flw fa0, -4(sp): memory operation
-        &0xb842u16.to_le_bytes(),          // cm.push {ra}, -16: unsupported semantics
+        &0xb842u16.to_le_bytes(),          // cm.push {ra}, -16: Zcmp, not a base operation
         &[0xff; 4],
         &[0x13, 0, 0],
         &[],
@@ -30,7 +30,7 @@ fn base_classification_preserves_the_provenance_instruction_restriction() {
 #[test]
 fn semantic_register_queries_do_not_describe_all_machine_reads() {
     let branch = 0x00b5_0463u32.to_le_bytes(); // beq a0, a1, +8
-    let op = RiscvDecoder.lift(&branch);
+    let op = RiscvDecoder.lift(&branch).operation();
     assert_eq!(op, SemanticOp::None);
     assert!(!op.reads_register(10));
     assert_eq!(
@@ -39,7 +39,7 @@ fn semantic_register_queries_do_not_describe_all_machine_reads() {
     );
 
     let indirect = 0x0005_00e7u32.to_le_bytes(); // jalr ra, 0(a0)
-    let op = RiscvDecoder.lift(&indirect);
+    let op = RiscvDecoder.lift(&indirect).operation();
     assert_eq!(op.destination_register(), Some(1));
     assert!(!op.reads_register(10));
     assert_eq!(
@@ -55,7 +55,7 @@ fn semantic_register_queries_do_not_describe_all_machine_reads() {
     // omitted by Opaque/None. The provenance base-instruction gate excludes both.
     for (word, source) in [(0x3401_1073u32, 2), (0xf000_0553, 0)] {
         let bytes = word.to_le_bytes();
-        assert!(!RiscvDecoder.lift(&bytes).reads_register(source));
+        assert!(!RiscvDecoder.lift(&bytes).operation().reads_register(source));
         assert!(!is_base_instruction(&bytes));
     }
 }
@@ -63,7 +63,7 @@ fn semantic_register_queries_do_not_describe_all_machine_reads() {
 #[test]
 fn compressed_and_full_instructions_lift_without_display_parsing() {
     assert_eq!(
-        RiscvDecoder.lift(&[0x05, 0x05]),
+        RiscvDecoder.lift(&[0x05, 0x05]).operation(),
         SemanticOp::Integer {
             op: IntegerOp::Add,
             dest: 10,
@@ -72,7 +72,7 @@ fn compressed_and_full_instructions_lift_without_display_parsing() {
         }
     );
     assert!(matches!(
-        RiscvDecoder.lift(&[0x02, 0x45]),
+        RiscvDecoder.lift(&[0x02, 0x45]).operation(),
         SemanticOp::Memory {
             kind: MemoryKind::Load,
             base: 2,
@@ -83,15 +83,21 @@ fn compressed_and_full_instructions_lift_without_display_parsing() {
         }
     ));
     assert!(matches!(
-        RiscvDecoder.lift(&0x60000537u32.to_le_bytes()),
+        RiscvDecoder.lift(&0x60000537u32.to_le_bytes()).operation(),
         SemanticOp::Upper {
             dest: 10,
             value: 0x60000000,
             pc_relative: false
         }
     ));
-    assert_eq!(RiscvDecoder.lift(&[0xff; 4]), SemanticOp::Unsupported);
-    assert_eq!(RiscvDecoder.lift(&[0x73, 0, 0, 0]), SemanticOp::Unsupported);
+    assert_eq!(
+        RiscvDecoder.lift(&[0xff; 4]).operation(),
+        SemanticOp::Unsupported
+    );
+    assert_eq!(
+        RiscvDecoder.lift(&[0x73, 0, 0, 0]).operation(),
+        SemanticOp::Unsupported
+    );
 }
 
 #[test]
@@ -99,18 +105,18 @@ fn csr_accesses_write_only_their_destination() {
     // csrr a3, mhartid; csrw mscratch, sp; csrrw sp, mscratch, sp (LLVM).
     for (word, dest) in [(0xf140_26f3u32, 13), (0x3401_1073, 0), (0x3401_1173, 2)] {
         assert_eq!(
-            RiscvDecoder.lift(&word.to_le_bytes()),
+            RiscvDecoder.lift(&word.to_le_bytes()).operation(),
             SemanticOp::Opaque { dest },
             "{word:#010x}"
         );
     }
     // mret and wfi are not CSR accesses.
     assert_eq!(
-        RiscvDecoder.lift(&0x3020_0073u32.to_le_bytes()),
+        RiscvDecoder.lift(&0x3020_0073u32.to_le_bytes()).operation(),
         SemanticOp::Unsupported
     );
     assert_eq!(
-        RiscvDecoder.lift(&0x1050_0073u32.to_le_bytes()),
+        RiscvDecoder.lift(&0x1050_0073u32.to_le_bytes()).operation(),
         SemanticOp::Unsupported
     );
 }
@@ -139,8 +145,9 @@ fn stack_forms_decode_as_the_assembler_wrote_them() {
             returns,
             "{text}"
         );
+        // A reader of one operation takes no form of several steps.
         assert_eq!(
-            RiscvDecoder.lift(&half.to_le_bytes()),
+            RiscvDecoder.lift(&half.to_le_bytes()).operation(),
             SemanticOp::Unsupported
         );
     }
@@ -156,6 +163,119 @@ fn stack_forms_decode_as_the_assembler_wrote_them() {
     // Zcmt table jumps and a register list below {ra} are not decoded.
     assert!(RiscvDecoder.decode(&0xa002u16.to_le_bytes()).is_none());
     assert!(RiscvDecoder.decode(&0xb832u16.to_le_bytes()).is_none());
+}
+
+/// A word of the frame at `displacement` from `sp`, loaded into or stored
+/// from `register`.
+fn word(kind: MemoryKind, displacement: i32, register: u8) -> SemanticOp {
+    SemanticOp::Memory {
+        kind,
+        base: 2,
+        displacement,
+        width: 4,
+        dest: (kind == MemoryKind::Load).then_some(register),
+        source: (kind == MemoryKind::Store).then_some(register),
+        swap: false,
+        signed: false,
+    }
+}
+
+/// `dest = left + right`.
+fn add(dest: u8, left: u8, right: u32) -> SemanticOp {
+    SemanticOp::Integer {
+        op: IntegerOp::Add,
+        dest,
+        left: Operand::Register(left),
+        right: Operand::Immediate(right),
+    }
+}
+
+/// The registers of `{ra, s0-s11}` from the top of the frame down.
+const LONGEST: [u8; 13] = [27, 26, 25, 24, 23, 22, 21, 20, 19, 18, 9, 8, 1];
+
+#[test]
+fn every_zcmp_form_lifts_to_its_steps_in_the_specification_s_order() {
+    use MemoryKind::{Load, Store};
+    let steps = |half: u16| RiscvDecoder.lift(&half.to_le_bytes()).steps().to_vec();
+    let ret = SemanticOp::Link { dest: 0 };
+    // cm.push {ra}, -16 to -64: the shortest list, every adjustment.
+    for (half, adjustment) in [(0xb842, 16), (0xb846, 32), (0xb84a, 48), (0xb84e, 64)] {
+        assert_eq!(
+            steps(half),
+            [word(Store, -4, 1), add(2, 2, (-adjustment) as u32)],
+            "{half:#06x}"
+        );
+    }
+    // cm.push {ra, s0-s4}, -32.
+    assert_eq!(
+        steps(0xb892),
+        [
+            word(Store, -4, 20),
+            word(Store, -8, 19),
+            word(Store, -12, 18),
+            word(Store, -16, 9),
+            word(Store, -20, 8),
+            word(Store, -24, 1),
+            add(2, 2, -32i32 as u32),
+        ]
+    );
+    // cm.push {ra, s0-s11}, -112: the longest list, the largest adjustment.
+    let pushed: Vec<_> = LONGEST
+        .iter()
+        .zip(1..)
+        .map(|(&r, k)| word(Store, -4 * k, r))
+        .chain([add(2, 2, -112i32 as u32)])
+        .collect();
+    assert_eq!(steps(0xb8fe), pushed);
+    // cm.pop {ra, s0}, 16: loaded from the top of the frame down, then sp.
+    assert_eq!(
+        steps(0xba52),
+        [word(Load, 12, 8), word(Load, 8, 1), add(2, 2, 16)]
+    );
+    // cm.popret {ra, s0-s1}, 32: the return after sp.
+    assert_eq!(
+        steps(0xbe66),
+        [
+            word(Load, 28, 9),
+            word(Load, 24, 8),
+            word(Load, 20, 1),
+            add(2, 2, 32),
+            ret,
+        ]
+    );
+    // cm.popretz {ra, s0-s2}, 16: a0 zeroed after the loads, before sp.
+    assert_eq!(
+        steps(0xbc72),
+        [
+            word(Load, 12, 18),
+            word(Load, 8, 9),
+            word(Load, 4, 8),
+            word(Load, 0, 1),
+            add(10, 0, 0),
+            add(2, 2, 16),
+            ret,
+        ]
+    );
+    // cm.popretz {ra, s0-s11}, 112: the longest form, every step it holds.
+    let popped: Vec<_> = LONGEST
+        .iter()
+        .zip(1..)
+        .map(|(&r, k)| word(Load, 112 - 4 * k, r))
+        .chain([add(10, 0, 0), add(2, 2, 112), ret])
+        .collect();
+    assert_eq!(popped.len(), MAX_STEPS);
+    assert_eq!(steps(0xbcfe), popped);
+    // cm.mvsa01 s1, s0: the saved registers take a0 and a1.
+    assert_eq!(steps(0xaca2), [add(9, 10, 0), add(8, 11, 0)]);
+    // cm.mva01s s2, s7: a0 and a1 take the saved registers.
+    assert_eq!(steps(0xad7e), [add(10, 18, 0), add(11, 23, 0)]);
+}
+
+#[test]
+fn an_instruction_of_one_operation_is_one_step() {
+    let lifted = RiscvDecoder.lift(&0x0015_0513u32.to_le_bytes()); // addi a0, a0, 1
+    assert_eq!(lifted.steps(), [add(10, 10, 1)]);
+    assert_eq!(lifted.operation(), add(10, 10, 1));
 }
 
 #[test]
@@ -196,7 +316,7 @@ fn integer_forms_lift_to_their_operations() {
     ];
     for (word, op, dest, left, right) in words {
         assert_eq!(
-            RiscvDecoder.lift(&word.to_le_bytes()),
+            RiscvDecoder.lift(&word.to_le_bytes()).operation(),
             SemanticOp::Integer {
                 op: *op,
                 dest: *dest,
@@ -217,7 +337,7 @@ fn integer_forms_lift_to_their_operations() {
     ];
     for (half, op, dest, right) in halves {
         assert_eq!(
-            RiscvDecoder.lift(&half.to_le_bytes()),
+            RiscvDecoder.lift(&half.to_le_bytes()).operation(),
             SemanticOp::Integer {
                 op: *op,
                 dest: *dest,
@@ -249,7 +369,7 @@ fn zcb_memory_forms_lift_to_loads_and_stores() {
             source,
             signed: s,
             ..
-        } = RiscvDecoder.lift(&half.to_le_bytes())
+        } = RiscvDecoder.lift(&half.to_le_bytes()).operation()
         else {
             panic!("{half:#06x} is not a memory operation");
         };
@@ -282,7 +402,7 @@ fn operations_follow_the_extension_definitions() {
 #[test]
 fn loads_and_stores_lift_to_float_memory_without_integer_registers() {
     assert_eq!(
-        RiscvDecoder.lift(&[0x07, 0x25, 0xc1, 0xff]),
+        RiscvDecoder.lift(&[0x07, 0x25, 0xc1, 0xff]).operation(),
         SemanticOp::Memory {
             kind: MemoryKind::FloatLoad,
             base: 2,
@@ -295,7 +415,7 @@ fn loads_and_stores_lift_to_float_memory_without_integer_registers() {
         }
     );
     assert_eq!(
-        RiscvDecoder.lift(&[0xbe, 0xe0]),
+        RiscvDecoder.lift(&[0xbe, 0xe0]).operation(),
         SemanticOp::Memory {
             kind: MemoryKind::FloatStore,
             base: 2,
@@ -313,19 +433,19 @@ fn loads_and_stores_lift_to_float_memory_without_integer_registers() {
 fn only_an_integer_destination_is_an_integer_effect() {
     // fmv.x.w a0, fa0 and fcvt.w.s a0, fa0 write a0; fadd.s and fmv.w.x do not.
     assert_eq!(
-        RiscvDecoder.lift(&[0x53, 0x05, 0x05, 0xe0]),
+        RiscvDecoder.lift(&[0x53, 0x05, 0x05, 0xe0]).operation(),
         SemanticOp::Opaque { dest: 10 }
     );
     assert_eq!(
-        RiscvDecoder.lift(&[0x53, 0x15, 0x05, 0xc0]),
+        RiscvDecoder.lift(&[0x53, 0x15, 0x05, 0xc0]).operation(),
         SemanticOp::Opaque { dest: 10 }
     );
     assert_eq!(
-        RiscvDecoder.lift(&[0x53, 0xf0, 0x20, 0x00]),
+        RiscvDecoder.lift(&[0x53, 0xf0, 0x20, 0x00]).operation(),
         SemanticOp::None
     );
     assert_eq!(
-        RiscvDecoder.lift(&[0x53, 0x05, 0x00, 0xf0]),
+        RiscvDecoder.lift(&[0x53, 0x05, 0x00, 0xf0]).operation(),
         SemanticOp::None
     );
 }
@@ -343,7 +463,7 @@ fn every_immediate_shift_lifts_its_own_amount() {
             let word =
                 (funct7 << 25) | (amount << 20) | (12 << 15) | (funct3 << 12) | (11 << 7) | 0x13;
             assert_eq!(
-                RiscvDecoder.lift(&word.to_le_bytes()),
+                RiscvDecoder.lift(&word.to_le_bytes()).operation(),
                 SemanticOp::Integer {
                     op,
                     dest: 11,
@@ -358,7 +478,7 @@ fn every_immediate_shift_lifts_its_own_amount() {
             }
             let half = u16::try_from(compressed | ((amount & 0x1f) << 2)).unwrap();
             assert_eq!(
-                RiscvDecoder.lift(&half.to_le_bytes()),
+                RiscvDecoder.lift(&half.to_le_bytes()).operation(),
                 SemanticOp::Integer {
                     op,
                     dest: 10,

@@ -324,7 +324,7 @@ pub(super) fn installs_stack_pointer(
             }
             continue;
         }
-        let operation = RiscvDecoder.lift(bytes);
+        let operation = RiscvDecoder.lift(bytes).operation();
         let upper_now = match instruction {
             Instruction::I(Base::Lui { uimm, dest }) => Some((dest, uimm.as_u32())),
             Instruction::I(Base::Auipc { uimm, dest }) => Some((dest, relative(uimm.as_u32()))),
