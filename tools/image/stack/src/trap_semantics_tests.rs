@@ -94,7 +94,7 @@ fn trap_encodings_end_only_paths_with_terminal_image_semantics() {
     );
 }
 
-fn fixture(handlers: &[&[u32]], valid: bool) -> (Vec<u8>, Vec<(u32, Option<u32>)>) {
+pub(crate) fn fixture(handlers: &[&[u32]], valid: bool) -> (Vec<u8>, Vec<(u32, Option<u32>)>) {
     let entry_words = PLATFORM_ENTRY.len() + 1;
     let mut at = TEXT + handlers.len() as u32 * entry_words as u32 * 4;
     let mut symbols = Vec::new();

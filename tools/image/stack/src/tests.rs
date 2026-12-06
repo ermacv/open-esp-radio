@@ -132,6 +132,40 @@ pub(crate) fn analyze_limited(elf: &[u8], limit: u64) -> (Result<Analysis>, u64)
     (analysis, control.spent)
 }
 
+/// The trap proof of `elf` for the harts' `entries` and the analysis it
+/// admits: the facts, the debug information, the analysis at `Unknown`,
+/// [`crate::prove_traps`] and [`crate::analyze_with_traps`] at the proven
+/// semantics, all under one limit of `limit` units. The fact and the
+/// analysis or the refusal, and the units spent. The budget sweep
+/// (`budget_sweep_tests.rs`) reaches the proof through this alone.
+pub(crate) fn prove_and_analyze_limited(
+    elf: &[u8],
+    entries: &[(u32, Option<u32>)],
+    limit: u64,
+) -> (Result<(TrapFact, Analysis)>, u64) {
+    let memory = WorkingMemory::new(TEST_MEMORY).expect("the test's working memory");
+    let mut control = Limited { spent: 0, limit };
+    let proved = (|| {
+        let control = &mut control;
+        let image = ImageFacts::new(elf, &[], &memory, control)?;
+        let mut keep = Ledger::new(&memory, control)?;
+        let (dwarf, _) = crate::read_debug(&std::rc::Rc::from(elf), &mut keep, control)?;
+        let unknown = crate::analyze(&image, &[], &[], &dwarf, &mut keep, control)?;
+        let fact = crate::prove_traps(&image, &unknown, entries, &dwarf, &mut keep, control)?;
+        let analysis = crate::analyze_with_traps(
+            &image,
+            &[],
+            &[],
+            &dwarf,
+            fact.semantics,
+            &mut keep,
+            control,
+        )?;
+        Ok((fact, analysis))
+    })();
+    (proved, control.spent)
+}
+
 /// [`crate::analyze`] without a work budget.
 pub(crate) fn analyze(elf: &[u8], companions: &[&[u8]], summaries: &[Summary]) -> Result<Analysis> {
     let memory = WorkingMemory::new(TEST_MEMORY)?;
