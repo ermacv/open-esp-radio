@@ -528,3 +528,167 @@ fn ten_thousand_section_relocations_fit_small_function_capacity() {
     let f = analyze_with(obj.write().unwrap(), &mut limits()).unwrap();
     assert_eq!(f.instructions(), 1);
 }
+
+/// The expression a value names, through the analysis's expression records.
+fn expression_of<'a>(f: &'a Analysis, value: &AbstractValue) -> Option<&'a Expression> {
+    let AbstractValue::Expression { id } = value else {
+        return None;
+    };
+    f.records.iter().find_map(|r| match r {
+        FunctionRecord::Expression {
+            id: at, expression, ..
+        } if at == id => Some(expression),
+        _ => None,
+    })
+}
+
+/// Whether `value` is the register's value at the function's entry.
+fn entry(f: &Analysis, value: &AbstractValue, register: u8) -> bool {
+    expression_of(f, value) == Some(&Expression::EntryRegister { register })
+}
+
+/// Whether a stored word `value` is the register's value at entry: a
+/// word store's value is that value masked to the word.
+fn stored(f: &Analysis, value: &AbstractValue, register: u8) -> bool {
+    match expression_of(f, value) {
+        Some(Expression::Integer {
+            op: IntegerOp::And,
+            left,
+            right: AbstractValue::Constant { value: u32::MAX },
+        }) => entry(f, left, register),
+        _ => entry(f, value, register),
+    }
+}
+
+#[test]
+fn the_zcmp_forms_keep_the_entry_values_through_a_frame() {
+    // cm.push {ra, s0-s1}, -16; cm.mvsa01 s0, s1; c.sw s1, 0(s0);
+    // cm.mva01s s1, s0; cm.popretz {ra, s0-s1}, 16. Encodings from LLVM's
+    // assembler.
+    let code: Vec<u8> = [0xb862u16, 0xac26, 0xc004, 0xace2, 0xbc62]
+        .iter()
+        .flat_map(|half| half.to_le_bytes())
+        .collect();
+    let f = analyze(object(&code, code.len() as u64, false));
+    assert!(f.coverage.complete());
+    assert!(f.semantics.complete, "{:?}", f.records);
+    assert!(!f.records.iter().any(|r| matches!(
+        r,
+        FunctionRecord::SemanticGap {
+            reason: SemanticGapReason::UnsupportedInstruction,
+            ..
+        }
+    )));
+    let at = |offset: u64| -> Vec<&FunctionRecord> {
+        f.records
+            .iter()
+            .filter(|r| match r {
+                FunctionRecord::Value { offset: o, .. }
+                | FunctionRecord::MemoryAccess { offset: o, .. } => *o == offset,
+                _ => false,
+            })
+            .collect()
+    };
+    // The push: s1, s0 and ra stored from the top of the frame down, each
+    // its entry value, then sp lowered: four records, in the steps' order.
+    let push = at(0);
+    assert_eq!(push.len(), 4, "{push:?}");
+    for (record, (offset, register)) in push.iter().zip([(-4, 9), (-8, 8), (-12, 1)]) {
+        let FunctionRecord::MemoryAccess {
+            access: MemoryKind::Store,
+            width: 4,
+            address: AbstractValue::EntryStack { offset: at },
+            value: Some(value),
+            ..
+        } = record
+        else {
+            panic!("{record:?}");
+        };
+        assert_eq!(*at, offset);
+        assert!(stored(&f, value, register), "{record:?}");
+    }
+    assert!(matches!(
+        push[3],
+        FunctionRecord::Value {
+            register: 2,
+            value: AbstractValue::EntryStack { offset: -16 },
+            ..
+        }
+    ));
+    // The moves: s0 and s1 take the parameters a0 and a1.
+    let moved = at(2);
+    assert_eq!(moved.len(), 2);
+    for (record, (dest, source)) in moved.iter().zip([(8, 10), (9, 11)]) {
+        let FunctionRecord::Value {
+            register, value, ..
+        } = record
+        else {
+            panic!("{record:?}");
+        };
+        assert_eq!(*register, dest);
+        assert!(entry(&f, value, source), "{record:?}");
+    }
+    // The store a registering function makes: parameter 1 at the place
+    // parameter 0 names.
+    let [
+        FunctionRecord::MemoryAccess {
+            access: MemoryKind::Store,
+            address,
+            value: Some(value),
+            ..
+        },
+    ] = at(4)[..]
+    else {
+        panic!("{:?}", at(4));
+    };
+    assert!(entry(&f, address, 10), "{address:?}");
+    assert!(stored(&f, value, 11), "{value:?}");
+    // The returning pop: s1, s0 and ra loaded back from the words the push
+    // stored, a0 zeroed, sp raised, the return; the result is 0.
+    let popped = at(8);
+    let registers: Vec<u8> = popped
+        .iter()
+        .filter_map(|r| match r {
+            FunctionRecord::Value { register, .. } => Some(*register),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(registers, [9, 8, 1, 10, 2, 0]);
+    for (register, value) in popped.iter().filter_map(|r| match r {
+        FunctionRecord::Value {
+            register, value, ..
+        } => Some((*register, value)),
+        _ => None,
+    }) {
+        match register {
+            // Without symbolic spills a word the frame holds reads back as
+            // its load, as after `sw` and `lw`: the push's own words.
+            9 | 8 | 1 => assert_eq!(
+                expression_of(&f, value),
+                Some(&Expression::Load {
+                    address: AbstractValue::EntryStack {
+                        offset: match register {
+                            9 => -4,
+                            8 => -8,
+                            _ => -12,
+                        },
+                    },
+                    width: 4,
+                    signed: false,
+                }),
+                "{register}"
+            ),
+            10 => assert_eq!(*value, AbstractValue::Constant { value: 0 }),
+            2 => assert_eq!(*value, AbstractValue::EntryStack { offset: 0 }),
+            _ => (),
+        }
+    }
+    assert!(f.records.iter().any(|r| matches!(
+        r,
+        FunctionRecord::ReturnValue {
+            offset: 8,
+            low: AbstractValue::Constant { value: 0 },
+            ..
+        }
+    )));
+}

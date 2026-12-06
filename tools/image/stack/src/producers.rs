@@ -90,7 +90,7 @@ pub(crate) fn bases(
             ) {
                 break (*from, BaseBarrier::Call);
             }
-            let op = RiscvDecoder.lift(bytes);
+            let op = RiscvDecoder.lift(bytes).operation();
             if op == SemanticOp::Unsupported {
                 break (*from, BaseBarrier::Unsupported);
             }
@@ -207,7 +207,7 @@ pub(crate) fn loads(
                     known = false;
                     break;
                 };
-                let op = RiscvDecoder.lift(bytes);
+                let op = RiscvDecoder.lift(bytes).operation();
                 if matches!(
                     decoded.flow,
                     InstructionFlow::Jump { link: true, .. }

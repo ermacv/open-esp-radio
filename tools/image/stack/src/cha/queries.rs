@@ -97,7 +97,7 @@ pub fn location_queries(
                 dest,
                 left: Operand::Register(base),
                 right: Operand::Immediate(_),
-            } = RiscvDecoder.lift(bytes)
+            } = RiscvDecoder.lift(bytes).operation()
             else {
                 continue;
             };

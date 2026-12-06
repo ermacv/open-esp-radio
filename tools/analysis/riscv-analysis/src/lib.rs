@@ -855,7 +855,7 @@ mod tests {
         }
     }
     impl FunctionSemantics for Unreached {
-        fn lift(&self, _: &[u8]) -> SemanticOp {
+        fn lift(&self, _: &[u8]) -> Lifted {
             unreachable!()
         }
         fn value_relocation(&self, _: &FunctionRelocation, _: SemanticOp) -> ValueRelocation {
@@ -899,8 +899,8 @@ mod tests {
         }
     }
     impl FunctionSemantics for Jalr {
-        fn lift(&self, _: &[u8]) -> SemanticOp {
-            SemanticOp::None
+        fn lift(&self, _: &[u8]) -> Lifted {
+            Lifted::one(SemanticOp::None)
         }
         fn value_relocation(&self, _: &FunctionRelocation, _: SemanticOp) -> ValueRelocation {
             unreachable!()

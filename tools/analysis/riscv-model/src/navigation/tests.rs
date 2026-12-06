@@ -340,6 +340,50 @@ fn incomplete_records_equal_references_and_source_access_order_are_valid() {
     }
 }
 
+fn value(offset: u64, register: u8) -> FunctionRecord {
+    FunctionRecord::Value {
+        offset,
+        register,
+        value: AbstractValue::Unknown,
+        relocation: None,
+    }
+}
+
+#[test]
+fn an_instruction_s_several_effects_are_one_run_in_canonical_records() {
+    let index = |records: &[FunctionRecord], policy| {
+        FunctionIndex::new(records, policy, &mut Work::new(u64::MAX)).map(drop)
+    };
+    // A push's three stores and sp, a load's value and its access, then an
+    // earlier offset's: runs, in any order of the offsets, with other
+    // records between their members.
+    let runs = [
+        access(8),
+        entry(0, 10),
+        access(8),
+        access(8),
+        value(8, 2),
+        value(12, 5),
+        access(12),
+        access(4),
+        value(4, 2),
+    ];
+    for policy in [RecordPolicy::Canonical, RecordPolicy::Dictionary] {
+        index(&runs, policy).expect("an offset's effects are one run");
+    }
+    // An offset's effects parted by another's: refused as canonical,
+    // accepted as a dictionary.
+    for parted in [
+        [access(8), access(12), value(8, 2)],
+        [value(8, 2), value(4, 1), access(8)],
+    ] {
+        let error = index(&parted, RecordPolicy::Canonical).expect_err("parted effects");
+        assert_eq!(error.code, ErrorCode::Invariant);
+        assert!(error.message.contains("offset=0x8"), "{}", error.message);
+        index(&parted, RecordPolicy::Dictionary).expect("a dictionary takes any order");
+    }
+}
+
 /// Work whose limit is already passed: every checkpoint refuses.
 fn exhausted() -> Work {
     let mut work = Work::new(0);

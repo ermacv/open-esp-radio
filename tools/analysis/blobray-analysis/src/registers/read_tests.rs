@@ -45,58 +45,60 @@ impl FunctionSemantics for Decoder {
             Operand::Immediate(0),
         ))
     }
-    fn lift(&self, bytes: &[u8]) -> SemanticOp {
-        match bytes.first() {
-            Some(1) => SemanticOp::Memory {
-                kind: MemoryKind::Load,
-                base: 5,
-                displacement: 0,
-                width: 4,
-                dest: Some(6),
-                source: None,
-                signed: false,
-                swap: false,
-            },
-            Some(2) => SemanticOp::Integer {
-                op: IntegerOp::And,
-                dest: 6,
-                left: Operand::Register(6),
-                right: Operand::Immediate(u32::MAX),
-            },
-            Some(4) => SemanticOp::Memory {
-                kind: MemoryKind::Load,
-                base: 5,
-                displacement: 0,
-                width: 4,
-                dest: Some(7),
-                source: None,
-                signed: false,
-                swap: false,
-            },
-            Some(7) | Some(8) => SemanticOp::Integer {
-                op: IntegerOp::Or,
-                dest: 6,
-                left: Operand::Register(6),
-                right: Operand::Immediate(if bytes.first() == Some(&7) { 1 } else { 2 }),
-            },
-            Some(6) => SemanticOp::Memory {
-                kind: MemoryKind::Store,
-                base: 5,
-                displacement: 0,
-                width: 4,
-                dest: None,
-                source: Some(6),
-                signed: false,
-                swap: false,
-            },
-            Some(5) => SemanticOp::Integer {
-                op: IntegerOp::Add,
-                dest: 6,
-                left: Operand::Register(6),
-                right: Operand::Register(7),
-            },
-            _ => SemanticOp::None,
-        }
+    fn lift(&self, bytes: &[u8]) -> Lifted {
+        Lifted::one({
+            match bytes.first() {
+                Some(1) => SemanticOp::Memory {
+                    kind: MemoryKind::Load,
+                    base: 5,
+                    displacement: 0,
+                    width: 4,
+                    dest: Some(6),
+                    source: None,
+                    signed: false,
+                    swap: false,
+                },
+                Some(2) => SemanticOp::Integer {
+                    op: IntegerOp::And,
+                    dest: 6,
+                    left: Operand::Register(6),
+                    right: Operand::Immediate(u32::MAX),
+                },
+                Some(4) => SemanticOp::Memory {
+                    kind: MemoryKind::Load,
+                    base: 5,
+                    displacement: 0,
+                    width: 4,
+                    dest: Some(7),
+                    source: None,
+                    signed: false,
+                    swap: false,
+                },
+                Some(7) | Some(8) => SemanticOp::Integer {
+                    op: IntegerOp::Or,
+                    dest: 6,
+                    left: Operand::Register(6),
+                    right: Operand::Immediate(if bytes.first() == Some(&7) { 1 } else { 2 }),
+                },
+                Some(6) => SemanticOp::Memory {
+                    kind: MemoryKind::Store,
+                    base: 5,
+                    displacement: 0,
+                    width: 4,
+                    dest: None,
+                    source: Some(6),
+                    signed: false,
+                    swap: false,
+                },
+                Some(5) => SemanticOp::Integer {
+                    op: IntegerOp::Add,
+                    dest: 6,
+                    left: Operand::Register(6),
+                    right: Operand::Register(7),
+                },
+                _ => SemanticOp::None,
+            }
+        })
     }
     fn value_relocation(
         &self,

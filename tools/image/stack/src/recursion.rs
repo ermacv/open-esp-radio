@@ -494,7 +494,7 @@ pub(crate) fn terminal_callees(
             pc: function.address + offset as u32,
             length: decoded.length,
             flow: decoded.flow,
-            op: isa.lift(raw),
+            op: isa.lift(raw).operation(),
             branch: isa.branch(raw),
         });
         offset += length;

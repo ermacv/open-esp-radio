@@ -93,7 +93,7 @@ impl FunctionDecoder for Decoder {
     }
 }
 impl FunctionSemantics for Decoder {
-    fn lift(&self, bytes: &[u8]) -> SemanticOp {
+    fn lift(&self, bytes: &[u8]) -> Lifted {
         RiscvDecoder.lift(bytes)
     }
     fn value_relocation(

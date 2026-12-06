@@ -180,7 +180,8 @@ struct Relocation {
 }
 #[derive(Clone, Copy)]
 struct Operation {
-    op: SemanticOp,
+    /// What the instruction does, step by step.
+    steps: Lifted,
     interrupt_wait: bool,
     opaque_call: bool,
     /// The function a call reaches, where its instruction or relocation
@@ -191,6 +192,12 @@ struct Operation {
 }
 
 impl Operation {
+    /// The instruction as one operation, for a reader of one operation:
+    /// `Unsupported` for an instruction of several steps.
+    fn op(&self) -> SemanticOp {
+        self.steps.operation()
+    }
+
     fn name_callee(&mut self, callee: CalleeAt) {
         if self.callee.replace(callee).is_some() {
             self.gap = Some(SemanticGapReason::UnresolvedRelocation);
@@ -213,10 +220,13 @@ fn prepare(
     control: &mut Work,
 ) -> Result<Operation> {
     let start = (node.offset - input.extent.start) as usize;
-    let op = isa.lift(&input.bytes[start..start + node.decoded.length as usize]);
-    validate(op)?;
+    let steps = isa.lift(&input.bytes[start..start + node.decoded.length as usize]);
+    for step in steps.steps() {
+        validate(*step)?;
+    }
+    let op = steps.operation();
     let mut result = Operation {
-        op,
+        steps,
         interrupt_wait: isa
             .interrupt_wait(&input.bytes[start..start + node.decoded.length as usize]),
         opaque_call: matches!(
@@ -231,7 +241,7 @@ fn prepare(
         result.gap = Some(SemanticGapReason::ConflictingBoundary);
         return Ok(result);
     }
-    if op == SemanticOp::Unsupported {
+    if steps.steps().contains(&SemanticOp::Unsupported) {
         result.gap = Some(SemanticGapReason::UnsupportedInstruction);
     }
     // ET_EXEC bytes already contain link edits. Retained static relocations
@@ -258,7 +268,7 @@ fn prepare(
             && let Some((base, ..)) = node.decoded.flow.through_register()
         {
             let start = (raw.offset - input.extent.start) as usize;
-            if matches!(isa.lift(&input.bytes[start..start + 4]), SemanticOp::Upper { dest, pc_relative: true, .. } if dest == base && dest != 0)
+            if matches!(isa.lift(&input.bytes[start..start + 4]).operation(), SemanticOp::Upper { dest, pc_relative: true, .. } if dest == base && dest != 0)
             {
                 result.opaque_call = true;
                 result.name_callee(CalleeAt::Relocation(site));
@@ -447,13 +457,15 @@ fn lower(base: Value, r: Relocation) -> Value {
         _ => Value::Unknown,
     }
 }
-#[derive(Default)]
+#[derive(Clone, Copy, Default)]
 struct Effects {
     register: Option<(u8, Value)>,
     memory: Option<(MemoryKind, u8, Value, Option<Value>)>,
     gap: Option<SemanticGapReason>,
 }
+/// One step `op` of `operation`.
 fn transfer(
+    op: SemanticOp,
     operation: Operation,
     node: &Node,
     input: &FunctionInput<'_>,
@@ -466,7 +478,7 @@ fn transfer(
     if let Some(gap) = operation.gap {
         effects.gap = Some(gap);
         if gap == SemanticGapReason::UnresolvedRelocation {
-            match operation.op {
+            match op {
                 SemanticOp::Memory {
                     kind,
                     width,
@@ -525,7 +537,7 @@ fn transfer(
         return Ok((unknown_state(), effects));
     }
     let rel = operation.relocation;
-    match operation.op {
+    match op {
         SemanticOp::Integer {
             op,
             dest,
@@ -779,10 +791,11 @@ fn table_dispatch(
             }
             j -= 1;
             let op = &operations[j];
-            if op.gap.is_some() || nodes[j].conflict {
+            // An instruction of several steps may write any register.
+            if op.gap.is_some() || nodes[j].conflict || op.op() == SemanticOp::Unsupported {
                 return Ok(None);
             }
-            let dest = match op.op {
+            let dest = match op.op() {
                 SemanticOp::Integer { dest, .. }
                 | SemanticOp::Upper { dest, .. }
                 | SemanticOp::Link { dest }
@@ -806,7 +819,7 @@ fn table_dispatch(
         displacement,
         width: 4,
         ..
-    } = operations[load].op
+    } = operations[load].op()
     else {
         return Ok(None);
     };
@@ -822,7 +835,7 @@ fn table_dispatch(
         left: Operand::Register(left),
         right: Operand::Register(right),
         ..
-    } = operations[add].op
+    } = operations[add].op()
     else {
         return Ok(None);
     };
@@ -846,7 +859,7 @@ fn table_dispatch(
                     left: Operand::Register(index),
                     right: Operand::Immediate(scale),
                     ..
-                } = operations[shift].op
+                } = operations[shift].op()
                     && scale < 32
                 {
                     found = Some((value(shift, index), value(add, base), scale as u8));
@@ -1068,7 +1081,7 @@ fn analyze_with_symbols(
         let node = &nodes[index];
         position(control, input.section, node.offset);
         control.checkpoint(1)?;
-        let (out, _) = evaluate(
+        let (out, _) = evaluate_steps(
             operations[index],
             node,
             input,
@@ -1114,7 +1127,7 @@ fn analyze_with_symbols(
         for (i, operation) in operations.iter().enumerate() {
             control.checkpoint(1)?;
             if matches!(
-                operation.op,
+                operation.op(),
                 SemanticOp::Memory {
                     kind: MemoryKind::Store,
                     width: 1,
@@ -1168,7 +1181,7 @@ fn analyze_with_symbols(
             fm,
             predecessor,
             successor,
-        } = operations[i].op
+        } = operations[i].op()
         {
             sink.record(
                 &FunctionRecord::Fence {
@@ -1180,7 +1193,7 @@ fn analyze_with_symbols(
                 control,
             )?;
         }
-        let (_, mut effects) = evaluate(
+        let (after, steps) = evaluate_steps(
             operations[i],
             node,
             input,
@@ -1190,6 +1203,17 @@ fn analyze_with_symbols(
             symbolic,
             abi,
         )?;
+        let mut gap = steps.gap();
+        // A return of several steps (a returning pop, which loads `ra` and
+        // may zero `a0` first) reads its address and results after them. A
+        // return of one step writes no register: it reads the state before.
+        let returned = if matches!(node.decoded.flow, InstructionFlow::Return { .. })
+            && steps.effects().len() > 1
+        {
+            after
+        } else {
+            state
+        };
         if symbolic
             && let InstructionFlow::Indirect {
                 base,
@@ -1232,9 +1256,7 @@ fn analyze_with_symbols(
                 .take_while(|e| e.from == node.offset)
                 .any(|e| e.relation == EdgeKind::Indirect);
         if unexpanded {
-            effects
-                .gap
-                .get_or_insert(SemanticGapReason::UnexpandedControlFlow);
+            gap.get_or_insert(SemanticGapReason::UnexpandedControlFlow);
         }
         if symbolic {
             if let Some((test, left, right)) =
@@ -1268,7 +1290,7 @@ fn analyze_with_symbols(
                 sink.record(
                     &FunctionRecord::ReturnInputs {
                         offset: node.offset,
-                        registers: state
+                        registers: returned
                             .iter()
                             .map(|v| public(*v, input, &symbols.sets))
                             .collect(),
@@ -1278,8 +1300,8 @@ fn analyze_with_symbols(
                 sink.record(
                     &FunctionRecord::ReturnValue {
                         offset: node.offset,
-                        low: public(state[10], input, &symbols.sets),
-                        high: public(state[11], input, &symbols.sets),
+                        low: public(returned[10], input, &symbols.sets),
+                        high: public(returned[11], input, &symbols.sets),
                     },
                     control,
                 )?;
@@ -1325,7 +1347,7 @@ fn analyze_with_symbols(
                 flow @ (InstructionFlow::Indirect { .. } | InstructionFlow::Return { .. }) => {
                     let (base, displacement, link) = flow.through_register().unwrap_or_default();
                     let target = indirect_target(
-                        state[base as usize],
+                        returned[base as usize],
                         displacement,
                         &mut symbols.sets,
                         control,
@@ -1338,9 +1360,7 @@ fn analyze_with_symbols(
                     let local = targets.values[..targets.len].iter().all(is_local);
                     if !link && targets.values[..targets.len].iter().any(is_local) {
                         if !followed_local {
-                            effects
-                                .gap
-                                .get_or_insert(SemanticGapReason::UnexpandedControlFlow);
+                            gap.get_or_insert(SemanticGapReason::UnexpandedControlFlow);
                         }
                         // The registers at a jump the graph does not expand
                         // yet, such as one through a jump table whose base a
@@ -1389,7 +1409,7 @@ fn analyze_with_symbols(
                 if !(followed_local
                     || followed.is_some() && matches!(target, Value::Unknown | Value::Widened))
                 {
-                    effects.gap.get_or_insert(SemanticGapReason::OpaqueCall);
+                    gap.get_or_insert(SemanticGapReason::OpaqueCall);
                     sink.record(
                         &FunctionRecord::Transfer {
                             offset: node.offset,
@@ -1412,48 +1432,52 @@ fn analyze_with_symbols(
                 index: raw.index,
             }
         });
-        if let Some((register, v)) = effects.register {
-            let value = public(v, input, &symbols.sets);
-            summary.values += 1;
-            summary.known_values += u64::from(known(&value));
-            sink.record(
-                &FunctionRecord::Value {
-                    offset: node.offset,
-                    register,
-                    value,
-                    relocation,
-                },
-                control,
-            )?;
-        }
-        if let Some((access, width, addr, v)) = effects.memory {
-            if let Ok(at) = bounds.binary_search_by_key(&i, |bound| bound.store) {
+        // Several steps give several records at one offset, in their order.
+        let mut widened = state.contains(&Value::Widened);
+        for effects in steps.effects() {
+            control.checkpoint(1)?;
+            if let Some((register, v)) = effects.register {
+                let value = public(v, input, &symbols.sets);
+                summary.values += 1;
+                summary.known_values += u64::from(known(&value));
                 sink.record(
-                    &bounds[at].store_record(input, nodes, &symbols.sets),
+                    &FunctionRecord::Value {
+                        offset: node.offset,
+                        register,
+                        value,
+                        relocation,
+                    },
                     control,
                 )?;
             }
-            let address = public(addr, input, &symbols.sets);
-            summary.accesses += 1;
-            summary.known_addresses += u64::from(known(&address));
-            sink.record(
-                &FunctionRecord::MemoryAccess {
-                    offset: node.offset,
-                    access,
-                    width,
-                    address,
-                    value: v.map(|v| public(v, input, &symbols.sets)),
-                    relocation,
-                },
-                control,
-            )?;
+            if let Some((access, width, addr, v)) = effects.memory {
+                if let Ok(at) = bounds.binary_search_by_key(&i, |bound| bound.store) {
+                    sink.record(
+                        &bounds[at].store_record(input, nodes, &symbols.sets),
+                        control,
+                    )?;
+                }
+                let address = public(addr, input, &symbols.sets);
+                summary.accesses += 1;
+                summary.known_addresses += u64::from(known(&address));
+                sink.record(
+                    &FunctionRecord::MemoryAccess {
+                        offset: node.offset,
+                        access,
+                        width,
+                        address,
+                        value: v.map(|v| public(v, input, &symbols.sets)),
+                        relocation,
+                    },
+                    control,
+                )?;
+            }
+            widened |= effects.register.is_some_and(|(_, v)| v == Value::Widened)
+                || effects
+                    .memory
+                    .is_some_and(|(_, _, a, v)| a == Value::Widened || v == Some(Value::Widened));
         }
-        if state.contains(&Value::Widened)
-            || effects.register.is_some_and(|(_, v)| v == Value::Widened)
-            || effects
-                .memory
-                .is_some_and(|(_, _, a, v)| a == Value::Widened || v == Some(Value::Widened))
-        {
+        if widened {
             summary.complete = false;
             summary.gaps += 1;
             sink.record(
@@ -1464,7 +1488,7 @@ fn analyze_with_symbols(
                 control,
             )?;
         }
-        if let Some(reason) = effects.gap {
+        if let Some(reason) = gap {
             summary.complete = false;
             summary.gaps += 1;
             sink.record(
@@ -1637,8 +1661,63 @@ impl Symbols {
         })
     }
 }
+/// The effects of each step of an instruction, in their order.
+struct Steps {
+    effects: [Effects; MAX_STEPS],
+    len: usize,
+}
+
+impl Steps {
+    fn effects(&self) -> &[Effects] {
+        // `len` is at most `MAX_STEPS`: one entry a step of a `Lifted`.
+        self.effects.get(..self.len).unwrap_or(&self.effects)
+    }
+
+    /// The instruction's gap: the last step's that has one, as one
+    /// operation's later gap replaces its earlier.
+    fn gap(&self) -> Option<SemanticGapReason> {
+        self.effects().iter().rev().find_map(|effects| effects.gap)
+    }
+}
+
+/// Every step of `op` in its order, each from the state the one before
+/// left. An instruction with a gap is one step, the instruction as one
+/// operation, whose gap makes the state unknown.
+#[allow(clippy::too_many_arguments)]
+fn evaluate_steps(
+    op: Operation,
+    node: &Node,
+    input: &FunctionInput<'_>,
+    incoming: State,
+    c: &mut Work,
+    symbols: &mut Symbols,
+    enabled: bool,
+    abi: Option<CallAbi>,
+) -> Result<(State, Steps)> {
+    let one = [op.op()];
+    let steps = if op.gap.is_some() {
+        &one[..]
+    } else {
+        op.steps.steps()
+    };
+    let mut state = incoming;
+    let mut out = Steps {
+        effects: [Effects::default(); MAX_STEPS],
+        len: 0,
+    };
+    for (slot, step) in out.effects.iter_mut().zip(steps) {
+        let (next, effects) = evaluate(*step, op, node, input, state, c, symbols, enabled, abi)?;
+        state = next;
+        *slot = effects;
+        out.len += 1;
+    }
+    Ok((state, out))
+}
+
+/// One step `step` of `op`.
 #[allow(clippy::too_many_arguments)]
 fn evaluate(
+    step: SemanticOp,
     op: Operation,
     node: &Node,
     input: &FunctionInput<'_>,
@@ -1648,11 +1727,11 @@ fn evaluate(
     enabled: bool,
     abi: Option<CallAbi>,
 ) -> Result<(State, Effects)> {
-    let (mut state, mut effects) = transfer(op, node, input, incoming, c, &mut symbols.sets)?;
+    let (mut state, mut effects) = transfer(step, op, node, input, incoming, c, &mut symbols.sets)?;
     if !enabled || op.gap.is_some() {
         return Ok((state, effects));
     }
-    match op.op {
+    match step {
         SemanticOp::Integer {
             op: int,
             dest,
@@ -1956,6 +2035,26 @@ fn returned(values: Option<&[u32]>, sets: &mut Sets, c: &mut Work) -> Result<Opt
 mod tests {
     use super::*;
 
+    /// The one step of `operation`.
+    fn transfer_one(
+        operation: Operation,
+        node: &Node,
+        input: &FunctionInput<'_>,
+        incoming: State,
+        control: &mut Work,
+        sets: &mut Sets,
+    ) -> Result<(State, Effects)> {
+        transfer(
+            operation.op(),
+            operation,
+            node,
+            input,
+            incoming,
+            control,
+            sets,
+        )
+    }
+
     #[test]
     fn expression_capacity_applies_the_reported_formula_and_rejects_overflow() {
         let report = AnalysisResources::new(
@@ -2053,8 +2152,8 @@ mod tests {
         }
     }
     impl FunctionSemantics for Isa {
-        fn lift(&self, b: &[u8]) -> SemanticOp {
-            self.0[b[0] as usize]
+        fn lift(&self, b: &[u8]) -> Lifted {
+            Lifted::one(self.0[b[0] as usize])
         }
         fn value_relocation(&self, _: &FunctionRelocation, _: SemanticOp) -> ValueRelocation {
             unreachable!()
@@ -2769,9 +2868,9 @@ mod tests {
             } else {
                 (None, Some(register))
             };
-            transfer(
+            transfer_one(
                 Operation {
-                    op: SemanticOp::Memory {
+                    steps: Lifted::one(SemanticOp::Memory {
                         kind,
                         base,
                         displacement,
@@ -2780,7 +2879,7 @@ mod tests {
                         source,
                         swap: false,
                         signed: false,
-                    },
+                    }),
                     interrupt_wait: false,
                     opaque_call: false,
                     callee: None,
@@ -2867,9 +2966,9 @@ mod tests {
         let mut state = unknown_state();
         state[2] = Value::Stack(-16);
         state[10] = Value::Constant(42);
-        let (out, effects) = transfer(
+        let (out, effects) = transfer_one(
             Operation {
-                op: SemanticOp::Link { dest: 1 },
+                steps: Lifted::one(SemanticOp::Link { dest: 1 }),
                 interrupt_wait: false,
                 opaque_call: true,
                 callee: None,
@@ -2886,9 +2985,9 @@ mod tests {
         assert_eq!(out, unknown_state());
         assert_eq!(effects.gap, Some(SemanticGapReason::OpaqueCall));
         node.decoded.flow = InstructionFlow::Next;
-        let (out, effects) = transfer(
+        let (out, effects) = transfer_one(
             Operation {
-                op: read(10),
+                steps: Lifted::one(read(10)),
                 interrupt_wait: false,
                 opaque_call: false,
                 callee: None,
@@ -3015,7 +3114,7 @@ mod tests {
         incoming[8] = Value::Constant(0x60000000);
         incoming[5] = Value::Constant(42);
         let operation = Operation {
-            op: SemanticOp::Link { dest: 1 },
+            steps: Lifted::one(SemanticOp::Link { dest: 1 }),
             interrupt_wait: false,
             opaque_call: true,
             callee: None,
@@ -3024,6 +3123,7 @@ mod tests {
         };
         let mut symbols = Symbols::new(1, &mut Work::new(u64::MAX)).unwrap();
         let (plain, _) = evaluate(
+            operation.op(),
             operation,
             &node,
             &input,
@@ -3037,6 +3137,7 @@ mod tests {
         assert_eq!(plain[8], Value::Unknown);
         assert_eq!(plain[2], Value::Unknown);
         let (declared, effects) = evaluate(
+            operation.op(),
             operation,
             &node,
             &input,

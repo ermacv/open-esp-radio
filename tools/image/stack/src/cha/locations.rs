@@ -169,7 +169,7 @@ impl Locations {
                 if merges.contains(&pc) {
                     aliases = identity();
                 }
-                let op = RiscvDecoder.lift(bytes);
+                let op = RiscvDecoder.lift(bytes).operation();
                 if let SemanticOp::Memory { base, .. } = op
                     && let Some(group) = aliases.get(base as usize).copied()
                     && group.count_ones() > 1

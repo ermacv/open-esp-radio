@@ -229,6 +229,70 @@ impl SemanticOp {
     }
 }
 
+/// The most operations one instruction lifts to.
+///
+/// SOURCE: the RISC-V Code Size Reduction (Zc) specification, Zcmp,
+/// `cm.popretz`: the longest form loads its 13 listed registers
+/// (`{ra, s0-s11}`), zeroes `a0`, raises `sp` and returns.
+pub const MAX_STEPS: usize = 16;
+
+/// What one instruction does: its operations in the order the ISA gives.
+///
+/// Most instructions are one operation. A form that moves several registers
+/// at once (a register list's push or pop, a pair of moves) is several,
+/// each a plain operation. A reader that takes an instruction as one
+/// operation asks [`Lifted::operation`], which answers `Unsupported` for a
+/// form of several steps: it may write any register.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Lifted {
+    steps: [SemanticOp; MAX_STEPS],
+    /// At most [`MAX_STEPS`]: both constructors take no more.
+    len: usize,
+}
+
+impl Lifted {
+    /// An instruction that is one operation.
+    pub const fn one(operation: SemanticOp) -> Self {
+        let mut steps = [SemanticOp::None; MAX_STEPS];
+        steps[0] = operation;
+        Self { steps, len: 1 }
+    }
+
+    /// An instruction of the steps `steps` yields, in their order. The
+    /// lifter proves at compile time that none of its forms has more than
+    /// [`MAX_STEPS`]; the steps past it are not taken.
+    pub fn steps_of(steps: impl IntoIterator<Item = SemanticOp>) -> Self {
+        let mut out = [SemanticOp::None; MAX_STEPS];
+        let len = out
+            .iter_mut()
+            .zip(steps)
+            .map(|(slot, step)| *slot = step)
+            .count();
+        Self { steps: out, len }
+    }
+
+    /// The operations, in the order the instruction performs them.
+    pub fn steps(&self) -> &[SemanticOp] {
+        // `len` is at most `MAX_STEPS`, so the range is always inside.
+        self.steps.get(..self.len).unwrap_or(&self.steps)
+    }
+
+    /// The instruction as one operation: its one step, or `Unsupported`
+    /// when it has several, which a reader of one operation cannot take.
+    pub fn operation(&self) -> SemanticOp {
+        match self.steps() {
+            [one] => *one,
+            _ => SemanticOp::Unsupported,
+        }
+    }
+}
+
+impl From<SemanticOp> for Lifted {
+    fn from(operation: SemanticOp) -> Self {
+        Self::one(operation)
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ValueRelocation {
     Ignore,
@@ -249,7 +313,7 @@ pub trait FunctionSemantics: FunctionDecoder {
     fn branch(&self, _bytes: &[u8]) -> Option<(BranchTest, Operand, Operand)> {
         None
     }
-    fn lift(&self, bytes: &[u8]) -> SemanticOp;
+    fn lift(&self, bytes: &[u8]) -> Lifted;
     fn value_relocation(
         &self,
         relocation: &FunctionRelocation,

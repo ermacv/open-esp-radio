@@ -31,8 +31,8 @@ impl FunctionDecoder for Isa {
     }
 }
 impl FunctionSemantics for Isa {
-    fn lift(&self, _: &[u8]) -> SemanticOp {
-        SemanticOp::Link { dest: 1 }
+    fn lift(&self, _: &[u8]) -> Lifted {
+        Lifted::one(SemanticOp::Link { dest: 1 })
     }
     fn value_relocation(&self, _: &FunctionRelocation, _: SemanticOp) -> ValueRelocation {
         ValueRelocation::Ignore
