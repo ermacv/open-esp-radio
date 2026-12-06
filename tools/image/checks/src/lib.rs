@@ -114,8 +114,6 @@ pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + S
 
 /// What a check of one of an image's ELF files reads.
 pub struct CheckInput<'a> {
-    /// The clock the image's analysis is timed on.
-    pub clock: &'a std::rc::Rc<dyn oer_portable_clock::Clock>,
     /// The file system the image, its inputs and its reports are in.
     pub fs: &'a dyn oer_tools_os_durable::FileSystem,
     /// The tree the image is built from.
@@ -407,18 +405,11 @@ impl Gates {
         }
         {
             // One analysis serves the frame, task-stack and interrupt checks.
-            match crate::stack::Image::read(
-                parent,
-                input.clock,
-                input.fs,
-                input.root,
-                profile,
-                input.elf,
-            )
-            .and_then(|mut image| {
-                image.hold_irq_stacks_to(input.policy)?;
-                Ok(image)
-            }) {
+            match crate::stack::Image::read(parent, input.fs, input.root, profile, input.elf)
+                .and_then(|mut image| {
+                    image.hold_irq_stacks_to(input.policy)?;
+                    Ok(image)
+                }) {
                 Ok(image) => {
                     // These are memory-safety prerequisites, independent of optional
                     // product/diagnostic checks and their reporting policy.
@@ -749,25 +740,20 @@ impl Gates {
             }
             return Ok(outcome);
         }
-        let image = match crate::stack::Image::read(
-            parent,
-            input.clock,
-            input.fs,
-            input.root,
-            input.profile,
-            input.elf,
-        ) {
-            Ok(image) => image,
-            Err(error) => {
-                for name in self.requested(CheckedElf::Bootstrap) {
-                    outcome.results.push((
-                        name,
-                        CheckResult::Failed(format!("the image analysis failed: {error}")),
-                    ));
+        let image =
+            match crate::stack::Image::read(parent, input.fs, input.root, input.profile, input.elf)
+            {
+                Ok(image) => image,
+                Err(error) => {
+                    for name in self.requested(CheckedElf::Bootstrap) {
+                        outcome.results.push((
+                            name,
+                            CheckResult::Failed(format!("the image analysis failed: {error}")),
+                        ));
+                    }
+                    return Ok(outcome);
                 }
-                return Ok(outcome);
-            }
-        };
+            };
         self.bootstrap_image(input, image)
     }
 

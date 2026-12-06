@@ -10,8 +10,6 @@ description = "`cargo vendor-check`: vendor pins fetched, vendor diffs, provenan
 
 [dependencies]
 oer-tools-analysis-blobray-application = { path = "../../analysis/blobray-application" }
-oer-tools-os-clock = { path = "../../os/clock" }
-oer-portable-clock = { path = "../../../portable/clock" }
 oer-tools-analysis-blobray-domain = { path = "../../analysis/blobray-domain" }
 oer-tools-chip-profile = { path = "../../chip/profile" }
 oer-tools-analysis-elf = { path = "../../analysis/elf" }

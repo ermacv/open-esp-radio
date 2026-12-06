@@ -39,7 +39,7 @@ mod tests {
         );
         assert_eq!(memory.used(), 0);
         assert!(
-            matches!(Facts::new(&[], &memory, &mut || Err(Error::new(ErrorCode::TimedOut, "stop"))), Err(e) if e.code == ErrorCode::TimedOut)
+            matches!(Facts::new(&[], &memory, &mut || Err(Error::new(ErrorCode::ResourceLimited, "stop"))), Err(e) if e.code == ErrorCode::ResourceLimited)
         );
         assert_eq!(memory.used(), 0);
     }

@@ -1,7 +1,7 @@
 //! The command line run in this process on inputs held in memory, as the
 //! `blobray` binary runs it on the host's files ([`HostInputs`]): the
-//! arguments are parsed by [`Cli`], the command runs through [`run`] on
-//! virtual time, and a failure is rendered by [`rendered_error`].
+//! arguments are parsed by [`Cli`], the command runs through [`run`], and
+//! a failure is rendered by [`rendered_error`].
 use super::*;
 use std::collections::BTreeMap;
 
@@ -77,7 +77,6 @@ fn answer(cli: Cli, files: &[(&str, &[u8])]) -> Output {
         cli.command,
         &mut inputs,
         Answer {
-            clock: oer_portable_time_virtual::VirtualClock::<1>::new(),
             format: cli.format,
             sink: &mut stdout,
         },

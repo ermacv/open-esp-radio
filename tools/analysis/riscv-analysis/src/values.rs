@@ -3074,11 +3074,7 @@ mod tests {
             relation: EdgeKind::Fallthrough,
             external: false,
         }];
-        for code in [
-            ErrorCode::Invariant,
-            ErrorCode::ResourceLimited,
-            ErrorCode::TimedOut,
-        ] {
+        for code in [ErrorCode::Invariant, ErrorCode::ResourceLimited] {
             let memory = WorkingMemory::new(65536).unwrap();
             let mut records = Records::default();
             // Admission + two lifts + first transfer, then interruption on its edge.

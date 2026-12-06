@@ -363,9 +363,7 @@ fn every_category_and_hardware_excess_is_reported_without_a_failed_check() {
         sites,
         reached: BTreeSet::new(),
     }];
-    let clock = crate::stack::tests::clock();
     let input = crate::CheckInput {
-        clock: &clock,
         fs: &fs,
         root: directory,
         profile: &profile,

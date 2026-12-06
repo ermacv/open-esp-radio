@@ -61,7 +61,7 @@ Resource provenance is `oer-tools-analysis-riscv-model::AnalysisResources`, unde
 The named `blobray-cli`, `image-checks`, `register-inventory`,
 `signature-corpus` and `copies` profiles select defaults;
 the report records effective work units (work policy 1), admitted working-memory
-bytes and timeout milliseconds, local function-budget formulas and the value
+bytes, local function-budget formulas and the value
 alternative capacity. Admission is not process RSS. An event is each fresh
 capacity rejection or typed local-budget outcome,
 including separate passes of the same function; propagation of an already
@@ -76,7 +76,7 @@ the original image-analysis budget; the reported memory peak can include
 witnesses built under their existing separate guards. A projection does not
 infer a limit from an unknown value or
 from prose. `unaccounted` explicitly lists limits without typed local reasons;
-these are not zero-count claims. Operation work, memory and timeout exhaustion
+these are not zero-count claims. Operation work and memory exhaustion
 remain errors and never produce an ordinary resource-marked result.
 
 The register inventory folds existing typed counters by input with
@@ -162,7 +162,7 @@ in the caller the callee's full authority.
 | Module boundary | Receives | Owns | Cannot acquire implicitly |
 | --- | --- | --- | --- |
 | application / captured | One executable, memory and control | Member enumeration and object inventory | Paths, thin-member files or another executable |
-| application / in_process | Executables and an operation's limits | Each executable's content identity and the operation's work and deadline control | Executables the caller did not give |
+| application / in_process | Executables and an operation's limits | Each executable's content identity and the operation's work control | Executables the caller did not give |
 | analysis | Byte/image views, ISA ports and run control | Observations, hypotheses and disposable operation-local indexes | Tool discovery or input selection |
 
 Computation modules receive only byte sources, selected records and output
@@ -183,7 +183,7 @@ Limits have three roles: input validation rejects an invalid request or format;
 resource budgets bound work and admitted memory; precision bounds retain explicit
 unknown evidence instead of claiming a proof. A function or query owns its local
 budget. Exhaustion degrades only that result, with a typed reason and a count.
-The operation's `RunControl` work/deadline/cancellation and `WorkingMemory`
+The operation's `RunControl` work/cancellation and `WorkingMemory`
 admission are safeguards: their errors terminate the operation with the original
 code and message, never an unavailable summary or a successful partial result.
 Summary catalogs distinguish a proved summary, absence of proof and local budget
@@ -245,9 +245,9 @@ process-global registry, inspect CLI flags or read environment variables to
 select an implementation; several callers with different injections can
 coexist in one process.
 
-Operations charge one caller-supplied control for work and deadline and one
+Operations charge one caller-supplied control for work and one
 working-memory authority for capacity. Parsers receive the narrow control port
-from domain; they cannot choose their own budgets or restart clocks. No second
+from domain; they cannot choose their own budgets. No second
 runtime or global allocator becomes an implicit resource owner. The mandatory
 [resource contracts](contracts.md#resources-and-bounded-computation)
 apply to every operation.

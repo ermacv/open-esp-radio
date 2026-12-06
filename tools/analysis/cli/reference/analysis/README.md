@@ -82,8 +82,8 @@ out-of-function jump to an image address and each taken branch or jump is
 annotated `-> name` or `-> name+offset` from the image's sized function
 symbols, or with the bare address when no symbol covers it; overlapping
 aliases resolve to the one starting last, then the shorter name. These names
-are built before the analysis on the operation's one work budget and
-deadline, as every Blobray resource contract requires: a reached limit fails
+are built before the analysis on the operation's one work budget,
+as every Blobray resource contract requires: a reached limit fails
 the operation, and a completed analysis is never discarded for them. A
 relocation to a `.L` local label in a read-only string section
 (`SHF_STRINGS`) shows the escaped text there in quotes; labels of other data,
@@ -99,8 +99,8 @@ union of possible targets, without entry or case numbers). The human view
 prints table entries/cases only for `table`, and `jump targets` for a set.
 A `--function` name that no input defines as a function is refused with
 `not-found` before the analysis, as every query by name is (see
-[names](../interfaces-formats/README.md#names-and-exit-status)). `--working-memory-mib`,
-`--timeout-secs` and `--max-work-units` bound the analysis cooperatively.
+[names](../interfaces-formats/README.md#names-and-exit-status)). `--working-memory-mib`
+and `--max-work-units` bound the analysis cooperatively.
 
 ### Field accesses
 
@@ -489,7 +489,7 @@ transformations. MMIO naming, call composition, mutable memory forwarding, table
 
 The solver reserves input-dependent state and queue capacity before allocation,
 keeps at most one queued item per node, and charges every transfer to the shared
-work/deadline budget. Fixed-point records are emitted once in offset order.
+work budget. Fixed-point records are emitted once in offset order.
 Resource exhaustion fails the call with the phase it reached. Working-capacity
 admission is not a claim that the process performs no system allocations.
 

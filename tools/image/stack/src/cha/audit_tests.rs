@@ -194,10 +194,10 @@ fn reading_locations_respects_the_work_budget() {
     .unwrap();
     let mut keep = ledger();
     let error = crate::read_locations(&mut types, &queries, &mut keep, &mut || {
-        Err(Error::new(ErrorCode::TimedOut, "cancelled"))
+        Err(Error::new(ErrorCode::ResourceLimited, "cancelled"))
     })
     .expect_err("cancelled while walking DWARF");
-    assert_eq!(error.code, ErrorCode::TimedOut);
+    assert_eq!(error.code, ErrorCode::ResourceLimited);
     assert!(types.locations.is_none(), "a cancelled read keeps nothing");
 }
 
@@ -458,11 +458,12 @@ fn the_common_audit_obeys_work_and_memory_budgets() {
             &mut || Ok(()),
         )?;
         let error = audit_function_addresses(image, &analysis, &types, &mut ledger(), &mut || {
-            Err(Error::new(ErrorCode::TimedOut, "stop"))
+            Err(Error::new(ErrorCode::ResourceLimited, "stop"))
         })
         .err()
         .expect("work budget");
-        assert_eq!(error.code, ErrorCode::TimedOut);
+        assert_eq!(error.code, ErrorCode::ResourceLimited);
+        assert!(error.memory.is_none(), "the control's refusal: {error:?}");
         let memory = WorkingMemory::new(1)?;
         let error = audit_function_addresses(
             image,
@@ -474,6 +475,10 @@ fn the_common_audit_obeys_work_and_memory_budgets() {
         .err()
         .expect("memory budget");
         assert_eq!(error.code, ErrorCode::ResourceLimited);
+        assert!(
+            error.memory.is_some(),
+            "the working memory's refusal: {error:?}"
+        );
         Ok(())
     })
     .unwrap();

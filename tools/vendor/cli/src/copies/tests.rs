@@ -12,7 +12,6 @@ use oer_tools_analysis_riscv_model::{
 
 const RET: u32 = 0x0000_8067;
 const BUDGET: Budget = Budget {
-    timeout_secs: 60,
     working_memory_mib: 64,
     max_work_units: 1_000_000_000,
 };
@@ -434,8 +433,6 @@ fn copies_report_actual_limits_and_keep_repeated_comparisons_separate() {
     }
     let budget = Cli::parse_from([
         "copies",
-        "--timeout-secs",
-        "60",
         "--working-memory-mib",
         "64",
         "--max-work-units",
@@ -450,10 +447,6 @@ fn copies_report_actual_limits_and_keep_repeated_comparisons_separate() {
     assert_eq!(
         defaults.working_memory_mib << 20,
         AnalysisProfile::Copies.limits().working_memory_bytes
-    );
-    assert_eq!(
-        defaults.timeout_secs * 1000,
-        AnalysisProfile::Copies.limits().timeout_ms
     );
     let bytes = object(&[("f", &store(1))]);
     let report = compare(
@@ -479,7 +472,6 @@ fn copies_report_actual_limits_and_keep_repeated_comparisons_separate() {
             OperationLimits {
                 work_units: budget.max_work_units,
                 working_memory_bytes: 64 << 20,
-                timeout_ms: 60000,
             }
         );
         assert!(operation.resources.usage.work_units > 0);

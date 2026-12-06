@@ -10,19 +10,16 @@ fn main() -> oer_tools_os_process::stub::Role<std::process::ExitCode> {
 }
 
 /// The link, `rust-lld` started under `parent`: one more exec of this
-/// binary, as the stub, for every `rust-lld` it starts. The host's files,
-/// monotonic clock and environment are read here, in this thin line.
+/// binary, as the stub, for every `rust-lld` it starts. The host's files
+/// and environment are read here, in this thin line.
 fn link(parent: oer_tools_os_process::Parent) -> std::process::ExitCode {
     use oer_tools_image_checks::linker;
-    let clock: std::rc::Rc<dyn oer_portable_clock::Clock> =
-        std::rc::Rc::new(oer_tools_os_clock::HostClock::new());
     let handed = linker::Handed {
         runtime_link: std::env::var_os(linker::RUNTIME_LINK_ENV).map(Into::into),
         spec: std::env::var_os(linker::strict::SPEC_ENV).map(Into::into),
     };
     let code = linker::run(
         parent,
-        &clock,
         &oer_tools_os_durable::Host,
         std::env::args_os().skip(1).collect(),
         &linker::zeroed_inputs(),

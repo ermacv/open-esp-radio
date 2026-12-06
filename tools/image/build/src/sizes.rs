@@ -11,7 +11,7 @@ pub use compare::{Comparison, Verdict, compare_composition, compare_directories}
 pub use refresh::refresh;
 
 pub const FILE: &str = "sizes.json";
-pub const SCHEMA: u32 = 3;
+pub const SCHEMA: u32 = 4;
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]

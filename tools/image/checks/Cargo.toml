@@ -10,9 +10,7 @@ description = "The checks of an image: the stack, interrupt-stack and placement 
 
 
 [dependencies]
-oer-portable-clock = { path = "../../../portable/clock" }
 oer-portable-riscv = { path = "../../../portable/riscv" }
-oer-portable-time = { path = "../../../portable/time" }
 oer-tools-analysis-elf = { path = "../../analysis/elf" }
 oer-tools-analysis-riscv-decode = { path = "../../analysis/riscv-decode" }
 oer-tools-analysis-riscv-lift = { path = "../../analysis/riscv-lift" }
@@ -22,7 +20,6 @@ oer-tools-image-stack = { path = "../stack" }
 oer-tools-chip-profile = { path = "../../chip/profile" }
 oer-tools-image-bundle = { path = "../bundle" }
 oer-chips-family-facts = { path = "../../../chips/family/facts" }
-oer-tools-os-clock = { path = "../../os/clock" }
 oer-tools-os-durable = { path = "../../os/durable" }
 oer-tools-os-process = { path = "../../os/process" }
 oer-tools-pins-artifacts = { path = "../../pins/artifacts" }
@@ -39,7 +36,6 @@ test-support = []
 [dev-dependencies]
 oer-tools-image-checks = { path = ".", features = ["test-support"] }
 oer-portable-hot = { path = "../../../portable/hot" }
-oer-portable-time-virtual = { path = "../../../portable/time-virtual" }
 oer-tools-os-durable = { path = "../../os/durable", features = ["test-support"] }
 oer-tools-os-process = { path = "../../os/process", features = ["test-support"] }
 oer-tools-repository-toolchain = { path = "../../repository/toolchain" }

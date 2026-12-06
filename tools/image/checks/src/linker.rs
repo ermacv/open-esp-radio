@@ -23,14 +23,12 @@ use std::{
     ffi::{OsStr, OsString},
     fmt,
     path::{Path, PathBuf},
-    rc::Rc,
 };
 
 pub mod hot;
 pub mod irq_stacks;
 pub mod strict;
 pub mod task_stack;
-use oer_portable_clock::Clock;
 use oer_tools_analysis_elf::Reason;
 use oer_tools_os_durable::{FileSystem, Kind};
 use oer_tools_os_process::{Parent, Program, owned::Child};
@@ -104,11 +102,9 @@ fn runtime_link(
 
 /// Run the link: check its inputs, then the real linker. Returns the exit
 /// code. `rust-lld`, and the downloads of a ROM ELF the store lacks, start
-/// under `parent`; the files are in `fs`, the analysis is timed on `clock`,
-/// and `handed` is what the pipeline handed the link.
+/// under `parent`; the files are in `fs`, and `handed` is what the pipeline handed the link.
 pub fn run(
     parent: Parent,
-    clock: &Rc<dyn Clock>,
     fs: &dyn FileSystem,
     arguments: Vec<OsString>,
     zeroed: &[String],
@@ -151,7 +147,6 @@ pub fn run(
     }
     match link(
         parent,
-        clock,
         fs,
         &mut arguments,
         &sections,
@@ -168,7 +163,6 @@ pub fn run(
 
 fn link(
     parent: Parent,
-    clock: &Rc<dyn Clock>,
     fs: &dyn FileSystem,
     arguments: &mut Vec<OsString>,
     sections: &[InputSection],
@@ -221,7 +215,7 @@ fn link(
     if code != 0 {
         return Ok(code);
     }
-    let placement = strict::analyze(parent, clock, fs, &spec, &output, sections, &mut inputs)?;
+    let placement = strict::analyze(parent, fs, &spec, &output, sections, &mut inputs)?;
     if !placement.functions.is_empty()
         || !placement.irq_stacks.is_empty()
         || !placement.task_stacks.is_empty()
@@ -263,7 +257,7 @@ fn link(
             return Ok(code);
         }
     }
-    strict::verify(parent, clock, fs, &spec, &output, &placement, &mut inputs)?;
+    strict::verify(parent, fs, &spec, &output, &placement, &mut inputs)?;
     strict::save(fs, placement, directory, &output, inputs)?;
     Ok(0)
 }

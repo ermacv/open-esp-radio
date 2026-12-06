@@ -100,7 +100,6 @@ pub struct Resources {
     pub peak_memory_bytes: u64,
     pub work_limit: u64,
     pub memory_limit_bytes: u64,
-    pub timeout_seconds: u64,
     /// Function facts with an incomplete local CFG, including companions.
     /// Operation resource exhaustion returns an error, never a partial result.
     pub partial_functions: usize,
@@ -148,14 +147,7 @@ impl Measurements {
             runtime = policy.runtime_profile(profile)?;
             &runtime
         };
-        let image = Image::read(
-            parent,
-            environment.clock,
-            environment.fs,
-            root,
-            profile,
-            elf,
-        )?;
+        let image = Image::read(parent, environment.fs, root, profile, elf)?;
         let mut measured = Self::of(&image, profile)?;
         let tasks = if bootstrap {
             policy
@@ -268,7 +260,6 @@ impl Measurements {
             peak_memory_bytes: image.resources.usage.peak_admitted_bytes,
             work_limit: crate::stack::budget::LIMITS.work_units,
             memory_limit_bytes: crate::stack::budget::LIMITS.working_memory_bytes,
-            timeout_seconds: crate::stack::budget::LIMITS.timeout_ms / 1000,
             partial_functions: image
                 .analysis
                 .functions

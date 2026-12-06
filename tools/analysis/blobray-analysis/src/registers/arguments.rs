@@ -371,11 +371,11 @@ mod tests {
         assert_eq!(memory.used(), 0);
         let error = returning(&memory)
             .summarize(&|_| None, &memory, &mut || {
-                Err(Error::new(ErrorCode::TimedOut, "cancelled"))
+                Err(Error::new(ErrorCode::ResourceLimited, "cancelled"))
             })
             .err()
             .expect("cancellation propagates");
-        assert_eq!(error.code, ErrorCode::TimedOut);
+        assert_eq!(error.code, ErrorCode::ResourceLimited);
         assert_eq!(memory.used(), 0);
     }
     #[test]
@@ -422,8 +422,6 @@ mod tests {
     fn parent_failures_inside_summary_and_audit_are_unchanged() {
         for expected in [
             Error::new(ErrorCode::ResourceLimited, "work units exhausted"),
-            Error::new(ErrorCode::TimedOut, "deadline exceeded"),
-            Error::new(ErrorCode::TimedOut, "deadline fixture"),
             Error::new(ErrorCode::Invariant, "invariant fixture"),
         ] {
             for audit in [false, true] {

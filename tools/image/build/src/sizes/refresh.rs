@@ -28,22 +28,37 @@ pub fn refresh(
     Ok(count)
 }
 
-/// The instrumentation classes of the build `provenance` (a summary of
-/// schema 1 or 2, which did not record them) describes: what `root`'s
-/// manifest declares for its package and features, `root` being the
-/// original configuration the refresh is given.
-fn recorded_classes(
-    parent: oer_tools_os_process::Parent,
-    provenance: &serde_json::Value,
-    root: &Path,
-) -> Result<Vec<String>> {
-    let application = recorded_application(provenance)?;
-    Ok(
-        crate::instrumentation::Instrumentation::declared(parent, root, &application)?
-            .classes()
-            .map(|class| class.name().to_owned())
-            .collect(),
-    )
+/// The provenance a refresh keeps of `old`, a summary of schema 1 to
+/// [`SCHEMA`] at today's type threshold, which any other is refused. Schemas
+/// 1 and 2 did not record the build's instrumentation classes: they are
+/// what `metadata` (`cargo metadata` of `root`, the original configuration
+/// the refresh is given) declares for the recorded package and features.
+/// A later schema keeps the classes it recorded, and `metadata` is not read.
+fn source_provenance(
+    old: &serde_json::Value,
+    metadata: impl FnOnce() -> Result<serde_json::Value>,
+) -> Result<serde_json::Value> {
+    let schema = old["schema"].as_u64();
+    if !schema.is_some_and(|schema| (1..=u64::from(SCHEMA)).contains(&schema))
+        || old["type_min_bytes"].as_u64() != Some(TYPE_MIN_BYTES)
+    {
+        return Err("sizes-refresh: unsupported source schema or type threshold".into());
+    }
+    let mut provenance = old["provenance"].clone();
+    if matches!(schema, Some(1 | 2)) {
+        let application = recorded_application(&provenance)?;
+        let classes: Vec<String> = crate::instrumentation::Instrumentation::of_metadata(
+            &metadata()?,
+            &application.package,
+            &application.features,
+            application.default_features,
+        )?
+        .classes()
+        .map(|class| class.name().to_owned())
+        .collect();
+        provenance["instrumentation"] = classes.into();
+    }
+    Ok(provenance)
 }
 
 /// The application an older summary's `provenance` records: its package,
@@ -134,15 +149,9 @@ fn one(
     root: &Path,
 ) -> Result<()> {
     let old: serde_json::Value = serde_json::from_slice(&fs.read(&input.join(FILE))?)?;
-    let schema = old["schema"].as_u64();
-    if !matches!(schema, Some(1..=3)) || old["type_min_bytes"].as_u64() != Some(TYPE_MIN_BYTES) {
-        return Err("sizes-refresh: unsupported source schema or type threshold".into());
-    }
-    let mut provenance = old["provenance"].clone();
-    if schema != Some(SCHEMA.into()) {
-        provenance["instrumentation"] = recorded_classes(parent, &provenance, root)?.into();
-    }
-    let provenance: Provenance = serde_json::from_value(provenance)?;
+    let provenance: Provenance = serde_json::from_value(source_provenance(&old, || {
+        crate::manifest::workspace_metadata(parent, root)
+    })?)?;
     for (name, hash) in &provenance.stack_policy_sources {
         if oer_tools_os_durable::sha256_file(fs, &root.join(name))? != *hash {
             return Err(format!("sizes-refresh: configuration {name} differs; --source-root must supply the original image configuration").into());
@@ -171,11 +180,7 @@ fn one(
             name.clone(),
             Measurements::remeasure(
                 parent,
-                oer_tools_image_checks::stack::Environment {
-                    clock: &(std::rc::Rc::new(oer_tools_os_clock::HostClock::new())
-                        as std::rc::Rc<dyn oer_portable_clock::Clock>),
-                    fs,
-                },
+                oer_tools_image_checks::stack::Environment { fs },
                 root,
                 &profile,
                 &policy,
@@ -210,7 +215,66 @@ fn one(
 
 #[cfg(test)]
 mod tests {
-    use super::recorded_application;
+    use super::{SCHEMA, TYPE_MIN_BYTES, recorded_application, source_provenance};
+
+    /// A summary of `schema` whose build recorded `recorded`, if anything.
+    fn summary(schema: u64, recorded: Option<serde_json::Value>) -> serde_json::Value {
+        let mut provenance = serde_json::json!({
+            "package": "image",
+            "binary": "image",
+            "features": [],
+            "default_features": true,
+        });
+        if let Some(recorded) = recorded {
+            provenance["instrumentation"] = recorded;
+        }
+        serde_json::json!({
+            "schema": schema,
+            "type_min_bytes": TYPE_MIN_BYTES,
+            "provenance": provenance,
+        })
+    }
+
+    /// `cargo metadata` of a configuration whose `image` declares `trace`.
+    fn metadata() -> crate::Result<serde_json::Value> {
+        Ok(serde_json::json!({ "packages": [
+            { "name": "image", "metadata": { "open-radio": { "instrumentation": ["trace"] } } },
+        ] }))
+    }
+
+    #[test]
+    fn a_summary_that_recorded_its_classes_keeps_them_and_an_older_one_takes_the_manifest_s() {
+        for schema in [1, 2] {
+            let provenance = source_provenance(&summary(schema, None), metadata).unwrap();
+            assert_eq!(provenance["instrumentation"], serde_json::json!(["trace"]));
+        }
+        // From schema 3 the summary recorded its classes: the manifest of
+        // today's configuration, which declares others, is not read.
+        for schema in 3..=u64::from(SCHEMA) {
+            let recorded = serde_json::json!(["debug-control"]);
+            let provenance = source_provenance(&summary(schema, Some(recorded.clone())), || {
+                panic!("schema {schema}: the manifest is read")
+            })
+            .unwrap();
+            assert_eq!(provenance["instrumentation"], recorded, "schema {schema}");
+        }
+    }
+
+    #[test]
+    fn a_schema_outside_one_to_today_s_or_another_threshold_is_refused() {
+        for schema in [0, u64::from(SCHEMA) + 1] {
+            let error = source_provenance(&summary(schema, None), metadata)
+                .unwrap_err()
+                .to_string();
+            assert!(
+                error.contains("unsupported source schema"),
+                "{schema}: {error}"
+            );
+        }
+        let mut other = summary(u64::from(SCHEMA), Some(serde_json::json!([])));
+        other["type_min_bytes"] = serde_json::json!(TYPE_MIN_BYTES + 1);
+        assert!(source_provenance(&other, metadata).is_err());
+    }
 
     #[test]
     fn an_older_summary_names_its_application_or_its_refresh_fails() {

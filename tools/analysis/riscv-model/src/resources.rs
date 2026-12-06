@@ -6,8 +6,6 @@ pub use report::*;
 
 pub const DEFAULT_WORK_UNITS: u64 = 1_000_000_000;
 pub const WORK_BLOCK: usize = 4096;
-/// Wall-clock deadline of one operation.
-pub const DEFAULT_TIMEOUT_MS: u64 = 900_000;
 
 /// The local question whose budget ran out; never an operation failure.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]

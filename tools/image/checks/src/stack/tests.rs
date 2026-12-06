@@ -214,18 +214,12 @@ fn executable_at(text_address: u32, code: &[Code], data: &[(&str, u32, u32)]) ->
     out
 }
 
-/// The clock of a test's analysis: virtual time, which stands still, so no
-/// test reaches the analysis' deadline.
-pub(crate) fn clock() -> Rc<dyn oer_portable_clock::Clock> {
-    Rc::new(oer_portable_time_virtual::VirtualClock::<1>::new())
-}
-
 pub(crate) fn image(code: &[Code], data: &[(&str, u32, u32)]) -> Image {
-    Image::new(&clock(), executable(code, data), &[], &[], None).unwrap()
+    Image::new(executable(code, data), &[], &[], None).unwrap()
 }
 
 pub(crate) fn from_bytes(elf: Vec<u8>) -> Image {
-    Image::new(&clock(), elf, &[], &[], None).unwrap()
+    Image::new(elf, &[], &[], None).unwrap()
 }
 
 mod frame_limits {
@@ -490,7 +484,6 @@ fn bootstrap_exports_a_rom_summary_the_runtime_does_not_apply_and_its_coverage_r
         calls: vec![],
     }];
     let runtime = Image::new(
-        &clock(),
         executable(
             &[Code {
                 name: "runtime_main",
@@ -563,9 +556,7 @@ flash-xip = { access = "rx", kind = "cached" }
     let profile = oer_tools_chip_profile::Profile::load(&fs, chip, "esp32s31")
         .expect("the synthetic chip profile is valid");
     let directory = Path::new(POLICY_DIRECTORY);
-    let clock = clock();
     let input = CheckInput {
-        clock: &clock,
         fs: &fs,
         root: directory,
         profile: &profile,
@@ -579,7 +570,7 @@ flash-xip = { access = "rx", kind = "cached" }
         panics: None,
     };
     for checks in [&[Check::Stack][..], &[Check::Frames][..]] {
-        let image = Image::new(&clock, bootstrap.clone(), &[&rom], &summaries, None)
+        let image = Image::new(bootstrap.clone(), &[&rom], &summaries, None)
             .expect("the synthetic bootstrap is valid");
         let outcome = Gates::of(checks)
             .bootstrap_image(&input, image)
@@ -1478,7 +1469,6 @@ fn a_root_that_reaches_forbidden_rom_fails() {
     );
     let calling = |target: u32| {
         Image::new(
-            &clock(),
             executable(
                 &[Code {
                     name: "runtime_main",

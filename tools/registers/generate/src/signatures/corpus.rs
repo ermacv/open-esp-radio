@@ -132,8 +132,6 @@ pub(super) fn capture(
         "--abi",
         "riscv-integer",
         "--call-summaries",
-        "--timeout-secs",
-        &(limits.timeout_ms / 1000).to_string(),
         "--working-memory-mib",
         &(limits.working_memory_bytes >> 20).to_string(),
         "--max-work-units",

@@ -76,7 +76,7 @@ callee-saved register dependencies. The expression DAG
 continues to supply addresses and the selected load sites.
 
 State sets and the work queue use admitted working memory and the caller's
-work/deadline checks. A function's dependency pass has an additional cap of
+work checks. A function's dependency pass has an additional cap of
 `max(100000, 512 * instruction_count)` work units, so a pathological CFG can
 report `work-limit` without exhausting the
 whole library operation. Known sinks take precedence over limits.
@@ -144,7 +144,7 @@ cargo build --profile tools -p oer-tools-analysis-cli --bin blobray
 cargo blobray --format json register-accesses --input lib=/path/to/lib.a --range 0x60000000:0x100000
 ```
 
-`--working-memory-mib`, `--timeout-secs` and `--max-work-units` bound each
+`--working-memory-mib` and `--max-work-units` bound each
 command cooperatively inside its process. CLI/JSON share the
 [application](blobray-application/README.md) operations. Register accesses are
 observations, separate from reviewed physical declarations.

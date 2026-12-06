@@ -352,30 +352,8 @@ struct InProcessOptions {
     analysis_profile: AnalysisProfile,
     #[arg(long)]
     working_memory_mib: Option<u64>,
-    /// Wall-clock limit of the operation; one whose milliseconds or whose
-    /// deadline the clock cannot represent is refused.
-    #[arg(long, value_parser = parse_timeout)]
-    timeout_secs: Option<Timeout>,
     #[arg(long)]
     max_work_units: Option<u64>,
-}
-
-/// A `--timeout-secs` value whose milliseconds fit the resource report.
-#[derive(Clone, Copy)]
-struct Timeout {
-    duration: std::time::Duration,
-    ms: u64,
-}
-
-fn parse_timeout(text: &str) -> std::result::Result<Timeout, String> {
-    let secs: u64 = text.parse().map_err(|error| format!("{error}"))?;
-    let ms = secs
-        .checked_mul(1000)
-        .ok_or_else(|| format!("{secs} seconds exceed the milliseconds the report holds"))?;
-    Ok(Timeout {
-        duration: std::time::Duration::from_secs(secs),
-        ms,
-    })
 }
 
 fn parse_width(text: &str) -> std::result::Result<u8, String> {
@@ -403,19 +381,10 @@ impl InProcessOptions {
         self.max_work_units
             .unwrap_or(self.analysis_profile.limits().work_units)
     }
-    fn timeout(&self) -> Timeout {
-        self.timeout_secs.unwrap_or_else(|| {
-            let ms = self.analysis_profile.limits().timeout_ms;
-            Timeout {
-                duration: std::time::Duration::from_millis(ms),
-                ms,
-            }
-        })
-    }
     fn resources(
         &self,
         memory: &oer_tools_analysis_riscv_model::WorkingMemory,
-        control: &app::in_process::Limits<impl oer_portable_clock::Clock>,
+        control: &app::in_process::Limits,
         limited: AnalysisLimited,
     ) -> Result<AnalysisResources> {
         Ok(AnalysisResources::new(
@@ -423,7 +392,6 @@ impl InProcessOptions {
             OperationLimits {
                 work_units: self.work_units(),
                 working_memory_bytes: memory.observation().limit_bytes,
-                timeout_ms: self.timeout().ms,
             },
             AnalysisUsage {
                 work_units: control.used(),
@@ -440,27 +408,9 @@ impl InProcessOptions {
                 .ok_or_else(|| invalid("working memory limit overflow"))?,
         )
     }
-    /// The operation's limits on `clock`, its deadline counted from now; a
-    /// deadline the clock cannot represent is refused naming
-    /// `--timeout-secs`.
-    fn control<C: oer_portable_clock::Clock>(
-        &self,
-        clock: C,
-    ) -> Result<app::in_process::Limits<C>> {
-        let timeout = self.timeout().duration;
-        let deadline = clock
-            .deadline_after(oer_tools_os_clock::span(timeout))
-            .map_err(|oer_portable_clock::TimeOverflow| {
-                invalid(&format!(
-                    "--timeout-secs {}: the clock cannot represent a deadline that far ahead",
-                    timeout.as_secs()
-                ))
-            })?;
-        Ok(app::in_process::Limits::new(
-            self.work_units(),
-            clock,
-            deadline,
-        ))
+    /// The operation's work limit.
+    fn control(&self) -> app::in_process::Limits {
+        app::in_process::Limits::new(self.work_units())
     }
 }
 
@@ -490,7 +440,6 @@ fn blobray(parent: oer_tools_os_process::Parent) -> ExitCode {
         cli.command,
         &mut HostInputs { parent },
         Answer {
-            clock: oer_tools_os_clock::HostClock::new(),
             format: cli.format,
             sink: &mut std::io::stdout().lock(),
         },
@@ -514,8 +463,7 @@ fn rendered_error(error: &Error, format: Format) -> String {
 /// The exit status of a run that failed with `code`: 1 a request the
 /// inputs refuse (an absent name, a conflict), 3 an input that cannot be
 /// read or a file system that failed (`Io`, and `DiskFull`, which only an
-/// I/O error produces), 4 a spent work or memory budget, 5 a passed
-/// deadline, 70 a fault of the tool itself. Clap's usage errors are 2.
+/// I/O error produces), 4 a spent work or memory budget, 70 a fault of the tool itself. Clap's usage errors are 2.
 ///
 /// These are refusals, not unreadable inputs: the bytes are what they claim.
 /// - `Incompatible`: a well-formed input outside what the requested
@@ -534,7 +482,6 @@ fn exit_status(code: ErrorCode) -> u8 {
     match code {
         ErrorCode::Integrity | ErrorCode::Io | ErrorCode::DiskFull => 3,
         ErrorCode::ResourceLimited | ErrorCode::LocalBudgetExceeded(_) => 4,
-        ErrorCode::TimedOut => 5,
         ErrorCode::Invariant => 70,
         ErrorCode::InvalidRequest
         | ErrorCode::NotFound
@@ -556,10 +503,8 @@ fn parse_error_json(args: &[OsString], error: &clap::Error) -> Option<String> {
         .then(|| serde_json::json!({"schema": 1, "error": invalid(&error.to_string())}).to_string())
 }
 
-/// How a command answers: its deadline counted on `clock`, its answer
-/// written to `sink` in `format`.
-struct Answer<'a, C, W> {
-    clock: C,
+/// How a command answers: its answer written to `sink` in `format`.
+struct Answer<'a, W> {
     format: Format,
     sink: &'a mut W,
 }
@@ -569,13 +514,9 @@ struct Answer<'a, C, W> {
 fn run(
     command: Command,
     files: &mut impl Inputs,
-    answer: Answer<'_, impl oer_portable_clock::Clock, impl Write>,
+    answer: Answer<'_, impl Write>,
 ) -> Result<ExitCode> {
-    let Answer {
-        clock,
-        format,
-        sink,
-    } = answer;
+    let Answer { format, sink } = answer;
     let named = command.named();
     match command {
         Command::RegisterAccesses {
@@ -620,11 +561,7 @@ fn run(
                 },
                 limits,
                 files,
-                Answer {
-                    clock,
-                    format,
-                    sink,
-                },
+                Answer { format, sink },
             )
         }
         Command::FunctionRecords {
@@ -639,11 +576,7 @@ fn run(
             assumptions.analysis(),
             limits,
             files,
-            Answer {
-                clock,
-                format,
-                sink,
-            },
+            Answer { format, sink },
         ),
         Command::FieldAccesses {
             inputs,
@@ -658,11 +591,7 @@ fn run(
             assumptions.analysis(),
             limits,
             files,
-            Answer {
-                clock,
-                format,
-                sink,
-            },
+            Answer { format, sink },
         ),
         Command::Callers {
             inputs,
@@ -676,11 +605,7 @@ fn run(
             assumptions.analysis(),
             limits,
             files,
-            Answer {
-                clock,
-                format,
-                sink,
-            },
+            Answer { format, sink },
         ),
         Command::CallArguments {
             inputs,
@@ -694,11 +619,7 @@ fn run(
             assumptions.analysis(),
             limits,
             files,
-            Answer {
-                clock,
-                format,
-                sink,
-            },
+            Answer { format, sink },
         ),
         Command::MmioDiff {
             old,
@@ -713,11 +634,7 @@ fn run(
             assumptions.analysis(),
             limits,
             files,
-            Answer {
-                clock,
-                format,
-                sink,
-            },
+            Answer { format, sink },
         ),
         Command::Symbols {
             inputs,
@@ -728,11 +645,7 @@ fn run(
             pattern,
             limits,
             files,
-            Answer {
-                clock,
-                format,
-                sink,
-            },
+            Answer { format, sink },
         ),
         Command::Strings {
             inputs,
@@ -745,11 +658,7 @@ fn run(
             min_length,
             limits,
             files,
-            Answer {
-                clock,
-                format,
-                sink,
-            },
+            Answer { format, sink },
         ),
     }
 }
@@ -763,13 +672,9 @@ fn field_accesses(
     assumptions: app::library::Assumptions<'_>,
     limits: InProcessOptions,
     files: &mut impl Inputs,
-    answer: Answer<'_, impl oer_portable_clock::Clock, impl Write>,
+    answer: Answer<'_, impl Write>,
 ) -> Result<ExitCode> {
-    let Answer {
-        clock,
-        format,
-        sink,
-    } = answer;
+    let Answer { format, sink } = answer;
     let executables = inputs
         .iter()
         .map(|input| {
@@ -779,7 +684,7 @@ fn field_accesses(
         })
         .collect::<Result<Vec<_>>>()?;
     let memory = limits.memory()?;
-    let mut control = limits.control(clock)?;
+    let mut control = limits.control();
     let mut functions = Vec::new();
     let mut blocked = Vec::new();
     let summary = app::library::field_accesses(
@@ -896,13 +801,9 @@ fn function_records(
     assumptions: app::library::Assumptions<'_>,
     limits: InProcessOptions,
     files: &mut impl Inputs,
-    answer: Answer<'_, impl oer_portable_clock::Clock, impl Write>,
+    answer: Answer<'_, impl Write>,
 ) -> Result<ExitCode> {
-    let Answer {
-        clock,
-        format,
-        sink,
-    } = answer;
+    let Answer { format, sink } = answer;
     let executables = inputs
         .iter()
         .map(|input| {
@@ -912,7 +813,7 @@ fn function_records(
         })
         .collect::<Result<Vec<_>>>()?;
     let memory = limits.memory()?;
-    let mut control = limits.control(clock)?;
+    let mut control = limits.control();
     app::names::refuse_absent(&executables, named, &memory, &mut control)?;
     // Image names are presentation, built before the analysis on the same
     // control: one budget for the whole operation, and a completed analysis
@@ -1072,13 +973,9 @@ fn mmio_diff(
     assumptions: app::library::Assumptions<'_>,
     limits: InProcessOptions,
     files: &mut impl Inputs,
-    answer: Answer<'_, impl oer_portable_clock::Clock, impl Write>,
+    answer: Answer<'_, impl Write>,
 ) -> Result<ExitCode> {
-    let Answer {
-        clock,
-        format,
-        sink,
-    } = answer;
+    let Answer { format, sink } = answer;
     let mut read = |inputs: Vec<Input>| -> Result<(Vec<Input>, Vec<app::in_process::Executable>)> {
         let executables = inputs
             .iter()
@@ -1093,7 +990,7 @@ fn mmio_diff(
     let (old_inputs, old) = read(old)?;
     let (new_inputs, new) = read(new)?;
     let memory = limits.memory()?;
-    let mut control = limits.control(clock)?;
+    let mut control = limits.control();
     let (diff, limited) = app::mmio_diff::mmio_diff(
         &old,
         &new,
@@ -1135,13 +1032,9 @@ fn symbols(
     pattern: Option<String>,
     limits: InProcessOptions,
     files: &mut impl Inputs,
-    answer: Answer<'_, impl oer_portable_clock::Clock, impl Write>,
+    answer: Answer<'_, impl Write>,
 ) -> Result<ExitCode> {
-    let Answer {
-        clock,
-        format,
-        sink,
-    } = answer;
+    let Answer { format, sink } = answer;
     let executables = inputs
         .iter()
         .map(|input| {
@@ -1151,7 +1044,7 @@ fn symbols(
         })
         .collect::<Result<Vec<_>>>()?;
     let memory = limits.memory()?;
-    let mut control = limits.control(clock)?;
+    let mut control = limits.control();
     let mut rows = Vec::new();
     for (index, (input, executable)) in inputs.iter().zip(&executables).enumerate() {
         let inventory = app::captured::inventory(executable, &memory, &mut control)?;
@@ -1205,13 +1098,9 @@ fn strings(
     minimum: std::num::NonZeroUsize,
     limits: InProcessOptions,
     files: &mut impl Inputs,
-    answer: Answer<'_, impl oer_portable_clock::Clock, impl Write>,
+    answer: Answer<'_, impl Write>,
 ) -> Result<ExitCode> {
-    let Answer {
-        clock,
-        format,
-        sink,
-    } = answer;
+    let Answer { format, sink } = answer;
     let executables = inputs
         .iter()
         .map(|input| {
@@ -1221,7 +1110,7 @@ fn strings(
         })
         .collect::<Result<Vec<_>>>()?;
     let memory = limits.memory()?;
-    let mut control = limits.control(clock)?;
+    let mut control = limits.control();
     let rows = app::symbols::string_rows(
         &executables,
         member.as_deref(),
@@ -1491,13 +1380,9 @@ fn register_accesses(
     assumptions: app::library::Assumptions<'_>,
     limits: InProcessOptions,
     files: &mut impl Inputs,
-    answer: Answer<'_, impl oer_portable_clock::Clock, impl Write>,
+    answer: Answer<'_, impl Write>,
 ) -> Result<ExitCode> {
-    let Answer {
-        clock,
-        format,
-        sink,
-    } = answer;
+    let Answer { format, sink } = answer;
     let executables = inputs
         .iter()
         .map(|input| {
@@ -1513,11 +1398,7 @@ fn register_accesses(
         query,
         assumptions,
         &limits,
-        Answer {
-            clock,
-            format,
-            sink,
-        },
+        Answer { format, sink },
     )
 }
 
@@ -1536,15 +1417,11 @@ fn register_accesses_document(
     }: RegisterQuery<'_>,
     assumptions: app::library::Assumptions<'_>,
     limits: &InProcessOptions,
-    answer: Answer<'_, impl oer_portable_clock::Clock, impl Write>,
+    answer: Answer<'_, impl Write>,
 ) -> Result<ExitCode> {
-    let Answer {
-        clock,
-        format,
-        sink,
-    } = answer;
+    let Answer { format, sink } = answer;
     let memory = limits.memory()?;
-    let mut control = limits.control(clock)?;
+    let mut control = limits.control();
     app::names::refuse_absent(executables, named, &memory, &mut control)?;
     let mut out: Vec<u8> = Vec::new();
     let json = matches!(format, Format::Json);
@@ -1751,13 +1628,9 @@ fn call_arguments(
     assumptions: app::library::Assumptions<'_>,
     limits: InProcessOptions,
     files: &mut impl Inputs,
-    answer: Answer<'_, impl oer_portable_clock::Clock, impl Write>,
+    answer: Answer<'_, impl Write>,
 ) -> Result<ExitCode> {
-    let Answer {
-        clock,
-        format,
-        sink,
-    } = answer;
+    let Answer { format, sink } = answer;
     let executables = inputs
         .iter()
         .map(|input| {
@@ -1767,7 +1640,7 @@ fn call_arguments(
         })
         .collect::<Result<Vec<_>>>()?;
     let memory = limits.memory()?;
-    let mut control = limits.control(clock)?;
+    let mut control = limits.control();
     app::names::refuse_absent(&executables, named, &memory, &mut control)?;
     let mut callers = Vec::new();
     let mut blocked = Vec::new();
@@ -1886,13 +1759,9 @@ fn callers(
     assumptions: app::library::Assumptions<'_>,
     limits: InProcessOptions,
     files: &mut impl Inputs,
-    answer: Answer<'_, impl oer_portable_clock::Clock, impl Write>,
+    answer: Answer<'_, impl Write>,
 ) -> Result<ExitCode> {
-    let Answer {
-        clock,
-        format,
-        sink,
-    } = answer;
+    let Answer { format, sink } = answer;
     let executables = inputs
         .iter()
         .map(|input| {
@@ -1902,7 +1771,7 @@ fn callers(
         })
         .collect::<Result<Vec<_>>>()?;
     let memory = limits.memory()?;
-    let mut control = limits.control(clock)?;
+    let mut control = limits.control();
     app::names::refuse_absent(&executables, named, &memory, &mut control)?;
     let mut callers = Vec::new();
     let mut blocked = Vec::new();
@@ -2107,11 +1976,6 @@ mod cli_tests {
     use super::*;
     use clap::CommandFactory as _;
 
-    /// Virtual time, which stands still: no deadline on it passes.
-    fn clock() -> oer_portable_time_virtual::VirtualClock<1> {
-        oer_portable_time_virtual::VirtualClock::new()
-    }
-
     #[test]
     fn the_inventory_profile_is_a_profile_of_the_command_line() {
         for name in ["blobray-cli", "signature-corpus", "register-inventory"] {
@@ -2165,8 +2029,6 @@ mod cli_tests {
             "library=a.elf",
             "--working-memory-mib",
             "7",
-            "--timeout-secs",
-            "19",
             "--max-work-units",
             "12345",
         ])
@@ -2176,11 +2038,7 @@ mod cli_tests {
         };
         let memory = limits.memory().expect("memory");
         let resources = limits
-            .resources(
-                &memory,
-                &limits.control(clock()).expect("deadline"),
-                AnalysisLimited::default(),
-            )
+            .resources(&memory, &limits.control(), AnalysisLimited::default())
             .expect("resource report");
         assert_eq!(resources.profile, AnalysisProfile::BlobrayCli);
         for (name, profile) in [
@@ -2201,11 +2059,7 @@ mod cli_tests {
             };
             let memory = limits.memory().expect("memory");
             let report = limits
-                .resources(
-                    &memory,
-                    &limits.control(clock()).expect("deadline"),
-                    AnalysisLimited::default(),
-                )
+                .resources(&memory, &limits.control(), AnalysisLimited::default())
                 .expect("report");
             assert_eq!(report.profile, profile);
             assert_eq!(report.limits.operation, profile.limits());
@@ -2215,7 +2069,6 @@ mod cli_tests {
             OperationLimits {
                 work_units: 12345,
                 working_memory_bytes: 7 * MIB,
-                timeout_ms: 19000
             }
         );
     }
@@ -2294,34 +2147,6 @@ mod cli_tests {
         assert_eq!(min_length.get(), 1);
     }
 
-    #[test]
-    fn the_largest_timeout_is_refused_without_a_panic() {
-        let parse = |secs: String| {
-            Cli::try_parse_from([
-                "blobray",
-                "symbols",
-                "--input",
-                "library=a.elf",
-                "--timeout-secs",
-                &secs,
-            ])
-        };
-        let error = parse(u64::MAX.to_string()).err().expect("largest timeout");
-        assert_eq!(error.exit_code(), 2);
-        assert!(error.to_string().contains("milliseconds"), "{error}");
-        let Command::Symbols { limits, .. } = parse((u64::MAX / 1000).to_string())
-            .expect("the largest representable timeout")
-            .command
-        else {
-            panic!("symbols");
-        };
-        assert_eq!(limits.timeout().ms, u64::MAX / 1000 * 1000);
-        // The time contract's clock holds no deadline this far ahead: it is
-        // refused, naming the flag.
-        let error = limits.control(clock()).err().expect("beyond the clock");
-        assert!(error.to_string().contains("--timeout-secs"), "{error}");
-    }
-
     /// An object of two functions, `first` and `second`, each loading the
     /// word at 0x6000_0000.
     fn two_loads() -> app::in_process::Executable {
@@ -2390,7 +2215,6 @@ mod cli_tests {
             assumptions.analysis(),
             &limits,
             Answer {
-                clock: clock(),
                 format,
                 sink: &mut sink,
             },
@@ -2427,7 +2251,7 @@ mod cli_tests {
             &[],
             &oer_tools_analysis_riscv_lift::RiscvDecoder,
             &memory,
-            &mut app::in_process::Limits::new(low, clock(), oer_portable_time_virtual::START),
+            &mut app::in_process::Limits::new(low),
             &mut |_, _| {
                 records += 1;
                 Ok(())
@@ -2522,7 +2346,6 @@ mod cli_tests {
             (ErrorCode::Io, 3),
             (ErrorCode::DiskFull, 3),
             (ErrorCode::ResourceLimited, 4),
-            (ErrorCode::TimedOut, 5),
             (ErrorCode::Invariant, 70),
         ] {
             assert_eq!(exit_status(code), status, "{code:?}");

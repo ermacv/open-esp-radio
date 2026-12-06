@@ -11,9 +11,8 @@ and `phy-archive` ([PHY archive audit](PHY_ARCHIVE.md)). The pins come from
 `target/verification/<chip>/copies.json`. Its `analysis_resources` lists the
 `copies` resources and input identities of each MMIO comparison or
 gap inventory; repeated ROM comparisons stay separate. The defaults are
-8192 MiB, 1,000,000,000,000 work units and 1200 seconds, and
-`--working-memory-mib`, `--max-work-units` and `--timeout-secs` override
-them. The typed counts come from each `mmio_diff` result. A comparison that
+8192 MiB and 1,000,000,000,000 work units, and `--working-memory-mib` and
+`--max-work-units` override them. The typed counts come from each `mmio_diff` result. A comparison that
 exhausts its budget fails the run, and no report is written.
 
 A function's ROM copy is found in a comparison by its symbol name, the way

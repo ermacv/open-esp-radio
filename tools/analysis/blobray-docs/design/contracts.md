@@ -62,11 +62,11 @@ The CLI returns success for valid partial research.
 ## Resources and bounded computation
 
 The caller owns every limit. `WorkingMemory` admits the capacity an operation
-reserves; `RunControl` charges work units and checks the deadline; the
-`in_process::Limits` control combines a work-unit limit, a wall-clock deadline
-and the run position that a working-memory failure reports. A work or memory
-limit that is reached fails the operation with `ResourceLimited`, a passed
-deadline with `TimedOut`; nothing is truncated or returned as a partial
+reserves; `RunControl` charges work units; the `in_process::Limits` control combines a
+work-unit limit and the run position that a working-memory failure reports.
+No control reads a clock: a caller that gives up after a time ends the
+process. A work or memory limit that is reached fails the operation with
+`ResourceLimited`; nothing is truncated or returned as a partial
 success. `Integrity` says an input is not what it claims; `Invariant` says a
 contract between two of the tool's own modules broke, and is never a gap of
 an input.
@@ -75,16 +75,15 @@ an input.
 | --- | --- |
 | Input bytes | The caller; operations borrow them and never reopen a path |
 | Working memory | The operation reserves capacity before growth; exhaustion is a typed failure naming the phase, input and member |
-| Work and deadline | One control across the whole operation, never reset at a phase boundary |
+| Work | One control across the whole operation, never reset at a phase boundary |
 | Scratch | Scoped owners release capacity on success, error and unwind |
 
-Working-memory capacity, work units, elapsed time and process memory are
+Working-memory capacity, work units and process memory are
 distinct quantities; capacity admission is not an RSS meter or a claim that
 every heap allocation was charged. Input-controlled recursion is prohibited:
 explicit stacks and queues are bounded, cyclic traversals declare their
-termination, and nested scans take part in work accounting. Deadlines are
-checked every 256 checkpoints. An opaque library call remains outside
-cooperative cancellation.
+termination, and nested scans take part in work accounting. An opaque library call remains
+outside cooperative cancellation.
 
 A memory failure reports the rejected request size, the available capacity
 and the last run position; it does not estimate the memory needed to finish.

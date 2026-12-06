@@ -9,8 +9,7 @@ Blobray share. It has no internal dependency, no filesystem access and no ISA.
 identities, and the shared `Error`, `ErrorCode` and `Result`.
 
 [Resource ports](src/resources.rs) define `RunControl` with its run position
-and phase, work policy 1 and the default limits (`DEFAULT_WORK_UNITS`,
-`DEFAULT_TIMEOUT_MS`). The application supplies the control; domain values
+and phase, work policy 1 and the default work limit (`DEFAULT_WORK_UNITS`). The application supplies the control; domain values
 enforce nothing.
 
 [Memory contracts](src/memory.rs) provide `WorkingMemory`, RAII reservations,

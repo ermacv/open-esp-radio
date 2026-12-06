@@ -185,14 +185,10 @@ pub(crate) fn build<H: Hold>(
             .push(format!("large-values report: {error}")),
     }
     if let Some(checks) = &spec.checks {
-        // The analysis is timed on the host's monotonic clock.
-        let clock: std::rc::Rc<dyn oer_portable_clock::Clock> =
-            std::rc::Rc::new(oer_tools_os_clock::HostClock::new());
         let outcome = checks
             .bootstrap(
                 parent,
                 &crate::CheckInput {
-                    clock: &clock,
                     fs,
                     root,
                     profile,

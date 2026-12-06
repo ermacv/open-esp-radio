@@ -33,7 +33,7 @@ same word and position; writes with no preserved bits carry no replacement mask.
 State sets and queues use admitted working memory. Each domain has its own
 `max(100000, 512 * instruction_count)` function budget: dependency operations
 charge their work, while provenance charges instruction visits. Both observe
-caller cancellation and deadlines throughout. On a provenance limit, only the
+the caller's work limit throughout. On a provenance limit, only the
 forward closure of pending transfers loses its proof; independent stores and
 literal numeric facts remain available.
 

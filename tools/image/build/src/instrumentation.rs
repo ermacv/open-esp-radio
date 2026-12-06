@@ -126,7 +126,7 @@ impl Instrumentation {
     /// The classes of a build of `package` with `features` (and its
     /// defaults when `default_features`) in `metadata`, the output of
     /// `cargo metadata --format-version 1`.
-    fn of_metadata(
+    pub(crate) fn of_metadata(
         metadata: &Value,
         package: &str,
         features: &[String],
