@@ -520,7 +520,8 @@ fn each_form_nests_its_levels_in_the_vendor_s_order() {
 
 /// The departure the comparison leaves out: the calibration's first
 /// difference from the vendor's whole order is its read of the tone word,
-/// in either form.
+/// in either form, and it reads the word as many times as the vendor: one
+/// read moved, none added.
 #[test]
 fn the_calibration_departs_from_the_vendor_s_order_at_the_tone_word_s_read_alone() {
     for variant in [Initial, Loopback] {
@@ -528,6 +529,12 @@ fn the_calibration_departs_from_the_vendor_s_order_at_the_tone_word_s_read_alone
             tones: &[0x40],
             cover: [0x34, 0x40],
             written: MOVED,
+        };
+        // The reads of the word in each run's journal.
+        let reads = [core::cell::Cell::new(0), core::cell::Cell::new(0)];
+        let count = |run: usize, log: &JournalLog<Devices, runs::Mark>| {
+            let entries = log.entries();
+            reads[run].set(entries.len() - without_tone_word_reads(&entries).len());
         };
         let difference = oer_tools_test_journal::compare_runs(
             || models(found_at_once_then_moving()),
@@ -542,15 +549,20 @@ fn the_calibration_departs_from_the_vendor_s_order_at_the_tone_word_s_read_alone
                     )
                 });
                 assert!(result.is_ok(), "{variant:?}");
+                count(0, log);
             },
             |log| {
                 let ((), _) = marked(log, |counter, hardware, _| {
                     toned(hardware);
                     assert!(vendor_calibration(counter, hardware, variant, measured));
                 });
+                count(1, log);
             },
         )
         .expect("the read departs");
+        // Every read-modify-write of the tone's and the calibration's own:
+        // as many in either run.
+        assert_eq!(reads[0].get(), reads[1].get(), "{variant:?}");
         let read = difference.first.expect("the procedure's entry");
         assert!(
             without_tone_word_reads(&[read]).is_empty(),
@@ -683,6 +695,76 @@ fn every_fault_of_the_calibration_takes_its_levels_down() {
             "{variant:?}"
         );
     }
+}
+
+/// The loopback's gain force test that does not answer keeps the TX IQ's
+/// site in the record: PBUS busy for the run's first 40 µs runs the first
+/// of them out and answers the exit's; the calibration ends with the PBUS
+/// fault, every level down in the vendor's order.
+#[test]
+fn the_loopback_s_gain_force_fault_keeps_the_tx_iq_s_site() {
+    let (result, record) = calibrated(
+        || {
+            let mut devices = models(Samples::Constant(at_power(0x40)));
+            devices.pbus =
+                oer_chips_esp32s31_hal::radio::phy::pbus::model::Pbus::new(PbusScript::Idle(
+                    HostIdle::After(oer_portable_time::Duration::from_micros(40)),
+                ));
+            devices
+        },
+        Loopback,
+        Measured {
+            tones: &[],
+            cover: [0, 0],
+            written: STILL,
+        },
+    );
+    assert_eq!(result.map(|_| ()), Err(PhyFault::Pbus));
+    assert_eq!(
+        (record.count(), record.last()),
+        (
+            1,
+            Some(crate::record::ExhaustedWait {
+                site: WaitSite::TxIq,
+                transaction: Transaction::Pbus(crate::analog::pbus::ForceTest::new(
+                    crate::analog::pbus::PbusPoint::new(RftxA, Second),
+                    1,
+                )),
+            })
+        )
+    );
+}
+
+/// The Loopback form's take-down when both its exit and the loopback's
+/// disabling fail: the exit's fault answers, the loopback's last in the
+/// record.
+#[test]
+fn the_exit_s_fault_answers_before_the_loopback_s() {
+    use oer_chips_esp32s31_hal::peripherals::analog_bus::model::{
+        AnalogAsWritten, AnalogMaster, HostScript,
+    };
+    let (result, record) = calibrated(
+        || {
+            let mut devices = models(found_at_once_then_moving());
+            // The exit's force tests, after the gain's seven; the
+            // disabling's two commands, after the enabling's two.
+            devices.pbus = oer_chips_esp32s31_hal::radio::phy::pbus::model::Pbus::new(
+                PbusScript::StuckFrom(7),
+            );
+            devices.analog = AnalogMaster::new(HostScript::StuckFrom(2), AnalogAsWritten::new(0));
+            devices
+        },
+        Loopback,
+        Measured {
+            tones: &[0x40],
+            cover: [0x34, 0x40],
+            written: MOVED,
+        },
+    );
+    assert_eq!(
+        (result.map(|_| ()), record.last().map(|last| last.site)),
+        (Err(PhyFault::Pbus), Some(WaitSite::TxIqField))
+    );
 }
 
 fn parameters(initial_attenuation: i8, channel_6_dcode: [u8; 2]) -> PhyTxIqInitParameters {

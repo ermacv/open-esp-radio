@@ -226,5 +226,15 @@ mod tests {
         assert!(view.iter().all(|(at, entry)| entries[*at] == *entry));
         assert!(view.iter().any(|(_, entry)| *entry == Entry::Mark(1)));
         assert_eq!(view.len() + left.len(), entries.len());
+        // A read at the word's offset in another region is another
+        // word's: it stays.
+        let Entry::Access(read) = entries[0] else {
+            panic!("the capture's read first: {entries:?}");
+        };
+        let elsewhere = [Entry::<u8>::Access(oer_tools_test_journal::Access {
+            region: crate::regions::wifi_bb::REGION,
+            ..read
+        })];
+        assert_eq!(without_tone_word_reads(&elsewhere), [(0, elsewhere[0])]);
     }
 }
