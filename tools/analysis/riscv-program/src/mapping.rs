@@ -1,9 +1,8 @@
-//! One owner for ELF mapping-symbol interpretation and admitted interval storage.
+//! One owner for ELF mapping-symbol interpretation and its interval storage.
 use oer_tools_analysis_riscv_model::*;
 
-pub struct DataRanges<'a> {
+pub struct DataRanges {
     pub ranges: Vec<CodeRange>,
-    _capacity: MemoryReservation<'a>,
 }
 fn invalid(message: &str) -> Error {
     Error::new(ErrorCode::Integrity, message)
@@ -40,12 +39,11 @@ fn name<'d>(symbol: &oer_tools_analysis_elf::RawSymbol<'d>) -> Result<&'d [u8]> 
 }
 /// The data ranges the mapping symbols of `section_index` mark, or the
 /// mapping beyond RV32 one of them declares.
-pub fn data_ranges<'a>(
+pub fn data_ranges(
     file: &oer_tools_analysis_elf::Elf<'_>,
     section_index: usize,
-    memory: &'a WorkingMemory,
     control: &mut dyn RunControl,
-) -> Result<std::result::Result<DataRanges<'a>, MappingBeyondRv32>> {
+) -> Result<std::result::Result<DataRanges, MappingBeyondRv32>> {
     let section = file
         .section(section_index)
         .map_err(|_| invalid("invalid mapping section"))?;
@@ -68,14 +66,6 @@ pub fn data_ranges<'a>(
                 .ok_or_else(|| invalid("mapping count overflow"))?;
         }
     }
-    let capacity = memory.reserve(
-        (count as u64)
-            .checked_mul(
-                (std::mem::size_of::<(u64, bool)>() + std::mem::size_of::<CodeRange>()) as u64,
-            )
-            .ok_or_else(|| invalid("mapping capacity overflow"))?,
-        control.position(),
-    )?;
     let mut mappings = Vec::new();
     mappings
         .try_reserve_exact(count)
@@ -121,10 +111,7 @@ pub fn data_ranges<'a>(
             });
         }
     }
-    Ok(Ok(DataRanges {
-        ranges,
-        _capacity: capacity,
-    }))
+    Ok(Ok(DataRanges { ranges }))
 }
 
 #[cfg(test)]
@@ -160,12 +147,10 @@ mod tests {
 
     #[test]
     fn a_mapping_symbol_marks_data_and_an_unreadable_name_fails() {
-        let memory = WorkingMemory::new(1 << 20).unwrap();
         let (mut bytes, text) = object();
         let ranges = data_ranges(
             &oer_tools_analysis_elf::Elf::parse(&bytes).unwrap(),
             text,
-            &memory,
             &mut || Ok(()),
         )
         .unwrap()
@@ -191,7 +176,6 @@ mod tests {
         let error = data_ranges(
             &oer_tools_analysis_elf::Elf::parse(&bytes).unwrap(),
             text,
-            &memory,
             &mut || Ok(()),
         )
         .err()
@@ -201,7 +185,6 @@ mod tests {
 
     #[test]
     fn an_unreadable_name_in_another_section_is_never_read() {
-        let memory = WorkingMemory::new(1 << 20).unwrap();
         let mut object = Object::new(BinaryFormat::Elf, Architecture::Riscv32, Endianness::Little);
         let text = object.section_id(StandardSection::Text);
         object.append_section_data(text, &[0; 8], 4);
@@ -231,7 +214,6 @@ mod tests {
         let ranges = data_ranges(
             &oer_tools_analysis_elf::Elf::parse(&bytes).unwrap(),
             text,
-            &memory,
             &mut || Ok(()),
         )
         .unwrap()
@@ -242,7 +224,6 @@ mod tests {
 
     #[test]
     fn a_mapping_symbol_beyond_rv32_is_the_sections_refusal_not_an_error() {
-        let memory = WorkingMemory::new(1 << 20).unwrap();
         let mut object = Object::new(BinaryFormat::Elf, Architecture::Riscv32, Endianness::Little);
         let text = object.section_id(StandardSection::Text);
         object.append_section_data(text, &[0; 8], 4);
@@ -259,7 +240,7 @@ mod tests {
         let bytes = object.write().unwrap();
         let elf = oer_tools_analysis_elf::Elf::parse(&bytes).unwrap();
         let index = elf.section_by_name(".text").unwrap().index;
-        let refused = data_ranges(&elf, index, &memory, &mut || Ok(())).unwrap();
+        let refused = data_ranges(&elf, index, &mut || Ok(())).unwrap();
         assert!(matches!(refused, Err(MappingBeyondRv32)));
     }
 }

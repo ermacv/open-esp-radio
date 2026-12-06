@@ -109,7 +109,6 @@ pub fn analyze_library(
     inputs: &[Executable],
     assumptions: Assumptions<'_>,
     decoder: &dyn FunctionSemantics,
-    memory: &WorkingMemory,
     control: &mut dyn RunControl,
     visit: &mut Visit<'_>,
 ) -> Result<AnalysisLimited> {
@@ -129,7 +128,7 @@ pub fn analyze_library(
     };
     assumptions.validate()?;
     if assumptions.call_summaries {
-        let catalog = crate::registers::Callees::capture(inputs, memory, control)?;
+        let catalog = crate::registers::Callees::capture(inputs, control)?;
         let mut conflict_count = 0;
         let mut first_conflict = None;
         summaries::analyze(
@@ -137,7 +136,6 @@ pub fn analyze_library(
             assumptions,
             &catalog,
             decoder,
-            memory,
             control,
             &mut |outcome, c| {
                 if let LibraryOutcome::Analyzed(a) = &outcome {
@@ -160,14 +158,7 @@ pub fn analyze_library(
         }
         Ok(limited)
     } else {
-        analyze_without_summaries(
-            inputs,
-            assumptions,
-            decoder,
-            memory,
-            control,
-            &mut counted_visit,
-        )?;
+        analyze_without_summaries(inputs, assumptions, decoder, control, &mut counted_visit)?;
         Ok(limited)
     }
 }
@@ -176,7 +167,6 @@ fn analyze_without_summaries(
     inputs: &[Executable],
     assumptions: Assumptions<'_>,
     decoder: &dyn FunctionSemantics,
-    memory: &WorkingMemory,
     control: &mut dyn RunControl,
     visit: &mut Visit<'_>,
 ) -> Result<()> {
@@ -188,7 +178,7 @@ fn analyze_without_summaries(
         };
         position.artifact(executable.id());
         control.set_position(position);
-        let container = visit_members(executable, memory, control, &mut |member, c| {
+        let container = visit_members(executable, control, &mut |member, c| {
             analyze_object(
                 input,
                 member,
@@ -198,7 +188,6 @@ fn analyze_without_summaries(
                 assumptions.pointer_chains,
                 &NoSummaries,
                 decoder,
-                memory,
                 c,
                 visit,
             )
@@ -228,13 +217,12 @@ fn analyze_without_summaries(
 
 /// Attach the physical function identity where the library owns it; the
 /// shared index reports the conflicting class, site and original records.
-fn function_facts<'a, 'm>(
+fn function_facts<'a>(
     function: &LibraryFunction,
     records: &'a [FunctionRecord],
-    memory: &'m WorkingMemory,
     control: &mut dyn RunControl,
-) -> Result<Facts<'a, 'm>> {
-    Facts::new(records, memory, control).map_err(|mut error| {
+) -> Result<Facts<'a>> {
+    Facts::new(records, control).map_err(|mut error| {
         if error.code == ErrorCode::Invariant {
             error.message = format!(
                 "function {:?}, name {:?}: {}",
@@ -257,7 +245,7 @@ fn function_facts<'a, 'm>(
 fn returned_constants(
     records: &[FunctionRecord],
     calls: &dyn CallSummaries,
-    links: &crate::registers::CallLinks<'_>,
+    links: &crate::registers::CallLinks,
     c: &mut dyn RunControl,
 ) -> Result<[Option<BTreeSet<u32>>; 2]> {
     let mut results: [Option<BTreeSet<u32>>; 2] = [Some(BTreeSet::new()), Some(BTreeSet::new())];
@@ -438,15 +426,9 @@ impl ElfSink for Selection {
 /// object's other functions. A fact of the function that blocks its
 /// analysis is the inner refusal; every error ends the operation.
 #[allow(clippy::too_many_arguments)]
-fn research_function<'m>(
-    object: &mut oer_tools_analysis_blobray_artifacts::PreparedObject<'_, '_>,
-    references: &mut AdmittedVec<
-        'm,
-        (
-            u32,
-            oer_tools_analysis_riscv_analysis::PreparedReferences<'m>,
-        ),
-    >,
+fn research_function(
+    object: &mut oer_tools_analysis_blobray_artifacts::PreparedObject<'_>,
+    references: &mut Vec<(u32, oer_tools_analysis_riscv_analysis::PreparedReferences)>,
     symbol: &SymbolId,
     input: u64,
     payload: &ArtifactId,
@@ -455,14 +437,13 @@ fn research_function<'m>(
     returns: &dyn CallSummaries,
     tables: &dyn TableEntries,
     decoder: &dyn FunctionSemantics,
-    memory: &'m WorkingMemory,
     control: &mut dyn RunControl,
     sink: &mut dyn FunctionSink,
 ) -> Result<
     std::result::Result<
         (
             oer_tools_analysis_riscv_analysis::AnalysisSummary,
-            oer_tools_analysis_riscv_analysis::ProvenTables<'m, JumpDispatch>,
+            oer_tools_analysis_riscv_analysis::ProvenTables<JumpDispatch>,
         ),
         FunctionBlock,
     >,
@@ -490,10 +471,9 @@ fn research_function<'m>(
                 view.relocations,
                 view.section,
                 decoder,
-                memory,
                 control,
             )?;
-            references.push((view.section, prepared), control.position())?;
+            references.push((view.section, prepared));
             references.len() - 1
         };
         oer_tools_analysis_riscv_analysis::research_following_tables_with_options(
@@ -514,7 +494,6 @@ fn research_function<'m>(
                 section: view.section,
             },
             decoder,
-            memory,
             control,
             sink,
             oer_tools_analysis_riscv_analysis::ResearchOptions {
@@ -526,12 +505,13 @@ fn research_function<'m>(
     })
 }
 
-/// Collects one function's records into admitted memory.
-struct Records<'a, 'm>(&'a mut RecordBuffer<'m>);
-impl FunctionSink for Records<'_, '_> {
+/// Collects one function's records.
+struct Records<'a>(&'a mut Vec<FunctionRecord>);
+impl FunctionSink for Records<'_> {
     fn record(&mut self, record: &FunctionRecord, control: &mut dyn RunControl) -> Result<()> {
         control.checkpoint(1)?;
-        self.0.push(record.clone(), control.position())
+        self.0.push(record.clone());
+        Ok(())
     }
 }
 
@@ -545,7 +525,6 @@ fn analyze_object(
     pointer_chains: bool,
     returns: &dyn CallSummaries,
     decoder: &dyn FunctionSemantics,
-    memory: &WorkingMemory,
     control: &mut dyn RunControl,
     visit: &mut Visit<'_>,
 ) -> Result<()> {
@@ -554,7 +533,7 @@ fn analyze_object(
     let mut selection = Selection::default();
     let (bytes, payload, elf) = match member.bytes {
         Ok(bytes) => {
-            let (payload, elf) = inspect_source(bytes, &object, memory, control, &mut selection)?;
+            let (payload, elf) = inspect_source(bytes, &object, control, &mut selection)?;
             (Some(bytes), Some(payload), elf)
         }
         Err(diagnostic) => {
@@ -633,7 +612,6 @@ fn analyze_object(
         bytes,
         &payload,
         read_only,
-        memory,
         control,
         |prepared, c| {
             let bytes = prepared.bytes();
@@ -654,16 +632,14 @@ fn analyze_object(
             let mut image_facts = None;
             match object_type {
                 Some(elf::ObjectKind::Relocatable) => {
-                    match oer_tools_analysis_riscv_program::tables::ObjectTables::new(
-                        bytes, memory, c,
-                    ) {
+                    match oer_tools_analysis_riscv_program::tables::ObjectTables::new(bytes, c) {
                         Ok(tables) => object_tables = Some(tables),
                         Err(error) => unreadable(error, c)?,
                     }
                 }
                 Some(elf::ObjectKind::Executable) => {
                     match oer_tools_analysis_riscv_program::facts::ImageFacts::new(
-                        bytes, read_only, memory, c,
+                        bytes, read_only, c,
                     ) {
                         Ok(facts) => image_facts = Some(facts),
                         Err(error) => unreadable(error, c)?,
@@ -679,9 +655,9 @@ fn analyze_object(
                 (None, Some(tables)) => tables,
                 (None, None) => &NoTables,
             };
-            let mut references = AdmittedVec::new(memory);
+            let mut references = Vec::new();
             for function in &functions {
-                let mut records = RecordBuffer::new(memory);
+                let mut records = Vec::new();
                 let mut sink = Records(&mut records);
                 let researched = research_function(
                     prepared,
@@ -694,7 +670,6 @@ fn analyze_object(
                     returns,
                     tables,
                     decoder,
-                    memory,
                     c,
                     &mut sink,
                 );
@@ -790,12 +765,11 @@ pub fn register_accesses(
     assumptions: Assumptions<'_>,
     ranges: &[ImageRegion],
     decoder: &dyn FunctionSemantics,
-    memory: &WorkingMemory,
     control: &mut dyn RunControl,
     emit: &mut dyn FnMut(&RegisterAccess, &mut dyn RunControl) -> Result<()>,
 ) -> Result<(RegisterAccessSummary, AnalysisLimited)> {
     crate::registers::validate_ranges(ranges)?;
-    let callees = crate::registers::Callees::capture(inputs, memory, control)?;
+    let callees = crate::registers::Callees::capture(inputs, control)?;
     let mut input_limits = vec![AnalysisLimited::default(); inputs.len()];
     let mut summary = RegisterAccessSummary {
         schema: 4,
@@ -821,7 +795,6 @@ pub fn register_accesses(
         indexed_addresses: 0,
         summary_failure_results: AnalysisLimited::default(),
     };
-    let mut conflict_memory = Ledger::new(memory, control)?;
     let mut visit = |outcome: LibraryOutcome<'_>, c: &mut dyn RunControl| match outcome {
         LibraryOutcome::Analyzed(analyzed) => {
             if !assumptions.selects(analyzed.function.name.as_deref()) {
@@ -879,45 +852,22 @@ pub fn register_accesses(
                         .summary_failure_results
                         .result(LimitReason::LocalBudget(budget.scope));
                 }
-                conflict_memory.admit(
-                    serde_json::to_vec(&failure)
-                        .map_err(summaries::serialized)?
-                        .len(),
-                    c,
-                )?;
-                conflict_memory.push(failures, failure, c)?;
+                failures.push(failure);
             }
             for conflict in analyzed.conflicts {
-                conflict_memory.admit(
-                    serde_json::to_vec(conflict)
-                        .map_err(summaries::serialized)?
-                        .len(),
-                    c,
-                )?;
-                conflict_memory.push(&mut summary.signature_conflicts, conflict.clone(), c)?;
+                summary.signature_conflicts.push(conflict.clone());
             }
             for diagnostic in analyzed.rom_signature_diagnostics {
-                conflict_memory.admit(
-                    serde_json::to_vec(diagnostic)
-                        .map_err(summaries::serialized)?
-                        .len(),
-                    c,
-                )?;
-                conflict_memory.push(
-                    &mut summary.rom_signature_diagnostics,
-                    diagnostic.clone(),
-                    c,
-                )?;
+                summary.rom_signature_diagnostics.push(diagnostic.clone());
                 summary.rom_signature_diagnostic_count += 1;
             }
             summary.functions += 1;
             summary.partial_functions += u64::from(!analyzed.complete());
             summary.partial_causes.add(analyzed.partial_causes(c)?);
             c.phase(RunPhase::AnalyzeValues)?;
-            let facts = function_facts(analyzed.function, analyzed.records, memory, c)?;
+            let facts = function_facts(analyzed.function, analyzed.records, c)?;
             let mut reads = crate::registers::ReadObservations::new(
                 &facts,
-                memory,
                 decoder,
                 ranges,
                 assumptions.abi,
@@ -927,7 +877,7 @@ pub fn register_accesses(
                 assumptions.call_results,
                 assumptions.symbolic_stores,
             );
-            crate::registers::observe(analyzed.records, &facts, memory, ranges, c, &mut |o, c| {
+            crate::registers::observe(analyzed.records, &facts, ranges, c, &mut |o, c| {
                 let stored = reads.stored(&o, c)?;
                 let mask = o.mask.or_else(|| {
                     let FunctionRecord::MemoryAccess { width, .. } = o.fact else {
@@ -1013,17 +963,9 @@ pub fn register_accesses(
     };
     assumptions.validate()?;
     if assumptions.call_summaries {
-        summaries::analyze(
-            inputs,
-            assumptions,
-            &callees,
-            decoder,
-            memory,
-            control,
-            &mut visit,
-        )?;
+        summaries::analyze(inputs, assumptions, &callees, decoder, control, &mut visit)?;
     } else {
-        analyze_without_summaries(inputs, assumptions, decoder, memory, control, &mut visit)?;
+        analyze_without_summaries(inputs, assumptions, decoder, control, &mut visit)?;
     }
     let mut limited = AnalysisLimited::default();
     for input in input_limits {
@@ -1087,8 +1029,7 @@ mod tests {
             offset: 0x40,
             registers: vec![AbstractValue::Constant { value }],
         });
-        let memory = WorkingMemory::new(8192).expect("navigation fixture");
-        let error = match function_facts(&function, &records, &memory, &mut || Ok(())) {
+        let error = match function_facts(&function, &records, &mut || Ok(())) {
             Err(error) => error,
             Ok(_) => panic!("duplicate inputs must fail"),
         };
@@ -1102,7 +1043,6 @@ mod tests {
         ] {
             assert!(error.message.contains(&expected), "{error}");
         }
-        assert_eq!(memory.used(), 0);
     }
 
     fn causes(

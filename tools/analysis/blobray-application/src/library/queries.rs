@@ -50,30 +50,22 @@ fn query(
     inputs: &[Executable],
     assumptions: Assumptions<'_>,
     decoder: &dyn FunctionSemantics,
-    memory: &WorkingMemory,
     control: &mut dyn RunControl,
     visit: &mut Visit<'_>,
 ) -> Result<QuerySummary> {
     let mut summary = QuerySummary::default();
-    summary.limited = analyze_library(
-        inputs,
-        assumptions,
-        decoder,
-        memory,
-        control,
-        &mut |outcome, c| {
-            match &outcome {
-                LibraryOutcome::Analyzed(analyzed) => {
-                    summary.functions += 1;
-                    summary.partial += u64::from(!analyzed.complete());
-                    summary.partial_causes.add(analyzed.partial_causes(c)?);
-                }
-                LibraryOutcome::Blocked { .. } => summary.blocked += 1,
-                LibraryOutcome::Gap { .. } => summary.gaps += 1,
+    summary.limited = analyze_library(inputs, assumptions, decoder, control, &mut |outcome, c| {
+        match &outcome {
+            LibraryOutcome::Analyzed(analyzed) => {
+                summary.functions += 1;
+                summary.partial += u64::from(!analyzed.complete());
+                summary.partial_causes.add(analyzed.partial_causes(c)?);
             }
-            visit(outcome, c)
-        },
-    )?;
+            LibraryOutcome::Blocked { .. } => summary.blocked += 1,
+            LibraryOutcome::Gap { .. } => summary.gaps += 1,
+        }
+        visit(outcome, c)
+    })?;
     Ok(summary)
 }
 
@@ -85,54 +77,40 @@ pub fn field_accesses(
     offset: i64,
     width: Option<u8>,
     decoder: &dyn FunctionSemantics,
-    memory: &WorkingMemory,
     control: &mut dyn RunControl,
     emit: &mut Emit<'_, FunctionResult<field::FieldAccessFunction>>,
 ) -> Result<FieldSummary> {
     let mut unknown_addresses = 0;
-    let analysis = query(
-        inputs,
-        assumptions,
-        decoder,
-        memory,
-        control,
-        &mut |outcome, c| {
-            match outcome {
-                LibraryOutcome::Analyzed(analyzed) => {
-                    unknown_addresses += field::unknown_addresses(analyzed.records);
-                    let facts =
-                        FunctionIndex::new(analyzed.records, RecordPolicy::Dictionary, memory, c)?;
-                    let accesses = field::field_accesses(
-                        &facts,
-                        offset,
-                        width,
-                        assumptions.pointer_chains,
+    let analysis = query(inputs, assumptions, decoder, control, &mut |outcome, c| {
+        match outcome {
+            LibraryOutcome::Analyzed(analyzed) => {
+                unknown_addresses += field::unknown_addresses(analyzed.records);
+                let facts = FunctionIndex::new(analyzed.records, RecordPolicy::Dictionary, c)?;
+                let accesses =
+                    field::field_accesses(&facts, offset, width, assumptions.pointer_chains, c)?;
+                if !accesses.is_empty() {
+                    emit(
+                        &FunctionResult::Matched(field::FieldAccessFunction {
+                            function: analyzed.function.clone(),
+                            accesses,
+                        }),
                         c,
                     )?;
-                    if !accesses.is_empty() {
-                        emit(
-                            &FunctionResult::Matched(field::FieldAccessFunction {
-                                function: analyzed.function.clone(),
-                                accesses,
-                            }),
-                            c,
-                        )?;
-                    }
                 }
-                LibraryOutcome::Blocked {
-                    function, reason, ..
-                } => emit(
-                    &FunctionResult::Blocked {
-                        function: function.clone(),
-                        reason,
-                    },
-                    c,
-                )?,
-                LibraryOutcome::Gap { .. } => {}
             }
-            Ok(())
-        },
-    )?;
+            LibraryOutcome::Blocked {
+                function, reason, ..
+            } => emit(
+                &FunctionResult::Blocked {
+                    function: function.clone(),
+                    reason,
+                },
+                c,
+            )?,
+            LibraryOutcome::Gap { .. } => {}
+        }
+        Ok(())
+    })?;
     Ok(FieldSummary {
         analysis,
         unknown_addresses,
@@ -146,47 +124,38 @@ pub fn call_arguments(
     assumptions: Assumptions<'_>,
     symbols: &[String],
     decoder: &dyn FunctionSemantics,
-    memory: &WorkingMemory,
     control: &mut dyn RunControl,
     emit: &mut Emit<'_, FunctionResult<call_arguments::CallingFunction>>,
 ) -> Result<QuerySummary> {
-    let targets = references::Targets::capture(inputs, symbols, memory, control)?;
-    query(
-        inputs,
-        assumptions,
-        decoder,
-        memory,
-        control,
-        &mut |outcome, c| {
-            match outcome {
-                LibraryOutcome::Analyzed(analyzed) => {
-                    let facts =
-                        FunctionIndex::new(analyzed.records, RecordPolicy::Dictionary, memory, c)?;
-                    let sites = call_arguments::call_sites(&facts, symbols, &targets, c)?;
-                    if !sites.is_empty() {
-                        emit(
-                            &FunctionResult::Matched(call_arguments::CallingFunction {
-                                function: analyzed.function.clone(),
-                                sites,
-                            }),
-                            c,
-                        )?;
-                    }
+    let targets = references::Targets::capture(inputs, symbols, control)?;
+    query(inputs, assumptions, decoder, control, &mut |outcome, c| {
+        match outcome {
+            LibraryOutcome::Analyzed(analyzed) => {
+                let facts = FunctionIndex::new(analyzed.records, RecordPolicy::Dictionary, c)?;
+                let sites = call_arguments::call_sites(&facts, symbols, &targets, c)?;
+                if !sites.is_empty() {
+                    emit(
+                        &FunctionResult::Matched(call_arguments::CallingFunction {
+                            function: analyzed.function.clone(),
+                            sites,
+                        }),
+                        c,
+                    )?;
                 }
-                LibraryOutcome::Blocked {
-                    function, reason, ..
-                } => emit(
-                    &FunctionResult::Blocked {
-                        function: function.clone(),
-                        reason,
-                    },
-                    c,
-                )?,
-                LibraryOutcome::Gap { .. } => {}
             }
-            Ok(())
-        },
-    )
+            LibraryOutcome::Blocked {
+                function, reason, ..
+            } => emit(
+                &FunctionResult::Blocked {
+                    function: function.clone(),
+                    reason,
+                },
+                c,
+            )?,
+            LibraryOutcome::Gap { .. } => {}
+        }
+        Ok(())
+    })
 }
 
 /// Relocations, exact/may transfers and candidate pointer storage for `symbols`.
@@ -196,49 +165,40 @@ pub fn callers(
     assumptions: Assumptions<'_>,
     symbols: &[String],
     decoder: &dyn FunctionSemantics,
-    memory: &WorkingMemory,
     control: &mut dyn RunControl,
     emit: &mut Emit<'_, CallerResult>,
 ) -> Result<CallersSummary> {
-    let targets = references::Targets::capture(inputs, symbols, memory, control)?;
-    let mut stored = references::StoredScan::new(memory, control)?;
-    stored.scan_data(inputs, &targets, memory, control)?;
-    let analysis = query(
-        inputs,
-        assumptions,
-        decoder,
-        memory,
-        control,
-        &mut |outcome, c| {
-            match outcome {
-                LibraryOutcome::Analyzed(analyzed) => {
-                    let references =
-                        references::call_sites(analyzed.records, symbols, &targets, c)?;
-                    stored.materialized(analyzed.function, analyzed.records, &targets, c)?;
-                    if !references.is_empty() {
-                        emit(
-                            &CallerResult::Function(FunctionResult::Matched(references::Caller {
-                                function: analyzed.function.clone(),
-                                references,
-                            })),
-                            c,
-                        )?;
-                    }
+    let targets = references::Targets::capture(inputs, symbols, control)?;
+    let mut stored = references::StoredScan::default();
+    stored.scan_data(inputs, &targets, control)?;
+    let analysis = query(inputs, assumptions, decoder, control, &mut |outcome, c| {
+        match outcome {
+            LibraryOutcome::Analyzed(analyzed) => {
+                let references = references::call_sites(analyzed.records, symbols, &targets, c)?;
+                stored.materialized(analyzed.function, analyzed.records, &targets, c)?;
+                if !references.is_empty() {
+                    emit(
+                        &CallerResult::Function(FunctionResult::Matched(references::Caller {
+                            function: analyzed.function.clone(),
+                            references,
+                        })),
+                        c,
+                    )?;
                 }
-                LibraryOutcome::Blocked {
-                    function, reason, ..
-                } => emit(
-                    &CallerResult::Function(FunctionResult::Blocked {
-                        function: function.clone(),
-                        reason,
-                    }),
-                    c,
-                )?,
-                LibraryOutcome::Gap { .. } => {}
             }
-            Ok(())
-        },
-    )?;
+            LibraryOutcome::Blocked {
+                function, reason, ..
+            } => emit(
+                &CallerResult::Function(FunctionResult::Blocked {
+                    function: function.clone(),
+                    reason,
+                }),
+                c,
+            )?,
+            LibraryOutcome::Gap { .. } => {}
+        }
+        Ok(())
+    })?;
     for reference in stored.references {
         emit(&CallerResult::Stored(reference), control)?;
     }

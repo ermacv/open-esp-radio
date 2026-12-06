@@ -23,7 +23,7 @@ unavailable summaries of executable inputs and incomplete signature audits. See 
 
 | Package | Owns |
 | --- | --- |
-| [`oer-tools-analysis-riscv-model`](riscv-model/README.md) | Identities, errors, run control, working memory and the function-record vocabulary every layer shares |
+| [`oer-tools-analysis-riscv-model`](riscv-model/README.md) | Identities, errors, run control and the function-record vocabulary every layer shares |
 | [`oer-tools-analysis-riscv-decode`](riscv-decode/README.md) | Instruction bytes to typed instructions for a selected extension set |
 | [`oer-tools-analysis-riscv-execute`](riscv-execute/README.md) | Concrete execution of one RV32 function, under the extensions its caller gives, over memory segments and a bus |
 | [`oer-tools-analysis-riscv-lift`](riscv-lift/README.md) | Function decoding, relocation interpretation and instruction semantics |

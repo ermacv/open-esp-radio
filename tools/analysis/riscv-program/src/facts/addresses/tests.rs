@@ -171,8 +171,7 @@ fn image(
 }
 
 fn with_image(bytes: &[u8], body: impl FnOnce(&ImageFacts<'_>)) {
-    let memory = WorkingMemory::new(1 << 24).unwrap();
-    let image = ImageFacts::new(bytes, &[], &memory, &mut || Ok(())).unwrap();
+    let image = ImageFacts::new(bytes, &[], &mut || Ok(())).unwrap();
     body(&image);
 }
 
@@ -291,8 +290,7 @@ fn unsupported_targets_are_retained_and_numerical_projection_fails_explicitly() 
     let bytes = image(0x1000, false, false, &[]);
     let file = Elf::executable(&bytes).unwrap();
     let functions = file.functions().unwrap();
-    let memory = WorkingMemory::new(1 << 20).unwrap();
-    let lookup = FunctionLookup::new(&functions, &memory, &mut || Ok(())).unwrap();
+    let lookup = FunctionLookup::new(&functions, &mut || Ok(())).unwrap();
     let relocation = Relocation {
         section: 1,
         at: 0x1000,
@@ -317,8 +315,7 @@ fn a_direct_section_target_resolves_its_addend_in_its_own_elf() {
     let file = Elf::executable(&bytes).unwrap();
     let functions = file.functions().unwrap();
     let section = file.section_by_name(".text").unwrap().index;
-    let memory = WorkingMemory::new(1 << 20).unwrap();
-    let lookup = FunctionLookup::new(&functions, &memory, &mut || Ok(())).unwrap();
+    let lookup = FunctionLookup::new(&functions, &mut || Ok(())).unwrap();
     let relocation = Relocation {
         section,
         at: 0x1004,
@@ -374,26 +371,16 @@ impl RunControl for Units {
 }
 
 #[test]
-fn building_address_uses_obeys_memory_and_work_limits_and_releases_reservations() {
+fn building_address_uses_obeys_work_limits() {
     let entries = vec![(0, rv32::R_RISCV_HI20, Reference::Function, 0); 16];
     let bytes = image(0x1000, false, false, &entries);
-    let memory = WorkingMemory::new(1 << 24).unwrap();
     let mut count = Units(u64::MAX);
-    let facts = ImageFacts::new(&bytes, &[], &memory, &mut count).unwrap();
+    let facts = ImageFacts::new(&bytes, &[], &mut count).unwrap();
     assert_eq!(facts.address_uses().len(), 16);
     let units = u64::MAX - count.0;
-    let peak = memory.peak();
     drop(facts);
-    assert_eq!(memory.used(), 0);
-    let error = ImageFacts::new(&bytes, &[], &memory, &mut Units(units - 1))
+    let error = ImageFacts::new(&bytes, &[], &mut Units(units - 1))
         .err()
         .unwrap();
     assert_eq!(error.code, ErrorCode::ResourceLimited);
-    assert_eq!(memory.used(), 0);
-    let limited = WorkingMemory::new(peak - 1).unwrap();
-    let error = ImageFacts::new(&bytes, &[], &limited, &mut || Ok(()))
-        .err()
-        .unwrap();
-    assert_eq!(error.code, ErrorCode::ResourceLimited);
-    assert_eq!(limited.used(), 0);
 }

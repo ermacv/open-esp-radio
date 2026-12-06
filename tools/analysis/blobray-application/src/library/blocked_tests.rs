@@ -49,7 +49,6 @@ type Seen = Vec<(Vec<u8>, Option<FunctionBlock>)>;
 
 /// Every outcome of the analysis of `inputs`, by function name, and its result.
 fn outcomes(inputs: &[Executable], call_summaries: bool) -> (Result<AnalysisLimited>, Seen) {
-    let memory = WorkingMemory::new(64 << 20).expect("fixture memory");
     let mut seen = Vec::new();
     let result = analyze_library(
         inputs,
@@ -58,7 +57,6 @@ fn outcomes(inputs: &[Executable], call_summaries: bool) -> (Result<AnalysisLimi
             ..Assumptions::default()
         },
         &oer_tools_analysis_riscv_lift::RiscvDecoder,
-        &memory,
         &mut || Ok(()),
         &mut |outcome, _| {
             match outcome {

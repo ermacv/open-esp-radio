@@ -65,7 +65,6 @@ rustc --target riscv32imac-unknown-none-elf --crate-type bin --edition=2024 \
 | `named_callee_external.o` | `named_callee_external.rs` | 728 |
 | `preservation_witnesses.o` | `preservation_witnesses.rs` | 892 |
 | `read_uses.o` | `read_uses.rs` | 6668 |
-| `refused_audit_memory.o` | `refused_audit_memory.rs` | 3432 |
 | `shared_port.o` | `shared_port.rs` | 2480 |
 | `stored_provenance.o` | `stored_provenance.rs` | 1448 |
 | `stored_scoped.o` | `stored_scoped.rs` | 1056 |

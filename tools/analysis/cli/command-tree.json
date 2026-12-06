@@ -34,7 +34,6 @@
       "--read-only",
       "--pointer-chains",
       "--analysis-profile",
-      "--working-memory-mib",
       "--max-work-units"
     ],
     "forwards": false,
@@ -54,7 +53,6 @@
       "--read-only",
       "--pointer-chains",
       "--analysis-profile",
-      "--working-memory-mib",
       "--max-work-units"
     ],
     "forwards": false,
@@ -75,7 +73,6 @@
       "--read-only",
       "--pointer-chains",
       "--analysis-profile",
-      "--working-memory-mib",
       "--max-work-units"
     ],
     "forwards": false,
@@ -95,7 +92,6 @@
       "--read-only",
       "--pointer-chains",
       "--analysis-profile",
-      "--working-memory-mib",
       "--max-work-units"
     ],
     "forwards": false,
@@ -116,7 +112,6 @@
       "--read-only",
       "--pointer-chains",
       "--analysis-profile",
-      "--working-memory-mib",
       "--max-work-units"
     ],
     "forwards": false,
@@ -131,7 +126,6 @@
       "--input",
       "--match",
       "--analysis-profile",
-      "--working-memory-mib",
       "--max-work-units"
     ],
     "forwards": false,
@@ -147,7 +141,6 @@
       "--object",
       "--min-length",
       "--analysis-profile",
-      "--working-memory-mib",
       "--max-work-units"
     ],
     "forwards": false,
@@ -167,7 +160,6 @@
       "--read-only",
       "--pointer-chains",
       "--analysis-profile",
-      "--working-memory-mib",
       "--max-work-units"
     ],
     "forwards": false,

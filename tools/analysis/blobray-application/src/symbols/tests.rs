@@ -65,20 +65,11 @@ fn archive() -> crate::in_process::Executable {
 
 #[test]
 fn an_absent_member_is_refused_and_a_present_one_answers() {
-    let memory = oer_tools_analysis_riscv_model::WorkingMemory::new(64 << 20).unwrap();
-    let rows = super::string_rows(
-        &[archive()],
-        Some("phy.o"),
-        MIN_STRING,
-        &memory,
-        &mut || Ok(()),
-    )
-    .expect("a held member");
+    let rows = super::string_rows(&[archive()], Some("phy.o"), MIN_STRING, &mut || Ok(()))
+        .expect("a held member");
     assert!(rows.is_empty(), "an empty object holds no strings");
-    let error = super::string_rows(&[archive()], Some("rf.o"), MIN_STRING, &memory, &mut || {
-        Ok(())
-    })
-    .expect_err("an absent member");
+    let error = super::string_rows(&[archive()], Some("rf.o"), MIN_STRING, &mut || Ok(()))
+        .expect_err("an absent member");
     assert_eq!(
         error.code,
         oer_tools_analysis_riscv_model::ErrorCode::NotFound

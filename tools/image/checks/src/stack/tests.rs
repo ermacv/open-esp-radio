@@ -731,8 +731,8 @@ fn a_bound_within_its_budget_passes_with_its_headroom_reported() {
     let audit = audit(&fs, &policy, &image, |policy| policy.task_stack(0).unwrap()).unwrap();
     assert_eq!(audit.check().unwrap(), Vec::<String>::new());
     let report = audit.render();
-    let usage = budget::header(&image.resources, image.resources.usage.peak_admitted_bytes);
-    assert!(image.resources.usage.work_units > 0 && image.resources.usage.peak_admitted_bytes > 0);
+    let usage = budget::header(&image.resources);
+    assert!(image.resources.usage.work_units > 0);
     assert!(report.starts_with(&usage), "{report}");
     assert!(
         report.contains("`runtime_main` needs 48 bytes, proven"),

@@ -18,7 +18,7 @@ impl Bound {
         &self,
         input: &FunctionInput<'_>,
         nodes: &[Node],
-        sets: &Sets<'_>,
+        sets: &Sets,
     ) -> FunctionRecord {
         FunctionRecord::StoreAddressRange {
             offset: nodes[self.store].offset,

@@ -36,9 +36,9 @@ pub struct CallSite {
 /// Arguments at the same relocation, exact-transfer and may-transfer sites
 /// selected by `callers`. Input state always belongs to this transfer.
 pub fn call_sites(
-    facts: &FunctionIndex<'_, '_>,
+    facts: &FunctionIndex<'_>,
     names: &[String],
-    targets: &Targets<'_>,
+    targets: &Targets,
     c: &mut dyn RunControl,
 ) -> Result<Vec<CallSite>> {
     references::call_sites(facts.records(), names, targets, c)?
@@ -67,7 +67,7 @@ pub fn call_sites(
 }
 
 pub(crate) fn arguments(
-    facts: &FunctionIndex<'_, '_>,
+    facts: &FunctionIndex<'_>,
     offset: u64,
     c: &mut dyn RunControl,
 ) -> Result<Vec<ArgumentValue>> {
@@ -85,7 +85,7 @@ pub(crate) fn arguments(
 
 fn argument(
     value: &AbstractValue,
-    facts: &FunctionIndex<'_, '_>,
+    facts: &FunctionIndex<'_>,
     c: &mut dyn RunControl,
 ) -> Result<ArgumentValue> {
     c.checkpoint(1)?;
@@ -120,7 +120,7 @@ fn argument(
 
 fn leaf(
     value: &ValueAlternative,
-    facts: &FunctionIndex<'_, '_>,
+    facts: &FunctionIndex<'_>,
     c: &mut dyn RunControl,
 ) -> Result<ArgumentValue> {
     c.checkpoint(1)?;

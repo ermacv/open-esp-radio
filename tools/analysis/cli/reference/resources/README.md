@@ -1,6 +1,6 @@
 # Resources and limits
 
-Bound an operation's work and working memory, and read its failures.
+Bound an operation's work and the tool's heap, and read their failures.
 
 [Choose a task](../../README.md#choose-a-task) · [All command references](../../README.md#reference-navigation).
 
@@ -11,12 +11,11 @@ caller supplies. `oer_tools_analysis_blobray_application::in_process::Limits::ne
 is the control the CLI uses: it counts work units against their limit on every
 checkpoint and keeps the run position a failure reports. It reads no clock: a
 caller that gives up after a time ends the process. The CLI exposes
-`--working-memory-mib` (default 256) and `--max-work-units` (default
-1,000,000,000). `--analysis-profile` selects
-`blobray-cli` (the default) or `signature-corpus` (256 MiB, 1,000,000,000 work
+`--max-work-units` (default 1,000,000,000). `--analysis-profile` selects
+`blobray-cli` (the default) or `signature-corpus` (1,000,000,000 work
 units). Defaults come from `AnalysisProfile::limits` in
 `oer-tools-analysis-riscv-model`; each explicit limit flag overrides that profile.
-JSON records the selected profile and effective values in `analysis_resources`. Reaching the work or memory limit fails the operation with
+JSON records the selected profile and effective values in `analysis_resources`. Reaching the work limit fails the operation with
 `resource-limited` (exit 4); no automatic limit increase or reduced scope occurs.
 
 Work policy 1 charges one unit per visited structural record and one per block of
@@ -33,30 +32,25 @@ ordinals and artifact digest reached. The phases include starting,
 read-captured, members, elf, analyze-function and analyze-values. The position
 is the last observation, not a claim about the exact failing instruction.
 
-## Current memory boundary
+## The heap's limit
 
-`WorkingMemory` is an explicit capacity authority for one operation. Owned
-`ScratchBytes` use fallible allocation and retain their reservation until drop;
-Rust borrows prevent scratch references from outliving their owner. Error and
-unwind paths release the same capacity. No resettable integer scratch handles or
-custom global allocator are exposed. This implementation uses admitted owned
-buffers rather than one mmap arena. Admission is not RSS or a claim that every
-allocation goes through it; runtime, allocator bookkeeping, stacks and the
-caller's own data remain outside it.
+Blobray, `oer-tools-vendor`, `registers`, `fw` and the image linker lower
+their own soft `RLIMIT_DATA` to 4 GiB first in `main`
+(`oer_tools_os_process::heap`); no option changes it. At the limit an
+allocation fails: Rust prints `memory allocation of N bytes failed` and the
+process aborts, with no document written. A program the tool starts (a
+build, a linker) runs without the limit: the stub that starts it lifts its
+soft limit to the hard one first.
+
+## Reading inputs
 
 `MemberCursor` reads archive headers and names through positional `ByteSource`
 reads; it does not retain all member descriptors. GNU/BSD/COFF names and the
-finite AIX member index are read on demand. ELF inspection admits one
-contiguous object buffer for borrowed object-crate views, plus a conservative
-name workspace of twice that buffer's length and 16 KiB. An ELF that does not
-fit fails explicitly; no algorithm silently switches to unbounded memory.
+finite AIX member index are read on demand. ELF inspection reads one
+contiguous object buffer for borrowed object-crate views.
 Sections, symbols, relocations and diagnostics are emitted to synchronous
 sinks; a sink failure aborts the operation and cannot become malformed-ELF
-coverage. Consumers retaining copies from streaming callbacks owe their own
-capacity budget.
+coverage.
 
-Capacity exhaustion returns `resource-limited` with a structured
-`error.memory`: requested reservation, available and limit bytes, and the
-phase, input and member of the run position. The request is an admission
-amount, not an estimate of memory needed to finish. Error prose is limited to
+Error prose is limited to
 1024 UTF-8 bytes plus a truncation marker.

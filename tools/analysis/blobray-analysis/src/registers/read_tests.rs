@@ -156,13 +156,11 @@ fn graph(depth: u64) -> Vec<FunctionRecord> {
 }
 
 #[test]
-fn read_states_and_sink_storage_are_admitted_reused_and_released() {
-    let memory = WorkingMemory::new(1 << 20).expect("working memory");
+fn read_states_and_sink_storage_are_reused() {
     {
         let records = graph(128);
-        let facts = Facts::new(&records, &memory, &mut || Ok(())).expect("facts");
-        let before = memory.used();
-        let mut reads = FlowEngine::<Reads>::new(&facts, &memory);
+        let facts = Facts::new(&records, &mut || Ok(())).expect("facts");
+        let mut reads = FlowEngine::<Reads>::new(&facts);
         let mut steps = 0;
         reads
             .analyze(
@@ -177,10 +175,6 @@ fn read_states_and_sink_storage_are_admitted_reused_and_released() {
             )
             .expect("read analysis");
         assert!(steps < 4096, "straight-line dependencies take linear work");
-        assert!(
-            memory.used() > before,
-            "states and dependencies have memory admission"
-        );
         let mut repeated = 0;
         reads
             .analyze(
@@ -209,16 +203,14 @@ fn read_states_and_sink_storage_are_admitted_reused_and_released() {
         assert_eq!(result.unused | result.preserved, 0);
         assert!(result.unknown.is_empty());
     }
-    assert_eq!(memory.used(), 0);
 }
 
 #[test]
-fn operation_errors_and_refused_state_storage_propagate_unchanged() {
+fn operation_errors_propagate_unchanged() {
     for code in [ErrorCode::ResourceLimited, ErrorCode::Invariant] {
         for provenance in [false, true] {
-            let memory = WorkingMemory::new(1 << 20).expect("working memory");
             let records = graph(128);
-            let facts = Facts::new(&records, &memory, &mut || Ok(())).expect("facts");
+            let facts = Facts::new(&records, &mut || Ok(())).expect("facts");
             let expected = Error::new(code, "fixture parent failure");
             let mut steps = 0;
             let mut control = || {
@@ -230,7 +222,7 @@ fn operation_errors_and_refused_state_storage_propagate_unchanged() {
                 }
             };
             let result = if provenance {
-                FlowEngine::<provenance::Provenance<'_>>::new(&facts, &memory).analyze(
+                FlowEngine::<provenance::Provenance>::new(&facts).analyze(
                     None,
                     &Decoder,
                     &mut |_, _, _| Ok(true),
@@ -238,7 +230,7 @@ fn operation_errors_and_refused_state_storage_propagate_unchanged() {
                     &mut control,
                 )
             } else {
-                FlowEngine::<Reads>::new(&facts, &memory).analyze(
+                FlowEngine::<Reads>::new(&facts).analyze(
                     None,
                     &Decoder,
                     &mut |_, _, _| Ok(true),
@@ -249,64 +241,25 @@ fn operation_errors_and_refused_state_storage_propagate_unchanged() {
             assert_eq!(result, Err(expected));
         }
     }
-    let memory = WorkingMemory::new(1 << 20).expect("working memory");
-    let records = graph(128);
-    let facts = Facts::new(&records, &memory, &mut || Ok(())).expect("facts");
-    let blocker = memory
-        .reserve(
-            memory.observation().limit_bytes - memory.used(),
-            RunPosition::default(),
-        )
-        .expect("block memory");
-    for provenance in [false, true] {
-        let result = if provenance {
-            FlowEngine::<provenance::Provenance<'_>>::new(&facts, &memory).analyze(
-                None,
-                &Decoder,
-                &mut |_, _, _| Ok(true),
-                &|_| None,
-                &mut || Ok(()),
-            )
-        } else {
-            FlowEngine::<Reads>::new(&facts, &memory).analyze(
-                None,
-                &Decoder,
-                &mut |_, _, _| Ok(true),
-                &|_| None,
-                &mut || Ok(()),
-            )
-        };
-        let error = result.expect_err("admission failure");
-        assert_eq!(error.code, ErrorCode::ResourceLimited);
-        assert!(error.memory.is_some());
-    }
-    drop(blocker);
 }
 
 #[test]
 fn conflicting_mappings_demote_but_a_missing_source_does_not_demote() {
-    let memory = WorkingMemory::new(1 << 20).expect("working memory");
-    let facts = Facts::new(&[], &memory, &mut || Ok(())).expect("facts");
-    let mut reads = FlowEngine::<Reads>::new(&facts, &memory);
+    let facts = Facts::new(&[], &mut || Ok(())).expect("facts");
+    let mut reads = FlowEngine::<Reads>::new(&facts);
     let mut c = || Ok(());
     let address = number(0x20000);
-    reads
-        .sources
-        .push(
-            ReadSource {
-                origin: ReadOrigin::Load {
-                    site: 0,
-                    address: &address,
-                    width: 4,
-                },
-                preserved: 0,
-                narrowed: [0; 2],
-                limits: [0; 4],
-                event: 0,
-            },
-            c.position(),
-        )
-        .expect("source");
+    reads.sources.push(ReadSource {
+        origin: ReadOrigin::Load {
+            site: 0,
+            address: &address,
+            width: 4,
+        },
+        preserved: 0,
+        narrowed: [0; 2],
+        limits: [0; 4],
+        event: 0,
+    });
     let original = Reads::seed(&mut reads, 0, 4, false, u32::MAX, &mut c).expect("load seed");
     assert_eq!(
         Reads::join(&mut reads, original, 0, &mut c).expect("join absent"),
@@ -326,10 +279,9 @@ fn conflicting_mappings_demote_but_a_missing_source_does_not_demote() {
 
 #[test]
 fn a_large_straight_line_function_gets_a_size_proportional_budget() {
-    let memory = WorkingMemory::new(64 << 20).expect("working memory");
     let records = graph(8192);
-    let facts = Facts::new(&records, &memory, &mut || Ok(())).expect("large facts");
-    let mut reads = FlowEngine::<Reads>::new(&facts, &memory);
+    let facts = Facts::new(&records, &mut || Ok(())).expect("large facts");
+    let mut reads = FlowEngine::<Reads>::new(&facts);
     let mut work = 0;
     struct Count<'a>(&'a mut u64);
     impl RunControl for Count<'_> {
@@ -396,13 +348,12 @@ fn a_function_work_limit_leaves_budget_for_the_next_function() {
             Ok(())
         }
     }
-    let memory = WorkingMemory::new(64 << 20).expect("working memory");
     let records = accumulating_cycle(256);
     let local_limit = read_work_limit(258);
     let mut budget = Budget(local_limit * 3);
     {
-        let facts = Facts::new(&records, &memory, &mut || Ok(())).expect("large facts");
-        let mut reads = FlowEngine::<Reads>::new(&facts, &memory);
+        let facts = Facts::new(&records, &mut || Ok(())).expect("large facts");
+        let mut reads = FlowEngine::<Reads>::new(&facts);
         reads
             .analyze(
                 None,
@@ -427,11 +378,10 @@ fn a_function_work_limit_leaves_budget_for_the_next_function() {
             }]
         );
     }
-    assert_eq!(memory.used(), 0);
     {
         let records = graph(2);
-        let facts = Facts::new(&records, &memory, &mut || Ok(())).expect("small facts");
-        let mut reads = FlowEngine::<Reads>::new(&facts, &memory);
+        let facts = Facts::new(&records, &mut || Ok(())).expect("small facts");
+        let mut reads = FlowEngine::<Reads>::new(&facts);
         reads
             .analyze(
                 None,
@@ -447,14 +397,12 @@ fn a_function_work_limit_leaves_budget_for_the_next_function() {
         assert!(result.unknown.is_empty());
         assert_eq!(result.uses.first().expect("branch use").bits, u32::MAX);
     }
-    assert_eq!(memory.used(), 0);
 }
 
 /// A dependency means that a source reaches a sink on paths carrying it.
 /// Word provenance agrees across distinct physical loads of the same word.
 #[test]
 fn distinct_loads_at_a_join_preserve_the_same_word() {
-    let memory = WorkingMemory::new(1 << 20).expect("memory");
     {
         let mut records = Vec::new();
         for (site, byte) in [(0, 3), (4, 1), (8, 0), (12, 1), (16, 6), (20, 0)] {
@@ -507,8 +455,8 @@ fn distinct_loads_at_a_join_preserve_the_same_word() {
                 relocation: None,
             });
         }
-        let facts = Facts::new(&records, &memory, &mut || Ok(())).expect("facts");
-        let mut reads = ReadUsesEvaluator::new(&facts, &memory);
+        let facts = Facts::new(&records, &mut || Ok(())).expect("facts");
+        let mut reads = ReadUsesEvaluator::new(&facts);
         reads
             .analyze(
                 None,
@@ -526,7 +474,7 @@ fn distinct_loads_at_a_join_preserve_the_same_word() {
             assert!(result.uses.is_empty());
             assert!(result.unknown.is_empty());
         }
-        let mut provenance = StoredProvenanceEvaluator::new(&facts, &memory);
+        let mut provenance = StoredProvenanceEvaluator::new(&facts);
         provenance
             .analyze(None, &Decoder, &|_| None, &mut || Ok(()))
             .expect("provenance domain");
@@ -547,7 +495,6 @@ fn distinct_loads_at_a_join_preserve_the_same_word() {
             }]
         );
     }
-    assert_eq!(memory.used(), 0);
 }
 
 #[test]
@@ -612,7 +559,6 @@ fn provenance_work_counts_instruction_visits_and_checks_cancellation_between_the
 
 #[test]
 fn a_word_and_a_forced_bit_at_a_join_remain_unknown_while_other_bits_are_kept() {
-    let memory = WorkingMemory::new(1 << 20).expect("memory");
     let mut records = Vec::new();
     for (site, byte) in [
         (0, 3),
@@ -675,8 +621,8 @@ fn a_word_and_a_forced_bit_at_a_join_remain_unknown_while_other_bits_are_kept() 
             relocation: None,
         });
     }
-    let facts = Facts::new(&records, &memory, &mut || Ok(())).expect("facts");
-    let mut reads = ReadUsesEvaluator::new(&facts, &memory);
+    let facts = Facts::new(&records, &mut || Ok(())).expect("facts");
+    let mut reads = ReadUsesEvaluator::new(&facts);
     reads
         .analyze(
             None,
@@ -695,7 +641,7 @@ fn a_word_and_a_forced_bit_at_a_join_remain_unknown_while_other_bits_are_kept() 
             !forced
         );
     }
-    let mut provenance = StoredProvenanceEvaluator::new(&facts, &memory);
+    let mut provenance = StoredProvenanceEvaluator::new(&facts);
     provenance
         .analyze(None, &Decoder, &|_| None, &mut || Ok(()))
         .expect("provenance");
@@ -734,11 +680,10 @@ fn a_word_and_a_forced_bit_at_a_join_remain_unknown_while_other_bits_are_kept() 
 
 #[test]
 fn audit_stack_collection_preserves_live_maps_and_shared_roots() {
-    let memory = WorkingMemory::new(4 << 20).unwrap();
     {
         let records = graph(2);
-        let facts = Facts::new(&records, &memory, &mut || Ok(())).unwrap();
-        let mut reads = FlowEngine::<Reads>::new(&facts, &memory);
+        let facts = Facts::new(&records, &mut || Ok(())).unwrap();
+        let mut reads = FlowEngine::<Reads>::new(&facts);
         reads
             .prepare(&Decoder, &mut |_, _, _| Ok(false), &mut || Ok(()))
             .unwrap();
@@ -808,5 +753,4 @@ fn audit_stack_collection_preserves_live_maps_and_shared_roots() {
             "unknown overwrites erase an earlier tracked byte"
         );
     }
-    assert_eq!(memory.used(), 0);
 }

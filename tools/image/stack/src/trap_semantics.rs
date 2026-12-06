@@ -72,7 +72,6 @@ pub fn prove_traps(
     unknown: &Analysis,
     entries: &[(u32, Option<u32>)],
     call_behavior: &dyn CallBehavior,
-    keep: &mut Ledger<'_>,
     control: &mut dyn RunControl,
 ) -> Result<TrapFact> {
     if unknown.traps != TrapSemantics::Unknown {
@@ -107,7 +106,7 @@ pub fn prove_traps(
             });
             return Ok(fact);
         };
-        keep.push(&mut fact.entries, (hart, entry), control)?;
+        fact.entries.push((hart, entry));
         if !unknown.functions.contains_key(&entry.handler) {
             fact.failure = Some(TrapFailure::Returns {
                 hart,
@@ -117,22 +116,14 @@ pub fn prove_traps(
         }
         // Check the conservative swept bound as well as the strict reachable
         // graph: trap returns and CSR writes must never justify noreturn.
-        if !unknown
-            .bound(
-                entry.handler,
-                &mut Ledger::new(keep.memory(), control)?,
-                control,
-            )?
-            .level_drops
-            .is_empty()
-        {
+        if !unknown.bound(entry.handler)?.level_drops.is_empty() {
             fact.failure = Some(TrapFailure::LevelDrop {
                 hart,
                 handler: entry.handler,
             });
             return Ok(fact);
         }
-        if !non_returning(image, entry.handler, call_behavior, keep.memory(), control)? {
+        if !non_returning(image, entry.handler, call_behavior, control)? {
             fact.failure = Some(TrapFailure::Returns {
                 hart,
                 handler: entry.handler,
@@ -144,15 +135,14 @@ pub fn prove_traps(
     Ok(fact)
 }
 
-struct Exits<'l, 'm> {
+struct Exits {
     closed: bool,
     returned: bool,
     tails: Vec<u32>,
     refinements: Vec<KnownJump>,
     extent: CodeRange,
-    ledger: &'l mut Ledger<'m>,
 }
-impl FunctionSink for Exits<'_, '_> {
+impl FunctionSink for Exits {
     fn record(&mut self, record: &FunctionRecord, control: &mut dyn RunControl) -> Result<()> {
         self.closed &= closes_local_graph(record);
         match record {
@@ -164,8 +154,7 @@ impl FunctionSink for Exits<'_, '_> {
                 let mut targets = Vec::new();
                 match target {
                     AbstractValue::ImageAddress { address } => {
-                        self.ledger
-                            .push(&mut targets, u64::from(*address), control)?
+                        targets.push(u64::from(*address));
                     }
                     AbstractValue::Alternatives { values } => {
                         for value in values.values() {
@@ -173,8 +162,7 @@ impl FunctionSink for Exits<'_, '_> {
                             let ValueAlternative::ImageAddress { address } = value else {
                                 return Ok(());
                             };
-                            self.ledger
-                                .push(&mut targets, u64::from(*address), control)?;
+                            targets.push(u64::from(*address));
                         }
                     }
                     _ => return Ok(()),
@@ -186,14 +174,10 @@ impl FunctionSink for Exits<'_, '_> {
                 {
                     targets.sort_unstable();
                     targets.dedup();
-                    self.ledger.push(
-                        &mut self.refinements,
-                        KnownJump {
-                            site: *offset,
-                            targets,
-                        },
-                        control,
-                    )?;
+                    self.refinements.push(KnownJump {
+                        site: *offset,
+                        targets,
+                    });
                 }
             }
             FunctionRecord::Edge {
@@ -210,7 +194,7 @@ impl FunctionSink for Exits<'_, '_> {
                 external: true,
                 ..
             } => {
-                self.ledger.push(&mut self.tails, *target as u32, control)?;
+                self.tails.push(*target as u32);
             }
             FunctionRecord::SemanticGap {
                 reason: SemanticGapReason::UnexpandedControlFlow,
@@ -229,13 +213,11 @@ fn non_returning(
     image: &ImageFacts<'_>,
     root: u32,
     behavior: &dyn CallBehavior,
-    memory: &WorkingMemory,
     control: &mut dyn RunControl,
 ) -> Result<bool> {
-    let mut work = Ledger::new(memory, control)?;
     let mut pending = Vec::new();
     let mut graphs = BTreeMap::new();
-    work.push(&mut pending, root, control)?;
+    pending.push(root);
     while let Some(address) = pending.pop() {
         control.checkpoint(1)?;
         if graphs.contains_key(&address) {
@@ -266,7 +248,6 @@ fn non_returning(
             tails: Vec::new(),
             refinements: Vec::new(),
             extent,
-            ledger: &mut work,
         };
         inspect_function_as(
             image,
@@ -276,7 +257,6 @@ fn non_returning(
             &[],
             &RiscvDecoder,
             TrapSemantics::Unknown,
-            memory,
             control,
             &mut exits,
         )?;
@@ -291,7 +271,6 @@ fn non_returning(
                 tails: Vec::new(),
                 refinements: Vec::new(),
                 extent,
-                ledger: &mut work,
             };
             inspect_function_as(
                 image,
@@ -301,7 +280,6 @@ fn non_returning(
                 &refinements,
                 &RiscvDecoder,
                 TrapSemantics::Unknown,
-                memory,
                 control,
                 &mut exits,
             )?;
@@ -315,10 +293,10 @@ fn non_returning(
         let tails = exits.tails;
         for &tail in &tails {
             if !behavior.noreturn(Callee::Address(tail)) {
-                work.push(&mut pending, tail, control)?;
+                pending.push(tail);
             }
         }
-        work.insert(&mut graphs, address, (), control)?;
+        graphs.insert(address, ());
     }
     // Every explored graph has no return, no unknown exit and only edges to
     // other such graphs or admitted noreturn callees. Cycles are infinite.

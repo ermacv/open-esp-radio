@@ -42,6 +42,7 @@ pub mod ending;
 pub mod foreground;
 pub mod grace;
 mod group;
+pub mod heap;
 #[allow(
     unsafe_code,
     reason = "adopts the socket descriptor systemd passes and clears its variables"

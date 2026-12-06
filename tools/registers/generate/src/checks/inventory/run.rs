@@ -12,9 +12,7 @@ use oer_tools_analysis_blobray_application::{
 };
 use oer_tools_analysis_blobray_domain::ImageRegion;
 use oer_tools_analysis_riscv_lift::RiscvDecoder;
-use oer_tools_analysis_riscv_model::{
-    AnalysisResources, AnalysisUsage, CallAbi, Error, ErrorCode, WorkingMemory,
-};
+use oer_tools_analysis_riscv_model::{AnalysisResources, AnalysisUsage, CallAbi, Error, ErrorCode};
 use oer_tools_repository_checkout::Checkout;
 use std::{
     collections::BTreeSet,
@@ -84,7 +82,6 @@ fn accesses(
         .collect();
     let profile = inventory::uses::PROFILE;
     let limits = profile.limits();
-    let memory = WorkingMemory::new(limits.working_memory_bytes)?;
     let mut control = Limits::new(limits.work_units);
     let mut check =
         inventory::uses::Accumulator::new(chip, inputs, assumptions, regions, declared, arrays)?;
@@ -93,7 +90,6 @@ fn accesses(
         assumptions,
         &ranges,
         &RiscvDecoder,
-        &memory,
         &mut control,
         &mut |record, _| {
             check
@@ -106,7 +102,6 @@ fn accesses(
         limits,
         AnalysisUsage {
             work_units: control.used(),
-            peak_admitted_bytes: memory.peak(),
         },
         limited,
     );

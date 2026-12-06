@@ -109,14 +109,12 @@ impl Locations {
     pub(super) fn read_aliases(
         &mut self,
         image: &ImageFacts<'_>,
-        keep: &mut Ledger<'_>,
         control: &mut dyn RunControl,
     ) -> Result<()> {
         let identity = || std::array::from_fn::<_, 32, _>(|register| 1_u32 << register);
         for function in image.functions() {
             let code = crate::image::function_bytes(image.file(), function)?;
             let mut merges = BTreeSet::new();
-            let mut scratch = Ledger::new(keep.memory(), control)?;
             let mut at = 0;
             let mut unsupported_jump = None;
             while let Some(bytes) = code.get(at..) {
@@ -141,12 +139,10 @@ impl Locations {
                                 u64::from(target) < u64::from(f.address) + u64::from(f.size)
                             })
                             .map_or(function.section, |f| f.section);
-                        keep.add(&mut self.entries, (target_section, target), control)?;
-                        scratch.add(
-                            &mut merges,
+                        self.entries.insert((target_section, target));
+                        merges.insert(
                             (function.address + at as u32).wrapping_add(displacement as u32),
-                            control,
-                        )?;
+                        );
                     }
                     InstructionFlow::Indirect { link: false, .. } => {
                         unsupported_jump = Some(function.address + at as u32)
@@ -158,12 +154,8 @@ impl Locations {
             // An unknown intra-function jump may give a later block an
             // unseen predecessor; no alias deduction is made in this case.
             if let Some(site) = unsupported_jump {
-                keep.insert(
-                    &mut self.unclosed,
-                    (function.section, function.address),
-                    site,
-                    control,
-                )?;
+                self.unclosed
+                    .insert((function.section, function.address), site);
                 continue;
             }
             let mut aliases = identity();
@@ -182,7 +174,7 @@ impl Locations {
                     && let Some(group) = aliases.get(base as usize).copied()
                     && group.count_ones() > 1
                 {
-                    keep.insert(&mut self.aliases, (pc, base), group, control)?;
+                    self.aliases.insert((pc, base), group);
                 }
                 let copied = match op {
                     SemanticOp::Integer {

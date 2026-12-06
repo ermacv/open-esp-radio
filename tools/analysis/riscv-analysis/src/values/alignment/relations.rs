@@ -4,7 +4,7 @@
 use super::*;
 
 #[allow(clippy::too_many_arguments)]
-pub(in crate::values) fn analyze<'m>(
+pub(in crate::values) fn analyze(
     bounds: &[Bound],
     closed_graph: bool,
     input: &FunctionInput<'_>,
@@ -13,23 +13,17 @@ pub(in crate::values) fn analyze<'m>(
     operations: &[Operation],
     states: &[Option<State>],
     isa: &dyn FunctionSemantics,
-    symbols: &mut Symbols<'_>,
+    symbols: &mut Symbols,
     abi: Option<CallAbi>,
-    memory: &'m WorkingMemory,
     c: &mut dyn RunControl,
-) -> Result<RecordBuffer<'m>> {
-    let mut records = RecordBuffer::new(memory);
+) -> Result<Vec<FunctionRecord>> {
+    let mut records = Vec::new();
     if bounds.is_empty() || !closed_graph {
         return Ok(records);
     }
     let Ok(entry) = nodes.binary_search_by_key(&input.extent.start, |n| n.offset) else {
         return Ok(records);
     };
-    let _workspace = memory.reserve(
-        (nodes.len() * (std::mem::size_of::<Option<u32>>() + std::mem::size_of::<usize>() + 1))
-            as u64,
-        c.position(),
-    )?;
     let mut facts = reserve_vec::<Option<u32>>(nodes.len())?;
     let mut queued = reserve_vec::<bool>(nodes.len())?;
     let mut queue = VecDeque::new();
@@ -183,7 +177,7 @@ fn transfer_equality(
     nodes: &[Node],
     operations: &[Operation],
     states: &[Option<State>],
-    symbols: &mut Symbols<'_>,
+    symbols: &mut Symbols,
     abi: Option<CallAbi>,
     c: &mut dyn RunControl,
 ) -> Result<u32> {
@@ -230,7 +224,7 @@ fn edge_equality(
     operations: &[Operation],
     states: &[Option<State>],
     isa: &dyn FunctionSemantics,
-    symbols: &Symbols<'_>,
+    symbols: &Symbols,
     c: &mut dyn RunControl,
 ) -> Result<(u32, AlignmentValueOrigin)> {
     c.checkpoint(1)?;
@@ -304,36 +298,30 @@ fn edge_equality(
 
 #[allow(clippy::too_many_arguments)]
 fn emit(
-    records: &mut RecordBuffer<'_>,
+    records: &mut Vec<FunctionRecord>,
     bits: u32,
     point: ValuePoint,
     origin: AlignmentValueOrigin,
     bound: &Bound,
     aligned: Value,
     input: &FunctionInput<'_>,
-    symbols: &Symbols<'_>,
+    symbols: &Symbols,
     c: &mut dyn RunControl,
 ) -> Result<()> {
     for register in 1..32 {
         if bits & (1u32 << register) != 0 {
             c.checkpoint(1)?;
-            let _payload = symbols
-                .memory
-                .reserve(std::mem::size_of::<AlignedValue>() as u64, c.position())?;
-            records.push(
-                FunctionRecord::AlignedValue {
-                    fact: Box::new(AlignedValue {
-                        owner: input.extent.start,
-                        point,
-                        register,
-                        initial: public(bound.initial, input, &symbols.sets),
-                        value: public(aligned, input, &symbols.sets),
-                        proof: bound.proof,
-                        origin,
-                    }),
-                },
-                c.position(),
-            )?;
+            records.push(FunctionRecord::AlignedValue {
+                fact: Box::new(AlignedValue {
+                    owner: input.extent.start,
+                    point,
+                    register,
+                    initial: public(bound.initial, input, &symbols.sets),
+                    value: public(aligned, input, &symbols.sets),
+                    proof: bound.proof,
+                    origin,
+                }),
+            });
         }
     }
     Ok(())

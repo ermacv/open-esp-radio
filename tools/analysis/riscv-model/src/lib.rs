@@ -1,4 +1,4 @@
-//! Shared identities, errors, run control and working memory, and the
+//! Shared identities, errors and run control, and the
 //! ISA-neutral function decoding and lifting contracts. No filesystem access.
 //!
 //! Executables are identified by the SHA-256 of their content. Physical
@@ -63,10 +63,6 @@ mod function;
 pub use function::*;
 mod resources;
 pub use resources::*;
-mod memory;
-pub use memory::*;
-mod ledger;
-pub use ledger::*;
 mod tables;
 pub use tables::*;
 mod resolutions;
@@ -75,8 +71,6 @@ mod calls;
 pub use calls::*;
 mod semantics;
 pub use semantics::*;
-mod record_memory;
-pub use record_memory::*;
 mod image;
 pub use image::*;
 mod source;
@@ -112,8 +106,6 @@ pub enum ErrorCode {
 pub struct Error {
     pub code: ErrorCode,
     pub message: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub memory: Option<MemoryFailure>,
 }
 
 impl Error {
@@ -121,7 +113,6 @@ impl Error {
         Self {
             code,
             message: message.into(),
-            memory: None,
         }
     }
 }

@@ -16,7 +16,7 @@ fn marked_image() -> Vec<u8> {
 /// The task polls of `elf`, which links the executor's waker or not.
 fn task_polls(elf: &[u8], analysis: &Analysis, executor: bool) -> Result<Resolutions> {
     let (dwarf, _) = debug(elf);
-    task_poll_resolutions(analysis, &dwarf, executor, &mut ledger(), &mut || Ok(()))
+    task_poll_resolutions(analysis, &dwarf, executor, &mut || Ok(()))
 }
 
 /// The addresses of the functions `elf` names `boundary::<…>`.
@@ -62,9 +62,7 @@ fn the_direct_task_polls_are_the_cut_and_their_bound_assumes_nothing() {
         .symbol("_start")
         .unwrap()
         .address as u32;
-    let bound = analysis
-        .bound_with(root, &resolutions, &mut ledger(), &mut || Ok(()))
-        .unwrap();
+    let bound = analysis.bound_with(root, &resolutions).unwrap();
     assert!(bound.bytes.is_some(), "{bound:?}");
     assert!(bound.unresolved.is_empty());
     assert!(bound.assumptions.is_empty(), "{:?}", bound.assumptions);
@@ -73,9 +71,7 @@ fn the_direct_task_polls_are_the_cut_and_their_bound_assumes_nothing() {
     }
 
     // The executor's own code ends at the polls.
-    let strict = analysis
-        .reached_cut(root, &resolutions, &sites, &mut ledger(), &mut || Ok(()))
-        .unwrap();
+    let strict = analysis.reached_cut(root, &resolutions, &sites).unwrap();
     assert!(strict.is_disjoint(&polls), "{strict:?}");
     assert!(strict.contains(&root));
 }

@@ -44,18 +44,14 @@ impl ByteSource for SourceRange<'_> {
     }
 }
 
-pub fn read_scratch<'a>(
-    source: &dyn ByteSource,
-    memory: &'a WorkingMemory,
-    control: &mut dyn RunControl,
-) -> Result<ScratchBytes<'a>> {
+pub fn read_scratch(source: &dyn ByteSource, control: &mut dyn RunControl) -> Result<Vec<u8>> {
     let length = usize::try_from(source.len()).map_err(|_| {
         Error::new(
             ErrorCode::ResourceLimited,
             "payload length exceeds host address space",
         )
     })?;
-    let mut bytes = memory.bytes(length, control.position())?;
+    let mut bytes = vec![0; length];
     source.read_at(0, &mut bytes, control)?;
     Ok(bytes)
 }

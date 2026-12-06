@@ -964,8 +964,11 @@ fn receive_start(channel: &OwnedFd) -> Result<Start, Unstarted> {
 
 /// Start the child as the leader of its group, with the streams the start
 /// carried and no other descriptor of the stub: every descriptor the stub
-/// holds but these is close-on-exec.
+/// holds but these is close-on-exec. The child's soft `RLIMIT_DATA` is the
+/// hard limit ([`crate::heap`]).
 fn launch(program: &OsStr, args: &[OsString], start: Start) -> std::io::Result<Group> {
+    // The program runs without the tool's heap limit.
+    crate::heap::lift()?;
     let stream = |descriptor: Option<OwnedFd>| descriptor.map_or_else(Stdio::null, Stdio::from);
     let mut command = std::process::Command::new(program);
     command

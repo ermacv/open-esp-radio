@@ -6,7 +6,6 @@ use oer_tools_analysis_riscv_decode::{
     Access, AccessKind, Base, Csr, Direction, Extensions, Instruction, Memory, Reg, Register,
     Stack, StackAccess, decode, list_registers,
 };
-use oer_tools_analysis_riscv_model::Ledger;
 use oer_tools_analysis_riscv_model::*;
 use oer_tools_analysis_riscv_program::facts::ImageFacts;
 use std::collections::BTreeSet;
@@ -224,14 +223,8 @@ fn fact(
 }
 
 /// The direct branch and jump targets inside the function: where paths merge,
-/// so no register fact survives. The set is admitted in `ledger`.
-fn merges(
-    bytes: &[u8],
-    start: u32,
-    end: u32,
-    ledger: &mut Ledger<'_>,
-    control: &mut dyn RunControl,
-) -> Result<BTreeSet<u32>> {
+/// so no register fact survives.
+fn merges(bytes: &[u8], start: u32, end: u32) -> BTreeSet<u32> {
     let mut targets = BTreeSet::new();
     let mut offset = 0usize;
     while offset < bytes.len() {
@@ -265,11 +258,11 @@ fn merges(
             && target >= start
             && target < end
         {
-            ledger.add(&mut targets, target, control)?;
+            targets.insert(target);
         }
         offset += length;
     }
-    Ok(targets)
+    targets
 }
 
 /// The fact an index takes on the fall-through path of a bounds check:
@@ -399,7 +392,6 @@ fn realignment(instruction: &Instruction) -> Option<u64> {
 pub(crate) fn transfers(
     image: &ImageFacts<'_>,
     function: &Function,
-    ledger: &mut Ledger<'_>,
     control: &mut dyn RunControl,
 ) -> Result<Swept> {
     let bytes = function_bytes(image.file(), function)?;
@@ -411,7 +403,7 @@ pub(crate) fn transfers(
     let mut offset = 0usize;
     let mut previous: Option<(Reg, u32)> = None;
     let mut writes = [None::<Write>; 32];
-    let merges = merges(bytes, start, end, ledger, control)?;
+    let merges = merges(bytes, start, end);
     let mut facts = [None::<Fact>; 32];
     let mut loads = [None::<Load>; 32];
     let mut level_drops = Vec::new();
@@ -436,9 +428,9 @@ pub(crate) fn transfers(
                     .get(offset..offset + 4)
                     .map(|word| u32::from_le_bytes(word.try_into().expect("4 bytes")));
                 match word.and_then(LevelDrop::of_word) {
-                    Some(drop) => ledger.push(&mut level_drops, (pc, drop), control)?,
+                    Some(drop) => level_drops.push((pc, drop)),
                     None if word.is_some_and(|word| NO_TRANSFER.contains(&word)) => {}
-                    None => ledger.push(&mut undecoded, pc, control)?,
+                    None => undecoded.push(pc),
                 }
                 // Past an instruction longer than 32 bits nothing is read: its
                 // hole, recorded above, stands for the rest of the function.
@@ -455,7 +447,7 @@ pub(crate) fn transfers(
         if let Instruction::Zicsr(access) = instruction
             && let Some(drop) = LevelDrop::of_csr(access)
         {
-            ledger.push(&mut level_drops, (pc, drop), control)?;
+            level_drops.push((pc, drop));
         }
         if matches!(
             instruction,
@@ -465,7 +457,7 @@ pub(crate) fn transfers(
                     ..
                 })
         ) {
-            ledger.push(&mut float_sites, pc, control)?;
+            float_sites.push(pc);
         }
         if let Some(slack) = realignment(&instruction) {
             realigned = realigned.max(slack);
@@ -473,7 +465,7 @@ pub(crate) fn transfers(
         if let Instruction::I(Base::Jal { dest: Reg::T0, .. } | Base::Jalr { dest: Reg::T0, .. }) =
             instruction
         {
-            ledger.push(&mut alternate_links, pc, control)?;
+            alternate_links.push(pc);
         }
         let resolved = |target: u32, kind| Transfer {
             site: pc,
@@ -494,11 +486,7 @@ pub(crate) fn transfers(
             ) => {
                 let target = pc.wrapping_add(offset.as_u32());
                 if outside(target) {
-                    ledger.push(
-                        &mut transfers,
-                        resolved(target, TransferKind::Tail),
-                        control,
-                    )?;
+                    transfers.push(resolved(target, TransferKind::Tail));
                 }
             }
             Instruction::I(Base::Jal {
@@ -507,17 +495,9 @@ pub(crate) fn transfers(
             }) => {
                 let target = pc.wrapping_add(displacement.as_u32());
                 if matches!(dest, Reg::RA | Reg::T0) {
-                    ledger.push(
-                        &mut transfers,
-                        resolved(target, TransferKind::Call),
-                        control,
-                    )?;
+                    transfers.push(resolved(target, TransferKind::Call));
                 } else if outside(target) {
-                    ledger.push(
-                        &mut transfers,
-                        resolved(target, TransferKind::Tail),
-                        control,
-                    )?;
+                    transfers.push(resolved(target, TransferKind::Tail));
                 }
             }
             Instruction::I(Base::Jalr {
@@ -533,16 +513,12 @@ pub(crate) fn transfers(
                         base: TableBase::Address(table),
                         entries,
                     }) if displacement.as_i32() == 0 => {
-                        match crate::image::jump_table(image, table, ledger, control)? {
+                        match crate::image::jump_table(image, table, control)? {
                             Some(entries) => Some(entries),
                             None => match entries {
-                                Some(entries) => crate::image::words(
-                                    image,
-                                    table,
-                                    u64::from(entries),
-                                    ledger,
-                                    control,
-                                )?,
+                                Some(entries) => {
+                                    crate::image::words(image, table, u64::from(entries), control)?
+                                }
                                 None => None,
                             },
                         }
@@ -558,7 +534,7 @@ pub(crate) fn transfers(
                     Some((register, value)) if register == base => {
                         let target = value.wrapping_add(displacement.as_u32()) & !1;
                         if link || outside(target) {
-                            ledger.push(&mut transfers, resolved(target, kind), control)?;
+                            transfers.push(resolved(target, kind));
                         }
                     }
                     // `ret`: a return, not a transfer.
@@ -569,13 +545,13 @@ pub(crate) fn transfers(
                     // call, or a jump out of the function; the sweep
                     // already covers jumps inside it.
                     _ if dispatched.is_some() => {
-                        ledger.push(&mut tables, pc, control)?;
+                        tables.push(pc);
                         if !link {
                             let mut entries = Vec::new();
                             for &entry in dispatched.iter().flatten() {
-                                ledger.push(&mut entries, entry, control)?;
+                                entries.push(entry);
                             }
-                            ledger.push(&mut jumps, (pc, entries), control)?;
+                            jumps.push((pc, entries));
                         }
                         let mut targets = Vec::new();
                         // A Rust function pointer is never null: a zero
@@ -583,36 +559,32 @@ pub(crate) fn transfers(
                         for &word in dispatched.iter().flatten() {
                             let target = word & !1;
                             if word != 0 && (link || outside(target)) {
-                                ledger.push(&mut targets, target, control)?;
+                                targets.push(target);
                             }
                         }
                         targets.sort_unstable();
                         targets.dedup();
                         for target in targets {
-                            ledger.push(&mut transfers, resolved(target, kind), control)?;
+                            transfers.push(resolved(target, kind));
                         }
                     }
-                    _ => ledger.push(
-                        &mut transfers,
-                        Transfer {
-                            site: pc,
-                            target: None,
-                            kind,
-                            source: Some(match writes[base.get()] {
-                                Some(Write::Load { from_sp: true }) => TargetSource::StackSlot,
-                                Some(Write::Load { from_sp: false }) => TargetSource::Memory,
-                                _ => TargetSource::Register,
-                            }),
-                            table: match facts[base.get()] {
-                                Some(Fact::TableEntry { base, .. }) => Some(base),
-                                _ => None,
-                            },
-                            load: (displacement.as_i32() == 0)
-                                .then_some(loads[base.get()])
-                                .flatten(),
+                    _ => transfers.push(Transfer {
+                        site: pc,
+                        target: None,
+                        kind,
+                        source: Some(match writes[base.get()] {
+                            Some(Write::Load { from_sp: true }) => TargetSource::StackSlot,
+                            Some(Write::Load { from_sp: false }) => TargetSource::Memory,
+                            _ => TargetSource::Register,
+                        }),
+                        table: match facts[base.get()] {
+                            Some(Fact::TableEntry { base, .. }) => Some(base),
+                            _ => None,
                         },
-                        control,
-                    )?,
+                        load: (displacement.as_i32() == 0)
+                            .then_some(loads[base.get()])
+                            .flatten(),
+                    }),
                 }
             }
             // cm.popret and cm.popretz return through ra.

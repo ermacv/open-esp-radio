@@ -5,14 +5,13 @@ const TEXT: u32 = 1;
 /// The review reproducer: neither source's entry zero is the smallest target.
 struct TwoTables;
 impl TableEntries for TwoTables {
-    fn entries<'m>(
+    fn entries(
         &self,
         base: &AbstractValue,
         count: Option<u32>,
         section: u32,
-        memory: &'m WorkingMemory,
-        c: &mut dyn RunControl,
-    ) -> Result<Option<TableWords<'m>>> {
+        _: &mut dyn RunControl,
+    ) -> Result<Option<TableWords>> {
         let AbstractValue::Symbol { symbol, addend } = base else {
             return Ok(None);
         };
@@ -24,11 +23,9 @@ impl TableEntries for TwoTables {
             12 => vec![0x38, 0x30, 0x20],
             _ => return Ok(None),
         };
-        let reserved = memory.reserve(24, c.position())?;
         Ok(Some(TableWords {
             source: TableSource::Bound,
             entries,
-            reserved,
         }))
     }
 }
@@ -51,7 +48,7 @@ fn a_union_is_a_target_set_without_an_entry_index_mapping() {
             };
         }
     }
-    let found = jump_tables(&records, TEXT, EXTENT, &TwoTables, memory(), &mut || Ok(())).unwrap();
+    let found = jump_tables(&records, TEXT, EXTENT, &TwoTables, &mut || Ok(())).unwrap();
     assert_eq!(
         found.tables,
         [JumpDispatch::TargetSet {
@@ -85,15 +82,7 @@ fn a_union_is_a_target_set_without_an_entry_index_mapping() {
 
 #[test]
 fn a_single_table_keeps_original_order_and_duplicate_entries() {
-    let found = jump_tables(
-        &records(true),
-        TEXT,
-        EXTENT,
-        &TwoTables,
-        memory(),
-        &mut || Ok(()),
-    )
-    .unwrap();
+    let found = jump_tables(&records(true), TEXT, EXTENT, &TwoTables, &mut || Ok(())).unwrap();
     assert_eq!(
         found.tables,
         [JumpDispatch::Table {
@@ -221,10 +210,6 @@ fn records(bounded: bool) -> Vec<FunctionRecord> {
     records
 }
 
-fn memory() -> &'static WorkingMemory {
-    Box::leak(Box::new(WorkingMemory::new(1 << 20).unwrap()))
-}
-
 /// A build whose `.Ltable` symbol holds `entries` words naming case labels
 /// at 0x20, 0x30, 0x20, … of `.text` (`last` for the last).
 struct Facts {
@@ -232,21 +217,19 @@ struct Facts {
 }
 
 impl TableEntries for Facts {
-    fn entries<'m>(
+    fn entries(
         &self,
         base: &AbstractValue,
         count: Option<u32>,
         section: u32,
-        memory: &'m WorkingMemory,
         control: &mut dyn RunControl,
-    ) -> Result<Option<TableWords<'m>>> {
+    ) -> Result<Option<TableWords>> {
         let (AbstractValue::Symbol { symbol, addend: 0 }, Some(count)) = (base, count) else {
             return Ok(None);
         };
         if *symbol != table_symbol() || section != TEXT {
             return Ok(None);
         }
-        let reserved = memory.reserve(u64::from(count) * 8, control.position())?;
         let mut entries = Vec::new();
         for &word in self.words.iter().take(count as usize) {
             control.checkpoint(1)?;
@@ -255,7 +238,6 @@ impl TableEntries for Facts {
         Ok(Some(TableWords {
             source: TableSource::Bound,
             entries,
-            reserved,
         }))
     }
 }
@@ -277,7 +259,7 @@ fn facts(entries: u64, last: u64) -> Facts {
 }
 
 fn run(records: &[FunctionRecord], facts: &Facts) -> Vec<JumpDispatch> {
-    jump_tables(records, TEXT, EXTENT, facts, memory(), &mut || Ok(()))
+    jump_tables(records, TEXT, EXTENT, facts, &mut || Ok(()))
         .unwrap()
         .tables
 }
@@ -391,7 +373,6 @@ fn the_recognizer_stops_when_the_work_budget_does() {
         TEXT,
         EXTENT,
         &facts(3, 0x38),
-        memory(),
         &mut exhausted,
     )
     .err()
@@ -442,24 +423,22 @@ fn an_unknown_index_proves_only_a_delimited_table_and_claims_no_case() {
     // the whole table, with no case value claimed.
     struct Delimited;
     impl TableEntries for Delimited {
-        fn entries<'m>(
+        fn entries(
             &self,
             _: &AbstractValue,
             count: Option<u32>,
             _: u32,
-            memory: &'m WorkingMemory,
             control: &mut dyn RunControl,
-        ) -> Result<Option<TableWords<'m>>> {
+        ) -> Result<Option<TableWords>> {
             assert_eq!(count, None);
             control.checkpoint(3)?;
             Ok(Some(TableWords {
                 source: TableSource::Labelled,
                 entries: vec![0x20, 0x30, 0x38],
-                reserved: memory.reserve(24, control.position())?,
             }))
         }
     }
-    let tables = jump_tables(&unknown, TEXT, EXTENT, &Delimited, memory(), &mut || Ok(()))
+    let tables = jump_tables(&unknown, TEXT, EXTENT, &Delimited, &mut || Ok(()))
         .unwrap()
         .tables;
     assert_eq!(
@@ -504,14 +483,13 @@ fn a_table_is_the_same_whatever_case_value_a_pass_shows() {
 struct AddressTables(Vec<(u32, TableSource, Vec<u64>)>);
 
 impl TableEntries for AddressTables {
-    fn entries<'m>(
+    fn entries(
         &self,
         base: &AbstractValue,
         count: Option<u32>,
         _: u32,
-        memory: &'m WorkingMemory,
         control: &mut dyn RunControl,
-    ) -> Result<Option<TableWords<'m>>> {
+    ) -> Result<Option<TableWords>> {
         let (AbstractValue::Constant { value: address } | AbstractValue::ImageAddress { address }) =
             base
         else {
@@ -530,7 +508,6 @@ impl TableEntries for AddressTables {
         Ok(Some(TableWords {
             source: *source,
             entries: words[..count].to_vec(),
-            reserved: memory.reserve(count as u64 * 8, control.position())?,
         }))
     }
 }
@@ -556,7 +533,7 @@ fn displaced_records(base: AbstractValue, d: i32, bounded: bool) -> Vec<Function
 }
 
 fn prove(records: &[FunctionRecord], facts: &dyn TableEntries) -> Vec<JumpDispatch> {
-    jump_tables(records, TEXT, EXTENT, facts, memory(), &mut || Ok(()))
+    jump_tables(records, TEXT, EXTENT, facts, &mut || Ok(()))
         .unwrap()
         .tables
 }

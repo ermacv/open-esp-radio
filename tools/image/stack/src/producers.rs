@@ -48,7 +48,6 @@ pub(crate) fn bases(
     function: &Function,
     loads: &BTreeMap<u32, Vec<Load>>,
     observation: &Observation,
-    work: &mut Ledger<'_>,
     control: &mut dyn RunControl,
 ) -> Result<BTreeMap<u32, LoadBase>> {
     let mut out = BTreeMap::new();
@@ -62,7 +61,6 @@ pub(crate) fn bases(
             continue;
         }
         let mut witnesses = Vec::new();
-        let mut local = Ledger::new(work.memory(), control)?;
         let mut seen = BTreeSet::new();
         let (mut pc, mut register) = (load.site, load.base);
         let barrier = loop {
@@ -70,7 +68,7 @@ pub(crate) fn bases(
             if pc == function.address {
                 break (pc, BaseBarrier::Entry);
             }
-            if !local.add(&mut seen, (pc, register), control)? {
+            if !seen.insert((pc, register)) {
                 break (pc, BaseBarrier::Cycle);
             }
             let Some(incoming) = observation.predecessors.get(&pc) else {
@@ -132,18 +130,9 @@ pub(crate) fn bases(
                 }
             }
             pc = *from;
-            work.push(
-                &mut witnesses,
-                RegisterWitness { site: pc, register },
-                control,
-            )?;
+            witnesses.push(RegisterWitness { site: pc, register });
         };
-        work.insert(
-            &mut out,
-            load.site,
-            LoadBase { witnesses, barrier },
-            control,
-        )?;
+        out.insert(load.site, LoadBase { witnesses, barrier });
     }
     Ok(out)
 }
@@ -161,7 +150,6 @@ pub(crate) fn loads(
     function: &Function,
     transfers: &[Transfer],
     observation: &Observation,
-    work: &mut Ledger<'_>,
     control: &mut dyn RunControl,
 ) -> Result<TargetLoads> {
     let mut out = TargetLoads::default();
@@ -187,15 +175,14 @@ pub(crate) fn loads(
         let Some((register, 0, _)) = decoded.flow.through_register() else {
             continue;
         };
-        let mut local = Ledger::new(work.memory(), control)?;
         let mut pending = Vec::new();
         let mut seen = BTreeSet::new();
         let mut producers = BTreeMap::new();
-        local.push(&mut pending, (transfer.site, register), control)?;
+        pending.push((transfer.site, register));
         let mut known = true;
         while let Some((pc, register)) = pending.pop() {
             control.checkpoint(1)?;
-            if !local.add(&mut seen, (pc, register), control)? {
+            if !seen.insert((pc, register)) {
                 continue;
             }
             if pc == function.address {
@@ -245,8 +232,7 @@ pub(crate) fn loads(
                             displacement,
                             ..
                         } => {
-                            local.insert(
-                                &mut producers,
+                            producers.insert(
                                 from,
                                 Load {
                                     site: from,
@@ -255,8 +241,7 @@ pub(crate) fn loads(
                                     offset: displacement,
                                     address: None,
                                 },
-                                control,
-                            )?;
+                            );
                         }
                         SemanticOp::Integer {
                             op: IntegerOp::Add,
@@ -264,7 +249,7 @@ pub(crate) fn loads(
                             right: Operand::Immediate(0),
                             ..
                         } => {
-                            local.push(&mut pending, (from, source), control)?;
+                            pending.push((from, source));
                         }
                         _ => {
                             known = false;
@@ -272,7 +257,7 @@ pub(crate) fn loads(
                         }
                     }
                 } else {
-                    local.push(&mut pending, (from, register), control)?;
+                    pending.push((from, register));
                 }
             }
             if !known {
@@ -282,14 +267,14 @@ pub(crate) fn loads(
         if known && !producers.is_empty() {
             let mut result = Vec::new();
             for producer in producers.into_values() {
-                work.push(&mut result, producer, control)?;
+                result.push(producer);
             }
             let loads = if open_exit {
                 &mut out.open_exit
             } else {
                 &mut out.closed
             };
-            work.insert(loads, transfer.site, result, control)?;
+            loads.insert(transfer.site, result);
         }
     }
     Ok(out)

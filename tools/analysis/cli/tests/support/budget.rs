@@ -1,7 +1,6 @@
 //! Each Blobray operation that takes a run control, run under a limit of
-//! work: what it answered or refused, and what it spent. The control, the
-//! working memory and the operations' signatures are this file's; the
-//! budget sweep (`tests/budget_sweep.rs`) names none of them.
+//! work: what it answered or refused, and what it spent. The control and
+//! the operations' signatures are this file's; the budget sweep (`tests/budget_sweep.rs`) names none of them.
 
 use std::num::NonZeroUsize;
 
@@ -17,7 +16,7 @@ use oer_tools_analysis_blobray_application::{
 use oer_tools_analysis_blobray_domain::{
     ArtifactInventory, DataRequest, ImageRegion, SectionRecord,
 };
-use oer_tools_analysis_riscv_model::{Error, ObjectId, WorkingMemory};
+use oer_tools_analysis_riscv_model::{Error, ObjectId};
 
 /// What one run of an operation ended with, and the work it spent.
 pub struct Ran<T> {
@@ -25,26 +24,10 @@ pub struct Ran<T> {
     pub spent: u64,
 }
 
-/// Working memory no fixture comes near: only work limits a sweep's run.
-const MEMORY: u64 = 1 << 30;
-
 /// `operation` run under `limit` units of work.
-fn ran<T>(
-    limit: u64,
-    operation: impl FnOnce(&WorkingMemory, &mut Limits) -> Result<T, Error>,
-) -> Ran<T> {
-    let memory = match WorkingMemory::new(MEMORY) {
-        Ok(memory) => memory,
-        // No working memory, no run: the sweep reads the refusal.
-        Err(answer) => {
-            return Ran {
-                answer: Err(answer),
-                spent: 0,
-            };
-        }
-    };
+fn ran<T>(limit: u64, operation: impl FnOnce(&mut Limits) -> Result<T, Error>) -> Ran<T> {
     let mut control = Limits::new(limit);
-    let answer = operation(&memory, &mut control);
+    let answer = operation(&mut control);
     Ran {
         answer,
         spent: control.used(),
@@ -56,21 +39,15 @@ const DECODER: &oer_tools_analysis_riscv_lift::RiscvDecoder =
     &oer_tools_analysis_riscv_lift::RiscvDecoder;
 
 pub fn inventory(executable: &Executable, limit: u64) -> Ran<ArtifactInventory> {
-    ran(limit, |memory, control| {
-        captured::inventory(executable, memory, control)
-    })
+    ran(limit, |control| captured::inventory(executable, control))
 }
 
 pub fn export(request: &DataRequest, executables: &[Executable], limit: u64) -> Ran<DataExport> {
-    ran(limit, |memory, control| {
-        data::export(request, executables, memory, control)
-    })
+    ran(limit, |control| data::export(request, executables, control))
 }
 
 pub fn image_symbols(executable: &Executable, limit: u64) -> Ran<Option<ImageFunctions>> {
-    ran(limit, |memory, control| {
-        symbols::image_symbols(executable, memory, control)
-    })
+    ran(limit, |control| symbols::image_symbols(executable, control))
 }
 
 pub fn string_sections(
@@ -78,8 +55,8 @@ pub fn string_sections(
     functions: &[String],
     limit: u64,
 ) -> Ran<StringSections> {
-    ran(limit, |memory, control| {
-        symbols::string_sections(executables, functions, memory, control)
+    ran(limit, |control| {
+        symbols::string_sections(executables, functions, control)
     })
 }
 
@@ -89,8 +66,8 @@ pub fn section_bytes(
     executables: &[Executable],
     limit: u64,
 ) -> Ran<Vec<u8>> {
-    ran(limit, |memory, control| {
-        symbols::section_bytes(object, section, executables, memory, control)
+    ran(limit, |control| {
+        symbols::section_bytes(object, section, executables, control)
     })
 }
 
@@ -100,14 +77,14 @@ pub fn string_rows(
     minimum: NonZeroUsize,
     limit: u64,
 ) -> Ran<Vec<StringRow>> {
-    ran(limit, |memory, control| {
-        symbols::string_rows(executables, member, minimum, memory, control)
+    ran(limit, |control| {
+        symbols::string_rows(executables, member, minimum, control)
     })
 }
 
 pub fn refuse_absent(inputs: &[Executable], options: &[Named], limit: u64) -> Ran<()> {
-    ran(limit, |memory, control| {
-        names::refuse_absent(inputs, options, memory, control)
+    ran(limit, |control| {
+        names::refuse_absent(inputs, options, control)
     })
 }
 
@@ -149,19 +126,13 @@ pub fn analyze_library(
     assumptions: Assumptions<'_>,
     limit: u64,
 ) -> Ran<(Vec<String>, String)> {
-    ran(limit, |memory, control| {
+    ran(limit, |control| {
         let mut outcomes = Vec::new();
-        let limited = library::analyze_library(
-            inputs,
-            assumptions,
-            DECODER,
-            memory,
-            control,
-            &mut |outcome, _| {
+        let limited =
+            library::analyze_library(inputs, assumptions, DECODER, control, &mut |outcome, _| {
                 outcomes.push(printed(&outcome));
                 Ok(())
-            },
-        )?;
+            })?;
         Ok((outcomes, format!("{limited:?}")))
     })
 }
@@ -173,14 +144,13 @@ pub fn register_accesses(
     ranges: &[ImageRegion],
     limit: u64,
 ) -> Ran<(Vec<String>, String)> {
-    ran(limit, |memory, control| {
+    ran(limit, |control| {
         let mut accesses = Vec::new();
         let summary = library::register_accesses(
             inputs,
             assumptions,
             ranges,
             DECODER,
-            memory,
             control,
             &mut |access, _| {
                 accesses.push(format!("{access:?}"));
@@ -198,7 +168,7 @@ pub fn field_accesses(
     width: Option<u8>,
     limit: u64,
 ) -> Ran<(Vec<String>, String)> {
-    ran(limit, |memory, control| {
+    ran(limit, |control| {
         let mut functions = Vec::new();
         let summary = library::field_accesses(
             inputs,
@@ -206,7 +176,6 @@ pub fn field_accesses(
             offset,
             width,
             DECODER,
-            memory,
             control,
             &mut |function, _| {
                 functions.push(format!("{function:?}"));
@@ -223,14 +192,13 @@ pub fn call_arguments(
     callees: &[String],
     limit: u64,
 ) -> Ran<(Vec<String>, String)> {
-    ran(limit, |memory, control| {
+    ran(limit, |control| {
         let mut functions = Vec::new();
         let summary = library::call_arguments(
             inputs,
             assumptions,
             callees,
             DECODER,
-            memory,
             control,
             &mut |function, _| {
                 functions.push(format!("{function:?}"));
@@ -247,14 +215,13 @@ pub fn callers(
     callees: &[String],
     limit: u64,
 ) -> Ran<(Vec<String>, String)> {
-    ran(limit, |memory, control| {
+    ran(limit, |control| {
         let mut callers = Vec::new();
         let summary = library::callers(
             inputs,
             assumptions,
             callees,
             DECODER,
-            memory,
             control,
             &mut |caller, _| {
                 callers.push(format!("{caller:?}"));
@@ -272,8 +239,8 @@ pub fn mmio_diff(
     ranges: &[ImageRegion],
     limit: u64,
 ) -> Ran<String> {
-    ran(limit, |memory, control| {
-        let diff = mmio_diff::mmio_diff(old, new, assumptions, ranges, DECODER, memory, control)?;
+    ran(limit, |control| {
+        let diff = mmio_diff::mmio_diff(old, new, assumptions, ranges, DECODER, control)?;
         Ok(format!("{diff:?}"))
     })
 }

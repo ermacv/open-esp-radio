@@ -1,8 +1,7 @@
 //! Value-domain operations for the shared instruction CFG interpreter.
 use super::*;
-use std::hash::Hash;
 
-pub(super) trait FlowValue: Copy + Default + Eq + Hash {
+pub(super) trait FlowValue: Copy + Default + Ord {
     fn constant(value: u32) -> Self;
 }
 impl FlowValue for usize {
@@ -13,20 +12,17 @@ impl FlowValue for usize {
 
 /// The graph, queue, stack offsets, ABI traversal and budgets belong to
 /// FlowEngine. A domain owns only cell contents and their observations.
-pub(super) trait Domain<'m>: Sized {
+pub(super) trait Domain: Sized {
     type Flow: FlowValue;
-    type Byte: Copy + Default + Eq + Hash;
+    type Byte: Copy + Default + Ord;
     const ALL_LOADS: bool = false;
     const RECOVER: bool = false;
     const EMIT: bool = true;
     const INSTRUCTION_WORK: bool = false;
-    fn prepare_sources(
-        _e: &mut FlowEngine<'_, '_, 'm, Self>,
-        _c: &mut dyn RunControl,
-    ) -> Result<()> {
+    fn prepare_sources(_e: &mut FlowEngine<'_, '_, Self>, _c: &mut dyn RunControl) -> Result<()> {
         Ok(())
     }
-    fn new(memory: &'m WorkingMemory) -> Self;
+    fn new() -> Self;
     fn entry_source(register: u8, summary: bool) -> bool {
         summary && (10..18).contains(&register)
     }
@@ -43,33 +39,33 @@ pub(super) trait Domain<'m>: Sized {
         known
     }
     fn join(
-        e: &mut FlowEngine<'_, '_, 'm, Self>,
+        e: &mut FlowEngine<'_, '_, Self>,
         a: Self::Flow,
         b: Self::Flow,
         c: &mut dyn RunControl,
     ) -> Result<Self::Flow>;
     fn binary(
-        e: &mut FlowEngine<'_, '_, 'm, Self>,
+        e: &mut FlowEngine<'_, '_, Self>,
         a: Self::Flow,
         b: Self::Flow,
         op: ReadFlowOp,
         c: &mut dyn RunControl,
     ) -> Result<Self::Flow>;
     fn integer(
-        e: &mut FlowEngine<'_, '_, 'm, Self>,
+        e: &mut FlowEngine<'_, '_, Self>,
         op: IntegerOp,
         a: ReadCell<Self::Flow>,
         b: ReadCell<Self::Flow>,
         c: &mut dyn RunControl,
     ) -> Result<Self::Flow>;
     fn map(
-        e: &mut FlowEngine<'_, '_, 'm, Self>,
+        e: &mut FlowEngine<'_, '_, Self>,
         flow: Self::Flow,
         mapping: impl Fn(usize) -> Option<usize>,
         c: &mut dyn RunControl,
     ) -> Result<Self::Flow>;
     fn seed(
-        e: &mut FlowEngine<'_, '_, 'm, Self>,
+        e: &mut FlowEngine<'_, '_, Self>,
         source: usize,
         width: u8,
         signed: bool,
@@ -77,7 +73,7 @@ pub(super) trait Domain<'m>: Sized {
         c: &mut dyn RunControl,
     ) -> Result<Self::Flow>;
     fn load(
-        e: &mut FlowEngine<'_, '_, 'm, Self>,
+        e: &mut FlowEngine<'_, '_, Self>,
         flow: Self::Flow,
         source: usize,
         width: u8,
@@ -91,7 +87,7 @@ pub(super) trait Domain<'m>: Sized {
     fn pack(cell: ReadCell<Self::Flow>) -> Self::Byte;
     fn unpack(byte: Self::Byte) -> ReadCell<Self::Flow>;
     fn call_mapping(
-        e: &mut FlowEngine<'_, '_, 'm, Self>,
+        e: &mut FlowEngine<'_, '_, Self>,
         result: Self::Flow,
         incoming: Self::Flow,
         mapping: &ReturnedArgument,
@@ -100,7 +96,7 @@ pub(super) trait Domain<'m>: Sized {
     ) -> Result<Self::Flow>;
     fn call_constants(_cell: &mut ReadCell<Self::Flow>, _summary: &CallSummary, _register: u8) {}
     fn sink(
-        _e: &mut FlowEngine<'_, '_, 'm, Self>,
+        _e: &mut FlowEngine<'_, '_, Self>,
         _flow: Self::Flow,
         _outputs: u32,
         _sink: ReadSink,
@@ -109,7 +105,7 @@ pub(super) trait Domain<'m>: Sized {
         Ok(())
     }
     fn limit(
-        _e: &mut FlowEngine<'_, '_, 'm, Self>,
+        _e: &mut FlowEngine<'_, '_, Self>,
         _flow: Self::Flow,
         _reason: ReadLimitKind,
         _c: &mut dyn RunControl,
@@ -117,7 +113,7 @@ pub(super) trait Domain<'m>: Sized {
         Ok(())
     }
     fn source_limit(
-        _e: &mut FlowEngine<'_, '_, 'm, Self>,
+        _e: &mut FlowEngine<'_, '_, Self>,
         _source: usize,
         _bits: u32,
         _limit: ReadLimitKind,
@@ -125,7 +121,7 @@ pub(super) trait Domain<'m>: Sized {
         Ok(())
     }
     fn store(
-        _e: &mut FlowEngine<'_, '_, 'm, Self>,
+        _e: &mut FlowEngine<'_, '_, Self>,
         _flow: Self::Flow,
         _outputs: u32,
         _instruction: ReadInstruction<'_>,
@@ -136,7 +132,7 @@ pub(super) trait Domain<'m>: Sized {
         Ok(())
     }
     fn consume_argument(
-        _e: &mut FlowEngine<'_, '_, 'm, Self>,
+        _e: &mut FlowEngine<'_, '_, Self>,
         _flow: Self::Flow,
         _consumed: ArgumentConsumption,
         _site: u64,
@@ -146,7 +142,7 @@ pub(super) trait Domain<'m>: Sized {
         Ok(())
     }
     fn narrow(
-        _e: &mut FlowEngine<'_, '_, 'm, Self>,
+        _e: &mut FlowEngine<'_, '_, Self>,
         _flow: Self::Flow,
         _outputs: u32,
         _from_may: bool,
@@ -155,7 +151,7 @@ pub(super) trait Domain<'m>: Sized {
         Ok(())
     }
     fn return_value(
-        _e: &mut FlowEngine<'_, '_, 'm, Self>,
+        _e: &mut FlowEngine<'_, '_, Self>,
         _flow: Self::Flow,
         _register: u8,
         _c: &mut dyn RunControl,
@@ -166,23 +162,23 @@ pub(super) trait Domain<'m>: Sized {
 
 /// The #317 dependency domain. Source selection, interning, transfer functions
 /// and every checkpoint retain their original semantics and work cost.
-pub(super) struct Reads<'m> {
-    pub(super) flows: ReadSets<'m, ReadDependency>,
-    pub(super) events: AdmittedVec<'m, ReadEvent>,
-    pub(super) returned: AdmittedVec<'m, arguments::ReturnedDependency>,
+pub(super) struct Reads {
+    pub(super) flows: ReadSets<ReadDependency>,
+    pub(super) events: Vec<ReadEvent>,
+    pub(super) returned: Vec<arguments::ReturnedDependency>,
 }
-impl<'m> Domain<'m> for Reads<'m> {
+impl Domain for Reads {
     type Flow = usize;
     type Byte = ReadCell<usize>;
-    fn new(memory: &'m WorkingMemory) -> Self {
+    fn new() -> Self {
         Self {
-            flows: ReadSets::new(memory),
-            events: AdmittedVec::new(memory),
-            returned: AdmittedVec::new(memory),
+            flows: ReadSets::new(),
+            events: Vec::new(),
+            returned: Vec::new(),
         }
     }
     fn join(
-        e: &mut FlowEngine<'_, '_, 'm, Self>,
+        e: &mut FlowEngine<'_, '_, Self>,
         a: usize,
         b: usize,
         c: &mut dyn RunControl,
@@ -190,7 +186,7 @@ impl<'m> Domain<'m> for Reads<'m> {
         e.read_join_flow(a, b, c)
     }
     fn binary(
-        e: &mut FlowEngine<'_, '_, 'm, Self>,
+        e: &mut FlowEngine<'_, '_, Self>,
         a: usize,
         b: usize,
         op: ReadFlowOp,
@@ -199,7 +195,7 @@ impl<'m> Domain<'m> for Reads<'m> {
         e.read_binary_flow(a, b, op, c)
     }
     fn integer(
-        e: &mut FlowEngine<'_, '_, 'm, Self>,
+        e: &mut FlowEngine<'_, '_, Self>,
         op: IntegerOp,
         a: ReadCell<usize>,
         b: ReadCell<usize>,
@@ -208,7 +204,7 @@ impl<'m> Domain<'m> for Reads<'m> {
         e.read_integer(op, a, b, c)
     }
     fn map(
-        e: &mut FlowEngine<'_, '_, 'm, Self>,
+        e: &mut FlowEngine<'_, '_, Self>,
         flow: usize,
         mapping: impl Fn(usize) -> Option<usize>,
         c: &mut dyn RunControl,
@@ -216,7 +212,7 @@ impl<'m> Domain<'m> for Reads<'m> {
         e.read_map_flow(flow, mapping, c)
     }
     fn seed(
-        e: &mut FlowEngine<'_, '_, 'm, Self>,
+        e: &mut FlowEngine<'_, '_, Self>,
         source: usize,
         width: u8,
         signed: bool,
@@ -232,7 +228,7 @@ impl<'m> Domain<'m> for Reads<'m> {
         byte
     }
     fn call_mapping(
-        e: &mut FlowEngine<'_, '_, 'm, Self>,
+        e: &mut FlowEngine<'_, '_, Self>,
         result: usize,
         incoming: usize,
         mapping: &ReturnedArgument,
@@ -242,7 +238,7 @@ impl<'m> Domain<'m> for Reads<'m> {
         e.read_call_mapping(result, incoming, mapping, c)
     }
     fn sink(
-        e: &mut FlowEngine<'_, '_, 'm, Self>,
+        e: &mut FlowEngine<'_, '_, Self>,
         flow: usize,
         outputs: u32,
         sink: ReadSink,
@@ -251,7 +247,7 @@ impl<'m> Domain<'m> for Reads<'m> {
         e.read_sink(flow, outputs, sink, c)
     }
     fn limit(
-        e: &mut FlowEngine<'_, '_, 'm, Self>,
+        e: &mut FlowEngine<'_, '_, Self>,
         flow: usize,
         reason: ReadLimitKind,
         c: &mut dyn RunControl,
@@ -259,7 +255,7 @@ impl<'m> Domain<'m> for Reads<'m> {
         e.read_limit(flow, reason, c)
     }
     fn source_limit(
-        e: &mut FlowEngine<'_, '_, 'm, Self>,
+        e: &mut FlowEngine<'_, '_, Self>,
         source: usize,
         bits: u32,
         limit: ReadLimitKind,
@@ -267,7 +263,7 @@ impl<'m> Domain<'m> for Reads<'m> {
         e.read_source_limit(source, bits, limit)
     }
     fn store(
-        e: &mut FlowEngine<'_, '_, 'm, Self>,
+        e: &mut FlowEngine<'_, '_, Self>,
         flow: usize,
         outputs: u32,
         instruction: ReadInstruction<'_>,
@@ -278,7 +274,7 @@ impl<'m> Domain<'m> for Reads<'m> {
         e.read_store(flow, outputs, instruction, kind, width, c)
     }
     fn consume_argument(
-        e: &mut FlowEngine<'_, '_, 'm, Self>,
+        e: &mut FlowEngine<'_, '_, Self>,
         flow: usize,
         consumed: ArgumentConsumption,
         site: u64,
@@ -288,7 +284,7 @@ impl<'m> Domain<'m> for Reads<'m> {
         e.read_consume_argument(flow, consumed, site, register, c)
     }
     fn narrow(
-        e: &mut FlowEngine<'_, '_, 'm, Self>,
+        e: &mut FlowEngine<'_, '_, Self>,
         flow: usize,
         outputs: u32,
         from_may: bool,
@@ -313,7 +309,7 @@ impl<'m> Domain<'m> for Reads<'m> {
         Ok(())
     }
     fn return_value(
-        e: &mut FlowEngine<'_, '_, 'm, Self>,
+        e: &mut FlowEngine<'_, '_, Self>,
         flow: usize,
         register: u8,
         c: &mut dyn RunControl,
@@ -322,7 +318,7 @@ impl<'m> Domain<'m> for Reads<'m> {
     }
 }
 
-impl<'f, 'a, 'm> FlowEngine<'f, 'a, 'm, Reads<'m>> {
+impl<'f, 'a> FlowEngine<'f, 'a, Reads> {
     fn read_join_flow(&mut self, a: usize, b: usize, c: &mut dyn RunControl) -> Result<usize> {
         if a == b || b == 0 {
             return Ok(a);
@@ -393,7 +389,7 @@ impl<'f, 'a, 'm> FlowEngine<'f, 'a, 'm, Reads<'m>> {
                 },
             };
             if dependency.active() {
-                self.domain.flows.scratch.push(dependency, c.position())?;
+                self.domain.flows.scratch.push(dependency);
             }
         }
         self.domain.flows.intern(c)
@@ -417,7 +413,7 @@ impl<'f, 'a, 'm> FlowEngine<'f, 'a, 'm, Reads<'m>> {
                 .ok_or_else(read_invariant)?
                 .wire(&mapping);
             if dependency.active() {
-                self.domain.flows.scratch.push(dependency, c.position())?;
+                self.domain.flows.scratch.push(dependency);
             }
         }
         self.domain.flows.intern(c)
@@ -439,7 +435,7 @@ impl<'f, 'a, 'm> FlowEngine<'f, 'a, 'm, Reads<'m>> {
                 *bits = 1 << (count - 1);
             }
         }
-        self.domain.flows.scratch.push(dependency, c.position())?;
+        self.domain.flows.scratch.push(dependency);
         self.domain.flows.intern(c)
     }
 
@@ -621,17 +617,14 @@ impl<'f, 'a, 'm> FlowEngine<'f, 'a, 'm, Reads<'m>> {
                 event = existing.next;
             }
             if !found {
-                self.domain.events.push(
-                    ReadEvent {
-                        usage: ReadUse {
-                            bits,
-                            sink: sink.clone(),
-                            precision,
-                        },
-                        next: head,
+                self.domain.events.push(ReadEvent {
+                    usage: ReadUse {
+                        bits,
+                        sink: sink.clone(),
+                        precision,
                     },
-                    c.position(),
-                )?;
+                    next: head,
+                });
                 self.sources
                     .get_mut(dependency.source)
                     .ok_or_else(read_invariant)?
@@ -826,13 +819,10 @@ impl<'f, 'a, 'm> FlowEngine<'f, 'a, 'm, Reads<'m>> {
             {
                 existing.dependency = existing.dependency.join(dependency);
             } else {
-                self.domain.returned.push(
-                    ReturnedDependency {
-                        register,
-                        dependency,
-                    },
-                    c.position(),
-                )?;
+                self.domain.returned.push(ReturnedDependency {
+                    register,
+                    dependency,
+                });
             }
         }
         Ok(())
@@ -873,7 +863,7 @@ impl<'f, 'a, 'm> FlowEngine<'f, 'a, 'm, Reads<'m>> {
                 }
             }
             if dependency.active() {
-                self.domain.flows.scratch.push(dependency, c.position())?;
+                self.domain.flows.scratch.push(dependency);
             }
         }
         let composed = self.domain.flows.intern(c)?;

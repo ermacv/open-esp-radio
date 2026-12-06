@@ -68,7 +68,7 @@ impl<'a> AddressUse<'a> {
     pub(super) fn new(
         file: &Elf<'a>,
         relocation: Relocation,
-        lookup: &FunctionLookup<'_, '_>,
+        lookup: &FunctionLookup<'_>,
         control: &mut dyn RunControl,
     ) -> Result<Self> {
         let symbol = match relocation.target {
@@ -111,23 +111,19 @@ impl<'a> AddressUse<'a> {
 }
 
 /// Prefix maxima bound overlap searches without a full function scan per use.
-pub(super) struct FunctionLookup<'f, 'm> {
+pub(super) struct FunctionLookup<'f> {
     functions: &'f [Function],
-    ends: AdmittedVec<'m, u64>,
+    ends: Vec<u64>,
 }
 
-impl<'f, 'm> FunctionLookup<'f, 'm> {
-    pub(super) fn new(
-        functions: &'f [Function],
-        memory: &'m WorkingMemory,
-        control: &mut dyn RunControl,
-    ) -> Result<Self> {
-        let mut ends = AdmittedVec::new(memory);
+impl<'f> FunctionLookup<'f> {
+    pub(super) fn new(functions: &'f [Function], control: &mut dyn RunControl) -> Result<Self> {
+        let mut ends = Vec::new();
         let mut end = 0;
         for function in functions {
             control.checkpoint(1)?;
             end = end.max(u64::from(function.address) + u64::from(function.size));
-            ends.push(end, control.position())?;
+            ends.push(end);
         }
         Ok(Self { functions, ends })
     }

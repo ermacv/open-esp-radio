@@ -75,8 +75,7 @@ classify diagnostic functions. Calls clear clobbered registers and keep
 callee-saved register dependencies. The expression DAG
 continues to supply addresses and the selected load sites.
 
-State sets and the work queue use admitted working memory and the caller's
-work checks. A function's dependency pass has an additional cap of
+State sets and the work queue charge the caller's work checks. A function's dependency pass has an additional cap of
 `max(100000, 512 * instruction_count)` work units, so a pathological CFG can
 report `work-limit` without exhausting the
 whole library operation. Known sinks take precedence over limits.
@@ -144,15 +143,17 @@ cargo build --profile tools -p oer-tools-analysis-cli --bin blobray
 cargo blobray --format json register-accesses --input lib=/path/to/lib.a --range 0x60000000:0x100000
 ```
 
-`--working-memory-mib` and `--max-work-units` bound each
-command cooperatively inside its process. CLI/JSON share the
+`--max-work-units` bounds each command cooperatively inside its
+process; the process's heap has a 4 GiB limit, at which Rust prints
+`memory allocation of N bytes failed` and aborts
+([resources](cli/reference/resources/README.md#the-heaps-limit)). CLI/JSON share the
 [application](blobray-application/README.md) operations. Register accesses are
 observations, separate from reviewed physical declarations.
 
 The analysis commands take their assumptions as flags, each off by default
 and recorded in the JSON document when given: `--abi`, `--call-summaries`,
 `--read-only`, `--pointer-chains` (follow pointers loaded from named or
-constant words, at a cost in working memory;
+constant words, at a cost in memory;
 [pointer chains](cli/reference/analysis/README.md#function-analysis-contract))
 and, on `register-accesses`, `--symbolic-stores` and `--analyze-named`
 (analyze the `--function` names alone instead of filtering the whole

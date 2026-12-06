@@ -65,14 +65,12 @@ impl FunctionSink for Records {
 
 fn capture(elf: &[u8]) -> Vec<FunctionRecord> {
     with_facts(elf, |facts| {
-        let memory = WorkingMemory::new(TEST_MEMORY)?;
         let mut records = Records::default();
         inspect_function(
             facts,
             &facts.functions()[0],
             &UnknownCallBehavior,
             oer_tools_analysis_riscv_analysis::ResearchOptions::default(),
-            &memory,
             &mut || Ok(()),
             &mut records,
         )?;
@@ -127,13 +125,7 @@ fn split_dispatch_unites_every_proved_base_and_closes_the_common_cfg() {
     );
     let analysis = analyze(&elf, &[], &[]).unwrap();
     assert!(analysis.functions[&TEXT].complete);
-    assert_eq!(
-        analysis
-            .bound(TEXT, &mut crate::tests::ledger(), &mut || Ok(()))
-            .unwrap()
-            .bytes,
-        Some(0)
-    );
+    assert_eq!(analysis.bound(TEXT).unwrap().bytes, Some(0));
 }
 
 #[test]
@@ -225,12 +217,10 @@ fn a_table_reachable_unimp_keeps_both_observers_open_at_unknown() {
             if *from == u64::from(TEXT + 56) && *target == u64::from(TEXT + 68)
     )));
     with_facts(&elf, |facts| {
-        let memory = WorkingMemory::new(TEST_MEMORY)?;
         let function = &facts.functions()[0];
-        let mut work = kept(&memory);
         // This split dispatch is discovered by DispatchTables, not the sweep.
         assert!(
-            sweep::transfers(facts, function, &mut work, &mut || Ok(()))?
+            sweep::transfers(facts, function, &mut || Ok(()))?
                 .jumps
                 .is_empty()
         );
@@ -245,10 +235,9 @@ fn a_table_reachable_unimp_keeps_both_observers_open_at_unknown() {
             facts,
             &UnknownCallBehavior,
             oer_tools_analysis_riscv_analysis::TrapSemantics::Unknown,
-            &memory,
             &mut || Ok(()),
             |observe, control| {
-                let observed = observe(function, &[], &tables, &mut work, control)?;
+                let observed = observe(function, &[], &tables, control)?;
                 assert!(!observed.closed_graph());
                 assert!(!observed.complete);
                 assert!(observed.predecessors[&(TEXT + 68)].contains(&(TEXT + 56)));
@@ -287,12 +276,10 @@ fn recognized(elf: &[u8]) -> (Vec<FunctionRecord>, Vec<JumpDispatch>) {
             FunctionInput, PreparedReferences, research_following_tables,
         };
         use oer_tools_analysis_riscv_model::NoSummaries;
-        let memory = WorkingMemory::new(TEST_MEMORY)?;
         let view = oer_tools_analysis_riscv_program::ProgramView::new(
             facts.bytes(),
             facts.file(),
             &[],
-            &memory,
             &mut || Ok(()),
         )?
         .map_err(crate::outside_profile)?;
@@ -320,7 +307,6 @@ fn recognized(elf: &[u8]) -> (Vec<FunctionRecord>, Vec<JumpDispatch>) {
                 section: function.section as u32,
             },
             &oer_tools_analysis_riscv_lift::StructuralRiscvDecoder,
-            &memory,
             &mut || Ok(()),
             &mut records,
             None,
@@ -356,11 +342,7 @@ fn the_displaced_state_dispatch_proves_a_table_and_closes_the_stack_graph() {
         }]
     );
     assert_eq!(
-        analyze(&elf, &[], &[])
-            .unwrap()
-            .bound(TEXT, &mut crate::tests::ledger(), &mut || Ok(()))
-            .unwrap()
-            .bytes,
+        analyze(&elf, &[], &[]).unwrap().bound(TEXT).unwrap().bytes,
         Some(0)
     );
 }

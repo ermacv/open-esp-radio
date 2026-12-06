@@ -1,5 +1,5 @@
 use super::*;
-use crate::tests::{every_pc_debug, fixture, ledger, typed_debug, with_facts};
+use crate::tests::{every_pc_debug, fixture, typed_debug, with_facts};
 use crate::{Analysis, StorageEvidence, UnknownUse};
 use oer_tools_analysis_elf::rv32::{self, Role};
 use oer_tools_analysis_riscv_model::{ErrorCode, UnknownCallBehavior};
@@ -33,23 +33,15 @@ fn with_audit_of(
     check: impl FnOnce(&ImageFacts<'_>, &Analysis, &FunctionPointerAudit<'_, '_>) -> Result<()>,
 ) {
     with_facts(elf, |image| {
-        let mut keep = ledger();
-        let analysis = crate::analyze(
-            image,
-            &[],
-            &[],
-            &UnknownCallBehavior,
-            &mut keep,
-            &mut || Ok(()),
-        )?;
-        let audit = audit_function_addresses(image, &analysis, types, &mut keep, &mut || Ok(()))?;
+        let analysis = crate::analyze(image, &[], &[], &UnknownCallBehavior, &mut || Ok(()))?;
+        let audit = audit_function_addresses(image, &analysis, types, &mut || Ok(()))?;
         check(image, &analysis, &audit)
     })
     .unwrap();
 }
 
 fn assert_global(analysis: &Analysis, audit: &FunctionPointerAudit<'_, '_>, candidate: bool) {
-    let global = function_pointer_resolutions(audit, &mut ledger(), &mut || Ok(())).unwrap();
+    let global = function_pointer_resolutions(audit, &mut || Ok(())).unwrap();
     let site = |name| {
         analysis.functions[&named(analysis, name)]
             .transfers
@@ -82,7 +74,7 @@ fn a_pc_relative_address_reaches_a_typed_word_store() {
         assert_eq!(low.role, Role::PcRelativeLow);
         assert_ne!(
             low.symbol.as_ref().unwrap().address,
-            function.into(),
+            u64::from(function),
             "low still names the AUIPC label"
         );
         let uses = audit
@@ -106,7 +98,7 @@ fn a_pc_relative_address_reaches_a_typed_word_store() {
 
 /// Everything the audit and the resolver answer, in one comparable form.
 fn answers(audit: &FunctionPointerAudit<'_, '_>) -> String {
-    let global = function_pointer_resolutions(audit, &mut ledger(), &mut || Ok(())).unwrap();
+    let global = function_pointer_resolutions(audit, &mut || Ok(())).unwrap();
     format!(
         "{:?}\n{:?}\n{global:?}",
         audit.uses().collect::<Vec<_>>(),
@@ -480,18 +472,10 @@ fn equal_numeric_addresses_in_distinct_elfs_cannot_share_pair_or_type_facts() {
     assert_eq!(pair_bytes(&first).high_site, pair_bytes(&second).high_site);
     let (_, types) = typed_debug(&first);
     with_facts(&second, |image| {
-        let analysis = crate::analyze(
-            image,
-            &[],
-            &[],
-            &UnknownCallBehavior,
-            &mut ledger(),
-            &mut || Ok(()),
-        )?;
-        let error =
-            audit_function_addresses(image, &analysis, &types, &mut ledger(), &mut || Ok(()))
-                .err()
-                .expect("foreign ELF");
+        let analysis = crate::analyze(image, &[], &[], &UnknownCallBehavior, &mut || Ok(()))?;
+        let error = audit_function_addresses(image, &analysis, &types, &mut || Ok(()))
+            .err()
+            .expect("foreign ELF");
         assert_eq!(error.code, ErrorCode::Incompatible);
         Ok(())
     })
@@ -514,62 +498,38 @@ fn normalization_alone_does_not_prove_other_lowering_forms_or_dead_values() {
 }
 
 #[test]
-fn normalization_and_proof_temporary_storage_obey_resource_limits() {
+fn normalization_and_proof_obey_the_work_limit() {
     let elf = fixture("pcrel-program");
     let (_, types) = typed_debug(&elf);
     with_facts(&elf, |image| {
-        let analysis = crate::analyze(
-            image,
-            &[],
-            &[],
-            &UnknownCallBehavior,
-            &mut ledger(),
-            &mut || Ok(()),
-        )?;
-        let memory = oer_tools_analysis_riscv_model::WorkingMemory::new(1 << 24)?;
+        let analysis = crate::analyze(image, &[], &[], &UnknownCallBehavior, &mut || Ok(()))?;
         let mut total = 0;
         {
-            let mut keep = oer_tools_analysis_riscv_model::Ledger::new(&memory, &mut || Ok(()))?;
-            let audit = audit_function_addresses(image, &analysis, &types, &mut keep, &mut || {
+            let audit = audit_function_addresses(image, &analysis, &types, &mut || {
                 total += 1;
                 Ok(())
             })?;
             assert!(!audit.pc_relative_uses().is_empty());
         }
-        assert_eq!(memory.used(), 0);
         for stop in [1, total / 3, total * 2 / 3, total] {
             let mut checkpoints = 0;
             {
-                let mut keep =
-                    oer_tools_analysis_riscv_model::Ledger::new(&memory, &mut || Ok(()))?;
-                let error =
-                    audit_function_addresses(image, &analysis, &types, &mut keep, &mut || {
-                        checkpoints += 1;
-                        if checkpoints == stop {
-                            Err(oer_tools_analysis_riscv_model::Error::new(
-                                ErrorCode::ResourceLimited,
-                                "cancelled",
-                            ))
-                        } else {
-                            Ok(())
-                        }
-                    })
-                    .err()
-                    .expect("cancelled audit");
+                let error = audit_function_addresses(image, &analysis, &types, &mut || {
+                    checkpoints += 1;
+                    if checkpoints == stop {
+                        Err(oer_tools_analysis_riscv_model::Error::new(
+                            ErrorCode::ResourceLimited,
+                            "cancelled",
+                        ))
+                    } else {
+                        Ok(())
+                    }
+                })
+                .err()
+                .expect("cancelled audit");
                 assert_eq!(error.code, ErrorCode::ResourceLimited);
             }
-            assert_eq!(memory.used(), 0);
         }
-        let tiny = oer_tools_analysis_riscv_model::WorkingMemory::new(1)?;
-        {
-            let mut keep = oer_tools_analysis_riscv_model::Ledger::new(&tiny, &mut || Ok(()))?;
-            let error =
-                audit_function_addresses(image, &analysis, &types, &mut keep, &mut || Ok(()))
-                    .err()
-                    .expect("memory limit");
-            assert_eq!(error.code, ErrorCode::ResourceLimited);
-        }
-        assert_eq!(tiny.used(), 0);
         Ok(())
     })
     .unwrap();

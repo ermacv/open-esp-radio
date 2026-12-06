@@ -13,19 +13,11 @@ fn pre_823_compiler_shape_proves_both_merged_slots_without_method_scopes() {
         &dwarf,
         &TypeFacts::default(),
         Some(&table),
-        &mut ledger(),
         &mut || Ok(()),
     )
     .unwrap();
-    let resolved = waker_resolutions(
-        &analysis,
-        &dwarf,
-        &types,
-        Some(&table),
-        &mut ledger(),
-        &mut || Ok(()),
-    )
-    .unwrap();
+    let resolved =
+        waker_resolutions(&analysis, &dwarf, &types, Some(&table), &mut || Ok(())).unwrap();
     let merged = analysis
         .functions
         .values()
@@ -51,9 +43,7 @@ fn pre_823_compiler_shape_proves_both_merged_slots_without_method_scopes() {
         .find(|f| f.function.names.iter().any(|n| n == "_start"))
         .unwrap();
     let bound = analysis
-        .bound_with(root.function.address, &resolved, &mut ledger(), &mut || {
-            Ok(())
-        })
+        .bound_with(root.function.address, &resolved)
         .unwrap();
     assert!(bound.unresolved.is_empty(), "{bound:?}");
     assert!(bound.assumptions.is_empty());
@@ -65,15 +55,8 @@ fn pre_823_compiler_shape_proves_both_merged_slots_without_method_scopes() {
             location.end = location.end.min(site);
         }
     }
-    let unresolved = waker_resolutions(
-        &analysis,
-        &dwarf,
-        &shortened,
-        Some(&table),
-        &mut ledger(),
-        &mut || Ok(()),
-    )
-    .unwrap();
+    let unresolved =
+        waker_resolutions(&analysis, &dwarf, &shortened, Some(&table), &mut || Ok(())).unwrap();
     assert!(unresolved.get(site).is_none());
 
     // Option alone needs its described niche and a machine proof of Some.
@@ -106,7 +89,6 @@ fn pre_823_compiler_shape_proves_both_merged_slots_without_method_scopes() {
         &dwarf,
         &option_only,
         Some(&table),
-        &mut ledger(),
         &mut || Ok(()),
     )
     .unwrap();
@@ -159,14 +141,7 @@ fn extracted_wake_replaced_with_two_compiler_tails_remains_unresolved() {
         .filter(|t| t.target.is_none() && t.kind == TransferKind::Tail)
         .collect();
     assert_eq!(tails.len(), 2, "{helper:x?}");
-    let resolved = waker_resolutions(
-        &analysis,
-        &dwarf,
-        &types,
-        Some(&table),
-        &mut ledger(),
-        &mut || Ok(()),
-    )
-    .unwrap();
+    let resolved =
+        waker_resolutions(&analysis, &dwarf, &types, Some(&table), &mut || Ok(())).unwrap();
     assert!(tails.iter().all(|t| resolved.get(t.site).is_none()));
 }

@@ -2,7 +2,7 @@
 //! the machine-code analysis cannot bound alone: each one's frame and the
 //! functions it calls, checked against the companion where the analysis can.
 use crate::{Analysis, FrameSource, Reason, Transfer, TransferKind};
-use oer_tools_analysis_riscv_model::{Error, ErrorCode, Ledger, Result, RunControl};
+use oer_tools_analysis_riscv_model::{Error, ErrorCode, Result, RunControl};
 use serde::Deserialize;
 use std::collections::BTreeSet;
 
@@ -51,10 +51,8 @@ pub(crate) fn apply(
     analysis: &mut Analysis,
     image: &BTreeSet<u32>,
     summaries: &[Summary],
-    keep: &mut Ledger<'_>,
     control: &mut dyn RunControl,
 ) -> Result<BTreeSet<String>> {
-    let mut scratch = Ledger::new(keep.memory(), control)?;
     let address_of = |analysis: &Analysis, name: &str| {
         analysis
             .functions
@@ -84,7 +82,7 @@ pub(crate) fn apply(
     let mut used = BTreeSet::new();
     let mut pending: Vec<u32> = Vec::new();
     for &address in image {
-        scratch.push(&mut pending, address, control)?;
+        pending.push(address);
     }
     while let Some(address) = pending.pop() {
         control.checkpoint(1)?;
@@ -96,7 +94,7 @@ pub(crate) fn apply(
                 let call = address_of(analysis, name).ok_or_else(|| {
                     integrity(format!("summary of {}: no function {name}", summary.name))
                 })?;
-                scratch.add(&mut calls, call, control)?;
+                calls.insert(call);
             }
             let preserved = analysis.functions.get(&address).is_some_and(|facts| {
                 facts
@@ -120,13 +118,13 @@ pub(crate) fn apply(
                     && (target < function.address || target - function.address >= function.size)
                     && !calls.contains(&target)
                 {
-                    scratch.push(&mut omitted, transfer.site, control)?;
+                    omitted.push(transfer.site);
                 }
             }
             if bounded {
                 let mut targets = BTreeSet::new();
                 for target in facts.transfers.iter().filter_map(|t| t.target) {
-                    scratch.add(&mut targets, target, control)?;
+                    targets.insert(target);
                 }
                 if facts.frame != Some(summary.frame) || targets != calls {
                     return Err(integrity(format!(
@@ -135,24 +133,20 @@ pub(crate) fn apply(
                         summary.name, facts.frame, summary.frame
                     )));
                 }
-                let name = keep.string(&summary.name, control)?;
-                keep.add(&mut used, name, control)?;
+                used.insert(summary.name.clone());
             } else if !omitted.is_empty() {
                 // Refused: the function keeps its machine code's facts, and
                 // each site whose target the summary leaves out is a hole.
-                keep.admit(omitted.len() * size_of::<(u32, Reason)>(), control)?;
                 facts
                     .holes
                     .extend(omitted.into_iter().map(|site| (site, Reason::SummaryOmits)));
             } else {
-                keep.admit(calls.len() * size_of::<Transfer>(), control)?;
                 // The summary stands for the function's code, its holes
                 // and its calls through `t0` included. Its calls count below
                 // its whole frame: a depth the machine code measured at the
                 // summary's site, such as 0 before a `jal t0,
                 // __riscv_save_N` at the entry, is not where they run.
-                let name = keep.string(&summary.name, control)?;
-                keep.add(&mut used, name, control)?;
+                used.insert(summary.name.clone());
                 facts.holes = Vec::new();
                 facts.alternate_links = Vec::new();
                 facts.site_depths = std::collections::BTreeMap::new();
@@ -175,8 +169,8 @@ pub(crate) fn apply(
             continue;
         };
         for target in facts.transfers.iter().filter_map(|t| t.target) {
-            if !image.contains(&target) && scratch.add(&mut reached, target, control)? {
-                scratch.push(&mut pending, target, control)?;
+            if !image.contains(&target) && reached.insert(target) {
+                pending.push(target);
             }
         }
     }

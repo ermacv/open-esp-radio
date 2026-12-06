@@ -1,12 +1,11 @@
 //! Section-scoped normalization. ISA owns pairing; consumers use bounded indexes.
 use oer_tools_analysis_riscv_model::*;
 use std::ops::Deref;
-pub struct PreparedReferences<'a> {
+pub struct PreparedReferences {
     raw: Vec<FunctionRelocation>,
     normalized: Vec<NormalizedReference>,
     symbols: Vec<Option<usize>>,
     pairs: Vec<Option<usize>>,
-    _capacity: Option<MemoryReservation<'a>>,
 }
 fn vector<T>(count: usize) -> Result<Vec<T>> {
     let mut v = Vec::new();
@@ -18,21 +17,19 @@ fn vector<T>(count: usize) -> Result<Vec<T>> {
     })?;
     Ok(v)
 }
-impl<'a> PreparedReferences<'a> {
+impl PreparedReferences {
     pub fn empty() -> Self {
         Self {
             raw: Vec::new(),
             normalized: Vec::new(),
             symbols: Vec::new(),
             pairs: Vec::new(),
-            _capacity: None,
         }
     }
     pub fn new(
         raw: &[FunctionRelocation],
         section: u32,
         decoder: &dyn FunctionDecoder,
-        memory: &'a WorkingMemory,
         c: &mut dyn RunControl,
     ) -> Result<Self> {
         // INVARIANT: the object preparation sorts each section's relocations
@@ -45,15 +42,6 @@ impl<'a> PreparedReferences<'a> {
             ));
         }
         let n = raw.len();
-        let bytes = n
-            .checked_mul(
-                std::mem::size_of::<FunctionRelocation>()
-                    + std::mem::size_of::<NormalizedReference>()
-                    + 2 * std::mem::size_of::<Option<usize>>()
-                    + 2 * std::mem::size_of::<usize>(),
-            )
-            .ok_or_else(|| Error::new(ErrorCode::ResourceLimited, "reference capacity overflow"))?;
-        let capacity = memory.reserve(bytes as u64, c.position())?;
         let mut symbols = vector(n)?;
         let mut physical = vector(n)?;
         symbols.extend(0..n);
@@ -76,7 +64,6 @@ impl<'a> PreparedReferences<'a> {
             normalized: vector(n)?,
             symbols: vector(n)?,
             pairs: vector(n)?,
-            _capacity: Some(capacity),
         };
         result.raw.extend_from_slice(raw);
         for r in raw {
@@ -112,7 +99,7 @@ impl<'a> PreparedReferences<'a> {
         self.pairs[index]
     }
 }
-impl Deref for PreparedReferences<'_> {
+impl Deref for PreparedReferences {
     type Target = [FunctionRelocation];
     fn deref(&self) -> &Self::Target {
         &self.raw

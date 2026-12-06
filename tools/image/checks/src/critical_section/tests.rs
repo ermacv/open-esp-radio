@@ -127,13 +127,9 @@ minimum_free_bytes = 16
 fn every_handler_and_exception_is_a_root_including_the_shorter_handler() {
     let image = graph(0x13, ENTRIES[0]);
     let bound = image
-        .with_bounds(|keep, control| {
-            Ok(image
-                .analysis
-                .bound_with(DEEPEST, &image.resolutions, keep, control)?)
-        })
-        .unwrap()
-        .0;
+        .analysis
+        .bound_with(DEEPEST, &image.resolutions)
+        .unwrap();
     let level = LevelStack {
         level: 1,
         bytes: bound.bytes,

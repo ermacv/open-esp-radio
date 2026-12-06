@@ -59,7 +59,6 @@ pub struct ProgramView<'a> {
     capture_id: u64,
     /// Loaded sections, by address; none overlaps another.
     regions: Vec<Region>,
-    _capacity: MemoryReservation<'a>,
 }
 /// One loaded section of a [`ProgramView`].
 #[derive(Clone, Copy)]
@@ -143,7 +142,6 @@ impl<'a> ProgramView<'a> {
         bytes: &'a [u8],
         file: &oer_tools_analysis_elf::Elf<'_>,
         read_only: &[ReadOnlyWindow],
-        memory: &'a WorkingMemory,
         c: &mut dyn RunControl,
     ) -> Result<std::result::Result<Self, OutsideProfile>> {
         for header in file.program_headers() {
@@ -159,10 +157,6 @@ impl<'a> ProgramView<'a> {
             return Ok(Err(outside));
         }
         let sections = file.sections().count();
-        let capacity = memory.reserve(
-            (sections as u64).saturating_mul(std::mem::size_of::<Region>() as u64),
-            c.position(),
-        )?;
         let mut regions: Vec<Region> = Vec::new();
         regions.try_reserve_exact(sections).map_err(|_| {
             Error::new(
@@ -243,7 +237,6 @@ impl<'a> ProgramView<'a> {
             bytes,
             capture_id: file.capture_id(),
             regions,
-            _capacity: capacity,
         }))
     }
     /// Verify that a section's captured bytes are the file-backed bytes
@@ -396,8 +389,7 @@ pub(crate) mod tests {
     }
     fn view(bytes: &[u8], read_only: &[ReadOnlyWindow]) -> Result<Option<[u8; 4]>> {
         let file = oer_tools_analysis_elf::Elf::parse(bytes).unwrap();
-        let memory = WorkingMemory::new(1 << 20).unwrap();
-        let view = ProgramView::new(bytes, &file, read_only, &memory, &mut || Ok(()))?.unwrap();
+        let view = ProgramView::new(bytes, &file, read_only, &mut || Ok(()))?.unwrap();
         let mut word = [0; 4];
         let known = view.read_constant(0x3000, &mut word, &mut || Ok(()))?;
         Ok(known.then_some(word))
@@ -482,12 +474,11 @@ pub(crate) mod tests {
         // The RWE segment's data loads, but stays writable.
         assert_eq!(view(&bytes, &[]).unwrap(), None);
         let file = oer_tools_analysis_elf::Elf::parse(bytes.as_slice()).unwrap();
-        let memory = WorkingMemory::new(1 << 20).unwrap();
         let window = [ReadOnlyWindow {
             start: 0x4000,
             length: 0x1000,
         }];
-        let view = ProgramView::new(&bytes, &file, &window, &memory, &mut || Ok(()))
+        let view = ProgramView::new(&bytes, &file, &window, &mut || Ok(()))
             .unwrap()
             .unwrap();
         let fetch = |at| {

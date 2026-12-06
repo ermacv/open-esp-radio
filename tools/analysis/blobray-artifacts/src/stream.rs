@@ -7,7 +7,6 @@ use crate::meter::{Bytes, Meter};
 pub fn inspect_source(
     source: &dyn ByteSource,
     object: &ObjectId,
-    memory: &WorkingMemory,
     control: &mut dyn RunControl,
     sink: &mut dyn ElfSink,
 ) -> Result<(ArtifactId, Option<ElfInventory>)> {
@@ -17,10 +16,10 @@ pub fn inspect_source(
     let count = source.len().min(prefix.len() as u64) as usize;
     source.read_at(0, &mut prefix[..count], control)?;
     let elf = if prefix.starts_with(b"\x7fELF") {
-        let bytes = read_scratch(source, memory, control)?;
-        inspect_payload(&bytes, object, memory, control, sink)?
+        let bytes = read_scratch(source, control)?;
+        inspect_payload(&bytes, object, control, sink)?
     } else {
-        inspect_payload(&prefix[..count], object, memory, control, sink)?
+        inspect_payload(&prefix[..count], object, control, sink)?
     };
     Ok((content, elf))
 }
@@ -30,20 +29,12 @@ pub fn inspect_source(
 pub fn inspect_payload(
     bytes: &[u8],
     object: &ObjectId,
-    memory: &WorkingMemory,
     control: &mut dyn RunControl,
     sink: &mut dyn ElfSink,
 ) -> Result<Option<ElfInventory>> {
     control.phase(RunPhase::Elf)?;
     // Two simultaneous copied names plus fixed diagnostic/identity records. Input
     // storage has a separate reservation; no record-count-dependent allocation.
-    let _names = memory.reserve(
-        (bytes.len() as u64)
-            .checked_mul(2)
-            .and_then(|n| n.checked_add(16384))
-            .ok_or_else(|| Error::new(ErrorCode::ResourceLimited, "ELF scratch size overflow"))?,
-        control.position(),
-    )?;
     let meter = Meter::new(control);
     let parsed = match FileKind::parse(bytes) {
         Ok(FileKind::Elf32) => {

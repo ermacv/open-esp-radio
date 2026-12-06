@@ -58,7 +58,7 @@ pub struct FieldAccess {
 /// pointers loaded from absolute addresses can root a field chain; a direct
 /// access to an absolute address is never a field.
 pub fn field_accesses(
-    facts: &FunctionIndex<'_, '_>,
+    facts: &FunctionIndex<'_>,
     offset: i64,
     width: Option<u8>,
     absolute_roots: bool,
@@ -122,7 +122,7 @@ const MAX_DEPTH: usize = 64;
 /// last displacement.
 fn fold(
     value: &AbstractValue,
-    facts: &FunctionIndex<'_, '_>,
+    facts: &FunctionIndex<'_>,
     absolute_roots: bool,
     depth: usize,
     c: &mut dyn RunControl,

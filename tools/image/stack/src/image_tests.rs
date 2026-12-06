@@ -1,10 +1,7 @@
 use super::*;
 
 fn observation(records: &[FunctionRecord]) -> Observation {
-    let memory = WorkingMemory::new(1024 * 1024).unwrap();
-    let mut ledger = Ledger::new(&memory, &mut || Ok(())).unwrap();
     let mut observer = Observer {
-        ledger: &mut ledger,
         deepest: 0,
         shallowest: 0,
         dynamic: false,

@@ -2,7 +2,7 @@ use super::locations::{Location, Place};
 use super::*;
 use object::write::Object;
 use object::{Architecture, BinaryFormat, Endianness, SectionKind};
-use oer_tools_analysis_riscv_model::{Callee, WorkingMemory};
+use oer_tools_analysis_riscv_model::Callee;
 
 /// Tiny DWARF4 fixtures. Attribute values are already encoded in their
 /// declared forms; the production reader still parses every section/DIE.
@@ -119,7 +119,7 @@ impl Fixture {
     }
 }
 fn read_fixture(elf: &Rc<[u8]>) -> (Dwarf, TypeFacts) {
-    read(elf, &mut crate::tests::ledger(), &mut || Ok(())).unwrap()
+    read(elf, &mut || Ok(())).unwrap()
 }
 
 /// Every fixture PC asked: no location of the fixtures' code is filtered.
@@ -130,13 +130,7 @@ fn every_pc() -> LocationQueries {
 /// [`read_fixture`] with the locations [`every_pc`] asks for.
 fn read_typed(elf: &Rc<[u8]>) -> (Dwarf, TypeFacts) {
     let (dwarf, mut types) = read_fixture(elf);
-    read_locations(
-        &mut types,
-        &every_pc(),
-        &mut crate::tests::ledger(),
-        &mut || Ok(()),
-    )
-    .unwrap();
+    read_locations(&mut types, &every_pc(), &mut || Ok(())).unwrap();
     (dwarf, types)
 }
 
@@ -660,42 +654,21 @@ impl RunControl for Units {
 }
 
 #[test]
-fn read_locations_obey_budgets_and_release_all_reservations() {
+fn read_locations_obey_the_work_limit() {
     let elf = local_image(100, 10, 64);
     let queries = every_pc();
-    // The location read alone, in its own memory and work budget.
     let (_, mut types) = read_fixture(&elf);
-    let memory = WorkingMemory::new(1 << 24).unwrap();
     let mut control = Units(u64::MAX);
-    let mut keep = Ledger::new(&memory, &mut control).unwrap();
-    read_locations(&mut types, &queries, &mut keep, &mut control).unwrap();
+    read_locations(&mut types, &queries, &mut control).unwrap();
     assert_eq!(types.locations.as_ref().unwrap().registers[&10].len(), 64);
-    assert_eq!(
-        memory.used(),
-        keep.bytes(),
-        "per-unit scopes and temporary pieces were released"
-    );
-    let (peak, work) = (memory.peak(), u64::MAX - control.0);
-    assert!(keep.bytes() > 0 && work > 0);
-    drop(keep);
-    assert_eq!(memory.used(), 0);
-    for (bytes, units) in [(peak - 1, u64::MAX), (1 << 24, work - 1)] {
-        let (_, mut types) = read_fixture(&elf);
-        let memory = WorkingMemory::new(bytes).unwrap();
-        let mut control = Units(units);
-        let mut keep = Ledger::new(&memory, &mut control).unwrap();
-        let error = read_locations(&mut types, &queries, &mut keep, &mut control)
-            .expect_err("requested locations cannot silently fall back");
-        assert_eq!(error.code, ErrorCode::ResourceLimited);
-        assert!(types.locations.is_none(), "a refused read keeps nothing");
-        assert_eq!(
-            memory.used(),
-            keep.bytes(),
-            "scratch reservations released on failure"
-        );
-        drop(keep);
-        assert_eq!(memory.used(), 0);
-    }
+    let work = u64::MAX - control.0;
+    assert!(work > 0);
+    let (_, mut types) = read_fixture(&elf);
+    let mut control = Units(work - 1);
+    let error = read_locations(&mut types, &queries, &mut control)
+        .expect_err("requested locations cannot silently fall back");
+    assert_eq!(error.code, ErrorCode::ResourceLimited);
+    assert!(types.locations.is_none(), "a refused read keeps nothing");
 }
 
 #[test]
@@ -714,12 +687,9 @@ fn the_type_read_does_not_decode_parameter_locations_and_the_location_read_does(
     let elf = fixture.finish();
     let (_, mut types) = read_fixture(&elf);
     // Asking nothing filters every location, but each is still decoded.
-    let error = read_locations(
-        &mut types,
-        &LocationQueries::asking(&[], &[]),
-        &mut crate::tests::ledger(),
-        &mut || Ok(()),
-    )
+    let error = read_locations(&mut types, &LocationQueries::asking(&[], &[]), &mut || {
+        Ok(())
+    })
     .err()
     .unwrap();
     assert_eq!(error.code, ErrorCode::Integrity);
@@ -728,14 +698,9 @@ fn the_type_read_does_not_decode_parameter_locations_and_the_location_read_does(
 #[test]
 fn a_second_location_read_is_refused() {
     let (_, mut types) = read_typed(&local_image(100, 10, 1));
-    let error = read_locations(
-        &mut types,
-        &every_pc(),
-        &mut crate::tests::ledger(),
-        &mut || Ok(()),
-    )
-    .err()
-    .unwrap();
+    let error = read_locations(&mut types, &every_pc(), &mut || Ok(()))
+        .err()
+        .unwrap();
     assert_eq!(error.code, ErrorCode::Incompatible);
     assert_eq!(types.locations.unwrap().registers[&10].len(), 1);
 }

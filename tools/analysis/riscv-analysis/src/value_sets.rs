@@ -1,9 +1,9 @@
-//! Finite, canonical nonrecursive sets interned within one admitted analysis phase.
+//! Finite, canonical nonrecursive sets interned within one analysis phase.
 use super::values::Value;
 use oer_tools_analysis_riscv_model::*;
-use std::hash::{Hash, Hasher};
+use std::collections::BTreeMap;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(super) struct Set {
     pub values: [Value; MAX_VALUE_ALTERNATIVES],
     pub len: usize,
@@ -27,29 +27,19 @@ impl Set {
             }
         }
     }
-    fn hash(&self) -> usize {
-        #[expect(
-            clippy::disallowed_types,
-            reason = "the same input, the same bytes: a hash whose algorithm is not ours to state; ordered in tasks/612 PR 3"
-        )]
-        let mut h = std::collections::hash_map::DefaultHasher::new();
-        Hash::hash(self, &mut h);
-        h.finish() as usize
-    }
 }
-pub(super) struct Sets<'a> {
+pub(super) struct Sets {
     pub limit_events: u64,
-    memory: &'a WorkingMemory,
-    values: AdmittedVec<'a, Set>,
-    slots: AdmittedVec<'a, Option<u32>>,
+    values: Vec<Set>,
+    /// The id of each interned set.
+    index: BTreeMap<Set, u32>,
 }
-impl<'a> Sets<'a> {
-    pub fn new(memory: &'a WorkingMemory) -> Self {
+impl Sets {
+    pub fn new() -> Self {
         Self {
             limit_events: 0,
-            memory,
-            values: AdmittedVec::new(memory),
-            slots: AdmittedVec::new(memory),
+            values: Vec::new(),
+            index: BTreeMap::new(),
         }
     }
     pub fn get(&self, value: Value) -> Set {
@@ -75,42 +65,14 @@ impl<'a> Sets<'a> {
         if set.len == 1 {
             return Ok(set.values[0]);
         }
-        if self.slots.is_empty() || self.values.len() * 2 >= self.slots.len() {
-            let size = self
-                .slots
-                .len()
-                .checked_mul(2)
-                .ok_or_else(|| {
-                    Error::new(ErrorCode::ResourceLimited, "alternative index overflow")
-                })?
-                .max(16);
-            let mut slots = AdmittedVec::new(self.memory);
-            for _ in 0..size {
-                c.checkpoint(1)?;
-                slots.push(None, c.position())?;
-            }
-            for (id, old) in self.values.iter().enumerate() {
-                let mut at = old.hash() & (size - 1);
-                while slots[at].is_some() {
-                    c.checkpoint(1)?;
-                    at = (at + 1) & (size - 1);
-                }
-                slots[at] = Some(id as u32);
-            }
-            self.slots = slots;
-        }
-        let mut at = set.hash() & (self.slots.len() - 1);
-        while let Some(id) = self.slots[at] {
-            c.checkpoint(1)?;
-            if self.values[id as usize] == set {
-                return Ok(Value::Set(id));
-            }
-            at = (at + 1) & (self.slots.len() - 1);
+        c.checkpoint(crate::LOOKUP_WORK)?;
+        if let Some(&id) = self.index.get(&set) {
+            return Ok(Value::Set(id));
         }
         let id = u32::try_from(self.values.len())
             .map_err(|_| Error::new(ErrorCode::ResourceLimited, "alternative ID overflow"))?;
-        self.values.push(set, c.position())?;
-        self.slots[at] = Some(id);
+        self.values.push(set);
+        self.index.insert(set, id);
         Ok(Value::Set(id))
     }
     pub fn join(&mut self, a: Value, b: Value, c: &mut dyn RunControl) -> Result<Value> {
@@ -200,10 +162,9 @@ impl<'a> Sets<'a> {
 mod tests {
     use super::*;
     #[test]
-    fn finite_join_is_canonical_bounded_and_releases_its_index() {
-        let memory = WorkingMemory::new(1024 * 1024).unwrap();
+    fn finite_join_is_canonical_and_bounded() {
         {
-            let mut sets = Sets::new(&memory);
+            let mut sets = Sets::new();
             let mut c = || Ok(());
             let a = sets
                 .join(Value::Constant(1), Value::Constant(2), &mut c)
@@ -260,32 +221,24 @@ mod tests {
             );
             let mapped = sets.map(a, &mut c, |_, _| Ok(Value::Image(16))).unwrap();
             assert_eq!(mapped, Value::Image(16));
-            assert!(memory.observation().reserved_bytes > 0);
         }
-        assert_eq!(memory.observation().reserved_bytes, 0);
     }
     #[test]
-    fn alternative_admission_and_cancellation_return_errors_without_leaks() {
-        for bytes in [1, 1024 * 1024] {
-            let memory = WorkingMemory::new(bytes).unwrap();
-            {
-                let mut sets = Sets::new(&memory);
-                let mut left = 4u64;
-                let result = sets.join(Value::Constant(1), Value::Constant(2), &mut || {
-                    left = left.saturating_sub(1);
-                    if left == 0 {
-                        Err(Error::new(ErrorCode::ResourceLimited, "cancelled fixture"))
-                    } else {
-                        Ok(())
-                    }
-                });
-                // Both refusals are of resources: the working memory's
-                // carries its failure, the control's does not.
-                let error = result.unwrap_err();
-                assert_eq!(error.code, ErrorCode::ResourceLimited);
-                assert_eq!(error.memory.is_some(), bytes == 1);
+    fn a_cancelled_join_returns_the_control_s_error() {
+        let mut sets = Sets::new();
+        // The join's own step passes; the lookup's is refused.
+        let mut left = 2u64;
+        let result = sets.join(Value::Constant(1), Value::Constant(2), &mut || {
+            left = left.saturating_sub(1);
+            if left == 0 {
+                Err(Error::new(ErrorCode::ResourceLimited, "cancelled fixture"))
+            } else {
+                Ok(())
             }
-            assert_eq!(memory.observation().reserved_bytes, 0);
-        }
+        });
+        assert_eq!(
+            result.unwrap_err(),
+            Error::new(ErrorCode::ResourceLimited, "cancelled fixture")
+        );
     }
 }

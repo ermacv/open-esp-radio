@@ -5,7 +5,6 @@ use oer_tools_analysis_riscv_analysis::{
     FunctionInput, JumpTableSource, KnownJump, PreparedReferences, research_following_tables,
 };
 use oer_tools_analysis_riscv_lift::RiscvDecoder;
-use oer_tools_analysis_riscv_model::Ledger;
 use oer_tools_analysis_riscv_model::*;
 use oer_tools_analysis_riscv_program::ProgramView;
 use oer_tools_analysis_riscv_program::facts::ImageFacts;
@@ -30,13 +29,12 @@ fn invalid(message: impl Into<String>) -> Error {
 pub(crate) fn table(
     image: &ImageFacts<'_>,
     address: u32,
-    ledger: &mut Ledger<'_>,
     control: &mut dyn RunControl,
 ) -> Result<Option<Vec<u32>>> {
     let Some(size) = image.data_object(address) else {
         return Ok(None);
     };
-    words(image, address, size / 4, ledger, control)
+    words(image, address, size / 4, control)
 }
 
 /// The `count` read-only words from `base`, each charged to `control`
@@ -45,7 +43,6 @@ pub(crate) fn words(
     image: &ImageFacts<'_>,
     base: u32,
     count: u64,
-    ledger: &mut Ledger<'_>,
     control: &mut dyn RunControl,
 ) -> Result<Option<Vec<u32>>> {
     let mut words = Vec::new();
@@ -54,7 +51,7 @@ pub(crate) fn words(
         let Some(word) = image.read_only_word(base.wrapping_add(4 * i as u32)) else {
             return Ok(None);
         };
-        ledger.push(&mut words, word, control)?;
+        words.push(word);
     }
     Ok(Some(words))
 }
@@ -64,7 +61,6 @@ pub(crate) fn words(
 pub(crate) fn jump_table(
     image: &ImageFacts<'_>,
     base: u32,
-    ledger: &mut Ledger<'_>,
     control: &mut dyn RunControl,
 ) -> Result<Option<Vec<u32>>> {
     let Some(entries) = image.jump_table(base) else {
@@ -80,7 +76,7 @@ pub(crate) fn jump_table(
         if address.and_then(|address| image.read_only_word(address)) != Some(entry) {
             return Ok(None);
         }
-        ledger.push(&mut words, entry, control)?;
+        words.push(entry);
     }
     Ok(Some(words))
 }
@@ -92,17 +88,16 @@ pub(crate) struct ReadOnlyTables<'f, 'a> {
 }
 
 impl TableEntries for ReadOnlyTables<'_, '_> {
-    fn entries<'m>(
+    fn entries(
         &self,
         base: &AbstractValue,
         count: Option<u32>,
         section: u32,
-        memory: &'m WorkingMemory,
         control: &mut dyn RunControl,
-    ) -> Result<Option<TableWords<'m>>> {
+    ) -> Result<Option<TableWords>> {
         let Some(words) =
             oer_tools_analysis_riscv_program::tables::ImageTables { image: self.image }
-                .entries(base, count, section, memory, control)?
+                .entries(base, count, section, control)?
         else {
             return Ok(None);
         };
@@ -149,7 +144,6 @@ fn uleb128(bytes: &[u8], at: &mut usize) -> Result<u64> {
 /// no records; one function recorded twice with different sizes is an error.
 pub fn stack_sizes(
     image: &ImageFacts<'_>,
-    keep: &mut Ledger<'_>,
     control: &mut dyn RunControl,
 ) -> Result<BTreeMap<u32, u64>> {
     let file = image.file();
@@ -168,7 +162,7 @@ pub fn stack_sizes(
         let address = u32::from_le_bytes(address.try_into().unwrap());
         at += 4;
         let size = uleb128(bytes, &mut at)?;
-        if let Some(previous) = keep.insert(&mut sizes, address, size, control)?
+        if let Some(previous) = sizes.insert(address, size)
             && previous != size
         {
             return Err(invalid(format!(
@@ -271,14 +265,9 @@ impl OpenGraph {
         !self.whole && self.sites.is_empty()
     }
 
-    fn record(
-        &mut self,
-        record: &FunctionRecord,
-        ledger: &mut Ledger<'_>,
-        control: &mut dyn RunControl,
-    ) -> Result<()> {
+    fn record(&mut self, record: &FunctionRecord) {
         if oer_tools_analysis_riscv_analysis::closes_local_graph(record) {
-            return Ok(());
+            return;
         }
         let (site, eligible) = match record {
             FunctionRecord::Edge {
@@ -293,18 +282,16 @@ impl OpenGraph {
             FunctionRecord::Gap { start, .. } => (*start, false),
             _ => {
                 self.whole = true;
-                return Ok(());
+                return;
             }
         };
-        *ledger.entry(&mut self.sites, site, || true, control)? &= eligible;
-        Ok(())
+        *self.sites.entry(site).or_insert_with(|| true) &= eligible;
     }
 }
 
 /// The value analysis's records of one function, read into what the stack
-/// analysis keeps; their growth is admitted in the function's ledger.
-struct Observer<'l, 'm> {
-    ledger: &'l mut Ledger<'m>,
+/// analysis keeps.
+struct Observer {
     deepest: i64,
     shallowest: i64,
     dynamic: bool,
@@ -317,9 +304,9 @@ struct Observer<'l, 'm> {
     open_graph: OpenGraph,
 }
 
-impl FunctionSink for Observer<'_, '_> {
-    fn record(&mut self, record: &FunctionRecord, control: &mut dyn RunControl) -> Result<()> {
-        self.open_graph.record(record, self.ledger, control)?;
+impl FunctionSink for Observer {
+    fn record(&mut self, record: &FunctionRecord, _: &mut dyn RunControl) -> Result<()> {
+        self.open_graph.record(record);
         match record {
             FunctionRecord::Edge {
                 from,
@@ -330,14 +317,9 @@ impl FunctionSink for Observer<'_, '_> {
                 if let Some(target) = target
                     && !external
                 {
-                    let incoming = self.ledger.entry(
-                        &mut self.predecessors,
-                        *target as u32,
-                        Vec::new,
-                        control,
-                    )?;
+                    let incoming = self.predecessors.entry(*target as u32).or_default();
                     if !incoming.contains(&(*from as u32)) {
-                        self.ledger.push(incoming, *from as u32, control)?;
+                        incoming.push(*from as u32);
                     }
                 }
             }
@@ -377,38 +359,23 @@ impl FunctionSink for Observer<'_, '_> {
                     _ => None,
                 };
                 for address in addresses.into_iter().flatten() {
-                    self.ledger.push(
-                        &mut self.transfers,
-                        (*offset as u32, address, kind),
-                        control,
-                    )?;
+                    self.transfers.push((*offset as u32, address, kind));
                 }
             }
             FunctionRecord::SemanticGap {
                 offset,
                 reason: SemanticGapReason::UnexpandedControlFlow,
-            } => self
-                .ledger
-                .push(&mut self.unexpanded, *offset as u32, control)?,
+            } => self.unexpanded.push(*offset as u32),
             FunctionRecord::SemanticGap {
                 reason: SemanticGapReason::ExpressionLimit,
                 ..
             } => self.expression_limited = true,
             FunctionRecord::CallInputs { offset, registers } => {
                 if let Some(AbstractValue::EntryStack { offset: sp }) = registers.get(SP as usize) {
-                    self.ledger.insert(
-                        &mut self.site_depths,
-                        *offset as u32,
-                        sp.unsigned_abs(),
-                        control,
-                    )?;
+                    self.site_depths.insert(*offset as u32, sp.unsigned_abs());
                 }
-                self.ledger.insert(
-                    &mut self.site_registers,
-                    *offset as u32,
-                    exact_registers(registers),
-                    control,
-                )?;
+                self.site_registers
+                    .insert(*offset as u32, exact_registers(registers));
             }
             _ => {}
         }
@@ -436,42 +403,32 @@ pub(crate) type Tables<'a> = dyn JumpTableSource<Table = JumpDispatch> + 'a;
 /// The bounded value analysis of one function, its control-flow graph
 /// following the indirect jumps the given jumps name and the jump tables
 /// the given source proves ([`research_following_tables`]).
-pub(crate) type Observe<'a> = dyn FnMut(
-        &Function,
-        &[KnownJump],
-        &Tables<'_>,
-        &mut Ledger<'_>,
-        &mut dyn RunControl,
-    ) -> Result<Observation>
+pub(crate) type Observe<'a> = dyn FnMut(&Function, &[KnownJump], &Tables<'_>, &mut dyn RunControl) -> Result<Observation>
     + 'a;
 
 /// Run `body` with an observer of `image`'s functions: `observe(function,
-/// jumps, tables, ledger)` runs the bounded value analysis over one
+/// jumps, tables)` runs the bounded value analysis over one
 /// function, its control-flow graph following the indirect jumps `jumps`
-/// names and the tables `tables` proves, admitting the observation in
-/// `ledger`.
+/// names and the tables `tables` proves.
 pub(crate) fn observing<R>(
     image: &ImageFacts<'_>,
     call_behavior: &dyn CallBehavior,
     traps: oer_tools_analysis_riscv_analysis::TrapSemantics,
-    memory: &WorkingMemory,
     control: &mut dyn RunControl,
     body: impl FnOnce(&mut Observe<'_>, &mut dyn RunControl) -> Result<R>,
 ) -> Result<R> {
     let file = image.file();
-    let view = ProgramView::new(image.bytes(), file, &[], memory, control)?
-        .map_err(crate::outside_profile)?;
+    let view =
+        ProgramView::new(image.bytes(), file, &[], control)?.map_err(crate::outside_profile)?;
     let mut observe = |function: &Function,
                        jumps: &[KnownJump],
                        tables: &Tables<'_>,
-                       ledger: &mut Ledger<'_>,
                        control: &mut dyn RunControl|
      -> Result<Observation> {
         let code = function_bytes(file, function)?;
         let references =
-            PreparedReferences::new(&[], function.section as u32, &RiscvDecoder, memory, control)?;
+            PreparedReferences::new(&[], function.section as u32, &RiscvDecoder, control)?;
         let mut observer = Observer {
-            ledger,
             deepest: 0,
             shallowest: 0,
             dynamic: false,
@@ -501,7 +458,6 @@ pub(crate) fn observing<R>(
             },
             tables,
             &RiscvDecoder,
-            memory,
             control,
             &mut observer,
             // The psABI preserves sp and the saved registers across calls.
@@ -518,9 +474,7 @@ pub(crate) fn observing<R>(
         let depth = (!observer.dynamic).then_some(observer.deepest.unsigned_abs());
         let mut local_jumps = observer.unexpanded;
         for table in &followed.tables {
-            observer
-                .ledger
-                .push(&mut local_jumps, table.site() as u32, control)?;
+            local_jumps.push(table.site() as u32);
         }
         let keeps_sp = complete && observer.deepest == 0 && observer.shallowest == 0;
         Ok(Observation {

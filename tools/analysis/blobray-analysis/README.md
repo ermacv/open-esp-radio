@@ -30,7 +30,7 @@ arithmetic become unknown. Numeric alternatives retain their shared constant
 bits. A replacement mask covers stored bits not copied identically from the
 same word and position; writes with no preserved bits carry no replacement mask.
 
-State sets and queues use admitted working memory. Each domain has its own
+Each domain has its own
 `max(100000, 512 * instruction_count)` function budget: dependency operations
 charge their work, while provenance charges instruction visits. Both observe
 the caller's work limit throughout. On a provenance limit, only the

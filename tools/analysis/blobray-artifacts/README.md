@@ -13,19 +13,16 @@ than input-controlled links. Cursor framing errors terminate enumeration; the
 application records unknown remaining membership. Resource errors abort the run.
 
 `inspect_source` hashes a payload with bounded reads. Unknown formats need only a
-prefix; ELF32/64 parsing requires one admitted contiguous object buffer and name
-workspace. `inspect_payload` also supports caller-owned bytes. Both require
-explicit `WorkingMemory` and `RunControl` ports. They emit sections, symbols,
+prefix; ELF32/64 parsing reads one contiguous object buffer. `inspect_payload` also supports caller-owned bytes. Both take
+an explicit `RunControl` port. They emit sections, symbols,
 relocations and diagnostics synchronously through `ElfSink`, returning only ELF
 header metadata. There is no container-wide inventory or symbol-set accumulator.
 
 A `ReadRef` adapter bounds ELF delimiter scans; table visits, name copies and
 range reads participate in cooperative work accounting. Sink failures preserve
-their original error and cannot become malformed-object diagnostics. The caller
-owns any retained record copies and their memory capacity. Borrowed views cannot
-outlive the admitted input buffer. See the
-[memory boundary](../cli/reference/resources/README.md#current-memory-boundary) for admission
-accounting and the single-ELF size limit.
+their original error and cannot become malformed-object diagnostics. Borrowed views cannot
+outlive the input buffer. The tool's heap has one limit, the process's
+([the heap's limit](../cli/reference/resources/README.md#the-heaps-limit)).
 
 ELF inspection reads raw section/symbol/relocation tables, including null and
 local symbols and malformed-name entries. Table kind, section and entry index
@@ -34,9 +31,9 @@ remain part of symbol identity. The
 formats and coverage limits. No inference here establishes linking or target
 execution support.
 
-[Function views](src/function.rs) lend one admitted captured ELF object's selected
+[Function views](src/function.rs) lend one captured ELF object's selected
 code range selected by physical symbol or explicit object/section/extent, physical relocation targets and ELF data/code mapping ranges to a
-callback. The borrowed view cannot outlive its reservations. A missing symbol
+callback. The borrowed view cannot outlive its object. A missing symbol
 extent requires an explicit caller range; this module does not infer function
 boundaries or interpret ISA relocations. Reserved null symbols remain explicit
 structural records instead of fabricated external definitions.
@@ -56,7 +53,7 @@ Static RV32 image views and the `$d`/`$x` mapping-symbol validation belong to
 [`oer-tools-analysis-riscv-program`](../riscv-program/README.md); function views
 use them.
 
-`with_prepared_object` owns one captured buffer, ELF/program view and lazily prepared sections. Callback-borrowed function views share target names and section metadata; object scope releases their admitted capacity. `MemberIndex` traverses an archive once and preserves ordinal payload identity, including thin-member markers.
+`with_prepared_object` owns one captured buffer, ELF/program view and lazily prepared sections. Callback-borrowed function views share target names and section metadata; object scope releases them. `MemberIndex` traverses an archive once and preserves ordinal payload identity, including thin-member markers.
 
 An ordinal index retains valid prefix entries when a later archive header is malformed and exposes the terminal integrity error. Selecting an unavailable later ordinal returns that error. Inventory coverage owns the incomplete-membership claim; an index never asserts archive completeness. Resource, I/O and cancellation failures abort indexing.
 
@@ -70,7 +67,7 @@ section and entry index without a name lookup. At most one of each table kind is
 supported. A selected dynamic symbol never changes the table used to interpret
 static relocations: their targets retain the `sh_link` table identity. Relocations
 using another table are explicitly unsupported by this static profile. Mapping
-markers from both tables share the same validation and admitted interval owner.
+markers from both tables share the same validation and interval owner.
 
 A function view is the declared extent of one physical symbol. A fact of the
 function, its section or its object that keeps it from being read is the

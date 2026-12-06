@@ -347,10 +347,9 @@ Each ELF contains:
   DIE offsets are local reference identities, never comparison keys. Repeated
   identical layouts coalesce; ambiguous keys with different sizes fail summary
   generation with examples. Variant views are layouts, not separate allocations.
-- `resources`: actual work units and peak admitted working memory of the image
-  analysis, their limits, number of incomplete function facts (including
-  the ROM companion) and partial roots. These are the analysis's existing
-  counters, not process RSS or summary writer allocations. Following #369,
+- `resources`: actual work units of the image analysis, their limit, the
+  number of incomplete function facts (including the ROM companion) and
+  partial roots. Following #369,
   local analysis can yield partial facts; operation exhaustion is an error and
   is never reported as a successful partial summary.
 
@@ -413,10 +412,7 @@ The root summary counts one witness per reached implementation, deduplicating
 aliases and overlapping selectors. It does not count every possible call
 chain. The stack walk retains one predecessor at first discovery; a witness
 follows these parent links and is neither a shortest-path search nor the
-deepest stack path. Reporting does not traverse call edges again. Predecessor
-storage is admitted through `Ledger` beside the retained image analysis,
-using the existing memory limit. The reports carry `analysis_resources`, including the accounted peak with
-witnesses. Charged work describes the original image analysis; bounds retain
+deepest stack path. Reporting does not traverse call edges again. The reports carry `analysis_resources`. Charged work describes the original image analysis; bounds retain
 their existing separate work guards.
 
 Schema 2 additionally records section classes (`code`, `read_only`, `writable`,
@@ -427,9 +423,8 @@ inline chain and reason; offsets order repeated sites. See the
 [comparison and refresh rules](../build/README.md#size-summaries-and-verdicts).
 
 Stack and reachability text reports begin with one `analysis_resources` JSON
-line. The `image-checks` profile preserves 1 GiB admission, one billion work
-units and 300,000 ms per analysis budget. The line records effective limits,
-local formulas, charged image-analysis work, peak admitted bytes and typed-limit
+line. The `image-checks` profile gives one billion work units per analysis. The line records effective limits,
+local formulas, charged image-analysis work and typed-limit
 events/affected functions/output records. Preparation and final value passes
 contribute events while the same physical function counts once. Output counts
 cover explicit reasons, including the expression-limit summary line in stack

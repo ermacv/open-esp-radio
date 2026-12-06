@@ -7,14 +7,14 @@ dependencies are [domain](../blobray-domain/README.md),
 and [ELF classification](../elf/src/classify.rs). It does not depend on a
 concrete ISA decoder: it is injected.
 
-Every operation takes `in_process::Executable` values, a `WorkingMemory` and a
+Every operation takes `in_process::Executable` values and a
 `RunControl`, and returns or streams its result; nothing is retained after it
 returns. A request names executables by content, and `in_process::find` fails
 with `invalid-request` when it names content that was not given.
 `in_process::Limits` is the work-unit and run-position control the
 CLI uses. See
 [cooperative control](../cli/reference/resources/README.md#cooperative-control-and-failure-diagnostics)
-for policy and working-memory boundaries.
+for the work policy and the heap's limit.
 
 ## Captured executables
 

@@ -63,7 +63,6 @@ fn collect(
             Ok(())
         }
     }
-    let memory = WorkingMemory::new(DEFAULT_WORKING_BYTES)?;
     let id = ObjectId {
         artifact: ArtifactId::of_bytes(bytes),
         location: ObjectLocation::Standalone,
@@ -73,13 +72,8 @@ fn collect(
         ..Default::default()
     });
     let mut records = Records::default();
-    let (content, mut elf) = oer_tools_analysis_blobray_artifacts::inspect_source(
-        &bytes,
-        &id,
-        &memory,
-        control,
-        &mut records,
-    )?;
+    let (content, mut elf) =
+        oer_tools_analysis_blobray_artifacts::inspect_source(&bytes, &id, control, &mut records)?;
     if let Some(header) = &mut elf {
         header.sections = records.sections;
         header.symbols = records.symbols;
@@ -304,13 +298,12 @@ fn stopping_member_enumeration_never_returns_partial_success() {
         entry: None,
         remaining: 0,
     };
-    let memory = oer_tools_analysis_riscv_model::WorkingMemory::new(1024).unwrap();
     let source = bytes.as_slice();
     let mut cursor =
         oer_tools_analysis_blobray_artifacts::MemberCursor::new(&source, &mut control).unwrap();
-    assert!(cursor.next(&memory, &mut control).unwrap().is_some());
+    assert!(cursor.next(&mut control).unwrap().is_some());
     assert!(matches!(
-        cursor.next(&memory, &mut control),
+        cursor.next(&mut control),
         Err(oer_tools_analysis_riscv_model::Error {
             code: oer_tools_analysis_riscv_model::ErrorCode::ResourceLimited,
             ..
@@ -346,22 +339,19 @@ fn stream_consumer_failure_is_not_malformed_elf_coverage() {
         artifact: ArtifactId::of_bytes(&bytes),
         location: ObjectLocation::Standalone,
     };
-    let memory = WorkingMemory::new(1024 * 1024).unwrap();
     let error = oer_tools_analysis_blobray_artifacts::inspect_payload(
         &bytes,
         &id,
-        &memory,
         &mut || Ok(()),
         &mut Reject,
     )
     .unwrap_err();
     assert_eq!(error.code, ErrorCode::Integrity);
     assert_eq!(error.message, "consumer rejected a record");
-    assert_eq!(memory.used(), 0);
 }
 
 #[test]
-fn captured_preparation_verifies_identity_reuses_metadata_and_releases_admission() {
+fn captured_preparation_verifies_identity_and_reuses_metadata() {
     use oer_tools_analysis_blobray_artifacts::prepare_captured;
     use oer_tools_analysis_riscv_model::*;
     let bytes = fixture(Architecture::Riscv32, Endianness::Little);
@@ -377,19 +367,16 @@ fn captured_preparation_verifies_identity_reuses_metadata_and_releases_admission
         .id
         .clone();
     let payload = ArtifactId::of_bytes(&bytes);
-    let memory = WorkingMemory::new(1 << 20).expect("memory");
     let error = prepare_captured(
         &bytes,
         &ArtifactId::of_bytes(b"different"),
         &[],
-        &memory,
         &mut || Ok(()),
     )
     .err()
     .expect("identity mismatch");
     assert_eq!(error.code, ErrorCode::Invariant);
-    assert_eq!(memory.used(), 0);
-    let mut prepared = prepare_captured(&bytes, &payload, &[], &memory, &mut || Ok(()))
+    let mut prepared = prepare_captured(&bytes, &payload, &[], &mut || Ok(()))
         .expect("captured metadata")
         .expect("inside the profile");
     let mut first = None;
@@ -401,7 +388,7 @@ fn captured_preparation_verifies_identity_reuses_metadata_and_releases_admission
                     (view.code.as_ptr() as usize) + view.code.len()
                         <= bytes.as_ptr() as usize + bytes.len()
                 );
-                let current = (view.code.to_vec(), memory.used());
+                let current = view.code.to_vec();
                 if let Some(previous) = &first {
                     assert_eq!(previous, &current);
                 } else {
@@ -412,19 +399,5 @@ fn captured_preparation_verifies_identity_reuses_metadata_and_releases_admission
             .expect("reused function view")
             .expect("not blocked");
     }
-    assert!(memory.used() > 0);
     drop(prepared);
-    assert_eq!(memory.used(), 0);
-    let blocker = memory
-        .reserve(memory.observation().limit_bytes, RunPosition::default())
-        .expect("remaining memory");
-    assert_eq!(
-        prepare_captured(&bytes, &payload, &[], &memory, &mut || Ok(()))
-            .err()
-            .expect("admission fails")
-            .code,
-        ErrorCode::ResourceLimited
-    );
-    drop(blocker);
-    assert_eq!(memory.used(), 0);
 }

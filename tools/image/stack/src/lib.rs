@@ -106,8 +106,7 @@ mod waker_locations;
 mod wakers;
 
 use oer_tools_analysis_riscv_model::{
-    CallBehavior, CodeRange, Error, ErrorCode, FunctionRecord, JumpDispatch, Ledger, Result,
-    RunControl, WorkingMemory,
+    CallBehavior, CodeRange, Error, ErrorCode, FunctionRecord, JumpDispatch, Result, RunControl,
 };
 use oer_tools_analysis_riscv_program::facts::ImageFacts;
 use std::collections::{BTreeMap, BTreeSet};
@@ -150,19 +149,16 @@ pub fn image_resolutions(
     analysis: &Analysis,
     dwarf: &Dwarf,
     types: &TypeFacts,
-    keep: &mut Ledger<'_>,
     control: &mut dyn RunControl,
 ) -> Result<Resolutions> {
-    let vtable = waker_vtable(image, dwarf, types, analysis, keep, control)?;
-    let mut resolutions =
-        waker_resolutions(analysis, dwarf, types, vtable.as_ref(), keep, control)?;
-    let audit = audit_function_addresses(image, analysis, types, keep, control)?;
-    let pointers = function_pointer_resolutions(&audit, keep, control)?;
+    let vtable = waker_vtable(image, dwarf, types, analysis, control)?;
+    let mut resolutions = waker_resolutions(analysis, dwarf, types, vtable.as_ref(), control)?;
+    let audit = audit_function_addresses(image, analysis, types, control)?;
+    let pointers = function_pointer_resolutions(&audit, control)?;
     resolutions.extend(task_poll_resolutions(
         analysis,
         dwarf,
         vtable.is_some(),
-        keep,
         control,
     )?);
     resolutions.extend(pointers);
@@ -501,7 +497,6 @@ pub fn analyze(
     companions: &[&ImageFacts<'_>],
     summaries: &[Summary],
     call_behavior: &dyn CallBehavior,
-    keep: &mut Ledger<'_>,
     control: &mut dyn RunControl,
 ) -> Result<Analysis> {
     analyze_with_traps(
@@ -510,7 +505,6 @@ pub fn analyze(
         summaries,
         call_behavior,
         TrapSemantics::Unknown,
-        keep,
         control,
     )
 }
@@ -530,10 +524,8 @@ pub fn analyze_with_traps(
     summaries: &[Summary],
     call_behavior: &dyn CallBehavior,
     traps: TrapSemantics,
-    keep: &mut Ledger<'_>,
     control: &mut dyn RunControl,
 ) -> Result<Analysis> {
-    let memory = keep.memory();
     let mut analysis = Analysis {
         traps,
         functions: BTreeMap::new(),
@@ -541,12 +533,11 @@ pub fn analyze_with_traps(
         summaries: BTreeSet::new(),
     };
     // The image's own functions, for the summaries; released with the call.
-    let mut scratch = Ledger::new(memory, control)?;
     let mut own = None;
     for elf in std::iter::once(image).chain(companions.iter().copied()) {
         let Analysis {
             functions, code, ..
-        } = analyze_one(elf, call_behavior, traps, memory, keep, control)?;
+        } = analyze_one(elf, call_behavior, traps, control)?;
         for &(start, end) in &code {
             if analysis
                 .code
@@ -560,24 +551,19 @@ pub fn analyze_with_traps(
             }
         }
         for range in code {
-            keep.push(&mut analysis.code, range, control)?;
+            analysis.code.push(range);
         }
         if own.is_none() {
             let mut addresses = BTreeSet::new();
             for &address in functions.keys() {
-                scratch.add(&mut addresses, address, control)?;
+                addresses.insert(address);
             }
             own = Some(addresses);
         }
         analysis.functions.extend(functions);
     }
-    analysis.summaries = summaries::apply(
-        &mut analysis,
-        &own.unwrap_or_default(),
-        summaries,
-        keep,
-        control,
-    )?;
+    analysis.summaries =
+        summaries::apply(&mut analysis, &own.unwrap_or_default(), summaries, control)?;
     Ok(analysis)
 }
 
@@ -586,38 +572,20 @@ fn analyze_one(
     elf: &ImageFacts<'_>,
     call_behavior: &dyn CallBehavior,
     traps: TrapSemantics,
-    memory: &WorkingMemory,
-    keep: &mut Ledger<'_>,
     control: &mut dyn RunControl,
 ) -> Result<Analysis> {
-    let mut sized = Ledger::new(memory, control)?;
-    let sizes = image::stack_sizes(elf, &mut sized, control)?;
-    let functions = image::observing(
-        elf,
-        call_behavior,
-        traps,
-        memory,
-        control,
-        |observe, control| {
-            let mut facts = BTreeMap::new();
-            for function in elf.functions() {
-                // What one function's analysis builds, released once its
-                // facts are admitted in what the analysis keeps.
-                let mut work = Ledger::new(memory, control)?;
-                let names = function.names.iter().map(String::len).sum::<usize>()
-                    + function.names.len() * size_of::<String>();
-                work.admit(names, control)?;
-                let function =
-                    function_facts(elf, function.clone(), &sizes, observe, &mut work, control)?;
-                keep.admit(function.requested_bytes(), control)?;
-                keep.insert(&mut facts, function.function.address, function, control)?;
-            }
-            Ok(facts)
-        },
-    )?;
+    let sizes = image::stack_sizes(elf, control)?;
+    let functions = image::observing(elf, call_behavior, traps, control, |observe, control| {
+        let mut facts = BTreeMap::new();
+        for function in elf.functions() {
+            let function = function_facts(elf, function.clone(), &sizes, observe, control)?;
+            facts.insert(function.function.address, function);
+        }
+        Ok(facts)
+    })?;
     let mut code = Vec::new();
     for &range in elf.executable_ranges() {
-        keep.push(&mut code, range, control)?;
+        code.push(range);
     }
     Ok(Analysis {
         traps,
@@ -643,15 +611,14 @@ fn table_entries(
     elf: &ImageFacts<'_>,
     transfer: &Transfer,
     registers: Option<&[Option<u32>; 32]>,
-    ledger: &mut Ledger<'_>,
     control: &mut dyn RunControl,
 ) -> Result<Option<Vec<u32>>> {
     let Some(address) = table_base(transfer, registers) else {
         return Ok(None);
     };
-    match image::table(elf, address, ledger, control)? {
+    match image::table(elf, address, control)? {
         Some(entries) => Ok(Some(entries)),
-        None => image::jump_table(elf, address, ledger, control),
+        None => image::jump_table(elf, address, control),
     }
 }
 
@@ -684,7 +651,6 @@ pub fn inspect_function(
     function: &Function,
     call_behavior: &dyn CallBehavior,
     options: oer_tools_analysis_riscv_analysis::ResearchOptions,
-    memory: &WorkingMemory,
     control: &mut dyn RunControl,
     sink: &mut dyn oer_tools_analysis_riscv_model::FunctionSink,
 ) -> Result<()> {
@@ -696,7 +662,6 @@ pub fn inspect_function(
         &[],
         &oer_tools_analysis_riscv_lift::StructuralRiscvDecoder,
         TrapSemantics::Unknown,
-        memory,
         control,
         sink,
     )
@@ -711,7 +676,6 @@ fn inspect_function_as(
     extra: &[KnownJump],
     decoder: &dyn oer_tools_analysis_riscv_model::FunctionSemantics,
     traps: TrapSemantics,
-    memory: &WorkingMemory,
     control: &mut dyn RunControl,
     sink: &mut dyn oer_tools_analysis_riscv_model::FunctionSink,
 ) -> Result<()> {
@@ -720,21 +684,18 @@ fn inspect_function_as(
     };
     use oer_tools_analysis_riscv_model::NoSummaries;
     use oer_tools_analysis_riscv_program::ProgramView;
-    let mut work = Ledger::new(memory, control)?;
-    let swept = sweep::transfers(image, function, &mut work, control)?;
+    let swept = sweep::transfers(image, function, control)?;
     let mut jumps = Vec::new();
     for jump in extra {
         control.checkpoint(1 + jump.targets.len() as u64)?;
-        work.admit(jump.targets.len() * size_of::<u64>(), control)?;
-        work.push(&mut jumps, jump.clone(), control)?;
+        jumps.push(jump.clone());
     }
     for (site, entries) in &swept.jumps {
-        work.admit(entries.len() * size_of::<u64>(), control)?;
-        work.push(&mut jumps, table_jump(function, *site, entries), control)?;
+        jumps.push(table_jump(function, *site, entries));
     }
     let references = PreparedReferences::empty();
-    let view = ProgramView::new(image.bytes(), image.file(), &[], memory, control)?
-        .map_err(outside_profile)?;
+    let view =
+        ProgramView::new(image.bytes(), image.file(), &[], control)?.map_err(outside_profile)?;
     research_following_tables_with_options(
         FunctionInput {
             traps,
@@ -759,7 +720,6 @@ fn inspect_function_as(
             known: &jumps,
         },
         decoder,
-        memory,
         control,
         sink,
         options,
@@ -782,14 +742,13 @@ impl JumpTableSource for DispatchTables<'_> {
         self.recognized.same(earlier, later)
     }
 
-    fn tables<'m>(
+    fn tables(
         &self,
         records: &[FunctionRecord],
         extent: CodeRange,
-        memory: &'m WorkingMemory,
         control: &mut dyn RunControl,
-    ) -> Result<ProvenTables<'m, JumpDispatch>> {
-        let mut found = self.recognized.tables(records, extent, memory, control)?;
+    ) -> Result<ProvenTables<JumpDispatch>> {
+        let mut found = self.recognized.tables(records, extent, control)?;
         found
             .tables
             .retain(|table| !self.known.iter().any(|jump| jump.site == table.site()));
@@ -810,18 +769,16 @@ fn function_facts(
     function: Function,
     sizes: &BTreeMap<u32, u64>,
     observe: &mut image::Observe<'_>,
-    work: &mut Ledger<'_>,
     control: &mut dyn RunControl,
 ) -> Result<FunctionFacts> {
     control.checkpoint(u64::from(function.size))?;
-    let swept = sweep::transfers(elf, &function, work, control)?;
+    let swept = sweep::transfers(elf, &function, control)?;
     let inside =
         |target: u32| target >= function.address && target - function.address < function.size;
     let mut jumps: Vec<KnownJump> = Vec::new();
     for (site, entries) in &swept.jumps {
-        work.admit(entries.len() * size_of::<u64>(), control)?;
         let jump = table_jump(&function, *site, entries);
-        work.push(&mut jumps, jump, control)?;
+        jumps.push(jump);
     }
     let tables = DispatchTables {
         recognized: RecognizedTables {
@@ -830,20 +787,16 @@ fn function_facts(
         },
         known: &jumps,
     };
-    let mut observation = observe(&function, &jumps, &tables, work, control)?;
+    let mut observation = observe(&function, &jumps, &tables, control)?;
     if let Some(site) = observation.resolved_external_exit(&function) {
         let mut targets = Vec::new();
         for &(_, target, _) in observation.resolved.iter().filter(|(at, ..)| *at == site) {
-            work.push(&mut targets, u64::from(target), control)?;
+            targets.push(u64::from(target));
         }
-        work.push(
-            &mut jumps,
-            KnownJump {
-                site: u64::from(site),
-                targets,
-            },
-            control,
-        )?;
+        jumps.push(KnownJump {
+            site: u64::from(site),
+            targets,
+        });
         // Recheck the complete graph, including all stack writes. A resolved
         // tail target alone supplies neither a frame nor a callee bound.
         let tables = DispatchTables {
@@ -853,7 +806,7 @@ fn function_facts(
             },
             known: &jumps,
         };
-        observation = observe(&function, &jumps, &tables, work, control)?;
+        observation = observe(&function, &jumps, &tables, control)?;
     }
     let mut transfers = swept.transfers;
     for transfer in &mut transfers {
@@ -868,23 +821,23 @@ fn function_facts(
     let producers::TargetLoads {
         closed: target_loads,
         open_exit: open_exit_target_loads,
-    } = producers::loads(elf, &function, &transfers, &observation, work, control)?;
-    let load_bases = producers::bases(elf, &function, &target_loads, &observation, work, control)?;
+    } = producers::loads(elf, &function, &transfers, &observation, control)?;
+    let load_bases = producers::bases(elf, &function, &target_loads, &observation, control)?;
     let mut table_bases = BTreeMap::new();
     let mut unresolved_registers = BTreeMap::new();
     for t in transfers.iter().filter(|t| t.target.is_none()) {
         let registers = observation.site_registers.get(&t.site);
         if let Some(base) = table_base(t, registers) {
-            work.insert(&mut table_bases, t.site, base, control)?;
+            table_bases.insert(t.site, base);
         }
         if let Some(registers) = registers {
-            work.insert(&mut unresolved_registers, t.site, *registers, control)?;
+            unresolved_registers.insert(t.site, *registers);
         }
     }
     // The indirect sites before a table or the value analysis resolves them.
     let mut indirect = BTreeSet::new();
     for transfer in transfers.iter().filter(|t| t.target.is_none()) {
-        work.add(&mut indirect, transfer.site, control)?;
+        indirect.insert(transfer.site);
     }
     let mut dispatched = Vec::new();
     // Sites whose table the link's relocations or a sized object name:
@@ -895,21 +848,20 @@ fn function_facts(
             elf,
             &transfer,
             observation.site_registers.get(&transfer.site),
-            work,
             control,
         )?
         else {
-            work.push(&mut dispatched, transfer, control)?;
+            dispatched.push(transfer);
             continue;
         };
-        work.add(&mut tabled, transfer.site, control)?;
+        tabled.insert(transfer.site);
         let mut targets = Vec::new();
         // A Rust function pointer is never null: a zero entry is an empty
         // `Option<fn>` slot the code tests before calling.
         for &entry in &entries {
             let target = entry & !1;
             if entry != 0 && (transfer.kind == TransferKind::Call || !inside(target)) {
-                work.push(&mut targets, target, control)?;
+                targets.push(target);
             }
         }
         targets.sort_unstable();
@@ -922,7 +874,7 @@ fn function_facts(
                 load: None,
                 ..transfer
             };
-            work.push(&mut dispatched, transfer, control)?;
+            dispatched.push(transfer);
         }
     }
     transfers = dispatched;
@@ -952,7 +904,7 @@ fn function_facts(
                 table: None,
                 load: None,
             };
-            work.push(&mut transfers, transfer, control)?;
+            transfers.push(transfer);
         }
     }
     transfers.sort_by_key(|t| (t.site, t.target));
@@ -967,7 +919,7 @@ fn function_facts(
         } else {
             continue;
         };
-        work.insert(&mut code_facts, transfer.site, fact, control)?;
+        code_facts.insert(transfer.site, fact);
     }
     let mut call_arguments = BTreeMap::new();
     for t in &transfers {
@@ -976,7 +928,7 @@ fn function_facts(
             && let Some(registers) = observation.site_registers.get(&t.site)
         {
             let arguments: [Option<u32>; 8] = core::array::from_fn(|i| registers[10 + i]);
-            work.insert(&mut call_arguments, t.site, arguments, control)?;
+            call_arguments.insert(t.site, arguments);
         }
     }
     let depth = observation.depth;
@@ -1011,10 +963,10 @@ fn function_facts(
     };
     let mut holes = Vec::new();
     for &site in &swept.undecoded {
-        work.push(&mut holes, (site, Reason::Undecoded), control)?;
+        holes.push((site, Reason::Undecoded));
     }
     let terminal_recursive_callees =
-        recursion::terminal_callees(elf, &function, &transfers, &swept.jumps, work, control)?;
+        recursion::terminal_callees(elf, &function, &transfers, &swept.jumps, control)?;
     let target_predecessors = if target_loads.is_empty() && open_exit_target_loads.is_empty() {
         BTreeMap::new()
     } else {
@@ -1047,46 +999,6 @@ fn function_facts(
     })
 }
 
-impl FunctionFacts {
-    /// The heap bytes these facts hold, as a [`Ledger`] admits them: what
-    /// the analysis keeps of the function once its work is released.
-    fn requested_bytes(&self) -> usize {
-        let names = &self.function.names;
-        names.capacity() * size_of::<String>()
-            + names.iter().map(String::capacity).sum::<usize>()
-            + self.transfers.capacity() * size_of::<Transfer>()
-            + self.target_loads.len() * size_of::<(u32, Vec<Load>)>()
-            + self.open_exit_target_loads.len() * size_of::<(u32, Vec<Load>)>()
-            + self.load_bases.len() * size_of::<(u32, LoadBase)>()
-            + self.target_predecessors.len() * size_of::<(u32, Vec<u32>)>()
-            + self
-                .target_predecessors
-                .values()
-                .map(|incoming| incoming.capacity() * size_of::<u32>())
-                .sum::<usize>()
-            + self
-                .load_bases
-                .values()
-                .map(|base| base.witnesses.capacity() * size_of::<RegisterWitness>())
-                .sum::<usize>()
-            + self
-                .target_loads
-                .values()
-                .chain(self.open_exit_target_loads.values())
-                .map(|loads| loads.capacity() * size_of::<Load>())
-                .sum::<usize>()
-            + self.code_facts.len() * size_of::<(u32, CodeFact)>()
-            + self.site_depths.len() * size_of::<(u32, u64)>()
-            + self.call_arguments.len() * size_of::<(u32, [Option<u32>; 8])>()
-            + self.table_bases.len() * size_of::<(u32, u32)>()
-            + self.unresolved_registers.len() * size_of::<(u32, [Option<u32>; 32])>()
-            + self.level_drops.capacity() * size_of::<(u32, LevelDrop)>()
-            + self.float_sites.capacity() * size_of::<u32>()
-            + self.holes.capacity() * size_of::<(u32, Reason)>()
-            + self.alternate_links.capacity() * size_of::<u32>()
-    }
-}
-
 impl Analysis {
     /// Number of distinct functions that reached their expression capacity.
     pub fn expression_limited_functions(&self) -> usize {
@@ -1096,28 +1008,15 @@ impl Analysis {
             .count()
     }
 
-    /// The worst-case bound of the function at `root`. First-discovery
-    /// predecessor storage is admitted in `keep`, which the caller holds
-    /// while the bound counts against its operation's working memory.
-    pub fn bound(
-        &self,
-        root: u32,
-        keep: &mut Ledger<'_>,
-        control: &mut dyn RunControl,
-    ) -> Result<Bound> {
-        self.bound_with(root, &Resolutions::new(), keep, control)
+    /// The worst-case bound of the function at `root`.
+    pub fn bound(&self, root: u32) -> Result<Bound> {
+        self.bound_with(root, &Resolutions::new())
     }
 
     /// [`Self::bound`] with `resolutions` for the indirect sites the
     /// analysis left unresolved: such a site reaches each of its targets.
-    pub fn bound_with(
-        &self,
-        root: u32,
-        resolutions: &Resolutions,
-        keep: &mut Ledger<'_>,
-        control: &mut dyn RunControl,
-    ) -> Result<Bound> {
-        self.bound_cut(root, resolutions, None, keep, control)
+    pub fn bound_with(&self, root: u32, resolutions: &Resolutions) -> Result<Bound> {
+        self.bound_cut(root, resolutions, None)
     }
 
     /// Reachability under the same rules as [`Bound::reached`], without
@@ -1128,12 +1027,8 @@ impl Analysis {
         root: u32,
         resolutions: &Resolutions,
         cut: &BTreeSet<u32>,
-        keep: &mut Ledger<'_>,
-        control: &mut dyn RunControl,
     ) -> Result<BTreeSet<u32>> {
-        Ok(self
-            .bound_cut(root, resolutions, Some(cut), keep, control)?
-            .reached)
+        Ok(self.bound_cut(root, resolutions, Some(cut))?.reached)
     }
 
     fn bound_cut(
@@ -1141,8 +1036,6 @@ impl Analysis {
         root: u32,
         resolutions: &Resolutions,
         cut: Option<&BTreeSet<u32>>,
-        keep: &mut Ledger<'_>,
-        control: &mut dyn RunControl,
     ) -> Result<Bound> {
         if !self.functions.contains_key(&root) {
             return Err(Error::new(
@@ -1161,8 +1054,6 @@ impl Analysis {
             sites: BTreeMap::new(),
             root,
             predecessors: BTreeMap::new(),
-            keep,
-            control,
         };
         let (bytes, path) = walk.visit(root)?;
         // An unfolded recursive function has both ordinary and terminal
@@ -1172,8 +1063,6 @@ impl Analysis {
             .iter()
             .flat_map(|function| self.functions[function].level_drops.iter().copied())
             .collect();
-        walk.keep
-            .admit(size_of::<BTreeMap<u32, Predecessor>>(), walk.control)?;
         Ok(Bound {
             root,
             bytes: walk.unresolved.is_empty().then_some(bytes),
@@ -1238,7 +1127,7 @@ impl Analysis {
 
 type DepthPath = (u64, Vec<(u32, u64)>);
 
-struct Walk<'a, 'k, 'm> {
+struct Walk<'a> {
     analysis: &'a Analysis,
     resolutions: &'a Resolutions,
     cut: Option<&'a BTreeSet<u32>>,
@@ -1252,11 +1141,9 @@ struct Walk<'a, 'k, 'm> {
     sites: BTreeMap<u32, TakenSite>,
     root: u32,
     predecessors: BTreeMap<u32, Predecessor>,
-    keep: &'k mut Ledger<'m>,
-    control: &'k mut dyn RunControl,
 }
 
-impl Walk<'_, '_, '_> {
+impl Walk<'_> {
     /// The deepest bytes below `address`'s entry `sp` over what is resolved,
     /// with its path. Unknown frames count as zero; they are reported.
     fn visit(&mut self, address: u32) -> Result<(u64, Vec<(u32, u64)>)> {
@@ -1314,22 +1201,19 @@ impl Walk<'_, '_, '_> {
                             targets,
                             source: SiteSource::Code(fact),
                         };
-                        self.keep
-                            .insert(&mut self.sites, transfer.site, site, self.control)?;
+                        self.sites.insert(transfer.site, site);
                     }
                     vec![target]
                 }
                 (None, Some(resolved)) if resolved.resolves() => {
                     self.assumptions
                         .extend(resolved.facts.iter().filter_map(|fact| fact.assumption()));
-                    if !self.sites.contains_key(&transfer.site) {
-                        let site = TakenSite {
+                    self.sites
+                        .entry(transfer.site)
+                        .or_insert_with(|| TakenSite {
                             targets: resolved.targets.len(),
                             source: SiteSource::Facts(resolved.facts.clone()),
-                        };
-                        self.keep
-                            .insert(&mut self.sites, transfer.site, site, self.control)?;
-                    }
+                        });
                     resolved.targets.iter().copied().collect()
                 }
                 (None, Some(_)) => {
@@ -1372,15 +1256,13 @@ impl Walk<'_, '_, '_> {
                     continue;
                 }
                 if target != self.root && !self.predecessors.contains_key(&target) {
-                    self.keep.insert(
-                        &mut self.predecessors,
+                    self.predecessors.insert(
                         target,
                         Predecessor {
                             caller: address,
                             site: transfer.site,
                         },
-                        self.control,
-                    )?;
+                    );
                 }
                 let below = if direct_self {
                     self.visit_context(target, true)

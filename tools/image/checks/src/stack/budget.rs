@@ -1,21 +1,7 @@
-//! The resources of one image analysis: the working memory it may reserve
-//! and the work units it may charge. Running out of either fails the
-//! analysis with `ResourceLimited` instead of running on.
-//!
-//! Working memory is capped at 1 GiB for the full station/IP image together
-//! with the pinned ROM, typed debug facts and interrupt analysis.
-//! The work budget does not depend on the machine's load. Working memory covers the
-//! image's and the ROM's bytes, their facts, the value analysis, and every
-//! structure of the stack analysis that grows with the image: the facts it
-//! keeps of each function, the DWARF and type facts, and the resolutions
-//! (`oer-tools-image-stack`). Outside it stay the caches addr2line grows for the
-//! inline chains, which the working memory's contract leaves to the
-//! library, and the pre-existing bound scratch and critical-path structures.
-//! First-discovery predecessors are admitted by each bound's caller through
-//! a ledger, alongside the image's retained facts, within these same limits.
-//! The runtime and bootstrap stack reports state the original image-analysis
-//! usage; the separate reachability reports include the peak with witnesses.
-//! The interrupt check reads its image facts within the same limits.
+//! The resources of one image analysis: the work units it may charge.
+//! Running out fails the analysis with `ResourceLimited` instead of running
+//! on. The work budget does not depend on the machine's load. The interrupt
+//! check reads its image facts within the same limit.
 use oer_tools_analysis_riscv_model::{Error, ErrorCode, Result, RunControl, RunPosition};
 
 pub const LIMITS: oer_tools_analysis_riscv_model::OperationLimits =
@@ -23,29 +9,20 @@ pub const LIMITS: oer_tools_analysis_riscv_model::OperationLimits =
 
 pub fn resources(
     work_units: u64,
-    peak_admitted_bytes: u64,
     limited: oer_tools_analysis_riscv_model::AnalysisLimited,
 ) -> oer_tools_analysis_riscv_model::AnalysisResources {
     oer_tools_analysis_riscv_model::AnalysisResources::new(
         oer_tools_analysis_riscv_model::AnalysisProfile::ImageChecks,
         LIMITS,
-        oer_tools_analysis_riscv_model::AnalysisUsage {
-            work_units,
-            peak_admitted_bytes,
-        },
+        oer_tools_analysis_riscv_model::AnalysisUsage { work_units },
         limited,
     )
 }
 
-pub fn header(
-    resources: &oer_tools_analysis_riscv_model::AnalysisResources,
-    memory_peak: u64,
-) -> String {
-    let mut resources = resources.clone();
-    resources.usage.peak_admitted_bytes = memory_peak;
+pub fn header(resources: &oer_tools_analysis_riscv_model::AnalysisResources) -> String {
     format!(
         "analysis_resources: {}\n",
-        serde_json::to_string(&resources).expect("resource provenance is JSON")
+        serde_json::to_string(resources).expect("resource provenance is JSON")
     )
 }
 

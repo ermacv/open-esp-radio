@@ -4,8 +4,7 @@ use crate::{captured, data, in_process::Executable};
 use oer_tools_analysis_blobray_domain::{DataRequest, DataSelector, LibraryFunction, SymbolRecord};
 use oer_tools_analysis_elf::{SymbolKind, classify as elf};
 use oer_tools_analysis_riscv_model::{
-    AbstractValue, FunctionRecord, MemoryKind, MemoryReservation, ReferenceKind, Result,
-    RunControl, ValueAlternative, WorkingMemory,
+    AbstractValue, FunctionRecord, MemoryKind, ReferenceKind, Result, RunControl, ValueAlternative,
 };
 use serde::{Deserialize, Serialize};
 
@@ -20,25 +19,22 @@ pub struct Target {
     pub name: Vec<u8>,
 }
 
-/// Sorted, cross-input address lookup, with its owned names admitted.
-pub struct Targets<'m> {
+/// Sorted, cross-input address lookup.
+pub struct Targets {
     entries: Vec<Target>,
-    _memory: MemoryReservation<'m>,
 }
-impl<'m> Targets<'m> {
+impl Targets {
     pub fn capture(
         inputs: &[Executable],
         names: &[String],
-        memory: &'m WorkingMemory,
         c: &mut dyn RunControl,
     ) -> Result<Self> {
         let mut entries = Vec::new();
-        let mut admitted = memory.reserve(0, c.position())?;
         for (input, executable) in inputs.iter().enumerate() {
             let mut position = c.position();
             position.input = Some(input as u64);
             c.set_position(position);
-            let inventory = captured::inventory(executable, memory, c)?;
+            let inventory = captured::inventory(executable, c)?;
             for object in &inventory.objects {
                 let Some(elf) = &object.elf else { continue };
                 if elf::object_kind(elf.object_type) != elf::ObjectKind::Executable {
@@ -61,10 +57,6 @@ impl<'m> Targets<'m> {
                     }) else {
                         continue;
                     };
-                    admitted.grow(
-                        (2 * std::mem::size_of::<Target>() + name.len()) as u64,
-                        c.position(),
-                    )?;
                     entries
                         .try_reserve_exact(1)
                         .map_err(|_| allocation_error())?;
@@ -79,26 +71,14 @@ impl<'m> Targets<'m> {
         c.checkpoint(sort_work(entries.len()))?;
         entries.sort_unstable();
         entries.dedup();
-        Ok(Self {
-            entries,
-            _memory: admitted,
-        })
+        Ok(Self { entries })
     }
 
     /// Build a target index from already captured named addresses.
-    pub fn new(
-        entries: impl IntoIterator<Item = Target>,
-        memory: &'m WorkingMemory,
-        c: &mut dyn RunControl,
-    ) -> Result<Self> {
-        let mut admitted = memory.reserve(0, c.position())?;
+    pub fn new(entries: impl IntoIterator<Item = Target>, c: &mut dyn RunControl) -> Result<Self> {
         let mut targets = Vec::new();
         for target in entries {
             c.checkpoint(1)?;
-            admitted.grow(
-                (2 * std::mem::size_of::<Target>() + target.name.len()) as u64,
-                c.position(),
-            )?;
             targets
                 .try_reserve_exact(1)
                 .map_err(|_| allocation_error())?;
@@ -107,10 +87,7 @@ impl<'m> Targets<'m> {
         c.checkpoint(sort_work(targets.len()))?;
         targets.sort_unstable();
         targets.dedup();
-        Ok(Self {
-            entries: targets,
-            _memory: admitted,
-        })
+        Ok(Self { entries: targets })
     }
 
     pub fn entries(&self) -> &[Target] {
@@ -180,7 +157,7 @@ pub struct Reference {
 pub fn call_sites(
     records: &[FunctionRecord],
     names: &[String],
-    targets: &Targets<'_>,
+    targets: &Targets,
     c: &mut dyn RunControl,
 ) -> Result<Vec<Reference>> {
     let mut found = Vec::new();
@@ -255,7 +232,7 @@ fn transfer(
     offset: u64,
     address: u32,
     alternatives: Option<usize>,
-    targets: &Targets<'_>,
+    targets: &Targets,
     c: &mut dyn RunControl,
 ) -> Result<()> {
     for target in targets.at(u64::from(address), c)? {
@@ -308,43 +285,24 @@ pub struct ScanSummary {
     pub incomplete_inventories: u64,
 }
 
-/// Keeps candidate-output allocations admitted until the document is emitted.
-pub struct StoredScan<'m> {
+/// Keeps the candidate outputs until the document is emitted.
+#[derive(Default)]
+pub struct StoredScan {
     pub references: Vec<Stored>,
     pub summary: ScanSummary,
-    admitted: MemoryReservation<'m>,
 }
-impl<'m> StoredScan<'m> {
-    pub fn new(memory: &'m WorkingMemory, c: &mut dyn RunControl) -> Result<Self> {
-        Ok(Self {
-            references: Vec::new(),
-            summary: ScanSummary::default(),
-            admitted: memory.reserve(0, c.position())?,
-        })
-    }
-
-    fn admit(&mut self, owned_bytes: usize, c: &mut dyn RunControl) -> Result<()> {
-        self.admitted.grow(
-            (2 * std::mem::size_of::<Stored>() + owned_bytes) as u64,
-            c.position(),
-        )?;
-        self.references
-            .try_reserve_exact(1)
-            .map_err(|_| allocation_error())
-    }
-
+impl StoredScan {
     pub fn scan_data(
         &mut self,
         inputs: &[Executable],
-        targets: &Targets<'_>,
-        memory: &WorkingMemory,
+        targets: &Targets,
         c: &mut dyn RunControl,
     ) -> Result<()> {
         for (input, executable) in inputs.iter().enumerate() {
             let mut position = c.position();
             position.input = Some(input as u64);
             c.set_position(position);
-            let inventory = captured::inventory(executable, memory, c)?;
+            let inventory = captured::inventory(executable, c)?;
             // Classification, symbols and section metadata all come from the
             // artifact parser's captured inventory, including for archive inputs.
             if !inventory.objects.iter().any(|object| {
@@ -378,8 +336,6 @@ impl<'m> StoredScan<'m> {
                     position.table = Some(u64::from(section.index));
                     position.entry = None;
                     c.set_position(position);
-                    // The exported copy remains admitted for its entire scan.
-                    let _bytes = memory.reserve(section.size.max(8), c.position())?;
                     let export = data::export(
                         &DataRequest {
                             object: object.id.clone(),
@@ -391,7 +347,6 @@ impl<'m> StoredScan<'m> {
                             }],
                         },
                         inputs,
-                        memory,
                         c,
                     )?;
                     self.summary.sections += 1;
@@ -419,10 +374,6 @@ impl<'m> StoredScan<'m> {
                         };
                         let address = section.address + first as u64 + word as u64 * 4;
                         for target in targets.at(u64::from(value), c)? {
-                            self.admit(
-                                target.name.len() + section.name.as_ref().map_or(0, Vec::len),
-                                c,
-                            )?;
                             let mut owners = Vec::new();
                             for symbol in &elf.symbols {
                                 c.checkpoint(1)?;
@@ -437,13 +388,6 @@ impl<'m> StoredScan<'m> {
                                     && address - symbol.value < symbol.size
                                     && symbol.size - (address - symbol.value) >= 4
                                 {
-                                    self.admitted.grow(
-                                        (2 * std::mem::size_of::<SymbolRecord>()
-                                            + symbol.name.as_ref().map_or(0, Vec::len)
-                                            + symbol.id.object.artifact.as_str().len())
-                                            as u64,
-                                        c.position(),
-                                    )?;
                                     owners
                                         .try_reserve_exact(1)
                                         .map_err(|_| allocation_error())?;
@@ -470,7 +414,7 @@ impl<'m> StoredScan<'m> {
         &mut self,
         function: &LibraryFunction,
         records: &[FunctionRecord],
-        targets: &Targets<'_>,
+        targets: &Targets,
         c: &mut dyn RunControl,
     ) -> Result<()> {
         for record in records {
@@ -497,12 +441,6 @@ impl<'m> StoredScan<'m> {
                 continue;
             }
             for target in selected {
-                self.admit(
-                    target.name.len()
-                        + function.name.as_ref().map_or(0, Vec::len)
-                        + function.symbol.object.artifact.as_str().len(),
-                    c,
-                )?;
                 self.references.push(Stored::Materialized {
                     function: function.clone(),
                     offset: *offset,

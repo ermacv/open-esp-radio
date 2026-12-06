@@ -121,15 +121,13 @@ impl Analysis {
 }
 
 /// The analysis of `entry`, the one function of a library holding `object`.
-fn analyze_with(object: Vec<u8>, memory: u64, control: &mut Limits) -> Result<Analysis> {
+fn analyze_with(object: Vec<u8>, control: &mut Limits) -> Result<Analysis> {
     let library = Executable::new(support::archive(&[(b"entry.o", &object)], false));
-    let memory = WorkingMemory::new(memory).unwrap();
     let mut found = None;
     analyze_library(
         &[library],
         Assumptions::default(),
         &oer_tools_analysis_riscv_lift::RiscvDecoder,
-        &memory,
         control,
         &mut |outcome, _| {
             match outcome {
@@ -162,7 +160,7 @@ fn limits() -> Limits {
 }
 
 fn analyze(object: Vec<u8>) -> Analysis {
-    analyze_with(object, 32 * 1024 * 1024, &mut limits()).unwrap()
+    analyze_with(object, &mut limits()).unwrap()
 }
 
 #[test]
@@ -255,19 +253,11 @@ fn relax_with_null_symbol_is_metadata_not_a_missing_definition() {
 fn cycles_terminate_and_budgets_stop_the_analysis() {
     let f = analyze(object(&[0x6f, 0, 0, 0], 4, false));
     assert_eq!(f.instructions(), 1);
-    let error = analyze_with(object(&[0x6f, 0, 0, 0], 4, false), 1024, &mut limits())
-        .err()
-        .unwrap();
-    assert_eq!(error.code, ErrorCode::ResourceLimited);
     let mut code = [1, 0].repeat(20000);
     code.extend_from_slice(&[0x67, 0x80, 0, 0]);
-    let error = analyze_with(
-        object(&code, code.len() as u64, false),
-        32 * 1024 * 1024,
-        &mut Limits::new(1),
-    )
-    .err()
-    .unwrap();
+    let error = analyze_with(object(&code, code.len() as u64, false), &mut Limits::new(1))
+        .err()
+        .unwrap();
     assert_eq!(error.code, ErrorCode::ResourceLimited, "{error:?}");
 }
 
@@ -452,21 +442,6 @@ fn relocated_addresses_require_identity_pairing_and_an_unclobbered_register() {
 }
 
 #[test]
-fn value_state_capacity_failure_names_its_phase() {
-    let mut code = [1, 0].repeat(1000);
-    code.extend_from_slice(&0x00008067u32.to_le_bytes());
-    let error = analyze_with(
-        object(&code, code.len() as u64, false),
-        2 * 1024 * 1024,
-        &mut limits(),
-    )
-    .err()
-    .unwrap();
-    assert_eq!(error.code, ErrorCode::ResourceLimited, "{error:?}");
-    assert_eq!(error.memory.unwrap().phase, RunPhase::AnalyzeValues);
-}
-
-#[test]
 fn a_relocated_tail_call_is_an_opaque_effect() {
     let code = words(&[0x00000317, 0x00030067]);
     let mut obj = Object::new(BinaryFormat::Elf, Architecture::Riscv32, Endianness::Little);
@@ -546,6 +521,6 @@ fn ten_thousand_section_relocations_fit_small_function_capacity() {
         )
         .unwrap();
     }
-    let f = analyze_with(obj.write().unwrap(), 16 * 1024 * 1024, &mut limits()).unwrap();
+    let f = analyze_with(obj.write().unwrap(), &mut limits()).unwrap();
     assert_eq!(f.instructions(), 1);
 }

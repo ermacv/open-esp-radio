@@ -50,7 +50,7 @@ answer is promised to equal the whole analysis'.
 relocated loads and permits field chains rooted in a pointer loaded from an
 absolute address. It is disabled by default and keeps the existing
 expression, depth and operation budgets; more values stay symbolic, so an
-analysis takes more working memory and can exhaust its budget where it did
+analysis takes more memory and work and can exhaust its budget where it did
 not without the option. Every JSON document then contains
 `pointer_chains: true`; it is absent without the option. Scenario inspection
 enables it for `fields` and `show`.
@@ -99,8 +99,8 @@ union of possible targets, without entry or case numbers). The human view
 prints table entries/cases only for `table`, and `jump targets` for a set.
 A `--function` name that no input defines as a function is refused with
 `not-found` before the analysis, as every query by name is (see
-[names](../interfaces-formats/README.md#names-and-exit-status)). `--working-memory-mib`
-and `--max-work-units` bound the analysis cooperatively.
+[names](../interfaces-formats/README.md#names-and-exit-status)). `--max-work-units`
+bounds the analysis cooperatively.
 
 ### Field accesses
 
@@ -268,8 +268,7 @@ original offset, target name and classification.
 The first two count scanned file-backed sections and aligned full words;
 `nobits_sections` counts allocated non-executable sections with no captured
 words, whose runtime contents are unknown. The scan uses captured inventory
-and the Blobray data interface under the operation's shared working-memory
-and work budgets. Every word charges `RunControl`. Resource refusal returns
+and the Blobray data interface under the operation's work budget. Every word charges `RunControl`. Resource refusal returns
 `ResourceLimited` with a failing exit status and no success document, even
 if earlier words matched. Neither data scanning nor materialization follows
 runtime-populated callbacks. For a stored table word, use `register-accesses`
@@ -305,8 +304,7 @@ Domain owns values and the ISA port; artifacts lends captured code and
 structural ELF facts; `oer-tools-analysis-riscv-lift` interprets instructions and
 relocations; `oer-tools-analysis-blobray-analysis` builds local graphs and coverage. Application
 enumerates objects, prepares each object once for all its functions and owns
-the visit. No analysis or backend module opens a path. Graph allocations
-require working-capacity admission.
+the visit. No analysis or backend module opens a path.
 
 The artifact view lays an image's memory out by its loaded sections
 ([static RV32 images](../../../riscv-program/README.md)): they must not
@@ -360,16 +358,9 @@ with its reason. Every error fails the whole call with its own code: an input
 whose bytes break their format (`integrity`), a fault of the tool
 (`invariant`) and exhausted limits.
 
-Memory admission includes one full ELF object, a 1 MiB operation envelope,
-the concrete relocation/symbol structure sizes and retained name capacities,
-32 bytes per ELF mapping symbol for mapping indexes, and 512 bytes per possible instruction
-halfword for graph state. Value analysis additionally admits the actual type sizes
-of 32 register values, operation metadata, a queue index and membership flag per
-decoded instruction. These conservative reservations bound retained buffers;
-host allocator overhead and decoder/library internals remain under process
-containment. Names are capped at 4096 bytes and serialized records/manifests at
+Names are capped at 4096 bytes and serialized records/manifests at
 64 KiB. Graph queues are marked before insertion and cannot grow through cycles.
-A function's records are collected into admitted memory, presented to the
+A function's records are collected, presented to the
 caller's visit and released before the next function.
 
 ### Values and memory effects
@@ -380,8 +371,8 @@ semantic gaps beside the structural records.
 The domain `FunctionSemantics` port extends decoding with typed operations and
 relocation roles. The RISC-V backend lifts decoded instructions, never display
 text. Analysis owns an iterative fixed-point computation over the existing CFG;
-application owns admission and the caller's visit. The computation borrows
-captured bytes, an ISA port, working capacity, control and a sink. It cannot
+application owns the caller's visit. The computation borrows
+captured bytes, an ISA port, control and a sink. It cannot
 obtain filesystem or hardware-description access.
 
 Register values are unknown, RV32 constants, image virtual addresses, section-relative addresses, exact
@@ -397,8 +388,8 @@ that a runtime path selects that value. A ninth distinct result widens to unknow
 and emits `alternative-limit`, making semantic completeness false. Unequal
 symbolic expressions and incomplete relocation uppers still join to unknown.
 
-Alternative storage and its lookup index belong to the analysis phase and consume
-admitted memory and work; exhausting either fails the call. JSON uses
+Alternative storage and its lookup index belong to the analysis phase and charge
+work; exhausting it fails the call. JSON uses
 `{"kind":"alternatives","values":[{"kind":"image-address","address":4096},{"kind":"image-address","address":8192}]}`;
 human output uses `one-of{... | ...}`. Analysis never selects one of these
 callees or composes it as a definite call. Expressions retain alternative operands.
@@ -457,8 +448,7 @@ proves a table it followed proves none: the function is then reported
 without following any table. The recognizer and these passes are
 `oer-tools-analysis-riscv-analysis`'s (`RecognizedTables`, `research_following_tables`); the
 stack analyzer runs the same driver. The facts this needs, the recognizer's
-indexes and the found entries are held in admitted working memory, and
-every record the recognizer visits is charged to the work budget; a return
+indexes and the found entries are held for the operation, and every record the recognizer visits is charged to the work budget; a return
 (the decoder's `return` flow) is never a dispatch. A dispatch whose table the facts
 do not prove stays an indirect gap. `function-records` lists each followed table
 as `jump_tables` (`{site, first_case, entries}`, entry `i` being case
@@ -487,11 +477,9 @@ a partial pair never becomes a complete address. RV32 integers wrap according to
 the ISA; symbolic address arithmetic keeps provenance only for representable
 transformations. MMIO naming, call composition, mutable memory forwarding, table models and machine execution remain outside this profile.
 
-The solver reserves input-dependent state and queue capacity before allocation,
-keeps at most one queued item per node, and charges every transfer to the shared
+The solver keeps at most one queued item per node, and charges every transfer to the shared
 work budget. Fixed-point records are emitted once in offset order.
-Resource exhaustion fails the call with the phase it reached. Working-capacity
-admission is not a claim that the process performs no system allocations.
+Resource exhaustion fails the call with the phase it reached.
 
 During `analyze-values`, the run position's `table` is the code section index and
 `entry` is the current instruction's section offset or image virtual address. The integer

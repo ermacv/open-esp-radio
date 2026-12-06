@@ -1,4 +1,4 @@
-//! Expression identity, admitted ownership and measured interning complexity.
+//! Expression identity and measured interning complexity.
 use super::*;
 #[derive(Default)]
 struct Meter(u64);
@@ -16,16 +16,11 @@ fn expression(value: u32) -> Expression {
     }
 }
 #[test]
-fn full_keys_survive_collisions_growth_and_keep_site_provenance() {
-    let memory = WorkingMemory::new(4 * 1024 * 1024).unwrap();
+fn full_keys_keep_site_provenance_and_ids_across_growth() {
     let mut c = Meter::default();
-    let mut symbols = Symbols::new(2048, &memory, &mut c).unwrap();
+    let mut symbols = Symbols::new(2048, &mut c).unwrap();
     let first = expression(0);
-    let bucket = Symbols::hash(12, &first, &mut c).unwrap() & 63;
-    let second = (1..10000)
-        .map(expression)
-        .find(|e| Symbols::hash(12, e, &mut c).unwrap() & 63 == bucket)
-        .unwrap();
+    let second = expression(1);
     assert_ne!(first, second);
     assert_eq!(
         symbols.expression(12, first.clone(), &mut c).unwrap(),
@@ -55,15 +50,13 @@ fn full_keys_survive_collisions_growth_and_keep_site_provenance() {
         assert_eq!(symbols.records[id as usize], (site, expr));
     }
     drop(symbols);
-    assert_eq!(memory.used(), 0);
 }
 #[test]
 fn expression_work_grows_below_threefold_per_doubling() {
     let mut previous = None;
     for count in [512, 1024, 2048] {
-        let memory = WorkingMemory::new(4 * 1024 * 1024).unwrap();
         let mut c = Meter::default();
-        let mut symbols = Symbols::new(count, &memory, &mut c).unwrap();
+        let mut symbols = Symbols::new(count, &mut c).unwrap();
         for n in 0..count {
             symbols
                 .expression(n as u64 * 4, expression(n as u32), &mut c)
@@ -75,28 +68,18 @@ fn expression_work_grows_below_threefold_per_doubling() {
         eprintln!("expressions={count}, work={}", c.0);
         previous = Some(c.0);
         drop(symbols);
-        assert_eq!(memory.used(), 0);
     }
 }
 #[test]
-fn index_admission_cancellation_and_record_failure_preserve_usable_owner() {
-    let memory = WorkingMemory::new(1024 * 1024).unwrap();
+fn a_refused_lookup_and_the_expression_limit_preserve_a_usable_owner() {
     let mut c = Meter::default();
-    let mut symbols = Symbols::new(64, &memory, &mut c).unwrap();
+    let mut symbols = Symbols::new(64, &mut c).unwrap();
     for n in 0..32 {
         symbols.expression(n, expression(n as u32), &mut c).unwrap();
     }
-    let before = memory.used();
-    // Fail partway through replacement-index construction.
-    let mut calls = 0;
-    let mut cancel = || {
-        calls += 1;
-        if calls == 20 {
-            Err(Error::new(ErrorCode::ResourceLimited, "test cancellation"))
-        } else {
-            Ok(())
-        }
-    };
+    // Refuse the lookup's charge.
+    let mut cancel =
+        || -> Result<()> { Err(Error::new(ErrorCode::ResourceLimited, "test cancellation")) };
     assert_eq!(
         symbols
             .expression(128, expression(32), &mut cancel)
@@ -104,75 +87,25 @@ fn index_admission_cancellation_and_record_failure_preserve_usable_owner() {
             .code,
         ErrorCode::ResourceLimited
     );
-    assert_eq!(memory.used(), before);
     assert_eq!(symbols.records.len(), 32);
-    let hold = memory.reserve(1024 * 1024 - before, c.position()).unwrap();
-    let error = symbols.expression(128, expression(32), &mut c).unwrap_err();
-    assert_eq!(error.code, ErrorCode::ResourceLimited);
-    assert!(
-        error.memory.is_some(),
-        "growth retains the operation's memory failure"
-    );
     assert!(
         !symbols.exhausted,
-        "memory refusal is not the expression limit"
+        "a cancellation is not the expression limit"
     );
     assert_eq!(
         symbols.expression(0, expression(0), &mut c).unwrap(),
         Value::Expr(0)
     );
-    drop(hold);
-    assert_eq!(memory.used(), before);
     assert_eq!(
         symbols.expression(128, expression(32), &mut c).unwrap(),
         Value::Expr(32)
     );
     drop(symbols);
-    assert_eq!(memory.used(), 0);
 
-    let mut symbols = Symbols::new(64, &memory, &mut c).unwrap();
-    for n in 0..8 {
+    let mut symbols = Symbols::new(64, &mut c).unwrap();
+    for n in 0..9 {
         symbols.expression(n, expression(n as u32), &mut c).unwrap();
     }
-    // Pre-admit payload-vector capacity; then deny only late record growth.
-    symbols
-        .payloads
-        .push(memory.reserve(0, c.position()).unwrap(), c.position())
-        .unwrap();
-    symbols.payloads.pop();
-    let payload_expression = Expression::Load {
-        address: AbstractValue::Alternatives {
-            values: ValueAlternatives::new(vec![
-                ValueAlternative::Constant { value: 1 },
-                ValueAlternative::Constant { value: 2 },
-            ])
-            .unwrap(),
-        },
-        width: 4,
-        signed: false,
-    };
-    let before = memory.used();
-    let hold = memory
-        .reserve(
-            1024 * 1024 - before - payload_expression.allocated_bytes(),
-            c.position(),
-        )
-        .unwrap();
-    assert_eq!(
-        symbols
-            .expression(8, payload_expression, &mut c)
-            .unwrap_err()
-            .code,
-        ErrorCode::ResourceLimited
-    );
-    assert_eq!(symbols.records.len(), 8);
-    assert_eq!(symbols.payloads.len(), 8);
-    drop(hold);
-    assert_eq!(memory.used(), before);
-    assert_eq!(
-        symbols.expression(8, expression(8), &mut c).unwrap(),
-        Value::Expr(8)
-    );
     symbols.limit = symbols.records.len();
     assert_eq!(
         symbols.expression(8, expression(8), &mut c).unwrap(),
@@ -200,5 +133,4 @@ fn index_admission_cancellation_and_record_failure_preserve_usable_owner() {
     );
     assert_eq!(symbols.records.len(), 9);
     drop(symbols);
-    assert_eq!(memory.used(), 0);
 }

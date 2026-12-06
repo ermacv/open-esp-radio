@@ -142,14 +142,7 @@ fn bootstrap() -> Image {
 
 fn boot_bound(image: &Image) -> oer_tools_image_stack::Bound {
     let boot = image.symbol("boot").unwrap();
-    image
-        .with_bounds(|keep, control| {
-            Ok(image
-                .analysis
-                .bound_with(boot, &image.resolutions, keep, control)?)
-        })
-        .unwrap()
-        .0
+    image.analysis.bound_with(boot, &image.resolutions).unwrap()
 }
 
 #[test]

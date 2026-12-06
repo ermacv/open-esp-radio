@@ -59,14 +59,13 @@ impl JumpTableSource for RecognizedTables<'_> {
         }
     }
 
-    fn tables<'m>(
+    fn tables(
         &self,
         records: &[FunctionRecord],
         extent: CodeRange,
-        memory: &'m WorkingMemory,
         control: &mut dyn RunControl,
-    ) -> Result<ProvenTables<'m, JumpDispatch>> {
-        jump_tables(records, self.section, extent, self.entries, memory, control)
+    ) -> Result<ProvenTables<JumpDispatch>> {
+        jump_tables(records, self.section, extent, self.entries, control)
     }
 
     fn jump(&self, table: &JumpDispatch) -> KnownJump {
@@ -86,18 +85,16 @@ impl JumpTableSource for RecognizedTables<'_> {
 /// The value analysis records no dispatch for a return. The
 /// expression and block indexes this builds are admitted in `memory` and
 /// every record it visits is charged to `c`.
-pub fn jump_tables<'r, 'm>(
+pub fn jump_tables<'r>(
     records: &'r [FunctionRecord],
     section: u32,
     extent: CodeRange,
     facts: &dyn TableEntries,
-    memory: &'m WorkingMemory,
     c: &mut dyn RunControl,
-) -> Result<ProvenTables<'m, JumpDispatch>> {
-    let mut expressions: AdmittedVec<'_, &'r Expression> = AdmittedVec::new(memory);
-    let mut blocks: AdmittedVec<'_, (u64, u64)> = AdmittedVec::new(memory);
-    let mut dispatches: AdmittedVec<'_, (u64, &'r AbstractValue, &'r AbstractValue, u8, i32)> =
-        AdmittedVec::new(memory);
+) -> Result<ProvenTables<JumpDispatch>> {
+    let mut expressions: Vec<&'r Expression> = Vec::new();
+    let mut blocks: Vec<(u64, u64)> = Vec::new();
+    let mut dispatches: Vec<(u64, &'r AbstractValue, &'r AbstractValue, u8, i32)> = Vec::new();
     for record in records {
         c.checkpoint(1)?;
         match record {
@@ -105,13 +102,11 @@ pub fn jump_tables<'r, 'm>(
             // leaves the index unusable, and then no table is proven.
             FunctionRecord::Expression { id, expression, .. } => {
                 if *id as usize != expressions.len() {
-                    return Ok(ProvenTables::none(memory));
+                    return Ok(ProvenTables::none());
                 }
-                expressions.push(expression, c.position())?;
+                expressions.push(expression);
             }
-            FunctionRecord::Block { start, end, .. } => {
-                blocks.push((*start, *end), c.position())?
-            }
+            FunctionRecord::Block { start, end, .. } => blocks.push((*start, *end)),
             // A table of words.
             FunctionRecord::Dispatch {
                 offset,
@@ -119,20 +114,13 @@ pub fn jump_tables<'r, 'm>(
                 index,
                 scale: scale @ 2,
                 displacement,
-            } => dispatches.push((*offset, base, index, *scale, *displacement), c.position())?,
+            } => dispatches.push((*offset, base, index, *scale, *displacement)),
             _ => {}
         }
     }
     let inside = |target: u64| target >= extent.start && target < extent.start + extent.length;
-    // One proof per dispatch at most, and the next pass's jump per proof:
-    // both are reserved before the list is allocated at its exact capacity,
-    // so it never grows.
-    let mut reserved = AdmittedVec::new(memory);
-    let per_site = (std::mem::size_of::<JumpDispatch>() + std::mem::size_of::<KnownJump>()) as u64;
-    reserved.push(
-        memory.reserve(dispatches.len() as u64 * per_site, c.position())?,
-        c.position(),
-    )?;
+    // One proof per dispatch at most: the list is allocated at its exact
+    // capacity, so it never grows.
     let mut jumps = Vec::new();
     jumps
         .try_reserve_exact(dispatches.len())
@@ -176,7 +164,7 @@ pub fn jump_tables<'r, 'm>(
                 complete = false;
                 break;
             };
-            let direct = facts.entries(&effective, bound, section, memory, c)?;
+            let direct = facts.entries(&effective, bound, section, c)?;
             // Query the unshifted base separately: only a label can justify
             // skipping the excluded prefix of the index's domain. Objects
             // and bounds never establish that second interpretation.
@@ -184,7 +172,7 @@ pub fn jump_tables<'r, 'm>(
                 None
             } else {
                 facts
-                    .entries(&base, None, section, memory, c)?
+                    .entries(&base, None, section, c)?
                     .filter(|words| words.source == TableSource::Labelled)
             };
             let direct_labelled = direct
@@ -217,11 +205,7 @@ pub fn jump_tables<'r, 'm>(
                 Some(entries) => words.entries.len() == entries as usize,
                 None => !words.entries.is_empty(),
             };
-            // Every possible base must prove its complete table. Admit both
-            // the combined entries and the next pass's sorted KnownJump copy.
-            let count = targets.len() + words.entries.len();
-            let bytes = count as u64 * size_of::<u64>() as u64;
-            reserved.push(memory.reserve(bytes * 2, c.position())?, c.position())?;
+            // Every possible base must prove its complete table.
             targets
                 .try_reserve_exact(words.entries.len())
                 .map_err(|_| {
@@ -240,8 +224,8 @@ pub fn jump_tables<'r, 'm>(
                 complete &= inside(target);
                 targets.push(target);
             }
-            // The source owns its temporary words/reservation. Only our
-            // copied targets and the next pass's jump survive this iteration.
+            // The source's words end here. Only our copied targets and the
+            // next pass's jump survive this iteration.
         }
         if complete {
             if alternatives.is_some() {
@@ -259,10 +243,7 @@ pub fn jump_tables<'r, 'm>(
             });
         }
     }
-    Ok(ProvenTables {
-        tables: jumps,
-        reserved,
-    })
+    Ok(ProvenTables { tables: jumps })
 }
 
 /// Apply an RV32 load displacement before asking the build for table words.

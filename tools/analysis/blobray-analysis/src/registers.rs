@@ -2,6 +2,7 @@
 use crate::navigation::Facts;
 use oer_tools_analysis_blobray_domain::*;
 use oer_tools_analysis_riscv_model::*;
+use std::collections::BTreeMap;
 mod arguments;
 mod domain;
 mod provenance;
@@ -45,7 +46,7 @@ pub fn write_mask(width: u8, stored: &[StoredBits]) -> Option<RegisterMask> {
 }
 
 /// One load, entry-register or call-result source's bit dependencies in a register or stack byte.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, PartialOrd, Ord)]
 struct ReadDependency {
     source: usize,
     exact: [u32; 32],
@@ -141,34 +142,37 @@ impl ReadDependency {
 struct ReadSet {
     start: usize,
     end: usize,
-    hash: u64,
-    next: usize,
 }
 
-/// Immutable, interned sets. Every backing allocation is admitted before
-/// growth; ids, not cloned maps, are kept in the CFG states.
-struct ReadSets<'m, T> {
-    memory: &'m WorkingMemory,
-    entries: AdmittedVec<'m, T>,
-    sets: AdmittedVec<'m, ReadSet>,
-    buckets: AdmittedVec<'m, usize>,
-    scratch: AdmittedVec<'m, T>,
+/// The work of one lookup in [`ReadSets`]' index: one unit, whatever the
+/// index holds. A fixed price, so that where a work limit cuts follows from
+/// the sets the analysis asks for, not from the index's structure; one unit
+/// is what a probe of the hashed index this replaces cost at its usual load.
+const LOOKUP_WORK: u64 = 1;
+
+/// Immutable, interned sets; ids, not cloned maps, are kept in the CFG
+/// states.
+struct ReadSets<T> {
+    entries: Vec<T>,
+    sets: Vec<ReadSet>,
+    /// The id of each interned set.
+    index: BTreeMap<Vec<T>, usize>,
+    scratch: Vec<T>,
 }
 
-/// INVARIANT: the read-flow graph's nodes, sets and buckets are ids its own
-/// tables hand out. Removed by typed ids into append-only tables.
+/// INVARIANT: the read-flow graph's nodes and sets are ids its own tables
+/// hand out. Removed by typed ids into append-only tables.
 fn read_invariant() -> Error {
     Error::new(ErrorCode::Invariant, "invalid read-flow graph or set id")
 }
 
-impl<'m, T: Copy + Eq + std::hash::Hash> ReadSets<'m, T> {
-    fn new(memory: &'m WorkingMemory) -> Self {
+impl<T: Copy + Ord> ReadSets<T> {
+    fn new() -> Self {
         Self {
-            memory,
-            entries: AdmittedVec::new(memory),
-            sets: AdmittedVec::new(memory),
-            buckets: AdmittedVec::new(memory),
-            scratch: AdmittedVec::new(memory),
+            entries: Vec::new(),
+            sets: Vec::new(),
+            index: BTreeMap::new(),
+            scratch: Vec::new(),
         }
     }
     fn values(&self, id: usize) -> Result<&[T]> {
@@ -181,80 +185,29 @@ impl<'m, T: Copy + Eq + std::hash::Hash> ReadSets<'m, T> {
             .ok_or_else(read_invariant)
     }
     fn intern(&mut self, c: &mut dyn RunControl) -> Result<usize> {
-        use std::hash::{Hash, Hasher};
         if self.scratch.is_empty() {
             return Ok(0);
         }
-        c.checkpoint(self.scratch.len() as u64)?;
-        #[expect(
-            clippy::disallowed_types,
-            reason = "the same input, the same bytes: a hash whose algorithm is not ours to state; ordered in tasks/612 PR 3"
-        )]
-        let mut hasher = std::collections::hash_map::DefaultHasher::new();
-        self.scratch.hash(&mut hasher);
-        let hash = hasher.finish();
-        if self.buckets.is_empty() {
-            for _ in 0..64 {
-                self.buckets.push(0, c.position())?;
-            }
-        }
-        let bucket = hash as usize % self.buckets.len();
-        let mut id = self
-            .buckets
-            .get(bucket)
-            .copied()
-            .ok_or_else(read_invariant)?;
-        while id != 0 {
-            let set = self.sets.get(id - 1).copied().ok_or_else(read_invariant)?;
-            c.checkpoint((set.end - set.start) as u64 + 1)?;
-            if set.hash == hash && self.values(id)? == &self.scratch[..] {
-                self.scratch.truncate(0);
-                return Ok(id);
-            }
-            id = set.next;
+        // Reading the set, and the lookup's fixed price.
+        c.checkpoint(self.scratch.len() as u64 + LOOKUP_WORK)?;
+        if let Some(&id) = self.index.get(&self.scratch) {
+            self.scratch.clear();
+            return Ok(id);
         }
         let start = self.entries.len();
-        for value in self.scratch.iter().copied() {
-            self.entries.push(value, c.position())?;
-        }
-        let next = self
-            .buckets
-            .get(bucket)
-            .copied()
-            .ok_or_else(read_invariant)?;
-        self.sets.push(
-            ReadSet {
-                start,
-                end: self.entries.len(),
-                hash,
-                next,
-            },
-            c.position(),
-        )?;
-        id = self.sets.len();
-        *self.buckets.get_mut(bucket).ok_or_else(read_invariant)? = id;
-        self.scratch.truncate(0);
-        if self.sets.len() > self.buckets.len() * 2 {
-            let old = self.buckets.len();
-            c.checkpoint((old * 2 + self.sets.len()) as u64)?;
-            for _ in old..old * 2 {
-                self.buckets.push(0, c.position())?;
-            }
-            self.buckets.fill(0);
-            for (i, set) in self.sets.iter_mut().enumerate() {
-                let slot = self
-                    .buckets
-                    .get_mut(set.hash as usize % (old * 2))
-                    .ok_or_else(read_invariant)?;
-                set.next = *slot;
-                *slot = i + 1;
-            }
-        }
+        self.entries.extend_from_slice(&self.scratch);
+        self.sets.push(ReadSet {
+            start,
+            end: self.entries.len(),
+        });
+        let id = self.sets.len();
+        let key = std::mem::take(&mut self.scratch);
+        self.index.insert(key, id);
         Ok(id)
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Hash)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, PartialOrd, Ord)]
 enum ReadAtom {
     #[default]
     Unknown,
@@ -282,7 +235,7 @@ impl ReadAtom {
 
 /// Known value bits travel with dependencies, including values with no
 /// selected load source (arguments, constants and their masked results).
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Hash)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, PartialOrd, Ord)]
 struct ReadKnown {
     zero: u32,
     one: u32,
@@ -393,7 +346,7 @@ impl ReadKnown {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Hash)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, PartialOrd, Ord)]
 struct ReadCell<F: FlowValue> {
     flow: F,
     atom: ReadAtom,
@@ -408,7 +361,7 @@ impl<F: FlowValue> ReadCell<F> {
         }
     }
 }
-#[derive(Clone, Copy, Eq, PartialEq, Hash)]
+#[derive(Clone, Copy, Eq, PartialEq, PartialOrd, Ord)]
 struct ReadSlot<B> {
     offset: i64,
     cell: B,
@@ -572,43 +525,43 @@ type SelectRead<'s> = dyn FnMut(&AbstractValue, u8, &mut dyn RunControl) -> Resu
 /// One instruction CFG interpreter, parameterized by register and stack-byte
 /// contents. Both passes share preparation, traversal, transfers, call-summary
 /// application, work budgets and admitted state/queue storage.
-struct FlowEngine<'f, 'a, 'm, D: Domain<'m>> {
-    facts: &'f Facts<'a, 'm>,
-    nodes: AdmittedVec<'m, ReadNode<'a, D::Flow>>,
-    edges: AdmittedVec<'m, ReadEdge>,
+struct FlowEngine<'f, 'a, D: Domain> {
+    facts: &'f Facts<'a>,
+    nodes: Vec<ReadNode<'a, D::Flow>>,
+    edges: Vec<ReadEdge>,
     domain: D,
-    stacks: ReadSets<'m, ReadSlot<D::Byte>>,
-    sources: AdmittedVec<'m, ReadSource<'a>>,
-    dispatches: AdmittedVec<'m, ReadDispatch>,
-    queue: AdmittedVec<'m, usize>,
+    stacks: ReadSets<ReadSlot<D::Byte>>,
+    sources: Vec<ReadSource<'a>>,
+    dispatches: Vec<ReadDispatch>,
+    queue: Vec<usize>,
     ready: bool,
     work_limit: bool,
     summary_mode: bool,
     audit_results: bool,
     entry_registers: u32,
-    result_sources: AdmittedVec<'m, (u64, u8, usize)>,
+    result_sources: Vec<(u64, u8, usize)>,
     audit_stack_gc_at: usize,
     prepared: bool,
     converged: bool,
     pending: Option<usize>,
 }
-impl<'f, 'a, 'm, D: Domain<'m>> FlowEngine<'f, 'a, 'm, D> {
-    pub fn new(facts: &'f Facts<'a, 'm>, memory: &'m WorkingMemory) -> Self {
+impl<'f, 'a, D: Domain> FlowEngine<'f, 'a, D> {
+    pub fn new(facts: &'f Facts<'a>) -> Self {
         Self {
             facts,
-            nodes: AdmittedVec::new(memory),
-            edges: AdmittedVec::new(memory),
-            domain: D::new(memory),
-            stacks: ReadSets::new(memory),
-            sources: AdmittedVec::new(memory),
-            dispatches: AdmittedVec::new(memory),
-            queue: AdmittedVec::new(memory),
+            nodes: Vec::new(),
+            edges: Vec::new(),
+            domain: D::new(),
+            stacks: ReadSets::new(),
+            sources: Vec::new(),
+            dispatches: Vec::new(),
+            queue: Vec::new(),
             ready: false,
             work_limit: false,
             summary_mode: false,
             audit_results: false,
             entry_registers: u32::MAX,
-            result_sources: AdmittedVec::new(memory),
+            result_sources: Vec::new(),
             audit_stack_gc_at: 131_072,
             prepared: false,
             converged: false,
@@ -668,11 +621,11 @@ impl<'f, 'a, 'm, D: Domain<'m>> FlowEngine<'f, 'a, 'm, D> {
             }
             return Ok(());
         }
-        self.queue.truncate(0);
+        self.queue.clear();
         for (id, node) in self.nodes.iter_mut().enumerate() {
             if node.queued || self.pending == Some(id) {
                 node.unsettled = true;
-                self.queue.push(id, c.position())?;
+                self.queue.push(id);
             }
         }
         let mut cursor = 0;
@@ -686,7 +639,7 @@ impl<'f, 'a, 'm, D: Domain<'m>> FlowEngine<'f, 'a, 'm, D> {
                     && !self.node(target)?.unsettled
                 {
                     self.node_mut(target)?.unsettled = true;
-                    self.queue.push(target, c.position())?;
+                    self.queue.push(target);
                 }
             }
         }
@@ -727,30 +680,27 @@ impl<'f, 'a, 'm, D: Domain<'m>> FlowEngine<'f, 'a, 'm, D> {
                     offset,
                     bytes,
                     decoded,
-                } => self.nodes.push(
-                    ReadNode {
-                        instruction: ReadInstruction {
-                            site: *offset,
-                            opaque: opaque_read_registers(bytes, decoder.lift(bytes)),
-                            operation: decoder.lift(bytes),
-                            branch: decoder.branch(bytes),
-                            flow: decoded.flow,
-                            address: None,
-                            value: None,
-                            address_atom: ReadAtom::Unknown,
-                            source: None,
-                            arguments: false,
-                            call: false,
-                            dispatch: false,
-                            edge_start: 0,
-                            edge_end: 0,
-                        },
-                        input: None,
-                        queued: false,
-                        unsettled: false,
+                } => self.nodes.push(ReadNode {
+                    instruction: ReadInstruction {
+                        site: *offset,
+                        opaque: opaque_read_registers(bytes, decoder.lift(bytes)),
+                        operation: decoder.lift(bytes),
+                        branch: decoder.branch(bytes),
+                        flow: decoded.flow,
+                        address: None,
+                        value: None,
+                        address_atom: ReadAtom::Unknown,
+                        source: None,
+                        arguments: false,
+                        call: false,
+                        dispatch: false,
+                        edge_start: 0,
+                        edge_end: 0,
                     },
-                    c.position(),
-                )?,
+                    input: None,
+                    queued: false,
+                    unsettled: false,
+                }),
                 FunctionRecord::MemoryAccess {
                     offset,
                     access:
@@ -761,20 +711,17 @@ impl<'f, 'a, 'm, D: Domain<'m>> FlowEngine<'f, 'a, 'm, D> {
                     address,
                     width,
                     ..
-                } if D::ALL_LOADS || select(address, *width, c)? => self.sources.push(
-                    ReadSource {
-                        origin: ReadOrigin::Load {
-                            site: *offset,
-                            address,
-                            width: *width,
-                        },
-                        preserved: 0,
-                        narrowed: [0; 2],
-                        limits: [0; 4],
-                        event: 0,
+                } if D::ALL_LOADS || select(address, *width, c)? => self.sources.push(ReadSource {
+                    origin: ReadOrigin::Load {
+                        site: *offset,
+                        address,
+                        width: *width,
                     },
-                    c.position(),
-                )?,
+                    preserved: 0,
+                    narrowed: [0; 2],
+                    limits: [0; 4],
+                    event: 0,
+                }),
                 _ => {}
             }
         }
@@ -834,14 +781,11 @@ impl<'f, 'a, 'm, D: Domain<'m>> FlowEngine<'f, 'a, 'm, D> {
                         let target = target
                             .filter(|_| !external && *relation != EdgeKind::Call)
                             .and_then(|site| self.at(site));
-                        self.edges.push(
-                            ReadEdge {
-                                from,
-                                target,
-                                relation: *relation,
-                            },
-                            c.position(),
-                        )?;
+                        self.edges.push(ReadEdge {
+                            from,
+                            target,
+                            relation: *relation,
+                        });
                     }
                 }
                 FunctionRecord::Dispatch { offset, index, .. } => {
@@ -862,14 +806,11 @@ impl<'f, 'a, 'm, D: Domain<'m>> FlowEngine<'f, 'a, 'm, D> {
                             && !matches!(value, AbstractValue::Unknown)
                             && let Some(producer) = self.at(*producer)
                         {
-                            self.dispatches.push(
-                                ReadDispatch {
-                                    producer,
-                                    register: *register,
-                                    site: *offset,
-                                },
-                                c.position(),
-                            )?;
+                            self.dispatches.push(ReadDispatch {
+                                producer,
+                                register: *register,
+                                site: *offset,
+                            });
                         }
                     }
                 }
@@ -974,13 +915,10 @@ impl<'f, 'a, 'm, D: Domain<'m>> FlowEngine<'f, 'a, 'm, D> {
             if self.audit_results && D::pack(cell) == D::Byte::default() {
                 continue;
             }
-            self.stacks.scratch.push(
-                ReadSlot {
-                    offset,
-                    cell: D::pack(cell),
-                },
-                c.position(),
-            )?;
+            self.stacks.scratch.push(ReadSlot {
+                offset,
+                cell: D::pack(cell),
+            });
         }
         self.stacks.intern(c)
     }
@@ -1004,20 +942,16 @@ impl<'f, 'a, 'm, D: Domain<'m>> FlowEngine<'f, 'a, 'm, D> {
                 .ok_or_else(read_invariant)?;
             if !inserted && slot.offset >= offset {
                 if keep {
-                    self.stacks
-                        .scratch
-                        .push(ReadSlot { offset, cell }, c.position())?;
+                    self.stacks.scratch.push(ReadSlot { offset, cell });
                 }
                 inserted = true;
             }
             if slot.offset != offset {
-                self.stacks.scratch.push(slot, c.position())?;
+                self.stacks.scratch.push(slot);
             }
         }
         if !inserted && keep {
-            self.stacks
-                .scratch
-                .push(ReadSlot { offset, cell }, c.position())?;
+            self.stacks.scratch.push(ReadSlot { offset, cell });
         }
         self.stacks.intern(c)
     }
@@ -1029,12 +963,8 @@ impl<'f, 'a, 'm, D: Domain<'m>> FlowEngine<'f, 'a, 'm, D> {
         if !self.audit_results || self.stacks.entries.len() < self.audit_stack_gc_at {
             return Ok(());
         }
-        let memory = self.stacks.memory;
-        let old = std::mem::replace(&mut self.stacks, ReadSets::new(memory));
-        let mut rebased = AdmittedVec::new(memory);
-        for _ in 0..=old.sets.len() {
-            rebased.push(0usize, c.position())?;
-        }
+        let old = std::mem::replace(&mut self.stacks, ReadSets::new());
+        let mut rebased = vec![0usize; old.sets.len() + 1];
         for node in self.nodes.iter_mut() {
             c.checkpoint(1)?;
             let Some(state) = node.input.as_mut().filter(|s| s.slots != 0) else {
@@ -1043,7 +973,7 @@ impl<'f, 'a, 'm, D: Domain<'m>> FlowEngine<'f, 'a, 'm, D> {
             let slot = rebased.get_mut(state.slots).ok_or_else(read_invariant)?;
             if *slot == 0 {
                 for byte in old.values(state.slots)?.iter().copied() {
-                    self.stacks.scratch.push(byte, c.position())?;
+                    self.stacks.scratch.push(byte);
                 }
                 *slot = self.stacks.intern(c)?;
             }
@@ -1082,7 +1012,7 @@ impl<'f, 'a, 'm, D: Domain<'m>> FlowEngine<'f, 'a, 'm, D> {
         };
         let enqueue = !self.node(id)?.queued;
         if enqueue {
-            self.queue.push(id, c.position())?;
+            self.queue.push(id);
         }
         let node = self.node_mut(id)?;
         node.input = Some(joined);
@@ -1107,16 +1037,13 @@ impl<'f, 'a, 'm, D: Domain<'m>> FlowEngine<'f, 'a, 'm, D> {
                     continue;
                 }
                 let source = self.sources.len();
-                self.sources.push(
-                    ReadSource {
-                        origin: ReadOrigin::Entry(register),
-                        preserved: 0,
-                        narrowed: [0; 2],
-                        limits: [0; 4],
-                        event: 0,
-                    },
-                    c.position(),
-                )?;
+                self.sources.push(ReadSource {
+                    origin: ReadOrigin::Entry(register),
+                    preserved: 0,
+                    narrowed: [0; 2],
+                    limits: [0; 4],
+                    event: 0,
+                });
                 entry.set(
                     register,
                     ReadCell {
@@ -1132,18 +1059,14 @@ impl<'f, 'a, 'm, D: Domain<'m>> FlowEngine<'f, 'a, 'm, D> {
                 return Err(read_invariant());
             }
             let source = self.sources.len();
-            self.sources.push(
-                ReadSource {
-                    origin: ReadOrigin::CallResult { site, register },
-                    preserved: 0,
-                    narrowed: [0; 2],
-                    limits: [0; 4],
-                    event: 0,
-                },
-                c.position(),
-            )?;
-            self.result_sources
-                .push((site, register, source), c.position())?;
+            self.sources.push(ReadSource {
+                origin: ReadOrigin::CallResult { site, register },
+                preserved: 0,
+                narrowed: [0; 2],
+                limits: [0; 4],
+                event: 0,
+            });
+            self.result_sources.push((site, register, source));
         }
         if !self.result_sources.is_empty() {
             let len = self.result_sources.len();
@@ -1161,21 +1084,18 @@ impl<'f, 'a, 'm, D: Domain<'m>> FlowEngine<'f, 'a, 'm, D> {
                             .is_some_and(|s| !s.returns(register))
                         {
                             let source = self.sources.len();
-                            self.sources.push(
-                                ReadSource {
-                                    origin: ReadOrigin::MissingResult {
-                                        site: instruction.site,
-                                        register,
-                                    },
-                                    preserved: 0,
-                                    narrowed: [0; 2],
-                                    limits: [0; 4],
-                                    event: 0,
+                            self.sources.push(ReadSource {
+                                origin: ReadOrigin::MissingResult {
+                                    site: instruction.site,
+                                    register,
                                 },
-                                c.position(),
-                            )?;
+                                preserved: 0,
+                                narrowed: [0; 2],
+                                limits: [0; 4],
+                                event: 0,
+                            });
                             self.result_sources
-                                .push((instruction.site, register, source), c.position())?;
+                                .push((instruction.site, register, source));
                         }
                     }
                 }
@@ -1200,7 +1120,7 @@ impl<'f, 'a, 'm, D: Domain<'m>> FlowEngine<'f, 'a, 'm, D> {
             }
             self.pending = None;
             if cursor == self.queue.len() {
-                self.queue.truncate(0);
+                self.queue.clear();
                 cursor = 0;
             }
         }
@@ -1736,13 +1656,13 @@ impl<'f, 'a, 'm, D: Domain<'m>> FlowEngine<'f, 'a, 'm, D> {
 }
 
 /// Selected load and call-result uses, sharing the dependency domain and work budget.
-pub struct ReadUsesEvaluator<'f, 'a, 'm> {
-    engine: FlowEngine<'f, 'a, 'm, Reads<'m>>,
+pub struct ReadUsesEvaluator<'f, 'a> {
+    engine: FlowEngine<'f, 'a, Reads>,
 }
-impl<'f, 'a, 'm> ReadUsesEvaluator<'f, 'a, 'm> {
-    pub fn new(facts: &'f Facts<'a, 'm>, memory: &'m WorkingMemory) -> Self {
+impl<'f, 'a> ReadUsesEvaluator<'f, 'a> {
+    pub fn new(facts: &'f Facts<'a>) -> Self {
         Self {
-            engine: FlowEngine::new(facts, memory),
+            engine: FlowEngine::new(facts),
         }
     }
     pub fn analyze(
@@ -1978,16 +1898,16 @@ impl<'a> Linear<'a> {
 }
 
 /// The decomposition of `value` within `depth` levels, memoized in the
-/// caller's `memo` (one per function) by each expression node's dense id in
-/// admitted working memory: an expression is a DAG whose nodes several sums
+/// caller's `memo` (one per function) by each expression node's dense id: an
+/// expression is a DAG whose nodes several sums
 /// share, so a node reached again within no more levels costs nothing. A node
 /// that did not decompose within its levels is decomposed again only when it
 /// is reached with more, so at most `INDEXED_DEPTH + 1` times.
-fn linear<'a, 'm>(
-    facts: &Facts<'a, '_>,
+fn linear<'a>(
+    facts: &Facts<'a>,
     value: &'a AbstractValue,
     depth: u8,
-    memo: &mut AdmittedVec<'m, Option<Decomposed<'a>>>,
+    memo: &mut Vec<Option<Decomposed<'a>>>,
     c: &mut dyn RunControl,
 ) -> Result<Decomposed<'a>> {
     if let Some(constant) = exact_address(value) {
@@ -2024,7 +1944,7 @@ fn linear<'a, 'm>(
         // levels they need; `None` when one is deeper.
         let mut height = 0u8;
         let mut operand = |v: &'a AbstractValue,
-                           memo: &mut AdmittedVec<'m, Option<Decomposed<'a>>>,
+                           memo: &mut Vec<Option<Decomposed<'a>>>,
                            c: &mut dyn RunControl|
          -> Result<Option<Option<Linear<'a>>>> {
             Ok(match linear(facts, v, depth - 1, memo, c)? {
@@ -2079,7 +1999,7 @@ fn linear<'a, 'm>(
     if memo.len() <= slot {
         c.checkpoint((slot + 1 - memo.len()) as u64)?;
         while memo.len() <= slot {
-            memo.push(None, c.position())?;
+            memo.push(None);
         }
     }
     memo[slot] = Some(outcome);
@@ -2089,7 +2009,7 @@ fn linear<'a, 'm>(
 /// The values an index expression is proven to stay below: `x & mask`, a
 /// zero-extending byte or halfword load, `x %u n` and `x >> k`; `None` when
 /// any 32-bit value is possible.
-fn index_count(facts: &Facts<'_, '_>, index: &AbstractValue) -> Option<u32> {
+fn index_count(facts: &Facts<'_>, index: &AbstractValue) -> Option<u32> {
     match facts.value_expression(index)? {
         Expression::Integer { op, left, right } => match op {
             IntegerOp::And => constant(right)
@@ -2120,18 +2040,18 @@ fn index_count(facts: &Facts<'_, '_>, index: &AbstractValue) -> Option<u32> {
 /// The progressions of one function's unresolved addresses, over one memo
 /// for the whole function: an expression node is decomposed once, whichever
 /// address reaches it, and again only when reached with more levels than it
-/// failed within (at most `INDEXED_DEPTH + 1` times). The memo lives in
-/// admitted working memory, and filling it up to a new id is charged too.
-pub struct IndexedAddresses<'f, 'a, 'm> {
-    facts: &'f Facts<'a, 'm>,
-    memo: AdmittedVec<'m, Option<Decomposed<'a>>>,
+/// failed within (at most `INDEXED_DEPTH + 1` times). Filling the memo up
+/// to a new id is charged too.
+pub struct IndexedAddresses<'f, 'a> {
+    facts: &'f Facts<'a>,
+    memo: Vec<Option<Decomposed<'a>>>,
 }
 
-impl<'f, 'a, 'm> IndexedAddresses<'f, 'a, 'm> {
-    pub fn new(facts: &'f Facts<'a, 'm>, memory: &'m WorkingMemory) -> Self {
+impl<'f, 'a> IndexedAddresses<'f, 'a> {
+    pub fn new(facts: &'f Facts<'a>) -> Self {
         Self {
             facts,
-            memo: AdmittedVec::new(memory),
+            memo: Vec::new(),
         }
     }
 
@@ -2290,11 +2210,10 @@ mod tests {
     }
     /// The indexed progression of `expressions`' last node.
     fn indexed(expressions: Vec<Expression>) -> Option<IndexedAddress> {
-        let memory = WorkingMemory::new(1 << 16).unwrap();
         let last = value(expressions.len() as u32 - 1);
         let records = records(expressions);
-        let facts = Facts::new(&records, &memory, &mut || Ok(())).unwrap();
-        IndexedAddresses::new(&facts, &memory)
+        let facts = Facts::new(&records, &mut || Ok(())).unwrap();
+        IndexedAddresses::new(&facts)
             .address(&last, &mut || Ok(()))
             .unwrap()
     }
@@ -2420,14 +2339,13 @@ mod tests {
             expressions.push(integer(IntegerOp::Add, value(id), number(4)));
         }
         assert_eq!(indexed(expressions), None);
-        let memory = WorkingMemory::new(1 << 16).unwrap();
         let records = records(vec![
             argument(10),
             integer(IntegerOp::Shl, value(0), number(2)),
             integer(IntegerOp::Add, value(1), number(0x2010_0000)),
         ]);
-        let facts = Facts::new(&records, &memory, &mut || Ok(())).unwrap();
-        let refused = IndexedAddresses::new(&facts, &memory).address(&value(2), &mut || {
+        let facts = Facts::new(&records, &mut || Ok(())).unwrap();
+        let refused = IndexedAddresses::new(&facts).address(&value(2), &mut || {
             Err(Error::new(ErrorCode::ResourceLimited, "work budget"))
         });
         assert_eq!(refused.unwrap_err().code, ErrorCode::ResourceLimited);
@@ -2447,16 +2365,15 @@ mod tests {
             number(0x2010_0000),
         ));
         let nodes = expressions.len() as u64;
-        let memory = WorkingMemory::new(1 << 16).unwrap();
         let last = value(expressions.len() as u32 - 1);
         let records = records(expressions);
-        let facts = Facts::new(&records, &memory, &mut || Ok(())).unwrap();
+        let facts = Facts::new(&records, &mut || Ok(())).unwrap();
         let mut checkpoints = 0u64;
         let mut count = || {
             checkpoints += 1;
             Ok(())
         };
-        let mut addresses = IndexedAddresses::new(&facts, &memory);
+        let mut addresses = IndexedAddresses::new(&facts);
         assert_eq!(
             addresses.address(&last, &mut count).unwrap(),
             Some(IndexedAddress {

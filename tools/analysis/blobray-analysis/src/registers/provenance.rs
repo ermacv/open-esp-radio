@@ -3,7 +3,7 @@ use super::*;
 
 /// Compact encoding of Unknown, zero, one, or a word/entry source and bit.
 /// No sets or expression nodes grow behind a cell.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Hash)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, PartialOrd, Ord)]
 pub(super) struct Tag(u32);
 impl Tag {
     const UNKNOWN: Self = Self(0);
@@ -58,7 +58,7 @@ impl Tag {
         }
     }
 }
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Hash)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, PartialOrd, Ord)]
 pub(super) struct ProvenanceValue([Tag; 32]);
 impl FlowValue for ProvenanceValue {
     fn constant(value: u32) -> Self {
@@ -175,80 +175,33 @@ impl ProvenanceValue {
     }
 }
 
-pub(super) struct Provenance<'m> {
-    memory: &'m WorkingMemory,
-    words: AdmittedVec<'m, usize>,
+pub(super) struct Provenance {
+    words: Vec<usize>,
 }
-impl<'m> Domain<'m> for Provenance<'m> {
+impl Domain for Provenance {
     type Flow = ProvenanceValue;
     type Byte = [Tag; 8];
     const ALL_LOADS: bool = true;
     const RECOVER: bool = true;
     const EMIT: bool = false;
     const INSTRUCTION_WORK: bool = true;
-    fn new(memory: &'m WorkingMemory) -> Self {
-        Self {
-            memory,
-            words: AdmittedVec::new(memory),
-        }
+    fn new() -> Self {
+        Self { words: Vec::new() }
     }
-    fn prepare_sources(e: &mut FlowEngine<'_, '_, 'm, Self>, c: &mut dyn RunControl) -> Result<()> {
-        use std::hash::{Hash, Hasher};
-        let count = e.sources.len();
-        let size = count
-            .max(1)
-            .checked_next_power_of_two()
-            .ok_or_else(read_invariant)?;
-        let mut buckets = AdmittedVec::new(e.domain.memory);
-        let mut next = AdmittedVec::new(e.domain.memory);
-        for _ in 0..size {
-            buckets.push(0usize, c.position())?;
-        }
-        for _ in 0..count {
-            next.push(0usize, c.position())?;
-        }
+    fn prepare_sources(e: &mut FlowEngine<'_, '_, Self>, c: &mut dyn RunControl) -> Result<()> {
+        // The first source of each word: its width, and its exact address or
+        // else its address value (`same_provenance_word`).
+        let mut first: BTreeMap<(u8, std::result::Result<u32, &AbstractValue>), usize> =
+            BTreeMap::new();
         for (id, source) in e.sources.iter().enumerate() {
-            c.checkpoint(0)?;
-            let ReadOrigin::Load { address, width, .. } = source.origin else {
+            // The lookup's fixed price (`registers::LOOKUP_WORK`).
+            c.checkpoint(LOOKUP_WORK)?;
+            let ReadOrigin::Load { address, width, .. } = &source.origin else {
                 return Err(read_invariant());
             };
-            #[expect(
-                clippy::disallowed_types,
-                reason = "the same input, the same bytes: a hash whose algorithm is not ours to state; ordered in tasks/612 PR 3"
-            )]
-            let mut hash = std::collections::hash_map::DefaultHasher::new();
-            width.hash(&mut hash);
-            if let Some(address) = exact_address(address) {
-                (0u8, address).hash(&mut hash);
-            } else {
-                1u8.hash(&mut hash);
-                address.hash(&mut hash);
-            }
-            let bucket = (hash.finish() as usize) % size;
-            let head = *buckets.get(bucket).ok_or_else(read_invariant)?;
-            let mut candidate = head;
-            let mut word = id;
-            while candidate != 0 {
-                let other = candidate - 1;
-                let ReadOrigin::Load {
-                    address: a,
-                    width: w,
-                    ..
-                } = e.sources.get(other).ok_or_else(read_invariant)?.origin
-                else {
-                    return Err(read_invariant());
-                };
-                if same_provenance_word(a, w, address, width) {
-                    word = other;
-                    break;
-                }
-                candidate = *next.get(other).ok_or_else(read_invariant)?;
-            }
-            if word == id {
-                *next.get_mut(id).ok_or_else(read_invariant)? = head;
-                *buckets.get_mut(bucket).ok_or_else(read_invariant)? = id + 1;
-            }
-            e.domain.words.push(word, c.position())?;
+            let key = (*width, exact_address(address).ok_or(*address));
+            let word = *first.entry(key).or_insert(id);
+            e.domain.words.push(word);
         }
         Ok(())
     }
@@ -282,7 +235,7 @@ impl<'m> Domain<'m> for Provenance<'m> {
         }
     }
     fn join(
-        _: &mut FlowEngine<'_, '_, 'm, Self>,
+        _: &mut FlowEngine<'_, '_, Self>,
         a: Self::Flow,
         b: Self::Flow,
         c: &mut dyn RunControl,
@@ -300,7 +253,7 @@ impl<'m> Domain<'m> for Provenance<'m> {
         })))
     }
     fn binary(
-        e: &mut FlowEngine<'_, '_, 'm, Self>,
+        e: &mut FlowEngine<'_, '_, Self>,
         a: Self::Flow,
         b: Self::Flow,
         op: ReadFlowOp,
@@ -327,7 +280,7 @@ impl<'m> Domain<'m> for Provenance<'m> {
         }
     }
     fn integer(
-        _: &mut FlowEngine<'_, '_, 'm, Self>,
+        _: &mut FlowEngine<'_, '_, Self>,
         op: IntegerOp,
         a: ReadCell<Self::Flow>,
         b: ReadCell<Self::Flow>,
@@ -353,7 +306,7 @@ impl<'m> Domain<'m> for Provenance<'m> {
         Ok(flow)
     }
     fn map(
-        _: &mut FlowEngine<'_, '_, 'm, Self>,
+        _: &mut FlowEngine<'_, '_, Self>,
         flow: Self::Flow,
         mapping: impl Fn(usize) -> Option<usize>,
         c: &mut dyn RunControl,
@@ -362,7 +315,7 @@ impl<'m> Domain<'m> for Provenance<'m> {
         Ok(flow.wire(mapping, Tag::UNKNOWN))
     }
     fn seed(
-        e: &mut FlowEngine<'_, '_, 'm, Self>,
+        e: &mut FlowEngine<'_, '_, Self>,
         source: usize,
         width: u8,
         signed: bool,
@@ -388,7 +341,7 @@ impl<'m> Domain<'m> for Provenance<'m> {
         Ok(value)
     }
     fn load(
-        e: &mut FlowEngine<'_, '_, 'm, Self>,
+        e: &mut FlowEngine<'_, '_, Self>,
         flow: Self::Flow,
         source: usize,
         width: u8,
@@ -429,7 +382,7 @@ impl<'m> Domain<'m> for Provenance<'m> {
         ReadCell { flow, known, atom }
     }
     fn call_mapping(
-        _: &mut FlowEngine<'_, '_, 'm, Self>,
+        _: &mut FlowEngine<'_, '_, Self>,
         mut result: Self::Flow,
         incoming: Self::Flow,
         mapping: &ReturnedArgument,
@@ -503,13 +456,13 @@ fn same_provenance_word(a: &AbstractValue, aw: u8, b: &AbstractValue, bw: u8) ->
 }
 
 /// Stored bits from a second instantiation of the shared CFG engine.
-pub struct StoredProvenanceEvaluator<'f, 'a, 'm> {
-    engine: FlowEngine<'f, 'a, 'm, Provenance<'m>>,
+pub struct StoredProvenanceEvaluator<'f, 'a> {
+    engine: FlowEngine<'f, 'a, Provenance>,
 }
-impl<'f, 'a, 'm> StoredProvenanceEvaluator<'f, 'a, 'm> {
-    pub fn new(facts: &'f Facts<'a, 'm>, memory: &'m WorkingMemory) -> Self {
+impl<'f, 'a> StoredProvenanceEvaluator<'f, 'a> {
+    pub fn new(facts: &'f Facts<'a>) -> Self {
         Self {
-            engine: FlowEngine::new(facts, memory),
+            engine: FlowEngine::new(facts),
         }
     }
     pub fn analyze(
@@ -529,7 +482,7 @@ impl<'f, 'a, 'm> StoredProvenanceEvaluator<'f, 'a, 'm> {
     }
 }
 
-impl StoredProvenanceEvaluator<'_, '_, '_> {
+impl StoredProvenanceEvaluator<'_, '_> {
     pub fn stored(
         &self,
         site: u64,
@@ -653,50 +606,43 @@ impl StoredProvenanceEvaluator<'_, '_, '_> {
 mod tests {
     use super::*;
     fn store<'a>(
-        reads: &mut StoredProvenanceEvaluator<'_, 'a, '_>,
+        reads: &mut StoredProvenanceEvaluator<'_, 'a>,
         cell: ReadCell<ProvenanceValue>,
         value: Option<&AbstractValue>,
     ) -> Vec<StoredBits> {
         let mut input = ReadState::entry();
         input.set(6, cell);
         if reads.engine.nodes.is_empty() {
-            reads
-                .engine
-                .nodes
-                .push(
-                    ReadNode {
-                        instruction: ReadInstruction {
-                            site: 0,
-                            opaque: 0,
-                            operation: SemanticOp::Memory {
-                                kind: MemoryKind::Store,
-                                base: 5,
-                                displacement: 0,
-                                width: 4,
-                                dest: None,
-                                source: Some(6),
-                                signed: false,
-                                swap: false,
-                            },
-                            branch: None,
-                            flow: InstructionFlow::Next,
-                            address: None,
-                            value: None,
-                            address_atom: ReadAtom::Unknown,
-                            source: None,
-                            arguments: false,
-                            call: false,
-                            dispatch: false,
-                            edge_start: 0,
-                            edge_end: 0,
-                        },
-                        input: Some(input),
-                        queued: false,
-                        unsettled: false,
+            reads.engine.nodes.push(ReadNode {
+                instruction: ReadInstruction {
+                    site: 0,
+                    opaque: 0,
+                    operation: SemanticOp::Memory {
+                        kind: MemoryKind::Store,
+                        base: 5,
+                        displacement: 0,
+                        width: 4,
+                        dest: None,
+                        source: Some(6),
+                        signed: false,
+                        swap: false,
                     },
-                    RunPosition::default(),
-                )
-                .expect("store node");
+                    branch: None,
+                    flow: InstructionFlow::Next,
+                    address: None,
+                    value: None,
+                    address_atom: ReadAtom::Unknown,
+                    source: None,
+                    arguments: false,
+                    call: false,
+                    dispatch: false,
+                    edge_start: 0,
+                    edge_end: 0,
+                },
+                input: Some(input),
+                queued: false,
+                unsettled: false,
+            });
         } else {
             reads.engine.nodes[0].input = Some(input);
         }
@@ -713,40 +659,25 @@ mod tests {
     }
     #[test]
     fn a_limit_invalidates_only_the_forward_closure_and_literal_facts_survive() {
-        let memory = WorkingMemory::new(1 << 20).expect("memory");
-        let facts = Facts::new(&[], &memory, &mut || Ok(())).expect("facts");
-        let mut reads = StoredProvenanceEvaluator::new(&facts, &memory);
+        let facts = Facts::new(&[], &mut || Ok(())).expect("facts");
+        let mut reads = StoredProvenanceEvaluator::new(&facts);
         let entry = ReadCell::constant(42);
         store(&mut reads, entry, None);
         let instruction = reads.engine.nodes[0].instruction;
-        reads
-            .engine
-            .nodes
-            .push(
-                ReadNode {
-                    instruction: ReadInstruction {
-                        site: 4,
-                        ..instruction
-                    },
-                    input: reads.engine.nodes[0].input,
-                    queued: true,
-                    unsettled: false,
-                },
-                RunPosition::default(),
-            )
-            .expect("pending store");
-        reads
-            .engine
-            .edges
-            .push(
-                ReadEdge {
-                    from: 1,
-                    target: Some(1),
-                    relation: EdgeKind::Jump,
-                },
-                RunPosition::default(),
-            )
-            .expect("cycle");
+        reads.engine.nodes.push(ReadNode {
+            instruction: ReadInstruction {
+                site: 4,
+                ..instruction
+            },
+            input: reads.engine.nodes[0].input,
+            queued: true,
+            unsettled: false,
+        });
+        reads.engine.edges.push(ReadEdge {
+            from: 1,
+            target: Some(1),
+            relation: EdgeKind::Jump,
+        });
         reads.engine.nodes[1].instruction.edge_end = 1;
         reads.engine.work_limit = true;
         reads
@@ -786,13 +717,9 @@ mod tests {
     #[test]
     fn fixed_cells_join_equal_tags_and_discard_conflicts_and_absence() {
         assert_eq!(std::mem::size_of::<ProvenanceValue>(), 32 * 4);
-        assert_eq!(
-            std::mem::size_of::<<Provenance as Domain<'_>>::Byte>(),
-            8 * 4
-        );
-        let memory = WorkingMemory::new(1 << 20).expect("memory");
-        let facts = Facts::new(&[], &memory, &mut || Ok(())).expect("facts");
-        let mut engine = FlowEngine::<Provenance>::new(&facts, &memory);
+        assert_eq!(std::mem::size_of::<<Provenance as Domain>::Byte>(), 8 * 4);
+        let facts = Facts::new(&[], &mut || Ok(())).expect("facts");
+        let mut engine = FlowEngine::<Provenance>::new(&facts);
         let a =
             Provenance::seed(&mut engine, 0, 4, false, u32::MAX, &mut || Ok(())).expect("source a");
         let b =
@@ -851,9 +778,8 @@ mod tests {
     }
     #[test]
     fn call_composition_keeps_unknown_contributions_from_other_arguments() {
-        let memory = WorkingMemory::new(1 << 20).expect("memory");
-        let facts = Facts::new(&[], &memory, &mut || Ok(())).expect("facts");
-        let mut engine = FlowEngine::<Provenance>::new(&facts, &memory);
+        let facts = Facts::new(&[], &mut || Ok(())).expect("facts");
+        let mut engine = FlowEngine::<Provenance>::new(&facts);
         let mapping = ReturnedArgument {
             argument: 10,
             register: 10,
@@ -887,9 +813,8 @@ mod tests {
     }
     #[test]
     fn word_tags_normalize_numeric_addresses_and_keep_width_and_abstract_identity() {
-        let memory = WorkingMemory::new(1 << 20).expect("memory");
-        let facts = Facts::new(&[], &memory, &mut || Ok(())).expect("facts");
-        let mut engine = FlowEngine::<Provenance>::new(&facts, &memory);
+        let facts = Facts::new(&[], &mut || Ok(())).expect("facts");
+        let mut engine = FlowEngine::<Provenance>::new(&facts);
         let addresses = [
             AbstractValue::Constant { value: 0x20000 },
             AbstractValue::ImageAddress { address: 0x20000 },
@@ -899,23 +824,17 @@ mod tests {
             AbstractValue::Expression { id: 43 },
         ];
         for (id, address) in addresses.iter().enumerate() {
-            engine
-                .sources
-                .push(
-                    ReadSource {
-                        origin: ReadOrigin::Load {
-                            site: id as u64,
-                            address,
-                            width: if id == 2 { 1 } else { 4 },
-                        },
-                        preserved: 0,
-                        narrowed: [0; 2],
-                        limits: [0; 4],
-                        event: 0,
-                    },
-                    RunPosition::default(),
-                )
-                .expect("source");
+            engine.sources.push(ReadSource {
+                origin: ReadOrigin::Load {
+                    site: id as u64,
+                    address,
+                    width: if id == 2 { 1 } else { 4 },
+                },
+                preserved: 0,
+                narrowed: [0; 2],
+                limits: [0; 4],
+                event: 0,
+            });
         }
         Provenance::prepare_sources(&mut engine, &mut || Ok(())).expect("words");
         let mut seed = |source, width| {
@@ -977,9 +896,8 @@ mod tests {
     }
     #[test]
     fn a_stack_reload_keeps_forwarded_tags_including_unknown_and_constants() {
-        let memory = WorkingMemory::new(1 << 20).expect("memory");
-        let facts = Facts::new(&[], &memory, &mut || Ok(())).expect("facts");
-        let mut engine = FlowEngine::<Provenance>::new(&facts, &memory);
+        let facts = Facts::new(&[], &mut || Ok(())).expect("facts");
+        let mut engine = FlowEngine::<Provenance>::new(&facts);
         let word =
             Provenance::seed(&mut engine, 0, 4, false, u32::MAX, &mut || Ok(())).expect("word");
         let incoming_word = Provenance::seed(&mut engine, 1, 4, false, u32::MAX, &mut || Ok(()))
@@ -1019,28 +937,20 @@ mod tests {
     }
     #[test]
     fn a_known_loaded_value_retains_its_word_identity_when_value_knowledge_joins_away() {
-        let memory = WorkingMemory::new(1 << 20).expect("memory");
-        let facts = Facts::new(&[], &memory, &mut || Ok(())).expect("facts");
+        let facts = Facts::new(&[], &mut || Ok(())).expect("facts");
         let address = AbstractValue::Constant { value: 0x20000 };
-        let mut evaluator = StoredProvenanceEvaluator::new(&facts, &memory);
-        evaluator
-            .engine
-            .sources
-            .push(
-                ReadSource {
-                    origin: ReadOrigin::Load {
-                        site: 0,
-                        address: &address,
-                        width: 4,
-                    },
-                    preserved: 0,
-                    narrowed: [0; 2],
-                    limits: [0; 4],
-                    event: 0,
-                },
-                RunPosition::default(),
-            )
-            .expect("word");
+        let mut evaluator = StoredProvenanceEvaluator::new(&facts);
+        evaluator.engine.sources.push(ReadSource {
+            origin: ReadOrigin::Load {
+                site: 0,
+                address: &address,
+                width: 4,
+            },
+            preserved: 0,
+            narrowed: [0; 2],
+            limits: [0; 4],
+            event: 0,
+        });
         let flow = Provenance::seed(&mut evaluator.engine, 0, 4, false, u32::MAX, &mut || Ok(()))
             .expect("source");
         let known = ReadKnown::constant(0);
@@ -1072,9 +982,8 @@ mod tests {
     }
     #[test]
     fn a_known_neutral_word_operand_keeps_the_other_words_bits() {
-        let memory = WorkingMemory::new(1 << 20).expect("memory");
-        let facts = Facts::new(&[], &memory, &mut || Ok(())).expect("facts");
-        let mut engine = FlowEngine::<Provenance>::new(&facts, &memory);
+        let facts = Facts::new(&[], &mut || Ok(())).expect("facts");
+        let mut engine = FlowEngine::<Provenance>::new(&facts);
         let a = ReadCell {
             flow: Provenance::seed(&mut engine, 0, 4, false, u32::MAX, &mut || Ok(()))
                 .expect("word a"),

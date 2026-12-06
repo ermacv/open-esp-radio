@@ -1,6 +1,6 @@
 use super::{StoredScan, Targets};
 use crate::in_process::Executable;
-use oer_tools_analysis_riscv_model::{Error, ErrorCode, Result, RunControl, WorkingMemory};
+use oer_tools_analysis_riscv_model::{Error, ErrorCode, Result, RunControl};
 fn executable(code: &[u32]) -> Vec<u8> {
     let mut bytes = vec![0; 256];
     bytes[..7].copy_from_slice(b"\x7fELF\x01\x01\x01");
@@ -140,40 +140,25 @@ fn data_scan_resource_failure_is_an_error_even_after_candidates_were_found() {
         &[("entry", 0x1000, 4, 2, 1), ("target", 0x2334, 0, 0, 0xfff1)],
         true,
     ));
-    let memory = WorkingMemory::new(1 << 20).unwrap();
     let targets = Targets::capture(
         std::slice::from_ref(&input),
         &["target".into()],
-        &memory,
         &mut || Ok(()),
     )
     .unwrap();
-    let mut complete = StoredScan::new(&memory, &mut || Ok(())).unwrap();
+    let mut complete = StoredScan::default();
     let mut meter = Work(u64::MAX);
     complete
-        .scan_data(std::slice::from_ref(&input), &targets, &memory, &mut meter)
+        .scan_data(std::slice::from_ref(&input), &targets, &mut meter)
         .unwrap();
     let count = u64::MAX - meter.0;
     assert_eq!(complete.references.len(), 2);
     drop(complete);
     // Refuse on the last work checkpoint: earlier findings cannot turn failure into success.
-    let mut scan = StoredScan::new(&memory, &mut || Ok(())).unwrap();
+    let mut scan = StoredScan::default();
     let error = scan
-        .scan_data(
-            std::slice::from_ref(&input),
-            &targets,
-            &memory,
-            &mut Work(count - 1),
-        )
+        .scan_data(std::slice::from_ref(&input), &targets, &mut Work(count - 1))
         .unwrap_err();
     assert_eq!(error.code, ErrorCode::ResourceLimited);
     assert!(!scan.references.is_empty());
-    // A held budget leaves too little memory for the exported section.
-    let _held = memory
-        .reserve((1 << 20) - memory.used() - 8, Default::default())
-        .unwrap();
-    let error = scan
-        .scan_data(&[input], &targets, &memory, &mut || Ok(()))
-        .unwrap_err();
-    assert_eq!(error.code, ErrorCode::ResourceLimited);
 }

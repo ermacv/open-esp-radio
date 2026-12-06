@@ -49,26 +49,19 @@ They project onto the joint analysis's numerical function catalog without
 interpreting another ELF's section identities. Field-type, executor and
 instruction-pattern proofs remain in their consumers. The callback audit is the global resolver's.
 
-`analyze` works in the caller's `WorkingMemory` and charges the caller's
-`RunControl`, as Blobray's analyses do: running out of either fails it with
+`analyze` charges the caller's `RunControl`, as Blobray's analyses do:
+running out of work fails it with
 `ResourceLimited` instead of running on. A local expression-pool limit instead
 marks the function partial and retains `FunctionFacts::expression_limited`.
 `Analysis::expression_limited_functions` counts these functions; image stack
 reports print the count when nonzero. The queries over an image's facts
 (`stack_sizes`, `taken_addresses`, `waker_vtable`, `interrupt_table`,
 `vector_table`, `trap_entry`) charge the same control for each relocation,
-word, entry or step they read. The caller decides both; the image
-checks' budget is `oer_tools_image_checks::stack::budget`. Every structure that
-grows with the image is admitted in that memory before it is made: what
-the analysis keeps (each function's facts, the DWARF facts and type facts
-of `read_debug`, the vtables, taken addresses, frame records and
-resolutions) through the caller's `Ledger`, which it holds while it keeps
-them, and what one function's sweep and value analysis build through a
-ledger released with it. `read_debug` reads the DWARF once (and
-`read_locations` once more), from sections borrowed from the ELF's bytes;
-its inline chains are addr2line's over the same bytes
-(`Symbolizer::shared`), whose lazily grown caches are library internals the
-working memory does not account.
+word, entry or step they read. The caller decides the limit; the image
+checks' budget is `oer_tools_image_checks::stack::budget`. `read_debug` reads
+the DWARF once (and `read_locations` once more), from sections borrowed from
+the ELF's bytes; its inline chains are addr2line's over the same bytes
+(`Symbolizer::shared`).
 
 `read_debug` collects global storage types but no local/parameter
 locations. After the instruction pass, the image pipeline builds the
@@ -502,8 +495,7 @@ each non-root function. `Bound::witness` reconstructs a root-to-function path
 through these parents without searching call edges again. It returns no path
 for a function beyond an unresolved transfer. This first-discovery path need
 not be shortest and is independent of the deepest stack path in `Bound::path`.
-Bound builders take the caller's `Ledger` and `RunControl`; predecessor entries
-are admitted before allocation. Cloned interrupt bounds share their immutable
+Cloned interrupt bounds share their immutable
 predecessor map.
 
 `Analysis::reached_cut(root, resolutions, cut, keep, control)` uses the same walk as

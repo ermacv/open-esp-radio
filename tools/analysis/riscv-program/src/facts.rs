@@ -14,25 +14,23 @@ pub struct ImageFacts<'a> {
     bytes: &'a [u8],
     file: oer_tools_analysis_elf::Elf<'a>,
     functions: Vec<Function>,
-    /// Admits `functions` with every name it holds.
-    _functions: MemoryReservation<'a>,
-    executable: AdmittedVec<'a, (u32, u32)>,
+    executable: Vec<(u32, u32)>,
     /// Allocated sections with file contents, neither executable nor
     /// writable unless a read-only window covers them: address, size and
     /// bytes.
-    read_only: AdmittedVec<'a, (u64, u64, &'a [u8])>,
+    read_only: Vec<(u64, u64, &'a [u8])>,
     /// Sized data objects whose size is a multiple of a word: the first
     /// symbol at each address, by address.
-    objects: AdmittedVec<'a, (u64, u64)>,
+    objects: Vec<(u64, u64)>,
     /// Relocated address words of allocated data: address and the address
     /// it holds, by address.
-    words: AdmittedVec<'a, (u32, u32)>,
+    words: Vec<(u32, u32)>,
     /// Relocation-visible address uses, in section/relocation order. Each
     /// identity and function relation belongs to this ELF alone.
-    address_uses: AdmittedVec<'a, AddressUse<'a>>,
+    address_uses: Vec<AddressUse<'a>>,
     /// Starts of the compiler's jump tables (`.LJTI*` labels) and the next
     /// symbol of their section or its end, by start.
-    jump_tables: AdmittedVec<'a, (u32, u32)>,
+    jump_tables: Vec<(u32, u32)>,
 }
 
 fn invalid(message: impl Into<String>) -> Error {
@@ -41,7 +39,7 @@ fn invalid(message: impl Into<String>) -> Error {
 
 /// Keep the last entry of each run of equal keys in `values`, sorted stably
 /// by key: a later fact replaces an earlier one at the same address.
-fn last_by_key<K: Ord + Copy, T: Copy>(values: &mut AdmittedVec<'_, T>, key: impl Fn(&T) -> K) {
+fn last_by_key<K: Ord + Copy, T: Copy>(values: &mut Vec<T>, key: impl Fn(&T) -> K) {
     values.sort_by_key(&key);
     let mut kept = 0;
     for at in 0..values.len() {
@@ -62,52 +60,39 @@ impl<'a> ImageFacts<'a> {
     pub fn new(
         bytes: &'a [u8],
         read_only: &[ReadOnlyWindow],
-        memory: &'a WorkingMemory,
         c: &mut dyn RunControl,
     ) -> Result<Self> {
         c.bytes(bytes.len())?;
         let file = oer_tools_analysis_elf::Elf::executable(bytes)
             .map_err(|_| invalid("a static little-endian RV32 executable is required"))?;
-        // `functions` holds at most one entry and one name per symbol.
-        let (mut symbols, mut names) = (0u64, 0u64);
-        for symbol in file.symbols() {
+        // One step a symbol: `functions` grows by at most one entry and one
+        // name each.
+        for _ in file.symbols() {
             c.checkpoint(1)?;
-            symbols += 1;
-            names += symbol.name.len() as u64;
         }
-        let functions_bytes = symbols
-            .saturating_mul((size_of::<Function>() + size_of::<String>()) as u64)
-            .saturating_add(names);
-        let reservation = memory.reserve(functions_bytes, c.position())?;
         let functions = file
             .functions()
             .map_err(|error| invalid(error.to_string()))?;
         let mut facts = Self {
             functions,
-            _functions: reservation,
-            executable: AdmittedVec::new(memory),
-            read_only: AdmittedVec::new(memory),
-            objects: AdmittedVec::new(memory),
-            words: AdmittedVec::new(memory),
-            address_uses: AdmittedVec::new(memory),
-            jump_tables: AdmittedVec::new(memory),
+            executable: Vec::new(),
+            read_only: Vec::new(),
+            objects: Vec::new(),
+            words: Vec::new(),
+            address_uses: Vec::new(),
+            jump_tables: Vec::new(),
             bytes,
             file,
         };
-        facts.sections(read_only, memory, c)?;
-        facts.symbols(memory, c)?;
+        facts.sections(read_only, c)?;
+        facts.symbols(c)?;
         Ok(facts)
     }
 
     /// Executable ranges, read-only sections, address uses and checked words.
-    fn sections(
-        &mut self,
-        read_only: &[ReadOnlyWindow],
-        memory: &'a WorkingMemory,
-        c: &mut dyn RunControl,
-    ) -> Result<()> {
+    fn sections(&mut self, read_only: &[ReadOnlyWindow], c: &mut dyn RunControl) -> Result<()> {
         let file = &self.file;
-        let lookup = FunctionLookup::new(&self.functions, memory, c)?;
+        let lookup = FunctionLookup::new(&self.functions, c)?;
         for section in file.sections() {
             c.checkpoint(1)?;
             if section.executable {
@@ -115,7 +100,7 @@ impl<'a> ImageFacts<'a> {
                     u32::try_from(section.address).map_err(|_| invalid("section beyond RV32"))?;
                 let end = u32::try_from(section.address + section.size)
                     .map_err(|_| invalid("section beyond RV32"))?;
-                self.executable.push((start, end), c.position())?;
+                self.executable.push((start, end));
             }
             if section.allocated
                 && !section.executable
@@ -123,7 +108,7 @@ impl<'a> ImageFacts<'a> {
                     || ReadOnlyWindow::cover(read_only, section.address, section.size))
             {
                 self.read_only
-                    .push((section.address, section.size, section.data), c.position())?;
+                    .push((section.address, section.size, section.data));
             }
             if !section.allocated {
                 continue;
@@ -139,7 +124,7 @@ impl<'a> ImageFacts<'a> {
                 }
                 let address_use = AddressUse::new(file, relocation, &lookup, c)?;
                 let value = address_use.value;
-                self.address_uses.push(address_use, c.position())?;
+                self.address_uses.push(address_use);
                 if section.executable || section.data.is_empty() || role != Role::Word {
                     continue;
                 }
@@ -158,7 +143,7 @@ impl<'a> ImageFacts<'a> {
                         "relocation at {address:#010x} names {target:#010x}, the word holds {held:#010x}"
                     )));
                 }
-                self.words.push((address, target), c.position())?;
+                self.words.push((address, target));
             }
         }
         c.checkpoint(self.words.len() as u64)?;
@@ -167,18 +152,17 @@ impl<'a> ImageFacts<'a> {
     }
 
     /// Sized data objects and jump-table labels.
-    fn symbols(&mut self, memory: &'a WorkingMemory, c: &mut dyn RunControl) -> Result<()> {
+    fn symbols(&mut self, c: &mut dyn RunControl) -> Result<()> {
         let file = &self.file;
         // Every symbol address of each section, to find where a table ends.
-        let mut addresses: AdmittedVec<'_, (usize, u64)> = AdmittedVec::new(memory);
+        let mut addresses: Vec<(usize, u64)> = Vec::new();
         for symbol in file.symbols() {
             c.checkpoint(1)?;
             if let Some(index) = symbol.section {
-                addresses.push((index, symbol.address), c.position())?;
+                addresses.push((index, symbol.address));
             }
             if symbol.kind == SymbolKind::Data && symbol.size > 0 && symbol.size % 4 == 0 {
-                self.objects
-                    .push((symbol.address, symbol.size), c.position())?;
+                self.objects.push((symbol.address, symbol.size));
             }
         }
         c.checkpoint((addresses.len() + self.objects.len()) as u64)?;
@@ -213,7 +197,7 @@ impl<'a> ImageFacts<'a> {
             let (Ok(start), Ok(next)) = (u32::try_from(start), u32::try_from(next)) else {
                 continue;
             };
-            self.jump_tables.push((start, next), c.position())?;
+            self.jump_tables.push((start, next));
         }
         c.checkpoint(self.jump_tables.len() as u64)?;
         last_by_key(&mut self.jump_tables, |&(start, _)| start);
@@ -334,8 +318,7 @@ mod tests {
             &[(1, flags, 0x3000, 0, 8)],
             &[0x11, 0x22, 0x33, 0x44, 0, 0, 0, 0],
         );
-        let memory = WorkingMemory::new(1 << 20).unwrap();
-        let facts = ImageFacts::new(&bytes, windows, &memory, &mut || Ok(())).unwrap();
+        let facts = ImageFacts::new(&bytes, windows, &mut || Ok(())).unwrap();
         facts.read_only_word(0x3000)
     }
 

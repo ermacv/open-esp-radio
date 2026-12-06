@@ -131,8 +131,6 @@ impl CodePlacement {
         inputs: &Stacks<'_>,
         panic: BTreeSet<u32>,
         memory: &Memory,
-        keep: &mut oer_tools_analysis_riscv_model::Ledger<'_>,
-        control: &mut dyn oer_tools_analysis_riscv_model::RunControl,
     ) -> Result<Self> {
         let mut contexts = Vec::new();
         let mut strict = panic.clone();
@@ -170,17 +168,11 @@ impl CodePlacement {
                 let mut full = level.bound.reached.clone();
                 let mut reached = BTreeSet::new();
                 for &root in &roots {
-                    let prefix = analysis.reached_cut(root, &resolutions, &cut, keep, control)?;
+                    let prefix = analysis.reached_cut(root, &resolutions, &cut)?;
                     if cut.is_empty() {
                         full.extend(&prefix);
                     } else if root != level.bound.root {
-                        full.extend(analysis.reached_cut(
-                            root,
-                            &resolutions,
-                            &BTreeSet::new(),
-                            keep,
-                            control,
-                        )?);
+                        full.extend(analysis.reached_cut(root, &resolutions, &BTreeSet::new())?);
                     }
                     reached.extend(prefix);
                 }

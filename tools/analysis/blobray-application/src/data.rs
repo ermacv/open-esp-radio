@@ -24,7 +24,6 @@ pub struct DataExport {
 pub fn export(
     request: &DataRequest,
     executables: &[Executable],
-    memory: &WorkingMemory,
     control: &mut dyn RunControl,
 ) -> Result<DataExport> {
     if request.ranges.is_empty() || request.ranges.len() > 32 {
@@ -32,7 +31,7 @@ pub fn export(
     }
     let executable = find(executables, &request.object.artifact)?;
     let mut export = None;
-    visit_members(executable, memory, control, &mut |member, c| {
+    visit_members(executable, control, &mut |member, c| {
         if member.id != request.object {
             return Ok(());
         }
@@ -43,7 +42,7 @@ pub fn export(
             )
         })?;
         let payload = hash_source(bytes, c)?;
-        export = Some(read(request, bytes, payload, memory, c)?);
+        export = Some(read(request, bytes, payload, c)?);
         Ok(())
     })?;
     export.ok_or_else(|| Error::new(ErrorCode::NotFound, "object absent from its executable"))
@@ -53,14 +52,12 @@ fn read(
     request: &DataRequest,
     source: &dyn ByteSource,
     payload: ArtifactId,
-    memory: &WorkingMemory,
     control: &mut dyn RunControl,
 ) -> Result<DataExport> {
     oer_tools_analysis_blobray_artifacts::with_prepared_object(
         source,
         &payload,
         &[],
-        memory,
         control,
         |object, c| {
             if let Some(symbol) = &request.symbol {

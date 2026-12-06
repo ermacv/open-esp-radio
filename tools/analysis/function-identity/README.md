@@ -92,10 +92,6 @@ already bound their similarity below that floor. A function without
 candidates has no unpaired counterpart of any kind on the other side.
 
 The caller charges the correspondence: every step asks the caller's
-`charge` for each `Cost` before it is spent, `Cost::Units` of work (a body
-comparison the product of the two token counts, shingles intersected, call
-lists aligned) and `Cost::Bytes` of memory, the bytes of each entry of the
-candidate sets before the set grows and of the answers before they are
-made, each entry of a table with an estimated 48 bytes of its own. The
-bytes asked are held to the correspondence's end. An error from `charge`
-ends the correspondence with that error.
+`charge` for its units of work before it spends them (a body comparison
+the product of the two token counts, shingles intersected, call lists
+aligned). An error from `charge` ends the correspondence with that error.

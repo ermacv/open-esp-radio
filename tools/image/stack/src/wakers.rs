@@ -47,7 +47,7 @@ use crate::cha::TypeFacts;
 use crate::dwarf::{Dwarf, Returned};
 use crate::{Analysis, Fact, Resolutions, TransferKind};
 use oer_tools_analysis_elf::rv32::Role;
-use oer_tools_analysis_riscv_model::{Error, ErrorCode, Ledger, Result, RunControl};
+use oer_tools_analysis_riscv_model::{Error, ErrorCode, Result, RunControl};
 use oer_tools_analysis_riscv_program::facts::ImageFacts;
 use oer_tools_analysis_riscv_program::facts::addresses::TargetValue;
 use std::collections::{BTreeMap, BTreeSet};
@@ -110,17 +110,15 @@ pub fn waker_vtable(
     dwarf: &Dwarf,
     types: &TypeFacts,
     analysis: &Analysis,
-    keep: &mut Ledger<'_>,
     control: &mut dyn RunControl,
 ) -> Result<Option<[u32; 4]>> {
-    let mut scratch = Ledger::new(keep.memory(), control)?;
     // Every relocated word of allocated data that names a function's entry:
     // its address and the function.
     let mut rows = BTreeMap::new();
     for &(site, target) in image.words() {
         control.checkpoint(1)?;
         if analysis.functions.contains_key(&(target & !1)) {
-            scratch.insert(&mut rows, site, target & !1, control)?;
+            rows.insert(site, target & !1);
         }
     }
     // The four functions of the row of relocated words at `address`.
@@ -181,7 +179,7 @@ pub fn waker_vtable(
         if let Some(slots) = row(address)
             && dwarf.returned(slots[0]) == Returned::Unknown
         {
-            scratch.insert(&mut untyped, address, slots, control)?;
+            untyped.insert(address, slots);
         }
     }
     // Those whose first function takes the row's address.
@@ -205,7 +203,7 @@ pub fn waker_vtable(
             let function = &facts.function;
             let start = u64::from(function.address);
             if (start..start + u64::from(function.size)).contains(&address_use.relocation.at) {
-                scratch.add(&mut referenced, target, control)?;
+                referenced.insert(target);
             }
         }
     }
@@ -220,7 +218,7 @@ pub fn waker_vtable(
         }
         census.count(address, slots)?;
     }
-    for address in types.static_objects(RAW_WAKER_VTABLE, &mut scratch, control)? {
+    for address in types.static_objects(RAW_WAKER_VTABLE, control)? {
         control.checkpoint(1)?;
         // The link discarded a static outside every allocated section (its
         // DWARF location is a tombstone): it has no storage a waker reaches.
@@ -247,7 +245,6 @@ pub fn waker_resolutions(
     dwarf: &Dwarf,
     types: &TypeFacts,
     vtable: Option<&[u32; 4]>,
-    keep: &mut Ledger<'_>,
     control: &mut dyn RunControl,
 ) -> Result<Resolutions> {
     let file = types
@@ -269,10 +266,9 @@ pub fn waker_resolutions(
             }
             let chain = dwarf.inline_chain(transfer.site)?;
             let mut open_exit = false;
-            let mut scratch = Ledger::new(keep.memory(), control)?;
             let mut slots = BTreeSet::new();
             if let Some(slot) = chain.first().and_then(|function| slot(function)) {
-                scratch.add(&mut slots, slot, control)?;
+                slots.insert(slot);
             } else {
                 // A source scope can end before the call. Use every reaching
                 // target load in the complete local graph, including merges
@@ -293,7 +289,7 @@ pub fn waker_resolutions(
                             known = false;
                             break;
                         }
-                        scratch.add(&mut slots, slot, control)?;
+                        slots.insert(slot);
                     } else if let Some(file) = &file
                         && let Some(proven) = crate::waker_locations::slots(
                             file,
@@ -301,12 +297,11 @@ pub fn waker_resolutions(
                             types,
                             load,
                             transfer.site,
-                            &mut scratch,
                             control,
                         )?
                     {
                         for slot in proven {
-                            scratch.add(&mut slots, slot, control)?;
+                            slots.insert(slot);
                         }
                     } else {
                         known = false;
@@ -333,7 +328,6 @@ pub fn waker_resolutions(
                     continue;
                 }
             }
-            keep.admit(Resolutions::admission(vtables.len() * slots.len()), control)?;
             let targets = vtables
                 .iter()
                 .flat_map(|vtable| slots.iter().map(|slot| vtable[*slot]));

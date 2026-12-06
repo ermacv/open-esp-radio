@@ -6,6 +6,10 @@
 #![forbid(unsafe_code)]
 
 fn main() -> oer_tools_os_process::stub::Role<std::process::ExitCode> {
+    // The heap's limit, first: a program the stub starts runs without it.
+    if let Err(code) = oer_tools_image_checks::linker::limit_heap() {
+        return oer_tools_os_process::stub::Role::Tool(code);
+    }
     oer_tools_os_process::route(link)
 }
 

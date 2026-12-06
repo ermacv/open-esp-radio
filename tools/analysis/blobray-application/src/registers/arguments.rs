@@ -24,21 +24,18 @@ impl CallKey {
     }
 }
 
-pub(crate) struct CallLinks<'m> {
-    links: AdmittedVec<'m, (u64, CallKey)>,
-    _names: MemoryReservation<'m>,
+pub(crate) struct CallLinks {
+    links: Vec<(u64, CallKey)>,
 }
-impl<'m> CallLinks<'m> {
+impl CallLinks {
     pub fn new(
-        facts: &Facts<'_, 'm>,
+        facts: &Facts<'_>,
         caller: &LibraryFunction,
-        catalog: &Callees<'m>,
-        memory: &'m WorkingMemory,
+        catalog: &Callees,
         c: &mut dyn RunControl,
     ) -> Result<Self> {
-        let mut sites = callees::CallSites::new(facts, memory);
-        let mut links = AdmittedVec::new(memory);
-        let mut names = Ledger::new(memory, c)?;
+        let mut sites = callees::CallSites::new(facts);
+        let mut links = Vec::new();
         for record in facts.records() {
             c.checkpoint(1)?;
             if let FunctionRecord::CallInputs { offset, .. } = record
@@ -46,18 +43,12 @@ impl<'m> CallLinks<'m> {
                     .at(*offset, caller, catalog, c)?
                     .and_then(CallKey::target)
             {
-                if let CallKey::Symbol(name) = &key {
-                    names.admit(name.capacity(), c)?;
-                }
-                links.push((*offset, key), c.position())?;
+                links.push((*offset, key));
             }
         }
         c.checkpoint(links.len() as u64 * u64::from(links.len().max(1).ilog2() + 1))?;
         links.sort_unstable_by_key(|link| link.0);
-        Ok(Self {
-            links,
-            _names: names.into_reservation(),
-        })
+        Ok(Self { links })
     }
     pub fn callee(&self, site: u64) -> Option<Callee<'_>> {
         self.links
@@ -72,11 +63,11 @@ impl<'m> CallLinks<'m> {
 }
 
 /// Resolve both call sites and the scoped function through CallSummaries.
-pub(crate) struct Calls<'s, 'm> {
-    pub links: &'s CallLinks<'m>,
+pub(crate) struct Calls<'s> {
+    pub links: &'s CallLinks,
     pub summaries: &'s dyn CallSummaries,
 }
-impl<'s> oer_tools_analysis_blobray_analysis::registers::CallAt<'s> for Calls<'s, '_> {
+impl<'s> oer_tools_analysis_blobray_analysis::registers::CallAt<'s> for Calls<'s> {
     fn summary(&self, site: u64) -> Option<&'s CallSummary> {
         self.links
             .callee(site)

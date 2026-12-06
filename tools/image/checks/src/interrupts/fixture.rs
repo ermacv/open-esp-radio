@@ -3,8 +3,8 @@
 
 use super::code::CodePlacement;
 use super::{
-    Analysis, BTreeMap, BTreeSet, Class, Contract, HandlerCode, HartStack, InterruptStacks, LIMITS,
-    Ledger, LinkedStack, WorkingMemory,
+    Analysis, BTreeMap, BTreeSet, Class, Contract, HandlerCode, HartStack, InterruptStacks,
+    LinkedStack,
 };
 use oer_tools_image_stack::{Function, FunctionFacts, Resolutions, Stacks, TableEntry, TrapEntry};
 
@@ -17,13 +17,6 @@ pub(crate) fn contract() -> Contract {
             Contract::of(&profile, margin)
         })
         .expect("a chip names an interrupt contract")
-}
-
-pub(crate) fn ledger() -> Ledger<'static> {
-    let memory = Box::leak(Box::new(
-        WorkingMemory::new(LIMITS.working_memory_bytes).expect("the analysis' working memory"),
-    ));
-    Ledger::new(memory, &mut || Ok(())).expect("a ledger")
 }
 
 pub(crate) fn partial(partial: u64) -> InterruptStacks {
@@ -47,7 +40,7 @@ pub(crate) fn partial(partial: u64) -> InterruptStacks {
         bound,
     };
     InterruptStacks {
-        resources: Box::new(crate::stack::budget::resources(0, 0, Default::default())),
+        resources: Box::new(crate::stack::budget::resources(0, Default::default())),
         // The size an image without a proof declares: 0x8000 above the
         // guard.
         allocations: BTreeMap::from([(
@@ -60,7 +53,6 @@ pub(crate) fn partial(partial: u64) -> InterruptStacks {
             },
         )]),
         expression_limited_functions: 0,
-        witness_memory_peak: 0,
         traps: Default::default(),
         harts: vec![HartStack {
             core: 0,
@@ -144,16 +136,11 @@ pub(crate) fn same_level_handler_placement(handlers: [Function; 2]) -> CodePlace
     let mut level = stacks.harts[0].exception.clone();
     level.level = 1;
     level.bound = analysis
-        .bound_with(
-            handlers[0].address,
-            &resolutions,
-            &mut ledger(),
-            &mut || Ok(()),
-        )
+        .bound_with(handlers[0].address, &resolutions)
         .expect("a bound");
     stacks.harts[0].levels = vec![level];
     stacks.harts[0].exception.bound = analysis
-        .bound_with(exception, &resolutions, &mut ledger(), &mut || Ok(()))
+        .bound_with(exception, &resolutions)
         .expect("a bound");
     let table: Vec<_> = handlers
         .iter()
@@ -188,8 +175,6 @@ pub(crate) fn same_level_handler_placement(handlers: [Function; 2]) -> CodePlace
         &inputs,
         BTreeSet::new(),
         &stacks.contract.memory,
-        &mut ledger(),
-        &mut || Ok(()),
     )
     .expect("the placement of two handlers")
 }

@@ -21,7 +21,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use toolchain::{Build, OnFailure};
 
 use oer_chips_family_facts::generate::{self, Vectors};
-use oer_tools_analysis_riscv_model::{Error, ErrorCode, Result, WorkingMemory};
+use oer_tools_analysis_riscv_model::{Error, ErrorCode, Result};
 use oer_tools_analysis_riscv_program::facts::ImageFacts;
 use oer_tools_image_stack::{TrapEntry, exception_copies};
 
@@ -29,8 +29,7 @@ mod toolchain;
 
 /// Run `body` over the facts of `elf`, read without a work budget.
 fn with_facts<R>(elf: &[u8], body: impl FnOnce(&ImageFacts<'_>) -> Result<R>) -> Result<R> {
-    let memory = WorkingMemory::new(1 << 32)?;
-    let facts = ImageFacts::new(elf, &[], &memory, &mut || Ok(()))?;
+    let facts = ImageFacts::new(elf, &[], &mut || Ok(()))?;
     body(&facts)
 }
 

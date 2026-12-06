@@ -12,7 +12,7 @@
 //! set whose executor the image never runs links no boundary. The calls are
 //! direct, so the polls assume nothing.
 use crate::{Analysis, Dwarf, Resolutions, TransferKind};
-use oer_tools_analysis_riscv_model::{Error, ErrorCode, Ledger, Result, RunControl};
+use oer_tools_analysis_riscv_model::{Error, ErrorCode, Result, RunControl};
 use std::collections::BTreeMap;
 
 /// The DWARF path of the type that marks a task poll boundary: the
@@ -32,7 +32,6 @@ pub fn task_poll_resolutions(
     analysis: &Analysis,
     dwarf: &Dwarf,
     executor: bool,
-    keep: &mut Ledger<'_>,
     control: &mut dyn RunControl,
 ) -> Result<Resolutions> {
     let invalid = |message: String| Error::new(ErrorCode::Integrity, message);
@@ -70,7 +69,7 @@ pub fn task_poll_resolutions(
                  no function"
             )));
         }
-        keep.insert(&mut boundaries, boundary, false, control)?;
+        boundaries.insert(boundary, false);
     }
     if executor && boundaries.is_empty() {
         return Err(invalid(format!(
@@ -90,7 +89,6 @@ pub fn task_poll_resolutions(
                 .and_then(|target| boundaries.get_mut(&target))
             {
                 *called = true;
-                keep.admit(size_of::<u32>(), control)?;
                 resolutions.add_task_poll(transfer.site);
             }
         }
@@ -103,7 +101,6 @@ pub fn task_poll_resolutions(
                 name(boundary)
             )));
         }
-        keep.admit(size_of::<u32>(), control)?;
         resolutions.add_task_root(boundary);
     }
     Ok(resolutions)

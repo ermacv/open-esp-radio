@@ -16,7 +16,7 @@ pub struct ObjectTables<'a> {
     /// The static symbol table's section.
     symbol_table: Option<usize>,
     /// `((section, offset), (target section, target offset))`, sorted.
-    words: AdmittedVec<'a, ((usize, u64), (usize, u64))>,
+    words: Vec<((usize, u64), (usize, u64))>,
 }
 
 fn invalid(message: impl Into<String>) -> Error {
@@ -25,28 +25,24 @@ fn invalid(message: impl Into<String>) -> Error {
 
 impl<'a> ObjectTables<'a> {
     /// Read the table words of the relocatable object `bytes`.
-    pub fn new(
-        bytes: &'a [u8],
-        memory: &'a WorkingMemory,
-        control: &mut dyn RunControl,
-    ) -> Result<Self> {
+    pub fn new(bytes: &'a [u8], control: &mut dyn RunControl) -> Result<Self> {
         control.bytes(bytes.len())?;
         let file = oer_tools_analysis_elf::Elf::parse(bytes)
             .map_err(|error| invalid(error.to_string()))?;
         // The sections each RELA section relocates, sorted, to count the
         // RELA sections of a section by a search.
-        let mut relocated = AdmittedVec::new(memory);
+        let mut relocated = Vec::new();
         for section in file.sections() {
             control.checkpoint(1)?;
             if section.kind == SectionKind::Rela
                 && let Some(target) = section.relocates
             {
-                relocated.push(target, control.position())?;
+                relocated.push(target);
             }
         }
         control.checkpoint(relocated.len() as u64)?;
         relocated.sort_unstable();
-        let mut words = AdmittedVec::new(memory);
+        let mut words = Vec::new();
         for section in file.sections() {
             control.checkpoint(1)?;
             let read_only_data = section.kind == SectionKind::Program
@@ -91,10 +87,7 @@ impl<'a> ObjectTables<'a> {
                 let Some(target) = value.checked_add_signed(relocation.addend) else {
                     continue;
                 };
-                words.push(
-                    ((section.index, relocation.at), (target_section, target)),
-                    control.position(),
-                )?;
+                words.push(((section.index, relocation.at), (target_section, target)));
             }
         }
         control.checkpoint(words.len() as u64)?;
@@ -120,14 +113,13 @@ impl<'a> ObjectTables<'a> {
 }
 
 impl TableEntries for ObjectTables<'_> {
-    fn entries<'m>(
+    fn entries(
         &self,
         base: &AbstractValue,
         count: Option<u32>,
         section: u32,
-        memory: &'m WorkingMemory,
         control: &mut dyn RunControl,
-    ) -> Result<Option<TableWords<'m>>> {
+    ) -> Result<Option<TableWords>> {
         // A table of an object is a symbol of its static symbol table, and
         // only a bounds check states its length.
         let (AbstractValue::Symbol { symbol, addend }, Some(count)) = (base, count) else {
@@ -149,8 +141,6 @@ impl TableEntries for ObjectTables<'_> {
         else {
             return Ok(None);
         };
-        let bytes = u64::from(count) * size_of::<u64>() as u64;
-        let reserved = memory.reserve(bytes, control.position())?;
         let mut entries = Vec::new();
         entries
             .try_reserve_exact(count as usize)
@@ -167,7 +157,6 @@ impl TableEntries for ObjectTables<'_> {
         Ok(Some(TableWords {
             source: TableSource::Bound,
             entries,
-            reserved,
         }))
     }
 }
@@ -182,14 +171,13 @@ pub struct ImageTables<'f, 'a> {
 }
 
 impl TableEntries for ImageTables<'_, '_> {
-    fn entries<'m>(
+    fn entries(
         &self,
         base: &AbstractValue,
         count: Option<u32>,
         _: u32,
-        memory: &'m WorkingMemory,
         control: &mut dyn RunControl,
-    ) -> Result<Option<TableWords<'m>>> {
+    ) -> Result<Option<TableWords>> {
         let (AbstractValue::Constant { value: base }
         | AbstractValue::ImageAddress { address: base }) = *base
         else {
@@ -197,21 +185,10 @@ impl TableEntries for ImageTables<'_, '_> {
         };
         let image = self.image;
         let limit = count.map(u64::from);
-        // Each entry is reserved and charged before it is read.
-        let mut reserved = memory.reserve(0, control.position())?;
+        // Each entry is charged before it is read.
         let mut entries = Vec::new();
         let mut push = |entry: u32, control: &mut dyn RunControl| -> Result<()> {
             control.checkpoint(1)?;
-            if entries.len() == entries.capacity() {
-                let grown = (entries.capacity() * 2).max(8);
-                let next = memory.reserve((grown * size_of::<u64>()) as u64, control.position())?;
-                entries
-                    .try_reserve_exact(grown - entries.len())
-                    .map_err(|_| {
-                        Error::new(ErrorCode::ResourceLimited, "table allocation refused")
-                    })?;
-                reserved = next;
-            }
             entries.push(u64::from(entry));
             Ok(())
         };
@@ -241,11 +218,7 @@ impl TableEntries for ImageTables<'_, '_> {
                 TableSource::DataObject
             }
         };
-        Ok(Some(TableWords {
-            source,
-            entries,
-            reserved,
-        }))
+        Ok(Some(TableWords { source, entries }))
     }
 }
 
@@ -329,8 +302,7 @@ mod tests {
     }
 
     fn entries(bytes: &[u8], table: u64, count: Option<u32>) -> Option<Vec<u64>> {
-        let memory = WorkingMemory::new(1 << 20).unwrap();
-        let tables = ObjectTables::new(bytes, &memory, &mut || Ok(())).unwrap();
+        let tables = ObjectTables::new(bytes, &mut || Ok(())).unwrap();
         let file = oer_tools_analysis_elf::Elf::parse(bytes).unwrap();
         let symbol = SymbolId {
             object: ObjectId {
@@ -344,7 +316,7 @@ mod tests {
         let text = file.sections().find(|s| s.name == ".text").unwrap().index as u32;
         let base = AbstractValue::Symbol { symbol, addend: 0 };
         tables
-            .entries(&base, count, text, &memory, &mut || Ok(()))
+            .entries(&base, count, text, &mut || Ok(()))
             .unwrap()
             .map(|words| {
                 assert_eq!(words.source, TableSource::Bound);

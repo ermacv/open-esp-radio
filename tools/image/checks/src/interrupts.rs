@@ -17,9 +17,8 @@ use oer_tools_image_stack::{
 
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
-use crate::stack::budget::{Budget, LIMITS};
+use crate::stack::budget::Budget;
 use crate::stack::{ADMITTED, Image, contract::Contract};
-use oer_tools_analysis_riscv_model::{Ledger, RunControl, WorkingMemory};
 use oer_tools_analysis_riscv_program::facts::ImageFacts;
 
 mod placement;
@@ -44,7 +43,6 @@ pub struct InterruptStacks {
     /// Each hart's actual linked storage.
     pub allocations: BTreeMap<u32, LinkedStack>,
     pub expression_limited_functions: usize,
-    pub witness_memory_peak: u64,
     pub traps: oer_tools_image_stack::TrapFact,
     pub harts: Vec<HartStack>,
     /// The ROM summaries the image's analysis applied: those of the ROM
@@ -514,7 +512,7 @@ impl InterruptStacks {
                     oer_tools_analysis_riscv_model::LocalBudgetScope::FunctionExpressions,
                 ));
         }
-        let mut out = crate::stack::budget::header(&resources, self.witness_memory_peak);
+        let mut out = crate::stack::budget::header(&resources);
         let _ = writeln!(out, "{}", self.traps);
         if self.expression_limited_functions != 0 {
             let _ = writeln!(
@@ -766,11 +764,8 @@ pub fn interrupt_stacks_of(image: &Image) -> Result<InterruptStacks> {
             .ok_or_else(|| format!("the runtime has no `{name}`").into())
     };
     let field = |(offset, size): (u32, u32)| Field { offset, size };
-    let memory = WorkingMemory::new(LIMITS.working_memory_bytes)?;
     let mut control = Budget::of_image();
-    let _retained = memory.reserve(image.retained_bytes, control.position())?;
-    let mut keep = Ledger::new(&memory, &mut control)?;
-    let facts = ImageFacts::new(elf, &[], &memory, &mut control)?;
+    let facts = ImageFacts::new(elf, &[], &mut control)?;
     let mut table = interrupt_table(
         &facts,
         &interrupts.table_symbol,
@@ -859,25 +854,15 @@ pub fn interrupt_stacks_of(image: &Image) -> Result<InterruptStacks> {
         exception_copies: oer_tools_image_stack::exception_copies(facts.file())?,
         resolutions,
     };
-    let harts =
-        oer_tools_image_stack::interrupt_stacks(analysis, &inputs, &mut keep, &mut control)?;
-    let panic_code = panic_path_code(
-        analysis,
-        names,
-        resolutions,
-        &contract.memory,
-        &mut keep,
-        &mut control,
-    )?;
+    let harts = oer_tools_image_stack::interrupt_stacks(analysis, &inputs)?;
+    let panic_code = panic_path_code(analysis, names, resolutions, &contract.memory)?;
     let mut code_placement = CodePlacement::of(
         analysis,
         functions,
         &harts,
         &inputs,
-        panic_reached(analysis, names, resolutions, &mut keep, &mut control)?,
+        panic_reached(analysis, names, resolutions)?,
         &contract.memory,
-        &mut keep,
-        &mut control,
     )?;
     let interrupt_code = code_placement.handler_code(analysis, names, &contract.memory);
     let parsed = oer_tools_analysis_elf::Elf::parse(elf)?;
@@ -923,13 +908,7 @@ pub fn interrupt_stacks_of(image: &Image) -> Result<InterruptStacks> {
         }
         // Who reaches each breach: the dispatch path alone (without the
         // table's handlers), and each entry's handler.
-        let prefix = analysis.reached_cut(
-            context.root,
-            inputs.resolutions,
-            &BTreeSet::new(),
-            &mut keep,
-            &mut control,
-        )?;
+        let prefix = analysis.reached_cut(context.root, inputs.resolutions, &BTreeSet::new())?;
         let mut entries = Vec::new();
         for entry in table
             .iter()
@@ -938,13 +917,7 @@ pub fn interrupt_stacks_of(image: &Image) -> Result<InterruptStacks> {
             if let Some(handler) = entry.handler {
                 entries.push((
                     entry.class(),
-                    analysis.reached_cut(
-                        handler,
-                        &resolutions,
-                        &BTreeSet::new(),
-                        &mut keep,
-                        &mut control,
-                    )?,
+                    analysis.reached_cut(handler, &resolutions, &BTreeSet::new())?,
                 ));
             }
         }
@@ -960,13 +933,7 @@ pub fn interrupt_stacks_of(image: &Image) -> Result<InterruptStacks> {
             continue;
         };
         let resolutions = inputs.resolutions_for(analysis, entry.core, entry.level);
-        let reached = analysis.reached_cut(
-            handler,
-            &resolutions,
-            &BTreeSet::new(),
-            &mut keep,
-            &mut control,
-        )?;
+        let reached = analysis.reached_cut(handler, &resolutions, &BTreeSet::new())?;
         let subject = format!(
             "exempt {} on hart {} P{}",
             names
@@ -992,9 +959,7 @@ pub fn interrupt_stacks_of(image: &Image) -> Result<InterruptStacks> {
         Some((&address, _)) => cached_hook_references(
             &oer_tools_analysis_elf::Elf::parse(elf)?,
             functions,
-            &analysis
-                .bound_with(address, resolutions, &mut keep, &mut control)?
-                .reached,
+            &analysis.bound_with(address, resolutions)?.reached,
             &contract.memory,
         )?,
         None => Vec::new(),
@@ -1007,7 +972,6 @@ pub fn interrupt_stacks_of(image: &Image) -> Result<InterruptStacks> {
             &contract.memory,
         )?,
         expression_limited_functions: analysis.expression_limited_functions(),
-        witness_memory_peak: memory.peak().max(image.resources.usage.peak_admitted_bytes),
         traps: image.traps.clone(),
         names: report_names(image, &harts),
         harts,
@@ -1119,12 +1083,10 @@ fn panic_path_code(
     names: &BTreeMap<u32, String>,
     resolutions: &oer_tools_image_stack::Resolutions,
     memory: &oer_chips_family_facts::Memory,
-    keep: &mut Ledger<'_>,
-    control: &mut dyn RunControl,
 ) -> Result<HandlerCode> {
     Ok(handler_code(
         analysis,
-        &panic_reached(analysis, names, resolutions, keep, control)?,
+        &panic_reached(analysis, names, resolutions)?,
         names,
         memory,
     ))
@@ -1134,19 +1096,13 @@ fn panic_reached(
     analysis: &Analysis,
     names: &BTreeMap<u32, String>,
     resolutions: &oer_tools_image_stack::Resolutions,
-    keep: &mut Ledger<'_>,
-    control: &mut dyn RunControl,
 ) -> Result<BTreeSet<u32>> {
     let mut reached = BTreeSet::new();
     for (&address, _) in names
         .iter()
         .filter(|(_, name)| crate::panics::panic_entry(name))
     {
-        reached.extend(
-            analysis
-                .bound_with(address, resolutions, keep, control)?
-                .reached,
-        );
+        reached.extend(analysis.bound_with(address, resolutions)?.reached);
     }
     Ok(reached)
 }
@@ -1273,7 +1229,7 @@ pub(crate) mod tests {
     use super::*;
     use oer_tools_image_stack::Assumption;
 
-    pub(crate) use super::fixture::{contract, ledger, partial};
+    pub(crate) use super::fixture::{contract, partial};
 
     /// The `TIMER` slot's handler: in the contract's SRAM.
     fn timer() -> u32 {
@@ -1282,10 +1238,9 @@ pub(crate) mod tests {
 
     pub(super) fn stacks(handlers: Vec<(u32, Vec<u32>)>) -> InterruptStacks {
         InterruptStacks {
-            resources: Box::new(crate::stack::budget::resources(0, 0, Default::default())),
+            resources: Box::new(crate::stack::budget::resources(0, Default::default())),
             allocations: BTreeMap::new(),
             expression_limited_functions: 0,
-            witness_memory_peak: 0,
             traps: Default::default(),
             harts: Vec::new(),
             summaries: BTreeSet::new(),
@@ -1440,15 +1395,8 @@ pub(crate) mod tests {
                 let resolutions = oer_tools_image_stack::Resolutions::new();
                 let mut report = stacks(Vec::new());
                 report.names = names.clone();
-                report.panic_code = panic_path_code(
-                    &analysis,
-                    &names,
-                    &resolutions,
-                    &memory,
-                    &mut ledger(),
-                    &mut || Ok(()),
-                )
-                .unwrap();
+                report.panic_code =
+                    panic_path_code(&analysis, &names, &resolutions, &memory).unwrap();
                 for policy in [Required::Product, Required::Diagnostic] {
                     let error = report.check(policy).unwrap_err().to_string();
                     assert!(error.contains("panic path"), "{entry}: {error}");
@@ -1463,15 +1411,8 @@ pub(crate) mod tests {
                     (sram, entry.to_owned()),
                     (leaf, "outlined_helper".to_owned()),
                 ]);
-                report.panic_code = panic_path_code(
-                    &analysis,
-                    &names,
-                    &resolutions,
-                    &memory,
-                    &mut ledger(),
-                    &mut || Ok(()),
-                )
-                .unwrap();
+                report.panic_code =
+                    panic_path_code(&analysis, &names, &resolutions, &memory).unwrap();
                 assert!(report.check(Required::Product).is_ok());
             }
         }
@@ -1519,10 +1460,7 @@ pub(crate) mod tests {
 
         let image = image(&program(false), &[]);
         let root = image.symbol("indirect").unwrap();
-        let bound = image
-            .analysis
-            .bound_with(root, &image.resolutions, &mut ledger(), &mut || Ok(()))
-            .unwrap();
+        let bound = image.analysis.bound_with(root, &image.resolutions).unwrap();
         let &(site, reason) = bound.unresolved.first().unwrap();
         let mut report = partial(bound.partial);
         let mut level = report.harts[0].exception.clone();

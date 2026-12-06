@@ -78,7 +78,6 @@ impl RunControl for Fault {
 /// The analysis with `code` injected at the `at`-th parse checkpoint: its
 /// result and the gaps it reported.
 fn analyze(code: ErrorCode, at: u64) -> Run {
-    let memory = WorkingMemory::new(64 << 20).unwrap();
     let mut control = Fault {
         code,
         at,
@@ -90,7 +89,6 @@ fn analyze(code: ErrorCode, at: u64) -> Run {
         &[archive()],
         Assumptions::default(),
         &oer_tools_analysis_riscv_lift::RiscvDecoder,
-        &memory,
         &mut control,
         &mut |outcome, _| {
             if matches!(outcome, LibraryOutcome::Gap { .. }) {

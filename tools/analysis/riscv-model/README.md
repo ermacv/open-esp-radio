@@ -1,7 +1,6 @@
 # RV32 program model
 
-`oer-tools-analysis-riscv-model` owns the identities, errors, run control, working memory
-and the ISA-neutral function decoding, lifting and record-navigation contracts that the
+`oer-tools-analysis-riscv-model` owns the identities, errors, run control and the ISA-neutral function decoding, lifting and record-navigation contracts that the
 [analysis](../riscv-analysis/README.md), the [RV32 lifting](../riscv-lift/README.md) and
 Blobray share. It has no internal dependency, no filesystem access and no ISA.
 
@@ -11,18 +10,6 @@ identities, and the shared `Error`, `ErrorCode` and `Result`.
 [Resource ports](src/resources.rs) define `RunControl` with its run position
 and phase, work policy 1 and the default work limit (`DEFAULT_WORK_UNITS`). The application supplies the control; domain values
 enforce nothing.
-
-[Memory contracts](src/memory.rs) provide `WorkingMemory`, RAII reservations,
-fallible `ScratchBytes` and `AdmittedVec`, which admits overlapping buffers
-before growth. A reservation can `grow`; a [`Ledger`](src/ledger.rs) admits
-the growth of ordinary vectors, maps, sets and strings through one growing
-reservation, for structures that outlive their working memory: the caller
-holds the ledger while the structure counts against the operation. Borrowed scratch cannot outlive its authority, and live
-reservations cannot exceed its capacity. These values account requested
-capacity, not resident process pages. `MemoryFailure` carries a rejected
-reservation with the phase, input and member of the run position, without
-requiring memory from the exhausted pool. [`RecordBuffer`](src/record_memory.rs)
-owns function records and their admitted variable capacities.
 
 [Function values](src/function.rs) define physical symbol selectors, extents,
 address spaces, per-obligation coverage and the `FunctionDecoder` /
@@ -62,8 +49,8 @@ bounded reads of captured content; `hash_source` identifies it.
 
 The [table-entries port](src/tables.rs) `TableEntries` answers what a jump
 table holds, given its base (an object's symbol or an image address) and,
-when a bounds check states it, its entry count: the entries in index order,
-admitted in the caller's `WorkingMemory` (`TableWords`, with a `TableSource`
+when a bounds check states it, its entry count: the entries in index order
+(`TableWords`, with a `TableSource`
 of `Labelled`, `DataObject` or `Bound`) and charged to its
 `RunControl`. A build's facts implement it, as `ImageMemory` answers
 constants; `NoTables` is a build whose facts hold no table. The value
@@ -72,8 +59,7 @@ through `load4[base + (index << scale) + displacement]` whose load, addition and
 its unique predecessor chain computes, from a constant, image-address or symbol base.
 
 [Record navigation](src/navigation.rs) `FunctionIndex` borrows one function's
-records and admits expression, symbol-reference, call-input and transfer indexes
-in the operation's existing `WorkingMemory`. Exact callsite offsets and original
+records and builds expression, symbol-reference, call-input and transfer indexes. Exact callsite offsets and original
 record positions are retained; absent facts stay absent. Construction, indexed
 expression/reference/callsite queries and memory-access visits charge the same
 `RunControl`. Blobray's canonical evaluators retain a borrowed constant-time

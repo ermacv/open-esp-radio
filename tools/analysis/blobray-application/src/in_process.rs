@@ -27,7 +27,7 @@ impl Executable {
 }
 
 /// The work-unit limit of one in-process operation, and the position it
-/// reached, which a working-memory failure reports.
+/// reached, which a failure reports.
 pub struct Limits {
     units: u64,
     limit: u64,

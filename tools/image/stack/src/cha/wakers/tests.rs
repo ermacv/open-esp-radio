@@ -1,7 +1,7 @@
 use super::*;
 use crate::cha::{Type, Variant};
 use crate::dwarf::locations::{LocalLocations, Location, LocationQueries};
-use crate::tests::{Symbol, analyze, debug, executable, ledger, with_facts};
+use crate::tests::{Symbol, analyze, debug, executable, with_facts};
 use crate::{Analysis, Dwarf, Fact, Resolutions, waker_resolutions};
 use oer_tools_analysis_riscv_model::{Error, ErrorCode};
 use std::collections::{BTreeMap, BTreeSet};
@@ -182,7 +182,6 @@ impl Fixture {
             &self.dwarf,
             &self.types,
             Some(&self.table),
-            &mut ledger(),
             &mut || Ok(()),
         )
         .unwrap()
@@ -209,19 +208,11 @@ fn merged_wake_drop_keeps_both_slots_and_no_assumption() {
     let r = resolved.get(f.site).unwrap();
     assert_eq!(r.targets, BTreeSet::from([f.table[1], f.table[3]]));
     assert_eq!(r.facts, BTreeSet::from([Fact::WakerVtables]));
-    let bound = f
-        .analysis
-        .bound_with(TEXT, &resolved, &mut ledger(), &mut || Ok(()))
-        .unwrap();
+    let bound = f.analysis.bound_with(TEXT, &resolved).unwrap();
     assert!(bound.bytes.is_some() && bound.unresolved.is_empty() && bound.assumptions.is_empty());
-    let error = waker_resolutions(
-        &f.analysis,
-        &f.dwarf,
-        &f.types,
-        Some(&f.table),
-        &mut ledger(),
-        &mut || Err(Error::new(ErrorCode::ResourceLimited, "cancelled")),
-    )
+    let error = waker_resolutions(&f.analysis, &f.dwarf, &f.types, Some(&f.table), &mut || {
+        Err(Error::new(ErrorCode::ResourceLimited, "cancelled"))
+    })
     .unwrap_err();
     assert_eq!(error.code, ErrorCode::ResourceLimited);
 }
@@ -264,7 +255,7 @@ fn every_byte_from_base_through_jalr_needs_the_same_live_piece() {
 fn queries(f: &Fixture) -> LocationQueries {
     let elf = f.types.source.clone().unwrap();
     with_facts(&elf, |image| {
-        crate::location_queries(image, &f.analysis, &mut ledger(), &mut || Ok(()))
+        crate::location_queries(image, &f.analysis, &mut || Ok(()))
     })
     .unwrap()
 }
@@ -480,61 +471,41 @@ fn typed_proofs_do_not_cross_memory_writes_calls_or_cycles() {
 }
 
 #[test]
-fn cancellation_releases_typed_address_scratch() {
-    use oer_tools_analysis_riscv_model::{Ledger, WorkingMemory};
+fn cancellation_reaches_the_typed_address_proof() {
     let f = Fixture::merged();
     let source = f.types.source.as_ref().unwrap();
     let file = oer_tools_analysis_elf::Elf::parse(source).unwrap();
     let facts = &f.analysis.functions[&TEXT];
     let load = &facts.target_loads[&f.site][0];
-    let memory = WorkingMemory::new(1 << 20).unwrap();
     let mut checkpoints = 0;
     {
-        let mut keep = Ledger::new(&memory, &mut || Ok(())).unwrap();
-        crate::waker_locations::slots(&file, facts, &f.types, load, f.site, &mut keep, &mut || {
+        crate::waker_locations::slots(&file, facts, &f.types, load, f.site, &mut || {
             checkpoints += 1;
             Ok(())
         })
         .unwrap();
     }
-    assert_eq!(memory.used(), 0);
     for stop in 0..checkpoints {
         let mut left = stop;
         {
-            let mut keep = Ledger::new(&memory, &mut || Ok(())).unwrap();
-            let result = crate::waker_locations::slots(
-                &file,
-                facts,
-                &f.types,
-                load,
-                f.site,
-                &mut keep,
-                &mut || {
+            let result =
+                crate::waker_locations::slots(&file, facts, &f.types, load, f.site, &mut || {
                     if left == 0 {
                         return Err(Error::new(ErrorCode::ResourceLimited, "cancelled"));
                     }
                     left -= 1;
                     Ok(())
-                },
-            );
+                });
             assert_eq!(result.unwrap_err().code, ErrorCode::ResourceLimited);
         }
-        assert_eq!(memory.used(), 0, "checkpoint {stop}");
     }
 }
 
 #[test]
 fn a_missing_census_or_inconsistent_layout_cannot_resolve_a_typed_call() {
     let f = Fixture::merged();
-    let resolutions = waker_resolutions(
-        &f.analysis,
-        &f.dwarf,
-        &f.types,
-        None,
-        &mut ledger(),
-        &mut || Ok(()),
-    )
-    .unwrap();
+    let resolutions =
+        waker_resolutions(&f.analysis, &f.dwarf, &f.types, None, &mut || Ok(())).unwrap();
     assert!(resolutions.get(f.site).is_none_or(|r| !r.resolves()));
     let mut f = Fixture::merged();
     f.types

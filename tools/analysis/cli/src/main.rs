@@ -98,7 +98,7 @@ struct Assumptions {
     /// Follow pointers loaded from named or constant words: a load through a
     /// relocation keeps its symbolic value, and an access through a pointer
     /// loaded from an absolute address gets a root and a path. More values
-    /// stay symbolic, so the analysis takes more working memory.
+    /// stay symbolic, so the analysis takes more memory and work.
     #[arg(long)]
     pointer_chains: bool,
 }
@@ -342,16 +342,12 @@ impl GroupKey {
     }
 }
 
-const MIB: u64 = 1024 * 1024;
-
 /// Cooperative limits of an operation that runs in this process.
 #[derive(clap::Args)]
 struct InProcessOptions {
     /// Resource profile; explicit limit flags override its defaults.
     #[arg(long, default_value = "blobray-cli", value_parser = parse_analysis_profile)]
     analysis_profile: AnalysisProfile,
-    #[arg(long)]
-    working_memory_mib: Option<u64>,
     #[arg(long)]
     max_work_units: Option<u64>,
 }
@@ -383,29 +379,18 @@ impl InProcessOptions {
     }
     fn resources(
         &self,
-        memory: &oer_tools_analysis_riscv_model::WorkingMemory,
         control: &app::in_process::Limits,
         limited: AnalysisLimited,
-    ) -> Result<AnalysisResources> {
-        Ok(AnalysisResources::new(
+    ) -> AnalysisResources {
+        AnalysisResources::new(
             self.analysis_profile,
             OperationLimits {
                 work_units: self.work_units(),
-                working_memory_bytes: memory.observation().limit_bytes,
             },
             AnalysisUsage {
                 work_units: control.used(),
-                peak_admitted_bytes: memory.peak(),
             },
             limited,
-        ))
-    }
-    fn memory(&self) -> Result<oer_tools_analysis_riscv_model::WorkingMemory> {
-        oer_tools_analysis_riscv_model::WorkingMemory::new(
-            self.working_memory_mib
-                .unwrap_or(self.analysis_profile.limits().working_memory_bytes / MIB)
-                .checked_mul(MIB)
-                .ok_or_else(|| invalid("working memory limit overflow"))?,
         )
     }
     /// The operation's work limit.
@@ -415,6 +400,13 @@ impl InProcessOptions {
 }
 
 fn main() -> oer_tools_os_process::stub::Role<ExitCode> {
+    // The heap's limit, first: a program the stub starts runs without it.
+    if let Err(error) =
+        oer_tools_os_process::heap::limit(oer_tools_os_process::heap::TOOL_DATA_BYTES)
+    {
+        eprintln!("error: the heap's limit: {error}");
+        return oer_tools_os_process::stub::Role::Tool(ExitCode::FAILURE);
+    }
     oer_tools_os_process::route(blobray)
 }
 
@@ -683,7 +675,6 @@ fn field_accesses(
                 .map(app::in_process::Executable::new)
         })
         .collect::<Result<Vec<_>>>()?;
-    let memory = limits.memory()?;
     let mut control = limits.control();
     let mut functions = Vec::new();
     let mut blocked = Vec::new();
@@ -693,7 +684,6 @@ fn field_accesses(
         offset,
         width,
         &oer_tools_analysis_riscv_lift::RiscvDecoder,
-        &memory,
         &mut control,
         &mut |result, _| {
             match result {
@@ -718,7 +708,7 @@ fn field_accesses(
         Format::Json => {
             let document = oer_tools_analysis_cli::wire::FieldAccessesDocument {
                 schema: oer_tools_analysis_cli::wire::FIELD_ACCESSES_SCHEMA,
-                analysis_resources: limits.resources(&memory, &control, limited)?,
+                analysis_resources: limits.resources(&control, limited),
                 inputs: inputs
                     .iter()
                     .zip(&executables)
@@ -812,9 +802,8 @@ fn function_records(
                 .map(app::in_process::Executable::new)
         })
         .collect::<Result<Vec<_>>>()?;
-    let memory = limits.memory()?;
     let mut control = limits.control();
-    app::names::refuse_absent(&executables, named, &memory, &mut control)?;
+    app::names::refuse_absent(&executables, named, &mut control)?;
     // Image names are presentation, built before the analysis on the same
     // control: one budget for the whole operation, and a completed analysis
     // is never lost to them.
@@ -822,7 +811,7 @@ fn function_records(
         Format::Human => executables
             .iter()
             .map(|executable| {
-                app::symbols::image_symbols(executable, &memory, &mut control)
+                app::symbols::image_symbols(executable, &mut control)
                     .map(|symbols| symbols.map(oer_tools_analysis_cli::listing::ImageSymbols::new))
             })
             .collect::<Result<Vec<_>>>()?,
@@ -831,9 +820,7 @@ fn function_records(
     // The string sections the named functions' objects hold, read on the
     // same control before the analysis, like the image names.
     let strings = match format {
-        Format::Human => {
-            app::symbols::string_sections(&executables, &names, &memory, &mut control)?
-        }
+        Format::Human => app::symbols::string_sections(&executables, &names, &mut control)?,
         Format::Json => std::collections::BTreeMap::new(),
     };
     let wanted = |function: &oer_tools_analysis_blobray_domain::LibraryFunction| {
@@ -850,7 +837,6 @@ fn function_records(
             ..assumptions
         },
         &oer_tools_analysis_riscv_lift::RiscvDecoder,
-        &memory,
         &mut control,
         &mut |outcome, _| {
             match outcome {
@@ -897,7 +883,7 @@ fn function_records(
         Format::Json => {
             let document = oer_tools_analysis_cli::wire::FunctionRecordsDocument {
                 schema: oer_tools_analysis_cli::wire::FUNCTION_RECORDS_SCHEMA,
-                analysis_resources: limits.resources(&memory, &control, limited)?,
+                analysis_resources: limits.resources(&control, limited),
                 inputs: inputs
                     .iter()
                     .zip(&executables)
@@ -989,7 +975,6 @@ fn mmio_diff(
     };
     let (old_inputs, old) = read(old)?;
     let (new_inputs, new) = read(new)?;
-    let memory = limits.memory()?;
     let mut control = limits.control();
     let (diff, limited) = app::mmio_diff::mmio_diff(
         &old,
@@ -997,7 +982,6 @@ fn mmio_diff(
         assumptions,
         &ranges,
         &oer_tools_analysis_riscv_lift::RiscvDecoder,
-        &memory,
         &mut control,
     )?;
     let mut out = std::io::BufWriter::new(sink);
@@ -1005,7 +989,7 @@ fn mmio_diff(
         Format::Json => {
             let document = oer_tools_analysis_cli::wire::MmioDiffDocument {
                 schema: oer_tools_analysis_cli::wire::MMIO_DIFF_SCHEMA,
-                analysis_resources: limits.resources(&memory, &control, limited)?,
+                analysis_resources: limits.resources(&control, limited),
                 old: described(&old_inputs, &old),
                 new: described(&new_inputs, &new),
                 abi: assumptions.abi,
@@ -1043,11 +1027,10 @@ fn symbols(
                 .map(app::in_process::Executable::new)
         })
         .collect::<Result<Vec<_>>>()?;
-    let memory = limits.memory()?;
     let mut control = limits.control();
     let mut rows = Vec::new();
     for (index, (input, executable)) in inputs.iter().zip(&executables).enumerate() {
-        let inventory = app::captured::inventory(executable, &memory, &mut control)?;
+        let inventory = app::captured::inventory(executable, &mut control)?;
         rows.extend(app::symbols::rows(
             index as u64,
             &input.role,
@@ -1060,11 +1043,7 @@ fn symbols(
         Format::Json => {
             let document = oer_tools_analysis_cli::wire::SymbolsDocument {
                 schema: oer_tools_analysis_cli::wire::SYMBOLS_SCHEMA,
-                analysis_resources: limits.resources(
-                    &memory,
-                    &control,
-                    AnalysisLimited::default(),
-                )?,
+                analysis_resources: limits.resources(&control, AnalysisLimited::default()),
                 inputs: described(&inputs, &executables),
                 symbols: rows,
             };
@@ -1109,25 +1088,14 @@ fn strings(
                 .map(app::in_process::Executable::new)
         })
         .collect::<Result<Vec<_>>>()?;
-    let memory = limits.memory()?;
     let mut control = limits.control();
-    let rows = app::symbols::string_rows(
-        &executables,
-        member.as_deref(),
-        minimum,
-        &memory,
-        &mut control,
-    )?;
+    let rows = app::symbols::string_rows(&executables, member.as_deref(), minimum, &mut control)?;
     let mut out = std::io::BufWriter::new(sink);
     match format {
         Format::Json => {
             let document = oer_tools_analysis_cli::wire::StringsDocument {
                 schema: oer_tools_analysis_cli::wire::STRINGS_SCHEMA,
-                analysis_resources: limits.resources(
-                    &memory,
-                    &control,
-                    AnalysisLimited::default(),
-                )?,
+                analysis_resources: limits.resources(&control, AnalysisLimited::default()),
                 inputs: described(&inputs, &executables),
                 strings: rows,
             };
@@ -1404,8 +1372,7 @@ fn register_accesses(
 
 /// The `register-accesses` answer over `executables`, written to `sink` in
 /// `format` once the whole analysis has succeeded: a failure after the first
-/// record leaves `sink` untouched. The document is built in memory first,
-/// outside the operation's `WorkingMemory`.
+/// record leaves `sink` untouched. The document is built in memory first.
 fn register_accesses_document(
     roles: &[&str],
     executables: &[app::in_process::Executable],
@@ -1420,9 +1387,8 @@ fn register_accesses_document(
     answer: Answer<'_, impl Write>,
 ) -> Result<ExitCode> {
     let Answer { format, sink } = answer;
-    let memory = limits.memory()?;
     let mut control = limits.control();
-    app::names::refuse_absent(executables, named, &memory, &mut control)?;
+    app::names::refuse_absent(executables, named, &mut control)?;
     let mut out: Vec<u8> = Vec::new();
     let json = matches!(format, Format::Json);
     let filtered = !filter.words.is_empty() || !filter.functions.is_empty();
@@ -1487,7 +1453,6 @@ fn register_accesses_document(
         assumptions,
         &ranges,
         &oer_tools_analysis_riscv_lift::RiscvDecoder,
-        &memory,
         &mut control,
         &mut |record, _| {
             if !filter.keeps(record) {
@@ -1551,8 +1516,7 @@ fn register_accesses_document(
             out,
             ",\"summary\":{},\"analysis_resources\":{}}}",
             serde_json::to_string(&summary).map_err(json_error)?,
-            serde_json::to_string(&limits.resources(&memory, &control, limited)?)
-                .map_err(json_error)?
+            serde_json::to_string(&limits.resources(&control, limited)).map_err(json_error)?
         )
         .map_err(io_error)?;
         writeln!(out).map_err(io_error)?;
@@ -1639,9 +1603,8 @@ fn call_arguments(
                 .map(app::in_process::Executable::new)
         })
         .collect::<Result<Vec<_>>>()?;
-    let memory = limits.memory()?;
     let mut control = limits.control();
-    app::names::refuse_absent(&executables, named, &memory, &mut control)?;
+    app::names::refuse_absent(&executables, named, &mut control)?;
     let mut callers = Vec::new();
     let mut blocked = Vec::new();
     let app::library::QuerySummary {
@@ -1655,7 +1618,6 @@ fn call_arguments(
         assumptions,
         &symbols,
         &oer_tools_analysis_riscv_lift::RiscvDecoder,
-        &memory,
         &mut control,
         &mut |result, _| {
             match result {
@@ -1672,7 +1634,7 @@ fn call_arguments(
         Format::Json => {
             let document = oer_tools_analysis_cli::wire::CallArgumentsDocument {
                 schema: oer_tools_analysis_cli::wire::CALL_ARGUMENTS_SCHEMA,
-                analysis_resources: limits.resources(&memory, &control, limited)?,
+                analysis_resources: limits.resources(&control, limited),
                 inputs: inputs
                     .iter()
                     .zip(&executables)
@@ -1770,9 +1732,8 @@ fn callers(
                 .map(app::in_process::Executable::new)
         })
         .collect::<Result<Vec<_>>>()?;
-    let memory = limits.memory()?;
     let mut control = limits.control();
-    app::names::refuse_absent(&executables, named, &memory, &mut control)?;
+    app::names::refuse_absent(&executables, named, &mut control)?;
     let mut callers = Vec::new();
     let mut blocked = Vec::new();
     let mut stored = Vec::new();
@@ -1781,7 +1742,6 @@ fn callers(
         assumptions,
         &symbols,
         &oer_tools_analysis_riscv_lift::RiscvDecoder,
-        &memory,
         &mut control,
         &mut |result, _| {
             match result {
@@ -1810,11 +1770,7 @@ fn callers(
         Format::Json => {
             let document = oer_tools_analysis_cli::wire::CallersDocument {
                 schema: oer_tools_analysis_cli::wire::CALLERS_SCHEMA,
-                analysis_resources: limits.resources(
-                    &memory,
-                    &control,
-                    summary.analysis.limited.clone(),
-                )?,
+                analysis_resources: limits.resources(&control, summary.analysis.limited.clone()),
                 inputs: inputs
                     .iter()
                     .zip(&executables)
@@ -2027,8 +1983,6 @@ mod cli_tests {
             "symbols",
             "--input",
             "library=a.elf",
-            "--working-memory-mib",
-            "7",
             "--max-work-units",
             "12345",
         ])
@@ -2036,10 +1990,7 @@ mod cli_tests {
         let Command::Symbols { limits, .. } = cli.command else {
             panic!("symbols command")
         };
-        let memory = limits.memory().expect("memory");
-        let resources = limits
-            .resources(&memory, &limits.control(), AnalysisLimited::default())
-            .expect("resource report");
+        let resources = limits.resources(&limits.control(), AnalysisLimited::default());
         assert_eq!(resources.profile, AnalysisProfile::BlobrayCli);
         for (name, profile) in [
             ("blobray-cli", AnalysisProfile::BlobrayCli),
@@ -2057,19 +2008,13 @@ mod cli_tests {
             let Command::Symbols { limits, .. } = cli.command else {
                 panic!("symbols command")
             };
-            let memory = limits.memory().expect("memory");
-            let report = limits
-                .resources(&memory, &limits.control(), AnalysisLimited::default())
-                .expect("report");
+            let report = limits.resources(&limits.control(), AnalysisLimited::default());
             assert_eq!(report.profile, profile);
             assert_eq!(report.limits.operation, profile.limits());
         }
         assert_eq!(
             resources.limits.operation,
-            OperationLimits {
-                work_units: 12345,
-                working_memory_bytes: 7 * MIB,
-            }
+            OperationLimits { work_units: 12345 }
         );
     }
 
@@ -2243,14 +2188,12 @@ mod cli_tests {
         }
         // Under that budget the analysis gives its first record before it
         // stops.
-        let memory = oer_tools_analysis_riscv_model::WorkingMemory::new(64 << 20).unwrap();
         let mut records = 0;
         let error = app::library::register_accesses(
             &[two_loads()],
             app::library::Assumptions::default(),
             &[],
             &oer_tools_analysis_riscv_lift::RiscvDecoder,
-            &memory,
             &mut app::in_process::Limits::new(low),
             &mut |_, _| {
                 records += 1;
@@ -2276,13 +2219,12 @@ mod cli_tests {
 
     #[test]
     fn an_absent_name_is_refused_by_each_command_that_takes_one() {
-        let memory = oer_tools_analysis_riscv_model::WorkingMemory::new(64 << 20).unwrap();
         let refuse = |args: &[&str]| {
             let mut argv = vec!["blobray"];
             argv.extend_from_slice(args);
             argv.extend_from_slice(&["--input", "library=a.elf"]);
             let named = Cli::try_parse_from(argv).unwrap().command.named();
-            app::names::refuse_absent(&[two_loads()], &named, &memory, &mut || Ok(()))
+            app::names::refuse_absent(&[two_loads()], &named, &mut || Ok(()))
         };
         for (present, absent, option) in [
             (

@@ -106,14 +106,14 @@ fn audit_roots(
     declared: u32,
 ) -> Result<String> {
     let owners = callers(image);
-    let (report, _) = image.with_bounds(|keep, control| {
+    let report = {
         let mut report = format!("critical-section-hart={declared}\nroot\tverdict\n");
         for (&(hart, address), label) in roots {
             if hart == declared {
                 writeln!(report, "{label}\tdeclared hart")?;
                 continue;
             }
-            let bound = image.analysis.bound_with(address, &image.resolutions, keep, control)?;
+            let bound = image.analysis.bound_with(address, &image.resolutions)?;
             if let Some(caller) = bound.reached.intersection(&owners).next() {
                 return Err(format!("critical section confined to hart {declared}: {label} on hart {hart} reaches {} ({caller:#010x})", image.names.get(caller).map_or("unnamed", String::as_str)).into());
             }
@@ -132,8 +132,8 @@ fn audit_roots(
             let name = image.names.get(owner).map_or("unnamed", String::as_str);
             writeln!(report, "{name}\t{owner:#010x}")?;
         }
-        Ok(report)
-    })?;
+        report
+    };
     Ok(report)
 }
 

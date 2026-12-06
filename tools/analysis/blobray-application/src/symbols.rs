@@ -9,7 +9,7 @@ use oer_tools_analysis_blobray_domain::{
 use oer_tools_analysis_elf::classify::{self, ObjectKind, SectionFlags};
 use oer_tools_analysis_elf::{SectionKind, SymbolKind};
 use oer_tools_analysis_riscv_model::{
-    Error, ErrorCode, FunctionRecord, ObjectId, Result, RunControl, WorkingMemory,
+    Error, ErrorCode, FunctionRecord, ObjectId, Result, RunControl,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -214,12 +214,11 @@ pub type StringSections = BTreeMap<(ObjectId, u32), Vec<u8>>;
 pub fn string_sections(
     executables: &[Executable],
     names: &[String],
-    memory: &WorkingMemory,
     control: &mut dyn RunControl,
 ) -> Result<StringSections> {
     let mut sections = std::collections::BTreeMap::new();
     for executable in executables {
-        let inventory = crate::captured::inventory(executable, memory, control)?;
+        let inventory = crate::captured::inventory(executable, control)?;
         for object in &inventory.objects {
             let Some(elf) = &object.elf else { continue };
             let defines = elf.symbols.iter().any(|symbol| {
@@ -234,7 +233,7 @@ pub fn string_sections(
             }
             for section in read_only_data(elf) {
                 if is_string_section(elf, section.index) {
-                    let bytes = section_bytes(&object.id, section, executables, memory, control)?;
+                    let bytes = section_bytes(&object.id, section, executables, control)?;
                     sections.insert((object.id.clone(), section.index), bytes);
                 }
             }
@@ -283,7 +282,6 @@ pub fn section_bytes(
     object: &ObjectId,
     section: &oer_tools_analysis_blobray_domain::SectionRecord,
     executables: &[Executable],
-    memory: &WorkingMemory,
     control: &mut dyn RunControl,
 ) -> Result<Vec<u8>> {
     let request = oer_tools_analysis_blobray_domain::DataRequest {
@@ -295,7 +293,7 @@ pub fn section_bytes(
             length: section.size,
         }],
     };
-    Ok(crate::data::export(&request, executables, memory, control)?.bytes)
+    Ok(crate::data::export(&request, executables, control)?.bytes)
 }
 
 /// Sized, named function entries for a listing renderer.
@@ -307,7 +305,6 @@ pub type ImageFunctions = Vec<(u64, u64, String)>;
 /// no further.
 pub fn image_symbols(
     executable: &Executable,
-    memory: &WorkingMemory,
     control: &mut dyn RunControl,
 ) -> Result<Option<ImageFunctions>> {
     // Decide from the ELF header alone, so an archive or relocatable object
@@ -315,7 +312,7 @@ pub fn image_symbols(
     if !classify::is_executable_image(executable.bytes()) {
         return Ok(None);
     }
-    let inventory = crate::captured::inventory(executable, memory, control)?;
+    let inventory = crate::captured::inventory(executable, control)?;
     let [object] = inventory.objects.as_slice() else {
         return Ok(None);
     };
@@ -348,13 +345,12 @@ pub fn string_rows(
     executables: &[Executable],
     member: Option<&str>,
     minimum: NonZeroUsize,
-    memory: &WorkingMemory,
     control: &mut dyn RunControl,
 ) -> Result<Vec<StringRow>> {
     let mut rows = Vec::new();
     let mut member_found = false;
     for (index, executable) in executables.iter().enumerate() {
-        let inventory = crate::captured::inventory(executable, memory, control)?;
+        let inventory = crate::captured::inventory(executable, control)?;
         for object in &inventory.objects {
             let name = object
                 .name
@@ -369,7 +365,7 @@ pub fn string_rows(
             member_found = true;
             let Some(elf) = &object.elf else { continue };
             for section in read_only_data(elf) {
-                let bytes = section_bytes(&object.id, section, executables, memory, control)?;
+                let bytes = section_bytes(&object.id, section, executables, control)?;
                 for (offset, text) in strings(&bytes, minimum) {
                     rows.push(StringRow {
                         input: index as u64,
