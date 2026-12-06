@@ -345,7 +345,9 @@ pub struct PbusOver<A> {
 }
 
 impl<A: Answers> Answers for PbusOver<A> {
-    fn written(&self, _: &Write) {}
+    fn written(&self, write: &Write) {
+        self.rest.written(write);
+    }
 
     fn answer(&self, read: &Read<'_>) -> u32 {
         use pac::fe::status_clock_force;
@@ -1105,7 +1107,9 @@ pub struct FrequencyAnswers<A> {
 }
 
 impl<A: Answers> Answers for FrequencyAnswers<A> {
-    fn written(&self, _: &Write) {}
+    fn written(&self, write: &Write) {
+        self.rest.written(write);
+    }
 
     fn answer(&self, read: &Read<'_>) -> u32 {
         use pac::fe::{frequency_control, frequency_parameter_1_status as status};
@@ -1281,7 +1285,9 @@ pub struct BbResults<A> {
 }
 
 impl<A: Answers> Answers for BbResults<A> {
-    fn written(&self, _: &Write) {}
+    fn written(&self, write: &Write) {
+        self.rest.written(write);
+    }
 
     fn answer(&self, read: &Read<'_>) -> u32 {
         use pac::fe::read_result_0 as result;
@@ -1309,7 +1315,9 @@ pub struct DcFrom<A> {
 }
 
 impl<A: Answers> Answers for DcFrom<A> {
-    fn written(&self, _: &Write) {}
+    fn written(&self, write: &Write) {
+        self.rest.written(write);
+    }
 
     fn answer(&self, read: &Read<'_>) -> u32 {
         use pac::fe::{dc_i_accumulator, dc_q_accumulator, power_accumulator};
@@ -1337,7 +1345,9 @@ pub struct ActiveFrom<A> {
 }
 
 impl<A: Answers> Answers for ActiveFrom<A> {
-    fn written(&self, _: &Write) {}
+    fn written(&self, write: &Write) {
+        self.rest.written(write);
+    }
 
     fn answer(&self, read: &Read<'_>) -> u32 {
         use oer_tools_test_journal::Direction;
@@ -1376,7 +1386,9 @@ pub struct DcByLevel<A> {
 }
 
 impl<A: Answers> Answers for DcByLevel<A> {
-    fn written(&self, _: &Write) {}
+    fn written(&self, write: &Write) {
+        self.rest.written(write);
+    }
 
     fn answer(&self, read: &Read<'_>) -> u32 {
         use crate::radio::phy::pbus::{ForceTest, PbusPath, PbusPoint, Selector};
@@ -1431,7 +1443,9 @@ pub struct DcByCodes<A> {
 }
 
 impl<A: Answers> Answers for DcByCodes<A> {
-    fn written(&self, _: &Write) {}
+    fn written(&self, write: &Write) {
+        self.rest.written(write);
+    }
 
     fn answer(&self, read: &Read<'_>) -> u32 {
         use crate::radio::phy::pbus::{ForceTest, PbusPath, PbusPoint, Selector};
@@ -1467,7 +1481,9 @@ impl<A: Answers> Answers for DcByCodes<A> {
 }
 
 impl<A: Answers> Answers for EstimatorAnswers<A> {
-    fn written(&self, _: &Write) {}
+    fn written(&self, write: &Write) {
+        self.rest.written(write);
+    }
 
     fn answer(&self, read: &Read<'_>) -> u32 {
         use pac::fe::{
@@ -1552,7 +1568,9 @@ pub struct SarAnswers<A, S = fn(u32) -> u16> {
 }
 
 impl<A: Answers, S: Fn(u32) -> u16> Answers for SarAnswers<A, S> {
-    fn written(&self, _: &Write) {}
+    fn written(&self, write: &Write) {
+        self.rest.written(write);
+    }
 
     fn answer(&self, read: &Read<'_>) -> u32 {
         use pac::fe::{
@@ -1599,7 +1617,9 @@ pub struct TxDcAnswers<A, C = fn(u32) -> [bool; 2]> {
 }
 
 impl<A: Answers, C: Fn(u32) -> [bool; 2]> Answers for TxDcAnswers<A, C> {
-    fn written(&self, _: &Write) {}
+    fn written(&self, write: &Write) {
+        self.rest.written(write);
+    }
 
     fn answer(&self, read: &Read<'_>) -> u32 {
         use pac::fe::tx_dc_measurement_control_status as word;
@@ -1635,7 +1655,9 @@ pub struct BasebandFirstResult<A> {
 }
 
 impl<A: Answers> Answers for BasebandFirstResult<A> {
-    fn written(&self, _: &Write) {}
+    fn written(&self, write: &Write) {
+        self.rest.written(write);
+    }
 
     fn answer(&self, read: &Read<'_>) -> u32 {
         use pac::fe::read_result_0 as result;
@@ -1660,7 +1682,9 @@ pub struct DcoSamples<A, S> {
 }
 
 impl<A: Answers, S: Fn([u16; 2]) -> u16> Answers for DcoSamples<A, S> {
-    fn written(&self, _: &Write) {}
+    fn written(&self, write: &Write) {
+        self.rest.written(write);
+    }
 
     fn answer(&self, read: &Read<'_>) -> u32 {
         use crate::radio::phy::pbus::{ForceTest, PbusPath, PbusPoint, Selector};
