@@ -212,6 +212,10 @@ impl<'m> Domain<'m> for Provenance<'m> {
             let ReadOrigin::Load { address, width, .. } = source.origin else {
                 return Err(read_invariant());
             };
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "a hash whose algorithm is not ours to state; an ordered map, or a hashed one only asked: tasks/612 PR 3"
+            )]
             let mut hash = std::collections::hash_map::DefaultHasher::new();
             width.hash(&mut hash);
             if let Some(address) = exact_address(address) {

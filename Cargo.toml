@@ -447,6 +447,10 @@ cast_possible_truncation = "deny"
 cast_sign_loss = "deny"
 cast_possible_wrap = "deny"
 let_underscore_must_use = "deny"
+# The same input, the same bytes: no result is made by walking a hashed
+# container, whose order is the hasher's and not the program's. An ordered
+# container, or one sorted before its walk; a hashed one is only asked.
+iter_over_hash_type = "deny"
 # Runtime code has no panic (CLAUDE.md, "Panic lints"): the panic lints are
 # stated here once, for every package, and no crate states them again. A
 # package with sites left expects a lint at its crate root, naming the step

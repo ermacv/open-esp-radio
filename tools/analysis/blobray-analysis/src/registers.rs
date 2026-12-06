@@ -186,6 +186,10 @@ impl<'m, T: Copy + Eq + std::hash::Hash> ReadSets<'m, T> {
             return Ok(0);
         }
         c.checkpoint(self.scratch.len() as u64)?;
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "a hash whose algorithm is not ours to state; an ordered map, or a hashed one only asked: tasks/612 PR 3"
+        )]
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
         self.scratch.hash(&mut hasher);
         let hash = hasher.finish();

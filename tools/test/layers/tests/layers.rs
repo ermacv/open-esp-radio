@@ -10796,6 +10796,18 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "host tool: the rule covers the code an image reaches",
     ),
     (
+        "tools/analysis/blobray-analysis/src/registers.rs",
+        "clippy::disallowed_methods",
+        1,
+        "a hash whose algorithm is not ours to state; an ordered map, or a hashed one only asked: tasks/612 PR 3",
+    ),
+    (
+        "tools/analysis/blobray-analysis/src/registers/provenance.rs",
+        "clippy::disallowed_methods",
+        1,
+        "a hash whose algorithm is not ours to state; an ordered map, or a hashed one only asked: tasks/612 PR 3",
+    ),
+    (
         "tools/analysis/blobray-application/src/lib.rs",
         "clippy::allow_attributes",
         1,
@@ -11160,6 +11172,18 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "clippy::too_many_arguments",
         2,
         "unknown, to read",
+    ),
+    (
+        "tools/analysis/riscv-analysis/src/value_sets.rs",
+        "clippy::disallowed_methods",
+        1,
+        "a hash whose algorithm is not ours to state; an ordered map, or a hashed one only asked: tasks/612 PR 3",
+    ),
+    (
+        "tools/analysis/riscv-analysis/src/values.rs",
+        "clippy::disallowed_methods",
+        1,
+        "a hash whose algorithm is not ours to state; an ordered map, or a hashed one only asked: tasks/612 PR 3",
     ),
     (
         "tools/analysis/riscv-analysis/src/values.rs",

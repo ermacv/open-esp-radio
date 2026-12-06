@@ -28,6 +28,10 @@ impl Set {
         }
     }
     fn hash(&self) -> usize {
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "a hash whose algorithm is not ours to state; an ordered map, or a hashed one only asked: tasks/612 PR 3"
+        )]
         let mut h = std::collections::hash_map::DefaultHasher::new();
         Hash::hash(self, &mut h);
         h.finish() as usize
