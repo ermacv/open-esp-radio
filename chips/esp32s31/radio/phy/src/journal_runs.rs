@@ -64,6 +64,13 @@ impl<A: Answers> oer_portable_clock::Timer for Marking<'_, A> {
     }
 }
 
+impl<A: Answers> oer_portable_cooperate::CooperativeTimer for Marking<'_, A> {
+    /// A run on the journal never gives the CPU up.
+    fn should_yield(&self) -> bool {
+        false
+    }
+}
+
 impl<A: Answers> crate::executor::wait::WaitTally for Marking<'_, A> {
     const COUNTS: bool = false;
     fn waited(&self, _kind: crate::executor::wait::Waited, _asked: u64, _taken: u64) {}
