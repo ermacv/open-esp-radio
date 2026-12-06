@@ -1,15 +1,11 @@
 //! Each transmit action a parent hands the port, run through it: the
 //! procedure the action names, in the action's mode and at the action's
 //! site, against the procedure called directly with that mode and site,
-//! over the same answers, ready and never ready. And the TX DC through the
+//! over the same models, ready and never ready. And the TX DC through the
 //! power detector's wrapper: the restore slot's two fields prepared before
 //! the procedure and restored after it.
 
-use oer_chips_esp32s31_hal::radio::phy::registers::journal::PbusAnswers;
-use oer_chips_esp32s31_hal::radio::phy::registers::journal::{
-    power_detector_calibrations, power_detector_table_lows,
-};
-use oer_tools_test_journal::Access;
+use oer_tools_test_journal::compare_runs;
 
 use super::*;
 use crate::{
@@ -46,39 +42,31 @@ impl<A: Answers> crate::executor::step::Registers for Hardware<'_, '_, A> {
     }
 }
 
-/// `run` over the chip's blocks answering `answers`, TSENS acquired: its
-/// result, its record and its accesses after the acquisition.
-fn journal<A: Answers, R>(
-    answers: A,
+/// `run` over the chip's blocks of `log`, TSENS acquired: its result and
+/// its record.
+fn on<A: Answers, R>(
+    log: &mut JournalLog<A>,
     run: impl FnOnce(&super::super::Stepping<'_>, &mut Hardware<'_, '_, A>, &mut PhyRecord) -> R,
-) -> (R, PhyRecord, std::vec::Vec<Access>) {
-    let mut log = JournalLog::new(answers);
-    let memories = RadioMemories::new(&mut log, 0);
+) -> (R, PhyRecord) {
+    let memories = RadioMemories::new(log, 0);
+    let log = &*log;
     let timer = super::super::Stepping(log.time());
     let mut record = PhyRecord::Clean;
-    let log = &log;
-    let (result, start) = with_hardware(log, memories, |hardware| {
+    let result = with_hardware(log, memories, |hardware| {
         oer_chips_esp32s31_hal::radio::phy::temperature::acquire(hardware, || {})
             .expect("TSENS is idle");
-        let start = log.accesses().len();
-        (run(&timer, hardware, &mut record), start)
+        run(&timer, hardware, &mut record)
     })
     .expect("each memory holds its block's window");
-    let mut accesses = log.accesses();
-    accesses.drain(..start);
-    (result, record, accesses)
+    (result, record)
 }
 
 /// `binding` through the port's baseband completion.
 fn through_port<A: Answers>(
-    answers: A,
+    log: &mut JournalLog<A>,
     binding: PhyBbExternalBinding,
-) -> (
-    Result<PhyBbInitCompletion, PhyTargetPortError>,
-    PhyRecord,
-    std::vec::Vec<Access>,
-) {
-    journal(answers, |timer, registers, record| {
+) -> (Result<PhyBbInitCompletion, PhyTargetPortError>, PhyRecord) {
+    on(log, |timer, registers, record| {
         super::super::run(
             TargetCompleter::<RomShortDelay, _>::new(timer).complete_baseband(
                 binding,
@@ -91,30 +79,41 @@ fn through_port<A: Answers>(
     })
 }
 
-/// The port's run of `binding` against `direct`'s, ready, never ready and
-/// with PBUS busy from its first command: the same accesses, the same
-/// record and the same completion; over the answers `site` names, the
-/// record's fault at its site.
+/// The port's run of `binding` against `direct`'s, each on a journal of
+/// its own, ready, never ready and with PBUS busy from its first command:
+/// the same accesses in the same order, the same record and the same
+/// completion; over the models `site` names, the record's fault at its
+/// site.
 fn same_as_direct<C: core::fmt::Debug + PartialEq>(
     binding: impl Fn() -> PhyBbExternalBinding,
     completion: impl Fn(PhyBbInitCompletion) -> Option<C>,
-    direct: impl Fn(&super::super::Stepping<'_>, &mut Hardware<'_, '_, Ready>, &mut PhyRecord) -> C,
+    direct: impl Fn(&super::super::Stepping<'_>, &mut Hardware<'_, '_, Devices>, &mut PhyRecord) -> C,
     site: Site,
 ) {
     for (ready, pbus) in [
-        (ReadyAfter::After(0), IDLE),
-        (ReadyAfter::Never, IDLE),
-        (ReadyAfter::After(0), PbusAnswers::StuckFrom(0)),
+        (Conversion::After(0), IDLE),
+        (Conversion::Never, IDLE),
+        (Conversion::After(0), PbusScript::StuckFrom(0)),
     ] {
-        let (ported, port_record, port_accesses) = through_port(answers(ready, pbus), binding());
-        let (directly, direct_record, direct_accesses) = journal(answers(ready, pbus), &direct);
-        let ported = ported.map(&completion);
-        assert_eq!(ported, Ok(Some(directly)), "{ready:?} {pbus:?}");
+        let mut ported = None;
+        let mut directly = None;
+        let difference = compare_runs(
+            || devices(ready, pbus),
+            |log| ported = Some(through_port(log, binding())),
+            |log| directly = Some(on(log, &direct)),
+        );
+        assert_eq!(difference, None, "{ready:?} {pbus:?}");
+        let (ported, port_record) = ported.expect("the port ran");
+        let (directly, direct_record) = directly.expect("the procedure ran");
+        assert_eq!(
+            ported.map(&completion),
+            Ok(Some(directly)),
+            "{ready:?} {pbus:?}"
+        );
         assert_eq!(port_record, direct_record, "{ready:?} {pbus:?}");
-        assert!(port_accesses == direct_accesses, "{ready:?} {pbus:?}");
         let at = match (site, ready, pbus) {
-            (Site::NeverReady(at), ReadyAfter::Never, _) => Some(at),
-            (Site::PbusBusy(at), _, PbusAnswers::StuckFrom(_)) => Some(at),
+            (Site::NeverReady(at), Conversion::Never, _) => Some(at),
+            (Site::PbusBusy(at), _, PbusScript::StuckFrom(_)) => Some(at),
             _ => None,
         };
         if let Some(at) = at {
@@ -122,8 +121,6 @@ fn same_as_direct<C: core::fmt::Debug + PartialEq>(
         }
     }
 }
-
-type Ready = SarAnswers<TxDcAnswers<Rest>>;
 
 /// The answers whose fault shows a procedure's own site, and the site.
 #[derive(Clone, Copy)]
@@ -392,59 +389,62 @@ fn bluetooth_s_tx_dc_through_the_power_detector_is_bluetooth_s() {
     );
 }
 
-/// The wrapper over `answers`: its answer, its record and its accesses.
-fn wrapped<A: Answers>(
-    answers: A,
-) -> (
-    Result<Result<crate::tx::dc_power_detector::PhyTxDcPwdetOutcome, PhyFault>, PhyTargetPortError>,
-    PhyRecord,
-    std::vec::Vec<Access>,
-) {
-    journal(answers, |timer, registers, record| {
-        super::super::super::calibration::tx_dc_pwdet::<RomShortDelay, _, _>(
-            timer,
-            registers,
-            TX_DC_PWDET,
-            crate::tx::dc_power_detector::PhyTxDcPwdetMode::Wifi,
-            &mut crate::tx::sar::Unwatched,
-            record,
-        )
-    })
-}
-
-/// `phy_txdc_cal_pwdet_init`'s two fields: before the procedure's first
-/// access the table's low byte is 0xf0 and the control's calibration
-/// field 0x78, which every write of the control keeps until the end; then
-/// both return to the values read before (here 0), ready or not.
+/// `phy_txdc_cal_pwdet_init`'s two fields around the procedure, ready
+/// or not: the preparation before the procedure's first access, the
+/// restore after its last. The two operations' values are the HAL's
+/// (`power_detector`'s tests); the procedure between them is its own
+/// subject (`order`).
+///
+/// SOURCE: phy_txdc_cal_pwdet_init (pinned esp-phy-lib).
 #[test]
 fn the_wrapper_prepares_the_slot_s_fields_and_restores_them() {
-    for ready in [ReadyAfter::After(0), ReadyAfter::Never] {
-        let (result, record, accesses) = wrapped(answers(ready, IDLE));
+    for ready in [Conversion::After(0), Conversion::Never] {
+        let mut wrapped = None;
+        let difference = compare_runs(
+            || devices(ready, IDLE),
+            |log| {
+                wrapped = Some(on(log, |timer, registers, record| {
+                    super::super::super::calibration::tx_dc_pwdet::<RomShortDelay, _, _>(
+                        timer,
+                        registers,
+                        TX_DC_PWDET,
+                        crate::tx::dc_power_detector::PhyTxDcPwdetMode::Wifi,
+                        &mut crate::tx::sar::Unwatched,
+                        record,
+                    )
+                }));
+            },
+            |log| {
+                let _vendor = on(log, |timer, registers, record| {
+                    use oer_chips_esp32s31_hal::radio::phy::power_detector;
+                    power_detector::prepare_txdc_calibration(registers)
+                        .expect("no calibration is pending");
+                    let _result = crate::tx::dc_power_detector::tx_dc_pwdet::<RomShortDelay, _, _>(
+                        timer,
+                        registers,
+                        TX_DC_PWDET,
+                        crate::tx::dc_power_detector::PhyTxDcPwdetMode::Wifi,
+                        &mut crate::tx::sar::Unwatched,
+                        record,
+                        WaitSite::TxDcPowerDetector,
+                    );
+                    power_detector::restore_txdc_calibration(registers)
+                        .expect("the preparation is pending");
+                });
+            },
+        );
+        assert_eq!(difference, None, "{ready:?}");
+        let (result, record) = wrapped.expect("the wrapper ran");
         match ready {
-            ReadyAfter::Never => {
+            Conversion::Never => {
                 assert_eq!(result, Ok(Err(PhyFault::SarReady)));
                 assert_eq!(
                     record.last().map(|wait| wait.site),
                     Some(WaitSite::TxDcPowerDetectorSearch)
                 );
             }
-            ReadyAfter::After(_) => assert!(matches!(result, Ok(Ok(_))), "{result:?}"),
+            Conversion::After(_) => assert!(matches!(result, Ok(Ok(_))), "{result:?}"),
         }
-        assert_eq!(power_detector_table_lows(&accesses), [0xf0, 0], "{ready:?}");
-        let calibrations = power_detector_calibrations(&accesses);
-        let (last, before) = calibrations.split_last().expect("the control written");
-        assert_eq!(*last, 0, "{ready:?}");
-        assert!(before.len() > 1, "{ready:?}");
-        assert!(before.iter().all(|&field| field == 0x78), "{ready:?}");
-        // The two fields first: the run's first two writes are theirs.
-        let writes: std::vec::Vec<Access> = accesses
-            .iter()
-            .filter(|access| access.direction == oer_tools_test_journal::Direction::Write)
-            .take(2)
-            .cloned()
-            .collect();
-        assert_eq!(power_detector_table_lows(&writes), [0xf0], "{ready:?}");
-        assert_eq!(power_detector_calibrations(&writes), [0x78], "{ready:?}");
     }
 }
 
@@ -452,7 +452,7 @@ fn the_wrapper_prepares_the_slot_s_fields_and_restores_them() {
 /// the wrapper answers the slot's refusal, before any write.
 #[test]
 fn the_slot_s_refusal_is_the_wrapper_s_answer_before_any_write() {
-    let mut log = JournalLog::new(answers(ReadyAfter::After(0), IDLE));
+    let mut log = JournalLog::new(devices(Conversion::After(0), IDLE));
     let memories = RadioMemories::new(&mut log, 0);
     let timer = super::super::Stepping(log.time());
     let mut record = PhyRecord::Clean;

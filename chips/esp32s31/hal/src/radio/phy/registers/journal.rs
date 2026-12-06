@@ -530,26 +530,6 @@ fn written<'a>(
         .map(|access| access.value)
 }
 
-/// The power detector's first table's low byte at each write of its word
-/// in `accesses`, in their order.
-pub fn power_detector_table_lows(accesses: &[oer_tools_test_journal::Access]) -> Vec<u8> {
-    use pac::fe::power_detector_table_1 as table;
-    let mask = table::BITS_0_7_OPAQUE_MASK;
-    written(accesses, regions::fe::REGION, table::OFFSET)
-        .map(|value| ((value & mask) >> mask.trailing_zeros()) as u8)
-        .collect()
-}
-
-/// The power detector control's calibration field (11:4) at each write of
-/// its word in `accesses`, in their order.
-pub fn power_detector_calibrations(accesses: &[oer_tools_test_journal::Access]) -> Vec<u8> {
-    use pac::fe::power_detector_control as control;
-    let mask = control::BITS_4_11_OPAQUE_MASK;
-    written(accesses, regions::fe::REGION, control::OFFSET)
-        .map(|value| ((value & mask) >> mask.trailing_zeros()) as u8)
-        .collect()
-}
-
 /// One write of the PHY's clock-force word, read from its journal: the
 /// RX and the TX clock pair it leaves, each none when its two bits differ.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

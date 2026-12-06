@@ -8,6 +8,8 @@
 
 use crate::{phy_blocks_mut, system::owner::SharedPhyAccess};
 
+#[cfg(any(test, feature = "test-support"))]
+pub mod model;
 pub mod ops;
 
 pub use ops::{TxDcPwdetFields, TxIqToneControlFields};

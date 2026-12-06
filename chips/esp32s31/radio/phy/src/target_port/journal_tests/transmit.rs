@@ -10,14 +10,15 @@
 use oer_chips_esp32s31_hal::radio::{
     domain::PhyHardware,
     phy::{
-        i2c::Address,
-        registers::journal::{
-            HostIdle, JournalPlacement, PbusAnswers, PbusOver, RadioMemories, ReadyAfter,
-            ReadyAtOnce, SarAnswers, TxDcAnswers, with_hardware,
+        devices::{
+            Comparator, Conversion, FrequencyReadiness, FrequencySynthesizer, Measurement,
+            PbusScript, PhyDevices, Samples, Sar, SarScript, TxDcMeasurement, TxDcScript,
+            WifiBaseband,
         },
+        registers::journal::{HostIdle, JournalPlacement, RadioMemories, with_hardware},
     },
 };
-use oer_tools_test_journal::{Answers, JournalLog};
+use oer_tools_test_journal::{Answers, AsWritten, JournalLog};
 
 use crate::{
     RomShortDelay,
@@ -29,47 +30,48 @@ use crate::{
 type Hardware<'a, 'b, A> =
     PhyHardware<'a, JournalPlacement<'b, A, oer_tools_test_journal::Unmarked>>;
 
-type Rest = PbusOver<ReadyAtOnce<fn(Address) -> Option<u8>>>;
+/// The models of the transmit path's runs.
+type Devices = PhyDevices<AsWritten>;
 
-/// No analog register's byte: a read command's own data.
-fn no_analog(_: Address) -> Option<u8> {
-    None
+/// A SAR sample that moves with each read (made up for a test).
+const MOVING: Samples = Samples::Cycling {
+    base: 0x0f0,
+    step: 37,
+    period: 211,
+};
+
+/// The models of the transmit path: the SAR and the TX DC measurement
+/// ready as `ready` says, the SAR's sample moving with each read, the I
+/// comparator high at every third read and the Q at two of every five,
+/// PBUS as `pbus` says, every analog host idle and the synthesizer ready
+/// at once.
+fn devices(ready: Conversion, pbus: PbusScript) -> Devices {
+    sampled(ready, MOVING, pbus)
 }
 
-/// The rest of the hardware: PBUS as `pbus` says, every analog host idle
-/// and the synthesizer ready at once.
-fn rest(pbus: PbusAnswers) -> Rest {
-    PbusOver {
-        pbus,
-        rest: ReadyAtOnce::new(no_analog as fn(Address) -> Option<u8>),
-    }
-}
-
-/// A SAR sample that moves with each conversion.
-fn moving_sample(conversion: u32) -> u16 {
-    (0x0f0 + conversion.wrapping_mul(37) % 211) as u16
-}
-
-/// TX DC comparators that move with each read.
-fn moving_comparators(read: u32) -> [bool; 2] {
-    [read.is_multiple_of(3), read % 5 < 2]
-}
-
-/// The answers of the transmit path: the SAR and the TX DC comparators
-/// ready as `ready` says, over `pbus`.
-fn answers(ready: ReadyAfter, pbus: PbusAnswers) -> SarAnswers<TxDcAnswers<Rest>> {
-    SarAnswers {
-        ready,
-        sample: moving_sample,
-        rest: TxDcAnswers {
-            ready,
-            comparators: moving_comparators,
-            rest: rest(pbus),
+/// As [`devices`], the SAR's sample as `samples` says.
+fn sampled(ready: Conversion, samples: Samples, pbus: PbusScript) -> Devices {
+    let mut devices = PhyDevices::new(pbus, WifiBaseband::Enabled, AsWritten);
+    devices.frequency = FrequencySynthesizer::with_readiness(0, FrequencyReadiness::After(0));
+    devices.sar = Sar::new(SarScript { ready, samples });
+    devices.tx_dc = TxDcMeasurement::new(TxDcScript {
+        ready: match ready {
+            Conversion::After(reads) => Measurement::After(reads),
+            Conversion::Never => Measurement::Never,
         },
-    }
+        i: Comparator::Cycling {
+            every: 3,
+            high_for: 1,
+        },
+        q: Comparator::Cycling {
+            every: 5,
+            high_for: 2,
+        },
+    });
+    devices
 }
 
-const IDLE: PbusAnswers = PbusAnswers::Idle(HostIdle::AtFirstRead);
+const IDLE: PbusScript = PbusScript::Idle(HostIdle::AtFirstRead);
 
 const ENVIRONMENT: PhyTxCalibrationParameters = PhyTxCalibrationParameters {
     pbus_tx_path_value: 0x0c,
@@ -146,8 +148,8 @@ mod bounds {
 
     /// A force test idle at its window's last read, 21 µs after its
     /// command.
-    fn slow_pbus() -> PbusAnswers {
-        PbusAnswers::Idle(HostIdle::AfterEachCommand(
+    fn slow_pbus() -> PbusScript {
+        PbusScript::Idle(HostIdle::AfterEachCommand(
             oer_portable_time::Duration::from_micros(
                 crate::executor::wait::poll::OBSERVATION_MICROS + 1,
             ),
@@ -155,25 +157,22 @@ mod bounds {
     }
 
     /// A conversion ready at its poll's last read.
-    fn last_read() -> ReadyAfter {
-        ReadyAfter::After(u32::from(crate::tx::sar::READY_SAMPLES) - 1)
+    fn last_read() -> Conversion {
+        Conversion::After(u32::from(crate::tx::sar::READY_SAMPLES) - 1)
     }
 
     /// Answers whose SAR samples stay at zero: a measured power never
     /// reaches its target, so every point and attenuation iterates to its
     /// limit.
-    fn far(ready: ReadyAfter, pbus: PbusAnswers) -> SarAnswers<TxDcAnswers<Rest>> {
-        SarAnswers {
-            sample: |_| 0,
-            ..answers(ready, pbus)
-        }
+    fn far(ready: Conversion, pbus: PbusScript) -> Devices {
+        sampled(ready, Samples::Constant(0), pbus)
     }
 
     #[test]
     fn a_tone_conversion_spins_within_its_bound() {
         let bound = crate::tx::sar::TONE_CONVERSION_BOUND.as_micros();
         let (result, micros) = spun(
-            far(ReadyAfter::Never, IDLE),
+            far(Conversion::Never, IDLE),
             |counter, registers, record| {
                 crate::tx::sar::convert::<RomShortDelay, _, _>(
                     counter,
@@ -195,7 +194,7 @@ mod bounds {
     fn a_reference_conversion_spins_within_its_bound() {
         let bound = crate::tx::sar::REFERENCE_CONVERSION_BOUND.as_micros();
         let (result, micros) = spun(
-            far(ReadyAfter::Never, IDLE),
+            far(Conversion::Never, IDLE),
             |counter, registers, record| {
                 crate::tx::sar::convert::<RomShortDelay, _, _>(
                     counter,
@@ -277,7 +276,7 @@ mod bounds {
             attenuation: 40,
             clear_tone_after_ready: true,
         };
-        let (result, micros) = spun(answers(last_read(), IDLE), |counter, registers, record| {
+        let (result, micros) = spun(devices(last_read(), IDLE), |counter, registers, record| {
             crate::tx::calibration::tx_cap_search::<RomShortDelay, _>(
                 counter,
                 registers,
@@ -366,7 +365,7 @@ mod bounds {
             reference_codes: REFERENCE_CODES,
         };
         let (result, micros) = spun(
-            answers(ReadyAfter::After(3), slow_pbus()),
+            devices(Conversion::After(3), slow_pbus()),
             |counter, registers, record| {
                 crate::tx::power_detector::pwdet::<RomShortDelay, _>(
                     counter,
@@ -389,7 +388,7 @@ mod bounds {
             crate::tx::dc_offset::PhyTxDcMode::Bluetooth { tx_path_value: 5 },
         ] {
             let (result, micros) = spun(
-                answers(ReadyAfter::After(3), slow_pbus()),
+                devices(Conversion::After(3), slow_pbus()),
                 |counter, registers, record| {
                     crate::tx::dc_offset::tx_dc::<RomShortDelay, _>(
                         counter,
@@ -417,7 +416,7 @@ mod bounds {
             clear_tone_after_ready: true,
         };
         let (result, micros) = spun(
-            answers(last_read(), slow_pbus()),
+            devices(last_read(), slow_pbus()),
             |counter, registers, record| {
                 crate::tx::dc_power_detector::tx_dc_pwdet_search::<RomShortDelay, _, _>(
                     counter,
@@ -442,7 +441,7 @@ mod bounds {
             crate::tx::dc_power_detector::PhyTxDcPwdetMode::Bluetooth { tx_path_value: 5 },
         ] {
             let (result, micros) = spun(
-                answers(last_read(), slow_pbus()),
+                devices(last_read(), slow_pbus()),
                 |counter, registers, record| {
                     crate::tx::dc_power_detector::tx_dc_pwdet::<RomShortDelay, _, _>(
                         counter,
