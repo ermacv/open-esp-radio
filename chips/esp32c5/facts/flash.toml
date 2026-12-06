@@ -2,10 +2,9 @@
 # an ESP-IDF peer image needs from the chip. The chip has no profile and no
 # Rust code in this repository; `oer-tools-image-build` reads this file for the
 # chip of a catalog image (`tools/lab/peers/esp32c5-*`) that has no profile.
-schema = 1
-# The ISA layer (`chips/family/facts/layers/isa/<isa>.toml`) of the Rust
-# target its firmware builds for; the bundle records its `rust-target`.
-isa = "rv32imac"
+schema = 2
+# The bare-metal Rust target its firmware builds for; the bundle records it.
+rust-target = "riscv32imac-unknown-none-elf"
 espflash-chip = "esp32c5"
 
 # Where every image lies in flash. The bundle holds the bootloader and

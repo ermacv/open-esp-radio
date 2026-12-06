@@ -5043,22 +5043,22 @@ fn the_image_cfg_set_is_the_pinned_compilers() {
     assert_eq!(listed, printed, "the image's cfg set differs from rustc's");
 }
 
-/// The image's target: its triple from the ISA's facts and its `cfg` set.
+/// The image's target: its triple from the chip's facts and its `cfg` set.
 struct ImageTarget {
     name: String,
     cfg: Vec<cargo_platform::Cfg>,
 }
 
 impl ImageTarget {
-    /// SOURCE: `chips/family/facts/layers/isa/rv32imafc.toml` (`rust-target`)
+    /// SOURCE: `chips/esp32s31/facts/chip.toml` (`rust-target`)
     /// and `rustc --print cfg --target riscv32imafc-unknown-none-elf` of the
     /// pinned toolchain (the image's `cfg`, `debug_assertions` left out: a
     /// release image has none).
     fn of(root: &Path) -> Self {
-        let isa = read_toml(&root.join("chips/family/facts/layers/isa/rv32imafc.toml"));
-        let name = isa["rust-target"]
+        let chip = read_toml(&root.join("chips/esp32s31/facts/chip.toml"));
+        let name = chip["rust-target"]
             .as_str()
-            .expect("the ISA names its Rust target")
+            .expect("the chip names its Rust target")
             .to_owned();
         Self::named(name)
     }

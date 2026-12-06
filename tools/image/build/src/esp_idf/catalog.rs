@@ -213,9 +213,9 @@ pub fn peer_flash_file(chip: &str) -> String {
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
 struct PeerFlash {
     schema: u32,
-    /// The ISA layer (`chips/family/facts/layers/isa/<isa>.toml`) whose
-    /// `rust-target` the bundle records.
-    isa: String,
+    /// The bare-metal Rust target of the chip's firmware, which the bundle
+    /// records.
+    rust_target: String,
     espflash_chip: String,
     flash: oer_chips_family_facts::FlashMap,
 }
@@ -262,21 +262,11 @@ impl Chip {
         })?;
         let peer: PeerFlash =
             toml::from_str(&text).map_err(|error| format!("{}: {error}", file.display()))?;
-        if peer.schema != 1 {
+        if peer.schema != 2 {
             return Err(format!("{}: unsupported schema {}", file.display(), peer.schema).into());
         }
-        let isa_file = root.join(format!("chips/family/facts/layers/isa/{}.toml", peer.isa));
-        let isa_text =
-            read_text(fs, &isa_file).map_err(|error| format!("{}: {error}", isa_file.display()))?;
-        let isa: toml::Table = toml::from_str(&isa_text)
-            .map_err(|error| format!("{}: {error}", isa_file.display()))?;
-        let rust_target = isa
-            .get("rust-target")
-            .and_then(toml::Value::as_str)
-            .ok_or_else(|| format!("the ISA layer {} names no rust-target", peer.isa))?
-            .to_owned();
         Ok(Self {
-            rust_target,
+            rust_target: peer.rust_target,
             espflash_chip: peer.espflash_chip,
             flash: peer.flash,
         })
@@ -621,17 +611,17 @@ mod tests {
         assert!(Chip::of(&fs, root, "esp32s31").is_ok());
         assert!(Chip::of(&fs, root, "esp32c5").is_ok());
         // Both a profile and a flash file.
-        fs.put(&root.join(peer_flash_file("esp32s31")), b"schema = 1\n")
+        fs.put(&root.join(peer_flash_file("esp32s31")), b"schema = 2\n")
             .unwrap();
         let error = Chip::of(&fs, root, "esp32s31").err().unwrap().to_string();
         assert!(error.contains("names its flash map once"), "{error}");
         // A flash file with an unknown key or schema is refused.
         let file = root.join(peer_flash_file("esp32c5"));
         let text = String::from_utf8(fs.read(&file).unwrap()).unwrap();
-        fs.put(&file, text.replace("schema = 1", "schema = 2").as_bytes())
+        fs.put(&file, text.replace("schema = 2", "schema = 3").as_bytes())
             .unwrap();
         let error = Chip::of(&fs, root, "esp32c5").err().unwrap().to_string();
-        assert!(error.contains("unsupported schema 2"), "{error}");
+        assert!(error.contains("unsupported schema 3"), "{error}");
         fs.put(&file, format!("{text}extra = 1\n").as_bytes())
             .unwrap();
         assert!(Chip::of(&fs, root, "esp32c5").is_err());

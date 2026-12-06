@@ -1,13 +1,15 @@
 # The chip layer of the ESP32-S31's facts: what host tools cannot derive from
-# the chip id. It extends the Rust target of its firmware and the Espressif
-# family; its
+# the chip id. It extends the Espressif family; its
 # ROM layer (rom-<revision>.toml), module and board (modules/, boards/)
 # extend it. Paths follow the id by
 # convention, such as registers/<id>.
 schema = 2
 id = "esp32s31"
-extends = ["../../family/facts/layers/isa/rv32imafc.toml", "../../family/facts/layers/family.toml"]
+extends = "../../family/facts/layers/family.toml"
 espflash-chip = "esp32s31"
+# The bare-metal Rust target its firmware builds for: RV32IMAFC, within the
+# harts' `isa` below.
+rust-target = "riscv32imafc-unknown-none-elf"
 
 # The ISA of the HP harts and their non-standard extensions.
 # SOURCE: the vendor SDK, pinned ESP-IDF 4d80c1b2,

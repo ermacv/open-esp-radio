@@ -1,7 +1,6 @@
 //! The facts of the Espressif chips, in one layered model.
 //!
-//! Each fact has one layer (README): the Rust target of the firmware
-//! (`chips/family/facts/layers/isa/`), the family
+//! Each fact has one layer (README): the family
 //! (`chips/family/facts/layers/family.toml`), the chip
 //! (`chips/<id>/facts/chip.toml`), the module that carries it
 //! (`chips/<id>/facts/modules/`) and the board that carries the module
@@ -715,11 +714,11 @@ pub(crate) mod tests {
             let layers = load(&mut tracked::Tracked, id).expect("the layers resolve");
             assert_eq!(
                 layers.files.len(),
-                6,
-                "{id}: ISA, family, chip, ROM, module, board"
+                5,
+                "{id}: family, chip, ROM, module, board"
             );
             assert_eq!(
-                layers.files[3],
+                layers.files[2],
                 format!("chips/{id}/facts/rom-{revision}.toml")
             );
             assert!(layers.top().contains("/boards/"), "{id}");

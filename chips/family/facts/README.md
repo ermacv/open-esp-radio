@@ -10,22 +10,20 @@ tools load.
 
 | Layer | File | Holds |
 | --- | --- | --- |
-| ISA | `chips/family/facts/layers/isa/<isa>.toml` | the bare-metal Rust target of the chip's firmware |
 | family | `chips/family/facts/layers/family.toml` | the boot flow, the CLIC's lines and levels, the interrupt-table layout and symbols, the placement contract, the staged boot's host contract (MMU page, image headers, probe page), the reachability report's observed functions |
-| chip | `chips/<id>/facts/chip.toml` | the ISA of its harts and their non-standard extensions (`vendor-extensions`), each with its sources, the chip's properties, flash map, address map (internal SRAM, flash window, retained memory) with each region's attributes, what the boot chain keeps and requires (`[boot-chain]`), harts, core start, reset cause, the application entry's interrupt layout (`[interrupt-layout]`: each context's level, each entry's line and hart) |
+| chip | `chips/<id>/facts/chip.toml` | the bare-metal Rust target of its firmware (`rust-target`), the ISA of its harts and their non-standard extensions (`vendor-extensions`), each with its sources, the chip's properties, flash map, address map (internal SRAM, flash window, retained memory) with each region's attributes, what the boot chain keeps and requires (`[boot-chain]`), harts, core start, reset cause, the application entry's interrupt layout (`[interrupt-layout]`: each context's level, each entry's line and hart) |
 | ROM | `chips/<id>/facts/rom-<revision>.toml` | the mask ROM of one chip revision: its pinned ELF, symbol script, sourced entry points (`[[rom.functions]]`), function summaries, forbidden code and what it uses of the internal SRAM (`[rom] sram`) |
 | module | `chips/<id>/facts/modules/<module>.toml` | the module that carries the chip: its flash and PSRAM |
 | board | `chips/<id>/facts/boards/<board>.toml` | the board that carries the module |
 
 A chip resolves from its board (at most one per chip until images name
 theirs), down through its module, the ROM of the module's chip revision and
-the chip layer to the ISA and the family.
+the chip layer to the family.
 
 ## Rules
 
 - Every layer file has `schema = 2`. `extends` names its parents, one path
-  or a list, relative to the file; the chip layer extends its ISA and the
-  family, a ROM layer its chip, a module the ROM of its chip's revision, a
+  or a list, relative to the file; the chip layer extends the family, a ROM layer its chip, a module the ROM of its chip's revision, a
   board its module.
 - Parents share no key, and no layer is reached twice or in a cycle.
 - A layer adds keys to its parents. A key a parent already sets is an
