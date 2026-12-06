@@ -4,12 +4,16 @@
 //! at each command, read from the journal and the record.
 
 use core::cell::Cell;
-use oer_chips_esp32s31_hal::peripherals::analog_bus::model::{AnalogAsWritten, AnalogSpace};
-use oer_chips_esp32s31_hal::radio::phy::registers::journal::{
-    AnalogCommand, CountedHostAnswers, FrequencyAnswers, FrequencyReady, HostAnswers, HostEnd,
-    HostIdle, RadioMemories, with_hardware,
+use oer_chips_esp32s31_hal::radio::phy::{
+    devices::{
+        AnalogAsWritten, AnalogMaster, AnalogSpace, HostScript, PbusScript, PhyDevices,
+        WifiBaseband,
+    },
+    registers::journal::{
+        AnalogCommand, FrequencyAnswers, FrequencyReady, HostIdle, RadioMemories, with_hardware,
+    },
 };
-use oer_tools_test_journal::{Access, Answers, JournalLog};
+use oer_tools_test_journal::{Access, AsWritten, JournalLog};
 use std::{collections::BTreeMap, vec::Vec};
 
 use super::{
@@ -104,26 +108,19 @@ impl Synthesizer {
         }
     }
 
-    pub(crate) fn answers(
-        self,
-        idle: HostIdle,
-    ) -> CountedHostAnswers<impl Fn(Address, u32) -> Option<u8> + Copy> {
-        CountedHostAnswers::new(idle, move |address, earlier| self.byte(address, earlier))
-    }
-
     /// The RFPLL's bytes behind the analog master, each read counted from
     /// the run's first; every other register as written.
     pub(crate) fn space(self) -> CountedSpace<impl Fn(Address, u32) -> Option<u8> + Copy> {
         CountedSpace::new(move |address, earlier| self.byte(address, earlier))
     }
 
-    /// Answers stuck from `command` on; the bytes as their first read finds
-    /// them.
-    pub(crate) fn stuck_from(
+    /// The models of a run over these bytes, the analog master's hosts as
+    /// `script` says.
+    pub(crate) fn models(
         self,
-        command: usize,
-    ) -> HostAnswers<impl Fn(Address) -> Option<u8> + Copy> {
-        HostAnswers::stuck_from(command, move |address| self.byte(address, 0))
+        script: HostScript,
+    ) -> Devices<CountedSpace<impl Fn(Address, u32) -> Option<u8> + Copy>> {
+        models(script, self.space())
     }
 }
 
@@ -167,6 +164,25 @@ impl<F: Fn(Address, u32) -> Option<u8>> AnalogSpace for CountedSpace<F> {
     }
 }
 
+/// The models of a run: the analog master as `script` says over `space`,
+/// PBUS idle and the baseband enabled, every other word as written.
+pub(crate) type Devices<S> = PhyDevices<AsWritten, S>;
+
+pub(crate) fn models<S: AnalogSpace>(script: HostScript, space: S) -> Devices<S> {
+    PhyDevices::with_analog(
+        PbusScript::Idle(HostIdle::AtFirstRead),
+        WifiBaseband::Enabled,
+        AnalogMaster::new(script, space),
+        AsWritten,
+    )
+}
+
+/// The models with the hosts idle at once over registers that read as
+/// written.
+fn idle() -> Devices<AnalogAsWritten> {
+    models(AT_ONCE, AnalogAsWritten::new(0))
+}
+
 const REQUEST: RfpllFrequencyRequest = RfpllFrequencyRequest {
     crystal_selector: 1,
     frequency_code: 0x985,
@@ -176,17 +192,25 @@ const REQUEST: RfpllFrequencyRequest = RfpllFrequencyRequest {
 const SITE: WaitSite = WaitSite::ChannelFrequencyInit;
 
 /// What a direct run ended in: its result, its record, the microseconds
-/// its counter moved, and its accesses.
-struct Direct {
+/// its counter moved, and its journal with the models after it.
+struct Direct<S: AnalogSpace> {
     result: Result<RfpllFrequencyOutcome, PhyFault>,
     record: PhyRecord,
     micros: u32,
-    accesses: Vec<Access>,
+    log: JournalLog<Devices<S>>,
 }
 
-impl Direct {
+impl<S: AnalogSpace> Direct<S> {
+    fn analog(&self) -> &AnalogMaster<S> {
+        &self.log.answers().analog
+    }
+
+    fn accesses(&self) -> Vec<Access> {
+        self.log.accesses()
+    }
+
     fn commands(&self) -> Vec<AnalogCommand> {
-        AnalogCommand::of(&self.accesses)
+        AnalogCommand::of(&self.accesses())
     }
 
     /// The capacitor codes the run programmed, in order.
@@ -252,39 +276,38 @@ pub(crate) fn longest_waits(accesses: &[Access], runs: usize) -> u64 {
         + commands.len() as u64 * COMMAND_LONGEST
 }
 
-/// The answers of the longest direct run that ends done: the lock never
-/// seen, no capacitor accepted, so both directions run to their bound, and
-/// every host idle at once.
-pub(crate) fn longest(
-    idle: HostIdle,
-) -> CountedHostAnswers<impl Fn(Address, u32) -> Option<u8> + Copy> {
-    Synthesizer {
-        lock: Lock::Never,
-        calibrated: 100,
-        statuses: &[],
-        then: 3,
-    }
-    .answers(idle)
-}
+/// The bytes of the longest direct run that ends done: the lock never
+/// seen, no capacitor accepted, so both directions run to their bound.
+pub(crate) const LONGEST: Synthesizer = Synthesizer {
+    lock: Lock::Never,
+    calibrated: 100,
+    statuses: &[],
+    then: 3,
+};
 
-fn direct<A: Answers>(answers: A) -> Direct {
-    let mut log = JournalLog::new(answers);
+/// The hosts idle at once.
+pub(crate) const AT_ONCE: HostScript = HostScript::Idle(HostIdle::AtFirstRead);
+
+fn direct<S: AnalogSpace>(devices: Devices<S>) -> Direct<S> {
+    let mut log = JournalLog::new(devices);
     let memories = RadioMemories::new(&mut log, 0);
-    let counter = log.time();
     let mut record = PhyRecord::Clean;
-    let result = with_hardware(&log, memories, |hardware| {
-        set_frequency::<RomShortDelay, _>(counter, hardware, REQUEST, &mut record, SITE)
-    })
-    .expect("each memory holds its block's window");
+    let result = {
+        let log = &log;
+        with_hardware(log, memories, |hardware| {
+            set_frequency::<RomShortDelay, _>(log.time(), hardware, REQUEST, &mut record, SITE)
+        })
+        .expect("each memory holds its block's window")
+    };
     Direct {
         result,
         record,
-        micros: counter.now(),
-        accesses: log.accesses(),
+        micros: log.time().now(),
+        log,
     }
 }
 
-fn searched(calibrated: u16, statuses: &'static [u8], then: u8) -> Direct {
+fn searched(calibrated: u16, statuses: &'static [u8], then: u8) -> Direct<impl AnalogSpace> {
     direct(
         Synthesizer {
             lock: Lock::SeenAt(0),
@@ -292,7 +315,7 @@ fn searched(calibrated: u16, statuses: &'static [u8], then: u8) -> Direct {
             statuses,
             then,
         }
-        .answers(HostIdle::AtFirstRead),
+        .models(AT_ONCE),
     )
 }
 
@@ -311,7 +334,7 @@ fn a_lock_seen_within_the_poll_is_observed_and_one_not_seen_is_recorded_and_goes
                 lock,
                 ..Synthesizer::SHORT
             }
-            .answers(HostIdle::AtFirstRead),
+            .models(AT_ONCE),
         );
         let outcome = run.result.expect("a lock not seen goes on");
         assert_eq!(outcome.lock_observed, observed, "{lock:?}");
@@ -382,21 +405,29 @@ fn the_upward_search_ends_at_the_nine_bit_bound_and_its_writes_keep_the_neighbou
     );
     assert_eq!(outcome.final_cap, (0x1f1 + RfpllCapacitorCode::MAX) / 2);
     assert_eq!(*final_code, outcome.final_cap);
-    // Each ninth-bit write after a low byte's writes that bit alone over the
-    // byte it read, which these answers give as zero.
+    // Each ninth-bit write after a low byte's changes that bit alone in the
+    // byte it read: the register holds what was last written to it (zero
+    // before).
     let bit = CAPACITOR_HIGH.place(1).expect("one bit").apply(0);
+    let mut held = 0;
     let mut after_low = false;
+    let mut checked = 0;
     for command in run.commands() {
         let Some(byte) = command.written else {
             continue;
         };
         if command.address == analog_i2c::rfpll::capacitor_low::ADDRESS {
             after_low = true;
-        } else if after_low && command.address == CAPACITOR_HIGH.address() {
-            assert_eq!(byte & !bit, 0, "{byte:#x}");
+        } else if command.address == CAPACITOR_HIGH.address() {
+            if after_low {
+                assert_eq!(byte & !bit, held & !bit, "{byte:#x}");
+                checked += 1;
+            }
+            held = byte;
             after_low = false;
         }
     }
+    assert_eq!(checked, run.programmed().len());
 }
 
 #[test]
@@ -420,20 +451,14 @@ fn the_search_averages_the_codes_it_programmed_where_a_candidate_falls_below_zer
 
 #[test]
 fn the_direct_frequency_stops_at_each_command_and_records_it() {
-    let whole = direct(Synthesizer::SHORT.answers(HostIdle::AtFirstRead));
+    let whole = direct(Synthesizer::SHORT.models(AT_ONCE));
     assert!(whole.result.is_ok());
-    let commands = HostEnd::of(&whole.accesses).commands;
-    for command in 0..commands {
-        let run = direct(Synthesizer::SHORT.stuck_from(command));
+    // The question is the n-th command: the script names it by its ordinal.
+    for command in 0..whole.analog().commands() {
+        let run = direct(Synthesizer::SHORT.models(HostScript::StuckFrom(command)));
         assert_eq!(run.result, Err(PhyFault::AnalogBus), "{command}");
-        assert_eq!(
-            HostEnd::of(&run.accesses),
-            HostEnd {
-                commands: command + 1,
-                busy_at_last_read: Some(true)
-            },
-            "{command}"
-        );
+        assert_eq!(run.analog().commands(), command + 1, "{command}");
+        assert_eq!(run.analog().busy_at_last_read(), Some(true), "{command}");
         assert!(
             matches!(
                 run.record.last().map(|last| (last.site, last.transaction)),
@@ -446,10 +471,10 @@ fn the_direct_frequency_stops_at_each_command_and_records_it() {
 
 #[test]
 fn the_direct_frequency_s_bound_is_its_longest_run_with_each_wait_at_its_longest() {
-    let run = direct(longest(HostIdle::AtFirstRead));
+    let run = direct(LONGEST.models(AT_ONCE));
     assert!(run.result.is_ok());
     assert_eq!(
-        longest_waits(&run.accesses, 1),
+        longest_waits(&run.accesses(), 1),
         SET_FREQUENCY_BOUND.as_micros()
     );
 }
@@ -472,17 +497,9 @@ fn the_direct_frequency_waits_at_most_its_bound() {
     let waits = u64::from(LOCK_ATTEMPTS) + 2 * u64::from(CAP_SEARCH_SAMPLES_PER_DIRECTION) + 1;
     let mut done = 0;
     for idle in HostIdle::every_for(OBSERVATION_BOUND) {
-        let run = direct(
-            Synthesizer {
-                lock: Lock::Never,
-                calibrated: 100,
-                statuses: &[],
-                then: 3,
-            }
-            .answers(idle),
-        );
+        let run = direct(LONGEST.models(HostScript::Idle(idle)));
         // Each settle and each wait past its limit by its last sample.
-        let commands = HostEnd::of(&run.accesses).commands as u64;
+        let commands = run.analog().commands() as u64;
         let commands = commands * crate::analog::i2c::COMMAND_WAITS;
         assert!(
             u64::from(run.micros)
@@ -506,7 +523,9 @@ fn the_direct_frequency_waits_at_most_its_bound() {
     }
     assert!(done > 1);
     // A host that never answers within a wait runs the first one out.
-    let out = direct(Synthesizer::SHORT.answers(HostIdle::AfterEachCommand(PAST_LAST_READ)));
+    let out = direct(
+        Synthesizer::SHORT.models(HostScript::Idle(HostIdle::AfterEachCommand(PAST_LAST_READ))),
+    );
     assert_eq!(out.result, Err(PhyFault::AnalogBus));
 }
 
@@ -518,7 +537,7 @@ fn table(
 ) -> (Result<(), PhyFault>, PhyRecord, u32, Vec<Access>) {
     let mut log = JournalLog::new(FrequencyAnswers {
         ready,
-        rest: HostAnswers::new(HostIdle::AtFirstRead, |_| None),
+        rest: idle(),
     });
     let memories = RadioMemories::new(&mut log, 0);
     let counter = log.time();
@@ -581,7 +600,7 @@ fn nrx_write(mhz: Option<u32>) -> Access {
     };
     let mut log = JournalLog::new(FrequencyAnswers {
         ready: FrequencyReady::After(0),
-        rest: HostAnswers::new(HostIdle::AtFirstRead, |_| None),
+        rest: idle(),
     });
     let memories = RadioMemories::new(&mut log, 0);
     let counter = log.time();
@@ -652,7 +671,7 @@ macro_rules! done_with {
     ($delay:ty, $($run:tt)*) => {{
         let mut log = JournalLog::new(FrequencyAnswers {
             ready: FrequencyReady::After(0),
-            rest: Synthesizer::SHORT.answers(HostIdle::AtFirstRead),
+            rest: Synthesizer::SHORT.models(AT_ONCE),
         });
         let memories = RadioMemories::new(&mut log, 0);
         let counter = log.time();
@@ -719,4 +738,167 @@ fn a_table_frequency_is_one_of_the_table_s_eighty_five() {
     assert_eq!(TableFrequency::new(2_399), None);
     assert_eq!(TableFrequency::new(2_485), None);
     assert_eq!(TableFrequency::new(5_180), None);
+}
+
+type MarkedHardware<'h, 'a, S> = oer_chips_esp32s31_hal::radio::domain::PhyHardware<
+    'h,
+    oer_chips_esp32s31_hal::radio::phy::registers::journal::JournalPlacement<
+        'a,
+        Devices<S>,
+        crate::journal_runs::Mark,
+    >,
+>;
+
+/// The bus's observation wait of a command, as an expectation writes it:
+/// the vendor's busy poll, 20 µs.
+const OBSERVATION: u64 = 20;
+
+/// The vendor's direct run of [`REQUEST`] over [`Synthesizer::SHORT`]'s
+/// bytes, as the HAL's operations with literal bytes and the vendor's
+/// delays: the SDM image of 0x985 at crystal 1 and offset 3 is
+/// `[0x05, 0x79, 0xf9, 0x5c]`; the lock is seen at its first read; the
+/// calibrated capacitor is 0x1fe; the search samples 0x1fe and 0x1fd down
+/// (two boundaries), 0x1ff up (the next is past nine bits), and programs
+/// 0x1fe, the initial code, none being accepted.
+///
+/// SOURCE: the pinned archive's `phy_set_rf_freq_offset_new` over rev0 ROM
+/// `phy_rfpll_set_freq` (the search's enable cleared, the initial
+/// configuration's high bit set and its low field 0x3f),
+/// `phy_write_rfpll_sdm` (the update off, the most significant, upper and
+/// lower middle bytes, the low field, the update on), `phy_restart_cal`
+/// (the restart's high bit cleared, its low bit cleared then set, its high
+/// bit set), `phy_wait_rfpll_cal_end` (20 µs before each lock read),
+/// `phy_read_pll_cap` (the low byte, then the ninth bit from the lock's
+/// byte) and `phy_rfpll_cap_init_cal_new` (the search's enable set; each
+/// candidate's low byte and ninth bit, 5 µs, its status; the final code,
+/// 5 µs).
+fn vendor_direct<S: AnalogSpace>(
+    counter: &crate::journal_runs::Marking<'_, Devices<S>>,
+    hardware: &mut MarkedHardware<'_, '_, S>,
+) {
+    use crate::journal_runs::{poll, settle};
+    use analog_i2c::{
+        rfpll::{
+            calibrated_capacitor_low,
+            capacitor_high::{
+                CAPACITOR_HIGH, INITIAL_CONFIGURATION_HIGH, INITIAL_CONFIGURATION_LOW,
+            },
+            capacitor_low,
+            capacitor_search_enable::CAPACITOR_SEARCH_ENABLE,
+            capacitor_search_status::CAPACITOR_SEARCH_STATUS,
+            lock_status::{CALIBRATED_CAPACITOR_HIGH, LOCK_STATUS},
+            restart_high::{RESTART_HIGH, RESTART_LOW},
+        },
+        sdm::{
+            low::LOW, lower_middle_byte, most_significant_byte, update_enable::UPDATE_ENABLE,
+            upper_middle_byte,
+        },
+    };
+    use oer_chips_esp32s31_hal::{
+        peripherals::analog_bus::{self, routed, routed_field},
+        radio::phy::registers::analog_master,
+    };
+    let field = |hardware: &mut MarkedHardware<'_, '_, S>, written, value| {
+        analog_bus::write_field(
+            analog_master(hardware),
+            routed_field(written)
+                .expect("a host serves the block")
+                .place(value)
+                .expect("within the field"),
+            poll(counter, OBSERVATION),
+        )
+        .expect("the bus is idle");
+    };
+    let byte = |hardware: &mut MarkedHardware<'_, '_, S>, address, value| {
+        analog_bus::write_byte(
+            analog_master(hardware),
+            routed(address).expect("a host serves the block"),
+            value,
+            poll(counter, OBSERVATION),
+        )
+        .expect("the bus is idle");
+    };
+    let read = |hardware: &mut MarkedHardware<'_, '_, S>, read| {
+        let _byte = analog_bus::read_field(
+            analog_master(hardware),
+            routed_field(read).expect("a host serves the block"),
+            poll(counter, OBSERVATION),
+        )
+        .expect("the bus is idle");
+    };
+    counter.label("phy_rfpll_set_freq: the initial writes");
+    field(hardware, CAPACITOR_SEARCH_ENABLE, 0);
+    field(hardware, INITIAL_CONFIGURATION_HIGH, 1);
+    field(hardware, INITIAL_CONFIGURATION_LOW, 0x3f);
+    counter.label("phy_write_rfpll_sdm");
+    field(hardware, UPDATE_ENABLE, 0);
+    byte(hardware, most_significant_byte::ADDRESS, 0x5c);
+    byte(hardware, upper_middle_byte::ADDRESS, 0xf9);
+    byte(hardware, lower_middle_byte::ADDRESS, 0x79);
+    field(hardware, LOW, 0x05);
+    field(hardware, UPDATE_ENABLE, 1);
+    counter.label("phy_restart_cal");
+    field(hardware, RESTART_HIGH, 0);
+    field(hardware, RESTART_LOW, 0);
+    field(hardware, RESTART_LOW, 1);
+    field(hardware, RESTART_HIGH, 1);
+    counter.label("phy_wait_rfpll_cal_end: 20 µs, the lock read");
+    settle(counter, 20);
+    read(hardware, LOCK_STATUS);
+    counter.label("phy_read_pll_cap: the low byte, then the ninth bit");
+    let _low = analog_bus::read_byte(
+        analog_master(hardware),
+        routed(calibrated_capacitor_low::ADDRESS).expect("a host serves the block"),
+        poll(counter, OBSERVATION),
+    )
+    .expect("the bus is idle");
+    read(hardware, CALIBRATED_CAPACITOR_HIGH);
+    counter.label("phy_rfpll_cap_init_cal_new: the search");
+    field(hardware, CAPACITOR_SEARCH_ENABLE, 1);
+    for low in [0xfe, 0xfd, 0xff] {
+        byte(hardware, capacitor_low::ADDRESS, low);
+        field(hardware, CAPACITOR_HIGH, 1);
+        settle(counter, 5);
+        read(hardware, CAPACITOR_SEARCH_STATUS);
+    }
+    counter.label("phy_rfpll_cap_init_cal_new: the final code");
+    byte(hardware, capacitor_low::ADDRESS, 0xfe);
+    field(hardware, CAPACITOR_HIGH, 1);
+    settle(counter, 5);
+}
+
+#[test]
+fn the_direct_frequency_s_order_is_the_vendor_s() {
+    use crate::journal_runs::{Mark, Marking};
+    use oer_chips_esp32s31_hal::peripherals::analog_bus::model::bus_view;
+    use oer_tools_test_journal::compare_runs_by;
+    fn marked<S: AnalogSpace>(
+        log: &mut JournalLog<Devices<S>, Mark>,
+        body: impl FnOnce(&Marking<'_, Devices<S>>, &mut MarkedHardware<'_, '_, S>),
+    ) {
+        let memories = RadioMemories::new(log, 0);
+        let log = &*log;
+        let counter = Marking::new(log);
+        with_hardware(log, memories, |hardware| body(&counter, hardware))
+            .expect("each memory holds its block's window");
+    }
+    let difference = compare_runs_by(
+        || Synthesizer::SHORT.models(AT_ONCE),
+        bus_view,
+        |log| {
+            marked(log, |counter, hardware| {
+                // The outcome is the other tests' subject; here the order.
+                let mut record = PhyRecord::Clean;
+                let _outcome = set_frequency::<RomShortDelay, _>(
+                    counter,
+                    hardware,
+                    REQUEST,
+                    &mut record,
+                    SITE,
+                );
+            })
+        },
+        |log| marked(log, vendor_direct),
+    );
+    assert_eq!(difference, None);
 }
