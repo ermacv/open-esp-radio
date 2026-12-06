@@ -1318,3 +1318,232 @@ fn a_complete_pass_maps_to_balanced_rf_hold_intervals() {
     assert!(baseband.completed >= 2);
     assert_eq!(baseband.started, baseband.completed);
 }
+
+/// The completion of another value than the step asks: the force's other
+/// direction, another channel or width, another channel's gain. Each is
+/// refused and leaves the step where it was.
+fn wrong_twins(action: PhyCalibrationTrackingAction) -> Vec<PhyCalibrationTrackingCompletion> {
+    match action {
+        PhyCalibrationTrackingAction::ForceTxRxOff { enabled } => {
+            std::vec![PhyCalibrationTrackingCompletion::ForceTxRxCompleted(
+                PhyCalibrationForceTxRxCompletion { enabled: !enabled },
+            )]
+        }
+        PhyCalibrationTrackingAction::ConfigureBasebandChannel { cbw } => {
+            std::vec![
+                PhyCalibrationTrackingCompletion::BasebandChannelConfigured {
+                    cbw: cbw.wrapping_add(1),
+                }
+            ]
+        }
+        PhyCalibrationTrackingAction::RestoreChipChannel { channel, cbw } => [
+            (channel.wrapping_add(1), cbw),
+            (channel, cbw.wrapping_add(1)),
+        ]
+        .map(|(channel, cbw)| {
+            PhyCalibrationTrackingCompletion::ChipChannelRestored(PhyCalibrationChannelCompletion {
+                result: Ok(channel_outcome(
+                    channel,
+                    cbw,
+                    PARAMETERS.current_temperature,
+                )),
+            })
+        })
+        .to_vec(),
+        PhyCalibrationTrackingAction::PublishWifiTxGain { channel } => {
+            std::vec![PhyCalibrationTrackingCompletion::TxGainPublished(
+                PhyCalibrationTxGainCompletion {
+                    channel: channel.wrapping_add(1),
+                    published: true,
+                },
+            )]
+        }
+        _ => Vec::new(),
+    }
+}
+
+/// Along the whole run of both branches, every step refuses a completion
+/// of another value and moves on its own.
+#[test]
+fn each_step_refuses_a_completion_of_another_value_and_moves_on_its_own() {
+    let mut transition = PhyCalibrationTrackingTransition::new(PARAMETERS);
+    let mut refused = 0;
+    for _ in 0..CALIBRATION_TRACKING_ACTION_LIMIT {
+        let action = transition.action();
+        if matches!(
+            action,
+            PhyCalibrationTrackingAction::Complete(_) | PhyCalibrationTrackingAction::Failed(_)
+        ) {
+            break;
+        }
+        for wrong in wrong_twins(action) {
+            assert_eq!(
+                transition.advance(wrong),
+                Err(PhyCalibrationTrackingTransitionError::WrongCompletion),
+                "{action:?}: {wrong:?}"
+            );
+            assert_eq!(transition.action(), action);
+            refused += 1;
+        }
+        transition.advance(completion(action)).unwrap();
+        assert_ne!(transition.action(), action, "{action:?} moves on");
+    }
+    // Five force edges (the common force and release, the transmit force,
+    // reassertion and release), the channel's two, the two widths and the
+    // gain's channel.
+    assert_eq!(refused, 10);
+}
+
+/// A run with only the transmit branch due holds its grant pair in the
+/// transmit branch from its very first step.
+#[test]
+fn a_transmit_branch_alone_holds_its_grant_pair_in_the_transmit_branch() {
+    let mut transition = PhyCalibrationTrackingTransition::new(PhyCalibrationTrackingParameters {
+        common_reference_temperature: 50,
+        transmit_reference_temperature: 0,
+        ..PARAMETERS
+    });
+    let mut edges = Vec::new();
+    for _ in 0..CALIBRATION_TRACKING_ACTION_LIMIT {
+        let action = transition.action();
+        if matches!(
+            action,
+            PhyCalibrationTrackingAction::Complete(_) | PhyCalibrationTrackingAction::Failed(_)
+        ) {
+            break;
+        }
+        if let PhyCalibrationTrackingAction::SetGrantProtect { enabled } = action {
+            edges.push((transition.branch(), enabled));
+        }
+        transition.advance(completion(action)).unwrap();
+    }
+    assert_eq!(
+        edges,
+        [
+            (Some(PhyCalibrationTrackingBranch::Transmit), true),
+            (Some(PhyCalibrationTrackingBranch::Transmit), false),
+        ]
+    );
+}
+
+/// The tracking's channel child at its parent's channel, driven to its end
+/// with each completion of the channel's own tests; `temperature` answers
+/// its sensor. Its commit before the end returns it.
+fn channel_child(
+    temperature: Result<crate::analog::temperature::PhyTemperatureOutcome, crate::fault::PhyFault>,
+) -> PhyCalibrationTrackingCompletion {
+    let mut transition = admitted(PARAMETERS);
+    for action in [
+        PhyCalibrationTrackingAction::ForceTxRxOff { enabled: true },
+        PhyCalibrationTrackingAction::ClearPbus,
+        PhyCalibrationTrackingAction::CalibrateDcode,
+        PhyCalibrationTrackingAction::DisableWifiBaseband,
+        PhyCalibrationTrackingAction::RecalibrateRxGain,
+    ] {
+        transition.advance(completion(action)).unwrap();
+    }
+    let state = crate::state::PhyState::new(crate::state::PhyConfig::production());
+    let mut child = transition
+        .begin_channel_restore(state.channel_parameters())
+        .unwrap();
+    for _ in 0..200 {
+        if child.is_terminal() {
+            return child.commit().expect("a terminal child commits");
+        }
+        let action = child.action();
+        let next = match action {
+            crate::channel::PhyChipChannelAction::Temperature => {
+                crate::channel::PhyChipChannelCompletion::Temperature(temperature)
+            }
+            _ => crate::channel::tests::direct_completion(action, true),
+        };
+        child.advance(next).unwrap();
+        assert!(
+            child.action() != action || child.is_terminal(),
+            "{action:?} moves on"
+        );
+    }
+    panic!("the channel child ends within its steps")
+}
+
+#[test]
+fn the_channel_child_commits_its_outcome_at_the_parent_s_channel() {
+    let PhyCalibrationTrackingCompletion::ChipChannelRestored(PhyCalibrationChannelCompletion {
+        result: Ok(outcome),
+    }) = channel_child(Ok(crate::analog::temperature::PhyTemperatureOutcome {
+        temperature: 35,
+        sensor_index: 2,
+        next_dac: 15,
+        found_dac: 15,
+    }))
+    else {
+        panic!("the channel restored")
+    };
+    assert_eq!(
+        (
+            outcome.channel,
+            outcome.cbw,
+            outcome.temperature.temperature
+        ),
+        (PARAMETERS.current_channel, PARAMETERS.channel_bandwidth, 35)
+    );
+}
+
+#[test]
+fn the_channel_child_commits_its_failure() {
+    assert!(matches!(
+        channel_child(Err(crate::fault::PhyFault::TemperatureDac)),
+        PhyCalibrationTrackingCompletion::ChipChannelRestored(PhyCalibrationChannelCompletion {
+            result: Err(_),
+        })
+    ));
+}
+
+/// The forced digital gain's binding writes both gains at -120 through
+/// the HAL's force, enabled or disabled.
+///
+/// SOURCE: BLOB_LIBPHY_CALIBRATION_20260907 (`phy_force_dig_gain`); the
+/// gains -120 are the binding's own (`calibration.rs`), no evidence record
+/// names the tracking's arguments.
+#[test]
+fn the_forced_gain_s_binding_writes_both_gains_at_minus_120() {
+    for gain in [
+        PhyForcedDigitalGain::Enabled,
+        PhyForcedDigitalGain::Disabled,
+    ] {
+        let devices = || {
+            PhyDevices::new(
+                PbusScript::Idle(HostIdle::AtFirstRead),
+                WifiBaseband::Enabled,
+                AsWritten,
+            )
+        };
+        let mut bound = oer_tools_test_journal::JournalLog::new(devices());
+        let memories = RadioMemories::new(&mut bound, 0);
+        let PhyCalibrationTrackingExternalBinding::Register(binding) =
+            PhyCalibrationTrackingExternalBinding::lower(
+                PhyCalibrationTrackingAction::SetForcedDigitalGain { gain },
+            )
+            .unwrap()
+        else {
+            panic!("a register binding")
+        };
+        let completion = with_hardware(&bound, memories, |hardware| {
+            binding.execute_target(hardware)
+        })
+        .unwrap();
+        assert_eq!(
+            completion,
+            PhyCalibrationTrackingCompletion::ForcedDigitalGainSet { gain }
+        );
+        let mut vendor = oer_tools_test_journal::JournalLog::new(devices());
+        let memories = RadioMemories::new(&mut vendor, 0);
+        with_hardware(&vendor, memories, |hardware| {
+            oer_chips_esp32s31_hal::radio::phy::baseband::configure_forced_digital_gain(
+                hardware, gain, -120, -120,
+            );
+        })
+        .unwrap();
+        assert_eq!(bound.accesses(), vendor.accesses());
+    }
+}

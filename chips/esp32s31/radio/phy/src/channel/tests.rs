@@ -45,7 +45,10 @@ const TEMPERATURE: crate::analog::temperature::PhyTemperatureOutcome =
         found_dac: 15,
     };
 
-fn direct_completion(action: PhyChipChannelAction, ready: bool) -> PhyChipChannelCompletion {
+pub(crate) fn direct_completion(
+    action: PhyChipChannelAction,
+    ready: bool,
+) -> PhyChipChannelCompletion {
     match action {
         PhyChipChannelAction::SetAgc { enabled } => PhyChipChannelCompletion::AgcSet { enabled },
         PhyChipChannelAction::ForceTxRx(force) => PhyChipChannelCompletion::TxRxForced(force),
