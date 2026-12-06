@@ -241,12 +241,9 @@ fn field_accesses(
     offset: i64,
     width: Option<u8>,
 ) -> Vec<super::FieldAccess> {
-    let memory = oer_tools_analysis_riscv_model::WorkingMemory::new(8192)
-        .expect("navigation fixture should succeed");
     let facts = oer_tools_analysis_riscv_model::FunctionIndex::new(
         records,
         oer_tools_analysis_riscv_model::RecordPolicy::Dictionary,
-        &memory,
         &mut || Ok(()),
     )
     .expect("navigation fixture should succeed");
@@ -256,12 +253,9 @@ fn field_accesses(
 
 #[test]
 fn field_errors_during_folding_and_name_lookup_reach_the_caller() {
-    use oer_tools_analysis_riscv_model::{
-        Error, ErrorCode, FunctionIndex, RecordPolicy, WorkingMemory,
-    };
+    use oer_tools_analysis_riscv_model::{Error, ErrorCode, FunctionIndex, RecordPolicy};
     let records = records();
-    let memory = WorkingMemory::new(8192).expect("navigation fixture should succeed");
-    let facts = FunctionIndex::new(&records, RecordPolicy::Dictionary, &memory, &mut || Ok(()))
+    let facts = FunctionIndex::new(&records, RecordPolicy::Dictionary, &mut || Ok(()))
         .expect("navigation fixture should succeed");
     let mut checkpoints = 0;
     assert!(
@@ -291,5 +285,4 @@ fn field_errors_during_folding_and_name_lookup_reach_the_caller() {
         }
     }
     drop(facts);
-    assert_eq!(memory.used(), 0);
 }

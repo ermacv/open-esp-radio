@@ -38,7 +38,6 @@ pub struct Named {
 pub fn refuse_absent(
     inputs: &[Executable],
     options: &[Named],
-    memory: &WorkingMemory,
     control: &mut dyn RunControl,
 ) -> Result<()> {
     if options.iter().all(|option| option.names.is_empty()) {
@@ -60,12 +59,12 @@ pub fn refuse_absent(
             input: Some(index as u64),
             ..Default::default()
         });
-        let container = visit_members(input, memory, control, &mut |member, c| {
+        let container = visit_members(input, control, &mut |member, c| {
             sink.executable.clear();
             sink.diagnosed = false;
             match member.bytes {
                 Ok(bytes) => {
-                    inspect_source(bytes, &member.id, memory, c, &mut sink)?;
+                    inspect_source(bytes, &member.id, c, &mut sink)?;
                     if sink.diagnosed {
                         sink.unread += 1;
                     }

@@ -60,10 +60,9 @@ Resource provenance is `oer-tools-analysis-riscv-model::AnalysisResources`, unde
 `analysis_resources` in CLI JSON and the first line of image analysis reports.
 The named `blobray-cli`, `image-checks`, `register-inventory`,
 `signature-corpus` and `copies` profiles select defaults;
-the report records effective work units (work policy 1), admitted working-memory
-bytes, local function-budget formulas and the value
-alternative capacity. Admission is not process RSS. An event is each fresh
-capacity rejection or typed local-budget outcome,
+the report records effective work units (work policy 1), local
+function-budget formulas and the value alternative capacity. An event is each
+typed local-budget outcome,
 including separate passes of the same function; propagation of an already
 widened value and repeated partial records do not create new events;
 `functions` counts distinct analyzed function identities, with per-reason counts,
@@ -72,11 +71,10 @@ output records carrying a typed limit reason, once per record even when it has
 several reasons. Canonical selected records, named-function semantic gap
 records and detailed failure rows contribute results; grouped views and
 aggregate counts do not count the same results again. Image work usage covers
-the original image-analysis budget; the reported memory peak can include
-witnesses built under their existing separate guards. A projection does not
+the original image-analysis budget. A projection does not
 infer a limit from an unknown value or
 from prose. `unaccounted` explicitly lists limits without typed local reasons;
-these are not zero-count claims. Operation work and memory exhaustion
+these are not zero-count claims. Operation work exhaustion
 remain errors and never produce an ordinary resource-marked result.
 
 The register inventory folds existing typed counters by input with
@@ -171,8 +169,8 @@ operation outputs. These are complementary checks, not interchangeable
 parsers.
 
 Domain owns cross-subsystem identities, observations and narrow resource/control
-ports. The caller owns every limit: it creates the working memory and the run
-control an operation charges. No additional runtime or allocator crate is
+ports. The caller owns every limit: it creates the run control an operation
+charges. No additional runtime or allocator crate is
 required. Extracting a crate requires a distinct authority or independently
 usable contract; file size, common prefixes and similar container names are
 insufficient reasons.
@@ -180,11 +178,10 @@ insufficient reasons.
 ### Question owners
 
 Limits have three roles: input validation rejects an invalid request or format;
-resource budgets bound work and admitted memory; precision bounds retain explicit
+resource budgets bound work, and the process's heap limit bounds memory; precision bounds retain explicit
 unknown evidence instead of claiming a proof. A function or query owns its local
 budget. Exhaustion degrades only that result, with a typed reason and a count.
-The operation's `RunControl` work/cancellation and `WorkingMemory`
-admission are safeguards: their errors terminate the operation with the original
+The operation's `RunControl` work budget is a safeguard: their errors terminate the operation with the original
 code and message, never an unavailable summary or a successful partial result.
 Summary catalogs distinguish a proved summary, absence of proof and local budget
 exhaustion. Register reports count functions in each outcome and split unavailable
@@ -245,8 +242,8 @@ process-global registry, inspect CLI flags or read environment variables to
 select an implementation; several callers with different injections can
 coexist in one process.
 
-Operations charge one caller-supplied control for work and one
-working-memory authority for capacity. Parsers receive the narrow control port
+Operations charge one caller-supplied control for work; memory has the
+process's one heap limit. Parsers receive the narrow control port
 from domain; they cannot choose their own budgets. No second
 runtime or global allocator becomes an implicit resource owner. The mandatory
 [resource contracts](contracts.md#resources-and-bounded-computation)

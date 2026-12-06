@@ -1,12 +1,11 @@
-use super::*;
 use crate::Analysis;
 use crate::cha::locations::Locations;
 use crate::dwarf::Reader;
 use crate::dwarf::locations::{LocalLocations, LocationQueries};
-use crate::tests::{fixture, ledger, typed_debug, with_facts};
+use crate::tests::{fixture, typed_debug, with_facts};
 use crate::{StorageEvidence, UnknownUse, audit_function_addresses};
 use oer_tools_analysis_elf::dwarf::gimli;
-use oer_tools_analysis_riscv_model::{Error, ErrorCode, UnknownCallBehavior, WorkingMemory};
+use oer_tools_analysis_riscv_model::{Error, ErrorCode, UnknownCallBehavior};
 
 fn named(analysis: &Analysis, needle: &str) -> u32 {
     analysis
@@ -28,17 +27,9 @@ fn a_pointer_parameter_names_its_function_field_at_the_load() {
     let elf = fixture("audit-program");
     let (_, types) = typed_debug(&elf);
     with_facts(&elf, |image| {
-        let mut keep = ledger();
-        let analysis = crate::analyze(
-            image,
-            &[],
-            &[],
-            &UnknownCallBehavior,
-            &mut keep,
-            &mut || Ok(()),
-        )?;
+        let analysis = crate::analyze(image, &[], &[], &UnknownCallBehavior, &mut || Ok(()))?;
         let mut locations = Locations::default();
-        locations.read_aliases(image, &mut keep, &mut || Ok(()))?;
+        locations.read_aliases(image, &mut || Ok(()))?;
         let start = named(&analysis, "_start");
         let transfer = analysis.functions[&start]
             .transfers
@@ -74,15 +65,7 @@ fn a_load_point_keeps_a_pointer_value_at_the_load_alone() {
         .expect("pointer parameter type")
         .0;
     with_facts(&elf, |image| {
-        let mut keep = ledger();
-        let analysis = crate::analyze(
-            image,
-            &[],
-            &[],
-            &UnknownCallBehavior,
-            &mut keep,
-            &mut || Ok(()),
-        )?;
+        let analysis = crate::analyze(image, &[], &[], &UnknownCallBehavior, &mut || Ok(()))?;
         let start = named(&analysis, "_start");
         let load = analysis.functions[&start]
             .transfers
@@ -92,7 +75,7 @@ fn a_load_point_keeps_a_pointer_value_at_the_load_alone() {
             .expect("load provenance");
         // A pointer value (DW_OP_bregN 0; DW_OP_stack_value) of the load's
         // base for the load's one byte: no window asks for it.
-        let queries = crate::location_queries(image, &analysis, &mut keep, &mut || Ok(()))?;
+        let queries = crate::location_queries(image, &analysis, &mut || Ok(()))?;
         let mut debug = LocalLocations::default();
         debug.variables.insert(0, (Some(pointer), None));
         debug.expression(
@@ -108,13 +91,12 @@ fn a_load_point_keeps_a_pointer_value_at_the_load_alone() {
             0,
             &[(load.site, load.site + 1)],
             &queries,
-            &mut ledger(),
             &mut || Ok(()),
         )?;
         assert_eq!(debug.registers[&load.base].len(), 1, "{load:?}");
         types.locations = Some(debug);
         let mut locations = Locations::default();
-        locations.read_aliases(image, &mut keep, &mut || Ok(()))?;
+        locations.read_aliases(image, &mut || Ok(()))?;
         assert!(
             locations
                 .field(&types, load.site, load.base, load.offset, &mut || Ok(()))?
@@ -154,7 +136,6 @@ fn an_optimized_out_piece_does_not_shift_the_next_stack_field() {
             0,
             &[(100, 200)],
             &LocationQueries::asking(&[100], &[]),
-            &mut ledger(),
             &mut || Ok(()),
         )
         .unwrap();
@@ -189,11 +170,10 @@ fn reading_locations_respects_the_work_budget() {
     let (_, mut types) = crate::tests::debug(&elf);
     let analysis = crate::tests::analyze(&elf, &[], &[]).unwrap();
     let queries = with_facts(&elf, |image| {
-        crate::location_queries(image, &analysis, &mut ledger(), &mut || Ok(()))
+        crate::location_queries(image, &analysis, &mut || Ok(()))
     })
     .unwrap();
-    let mut keep = ledger();
-    let error = crate::read_locations(&mut types, &queries, &mut keep, &mut || {
+    let error = crate::read_locations(&mut types, &queries, &mut || {
         Err(Error::new(ErrorCode::ResourceLimited, "cancelled"))
     })
     .expect_err("cancelled while walking DWARF");
@@ -204,9 +184,8 @@ fn reading_locations_respects_the_work_budget() {
 fn check_global(elf: &[u8], expected: bool, reason: Option<UnknownUse>) {
     let (_, types) = typed_debug(elf);
     with_facts(elf, |image| {
-        let mut keep = ledger();
-        let analysis = crate::analyze(image, &[], &[], &UnknownCallBehavior, &mut keep, &mut || Ok(()))?;
-        let audit = audit_function_addresses(image, &analysis, &types, &mut keep, &mut || Ok(()))?;
+        let analysis = crate::analyze(image, &[], &[], &UnknownCallBehavior, &mut || Ok(()))?;
+        let audit = audit_function_addresses(image, &analysis, &types, &mut || Ok(()))?;
         let different = named(&analysis, "different");
         let uses = audit.uses().find(|(function, _)| *function == different).unwrap().1;
         assert!(!uses.is_empty());
@@ -214,7 +193,7 @@ fn check_global(elf: &[u8], expected: bool, reason: Option<UnknownUse>) {
             assert!(uses.iter().any(|use_| matches!(use_.evidence, StorageEvidence::Typed(_))), "the regression must retain a known use alongside the unknown: {uses:?}");
             assert!(uses.iter().any(|use_| matches!(use_.evidence, StorageEvidence::Unknown(found) if found == reason)), "{uses:?}");
         }
-        let global = crate::function_pointer_resolutions(&audit, &mut keep, &mut || Ok(()))?;
+        let global = crate::function_pointer_resolutions(&audit, &mut || Ok(()))?;
         let site = |name| analysis.functions[&named(&analysis, name)].transfers.iter().find(|t| t.target.is_none()).unwrap().site;
         let global = global.get(site("global")).expect("global field");
         assert_eq!(global.targets.contains(&different), expected);
@@ -281,16 +260,8 @@ fn type_facts_from_another_elf_are_rejected_even_with_matching_die_offsets() {
     let other = fixture("audit-global-marker-8");
     let (_, types) = typed_debug(&other);
     with_facts(&elf, |image| {
-        let mut keep = ledger();
-        let analysis = crate::analyze(
-            image,
-            &[],
-            &[],
-            &UnknownCallBehavior,
-            &mut keep,
-            &mut || Ok(()),
-        )?;
-        let error = audit_function_addresses(image, &analysis, &types, &mut keep, &mut || Ok(()))
+        let analysis = crate::analyze(image, &[], &[], &UnknownCallBehavior, &mut || Ok(()))?;
+        let error = audit_function_addresses(image, &analysis, &types, &mut || Ok(()))
             .err()
             .expect("different ELF");
         assert_eq!(error.code, ErrorCode::Incompatible);
@@ -304,22 +275,13 @@ fn no_address_evidence_and_empty_sets_never_prove_unreachability() {
     let elf = fixture("audit-global");
     let (_, types) = typed_debug(&elf);
     with_facts(&elf, |image| {
-        let mut keep = ledger();
-        let analysis = crate::analyze(
-            image,
-            &[],
-            &[],
-            &UnknownCallBehavior,
-            &mut keep,
-            &mut || Ok(()),
-        )?;
-        let mut audit =
-            audit_function_addresses(image, &analysis, &types, &mut keep, &mut || Ok(()))?;
+        let analysis = crate::analyze(image, &[], &[], &UnknownCallBehavior, &mut || Ok(()))?;
+        let mut audit = audit_function_addresses(image, &analysis, &types, &mut || Ok(()))?;
         // Remove the evidence, retaining the address-taken universe.
         for uses in audit.uses.values_mut() {
             uses.clear();
         }
-        let global = crate::function_pointer_resolutions(&audit, &mut keep, &mut || Ok(()))?;
+        let global = crate::function_pointer_resolutions(&audit, &mut || Ok(()))?;
         assert!(!global.is_empty());
         assert!(
             global
@@ -327,7 +289,7 @@ fn no_address_evidence_and_empty_sets_never_prove_unreachability() {
                 .all(|(_, r)| r.targets.contains(&named(&analysis, "different")))
         );
         audit.uses.clear();
-        let global = crate::function_pointer_resolutions(&audit, &mut keep, &mut || Ok(()))?;
+        let global = crate::function_pointer_resolutions(&audit, &mut || Ok(()))?;
         assert!(!global.is_empty());
         assert!(
             global
@@ -335,12 +297,7 @@ fn no_address_evidence_and_empty_sets_never_prove_unreachability() {
                 .all(|(_, r)| r.targets.is_empty() && !r.resolves())
         );
         let bound = analysis
-            .bound_with(
-                named(&analysis, "_start"),
-                &global,
-                &mut crate::tests::ledger(),
-                &mut || Ok(()),
-            )
+            .bound_with(named(&analysis, "_start"), &global)
             .unwrap();
         assert!(!bound.unresolved.is_empty());
         Ok(())
@@ -367,30 +324,18 @@ fn missing_dwarf_supplies_no_exclusion_or_unreachable_call_proof() {
     let (_, types) = typed_debug(&elf);
     assert!(types.globals.is_empty());
     with_facts(&elf, |image| {
-        let mut keep = ledger();
-        let analysis = crate::analyze(
-            image,
-            &[],
-            &[],
-            &UnknownCallBehavior,
-            &mut keep,
-            &mut || Ok(()),
-        )?;
-        let audit = audit_function_addresses(image, &analysis, &types, &mut keep, &mut || Ok(()))?;
+        let analysis = crate::analyze(image, &[], &[], &UnknownCallBehavior, &mut || Ok(()))?;
+        let audit = audit_function_addresses(image, &analysis, &types, &mut || Ok(()))?;
         assert!(
             audit
                 .uses()
                 .flat_map(|(_, uses)| uses)
                 .all(|u| matches!(u.evidence, StorageEvidence::Unknown(_)))
         );
-        assert!(crate::function_pointer_resolutions(&audit, &mut keep, &mut || Ok(()))?.is_empty());
+        assert!(crate::function_pointer_resolutions(&audit, &mut || Ok(()))?.is_empty());
         assert!(
             !analysis
-                .bound(
-                    named(&analysis, "_start"),
-                    &mut crate::tests::ledger(),
-                    &mut || Ok(())
-                )
+                .bound(named(&analysis, "_start"))
                 .unwrap()
                 .unresolved
                 .is_empty()
@@ -406,15 +351,7 @@ fn merged_symbols_share_every_known_and_unknown_address_use() {
     // number, and `target` is exported.
     let elf = fixture("audit-merged-symbols");
     with_facts(&elf, |image| {
-        let mut keep = ledger();
-        let analysis = crate::analyze(
-            image,
-            &[],
-            &[],
-            &UnknownCallBehavior,
-            &mut keep,
-            &mut || Ok(()),
-        )?;
+        let analysis = crate::analyze(image, &[], &[], &UnknownCallBehavior, &mut || Ok(()))?;
         let target = named(&analysis, "target");
         assert_eq!(
             target,
@@ -422,7 +359,7 @@ fn merged_symbols_share_every_known_and_unknown_address_use() {
             "fixture must merge bodies of different declaration types"
         );
         let (_, types) = typed_debug(&elf);
-        let audit = audit_function_addresses(image, &analysis, &types, &mut keep, &mut || Ok(()))?;
+        let audit = audit_function_addresses(image, &analysis, &types, &mut || Ok(()))?;
         let uses = audit
             .uses()
             .find(|(function, _)| *function == target)
@@ -436,7 +373,7 @@ fn merged_symbols_share_every_known_and_unknown_address_use() {
             uses.iter()
                 .any(|u| matches!(u.evidence, StorageEvidence::Unknown(_)))
         );
-        let resolutions = crate::function_pointer_resolutions(&audit, &mut keep, &mut || Ok(()))?;
+        let resolutions = crate::function_pointer_resolutions(&audit, &mut || Ok(()))?;
         assert!(!resolutions.is_empty());
         assert!(resolutions.iter().all(|(_, r)| r.targets.contains(&target)));
         Ok(())
@@ -445,40 +382,17 @@ fn merged_symbols_share_every_known_and_unknown_address_use() {
 }
 
 #[test]
-fn the_common_audit_obeys_work_and_memory_budgets() {
+fn the_common_audit_obeys_the_work_budget() {
     let elf = fixture("audit-program");
     let (_, types) = typed_debug(&elf);
     with_facts(&elf, |image| {
-        let analysis = crate::analyze(
-            image,
-            &[],
-            &[],
-            &UnknownCallBehavior,
-            &mut ledger(),
-            &mut || Ok(()),
-        )?;
-        let error = audit_function_addresses(image, &analysis, &types, &mut ledger(), &mut || {
+        let analysis = crate::analyze(image, &[], &[], &UnknownCallBehavior, &mut || Ok(()))?;
+        let error = audit_function_addresses(image, &analysis, &types, &mut || {
             Err(Error::new(ErrorCode::ResourceLimited, "stop"))
         })
         .err()
         .expect("work budget");
         assert_eq!(error.code, ErrorCode::ResourceLimited);
-        assert!(error.memory.is_none(), "the control's refusal: {error:?}");
-        let memory = WorkingMemory::new(1)?;
-        let error = audit_function_addresses(
-            image,
-            &analysis,
-            &types,
-            &mut Ledger::new(&memory, &mut || Ok(()))?,
-            &mut || Ok(()),
-        )
-        .err()
-        .expect("memory budget");
-        assert_eq!(error.code, ErrorCode::ResourceLimited);
-        assert!(
-            error.memory.is_some(),
-            "the working memory's refusal: {error:?}"
-        );
         Ok(())
     })
     .unwrap();
@@ -558,15 +472,14 @@ fn a_missing_parameter_type_does_not_exclude_a_candidate() {
     assert_eq!(types.signatures[&stored].parameters, [None]);
     assert_eq!(types.signatures[&called].parameters, [Some(word as usize)]);
     with_facts(&elf, |image| {
-        let mut keep = ledger();
-        let analysis = crate::analyze(image, &[], &[], &UnknownCallBehavior, &mut keep, &mut || Ok(()))?;
-        let audit = audit_function_addresses(image, &analysis, &types, &mut keep, &mut || Ok(()))?;
+        let analysis = crate::analyze(image, &[], &[], &UnknownCallBehavior, &mut || Ok(()))?;
+        let audit = audit_function_addresses(image, &analysis, &types, &mut || Ok(()))?;
         let function = named(&analysis, "different");
         let uses = audit.uses().find(|(entry, _)| *entry == function).unwrap().1;
         assert!(!uses.is_empty());
         assert!(uses.iter().all(|use_| matches!(use_.evidence, StorageEvidence::Typed(_))),
             "the regression must reach storage-type matching without an unknown-use fallback");
-        let resolutions = crate::function_pointer_resolutions(&audit, &mut keep, &mut || Ok(()))?;
+        let resolutions = crate::function_pointer_resolutions(&audit, &mut || Ok(()))?;
         let site = analysis.functions[&named(&analysis, "global")].transfers.iter()
             .find(|t| t.target.is_none()).unwrap().site;
         let targets = &resolutions.get(site).expect("global callback field").targets;

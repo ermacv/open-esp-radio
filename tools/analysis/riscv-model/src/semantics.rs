@@ -257,7 +257,7 @@ pub trait FunctionSemantics: FunctionDecoder {
     ) -> ValueRelocation;
 }
 /// Values are relative to this recipe's input/object unless an exact symbol is supplied.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, Hash)]
+#[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Serialize, Deserialize, Hash)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 pub enum AbstractValue {
     Unknown,
@@ -315,7 +315,7 @@ impl ValueAlternative {
     }
 }
 /// Canonical, bounded set; serde rejects oversized, singleton and noncanonical sets.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Hash)]
+#[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Serialize, Hash)]
 #[serde(transparent)]
 pub struct ValueAlternatives(Vec<ValueAlternative>);
 impl ValueAlternatives {
@@ -457,7 +457,7 @@ impl CallAbi {
     }
 }
 /// Flat DAG. References must point to earlier records in the same function.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, Hash)]
+#[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Serialize, Deserialize, Hash)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 pub enum Expression {
     EntryRegister {
@@ -512,6 +512,32 @@ impl BranchTest {
             Self::Ge => (left as i32) >= (right as i32),
             Self::Ltu => left < right,
             Self::Geu => left >= right,
+        }
+    }
+}
+
+impl AbstractValue {
+    /// The bytes the value holds outside itself: the measure of its work
+    /// where an analysis charges a value by its size.
+    pub fn allocated_bytes(&self) -> u64 {
+        match self {
+            Self::Alternatives { values } => values.allocated_bytes(),
+            Self::Symbol { symbol, .. } => symbol.object.artifact.allocated_bytes(),
+            _ => 0,
+        }
+    }
+}
+impl Expression {
+    /// The bytes the expression's operands hold outside it, as
+    /// [`AbstractValue::allocated_bytes`] measures them.
+    pub fn allocated_bytes(&self) -> u64 {
+        match self {
+            Self::Integer { left, right, .. } => left.allocated_bytes() + right.allocated_bytes(),
+            Self::Load { address, .. }
+            | Self::CallWord {
+                source: address, ..
+            } => address.allocated_bytes(),
+            _ => 0,
         }
     }
 }

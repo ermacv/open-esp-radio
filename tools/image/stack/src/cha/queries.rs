@@ -25,7 +25,6 @@ use oer_tools_analysis_riscv_program::facts::ImageFacts;
 pub fn location_queries(
     image: &ImageFacts<'_>,
     analysis: &Analysis,
-    keep: &mut Ledger<'_>,
     control: &mut dyn RunControl,
 ) -> Result<LocationQueries> {
     let mut queries = LocationQueries::default();
@@ -33,15 +32,15 @@ pub fn location_queries(
         control.checkpoint(1)?;
         for transfer in &facts.transfers {
             if transfer.target.is_none() {
-                queries.point(transfer.site, keep, control)?;
+                queries.point(transfer.site);
             }
         }
         for load in facts.target_loads.values().flatten() {
-            queries.point(load.site, keep, control)?;
+            queries.point(load.site);
         }
         for base in facts.load_bases.values() {
             for witness in &base.witnesses {
-                queries.point(witness.site, keep, control)?;
+                queries.point(witness.site);
             }
         }
         // A Waker address proof asks first at a load's site, then walks back
@@ -60,7 +59,7 @@ pub fn location_queries(
         if let Some(start) = start {
             let address = facts.function.address;
             let end = u64::from(address) + u64::from(facts.function.size);
-            queries.window(start.min(address), end, keep, control)?;
+            queries.window(start.min(address), end);
         }
     }
     // A code use's low is an address-use low that adds an immediate to its
@@ -111,9 +110,9 @@ pub fn location_queries(
                 &|_| false,
                 site.wrapping_add(u32::from(decoded.length)),
                 dest,
-                &mut |store, control| {
-                    queries.point(store.site, keep, control)?;
-                    queries.point(store.next, keep, control)?;
+                &mut |store, _| {
+                    queries.point(store.site);
+                    queries.point(store.next);
                     Ok(true)
                 },
                 control,

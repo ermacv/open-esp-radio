@@ -23,7 +23,6 @@ fn trap_encodings_end_only_paths_with_terminal_image_semantics() {
             InstructionFlow::Trap
         );
         for traps in [TrapSemantics::Unknown, TrapSemantics::Terminal] {
-            let memory = WorkingMemory::new(TEST_MEMORY).unwrap();
             let mut saved = Saved(Vec::new());
             let summary = research(
                 FunctionInput {
@@ -42,7 +41,6 @@ fn trap_encodings_end_only_paths_with_terminal_image_semantics() {
                     call_behavior: &UnknownCallBehavior,
                 },
                 &RiscvDecoder,
-                &memory,
                 &mut || Ok(()),
                 &mut saved,
                 Some(CallAbi::RiscvInteger),
@@ -135,14 +133,9 @@ fn proof(handlers: &[&[u32]], valid: bool) -> TrapFact {
     let (elf, entries) = fixture(handlers, valid);
     with_facts(&elf, |image| {
         let unknown = analyze(&elf, &[], &[])?;
-        crate::prove_traps(
-            image,
-            &unknown,
-            &entries,
-            &UnknownCallBehavior,
-            &mut ledger(),
-            &mut || Ok(()),
-        )
+        crate::prove_traps(image, &unknown, &entries, &UnknownCallBehavior, &mut || {
+            Ok(())
+        })
     })
     .unwrap()
 }
@@ -235,14 +228,8 @@ fn the_handlers_own_noreturn_flag_cannot_hide_a_return_or_trap() {
         let (elf, entries) = fixture(&[words], true);
         with_facts(&elf, |image| {
             let unknown = analyze(&elf, &[], &[])?;
-            let fact = crate::prove_traps(
-                image,
-                &unknown,
-                &entries,
-                &ClaimsNoReturn,
-                &mut ledger(),
-                &mut || Ok(()),
-            )?;
+            let fact =
+                crate::prove_traps(image, &unknown, &entries, &ClaimsNoReturn, &mut || Ok(()))?;
             assert!(matches!(fact.failure, Some(TrapFailure::Returns { .. })));
             Ok(())
         })
@@ -256,28 +243,19 @@ fn missing_hart_entries_and_terminal_input_never_establish_the_fact() {
     entries.push((1, None));
     with_facts(&elf, |image| {
         let mut unknown = analyze(&elf, &[], &[])?;
-        let fact = crate::prove_traps(
-            image,
-            &unknown,
-            &entries,
-            &UnknownCallBehavior,
-            &mut ledger(),
-            &mut || Ok(()),
-        )?;
+        let fact =
+            crate::prove_traps(image, &unknown, &entries, &UnknownCallBehavior, &mut || {
+                Ok(())
+            })?;
         assert!(matches!(
             fact.failure,
             Some(TrapFailure::Entry { hart: Some(1), .. })
         ));
         unknown.traps = TrapSemantics::Terminal;
         assert_eq!(
-            crate::prove_traps(
-                image,
-                &unknown,
-                &entries,
-                &UnknownCallBehavior,
-                &mut ledger(),
-                &mut || Ok(())
-            )
+            crate::prove_traps(image, &unknown, &entries, &UnknownCallBehavior, &mut || Ok(
+                ()
+            ))
             .unwrap_err()
             .code,
             ErrorCode::Integrity
@@ -288,7 +266,7 @@ fn missing_hart_entries_and_terminal_input_never_establish_the_fact() {
 }
 
 #[test]
-fn trap_proof_preserves_cancellation_and_memory_errors() {
+fn trap_proof_preserves_cancellation() {
     let (elf, entries) = fixture(&[&[0x0000_006f]], true);
     with_facts(&elf, |image| {
         let unknown = analyze(&elf, &[], &[])?;
@@ -298,26 +276,10 @@ fn trap_proof_preserves_cancellation_and_memory_errors() {
             &unknown,
             &entries,
             &UnknownCallBehavior,
-            &mut ledger(),
             &mut cancelled,
         )
         .unwrap_err();
-        // The control's refusal, which carries no memory failure.
         assert_eq!(error.code, ErrorCode::ResourceLimited);
-        assert!(error.memory.is_none(), "{error:?}");
-        let tiny = WorkingMemory::new(1)?;
-        let mut keep = kept(&tiny);
-        let error = crate::prove_traps(
-            image,
-            &unknown,
-            &entries,
-            &UnknownCallBehavior,
-            &mut keep,
-            &mut || Ok(()),
-        )
-        .unwrap_err();
-        assert_eq!(error.code, ErrorCode::ResourceLimited);
-        assert!(error.memory.is_some(), "{error:?}");
         Ok(())
     })
     .unwrap();

@@ -13,17 +13,16 @@ enum Value {
     Vtable(u32),
 }
 
-struct Proof<'a, 'm> {
+struct Proof<'a> {
     facts: &'a FunctionFacts,
     types: &'a TypeFacts,
     code: &'a [u8],
     end: u32,
     memo: BTreeMap<(u32, u8), Option<BTreeSet<Value>>>,
     active: BTreeSet<(u32, u8)>,
-    work: Ledger<'m>,
 }
 
-impl Proof<'_, '_> {
+impl Proof<'_> {
     fn bytes(&self, pc: u32) -> Option<&[u8]> {
         self.code
             .get(pc.checked_sub(self.facts.function.address)? as usize..)
@@ -37,20 +36,14 @@ impl Proof<'_, '_> {
         control: &mut dyn RunControl,
     ) -> Result<Option<BTreeSet<Value>>> {
         match operand {
-            Operand::Register(0) => self.one(Value::Constant(0), control),
-            Operand::Immediate(value) => self.one(Value::Constant(value), control),
+            Operand::Register(0) => Self::one(Value::Constant(0)),
+            Operand::Immediate(value) => Self::one(Value::Constant(value)),
             Operand::Register(register) => self.value(pc, register, depth, control),
         }
     }
 
-    fn one(
-        &mut self,
-        value: Value,
-        control: &mut dyn RunControl,
-    ) -> Result<Option<BTreeSet<Value>>> {
-        let mut values = BTreeSet::new();
-        self.work.add(&mut values, value, control)?;
-        Ok(Some(values))
+    fn one(value: Value) -> Result<Option<BTreeSet<Value>>> {
+        Ok(Some(BTreeSet::from([value])))
     }
 
     fn value(
@@ -68,28 +61,17 @@ impl Proof<'_, '_> {
         if let Some(niche) = self.types.waker_register(register, pc, self.end, control)?
             && (!niche || self.nonzero(pc, register, 0, control)?)
         {
-            return self.one(Value::Vtable(0), control);
+            return Self::one(Value::Vtable(0));
         }
         if let Some(known) = self.memo.get(&(pc, register)) {
-            if let Some(values) = known {
-                self.work
-                    .admit(values.len().saturating_mul(size_of::<Value>()), control)?;
-            }
             return Ok(known.clone());
         }
-        if pc == self.facts.function.address
-            || !self.work.add(&mut self.active, (pc, register), control)?
-        {
+        if pc == self.facts.function.address || !self.active.insert((pc, register)) {
             return Ok(None);
         }
         let result = self.incoming(pc, register, depth, control)?;
         self.active.remove(&(pc, register));
-        if let Some(values) = &result {
-            self.work
-                .admit(values.len().saturating_mul(size_of::<Value>()), control)?;
-        }
-        self.work
-            .insert(&mut self.memo, (pc, register), result.clone(), control)?;
+        self.memo.insert((pc, register), result.clone());
         Ok(result)
     }
 
@@ -149,7 +131,7 @@ impl Proof<'_, '_> {
                                     }
                                     _ => return Ok(None),
                                 };
-                                self.work.add(&mut sums, value, control)?;
+                                sums.insert(value);
                             }
                         }
                         Some(sums)
@@ -163,7 +145,7 @@ impl Proof<'_, '_> {
                 return Ok(None);
             };
             for value in next {
-                self.work.add(&mut values, value, control)?;
+                values.insert(value);
             }
         }
         Ok(Some(values))
@@ -258,7 +240,6 @@ pub(crate) fn slots(
     types: &TypeFacts,
     load: &Load,
     site: u32,
-    work: &mut Ledger<'_>,
     control: &mut dyn RunControl,
 ) -> Result<Option<BTreeSet<usize>>> {
     // Analysis may include companion ELFs; this TypeFacts supplies locations
@@ -292,7 +273,6 @@ pub(crate) fn slots(
         end,
         memo: BTreeMap::new(),
         active: BTreeSet::new(),
-        work: Ledger::new(work.memory(), control)?,
     };
     let Some(values) = proof.operand(load.site, Operand::Register(load.base), 0, control)? else {
         return Ok(None);
@@ -310,7 +290,7 @@ pub(crate) fn slots(
             12 => 3,
             _ => return Ok(None),
         };
-        work.add(&mut slots, slot, control)?;
+        slots.insert(slot);
     }
     Ok((!slots.is_empty()).then_some(slots))
 }

@@ -91,6 +91,13 @@ pub use tables::{
 };
 pub use values::fold_integer;
 
+/// The work of one lookup in an interning index (an expression's, a set of
+/// alternatives'): one unit, whatever the index holds. A fixed price, so
+/// that where a work limit cuts follows from what the analysis asks, not
+/// from the index's structure; one unit is what a probe of the hashed
+/// indexes these replace cost at their usual load.
+const LOOKUP_WORK: u64 = 1;
+
 /// The same closure contract used by task publication: unknown calls retain
 /// their continuation, unknown non-calls can enter unobserved local blocks.
 /// Fall-through and call continuations must stay inside the function;
@@ -133,7 +140,7 @@ pub struct FunctionInput<'a> {
     pub section: u32,
     pub extent: CodeRange,
     pub bytes: &'a [u8],
-    pub relocations: &'a PreparedReferences<'a>,
+    pub relocations: &'a PreparedReferences,
     pub data_ranges: &'a [CodeRange],
     /// Indirect jumps whose targets the caller knows from the build's facts.
     pub jumps: &'a [KnownJump],
@@ -218,19 +225,15 @@ fn target(base: u64, delta: i64) -> Option<u64> {
 pub fn analyze(
     input: FunctionInput<'_>,
     decoder: &dyn FunctionSemantics,
-    memory: &WorkingMemory,
     control: &mut dyn RunControl,
     sink: &mut dyn FunctionSink,
 ) -> Result<AnalysisSummary> {
-    analyze_with(
-        input, decoder, memory, control, sink, false, None, false, false,
-    )
+    analyze_with(input, decoder, control, sink, false, None, false, false)
 }
 /// The same CFG/value engine with a bounded expression DAG and explicit ABI assumption.
 pub fn research(
     input: FunctionInput<'_>,
     decoder: &dyn FunctionSemantics,
-    memory: &WorkingMemory,
     control: &mut dyn RunControl,
     sink: &mut dyn FunctionSink,
     abi: Option<CallAbi>,
@@ -238,7 +241,6 @@ pub fn research(
     research_with_options(
         input,
         decoder,
-        memory,
         control,
         sink,
         ResearchOptions {
@@ -264,7 +266,6 @@ pub struct ResearchOptions {
 pub fn research_with_options(
     input: FunctionInput<'_>,
     decoder: &dyn FunctionSemantics,
-    memory: &WorkingMemory,
     control: &mut dyn RunControl,
     sink: &mut dyn FunctionSink,
     options: ResearchOptions,
@@ -272,7 +273,6 @@ pub fn research_with_options(
     analyze_with(
         input,
         decoder,
-        memory,
         control,
         sink,
         true,
@@ -285,7 +285,6 @@ pub fn research_with_options(
 fn analyze_with(
     input: FunctionInput<'_>,
     decoder: &dyn FunctionSemantics,
-    memory: &WorkingMemory,
     control: &mut dyn RunControl,
     sink: &mut dyn FunctionSink,
     symbolic: bool,
@@ -296,11 +295,10 @@ fn analyze_with(
     // Prove call targets on the graph with every possible continuation.
     // In particular, AUIPC/JALR needs the value analysis, including all
     // incoming paths, rather than a guess from the preceding instruction.
-    let mut records = RecordBuffer::new(memory);
+    let mut records = Vec::new();
     let (summary, noreturn) = analyze_pass(
         &input,
         decoder,
-        memory,
         control,
         &mut tables::Buffer(&mut records),
         symbolic,
@@ -322,7 +320,6 @@ fn analyze_with(
     analyze_pass(
         &input,
         decoder,
-        memory,
         control,
         sink,
         symbolic,
@@ -344,10 +341,9 @@ fn analyze_with(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn analyze_pass<'m>(
+fn analyze_pass(
     input: &FunctionInput<'_>,
     decoder: &dyn FunctionSemantics,
-    memory: &'m WorkingMemory,
     control: &mut dyn RunControl,
     sink: &mut dyn FunctionSink,
     symbolic: bool,
@@ -355,7 +351,7 @@ fn analyze_pass<'m>(
     symbolic_spills: bool,
     relocated_loads: bool,
     noreturn: &[u64],
-) -> Result<(AnalysisSummary, AdmittedVec<'m, u64>)> {
+) -> Result<(AnalysisSummary, Vec<u64>)> {
     let mut closure = GraphClosure {
         output: sink,
         closed: true,
@@ -390,19 +386,15 @@ fn analyze_pass<'m>(
         ));
     }
     let slots = input.bytes.len().div_ceil(2);
-    let capacity = (slots as u64)
-        .checked_mul(512)
-        .ok_or_else(|| Error::new(ErrorCode::ResourceLimited, "graph capacity overflow"))?;
-    let _capacity = memory.reserve(capacity, control.position())?;
     let mut states = reserve_vec::<u8>(slots)?;
     states.resize(slots, 0); // 0 unseen, 1 queued, 2 start, 3 interior, 4 gap
     let mut nodes = reserve_vec::<Node>(slots)?;
     let mut work = reserve_vec::<u64>(slots)?;
     // Each instruction adds at most two edges, and a known jump one per
     // target; the known jumps' edges, and one instruction's outgoing edges
-    // before they join the graph, are admitted beyond the graph's own
-    // capacity, so pushing them never grows either vector unadmitted. Both
-    // sizes read every known jump once.
+    // before they join the graph, are allocated beyond the graph's own
+    // capacity, so pushing them never grows either vector. Both sizes read
+    // every known jump once.
     control.checkpoint(input.jumps.len() as u64)?;
     let known_edges = input
         .jumps
@@ -416,15 +408,6 @@ fn analyze_pass<'m>(
         .max()
         .unwrap_or(0)
         .saturating_add(2);
-    let known_bytes = (known_edges as u64)
-        .checked_mul(std::mem::size_of::<Edge>() as u64)
-        .and_then(|edges| {
-            (outgoing_capacity as u64)
-                .checked_mul(std::mem::size_of::<(Option<u64>, EdgeKind)>() as u64)
-                .and_then(|outgoing| edges.checked_add(outgoing))
-        })
-        .ok_or_else(|| Error::new(ErrorCode::ResourceLimited, "edge capacity overflow"))?;
-    let _known_capacity = memory.reserve(known_bytes, control.position())?;
     let mut outgoing = reserve_vec::<(Option<u64>, EdgeKind)>(outgoing_capacity)?;
     let mut edges = reserve_vec::<Edge>(
         slots
@@ -743,7 +726,7 @@ fn analyze_pass<'m>(
         node.conflict = conflicts[index] || (node.decoded.length == 4 && conflicts[index + 1]);
     }
     edges.sort_unstable_by_key(|e| (e.from, e.target, e.relation as u8));
-    let mut found_noreturn = AdmittedVec::new(memory);
+    let mut found_noreturn = Vec::new();
     // Every rejecting decode gap and every edge contributes to this result.
     // The later Unvisited records preserve closure under the shared contract.
     let closed_graph = sink.closed;
@@ -752,7 +735,6 @@ fn analyze_pass<'m>(
         &nodes,
         &edges,
         decoder,
-        memory,
         control,
         sink,
         symbolic,
@@ -950,9 +932,8 @@ mod tests {
                 returns: &NoSummaries,
                 call_behavior: &UnknownCallBehavior,
             };
-            let memory = WorkingMemory::new(1024 * 1024).unwrap();
             let mut meter = Meter(0);
-            research(input, &Jalr, &memory, &mut meter, &mut Discard, None).unwrap();
+            research(input, &Jalr, &mut meter, &mut Discard, None).unwrap();
             meter.0
         };
         // Known jumps at other sites: every search visits all of them.
@@ -1004,57 +985,11 @@ mod tests {
                 Ok(())
             }
         }
-        let memory = WorkingMemory::new(1024 * 1024).unwrap();
-        let error = research(
-            input,
-            &Unreached,
-            &memory,
-            &mut Budget(100),
-            &mut Discard,
-            None,
-        )
-        .err()
-        .unwrap();
+        let error = research(input, &Unreached, &mut Budget(100), &mut Discard, None)
+            .err()
+            .unwrap();
         assert_eq!(error.code, ErrorCode::ResourceLimited, "{error:?}");
     }
-    #[test]
-    fn known_jump_edges_are_admitted_before_the_graph_is_built() {
-        let bytes = [0; 4];
-        // Far more targets than two edges per instruction leave room for.
-        let jumps = [KnownJump {
-            site: 0,
-            targets: (0..4096).map(|i| i * 2).collect(),
-        }];
-        let input = FunctionInput {
-            traps: crate::TrapSemantics::Unknown,
-            image: None,
-            section: 1,
-            extent: CodeRange {
-                start: 0,
-                length: 4,
-            },
-            bytes: &bytes,
-            relocations: &PreparedReferences::empty(),
-            data_ranges: &[],
-            jumps: &jumps,
-            returns: &NoSummaries,
-            call_behavior: &UnknownCallBehavior,
-        };
-        // The graph's own capacity fits; the known jumps' edges do not.
-        let memory = WorkingMemory::new(8 * 1024).unwrap();
-        let error = research(
-            input,
-            &Unreached,
-            &memory,
-            &mut || Ok(()),
-            &mut Discard,
-            None,
-        )
-        .err()
-        .unwrap();
-        assert_eq!(error.code, ErrorCode::ResourceLimited, "{error:?}");
-    }
-
     /// Proves a table `{0 -> 4}` at the jump of `[jalr, _, _]` while it
     /// sees the jump, losing it on passes after `lose_after`.
     struct Proves {
@@ -1066,19 +1001,18 @@ mod tests {
         fn same(&self, earlier: &KnownJump, later: &KnownJump) -> bool {
             earlier == later
         }
-        fn tables<'m>(
+        fn tables(
             &self,
             records: &[FunctionRecord],
             _: CodeRange,
-            memory: &'m WorkingMemory,
             _: &mut dyn RunControl,
-        ) -> Result<ProvenTables<'m, KnownJump>> {
+        ) -> Result<ProvenTables<KnownJump>> {
             let pass = self.passes.get() + 1;
             self.passes.set(pass);
             let located = records
                 .iter()
                 .any(|record| matches!(record, FunctionRecord::Instruction { offset: 0, .. }));
-            let mut found = ProvenTables::none(memory);
+            let mut found = ProvenTables::none();
             if located && self.lose_after.is_none_or(|last| pass <= last) {
                 found.tables.push(KnownJump {
                     site: 0,
@@ -1111,21 +1045,13 @@ mod tests {
             returns: &NoSummaries,
             call_behavior: &UnknownCallBehavior,
         };
-        let memory = WorkingMemory::new(1024 * 1024).unwrap();
         let source = Proves {
             passes: std::cell::Cell::new(0),
             lose_after: if proves { lose_after } else { Some(0) },
         };
-        let (summary, tables) = research_following_tables(
-            input,
-            &source,
-            &Jalr,
-            &memory,
-            &mut || Ok(()),
-            &mut Discard,
-            None,
-        )
-        .unwrap();
+        let (summary, tables) =
+            research_following_tables(input, &source, &Jalr, &mut || Ok(()), &mut Discard, None)
+                .unwrap();
         (summary.blocks, tables.tables.len(), source.passes.get())
     }
 

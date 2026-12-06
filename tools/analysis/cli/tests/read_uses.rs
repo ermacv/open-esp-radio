@@ -187,10 +187,6 @@ const FIXTURES: &[(&str, &[u8])] = &[
         include_bytes!("fixtures/read_uses.o"),
     ),
     (
-        include_str!("fixtures/refused_audit_memory.rs"),
-        include_bytes!("fixtures/refused_audit_memory.o"),
-    ),
-    (
         include_str!("fixtures/shared_port.rs"),
         include_bytes!("fixtures/shared_port.o"),
     ),
@@ -219,7 +215,6 @@ fn fixture(source: &str) -> Vec<u8> {
 
 #[test]
 fn loads_report_their_sinks_limits_preservation_and_unused_bits() {
-    let memory = WorkingMemory::new(64 * 1024 * 1024).expect("working memory");
     let mut by_name: BTreeMap<Vec<u8>, Vec<(u64, ReadUses)>> = BTreeMap::new();
     let mut functions = BTreeMap::new();
     let mut observations = Vec::new();
@@ -237,7 +232,6 @@ fn loads_report_their_sinks_limits_preservation_and_unused_bits() {
             length: 0x100,
         }],
         &oer_tools_analysis_riscv_lift::RiscvDecoder,
-        &memory,
         &mut || Ok(()),
         &mut |observation, _| {
             observations.push(observation.clone());
@@ -281,7 +275,6 @@ fn loads_report_their_sinks_limits_preservation_and_unused_bits() {
     .expect("register-accesses");
     stored_property::assert_preserved_stores(&observations, &[]);
     assert_eq!(summary.blocked_functions, 0);
-    assert_eq!(memory.used(), 0, "all evaluator admission is released");
     let read = |name: &str| &by_name.get(name.as_bytes()).expect("fixture load")[0].1;
     assert_eq!(read("unused_read").unused, u32::MAX);
     assert_eq!(
@@ -670,7 +663,6 @@ fn loads_report_their_sinks_limits_preservation_and_unused_bits() {
 
 #[test]
 fn a_named_callee_can_be_defined_by_another_analyzed_input() {
-    let memory = WorkingMemory::new(64 << 20).expect("working memory");
     let inputs = [
         Executable::new(fixture(include_str!("fixtures/read_uses.rs"))),
         Executable::new(fixture(
@@ -679,12 +671,9 @@ core::arch::global_asm!(".section .text.external,\"ax\",@progbits\n.globl extern
 "#,
         )),
     ];
-    let inventory = oer_tools_analysis_blobray_application::captured::inventory(
-        &inputs[1],
-        &memory,
-        &mut || Ok(()),
-    )
-    .expect("callee inventory");
+    let inventory =
+        oer_tools_analysis_blobray_application::captured::inventory(&inputs[1], &mut || Ok(()))
+            .expect("callee inventory");
     let symbol = inventory
         .objects
         .iter()
@@ -702,7 +691,7 @@ core::arch::global_asm!(".section .text.external,\"ax\",@progbits\n.globl extern
         name: Some("external".to_owned()),
     };
     let mut found = false;
-    register_accesses(&inputs, Assumptions { abi: Some(CallAbi::RiscvInteger), ..Assumptions::default() }, &[ImageRegion { start: 0x2010_7000, length: 0x100 }], &oer_tools_analysis_riscv_lift::RiscvDecoder, &memory, &mut || Ok(()), &mut |observation, _| {
+    register_accesses(&inputs, Assumptions { abi: Some(CallAbi::RiscvInteger), ..Assumptions::default() }, &[ImageRegion { start: 0x2010_7000, length: 0x100 }], &oer_tools_analysis_riscv_lift::RiscvDecoder, &mut || Ok(()), &mut |observation, _| {
         if let RegisterAccess::Observation { function, reads: Some(reads), .. } = observation
             && function.name.as_deref() == Some(b"call_argument") {
             found = true;
@@ -711,13 +700,11 @@ core::arch::global_asm!(".section .text.external,\"ax\",@progbits\n.globl extern
         Ok(())
     }).expect("cross-input callee");
     assert!(found);
-    assert_eq!(memory.used(), 0, "symbol indexes release their admission");
 }
 
 #[test]
 fn argument_summaries_propagate_consumption_and_return_positions() {
     for call_summaries in [false, true] {
-        let memory = WorkingMemory::new(64 << 20).expect("working memory");
         let mut found = BTreeMap::new();
         let mut observations = Vec::new();
         register_accesses(
@@ -734,7 +721,6 @@ fn argument_summaries_propagate_consumption_and_return_positions() {
                 length: 4,
             }],
             &oer_tools_analysis_riscv_lift::RiscvDecoder,
-            &memory,
             &mut || Ok(()),
             &mut |observation, _| {
                 observations.push(observation.clone());
@@ -770,7 +756,6 @@ fn argument_summaries_propagate_consumption_and_return_positions() {
             assert!(reads.uses.iter().any(|u| u.bits == u32::MAX
                 && u.precision == ReadPrecision::May
                 && matches!(u.sink, ReadSink::CallArgument { .. })));
-            assert_eq!(memory.used(), 0);
             continue;
         }
         for name in [
@@ -864,7 +849,6 @@ fn argument_summaries_propagate_consumption_and_return_positions() {
                 )),
             "{inverted:?}"
         );
-        assert_eq!(memory.used(), 0);
     }
 }
 
@@ -923,7 +907,6 @@ fn finite_rmw_fields_agree_with_read_flow_for_every_byte_and_clearing_form() {
     }
     source.push_str("\"#);\n");
     let mut observations = Vec::new();
-    let memory = WorkingMemory::new(64 * 1024 * 1024).expect("working memory");
     let (summary, _) = register_accesses(
         &[Executable::new(fixture(&source))],
         Assumptions {
@@ -935,7 +918,6 @@ fn finite_rmw_fields_agree_with_read_flow_for_every_byte_and_clearing_form() {
             length: 4,
         }],
         &oer_tools_analysis_riscv_lift::RiscvDecoder,
-        &memory,
         &mut || Ok(()),
         &mut |observation, _| {
             observations.push(observation.clone());
@@ -1061,7 +1043,6 @@ fn shared_port_propagates_constants_through_calls_and_rejects_conflicts() {
     asm.push_str("\"#);\n");
     let inputs = [Executable::new(fixture(&asm))];
     for call_summaries in [false, true] {
-        let memory = WorkingMemory::new(64 << 20).expect("memory");
         let mut values = BTreeMap::new();
         let mut gaps = BTreeMap::new();
         analyze_library(
@@ -1072,7 +1053,6 @@ fn shared_port_propagates_constants_through_calls_and_rejects_conflicts() {
                 ..Assumptions::default()
             },
             &oer_tools_analysis_riscv_lift::RiscvDecoder,
-            &memory,
             &mut || Ok(()),
             &mut |outcome, _| {
                 if let LibraryOutcome::Analyzed(a) = outcome {
@@ -1127,7 +1107,6 @@ fn shared_port_propagates_constants_through_calls_and_rejects_conflicts() {
             );
         }
         assert!(gaps["unsupported_constant"].contains(&SemanticGapReason::UnsupportedInstruction));
-        assert_eq!(memory.used(), 0);
     }
     // Identical result constants do not hide incompatible argument contracts.
     let mut caller =
@@ -1142,7 +1121,6 @@ fn shared_port_propagates_constants_through_calls_and_rejects_conflicts() {
         "#![no_std]\ncore::arch::global_asm!(r#\"\n{}\n\"#);",
         function("collision", "bnez a3, 1f\n1: li a0, 37\nli a1, 0\nret")
     );
-    let memory = WorkingMemory::new(64 << 20).expect("memory");
     let mut result = None;
     analyze_library(
         &[
@@ -1155,7 +1133,6 @@ fn shared_port_propagates_constants_through_calls_and_rejects_conflicts() {
             ..Assumptions::default()
         },
         &oer_tools_analysis_riscv_lift::RiscvDecoder,
-        &memory,
         &mut || Ok(()),
         &mut |outcome, _| {
             if let LibraryOutcome::Analyzed(a) = outcome
@@ -1175,7 +1152,6 @@ fn shared_port_propagates_constants_through_calls_and_rejects_conflicts() {
         !matches!(result, Some(AbstractValue::Constant { .. })),
         "{result:?}"
     );
-    assert_eq!(memory.used(), 0);
 }
 
 #[test]
@@ -1202,7 +1178,6 @@ fn stored_provenance_follows_joins_stack_arguments_returns_and_unselected_loads(
         source.push_str(&format!(".section .text.{name},\"ax\",@progbits\n.globl {name}\n.type {name},@function\n{name}:\nlui a5,0x20107\n{body}\nret\n.size {name},.-{name}\n"));
     }
     source.push_str(".section .text.identity,\"ax\",@progbits\n.globl identity\n.type identity,@function\nidentity:\nret\n.size identity,.-identity\n\"#);\n");
-    let memory = WorkingMemory::new(64 * 1024 * 1024).expect("working memory");
     let mut observations = Vec::new();
     register_accesses(
         &[Executable::new(fixture(&source))],
@@ -1216,7 +1191,6 @@ fn stored_provenance_follows_joins_stack_arguments_returns_and_unselected_loads(
             length: 4,
         }],
         &oer_tools_analysis_riscv_lift::RiscvDecoder,
-        &memory,
         &mut || Ok(()),
         &mut |o, _| {
             observations.push(o.clone());
@@ -1289,7 +1263,6 @@ fn stored_provenance_follows_joins_stack_arguments_returns_and_unselected_loads(
 
 #[test]
 fn a_stack_reload_does_not_invent_an_origin_for_forwarded_unknown() {
-    let memory = WorkingMemory::new(64 << 20).expect("memory");
     let mut observations = Vec::new();
     register_accesses(
         &[Executable::new(fixture(include_str!(
@@ -1301,7 +1274,6 @@ fn a_stack_reload_does_not_invent_an_origin_for_forwarded_unknown() {
             length: 4,
         }],
         &oer_tools_analysis_riscv_lift::RiscvDecoder,
-        &memory,
         &mut || Ok(()),
         &mut |o, _| {
             observations.push(o.clone());
@@ -1327,7 +1299,6 @@ fn a_stack_reload_does_not_invent_an_origin_for_forwarded_unknown() {
         }][..]]
     );
     stored_property::assert_preserved_stores(&observations, &[]);
-    assert_eq!(memory.used(), 0);
 }
 
 #[test]
@@ -1368,7 +1339,6 @@ ret
 .size word_word_join,.-word_word_join
 "#);
 "##;
-    let memory = WorkingMemory::new(64 << 20).expect("memory");
     let mut observations = Vec::new();
     register_accesses(
         &[Executable::new(fixture(source))],
@@ -1378,7 +1348,6 @@ ret
             length: 4,
         }],
         &oer_tools_analysis_riscv_lift::RiscvDecoder,
-        &memory,
         &mut || Ok(()),
         &mut |o, _| {
             observations.push(o.clone());
@@ -1432,7 +1401,6 @@ ret
     }
     missing.sort_unstable();
     assert_eq!(missing, [1, 2, u32::MAX]);
-    assert_eq!(memory.used(), 0);
 }
 
 #[test]
@@ -1483,7 +1451,6 @@ ret
 
 "#);
 "##;
-    let memory = WorkingMemory::new(64 * 1024 * 1024).expect("memory");
     let mut observations = Vec::new();
     register_accesses(
         &[Executable::new(fixture(source))],
@@ -1493,7 +1460,6 @@ ret
             length: 16,
         }],
         &oer_tools_analysis_riscv_lift::RiscvDecoder,
-        &memory,
         &mut || Ok(()),
         &mut |o, _| {
             observations.push(o.clone());
@@ -1544,7 +1510,6 @@ ret
             }
         }
     }
-    assert_eq!(memory.used(), 0);
 }
 
 #[test]
@@ -1582,7 +1547,6 @@ caller:
             None,
             Some(Signatures::parse(&sig("external", 1, "void")).unwrap()),
         ] {
-            let memory = WorkingMemory::new(64 << 20).unwrap();
             let mut found = None;
             let (summary, _) = register_accesses(
                 &inputs,
@@ -1594,7 +1558,6 @@ caller:
                 },
                 &[],
                 &oer_tools_analysis_riscv_lift::RiscvDecoder,
-                &memory,
                 &mut || Ok(()),
                 &mut |record, _| {
                     if let RegisterAccess::Observation {
@@ -1616,12 +1579,10 @@ caller:
                 assert!(reads.uses.iter().any(|u| u.precision == ReadPrecision::May && matches!(u.sink, ReadSink::CallArgument { register, .. } if register == 10 + argument)));
                 assert_eq!(summary.contract_narrowed_bits, 0);
             }
-            assert_eq!(memory.used(), 0);
         }
     }
     for result in ["void", "u32", "u64"] {
         let signatures = Signatures::parse(&sig("external", 0, result)).unwrap();
-        let memory = WorkingMemory::new(64 << 20).unwrap();
         let mut returned = None;
         analyze_library(
             &[Executable::new(code("call external\nret"))],
@@ -1632,7 +1593,6 @@ caller:
                 ..Default::default()
             },
             &oer_tools_analysis_riscv_lift::RiscvDecoder,
-            &memory,
             &mut || Ok(()),
             &mut |outcome, _| {
                 if let LibraryOutcome::Analyzed(a) = outcome {
@@ -1652,7 +1612,6 @@ caller:
     }
     // A captured void function no longer consumes MMIO bits at ret.
     let signatures = Signatures::parse(&sig("caller", 0, "void")).unwrap();
-    let memory = WorkingMemory::new(64 << 20).unwrap();
     let mut found = None;
     let (summary, _) = register_accesses(
         &[Executable::new(code("lui t0, 0x20107\nlw a0, 0(t0)\nret"))],
@@ -1664,7 +1623,6 @@ caller:
         },
         &[],
         &oer_tools_analysis_riscv_lift::RiscvDecoder,
-        &memory,
         &mut || Ok(()),
         &mut |record, _| {
             if let RegisterAccess::Observation {
@@ -1702,7 +1660,6 @@ caller:
                 ..Default::default()
             },
             &oer_tools_analysis_riscv_lift::RiscvDecoder,
-            &memory,
             &mut || Ok(()),
             &mut |_, _| Ok(()),
         )
@@ -1718,7 +1675,6 @@ caller:
             ..Default::default()
         },
         &oer_tools_analysis_riscv_lift::RiscvDecoder,
-        &memory,
         &mut || Ok(()),
         &mut |_, _| Ok(()),
     )
@@ -1751,7 +1707,6 @@ caller:
         "[[function]]\nname='external'\narguments=0\nresult='void'\nsource='synthetic.h:1'\n",
     )
     .unwrap();
-    let memory = WorkingMemory::new(64 << 20).unwrap();
     for (body, conflict) in [
         ("call external\naddi t0, a0, 1\nret", false), // Dead arithmetic is no sink.
         ("call external\naddi t0, a0, 1\nbnez t0, 1f\n1: ret", false), // May flow.
@@ -1784,7 +1739,6 @@ caller:
                 ..Default::default()
             },
             &oer_tools_analysis_riscv_lift::RiscvDecoder,
-            &memory,
             &mut || Ok(()),
             &mut |_, _| Ok(()),
         );
@@ -1792,7 +1746,6 @@ caller:
         if let Err(error) = result {
             assert_eq!(error.code, ErrorCode::Conflict);
         }
-        assert_eq!(memory.used(), 0);
     }
     // Exact evidence must survive a separate May sink of the very same bit.
     let signature = Signatures::parse(
@@ -1808,7 +1761,6 @@ caller:
             ..Default::default()
         },
         &oer_tools_analysis_riscv_lift::RiscvDecoder,
-        &memory,
         &mut || Ok(()),
         &mut |_, _| Ok(()),
     )
@@ -1853,7 +1805,6 @@ ret
         },
         &[],
         &oer_tools_analysis_riscv_lift::RiscvDecoder,
-        &memory,
         &mut || Ok(()),
         &mut |record, _| {
             if let RegisterAccess::Observation {
@@ -1869,7 +1820,6 @@ ret
     assert!(load.unwrap().uses.is_empty());
     assert_eq!(summary.contract_narrowed_bits, 0);
     assert_eq!(summary.contract_may_narrowed_bits, 32);
-    assert_eq!(memory.used(), 0);
 }
 
 #[test]
@@ -1961,7 +1911,6 @@ bnez a0, 1f
         Executable::new(rom),
         Executable::new(alias_caller),
     ];
-    let memory = WorkingMemory::new(64 << 20).unwrap();
     let mut before = None;
     let mut before_returned = None;
     for signatures in [None, Some(&signatures)] {
@@ -1977,7 +1926,6 @@ bnez a0, 1f
             assumptions,
             &[],
             &oer_tools_analysis_riscv_lift::RiscvDecoder,
-            &memory,
             &mut || Ok(()),
             &mut |r, _| {
                 observations.push(r.clone());
@@ -2022,7 +1970,6 @@ bnez a0, 1f
             &inputs,
             assumptions,
             &oer_tools_analysis_riscv_lift::RiscvDecoder,
-            &memory,
             &mut || Ok(()),
             &mut |outcome, _| {
                 if let LibraryOutcome::Analyzed(a) = outcome
@@ -2048,121 +1995,7 @@ bnez a0, 1f
         } else {
             assert_eq!(returned, before_returned);
         }
-        assert_eq!(memory.used(), 0);
     }
-}
-
-#[test]
-fn refused_audit_memory_fails_the_operation_and_releases_state() {
-    use oer_tools_analysis_blobray_application::signatures::Signatures;
-    let calls = (0..100)
-        .map(|i| format!("call external\nsw a0, {}(sp)\n", i * 4))
-        .collect::<String>();
-    let source = format!(
-        r##"#![no_std]
-core::arch::global_asm!(r#"
-.option norvc
-.option norelax
-.section .text.limited,"ax",@progbits
-.globl limited
-.type limited,@function
-limited:
-addi sp,sp,-512
-sw ra,508(sp)
-{calls}
-lui t0,0x20107
-lw a0,0(t0)
-call identity
-lw ra,508(sp)
-addi sp,sp,512
-ret
-.size limited,.-limited
-.section .text.healthy,"ax",@progbits
-.globl healthy
-.type healthy,@function
-healthy:
-lui t0,0x20107
-lw a0,4(t0)
-ret
-.size healthy,.-healthy
-.section .text.identity,"ax",@progbits
-.globl identity
-.type identity,@function
-identity: ret
-.size identity,.-identity
-"#);
-"##
-    );
-    let inputs = [Executable::new(fixture(&source))];
-    let mut text = ["limited", "healthy", "external"]
-        .map(|name| {
-            format!(
-                "[[function]]\nname='{name}'\narguments=0\nresult='void'\nsource='synthetic.h:1'\n"
-            )
-        })
-        .join("\n");
-    text.push_str(
-        "\n[[function]]\nname='identity'\narguments=1\nresult='void'\nsource='synthetic.h:1'\n",
-    );
-    let signatures = Signatures::parse(&text).unwrap();
-    let mut rejected = false;
-    let mut completed = false;
-    for mib in [1, 2, 4, 8, 16, 32, 64] {
-        let memory = WorkingMemory::new(mib << 20).unwrap();
-        let mut reads = BTreeMap::new();
-        let result = register_accesses(
-            &inputs,
-            Assumptions {
-                abi: Some(CallAbi::RiscvInteger),
-                call_summaries: true,
-                signatures: Some(&signatures),
-                ..Default::default()
-            },
-            &[],
-            &oer_tools_analysis_riscv_lift::RiscvDecoder,
-            &memory,
-            &mut || Ok(()),
-            &mut |r, _| {
-                if let RegisterAccess::Observation {
-                    function,
-                    reads: Some(uses),
-                    ..
-                } = r
-                {
-                    reads.insert(function.name.clone().unwrap(), uses.clone());
-                }
-                Ok(())
-            },
-        );
-        assert_eq!(
-            memory.used(),
-            0,
-            "all function-local state must be released"
-        );
-        match result {
-            Err(error) => {
-                assert_eq!(error.code, ErrorCode::ResourceLimited);
-                assert!(error.memory.is_some(), "{error:?}");
-                rejected = true;
-            }
-            Ok((summary, _)) => {
-                assert!(summary.signature_audit_incomplete.is_empty());
-                assert_eq!(summary.signature_audit_incomplete_reasons.local_budget, 0);
-                let counts = summary.summary_outcomes;
-                assert_eq!(
-                    counts.available + counts.no_proof + counts.local_budget,
-                    summary.functions
-                );
-                assert_eq!(summary.functions, 3);
-                completed = true;
-            }
-        }
-    }
-    assert!(rejected, "the fixture must refuse audit memory");
-    assert!(
-        completed,
-        "sufficient memory must complete the same operation"
-    );
 }
 
 #[test]
@@ -2196,7 +2029,6 @@ source = "synthetic"
         "read_double".into(),
         "write_word".into(),
     ];
-    let memory = WorkingMemory::new(64 * 1024 * 1024).expect("working memory");
     let run = |names: &[String], abi| {
         let mut records = Vec::new();
         let (summary, _) = register_accesses(
@@ -2213,7 +2045,6 @@ source = "synthetic"
                 length: 4,
             }],
             &oer_tools_analysis_riscv_lift::RiscvDecoder,
-            &memory,
             &mut || Ok(()),
             &mut |record, _| {
                 records.push(record.clone());
@@ -2222,7 +2053,6 @@ source = "synthetic"
         )
         .expect("call-result analysis");
         assert!(summary.signature_conflicts.is_empty(), "{summary:?}");
-        assert_eq!(memory.used(), 0, "flow reservations released");
         records
     };
     let baseline = run(&[], Some(CallAbi::RiscvInteger));

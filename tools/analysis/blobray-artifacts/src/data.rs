@@ -8,7 +8,7 @@ pub struct DataView<'a> {
     pub section_address: u64,
     pub max_relocation_width: u8,
 }
-impl PreparedObject<'_, '_> {
+impl PreparedObject<'_> {
     pub fn validate_data_symbol(&self, occurrence: &ObjectId, symbol: &SymbolId) -> Result<()> {
         self.selected_symbol(occurrence, symbol)?
             .map(|_| ())

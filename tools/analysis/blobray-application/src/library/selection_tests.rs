@@ -111,7 +111,6 @@ fn records(
     summaries: bool,
     decoder: &Decoder,
 ) -> BTreeMap<Vec<u8>, Vec<FunctionRecord>> {
-    let memory = WorkingMemory::new(64 << 20).expect("fixture memory");
     let mut out = BTreeMap::new();
     analyze_library(
         inputs,
@@ -122,7 +121,6 @@ fn records(
             ..Assumptions::default()
         },
         decoder,
-        &memory,
         &mut || Ok(()),
         &mut |outcome, _| {
             match outcome {
@@ -139,7 +137,6 @@ fn records(
         },
     )
     .expect("library selection");
-    assert_eq!(memory.used(), 0);
     out
 }
 
@@ -214,7 +211,6 @@ fn symbolic_store_provenance_is_opt_in_and_preserves_the_same_word() {
         flags: SymbolFlags::None,
     });
     let inputs = [Executable::new(object.write().expect("symbolic fixture"))];
-    let memory = WorkingMemory::new(64 << 20).expect("fixture capacity");
     let mut reports = Vec::new();
     for symbolic_stores in [false, true] {
         let mut observations = Vec::new();
@@ -226,7 +222,6 @@ fn symbolic_store_provenance_is_opt_in_and_preserves_the_same_word() {
             },
             &[],
             &RiscvDecoder,
-            &memory,
             &mut || Ok(()),
             &mut |r, _| {
                 observations.push(r.clone());
@@ -269,5 +264,4 @@ fn symbolic_store_provenance_is_opt_in_and_preserves_the_same_word() {
         serde_json::to_vec(&projected).expect("opt-in projected records")
     );
     assert!(!Assumptions::default().symbolic_stores);
-    assert_eq!(memory.used(), 0);
 }

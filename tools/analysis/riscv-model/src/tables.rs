@@ -42,15 +42,13 @@ impl JumpDispatch {
     }
 }
 
-/// A table's entries, admitted in the working memory of the operation that
-/// asked for them.
-pub struct TableWords<'m> {
+/// A table's entries.
+pub struct TableWords {
     /// The build fact that establishes this table's start and extent.
     pub source: TableSource,
     /// The entries in index order: code offsets of the dispatching function's
     /// section in an object, code addresses in an image.
     pub entries: Vec<u64>,
-    pub reserved: MemoryReservation<'m>,
 }
 
 /// How the build's facts delimit a table.
@@ -65,14 +63,13 @@ pub enum TableSource {
 pub struct NoTables;
 
 impl TableEntries for NoTables {
-    fn entries<'m>(
+    fn entries(
         &self,
         _: &AbstractValue,
         _: Option<u32>,
         _: u32,
-        _: &'m WorkingMemory,
         _: &mut dyn RunControl,
-    ) -> Result<Option<TableWords<'m>>> {
+    ) -> Result<Option<TableWords>> {
         Ok(None)
     }
 }
@@ -85,14 +82,12 @@ pub trait TableEntries {
     /// otherwise those the build's facts delimit. Reading stops at the first
     /// entry the facts do not name as code of `section`, so fewer entries
     /// than `count` prove no table. `None` when the facts hold no table
-    /// there. Each entry is charged to `control` before it is read, and
-    /// the entries are admitted in `memory` before they are allocated.
-    fn entries<'m>(
+    /// there. Each entry is charged to `control` before it is read.
+    fn entries(
         &self,
         base: &AbstractValue,
         count: Option<u32>,
         section: u32,
-        memory: &'m WorkingMemory,
         control: &mut dyn RunControl,
-    ) -> Result<Option<TableWords<'m>>>;
+    ) -> Result<Option<TableWords>>;
 }

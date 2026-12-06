@@ -24,9 +24,9 @@ fn add(a: u64, b: u64) -> Result<u64> {
         .ok_or_else(|| malformed("archive offset overflow"))
 }
 
-pub struct MemberRange<'a> {
+pub struct MemberRange {
     pub ordinal: u64,
-    pub name: Option<ScratchBytes<'a>>,
+    pub name: Option<Vec<u8>>,
     /// External thin payloads have no range in this container.
     pub payload: Option<(u64, u64)>,
 }
@@ -116,11 +116,7 @@ impl<'a> MemberCursor<'a> {
         }
         Ok((add(terminator, 2)?, size, (name_offset, name_length)))
     }
-    pub fn next<'m>(
-        &mut self,
-        memory: &'m WorkingMemory,
-        control: &mut dyn RunControl,
-    ) -> Result<Option<MemberRange<'m>>> {
+    pub fn next(&mut self, control: &mut dyn RunControl) -> Result<Option<MemberRange>> {
         control.phase(RunPhase::Members)?;
         loop {
             let mut position = control.position();
@@ -160,7 +156,7 @@ impl<'a> MemberCursor<'a> {
                 )?;
                 let (offset, length, (name_offset, name_length)) =
                     self.aix_header(number(&entry)?, control)?;
-                let name = self.copy(name_offset, name_length, memory, control)?;
+                let name = self.copy(name_offset, name_length, control)?;
                 let ordinal = self.ordinal;
                 self.ordinal += 1;
                 return Ok(Some(MemberRange {
@@ -207,7 +203,7 @@ impl<'a> MemberCursor<'a> {
                     }
                     scanned += size as u64;
                 }
-                self.copy(data_offset, name_length, memory, control)?
+                self.copy(data_offset, name_length, control)?
             } else if raw[0] == b'/' && raw[1].is_ascii_digit() {
                 let (base, size) = self
                     .names
@@ -249,7 +245,7 @@ impl<'a> MemberCursor<'a> {
                     }
                     length -= 1;
                 }
-                self.copy(add(base, start)?, length, memory, control)?
+                self.copy(add(base, start)?, length, control)?
             } else {
                 let end = if raw[0] == b'/' {
                     raw.iter().position(|b| *b == b' ')
@@ -259,9 +255,7 @@ impl<'a> MemberCursor<'a> {
                         .or_else(|| raw.iter().position(|b| *b == b' '))
                 }
                 .unwrap_or(raw.len());
-                let mut name = memory.bytes(end, control.position())?;
-                name.copy_from_slice(&raw[..end]);
-                name
+                raw[..end].to_vec()
             };
             let special = matches!(&*name, b"/" | b"//" | b"/SYM64/");
             let external = self.kind == ContainerKind::ThinArchive && !special;
@@ -306,37 +300,23 @@ impl<'a> MemberCursor<'a> {
             }));
         }
     }
-    fn copy<'m>(
-        &self,
-        offset: u64,
-        length: u64,
-        memory: &'m WorkingMemory,
-        control: &mut dyn RunControl,
-    ) -> Result<ScratchBytes<'m>> {
-        read_scratch(
-            &SourceRange::new(self.source, offset, length)?,
-            memory,
-            control,
-        )
+    fn copy(&self, offset: u64, length: u64, control: &mut dyn RunControl) -> Result<Vec<u8>> {
+        read_scratch(&SourceRange::new(self.source, offset, length)?, control)
     }
 }
 
 /// One container's ephemeral ordinal index; thin members have no container range.
-pub struct MemberIndex<'a> {
-    ranges: AdmittedVec<'a, Option<(u64, u64)>>,
+pub struct MemberIndex {
+    ranges: Vec<Option<(u64, u64)>>,
     terminal_error: Option<Error>,
 }
-impl<'a> MemberIndex<'a> {
-    pub fn new(
-        source: &dyn ByteSource,
-        memory: &'a WorkingMemory,
-        c: &mut dyn RunControl,
-    ) -> Result<Self> {
+impl MemberIndex {
+    pub fn new(source: &dyn ByteSource, c: &mut dyn RunControl) -> Result<Self> {
         let mut cursor = MemberCursor::new(source, c)?;
-        let mut ranges = AdmittedVec::new(memory);
+        let mut ranges = Vec::new();
         let mut terminal_error = None;
         loop {
-            let member = match cursor.next(memory, c) {
+            let member = match cursor.next(c) {
                 Ok(Some(member)) => member,
                 Ok(None) => break,
                 Err(error) if error.code == ErrorCode::Integrity => {
@@ -353,7 +333,7 @@ impl<'a> MemberIndex<'a> {
                     "archive ordinal discontinuity",
                 ));
             }
-            ranges.push(member.payload, c.position())?;
+            ranges.push(member.payload);
         }
         Ok(Self {
             ranges,
@@ -449,18 +429,16 @@ mod tests {
                     (m.name().to_vec(), m.file_range())
                 })
                 .collect();
-            let memory = WorkingMemory::new(1024).unwrap();
             let mut control = || Ok(());
             let mut cursor = MemberCursor::new(&source, &mut control).unwrap();
             let mut actual = Vec::new();
-            while let Some(member) = cursor.next(&memory, &mut control).unwrap() {
+            while let Some(member) = cursor.next(&mut control).unwrap() {
                 actual.push((
                     member.name.as_deref().unwrap().to_vec(),
                     member.payload.unwrap(),
                 ));
             }
             assert_eq!(actual, expected);
-            assert_eq!(memory.used(), 0);
         }
     }
     #[test]
@@ -492,16 +470,14 @@ mod tests {
         let source = Source(data);
         let archive = object::read::archive::ArchiveFile::parse(source.0.as_slice()).unwrap();
         let expected = archive.members().next().unwrap().unwrap();
-        let memory = WorkingMemory::new(1024).unwrap();
         let mut control = || Ok(());
         let mut cursor = MemberCursor::new(&source, &mut control).unwrap();
         {
-            let actual = cursor.next(&memory, &mut control).unwrap().unwrap();
+            let actual = cursor.next(&mut control).unwrap().unwrap();
             assert_eq!(actual.name.as_deref().unwrap(), expected.name());
             assert_eq!(actual.payload.unwrap(), expected.file_range());
         }
-        assert!(cursor.next(&memory, &mut control).unwrap().is_none());
-        assert_eq!(memory.used(), 0);
+        assert!(cursor.next(&mut control).unwrap().is_none());
         let mut damaged = source.0;
         damaged[242..262].copy_from_slice(format!("{:<20}", u64::MAX).as_bytes());
         assert!(matches!(
@@ -513,24 +489,17 @@ mod tests {
         ));
     }
     #[test]
-    fn malformed_gnu_name_and_exhausted_name_capacity_are_distinct() {
-        for (names, limit, code) in [
-            (b"missing slash\n".as_slice(), 100, ErrorCode::Integrity),
-            (b"long name/\n".as_slice(), 3, ErrorCode::ResourceLimited),
-        ] {
-            let mut data = b"!<arch>\n".to_vec();
-            data.extend(member(b"//", names));
-            data.extend(member(b"/0", b"payload"));
-            let source = Source(data);
-            let mut control = || Ok(());
-            let memory = WorkingMemory::new(limit).unwrap();
-            let mut cursor = MemberCursor::new(&source, &mut control).unwrap();
-            let error = match cursor.next(&memory, &mut control) {
-                Err(error) => error,
-                _ => panic!("expected failure"),
-            };
-            assert_eq!(error.code, code);
-            assert_eq!(memory.used(), 0);
-        }
+    fn a_malformed_gnu_name_is_an_integrity_fault() {
+        let mut data = b"!<arch>\n".to_vec();
+        data.extend(member(b"//", b"missing slash\n"));
+        data.extend(member(b"/0", b"payload"));
+        let source = Source(data);
+        let mut control = || Ok(());
+        let mut cursor = MemberCursor::new(&source, &mut control).unwrap();
+        let error = match cursor.next(&mut control) {
+            Err(error) => error,
+            _ => panic!("expected failure"),
+        };
+        assert_eq!(error.code, ErrorCode::Integrity);
     }
 }

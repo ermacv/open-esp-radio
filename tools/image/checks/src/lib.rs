@@ -464,7 +464,7 @@ impl Gates {
 
                             let report =
                                 crate::stack::reachability::Report::new(&image, input.policy);
-                            let mut reachability = report.header(stacks.witness_memory_peak);
+                            let mut reachability = report.header();
                             for hart in &stacks.harts {
                                 for level in &hart.levels {
                                     reachability.push_str(&report.root(

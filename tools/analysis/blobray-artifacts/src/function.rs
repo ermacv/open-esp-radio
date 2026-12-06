@@ -33,7 +33,7 @@ fn invariant(message: &str) -> Error {
 // converts to the other without loss.
 #[cfg(not(target_pointer_width = "64"))]
 compile_error!("the function views convert u64 offsets of in-memory bytes to usize");
-pub struct PreparedObject<'a, 'm> {
+pub struct PreparedObject<'a> {
     /// The verified bytes the views below read.
     bytes: &'a [u8],
     file: object::File<'a>,
@@ -43,16 +43,12 @@ pub struct PreparedObject<'a, 'm> {
     occurrence: Option<ObjectId>,
     image: Option<oer_tools_analysis_riscv_program::ProgramView<'a>>,
     abi: RiscvAbi,
-    memory: &'m WorkingMemory,
     targets: Vec<Option<std::sync::Arc<ReferenceTarget>>>,
-    target_capacity: Vec<MemoryReservation<'m>>,
-    sections: Vec<Option<PreparedSection<'m>>>,
-    _capacity: MemoryReservation<'m>,
+    sections: Vec<Option<PreparedSection>>,
 }
-struct PreparedSection<'a> {
+struct PreparedSection {
     relocations: Vec<FunctionRelocation>,
-    mappings: oer_tools_analysis_riscv_program::mapping::DataRanges<'a>,
-    _capacity: MemoryReservation<'a>,
+    mappings: oer_tools_analysis_riscv_program::mapping::DataRanges,
 }
 fn reserved<T>(count: usize) -> Result<Vec<T>> {
     let mut v = Vec::new();
@@ -72,15 +68,14 @@ pub fn with_prepared_object<T>(
     source: &dyn ByteSource,
     payload: &ArtifactId,
     read_only: &[ReadOnlyWindow],
-    memory: &WorkingMemory,
     control: &mut dyn RunControl,
-    consume: impl FnOnce(&mut PreparedObject<'_, '_>, &mut dyn RunControl) -> Result<T>,
+    consume: impl FnOnce(&mut PreparedObject<'_>, &mut dyn RunControl) -> Result<T>,
 ) -> Result<std::result::Result<T, OutsideProfile>> {
     control.phase(RunPhase::PrepareObject)?;
     // Lossless on the 64-bit host (the `compile_error!` above).
-    let mut bytes = memory.bytes(source.len() as usize, control.position())?;
+    let mut bytes = vec![0; source.len() as usize];
     source.read_at(0, &mut bytes, control)?;
-    match prepare_captured(&bytes, payload, read_only, memory, control)? {
+    match prepare_captured(&bytes, payload, read_only, control)? {
         Ok(mut object) => consume(&mut object, control).map(Ok),
         Err(outside) => Ok(Err(outside)),
     }
@@ -94,9 +89,8 @@ pub fn prepare_captured<'a>(
     bytes: &'a [u8],
     payload: &ArtifactId,
     read_only: &[ReadOnlyWindow],
-    memory: &'a WorkingMemory,
     control: &mut dyn RunControl,
-) -> Result<std::result::Result<PreparedObject<'a, 'a>, OutsideProfile>> {
+) -> Result<std::result::Result<PreparedObject<'a>, OutsideProfile>> {
     control.phase(RunPhase::PrepareObject)?;
     let actual = ArtifactId::of_bytes_controlled(bytes, control)?;
     // INVARIANT: `payload` is the digest an inventory of these same bytes
@@ -139,9 +133,8 @@ pub fn prepare_captured<'a>(
         return Err(malformed("ambiguous physical symbol tables"));
     }
     let image = if file.kind() == object::ObjectKind::Executable {
-        match oer_tools_analysis_riscv_program::ProgramView::new(
-            bytes, &view, read_only, memory, control,
-        )? {
+        match oer_tools_analysis_riscv_program::ProgramView::new(bytes, &view, read_only, control)?
+        {
             Ok(image) => Some(image),
             Err(outside) => return Ok(Err(outside)),
         }
@@ -157,25 +150,10 @@ pub fn prepare_captured<'a>(
     };
     let symbols = elf.elf_symbol_table().symbols().len();
     let section_count = elf.elf_section_table().len();
-    // A saturated amount is more than any working memory: the reservation
-    // refuses it as a spent budget.
-    let _capacity = memory.reserve(
-        (symbols as u64)
-            .saturating_mul(
-                (std::mem::size_of::<Option<std::sync::Arc<ReferenceTarget>>>()
-                    + 2 * std::mem::size_of::<MemoryReservation<'_>>()) as u64,
-            )
-            .saturating_add(
-                (section_count as u64)
-                    .saturating_mul(std::mem::size_of::<Option<PreparedSection<'_>>>() as u64),
-            ),
-        control.position(),
-    )?;
     let mut targets = reserved(symbols)?;
     targets.resize_with(symbols, || None);
     let mut sections = reserved(section_count)?;
     sections.resize_with(section_count, || None);
-    let target_capacity = reserved(symbols.saturating_mul(2))?;
     Ok(Ok(PreparedObject {
         bytes,
         file,
@@ -183,14 +161,11 @@ pub fn prepare_captured<'a>(
         occurrence: None,
         image,
         abi,
-        memory,
         targets,
-        target_capacity,
         sections,
-        _capacity,
     }))
 }
-impl<'data> PreparedObject<'data, '_> {
+impl<'data> PreparedObject<'data> {
     /// Exact executable bytes for an ISA consumer; no instruction semantics here.
     pub fn executable_bytes(
         &self,
@@ -243,7 +218,6 @@ impl<'data> PreparedObject<'data, '_> {
         control: &mut dyn RunControl,
     ) -> Result<std::result::Result<(), FunctionBlock>> {
         let file = &self.file;
-        let memory = self.memory;
         let section = file.section_by_index(section_index).map_err(parse)?;
         let object::File::Elf32(elf) = file else {
             unreachable!()
@@ -257,11 +231,6 @@ impl<'data> PreparedObject<'data, '_> {
                 // An iterator yields fewer than `usize::MAX` items.
                 count = count.saturating_add(1);
             }
-            // A saturated amount is more than any working memory: the
-            // reservation refuses it as a spent budget.
-            let amount =
-                (count as u64).saturating_mul(std::mem::size_of::<FunctionRelocation>() as u64);
-            let _metadata = memory.reserve(amount, control.position())?;
             let mut relocations = Vec::new();
             relocations.try_reserve_exact(count).map_err(|_| {
                 Error::new(ErrorCode::ResourceLimited, "relocation allocation refused")
@@ -320,12 +289,6 @@ impl<'data> PreparedObject<'data, '_> {
                 let target_info = if let Some(existing) = &self.targets[target.0] {
                     existing.clone()
                 } else {
-                    let charge = memory.reserve(
-                        (std::mem::size_of::<ReferenceTarget>()
-                            + 2 * std::mem::size_of::<usize>()
-                            + 64) as u64,
-                        control.position(),
-                    )?;
                     let symbol_id = SymbolId {
                         object: occurrence.clone(),
                         table: SymbolTableKind::Static,
@@ -366,8 +329,6 @@ impl<'data> PreparedObject<'data, '_> {
                                 "reference name exceeds 4096 bytes",
                             ));
                         }
-                        let charge = memory.reserve(name.len() as u64, control.position())?;
-                        self.target_capacity.push(charge);
                         let mut owned_name = reserved(name.len())?;
                         owned_name.extend_from_slice(name);
                         ReferenceTarget {
@@ -394,7 +355,6 @@ impl<'data> PreparedObject<'data, '_> {
                     };
                     let shared = std::sync::Arc::new(target_info);
                     self.targets[target.0] = Some(shared.clone());
-                    self.target_capacity.push(charge);
                     shared
                 };
                 // INVARIANT: `object` reads an ELF file's relocations with
@@ -427,7 +387,6 @@ impl<'data> PreparedObject<'data, '_> {
             let Ok(mappings) = oer_tools_analysis_riscv_program::mapping::data_ranges(
                 &self.elf,
                 section_index.0,
-                memory,
                 control,
             )?
             else {
@@ -436,7 +395,6 @@ impl<'data> PreparedObject<'data, '_> {
             self.sections[section_index.0] = Some(PreparedSection {
                 relocations,
                 mappings,
-                _capacity: _metadata,
             });
         }
         Ok(Ok(()))

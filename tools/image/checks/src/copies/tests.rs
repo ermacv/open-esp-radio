@@ -56,13 +56,9 @@ impl Locate for Nowhere {
 /// The root `label` at `entry`, over the functions its bound reaches.
 fn root(image: &Image, label: &str, entry: u32) -> Root {
     let bound = image
-        .with_bounds(|keep, control| {
-            Ok(image
-                .analysis
-                .bound_with(entry, &image.resolutions, keep, control)?)
-        })
-        .unwrap()
-        .0;
+        .analysis
+        .bound_with(entry, &image.resolutions)
+        .unwrap();
     Root::of(label, false, &image.analysis, &image.names, &bound.reached)
 }
 

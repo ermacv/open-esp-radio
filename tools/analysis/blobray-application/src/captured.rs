@@ -27,7 +27,6 @@ type MemberVisit<'v> = dyn FnMut(Member<'_>, &mut dyn RunControl) -> Result<()> 
 /// Present every object of `executable` to `visit` in container order.
 pub(crate) fn visit_members(
     executable: &Executable,
-    memory: &WorkingMemory,
     control: &mut dyn RunControl,
     visit: &mut MemberVisit<'_>,
 ) -> Result<Container> {
@@ -52,7 +51,7 @@ pub(crate) fn visit_members(
     };
     let kind = cursor.kind;
     loop {
-        let member = match cursor.next(memory, control) {
+        let member = match cursor.next(control) {
             Ok(Some(member)) => member,
             Ok(None) => break,
             Err(error) if error.code == ErrorCode::Integrity => {
@@ -160,13 +159,12 @@ impl ElfSink for Tables {
 /// diagnostics.
 pub(crate) fn object_inventory(
     member: Member<'_>,
-    memory: &WorkingMemory,
     control: &mut dyn RunControl,
 ) -> Result<ObjectInventory> {
     let mut tables = Tables::default();
     let (content, elf) = match member.bytes {
         Ok(bytes) => {
-            let (content, elf) = inspect_source(bytes, &member.id, memory, control, &mut tables)?;
+            let (content, elf) = inspect_source(bytes, &member.id, control, &mut tables)?;
             (Some(content), elf)
         }
         Err(diagnostic) => {
@@ -191,12 +189,11 @@ pub(crate) fn object_inventory(
 /// The inventory of every object `executable` contains, in container order.
 pub fn inventory(
     executable: &Executable,
-    memory: &WorkingMemory,
     control: &mut dyn RunControl,
 ) -> Result<ArtifactInventory> {
     let mut objects = Vec::new();
-    let container = visit_members(executable, memory, control, &mut |member, c| {
-        objects.push(object_inventory(member, memory, c)?);
+    let container = visit_members(executable, control, &mut |member, c| {
+        objects.push(object_inventory(member, c)?);
         Ok(())
     })?;
     Ok(ArtifactInventory {

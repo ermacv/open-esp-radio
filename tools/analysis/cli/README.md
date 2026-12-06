@@ -42,5 +42,5 @@ tracked tree differs from the command line; run it with
 | [Inventory](reference/inventory/README.md) | Inventory captured executables and list their symbols and strings. |
 | [Function and library analysis](reference/analysis/README.md) | Analyze captured code and inspect coverage, symbolic values and explicit gaps; audit final images. |
 | [Registers and captured data](reference/registers-data/README.md) | Report library register accesses and export exact captured data. |
-| [Resources and limits](reference/resources/README.md) | Bound an operation's work, time and working memory, and read its failures. |
+| [Resources and limits](reference/resources/README.md) | Bound an operation's work and the tool's heap, and read their failures. |
 | [Interfaces, identities and formats](reference/interfaces-formats/README.md) | Reference application owners, content identities and native formats. |

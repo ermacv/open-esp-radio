@@ -311,12 +311,9 @@ fn call_sites(
     targets: &[String],
     image: Option<&[(u64, u64, String)]>,
 ) -> Vec<CallSite> {
-    let memory = oer_tools_analysis_riscv_model::WorkingMemory::new(8192)
-        .expect("navigation fixture should succeed");
     let facts = oer_tools_analysis_riscv_model::FunctionIndex::new(
         records,
         oer_tools_analysis_riscv_model::RecordPolicy::Dictionary,
-        &memory,
         &mut || Ok(()),
     )
     .expect("navigation fixture should succeed");
@@ -329,16 +326,14 @@ fn call_sites(
             input: 0,
             name: name.as_bytes().to_vec(),
         });
-    let targets_index = crate::references::Targets::new(entries, &memory, &mut || Ok(())).unwrap();
+    let targets_index = crate::references::Targets::new(entries, &mut || Ok(())).unwrap();
     super::call_sites(&facts, targets, &targets_index, &mut || Ok(()))
         .expect("navigation fixture should succeed")
 }
 
 #[test]
 fn call_argument_lookup_errors_reach_the_caller_after_any_checkpoint() {
-    use oer_tools_analysis_riscv_model::{
-        Error, ErrorCode, FunctionIndex, RecordPolicy, WorkingMemory,
-    };
+    use oer_tools_analysis_riscv_model::{Error, ErrorCode, FunctionIndex, RecordPolicy};
     let records = [
         reference(0, "callee", 1, ReferenceKind::Call),
         inputs(
@@ -353,11 +348,10 @@ fn call_argument_lookup_errors_reach_the_caller_after_any_checkpoint() {
         ),
         reference(0, "data", 2, ReferenceKind::Address),
     ];
-    let memory = WorkingMemory::new(8192).expect("navigation fixture should succeed");
-    let facts = FunctionIndex::new(&records, RecordPolicy::Dictionary, &memory, &mut || Ok(()))
+    let facts = FunctionIndex::new(&records, RecordPolicy::Dictionary, &mut || Ok(()))
         .expect("navigation fixture should succeed");
     let targets = ["callee".into()];
-    let targets_index = crate::references::Targets::new([], &memory, &mut || Ok(())).unwrap();
+    let targets_index = crate::references::Targets::new([], &mut || Ok(())).unwrap();
     let mut checkpoints = 0;
     assert_eq!(
         super::call_sites(&facts, &targets, &targets_index, &mut || {
@@ -387,7 +381,6 @@ fn call_argument_lookup_errors_reach_the_caller_after_any_checkpoint() {
         }
     }
     drop(facts);
-    assert_eq!(memory.used(), 0);
 }
 
 #[test]

@@ -20,7 +20,7 @@ use oer_tools_analysis_blobray_domain::{
 };
 use oer_tools_analysis_riscv_model::{
     AnalysisLimited, AnalysisProfile, AnalysisResources, AnalysisUsage, CallAbi, OperationLimits,
-    ReadOnlyWindow, WorkingMemory,
+    ReadOnlyWindow,
 };
 use serde::Serialize;
 
@@ -222,20 +222,18 @@ impl Compared {
 /// The member name of each object of `input`, by object id.
 fn members(
     input: &Input,
-    budget: &Budget,
+    budget: Budget,
     resources: &std::cell::RefCell<Vec<OperationResources>>,
 ) -> Result<BTreeMap<oer_tools_analysis_riscv_model::ObjectId, String>> {
-    let memory = budget.memory()?;
     let mut control = budget.control();
     let inventory = oer_tools_analysis_blobray_application::captured::inventory(
         &Executable::new(input.bytes.clone()),
-        &memory,
         &mut control,
     )?;
     resources.borrow_mut().push(OperationResources {
         operation: "inventory",
         inputs: vec![input.id.clone()],
-        resources: budget.resources(&memory, &control, AnalysisLimited::default())?,
+        resources: budget.resources(&control, AnalysisLimited::default()),
     });
     Ok(inventory
         .objects
@@ -403,7 +401,7 @@ pub fn compare(
     windows: &[ImageRegion],
     read_only: &[ReadOnlyWindow],
     cited: &BTreeMap<String, Vec<String>>,
-    budget: &Budget,
+    budget: Budget,
 ) -> Result<Report> {
     let resources = std::cell::RefCell::new(Vec::new());
     let library_copies = copies(libraries)?;
@@ -428,7 +426,6 @@ pub fn compare(
             Ok(named)
         };
     let diff = |old: &Input, new: &[&Input], read_only: &[ReadOnlyWindow]| -> Result<Compared> {
-        let memory = budget.memory()?;
         let mut control = budget.control();
         let (diff, limited): (MmioDiff, _) =
             oer_tools_analysis_blobray_application::mmio_diff::mmio_diff(
@@ -448,7 +445,6 @@ pub fn compare(
                 },
                 windows,
                 &decoder,
-                &memory,
                 &mut control,
             )?;
         resources.borrow_mut().push(OperationResources {
@@ -457,7 +453,7 @@ pub fn compare(
                 .chain(new.iter().copied())
                 .map(|i| i.id.clone())
                 .collect(),
-            resources: budget.resources(&memory, &control, limited)?,
+            resources: budget.resources(&control, limited),
         });
         let [old_gaps, new_gaps] = diff.gaps;
         let mut listed: BTreeMap<String, Vec<Listed>> = BTreeMap::new();
@@ -618,7 +614,7 @@ pub fn compare(
 /// The chip's pinned inputs, MMIO windows and cited copies, compared and
 /// written to `target/verification/<chip>/copies.json`; the summary and the
 /// functions whose copies differ are printed.
-pub fn run(root: &Path, chip: &str, budget: &Budget) -> Result<()> {
+pub fn run(root: &Path, chip: &str, budget: Budget) -> Result<()> {
     let mut roms = Vec::new();
     let mut libraries = Vec::new();
     let mut images = Vec::new();
@@ -761,38 +757,25 @@ pub fn human(report: &Report) -> String {
 /// The Blobray budget of the comparisons.
 #[derive(Clone, Copy, Debug, clap::Args)]
 pub struct Budget {
-    /// Algorithm working memory of each comparison.
-    #[arg(long, default_value_t = AnalysisProfile::Copies.limits().working_memory_bytes >> 20)]
-    pub working_memory_mib: u64,
     /// Work-unit budget of each comparison.
     #[arg(long, default_value_t = AnalysisProfile::Copies.limits().work_units)]
     pub max_work_units: u64,
 }
 
 impl Budget {
-    fn resources(
-        &self,
-        memory: &WorkingMemory,
-        control: &Limits,
-        limited: AnalysisLimited,
-    ) -> Result<AnalysisResources> {
-        Ok(AnalysisResources::new(
+    fn resources(self, control: &Limits, limited: AnalysisLimited) -> AnalysisResources {
+        AnalysisResources::new(
             AnalysisProfile::Copies,
             OperationLimits {
                 work_units: self.max_work_units,
-                working_memory_bytes: memory.observation().limit_bytes,
             },
             AnalysisUsage {
                 work_units: control.used(),
-                peak_admitted_bytes: memory.peak(),
             },
             limited,
-        ))
+        )
     }
-    fn memory(&self) -> Result<WorkingMemory> {
-        Ok(WorkingMemory::new(self.working_memory_mib << 20)?)
-    }
-    fn control(&self) -> Limits {
+    fn control(self) -> Limits {
         Limits::new(self.max_work_units)
     }
 }

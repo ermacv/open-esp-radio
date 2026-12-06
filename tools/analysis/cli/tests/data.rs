@@ -7,10 +7,6 @@
         reason = "test code: what the in-tests options of clippy.toml do not cover"
     )
 )]
-#![expect(
-    clippy::unwrap_in_result,
-    reason = "host tool: the rule covers the code an image reaches"
-)]
 #![cfg_attr(
     test,
     expect(
@@ -98,7 +94,6 @@ fn data_object() -> Vec<u8> {
 fn objects(executable: &Executable) -> Vec<ObjectInventory> {
     oer_tools_analysis_blobray_application::captured::inventory(
         executable,
-        &WorkingMemory::new(16 * 1024 * 1024).unwrap(),
         &mut Limits::new(DEFAULT_WORK_UNITS),
     )
     .unwrap()
@@ -118,13 +113,8 @@ fn named(object: &ObjectInventory, name: &[u8]) -> SymbolId {
         .clone()
 }
 
-fn read(request: &DataRequest, executables: &[Executable], memory: u64) -> Result<DataExport> {
-    export(
-        request,
-        executables,
-        &WorkingMemory::new(memory).unwrap(),
-        &mut Limits::new(DEFAULT_WORK_UNITS),
-    )
+fn read(request: &DataRequest, executables: &[Executable]) -> Result<DataExport> {
+    export(request, executables, &mut Limits::new(DEFAULT_WORK_UNITS))
 }
 
 #[test]
@@ -146,7 +136,7 @@ fn symbol_ranges_of_an_archive_member_export_exact_initialization_bytes() {
             })
             .collect(),
     };
-    let exported = read(&request, std::slice::from_ref(&archive), 16 * 1024 * 1024).unwrap();
+    let exported = read(&request, std::slice::from_ref(&archive)).unwrap();
     assert_eq!(exported.payload, ArtifactId::of_bytes(&raw));
     assert_eq!(exported.bytes, [0xfb, 0xff, 3, 0, 10, 20, 30, 40]);
     assert!(!exported.spans[0].writable);
@@ -164,10 +154,10 @@ fn symbol_ranges_of_an_archive_member_export_exact_initialization_bytes() {
     if let DataSelector::Symbol { symbol, .. } = &mut wrong.ranges[0] {
         symbol.object.location = ObjectLocation::ArchiveMember { ordinal: 0 };
     }
-    assert!(read(&wrong, std::slice::from_ref(&archive), 16 * 1024 * 1024).is_err());
+    assert!(read(&wrong, std::slice::from_ref(&archive)).is_err());
     // The object's executable must be given.
     assert_eq!(
-        read(&request, &[], 16 * 1024 * 1024).unwrap_err().code,
+        read(&request, &[]).unwrap_err().code,
         ErrorCode::InvalidRequest
     );
 }
@@ -205,18 +195,8 @@ fn nobits_overflow_bad_selections_and_exhaustion_are_rejected() {
             33
         ]),
     ] {
-        assert!(read(&request, std::slice::from_ref(&archive), 16 * 1024 * 1024).is_err());
+        assert!(read(&request, std::slice::from_ref(&archive)).is_err());
     }
-    let request = base(vec![DataSelector::Symbol {
-        symbol: table,
-        length: None,
-    }]);
-    assert_eq!(
-        read(&request, std::slice::from_ref(&archive), 1024)
-            .unwrap_err()
-            .code,
-        ErrorCode::ResourceLimited
-    );
 }
 
 #[test]
@@ -234,23 +214,11 @@ fn image_addresses_export_file_backing_and_reject_unmapped_ranges() {
         symbol: None,
         ranges: vec![DataSelector::Image { address, length: 4 }],
     };
-    let exported = read(
-        &request(0x1004),
-        std::slice::from_ref(&image),
-        16 * 1024 * 1024,
-    )
-    .unwrap();
+    let exported = read(&request(0x1004), std::slice::from_ref(&image)).unwrap();
     assert_eq!(exported.payload, *image.id());
     assert_eq!(exported.bytes, 0x12345678u32.to_le_bytes());
     let span = &exported.spans[0];
     assert_eq!(span.image_address, Some(0x1004));
     assert_eq!(span.file_range.start, 260);
-    assert!(
-        read(
-            &request(0xffff_f000),
-            std::slice::from_ref(&image),
-            16 * 1024 * 1024
-        )
-        .is_err()
-    );
+    assert!(read(&request(0xffff_f000), std::slice::from_ref(&image),).is_err());
 }

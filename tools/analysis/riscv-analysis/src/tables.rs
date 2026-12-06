@@ -16,19 +16,14 @@
 use crate::{AnalysisSummary, FunctionInput, KnownJump, ResearchOptions, research_with_options};
 use oer_tools_analysis_riscv_model::*;
 
-/// The tables one pass over a function proves, with the working memory
-/// that admits them, their entries and the jumps the next pass follows.
-pub struct ProvenTables<'m, T> {
+/// The tables one pass over a function proves.
+pub struct ProvenTables<T> {
     pub tables: Vec<T>,
-    pub reserved: AdmittedVec<'m, MemoryReservation<'m>>,
 }
 
-impl<'m, T> ProvenTables<'m, T> {
-    pub fn none(memory: &'m WorkingMemory) -> Self {
-        Self {
-            tables: Vec::new(),
-            reserved: AdmittedVec::new(memory),
-        }
+impl<T> ProvenTables<T> {
+    pub fn none() -> Self {
+        Self { tables: Vec::new() }
     }
 }
 
@@ -46,29 +41,27 @@ pub trait JumpTableSource {
 
     /// The tables the `records` of one pass over the function at `extent`
     /// prove: each a dispatch the records locate whose every followed entry
-    /// the source proves and which lands inside `extent`. The result's
-    /// reservations admit the tables and the jumps [`Self::jump`] makes of
-    /// them.
-    fn tables<'m>(
+    /// the source proves and which lands inside `extent`.
+    fn tables(
         &self,
         records: &[FunctionRecord],
         extent: CodeRange,
-        memory: &'m WorkingMemory,
         control: &mut dyn RunControl,
-    ) -> Result<ProvenTables<'m, Self::Table>>;
+    ) -> Result<ProvenTables<Self::Table>>;
 
     /// The jump the control-flow graph follows for `table`: its site and
     /// its distinct targets in ascending order.
     fn jump(&self, table: &Self::Table) -> KnownJump;
 }
 
-/// Collects one pass's records into admitted memory.
-pub(crate) struct Buffer<'a, 'm>(pub(crate) &'a mut RecordBuffer<'m>);
+/// Collects one pass's records.
+pub(crate) struct Buffer<'a>(pub(crate) &'a mut Vec<FunctionRecord>);
 
-impl FunctionSink for Buffer<'_, '_> {
+impl FunctionSink for Buffer<'_> {
     fn record(&mut self, record: &FunctionRecord, control: &mut dyn RunControl) -> Result<()> {
         control.checkpoint(1)?;
-        self.0.push(record.clone(), control.position())
+        self.0.push(record.clone());
+        Ok(())
     }
 }
 
@@ -77,20 +70,18 @@ impl FunctionSink for Buffer<'_, '_> {
 /// the dispatches a caller located otherwise; the source proves the rest.
 /// Returns the summary of the reported pass and the tables it followed.
 #[allow(clippy::too_many_arguments)]
-pub fn research_following_tables<'m, S: JumpTableSource + ?Sized>(
+pub fn research_following_tables<S: JumpTableSource + ?Sized>(
     input: FunctionInput<'_>,
     source: &S,
     decoder: &dyn FunctionSemantics,
-    memory: &'m WorkingMemory,
     control: &mut dyn RunControl,
     sink: &mut dyn FunctionSink,
     abi: Option<CallAbi>,
-) -> Result<(AnalysisSummary, ProvenTables<'m, S::Table>)> {
+) -> Result<(AnalysisSummary, ProvenTables<S::Table>)> {
     research_following_tables_with_options(
         input,
         source,
         decoder,
-        memory,
         control,
         sink,
         ResearchOptions {
@@ -103,32 +94,30 @@ pub fn research_following_tables<'m, S: JumpTableSource + ?Sized>(
 
 /// The same table-following driver with an explicit value-proof profile.
 #[allow(clippy::too_many_arguments)]
-pub fn research_following_tables_with_options<'m, S: JumpTableSource + ?Sized>(
+pub fn research_following_tables_with_options<S: JumpTableSource + ?Sized>(
     input: FunctionInput<'_>,
     source: &S,
     decoder: &dyn FunctionSemantics,
-    memory: &'m WorkingMemory,
     control: &mut dyn RunControl,
     sink: &mut dyn FunctionSink,
     options: ResearchOptions,
-) -> Result<(AnalysisSummary, ProvenTables<'m, S::Table>)> {
+) -> Result<(AnalysisSummary, ProvenTables<S::Table>)> {
     let known = input.jumps;
     let pass = |jumps: &[KnownJump], control: &mut dyn RunControl, sink: &mut dyn FunctionSink| {
         research_with_options(
             FunctionInput { jumps, ..input },
             decoder,
-            memory,
             control,
             sink,
             options,
         )
     };
-    let mut followed = ProvenTables::none(memory);
-    let mut records = RecordBuffer::new(memory);
+    let mut followed = ProvenTables::none();
+    let mut records = Vec::new();
     let mut summary = pass(known, control, &mut Buffer(&mut records))?;
     let mut events = summary.limit_events;
     loop {
-        let found = source.tables(&records, input.extent, memory, control)?;
+        let found = source.tables(&records, input.extent, control)?;
         let keeps = followed
             .tables
             .iter()
@@ -147,14 +136,9 @@ pub fn research_following_tables_with_options<'m, S: JumpTableSource + ?Sized>(
                 *total += new;
             }
             summary.limit_events = events;
-            return Ok((summary, ProvenTables::none(memory)));
+            return Ok((summary, ProvenTables::none()));
         }
-        // The pass's jumps: the source's reservations admit its tables'
-        // jumps; this admits the list and the caller's jumps copied into it.
-        let known_targets: usize = known.iter().map(|jump| jump.targets.len()).sum();
-        let bytes = (known.len() + found.tables.len()) * size_of::<KnownJump>()
-            + known_targets * size_of::<u64>();
-        let _jumps = memory.reserve(bytes as u64, control.position())?;
+        // The pass's jumps: the caller's and the source's tables'.
         let mut jumps = Vec::new();
         jumps
             .try_reserve_exact(known.len() + found.tables.len())
@@ -162,7 +146,7 @@ pub fn research_following_tables_with_options<'m, S: JumpTableSource + ?Sized>(
         jumps.extend_from_slice(known);
         jumps.extend(found.tables.iter().map(|table| source.jump(table)));
         followed = found;
-        records = RecordBuffer::new(memory);
+        records = Vec::new();
         summary = pass(&jumps, control, &mut Buffer(&mut records))?;
         for (total, new) in events.iter_mut().zip(summary.limit_events) {
             *total += new;

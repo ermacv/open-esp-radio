@@ -1,9 +1,5 @@
 use super::*;
-use crate::interrupts::{
-    Required, handler_code,
-    placement::tests::facts,
-    tests::{ledger, partial},
-};
+use crate::interrupts::{Required, handler_code, placement::tests::facts, tests::partial};
 use oer_tools_image_stack::{TableEntry, Transfer, TransferKind, TrapEntry};
 
 fn transfer(site: u32, target: Option<u32>) -> Transfer {
@@ -66,13 +62,9 @@ pub(in crate::interrupts) fn fixture(
     resolutions.add_task_poll(dequeue);
     let mut level = stacks.harts[0].exception.clone();
     level.level = priority;
-    level.bound = analysis
-        .bound_with(root, &resolutions, &mut ledger(), &mut || Ok(()))
-        .unwrap();
+    level.bound = analysis.bound_with(root, &resolutions).unwrap();
     stacks.harts[0].levels = vec![level];
-    stacks.harts[0].exception.bound = analysis
-        .bound_with(exception, &resolutions, &mut ledger(), &mut || Ok(()))
-        .unwrap();
+    stacks.harts[0].exception.bound = analysis.bound_with(exception, &resolutions).unwrap();
     let own: Vec<_> = analysis
         .functions
         .values()
@@ -108,8 +100,6 @@ pub(in crate::interrupts) fn fixture(
         &inputs,
         BTreeSet::new(),
         memory,
-        &mut ledger(),
-        &mut || Ok(()),
     )
     .unwrap();
     stacks.handler_code = stacks
@@ -359,13 +349,8 @@ impl MultipleHandlers {
             exception_copies: 1,
             resolutions: &self.resolutions,
         };
-        self.stacks.harts = oer_tools_image_stack::interrupt_stacks(
-            &self.analysis,
-            &inputs,
-            &mut ledger(),
-            &mut || Ok(()),
-        )
-        .unwrap();
+        self.stacks.harts =
+            oer_tools_image_stack::interrupt_stacks(&self.analysis, &inputs).unwrap();
         self.stacks.code_placement = CodePlacement::of(
             &self.analysis,
             &self
@@ -378,8 +363,6 @@ impl MultipleHandlers {
             &inputs,
             BTreeSet::new(),
             &self.stacks.contract.memory,
-            &mut ledger(),
-            &mut || Ok(()),
         )
         .unwrap();
         self.stacks.handler_code = self.stacks.code_placement.handler_code(

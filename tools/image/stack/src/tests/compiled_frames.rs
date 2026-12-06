@@ -29,9 +29,7 @@ fn a_dynamic_frame_has_no_record_and_stays_unframed() {
     // Its `sp` is not entry-relative, so no frame is observed either.
     let facts = &analysis.functions[&dynamic];
     assert_eq!((facts.frame, facts.observed), (None, None));
-    let bound = analysis
-        .bound(dynamic, &mut ledger(), &mut || Ok(()))
-        .unwrap();
+    let bound = analysis.bound(dynamic).unwrap();
     assert_eq!(bound.bytes, None);
     assert_eq!(bound.unresolved, [(dynamic, Reason::Unframed)]);
 }
@@ -101,8 +99,6 @@ fn a_realigned_frame_counts_its_realignment_slack() {
         (facts.frame, facts.source),
         (Some(176), Some(FrameSource::StackSizes))
     );
-    let bound = analysis
-        .bound(realigned, &mut ledger(), &mut || Ok(()))
-        .unwrap();
+    let bound = analysis.bound(realigned).unwrap();
     assert_eq!(bound.bytes, Some(176));
 }

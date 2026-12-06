@@ -132,8 +132,6 @@ pub(super) fn capture(
         "--abi",
         "riscv-integer",
         "--call-summaries",
-        "--working-memory-mib",
-        &(limits.working_memory_bytes >> 20).to_string(),
         "--max-work-units",
         &limits.work_units.to_string(),
     ]);
@@ -231,10 +229,7 @@ mod tests {
         let resources = AnalysisResources::new(
             AnalysisProfile::SignatureCorpus,
             limits,
-            AnalysisUsage {
-                work_units: 123,
-                peak_admitted_bytes: 456,
-            },
+            AnalysisUsage { work_units: 123 },
             limited,
         );
         let document = Document {

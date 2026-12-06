@@ -8,8 +8,7 @@ constants it serves as `ImageMemory` to the
 [analysis](../riscv-analysis/README.md) and its executable sections. It
 performs no loading, relocation or execution, and has no filesystem access.
 
-`facts::ImageFacts` reads, in one parse under the caller's `WorkingMemory`
-and `RunControl`, the facts of a static executable that more than one
+`facts::ImageFacts` reads, in one parse under the caller's `RunControl`, the facts of a static executable that more than one
 analysis needs: its functions with their aliases, executable ranges,
 read-only words, sized data objects, the address words an `--emit-relocs`
 link kept (each checked against the word it relocates) and the compiler's
@@ -24,8 +23,7 @@ REL/RELA form, the original symbol (including aliases), the numerical target
 and its relationship to this ELF's functions. Exact entries, odd and interior
 addresses, overlapping function extents and differing symbol/target
 relationships remain distinguishable. Undefined symbols and unsupported
-targets are explicit; unknown relocation roles remain indexed. All storage
-is admitted in `WorkingMemory` and collection charges `RunControl`.
+targets are explicit; unknown relocation roles remain indexed. Collection charges `RunControl`.
 
 An address use is a structural observation. It proves neither preservation
 of a function-pointer type nor completeness of callback provenance. Stack
@@ -64,6 +62,6 @@ sized read-only data object is its words; with a bound, the bound's count
 of read-only words.
 
 Function analysis uses shared mapping-symbol validation and
-admitted interval storage. Only local zero-sized `$d`/`$x` markers authorize data
+interval storage. Only local zero-sized `$d`/`$x` markers authorize data
 intervals. ISA-qualified `$xrv32…` markers also end data intervals; other XLENs,
 conflicting, misaligned code or out-of-section markers fail closed.

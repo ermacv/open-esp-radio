@@ -171,14 +171,13 @@ impl ImageMemory for Fixture {
 }
 
 impl TableEntries for Fixture {
-    fn entries<'m>(
+    fn entries(
         &self,
         base: &AbstractValue,
         count: Option<u32>,
         _: u32,
-        memory: &'m WorkingMemory,
         control: &mut dyn RunControl,
-    ) -> Result<Option<TableWords<'m>>> {
+    ) -> Result<Option<TableWords>> {
         if *base != (AbstractValue::Constant { value: TABLE }) || count != Some(6) {
             return Ok(None);
         }
@@ -186,7 +185,6 @@ impl TableEntries for Fixture {
         Ok(Some(TableWords {
             source: TableSource::Bound,
             entries: ENTRIES.to_vec(),
-            reserved: memory.reserve(48, control.position())?,
         }))
     }
 }
@@ -199,7 +197,6 @@ fn proven_table_edges_replace_unfiltered_value_targets() {
             local_extras,
         };
         let bytes: Vec<_> = (0..38).flat_map(|index| [index, 0]).collect();
-        let memory = WorkingMemory::new(1024 * 1024).expect("fixture memory");
         let mut records = Records::default();
         let (_, tables) = research_following_tables(
             FunctionInput {
@@ -222,15 +219,13 @@ fn proven_table_edges_replace_unfiltered_value_targets() {
                 section: 1,
             },
             &fixture,
-            &memory,
             &mut || Ok(()),
             &mut records,
             None,
         )
         .expect("table research");
-        let facts =
-            FunctionIndex::new(&records.0, RecordPolicy::Canonical, &memory, &mut || Ok(()))
-                .expect("canonical dispatch facts");
+        let facts = FunctionIndex::new(&records.0, RecordPolicy::Canonical, &mut || Ok(()))
+            .expect("canonical dispatch facts");
         assert!(
             facts
                 .call_inputs(SITE, &mut || Ok(()))

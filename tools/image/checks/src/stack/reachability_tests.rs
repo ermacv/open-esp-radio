@@ -62,14 +62,7 @@ fn an_independent_image_layout_keeps_chip_observers_and_can_add_its_own() {
 }
 
 fn bound(image: &Image) -> Bound {
-    image
-        .with_bounds(|keep, control| {
-            Ok(image
-                .analysis
-                .bound_with(TEXT, &image.resolutions, keep, control)?)
-        })
-        .unwrap()
-        .0
+    image.analysis.bound_with(TEXT, &image.resolutions).unwrap()
 }
 
 #[test]
@@ -219,16 +212,7 @@ fn irq_context_resolutions_and_bootstrap_use_the_same_three_way_report() {
         exception_copies: 1,
         resolutions: &image.resolutions,
     };
-    let (harts, _) = image
-        .with_bounds(|keep, control| {
-            Ok(oer_tools_image_stack::interrupt_stacks(
-                &image.analysis,
-                &inputs,
-                keep,
-                control,
-            )?)
-        })
-        .unwrap();
+    let harts = oer_tools_image_stack::interrupt_stacks(&image.analysis, &inputs).unwrap();
     let policy = watched();
     let report = Report::new(&image, &policy);
     let first = report.root("hart0-P2", &harts[0].levels[0].bound);

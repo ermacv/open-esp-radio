@@ -92,8 +92,7 @@ fn an_object_call_uses_explicit_behavior_independently_of_unknown_result_values(
                 target: target.clone(),
             })
             .collect();
-        let memory = WorkingMemory::new(1024 * 1024).unwrap();
-        let references = PreparedReferences::new(&raw, 1, &Isa, &memory, &mut || Ok(())).unwrap();
+        let references = PreparedReferences::new(&raw, 1, &Isa, &mut || Ok(())).unwrap();
         let mut records = Records::default();
         let summary = analyze(
             FunctionInput {
@@ -112,7 +111,6 @@ fn an_object_call_uses_explicit_behavior_independently_of_unknown_result_values(
                 call_behavior: &Proof(proof),
             },
             &Isa,
-            &memory,
             &mut || Ok(()),
             &mut records,
         )

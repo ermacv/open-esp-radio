@@ -7,10 +7,6 @@
     )
 )]
 #![expect(
-    clippy::unwrap_in_result,
-    reason = "host tool: the rule covers the code an image reaches"
-)]
-#![expect(
     elided_lifetimes_in_paths,
     reason = "host tool: the rule covers the code an image reaches"
 )]
@@ -112,7 +108,6 @@ fn accesses_with(
     ranges: &[ImageRegion],
     assumptions: Assumptions<'_>,
 ) -> Result<(RegisterAccessSummary, Vec<RegisterAccess>)> {
-    let memory = WorkingMemory::new(64 * 1024 * 1024).unwrap();
     let mut control = WorkBudget::new();
     let mut records = Vec::new();
     let (summary, _) = register_accesses(
@@ -120,7 +115,6 @@ fn accesses_with(
         assumptions,
         ranges,
         &oer_tools_analysis_riscv_lift::RiscvDecoder,
-        &memory,
         &mut control,
         &mut |record, _| {
             records.push(record.clone());
@@ -920,13 +914,11 @@ fn independent_inputs_merge_typed_local_exhaustion_without_reanalysis() {
         length: 4,
     }];
     let analyze = |inputs: &[Executable]| {
-        let memory = WorkingMemory::new(64 << 20).unwrap();
         register_accesses(
             inputs,
             Assumptions::default(),
             &ranges,
             &oer_tools_analysis_riscv_lift::RiscvDecoder,
-            &memory,
             &mut WorkBudget::new(),
             &mut |_, _| Ok(()),
         )

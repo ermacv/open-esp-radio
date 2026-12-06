@@ -64,7 +64,6 @@ const HOST_COMPILER_FIXTURES: &[&str] = &[
     "tools/analysis/cli/tests/fixtures/named_callee_external.rs",
     "tools/analysis/cli/tests/fixtures/preservation_witnesses.rs",
     "tools/analysis/cli/tests/fixtures/read_uses.rs",
-    "tools/analysis/cli/tests/fixtures/refused_audit_memory.rs",
     "tools/analysis/cli/tests/fixtures/shared_port.rs",
     "tools/analysis/cli/tests/fixtures/stored_provenance.rs",
     "tools/analysis/cli/tests/fixtures/stored_scoped.rs",

@@ -45,8 +45,7 @@ fn named(option: &'static str, held: Held, names: &[&str]) -> Named {
 }
 
 fn refuse(options: &[Named]) -> Result<()> {
-    let memory = WorkingMemory::new(64 << 20)?;
-    refuse_absent(&[object()], options, &memory, &mut || Ok(()))
+    refuse_absent(&[object()], options, &mut || Ok(()))
 }
 
 #[test]
@@ -84,12 +83,10 @@ fn the_refusal_names_every_absent_name_by_its_option() {
 
 #[test]
 fn without_names_no_input_is_read() {
-    let memory = WorkingMemory::new(64 << 20).unwrap();
     let mut read = 0;
     refuse_absent(
         &[object()],
         &[named("--function", Held::Function, &[])],
-        &memory,
         &mut || {
             read += 1;
             Ok(())
@@ -101,11 +98,9 @@ fn without_names_no_input_is_read() {
 
 #[test]
 fn a_name_absent_from_one_input_is_held_by_another() {
-    let memory = WorkingMemory::new(64 << 20).unwrap();
     refuse_absent(
         &[Executable::new(b"not an object".to_vec()), object()],
         &[named("--function", Held::Function, &["entry"])],
-        &memory,
         &mut || Ok(()),
     )
     .expect("the second input holds it");

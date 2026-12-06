@@ -46,27 +46,15 @@ pub struct LocationQueries {
 }
 
 impl LocationQueries {
-    pub(crate) fn point(
-        &mut self,
-        pc: u32,
-        keep: &mut Ledger<'_>,
-        control: &mut dyn RunControl,
-    ) -> Result<()> {
-        keep.push(&mut self.points, pc, control)
+    pub(crate) fn point(&mut self, pc: u32) {
+        self.points.push(pc);
     }
 
     /// An empty range asks nothing and is not retained.
-    pub(crate) fn window(
-        &mut self,
-        start: u32,
-        end: u64,
-        keep: &mut Ledger<'_>,
-        control: &mut dyn RunControl,
-    ) -> Result<()> {
-        if u64::from(start) >= end {
-            return Ok(());
+    pub(crate) fn window(&mut self, start: u32, end: u64) {
+        if u64::from(start) < end {
+            self.windows.push((start, end));
         }
-        keep.push(&mut self.windows, (start, end), control)
     }
 
     /// Sort the points and merge the windows in place; a union intersects a
@@ -100,15 +88,12 @@ impl LocationQueries {
     /// Queries of exactly `points` and `windows`, finished.
     #[cfg(test)]
     pub(crate) fn asking(points: &[u32], windows: &[(u32, u64)]) -> Self {
-        let mut keep = crate::tests::ledger();
         let mut queries = Self::default();
         for &pc in points {
-            queries.point(pc, &mut keep, &mut || Ok(())).unwrap();
+            queries.point(pc);
         }
         for &(start, end) in windows {
-            queries
-                .window(start, end, &mut keep, &mut || Ok(()))
-                .unwrap();
+            queries.window(start, end);
         }
         queries.finish(&mut || Ok(())).unwrap();
         queries
@@ -160,24 +145,18 @@ impl LocalLocations {
         None
     }
 
-    fn add(
-        &mut self,
-        location: Location,
-        queries: &LocationQueries,
-        keep: &mut Ledger<'_>,
-        control: &mut dyn RunControl,
-    ) -> Result<()> {
+    fn add(&mut self, location: Location, queries: &LocationQueries) {
         if !queries.keeps(&location) {
-            return Ok(());
+            return;
         }
         let register = match location.place {
             Place::Register(register)
             | Place::Memory(register, _)
             | Place::Pointer(register, _) => register,
-            Place::Unknown => return Ok(()),
+            Place::Unknown => return,
         };
-        let locations = keep.entry(&mut self.registers, register, Vec::new, control)?;
-        keep.push(locations, location, control)
+        let locations = self.registers.entry(register).or_default();
+        locations.push(location);
     }
 
     /// Each supported expression is a sequence of independent, byte-aligned
@@ -190,7 +169,6 @@ impl LocalLocations {
         owner: usize,
         ranges: &[(u32, u32)],
         queries: &LocationQueries,
-        keep: &mut Ledger<'_>,
         control: &mut dyn RunControl,
     ) -> Result<()> {
         let mut operations = expression.operations(encoding);
@@ -247,9 +225,7 @@ impl LocalLocations {
                                     place,
                                 },
                                 queries,
-                                keep,
-                                control,
-                            )?;
+                            );
                         }
                     }
                     offset = offset.saturating_add(bytes);
@@ -274,36 +250,27 @@ impl LocalLocations {
                         place,
                     },
                     queries,
-                    keep,
-                    control,
-                )?;
+                );
             }
         }
         Ok(())
     }
 }
 
-/// Per-unit lexical state; its reservations are released at the unit boundary.
-pub(super) struct LocationWalk<'f, 'q, 'm> {
+/// Per-unit lexical state.
+pub(super) struct LocationWalk<'f, 'q> {
     facts: &'f mut LocalLocations,
     queries: &'q LocationQueries,
     scopes: Vec<(isize, Vec<(u32, u32)>)>,
-    scratch: Ledger<'m>,
 }
 
-impl<'f, 'q, 'm> LocationWalk<'f, 'q, 'm> {
-    pub(super) fn new(
-        facts: &'f mut LocalLocations,
-        queries: &'q LocationQueries,
-        memory: &'m WorkingMemory,
-        control: &mut dyn RunControl,
-    ) -> Result<Self> {
-        Ok(Self {
+impl<'f, 'q> LocationWalk<'f, 'q> {
+    pub(super) fn new(facts: &'f mut LocalLocations, queries: &'q LocationQueries) -> Self {
+        Self {
             facts,
             queries,
             scopes: Vec::new(),
-            scratch: Ledger::new(memory, control)?,
-        })
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -313,7 +280,6 @@ impl<'f, 'q, 'm> LocationWalk<'f, 'q, 'm> {
         unit: &Unit<'d>,
         entry: &Entry<'d>,
         owner: usize,
-        keep: &mut Ledger<'_>,
         control: &mut dyn RunControl,
     ) -> Result<()> {
         let depth = entry.depth();
@@ -330,11 +296,11 @@ impl<'f, 'q, 'm> LocationWalk<'f, 'q, 'm> {
                 control.checkpoint(1)?;
                 if let (Ok(start), Ok(end)) = (u32::try_from(range.begin), u32::try_from(range.end))
                 {
-                    self.scratch.push(&mut own, (start, end), control)?;
+                    own.push((start, end));
                 }
             }
             if !own.is_empty() {
-                self.scratch.push(&mut self.scopes, (depth, own), control)?;
+                self.scopes.push((depth, own));
             }
         }
         if !matches!(
@@ -348,7 +314,7 @@ impl<'f, 'q, 'm> LocationWalk<'f, 'q, 'm> {
             .and_then(|value| reference(unit, value));
         let origin = origin_reference(unit, entry);
         if ty.is_some() || origin.is_some() {
-            keep.insert(&mut self.facts.variables, owner, (ty, origin), control)?;
+            self.facts.variables.insert(owner, (ty, origin));
         }
         let Some(value) = entry.attr_value(gimli::DW_AT_location) else {
             return Ok(());
@@ -364,7 +330,6 @@ impl<'f, 'q, 'm> LocationWalk<'f, 'q, 'm> {
                         owner,
                         ranges,
                         self.queries,
-                        keep,
                         control,
                     )?;
                 }
@@ -383,7 +348,6 @@ impl<'f, 'q, 'm> LocationWalk<'f, 'q, 'm> {
                                 owner,
                                 &[(start, end)],
                                 self.queries,
-                                keep,
                                 control,
                             )?;
                         }

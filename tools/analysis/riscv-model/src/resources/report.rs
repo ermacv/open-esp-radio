@@ -16,7 +16,6 @@ pub enum AnalysisProfile {
 #[serde(deny_unknown_fields)]
 pub struct OperationLimits {
     pub work_units: u64,
-    pub working_memory_bytes: u64,
 }
 impl AnalysisProfile {
     /// The profile's name on a command line and in a report.
@@ -34,19 +33,15 @@ impl AnalysisProfile {
         match self {
             Self::BlobrayCli => OperationLimits {
                 work_units: DEFAULT_WORK_UNITS,
-                working_memory_bytes: DEFAULT_WORKING_BYTES,
             },
             Self::ImageChecks => OperationLimits {
                 work_units: DEFAULT_WORK_UNITS,
-                working_memory_bytes: 1024 << 20,
             },
             Self::RegisterInventory | Self::SignatureCorpus => OperationLimits {
                 work_units: DEFAULT_WORK_UNITS,
-                working_memory_bytes: DEFAULT_WORKING_BYTES,
             },
             Self::Copies => OperationLimits {
                 work_units: 1_000_000_000_000,
-                working_memory_bytes: 8192 << 20,
             },
         }
     }
@@ -119,7 +114,6 @@ pub struct AnalysisLimits {
 #[serde(deny_unknown_fields)]
 pub struct AnalysisUsage {
     pub work_units: u64,
-    pub peak_admitted_bytes: u64,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -572,7 +566,6 @@ mod tests {
                 profile.limits(),
                 OperationLimits {
                     work_units: 1_000_000_000,
-                    working_memory_bytes: 256 << 20,
                 }
             );
         }
@@ -580,21 +573,18 @@ mod tests {
             AnalysisProfile::Copies.limits(),
             OperationLimits {
                 work_units: 1_000_000_000_000,
-                working_memory_bytes: 8192 << 20,
             }
         );
         assert_eq!(
             AnalysisProfile::BlobrayCli.limits(),
             OperationLimits {
                 work_units: 1_000_000_000,
-                working_memory_bytes: 256 << 20,
             }
         );
         assert_eq!(
             AnalysisProfile::ImageChecks.limits(),
             OperationLimits {
                 work_units: 1_000_000_000,
-                working_memory_bytes: 1024 << 20,
             }
         );
     }

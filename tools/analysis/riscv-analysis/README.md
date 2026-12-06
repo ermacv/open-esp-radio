@@ -58,22 +58,22 @@ objects.
 No second analyzer or machine executor is selected for linked code.
 
 The same value solver can emit a flat expression DAG, entry-register values,
-symbolic loads, conditions and returns. Record and payload reservations live with the DAG;
-loops use the bounded monotone state queue. Explicit ABI context controls only
+symbolic loads, conditions and returns. Loops use the bounded monotone state queue. Explicit ABI context controls only
 integer call preservation. ELF ABI flags never select that assumption.
-An operation-owned, capacity-admitted hash index interns full `(site, expression)`
-keys with stable record IDs and provenance. Hash collisions use full equality;
-lookup, replacement-index construction and payload ownership share the analysis
-budget. Failed admission or cancellation leaves retained IDs usable.
+An operation-owned ordered map interns full `(site, expression)` keys with
+stable record IDs and provenance. A lookup reads its key and charges one fixed
+work unit (`LOOKUP_WORK`), whatever the map holds. A refused charge leaves
+retained IDs usable.
 The local pool holds `8*N+32` expressions for `N` instructions. When full,
 new expressions become unknown and existing IDs remain usable. The solver
 continues to convergence and marks the function partial with `ExpressionLimit`;
-working-memory and caller run-control failures still fail the operation.
+caller run-control failures still fail the operation.
 
 `PreparedReferences` retains one normalized reference table per prepared section. Sorted offset, symbol and physical-pair indexes replace repeated whole-table scans while preserving nonadjacent HI/LO ambiguity and exact physical identities.
 
-`value_sets` interns canonical sets of at most eight exact leaves in admitted
-operation-local vectors and a bounded-load lookup index. It does not enlarge each
+`value_sets` interns canonical sets of at most eight exact leaves in
+operation-local vectors and an ordered map, each lookup at the same fixed
+price. It does not enlarge each
 register state with an inline array. Joins and Cartesian arithmetic widen explicitly
 on a ninth result; stored `alternative-limit` gaps distinguish this loss from a
 resolved singleton. Public alternatives are nonrecursive and validated on decode.

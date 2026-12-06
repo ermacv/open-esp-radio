@@ -24,35 +24,29 @@ pub fn probe(
 ) -> super::Result<()> {
     let image = Image::read(parent, environment.fs, root, profile, elf)?;
     let report = Report::new(&image, policy);
-    let (mut body, mut peak) = image.with_bounds(|keep, control| {
+    let mut body = {
         let mut body = String::new();
         let mut entries = BTreeSet::new();
         for symbol in ["runtime_main", "bootstrap_main", "main", "_start"] {
             if let Some(address) = image.symbol(symbol)
                 && entries.insert(address)
             {
-                let bound =
-                    image
-                        .analysis
-                        .bound_with(address, &image.resolutions, keep, control)?;
+                let bound = image.analysis.bound_with(address, &image.resolutions)?;
                 body.push_str(&report.root(&format!("entry:{symbol}"), &bound));
             }
         }
         for (index, &address) in image.resolutions.task_roots().iter().enumerate() {
-            let bound = image
-                .analysis
-                .bound_with(address, &image.resolutions, keep, control)?;
+            let bound = image.analysis.bound_with(address, &image.resolutions)?;
             body.push_str(&report.root(&format!("T{index}"), &bound));
         }
-        Ok(body)
-    })?;
+        body
+    };
     if image
         .contract
         .as_ref()
         .is_some_and(|contract| image.symbol(&contract.interrupts.table_symbol).is_some())
     {
         let stacks = crate::interrupts::interrupt_stacks_of(&image)?;
-        peak = peak.max(stacks.witness_memory_peak);
         for hart in &stacks.harts {
             for level in &hart.levels {
                 body.push_str(
@@ -75,7 +69,7 @@ pub fn probe(
     crate::write_over(
         environment.fs,
         output.join(RUNTIME_REPORT),
-        format!("{}{body}", report.header(peak)),
+        format!("{}{body}", report.header()),
     )?;
     Ok(())
 }
@@ -171,14 +165,14 @@ impl<'a> Report<'a> {
         }
     }
 
-    pub fn header(&self, memory_peak: u64) -> String {
+    pub fn header(&self) -> String {
         format!(
             "{}Reachability over the existing resolved stack bounds (report only)\n\
             Witnesses follow first-discovery parents; they are not shortest paths.\n\
             Unmatched selectors have no linked function entry; inlined bodies are not separate entries.\n\
             observed linked implementations: {}; unmatched selectors: {}\n\
             \n",
-            crate::stack::budget::header(&self.image.resources, memory_peak),
+            crate::stack::budget::header(&self.image.resources),
             self.targets.len(),
             self.unmatched.len()
         )

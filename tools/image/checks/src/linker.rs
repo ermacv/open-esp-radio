@@ -100,6 +100,21 @@ fn runtime_link(
     Ok(())
 }
 
+/// Lower the linker's heap limit (`oer_tools_os_process::heap`), first in
+/// its `main`; a refusal is printed, with the exit code to end with.
+///
+/// # Errors
+///
+/// The operating system refused to read or set the limit.
+pub fn limit_heap() -> Result<(), std::process::ExitCode> {
+    oer_tools_os_process::heap::limit(oer_tools_os_process::heap::TOOL_DATA_BYTES).map_err(
+        |error| {
+            eprintln!("oer-image-linker: the heap's limit: {error}");
+            std::process::ExitCode::FAILURE
+        },
+    )
+}
+
 /// Run the link: check its inputs, then the real linker. Returns the exit
 /// code. `rust-lld`, and the downloads of a ROM ELF the store lacks, start
 /// under `parent`; the files are in `fs`, and `handed` is what the pipeline handed the link.

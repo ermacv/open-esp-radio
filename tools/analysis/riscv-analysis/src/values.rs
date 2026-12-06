@@ -4,8 +4,7 @@
 //! also admits affine expression bases; different bases may alias.
 use super::value_sets::Sets;
 use super::*;
-use std::collections::VecDeque;
-use std::hash::{Hash, Hasher};
+use std::collections::{BTreeMap, VecDeque};
 
 mod alignment;
 
@@ -152,7 +151,7 @@ fn exact(v: Value) -> bool {
 fn join(
     old: &mut State,
     new: &State,
-    sets: &mut Sets<'_>,
+    sets: &mut Sets,
     control: &mut dyn RunControl,
 ) -> Result<bool> {
     let mut changed = false;
@@ -465,7 +464,7 @@ fn transfer(
     input: &FunctionInput<'_>,
     incoming: State,
     control: &mut dyn RunControl,
-    sets: &mut Sets<'_>,
+    sets: &mut Sets,
 ) -> Result<(State, Effects)> {
     let mut state = incoming;
     let mut effects = Effects::default();
@@ -697,7 +696,7 @@ fn transfer(
     }
     Ok((state, effects))
 }
-fn public(v: Value, input: &FunctionInput<'_>, sets: &Sets<'_>) -> AbstractValue {
+fn public(v: Value, input: &FunctionInput<'_>, sets: &Sets) -> AbstractValue {
     match v {
         Value::Unknown | Value::Widened | Value::Upper { .. } => AbstractValue::Unknown,
         Value::Set(_) => {
@@ -756,7 +755,7 @@ fn table_dispatch(
     operations: &[Operation],
     states: &[Option<State>],
     incoming: &[u8],
-    symbols: &Symbols<'_>,
+    symbols: &Symbols,
     control: &mut dyn RunControl,
 ) -> Result<Option<(AbstractValue, AbstractValue, u8, i32)>> {
     // The nearest node before `from` on its unique fall-through chain that writes
@@ -894,7 +893,7 @@ fn table_dispatch(
 fn captured_dispatch(
     address: Option<&AbstractValue>,
     displacement: i32,
-    symbols: &Symbols<'_>,
+    symbols: &Symbols,
     control: &mut dyn RunControl,
 ) -> Result<Option<(AbstractValue, AbstractValue, u8, i32)>> {
     control.checkpoint(1)?;
@@ -952,7 +951,6 @@ pub(super) fn analyze(
     nodes: &[Node],
     edges: &[Edge],
     isa: &dyn FunctionSemantics,
-    memory: &WorkingMemory,
     control: &mut dyn RunControl,
     sink: &mut dyn FunctionSink,
 ) -> Result<(SemanticSummary, [u64; 2])> {
@@ -963,14 +961,13 @@ pub(super) fn analyze(
         nodes,
         edges,
         isa,
-        memory,
         control,
         sink,
         false,
         None,
         false,
         false,
-        &mut AdmittedVec::new(memory),
+        &mut Vec::new(),
         edges
             .iter()
             .all(|edge| closes_local_edge(edge.target, edge.relation, edge.external)),
@@ -982,23 +979,21 @@ pub(super) fn analyze_with(
     nodes: &[Node],
     edges: &[Edge],
     isa: &dyn FunctionSemantics,
-    memory: &WorkingMemory,
     control: &mut dyn RunControl,
     sink: &mut dyn FunctionSink,
     symbolic: bool,
     abi: Option<CallAbi>,
     symbolic_spills: bool,
     relocated_loads: bool,
-    noreturn: &mut AdmittedVec<'_, u64>,
+    noreturn: &mut Vec<u64>,
     closed_graph: bool,
 ) -> Result<(SemanticSummary, [u64; 2])> {
-    let symbols = Symbols::new(if symbolic { nodes.len() } else { 0 }, memory, control)?;
+    let symbols = Symbols::new(if symbolic { nodes.len() } else { 0 }, control)?;
     analyze_with_symbols(
         input,
         nodes,
         edges,
         isa,
-        memory,
         control,
         sink,
         symbolic,
@@ -1012,43 +1007,22 @@ pub(super) fn analyze_with(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn analyze_with_symbols<'m, 's>(
+fn analyze_with_symbols(
     input: &FunctionInput<'_>,
     nodes: &[Node],
     edges: &[Edge],
     isa: &dyn FunctionSemantics,
-    memory: &'m WorkingMemory,
     control: &mut dyn RunControl,
     sink: &mut dyn FunctionSink,
     symbolic: bool,
     abi: Option<CallAbi>,
     symbolic_spills: bool,
     relocated_loads: bool,
-    noreturn: &mut AdmittedVec<'_, u64>,
+    noreturn: &mut Vec<u64>,
     closed_graph: bool,
-    mut symbols: Symbols<'s>,
+    mut symbols: Symbols,
 ) -> Result<(SemanticSummary, [u64; 2])> {
     control.phase(RunPhase::AnalyzeValues)?;
-    let bytes_per_node = std::mem::size_of::<Option<State>>()
-        + std::mem::size_of::<Operation>()
-        + std::mem::size_of::<usize>()
-        + 2;
-    let bytes = nodes
-        .len()
-        .checked_mul(bytes_per_node)
-        .ok_or_else(|| Error::new(ErrorCode::ResourceLimited, "value state capacity overflow"))?;
-    let _reservation = memory.reserve(bytes as u64, control.position())?;
-    // All section references use this captured object's fixed-size artifact ID.
-    let symbol_bytes = input
-        .relocations
-        .first()
-        .map_or(0, |r| r.target.symbol.object.artifact.allocated_bytes());
-    let public_value_bytes = MAX_VALUE_ALTERNATIVES as u64
-        * (std::mem::size_of::<ValueAlternative>() as u64 + symbol_bytes);
-    let _public_workspace = memory.reserve(
-        32 * (std::mem::size_of::<AbstractValue>() as u64 + public_value_bytes),
-        control.position(),
-    )?;
     symbols.symbolic_spills = symbolic_spills;
     symbols.relocated_loads = relocated_loads;
     symbols.memory_words = symbolic_spills && closed_graph;
@@ -1140,7 +1114,7 @@ fn analyze_with_symbols<'m, 's>(
     }
     // Prove each candidate once from the conservative fixed point. Both the
     // footprint and the edge postcondition consume this same witness.
-    let mut bounds = AdmittedVec::new(memory);
+    let mut bounds = Vec::new();
     if symbolic {
         for (i, operation) in operations.iter().enumerate() {
             control.checkpoint(1)?;
@@ -1154,7 +1128,7 @@ fn analyze_with_symbols<'m, 's>(
             ) && let Some(bound) =
                 alignment::prove(i, input, nodes, edges, &operations, &states, isa, control)?
             {
-                bounds.push(bound, control.position())?;
+                bounds.push(bound);
             }
         }
     }
@@ -1169,7 +1143,6 @@ fn analyze_with_symbols<'m, 's>(
         isa,
         &mut symbols,
         abi,
-        memory,
         control,
     )?;
     // Emit after convergence. Re-evaluation below only reuses stable DAG nodes.
@@ -1194,7 +1167,7 @@ fn analyze_with_symbols<'m, 's>(
         if proven_noreturn(operations[i], node, input, &state, &symbols.sets, control)? {
             // Nodes are sorted by offset, so this is also the sorted set
             // the next CFG pass uses to omit impossible continuations.
-            noreturn.push(node.offset, control.position())?;
+            noreturn.push(node.offset);
         }
         if let SemanticOp::Fence {
             fm,
@@ -1529,21 +1502,20 @@ fn analyze_with_symbols<'m, 's>(
     ))
 }
 
-struct Symbols<'a> {
+struct Symbols {
     symbolic_spills: bool,
     relocated_loads: bool,
     memory_words: bool,
-    sets: Sets<'a>,
-    records: AdmittedVec<'a, (u64, Expression)>,
-    slots: AdmittedVec<'a, Option<u32>>,
-    payloads: AdmittedVec<'a, MemoryReservation<'a>>,
-    memory: &'a WorkingMemory,
+    sets: Sets,
+    records: Vec<(u64, Expression)>,
+    /// The id of each interned `(site, expression)`.
+    index: BTreeMap<(u64, Expression), u32>,
     limit: usize,
     exhausted: bool,
     expression_limit_events: u64,
 }
-impl<'a> Symbols<'a> {
-    fn new(nodes: usize, memory: &'a WorkingMemory, _c: &mut dyn RunControl) -> Result<Self> {
+impl Symbols {
+    fn new(nodes: usize, _c: &mut dyn RunControl) -> Result<Self> {
         let limit = LocalLimit::of(LocalBudgetScope::FunctionExpressions)
             .checked_limit(nodes as u64)
             .and_then(|limit| usize::try_from(limit).ok())
@@ -1554,11 +1526,9 @@ impl<'a> Symbols<'a> {
             symbolic_spills: false,
             relocated_loads: false,
             memory_words: false,
-            sets: Sets::new(memory),
-            records: AdmittedVec::new(memory),
-            slots: AdmittedVec::new(memory),
-            payloads: AdmittedVec::new(memory),
-            memory,
+            sets: Sets::new(),
+            records: Vec::new(),
+            index: BTreeMap::new(),
             limit,
             exhausted: false,
             expression_limit_events: 0,
@@ -1570,9 +1540,11 @@ impl<'a> Symbols<'a> {
         expr: Expression,
         c: &mut dyn RunControl,
     ) -> Result<Value> {
-        let hash = Self::hash(offset, &expr, c)?;
-        let mut at = self.find(hash, offset, &expr, c)?;
-        if let Some(id) = at.and_then(|at| self.slots[at]) {
+        // Leaves are bounded/nonrecursive; charge reading the key's dynamic
+        // storage, and the lookup its fixed price.
+        c.checkpoint(1 + expr.allocated_bytes() + crate::LOOKUP_WORK)?;
+        let key = (offset, expr);
+        if let Some(&id) = self.index.get(&key) {
             return Ok(Value::Expr(id));
         }
         if self.records.len() >= self.limit {
@@ -1582,81 +1554,9 @@ impl<'a> Symbols<'a> {
         }
         let id = u32::try_from(self.records.len())
             .map_err(|_| Error::new(ErrorCode::ResourceLimited, "expression ID overflow"))?;
-        if self.slots.is_empty() || self.records.len() >= self.slots.len() / 2 {
-            self.grow(c)?;
-            at = self.find(hash, offset, &expr, c)?;
-        }
-        let payload = self.memory.reserve(expr.allocated_bytes(), c.position())?;
-        self.payloads.push(payload, c.position())?;
-        if let Err(error) = self.records.push((offset, expr), c.position()) {
-            self.payloads.pop();
-            return Err(error);
-        }
-        // Publish the slot only after both admitted owners accepted the record.
-        self.slots[at.expect("nonempty expression index")] = Some(id);
+        self.records.push(key.clone());
+        self.index.insert(key, id);
         Ok(Value::Expr(id))
-    }
-    fn hash(offset: u64, expr: &Expression, c: &mut dyn RunControl) -> Result<usize> {
-        // Leaves are bounded/nonrecursive; charge their dynamic storage too.
-        c.checkpoint(1 + expr.allocated_bytes())?;
-        #[expect(
-            clippy::disallowed_types,
-            reason = "the same input, the same bytes: a hash whose algorithm is not ours to state; ordered in tasks/612 PR 3"
-        )]
-        let mut hash = std::collections::hash_map::DefaultHasher::new();
-        (offset, expr).hash(&mut hash);
-        Ok(hash.finish() as usize)
-    }
-    fn find(
-        &self,
-        hash: usize,
-        offset: u64,
-        expr: &Expression,
-        c: &mut dyn RunControl,
-    ) -> Result<Option<usize>> {
-        if self.slots.is_empty() {
-            return Ok(None);
-        }
-        let mut at = hash & (self.slots.len() - 1);
-        loop {
-            c.checkpoint(1)?;
-            match self.slots[at] {
-                Some(id)
-                    if self.records[id as usize].0 != offset
-                        || &self.records[id as usize].1 != expr =>
-                {
-                    at = (at + 1) & (self.slots.len() - 1);
-                }
-                _ => return Ok(Some(at)),
-            }
-        }
-    }
-    fn grow(&mut self, c: &mut dyn RunControl) -> Result<()> {
-        let size = self
-            .slots
-            .len()
-            .checked_mul(2)
-            .ok_or_else(|| Error::new(ErrorCode::ResourceLimited, "expression index overflow"))?
-            .max(64);
-        // Build beside the old index, so cancellation/admission failure leaves it usable.
-        let mut slots = AdmittedVec::new(self.memory);
-        for _ in 0..size {
-            c.checkpoint(1)?;
-            slots.push(None, c.position())?;
-        }
-        for (id, (offset, expr)) in self.records.iter().enumerate() {
-            let mut at = Self::hash(*offset, expr, c)? & (size - 1);
-            loop {
-                c.checkpoint(1)?;
-                if slots[at].is_none() {
-                    break;
-                }
-                at = (at + 1) & (size - 1);
-            }
-            slots[at] = Some(id as u32);
-        }
-        self.slots = slots;
-        Ok(())
     }
     fn binary(
         &mut self,
@@ -1759,7 +1659,7 @@ fn evaluate(
     input: &FunctionInput<'_>,
     incoming: State,
     c: &mut dyn RunControl,
-    symbols: &mut Symbols<'_>,
+    symbols: &mut Symbols,
     enabled: bool,
     abi: Option<CallAbi>,
 ) -> Result<(State, Effects)> {
@@ -1947,7 +1847,7 @@ fn evaluate(
 fn indirect_target(
     value: Value,
     displacement: i32,
-    sets: &mut Sets<'_>,
+    sets: &mut Sets,
     c: &mut dyn RunControl,
 ) -> Result<Value> {
     sets.map(value, c, |v, _| {
@@ -2015,7 +1915,7 @@ fn proven_noreturn(
     node: &Node,
     input: &FunctionInput<'_>,
     incoming: &State,
-    sets: &Sets<'_>,
+    sets: &Sets,
     control: &mut dyn RunControl,
 ) -> Result<bool> {
     if !op.opaque_call || op.gap.is_some() || node.conflict {
@@ -2058,7 +1958,7 @@ fn proven_noreturn(
 /// returns, while they fit one set of alternatives.
 fn returned(
     values: Option<&[u32]>,
-    sets: &mut Sets<'_>,
+    sets: &mut Sets,
     c: &mut dyn RunControl,
 ) -> Result<Option<Value>> {
     let Some((&first, rest)) = values.and_then(<[u32]>::split_first) else {
@@ -2089,10 +1989,8 @@ mod tests {
             .iter()
             .find(|limit| limit.scope == LocalBudgetScope::FunctionExpressions)
             .expect("expression formula");
-        let memory = WorkingMemory::new(1 << 20).expect("working memory");
         for instructions in [0, 1, 195, 196, 8192] {
-            let symbols =
-                Symbols::new(instructions, &memory, &mut || Ok(())).expect("expression pool");
+            let symbols = Symbols::new(instructions, &mut || Ok(())).expect("expression pool");
             assert_eq!(
                 symbols.limit as u64,
                 formula
@@ -2101,13 +1999,12 @@ mod tests {
             );
         }
         assert!(
-            matches!(Symbols::new(usize::MAX, &memory, &mut || Ok(())), Err(error) if error.code == ErrorCode::ResourceLimited)
+            matches!(Symbols::new(usize::MAX, &mut || Ok(())), Err(error) if error.code == ErrorCode::ResourceLimited)
         );
     }
     #[test]
     fn jalr_wraps_each_alternative_then_clears_its_low_bit() {
-        let memory = WorkingMemory::new(1 << 20).unwrap();
-        let mut sets = Sets::new(&memory);
+        let mut sets = Sets::new();
         let mut c = || Ok(());
         let bases = sets
             .join(Value::Constant(u32::MAX), Value::Constant(1), &mut c)
@@ -2240,18 +2137,8 @@ mod tests {
             returns: &NoSummaries,
             call_behavior: &UnknownCallBehavior,
         };
-        let memory = WorkingMemory::new(1024 * 1024).unwrap();
         let mut sink = Records::default();
-        analyze(
-            &input,
-            &nodes,
-            &edges,
-            &Isa(ops),
-            &memory,
-            &mut || Ok(()),
-            &mut sink,
-        )
-        .unwrap();
+        analyze(&input, &nodes, &edges, &Isa(ops), &mut || Ok(()), &mut sink).unwrap();
         sink.0
     }
     #[test]
@@ -2309,10 +2196,9 @@ mod tests {
             returns: &NoSummaries,
             call_behavior: &UnknownCallBehavior,
         };
-        let memory = WorkingMemory::new(1024 * 1024).unwrap();
         for (limit, limited) in [(31, true), (56, false)] {
             let mut c = || Ok(());
-            let mut symbols = Symbols::new(nodes.len(), &memory, &mut c).unwrap();
+            let mut symbols = Symbols::new(nodes.len(), &mut c).unwrap();
             symbols.limit = limit;
             let mut sink = Records::default();
             let (summary, events) = analyze_with_symbols(
@@ -2320,14 +2206,13 @@ mod tests {
                 &nodes,
                 &edges,
                 &Isa(ops.clone()),
-                &memory,
                 &mut c,
                 &mut sink,
                 true,
                 None,
                 false,
                 false,
-                &mut AdmittedVec::new(&memory),
+                &mut Vec::new(),
                 true,
                 symbols,
             )
@@ -2368,7 +2253,6 @@ mod tests {
                     ..
                 }
             )));
-            assert_eq!(memory.used(), 0, "function scratch must be released");
         }
     }
 
@@ -2494,18 +2378,9 @@ mod tests {
             returns: &NoSummaries,
             call_behavior: &UnknownCallBehavior,
         };
-        let memory = WorkingMemory::new(1024 * 1024).unwrap();
         let mut sink = Records::default();
-        let (summary, _) = analyze(
-            &input,
-            &nodes,
-            &edges,
-            &Isa(ops),
-            &memory,
-            &mut || Ok(()),
-            &mut sink,
-        )
-        .unwrap();
+        let (summary, _) =
+            analyze(&input, &nodes, &edges, &Isa(ops), &mut || Ok(()), &mut sink).unwrap();
         assert!(!summary.complete);
         assert!(sink.0.iter().any(|r| matches!(
             r,
@@ -2607,27 +2482,24 @@ mod tests {
                     returns: &NoSummaries,
                     call_behavior: &UnknownCallBehavior,
                 };
-                let memory = WorkingMemory::new(1024 * 1024).expect("value fixture");
                 let mut sink = Records::default();
                 analyze_with(
                     &input,
                     &nodes,
                     &edges,
                     &Isa(ops),
-                    &memory,
                     &mut || Ok(()),
                     &mut sink,
                     true,
                     None,
                     false,
                     false,
-                    &mut AdmittedVec::new(&memory),
+                    &mut Vec::new(),
                     true,
                 )
                 .expect("mixed target analysis");
-                let facts =
-                    FunctionIndex::new(&sink.0, RecordPolicy::Canonical, &memory, &mut || Ok(()))
-                        .expect("one canonical state at each instruction");
+                let facts = FunctionIndex::new(&sink.0, RecordPolicy::Canonical, &mut || Ok(()))
+                    .expect("one canonical state at each instruction");
                 let site = last as u64 * 2;
                 let finite = targets.len() <= MAX_VALUE_ALTERNATIVES;
                 let inputs = facts
@@ -2780,21 +2652,19 @@ mod tests {
                 returns: &NoSummaries,
                 call_behavior: &UnknownCallBehavior,
             };
-            let memory = WorkingMemory::new(1024 * 1024).unwrap();
             let mut sink = Records::default();
             let (summary, _) = analyze_with(
                 &input,
                 &nodes,
                 &edges,
                 &Isa(ops.clone()),
-                &memory,
                 &mut || Ok(()),
                 &mut sink,
                 true,
                 None,
                 false,
                 false,
-                &mut AdmittedVec::new(&memory),
+                &mut Vec::new(),
                 edges
                     .iter()
                     .all(|edge| closes_local_edge(edge.target, edge.relation, edge.external)),
@@ -2894,8 +2764,7 @@ mod tests {
             },
             conflict: false,
         };
-        let memory = WorkingMemory::new(1024 * 1024).unwrap();
-        let mut sets = Sets::new(&memory);
+        let mut sets = Sets::new();
         let mut step = |state: State, kind, base, displacement, width, register: u8| {
             let (dest, source) = if kind == MemoryKind::Load {
                 (Some(register), None)
@@ -3013,7 +2882,7 @@ mod tests {
             &input,
             state,
             &mut || Ok(()),
-            &mut Sets::new(&WorkingMemory::new(1024 * 1024).unwrap()),
+            &mut Sets::new(),
         )
         .unwrap();
         assert_eq!(out, unknown_state());
@@ -3032,7 +2901,7 @@ mod tests {
             &input,
             state,
             &mut || Ok(()),
-            &mut Sets::new(&WorkingMemory::new(1024 * 1024).unwrap()),
+            &mut Sets::new(),
         )
         .unwrap();
         assert_eq!(out, unknown_state());
@@ -3075,7 +2944,6 @@ mod tests {
             external: false,
         }];
         for code in [ErrorCode::Invariant, ErrorCode::ResourceLimited] {
-            let memory = WorkingMemory::new(65536).unwrap();
             let mut records = Records::default();
             // Admission + two lifts + first transfer, then interruption on its edge.
             let mut calls = 0;
@@ -3084,7 +2952,6 @@ mod tests {
                 &nodes,
                 &edges,
                 &Isa(vec![set(5, 1), read(5)]),
-                &memory,
                 &mut || {
                     calls += 1;
                     if calls == 5 {
@@ -3097,7 +2964,6 @@ mod tests {
             );
             assert_eq!(result.unwrap_err().code, code);
             assert!(records.0.is_empty());
-            assert_eq!(memory.used(), 0);
         }
         assert_eq!(
             validate(SemanticOp::Link { dest: 32 }).unwrap_err().code,
@@ -3146,8 +3012,7 @@ mod tests {
             relocation: None,
             gap: None,
         };
-        let memory = WorkingMemory::new(1024 * 1024).unwrap();
-        let mut symbols = Symbols::new(1, &memory, &mut || Ok(())).unwrap();
+        let mut symbols = Symbols::new(1, &mut || Ok(())).unwrap();
         let (plain, _) = evaluate(
             operation,
             &node,
@@ -3178,7 +3043,6 @@ mod tests {
         assert_eq!(effects.gap, Some(SemanticGapReason::OpaqueCall));
         assert!(matches!(declared[10], Value::Expr(_)));
         drop(symbols);
-        assert_eq!(memory.used(), 0);
     }
 
     #[test]
@@ -3316,21 +3180,19 @@ mod tests {
             returns: &NoSummaries,
             call_behavior: &UnknownCallBehavior,
         };
-        let memory = WorkingMemory::new(1024 * 1024).unwrap();
         let mut sink = Records::default();
         analyze_with(
             &input,
             &nodes,
             &edges,
             &Isa(ops),
-            &memory,
             &mut || Ok(()),
             &mut sink,
             true,
             None,
             false,
             false,
-            &mut AdmittedVec::new(&memory),
+            &mut Vec::new(),
             edges
                 .iter()
                 .all(|edge| closes_local_edge(edge.target, edge.relation, edge.external)),

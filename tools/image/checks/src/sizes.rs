@@ -97,9 +97,7 @@ pub struct Totals {
 #[serde(deny_unknown_fields)]
 pub struct Resources {
     pub work_units: u64,
-    pub peak_memory_bytes: u64,
     pub work_limit: u64,
-    pub memory_limit_bytes: u64,
     /// Function facts with an incomplete local CFG, including companions.
     /// Operation resource exhaustion returns an error, never a partial result.
     pub partial_functions: usize,
@@ -257,9 +255,7 @@ impl Measurements {
         out.types = types::read(&file)?;
         out.resources = Resources {
             work_units: image.resources.usage.work_units,
-            peak_memory_bytes: image.resources.usage.peak_admitted_bytes,
             work_limit: crate::stack::budget::LIMITS.work_units,
-            memory_limit_bytes: crate::stack::budget::LIMITS.working_memory_bytes,
             partial_functions: image
                 .analysis
                 .functions

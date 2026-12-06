@@ -12,7 +12,6 @@ use oer_tools_analysis_riscv_model::{
 
 const RET: u32 = 0x0000_8067;
 const BUDGET: Budget = Budget {
-    working_memory_mib: 64,
     max_work_units: 1_000_000_000,
 };
 /// `lui a5, 0x20000; li a4, VALUE; sw a4, 0(a5); ret`.
@@ -64,7 +63,7 @@ fn copies_that_store_other_bits_differ_and_equal_ones_show_no_difference() {
         }],
         &[],
         &cited,
-        &BUDGET,
+        BUDGET,
     )
     .unwrap();
     let verdicts: Vec<_> = report
@@ -109,7 +108,7 @@ fn read_selection_compares_flow_instead_of_and_or_shift_instructions() {
             }],
             &[],
             &BTreeMap::new(),
-            &BUDGET,
+            BUDGET,
         )
         .unwrap();
         assert_eq!(report.functions.len(), 1);
@@ -146,7 +145,7 @@ fn rmw_preservation_compares_equally_after_masking_or_shifting() {
         }],
         &[],
         &BTreeMap::new(),
-        &BUDGET,
+        BUDGET,
     )
     .unwrap();
     assert_eq!(report.functions[0].verdict, Verdict::NoDifferenceSeen);
@@ -169,7 +168,7 @@ fn zero_extension_and_shift_selection_compare_equally() {
         }],
         &[],
         &BTreeMap::new(),
-        &BUDGET,
+        BUDGET,
     )
     .unwrap();
     assert_eq!(report.functions[0].verdict, Verdict::NoDifferenceSeen);
@@ -258,7 +257,7 @@ fn each_rom_revision_is_compared_on_its_own() {
         }],
         &[],
         &BTreeMap::new(),
-        &BUDGET,
+        BUDGET,
     )
     .unwrap();
     let verdicts: Vec<_> = report
@@ -348,7 +347,7 @@ fn identical_copies_in_several_libraries_are_no_write_difference() {
         &window(),
         &[],
         &BTreeMap::new(),
-        &BUDGET,
+        BUDGET,
     )
     .unwrap();
     assert_eq!(report.functions[0].verdict, Verdict::SeveralCopies);
@@ -386,7 +385,7 @@ fn a_copy_in_code_the_analysis_skips_is_unknown_not_matched() {
         &window(),
         &[],
         &BTreeMap::new(),
-        &BUDGET,
+        BUDGET,
     )
     .unwrap();
     let verdicts: Vec<_> = report
@@ -416,7 +415,7 @@ fn several_copies_with_one_skipped_leave_that_side_incomplete() {
         &window(),
         &[],
         &BTreeMap::new(),
-        &BUDGET,
+        BUDGET,
     )
     .unwrap();
     assert_eq!(report.functions[0].verdict, Verdict::SeveralCopies);
@@ -431,22 +430,11 @@ fn copies_report_actual_limits_and_keep_repeated_comparisons_separate() {
         #[command(flatten)]
         budget: Budget,
     }
-    let budget = Cli::parse_from([
-        "copies",
-        "--working-memory-mib",
-        "64",
-        "--max-work-units",
-        "1000000000",
-    ])
-    .budget;
+    let budget = Cli::parse_from(["copies", "--max-work-units", "1000000000"]).budget;
     let defaults = Cli::parse_from(["copies"]).budget;
     assert_eq!(
         defaults.max_work_units,
         AnalysisProfile::Copies.limits().work_units
-    );
-    assert_eq!(
-        defaults.working_memory_mib << 20,
-        AnalysisProfile::Copies.limits().working_memory_bytes
     );
     let bytes = object(&[("f", &store(1))]);
     let report = compare(
@@ -460,7 +448,7 @@ fn copies_report_actual_limits_and_keep_repeated_comparisons_separate() {
         }],
         &[],
         &BTreeMap::new(),
-        &budget,
+        budget,
     )
     .unwrap();
     assert_eq!(report.analysis_resources.len(), 2);
@@ -471,20 +459,15 @@ fn copies_report_actual_limits_and_keep_repeated_comparisons_separate() {
             operation.resources.limits.operation,
             OperationLimits {
                 work_units: budget.max_work_units,
-                working_memory_bytes: 64 << 20,
             }
         );
         assert!(operation.resources.usage.work_units > 0);
-        assert!(operation.resources.usage.peak_admitted_bytes > 0);
     }
 }
 
 #[test]
 fn copies_work_exhaustion_returns_an_error_without_a_report() {
-    let budget = Budget {
-        max_work_units: 0,
-        ..BUDGET
-    };
+    let budget = Budget { max_work_units: 0 };
     let bytes = object(&[("f", &store(1))]);
     let error = compare(
         "chip",
@@ -497,7 +480,7 @@ fn copies_work_exhaustion_returns_an_error_without_a_report() {
         }],
         &[],
         &BTreeMap::new(),
-        &budget,
+        budget,
     )
     .unwrap_err();
     assert_eq!(
@@ -524,7 +507,7 @@ fn a_mangled_name_finds_the_comparison_mmio_diff_reports_under_it() {
         }],
         &[],
         &BTreeMap::new(),
-        &BUDGET,
+        BUDGET,
     )
     .unwrap();
     assert_eq!(report.functions.len(), 1);
@@ -577,7 +560,7 @@ fn several_copies_show_the_differences_of_each_copy_s_own_counterpart() {
         &window(),
         &[],
         &BTreeMap::new(),
-        &BUDGET,
+        BUDGET,
     )
     .unwrap();
     let [function] = report.functions.as_slice() else {
@@ -603,7 +586,7 @@ fn a_library_copy_that_differs_is_shown_beside_one_that_does_not() {
         &window(),
         &[],
         &BTreeMap::new(),
-        &BUDGET,
+        BUDGET,
     )
     .unwrap();
     let [function] = report.functions.as_slice() else {
@@ -632,7 +615,7 @@ fn copies_of_an_ambiguous_name_show_every_access_no_copy_of_the_other_side_makes
         &window(),
         &[],
         &BTreeMap::new(),
-        &BUDGET,
+        BUDGET,
     )
     .unwrap();
     let [function] = report.functions.as_slice() else {
@@ -663,7 +646,7 @@ fn copies_compared_with_none_show_no_access_both_sides_make() {
         &window(),
         &[],
         &BTreeMap::new(),
-        &BUDGET,
+        BUDGET,
     )
     .unwrap();
     let [function] = report.functions.as_slice() else {
@@ -714,7 +697,7 @@ fn a_copy_in_an_archive_member_the_analysis_skips_is_unknown() {
         &window(),
         &[],
         &BTreeMap::new(),
-        &BUDGET,
+        BUDGET,
     )
     .unwrap();
     let [function] = report.functions.as_slice() else {

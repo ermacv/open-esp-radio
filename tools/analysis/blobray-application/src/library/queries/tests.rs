@@ -23,7 +23,6 @@ fn object(instruction: u32, size: u64) -> Executable {
 
 #[test]
 fn operation_work_failure_returns_no_resource_marked_report() {
-    let memory = WorkingMemory::new(64 << 20).expect("working memory");
     let mut control = crate::in_process::Limits::new(0);
     let mut emitted = 0;
     let error = register_accesses(
@@ -31,7 +30,6 @@ fn operation_work_failure_returns_no_resource_marked_report() {
         Assumptions::default(),
         &[],
         &oer_tools_analysis_riscv_lift::RiscvDecoder,
-        &memory,
         &mut control,
         &mut |_, _| {
             emitted += 1;
@@ -41,7 +39,6 @@ fn operation_work_failure_returns_no_resource_marked_report() {
     .expect_err("operation work guard");
     assert_eq!(error.code, ErrorCode::ResourceLimited);
     assert_eq!(emitted, 0);
-    assert_eq!(memory.used(), 0);
 }
 
 #[test]
@@ -52,7 +49,6 @@ fn all_three_queries_count_blocked_functions_gaps_and_partial_causes_identically
         object(0x0000_8067, 0),                         // no extent: blocked
         Executable::new(b"unsupported input".to_vec()), // explicit container/object gaps
     ];
-    let memory = WorkingMemory::new(64 << 20).unwrap();
     let symbols = ["missing".into()];
     for call_summaries in [false, true] {
         let assumptions = Assumptions {
@@ -66,7 +62,6 @@ fn all_three_queries_count_blocked_functions_gaps_and_partial_causes_identically
             148,
             Some(1),
             &oer_tools_analysis_riscv_lift::RiscvDecoder,
-            &memory,
             &mut || Ok(()),
             &mut |result, _| {
                 if matches!(
@@ -87,7 +82,6 @@ fn all_three_queries_count_blocked_functions_gaps_and_partial_causes_identically
             assumptions,
             &symbols,
             &oer_tools_analysis_riscv_lift::RiscvDecoder,
-            &memory,
             &mut || Ok(()),
             &mut |result, _| {
                 if matches!(
@@ -108,7 +102,6 @@ fn all_three_queries_count_blocked_functions_gaps_and_partial_causes_identically
             assumptions,
             &symbols,
             &oer_tools_analysis_riscv_lift::RiscvDecoder,
-            &memory,
             &mut || Ok(()),
             &mut |result, _| {
                 if matches!(
@@ -137,6 +130,5 @@ fn all_three_queries_count_blocked_functions_gaps_and_partial_causes_identically
         );
         assert_eq!(arguments.partial_causes.decoding, 1);
         assert_eq!(blocks, [1; 3]);
-        assert_eq!(memory.used(), 0, "operation-local allocations are released");
     }
 }

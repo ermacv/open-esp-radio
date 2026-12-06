@@ -306,19 +306,14 @@ impl Execution<'_, '_> {
         &self,
         entry: State,
         terminal: bool,
-        ledger: &mut Ledger<'_>,
         control: &mut dyn RunControl,
     ) -> Result<Option<Vec<State>>> {
         let mut pending = Vec::new();
-        ledger.push(
-            &mut pending,
-            Pending {
-                at: 0,
-                state: entry,
-                visited: [0; MAX_INSTRUCTIONS / 64],
-            },
-            control,
-        )?;
+        pending.push(Pending {
+            at: 0,
+            state: entry,
+            visited: [0; MAX_INSTRUCTIONS / 64],
+        });
         let mut seeds = Vec::new();
         let mut steps = 0;
         while let Some(mut path) = pending.pop() {
@@ -358,15 +353,11 @@ impl Execution<'_, '_> {
                                     if pending.len() >= MAX_PENDING {
                                         return Ok(None);
                                     }
-                                    ledger.push(
-                                        &mut pending,
-                                        Pending {
-                                            at: target,
-                                            state: path.state.clone(),
-                                            visited: path.visited,
-                                        },
-                                        control,
-                                    )?;
+                                    pending.push(Pending {
+                                        at: target,
+                                        state: path.state.clone(),
+                                        visited: path.visited,
+                                    });
                                 }
                             }
                         }
@@ -389,7 +380,7 @@ impl Execution<'_, '_> {
                                 if seeds.len() >= MAX_SEEDS {
                                     return Ok(None);
                                 }
-                                ledger.push(&mut seeds, seed, control)?;
+                                seeds.push(seed);
                             }
                             path.state.call();
                         } else {
@@ -415,7 +406,7 @@ impl Execution<'_, '_> {
                                 if seeds.len() >= MAX_SEEDS {
                                     return Ok(None);
                                 }
-                                ledger.push(&mut seeds, seed, control)?;
+                                seeds.push(seed);
                             } else if self.self_sites.contains(&operation.pc) {
                                 return Ok(None);
                             }
@@ -442,15 +433,11 @@ impl Execution<'_, '_> {
                                     if pending.len() >= MAX_PENDING {
                                         return Ok(None);
                                     }
-                                    ledger.push(
-                                        &mut pending,
-                                        Pending {
-                                            at: target,
-                                            state: path.state.clone(),
-                                            visited: path.visited,
-                                        },
-                                        control,
-                                    )?;
+                                    pending.push(Pending {
+                                        at: target,
+                                        state: path.state.clone(),
+                                        visited: path.visited,
+                                    });
                                 }
                             }
                             break;
@@ -483,13 +470,12 @@ pub(crate) fn terminal_callees(
     function: &Function,
     transfers: &[Transfer],
     jumps: &[(u32, Vec<u32>)],
-    ledger: &mut Ledger<'_>,
     control: &mut dyn RunControl,
 ) -> Result<bool> {
     let mut self_sites = Vec::new();
     for transfer in transfers {
         if transfer.target == Some(function.address) && transfer.kind == TransferKind::Call {
-            ledger.push(&mut self_sites, transfer.site, control)?;
+            self_sites.push(transfer.site);
         }
     }
     if self_sites.is_empty() {
@@ -514,17 +500,13 @@ pub(crate) fn terminal_callees(
         let Some(raw) = remaining.get(..length) else {
             return Ok(false);
         };
-        ledger.push(
-            &mut operations,
-            Operation {
-                pc: function.address + offset as u32,
-                length: decoded.length,
-                flow: decoded.flow,
-                op: isa.lift(raw),
-                branch: isa.branch(raw),
-            },
-            control,
-        )?;
+        operations.push(Operation {
+            pc: function.address + offset as u32,
+            length: decoded.length,
+            flow: decoded.flow,
+            op: isa.lift(raw),
+            branch: isa.branch(raw),
+        });
         offset += length;
     }
     if operations.is_empty() {
@@ -537,11 +519,11 @@ pub(crate) fn terminal_callees(
         function: function.address,
         self_sites: &self_sites,
     };
-    let Some(seeds) = execution.run(State::entry(), false, ledger, control)? else {
+    let Some(seeds) = execution.run(State::entry(), false, control)? else {
         return Ok(false);
     };
     for seed in seeds {
-        if execution.run(seed, true, ledger, control)?.is_none() {
+        if execution.run(seed, true, control)?.is_none() {
             return Ok(false);
         }
     }

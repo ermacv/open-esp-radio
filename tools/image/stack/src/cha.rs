@@ -4,7 +4,7 @@
 use crate::dwarf::{Entry, Reader, Unit, reference, text};
 use crate::{Fact, Resolutions, TransferKind};
 use oer_tools_analysis_elf::dwarf::gimli;
-use oer_tools_analysis_riscv_model::{Ledger, Result, RunControl};
+use oer_tools_analysis_riscv_model::{Result, RunControl};
 use std::collections::{BTreeMap, BTreeSet};
 
 mod audit;
@@ -151,8 +151,6 @@ impl TypeWalk {
         entry: &Entry<'d>,
         depth: isize,
         offset: usize,
-        keep: &mut Ledger<'_>,
-        scratch: &mut Ledger<'_>,
         control: &mut dyn RunControl,
     ) -> Result<()> {
         let facts = &mut self.facts;
@@ -185,12 +183,7 @@ impl TypeWalk {
             | gimli::DW_TAG_reference_type
             | gimli::DW_TAG_rvalue_reference_type
             | gimli::DW_TAG_class_type => {
-                let name = match name {
-                    Some(name) => Some(keep.string(&name, control)?),
-                    None => None,
-                };
-                keep.insert(
-                    &mut facts.types,
+                facts.types.insert(
                     offset,
                     Type {
                         waker: None,
@@ -204,20 +197,17 @@ impl TypeWalk {
                         named_members: BTreeMap::new(),
                         target: type_of,
                     },
-                    control,
-                )?;
+                );
                 if tag == gimli::DW_TAG_subroutine_type {
-                    keep.insert(
-                        &mut facts.signatures,
+                    facts.signatures.insert(
                         offset,
                         Signature {
                             parameters: Vec::new(),
                             result: type_of,
                         },
-                        control,
-                    )?;
+                    );
                 }
-                scratch.push(&mut state.owners, (depth, offset, tag), control)?;
+                state.owners.push((depth, offset, tag));
             }
             gimli::DW_TAG_member => {
                 let location = match entry.attr_value(gimli::DW_AT_data_member_location) {
@@ -237,7 +227,7 @@ impl TypeWalk {
                     type_of,
                 ) && let Some(owner) = facts.types.get_mut(&owner_id)
                 {
-                    keep.push(&mut owner.members, (location, member), control)?;
+                    owner.members.push((location, member));
                     if let Some((id, place)) = &mut owner.discriminant
                         && *id == offset
                     {
@@ -247,11 +237,10 @@ impl TypeWalk {
                         && variant_owner == owner_id
                         && let Some(variant) = owner.variants.get_mut(index)
                     {
-                        keep.push(&mut variant.members, (location, member), control)?;
+                        variant.members.push((location, member));
                     }
                     if let Some(name) = name {
-                        let name = keep.string(&name, control)?;
-                        keep.insert(&mut owner.named_members, name, location, control)?;
+                        owner.named_members.insert(name, location);
                     }
                 }
             }
@@ -271,21 +260,17 @@ impl TypeWalk {
                     && let Some(record) = facts.types.get_mut(&owner)
                 {
                     let index = record.variants.len();
-                    keep.push(
-                        &mut record.variants,
-                        Variant {
-                            supported: entry.attr_value(gimli::DW_AT_discr_list).is_none()
-                                && entry
-                                    .attr_value(gimli::DW_AT_discr_value)
-                                    .is_none_or(|value| value.udata_value().is_some()),
-                            value: entry
+                    record.variants.push(Variant {
+                        supported: entry.attr_value(gimli::DW_AT_discr_list).is_none()
+                            && entry
                                 .attr_value(gimli::DW_AT_discr_value)
-                                .and_then(|value| value.udata_value()),
-                            members: Vec::new(),
-                        },
-                        control,
-                    )?;
-                    scratch.push(&mut state.variants, (depth, owner, index), control)?;
+                                .is_none_or(|value| value.udata_value().is_some()),
+                        value: entry
+                            .attr_value(gimli::DW_AT_discr_value)
+                            .and_then(|value| value.udata_value()),
+                        members: Vec::new(),
+                    });
+                    state.variants.push((depth, owner, index));
                 }
             }
             gimli::DW_TAG_variable => {
@@ -298,24 +283,17 @@ impl TypeWalk {
                 {
                     // Function-local statics still use the global policy;
                     // local register/stack expressions use optional locations.
-                    facts.add_global(
-                        &expression,
-                        unit.encoding(),
-                        ty,
-                        inside_function,
-                        keep,
-                        control,
-                    )?;
+                    facts.add_global(&expression, unit.encoding(), ty, inside_function, control)?;
                 }
             }
             gimli::DW_TAG_subprogram => {
-                scratch.push(&mut state.owners, (depth, offset, tag), control)?;
+                state.owners.push((depth, offset, tag));
             }
             gimli::DW_TAG_formal_parameter => {
                 if let Some(&(_, owner, gimli::DW_TAG_subroutine_type)) = state.owners.last()
                     && let Some(signature) = facts.signatures.get_mut(&owner)
                 {
-                    keep.push(&mut signature.parameters, type_of, control)?;
+                    signature.parameters.push(type_of);
                 }
             }
             _ => {}
@@ -335,7 +313,6 @@ impl TypeFacts {
     pub(crate) fn static_objects(
         &self,
         name: &str,
-        keep: &mut Ledger<'_>,
         control: &mut dyn RunControl,
     ) -> Result<Vec<u32>> {
         #[allow(clippy::too_many_arguments)]
@@ -346,7 +323,6 @@ impl TypeFacts {
             name: &str,
             depth: usize,
             out: &mut Vec<u64>,
-            keep: &mut Ledger<'_>,
             control: &mut dyn RunControl,
         ) -> Result<()> {
             control.checkpoint(1)?;
@@ -357,7 +333,8 @@ impl TypeFacts {
                 return Ok(());
             };
             if ty.name.as_deref() == Some(name) {
-                return keep.push(out, at, control);
+                out.push(at);
+                return Ok(());
             }
             if ty.tag == gimli::DW_TAG_array_type {
                 if let Some(element) = ty.target
@@ -372,7 +349,6 @@ impl TypeFacts {
                             name,
                             depth + 1,
                             out,
-                            keep,
                             control,
                         )?;
                     }
@@ -383,16 +359,7 @@ impl TypeFacts {
                 return Ok(());
             }
             for &(offset, member) in &ty.members {
-                visit(
-                    facts,
-                    member,
-                    at + offset,
-                    name,
-                    depth + 1,
-                    out,
-                    keep,
-                    control,
-                )?;
+                visit(facts, member, at + offset, name, depth + 1, out, control)?;
             }
             Ok(())
         }
@@ -400,7 +367,7 @@ impl TypeFacts {
         for &(start, bytes, offset, ty) in &self.globals {
             control.checkpoint(1)?;
             let mut offsets = Vec::new();
-            visit(self, ty, 0, name, 0, &mut offsets, keep, control)?;
+            visit(self, ty, 0, name, 0, &mut offsets, control)?;
             for at in offsets {
                 // A piece of a variable holds the bytes from its offset on.
                 let Some(within) = at.checked_sub(offset) else {
@@ -413,7 +380,7 @@ impl TypeFacts {
                     .ok()
                     .and_then(|within| start.checked_add(within))
                 {
-                    keep.push(&mut addresses, address, control)?;
+                    addresses.push(address);
                 }
             }
         }
@@ -430,10 +397,8 @@ impl TypeFacts {
         encoding: gimli::Encoding,
         ty: usize,
         inside_function: bool,
-        keep: &mut Ledger<'_>,
         control: &mut dyn RunControl,
     ) -> Result<()> {
-        let mut scratch = Ledger::new(keep.memory(), control)?;
         let mut operations = (*expression).operations(encoding);
         let mut pending: Option<u32> = None;
         let mut at = 0u64;
@@ -455,7 +420,7 @@ impl TypeFacts {
                 gimli::Operation::Piece { size_in_bits, .. } => {
                     let bytes = size_in_bits / 8;
                     if let Some(address) = pending.take() {
-                        scratch.push(&mut pieces, (address, Some(bytes), at), control)?;
+                        pieces.push((address, Some(bytes), at));
                     }
                     at += bytes;
                 }
@@ -463,13 +428,13 @@ impl TypeFacts {
             }
         }
         if let Some(address) = pending {
-            scratch.push(&mut pieces, (address, None, 0), control)?;
+            pieces.push((address, None, 0));
         }
         if inside_function && !static_location {
             return Ok(());
         }
         for (address, bytes, at) in pieces {
-            keep.push(&mut self.globals, (address, bytes, at, ty), control)?;
+            self.globals.push((address, bytes, at, ty));
         }
         Ok(())
     }
@@ -579,12 +544,10 @@ impl TypeFacts {
 /// field holds. Uses the same audited candidate policy as the local resolver.
 pub fn function_pointer_resolutions(
     audit: &FunctionPointerAudit<'_, '_>,
-    keep: &mut Ledger<'_>,
     control: &mut dyn RunControl,
 ) -> Result<Resolutions> {
     let analysis = audit.analysis;
     let types = audit.types;
-    let mut scratch = Ledger::new(keep.memory(), control)?;
     let mut resolutions = Resolutions::new();
     for facts in analysis.functions.values() {
         if !audit.owns(facts.function.address) {
@@ -605,8 +568,7 @@ pub fn function_pointer_resolutions(
                 continue;
             };
             control.checkpoint(1)?;
-            let targets = audit.candidates(&BTreeSet::from([field]), &mut scratch, control)?;
-            keep.admit(Resolutions::admission(targets.len()), control)?;
+            let targets = audit.candidates(&BTreeSet::from([field]), control)?;
             resolutions.add(transfer.site, Fact::FieldType, targets);
         }
     }
@@ -693,14 +655,7 @@ mod tests {
             };
             let mut facts = TypeFacts::default();
             facts
-                .add_global(
-                    &expression,
-                    encoding,
-                    7,
-                    inside_function,
-                    &mut crate::tests::ledger(),
-                    &mut || Ok(()),
-                )
+                .add_global(&expression, encoding, 7, inside_function, &mut || Ok(()))
                 .unwrap();
             facts.globals
         };

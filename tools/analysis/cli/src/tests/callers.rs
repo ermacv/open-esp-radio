@@ -2,7 +2,7 @@
 use super::support;
 use oer_tools_analysis_blobray_application::in_process::Executable;
 use oer_tools_analysis_blobray_application::references::{StoredScan, Targets};
-use oer_tools_analysis_riscv_model::{Error, ErrorCode, Result, RunControl, WorkingMemory};
+use oer_tools_analysis_riscv_model::{Error, ErrorCode, Result, RunControl};
 use serde_json::{Value, json};
 
 // (name, address, size, ELF type, ELF section).
@@ -381,17 +381,11 @@ fn scanning_cli_never_emits_a_success_document_after_work_exhaustion() {
         true,
     );
     let input = Executable::new(bytes.clone());
-    let memory = WorkingMemory::new(1 << 20).unwrap();
     let mut meter = Work(u64::MAX);
-    let targets = Targets::capture(
-        std::slice::from_ref(&input),
-        &["target".into()],
-        &memory,
-        &mut meter,
-    )
-    .unwrap();
-    let mut scan = StoredScan::new(&memory, &mut meter).unwrap();
-    scan.scan_data(std::slice::from_ref(&input), &targets, &memory, &mut meter)
+    let targets =
+        Targets::capture(std::slice::from_ref(&input), &["target".into()], &mut meter).unwrap();
+    let mut scan = StoredScan::default();
+    scan.scan_data(std::slice::from_ref(&input), &targets, &mut meter)
         .unwrap();
     let budget = (u64::MAX - meter.0 - 1).to_string();
     let output = invoke("callers", &[bytes], &["--max-work-units", &budget]);

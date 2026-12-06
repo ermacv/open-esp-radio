@@ -170,7 +170,6 @@ fn a_waker_scope_ending_before_jalr_is_proved_by_its_exclusive_load() {
         &dwarf,
         &TypeFacts::default(),
         Some(&targets),
-        &mut ledger(),
         &mut || Ok(()),
     )
     .unwrap();
@@ -179,12 +178,7 @@ fn a_waker_scope_ending_before_jalr_is_proved_by_its_exclusive_load() {
         BTreeSet::from([targets[1]])
     );
     assert_eq!(
-        analysis
-            .bound_with(TEXT, &resolutions, &mut crate::tests::ledger(), &mut || Ok(
-                ()
-            ))
-            .unwrap()
-            .bytes,
+        analysis.bound_with(TEXT, &resolutions).unwrap().bytes,
         Some(32)
     );
 }
@@ -202,16 +196,13 @@ fn a_branch_bypassing_the_load_cannot_borrow_its_waker_scope() {
         &dwarf,
         &TypeFacts::default(),
         Some(&targets),
-        &mut ledger(),
         &mut || Ok(()),
     )
     .unwrap();
     assert!(resolutions.get(TEXT + 8).is_none());
     assert!(
         analysis
-            .bound_with(TEXT, &resolutions, &mut crate::tests::ledger(), &mut || Ok(
-                ()
-            ))
+            .bound_with(TEXT, &resolutions)
             .unwrap()
             .bytes
             .is_none()
@@ -226,7 +217,6 @@ fn a_different_vtable_slot_is_not_the_waker_method_the_scope_names() {
         &dwarf,
         &TypeFacts::default(),
         Some(&targets),
-        &mut ledger(),
         &mut || Ok(()),
     )
     .unwrap();
@@ -241,7 +231,6 @@ fn an_adjusted_function_pointer_does_not_inherit_the_producers_scope() {
         &dwarf,
         &TypeFacts::default(),
         Some(&targets),
-        &mut ledger(),
         &mut || Ok(()),
     )
     .unwrap();
@@ -283,7 +272,6 @@ fn a_merged_tail_uses_both_slots_of_the_vtable_without_exposing_ordinary_loads()
         &dwarf,
         &TypeFacts::default(),
         Some(&first),
-        &mut ledger(),
         &mut || Ok(()),
     )
     .unwrap();
@@ -291,12 +279,7 @@ fn a_merged_tail_uses_both_slots_of_the_vtable_without_exposing_ordinary_loads()
     assert_eq!(resolved.facts, BTreeSet::from([Fact::WakerVtables]));
     assert_eq!(resolved.targets, BTreeSet::from([first[1], first[2]]));
     assert_eq!(
-        analysis
-            .bound_with(TEXT, &resolutions, &mut crate::tests::ledger(), &mut || Ok(
-                ()
-            ))
-            .unwrap()
-            .bytes,
+        analysis.bound_with(TEXT, &resolutions).unwrap().bytes,
         Some(32)
     );
 }
@@ -327,7 +310,6 @@ fn another_unresolved_jump_blocks_the_merged_tail_loads() {
         &dwarf,
         &TypeFacts::default(),
         Some(&targets),
-        &mut ledger(),
         &mut || Ok(()),
     )
     .unwrap();
@@ -358,7 +340,6 @@ fn an_unresolved_call_still_requires_a_closed_graph() {
         &dwarf,
         &TypeFacts::default(),
         Some(&targets),
-        &mut ledger(),
         &mut || Ok(()),
     )
     .unwrap();
@@ -384,7 +365,6 @@ fn a_compressed_tail_uses_the_same_target_load_proof() {
         &dwarf,
         &TypeFacts::default(),
         Some(&targets),
-        &mut ledger(),
         &mut || Ok(()),
     )
     .unwrap();
@@ -407,7 +387,6 @@ fn any_selected_slot_inside_the_function_blocks_the_tail() {
                 &dwarf,
                 &TypeFacts::default(),
                 Some(&table),
-                &mut ledger(),
                 &mut || Ok(()),
             )
             .unwrap();
@@ -421,7 +400,6 @@ fn any_selected_slot_inside_the_function_blocks_the_tail() {
         &dwarf,
         &TypeFacts::default(),
         Some(&boundary),
-        &mut ledger(),
         &mut || Ok(()),
     )
     .unwrap();
@@ -451,7 +429,6 @@ fn an_unknown_incoming_producer_keeps_a_tail_unresolved() {
         &dwarf,
         &TypeFacts::default(),
         Some(&targets),
-        &mut ledger(),
         &mut || Ok(()),
     )
     .unwrap();
@@ -504,7 +481,6 @@ fn an_object_call_requires_the_same_relocated_upper_on_every_path() {
             true,
         ),
     ] {
-        let memory = WorkingMemory::new(1024 * 1024).unwrap();
         let target = std::sync::Arc::new(ReferenceTarget {
             binding: 1,
             definition: SymbolDefinition::Undefined,
@@ -534,8 +510,7 @@ fn an_object_call_requires_the_same_relocated_upper_on_every_path() {
                 target: target.clone(),
             })
             .collect();
-        let refs = PreparedReferences::new(&relocations, 1, &RiscvDecoder, &memory, &mut || Ok(()))
-            .unwrap();
+        let refs = PreparedReferences::new(&relocations, 1, &RiscvDecoder, &mut || Ok(())).unwrap();
         let bytes: Vec<u8> = words.into_iter().flat_map(u32::to_le_bytes).collect();
         let mut saved = Saved::default();
         let summary = oer_tools_analysis_riscv_analysis::research(
@@ -555,7 +530,6 @@ fn an_object_call_requires_the_same_relocated_upper_on_every_path() {
                 call_behavior: &Behavior,
             },
             &RiscvDecoder,
-            &memory,
             &mut || Ok(()),
             &mut saved,
             Some(CallAbi::RiscvInteger),
@@ -597,7 +571,6 @@ fn a_noreturn_panic_branch_preserves_the_waker_proof_and_the_callees_stack() {
         &dwarf,
         &TypeFacts::default(),
         Some(&targets),
-        &mut ledger(),
         &mut || Ok(()),
     )
     .unwrap();
@@ -605,11 +578,7 @@ fn a_noreturn_panic_branch_preserves_the_waker_proof_and_the_callees_stack() {
         resolutions.get(TEXT + 8).unwrap().targets,
         BTreeSet::from([targets[1]])
     );
-    let bound = analysis
-        .bound_with(TEXT, &resolutions, &mut crate::tests::ledger(), &mut || {
-            Ok(())
-        })
-        .unwrap();
+    let bound = analysis.bound_with(TEXT, &resolutions).unwrap();
     assert_eq!(bound.bytes, Some(64));
     assert!(bound.path.contains(&(TEXT + 56, 64)), "{bound:?}");
 }
@@ -644,7 +613,6 @@ fn missing_false_or_ambiguous_noreturn_facts_keep_the_continuation() {
             &dwarf,
             &TypeFacts::default(),
             Some(&targets),
-            &mut ledger(),
             &mut || Ok(()),
         )
         .unwrap();
@@ -673,7 +641,6 @@ fn unimp_reachable_around_a_noreturn_call_still_blocks_the_waker_proof() {
         &dwarf,
         &TypeFacts::default(),
         Some(&targets),
-        &mut ledger(),
         &mut || Ok(()),
     )
     .unwrap();
@@ -706,7 +673,6 @@ fn merging_wake_and_wake_by_ref_preserves_both_targets() {
         &dwarf,
         &TypeFacts::default(),
         Some(&targets),
-        &mut ledger(),
         &mut || Ok(()),
     )
     .unwrap();
@@ -750,7 +716,6 @@ fn merged_waker_loads_outside_the_call_scope_use_both_slots_of_the_vtable() {
         &dwarf,
         &TypeFacts::default(),
         Some(&first),
-        &mut ledger(),
         &mut || Ok(()),
     )
     .unwrap();
@@ -784,7 +749,6 @@ fn an_unknown_producer_at_a_waker_merge_keeps_the_call_unresolved() {
         &dwarf,
         &TypeFacts::default(),
         Some(&targets),
-        &mut ledger(),
         &mut || Ok(()),
     )
     .unwrap();
@@ -811,7 +775,6 @@ fn a_proven_auipc_jalr_target_uses_its_noreturn_fact() {
         &dwarf,
         &TypeFacts::default(),
         Some(&targets),
-        &mut ledger(),
         &mut || Ok(()),
     )
     .unwrap();
@@ -820,12 +783,7 @@ fn a_proven_auipc_jalr_target_uses_its_noreturn_fact() {
         BTreeSet::from([targets[1]])
     );
     assert_eq!(
-        analysis
-            .bound_with(TEXT, &resolutions, &mut crate::tests::ledger(), &mut || Ok(
-                ()
-            ))
-            .unwrap()
-            .bytes,
+        analysis.bound_with(TEXT, &resolutions).unwrap().bytes,
         Some(64)
     );
 }
@@ -852,7 +810,6 @@ fn a_path_bypassing_auipc_does_not_prove_the_jalr_target_noreturn() {
         &dwarf,
         &TypeFacts::default(),
         Some(&targets),
-        &mut ledger(),
         &mut || Ok(()),
     )
     .unwrap();
@@ -902,7 +859,6 @@ fn a_jump_table_edge_to_unimp_survives_noreturn_pruning() {
         &dwarf,
         &TypeFacts::default(),
         Some(&[TEXT; 4]),
-        &mut ledger(),
         &mut || Ok(()),
     )
     .unwrap();
@@ -1021,22 +977,14 @@ fn terminal_table_trap_allows_merged_waker_slots_one_and_two() {
     let table = [TEXT + 52, TEXT + 56, TEXT + 60, TEXT + 52];
     with_facts(&elf, |image| {
         for traps in [TrapSemantics::Unknown, TrapSemantics::Terminal] {
-            let analysis = crate::analyze_with_traps(
-                image,
-                &[],
-                &[],
-                &dwarf,
-                traps,
-                &mut ledger(),
-                &mut || Ok(()),
-            )?;
+            let analysis =
+                crate::analyze_with_traps(image, &[], &[], &dwarf, traps, &mut || Ok(()))?;
             let site = TEXT + 20;
             let resolutions = waker_resolutions(
                 &analysis,
                 &dwarf,
                 &TypeFacts::default(),
                 Some(&table),
-                &mut ledger(),
                 &mut || Ok(()),
             )?;
             if traps == TrapSemantics::Terminal {
@@ -1136,26 +1084,16 @@ fn tail_merged_waker_calls_of_two_endings_stay_one_unresolved_site() {
     // The analyzer: the one vtable is found, and still no fact names the
     // merged call's callee.
     let table = census(&elf, &dwarf, &types, &analysis).unwrap().unwrap();
-    let mut resolutions = waker_resolutions(
-        &analysis,
-        &dwarf,
-        &types,
-        Some(&table),
-        &mut ledger(),
-        &mut || Ok(()),
-    )
-    .unwrap();
+    let mut resolutions =
+        waker_resolutions(&analysis, &dwarf, &types, Some(&table), &mut || Ok(())).unwrap();
     let pointers = with_facts(&elf, |image| {
-        let mut keep = ledger();
-        let audit = audit_function_addresses(image, &analysis, &types, &mut keep, &mut || Ok(()))?;
-        crate::function_pointer_resolutions(&audit, &mut keep, &mut || Ok(()))
+        let audit = audit_function_addresses(image, &analysis, &types, &mut || Ok(()))?;
+        crate::function_pointer_resolutions(&audit, &mut || Ok(()))
     })
     .unwrap();
     resolutions.extend(pointers);
     assert!(resolutions.get(site).is_none(), "{resolutions:x?}");
-    let bound = analysis
-        .bound_with(root, &resolutions, &mut ledger(), &mut || Ok(()))
-        .unwrap();
+    let bound = analysis.bound_with(root, &resolutions).unwrap();
     assert_eq!(bound.unresolved, [(site, Reason::LoadedCall)], "{bound:x?}");
     assert_eq!(
         Reason::LoadedCall.to_string(),

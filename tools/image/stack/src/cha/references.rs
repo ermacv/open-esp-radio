@@ -21,7 +21,6 @@ type Visitor<'a> = dyn FnMut(
 /// adapter. Section/offset and symbol identity are retained; names are unused.
 pub(super) fn visit(
     image: &ImageFacts<'_>,
-    memory: &WorkingMemory,
     control: &mut dyn RunControl,
     visitor: &mut Visitor<'_>,
 ) -> Result<()> {
@@ -47,7 +46,6 @@ pub(super) fn visit(
             .iter()
             .any(|use_| use_.role == Role::PcRelativeLow)
         {
-            let mut scratch = Ledger::new(memory, control)?;
             let mut raw = Vec::new();
             for (index, use_) in uses.iter().enumerate().take(end).skip(at) {
                 control.checkpoint(1)?;
@@ -93,10 +91,6 @@ pub(super) fn visit(
                         )
                     }
                 };
-                scratch.admit(
-                    size_of::<ReferenceTarget>() + 2 * size_of::<usize>() + 64,
-                    control,
-                )?;
                 let target = Arc::new(ReferenceTarget {
                     symbol: SymbolId {
                         object: object.clone(),
@@ -113,27 +107,21 @@ pub(super) fn visit(
                     definition,
                     symbol_type: 0,
                 });
-                scratch.push(
-                    &mut raw,
-                    FunctionRelocation {
-                        section: section as u32,
-                        index: index as u64,
-                        offset: use_.relocation.at,
-                        relocation_type: use_.relocation.r_type,
-                        addend: (!use_.relocation.implicit_addend)
-                            .then_some(use_.relocation.addend),
-                        target,
-                    },
-                    control,
-                )?;
+                raw.push(FunctionRelocation {
+                    section: section as u32,
+                    index: index as u64,
+                    offset: use_.relocation.at,
+                    relocation_type: use_.relocation.r_type,
+                    addend: (!use_.relocation.implicit_addend).then_some(use_.relocation.addend),
+                    target,
+                });
             }
             control.checkpoint(
                 (raw.len() as u64)
                     .saturating_mul(u64::from(usize::BITS - raw.len().leading_zeros())),
             )?;
             raw.sort_unstable_by_key(|raw| (raw.offset, raw.index));
-            let references =
-                PreparedReferences::new(&raw, section as u32, &RiscvDecoder, memory, control)?;
+            let references = PreparedReferences::new(&raw, section as u32, &RiscvDecoder, control)?;
             for (index, raw) in references.iter().enumerate() {
                 control.checkpoint(1)?;
                 if oer_tools_analysis_elf::rv32::kind(raw.relocation_type).role

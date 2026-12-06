@@ -14,9 +14,7 @@
 //! library's own, which the working memory does not account.
 use crate::cha::{TypeFacts, TypeWalk};
 use oer_tools_analysis_elf::dwarf::{DebugSections, SliceReader, Symbolizer, gimli};
-use oer_tools_analysis_riscv_model::{
-    CallBehavior, Callee, Error, ErrorCode, Ledger, Result, RunControl,
-};
+use oer_tools_analysis_riscv_model::{CallBehavior, Callee, Error, ErrorCode, Result, RunControl};
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
@@ -163,25 +161,19 @@ pub(crate) fn origin_reference(unit: &Unit<'_>, entry: &Entry<'_>) -> Option<usi
 /// admitted in `keep`, which the caller holds while it keeps them. The
 /// PC-specific local/parameter locations are not read here: they need the
 /// instruction pass's [`LocationQueries`] ([`read_locations`]).
-pub fn read(
-    elf: &Rc<[u8]>,
-    keep: &mut Ledger<'_>,
-    control: &mut dyn RunControl,
-) -> Result<(Dwarf, TypeFacts)> {
-    let memory = keep.memory();
+pub fn read(elf: &Rc<[u8]>, control: &mut dyn RunControl) -> Result<(Dwarf, TypeFacts)> {
     let file = oer_tools_analysis_elf::Elf::parse(elf).map_err(|_| invalid("invalid ELF"))?;
     let sections = DebugSections::load(&file).map_err(|error| invalid(error.to_string()))?;
     let dwarf = sections
         .dwarf()
         .map_err(|error| invalid(error.to_string()))?;
-    let mut scratch = Ledger::new(memory, control)?;
     let mut returns = Returns::default();
     let mut copies = Copies::default();
     let mut types = TypeWalk::default();
     let mut units = dwarf.units();
     while let Some(header) = units.next().map_err(dwarf_error)? {
         let unit = dwarf.unit(header).map_err(dwarf_error)?;
-        returns.begin_unit(&mut scratch, control)?;
+        returns.begin_unit();
         types.begin_unit();
         let mut entries = unit.entries();
         while let Some(entry) = entries.next_dfs().map_err(dwarf_error)? {
@@ -194,22 +186,13 @@ pub fn read(
                 continue;
             };
             let depth = entry.depth();
-            returns.entry(&dwarf, &unit, entry, depth, offset, &mut scratch, control)?;
-            copies.entry(&dwarf, &unit, entry, offset, keep, &mut scratch, control)?;
-            types.entry(
-                &dwarf,
-                &unit,
-                entry,
-                depth,
-                offset,
-                keep,
-                &mut scratch,
-                control,
-            )?;
+            returns.entry(&dwarf, &unit, entry, depth, offset)?;
+            copies.entry(&dwarf, &unit, entry, offset)?;
+            types.entry(&dwarf, &unit, entry, depth, offset, control)?;
         }
     }
     copies.resolve_origins(control)?;
-    let marked = returns.marked(crate::TASK_POLL_MARK, keep, control)?;
+    let marked = returns.marked(crate::TASK_POLL_MARK, control)?;
     let mut types = types.finish();
     for &id in &returns.types {
         control.checkpoint(1)?;
@@ -225,8 +208,7 @@ pub fn read(
         copies: copies.copies,
         marked,
     };
-    returns.finish(&mut out, keep, control)?;
-    drop(scratch);
+    returns.finish(&mut out, control)?;
     Ok((out, types))
 }
 
@@ -239,7 +221,6 @@ pub fn read(
 pub fn read_locations(
     types: &mut TypeFacts,
     queries: &LocationQueries,
-    keep: &mut Ledger<'_>,
     control: &mut dyn RunControl,
 ) -> Result<()> {
     if types.locations.is_some() {
@@ -252,7 +233,6 @@ pub fn read_locations(
         .source
         .clone()
         .ok_or_else(|| Error::new(ErrorCode::Incompatible, "type facts have no source ELF"))?;
-    let memory = keep.memory();
     let file = oer_tools_analysis_elf::Elf::parse(&elf).map_err(|_| invalid("invalid ELF"))?;
     let sections = DebugSections::load(&file).map_err(|error| invalid(error.to_string()))?;
     let dwarf = sections
@@ -262,7 +242,7 @@ pub fn read_locations(
     let mut units = dwarf.units();
     while let Some(header) = units.next().map_err(dwarf_error)? {
         let unit = dwarf.unit(header).map_err(dwarf_error)?;
-        let mut walk = LocationWalk::new(&mut locations, queries, memory, control)?;
+        let mut walk = LocationWalk::new(&mut locations, queries);
         let mut entries = unit.entries();
         while let Some(entry) = entries.next_dfs().map_err(dwarf_error)? {
             control.checkpoint(1)?;
@@ -273,7 +253,7 @@ pub fn read_locations(
             else {
                 continue;
             };
-            walk.entry(&dwarf, &unit, entry, offset, keep, control)?;
+            walk.entry(&dwarf, &unit, entry, offset, control)?;
         }
     }
     types.locations = Some(locations);
@@ -329,10 +309,10 @@ struct Returns<'d> {
 }
 
 impl<'d> Returns<'d> {
-    fn begin_unit(&mut self, scratch: &mut Ledger<'_>, control: &mut dyn RunControl) -> Result<()> {
+    fn begin_unit(&mut self) {
         self.scope.clear();
         self.enclosing.clear();
-        scratch.push(&mut self.typed_units, false, control)
+        self.typed_units.push(false);
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -343,8 +323,6 @@ impl<'d> Returns<'d> {
         entry: &Entry<'d>,
         depth: isize,
         offset: usize,
-        scratch: &mut Ledger<'_>,
-        control: &mut dyn RunControl,
     ) -> Result<()> {
         self.scope.retain(|(at, _)| *at < depth);
         self.enclosing.retain(|(at, _)| *at < depth);
@@ -379,12 +357,12 @@ impl<'d> Returns<'d> {
                 .and_then(|value| bytes(dwarf, unit, value))
             {
                 let parent = self.scope.last().map(|&(_, parent)| parent);
-                scratch.insert(&mut self.nodes, offset, (parent, name), control)?;
+                self.nodes.insert(offset, (parent, name));
                 if tag != gimli::DW_TAG_namespace {
-                    scratch.push(&mut self.types, offset, control)?;
+                    self.types.push(offset);
                 }
                 // Nested types live in the type's scope.
-                scratch.push(&mut self.scope, (depth, offset), control)?;
+                self.scope.push((depth, offset));
             }
         } else if tag == gimli::DW_TAG_subprogram {
             let returns = entry
@@ -408,8 +386,8 @@ impl<'d> Returns<'d> {
                 unit: unit_index,
                 marked: false,
             };
-            scratch.insert(&mut self.subprograms, offset, subprogram, control)?;
-            scratch.push(&mut self.enclosing, (depth, offset), control)?;
+            self.subprograms.insert(offset, subprogram);
+            self.enclosing.push((depth, offset));
             let Some(gimli::AttributeValue::Addr(low)) = entry.attr_value(gimli::DW_AT_low_pc)
             else {
                 return Ok(());
@@ -417,7 +395,7 @@ impl<'d> Returns<'d> {
             let Ok(low) = u32::try_from(low) else {
                 return Ok(());
             };
-            scratch.push(&mut self.concrete, (low, offset), control)?;
+            self.concrete.push((low, offset));
         } else if tag == gimli::DW_TAG_formal_parameter {
             // Only a subprogram's own parameter: one of an inlined copy
             // names its origin's and is no new fact.
@@ -427,7 +405,7 @@ impl<'d> Returns<'d> {
                     .attr_value(gimli::DW_AT_type)
                     .and_then(|value| reference(unit, value))
             {
-                scratch.push(&mut self.parameters, (subprogram, parameter), control)?;
+                self.parameters.push((subprogram, parameter));
             }
         } else if tag == gimli::DW_TAG_inlined_subroutine
             && let Some(origin) = origin_reference(unit, entry)
@@ -442,7 +420,7 @@ impl<'d> Returns<'d> {
             if let Some(start) = start
                 && let Ok(start) = u32::try_from(start)
             {
-                scratch.push(&mut self.inlined, (start, origin), control)?;
+                self.inlined.push((start, origin));
             }
         }
         Ok(())
@@ -450,12 +428,7 @@ impl<'d> Returns<'d> {
 
     /// The copies of the subprograms a parameter of the type named `mark`
     /// marks, directly or along their origin chains.
-    fn marked(
-        &mut self,
-        mark: &str,
-        keep: &mut Ledger<'_>,
-        control: &mut dyn RunControl,
-    ) -> Result<Marked> {
+    fn marked(&mut self, mark: &str, control: &mut dyn RunControl) -> Result<Marked> {
         for &(subprogram, parameter) in &self.parameters {
             control.checkpoint(1)?;
             if self.types.binary_search(&parameter).is_ok()
@@ -468,13 +441,11 @@ impl<'d> Returns<'d> {
         let mut marked = Marked::default();
         for &(low, offset) in &self.concrete {
             if self.chain_marked(offset, control)? && !marked.out_of_line.contains(&low) {
-                keep.admit(size_of::<u32>(), control)?;
                 marked.out_of_line.insert(low);
             }
         }
         for &(start, origin) in &self.inlined {
             if self.chain_marked(origin, control)? && !marked.inlined.contains(&start) {
-                keep.admit(size_of::<u32>(), control)?;
                 marked.inlined.insert(start);
             }
         }
@@ -517,12 +488,7 @@ impl<'d> Returns<'d> {
     /// What the subprogram entry at `offset` returns: the first return type
     /// along its origin chain, or nothing where the chain ends in a typed
     /// unit without one.
-    fn resolve(
-        &self,
-        offset: usize,
-        keep: &mut Ledger<'_>,
-        control: &mut dyn RunControl,
-    ) -> Result<Return> {
+    fn resolve(&self, offset: usize, control: &mut dyn RunControl) -> Result<Return> {
         let mut at = offset;
         // Stop at a reference to no subprogram, a broken link or a cycle.
         for _ in 0..=self.subprograms.len() {
@@ -532,7 +498,7 @@ impl<'d> Returns<'d> {
             };
             if let Some(returns) = subprogram.returns {
                 let name = if self.types.binary_search(&returns).is_ok() {
-                    keep.string(&self.qualified(returns), control)?
+                    self.qualified(returns)
                 } else {
                     String::new()
                 };
@@ -574,23 +540,18 @@ impl<'d> Returns<'d> {
         Ok(false)
     }
 
-    fn finish(
-        self,
-        out: &mut Dwarf,
-        keep: &mut Ledger<'_>,
-        control: &mut dyn RunControl,
-    ) -> Result<()> {
+    fn finish(self, out: &mut Dwarf, control: &mut dyn RunControl) -> Result<()> {
         for &(low, offset) in &self.concrete {
             let proof = self.resolve_noreturn(offset, control)?;
             let proof = proof && out.noreturn.get(&low).copied().unwrap_or(true);
-            keep.insert(&mut out.noreturn, low, proof, control)?;
-            let returned = self.resolve(offset, keep, control)?;
+            out.noreturn.insert(low, proof);
+            let returned = self.resolve(offset, control)?;
             // Descriptions of one entry that disagree say nothing.
             let returned = match out.returns.get(&low) {
                 Some(earlier) if *earlier != returned => Return::Unknown,
                 _ => returned,
             };
-            keep.insert(&mut out.returns, low, returned, control)?;
+            out.returns.insert(low, returned);
         }
         Ok(())
     }
@@ -620,9 +581,6 @@ impl Copies {
         unit: &Unit<'d>,
         entry: &Entry<'d>,
         offset: usize,
-        keep: &mut Ledger<'_>,
-        scratch: &mut Ledger<'_>,
-        control: &mut dyn RunControl,
     ) -> Result<()> {
         let tag = entry.tag();
         if tag != gimli::DW_TAG_subprogram && tag != gimli::DW_TAG_inlined_subroutine {
@@ -631,12 +589,12 @@ impl Copies {
         if let Some(value) = entry.attr_value(gimli::DW_AT_linkage_name)
             && let Some(linkage) = text(dwarf, unit, value)
         {
-            let path = keep.string(&plain(&oer_tools_analysis_elf::demangle(&linkage)), control)?;
-            keep.insert(&mut self.paths, offset, path, control)?;
+            let path = plain(&oer_tools_analysis_elf::demangle(&linkage));
+            self.paths.insert(offset, path);
         }
         // A copy names its subprogram by origin, or is one itself.
         let origin = if let Some(origin) = origin_reference(unit, entry) {
-            scratch.insert(&mut self.origins, offset, origin, control)?;
+            self.origins.insert(offset, origin);
             origin
         } else {
             offset
@@ -652,7 +610,7 @@ impl Copies {
             && start != 0
             && let Ok(start) = u32::try_from(start)
         {
-            keep.push(&mut self.copies, (start, origin), control)?;
+            self.copies.push((start, origin));
         }
         Ok(())
     }

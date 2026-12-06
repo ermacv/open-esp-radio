@@ -19,7 +19,7 @@ Which crate may depend on which, the `oer-riscv-*` crates of the
 of [Blobray's architecture](../../../blobray-docs/design/architecture.md#crates-and-modules).
 
 Every operation is a function call over `oer_tools_analysis_blobray_application::in_process::Executable`
-values, a `WorkingMemory` and a `RunControl`; the
+values and a `RunControl`; the
 [contracts](../../../blobray-docs/design/contracts.md#operations-in-process) list them.
 Libraries do not discover executables, install signal handlers or change
 process-global state. The host supplies the decoder.
@@ -97,7 +97,7 @@ the names of a `--signatures` file are a dictionary, not a query.
 | 1 | The request cannot be answered as asked | `invalid-request`, `not-found`, `incompatible`, `unavailable`, `needs-extent`, `conflict` |
 | 2 | The command line does not parse | (clap) |
 | 3 | An input is not what it claims, or the file system failed | `integrity`, `io`, `disk-full` |
-| 4 | The work units or the working memory are spent | `resource-limited`, `local-budget-exceeded` |
+| 4 | The work units are spent | `resource-limited`, `local-budget-exceeded` |
 | 70 | The tool's own invariant broke | `invariant` |
 
 `--width` takes 1, 2 or 4, the widths of a load or store, and
@@ -113,7 +113,7 @@ Tests use synthetic binaries.
 Every CLI analysis document carries `analysis_resources` from the shared RV32
 model: the `blobray-cli` profile, effective operation limits (including CLI
 overrides), local-budget formulas, the value-alternative capacity, charged work,
-peak admitted bytes, typed-limit event counts, distinct affected functions and
+typed-limit event counts, distinct affected functions and
 output records carrying a limit reason. `events_by_reason` also separates those
 three counts per reason. Filtering changes output counts, not analysis events.
 `unaccounted` lists limits without typed local provenance. An operation failure

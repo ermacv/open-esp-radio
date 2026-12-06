@@ -16,7 +16,7 @@ use crate::in_process::Executable;
 use crate::*;
 use oer_tools_analysis_elf::{SymbolKind, classify as elf};
 use oer_tools_analysis_function_identity::correspond::{
-    Correspondence, Cost, Fingerprinted, Member, Names, Outcome as CorrespondenceOutcome, Policy,
+    Correspondence, Fingerprinted, Member, Names, Outcome as CorrespondenceOutcome, Policy,
     correlate,
 };
 use oer_tools_analysis_function_identity::fingerprint::Function;
@@ -190,15 +190,10 @@ impl Symbols {
 
 /// The sized symbols each static executable among `inputs` defines; none
 /// for a relocatable input, whose addresses are relocations, not words.
-fn symbols<'m>(
-    inputs: &[Executable],
-    memory: &'m WorkingMemory,
-    control: &mut dyn RunControl,
-    admitted: &mut Vec<MemoryReservation<'m>>,
-) -> Result<Vec<Symbols>> {
+fn symbols(inputs: &[Executable], control: &mut dyn RunControl) -> Result<Vec<Symbols>> {
     let mut out = Vec::new();
     for input in inputs {
-        let inventory = crate::captured::inventory(input, memory, control)?;
+        let inventory = crate::captured::inventory(input, control)?;
         let mut symbols = Symbols::default();
         for object in &inventory.objects {
             let Some(elf) = object
@@ -222,12 +217,7 @@ fn symbols<'m>(
                     continue;
                 }
                 let name = stable_name(symbol.name.as_deref());
-                admit(
-                    memory,
-                    admitted,
-                    name.len() + size_of::<(u64, u64, String)>(),
-                    control,
-                )?;
+                control.checkpoint(1)?;
                 symbols
                     .0
                     .push((symbol.value, symbol.value + symbol.size, name));
@@ -276,40 +266,15 @@ struct Identities {
     fingerprints: BTreeMap<(u64, ObjectId, u64), Function>,
 }
 
-/// The bytes a fingerprint holds.
-fn fingerprint_bytes(function: &Function) -> usize {
-    [
-        size_of::<Function>(),
-        function.member.len(),
-        function.name.len(),
-        function.code.len(),
-        function.named.len(),
-        function.tokens.len().saturating_mul(size_of::<u64>()),
-    ]
-    .into_iter()
-    .chain(
-        function
-            .calls
-            .iter()
-            .map(|call| call.len().saturating_add(size_of::<String>())),
-    )
-    .fold(0, usize::saturating_add)
-}
-
 /// The identities of every object of `inputs`: a member's bytes are read
 /// once, under `memory`, to fingerprint its functions. A member that holds
 /// no bytes or no ELF has no fingerprint; the analysis reports its gap.
-fn identities<'m>(
-    inputs: &[Executable],
-    memory: &'m WorkingMemory,
-    control: &mut dyn RunControl,
-    admitted: &mut Vec<MemoryReservation<'m>>,
-) -> Result<Identities> {
+fn identities(inputs: &[Executable], control: &mut dyn RunControl) -> Result<Identities> {
     let mut identities = Identities::default();
     for (input, executable) in inputs.iter().enumerate() {
         let input = u64::try_from(input)
             .map_err(|_| Error::new(ErrorCode::ResourceLimited, "too many inputs"))?;
-        crate::captured::visit_members(executable, memory, control, &mut |member, c| {
+        crate::captured::visit_members(executable, control, &mut |member, c| {
             let name = String::from_utf8_lossy(member.name.unwrap_or_default());
             let Ok(source) = member.bytes else {
                 return Ok(());
@@ -317,7 +282,6 @@ fn identities<'m>(
             let length = usize::try_from(source.len())
                 .map_err(|_| Error::new(ErrorCode::ResourceLimited, "member size overflow"))?;
             // The copy is released when the member's functions are read.
-            let _copy = memory.reserve(source.len(), c.position())?;
             let mut bytes = vec![0; length];
             source.read_at(0, &mut bytes, c)?;
             let Ok(object) = oer_tools_analysis_elf::Elf::parse(&bytes) else {
@@ -332,7 +296,7 @@ fn identities<'m>(
             for code in &codes {
                 c.checkpoint(u64::try_from(code.bytes.len()).unwrap_or(u64::MAX))?;
                 let function = Function::of(code);
-                admit(memory, admitted, fingerprint_bytes(&function), c)?;
+                c.checkpoint(1)?;
                 let symbol = u64::try_from(code.symbol)
                     .map_err(|_| Error::new(ErrorCode::Integrity, "symbol index overflow"))?;
                 identities
@@ -347,12 +311,10 @@ fn identities<'m>(
 
 /// The entry of `function`, defined in the archive member named `member`,
 /// among `functions`, made at its first visit.
-fn found<'f, 'm>(
+fn found<'f>(
     functions: &'f mut BTreeMap<(u64, SymbolId), Found>,
     member: Option<&[u8]>,
     function: &LibraryFunction,
-    memory: &'m WorkingMemory,
-    admitted: &mut Vec<MemoryReservation<'m>>,
     c: &mut dyn RunControl,
 ) -> Result<&'f mut Found> {
     use std::collections::btree_map::Entry;
@@ -362,14 +324,7 @@ fn found<'f, 'm>(
             let name =
                 String::from_utf8_lossy(function.name.as_deref().unwrap_or_default()).into_owned();
             let member = String::from_utf8_lossy(member.unwrap_or_default()).into_owned();
-            admit(
-                memory,
-                admitted,
-                name.len()
-                    .saturating_add(member.len())
-                    .saturating_add(size_of::<Found>()),
-                c,
-            )?;
+            c.checkpoint(1)?;
             Ok(entry.insert(Found {
                 function: MmioFunction {
                     input: function.input,
@@ -387,53 +342,37 @@ fn found<'f, 'm>(
 /// and why code was not analyzed. A build with no analyzed function is an
 /// error: nothing of its behavior is known.
 #[allow(clippy::too_many_arguments)]
-fn collect<'m>(
+fn collect(
     build: &str,
     inputs: &[Executable],
     assumptions: crate::library::Assumptions<'_>,
     ranges: &[ImageRegion],
     decoder: &dyn FunctionSemantics,
-    memory: &'m WorkingMemory,
     control: &mut dyn RunControl,
-    admitted: &mut Vec<MemoryReservation<'m>>,
 ) -> Result<Collected> {
-    let symbols = symbols(inputs, memory, control, admitted)?;
-    let mut identities = identities(inputs, memory, control, admitted)?;
-    let callees = crate::registers::Callees::capture(inputs, memory, control)?;
+    let symbols = symbols(inputs, control)?;
+    let mut identities = identities(inputs, control)?;
+    let callees = crate::registers::Callees::capture(inputs, control)?;
     // Every function the analysis visits, by input and symbol.
     let mut functions: BTreeMap<(u64, SymbolId), Found> = BTreeMap::new();
     let mut blocked = 0;
     let mut gaps = Vec::new();
     let mut limited = AnalysisLimited::default();
-    crate::library::analyze_library(
-        inputs,
-        assumptions,
-        decoder,
-        memory,
-        control,
-        &mut |outcome, c| match outcome {
+    crate::library::analyze_library(inputs, assumptions, decoder, control, &mut |outcome, c| {
+        match outcome {
             crate::library::LibraryOutcome::Analyzed(analyzed) => {
                 let mut function_limits = analyzed.limits.clone();
-                let entry = &mut found(
-                    &mut functions,
-                    analyzed.member,
-                    analyzed.function,
-                    memory,
-                    admitted,
-                    c,
-                )?
-                .accesses;
+                let entry =
+                    &mut found(&mut functions, analyzed.member, analyzed.function, c)?.accesses;
                 entry.analyzed = true;
                 entry.incomplete |= !analyzed.complete();
                 c.phase(RunPhase::AnalyzeValues)?;
                 let facts = oer_tools_analysis_blobray_analysis::navigation::Facts::new(
                     analyzed.records,
-                    memory,
                     c,
                 )?;
                 let mut flow = crate::registers::ReadObservations::new(
                     &facts,
-                    memory,
                     decoder,
                     ranges,
                     assumptions.abi,
@@ -443,44 +382,37 @@ fn collect<'m>(
                     &[],
                     assumptions.symbolic_stores,
                 );
-                crate::registers::observe(
-                    analyzed.records,
-                    &facts,
-                    memory,
-                    ranges,
-                    c,
-                    &mut |mut o, c| {
-                        // Unlocated candidates only contribute to the unresolved
-                        // count. Their provenance never enters a comparison.
-                        let stored = if o.address.is_some() || o.indexed.is_some() {
-                            flow.stored(&o, c)?
-                        } else {
-                            None
-                        };
-                        let reads = if o.address.is_some() || o.indexed.is_some() {
-                            flow.reads(o.fact, c)?
-                        } else {
-                            None
-                        };
-                        if let FunctionRecord::MemoryAccess { width, .. } = o.fact {
-                            o.mask = o.mask.or_else(|| {
-                                stored.as_deref().and_then(|stored| {
-                                    oer_tools_analysis_blobray_analysis::registers::write_mask(
-                                        *width, stored,
-                                    )
-                                })
-                            });
-                        }
-                        let input = &symbols[analyzed.function.input as usize];
-                        if let Some(access) =
-                            access(o, stored, reads, ranges, input, &mut entry.unresolved)
-                        {
-                            admit(memory, admitted, access_bytes(&access), c)?;
-                            entry.accesses.push(access);
-                        }
-                        Ok(())
-                    },
-                )?;
+                crate::registers::observe(analyzed.records, &facts, ranges, c, &mut |mut o, c| {
+                    // Unlocated candidates only contribute to the unresolved
+                    // count. Their provenance never enters a comparison.
+                    let stored = if o.address.is_some() || o.indexed.is_some() {
+                        flow.stored(&o, c)?
+                    } else {
+                        None
+                    };
+                    let reads = if o.address.is_some() || o.indexed.is_some() {
+                        flow.reads(o.fact, c)?
+                    } else {
+                        None
+                    };
+                    if let FunctionRecord::MemoryAccess { width, .. } = o.fact {
+                        o.mask = o.mask.or_else(|| {
+                            stored.as_deref().and_then(|stored| {
+                                oer_tools_analysis_blobray_analysis::registers::write_mask(
+                                    *width, stored,
+                                )
+                            })
+                        });
+                    }
+                    let input = &symbols[analyzed.function.input as usize];
+                    if let Some(access) =
+                        access(o, stored, reads, ranges, input, &mut entry.unresolved)
+                    {
+                        c.checkpoint(1)?;
+                        entry.accesses.push(access);
+                    }
+                    Ok(())
+                })?;
                 for exhausted in flow.local_budget_exhaustion() {
                     if exhausted {
                         function_limits.event(LimitReason::LocalBudget(LocalBudgetScope::ReadFlow));
@@ -493,9 +425,7 @@ fn collect<'m>(
                 function, member, ..
             } => {
                 blocked += 1;
-                found(&mut functions, member, function, memory, admitted, c)?
-                    .accesses
-                    .blocked = true;
+                found(&mut functions, member, function, c)?.accesses.blocked = true;
                 Ok(())
             }
             crate::library::LibraryOutcome::Gap {
@@ -503,7 +433,7 @@ fn collect<'m>(
                 object,
                 reason,
             } => {
-                admit(memory, admitted, reason.len() + size_of::<MmioGap>(), c)?;
+                c.checkpoint(1)?;
                 gaps.push(MmioGap {
                     input,
                     object: object.cloned(),
@@ -511,8 +441,8 @@ fn collect<'m>(
                 });
                 Ok(())
             }
-        },
-    )?;
+        }
+    })?;
     if !functions
         .values()
         .any(|function| function.accesses.analyzed)
@@ -571,39 +501,10 @@ fn collect<'m>(
     })
 }
 
-/// The bytes one access holds: itself, its stored runs and the names of
-/// the symbols they store.
-fn access_bytes(access: &MmioAccess) -> usize {
-    size_of::<MmioAccess>()
-        + access.stored.len() * size_of::<MmioStoredBits>()
-        + access
-            .stored
-            .iter()
-            .map(|run| match &run.source {
-                MmioStoredSource::Constant {
-                    symbol: Some(symbol),
-                    ..
-                } => symbol.name.len(),
-                _ => 0,
-            })
-            .sum::<usize>()
-}
-
 /// Charge sorting `count` items: about `count · log2 count` comparisons.
 fn charge_sort(count: usize, c: &mut dyn RunControl) -> Result<()> {
     let log = usize::BITS - count.max(1).leading_zeros();
     c.checkpoint((count as u64).saturating_mul(u64::from(log)))
-}
-
-fn admit<'m>(
-    memory: &'m WorkingMemory,
-    admitted: &mut Vec<MemoryReservation<'m>>,
-    bytes: usize,
-    c: &mut dyn RunControl,
-) -> Result<()> {
-    c.checkpoint(1)?;
-    admitted.push(memory.reserve(bytes as u64, c.position())?);
-    Ok(())
 }
 
 /// `access` with every stored constant reduced by `reduce`.
@@ -629,30 +530,21 @@ fn keyed(
 
 /// Mark the unmatched accesses of `old` and `new` that equal ones of the
 /// other side under `key`, as multisets.
-/// The keys of each side's unmatched accesses, which it builds, admits in
-/// `memory` and charges to `c`, are released when it returns.
+/// The keys of each side's unmatched accesses, which it builds and charges
+/// to `c`, are released when it returns.
 fn pair(
     old: &[MmioAccess],
     new: &[MmioAccess],
     matched: &mut [Vec<bool>; 2],
     key: &dyn Fn(&MmioAccess) -> MmioAccess,
-    memory: &WorkingMemory,
     c: &mut dyn RunControl,
 ) -> Result<()> {
-    let mut keys = Vec::new();
-    let mut open = |accesses: &[MmioAccess],
-                    done: &[bool],
-                    c: &mut dyn RunControl|
+    let open = |accesses: &[MmioAccess],
+                done: &[bool],
+                c: &mut dyn RunControl|
      -> Result<Vec<(MmioAccess, usize)>> {
         let open = done.iter().filter(|done| !**done).count();
-        let bytes = open * size_of::<(MmioAccess, usize)>()
-            + accesses
-                .iter()
-                .zip(done)
-                .filter(|(_, done)| !**done)
-                .map(|(access, _)| access_bytes(access))
-                .sum::<usize>();
-        admit(memory, &mut keys, bytes, c)?;
+        c.checkpoint(1)?;
         let mut pending = Vec::with_capacity(open);
         for (i, access) in accesses.iter().enumerate() {
             if !done[i] {
@@ -687,38 +579,34 @@ fn pair(
 /// object moved between the builds), then the same stored value whatever
 /// symbol it lands in. Matching by symbol before value keeps a value that
 /// one moved object took over from another from stealing either's pair.
-/// What it returns is admitted in `admitted`.
-fn unmatched<'m>(
+fn unmatched(
     old: &[MmioAccess],
     new: &[MmioAccess],
-    memory: &'m WorkingMemory,
-    admitted: &mut Vec<MemoryReservation<'m>>,
     c: &mut dyn RunControl,
 ) -> Result<(Vec<MmioAccess>, Vec<MmioAccess>)> {
-    let _matched = memory.reserve((old.len() + new.len()) as u64, c.position())?;
     let mut matched = [vec![false; old.len()], vec![false; new.len()]];
-    pair(old, new, &mut matched, &|access| access.clone(), memory, c)?;
+    pair(old, new, &mut matched, &|access| access.clone(), c)?;
     let by_symbol = |access: &MmioAccess| {
         keyed(access, |value, symbol| MmioStoredSource::Constant {
             value: if symbol.is_some() { 0 } else { value },
             symbol: symbol.clone(),
         })
     };
-    pair(old, new, &mut matched, &by_symbol, memory, c)?;
+    pair(old, new, &mut matched, &by_symbol, c)?;
     let by_value = |access: &MmioAccess| {
         keyed(access, |value, _| MmioStoredSource::Constant {
             value,
             symbol: None,
         })
     };
-    pair(old, new, &mut matched, &by_value, memory, c)?;
-    let mut rest = |accesses: &[MmioAccess],
-                    done: &[bool],
-                    c: &mut dyn RunControl|
+    pair(old, new, &mut matched, &by_value, c)?;
+    let rest = |accesses: &[MmioAccess],
+                done: &[bool],
+                c: &mut dyn RunControl|
      -> Result<Vec<MmioAccess>> {
         let mut out = Vec::new();
         for (access, _) in accesses.iter().zip(done).filter(|(_, done)| !**done) {
-            admit(memory, admitted, access_bytes(access), c)?;
+            c.checkpoint(1)?;
             out.push(access.clone());
         }
         Ok(out)
@@ -744,21 +632,14 @@ enum Outcome {
     Same,
 }
 
-/// The outcome of `old` against `new`; what it returns is admitted in
-/// `admitted`.
-fn outcome<'m>(
-    old: &Accesses,
-    new: &Accesses,
-    memory: &'m WorkingMemory,
-    admitted: &mut Vec<MemoryReservation<'m>>,
-    control: &mut dyn RunControl,
-) -> Result<Outcome> {
+/// The outcome of `old` against `new`.
+fn outcome(old: &Accesses, new: &Accesses, control: &mut dyn RunControl) -> Result<Outcome> {
     control.checkpoint(1)?;
     let state = [old.state(), new.state()];
     // A blocked function's accesses are unknown: only its state compares.
     let compared = !state.contains(&MmioFunctionState::Blocked);
     let (removed, added) = if compared {
-        unmatched(&old.accesses, &new.accesses, memory, admitted, control)?
+        unmatched(&old.accesses, &new.accesses, control)?
     } else {
         (Vec::new(), Vec::new())
     };
@@ -792,81 +673,19 @@ fn outcome<'m>(
     )
 }
 
-/// The bytes one entry of a map or set of the correspondence holds beside
-/// its key and value: the tree's node share or the hash table's control
-/// byte and spare capacity, rounded up.
-const TABLE_ENTRY: usize = 48;
-
-/// The bytes the correspondence of `functions` holds while it runs, per
-/// function:
-///
-/// - its name and code as the candidate keys (a copy of each), its
-///   demangled name in the demangled step's table and in the candidate keys
-///   (a copy each), the three keys' entries and the list of places under
-///   each;
-/// - per token, its shingle and its count, each in a hash table: a word and
-///   a pair of words with their tables' entries;
-/// - per call, the relation in both directions of the call tables;
-/// - its place in each of the tables that key or hold it: the unique
-///   names, the unique names in their members, the pairs, the paired
-///   places, the best scores in both directions and the neighbourhood's
-///   three tables, each an entry of a place and a pair at most.
-///
-/// The candidate sets and the answers are admitted by the correspondence
-/// itself as they grow (`Cost::Bytes`).
-fn correspondence_bytes(functions: &[Identified]) -> usize {
-    const PLACES: usize = 9;
-    let entry = |held: usize| held.saturating_add(TABLE_ENTRY);
-    functions
-        .iter()
-        .map(|Identified { fingerprint, .. }| fingerprint)
-        .map(|function| {
-            let names = function
-                .name
-                .len()
-                .saturating_mul(3)
-                .saturating_add(function.code.len())
-                .saturating_add(entry(size_of::<(u8, String, Vec<usize>)>()).saturating_mul(3));
-            let tokens = function.tokens.len().saturating_mul(
-                entry(size_of::<u64>()).saturating_add(entry(size_of::<(u64, usize)>())),
-            );
-            let calls = function
-                .calls
-                .len()
-                .saturating_mul(entry(size_of::<[usize; 2]>()).saturating_mul(2));
-            let places = entry(size_of::<[usize; 6]>()).saturating_mul(PLACES);
-            [names, tokens, calls, places]
-                .into_iter()
-                .fold(0, usize::saturating_add)
-        })
-        .fold(0, usize::saturating_add)
-}
-
-/// The correspondence of the two builds' functions, with the reservation
-/// of what it holds once it returns: the candidate sets and the answers it
-/// admits as they grow. Its tables are admitted only while it runs.
-fn correspond<'f, 'm>(
+/// The correspondence of the two builds' functions.
+fn correspond<'f>(
     before: &'f [Identified],
     after: &'f [Identified],
-    memory: &'m WorkingMemory,
     control: &mut dyn RunControl,
-) -> Result<(Correspondence<'f, Identified>, MemoryReservation<'m>)> {
-    let mut answers = memory.reserve(0, control.position())?;
-    let _running = memory.reserve(
-        correspondence_bytes(before).saturating_add(correspondence_bytes(after)) as u64,
-        control.position(),
-    )?;
-    let correspondence = correlate(
+) -> Result<Correspondence<'f, Identified>> {
+    correlate(
         before,
         after,
         Names::SymbolsThenDemangled,
         Policy::default(),
-        &mut |cost| match cost {
-            Cost::Units(units) => control.checkpoint(units),
-            Cost::Bytes(bytes) => answers.grow(bytes, control.position()),
-        },
-    )?;
-    Ok((correspondence, answers))
+        &mut |units| control.checkpoint(units),
+    )
 }
 
 /// The functions of `candidates`.
@@ -902,7 +721,6 @@ pub fn mmio_diff(
     assumptions: crate::library::Assumptions<'_>,
     ranges: &[ImageRegion],
     decoder: &dyn FunctionSemantics,
-    memory: &WorkingMemory,
     control: &mut dyn RunControl,
 ) -> Result<(MmioDiff, AnalysisLimited)> {
     crate::registers::validate_ranges(ranges)?;
@@ -912,37 +730,18 @@ pub fn mmio_diff(
             "an MMIO comparison requires at least one address window",
         ));
     }
-    let mut admitted = Vec::new();
     let Collected {
         functions: mut before,
         blocked: blocked_before,
         gaps: gaps_before,
         mut limited,
-    } = collect(
-        "old",
-        old,
-        assumptions,
-        ranges,
-        decoder,
-        memory,
-        control,
-        &mut admitted,
-    )?;
+    } = collect("old", old, assumptions, ranges, decoder, control)?;
     let Collected {
         functions: mut after,
         blocked: blocked_after,
         gaps: gaps_after,
         limited: after_limits,
-    } = collect(
-        "new",
-        new,
-        assumptions,
-        ranges,
-        decoder,
-        memory,
-        control,
-        &mut admitted,
-    )?;
+    } = collect("new", new, assumptions, ranges, decoder, control)?;
     limited.merge(&after_limits);
     for Identified { found, .. } in before.iter_mut().chain(after.iter_mut()) {
         charge_sort(found.accesses.accesses.len(), control)?;
@@ -955,8 +754,7 @@ pub fn mmio_diff(
             .count() as u64
     };
     let functions = [with_accesses(&before), with_accesses(&after)];
-    let (correspondence, answers) = correspond(&before, &after, memory, control)?;
-    admitted.push(answers);
+    let correspondence = correspond(&before, &after, control)?;
     let absent = Accesses::default();
     let mut changes = Vec::new();
     let mut uncertain = Vec::new();
@@ -980,7 +778,7 @@ pub fn mmio_diff(
             evidence: pair.evidence,
         };
         let name = displayed(&old.function);
-        match outcome(&old.accesses, &new.accesses, memory, &mut admitted, control)? {
+        match outcome(&old.accesses, &new.accesses, control)? {
             Outcome::Changed {
                 state,
                 complete,
@@ -988,12 +786,7 @@ pub fn mmio_diff(
                 added,
                 unresolved,
             } => {
-                admit(
-                    memory,
-                    &mut admitted,
-                    size_of::<MmioFunctionChange>(),
-                    control,
-                )?;
+                control.checkpoint(1)?;
                 changes.push((
                     name,
                     MmioFunctionChange {
@@ -1007,12 +800,7 @@ pub fn mmio_diff(
                 ));
             }
             Outcome::Uncertain { state, complete } => {
-                admit(
-                    memory,
-                    &mut admitted,
-                    size_of::<MmioUncertainFunction>(),
-                    control,
-                )?;
+                control.checkpoint(1)?;
                 uncertain.push((
                     name,
                     MmioUncertainFunction {
@@ -1051,7 +839,7 @@ pub fn mmio_diff(
                     removed,
                     added,
                     unresolved,
-                } = outcome(old, new, memory, &mut admitted, control)?
+                } = outcome(old, new, control)?
                 else {
                     continue;
                 };
@@ -1063,12 +851,7 @@ pub fn mmio_diff(
                         function: found.function.clone(),
                     },
                 };
-                admit(
-                    memory,
-                    &mut admitted,
-                    size_of::<MmioFunctionChange>(),
-                    control,
-                )?;
+                control.checkpoint(1)?;
                 changes.push((
                     displayed(&found.function),
                     MmioFunctionChange {
@@ -1090,22 +873,7 @@ pub fn mmio_diff(
             if !shown {
                 continue;
             }
-            admit(
-                memory,
-                &mut admitted,
-                found
-                    .accesses
-                    .accesses
-                    .iter()
-                    .map(access_bytes)
-                    .fold(size_of::<MmioAmbiguousFunction>(), usize::saturating_add)
-                    .saturating_add(
-                        function_candidates
-                            .len()
-                            .saturating_mul(size_of::<MmioFunction>()),
-                    ),
-                control,
-            )?;
+            control.checkpoint(1)?;
             ambiguous.push((
                 displayed(&found.function),
                 MmioAmbiguousFunction {
@@ -1120,7 +888,7 @@ pub fn mmio_diff(
             ));
         }
     }
-    admit(memory, &mut admitted, size_of_val(ranges), control)?;
+    control.checkpoint(1)?;
     Ok((
         MmioDiff {
             ranges: ranges.to_vec(),
@@ -1189,29 +957,18 @@ mod tests {
     }
 
     #[test]
-    fn the_comparison_admits_its_keys_and_charges_their_sort() {
+    fn the_comparison_charges_its_sort() {
         // Disjoint sides: every key is built, sorted and left unmatched.
         let old: Vec<_> = (0..512).map(|i| store(0x2000_0000 + 4 * i, 0)).collect();
         let new: Vec<_> = (0..512).map(|i| store(0x2000_0000 + 4 * i, 1)).collect();
-        let compare = |memory: &WorkingMemory, control: &mut dyn RunControl| {
-            let mut admitted = Vec::new();
-            unmatched(&old, &new, memory, &mut admitted, control)
-                .map(|(removed, added)| (removed.len(), added.len(), admitted.len()))
+        let compare = |control: &mut dyn RunControl| {
+            unmatched(&old, &new, control).map(|(removed, added)| (removed.len(), added.len()))
         };
-        let memory = WorkingMemory::new(1 << 30).unwrap();
-        let (removed, added, admitted) = compare(&memory, &mut || Ok(())).unwrap();
-        assert_eq!((removed, added), (512, 512));
-        assert_eq!(admitted, 1024, "each returned access is admitted");
-        let needed = memory.peak();
-        assert!(needed >= 1024 * size_of::<MmioAccess>() as u64);
-        // Less memory than the keys and results need fails inside the
-        // comparison.
-        let error = compare(&WorkingMemory::new(needed - 1).unwrap(), &mut || Ok(())).unwrap_err();
-        assert_eq!(error.code, ErrorCode::ResourceLimited, "{error:?}");
+        assert_eq!(compare(&mut || Ok(())).unwrap(), (512, 512));
         // Sorting the keys is charged: the units that cover building and
         // walking every key (three passes of 1024 keys and 512 steps, and
         // 1024 results) do not cover sorting them.
-        let error = compare(&memory, &mut Units(6000)).unwrap_err();
+        let error = compare(&mut Units(6000)).unwrap_err();
         assert_eq!(error.code, ErrorCode::ResourceLimited, "{error:?}");
     }
 
@@ -1287,7 +1044,6 @@ mod tests {
     /// The comparison of `old` with `new`, with or without call summaries,
     /// or its error.
     fn attempt(old: Vec<u8>, new: Vec<u8>, call_summaries: bool) -> Result<MmioDiff> {
-        let memory = WorkingMemory::new(1 << 30)?;
         mmio_diff(
             &[Executable::new(old)],
             &[Executable::new(new)],
@@ -1301,7 +1057,6 @@ mod tests {
                 length: 0x1000,
             }],
             &oer_tools_analysis_riscv_lift::RiscvDecoder,
-            &memory,
             &mut || Ok(()),
         )
         .map(|(diff, ..)| diff)
@@ -1533,7 +1288,7 @@ mod tests {
     }
 
     #[test]
-    fn the_correspondence_admits_its_candidate_sets_before_they_grow() {
+    fn the_correspondence_lists_every_tied_candidate_within_its_work() {
         // Six old and six new functions all alike and tied: each lists the
         // six of the other build.
         let old: Vec<u32> = (1..=10).collect();
@@ -1544,42 +1299,23 @@ mod tests {
         let after: Vec<_> = (0..6)
             .map(|n| identified("a.o", n, &format!("new{n}"), &new))
             .collect();
-        let attempt = |limit: u64| {
-            let memory = WorkingMemory::new(limit).unwrap();
-            let mut spent = Spent(0);
-            let held =
-                correspond(&before, &after, &memory, &mut spent).map(|(correspondence, held)| {
-                    let listed = correspondence
-                        .left()
-                        .iter()
-                        .map(|answer| match &answer.outcome {
-                            CorrespondenceOutcome::Paired(_) => 0,
-                            CorrespondenceOutcome::Unpaired { candidates } => candidates.len(),
-                        })
-                        .sum::<usize>();
-                    (listed, held.bytes())
-                });
-            (held, memory.peak(), spent.0)
+        let listed = |control: &mut dyn RunControl| {
+            correspond(&before, &after, control).map(|correspondence| {
+                correspondence
+                    .left()
+                    .iter()
+                    .map(|answer| match &answer.outcome {
+                        CorrespondenceOutcome::Paired(_) => 0,
+                        CorrespondenceOutcome::Unpaired { candidates } => candidates.len(),
+                    })
+                    .sum::<usize>()
+            })
         };
-        let (held, need, work) = attempt(1 << 30);
-        let (listed, held) = held.unwrap();
-        assert_eq!(listed, 36);
-        // Each candidate an entry of a place in each direction's set.
-        let entry = size_of::<[usize; 2]>() as u64 + 48;
-        assert!(held >= 2 * 36 * entry, "{held}");
-        let running = (correspondence_bytes(&before) + correspondence_bytes(&after)) as u64;
-        assert_eq!(need, running + held);
-        // Just below the need fails inside the correspondence.
-        let (failed, ..) = attempt(need - 1);
-        assert_eq!(failed.unwrap_err().code, ErrorCode::ResourceLimited);
-        // Room for the tables alone fails at the first candidate set,
-        // before the correspondence has done its work.
-        let (failed, _, spent) = attempt(running);
-        assert_eq!(failed.unwrap_err().code, ErrorCode::ResourceLimited);
-        assert!(spent < work, "{spent} of {work}");
-        // Enough succeeds.
-        let (held, ..) = attempt(need);
-        assert!(held.is_ok());
+        let mut spent = Spent(0);
+        assert_eq!(listed(&mut spent).unwrap(), 36);
+        // One unit short of the work fails inside the correspondence.
+        let error = listed(&mut Units(spent.0 - 1)).unwrap_err();
+        assert_eq!(error.code, ErrorCode::ResourceLimited);
     }
 
     #[test]

@@ -174,7 +174,7 @@ fn run(parent: oer_tools_os_process::Parent) -> Result<ExitCode> {
             baseline,
             all,
         } => oer_tools_vendor_provenance::diff::run(&ctx.root, &chip, old, new, baseline, all)?,
-        Command::Copies { chip, budget } => copies::run(&ctx.root, &chip, &budget)?,
+        Command::Copies { chip, budget } => copies::run(&ctx.root, &chip, budget)?,
         Command::Provenance {
             chip,
             accept,
@@ -196,6 +196,13 @@ fn run(parent: oer_tools_os_process::Parent) -> Result<ExitCode> {
 }
 
 fn main() -> oer_tools_os_process::stub::Role<ExitCode> {
+    // The heap's limit, first: a program the stub starts runs without it.
+    if let Err(error) =
+        oer_tools_os_process::heap::limit(oer_tools_os_process::heap::TOOL_DATA_BYTES)
+    {
+        eprintln!("error: the heap's limit: {error}");
+        return oer_tools_os_process::stub::Role::Tool(ExitCode::FAILURE);
+    }
     oer_tools_os_process::route(vendor)
 }
 

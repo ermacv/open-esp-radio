@@ -37,16 +37,15 @@ pub struct TransferObservation<'a> {
 
 /// The only preparation of expression, reference and callsite lookup tables.
 /// Positions borrow the original records; no values or names are cloned.
-/// Every index allocation is admitted before growth and released on drop/error.
-pub struct FunctionIndex<'a, 'm> {
+pub struct FunctionIndex<'a> {
     capture_id: Option<u64>,
     extent: Option<CodeRange>,
     records: &'a [FunctionRecord],
     policy: RecordPolicy,
-    expressions: AdmittedVec<'m, usize>,
-    references: AdmittedVec<'m, usize>,
-    inputs: AdmittedVec<'m, usize>,
-    transfers: AdmittedVec<'m, usize>,
+    expressions: Vec<usize>,
+    references: Vec<usize>,
+    inputs: Vec<usize>,
+    transfers: Vec<usize>,
 }
 
 /// INVARIANT: canonical records are the research's own output, made in one
@@ -96,11 +95,10 @@ fn lookup_work(len: usize) -> u64 {
     len.max(1).ilog2() as u64 + 1
 }
 
-impl<'a, 'm> FunctionIndex<'a, 'm> {
+impl<'a> FunctionIndex<'a> {
     pub fn new(
         records: &'a [FunctionRecord],
         policy: RecordPolicy,
-        memory: &'m WorkingMemory,
         c: &mut dyn RunControl,
     ) -> Result<Self> {
         let mut out = Self {
@@ -108,12 +106,12 @@ impl<'a, 'm> FunctionIndex<'a, 'm> {
             extent: None,
             records,
             policy,
-            expressions: AdmittedVec::new(memory),
-            references: AdmittedVec::new(memory),
-            inputs: AdmittedVec::new(memory),
-            transfers: AdmittedVec::new(memory),
+            expressions: Vec::new(),
+            references: Vec::new(),
+            inputs: Vec::new(),
+            transfers: Vec::new(),
         };
-        let mut instructions = AdmittedVec::new(memory);
+        let mut instructions = Vec::new();
         for (record, r) in records.iter().enumerate() {
             c.checkpoint(1)?;
             match r {
@@ -125,7 +123,7 @@ impl<'a, 'm> FunctionIndex<'a, 'm> {
                     out.extent = Some(*extent);
                 }
                 FunctionRecord::Instruction { .. } if policy == RecordPolicy::Canonical => {
-                    instructions.push(record, c.position())?
+                    instructions.push(record)
                 }
                 FunctionRecord::Expression { id, expression, .. } => {
                     if policy == RecordPolicy::Canonical {
@@ -146,11 +144,11 @@ impl<'a, 'm> FunctionIndex<'a, 'm> {
                             return Err(invariant("forward or cyclic navigation expression"));
                         }
                     }
-                    out.expressions.push(record, c.position())?;
+                    out.expressions.push(record);
                 }
-                FunctionRecord::Reference { .. } => out.references.push(record, c.position())?,
-                FunctionRecord::CallInputs { .. } => out.inputs.push(record, c.position())?,
-                FunctionRecord::Transfer { .. } => out.transfers.push(record, c.position())?,
+                FunctionRecord::Reference { .. } => out.references.push(record),
+                FunctionRecord::CallInputs { .. } => out.inputs.push(record),
+                FunctionRecord::Transfer { .. } => out.transfers.push(record),
                 _ => (),
             }
         }

@@ -22,7 +22,7 @@
 //! the image's configuration: the firmware gate checks where its writers run
 //! ([`crate::instances`]).
 use crate::{Analysis, Assumption, Bound, LevelDrop, Resolutions, TableEntry, TrapEntry};
-use oer_tools_analysis_riscv_model::{Error, ErrorCode, Ledger, Result, RunControl};
+use oer_tools_analysis_riscv_model::{Error, ErrorCode, Result};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// What the stacks of an image are bounded from.
@@ -174,12 +174,7 @@ impl Stacks<'_> {
 }
 
 /// The interrupt stack of each hart.
-pub fn interrupt_stacks(
-    analysis: &Analysis,
-    stacks: &Stacks<'_>,
-    keep: &mut Ledger<'_>,
-    control: &mut dyn RunControl,
-) -> Result<Vec<HartStack>> {
+pub fn interrupt_stacks(analysis: &Analysis, stacks: &Stacks<'_>) -> Result<Vec<HartStack>> {
     if stacks.exception_copies == 0 {
         return Err(Error::new(
             ErrorCode::Integrity,
@@ -197,23 +192,9 @@ pub fn interrupt_stacks(
         let mut level_stacks = Vec::new();
         for level in levels {
             let entries = stacks.entries_of(core, level)?;
-            level_stacks.push(worst(
-                analysis,
-                level,
-                &entries,
-                stacks.resolutions,
-                keep,
-                control,
-            )?);
+            level_stacks.push(worst(analysis, level, &entries, stacks.resolutions)?);
         }
-        let exception = worst(
-            analysis,
-            0,
-            &[stacks.exception],
-            stacks.resolutions,
-            keep,
-            control,
-        )?;
+        let exception = worst(analysis, 0, &[stacks.exception], stacks.resolutions)?;
         let overflow = || Error::new(ErrorCode::Integrity, "interrupt stack sum overflow");
         let scale = u64::from(stacks.exception_copies);
         let exception_bytes = exception
@@ -249,8 +230,6 @@ fn worst(
     level: u32,
     entries: &[TrapEntry],
     resolutions: &Resolutions,
-    keep: &mut Ledger<'_>,
-    control: &mut dyn RunControl,
 ) -> Result<LevelStack> {
     let mut worst: Option<LevelStack> = None;
     let mut by_handler: BTreeMap<u32, Bound> = BTreeMap::new();
@@ -258,7 +237,7 @@ fn worst(
         let bound = match by_handler.get(&entry.handler) {
             Some(bound) => bound.clone(),
             None => {
-                let bound = analysis.bound_with(entry.handler, resolutions, keep, control)?;
+                let bound = analysis.bound_with(entry.handler, resolutions)?;
                 by_handler.insert(entry.handler, bound.clone());
                 bound
             }

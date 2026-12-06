@@ -571,13 +571,10 @@ impl Diff {
         self.inventory(elf, "type", &a.types, &b.types);
         let _ = writeln!(
             self.output,
-            "analysis {elf}: work {} → {} / {}; peak memory {} → {} / {} B; partial functions {} → {}; partial bounds {} → {}",
+            "analysis {elf}: work {} → {} / {}; partial functions {} → {}; partial bounds {} → {}",
             a.resources.work_units,
             b.resources.work_units,
             b.resources.work_limit,
-            a.resources.peak_memory_bytes,
-            b.resources.peak_memory_bytes,
-            b.resources.memory_limit_bytes,
             a.resources.partial_functions,
             b.resources.partial_functions,
             a.resources.partial_bounds,

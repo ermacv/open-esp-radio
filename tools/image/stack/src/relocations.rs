@@ -1,5 +1,5 @@
 //! Consumer projections of the image's structural address-use index.
-use oer_tools_analysis_riscv_model::{Ledger, Result, RunControl};
+use oer_tools_analysis_riscv_model::{Result, RunControl};
 use oer_tools_analysis_riscv_program::facts::{ImageFacts, addresses::AddressUse};
 
 /// Every numerical address taken through a symbol or absolute relocation.
@@ -7,14 +7,13 @@ use oer_tools_analysis_riscv_program::facts::{ImageFacts, addresses::AddressUse}
 /// this set, and odd addresses have their instruction low bit cleared.
 pub fn taken_addresses(
     image: &ImageFacts<'_>,
-    keep: &mut Ledger<'_>,
     control: &mut dyn RunControl,
 ) -> Result<std::collections::BTreeSet<u32>> {
     let mut taken = std::collections::BTreeSet::new();
     for address_use in image.address_uses() {
         control.checkpoint(1)?;
         if let Some(address) = taken_address(address_use) {
-            keep.add(&mut taken, address, control)?;
+            taken.insert(address);
         }
     }
     Ok(taken)

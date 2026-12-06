@@ -63,14 +63,7 @@ fn program_with_panic(entry: &'static str, protocol_target: u32) -> Image {
 }
 
 fn root(image: &Image, label: &str, hardware: bool) -> Root {
-    let bound = image
-        .with_bounds(|keep, control| {
-            Ok(image
-                .analysis
-                .bound_with(TEXT, &image.resolutions, keep, control)?)
-        })
-        .unwrap()
-        .0;
+    let bound = image.analysis.bound_with(TEXT, &image.resolutions).unwrap();
     Root::of(
         label,
         hardware,

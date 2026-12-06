@@ -2,7 +2,7 @@
 
 `oer-tools-analysis-blobray-domain` owns Blobray's inventory, image layout, data, audit and
 register-access records and its byte/record ports. Identities, errors,
-run control, working memory and the function decoding and lifting contracts
+run control and the function decoding and lifting contracts
 belong to [`oer-tools-analysis-riscv-model`](../riscv-model/README.md), its only internal
 dependency. It has no filesystem, database, backend or frontend dependencies.
 

@@ -27,7 +27,7 @@ fn an_external_conditional_branch_cannot_hide_the_destinations_frame() {
             leaf(None),
         ]);
         let analysis = analyze(&image, &[], &[]).unwrap();
-        let bound = analysis.bound(TEXT, &mut ledger(), &mut || Ok(())).unwrap();
+        let bound = analysis.bound(TEXT).unwrap();
         assert_eq!(bound.bytes, Some(48), "{transfer:#x}: must not report 16");
         assert_eq!(bound.path, [(TEXT, 16), (TEXT + 12, 32)]);
         assert!(bound.unresolved.is_empty());
@@ -49,9 +49,7 @@ fn an_external_conditional_branch_can_reach_an_earlier_function() {
         },
     ]);
     let analysis = analyze(&image, &[], &[]).unwrap();
-    let bound = analysis
-        .bound(TEXT + 12, &mut ledger(), &mut || Ok(()))
-        .unwrap();
+    let bound = analysis.bound(TEXT + 12).unwrap();
     assert_eq!(bound.bytes, Some(48));
     assert_eq!(bound.path, [(TEXT + 12, 16), (TEXT, 32)]);
 }
@@ -80,7 +78,7 @@ fn an_external_conditional_branch_does_not_hide_an_invalid_or_unframed_target() 
             destination,
         ]);
         let analysis = analyze(&image, &[], &[]).unwrap();
-        let bound = analysis.bound(TEXT, &mut ledger(), &mut || Ok(())).unwrap();
+        let bound = analysis.bound(TEXT).unwrap();
         assert_eq!(bound.bytes, None, "{reason:?}");
         assert!(bound.reasons().contains_key(&reason), "{reason:?}");
     }

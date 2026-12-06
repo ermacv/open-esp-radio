@@ -210,6 +210,13 @@ fn parse_duration(text: &str) -> std::result::Result<Duration, String> {
 }
 
 fn main() -> oer_tools_os_process::stub::Role<ExitCode> {
+    // The heap's limit, first: a program the stub starts runs without it.
+    if let Err(error) =
+        oer_tools_os_process::heap::limit(oer_tools_os_process::heap::TOOL_DATA_BYTES)
+    {
+        eprintln!("error: the heap's limit: {error}");
+        return oer_tools_os_process::stub::Role::Tool(ExitCode::FAILURE);
+    }
     oer_tools_os_process::route(tool)
 }
 

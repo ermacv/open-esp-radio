@@ -71,23 +71,10 @@ type Shingled<'a, T> = (Node<'a, T>, Vec<u64>);
 /// Candidates kept after the shingle prefilter.
 const PREFILTER_CANDIDATES: usize = 6;
 
-/// What a step asks of the caller before it spends it.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Cost {
-    /// Work: that many units.
-    Units(u64),
-    /// Memory: that many more bytes held from here to the correspondence's
-    /// end, asked before the structure that holds them grows.
-    Bytes(u64),
-}
-
-/// The caller's account of the correspondence: every cost is asked of it
-/// before it is spent, and its error stops the correspondence.
-pub type Charge<'c, E> = dyn FnMut(Cost) -> Result<(), E> + 'c;
-
-/// The overhead of one entry of a table, beside what it holds: an estimate
-/// of an ordered or hashed table's node or slot.
-const TABLE_ENTRY: u64 = 48;
+/// The caller's account of the correspondence: every step's units of work
+/// are asked of it before they are spent, and its error stops the
+/// correspondence.
+pub type Charge<'c, E> = dyn FnMut(u64) -> Result<(), E> + 'c;
 
 /// How a pair was established.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -282,30 +269,7 @@ pub fn correlate<'a, E, T: Fingerprinted>(
 
 /// Charge `units` of work.
 fn spend<E>(charge: &mut Charge<'_, E>, units: u64) -> Result<(), E> {
-    charge(Cost::Units(units))
-}
-
-/// Admit `count` more items of `each` bytes.
-fn admit<E>(charge: &mut Charge<'_, E>, count: usize, each: u64) -> Result<(), E> {
-    charge(Cost::Bytes(units(count).saturating_mul(each)))
-}
-
-/// The bytes of an entry of a table that holds `T`.
-fn entry<T>() -> u64 {
-    units(size_of::<T>()).saturating_add(TABLE_ENTRY)
-}
-
-/// Add `node` to a candidate set, its bytes admitted first.
-fn list<'a, E, T>(
-    set: &mut BTreeSet<Node<'a, T>>,
-    node: Node<'a, T>,
-    charge: &mut Charge<'_, E>,
-) -> Result<(), E> {
-    if !set.contains(&node) {
-        admit(charge, 1, entry::<Node<'a, T>>())?;
-        set.insert(node);
-    }
-    Ok(())
+    charge(units)
 }
 
 /// A count as work units.
@@ -901,11 +865,10 @@ impl<'a, T: Fingerprinted> State<'a, T> {
             .map(|node| (*node, Tokens::of(node.function())))
             .collect();
         for left in &lefts {
-            admit(charge, 1, entry::<(Node<'a, T>, BTreeSet<Node<'a, T>>)>())?;
             let mut found: BTreeSet<Node<'a, T>> = BTreeSet::new();
             for key in keys(*left) {
                 for right in by_key.get(&key).into_iter().flatten() {
-                    list(&mut found, *right, charge)?;
+                    found.insert(*right);
                 }
             }
             if bodied(left) {
@@ -918,40 +881,15 @@ impl<'a, T: Fingerprinted> State<'a, T> {
                     }
                     spend(charge, comparison(left.function(), right.function()))?;
                     if similarity_ppm(&left.function().tokens, &right.function().tokens) >= floor {
-                        list(&mut found, *right, charge)?;
+                        found.insert(*right);
                     }
                 }
             }
             for right in &found {
-                if !back.contains_key(right) {
-                    admit(charge, 1, entry::<(Node<'a, T>, BTreeSet<Node<'a, T>>)>())?;
-                }
-                list(back.entry(*right).or_default(), *left, charge)?;
+                back.entry(*right).or_default().insert(*left);
             }
             candidates.insert(*left, found);
         }
-        // The answers: both sides' lists, every pair in both directions,
-        // and every candidate as a member.
-        let listed = |sets: &BTreeMap<Node<'a, T>, BTreeSet<Node<'a, T>>>| {
-            sets.values()
-                .map(BTreeSet::len)
-                .fold(0, usize::saturating_add)
-        };
-        admit(
-            charge,
-            self.left.len().saturating_add(self.right.len()),
-            units(size_of::<Answer<'a, T>>()),
-        )?;
-        admit(
-            charge,
-            self.pairs.len().saturating_mul(2),
-            entry::<(Node<'a, T>, (Node<'a, T>, &Found<'a, T>))>(),
-        )?;
-        admit(
-            charge,
-            listed(&candidates).saturating_add(listed(&back)),
-            units(size_of::<Member<'a, T>>()),
-        )?;
         // The answer of every function of a side, from its pair or from
         // the candidates the listing above found for it.
         let answered =
@@ -1332,12 +1270,11 @@ fn best_expected<'a, T: Fingerprinted, E>(
 #[cfg(test)]
 mod tests {
     use super::{
-        Answer, Correspondence, Cost, Evidence, Member, Names, Node, Outcome, Policy, TABLE_ENTRY,
-        anchors, comparable, correlate, jaccard_ppm, rows,
+        Correspondence, Evidence, Names, Outcome, Policy, anchors, comparable, correlate,
+        jaccard_ppm, rows,
     };
     use crate::fingerprint::Function;
     use oer_tools_analysis_elf::Code;
-    use std::collections::BTreeSet;
     use std::convert::Infallible;
 
     /// A function of `name` in member `member` at symbol `symbol`, one
@@ -1642,10 +1579,8 @@ mod tests {
             &right,
             Names::Symbols,
             Policy::default(),
-            &mut |cost| {
-                if let Cost::Units(units) = cost {
-                    spent = spent.saturating_add(units);
-                }
+            &mut |units| {
+                spent = spent.saturating_add(units);
                 if spent > 4 { Err(spent) } else { Ok(()) }
             },
         );
@@ -1665,10 +1600,8 @@ mod tests {
             &right,
             Names::Symbols,
             Policy::default(),
-            &mut |cost| {
-                if let Cost::Units(units) = cost {
-                    spent = spent.saturating_add(units);
-                }
+            &mut |units| {
+                spent = spent.saturating_add(units);
                 Ok(())
             },
         );
@@ -1877,67 +1810,6 @@ mod tests {
         let correspondence = correspond(&left, &right, Names::Symbols);
         assert_eq!(placed(&correspondence), []);
         assert_eq!(correspondence.left, [unpaired(0, &[0]), unpaired(1, &[0])]);
-    }
-
-    /// The bytes every cost of `Bytes` asks, the correspondence's result,
-    /// with the charge refusing past `limit` bytes.
-    fn asked(left: &[Function], right: &[Function], limit: u64) -> (u64, Result<Seen, u64>) {
-        let mut bytes = 0_u64;
-        let result = correlate(
-            left,
-            right,
-            Names::Symbols,
-            Policy::default(),
-            &mut |cost| match cost {
-                Cost::Units(_) => Ok(()),
-                Cost::Bytes(more) => {
-                    bytes = bytes.saturating_add(more);
-                    if bytes > limit { Err(bytes) } else { Ok(()) }
-                }
-            },
-        )
-        .map(|correspondence| seen(&correspondence));
-        (bytes, result)
-    }
-
-    /// The bytes asked cover every entry of the candidate sets, and a limit
-    /// below them ends the correspondence with the charge's error before it
-    /// answers.
-    #[test]
-    fn the_candidate_sets_are_admitted_before_they_grow() {
-        let tokens: Vec<u32> = (1..=10).collect();
-        let near: Vec<u32> = (1..=7).chain(50..53).collect();
-        let left = [function("a.o", 1, "f", &tokens)];
-        let right = [
-            function("a.o", 1, "g", &near),
-            function("a.o", 2, "h", &near),
-        ];
-        let (need, result) = asked(&left, &right, u64::MAX);
-        let Ok(correspondence) = result else {
-            panic!("{result:?}", result = result.err());
-        };
-        // Both candidates of the left function and the left one in each
-        // right function's set: four entries in three sets, and the three
-        // answers with their four candidates.
-        assert_eq!(correspondence.left, [unpaired(0, &[0, 1])]);
-        let bytes = |count: u64, size: usize| count * u64::try_from(size).unwrap_or(u64::MAX);
-        let sets = bytes(4, size_of::<Node<'_, Function>>())
-            + bytes(
-                3,
-                size_of::<(Node<'_, Function>, BTreeSet<Node<'_, Function>>)>(),
-            )
-            + 7 * TABLE_ENTRY;
-        let answers = bytes(3, size_of::<Answer<'_, Function>>())
-            + bytes(4, size_of::<Member<'_, Function>>());
-        assert!(need >= sets + answers, "{need}");
-        let (_, result) = asked(&left, &right, need - 1);
-        assert!(
-            matches!(result, Err(bytes) if bytes >= need),
-            "{:?}",
-            result.ok().map(|s| s.left)
-        );
-        let (_, result) = asked(&left, &right, need);
-        assert!(result.is_ok());
     }
 
     /// Every list of up to `length` items out of three.

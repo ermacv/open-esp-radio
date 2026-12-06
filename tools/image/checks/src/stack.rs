@@ -30,7 +30,7 @@ use std::fmt::Write as _;
 use std::path::Path;
 use std::rc::Rc;
 
-use oer_tools_analysis_riscv_model::{Ledger, RunControl, WorkingMemory};
+use oer_tools_analysis_riscv_model::RunControl;
 use oer_tools_analysis_riscv_program::facts::ImageFacts;
 use oer_tools_image_stack::{
     Analysis, Bound, Dwarf, Function, Reason, Resolutions, Summary, analyze, image_resolutions,
@@ -38,7 +38,7 @@ use oer_tools_image_stack::{
 };
 use oer_tools_os_process::Parent;
 
-use crate::stack::budget::{Budget, LIMITS};
+use crate::stack::budget::Budget;
 
 pub use coverage::{Coverage, CoverageCategory, CoveragePolicy, CoverageReview};
 #[cfg(test)]
@@ -162,8 +162,6 @@ pub struct Image {
     pub contract: Option<Contract>,
     /// What the analysis used of its [`budget`].
     pub resources: Box<oer_tools_analysis_riscv_model::AnalysisResources>,
-    /// Retained analysis and ELF allocations, reserved beside bound evidence.
-    pub retained_bytes: u64,
     /// The family's selectors, which apply even when an image supplies its
     /// own stack layout.
     pub observed_functions: Vec<String>,
@@ -289,36 +287,20 @@ impl Image {
         summaries: &[Summary],
         contract: Option<Contract>,
     ) -> Result<Self> {
-        let memory = WorkingMemory::new(LIMITS.working_memory_bytes)?;
         let mut control = Budget::of_image();
-        // The image's and its companions' bytes are the analysis's too: its
-        // DWARF reads borrow them.
-        let input = elf.len()
-            + companions
-                .iter()
-                .map(|companion| companion.len())
-                .sum::<usize>();
-        let _input = memory.reserve(input as u64, control.position())?;
         // The image's bytes move into the buffer the DWARF readers share,
         // which copies them once.
-        let elf: Rc<[u8]> = {
-            let _copy = memory.reserve(elf.len() as u64, control.position())?;
-            Rc::from(elf)
-        };
-        let facts = ImageFacts::new(&elf, &[], &memory, &mut control)?;
+        let elf: Rc<[u8]> = Rc::from(elf);
+        let facts = ImageFacts::new(&elf, &[], &mut control)?;
         let companions = companions
             .iter()
-            .map(|companion| ImageFacts::new(companion, &[], &memory, &mut control))
+            .map(|companion| ImageFacts::new(companion, &[], &mut control))
             .collect::<oer_tools_analysis_riscv_model::Result<Vec<_>>>()?;
         let companions: Vec<&ImageFacts<'_>> = companions.iter().collect();
-        // What the image keeps of the analysis, admitted while it counts
-        // against the budget.
-        let mut keep = Ledger::new(&memory, &mut control)?;
-        let (dwarf, mut types) = read_debug(&elf, &mut keep, &mut control)?;
+        let (dwarf, mut types) = read_debug(&elf, &mut control)?;
         let mut preliminary = BTreeMap::new();
         let traps = if let Some(contract) = &contract {
             let interrupts = &contract.interrupts;
-            let mut proof = Ledger::new(&memory, &mut control)?;
             let mut entry = None;
             for function in facts.functions() {
                 control.checkpoint(1 + function.names.len() as u64)?;
@@ -330,29 +312,15 @@ impl Image {
             let mut entries = Vec::new();
             for &hart in &interrupts.harts {
                 control.checkpoint(1)?;
-                proof.push(&mut entries, (hart, entry), &mut control)?;
+                entries.push((hart, entry));
             }
-            let unknown = analyze(
-                &facts,
-                &companions,
-                summaries,
-                &dwarf,
-                &mut proof,
-                &mut control,
-            )?;
+            let unknown = analyze(&facts, &companions, summaries, &dwarf, &mut control)?;
             for (&address, function) in &unknown.functions {
                 if function.limit_events != [0; 2] {
                     preliminary.insert(address, function.limit_events);
                 }
             }
-            oer_tools_image_stack::prove_traps(
-                &facts,
-                &unknown,
-                &entries,
-                &dwarf,
-                &mut keep,
-                &mut control,
-            )?
+            oer_tools_image_stack::prove_traps(&facts, &unknown, &entries, &dwarf, &mut control)?
         } else {
             oer_tools_image_stack::TrapFact {
                 failure: Some(oer_tools_image_stack::TrapFailure::Entry {
@@ -368,35 +336,26 @@ impl Image {
             summaries,
             &dwarf,
             traps.semantics,
-            &mut keep,
             &mut control,
         )?;
         let mut functions = Vec::new();
         let mut names = BTreeMap::new();
         for function in facts.functions() {
             control.checkpoint(1)?;
-            keep.admit(
-                function.names.iter().map(String::len).sum::<usize>()
-                    + function.names.len() * size_of::<String>(),
-                &mut control,
-            )?;
-            keep.push(&mut functions, function.clone(), &mut control)?;
+            functions.push(function.clone());
             if let Some(name) = function.names.first() {
-                let name = keep.string(&oer_tools_analysis_elf::demangle(name), &mut control)?;
-                keep.insert(&mut names, function.address, name, &mut control)?;
+                names.insert(function.address, oer_tools_analysis_elf::demangle(name));
             }
         }
         // The typed locations the resolutions can ask for, which only the
         // instruction pass names.
         {
-            let mut scratch = Ledger::new(&memory, &mut control)?;
-            let queries = location_queries(&facts, &analysis, &mut scratch, &mut control)?;
-            read_locations(&mut types, &queries, &mut keep, &mut control)?;
+            let queries = location_queries(&facts, &analysis, &mut control)?;
+            read_locations(&mut types, &queries, &mut control)?;
         }
-        let resolutions =
-            image_resolutions(&facts, &analysis, &dwarf, &types, &mut keep, &mut control)?;
+        let resolutions = image_resolutions(&facts, &analysis, &dwarf, &types, &mut control)?;
         drop(types);
-        let stack_sizes = stack_sizes(&facts, &mut keep, &mut control)?;
+        let stack_sizes = stack_sizes(&facts, &mut control)?;
         drop(companions);
         drop(facts);
         let mut image = Self {
@@ -409,8 +368,7 @@ impl Image {
             dwarf,
             resolutions: Resolutions::new(),
             contract,
-            resources: Box::new(budget::resources(0, 0, Default::default())),
-            retained_bytes: 0,
+            resources: Box::new(budget::resources(0, Default::default())),
             observed_functions: Vec::new(),
         };
         let mut limited = oer_tools_analysis_riscv_model::AnalysisLimited::default();
@@ -422,27 +380,9 @@ impl Image {
             ]);
             limited.function(&limits);
         }
-        image.resources = Box::new(budget::resources(control.used(), memory.peak(), limited));
+        image.resources = Box::new(budget::resources(control.used(), limited));
         image.resolutions = resolutions;
-        image.retained_bytes = keep.bytes() + image.elf.len() as u64;
         Ok(image)
-    }
-
-    /// Admit witness allocations beside the retained image facts, using the
-    /// existing limits. Bounds outlive their builder's operation, like Image.
-    pub(crate) fn with_bounds<T>(
-        &self,
-        build: impl FnOnce(&mut Ledger<'_>, &mut Budget) -> Result<T>,
-    ) -> Result<(T, u64)> {
-        let memory = WorkingMemory::new(LIMITS.working_memory_bytes)?;
-        let mut control = Budget::of_image();
-        let _retained = memory.reserve(self.retained_bytes, control.position())?;
-        let mut keep = Ledger::new(&memory, &mut control)?;
-        let value = build(&mut keep, &mut control)?;
-        Ok((
-            value,
-            memory.peak().max(self.resources.usage.peak_admitted_bytes),
-        ))
     }
 
     /// The image's function that carries the symbol `name`.
@@ -515,7 +455,6 @@ pub struct StackAudit {
     pub stacks: Vec<StackBound>,
     /// What the image's analysis used of its [`budget`].
     pub resources: Box<oer_tools_analysis_riscv_model::AnalysisResources>,
-    pub witness_memory_peak: u64,
     /// Independent task roots, reported without changing the stack gate.
     pub task_bounds: Vec<Bound>,
     /// The image declares these stacks proven: [`Self::check`] fails on any
@@ -550,7 +489,7 @@ pub struct StackBound {
 impl StackAudit {
     pub(crate) fn render_reachability(&self, image: &Image, policy: &StackPolicy) -> String {
         let report = reachability::Report::new(image, policy);
-        let mut out = report.header(self.witness_memory_peak);
+        let mut out = report.header();
         for (label, bound) in self.roots(policy) {
             out.push_str(&report.root(&label, bound));
         }
@@ -582,7 +521,7 @@ impl StackAudit {
     ) -> Result<Self> {
         let coverage = CoveragePolicy::load(fs, policy.stacks()?.coverage_policy)?
             .coverage(&image.functions, &image.stack_sizes)?;
-        let ((bounds, task_bounds), witness_memory_peak) = image.with_bounds(|keep, control| {
+        let (bounds, task_bounds) = {
             let mut bounds = Vec::new();
             let mut ranges: Vec<(u64, u64, &str)> = Vec::new();
             let mut harts = BTreeSet::new();
@@ -613,10 +552,9 @@ impl StackAudit {
                         stack.root
                     )
                 })?;
-                let walked =
-                    image
-                        .analysis
-                        .bound_with(root_address, &image.resolutions, keep, control)?;
+                let walked = image
+                    .analysis
+                    .bound_with(root_address, &image.resolutions)?;
                 let path = walked
                     .path
                     .iter()
@@ -642,23 +580,17 @@ impl StackAudit {
             let mut task_bounds = Vec::new();
             if stacks.iter().any(|root| root.hart.is_some()) {
                 for &address in image.resolutions.task_roots() {
-                    task_bounds.push(image.analysis.bound_with(
-                        address,
-                        &image.resolutions,
-                        keep,
-                        control,
-                    )?);
+                    task_bounds.push(image.analysis.bound_with(address, &image.resolutions)?);
                 }
             }
-            Ok((bounds, task_bounds))
-        })?;
+            (bounds, task_bounds)
+        };
         Ok(Self {
             expression_limited_functions: image.analysis.expression_limited_functions(),
             traps: image.traps.clone(),
             coverage,
             stacks: bounds,
             resources: image.resources.clone(),
-            witness_memory_peak,
             task_bounds,
             declared_proven: false,
             boot_hart: image
@@ -771,7 +703,7 @@ impl StackAudit {
                     oer_tools_analysis_riscv_model::LocalBudgetScope::FunctionExpressions,
                 ));
         }
-        let mut out = budget::header(&resources, resources.usage.peak_admitted_bytes);
+        let mut out = budget::header(&resources);
         if self.declared_proven {
             out.push_str(
                 "task stacks: the image sizes them from their bound; an unresolved path fails\n",

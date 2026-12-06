@@ -18,24 +18,18 @@ struct Definition {
 /// One operation's symbol index, including the absolute symbols of an
 /// executable input. Relocatable
 /// section offsets never enter the image-address index.
-pub(crate) struct Callees<'m> {
-    definitions: AdmittedVec<'m, Definition>,
-    addresses: AdmittedVec<'m, usize>,
-    names: AdmittedVec<'m, usize>,
-    ledger: Ledger<'m>,
+pub(crate) struct Callees {
+    definitions: Vec<Definition>,
+    addresses: Vec<usize>,
+    names: Vec<usize>,
 }
 
-impl<'m> Callees<'m> {
-    pub fn capture(
-        inputs: &[Executable],
-        memory: &'m WorkingMemory,
-        c: &mut dyn RunControl,
-    ) -> Result<Self> {
+impl Callees {
+    pub fn capture(inputs: &[Executable], c: &mut dyn RunControl) -> Result<Self> {
         let mut out = Self {
-            definitions: AdmittedVec::new(memory),
-            addresses: AdmittedVec::new(memory),
-            names: AdmittedVec::new(memory),
-            ledger: Ledger::new(memory, c)?,
+            definitions: Vec::new(),
+            addresses: Vec::new(),
+            names: Vec::new(),
         };
         for (input, executable) in inputs.iter().enumerate() {
             let mut position = RunPosition {
@@ -44,7 +38,7 @@ impl<'m> Callees<'m> {
             };
             position.artifact(executable.id());
             c.set_position(position);
-            visit_members(executable, memory, c, &mut |member, c| {
+            visit_members(executable, c, &mut |member, c| {
                 let Ok(bytes) = member.bytes else {
                     return Ok(());
                 };
@@ -52,9 +46,9 @@ impl<'m> Callees<'m> {
                 let mut symbols = Symbols {
                     input: input as u64,
                     catalog: &mut out,
-                    executable: AdmittedVec::new(memory),
+                    executable: Vec::new(),
                 };
-                let (_, elf) = inspect_source(bytes, &member.id, memory, c, &mut symbols)?;
+                let (_, elf) = inspect_source(bytes, &member.id, c, &mut symbols)?;
                 if !elf.as_ref().is_some_and(|elf| {
                     elf::is_riscv32_little_endian(elf.bits, elf.little_endian, elf.machine)
                         && matches!(
@@ -81,10 +75,10 @@ impl<'m> Callees<'m> {
         for (id, definition) in out.definitions.iter().enumerate() {
             c.checkpoint(1)?;
             if definition.address.is_some() {
-                out.addresses.push(id, c.position())?;
+                out.addresses.push(id);
             }
             if definition.binding != 0 && definition.name.is_some() {
-                out.names.push(id, c.position())?;
+                out.names.push(id);
             }
         }
         c.checkpoint(sort_work(out.addresses.len()) + sort_work(out.names.len()))?;
@@ -343,15 +337,15 @@ impl<'m> Callees<'m> {
     }
 }
 
-struct Symbols<'c, 'm> {
+struct Symbols<'c> {
     input: u64,
-    catalog: &'c mut Callees<'m>,
-    executable: AdmittedVec<'m, u32>,
+    catalog: &'c mut Callees,
+    executable: Vec<u32>,
 }
-impl ElfSink for Symbols<'_, '_> {
-    fn section(&mut self, r: &SectionRecord, c: &mut dyn RunControl) -> Result<()> {
+impl ElfSink for Symbols<'_> {
+    fn section(&mut self, r: &SectionRecord, _: &mut dyn RunControl) -> Result<()> {
         if elf::SectionFlags(r.flags).executable() && r.size != 0 {
-            self.executable.push(r.index, c.position())?;
+            self.executable.push(r.index);
         }
         Ok(())
     }
@@ -365,22 +359,17 @@ impl ElfSink for Symbols<'_, '_> {
         if !function && !absolute {
             return Ok(());
         }
-        if let Some(name) = &r.name {
-            self.catalog.ledger.admit(name.len(), c)?;
-        }
-        self.catalog.definitions.push(
-            Definition {
-                input: self.input,
-                symbol: r.id.clone(),
-                name: r.name.clone(),
-                offset: r.value,
-                section,
-                address: absolute.then(|| u32::try_from(r.value).ok()).flatten(),
-                function,
-                binding: r.binding,
-            },
-            c.position(),
-        )
+        self.catalog.definitions.push(Definition {
+            input: self.input,
+            symbol: r.id.clone(),
+            name: r.name.clone(),
+            offset: r.value,
+            section,
+            address: absolute.then(|| u32::try_from(r.value).ok()).flatten(),
+            function,
+            binding: r.binding,
+        });
+        Ok(())
     }
     fn relocation(&mut self, _: &RelocationRecord, _: &mut dyn RunControl) -> Result<()> {
         Ok(())
@@ -405,20 +394,20 @@ fn invariant() -> Error {
 
 /// Per-function relocation sites point at the transfer (the second instruction
 /// of an AUIPC/JALR call pair), including tail-call pairs.
-pub(crate) struct CallSites<'f, 'a, 'm> {
-    facts: &'f Facts<'a, 'm>,
-    relocations: AdmittedVec<'m, (u64, &'a ReferenceTarget, i64)>,
-    indirect: AdmittedVec<'m, (u64, u8, i32)>,
-    direct: AdmittedVec<'m, (u64, u64)>,
+pub(crate) struct CallSites<'f, 'a> {
+    facts: &'f Facts<'a>,
+    relocations: Vec<(u64, &'a ReferenceTarget, i64)>,
+    indirect: Vec<(u64, u8, i32)>,
+    direct: Vec<(u64, u64)>,
     ready: bool,
 }
-impl<'f, 'a, 'm> CallSites<'f, 'a, 'm> {
-    pub fn new(facts: &'f Facts<'a, 'm>, memory: &'m WorkingMemory) -> Self {
+impl<'f, 'a> CallSites<'f, 'a> {
+    pub fn new(facts: &'f Facts<'a>) -> Self {
         Self {
             facts,
-            relocations: AdmittedVec::new(memory),
-            indirect: AdmittedVec::new(memory),
-            direct: AdmittedVec::new(memory),
+            relocations: Vec::new(),
+            indirect: Vec::new(),
+            direct: Vec::new(),
             ready: false,
         }
     }
@@ -426,7 +415,7 @@ impl<'f, 'a, 'm> CallSites<'f, 'a, 'm> {
         &mut self,
         site: u64,
         caller: &LibraryFunction,
-        callees: &Callees<'_>,
+        callees: &Callees,
         c: &mut dyn RunControl,
     ) -> Result<Option<CallTarget>> {
         let input = caller.input;
@@ -455,7 +444,7 @@ impl<'f, 'a, 'm> CallSites<'f, 'a, 'm> {
                     ..
                 } = record
                 {
-                    self.direct.push((*from, *target), c.position())?;
+                    self.direct.push((*from, *target));
                 }
                 if let FunctionRecord::Instruction {
                     offset,
@@ -472,8 +461,7 @@ impl<'f, 'a, 'm> CallSites<'f, 'a, 'm> {
                     ..
                 } = record
                 {
-                    self.indirect
-                        .push((*offset, *base, *displacement), c.position())?;
+                    self.indirect.push((*offset, *base, *displacement));
                 }
                 if let FunctionRecord::Reference {
                     raw,
@@ -490,8 +478,7 @@ impl<'f, 'a, 'm> CallSites<'f, 'a, 'm> {
                         _ => None,
                     };
                     if let Some(site) = site {
-                        self.relocations
-                            .push((site, target, *addend), c.position())?;
+                        self.relocations.push((site, target, *addend));
                     }
                 }
             }
@@ -560,43 +547,28 @@ mod tests {
 
     #[test]
     fn equal_rom_addresses_keep_a_common_name_without_selecting_an_image() {
-        let memory = WorkingMemory::new(1 << 20).expect("working memory");
         {
-            let mut callees =
-                Callees::capture(&[], &memory, &mut || Ok(())).expect("empty catalog");
+            let mut callees = Callees::capture(&[], &mut || Ok(())).expect("empty catalog");
             for input in 0..2 {
-                callees
-                    .ledger
-                    .admit(6, &mut || Ok(()))
-                    .expect("name admission");
-                callees
-                    .definitions
-                    .push(
-                        Definition {
-                            input,
-                            symbol: SymbolId {
-                                object: ObjectId {
-                                    artifact: ArtifactId::of_bytes(&[input as u8]),
-                                    location: ObjectLocation::Standalone,
-                                },
-                                table: SymbolTableKind::Static,
-                                table_section: 1,
-                                index: 1,
-                            },
-                            name: Some(b"printf".to_vec()),
-                            offset: 0x4000,
-                            section: Some(1),
-                            address: Some(0x4000),
-                            function: true,
-                            binding: 1,
+                callees.definitions.push(Definition {
+                    input,
+                    symbol: SymbolId {
+                        object: ObjectId {
+                            artifact: ArtifactId::of_bytes(&[input as u8]),
+                            location: ObjectLocation::Standalone,
                         },
-                        RunPosition::default(),
-                    )
-                    .expect("executable input's definition");
-                callees
-                    .addresses
-                    .push(input as usize, RunPosition::default())
-                    .expect("address index");
+                        table: SymbolTableKind::Static,
+                        table_section: 1,
+                        index: 1,
+                    },
+                    name: Some(b"printf".to_vec()),
+                    offset: 0x4000,
+                    section: Some(1),
+                    address: Some(0x4000),
+                    function: true,
+                    binding: 1,
+                });
+                callees.addresses.push(input as usize);
             }
             let shared = callees
                 .at_address(0x4000, 2, &mut || Ok(()))
@@ -631,6 +603,5 @@ mod tests {
                 }
             );
         }
-        assert_eq!(memory.used(), 0);
     }
 }

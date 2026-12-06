@@ -22,34 +22,31 @@ pub(crate) struct Candidate<'a> {
 
 /// Two lazy domains of one CFG engine supply selected read uses and stored
 /// provenance, with independent function budgets.
-pub(crate) struct ReadObservations<'f, 'a, 'm> {
-    evaluator: oer_tools_analysis_blobray_analysis::registers::ReadUsesEvaluator<'f, 'a, 'm>,
-    provenance:
-        oer_tools_analysis_blobray_analysis::registers::StoredProvenanceEvaluator<'f, 'a, 'm>,
-    facts: &'f Facts<'a, 'm>,
-    memory: &'m WorkingMemory,
+pub(crate) struct ReadObservations<'f, 'a> {
+    evaluator: oer_tools_analysis_blobray_analysis::registers::ReadUsesEvaluator<'f, 'a>,
+    provenance: oer_tools_analysis_blobray_analysis::registers::StoredProvenanceEvaluator<'f, 'a>,
+    facts: &'f Facts<'a>,
     decoder: &'f dyn FunctionSemantics,
     ranges: &'f [ImageRegion],
     abi: Option<CallAbi>,
-    calls: callees::CallSites<'f, 'a, 'm>,
-    callees: &'f Callees<'m>,
+    calls: callees::CallSites<'f, 'a>,
+    callees: &'f Callees,
     function: &'f LibraryFunction,
     summaries: &'f dyn CallSummaries,
-    links: Option<CallLinks<'m>>,
+    links: Option<CallLinks>,
     result_names: &'f [String],
-    result_sources: AdmittedVec<'m, (u64, u8)>,
+    result_sources: Vec<(u64, u8)>,
     symbolic_stores: bool,
 }
 
-impl<'f, 'a, 'm> ReadObservations<'f, 'a, 'm> {
+impl<'f, 'a> ReadObservations<'f, 'a> {
     #[allow(clippy::too_many_arguments)]
     pub fn new(
-        facts: &'f Facts<'a, 'm>,
-        memory: &'m WorkingMemory,
+        facts: &'f Facts<'a>,
         decoder: &'f dyn FunctionSemantics,
         ranges: &'f [ImageRegion],
         abi: Option<CallAbi>,
-        callees: &'f Callees<'m>,
+        callees: &'f Callees,
         function: &'f LibraryFunction,
         summaries: &'f dyn CallSummaries,
         result_names: &'f [String],
@@ -57,24 +54,23 @@ impl<'f, 'a, 'm> ReadObservations<'f, 'a, 'm> {
     ) -> Self {
         Self {
             evaluator: oer_tools_analysis_blobray_analysis::registers::ReadUsesEvaluator::new(
-                facts, memory,
+                facts,
             ),
             provenance:
                 oer_tools_analysis_blobray_analysis::registers::StoredProvenanceEvaluator::new(
-                    facts, memory,
+                    facts,
                 ),
             facts,
-            memory,
             decoder,
             ranges,
             abi,
-            calls: callees::CallSites::new(facts, memory),
+            calls: callees::CallSites::new(facts),
             callees,
             function,
             summaries,
             links: None,
             result_names,
-            result_sources: AdmittedVec::new(memory),
+            result_sources: Vec::new(),
             symbolic_stores,
         }
     }
@@ -119,13 +115,7 @@ impl<'f, 'a, 'm> ReadObservations<'f, 'a, 'm> {
     }
     fn prepare_links(&mut self, c: &mut dyn RunControl) -> Result<()> {
         if self.links.is_none() {
-            self.links = Some(CallLinks::new(
-                self.facts,
-                self.function,
-                self.callees,
-                self.memory,
-                c,
-            )?);
+            self.links = Some(CallLinks::new(self.facts, self.function, self.callees, c)?);
             if !self.result_names.is_empty() {
                 for record in self.facts.records() {
                     c.checkpoint(1 + self.result_names.len() as u64)?;
@@ -145,8 +135,7 @@ impl<'f, 'a, 'm> ReadObservations<'f, 'a, 'm> {
                             .and_then(|summary| summary.contract);
                         let words = contract.map_or(1, |contract| contract.results);
                         for register in 10..10 + words {
-                            self.result_sources
-                                .push((*offset, register), c.position())?;
+                            self.result_sources.push((*offset, register));
                         }
                     }
                 }
@@ -292,16 +281,15 @@ type Observer<'a> = dyn FnMut(Candidate<'_>, &mut dyn RunControl) -> Result<()> 
 /// An unresolved address is always kept; it carries its indexed progression
 /// when it has one and, with nonempty `ranges`, the progression may reach a
 /// range: its base lies in one, or its bounded index reaches one.
-pub(crate) fn observe<'a, 'm>(
+pub(crate) fn observe<'a>(
     records: &'a [FunctionRecord],
-    facts: &Facts<'a, 'm>,
-    memory: &'m WorkingMemory,
+    facts: &Facts<'a>,
     ranges: &[ImageRegion],
     c: &mut dyn RunControl,
     emit: &mut Observer<'_>,
 ) -> Result<()> {
     let mut indexed_addresses =
-        oer_tools_analysis_blobray_analysis::registers::IndexedAddresses::new(facts, memory);
+        oer_tools_analysis_blobray_analysis::registers::IndexedAddresses::new(facts);
     let mut observe = |record: u64,
                        width: u8,
                        address: &'a AbstractValue,
@@ -410,11 +398,11 @@ fn candidates(
 }
 
 /// Query source selection wraps the same callee port; summaries remain unchanged.
-struct SelectedCalls<'s, 'm> {
-    calls: Calls<'s, 'm>,
+struct SelectedCalls<'s> {
+    calls: Calls<'s>,
     sources: &'s [(u64, u8)],
 }
-impl<'s> oer_tools_analysis_blobray_analysis::registers::CallAt<'s> for SelectedCalls<'s, '_> {
+impl<'s> oer_tools_analysis_blobray_analysis::registers::CallAt<'s> for SelectedCalls<'s> {
     fn summary(&self, site: u64) -> Option<&'s CallSummary> {
         oer_tools_analysis_blobray_analysis::registers::CallAt::summary(&self.calls, site)
     }
@@ -462,17 +450,13 @@ mod tests {
 
     /// The checkpoints `observe` takes over `records` with `ranges`.
     fn work(records: &[FunctionRecord], ranges: &[ImageRegion]) -> u64 {
-        let memory = WorkingMemory::new(1 << 20).unwrap();
-        let facts = Facts::new(records, &memory, &mut || Ok(())).unwrap();
+        let facts = Facts::new(records, &mut || Ok(())).unwrap();
         let mut checkpoints = 0;
         let mut count = || {
             checkpoints += 1;
             Ok(())
         };
-        observe(records, &facts, &memory, ranges, &mut count, &mut |_, _| {
-            Ok(())
-        })
-        .unwrap();
+        observe(records, &facts, ranges, &mut count, &mut |_, _| Ok(())).unwrap();
         checkpoints
     }
 
@@ -546,20 +530,12 @@ mod tests {
                 relocation: None,
             });
         }
-        let memory = WorkingMemory::new(1 << 20).unwrap();
-        let facts = Facts::new(&records, &memory, &mut || Ok(())).unwrap();
+        let facts = Facts::new(&records, &mut || Ok(())).unwrap();
         let mut candidates = Vec::new();
-        observe(
-            &records,
-            &facts,
-            &memory,
-            ranges,
-            &mut || Ok(()),
-            &mut |c, _| {
-                candidates.push((c.address, c.indexed));
-                Ok(())
-            },
-        )
+        observe(&records, &facts, ranges, &mut || Ok(()), &mut |c, _| {
+            candidates.push((c.address, c.indexed));
+            Ok(())
+        })
         .unwrap();
         candidates
     }

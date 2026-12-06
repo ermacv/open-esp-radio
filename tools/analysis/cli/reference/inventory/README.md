@@ -23,8 +23,7 @@ unknown and the inventory is incomplete.
 
 Names are native bytes; human rendering can be lossy, JSON byte arrays preserve
 them exactly. The inventory charges the caller's control for every member and
-record and reserves working memory for what it keeps; exhausting either fails
-the call rather than truncating the inventory.
+record; exhausting it fails the call rather than truncating the inventory.
 
 ### Symbols and strings
 

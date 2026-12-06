@@ -22,7 +22,6 @@ fn all_contract_conflicts_are_retained_before_the_cli_reports_failure() {
         })
         .join("\n");
     let signatures = Signatures::parse(&text).unwrap();
-    let memory = WorkingMemory::new(64 << 20).unwrap();
     let mut observations = Vec::new();
     let (summary, _) = register_accesses(
         &[Executable::new(object.clone())],
@@ -34,7 +33,6 @@ fn all_contract_conflicts_are_retained_before_the_cli_reports_failure() {
         },
         &[],
         &oer_tools_analysis_riscv_lift::RiscvDecoder,
-        &memory,
         &mut || Ok(()),
         &mut |record, _| {
             observations.push(record.clone());
@@ -91,5 +89,4 @@ fn all_contract_conflicts_are_retained_before_the_cli_reports_failure() {
         summary.signature_conflicts
     );
     assert_eq!(document.records, observations);
-    assert_eq!(memory.used(), 0);
 }

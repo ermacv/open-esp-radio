@@ -17,23 +17,20 @@ struct RawConflict {
     origin: ArgumentSource,
     usage: ReadUse,
 }
-struct RawSummary<'m> {
+struct RawSummary {
     value: CallSummary,
-    _memory: MemoryReservation<'m>,
 }
-struct OwnedSummary<'m> {
+struct OwnedSummary {
     value: CallSummary,
-    raw: Option<Box<RawSummary<'m>>>,
-    _arguments: MemoryReservation<'m>,
-    _results: MemoryReservation<'m>,
+    raw: Option<Box<RawSummary>>,
 }
-struct Entry<'m> {
+struct Entry {
     limits: FunctionLimits,
     function: Option<LibraryFunction>,
     object: Option<Placed>,
     key: Option<CallKey>,
-    summary: SummaryOutcome<OwnedSummary<'m>>,
-    edges: AdmittedVec<'m, usize>,
+    summary: SummaryOutcome<OwnedSummary>,
+    edges: Vec<usize>,
     discovery: usize,
     low: usize,
     active: bool,
@@ -72,12 +69,11 @@ impl CallSummaries for Scoped<'_> {
         self.current.as_ref()
     }
 }
-struct Summaries<'m> {
+struct Summaries {
     contracts: BTreeMap<Vec<u8>, CallSummary>,
     contract_addresses: BTreeMap<u32, Option<Vec<u8>>>,
-    entries: AdmittedVec<'m, Entry<'m>>,
+    entries: Vec<Entry>,
     groups: Groups,
-    ledger: Ledger<'m>,
 }
 #[derive(Default)]
 struct Groups {
@@ -100,12 +96,7 @@ impl Groups {
             Callee::Symbol(n) => self.symbols.get(n),
         }
     }
-    fn entry<'s>(
-        &'s mut self,
-        key: &CallKey,
-        ledger: &mut Ledger<'_>,
-        c: &mut dyn RunControl,
-    ) -> Result<&'s mut Group> {
+    fn entry<'s>(&'s mut self, key: &CallKey) -> &'s mut Group {
         let create = || Group {
             members: Vec::new(),
             remaining: 0,
@@ -113,13 +104,13 @@ impl Groups {
             conflict: false,
         };
         match key {
-            CallKey::Address(a) => ledger.entry(&mut self.addresses, *a, create, c),
-            CallKey::Symbol(n) => ledger.entry(&mut self.symbols, n.clone(), create, c),
+            CallKey::Address(a) => self.addresses.entry(*a).or_insert_with(create),
+            CallKey::Symbol(n) => self.symbols.entry(n.clone()).or_insert_with(create),
         }
     }
 }
-impl Summaries<'_> {
-    fn computed(&self, callee: Callee<'_>) -> Option<&OwnedSummary<'_>> {
+impl Summaries {
+    fn computed(&self, callee: Callee<'_>) -> Option<&OwnedSummary> {
         let group = self.groups.callee(callee)?;
         if group.remaining != 0 || group.conflict {
             return None;
@@ -127,7 +118,7 @@ impl Summaries<'_> {
         self.entries.get(group.representative?)?.summary.available()
     }
 }
-impl CallSummaries for Summaries<'_> {
+impl CallSummaries for Summaries {
     fn summary(&self, callee: Callee<'_>) -> Option<&CallSummary> {
         self.computed(callee)
             .map(|s| &s.value)
@@ -142,8 +133,8 @@ impl CallSummaries for Summaries<'_> {
     }
 }
 /// The existing computed port without any signature fallback or projection.
-struct Computed<'s, 'm>(&'s Summaries<'m>);
-impl CallSummaries for Computed<'_, '_> {
+struct Computed<'s>(&'s Summaries);
+impl CallSummaries for Computed<'_> {
     fn summary(&self, callee: Callee<'_>) -> Option<&CallSummary> {
         self.0
             .computed(callee)
@@ -151,53 +142,38 @@ impl CallSummaries for Computed<'_, '_> {
     }
 }
 
-/// INVARIANT: the records the analysis admits are its own types, whose
-/// serialization into memory has no failure but a broken `Serialize`.
-/// Removed by measuring the admitted size from the record's fields.
-pub(crate) fn serialized(error: serde_json::Error) -> Error {
-    Error::new(ErrorCode::Invariant, error.to_string())
-}
-
 /// INVARIANT: the summary graph's ids are the ones its own catalog issued.
 /// Removed by typed ids into the catalog's append-only tables.
 fn invariant() -> Error {
     Error::new(ErrorCode::Invariant, "invalid corpus summary graph")
 }
-impl<'m> Summaries<'m> {
+impl Summaries {
     fn new(
-        catalog: &Callees<'m>,
+        catalog: &Callees,
         assumptions: Assumptions<'_>,
-        memory: &'m WorkingMemory,
         c: &mut dyn RunControl,
     ) -> Result<Self> {
         let mut out = Self {
             contracts: BTreeMap::new(),
             contract_addresses: BTreeMap::new(),
-            entries: AdmittedVec::new(memory),
+            entries: Vec::new(),
             groups: Groups::default(),
-            ledger: Ledger::new(memory, c)?,
         };
         if let Some(signatures) = assumptions.signatures {
             for signature in signatures.functions() {
                 c.checkpoint(1)?;
                 let name = signature.name.as_bytes().to_vec();
-                out.ledger.admit(name.capacity(), c)?;
-                *out.ledger
-                    .entry(&mut out.contracts, name, || signature.summary(), c)? =
-                    signature.summary();
+                out.contracts.insert(name, signature.summary());
             }
             for (address, name) in catalog.named_addresses() {
                 c.checkpoint(1)?;
-                let slot = out.ledger.entry(
-                    &mut out.contract_addresses,
-                    address,
-                    || Some(name.to_vec()),
-                    c,
-                )?;
+                let slot = out
+                    .contract_addresses
+                    .entry(address)
+                    .or_insert_with(|| Some(name.to_vec()));
                 if slot.as_deref().is_some_and(|n| n != name) {
                     *slot = None;
                 }
-                out.ledger.admit(name.len(), c)?;
             }
         }
         for id in 0..catalog.len() {
@@ -214,37 +190,23 @@ impl<'m> Summaries<'m> {
                     *name = None;
                 }
             }
-            if let Some(f) = &function {
-                out.ledger.admit(
-                    f.symbol.object.artifact.allocated_bytes() as usize
-                        + f.name.as_ref().map_or(0, Vec::capacity),
-                    c,
-                )?;
-            }
             if let Some(key) = &key {
-                if let CallKey::Symbol(n) = key {
-                    out.ledger.admit(n.capacity() * 2, c)?;
-                }
-                let group = out.groups.entry(key, &mut out.ledger, c)?;
-                out.ledger.push(&mut group.members, id, c)?;
+                let group = out.groups.entry(key);
+                group.members.push(id);
                 group.remaining += 1;
             }
-            out.entries.push(
-                Entry {
-                    required: assumptions
-                        .selects(function.as_ref().and_then(|f| f.name.as_deref())),
-                    function,
-                    object: None,
-                    key,
-                    limits: FunctionLimits::default(),
-                    summary: SummaryOutcome::NoProof,
-                    edges: AdmittedVec::new(memory),
-                    discovery: usize::MAX,
-                    low: 0,
-                    active: false,
-                },
-                c.position(),
-            )?;
+            out.entries.push(Entry {
+                required: assumptions.selects(function.as_ref().and_then(|f| f.name.as_deref())),
+                function,
+                object: None,
+                key,
+                limits: FunctionLimits::default(),
+                summary: SummaryOutcome::NoProof,
+                edges: Vec::new(),
+                discovery: usize::MAX,
+                low: 0,
+                active: false,
+            });
         }
         // Absolute aliases at a captured body's address follow the same rule
         // when the value consumer names the symbol rather than its address.
@@ -256,13 +218,13 @@ impl<'m> Summaries<'m> {
         }
         Ok(out)
     }
-    fn entry(&self, id: usize) -> Result<&Entry<'m>> {
+    fn entry(&self, id: usize) -> Result<&Entry> {
         self.entries.get(id).ok_or_else(invariant)
     }
-    fn entry_mut(&mut self, id: usize) -> Result<&mut Entry<'m>> {
+    fn entry_mut(&mut self, id: usize) -> Result<&mut Entry> {
         self.entries.get_mut(id).ok_or_else(invariant)
     }
-    fn finish(&mut self, id: usize, summary: SummaryOutcome<OwnedSummary<'m>>) -> Result<()> {
+    fn finish(&mut self, id: usize, summary: SummaryOutcome<OwnedSummary>) -> Result<()> {
         self.entry_mut(id)?.summary = summary;
         let Some(key) = self.entries.get(id).ok_or_else(invariant)?.key.as_ref() else {
             return Ok(());
@@ -295,8 +257,8 @@ impl<'m> Summaries<'m> {
 }
 
 struct Object<'a> {
-    prepared: PreparedObject<'a, 'a>,
-    references: AdmittedVec<'a, (u32, PreparedReferences<'a>)>,
+    prepared: PreparedObject<'a>,
+    references: Vec<(u32, PreparedReferences)>,
     object_tables: Option<ObjectTables<'a>>,
     image_facts: Option<ImageFacts<'a>>,
     payload: ArtifactId,
@@ -306,34 +268,32 @@ struct Object<'a> {
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(super) fn analyze<'a>(
-    inputs: &'a [Executable],
+pub(super) fn analyze(
+    inputs: &[Executable],
     assumptions: Assumptions<'_>,
-    catalog: &Callees<'a>,
+    catalog: &Callees,
     decoder: &dyn FunctionSemantics,
-    memory: &'a WorkingMemory,
     c: &mut dyn RunControl,
     visit: &mut Visit<'_>,
 ) -> Result<()> {
-    let mut table = Summaries::new(catalog, assumptions, memory, c)?;
-    let mut objects = AdmittedVec::new(memory);
-    let mut names = Ledger::new(memory, c)?;
+    let mut table = Summaries::new(catalog, assumptions, c)?;
+    let mut objects = Vec::new();
     // Preparation is structural; each function is analyzed exactly once here
     // without summaries, and once below with its completed callee contracts.
     for (input, executable) in inputs.iter().enumerate() {
         let input = input as u64;
         let source = executable.bytes();
-        let index = match MemberIndex::new(&source, memory, c) {
+        let index = match MemberIndex::new(&source, c) {
             Ok(index) => Some(index),
             Err(e) if e.code == ErrorCode::Integrity => None,
             Err(e) => return Err(e),
         };
-        let container = visit_members(executable, memory, c, &mut |member, c| {
+        let container = visit_members(executable, c, &mut |member, c| {
             let object = member.id;
             let mut selection = Selection::default();
             let (payload, elf) = match member.bytes {
                 Ok(bytes) => {
-                    let (payload, elf) = inspect_source(bytes, &object, memory, c, &mut selection)?;
+                    let (payload, elf) = inspect_source(bytes, &object, c, &mut selection)?;
                     (Some(payload), elf)
                 }
                 Err(d) => {
@@ -399,38 +359,36 @@ pub(super) fn analyze<'a>(
                         ..usize::try_from(end).map_err(|_| invariant())?,
                 )
                 .ok_or_else(invariant)?;
-            let prepared =
-                match prepare_captured(bytes, &payload, assumptions.read_only, memory, c)? {
-                    Ok(p) => p,
-                    // An object outside the profile blocks each of its functions.
-                    Err(outside) => {
-                        for f in &selection.functions {
-                            let function = LibraryFunction {
-                                input,
-                                symbol: f.id.clone(),
-                                name: f.name.clone(),
-                            };
-                            visit(
-                                LibraryOutcome::Blocked {
-                                    function: &function,
-                                    member: member.name,
-                                    reason: FunctionBlock::Object(outside),
-                                },
-                                c,
-                            )?;
-                        }
-                        return Ok(());
+            let prepared = match prepare_captured(bytes, &payload, assumptions.read_only, c)? {
+                Ok(p) => p,
+                // An object outside the profile blocks each of its functions.
+                Err(outside) => {
+                    for f in &selection.functions {
+                        let function = LibraryFunction {
+                            input,
+                            symbol: f.id.clone(),
+                            name: f.name.clone(),
+                        };
+                        visit(
+                            LibraryOutcome::Blocked {
+                                function: &function,
+                                member: member.name,
+                                reason: FunctionBlock::Object(outside),
+                            },
+                            c,
+                        )?;
                     }
-                };
+                    return Ok(());
+                }
+            };
             let mut object_tables = None;
             let mut image_facts = None;
             let facts_result = match elf.as_ref().map(|e| elf::object_kind(e.object_type)) {
                 Some(elf::ObjectKind::Relocatable) => {
-                    ObjectTables::new(bytes, memory, c).map(|t| object_tables = Some(t))
+                    ObjectTables::new(bytes, c).map(|t| object_tables = Some(t))
                 }
                 Some(elf::ObjectKind::Executable) => {
-                    ImageFacts::new(bytes, assumptions.read_only, memory, c)
-                        .map(|t| image_facts = Some(t))
+                    ImageFacts::new(bytes, assumptions.read_only, c).map(|t| image_facts = Some(t))
                 }
                 _ => Ok(()),
             };
@@ -441,23 +399,19 @@ pub(super) fn analyze<'a>(
                 gap(&format!("jump-table facts unreadable: {}", e.message), c)?;
             }
             let object_id = objects.len();
-            names.admit(member.name.map_or(0, <[u8]>::len), c)?;
             let defined: Option<Rc<[u8]>> = member.name.map(Rc::from);
-            objects.push(
-                Object {
-                    prepared,
-                    references: AdmittedVec::new(memory),
-                    object_tables,
-                    image_facts,
-                    payload,
-                    input,
-                    safe,
-                    linked: elf.as_ref().is_some_and(|e| {
-                        elf::object_kind(e.object_type) == elf::ObjectKind::Executable
-                    }),
-                },
-                c.position(),
-            )?;
+            objects.push(Object {
+                prepared,
+                references: Vec::new(),
+                object_tables,
+                image_facts,
+                payload,
+                input,
+                safe,
+                linked: elf.as_ref().is_some_and(|e| {
+                    elf::object_kind(e.object_type) == elf::ObjectKind::Executable
+                }),
+            });
             for selected in &selection.functions {
                 let function = LibraryFunction {
                     input,
@@ -479,7 +433,6 @@ pub(super) fn analyze<'a>(
                         assumptions,
                         catalog,
                         decoder,
-                        memory,
                         c,
                         visit,
                     )?;
@@ -515,10 +468,10 @@ pub(super) fn analyze<'a>(
         }
     }
     if !assumptions.functions.is_empty() {
-        let mut pending = AdmittedVec::new(memory);
+        let mut pending = Vec::new();
         for id in 0..table.entries.len() {
             if table.entry(id)?.required {
-                pending.push(id, c.position())?;
+                pending.push(id);
             }
         }
         let mut cursor = 0;
@@ -531,7 +484,6 @@ pub(super) fn analyze<'a>(
                 assumptions,
                 catalog,
                 decoder,
-                memory,
                 c,
                 visit,
             )?;
@@ -544,22 +496,22 @@ pub(super) fn analyze<'a>(
                     .ok_or_else(invariant)?;
                 if !table.entry(target)?.required {
                     table.entry_mut(target)?.required = true;
-                    pending.push(target, c.position())?;
+                    pending.push(target);
                 }
             }
         }
     }
     // Tarjan emits components in callee-first order. Recursive components are
     // analyzed for final records, but no member publishes a narrowing summary.
-    let mut stack = AdmittedVec::new(memory);
-    let mut frames = AdmittedVec::new(memory);
-    let mut component = AdmittedVec::new(memory);
+    let mut stack = Vec::new();
+    let mut frames = Vec::new();
+    let mut component = Vec::new();
     let mut sequence = 0;
     for root in 0..table.entries.len() {
         if !table.entry(root)?.required || table.entry(root)?.discovery != usize::MAX {
             continue;
         }
-        frames.push((root, 0usize), c.position())?;
+        frames.push((root, 0usize));
         while let Some((id, cursor)) = frames.last().copied() {
             c.checkpoint(1)?;
             if table.entry(id)?.discovery == usize::MAX {
@@ -568,12 +520,12 @@ pub(super) fn analyze<'a>(
                 entry.low = sequence;
                 entry.active = true;
                 sequence += 1;
-                stack.push(id, c.position())?;
+                stack.push(id);
             }
             if let Some(target) = table.entry(id)?.edges.get(cursor).copied() {
                 frames.last_mut().ok_or_else(invariant)?.1 += 1;
                 if table.entry(target)?.discovery == usize::MAX {
-                    frames.push((target, 0), c.position())?;
+                    frames.push((target, 0));
                 } else if table.entry(target)?.active {
                     table.entry_mut(id)?.low =
                         table.entry(id)?.low.min(table.entry(target)?.discovery);
@@ -587,11 +539,11 @@ pub(super) fn analyze<'a>(
             if table.entry(id)?.low != table.entry(id)?.discovery {
                 continue;
             }
-            component.truncate(0);
+            component.clear();
             loop {
                 let member = stack.pop().ok_or_else(invariant)?;
                 table.entry_mut(member)?.active = false;
-                component.push(member, c.position())?;
+                component.push(member);
                 if member == id {
                     break;
                 }
@@ -628,7 +580,6 @@ pub(super) fn analyze<'a>(
                         assumptions,
                         &scoped,
                         decoder,
-                        memory,
                         &mut limits,
                         c,
                     )? {
@@ -638,10 +589,9 @@ pub(super) fn analyze<'a>(
                             mut found,
                             mut expression_budget,
                         )) => 'analyzed: {
-                            let mut conflicts = AdmittedVec::new(memory);
-                            let mut rom_diagnostics = AdmittedVec::new(memory);
-                            let mut conflict_names = Ledger::new(memory, c)?;
-                            let mut raw_conflicts = AdmittedVec::new(memory);
+                            let mut conflicts = Vec::new();
+                            let mut rom_diagnostics = Vec::new();
+                            let mut raw_conflicts = Vec::new();
                             let mut applied_audit = false;
                             let mut entry_complete = None;
                             let mut audit_outcome = None;
@@ -650,8 +600,8 @@ pub(super) fn analyze<'a>(
                                 && objects.get(object).ok_or_else(invariant)?.safe
                                 && eligible(summary.coverage, summary.semantics, &records, c)?;
                             if publish || assumptions.signatures.is_some() {
-                                let facts = function_facts(function, &records, memory, c)?;
-                                let links = CallLinks::new(&facts, function, catalog, memory, c)?;
+                                let facts = function_facts(function, &records, c)?;
+                                let links = CallLinks::new(&facts, function, catalog, c)?;
                                 let entry_required =
                                     applied_signature.is_some_and(|s| s.arguments < 8);
                                 let results_required = needs_result_audit(&scoped, &links);
@@ -664,7 +614,6 @@ pub(super) fn analyze<'a>(
                                         rom_signature,
                                         &links,
                                         decoder,
-                                        memory,
                                         &mut raw_conflicts,
                                         &mut entry_complete,
                                         &mut limits,
@@ -677,7 +626,6 @@ pub(super) fn analyze<'a>(
                                         rom_signature,
                                         &links,
                                         decoder,
-                                        memory,
                                         &mut raw_conflicts,
                                         &mut entry_complete,
                                         &mut limits,
@@ -704,7 +652,6 @@ pub(super) fn analyze<'a>(
                                         &links,
                                         entries,
                                         decoder,
-                                        memory,
                                         &mut raw_conflicts,
                                         &mut limits,
                                         c,
@@ -743,7 +690,6 @@ pub(super) fn analyze<'a>(
                                     assumptions,
                                     &scoped,
                                     decoder,
-                                    memory,
                                     &mut limits,
                                     c,
                                 )? {
@@ -764,9 +710,8 @@ pub(super) fn analyze<'a>(
                                     }
                                 };
                                 if publish && expression_budget.is_none() {
-                                    let facts = function_facts(function, &records, memory, c)?;
-                                    let links =
-                                        CallLinks::new(&facts, function, catalog, memory, c)?;
+                                    let facts = function_facts(function, &records, c)?;
+                                    let links = CallLinks::new(&facts, function, catalog, c)?;
                                     contract = produce(
                                         &facts,
                                         &records,
@@ -774,7 +719,6 @@ pub(super) fn analyze<'a>(
                                         None,
                                         &links,
                                         decoder,
-                                        memory,
                                         &mut raw_conflicts,
                                         &mut None,
                                         &mut limits,
@@ -783,8 +727,8 @@ pub(super) fn analyze<'a>(
                                 }
                             }
                             {
-                                let facts = function_facts(function, &records, memory, c)?;
-                                let mut sites = CallSites::new(&facts, memory);
+                                let facts = function_facts(function, &records, c)?;
+                                let mut sites = CallSites::new(&facts);
                                 for raw in raw_conflicts.iter() {
                                     c.checkpoint(1)?;
                                     let (origin, target) = match raw.origin {
@@ -832,13 +776,7 @@ pub(super) fn analyze<'a>(
                                             register: *register,
                                             usage,
                                         };
-                                        conflict_names.admit(
-                                            serde_json::to_vec(&diagnostic)
-                                                .map_err(serialized)?
-                                                .len(),
-                                            c,
-                                        )?;
-                                        rom_diagnostics.push(diagnostic, c.position())?;
+                                        rom_diagnostics.push(diagnostic);
                                         continue;
                                     }
                                     let conflict = SignatureConflict {
@@ -853,12 +791,7 @@ pub(super) fn analyze<'a>(
                                         origin,
                                         usage,
                                     };
-                                    // Output ownership is separate; retain admitted copies through this visit.
-                                    conflict_names.admit(
-                                        serde_json::to_vec(&conflict).map_err(serialized)?.len(),
-                                        c,
-                                    )?;
-                                    conflicts.push(conflict, c.position())?;
+                                    conflicts.push(conflict);
                                 }
                             }
                             if let (Some(signature), Some(summary)) = (
@@ -867,20 +800,7 @@ pub(super) fn analyze<'a>(
                                 }),
                                 contract.available_mut(),
                             ) {
-                                let bytes = summary.value.arguments.returned.capacity()
-                                    * std::mem::size_of::<ReturnedArgument>()
-                                    + summary
-                                        .value
-                                        .results
-                                        .iter()
-                                        .flatten()
-                                        .map(|v| v.capacity() * std::mem::size_of::<u32>())
-                                        .sum::<usize>();
                                 summary.raw = Some(Box::new(RawSummary {
-                                    _memory: memory.reserve(
-                                        (bytes + std::mem::size_of::<RawSummary<'_>>()) as u64,
-                                        c.position(),
-                                    )?,
                                     value: summary.value.clone(),
                                 }));
                                 for (word, consumed) in summary
@@ -963,13 +883,12 @@ pub(super) fn analyze<'a>(
 
 #[allow(clippy::too_many_arguments)]
 fn discover<'a>(
-    table: &mut Summaries<'a>,
-    objects: &mut AdmittedVec<'a, Object<'a>>,
+    table: &mut Summaries,
+    objects: &mut Vec<Object<'a>>,
     id: usize,
     assumptions: Assumptions<'_>,
-    catalog: &Callees<'a>,
+    catalog: &Callees,
     decoder: &dyn FunctionSemantics,
-    memory: &'a WorkingMemory,
     c: &mut dyn RunControl,
     visit: &mut Visit<'_>,
 ) -> Result<()> {
@@ -992,7 +911,6 @@ fn discover<'a>(
         assumptions,
         &NoSummaries,
         decoder,
-        memory,
         &mut limits,
         c,
     )? {
@@ -1011,14 +929,14 @@ fn discover<'a>(
         }
     };
     table.entry_mut(id)?.limits = limits;
-    let facts = function_facts(&function, &records, memory, c)?;
-    let links = CallLinks::new(&facts, &function, catalog, memory, c)?;
-    let mut edges = AdmittedVec::new(memory);
+    let facts = function_facts(&function, &records, c)?;
+    let links = CallLinks::new(&facts, &function, catalog, c)?;
+    let mut edges = Vec::new();
     for key in links.keys() {
         c.checkpoint(1)?;
         if let Some(group) = table.groups.get(key) {
             for target in group.members.iter().copied() {
-                edges.push(target, c.position())?;
+                edges.push(target);
             }
         }
     }
@@ -1031,21 +949,20 @@ fn discover<'a>(
 /// A researched function: its records, its summary, its proven tables and
 /// the local budget it exceeded, if any.
 type Researched<'a> = (
-    RecordBuffer<'a>,
+    Vec<FunctionRecord>,
     AnalysisSummary,
-    ProvenTables<'a, JumpDispatch>,
+    ProvenTables<JumpDispatch>,
     Option<LocalBudgetExceeded>,
 );
 
 #[allow(clippy::too_many_arguments)]
 fn research<'a>(
-    objects: &mut AdmittedVec<'a, Object<'a>>,
+    objects: &mut Vec<Object<'a>>,
     object: usize,
     function: &LibraryFunction,
     assumptions: Assumptions<'_>,
     summaries: &dyn CallSummaries,
     decoder: &dyn FunctionSemantics,
-    memory: &'a WorkingMemory,
     limits: &mut FunctionLimits,
     c: &mut dyn RunControl,
 ) -> Result<std::result::Result<Researched<'a>, FunctionBlock>> {
@@ -1059,7 +976,7 @@ fn research<'a>(
         (None, Some(t)) => t,
         _ => &NoTables,
     };
-    let mut records = RecordBuffer::new(memory);
+    let mut records = Vec::new();
     let mut sink = SummaryRecords {
         records: Records(&mut records),
         expressions: 0,
@@ -1076,7 +993,6 @@ fn research<'a>(
         summaries,
         tables,
         decoder,
-        memory,
         c,
         &mut sink,
     )?;
@@ -1091,12 +1007,12 @@ fn research<'a>(
 /// Capture expression-limit provenance in the existing charged record visit.
 /// Counting interned records gives the exhausted capacity without duplicating
 /// the pool's policy formula or scanning an ineligible function again.
-struct SummaryRecords<'a, 'm> {
-    records: Records<'a, 'm>,
+struct SummaryRecords<'a> {
+    records: Records<'a>,
     expressions: u64,
     exhausted: bool,
 }
-impl SummaryRecords<'_, '_> {
+impl SummaryRecords<'_> {
     fn expression_budget(&self) -> Option<LocalBudgetExceeded> {
         self.exhausted.then_some(LocalBudgetExceeded {
             limit: self.expressions,
@@ -1104,7 +1020,7 @@ impl SummaryRecords<'_, '_> {
         })
     }
 }
-impl FunctionSink for SummaryRecords<'_, '_> {
+impl FunctionSink for SummaryRecords<'_> {
     fn record(&mut self, record: &FunctionRecord, c: &mut dyn RunControl) -> Result<()> {
         self.records.record(record, c)?;
         match record {
@@ -1147,26 +1063,24 @@ fn eligible(
     Ok(explained)
 }
 #[allow(clippy::too_many_arguments)]
-fn produce<'a>(
-    facts: &Facts<'_, 'a>,
+fn produce(
+    facts: &Facts<'_>,
     records: &[FunctionRecord],
     summaries: &dyn CallSummaries,
     rom_signature: Option<&crate::signatures::FunctionSignature>,
-    links: &CallLinks<'_>,
+    links: &CallLinks,
     decoder: &dyn FunctionSemantics,
-    memory: &'a WorkingMemory,
-    conflicts: &mut AdmittedVec<'a, RawConflict>,
+    conflicts: &mut Vec<RawConflict>,
     audit_complete: &mut Option<SummaryOutcome<()>>,
     limits: &mut FunctionLimits,
     c: &mut dyn RunControl,
-) -> Result<SummaryOutcome<OwnedSummary<'a>>> {
-    let (arguments, argument_memory) = match argument_summary(
+) -> Result<SummaryOutcome<OwnedSummary>> {
+    let arguments = match argument_summary(
         facts,
         summaries,
         rom_signature,
         links,
         decoder,
-        memory,
         conflicts,
         audit_complete,
         limits,
@@ -1179,14 +1093,13 @@ fn produce<'a>(
         }
     };
     let constants = returned_constants(records, summaries, links, c)?;
-    let mut ledger = Ledger::new(memory, c)?;
     let mut results = [None, None];
     for (slot, values) in results.iter_mut().zip(constants) {
         if let Some(values) = values.filter(|v| !v.is_empty() && v.len() <= MAX_VALUE_ALTERNATIVES)
         {
             let mut output = Vec::new();
             for value in values {
-                ledger.push(&mut output, value, c)?;
+                output.push(value);
             }
             *slot = Some(output);
         }
@@ -1198,26 +1111,23 @@ fn produce<'a>(
             ..CallSummary::default()
         },
         raw: None,
-        _arguments: argument_memory,
-        _results: ledger.into_reservation(),
     }))
 }
 
 /// Audit uses the summary interpreter's fixed-point events. It never promotes
 /// May to Exact, and stack spill/reload keeps its normal non-sink semantics.
 #[allow(clippy::too_many_arguments)] // One audit of the shared summary interpreter.
-fn argument_summary<'a>(
-    facts: &Facts<'_, 'a>,
+fn argument_summary(
+    facts: &Facts<'_>,
     summaries: &dyn CallSummaries,
     rom_signature: Option<&crate::signatures::FunctionSignature>,
-    links: &CallLinks<'_>,
+    links: &CallLinks,
     decoder: &dyn FunctionSemantics,
-    memory: &'a WorkingMemory,
-    conflicts: &mut AdmittedVec<'a, RawConflict>,
+    conflicts: &mut Vec<RawConflict>,
     audit_complete: &mut Option<SummaryOutcome<()>>,
     limits: &mut FunctionLimits,
     c: &mut dyn RunControl,
-) -> Result<SummaryOutcome<(ArgumentSummary, MemoryReservation<'a>)>> {
+) -> Result<SummaryOutcome<ArgumentSummary>> {
     let audit = rom_signature.is_some()
         || summaries
             .current()
@@ -1226,18 +1136,18 @@ fn argument_summary<'a>(
     if audit {
         *audit_complete = Some(SummaryOutcome::NoProof);
     }
-    let program = ArgumentProgram::capture(facts, decoder, memory, c)?;
+    let program = ArgumentProgram::capture(facts, decoder, c)?;
     let unshaped = UnshapedCurrent(summaries);
     let calls = Calls {
         links,
         summaries: &unshaped,
     };
     if !audit {
-        let result = program.summarize(&calls, memory, c)?;
+        let result = program.summarize(&calls, c)?;
         limits.outcome(&result);
         return Ok(result);
     }
-    let mut observe = |origin, usage: &ReadUse, c: &mut dyn RunControl| {
+    let mut observe = |origin, usage: &ReadUse, _: &mut dyn RunControl| {
         let conflict = match origin {
             ArgumentSource::Entry(register) => {
                 rom_signature.is_some_and(|s| register >= 10 + s.arguments)
@@ -1250,61 +1160,51 @@ fn argument_summary<'a>(
             ArgumentSource::MissingResult { .. } => usage.precision == ReadPrecision::Exact,
         };
         if conflict {
-            record_conflict(conflicts, origin, usage, c)?;
+            record_conflict(conflicts, origin, usage);
         }
         Ok(())
     };
-    let result = program.summarize_observed(&calls, memory, c, &mut observe)?;
+    let result = program.summarize_observed(&calls, c, &mut observe)?;
     limits.outcome(&result);
     *audit_complete = Some(result.status());
     Ok(result)
 }
 #[allow(clippy::too_many_arguments)]
-fn audit<'a>(
-    facts: &Facts<'_, 'a>,
+fn audit(
+    facts: &Facts<'_>,
     summaries: &dyn CallSummaries,
-    links: &CallLinks<'_>,
+    links: &CallLinks,
     entries: u32,
     decoder: &dyn FunctionSemantics,
-    memory: &'a WorkingMemory,
-    conflicts: &mut AdmittedVec<'a, RawConflict>,
+    conflicts: &mut Vec<RawConflict>,
     limits: &mut FunctionLimits,
     c: &mut dyn RunControl,
 ) -> Result<SummaryOutcome<()>> {
-    let program = ArgumentProgram::capture(facts, decoder, memory, c)?;
+    let program = ArgumentProgram::capture(facts, decoder, c)?;
     let calls = Calls { links, summaries };
-    let mut observe = |origin, usage: &ReadUse, c: &mut dyn RunControl| {
+    let mut observe = |origin, usage: &ReadUse, _: &mut dyn RunControl| {
         if usage.precision == ReadPrecision::Exact {
-            record_conflict(conflicts, origin, usage, c)?;
+            record_conflict(conflicts, origin, usage);
         }
         Ok(())
     };
-    let result = program.audit(&calls, memory, c, &mut observe, entries)?;
+    let result = program.audit(&calls, c, &mut observe, entries)?;
     limits.outcome(&result);
     Ok(result.status())
 }
-fn record_conflict(
-    conflicts: &mut AdmittedVec<'_, RawConflict>,
-    origin: ArgumentSource,
-    usage: &ReadUse,
-    c: &mut dyn RunControl,
-) -> Result<()> {
+fn record_conflict(conflicts: &mut Vec<RawConflict>, origin: ArgumentSource, usage: &ReadUse) {
     if !conflicts
         .iter()
         .any(|r| r.origin == origin && r.usage == *usage)
     {
-        conflicts.push(
-            RawConflict {
-                origin,
-                usage: usage.clone(),
-            },
-            c.position(),
-        )?;
+        conflicts.push(RawConflict {
+            origin,
+            usage: usage.clone(),
+        });
     }
-    Ok(())
 }
 
-fn needs_result_audit(summaries: &dyn CallSummaries, links: &CallLinks<'_>) -> bool {
+fn needs_result_audit(summaries: &dyn CallSummaries, links: &CallLinks) -> bool {
     links.keys().any(|key| {
         summaries
             .summary(key.borrowed())
@@ -1376,8 +1276,7 @@ mod tests {
     }
     #[test]
     fn expression_limit_keeps_its_budget_even_with_other_gaps() {
-        let memory = WorkingMemory::new(1024 * 1024).unwrap();
-        let mut records = RecordBuffer::new(&memory);
+        let mut records = Vec::new();
         let mut sink = SummaryRecords {
             records: Records(&mut records),
             expressions: 0,
@@ -1444,7 +1343,7 @@ mod tests {
             )
             .unwrap()
         );
-        let mut other = RecordBuffer::new(&memory);
+        let mut other = Vec::new();
         let sink = SummaryRecords {
             records: Records(&mut other),
             expressions: 0,
@@ -1471,13 +1370,12 @@ mod tests {
 
     fn run_producer(
         records: &[FunctionRecord],
-        memory: &WorkingMemory,
         c: &mut dyn RunControl,
         auditing: bool,
     ) -> Result<SummaryOutcome<()>> {
         let mut setup = || Ok(());
-        let facts = Facts::new(records, memory, &mut setup)?;
-        let catalog = Callees::capture(&[], memory, &mut setup)?;
+        let facts = Facts::new(records, &mut setup)?;
+        let catalog = Callees::capture(&[], &mut setup)?;
         let function = LibraryFunction {
             input: 0,
             symbol: SymbolId {
@@ -1491,8 +1389,8 @@ mod tests {
             },
             name: None,
         };
-        let links = CallLinks::new(&facts, &function, &catalog, memory, &mut setup)?;
-        let mut conflicts = AdmittedVec::new(memory);
+        let links = CallLinks::new(&facts, &function, &catalog, &mut setup)?;
+        let mut conflicts = Vec::new();
         let decoder = oer_tools_analysis_riscv_lift::RiscvDecoder;
         if auditing {
             audit(
@@ -1501,7 +1399,6 @@ mod tests {
                 &links,
                 u32::MAX,
                 &decoder,
-                memory,
                 &mut conflicts,
                 &mut FunctionLimits::default(),
                 c,
@@ -1514,7 +1411,6 @@ mod tests {
                 None,
                 &links,
                 &decoder,
-                memory,
                 &mut conflicts,
                 &mut None,
                 &mut FunctionLimits::default(),
@@ -1527,13 +1423,11 @@ mod tests {
     #[test]
     fn producer_and_audit_preserve_every_parent_checkpoint_failure() {
         let records = returning_records();
-        let memory = WorkingMemory::new(1 << 20).expect("memory");
         for auditing in [false, true] {
             let mut checkpoints = 0;
             assert_eq!(
                 run_producer(
                     &records,
-                    &memory,
                     &mut || {
                         checkpoints += 1;
                         Ok(())
@@ -1551,7 +1445,6 @@ mod tests {
                     let mut count = 0;
                     let result = run_producer(
                         &records,
-                        &memory,
                         &mut || {
                             count += 1;
                             if count == fail_at {
@@ -1567,46 +1460,16 @@ mod tests {
                         Err(expected.clone()),
                         "audit={auditing}, checkpoint={fail_at}"
                     );
-                    assert_eq!(memory.used(), 0);
                 }
             }
         }
     }
 
     #[test]
-    fn producer_and_audit_refuse_memory_instead_of_degrading() {
-        let records = returning_records();
-        let memory = WorkingMemory::new(1 << 20).expect("memory");
-        for auditing in [false, true] {
-            let mut blocker = None;
-            let error = run_producer(
-                &records,
-                &memory,
-                &mut || {
-                    if blocker.is_none() {
-                        blocker = Some(memory.reserve(
-                            memory.observation().limit_bytes - memory.used(),
-                            RunPosition::default(),
-                        )?);
-                    }
-                    Ok(())
-                },
-                auditing,
-            )
-            .expect_err("admission failure");
-            assert_eq!(error.code, ErrorCode::ResourceLimited);
-            assert!(error.memory.is_some());
-            drop(blocker);
-            assert_eq!(memory.used(), 0);
-        }
-    }
-
-    #[test]
     fn catalog_and_counters_keep_all_three_summary_outcomes() {
-        let memory = WorkingMemory::new(1 << 20).expect("memory");
-        let catalog = Callees::capture(&[], &memory, &mut || Ok(())).expect("catalog");
-        let mut table = Summaries::new(&catalog, Assumptions::default(), &memory, &mut || Ok(()))
-            .expect("table");
+        let catalog = Callees::capture(&[], &mut || Ok(())).expect("catalog");
+        let mut table =
+            Summaries::new(&catalog, Assumptions::default(), &mut || Ok(())).expect("table");
         let mut counts = SummaryOutcomeCounts::default();
         let mut resources = AnalysisLimited::default();
         let reason = LocalBudgetExceeded {
@@ -1617,10 +1480,6 @@ mod tests {
             SummaryOutcome::Available(OwnedSummary {
                 value: CallSummary::default(),
                 raw: None,
-                _arguments: memory
-                    .reserve(0, RunPosition::default())
-                    .expect("arguments"),
-                _results: memory.reserve(0, RunPosition::default()).expect("results"),
             }),
             SummaryOutcome::NoProof,
             SummaryOutcome::LocalBudgetExceeded(reason),
@@ -1639,24 +1498,18 @@ mod tests {
             );
             let mut produced = FunctionLimits::default();
             produced.outcome(&outcome);
-            table
-                .entries
-                .push(
-                    Entry {
-                        function: None,
-                        object: None,
-                        key: Some(key),
-                        limits: produced,
-                        summary: SummaryOutcome::NoProof,
-                        edges: AdmittedVec::new(&memory),
-                        discovery: 0,
-                        low: 0,
-                        active: false,
-                        required: true,
-                    },
-                    RunPosition::default(),
-                )
-                .expect("entry");
+            table.entries.push(Entry {
+                function: None,
+                object: None,
+                key: Some(key),
+                limits: produced,
+                summary: SummaryOutcome::NoProof,
+                edges: Vec::new(),
+                discovery: 0,
+                low: 0,
+                active: false,
+                required: true,
+            });
             let expected = outcome.status();
             table.finish(id, outcome).expect("finish");
             let actual = table.entry(id).expect("stored entry").summary.status();

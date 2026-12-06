@@ -127,7 +127,6 @@ impl FunctionPointerAudit<'_, '_> {
     pub(super) fn candidates(
         &self,
         fields: &BTreeSet<Field>,
-        keep: &mut Ledger<'_>,
         control: &mut dyn RunControl,
     ) -> Result<BTreeSet<u32>> {
         let mut targets = BTreeSet::new();
@@ -137,7 +136,7 @@ impl FunctionPointerAudit<'_, '_> {
             // uncertainty to. No function in the joint catalog may be excluded.
             for &function in self.analysis.functions.keys() {
                 control.checkpoint(1)?;
-                keep.add(&mut targets, function, control)?;
+                targets.insert(function);
             }
             return Ok(targets);
         }
@@ -162,7 +161,7 @@ impl FunctionPointerAudit<'_, '_> {
                 }
             }
             if possible {
-                keep.add(&mut targets, function, control)?;
+                targets.insert(function);
             }
         }
         Ok(targets)
@@ -176,7 +175,6 @@ pub fn audit_function_addresses<'a, 'elf>(
     image: &'a ImageFacts<'elf>,
     analysis: &'a Analysis,
     types: &'a TypeFacts,
-    keep: &mut Ledger<'_>,
     control: &mut dyn RunControl,
 ) -> Result<FunctionPointerAudit<'a, 'elf>> {
     let source = types
@@ -194,89 +192,82 @@ pub fn audit_function_addresses<'a, 'elf>(
             ));
         }
     }
-    let mut scratch = Ledger::new(keep.memory(), control)?;
     let mut locations = Locations::default();
-    locations.read_aliases(image, keep, control)?;
+    locations.read_aliases(image, control)?;
     let mut uses = BTreeMap::new();
     let mut pc_relative = Vec::new();
     let mut paired_highs = BTreeSet::new();
-    super::references::visit(
-        image,
-        keep.memory(),
-        control,
-        &mut |low, high, normalized, control| {
-            let low_index = low.index as usize;
-            let mut observation = PcRelativeUse {
-                low: low_index,
-                high: high.map(|high| high.index as usize),
-                target: None,
-                functions: BTreeSet::new(),
-                unknown: None,
-            };
-            if let Some(high) = high {
-                let high_index = high.index as usize;
-                scratch.add(&mut paired_highs, high_index, control)?;
-                let original = &image.address_uses()[high_index];
-                let normalized_value = normalized
-                    .addend
-                    .map(|addend| normalized.target.offset.wrapping_add_signed(addend));
-                if let TargetValue::Resolved(value) = original.value
-                    && normalized_value == Some(value)
-                    && let Ok(target) = u32::try_from(value)
-                {
-                    observation.target = Some(target);
-                    if let Some(projected) = crate::relocations::function_use(original, analysis)? {
-                        for function in [projected.function, projected.containing]
-                            .into_iter()
-                            .flatten()
-                        {
-                            keep.add(&mut observation.functions, function, control)?;
-                        }
-                        for &function in &observation.functions {
-                            let high_use = AddressUse {
-                                index: high_index,
-                                site: original.relocation.at as u32,
-                                section: original.relocation.section,
-                                role: original.role,
-                                exact: projected.exact && projected.function == Some(function),
-                            };
-                            let low_use = AddressUse {
-                                index: low_index,
-                                site: low.offset as u32,
-                                section: low.section as usize,
-                                role: Role::PcRelativeLow,
-                                exact: high_use.exact,
-                            };
-                            let proof = if high_use.exact {
-                                code_use(
-                                    image,
-                                    analysis,
-                                    types,
-                                    &locations,
-                                    function,
-                                    high_use,
-                                    low_use,
-                                    Some(low),
-                                    &mut scratch,
-                                    control,
-                                )?
-                            } else {
-                                Proof::unknown(UnknownUse::NonExactAddress, high_use.site)
-                            };
-                            record(&mut uses, function, high_index, &proof, true, keep, control)?;
-                            record(&mut uses, function, low_index, &proof, false, keep, control)?;
-                        }
+    super::references::visit(image, control, &mut |low, high, normalized, control| {
+        let low_index = low.index as usize;
+        let mut observation = PcRelativeUse {
+            low: low_index,
+            high: high.map(|high| high.index as usize),
+            target: None,
+            functions: BTreeSet::new(),
+            unknown: None,
+        };
+        if let Some(high) = high {
+            let high_index = high.index as usize;
+            paired_highs.insert(high_index);
+            let original = &image.address_uses()[high_index];
+            let normalized_value = normalized
+                .addend
+                .map(|addend| normalized.target.offset.wrapping_add_signed(addend));
+            if let TargetValue::Resolved(value) = original.value
+                && normalized_value == Some(value)
+                && let Ok(target) = u32::try_from(value)
+            {
+                observation.target = Some(target);
+                if let Some(projected) = crate::relocations::function_use(original, analysis)? {
+                    for function in [projected.function, projected.containing]
+                        .into_iter()
+                        .flatten()
+                    {
+                        observation.functions.insert(function);
                     }
-                } else {
-                    observation.unknown = Some(UnknownUse::UnresolvedTarget);
+                    for &function in &observation.functions {
+                        let high_use = AddressUse {
+                            index: high_index,
+                            site: original.relocation.at as u32,
+                            section: original.relocation.section,
+                            role: original.role,
+                            exact: projected.exact && projected.function == Some(function),
+                        };
+                        let low_use = AddressUse {
+                            index: low_index,
+                            site: low.offset as u32,
+                            section: low.section as usize,
+                            role: Role::PcRelativeLow,
+                            exact: high_use.exact,
+                        };
+                        let proof = if high_use.exact {
+                            code_use(
+                                image,
+                                analysis,
+                                types,
+                                &locations,
+                                function,
+                                high_use,
+                                low_use,
+                                Some(low),
+                                control,
+                            )?
+                        } else {
+                            Proof::unknown(UnknownUse::NonExactAddress, high_use.site)
+                        };
+                        record(&mut uses, function, high_index, &proof, true, control)?;
+                        record(&mut uses, function, low_index, &proof, false, control)?;
+                    }
                 }
             } else {
-                observation.unknown = Some(UnknownUse::InvalidPcRelativePair);
+                observation.unknown = Some(UnknownUse::UnresolvedTarget);
             }
-            keep.push(&mut pc_relative, observation, control)?;
-            Ok(())
-        },
-    )?;
+        } else {
+            observation.unknown = Some(UnknownUse::InvalidPcRelativePair);
+        }
+        pc_relative.push(observation);
+        Ok(())
+    })?;
     let mut entries: BTreeMap<u32, Vec<AddressUse>> = BTreeMap::new();
     for (index, address_use) in image.address_uses().iter().enumerate() {
         control.checkpoint(1)?;
@@ -289,7 +280,7 @@ pub fn audit_function_addresses<'a, 'elf>(
         if let Some(function) = crate::relocations::taken_address(address_use)
             && analysis.functions.contains_key(&function)
         {
-            keep.entry(&mut uses, function, Vec::new, control)?;
+            uses.entry(function).or_default();
         }
         let Some(projected) = crate::relocations::function_use(address_use, analysis)? else {
             continue;
@@ -302,18 +293,14 @@ pub fn audit_function_addresses<'a, 'elf>(
                 .flatten(),
         );
         for function in functions {
-            let into = scratch.entry(&mut entries, function, Vec::new, control)?;
-            scratch.push(
-                into,
-                AddressUse {
-                    index,
-                    site: address_use.relocation.at as u32,
-                    section: address_use.relocation.section,
-                    role: address_use.role,
-                    exact: projected.exact && projected.function == Some(function),
-                },
-                control,
-            )?;
+            let into = entries.entry(function).or_default();
+            into.push(AddressUse {
+                index,
+                site: address_use.relocation.at as u32,
+                section: address_use.relocation.section,
+                role: address_use.role,
+                exact: projected.exact && projected.function == Some(function),
+            });
         }
     }
     for (function, mut entries) in entries {
@@ -339,16 +326,7 @@ pub fn audit_function_addresses<'a, 'elf>(
                 }
             } else if let Some(low) = low {
                 code_use(
-                    image,
-                    analysis,
-                    types,
-                    &locations,
-                    function,
-                    entry,
-                    low,
-                    None,
-                    &mut scratch,
-                    control,
+                    image, analysis, types, &locations, function, entry, low, None, control,
                 )?
             } else if entry.role == Role::Other {
                 Proof::unknown(UnknownUse::UnsupportedRelocation, entry.site)
@@ -356,15 +334,7 @@ pub fn audit_function_addresses<'a, 'elf>(
                 Proof::unknown(UnknownUse::UnpairedMaterialization, entry.site)
             };
             for entry in std::iter::once(entry).chain(low) {
-                record(
-                    &mut uses,
-                    function,
-                    entry.index,
-                    &proof,
-                    false,
-                    keep,
-                    control,
-                )?;
+                record(&mut uses, function, entry.index, &proof, false, control)?;
             }
             at += if low.is_some() { 2 } else { 1 };
         }
@@ -403,10 +373,9 @@ fn record(
     index: usize,
     proof: &Proof,
     merge_high: bool,
-    keep: &mut Ledger<'_>,
     control: &mut dyn RunControl,
 ) -> Result<()> {
-    let records = keep.entry(uses, function, Vec::new, control)?;
+    let records = uses.entry(function).or_default();
     let reason = proof
         .reason
         .or_else(|| proof.fields.is_empty().then_some(UnknownUse::NoStorage));
@@ -425,16 +394,12 @@ fn record(
     let entry = if let Some(at) = at {
         &mut records[at]
     } else {
-        keep.push(
-            records,
-            AddressUseAudit {
-                index,
-                evidence: StorageEvidence::Typed(BTreeSet::new()),
-                stores: Vec::new(),
-                barrier: None,
-            },
-            control,
-        )?;
+        records.push(AddressUseAudit {
+            index,
+            evidence: StorageEvidence::Typed(BTreeSet::new()),
+            stores: Vec::new(),
+            barrier: None,
+        });
         records.last_mut().unwrap()
     };
     if let Some(reason) = reason {
@@ -444,12 +409,12 @@ fn record(
         }
     } else if let StorageEvidence::Typed(fields) = &mut entry.evidence {
         for &field in &proof.fields {
-            keep.add(fields, field, control)?;
+            fields.insert(field);
         }
     }
     for &store in &proof.stores {
         if !entry.stores.contains(&store) {
-            keep.push(&mut entry.stores, store, control)?;
+            entry.stores.push(store);
         }
     }
     Ok(())
@@ -469,7 +434,6 @@ fn code_use(
     high: AddressUse,
     low: AddressUse,
     low_reference: Option<&FunctionRelocation>,
-    keep: &mut Ledger<'_>,
     control: &mut dyn RunControl,
 ) -> Result<Proof> {
     let mut proof = Proof::default();
@@ -604,17 +568,13 @@ fn code_use(
             let Some(field) = field else {
                 return Ok(false);
             };
-            keep.add(&mut proof.fields, field, control)?;
-            keep.push(
-                &mut proof.stores,
-                TypedStore {
-                    site: store.site,
-                    base: store.base,
-                    displacement: store.displacement,
-                    field,
-                },
-                control,
-            )?;
+            proof.fields.insert(field);
+            proof.stores.push(TypedStore {
+                site: store.site,
+                base: store.base,
+                displacement: store.displacement,
+                field,
+            });
             Ok(true)
         },
         control,
