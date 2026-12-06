@@ -1082,9 +1082,11 @@ fn analyze_with_symbols(
         position(control, input.section, node.offset);
         control.checkpoint(1)?;
         let (out, _) = evaluate_steps(
-            operations[index],
-            node,
-            input,
+            Site {
+                op: operations[index],
+                node,
+                input,
+            },
             states[index].unwrap(),
             control,
             &mut symbols,
@@ -1194,9 +1196,11 @@ fn analyze_with_symbols(
             )?;
         }
         let (after, steps) = evaluate_steps(
-            operations[i],
-            node,
-            input,
+            Site {
+                op: operations[i],
+                node,
+                input,
+            },
             state,
             control,
             &mut symbols,
@@ -1434,8 +1438,10 @@ fn analyze_with_symbols(
         });
         // Several steps give several records at one offset, in their order.
         let mut widened = state.contains(&Value::Widened);
+        // The node's own checkpoint covers its first step; each further
+        // step is charged here.
+        control.checkpoint(steps.effects().len().saturating_sub(1) as u64)?;
         for effects in steps.effects() {
-            control.checkpoint(1)?;
             if let Some((register, v)) = effects.register {
                 let value = public(v, input, &symbols.sets);
                 summary.values += 1;
@@ -1680,20 +1686,27 @@ impl Steps {
     }
 }
 
-/// Every step of `op` in its order, each from the state the one before
-/// left. An instruction with a gap is one step, the instruction as one
-/// operation, whose gap makes the state unknown.
-#[allow(clippy::too_many_arguments)]
-fn evaluate_steps(
+/// An instruction where it is evaluated: its operation, its node and the
+/// function's input.
+#[derive(Clone, Copy)]
+struct Site<'a, 'b> {
     op: Operation,
-    node: &Node,
-    input: &FunctionInput<'_>,
+    node: &'a Node,
+    input: &'a FunctionInput<'b>,
+}
+
+/// Every step of the site's operation in its order, each from the state the
+/// one before left. An instruction with a gap is one step, the instruction
+/// as one operation, whose gap makes the state unknown.
+fn evaluate_steps(
+    site: Site<'_, '_>,
     incoming: State,
     c: &mut Work,
     symbols: &mut Symbols,
     enabled: bool,
     abi: Option<CallAbi>,
 ) -> Result<(State, Steps)> {
+    let op = site.op;
     let one = [op.op()];
     let steps = if op.gap.is_some() {
         &one[..]
@@ -1706,7 +1719,7 @@ fn evaluate_steps(
         len: 0,
     };
     for (slot, step) in out.effects.iter_mut().zip(steps) {
-        let (next, effects) = evaluate(*step, op, node, input, state, c, symbols, enabled, abi)?;
+        let (next, effects) = evaluate(*step, site, state, c, symbols, enabled, abi)?;
         state = next;
         *slot = effects;
         out.len += 1;
@@ -1714,19 +1727,17 @@ fn evaluate_steps(
     Ok((state, out))
 }
 
-/// One step `step` of `op`.
-#[allow(clippy::too_many_arguments)]
+/// One step `step` of the site's operation.
 fn evaluate(
     step: SemanticOp,
-    op: Operation,
-    node: &Node,
-    input: &FunctionInput<'_>,
+    site: Site<'_, '_>,
     incoming: State,
     c: &mut Work,
     symbols: &mut Symbols,
     enabled: bool,
     abi: Option<CallAbi>,
 ) -> Result<(State, Effects)> {
+    let Site { op, node, input } = site;
     let (mut state, mut effects) = transfer(step, op, node, input, incoming, c, &mut symbols.sets)?;
     if !enabled || op.gap.is_some() {
         return Ok((state, effects));
@@ -3122,11 +3133,14 @@ mod tests {
             gap: None,
         };
         let mut symbols = Symbols::new(1, &mut Work::new(u64::MAX)).unwrap();
+        let site = Site {
+            op: operation,
+            node: &node,
+            input: &input,
+        };
         let (plain, _) = evaluate(
             operation.op(),
-            operation,
-            &node,
-            &input,
+            site,
             incoming,
             &mut Work::new(u64::MAX),
             &mut symbols,
@@ -3138,9 +3152,7 @@ mod tests {
         assert_eq!(plain[2], Value::Unknown);
         let (declared, effects) = evaluate(
             operation.op(),
-            operation,
-            &node,
-            &input,
+            site,
             incoming,
             &mut Work::new(u64::MAX),
             &mut symbols,

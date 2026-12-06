@@ -11166,7 +11166,7 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     (
         "tools/analysis/riscv-analysis/src/values.rs",
         "clippy::too_many_arguments",
-        4,
+        3,
         "unknown, to read",
     ),
     (

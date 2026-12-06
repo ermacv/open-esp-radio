@@ -207,9 +207,11 @@ fn transfer_equality(
         // loads and opaque destinations, including architectural x0 rules.
         let (out, _) = evaluate(
             operation.op(),
-            operation,
-            &nodes[at],
-            input,
+            Site {
+                op: operation,
+                node: &nodes[at],
+                input,
+            },
             state,
             c,
             symbols,
