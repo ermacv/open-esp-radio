@@ -301,6 +301,74 @@ fn the_samples_follow_their_script() {
     assert_eq!(samples(Samples::Listed(&[])), [0; 4]);
 }
 
+/// A sample of the forced codes reads the power of the codes PBUS last
+/// forced at the second paths of DCO A and DCO B, 0 for one never forced.
+#[test]
+fn a_sample_of_the_forced_codes_reads_their_power() {
+    use crate::radio::phy::pbus::{ForceTest, PbusPath, PbusPoint, Selector, force_test};
+    const LIMIT: oer_portable_settle::SettleLimit =
+        match oer_portable_settle::SettleLimit::new(oer_portable_time::Duration::from_micros(20)) {
+            Some(limit) => limit,
+            None => panic!("the test wait is within the settle bound"),
+        };
+    let mut log = JournalLog::new(devices(
+        SarScript {
+            ready: Conversion::After(0),
+            samples: Samples::OfDcos(|[a, b]| a.wrapping_mul(2).wrapping_add(b)),
+        },
+        TxDcScript::QUIET,
+    ));
+    let memories = RadioMemories::new(&mut log, 0);
+    let log = &log;
+    let read = with_hardware(log, memories, |hardware| {
+        let force = |hardware: &mut Hardware<'_, '_>, selector, path, value| {
+            let wait = oer_portable_settle::Settle::new(LIMIT, log.time());
+            force_test(
+                hardware,
+                ForceTest::new(PbusPoint::new(selector, path), value),
+                wait,
+            )
+            .expect("PBUS is idle");
+        };
+        let mut read = Vec::new();
+        force(hardware, Selector::DcoA, PbusPath::Second, 0x10);
+        read.push(sample_sar(hardware));
+        force(hardware, Selector::DcoB, PbusPath::Second, 3);
+        // A code at another path changes nothing.
+        force(hardware, Selector::DcoA, PbusPath::First, 0x40);
+        read.push(sample_sar(hardware));
+        force(hardware, Selector::DcoA, PbusPath::Second, 0x11);
+        read.push(sample_sar(hardware));
+        read
+    })
+    .expect("each memory holds its block's window");
+    assert_eq!(read, [0x20, 0x23, 0x25]);
+}
+
+/// A cycling comparator is high while the reads before it, modulo its
+/// period, lie in its window.
+#[test]
+fn a_cycling_comparator_is_high_within_its_window() {
+    let mut log = JournalLog::new(devices(
+        SarScript::QUIET,
+        TxDcScript {
+            ready: Measurement::After(0),
+            i: Comparator::Cycling {
+                every: 4,
+                from: 1,
+                until: 3,
+            },
+            q: Comparator::Constant(false),
+        },
+    ));
+    let seen = on_journal(&mut log, 0, |hardware| {
+        [0; 6].map(|_: u8| hardware.sample_tx_dc_comparators()[0])
+    });
+    // The comparators' two reads a sample: the I comparator's is the first
+    // of each pair, after 0, 2, 4, 6, 8 and 10 reads.
+    assert_eq!(seen, [false, true, false, true, false, true]);
+}
+
 #[test]
 fn a_measurement_reads_ready_and_its_comparators_as_its_script_says() {
     let mut log = JournalLog::new(devices(
@@ -310,7 +378,8 @@ fn a_measurement_reads_ready_and_its_comparators_as_its_script_says() {
             i: Comparator::Constant(true),
             q: Comparator::Cycling {
                 every: 3,
-                high_for: 1,
+                from: 0,
+                until: 1,
             },
         },
     ));

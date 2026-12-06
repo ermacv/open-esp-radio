@@ -63,11 +63,13 @@ fn sampled(ready: Conversion, samples: Samples, pbus: PbusScript) -> Devices {
         },
         i: Comparator::Cycling {
             every: 3,
-            high_for: 1,
+            from: 0,
+            until: 1,
         },
         q: Comparator::Cycling {
             every: 5,
-            high_for: 2,
+            from: 0,
+            until: 2,
         },
     });
     devices
@@ -811,7 +813,8 @@ mod bounds {
 }
 
 mod calibration;
-mod order;
+mod dc_offset;
+mod dc_power_detector;
 mod port;
 mod power;
 mod power_detector;

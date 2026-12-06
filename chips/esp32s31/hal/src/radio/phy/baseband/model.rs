@@ -33,9 +33,9 @@ pub enum Measurement {
 pub enum Comparator {
     /// Always high or always low.
     Constant(bool),
-    /// High at the read that follows `n` reads while `n` modulo `every` is
-    /// below `high_for`: a comparator that moves with each read.
-    Cycling { every: u32, high_for: u32 },
+    /// High at the read that follows `n` reads while `n` modulo `every`
+    /// lies in `from..until`: a comparator that moves with the reads.
+    Cycling { every: u32, from: u32, until: u32 },
 }
 
 impl Comparator {
@@ -43,9 +43,9 @@ impl Comparator {
     fn at(self, earlier: u32) -> bool {
         match self {
             Self::Constant(high) => high,
-            Self::Cycling { every, high_for } => earlier
+            Self::Cycling { every, from, until } => earlier
                 .checked_rem(every)
-                .is_some_and(|phase| phase < high_for),
+                .is_some_and(|phase| (from..until).contains(&phase)),
         }
     }
 }

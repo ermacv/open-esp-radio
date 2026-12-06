@@ -13,6 +13,7 @@ use oer_chips_esp32s31_pac::fe::{
 use oer_chips_esp32s31_pac::instances;
 use oer_tools_test_journal::{Read, Write};
 
+use crate::radio::phy::pbus::{PbusPath, PbusPoint, Selector, model::Pbus};
 use crate::regions;
 
 /// The words of the front-end block a copy holds: the block's window.
@@ -32,7 +33,7 @@ pub enum Conversion {
 
 /// What the SAR's sample reads, by the reads of it before (made up for a
 /// test: a tone's power as the detector measures it).
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug)]
 pub enum Samples {
     /// The same at every read.
     Constant(u16),
@@ -42,12 +43,22 @@ pub enum Samples {
     /// The list's sample at the read that follows as many reads as its
     /// place, its last past its end; an empty list reads zero.
     Listed(&'static [u16]),
+    /// The power of the codes PBUS last forced at the second paths of DCO
+    /// A and DCO B (none forced: 0): a residual offset the tone carries.
+    OfDcos(fn([u16; 2]) -> u16),
 }
 
 impl Samples {
-    /// The sample of the read that follows `earlier` ones.
-    fn at(self, earlier: u32) -> u16 {
+    /// The sample of the read that follows `earlier` ones, over `pbus`.
+    fn at(self, earlier: u32, pbus: &Pbus) -> u16 {
         match self {
+            Self::OfDcos(power) => {
+                let code = |selector| {
+                    pbus.forced(PbusPoint::new(selector, PbusPath::Second))
+                        .unwrap_or(0)
+                };
+                power([code(Selector::DcoA), code(Selector::DcoB)])
+            }
             Self::Constant(sample) => sample,
             Self::Cycling { base, step, period } => {
                 let above = earlier.wrapping_mul(step).checked_rem(period).unwrap_or(0);
@@ -64,7 +75,7 @@ impl Samples {
 }
 
 /// How a run scripts the SAR.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug)]
 pub struct SarScript {
     /// When a conversion reads ready.
     pub ready: Conversion,
@@ -153,7 +164,7 @@ impl Sar {
     }
 
     /// The answer of `read` if it reads the ready status or the sample.
-    pub fn answer(&self, read: &Read<'_>) -> Option<u32> {
+    pub fn answer(&self, read: &Read<'_>, pbus: &Pbus) -> Option<u32> {
         if read.region != regions::fe::REGION {
             return None;
         }
@@ -173,7 +184,7 @@ impl Sar {
                 let earlier = self.samples.get();
                 self.samples.set(earlier.saturating_add(1));
                 let mask = power_detector_sar_result::SAR_SAMPLE_MASK;
-                let sample = u32::from(self.script.samples.at(earlier));
+                let sample = u32::from(self.script.samples.at(earlier, pbus));
                 Some(read.written() & !mask | (sample << mask.trailing_zeros()) & mask)
             }
             _ => None,
