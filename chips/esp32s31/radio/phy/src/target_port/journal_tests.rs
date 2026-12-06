@@ -385,6 +385,58 @@ fn a_host_busy_after_its_reset_pulse_ends_the_reset_at_that_host() {
     );
 }
 
+/// The master's reset takes its hosts in the vendor's order: host 0's
+/// busy read, its pulse and its wait, then host 1's read. Busy for the
+/// run's first 3 µs, host 0 is pulsed and waited for; host 1, read after
+/// it, is idle.
+///
+/// SOURCE: ROM_REV0_PHY_I2C (`phy_i2c_master_reset` at `0x2f8260d0`: the
+/// read of `I2C0_CTRL` at +0x16 and its busy branch at +0x1e to the pulse
+/// at +0x5e and the poll at +0x66, the jump back to +0x22; the read of
+/// `I2C1_CTRL` at +0x26, its pulse at +0x36 and its poll at +0x3e;
+/// `cargo blobray function-records` over the rev0 ROM).
+#[test]
+fn the_wake_s_master_reset_takes_host_0_then_host_1() {
+    use oer_chips_esp32s31_hal::radio::phy::i2c::{
+        Host, pulse_master_reset, sample_master_reset_busy,
+    };
+    let devices = || {
+        PhyDevices::with_analog(
+            PbusScript::Idle(HostIdle::AtFirstRead),
+            WifiBaseband::Enabled,
+            AnalogMaster::new(
+                HostScript::Idle(HostIdle::After(oer_portable_time::Duration::from_micros(3))),
+                AnalogAsWritten::new(0),
+            ),
+            AsWritten,
+        )
+    };
+    let difference = compare_runs(
+        devices,
+        |log| {
+            assert_eq!(
+                on(log, |timer, hardware| {
+                    radio_lifecycle::reset_wake_i2c_master(timer, hardware)
+                }),
+                Ok(())
+            );
+        },
+        |log| {
+            on(log, |timer, hardware| {
+                let _busy = sample_master_reset_busy(hardware, Host::Host0);
+                pulse_master_reset(hardware, Host::Host0);
+                let idle = crate::executor::wait::poll::bounded::<core::convert::Infallible, _>(
+                    timer,
+                    || Ok(!sample_master_reset_busy(hardware, Host::Host0)),
+                );
+                assert_eq!(idle, Ok(true));
+                let _busy = sample_master_reset_busy(hardware, Host::Host1);
+            });
+        },
+    );
+    assert_eq!(difference, None);
+}
+
 /// The wake ends with the synthesizer at the state's channel: its control
 /// word's channel index is the channel's.
 #[test]
