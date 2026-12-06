@@ -15,7 +15,8 @@
 use rustix::process::{Resource, Rlimit, getrlimit, setrlimit};
 
 /// The data limit of a tool that analyses binaries in its own process
-/// (Blobray, the vendor and register checks, the image checks): 4 GiB.
+/// (Blobray, the vendor and register checks, the image checks, a HIL
+/// scenario that builds and checks its images): 4 GiB.
 /// The heaviest measured peak is `copies` at 160 MB, against which the
 /// limit leaves 25 times; the PHY library's `register-accesses` peaks at
 /// 16 MB. No option changes it.
