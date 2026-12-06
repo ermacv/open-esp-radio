@@ -3,12 +3,14 @@
 //! lock poll and its record, the ready poll and its bound, and the fault
 //! at each command, read from the journal and the record.
 
+use core::cell::Cell;
+use oer_chips_esp32s31_hal::peripherals::analog_bus::model::{AnalogAsWritten, AnalogSpace};
 use oer_chips_esp32s31_hal::radio::phy::registers::journal::{
     AnalogCommand, CountedHostAnswers, FrequencyAnswers, FrequencyReady, HostAnswers, HostEnd,
     HostIdle, RadioMemories, with_hardware,
 };
 use oer_tools_test_journal::{Access, Answers, JournalLog};
-use std::vec::Vec;
+use std::{collections::BTreeMap, vec::Vec};
 
 use super::{
     CAP_SEARCH_SAMPLES_PER_DIRECTION, FREQUENCY_READY_SAMPLES, LOCK_ATTEMPTS, RfpllCapacitorCode,
@@ -109,6 +111,12 @@ impl Synthesizer {
         CountedHostAnswers::new(idle, move |address, earlier| self.byte(address, earlier))
     }
 
+    /// The RFPLL's bytes behind the analog master, each read counted from
+    /// the run's first; every other register as written.
+    pub(crate) fn space(self) -> CountedSpace<impl Fn(Address, u32) -> Option<u8> + Copy> {
+        CountedSpace::new(move |address, earlier| self.byte(address, earlier))
+    }
+
     /// Answers stuck from `command` on; the bytes as their first read finds
     /// them.
     pub(crate) fn stuck_from(
@@ -116,6 +124,46 @@ impl Synthesizer {
         command: usize,
     ) -> HostAnswers<impl Fn(Address) -> Option<u8> + Copy> {
         HostAnswers::stuck_from(command, move |address| self.byte(address, 0))
+    }
+}
+
+/// Analog registers that read as `bytes` gives them by their address and
+/// the reads of it before, and as written where it gives none (made up for
+/// a test: the RFPLL's bytes as a run scripts them).
+pub(crate) struct CountedSpace<F> {
+    bytes: F,
+    reads: Cell<BTreeMap<Address, u32>>,
+    rest: AnalogAsWritten,
+}
+
+impl<F> core::fmt::Debug for CountedSpace<F> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("CountedSpace").finish_non_exhaustive()
+    }
+}
+
+impl<F: Fn(Address, u32) -> Option<u8>> CountedSpace<F> {
+    pub(crate) fn new(bytes: F) -> Self {
+        Self {
+            bytes,
+            reads: Cell::new(BTreeMap::new()),
+            rest: AnalogAsWritten::new(0),
+        }
+    }
+}
+
+impl<F: Fn(Address, u32) -> Option<u8>> AnalogSpace for CountedSpace<F> {
+    fn written(&self, address: Address, byte: u8, now: u32) {
+        self.rest.written(address, byte, now);
+    }
+
+    fn answer(&self, address: Address, now: u32) -> u8 {
+        let mut reads = self.reads.take();
+        let count = reads.entry(address).or_insert(0);
+        let earlier = *count;
+        *count = count.saturating_add(1);
+        self.reads.set(reads);
+        (self.bytes)(address, earlier).unwrap_or_else(|| self.rest.answer(address, now))
     }
 }
 

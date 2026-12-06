@@ -12,6 +12,9 @@ use crate::{
 
 pub mod ops;
 
+#[cfg(any(test, feature = "test-support"))]
+pub mod model;
+
 pub use ops::FrequencyMemoryAddress;
 
 /// Software fields modified by a held frequency-memory read transaction.
@@ -253,3 +256,6 @@ pub fn configure_bt_filter(registers: &mut impl SharedPhyAccess) {
 pub fn observe_software_frequency_boundary(registers: &mut impl SharedPhyAccess) {
     crate::radio::phy::sequence::observe_software_frequency_boundary(phy_pac_mut(registers));
 }
+
+#[cfg(test)]
+mod tests;

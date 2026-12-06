@@ -1,0 +1,213 @@
+//! The frequency synthesizer's memory and channel control as a device model
+//! for the journal of register accesses: told of the writes of its words,
+//! it holds the memory's words, the selected channel index and the read
+//! result its read pulse latched; every other word reads as written. It
+//! reads a written field through the PAC's host placement over a copy of
+//! the word; the data word is write-only, so its two fields are taken by
+//! the generated masks.
+
+use core::cell::Cell;
+
+use alloc::collections::BTreeMap;
+use alloc::vec::Vec;
+
+use oer_chips_esp32s31_pac::{
+    fe::{
+        PhyFrequencyChannelOracleFe, frequency_control, frequency_memory_data,
+        frequency_memory_read_control, frequency_memory_read_result, i2c_number_control,
+    },
+    instances,
+};
+use oer_tools_test_journal::{Read, Write};
+
+use super::ops::RF_MEMORY_READ_MODE;
+use crate::regions;
+
+/// The words of the front-end block a copy holds: the block's window.
+const FE_WORDS: usize = instances::fe::SIZE / 4;
+
+/// One word of the frequency memory as its device holds it: the data and
+/// the mode written with it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
+pub struct MemoryWord {
+    /// The data written: its 24 bits.
+    pub data: u32,
+    /// The mode written with the data.
+    pub mode: u8,
+}
+
+/// The frequency synthesizer's memory and channel control.
+///
+/// - A write of the data word holds its data and mode for the next store.
+/// - A write of the control word with its memory write pulse set stores
+///   them at the address the word's two address fields carry.
+/// - A write of the read control word with its read pulse set, the
+///   number control's read mode the RF read's, latches the data stored at
+///   that address into the read result; an address never written latches
+///   `unwritten` (made up for a test: the memory's content before a run).
+///   The mode is not part of the result (made up for a test).
+/// - The control word's channel index is the one selected.
+///
+/// SOURCE: ROM_REV0_PHY_FREQUENCY_CHANNEL (`phy_freq_i2c_mem_write`: the
+/// address, the data word, the pulse set then cleared;
+/// `phy_read_rf_freq_mem`: the address, read mode 2, the read pulse set
+/// then cleared, the result's read; `phy_pll_cap_mem_update` reads each
+/// entry's first word back as the record it wrote),
+/// HW19_S31_FREQUENCY_SELECTION_20261027.
+pub struct FrequencySynthesizer {
+    /// What the read result latches at an address never written.
+    unwritten: u32,
+    /// The control word as last written; none before the first write.
+    control: Cell<Option<u32>>,
+    /// The number control as last written.
+    number: Cell<u32>,
+    /// The data word as last written.
+    data: Cell<MemoryWord>,
+    /// The words stored, by address.
+    memory: Cell<BTreeMap<u16, MemoryWord>>,
+    /// The read result the last read pulse latched; none before the first.
+    result: Cell<Option<u32>>,
+}
+
+impl core::fmt::Debug for FrequencySynthesizer {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("FrequencySynthesizer")
+            .field("unwritten", &self.unwritten)
+            .field("control", &self.control.get())
+            .field("result", &self.result.get())
+            .finish_non_exhaustive()
+    }
+}
+
+impl FrequencySynthesizer {
+    /// The memory with no word stored, each address latching `unwritten`.
+    pub const fn new(unwritten: u32) -> Self {
+        Self {
+            unwritten,
+            control: Cell::new(None),
+            number: Cell::new(0),
+            data: Cell::new(MemoryWord { data: 0, mode: 0 }),
+            memory: Cell::new(BTreeMap::new()),
+            result: Cell::new(None),
+        }
+    }
+
+    /// The word stored at `address`, none if none was.
+    pub fn word(&self, address: u16) -> Option<MemoryWord> {
+        let memory = self.memory.take();
+        let word = memory.get(&address).copied();
+        self.memory.set(memory);
+        word
+    }
+
+    /// Every word stored, by address in ascending order.
+    pub fn words(&self) -> Vec<(u16, MemoryWord)> {
+        let memory = self.memory.take();
+        let words = memory
+            .iter()
+            .map(|(&address, &word)| (address, word))
+            .collect();
+        self.memory.set(memory);
+        words
+    }
+
+    /// The channel index the control word selects; none before its first
+    /// write.
+    pub fn channel_index(&self) -> Option<u8> {
+        let control = self.control.get()?;
+        let mut words = [0; FE_WORDS];
+        let block = Self::over(&mut words, frequency_control::OFFSET, control)?;
+        Some(block.read_frequency_control().channel_index())
+    }
+
+    /// The block over `words`, which hold `word` at `offset`.
+    fn over(
+        words: &mut [u32; FE_WORDS],
+        offset: usize,
+        word: u32,
+    ) -> Option<PhyFrequencyChannelOracleFe<oer_portable_mmio::Host<'_>>> {
+        *words.get_mut(offset / 4)? = word;
+        PhyFrequencyChannelOracleFe::host(words).ok()
+    }
+
+    /// The address the control word as last written carries.
+    fn address(&self) -> Option<u16> {
+        let control = self.control.get()?;
+        let mut words = [0; FE_WORDS];
+        let block = Self::over(&mut words, frequency_control::OFFSET, control)?;
+        let control = block.read_frequency_control();
+        let low = u16::try_from(control.memory_address_low().get()).ok()?;
+        let high = u16::from(control.memory_address_high());
+        Some(low | high << frequency_control::MEMORY_ADDRESS_LOW_WIDTH)
+    }
+
+    /// Told of `write`: a write of the control, the data, the number
+    /// control or the read control word.
+    pub fn written(&self, write: &Write) {
+        if write.region != regions::fe::REGION {
+            return;
+        }
+        let mut words = [0; FE_WORDS];
+        match write.offset {
+            frequency_control::OFFSET => {
+                self.control.set(Some(write.word));
+                let Some(block) = Self::over(&mut words, write.offset, write.word) else {
+                    return;
+                };
+                if block.read_frequency_control().memory_write_pulse() {
+                    let Some(address) = self.address() else {
+                        return;
+                    };
+                    let mut memory = self.memory.take();
+                    memory.insert(address, self.data.get());
+                    self.memory.set(memory);
+                }
+            }
+            frequency_memory_data::OFFSET => {
+                let field = |mask: u32| (write.word & mask) >> mask.trailing_zeros();
+                // The mode's field is eight bits wide: it fits.
+                let Ok(mode) = u8::try_from(field(frequency_memory_data::MODE_MASK)) else {
+                    return;
+                };
+                self.data.set(MemoryWord {
+                    data: field(frequency_memory_data::DATA_MASK),
+                    mode,
+                });
+            }
+            i2c_number_control::OFFSET => self.number.set(write.word),
+            frequency_memory_read_control::OFFSET => {
+                let Some(block) = Self::over(&mut words, write.offset, write.word) else {
+                    return;
+                };
+                if !block.read_frequency_memory_read_control().read_pulse() {
+                    return;
+                }
+                let mut number = [0; FE_WORDS];
+                let Some(numbers) =
+                    Self::over(&mut number, i2c_number_control::OFFSET, self.number.get())
+                else {
+                    return;
+                };
+                if numbers.read_i2c_number_control().memory_read_mode() != RF_MEMORY_READ_MODE {
+                    return;
+                }
+                let Some(address) = self.address() else {
+                    return;
+                };
+                let latched = self.word(address).map_or(self.unwritten, |word| word.data);
+                self.result.set(Some(latched));
+            }
+            _ => {}
+        }
+    }
+
+    /// The answer of `read` if it reads the read result after a read
+    /// pulse latched one.
+    pub fn answer(&self, read: &Read<'_>) -> Option<u32> {
+        if read.region != regions::fe::REGION || read.offset != frequency_memory_read_result::OFFSET
+        {
+            return None;
+        }
+        self.result.get()
+    }
+}
