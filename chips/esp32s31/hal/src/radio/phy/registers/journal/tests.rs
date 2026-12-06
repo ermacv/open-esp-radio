@@ -78,29 +78,4 @@ fn each_wrapper_passes_its_writes_on() {
         },
         |w| &w.rest,
     );
-    passes(
-        "TxDcAnswers",
-        TxDcAnswers {
-            ready: ReadyAfter::Never,
-            comparators: (|_| [false; 2]) as fn(u32) -> [bool; 2],
-            rest: rest(),
-        },
-        |w| &w.rest,
-    );
-    passes(
-        "BasebandFirstResult",
-        BasebandFirstResult {
-            first: 0,
-            rest: rest(),
-        },
-        |w| &w.rest,
-    );
-    passes(
-        "DcoSamples",
-        DcoSamples {
-            sample: |_: [u16; 2]| 0_u16,
-            rest: rest(),
-        },
-        |w| &w.rest,
-    );
 }

@@ -103,7 +103,7 @@ impl<A: Answers, S: AnalogSpace> Answers for PhyDevices<A, S> {
             .or_else(|| self.temperature.answer(read))
             .or_else(|| self.frequency.answer(read))
             .or_else(|| self.estimator.answer(read, &self.pbus))
-            .or_else(|| self.sar.answer(read))
+            .or_else(|| self.sar.answer(read, &self.pbus))
             .or_else(|| self.tx_dc.answer(read))
             .unwrap_or_else(|| self.rest.answer(read))
     }
