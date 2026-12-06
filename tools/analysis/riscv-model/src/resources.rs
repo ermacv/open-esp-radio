@@ -361,6 +361,46 @@ mod work_tests {
     }
 
     #[test]
+    fn an_outer_visit_allowance_counts_only_its_own_visits() {
+        // A charge inside an allowance of charges does not reach the visits
+        // around it: the outer one keeps its one visit.
+        let mut work = Work::new(u64::MAX);
+        let error = work
+            .within(1, SCOPE, Counted::Visits, |outer| {
+                outer
+                    .within(
+                        10,
+                        LocalBudgetScope::ArgumentSummary,
+                        Counted::Charges,
+                        |inner| inner.checkpoint(5),
+                    )
+                    .expect("within the inner allowance");
+                outer.visit().expect("the outer allowance keeps its visit");
+                outer.visit()
+            })
+            .expect_err("the outer allowance's second visit");
+        assert_eq!(error.code, local(1));
+        // A visit inside an allowance of visits is that allowance's alone:
+        // the outer one is not charged.
+        let mut work = Work::new(u64::MAX);
+        let error = work
+            .within(1, SCOPE, Counted::Visits, |outer| {
+                outer
+                    .within(
+                        10,
+                        LocalBudgetScope::ArgumentSummary,
+                        Counted::Visits,
+                        |inner| inner.visit(),
+                    )
+                    .expect("within the inner allowance");
+                outer.visit().expect("the outer allowance keeps its visit");
+                outer.visit()
+            })
+            .expect_err("the outer allowance's second visit");
+        assert_eq!(error.code, local(1));
+    }
+
+    #[test]
     fn work_outside_the_allowances_reaches_the_operation_alone() {
         let mut work = Work::new(u64::MAX);
         work.within(1, SCOPE, Counted::Charges, |inside| {
