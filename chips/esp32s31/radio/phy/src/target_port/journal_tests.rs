@@ -1,4 +1,5 @@
-//! Today's close and wake, run on the journal of register accesses.
+//! Today's close and wake, run on the journal of register accesses over
+//! the devices' models.
 
 use core::{
     future::Future,
@@ -7,12 +8,18 @@ use core::{
 };
 
 use oer_chips_esp32s31_hal::radio::phy::{
+    devices::{
+        AnalogAsWritten, AnalogMaster, AnalogSpace, HostScript, PbusScript, PhyDevices,
+        WifiBaseband,
+    },
     i2c::{Address, analog_i2c},
-    registers::journal::{RadioMemories, ReadyAtOnce, with_hardware},
+    registers::journal::{
+        FrequencyAnswers, FrequencyReady, HostIdle, RadioMemories, with_hardware,
+    },
 };
 use oer_portable_time::Instant;
 use oer_portable_time_virtual::VirtualCounter;
-use oer_tools_test_journal::{Answers, JournalLog, compare_runs};
+use oer_tools_test_journal::{Answers, AsWritten, JournalLog, compare_runs};
 
 use super::radio_lifecycle;
 use crate::{PhyConfig, PhyState, RomShortDelay};
@@ -119,13 +126,44 @@ fn wake<A: Answers>(log: &mut JournalLog<A>) {
     assert_eq!(woken, Ok(()));
 }
 
-/// Every wait over at its first read: the hosts idle, the synthesizer
-/// ready, and the SDM's sample stable at once.
-fn ready_at_once() -> ReadyAtOnce<impl Fn(Address) -> Option<u8> + Clone> {
-    ReadyAtOnce::new(|address| {
-        (address == analog_i2c::sdm::update_enable::UPDATE_ENABLE.address())
-            .then_some(crate::analog::i2c::PHY_I2C_SDM_STABLE_VALUE)
-    })
+/// The analog registers as written, but the SDM's sample, which reads
+/// stable at once.
+struct SdmStable(AnalogAsWritten);
+
+impl AnalogSpace for SdmStable {
+    fn written(&self, address: Address, byte: u8, now: u32) {
+        self.0.written(address, byte, now);
+    }
+
+    fn answer(&self, address: Address, now: u32) -> u8 {
+        if address == analog_i2c::sdm::update_enable::UPDATE_ENABLE.address() {
+            crate::analog::i2c::PHY_I2C_SDM_STABLE_VALUE
+        } else {
+            self.0.answer(address, now)
+        }
+    }
+}
+
+/// The models of a run whose every wait is over at its first read.
+type Devices = PhyDevices<FrequencyAnswers<AsWritten>, SdmStable>;
+
+/// Every wait over at its first read: the hosts and PBUS idle, the
+/// baseband enabled, the synthesizer ready and the SDM's sample stable at
+/// once. The MAC's local time reads as written: its one read on these
+/// paths, at the software frequency boundary, keeps no value.
+fn ready_at_once() -> Devices {
+    PhyDevices::with_analog(
+        PbusScript::Idle(HostIdle::AtFirstRead),
+        WifiBaseband::Enabled,
+        AnalogMaster::new(
+            HostScript::Idle(HostIdle::AtFirstRead),
+            SdmStable(AnalogAsWritten::new(0)),
+        ),
+        FrequencyAnswers {
+            ready: FrequencyReady::After(0),
+            rest: AsWritten,
+        },
+    )
 }
 
 #[test]
@@ -244,16 +282,19 @@ mod analog_bus {
             write_field,
         },
         radio::phy::{
+            devices::{
+                AnalogMaster, AnalogSpace, HostScript, PbusScript, PhyDevices, WifiBaseband,
+            },
             i2c::{Field, Placed},
             registers::{
                 analog_master,
-                journal::{HostAnswers, HostEnd, HostIdle, RadioMemories, with_hardware},
+                journal::{HostIdle, RadioMemories, with_hardware},
             },
         },
     };
     use oer_chips_family_registers_analog_i2c::{AnalogField, FieldValue};
     use oer_portable_settle::Unsettled;
-    use oer_tools_test_journal::{Answers, JournalLog, compare_runs};
+    use oer_tools_test_journal::{Answers, AsWritten, JournalLog, compare_runs};
 
     use super::{Address, Stepping, analog_i2c};
     use crate::{
@@ -271,15 +312,53 @@ mod analog_bus {
     /// counter, a microsecond each.
     const SETTLE_ATTEMPTS: u32 = 20;
 
-    const fn end(commands: usize, busy: bool) -> HostEnd {
-        HostEnd {
-            commands,
-            busy_at_last_read: Some(busy),
+    /// The analog registers, each read answered [`ANSWERED`].
+    struct Answered;
+
+    impl AnalogSpace for Answered {
+        fn written(&self, _: Address, _: u8, _: u32) {}
+
+        fn answer(&self, _: Address, _: u32) -> u8 {
+            ANSWERED
         }
     }
 
-    fn answers(idle: HostIdle) -> HostAnswers<impl Fn(Address) -> Option<u8> + Copy> {
-        HostAnswers::new(idle, |_| Some(ANSWERED))
+    /// The models of a run: the hosts idle as the script says over
+    /// [`Answered`], PBUS idle, the baseband enabled, every other word as
+    /// written.
+    type Devices = PhyDevices<AsWritten, Answered>;
+
+    fn answers(idle: HostIdle) -> Devices {
+        PhyDevices::with_analog(
+            PbusScript::Idle(HostIdle::AtFirstRead),
+            WifiBaseband::Enabled,
+            AnalogMaster::new(HostScript::Idle(idle), Answered),
+            AsWritten,
+        )
+    }
+
+    /// Where a run left the master: the commands it published, and whether
+    /// the last read of a host's control word found it busy.
+    #[derive(Clone, Copy, Debug, Eq, PartialEq, PartialOrd, Ord)]
+    struct End {
+        commands: usize,
+        busy_at_last_read: Option<bool>,
+    }
+
+    impl End {
+        fn of(master: &AnalogMaster<Answered>) -> Self {
+            Self {
+                commands: master.commands(),
+                busy_at_last_read: master.busy_at_last_read(),
+            }
+        }
+    }
+
+    const fn end(commands: usize, busy: bool) -> End {
+        End {
+            commands,
+            busy_at_last_read: Some(busy),
+        }
     }
 
     #[test]
@@ -376,13 +455,13 @@ mod analog_bus {
         /// fault with no command and in its first command. They keep a host
         /// busy alike after each command, so a field write's read runs out
         /// first: the write's own fault is the bus's tests' (`PerCommand`).
-        fn ends(self) -> &'static [(bool, HostEnd)] {
-            const ONE: [(bool, HostEnd); 3] = [
+        fn ends(self) -> &'static [(bool, End)] {
+            const ONE: [(bool, End); 3] = [
                 (true, end(1, false)),
                 (false, end(0, true)),
                 (false, end(1, true)),
             ];
-            const TWO: [(bool, HostEnd); 3] = [
+            const TWO: [(bool, End); 3] = [
                 (true, end(2, false)),
                 (false, end(0, true)),
                 (false, end(1, true)),
@@ -449,7 +528,7 @@ mod analog_bus {
                     |log| old.set(Some(today(log, case.request()))),
                     |log| {
                         let outcome = on_the_bus(log, case);
-                        new.set(Some((outcome, HostEnd::of(&log.accesses()))));
+                        new.set(Some((outcome, End::of(&log.answers().analog))));
                     },
                 );
                 let (old, (new, end)) = (old.get().expect("ran"), new.get().expect("ran"));
