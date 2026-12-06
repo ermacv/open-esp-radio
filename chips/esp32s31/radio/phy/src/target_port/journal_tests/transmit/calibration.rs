@@ -157,7 +157,16 @@ mod power_attenuation {
             |counter, hardware| {
                 for &step in tones {
                     vendor_tone_at(hardware, step);
-                    assert!(vendor_average(counter, hardware, 2, false).is_some());
+                    assert!(
+                        vendor_average(
+                            counter,
+                            hardware,
+                            2,
+                            crate::tx::sar::ReadyPoll::Tone,
+                            false
+                        )
+                        .is_some()
+                    );
                 }
             },
         );
@@ -237,7 +246,10 @@ mod power_attenuation {
             },
             |counter, hardware| {
                 vendor_tone_at(hardware, 40);
-                assert!(vendor_average(counter, hardware, 2, false).is_none());
+                assert!(
+                    vendor_average(counter, hardware, 2, crate::tx::sar::ReadyPoll::Tone, false)
+                        .is_none()
+                );
             },
         );
         assert_eq!(result, Err(PhyFault::SarReady));

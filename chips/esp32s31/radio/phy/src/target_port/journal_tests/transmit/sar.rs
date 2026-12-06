@@ -152,7 +152,8 @@ fn the_tone_s_average_is_its_conversions_sum_over_their_count_rounded_down() {
                 )
             },
             |counter, hardware| {
-                let _average = vendor_average(counter, hardware, u32::from(count), false);
+                let _average =
+                    vendor_average(counter, hardware, u32::from(count), ReadyPoll::Tone, false);
             },
         )
     };

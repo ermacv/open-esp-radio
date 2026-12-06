@@ -139,25 +139,21 @@ fn vendor_conversion<A: Answers>(
     Some(power_detector::sample_sar(hardware))
 }
 
-/// The vendor's tone average (`phy_get_tone_sar_dout_`): `count` tone
-/// conversions, their sum over their count rounded down; a conversion
-/// never ready ends it.
+/// The vendor's tone average (`phy_get_tone_sar_dout_`): `count`
+/// conversions polled by `poll`, their sum over their count rounded down;
+/// a conversion never ready ends it.
 ///
 /// SOURCE: ROM_REV0_PHY_POWER_DETECTOR (`phy_get_tone_sar_dout_`).
 fn vendor_average<A: Answers>(
     counter: &runs::Marking<'_, A>,
     hardware: &mut Marked<'_, '_, A>,
     count: u32,
+    poll: crate::tx::sar::ReadyPoll,
     cleared: bool,
 ) -> Option<u16> {
     let mut sum = 0_u32;
     for _ in 0..count {
-        sum += u32::from(vendor_conversion(
-            counter,
-            hardware,
-            crate::tx::sar::ReadyPoll::Tone,
-            cleared,
-        )?);
+        sum += u32::from(vendor_conversion(counter, hardware, poll, cleared)?);
     }
     Some(u16::try_from(sum / count).expect("an average of samples"))
 }
@@ -272,6 +268,85 @@ fn vendor_field<A: Answers>(
         runs::poll(counter, 20),
     )
     .is_ok()
+}
+
+/// The vendor's write of the TX capacitance's byte `value`, whole, its
+/// bus waits 20 µs each, ours: whether it ended.
+fn vendor_byte<A: Answers>(
+    counter: &runs::Marking<'_, A>,
+    hardware: &mut Marked<'_, '_, A>,
+    value: u8,
+) -> bool {
+    use oer_chips_esp32s31_hal::peripherals::analog_bus;
+    analog_bus::write_byte(
+        oer_chips_esp32s31_hal::radio::phy::registers::analog_master(hardware),
+        analog_bus::routed(crate::analog::i2c::analog_i2c::txrf::tx_capacitor_low::ADDRESS)
+            .expect("a host serves the block"),
+        value,
+        runs::poll(counter, 20),
+    )
+    .is_ok()
+}
+
+/// The vendor's reference codes (`phy_pwdet_ref_code`): the power control
+/// tone at 0x50 with the selector 0x80; the controls 0 and 0x5555, each
+/// before an average of four conversions polled by `poll`; then 0xaaaa. A
+/// conversion never ready ends it, the tone left: whether it ended.
+///
+/// SOURCE: rev0 ROM `phy_pwdet_ref_code`.
+fn vendor_reference_codes<A: Answers>(
+    counter: &runs::Marking<'_, A>,
+    hardware: &mut Marked<'_, '_, A>,
+    poll: crate::tx::sar::ReadyPoll,
+    cleared: bool,
+) -> bool {
+    use oer_chips_esp32s31_hal::{
+        radio::phy::power_detector::write_reference, system::owner::SharedPhyAccess,
+    };
+    hardware.configure_power_control_tone(0x80, 0x50);
+    for control in [0, 0x5555] {
+        write_reference(hardware, control);
+        if vendor_average(counter, hardware, 4, poll, cleared).is_none() {
+            return false;
+        }
+    }
+    write_reference(hardware, 0xaaaa);
+    true
+}
+
+/// The vendor's power control point (`phy_rfcal_pwrctrl`) over its
+/// iterations at `tones`: each the power control tone at its attenuation
+/// with `selector`, then two averages of two tone conversions; then the
+/// tone stopped. A conversion never ready ends it, the tone left: whether
+/// it ended.
+///
+/// SOURCE: rev0 ROM `phy_rfcal_pwrctrl`.
+fn vendor_point<A: Answers>(
+    counter: &runs::Marking<'_, A>,
+    hardware: &mut Marked<'_, '_, A>,
+    selector: u16,
+    tones: &[u8],
+    cleared: bool,
+) -> bool {
+    use oer_chips_esp32s31_hal::system::owner::SharedPhyAccess;
+    for &step in tones {
+        hardware.configure_power_control_tone(selector, step);
+        for _ in 0..2 {
+            if vendor_average(
+                counter,
+                hardware,
+                2,
+                crate::tx::sar::ReadyPoll::Tone,
+                cleared,
+            )
+            .is_none()
+            {
+                return false;
+            }
+        }
+    }
+    hardware.stop_power_detector_tone();
+    true
 }
 
 /// A capacitance field of `bank` (0, the low; 1, the high) at `value`.
@@ -738,4 +813,6 @@ mod bounds {
 mod calibration;
 mod order;
 mod port;
+mod power;
+mod power_detector;
 mod sar;
