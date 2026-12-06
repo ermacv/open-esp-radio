@@ -84,11 +84,7 @@ impl<'f, 'a> ReadObservations<'f, 'a> {
     pub fn contract_narrowed_bits(&self) -> [u64; 2] {
         self.evaluator.contract_narrowed_bits()
     }
-    pub fn reads(
-        &mut self,
-        fact: &FunctionRecord,
-        c: &mut dyn RunControl,
-    ) -> Result<Option<ReadUses>> {
+    pub fn reads(&mut self, fact: &FunctionRecord, c: &mut Work) -> Result<Option<ReadUses>> {
         if let FunctionRecord::MemoryAccess {
             offset,
             access:
@@ -113,7 +109,7 @@ impl<'f, 'a> ReadObservations<'f, 'a> {
             Ok(None)
         }
     }
-    fn prepare_links(&mut self, c: &mut dyn RunControl) -> Result<()> {
+    fn prepare_links(&mut self, c: &mut Work) -> Result<()> {
         if self.links.is_none() {
             self.links = Some(CallLinks::new(self.facts, self.function, self.callees, c)?);
             if !self.result_names.is_empty() {
@@ -146,7 +142,7 @@ impl<'f, 'a> ReadObservations<'f, 'a> {
         }
         Ok(())
     }
-    fn analyze_reads(&mut self, c: &mut dyn RunControl) -> Result<()> {
+    fn analyze_reads(&mut self, c: &mut Work) -> Result<()> {
         self.prepare_links(c)?;
         let links = self
             .links
@@ -167,8 +163,8 @@ impl<'f, 'a> ReadObservations<'f, 'a> {
     }
     pub fn call_results(
         &mut self,
-        c: &mut dyn RunControl,
-        emit: &mut dyn FnMut(&RegisterAccess, &mut dyn RunControl) -> Result<()>,
+        c: &mut Work,
+        emit: &mut dyn FnMut(&RegisterAccess, &mut Work) -> Result<()>,
     ) -> Result<()> {
         if self.result_names.is_empty() {
             return Ok(());
@@ -207,7 +203,7 @@ impl<'f, 'a> ReadObservations<'f, 'a> {
     pub fn stored(
         &mut self,
         candidate: &Candidate<'_>,
-        c: &mut dyn RunControl,
+        c: &mut Work,
     ) -> Result<Option<Vec<StoredBits>>> {
         if !self.symbolic_stores && candidate.address.is_none() && candidate.indexed.is_none() {
             return Ok(None);
@@ -256,7 +252,7 @@ fn selected_read(
     address: &AbstractValue,
     width: u8,
     ranges: &[ImageRegion],
-    c: &mut dyn RunControl,
+    c: &mut Work,
 ) -> Result<bool> {
     let mut selected = false;
     candidates(address, c, &mut |address, _, c| {
@@ -273,7 +269,7 @@ fn selected_read(
     Ok(selected)
 }
 
-type Observer<'a> = dyn FnMut(Candidate<'_>, &mut dyn RunControl) -> Result<()> + 'a;
+type Observer<'a> = dyn FnMut(Candidate<'_>, &mut Work) -> Result<()> + 'a;
 
 /// Every candidate address the analyzed function `records` access: memory
 /// accesses with load dependencies and stored provenance supplied separately.
@@ -285,7 +281,7 @@ pub(crate) fn observe<'a>(
     records: &'a [FunctionRecord],
     facts: &Facts<'a>,
     ranges: &[ImageRegion],
-    c: &mut dyn RunControl,
+    c: &mut Work,
     emit: &mut Observer<'_>,
 ) -> Result<()> {
     let mut indexed_addresses =
@@ -294,7 +290,7 @@ pub(crate) fn observe<'a>(
                        width: u8,
                        address: &'a AbstractValue,
                        mask: Option<RegisterMask>,
-                       c: &mut dyn RunControl| {
+                       c: &mut Work| {
         let fact = &records[record as usize];
         let indexed = match indexed_addresses.address(address, c)? {
             Some(indexed) if in_ranges(&indexed, width, ranges, c)? => Some(indexed),
@@ -341,7 +337,7 @@ fn in_ranges(
     indexed: &IndexedAddress,
     width: u8,
     ranges: &[ImageRegion],
-    c: &mut dyn RunControl,
+    c: &mut Work,
 ) -> Result<bool> {
     let hits = |address: u32| {
         ranges.iter().any(|r| {
@@ -372,12 +368,8 @@ pub(crate) fn validate_ranges(ranges: &[ImageRegion]) -> Result<()> {
     Ok(())
 }
 
-type CandidateSink<'a> = dyn FnMut(Option<u32>, Option<u8>, &mut dyn RunControl) -> Result<()> + 'a;
-fn candidates(
-    value: &AbstractValue,
-    c: &mut dyn RunControl,
-    emit: &mut CandidateSink<'_>,
-) -> Result<()> {
+type CandidateSink<'a> = dyn FnMut(Option<u32>, Option<u8>, &mut Work) -> Result<()> + 'a;
+fn candidates(value: &AbstractValue, c: &mut Work, emit: &mut CandidateSink<'_>) -> Result<()> {
     match value {
         AbstractValue::Constant { value } | AbstractValue::ImageAddress { address: value } => {
             emit(Some(*value), None, c)
@@ -448,16 +440,12 @@ mod tests {
         records
     }
 
-    /// The checkpoints `observe` takes over `records` with `ranges`.
+    /// The work `observe` spends over `records` with `ranges`.
     fn work(records: &[FunctionRecord], ranges: &[ImageRegion]) -> u64 {
-        let facts = Facts::new(records, &mut || Ok(())).unwrap();
-        let mut checkpoints = 0;
-        let mut count = || {
-            checkpoints += 1;
-            Ok(())
-        };
-        observe(records, &facts, ranges, &mut count, &mut |_, _| Ok(())).unwrap();
-        checkpoints
+        let facts = Facts::new(records, &mut Work::new(u64::MAX)).unwrap();
+        let mut spent = Work::new(u64::MAX);
+        observe(records, &facts, ranges, &mut spent, &mut |_, _| Ok(())).unwrap();
+        spent.spent()
     }
 
     #[test]
@@ -530,12 +518,18 @@ mod tests {
                 relocation: None,
             });
         }
-        let facts = Facts::new(&records, &mut || Ok(())).unwrap();
+        let facts = Facts::new(&records, &mut Work::new(u64::MAX)).unwrap();
         let mut candidates = Vec::new();
-        observe(&records, &facts, ranges, &mut || Ok(()), &mut |c, _| {
-            candidates.push((c.address, c.indexed));
-            Ok(())
-        })
+        observe(
+            &records,
+            &facts,
+            ranges,
+            &mut Work::new(u64::MAX),
+            &mut |c, _| {
+                candidates.push((c.address, c.indexed));
+                Ok(())
+            },
+        )
         .unwrap();
         candidates
     }

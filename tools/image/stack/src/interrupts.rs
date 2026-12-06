@@ -5,7 +5,7 @@
 //! symbol holds (its pointer word relocated to the entries, then its length);
 //! every non-zero handler word carries the relocation that names it, and a
 //! zero word is an entry the build left out.
-use oer_tools_analysis_riscv_model::{Error, ErrorCode, Result, RunControl};
+use oer_tools_analysis_riscv_model::{Error, ErrorCode, Result, Work};
 use oer_tools_analysis_riscv_program::facts::ImageFacts;
 
 /// Where one field lies in a table entry, in bytes.
@@ -146,7 +146,7 @@ pub fn interrupt_table(
     image: &ImageFacts<'_>,
     symbol: &str,
     layout: &TableLayout,
-    control: &mut dyn RunControl,
+    control: &mut Work,
 ) -> Result<Vec<TableEntry>> {
     let invalid = |message: String| Error::new(ErrorCode::Integrity, message);
     slice(
@@ -187,7 +187,7 @@ pub fn level_task_table(
     image: &ImageFacts<'_>,
     symbol: &str,
     layout: &TaskLayout,
-    control: &mut dyn RunControl,
+    control: &mut Work,
 ) -> Result<Vec<TableEntry>> {
     slice(
         image,
@@ -215,7 +215,7 @@ fn slice(
     symbol: &str,
     entry_bytes: u32,
     handler_offset: u32,
-    control: &mut dyn RunControl,
+    control: &mut Work,
     make: impl Fn(u32, &dyn Fn(u32, Field) -> Result<u32>, Option<u32>) -> Result<TableEntry>,
 ) -> Result<Vec<TableEntry>> {
     let invalid = |message: String| Error::new(ErrorCode::Integrity, message);

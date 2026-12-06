@@ -48,7 +48,7 @@ pub(crate) fn bases(
     function: &Function,
     loads: &BTreeMap<u32, Vec<Load>>,
     observation: &Observation,
-    control: &mut dyn RunControl,
+    control: &mut Work,
 ) -> Result<BTreeMap<u32, LoadBase>> {
     let mut out = BTreeMap::new();
     if !observation.closed_graph() {
@@ -150,7 +150,7 @@ pub(crate) fn loads(
     function: &Function,
     transfers: &[Transfer],
     observation: &Observation,
-    control: &mut dyn RunControl,
+    control: &mut Work,
 ) -> Result<TargetLoads> {
     let mut out = TargetLoads::default();
     let code = image::function_bytes(image.file(), function)?;

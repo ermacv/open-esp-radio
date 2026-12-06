@@ -35,11 +35,7 @@ pub struct Named {
 /// reads nothing. The refusal names every absent name by its option, and
 /// says how many objects could not be read whole, since a name may lie in
 /// one of them.
-pub fn refuse_absent(
-    inputs: &[Executable],
-    options: &[Named],
-    control: &mut dyn RunControl,
-) -> Result<()> {
+pub fn refuse_absent(inputs: &[Executable], options: &[Named], control: &mut Work) -> Result<()> {
     if options.iter().all(|option| option.names.is_empty()) {
         return Ok(());
     }
@@ -119,7 +115,7 @@ struct Holdings<'a> {
 }
 
 impl ElfSink for Holdings<'_> {
-    fn section(&mut self, record: &SectionRecord, control: &mut dyn RunControl) -> Result<()> {
+    fn section(&mut self, record: &SectionRecord, control: &mut Work) -> Result<()> {
         if elf::SectionFlags(record.flags).executable()
             && record.size != 0
             && let Err(at) = self.executable.binary_search(&record.index)
@@ -128,7 +124,7 @@ impl ElfSink for Holdings<'_> {
         }
         control.checkpoint(1)
     }
-    fn symbol(&mut self, record: &SymbolRecord, control: &mut dyn RunControl) -> Result<()> {
+    fn symbol(&mut self, record: &SymbolRecord, control: &mut Work) -> Result<()> {
         let Some(name) = record.name.as_deref().filter(|name| !name.is_empty()) else {
             return Ok(());
         };
@@ -147,10 +143,10 @@ impl ElfSink for Holdings<'_> {
         }
         control.checkpoint(1)
     }
-    fn relocation(&mut self, _: &RelocationRecord, _: &mut dyn RunControl) -> Result<()> {
+    fn relocation(&mut self, _: &RelocationRecord, _: &mut Work) -> Result<()> {
         Ok(())
     }
-    fn diagnostic(&mut self, _: &Diagnostic, _: &mut dyn RunControl) -> Result<()> {
+    fn diagnostic(&mut self, _: &Diagnostic, _: &mut Work) -> Result<()> {
         self.diagnosed = true;
         Ok(())
     }

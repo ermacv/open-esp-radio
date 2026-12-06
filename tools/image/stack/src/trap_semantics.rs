@@ -72,7 +72,7 @@ pub fn prove_traps(
     unknown: &Analysis,
     entries: &[(u32, Option<u32>)],
     call_behavior: &dyn CallBehavior,
-    control: &mut dyn RunControl,
+    control: &mut Work,
 ) -> Result<TrapFact> {
     if unknown.traps != TrapSemantics::Unknown {
         return Err(Error::new(
@@ -143,7 +143,7 @@ struct Exits {
     extent: CodeRange,
 }
 impl FunctionSink for Exits {
-    fn record(&mut self, record: &FunctionRecord, control: &mut dyn RunControl) -> Result<()> {
+    fn record(&mut self, record: &FunctionRecord, control: &mut Work) -> Result<()> {
         self.closed &= closes_local_graph(record);
         match record {
             FunctionRecord::Transfer {
@@ -213,7 +213,7 @@ fn non_returning(
     image: &ImageFacts<'_>,
     root: u32,
     behavior: &dyn CallBehavior,
-    control: &mut dyn RunControl,
+    control: &mut Work,
 ) -> Result<bool> {
     let mut pending = Vec::new();
     let mut graphs = BTreeMap::new();

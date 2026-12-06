@@ -2,7 +2,7 @@
 //! the machine-code analysis cannot bound alone: each one's frame and the
 //! functions it calls, checked against the companion where the analysis can.
 use crate::{Analysis, FrameSource, Reason, Transfer, TransferKind};
-use oer_tools_analysis_riscv_model::{Error, ErrorCode, Result, RunControl};
+use oer_tools_analysis_riscv_model::{Error, ErrorCode, Result, Work};
 use serde::Deserialize;
 use std::collections::BTreeSet;
 
@@ -51,7 +51,7 @@ pub(crate) fn apply(
     analysis: &mut Analysis,
     image: &BTreeSet<u32>,
     summaries: &[Summary],
-    control: &mut dyn RunControl,
+    control: &mut Work,
 ) -> Result<BTreeSet<String>> {
     let address_of = |analysis: &Analysis, name: &str| {
         analysis

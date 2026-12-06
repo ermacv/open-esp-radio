@@ -57,7 +57,7 @@ fn fixture(root: Symbol, entries: &[u32]) -> Vec<u8> {
 #[derive(Default)]
 struct Records(Vec<FunctionRecord>);
 impl FunctionSink for Records {
-    fn record(&mut self, record: &FunctionRecord, _: &mut dyn RunControl) -> Result<()> {
+    fn record(&mut self, record: &FunctionRecord, _: &mut Work) -> Result<()> {
         self.0.push(record.clone());
         Ok(())
     }
@@ -71,7 +71,7 @@ fn capture(elf: &[u8]) -> Vec<FunctionRecord> {
             &facts.functions()[0],
             &UnknownCallBehavior,
             oer_tools_analysis_riscv_analysis::ResearchOptions::default(),
-            &mut || Ok(()),
+            &mut Work::new(u64::MAX),
             &mut records,
         )?;
         Ok(records.0)
@@ -220,7 +220,7 @@ fn a_table_reachable_unimp_keeps_both_observers_open_at_unknown() {
         let function = &facts.functions()[0];
         // This split dispatch is discovered by DispatchTables, not the sweep.
         assert!(
-            sweep::transfers(facts, function, &mut || Ok(()))?
+            sweep::transfers(facts, function, &mut Work::new(u64::MAX))?
                 .jumps
                 .is_empty()
         );
@@ -235,7 +235,7 @@ fn a_table_reachable_unimp_keeps_both_observers_open_at_unknown() {
             facts,
             &UnknownCallBehavior,
             oer_tools_analysis_riscv_analysis::TrapSemantics::Unknown,
-            &mut || Ok(()),
+            &mut Work::new(u64::MAX),
             |observe, control| {
                 let observed = observe(function, &[], &tables, control)?;
                 assert!(!observed.closed_graph());
@@ -280,7 +280,7 @@ fn recognized(elf: &[u8]) -> (Vec<FunctionRecord>, Vec<JumpDispatch>) {
             facts.bytes(),
             facts.file(),
             &[],
-            &mut || Ok(()),
+            &mut Work::new(u64::MAX),
         )?
         .map_err(crate::outside_profile)?;
         let function = &facts.functions()[0];
@@ -307,7 +307,7 @@ fn recognized(elf: &[u8]) -> (Vec<FunctionRecord>, Vec<JumpDispatch>) {
                 section: function.section as u32,
             },
             &oer_tools_analysis_riscv_lift::StructuralRiscvDecoder,
-            &mut || Ok(()),
+            &mut Work::new(u64::MAX),
             &mut records,
             None,
         )?;

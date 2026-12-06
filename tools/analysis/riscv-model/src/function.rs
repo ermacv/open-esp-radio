@@ -16,12 +16,7 @@ pub trait ImageMemory {
     fn capture_id(&self) -> Option<u64> {
         None
     }
-    fn read_constant(
-        &self,
-        address: u32,
-        bytes: &mut [u8],
-        control: &mut dyn RunControl,
-    ) -> Result<bool>;
+    fn read_constant(&self, address: u32, bytes: &mut [u8], control: &mut Work) -> Result<bool>;
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Serialize, Deserialize)]
@@ -155,7 +150,7 @@ pub trait FunctionDecoder {
         relocation: &FunctionRelocation,
         all: &[FunctionRelocation],
         section: u32,
-        control: &mut dyn RunControl,
+        control: &mut Work,
     ) -> Result<NormalizedReference>;
 }
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -355,7 +350,7 @@ pub enum GapReason {
     DeclaredData,
 }
 pub trait FunctionSink {
-    fn record(&mut self, record: &FunctionRecord, control: &mut dyn RunControl) -> Result<()>;
+    fn record(&mut self, record: &FunctionRecord, control: &mut Work) -> Result<()>;
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]

@@ -191,7 +191,7 @@ struct GraphClosure<'a> {
     closed: bool,
 }
 impl FunctionSink for GraphClosure<'_> {
-    fn record(&mut self, record: &FunctionRecord, c: &mut dyn RunControl) -> Result<()> {
+    fn record(&mut self, record: &FunctionRecord, c: &mut Work) -> Result<()> {
         self.closed &= closes_local_graph(record);
         self.output.record(record, c)
     }
@@ -201,7 +201,7 @@ impl FunctionSink for GraphClosure<'_> {
 fn known_jump<'j>(
     jumps: &'j [KnownJump],
     site: u64,
-    control: &mut dyn RunControl,
+    control: &mut Work,
 ) -> Result<Option<&'j KnownJump>> {
     for jump in jumps {
         control.checkpoint(1)?;
@@ -225,7 +225,7 @@ fn target(base: u64, delta: i64) -> Option<u64> {
 pub fn analyze(
     input: FunctionInput<'_>,
     decoder: &dyn FunctionSemantics,
-    control: &mut dyn RunControl,
+    control: &mut Work,
     sink: &mut dyn FunctionSink,
 ) -> Result<AnalysisSummary> {
     analyze_with(input, decoder, control, sink, false, None, false, false)
@@ -234,7 +234,7 @@ pub fn analyze(
 pub fn research(
     input: FunctionInput<'_>,
     decoder: &dyn FunctionSemantics,
-    control: &mut dyn RunControl,
+    control: &mut Work,
     sink: &mut dyn FunctionSink,
     abi: Option<CallAbi>,
 ) -> Result<AnalysisSummary> {
@@ -266,7 +266,7 @@ pub struct ResearchOptions {
 pub fn research_with_options(
     input: FunctionInput<'_>,
     decoder: &dyn FunctionSemantics,
-    control: &mut dyn RunControl,
+    control: &mut Work,
     sink: &mut dyn FunctionSink,
     options: ResearchOptions,
 ) -> Result<AnalysisSummary> {
@@ -285,7 +285,7 @@ pub fn research_with_options(
 fn analyze_with(
     input: FunctionInput<'_>,
     decoder: &dyn FunctionSemantics,
-    control: &mut dyn RunControl,
+    control: &mut Work,
     sink: &mut dyn FunctionSink,
     symbolic: bool,
     abi: Option<CallAbi>,
@@ -344,7 +344,7 @@ fn analyze_with(
 fn analyze_pass(
     input: &FunctionInput<'_>,
     decoder: &dyn FunctionSemantics,
-    control: &mut dyn RunControl,
+    control: &mut Work,
     sink: &mut dyn FunctionSink,
     symbolic: bool,
     abi: Option<CallAbi>,
@@ -819,7 +819,7 @@ fn analyze_pass(
 fn emit(
     sink: &mut dyn FunctionSink,
     record: FunctionRecord,
-    control: &mut dyn RunControl,
+    control: &mut Work,
     summary: &mut AnalysisSummary,
 ) -> Result<()> {
     control.checkpoint(1)?;
@@ -849,7 +849,7 @@ mod tests {
             _: &FunctionRelocation,
             _: &[FunctionRelocation],
             _: u32,
-            _: &mut dyn RunControl,
+            _: &mut Work,
         ) -> Result<NormalizedReference> {
             unreachable!()
         }
@@ -864,7 +864,7 @@ mod tests {
     }
     struct Discard;
     impl FunctionSink for Discard {
-        fn record(&mut self, _: &FunctionRecord, _: &mut dyn RunControl) -> Result<()> {
+        fn record(&mut self, _: &FunctionRecord, _: &mut Work) -> Result<()> {
             Ok(())
         }
     }
@@ -893,7 +893,7 @@ mod tests {
             _: &FunctionRelocation,
             _: &[FunctionRelocation],
             _: u32,
-            _: &mut dyn RunControl,
+            _: &mut Work,
         ) -> Result<NormalizedReference> {
             unreachable!()
         }
@@ -909,13 +909,6 @@ mod tests {
 
     #[test]
     fn the_graph_charges_its_known_jump_search_at_a_jump() {
-        struct Meter(u64);
-        impl RunControl for Meter {
-            fn checkpoint(&mut self, units: u64) -> Result<()> {
-                self.0 += units;
-                Ok(())
-            }
-        }
         let work = |code: [u8; 2], jumps: &[KnownJump]| {
             let input = FunctionInput {
                 traps: crate::TrapSemantics::Unknown,
@@ -932,9 +925,9 @@ mod tests {
                 returns: &NoSummaries,
                 call_behavior: &UnknownCallBehavior,
             };
-            let mut meter = Meter(0);
+            let mut meter = Work::new(u64::MAX);
             research(input, &Jalr, &mut meter, &mut Discard, None).unwrap();
-            meter.0
+            meter.spent()
         };
         // Known jumps at other sites: every search visits all of them.
         let elsewhere: Vec<_> = (1..=1000)
@@ -975,17 +968,7 @@ mod tests {
             returns: &NoSummaries,
             call_behavior: &UnknownCallBehavior,
         };
-        struct Budget(u64);
-        impl RunControl for Budget {
-            fn checkpoint(&mut self, units: u64) -> Result<()> {
-                self.0 = self
-                    .0
-                    .checked_sub(units)
-                    .ok_or_else(|| Error::new(ErrorCode::ResourceLimited, "work budget"))?;
-                Ok(())
-            }
-        }
-        let error = research(input, &Unreached, &mut Budget(100), &mut Discard, None)
+        let error = research(input, &Unreached, &mut Work::new(100), &mut Discard, None)
             .err()
             .unwrap();
         assert_eq!(error.code, ErrorCode::ResourceLimited, "{error:?}");
@@ -1005,7 +988,7 @@ mod tests {
             &self,
             records: &[FunctionRecord],
             _: CodeRange,
-            _: &mut dyn RunControl,
+            _: &mut Work,
         ) -> Result<ProvenTables<KnownJump>> {
             let pass = self.passes.get() + 1;
             self.passes.set(pass);
@@ -1049,9 +1032,15 @@ mod tests {
             passes: std::cell::Cell::new(0),
             lose_after: if proves { lose_after } else { Some(0) },
         };
-        let (summary, tables) =
-            research_following_tables(input, &source, &Jalr, &mut || Ok(()), &mut Discard, None)
-                .unwrap();
+        let (summary, tables) = research_following_tables(
+            input,
+            &source,
+            &Jalr,
+            &mut Work::new(u64::MAX),
+            &mut Discard,
+            None,
+        )
+        .unwrap();
         (summary.blocks, tables.tables.len(), source.passes.get())
     }
 

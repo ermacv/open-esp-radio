@@ -33,7 +33,7 @@ impl Proof<'_> {
         pc: u32,
         operand: Operand,
         depth: usize,
-        control: &mut dyn RunControl,
+        control: &mut Work,
     ) -> Result<Option<BTreeSet<Value>>> {
         match operand {
             Operand::Register(0) => Self::one(Value::Constant(0)),
@@ -51,7 +51,7 @@ impl Proof<'_> {
         pc: u32,
         register: u8,
         depth: usize,
-        control: &mut dyn RunControl,
+        control: &mut Work,
     ) -> Result<Option<BTreeSet<Value>>> {
         control.checkpoint(1)?;
         // Bound host recursion too. A cycle or a longer proof is unknown.
@@ -80,7 +80,7 @@ impl Proof<'_> {
         pc: u32,
         register: u8,
         depth: usize,
-        control: &mut dyn RunControl,
+        control: &mut Work,
     ) -> Result<Option<BTreeSet<Value>>> {
         let Some(incoming) = self
             .facts
@@ -153,13 +153,7 @@ impl Proof<'_> {
 
     /// Prove the null niche is excluded on every path, without assuming that
     /// merely being inside an Option's lexical scope selects Some.
-    fn nonzero(
-        &mut self,
-        pc: u32,
-        register: u8,
-        depth: usize,
-        control: &mut dyn RunControl,
-    ) -> Result<bool> {
+    fn nonzero(&mut self, pc: u32, register: u8, depth: usize, control: &mut Work) -> Result<bool> {
         control.checkpoint(1)?;
         if depth >= 128 || register == 0 || pc == self.facts.function.address {
             return Ok(false);
@@ -240,7 +234,7 @@ pub(crate) fn slots(
     types: &TypeFacts,
     load: &Load,
     site: u32,
-    control: &mut dyn RunControl,
+    control: &mut Work,
 ) -> Result<Option<BTreeSet<usize>>> {
     // Analysis may include companion ELFs; this TypeFacts supplies locations
     // and instructions only for its own source image.

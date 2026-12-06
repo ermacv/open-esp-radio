@@ -45,7 +45,7 @@ impl AnalyzedFunction<'_> {
     /// This function's causes of being partial, each 0 or 1, all 0 when it
     /// is complete: its coverage, and the reasons of its semantic gaps, each
     /// visited record charged to `c`.
-    pub fn partial_causes(&self, c: &mut dyn RunControl) -> Result<PartialCauses> {
+    pub fn partial_causes(&self, c: &mut Work) -> Result<PartialCauses> {
         if self.complete() {
             return Ok(PartialCauses::default());
         }
@@ -100,7 +100,7 @@ pub enum LibraryOutcome<'a> {
     },
 }
 
-type Visit<'v> = dyn FnMut(LibraryOutcome<'_>, &mut dyn RunControl) -> Result<()> + 'v;
+type Visit<'v> = dyn FnMut(LibraryOutcome<'_>, &mut Work) -> Result<()> + 'v;
 
 /// Analyze every captured function. With call summaries, the first analysis
 /// records the direct-call graph; the second emits final records in callee-first
@@ -109,11 +109,11 @@ pub fn analyze_library(
     inputs: &[Executable],
     assumptions: Assumptions<'_>,
     decoder: &dyn FunctionSemantics,
-    control: &mut dyn RunControl,
+    control: &mut Work,
     visit: &mut Visit<'_>,
 ) -> Result<AnalysisLimited> {
     let mut limited = AnalysisLimited::default();
-    let mut counted_visit = |outcome: LibraryOutcome<'_>, c: &mut dyn RunControl| {
+    let mut counted_visit = |outcome: LibraryOutcome<'_>, c: &mut Work| {
         if let LibraryOutcome::Analyzed(a) = &outcome {
             limited.function(&a.limits);
         }
@@ -167,7 +167,7 @@ fn analyze_without_summaries(
     inputs: &[Executable],
     assumptions: Assumptions<'_>,
     decoder: &dyn FunctionSemantics,
-    control: &mut dyn RunControl,
+    control: &mut Work,
     visit: &mut Visit<'_>,
 ) -> Result<()> {
     for (index, executable) in inputs.iter().enumerate() {
@@ -220,7 +220,7 @@ fn analyze_without_summaries(
 fn function_facts<'a>(
     function: &LibraryFunction,
     records: &'a [FunctionRecord],
-    control: &mut dyn RunControl,
+    control: &mut Work,
 ) -> Result<Facts<'a>> {
     Facts::new(records, control).map_err(|mut error| {
         if error.code == ErrorCode::Invariant {
@@ -246,7 +246,7 @@ fn returned_constants(
     records: &[FunctionRecord],
     calls: &dyn CallSummaries,
     links: &crate::registers::CallLinks,
-    c: &mut dyn RunControl,
+    c: &mut Work,
 ) -> Result<[Option<BTreeSet<u32>>; 2]> {
     let mut results: [Option<BTreeSet<u32>>; 2] = [Some(BTreeSet::new()), Some(BTreeSet::new())];
     let mut returns = 0;
@@ -391,7 +391,7 @@ struct Selection {
     diagnostics: Vec<Diagnostic>,
 }
 impl ElfSink for Selection {
-    fn section(&mut self, r: &SectionRecord, c: &mut dyn RunControl) -> Result<()> {
+    fn section(&mut self, r: &SectionRecord, c: &mut Work) -> Result<()> {
         if elf::SectionFlags(r.flags).executable() && r.size != 0 {
             match self.executable.binary_search(&r.index) {
                 // INVARIANT: the ELF reader gives each section its own
@@ -403,7 +403,7 @@ impl ElfSink for Selection {
         }
         c.checkpoint(1)
     }
-    fn symbol(&mut self, r: &SymbolRecord, _: &mut dyn RunControl) -> Result<()> {
+    fn symbol(&mut self, r: &SymbolRecord, _: &mut Work) -> Result<()> {
         let section = elf::symbol_section(r.raw_section, r.extended_section).index();
         if SymbolKind::of_type(r.symbol_type) == SymbolKind::Text
             && section.is_some_and(|s| self.executable.binary_search(&s).is_ok())
@@ -412,10 +412,10 @@ impl ElfSink for Selection {
         }
         Ok(())
     }
-    fn relocation(&mut self, _: &RelocationRecord, _: &mut dyn RunControl) -> Result<()> {
+    fn relocation(&mut self, _: &RelocationRecord, _: &mut Work) -> Result<()> {
         Ok(())
     }
-    fn diagnostic(&mut self, r: &Diagnostic, _: &mut dyn RunControl) -> Result<()> {
+    fn diagnostic(&mut self, r: &Diagnostic, _: &mut Work) -> Result<()> {
         self.diagnostics.push(r.clone());
         Ok(())
     }
@@ -437,7 +437,7 @@ fn research_function(
     returns: &dyn CallSummaries,
     tables: &dyn TableEntries,
     decoder: &dyn FunctionSemantics,
-    control: &mut dyn RunControl,
+    control: &mut Work,
     sink: &mut dyn FunctionSink,
 ) -> Result<
     std::result::Result<
@@ -508,7 +508,7 @@ fn research_function(
 /// Collects one function's records.
 struct Records<'a>(&'a mut Vec<FunctionRecord>);
 impl FunctionSink for Records<'_> {
-    fn record(&mut self, record: &FunctionRecord, control: &mut dyn RunControl) -> Result<()> {
+    fn record(&mut self, record: &FunctionRecord, control: &mut Work) -> Result<()> {
         control.checkpoint(1)?;
         self.0.push(record.clone());
         Ok(())
@@ -525,7 +525,7 @@ fn analyze_object(
     pointer_chains: bool,
     returns: &dyn CallSummaries,
     decoder: &dyn FunctionSemantics,
-    control: &mut dyn RunControl,
+    control: &mut Work,
     visit: &mut Visit<'_>,
 ) -> Result<()> {
     let object = member.id;
@@ -541,7 +541,7 @@ fn analyze_object(
             (None, None, None)
         }
     };
-    let mut gap = |reason: &str, c: &mut dyn RunControl| {
+    let mut gap = |reason: &str, c: &mut Work| {
         visit(
             LibraryOutcome::Gap {
                 input,
@@ -615,7 +615,7 @@ fn analyze_object(
         control,
         |prepared, c| {
             let bytes = prepared.bytes();
-            let mut unreadable = |error: Error, c: &mut dyn RunControl| {
+            let mut unreadable = |error: Error, c: &mut Work| {
                 if error.code != ErrorCode::Integrity {
                     return Err(error);
                 }
@@ -765,8 +765,8 @@ pub fn register_accesses(
     assumptions: Assumptions<'_>,
     ranges: &[ImageRegion],
     decoder: &dyn FunctionSemantics,
-    control: &mut dyn RunControl,
-    emit: &mut dyn FnMut(&RegisterAccess, &mut dyn RunControl) -> Result<()>,
+    control: &mut Work,
+    emit: &mut dyn FnMut(&RegisterAccess, &mut Work) -> Result<()>,
 ) -> Result<(RegisterAccessSummary, AnalysisLimited)> {
     crate::registers::validate_ranges(ranges)?;
     let callees = crate::registers::Callees::capture(inputs, control)?;
@@ -795,7 +795,7 @@ pub fn register_accesses(
         indexed_addresses: 0,
         summary_failure_results: AnalysisLimited::default(),
     };
-    let mut visit = |outcome: LibraryOutcome<'_>, c: &mut dyn RunControl| match outcome {
+    let mut visit = |outcome: LibraryOutcome<'_>, c: &mut Work| match outcome {
         LibraryOutcome::Analyzed(analyzed) => {
             if !assumptions.selects(analyzed.function.name.as_deref()) {
                 input_limits
@@ -1029,7 +1029,7 @@ mod tests {
             offset: 0x40,
             registers: vec![AbstractValue::Constant { value }],
         });
-        let error = match function_facts(&function, &records, &mut || Ok(())) {
+        let error = match function_facts(&function, &records, &mut Work::new(u64::MAX)) {
             Err(error) => error,
             Ok(_) => panic!("duplicate inputs must fail"),
         };
@@ -1049,7 +1049,7 @@ mod tests {
         coverage: FunctionCoverage,
         complete: bool,
         records: &[FunctionRecord],
-        c: &mut dyn RunControl,
+        c: &mut Work,
     ) -> Result<PartialCauses> {
         let function = function();
         AnalyzedFunction {
@@ -1105,7 +1105,7 @@ mod tests {
         let gap = |reason| FunctionRecord::SemanticGap { offset: 0, reason };
         let full = FunctionCoverage::default();
         assert_eq!(
-            causes(full, true, &[], &mut || Ok(())).unwrap(),
+            causes(full, true, &[], &mut Work::new(u64::MAX)).unwrap(),
             PartialCauses::default(),
             "a complete function has no cause"
         );
@@ -1120,7 +1120,7 @@ mod tests {
                     gap(SemanticGapReason::ExpressionLimit),
                     gap(SemanticGapReason::UnsupportedInstruction),
                 ],
-                &mut || Ok(())
+                &mut Work::new(u64::MAX)
             )
             .unwrap(),
             PartialCauses {
@@ -1132,7 +1132,7 @@ mod tests {
             "two gaps of one reason count the function once"
         );
         assert_eq!(
-            causes(full, false, &[], &mut || Ok(())).unwrap(),
+            causes(full, false, &[], &mut Work::new(u64::MAX)).unwrap(),
             PartialCauses {
                 other: 1,
                 ..PartialCauses::default()
@@ -1143,7 +1143,7 @@ mod tests {
             full,
             false,
             &[gap(SemanticGapReason::OpaqueCall)],
-            &mut || Err(Error::new(ErrorCode::ResourceLimited, "work budget")),
+            &mut crate::exhausted(),
         )
         .err()
         .unwrap();

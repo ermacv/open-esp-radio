@@ -268,7 +268,7 @@ original offset, target name and classification.
 The first two count scanned file-backed sections and aligned full words;
 `nobits_sections` counts allocated non-executable sections with no captured
 words, whose runtime contents are unknown. The scan uses captured inventory
-and the Blobray data interface under the operation's work budget. Every word charges `RunControl`. Resource refusal returns
+and the Blobray data interface under the operation's work budget. Every word charges `Work`. Resource refusal returns
 `ResourceLimited` with a failing exit status and no success document, even
 if earlier words matched. Neither data scanning nor materialization follows
 runtime-populated callbacks. For a stored table word, use `register-accesses`

@@ -42,7 +42,7 @@ pub struct MemberCursor<'a> {
     aix: Option<(u64, u64)>,
 }
 impl<'a> MemberCursor<'a> {
-    pub fn new(source: &'a dyn ByteSource, control: &mut dyn RunControl) -> Result<Self> {
+    pub fn new(source: &'a dyn ByteSource, control: &mut Work) -> Result<Self> {
         control.phase(RunPhase::Members)?;
         let mut magic = [0; 8];
         let size = source.len().min(8) as usize;
@@ -97,11 +97,7 @@ impl<'a> MemberCursor<'a> {
         }
         Ok(result)
     }
-    fn aix_header(
-        &self,
-        offset: u64,
-        control: &mut dyn RunControl,
-    ) -> Result<(u64, u64, (u64, u64))> {
+    fn aix_header(&self, offset: u64, control: &mut Work) -> Result<(u64, u64, (u64, u64))> {
         let mut header = [0; 112];
         self.source.read_at(offset, &mut header, control)?;
         let size = number(&header[..20])?;
@@ -116,7 +112,7 @@ impl<'a> MemberCursor<'a> {
         }
         Ok((add(terminator, 2)?, size, (name_offset, name_length)))
     }
-    pub fn next(&mut self, control: &mut dyn RunControl) -> Result<Option<MemberRange>> {
+    pub fn next(&mut self, control: &mut Work) -> Result<Option<MemberRange>> {
         control.phase(RunPhase::Members)?;
         loop {
             let mut position = control.position();
@@ -300,7 +296,7 @@ impl<'a> MemberCursor<'a> {
             }));
         }
     }
-    fn copy(&self, offset: u64, length: u64, control: &mut dyn RunControl) -> Result<Vec<u8>> {
+    fn copy(&self, offset: u64, length: u64, control: &mut Work) -> Result<Vec<u8>> {
         read_scratch(&SourceRange::new(self.source, offset, length)?, control)
     }
 }
@@ -311,7 +307,7 @@ pub struct MemberIndex {
     terminal_error: Option<Error>,
 }
 impl MemberIndex {
-    pub fn new(source: &dyn ByteSource, c: &mut dyn RunControl) -> Result<Self> {
+    pub fn new(source: &dyn ByteSource, c: &mut Work) -> Result<Self> {
         let mut cursor = MemberCursor::new(source, c)?;
         let mut ranges = Vec::new();
         let mut terminal_error = None;
@@ -370,12 +366,7 @@ mod tests {
         fn len(&self) -> u64 {
             self.0.len() as u64
         }
-        fn read_at(
-            &self,
-            offset: u64,
-            bytes: &mut [u8],
-            control: &mut dyn RunControl,
-        ) -> Result<()> {
+        fn read_at(&self, offset: u64, bytes: &mut [u8], control: &mut Work) -> Result<()> {
             control.bytes(bytes.len())?;
             let start = usize::try_from(offset).map_err(|_| malformed("offset overflow"))?;
             let end = start
@@ -429,7 +420,7 @@ mod tests {
                     (m.name().to_vec(), m.file_range())
                 })
                 .collect();
-            let mut control = || Ok(());
+            let mut control = Work::new(u64::MAX);
             let mut cursor = MemberCursor::new(&source, &mut control).unwrap();
             let mut actual = Vec::new();
             while let Some(member) = cursor.next(&mut control).unwrap() {
@@ -470,7 +461,7 @@ mod tests {
         let source = Source(data);
         let archive = object::read::archive::ArchiveFile::parse(source.0.as_slice()).unwrap();
         let expected = archive.members().next().unwrap().unwrap();
-        let mut control = || Ok(());
+        let mut control = Work::new(u64::MAX);
         let mut cursor = MemberCursor::new(&source, &mut control).unwrap();
         {
             let actual = cursor.next(&mut control).unwrap().unwrap();
@@ -494,7 +485,7 @@ mod tests {
         data.extend(member(b"//", b"missing slash\n"));
         data.extend(member(b"/0", b"payload"));
         let source = Source(data);
-        let mut control = || Ok(());
+        let mut control = Work::new(u64::MAX);
         let mut cursor = MemberCursor::new(&source, &mut control).unwrap();
         let error = match cursor.next(&mut control) {
             Err(error) => error,

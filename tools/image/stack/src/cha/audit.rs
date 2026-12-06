@@ -109,7 +109,7 @@ impl FunctionPointerAudit<'_, '_> {
         &self,
         field: super::FunctionPointerType,
         storage: super::FunctionPointerType,
-        control: &mut dyn RunControl,
+        control: &mut Work,
     ) -> Result<bool> {
         control.checkpoint(1)?;
         Ok(compatible(self.types, field, storage))
@@ -127,7 +127,7 @@ impl FunctionPointerAudit<'_, '_> {
     pub(super) fn candidates(
         &self,
         fields: &BTreeSet<Field>,
-        control: &mut dyn RunControl,
+        control: &mut Work,
     ) -> Result<BTreeSet<u32>> {
         let mut targets = BTreeSet::new();
         let unbound = self.pc_relative.iter().any(|use_| use_.unknown.is_some());
@@ -175,7 +175,7 @@ pub fn audit_function_addresses<'a, 'elf>(
     image: &'a ImageFacts<'elf>,
     analysis: &'a Analysis,
     types: &'a TypeFacts,
-    control: &mut dyn RunControl,
+    control: &mut Work,
 ) -> Result<FunctionPointerAudit<'a, 'elf>> {
     let source = types
         .source
@@ -373,7 +373,7 @@ fn record(
     index: usize,
     proof: &Proof,
     merge_high: bool,
-    control: &mut dyn RunControl,
+    control: &mut Work,
 ) -> Result<()> {
     let records = uses.entry(function).or_default();
     let reason = proof
@@ -434,7 +434,7 @@ fn code_use(
     high: AddressUse,
     low: AddressUse,
     low_reference: Option<&FunctionRelocation>,
-    control: &mut dyn RunControl,
+    control: &mut Work,
 ) -> Result<Proof> {
     let mut proof = Proof::default();
     macro_rules! unknown {
@@ -619,8 +619,8 @@ pub(super) fn lifetime(
     incoming: &dyn Fn(u32) -> bool,
     mut site: u32,
     register: u8,
-    store: &mut dyn FnMut(LifetimeStore, &mut dyn RunControl) -> Result<bool>,
-    control: &mut dyn RunControl,
+    store: &mut dyn FnMut(LifetimeStore, &mut Work) -> Result<bool>,
+    control: &mut Work,
 ) -> Result<Lifetime> {
     while let Some(bytes) = code.get(site.wrapping_sub(address) as usize..) {
         if bytes.is_empty() {

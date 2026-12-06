@@ -49,7 +49,7 @@ They project onto the joint analysis's numerical function catalog without
 interpreting another ELF's section identities. Field-type, executor and
 instruction-pattern proofs remain in their consumers. The callback audit is the global resolver's.
 
-`analyze` charges the caller's `RunControl`, as Blobray's analyses do:
+`analyze` charges the caller's `Work`, as Blobray's analyses do:
 running out of work fails it with
 `ResourceLimited` instead of running on. A local expression-pool limit instead
 marks the function partial and retains `FunctionFacts::expression_limited`.

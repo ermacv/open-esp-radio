@@ -101,12 +101,7 @@ fn invalid(message: &str) -> Error {
     Error::new(ErrorCode::Integrity, message)
 }
 impl<'a> ProgramView<'a> {
-    pub fn executable_bytes(
-        &self,
-        address: u32,
-        length: u8,
-        c: &mut dyn RunControl,
-    ) -> Result<&'a [u8]> {
+    pub fn executable_bytes(&self, address: u32, length: u8, c: &mut Work) -> Result<&'a [u8]> {
         if !matches!(length, 2 | 4) || address & 1 != 0 {
             return Err(invalid("invalid instruction prefix"));
         }
@@ -121,7 +116,7 @@ impl<'a> ProgramView<'a> {
     }
 
     /// The loaded section holding all of `[address, address + length)`.
-    fn region(&self, address: u64, length: u64, c: &mut dyn RunControl) -> Result<Option<Region>> {
+    fn region(&self, address: u64, length: u64, c: &mut Work) -> Result<Option<Region>> {
         c.checkpoint(1)?;
         let at = self
             .regions
@@ -142,7 +137,7 @@ impl<'a> ProgramView<'a> {
         bytes: &'a [u8],
         file: &oer_tools_analysis_elf::Elf<'_>,
         read_only: &[ReadOnlyWindow],
-        c: &mut dyn RunControl,
+        c: &mut Work,
     ) -> Result<std::result::Result<Self, OutsideProfile>> {
         for header in file.program_headers() {
             c.checkpoint(1)?;
@@ -246,7 +241,7 @@ impl<'a> ProgramView<'a> {
         address: u64,
         file_offset: u64,
         length: u64,
-        c: &mut dyn RunControl,
+        c: &mut Work,
     ) -> Result<bool> {
         let region = self
             .region(address, length.max(1), c)?
@@ -256,7 +251,7 @@ impl<'a> ProgramView<'a> {
         }
         Ok(!region.constant && region.writable)
     }
-    pub fn code(&self, address: u64, code: &[u8], c: &mut dyn RunControl) -> Result<()> {
+    pub fn code(&self, address: u64, code: &[u8], c: &mut Work) -> Result<()> {
         let region = self
             .region(address, code.len() as u64, c)?
             .filter(|region| region.executable)
@@ -273,12 +268,7 @@ impl ImageMemory for ProgramView<'_> {
     fn capture_id(&self) -> Option<u64> {
         Some(self.capture_id)
     }
-    fn read_constant(
-        &self,
-        address: u32,
-        bytes: &mut [u8],
-        c: &mut dyn RunControl,
-    ) -> Result<bool> {
+    fn read_constant(&self, address: u32, bytes: &mut [u8], c: &mut Work) -> Result<bool> {
         let (address, length) = (u64::from(address), bytes.len() as u64);
         // Only data that is not written at run time holds constants: a
         // section neither writable nor executable, or a writable one a
@@ -389,9 +379,9 @@ pub(crate) mod tests {
     }
     fn view(bytes: &[u8], read_only: &[ReadOnlyWindow]) -> Result<Option<[u8; 4]>> {
         let file = oer_tools_analysis_elf::Elf::parse(bytes).unwrap();
-        let view = ProgramView::new(bytes, &file, read_only, &mut || Ok(()))?.unwrap();
+        let view = ProgramView::new(bytes, &file, read_only, &mut Work::new(u64::MAX))?.unwrap();
         let mut word = [0; 4];
-        let known = view.read_constant(0x3000, &mut word, &mut || Ok(()))?;
+        let known = view.read_constant(0x3000, &mut word, &mut Work::new(u64::MAX))?;
         Ok(known.then_some(word))
     }
     const WORD: [u8; 4] = [0x11, 0x22, 0x33, 0x44];
@@ -478,25 +468,25 @@ pub(crate) mod tests {
             start: 0x4000,
             length: 0x1000,
         }];
-        let view = ProgramView::new(&bytes, &file, &window, &mut || Ok(()))
+        let view = ProgramView::new(&bytes, &file, &window, &mut Work::new(u64::MAX))
             .unwrap()
             .unwrap();
         let fetch = |at| {
-            view.executable_bytes(at, 4, &mut || Ok(()))
+            view.executable_bytes(at, 4, &mut Work::new(u64::MAX))
                 .map(<[u8]>::to_vec)
         };
         assert_eq!(fetch(0x2000).unwrap(), [0x13, 0, 0, 0]);
         assert_eq!(fetch(0x4000).unwrap(), [0x13, 0, 0, 0]);
         let mut word = [0; 4];
         assert!(
-            view.read_constant(0x4100, &mut word, &mut || Ok(()))
+            view.read_constant(0x4100, &mut word, &mut Work::new(u64::MAX))
                 .unwrap()
         );
         assert_eq!(word, WORD);
         // Thread-local storage is never memory.
         assert!(
             !view
-                .read_constant(0x4108, &mut word, &mut || Ok(()))
+                .read_constant(0x4108, &mut word, &mut Work::new(u64::MAX))
                 .unwrap()
         );
     }

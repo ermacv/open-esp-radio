@@ -2,7 +2,7 @@
 use super::{TypeFacts, WakerType};
 use crate::dwarf::locations::Place;
 use oer_tools_analysis_elf::dwarf::gimli;
-use oer_tools_analysis_riscv_model::{Result, RunControl};
+use oer_tools_analysis_riscv_model::{Result, Work};
 
 impl TypeFacts {
     pub(crate) fn identify_waker(&mut self, id: usize, qualified: &str) {
@@ -135,7 +135,7 @@ impl TypeFacts {
         register: u8,
         start: u32,
         end: u32,
-        control: &mut dyn RunControl,
+        control: &mut Work,
     ) -> Result<Option<bool>> {
         let Some(debug) = &self.locations else {
             return Ok(None);

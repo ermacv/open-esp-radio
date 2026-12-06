@@ -68,7 +68,7 @@ impl TableEntries for NoTables {
         _: &AbstractValue,
         _: Option<u32>,
         _: u32,
-        _: &mut dyn RunControl,
+        _: &mut Work,
     ) -> Result<Option<TableWords>> {
         Ok(None)
     }
@@ -88,6 +88,6 @@ pub trait TableEntries {
         base: &AbstractValue,
         count: Option<u32>,
         section: u32,
-        control: &mut dyn RunControl,
+        control: &mut Work,
     ) -> Result<Option<TableWords>>;
 }

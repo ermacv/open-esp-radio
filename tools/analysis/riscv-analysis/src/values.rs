@@ -148,12 +148,7 @@ fn exact(v: Value) -> bool {
     )
 }
 /// Join `new` into `old`: registers pointwise, slots only where both hold one.
-fn join(
-    old: &mut State,
-    new: &State,
-    sets: &mut Sets,
-    control: &mut dyn RunControl,
-) -> Result<bool> {
+fn join(old: &mut State, new: &State, sets: &mut Sets, control: &mut Work) -> Result<bool> {
     let mut changed = false;
     for (a, b) in old.registers.iter_mut().zip(new.registers) {
         let joined = sets.join(*a, b, control)?;
@@ -215,7 +210,7 @@ fn prepare(
     input: &FunctionInput<'_>,
     node: &Node,
     isa: &dyn FunctionSemantics,
-    control: &mut dyn RunControl,
+    control: &mut Work,
 ) -> Result<Operation> {
     let start = (node.offset - input.extent.start) as usize;
     let op = isa.lift(&input.bytes[start..start + node.decoded.length as usize]);
@@ -331,7 +326,7 @@ fn prepare(
     }
     Ok(result)
 }
-fn position(control: &mut dyn RunControl, section: u32, offset: u64) {
+fn position(control: &mut Work, section: u32, offset: u64) {
     let mut p = control.position();
     p.table = Some(u64::from(section));
     p.entry = Some(offset);
@@ -463,7 +458,7 @@ fn transfer(
     node: &Node,
     input: &FunctionInput<'_>,
     incoming: State,
-    control: &mut dyn RunControl,
+    control: &mut Work,
     sets: &mut Sets,
 ) -> Result<(State, Effects)> {
     let mut state = incoming;
@@ -756,7 +751,7 @@ fn table_dispatch(
     states: &[Option<State>],
     incoming: &[u8],
     symbols: &Symbols,
-    control: &mut dyn RunControl,
+    control: &mut Work,
 ) -> Result<Option<(AbstractValue, AbstractValue, u8, i32)>> {
     // The nearest node before `from` on its unique fall-through chain that writes
     // `register`, within the slice's reach.
@@ -894,7 +889,7 @@ fn captured_dispatch(
     address: Option<&AbstractValue>,
     displacement: i32,
     symbols: &Symbols,
-    control: &mut dyn RunControl,
+    control: &mut Work,
 ) -> Result<Option<(AbstractValue, AbstractValue, u8, i32)>> {
     control.checkpoint(1)?;
     let Some(AbstractValue::Expression { id }) = address else {
@@ -951,7 +946,7 @@ pub(super) fn analyze(
     nodes: &[Node],
     edges: &[Edge],
     isa: &dyn FunctionSemantics,
-    control: &mut dyn RunControl,
+    control: &mut Work,
     sink: &mut dyn FunctionSink,
 ) -> Result<(SemanticSummary, [u64; 2])> {
     // Unit fixtures supply decoded nodes directly and have no decode-gap
@@ -979,7 +974,7 @@ pub(super) fn analyze_with(
     nodes: &[Node],
     edges: &[Edge],
     isa: &dyn FunctionSemantics,
-    control: &mut dyn RunControl,
+    control: &mut Work,
     sink: &mut dyn FunctionSink,
     symbolic: bool,
     abi: Option<CallAbi>,
@@ -1012,7 +1007,7 @@ fn analyze_with_symbols(
     nodes: &[Node],
     edges: &[Edge],
     isa: &dyn FunctionSemantics,
-    control: &mut dyn RunControl,
+    control: &mut Work,
     sink: &mut dyn FunctionSink,
     symbolic: bool,
     abi: Option<CallAbi>,
@@ -1515,7 +1510,7 @@ struct Symbols {
     expression_limit_events: u64,
 }
 impl Symbols {
-    fn new(nodes: usize, _c: &mut dyn RunControl) -> Result<Self> {
+    fn new(nodes: usize, _c: &mut Work) -> Result<Self> {
         let limit = LocalLimit::of(LocalBudgetScope::FunctionExpressions)
             .checked_limit(nodes as u64)
             .and_then(|limit| usize::try_from(limit).ok())
@@ -1534,12 +1529,7 @@ impl Symbols {
             expression_limit_events: 0,
         })
     }
-    fn expression(
-        &mut self,
-        offset: u64,
-        expr: Expression,
-        c: &mut dyn RunControl,
-    ) -> Result<Value> {
+    fn expression(&mut self, offset: u64, expr: Expression, c: &mut Work) -> Result<Value> {
         // Leaves are bounded/nonrecursive; charge reading the key's dynamic
         // storage, and the lookup its fixed price.
         c.checkpoint(1 + expr.allocated_bytes() + crate::LOOKUP_WORK)?;
@@ -1565,7 +1555,7 @@ impl Symbols {
         a: Value,
         b: Value,
         input: &FunctionInput<'_>,
-        c: &mut dyn RunControl,
+        c: &mut Work,
     ) -> Result<Value> {
         let simple = self.sets.binary(a, b, c, |a, b| integer(op, a, b))?;
         if simple != Value::Unknown {
@@ -1584,12 +1574,7 @@ impl Symbols {
             c,
         )
     }
-    fn word_address(
-        &self,
-        value: Value,
-        depth: u8,
-        c: &mut dyn RunControl,
-    ) -> Result<Option<WordAddress>> {
+    fn word_address(&self, value: Value, depth: u8, c: &mut Work) -> Result<Option<WordAddress>> {
         c.checkpoint(1)?;
         if depth == 0 {
             return Ok(None);
@@ -1658,7 +1643,7 @@ fn evaluate(
     node: &Node,
     input: &FunctionInput<'_>,
     incoming: State,
-    c: &mut dyn RunControl,
+    c: &mut Work,
     symbols: &mut Symbols,
     enabled: bool,
     abi: Option<CallAbi>,
@@ -1848,7 +1833,7 @@ fn indirect_target(
     value: Value,
     displacement: i32,
     sets: &mut Sets,
-    c: &mut dyn RunControl,
+    c: &mut Work,
 ) -> Result<Value> {
     sets.map(value, c, |v, _| {
         Ok(match offset(v, i64::from(displacement)) {
@@ -1916,7 +1901,7 @@ fn proven_noreturn(
     input: &FunctionInput<'_>,
     incoming: &State,
     sets: &Sets,
-    control: &mut dyn RunControl,
+    control: &mut Work,
 ) -> Result<bool> {
     if !op.opaque_call || op.gap.is_some() || node.conflict {
         return Ok(false);
@@ -1956,11 +1941,7 @@ fn proven_noreturn(
 
 /// The value a call's result register holds: the constants its callee
 /// returns, while they fit one set of alternatives.
-fn returned(
-    values: Option<&[u32]>,
-    sets: &mut Sets,
-    c: &mut dyn RunControl,
-) -> Result<Option<Value>> {
+fn returned(values: Option<&[u32]>, sets: &mut Sets, c: &mut Work) -> Result<Option<Value>> {
     let Some((&first, rest)) = values.and_then(<[u32]>::split_first) else {
         return Ok(None);
     };
@@ -1990,7 +1971,8 @@ mod tests {
             .find(|limit| limit.scope == LocalBudgetScope::FunctionExpressions)
             .expect("expression formula");
         for instructions in [0, 1, 195, 196, 8192] {
-            let symbols = Symbols::new(instructions, &mut || Ok(())).expect("expression pool");
+            let symbols =
+                Symbols::new(instructions, &mut Work::new(u64::MAX)).expect("expression pool");
             assert_eq!(
                 symbols.limit as u64,
                 formula
@@ -1999,13 +1981,13 @@ mod tests {
             );
         }
         assert!(
-            matches!(Symbols::new(usize::MAX, &mut || Ok(())), Err(error) if error.code == ErrorCode::ResourceLimited)
+            matches!(Symbols::new(usize::MAX, &mut Work::new(u64::MAX)), Err(error) if error.code == ErrorCode::ResourceLimited)
         );
     }
     #[test]
     fn jalr_wraps_each_alternative_then_clears_its_low_bit() {
         let mut sets = Sets::new();
-        let mut c = || Ok(());
+        let mut c = Work::new(u64::MAX);
         let bases = sets
             .join(Value::Constant(u32::MAX), Value::Constant(1), &mut c)
             .unwrap();
@@ -2065,7 +2047,7 @@ mod tests {
             _: &FunctionRelocation,
             _: &[FunctionRelocation],
             _: u32,
-            _: &mut dyn RunControl,
+            _: &mut Work,
         ) -> Result<NormalizedReference> {
             unreachable!()
         }
@@ -2081,7 +2063,7 @@ mod tests {
     #[derive(Default)]
     struct Records(Vec<FunctionRecord>);
     impl FunctionSink for Records {
-        fn record(&mut self, r: &FunctionRecord, _: &mut dyn RunControl) -> Result<()> {
+        fn record(&mut self, r: &FunctionRecord, _: &mut Work) -> Result<()> {
             self.0.push(r.clone());
             Ok(())
         }
@@ -2138,7 +2120,15 @@ mod tests {
             call_behavior: &UnknownCallBehavior,
         };
         let mut sink = Records::default();
-        analyze(&input, &nodes, &edges, &Isa(ops), &mut || Ok(()), &mut sink).unwrap();
+        analyze(
+            &input,
+            &nodes,
+            &edges,
+            &Isa(ops),
+            &mut Work::new(u64::MAX),
+            &mut sink,
+        )
+        .unwrap();
         sink.0
     }
     #[test]
@@ -2197,7 +2187,7 @@ mod tests {
             call_behavior: &UnknownCallBehavior,
         };
         for (limit, limited) in [(31, true), (56, false)] {
-            let mut c = || Ok(());
+            let mut c = Work::new(u64::MAX);
             let mut symbols = Symbols::new(nodes.len(), &mut c).unwrap();
             symbols.limit = limit;
             let mut sink = Records::default();
@@ -2329,7 +2319,7 @@ mod tests {
     fn finite_local_jump_targets_do_not_silently_expand_control_flow() {
         struct Image;
         impl ImageMemory for Image {
-            fn read_constant(&self, _: u32, _: &mut [u8], _: &mut dyn RunControl) -> Result<bool> {
+            fn read_constant(&self, _: u32, _: &mut [u8], _: &mut Work) -> Result<bool> {
                 Ok(false)
             }
         }
@@ -2379,8 +2369,15 @@ mod tests {
             call_behavior: &UnknownCallBehavior,
         };
         let mut sink = Records::default();
-        let (summary, _) =
-            analyze(&input, &nodes, &edges, &Isa(ops), &mut || Ok(()), &mut sink).unwrap();
+        let (summary, _) = analyze(
+            &input,
+            &nodes,
+            &edges,
+            &Isa(ops),
+            &mut Work::new(u64::MAX),
+            &mut sink,
+        )
+        .unwrap();
         assert!(!summary.complete);
         assert!(sink.0.iter().any(|r| matches!(
             r,
@@ -2407,7 +2404,7 @@ mod tests {
     fn mixed_local_and_external_targets_have_one_canonical_input_state() {
         struct Image;
         impl ImageMemory for Image {
-            fn read_constant(&self, _: u32, _: &mut [u8], _: &mut dyn RunControl) -> Result<bool> {
+            fn read_constant(&self, _: u32, _: &mut [u8], _: &mut Work) -> Result<bool> {
                 Ok(false)
             }
         }
@@ -2488,7 +2485,7 @@ mod tests {
                     &nodes,
                     &edges,
                     &Isa(ops),
-                    &mut || Ok(()),
+                    &mut Work::new(u64::MAX),
                     &mut sink,
                     true,
                     None,
@@ -2498,12 +2495,13 @@ mod tests {
                     true,
                 )
                 .expect("mixed target analysis");
-                let facts = FunctionIndex::new(&sink.0, RecordPolicy::Canonical, &mut || Ok(()))
-                    .expect("one canonical state at each instruction");
+                let facts =
+                    FunctionIndex::new(&sink.0, RecordPolicy::Canonical, &mut Work::new(u64::MAX))
+                        .expect("one canonical state at each instruction");
                 let site = last as u64 * 2;
                 let finite = targets.len() <= MAX_VALUE_ALTERNATIVES;
                 let inputs = facts
-                    .call_inputs(site, &mut || Ok(()))
+                    .call_inputs(site, &mut Work::new(u64::MAX))
                     .expect("call inputs")
                     .expect("jump register state");
                 assert_eq!(
@@ -2523,7 +2521,7 @@ mod tests {
                     }
                 );
                 let transfer = facts
-                    .transfer(site, &mut || Ok(()))
+                    .transfer(site, &mut Work::new(u64::MAX))
                     .expect("transfer lookup");
                 let local = |&target: &u32| u64::from(target) < input.extent.length;
                 if link || !finite || !targets.iter().all(local) {
@@ -2658,7 +2656,7 @@ mod tests {
                 &nodes,
                 &edges,
                 &Isa(ops.clone()),
-                &mut || Ok(()),
+                &mut Work::new(u64::MAX),
                 &mut sink,
                 true,
                 None,
@@ -2792,7 +2790,7 @@ mod tests {
                 &node,
                 &input,
                 state,
-                &mut || Ok(()),
+                &mut Work::new(u64::MAX),
                 &mut sets,
             )
             .unwrap()
@@ -2831,10 +2829,10 @@ mod tests {
         assert_eq!(replaced.slot(-8), None);
         // A join keeps a slot only where both paths hold it.
         let mut joined = stored;
-        assert!(!join(&mut joined, &disjoint, &mut sets, &mut || Ok(())).unwrap());
+        assert!(!join(&mut joined, &disjoint, &mut sets, &mut Work::new(u64::MAX)).unwrap());
         assert_eq!(joined.slot(-8), Some(Value::Constant(0x5006_0dc6)));
         assert_eq!(joined.slot(-12), None);
-        assert!(join(&mut joined, &entry, &mut sets, &mut || Ok(())).unwrap());
+        assert!(join(&mut joined, &entry, &mut sets, &mut Work::new(u64::MAX)).unwrap());
         assert_eq!(joined.slot(-8), None);
     }
     #[test]
@@ -2881,7 +2879,7 @@ mod tests {
             &node,
             &input,
             state,
-            &mut || Ok(()),
+            &mut Work::new(u64::MAX),
             &mut Sets::new(),
         )
         .unwrap();
@@ -2900,7 +2898,7 @@ mod tests {
             &node,
             &input,
             state,
-            &mut || Ok(()),
+            &mut Work::new(u64::MAX),
             &mut Sets::new(),
         )
         .unwrap();
@@ -2943,26 +2941,38 @@ mod tests {
             relation: EdgeKind::Fallthrough,
             external: false,
         }];
-        for code in [ErrorCode::Invariant, ErrorCode::ResourceLimited] {
+        /// The work spent when the first record is delivered.
+        #[derive(Default)]
+        struct FirstRecord(Option<u64>);
+        impl FunctionSink for FirstRecord {
+            fn record(&mut self, _: &FunctionRecord, c: &mut Work) -> Result<()> {
+                self.0.get_or_insert(c.spent());
+                Ok(())
+            }
+        }
+        let mut first = FirstRecord::default();
+        analyze(
+            &input,
+            &nodes,
+            &edges,
+            &Isa(vec![set(5, 1), read(5)]),
+            &mut Work::new(u64::MAX),
+            &mut first,
+        )
+        .expect("the fixture completes");
+        // Interrupted at every charge before the first record, the
+        // analysis delivers nothing.
+        for limit in 0..first.0.expect("the fixture emits records") {
             let mut records = Records::default();
-            // Admission + two lifts + first transfer, then interruption on its edge.
-            let mut calls = 0;
             let result = analyze(
                 &input,
                 &nodes,
                 &edges,
                 &Isa(vec![set(5, 1), read(5)]),
-                &mut || {
-                    calls += 1;
-                    if calls == 5 {
-                        Err(Error::new(code, "injected control stop"))
-                    } else {
-                        Ok(())
-                    }
-                },
+                &mut Work::new(limit),
                 &mut records,
             );
-            assert_eq!(result.unwrap_err().code, code);
+            assert_eq!(result.unwrap_err().code, ErrorCode::ResourceLimited);
             assert!(records.0.is_empty());
         }
         assert_eq!(
@@ -3012,13 +3022,13 @@ mod tests {
             relocation: None,
             gap: None,
         };
-        let mut symbols = Symbols::new(1, &mut || Ok(())).unwrap();
+        let mut symbols = Symbols::new(1, &mut Work::new(u64::MAX)).unwrap();
         let (plain, _) = evaluate(
             operation,
             &node,
             &input,
             incoming,
-            &mut || Ok(()),
+            &mut Work::new(u64::MAX),
             &mut symbols,
             true,
             None,
@@ -3031,7 +3041,7 @@ mod tests {
             &node,
             &input,
             incoming,
-            &mut || Ok(()),
+            &mut Work::new(u64::MAX),
             &mut symbols,
             true,
             Some(CallAbi::RiscvInteger),
@@ -3186,7 +3196,7 @@ mod tests {
             &nodes,
             &edges,
             &Isa(ops),
-            &mut || Ok(()),
+            &mut Work::new(u64::MAX),
             &mut sink,
             true,
             None,

@@ -25,7 +25,7 @@ pub(crate) struct Callees {
 }
 
 impl Callees {
-    pub fn capture(inputs: &[Executable], c: &mut dyn RunControl) -> Result<Self> {
+    pub fn capture(inputs: &[Executable], c: &mut Work) -> Result<Self> {
         let mut out = Self {
             definitions: Vec::new(),
             addresses: Vec::new(),
@@ -107,7 +107,7 @@ impl Callees {
     pub(crate) fn function_id(
         &self,
         function: &LibraryFunction,
-        c: &mut dyn RunControl,
+        c: &mut Work,
     ) -> Result<Option<usize>> {
         c.checkpoint(lookup_work(self.definitions.len()))?;
         let start = self
@@ -146,7 +146,7 @@ impl Callees {
         Some((f, key))
     }
 
-    fn at_address(&self, address: u32, input: u64, c: &mut dyn RunControl) -> Result<CallTarget> {
+    fn at_address(&self, address: u32, input: u64, c: &mut Work) -> Result<CallTarget> {
         c.checkpoint(lookup_work(self.addresses.len()))?;
         let start = self.addresses.partition_point(|&id| {
             self.definitions
@@ -219,7 +219,7 @@ impl Callees {
         section: u32,
         offset: u64,
         input: u64,
-        c: &mut dyn RunControl,
+        c: &mut Work,
     ) -> Result<Option<CallTarget>> {
         for definition in self.definitions.iter() {
             c.checkpoint(1)?;
@@ -239,7 +239,7 @@ impl Callees {
         reference: &ReferenceTarget,
         addend: i64,
         input: u64,
-        c: &mut dyn RunControl,
+        c: &mut Work,
     ) -> Result<Option<CallTarget>> {
         if reference.definition == SymbolDefinition::Absolute {
             return reference
@@ -343,13 +343,13 @@ struct Symbols<'c> {
     executable: Vec<u32>,
 }
 impl ElfSink for Symbols<'_> {
-    fn section(&mut self, r: &SectionRecord, _: &mut dyn RunControl) -> Result<()> {
+    fn section(&mut self, r: &SectionRecord, _: &mut Work) -> Result<()> {
         if elf::SectionFlags(r.flags).executable() && r.size != 0 {
             self.executable.push(r.index);
         }
         Ok(())
     }
-    fn symbol(&mut self, r: &SymbolRecord, c: &mut dyn RunControl) -> Result<()> {
+    fn symbol(&mut self, r: &SymbolRecord, c: &mut Work) -> Result<()> {
         c.checkpoint(1)?;
         let section = elf::symbol_section(r.raw_section, r.extended_section).index();
         let function = SymbolKind::of_type(r.symbol_type) == SymbolKind::Text
@@ -371,10 +371,10 @@ impl ElfSink for Symbols<'_> {
         });
         Ok(())
     }
-    fn relocation(&mut self, _: &RelocationRecord, _: &mut dyn RunControl) -> Result<()> {
+    fn relocation(&mut self, _: &RelocationRecord, _: &mut Work) -> Result<()> {
         Ok(())
     }
-    fn diagnostic(&mut self, _: &Diagnostic, _: &mut dyn RunControl) -> Result<()> {
+    fn diagnostic(&mut self, _: &Diagnostic, _: &mut Work) -> Result<()> {
         Ok(())
     }
 }
@@ -416,7 +416,7 @@ impl<'f, 'a> CallSites<'f, 'a> {
         site: u64,
         caller: &LibraryFunction,
         callees: &Callees,
-        c: &mut dyn RunControl,
+        c: &mut Work,
     ) -> Result<Option<CallTarget>> {
         let input = caller.input;
         if let Some(transfer) = self.facts.transfer(site, c)? {
@@ -548,7 +548,8 @@ mod tests {
     #[test]
     fn equal_rom_addresses_keep_a_common_name_without_selecting_an_image() {
         {
-            let mut callees = Callees::capture(&[], &mut || Ok(())).expect("empty catalog");
+            let mut callees =
+                Callees::capture(&[], &mut Work::new(u64::MAX)).expect("empty catalog");
             for input in 0..2 {
                 callees.definitions.push(Definition {
                     input,
@@ -571,13 +572,13 @@ mod tests {
                 callees.addresses.push(input as usize);
             }
             let shared = callees
-                .at_address(0x4000, 2, &mut || Ok(()))
+                .at_address(0x4000, 2, &mut Work::new(u64::MAX))
                 .expect("cross-image target");
             assert_eq!(shared.address, Some(0x4000));
             assert_eq!(shared.name.as_deref(), Some("printf"));
             assert_eq!(shared.function, None);
             let local = callees
-                .at_address(0x4000, 1, &mut || Ok(()))
+                .at_address(0x4000, 1, &mut Work::new(u64::MAX))
                 .expect("same-image target");
             assert_eq!(local.function.expect("defining function").input, 1);
             callees
@@ -587,14 +588,14 @@ mod tests {
                 .name = Some(b"memcpy".to_vec());
             assert_eq!(
                 callees
-                    .at_address(0x4000, 2, &mut || Ok(()))
+                    .at_address(0x4000, 2, &mut Work::new(u64::MAX))
                     .expect("ambiguous target")
                     .name,
                 None
             );
             assert_eq!(
                 callees
-                    .at_address(0x5000, 2, &mut || Ok(()))
+                    .at_address(0x5000, 2, &mut Work::new(u64::MAX))
                     .expect("unnamed target"),
                 CallTarget {
                     address: Some(0x5000),

@@ -82,3 +82,11 @@ mod registers;
 pub mod symbols;
 
 pub mod signatures;
+
+/// Work whose limit is already passed: every checkpoint refuses.
+#[cfg(test)]
+fn exhausted() -> Work {
+    let mut work = Work::new(0);
+    work.checkpoint(1).expect_err("the limit is passed");
+    work
+}

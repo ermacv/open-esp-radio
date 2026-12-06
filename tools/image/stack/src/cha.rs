@@ -4,7 +4,7 @@
 use crate::dwarf::{Entry, Reader, Unit, reference, text};
 use crate::{Fact, Resolutions, TransferKind};
 use oer_tools_analysis_elf::dwarf::gimli;
-use oer_tools_analysis_riscv_model::{Result, RunControl};
+use oer_tools_analysis_riscv_model::{Result, Work};
 use std::collections::{BTreeMap, BTreeSet};
 
 mod audit;
@@ -151,7 +151,7 @@ impl TypeWalk {
         entry: &Entry<'d>,
         depth: isize,
         offset: usize,
-        control: &mut dyn RunControl,
+        control: &mut Work,
     ) -> Result<()> {
         let facts = &mut self.facts;
         let state = &mut self.unit;
@@ -310,11 +310,7 @@ impl TypeFacts {
     /// The address of every object of the type `name` that a static holds,
     /// whole or as a member or array element at any depth (never behind a
     /// pointer), whether its section has contents or not.
-    pub(crate) fn static_objects(
-        &self,
-        name: &str,
-        control: &mut dyn RunControl,
-    ) -> Result<Vec<u32>> {
+    pub(crate) fn static_objects(&self, name: &str, control: &mut Work) -> Result<Vec<u32>> {
         #[allow(clippy::too_many_arguments)]
         fn visit(
             facts: &TypeFacts,
@@ -323,7 +319,7 @@ impl TypeFacts {
             name: &str,
             depth: usize,
             out: &mut Vec<u64>,
-            control: &mut dyn RunControl,
+            control: &mut Work,
         ) -> Result<()> {
             control.checkpoint(1)?;
             if depth > 32 {
@@ -397,7 +393,7 @@ impl TypeFacts {
         encoding: gimli::Encoding,
         ty: usize,
         inside_function: bool,
-        control: &mut dyn RunControl,
+        control: &mut Work,
     ) -> Result<()> {
         let mut operations = (*expression).operations(encoding);
         let mut pending: Option<u32> = None;
@@ -544,7 +540,7 @@ impl TypeFacts {
 /// field holds. Uses the same audited candidate policy as the local resolver.
 pub fn function_pointer_resolutions(
     audit: &FunctionPointerAudit<'_, '_>,
-    control: &mut dyn RunControl,
+    control: &mut Work,
 ) -> Result<Resolutions> {
     let analysis = audit.analysis;
     let types = audit.types;
@@ -655,7 +651,13 @@ mod tests {
             };
             let mut facts = TypeFacts::default();
             facts
-                .add_global(&expression, encoding, 7, inside_function, &mut || Ok(()))
+                .add_global(
+                    &expression,
+                    encoding,
+                    7,
+                    inside_function,
+                    &mut Work::new(u64::MAX),
+                )
                 .unwrap();
             facts.globals
         };

@@ -169,7 +169,7 @@ operation outputs. These are complementary checks, not interchangeable
 parsers.
 
 Domain owns cross-subsystem identities, observations and narrow resource/control
-ports. The caller owns every limit: it creates the run control an operation
+ports. The caller owns every limit: it creates the `Work` an operation
 charges. No additional runtime or allocator crate is
 required. Extracting a crate requires a distinct authority or independently
 usable contract; file size, common prefixes and similar container names are
@@ -181,7 +181,7 @@ Limits have three roles: input validation rejects an invalid request or format;
 resource budgets bound work, and the process's heap limit bounds memory; precision bounds retain explicit
 unknown evidence instead of claiming a proof. A function or query owns its local
 budget. Exhaustion degrades only that result, with a typed reason and a count.
-The operation's `RunControl` work budget is a safeguard: their errors terminate the operation with the original
+The operation's `Work` budget is a safeguard: their errors terminate the operation with the original
 code and message, never an unavailable summary or a successful partial result.
 Summary catalogs distinguish a proved summary, absence of proof and local budget
 exhaustion. Register reports count functions in each outcome and split unavailable

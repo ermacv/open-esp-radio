@@ -22,12 +22,12 @@ pub(crate) struct Container {
     pub framing: Option<Diagnostic>,
 }
 
-type MemberVisit<'v> = dyn FnMut(Member<'_>, &mut dyn RunControl) -> Result<()> + 'v;
+type MemberVisit<'v> = dyn FnMut(Member<'_>, &mut Work) -> Result<()> + 'v;
 
 /// Present every object of `executable` to `visit` in container order.
 pub(crate) fn visit_members(
     executable: &Executable,
-    control: &mut dyn RunControl,
+    control: &mut Work,
     visit: &mut MemberVisit<'_>,
 ) -> Result<Container> {
     let source: &[u8] = executable.bytes();
@@ -137,19 +137,19 @@ struct Tables {
     diagnostics: Vec<Diagnostic>,
 }
 impl ElfSink for Tables {
-    fn section(&mut self, record: &SectionRecord, _: &mut dyn RunControl) -> Result<()> {
+    fn section(&mut self, record: &SectionRecord, _: &mut Work) -> Result<()> {
         self.sections.push(record.clone());
         Ok(())
     }
-    fn symbol(&mut self, record: &SymbolRecord, _: &mut dyn RunControl) -> Result<()> {
+    fn symbol(&mut self, record: &SymbolRecord, _: &mut Work) -> Result<()> {
         self.symbols.push(record.clone());
         Ok(())
     }
-    fn relocation(&mut self, record: &RelocationRecord, _: &mut dyn RunControl) -> Result<()> {
+    fn relocation(&mut self, record: &RelocationRecord, _: &mut Work) -> Result<()> {
         self.relocations.push(record.clone());
         Ok(())
     }
-    fn diagnostic(&mut self, record: &Diagnostic, _: &mut dyn RunControl) -> Result<()> {
+    fn diagnostic(&mut self, record: &Diagnostic, _: &mut Work) -> Result<()> {
         self.diagnostics.push(record.clone());
         Ok(())
     }
@@ -157,10 +157,7 @@ impl ElfSink for Tables {
 
 /// The inventory of one object: its content identity, ELF tables and
 /// diagnostics.
-pub(crate) fn object_inventory(
-    member: Member<'_>,
-    control: &mut dyn RunControl,
-) -> Result<ObjectInventory> {
+pub(crate) fn object_inventory(member: Member<'_>, control: &mut Work) -> Result<ObjectInventory> {
     let mut tables = Tables::default();
     let (content, elf) = match member.bytes {
         Ok(bytes) => {
@@ -187,10 +184,7 @@ pub(crate) fn object_inventory(
 }
 
 /// The inventory of every object `executable` contains, in container order.
-pub fn inventory(
-    executable: &Executable,
-    control: &mut dyn RunControl,
-) -> Result<ArtifactInventory> {
+pub fn inventory(executable: &Executable, control: &mut Work) -> Result<ArtifactInventory> {
     let mut objects = Vec::new();
     let container = visit_members(executable, control, &mut |member, c| {
         objects.push(object_inventory(member, c)?);

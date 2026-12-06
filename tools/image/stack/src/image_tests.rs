@@ -14,7 +14,7 @@ fn observation(records: &[FunctionRecord]) -> Observation {
         open_graph: OpenGraph::default(),
     };
     for record in records {
-        observer.record(record, &mut || Ok(())).unwrap();
+        observer.record(record, &mut Work::new(u64::MAX)).unwrap();
     }
     Observation {
         depth: Some(0),

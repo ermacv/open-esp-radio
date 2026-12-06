@@ -1,6 +1,6 @@
 use super::{StoredScan, Targets};
 use crate::in_process::Executable;
-use oer_tools_analysis_riscv_model::{Error, ErrorCode, Result, RunControl};
+use oer_tools_analysis_riscv_model::{ErrorCode, Work};
 fn executable(code: &[u32]) -> Vec<u8> {
     let mut bytes = vec![0; 256];
     bytes[..7].copy_from_slice(b"\x7fELF\x01\x01\x01");
@@ -121,17 +121,6 @@ fn image(base: u32, code: &[u32], symbols: &[Sym<'_>], tables: bool) -> Vec<u8> 
     b
 }
 
-struct Work(u64);
-impl RunControl for Work {
-    fn checkpoint(&mut self, units: u64) -> Result<()> {
-        self.0 = self
-            .0
-            .checked_sub(units)
-            .ok_or_else(|| Error::new(ErrorCode::ResourceLimited, "test budget"))?;
-        Ok(())
-    }
-}
-
 #[test]
 fn data_scan_resource_failure_is_an_error_even_after_candidates_were_found() {
     let input = Executable::new(image(
@@ -143,21 +132,25 @@ fn data_scan_resource_failure_is_an_error_even_after_candidates_were_found() {
     let targets = Targets::capture(
         std::slice::from_ref(&input),
         &["target".into()],
-        &mut || Ok(()),
+        &mut Work::new(u64::MAX),
     )
     .unwrap();
     let mut complete = StoredScan::default();
-    let mut meter = Work(u64::MAX);
+    let mut meter = Work::new(u64::MAX);
     complete
         .scan_data(std::slice::from_ref(&input), &targets, &mut meter)
         .unwrap();
-    let count = u64::MAX - meter.0;
+    let count = meter.spent();
     assert_eq!(complete.references.len(), 2);
     drop(complete);
     // Refuse on the last work checkpoint: earlier findings cannot turn failure into success.
     let mut scan = StoredScan::default();
     let error = scan
-        .scan_data(std::slice::from_ref(&input), &targets, &mut Work(count - 1))
+        .scan_data(
+            std::slice::from_ref(&input),
+            &targets,
+            &mut Work::new(count - 1),
+        )
         .unwrap_err();
     assert_eq!(error.code, ErrorCode::ResourceLimited);
     assert!(!scan.references.is_empty());

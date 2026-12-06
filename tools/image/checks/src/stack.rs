@@ -30,15 +30,12 @@ use std::fmt::Write as _;
 use std::path::Path;
 use std::rc::Rc;
 
-use oer_tools_analysis_riscv_model::RunControl;
 use oer_tools_analysis_riscv_program::facts::ImageFacts;
 use oer_tools_image_stack::{
     Analysis, Bound, Dwarf, Function, Reason, Resolutions, Summary, analyze, image_resolutions,
     location_queries, parse_summaries, read_debug, read_locations, stack_sizes,
 };
 use oer_tools_os_process::Parent;
-
-use crate::stack::budget::Budget;
 
 pub use coverage::{Coverage, CoverageCategory, CoveragePolicy, CoverageReview};
 #[cfg(test)]
@@ -287,7 +284,7 @@ impl Image {
         summaries: &[Summary],
         contract: Option<Contract>,
     ) -> Result<Self> {
-        let mut control = Budget::of_image();
+        let mut control = crate::stack::budget::of_image();
         // The image's bytes move into the buffer the DWARF readers share,
         // which copies them once.
         let elf: Rc<[u8]> = Rc::from(elf);
@@ -380,7 +377,7 @@ impl Image {
             ]);
             limited.function(&limits);
         }
-        image.resources = Box::new(budget::resources(control.used(), limited));
+        image.resources = Box::new(budget::resources(control.spent(), limited));
         image.resolutions = resolutions;
         Ok(image)
     }

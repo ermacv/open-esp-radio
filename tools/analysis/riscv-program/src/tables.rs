@@ -25,7 +25,7 @@ fn invalid(message: impl Into<String>) -> Error {
 
 impl<'a> ObjectTables<'a> {
     /// Read the table words of the relocatable object `bytes`.
-    pub fn new(bytes: &'a [u8], control: &mut dyn RunControl) -> Result<Self> {
+    pub fn new(bytes: &'a [u8], control: &mut Work) -> Result<Self> {
         control.bytes(bytes.len())?;
         let file = oer_tools_analysis_elf::Elf::parse(bytes)
             .map_err(|error| invalid(error.to_string()))?;
@@ -118,7 +118,7 @@ impl TableEntries for ObjectTables<'_> {
         base: &AbstractValue,
         count: Option<u32>,
         section: u32,
-        control: &mut dyn RunControl,
+        control: &mut Work,
     ) -> Result<Option<TableWords>> {
         // A table of an object is a symbol of its static symbol table, and
         // only a bounds check states its length.
@@ -176,7 +176,7 @@ impl TableEntries for ImageTables<'_, '_> {
         base: &AbstractValue,
         count: Option<u32>,
         _: u32,
-        control: &mut dyn RunControl,
+        control: &mut Work,
     ) -> Result<Option<TableWords>> {
         let (AbstractValue::Constant { value: base }
         | AbstractValue::ImageAddress { address: base }) = *base
@@ -187,7 +187,7 @@ impl TableEntries for ImageTables<'_, '_> {
         let limit = count.map(u64::from);
         // Each entry is charged before it is read.
         let mut entries = Vec::new();
-        let mut push = |entry: u32, control: &mut dyn RunControl| -> Result<()> {
+        let mut push = |entry: u32, control: &mut Work| -> Result<()> {
             control.checkpoint(1)?;
             entries.push(u64::from(entry));
             Ok(())
@@ -302,7 +302,7 @@ mod tests {
     }
 
     fn entries(bytes: &[u8], table: u64, count: Option<u32>) -> Option<Vec<u64>> {
-        let tables = ObjectTables::new(bytes, &mut || Ok(())).unwrap();
+        let tables = ObjectTables::new(bytes, &mut Work::new(u64::MAX)).unwrap();
         let file = oer_tools_analysis_elf::Elf::parse(bytes).unwrap();
         let symbol = SymbolId {
             object: ObjectId {
@@ -316,7 +316,7 @@ mod tests {
         let text = file.sections().find(|s| s.name == ".text").unwrap().index as u32;
         let base = AbstractValue::Symbol { symbol, addend: 0 };
         tables
-            .entries(&base, count, text, &mut || Ok(()))
+            .entries(&base, count, text, &mut Work::new(u64::MAX))
             .unwrap()
             .map(|words| {
                 assert_eq!(words.source, TableSource::Bound);

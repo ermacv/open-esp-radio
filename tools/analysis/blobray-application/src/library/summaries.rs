@@ -148,11 +148,7 @@ fn invariant() -> Error {
     Error::new(ErrorCode::Invariant, "invalid corpus summary graph")
 }
 impl Summaries {
-    fn new(
-        catalog: &Callees,
-        assumptions: Assumptions<'_>,
-        c: &mut dyn RunControl,
-    ) -> Result<Self> {
+    fn new(catalog: &Callees, assumptions: Assumptions<'_>, c: &mut Work) -> Result<Self> {
         let mut out = Self {
             contracts: BTreeMap::new(),
             contract_addresses: BTreeMap::new(),
@@ -273,7 +269,7 @@ pub(super) fn analyze(
     assumptions: Assumptions<'_>,
     catalog: &Callees,
     decoder: &dyn FunctionSemantics,
-    c: &mut dyn RunControl,
+    c: &mut Work,
     visit: &mut Visit<'_>,
 ) -> Result<()> {
     let mut table = Summaries::new(catalog, assumptions, c)?;
@@ -302,7 +298,7 @@ pub(super) fn analyze(
                 }
             };
             let mut safe = true;
-            let mut gap = |reason: &str, c: &mut dyn RunControl| {
+            let mut gap = |reason: &str, c: &mut Work| {
                 safe = false;
                 visit(
                     LibraryOutcome::Gap {
@@ -889,7 +885,7 @@ fn discover<'a>(
     assumptions: Assumptions<'_>,
     catalog: &Callees,
     decoder: &dyn FunctionSemantics,
-    c: &mut dyn RunControl,
+    c: &mut Work,
     visit: &mut Visit<'_>,
 ) -> Result<()> {
     let entry = table.entry(id)?;
@@ -964,7 +960,7 @@ fn research<'a>(
     summaries: &dyn CallSummaries,
     decoder: &dyn FunctionSemantics,
     limits: &mut FunctionLimits,
-    c: &mut dyn RunControl,
+    c: &mut Work,
 ) -> Result<std::result::Result<Researched<'a>, FunctionBlock>> {
     let object = objects.get_mut(object).ok_or_else(invariant)?;
     let image_tables = object
@@ -1021,7 +1017,7 @@ impl SummaryRecords<'_> {
     }
 }
 impl FunctionSink for SummaryRecords<'_> {
-    fn record(&mut self, record: &FunctionRecord, c: &mut dyn RunControl) -> Result<()> {
+    fn record(&mut self, record: &FunctionRecord, c: &mut Work) -> Result<()> {
         self.records.record(record, c)?;
         match record {
             FunctionRecord::Expression { .. } => self.expressions += 1,
@@ -1041,7 +1037,7 @@ fn eligible(
     coverage: FunctionCoverage,
     semantics: SemanticSummary,
     records: &[FunctionRecord],
-    c: &mut dyn RunControl,
+    c: &mut Work,
 ) -> Result<bool> {
     if !coverage.complete() {
         return Ok(false);
@@ -1073,7 +1069,7 @@ fn produce(
     conflicts: &mut Vec<RawConflict>,
     audit_complete: &mut Option<SummaryOutcome<()>>,
     limits: &mut FunctionLimits,
-    c: &mut dyn RunControl,
+    c: &mut Work,
 ) -> Result<SummaryOutcome<OwnedSummary>> {
     let arguments = match argument_summary(
         facts,
@@ -1126,7 +1122,7 @@ fn argument_summary(
     conflicts: &mut Vec<RawConflict>,
     audit_complete: &mut Option<SummaryOutcome<()>>,
     limits: &mut FunctionLimits,
-    c: &mut dyn RunControl,
+    c: &mut Work,
 ) -> Result<SummaryOutcome<ArgumentSummary>> {
     let audit = rom_signature.is_some()
         || summaries
@@ -1147,7 +1143,7 @@ fn argument_summary(
         limits.outcome(&result);
         return Ok(result);
     }
-    let mut observe = |origin, usage: &ReadUse, _: &mut dyn RunControl| {
+    let mut observe = |origin, usage: &ReadUse, _: &mut Work| {
         let conflict = match origin {
             ArgumentSource::Entry(register) => {
                 rom_signature.is_some_and(|s| register >= 10 + s.arguments)
@@ -1178,11 +1174,11 @@ fn audit(
     decoder: &dyn FunctionSemantics,
     conflicts: &mut Vec<RawConflict>,
     limits: &mut FunctionLimits,
-    c: &mut dyn RunControl,
+    c: &mut Work,
 ) -> Result<SummaryOutcome<()>> {
     let program = ArgumentProgram::capture(facts, decoder, c)?;
     let calls = Calls { links, summaries };
-    let mut observe = |origin, usage: &ReadUse, _: &mut dyn RunControl| {
+    let mut observe = |origin, usage: &ReadUse, _: &mut Work| {
         if usage.precision == ReadPrecision::Exact {
             record_conflict(conflicts, origin, usage);
         }
@@ -1233,7 +1229,7 @@ mod tests {
                     coverage,
                     semantics,
                     &[FunctionRecord::SemanticGap { offset: 0, reason }],
-                    &mut || Ok(())
+                    &mut Work::new(u64::MAX)
                 )
                 .expect("allowed partial")
             );
@@ -1254,10 +1250,14 @@ mod tests {
                 FunctionRecord::SemanticGap { offset: 4, reason },
             ];
             assert!(
-                !eligible(coverage, semantics, &records, &mut || Ok(())).expect("rejected partial")
+                !eligible(coverage, semantics, &records, &mut Work::new(u64::MAX))
+                    .expect("rejected partial")
             );
         }
-        assert!(!eligible(coverage, semantics, &[], &mut || Ok(())).expect("unexplained partial"));
+        assert!(
+            !eligible(coverage, semantics, &[], &mut Work::new(u64::MAX))
+                .expect("unexplained partial")
+        );
         assert!(
             !eligible(
                 FunctionCoverage {
@@ -1269,7 +1269,7 @@ mod tests {
                     ..semantics
                 },
                 &[],
-                &mut || Ok(())
+                &mut Work::new(u64::MAX)
             )
             .expect("incomplete CFG")
         );
@@ -1287,7 +1287,7 @@ mod tests {
                 offset: 0,
                 reason: SemanticGapReason::UnsupportedInstruction,
             },
-            &mut || Ok(()),
+            &mut Work::new(u64::MAX),
         )
         .unwrap();
         for id in 0..3 {
@@ -1299,7 +1299,7 @@ mod tests {
                         register: id as u8 + 1,
                     },
                 },
-                &mut || Ok(()),
+                &mut Work::new(u64::MAX),
             )
             .unwrap();
         }
@@ -1309,7 +1309,7 @@ mod tests {
                 offset: 0,
                 reason: SemanticGapReason::ExpressionLimit,
             },
-            &mut || Ok(()),
+            &mut Work::new(u64::MAX),
         )
         .unwrap();
         assert_eq!(
@@ -1325,10 +1325,7 @@ mod tests {
                     offset: 0,
                     reason: SemanticGapReason::ExpressionLimit
                 },
-                &mut || Err(Error::new(
-                    ErrorCode::ResourceLimited,
-                    "caller cancellation"
-                ))
+                &mut crate::exhausted()
             )
             .unwrap_err()
             .code,
@@ -1339,7 +1336,7 @@ mod tests {
                 FunctionCoverage::default(),
                 SemanticSummary::default(),
                 &records,
-                &mut || Ok(())
+                &mut Work::new(u64::MAX)
             )
             .unwrap()
         );
@@ -1370,10 +1367,10 @@ mod tests {
 
     fn run_producer(
         records: &[FunctionRecord],
-        c: &mut dyn RunControl,
+        c: &mut Work,
         auditing: bool,
     ) -> Result<SummaryOutcome<()>> {
-        let mut setup = || Ok(());
+        let mut setup = Work::new(u64::MAX);
         let facts = Facts::new(records, &mut setup)?;
         let catalog = Callees::capture(&[], &mut setup)?;
         let function = LibraryFunction {
@@ -1424,52 +1421,27 @@ mod tests {
     fn producer_and_audit_preserve_every_parent_checkpoint_failure() {
         let records = returning_records();
         for auditing in [false, true] {
-            let mut checkpoints = 0;
+            let mut measured = Work::new(u64::MAX);
             assert_eq!(
-                run_producer(
-                    &records,
-                    &mut || {
-                        checkpoints += 1;
-                        Ok(())
-                    },
-                    auditing
-                )
-                .expect("complete"),
+                run_producer(&records, &mut measured, auditing).expect("complete"),
                 SummaryOutcome::Available(())
             );
-            for expected in [
-                Error::new(ErrorCode::ResourceLimited, "work units exhausted"),
-                Error::new(ErrorCode::Invariant, "invariant fixture"),
-            ] {
-                for fail_at in 1..=checkpoints {
-                    let mut count = 0;
-                    let result = run_producer(
-                        &records,
-                        &mut || {
-                            count += 1;
-                            if count == fail_at {
-                                Err(expected.clone())
-                            } else {
-                                Ok(())
-                            }
-                        },
-                        auditing,
-                    );
-                    assert_eq!(
-                        result,
-                        Err(expected.clone()),
-                        "audit={auditing}, checkpoint={fail_at}"
-                    );
-                }
+            for limit in 0..measured.spent() {
+                let result = run_producer(&records, &mut Work::new(limit), auditing);
+                assert_eq!(
+                    result.map_err(|error| error.code),
+                    Err(ErrorCode::ResourceLimited),
+                    "audit={auditing}, limit={limit}"
+                );
             }
         }
     }
 
     #[test]
     fn catalog_and_counters_keep_all_three_summary_outcomes() {
-        let catalog = Callees::capture(&[], &mut || Ok(())).expect("catalog");
-        let mut table =
-            Summaries::new(&catalog, Assumptions::default(), &mut || Ok(())).expect("table");
+        let catalog = Callees::capture(&[], &mut Work::new(u64::MAX)).expect("catalog");
+        let mut table = Summaries::new(&catalog, Assumptions::default(), &mut Work::new(u64::MAX))
+            .expect("table");
         let mut counts = SummaryOutcomeCounts::default();
         let mut resources = AnalysisLimited::default();
         let reason = LocalBudgetExceeded {

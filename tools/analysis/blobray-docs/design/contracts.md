@@ -61,9 +61,10 @@ The CLI returns success for valid partial research.
 
 ## Resources and bounded computation
 
-The caller owns the work limit. `RunControl` charges work units; the
-`in_process::Limits` control combines a work-unit limit and the run position a
-failure reports. No control reads a clock: a caller that gives up after a
+The caller owns the work limit. One `Work` value, passed by `&mut`, holds
+what was spent, the limit and the run position a failure reports. A
+function's allowance is taken from its caller's `Work` (`Work::within`) and
+charges it too. No work reads a clock: a caller that gives up after a
 time ends the process. A work limit that is reached fails the operation with
 `ResourceLimited`; nothing is truncated or returned as a partial
 success. `Integrity` says an input is not what it claims; `Invariant` says a

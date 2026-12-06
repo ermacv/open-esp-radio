@@ -33,7 +33,7 @@ fn all_contract_conflicts_are_retained_before_the_cli_reports_failure() {
         },
         &[],
         &oer_tools_analysis_riscv_lift::RiscvDecoder,
-        &mut || Ok(()),
+        &mut Work::new(u64::MAX),
         &mut |record, _| {
             observations.push(record.clone());
             Ok(())

@@ -9,7 +9,7 @@
 use oer_tools_analysis_blobray_domain::LibraryFunction;
 use oer_tools_analysis_riscv_model::{
     AbstractValue, Expression, FunctionIndex, FunctionRecord, IntegerOp, MemoryKind, Result,
-    RunControl, SymbolId,
+    SymbolId, Work,
 };
 use serde::{Deserialize, Serialize};
 
@@ -62,7 +62,7 @@ pub fn field_accesses(
     offset: i64,
     width: Option<u8>,
     absolute_roots: bool,
-    c: &mut dyn RunControl,
+    c: &mut Work,
 ) -> Result<Vec<FieldAccess>> {
     let mut accesses = Vec::new();
     facts.accesses(c, &mut |access, c| {
@@ -125,7 +125,7 @@ fn fold(
     facts: &FunctionIndex<'_>,
     absolute_roots: bool,
     depth: usize,
-    c: &mut dyn RunControl,
+    c: &mut Work,
 ) -> Result<Option<(FieldRoot, Vec<i64>, i64)>> {
     c.checkpoint(1)?;
     if depth > MAX_DEPTH {

@@ -11,6 +11,7 @@ use object::{
 };
 use oer_tools_analysis_blobray_domain::DiagnosticCode;
 use oer_tools_analysis_riscv_model::SymbolTableKind;
+use oer_tools_analysis_riscv_model::{RunPosition, Work};
 
 fn fixture(architecture: Architecture, endian: Endianness) -> Vec<u8> {
     let mut object = Object::new(BinaryFormat::Elf, architecture, endian);
@@ -30,11 +31,11 @@ fn fixture(architecture: Architecture, endian: Endianness) -> Vec<u8> {
 }
 
 fn inventory(bytes: &[u8]) -> oer_tools_analysis_blobray_domain::ObjectInventory {
-    collect(bytes, &mut || Ok(())).unwrap()
+    collect(bytes, &mut Work::new(u64::MAX)).unwrap()
 }
 fn collect(
     bytes: &[u8],
-    control: &mut dyn oer_tools_analysis_riscv_model::RunControl,
+    control: &mut oer_tools_analysis_riscv_model::Work,
 ) -> oer_tools_analysis_riscv_model::Result<oer_tools_analysis_blobray_domain::ObjectInventory> {
     use oer_tools_analysis_blobray_domain::*;
     use oer_tools_analysis_riscv_model::*;
@@ -46,19 +47,19 @@ fn collect(
         diagnostics: Vec<Diagnostic>,
     }
     impl ElfSink for Records {
-        fn section(&mut self, record: &SectionRecord, _: &mut dyn RunControl) -> Result<()> {
+        fn section(&mut self, record: &SectionRecord, _: &mut Work) -> Result<()> {
             self.sections.push(record.clone());
             Ok(())
         }
-        fn symbol(&mut self, record: &SymbolRecord, _: &mut dyn RunControl) -> Result<()> {
+        fn symbol(&mut self, record: &SymbolRecord, _: &mut Work) -> Result<()> {
             self.symbols.push(record.clone());
             Ok(())
         }
-        fn relocation(&mut self, record: &RelocationRecord, _: &mut dyn RunControl) -> Result<()> {
+        fn relocation(&mut self, record: &RelocationRecord, _: &mut Work) -> Result<()> {
             self.relocations.push(record.clone());
             Ok(())
         }
-        fn diagnostic(&mut self, record: &Diagnostic, _: &mut dyn RunControl) -> Result<()> {
+        fn diagnostic(&mut self, record: &Diagnostic, _: &mut Work) -> Result<()> {
             self.diagnostics.push(record.clone());
             Ok(())
         }
@@ -200,57 +201,32 @@ fn invalid_symbol_section_remains_raw_and_marks_inventory_incomplete() {
     );
 }
 
-/// A caller stops a selected physical operation; the parser must propagate that
-/// stop instead of publishing a malformed/partial inventory.
-struct StopAt {
-    position: oer_tools_analysis_riscv_model::RunPosition,
-    member: Option<u64>,
-    entry: Option<u64>,
-    remaining: u64,
-}
-impl oer_tools_analysis_riscv_model::RunControl for StopAt {
-    fn position(&self) -> oer_tools_analysis_riscv_model::RunPosition {
-        self.position
-    }
-    fn set_position(&mut self, position: oer_tools_analysis_riscv_model::RunPosition) {
-        self.position = position;
-    }
-    fn checkpoint(&mut self, units: u64) -> oer_tools_analysis_riscv_model::Result<()> {
-        let matches = self.entry.map_or(
-            self.position.phase == oer_tools_analysis_riscv_model::RunPhase::Members,
-            |entry| {
-                self.position.phase == oer_tools_analysis_riscv_model::RunPhase::Elf
-                    && self.position.entry == Some(entry)
-            },
-        );
-        if matches && self.member.is_none_or(|m| self.position.member == Some(m)) {
-            if units > self.remaining {
-                return Err(oer_tools_analysis_riscv_model::Error::new(
-                    oer_tools_analysis_riscv_model::ErrorCode::ResourceLimited,
-                    "caller exhausted work",
-                ));
-            }
-            self.remaining -= units;
-        }
-        Ok(())
-    }
+/// The positions at which `bytes`' inventory stops, one a limit of work
+/// below what the whole inventory spends. A stop is never a malformed or
+/// partial inventory.
+fn stops(bytes: &[u8]) -> Vec<RunPosition> {
+    let mut measured = Work::new(u64::MAX);
+    collect(bytes, &mut measured).unwrap();
+    (0..measured.spent())
+        .map(|limit| {
+            let mut control = Work::new(limit);
+            let error = collect(bytes, &mut control).unwrap_err();
+            assert_eq!(
+                error.code,
+                oer_tools_analysis_riscv_model::ErrorCode::ResourceLimited
+            );
+            control.position()
+        })
+        .collect()
 }
 #[test]
 fn work_stop_in_symbol_table_is_not_a_malformed_object() {
     let bytes = fixture(Architecture::Riscv32, Endianness::Little);
-    let mut control = StopAt {
-        position: Default::default(),
-        member: Some(0),
-        entry: Some(1),
-        remaining: 0,
-    };
-    let error = collect(&bytes, &mut control).unwrap_err();
-    assert_eq!(
-        error.code,
-        oer_tools_analysis_riscv_model::ErrorCode::ResourceLimited
+    assert!(
+        stops(&bytes)
+            .iter()
+            .any(|position| position.entry == Some(1) && position.table.is_some())
     );
-    assert_eq!(control.position.entry, Some(1));
-    assert!(control.position.table.is_some());
 }
 #[test]
 fn long_symbol_name_is_interruptible_inside_the_scan() {
@@ -266,19 +242,13 @@ fn long_symbol_name_is_interruptible_inside_the_scan() {
         flags: SymbolFlags::None,
     });
     let bytes = object.write().unwrap();
-    let mut control = StopAt {
-        position: Default::default(),
-        member: Some(0),
-        entry: Some(1),
-        remaining: 3,
-    };
-    let error = collect(&bytes, &mut control).unwrap_err();
-    assert_eq!(
-        error.code,
-        oer_tools_analysis_riscv_model::ErrorCode::ResourceLimited
-    );
-    assert_eq!(control.position.entry, Some(1));
-    assert_eq!(control.remaining, 0);
+    // The name's eight blocks are charged one at a time: each is a stop
+    // inside the symbol's entry.
+    let inside = stops(&bytes)
+        .iter()
+        .filter(|position| position.entry == Some(1))
+        .count();
+    assert!(inside >= 8, "{inside} stops inside the entry");
 }
 #[test]
 fn stopping_member_enumeration_never_returns_partial_success() {
@@ -292,13 +262,13 @@ fn stopping_member_enumeration_never_returns_partial_success() {
             .as_bytes(),
         );
     }
-    let mut control = StopAt {
-        position: Default::default(),
-        member: Some(1),
-        entry: None,
-        remaining: 0,
-    };
     let source = bytes.as_slice();
+    // The work of opening the archive and reading its first member.
+    let mut measured = Work::new(u64::MAX);
+    let mut cursor =
+        oer_tools_analysis_blobray_artifacts::MemberCursor::new(&source, &mut measured).unwrap();
+    assert!(cursor.next(&mut measured).unwrap().is_some());
+    let mut control = Work::new(measured.spent());
     let mut cursor =
         oer_tools_analysis_blobray_artifacts::MemberCursor::new(&source, &mut control).unwrap();
     assert!(cursor.next(&mut control).unwrap().is_some());
@@ -309,7 +279,7 @@ fn stopping_member_enumeration_never_returns_partial_success() {
             ..
         })
     ));
-    assert_eq!(control.position.member, Some(1));
+    assert_eq!(control.position().member, Some(1));
 }
 
 #[test]
@@ -318,19 +288,19 @@ fn stream_consumer_failure_is_not_malformed_elf_coverage() {
     use oer_tools_analysis_riscv_model::*;
     struct Reject;
     impl ElfSink for Reject {
-        fn section(&mut self, _: &SectionRecord, _: &mut dyn RunControl) -> Result<()> {
+        fn section(&mut self, _: &SectionRecord, _: &mut Work) -> Result<()> {
             Err(Error::new(
                 ErrorCode::Integrity,
                 "consumer rejected a record",
             ))
         }
-        fn symbol(&mut self, _: &SymbolRecord, _: &mut dyn RunControl) -> Result<()> {
+        fn symbol(&mut self, _: &SymbolRecord, _: &mut Work) -> Result<()> {
             Ok(())
         }
-        fn relocation(&mut self, _: &RelocationRecord, _: &mut dyn RunControl) -> Result<()> {
+        fn relocation(&mut self, _: &RelocationRecord, _: &mut Work) -> Result<()> {
             Ok(())
         }
-        fn diagnostic(&mut self, _: &Diagnostic, _: &mut dyn RunControl) -> Result<()> {
+        fn diagnostic(&mut self, _: &Diagnostic, _: &mut Work) -> Result<()> {
             Ok(())
         }
     }
@@ -342,7 +312,7 @@ fn stream_consumer_failure_is_not_malformed_elf_coverage() {
     let error = oer_tools_analysis_blobray_artifacts::inspect_payload(
         &bytes,
         &id,
-        &mut || Ok(()),
+        &mut Work::new(u64::MAX),
         &mut Reject,
     )
     .unwrap_err();
@@ -371,18 +341,18 @@ fn captured_preparation_verifies_identity_and_reuses_metadata() {
         &bytes,
         &ArtifactId::of_bytes(b"different"),
         &[],
-        &mut || Ok(()),
+        &mut Work::new(u64::MAX),
     )
     .err()
     .expect("identity mismatch");
     assert_eq!(error.code, ErrorCode::Invariant);
-    let mut prepared = prepare_captured(&bytes, &payload, &[], &mut || Ok(()))
+    let mut prepared = prepare_captured(&bytes, &payload, &[], &mut Work::new(u64::MAX))
         .expect("captured metadata")
         .expect("inside the profile");
     let mut first = None;
     for _ in 0..2 {
         prepared
-            .with_function(&symbol, &mut || Ok(()), |view, _| {
+            .with_function(&symbol, &mut Work::new(u64::MAX), |view, _| {
                 assert!(view.code.as_ptr() >= bytes.as_ptr());
                 assert!(
                     (view.code.as_ptr() as usize) + view.code.len()

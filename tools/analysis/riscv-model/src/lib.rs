@@ -204,7 +204,7 @@ macro_rules! identity {
 identity!(ArtifactId);
 
 impl ArtifactId {
-    pub fn of_bytes_controlled(bytes: &[u8], control: &mut dyn RunControl) -> Result<Self> {
+    pub fn of_bytes_controlled(bytes: &[u8], control: &mut Work) -> Result<Self> {
         use sha2::Digest;
         let mut digest = sha2::Sha256::new();
         for chunk in bytes.chunks(WORK_BLOCK) {

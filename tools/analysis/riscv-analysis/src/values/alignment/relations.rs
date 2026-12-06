@@ -15,7 +15,7 @@ pub(in crate::values) fn analyze(
     isa: &dyn FunctionSemantics,
     symbols: &mut Symbols,
     abi: Option<CallAbi>,
-    c: &mut dyn RunControl,
+    c: &mut Work,
 ) -> Result<Vec<FunctionRecord>> {
     let mut records = Vec::new();
     if bounds.is_empty() || !closed_graph {
@@ -179,7 +179,7 @@ fn transfer_equality(
     states: &[Option<State>],
     symbols: &mut Symbols,
     abi: Option<CallAbi>,
-    c: &mut dyn RunControl,
+    c: &mut Work,
 ) -> Result<u32> {
     c.checkpoint(1)?;
     let operation = operations[at];
@@ -225,7 +225,7 @@ fn edge_equality(
     states: &[Option<State>],
     isa: &dyn FunctionSemantics,
     symbols: &Symbols,
-    c: &mut dyn RunControl,
+    c: &mut Work,
 ) -> Result<(u32, AlignmentValueOrigin)> {
     c.checkpoint(1)?;
     if edge.from == bound.proof.back_edge
@@ -306,7 +306,7 @@ fn emit(
     aligned: Value,
     input: &FunctionInput<'_>,
     symbols: &Symbols,
-    c: &mut dyn RunControl,
+    c: &mut Work,
 ) -> Result<()> {
     for register in 1..32 {
         if bits & (1u32 << register) != 0 {

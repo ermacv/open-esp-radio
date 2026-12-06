@@ -49,27 +49,6 @@ use oer_tools_analysis_blobray_application::library::{Assumptions, register_acce
 use oer_tools_analysis_blobray_domain::*;
 use oer_tools_analysis_riscv_model::*;
 
-struct WorkBudget {
-    units: u64,
-}
-impl WorkBudget {
-    fn new() -> Self {
-        Self { units: 0 }
-    }
-}
-impl RunControl for WorkBudget {
-    fn checkpoint(&mut self, units: u64) -> Result<()> {
-        self.units = self.units.saturating_add(units);
-        if self.units > DEFAULT_WORK_UNITS {
-            return Err(Error::new(
-                ErrorCode::ResourceLimited,
-                "test work budget exhausted",
-            ));
-        }
-        Ok(())
-    }
-}
-
 /// A relocatable object with one function `entry` of `size` bytes over `code`.
 fn object(code: &[u32], size: u64) -> Vec<u8> {
     let bytes: Vec<u8> = code.iter().flat_map(|w| w.to_le_bytes()).collect();
@@ -108,7 +87,7 @@ fn accesses_with(
     ranges: &[ImageRegion],
     assumptions: Assumptions<'_>,
 ) -> Result<(RegisterAccessSummary, Vec<RegisterAccess>)> {
-    let mut control = WorkBudget::new();
+    let mut control = Work::new(DEFAULT_WORK_UNITS);
     let mut records = Vec::new();
     let (summary, _) = register_accesses(
         inputs,
@@ -919,7 +898,7 @@ fn independent_inputs_merge_typed_local_exhaustion_without_reanalysis() {
             Assumptions::default(),
             &ranges,
             &oer_tools_analysis_riscv_lift::RiscvDecoder,
-            &mut WorkBudget::new(),
+            &mut Work::new(DEFAULT_WORK_UNITS),
             &mut |_, _| Ok(()),
         )
         .unwrap()

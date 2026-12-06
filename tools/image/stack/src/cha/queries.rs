@@ -25,7 +25,7 @@ use oer_tools_analysis_riscv_program::facts::ImageFacts;
 pub fn location_queries(
     image: &ImageFacts<'_>,
     analysis: &Analysis,
-    control: &mut dyn RunControl,
+    control: &mut Work,
 ) -> Result<LocationQueries> {
     let mut queries = LocationQueries::default();
     for facts in analysis.functions.values() {

@@ -173,7 +173,7 @@ struct Symbols(Vec<(u64, u64, String)>);
 
 impl Symbols {
     /// Sort the symbols by address, charging the comparisons to `c`.
-    fn sort(&mut self, c: &mut dyn RunControl) -> Result<()> {
+    fn sort(&mut self, c: &mut Work) -> Result<()> {
         charge_sort(self.0.len(), c)?;
         self.0.sort_unstable();
         Ok(())
@@ -190,7 +190,7 @@ impl Symbols {
 
 /// The sized symbols each static executable among `inputs` defines; none
 /// for a relocatable input, whose addresses are relocations, not words.
-fn symbols(inputs: &[Executable], control: &mut dyn RunControl) -> Result<Vec<Symbols>> {
+fn symbols(inputs: &[Executable], control: &mut Work) -> Result<Vec<Symbols>> {
     let mut out = Vec::new();
     for input in inputs {
         let inventory = crate::captured::inventory(input, control)?;
@@ -269,7 +269,7 @@ struct Identities {
 /// The identities of every object of `inputs`: a member's bytes are read
 /// once, under `memory`, to fingerprint its functions. A member that holds
 /// no bytes or no ELF has no fingerprint; the analysis reports its gap.
-fn identities(inputs: &[Executable], control: &mut dyn RunControl) -> Result<Identities> {
+fn identities(inputs: &[Executable], control: &mut Work) -> Result<Identities> {
     let mut identities = Identities::default();
     for (input, executable) in inputs.iter().enumerate() {
         let input = u64::try_from(input)
@@ -315,7 +315,7 @@ fn found<'f>(
     functions: &'f mut BTreeMap<(u64, SymbolId), Found>,
     member: Option<&[u8]>,
     function: &LibraryFunction,
-    c: &mut dyn RunControl,
+    c: &mut Work,
 ) -> Result<&'f mut Found> {
     use std::collections::btree_map::Entry;
     match functions.entry((function.input, function.symbol.clone())) {
@@ -348,7 +348,7 @@ fn collect(
     assumptions: crate::library::Assumptions<'_>,
     ranges: &[ImageRegion],
     decoder: &dyn FunctionSemantics,
-    control: &mut dyn RunControl,
+    control: &mut Work,
 ) -> Result<Collected> {
     let symbols = symbols(inputs, control)?;
     let mut identities = identities(inputs, control)?;
@@ -502,7 +502,7 @@ fn collect(
 }
 
 /// Charge sorting `count` items: about `count · log2 count` comparisons.
-fn charge_sort(count: usize, c: &mut dyn RunControl) -> Result<()> {
+fn charge_sort(count: usize, c: &mut Work) -> Result<()> {
     let log = usize::BITS - count.max(1).leading_zeros();
     c.checkpoint((count as u64).saturating_mul(u64::from(log)))
 }
@@ -537,11 +537,11 @@ fn pair(
     new: &[MmioAccess],
     matched: &mut [Vec<bool>; 2],
     key: &dyn Fn(&MmioAccess) -> MmioAccess,
-    c: &mut dyn RunControl,
+    c: &mut Work,
 ) -> Result<()> {
     let open = |accesses: &[MmioAccess],
                 done: &[bool],
-                c: &mut dyn RunControl|
+                c: &mut Work|
      -> Result<Vec<(MmioAccess, usize)>> {
         let open = done.iter().filter(|done| !**done).count();
         c.checkpoint(1)?;
@@ -582,7 +582,7 @@ fn pair(
 fn unmatched(
     old: &[MmioAccess],
     new: &[MmioAccess],
-    c: &mut dyn RunControl,
+    c: &mut Work,
 ) -> Result<(Vec<MmioAccess>, Vec<MmioAccess>)> {
     let mut matched = [vec![false; old.len()], vec![false; new.len()]];
     pair(old, new, &mut matched, &|access| access.clone(), c)?;
@@ -600,10 +600,7 @@ fn unmatched(
         })
     };
     pair(old, new, &mut matched, &by_value, c)?;
-    let rest = |accesses: &[MmioAccess],
-                done: &[bool],
-                c: &mut dyn RunControl|
-     -> Result<Vec<MmioAccess>> {
+    let rest = |accesses: &[MmioAccess], done: &[bool], c: &mut Work| -> Result<Vec<MmioAccess>> {
         let mut out = Vec::new();
         for (access, _) in accesses.iter().zip(done).filter(|(_, done)| !**done) {
             c.checkpoint(1)?;
@@ -633,7 +630,7 @@ enum Outcome {
 }
 
 /// The outcome of `old` against `new`.
-fn outcome(old: &Accesses, new: &Accesses, control: &mut dyn RunControl) -> Result<Outcome> {
+fn outcome(old: &Accesses, new: &Accesses, control: &mut Work) -> Result<Outcome> {
     control.checkpoint(1)?;
     let state = [old.state(), new.state()];
     // A blocked function's accesses are unknown: only its state compares.
@@ -677,7 +674,7 @@ fn outcome(old: &Accesses, new: &Accesses, control: &mut dyn RunControl) -> Resu
 fn correspond<'f>(
     before: &'f [Identified],
     after: &'f [Identified],
-    control: &mut dyn RunControl,
+    control: &mut Work,
 ) -> Result<Correspondence<'f, Identified>> {
     correlate(
         before,
@@ -698,7 +695,7 @@ fn candidates(candidates: &[Member<'_, Identified>]) -> Vec<MmioFunction> {
 
 /// The entries of one list with the demangled names they are ordered by,
 /// sorted.
-fn ordered<T>(mut entries: Vec<(String, T)>, control: &mut dyn RunControl) -> Result<Vec<T>> {
+fn ordered<T>(mut entries: Vec<(String, T)>, control: &mut Work) -> Result<Vec<T>> {
     charge_sort(entries.len(), control)?;
     entries.sort_by(|a, b| a.0.cmp(&b.0));
     Ok(entries.into_iter().map(|(_, entry)| entry).collect())
@@ -721,7 +718,7 @@ pub fn mmio_diff(
     assumptions: crate::library::Assumptions<'_>,
     ranges: &[ImageRegion],
     decoder: &dyn FunctionSemantics,
-    control: &mut dyn RunControl,
+    control: &mut Work,
 ) -> Result<(MmioDiff, AnalysisLimited)> {
     crate::registers::validate_ranges(ranges)?;
     if ranges.is_empty() {
@@ -927,17 +924,6 @@ mod tests {
         }
     }
 
-    struct Units(u64);
-    impl RunControl for Units {
-        fn checkpoint(&mut self, units: u64) -> Result<()> {
-            self.0 = self
-                .0
-                .checked_sub(units)
-                .ok_or_else(|| Error::new(ErrorCode::ResourceLimited, "work units exhausted"))?;
-            Ok(())
-        }
-    }
-
     #[test]
     fn sorting_the_symbol_table_is_charged_by_its_comparisons() {
         let table = || {
@@ -949,10 +935,10 @@ mod tests {
             )
         };
         // One unit per symbol does not cover sorting 1024 of them.
-        let error = table().sort(&mut Units(1024)).unwrap_err();
+        let error = table().sort(&mut Work::new(1024)).unwrap_err();
         assert_eq!(error.code, ErrorCode::ResourceLimited);
         let mut symbols = table();
-        symbols.sort(&mut Units(1024 * 11)).unwrap();
+        symbols.sort(&mut Work::new(1024 * 11)).unwrap();
         assert_eq!(symbols.at(8), Some(("s2", 0)));
     }
 
@@ -961,14 +947,14 @@ mod tests {
         // Disjoint sides: every key is built, sorted and left unmatched.
         let old: Vec<_> = (0..512).map(|i| store(0x2000_0000 + 4 * i, 0)).collect();
         let new: Vec<_> = (0..512).map(|i| store(0x2000_0000 + 4 * i, 1)).collect();
-        let compare = |control: &mut dyn RunControl| {
+        let compare = |control: &mut Work| {
             unmatched(&old, &new, control).map(|(removed, added)| (removed.len(), added.len()))
         };
-        assert_eq!(compare(&mut || Ok(())).unwrap(), (512, 512));
+        assert_eq!(compare(&mut Work::new(u64::MAX)).unwrap(), (512, 512));
         // Sorting the keys is charged: the units that cover building and
         // walking every key (three passes of 1024 keys and 512 steps, and
         // 1024 results) do not cover sorting them.
-        let error = compare(&mut Units(6000)).unwrap_err();
+        let error = compare(&mut Work::new(6000)).unwrap_err();
         assert_eq!(error.code, ErrorCode::ResourceLimited, "{error:?}");
     }
 
@@ -1057,7 +1043,7 @@ mod tests {
                 length: 0x1000,
             }],
             &oer_tools_analysis_riscv_lift::RiscvDecoder,
-            &mut || Ok(()),
+            &mut Work::new(u64::MAX),
         )
         .map(|(diff, ..)| diff)
     }
@@ -1278,15 +1264,6 @@ mod tests {
         }
     }
 
-    /// A control that counts the units it is charged.
-    struct Spent(u64);
-    impl RunControl for Spent {
-        fn checkpoint(&mut self, units: u64) -> Result<()> {
-            self.0 = self.0.saturating_add(units);
-            Ok(())
-        }
-    }
-
     #[test]
     fn the_correspondence_lists_every_tied_candidate_within_its_work() {
         // Six old and six new functions all alike and tied: each lists the
@@ -1299,7 +1276,7 @@ mod tests {
         let after: Vec<_> = (0..6)
             .map(|n| identified("a.o", n, &format!("new{n}"), &new))
             .collect();
-        let listed = |control: &mut dyn RunControl| {
+        let listed = |control: &mut Work| {
             correspond(&before, &after, control).map(|correspondence| {
                 correspondence
                     .left()
@@ -1311,10 +1288,10 @@ mod tests {
                     .sum::<usize>()
             })
         };
-        let mut spent = Spent(0);
+        let mut spent = Work::new(u64::MAX);
         assert_eq!(listed(&mut spent).unwrap(), 36);
         // One unit short of the work fails inside the correspondence.
-        let error = listed(&mut Units(spent.0 - 1)).unwrap_err();
+        let error = listed(&mut Work::new(spent.spent() - 1)).unwrap_err();
         assert_eq!(error.code, ErrorCode::ResourceLimited);
     }
 

@@ -42,7 +42,7 @@ fn name<'d>(symbol: &oer_tools_analysis_elf::RawSymbol<'d>) -> Result<&'d [u8]> 
 pub fn data_ranges(
     file: &oer_tools_analysis_elf::Elf<'_>,
     section_index: usize,
-    control: &mut dyn RunControl,
+    control: &mut Work,
 ) -> Result<std::result::Result<DataRanges, MappingBeyondRv32>> {
     let section = file
         .section(section_index)
@@ -151,7 +151,7 @@ mod tests {
         let ranges = data_ranges(
             &oer_tools_analysis_elf::Elf::parse(&bytes).unwrap(),
             text,
-            &mut || Ok(()),
+            &mut Work::new(u64::MAX),
         )
         .unwrap()
         .unwrap()
@@ -176,7 +176,7 @@ mod tests {
         let error = data_ranges(
             &oer_tools_analysis_elf::Elf::parse(&bytes).unwrap(),
             text,
-            &mut || Ok(()),
+            &mut Work::new(u64::MAX),
         )
         .err()
         .unwrap();
@@ -214,7 +214,7 @@ mod tests {
         let ranges = data_ranges(
             &oer_tools_analysis_elf::Elf::parse(&bytes).unwrap(),
             text,
-            &mut || Ok(()),
+            &mut Work::new(u64::MAX),
         )
         .unwrap()
         .unwrap()
@@ -240,7 +240,7 @@ mod tests {
         let bytes = object.write().unwrap();
         let elf = oer_tools_analysis_elf::Elf::parse(&bytes).unwrap();
         let index = elf.section_by_name(".text").unwrap().index;
-        let refused = data_ranges(&elf, index, &mut || Ok(())).unwrap();
+        let refused = data_ranges(&elf, index, &mut Work::new(u64::MAX)).unwrap();
         assert!(matches!(refused, Err(MappingBeyondRv32)));
     }
 }

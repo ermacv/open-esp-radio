@@ -51,7 +51,7 @@ use clap::{Parser, Subcommand, ValueEnum};
 use oer_tools_analysis_blobray_application as app;
 use oer_tools_analysis_riscv_model::{
     AnalysisLimited, AnalysisProfile, AnalysisResources, AnalysisUsage, CallAbi, Error, ErrorCode,
-    LimitReason, OperationLimits, ReadOnlyWindow, Result,
+    LimitReason, OperationLimits, ReadOnlyWindow, Result, Work,
 };
 use std::io::Write;
 use std::{ffi::OsString, path::PathBuf, process::ExitCode};
@@ -377,25 +377,21 @@ impl InProcessOptions {
         self.max_work_units
             .unwrap_or(self.analysis_profile.limits().work_units)
     }
-    fn resources(
-        &self,
-        control: &app::in_process::Limits,
-        limited: AnalysisLimited,
-    ) -> AnalysisResources {
+    fn resources(&self, control: &Work, limited: AnalysisLimited) -> AnalysisResources {
         AnalysisResources::new(
             self.analysis_profile,
             OperationLimits {
                 work_units: self.work_units(),
             },
             AnalysisUsage {
-                work_units: control.used(),
+                work_units: control.spent(),
             },
             limited,
         )
     }
     /// The operation's work limit.
-    fn control(&self) -> app::in_process::Limits {
-        app::in_process::Limits::new(self.work_units())
+    fn control(&self) -> Work {
+        Work::new(self.work_units())
     }
 }
 
@@ -2194,7 +2190,7 @@ mod cli_tests {
             app::library::Assumptions::default(),
             &[],
             &oer_tools_analysis_riscv_lift::RiscvDecoder,
-            &mut app::in_process::Limits::new(low),
+            &mut oer_tools_analysis_riscv_model::Work::new(low),
             &mut |_, _| {
                 records += 1;
                 Ok(())
@@ -2224,7 +2220,7 @@ mod cli_tests {
             argv.extend_from_slice(args);
             argv.extend_from_slice(&["--input", "library=a.elf"]);
             let named = Cli::try_parse_from(argv).unwrap().command.named();
-            app::names::refuse_absent(&[two_loads()], &named, &mut || Ok(()))
+            app::names::refuse_absent(&[two_loads()], &named, &mut Work::new(u64::MAX))
         };
         for (present, absent, option) in [
             (

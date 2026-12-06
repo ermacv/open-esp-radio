@@ -12,7 +12,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use oer_tools_analysis_blobray_application::in_process::{Executable, Limits};
+use oer_tools_analysis_blobray_application::in_process::Executable;
 use oer_tools_analysis_blobray_application::library::Assumptions;
 use oer_tools_analysis_blobray_domain::{
     ImageRegion, MmioAccess, MmioBuild, MmioCounterparts, MmioDiff, MmioFunctionChange,
@@ -20,7 +20,7 @@ use oer_tools_analysis_blobray_domain::{
 };
 use oer_tools_analysis_riscv_model::{
     AnalysisLimited, AnalysisProfile, AnalysisResources, AnalysisUsage, CallAbi, OperationLimits,
-    ReadOnlyWindow,
+    ReadOnlyWindow, Work,
 };
 use serde::Serialize;
 
@@ -763,20 +763,20 @@ pub struct Budget {
 }
 
 impl Budget {
-    fn resources(self, control: &Limits, limited: AnalysisLimited) -> AnalysisResources {
+    fn resources(self, control: &Work, limited: AnalysisLimited) -> AnalysisResources {
         AnalysisResources::new(
             AnalysisProfile::Copies,
             OperationLimits {
                 work_units: self.max_work_units,
             },
             AnalysisUsage {
-                work_units: control.used(),
+                work_units: control.spent(),
             },
             limited,
         )
     }
-    fn control(self) -> Limits {
-        Limits::new(self.max_work_units)
+    fn control(self) -> Work {
+        Work::new(self.max_work_units)
     }
 }
 

@@ -57,11 +57,7 @@ impl<'a> ImageFacts<'a> {
     /// Read the facts of the static little-endian RV32 executable `bytes`,
     /// whose sections inside the caller's `read_only` windows hold constants
     /// whatever their flags say.
-    pub fn new(
-        bytes: &'a [u8],
-        read_only: &[ReadOnlyWindow],
-        c: &mut dyn RunControl,
-    ) -> Result<Self> {
+    pub fn new(bytes: &'a [u8], read_only: &[ReadOnlyWindow], c: &mut Work) -> Result<Self> {
         c.bytes(bytes.len())?;
         let file = oer_tools_analysis_elf::Elf::executable(bytes)
             .map_err(|_| invalid("a static little-endian RV32 executable is required"))?;
@@ -90,7 +86,7 @@ impl<'a> ImageFacts<'a> {
     }
 
     /// Executable ranges, read-only sections, address uses and checked words.
-    fn sections(&mut self, read_only: &[ReadOnlyWindow], c: &mut dyn RunControl) -> Result<()> {
+    fn sections(&mut self, read_only: &[ReadOnlyWindow], c: &mut Work) -> Result<()> {
         let file = &self.file;
         let lookup = FunctionLookup::new(&self.functions, c)?;
         for section in file.sections() {
@@ -152,7 +148,7 @@ impl<'a> ImageFacts<'a> {
     }
 
     /// Sized data objects and jump-table labels.
-    fn symbols(&mut self, c: &mut dyn RunControl) -> Result<()> {
+    fn symbols(&mut self, c: &mut Work) -> Result<()> {
         let file = &self.file;
         // Every symbol address of each section, to find where a table ends.
         let mut addresses: Vec<(usize, u64)> = Vec::new();
@@ -318,7 +314,7 @@ mod tests {
             &[(1, flags, 0x3000, 0, 8)],
             &[0x11, 0x22, 0x33, 0x44, 0, 0, 0, 0],
         );
-        let facts = ImageFacts::new(&bytes, windows, &mut || Ok(())).unwrap();
+        let facts = ImageFacts::new(&bytes, windows, &mut Work::new(u64::MAX)).unwrap();
         facts.read_only_word(0x3000)
     }
 

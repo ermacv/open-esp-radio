@@ -69,7 +69,7 @@ impl<'a> AddressUse<'a> {
         file: &Elf<'a>,
         relocation: Relocation,
         lookup: &FunctionLookup<'_>,
-        control: &mut dyn RunControl,
+        control: &mut Work,
     ) -> Result<Self> {
         let symbol = match relocation.target {
             Target::Symbol(index) => Some(
@@ -117,7 +117,7 @@ pub(super) struct FunctionLookup<'f> {
 }
 
 impl<'f> FunctionLookup<'f> {
-    pub(super) fn new(functions: &'f [Function], control: &mut dyn RunControl) -> Result<Self> {
+    pub(super) fn new(functions: &'f [Function], control: &mut Work) -> Result<Self> {
         let mut ends = Vec::new();
         let mut end = 0;
         for function in functions {
@@ -128,7 +128,7 @@ impl<'f> FunctionLookup<'f> {
         Ok(Self { functions, ends })
     }
 
-    fn relate(&self, address: u64, control: &mut dyn RunControl) -> Result<FunctionRelation> {
+    fn relate(&self, address: u64, control: &mut Work) -> Result<FunctionRelation> {
         control.checkpoint(1)?;
         let Ok(raw) = u32::try_from(address) else {
             return Ok(FunctionRelation::default());

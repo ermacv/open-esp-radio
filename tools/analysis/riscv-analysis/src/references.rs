@@ -30,7 +30,7 @@ impl PreparedReferences {
         raw: &[FunctionRelocation],
         section: u32,
         decoder: &dyn FunctionDecoder,
-        c: &mut dyn RunControl,
+        c: &mut Work,
     ) -> Result<Self> {
         // INVARIANT: the object preparation sorts each section's relocations
         // by offset (`blobray-artifacts` `function.rs`). Removed by a sorted

@@ -33,15 +33,21 @@ fn with_audit_of(
     check: impl FnOnce(&ImageFacts<'_>, &Analysis, &FunctionPointerAudit<'_, '_>) -> Result<()>,
 ) {
     with_facts(elf, |image| {
-        let analysis = crate::analyze(image, &[], &[], &UnknownCallBehavior, &mut || Ok(()))?;
-        let audit = audit_function_addresses(image, &analysis, types, &mut || Ok(()))?;
+        let analysis = crate::analyze(
+            image,
+            &[],
+            &[],
+            &UnknownCallBehavior,
+            &mut Work::new(u64::MAX),
+        )?;
+        let audit = audit_function_addresses(image, &analysis, types, &mut Work::new(u64::MAX))?;
         check(image, &analysis, &audit)
     })
     .unwrap();
 }
 
 fn assert_global(analysis: &Analysis, audit: &FunctionPointerAudit<'_, '_>, candidate: bool) {
-    let global = function_pointer_resolutions(audit, &mut || Ok(())).unwrap();
+    let global = function_pointer_resolutions(audit, &mut Work::new(u64::MAX)).unwrap();
     let site = |name| {
         analysis.functions[&named(analysis, name)]
             .transfers
@@ -98,7 +104,7 @@ fn a_pc_relative_address_reaches_a_typed_word_store() {
 
 /// Everything the audit and the resolver answer, in one comparable form.
 fn answers(audit: &FunctionPointerAudit<'_, '_>) -> String {
-    let global = function_pointer_resolutions(audit, &mut || Ok(())).unwrap();
+    let global = function_pointer_resolutions(audit, &mut Work::new(u64::MAX)).unwrap();
     format!(
         "{:?}\n{:?}\n{global:?}",
         audit.uses().collect::<Vec<_>>(),
@@ -472,8 +478,14 @@ fn equal_numeric_addresses_in_distinct_elfs_cannot_share_pair_or_type_facts() {
     assert_eq!(pair_bytes(&first).high_site, pair_bytes(&second).high_site);
     let (_, types) = typed_debug(&first);
     with_facts(&second, |image| {
-        let analysis = crate::analyze(image, &[], &[], &UnknownCallBehavior, &mut || Ok(()))?;
-        let error = audit_function_addresses(image, &analysis, &types, &mut || Ok(()))
+        let analysis = crate::analyze(
+            image,
+            &[],
+            &[],
+            &UnknownCallBehavior,
+            &mut Work::new(u64::MAX),
+        )?;
+        let error = audit_function_addresses(image, &analysis, &types, &mut Work::new(u64::MAX))
             .err()
             .expect("foreign ELF");
         assert_eq!(error.code, ErrorCode::Incompatible);
@@ -502,33 +514,24 @@ fn normalization_and_proof_obey_the_work_limit() {
     let elf = fixture("pcrel-program");
     let (_, types) = typed_debug(&elf);
     with_facts(&elf, |image| {
-        let analysis = crate::analyze(image, &[], &[], &UnknownCallBehavior, &mut || Ok(()))?;
-        let mut total = 0;
+        let analysis = crate::analyze(
+            image,
+            &[],
+            &[],
+            &UnknownCallBehavior,
+            &mut Work::new(u64::MAX),
+        )?;
+        let mut measured = Work::new(u64::MAX);
         {
-            let audit = audit_function_addresses(image, &analysis, &types, &mut || {
-                total += 1;
-                Ok(())
-            })?;
+            let audit = audit_function_addresses(image, &analysis, &types, &mut measured)?;
             assert!(!audit.pc_relative_uses().is_empty());
         }
-        for stop in [1, total / 3, total * 2 / 3, total] {
-            let mut checkpoints = 0;
-            {
-                let error = audit_function_addresses(image, &analysis, &types, &mut || {
-                    checkpoints += 1;
-                    if checkpoints == stop {
-                        Err(oer_tools_analysis_riscv_model::Error::new(
-                            ErrorCode::ResourceLimited,
-                            "cancelled",
-                        ))
-                    } else {
-                        Ok(())
-                    }
-                })
+        let total = measured.spent();
+        for limit in [0, total / 3, total * 2 / 3, total - 1] {
+            let error = audit_function_addresses(image, &analysis, &types, &mut Work::new(limit))
                 .err()
                 .expect("cancelled audit");
-                assert_eq!(error.code, ErrorCode::ResourceLimited);
-            }
+            assert_eq!(error.code, ErrorCode::ResourceLimited);
         }
         Ok(())
     })

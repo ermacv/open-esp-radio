@@ -7,7 +7,7 @@ use std::ops::Deref;
 pub struct Facts<'a>(FunctionIndex<'a>);
 
 impl<'a> Facts<'a> {
-    pub fn new(records: &'a [FunctionRecord], c: &mut dyn RunControl) -> Result<Self> {
+    pub fn new(records: &'a [FunctionRecord], c: &mut Work) -> Result<Self> {
         FunctionIndex::new(records, RecordPolicy::Canonical, c).map(Self)
     }
 }
@@ -30,10 +30,10 @@ mod tests {
             expression: Expression::EntryRegister { register: 10 },
         }];
         assert!(
-            matches!(Facts::new(&records, &mut || Ok(())), Err(e) if e.code == ErrorCode::Invariant)
+            matches!(Facts::new(&records, &mut Work::new(u64::MAX)), Err(e) if e.code == ErrorCode::Invariant)
         );
         assert!(
-            matches!(Facts::new(&[], &mut || Err(Error::new(ErrorCode::ResourceLimited, "stop"))), Err(e) if e.code == ErrorCode::ResourceLimited)
+            matches!(Facts::new(&[], &mut crate::exhausted()), Err(e) if e.code == ErrorCode::ResourceLimited)
         );
     }
 }

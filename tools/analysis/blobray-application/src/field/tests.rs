@@ -1,3 +1,4 @@
+use oer_tools_analysis_riscv_model::Work;
 use std::sync::Arc;
 
 use oer_tools_analysis_riscv_model::{
@@ -244,45 +245,29 @@ fn field_accesses(
     let facts = oer_tools_analysis_riscv_model::FunctionIndex::new(
         records,
         oer_tools_analysis_riscv_model::RecordPolicy::Dictionary,
-        &mut || Ok(()),
+        &mut Work::new(u64::MAX),
     )
     .expect("navigation fixture should succeed");
-    super::field_accesses(&facts, offset, width, false, &mut || Ok(()))
+    super::field_accesses(&facts, offset, width, false, &mut Work::new(u64::MAX))
         .expect("navigation fixture should succeed")
 }
 
 #[test]
 fn field_errors_during_folding_and_name_lookup_reach_the_caller() {
-    use oer_tools_analysis_riscv_model::{Error, ErrorCode, FunctionIndex, RecordPolicy};
+    use oer_tools_analysis_riscv_model::{ErrorCode, FunctionIndex, RecordPolicy};
     let records = records();
-    let facts = FunctionIndex::new(&records, RecordPolicy::Dictionary, &mut || Ok(()))
+    let facts = FunctionIndex::new(&records, RecordPolicy::Dictionary, &mut Work::new(u64::MAX))
         .expect("navigation fixture should succeed");
-    let mut checkpoints = 0;
+    let mut measured = Work::new(u64::MAX);
     assert!(
-        !super::field_accesses(&facts, 148, None, false, &mut || {
-            checkpoints += 1;
-            Ok(())
-        })
-        .expect("navigation fixture should succeed")
-        .is_empty()
+        !super::field_accesses(&facts, 148, None, false, &mut measured)
+            .expect("navigation fixture should succeed")
+            .is_empty()
     );
-    for fail_at in 0..checkpoints {
-        for code in [
-            ErrorCode::Invariant,
-            ErrorCode::ResourceLimited,
-            ErrorCode::Integrity,
-        ] {
-            let mut remaining = fail_at;
-            let error = super::field_accesses(&facts, 148, None, false, &mut || {
-                if remaining == 0 {
-                    return Err(Error::new(code, "stop"));
-                }
-                remaining -= 1;
-                Ok(())
-            })
-            .unwrap_err();
-            assert_eq!(error, Error::new(code, "stop"));
-        }
+    for limit in 0..measured.spent() {
+        let error =
+            super::field_accesses(&facts, 148, None, false, &mut Work::new(limit)).unwrap_err();
+        assert_eq!(error.code, ErrorCode::ResourceLimited);
     }
     drop(facts);
 }

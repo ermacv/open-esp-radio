@@ -2,7 +2,7 @@
 use super::support;
 use oer_tools_analysis_blobray_application::in_process::Executable;
 use oer_tools_analysis_blobray_application::references::{StoredScan, Targets};
-use oer_tools_analysis_riscv_model::{Error, ErrorCode, Result, RunControl};
+use oer_tools_analysis_riscv_model::Work;
 use serde_json::{Value, json};
 
 // (name, address, size, ELF type, ELF section).
@@ -316,17 +316,6 @@ fn archive_call_relocations_keep_their_offset_and_argument_site() {
     assert_eq!(args[0]["arguments"][0]["value"], 7);
 }
 
-struct Work(u64);
-impl RunControl for Work {
-    fn checkpoint(&mut self, units: u64) -> Result<()> {
-        self.0 = self
-            .0
-            .checked_sub(units)
-            .ok_or_else(|| Error::new(ErrorCode::ResourceLimited, "test budget"))?;
-        Ok(())
-    }
-}
-
 #[test]
 fn materialization_excludes_the_base_of_a_proven_transfer_and_keeps_auipc_stores() {
     // lui/addi t0,target; jalr ra,0(t0); ret
@@ -381,13 +370,13 @@ fn scanning_cli_never_emits_a_success_document_after_work_exhaustion() {
         true,
     );
     let input = Executable::new(bytes.clone());
-    let mut meter = Work(u64::MAX);
+    let mut meter = Work::new(u64::MAX);
     let targets =
         Targets::capture(std::slice::from_ref(&input), &["target".into()], &mut meter).unwrap();
     let mut scan = StoredScan::default();
     scan.scan_data(std::slice::from_ref(&input), &targets, &mut meter)
         .unwrap();
-    let budget = (u64::MAX - meter.0 - 1).to_string();
+    let budget = (meter.spent() - 1).to_string();
     let output = invoke("callers", &[bytes], &["--max-work-units", &budget]);
     assert!(!output.success());
     assert!(

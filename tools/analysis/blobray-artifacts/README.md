@@ -14,7 +14,7 @@ application records unknown remaining membership. Resource errors abort the run.
 
 `inspect_source` hashes a payload with bounded reads. Unknown formats need only a
 prefix; ELF32/64 parsing reads one contiguous object buffer. `inspect_payload` also supports caller-owned bytes. Both take
-an explicit `RunControl` port. They emit sections, symbols,
+an explicit `Work` port. They emit sections, symbols,
 relocations and diagnostics synchronously through `ElfSink`, returning only ELF
 header metadata. There is no container-wide inventory or symbol-set accumulator.
 

@@ -392,7 +392,7 @@ fn realignment(instruction: &Instruction) -> Option<u64> {
 pub(crate) fn transfers(
     image: &ImageFacts<'_>,
     function: &Function,
-    control: &mut dyn RunControl,
+    control: &mut Work,
 ) -> Result<Swept> {
     let bytes = function_bytes(image.file(), function)?;
     let (start, end) = (function.address, function.address + function.size);

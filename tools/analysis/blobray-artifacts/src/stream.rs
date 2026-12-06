@@ -7,7 +7,7 @@ use crate::meter::{Bytes, Meter};
 pub fn inspect_source(
     source: &dyn ByteSource,
     object: &ObjectId,
-    control: &mut dyn RunControl,
+    control: &mut Work,
     sink: &mut dyn ElfSink,
 ) -> Result<(ArtifactId, Option<ElfInventory>)> {
     control.phase(RunPhase::ReadCaptured)?;
@@ -29,7 +29,7 @@ pub fn inspect_source(
 pub fn inspect_payload(
     bytes: &[u8],
     object: &ObjectId,
-    control: &mut dyn RunControl,
+    control: &mut Work,
     sink: &mut dyn ElfSink,
 ) -> Result<Option<ElfInventory>> {
     control.phase(RunPhase::Elf)?;

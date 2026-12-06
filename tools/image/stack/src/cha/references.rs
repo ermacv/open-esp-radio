@@ -12,7 +12,7 @@ type Visitor<'a> = dyn FnMut(
         &FunctionRelocation,
         Option<&FunctionRelocation>,
         &NormalizedReference,
-        &mut dyn RunControl,
+        &mut Work,
     ) -> Result<()>
     + 'a;
 
@@ -21,7 +21,7 @@ type Visitor<'a> = dyn FnMut(
 /// adapter. Section/offset and symbol identity are retained; names are unused.
 pub(super) fn visit(
     image: &ImageFacts<'_>,
-    control: &mut dyn RunControl,
+    control: &mut Work,
     visitor: &mut Visitor<'_>,
 ) -> Result<()> {
     let uses = image.address_uses();
@@ -30,7 +30,7 @@ pub(super) fn visit(
         return Ok(());
     }
     // The model's symbol identity includes the source object. Hash captured
-    // bytes under RunControl; this neither parses ELF nor constructs an index.
+    // bytes under the caller's `Work`; this neither parses ELF nor constructs an index.
     let object = ObjectId {
         artifact: ArtifactId::of_bytes_controlled(image.bytes(), control)?,
         location: ObjectLocation::Standalone,

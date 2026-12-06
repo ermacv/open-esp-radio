@@ -32,7 +32,7 @@ impl FunctionDecoder for Decoder {
         _relocation: &FunctionRelocation,
         _all: &[FunctionRelocation],
         _section: u32,
-        _c: &mut dyn RunControl,
+        _c: &mut Work,
     ) -> Result<NormalizedReference> {
         Err(read_invariant())
     }
@@ -159,38 +159,43 @@ fn graph(depth: u64) -> Vec<FunctionRecord> {
 fn read_states_and_sink_storage_are_reused() {
     {
         let records = graph(128);
-        let facts = Facts::new(&records, &mut || Ok(())).expect("facts");
+        let facts = Facts::new(&records, &mut Work::new(u64::MAX)).expect("facts");
         let mut reads = FlowEngine::<Reads>::new(&facts);
-        let mut steps = 0;
+        let mut steps = Work::new(u64::MAX);
         reads
             .analyze(
                 None,
                 &Decoder,
                 &mut |_, _, _| Ok(true),
                 &|_| None,
-                &mut || {
-                    steps += 1;
-                    Ok(())
-                },
+                &mut steps,
             )
             .expect("read analysis");
-        assert!(steps < 4096, "straight-line dependencies take linear work");
-        let mut repeated = 0;
+        // 128 instructions at a bounded price each (5 205 units measured).
+        assert!(
+            steps.spent() < 64 * 128,
+            "straight-line dependencies take linear work: {}",
+            steps.spent()
+        );
+        let mut repeated = Work::new(u64::MAX);
         reads
             .analyze(
                 None,
                 &Decoder,
                 &mut |_, _, _| Ok(true),
                 &|_| None,
-                &mut || {
-                    repeated += 1;
-                    Ok(())
-                },
+                &mut repeated,
             )
             .expect("reuse analysis");
-        assert_eq!(repeated, 0);
+        assert_eq!(repeated.spent(), 0);
         let result = reads
-            .reads(0, &number(0x20000), 4, MemoryKind::Load, &mut || Ok(()))
+            .reads(
+                0,
+                &number(0x20000),
+                4,
+                MemoryKind::Load,
+                &mut Work::new(u64::MAX),
+            )
             .expect("read uses");
         assert_eq!(
             result.uses,
@@ -207,47 +212,39 @@ fn read_states_and_sink_storage_are_reused() {
 
 #[test]
 fn operation_errors_propagate_unchanged() {
-    for code in [ErrorCode::ResourceLimited, ErrorCode::Invariant] {
-        for provenance in [false, true] {
-            let records = graph(128);
-            let facts = Facts::new(&records, &mut || Ok(())).expect("facts");
-            let expected = Error::new(code, "fixture parent failure");
-            let mut steps = 0;
-            let mut control = || {
-                steps += 1;
-                if steps > 16 {
-                    Err(expected.clone())
-                } else {
-                    Ok(())
-                }
-            };
-            let result = if provenance {
-                FlowEngine::<provenance::Provenance>::new(&facts).analyze(
-                    None,
-                    &Decoder,
-                    &mut |_, _, _| Ok(true),
-                    &|_| None,
-                    &mut control,
-                )
-            } else {
-                FlowEngine::<Reads>::new(&facts).analyze(
-                    None,
-                    &Decoder,
-                    &mut |_, _, _| Ok(true),
-                    &|_| None,
-                    &mut control,
-                )
-            };
-            assert_eq!(result, Err(expected));
-        }
+    for provenance in [false, true] {
+        let records = graph(128);
+        let facts = Facts::new(&records, &mut Work::new(u64::MAX)).expect("facts");
+        let mut control = Work::new(16);
+        let result = if provenance {
+            FlowEngine::<provenance::Provenance>::new(&facts).analyze(
+                None,
+                &Decoder,
+                &mut |_, _, _| Ok(true),
+                &|_| None,
+                &mut control,
+            )
+        } else {
+            FlowEngine::<Reads>::new(&facts).analyze(
+                None,
+                &Decoder,
+                &mut |_, _, _| Ok(true),
+                &|_| None,
+                &mut control,
+            )
+        };
+        assert_eq!(
+            result.map_err(|error| error.code),
+            Err(ErrorCode::ResourceLimited)
+        );
     }
 }
 
 #[test]
 fn conflicting_mappings_demote_but_a_missing_source_does_not_demote() {
-    let facts = Facts::new(&[], &mut || Ok(())).expect("facts");
+    let facts = Facts::new(&[], &mut Work::new(u64::MAX)).expect("facts");
     let mut reads = FlowEngine::<Reads>::new(&facts);
-    let mut c = || Ok(());
+    let mut c = Work::new(u64::MAX);
     let address = number(0x20000);
     reads.sources.push(ReadSource {
         origin: ReadOrigin::Load {
@@ -280,31 +277,30 @@ fn conflicting_mappings_demote_but_a_missing_source_does_not_demote() {
 #[test]
 fn a_large_straight_line_function_gets_a_size_proportional_budget() {
     let records = graph(8192);
-    let facts = Facts::new(&records, &mut || Ok(())).expect("large facts");
+    let facts = Facts::new(&records, &mut Work::new(u64::MAX)).expect("large facts");
     let mut reads = FlowEngine::<Reads>::new(&facts);
-    let mut work = 0;
-    struct Count<'a>(&'a mut u64);
-    impl RunControl for Count<'_> {
-        fn checkpoint(&mut self, units: u64) -> Result<()> {
-            *self.0 += units;
-            Ok(())
-        }
-    }
+    let mut work = Work::new(u64::MAX);
     reads
         .analyze(
             None,
             &Decoder,
             &mut |_, _, _| Ok(true),
             &|_| None,
-            &mut Count(&mut work),
+            &mut work,
         )
         .expect("large straight line");
     assert!(
-        work > read_work_limit(0),
+        work.spent() > read_work_limit(0),
         "fixture exceeds the old flat limit"
     );
     let result = reads
-        .reads(0, &number(0x20000), 4, MemoryKind::Load, &mut || Ok(()))
+        .reads(
+            0,
+            &number(0x20000),
+            4,
+            MemoryKind::Load,
+            &mut Work::new(u64::MAX),
+        )
         .expect("large result");
     assert!(result.unknown.is_empty());
     assert_eq!(result.uses[0].bits, u32::MAX);
@@ -339,20 +335,11 @@ fn accumulating_cycle(depth: u64) -> Vec<FunctionRecord> {
 
 #[test]
 fn a_function_work_limit_leaves_budget_for_the_next_function() {
-    struct Budget(u64);
-    impl RunControl for Budget {
-        fn checkpoint(&mut self, units: u64) -> Result<()> {
-            self.0 = self.0.checked_sub(units).ok_or_else(|| {
-                Error::new(ErrorCode::ResourceLimited, "operation fixture budget")
-            })?;
-            Ok(())
-        }
-    }
     let records = accumulating_cycle(256);
     let local_limit = read_work_limit(258);
-    let mut budget = Budget(local_limit * 3);
+    let mut budget = Work::new(local_limit * 3);
     {
-        let facts = Facts::new(&records, &mut || Ok(())).expect("large facts");
+        let facts = Facts::new(&records, &mut Work::new(u64::MAX)).expect("large facts");
         let mut reads = FlowEngine::<Reads>::new(&facts);
         reads
             .analyze(
@@ -364,7 +351,7 @@ fn a_function_work_limit_leaves_budget_for_the_next_function() {
             )
             .expect("per-function limit is reported");
         assert!(
-            budget.0 >= local_limit,
+            budget.limit() - budget.spent() >= local_limit,
             "a function cannot spend the entire operation budget"
         );
         let result = reads
@@ -380,7 +367,7 @@ fn a_function_work_limit_leaves_budget_for_the_next_function() {
     }
     {
         let records = graph(2);
-        let facts = Facts::new(&records, &mut || Ok(())).expect("small facts");
+        let facts = Facts::new(&records, &mut Work::new(u64::MAX)).expect("small facts");
         let mut reads = FlowEngine::<Reads>::new(&facts);
         reads
             .analyze(
@@ -455,7 +442,7 @@ fn distinct_loads_at_a_join_preserve_the_same_word() {
                 relocation: None,
             });
         }
-        let facts = Facts::new(&records, &mut || Ok(())).expect("facts");
+        let facts = Facts::new(&records, &mut Work::new(u64::MAX)).expect("facts");
         let mut reads = ReadUsesEvaluator::new(&facts);
         reads
             .analyze(
@@ -463,12 +450,18 @@ fn distinct_loads_at_a_join_preserve_the_same_word() {
                 &Decoder,
                 &mut |_, _, _| Ok(true),
                 &|_| None,
-                &mut || Ok(()),
+                &mut Work::new(u64::MAX),
             )
             .expect("read domain");
         for site in [4, 12] {
             let result = reads
-                .reads(site, &number(0x20000), 4, MemoryKind::Load, &mut || Ok(()))
+                .reads(
+                    site,
+                    &number(0x20000),
+                    4,
+                    MemoryKind::Load,
+                    &mut Work::new(u64::MAX),
+                )
                 .expect("read uses");
             assert_eq!(result.preserved, u32::MAX);
             assert!(result.uses.is_empty());
@@ -476,12 +469,12 @@ fn distinct_loads_at_a_join_preserve_the_same_word() {
         }
         let mut provenance = StoredProvenanceEvaluator::new(&facts);
         provenance
-            .analyze(None, &Decoder, &|_| None, &mut || Ok(()))
+            .analyze(None, &Decoder, &|_| None, &mut Work::new(u64::MAX))
             .expect("provenance domain");
         assert!(!provenance.work_limited());
         assert_eq!(
             provenance
-                .stored(16, &number(0x20000), 4, None, &mut || Ok(()))
+                .stored(16, &number(0x20000), 4, None, &mut Work::new(u64::MAX))
                 .expect("projection"),
             [StoredBits {
                 low: 0,
@@ -495,66 +488,6 @@ fn distinct_loads_at_a_join_preserve_the_same_word() {
             }]
         );
     }
-}
-
-#[test]
-fn provenance_work_counts_instruction_visits_and_checks_cancellation_between_them() {
-    #[derive(Default)]
-    struct Units {
-        units: u64,
-    }
-    impl RunControl for Units {
-        fn checkpoint(&mut self, units: u64) -> Result<()> {
-            self.units += units;
-            Ok(())
-        }
-    }
-    let mut caller = Units::default();
-    {
-        let mut work = ReadWork {
-            caller: &mut caller,
-            remaining: 2,
-            budget: LocalBudgetExceeded {
-                limit: 2,
-                scope: LocalBudgetScope::ReadFlow,
-            },
-            instruction_only: true,
-        };
-        work.checkpoint(1_000_000)
-            .expect("tag and bookkeeping work");
-        work.visit().expect("first instruction");
-        work.checkpoint(1_000_000).expect("more bookkeeping");
-        work.visit().expect("second instruction");
-        assert_eq!(
-            work.visit().expect_err("instruction budget").code,
-            ErrorCode::LocalBudgetExceeded(LocalBudgetExceeded {
-                limit: 2,
-                scope: LocalBudgetScope::ReadFlow
-            })
-        );
-    }
-    assert_eq!(caller.units, 2);
-    let mut cancel = || {
-        Err(Error::new(
-            ErrorCode::ResourceLimited,
-            "caller's budget fixture",
-        ))
-    };
-    let mut work = ReadWork {
-        caller: &mut cancel,
-        remaining: 2,
-        budget: LocalBudgetExceeded {
-            limit: 2,
-            scope: LocalBudgetScope::ReadFlow,
-        },
-        instruction_only: true,
-    };
-    assert_eq!(
-        work.checkpoint(32)
-            .expect_err("cancellation outside visit")
-            .code,
-        ErrorCode::ResourceLimited
-    );
 }
 
 #[test]
@@ -621,7 +554,7 @@ fn a_word_and_a_forced_bit_at_a_join_remain_unknown_while_other_bits_are_kept() 
             relocation: None,
         });
     }
-    let facts = Facts::new(&records, &mut || Ok(())).expect("facts");
+    let facts = Facts::new(&records, &mut Work::new(u64::MAX)).expect("facts");
     let mut reads = ReadUsesEvaluator::new(&facts);
     reads
         .analyze(
@@ -629,13 +562,19 @@ fn a_word_and_a_forced_bit_at_a_join_remain_unknown_while_other_bits_are_kept() 
             &Decoder,
             &mut |_, _, _| Ok(true),
             &|_| None,
-            &mut || Ok(()),
+            &mut Work::new(u64::MAX),
         )
         .expect("reads");
     for (site, forced) in [(4, 1), (16, 2)] {
         assert_eq!(
             reads
-                .reads(site, &number(0x20000), 4, MemoryKind::Load, &mut || Ok(()))
+                .reads(
+                    site,
+                    &number(0x20000),
+                    4,
+                    MemoryKind::Load,
+                    &mut Work::new(u64::MAX)
+                )
                 .expect("read")
                 .preserved,
             !forced
@@ -643,11 +582,11 @@ fn a_word_and_a_forced_bit_at_a_join_remain_unknown_while_other_bits_are_kept() 
     }
     let mut provenance = StoredProvenanceEvaluator::new(&facts);
     provenance
-        .analyze(None, &Decoder, &|_| None, &mut || Ok(()))
+        .analyze(None, &Decoder, &|_| None, &mut Work::new(u64::MAX))
         .expect("provenance");
     assert!(!provenance.work_limited());
     let stored = provenance
-        .stored(24, &number(0x20000), 4, None, &mut || Ok(()))
+        .stored(24, &number(0x20000), 4, None, &mut Work::new(u64::MAX))
         .expect("store");
     assert_eq!(
         stored,
@@ -682,16 +621,21 @@ fn a_word_and_a_forced_bit_at_a_join_remain_unknown_while_other_bits_are_kept() 
 fn audit_stack_collection_preserves_live_maps_and_shared_roots() {
     {
         let records = graph(2);
-        let facts = Facts::new(&records, &mut || Ok(())).unwrap();
+        let facts = Facts::new(&records, &mut Work::new(u64::MAX)).unwrap();
         let mut reads = FlowEngine::<Reads>::new(&facts);
         reads
-            .prepare(&Decoder, &mut |_, _, _| Ok(false), &mut || Ok(()))
+            .prepare(&Decoder, &mut |_, _, _| Ok(false), &mut Work::new(u64::MAX))
             .unwrap();
         let mut roots = Vec::new();
         let mut stack = 0;
         for value in 0..300 {
             stack = reads
-                .store_byte(stack, -8, ReadCell::constant(value), &mut || Ok(()))
+                .store_byte(
+                    stack,
+                    -8,
+                    ReadCell::constant(value),
+                    &mut Work::new(u64::MAX),
+                )
                 .unwrap();
             if value == 100 || value == 200 {
                 roots.push(stack);
@@ -716,14 +660,18 @@ fn audit_stack_collection_preserves_live_maps_and_shared_roots() {
         }
         let old = reads.stacks.entries.len();
         reads.audit_stack_gc_at = 0;
-        reads.compact_audit_stacks(&mut || Ok(())).unwrap();
+        reads
+            .compact_audit_stacks(&mut Work::new(u64::MAX))
+            .unwrap();
         assert_eq!(
             reads.stacks.entries.len(),
             old,
             "ordinary #317 state is unchanged"
         );
         reads.audit_results = true;
-        reads.compact_audit_stacks(&mut || Ok(())).unwrap();
+        reads
+            .compact_audit_stacks(&mut Work::new(u64::MAX))
+            .unwrap();
         assert!(reads.stacks.entries.len() < old);
         for (id, expected) in [(0, &before[0]), (1, &before[1]), (2, &before[0])] {
             let root = reads.nodes[id].input.unwrap().slots;
@@ -745,7 +693,7 @@ fn audit_stack_collection_preserves_live_maps_and_shared_roots() {
                 reads.nodes[0].input.unwrap().slots,
                 -8,
                 ReadCell::default(),
-                &mut || Ok(()),
+                &mut Work::new(u64::MAX),
             )
             .unwrap();
         assert!(
