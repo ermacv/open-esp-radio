@@ -24,7 +24,9 @@ mod power_control_point {
     use super::*;
     use crate::tx::power::{PhyPowerControlPointOutcome, PhyPowerControlPointRequest};
 
-    const TARGET: i16 = 20;
+    /// The measured levels reach 0..=56 with these codes: errors from -26
+    /// to 30 can be read.
+    const TARGET: i16 = 26;
 
     fn request(base: i16, serial: i16, clear: bool) -> PhyPowerControlPointRequest {
         PhyPowerControlPointRequest {
@@ -115,6 +117,21 @@ mod power_control_point {
     fn an_error_is_held_within_twenty_four() {
         // 30 is held at 24: 4 + 24 - 6.
         assert_eq!(point(20, 4, &[30, 0], &[24, 42]), ended(20, 42, 2));
+    }
+
+    /// The bounds exactly: 24 and -24 are kept, 25 and -25 held at them.
+    /// An error enters the serial error as `error - (error >> 2)`, which is
+    /// 18 for both 23 and 24, and -18 for both -24 and -25: a bound of 23
+    /// or of -25 moves nothing these cases or any other can see.
+    #[test]
+    fn the_error_s_bounds_are_kept_exactly() {
+        for (error, next) in [(24, 42), (25, 42), (-24, 6), (-25, 6), (-26, 6)] {
+            assert_eq!(
+                point(20, 4, &[error, 0], &[24, next]),
+                ended(20, next, 2),
+                "{error}"
+            );
+        }
     }
 
     /// One below after one above converges at once.
