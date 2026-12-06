@@ -23,9 +23,7 @@ use oer_chips_esp32s31_hal::{
             },
             registers::{
                 analog_master,
-                journal::{
-                    AnalogCommand, HostIdle, JournalPlacement, RadioMemories, with_hardware,
-                },
+                journal::{HostIdle, JournalPlacement, RadioMemories, with_hardware},
             },
         },
     },
@@ -53,7 +51,8 @@ use crate::{
             CAP_SEARCH_SAMPLES_PER_DIRECTION, LOCK_ATTEMPTS,
             journal_tests::{
                 CAP_SETTLE_LONGEST, COMMAND_LONGEST, CountedSpace, LONGEST, Lock,
-                OBSERVATION_BOUND, SAMPLE_PAST, Synthesizer, longest_waits, programmed,
+                OBSERVATION_BOUND, SAMPLE_PAST, Synthesizer, bus_commands, longest_waits,
+                programmed,
             },
         },
     },
@@ -754,7 +753,7 @@ fn the_initialization_s_bound_is_its_longest_run_with_each_wait_at_its_longest()
     // of the capacitor (0xc8, the ninth bit off) is a code no settle
     // follows.
     let accesses = run.accesses();
-    let programmed = programmed(&AnalogCommand::of(&accesses));
+    let programmed = programmed(&bus_commands(&accesses));
     assert_eq!(programmed.first(), Some(&0x0c8));
     assert_eq!(
         longest_waits(&accesses, 3) - CAP_SETTLE_LONGEST,

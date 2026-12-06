@@ -7,10 +7,7 @@
 
 use oer_chips_esp32s31_hal::radio::{
     domain::PhyHardware,
-    phy::registers::journal::{
-        EstimatorAnswers, EstimatorReads, EstimatorReady, HostIdle, JournalPlacement, PbusAnswers,
-        PbusEnd, RadioMemories, SignalWords, with_hardware,
-    },
+    phy::registers::journal::{HostIdle, JournalPlacement, RadioMemories, with_hardware},
 };
 use oer_portable_time::Instant;
 use oer_portable_time_virtual::VirtualCounter;
@@ -85,18 +82,6 @@ fn on<A: Answers, T>(
 /// A level's body: its fault when it `fails`, else nothing.
 fn body(fails: bool) -> Result<(), PhyFault> {
     if fails { Err(PhyFault::Pbus) } else { Ok(()) }
-}
-
-/// The answers of the estimator over PBUS: ready as `ready` says, active
-/// for `active` reads, with these accumulators.
-fn estimator(ready: EstimatorReady, active: u32) -> EstimatorAnswers<PbusAnswers> {
-    EstimatorAnswers {
-        ready,
-        active,
-        dc: [0x1234, -0x0567, 0x0089_abcd],
-        signal: SignalWords::Constant([0x0004_5678, -0x0001_2345, 0x0002_3456, 0x0003_4567]),
-        rest: PbusAnswers::Idle(HostIdle::AtFirstRead),
-    }
 }
 
 /// The device models of the receive leaves' runs.
@@ -1493,36 +1478,55 @@ mod bounds {
             DC_IQ_BOUND, ENABLE_SETTLE_MICROS, READINESS_HOLD_MICROS, READINESS_SAMPLES,
         },
     };
-    use oer_tools_test_journal::Access;
-    use std::vec::Vec;
 
-    fn ready_reads(accesses: &[Access]) -> u64 {
-        EstimatorReads::of(accesses).ready as u64
+    /// What a run leaves: its result, the ready status's reads, the force
+    /// tests and its microseconds.
+    struct Timed<T> {
+        result: T,
+        ready_reads: u64,
+        force_tests: u64,
+        micros: u64,
     }
 
-    fn force_tests(accesses: &[Access]) -> u64 {
-        PbusEnd::of(accesses).commands as u64
-    }
-
-    /// `run` over `answers`: its result, its accesses and its microseconds.
-    fn timed<A: Answers, T>(
-        answers: A,
-        run: impl FnOnce(&Ticking<'_>, &mut Hardware<'_, '_, A>, &mut PhyRecord) -> T,
-    ) -> (T, Vec<Access>, u64) {
-        let mut log = JournalLog::new(answers);
+    /// `run` over `devices`.
+    fn timed<T>(
+        devices: Devices,
+        run: impl FnOnce(&Ticking<'_>, &mut Hardware<'_, '_, Devices>, &mut PhyRecord) -> T,
+    ) -> Timed<T> {
+        let mut log = JournalLog::new(devices);
         let ((result, micros), _) = on(&mut log, |counter, registers, record| {
             let result = run(counter, registers, record);
             (result, u64::from(counter.0.now()))
         });
-        (result, log.accesses(), micros)
+        Timed {
+            result,
+            ready_reads: u64::from(log.answers().estimator.ready_reads()),
+            force_tests: log.answers().pbus.commands() as u64,
+            micros,
+        }
+    }
+
+    /// The models with the estimator never ready and every force test idle
+    /// as `pbus` says.
+    fn never_ready(pbus: PbusScript) -> Devices {
+        devices_with(Pbus::new(pbus), script(Readiness::Never, 0))
+    }
+
+    /// A force test idle at its window's last read.
+    fn longest() -> PbusScript {
+        PbusScript::Idle(HostIdle::AfterEachCommand(
+            oer_portable_time::Duration::from_micros(
+                crate::executor::wait::poll::OBSERVATION_MICROS + 1,
+            ),
+        ))
     }
 
     /// The estimate's bound is its two settles and a poll that never sees
     /// ready, each sample with its hold; that run spins within it.
     #[test]
     fn the_dc_iq_estimate_spins_within_its_bound() {
-        let (result, accesses, micros) = timed(
-            estimator(EstimatorReady::Never, 0),
+        let run = timed(
+            never_ready(PbusScript::Idle(HostIdle::AtFirstRead)),
             |counter, registers, record| {
                 crate::calibration::estimator::dc_iq::<RomShortDelay, _>(
                     counter,
@@ -1533,16 +1537,17 @@ mod bounds {
                 )
             },
         );
-        assert_eq!(result, Err(PhyFault::EstimatorReady));
-        let samples = ready_reads(&accesses);
+        assert_eq!(run.result, Err(PhyFault::EstimatorReady));
+        let samples = run.ready_reads;
         assert_eq!(samples, u64::from(READINESS_SAMPLES));
         assert_eq!(
             DC_IQ_BOUND.as_micros(),
             2 * ENABLE_SETTLE_MICROS + samples * READINESS_HOLD_MICROS
         );
         assert!(
-            micros <= DC_IQ_BOUND.as_micros() + (samples + 2) * SAMPLE_PAST,
-            "{micros} µs"
+            run.micros <= DC_IQ_BOUND.as_micros() + (samples + 2) * SAMPLE_PAST,
+            "{} µs",
+            run.micros
         );
     }
 
@@ -1550,8 +1555,8 @@ mod bounds {
     /// sees ready; that run spins within it.
     #[test]
     fn the_signal_power_spins_within_its_bound() {
-        let (result, accesses, micros) = timed(
-            estimator(EstimatorReady::Never, 0),
+        let run = timed(
+            never_ready(PbusScript::Idle(HostIdle::AtFirstRead)),
             |counter, registers, record| {
                 crate::rx::signal_power::signal_power::<RomShortDelay, _>(
                     counter,
@@ -1562,15 +1567,19 @@ mod bounds {
                 )
             },
         );
-        assert_eq!(result, Err(PhyFault::EstimatorReady));
-        let samples = ready_reads(&accesses);
+        assert_eq!(run.result, Err(PhyFault::EstimatorReady));
+        let samples = run.ready_reads;
         assert_eq!(samples, u64::from(READINESS_SAMPLES));
         let bound = crate::rx::signal_power::SIGNAL_POWER_BOUND.as_micros();
         assert_eq!(
             bound,
             3 * ENABLE_SETTLE_MICROS + samples * READINESS_HOLD_MICROS
         );
-        assert!(micros <= bound + (samples + 3) * SAMPLE_PAST, "{micros} µs");
+        assert!(
+            run.micros <= bound + (samples + 3) * SAMPLE_PAST,
+            "{} µs",
+            run.micros
+        );
     }
 
     /// The saturation's bound is its eleven force tests at their longest
@@ -1578,15 +1587,7 @@ mod bounds {
     /// read spins within it, and a force test that never ends ends it.
     #[test]
     fn the_rx_saturation_spins_within_its_bound() {
-        let longest = EstimatorAnswers {
-            rest: PbusAnswers::Idle(HostIdle::AfterEachCommand(
-                oer_portable_time::Duration::from_micros(
-                    crate::executor::wait::poll::OBSERVATION_MICROS + 1,
-                ),
-            )),
-            ..estimator(EstimatorReady::Never, 0)
-        };
-        let (result, accesses, micros) = timed(longest, |counter, registers, record| {
+        let run = timed(never_ready(longest()), |counter, registers, record| {
             crate::rx::saturation::rx_saturation::<RomShortDelay, _>(
                 counter,
                 registers,
@@ -1595,28 +1596,33 @@ mod bounds {
                 WaitSite::RxSaturation,
             )
         });
-        assert!(result.is_ok(), "{result:?}");
-        let forces = force_tests(&accesses);
+        assert!(run.result.is_ok(), "{:?}", run.result);
+        let forces = run.force_tests;
         assert_eq!(forces, 11);
         let bound = crate::rx::saturation::RX_SATURATION_BOUND.as_micros();
         assert_eq!(bound, forces * FORCE_TEST_BOUND.as_micros() + 5);
-        assert!(micros <= bound + (forces + 1) * SAMPLE_PAST, "{micros} µs");
-        let out = EstimatorAnswers {
-            rest: PbusAnswers::Idle(HostIdle::NeverAfterCommand),
-            ..estimator(EstimatorReady::Never, 0)
-        };
-        let ((result, last), _, _) = timed(out, |counter, registers, record| {
-            let result = crate::rx::saturation::rx_saturation::<RomShortDelay, _>(
-                counter,
-                registers,
-                0,
-                record,
-                WaitSite::RxSaturation,
-            );
-            (result, record.last().map(|last| last.site))
-        });
-        assert_eq!(result, Err(PhyFault::Pbus));
-        assert_eq!(last, Some(WaitSite::RxSaturation));
+        assert!(
+            run.micros <= bound + (forces + 1) * SAMPLE_PAST,
+            "{} µs",
+            run.micros
+        );
+        let out = timed(
+            never_ready(PbusScript::Idle(HostIdle::NeverAfterCommand)),
+            |counter, registers, record| {
+                let result = crate::rx::saturation::rx_saturation::<RomShortDelay, _>(
+                    counter,
+                    registers,
+                    0,
+                    record,
+                    WaitSite::RxSaturation,
+                );
+                (result, record.last().map(|last| last.site))
+            },
+        );
+        assert_eq!(
+            out.result,
+            (Err(PhyFault::Pbus), Some(WaitSite::RxSaturation))
+        );
     }
 
     /// The RX DC offset's bound is its set-up's four force tests and, for
@@ -1627,37 +1633,36 @@ mod bounds {
     #[test]
     fn the_rx_dc_offset_spins_within_its_bound() {
         // An offset far outside every threshold: no round converges.
-        let longest = EstimatorAnswers {
-            rest: PbusAnswers::Idle(HostIdle::AfterEachCommand(
-                oer_portable_time::Duration::from_micros(
-                    crate::executor::wait::poll::OBSERVATION_MICROS + 1,
-                ),
-            )),
-            dc: [0x3fff_0000, -0x3fff_0000, 0x7fff_ffff],
-            ..estimator(EstimatorReady::After(0), 0)
+        let far = EstimatorScript {
+            accumulators: Accumulators::Constant([0x3fff_0000, -0x3fff_0000, 0x7fff_ffff]),
+            ..script(Readiness::After(0), 0)
         };
-        let (result, accesses, micros) = timed(longest, |counter, registers, record| {
-            crate::rx::dc_offset::rx_dco::<RomShortDelay, _>(
-                counter,
-                registers,
-                [0x0100_0100; 2],
-                record,
-                WaitSite::RxDcOffset,
-            )
-        });
-        let outcome = result.expect("the calibration ends");
+        let run = timed(
+            devices_with(Pbus::new(longest()), far),
+            |counter, registers, record| {
+                crate::rx::dc_offset::rx_dco::<RomShortDelay, _>(
+                    counter,
+                    registers,
+                    [0x0100_0100; 2],
+                    record,
+                    WaitSite::RxDcOffset,
+                )
+            },
+        );
+        let outcome = run.result.expect("the calibration ends");
         assert!(!outcome.converged);
         let rounds = u64::from(outcome.iterations);
         assert_eq!(rounds, 12);
-        let forces = force_tests(&accesses);
+        let forces = run.force_tests;
         assert_eq!(forces, 4 + 2 * rounds);
         assert_eq!(
             crate::rx::dc_offset::RX_DCO_BOUND.as_micros(),
             forces * FORCE_TEST_BOUND.as_micros() + rounds * (10 + DC_IQ_BOUND.as_micros())
         );
         assert!(
-            micros <= crate::rx::dc_offset::RX_DCO_BOUND.as_micros(),
-            "{micros} µs"
+            run.micros <= crate::rx::dc_offset::RX_DCO_BOUND.as_micros(),
+            "{} µs",
+            run.micros
         );
     }
 }

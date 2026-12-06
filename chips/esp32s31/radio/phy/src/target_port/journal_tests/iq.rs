@@ -1098,6 +1098,35 @@ fn every_fault_of_the_root_takes_its_levels_down() {
     );
     assert_eq!(result.map(|_| ()), Err(PhyFault::EstimatorReady));
     assert_eq!(record, never_ready(WaitSite::RxDcOffset));
+    // The set-up's loopback alone refused: its first command's completion
+    // runs out (the ordinal names the transaction whose completion runs
+    // out), the take-down's loopback ends; the record keeps the loopback
+    // field's site, the set-up's.
+    let (result, record) = rooted(
+        || {
+            let mut devices = clean();
+            devices.analog = AnalogMaster::new(
+                HostScript::BusyAfter {
+                    commands: std::vec![frequency + 1].leak(),
+                    // Past the completion's window (from 22 µs on), and
+                    // over within the take-down's first command's wait for
+                    // idle (up to 42 µs).
+                    busy: oer_portable_time::Duration::from_micros(30),
+                },
+                CountedSpace::new(synthesizer as fn(Address, u32) -> Option<u8>),
+            );
+            devices
+        },
+        root_parameters([0; 4]),
+        0xd3,
+        ONE_PASS,
+        true,
+    );
+    assert!(result.is_err());
+    assert_eq!(
+        (record.count(), record.last().map(|last| last.site)),
+        (1, Some(WaitSite::TxIqField))
+    );
     // The take-down goes on past every fault and the first answers: the
     // loopback's last analog command stuck, and every transmit path's
     // force after it, answer the loopback's fault, not a force's.

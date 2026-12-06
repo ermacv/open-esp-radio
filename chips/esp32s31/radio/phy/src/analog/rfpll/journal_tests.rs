@@ -4,14 +4,17 @@
 //! at each command, read from the journal and the record.
 
 use core::cell::Cell;
+use oer_chips_esp32s31_hal::peripherals::analog_bus::model::{
+    Command, OnTheBus, ReadWrite, bus_view,
+};
 use oer_chips_esp32s31_hal::radio::phy::{
     devices::{
         AnalogAsWritten, AnalogMaster, AnalogSpace, FrequencyReadiness, FrequencySynthesizer,
         HostScript, PbusScript, PhyDevices, WifiBaseband,
     },
-    registers::journal::{AnalogCommand, HostIdle, RadioMemories, with_hardware},
+    registers::journal::{HostIdle, RadioMemories, with_hardware},
 };
-use oer_tools_test_journal::{Access, AsWritten, JournalLog};
+use oer_tools_test_journal::{Access, AsWritten, Entry, JournalLog};
 use std::{collections::BTreeMap, vec::Vec};
 
 use super::{
@@ -213,8 +216,8 @@ impl<S: AnalogSpace> Direct<S> {
         self.log.accesses()
     }
 
-    fn commands(&self) -> Vec<AnalogCommand> {
-        AnalogCommand::of(&self.accesses())
+    fn commands(&self) -> Vec<Command> {
+        bus_commands(&self.accesses())
     }
 
     /// The capacitor codes the run programmed, in order.
@@ -229,14 +232,35 @@ impl<S: AnalogSpace> Direct<S> {
     }
 }
 
+/// The bus's commands of `accesses`, in their order, as the bus's view
+/// reads them.
+pub(crate) fn bus_commands(accesses: &[Access]) -> Vec<Command> {
+    let entries: Vec<Entry<()>> = accesses.iter().copied().map(Entry::Access).collect();
+    bus_view(&entries)
+        .into_iter()
+        .filter_map(|(_, entry)| match entry {
+            Entry::Mark(OnTheBus::Command(command)) => Some(command),
+            Entry::Mark(OnTheBus::Mark(())) | Entry::Access(_) => None,
+        })
+        .collect()
+}
+
+/// The byte a write command carries; none for a read.
+fn written(command: Command) -> Option<u8> {
+    match command.direction {
+        ReadWrite::Write => Some(command.byte),
+        ReadWrite::Read => None,
+    }
+}
+
 /// The capacitor codes `commands` programmed, in order: each low byte's
 /// write and the ninth bit's write that follows it.
-pub(crate) fn programmed(commands: &[AnalogCommand]) -> Vec<u16> {
+pub(crate) fn programmed(commands: &[Command]) -> Vec<u16> {
     use analog_i2c::rfpll::{capacitor_high::CAPACITOR_HIGH, capacitor_low};
     let mut low = None;
     let mut codes = Vec::new();
     for command in commands {
-        match (command.written, low) {
+        match (written(*command), low) {
             (Some(byte), _) if command.address == capacitor_low::ADDRESS => low = Some(byte),
             (Some(byte), Some(first)) if command.address == CAPACITOR_HIGH.address() => {
                 codes.push(u16::from_le_bytes([first, CAPACITOR_HIGH.extract(byte)]));
@@ -250,11 +274,12 @@ pub(crate) fn programmed(commands: &[AnalogCommand]) -> Vec<u16> {
 
 /// The reads of the lock status' byte in `commands`: a direct run's lock
 /// reads and its read of the calibrated capacitor's ninth bit.
-pub(crate) fn status_byte_reads(commands: &[AnalogCommand]) -> usize {
+pub(crate) fn status_byte_reads(commands: &[Command]) -> usize {
     commands
         .iter()
         .filter(|command| {
-            command.written.is_none() && command.address == analog_i2c::rfpll::lock_status::ADDRESS
+            written(**command).is_none()
+                && command.address == analog_i2c::rfpll::lock_status::ADDRESS
         })
         .count()
 }
@@ -273,7 +298,7 @@ pub(crate) const COMMAND_LONGEST: u64 = 2 * crate::executor::wait::poll::OBSERVA
 /// settle a lock read, a capacitor settle a programmed code, a command's
 /// two waits a command.
 pub(crate) fn longest_waits(accesses: &[Access], runs: usize) -> u64 {
-    let commands = AnalogCommand::of(accesses);
+    let commands = bus_commands(accesses);
     let locks = status_byte_reads(&commands).saturating_sub(runs) as u64;
     locks * LOCK_SETTLE_LONGEST
         + programmed(&commands).len() as u64 * CAP_SETTLE_LONGEST
@@ -417,7 +442,7 @@ fn the_upward_search_ends_at_the_nine_bit_bound_and_its_writes_keep_the_neighbou
     let mut after_low = false;
     let mut checked = 0;
     for command in run.commands() {
-        let Some(byte) = command.written else {
+        let Some(byte) = written(command) else {
             continue;
         };
         if command.address == analog_i2c::rfpll::capacitor_low::ADDRESS {
@@ -578,7 +603,7 @@ fn the_table_frequency_polls_its_ready_samples_and_records_a_frequency_not_ready
             );
         }
         // The table's switch runs no analog command.
-        assert!(AnalogCommand::of(&accesses).is_empty(), "{ready:?}");
+        assert!(bus_commands(&accesses).is_empty(), "{ready:?}");
         // The switch's two settles and a settle between each two samples,
         // each past its limit by its last sample.
         assert!(

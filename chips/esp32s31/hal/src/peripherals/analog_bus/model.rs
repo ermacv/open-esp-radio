@@ -20,9 +20,12 @@
 use alloc::{collections::BTreeMap, vec::Vec};
 use core::cell::Cell;
 
+/// A [`Command`]'s direction, the PAC's name, for the readers of the
+/// bus's view.
+pub use oer_chips_esp32s31_pac::i2c_ana_mst::dictionaries::ReadWrite;
 use oer_chips_esp32s31_pac::{
     analog_i2c::{Address, Host},
-    i2c_ana_mst::{I2cAnaMst, dictionaries::ReadWrite, i2c0_ctrl, i2c1_ctrl},
+    i2c_ana_mst::{I2cAnaMst, i2c0_ctrl, i2c1_ctrl},
     instances,
 };
 use oer_tools_test_journal::{Access, Answers, Direction, Entry, Read, Region, Width, Write};
