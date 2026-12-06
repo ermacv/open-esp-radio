@@ -1,5 +1,5 @@
-//! The vendor's side: its function run by the evaluator over the ROM, its
-//! device accesses on the journal over the same models as ours.
+//! A function run by the evaluator over an image, its device accesses on a
+//! journal over the caller's models.
 //!
 //! - A load or store at an address a journal memory holds is that
 //!   memory's access, a word or a byte; a half-word is refused (the
@@ -7,10 +7,11 @@
 //! - A load the machine names a repeat that changed nothing is a sample of
 //!   a wait: it moves the run's time one microsecond before it reads, and
 //!   is marked [`Mark::Repeat`] (`tasks/603`, "Q2 narrowed").
-//! - A call to `ets_delay_us(n)` is taken: it is marked [`Mark::Delay`] and
-//!   moves the run's time n microseconds. Its own code reads the CPU's
-//!   counter, which is no instruction of the set.
-//! - Every other call runs as the ROM's code.
+//! - A call to the hold the caller names, `a0` = n, is taken: it is marked
+//!   [`Mark::Hold`] and moves the run's time n microseconds. Its own code
+//!   may read what no instruction of the set reads, such as the CPU's
+//!   counter.
+//! - Every other call runs as the image's code.
 
 use oer_portable_mmio::hook::Hook;
 use oer_tools_analysis_riscv_execute::{
@@ -18,7 +19,7 @@ use oer_tools_analysis_riscv_execute::{
 };
 use oer_tools_test_journal::{Answers, JournalLog};
 
-use crate::{planes::Mark, rom::Rom};
+use crate::{image::Image, planes::Mark};
 
 #[cfg(test)]
 mod tests;
@@ -80,11 +81,11 @@ pub enum Ended {
     Unmade,
 }
 
-/// The vendor's bus onto a journal.
-struct VendorBus<'l, A: Answers> {
+/// The run's bus onto a journal.
+struct JournalBus<'l, A: Answers> {
     log: &'l JournalLog<A, Mark>,
-    /// `ets_delay_us`'s first address.
-    delay: Option<u32>,
+    /// The first address of the function whose calls are holds.
+    hold: Option<u32>,
     /// The entries the run made.
     entries: usize,
     /// The address each run of entries was made from, with the index of
@@ -92,12 +93,12 @@ struct VendorBus<'l, A: Answers> {
     labels: Vec<(usize, u32)>,
 }
 
-impl<'l, A: Answers> VendorBus<'l, A> {
-    /// The bus onto `log`, taking each call to `delay` as `ets_delay_us`.
-    const fn new(log: &'l JournalLog<A, Mark>, delay: Option<u32>) -> Self {
+impl<'l, A: Answers> JournalBus<'l, A> {
+    /// The bus onto `log`, taking each call to `hold` as a hold.
+    const fn new(log: &'l JournalLog<A, Mark>, hold: Option<u32>) -> Self {
         Self {
             log,
-            delay,
+            hold,
             entries: 0,
             labels: Vec::new(),
         }
@@ -116,7 +117,7 @@ impl<'l, A: Answers> VendorBus<'l, A> {
     }
 }
 
-impl<A: Answers> Bus for VendorBus<'_, A> {
+impl<A: Answers> Bus for JournalBus<'_, A> {
     fn load(&mut self, address: u32, width: Width, pc: u32, repeat: Repeat) -> Loaded {
         let Some((memory, offset)) = usize::try_from(address)
             .ok()
@@ -160,7 +161,7 @@ impl<A: Answers> Bus for VendorBus<'_, A> {
     }
 
     fn call(&mut self, target: u32, registers: &mut Registers) -> Called {
-        if Some(target) != self.delay {
+        if Some(target) != self.hold {
             return Called::NotTaken;
         }
         let Some(micros) = registers.get(Reg::A0) else {
@@ -170,29 +171,31 @@ impl<A: Answers> Bus for VendorBus<'_, A> {
         if let Some(caller) = registers.get(Reg::RA) {
             self.label(caller.wrapping_sub(2));
         }
-        self.mark(Mark::Delay(micros));
+        self.mark(Mark::Hold(micros));
         self.log.time().advance(micros);
         Called::Taken
     }
 }
 
-/// What the vendor's run left: how it ended and the address each run of
-/// its entries was made from, with the index of the entry it begins at.
+/// What a run left: how it ended and the address each run of its entries
+/// was made from, with the index of the entry it begins at.
 pub struct Run {
     pub ended: Ended,
     pub labels: Vec<(usize, u32)>,
 }
 
-/// Run the function at `entry` of `rom` with `arguments` in its argument
-/// registers on `log`, whose memories the caller placed as our side's.
+/// Run the function at `entry` of `image` with `arguments` in its
+/// argument registers on `log`, whose memories the caller placed; each
+/// call to `hold` is taken as a hold of `a0` microseconds.
 pub fn run<A: Answers>(
-    rom: &Rom,
+    image: &Image,
     entry: u32,
     arguments: &[(Reg, u32)],
+    hold: Option<u32>,
     log: &JournalLog<A, Mark>,
 ) -> Run {
-    let mut bus = VendorBus::new(log, rom.function("ets_delay_us"));
-    let Ok(mut machine) = Machine::new(rom.memory.clone(), entry, SENTINEL, RUNS) else {
+    let mut bus = JournalBus::new(log, hold);
+    let Ok(mut machine) = Machine::new(image.memory.clone(), entry, SENTINEL, RUNS) else {
         return Run {
             ended: Ended::Unmade,
             labels: bus.labels,
@@ -200,7 +203,7 @@ pub fn run<A: Answers>(
     };
     for register in SAVED {
         let value = if register == Reg::SP {
-            rom.stack_top
+            image.stack_top
         } else {
             saved_value(register)
         };
@@ -215,7 +218,7 @@ pub fn run<A: Answers>(
                 .iter()
                 .filter_map(|&register| {
                     let given = if register == Reg::SP {
-                        rom.stack_top
+                        image.stack_top
                     } else {
                         saved_value(register)
                     };

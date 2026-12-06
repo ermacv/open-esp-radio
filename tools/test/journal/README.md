@@ -15,7 +15,7 @@ the journal records, answers and compares.
   or parts stand over one. A model knows a block by its region, never by
   its name. `JournalLog::block_at` gives the memory that holds an address,
   with the address's offset in it, for a reader that reaches the memories
-  by address (a machine's bus: `tools/analysis/vendor-run`).
+  by address (a machine's bus: `tools/analysis/journal-run`).
 - **The record.** Each access (region, byte offset, width, direction,
   value) in its order, and the test's marks among them
   (`JournalLog::mark`): a value of the test's own type, such as a settle

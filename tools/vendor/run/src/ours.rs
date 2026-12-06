@@ -8,7 +8,7 @@ use oer_chips_esp32s31_radio_phy::executor::wait::{Polled, WaitTally, Waited};
 use oer_portable_settle::{SettleCounter, SettleLimit};
 use oer_tools_test_journal::{Answers, JournalLog};
 
-use crate::planes::Mark;
+use oer_tools_analysis_journal_run::planes::Mark;
 
 /// Our run's counter: it samples and advances the journal's time, and
 /// marks each settle the code begins and each poll that ends.

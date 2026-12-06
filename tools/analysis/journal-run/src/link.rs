@@ -2,11 +2,11 @@
 //! pinned toolchain's `rust-lld` and a script this tool writes).
 //!
 //! The library's outside names are the ROM's, by the ROM ELF's own symbol
-//! table, and the three it calls that neither holds ([`OUTSIDE`]), each at
-//! an address no segment holds: a call there is the bus's to take, or
-//! stops the run at the name. Its sections lie in the internal SRAM from
-//! the base the caller gives, and a section the script does not place
-//! fails the link.
+//! table, and those the caller gives that neither holds, each at an
+//! address no segment holds: a call there is the bus's to take, or stops
+//! the run at the name. Its sections lie from the base the caller gives,
+//! the input families the caller gives beside the toolchain's, and a
+//! section the script does not place fails the link.
 
 use std::{
     collections::BTreeMap,
@@ -16,13 +16,21 @@ use std::{
 
 use oer_tools_analysis_elf::{Elf, Symbol, SymbolKind};
 
-/// The names the library calls that neither it nor the ROM defines, each
-/// at an address no segment holds.
-pub const OUTSIDE: [(&str, u32); 3] = [
-    ("phy_printf", 0xfffe_0000),
-    ("sprintf", 0xfffe_0010),
-    ("rtc_clk_xtal_freq_get", 0xfffe_0020),
-];
+/// The input section families the script places beside the toolchain's,
+/// each as `name name.*`: into the code, and into the data.
+#[derive(Clone, Copy, Debug)]
+pub struct Families<'f> {
+    pub code: &'f [&'f str],
+    pub data: &'f [&'f str],
+}
+
+/// The input patterns of `families`, each after a space.
+fn patterns(families: &[&str]) -> String {
+    families
+        .iter()
+        .map(|family| format!(" {family} {family}.*"))
+        .collect()
+}
 
 /// Whether `name` can stand in a linker script unquoted.
 fn plain(name: &str) -> bool {
@@ -50,8 +58,9 @@ fn provided<'s>(symbols: impl Iterator<Item = Symbol<'s>>) -> impl Iterator<Item
 
 /// The script that links the library over the ROM's global `names` at
 /// `base`, kept alive by `entry`: each name provided at its address, each
-/// of [`OUTSIDE`] provided, the library's code, constants and data placed
-/// from `base` in that order, and its notes and unwind tables discarded.
+/// of `outside` provided after them, the library's code, constants and
+/// data placed from `base` in that order (with `families` beside the
+/// toolchain's), and its notes and unwind tables discarded.
 ///
 /// # Errors
 ///
@@ -59,8 +68,10 @@ fn provided<'s>(symbols: impl Iterator<Item = Symbol<'s>>) -> impl Iterator<Item
 /// choice; a name a script cannot hold unquoted.
 pub fn script<'n>(
     names: impl Iterator<Item = (&'n str, u64)>,
+    outside: &[(&str, u32)],
     base: u32,
     entry: &str,
+    families: Families<'_>,
 ) -> Result<String, LinkError> {
     let mut out = String::from(
         "/* Written by cargo vendor-run: the pinned library over the pinned ROM. */\n",
@@ -83,15 +94,17 @@ pub fn script<'n>(
             }
         }
     }
-    for (name, address) in OUTSIDE {
+    for &(name, address) in outside {
         out.push_str(&format!("PROVIDE({name} = {address:#010x});\n"));
     }
+    let code = patterns(families.code);
+    let data = patterns(families.data);
     out.push_str(&format!(
         "SECTIONS {{
   . = {base:#010x};
-  .text : {{ *(.text .text.* .iram1 .iram1.*) }}
+  .text : {{ *(.text .text.*{code}) }}
   .rodata : {{ *(.rodata .rodata.* .srodata .srodata.*) }}
-  .data : {{ *(.data .data.* .sdata .sdata.* .dram1 .dram1.*) }}
+  .data : {{ *(.data .data.* .sdata .sdata.*{data}) }}
   .bss : {{ *(.bss .bss.* .sbss .sbss.* COMMON) }}
   .symtab 0 : {{ *(.symtab) }}
   .strtab 0 : {{ *(.strtab) }}
@@ -231,6 +244,11 @@ mod tests {
         assert_eq!(names, ["kept_text", "kept_data"]);
     }
 
+    const NONE: Families<'static> = Families {
+        code: &[],
+        data: &[],
+    };
+
     #[test]
     fn each_global_is_provided_at_its_address_and_the_outside_names_after() {
         let script = script(
@@ -240,8 +258,14 @@ mod tests {
                 ("rom_phyFuns", 0x2f07_fc3c),
             ]
             .into_iter(),
+            &[
+                ("phy_printf", 0xfffe_0000),
+                ("sprintf", 0xfffe_0010),
+                ("rtc_clk_xtal_freq_get", 0xfffe_0020),
+            ],
             0x2f00_0000,
             "register_chipv7_phy",
+            NONE,
         )
         .unwrap();
         let provided: Vec<&str> = script
@@ -264,16 +288,43 @@ mod tests {
 
     #[test]
     fn a_global_at_two_addresses_or_one_a_script_cannot_hold_refuses_the_link() {
-        let two = script([("f", 0x10), ("g", 0x20), ("f", 0x14)].into_iter(), 0, "f");
+        let two = script(
+            [("f", 0x10), ("g", 0x20), ("f", 0x14)].into_iter(),
+            &[],
+            0,
+            "f",
+            NONE,
+        );
         assert!(matches!(
             two,
             Err(LinkError::TwoAddresses { name, first: 0x10, second: 0x14 }) if name == "f"
         ));
-        let unscriptable = script([("f", 0x10), (".Lanchor", 0x20)].into_iter(), 0, "f");
+        let unscriptable = script(
+            [("f", 0x10), (".Lanchor", 0x20)].into_iter(),
+            &[],
+            0,
+            "f",
+            NONE,
+        );
         assert!(matches!(
             unscriptable,
             Err(LinkError::Unscriptable(name)) if name == ".Lanchor"
         ));
+    }
+
+    #[test]
+    fn the_families_given_are_placed_beside_the_toolchain_s_and_none_is_none() {
+        let given = Families {
+            code: &[".iram1"],
+            data: &[".dram1"],
+        };
+        let with = script(core::iter::empty(), &[], 0, "f", given).unwrap();
+        assert!(with.contains("  .text : { *(.text .text.* .iram1 .iram1.*) }\n"));
+        assert!(with.contains("  .data : { *(.data .data.* .sdata .sdata.* .dram1 .dram1.*) }\n"));
+        let without = script(core::iter::empty(), &[], 0, "f", NONE).unwrap();
+        assert!(without.contains("  .text : { *(.text .text.*) }\n"));
+        assert!(without.contains("  .data : { *(.data .data.* .sdata .sdata.*) }\n"));
+        assert!(without.contains("  .bss : { *(.bss .bss.* .sbss .sbss.* COMMON) }\n"));
     }
 
     #[test]

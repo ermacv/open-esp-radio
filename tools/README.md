@@ -28,7 +28,8 @@ tools/
   hil/        link/ the host end of the HIL core, harness/ a scenario program's run,
               cli/ is `cargo hil` (scenarios: hil/scenarios/)
   vendor/     the ROM and library copies, lineage, provenance and the PHY archive audit; cli/ is
-              `cargo vendor-check`
+              `cargo vendor-check`, run/ is `cargo vendor-run` (a vendor's functions run
+              against our procedures)
 ```
 
 A program is one package: `main.rs` and its own modules. Code moves into a

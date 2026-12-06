@@ -1,12 +1,10 @@
 //! The verdict on values made by hand.
 
 use super::*;
-use crate::{
-    pbus_clear::CASES,
-    planes::{Mark, view},
-};
+use crate::pbus_clear::CASES;
 use oer_chips_esp32s31_radio_phy::record::PhyRecord;
 use oer_portable_mmio::HostTooSmall;
+use oer_tools_analysis_journal_run::planes::{Mark, view};
 use oer_tools_analysis_riscv_execute::{Attempt, Stop};
 use oer_tools_test_journal::{Access, Direction, Entry, Region, Width};
 
@@ -28,16 +26,16 @@ fn write(value: u32) -> Entry<Mark> {
     })
 }
 
-const fn returned() -> vendor::Ended {
-    vendor::Ended::Returned { steps: 10 }
+const fn returned() -> run::Ended {
+    run::Ended::Returned { steps: 10 }
 }
 
-fn compared(ours: &[Entry<Mark>], vendor: &[Entry<Mark>], ended: vendor::Ended) -> Compared {
+fn compared(ours: &[Entry<Mark>], vendor: &[Entry<Mark>], ended: run::Ended) -> Compared {
     Compared {
         case: CASES[0],
         ours: Ok((Ok(()), PhyRecord::Clean)),
         ours_view: view(ours),
-        vendor: vendor::Run {
+        vendor: run::Run {
             ended,
             labels: vec![(0, CODE)],
         },
@@ -57,7 +55,7 @@ fn ours_run() -> Vec<Entry<Mark>> {
 }
 
 fn vendor_run() -> Vec<Entry<Mark>> {
-    vec![write(1), Entry::Mark(Mark::Delay(1)), write(2)]
+    vec![write(1), Entry::Mark(Mark::Hold(1)), write(2)]
 }
 
 #[test]
@@ -70,7 +68,7 @@ fn both_planes_the_same_is_same() {
 
 #[test]
 fn the_access_plane_alone_differing_differs() {
-    let vendor = vec![write(1), Entry::Mark(Mark::Delay(1)), write(3)];
+    let vendor = vec![write(1), Entry::Mark(Mark::Hold(1)), write(3)];
     let (verdict, out) = judged(&compared(&ours_run(), &vendor, returned()));
     assert_eq!(verdict, Verdict::Differs, "{out}");
     assert!(out.contains("accesses differ at 1"), "{out}");
@@ -80,7 +78,7 @@ fn the_access_plane_alone_differing_differs() {
 
 #[test]
 fn the_time_plane_alone_differing_differs() {
-    let vendor = vec![write(1), Entry::Mark(Mark::Delay(2)), write(2)];
+    let vendor = vec![write(1), Entry::Mark(Mark::Hold(2)), write(2)];
     let (verdict, out) = judged(&compared(&ours_run(), &vendor, returned()));
     assert_eq!(verdict, Verdict::Differs, "{out}");
     assert!(out.contains("accesses same"), "{out}");
@@ -92,20 +90,20 @@ fn the_time_plane_alone_differing_differs() {
 
 #[test]
 fn a_side_not_run_to_its_end_is_stopped_whatever_its_planes() {
-    let stopped = vendor::Ended::Stopped {
+    let stopped = run::Ended::Stopped {
         pc: CODE,
         stop: Stop::ReadOnly { address: CODE },
         steps: 3,
     };
-    let clobbered = vendor::Ended::Clobbered {
+    let clobbered = run::Ended::Clobbered {
         steps: 10,
-        registers: vec![vendor::Clobbered {
+        registers: vec![run::Clobbered {
             register: oer_tools_analysis_riscv_execute::Reg::constant::<8>(),
             given: 0x5eed_0008,
             returned: Some(0),
         }],
     };
-    for ended in [stopped, clobbered, vendor::Ended::Unmade] {
+    for ended in [stopped, clobbered, run::Ended::Unmade] {
         let (verdict, out) = judged(&compared(&ours_run(), &vendor_run(), ended));
         assert_eq!(verdict, Verdict::Stopped, "{out}");
     }
@@ -119,19 +117,11 @@ fn a_side_not_run_to_its_end_is_stopped_whatever_its_planes() {
     assert!(out.contains("not run"), "{out}");
 }
 
-#[test]
-fn a_function_the_rom_does_not_name_is_its_address() {
-    let mut unnamed = compared(&ours_run(), &[write(1), write(3)], returned());
-    unnamed.vendor.labels = vec![(0, 0x4000_0200)];
-    let (_, out) = judged(&unnamed);
-    assert!(out.contains("in 0x40000200"), "{out}");
-}
-
 /// A registration's run that ended as `ended`, its last access made at
 /// CODE, with one delay.
-fn ran(ended: vendor::Ended) -> registration::Ran {
+fn ran(ended: run::Ended) -> registration::Ran {
     registration::Ran {
-        run: vendor::Run {
+        run: run::Run {
             ended,
             labels: vec![(0, CODE)],
         },
@@ -142,21 +132,21 @@ fn ran(ended: vendor::Ended) -> registration::Ran {
 }
 
 /// The registration's report of `ended` and how it ended.
-fn registered(ended: vendor::Ended) -> (String, Ending) {
+fn registered(ended: run::Ended) -> (String, Ending) {
     let mut out = String::new();
     let ending = registration(&mut out, &ran(ended), &one_function);
     (out, ending)
 }
 
-const fn stopped(stop: Stop) -> vendor::Ended {
-    vendor::Ended::Stopped {
+const fn stopped(stop: Stop) -> run::Ended {
+    run::Ended::Stopped {
         pc: CODE,
         stop,
         steps: 7,
     }
 }
 
-const fn unmapped(address: u32) -> vendor::Ended {
+const fn unmapped(address: u32) -> run::Ended {
     stopped(Stop::Unmapped {
         address,
         attempt: Attempt::Load,
@@ -172,9 +162,9 @@ fn each_ending_of_the_registration_is_its_own_and_printed_as_it_ended() {
         out,
         "  models 3 accesses on the journal, the last made in vendor_fn; delays [2] µs; 1 samples of a wait\n  ends   returned in 10 steps, sp and s0-s11 as given\n"
     );
-    let (out, ending) = registered(vendor::Ended::Clobbered {
+    let (out, ending) = registered(run::Ended::Clobbered {
         steps: 10,
-        registers: vec![vendor::Clobbered {
+        registers: vec![run::Clobbered {
             register: oer_tools_analysis_riscv_execute::Reg::constant::<8>(),
             given: 0x5eed_0008,
             returned: None,
@@ -186,14 +176,14 @@ fn each_ending_of_the_registration_is_its_own_and_printed_as_it_ended() {
     assert_eq!((ending, ending.code()), (Ending::Stopped, 0));
     assert!(out.ends_with("  ends   stopped at 0x40000100 in vendor_fn after 7 steps: Budget\n"));
     assert!(!out.contains("reads"));
-    let (out, ending) = registered(vendor::Ended::Unmade);
+    let (out, ending) = registered(run::Ended::Unmade);
     assert_eq!((ending, ending.code()), (Ending::Unmade, 2));
     assert!(out.ends_with("  ends   not run: the sentinel lies in a segment\n"));
 }
 
 #[test]
 fn a_stop_s_address_is_printed_as_what_owns_it() {
-    let reads = |ended: vendor::Ended| {
+    let reads = |ended: run::Ended| {
         let (out, ending) = registered(ended);
         assert_eq!(ending, Ending::Stopped);
         out.lines()

@@ -13,13 +13,13 @@
 //! yet" and is a sample of the wait. Which reads are samples comes from
 //! the code, never from the values:
 //!
-//! - ours: a settle the code begins ([`Mark::Settle`]) whose poll then ends
-//!   ([`Mark::Polled`]) bounds a wait, and the reads between them of the
-//!   word its first read reads are its samples; a settle no poll ends is a
-//!   hold;
-//! - the vendor's: a read the machine names a repeat of a load that changed
-//!   nothing ([`Mark::Repeat`]) is a sample of the wait its earlier read of
-//!   the same word began; `ets_delay_us(n)` is a hold ([`Mark::Delay`]).
+//! - a procedure run natively: a settle the code begins ([`Mark::Settle`])
+//!   whose poll then ends ([`Mark::Polled`]) bounds a wait, and the reads
+//!   between them of the word its first read reads are its samples; a
+//!   settle no poll ends is a hold;
+//! - a run on the machine: a read the machine names a repeat of a load that
+//!   changed nothing ([`Mark::Repeat`]) is a sample of the wait its earlier
+//!   read of the same word began; a taken call is a hold ([`Mark::Hold`]).
 
 use std::collections::BTreeMap;
 
@@ -28,17 +28,19 @@ use oer_tools_test_journal::{Access, Direction, Entry, Region};
 /// A mark a run makes beside its accesses.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Mark {
-    /// Ours: a settle begun, its limit in microseconds: a hold, or the
-    /// bound of the poll that ends next.
+    /// A procedure run natively, through its counter: a settle begun, its
+    /// limit in microseconds: a hold, or the bound of the poll that ends
+    /// next.
     Settle(u32),
-    /// Ours: the poll the last settle bounds ended after `reads` reads,
-    /// ready or not.
+    /// A procedure run natively, through its counter: the poll the last
+    /// settle bounds ended after `reads` reads, ready or not.
     Polled { reads: u32, ready: bool },
-    /// Ours: a timer's wait asked for these microseconds.
+    /// A procedure run natively, through its counter: a timer's wait asked
+    /// for these microseconds.
     Timer(u64),
-    /// The vendor's: `ets_delay_us` asked for these microseconds.
-    Delay(u32),
-    /// The vendor's: the next read repeats a load that changed nothing.
+    /// The machine: a taken call held for these microseconds.
+    Hold(u32),
+    /// The machine: the next read repeats a load that changed nothing.
     Repeat,
 }
 
@@ -98,9 +100,9 @@ pub fn view(entries: &[Entry<Mark>]) -> Vec<Viewed> {
     let mut at = 0;
     while let Some(entry) = entries.get(at) {
         at = match *entry {
-            Entry::Access(access) => vendor_access(entries, at, access, &mut viewed),
+            Entry::Access(access) => access_and_repeats(entries, at, access, &mut viewed),
             Entry::Mark(Mark::Settle(micros)) => settle(entries, at, micros, &mut viewed),
-            Entry::Mark(Mark::Delay(micros)) => {
+            Entry::Mark(Mark::Hold(micros)) => {
                 viewed.push(time(at, Time::Hold(u64::from(micros))));
                 at.saturating_add(1)
             }
@@ -144,9 +146,9 @@ const fn read_word(access: Access) -> Option<Word> {
     }
 }
 
-/// An access at `at`; a read that the vendor's repeats follow begins a wait
-/// without a bound, whose repeats are its samples. The index after it.
-fn vendor_access(
+/// An access at `at`; a read that the machine's repeats follow begins a
+/// wait without a bound, whose repeats are its samples. The index after it.
+fn access_and_repeats(
     entries: &[Entry<Mark>],
     at: usize,
     first: Access,
@@ -180,7 +182,7 @@ fn vendor_access(
     cursor
 }
 
-/// Our settle at `at` of `micros`: a wait when a poll ends before the next
+/// A settle at `at` of `micros`: a wait when a poll ends before the next
 /// mark, else a hold. The index after it.
 fn settle(entries: &[Entry<Mark>], at: usize, micros: u32, viewed: &mut Vec<Viewed>) -> usize {
     let start = at.saturating_add(1);
@@ -238,34 +240,34 @@ pub const fn of_accesses(viewed: &Viewed) -> bool {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Parting {
     pub index: usize,
-    pub ours: Option<Viewed>,
-    pub vendor: Option<Viewed>,
+    pub first: Option<Viewed>,
+    pub second: Option<Viewed>,
 }
 
-/// The first access at which `ours` and `vendor` part; none when they made
-/// the same accesses in the same order.
-pub fn first_parting(ours: &[Viewed], vendor: &[Viewed]) -> Option<Parting> {
-    let ours: Vec<Viewed> = ours
+/// The first access at which `first` and `second` part; none when they
+/// made the same accesses in the same order.
+pub fn first_parting(first: &[Viewed], second: &[Viewed]) -> Option<Parting> {
+    let first: Vec<Viewed> = first
         .iter()
         .filter(|viewed| of_accesses(viewed))
         .copied()
         .collect();
-    let vendor: Vec<Viewed> = vendor
+    let second: Vec<Viewed> = second
         .iter()
         .filter(|viewed| of_accesses(viewed))
         .copied()
         .collect();
-    let index = ours
+    let index = first
         .iter()
-        .zip(&vendor)
+        .zip(&second)
         .position(|(one, other)| one.entry != other.entry)
-        .unwrap_or(ours.len().min(vendor.len()));
+        .unwrap_or(first.len().min(second.len()));
     let parting = Parting {
         index,
-        ours: ours.get(index).copied(),
-        vendor: vendor.get(index).copied(),
+        first: first.get(index).copied(),
+        second: second.get(index).copied(),
     };
-    (parting.ours.is_some() || parting.vendor.is_some()).then_some(parting)
+    (parting.first.is_some() || parting.second.is_some()).then_some(parting)
 }
 
 /// The time plane by place: each entry under the number of accesses made
@@ -290,36 +292,36 @@ pub fn time_by_place(view: &[Viewed]) -> BTreeMap<usize, Vec<Viewed>> {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Place {
     pub after: usize,
-    pub ours: Vec<Viewed>,
-    pub vendor: Vec<Viewed>,
+    pub first: Vec<Viewed>,
+    pub second: Vec<Viewed>,
 }
 
 impl Place {
     /// Whether the two sides asked the same of time here: the entries
     /// compared, their samples not.
     pub fn same(&self) -> bool {
-        self.ours.len() == self.vendor.len()
+        self.first.len() == self.second.len()
             && self
-                .ours
+                .first
                 .iter()
-                .zip(&self.vendor)
+                .zip(&self.second)
                 .all(|(one, other)| one.entry == other.entry)
     }
 }
 
 /// Every place either side's time plane has an entry at, in order.
-pub fn time_places(ours: &[Viewed], vendor: &[Viewed]) -> Vec<Place> {
-    let mut ours = time_by_place(ours);
-    let mut vendor = time_by_place(vendor);
-    let mut after: Vec<usize> = ours.keys().chain(vendor.keys()).copied().collect();
+pub fn time_places(first: &[Viewed], second: &[Viewed]) -> Vec<Place> {
+    let mut first = time_by_place(first);
+    let mut second = time_by_place(second);
+    let mut after: Vec<usize> = first.keys().chain(second.keys()).copied().collect();
     after.sort_unstable();
     after.dedup();
     after
         .into_iter()
         .map(|after| Place {
             after,
-            ours: ours.remove(&after).unwrap_or_default(),
-            vendor: vendor.remove(&after).unwrap_or_default(),
+            first: first.remove(&after).unwrap_or_default(),
+            second: second.remove(&after).unwrap_or_default(),
         })
         .collect()
 }

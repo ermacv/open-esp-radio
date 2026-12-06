@@ -8,7 +8,7 @@ README or its crate documentation covers its API.
 
 | Root | Contents |
 | --- | --- |
-| `tools/` | Host libraries and programs, grouped by domain; see [tools](../tools/README.md). Of them only `tools/test/journal`, the register journal's test support, is a dependency of a product package: the HAL takes it, optionally, under its `test-support` feature, which only tests enable ([layer tests](../tools/test/layers/README.md#test-support)) |
+| `tools/` | Host libraries and programs, grouped by domain; see [tools](../tools/README.md). Of them only `tools/test/journal`, the register journal's test support, is a dependency of a product package: the HAL takes it, optionally, under its `test-support` feature, which only tests enable ([layer tests](../tools/test/layers/README.md#test-support)). `tools/analysis` is a general-purpose analyzer of binaries: it names no vendor and no chip, and depends only on itself, `portable/`, `tools/os/` and `tools/test/journal`, but its command line, which reads the pins; what is specific to a vendor lives in `tools/vendor/` |
 | `portable/` | Libraries bound to no chip, no vendor, no radio and no image: values and time, formats and records, the architecture's instructions and volatile access, memory and the hand-over |
 | `protocols/` | Radio and network formats, ports, cores, runtimes, host models and the HIL protocol and agent |
 | `chips/` | The hardware layers: `family/` what every chip of the family shares, `<chip>/` one chip's register model, PAC, HAL, PHY, drivers, compositions, bootstrap and application entry (`app`) |
@@ -24,8 +24,9 @@ folders. This inventory corresponds to `cargo metadata --no-deps`.
 
 ```text
 tools/analysis/{blobray-analysis, blobray-application, blobray-artifacts,
-    blobray-domain, cli, elf, function-identity, riscv-analysis,
-    riscv-decode, riscv-lift, riscv-model, riscv-program}/
+    blobray-domain, cli, elf, function-identity, journal-run,
+    riscv-analysis, riscv-decode, riscv-execute, riscv-lift, riscv-model,
+    riscv-program}/
 tools/chip/profile/
 tools/hil/{cli, harness, link}/
 tools/image/{build, bundle, checks, cli, esp-idf, large-values, linker,
@@ -38,7 +39,7 @@ tools/registers/{cli, contracts, generate, model}/
 tools/repository/{checkout, command-tree, toolchain}/
 tools/regulatory/generate/
 tools/test/{journal, layers, ui-cases}/
-tools/vendor/{cli, lineage, provenance}/
+tools/vendor/{cli, lineage, provenance, run}/
 portable/{aes-software, bounded, clock, cooperate, crypto, diagnostics, events,
     hand-over, hot, memory, mmio, receive-keeper, riscv, riscv-isa, settle,
     sync, time, time-virtual, trace, waker, wire}/

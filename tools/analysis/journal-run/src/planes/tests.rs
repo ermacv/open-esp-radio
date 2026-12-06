@@ -104,7 +104,7 @@ fn a_settle_no_poll_ends_is_a_hold_and_so_is_the_vendor_s_delay() {
         Entry::Mark(Mark::Settle(1)),
         write(0, 1),
         Entry::Mark(Mark::Settle(2)),
-        Entry::Mark(Mark::Delay(2)),
+        Entry::Mark(Mark::Hold(2)),
         Entry::Mark(Mark::Timer(50)),
     ];
     assert_eq!(
@@ -175,20 +175,20 @@ fn places_of_different_lengths_are_not_the_same() {
     let hold = |micros| time(0, Time::Hold(micros));
     let shorter = Place {
         after: 0,
-        ours: vec![hold(1)],
-        vendor: vec![hold(1), hold(2)],
+        first: vec![hold(1)],
+        second: vec![hold(1), hold(2)],
     };
     assert!(!shorter.same());
     let longer = Place {
         after: 0,
-        ours: vec![hold(1), hold(2)],
-        vendor: vec![hold(1)],
+        first: vec![hold(1), hold(2)],
+        second: vec![hold(1)],
     };
     assert!(!longer.same());
     let empty = Place {
         after: 0,
-        ours: Vec::new(),
-        vendor: vec![hold(1)],
+        first: Vec::new(),
+        second: vec![hold(1)],
     };
     assert!(!empty.same());
 }
@@ -251,18 +251,18 @@ fn the_access_plane_parts_at_its_first_difference_and_ignores_time() {
     let parting = first_parting(&ours, &vendor).expect("the last writes differ");
     assert_eq!(parting.index, 2);
     assert_eq!(
-        parting.ours.map(|viewed| viewed.entry),
+        parting.first.map(|viewed| viewed.entry),
         Some(accessed(write(4, 2)))
     );
     assert_eq!(
-        parting.vendor.map(|viewed| viewed.entry),
+        parting.second.map(|viewed| viewed.entry),
         Some(accessed(write(4, 3)))
     );
     assert_eq!(first_parting(&ours, &ours), None);
     // A side whose accesses end early parts where they ended.
     let shorter = first_parting(&ours, &ours[..1]).expect("more accesses");
-    assert_eq!((shorter.index, shorter.vendor), (1, None));
-    assert!(shorter.ours.is_some());
+    assert_eq!((shorter.index, shorter.second), (1, None));
+    assert!(shorter.first.is_some());
 }
 
 #[test]
@@ -285,9 +285,9 @@ fn the_time_plane_is_compared_at_each_place_and_a_wait_one_side_lacks_shifts_not
     let vendor = view(&[
         write(4, 1),
         read(8, 0),
-        Entry::Mark(Mark::Delay(2)),
+        Entry::Mark(Mark::Hold(2)),
         write(0, 1),
-        Entry::Mark(Mark::Delay(1)),
+        Entry::Mark(Mark::Hold(1)),
     ]);
     let places = time_places(&ours, &vendor);
     let wait = Planed::Time(Time::Wait {
@@ -299,14 +299,14 @@ fn the_time_plane_is_compared_at_each_place_and_a_wait_one_side_lacks_shifts_not
     assert_eq!(places.len(), 2);
     assert_eq!(places[0].after, 2);
     assert_eq!(
-        entries(&places[0].ours),
+        entries(&places[0].first),
         [wait, Planed::Time(Time::Hold(1))]
     );
-    assert_eq!(entries(&places[0].vendor), [Planed::Time(Time::Hold(2))]);
+    assert_eq!(entries(&places[0].second), [Planed::Time(Time::Hold(2))]);
     assert!(!places[0].same());
     assert_eq!(places[1].after, 3);
-    assert_eq!(entries(&places[1].ours), [Planed::Time(Time::Hold(2))]);
-    assert_eq!(entries(&places[1].vendor), [Planed::Time(Time::Hold(1))]);
+    assert_eq!(entries(&places[1].first), [Planed::Time(Time::Hold(2))]);
+    assert_eq!(entries(&places[1].second), [Planed::Time(Time::Hold(1))]);
     assert!(!places[1].same());
     // The same run on both sides is the same at every place, samples aside.
     assert!(time_places(&ours, &ours).iter().all(Place::same));

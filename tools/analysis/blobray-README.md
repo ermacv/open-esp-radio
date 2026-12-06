@@ -6,6 +6,9 @@ host tools call the same operations as a library. Inputs are given as bytes
 and identified by their SHA-256 content; nothing is imported, stored or
 published.
 
+Blobray, like all of `tools/analysis`, is a general-purpose analyzer of
+binaries: it names no vendor and no chip.
+
 Use Blobray when the missing information is in a captured binary: where a
 register is accessed, which calls reach it or what data a function consumes.
 Implementing the hardware operation belongs to PAC/HAL/PHY and the driver;
@@ -104,10 +107,11 @@ Unresolved addresses remain in the output and cannot identify a register bit.
 ## Two different choices
 
 - **Research method:** static analysis. An analysis is not an executed trace
-  or an equivalence proof. An executed run of a vendor procedure, beside
-  these analyses, is `cargo vendor-run`'s
-  ([`vendor-run`](vendor-run/README.md)): the vendor's bytes run on the
-  evaluator over our device models and compared with our procedure.
+  or an equivalence proof. An executed run, beside these analyses, is
+  [`journal-run`](journal-run/README.md)'s: a function's bytes run on the
+  evaluator over device models onto a journal, and two journals compared;
+  `cargo vendor-run` ([`tools/vendor/run`](../vendor/run/README.md)) runs
+  a vendor's functions so against our procedures.
 - **Output format:** `--format human` or `--format json`; this changes presentation,
   not the research method.
 
