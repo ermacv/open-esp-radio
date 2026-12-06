@@ -899,25 +899,45 @@ fn captured_dispatch(
     let Some(AbstractValue::Expression { id }) = address else {
         return Ok(None);
     };
-    let Some((
-        _,
-        Expression::Integer {
-            op: IntegerOp::Add,
-            left,
-            right,
-        },
-    )) = symbols.records.get(*id as usize)
-    else {
-        return Ok(None);
-    };
-    for (base, scaled) in [(left, right), (right, left)] {
-        control.checkpoint(1)?;
-        if !matches!(
-            base,
+    let is_base = |value: &AbstractValue| {
+        matches!(
+            value,
             AbstractValue::Constant { .. }
                 | AbstractValue::ImageAddress { .. }
                 | AbstractValue::Symbol { .. }
-        ) {
+        )
+    };
+    let (left, right) = match symbols.records.get(*id as usize) {
+        Some((
+            _,
+            Expression::Integer {
+                op: IntegerOp::Add,
+                left,
+                right,
+            },
+        )) => (left, right),
+        // Zba `shNadd`: the index is the shifted left operand, the base the
+        // right, as `table_dispatch` reads the same instruction on its chain.
+        Some((
+            _,
+            Expression::Integer {
+                op: op @ (IntegerOp::ShiftAdd1 | IntegerOp::ShiftAdd2 | IntegerOp::ShiftAdd3),
+                left: index,
+                right: base,
+            },
+        )) => {
+            let scale = match op {
+                IntegerOp::ShiftAdd1 => 1,
+                IntegerOp::ShiftAdd2 => 2,
+                _ => 3,
+            };
+            return Ok(is_base(base).then(|| (base.clone(), index.clone(), scale, displacement)));
+        }
+        _ => return Ok(None),
+    };
+    for (base, scaled) in [(left, right), (right, left)] {
+        control.checkpoint(1)?;
+        if !is_base(base) {
             continue;
         }
         let AbstractValue::Expression { id } = scaled else {
@@ -3632,6 +3652,80 @@ mod tests {
         let mut unknown_base = ops;
         unknown_base[1] = SemanticOp::Opaque { dest: 12 };
         assert!(dispatch_records_with_edges(&[(4, 6)], jump, unknown_base).is_empty());
+    }
+
+    #[test]
+    fn a_captured_shift_add_address_survives_a_merge() {
+        // `sh2add` forms the indexed address before the merge, as Zba code
+        // hoists it out of a loop; the load reads the captured expression.
+        let jump = InstructionFlow::Indirect {
+            base: 15,
+            offset: 0,
+            link: false,
+        };
+        let ops = |base: SemanticOp| {
+            vec![
+                SemanticOp::Memory {
+                    kind: MemoryKind::Load,
+                    base: 10,
+                    displacement: 0,
+                    width: 1,
+                    dest: Some(11),
+                    source: None,
+                    swap: false,
+                    signed: false,
+                },
+                base,
+                SemanticOp::Integer {
+                    op: IntegerOp::ShiftAdd2,
+                    dest: 13,
+                    left: Operand::Register(11),
+                    right: Operand::Register(12),
+                },
+                SemanticOp::None,
+                SemanticOp::None,
+                SemanticOp::None,
+                SemanticOp::Memory {
+                    kind: MemoryKind::Load,
+                    base: 13,
+                    displacement: 0,
+                    width: 4,
+                    dest: Some(15),
+                    source: None,
+                    swap: false,
+                    signed: false,
+                },
+                SemanticOp::None,
+            ]
+        };
+        let records = dispatch_records_with_edges(&[(4, 6)], jump, ops(set(12, 0x5000)));
+        assert!(matches!(
+            &records[..],
+            [FunctionRecord::Dispatch {
+                base: AbstractValue::Constant { value: 0x5000 },
+                index: AbstractValue::Expression { .. },
+                scale: 2,
+                displacement: 0,
+                ..
+            }]
+        ));
+        // The index is the left operand only: a table address in the
+        // shifted operand names no table.
+        let swapped = {
+            let mut swapped = ops(set(12, 0x5000));
+            swapped[2] = SemanticOp::Integer {
+                op: IntegerOp::ShiftAdd2,
+                dest: 13,
+                left: Operand::Register(12),
+                right: Operand::Register(11),
+            };
+            swapped
+        };
+        assert!(dispatch_records_with_edges(&[(4, 6)], jump, swapped).is_empty());
+        assert!(
+            dispatch_records_with_edges(&[(4, 6)], jump, ops(SemanticOp::Opaque { dest: 12 }))
+                .is_empty()
+        );
     }
 
     #[test]
