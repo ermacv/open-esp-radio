@@ -65,8 +65,6 @@ mod resources;
 pub use resources::*;
 mod tables;
 pub use tables::*;
-mod resolutions;
-pub use resolutions::*;
 mod calls;
 pub use calls::*;
 mod semantics;
