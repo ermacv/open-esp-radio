@@ -967,24 +967,29 @@ async fn vendor_pass(
     Ok(outcome)
 }
 
+/// The program's pass, as it ran.
+type OurPass = Ran<
+    Result<
+        crate::tracking::parameters::PhyParamTrackingOutcome,
+        crate::target_port::TargetPhyParamTrackingError,
+    >,
+>;
+
+/// The vendor order's pass, as it ran: a failure names its child.
+type VendorPass = Ran<Result<crate::tracking::parameters::PhyParamTrackingOutcome, Child>>;
+
 /// The program's pass and the vendor order's over `make`'s models, from a
 /// state `prepare` set, under `policy`: the journals' difference, both
 /// answers, both states' results and grants' edges, and the bus's
 /// commands before each child of the vendor order.
-#[allow(clippy::type_complexity)]
 fn compared_pass(
     make: impl Fn() -> PhyDevices<AsWritten>,
     prepare: fn(&mut PhyState),
     policy: crate::tracking::parameters::PhyParamTrackingPolicy,
 ) -> (
     Difference,
-    Ran<
-        Result<
-            crate::tracking::parameters::PhyParamTrackingOutcome,
-            crate::target_port::TargetPhyParamTrackingError,
-        >,
-    >,
-    Ran<Result<crate::tracking::parameters::PhyParamTrackingOutcome, Child>>,
+    OurPass,
+    VendorPass,
     std::vec::Vec<(Child, usize)>,
 ) {
     let mut ours = None;
