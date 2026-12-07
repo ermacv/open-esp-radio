@@ -259,6 +259,15 @@ fn the_derived_entries_take_their_inputs_the_filters_saturated() {
             0x01, 0x02, 0x02, 0x03, 0x03, 0x02, 0x02, 0x03, 0x03, 0x06, 0x06, 0x02, 0x00, 0x01,
             0x01, 0x22, 0x22, 0x62, 0x22,
         ]
+    ); // ED above 0x3e: both filters held at 0x3c.
+    assert_eq!(
+        derived_bytes(super::commands::PhyI2cCommandMemoryInputs::new(
+            0x11, 0x22, 0x33, 0x40, 0x55, 0x66
+        )),
+        [
+            0x11, 0x22, 0x22, 0x33, 0x33, 0x22, 0x22, 0x33, 0x33, 0x3c, 0x3c, 0x3c, 0x40, 0x57,
+            0x57, 0x66, 0x66, 0x66, 0x66,
+        ]
     );
 }
 
@@ -585,5 +594,34 @@ fn each_bluetooth_power_register_is_its_vendor_byte() {
         ),
     ] {
         assert_eq!(register.address(), address);
+    }
+}
+
+#[test]
+fn the_filter_bytes_of_the_dcap_operation_are_held_within_2_and_0x3c() {
+    // SOURCE: BLOB_LIBPHY_PHY_I2C: high ED + 6, low ED - 2, each within
+    // 2..=0x3c; ED 0 holds the low at 2, ED 0x40 both at 0x3c.
+    use super::analog_i2c::bbtop;
+    for (ed, high, low) in [(0x00, 0x06, 0x02), (0x40, 0x3c, 0x3c)] {
+        let operation = super::commands::PhyI2cConfigurationOperation::FilterDcap(
+            super::commands::PhyFilterDcapInputs::new(0x21, 0x43, ed, 0x30, 0x26),
+        );
+        let first: Vec<_> = (0..4)
+            .map(|index| match operation.command(index) {
+                Some(super::commands::RoutedCommand::Write(byte, value)) => {
+                    Some((byte.address(), value))
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            first,
+            [
+                Some((bbtop::byte_14_opaque::ADDRESS, high)),
+                Some((bbtop::byte_15_opaque::ADDRESS, high)),
+                Some((bbtop::byte_16_opaque::ADDRESS, low)),
+                Some((bbtop::byte_17_opaque::ADDRESS, ed)),
+            ]
+        );
     }
 }

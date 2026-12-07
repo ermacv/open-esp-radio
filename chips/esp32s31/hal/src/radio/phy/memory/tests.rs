@@ -250,6 +250,50 @@ fn each_packed_field_keeps_its_width_with_every_input_bit_set() {
 }
 
 #[test]
+fn each_packed_field_alone_lands_in_its_own_bits() {
+    // SOURCE: ROM_REV0_PHY_WRITE_GAIN_MEM: the fields overlap in the
+    // words, so each input is set alone to see its own mask and shift.
+    use super::PhyGainMemoryEntry as Entry;
+    let none = [0; 4];
+    let cases = [
+        (
+            Entry::generated_receive(1, [0; 2], [0; 2], 0, u32::MAX, 0, 0),
+            [0, 0x07fe_0000, 0xfc],
+        ),
+        (
+            Entry::generated_receive(1, [0; 2], [0; 2], u16::MAX, 0, 0, 0),
+            [0x1fff, 0, 0],
+        ),
+        (
+            Entry::transmit(1, 0, 0, 0, none, 0),
+            [0, 0x1000_0000, 0x7f80],
+        ),
+        (
+            Entry::transmit(1, u16::MAX, 0, 0, none, 0),
+            [0, 0x9000_0000, 0x7f9f],
+        ),
+        (
+            Entry::transmit(1, 0, u16::MAX, 0, none, 0),
+            [0, 0x13fe_0000, 0x7f80],
+        ),
+        (
+            Entry::transmit(1, 0, 0, 0, [0, u16::MAX, 0, 0], 0),
+            [0x8000_0000, 0x1000_7fff, 0x7f80],
+        ),
+        (
+            Entry::transmit(1, 0, 0, 0, none, u16::MAX),
+            [0x1fff, 0x1000_0000, 0x7f80],
+        ),
+    ];
+    for (entry, words) in cases {
+        same_over_fills(
+            |hardware| super::program_gain_memory_entry(hardware, entry),
+            |hardware| gain_entry(hardware, words, 0x01),
+        );
+    }
+}
+
+#[test]
 fn a_tx_cfr_entry_writes_its_word_its_index_then_pulses_the_commit() {
     // SOURCE: BLOB_LIBPHY_PHY_SET_TX_CFR_MEM.
     same_over_fills(
