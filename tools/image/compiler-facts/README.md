@@ -99,7 +99,9 @@ MIR inlined, the inlined callee's):
 | `transmute` | a transmute into a type holding a function pointer from a type that does not hold the same class at that place |
 | `union` | a union whose fields hold function pointers of different classes |
 
-Symbols are the compiler's mangled names, the image's own. A small
+The pinned public API panics on an async closure's kind
+(`CoroutineClosure`): the bridge answers it as the tuple of its captures,
+its layout's fields. Symbols are the compiler's mangled names, the image's own. A small
 function a crate does not use is generated in the crate that uses it, and
 is collected there. Classes are printed in full paths with the crate's
 name, so a class reads the same in every crate.

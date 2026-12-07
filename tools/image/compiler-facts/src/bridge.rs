@@ -48,6 +48,17 @@ pub trait Classes {
     fn vtable(&self, source: Ty, object: Ty) -> Option<Vec<(Class, String)>>;
     /// The entries of a constant's vtable allocation `id`, if it is one.
     fn vtable_allocation(&self, id: AllocId) -> Option<Vec<(Class, String)>>;
+    /// Whether the pinned public API can lower `ty`'s kind.
+    fn shape(&self, ty: Ty) -> Shape;
+}
+
+/// How a type's kind is read.
+pub enum Shape {
+    /// By the public API.
+    Public,
+    /// An async closure, whose kind the pinned public API does not lower
+    /// (it panics): its layout is its captures', in this tuple.
+    CoroutineClosure { upvars: Ty },
 }
 
 pub fn run(arguments: &[String], collect: impl FnMut(&Generated<'_>) + Send) -> ExitCode {
@@ -180,6 +191,18 @@ impl<'tcx> Compiler<'tcx> {
 }
 
 impl Classes for Compiler<'_> {
+    fn shape(&self, ty: Ty) -> Shape {
+        let ty: ty::Ty<'_> = rustc_public::rustc_internal::internal(self.0, ty);
+        match ty.kind() {
+            ty::CoroutineClosure(_, args) => Shape::CoroutineClosure {
+                upvars: rustc_public::rustc_internal::stable(
+                    args.as_coroutine_closure().tupled_upvars_ty(),
+                ),
+            },
+            _ => Shape::Public,
+        }
+    }
+
     fn pointer(&self, ty: Ty) -> Option<Class> {
         let ty: ty::Ty<'_> = rustc_public::rustc_internal::internal(self.0, ty);
         match ty.kind() {

@@ -22,7 +22,7 @@ use rustc_public::{
 };
 use serde::Serialize;
 
-use crate::bridge::{Classes, Generated};
+use crate::bridge::{Classes, Generated, Shape};
 
 /// What an indirect call of the class may reach.
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize)]
@@ -110,23 +110,31 @@ pub struct Taken {
 /// How deep a type is walked for the function pointers it holds.
 const DEPTH: usize = 16;
 
+/// `ty`'s kind, an async closure's as the tuple of its captures.
+fn kind(classes: &dyn Classes, ty: Ty) -> TyKind {
+    match classes.shape(ty) {
+        Shape::Public => ty.kind(),
+        Shape::CoroutineClosure { upvars } => upvars.kind(),
+    }
+}
+
 /// The function pointers `ty` holds by value, at their byte offsets.
-fn pointers(ty: Ty, base: u64, depth: usize, found: &mut Vec<(u64, Ty)>) {
+fn pointers(classes: &dyn Classes, ty: Ty, base: u64, depth: usize, found: &mut Vec<(u64, Ty)>) {
     if depth == 0 {
         return;
     }
-    if matches!(ty.kind(), TyKind::RigidTy(RigidTy::FnPtr(..))) {
+    if matches!(kind(classes, ty), TyKind::RigidTy(RigidTy::FnPtr(..))) {
         found.push((base, ty));
         return;
     }
-    for (offset, field) in fields(ty) {
-        pointers(field, base + offset, depth - 1, found);
+    for (offset, field) in fields(classes, ty) {
+        pointers(classes, field, base + offset, depth - 1, found);
     }
 }
 
 /// The fields of `ty` by value, at their byte offsets (every variant's, for
 /// an enum; every field at zero, for a union).
-fn fields(ty: Ty) -> Vec<(u64, Ty)> {
+fn fields(classes: &dyn Classes, ty: Ty) -> Vec<(u64, Ty)> {
     let Ok(layout) = ty.layout() else {
         return Vec::new();
     };
@@ -138,7 +146,7 @@ fn fields(ty: Ty) -> Vec<(u64, Ty)> {
         rustc_public::abi::FieldsShape::Union(count) => vec![0; count.get()],
         _ => Vec::new(),
     };
-    match ty.kind() {
+    match kind(classes, ty) {
         TyKind::RigidTy(RigidTy::Adt(def, args)) => {
             let mut found = Vec::new();
             match &shape.variants {
@@ -178,17 +186,17 @@ fn fields(ty: Ty) -> Vec<(u64, Ty)> {
 
 /// The type of the value at `offset` in `ty` that a pointer-sized word may
 /// be: the innermost field starting there.
-fn word_at(ty: Ty, offset: u64, depth: usize) -> Option<Ty> {
+fn word_at(classes: &dyn Classes, ty: Ty, offset: u64, depth: usize) -> Option<Ty> {
     if depth == 0 {
         return None;
     }
     // A slice is reached behind its pointer, and its length is the
     // allocation's: the word is in the element its offset falls in.
-    if let TyKind::RigidTy(RigidTy::Slice(element)) = ty.kind() {
+    if let TyKind::RigidTy(RigidTy::Slice(element)) = kind(classes, ty) {
         let stride = element.layout().ok()?.shape().size.bytes() as u64;
-        return word_at(element, offset.checked_rem(stride)?, depth - 1);
+        return word_at(classes, element, offset.checked_rem(stride)?, depth - 1);
     }
-    let fields = fields(ty);
+    let fields = fields(classes, ty);
     if fields.is_empty() {
         return (offset == 0).then_some(ty);
     }
@@ -199,7 +207,7 @@ fn word_at(ty: Ty, offset: u64, depth: usize) -> Option<Ty> {
             .map(|layout| layout.shape().size.bytes() as u64)
             .unwrap_or(0);
         if offset >= start && offset < start + size.max(1) {
-            found = word_at(field, offset - start, depth - 1);
+            found = word_at(classes, field, offset - start, depth - 1);
             if found.is_some() {
                 break;
             }
@@ -209,8 +217,10 @@ fn word_at(ty: Ty, offset: u64, depth: usize) -> Option<Ty> {
 }
 
 /// The pointee of a reference, a raw pointer or a box.
-fn pointee(ty: Ty) -> Option<Ty> {
-    ty.kind().builtin_deref(true).map(|pointee| pointee.ty)
+fn pointee(classes: &dyn Classes, ty: Ty) -> Option<Ty> {
+    kind(classes, ty)
+        .builtin_deref(true)
+        .map(|pointee| pointee.ty)
 }
 
 impl Taken {
@@ -231,7 +241,7 @@ impl Taken {
     /// The function pointers' classes a type holds, at their offsets.
     fn classes_of(classes: &dyn Classes, ty: Ty) -> Vec<(u64, Option<Class>)> {
         let mut found = Vec::new();
-        pointers(ty, 0, DEPTH, &mut found);
+        pointers(classes, ty, 0, DEPTH, &mut found);
         found
             .into_iter()
             .map(|(offset, pointer)| (offset, classes.pointer(pointer)))
@@ -258,7 +268,7 @@ impl Taken {
     ) {
         for (offset, provenance) in &allocation.provenance.ptrs {
             let offset = *offset as u64;
-            let place = ty.and_then(|ty| word_at(ty, offset, DEPTH));
+            let place = ty.and_then(|ty| word_at(classes, ty, offset, DEPTH));
             self.alloc_id(classes, form, by, provenance.0, place, seen);
         }
     }
@@ -298,7 +308,7 @@ impl Taken {
                 // told apart by a list.
                 if !seen.contains(&id) {
                     seen.push(id);
-                    let pointee = place.and_then(pointee);
+                    let pointee = place.and_then(|place| pointee(classes, place));
                     self.allocation(classes, form, by, &allocation, pointee, seen);
                 }
             }
@@ -362,7 +372,10 @@ impl Taken {
             ),
             ConstantKind::ZeroSized => {}
             other => {
-                if !matches!(constant.ty().kind(), TyKind::RigidTy(RigidTy::FnDef(..))) {
+                if !matches!(
+                    kind(classes, constant.ty()),
+                    TyKind::RigidTy(RigidTy::FnDef(..))
+                ) {
                     self.errors
                         .insert(format!("{by}: an unevaluated constant {other:?}"));
                 }
@@ -401,7 +414,7 @@ impl Taken {
             return;
         }
         seen.push(ty);
-        if let TyKind::RigidTy(RigidTy::Adt(def, args)) = ty.kind()
+        if let TyKind::RigidTy(RigidTy::Adt(def, args)) = kind(generated.classes, ty)
             && def.kind() == AdtKind::Union
         {
             let mut held: BTreeSet<Option<Class>> = BTreeSet::new();
@@ -417,7 +430,7 @@ impl Taken {
                 self.refuse(generated, by, Forging::Union, ty.to_string(), span);
             }
         }
-        for (_, field) in fields(ty) {
+        for (_, field) in fields(generated.classes, ty) {
             self.unions(generated, by, field, span, seen, depth - 1);
         }
     }
@@ -463,7 +476,7 @@ impl Taken {
             match &block.terminator.kind {
                 TerminatorKind::Call { func, args, .. } => {
                     operands.extend(args.iter().cloned());
-                    match func.ty(body.locals()).map(|ty| (ty, ty.kind())) {
+                    match func.ty(body.locals()).map(|ty| (ty, kind(classes, ty))) {
                         Ok((ty, TyKind::RigidTy(RigidTy::FnPtr(..)))) => {
                             if let Some(class) = classes.pointer(ty) {
                                 self.calls.insert(Call {
@@ -488,7 +501,7 @@ impl Taken {
                                     if let Some(object) =
                                         args.0.first().and_then(|arg| arg.ty().copied())
                                         && matches!(
-                                            object.kind(),
+                                            kind(classes, object),
                                             TyKind::RigidTy(RigidTy::Dynamic(..))
                                         )
                                         && callee == Instance::resolve_drop_in_place(object)
@@ -512,7 +525,7 @@ impl Taken {
                 }
                 TerminatorKind::Drop { place, .. } => {
                     if let Ok(ty) = place.ty(body.locals())
-                        && matches!(ty.kind(), TyKind::RigidTy(RigidTy::Dynamic(..)))
+                        && matches!(kind(classes, ty), TyKind::RigidTy(RigidTy::Dynamic(..)))
                     {
                         self.calls.insert(Call {
                             instance: by.clone(),
@@ -591,7 +604,7 @@ impl Taken {
                 }
             }
             CastKind::PointerCoercion(PointerCoercion::Unsize) => {
-                if let (Some(from), Some(to)) = (pointee(source), pointee(target))
+                if let (Some(from), Some(to)) = (pointee(classes, source), pointee(classes, target))
                     && let Some(entries) = classes.vtable(from, to)
                 {
                     self.entries(Form::Vtable, by, entries);
@@ -611,9 +624,10 @@ impl Taken {
                 }
             }
             CastKind::PtrToPtr | CastKind::PointerWithExposedProvenance => {
-                if let Some(to) = pointee(target)
+                if let Some(to) = pointee(classes, target)
                     && !Self::classes_of(classes, to).is_empty()
-                    && !pointee(source).is_some_and(|from| Self::holds_the_same(classes, to, from))
+                    && !pointee(classes, source)
+                        .is_some_and(|from| Self::holds_the_same(classes, to, from))
                 {
                     self.refuse(
                         generated,

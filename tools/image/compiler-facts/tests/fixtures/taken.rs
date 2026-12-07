@@ -143,3 +143,12 @@ pub fn pun(function: fn(u32)) -> fn(u64) {
     // SAFETY: none; the fixture's union is the refusal's subject.
     unsafe { Pun { narrow: function }.wide }
 }
+
+/// An async closure: a type whose kind the pinned public API cannot lower.
+#[inline(never)]
+pub fn async_closure(function: fn(u32)) {
+    let closure = async move || {
+        function(1);
+    };
+    core::hint::black_box(closure);
+}
