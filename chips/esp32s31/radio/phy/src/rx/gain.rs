@@ -313,6 +313,14 @@ fn rx_gain_phases<
         registers,
         generated_table(PhyRxGainBank::Wifi).last_index,
     );
+    // REDUNDANT: the IQ correction's enable, the second of three in a
+    // registration's baseband: the RX table's init's `phy_reg_init` wrote
+    // it before, the register init's `phy_reg_init` writes it after
+    // (`hardware::configure_phy_registers`); no write between clears it by
+    // the program's calls. Not known: whether a level of this procedure
+    // writes that bit in its other baseband words (its take-downs are not
+    // read for it), and whether the tracking's RX gain, which runs without
+    // the register init after it, needs it; so it stays.
     oer_chips_esp32s31_hal::radio::phy::baseband::enable_iq_correction(registers);
     Ok(PhyRxGainInitOutcome { dc })
 }

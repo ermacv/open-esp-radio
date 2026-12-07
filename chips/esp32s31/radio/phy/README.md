@@ -538,8 +538,10 @@ sequence to the vendor's, to the transaction, on two journals, and hold
 nothing of the code's structure. The vendor's trace is the one sequence known
 to work on undocumented hardware. A deliberate departure changes what is
 compared, by its kind; the vendor's trace stays the reference only where the
-code follows it, and the departed part's reference is a stand record. No
-procedure departs today.
+code follows it, and the departed part's reference is a stand record. One
+departure stands today: the baseband's failure path
+(`target_port/baseband.rs`, its `DEPARTURE`, kind 2 on failure paths only),
+held by host tests on the device models.
 
 | Kind | Example | The claim about the hardware | Host test | Stand |
 |---|---|---|---|---|
@@ -568,3 +570,18 @@ procedure departs today.
 - **Its costs are said with it:** a departed procedure no longer follows a
   vendor's update mechanically, and its premise may fail on a board the
   stand does not hold.
+
+### An operation that looks redundant
+
+Where the vendor's sequence holds an operation that looks redundant (a
+write of a value the hardware already holds, a read whose result nothing
+uses, a step a later step replaces, a procedure for a radio that is not
+there), our code keeps it and says so at its site:
+
+    // REDUNDANT: <what looks redundant>. <the evidence, cited>.
+    // <what is not known, and so why it stays>.
+
+A mark changes nothing: the trace stays the vendor's. Each mark is a
+question for the stand; removing the operation is a departure of the table
+above, with the owner's word and its own run. The marks are the list:
+`git grep -n "REDUNDANT:"`.

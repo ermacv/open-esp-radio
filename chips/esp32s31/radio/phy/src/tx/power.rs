@@ -601,6 +601,14 @@ fn calibrate<
                 WaitSite::TxCalibrationField,
             )?;
             if this == PointChannel::FIRST {
+                // REDUNDANT: the reference codes measured again: the power
+                // detector measured them as the TX chain's second procedure
+                // (`tx::power_detector::pwdet`), and Wi-Fi's TX power
+                // replaces them here, before its first control point, so it
+                // uses only its own (Bluetooth's mode keeps the given ones).
+                // Not known: whether the first set would serve; this one is
+                // measured under another state (the capacitance written, the
+                // first point's channel), so it stays.
                 points.reference_codes = reference_codes::<D, K>(counter, registers, record, site)?;
             }
         }
