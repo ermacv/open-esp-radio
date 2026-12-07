@@ -1,5 +1,5 @@
 [package]
-name = "oer-tools-image-large-values"
+name = "oer-tools-image-compiler-facts"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

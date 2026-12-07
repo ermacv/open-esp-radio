@@ -72,7 +72,10 @@ fn the_name_follows_the_path() {
         ("tools/image/build", "oer-tools-image-build"),
         ("tools/image/bundle", "oer-tools-image-bundle"),
         ("tools/image/cli", "oer-tools-image-cli"),
-        ("tools/image/large-values", "oer-tools-image-large-values"),
+        (
+            "tools/image/compiler-facts",
+            "oer-tools-image-compiler-facts",
+        ),
     ] {
         assert_eq!(expected_name(path), name);
     }
@@ -81,19 +84,19 @@ fn the_name_follows_the_path() {
 #[test]
 fn compiler_imports_stay_in_the_reporter_and_its_private_bridge() {
     let manifest: toml::Value =
-        toml::from_str(include_str!("../../../image/large-values/Cargo.toml"))
+        toml::from_str(include_str!("../../../image/compiler-facts/Cargo.toml"))
             .expect("the compiler reporter has a manifest");
     assert_eq!(
         manifest["package"]["name"].as_str(),
-        Some(expected_name("tools/image/large-values").as_str())
+        Some(expected_name("tools/image/compiler-facts").as_str())
     );
-    let main = include_str!("../../../image/large-values/src/main.rs");
+    let main = include_str!("../../../image/compiler-facts/src/main.rs");
     assert!(main.contains("#![forbid(unsafe_code)]"));
     assert!(main.contains("#![feature(rustc_private)]"));
     for source in [
         main,
-        include_str!("../../../image/large-values/src/report.rs"),
-        include_str!("../../../image/large-values/build.rs"),
+        include_str!("../../../image/compiler-facts/src/report.rs"),
+        include_str!("../../../image/compiler-facts/build.rs"),
     ] {
         assert!(!source.contains("rustc_internal::"));
         for line in source
@@ -103,7 +106,7 @@ fn compiler_imports_stay_in_the_reporter_and_its_private_bridge() {
             assert_eq!(line, "extern crate rustc_public;");
         }
     }
-    let bridge = include_str!("../../../image/large-values/src/bridge.rs");
+    let bridge = include_str!("../../../image/compiler-facts/src/bridge.rs");
     assert!(bridge.contains("extern crate rustc_driver;"));
     assert!(!bridge.contains(".layout()") && !bridge.contains("instance_mir"));
 }
@@ -11571,19 +11574,19 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/image/large-values/src/main.rs",
+        "tools/image/compiler-facts/src/main.rs",
         "clippy::arithmetic_side_effects",
         1,
         "host tool: the ban covers the code an image reaches",
     ),
     (
-        "tools/image/large-values/src/main.rs",
+        "tools/image/compiler-facts/src/main.rs",
         "clippy::expect_used",
         1,
         "host tool: the ban covers the code an image reaches",
     ),
     (
-        "tools/image/large-values/src/main.rs",
+        "tools/image/compiler-facts/src/main.rs",
         "clippy::print_stderr",
         1,
         "host tool: the rule covers the code an image reaches",

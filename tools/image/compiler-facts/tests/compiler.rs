@@ -19,7 +19,7 @@ use std::{
 use serde_json::Value;
 
 const TARGET: &str = "riscv32imafc-unknown-none-elf";
-const DRIVER: &str = env!("CARGO_BIN_EXE_oer-tools-image-large-values");
+const DRIVER: &str = env!("CARGO_BIN_EXE_oer-tools-image-compiler-facts");
 
 /// The build directory `large-values-<name>-<pid>` of this process, below
 /// the one Cargo gives this package's integration tests, emptied first (an

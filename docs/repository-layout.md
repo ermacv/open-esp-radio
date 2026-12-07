@@ -29,7 +29,7 @@ tools/analysis/{blobray, blobray-analysis, blobray-application, blobray-artifact
     riscv-program}/
 tools/chip/profile/
 tools/hil/{cli, harness, link}/
-tools/image/{build, bundle, checks, cli, esp-idf, large-values, linker,
+tools/image/{build, bundle, checks, cli, compiler-facts, esp-idf, linker,
     stack}/
 tools/lab/{arbiter, board, cli, client, fixture, fixture-helpers, model,
     records, router, service}/

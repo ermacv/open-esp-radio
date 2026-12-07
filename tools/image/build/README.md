@@ -484,7 +484,7 @@ toolchain `rust-toolchain.toml` pins. Images build without frame pointers;
 the staged runtime records panic diagnostics for next-boot reporting
 without a frame-pointer walk.
 
-The same setup builds the pinned [large-value reporter](../large-values/README.md)
+The same setup builds the pinned [compiler-facts wrapper](../compiler-facts/README.md)
 and installs it through `RUSTC_WRAPPER`, with an exact workspace-manifest
 filter from `cargo metadata`. Dependencies outside the workspace, host build
 scripts and proc macros run ordinary rustc with unchanged arguments. The

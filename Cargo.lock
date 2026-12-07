@@ -2815,6 +2815,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "oer-tools-image-compiler-facts"
+version = "0.1.0"
+dependencies = [
+ "rustix",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+]
+
+[[package]]
 name = "oer-tools-image-esp-idf"
 version = "0.1.0"
 dependencies = [
@@ -2823,16 +2833,6 @@ dependencies = [
  "oer-tools-os-process",
  "oer-tools-pins-artifacts",
  "oer-tools-repository-checkout",
- "serde",
- "serde_json",
- "sha2 0.10.9",
-]
-
-[[package]]
-name = "oer-tools-image-large-values"
-version = "0.1.0"
-dependencies = [
- "rustix",
  "serde",
  "serde_json",
  "sha2 0.10.9",

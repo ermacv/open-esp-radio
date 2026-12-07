@@ -1,7 +1,9 @@
-# Large MIR values
+# Compiler facts
 
-`oer-tools-image-large-values` is the pinned compiler's host wrapper, using
-`rustc-dev` from `rust-toolchain.toml`. `cargo fw` and HIL builds install it
+`oer-tools-image-compiler-facts` is the pinned compiler's host wrapper, using
+`rustc-dev` from `rust-toolchain.toml`: it collects facts of the code the
+compiler generates for an image, in per-crate sidecars the pipeline
+assembles. Its one collection today is the large MIR values below. `cargo fw` and HIL builds install it
 through `RUSTC_WRAPPER` in `oer-tools-image-build::compiler::configure`.
 
 The filter is the exact list of workspace package manifests from
@@ -61,11 +63,11 @@ compiler verdict. JSON has a versioned image envelope with per-crate
 paths), `OER_LARGE_VALUES_TARGET`, `OER_LARGE_VALUES_LIMIT`, and
 `OER_LARGE_VALUES_DRIVER_ID` to its Cargo command. The executable accepts the
 original rustc path followed by its arguments. Its host build is separate
-from the image cache at `target/fw/large-values-driver/`.
+from the image cache at `target/fw/compiler-facts-driver/`.
 
 Compiler fixtures run the pinned toolchain in temporary directories:
 
 ```console
-cargo test -p oer-tools-image-large-values -p oer-tools-image-build -p oer-tools-test-layers
-cargo clippy -p oer-tools-image-large-values -p oer-tools-image-build --all-targets
+cargo test -p oer-tools-image-compiler-facts -p oer-tools-image-build -p oer-tools-test-layers
+cargo clippy -p oer-tools-image-compiler-facts -p oer-tools-image-build --all-targets
 ```

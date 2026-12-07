@@ -193,11 +193,11 @@ Every program a tool of this repository starts in production code is
 started by the stub, with these exceptions, each named at its site:
 
 - `exec`, which replaces the process and makes no child: the pass-through
-  compiler of `tools/image/large-values`;
+  compiler of `tools/image/compiler-facts`;
 - a program that needs the terminal, a `foreground::Child`: the command
   `cargo stand lease` runs on a terminal (`tools/lab/cli/src/service.rs`);
 - a program whose parent is Cargo: the build script of
-  `tools/image/large-values` asks the compiler for its sysroot;
+  `tools/image/compiler-facts` asks the compiler for its sysroot;
 - test code: the tests' own commands and `tools/test/ui-cases`, a harness
   only tests reach, whose owner is the test binary;
 - the HIL scenarios outside the workspace (`hil/scenarios/wifi-access-point`,
