@@ -110,3 +110,35 @@ fn the_slot_answers_what_is_owed_once_and_keeps_tsens() {
     assert_eq!(idle.take_owed(), Owed::Nothing);
     assert_eq!(idle.restore, Restore::TemperatureIdle, "TSENS as it was");
 }
+
+/// The Bluetooth preparation names what refuses it, starts from a low byte
+/// of zero and an uncaptured high field, and its end leaves TSENS held.
+#[test]
+fn the_bluetooth_restore_refuses_by_name_starts_uncaptured_and_ends_with_tsens_held() {
+    use super::{
+        BluetoothTxPowerControlPrepareError, BluetoothTxPowerControlRestoreError, Restore,
+    };
+    let mut idle = PhyRouteState::for_host_test();
+    assert_eq!(
+        idle.prepare_bluetooth_tx_power_control(),
+        Err(BluetoothTxPowerControlPrepareError::TemperatureUnavailable)
+    );
+    assert_eq!(idle.restore, Restore::TemperatureIdle);
+
+    let mut slot = PhyRouteState::powered_for_test();
+    slot.prepare_bluetooth_tx_power_control().unwrap();
+    assert_eq!(
+        slot.bluetooth_tx_power_control_values(),
+        Ok((0, crate::radio::phy::i2c::UNCAPTURED_HIGH))
+    );
+    assert_eq!(
+        slot.prepare_bluetooth_tx_power_control(),
+        Err(BluetoothTxPowerControlPrepareError::RestorePending)
+    );
+    slot.finish_bluetooth_tx_power_control_restore().unwrap();
+    assert_eq!(slot.restore, Restore::Empty, "TSENS stays acquired");
+    assert_eq!(
+        slot.finish_bluetooth_tx_power_control_restore(),
+        Err(BluetoothTxPowerControlRestoreError::RestoreNotPending)
+    );
+}

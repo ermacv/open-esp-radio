@@ -523,6 +523,8 @@ mod operations {
             |bb| {
                 ops::set_tx_iq_gain_coefficient(bb, -40);
                 ops::set_tx_iq_phase_coefficient(bb, 100);
+                ops::set_tx_iq_gain_coefficient(bb, 0x15);
+                ops::set_tx_iq_phase_coefficient(bb, -0x0a);
                 ops::set_rx_iq_gain_coefficient(bb, -1);
                 ops::set_rx_iq_phase_coefficient(bb, -100);
             },
@@ -532,6 +534,12 @@ mod operations {
                 });
                 bb.fe.modify_iq_correction_aux(|w| {
                     w.set_tx_iq_phase_coefficient_saturated(100);
+                });
+                bb.fe.modify_iq_correction_aux(|w| {
+                    w.set_tx_iq_gain_coefficient_saturated(0x15);
+                });
+                bb.fe.modify_iq_correction_aux(|w| {
+                    w.set_tx_iq_phase_coefficient_saturated(-0x0a);
                 });
                 bb.fe.modify_iq_correction_control(|w| {
                     w.set_rx_iq_gain_coefficient_low_bits(-1);
@@ -558,6 +566,22 @@ mod operations {
                 });
                 bb.fe.modify_iq_correction_aux(|w| {
                     w.set_tx_iq_correction_mode_high(true);
+                });
+            },
+        );
+    }
+
+    #[test]
+    fn the_rx_iq_calibration_mode_sets_its_low_bit_and_clears_its_high_bit() {
+        // SOURCE: ROM_REV0_PHY_IQ_ESTIMATOR, one fresh read.
+        same_on_baseband(
+            |bb| {
+                ops::configure_rx_iq_calibration_mode(bb);
+            },
+            |bb| {
+                bb.fe.modify_iq_correction_control(|w| {
+                    w.set_rx_iq_correction_mode_low(true)
+                        .set_rx_iq_correction_mode_high(false);
                 });
             },
         );

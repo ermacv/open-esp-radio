@@ -45,6 +45,10 @@ fn nrx_division_matches_the_complete_rv32_input_domain() {
     assert_eq!(nrx_frequency_quotient(0, 0), 0xffff_ffff);
     // The whole quotient; the field keeps its low 24 bits, 0x49_2493.
     assert_eq!(nrx_frequency_quotient(0x19, 7), 0xf249_2493);
+    // The shift is the RV32 `sll`'s: its low five bits, so 0x20 shifts by
+    // nothing and 0x21 by one.
+    assert_eq!(nrx_frequency_quotient(0x20, 7), 11);
+    assert_eq!(nrx_frequency_quotient(0x21, 7), 22);
 }
 
 #[test]
@@ -199,6 +203,21 @@ mod operations {
                 fill,
                 |hardware| operation(&mut phy_blocks_mut(hardware).phy_frequency_channel_oracle),
                 |hardware| expected(&mut phy_blocks_mut(hardware).phy_frequency_channel_oracle),
+            );
+        }
+    }
+
+    #[test]
+    fn the_frequency_control_is_one_fresh_read_of_its_field() {
+        use crate::types::PhyFrequencyControl;
+        for control in [PhyFrequencyControl::Software, PhyFrequencyControl::Hardware] {
+            same_on_frequency(
+                |frequency| super::super::set_hardware_control(frequency, control),
+                |frequency| {
+                    frequency.fe.modify_frequency_control(|w| {
+                        w.set_hardware_frequency_disable(control);
+                    });
+                },
             );
         }
     }

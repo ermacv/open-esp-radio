@@ -295,3 +295,83 @@ fn the_power_detector_s_fields_written_back_are_the_fields_captured() {
         },
     );
 }
+
+#[test]
+fn the_front_end_initialization_writes_its_prefix_then_the_table_base_0xa0_then_its_suffix() {
+    // SOURCE: ROM_REV0_PHY_FE_REG_INIT (`phy_fe_reg_init`): the PBus
+    // result bit, both edges of word 0x0c08 and the clear of bit 8, the
+    // table-memory base between the prefix and the suffix.
+    same(
+        |hardware| {
+            super::initialize_front_end(hardware);
+        },
+        |hardware| {
+            let blocks = phy_blocks_mut(hardware);
+            blocks.phy_pbus.modify_read_result_0(|w| {
+                w.set_bit_20_opaque(true);
+            });
+            let bb = &mut blocks.phy_baseband_config_oracle;
+            bb.fe.modify_word_0c08_opaque(|w| {
+                w.set_bit_25_opaque(true);
+            });
+            bb.fe.modify_word_0c08_opaque(|w| {
+                w.set_bit_26_opaque(true);
+            });
+            bb.fe.modify_front_end_clear_control(|w| {
+                w.set_bit_8_opaque(false);
+            });
+            blocks
+                .phy_clock_oracle
+                .fe
+                .modify_table_memory_index_source(|w| {
+                    w.set_base_index(0xa0);
+                });
+            ops::initialize_front_end_suffix(&mut blocks.phy_baseband_config_oracle);
+        },
+    );
+}
+
+#[test]
+fn the_front_end_reset_lowers_both_bits_then_raises_both() {
+    // SOURCE: ROM_REV0_PHY_BLOBRAY_GAPS (`phy_fe_txrx_reset`), each edge
+    // by a fresh read.
+    same(
+        |hardware| {
+            super::reset_frontend_txrx(hardware);
+        },
+        |hardware| {
+            let fedata = &mut phy_blocks_mut(hardware).phy_fedata_recovered;
+            fedata.modify_word_0440_opaque(|w| {
+                w.set_tx_rx_reset_bit_25(false)
+                    .set_tx_rx_reset_bit_26(false);
+            });
+            fedata.modify_word_0440_opaque(|w| {
+                w.set_tx_rx_reset_bit_25(true).set_tx_rx_reset_bit_26(true);
+            });
+        },
+    );
+}
+
+#[test]
+fn the_mac_baseband_enable_sets_bit_28_then_takes_the_wifi_enable_low_then_high() {
+    // SOURCE: S31_MODEM_SYSCON_STRUCT: the Wi-Fi enable's edge after the
+    // MAC baseband's bit, each by a fresh read.
+    use oer_chips_esp32s31_pac::modem_syscon::wifi_bb_cfg::{Bit28Opaque, WifiEnable};
+    same(
+        |hardware| {
+            crate::radio::phy::frequency::enable_mac_baseband(hardware);
+        },
+        |hardware| {
+            let syscon = &mut phy_blocks_mut(hardware).modem_syscon_radio;
+            syscon.modify_wifi_bb_cfg(|w| {
+                w.set_bit_28_opaque(Bit28Opaque::Enabled);
+            });
+            syscon.modify_wifi_bb_cfg(|w| {
+                w.set_wifi_enable(WifiEnable::Disabled);
+            });
+            syscon.modify_wifi_bb_cfg(|w| {
+                w.set_wifi_enable(WifiEnable::Enabled);
+            });
+        },
+    );
+}

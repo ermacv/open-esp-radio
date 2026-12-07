@@ -217,3 +217,26 @@ fn the_reset_after_a_stop_is_the_same_pulse_and_gives_the_release_proof() {
         ]
     );
 }
+
+/// The take-down's record is kept as the last one; absent before the first.
+#[test]
+fn the_last_take_down_is_the_one_recorded_last() {
+    let mut radio = radio_domain();
+    let mut right = PhyStateRight::issued();
+    assert_eq!(radio.last_phy_take_down(), None);
+    for record in [
+        PhyTakeDown {
+            close_control: Written::Made,
+            bluetooth_restore: Written::Missed,
+        },
+        PhyTakeDown {
+            close_control: Written::Missed,
+            bluetooth_restore: Written::Made,
+        },
+    ] {
+        radio.record_phy_take_down(&mut right, record);
+        assert_eq!(radio.last_phy_take_down(), Some(record));
+    }
+    right.returned();
+    let _parts = radio.into_parts();
+}

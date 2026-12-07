@@ -193,6 +193,63 @@ fn a_receive_gain_entry_writes_its_packed_words_then_its_command() {
 }
 
 #[test]
+fn a_receive_table_entry_writes_its_fixed_words_with_its_parameter_split_over_two() {
+    // SOURCE: ROM_REV0_PHY_WRITE_GAIN_MEM: the parameter's low three bits
+    // at the top of word 1, its high two bits at the bottom of word 2.
+    same_over_fills(
+        |hardware| {
+            super::program_gain_memory_entry(
+                hardware,
+                super::PhyGainMemoryEntry::receive_table(0x21, 0xff),
+            );
+        },
+        |hardware| gain_entry(hardware, [0x4020_0000, 0xe201_0080, 0x0000_00ff], 0x21),
+    );
+    same_over_fills(
+        |hardware| {
+            super::program_gain_memory_entry(
+                hardware,
+                super::PhyGainMemoryEntry::receive_table(0x5a, 0x00),
+            );
+        },
+        |hardware| gain_entry(hardware, [0x4020_0000, 0x0201_0080, 0x0000_00fc], 0x5a),
+    );
+}
+
+#[test]
+fn each_packed_field_keeps_its_width_with_every_input_bit_set() {
+    // SOURCE: ROM_REV0_PHY_WRITE_GAIN_MEM: each field is cut to its width
+    // and the bits the encoders leave clear stay clear.
+    let transmit = super::PhyGainMemoryEntry::transmit(
+        0x01,
+        u16::MAX,
+        u16::MAX,
+        u8::MAX,
+        [u16::MAX; 4],
+        u16::MAX,
+    );
+    let receive = super::PhyGainMemoryEntry::generated_receive(
+        0x02,
+        [u16::MAX; 2],
+        [u16::MAX; 2],
+        u16::MAX,
+        u32::MAX,
+        u8::MAX,
+        u8::MAX,
+    );
+    same_over_fills(
+        |hardware| {
+            super::program_gain_memory_entry(hardware, transmit);
+            super::program_gain_memory_entry(hardware, receive);
+        },
+        |hardware| {
+            gain_entry(hardware, [0xffff_ffff, 0x93ff_ffff, 0x007f_ff9f], 0x01);
+            gain_entry(hardware, [0xffff_ffff, 0xe7ff_ffff, 0x0000_00ff], 0x02);
+        },
+    );
+}
+
+#[test]
 fn a_tx_cfr_entry_writes_its_word_its_index_then_pulses_the_commit() {
     // SOURCE: BLOB_LIBPHY_PHY_SET_TX_CFR_MEM.
     same_over_fills(

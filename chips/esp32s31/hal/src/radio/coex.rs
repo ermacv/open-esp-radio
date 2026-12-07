@@ -10,6 +10,8 @@
 //! other coexistence timer is programmed. Each client's coexistence state is
 //! one affine value ([`participation`]).
 
+use oer_portable_mmio::{Fixed, Placement};
+
 use crate::radio::modem::{
     CoexGrantTimerRegisters,
     values::{CoexTimerClientValue, CoexTimerPtiValue},
@@ -47,15 +49,18 @@ pub(crate) const PHY_GRANT_PROTECT_EVENT: CoexEventId = match CoexEventId::new(4
 /// request is serialized as the vendor event has no nesting. It is a priority
 /// request to the hardware arbiter, never a grant acknowledgement: it does not
 /// prove that any other radio stopped.
-pub struct PhyGrantProtect<'owner> {
-    timers: CoexGrantTimerRegisters<'owner>,
+pub struct PhyGrantProtect<
+    'owner,
+    P: Placement = Fixed<{ oer_chips_esp32s31_pac::instances::coex::BASE }>,
+> {
+    timers: CoexGrantTimerRegisters<'owner, P>,
     pti: CoexPti,
     protected: &'owner mut bool,
 }
 
-impl<'owner> PhyGrantProtect<'owner> {
+impl<'owner, P: Placement> PhyGrantProtect<'owner, P> {
     pub(crate) fn new(
-        timers: CoexGrantTimerRegisters<'owner>,
+        timers: CoexGrantTimerRegisters<'owner, P>,
         pti: CoexPti,
         protected: &'owner mut bool,
     ) -> Self {
@@ -114,3 +119,6 @@ impl<'owner> PhyGrantProtect<'owner> {
         *self.protected = false;
     }
 }
+
+#[cfg(test)]
+mod tests;
