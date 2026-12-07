@@ -45,6 +45,22 @@ fn hart_name(stacks: &InterruptStacks, hart: u32) -> String {
     }
 }
 
+/// Write the interrupt stacks' report into `directory`, then [`select`]:
+/// a refusal leaves the report beside it.
+pub(crate) fn report_and_select(
+    fs: &dyn oer_tools_os_durable::FileSystem,
+    directory: &std::path::Path,
+    stacks: &InterruptStacks,
+    declared: &[DeclaredIrqStack],
+) -> Result<Vec<Allocation>> {
+    crate::write_over(
+        fs,
+        directory.join(crate::interrupts::INTERRUPT_REPORT),
+        stacks.render().as_bytes(),
+    )?;
+    select(stacks, declared)
+}
+
 pub(crate) fn select(
     stacks: &InterruptStacks,
     declared: &[DeclaredIrqStack],
@@ -90,11 +106,15 @@ pub(crate) fn select(
                 (Some(bound), None) => stacks.contract.irq_stack_with_margin(bound)?,
                 (None, Some(declaration)) => u64::from(declaration.bytes),
                 (None, None) => {
+                    let sites = stacks.open_sites(hart.core);
                     return Err(format!(
-                        "hart {name}'s interrupt stack has no proven bound ({} + ? bytes): \
-                         declare its size as `{DECLARATION} = {{ {name} = <bytes> }}` under \
-                         `[package.metadata.open-radio]`",
-                        hart.bytes.unwrap_or(hart.partial)
+                        "hart {name}'s interrupt stack has no proven bound ({} + ? bytes), \
+                         left open by {} site(s):\n  {}\ndeclare its size as \
+                         `{DECLARATION} = {{ {name} = <bytes> }}` under \
+                         `[package.metadata.open-radio]`, or close the sites",
+                        hart.bytes.unwrap_or(hart.partial),
+                        sites.len(),
+                        sites.join("\n  ")
                     )
                     .into());
                 }
@@ -222,10 +242,32 @@ mod tests {
     }
 
     #[test]
+    fn a_refused_stack_leaves_its_report_in_the_output_directory() {
+        use oer_tools_os_durable::FileSystem as _;
+        let fs = oer_tools_os_durable::Memory::new();
+        let directory = std::path::Path::new("/out");
+        fs.create_dir(directory).unwrap();
+        let stacks = partial(1000);
+        let error = report_and_select(&fs, directory, &stacks, &[])
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("no proven bound"), "{error}");
+        let report = fs
+            .read(&directory.join(crate::interrupts::INTERRUPT_REPORT))
+            .unwrap();
+        assert_eq!(String::from_utf8(report).unwrap(), stacks.render());
+    }
+
+    #[test]
     fn a_hart_without_a_proof_takes_its_declared_size_and_without_one_fails_naming_the_key() {
         let stacks = partial(1000);
         let error = select(&stacks, &[]).unwrap_err().to_string();
-        for named in ["hart boot", "irq-stack = { boot = <bytes> }", "1000 + ?"] {
+        for named in [
+            "hart boot",
+            "irq-stack = { boot = <bytes> }",
+            "1000 + ?",
+            "left open by",
+        ] {
             assert!(error.contains(named), "{error}");
         }
         let planned = select(

@@ -230,7 +230,7 @@ fn link(
     if code != 0 {
         return Ok(code);
     }
-    let placement = strict::analyze(parent, fs, &spec, &output, sections, &mut inputs)?;
+    let placement = strict::analyze(parent, fs, &spec, directory, &output, sections, &mut inputs)?;
     if !placement.functions.is_empty()
         || !placement.irq_stacks.is_empty()
         || !placement.task_stacks.is_empty()

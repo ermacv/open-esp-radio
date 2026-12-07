@@ -126,6 +126,31 @@ pub enum Required {
 }
 
 impl InterruptStacks {
+    /// Every site that leaves `core`'s interrupt-stack bound open, one line
+    /// each: the level, the reason, the address, the function and offset that
+    /// hold it, and its source line where the DWARF has one.
+    pub fn open_sites(&self, core: u32) -> Vec<String> {
+        let mut sites = Vec::new();
+        for hart in self.harts.iter().filter(|hart| hart.core == core) {
+            for level in hart.levels.iter().chain([&hart.exception]) {
+                let label = if level.level == 0 {
+                    "exception".to_owned()
+                } else {
+                    format!("level {}", level.level)
+                };
+                for &(site, reason) in &level.bound.unresolved {
+                    let place = self
+                        .names
+                        .get(&site)
+                        .cloned()
+                        .unwrap_or_else(|| format!("{site:#010x}"));
+                    sites.push(format!("{label}: {reason} at {site:#010x} in {place}"));
+                }
+            }
+        }
+        sites
+    }
+
     /// Check handler entries, panic safety, code placement and stack bounds.
     /// Under [`Required::Diagnostic`], report strict/P2 placement violations
     /// and partial bounds as warnings; each hart's proven part must still fit
@@ -658,17 +683,18 @@ impl InterruptStacks {
 }
 
 /// Reuse the stack report's containing-function lookup for unresolved sites,
-/// including exception paths; an unmapped address keeps its numeric label.
-fn report_names(image: &Image, harts: &[HartStack]) -> BTreeMap<u32, String> {
+/// with their source lines, including exception paths; an unmapped address
+/// keeps its numeric label.
+fn report_names(image: &Image, harts: &[HartStack]) -> Result<BTreeMap<u32, String>> {
     let mut names = image.names.clone();
     for hart in harts {
         for level in hart.levels.iter().chain([&hart.exception]) {
             for &(site, _) in &level.bound.unresolved {
-                names.insert(site, image.function_at(site));
+                names.insert(site, image.site_at(site)?);
             }
         }
     }
-    names
+    Ok(names)
 }
 
 /// The names of the reviewed ROM summaries of `profile`'s chip; none for a
@@ -972,7 +998,7 @@ pub fn interrupt_stacks_of(image: &Image) -> Result<InterruptStacks> {
         )?,
         expression_limited_functions: analysis.expression_limited_functions(),
         traps: image.traps.clone(),
-        names: report_names(image, &harts),
+        names: report_names(image, &harts)?,
         harts,
         handlers,
         summaries: analysis.summaries.clone(),
@@ -1454,6 +1480,41 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_refused_interrupt_stack_names_every_site_that_leaves_it_open() {
+        use crate::stack::tests::{image, program};
+
+        let image = image(&program(false), &[]);
+        let root = image.symbol("indirect").unwrap();
+        let bound = image.analysis.bound_with(root, &image.resolutions).unwrap();
+        let &(site, reason) = bound.unresolved.first().unwrap();
+        let mut report = partial(bound.partial);
+        let mut level = report.harts[0].exception.clone();
+        level.level = 2;
+        level.bound = bound;
+        report.harts[0].levels.push(level);
+        let unknown = 0xffff_fffc;
+        report.harts[0].exception.bound.unresolved = vec![(unknown, reason)];
+        report.names = report_names(&image, &report.harts).unwrap();
+        let sites = report.open_sites(0);
+        assert_eq!(
+            sites,
+            [
+                format!("level 2: {reason} at {site:#010x} in indirect+0xc"),
+                format!("exception: {reason} at {unknown:#010x} in {unknown:#010x}"),
+            ]
+        );
+        // Another hart has none.
+        assert!(report.open_sites(1).is_empty());
+        let error = crate::linker::irq_stacks::select(&report, &[])
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("left open by 2 site(s)"), "{error}");
+        for line in &sites {
+            assert!(error.contains(line.as_str()), "{error}");
+        }
+    }
+
+    #[test]
     fn unresolved_irq_sites_name_the_owning_function_and_offset() {
         use crate::stack::tests::{image, program};
 
@@ -1469,7 +1530,7 @@ pub(crate) mod tests {
         // Also retain exception sites and addresses outside every function.
         let unknown = 0xffff_fffc;
         report.harts[0].exception.bound.unresolved = vec![(root, reason), (unknown, reason)];
-        report.names = report_names(&image, &report.harts);
+        report.names = report_names(&image, &report.harts).unwrap();
 
         let expected = format!("unresolved {reason} at {site:#010x} in indirect+0xc");
         let text = report.render();

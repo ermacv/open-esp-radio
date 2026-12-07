@@ -326,10 +326,14 @@ pub(super) fn script_name(name: &str, function: &str, file: bool) -> Result<()> 
 
 /// Analyze the first ELF using the final check's implementation. A partial
 /// stack is not a failed analysis and its known strict subset is still placed.
+/// The first ELF's stack reports are written into `directory` (the image's
+/// output) before the stacks are sized, so that a refusal leaves them for
+/// whoever reads it.
 pub(super) fn analyze(
     parent: oer_tools_os_process::Parent,
     fs: &dyn oer_tools_os_durable::FileSystem,
     spec: &Spec,
+    directory: &Path,
     output: &Path,
     sections: &[InputSection],
     inputs: &mut Inputs,
@@ -364,13 +368,15 @@ pub(super) fn analyze(
             })
         })
         .collect::<Result<Vec<_>>>()?;
-    let irq_stacks = super::irq_stacks::select(&stacks, &spec.irq_stacks)?;
+    let irq_stacks =
+        super::irq_stacks::report_and_select(fs, directory, &stacks, &spec.irq_stacks)?;
     let free = free_after_stacks(&stacks, placement.free_sram(), &irq_stacks)?;
     let mut placement = Placement::select(&requested, sections, free)?;
     placement.irq_stacks = irq_stacks;
     if spec.task_stack_proven {
         let audit = StackAudit::of(fs, &image, &policy, &policy.runtime_task_stacks())?;
-        placement.task_stacks = super::task_stack::select(&audit, &policy)?;
+        placement.task_stacks =
+            super::task_stack::report_and_select(fs, directory, &audit, &policy)?;
     }
     Ok(placement)
 }
