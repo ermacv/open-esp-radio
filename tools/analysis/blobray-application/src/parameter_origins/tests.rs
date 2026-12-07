@@ -294,3 +294,32 @@ fn the_walk_s_work_is_charged_and_its_limit_fails_the_operation() {
         oer_tools_analysis_riscv_model::ErrorCode::ResourceLimited
     );
 }
+
+#[test]
+fn a_function_calling_itself_with_another_parameter_is_followed_to_its_value() {
+    // f(a, b) calls f(b, 7); main calls f(1, 2). Parameter 0 of f, through
+    // the self call, is f's parameter 1: a pair not yet on the chain.
+    let mut index = CallIndex::default();
+    call(&mut index, "f", "f", 0x10, &[parameter(1), constant(7)]);
+    call(&mut index, "main", "f", 0x20, &[constant(1), constant(2)]);
+    let found = shown(&walk(&index, "f", 0));
+    assert_eq!(
+        found,
+        [
+            // f(b, 7) passes f's b; f's b is 7 at the self call…
+            (
+                "Constant { value: 7 }".into(),
+                vec![("f".into(), 0x10, 0), ("f".into(), 0x10, 1)]
+            ),
+            // …and 2 from main.
+            (
+                "Constant { value: 2 }".into(),
+                vec![("f".into(), 0x10, 0), ("main".into(), 0x20, 1)]
+            ),
+            (
+                "Constant { value: 1 }".into(),
+                vec![("main".into(), 0x20, 0)]
+            ),
+        ]
+    );
+}
