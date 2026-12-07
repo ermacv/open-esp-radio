@@ -243,12 +243,14 @@ fn bytes(fs: &dyn FileSystem, path: &Path) -> crate::Result<Vec<u8>> {
     }
 }
 
-/// Keep only the newest `retained` readable committed records of `path`,
-/// replacing the log ([`replace`]); trimming drops lines this build cannot
-/// read. A torn tail is no record: it is cut and kept beside the log, as
-/// [`append`] does, under `now`. The caller excludes a second writer, as
-/// for [`append`].
-pub fn retain_newest<T: for<'a> Deserialize<'a> + Serialize>(
+/// Keep only the newest `retained` committed lines of `path`, each byte for
+/// byte, replacing the log ([`replace`]). A line is kept or dropped by its
+/// age alone: one this build cannot read is kept as it is, so that a
+/// strict reader refuses it after the trim as before. Blank lines are no
+/// records and are dropped. A torn tail is no record: it is cut and kept
+/// beside the log, as [`append`] does, under `now`. The caller excludes a
+/// second writer, as for [`append`].
+pub fn retain_newest(
     fs: &dyn FileSystem,
     path: &Path,
     retained: usize,
@@ -256,14 +258,12 @@ pub fn retain_newest<T: for<'a> Deserialize<'a> + Serialize>(
 ) -> crate::Result<Repair> {
     let bytes = bytes(fs, path)?;
     let (committed, repair) = cut_beside(fs, path, &bytes, now)?;
-    let records: Vec<T> = lines(committed)?
-        .filter_map(|(_, line)| serde_json::from_slice(line).ok())
-        .collect();
-    // Fewer records than `retained` are all kept: nothing is older than them.
-    let older = records.len().saturating_sub(retained);
+    let lines: Vec<&[u8]> = lines(committed)?.map(|(_, line)| line).collect();
+    // Fewer lines than `retained` are all kept: nothing is older than them.
+    let older = lines.len().saturating_sub(retained);
     let mut text = Vec::new();
-    for record in records.iter().skip(older) {
-        text.extend(serde_json::to_vec(record)?);
+    for line in lines.iter().skip(older) {
+        text.extend_from_slice(line);
         text.push(b'\n');
     }
     replace(fs, path, &text)?;
@@ -425,9 +425,7 @@ mod tests {
         for error in [
             read_strict::<u32>(&fs, log()).map(drop).unwrap_err(),
             read_lossy::<u32>(&fs, log()).map(drop).unwrap_err(),
-            retain_newest::<u32>(&fs, log(), 1, at())
-                .map(drop)
-                .unwrap_err(),
+            retain_newest(&fs, log(), 1, at()).map(drop).unwrap_err(),
         ] {
             let error = error.downcast_ref::<std::io::Error>().unwrap();
             assert_eq!(error.raw_os_error(), Some(Errno::ACCESS.raw_os_error()));
@@ -445,14 +443,22 @@ mod tests {
     }
 
     #[test]
-    fn trimming_drops_the_lines_this_build_cannot_read() {
+    fn trimming_keeps_a_line_of_another_shape_byte_for_byte() {
         let fs = Memory::new();
-        fs.put(log(), b"1\n{\"future\":true}\n2\n3\n").unwrap();
-        assert_eq!(
-            retain_newest::<u32>(&fs, log(), 5, at()).unwrap(),
-            Repair::Clean
-        );
-        assert_eq!(fs.read(log()).unwrap(), b"1\n2\n3\n");
+        let foreign = b"{\"future\":  true}";
+        let mut before = b"1\n".to_vec();
+        before.extend_from_slice(foreign);
+        before.extend_from_slice(b"\n2\n3\n");
+        fs.put(log(), &before).unwrap();
+        assert_eq!(retain_newest(&fs, log(), 5, at()).unwrap(), Repair::Clean);
+        assert_eq!(fs.read(log()).unwrap(), before);
+        assert!(read_strict::<u32>(&fs, log()).is_err());
+        // It leaves by its age, as any line does.
+        retain_newest(&fs, log(), 3, at()).unwrap();
+        assert_eq!(fs.read(log()).unwrap()[..foreign.len()], foreign[..]);
+        assert!(read_strict::<u32>(&fs, log()).is_err());
+        retain_newest(&fs, log(), 2, at()).unwrap();
+        assert_eq!(read_strict::<u32>(&fs, log()).unwrap(), [2, 3]);
     }
 
     #[test]
@@ -461,14 +467,14 @@ mod tests {
         for value in 1..=5_u32 {
             append(&fs, log(), &value, Durability::Cached, at()).unwrap();
         }
-        retain_newest::<u32>(&fs, log(), 2, at()).unwrap();
+        retain_newest(&fs, log(), 2, at()).unwrap();
         assert_eq!(read_strict::<u32>(&fs, log()).unwrap(), [4, 5]);
         // The trimmed log is made at the mode of a new file, less the umask.
         assert_eq!(
             fs.metadata(log()).unwrap().mode,
             crate::NEW_FILE_MODE & !crate::UMASK
         );
-        retain_newest::<u32>(&fs, log(), 3, at()).unwrap();
+        retain_newest(&fs, log(), 3, at()).unwrap();
         assert_eq!(read_strict::<u32>(&fs, log()).unwrap(), [4, 5]);
     }
 
@@ -601,10 +607,7 @@ mod tests {
             refusal(append(&fs, log(), &3_u32, Durability::Synced, unnamed)),
             expected
         );
-        assert_eq!(
-            refusal(retain_newest::<u32>(&fs, log(), 1, unnamed)),
-            expected
-        );
+        assert_eq!(refusal(retain_newest(&fs, log(), 1, unnamed)), expected);
         assert_eq!(fs.read(log()).unwrap(), before);
         assert!(kept_beside(&fs, log()).is_empty());
         // A log without a tail cuts nothing and needs no time.
@@ -734,7 +737,7 @@ mod tests {
     fn trimming_cuts_off_a_torn_tail_and_keeps_it_beside() {
         let fs = Memory::new();
         fs.put(log(), b"1\n2\n3\n4").unwrap();
-        let Repair::Cut(kept) = retain_newest::<u32>(&fs, log(), 2, at()).unwrap() else {
+        let Repair::Cut(kept) = retain_newest(&fs, log(), 2, at()).unwrap() else {
             panic!("the tail is not cut");
         };
         assert_eq!(fs.read(&kept.path).unwrap(), b"4");

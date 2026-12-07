@@ -272,3 +272,19 @@ fn a_file_that_loses_its_name_at_every_start_is_refused_after_the_last() {
     }
     assert_eq!(names.opens.get(), STARTS);
 }
+
+#[test]
+fn a_failed_release_after_finished_work_is_reported_beside_the_work() {
+    assert_eq!(Released::Unlocked.report("the build is done"), None);
+    let failed = Released::NotUnlocked(LockError::Os {
+        call: "unlock",
+        path: path("cache.lock"),
+        error: std::io::Error::from_raw_os_error(5),
+    });
+    let line = failed.report("the build is done").unwrap();
+    assert!(
+        line.starts_with("the build is done; its lock was not released: "),
+        "{line}"
+    );
+    assert!(line.contains("/model/cache.lock"), "{line}");
+}

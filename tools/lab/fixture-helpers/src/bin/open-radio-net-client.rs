@@ -364,7 +364,9 @@ fn session(parent: Parent) -> Result<()> {
     if ended(body, close)? == Leave::Disconnected {
         emit(serde_json::json!({"event":"disconnected"}))?;
     }
-    lock.release()?;
+    if let Some(line) = lock.release_beside().report("the session is closed") {
+        eprintln!("{line}");
+    }
     Ok(())
 }
 
