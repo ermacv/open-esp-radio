@@ -157,10 +157,14 @@ A relocation is `relocation` with no numeric `destination`: it does not select
 a linker definition by name across unrelated inputs. Each argument is a
 constant, an image address, a symbol plus addend, a section- or entry-stack-relative value, a finite alternative set,
 the caller's own argument at entry (`arg0`..`arg7`), another entry register,
-or unknown (`?`); a site without retained register state has no arguments.
+or unknown with its cause: no value held (`?`: a gap before the site, or a
+join the analysis does not keep apart), a load (`?load`), a call's result
+(`?result@<site>`) or arithmetic (`?arithmetic`). A site without retained
+register state has no arguments; an argument naming an expression its
+function does not hold fails the command as a broken record.
 These are may-values of one site: there is no interprocedural expansion and
 a value does not prove that its path runs. The JSON document is
-`{"schema":7,"analysis_resources":{...},"inputs":[...],"abi":...,"call_summaries":...,"read_only":[...],"symbols":[...],"callers":[...],"blocked":[...],"partial":N,"partial_causes":{...},"gaps":N}`;
+`{"schema":8,"analysis_resources":{...},"inputs":[...],"abi":...,"call_summaries":...,"read_only":[...],"symbols":[...],"callers":[...],"blocked":[...],"partial":N,"partial_causes":{...},"gaps":N}`;
 `partial` counts analyzed functions whose coverage or semantics is
 incomplete, which can hold further sites or less precise values, and
 `partial_causes` breaks them down by cause.

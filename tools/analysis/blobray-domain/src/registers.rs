@@ -357,7 +357,26 @@ pub enum ArgumentValue {
     EntryRegister {
         register: u8,
     },
-    Unknown,
+    /// No leaf of the above: `cause` says what the analysis holds instead.
+    Unknown {
+        cause: UnknownCause,
+    },
+}
+
+/// What stands in an argument register that is no [`ArgumentValue`] leaf.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
+pub enum UnknownCause {
+    /// The analysis holds no value for the register: a gap before the site
+    /// (an opaque call outside the ABI's preserved registers, an instruction
+    /// without semantics), or a join of values it does not keep apart.
+    NoValue,
+    /// A word loaded from memory the analysis does not read as constant.
+    Load,
+    /// A result of the call at `callsite` (the transfer's offset).
+    CallResult { callsite: u64 },
+    /// An arithmetic combination the analysis does not reduce to a leaf.
+    Arithmetic,
 }
 
 /// One outcome of analyzing every function of captured libraries for the
