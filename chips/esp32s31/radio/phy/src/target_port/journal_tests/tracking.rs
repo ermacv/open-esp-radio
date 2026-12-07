@@ -185,9 +185,15 @@ fn transmit_due(state: &mut PhyState) {
 }
 
 /// A state tuned to [`TUNED`], both references and the temperature at
-/// zero.
+/// zero, its D-codes and its TX DC rows other than any the models
+/// give, so that each write of the pass shows.
 fn fresh(state: &mut PhyState) {
     state.apply_tuned(TUNED);
+    state.apply_dcode_outcome(crate::analog::dcode::PhyDcodeOutcome { codes: [0x5a; 8] });
+    state.apply_tx_dc_pwdet_outcome(crate::tx::dc_power_detector::PhyTxDcPwdetOutcome {
+        dco: [[0x1a5; 4]; 3],
+        total_measurements: 0,
+    });
 }
 
 /// The program's pass with `threshold` over a state `prepare` set.
@@ -461,6 +467,12 @@ fn both_branches_trace_the_vendor_s_order() {
     assert_eq!(ours.answer, vendor.answer);
     assert_eq!(ours.edges, vendor.edges);
     assert_eq!(ours.edges.len(), 4);
+    let mut seeded = PhyState::new(PhyConfig::production());
+    fresh(&mut seeded);
+    let (_, codes, rows, _) = results(&ours.state);
+    let (_, seeded_codes, seeded_rows, _) = results(&seeded);
+    assert_ne!(codes, seeded_codes, "the D-codes are written");
+    assert_ne!(rows, seeded_rows, "the TX DC rows are written");
     let parameters = ours.state.calibration_tracking_parameters(None);
     assert_eq!(
         parameters.common_reference_temperature,
