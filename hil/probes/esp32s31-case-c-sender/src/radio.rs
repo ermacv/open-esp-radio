@@ -26,9 +26,8 @@ use oer_chips_esp32s31_hal::{
 };
 use oer_chips_esp32s31_platform_board as board;
 use oer_chips_esp32s31_radio_phy::{
-    NoopPhyTargetObserver, PhyCalibrationIdentity, PhyChipChannelOutcome, PhyRegisterConfig,
-    PhyState, PhyTargetObserver, PhyTemperatureOutcome, PhyTxTargetPowerProfile, RomShortDelay,
-    enable_wifi_rx,
+    NoopPhyTargetObserver, PhyChipChannelOutcome, PhyState, PhyTargetObserver,
+    PhyTemperatureOutcome, PhyTxTargetPowerProfile, RomShortDelay, enable_wifi_rx,
     executor::wait::{Polled, WaitTally, Waited},
     owner::{ChipPhy, PhyStateRight, Tracking, tracking_due},
     record::{PhyRecord, Transaction, WaitSite},
@@ -262,7 +261,6 @@ pub(crate) mod phase {
 pub(crate) struct SessionParts {
     /// The radio's root, which the session splits in its own frame.
     pub(crate) radio: oer_chips_esp32s31_hal::system::root::RadioHardware,
-    pub(crate) identity: PhyCalibrationIdentity,
     pub(crate) mac_irq: MacInterruptEnable,
     pub(crate) power_irq: MacPowerInterruptRegisters,
     pub(crate) seed: u32,
@@ -359,7 +357,6 @@ pub(crate) async fn register<'a, 't>(
     right: &'a mut PhyStateRight<ChipPhy>,
     memory: &'a mut MaybeUninit<PhyState>,
     platform: &mut (),
-    identity: PhyCalibrationIdentity,
 ) -> Result<(RfOpen<'a, 't>, u32), Failure> {
     let registration = core::pin::pin!(oer_chips_esp32s31_radio_phy::register::<
         _,
@@ -372,7 +369,6 @@ pub(crate) async fn register<'a, 't>(
         right,
         memory,
         platform,
-        PhyRegisterConfig::new(identity),
         NoopPhyTargetObserver,
     ));
     let (registered, polls) = counted(registration).await;
@@ -487,7 +483,6 @@ pub(crate) struct Rest {
     pub(crate) coex: oer_chips_esp32s31_hal::radio::domain::CoexAbsent<
         oer_chips_esp32s31_hal::radio::domain::WifiMember,
     >,
-    pub(crate) identity: PhyCalibrationIdentity,
     pub(crate) mac_irq: MacInterruptEnable,
     pub(crate) power_irq: MacPowerInterruptRegisters,
     pub(crate) seed: u32,
@@ -499,7 +494,6 @@ pub(crate) struct Rest {
 pub(crate) fn place(parts: SessionParts, radio_memory: &mut MaybeUninit<Radio>) -> Placed<'_> {
     let SessionParts {
         radio,
-        identity,
         mac_irq,
         power_irq,
         seed,
@@ -519,7 +513,6 @@ pub(crate) fn place(parts: SessionParts, radio_memory: &mut MaybeUninit<Radio>) 
         rest: Rest {
             wifi,
             coex,
-            identity,
             mac_irq,
             power_irq,
             seed,
@@ -584,7 +577,6 @@ pub(crate) async fn bring_up<'a, 't, O: BringUpObserver>(
     let Rest {
         wifi,
         coex,
-        identity,
         mac_irq,
         power_irq,
         seed,
@@ -594,7 +586,7 @@ pub(crate) async fn bring_up<'a, 't, O: BringUpObserver>(
     let _before = timer.tally().take();
     observer.before_registration(radio, right);
     let began = timer.now();
-    let registered = register(timer, radio, right, memory, platform, identity).await;
+    let registered = register(timer, radio, right, memory, platform).await;
     let register_micros = micros_between(began, timer.now());
     // The registration's waits are kept whether it completed or failed.
     timer.tally().registered();

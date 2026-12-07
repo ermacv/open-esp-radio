@@ -2,8 +2,7 @@
 use core::mem::MaybeUninit;
 use oer_chips_esp32s31_hal::radio::domain::{ChipPhy, PhyStateRight, RadioDomain};
 use oer_chips_esp32s31_radio_phy::{
-    NoopPhyTargetObserver, PhyCalibrationIdentity, PhyRegisterConfig, PhyState, RomShortDelay,
-    executor::wait::WaitTally,
+    NoopPhyTargetObserver, PhyState, RomShortDelay, executor::wait::WaitTally,
 };
 
 pub async fn again<'a, T>(
@@ -11,8 +10,10 @@ pub async fn again<'a, T>(
     radio: &'a mut RadioDomain,
     right: &'a mut PhyStateRight<ChipPhy>,
     memory: &'a mut MaybeUninit<PhyState>,
-    other: (&'a mut PhyStateRight<ChipPhy>, &'a mut MaybeUninit<PhyState>),
-    identity: PhyCalibrationIdentity,
+    other: (
+        &'a mut PhyStateRight<ChipPhy>,
+        &'a mut MaybeUninit<PhyState>,
+    ),
 ) where
     T: oer_portable_cooperate::CooperativeTimer
         + oer_portable_settle::SettleCounter
@@ -26,7 +27,6 @@ pub async fn again<'a, T>(
         right,
         memory,
         &mut platform,
-        PhyRegisterConfig::new(identity),
         NoopPhyTargetObserver,
     )
     .await
@@ -42,7 +42,6 @@ pub async fn again<'a, T>(
         other.0,
         other.1,
         &mut platform,
-        PhyRegisterConfig::new(identity),
         NoopPhyTargetObserver,
     );
     let _ = open.state();

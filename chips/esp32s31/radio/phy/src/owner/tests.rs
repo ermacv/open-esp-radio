@@ -105,25 +105,16 @@ fn the_last_pass_outlives_rf_closed() {
 }
 
 #[test]
-fn the_calibration_cache_is_the_live_state_s() {
+fn the_calibration_snapshot_is_the_live_state_s() {
     let stops = core::cell::Cell::new(0);
     let mut open = open(&stops);
-    let identity = crate::PhyCalibrationIdentity {
-        rf_cal_version: 7,
-        base_mac_address: [1, 2, 3, 4, 5, 6],
-        mac_extension: 0x0908,
-    };
-    let before = *open.calibration_cache(identity).snapshot();
-    // A later write to the registered state is in the next capture: the
+    let before = open.calibration_snapshot();
+    // A later write to the registered state is in the next snapshot: the
     // reading is of the state as it is, not of the registration's end.
     open.0.parts().state_mut().apply_rc_calibration(45);
-    let after = open.calibration_cache(identity);
-    assert!(after.matches(identity));
-    assert_ne!(*after.snapshot(), before);
-    assert_eq!(
-        after.snapshot(),
-        open.state().calibration_cache(identity).snapshot()
-    );
+    let after = open.calibration_snapshot();
+    assert_ne!(after, before);
+    assert_eq!(after, open.state().calibration_snapshot());
 }
 
 #[test]

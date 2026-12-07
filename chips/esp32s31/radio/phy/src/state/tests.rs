@@ -1,84 +1,5 @@
 use super::*;
 
-const IDENTITY: crate::calibration::registration::PhyCalibrationIdentity =
-    crate::calibration::registration::PhyCalibrationIdentity {
-        rf_cal_version: 7,
-        base_mac_address: [2, 3, 5, 7, 11, 13],
-        mac_extension: 17,
-    };
-
-fn complete_calibration_cache() -> PhyCalibrationCache {
-    let mut state = PhyState::new(PhyConfig::production());
-    state.common.temperature = 23;
-    state.common.references.rfpll = 19;
-    state.common.references.common = 17;
-    state.common.references.transmit = 13;
-    state.common.sensor_index = 3;
-    state.common.rc_result = 41;
-    state.common.filter_dcap = [2, 3, 4, 5, 6];
-    state.common.rc_calibrated = true;
-    state.common.dcode = [1, 2, 3, 4, 5, 6, 7, 8];
-    state.common.i2c_frequency_parameter = 9;
-    state.common.xtal_duty = [10, 11, 12];
-    state.common.clear_tone_after_ready = true;
-    state.common.calibrated_attenuation = 13;
-    state.wifi.tx_gain_adjustment = -3;
-    state
-        .wifi
-        .calibration
-        .set(WifiCalibrationStatus::BASEBAND, true);
-    state
-        .wifi
-        .calibration
-        .set(WifiCalibrationStatus::PWDET, true);
-    state
-        .wifi
-        .calibration
-        .set(WifiCalibrationStatus::TX_POWER, true);
-    state
-        .wifi
-        .calibration
-        .set(WifiCalibrationStatus::TX_IQ, true);
-    state
-        .wifi
-        .calibration
-        .set(WifiCalibrationStatus::RX_GAIN_DC, true);
-    state
-        .wifi
-        .calibration
-        .set(WifiCalibrationStatus::RX_GAIN_TABLES, true);
-    state
-        .wifi
-        .calibration
-        .set(WifiCalibrationStatus::RX_SATURATION, true);
-    state.wifi.tx_dco = [[14; 4]; 5];
-    state.wifi.tx_reference_codes = [15, 16];
-    state.wifi.tx_capacitance = [17; 6];
-    state.wifi.tx_power_curve = [18, 19, 20];
-    state.wifi.tx_power_corrections = [21, 22, 23];
-    state.wifi.tx_power_adjustment = 24;
-    state.wifi.tx_iq_config = 25;
-    state.wifi.tx_iq_coefficient = 26;
-    state.wifi.rx_iq_coefficients = [27; 4];
-    state.wifi.external_dcode = [28, 29];
-    state.wifi.calibration_temperature = 30;
-    state.wifi.current_channel = 11;
-    state.wifi.wifi_rx_table_last_index = PHY_WIFI_RX_GAIN_LAST_INDEX;
-    state.wifi.shared_rx_table_last_index = PHY_SHARED_RX_GAIN_LAST_INDEX;
-    state.wifi.rx_gain_tables = crate::rx::gain_calibration::PhyRxGainTables {
-        wifi_index_dc: [[31; 2]; 8],
-        wifi_fine_dc: [[32; 2]; crate::rx::gain_calibration::FINE_CODES],
-        shared_index_dc: [[33; 2]; 11],
-    };
-    state.bluetooth.tx_dc_calibrated = true;
-    state.bluetooth.tx_power_calibrated = true;
-    state.bluetooth.tx_dco = [[35; 4]; 3];
-    state.bluetooth.tx_power_curve = [36, 37, 38];
-    state.bluetooth.tx_power_corrections = [39, 40, 41];
-    state.bluetooth.tx_power_adjustment = 42;
-    state.calibration_cache(IDENTITY)
-}
-
 #[test]
 fn rfpll_tracking_reference_is_initialized_and_committed_only_on_update() {
     let mut state = PhyState::new(PhyConfig::production());
@@ -365,173 +286,6 @@ fn calibration_gain_regeneration_uses_pending_txdc_seed_before_state_commit() {
 }
 
 #[test]
-fn cache_contains_calibration_but_not_runtime_role_state() {
-    let mut calibrated = PhyState::new(PhyConfig::production());
-    calibrated.set_dot11p_configuration(1, 4);
-    calibrated.set_current_level(9);
-    calibrated.mark_baseband_calibration_complete();
-    calibrated.apply_tx_power_outcome(PhyTxPowerOutcome {
-        reference_codes: [80, 120],
-        power_curve: [-3, 4, 5],
-        point_corrections: [6, -7, 8],
-        power_adjustment: -9,
-        final_attenuation: 13,
-        current_channel: 11,
-        calibration_performed: true,
-    });
-
-    let cache = calibrated.calibration_cache(IDENTITY);
-    let snapshot = cache.snapshot();
-    assert!(snapshot.wifi.baseband_calibrated);
-    assert!(snapshot.wifi.tx_power_calibrated);
-    assert_eq!(snapshot.wifi.calibrated_attenuation, 13);
-    assert_eq!(snapshot.wifi.tx_power_curve, [-3, 4, 5]);
-    assert_eq!(snapshot.wifi.tx_power_corrections, [6, -7, 8]);
-    assert_eq!(snapshot.wifi.tx_power_adjustment, -9);
-
-    let restored = PhyState::new(PhyConfig::production());
-    assert_eq!(
-        restored.dot11p_configuration(),
-        PhyDot11pConfiguration {
-            enabled: 0,
-            configuration: 0
-        }
-    );
-    assert_eq!(restored.current_level(), 0);
-    assert!(
-        !restored
-            .channel_frequency_control()
-            .frequency_table_initialized
-    );
-}
-
-#[test]
-fn cache_schema_is_checked_before_artifact_admission() {
-    let state = PhyState::new(PhyConfig::production());
-    let cache = state.calibration_cache(IDENTITY);
-    let mut snapshot = cache.into_snapshot();
-    snapshot.schema += 1;
-    assert!(PhyCalibrationCache::from_snapshot(snapshot).is_none());
-}
-
-#[test]
-fn cache_replay_validation_rejects_identity_incomplete_and_invalid_table_shape() {
-    let cache = complete_calibration_cache();
-    assert_eq!(cache.validate_for_replay(IDENTITY), Ok(()));
-    assert_eq!(
-        cache.validate_for_replay(crate::calibration::registration::PhyCalibrationIdentity {
-            rf_cal_version: IDENTITY.rf_cal_version + 1,
-            ..IDENTITY
-        }),
-        Err(PhyCalibrationCacheError::IdentityMismatch)
-    );
-
-    let mut incomplete = cache.into_snapshot();
-    incomplete.wifi.tx_iq_calibrated = false;
-    assert_eq!(
-        PhyCalibrationCache::from_snapshot(incomplete)
-            .unwrap()
-            .validate_for_replay(IDENTITY),
-        Err(PhyCalibrationCacheError::IncompleteCalibration)
-    );
-
-    let mut invalid_table = complete_calibration_cache().into_snapshot();
-    invalid_table.wifi.shared_rx_table_last_index -= 1;
-    assert_eq!(
-        PhyCalibrationCache::from_snapshot(invalid_table)
-            .unwrap()
-            .validate_for_replay(IDENTITY),
-        Err(PhyCalibrationCacheError::InvalidRxGainTable)
-    );
-}
-
-#[test]
-fn cached_calibration_restores_products_but_resets_runtime_and_hardware_epoch_state() {
-    let cache = complete_calibration_cache();
-    let snapshot = *cache.snapshot();
-    let config = PhyConfig::production();
-    let mut state = PhyState::new(PhyConfig::production());
-    state.set_dot11p_configuration(1, 7);
-    state.set_current_level(8);
-    state.common.frequency_table_initialized = true;
-    state.wifi.channel_initialized = true;
-
-    state
-        .begin_cached_calibration(config, &cache, IDENTITY)
-        .unwrap();
-
-    assert_eq!(state.config, config);
-    assert_eq!(state.common.temperature, snapshot.common.temperature);
-    assert_eq!(
-        state.common.references.common,
-        snapshot.common.rxcal_reference_temperature
-    );
-    assert_eq!(
-        state.common.references.transmit,
-        snapshot.common.txcal_reference_temperature
-    );
-    assert_eq!(
-        state.common.references.rfpll,
-        snapshot.common.rfpll_reference_temperature
-    );
-    assert_eq!(state.common.calibrated_attenuation, 13);
-    assert_eq!(state.wifi.tx_dco, snapshot.wifi.tx_dco);
-    assert_eq!(
-        state.wifi.rx_gain_tables.wifi_index_dc,
-        snapshot.wifi.wifi_index_dc
-    );
-    assert_eq!(state.bluetooth.tx_dco, snapshot.bluetooth.tx_dco);
-    assert!(
-        state
-            .wifi
-            .calibration
-            .contains(WifiCalibrationStatus::BASEBAND)
-    );
-    assert!(
-        state
-            .wifi
-            .calibration
-            .contains(WifiCalibrationStatus::RX_GAIN_DC)
-    );
-    assert!(
-        !state
-            .wifi
-            .calibration
-            .contains(WifiCalibrationStatus::RX_GAIN_TABLES)
-    );
-    assert!(!state.common.frequency_table_initialized);
-    assert!(!state.wifi.channel_initialized);
-    assert_eq!(
-        state.common.temperature_acquisition,
-        crate::tracking::temperature::StoredAcquisition::UNOBSERVED
-    );
-    assert_eq!(state.dot11p_configuration().enabled, 0);
-    assert_eq!(state.current_level(), 0);
-    assert_eq!(state.wifi.tracking_gain_base, INITIAL_WIFI_TX_GAIN_BASE);
-    assert_eq!(
-        state.bluetooth.tracking_gain_base,
-        INITIAL_BLUETOOTH_TX_GAIN_BASE
-    );
-}
-
-#[test]
-fn rejected_cache_does_not_modify_live_state() {
-    let mut cache = complete_calibration_cache().into_snapshot();
-    cache.bluetooth.tx_power_calibrated = false;
-    let cache = PhyCalibrationCache::from_snapshot(cache).unwrap();
-    let mut state = PhyState::new(PhyConfig::production());
-    state.set_current_level(19);
-    let before = state.calibration_snapshot(IDENTITY);
-
-    assert_eq!(
-        state.begin_cached_calibration(PhyConfig::production(), &cache, IDENTITY),
-        Err(PhyCalibrationCacheError::IncompleteCalibration)
-    );
-    assert_eq!(state.calibration_snapshot(IDENTITY), before);
-    assert_eq!(state.current_level(), 19);
-}
-
-#[test]
 fn runtime_views_are_independent_named_state() {
     let mut state = PhyState::default();
     state.set_dot11p_configuration(1, 0x5a);
@@ -612,10 +366,19 @@ fn the_rx_iq_root_carries_tx_iq_s_loopback_coefficient() {
     state.apply_tx_iq_outcome(crate::tx::iq::PhyTxIqInitOutcome {
         coefficient: [0x0123, 0x0a35],
         external_dcode: [0, 0],
-        temperature: None,
-        calibration_performed: true,
+        temperature: crate::analog::temperature::PhyTemperatureOutcome {
+            temperature: 25,
+            sensor_index: 2,
+            next_dac: 15,
+            found_dac: 15,
+        },
     });
     assert_eq!(state.rx_iq_parameters().loopback_tx_iq, 0x0a35);
+    // The calibration's temperature is the outcome's.
+    assert_eq!(
+        state.calibration_snapshot().wifi.calibration_temperature,
+        25
+    );
 }
 
 #[test]
@@ -665,7 +428,7 @@ fn calibration_outputs_have_named_cache_fields() {
         codes: [1, 2, 3, 4, 5, 6, 7, 8],
     });
 
-    let snapshot = state.calibration_cache(IDENTITY).into_snapshot();
+    let snapshot = state.calibration_snapshot();
     assert_eq!(snapshot.common.temperature, -37);
     assert_eq!(snapshot.common.sensor_index, 3);
     assert_eq!(snapshot.common.dcode, [1, 2, 3, 4, 5, 6, 7, 8]);
@@ -687,8 +450,6 @@ fn wifi_tx_calibration_updates_only_wifi_calibration_data() {
     state.apply_tx_dc_outcome(outcome);
     state.apply_pwdet_outcome(PhyPwdetOutcome {
         reference_codes: [-101, 202],
-        calibrated: true,
-        measurement_performed: true,
     });
 
     assert_eq!(
@@ -696,7 +457,7 @@ fn wifi_tx_calibration_updates_only_wifi_calibration_data() {
         [outcome.dco[0], outcome.dco[1], outcome.dco[2]]
     );
     assert_eq!(state.pwdet_parameters().reference_codes, [-101, 202]);
-    assert!(state.pwdet_parameters().already_calibrated);
+    assert!(state.calibration_snapshot().wifi.pwdet_calibrated);
     assert_eq!(state.bluetooth_tx_dco(), bluetooth_before);
 }
 
@@ -716,7 +477,7 @@ fn rf_prefix_consumes_only_typed_views() {
     );
 
     state.apply_rc_calibration(45);
-    let snapshot = state.calibration_cache(IDENTITY).into_snapshot();
+    let snapshot = state.calibration_snapshot();
     assert!(snapshot.common.rc_calibrated);
     assert_ne!(snapshot.common.filter_dcap, [0; 5]);
 }
@@ -730,10 +491,7 @@ fn wifi_gain_adjustment_is_separate_from_bluetooth_attenuation() {
     assert_eq!(state.bluetooth_tx_gain_image(), bluetooth);
     assert_ne!(state.wifi_tracking_gain_image(13, 127), baseline);
     assert_eq!(state.channel_parameters().tx_gain_adjustment, 1);
-    assert_eq!(
-        state.calibration_snapshot(IDENTITY).wifi.tx_gain_adjustment,
-        1
-    );
+    assert_eq!(state.calibration_snapshot().wifi.tx_gain_adjustment, 1);
     let mut expected = calculate_wifi_tx_gain(PhyWifiTxGainRequest {
         channel: 13,
         calibration_curve: state.channel_parameters().tx_gain_curve,
@@ -746,13 +504,14 @@ fn wifi_gain_adjustment_is_separate_from_bluetooth_attenuation() {
 }
 
 #[test]
-fn the_retained_calibration_snapshot_reads_committed_state() {
+fn the_calibration_snapshot_reads_committed_state() {
     let mut state = PhyState::default();
     let codes = [1, 2, 3, 4, 5, 6, 7, 8];
     state.apply_dcode_outcome(crate::analog::dcode::PhyDcodeOutcome { codes });
-    let snapshot = state.retained_calibration_snapshot();
+    let snapshot = state.calibration_snapshot();
     assert_eq!(snapshot.common.dcode, codes);
-    assert_eq!(snapshot.identity.base_mac_address, [0; 6]);
+    state.apply_rc_calibration(41);
+    assert_eq!(state.calibration_snapshot().common.rc_result, 41);
     assert_eq!(
         state.rfpll_reference_temperature(),
         snapshot.common.rfpll_reference_temperature

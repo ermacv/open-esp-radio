@@ -1,7 +1,6 @@
 //! ESP32-S31 chip knowledge: the tables and pure functions the HAL, the
 //! drivers and the host tools share, without hardware access.
 //!
-//! - [`calibration_cache`]: the hardware-free S31 calibration record codec.
 //! - [`ieee802154`]: the IEEE 802.15.4 receive sensitivity and RSSI
 //!   compensation.
 //! - [`reset_cause`]: why an HP core last left reset.
@@ -19,8 +18,6 @@
         reason = "test code: what the in-tests options of clippy.toml do not cover"
     )
 )]
-
-pub mod calibration_cache;
 
 /// Hardware-free modem clock profile.
 pub mod modem_clock;

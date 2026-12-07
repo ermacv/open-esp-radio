@@ -7,9 +7,8 @@ use crate::record::ExhaustedWait;
 use crate::tx::power_detector::{PhyPwdetOutcome, PhyPwdetParameters};
 use crate::tx::sar::ReadyPoll;
 
-fn parameters(already_calibrated: bool, clear: bool) -> PhyPwdetParameters {
+fn parameters(clear: bool) -> PhyPwdetParameters {
     PhyPwdetParameters {
-        already_calibrated,
         dco: ENVIRONMENT.dco,
         clear_tone_after_ready: clear,
         reference_codes: REFERENCE_CODES,
@@ -37,27 +36,19 @@ fn vendor_pwdet<A: Answers>(
 
 /// The codes over `make` against the vendor's: their result and their
 /// record.
-fn run(
-    make: impl Fn() -> Devices,
-    already: bool,
-    clear: bool,
-) -> (Result<PhyPwdetOutcome, PhyFault>, PhyRecord) {
+fn run(make: impl Fn() -> Devices, clear: bool) -> (Result<PhyPwdetOutcome, PhyFault>, PhyRecord) {
     same(
         make,
         |counter, hardware, record| {
             crate::tx::power_detector::pwdet::<RomShortDelay, _>(
                 counter,
                 hardware,
-                parameters(already, clear),
+                parameters(clear),
                 record,
                 WaitSite::TxPowerDetector,
             )
         },
-        |counter, hardware| {
-            if !already {
-                vendor_pwdet(counter, hardware, clear);
-            }
-        },
+        |counter, hardware| vendor_pwdet(counter, hardware, clear),
     )
 }
 
@@ -73,16 +64,10 @@ fn the_codes_are_measured_between_their_controls_in_the_environment() {
     for clear in [false, true] {
         for ready in [0, 1] {
             assert_eq!(
-                run(
-                    || sampled(Conversion::After(ready), SAMPLES, IDLE),
-                    false,
-                    clear
-                ),
+                run(|| sampled(Conversion::After(ready), SAMPLES, IDLE), clear),
                 (
                     Ok(PhyPwdetOutcome {
                         reference_codes: [0x122, 0x162],
-                        calibrated: true,
-                        measurement_performed: true,
                     }),
                     PhyRecord::Clean
                 ),
@@ -90,19 +75,6 @@ fn the_codes_are_measured_between_their_controls_in_the_environment() {
             );
         }
     }
-}
-
-#[test]
-fn calibrated_already_makes_no_access() {
-    let (result, _) = run(|| devices(Conversion::After(0), IDLE), true, true);
-    assert_eq!(
-        result,
-        Ok(PhyPwdetOutcome {
-            reference_codes: REFERENCE_CODES,
-            calibrated: true,
-            measurement_performed: false,
-        })
-    );
 }
 
 /// A force test of the entry that runs out takes down the work mode
@@ -114,7 +86,6 @@ fn an_entry_that_runs_out_takes_down_the_work_mode_alone() {
     for (stuck, &(selector, path, value)) in debug_forces(ENVIRONMENT).iter().enumerate() {
         let (result, record) = run(
             || devices(Conversion::After(0), PbusScript::StuckFrom(stuck)),
-            false,
             true,
         );
         assert_eq!(result, Err(PhyFault::Pbus), "{stuck}");
@@ -137,7 +108,7 @@ fn an_entry_that_runs_out_takes_down_the_work_mode_alone() {
 /// stopped, the path down, then the work mode, all of it.
 #[test]
 fn a_conversion_that_never_reads_ready_takes_everything_down() {
-    let (result, record) = run(|| devices(Conversion::Never, IDLE), false, true);
+    let (result, record) = run(|| devices(Conversion::Never, IDLE), true);
     assert_eq!(result, Err(PhyFault::SarReady));
     assert_eq!(record.count(), 1);
 }

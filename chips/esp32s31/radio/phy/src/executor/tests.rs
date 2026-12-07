@@ -58,7 +58,7 @@ impl PhyRegisterPort for StopAfterFirstMmio {
 
 #[test]
 fn executor_awaits_only_lowered_identity_bound_operations() {
-    let mut transition = PhyRegisterTransition::with_production_config();
+    let mut transition = PhyRegisterTransition::production();
     let mut state = crate::state::PhyState::new(crate::state::PhyConfig::production());
     let mut port = StopAfterFirstMmio { calls: 0 };
 

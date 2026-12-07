@@ -1,51 +1,14 @@
 //! Protocol-neutral registration of the PHY's state.
 //!
 //! Registration needs only the shared-PHY registers, the platform services
-//! used by the target port and the caller's calibration inputs. The owner's
+//! used by the target port. The owner's
 //! `register` lends it the state in its place.
 
 use super::{
-    PhyCalibrationCache, PhyCalibrationIdentity, PhyInitializationAccess, PhyRegisterOutcome,
-    PhyRegisterRunError, PhyRegisterTransition, PhyShortDelay, PhyState, PhyTargetObserver,
-    PhyTargetPortCounters, PhyTargetPortError, TargetPhyRegisterError, TargetPhyRegisterPort,
-    TargetRegistrationWitness, run_phy_register,
+    PhyInitializationAccess, PhyRegisterOutcome, PhyRegisterRunError, PhyRegisterTransition,
+    PhyShortDelay, PhyState, PhyTargetObserver, PhyTargetPortCounters, PhyTargetPortError,
+    TargetPhyRegisterError, TargetPhyRegisterPort, TargetRegistrationWitness, run_phy_register,
 };
-
-/// Caller-owned inputs for one production common-PHY registration.
-///
-/// A valid retained cache seeds cold partial calibration; the transition
-/// still republishes every hardware-resident product and returns a fresh
-/// cache only after terminal success.
-pub struct PhyRegisterConfig {
-    calibration_identity: PhyCalibrationIdentity,
-    calibration_cache: Option<PhyCalibrationCache>,
-}
-
-impl PhyRegisterConfig {
-    /// Request one fresh full registration and calibration cache.
-    pub const fn new(calibration_identity: PhyCalibrationIdentity) -> Self {
-        Self {
-            calibration_identity,
-            calibration_cache: None,
-        }
-    }
-
-    /// Supply a retained cache for validated cold partial calibration.
-    pub fn with_calibration_cache(mut self, calibration_cache: PhyCalibrationCache) -> Self {
-        self.calibration_cache = Some(calibration_cache);
-        self
-    }
-
-    // Keep construction in the caller's return place; inlining this large
-    // owner into the registration poll creates another temporary stack copy.
-    #[inline(never)]
-    fn into_transition(self) -> PhyRegisterTransition {
-        PhyRegisterTransition::with_production_config_and_calibration(
-            self.calibration_identity,
-            self.calibration_cache,
-        )
-    }
-}
 
 /// Successful registration of one shared PHY domain.
 ///
@@ -53,7 +16,6 @@ impl PhyRegisterConfig {
 /// client set. It does not retain the borrowed platform or registers.
 /// What a completed registration gives beside its filled place.
 pub(super) struct Registration {
-    pub(super) calibration_cache: Option<PhyCalibrationCache>,
     pub(super) outcome: PhyRegisterOutcome,
     pub(super) counters: PhyTargetPortCounters,
     pub(super) witness: TargetRegistrationWitness,
@@ -108,7 +70,6 @@ pub(super) async fn register_state<P, R, D, O>(
     platform: &mut P,
     registers: &mut R,
     state: &mut PhyState,
-    config: PhyRegisterConfig,
     observer: O,
 ) -> Result<Registration, PhyRegisterFailed>
 where
@@ -116,7 +77,7 @@ where
     D: PhyShortDelay,
     O: PhyTargetObserver,
 {
-    let mut transition = config.into_transition();
+    let mut transition = production_transition();
     let (result, counters, witness) = execute_registration::<P, R, D, O>(
         timer,
         &mut transition,
@@ -144,9 +105,8 @@ fn finish_registration(
         error: TargetPhyRegisterError::Run(error),
         counters,
     })?;
-    match transition.into_completed_cache() {
-        Ok(calibration_cache) => Ok(Registration {
-            calibration_cache,
+    match transition.into_completed() {
+        Ok(_) => Ok(Registration {
             outcome,
             counters,
             witness,
@@ -156,4 +116,11 @@ fn finish_registration(
             counters,
         }),
     }
+}
+
+// Keep construction in the caller's return place; inlining this large
+// owner into the registration poll creates another temporary stack copy.
+#[inline(never)]
+fn production_transition() -> PhyRegisterTransition {
+    PhyRegisterTransition::production()
 }

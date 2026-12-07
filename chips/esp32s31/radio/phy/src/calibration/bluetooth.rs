@@ -407,22 +407,10 @@ pub struct PhyBluetoothTxPowerTransition {
 
 impl PhyBluetoothTxPowerTransition {
     pub const fn new(parameters: PhyBluetoothTxPowerParameters) -> Self {
-        let step = if parameters.calibration.already_calibrated {
-            PhyBluetoothTxPowerStep::Complete(PhyBluetoothTxPowerOutcome {
-                calibration: crate::tx::power::PhyTxPowerOutcome {
-                    reference_codes: parameters.calibration.reference_codes,
-                    power_curve: [0; 3],
-                    point_corrections: [0; 3],
-                    power_adjustment: 0,
-                    final_attenuation: parameters.calibration.initial_attenuation,
-                    current_channel: 0,
-                    calibration_performed: false,
-                },
-            })
-        } else {
-            PhyBluetoothTxPowerStep::PrepareI2cControlRestore
-        };
-        Self { parameters, step }
+        Self {
+            parameters,
+            step: PhyBluetoothTxPowerStep::PrepareI2cControlRestore,
+        }
     }
 
     fn cleanup(&mut self, terminal: PhyBluetoothTxPowerTerminal) {
@@ -621,7 +609,6 @@ impl PhyBluetoothTxPowerTransition {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyBluetoothTxGainInitParameters {
     pub capacitance: [u8; 6],
-    pub tx_dc_calibrated: bool,
     pub tx_power: PhyBluetoothTxPowerParameters,
     pub tx_dc_pwdet: crate::tx::dc_power_detector::PhyTxDcPwdetParameters,
     pub gain: PhyBluetoothTxGainParameters,
@@ -629,7 +616,6 @@ pub struct PhyBluetoothTxGainInitParameters {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyBluetoothTxGainInitOutcome {
-    pub tx_dc_calibrated: bool,
     pub dco: [[u16; 4]; 3],
     pub tx_power: PhyBluetoothTxPowerOutcome,
     pub gain: PhyBluetoothTxGainImage,
@@ -789,14 +775,12 @@ impl PhyBluetoothTxGainInitTransition {
             }
             PhyBluetoothTxGainInitStep::TxPower(transition) => match transition.action() {
                 PhyBluetoothTxPowerAction::Complete(outcome) => {
-                    if outcome.calibration.calibration_performed {
-                        self.gain.calibration_curve = [
-                            outcome.calibration.power_curve[0] as u8,
-                            outcome.calibration.power_curve[1] as u8,
-                            outcome.calibration.power_curve[2] as u8,
-                        ];
-                        self.gain.correction = outcome.calibration.power_adjustment;
-                    }
+                    self.gain.calibration_curve = [
+                        outcome.calibration.power_curve[0] as u8,
+                        outcome.calibration.power_curve[1] as u8,
+                        outcome.calibration.power_curve[2] as u8,
+                    ];
+                    self.gain.correction = outcome.calibration.power_adjustment;
                     self.power = Some(outcome);
                     self.step = PhyBluetoothTxGainInitStep::TxDcPwdet;
                     PhyBluetoothTxGainInitLocalStep::StateAdvanced
@@ -823,7 +807,6 @@ impl PhyBluetoothTxGainInitTransition {
                         .ok_or(PhyBluetoothTxGainInitTransitionError::WrongCompletion)?;
                     self.step =
                         PhyBluetoothTxGainInitStep::Complete(PhyBluetoothTxGainInitOutcome {
-                            tx_dc_calibrated: true,
                             dco: self.dco,
                             tx_power: power,
                             gain: child.publication().image(),
@@ -869,9 +852,6 @@ impl PhyBluetoothTxGainInitTransition {
                 PhyBluetoothTxGainInitStep::TxCap,
                 PhyBluetoothTxGainInitCompletion::TxCap(result),
             ) => match result {
-                Ok(()) if self.parameters.tx_dc_calibrated => {
-                    PhyBluetoothTxGainInitStep::TxPower(self.tx_power_transition())
-                }
                 Ok(()) => PhyBluetoothTxGainInitStep::TxDc,
                 Err(fault) => {
                     PhyBluetoothTxGainInitStep::Failed(PhyBluetoothTxGainInitFailure::TxCap(fault))

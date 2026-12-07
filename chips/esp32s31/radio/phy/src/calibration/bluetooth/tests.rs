@@ -41,34 +41,9 @@ fn bluetooth_gain_image_matches_the_linked_vendor_cold_state() {
     );
 }
 
-#[test]
-fn bluetooth_txdc_outcome_updates_only_three_bt_rows() {
-    let mut state = crate::state::PhyState::default();
-    let wifi_before = state.tx_dc_pwdet_parameters();
-    let outcome = crate::tx::dc_offset::PhyTxDcOutcome {
-        dco: [
-            [0x101, 0x102, 0x103, 0x104],
-            [0x201, 0x202, 0x203, 0x204],
-            [0x301, 0x302, 0x303, 0x304],
-            [0x401, 0x402, 0x403, 0x404],
-            [0x501, 0x502, 0x503, 0x504],
-        ],
-    };
-
-    state.apply_bluetooth_tx_dc_outcome(outcome);
-
-    assert!(state.bluetooth_tx_dc_calibrated());
-    assert_eq!(state.tx_dc_pwdet_parameters(), wifi_before);
-    assert_eq!(
-        state.bluetooth_tx_dco(),
-        [outcome.dco[0], outcome.dco[1], outcome.dco[2]]
-    );
-}
-
 fn power_parameters() -> PhyBluetoothTxPowerParameters {
     PhyBluetoothTxPowerParameters {
         calibration: crate::tx::power::PhyTxPowerParameters {
-            already_calibrated: false,
             environment: crate::tx::calibration::PhyTxCalibrationParameters { dco: [0; 4] },
             capacitance: [1, 2, 3, 4, 5, 6],
             initial_attenuation: 8,
@@ -230,7 +205,6 @@ fn bluetooth_power_take_down_fault_fails_a_good_body() {
         power_adjustment: 0,
         final_attenuation: 4,
         current_channel: 0,
-        calibration_performed: true,
     };
     transition
         .advance(PhyBluetoothTxPowerCompletion::Calibration(Ok(outcome)))
@@ -262,7 +236,6 @@ fn bluetooth_power_outcome_publishes_bt_fields_only() {
             power_adjustment: -9,
             final_attenuation: 13,
             current_channel: 11,
-            calibration_performed: true,
         },
     });
     assert!(state.bluetooth_tx_power_calibrated());
@@ -302,39 +275,6 @@ fn bluetooth_gain_parent_starts_with_the_recovered_full_frequency_rfpll() {
     );
 }
 
-#[test]
-fn retained_bluetooth_calibration_skips_only_expensive_children() {
-    let mut transition = crate::state::PhyState::default().bluetooth_tx_gain_init_transition(
-        crate::analog::pbus::PhyForceTxRxDepth::OUTERMOST.nested(),
-    );
-    transition.parameters.tx_dc_calibrated = true;
-    transition
-        .parameters
-        .tx_power
-        .calibration
-        .already_calibrated = true;
-    transition.step = PhyBluetoothTxGainInitStep::TxCap;
-
-    assert_eq!(
-        transition.step_local().unwrap(),
-        PhyBluetoothTxGainInitLocalStep::External(PhyBluetoothTxGainInitAction::TxCap(
-            transition.parameters.capacitance
-        ))
-    );
-    transition
-        .advance_external(PhyBluetoothTxGainInitCompletion::TxCap(Ok(())))
-        .unwrap();
-
-    assert_eq!(
-        transition.step_local().unwrap(),
-        PhyBluetoothTxGainInitLocalStep::StateAdvanced
-    );
-    assert!(matches!(
-        transition.step_local().unwrap(),
-        PhyBluetoothTxGainInitLocalStep::External(PhyBluetoothTxGainInitAction::TxDcPwdet { .. })
-    ));
-}
-
 /// Drive a transition parked before publication to completion; returns the
 /// forces of TX/RX before and after the gain-memory publication.
 fn force_writes_around_publication(
@@ -351,7 +291,6 @@ fn force_writes_around_publication(
             power_adjustment: -9,
             final_attenuation: 13,
             current_channel: 11,
-            calibration_performed: true,
         },
     });
     transition.step =
@@ -395,4 +334,38 @@ fn gain_child_force_pair_follows_the_vendor_nesting_count() {
         force_writes_around_publication(outermost.nested().nested()),
         [std::vec![], std::vec![]]
     );
+}
+
+/// The TX power's outcome sets the gain's curve and correction, and the
+/// gain init's outcome marks Bluetooth's TX DC calibrated.
+#[test]
+fn the_tx_power_s_outcome_reaches_the_gain_and_the_state() {
+    let mut transition = crate::state::PhyState::default().bluetooth_tx_gain_init_transition(
+        crate::analog::pbus::PhyForceTxRxDepth::OUTERMOST.nested(),
+    );
+    let outcome = PhyBluetoothTxPowerOutcome {
+        calibration: crate::tx::power::PhyTxPowerOutcome {
+            reference_codes: [80, 120],
+            power_curve: [3, 4, 5],
+            point_corrections: [0; 3],
+            power_adjustment: -7,
+            final_attenuation: 40,
+            current_channel: 0,
+        },
+    };
+    let mut power = PhyBluetoothTxPowerTransition::new(power_parameters());
+    power.step = PhyBluetoothTxPowerStep::Complete(outcome);
+    transition.step = PhyBluetoothTxGainInitStep::TxPower(power);
+    let _ = transition.step_local().unwrap();
+    assert_eq!(transition.gain.calibration_curve, [3, 4, 5]);
+    assert_eq!(transition.gain.correction, -7);
+
+    let mut state = crate::state::PhyState::default();
+    assert!(!state.calibration_snapshot().bluetooth.tx_dc_calibrated);
+    state.apply_bluetooth_tx_gain_init_outcome(PhyBluetoothTxGainInitOutcome {
+        dco: [[0; 4]; 3],
+        tx_power: outcome,
+        gain: crate::state::PhyState::default().bluetooth_tx_gain_image(),
+    });
+    assert!(state.calibration_snapshot().bluetooth.tx_dc_calibrated);
 }

@@ -1364,9 +1364,8 @@ This section describes what the build holds.
   without proving an exclusive RF grant. Calibration
   matches the vendor when each field stays within the vendor's spread for
   that field, measured in the same run on the same board; the comparison
-  runs when the calibration sources change. A change to how a calibration
-  field is computed or replayed raises the calibration revision, so a cached
-  record of another revision is never replayed.
+  runs when the calibration sources change. Every registration calibrates
+  in full: no retained calibration is replayed.
 - **Power and reset.** Wi-Fi's power-up pulses its baseband and MAC at
   every power-up, as the block's owner does when it takes it. The radio domain's owner resets the MAC's block
   (`RST_WIFIMAC`, in the shared reset word only it writes) and writes back,

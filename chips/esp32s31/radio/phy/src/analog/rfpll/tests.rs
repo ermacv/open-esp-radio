@@ -48,10 +48,3 @@ fn modeled_capacitor_split_matches_the_old_packing() {
         );
     }
 }
-
-#[test]
-fn the_rf_calibration_version_is_the_pinned_archive_s() {
-    // SOURCE: the pinned archive's `phy_get_rf_cal_version` returns 102;
-    // the probes publish it in their calibration identity.
-    assert_eq!(super::phy_get_rf_cal_version(), 102);
-}

@@ -1,10 +1,7 @@
 //! Rust-owned composition of ESP32-S31 `register_chipv7_phy`.
 //!
-//! The pinned archive parent is 486 bytes. Persistence remains outside the
-//! radio driver: callers may provide and retrieve a typed calibration cache,
-//! while this transition owns validation and calibration. A valid snapshot
-//! seeds partial calibration; hardware-resident state is republished by the
-//! ordinary cold RF/baseband graph.
+//! The pinned archive parent is 486 bytes. Every registration calibrates
+//! in full: no retained calibration seeds it.
 //! All retained radio work is represented by owned state plus
 //! one externally completed MMIO, PHY-I2C, timer or observation edge.
 
@@ -135,40 +132,10 @@ pub enum PhyRegisterFailure {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct PhyCalibrationIdentity {
-    pub rf_cal_version: u32,
-    pub base_mac_address: [u8; 6],
-    pub mac_extension: u16,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum PhyCalibrationPath {
-    /// No caller-owned persistence was requested.
-    FullUncached,
-    /// No retained cache was supplied; a fresh cache is produced.
-    FullForCache,
-    /// A supplied cache could not be safely replayed; full calibration
-    /// replaces it.
-    FullAfterRejectedCache,
-    /// A valid cache seeded semantic calibration state; cold RF/baseband
-    /// initialization republishes hardware-resident products and performs the
-    /// remaining partial-calibration work.
-    PartialFromCache,
-}
-
-impl PhyCalibrationPath {
-    pub const fn cache_available(self) -> bool {
-        !matches!(self, Self::FullUncached)
-    }
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyRegisterOutcome {
     /// Observed RF calibration results; completion alone does not imply PLL lock.
     #[cfg(oer_trace)]
     pub rf_calibration: Option<RfCalibrationDiagnostics>,
-    pub full_calibration_performed: bool,
-    pub calibration_path: PhyCalibrationPath,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -209,7 +176,6 @@ enum PreludeStep {
 enum TailStep {
     CalibrationClockOff,
     Temperature,
-    BackupCalibration,
     BbpllOff,
     FinalI2cRead,
     EnableHardwareFrequency,
@@ -236,11 +202,6 @@ enum Phase {
 pub struct PhyRegisterTransition {
     config: Option<crate::state::PhyConfig>,
     channel_or_frequency: u16,
-    calibration_identity: Option<PhyCalibrationIdentity>,
-    calibration_cache: Option<crate::state::PhyCalibrationCache>,
-    calibration_candidate: bool,
-    calibration_cache_ready: bool,
-    calibration_path: PhyCalibrationPath,
     temperature_control: Option<crate::calibration::cold::PhyRegisterTemperatureControl>,
     #[cfg(oer_trace)]
     rf_calibration: Option<RfCalibrationDiagnostics>,
@@ -248,12 +209,6 @@ pub struct PhyRegisterTransition {
 }
 
 impl PhyRegisterTransition {
-    #[cfg(test)]
-    pub const fn new(config: crate::state::PhyConfig) -> Self {
-        Self::new_on_channel(config, 11)
-    }
-
-    #[cfg(test)]
     pub const fn new_on_channel(
         config: crate::state::PhyConfig,
         channel_or_frequency: u16,
@@ -261,11 +216,6 @@ impl PhyRegisterTransition {
         Self {
             config: Some(config),
             channel_or_frequency,
-            calibration_identity: None,
-            calibration_cache: None,
-            calibration_candidate: false,
-            calibration_cache_ready: false,
-            calibration_path: PhyCalibrationPath::FullUncached,
             temperature_control: None,
             #[cfg(oer_trace)]
             rf_calibration: None,
@@ -273,81 +223,22 @@ impl PhyRegisterTransition {
         }
     }
 
-    /// Construct a cold transition with caller-owned calibration persistence.
-    ///
-    /// `identity` is obtained by the platform layer (RF-calibration ABI
-    /// version plus the two eFuse identity words). `cache` may come from any
-    /// caller-selected backend. This type never reads eFuse, NVS or flash.
-    pub const fn new_on_channel_with_calibration(
-        config: crate::state::PhyConfig,
-        channel_or_frequency: u16,
-        identity: PhyCalibrationIdentity,
-        cache: Option<crate::state::PhyCalibrationCache>,
-    ) -> Self {
-        let calibration_candidate = cache.is_some();
-        Self {
-            config: Some(config),
-            channel_or_frequency,
-            calibration_identity: Some(identity),
-            calibration_cache: cache,
-            calibration_candidate,
-            calibration_cache_ready: false,
-            calibration_path: if calibration_candidate {
-                PhyCalibrationPath::FullAfterRejectedCache
-            } else {
-                PhyCalibrationPath::FullForCache
-            },
-            temperature_control: None,
-            #[cfg(oer_trace)]
-            rf_calibration: None,
-            phase: Some(Phase::Prelude(PreludeStep::Prepare)),
-        }
+    /// The production registration, on channel 11 as the vendor's.
+    pub const fn production() -> Self {
+        Self::new_on_channel(crate::state::PhyConfig::production(), 11)
     }
 
-    #[cfg(test)]
-    pub const fn with_production_config() -> Self {
-        Self::new(crate::state::PhyConfig::production())
-    }
-
-    pub const fn with_production_config_and_calibration(
-        identity: PhyCalibrationIdentity,
-        cache: Option<crate::state::PhyCalibrationCache>,
-    ) -> Self {
-        Self::new_on_channel_with_calibration(
-            crate::state::PhyConfig::production(),
-            11,
-            identity,
-            cache,
-        )
-    }
-
-    /// Return the freshly completed full- or partial-calibration cache.
-    ///
-    /// Failed and in-progress transitions never expose a cache as persistable.
-    #[cfg(test)]
-    pub fn calibration_cache(&self) -> Option<&crate::state::PhyCalibrationCache> {
-        (self.calibration_cache_ready && matches!(self.phase.as_ref(), Some(Phase::Complete(_))))
-            .then_some(())
-            .and(self.calibration_cache.as_ref())
-    }
-
-    /// The cache of a completed transition, when the registration made
-    /// one. Every non-success path returns the transition unchanged.
+    /// The outcome of a completed transition; every other transition is
+    /// returned unchanged.
     #[expect(
         clippy::result_large_err,
         reason = "failure must return the unique allocation-free registration owner"
     )]
-    pub fn into_completed_cache(
-        mut self,
-    ) -> Result<Option<crate::state::PhyCalibrationCache>, Self> {
-        if !matches!(self.phase.as_ref(), Some(Phase::Complete(_))) {
-            return Err(self);
+    pub fn into_completed(self) -> Result<PhyRegisterOutcome, Self> {
+        match self.phase {
+            Some(Phase::Complete(outcome)) => Ok(outcome),
+            _ => Err(self),
         }
-        Ok(if self.calibration_cache_ready {
-            self.calibration_cache.take()
-        } else {
-            None
-        })
     }
 
     /// Whether failure cleanup reached its terminal phase with the state owner
@@ -358,26 +249,7 @@ impl PhyRegisterTransition {
         matches!(self.phase.as_ref(), Some(Phase::Failed(_)))
     }
 
-    /// Recover the ordinary PHY owner and retry cache after terminal failure.
-    ///
-    /// Success and in-progress transitions remain owned by the returned
-    /// transition, so this path can never manufacture [`RegisteredPhyState`].
-    /// The optional cache is returned only to preserve caller ownership across
-    /// a retry. It is not a persistable output of a successful registration.
-    #[allow(
-        clippy::result_large_err,
-        reason = "non-failure paths must return the unique allocation-free registration owner"
-    )]
-    #[cfg(test)]
-    pub fn into_failed_parts(mut self) -> Result<Option<crate::state::PhyCalibrationCache>, Self> {
-        if !self.failure_cleanup_completed() {
-            return Err(self);
-        }
-        Ok(self.calibration_cache.take())
-    }
-
     fn begin_cleanup(&mut self, failure: PhyRegisterFailure) {
-        self.calibration_cache_ready = false;
         self.phase = Some(Phase::Cleanup {
             step: TailStep::CalibrationClockOff,
             failure,
@@ -405,7 +277,7 @@ impl PhyRegisterTransition {
             TailStep::Release => Some(PhyRegisterAction::ForceTxRx(
                 crate::analog::pbus::ForceTxRx::Release,
             )),
-            TailStep::Temperature | TailStep::BackupCalibration => None,
+            TailStep::Temperature => None,
         }
     }
 
@@ -426,21 +298,7 @@ impl PhyRegisterTransition {
                     self.phase = Some(Phase::ApplyProfile);
                     return Err(PhyRegisterTransitionError::MissingStateOwner);
                 };
-                self.calibration_cache_ready = false;
-                let restored = match (self.calibration_identity, self.calibration_cache.as_ref()) {
-                    (Some(identity), Some(cache)) => state
-                        .begin_cached_calibration(config, cache, identity)
-                        .is_ok(),
-                    _ => false,
-                };
-                if restored {
-                    self.calibration_path = PhyCalibrationPath::PartialFromCache;
-                } else {
-                    if self.calibration_candidate {
-                        self.calibration_path = PhyCalibrationPath::FullAfterRejectedCache;
-                    }
-                    state.begin_full_calibration(config);
-                }
+                state.begin_full_calibration(config);
                 // Pinned parent saves this flag word before either child can
                 // mutate it and uses the snapshot after both return.
                 self.temperature_control = Some(state.register_temperature_control());
@@ -577,14 +435,6 @@ impl PhyRegisterTransition {
                 self.phase = Some(Phase::Temperature);
                 Ok(PhyRegisterLocalStep::StateAdvanced)
             }
-            Phase::Tail(TailStep::BackupCalibration) => {
-                // Keep the caller's cache intact until the final release edge.
-                // The semantic calibration state does not change in the
-                // remaining tail; terminal success captures its replacement
-                // atomically immediately before entering `Complete`.
-                self.phase = Some(Phase::Tail(TailStep::BbpllOff));
-                Ok(PhyRegisterLocalStep::StateAdvanced)
-            }
             Phase::Tail(step) => {
                 let action =
                     Self::tail_action(step).ok_or(PhyRegisterTransitionError::WrongCompletion)?;
@@ -592,7 +442,7 @@ impl PhyRegisterTransition {
                 Ok(PhyRegisterLocalStep::External(action))
             }
             Phase::Cleanup {
-                step: TailStep::Temperature | TailStep::BackupCalibration | TailStep::FinalI2cRead,
+                step: TailStep::Temperature | TailStep::FinalI2cRead,
                 failure,
             } => {
                 self.phase = Some(Phase::Cleanup {
@@ -770,11 +620,7 @@ impl PhyRegisterTransition {
                         return Err(PhyRegisterTransitionError::MissingStateOwner);
                     };
                     state.apply_register_temperature_outcome(control, outcome);
-                    // Cache replay is intentionally not exposed until the
-                    // driver owns restoration of every retained RF/baseband
-                    // hardware value. Every supported path therefore backs up
-                    // the fresh full-calibration result.
-                    Phase::Tail(TailStep::BackupCalibration)
+                    Phase::Tail(TailStep::BbpllOff)
                 }
                 Err(fault) => {
                     self.begin_cleanup(PhyRegisterFailure::Temperature(fault));
@@ -815,21 +661,10 @@ impl PhyRegisterTransition {
             (
                 Phase::Tail(TailStep::Release),
                 PhyRegisterCompletion::TxRxForced(crate::analog::pbus::ForceTxRx::Release),
-            ) => {
-                if let Some(identity) = self.calibration_identity {
-                    self.calibration_cache = Some(state.calibration_cache(identity));
-                    self.calibration_cache_ready = true;
-                }
-                Phase::Complete(PhyRegisterOutcome {
-                    #[cfg(oer_trace)]
-                    rf_calibration: self.rf_calibration,
-                    full_calibration_performed: !matches!(
-                        self.calibration_path,
-                        PhyCalibrationPath::PartialFromCache
-                    ),
-                    calibration_path: self.calibration_path,
-                })
-            }
+            ) => Phase::Complete(PhyRegisterOutcome {
+                #[cfg(oer_trace)]
+                rf_calibration: self.rf_calibration,
+            }),
             (
                 Phase::Cleanup {
                     step: TailStep::CalibrationClockOff,

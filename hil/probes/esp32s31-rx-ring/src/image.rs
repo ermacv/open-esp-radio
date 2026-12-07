@@ -48,8 +48,7 @@ use oer_chips_esp32s31_hal::{
 use oer_chips_esp32s31_platform_board as board;
 use oer_chips_esp32s31_platform_runtime::Esp32s31;
 use oer_chips_esp32s31_radio_phy::{
-    CalibrationThreshold, PhyCalibrationIdentity, PhyTargetObserver, PhyTemperatureOutcome,
-    RomShortDelay, phy_get_rf_cal_version,
+    CalibrationThreshold, PhyTargetObserver, PhyTemperatureOutcome, RomShortDelay,
 };
 use oer_chips_family_platform_executor::{Executor, LevelLine, LevelNotify};
 use oer_hil_services_radio_pair::{self as service, ReceiverCommand, ReceiverRequest, Refusal};
@@ -391,11 +390,6 @@ fn main(
     };
     crate::diagnostic::phase(1);
     let factory = FactoryIdentity::read(runtime_efuse);
-    let identity = PhyCalibrationIdentity {
-        rf_cal_version: phy_get_rf_cal_version(),
-        base_mac_address: factory.base_mac(),
-        mac_extension: factory.mac_extension(),
-    };
     let station = factory.address(Interface::Station);
     let ap = factory.address(Interface::AccessPoint);
     let timer = runtime_system_timer;
@@ -480,7 +474,6 @@ fn main(
     };
     let parts = SessionParts {
         radio: runtime_radio,
-        identity,
         mac_irq,
         power_irq,
         seed,
@@ -1857,7 +1850,6 @@ async fn worker(
     waits: &TaskTimer,
     own: oer_chips_family_platform_executor::OwnLevel,
 ) -> Result<Returned, Ended> {
-    let identity = parts.identity;
     let cycles = parts.cycles;
     let book = crate::radio::WaitBook::default();
     let timer = CooperativeTimer::counted(waits, cycles, &book);
@@ -1886,7 +1878,6 @@ async fn worker(
                 inbox: &mut inbox,
                 taken_down: taken_down.as_ref(),
                 cycles,
-                identity,
                 reset,
                 own: &own,
                 fields: &mut fields,
@@ -1931,7 +1922,6 @@ struct Session<'a, 't, 'i> {
     /// The words read after the last take-down, before this registration.
     taken_down: Option<&'i pair::PowerReadings>,
     cycles: oer_chips_esp32s31_hal::system::cycles::CycleCounter,
-    identity: oer_chips_esp32s31_radio_phy::PhyCalibrationIdentity,
     reset: u32,
     /// The radio task's own level, made in its future from its entry's
     /// proof of the hart.
@@ -1951,7 +1941,6 @@ fn reunite(
     let crate::radio::Rest {
         wifi,
         coex,
-        identity,
         mac_irq,
         power_irq,
         seed,
@@ -1967,7 +1956,6 @@ fn reunite(
                 phy: right,
             },
         ),
-        identity,
         mac_irq,
         power_irq,
         seed,
@@ -2160,7 +2148,6 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
         inbox,
         taken_down,
         cycles,
-        identity,
         reset,
         own,
         fields,
@@ -2309,7 +2296,7 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
             record: phy_record_of(open.state().record()),
         },
     );
-    let up = pair::up(reset, &mut open, identity);
+    let up = pair::up(reset, &mut open);
     // The port's start: the keeper started with the published ring, then
     // the MAC bank's mask published.
     let running = receive.start(
@@ -2504,7 +2491,7 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
                     Taken::Registration { polls } => {
                         let (ended, taken, began) = {
                             let register = core::pin::pin!(crate::radio::register(
-                                timer, radio, right, memory, platform, identity
+                                timer, radio, right, memory, platform
                             ));
                             let (ended, taken) = polled_at_most(register, polls).await;
                             (ended, taken, cycles.sample())
@@ -2550,7 +2537,6 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
                         rest: crate::radio::Rest {
                             wifi,
                             coex: absent,
-                            identity,
                             mac_irq,
                             power_irq,
                             seed,

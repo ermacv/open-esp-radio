@@ -764,7 +764,6 @@ fn the_exit_s_fault_answers_before_the_loopback_s() {
 
 fn parameters(initial_attenuation: i8, channel_6_dcode: [u8; 2]) -> PhyTxIqInitParameters {
     PhyTxIqInitParameters {
-        already_calibrated: false,
         capacitance: [0x11, 0x12, 0x13, 0x14, 0x15, 0x16],
         channel_6_dcode,
         initial_attenuation,
@@ -941,8 +940,7 @@ fn still_at(inverted: u8, attenuation: u8) -> Measured {
     }
 }
 
-/// `phy_txiq_cal_init`: nothing at all when already calibrated; otherwise
-/// the TX capacitance's third byte with its two top bits, channel six's
+/// `phy_txiq_cal_init`: the TX capacitance's third byte with its two top bits, channel six's
 /// D-codes with the external select when both are known (one zero writes
 /// none), the source and both codes read back, the Initial phase at the
 /// attenuation bounded to 0..=0x78, the temperature, the Loopback phase
@@ -955,25 +953,6 @@ fn the_root_writes_its_bytes_and_runs_both_phases_at_their_attenuations() {
             Samples::Constant(at_power(0x40)),
         )
     };
-    let ran = same(
-        on_target,
-        |counter, hardware, record| {
-            tx_iq_init::<RomShortDelay, _, _>(
-                counter,
-                hardware,
-                PhyTxIqInitParameters {
-                    already_calibrated: true,
-                    ..parameters(0x50, [0x21, 0x1e])
-                },
-                record,
-            )
-        },
-        |_, _| {},
-    );
-    assert_eq!(
-        ran.0.map(|outcome| outcome.calibration_performed),
-        Ok(false)
-    );
     for (initial, dcode, dcodes, [first, second], external_dcode) in [
         (
             0x50,
@@ -1046,15 +1025,10 @@ fn the_root_writes_its_bytes_and_runs_both_phases_at_their_attenuations() {
         let outcome = result.expect("the root ends");
         assert_eq!(record, PhyRecord::Clean, "{initial:#x}");
         assert_eq!(
-            (
-                outcome.coefficient,
-                outcome.external_dcode,
-                outcome.calibration_performed
-            ),
-            ([0, 0], external_dcode, true),
+            (outcome.coefficient, outcome.external_dcode),
+            ([0, 0], external_dcode),
             "{initial:#x} {dcode:?}"
         );
-        assert!(outcome.temperature.is_some(), "{initial:#x}");
     }
 }
 

@@ -344,7 +344,6 @@ pub enum Item {
     CalibrationTxReferenceTemperature,
     CalibrationPowerReferenceTemperature,
     CalibrationSensorIndex,
-    CalibrationCrystalSelector,
     CalibrationRcResult,
     CalibrationFilterDcap,
     CalibrationRcCalibrated,

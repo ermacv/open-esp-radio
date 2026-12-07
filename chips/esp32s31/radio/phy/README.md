@@ -42,28 +42,22 @@ flowchart TD
     Admission --> Track[Selected compensation or recalibration]
     Track --> Restore[Restore protocol hardware and checked release]
     Restore --> Role
-    Init --> Cache[Optional calibration snapshot]
-    Cache --> Validate[Validate schema, identity and complete products]
-    Validate --> Init
     Track --> Fault[Failed epoch retained; reset required]
     Restore --> Fault
 ```
 
-[Registration](src/calibration/registration.rs) admits a cache only when its
-schema, physical identity, completion guards and RX table shape match. A valid
-snapshot restores semantic calibration products and selects partial cold
-calibration. The ordinary RF/baseband graph regenerates frequency memory and
-republishes RX and TX gain state that cannot be assumed to survive a cold
-epoch. An invalid or incomplete snapshot selects `FullAfterRejectedCache`.
-Persistence belongs to the caller. Runtime tracking is not a substitute for
-reset or retained-sleep wakeup replay.
+[Registration](src/calibration/registration.rs) calibrates in full every
+time: no retained calibration seeds it. The registered state's results are
+read through the guard as a diagnostic snapshot (`calibration_snapshot`).
+Runtime tracking is not a substitute for reset or retained-sleep wakeup
+replay.
 
 ## Owners and dependencies
 
 | Owner | Responsibility | Boundary |
 | --- | --- | --- |
 | [Calibration](src/calibration/registration.rs), [analog](src/analog.rs), [RX](src/rx.rs), [TX](src/tx.rs) | Finite measurements, searches, ordered hardware actions and their results | No network sockets or protocol scheduling policy |
-| [PHY state](src/state.rs) | Configuration, calibration results, temperature references and cache values | Values do not grant register access |
+| [PHY state](src/state.rs) | Configuration, calibration results and temperature references | Values do not grant register access |
 | [The one owner](src/owner.rs) and its [target operations](src/target_port/owner.rs) | The state's place, the registered handle, the proofs of RF open and closed, and when a tracking pass is due | The registered state has its own type; RF open and closed are proofs the operations take and give |
 | [Tracking graphs](src/tracking.rs) and [executor](src/executor.rs) | Execute selected children and validate their completions | No independent RF arbitration |
 | [Target port](src/target_port.rs), [family PHY](../../../family/radio/phy/README.md) and [HAL PHY](../../hal/src/radio/phy.rs) | Driver sequences over owned HAL register atoms | Hardware access is borrowed from the admitted owner |
@@ -185,7 +179,7 @@ switch, which cannot, is lent it):
 its failure gives its leaf cause, and the core it took was dropped inside
 it, so the PHY is down and the place that saw the failure is gone, by
 types.
-A guard reads the registered state (`state`, `calibration_cache`) and sets
+A guard reads the registered state (`state`, `calibration_snapshot`) and sets
 the tracking's threshold.
 
 The take-down, the core's destructor, has no wait but the bounded settles

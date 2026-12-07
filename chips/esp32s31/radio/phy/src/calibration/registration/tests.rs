@@ -1,9 +1,8 @@
 use super::{
-    PHY_REGISTER_I2C_RESET_SAMPLE_LIMIT, PhyCalibrationIdentity, PhyCalibrationPath,
-    PhyRegisterAction, PhyRegisterBindingError, PhyRegisterCompletion, PhyRegisterDelayPhase,
-    PhyRegisterFailure, PhyRegisterFinalI2cBinding, PhyRegisterLocalStep, PhyRegisterMmioAction,
-    PhyRegisterMmioCompletion, PhyRegisterOutcome, PhyRegisterResetSampleBinding,
-    PhyRegisterTimerBinding, PhyRegisterTransition,
+    PHY_REGISTER_I2C_RESET_SAMPLE_LIMIT, PhyRegisterAction, PhyRegisterBindingError,
+    PhyRegisterCompletion, PhyRegisterDelayPhase, PhyRegisterFailure, PhyRegisterFinalI2cBinding,
+    PhyRegisterLocalStep, PhyRegisterMmioAction, PhyRegisterMmioCompletion, PhyRegisterOutcome,
+    PhyRegisterResetSampleBinding, PhyRegisterTimerBinding, PhyRegisterTransition,
 };
 use crate::analog::pbus::ForceTxRx;
 use oer_chips_esp32s31_hal::radio::phy::i2c::Host;
@@ -99,7 +98,7 @@ fn the_chip_maximum_is_the_largest_production_target_power() {
 #[test]
 fn apply_profile_invariant_error_restores_the_exact_parent_phase() {
     let mut phy = crate::state::PhyState::new(crate::state::PhyConfig::production());
-    let mut transition = PhyRegisterTransition::with_production_config();
+    let mut transition = PhyRegisterTransition::production();
     transition.phase = Some(super::Phase::ApplyProfile);
     let config = transition.config.take().unwrap();
 
@@ -119,7 +118,7 @@ fn apply_profile_invariant_error_restores_the_exact_parent_phase() {
 #[test]
 fn wrong_rf_completion_preserves_the_exact_child_owner() {
     let mut phy = crate::state::PhyState::new(crate::state::PhyConfig::production());
-    let mut transition = PhyRegisterTransition::with_production_config();
+    let mut transition = PhyRegisterTransition::production();
     transition.phase = Some(super::Phase::Rf(
         crate::calibration::cold::PhyRfColdInit::new(),
     ));
@@ -144,7 +143,7 @@ fn wrong_rf_completion_preserves_the_exact_child_owner() {
 #[test]
 fn wrong_baseband_completion_preserves_the_exact_child_owner() {
     let mut phy = crate::state::PhyState::new(crate::state::PhyConfig::production());
-    let mut transition = PhyRegisterTransition::with_production_config();
+    let mut transition = PhyRegisterTransition::production();
     transition.phase = Some(super::Phase::Baseband(
         crate::calibration::baseband::PhyBbInitTransition::new(),
     ));
@@ -185,7 +184,7 @@ fn a_temperature_without_its_state_owner_keeps_the_phase() {
         found_dac: 15,
     };
     let mut phy = crate::state::PhyState::new(crate::state::PhyConfig::production());
-    let mut transition = PhyRegisterTransition::with_production_config();
+    let mut transition = PhyRegisterTransition::production();
     transition.phase = Some(super::Phase::Temperature);
     assert_eq!(
         transition.advance_external(&mut phy, PhyRegisterCompletion::Temperature(Ok(outcome))),
@@ -201,7 +200,7 @@ fn a_temperature_without_its_state_owner_keeps_the_phase() {
         .unwrap();
     assert!(matches!(
         transition.phase,
-        Some(super::Phase::Tail(super::TailStep::BackupCalibration))
+        Some(super::Phase::Tail(super::TailStep::BbpllOff))
     ));
 }
 
@@ -210,7 +209,7 @@ fn a_temperature_without_its_state_owner_keeps_the_phase() {
 fn a_temperature_fault_begins_the_cleanup() {
     let fault = crate::fault::PhyFault::TemperatureDac;
     let mut phy = crate::state::PhyState::new(crate::state::PhyConfig::production());
-    let mut transition = PhyRegisterTransition::with_production_config();
+    let mut transition = PhyRegisterTransition::production();
     transition.phase = Some(super::Phase::Temperature);
     transition
         .advance_external(&mut phy, PhyRegisterCompletion::Temperature(Err(fault)))
@@ -260,7 +259,7 @@ fn parent_timer_and_final_i2c_bindings_preserve_action_identity() {
 #[test]
 fn prelude_has_async_delay_and_reset_sample_edges() {
     let mut phy = crate::state::PhyState::new(crate::state::PhyConfig::production());
-    let mut transition = PhyRegisterTransition::with_production_config();
+    let mut transition = PhyRegisterTransition::production();
     assert_eq!(
         transition.step_local(&mut phy).unwrap(),
         PhyRegisterLocalStep::External(PhyRegisterAction::Mmio(
@@ -314,10 +313,7 @@ fn prelude_has_async_delay_and_reset_sample_edges() {
 #[test]
 fn stuck_i2c_reset_fails_only_after_bounded_async_samples_and_cleans_up() {
     let mut phy = crate::state::PhyState::new(crate::state::PhyConfig::production());
-    let mut transition = PhyRegisterTransition::with_production_config_and_calibration(
-        CALIBRATION_IDENTITY,
-        Some(retained_cache(CALIBRATION_IDENTITY)),
-    );
+    let mut transition = PhyRegisterTransition::production();
     transition.phase = Some(super::Phase::Prelude(super::PreludeStep::I2cResetSample {
         host: Host::Host0,
         sample: PHY_REGISTER_I2C_RESET_SAMPLE_LIMIT - 1,
@@ -365,24 +361,17 @@ fn stuck_i2c_reset_fails_only_after_bounded_async_samples_and_cleans_up() {
             samples: PHY_REGISTER_I2C_RESET_SAMPLE_LIMIT,
         })
     );
-    assert!(transition.calibration_cache().is_none());
-    let transition = match transition.into_completed_cache() {
-        Ok(_) => panic!("a failed registration gives no completed cache"),
-        Err(transition) => transition,
-    };
     assert!(transition.failure_cleanup_completed());
-    let retry_cache = match transition.into_failed_parts() {
-        Ok(cache) => cache,
-        Err(_) => panic!("terminal failure gives the caller's cache back"),
-    };
-    assert!(retry_cache.unwrap().matches(CALIBRATION_IDENTITY));
+    assert!(
+        transition.into_completed().is_err(),
+        "a failed registration gives no outcome"
+    );
 }
 
 #[test]
-fn success_tail_releases_the_radio_and_gives_the_cache() {
+fn success_tail_releases_the_radio_and_completes() {
     let mut phy = crate::state::PhyState::new(crate::state::PhyConfig::production());
-    let mut transition =
-        PhyRegisterTransition::with_production_config_and_calibration(CALIBRATION_IDENTITY, None);
+    let mut transition = PhyRegisterTransition::production();
     #[cfg(oer_trace)]
     let diagnostics = Some(super::RfCalibrationDiagnostics {
         charge_pump_locked: false,
@@ -392,12 +381,7 @@ fn success_tail_releases_the_radio_and_gives_the_cache() {
     {
         transition.rf_calibration = diagnostics;
     }
-    transition.phase = Some(super::Phase::Tail(super::TailStep::BackupCalibration));
-    assert_eq!(
-        transition.step_local(&mut phy).unwrap(),
-        PhyRegisterLocalStep::StateAdvanced
-    );
-    assert!(transition.calibration_cache().is_none());
+    transition.phase = Some(super::Phase::Tail(super::TailStep::BbpllOff));
     complete_mmio(
         &mut transition,
         &mut phy,
@@ -422,170 +406,27 @@ fn success_tail_releases_the_radio_and_gives_the_cache() {
         },
     );
     complete_force(&mut transition, &mut phy, ForceTxRx::Release);
+    let outcome = PhyRegisterOutcome {
+        #[cfg(oer_trace)]
+        rf_calibration: diagnostics,
+    };
     assert_eq!(
         transition.step_local(&mut phy).unwrap(),
-        PhyRegisterLocalStep::Complete(PhyRegisterOutcome {
-            #[cfg(oer_trace)]
-            rf_calibration: diagnostics,
-            full_calibration_performed: true,
-            calibration_path: PhyCalibrationPath::FullForCache,
-        })
-    );
-    assert!(
-        transition
-            .calibration_cache()
-            .unwrap()
-            .matches(CALIBRATION_IDENTITY)
+        PhyRegisterLocalStep::Complete(outcome)
     );
     assert!(!transition.failure_cleanup_completed());
-    let transition = match transition.into_failed_parts() {
-        Ok(_) => panic!("a successful cold initializer is not a terminal failure"),
-        Err(transition) => transition,
-    };
-    let calibration_cache = match transition.into_completed_cache() {
-        Ok(cache) => cache,
-        Err(_) => panic!("a completed registration gives its cache"),
-    };
-    assert!(calibration_cache.unwrap().matches(CALIBRATION_IDENTITY));
-}
-
-const CALIBRATION_IDENTITY: PhyCalibrationIdentity = PhyCalibrationIdentity {
-    rf_cal_version: 0x1234_5678,
-    base_mac_address: [0xa1, 0xb2, 0xc3, 0xd4, 0xe5, 0xf6],
-    mac_extension: 0x0718,
-};
-
-fn retained_cache(identity: PhyCalibrationIdentity) -> crate::state::PhyCalibrationCache {
-    let mut state = crate::state::PhyState::new(crate::state::PhyConfig::production());
-    state.mark_baseband_calibration_complete();
-    state.apply_tx_power_outcome(crate::tx::power::PhyTxPowerOutcome {
-        reference_codes: [80, 120],
-        power_curve: [-3, 4, 5],
-        point_corrections: [6, -7, 8],
-        power_adjustment: -9,
-        final_attenuation: 13,
-        current_channel: 11,
-        calibration_performed: true,
-    });
-    let mut snapshot = state.calibration_cache(identity).into_snapshot();
-    snapshot.common.rc_calibrated = true;
-    snapshot.wifi.pwdet_calibrated = true;
-    snapshot.wifi.tx_iq_calibrated = true;
-    snapshot.wifi.rx_gain_dc_calibrated = true;
-    snapshot.wifi.rx_gain_tables_initialized = true;
-    snapshot.wifi.wifi_rx_table_last_index =
-        crate::calibration::baseband::PHY_WIFI_RX_GAIN_LAST_INDEX;
-    snapshot.wifi.shared_rx_table_last_index =
-        crate::calibration::baseband::PHY_SHARED_RX_GAIN_LAST_INDEX;
-    snapshot.bluetooth.tx_dc_calibrated = true;
-    snapshot.bluetooth.tx_power_calibrated = true;
-    crate::state::PhyCalibrationCache::from_snapshot(snapshot).unwrap()
+    assert_eq!(
+        transition.into_completed().ok(),
+        Some(outcome),
+        "a completed registration gives its outcome"
+    );
 }
 
 #[test]
-fn complete_cache_selects_partial_calibration_and_republishes_hardware_tables() {
-    let cache = retained_cache(CALIBRATION_IDENTITY);
+fn a_late_final_i2c_failure_cleans_up_and_gives_no_outcome() {
     let mut phy = crate::state::PhyState::new(crate::state::PhyConfig::production());
-    let mut transition = PhyRegisterTransition::with_production_config_and_calibration(
-        CALIBRATION_IDENTITY,
-        Some(cache),
-    );
-    transition.phase = Some(super::Phase::ApplyProfile);
-
-    assert_eq!(
-        transition.step_local(&mut phy).unwrap(),
-        PhyRegisterLocalStep::StateAdvanced
-    );
-    assert_eq!(
-        transition.calibration_path,
-        PhyCalibrationPath::PartialFromCache
-    );
-    assert!(transition.calibration_cache().is_none());
-    assert!(phy.baseband_calibration_complete());
-    assert!(phy.tx_power_parameters().already_calibrated);
-    assert!(phy.rc_calibration_complete());
-    assert!(phy.rx_gain_init_parameters().dc_calibrated);
-    assert!(!phy.rx_gain_init_parameters().tables_initialized);
-    assert!(!phy.channel_frequency_control().frequency_table_initialized);
-    let temperature = transition.temperature_control.unwrap();
-    assert!(temperature.updates_offset_130());
-    assert!(!temperature.updates_reference_copies());
-}
-
-#[test]
-fn rejected_caller_cache_falls_back_to_full_calibration() {
-    let cache = retained_cache(PhyCalibrationIdentity {
-        rf_cal_version: CALIBRATION_IDENTITY.rf_cal_version + 1,
-        ..CALIBRATION_IDENTITY
-    });
-    let mut phy = crate::state::PhyState::new(crate::state::PhyConfig::production());
-    let mut transition = PhyRegisterTransition::with_production_config_and_calibration(
-        CALIBRATION_IDENTITY,
-        Some(cache),
-    );
-    transition.phase = Some(super::Phase::ApplyProfile);
-
-    assert_eq!(
-        transition.step_local(&mut phy).unwrap(),
-        PhyRegisterLocalStep::StateAdvanced
-    );
-    assert_eq!(
-        transition.calibration_path,
-        PhyCalibrationPath::FullAfterRejectedCache
-    );
-    assert!(transition.calibration_cache().is_none());
-    assert!(!phy.baseband_calibration_complete());
-    assert!(!phy.tx_power_parameters().already_calibrated);
-    let temperature = transition.temperature_control.unwrap();
-    assert!(temperature.updates_offset_130());
-    assert!(temperature.updates_reference_copies());
-}
-
-#[test]
-fn incomplete_cache_falls_back_without_retaining_partial_state() {
-    let cache = retained_cache(CALIBRATION_IDENTITY);
-    let mut snapshot = cache.into_snapshot();
-    snapshot.wifi.rx_gain_dc_calibrated = false;
-    let cache = crate::state::PhyCalibrationCache::from_snapshot(snapshot).unwrap();
-    let mut phy = crate::state::PhyState::new(crate::state::PhyConfig::production());
-    let mut transition = PhyRegisterTransition::with_production_config_and_calibration(
-        CALIBRATION_IDENTITY,
-        Some(cache),
-    );
-    transition.phase = Some(super::Phase::ApplyProfile);
-
-    assert_eq!(
-        transition.step_local(&mut phy).unwrap(),
-        PhyRegisterLocalStep::StateAdvanced
-    );
-    assert_eq!(
-        transition.calibration_path,
-        PhyCalibrationPath::FullAfterRejectedCache
-    );
-    let state = &phy;
-    assert!(!state.baseband_calibration_complete());
-    assert!(!state.rx_gain_init_parameters().dc_calibrated);
-    assert!(!state.rx_gain_init_parameters().tables_initialized);
-    assert!(!state.tx_power_parameters().already_calibrated);
-}
-
-#[test]
-fn final_i2c_failure_returns_only_the_original_retry_cache() {
-    let retry_cache = retained_cache(CALIBRATION_IDENTITY);
-    let retry_snapshot = *retry_cache.snapshot();
-    let mut phy = crate::state::PhyState::new(crate::state::PhyConfig::production());
-    let mut transition = PhyRegisterTransition::with_production_config_and_calibration(
-        CALIBRATION_IDENTITY,
-        Some(retry_cache),
-    );
-    transition.phase = Some(super::Phase::Tail(super::TailStep::BackupCalibration));
-
-    assert_eq!(
-        transition.step_local(&mut phy).unwrap(),
-        PhyRegisterLocalStep::StateAdvanced
-    );
-    assert!(!transition.calibration_cache_ready);
-    assert!(transition.calibration_cache().is_none());
+    let mut transition = PhyRegisterTransition::production();
+    transition.phase = Some(super::Phase::Tail(super::TailStep::BbpllOff));
     complete_mmio(
         &mut transition,
         &mut phy,
@@ -601,8 +442,6 @@ fn final_i2c_failure_returns_only_the_original_retry_cache() {
             },
         )
         .unwrap();
-    assert!(!transition.calibration_cache_ready);
-    assert!(transition.calibration_cache().is_none());
     assert!(!transition.failure_cleanup_completed());
     complete_failure_cleanup(&mut transition, &mut phy);
     assert!(transition.failure_cleanup_completed());
@@ -610,19 +449,7 @@ fn final_i2c_failure_returns_only_the_original_retry_cache() {
         transition.step_local(&mut phy).unwrap(),
         PhyRegisterLocalStep::Failed(PhyRegisterFailure::FinalI2cDeadlineExceeded)
     );
-    let transition = match transition.into_completed_cache() {
-        Ok(_) => panic!("late failure gives no completed cache"),
-        Err(transition) => transition,
-    };
-    let recovered_retry_cache = transition
-        .into_failed_parts()
-        .unwrap_or_else(|_| panic!("late failure gives its retry input back"));
-    let recovered_retry_cache = recovered_retry_cache.expect("caller input must be preserved");
-    assert_eq!(*recovered_retry_cache.snapshot(), retry_snapshot);
-    assert_ne!(
-        retry_snapshot,
-        phy.calibration_cache(CALIBRATION_IDENTITY).into_snapshot()
-    );
+    assert!(transition.into_completed().is_err());
 }
 
 /// What the registration's own steps produce, written apart from the code:
@@ -703,7 +530,7 @@ fn every_prelude_step_produces_the_vendor_s_action() {
             mmio(PhyRegisterMmioAction::SetCalibrationClock { enabled: true }),
         ),
     ];
-    let mut transition = PhyRegisterTransition::with_production_config();
+    let mut transition = PhyRegisterTransition::production();
     for (step, expected) in table {
         assert_eq!(
             produced(&mut transition, Phase::Prelude(step)),
@@ -750,7 +577,7 @@ fn tail_table() -> [(super::TailStep, PhyRegisterAction); 5] {
 
 #[test]
 fn every_tail_step_produces_the_vendor_s_action() {
-    let mut transition = PhyRegisterTransition::with_production_config();
+    let mut transition = PhyRegisterTransition::production();
     for (step, expected) in tail_table() {
         assert_eq!(
             produced(&mut transition, super::Phase::Tail(step)),
@@ -762,7 +589,7 @@ fn every_tail_step_produces_the_vendor_s_action() {
 
 #[test]
 fn every_cleanup_step_produces_the_tail_s_action() {
-    let mut transition = PhyRegisterTransition::with_production_config();
+    let mut transition = PhyRegisterTransition::production();
     for (step, expected) in tail_table() {
         // A cleanup's final I2C read is skipped: it goes straight to the
         // BBPLL's disable.
@@ -784,35 +611,19 @@ fn every_cleanup_step_produces_the_tail_s_action() {
 }
 
 #[test]
-fn an_active_transition_refuses_both_ends_and_comes_back_whole() {
+fn an_active_transition_refuses_its_end_and_comes_back_whole() {
     let mut phy = crate::state::PhyState::new(crate::state::PhyConfig::production());
-    let retry = retained_cache(CALIBRATION_IDENTITY);
-    let retry_snapshot = *retry.snapshot();
-    let transition = PhyRegisterTransition::with_production_config_and_calibration(
-        CALIBRATION_IDENTITY,
-        Some(retry),
-    );
+    let transition = PhyRegisterTransition::production();
     assert!(!transition.failure_cleanup_completed());
-    let transition = match transition.into_completed_cache() {
-        Ok(_) => panic!("an active registration gives no completed cache"),
+    let mut transition = match transition.into_completed() {
+        Ok(_) => panic!("an active registration gives no outcome"),
         Err(transition) => transition,
     };
-    let mut transition = match transition.into_failed_parts() {
-        Ok(_) => panic!("an active registration is not a terminal failure"),
-        Err(transition) => transition,
-    };
-    // Whole: where it was, with the caller's cache, and it still steps.
+    // Whole: where it was, and it still steps.
     assert!(matches!(
         transition.phase,
         Some(super::Phase::Prelude(super::PreludeStep::Prepare))
     ));
-    assert_eq!(
-        transition
-            .calibration_cache
-            .as_ref()
-            .map(|cache| *cache.snapshot()),
-        Some(retry_snapshot)
-    );
     assert!(transition.config.is_some());
     assert!(transition.step_local(&mut phy).is_ok());
 }
@@ -869,7 +680,7 @@ fn the_registration_publishes_the_rx_gain_s_tables_only_with_its_calibration() {
         (Ok(outcome(None)), false),
         (Ok(outcome(Some(PhyRxGainDcQuality::EMPTY))), true),
     ] {
-        let mut transition = PhyRegisterTransition::with_production_config();
+        let mut transition = PhyRegisterTransition::production();
         transition.phase = Some(super::Phase::Baseband(
             crate::calibration::baseband::PhyBbInitTransition::at_rx_gain(),
         ));
@@ -895,4 +706,22 @@ fn the_registration_publishes_the_rx_gain_s_tables_only_with_its_calibration() {
         let expected = if published { written } else { before };
         assert_eq!(state.rx_gain_tables(), expected, "{answer:?}");
     }
+}
+
+/// The profile's step begins a full calibration: whatever a state held,
+/// its calibration status is cleared before the first measurement.
+#[test]
+fn the_profile_step_clears_what_a_state_held() {
+    let mut phy = crate::state::PhyState::new(crate::state::PhyConfig::production());
+    phy.apply_pwdet_outcome(crate::tx::power_detector::PhyPwdetOutcome {
+        reference_codes: [1, 2],
+    });
+    assert!(phy.calibration_snapshot().wifi.pwdet_calibrated);
+    let mut transition = PhyRegisterTransition::production();
+    transition.phase = Some(super::Phase::ApplyProfile);
+    assert_eq!(
+        transition.step_local(&mut phy).unwrap(),
+        PhyRegisterLocalStep::StateAdvanced
+    );
+    assert!(!phy.calibration_snapshot().wifi.pwdet_calibrated);
 }

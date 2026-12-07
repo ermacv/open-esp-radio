@@ -15,8 +15,8 @@ use oer_chips_esp32s31_hal::radio::ieee80211::client::WifiClocked;
 
 use super::domain::{PhyRegisterFailed, register_state};
 use super::{
-    PhyCalibrationCache, PhyParamTrackingOutcome, PhyParamTrackingTransition, PhyRegisterConfig,
-    PhyRegisterOutcome, PhyRfCloseTemperatureFailure, PhyShortDelay, PhyState, PhyTargetObserver,
+    PhyParamTrackingOutcome, PhyParamTrackingTransition, PhyRegisterOutcome,
+    PhyRfCloseTemperatureFailure, PhyShortDelay, PhyState, PhyTargetObserver,
     PhyTargetPortCounters, PhyTargetPortError, SharedPhyAccess, TargetPhyParamTrackingError,
     TargetPhyParamTrackingPort, radio_lifecycle, read_i2c_direct, run_phy_param_tracking,
     select_phy_channel_with_hal, switch_phy_channel_with_hal_and_mac_restart, write_i2c_direct,
@@ -96,8 +96,6 @@ where
 {
     /// RF is open.
     pub open: RfOpen<'a, T, D>,
-    /// The calibration cache the registration made, when it made one.
-    pub calibration_cache: Option<PhyCalibrationCache>,
     /// The registration's outcome.
     pub outcome: PhyRegisterOutcome,
     /// The port's counters.
@@ -165,7 +163,6 @@ pub async fn register<'a, T, D, P, O>(
     right: &'a mut PhyStateRight<ChipPhy>,
     memory: &'a mut MaybeUninit<PhyState>,
     platform: &mut P,
-    config: PhyRegisterConfig,
     observer: O,
 ) -> Result<Registered<'a, T, D>, RegistrationFailure>
 where
@@ -200,7 +197,6 @@ where
         platform,
         &mut parts.radio.phy_hardware(parts.right),
         parts.state,
-        config,
         observer,
     )
     .await;
@@ -210,7 +206,6 @@ where
             registration.witness.spend();
             Ok(Registered {
                 open: crate::owner::RfOpen(core),
-                calibration_cache: registration.calibration_cache,
                 outcome: registration.outcome,
                 counters: registration.counters,
                 restore_at_take,

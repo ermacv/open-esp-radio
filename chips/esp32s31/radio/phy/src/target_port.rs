@@ -27,8 +27,8 @@ use crate::{
         },
         cold::PhyColdExternalBinding,
         registration::{
-            PhyCalibrationIdentity, PhyRegisterCompletion, PhyRegisterExternalBinding,
-            PhyRegisterOutcome, PhyRegisterTransition,
+            PhyRegisterCompletion, PhyRegisterExternalBinding, PhyRegisterOutcome,
+            PhyRegisterTransition,
         },
     },
     channel::{
@@ -41,7 +41,7 @@ use crate::{
         run_phy_calibration_tracking, run_phy_param_tracking, run_phy_register,
     },
     record::{PhyRecord, WaitSite},
-    state::{PhyCalibrationCache, PhyState},
+    state::PhyState,
     target_executor::{
         PhyTargetPortError, complete_bluetooth_i2c, complete_channel_i2c, complete_final_i2c,
         read_i2c_direct, write_i2c_direct,
@@ -66,7 +66,7 @@ pub use owner::{
     switch_channel, track, wake,
 };
 mod domain;
-pub use domain::{PhyRegisterConfig, PhyRegisterFailed};
+pub use domain::PhyRegisterFailed;
 
 mod radio_lifecycle;
 pub(crate) use radio_lifecycle::PhyRfCloseTemperatureFailure;

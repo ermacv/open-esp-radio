@@ -14,13 +14,6 @@
 //! transaction and timer interval as an identity-bound external completion.
 //! A missed lock remains ordinary outcome data.
 
-/// Return the exact RF-calibration data version of the pinned archive's
-/// `phy_get_rf_cal_version`.
-#[inline]
-pub const fn phy_get_rf_cal_version() -> u32 {
-    102
-}
-
 use crate::analog::i2c::analog_i2c;
 use oer_chips_esp32s31_hal::layouts::PhyRfpllSdmCodeEncoded;
 

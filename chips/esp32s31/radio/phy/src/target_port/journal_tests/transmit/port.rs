@@ -131,7 +131,6 @@ enum Site {
 }
 
 const PWDET: PhyPwdetParameters = PhyPwdetParameters {
-    already_calibrated: false,
     dco: ENVIRONMENT.dco,
     clear_tone_after_ready: true,
     reference_codes: REFERENCE_CODES,
@@ -145,7 +144,6 @@ const TX_CAP: PhyTxCapParameters = PhyTxCapParameters {
 };
 
 const TX_POWER: PhyTxPowerParameters = PhyTxPowerParameters {
-    already_calibrated: false,
     environment: ENVIRONMENT,
     capacitance: [0x10, 0x11, 0x12, 0x13, 0x14, 0x15],
     initial_attenuation: 40,

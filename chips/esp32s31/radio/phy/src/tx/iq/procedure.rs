@@ -762,14 +762,6 @@ pub(crate) fn tx_iq_init<
     record: &mut PhyRecord,
 ) -> Result<PhyTxIqInitOutcome, PhyFault> {
     use crate::analog::i2c::write_byte;
-    if parameters.already_calibrated {
-        return Ok(PhyTxIqInitOutcome {
-            coefficient: [0; 2],
-            external_dcode: [0; 2],
-            temperature: None,
-            calibration_performed: false,
-        });
-    }
     let site = WaitSite::TxIqField;
     let attenuation = crate::calibration::math::saturate_signed(
         i32::from(parameters.initial_attenuation),
@@ -836,8 +828,7 @@ pub(crate) fn tx_iq_init<
     Ok(PhyTxIqInitOutcome {
         coefficient: [initial.coefficient, loopback.coefficient],
         external_dcode,
-        temperature: Some(temperature),
-        calibration_performed: true,
+        temperature,
     })
 }
 

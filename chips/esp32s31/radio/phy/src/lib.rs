@@ -153,8 +153,6 @@ mod size_limits;
 #[cfg(test)]
 mod journal_runs;
 
-/// Vendor RF-calibration version stamped into calibration caches.
-pub use analog::rfpll::phy_get_rf_cal_version;
 // The procedures a reader outside the crate runs against the vendor's own
 // (`tools/vendor/run`), each opened by the comparison that runs
 // it. Each takes `&mut impl SharedPhyContext`, which only the holder of the
@@ -167,14 +165,12 @@ pub use calibration::registration::{
     FrequencyCalibrationDiagnostics, RfCalibrationDiagnostics, RfpllCalibrationPoint,
 };
 pub use calibration::registration::{
-    PhyCalibrationIdentity, PhyCalibrationPath, PhyRegisterBindingError, PhyRegisterFailure,
-    PhyRegisterOutcome, PhyRegisterStage,
+    PhyRegisterBindingError, PhyRegisterFailure, PhyRegisterOutcome, PhyRegisterStage,
 };
 pub use executor::{PhyCalibrationTrackingRunError, PhyParamTrackingRunError, PhyRegisterRunError};
 pub use state::{
-    CalibrationThreshold, PHY_CALIBRATION_SNAPSHOT_SCHEMA, PhyBluetoothCalibration,
-    PhyCalibrationCache, PhyCalibrationSnapshot, PhyCommonCalibration, PhyConfig, PhyState,
-    PhyWifiCalibration,
+    CalibrationThreshold, PhyBluetoothCalibration, PhyCalibrationSnapshot, PhyCommonCalibration,
+    PhyConfig, PhyState, PhyWifiCalibration,
 };
 pub use tx::power::{PhyTxTargetPowerPair, PhyTxTargetPowerProfile};
 pub use {
@@ -202,7 +198,7 @@ pub use target_port::{
     switch_channel, track, wake,
 };
 pub use target_port::{
-    NoopPhyTargetObserver, PhyGrantProtectPort, PhyParamTrackingPortError, PhyRegisterConfig,
-    PhyRegisterFailed, PhyRfBoundary, PhyTargetObserver, PhyTargetPortCounters,
-    TargetPhyParamTrackingError, TargetPhyRegisterError,
+    NoopPhyTargetObserver, PhyGrantProtectPort, PhyParamTrackingPortError, PhyRegisterFailed,
+    PhyRfBoundary, PhyTargetObserver, PhyTargetPortCounters, TargetPhyParamTrackingError,
+    TargetPhyRegisterError,
 };
