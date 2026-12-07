@@ -335,3 +335,75 @@ fn the_11b_optimization_s_branches_write_their_values() {
         },
     );
 }
+
+#[test]
+fn the_antenna_clears_its_selection_then_sets_0x34_then_both_thresholds_0x1e() {
+    // SOURCE: ROM_REV0_PHY_ANT_INIT, each word by a fresh read.
+    same_accesses(
+        |hardware| super::configure_antenna(hardware),
+        |hardware| {
+            let agc = &mut phy_blocks_mut(hardware).phy_agc_oracle;
+            agc.wifi_bb.modify_antenna_control_0(|w| {
+                w.set_bits_0_10_opaque(Bits::constant::<0x0>())
+                    .set_bit_12_opaque(false);
+            });
+            agc.wifi_bb.modify_agc_antenna_control(|w| {
+                w.set_bits_11_17_opaque(Bits::constant::<0x34>());
+            });
+            agc.wifi_bb.modify_antenna_control_2(|w| {
+                w.set_bits_8_15_opaque(0x1e).set_bits_24_31_opaque(0x1e);
+            });
+        },
+    );
+}
+
+#[test]
+fn the_receive_compensation_writes_0xed_to_its_shared_then_its_high_field() {
+    // SOURCE: ROM_REV0_PHY_AGC, each word by a fresh read.
+    same_accesses(
+        |hardware| super::configure_rx_compensation(hardware),
+        |hardware| {
+            let agc = &mut phy_blocks_mut(hardware).phy_agc_oracle;
+            agc.wifi_bb.modify_agc_shared_control(|w| {
+                w.set_bits_0_7_opaque(0xed);
+            });
+            agc.wifi_bb.modify_rx_compensation_high_control(|w| {
+                w.set_bits_24_31_opaque(0xed);
+            });
+        },
+    );
+}
+
+#[test]
+fn the_dc_memory_clear_sets_its_bit_then_clears_it() {
+    // SOURCE: BLOB_LIBPHY_PHY_DC_MEM_CLR, each edge by a fresh read.
+    same_accesses(
+        |hardware| super::clear_dc_memory(hardware),
+        |hardware| {
+            let agc = &mut phy_blocks_mut(hardware).phy_agc_oracle;
+            agc.wifi_bb.modify_dc_memory_control(|w| {
+                w.set_bit_20_opaque(true);
+            });
+            agc.wifi_bb.modify_dc_memory_control(|w| {
+                w.set_bit_20_opaque(false);
+            });
+        },
+    );
+}
+
+#[test]
+fn the_baseband_update_entry_ends_with_register_updates_enabled() {
+    // SOURCE: ROM_REV0_PHY_AGC: the system update follows the fourteen AGC
+    // edges.
+    use oer_chips_esp32s31_pac::modem_syscon::wifi_bb_cfg::Bits11_13Opaque;
+    same_accesses(
+        |hardware| super::update_baseband_registers(hardware),
+        |hardware| {
+            let blocks = phy_blocks_mut(hardware);
+            ops::update_baseband_registers(&mut blocks.phy_agc_oracle);
+            blocks.modem_syscon_radio.modify_wifi_bb_cfg(|w| {
+                w.set_bits_11_13_opaque(Bits11_13Opaque::RegisterUpdatesEnabled);
+            });
+        },
+    );
+}

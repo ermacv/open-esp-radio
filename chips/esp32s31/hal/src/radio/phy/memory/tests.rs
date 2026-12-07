@@ -193,6 +193,117 @@ fn a_receive_gain_entry_writes_its_packed_words_then_its_command() {
 }
 
 #[test]
+fn a_receive_table_entry_writes_its_fixed_words_with_its_parameter_split_over_two() {
+    // SOURCE: ROM_REV0_PHY_WRITE_GAIN_MEM: the parameter's low three bits
+    // at the top of word 1, its high two bits at the bottom of word 2.
+    same_over_fills(
+        |hardware| {
+            super::program_gain_memory_entry(
+                hardware,
+                super::PhyGainMemoryEntry::receive_table(0x21, 0xff),
+            );
+        },
+        |hardware| gain_entry(hardware, [0x4020_0000, 0xe201_0080, 0x0000_00ff], 0x21),
+    );
+    same_over_fills(
+        |hardware| {
+            super::program_gain_memory_entry(
+                hardware,
+                super::PhyGainMemoryEntry::receive_table(0x5a, 0x00),
+            );
+        },
+        |hardware| gain_entry(hardware, [0x4020_0000, 0x0201_0080, 0x0000_00fc], 0x5a),
+    );
+}
+
+#[test]
+fn each_packed_field_keeps_its_width_with_every_input_bit_set() {
+    // SOURCE: ROM_REV0_PHY_WRITE_GAIN_MEM: each field is cut to its width
+    // and the bits the encoders leave clear stay clear.
+    let transmit = super::PhyGainMemoryEntry::transmit(
+        0x01,
+        u16::MAX,
+        u16::MAX,
+        u8::MAX,
+        [u16::MAX; 4],
+        u16::MAX,
+    );
+    let receive = super::PhyGainMemoryEntry::generated_receive(
+        0x02,
+        [u16::MAX; 2],
+        [u16::MAX; 2],
+        u16::MAX,
+        u32::MAX,
+        u8::MAX,
+        u8::MAX,
+    );
+    same_over_fills(
+        |hardware| {
+            super::program_gain_memory_entry(hardware, transmit);
+            super::program_gain_memory_entry(hardware, receive);
+        },
+        |hardware| {
+            gain_entry(hardware, [0xffff_ffff, 0x93ff_ffff, 0x007f_ff9f], 0x01);
+            gain_entry(hardware, [0xffff_ffff, 0xe7ff_ffff, 0x0000_00ff], 0x02);
+        },
+    );
+}
+
+#[test]
+fn each_packed_field_alone_lands_in_its_own_bits() {
+    // SOURCE: ROM_REV0_PHY_WRITE_GAIN_MEM: the fields overlap in the
+    // words, so each input is set alone to see its own mask and shift.
+    use super::PhyGainMemoryEntry as Entry;
+    let none = [0; 4];
+    let cases = [
+        (
+            Entry::generated_receive(1, [0; 2], [0; 2], 0, u32::MAX, 0, 0),
+            [0, 0x07fe_0000, 0xfc],
+        ),
+        (
+            Entry::generated_receive(1, [0; 2], [0; 2], u16::MAX, 0, 0, 0),
+            [0x1fff, 0, 0],
+        ),
+        (
+            Entry::transmit(1, 0, 0, 0, none, 0),
+            [0, 0x1000_0000, 0x7f80],
+        ),
+        (
+            Entry::transmit(1, u16::MAX, 0, 0, none, 0),
+            [0, 0x9000_0000, 0x7f9f],
+        ),
+        (
+            Entry::transmit(1, 0, u16::MAX, 0, none, 0),
+            [0, 0x13fe_0000, 0x7f80],
+        ),
+        (
+            Entry::transmit(1, 0, 0, 0, [0, u16::MAX, 0, 0], 0),
+            [0x8000_0000, 0x1000_7fff, 0x7f80],
+        ),
+        (
+            Entry::transmit(1, 0, 0, 0, none, u16::MAX),
+            [0x1fff, 0x1000_0000, 0x7f80],
+        ),
+    ];
+    let narrow = [
+        (
+            Entry::generated_receive(1, [0; 2], [0; 2], 0, 0x7000, 0, 0),
+            [0, 0, 0x1c],
+        ),
+        (
+            Entry::transmit(1, 0, 0x3f, 0, none, 0),
+            [0, 0x13f0_0000, 0x7f80],
+        ),
+    ];
+    for (entry, words) in cases.into_iter().chain(narrow) {
+        same_over_fills(
+            |hardware| super::program_gain_memory_entry(hardware, entry),
+            |hardware| gain_entry(hardware, words, 0x01),
+        );
+    }
+}
+
+#[test]
 fn a_tx_cfr_entry_writes_its_word_its_index_then_pulses_the_commit() {
     // SOURCE: BLOB_LIBPHY_PHY_SET_TX_CFR_MEM.
     same_over_fills(

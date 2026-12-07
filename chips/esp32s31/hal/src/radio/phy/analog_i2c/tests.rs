@@ -45,3 +45,36 @@ fn each_flag_of_the_power_port_is_the_atom_it_names() {
         );
     }
 }
+
+#[test]
+fn each_reader_of_the_power_port_reads_what_its_atom_wrote() {
+    use oer_tools_test_journal::JournalLog;
+
+    use crate::radio::phy::on_journal::on_journal;
+    for fill in [0, u32::MAX] {
+        let mut log = JournalLog::new(quiet());
+        on_journal(&mut log, fill, |hardware| {
+            let mut port = super::power_port(hardware);
+            port.set_analog_i2c_power(true);
+            assert!(port.analog_i2c_is_powered());
+            port.set_analog_i2c_power(false);
+            assert!(!port.analog_i2c_is_powered());
+            port.set_analog_i2c_reset_released(true);
+            assert!(port.analog_i2c_reset_is_released());
+            port.set_analog_i2c_reset_released(false);
+            assert!(!port.analog_i2c_reset_is_released());
+        });
+    }
+}
+
+#[test]
+fn the_front_end_baseband_power_is_the_atom_it_names() {
+    for fill in [0, u32::MAX] {
+        same_accesses(
+            quiet,
+            fill,
+            |hardware| super::enable_frontend_baseband_power(hardware),
+            |hardware| hardware.enable_frontend_baseband_power(),
+        );
+    }
+}
