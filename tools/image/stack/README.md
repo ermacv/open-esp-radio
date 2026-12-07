@@ -168,9 +168,14 @@ reaches code behind jump tables the graph does not expand, plus the indirect
 transfers whose target the value analysis resolves; an indirect jump whose
 targets the analysis finds inside the function is a jump table, not a
 transfer. An encoding the sweep's decoder refuses may be a call or a jump
-it cannot see (a Zcmt `cm.jalt`, say): unless it is a trap return, `wfi`
+it cannot see (a custom opcode, say): unless it is a trap return, `wfi`
 or `fence.i`, which transfer no control, it is a `Reason::Undecoded` hole
-of the function, whatever its frame. A call or jump through `table[index]`, whose base is a constant or a
+of the function, whatever its frame. The sweep decodes with Zcmt in its
+set, so the decoder names a Zcmt table jump (`cm.jt`, `cm.jalt`); one in a
+function's code refuses the whole analysis (`ErrorCode::Incompatible`,
+naming the instruction and its address): no image sets up `jvt`, and the
+analysis reads no jump-vector table. Bytes outside functions' code are not
+swept and refuse nothing. A call or jump through `table[index]`, whose base is a constant or a
 register the value analysis knows at the transfer, reaches each entry of the
 table when its length is exact: the index's bounds check on the path to the
 dispatch (`bltu limit, index` or `bgeu index, limit` against a constant) or

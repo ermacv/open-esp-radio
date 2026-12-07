@@ -32,6 +32,15 @@ rust-target = "riscv32imafc-unknown-none-elf"
 # `zbs1p0_xesploop1p0_xespv2p2`: its B is Zba, Zbb and Zbs.
 # SOURCE: the pinned ROM ELF (`rom-rev0.toml`), `Tag_RISCV_arch`:
 # `rv32i2p1_m2p0_a2p1_f2p2_c2p0_zicsr2p0_zifencei2p0`.
+# SOURCE: the stand run of the probe `hil/probes/esp32s31-hart-extensions`
+# (pull request #1723 at `9de9cb64c`) on board s31-a after a power cycle,
+# 2026-12-06 (notes `tasks/605`, "Step 2's stand run"; evidence
+# `605-hart-extensions/2_probe.log`): on the boot hart, Zba `sh1add`, Zbb
+# `clz`, Zbs `bset`, Zcb `c.mul` and `c.lbu`, Zcmp `cm.push` (the
+# specification's order, interrupts kept masked), `cm.pop`, `cm.popret`,
+# `cm.popretz`, `cm.mva01s` and `cm.mvsa01`, Zcmt `cm.jt` and `cm.jalt`
+# through a written `jvt`, and Zifencei `fence.i` each ran as the
+# specification says.
 isa = "rv32imafc_zicsr_zifencei_zba_zbb_zbs_zcb_zcmp_zcmt"
 # The same sources as `isa`.
 vendor-extensions = ["xesploop", "xespv"]

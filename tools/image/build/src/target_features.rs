@@ -1,0 +1,86 @@
+//! The harts' extensions an image is compiled for, derived from the chip
+//! facts: every standard name the harts' `isa` holds beyond the Rust
+//! target's letters, as `-C target-feature`. The vendor's extensions
+//! (`vendor-extensions`) are no names of the standard and stay out; no
+//! name of the standard is left out.
+
+use oer_portable_riscv_isa::{Isa, Names};
+
+use crate::Result;
+
+/// The names the harts hold beyond the Rust target.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct TargetFeatures(Names);
+
+impl TargetFeatures {
+    /// No name beyond the target: the target's own set.
+    pub const NONE: Self = Self(Names::NONE);
+
+    /// The names `isa` holds that the bare-metal RV32 `rust_target`
+    /// (`riscv32<letters>-unknown-none-elf`) does not.
+    pub fn of(isa: &str, rust_target: &str) -> Result<Self> {
+        let harts =
+            Isa::parse(isa).map_err(|error| format!("the harts' ISA `{isa}`: {error:?}"))?;
+        let letters = rust_target
+            .strip_prefix("riscv32")
+            .and_then(|rest| rest.strip_suffix("-unknown-none-elf"))
+            .ok_or_else(|| format!("`{rust_target}` is no bare-metal RV32 target"))?;
+        let target = format!("rv32{letters}");
+        let target = Isa::parse(&target)
+            .map_err(|error| format!("the letters of `{rust_target}`: {error:?}"))?;
+        if !harts.held().includes(target.held()) {
+            return Err(format!("`{rust_target}` holds names ISA `{isa}` does not").into());
+        }
+        Ok(Self(
+            harts
+                .held()
+                .iter()
+                .filter(|name| !target.holds(*name))
+                .fold(Names::NONE, Names::with),
+        ))
+    }
+
+    /// The codegen option enabling the names, in the order of
+    /// [`oer_portable_riscv_isa::Name`]; none when there are none.
+    pub fn option(self) -> Option<String> {
+        let names: Vec<String> = self
+            .0
+            .iter()
+            .map(|name| format!("+{}", name.text()))
+            .collect();
+        (!names.is_empty()).then(|| format!("target-feature={}", names.join(",")))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_s31_set_is_every_name_beyond_imafc_zcmt_included() {
+        let features = TargetFeatures::of(
+            "rv32imafc_zicsr_zifencei_zba_zbb_zbs_zcb_zcmp_zcmt",
+            "riscv32imafc-unknown-none-elf",
+        )
+        .unwrap();
+        assert_eq!(
+            features.option().as_deref(),
+            Some("target-feature=+zifencei,+zcb,+zcmp,+zcmt,+zba,+zbb,+zbs")
+        );
+    }
+
+    #[test]
+    fn a_target_with_every_name_of_the_harts_adds_none() {
+        let features = TargetFeatures::of("rv32imac", "riscv32imac-unknown-none-elf").unwrap();
+        assert_eq!(features, TargetFeatures::NONE);
+        assert_eq!(features.option(), None);
+    }
+
+    #[test]
+    fn a_target_beyond_the_harts_or_no_rv32_target_is_refused() {
+        assert!(TargetFeatures::of("rv32imac", "riscv32imafc-unknown-none-elf").is_err());
+        assert!(TargetFeatures::of("rv32imac", "riscv64imac-unknown-none-elf").is_err());
+        assert!(TargetFeatures::of("rv32imac", "thumbv7em-none-eabi").is_err());
+        assert!(TargetFeatures::of("x86", "riscv32imac-unknown-none-elf").is_err());
+    }
+}

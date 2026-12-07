@@ -731,8 +731,10 @@ fn an_external_tail_does_not_hide_unknown_targets_stack_writes_or_decode_gaps() 
 }
 
 /// `cm.jalt 32`, a Zcmt call through the jump-vector table the decoder
-/// refuses, then `c.nop`.
+/// names and does not decode, then `c.nop`.
 const CM_JALT_NOP: u32 = 0x0001_a082;
+/// `cm.jt 5`, a Zcmt jump through the same table, then `c.nop`.
+const CM_JT_NOP: u32 = 0x0001_a016;
 /// A word of the custom-0 major opcode.
 const CUSTOM_0: u32 = 0x0000_000b;
 const WFI: u32 = 0x1050_0073;
@@ -752,7 +754,7 @@ fn an_undecoded_encoding_leaves_a_recorded_function_s_bound_partial() {
     // The first byte of a 48-bit encoding (`011111`): nothing after it is
     // read, and its hole stands for the rest.
     const LONGER_THAN_32_BITS: u32 = 0x0000_001f;
-    for word in [CM_JALT_NOP, CUSTOM_0, LONGER_THAN_32_BITS] {
+    for word in [CUSTOM_0, LONGER_THAN_32_BITS] {
         let analysis = analyze(&holding(word), &[], &[]).unwrap();
         assert_eq!(analysis.functions[&TEXT].frame, Some(16));
         let bound = analysis.bound(TEXT).unwrap();
@@ -768,6 +770,31 @@ fn an_undecoded_encoding_leaves_a_recorded_function_s_bound_partial() {
             .unwrap();
         assert_eq!(bound.bytes, Some(16), "{word:#010x}");
     }
+}
+
+#[test]
+fn a_table_jump_in_a_function_s_code_refuses_the_analysis() {
+    for (word, name) in [(CM_JALT_NOP, "cm.jalt 32"), (CM_JT_NOP, "cm.jt 5")] {
+        let error = analyze(&holding(word), &[], &[]).unwrap_err();
+        assert_eq!(error.code, ErrorCode::Incompatible, "{name}");
+        assert!(
+            error
+                .message
+                .starts_with(&format!("{name} at {:#010x}:", TEXT + 8)),
+            "{}",
+            error.message
+        );
+    }
+}
+
+#[test]
+fn a_table_jump_s_bytes_in_a_data_object_refuse_nothing() {
+    // The same bytes as words of a sized address table: not code.
+    let elf = image(&[leaf(Some(32))], &[CM_JALT_NOP, CM_JT_NOP], true);
+    assert_eq!(
+        analyze(&elf, &[], &[]).unwrap().bound(TEXT).unwrap().bytes,
+        Some(32)
+    );
 }
 
 #[test]

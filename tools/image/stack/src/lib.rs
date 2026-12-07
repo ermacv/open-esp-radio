@@ -315,7 +315,8 @@ pub enum Reason {
     NoCandidate,
     /// An encoding inside a function the decoder does not know and that is
     /// not known to transfer no control: it may be a call or a jump the
-    /// sweep cannot see, such as a Zcmt `cm.jalt`.
+    /// sweep cannot see, such as a custom opcode. A Zcmt table jump is no
+    /// reason: it refuses the analysis.
     Undecoded,
     /// A transfer whose target the machine code resolves, which the
     /// reviewed summary of its function does not name: the summary is
