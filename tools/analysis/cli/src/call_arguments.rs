@@ -1,8 +1,8 @@
 //! Human rendering of call argument values.
 use crate::listing::signed_hex;
-use oer_tools_analysis_blobray_domain::ArgumentValue;
+use oer_tools_analysis_blobray_domain::{ArgumentValue, UnknownCause};
 
-/// `0x6b`, `arg0`, `dev_param+0xef`, `one-of{0x2 | 0x40}`, `?`.
+/// `0x6b`, `arg0`, `dev_param+0xef`, `one-of{0x2 | 0x40}`, `?load`.
 pub fn human(value: &ArgumentValue) -> String {
     match value {
         ArgumentValue::Constant { value } => format!("{value:#x}"),
@@ -22,7 +22,12 @@ pub fn human(value: &ArgumentValue) -> String {
         ArgumentValue::EntryRegister { register } => {
             format!("entry {}", crate::register_name(*register))
         }
-        ArgumentValue::Unknown => String::from("?"),
+        ArgumentValue::Unknown { cause } => match cause {
+            UnknownCause::NoValue => String::from("?"),
+            UnknownCause::Load => String::from("?load"),
+            UnknownCause::CallResult { callsite } => format!("?result@{callsite:#x}"),
+            UnknownCause::Arithmetic => String::from("?arithmetic"),
+        },
     }
 }
 

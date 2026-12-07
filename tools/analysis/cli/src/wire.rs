@@ -190,8 +190,9 @@ pub struct CallersDocument {
 }
 
 /// Schema of the `call-arguments` document
-/// (`{"schema":7,"inputs":[...],"abi":...,"call_summaries":...,"read_only":[...],"symbols":[...],"callers":[...],"blocked":[...],"partial":N,"partial_causes":{...},"gaps":N}`).
-pub const CALL_ARGUMENTS_SCHEMA: u32 = 7;
+/// (`{"schema":8,"inputs":[...],"abi":...,"call_summaries":...,"read_only":[...],"symbols":[...],"callers":[...],"blocked":[...],"partial":N,"partial_causes":{...},"gaps":N}`).
+/// Schema 8: an unknown argument names its cause (`UnknownCause`).
+pub const CALL_ARGUMENTS_SCHEMA: u32 = 8;
 
 /// The argument registers at every call site of the named functions.
 #[derive(Clone, Debug, Serialize, Deserialize)]

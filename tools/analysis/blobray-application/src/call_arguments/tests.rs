@@ -8,6 +8,7 @@ use oer_tools_analysis_riscv_model::{
 };
 
 use super::{ArgumentValue, CallSite};
+use oer_tools_analysis_blobray_domain::UnknownCause;
 
 fn symbol(index: u64) -> SymbolId {
     SymbolId {
@@ -125,9 +126,9 @@ fn a_relocated_call_reports_each_argument_kind() {
                 name: b"dev_param".to_vec(),
                 addend: 0xef,
             },
-            ArgumentValue::Unknown,
-            ArgumentValue::Unknown,
-            ArgumentValue::Unknown,
+            unknown(UnknownCause::NoValue),
+            unknown(UnknownCause::NoValue),
+            unknown(UnknownCause::NoValue),
         ]
     );
     assert_eq!(
@@ -269,8 +270,65 @@ fn late_dictionary_facts_and_duplicate_inputs_use_last_definitions() {
     );
 }
 
+const fn unknown(cause: UnknownCause) -> ArgumentValue {
+    ArgumentValue::Unknown { cause }
+}
+
 #[test]
-fn incomplete_state_missing_and_cyclic_expressions_remain_unknown() {
+fn an_unknown_argument_names_what_the_analysis_holds_instead() {
+    let records = vec![
+        reference(0, "callee", 1, ReferenceKind::Branch),
+        FunctionRecord::Expression {
+            id: 4,
+            offset: 0,
+            // A load through its own value: a cycle stays a load.
+            expression: Expression::Load {
+                address: AbstractValue::Expression { id: 4 },
+                width: 4,
+                signed: false,
+            },
+        },
+        FunctionRecord::Expression {
+            id: 5,
+            offset: 0,
+            expression: Expression::CallResult {
+                callsite: 0x24,
+                register: 10,
+            },
+        },
+        FunctionRecord::Expression {
+            id: 6,
+            offset: 0,
+            expression: Expression::Integer {
+                op: oer_tools_analysis_riscv_model::IntegerOp::Add,
+                left: AbstractValue::Expression { id: 5 },
+                right: constant(4),
+            },
+        },
+        inputs(
+            0,
+            &[
+                (10, AbstractValue::Unknown),
+                (11, AbstractValue::Expression { id: 4 }),
+                (12, AbstractValue::Expression { id: 5 }),
+                (13, AbstractValue::Expression { id: 6 }),
+            ],
+        ),
+    ];
+    assert_eq!(
+        call_sites(&records, &["callee".into()], None)[0].arguments[..4],
+        [
+            unknown(UnknownCause::NoValue),
+            unknown(UnknownCause::Load),
+            unknown(UnknownCause::CallResult { callsite: 0x24 }),
+            unknown(UnknownCause::Arithmetic),
+        ]
+    );
+}
+
+#[test]
+fn incomplete_state_gives_no_arguments_and_a_missing_expression_fails() {
+    use oer_tools_analysis_riscv_model::{ErrorCode, FunctionIndex, RecordPolicy};
     let mut records = vec![
         reference(0, "callee", 1, ReferenceKind::Branch),
         FunctionRecord::CallInputs {
@@ -283,28 +341,24 @@ fn incomplete_state_missing_and_cyclic_expressions_remain_unknown() {
             .arguments
             .is_empty()
     );
-    records.push(inputs(
-        0,
-        &[
-            (10, AbstractValue::Expression { id: 999 }),
-            (11, AbstractValue::Expression { id: 4 }),
-        ],
-    ));
-    records.push(FunctionRecord::Expression {
-        id: 4,
-        offset: 0,
-        expression: Expression::Load {
-            address: AbstractValue::Expression { id: 4 },
-            width: 4,
-            signed: false,
-        },
-    });
-    assert!(
-        call_sites(&records, &["callee".into()], None)[0]
-            .arguments
-            .iter()
-            .all(|a| *a == ArgumentValue::Unknown)
-    );
+    // An argument naming an expression its function does not hold is a
+    // broken record, not an unknown value.
+    records.push(inputs(0, &[(10, AbstractValue::Expression { id: 999 })]));
+    let facts =
+        FunctionIndex::new(&records, RecordPolicy::Dictionary, &mut Work::new(u64::MAX)).unwrap();
+    let targets = crate::references::Targets::new(
+        std::iter::empty::<crate::references::Target>(),
+        &mut Work::new(u64::MAX),
+    )
+    .unwrap();
+    let error = super::call_sites(
+        &facts,
+        &["callee".into()],
+        &targets,
+        &mut Work::new(u64::MAX),
+    )
+    .unwrap_err();
+    assert_eq!(error.code, ErrorCode::Integrity, "{}", error.message);
 }
 
 fn call_sites(

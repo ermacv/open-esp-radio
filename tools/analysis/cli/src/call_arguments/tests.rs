@@ -1,4 +1,4 @@
-use oer_tools_analysis_blobray_domain::ArgumentValue;
+use oer_tools_analysis_blobray_domain::{ArgumentValue, UnknownCause};
 
 #[test]
 fn argument_values_keep_their_exact_spelling() {
@@ -16,9 +16,18 @@ fn argument_values_keep_their_exact_spelling() {
             name: b"dev_param".to_vec(),
             addend: 0xef,
         },
-        ArgumentValue::Unknown,
-        ArgumentValue::Unknown,
-        ArgumentValue::Unknown,
+        ArgumentValue::Unknown {
+            cause: UnknownCause::NoValue,
+        },
+        ArgumentValue::Unknown {
+            cause: UnknownCause::Load,
+        },
+        ArgumentValue::Unknown {
+            cause: UnknownCause::CallResult { callsite: 0x24 },
+        },
+        ArgumentValue::Unknown {
+            cause: UnknownCause::Arithmetic,
+        },
     ];
     assert_eq!(
         values.iter().map(super::human).collect::<Vec<_>>(),
@@ -29,8 +38,9 @@ fn argument_values_keep_their_exact_spelling() {
             "one-of{0x4 | 0x5}",
             "dev_param+0xef",
             "?",
-            "?",
-            "?"
+            "?load",
+            "?result@0x24",
+            "?arithmetic"
         ]
     );
 }

@@ -179,7 +179,7 @@ fn finish(
     names: &[String],
     defined: &BTreeSet<String>,
 ) -> Result<Corpus> {
-    if document.schema != 7
+    if document.schema != 8
         || document.analysis_resources.limits.operation != LIMITS
         || document.inputs != inputs
         || document.symbols != names
@@ -237,7 +237,7 @@ mod tests {
             AnalysisResources::new(PROFILE, limits, AnalysisUsage { work_units: 123 }, limited);
         let document = Document {
             analysis_resources: resources.clone(),
-            schema: 7,
+            schema: 8,
             inputs: vec![],
             abi: Some("riscv-integer".into()),
             call_summaries: true,

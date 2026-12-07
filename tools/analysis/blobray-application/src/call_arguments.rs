@@ -8,9 +8,9 @@
 //! The values are may-values of one call site, without interprocedural
 //! expansion: a value does not prove that the path reaching the call runs.
 use crate::references::{self, Kind, Target, Targets};
-use oer_tools_analysis_blobray_domain::{ArgumentValue, LibraryFunction};
+use oer_tools_analysis_blobray_domain::{ArgumentValue, LibraryFunction, UnknownCause};
 use oer_tools_analysis_riscv_model::{
-    AbstractValue, Expression, FunctionIndex, Result, ValueAlternative, Work,
+    AbstractValue, Error, ErrorCode, Expression, FunctionIndex, Result, ValueAlternative, Work,
 };
 use serde::{Deserialize, Serialize};
 
@@ -89,8 +89,9 @@ fn argument(
     c: &mut Work,
 ) -> Result<ArgumentValue> {
     c.checkpoint(1)?;
+    let unknown = |cause| ArgumentValue::Unknown { cause };
     Ok(match value {
-        AbstractValue::Unknown => ArgumentValue::Unknown,
+        AbstractValue::Unknown => unknown(UnknownCause::NoValue),
         AbstractValue::Expression { id } => match facts.expression(*id, c)? {
             Some(Expression::EntryRegister { register })
                 if ARGUMENTS.contains(&usize::from(*register)) =>
@@ -102,7 +103,17 @@ fn argument(
             Some(Expression::EntryRegister { register }) => ArgumentValue::EntryRegister {
                 register: *register,
             },
-            _ => ArgumentValue::Unknown,
+            Some(Expression::Load { .. }) => unknown(UnknownCause::Load),
+            Some(Expression::CallResult { callsite, .. }) => unknown(UnknownCause::CallResult {
+                callsite: *callsite,
+            }),
+            Some(Expression::Integer { .. }) => unknown(UnknownCause::Arithmetic),
+            None => {
+                return Err(Error::new(
+                    ErrorCode::Integrity,
+                    format!("an argument names expression {id}, which its function does not hold"),
+                ));
+            }
         },
         AbstractValue::Alternatives { values } => ArgumentValue::Alternatives {
             values: values
@@ -111,10 +122,23 @@ fn argument(
                 .map(|value| leaf(value, facts, c))
                 .collect::<Result<_>>()?,
         },
-        _ => match ValueAlternative::from_value(value) {
-            Some(value) => leaf(&value, facts, c)?,
-            None => ArgumentValue::Unknown,
+        AbstractValue::Constant { value } => ArgumentValue::Constant { value: *value },
+        AbstractValue::ImageAddress { address } => {
+            ArgumentValue::ImageAddress { address: *address }
+        }
+        AbstractValue::Section { section, offset } => ArgumentValue::Section {
+            section: *section,
+            offset: *offset,
         },
+        AbstractValue::Symbol { symbol, addend } => leaf(
+            &ValueAlternative::Symbol {
+                symbol: symbol.clone(),
+                addend: *addend,
+            },
+            facts,
+            c,
+        )?,
+        AbstractValue::EntryStack { offset } => ArgumentValue::EntryStack { offset: *offset },
     })
 }
 
