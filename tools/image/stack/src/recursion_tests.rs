@@ -447,14 +447,18 @@ fn a_push_saves_its_registers_at_their_addresses_after_what_was_there() {
 
 #[test]
 fn an_upper_immediate_added_to_its_own_pc_reaches_the_table() {
+    // Tags 0 and 1 are the terminal entries beside the table's start and
+    // the recursive one: a base a word off either way selects another arm.
     for form in [Form::Zcmp, Form::Base] {
-        let arm = [
-            immediate(0x13, 0, 12, 0, 0),
-            store(2, 12, 2, 0),
-            DIRECT_ARGUMENT[0],
-        ];
-        let elf = dispatch(form, &[], TableBase::PcRelative, &arm, false);
-        assert_eq!(answer(&elf), (true, Some(96)));
+        for tag in [0, 1] {
+            let arm = [
+                immediate(0x13, 0, 12, 0, tag),
+                store(2, 12, 2, 0),
+                DIRECT_ARGUMENT[0],
+            ];
+            let elf = dispatch(form, &[], TableBase::PcRelative, &arm, false);
+            assert_eq!(answer(&elf), (true, Some(96)), "tag {tag}");
+        }
     }
 }
 
@@ -478,5 +482,25 @@ fn a_memory_access_of_a_kind_the_proof_does_not_model_ends_it() {
         let between = [immediate(0x13, 0, 10, 2, 16), store(2, 0, 10, 0)];
         let elf = slot_dispatch(form, 0, &between, &DIRECT_ARGUMENT, false);
         assert_eq!(answer(&elf), (true, Some(96)));
+    }
+}
+
+#[test]
+fn an_environment_call_or_breakpoint_on_the_path_ends_the_proof() {
+    // The recursive arm stores a recurring tag, then `ecall` or `ebreak`,
+    // then the self-call: the handler may come back to it.
+    const ECALL: u32 = 0x0000_0073;
+    const EBREAK: u32 = 0x0010_0073;
+    for form in [Form::Zcmp, Form::Base] {
+        for stop in [ECALL, EBREAK] {
+            let arm = [
+                immediate(0x13, 0, 12, 0, 2),
+                store(2, 12, 2, 0),
+                stop,
+                DIRECT_ARGUMENT[0],
+            ];
+            let elf = dispatch(form, &[], TableBase::Absolute, &arm, false);
+            assert_eq!(answer(&elf), (false, None), "{stop:#010x}");
+        }
     }
 }
