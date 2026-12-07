@@ -1546,7 +1546,6 @@ name = "oer-chips-family-facts"
 version = "0.1.0"
 dependencies = [
  "oer-portable-riscv-isa",
- "proc-macro2",
  "serde",
  "syn 2.0.119",
  "tempfile",
@@ -3194,6 +3193,7 @@ name = "oer-tools-test-layers"
 version = "0.1.0"
 dependencies = [
  "cargo-platform",
+ "oer-chips-family-facts",
  "oer-tools-image-build",
  "oer-tools-os-durable",
  "oer-tools-os-process",

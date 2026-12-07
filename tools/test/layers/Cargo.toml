@@ -11,6 +11,9 @@ readme = "README.md"
 
 [dev-dependencies]
 cargo-platform = { workspace = true }
+# The chip facts' ROM exports, for the foreign declarations of our code
+# (`rom_declarations`).
+oer-chips-family-facts = { path = "../../../chips/family/facts" }
 # The image pipeline's own facts and catalog reader, for the image rules
 # (`image_critical_section`, `catalog_shared_files`).
 oer-tools-image-build = { path = "../../image/build" }
