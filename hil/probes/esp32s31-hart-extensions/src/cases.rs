@@ -1,17 +1,20 @@
 //! The cases' machine code and the probe's own trap handler.
 //!
-//! Every case is an assembly function of the C ABI. It saves `ra` and
-//! `s0`–`s11` in its own frame, then `ext_enter` installs the probe's trap
-//! handler: `mscratch` points at `EXT_AREA`, `mtvec` at `ext_trap` (CLIC
-//! mode kept) and `mtvt` at `ext_vectors`, every entry of which is
-//! `ext_trap`, so that an exception and any interrupt, vectored or not, end
-//! there. The case runs its instruction; `ext_leave` puts back the three
-//! CSRs and the saved registers and returns the value in `a0` and 0 in
-//! `a1`. An exception records `mcause`, `mepc` and `mtval` and resumes at
-//! `ext_recover`, which takes `sp` back from `EXT_AREA` and returns the
-//! value 0 with 1 in `a1`. An interrupt is counted and ends the case as an
-//! exception does, `mstatus.MPIE` cleared so that `ext_recover` runs with
-//! `MIE` clear and the line does not enter again.
+//! Every case is an assembly function of the C ABI, and so is every
+//! helper: each is entered at its start and has its type and size. A case
+//! saves `ra` and `s0`–`s11` in its own frame, then calls `ext_enter` with
+//! the address of its own recovery point: `ext_enter` keeps it and installs
+//! the probe's trap handler (`mscratch` points at `EXT_AREA`, `mtvec` at
+//! `ext_trap`, CLIC mode kept, and `mtvt` at `ext_vectors`, every entry of
+//! which is `ext_trap`, so that an exception and any interrupt, vectored
+//! or not, end there). The case runs its instruction, sets 0 in `a1`,
+//! calls `ext_restore` to put the three CSRs back, restores its registers
+//! and returns. A trap records `mcause`, `mepc` and `mtval` and returns
+//! (`mret`) to the case's recovery point, which takes `sp` back from
+//! `EXT_AREA`, sets the value 0 and 1 in `a1`, and ends the case the same
+//! way. An interrupt is also counted, and `mstatus.MPIE` is cleared so
+//! that the recovery runs with `MIE` clear and the line does not enter
+//! again.
 //!
 //! A case runs between `ext_mask` (clears `MIE`, keeps the old `mstatus`)
 //! and `ext_unmask` (sets `MIE` again when it was set): the runtime's
@@ -22,7 +25,8 @@
 //!
 //! `EXT_AREA` words: 0 the case's `sp`, 4 `mstatus` at `ext_mask`, 8
 //! `mtvec`, 12 `mtvt`, 16 `mscratch`, 20 the handler's `t1`, 24 `mcause`,
-//! 28 `mepc`, 32 `mtval`, 36 interrupts taken.
+//! 28 `mepc`, 32 `mtval`, 36 interrupts taken, 40 the case's recovery
+//! point.
 //!
 //! Only hart 1 runs the cases: `EXT_AREA` and the CSRs are its own.
 
@@ -38,7 +42,7 @@ core::arch::global_asm!(
     .pushsection .bss.ext_area, "aw", @nobits
     .balign 4
 ext_area:
-    .space 40
+    .space 44
     .popsection
 
     .pushsection .rodata.ext_lbu, "a", @progbits
@@ -58,6 +62,7 @@ ext_vectors:
 
     .section .text.ext_trap, "ax", @progbits
     .balign 64
+    .type ext_trap, @function
 ext_trap:
     csrrw t0, mscratch, t0
     sw t1, 20(t0)
@@ -75,17 +80,20 @@ ext_trap:
     li t1, {mpie}
     csrc mstatus, t1
 1:
-    la t1, ext_recover
+    lw t1, 40(t0)
     csrw mepc, t1
     lw t1, 20(t0)
     csrrw t0, mscratch, t0
     mret
+    .size ext_trap, . - ext_trap
 
     .section .text.ext_enter, "ax", @progbits
     .balign 4
+    .type ext_enter, @function
 ext_enter:
     la t0, ext_area
     sw sp, 0(t0)
+    sw a0, 40(t0)
     csrr t1, mtvec
     sw t1, 8(t0)
     csrr t1, {mtvt}
@@ -103,15 +111,12 @@ ext_enter:
     ori t1, t1, 3
     csrw mtvec, t1
     ret
+    .size ext_enter, . - ext_enter
 
-    .section .text.ext_leave, "ax", @progbits
+    .section .text.ext_restore, "ax", @progbits
     .balign 4
-ext_recover:
-    la t0, ext_area
-    lw sp, 0(t0)
-    li a0, 0
-    li a1, 1
-ext_leave:
+    .type ext_restore, @function
+ext_restore:
     la t0, ext_area
     lw t1, 8(t0)
     csrw mtvec, t1
@@ -119,6 +124,17 @@ ext_leave:
     csrw {mtvt}, t1
     lw t1, 16(t0)
     csrw mscratch, t1
+    ret
+    .size ext_restore, . - ext_restore
+
+    // The end of every case: the CSRs back, then the case's registers.
+    // `a0` and `a1` are kept in `s0` and `s1`, which the epilogue restores.
+    .macro LEAVE
+    mv s0, a0
+    mv s1, a1
+    call ext_restore
+    mv a0, s0
+    mv a1, s1
     lw ra, 60(sp)
     lw s0, 56(sp)
     lw s1, 52(sp)
@@ -134,6 +150,7 @@ ext_leave:
     lw s11, 12(sp)
     addi sp, sp, 64
     ret
+    .endm
 
     .macro CASE name
     .section .text.\name, "ax", @progbits
@@ -156,15 +173,23 @@ ext_leave:
     sw s10, 16(sp)
     sw s11, 12(sp)
     mv t6, a0
+    la a0, \name\()_recover
     call ext_enter
     li s0, {s0}
     li s1, {s1}
     li s2, {s2}
     .endm
 
+    // A trap resumes here (`mret`), with `sp` taken back from `EXT_AREA`.
     .macro END name
     li a1, 0
-    j ext_leave
+    LEAVE
+\name\()_recover:
+    la t0, ext_area
+    lw sp, 0(t0)
+    li a0, 0
+    li a1, 1
+    LEAVE
     .size \name, . - \name
     .endm
 
@@ -277,19 +302,25 @@ ext_leave:
     cm.pop {{ra, s0}}, 16
     END ext_case_push_masked
 
-    .section .text.ext_callees, "ax", @progbits
+    .section .text.ext_popret_callee, "ax", @progbits
     .balign 4
+    .type ext_popret_callee, @function
 ext_popret_callee:
     cm.push {{ra, s0}}, -16
     li s0, 0x77
     li a0, {callee_a0}
     cm.popret {{ra, s0}}, 16
+    .size ext_popret_callee, . - ext_popret_callee
 
+    .section .text.ext_popretz_callee, "ax", @progbits
+    .balign 4
+    .type ext_popretz_callee, @function
 ext_popretz_callee:
     cm.push {{ra, s0}}, -16
     li s0, 0x77
     li a0, {callee_a0}
     cm.popretz {{ra, s0}}, 16
+    .size ext_popretz_callee, . - ext_popretz_callee
 
     .section .text.ext_mask, "ax", @progbits
     .balign 4
