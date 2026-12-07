@@ -56,7 +56,7 @@ fn chip_twins_resolve_proc_macros_with_a_configured_build_directory() {
         root,
         &root.join("twins"),
         host,
-        &[("ui-owner", "chip"), ("ui-other", "chip")],
+        &[("ui-owner", Some("chip")), ("ui-other", Some("chip"))],
         &["case.rs"],
     );
     assert!(root.join("twins/build").is_dir());

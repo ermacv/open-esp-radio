@@ -7,9 +7,6 @@ license = "Apache-2.0"
 repository.workspace = true
 description = "Allocation-free Rust ESP32-S31 PHY state machines"
 
-[features]
-radio-health = []
-
 [dependencies]
 oer-portable-clock = { path = "../../../../portable/clock" }
 oer-chips-family-radio-phy = { path = "../../../family/radio/phy" }

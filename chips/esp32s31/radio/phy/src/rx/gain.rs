@@ -10,12 +10,9 @@ use crate::{
         pbus::{ForceTest, PbusPath, PbusPoint, Selector},
         rfpll::{TableFrequency, table_frequency},
     },
-    calibration::{
-        baseband::{
-            PhyGeneratedRxGainTable, PhyRxGainBank, PhyRxGainEntry, PhyRxGainMemoryParameters,
-            generate_phy_rx_gain_table, phy_generated_rx_gain_memory_entry,
-        },
-        estimator::PhyDcIqEstimateOutcome,
+    calibration::baseband::{
+        PhyGeneratedRxGainTable, PhyRxGainBank, PhyRxGainEntry, PhyRxGainMemoryParameters,
+        generate_phy_rx_gain_table, phy_generated_rx_gain_memory_entry,
     },
     executor::wait::{PhyShortDelay, WaitTally},
     fault::PhyFault,
@@ -32,7 +29,6 @@ use crate::{
         },
     },
     scope::{Level, within},
-    tracking::observation::{Event, Operation},
 };
 use oer_chips_esp32s31_hal::{
     system::owner::SharedPhyContext,
@@ -176,9 +172,7 @@ pub(crate) const RADIO_ROUNDS: u8 = 8;
 /// The tables are written into `tables`, the caller's place: the
 /// calibration writes every pair before it reads one, so it reads nothing
 /// the caller lent; the publication reads them.
-/// The caller publishes them after `Ok`. `observe` is given each phase's
-/// edges and, with `radio-health`, each estimate and each search's
-/// correction.
+/// The caller publishes them after `Ok`.
 ///
 /// Every level is run by its scope ([`within`]): the DC control's
 /// clearing, each bank's set-up, the shared bank's field, each search's
@@ -196,95 +190,34 @@ pub(crate) fn rx_gain<
     D: PhyShortDelay,
     K: SettleCounter + WaitTally + ?Sized,
     R: SharedPhyContext,
-    O: FnMut(Operation, Event),
 >(
     counter: &K,
     registers: &mut R,
     parameters: PhyRxGainInitParameters,
     tables: &mut PhyRxGainTables,
     record: &mut PhyRecord,
-    observe: O,
 ) -> Result<PhyRxGainInitOutcome, PhyFault> {
     const {
         if (D::MAX_MICROS as u64) < SEARCH_SETTLE_MICROS {
             panic!("the backend completes the search's settle");
         }
     }
-    let mut phases = Phases {
-        observe,
-        current: None,
-    };
-    let result =
-        rx_gain_phases::<D, K, R, O>(counter, registers, parameters, tables, record, &mut phases);
-    phases.end(if result.is_ok() {
-        Event::Completed
-    } else {
-        Event::Failed
-    });
-    result
+    rx_gain_whole::<D, K, R>(counter, registers, parameters, tables, record)
 }
 
-/// The phase the procedure is in, told to the observer at each edge.
-struct Phases<O: FnMut(Operation, Event)> {
-    observe: O,
-    current: Option<Operation>,
-}
-
-impl<O: FnMut(Operation, Event)> Phases<O> {
-    fn enter(&mut self, phase: Operation) {
-        if self.current == Some(phase) {
-            return;
-        }
-        if let Some(old) = self.current.replace(phase) {
-            (self.observe)(old, Event::Completed);
-        }
-        (self.observe)(phase, Event::Started);
-    }
-
-    fn end(&mut self, event: Event) {
-        if let Some(old) = self.current.take() {
-            (self.observe)(old, event);
-        }
-    }
-
-    #[cfg(feature = "radio-health")]
-    fn health(&mut self, event: Event) {
-        (self.observe)(Operation::RxGainDcPhase, event);
-    }
-}
-
-fn rx_gain_phases<
-    D: PhyShortDelay,
-    K: SettleCounter + WaitTally + ?Sized,
-    R: SharedPhyContext,
-    O: FnMut(Operation, Event),
->(
+fn rx_gain_whole<D: PhyShortDelay, K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext>(
     counter: &K,
     registers: &mut R,
     parameters: PhyRxGainInitParameters,
     tables: &mut PhyRxGainTables,
     record: &mut PhyRecord,
-    phases: &mut Phases<O>,
 ) -> Result<PhyRxGainInitOutcome, PhyFault> {
-    phases.enter(Operation::RxGainControlPhase);
     let dc = within(ControlCleared::new(&mut *registers), |root| {
-        phases.enter(Operation::RxGainDcPhase);
-        let quality = calibrate::<D, K, R, O>(
-            counter,
-            root.registers(),
-            parameters.dc,
-            tables,
-            record,
-            phases,
-        )?;
-        phases.enter(Operation::RxGainControlPhase);
-        Ok(quality)
+        calibrate::<D, K, R>(counter, root.registers(), parameters.dc, tables, record)
     })?;
-    phases.enter(Operation::RxGainPublishPhase);
     for bank in [PhyRxGainBank::Wifi, PhyRxGainBank::Shared] {
         publish::<D, K, R>(counter, registers, parameters.memory, tables, bank, record)?;
     }
-    phases.enter(Operation::RxGainControlPhase);
     oer_chips_esp32s31_hal::radio::phy::agc::configure_rx_gain_limits(
         registers,
         generated_table(PhyRxGainBank::Wifi).last_index,
@@ -303,24 +236,17 @@ fn rx_gain_phases<
 
 /// Both banks' DC searches, the shared bank first: each in its bank's
 /// level, the shared one inside its field's.
-fn calibrate<
-    D: PhyShortDelay,
-    K: SettleCounter + WaitTally + ?Sized,
-    R: SharedPhyContext,
-    O: FnMut(Operation, Event),
->(
+fn calibrate<D: PhyShortDelay, K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext>(
     counter: &K,
     registers: &mut R,
     dc: PhyRxGainDcParameters,
     tables: &mut PhyRxGainTables,
     record: &mut PhyRecord,
-    phases: &mut Phases<O>,
 ) -> Result<PhyRxGainDcQuality, PhyFault> {
     use crate::analog::pbus::{BB_FIRST, force};
     let mut search = Search {
         counter,
         dc,
-        phases,
         quality: PhyRxGainDcQuality::EMPTY,
     };
     for bank in [PhyRxGainDcBank::Shared, PhyRxGainDcBank::Wifi] {
@@ -366,15 +292,14 @@ fn calibrate<
 }
 
 /// What every search of a calibration shares.
-struct Search<'a, K: ?Sized, O: FnMut(Operation, Event)> {
+struct Search<'a, K: ?Sized> {
     counter: &'a K,
     dc: PhyRxGainDcParameters,
-    phases: &'a mut Phases<O>,
     /// Each search's convergence, as the searches end.
     quality: PhyRxGainDcQuality,
 }
 
-impl<K: SettleCounter + WaitTally + ?Sized, O: FnMut(Operation, Event)> Search<'_, K, O> {
+impl<K: SettleCounter + WaitTally + ?Sized> Search<'_, K> {
     /// One bank's gains in order, each set up and searched; after the
     /// Wi-Fi bank's first gain, the five fine searches.
     fn bank<D: PhyShortDelay, R: SharedPhyContext, const N: usize>(
@@ -436,13 +361,7 @@ impl<K: SettleCounter + WaitTally + ?Sized, O: FnMut(Operation, Event)> Search<'
                 gain_index: index,
                 rx_saturation: self.dc.rx_saturation,
             };
-            let outcome = self.search::<D, R>(
-                registers,
-                record,
-                request,
-                #[cfg(feature = "radio-health")]
-                None,
-            )?;
+            let outcome = self.search::<D, R>(registers, record, request)?;
             *gain.slot(index_dc) = outcome.configuration;
             match bank {
                 PhyRxGainDcBank::Shared => self.quality.record_shared(index, outcome.converged),
@@ -484,13 +403,7 @@ impl<K: SettleCounter + WaitTally + ?Sized, O: FnMut(Operation, Event)> Search<'
                 gain_index: 0,
                 rx_saturation: self.dc.rx_saturation,
             };
-            let outcome = self.search::<D, R>(
-                registers,
-                record,
-                request,
-                #[cfg(feature = "radio-health")]
-                Some(fine),
-            )?;
+            let outcome = self.search::<D, R>(registers, record, request)?;
             self.quality.record_wifi_fine(fine.get(), outcome.converged);
             current = outcome.configuration;
             *fine.slot(fine_dc) = outcome.configuration;
@@ -508,8 +421,6 @@ impl<K: SettleCounter + WaitTally + ?Sized, O: FnMut(Operation, Event)> Search<'
         registers: &mut R,
         record: &mut PhyRecord,
         request: PhyRxDcCalibrationRequest,
-        // The fine code names a health observation only.
-        #[cfg(feature = "radio-health")] fine: Option<FinePosition>,
     ) -> Result<PhyRxDcCalibrationOutcome, PhyFault> {
         use crate::analog::pbus::{BB_SECOND, force};
         let counter = self.counter;
@@ -564,42 +475,8 @@ impl<K: SettleCounter + WaitTally + ?Sized, O: FnMut(Operation, Event)> Search<'
                                 policy.measurement
                             },
                         };
-                        #[cfg(feature = "radio-health")]
-                        let context = crate::tracking::observation::health::Context {
-                            gain: request.gain_index,
-                            // The search's measurement: two a round, the high one
-                            // second.
-                            measurement: policy
-                                .iteration
-                                .wrapping_mul(2)
-                                .wrapping_add(u8::from(high)),
-                            shared_radio: request.shared_radio,
-                            radio_stage: !baseband,
-                            fine_code: fine.map(FinePosition::get),
-                            high_level: high,
-                            frequency_code: Some(CALIBRATION_FREQUENCY.mhz()),
-                        };
-                        let phases = &mut *self.phases;
-                        let found = rx_dc_minimum::<D, K>(
-                            counter,
-                            registers,
-                            minimum,
-                            record,
-                            SITE,
-                            |estimate: &PhyDcIqEstimateOutcome| {
-                                #[cfg(feature = "radio-health")]
-                                phases.health(Event::DcIq(
-                                    crate::tracking::observation::health::DcIq::observed(
-                                        context, estimate,
-                                    ),
-                                ));
-                                #[cfg(not(feature = "radio-health"))]
-                                let _: (
-                                    &PhyDcIqEstimateOutcome,
-                                    &mut Phases<O>,
-                                ) = (estimate, phases);
-                            },
-                        )?;
+                        let found =
+                            rx_dc_minimum::<D, K>(counter, registers, minimum, record, SITE)?;
                         terminal = policy.accept(
                             request,
                             population,
@@ -608,17 +485,6 @@ impl<K: SettleCounter + WaitTally + ?Sized, O: FnMut(Operation, Event)> Search<'
                             found.estimate,
                             found.readiness_activity_edges,
                         );
-                        #[cfg(feature = "radio-health")]
-                        if let Some(outcome) = terminal {
-                            self.phases.health(Event::RxDcCorrection(
-                                crate::tracking::observation::health::Correction {
-                                    context,
-                                    configuration: outcome.configuration,
-                                    iterations: outcome.iterations,
-                                    converged: outcome.converged,
-                                },
-                            ));
-                        }
                     }
                     if let Some(outcome) = terminal {
                         break outcome;

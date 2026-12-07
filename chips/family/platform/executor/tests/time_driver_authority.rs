@@ -12,8 +12,8 @@ fn alarm_startup_requires_the_initialized_time_driver_authority_and_grants_move_
         scratch.path(),
         "riscv32imafc-unknown-none-elf",
         &[
-            ("oer-chips-family-platform-executor", "chip"),
-            ("oer-chips-family-platform-port", "esp32s31"),
+            ("oer-chips-family-platform-executor", Some("chip")),
+            ("oer-chips-family-platform-port", Some("esp32s31")),
         ],
         &[
             "chips/family/platform/executor/tests/chip-ui/time_driver_ready.rs",

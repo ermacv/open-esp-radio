@@ -1,19 +1,15 @@
-//! Hardware wait reasons, the PHY's waits on the image's monotonic time and
-//! scoped runtime calibration delay evidence.
+//! Hardware wait reasons and the PHY's waits on the image's monotonic time.
 //!
 //! A PHY wait is either a short minimum settle, which completes inside the
 //! exclusive hardware transaction through a [`PhyShortDelay`], or a wait on
 //! the caller's [`oer_portable_clock::Timer`]: scheduling backoff, long settles and
-//! readiness retries. [`delay`] chooses between them; [`delay_observed`] also
-//! reports the wait against the same start and deadline.
+//! readiness retries. [`delay`] chooses between them.
 
-use core::{future::Future, pin::pin, task::Poll};
+use core::future::Future;
 
 use oer_portable_clock::Timer;
 use oer_portable_settle::{SettleCounter, SettleLimit};
 use oer_portable_time::Duration;
-
-pub mod tx;
 
 pub(crate) mod poll;
 
@@ -27,134 +23,6 @@ pub enum Kind {
     Completion,
     /// Minimum settling interval after a hardware state change.
     Settle,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Scope {
-    Dcode,
-    Rfpll,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Event {
-    Started {
-        requested_micros: u64,
-    },
-    Completed {
-        elapsed_micros: u64,
-        lateness_micros: u64,
-    },
-    /// The wait did not run its length.
-    Refused,
-}
-
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub struct Timing {
-    pub count: u16,
-    pub requested_micros: u32,
-    pub elapsed_micros: u32,
-    pub maximum_lateness_micros: u32,
-}
-
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub struct Bus {
-    /// Subset of waits caused by BusyAtStart; the rest precede completion reads.
-    pub bus_busy: u16,
-    pub timing: Timing,
-}
-
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub struct Report {
-    pub i2c: Bus,
-    pub rfpll_i2c: Bus,
-    /// Explicit RFPLL settling/lock delays, separate from its I2C transactions.
-    pub rfpll_settle: Timing,
-}
-
-#[derive(Default)]
-pub(crate) struct Recorder {
-    report: Report,
-    active: Option<(Scope, Kind, u64)>,
-    invalid: bool,
-}
-
-impl Recorder {
-    pub(crate) fn observe(&mut self, scope: Scope, kind: Kind, event: Event) {
-        match event {
-            Event::Started { requested_micros } => {
-                if self.active.is_some() || (scope == Scope::Dcode && kind == Kind::Settle) {
-                    self.invalid = true;
-                    return;
-                }
-                self.active = Some((scope, kind, requested_micros));
-            }
-            Event::Refused => {
-                self.active = None;
-                self.invalid = true;
-            }
-            Event::Completed {
-                elapsed_micros,
-                lateness_micros,
-            } => {
-                let Some((started_scope, started_kind, requested)) = self.active.take() else {
-                    self.invalid = true;
-                    return;
-                };
-                if (started_scope, started_kind) != (scope, kind)
-                    || elapsed_micros.checked_sub(requested) != Some(lateness_micros)
-                {
-                    self.invalid = true;
-                    return;
-                }
-                let (Ok(requested), Ok(elapsed), Ok(lateness)) = (
-                    u32::try_from(requested),
-                    u32::try_from(elapsed_micros),
-                    u32::try_from(lateness_micros),
-                ) else {
-                    self.invalid = true;
-                    return;
-                };
-                let timing = match kind {
-                    Kind::Settle => &mut self.report.rfpll_settle,
-                    Kind::BusBusy | Kind::Completion => {
-                        let i2c = match scope {
-                            Scope::Dcode => &mut self.report.i2c,
-                            Scope::Rfpll => &mut self.report.rfpll_i2c,
-                        };
-                        if kind == Kind::BusBusy {
-                            let Some(next) = i2c.bus_busy.checked_add(1) else {
-                                self.invalid = true;
-                                return;
-                            };
-                            i2c.bus_busy = next;
-                        }
-                        &mut i2c.timing
-                    }
-                };
-                let (Some(count), Some(total_requested), Some(total_elapsed)) = (
-                    timing.count.checked_add(1),
-                    timing.requested_micros.checked_add(requested),
-                    timing.elapsed_micros.checked_add(elapsed),
-                ) else {
-                    self.invalid = true;
-                    return;
-                };
-                *timing = Timing {
-                    count,
-                    requested_micros: total_requested,
-                    elapsed_micros: total_elapsed,
-                    maximum_lateness_micros: timing.maximum_lateness_micros.max(lateness),
-                };
-            }
-        }
-    }
-
-    pub(crate) fn report(&self) -> Report {
-        self.report
-    }
-    pub(crate) fn is_complete(&self) -> bool {
-        !self.invalid && self.active.is_none()
-    }
 }
 
 /// Blocking settle used inside one already-admitted PHY hardware transaction.
@@ -438,49 +306,6 @@ pub fn delay<S: PhyShortDelay, T: Timer + SettleCounter + WaitTally + ?Sized>(
             timer.waited(waited, micros, taken);
         }
         Ok(())
-    }
-}
-
-/// [`delay`], reporting the wait to `observe` when `enabled`: its start at
-/// the first poll and, on completion, the time elapsed since this was called
-/// and the lateness past `micros`, measured on `timer`. The completion is
-/// observed after the wait ends, so observer work cannot shorten it.
-pub fn delay_observed<'t, S: PhyShortDelay, T: Timer + SettleCounter + WaitTally + ?Sized>(
-    timer: &'t T,
-    kind: Kind,
-    micros: u64,
-    enabled: bool,
-    mut observe: impl FnMut(Event) + 't,
-) -> impl Future<Output = Result<(), PhyWaitRefused>> + 't {
-    let start = timer.now();
-    async move {
-        let mut wait = pin!(delay::<S, T>(timer, kind, micros));
-        let mut started = false;
-        core::future::poll_fn(|context| {
-            let result = wait.as_mut().poll(context);
-            if enabled {
-                if !started {
-                    observe(Event::Started {
-                        requested_micros: micros,
-                    });
-                    started = true;
-                }
-                match result {
-                    Poll::Ready(Ok(())) => {
-                        let elapsed_micros =
-                            timer.now().saturating_duration_since(start).as_micros();
-                        observe(Event::Completed {
-                            elapsed_micros,
-                            lateness_micros: elapsed_micros.saturating_sub(micros),
-                        });
-                    }
-                    Poll::Ready(Err(_)) => observe(Event::Refused),
-                    Poll::Pending => {}
-                }
-            }
-            result
-        })
-        .await
     }
 }
 

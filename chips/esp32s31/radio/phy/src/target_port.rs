@@ -155,17 +155,8 @@ pub trait PhyTargetObserver {
         _timing: crate::tracking::observation::GainTiming,
     ) {
     }
-    const OBSERVE_DELAYS: bool = false;
     /// Include sensor age at RFPLL entry; disabled observers add no clock read.
     const OBSERVE_RFPLL_AGE: bool = false;
-    fn tx_wait(
-        &mut self,
-        _scope: crate::executor::wait::tx::Scope,
-        _kind: crate::executor::wait::Kind,
-        _event: crate::executor::wait::Event,
-    ) {
-    }
-    fn tx_sar_ready(&mut self, _ready: bool) {}
     /// One completed or expired readiness wait, measured after the 2-us settle.
     fn tx_sar_wait(&mut self, _elapsed_micros: u64, _observations: u16, _ready: bool) {}
     /// Emitted only after the thermal child restores control and commits state.
@@ -174,14 +165,6 @@ pub trait PhyTargetObserver {
     fn temperature_completed(
         &mut self,
         _outcome: crate::analog::temperature::PhyTemperatureOutcome,
-    ) {
-    }
-
-    fn dcode_wait(
-        &mut self,
-        _scope: crate::executor::wait::Scope,
-        _kind: crate::executor::wait::Kind,
-        _event: crate::executor::wait::Event,
     ) {
     }
 

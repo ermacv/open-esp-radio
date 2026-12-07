@@ -24,7 +24,7 @@ fn psram_mapping_owns_its_single_loan() {
         root,
         scratch.path(),
         "riscv32imafc-unknown-none-elf",
-        &[("oer-chips-esp32s31-hal", "test-support")],
+        &[("oer-chips-esp32s31-hal", Some("test-support"))],
         &[
             "chips/esp32s31/hal/tests/chip-ui/psram_double_loan.rs",
             "chips/esp32s31/hal/tests/chip-ui/psram_mapping_cannot_be_forged.rs",
