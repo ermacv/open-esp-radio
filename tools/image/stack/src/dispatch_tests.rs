@@ -279,7 +279,7 @@ fn recognized(elf: &[u8]) -> (Vec<FunctionRecord>, Vec<JumpDispatch>) {
         let view = oer_tools_analysis_riscv_program::ProgramView::new(
             facts.bytes(),
             facts.file(),
-            &[],
+            oer_tools_analysis_riscv_model::ConstantMemory::default(),
             &mut Work::new(u64::MAX),
         )?
         .map_err(crate::outside_profile)?;

@@ -72,6 +72,7 @@ pub mod access_groups;
 pub mod call_arguments;
 pub mod captured;
 pub mod data;
+pub mod declarations;
 pub mod field;
 pub mod in_process;
 pub mod library;

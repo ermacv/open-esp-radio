@@ -218,6 +218,7 @@ const SUMMARIES: Assumptions<'static> = Assumptions {
     signatures: None,
     call_results: &[],
     read_only: &[],
+    declarations: &[],
 };
 
 #[test]

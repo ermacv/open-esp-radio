@@ -231,7 +231,7 @@ pub struct CallArgumentsDocument {
 /// (`{"schema":2,"inputs":[...],"abi":...,"call_summaries":...,"read_only":[...],"symbol":...,"parameter":N,"origins":[...],"shared":[...],"stores":[...]?,"blocked":[...],"partial":N,"partial_causes":{...},"gaps":N,"scan":{...}}`).
 /// Schema 2: the names the walk joined that several functions define
 /// (`shared`), and the parameter's stores (`stores`, with `--stores`).
-pub const PARAMETER_ORIGINS_SCHEMA: u32 = 2;
+pub const PARAMETER_ORIGINS_SCHEMA: u32 = 3;
 
 /// Every origin of one parameter of one function.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -250,6 +250,11 @@ pub struct ParameterOriginsDocument {
     pub pointer_chains: bool,
     /// The windows the analysis took as read-only.
     pub read_only: Vec<ReadOnlyWindow>,
+    /// The caller's declarations (`--constant-word`, `--constant-bytes`),
+    /// by index, each with its source and the stores seen that agree with
+    /// it. A declaration is the caller's claim, checked only against the
+    /// stores the analysis saw; one they contradict refuses the run.
+    pub declarations: Vec<oer_tools_analysis_blobray_application::declarations::Checked>,
     /// The function whose parameter is followed.
     pub symbol: String,
     /// The parameter, as its argument register `a<parameter>`.

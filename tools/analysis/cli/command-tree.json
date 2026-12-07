@@ -176,6 +176,8 @@
       "--symbol",
       "--parameter",
       "--stores",
+      "--constant-word",
+      "--constant-bytes",
       "--abi",
       "--call-summaries",
       "--signatures",

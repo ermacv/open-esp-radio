@@ -32,6 +32,10 @@ pub struct Site {
     pub offset: u64,
     pub kind: Kind,
     pub argument: u8,
+    /// The caller's declarations its analysis read (their indexes): the
+    /// site, its target or its argument may rest on them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub declarations: Vec<u32>,
 }
 
 /// A value an origin ends in.
@@ -111,6 +115,8 @@ pub struct Edge {
     pub kind: Kind,
     /// `a0`..`a7` at the site; empty when the site has no register state.
     pub arguments: Vec<ArgumentValue>,
+    /// The declarations the caller's analysis read (their indexes).
+    pub declarations: Vec<u32>,
 }
 
 /// The direct calls and taken addresses of one library analysis, by the
@@ -270,6 +276,7 @@ impl<'a> Walk<'a> {
                 offset: edge.offset,
                 kind: edge.kind,
                 argument: parameter,
+                declarations: edge.declarations.clone(),
             });
             match edge.arguments.get(usize::from(parameter)) {
                 None => self.stop(Stop::NoRegisterState),

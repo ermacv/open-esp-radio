@@ -59,6 +59,8 @@ pub struct ProgramView<'a> {
     capture_id: u64,
     /// Loaded sections, by address; none overlaps another.
     regions: Vec<Region>,
+    /// The caller's declarations, read before the file's bytes.
+    declarations: &'a [Declaration],
 }
 /// One loaded section of a [`ProgramView`].
 #[derive(Clone, Copy)]
@@ -128,17 +130,21 @@ impl<'a> ProgramView<'a> {
     }
 
     /// The image of `bytes` that `file` parses, with the caller's
-    /// `read_only` windows: a writable section all of whose bytes lie in one
-    /// holds constants. Dynamic loading, runtime relocations and
+    /// `read_only` windows (a writable section all of whose bytes lie in one
+    /// holds constants) and declarations (a word declared to hold a value,
+    /// or a range of a section's file bytes declared constant). A declared
+    /// word is aligned; a declared range lies in the file bytes of one
+    /// loaded section that is not code; no two declarations overlap. Dynamic loading, runtime relocations and
     /// writable code are outside its profile; thread-local templates are
     /// ordinary data, thread-local storage itself is never memory. An image
     /// outside that profile is the inner refusal.
     pub fn new(
         bytes: &'a [u8],
         file: &oer_tools_analysis_elf::Elf<'_>,
-        read_only: &[ReadOnlyWindow],
+        constants: ConstantMemory<'a>,
         c: &mut Work,
     ) -> Result<std::result::Result<Self, OutsideProfile>> {
+        let read_only = constants.read_only;
         for header in file.program_headers() {
             c.checkpoint(1)?;
             if matches!(
@@ -228,11 +234,50 @@ impl<'a> ProgramView<'a> {
                 return Err(invalid("overlapping loaded sections"));
             }
         }
-        Ok(Ok(Self {
+        let view = Self {
             bytes,
             capture_id: file.capture_id(),
             regions,
-        }))
+            declarations: constants.declarations,
+        };
+        view.check_declarations(c)?;
+        Ok(Ok(view))
+    }
+
+    fn check_declarations(&self, c: &mut Work) -> Result<()> {
+        let refused = |message: String| Error::new(ErrorCode::InvalidRequest, message);
+        for (index, declaration) in self.declarations.iter().enumerate() {
+            c.checkpoint(1)?;
+            match declaration.declared {
+                Declared::Word { address, .. } if address % 4 != 0 => {
+                    return Err(refused(format!(
+                        "declared word {address:#x} is not aligned"
+                    )));
+                }
+                Declared::Word { .. } => {}
+                Declared::Bytes { start, length } => {
+                    let held = self
+                        .region(u64::from(start), u64::from(length).max(1), c)?
+                        .is_some_and(|region| !region.executable);
+                    if length == 0 || !held {
+                        return Err(refused(format!(
+                            "declared range {start:#x}:{length:#x} is not the file bytes of one loaded data section"
+                        )));
+                    }
+                }
+            }
+            let (start, end) = declaration.declared.range();
+            for other in &self.declarations[..index] {
+                c.checkpoint(1)?;
+                if other.declared.touches(start, end - start) {
+                    return Err(refused(format!(
+                        "declarations `{}` and `{}` overlap",
+                        other.source, declaration.source
+                    )));
+                }
+            }
+        }
+        Ok(())
     }
     /// Verify that a section's captured bytes are the file-backed bytes
     /// loaded at its VMA; whether they may change at run time.
@@ -268,8 +313,45 @@ impl ImageMemory for ProgramView<'_> {
     fn capture_id(&self) -> Option<u64> {
         Some(self.capture_id)
     }
+    fn declaration(&self, address: u32, length: u64) -> Option<u32> {
+        self.declarations
+            .iter()
+            .position(|declaration| declaration.declared.covers(u64::from(address), length))
+            .and_then(|index| u32::try_from(index).ok())
+    }
     fn read_constant(&self, address: u32, bytes: &mut [u8], c: &mut Work) -> Result<bool> {
         let (address, length) = (u64::from(address), bytes.len() as u64);
+        // A declaration is read before the file's bytes; a load that only
+        // partly lies in one reads nothing constant.
+        for declaration in self.declarations {
+            c.checkpoint(1)?;
+            let declared = declaration.declared;
+            if !declared.touches(address, length) {
+                continue;
+            }
+            if !declared.covers(address, length) {
+                return Ok(false);
+            }
+            match declared {
+                Declared::Word {
+                    address: word,
+                    value,
+                } => {
+                    let at = (address - u64::from(word)) as usize;
+                    let value = value.to_le_bytes();
+                    bytes.copy_from_slice(&value[at..at + bytes.len()]);
+                    return Ok(true);
+                }
+                Declared::Bytes { .. } => {
+                    let Some(region) = self.region(address, length, c)? else {
+                        return Ok(false);
+                    };
+                    let start = (region.file_offset + address - region.address) as usize;
+                    bytes.copy_from_slice(&self.bytes[start..start + bytes.len()]);
+                    return Ok(true);
+                }
+            }
+        }
         // Only data that is not written at run time holds constants: a
         // section neither writable nor executable, or a writable one a
         // window the caller asserts read-only covers whole. Code loaded into
@@ -379,7 +461,11 @@ pub(crate) mod tests {
     }
     fn view(bytes: &[u8], read_only: &[ReadOnlyWindow]) -> Result<Option<[u8; 4]>> {
         let file = oer_tools_analysis_elf::Elf::parse(bytes).unwrap();
-        let view = ProgramView::new(bytes, &file, read_only, &mut Work::new(u64::MAX))?.unwrap();
+        let constants = ConstantMemory {
+            read_only,
+            declarations: &[],
+        };
+        let view = ProgramView::new(bytes, &file, constants, &mut Work::new(u64::MAX))?.unwrap();
         let mut word = [0; 4];
         let known = view.read_constant(0x3000, &mut word, &mut Work::new(u64::MAX))?;
         Ok(known.then_some(word))
@@ -431,6 +517,70 @@ pub(crate) mod tests {
         assert_eq!(view(&wide, &[word]).unwrap(), None);
     }
     #[test]
+    fn a_declaration_is_read_before_the_files_bytes() {
+        // A writable section of two words at 0x3000: 0x44332211, 0.
+        let bytes = image(
+            &[(0x3000, 0, 8, 8, PF_R | PF_W)],
+            None,
+            &[(1, A | W, 0x3000, 0, 8)],
+            &[0x11, 0x22, 0x33, 0x44, 0, 0, 0, 0],
+        );
+        let file = oer_tools_analysis_elf::Elf::parse(&bytes).unwrap();
+        let read = |declarations: &[Declaration], address: u32, length: usize| {
+            let constants = ConstantMemory {
+                read_only: &[],
+                declarations,
+            };
+            let view =
+                ProgramView::new(&bytes, &file, constants, &mut Work::new(u64::MAX))?.unwrap();
+            let mut buffer = vec![0; length];
+            let known = view.read_constant(address, &mut buffer, &mut Work::new(u64::MAX))?;
+            Ok::<_, Error>((
+                known.then_some(buffer),
+                view.declaration(address, length as u64),
+            ))
+        };
+        let word = |address, value| Declaration {
+            declared: Declared::Word { address, value },
+            source: "word".into(),
+        };
+        let range = |start, length| Declaration {
+            declared: Declared::Bytes { start, length },
+            source: "range".into(),
+        };
+        // A declared word, whatever the file holds, and a byte of it.
+        let declared = [word(0x3004, 0xa1b2_c3d4)];
+        assert_eq!(
+            read(&declared, 0x3004, 4).unwrap(),
+            (Some(vec![0xd4, 0xc3, 0xb2, 0xa1]), Some(0))
+        );
+        assert_eq!(
+            read(&declared, 0x3006, 1).unwrap(),
+            (Some(vec![0xb2]), Some(0))
+        );
+        // A load only partly in it reads nothing constant.
+        assert_eq!(read(&declared, 0x3002, 4).unwrap(), (None, None));
+        // Outside it the section stays writable.
+        assert_eq!(read(&declared, 0x3000, 4).unwrap(), (None, None));
+        // A declared range reads the file's bytes, as the second declaration.
+        let both = [word(0x3004, 7), range(0x3000, 4)];
+        assert_eq!(
+            read(&both, 0x3000, 4).unwrap(),
+            (Some(vec![0x11, 0x22, 0x33, 0x44]), Some(1))
+        );
+        // Refused: an unaligned word, a range outside a data section's file
+        // bytes, two declarations that overlap.
+        for refused in [
+            vec![word(0x3002, 0)],
+            vec![range(0x3004, 8)],
+            vec![range(0x3000, 0)],
+            vec![word(0x3004, 0), range(0x3000, 8)],
+        ] {
+            let error = read(&refused, 0x3000, 4).unwrap_err();
+            assert_eq!(error.code, ErrorCode::InvalidRequest, "{refused:?}");
+        }
+    }
+    #[test]
     fn a_layout_that_loads_by_its_sections() {
         // Code at 0x2000 and data at 0x3000 in one RWE segment; flash code
         // at 0x4000 and a rodata segment from the same address, whose
@@ -468,7 +618,11 @@ pub(crate) mod tests {
             start: 0x4000,
             length: 0x1000,
         }];
-        let view = ProgramView::new(&bytes, &file, &window, &mut Work::new(u64::MAX))
+        let constants = ConstantMemory {
+            read_only: &window,
+            declarations: &[],
+        };
+        let view = ProgramView::new(&bytes, &file, constants, &mut Work::new(u64::MAX))
             .unwrap()
             .unwrap();
         let fetch = |at| {

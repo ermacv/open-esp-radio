@@ -215,6 +215,33 @@ listed. The document names every function name the walk joined that more
 than one function defines (`shared`, each with its definitions): the
 walk took them as one.
 
+`--constant-word ADDRESS=VALUE@SOURCE` and `--constant-bytes
+START:LENGTH@SOURCE` declare memory constant beyond what the image
+proves:
+- a declared word holds `VALUE` at every load, whatever the file holds
+  (a word placed in RAM has no bytes of its own);
+- a declared range of a writable section holds its file bytes.
+
+`SOURCE` is the caller's text for where the claim comes from. `--read-only`
+keeps its rule of whole sections. A declared word is aligned, a range lies
+in the file bytes of one loaded data section, and no two declarations
+overlap.
+
+A load the analysis reads from a declaration is recorded as
+`declared-read` with the declaration's index. A call through a declared
+value becomes a direct call, and so a caller edge. Each site of a chain
+names the declarations its caller's analysis read (`declarations`), on
+which its target or argument may rest.
+
+A declaration is the caller's claim, checked only against the stores the
+analysis sees:
+- a store into a declared range, or a store of another value into a
+  declared word, refuses the run, naming each such store;
+- a store of the declared value into the word agrees and is listed beside
+  the declaration (`declarations`, each with its `agreeing` stores);
+- a store whose address the analysis does not know refuses nothing and
+  proves nothing.
+
 The walk charges the operation's work (`--max-work-units`); past the
 limit the command fails, as every analysis does, with no partial
 answer. The JSON document is

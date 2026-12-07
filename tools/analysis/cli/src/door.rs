@@ -1,8 +1,8 @@
 use clap::{Parser, Subcommand, ValueEnum};
 use oer_tools_analysis_blobray_application as app;
 use oer_tools_analysis_riscv_model::{
-    AnalysisLimited, AnalysisResources, AnalysisUsage, CallAbi, Error, ErrorCode, LimitReason,
-    OperationLimits, ReadOnlyWindow, Result, Work,
+    AnalysisLimited, AnalysisResources, AnalysisUsage, CallAbi, Declaration, Declared, Error,
+    ErrorCode, LimitReason, OperationLimits, ReadOnlyWindow, Result, Work,
 };
 use std::io::Write;
 use std::{
@@ -68,6 +68,7 @@ impl Assumptions {
             signatures: self.signatures.as_ref(),
             call_results: &[],
             read_only: &self.read_only,
+            declarations: &[],
         }
     }
 }
@@ -263,6 +264,15 @@ enum Command<B: Binding> {
         /// with each store's address as the analysis holds it.
         #[arg(long = "stores")]
         stores: bool,
+        /// ADDRESS=VALUE@SOURCE: the aligned word at ADDRESS holds VALUE at
+        /// every load, whatever the file holds. SOURCE is the caller's text
+        /// for where the claim comes from. Repeat for more.
+        #[arg(long = "constant-word", value_name = "ADDRESS=VALUE@SOURCE", value_parser = parse_constant_word)]
+        constant_words: Vec<Declaration>,
+        /// START:LENGTH@SOURCE: the file bytes of a writable section's
+        /// range are constant. Repeat for more.
+        #[arg(long = "constant-bytes", value_name = "START:LENGTH@SOURCE", value_parser = parse_constant_bytes)]
+        constant_bytes: Vec<Declaration>,
         #[command(flatten)]
         assumptions: Assumptions,
         #[command(flatten)]
@@ -580,21 +590,31 @@ fn run<B: Binding>(
             symbol,
             parameter,
             stores,
+            constant_words,
+            constant_bytes,
             assumptions,
             limits,
-        } => parameter_origins(
-            parse_inputs(files, inputs)?,
-            &named,
-            Question {
-                symbol,
-                parameter,
-                stores,
-            },
-            assumptions.analysis(),
-            limits,
-            files,
-            Answer { format, sink },
-        ),
+        } => {
+            let declarations: Vec<Declaration> =
+                constant_words.into_iter().chain(constant_bytes).collect();
+            let analysis = app::library::Assumptions {
+                declarations: &declarations,
+                ..assumptions.analysis()
+            };
+            parameter_origins(
+                parse_inputs(files, inputs)?,
+                &named,
+                Question {
+                    symbol,
+                    parameter,
+                    stores,
+                },
+                analysis,
+                limits,
+                files,
+                Answer { format, sink },
+            )
+        }
         Command::MmioDiff {
             old,
             new,
@@ -1249,6 +1269,48 @@ fn parse_range(
     })
 }
 
+/// The claim and its `@SOURCE` text.
+fn with_source(text: &str) -> std::result::Result<(&str, String), String> {
+    let (claim, source) = text
+        .split_once('@')
+        .ok_or("expected @SOURCE after the declaration")?;
+    if source.is_empty() {
+        return Err("the declaration's source is empty".into());
+    }
+    Ok((claim, source.to_string()))
+}
+
+fn parse_constant_word(text: &str) -> std::result::Result<Declaration, String> {
+    let (claim, source) = with_source(text)?;
+    let (address, value) = claim.split_once('=').ok_or("expected ADDRESS=VALUE")?;
+    let address = u32::try_from(parse_number(address)?).map_err(|e| e.to_string())?;
+    if !address.is_multiple_of(4) {
+        return Err("the declared word is not aligned".into());
+    }
+    Ok(Declaration {
+        declared: Declared::Word {
+            address,
+            value: u32::try_from(parse_number(value)?).map_err(|e| e.to_string())?,
+        },
+        source,
+    })
+}
+
+fn parse_constant_bytes(text: &str) -> std::result::Result<Declaration, String> {
+    let (claim, source) = with_source(text)?;
+    let range = parse_range(claim)?;
+    range
+        .end()
+        .ok_or("the range exceeds the RV32 address space")?;
+    Ok(Declaration {
+        declared: Declared::Bytes {
+            start: range.start,
+            length: u32::try_from(range.length).map_err(|e| e.to_string())?,
+        },
+        source,
+    })
+}
+
 fn parse_window(text: &str) -> std::result::Result<ReadOnlyWindow, String> {
     let range = parse_range(text)?;
     range
@@ -1677,6 +1739,7 @@ fn parameter_origins(
         stores,
         blocked,
         scan,
+        declarations,
     } = app::library::parameter_origins(
         &executables,
         assumptions,
@@ -1706,6 +1769,7 @@ fn parameter_origins(
                 call_summaries: assumptions.call_summaries,
                 pointer_chains: assumptions.pointer_chains,
                 read_only: assumptions.read_only.to_vec(),
+                declarations,
                 symbol,
                 parameter,
                 origins,
@@ -1731,6 +1795,14 @@ fn parameter_origins(
             for name in &shared {
                 writeln!(out, "{}", crate::parameter_origins::shared_human(name))
                     .map_err(io_error)?;
+            }
+            for (index, checked) in declarations.iter().enumerate() {
+                writeln!(
+                    out,
+                    "{}",
+                    crate::parameter_origins::declaration_human(index, checked)
+                )
+                .map_err(io_error)?;
             }
             writeln!(
                 out,

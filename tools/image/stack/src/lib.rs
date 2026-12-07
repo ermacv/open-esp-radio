@@ -702,8 +702,13 @@ fn inspect_function_as(
         jumps.push(table_jump(function, *site, entries));
     }
     let references = PreparedReferences::empty();
-    let view =
-        ProgramView::new(image.bytes(), image.file(), &[], control)?.map_err(outside_profile)?;
+    let view = ProgramView::new(
+        image.bytes(),
+        image.file(),
+        oer_tools_analysis_riscv_model::ConstantMemory::default(),
+        control,
+    )?
+    .map_err(outside_profile)?;
     research_following_tables_with_options(
         FunctionInput {
             traps,

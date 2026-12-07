@@ -139,6 +139,7 @@ fn assumptions() -> Assumptions<'static> {
         call_summaries: true,
         signatures: None,
         read_only: &[],
+        declarations: &[],
         call_results: &[],
     }
 }
@@ -740,6 +741,7 @@ fn coverage_and_assumptions_survive_the_report() {
     }];
     let assumptions = Assumptions {
         read_only: &readonly,
+        declarations: &[],
         ..assumptions()
     };
     let mut check =

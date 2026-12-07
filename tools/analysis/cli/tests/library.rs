@@ -602,6 +602,7 @@ fn a_call_takes_the_constants_its_callee_returns() {
                 signatures: None,
                 call_results: &[],
                 read_only: &[],
+                declarations: &[],
             },
         )
         .unwrap();
@@ -699,6 +700,7 @@ fn returned_addresses(inputs: &[Executable], name: &str) -> Vec<u32> {
             signatures: None,
             call_results: &[],
             read_only: &[],
+            declarations: &[],
         },
     )
     .unwrap();

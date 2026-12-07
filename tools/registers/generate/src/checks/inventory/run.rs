@@ -71,6 +71,7 @@ fn accesses(
         call_summaries: true,
         signatures: Some(signatures),
         read_only: &[],
+        declarations: &[],
         call_results: &[],
     };
     let ranges: Vec<_> = regions

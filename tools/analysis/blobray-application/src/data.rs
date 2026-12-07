@@ -57,7 +57,7 @@ fn read(
     oer_tools_analysis_blobray_artifacts::with_prepared_object(
         source,
         &payload,
-        &[],
+        oer_tools_analysis_riscv_model::ConstantMemory::default(),
         control,
         |object, c| {
             if let Some(symbol) = &request.symbol {
