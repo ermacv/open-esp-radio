@@ -3,8 +3,8 @@
 use crate::image::{Function, function_bytes};
 use oer_portable_riscv::{clic, machine::float};
 use oer_tools_analysis_riscv_decode::{
-    Access, AccessKind, Base, Csr, Direction, Extensions, Instruction, Memory, Reg, Register,
-    Stack, StackAccess, decode, list_registers,
+    Access, AccessKind, AddressOp, Base, Csr, Direction, Extensions, Instruction, Integer, Memory,
+    Operand, Reg, Register, Stack, StackAccess, decode, list_registers,
 };
 use oer_tools_analysis_riscv_model::*;
 use oer_tools_analysis_riscv_program::facts::ImageFacts;
@@ -193,6 +193,26 @@ fn fact(
                     (TableBase::Address(table), None)
                 }
                 _ => return None,
+            };
+            Some(Fact::TableAddress { base, entries })
+        }
+        // Zba `sh2add`: the index, rs1, scaled by a word, plus the base, rs2.
+        // Only the shifted operand is an index; the compiler-table case of
+        // `add`, with the table in either operand, is not admitted.
+        Instruction::Zba(Integer {
+            op: AddressOp::ShiftAdd2,
+            left,
+            right: Operand::Register(right),
+            ..
+        }) => {
+            let entries = match get(left) {
+                Some(Fact::Bounded { entries }) => Some(entries),
+                _ => None,
+            };
+            let base = match get(right) {
+                Some(Fact::Constant(address)) => TableBase::Address(address),
+                Some(Fact::Scaled { .. }) => return None,
+                _ => TableBase::Register(right.number()),
             };
             Some(Fact::TableAddress { base, entries })
         }
