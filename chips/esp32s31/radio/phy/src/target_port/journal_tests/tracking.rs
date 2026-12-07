@@ -947,21 +947,29 @@ fn the_pass_traces_the_vendor_s_order_and_reports_each_child() {
     let mut theirs = None;
     let difference = oer_tools_test_journal::compare_runs(
         ready,
-        |log| ours = Some(pass(log, warm, policy(DUE)).answer),
         |log| {
-            theirs = Some(
-                over(log, warm, async |timer, hardware, grant, state| {
-                    vendor_pass(timer, hardware, grant, state, policy(DUE)).await
-                })
-                .answer,
-            );
+            let ran = pass(log, warm, policy(DUE));
+            ours = Some((ran.answer, results(&ran.state), ran.edges));
+        },
+        |log| {
+            let ran = over(log, warm, async |timer, hardware, grant, state| {
+                vendor_pass(timer, hardware, grant, state, policy(DUE)).await
+            });
+            theirs = Some((ran.answer, results(&ran.state), ran.edges));
         },
     );
     assert_eq!(difference, None);
-    let (Some(Ok(ours)), Some(theirs)) = (ours, theirs) else {
+    let (Some((Ok(ours), our_results, our_edges)), Some((theirs, their_results, their_edges))) =
+        (ours, theirs)
+    else {
         panic!("the pass ends")
     };
     assert_eq!(ours, theirs);
+    assert_eq!(
+        our_results, their_results,
+        "the pass writes the vendor order's results"
+    );
+    assert_eq!(our_edges, their_edges);
     assert_eq!(
         ours.calibration,
         CalibrationProgress {
