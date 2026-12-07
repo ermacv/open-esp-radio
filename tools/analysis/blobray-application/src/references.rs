@@ -7,6 +7,7 @@ use oer_tools_analysis_riscv_model::{
     AbstractValue, FunctionRecord, MemoryKind, ReferenceKind, Result, ValueAlternative, Work,
 };
 use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
 
 /// One exact named target in one executable input. Equal addresses in different
 /// inputs remain distinct; symbol-table aliases of the same target do not.
@@ -24,7 +25,7 @@ pub struct Target {
 pub enum Names<'a> {
     Listed(&'a [String]),
     /// The names the parameter walk reached and has not indexed yet.
-    Reached(&'a std::collections::BTreeSet<Vec<u8>>),
+    Reached(&'a BTreeSet<Vec<u8>>),
 }
 
 impl Names<'_> {
@@ -426,6 +427,7 @@ impl StoredScan {
         targets: &Targets,
         c: &mut Work,
     ) -> Result<()> {
+        let mut candidates = Vec::new();
         for record in records {
             c.checkpoint(1)?;
             let FunctionRecord::Value {
@@ -446,14 +448,24 @@ impl StoredScan {
                 _ => continue,
             };
             let selected = targets.at(u64::from(address), c)?;
-            if selected.is_empty() || feeds_transfer(records, *offset, *register, address, c)? {
+            if !selected.is_empty() {
+                candidates.push((*offset, *register, address, selected));
+            }
+        }
+        if candidates.is_empty() {
+            return Ok(());
+        }
+        let flow = Flow::of(records, c)?;
+        let ends = flow.block_ends(candidates.iter().map(|&(offset, ..)| offset), c)?;
+        for ((offset, register, address, selected), end) in candidates.into_iter().zip(ends) {
+            if flow.feeds_transfer(offset, register, address, end, c)? {
                 continue;
             }
             for target in selected {
                 self.references.push(Stored::Materialized {
                     function: function.clone(),
-                    offset: *offset,
-                    register: *register,
+                    offset,
+                    register,
                     destination: target.clone(),
                 });
             }
@@ -462,72 +474,163 @@ impl StoredScan {
     }
 }
 
-/// Exclude values used as a following indirect transfer's base before that
-/// register is overwritten. A stored value remains a candidate even if called
-/// later. All evidence comes from emitted records and decoded flow metadata.
-fn feeds_transfer(
-    records: &[FunctionRecord],
-    offset: u64,
-    register: u8,
-    address: u32,
-    c: &mut Work,
-) -> Result<bool> {
-    let mut end = u64::MAX;
-    let mut transfer = None;
-    let mut store = None;
-    for record in records {
-        c.checkpoint(1)?;
-        match record {
-            FunctionRecord::Block {
-                start,
-                end: block_end,
-                ..
-            } if *start <= offset && offset < *block_end => end = end.min(*block_end),
-            FunctionRecord::Value {
-                offset: next,
-                register: written,
-                ..
-            } if *next > offset && *written == register => end = end.min(*next),
-            FunctionRecord::Instruction {
-                offset: next,
-                decoded,
-                ..
-            } if *next > offset => {
-                if matches!(decoded.flow, oer_tools_analysis_riscv_model::InstructionFlow::Indirect { base, offset: 0, .. } if base == register)
-                {
-                    transfer = Some(transfer.unwrap_or(u64::MAX).min(*next));
-                } else if decoded.flow != oer_tools_analysis_riscv_model::InstructionFlow::Next {
-                    // Do not infer register use across a different control transfer.
-                    end = end.min(*next);
+/// What decides whether a value feeds a following indirect transfer, read
+/// from one function's records in one pass, each record charged once.
+struct Flow {
+    /// Every block, `(start, end)`, by start.
+    blocks: Vec<(u64, u64)>,
+    /// The offsets of the values each register takes, ascending.
+    writes: BTreeMap<u8, Vec<u64>>,
+    /// Every instruction that does not fall through, by offset, with the
+    /// base of an indirect transfer through `base + 0`.
+    flows: Vec<(u64, Option<u8>)>,
+    /// The offsets of the stores of each constant or image address,
+    /// ascending.
+    stores: BTreeMap<u32, Vec<u64>>,
+    /// Every transfer to an image address: `(offset, address)`.
+    transfers: BTreeSet<(u64, u32)>,
+}
+
+impl Flow {
+    fn of(records: &[FunctionRecord], c: &mut Work) -> Result<Self> {
+        let mut flow = Self {
+            blocks: Vec::new(),
+            writes: BTreeMap::new(),
+            flows: Vec::new(),
+            stores: BTreeMap::new(),
+            transfers: BTreeSet::new(),
+        };
+        for record in records {
+            c.checkpoint(1)?;
+            match record {
+                FunctionRecord::Block { start, end, .. } => flow.blocks.push((*start, *end)),
+                FunctionRecord::Value {
+                    offset, register, ..
+                } => flow.writes.entry(*register).or_default().push(*offset),
+                FunctionRecord::Instruction {
+                    offset, decoded, ..
+                } => match decoded.flow {
+                    oer_tools_analysis_riscv_model::InstructionFlow::Next => {}
+                    oer_tools_analysis_riscv_model::InstructionFlow::Indirect {
+                        base,
+                        offset: 0,
+                        ..
+                    } => flow.flows.push((*offset, Some(base))),
+                    _ => flow.flows.push((*offset, None)),
+                },
+                FunctionRecord::MemoryAccess {
+                    offset,
+                    access: MemoryKind::Store | MemoryKind::StoreConditional,
+                    value: Some(value),
+                    ..
+                } => {
+                    let stored = match value {
+                        AbstractValue::Constant { value } => Some(*value),
+                        AbstractValue::ImageAddress { address } => Some(*address),
+                        _ => None,
+                    };
+                    if let Some(stored) = stored {
+                        flow.stores.entry(stored).or_default().push(*offset);
+                    }
                 }
+                FunctionRecord::Transfer {
+                    offset,
+                    target: AbstractValue::ImageAddress { address },
+                    ..
+                } => {
+                    flow.transfers.insert((*offset, *address));
+                }
+                _ => {}
             }
-            FunctionRecord::MemoryAccess {
-                offset: next,
-                access: MemoryKind::Store | MemoryKind::StoreConditional,
-                value: Some(value),
-                ..
-            } if *next >= offset
-                && (matches!(value, AbstractValue::Constant { value } if *value == address)
-                    || matches!(value, AbstractValue::ImageAddress { address: value } if *value == address)) =>
+        }
+        c.checkpoint(sort_work(flow.blocks.len()) + sort_work(flow.flows.len()))?;
+        flow.blocks.sort_unstable();
+        flow.flows.sort_unstable();
+        for offsets in flow.writes.values_mut().chain(flow.stores.values_mut()) {
+            c.checkpoint(sort_work(offsets.len()))?;
+            offsets.sort_unstable();
+        }
+        Ok(flow)
+    }
+
+    /// The least end of the blocks that hold each of `offsets` (`u64::MAX`
+    /// where none does), in their order: one sweep over the blocks by start.
+    fn block_ends(&self, offsets: impl Iterator<Item = u64>, c: &mut Work) -> Result<Vec<u64>> {
+        let offsets: Vec<u64> = offsets.collect();
+        let mut order: Vec<usize> = (0..offsets.len()).collect();
+        c.checkpoint(sort_work(order.len()))?;
+        order.sort_unstable_by_key(|&index| offsets[index]);
+        let mut ends = vec![u64::MAX; offsets.len()];
+        let mut open = std::collections::BinaryHeap::new();
+        let mut next = 0;
+        for index in order {
+            let offset = offsets[index];
+            while let Some(&(start, end)) = self.blocks.get(next)
+                && start <= offset
             {
-                store = Some(store.unwrap_or(u64::MAX).min(*next));
+                c.checkpoint(1)?;
+                open.push(std::cmp::Reverse(end));
+                next += 1;
             }
-            _ => {}
+            while let Some(&std::cmp::Reverse(end)) = open.peek()
+                && end <= offset
+            {
+                c.checkpoint(1)?;
+                open.pop();
+            }
+            if let Some(&std::cmp::Reverse(end)) = open.peek() {
+                ends[index] = end;
+            }
         }
+        Ok(ends)
     }
-    let Some(site) =
-        transfer.filter(|site| *site <= end && store.is_none_or(|store| store > *site))
-    else {
-        return Ok(false);
-    };
-    for record in records {
+
+    /// Whether the value `address` that `register` takes at `offset` is
+    /// used as a following indirect transfer's base before that register is
+    /// overwritten. A stored value remains a candidate even if called later.
+    /// The transfer is the first instruction after `offset` that does not
+    /// fall through, through `register + 0`, at or before the end of the
+    /// value's block (`end`) and the register's next value, with no store
+    /// of the address before it, and the analysis resolved it to `address`.
+    /// All evidence comes from emitted records and decoded flow metadata.
+    fn feeds_transfer(
+        &self,
+        offset: u64,
+        register: u8,
+        address: u32,
+        end: u64,
+        c: &mut Work,
+    ) -> Result<bool> {
         c.checkpoint(1)?;
-        if matches!(record, FunctionRecord::Transfer { offset, target: AbstractValue::ImageAddress { address: target }, .. } if *offset == site && *target == address)
-        {
-            return Ok(true);
+        let first = |offsets: &[u64], after: u64| {
+            offsets
+                .get(offsets.partition_point(|&at| at <= after))
+                .copied()
+        };
+        let at = self.flows.partition_point(|&(at, _)| at <= offset);
+        // Do not infer register use across a different control transfer.
+        let Some(&(site, Some(base))) = self.flows.get(at) else {
+            return Ok(false);
+        };
+        if base != register || site > end {
+            return Ok(false);
         }
+        if let Some(write) = self
+            .writes
+            .get(&register)
+            .and_then(|writes| first(writes, offset))
+            && site > write
+        {
+            return Ok(false);
+        }
+        let stores = self.stores.get(&address).map_or(&[][..], Vec::as_slice);
+        if let Some(store) = stores.get(stores.partition_point(|&at| at < offset))
+            && *store <= site
+        {
+            return Ok(false);
+        }
+        Ok(self.transfers.contains(&(site, address)))
     }
-    Ok(false)
 }
 
 /// One function's references to the requested symbols.
