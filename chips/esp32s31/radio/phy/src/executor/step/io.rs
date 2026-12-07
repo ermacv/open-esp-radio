@@ -13,7 +13,6 @@ pub(crate) trait Registers {
         &mut self,
         job: &mut Job<'_>,
         clock: &C,
-        now: Instant,
     ) -> Step;
     fn advance_power<
         D: super::super::wait::PhyShortDelay,
@@ -46,9 +45,8 @@ impl Registers for oer_chips_esp32s31_hal::radio::domain::PhyHardware<'_> {
         &mut self,
         job: &mut Job<'_>,
         clock: &C,
-        now: Instant,
     ) -> Step {
-        job.advance_one::<D, _>(Io::Shared(self.reborrow()), clock, now)
+        job.advance_one::<D, _>(Io::Shared(self.reborrow()), clock)
     }
     fn advance_power<
         D: super::super::wait::PhyShortDelay,
@@ -76,77 +74,6 @@ impl Registers for oer_chips_esp32s31_hal::radio::domain::PhyHardware<'_> {
 }
 
 impl Io<'_> {
-    /// Keep channel's large command/completion values out of the shared dispatcher.
-    #[inline(never)]
-    pub(super) fn channel<
-        D: super::super::wait::PhyShortDelay,
-        C: oer_portable_clock::Clock
-            + oer_portable_settle::SettleCounter
-            + crate::executor::wait::WaitTally,
-    >(
-        &mut self,
-        clock: &C,
-        binding: &mut Option<crate::channel::PhyChipChannelExternalBinding>,
-        completion: &mut Option<crate::channel::PhyChipChannelCompletion>,
-        gain: &mut super::channel_gain::Cursor,
-    ) -> Result<bool, Failure> {
-        if let Some(crate::channel::PhyChipChannelExternalBinding::Mmio(command)) = binding.as_ref()
-            && let Some(image) = command.tx_gain_image()
-        {
-            if gain.advance(self, image)? {
-                *binding = None;
-                *completion = Some(crate::channel::PhyChipChannelCompletion::TxGainPublished);
-            }
-            return Ok(false);
-        }
-        self.channel_direct::<D, _>(clock, binding, completion)
-    }
-
-    /// The original channel command/completion body keeps its own poll frame.
-    #[inline(never)]
-    fn channel_direct<
-        D: super::super::wait::PhyShortDelay,
-        C: oer_portable_clock::Clock
-            + oer_portable_settle::SettleCounter
-            + crate::executor::wait::WaitTally,
-    >(
-        &mut self,
-        clock: &C,
-        binding: &mut Option<crate::channel::PhyChipChannelExternalBinding>,
-        completion: &mut Option<crate::channel::PhyChipChannelCompletion>,
-    ) -> Result<bool, Failure> {
-        let binding = binding.take().ok_or(Failure::Binding)?;
-        fn apply<
-            D: super::super::wait::PhyShortDelay,
-            C: oer_portable_clock::Clock
-                + oer_portable_settle::SettleCounter
-                + crate::executor::wait::WaitTally,
-        >(
-            clock: &C,
-            registers: &mut (impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess + Registers),
-            binding: crate::channel::PhyChipChannelExternalBinding,
-        ) -> Result<crate::channel::PhyChipChannelCompletion, Failure> {
-            crate::target_port::calibration::complete_channel_direct::<D, _, _, _>(
-                clock,
-                binding,
-                &mut (),
-                registers,
-                &mut crate::target_port::NoopPhyTargetObserver,
-            )
-            .map_err(Failure::Target)
-        }
-        let result = match self {
-            Self::Shared(registers) => apply::<D, _>(clock, registers, binding),
-            #[cfg(test)]
-            Self::Test(io) => io.channel_direct(),
-        }?;
-        let waiting = matches!(
-            result,
-            crate::channel::PhyChipChannelCompletion::FrequencyReadyObserved { ready: false }
-        );
-        *completion = Some(result);
-        Ok(waiting)
-    }
     pub(super) fn gain_base(
         &mut self,
         action: crate::tracking::power::PhyTxPowerTrackingAction,
@@ -159,16 +86,6 @@ impl Io<'_> {
             ),
             #[cfg(test)]
             Self::Test(io) => io.power_gain_base(action),
-        }
-    }
-
-    pub(super) fn channel_gain_base(&mut self) -> Result<u8, Failure> {
-        match self {
-            Self::Shared(registers) => Ok(
-                oer_chips_esp32s31_hal::radio::phy::memory::read_table_memory_base_index(registers),
-            ),
-            #[cfg(test)]
-            Self::Test(io) => io.channel_gain_base(),
         }
     }
 

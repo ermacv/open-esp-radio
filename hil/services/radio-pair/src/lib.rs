@@ -532,6 +532,7 @@ pub enum WaitSite {
     TxIqTemperature,
     CloseTemperature,
     CrystalDuty,
+    ChannelFrequency,
 }
 
 /// The kind of the transaction whose wait ran out, as the PHY's
@@ -564,8 +565,6 @@ pub struct Waits {
     pub completion: Wait,
     /// Waits for a busy bus, on the timer.
     pub bus_busy: Wait,
-    /// The step engines' waits before their next observation.
-    pub engine_retry: Wait,
     /// Cooperative yields: none asks time.
     pub yields: Wait,
     /// The polls of readiness made with no wait.

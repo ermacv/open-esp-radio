@@ -14,6 +14,7 @@ use core::marker::PhantomData;
 
 mod baseband;
 pub mod calibration;
+pub(crate) mod channel;
 pub mod rfpll;
 mod step;
 
@@ -31,11 +32,7 @@ use crate::{
             PhyRegisterTransition,
         },
     },
-    channel::{
-        PhyChipChannelAction, PhyChipChannelCompletion, PhyChipChannelExternalBinding,
-        PhyChipChannelFailure, PhyChipChannelOutcome, PhyChipChannelRequest,
-        PhyChipChannelTransition, PhyWifiTxGainImage, PhyWifiTxGainRequest,
-    },
+    channel::{ChannelRequest, PhyChipChannelFailure, Tuned},
     executor::{
         PhyCalibrationTrackingPort, PhyParamTrackingPort, PhyRegisterPort,
         run_phy_calibration_tracking, run_phy_param_tracking, run_phy_register,
@@ -43,8 +40,8 @@ use crate::{
     record::{PhyRecord, WaitSite},
     state::PhyState,
     target_executor::{
-        PhyTargetPortError, complete_bluetooth_i2c, complete_channel_i2c, complete_final_i2c,
-        read_i2c_direct, write_i2c_direct,
+        PhyTargetPortError, complete_bluetooth_i2c, complete_final_i2c, read_i2c_direct,
+        write_i2c_direct,
     },
     tracking::parameters::PhyParamTrackingTransition,
     tracking::{
@@ -109,7 +106,6 @@ impl<G: PhyGrantProtectPort + ?Sized> PhyGrantProtectPort for &mut G {
     }
 }
 
-pub(crate) const CHANNEL_READY_SAMPLE_LIMIT: u32 = 10_000;
 const RF_OPERATION_LIMIT: u32 = 100_000;
 const MAC_CHANNEL_SETTLE_US: u64 = 20;
 const MAC_CHANNEL_IDLE_SETTLE_US: u64 = 5;
@@ -158,13 +154,6 @@ pub trait PhyTargetObserver {
         None
     }
     const OBSERVE_ENGINE_POLLS: bool = false;
-    fn channel_action_completed(
-        &mut self,
-        _action: u8,
-        _timing: &crate::tracking::observation::EngineTiming,
-        _entries: [u8; 2],
-    ) {
-    }
     fn engine_completed(
         &mut self,
         _operation: crate::tracking::observation::Operation,
@@ -215,10 +204,10 @@ pub trait PhyTargetObserver {
     }
     fn operation_started(&mut self) {}
     fn operation_completed(&mut self) {}
-    fn channel_frequency_ready_timed_out(&mut self, _samples: u32) {}
-    fn channel_tx_gain(&mut self, _request: PhyWifiTxGainRequest, _image: PhyWifiTxGainImage) {}
-    fn channel_completed(&mut self, _outcome: PhyChipChannelOutcome, _operations: u32) {}
-    fn channel_failed(&mut self, _failure: PhyChipChannelFailure, _operations: u32) {}
+    /// A selected or switched channel tuned.
+    fn channel_completed(&mut self, _tuned: Tuned) {}
+    /// A selected or switched channel stopped.
+    fn channel_failed(&mut self, _failure: PhyChipChannelFailure) {}
     fn mac_channel_restarted(&mut self, _channel_or_frequency: u16, _cbw: u8, _link: u8) {}
     fn rf_boundary(&mut self, _boundary: PhyRfBoundary) {}
 }
@@ -282,8 +271,7 @@ pub struct TargetPhyRegisterPort<'a, P, R, D, T, O = NoopPhyTargetObserver> {
 /// It reuses the same leaf completer as cold registration, so periodic DCODE,
 /// RX gain, channel, TXDC and gain publication cannot drift into a second
 /// hardware implementation.
-pub struct TargetPhyCalibrationTrackingPort<'a, 'l, P, D, T, O = NoopPhyTargetObserver> {
-    platform: &'a mut P,
+pub struct TargetPhyCalibrationTrackingPort<'a, 'l, D, T, O = NoopPhyTargetObserver> {
     physical: &'a mut oer_chips_esp32s31_hal::radio::domain::PhyLoan<'l>,
     observer: &'a mut O,
     timer: &'a T,
@@ -291,8 +279,7 @@ pub struct TargetPhyCalibrationTrackingPort<'a, 'l, P, D, T, O = NoopPhyTargetOb
 }
 
 /// Complete target port for one affine outer periodic-tracking request.
-pub struct TargetPhyParamTrackingPort<'a, 'l, P, D, T, O = NoopPhyTargetObserver> {
-    platform: &'a mut P,
+pub struct TargetPhyParamTrackingPort<'a, 'l, D, T, O = NoopPhyTargetObserver> {
     physical: &'a mut oer_chips_esp32s31_hal::radio::domain::PhyLoan<'l>,
     observer: O,
     timer: &'a T,
@@ -509,153 +496,39 @@ impl<
         }
     }
 
-    async fn complete_channel<P, O: PhyTargetObserver>(
-        &self,
-        binding: PhyChipChannelExternalBinding,
-        platform: &mut P,
-        registers: &mut (impl SharedPhyAccess + crate::executor::step::Registers),
-        observer: &mut O,
-        record: &mut PhyRecord,
-    ) -> Result<PhyChipChannelCompletion, PhyTargetPortError> {
-        match binding {
-            PhyChipChannelExternalBinding::Mmio(binding) => match binding.action() {
-                PhyChipChannelAction::AwaitFrequencyReadyEdge { samples, .. }
-                    if samples >= CHANNEL_READY_SAMPLE_LIMIT =>
-                {
-                    observer.channel_frequency_ready_timed_out(samples);
-                    Ok(PhyChipChannelCompletion::FrequencyReadyTimedOut)
-                }
-                _ => Ok(binding.execute_target(platform, registers)),
-            },
-            PhyChipChannelExternalBinding::Temperature => Ok(
-                PhyChipChannelCompletion::Temperature(crate::analog::temperature::temperature(
-                    self.timer,
-                    registers,
-                    record,
-                    WaitSite::ChannelTemperature,
-                )),
-            ),
-            PhyChipChannelExternalBinding::Timer(binding) => {
-                delay::<D, _>(self.timer, Kind::Settle, u64::from(binding.micros())).await?;
-                Ok(binding.into_completion())
-            }
-            PhyChipChannelExternalBinding::I2c(binding) => {
-                complete_channel_i2c(binding, registers, |kind, micros| {
-                    delay::<D, _>(self.timer, kind, micros)
-                })
-                .await
-            }
-            PhyChipChannelExternalBinding::TxGain(binding) => {
-                let request = binding.request();
-                let completion = binding.execute();
-                if let PhyChipChannelCompletion::TxGainCalculated { image, .. } = completion {
-                    observer.channel_tx_gain(request, image);
-                }
-                Ok(completion)
-            }
-            PhyChipChannelExternalBinding::ForceTxRx(force) => {
-                crate::analog::pbus::force_txrx::<D, _>(self.timer, registers, force);
-                Ok(PhyChipChannelCompletion::TxRxForced(force))
-            }
-        }
-    }
-
-    async fn complete_channel_hal<P, O: PhyTargetObserver>(
-        &self,
-        binding: PhyChipChannelExternalBinding,
-        channel: &mut oer_chips_esp32s31_hal::radio::ieee80211::channel::RadioChannelHal<'_, P>,
-        observer: &mut O,
-        record: &mut PhyRecord,
-    ) -> Result<PhyChipChannelCompletion, PhyTargetPortError> {
-        match binding {
-            PhyChipChannelExternalBinding::Mmio(binding) => match binding.action() {
-                PhyChipChannelAction::AwaitFrequencyReadyEdge { samples, .. }
-                    if samples >= CHANNEL_READY_SAMPLE_LIMIT =>
-                {
-                    observer.channel_frequency_ready_timed_out(samples);
-                    Ok(PhyChipChannelCompletion::FrequencyReadyTimedOut)
-                }
-                _ => Ok(binding.execute_channel_hal(channel)),
-            },
-            PhyChipChannelExternalBinding::Temperature => Ok(
-                PhyChipChannelCompletion::Temperature(crate::analog::temperature::temperature(
-                    self.timer,
-                    channel,
-                    record,
-                    WaitSite::ChannelTemperature,
-                )),
-            ),
-            PhyChipChannelExternalBinding::Timer(binding) => {
-                delay::<D, _>(self.timer, Kind::Settle, u64::from(binding.micros())).await?;
-                Ok(binding.into_completion())
-            }
-            PhyChipChannelExternalBinding::I2c(binding) => {
-                complete_channel_i2c(binding, channel, |kind, micros| {
-                    delay::<D, _>(self.timer, kind, micros)
-                })
-                .await
-            }
-            PhyChipChannelExternalBinding::TxGain(binding) => {
-                let request = binding.request();
-                let completion = binding.execute();
-                if let PhyChipChannelCompletion::TxGainCalculated { image, .. } = completion {
-                    observer.channel_tx_gain(request, image);
-                }
-                Ok(completion)
-            }
-            PhyChipChannelExternalBinding::ForceTxRx(force) => {
-                crate::analog::pbus::force_txrx::<D, _>(self.timer, channel, force);
-                Ok(PhyChipChannelCompletion::TxRxForced(force))
-            }
-        }
-    }
-
     async fn select_channel_hal<P, O: PhyTargetObserver>(
         &self,
         state: &mut PhyState,
-        channel_or_frequency: u16,
-        cbw: u8,
+        request: ChannelRequest,
         channel: &mut oer_chips_esp32s31_hal::radio::ieee80211::channel::RadioChannelHal<'_, P>,
         observer: &mut O,
     ) -> Result<(), PhyTargetPortError> {
-        let mut transition = PhyChipChannelTransition::new(PhyChipChannelRequest {
-            channel_or_frequency,
-            cbw,
-            parameters: state.channel_parameters(),
-        });
-
-        for operation in 0..RF_OPERATION_LIMIT {
-            match transition.action() {
-                PhyChipChannelAction::Complete(outcome) => {
-                    state.apply_channel_outcome(outcome);
-                    observer.channel_completed(outcome, operation);
-                    return Ok(());
-                }
-                PhyChipChannelAction::Failed(failure) => {
-                    observer.channel_failed(failure, operation);
-                    return Err(PhyTargetPortError::UnexpectedBinding);
-                }
-                action => {
-                    let binding = PhyChipChannelExternalBinding::lower(action)
-                        .map_err(|_| PhyTargetPortError::UnexpectedBinding)?;
-                    let completion = self
-                        .complete_channel_hal(binding, channel, observer, state.record_mut())
-                        .await?;
-                    transition
-                        .advance(completion)
-                        .map_err(|_| PhyTargetPortError::UnexpectedBinding)?;
-                }
+        match channel::channel::<D, _, _, _>(
+            self.timer,
+            channel,
+            observer,
+            state,
+            crate::analog::pbus::PhyForceTxRxDepth::OUTERMOST,
+            request,
+        )
+        .await
+        {
+            Ok(tuned) => {
+                observer.channel_completed(tuned);
+                Ok(())
             }
+            Err(channel::Stop::Failure(failure)) => {
+                observer.channel_failed(failure);
+                Err(PhyTargetPortError::UnexpectedBinding)
+            }
+            Err(channel::Stop::Port(error)) => Err(error),
         }
-
-        Err(PhyTargetPortError::RfOperationLimit)
     }
 
     async fn switch_channel_hal_with_mac_restart<P, O: PhyTargetObserver>(
         &self,
         state: &mut PhyState,
-        channel_or_frequency: u16,
-        cbw: u8,
+        request: ChannelRequest,
         channel: &mut oer_chips_esp32s31_hal::radio::ieee80211::channel::RadioChannelHal<'_, P>,
         observer: &mut O,
     ) -> Result<(), PhyTargetPortError> {
@@ -664,10 +537,14 @@ impl<
         for _ in 0..RF_OPERATION_LIMIT {
             if channel.mac_active_state() == 0 {
                 delay::<D, _>(self.timer, Kind::Settle, MAC_CHANNEL_IDLE_SETTLE_US).await?;
-                self.select_channel_hal(state, channel_or_frequency, cbw, channel, observer)
+                self.select_channel_hal(state, request, channel, observer)
                     .await?;
                 let regdma_link = channel.restart_mac();
-                observer.mac_channel_restarted(channel_or_frequency, cbw, regdma_link);
+                observer.mac_channel_restarted(
+                    request.channel_or_frequency,
+                    request.cbw,
+                    regdma_link,
+                );
                 return Ok(());
             }
             delay::<D, _>(self.timer, Kind::Completion, 1).await?;
@@ -958,15 +835,13 @@ impl<'a, P, R, D, T, O> TargetPhyRegisterPort<'a, P, R, D, T, O> {
     }
 }
 
-impl<'a, 'l, P, D, T, O> TargetPhyCalibrationTrackingPort<'a, 'l, P, D, T, O> {
+impl<'a, 'l, D, T, O> TargetPhyCalibrationTrackingPort<'a, 'l, D, T, O> {
     pub fn new(
-        platform: &'a mut P,
         physical: &'a mut oer_chips_esp32s31_hal::radio::domain::PhyLoan<'l>,
         timer: &'a T,
         observer: &'a mut O,
     ) -> Self {
         Self {
-            platform,
             physical,
             timer,
             observer,
@@ -974,15 +849,13 @@ impl<'a, 'l, P, D, T, O> TargetPhyCalibrationTrackingPort<'a, 'l, P, D, T, O> {
         }
     }
 }
-impl<'a, 'l, P, D, T, O> TargetPhyParamTrackingPort<'a, 'l, P, D, T, O> {
+impl<'a, 'l, D, T, O> TargetPhyParamTrackingPort<'a, 'l, D, T, O> {
     pub fn new(
-        platform: &'a mut P,
         physical: &'a mut oer_chips_esp32s31_hal::radio::domain::PhyLoan<'l>,
         timer: &'a T,
         observer: O,
     ) -> Self {
         Self {
-            platform,
             physical,
             timer,
             observer,
@@ -992,11 +865,10 @@ impl<'a, 'l, P, D, T, O> TargetPhyParamTrackingPort<'a, 'l, P, D, T, O> {
 }
 
 impl<
-    P,
     D: PhyShortDelay,
     T: Timer + oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally,
     O: PhyTargetObserver,
-> PhyCalibrationTrackingPort for TargetPhyCalibrationTrackingPort<'_, '_, P, D, T, O>
+> PhyCalibrationTrackingPort for TargetPhyCalibrationTrackingPort<'_, '_, D, T, O>
 {
     type Error = PhyTargetPortError;
 
@@ -1074,21 +946,30 @@ impl<
                 completion
             }
             PhyCalibrationTrackingAction::RestoreChipChannel { .. } => {
-                let mut child = transition
-                    .begin_channel_restore()
+                let (request, state) = transition
+                    .channel_restore()
                     .map_err(|_| PhyTargetPortError::UnexpectedBinding)?;
-                calibration::channel::<D, _, _, _>(
+                // The common branch holds the outermost force-TX/RX level.
+                let result = match channel::channel::<D, _, _, _>(
                     self.timer,
-                    &mut child,
-                    self.platform,
                     self.physical.hardware_mut(),
                     &mut *self.observer,
-                    transition.record_mut(),
+                    state,
+                    crate::analog::pbus::PhyForceTxRxDepth::OUTERMOST.nested(),
+                    request,
                 )
-                .await?;
-                child
-                    .commit()
-                    .map_err(|_| PhyTargetPortError::UnexpectedBinding)?
+                .await
+                {
+                    Ok(tuned) => Ok(crate::tracking::calibration::ChannelRestored {
+                        tuned,
+                        temperature: state.temperature_observation().value,
+                    }),
+                    Err(channel::Stop::Failure(failure)) => Err(failure),
+                    Err(channel::Stop::Port(error)) => return Err(error),
+                };
+                PhyCalibrationTrackingCompletion::ChipChannelRestored(
+                    crate::tracking::calibration::PhyCalibrationChannelCompletion::new(result),
+                )
             }
             PhyCalibrationTrackingAction::ForceTxRxOff { .. } => transition
                 .begin_force_txrx()
@@ -1155,11 +1036,10 @@ impl<
 }
 
 impl<
-    P,
     D: PhyShortDelay,
     T: Timer + oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally,
     O: PhyTargetObserver,
-> PhyParamTrackingPort for TargetPhyParamTrackingPort<'_, '_, P, D, T, O>
+> PhyParamTrackingPort for TargetPhyParamTrackingPort<'_, '_, D, T, O>
 {
     type Error = PhyParamTrackingPortError;
 
@@ -1217,8 +1097,7 @@ impl<
                 let mut child = pending
                     .begin_calibration_tracking(state)
                     .map_err(|_| PhyTargetPortError::UnexpectedBinding)?;
-                let mut port = TargetPhyCalibrationTrackingPort::<_, D, _, _>::new(
-                    self.platform,
+                let mut port = TargetPhyCalibrationTrackingPort::<D, _, _>::new(
                     self.physical,
                     self.timer,
                     &mut self.observer,
@@ -1278,7 +1157,6 @@ impl<
         self.observer.operation_started();
         let result = baseband::baseband(
             &TargetCompleter::<D, T>::new(self.timer),
-            self.platform,
             self.registers,
             &mut self.observer,
             state,
@@ -1362,7 +1240,15 @@ pub(crate) async fn select_phy_channel_with_hal<D: PhyShortDelay, P, O: PhyTarge
     observer: &mut O,
 ) -> Result<(), PhyTargetPortError> {
     TargetCompleter::<D, _>::new(timer)
-        .select_channel_hal(state, channel_or_frequency, cbw, channel, observer)
+        .select_channel_hal(
+            state,
+            ChannelRequest {
+                channel_or_frequency,
+                cbw,
+            },
+            channel,
+            observer,
+        )
         .await
 }
 
@@ -1380,6 +1266,14 @@ pub(crate) async fn switch_phy_channel_with_hal_and_mac_restart<
     observer: &mut O,
 ) -> Result<(), PhyTargetPortError> {
     TargetCompleter::<D, _>::new(timer)
-        .switch_channel_hal_with_mac_restart(state, channel_or_frequency, cbw, channel, observer)
+        .switch_channel_hal_with_mac_restart(
+            state,
+            ChannelRequest {
+                channel_or_frequency,
+                cbw,
+            },
+            channel,
+            observer,
+        )
         .await
 }

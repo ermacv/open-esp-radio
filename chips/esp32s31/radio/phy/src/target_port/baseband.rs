@@ -46,10 +46,7 @@ use crate::{
     calibration::bluetooth::{
         PhyBluetoothTxGainInitExternalBinding, PhyBluetoothTxGainInitLocalStep,
     },
-    channel::{
-        PhyChipChannelAction, PhyChipChannelExternalBinding, PhyChipChannelRequest,
-        PhyChipChannelTransition,
-    },
+    channel::ChannelRequest,
     executor::wait::PhyShortDelay,
     record::WaitSite,
     scope::{Level, within_waiting},
@@ -128,9 +125,8 @@ impl<R: PhyInitializationAccess> Level for ForcedGain<'_, R> {
 /// The program, whole, over `state`'s places; the channel the registration
 /// tunes to is `channel_or_frequency`. The radio's failure is the inner
 /// answer, with its site in the record; the port's the outer.
-pub(super) async fn baseband<D, T, P, R, O>(
+pub(super) async fn baseband<D, T, R, O>(
     completer: &TargetCompleter<'_, D, T>,
-    platform: &mut P,
     registers: &mut R,
     observer: &mut O,
     state: &mut PhyState,
@@ -171,7 +167,6 @@ where
             crate::hardware::enable_phy_agc(mode.registers);
             channel(
                 completer,
-                platform,
                 mode.registers,
                 observer,
                 state,
@@ -373,11 +368,10 @@ where
     Ok(())
 }
 
-/// The channel, whole, inside the registration's force-TX/RX pair; its
-/// outcome is the state's.
-pub(super) async fn channel<D, T, P, R, O>(
+/// The channel, whole, inside the registration's force-TX/RX pair; what
+/// it reads and tunes is the state's.
+pub(super) async fn channel<D, T, R, O>(
     completer: &TargetCompleter<'_, D, T>,
-    platform: &mut P,
     registers: &mut R,
     observer: &mut O,
     state: &mut PhyState,
@@ -389,35 +383,21 @@ where
     R: PhyInitializationAccess + crate::executor::step::Registers,
     O: PhyTargetObserver,
 {
-    let mut transition = PhyChipChannelTransition::at_depth(
-        PhyChipChannelRequest {
+    super::channel::channel::<D, _, _, _>(
+        completer.timer,
+        registers,
+        observer,
+        state,
+        crate::analog::pbus::PhyForceTxRxDepth::OUTERMOST.nested(),
+        ChannelRequest {
             channel_or_frequency,
             cbw: 0,
-            parameters: state.channel_parameters(),
         },
-        crate::analog::pbus::PhyForceTxRxDepth::OUTERMOST.nested(),
-    );
-    for _ in 0..RF_OPERATION_LIMIT {
-        match transition.action() {
-            PhyChipChannelAction::Complete(outcome) => {
-                state.apply_channel_outcome(outcome);
-                return Ok(());
-            }
-            PhyChipChannelAction::Failed(failure) => {
-                return Err(Stop::Failure(Failure::Channel(failure)));
-            }
-            action => {
-                let binding = PhyChipChannelExternalBinding::lower(action)
-                    .map_err(|_| Stop::Port(PhyTargetPortError::UnexpectedBinding))?;
-                let completion = completer
-                    .complete_channel(binding, platform, registers, observer, state.record_mut())
-                    .await
-                    .map_err(Stop::Port)?;
-                transition
-                    .advance(completion)
-                    .map_err(|_| Stop::Port(PhyTargetPortError::UnexpectedBinding))?;
-            }
-        }
-    }
-    Err(Stop::Port(PhyTargetPortError::RfOperationLimit))
+    )
+    .await
+    .map(|_| ())
+    .map_err(|stop| match stop {
+        super::channel::Stop::Failure(failure) => Stop::Failure(Failure::Channel(failure)),
+        super::channel::Stop::Port(error) => Stop::Port(error),
+    })
 }

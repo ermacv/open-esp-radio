@@ -1662,7 +1662,7 @@ async fn power_turn<'a, 't>(
     ))
     .map_err(|_| (POWER_TURN, 8))?;
     let wake_micros = crate::radio::micros_between(began, timer.now());
-    let mut open = apart!(track_if_due(open, timer, platform, dac))?;
+    let mut open = apart!(track_if_due(open, timer, dac))?;
     let reset = open
         .radio()
         .reset_wifi_mac_block(clocked.clocks_on(), first, crate::radio::CBW);
@@ -1729,7 +1729,7 @@ async fn track_now<'a, 't>(
     let mut tally = ConversionTally(service::Conversions::default(), dac);
     open.set_calibration_threshold(CalibrationThreshold::Diagnostic(0));
     let began = timer.now();
-    let tracked = crate::radio::track(open, platform, &mut tally).await;
+    let tracked = crate::radio::track(open, &mut tally).await;
     let track_micros = crate::radio::micros_between(began, timer.now());
     let mut open = tracked?;
     open.set_calibration_threshold(CalibrationThreshold::Vendor);
@@ -2678,7 +2678,7 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
                             match apart!(close_and_wake(open, timer, platform)) {
                                 Ok((open, close_micros, wake_micros, woken)) => {
                                     record.woken = Some(woken);
-                                    apart!(track_if_due(open, timer, platform, &dac)).map(|open| {
+                                    apart!(track_if_due(open, timer, &dac)).map(|open| {
                                         (
                                             open,
                                             service::TurnedRf::ClosedAndWoken {

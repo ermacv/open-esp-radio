@@ -101,7 +101,6 @@ impl BringUpObserver for Book {
         );
         let tracked = crate::radio::apart!(oer_chips_esp32s31_radio_phy::track(
             open,
-            platform,
             oer_chips_esp32s31_radio_phy::NoopPhyTargetObserver
         ));
         let (mut open, outcome) = tracked.map_err(|_| (crate::radio::phase::MAINTAIN, 1))?;

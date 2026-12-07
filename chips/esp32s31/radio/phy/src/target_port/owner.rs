@@ -358,9 +358,8 @@ where
 /// serializes the radio, and the tracking graph brackets its RF-sensitive
 /// regions with the grant-protect request. The pass's instant is the
 /// state's last tracking.
-pub async fn track<'a, T, D, P, O>(
+pub async fn track<'a, T, D, O>(
     mut open: RfOpen<'a, T, D>,
-    platform: &mut P,
     observer: O,
 ) -> Result<(RfOpen<'a, T, D>, PhyParamTrackingOutcome), TrackingFailure>
 where
@@ -378,8 +377,7 @@ where
     let timer = parts.timer;
     let result = {
         let mut loan = parts.radio.phy_loan(parts.right);
-        let mut port =
-            TargetPhyParamTrackingPort::<_, D, _, _>::new(platform, &mut loan, timer, observer);
+        let mut port = TargetPhyParamTrackingPort::<D, _, _>::new(&mut loan, timer, observer);
         run_phy_param_tracking(&mut tracking, parts.state, &mut port)
             .await
             .map_err(TargetPhyParamTrackingError::Run)

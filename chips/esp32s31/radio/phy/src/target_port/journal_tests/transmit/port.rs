@@ -29,7 +29,6 @@ impl<A: Answers> crate::executor::step::Registers for Hardware<'_, '_, A> {
         &mut self,
         _job: &mut crate::executor::step::Job<'_>,
         _clock: &C,
-        _now: oer_portable_time::Instant,
     ) -> crate::executor::step::Step {
         crate::executor::step::Step::Failure(crate::executor::step::Failure::Binding)
     }

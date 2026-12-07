@@ -71,6 +71,7 @@ fn calibration_tracking_references_are_semantic_and_commit_per_branch() {
     assert_eq!(initial.transmit_reference_temperature, 20);
     assert_eq!(initial.transmit_reference_temperature, 20);
 
+    let temperature = state.common.temperature;
     state.apply_calibration_tracking_outcome(PhyCalibrationTrackingOutcome {
         threshold: 30,
         common_reference_temperature: 50,
@@ -82,17 +83,12 @@ fn calibration_tracking_references_are_semantic_and_commit_per_branch() {
         rx_gain: Some(crate::rx::gain::PhyRxGainInitOutcome {
             dc: crate::rx::gain_calibration::PhyRxGainDcQuality::EMPTY,
         }),
-        channel: Some(crate::channel::PhyChipChannelOutcome {
-            channel: 11,
-            frequency_mhz: 2_462,
-            cbw: 1,
-            init_complete: true,
-            temperature: PhyTemperatureOutcome {
-                temperature: 50,
-                sensor_index: 3,
-                next_dac: 15,
-                found_dac: 15,
+        channel: Some(crate::tracking::calibration::ChannelRestored {
+            tuned: crate::channel::Tuned {
+                channel: 11,
+                cbw: 1,
             },
+            temperature: 50,
         }),
         wifi_tx_dc_pwdet: Some(crate::tx::dc_power_detector::PhyTxDcPwdetOutcome {
             dco: [[5; 4]; 3],
@@ -112,7 +108,10 @@ fn calibration_tracking_references_are_semantic_and_commit_per_branch() {
         crate::rx::gain_calibration::PhyRxGainTables::CLEARED
     );
     assert_eq!(state.current_wifi_channel(), 11);
-    assert_eq!(state.common.temperature, 50);
+    assert_eq!(state.current_wifi_channel_bandwidth(), 1);
+    // The channel's program wrote the temperature it read; the commit
+    // writes none.
+    assert_eq!(state.common.temperature, temperature);
     assert_eq!(state.tx_dc_pwdet_parameters().dco, [[5; 4]; 3]);
 
     state.apply_calibration_tracking_outcome(PhyCalibrationTrackingOutcome {
@@ -168,7 +167,7 @@ fn periodic_gain_tracking_commits_only_terminal_runtime_outcomes() {
         tracking_gain_base: 5,
         wifi_gain_base: 5,
     });
-    assert_eq!(state.channel_parameters().tx_gain_base, 5);
+    assert_eq!(state.wifi_tx_gain_base(), 5);
     assert_eq!(state.config, immutable_config);
     assert_eq!(
         state.tx_power_tracking_parameters(),
@@ -187,7 +186,7 @@ fn periodic_gain_tracking_commits_only_terminal_runtime_outcomes() {
         tracking_gain_base: -12,
         wifi_gain_base: -12,
     });
-    assert_eq!(state.channel_parameters().tx_gain_base, 5);
+    assert_eq!(state.wifi_tx_gain_base(), 5);
     assert_eq!(
         state
             .tx_power_tracking_parameters()
@@ -199,15 +198,13 @@ fn periodic_gain_tracking_commits_only_terminal_runtime_outcomes() {
 #[test]
 fn tracking_gain_regeneration_uses_live_typed_state() {
     let state = PhyState::new(PhyConfig::production());
-    let parameters = state.channel_parameters();
-    let mut wifi = calculate_wifi_tx_gain(PhyWifiTxGainRequest {
-        channel: 11,
-        calibration_curve: parameters.tx_gain_curve,
-        correction: parameters.tx_gain_correction,
-        base_and_delta: 5,
-    });
-    wifi.seed = parameters.tx_gain_seed;
-    wifi.config = parameters.tx_gain_config;
+    let mut wifi = crate::channel::calculate_wifi_tx_gain(crate::channel::wifi_tx_gain_request(
+        state.tx_results(),
+        11,
+        5,
+    ));
+    wifi.seed = crate::channel::packed_seed(&state.tx_results().dc().power_detector_rows());
+    wifi.config = state.tx_results().iq().coefficient[0];
     assert_eq!(state.wifi_tracking_gain_image(11, 5), wifi);
 }
 
@@ -220,7 +217,10 @@ fn calibration_gain_regeneration_uses_pending_txdc_seed_before_state_commit() {
     };
     let expected_seed = [0x1234_1234; 6];
 
-    assert_ne!(state.channel_parameters().tx_gain_seed, expected_seed);
+    assert_ne!(
+        crate::channel::packed_seed(&state.tx_results().dc().power_detector_rows()),
+        expected_seed
+    );
     assert_eq!(
         state.wifi_calibration_gain_image(11, pending).seed,
         expected_seed
@@ -230,18 +230,8 @@ fn calibration_gain_regeneration_uses_pending_txdc_seed_before_state_commit() {
 #[test]
 fn runtime_views_are_independent_named_state() {
     let mut state = PhyState::default();
-    state.set_dot11p_configuration(1, 0x5a);
-    state.set_current_level(0x34);
     state.set_temperature_tracking_debug(0x78, 0x9a);
 
-    assert_eq!(
-        state.dot11p_configuration(),
-        PhyDot11pConfiguration {
-            enabled: 1,
-            configuration: 0x5a,
-        }
-    );
-    assert_eq!(state.current_level(), 0x34);
     assert_eq!(
         state.temperature_tracking_debug(),
         PhyTemperatureTrackingDebug {
@@ -426,14 +416,11 @@ fn the_cold_results_reach_the_wake_and_the_snapshot() {
 #[test]
 fn the_tracking_gain_image_takes_its_base_unadjusted() {
     let state = PhyState::new(PhyConfig::production());
-    let mut expected = calculate_wifi_tx_gain(PhyWifiTxGainRequest {
-        channel: 13,
-        calibration_curve: state.channel_parameters().tx_gain_curve,
-        correction: state.channel_parameters().tx_gain_correction,
-        base_and_delta: 127,
-    });
-    expected.seed = state.channel_parameters().tx_gain_seed;
-    expected.config = state.channel_parameters().tx_gain_config;
+    let mut expected = crate::channel::calculate_wifi_tx_gain(
+        crate::channel::wifi_tx_gain_request(state.tx_results(), 13, 127),
+    );
+    expected.seed = crate::channel::packed_seed(&state.tx_results().dc().power_detector_rows());
+    expected.config = state.tx_results().iq().coefficient[0];
     assert_eq!(state.wifi_tracking_gain_image(13, 127), expected);
 }
 

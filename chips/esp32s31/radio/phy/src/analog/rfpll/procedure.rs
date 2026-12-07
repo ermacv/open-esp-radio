@@ -95,8 +95,8 @@ const fn settle_of(micros: u64) -> SettleLimit {
 /// microsecond's settle follows each busy one but the last.
 ///
 /// SOURCE: rev0 ROM `phy_wait_freq_set_busy` polls without a bound; the
-/// count is ours, today's `CHANNEL_READY_SAMPLE_LIMIT`, and no stand record
-/// holds the edge yet.
+/// count is ours, the count of the channel's own poll before the channel
+/// called this procedure, and no stand record holds the edge yet.
 pub(crate) const FREQUENCY_READY_SAMPLES: u32 = 10_000;
 
 /// The bus's waits of a direct run at most, each an observation settle:

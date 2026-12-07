@@ -6,7 +6,6 @@
 //! An abandoned future leaves a started operation without a terminal event.
 
 use crate::executor::wait;
-pub mod calibration;
 
 /// RFPLL helper command whose complete publication/readiness fits one poll.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -384,32 +383,6 @@ pub struct Timing {
     /// Sum of terminal attempts, including failures, in microseconds.
     pub elapsed_micros: u32,
     pub maximum_micros: u32,
-}
-
-impl EngineTiming {
-    /// Merge completed action records outside the measured driver.
-    pub(crate) fn merge(&mut self, other: &Self) {
-        self.invalid |= other.invalid;
-        macro_rules! add {
-            ($($field:ident),*) => { $(
-                if let Some(sum) = self.$field.checked_add(other.$field) { self.$field = sum; }
-                else { self.invalid = true; }
-            )* };
-        }
-        add!(
-            polls,
-            pending,
-            total_micros,
-            resumes,
-            lateness_micros,
-            ready_edges
-        );
-        self.maximum_micros = self.maximum_micros.max(other.maximum_micros);
-        self.maximum_lateness_micros = self
-            .maximum_lateness_micros
-            .max(other.maximum_lateness_micros);
-        self.maximum_ready_micros = self.maximum_ready_micros.max(other.maximum_ready_micros);
-    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

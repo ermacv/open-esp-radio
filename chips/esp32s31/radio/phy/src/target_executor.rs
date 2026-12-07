@@ -8,8 +8,6 @@
 use crate::executor::wait::{Kind, PhyShortDelay, delay};
 use oer_portable_cooperate::CooperativeTimer as Timer;
 
-use core::future::Future;
-
 use crate::{
     HARDWARE_EDGE_LIMIT,
     calibration::{
@@ -17,7 +15,6 @@ use crate::{
         cold::{PhyColdI2cAction, PhyColdI2cError, PhyColdI2cObservation},
         registration::{PhyRegisterCompletion, PhyRegisterFinalI2cBinding},
     },
-    channel::{PhyChipChannelCompletion, PhyChipChannelI2cBinding},
 };
 
 use oer_chips_esp32s31_hal::system::owner::SharedPhyAccess;
@@ -197,52 +194,6 @@ pub async fn complete_final_i2c<D: PhyShortDelay>(
 
 // An I2C binding whose completion names its own timeout ends an exhausted
 // wait with that completion; the others end it with the executor error.
-macro_rules! define_i2c_executor {
-    ($function:ident, $binding:ty, $completion:ty, typed_timeout) => {
-        define_i2c_executor!(@ $function, $binding, $completion, |binding: $binding| Ok(
-            binding.into_timeout_completion()
-        ));
-    };
-    (@ $function:ident, $binding:ty, $completion:ty, $exhausted:expr) => {
-        pub async fn $function<F: Future<Output = Result<(), crate::executor::wait::PhyWaitRefused>>>(
-            mut binding: $binding,
-            registers: &mut impl SharedPhyAccess,
-            mut delay: impl FnMut(crate::executor::wait::Kind, u64) -> F,
-        ) -> Result<$completion, PhyTargetPortError> {
-            for _ in 0..HARDWARE_EDGE_LIMIT {
-                match binding.action() {
-                    PhyColdI2cAction::StartRead { .. } | PhyColdI2cAction::StartWrite { .. } => {
-                        match binding.start_target(registers) {
-                            Ok(()) => {}
-                            Err(PhyColdI2cError::BusyAtStart) => {
-                                delay(crate::executor::wait::Kind::BusBusy, 1).await?
-                            }
-                            Err(_) => return Err(PhyTargetPortError::UnexpectedBinding),
-                        }
-                    }
-                    PhyColdI2cAction::AwaitReadCompletionEdge { .. }
-                    | PhyColdI2cAction::AwaitWriteCompletionEdge { .. } => {
-                        delay(crate::executor::wait::Kind::Completion, 1).await?;
-                        match binding
-                            .observe_target_edge(registers)
-                            .map_err(|_| PhyTargetPortError::UnexpectedBinding)?
-                        {
-                            PhyColdI2cObservation::EdgeConsumed
-                            | PhyColdI2cObservation::StillPending => {}
-                        }
-                    }
-                    PhyColdI2cAction::Complete(_) => {
-                        return binding
-                            .into_completion()
-                            .map_err(|_| PhyTargetPortError::UnexpectedBinding);
-                    }
-                }
-            }
-            let exhausted: fn($binding) -> Result<$completion, PhyTargetPortError> = $exhausted;
-            exhausted(binding)
-        }
-    };
-}
 
 // RX gain I2C command loop, using the immediate status observations in rev0
 // phy_chip_i2c_readReg_org / phy_chip_i2c_writeReg. No settle is specified
@@ -279,10 +230,3 @@ pub async fn complete_bluetooth_i2c<D: PhyShortDelay>(
     }
     Err(PhyTargetPortError::HardwareEdgeTimedOut)
 }
-
-define_i2c_executor!(
-    complete_channel_i2c,
-    PhyChipChannelI2cBinding,
-    PhyChipChannelCompletion,
-    typed_timeout
-);

@@ -52,38 +52,6 @@ fn coarse_rx_observation_contains_only_phase_boundaries() {
 }
 
 #[test]
-fn action_statistics_merge_preserves_counters_and_marks_overflow() {
-    let mut total = EngineTiming::default();
-    let action = EngineTiming {
-        polls: 3,
-        pending: 2,
-        ready_edges: 1,
-        total_micros: 45,
-        maximum_micros: 25,
-        maximum_ready_micros: 20,
-        ..EngineTiming::default()
-    };
-    total.merge(&action);
-    total.merge(&action);
-    assert_eq!(
-        (
-            total.polls,
-            total.pending,
-            total.ready_edges,
-            total.total_micros
-        ),
-        (6, 4, 2, 90)
-    );
-    assert_eq!((total.maximum_micros, total.maximum_ready_micros), (25, 20));
-    assert!(!total.invalid);
-    total.merge(&EngineTiming {
-        polls: u16::MAX,
-        ..EngineTiming::default()
-    });
-    assert!(total.invalid, "an incomplete aggregate cannot qualify");
-}
-
-#[test]
 fn temperature_outcome_is_single_and_scoped_to_the_active_child() {
     let outcome = crate::analog::temperature::PhyTemperatureOutcome {
         temperature: 61,

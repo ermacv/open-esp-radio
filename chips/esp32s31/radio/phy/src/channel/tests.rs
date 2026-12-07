@@ -1,115 +1,9 @@
 use super::*;
 
-const PARAMETERS: PhyChipChannelParameters = PhyChipChannelParameters {
-    frequency_offset: 0,
-    channel_14_mic_enabled: false,
-    tx_gain_seed: [1, 2, 3, 4, 5, 6],
-    tx_gain_config: 0x1234,
-    tx_gain_curve: [7, 8, 9, 10, 11, 12],
-    tx_gain_correction: -3,
-    tx_gain_base: 20,
-    tx_capacitance: [1, 2, 3, 4, 5, 6],
-};
-
-const REQUEST: PhyChipChannelRequest = PhyChipChannelRequest {
-    channel_or_frequency: 11,
-    cbw: 0,
-    parameters: PARAMETERS,
-};
-
-#[test]
-fn channel_gain_takes_its_base_as_a_signed_byte() {
-    for (base, expected) in [(20, 20), (127, 127), (128, -128), (255, -1)] {
-        let transition = PhyChipChannelTransition::new(PhyChipChannelRequest {
-            parameters: PhyChipChannelParameters {
-                tx_gain_base: base,
-                ..PARAMETERS
-            },
-            ..REQUEST
-        });
-        assert_eq!(transition.tx_gain_request().base_and_delta, expected);
-    }
-}
-
-/// What the sensor at DAC 15 answers for code 128: 35 degrees, inside its
-/// range.
-const TEMPERATURE: crate::analog::temperature::PhyTemperatureOutcome =
-    crate::analog::temperature::PhyTemperatureOutcome {
-        temperature: 35,
-        sensor_index: 2,
-        next_dac: 15,
-        found_dac: 15,
-    };
-
-pub(crate) fn direct_completion(
-    action: PhyChipChannelAction,
-    ready: bool,
-) -> PhyChipChannelCompletion {
-    match action {
-        PhyChipChannelAction::SetAgc { enabled } => PhyChipChannelCompletion::AgcSet { enabled },
-        PhyChipChannelAction::ForceTxRx(force) => PhyChipChannelCompletion::TxRxForced(force),
-        PhyChipChannelAction::SetBbpllCalibration { calibration } => {
-            PhyChipChannelCompletion::BbpllCalibrationSet { calibration }
-        }
-        PhyChipChannelAction::Temperature => PhyChipChannelCompletion::Temperature(Ok(TEMPERATURE)),
-        PhyChipChannelAction::StartFrequencySwitch { frequency_index } => {
-            PhyChipChannelCompletion::FrequencySwitchStarted { frequency_index }
-        }
-        PhyChipChannelAction::DelayMicros { phase, micros } => {
-            PhyChipChannelCompletion::DelayElapsed { phase, micros }
-        }
-        PhyChipChannelAction::ClearFrequencySwitch => {
-            PhyChipChannelCompletion::FrequencySwitchCleared
-        }
-        PhyChipChannelAction::AwaitFrequencyReadyEdge { .. } => {
-            PhyChipChannelCompletion::FrequencyReadyObserved { ready }
-        }
-        PhyChipChannelAction::ConfigureNrx { frequency_mhz } => {
-            PhyChipChannelCompletion::NrxConfigured { frequency_mhz }
-        }
-        PhyChipChannelAction::ConfigureBssCbw { cbw } => {
-            PhyChipChannelCompletion::BssCbwConfigured { cbw }
-        }
-        PhyChipChannelAction::ConfigureRxCompensation => {
-            PhyChipChannelCompletion::RxCompensationConfigured
-        }
-        PhyChipChannelAction::WriteI2c {
-            phase,
-            address,
-            value,
-        } => PhyChipChannelCompletion::I2cWriteCompleted {
-            phase,
-            address,
-            value,
-        },
-        PhyChipChannelAction::CalculateTxGain(request) => {
-            PhyChipChannelCompletion::TxGainCalculated {
-                request,
-                image: PhyWifiTxGainImage {
-                    seed: [0; 6],
-                    output_32: [0x20; 8],
-                    output_64: [0x40; 16],
-                    output_72: [0x48; 16],
-                    config: 0,
-                },
-            }
-        }
-        PhyChipChannelAction::PublishTxGain(_) => PhyChipChannelCompletion::TxGainPublished,
-        PhyChipChannelAction::ReadI2c { phase, address } => {
-            PhyChipChannelCompletion::I2cReadCompleted {
-                phase,
-                address,
-                value: 0xc5,
-            }
-        }
-        PhyChipChannelAction::PublishTxCapCommandMemory { value } => {
-            PhyChipChannelCompletion::TxCapCommandMemoryPublished { value }
-        }
-        PhyChipChannelAction::ConfigureChannelCbw { cbw } => {
-            PhyChipChannelCompletion::ChannelCbwConfigured { cbw }
-        }
-        PhyChipChannelAction::ClearDcMemory => PhyChipChannelCompletion::DcMemoryCleared,
-        action => panic!("unexpected terminal channel action: {action:?}"),
+const fn request(channel_or_frequency: u16) -> ChannelRequest {
+    ChannelRequest {
+        channel_or_frequency,
+        cbw: 0,
     }
 }
 
@@ -124,289 +18,77 @@ fn pure_channel_frequency_helpers_match_24ghz_reference_edges() {
     assert_eq!(frequency_to_channel(2_484), 14);
 }
 
-/// The forces of TX/RX and the neighbouring AGC/BBPLL edges of one channel
-/// run.
-fn force_edges(mut transition: PhyChipChannelTransition) -> std::vec::Vec<PhyChipChannelAction> {
-    let mut edges = std::vec::Vec::new();
-    loop {
-        let action = transition.action();
-        match action {
-            PhyChipChannelAction::Complete(_) | PhyChipChannelAction::Failed(_) => return edges,
-            PhyChipChannelAction::SetAgc { .. }
-            | PhyChipChannelAction::SetBbpllCalibration { .. }
-            | PhyChipChannelAction::ForceTxRx(_)
-            | PhyChipChannelAction::ClearDcMemory => edges.push(action),
-            _ => {}
+#[test]
+fn a_request_the_profile_admits_names_its_channel_and_its_table_frequency() {
+    let validated = request(11).validate(false).expect("channel 11 is admitted");
+    assert_eq!(
+        validated.tuned,
+        Tuned {
+            channel: 11,
+            cbw: 0
         }
-        transition.advance(direct_completion(action, true)).unwrap();
-    }
+    );
+    assert_eq!(validated.frequency.mhz(), 2_462);
+    // An off-grid MHz input tunes the channel it truncates to, at the MHz
+    // it names.
+    let off_grid = request(2_413)
+        .validate(false)
+        .expect("2 413 MHz is admitted");
+    assert_eq!(off_grid.tuned.channel, 1);
+    assert_eq!(off_grid.frequency.mhz(), 2_413);
 }
 
 #[test]
-fn channel_force_pairs_follow_the_vendor_nesting_count() {
-    let sequence = |enabled| {
-        [PhyChipChannelAction::ForceTxRx(if enabled {
-            ForceTxRx::Hold
-        } else {
-            ForceTxRx::Release
-        })]
-    };
-    let agc = |enabled| PhyChipChannelAction::SetAgc { enabled };
-    let bbpll = |calibration| PhyChipChannelAction::SetBbpllCalibration { calibration };
-    let depth_one = PhyForceTxRxDepth::OUTERMOST.nested();
-    // Outermost: force, re-force when the nested TX-gain pair leaves the
-    // count at one, release when the root leaves it at zero.
-    let outermost: std::vec::Vec<_> = [agc(false)]
-        .into_iter()
-        .chain(sequence(true))
-        .chain([bbpll(PhyBbpllCalibration::Enabled)])
-        .chain(sequence(true))
-        .chain([bbpll(PhyBbpllCalibration::Disabled)])
-        .chain(sequence(false))
-        .chain([PhyChipChannelAction::ClearDcMemory, agc(true)])
-        .collect();
+fn the_profile_refuses_channel_14_s_mic_first_then_channels_outside_1_to_13() {
     assert_eq!(
-        force_edges(PhyChipChannelTransition::new(REQUEST)),
-        outermost
+        request(11).validate(true),
+        Err(PhyChipChannelFailure::Channel14MicEnabled)
     );
-    // Depth one: only the root's release, which leaves the count at one.
-    let nested: std::vec::Vec<_> = [
-        agc(false),
-        bbpll(PhyBbpllCalibration::Enabled),
-        bbpll(PhyBbpllCalibration::Disabled),
-    ]
-    .into_iter()
-    .chain(sequence(true))
-    .chain([PhyChipChannelAction::ClearDcMemory, agc(true)])
-    .collect();
     assert_eq!(
-        force_edges(PhyChipChannelTransition::at_depth(REQUEST, depth_one)),
-        nested
+        request(14).validate(false),
+        Err(PhyChipChannelFailure::UnsupportedChannel(14))
     );
-    // Depth two: every pair stays above one.
     assert_eq!(
-        force_edges(PhyChipChannelTransition::at_depth(
-            REQUEST,
-            depth_one.nested()
-        )),
+        request(0).validate(false),
+        Err(PhyChipChannelFailure::UnsupportedChannel(0))
+    );
+}
+
+#[test]
+fn the_gain_request_reads_the_tx_power_s_curve_corrections_and_adjustment() {
+    let tx = crate::tx::chain::TxResults::UNMEASURED;
+    let power = tx.power();
+    let request = wifi_tx_gain_request(&tx, 6, -2);
+    assert_eq!(request.channel, 6);
+    assert_eq!(request.base_and_delta, -2);
+    assert_eq!(request.correction, power.power_adjustment);
+    assert_eq!(
+        request.calibration_curve,
         [
-            agc(false),
-            bbpll(PhyBbpllCalibration::Enabled),
-            bbpll(PhyBbpllCalibration::Disabled),
-            PhyChipChannelAction::ClearDcMemory,
-            agc(true),
+            power.power_curve[0] as u8,
+            power.power_curve[1] as u8,
+            power.power_curve[2] as u8,
+            power.point_corrections[0] as u8,
+            power.point_corrections[1] as u8,
+            power.point_corrections[2] as u8,
         ]
     );
 }
 
 #[test]
-fn cold_channel_eleven_traverses_the_complete_ordered_graph() {
-    let mut transition = PhyChipChannelTransition::new(REQUEST);
-    let mut actions = 0;
-    let mut ready_samples = 0;
-    let mut rx_compensation_count = 0;
-    let mut saw_gain_image = false;
-
-    loop {
-        actions += 1;
-        assert!(actions < 80);
-        let action = transition.action();
-        match action {
-            PhyChipChannelAction::AwaitFrequencyReadyEdge { samples, .. } => {
-                assert_eq!(samples, ready_samples);
-                ready_samples += 1;
-            }
-            PhyChipChannelAction::ConfigureRxCompensation => {
-                rx_compensation_count += 1;
-            }
-            PhyChipChannelAction::PublishTxGain(image) => {
-                saw_gain_image = true;
-                assert_eq!(image.seed, PARAMETERS.tx_gain_seed);
-                assert_eq!(image.config, PARAMETERS.tx_gain_config);
-            }
-            PhyChipChannelAction::Complete(outcome) => {
-                assert_eq!(outcome.channel, 11);
-                assert_eq!(outcome.frequency_mhz, 2_462);
-                assert_eq!(outcome.cbw, 0);
-                assert!(!outcome.init_complete);
-                break;
-            }
-            PhyChipChannelAction::Failed(failure) => {
-                panic!("channel transition failed: {failure:?}")
-            }
-            _ => {}
-        }
-        let completion = direct_completion(action, ready_samples == 3);
-        transition.advance(completion).unwrap();
-    }
-
-    assert_eq!(ready_samples, 3);
-    assert_eq!(rx_compensation_count, 2);
-    assert!(saw_gain_image);
-}
-
-#[test]
-fn off_grid_frequency_uses_raw_then_channel_normalized_nrx_values() {
-    let mut request = REQUEST;
-    request.channel_or_frequency = 2_413;
-    let mut transition = PhyChipChannelTransition::new(request);
-    let mut nrx = [0_u16; 2];
-    let mut nrx_count = 0;
-
-    loop {
-        let action = transition.action();
-        match action {
-            PhyChipChannelAction::ConfigureNrx { frequency_mhz } => {
-                nrx[nrx_count] = frequency_mhz;
-                nrx_count += 1;
-            }
-            PhyChipChannelAction::Complete(outcome) => {
-                assert_eq!(outcome.channel, 1);
-                assert_eq!(outcome.frequency_mhz, 2_413);
-                break;
-            }
-            PhyChipChannelAction::Failed(failure) => {
-                panic!("off-grid channel transition failed: {failure:?}")
-            }
-            _ => {}
-        }
-        transition.advance(direct_completion(action, true)).unwrap();
-    }
-
-    assert_eq!(nrx, [2_413, 2_412]);
-}
-
-#[test]
-fn frequency_timeout_runs_full_radio_cleanup() {
-    let mut transition = PhyChipChannelTransition::new(REQUEST);
-    loop {
-        match transition.action() {
-            PhyChipChannelAction::AwaitFrequencyReadyEdge { samples: 2, .. } => {
-                transition
-                    .advance(PhyChipChannelCompletion::FrequencyReadyTimedOut)
-                    .unwrap();
-                break;
-            }
-            action => {
-                let completion = direct_completion(action, false);
-                transition.advance(completion).unwrap();
-            }
-        }
-    }
-
+fn the_seed_packs_two_halfwords_a_word_row_by_row() {
+    let rows = [[1, 2, 3, 4], [5, 6, 7, 8], [9, 10, 11, 12]];
     assert_eq!(
-        transition.action(),
-        PhyChipChannelAction::SetBbpllCalibration {
-            calibration: PhyBbpllCalibration::Disabled
-        }
+        packed_seed(&rows),
+        [
+            0x0002_0001,
+            0x0004_0003,
+            0x0006_0005,
+            0x0008_0007,
+            0x000a_0009,
+            0x000c_000b,
+        ]
     );
-    transition
-        .advance(PhyChipChannelCompletion::BbpllCalibrationSet {
-            calibration: PhyBbpllCalibration::Disabled,
-        })
-        .unwrap();
-    // The failed channel still leaves its force-TX/RX level.
-    assert_eq!(
-        transition.action(),
-        PhyChipChannelAction::ForceTxRx(ForceTxRx::Release)
-    );
-    let completion = direct_completion(transition.action(), false);
-    transition.advance(completion).unwrap();
-    assert_eq!(transition.action(), PhyChipChannelAction::ClearDcMemory);
-    transition
-        .advance(PhyChipChannelCompletion::DcMemoryCleared)
-        .unwrap();
-    assert_eq!(
-        transition.action(),
-        PhyChipChannelAction::SetAgc { enabled: true }
-    );
-    transition
-        .advance(PhyChipChannelCompletion::AgcSet { enabled: true })
-        .unwrap();
-    assert_eq!(
-        transition.action(),
-        PhyChipChannelAction::Failed(PhyChipChannelFailure::FrequencyReadyTimedOut { samples: 2 })
-    );
-}
-
-#[test]
-fn unsupported_profile_fails_before_touching_radio() {
-    let mut request = REQUEST;
-    request.parameters.channel_14_mic_enabled = true;
-    assert_eq!(
-        PhyChipChannelTransition::new(request).action(),
-        PhyChipChannelAction::Failed(PhyChipChannelFailure::Channel14MicEnabled)
-    );
-
-    request.parameters.channel_14_mic_enabled = false;
-    request.channel_or_frequency = 14;
-    assert_eq!(
-        PhyChipChannelTransition::new(request).action(),
-        PhyChipChannelAction::Failed(PhyChipChannelFailure::UnsupportedChannel(14))
-    );
-}
-
-#[test]
-fn direct_binding_rejects_timer_i2c_and_terminal_actions() {
-    assert_eq!(
-        PhyChipChannelMmioBinding::new(PhyChipChannelAction::DelayMicros {
-            phase: PhyChipChannelDelay::FrequencySettle,
-            micros: 10,
-        }),
-        Err(PhyChipChannelBindingError::NotDirectMmio)
-    );
-    assert_eq!(
-        PhyChipChannelMmioBinding::new(PhyChipChannelAction::WriteI2c {
-            phase: PhyChipChannelI2cPhase::ProgramTxCap,
-            address: TX_CAP_ADDRESS,
-            value: 0xc1,
-        }),
-        Err(PhyChipChannelBindingError::NotDirectMmio)
-    );
-}
-
-#[test]
-fn external_lowering_covers_each_channel_operation_class() {
-    assert!(matches!(
-        PhyChipChannelExternalBinding::lower(PhyChipChannelAction::SetAgc { enabled: false }),
-        Ok(PhyChipChannelExternalBinding::Mmio(_))
-    ));
-    assert!(matches!(
-        PhyChipChannelExternalBinding::lower(PhyChipChannelAction::Temperature),
-        Ok(PhyChipChannelExternalBinding::Temperature)
-    ));
-    assert!(matches!(
-        PhyChipChannelExternalBinding::lower(PhyChipChannelAction::DelayMicros {
-            phase: PhyChipChannelDelay::FrequencySettle,
-            micros: 10,
-        }),
-        Ok(PhyChipChannelExternalBinding::Timer(_))
-    ));
-    assert!(matches!(
-        PhyChipChannelExternalBinding::lower(PhyChipChannelAction::WriteI2c {
-            phase: PhyChipChannelI2cPhase::ProgramTxCap,
-            address: TX_CAP_ADDRESS,
-            value: 0xc1,
-        }),
-        Ok(PhyChipChannelExternalBinding::I2c(_))
-    ));
-    assert!(matches!(
-        PhyChipChannelExternalBinding::lower(PhyChipChannelAction::CalculateTxGain(
-            PhyWifiTxGainRequest {
-                channel: 1,
-                calibration_curve: [0; 6],
-                correction: 0,
-                base_and_delta: 0,
-            }
-        )),
-        Ok(PhyChipChannelExternalBinding::TxGain(_))
-    ));
-    assert!(matches!(
-        PhyChipChannelExternalBinding::lower(PhyChipChannelAction::Failed(
-            PhyChipChannelFailure::UnsupportedChannel(14)
-        )),
-        Err(PhyChipChannelExternalBindingError::UnsupportedAction)
-    ));
 }
 
 #[test]
@@ -418,4 +100,12 @@ fn retained_wake_tx_cap_selects_both_channel_group_nibbles() {
     assert_eq!(retained_tx_cap_value(8, capacitance), 0x43);
     assert_eq!(retained_tx_cap_value(9, capacitance), 0x65);
     assert_eq!(retained_tx_cap_value(13, capacitance), 0x65);
+}
+
+#[test]
+fn the_tx_cap_command_selects_one_channel_group_s_byte() {
+    let capacitance = [0x01, 0x02, 0x03, 0x04, 0x05, 0x06];
+    assert_eq!(tx_cap_value(1, capacitance), 0xc1);
+    assert_eq!(tx_cap_value(4, capacitance), 0xc3);
+    assert_eq!(tx_cap_value(13, capacitance), 0xc5);
 }
