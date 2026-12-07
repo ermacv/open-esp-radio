@@ -81,10 +81,13 @@ as `c.j` or `j`, keeping every marked alignment. On the ESP32-S31 a call
 within one memory (SRAM or flash) is within reach; a call between SRAM
 and flash lies beyond ±1 MiB and stays an `auipc`+`jalr` pair.
 
-- `--relax-gp` is not passed: a load or address within ±2 KiB of
+- `--no-relax-gp` is passed beside `+relax` (`NO_RELAX_GP` in
+  `src/compiler.rs`): a load or address within ±2 KiB of
   `__global_pointer$` would become relative to `gp`, which every context
-  would then have to hold. Each entry still installs `gp`, under
-  `.option norelax`.
+  would then have to hold and the stack analysis would have to read as a
+  constant. The linker's default is the same today; the flag states it,
+  so that a changed default cannot turn it on unseen. Each entry still
+  installs `gp`, under `.option norelax`.
 - Hand-written assembly whose bytes or distances are measured lies under
   `.option norelax` (the trap entries of the runtime's `vectors.s`, the
   boot hart's start up to its stack and copies); its calls stay pairs.
