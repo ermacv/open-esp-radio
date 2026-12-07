@@ -354,7 +354,7 @@ fn index_pass(
                 } = &mut pass
                 {
                     index.define(analyzed.function);
-                    checks.function(analyzed.function, analyzed.records, c)?;
+                    checks.function(analyzed.function, analyzed.records, &facts, c)?;
                     if let Some(found) = stores
                         && analyzed.function.name.as_deref() == Some(symbol.as_bytes())
                     {

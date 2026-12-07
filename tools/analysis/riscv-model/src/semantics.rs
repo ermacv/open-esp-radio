@@ -567,7 +567,52 @@ impl BranchTest {
     }
 }
 
+/// The numbers a value may be, as far as the analysis knows them.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum Concrete {
+    /// It is one of these, and nothing else.
+    Every(Vec<u32>),
+    /// It may be one of these, or something the analysis does not know.
+    Some(Vec<u32>),
+}
+
+impl Concrete {
+    /// The numbers named, whole or not.
+    pub fn values(&self) -> &[u32] {
+        match self {
+            Self::Every(values) | Self::Some(values) => values,
+        }
+    }
+}
+
 impl AbstractValue {
+    /// The constants and image addresses the value may be: a constant, an
+    /// image address, or the alternatives of those kinds, all of them when
+    /// every alternative is one.
+    pub fn concrete(&self) -> Concrete {
+        match self {
+            Self::Constant { value } => Concrete::Every(vec![*value]),
+            Self::ImageAddress { address } => Concrete::Every(vec![*address]),
+            Self::Alternatives { values } => {
+                let known: Vec<u32> = values
+                    .values()
+                    .iter()
+                    .filter_map(|value| match value {
+                        ValueAlternative::Constant { value } => Some(*value),
+                        ValueAlternative::ImageAddress { address } => Some(*address),
+                        _ => None,
+                    })
+                    .collect();
+                if known.len() == values.values().len() {
+                    Concrete::Every(known)
+                } else {
+                    Concrete::Some(known)
+                }
+            }
+            _ => Concrete::Some(Vec::new()),
+        }
+    }
+
     /// The bytes the value holds outside itself: the measure of its work
     /// where an analysis charges a value by its size.
     pub fn allocated_bytes(&self) -> u64 {
@@ -593,6 +638,39 @@ impl Expression {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_value_is_every_concrete_number_it_names_or_some_of_them() {
+        assert_eq!(
+            AbstractValue::Constant { value: 7 }.concrete(),
+            Concrete::Every(vec![7])
+        );
+        assert_eq!(
+            AbstractValue::ImageAddress { address: 0x40 }.concrete(),
+            Concrete::Every(vec![0x40])
+        );
+        let alternatives = |values: Vec<ValueAlternative>| AbstractValue::Alternatives {
+            values: ValueAlternatives::new(values).unwrap(),
+        };
+        assert_eq!(
+            alternatives(vec![
+                ValueAlternative::Constant { value: 1 },
+                ValueAlternative::ImageAddress { address: 0x40 },
+            ])
+            .concrete(),
+            Concrete::Every(vec![1, 0x40])
+        );
+        let partly = alternatives(vec![
+            ValueAlternative::Constant { value: 1 },
+            ValueAlternative::EntryStack { offset: -8 },
+        ])
+        .concrete();
+        assert_eq!(partly, Concrete::Some(vec![1]));
+        assert_eq!(partly.values(), [1]);
+        for unknown in [AbstractValue::Unknown, AbstractValue::Expression { id: 3 }] {
+            assert_eq!(unknown.concrete(), Concrete::Some(Vec::new()));
+        }
+    }
 
     #[test]
     fn branch_predicates_cover_equality_and_signed_boundaries() {

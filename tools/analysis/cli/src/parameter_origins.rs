@@ -122,11 +122,26 @@ pub fn declaration_human(index: usize, checked: &Checked) -> String {
         Declared::Word { address, value } => format!("word {address:#x} = {value:#x}"),
         Declared::Bytes { start, length } => format!("bytes {start:#x}:{length:#x}"),
     };
-    format!(
-        "declaration {index} (the caller's claim, checked against the stores seen): {claim} from {}; {} agreeing stores",
+    let mut text = format!(
+        "declaration {index} (the caller's claim, checked against the stores seen): {claim} from {}; {} agreeing stores, {} unchecked",
         checked.declaration.source,
-        checked.agreeing.len()
-    )
+        checked.agreeing.len(),
+        checked.unchecked.len()
+    );
+    for store in &checked.unchecked {
+        let function = store
+            .function
+            .name
+            .as_deref()
+            .map(String::from_utf8_lossy)
+            .unwrap_or_default();
+        text.push_str(&format!(
+            "\n  unchecked: the store at {:#x} in {function} of {}",
+            store.offset,
+            term_human(&store.value)
+        ));
+    }
+    text
 }
 
 pub fn shared_human(shared: &SharedName) -> String {

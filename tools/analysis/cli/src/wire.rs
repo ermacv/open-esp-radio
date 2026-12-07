@@ -251,9 +251,12 @@ pub struct ParameterOriginsDocument {
     /// The windows the analysis took as read-only.
     pub read_only: Vec<ReadOnlyWindow>,
     /// The caller's declarations (`--constant-word`, `--constant-bytes`),
-    /// by index, each with its source and the stores seen that agree with
-    /// it. A declaration is the caller's claim, checked only against the
-    /// stores the analysis saw; one they contradict refuses the run.
+    /// by index, each with its source, the stores seen that agree with it,
+    /// and the stores of the whole word whose value the analysis does not
+    /// know (`unchecked`, with the value as the analysis holds it). A
+    /// declaration is the caller's claim: it rests on those unchecked
+    /// stores and on every store the analysis did not see; one a store
+    /// contradicts refuses the run.
     pub declarations: Vec<oer_tools_analysis_blobray_application::declarations::Checked>,
     /// The function whose parameter is followed.
     pub symbol: String,

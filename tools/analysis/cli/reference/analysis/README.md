@@ -235,12 +235,21 @@ which its target or argument may rest.
 
 A declaration is the caller's claim, checked only against the stores the
 analysis sees:
-- a store into a declared range, or a store of another value into a
-  declared word, refuses the run, naming each such store;
-- a store of the declared value into the word agrees and is listed beside
-  the declaration (`declarations`, each with its `agreeing` stores);
+- any store into a declared range refuses the run, naming each such store;
+- a store into a declared word agrees when it writes the whole word and
+  every value it may be is the declared one; it is listed beside the
+  declaration (`agreeing`);
+- it contradicts when it writes part of the word, or another value the
+  analysis knows it may be, and refuses the run, naming each such store;
+- it is not checked when it writes the whole word with a value the analysis
+  does not know (a function's parameter, a load); it is listed beside the
+  declaration with that value as the analysis holds it (`unchecked`) and
+  refuses nothing;
 - a store whose address the analysis does not know refuses nothing and
   proves nothing.
+
+The declaration rests on its unchecked stores and on every store the
+analysis did not see.
 
 The walk charges the operation's work (`--max-work-units`); past the
 limit the command fails, as every analysis does, with no partial

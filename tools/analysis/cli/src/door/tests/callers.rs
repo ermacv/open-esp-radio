@@ -707,7 +707,8 @@ fn a_declared_word_makes_the_call_through_it_a_caller_edge_that_names_it() {
         doc["declarations"],
         json!([{
             "declaration": {"declared": {"kind": "word", "address": 0x2354, "value": 0x2334}, "source": "the ROM's table"},
-            "agreeing": []
+            "agreeing": [],
+            "unchecked": []
         }])
     );
 }
@@ -775,4 +776,47 @@ fn a_declaration_is_written_with_its_source() {
         &["--constant-bytes", "0x2000:16@code"],
     );
     assert!(!output.success());
+}
+
+#[test]
+fn a_store_of_a_parameter_into_a_declared_word_is_listed_unchecked() {
+    // `writer` stores its own a0 into the declared word.
+    let word = 0x2354u32;
+    let mut input = declared_image(word, Some(0));
+    let writer = [
+        lui(14, word >> 12),
+        sw(10, 14, word & 0xfff),
+        0x8067,
+        0x13,
+        0x13,
+    ];
+    let code_at = 256 + (0x2030 - 0x2000) as usize;
+    for (index, instruction) in writer.iter().enumerate() {
+        input[code_at + 4 * index..code_at + 4 * index + 4]
+            .copy_from_slice(&instruction.to_le_bytes());
+    }
+    let output = declared_origins(input, &["--constant-word", "0x2354=0x2334@the ROM's table"]);
+    assert!(
+        output.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let doc: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert!(constant_seven(&doc).is_some(), "{doc}");
+    assert_eq!(doc["declarations"][0]["agreeing"], json!([]));
+    let unchecked = &doc["declarations"][0]["unchecked"];
+    assert_eq!(unchecked.as_array().unwrap().len(), 1, "{doc}");
+    assert_eq!(unchecked[0]["function"]["name"], "writer");
+    assert_eq!(unchecked[0]["offset"], 0x2034);
+    // As the analysis holds a stored value: its source masked to the
+    // store's width.
+    assert_eq!(
+        unchecked[0]["value"],
+        json!({
+            "kind": "integer",
+            "op": "and",
+            "left": {"kind": "entry-argument", "index": 0},
+            "right": {"kind": "constant", "value": 0xffff_ffffu32}
+        })
+    );
 }

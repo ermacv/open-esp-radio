@@ -511,7 +511,7 @@ fn leaf(value: &ValueAlternative, facts: &FunctionIndex<'_>, c: &mut Work) -> Re
 
 /// `value` as a tree. The expressions are a DAG of earlier records, so the
 /// tree is finite; each node is charged.
-fn term(value: &AbstractValue, facts: &FunctionIndex<'_>, c: &mut Work) -> Result<Term> {
+pub(crate) fn term(value: &AbstractValue, facts: &FunctionIndex<'_>, c: &mut Work) -> Result<Term> {
     c.checkpoint(1)?;
     Ok(match value {
         AbstractValue::Unknown => Term::Unknown,

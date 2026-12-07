@@ -1470,22 +1470,8 @@ fn analyze_with_symbols(
                 if matches!(access, MemoryKind::Load | MemoryKind::FloatLoad)
                     && let Some(image) = input.image
                 {
-                    let concrete: Vec<u32> = match &address {
-                        AbstractValue::Constant { value } => vec![*value],
-                        AbstractValue::ImageAddress { address } => vec![*address],
-                        AbstractValue::Alternatives { values } => values
-                            .values()
-                            .iter()
-                            .filter_map(|value| match value {
-                                ValueAlternative::Constant { value } => Some(*value),
-                                ValueAlternative::ImageAddress { address } => Some(*address),
-                                _ => None,
-                            })
-                            .collect(),
-                        _ => Vec::new(),
-                    };
                     let mut read = BTreeSet::new();
-                    for at in concrete {
+                    for &at in address.concrete().values() {
                         control.checkpoint(1)?;
                         if let Some(declaration) = image.declaration(at, u64::from(width)) {
                             read.insert(declaration);

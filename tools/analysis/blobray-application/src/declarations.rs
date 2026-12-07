@@ -1,15 +1,25 @@
 //! The caller's declarations of constant memory, checked against the stores
 //! the analysis sees.
 //!
-//! A declaration is the caller's claim. A store the engine places into a
-//! declared range refuses the declaration, naming the store; for a declared
-//! word, a store of another value does, and a store of the declared value
-//! agrees with it and is listed beside it. A store whose address the engine
-//! does not know refuses nothing and proves nothing.
+//! A declaration is the caller's claim, and it rests on what the stores
+//! seen do not show. A store the engine places into a declared range
+//! refuses the declaration, naming the store. A store into a declared word
+//! has three outcomes:
+//! - it agrees: the whole word, and every value it may be is the declared
+//!   one; listed beside the declaration;
+//! - it contradicts: part of the word, or another value the analysis knows
+//!   it may be; refuses the declaration, naming the store;
+//! - it is not checked: the whole word, of a value the analysis does not
+//!   know; listed beside the declaration with the value as the analysis
+//!   holds it, and refuses nothing.
+//!
+//! A store whose address the engine does not know refuses nothing and
+//! proves nothing.
+use crate::parameter_origins::{Term, term};
 use oer_tools_analysis_blobray_domain::LibraryFunction;
 use oer_tools_analysis_riscv_model::{
-    AbstractValue, Declaration, Declared, Error, ErrorCode, FunctionRecord, MemoryKind, Result,
-    ValueAlternative, Work,
+    Concrete, Declaration, Declared, Error, ErrorCode, FunctionIndex, FunctionRecord, MemoryKind,
+    Result, Work,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -22,12 +32,31 @@ pub struct SeenStore {
     pub offset: u64,
 }
 
-/// A declaration no store contradicts, with the stores that agree with it.
+/// A store of the whole declared word whose value the analysis does not
+/// know: the value as the analysis holds it.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UncheckedStore {
+    pub function: LibraryFunction,
+    pub offset: u64,
+    pub value: Term,
+}
+
+/// A declaration no store contradicts: the stores that agree with it, and
+/// those it rests on unchecked.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Checked {
     pub declaration: Declaration,
     pub agreeing: Vec<SeenStore>,
+    pub unchecked: Vec<UncheckedStore>,
+}
+
+/// What one store into a declaration comes to.
+enum Outcome {
+    Agrees,
+    Contradicts,
+    Unchecked,
 }
 
 /// The stores seen so far, against each declaration.
@@ -35,6 +64,7 @@ pub struct Checked {
 pub struct Checks<'d> {
     declarations: &'d [Declaration],
     agreeing: Vec<Vec<SeenStore>>,
+    unchecked: Vec<Vec<UncheckedStore>>,
     contradicting: Vec<(usize, SeenStore)>,
 }
 
@@ -43,15 +73,17 @@ impl<'d> Checks<'d> {
         Self {
             declarations,
             agreeing: vec![Vec::new(); declarations.len()],
+            unchecked: vec![Vec::new(); declarations.len()],
             contradicting: Vec::new(),
         }
     }
 
-    /// Check every store of `function`'s `records`.
+    /// Check every store of `function`'s `records`, whose index is `facts`.
     pub fn function(
         &mut self,
         function: &LibraryFunction,
         records: &[FunctionRecord],
+        facts: &FunctionIndex<'_>,
         c: &mut Work,
     ) -> Result<()> {
         if self.declarations.is_empty() {
@@ -74,13 +106,14 @@ impl<'d> Checks<'d> {
             else {
                 continue;
             };
-            let addresses = concrete(address);
-            let stored = match (access, value) {
-                (MemoryKind::Store, Some(value)) => single(value),
+            // An atomic's or a floating-point register's word is not a value
+            // the analysis holds.
+            let stored = match access {
+                MemoryKind::Store | MemoryKind::StoreConditional => value.as_ref(),
                 _ => None,
             };
             for (index, declaration) in self.declarations.iter().enumerate() {
-                for &at in &addresses {
+                for &at in address.concrete().values() {
                     c.checkpoint(1)?;
                     if !declaration
                         .declared
@@ -88,23 +121,58 @@ impl<'d> Checks<'d> {
                     {
                         continue;
                     }
+                    let outcome = match declaration.declared {
+                        Declared::Bytes { .. } => Outcome::Contradicts,
+                        Declared::Word { address, .. } if address != at || *width != 4 => {
+                            Outcome::Contradicts
+                        }
+                        Declared::Word {
+                            value: declared, ..
+                        } => match stored.map(|stored| stored.concrete()) {
+                            Some(Concrete::Every(values))
+                                if values.iter().all(|&value| value == declared) =>
+                            {
+                                Outcome::Agrees
+                            }
+                            Some(Concrete::Every(_)) => Outcome::Contradicts,
+                            Some(Concrete::Some(values))
+                                if values.iter().any(|&value| value != declared) =>
+                            {
+                                Outcome::Contradicts
+                            }
+                            Some(Concrete::Some(_)) | None => Outcome::Unchecked,
+                        },
+                    };
                     let seen = SeenStore {
                         function: function.clone(),
                         offset: *offset,
                     };
-                    let agrees = matches!(
-                        declaration.declared,
-                        Declared::Word { address, value }
-                            if address == at && *width == 4 && stored == Some(value)
-                    );
-                    if agrees {
-                        if let Some(list) = self.agreeing.get_mut(index)
-                            && !list.contains(&seen)
-                        {
-                            list.push(seen);
+                    match outcome {
+                        Outcome::Agrees => {
+                            if let Some(list) = self.agreeing.get_mut(index)
+                                && !list.contains(&seen)
+                            {
+                                list.push(seen);
+                            }
                         }
-                    } else {
-                        self.contradicting.push((index, seen));
+                        Outcome::Contradicts => self.contradicting.push((index, seen)),
+                        Outcome::Unchecked => {
+                            let value = match stored {
+                                Some(stored) => term(stored, facts, c)?,
+                                None => Term::Unknown,
+                            };
+                            if let Some(list) = self.unchecked.get_mut(index)
+                                && !list.iter().any(|known| {
+                                    known.function == seen.function && known.offset == seen.offset
+                                })
+                            {
+                                list.push(UncheckedStore {
+                                    function: seen.function,
+                                    offset: seen.offset,
+                                    value,
+                                });
+                            }
+                        }
                     }
                 }
             }
@@ -112,8 +180,9 @@ impl<'d> Checks<'d> {
         Ok(())
     }
 
-    /// Every declaration with its agreeing stores, or the refusal that names
-    /// each declaration a seen store contradicts and each such store.
+    /// Every declaration with its agreeing and its unchecked stores, or the
+    /// refusal that names each declaration a seen store contradicts and each
+    /// such store.
     pub fn finish(self) -> Result<Vec<Checked>> {
         if !self.contradicting.is_empty() {
             let mut named = Vec::new();
@@ -147,9 +216,11 @@ impl<'d> Checks<'d> {
             .iter()
             .cloned()
             .zip(self.agreeing)
-            .map(|(declaration, agreeing)| Checked {
+            .zip(self.unchecked)
+            .map(|((declaration, agreeing), unchecked)| Checked {
                 declaration,
                 agreeing,
+                unchecked,
             })
             .collect())
     }
@@ -165,33 +236,6 @@ pub fn read(records: &[FunctionRecord], c: &mut Work) -> Result<Vec<u32>> {
         }
     }
     Ok(read.into_iter().collect())
-}
-
-/// The addresses a value may be, where the analysis knows each.
-fn concrete(value: &AbstractValue) -> Vec<u32> {
-    match value {
-        AbstractValue::Constant { value } => vec![*value],
-        AbstractValue::ImageAddress { address } => vec![*address],
-        AbstractValue::Alternatives { values } => values
-            .values()
-            .iter()
-            .filter_map(|value| match value {
-                ValueAlternative::Constant { value } => Some(*value),
-                ValueAlternative::ImageAddress { address } => Some(*address),
-                _ => None,
-            })
-            .collect(),
-        _ => Vec::new(),
-    }
-}
-
-/// The one value a stored value is, where the analysis knows it.
-fn single(value: &AbstractValue) -> Option<u32> {
-    match value {
-        AbstractValue::Constant { value } => Some(*value),
-        AbstractValue::ImageAddress { address } => Some(*address),
-        _ => None,
-    }
 }
 
 #[cfg(test)]

@@ -1,6 +1,7 @@
 use super::*;
 use oer_tools_analysis_riscv_model::{
-    ArtifactId, ObjectId, ObjectLocation, SymbolId, SymbolTableKind,
+    AbstractValue, ArtifactId, Expression, ObjectId, ObjectLocation, RecordPolicy, SymbolId,
+    SymbolTableKind,
 };
 
 fn function(name: &str) -> LibraryFunction {
@@ -49,9 +50,23 @@ fn bytes(start: u32, length: u32) -> Declaration {
 }
 
 fn checked(declarations: &[Declaration], records: &[FunctionRecord]) -> Result<Vec<Checked>> {
+    let c = &mut Work::new(u64::MAX);
+    let facts = FunctionIndex::new(records, RecordPolicy::Dictionary, c)?;
     let mut checks = Checks::new(declarations);
-    checks.function(&function("writer"), records, &mut Work::new(u64::MAX))?;
+    checks.function(&function("writer"), records, &facts, c)?;
     checks.finish()
+}
+
+/// A store of `value` (an analysis value) at `address`.
+fn store_of(offset: u64, address: u32, value: AbstractValue) -> FunctionRecord {
+    FunctionRecord::MemoryAccess {
+        offset,
+        access: MemoryKind::Store,
+        width: 4,
+        address: AbstractValue::ImageAddress { address },
+        value: Some(value),
+        relocation: None,
+    }
 }
 
 #[test]
@@ -63,11 +78,21 @@ fn a_store_of_the_declared_value_agrees_and_is_listed() {
 }
 
 #[test]
-fn a_store_of_another_value_or_part_of_the_word_refuses_it_naming_the_store() {
+fn a_store_of_another_known_value_or_part_of_the_word_refuses_it_naming_the_store() {
+    let alternatives = |values: &[u32]| AbstractValue::Alternatives {
+        values: oer_tools_analysis_riscv_model::ValueAlternatives::new(
+            values
+                .iter()
+                .map(|&value| oer_tools_analysis_riscv_model::ValueAlternative::Constant { value })
+                .collect(),
+        )
+        .unwrap(),
+    };
     for records in [
         vec![store(0x14, 4, 0x100, Some(8))],
-        vec![store(0x14, 4, 0x100, None)],
+        vec![store_of(0x14, 0x100, alternatives(&[7, 8]))],
         vec![store(0x14, 1, 0x102, Some(7))],
+        vec![store(0x14, 1, 0x102, None)],
     ] {
         let error = checked(&[word(0x100, 7)], &records).unwrap_err();
         assert_eq!(error.code, ErrorCode::Conflict);
@@ -78,6 +103,37 @@ fn a_store_of_another_value_or_part_of_the_word_refuses_it_naming_the_store() {
             error.message
         );
     }
+}
+
+#[test]
+fn a_store_of_the_whole_word_of_an_unknown_value_is_listed_unchecked_and_refuses_nothing() {
+    // `writer`'s own a0, and a value the analysis holds nothing of.
+    let records = [
+        FunctionRecord::Expression {
+            id: 0,
+            offset: u64::MAX,
+            expression: Expression::EntryRegister { register: 10 },
+        },
+        store_of(0x20, 0x100, AbstractValue::Expression { id: 0 }),
+        store(0x24, 4, 0x100, None),
+    ];
+    let found = checked(&[word(0x100, 7)], &records).unwrap();
+    assert!(found[0].agreeing.is_empty());
+    let unchecked: Vec<_> = found[0]
+        .unchecked
+        .iter()
+        .map(|store| (store.offset, store.value.clone()))
+        .collect();
+    assert_eq!(
+        unchecked,
+        [
+            (0x20, Term::EntryArgument { index: 0 }),
+            (0x24, Term::Unknown)
+        ]
+    );
+    // Into a range, the same store refuses it.
+    let error = checked(&[bytes(0x100, 4)], &records).unwrap_err();
+    assert_eq!(error.code, ErrorCode::Conflict);
 }
 
 #[test]
