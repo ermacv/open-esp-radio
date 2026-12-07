@@ -173,7 +173,8 @@ struct Operation {
     pc: u32,
     length: u8,
     flow: InstructionFlow,
-    op: SemanticOp,
+    /// The instruction's operations in the order it performs them.
+    steps: Lifted,
     branch: Option<(BranchTest, Operand, Operand)>,
 }
 
@@ -207,8 +208,25 @@ impl Execution<'_, '_> {
             && self.index(target).is_none()
     }
 
+    /// Apply every operation of the instruction in its order; an unknown
+    /// one ends the proof.
     fn effect(&self, state: &mut State, operation: &Operation, control: &mut Work) -> Result<bool> {
-        match operation.op {
+        for &step in operation.steps.steps() {
+            if !self.step(state, operation.pc, step, control)? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    fn step(
+        &self,
+        state: &mut State,
+        pc: u32,
+        operation: SemanticOp,
+        control: &mut Work,
+    ) -> Result<bool> {
+        match operation {
             SemanticOp::Integer {
                 op,
                 dest,
@@ -225,7 +243,7 @@ impl Execution<'_, '_> {
                 state.write(
                     dest,
                     Value::Constant(if pc_relative {
-                        operation.pc.wrapping_add(value)
+                        pc.wrapping_add(value)
                     } else {
                         value
                     }),
@@ -494,7 +512,7 @@ pub(crate) fn terminal_callees(
             pc: function.address + offset as u32,
             length: decoded.length,
             flow: decoded.flow,
-            op: isa.lift(raw).operation(),
+            steps: isa.lift(raw),
             branch: isa.branch(raw),
         });
         offset += length;

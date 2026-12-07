@@ -228,3 +228,166 @@ fn recursive_specialization_obeys_the_work_budget() {
     })
     .unwrap();
 }
+
+const CM_PUSH_RA_48: u16 = 0xb84a; // cm.push {ra}, -48
+const CM_POPRET_RA_48: u16 = 0xbe4a; // cm.popret {ra}, 48
+const CM_POPRETZ_RA_48: u16 = 0xbc4a; // cm.popretz {ra}, 48
+const CM_MVA01S_S0_S1: u16 = 0xac66; // cm.mva01s s0, s1
+const CM_MVA01S_S1_S0: u16 = 0xace2; // cm.mva01s s1, s0
+const C_NOP: u16 = 0x0001;
+
+/// A compressed instruction followed by `c.nop`, so that the words after
+/// it stay aligned.
+fn compressed(half: u16) -> u32 {
+    u32::from(half) | u32::from(C_NOP) << 16
+}
+
+/// How a function saves `ra` in a frame of 48 bytes and returns.
+#[derive(Clone, Copy)]
+enum Form {
+    /// `cm.push` and `cm.popret`/`cm.popretz`.
+    Zcmp,
+    /// The base instructions the Zcmp forms stand for.
+    Base,
+}
+
+impl Form {
+    fn prologue(self) -> Vec<u32> {
+        match self {
+            Form::Zcmp => vec![compressed(CM_PUSH_RA_48)],
+            Form::Base => vec![immediate(0x13, 0, 2, 2, -48), store(2, 1, 2, 44)],
+        }
+    }
+
+    /// The return, with `a0` zeroed first when `zero`.
+    fn epilogue(self, zero: bool) -> Vec<u32> {
+        match self {
+            Form::Zcmp if zero => vec![compressed(CM_POPRETZ_RA_48)],
+            Form::Zcmp => vec![compressed(CM_POPRET_RA_48)],
+            Form::Base => {
+                let mut words = Vec::new();
+                if zero {
+                    words.push(immediate(0x13, 0, 10, 0, 0)); // li a0, 0
+                }
+                words.extend([immediate(3, 2, 1, 2, 44), immediate(0x13, 0, 2, 2, 48), RET]);
+                words
+            }
+        }
+    }
+
+    /// `a1 = sp` through `s1` and a move of the pair `a0, a1`.
+    fn moved_argument(self) -> Vec<u32> {
+        let mut words = vec![immediate(0x13, 0, 9, 2, 0)]; // mv s1, sp
+        match self {
+            Form::Zcmp => words.push(compressed(CM_MVA01S_S0_S1)),
+            Form::Base => words.extend([
+                immediate(0x13, 0, 10, 8, 0), // mv a0, s0
+                immediate(0x13, 0, 11, 9, 0), // mv a1, s1
+            ]),
+        }
+        words
+    }
+}
+
+/// `a1 = sp`.
+const DIRECT_ARGUMENT: [u32; 1] = [0x0001_0593]; // mv a1, sp
+
+/// The form of `StoredAcquisition::new` in `esp32s31-rx-ring`: a frame
+/// pushed for `ra`, a word read through `a1` indexing a jump table by
+/// `sh2add`, and an arm that stores `tag` in a stack slot, passes the
+/// slot's address in `a1` to a direct self-call and returns. Entries 0
+/// and 1 of the table return at once; entry 2 is the recursive arm. The
+/// slot is written again by `between`, and `argument` sets `a1`.
+fn slot_dispatch(form: Form, tag: i32, between: &[u32], argument: &[u32], zero: bool) -> Vec<u8> {
+    let mut words = form.prologue();
+    words.extend([
+        immediate(3, 2, 12, 11, 0), // lw a2, 0(a1)
+        0x0000_26b7,                // lui a3, 2
+        0x20d6_4633,                // sh2add a2, a2, a3
+        immediate(3, 2, 12, 12, 0), // lw a2, 0(a2)
+        immediate(0x67, 0, 0, 12, 0),
+    ]);
+    let at = |words: &Vec<u32>| TEXT + 4 * words.len() as u32;
+    let recursive = at(&words);
+    words.extend([immediate(0x13, 0, 12, 0, tag), store(2, 12, 2, 0)]);
+    words.extend(between);
+    words.extend(argument);
+    words.push(call(at(&words), TEXT));
+    words.extend(form.epilogue(false));
+    let terminal = at(&words);
+    words.extend(form.epilogue(zero));
+    let symbol = Symbol {
+        name: "slot_dispatch",
+        words,
+        frame: Some(48),
+    };
+    labelled(&[symbol], &[terminal, terminal, recursive])
+}
+
+/// Whether the self-call is proven terminal, and the bound.
+fn answer(elf: &[u8]) -> (bool, Option<u64>) {
+    let analysis = analyze(elf, &[], &[]).unwrap();
+    (
+        analysis.functions[&TEXT].terminal_recursive_callees,
+        analysis.bound(TEXT).unwrap().bytes,
+    )
+}
+
+#[test]
+fn a_pushed_frame_s_slot_selects_the_terminal_arm_of_a_shift_add_table() {
+    let elf = slot_dispatch(Form::Zcmp, 0, &[], &DIRECT_ARGUMENT, false);
+    assert_eq!(answer(&elf), (true, Some(96)));
+}
+
+#[test]
+fn the_base_form_of_a_pushed_frame_gives_the_same_answer() {
+    for tag in [0, 1, 2] {
+        for zero in [false, true] {
+            assert_eq!(
+                answer(&slot_dispatch(Form::Zcmp, tag, &[], &DIRECT_ARGUMENT, zero)),
+                answer(&slot_dispatch(Form::Base, tag, &[], &DIRECT_ARGUMENT, zero)),
+                "tag {tag}, zero {zero}",
+            );
+        }
+    }
+}
+
+#[test]
+fn a_return_that_zeroes_a0_ends_its_path_like_a_plain_return() {
+    for form in [Form::Zcmp, Form::Base] {
+        let elf = slot_dispatch(form, 1, &[], &DIRECT_ARGUMENT, true);
+        assert_eq!(answer(&elf), (true, Some(96)));
+    }
+}
+
+#[test]
+fn a_nested_call_that_can_recur_is_refused_in_both_forms() {
+    for form in [Form::Zcmp, Form::Base] {
+        let elf = slot_dispatch(form, 2, &[], &DIRECT_ARGUMENT, false);
+        assert_eq!(answer(&elf), (false, None));
+    }
+}
+
+#[test]
+fn a_store_into_the_slot_before_the_nested_call_replaces_the_tag() {
+    let recurring = [immediate(0x13, 0, 12, 0, 2), store(2, 12, 2, 0)];
+    let unknown = [store(2, 10, 2, 0)]; // sw a0, 0(sp)
+    for form in [Form::Zcmp, Form::Base] {
+        for between in [&recurring[..], &unknown[..]] {
+            let elf = slot_dispatch(form, 0, between, &DIRECT_ARGUMENT, false);
+            assert_eq!(answer(&elf), (false, None));
+        }
+    }
+}
+
+#[test]
+fn a_moved_pair_passes_the_slot_in_its_second_register() {
+    for form in [Form::Zcmp, Form::Base] {
+        let elf = slot_dispatch(form, 0, &[], &form.moved_argument(), false);
+        assert_eq!(answer(&elf), (true, Some(96)));
+    }
+    // The pair moved the other way leaves `a1` the unknown `s0`.
+    let swapped = [immediate(0x13, 0, 9, 2, 0), compressed(CM_MVA01S_S1_S0)];
+    let elf = slot_dispatch(Form::Zcmp, 0, &[], &swapped, false);
+    assert_eq!(answer(&elf), (false, None));
+}
