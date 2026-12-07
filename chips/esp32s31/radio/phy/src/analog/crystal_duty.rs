@@ -31,6 +31,16 @@ pub struct XtalDutyCalibrationParameters {
     pub restore_duty: u8,
 }
 
+/// The cold calibration's first pass: it restores the middle duty the
+/// vendor's state holds before any pass, its initial 0; the second pass
+/// restores the first's best.
+///
+/// SOURCE: `phy_param[0x19f]`, 0 in the initial data; no build runs a
+/// crystal-duty calibration before the cold one
+/// (oer-notes/research/622-step1-2026-12-07.md).
+pub(crate) const FIRST_PASS: XtalDutyCalibrationParameters =
+    XtalDutyCalibrationParameters { restore_duty: 0 };
+
 const fn prepare_pbus_transaction(index: u8) -> ForceTest {
     match index {
         0 => ForceTest::new(PbusPoint::new(Selector::RftxA, PbusPath::First), 0),

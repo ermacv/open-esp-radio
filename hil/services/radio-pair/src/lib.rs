@@ -346,7 +346,6 @@ pub enum Item {
     CalibrationSensorIndex,
     CalibrationRcResult,
     CalibrationFilterDcap,
-    CalibrationRcCalibrated,
     CalibrationDcode,
     CalibrationI2cFrequencyParameter,
     CalibrationXtalDuty,

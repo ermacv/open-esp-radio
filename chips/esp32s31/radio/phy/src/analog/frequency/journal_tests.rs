@@ -490,7 +490,6 @@ fn the_wake_s_publication_ends_done_or_at_the_command_that_ran_out_within_its_bo
 }
 
 const CHANNEL_INIT: PhyChannelFrequencyInitRequest = PhyChannelFrequencyInitRequest {
-    frequency_table_initialized: false,
     middle_xtal_duty: 0x1b,
     outer_xtal_duty: 0x24,
 };
@@ -550,10 +549,7 @@ fn a_cold_initialization_calibrates_three_frequencies_and_publishes_the_table_fr
         CHANNEL_INIT,
     );
     let outcome = run.result.expect("done");
-    let calibration = outcome
-        .calibration
-        .expect("a table not built is calibrated");
-    assert!(outcome.table_is_initialized && !outcome.table_was_initialized);
+    let calibration = outcome.calibration;
     for point in [calibration.nominal, calibration.low, calibration.high] {
         assert!(point.lock_observed);
         assert_eq!(point.initial_cap, Synthesizer::SHORT.calibrated);
@@ -605,9 +601,7 @@ fn the_table_takes_its_low_capacitor_from_the_low_run_and_its_high_from_the_high
         CHANNEL_INIT,
     );
     let outcome = run.result.expect("done");
-    let calibration = outcome
-        .calibration
-        .expect("a table not built is calibrated");
+    let calibration = outcome.calibration;
     assert_ne!(calibration.low.final_cap, calibration.high.final_cap);
     assert_eq!(
         (
@@ -668,11 +662,7 @@ fn a_lock_not_seen_in_the_initialization_is_recorded_and_it_goes_on() {
         ),
         CHANNEL_INIT,
     );
-    let calibration = run
-        .result
-        .expect("a lock not seen goes on")
-        .calibration
-        .expect("calibrated");
+    let calibration = run.result.expect("a lock not seen goes on").calibration;
     for point in [calibration.nominal, calibration.low, calibration.high] {
         assert!(!point.lock_observed);
     }
@@ -680,22 +670,6 @@ fn a_lock_not_seen_in_the_initialization_is_recorded_and_it_goes_on() {
         run.record.last().map(|last| (last.site, last.transaction)),
         Some((WaitSite::ChannelFrequencyInit, Transaction::RfpllLock))
     );
-}
-
-#[test]
-fn a_built_table_skips_the_calibration_and_publishes_alone() {
-    let run = initialize(
-        synthesized(Synthesizer::SHORT, HostScript::Idle(HostIdle::AtFirstRead)),
-        PhyChannelFrequencyInitRequest {
-            frequency_table_initialized: true,
-            ..CHANNEL_INIT
-        },
-    );
-    let outcome = run.result.expect("done");
-    assert_eq!(outcome.calibration, None);
-    assert!(outcome.table_was_initialized && outcome.table_is_initialized);
-    assert_eq!(run.analog().commands(), PUBLICATION_COMMANDS);
-    assert_eq!(run.record, PhyRecord::Clean);
 }
 
 #[test]

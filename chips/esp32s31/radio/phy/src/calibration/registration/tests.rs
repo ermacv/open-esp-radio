@@ -716,6 +716,13 @@ fn the_profile_step_clears_what_a_state_held() {
     phy.apply_pwdet_outcome(crate::tx::power_detector::PhyPwdetOutcome {
         reference_codes: [1, 2],
     });
+    phy.write_cold_results(crate::calibration::cold::ColdResults::of_parts(
+        crate::analog::i2c::PhyRfInitParameterSnapshot::new(
+            crate::analog::i2c::RcCalibration::of(45),
+            0x5a,
+        ),
+        [1, 2, 3],
+    ));
     assert!(phy.calibration_snapshot().wifi.pwdet_calibrated);
     let mut transition = PhyRegisterTransition::production();
     transition.phase = Some(super::Phase::ApplyProfile);
@@ -724,4 +731,14 @@ fn the_profile_step_clears_what_a_state_held() {
         PhyRegisterLocalStep::StateAdvanced
     );
     assert!(!phy.calibration_snapshot().wifi.pwdet_calibrated);
+    // The cold results' place is written back to its unmeasured value.
+    let common = phy.calibration_snapshot().common;
+    assert_eq!(
+        (
+            common.rc_result,
+            common.i2c_frequency_parameter,
+            common.xtal_duty
+        ),
+        (0, 0, [0; 3])
+    );
 }

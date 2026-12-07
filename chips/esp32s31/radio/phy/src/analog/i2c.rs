@@ -15,10 +15,7 @@
 
 use crate::analog::{
     crystal_duty::{XtalDutyCalibrationOutcome, XtalDutyCalibrationParameters},
-    frequency::{
-        PhyChannelFrequencyInitControl, PhyChannelFrequencyInitOutcome,
-        PhyChannelFrequencyInitRequest,
-    },
+    frequency::{PhyChannelFrequencyInitOutcome, PhyChannelFrequencyInitRequest},
     pbus::PhyPbusClearOutcome,
 };
 use oer_chips_esp32s31_hal::system::owner::SharedPhyAccess;
@@ -34,11 +31,11 @@ mod journal_tests;
 mod procedure;
 mod profile;
 
-pub use procedure::SdmStability;
 #[cfg(test)]
 pub(crate) use procedure::{
     CHARGE_PUMP_BOUND, OPEN_I2C_POWER_BOUND, RC_CALIBRATION_BOUND, configuration_bound,
 };
+pub use procedure::{RcCalibration, SdmStability};
 pub(crate) use procedure::{
     adc_rate, filter_dcap, i2c_configuration, i2c_init1, open_i2c_power, open_i2c_xpd, prefix_read,
     rc_calibration, rfpll_charge_pump,
@@ -266,6 +263,17 @@ impl FilterDcapParameters {
         }
     }
 
+    /// The five codes, in their parameters' order.
+    pub const fn codes(self) -> [u8; 5] {
+        [
+            self.parameter_e9,
+            self.parameter_ea,
+            self.parameter_ed,
+            self.parameter_ee,
+            self.parameter_f0,
+        ]
+    }
+
     pub(crate) const fn pac_inputs(
         self,
     ) -> oer_chips_esp32s31_hal::radio::phy::i2c::PhyFilterDcapInputs {
@@ -281,20 +289,22 @@ impl FilterDcapParameters {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyRfInitParameterSnapshot {
-    filter_dcap: FilterDcapParameters,
+    rc: RcCalibration,
     parameter_18e: u8,
 }
 
 impl PhyRfInitParameterSnapshot {
-    pub const fn new(filter_dcap: FilterDcapParameters, parameter_18e: u8) -> Self {
-        Self {
-            filter_dcap,
-            parameter_18e,
-        }
+    pub const fn new(rc: RcCalibration, parameter_18e: u8) -> Self {
+        Self { rc, parameter_18e }
+    }
+
+    /// The RC calibration the parameters were made from.
+    pub const fn rc(self) -> RcCalibration {
+        self.rc
     }
 
     pub const fn filter_dcap(self) -> FilterDcapParameters {
-        self.filter_dcap
+        self.rc.filter_dcap()
     }
 
     pub const fn parameter_18e(self) -> u8 {
@@ -303,7 +313,7 @@ impl PhyRfInitParameterSnapshot {
 
     pub const fn with_parameter_18e(self, parameter_18e: u8) -> Self {
         Self {
-            filter_dcap: self.filter_dcap,
+            rc: self.rc,
             parameter_18e,
         }
     }
@@ -313,18 +323,18 @@ impl PhyRfInitParameterSnapshot {
     ) -> oer_chips_esp32s31_hal::radio::phy::i2c::PhyI2cInitializationStageOneInputs {
         oer_chips_esp32s31_hal::radio::phy::i2c::PhyI2cInitializationStageOneInputs::new(
             self.parameter_18e,
-            self.filter_dcap.parameter_ee,
+            self.rc.filter_dcap().parameter_ee,
         )
     }
 
     const fn pac_command_memory_inputs(self) -> hal_phy_i2c::PhyI2cCommandMemoryInputs {
         hal_phy_i2c::PhyI2cCommandMemoryInputs::new(
             self.parameter_18e,
-            self.filter_dcap.parameter_e9,
-            self.filter_dcap.parameter_ea,
-            self.filter_dcap.parameter_ed,
-            self.filter_dcap.parameter_ee,
-            self.filter_dcap.parameter_f0,
+            self.rc.filter_dcap().parameter_e9,
+            self.rc.filter_dcap().parameter_ea,
+            self.rc.filter_dcap().parameter_ed,
+            self.rc.filter_dcap().parameter_ee,
+            self.rc.filter_dcap().parameter_f0,
         )
     }
 }
@@ -387,12 +397,8 @@ pub enum PhyRfInitPrefixAction {
     ConfigureFrontEndRegisters,
     ConfigureTemperatureSensorRead,
     ConfigureTxPowerControlBackground,
-    InspectRcCalibrationState,
     /// The RC calibration, whole: its driver runs [`rc_calibration`].
     RcCalibration,
-    /// The RC calibration's result applied to the PHY's state.
-    ApplyRcCalibration(u8),
-    CaptureFilterDcapParameters,
     /// The filter DCAP, whole: its driver runs [`filter_dcap`].
     FilterDcap(FilterDcapParameters),
     /// A read of the analog bus: its driver runs [`read_byte`] or
@@ -407,12 +413,10 @@ pub enum PhyRfInitPrefixAction {
     ConfigureI2cMasterCommandMemory {
         parameter: PhyRfInitParameterSnapshot,
     },
-    CaptureXtalDutyParameters,
     /// The crystal-duty calibration, whole: its driver runs
     /// [`crate::analog::crystal_duty::crystal_duty`].
     XtalDuty(XtalDutyCalibrationParameters),
     ConfigureFrontEndRegisterUpdate,
-    CaptureChannelFrequencyControl,
     /// The channel frequency's initialization, whole: its driver runs
     /// [`crate::analog::frequency::channel_frequency_init`].
     ChannelFrequency(PhyChannelFrequencyInitRequest),
@@ -434,19 +438,14 @@ pub enum PhyRfInitPrefixCompletion {
     FrontEndRegistersConfigured,
     TemperatureSensorReadConfigured,
     TxPowerControlBackgroundConfigured,
-    RcCalibrationStateInspected { already_complete: bool },
-    RcCalibration(Result<u8, crate::fault::PhyFault>),
-    RcCalibrationApplied,
-    FilterDcapParametersCaptured(FilterDcapParameters),
+    RcCalibration(Result<RcCalibration, crate::fault::PhyFault>),
     FilterDcap(Result<(), crate::fault::PhyFault>),
     Read(Result<u8, crate::fault::PhyFault>),
     I2cInit1(Result<(), crate::fault::PhyFault>),
     RfpllChargePump(Result<RfpllChargePumpOutcome, crate::fault::PhyFault>),
     I2cMasterCommandMemoryConfigured,
-    XtalDutyParametersCaptured(XtalDutyCalibrationParameters),
     XtalDuty(Result<XtalDutyCalibrationOutcome, crate::fault::PhyFault>),
     FrontEndRegisterUpdateConfigured,
-    ChannelFrequencyControlCaptured(PhyChannelFrequencyInitControl),
     ChannelFrequency(Result<PhyChannelFrequencyInitOutcome, crate::fault::PhyFault>),
     DelayElapsed,
 }
@@ -484,13 +483,10 @@ enum PhyRfInitPrefixStep {
     TemperatureSensorRead,
     TxPowerControlBackground,
     RcCalibrationSettings,
-    RcCalibrationState,
     RcCalibration,
-    RcCalibrationResult(u8),
-    FilterDcapParameters,
-    FilterDcap(FilterDcapParameters),
+    FilterDcap(RcCalibration),
     Parameter18eRead {
-        filter_dcap: FilterDcapParameters,
+        rc: RcCalibration,
     },
     I2cInit1 {
         parameter: PhyRfInitParameterSnapshot,
@@ -510,13 +506,7 @@ enum PhyRfInitPrefixStep {
         parameter: PhyRfInitParameterSnapshot,
         rfpll_lock_observed: bool,
     },
-    XtalDutyParameters {
-        parameter: PhyRfInitParameterSnapshot,
-        rfpll_lock_observed: bool,
-        sar2_reinitialized: bool,
-    },
     XtalDuty {
-        xtal_parameters: XtalDutyCalibrationParameters,
         parameter: PhyRfInitParameterSnapshot,
         rfpll_lock_observed: bool,
         sar2_reinitialized: bool,
@@ -525,12 +515,6 @@ enum PhyRfInitPrefixStep {
         parameter: PhyRfInitParameterSnapshot,
         rfpll_lock_observed: bool,
         sar2_reinitialized: bool,
-    },
-    ChannelFrequencyControl {
-        parameter: PhyRfInitParameterSnapshot,
-        rfpll_lock_observed: bool,
-        sar2_reinitialized: bool,
-        xtal_duty: XtalDutyCalibrationOutcome,
     },
     ChannelFrequency {
         request: PhyChannelFrequencyInitRequest,
@@ -558,7 +542,7 @@ const fn after(
 /// pinned `libphy.a[phy_init.o]::phy_rf_init` body.
 ///
 /// Each analog procedure is one action whose driver runs it whole; the MMIO
-/// steps, the state's captures and the 10-microsecond interval are actions
+/// steps and the 10-microsecond interval are actions
 /// of their own. No transition is caused by polling this value.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyRfInitPrefixTransition {
@@ -569,6 +553,14 @@ impl PhyRfInitPrefixTransition {
     pub const fn new() -> Self {
         Self {
             step: PhyRfInitPrefixStep::FeBbClock,
+        }
+    }
+
+    /// A prefix that ended in `outcome`, for the tests of its readers.
+    #[cfg(test)]
+    pub(crate) const fn ended(outcome: PhyRfInitPrefixOutcome) -> Self {
+        Self {
+            step: PhyRfInitPrefixStep::Complete(outcome),
         }
     }
 
@@ -611,18 +603,9 @@ impl PhyRfInitPrefixTransition {
             PhyRfInitPrefixStep::RcCalibrationSettings => {
                 PhyRfInitPrefixAction::I2cConfiguration(RC_CALIBRATION_SETTINGS)
             }
-            PhyRfInitPrefixStep::RcCalibrationState => {
-                PhyRfInitPrefixAction::InspectRcCalibrationState
-            }
             PhyRfInitPrefixStep::RcCalibration => PhyRfInitPrefixAction::RcCalibration,
-            PhyRfInitPrefixStep::RcCalibrationResult(result) => {
-                PhyRfInitPrefixAction::ApplyRcCalibration(result)
-            }
-            PhyRfInitPrefixStep::FilterDcapParameters => {
-                PhyRfInitPrefixAction::CaptureFilterDcapParameters
-            }
-            PhyRfInitPrefixStep::FilterDcap(parameters) => {
-                PhyRfInitPrefixAction::FilterDcap(parameters)
+            PhyRfInitPrefixStep::FilterDcap(rc) => {
+                PhyRfInitPrefixAction::FilterDcap(rc.filter_dcap())
             }
             PhyRfInitPrefixStep::Parameter18eRead { .. } => {
                 PhyRfInitPrefixAction::Read(PhyRfInitPrefixRead::Parameter18e)
@@ -640,17 +623,11 @@ impl PhyRfInitPrefixTransition {
             PhyRfInitPrefixStep::Sar2Configuration { .. } => {
                 PhyRfInitPrefixAction::I2cConfiguration(SAR2_INITIALIZATION)
             }
-            PhyRfInitPrefixStep::XtalDutyParameters { .. } => {
-                PhyRfInitPrefixAction::CaptureXtalDutyParameters
+            PhyRfInitPrefixStep::XtalDuty { .. } => {
+                PhyRfInitPrefixAction::XtalDuty(crate::analog::crystal_duty::FIRST_PASS)
             }
-            PhyRfInitPrefixStep::XtalDuty {
-                xtal_parameters, ..
-            } => PhyRfInitPrefixAction::XtalDuty(xtal_parameters),
             PhyRfInitPrefixStep::FrontEndRegisterUpdate { .. } => {
                 PhyRfInitPrefixAction::ConfigureFrontEndRegisterUpdate
-            }
-            PhyRfInitPrefixStep::ChannelFrequencyControl { .. } => {
-                PhyRfInitPrefixAction::CaptureChannelFrequencyControl
             }
             PhyRfInitPrefixStep::ChannelFrequency { request, .. } => {
                 PhyRfInitPrefixAction::ChannelFrequency(request)
@@ -700,31 +677,18 @@ impl PhyRfInitPrefixTransition {
                 Step::RcCalibrationSettings
             }
             (Step::RcCalibrationSettings, Done::I2cConfigured(result)) => {
-                after(result, Step::RcCalibrationState)
-            }
-            (Step::RcCalibrationState, Done::RcCalibrationStateInspected { already_complete }) => {
-                if already_complete {
-                    Step::FilterDcapParameters
-                } else {
-                    Step::RcCalibration
-                }
+                after(result, Step::RcCalibration)
             }
             (Step::RcCalibration, Done::RcCalibration(result)) => match result {
-                Ok(result) => Step::RcCalibrationResult(result),
+                Ok(rc) => Step::FilterDcap(rc),
                 Err(fault) => Step::Complete(PhyRfInitPrefixOutcome::AnalogFailed(fault)),
             },
-            (Step::RcCalibrationResult(_), Done::RcCalibrationApplied) => {
-                Step::FilterDcapParameters
+            (Step::FilterDcap(rc), Done::FilterDcap(result)) => {
+                after(result, Step::Parameter18eRead { rc })
             }
-            (Step::FilterDcapParameters, Done::FilterDcapParametersCaptured(parameters)) => {
-                Step::FilterDcap(parameters)
-            }
-            (Step::FilterDcap(filter_dcap), Done::FilterDcap(result)) => {
-                after(result, Step::Parameter18eRead { filter_dcap })
-            }
-            (Step::Parameter18eRead { filter_dcap }, Done::Read(result)) => match result {
+            (Step::Parameter18eRead { rc }, Done::Read(result)) => match result {
                 Ok(value) => Step::I2cInit1 {
-                    parameter: PhyRfInitParameterSnapshot::new(filter_dcap, value),
+                    parameter: PhyRfInitParameterSnapshot::new(rc, value),
                 },
                 Err(fault) => Step::Complete(PhyRfInitPrefixOutcome::AnalogFailed(fault)),
             },
@@ -781,28 +745,18 @@ impl PhyRfInitPrefixTransition {
                 },
             ),
             (
-                Step::XtalDutyParameters {
-                    parameter,
-                    rfpll_lock_observed,
-                    sar2_reinitialized,
-                },
-                Done::XtalDutyParametersCaptured(xtal_parameters),
-            ) => Step::XtalDuty {
-                xtal_parameters,
-                parameter,
-                rfpll_lock_observed,
-                sar2_reinitialized,
-            },
-            (
                 Step::XtalDuty {
-                    xtal_parameters: _,
                     parameter,
                     rfpll_lock_observed,
                     sar2_reinitialized,
                 },
                 Done::XtalDuty(result),
             ) => match result {
-                Ok(xtal_duty) => Step::ChannelFrequencyControl {
+                Ok(xtal_duty) => Step::ChannelFrequency {
+                    request: PhyChannelFrequencyInitRequest {
+                        middle_xtal_duty: xtal_duty.low_frequency.best_candidate,
+                        outer_xtal_duty: xtal_duty.high_frequency.best_candidate,
+                    },
                     parameter,
                     rfpll_lock_observed,
                     sar2_reinitialized,
@@ -817,29 +771,10 @@ impl PhyRfInitPrefixTransition {
                     sar2_reinitialized,
                 },
                 Done::FrontEndRegisterUpdateConfigured,
-            ) => Step::XtalDutyParameters {
+            ) => Step::XtalDuty {
                 parameter,
                 rfpll_lock_observed,
                 sar2_reinitialized,
-            },
-            (
-                Step::ChannelFrequencyControl {
-                    parameter,
-                    rfpll_lock_observed,
-                    sar2_reinitialized,
-                    xtal_duty,
-                },
-                Done::ChannelFrequencyControlCaptured(control),
-            ) => Step::ChannelFrequency {
-                request: PhyChannelFrequencyInitRequest {
-                    frequency_table_initialized: control.frequency_table_initialized,
-                    middle_xtal_duty: xtal_duty.low_frequency.best_candidate,
-                    outer_xtal_duty: xtal_duty.high_frequency.best_candidate,
-                },
-                parameter,
-                rfpll_lock_observed,
-                sar2_reinitialized,
-                xtal_duty,
             },
             (
                 Step::ChannelFrequency {
