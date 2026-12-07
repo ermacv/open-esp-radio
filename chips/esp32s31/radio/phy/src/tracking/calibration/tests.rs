@@ -14,7 +14,6 @@ const PARAMETERS: PhyCalibrationTrackingParameters = PhyCalibrationTrackingParam
     threshold_override: None,
     current_channel: 11,
     channel_bandwidth: 1,
-    crystal_selector: 0x31,
 };
 
 const RX_GAIN_OUTCOME: crate::rx::gain::PhyRxGainInitOutcome =
@@ -109,7 +108,6 @@ fn completion(action: PhyCalibrationTrackingAction) -> PhyCalibrationTrackingCom
         PhyCalibrationTrackingAction::PublishWifiTxGain { channel } => {
             PhyCalibrationTrackingCompletion::TxGainPublished(PhyCalibrationTxGainCompletion {
                 channel,
-                published: true,
             })
         }
         PhyCalibrationTrackingAction::EnableMacBaseband => {
@@ -633,14 +631,9 @@ fn rx_gain_parent_proof_forces_dc_and_tables_through_complete_hardware_graph() {
             dc_calibrated: true,
             tables_initialized: true,
             dc: crate::rx::gain_calibration::PhyRxGainDcParameters {
-                crystal_selector: 0x31,
-                pbus_rx_path_value: 3,
                 rx_saturation_detected: false,
             },
-            memory: crate::calibration::baseband::PhyRxGainMemoryParameters {
-                parameter_002: 3,
-                wifi_auxiliary: 0,
-            },
+            memory: crate::calibration::baseband::PhyRxGainMemoryParameters { wifi_auxiliary: 0 },
         })
         .unwrap();
     // The recalibration runs the whole graph: the DC calibration and the
@@ -835,12 +828,11 @@ fn tx_gain_publication_captures_the_pending_dco() {
         let dco = 0x111;
         let expected_seed = [dco | (dco << 16); 6];
         assert_eq!(binding.publication.channel, PARAMETERS.current_channel);
-        assert_eq!(binding.publication.image.unwrap().seed, expected_seed);
+        assert_eq!(binding.publication.image.seed, expected_seed);
 
         // A publication on another channel is not this one's completion.
         let wrong = PhyCalibrationTxGainCompletion {
             channel: PARAMETERS.current_channel + 1,
-            published: true,
         };
         assert_eq!(
             transition.advance(PhyCalibrationTrackingCompletion::TxGainPublished(wrong)),
@@ -1052,7 +1044,6 @@ fn failed_calibration_cannot_publish_partial_results_even_after_cleanup() {
         calibration_tracking_threshold: None,
         diagnostics: PhyTrackingDiagnostics::Enabled,
         calibration_tracking_enabled: true,
-        relaxed_power_tracking_threshold: false,
     };
     let mut parent = PhyParamTrackingTransition::new(policy);
     parent
@@ -1351,7 +1342,6 @@ fn wrong_twins(action: PhyCalibrationTrackingAction) -> Vec<PhyCalibrationTracki
             std::vec![PhyCalibrationTrackingCompletion::TxGainPublished(
                 PhyCalibrationTxGainCompletion {
                     channel: channel.wrapping_add(1),
-                    published: true,
                 },
             )]
         }

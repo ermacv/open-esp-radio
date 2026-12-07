@@ -1,8 +1,9 @@
 use super::*;
 
 #[test]
-fn power_db_uses_explicit_reference_codes() {
-    assert_eq!(phy_tx_power_db(100, [90, 110], 4), 40);
+fn power_db_uses_explicit_reference_codes_and_the_offset_360() {
+    // 36 from the codes, plus the offset `phy_param[14..15]`.
+    assert_eq!(phy_tx_power_db(100, [90, 110]), 396);
 }
 
 #[test]

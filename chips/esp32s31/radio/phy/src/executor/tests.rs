@@ -30,7 +30,7 @@ impl PhyRegisterPort for StopAfterFirstMmio {
 
     fn rx_gain(
         &mut self,
-        _parameters: &crate::rx::gain::PhyRxGainInitParameters,
+        _parameters: crate::rx::gain::PhyRxGainInitParameters,
         _tables: &mut crate::rx::gain_calibration::PhyRxGainTables,
         _record: &mut crate::record::PhyRecord,
     ) -> Result<crate::rx::gain::PhyRxGainInitOutcome, crate::fault::PhyFault> {
@@ -59,7 +59,7 @@ impl PhyRegisterPort for StopAfterFirstMmio {
 #[test]
 fn executor_awaits_only_lowered_identity_bound_operations() {
     let mut transition = PhyRegisterTransition::with_production_config();
-    let mut state = crate::state::PhyState::new(crate::state::PhyConfig::esp32s31_default());
+    let mut state = crate::state::PhyState::new(crate::state::PhyConfig::production());
     let mut port = StopAfterFirstMmio { calls: 0 };
 
     assert_eq!(
@@ -114,7 +114,6 @@ fn skipped_calibration_executor_never_calls_the_hardware_port() {
         calibration_tracking_threshold: None,
         diagnostics: crate::tracking::parameters::PhyTrackingDiagnostics::Enabled,
         calibration_tracking_enabled: true,
-        relaxed_power_tracking_threshold: false,
     };
     let mut outer = crate::tracking::parameters::PhyParamTrackingTransition::new(policy);
     outer
@@ -192,7 +191,6 @@ fn outer_executor_runs_only_the_critical_section_of_an_inhibited_pass() {
         calibration_tracking_threshold: None,
         diagnostics: crate::tracking::parameters::PhyTrackingDiagnostics::Enabled,
         calibration_tracking_enabled: true,
-        relaxed_power_tracking_threshold: false,
     };
     let mut pending = crate::tracking::parameters::PhyParamTrackingTransition::new(policy);
     let mut state = crate::PhyState::new(crate::PhyConfig::production());
@@ -232,7 +230,6 @@ fn cancelling_tracking_while_waiting_leaves_the_pass_unfinished() {
         calibration_tracking_threshold: None,
         diagnostics: crate::tracking::parameters::PhyTrackingDiagnostics::Enabled,
         calibration_tracking_enabled: true,
-        relaxed_power_tracking_threshold: false,
     };
     let mut pending = crate::tracking::parameters::PhyParamTrackingTransition::new(policy);
     let mut state = crate::PhyState::new(crate::PhyConfig::production());
@@ -273,7 +270,6 @@ fn outer_executor_error_leaves_the_pass_where_it_failed() {
         calibration_tracking_threshold: None,
         diagnostics: crate::tracking::parameters::PhyTrackingDiagnostics::Enabled,
         calibration_tracking_enabled: true,
-        relaxed_power_tracking_threshold: false,
     };
     let mut pending = crate::tracking::parameters::PhyParamTrackingTransition::new(policy);
     let mut state = crate::PhyState::new(crate::PhyConfig::production());

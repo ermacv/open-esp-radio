@@ -1,4 +1,3 @@
-use oer_chips_esp32s31_hal::types::FrequencyRegisterMode;
 use oer_chips_esp32s31_hal::types::PhyBbpllCalibration;
 
 use super::{
@@ -229,11 +228,7 @@ fn rf_init_prefix_emits_each_procedure_once_in_vendor_order() {
         .unwrap();
     // The crystal duty is one action with the captured parameters, and
     // its outcome goes on with the prefix.
-    let parameters = XtalDutyCalibrationParameters {
-        restore_duty: 0,
-        rf_frequency_offset_base: 0x31,
-        pbus_rx_path_value: 0x42,
-    };
+    let parameters = XtalDutyCalibrationParameters { restore_duty: 0 };
     transition
         .advance(PhyRfInitPrefixCompletion::XtalDutyParametersCaptured(
             parameters,
@@ -267,9 +262,7 @@ fn rf_init_prefix_emits_each_procedure_once_in_vendor_order() {
     transition
         .advance(PhyRfInitPrefixCompletion::ChannelFrequencyControlCaptured(
             PhyChannelFrequencyInitControl {
-                frequency_register_mode: FrequencyRegisterMode::Default,
                 frequency_table_initialized: true,
-                front_end_parameter_bit: false,
             },
         ))
         .unwrap();
@@ -335,11 +328,7 @@ fn rf_init_prefix_ends_at_a_procedures_fault() {
 fn rf_init_prefix_ends_at_the_crystal_duty_s_fault() {
     let fault = PhyFault::EstimatorReady;
     let mut transition = PhyRfInitPrefixTransition::new();
-    let parameters = XtalDutyCalibrationParameters {
-        restore_duty: 0,
-        rf_frequency_offset_base: 0x31,
-        pbus_rx_path_value: 0x42,
-    };
+    let parameters = XtalDutyCalibrationParameters { restore_duty: 0 };
     transition.step = PhyRfInitPrefixStep::XtalDuty {
         xtal_parameters: parameters,
         parameter: PhyRfInitParameterSnapshot::new(
@@ -363,9 +352,7 @@ fn rf_init_prefix_ends_at_the_crystal_duty_s_fault() {
     assert_eq!(
         transition.advance(PhyRfInitPrefixCompletion::ChannelFrequencyControlCaptured(
             PhyChannelFrequencyInitControl {
-                frequency_register_mode: FrequencyRegisterMode::Default,
                 frequency_table_initialized: true,
-                front_end_parameter_bit: false,
             },
         )),
         Err(PhyRfInitPrefixTransitionError::AlreadyComplete)

@@ -101,7 +101,7 @@ fn power_yields_between_atoms_keeps_force_settles_and_commits_after_bbpll_off() 
         let mut io = Io::default();
         let atoms = io.atoms.clone();
         let mut state = state(60);
-        let before = state.tx_power_tracking_parameters(false);
+        let before = state.tx_power_tracking_parameters();
         let gain_base = child(&mut state).parts().0.decision().gain_base;
         let expected = expected_records(&state, gain_base);
         let (waker, wakes) = context();
@@ -150,7 +150,7 @@ fn power_yields_between_atoms_keeps_force_settles_and_commits_after_bbpll_off() 
             (38, 37, 0, 33)
         );
         assert_eq!(clock.next_deadline(), None, "Runnable uses the waker only");
-        assert_ne!(state.tx_power_tracking_parameters(false), before);
+        assert_ne!(state.tx_power_tracking_parameters(), before);
         assert_eq!(
             io.power_gain_entries, expected,
             "every complete encoded record in order, including index wrapping"
@@ -195,7 +195,7 @@ fn failure_or_drop_after_publication_never_commits_the_power_reference() {
                 ..Io::default()
             };
             let mut state = state(60);
-            let before = state.tx_power_tracking_parameters(false);
+            let before = state.tx_power_tracking_parameters();
             let (waker, _) = context();
             let mut cx = Context::from_waker(&waker);
             {
@@ -216,7 +216,7 @@ fn failure_or_drop_after_publication_never_commits_the_power_reference() {
                     }
                 }
             }
-            assert_eq!(state.tx_power_tracking_parameters(false), before);
+            assert_eq!(state.tx_power_tracking_parameters(), before);
         }
     }
 }
@@ -266,9 +266,7 @@ fn expected_records(
     const fn packed_halfword(words: &[u32], index: usize) -> u16 {
         (words[index >> 1] >> ((index & 1) * 16)) as u16
     }
-    let image = state
-        .wifi_tracking_gain_image(state.current_wifi_channel(), gain_base)
-        .unwrap();
+    let image = state.wifi_tracking_gain_image(state.current_wifi_channel(), gain_base);
     (0..32)
         .map(|i| {
             let gain_64 = packed_halfword(&image.output_64, i);
@@ -309,7 +307,7 @@ fn failure_or_drop_between_gain_records_never_commits() {
                     ..Default::default()
                 };
                 let mut state = state(60);
-                let before = state.tx_power_tracking_parameters(false);
+                let before = state.tx_power_tracking_parameters();
                 let (waker, _) = context();
                 let mut cx = Context::from_waker(&waker);
                 {
@@ -333,7 +331,7 @@ fn failure_or_drop_between_gain_records_never_commits() {
                     }
                 }
                 assert_eq!(io.power_gain_entries.len(), position);
-                assert_eq!(state.tx_power_tracking_parameters(false), before);
+                assert_eq!(state.tx_power_tracking_parameters(), before);
             }
         }
     }

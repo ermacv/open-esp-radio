@@ -44,17 +44,12 @@ const fn sample_of_signal(signal: u16) -> u16 {
     signal + 39
 }
 
-/// The power offset of every request here: with [`REFERENCE_CODES`] the
-/// samples reach the powers about the search's target 0x40.
-const POWER_OFFSET: i16 = 0x100;
-
-/// A SAR sample whose power, with [`REFERENCE_CODES`] and
-/// [`POWER_OFFSET`], is `power`: the vendor's `phy_tx_power_db` read back.
+/// A SAR sample whose power, with [`REFERENCE_CODES`] and the offset
+/// 360, is `power`: the vendor's `phy_tx_power_db` read back.
 fn at_power(power: i16) -> u16 {
     (0..0x1000)
         .find(|&sample| {
-            crate::tx::calibration::phy_tx_power_db(sample, REFERENCE_CODES, POWER_OFFSET) >> 2
-                == power
+            crate::tx::calibration::phy_tx_power_db(sample, REFERENCE_CODES) >> 2 == power
         })
         .expect("a sample of that power")
 }
@@ -206,7 +201,8 @@ const LOOPBACK_GAIN: [(Selector, PbusPath, u16); 7] = [
     (RftxA, First, 0x83),
     (RftxB, First, 0x1df),
     (Rfrx, First, 0),
-    (Rfrx, Second, 0x21),
+    // `phy_param[2]`.
+    (Rfrx, Second, 0xbf),
     (Bb, First, 0x1f9),
     (Bb, Second, 0),
 ];
@@ -256,7 +252,7 @@ fn vendor_calibration<A: Answers>(
             vendor_average(counter, hardware, 2, ReadyPoll::Tone, false).is_some()
         })
         && vendor_cover(counter, hardware, measured.cover, true, measured.written);
-    vendor_exit(counter, hardware, ENVIRONMENT);
+    vendor_exit(counter, hardware);
     write_back_txiq_tone_control(hardware, word);
     if variant == Loopback {
         let _ended = vendor_loopback(counter, hardware, PhyClockPair::Disabled);
@@ -278,7 +274,6 @@ fn calibration(variant: PhyTxIqCalibrationVariant) -> PhyTxIqCalibrationRequest 
         environment: ENVIRONMENT,
         attenuation: 0x40,
         selector: 0x80,
-        power_offset: POWER_OFFSET,
         reference_codes: REFERENCE_CODES,
         clear_tone_after_ready: true,
     }
@@ -770,12 +765,10 @@ fn the_exit_s_fault_answers_before_the_loopback_s() {
 fn parameters(initial_attenuation: i8, channel_6_dcode: [u8; 2]) -> PhyTxIqInitParameters {
     PhyTxIqInitParameters {
         already_calibrated: false,
-        crystal_selector: 0,
         capacitance: [0x11, 0x12, 0x13, 0x14, 0x15, 0x16],
         channel_6_dcode,
         initial_attenuation,
         environment: ENVIRONMENT,
-        power_offset: POWER_OFFSET,
         reference_codes: REFERENCE_CODES,
         clear_tone_after_ready: true,
     }
@@ -883,7 +876,6 @@ fn vendor_root<A: Answers>(
         counter,
         hardware,
         crate::analog::rfpll::RfpllFrequencyRequest {
-            crystal_selector: 0,
             frequency_code: 0x985,
             offset: 0,
         },

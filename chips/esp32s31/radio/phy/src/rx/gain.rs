@@ -181,7 +181,7 @@ pub(crate) fn rx_gain<
 >(
     counter: &K,
     registers: &mut R,
-    parameters: &PhyRxGainInitParameters,
+    parameters: PhyRxGainInitParameters,
     tables: &mut PhyRxGainTables,
     record: &mut PhyRecord,
     observe: O,
@@ -242,7 +242,7 @@ fn rx_gain_phases<
 >(
     counter: &K,
     registers: &mut R,
-    parameters: &PhyRxGainInitParameters,
+    parameters: PhyRxGainInitParameters,
     tables: &mut PhyRxGainTables,
     record: &mut PhyRecord,
     phases: &mut Phases<O>,
@@ -310,12 +310,7 @@ fn calibrate<
         quality: PhyRxGainDcQuality::EMPTY,
     };
     for bank in [PhyRxGainDcBank::Shared, PhyRxGainDcBank::Wifi] {
-        let level = CalibrationBank::<D, K, R>::new(
-            counter,
-            &mut *registers,
-            &mut *record,
-            dc.pbus_rx_path_value,
-        );
+        let level = CalibrationBank::<D, K, R>::new(counter, &mut *registers, &mut *record);
         within(level, |level| {
             let (registers, record) = level.parts();
             match bank {
@@ -378,7 +373,6 @@ impl<K: SettleCounter + WaitTally + ?Sized, O: FnMut(Operation, Event)> Search<'
         fine_dc: &mut [[u16; 2]; FINE_CODES],
     ) -> Result<(), PhyFault> {
         use crate::analog::pbus::force;
-        let pbus_rx_path_value = self.dc.pbus_rx_path_value;
         let mut position = Some(Ordinal::<N>::FIRST);
         while let Some(gain) = position {
             let index = gain.get();
@@ -399,9 +393,9 @@ impl<K: SettleCounter + WaitTally + ?Sized, O: FnMut(Operation, Event)> Search<'
                     PbusPoint::new(Selector::DcoB, PbusPath::Second),
                     baseband[1],
                 ),
-                set_rx_gain_transaction(encoded, pbus_rx_path_value, 0),
-                set_rx_gain_transaction(encoded, pbus_rx_path_value, 1),
-                set_rx_gain_transaction(encoded, pbus_rx_path_value, 2),
+                set_rx_gain_transaction(encoded, 0),
+                set_rx_gain_transaction(encoded, 1),
+                set_rx_gain_transaction(encoded, 2),
             ]
             .into_iter();
             for command in &mut commands {
@@ -411,7 +405,7 @@ impl<K: SettleCounter + WaitTally + ?Sized, O: FnMut(Operation, Event)> Search<'
                 force(
                     self.counter,
                     registers,
-                    shared_mixer_dgain_transaction(index, pbus_rx_path_value),
+                    shared_mixer_dgain_transaction(index),
                     record,
                     SITE,
                 )?;
@@ -645,13 +639,7 @@ fn publish<D: PhyShortDelay, K: SettleCounter + WaitTally + ?Sized, R: SharedPhy
     within(level, |level| {
         let registers = level.registers();
         for index in 0..RX_ON_COUNT {
-            crate::analog::pbus::force(
-                counter,
-                registers,
-                rx_on(index, memory.parameter_002),
-                record,
-                SITE,
-            )?;
+            crate::analog::pbus::force(counter, registers, rx_on(index), record, SITE)?;
         }
         pbus::configure_rx_clock(registers, PhyClockPair::Enabled);
         pbus::configure_tx_clock(registers, PhyClockPair::Enabled);
@@ -670,13 +658,7 @@ fn publish<D: PhyShortDelay, K: SettleCounter + WaitTally + ?Sized, R: SharedPhy
         pbus::configure_rx_clock(registers, PhyClockPair::Disabled);
         pbus::configure_tx_clock(registers, PhyClockPair::Disabled);
         for index in 0..RX_ON_COUNT {
-            crate::analog::pbus::force(
-                counter,
-                registers,
-                rx_on(index, memory.parameter_002),
-                record,
-                SITE,
-            )?;
+            crate::analog::pbus::force(counter, registers, rx_on(index), record, SITE)?;
         }
         Ok(())
     })
@@ -730,24 +712,17 @@ pub(crate) struct CalibrationBank<
     counter: &'a K,
     registers: &'a mut R,
     record: &'a mut PhyRecord,
-    pbus_rx_path_value: u8,
     delay: PhantomData<fn() -> D>,
 }
 
 impl<'a, D: PhyShortDelay, K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext>
     CalibrationBank<'a, D, K, R>
 {
-    pub(crate) fn new(
-        counter: &'a K,
-        registers: &'a mut R,
-        record: &'a mut PhyRecord,
-        pbus_rx_path_value: u8,
-    ) -> Self {
+    pub(crate) fn new(counter: &'a K, registers: &'a mut R, record: &'a mut PhyRecord) -> Self {
         Self {
             counter,
             registers,
             record,
-            pbus_rx_path_value,
             delay: PhantomData,
         }
     }
@@ -780,7 +755,7 @@ impl<D: PhyShortDelay, K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContex
             crate::analog::pbus::force(
                 self.counter,
                 self.registers,
-                rx_on(index, self.pbus_rx_path_value),
+                rx_on(index),
                 self.record,
                 SITE,
             )?;

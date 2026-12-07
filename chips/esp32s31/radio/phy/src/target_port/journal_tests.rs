@@ -93,7 +93,7 @@ fn close_and_wake<A: Answers>(log: &mut JournalLog<A, Mark>) -> Outcomes {
     let memories = RadioMemories::new(log, 0);
     let log = &*log;
     let timer = Marking::new(log);
-    let mut state = PhyState::new(PhyConfig::esp32s31_default());
+    let mut state = PhyState::new(PhyConfig::production());
     with_hardware(log, memories, |hardware| {
         let closed = radio_lifecycle::observe_temperature_with_hal(&timer, hardware, &mut state)
             .map_err(|failure| match failure {
@@ -117,7 +117,7 @@ fn wake<A: Answers>(log: &mut JournalLog<A, Mark>) {
     let memories = RadioMemories::new(log, 0);
     let log = &*log;
     let timer = Marking::new(log);
-    let mut state = PhyState::new(PhyConfig::esp32s31_default());
+    let mut state = PhyState::new(PhyConfig::production());
     let woken = with_hardware(log, memories, |hardware| {
         run(radio_lifecycle::execute_rf_wake_with_hal::<RomShortDelay>(
             &timer, hardware, &mut state,
@@ -252,7 +252,7 @@ fn the_close_observes_the_temperature_through_its_procedure() {
     let difference = compare_runs(
         ready_at_once,
         |log| {
-            let mut state = PhyState::new(PhyConfig::esp32s31_default());
+            let mut state = PhyState::new(PhyConfig::production());
             let observed = on(log, |timer, hardware| {
                 radio_lifecycle::observe_temperature_with_hal(timer, hardware, &mut state)
             });
@@ -437,7 +437,7 @@ fn the_wake_s_master_reset_takes_host_0_then_host_1() {
 fn the_wake_restores_the_state_s_channel() {
     let mut log = JournalLog::marked(ready_at_once());
     wake(&mut log);
-    let channel = PhyState::new(PhyConfig::esp32s31_default()).current_wifi_channel();
+    let channel = PhyState::new(PhyConfig::production()).current_wifi_channel();
     assert_eq!(
         log.answers().fe.frequency.channel_index(),
         Some(crate::analog::frequency::phy_frequency_channel_index(
@@ -449,7 +449,7 @@ fn the_wake_restores_the_state_s_channel() {
 /// Today's wake alone over `devices`, its result.
 fn woken(devices: Devices) -> Result<(), super::PhyTargetPortError> {
     let mut log = JournalLog::marked(devices);
-    let mut state = PhyState::new(PhyConfig::esp32s31_default());
+    let mut state = PhyState::new(PhyConfig::production());
     on(&mut log, |timer, hardware| {
         run(radio_lifecycle::execute_rf_wake_with_hal::<RomShortDelay>(
             timer, hardware, &mut state,
@@ -527,7 +527,7 @@ fn the_wake_ends_at_its_second_i2c_stage_s_refused_wait() {
         ),
         FrequencyReadiness::After(0),
     ));
-    let mut state = PhyState::new(PhyConfig::esp32s31_default());
+    let mut state = PhyState::new(PhyConfig::production());
     let memories = RadioMemories::new(&mut log, 0);
     let log = &log;
     let timer = AtEnd(Marking::new(log));

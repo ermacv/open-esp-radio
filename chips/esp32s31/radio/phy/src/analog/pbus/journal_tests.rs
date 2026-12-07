@@ -426,28 +426,22 @@ const GROUPS: [(u8, u8, u8); 12] = [
     (11, 59, 59),
 ];
 
-/// The table's programming with `parameters` over fresh models: its
-/// journal, the table memory's model after it.
-fn table(parameters: super::memory::PhyPbusMemoryParameters) -> JournalLog<Devices> {
+/// The table's programming over fresh models: its journal, the table
+/// memory's model after it.
+fn table() -> JournalLog<Devices> {
     let mut log = JournalLog::new(devices(
         PbusScript::Idle(HostIdle::AtFirstRead),
         WifiBaseband::Enabled,
     ));
     timed(&mut log, |_, hardware| {
-        super::memory::pbus_memory(hardware, parameters);
+        super::memory::pbus_memory(hardware);
     });
     log
 }
 
-const NO_PARAMETERS: super::memory::PhyPbusMemoryParameters =
-    super::memory::PhyPbusMemoryParameters {
-        parameter_002: 0,
-        parameter_014: 0,
-    };
-
 #[test]
 fn the_table_stores_sixty_entries_in_the_rom_s_twelve_groups() {
-    let log = table(NO_PARAMETERS);
+    let log = table();
     let devices = log.answers();
     // Entries 0 to 59 stored, no other.
     for (index, entry) in devices.fe.pbus_table.entries().iter().enumerate() {
@@ -465,14 +459,10 @@ fn the_table_programs_its_sixty_entries_by_index_each_group_s_boundary_at_its_fi
     use oer_chips_esp32s31_hal::radio::phy::memory::{
         PbusMemoryCommand, program_pbus_memory_entry,
     };
-    let parameters = super::memory::PhyPbusMemoryParameters {
-        parameter_002: 0x5a,
-        parameter_014: 0xa5,
-    };
     // The data words as the table's memory holds them after the procedure:
     // their content is the parameters' test's; here they only fill the
     // expectation's entries.
-    let stored = table(parameters).answers().fe.pbus_table.entries();
+    let stored = table().answers().fe.pbus_table.entries();
     let difference = compare_runs(
         || {
             devices(
@@ -482,7 +472,7 @@ fn the_table_programs_its_sixty_entries_by_index_each_group_s_boundary_at_its_fi
         },
         |log| {
             marked(log, |_, _, hardware| {
-                super::memory::pbus_memory(hardware, parameters);
+                super::memory::pbus_memory(hardware);
             });
         },
         |log| {
@@ -510,51 +500,23 @@ fn the_table_programs_its_sixty_entries_by_index_each_group_s_boundary_at_its_fi
 }
 
 #[test]
-fn each_parameter_changes_its_own_words_and_no_other() {
-    let words = |parameters| -> Vec<Option<u32>> {
-        table(parameters).answers().fe.pbus_table.entries().to_vec()
-    };
-    let base = words(NO_PARAMETERS);
+fn the_parameter_words_hold_the_two_phy_param_bytes() {
+    let log = table();
+    let devices = log.answers();
+    let entries = devices.fe.pbus_table.entries();
     // Each group's first entry, as the table's memory holds its groups.
-    let firsts: Vec<usize> = table(NO_PARAMETERS)
-        .answers()
+    let firsts: Vec<usize> = devices
         .fe
         .pbus_table
         .groups()
         .iter()
         .map(|&(first, _)| usize::from(first))
         .collect();
-    // SOURCE: ROM_REV0_PHY_SET_PBUS_MEM: the first parameter is the first
-    // word of groups 0 and 6, the second the third word of group 8.
-    let first_parameter_words = [firsts[0], firsts[6]];
-    let second_parameter_words = [firsts[8] + 2];
-    let changed = |other: &[Option<u32>]| -> Vec<usize> {
-        (0..base.len()).filter(|&n| base[n] != other[n]).collect()
-    };
-    for parameter in 1..=u8::MAX {
-        let first = words(super::memory::PhyPbusMemoryParameters {
-            parameter_002: parameter,
-            ..NO_PARAMETERS
-        });
-        assert_eq!(changed(&first), first_parameter_words, "{parameter}");
-        let second = words(super::memory::PhyPbusMemoryParameters {
-            parameter_014: parameter,
-            ..NO_PARAMETERS
-        });
-        assert_eq!(changed(&second), second_parameter_words, "{parameter}");
-    }
-    // Different values give different words.
-    let mut seen: Vec<_> = (0..=u8::MAX)
-        .map(|parameter| {
-            words(super::memory::PhyPbusMemoryParameters {
-                parameter_002: parameter,
-                parameter_014: parameter,
-            })
-        })
-        .collect();
-    seen.sort();
-    seen.dedup();
-    assert_eq!(seen.len(), 256);
+    // SOURCE: ROM_REV0_PHY_SET_PBUS_MEM: `phy_param[2]` (0xbf) is the first
+    // word of groups 0 and 6, `phy_param[20]` (1) the third word of group 8.
+    assert_eq!(entries[firsts[0]], Some(0x0009_7fff));
+    assert_eq!(entries[firsts[6]], Some(0x0009_7fff));
+    assert_eq!(entries[firsts[8] + 2], Some(0x0480_11ff));
 }
 
 #[test]

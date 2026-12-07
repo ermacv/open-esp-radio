@@ -47,11 +47,9 @@ const WIFI_TX_GAIN_TABLE_HIGH: [u16; 18] = [
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyChipChannelParameters {
     pub frequency_offset: i16,
-    pub crystal_selector: u8,
     /// The qualified basic AP/STA profile requires this vendor option to be
     /// disabled. Channel 14 is rejected independently.
     pub channel_14_mic_enabled: bool,
-    pub tx_gain_skip_publication: bool,
     pub tx_gain_seed: [u32; 6],
     pub tx_gain_config: u16,
     pub tx_gain_curve: [u8; 6],
@@ -233,7 +231,6 @@ pub enum PhyChipChannelAction {
     Temperature,
     StartFrequencySwitch {
         frequency_index: u8,
-        crystal_selector: u8,
     },
     DelayMicros {
         phase: PhyChipChannelDelay,
@@ -284,7 +281,6 @@ pub enum PhyChipChannelCompletion {
     Temperature(Result<PhyTemperatureOutcome, crate::fault::PhyFault>),
     FrequencySwitchStarted {
         frequency_index: u8,
-        crystal_selector: u8,
     },
     DelayElapsed {
         phase: PhyChipChannelDelay,
@@ -533,7 +529,6 @@ impl PhyChipChannelTransition {
         match step {
             Tuning::StartFrequencySwitch => PhyChipChannelAction::StartFrequencySwitch {
                 frequency_index: self.frequency_index(),
-                crystal_selector: self.request.parameters.crystal_selector,
             },
             Tuning::FrequencyStartDelay => PhyChipChannelAction::DelayMicros {
                 phase: PhyChipChannelDelay::FrequencyStartPulse,
@@ -617,15 +612,8 @@ impl PhyChipChannelTransition {
         Ok(match (step, completion) {
             (
                 Tuning::StartFrequencySwitch,
-                PhyChipChannelCompletion::FrequencySwitchStarted {
-                    frequency_index,
-                    crystal_selector,
-                },
-            ) if frequency_index == self.frequency_index()
-                && crystal_selector == self.request.parameters.crystal_selector =>
-            {
-                tuned(Tuning::FrequencyStartDelay)
-            }
+                PhyChipChannelCompletion::FrequencySwitchStarted { frequency_index },
+            ) if frequency_index == self.frequency_index() => tuned(Tuning::FrequencyStartDelay),
             (
                 Tuning::FrequencyStartDelay,
                 PhyChipChannelCompletion::DelayElapsed {
@@ -707,11 +695,7 @@ impl PhyChipChannelTransition {
             ) if request == self.tx_gain_request() => {
                 image.seed = self.request.parameters.tx_gain_seed;
                 image.config = self.request.parameters.tx_gain_config;
-                if self.request.parameters.tx_gain_skip_publication {
-                    tuned(Tuning::CaptureTxCap)
-                } else {
-                    tuned(Tuning::PublishTxGain(image))
-                }
+                tuned(Tuning::PublishTxGain(image))
             }
             // `phy_wifi_set_tx_gain_new` brackets its publication with a
             // pair nested inside this root's pair.
@@ -834,34 +818,17 @@ pub enum PhyChipChannelBindingError {
 /// The actions this binding admits.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum PhyChipChannelMmioAction {
-    SetAgc {
-        enabled: bool,
-    },
-    SetBbpllCalibration {
-        calibration: PhyBbpllCalibration,
-    },
-    StartFrequencySwitch {
-        frequency_index: u8,
-        crystal_selector: u8,
-    },
+    SetAgc { enabled: bool },
+    SetBbpllCalibration { calibration: PhyBbpllCalibration },
+    StartFrequencySwitch { frequency_index: u8 },
     ClearFrequencySwitch,
-    AwaitFrequencyReadyEdge {
-        samples: u32,
-    },
-    ConfigureNrx {
-        frequency_mhz: u16,
-    },
-    ConfigureBssCbw {
-        cbw: u8,
-    },
+    AwaitFrequencyReadyEdge { samples: u32 },
+    ConfigureNrx { frequency_mhz: u16 },
+    ConfigureBssCbw { cbw: u8 },
     ConfigureRxCompensation,
     PublishTxGain(PhyWifiTxGainImage),
-    PublishTxCapCommandMemory {
-        value: u8,
-    },
-    ConfigureChannelCbw {
-        cbw: u8,
-    },
+    PublishTxCapCommandMemory { value: u8 },
+    ConfigureChannelCbw { cbw: u8 },
     ClearDcMemory,
 }
 
@@ -886,13 +853,9 @@ impl PhyChipChannelMmioBinding {
             PhyChipChannelAction::SetBbpllCalibration { calibration } => {
                 PhyChipChannelMmioAction::SetBbpllCalibration { calibration }
             }
-            PhyChipChannelAction::StartFrequencySwitch {
-                frequency_index,
-                crystal_selector,
-            } => PhyChipChannelMmioAction::StartFrequencySwitch {
-                frequency_index,
-                crystal_selector,
-            },
+            PhyChipChannelAction::StartFrequencySwitch { frequency_index } => {
+                PhyChipChannelMmioAction::StartFrequencySwitch { frequency_index }
+            }
             PhyChipChannelAction::ClearFrequencySwitch => {
                 PhyChipChannelMmioAction::ClearFrequencySwitch
             }
@@ -929,13 +892,9 @@ impl PhyChipChannelMmioBinding {
             PhyChipChannelMmioAction::SetBbpllCalibration { calibration } => {
                 PhyChipChannelAction::SetBbpllCalibration { calibration }
             }
-            PhyChipChannelMmioAction::StartFrequencySwitch {
-                frequency_index,
-                crystal_selector,
-            } => PhyChipChannelAction::StartFrequencySwitch {
-                frequency_index,
-                crystal_selector,
-            },
+            PhyChipChannelMmioAction::StartFrequencySwitch { frequency_index } => {
+                PhyChipChannelAction::StartFrequencySwitch { frequency_index }
+            }
             PhyChipChannelMmioAction::ClearFrequencySwitch => {
                 PhyChipChannelAction::ClearFrequencySwitch
             }
@@ -979,15 +938,9 @@ impl PhyChipChannelMmioBinding {
                 channel.set_bbpll_calibration(calibration);
                 PhyChipChannelCompletion::BbpllCalibrationSet { calibration }
             }
-            PhyChipChannelMmioAction::StartFrequencySwitch {
-                frequency_index,
-                crystal_selector,
-            } => {
+            PhyChipChannelMmioAction::StartFrequencySwitch { frequency_index } => {
                 channel.start_frequency_switch(frequency_index);
-                PhyChipChannelCompletion::FrequencySwitchStarted {
-                    frequency_index,
-                    crystal_selector,
-                }
+                PhyChipChannelCompletion::FrequencySwitchStarted { frequency_index }
             }
             PhyChipChannelMmioAction::ClearFrequencySwitch => {
                 channel.clear_frequency_switch();
@@ -1046,18 +999,12 @@ impl PhyChipChannelMmioBinding {
                 );
                 PhyChipChannelCompletion::BbpllCalibrationSet { calibration }
             }
-            PhyChipChannelMmioAction::StartFrequencySwitch {
-                frequency_index,
-                crystal_selector,
-            } => {
+            PhyChipChannelMmioAction::StartFrequencySwitch { frequency_index } => {
                 oer_chips_esp32s31_hal::radio::phy::frequency::start_channel_switch(
                     registers,
                     frequency_index,
                 );
-                PhyChipChannelCompletion::FrequencySwitchStarted {
-                    frequency_index,
-                    crystal_selector,
-                }
+                PhyChipChannelCompletion::FrequencySwitchStarted { frequency_index }
             }
             PhyChipChannelMmioAction::ClearFrequencySwitch => {
                 oer_chips_esp32s31_hal::radio::phy::frequency::clear_channel_switch(registers);

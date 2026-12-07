@@ -89,10 +89,10 @@ fn the_rx_saturation_step_takes_its_completion() {
     ] {
         let mut state = crate::state::PhyState::default();
         let mut parent = super::PhyBbInitTransition::new();
-        parent.step = super::PhyBbInitStep::RxSaturation(0x42);
+        parent.step = super::PhyBbInitStep::RxSaturation;
         assert_eq!(
             parent.step_local(&mut state).expect("pending saturation"),
-            super::PhyBbInitLocalStep::External(super::PhyBbInitAction::RxSaturation(0x42))
+            super::PhyBbInitLocalStep::External(super::PhyBbInitAction::RxSaturation)
         );
         parent
             .advance_external(&mut state, super::PhyBbInitCompletion::RxSaturation(result))
@@ -141,10 +141,7 @@ fn rx_gain_memory_entry_uses_only_copied_owner_state() {
         wifi_fine_dc: [[11, 22]; crate::rx::gain_calibration::FINE_CODES],
         shared_index_dc: [[0; 2]; 11],
     };
-    let parameters = PhyRxGainMemoryParameters {
-        parameter_002: 0xbf,
-        wifi_auxiliary: 5,
-    };
+    let parameters = PhyRxGainMemoryParameters { wifi_auxiliary: 5 };
     let table = generate_phy_rx_gain_table(PhyRxGainBank::Wifi);
     assert_eq!(
         phy_generated_rx_gain_memory_entry(
@@ -258,7 +255,6 @@ fn finite_baseband_mmio_binding_preserves_dynamic_identity() {
         PhyBbMmioAction::UpdateAgcRegisters,
         PhyBbMmioAction::UpdatePostInitRegisters,
         PhyBbMmioAction::EnableAgc,
-        PhyBbMmioAction::SetWifiEnabled { enabled: false },
         PhyBbMmioAction::ConfigureTxPowerTracking {
             tracking: PhyTxPowerTracking::Enabled,
         },
@@ -277,7 +273,6 @@ fn finite_baseband_mmio_binding_preserves_dynamic_identity() {
         },
         PhyBbMmioAction::ConfigureRxTable {
             parameters: PhyRxTableInitParameters {
-                parameter_002: 0xa5,
                 parameter_121: 0x4e,
             },
         },
@@ -330,9 +325,7 @@ fn complete_parent_enters_or_skips_the_guarded_calibration_prefix() {
     );
     assert_eq!(
         fresh.step_local(&mut fresh_state).unwrap(),
-        super::PhyBbInitLocalStep::External(super::PhyBbInitAction::TxDc(
-            fresh_state.tx_dc_parameters()
-        ))
+        super::PhyBbInitLocalStep::External(super::PhyBbInitAction::TxDc)
     );
 
     let mut retained_state = crate::state::PhyState::default();
@@ -405,10 +398,8 @@ fn complete_parent_enters_the_recovered_bluetooth_gain_parent() {
 }
 
 #[test]
-fn complete_parent_tail_preserves_conditional_disable_and_tracking_order() {
-    let mut state = crate::state::PhyState::default();
-    state.set_initialization_parameter(1);
-    let mut transition_state = state;
+fn complete_parent_tail_runs_i2c_rate_then_tracking_after_idle() {
+    let mut transition_state = crate::state::PhyState::default();
     let mut transition = super::PhyBbInitTransition::new();
     transition.step = super::PhyBbInitStep::SetIdleMode;
 
@@ -422,13 +413,8 @@ fn complete_parent_tail_preserves_conditional_disable_and_tracking_order() {
     assert_eq!(
         transition.step_local(&mut transition_state).unwrap(),
         super::PhyBbInitLocalStep::External(super::PhyBbInitAction::Mmio(
-            PhyBbMmioAction::SetWifiEnabled { enabled: false }
+            PhyBbMmioAction::ConfigureI2cTxRate
         ))
-    );
-    complete_parent_mmio(
-        &mut transition,
-        &mut transition_state,
-        PhyBbMmioAction::SetWifiEnabled { enabled: false },
     );
     complete_parent_mmio(
         &mut transition,
@@ -547,7 +533,6 @@ fn every_parent_step_produces_the_vendor_s_register_action() {
         fault: crate::fault::PhyFault::TemperatureDac,
     };
     let rx_table = PhyRxTableInitParameters {
-        parameter_002: 0xa5,
         parameter_121: 0x4e,
     };
     let registers = PhyRegisterInitParameters {
@@ -615,10 +600,6 @@ fn every_parent_step_produces_the_vendor_s_register_action() {
         (Step::SetIdleMode, idle),
         (Step::FailureSetIdle(failure), idle),
         (
-            Step::DisableWifi,
-            PhyBbMmioAction::SetWifiEnabled { enabled: false },
-        ),
-        (
             Step::ConfigureI2cTxRate,
             PhyBbMmioAction::ConfigureI2cTxRate,
         ),
@@ -655,10 +636,7 @@ fn each_entry_takes_the_fine_pair_of_its_population() {
         wifi_fine_dc: fine,
         shared_index_dc: [[3, 4]; 11],
     };
-    let parameters = PhyRxGainMemoryParameters {
-        parameter_002: 0xbf,
-        wifi_auxiliary: 5,
-    };
+    let parameters = PhyRxGainMemoryParameters { wifi_auxiliary: 5 };
     let mut populations = [0_usize; 7];
     for bank in [PhyRxGainBank::Wifi, PhyRxGainBank::Shared] {
         let table = generate_phy_rx_gain_table(bank);

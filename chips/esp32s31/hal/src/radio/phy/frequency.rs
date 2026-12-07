@@ -110,14 +110,8 @@ pub fn set_hardware_control(
 }
 
 /// Apply complete rev0 ROM `phy_freq_reg_init(2, 4)`.
-pub fn initialize_registers(
-    registers: &mut impl SharedPhyAccess,
-    mode: ops::FrequencyRegisterMode,
-) {
-    ops::initialize_registers(
-        &mut phy_blocks_mut(registers).phy_frequency_channel_oracle,
-        mode,
-    );
+pub fn initialize_registers(registers: &mut impl SharedPhyAccess) {
+    ops::initialize_registers(&mut phy_blocks_mut(registers).phy_frequency_channel_oracle);
 }
 
 /// Apply complete rev0 ROM `phy_freq_i2c_mem_write`.

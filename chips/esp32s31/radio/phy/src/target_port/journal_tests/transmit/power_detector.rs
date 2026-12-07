@@ -10,8 +10,6 @@ use crate::tx::sar::ReadyPoll;
 fn parameters(already_calibrated: bool, clear: bool) -> PhyPwdetParameters {
     PhyPwdetParameters {
         already_calibrated,
-        pbus_tx_path_value: ENVIRONMENT.pbus_tx_path_value,
-        pbus_rx_path_value: ENVIRONMENT.pbus_rx_path_value,
         dco: ENVIRONMENT.dco,
         clear_tone_after_ready: clear,
         reference_codes: REFERENCE_CODES,
@@ -31,7 +29,7 @@ fn vendor_pwdet<A: Answers>(
 ) {
     if vendor_entry(counter, hardware, ENVIRONMENT) {
         let _ended = vendor_reference_codes(counter, hardware, ReadyPoll::Reference, clear);
-        vendor_exit(counter, hardware, ENVIRONMENT);
+        vendor_exit(counter, hardware);
     } else {
         work_mode(counter, hardware);
     }

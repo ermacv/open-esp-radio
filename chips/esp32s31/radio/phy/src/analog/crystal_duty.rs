@@ -29,18 +29,9 @@ pub struct XtalDutySearchOutcome {
 pub struct XtalDutyCalibrationParameters {
     /// Middle-band duty restored after each measurement pass.
     pub restore_duty: u8,
-    /// `phy_param[0x4f]`, passed to the RFPLL frequency calculation.
-    pub rf_frequency_offset_base: u8,
-    /// Byte two of the parameter image published through the rev0 ROM
-    /// `phy_param_rom` pointer cell at `0x2f07_fc40`.
-    ///
-    /// ROM `phy_pbus_xpd_rx_on` forwards this value to PBus selector zero,
-    /// path two. Its electrical meaning is not yet evidenced, so the name
-    /// deliberately describes the observed use rather than guessing.
-    pub pbus_rx_path_value: u8,
 }
 
-const fn prepare_pbus_transaction(index: u8, pbus_rx_path_value: u8) -> ForceTest {
+const fn prepare_pbus_transaction(index: u8) -> ForceTest {
     match index {
         0 => ForceTest::new(PbusPoint::new(Selector::RftxA, PbusPath::First), 0),
         1 => ForceTest::new(PbusPoint::new(Selector::RftxA, PbusPath::Second), 1),
@@ -48,7 +39,7 @@ const fn prepare_pbus_transaction(index: u8, pbus_rx_path_value: u8) -> ForceTes
         3 => ForceTest::new(PbusPoint::new(Selector::Rfrx, PbusPath::First), 0x40),
         4 => ForceTest::new(
             PbusPoint::new(Selector::Rfrx, PbusPath::Second),
-            pbus_rx_path_value as u16,
+            crate::analog::pbus::RX_PATH as u16,
         ),
         5 => ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::First), 0x189),
         6 => ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::Second), 0xf0),
@@ -181,7 +172,6 @@ pub(crate) fn crystal_duty<
         initial_duty,
         XtalDutyCalibrationParameters {
             restore_duty: low_frequency.best_candidate,
-            ..parameter
         },
         record,
         site,
@@ -215,20 +205,13 @@ fn pass<
         counter,
         registers,
         RfpllFrequencyRequest {
-            crystal_selector: parameter.rf_frequency_offset_base,
             frequency_code: frequency_code.wrapping_sub(5),
             offset: 0,
         },
         record,
         crate::record::WaitSite::CrystalDutyFrequency,
     )?;
-    let prepared = Prepared::<D, K, _>::new(
-        counter,
-        registers,
-        record,
-        site,
-        parameter.pbus_rx_path_value,
-    );
+    let prepared = Prepared::<D, K, _>::new(counter, registers, record, site);
     let search = crate::scope::within(prepared, |level| {
         let (registers, record) = level.parts();
         // The vendor's pass holds the RX DC offset's control cleared around
@@ -374,7 +357,6 @@ pub(crate) struct Prepared<
     registers: &'a mut R,
     record: &'a mut crate::record::PhyRecord,
     site: crate::record::WaitSite,
-    pbus_rx_path_value: u8,
     delay: core::marker::PhantomData<fn() -> D>,
 }
 
@@ -390,14 +372,12 @@ impl<
         registers: &'a mut R,
         record: &'a mut crate::record::PhyRecord,
         site: crate::record::WaitSite,
-        pbus_rx_path_value: u8,
     ) -> Self {
         Self {
             counter,
             registers,
             record,
             site,
-            pbus_rx_path_value,
             delay: core::marker::PhantomData,
         }
     }
@@ -426,7 +406,7 @@ impl<
             crate::analog::pbus::force(
                 self.counter,
                 self.registers,
-                prepare_pbus_transaction(index, self.pbus_rx_path_value),
+                prepare_pbus_transaction(index),
                 self.record,
                 self.site,
             )?;

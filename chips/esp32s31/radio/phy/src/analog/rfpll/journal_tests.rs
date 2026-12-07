@@ -191,7 +191,6 @@ fn idle() -> Devices<AnalogAsWritten> {
 }
 
 const REQUEST: RfpllFrequencyRequest = RfpllFrequencyRequest {
-    crystal_selector: 1,
     frequency_code: 0x985,
     offset: 3,
 };
@@ -775,8 +774,8 @@ const OBSERVATION: u64 = 20;
 
 /// The vendor's direct run of [`REQUEST`] over [`Synthesizer::SHORT`]'s
 /// bytes, as the HAL's operations with literal bytes and the vendor's
-/// delays: the SDM image of 0x985 at crystal 1 and offset 3 is
-/// `[0x05, 0x79, 0xf9, 0x5c]`; the lock is seen at its first read; the
+/// delays: the SDM image of 0x985 at the 40 MHz crystal and offset 3 is
+/// `[0x02, 0xc2, 0x3b, 0x31]`; the lock is seen at its first read; the
 /// calibrated capacitor is 0x1fe; the search samples 0x1fe and 0x1fd down
 /// (two boundaries), 0x1ff up (the next is past nine bits), and programs
 /// 0x1fe, the initial code, none being accepted.
@@ -796,7 +795,7 @@ fn vendor_direct<S: AnalogSpace>(
     counter: &crate::journal_runs::Marking<'_, Devices<S>>,
     hardware: &mut MarkedHardware<'_, '_, S>,
 ) {
-    vendor_direct_frequency(counter, hardware, [0x5c, 0xf9, 0x79, 0x05]);
+    vendor_direct_frequency(counter, hardware, [0x31, 0x3b, 0xc2, 0x02]);
 }
 
 /// The answers' blocks over a marked journal.

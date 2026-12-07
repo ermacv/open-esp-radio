@@ -41,18 +41,12 @@ mod environment {
             |counter, hardware, record| {
                 (
                     enter_tx_calibration(counter, hardware, ENVIRONMENT, record, SITE),
-                    exit_tx_calibration::<RomShortDelay, _>(
-                        counter,
-                        hardware,
-                        ENVIRONMENT,
-                        record,
-                        SITE,
-                    ),
+                    exit_tx_calibration::<RomShortDelay, _>(counter, hardware, record, SITE),
                 )
             },
             |counter, hardware| {
                 assert!(vendor_entry(counter, hardware, ENVIRONMENT));
-                vendor_exit(counter, hardware, ENVIRONMENT);
+                vendor_exit(counter, hardware);
             },
         );
         assert_eq!(result, (Ok(()), None));
@@ -84,20 +78,14 @@ mod environment {
     /// is the first fault, every one at the site.
     #[test]
     fn the_exit_runs_every_write_and_answers_its_first_fault() {
-        let all = work_forces(ENVIRONMENT.pbus_rx_path_value);
+        let all = work_forces();
         for stuck in 0..all.len() {
             let (result, record) = same(
                 || devices(Conversion::After(0), PbusScript::StuckFrom(stuck)),
                 |counter, hardware, record| {
-                    exit_tx_calibration::<RomShortDelay, _>(
-                        counter,
-                        hardware,
-                        ENVIRONMENT,
-                        record,
-                        SITE,
-                    )
+                    exit_tx_calibration::<RomShortDelay, _>(counter, hardware, record, SITE)
                 },
-                |counter, hardware| vendor_exit(counter, hardware, ENVIRONMENT),
+                vendor_exit,
             );
             assert_eq!(result, Some(PhyFault::Pbus), "{stuck}");
             assert_eq!(usize::from(record.count()), all.len() - stuck, "{stuck}");
@@ -118,8 +106,7 @@ mod power_attenuation {
             tone_selector: 0x80,
             initial_attenuation,
             target_power: 0,
-            power_offset: 3,
-            reference_codes: REFERENCE_CODES,
+            reference_codes: LOW_REFERENCE_CODES,
         }
     }
 
@@ -394,11 +381,9 @@ mod tx_cap {
 
     fn parameters(clear_tone_after_ready: bool) -> PhyTxCapParameters {
         PhyTxCapParameters {
-            crystal_selector: 0,
             environment: ENVIRONMENT,
             clear_tone_after_ready,
-            reference_codes: REFERENCE_CODES,
-            power_offset: 3,
+            reference_codes: LOW_REFERENCE_CODES,
             initial_attenuation: 40,
         }
     }
@@ -442,8 +427,7 @@ mod tx_cap {
                             tone_selector: 0x80,
                             initial_attenuation: 40,
                             target_power: 0x28,
-                            power_offset: 3,
-                            reference_codes: REFERENCE_CODES,
+                            reference_codes: LOW_REFERENCE_CODES,
                         },
                         &mut record,
                         WaitSite::TxCap,
@@ -457,7 +441,7 @@ mod tx_cap {
                 }
             }
         }
-        vendor_exit(counter, hardware, ENVIRONMENT);
+        vendor_exit(counter, hardware);
     }
 
     /// The capacitance over `models` against the vendor's: its result and

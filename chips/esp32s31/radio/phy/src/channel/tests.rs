@@ -2,9 +2,7 @@ use super::*;
 
 const PARAMETERS: PhyChipChannelParameters = PhyChipChannelParameters {
     frequency_offset: 0,
-    crystal_selector: 3,
     channel_14_mic_enabled: false,
-    tx_gain_skip_publication: false,
     tx_gain_seed: [1, 2, 3, 4, 5, 6],
     tx_gain_config: 0x1234,
     tx_gain_curve: [7, 8, 9, 10, 11, 12],
@@ -56,13 +54,9 @@ pub(crate) fn direct_completion(
             PhyChipChannelCompletion::BbpllCalibrationSet { calibration }
         }
         PhyChipChannelAction::Temperature => PhyChipChannelCompletion::Temperature(Ok(TEMPERATURE)),
-        PhyChipChannelAction::StartFrequencySwitch {
-            frequency_index,
-            crystal_selector,
-        } => PhyChipChannelCompletion::FrequencySwitchStarted {
-            frequency_index,
-            crystal_selector,
-        },
+        PhyChipChannelAction::StartFrequencySwitch { frequency_index } => {
+            PhyChipChannelCompletion::FrequencySwitchStarted { frequency_index }
+        }
         PhyChipChannelAction::DelayMicros { phase, micros } => {
             PhyChipChannelCompletion::DelayElapsed { phase, micros }
         }

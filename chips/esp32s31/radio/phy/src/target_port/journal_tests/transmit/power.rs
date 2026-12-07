@@ -9,12 +9,12 @@ use oer_chips_esp32s31_hal::peripherals::analog_bus::model::{
 };
 
 /// A SAR sample two of whose measurements a point averages to `level` with
-/// [`REFERENCE_CODES`] and an offset of 3: `phy_rfcal_pwrctrl`'s average of
-/// two `phy_tx_power_db` values, read back.
-fn sample_of_level(level: i16) -> u16 {
+/// `codes` and the offset 360: `phy_rfcal_pwrctrl`'s average of two
+/// `phy_tx_power_db` values, read back.
+fn sample_of_level(level: i16, codes: [i16; 2]) -> u16 {
     (0..0x2000)
         .find(|&sample| {
-            let db = crate::tx::calibration::phy_tx_power_db(sample, REFERENCE_CODES, 3);
+            let db = crate::tx::calibration::phy_tx_power_db(sample, codes);
             (db.wrapping_mul(2).wrapping_add(4) >> 3).max(0) == level
         })
         .expect("a sample of that level")
@@ -35,8 +35,7 @@ mod power_control_point {
             tone_selector: 0x80,
             base_attenuation: base,
             initial_serial_error: serial,
-            power_offset: 3,
-            reference_codes: REFERENCE_CODES,
+            reference_codes: LOW_REFERENCE_CODES,
             clear_tone_after_ready: clear,
         }
     }
@@ -53,7 +52,7 @@ mod power_control_point {
         // Each iteration: two measurements of two conversions.
         let samples: std::vec::Vec<u16> = errors
             .iter()
-            .flat_map(|&error| [sample_of_level(TARGET + error); 4])
+            .flat_map(|&error| [sample_of_level(TARGET + error, LOW_REFERENCE_CODES); 4])
             .collect();
         let samples = Samples::Listed(samples.leak());
         let [kept, cleared] = [false, true].map(|clear| {
@@ -197,18 +196,13 @@ mod tx_power {
     use crate::tx::power::{PhyTxPowerMode, PhyTxPowerOutcome, PhyTxPowerParameters};
 
     const CAPACITANCE: [u8; 6] = [0x10, 0x11, 0x12, 0x13, 0x14, 0x15];
-    const BLUETOOTH: PhyTxPowerMode = PhyTxPowerMode::Bluetooth {
-        tone_selector: 0x40,
-    };
+    const BLUETOOTH: PhyTxPowerMode = PhyTxPowerMode::Bluetooth;
 
     fn parameters(already_calibrated: bool, clear: bool) -> PhyTxPowerParameters {
         PhyTxPowerParameters {
             already_calibrated,
-            crystal_selector: 0,
             environment: ENVIRONMENT,
             capacitance: CAPACITANCE,
-            target_adjustment: 4,
-            power_offset: 3,
             initial_attenuation: 40,
             clear_tone_after_ready: clear,
             reference_codes: REFERENCE_CODES,
@@ -216,17 +210,17 @@ mod tx_power {
     }
 
     /// The models of a run in `mode`: every point's measurement at its
-    /// target (52); in Wi-Fi's graph the reference codes' eight
+    /// target (56, `phy_param` adjusting it by 0); in Wi-Fi's graph the reference codes' eight
     /// conversions before them, measured at [`REFERENCE_CODES`].
     fn models(mode: PhyTxPowerMode, ready: Conversion, pbus: PbusScript) -> Devices {
-        let level = sample_of_level(52);
+        let level = sample_of_level(56, REFERENCE_CODES);
         let samples: std::vec::Vec<u16> = match mode {
             PhyTxPowerMode::Wifi => REFERENCE_CODES
                 .iter()
                 .flat_map(|&code| [u16::try_from(code).expect("a code"); 4])
                 .chain([level])
                 .collect(),
-            PhyTxPowerMode::Bluetooth { .. } => std::vec![level],
+            PhyTxPowerMode::Bluetooth => std::vec![level],
         };
         sampled(ready, Samples::Listed(samples.leak()), pbus)
     }
@@ -254,11 +248,12 @@ mod tx_power {
             let mut record = PhyRecord::Clean;
             let selector = match mode {
                 PhyTxPowerMode::Wifi => 0x80,
-                PhyTxPowerMode::Bluetooth { .. } => {
+                PhyTxPowerMode::Bluetooth => {
                     if !vendor_byte(counter, hardware, 0xd2) {
                         return;
                     }
-                    0x40
+                    // `phy_param[3]`.
+                    0x20
                 }
             };
             for ((code, byte), attenuation) in [(1, 0xd0), (6, 0xd2), (11, 0xd4)]
@@ -307,9 +302,9 @@ mod tx_power {
                 if vendor_entry(counter, hardware, ENVIRONMENT) {
                     graph(counter, hardware);
                 }
-                vendor_exit(counter, hardware, ENVIRONMENT);
+                vendor_exit(counter, hardware);
             }
-            PhyTxPowerMode::Bluetooth { .. } => graph(counter, hardware),
+            PhyTxPowerMode::Bluetooth => graph(counter, hardware),
         }
     }
 
@@ -393,7 +388,7 @@ mod tx_power {
                     reference_codes: REFERENCE_CODES,
                     power_curve: [12, 14, 14],
                     point_corrections: [-12, -12, -10],
-                    power_adjustment: 28,
+                    power_adjustment: 32,
                     final_attenuation: 42,
                     current_channel: 11,
                     calibration_performed: true,
@@ -424,7 +419,7 @@ mod tx_power {
                 reference_codes: REFERENCE_CODES,
                 power_curve: [10, 12, 12],
                 point_corrections: [32, 32, 34],
-                power_adjustment: 74,
+                power_adjustment: 78,
                 final_attenuation: 42,
                 current_channel: 0,
                 calibration_performed: true,

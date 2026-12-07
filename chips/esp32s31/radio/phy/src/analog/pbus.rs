@@ -13,6 +13,27 @@ pub(crate) use oer_chips_esp32s31_hal::radio::phy::pbus::{
 pub(crate) const BB_FIRST: PbusPoint = PbusPoint::new(Selector::Bb, PbusPath::First);
 /// The baseband group's second path, whose result window is the RX DCO's.
 pub(crate) const BB_SECOND: PbusPoint = PbusPoint::new(Selector::Bb, PbusPath::Second);
+
+// The PHY's PBUS path values: each is a byte of the vendor's `phy_param`,
+// initial and never stored over.
+//
+// SOURCE: pinned libphy `phy_init.o`, the initial `.data` of `phy_param` at
+// the offset each line names, the same in the 22 vendor calibration blobs of
+// tasks/601 (oer-notes/research/620-step2-2026-12-07.md, section 1).
+
+/// The receive path's value. SOURCE: `phy_param[2]`, read by
+/// `phy_rx_table_init` and `phy_wr_rx_gain_mem_new`.
+pub(crate) const RX_PATH: u8 = 0xbf;
+/// The Wi-Fi transmit path's value. SOURCE: `phy_param[18]`, by its position
+/// among the TX paths (a pointer argument, no direct load).
+pub(crate) const TX_PATH: u8 = 0x1f;
+/// The Bluetooth power path's value. SOURCE: `phy_param[19]`, read by
+/// `phy_bt_tx_pwctrl_init`.
+pub(crate) const BLUETOOTH_POWER_PATH: u8 = 0x16;
+/// The Bluetooth transmit path's value. SOURCE: `phy_param[20]`, read by
+/// `phy_bt_tx_pwctrl_init`, `phy_bt_txdc_cal_new` and
+/// `phy_txdc_cal_pwdet_init`.
+pub(crate) const BLUETOOTH_TX_PATH: u8 = 1;
 use oer_chips_esp32s31_hal::{
     system::owner::{SharedPhyAccess, SharedPhyContext},
     types::PhyForceTxRxPhase,

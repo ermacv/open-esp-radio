@@ -20,7 +20,6 @@ pub struct PhyCalibrationTrackingParameters {
     pub threshold_override: Option<u8>,
     pub current_channel: u16,
     pub channel_bandwidth: u8,
-    pub crystal_selector: u8,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -222,16 +221,12 @@ pub struct PhyCalibrationTxDcPwdetCompletion {
 /// let forged = PhyCalibrationTrackingCompletion::TxGainPublished(
 ///     PhyCalibrationTxGainCompletion {
 ///         channel: 11,
-///         published: true,
 ///     },
 /// );
 /// ```
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyCalibrationTxGainCompletion {
     channel: u16,
-    /// The gain child reached its force-TX/RX pair: Wi-Fi returns before
-    /// that pair when vendor `tx_gain_skip_publication` is set.
-    published: bool,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -619,13 +614,7 @@ impl PhyCalibrationTrackingTransition {
             (
                 Step::TxPublishTxGain,
                 PhyCalibrationTrackingCompletion::TxGainPublished(completion),
-            ) if completion.channel == self.parameters.current_channel => {
-                if completion.published {
-                    Step::TxReassertTxRxOff
-                } else {
-                    Step::TxRestoreBaseband
-                }
-            }
+            ) if completion.channel == self.parameters.current_channel => Step::TxReassertTxRxOff,
             (
                 Step::TxReassertTxRxOff,
                 PhyCalibrationTrackingCompletion::ForceTxRxCompleted(completion),
@@ -834,7 +823,7 @@ pub struct PhyCalibrationTxDcPwdetTransition {
 #[derive(Debug, Eq, PartialEq)]
 struct PhyCalibrationTxGainPublication {
     channel: u16,
-    image: Option<crate::channel::PhyWifiTxGainImage>,
+    image: crate::channel::PhyWifiTxGainImage,
 }
 
 /// Non-cloneable owner of the selected direct gain-memory publication edge.
@@ -875,13 +864,8 @@ impl PhyCalibrationTxGainBinding {
         registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,
     ) -> PhyCalibrationTrackingCompletion {
         let PhyCalibrationTxGainPublication { channel, image } = &self.publication;
-        if let Some(image) = image {
-            crate::hardware::publish_phy_tx_gain_memory(registers, false, image);
-        }
-        let completion = PhyCalibrationTxGainCompletion {
-            channel: *channel,
-            published: image.is_some(),
-        };
+        crate::hardware::publish_phy_tx_gain_memory(registers, false, image);
+        let completion = PhyCalibrationTxGainCompletion { channel: *channel };
         PhyCalibrationTrackingCompletion::TxGainPublished(completion)
     }
 }
@@ -1010,7 +994,7 @@ impl PhyCalibrationRxGainTransition {
         let result = crate::rx::gain::rx_gain::<D, K, R, O>(
             counter,
             registers,
-            &self.parameters,
+            self.parameters,
             &mut tables,
             state.record_mut(),
             observe,

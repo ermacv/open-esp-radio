@@ -527,7 +527,6 @@ enum PhyRfInitPrefixStep {
         sar2_reinitialized: bool,
     },
     ChannelFrequencyControl {
-        xtal_parameters: XtalDutyCalibrationParameters,
         parameter: PhyRfInitParameterSnapshot,
         rfpll_lock_observed: bool,
         sar2_reinitialized: bool,
@@ -796,7 +795,7 @@ impl PhyRfInitPrefixTransition {
             },
             (
                 Step::XtalDuty {
-                    xtal_parameters,
+                    xtal_parameters: _,
                     parameter,
                     rfpll_lock_observed,
                     sar2_reinitialized,
@@ -804,7 +803,6 @@ impl PhyRfInitPrefixTransition {
                 Done::XtalDuty(result),
             ) => match result {
                 Ok(xtal_duty) => Step::ChannelFrequencyControl {
-                    xtal_parameters,
                     parameter,
                     rfpll_lock_observed,
                     sar2_reinitialized,
@@ -826,7 +824,6 @@ impl PhyRfInitPrefixTransition {
             },
             (
                 Step::ChannelFrequencyControl {
-                    xtal_parameters,
                     parameter,
                     rfpll_lock_observed,
                     sar2_reinitialized,
@@ -835,12 +832,9 @@ impl PhyRfInitPrefixTransition {
                 Done::ChannelFrequencyControlCaptured(control),
             ) => Step::ChannelFrequency {
                 request: PhyChannelFrequencyInitRequest {
-                    frequency_register_mode: control.frequency_register_mode,
                     frequency_table_initialized: control.frequency_table_initialized,
-                    crystal_selector: xtal_parameters.rf_frequency_offset_base,
                     middle_xtal_duty: xtal_duty.low_frequency.best_candidate,
                     outer_xtal_duty: xtal_duty.high_frequency.best_candidate,
-                    front_end_parameter_bit: control.front_end_parameter_bit,
                 },
                 parameter,
                 rfpll_lock_observed,

@@ -15,7 +15,6 @@ use crate::analog::{
     i2c::{Address, analog_i2c},
     rfpll::{RfpllFrequencyOutcome, calculate_rfpll_sdm},
 };
-use oer_chips_esp32s31_hal::types::FrequencyRegisterMode;
 
 use oer_chips_esp32s31_hal::{
     layouts::{
@@ -105,8 +104,6 @@ const fn record_address(entry: TableEntry, word: RecordWord) -> FrequencyMemoryA
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyFrequencyTableParameters {
-    /// Explicit replacement for `phy_param[0x4f]`.
-    pub crystal_selector: u8,
     /// Explicit replacement for `phy_param[0x19f]`.
     pub middle_xtal_duty: u8,
     /// Explicit replacement for `phy_param[0x1a0]`.
@@ -189,7 +186,7 @@ pub const fn phy_frequency_memory_record(
     index: u8,
 ) -> PhyFrequencyMemoryRecord {
     let frequency_code = PHY_FREQUENCY_TABLE_FIRST_CODE.wrapping_add(index as u16);
-    let image = calculate_rfpll_sdm(frequency_code, request.parameters.crystal_selector, 0);
+    let image = calculate_rfpll_sdm(frequency_code, 0);
     let sdm = image.bytes();
     let cap = interpolated_cap(request.low_frequency_cap, request.high_frequency_cap, index);
     const CAP_CONFIGURATION: u8 = placed!(
@@ -341,22 +338,18 @@ pub enum PhyFrequencyI2cPublication {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyFrequencyI2cRequest {
-    /// Explicit replacement for the single bit read from `phy_param[0x1af]`.
-    pub front_end_parameter_bit: bool,
     pub publication: PhyFrequencyI2cPublication,
 }
 
 impl PhyFrequencyI2cRequest {
-    pub const fn cold(front_end_parameter_bit: bool) -> Self {
+    pub const fn cold() -> Self {
         Self {
-            front_end_parameter_bit,
             publication: PhyFrequencyI2cPublication::MemoryAndAddresses,
         }
     }
 
-    pub const fn retained_wake(front_end_parameter_bit: bool) -> Self {
+    pub const fn retained_wake() -> Self {
         Self {
-            front_end_parameter_bit,
             publication: PhyFrequencyI2cPublication::AddressesOnly,
         }
     }
@@ -447,7 +440,6 @@ const fn frequency_i2c_descriptor(
     rfpll_register_0b: u8,
     sdm_register_0: u8,
     front_end_register_3: u8,
-    front_end_parameter_bit: bool,
 ) -> PhyFrequencyI2cDescriptor {
     match index {
         0 => PhyFrequencyI2cDescriptor {
@@ -509,15 +501,16 @@ const fn frequency_i2c_descriptor(
             data: [0; 3],
         },
         _ => {
-            let selected = if front_end_parameter_bit {
-                placed!(
-                    analog_i2c::bbtop::shared_rx_gain_calibration_enable::SHARED_RX_GAIN_CALIBRATION_ENABLE,
-                    1
-                )
-                .apply(front_end_register_3)
-            } else {
-                front_end_register_3
-            };
+            // The bit `phy_freq_get_i2c_data` reads from `phy_param[431]`
+            // selects the enable set here, and it is set.
+            // SOURCE: pinned libphy `phy_init.o`, the initial `.data` of
+            // `phy_param[0x1af]` = 1, the same in the 22 vendor blobs of
+            // tasks/601 (oer-notes/research/620-step2-2026-12-07.md, section 2).
+            let selected = placed!(
+                analog_i2c::bbtop::shared_rx_gain_calibration_enable::SHARED_RX_GAIN_CALIBRATION_ENABLE,
+                1
+            )
+            .apply(front_end_register_3);
             PhyFrequencyI2cDescriptor {
                 address: analog_i2c::bbtop::shared_rx_gain_calibration_enable::ADDRESS,
                 encoded_index: 0,
@@ -539,7 +532,6 @@ const fn phy_frequency_i2c_number_addresses(
     rfpll_register_0b: u8,
     sdm_register_0: u8,
     front_end_register_3: u8,
-    front_end_parameter_bit: bool,
 ) -> PhyFrequencyI2cNumberAddresses {
     let mut values = [0_u8; 11];
     let mut index = 0;
@@ -549,7 +541,6 @@ const fn phy_frequency_i2c_number_addresses(
             rfpll_register_0b,
             sdm_register_0,
             front_end_register_3,
-            front_end_parameter_bit,
         )
         .number_address();
         index += 1;
@@ -562,28 +553,18 @@ const fn phy_frequency_i2c_number_addresses(
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyChannelFrequencyInitControl {
-    /// Explicit replacement for the hidden `phy_param[0x193]` branch.
-    pub frequency_register_mode: FrequencyRegisterMode,
     /// Rust-owned replacement for `phy_param[0xa4] & 0x20`.
     pub frequency_table_initialized: bool,
-    /// Explicit replacement for the bit read from `phy_param[0x1af]`.
-    pub front_end_parameter_bit: bool,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyChannelFrequencyInitRequest {
-    /// Explicit replacement for the hidden `phy_param[0x193]` branch.
-    pub frequency_register_mode: FrequencyRegisterMode,
     /// Rust-owned replacement for `phy_param[0xa4] & 0x20`.
     pub frequency_table_initialized: bool,
-    /// Explicit replacement for `phy_param[0x4f]`.
-    pub crystal_selector: u8,
     /// Explicit replacement for `phy_param[0x19f]`.
     pub middle_xtal_duty: u8,
     /// Explicit replacement for `phy_param[0x1a0]`.
     pub outer_xtal_duty: u8,
-    /// Explicit replacement for the bit read from `phy_param[0x1af]`.
-    pub front_end_parameter_bit: bool,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

@@ -6,7 +6,6 @@ use super::{
 
 const REQUEST: PhyFrequencyTableRequest = PhyFrequencyTableRequest {
     parameters: PhyFrequencyTableParameters {
-        crystal_selector: 0x31,
         middle_xtal_duty: 0x2a,
         outer_xtal_duty: 0x35,
         sdm_register_six_upper: 0xa8,
@@ -112,12 +111,7 @@ fn modeled_frequency_records_match_the_old_packing() {
             for index in [0, 1, 42, 64, 84] {
                 let frequency = super::PHY_FREQUENCY_TABLE_FIRST_CODE + u16::from(index);
                 let cap = super::interpolated_cap(low, high, index);
-                let sdm = crate::analog::rfpll::calculate_rfpll_sdm(
-                    frequency,
-                    request.parameters.crystal_selector,
-                    0,
-                )
-                .bytes();
+                let sdm = crate::analog::rfpll::calculate_rfpll_sdm(frequency, 0).bytes();
                 let cap_high = 0xbf | (((cap >> 8) as u8 & 1) << 6);
                 let sdm_low = sdm[0] | (upper & 0xf8);
                 let old = [
@@ -164,18 +158,16 @@ fn modeled_cap_correction_writes_only_nine_bit_codes_as_the_rom_does() {
 #[test]
 fn modeled_frequency_i2c_commands_match_old_bytes_and_field_updates() {
     for byte in 0..=u8::MAX {
-        for enabled in [false, true] {
+        {
             for index in 0..11 {
-                let descriptor = super::frequency_i2c_descriptor(index, byte, byte, byte, enabled);
+                let descriptor = super::frequency_i2c_descriptor(index, byte, byte, byte);
+                // The shared RX gain calibration's enable is set:
+                // `phy_param[0x1af]` = 1.
                 let old_data = match index {
                     2 => [byte & 0xf7, 0, 0],
                     7 => [byte | 8, 0, 0],
                     8 => [byte, 0, 0],
-                    10 => [
-                        byte | if enabled { 4 } else { 0 },
-                        byte & !4,
-                        byte | if enabled { 4 } else { 0 },
-                    ],
+                    10 => [byte | 4, byte & !4, byte | 4],
                     _ => [0; 3],
                 };
                 assert_eq!(descriptor.data, old_data);

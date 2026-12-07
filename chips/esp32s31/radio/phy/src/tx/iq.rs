@@ -96,7 +96,6 @@ pub struct PhyTxIqCalibrationRequest {
     pub environment: PhyTxCalibrationParameters,
     pub attenuation: u8,
     pub selector: u16,
-    pub power_offset: i16,
     pub reference_codes: [i16; 2],
     pub clear_tone_after_ready: bool,
 }
@@ -110,7 +109,7 @@ pub struct PhyTxIqCalibrationOutcome {
     pub attenuation: u8,
 }
 
-const fn loopback_gain_transaction(index: u8, parameter_002: u8) -> ForceTest {
+const fn loopback_gain_transaction(index: u8) -> ForceTest {
     match index {
         0 => ForceTest::new(PbusPoint::new(Selector::RftxA, PbusPath::Second), 1),
         1 => ForceTest::new(PbusPoint::new(Selector::RftxA, PbusPath::First), 0x83),
@@ -118,7 +117,7 @@ const fn loopback_gain_transaction(index: u8, parameter_002: u8) -> ForceTest {
         3 => ForceTest::new(PbusPoint::new(Selector::Rfrx, PbusPath::First), 0),
         4 => ForceTest::new(
             PbusPoint::new(Selector::Rfrx, PbusPath::Second),
-            parameter_002 as u16,
+            crate::analog::pbus::RX_PATH as u16,
         ),
         5 => ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::First), 0x1f9),
         _ => ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::Second), 0),
@@ -128,12 +127,10 @@ const fn loopback_gain_transaction(index: u8, parameter_002: u8) -> ForceTest {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyTxIqInitParameters {
     pub already_calibrated: bool,
-    pub crystal_selector: u8,
     pub environment: PhyTxCalibrationParameters,
     pub capacitance: [u8; 6],
     pub channel_6_dcode: [u8; 2],
     pub initial_attenuation: i8,
-    pub power_offset: i16,
     pub reference_codes: [i16; 2],
     pub clear_tone_after_ready: bool,
 }

@@ -33,7 +33,7 @@ pub trait PhyRegisterPort {
     /// hardware that runs out is written to `record`.
     fn rx_gain(
         &mut self,
-        parameters: &crate::rx::gain::PhyRxGainInitParameters,
+        parameters: crate::rx::gain::PhyRxGainInitParameters,
         tables: &mut crate::rx::gain_calibration::PhyRxGainTables,
         record: &mut crate::record::PhyRecord,
     ) -> Result<crate::rx::gain::PhyRxGainInitOutcome, crate::fault::PhyFault>;
@@ -152,7 +152,7 @@ pub async fn run_phy_register<P: PhyRegisterPort>(
                 // which stay the state's until the new ones are whole; 96
                 // bytes on this frame, across no await.
                 let mut tables = state.rx_gain_tables();
-                let result = port.rx_gain(&parameters, &mut tables, state.record_mut());
+                let result = port.rx_gain(parameters, &mut tables, state.record_mut());
                 if let Ok(crate::rx::gain::PhyRxGainInitOutcome { dc: Some(_), .. }) = result {
                     state.publish_rx_gain_tables(&tables);
                 }

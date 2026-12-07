@@ -23,8 +23,6 @@ pub const PHY_PWDET_SAMPLES_PER_REFERENCE: u8 = 4;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyPwdetParameters {
     pub already_calibrated: bool,
-    pub pbus_tx_path_value: u8,
-    pub pbus_rx_path_value: u8,
     pub dco: [u16; 4],
     pub clear_tone_after_ready: bool,
     pub reference_codes: [i16; 2],
@@ -115,8 +113,6 @@ pub(crate) fn pwdet<
         });
     }
     let environment = PhyTxCalibrationParameters {
-        pbus_tx_path_value: parameters.pbus_tx_path_value,
-        pbus_rx_path_value: parameters.pbus_rx_path_value,
         dco: parameters.dco,
     };
     crate::scope::within(
@@ -124,7 +120,7 @@ pub(crate) fn pwdet<
         |debug| {
             let (registers, record) = debug.parts();
             crate::scope::within(
-                CalibrationPath::new(counter, registers, record, environment, site),
+                CalibrationPath::new(counter, registers, record, site),
                 |path| {
                     use oer_chips_esp32s31_hal::radio::phy::power_detector::write_reference;
                     let (registers, record) = path.parts();

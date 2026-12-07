@@ -69,23 +69,13 @@ fn power_parameters() -> PhyBluetoothTxPowerParameters {
     PhyBluetoothTxPowerParameters {
         calibration: crate::tx::power::PhyTxPowerParameters {
             already_calibrated: false,
-            crystal_selector: 0,
-            environment: crate::tx::calibration::PhyTxCalibrationParameters {
-                pbus_tx_path_value: 0,
-                pbus_rx_path_value: 0,
-                dco: [0; 4],
-            },
+            environment: crate::tx::calibration::PhyTxCalibrationParameters { dco: [0; 4] },
             capacitance: [1, 2, 3, 4, 5, 6],
-            target_adjustment: 0,
-            power_offset: 0,
             initial_attenuation: 8,
             clear_tone_after_ready: false,
             reference_codes: [80, 120],
         },
-        pbus_power_path_value: 7,
-        pbus_tx_path_value: 9,
         dco: [0x101, 0x102, 0x103, 0x104],
-        tone_selector: 0x55,
     }
 }
 
@@ -120,7 +110,8 @@ fn bluetooth_power_root_preserves_vendor_prefix_and_bt_child_mode() {
         .unwrap();
 
     for expected in [
-        ForceTest::new(PbusPoint::new(Selector::RftxB, PbusPath::First), 0x1c7),
+        // 0x1c0 with Bluetooth's power path, `phy_param[18]` = 0x16.
+        ForceTest::new(PbusPoint::new(Selector::RftxB, PbusPath::First), 0x1d6),
         ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::Second), 0),
     ] {
         assert_eq!(
@@ -143,7 +134,8 @@ fn bluetooth_power_root_preserves_vendor_prefix_and_bt_child_mode() {
         .unwrap();
     for expected in [
         ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::First), 0x43),
-        ForceTest::new(PbusPoint::new(Selector::RftxA, PbusPath::Second), 0x48),
+        // Bluetooth's TX path, `phy_param[20]` = 1, at bit 3.
+        ForceTest::new(PbusPoint::new(Selector::RftxA, PbusPath::Second), 8),
         ForceTest::new(PbusPoint::new(Selector::DcoA, PbusPath::First), 0x101),
         ForceTest::new(PbusPoint::new(Selector::DcoB, PbusPath::First), 0x102),
         ForceTest::new(PbusPoint::new(Selector::DcoA, PbusPath::Second), 0x103),
@@ -161,7 +153,6 @@ fn bluetooth_power_root_preserves_vendor_prefix_and_bt_child_mode() {
         transition.action(),
         PhyBluetoothTxPowerAction::Calibration {
             parameters: power_parameters().calibration,
-            tone_selector: power_parameters().tone_selector,
         }
     );
 }
@@ -187,10 +178,7 @@ fn bluetooth_prepare_failure_restores_pac_owned_i2c_control_before_terminal_fail
     ));
     let completion = complete_i2c_control(transition.action());
     transition.advance(completion).unwrap();
-    assert_eq!(
-        transition.action(),
-        PhyBluetoothTxPowerAction::Cleanup(power_parameters().calibration.environment)
-    );
+    assert_eq!(transition.action(), PhyBluetoothTxPowerAction::Cleanup);
     // The environment's fault is kept over a take-down that ends well.
     transition
         .advance(PhyBluetoothTxPowerCompletion::Cleanup(None))

@@ -78,12 +78,15 @@ fn sampled(ready: Conversion, samples: Samples, pbus: PbusScript) -> Devices {
 const IDLE: PbusScript = PbusScript::Idle(HostIdle::AtFirstRead);
 
 const ENVIRONMENT: PhyTxCalibrationParameters = PhyTxCalibrationParameters {
-    pbus_tx_path_value: 0x0c,
-    pbus_rx_path_value: 0x21,
     dco: [0x101, 0x0ff, 0x102, 0x0fe],
 };
 
 const REFERENCE_CODES: [i16; 2] = [0x040, 0x180];
+
+/// The reference codes of the requests whose powers lie low: with the
+/// offset 360 the samples below 0x2000 reach the powers -42 to 78, densely
+/// about 0 and 0x28 (with [`REFERENCE_CODES`] they begin at 26).
+const LOW_REFERENCE_CODES: [i16; 2] = [0x040, 0x4000];
 
 /// The chip's blocks over the models, marked.
 type Marked<'h, 'a, A = Devices> = runs::Marked<'h, 'a, A>;
@@ -192,17 +195,13 @@ fn vendor_entry<A: Answers>(
 /// others did, then PBUS back in its work mode.
 ///
 /// SOURCE: rev0 ROM `phy_txcal_work_mode`.
-fn vendor_exit<A: Answers>(
-    counter: &runs::Marking<'_, A>,
-    hardware: &mut Marked<'_, '_, A>,
-    environment: PhyTxCalibrationParameters,
-) {
+fn vendor_exit<A: Answers>(counter: &runs::Marking<'_, A>, hardware: &mut Marked<'_, '_, A>) {
     use oer_chips_esp32s31_hal::{
         radio::phy::pbus, system::owner::SharedPhyAccess, types::PhyClockPair,
     };
     hardware.stop_power_detector_tone();
     pbus::configure_tx_clock(hardware, PhyClockPair::Disabled);
-    for (selector, path, value) in work_forces(environment.pbus_rx_path_value) {
+    for (selector, path, value) in work_forces() {
         let _ended = vendor_force(counter, hardware, selector, path, value);
     }
     work_mode(counter, hardware);
@@ -227,11 +226,8 @@ fn debug_forces(environment: PhyTxCalibrationParameters) -> [(Selector, PbusPath
         (DcoB, Second, 0x100),
         (Bb, Second, 0),
         (RftxA, First, 0x0b),
-        (
-            RftxB,
-            First,
-            u16::from(environment.pbus_tx_path_value) + 0x1c0,
-        ),
+        // 0x1c0 with the TX path `phy_param[19]` = 0x1f.
+        (RftxB, First, 0x1df),
         (DcoA, First, a),
         (DcoB, First, b),
         (DcoA, Second, c),
@@ -243,7 +239,7 @@ fn debug_forces(environment: PhyTxCalibrationParameters) -> [(Selector, PbusPath
 /// environment's RX path.
 ///
 /// SOURCE: rev0 ROM `phy_txcal_work_mode`.
-fn work_forces(rx_path_value: u8) -> [(Selector, PbusPath, u16); 7] {
+fn work_forces() -> [(Selector, PbusPath, u16); 7] {
     use PbusPath::{First, Second};
     use Selector::{Bb, Rfrx, RftxA, RftxB};
     [
@@ -251,7 +247,7 @@ fn work_forces(rx_path_value: u8) -> [(Selector, PbusPath, u16); 7] {
         (RftxA, Second, 1),
         (RftxB, First, 0),
         (Rfrx, First, 0x40),
-        (Rfrx, Second, u16::from(rx_path_value)),
+        (Rfrx, Second, u16::from(crate::analog::pbus::RX_PATH)),
         (Bb, First, 0x189),
         (Bb, Second, 0),
     ]
@@ -365,13 +361,13 @@ fn capacitance(bank: u8, value: u8) -> crate::analog::i2c::FieldValue {
     .expect("a capacitance of four bits")
 }
 
-/// A SAR sample whose power, with [`REFERENCE_CODES`] and an offset of 3,
+/// A SAR sample whose power, with [`LOW_REFERENCE_CODES`] and the offset 360,
 /// is `power` in the attenuation's quarter units: the vendor's
 /// `phy_tx_power_db` read back.
 fn sample_of(power: i16) -> u16 {
     (0..0x2000)
         .find(|&sample| {
-            crate::tx::calibration::phy_tx_power_db(sample, REFERENCE_CODES, 3) >> 2 == power
+            crate::tx::calibration::phy_tx_power_db(sample, LOW_REFERENCE_CODES) >> 2 == power
         })
         .expect("a sample of that power")
 }
@@ -530,7 +526,6 @@ pub(super) mod bounds {
                 crate::tx::calibration::exit_tx_calibration::<RomShortDelay, _>(
                     counter,
                     registers,
-                    ENVIRONMENT,
                     record,
                     WaitSite::TxCalibrationEnvironment,
                 )
@@ -547,7 +542,6 @@ pub(super) mod bounds {
             tone_selector: 0x80,
             initial_attenuation: 40,
             target_power: 0x28,
-            power_offset: 3,
             reference_codes: REFERENCE_CODES,
         };
         let (result, micros) = spun(far(last_read(), IDLE), |counter, registers, record| {
@@ -593,7 +587,6 @@ pub(super) mod bounds {
             tone_selector: 0x80,
             base_attenuation: 20,
             initial_serial_error: 4,
-            power_offset: 3,
             reference_codes: REFERENCE_CODES,
             clear_tone_after_ready: true,
         };
@@ -615,20 +608,15 @@ pub(super) mod bounds {
         let bound = crate::tx::power::TX_POWER_BOUND.as_micros();
         let parameters = crate::tx::power::PhyTxPowerParameters {
             already_calibrated: false,
-            crystal_selector: 0,
             environment: ENVIRONMENT,
             capacitance: [0x10, 0x11, 0x12, 0x13, 0x14, 0x15],
-            target_adjustment: 4,
-            power_offset: 3,
             initial_attenuation: 40,
             clear_tone_after_ready: true,
             reference_codes: REFERENCE_CODES,
         };
         for mode in [
             crate::tx::power::PhyTxPowerMode::Wifi,
-            crate::tx::power::PhyTxPowerMode::Bluetooth {
-                tone_selector: 0x40,
-            },
+            crate::tx::power::PhyTxPowerMode::Bluetooth,
         ] {
             let (result, micros) = spun(
                 far(last_read(), slow_pbus()),
@@ -653,8 +641,6 @@ pub(super) mod bounds {
         let bound = crate::tx::power_detector::PWDET_BOUND.as_micros();
         let parameters = crate::tx::power_detector::PhyPwdetParameters {
             already_calibrated: false,
-            pbus_tx_path_value: ENVIRONMENT.pbus_tx_path_value,
-            pbus_rx_path_value: ENVIRONMENT.pbus_rx_path_value,
             dco: ENVIRONMENT.dco,
             clear_tone_after_ready: true,
             reference_codes: REFERENCE_CODES,
@@ -680,7 +666,7 @@ pub(super) mod bounds {
         let bound = crate::tx::dc_offset::TX_DC_BOUND.as_micros();
         for mode in [
             crate::tx::dc_offset::PhyTxDcMode::Wifi,
-            crate::tx::dc_offset::PhyTxDcMode::Bluetooth { tx_path_value: 5 },
+            crate::tx::dc_offset::PhyTxDcMode::Bluetooth,
         ] {
             let (result, micros) = spun(
                 devices(Conversion::After(3), slow_pbus()),
@@ -688,9 +674,6 @@ pub(super) mod bounds {
                     crate::tx::dc_offset::tx_dc::<RomShortDelay, _>(
                         counter,
                         registers,
-                        crate::tx::dc_offset::PhyTxDcParameters {
-                            pbus_rx_path_value: 0x21,
-                        },
                         mode,
                         record,
                         WaitSite::TxDcOffset,
@@ -733,7 +716,7 @@ pub(super) mod bounds {
         };
         for mode in [
             crate::tx::dc_power_detector::PhyTxDcPwdetMode::Wifi,
-            crate::tx::dc_power_detector::PhyTxDcPwdetMode::Bluetooth { tx_path_value: 5 },
+            crate::tx::dc_power_detector::PhyTxDcPwdetMode::Bluetooth,
         ] {
             let (result, micros) = spun(
                 devices(last_read(), slow_pbus()),
@@ -834,7 +817,6 @@ pub(super) mod bounds {
                         environment: ENVIRONMENT,
                         attenuation: 0x40,
                         selector: 0x80,
-                        power_offset: 3,
                         reference_codes: REFERENCE_CODES,
                         clear_tone_after_ready: true,
                     },
@@ -849,12 +831,10 @@ pub(super) mod bounds {
         }
         let parameters = PhyTxIqInitParameters {
             already_calibrated: false,
-            crystal_selector: 0,
             capacitance: [0x11, 0x12, 0x13, 0x14, 0x15, 0x16],
             channel_6_dcode: [0x21, 0x1e],
             initial_attenuation: 0x50,
             environment: ENVIRONMENT,
-            power_offset: 3,
             reference_codes: REFERENCE_CODES,
             clear_tone_after_ready: true,
         };

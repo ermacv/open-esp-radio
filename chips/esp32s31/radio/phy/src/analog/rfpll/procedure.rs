@@ -284,11 +284,7 @@ pub(crate) fn set_frequency<
     for value in INITIAL {
         bus.write_field(value)?;
     }
-    let sdm = calculate_rfpll_sdm(
-        request.frequency_code,
-        request.crystal_selector,
-        request.offset,
-    );
+    let sdm = calculate_rfpll_sdm(request.frequency_code, request.offset);
     let [_, lower_middle, upper_middle, most_significant] = sdm.bytes();
     bus.write_field(SDM_UPDATE_OFF)?;
     bus.write_byte(SDM_MOST_SIGNIFICANT, most_significant)?;

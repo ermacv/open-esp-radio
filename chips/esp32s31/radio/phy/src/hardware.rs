@@ -92,7 +92,7 @@ pub(crate) fn configure_phy_rx_table(
 ) {
     let mut index = 0_u8;
     while index != crate::calibration::baseband::PHY_RX_TABLE_ENTRY_COUNT {
-        let entry = crate::calibration::baseband::phy_rx_table_gain_entry(parameters, index);
+        let entry = crate::calibration::baseband::phy_rx_table_gain_entry(index);
         oer_chips_esp32s31_hal::radio::phy::memory::program_gain_memory_entry(registers, entry);
         index += 1;
     }

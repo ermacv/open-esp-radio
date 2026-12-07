@@ -8,13 +8,13 @@ fn at(micros: u64) -> Instant {
 
 #[test]
 fn a_registered_state_never_tracked_is_due_at_once() {
-    let state = PhyState::new(PhyConfig::esp32s31_default());
+    let state = PhyState::new(PhyConfig::production());
     assert_eq!(tracking_due(&state, at(0)), Tracking::Due);
 }
 
 #[test]
 fn a_pass_is_due_once_more_than_the_period_has_passed() {
-    let mut state = PhyState::new(PhyConfig::esp32s31_default());
+    let mut state = PhyState::new(PhyConfig::production());
     state.mark_tracked(at(5_000_000));
     assert_eq!(
         tracking_due(&state, at(5_000_000)),
@@ -30,7 +30,7 @@ fn a_pass_is_due_once_more_than_the_period_has_passed() {
 
 #[test]
 fn an_instant_before_the_last_pass_waits_for_the_period() {
-    let mut state = PhyState::new(PhyConfig::esp32s31_default());
+    let mut state = PhyState::new(PhyConfig::production());
     state.mark_tracked(at(5_000_000));
     assert_eq!(
         tracking_due(&state, at(1)),
@@ -42,7 +42,7 @@ fn an_instant_before_the_last_pass_waits_for_the_period() {
 fn open(stops: &core::cell::Cell<u8>) -> RfOpen<Counted<'_>> {
     RfOpen(Core::new(Counted {
         stops,
-        state: PhyState::new(PhyConfig::esp32s31_default()),
+        state: PhyState::new(PhyConfig::production()),
     }))
 }
 
