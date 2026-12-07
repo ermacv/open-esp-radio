@@ -215,12 +215,25 @@ pub fn callers(
     })
 }
 
+/// What `parameter-origins` asks: parameter `a<parameter>` of `symbol`,
+/// and whether the function's own stores of it are wanted.
+#[derive(Clone, Copy, Debug)]
+pub struct ParameterQuestion<'a> {
+    pub symbol: &'a str,
+    pub parameter: u8,
+    pub stores: bool,
+}
+
 /// The origins of one parameter of one function, and what the analysis
 /// could not see.
 #[derive(Clone, Debug)]
 pub struct ParameterOrigins {
     pub analysis: QuerySummary,
     pub origins: Vec<parameter_origins::Origin>,
+    /// The names the walk joined that several functions define.
+    pub shared: Vec<parameter_origins::SharedName>,
+    /// The stores of the parameter in the function's own body, when asked.
+    pub stores: Option<Vec<parameter_origins::Store>>,
     /// Functions that cannot be analyzed: their calls are unknown, so they
     /// may hold further sites.
     pub blocked: Vec<LibraryFunction>,
@@ -230,14 +243,21 @@ pub struct ParameterOrigins {
 /// Every origin of parameter `a<parameter>` of `symbol`: one library
 /// analysis indexes every direct call and every taken address, then the
 /// walk follows the parameter outward ([`parameter_origins::origins`]).
+/// With `stores`, also where every function named `symbol` stores the
+/// parameter ([`parameter_origins::stores`]).
 pub fn parameter_origins(
     inputs: &[Executable],
     assumptions: Assumptions<'_>,
-    symbol: &str,
-    parameter: u8,
+    question: &ParameterQuestion<'_>,
     decoder: &dyn FunctionSemantics,
     control: &mut Work,
 ) -> Result<ParameterOrigins> {
+    let &ParameterQuestion {
+        symbol,
+        parameter,
+        stores,
+    } = question;
+    let mut stored_parameter = stores.then(Vec::new);
     let targets = references::Targets::capture(inputs, references::Names::Every, control)?;
     let mut stored = references::StoredScan::default();
     stored.scan_data(inputs, &targets, control)?;
@@ -247,6 +267,17 @@ pub fn parameter_origins(
         match outcome {
             LibraryOutcome::Analyzed(analyzed) => {
                 let facts = FunctionIndex::new(analyzed.records, RecordPolicy::Dictionary, c)?;
+                index.define(analyzed.function);
+                if let Some(found) = stored_parameter.as_mut()
+                    && analyzed.function.name.as_deref() == Some(symbol.as_bytes())
+                {
+                    found.extend(parameter_origins::stores(
+                        analyzed.function,
+                        &facts,
+                        parameter,
+                        c,
+                    )?);
+                }
                 for reference in
                     references::call_sites(analyzed.records, references::Names::Every, &targets, c)?
                 {
@@ -280,7 +311,10 @@ pub fn parameter_origins(
                 }
                 stored.materialized(analyzed.function, analyzed.records, &targets, c)?;
             }
-            LibraryOutcome::Blocked { function, .. } => blocked.push(function.clone()),
+            LibraryOutcome::Blocked { function, .. } => {
+                index.define(function);
+                blocked.push(function.clone());
+            }
             LibraryOutcome::Gap { .. } => {}
         }
         Ok(())
@@ -292,10 +326,12 @@ pub fn parameter_origins(
         };
         index.take(name, parameter_origins::Taken::Stored { stored: reference });
     }
-    let origins = parameter_origins::origins(&index, symbol.as_bytes(), parameter, control)?;
+    let walked = parameter_origins::origins(&index, symbol.as_bytes(), parameter, control)?;
     Ok(ParameterOrigins {
         analysis,
-        origins,
+        origins: walked.origins,
+        shared: walked.shared,
+        stores: stored_parameter,
         blocked,
         scan: stored.summary,
     })

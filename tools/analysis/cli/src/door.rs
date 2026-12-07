@@ -259,6 +259,10 @@ enum Command<B: Binding> {
         /// The parameter: its argument register `a<N>`, 0 to 7.
         #[arg(long = "parameter", required = true, value_name = "N", value_parser = clap::value_parser!(u8).range(0..8))]
         parameter: u8,
+        /// Also report where the function's own body stores the parameter,
+        /// with each store's address as the analysis holds it.
+        #[arg(long = "stores")]
+        stores: bool,
         #[command(flatten)]
         assumptions: Assumptions,
         #[command(flatten)]
@@ -575,12 +579,17 @@ fn run<B: Binding>(
             inputs,
             symbol,
             parameter,
+            stores,
             assumptions,
             limits,
         } => parameter_origins(
             parse_inputs(files, inputs)?,
             &named,
-            Question { symbol, parameter },
+            Question {
+                symbol,
+                parameter,
+                stores,
+            },
             assumptions.analysis(),
             limits,
             files,
@@ -1631,6 +1640,7 @@ fn call_arguments(
 struct Question {
     symbol: String,
     parameter: u8,
+    stores: bool,
 }
 
 /// Analyze the libraries `inputs` name in this process and print every
@@ -1645,7 +1655,11 @@ fn parameter_origins(
     answer: Answer<'_, impl Write>,
 ) -> Result<ExitCode> {
     let Answer { format, sink } = answer;
-    let Question { symbol, parameter } = question;
+    let Question {
+        symbol,
+        parameter,
+        stores: with_stores,
+    } = question;
     let executables = inputs
         .iter()
         .map(|input| {
@@ -1659,13 +1673,18 @@ fn parameter_origins(
     let app::library::ParameterOrigins {
         analysis,
         origins,
+        shared,
+        stores,
         blocked,
         scan,
     } = app::library::parameter_origins(
         &executables,
         assumptions,
-        &symbol,
-        parameter,
+        &app::library::ParameterQuestion {
+            symbol: &symbol,
+            parameter,
+            stores: with_stores,
+        },
         &oer_tools_analysis_riscv_lift::RiscvDecoder,
         &mut control,
     )?;
@@ -1690,6 +1709,8 @@ fn parameter_origins(
                 symbol,
                 parameter,
                 origins,
+                shared,
+                stores,
                 blocked,
                 partial: analysis.partial,
                 partial_causes: analysis.partial_causes,
@@ -1702,6 +1723,14 @@ fn parameter_origins(
         Format::Human => {
             for origin in &origins {
                 writeln!(out, "{}", crate::parameter_origins::human(origin)).map_err(io_error)?;
+            }
+            for store in stores.iter().flatten() {
+                writeln!(out, "{}", crate::parameter_origins::store_human(store))
+                    .map_err(io_error)?;
+            }
+            for name in &shared {
+                writeln!(out, "{}", crate::parameter_origins::shared_human(name))
+                    .map_err(io_error)?;
             }
             writeln!(
                 out,

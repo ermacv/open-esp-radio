@@ -406,7 +406,10 @@ fn parameter_origins_follow_a_direct_call_to_its_constant_or_name_where_it_stops
             String::from_utf8_lossy(&output.stderr)
         );
         let doc: Value = serde_json::from_slice(&output.stdout).unwrap();
-        assert_eq!(doc["schema"], 1);
+        assert_eq!(doc["schema"], 2);
+        // Without `--stores` the document holds no stores; no name is shared.
+        assert!(doc.get("stores").is_none(), "{doc}");
+        assert_eq!(doc["shared"], json!([]));
         assert_eq!(
             (doc["symbol"].clone(), doc["parameter"].clone()),
             (json!("target"), json!(0))
@@ -448,4 +451,31 @@ fn parameter_origins_take_one_of_the_eight_argument_registers() {
         .success()
     );
     assert!(invoke("parameter-origins", &[input], &["--parameter", "7"]).success());
+}
+
+#[test]
+fn parameter_origins_with_stores_report_the_named_function_s_stores() {
+    let input = image(
+        0x1000,
+        &CALL,
+        &[
+            ("entry", 0x1000, 16, 2, 1),
+            ("target", 0x2234, 0, 0, 0xfff1),
+        ],
+        false,
+    );
+    let output = invoke(
+        "parameter-origins",
+        &[input],
+        &["--parameter", "0", "--stores"],
+    );
+    assert!(
+        output.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let doc: Value = serde_json::from_slice(&output.stdout).unwrap();
+    // `target` is an absolute symbol with no code of its own: asked, it
+    // stores nothing.
+    assert_eq!(doc["stores"], json!([]));
 }

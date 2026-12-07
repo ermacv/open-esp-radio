@@ -54,6 +54,7 @@ fn walk(index: &CallIndex, function: &str, parameter: u8) -> Vec<Origin> {
         &mut Work::new(u64::MAX),
     )
     .unwrap()
+    .origins
 }
 
 /// Each origin as its end and its chain of (caller, offset, argument).
@@ -322,4 +323,133 @@ fn a_function_calling_itself_with_another_parameter_is_followed_to_its_value() {
             ),
         ]
     );
+}
+
+fn expression(id: u32, expression: Expression) -> FunctionRecord {
+    FunctionRecord::Expression {
+        id,
+        offset: 0,
+        expression,
+    }
+}
+
+fn store(offset: u64, address: AbstractValue, value: AbstractValue) -> FunctionRecord {
+    FunctionRecord::MemoryAccess {
+        offset,
+        access: MemoryKind::Store,
+        width: 4,
+        address,
+        value: Some(value),
+        relocation: None,
+    }
+}
+
+fn stored(records: &[FunctionRecord], parameter: u8) -> Result<Vec<Store>> {
+    let facts = oer_tools_analysis_riscv_model::FunctionIndex::new(
+        records,
+        oer_tools_analysis_riscv_model::RecordPolicy::Dictionary,
+        &mut Work::new(u64::MAX),
+    )?;
+    stores(
+        &function(Some("handler_set")),
+        &facts,
+        parameter,
+        &mut Work::new(u64::MAX),
+    )
+}
+
+#[test]
+fn a_store_of_the_parameter_is_reported_with_its_address_as_a_tree() {
+    // The slot is a call's result; a1 is stored at +0, a2 at +4.
+    let records = vec![
+        expression(1, Expression::EntryRegister { register: 11 }),
+        expression(2, Expression::EntryRegister { register: 12 }),
+        expression(
+            3,
+            Expression::CallResult {
+                callsite: 0x20,
+                register: 10,
+            },
+        ),
+        expression(
+            4,
+            Expression::Integer {
+                op: IntegerOp::Add,
+                left: AbstractValue::Expression { id: 3 },
+                right: AbstractValue::Constant { value: 4 },
+            },
+        ),
+        store(
+            0x24,
+            AbstractValue::Expression { id: 3 },
+            AbstractValue::Expression { id: 1 },
+        ),
+        store(
+            0x28,
+            AbstractValue::Expression { id: 4 },
+            AbstractValue::Expression { id: 2 },
+        ),
+        // A constant stored, and a load: neither is the parameter's store.
+        store(
+            0x2c,
+            AbstractValue::Expression { id: 3 },
+            AbstractValue::Constant { value: 0 },
+        ),
+    ];
+    let slot = Term::CallResult {
+        callsite: 0x20,
+        register: 10,
+    };
+    let first = stored(&records, 1).unwrap();
+    assert_eq!(first.len(), 1);
+    assert_eq!((first[0].offset, first[0].width), (0x24, 4));
+    assert_eq!(first[0].address, slot);
+    let second = stored(&records, 2).unwrap();
+    assert_eq!(second.len(), 1);
+    assert_eq!(
+        second[0].address,
+        Term::Integer {
+            op: IntegerOp::Add,
+            left: Box::new(slot),
+            right: Box::new(Term::Constant { value: 4 }),
+        }
+    );
+    assert!(stored(&records, 0).unwrap().is_empty());
+}
+
+#[test]
+fn a_store_naming_a_missing_expression_is_a_broken_record() {
+    let records = vec![store(
+        0x24,
+        AbstractValue::Constant { value: 0x1000 },
+        AbstractValue::Expression { id: 9 },
+    )];
+    let error = stored(&records, 1).unwrap_err();
+    assert_eq!(
+        error.code,
+        oer_tools_analysis_riscv_model::ErrorCode::Integrity
+    );
+}
+
+#[test]
+fn a_joined_name_with_several_definitions_is_reported_and_others_are_not() {
+    let mut index = CallIndex::default();
+    call(&mut index, "middle", "target", 0x10, &[parameter(0)]);
+    call(&mut index, "top", "middle", 0x20, &[constant(3)]);
+    // Two functions are named `middle`, one `target`, two `unrelated`.
+    for name in ["middle", "middle", "target", "unrelated", "unrelated"] {
+        index.define(&function(Some(name)));
+    }
+    let walked = origins(&index, b"target", 0, &mut Work::new(u64::MAX)).unwrap();
+    let shared: Vec<_> = walked
+        .shared
+        .iter()
+        .map(|shared| {
+            (
+                String::from_utf8_lossy(&shared.name).into_owned(),
+                shared.definitions.len(),
+            )
+        })
+        .collect();
+    assert_eq!(shared, [("middle".to_owned(), 2)]);
 }

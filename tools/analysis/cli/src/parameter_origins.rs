@@ -1,6 +1,8 @@
 //! Human rendering of parameter origins.
 use crate::listing::signed_hex;
-use oer_tools_analysis_blobray_application::parameter_origins::{Leaf, Origin, Site, Stop, Taken};
+use oer_tools_analysis_blobray_application::parameter_origins::{
+    Leaf, Origin, SharedName, Site, Stop, Store, Taken, Term,
+};
 
 /// `0x7 <- caller+0x10 a2 <- top+0x30 a1`, or `stop: no caller <- …`.
 pub fn human(origin: &Origin) -> String {
@@ -78,6 +80,68 @@ fn stop_human(stop: &Stop) -> String {
                 .join(", ")
         ),
         Stop::Cycle => String::from("a cycle"),
+    }
+}
+
+/// `store at f (input 0)+0x24, 4 bytes: (result@0x20.a0 Add 0x4)`.
+pub fn store_human(store: &Store) -> String {
+    let name = store
+        .function
+        .name
+        .as_deref()
+        .map(String::from_utf8_lossy)
+        .unwrap_or_default();
+    format!(
+        "store at {name} (input {})+{:#x}, {} bytes: {}",
+        store.function.input,
+        store.offset,
+        store.width,
+        term_human(&store.address)
+    )
+}
+
+/// `shared name f: 2 definitions (inputs 0, 1)`.
+pub fn shared_human(shared: &SharedName) -> String {
+    format!(
+        "shared name {}: {} definitions (inputs {})",
+        String::from_utf8_lossy(&shared.name),
+        shared.definitions.len(),
+        shared
+            .definitions
+            .iter()
+            .map(|function| function.input.to_string())
+            .collect::<Vec<_>>()
+            .join(", ")
+    )
+}
+
+fn term_human(term: &Term) -> String {
+    match term {
+        Term::Constant { value } => format!("{value:#x}"),
+        Term::ImageAddress { address } => format!("{address:#x}"),
+        Term::Symbol { name, addend } => {
+            format!("{}{}", String::from_utf8_lossy(name), signed_hex(*addend))
+        }
+        Term::Section { section, offset } => format!("section{section}{}", signed_hex(*offset)),
+        Term::EntryStack { offset } => format!("sp{}", signed_hex(*offset)),
+        Term::EntryArgument { index } => format!("arg{index}"),
+        Term::EntryRegister { register } => format!("entry {}", crate::register_name(*register)),
+        Term::CallResult { callsite, register } => {
+            format!("result@{callsite:#x}.{}", crate::register_name(*register))
+        }
+        Term::Load { address, width, .. } => format!("[{}]{width}", term_human(address)),
+        Term::Integer { op, left, right } => {
+            format!("({} {op:?} {})", term_human(left), term_human(right))
+        }
+        Term::Alternatives { values } => format!(
+            "one-of{{{}}}",
+            values
+                .iter()
+                .map(term_human)
+                .collect::<Vec<_>>()
+                .join(" | ")
+        ),
+        Term::Unknown => String::from("?"),
     }
 }
 

@@ -175,6 +175,7 @@
       "--input",
       "--symbol",
       "--parameter",
+      "--stores",
       "--abi",
       "--call-summaries",
       "--signatures",
