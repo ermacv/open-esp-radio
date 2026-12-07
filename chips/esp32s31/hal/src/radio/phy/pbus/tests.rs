@@ -252,6 +252,37 @@ fn a_force_test_s_first_observation_is_its_wait_s_first_attempt() {
     );
 }
 
+/// The model counts a command's busy from its own write: under
+/// `AfterEachCommand` a second force test in the same run is as long busy
+/// as the first, so it makes as many reads.
+#[test]
+fn a_second_force_test_in_a_run_is_as_long_busy_as_the_first() {
+    let command = ForceTest::new(PbusPoint::new(Selector::Rfrx, PbusPath::First), 0);
+    let status_reads = |log: &JournalLog<Devices>| {
+        log.accesses()
+            .iter()
+            .filter(|access| {
+                access.region == regions::fe::REGION
+                    && access.offset == oer_chips_esp32s31_pac::fe::status_clock_force::OFFSET
+            })
+            .count()
+    };
+    let mut log = JournalLog::new(devices(
+        PbusScript::Idle(HostIdle::AfterEachCommand(Duration::from_micros(4))),
+        WifiBaseband::Enabled,
+    ));
+    let first = on_journal(&mut log, |hardware, counter| {
+        force_test(hardware, command, settle(counter))
+    });
+    let after_first = status_reads(&log);
+    let second = on_journal(&mut log, |hardware, counter| {
+        force_test(hardware, command, settle(counter))
+    });
+    assert_eq!((first, second), (Ok(()), Ok(())));
+    // Busy for 4 µs after each command: three observations each.
+    assert_eq!((after_first, status_reads(&log)), (3, 6));
+}
+
 /// The model publishes a force test on the transaction bit's rise alone: a
 /// mode's write between two force tests leaves two published; a mode's
 /// write that carries the bit of a command whose wait ran out publishes
