@@ -7,11 +7,11 @@
 //! `ext_trap`, so that an exception and any interrupt, vectored or not, end
 //! there. The case runs its instruction; `ext_leave` puts back the three
 //! CSRs and the saved registers and returns the value in `a0` and 0 in
-//! `a1`. An exception records `mcause`, `mepc` and `mtval`, resumes at
-//! `ext_recover`, which takes `sp` back from `EXT_AREA`, and returns 0 and
-//! 1. An interrupt is counted
-//! and ends the case as an exception does, `mstatus.MPIE` cleared so that
-//! `ext_recover` runs with `MIE` clear and the line does not enter again.
+//! `a1`. An exception records `mcause`, `mepc` and `mtval` and resumes at
+//! `ext_recover`, which takes `sp` back from `EXT_AREA` and returns the
+//! value 0 with 1 in `a1`. An interrupt is counted and ends the case as an
+//! exception does, `mstatus.MPIE` cleared so that `ext_recover` runs with
+//! `MIE` clear and the line does not enter again.
 //!
 //! A case runs between `ext_mask` (clears `MIE`, keeps the old `mstatus`)
 //! and `ext_unmask` (sets `MIE` again when it was set): the runtime's
