@@ -288,14 +288,6 @@ ext_restore:
     li a0, 1
     END ext_case_fence_i
 
-    // `fence.i` lies outside the stack analysis's decoder, so the case's
-    // frame cannot be observed: it is stated, as the compiler states a
-    // function's, by a `.stack_sizes` record (the address, then the frame's
-    // bytes as ULEB128): the case's 64-byte frame.
-    .section .stack_sizes, "o", @progbits, .text.ext_case_fence_i
-    .word ext_case_fence_i
-    .uleb128 64
-
     // MIE is set for two instructions: a raised line is taken here and
     // ends the case.
     CASE ext_case_control
