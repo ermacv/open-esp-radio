@@ -69,6 +69,38 @@ standard and are not passed.
   take-down, the table read by the analysis, the call graph's rule for it)
   is not supported; the instruction is decoded when it is.
 
+## The linker's relaxation
+
+The same `-C target-feature` ends with `+relax` (`RELAX` in
+`src/target_features.rs`), for every image whatever its harts hold. The
+compiler then marks each call and address it writes with
+`R_RISCV_RELAX`, and each alignment of code with `R_RISCV_ALIGN`; the
+image linker (`rust-lld`, whose relaxation is on by default) rewrites a
+call within ±2 KiB as `c.jal` and one within ±1 MiB as `jal`, and `tail`
+as `c.j` or `j`, keeping every marked alignment. On the ESP32-S31 a call
+within one memory (SRAM or flash) is within reach; a call between SRAM
+and flash lies beyond ±1 MiB and stays an `auipc`+`jalr` pair.
+
+- `--relax-gp` is not passed: a load or address within ±2 KiB of
+  `__global_pointer$` would become relative to `gp`, which every context
+  would then have to hold. Each entry still installs `gp`, under
+  `.option norelax`.
+- Hand-written assembly whose bytes or distances are measured lies under
+  `.option norelax` (the trap entries of the runtime's `vectors.s`, the
+  boot hart's start up to its stack and copies); its calls stay pairs.
+- `core` and the compiler's builtins are the toolchain's, compiled
+  without `relax`: their calls stay pairs.
+- A function's size (`.size` by `.` arithmetic) and the line and frame
+  tables (`R_RISCV_ADD*`/`SUB*`) are resolved by the linker after it
+  relaxes; the image's analysis reads the final ELF.
+- The image's analysis reads `jal` and `c.jal` as calls and `j`/`c.j` out
+  of a function as tails, as it reads the pair (the stack sweep, the
+  recursion proof, the bootstrap's hand-off), and `R_RISCV_RVC_JUMP` is a
+  jump as `R_RISCV_JAL` is.
+- The pinned compiler warns that `relax` is an "unstable feature", once
+  for each crate it compiles; the warning stops nothing
+  (`tests/toolchain.rs` holds the marked calls and the warning).
+
 ## Contract
 
 An `ImageSpec` names the purpose (`Flash` or `Analysis`), the tree
