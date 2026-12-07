@@ -94,59 +94,6 @@ pub fn to_hex(bytes: &[u8]) -> String {
     hex::encode(bytes)
 }
 
-/// Bytes 12..507 of the vendor's stored calibration blob, as a peer's
-/// `CAL` prints them: the library's calibration state and its sum.
-pub const CALIBRATION_BYTES: usize = 496;
-
-/// A peer's `@CAL` line: the calibration the vendor's registration stored,
-/// or why there is none. Only `Stored` carries data.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum Calibration {
-    /// `state=stored version=<v> data=<hex>`: the blob's bytes 12..507.
-    Stored { version: u32, data: Vec<u8> },
-    /// `state=absent error=<code>`: no stored blob; the vendor's error code.
-    Absent { error: u32 },
-    /// `state=length length=<n> expected=<n>`: a blob of another size.
-    Length { length: u32, expected: u32 },
-    /// `state=version stored=<v> expected=<v>`: a blob of another version.
-    Version { stored: u32, expected: u32 },
-}
-
-/// The calibration a `@CAL` report names; none for another report, an
-/// unknown state, a missing or malformed field, or data that is not
-/// exactly [`CALIBRATION_BYTES`] bytes.
-pub fn calibration(report: &Report) -> Option<Calibration> {
-    if report.name != "CAL" {
-        return None;
-    }
-    match report.field("state")? {
-        "stored" => {
-            let data = hex(report.field("data")?)?;
-            (data.len() == CALIBRATION_BYTES).then_some(Calibration::Stored {
-                version: report.parsed("version")?,
-                data,
-            })
-        }
-        "absent" => Some(Calibration::Absent {
-            error: code(report.field("error")?)?,
-        }),
-        "length" => Some(Calibration::Length {
-            length: report.parsed("length")?,
-            expected: report.parsed("expected")?,
-        }),
-        "version" => Some(Calibration::Version {
-            stored: report.parsed("stored")?,
-            expected: report.parsed("expected")?,
-        }),
-        _ => None,
-    }
-}
-
-/// A `0x`-prefixed hexadecimal code, as the peers print `esp_err_t`.
-fn code(text: &str) -> Option<u32> {
-    u32::from_str_radix(text.strip_prefix("0x")?, 16).ok()
-}
-
 #[cfg(test)]
 mod library_tests {
     use super::*;
@@ -157,68 +104,6 @@ mod library_tests {
         assert_eq!(hex(""), Some(vec![]));
         for malformed in ["0", "0g", "é", "ab cd"] {
             assert_eq!(hex(malformed), None);
-        }
-    }
-    fn report(line: &str) -> Report {
-        match parse(line) {
-            Some(Line::Report(report)) => report,
-            other => panic!("not a report: {other:?}"),
-        }
-    }
-
-    #[test]
-    fn a_stored_calibration_is_its_version_and_its_bytes() {
-        let data: Vec<u8> = (0..=u8::MAX).cycle().take(CALIBRATION_BYTES).collect();
-        let line = format!("@CAL state=stored version=1040 data={}\n", to_hex(&data));
-        assert_eq!(
-            calibration(&report(&line)),
-            Some(Calibration::Stored {
-                version: 1040,
-                data
-            })
-        );
-    }
-
-    #[test]
-    fn a_missing_short_or_other_version_blob_is_its_own_answer() {
-        assert_eq!(
-            calibration(&report("@CAL state=absent error=0x1102")),
-            Some(Calibration::Absent { error: 0x1102 })
-        );
-        assert_eq!(
-            calibration(&report("@CAL state=length length=1900 expected=1904")),
-            Some(Calibration::Length {
-                length: 1900,
-                expected: 1904
-            })
-        );
-        assert_eq!(
-            calibration(&report("@CAL state=version stored=1039 expected=1040")),
-            Some(Calibration::Version {
-                stored: 1039,
-                expected: 1040
-            })
-        );
-    }
-
-    #[test]
-    fn a_malformed_calibration_line_is_none() {
-        let short = to_hex(&[0; CALIBRATION_BYTES - 1]);
-        let long = to_hex(&[0; CALIBRATION_BYTES + 1]);
-        for line in [
-            format!("@CAL state=stored version=1 data={short}"),
-            format!("@CAL state=stored version=1 data={long}"),
-            format!("@CAL state=stored data={}", to_hex(&[0; CALIBRATION_BYTES])),
-            "@CAL state=stored version=1 data=zz".to_owned(),
-            "@CAL state=absent error=1102".to_owned(),
-            "@CAL state=absent".to_owned(),
-            "@CAL state=length length=1900".to_owned(),
-            "@CAL state=version stored=x expected=1".to_owned(),
-            "@CAL state=other error=0x1".to_owned(),
-            "@CAL".to_owned(),
-            "@REGS state=absent error=0x1".to_owned(),
-        ] {
-            assert_eq!(calibration(&report(&line)), None, "{line}");
         }
     }
 }
