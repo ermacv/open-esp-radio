@@ -324,6 +324,11 @@ fn inherited_rustflags(plain: Option<OsString>, encoded: Option<OsString>) -> Re
     })
 }
 
+/// The linker relaxes calls (`+relax`) and never an access through `gp`:
+/// stated, so that a linker's changed default cannot turn it on unseen
+/// (README, "The linker's relaxation").
+const NO_RELAX_GP: &str = "--no-relax-gp";
+
 /// Existing Rust flags with required image flags appended, checked as a
 /// whole and passed through Cargo's encoded form. The machine outliner is
 /// explicitly disabled regardless of CPU, target features or opt-level.
@@ -363,7 +368,12 @@ pub fn rustflags(
         "-C".to_owned(),
         "linker-flavor=ld.lld".to_owned(),
     ]);
-    flags.extend(["-C".to_owned(), target_features.option()]);
+    flags.extend([
+        "-C".to_owned(),
+        target_features.option(),
+        "-C".to_owned(),
+        format!("link-arg={NO_RELAX_GP}"),
+    ]);
     flags.extend(instrumentation.rustflags().flat_map(|flag| {
         flag.split_whitespace()
             .map(str::to_owned)
@@ -422,7 +432,7 @@ mod tests {
              -W large-assignments -Z share-generics=y \
              -Zmerge-functions=disabled -Cllvm-args=-enable-machine-outliner=never \
              -C linker=/repo/target/image-linker/debug/oer-image-linker -C linker-flavor=ld.lld \
-             -C target-feature=+relax"
+             -C target-feature=+relax -C link-arg=--no-relax-gp"
         );
         // Encoded flags preserve a linker path containing spaces.
         assert!(
@@ -454,11 +464,38 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            flags[flags.len() - 2..],
+            flags[flags.len() - 4..],
             [
                 "-C",
-                "target-feature=+zifencei,+zcb,+zcmp,+zcmt,+zba,+zbb,+zbs,+relax"
+                "target-feature=+zifencei,+zcb,+zcmp,+zcmt,+zba,+zbb,+zbs,+relax",
+                "-C",
+                "link-arg=--no-relax-gp",
             ]
+        );
+    }
+
+    #[test]
+    fn the_linker_relaxes_calls_and_is_told_never_to_relax_through_gp() {
+        let flags = rustflags(
+            Vec::new(),
+            4096,
+            Path::new("/linker"),
+            &Instrumentation::default(),
+            TargetFeatures::NONE,
+        )
+        .unwrap();
+        let relax = flags
+            .iter()
+            .position(|flag| flag == "target-feature=+relax")
+            .unwrap();
+        assert_eq!(
+            flags[relax + 1..relax + 3],
+            ["-C", "link-arg=--no-relax-gp"]
+        );
+        assert!(
+            !flags
+                .iter()
+                .any(|flag| flag.contains("link-arg=--relax-gp"))
         );
     }
 
@@ -480,7 +517,7 @@ mod tests {
             "-Z emit-stack-sizes -Z move-size-limit=4096 -W large-assignments \
              -Z share-generics=y -Zmerge-functions=disabled \
              -Cllvm-args=-enable-machine-outliner=never -C linker=/linker -C linker-flavor=ld.lld \
-             -C target-feature=+relax --cfg oer_trace --cfg oer_debug_control"
+             -C target-feature=+relax -C link-arg=--no-relax-gp --cfg oer_trace --cfg oer_debug_control"
         );
         let root = Path::new("/checkout");
         assert_eq!(
