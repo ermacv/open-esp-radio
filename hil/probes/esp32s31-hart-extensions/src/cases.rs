@@ -9,10 +9,10 @@
 //! which is `ext_trap`, so that an exception and any interrupt, vectored
 //! or not, end there). The case runs its instruction, sets 0 in `a1`,
 //! calls `ext_restore` to put the three CSRs back, restores its registers
-//! and returns. A trap records `mcause`, `mepc` and `mtval` and returns
-//! (`mret`) to the case's recovery point, which takes `sp` back from
-//! `EXT_AREA`, sets the value 0 and 1 in `a1`, and ends the case the same
-//! way. An interrupt is also counted, and `mstatus.MPIE` is cleared so
+//! and returns. A trap records `mcause`, `mepc` and `mtval`, takes the
+//! case's `sp` back from `EXT_AREA` and returns (`mret`) to the case's
+//! recovery point, which sets the value 0 and 1 in `a1` and ends the case
+//! the same way: the case's own code never loads `sp`. An interrupt is also counted, and `mstatus.MPIE` is cleared so
 //! that the recovery runs with `MIE` clear and the line does not enter
 //! again.
 //!
@@ -51,8 +51,10 @@ ext_lbu_word:
     .word {lbu_word}
     .popsection
 
-    // CLIC: `mtvt` is aligned to the table's size in the facts.
-    .pushsection .rodata.ext_vectors, "a", @progbits
+    // CLIC: `mtvt` is aligned to the table's size in the facts. A trap
+    // vector table lies where the runtime's (`.trap.mtvt`) does, in the
+    // executable `.isr.text`.
+    .pushsection .trap.ext_vectors, "a", @progbits
     .balign {vector_bytes}
 ext_vectors:
     .rept {vector_words}
@@ -80,8 +82,10 @@ ext_trap:
     li t1, {mpie}
     csrc mstatus, t1
 1:
+    // The case's recovery point, entered with the case's own `sp`.
     lw t1, 40(t0)
     csrw mepc, t1
+    lw sp, 0(t0)
     lw t1, 20(t0)
     csrrw t0, mscratch, t0
     mret
@@ -180,13 +184,11 @@ ext_restore:
     li s2, {s2}
     .endm
 
-    // A trap resumes here (`mret`), with `sp` taken back from `EXT_AREA`.
+    // A trap resumes here (`mret`); `ext_trap` gave `sp` back.
     .macro END name
     li a1, 0
     LEAVE
 \name\()_recover:
-    la t0, ext_area
-    lw sp, 0(t0)
     li a0, 0
     li a1, 1
     LEAVE
@@ -285,6 +287,14 @@ ext_restore:
     fence.i
     li a0, 1
     END ext_case_fence_i
+
+    // `fence.i` lies outside the stack analysis's decoder, so the case's
+    // frame cannot be observed: it is stated, as the compiler states a
+    // function's, by a `.stack_sizes` record (the address, then the frame's
+    // bytes as ULEB128): the case's 64-byte frame.
+    .section .stack_sizes, "o", @progbits, .text.ext_case_fence_i
+    .word ext_case_fence_i
+    .uleb128 64
 
     // MIE is set for two instructions: a raised line is taken here and
     // ends the case.
