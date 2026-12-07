@@ -23,16 +23,15 @@ pub struct Target {
 #[derive(Clone, Copy, Debug)]
 pub enum Names<'a> {
     Listed(&'a [String]),
-    /// Every defined code symbol of the inputs: the parameter walk's index
-    /// of every direct call.
-    Every,
+    /// The names the parameter walk reached and has not indexed yet.
+    Reached(&'a std::collections::BTreeSet<Vec<u8>>),
 }
 
 impl Names<'_> {
     fn hold(self, name: &[u8]) -> bool {
         match self {
             Names::Listed(names) => names.iter().any(|wanted| wanted.as_bytes() == name),
-            Names::Every => true,
+            Names::Reached(names) => names.contains(name),
         }
     }
 }

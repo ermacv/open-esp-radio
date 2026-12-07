@@ -113,13 +113,16 @@ pub struct Edge {
     pub arguments: Vec<ArgumentValue>,
 }
 
-/// Every direct call and every taken address of one library analysis, by
-/// the callee's name, and every function that defines each name.
+/// The direct calls and taken addresses of one library analysis, by the
+/// callee's name, for the names indexed so far, and every function that
+/// defines each name.
 #[derive(Debug, Default)]
 pub struct CallIndex {
     calls: BTreeMap<Vec<u8>, Vec<Edge>>,
     taken: BTreeMap<Vec<u8>, Vec<Taken>>,
     definitions: BTreeMap<Vec<u8>, Vec<LibraryFunction>>,
+    /// The names whose every call and taken address the index holds.
+    indexed: BTreeSet<Vec<u8>>,
 }
 
 impl CallIndex {
@@ -139,6 +142,11 @@ impl CallIndex {
 
     pub fn take(&mut self, function: Vec<u8>, taken: Taken) {
         self.taken.entry(function).or_default().push(taken);
+    }
+
+    /// The index now holds every call and taken address of `names`.
+    pub fn indexed(&mut self, names: impl IntoIterator<Item = Vec<u8>>) {
+        self.indexed.extend(names);
     }
 }
 
@@ -160,16 +168,30 @@ pub struct Walked {
     pub shared: Vec<SharedName>,
 }
 
-/// Every origin of parameter `parameter` (`a<parameter>`) of `function`.
-pub fn origins(index: &CallIndex, function: &[u8], parameter: u8, c: &mut Work) -> Result<Walked> {
+/// How far the walk came over the index it was given.
+#[derive(Clone, Debug)]
+pub enum Reach {
+    /// It reached only indexed names: its answer.
+    Walked(Walked),
+    /// It reached these names, which the index does not hold yet.
+    Needs(BTreeSet<Vec<u8>>),
+}
+
+/// Every origin of parameter `parameter` (`a<parameter>`) of `function`, or
+/// every name the walk reached that `index` does not hold yet.
+pub fn origins(index: &CallIndex, function: &[u8], parameter: u8, c: &mut Work) -> Result<Reach> {
     let mut walk = Walk {
         index,
         chain: Vec::new(),
         open: Vec::new(),
         origins: Vec::new(),
         joined: BTreeSet::new(),
+        needs: BTreeSet::new(),
     };
     walk.expand(function, parameter, c)?;
+    if !walk.needs.is_empty() {
+        return Ok(Reach::Needs(walk.needs));
+    }
     let shared = walk
         .joined
         .iter()
@@ -181,10 +203,10 @@ pub fn origins(index: &CallIndex, function: &[u8], parameter: u8, c: &mut Work) 
             })
         })
         .collect();
-    Ok(Walked {
+    Ok(Reach::Walked(Walked {
         origins: walk.origins,
         shared,
-    })
+    }))
 }
 
 struct Walk<'a> {
@@ -195,6 +217,8 @@ struct Walk<'a> {
     origins: Vec<Origin>,
     /// Every name whose callers the walk looked up.
     joined: BTreeSet<&'a [u8]>,
+    /// Every name the walk reached that the index does not hold.
+    needs: BTreeSet<Vec<u8>>,
 }
 
 impl<'a> Walk<'a> {
@@ -216,6 +240,10 @@ impl<'a> Walk<'a> {
             return Ok(());
         }
         let index = self.index;
+        if !index.indexed.contains(function) {
+            self.needs.insert(function.to_vec());
+            return Ok(());
+        }
         if let Some((name, _)) = index.definitions.get_key_value(function) {
             self.joined.insert(name.as_slice());
         }
@@ -374,7 +402,11 @@ pub struct Store {
 }
 
 /// Every store in `function`'s body whose value is its own parameter
-/// `a<parameter>` at entry, with the address it writes.
+/// `a<parameter>` at entry, with the address it writes. The analysis
+/// records a store's value as its source register masked to the store's
+/// width (`riscv-analysis` `values.rs`, the memory transfer), so the
+/// parameter is stored where the value is exactly that mask of the entry
+/// register, wherever the body kept it between entry and the store.
 pub fn stores(
     function: &LibraryFunction,
     facts: &FunctionIndex<'_>,
@@ -395,12 +427,7 @@ pub fn stores(
         else {
             continue;
         };
-        let stored = facts.expression(*id, c)?.ok_or_else(|| missing(*id))?;
-        if *stored
-            != (Expression::EntryRegister {
-                register: parameter.saturating_add(10),
-            })
-        {
+        if !is_parameter(*id, *width, facts, parameter, c)? {
             continue;
         }
         found.push(Store {
@@ -411,6 +438,41 @@ pub fn stores(
         });
     }
     Ok(found)
+}
+
+/// Whether expression `id`, a store's value of `width` bytes, is the entry
+/// register of `a<parameter>` masked to that width.
+fn is_parameter(
+    id: u32,
+    width: u8,
+    facts: &FunctionIndex<'_>,
+    parameter: u8,
+    c: &mut Work,
+) -> Result<bool> {
+    let stored = facts.expression(id, c)?.ok_or_else(|| missing(id))?;
+    let Expression::Integer {
+        op: IntegerOp::And,
+        left: AbstractValue::Expression { id: source },
+        right: AbstractValue::Constant { value: mask },
+    } = stored
+    else {
+        return Ok(false);
+    };
+    let width_mask = match width {
+        1 => 0xff,
+        2 => 0xffff,
+        _ => u32::MAX,
+    };
+    if *mask != width_mask {
+        return Ok(false);
+    }
+    let source = facts
+        .expression(*source, c)?
+        .ok_or_else(|| missing(*source))?;
+    Ok(*source
+        == Expression::EntryRegister {
+            register: parameter.saturating_add(10),
+        })
 }
 
 fn missing(id: u32) -> Error {
