@@ -409,6 +409,14 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
   ([docs/source-policy.md](docs/source-policy.md)). To find something in vendor libraries, ROM or
   a vendor image, use Blobray (`cargo blobray`,
   [tools/analysis/blobray-README.md](tools/analysis/blobray-README.md)) first.
+  Where our code repeats a vendor's operation that looks redundant (a write
+  of a value the hardware already holds, a read whose result nothing uses, a
+  step a later step replaces, a procedure for a radio that is not there),
+  the site says so as `// REDUNDANT: <what>. <the evidence, cited>. <what is
+  not known, and so why it stays>`. A mark changes nothing: the operation
+  stays until a stand run shows the hardware without it, and its removal is
+  a departure with the owner's word. A mark without its evidence is not
+  written; the marks are the list (`git grep -n "REDUNDANT:"`).
 - **Where code goes** ([docs/repository-layout.md](docs/repository-layout.md)):
   `tools/<domain>/` the developer's machine, `portable/` libraries bound to
   no chip, no vendor, no radio and no image: values and time, formats and

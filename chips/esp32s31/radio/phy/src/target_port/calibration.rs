@@ -387,6 +387,13 @@ where
         WaitSite::TxCap,
     )
     .map_err(|fault| stop(Failure::TxCap(fault)))?;
+    // REDUNDANT: the first temperature read (`phy_bb_init`'s after TX cap):
+    // its sample is dropped, and the state's temperature is written again
+    // (TX IQ's at the chain's end, then the baseband's second pass) before
+    // any reader (#1751's hand break of the chain's temperature showed no
+    // reader between). Not known: whether TSENS's conversion conditions
+    // what follows (TX power runs next); it is a measurement with no write
+    // of ours, so it stays.
     crate::analog::temperature::temperature(
         counter,
         registers,

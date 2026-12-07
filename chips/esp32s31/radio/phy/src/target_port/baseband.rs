@@ -215,9 +215,14 @@ where
         };
     state.apply_tx_chain_temperature();
     tx_cfr(registers)?;
-    // The vendor runs this step in the PHY's common calibration, whichever
-    // radio enabled the PHY; whether Wi-Fi needs what it leaves is not
-    // established. SOURCE: HW_S31_BLUETOOTH_GAIN_STEP_20261129.
+    // REDUNDANT: the Bluetooth TX gain step at a Wi-Fi registration: a
+    // whole procedure (frequency, capacitance, TX DC, TX power, TX DC
+    // through the power detector, the gain image) whose results nothing
+    // reads after it. The vendor runs it in the PHY's common calibration,
+    // whichever radio enabled the PHY (SOURCE:
+    // HW_S31_BLUETOOTH_GAIN_STEP_20261129). Not known: whether Wi-Fi needs
+    // what it leaves (the gain memory it publishes, the analog and PBUS
+    // state it ends in), so it stays.
     bluetooth(completer, registers, state, done).await?;
     crate::analog::pbus::memory::pbus_memory(registers);
     Ok(())
@@ -351,7 +356,18 @@ where
     .map_err(|fault| Stop::Failure(Failure::RxGain(fault)))?;
     state.commit_rx_gain_tables();
     oer_chips_esp32s31_hal::radio::phy::agc::disable_rf_rx_saturation(registers);
+    // REDUNDANT: `phy_reg_init` again: the RX table's init ran it already
+    // (`hardware::configure_phy_rx_table`), with the same constants but its
+    // two indices (0x4f/0x4f there, the generated tables' 71/75 here), and
+    // its other writes take no input (`hardware::configure_phy_registers`).
+    // Not known: whether the first run's other writes are needed by the
+    // saturation check and the RX gain between the two, so both stay.
     crate::hardware::configure_phy_registers(registers, REGISTER_INIT);
+    // REDUNDANT: the AGC's register update again: the RX table's init ran
+    // it already (`hardware::configure_phy_rx_table`), and it takes no
+    // input (`agc::update_baseband_registers`). Not known: whether the
+    // steps between (saturation check, RX gain) need the first one, so
+    // both stay.
     crate::hardware::configure_phy_bb_agc_register_update(registers);
     oer_chips_esp32s31_hal::radio::phy::agc::update_post_initialization(registers);
     Ok(())
