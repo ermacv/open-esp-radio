@@ -8,25 +8,41 @@ use super::{
 use crate::analog::crystal_duty::{
     XtalDutyCalibrationOutcome, XtalDutyCalibrationParameters, XtalDutyPassOutcome,
 };
-use crate::analog::frequency::{
-    PhyChannelFrequencyInitControl, PhyChannelFrequencyInitOutcome, PhyFrequencyI2cOutcome,
-};
+use crate::analog::frequency::{PhyChannelFrequencyInitOutcome, PhyFrequencyI2cOutcome};
 use crate::analog::pbus::PhyPbusClearOutcome;
 use crate::fault::PhyFault;
 use oer_chips_esp32s31_hal::radio::phy::i2c::PhyAdcRate;
 
-fn drive_warm_channel_frequency(transition: &mut PhyRfInitPrefixTransition) {
-    // A built table: the initialization publishes alone, as one action.
-    let PhyRfInitPrefixAction::ChannelFrequency(request) = transition.action() else {
+/// The channel frequency's calibration as a completion gives it: the
+/// three runs locked at one capacitor, the table published from it.
+const CALIBRATION: crate::analog::frequency::PhyChannelFrequencyCalibrationOutcome = {
+    const POINT: crate::analog::rfpll::RfpllFrequencyOutcome =
+        crate::analog::rfpll::RfpllFrequencyOutcome {
+            lock_observed: true,
+            initial_cap: 0x100,
+            final_cap: 0x100,
+            accepted_cap_samples: 1,
+        };
+    crate::analog::frequency::PhyChannelFrequencyCalibrationOutcome {
+        nominal: POINT,
+        low: POINT,
+        high: POINT,
+        table: crate::analog::frequency::PhyFrequencyTableOutcome {
+            entries_written: 85,
+            low_frequency_cap: 0x100,
+            high_frequency_cap: 0x100,
+        },
+    }
+};
+
+fn drive_channel_frequency(transition: &mut PhyRfInitPrefixTransition) {
+    let PhyRfInitPrefixAction::ChannelFrequency(_) = transition.action() else {
         panic!("expected the channel frequency's initialization");
     };
-    assert!(request.frequency_table_initialized);
     transition
         .advance(PhyRfInitPrefixCompletion::ChannelFrequency(Ok(
             PhyChannelFrequencyInitOutcome {
-                table_was_initialized: true,
-                table_is_initialized: true,
-                calibration: None,
+                calibration: CALIBRATION,
                 i2c: PhyFrequencyI2cOutcome {
                     rfpll_register_0b: 0x5a,
                     sdm_register_0: 0x8f,
@@ -52,7 +68,7 @@ fn rf_init_prefix_emits_each_procedure_once_in_vendor_order() {
     use oer_chips_esp32s31_hal::radio::phy::i2c::PhyI2cConfigurationOperation as Operation;
 
     let mut transition = PhyRfInitPrefixTransition::new();
-    let filter = FilterDcapParameters::new(0x12, 0x34, 0x3a, 0x56, 0x87);
+    let rc = crate::analog::i2c::RcCalibration::of(0x2d);
     let steps: [(PhyRfInitPrefixAction, PhyRfInitPrefixCompletion); 13] = [
         (
             PhyRfInitPrefixAction::ConfigureFeBbClock,
@@ -130,42 +146,15 @@ fn rf_init_prefix_emits_each_procedure_once_in_vendor_order() {
         assert_eq!(transition.action(), action);
         transition.advance(completion).unwrap();
     }
-    assert_eq!(
-        transition.action(),
-        PhyRfInitPrefixAction::InspectRcCalibrationState
-    );
-
-    let mut already_calibrated = transition;
-    already_calibrated
-        .advance(PhyRfInitPrefixCompletion::RcCalibrationStateInspected {
-            already_complete: true,
-        })
-        .unwrap();
-    assert_eq!(
-        already_calibrated.action(),
-        PhyRfInitPrefixAction::CaptureFilterDcapParameters
-    );
-
-    transition
-        .advance(PhyRfInitPrefixCompletion::RcCalibrationStateInspected {
-            already_complete: false,
-        })
-        .unwrap();
+    // The RC calibration follows its settings at once: no build carries a
+    // calibration into a registration.
     for (action, completion) in [
         (
             PhyRfInitPrefixAction::RcCalibration,
-            PhyRfInitPrefixCompletion::RcCalibration(Ok(0x2d)),
+            PhyRfInitPrefixCompletion::RcCalibration(Ok(rc)),
         ),
         (
-            PhyRfInitPrefixAction::ApplyRcCalibration(0x2d),
-            PhyRfInitPrefixCompletion::RcCalibrationApplied,
-        ),
-        (
-            PhyRfInitPrefixAction::CaptureFilterDcapParameters,
-            PhyRfInitPrefixCompletion::FilterDcapParametersCaptured(filter),
-        ),
-        (
-            PhyRfInitPrefixAction::FilterDcap(filter),
+            PhyRfInitPrefixAction::FilterDcap(rc.filter_dcap()),
             PhyRfInitPrefixCompletion::FilterDcap(Ok(())),
         ),
         (
@@ -173,7 +162,7 @@ fn rf_init_prefix_emits_each_procedure_once_in_vendor_order() {
             PhyRfInitPrefixCompletion::Read(Ok(0x55)),
         ),
         (
-            PhyRfInitPrefixAction::I2cInit1(PhyRfInitParameterSnapshot::new(filter, 0x55)),
+            PhyRfInitPrefixAction::I2cInit1(PhyRfInitParameterSnapshot::new(rc, 0x55)),
             PhyRfInitPrefixCompletion::I2cInit1(Ok(())),
         ),
         (
@@ -187,7 +176,7 @@ fn rf_init_prefix_emits_each_procedure_once_in_vendor_order() {
         assert_eq!(transition.action(), action);
         transition.advance(completion).unwrap();
     }
-    let final_parameter = PhyRfInitParameterSnapshot::new(filter, 0xaa);
+    let final_parameter = PhyRfInitParameterSnapshot::new(rc, 0xaa);
     assert_eq!(
         transition.action(),
         PhyRfInitPrefixAction::ConfigureI2cMasterCommandMemory {
@@ -226,17 +215,11 @@ fn rf_init_prefix_emits_each_procedure_once_in_vendor_order() {
     transition
         .advance(PhyRfInitPrefixCompletion::FrontEndRegisterUpdateConfigured)
         .unwrap();
-    // The crystal duty is one action with the captured parameters, and
-    // its outcome goes on with the prefix.
-    let parameters = XtalDutyCalibrationParameters { restore_duty: 0 };
-    transition
-        .advance(PhyRfInitPrefixCompletion::XtalDutyParametersCaptured(
-            parameters,
-        ))
-        .unwrap();
+    // The crystal duty is one action, its first pass restoring the initial
+    // middle duty 0, and its outcome goes on with the prefix.
     assert_eq!(
         transition.action(),
-        PhyRfInitPrefixAction::XtalDuty(parameters)
+        PhyRfInitPrefixAction::XtalDuty(XtalDutyCalibrationParameters { restore_duty: 0 })
     );
     let xtal_duty = XtalDutyCalibrationOutcome {
         initial_duty: 0x2a,
@@ -254,19 +237,17 @@ fn rf_init_prefix_emits_each_procedure_once_in_vendor_order() {
     transition
         .advance(PhyRfInitPrefixCompletion::XtalDuty(Ok(xtal_duty)))
         .unwrap();
-
+    // The channel frequency's request carries the passes' two bests.
     assert_eq!(
         transition.action(),
-        PhyRfInitPrefixAction::CaptureChannelFrequencyControl
+        PhyRfInitPrefixAction::ChannelFrequency(
+            crate::analog::frequency::PhyChannelFrequencyInitRequest {
+                middle_xtal_duty: 0x35,
+                outer_xtal_duty: 0x36,
+            }
+        )
     );
-    transition
-        .advance(PhyRfInitPrefixCompletion::ChannelFrequencyControlCaptured(
-            PhyChannelFrequencyInitControl {
-                frequency_table_initialized: true,
-            },
-        ))
-        .unwrap();
-    drive_warm_channel_frequency(&mut transition);
+    drive_channel_frequency(&mut transition);
     let PhyRfInitPrefixAction::Complete(PhyRfInitPrefixOutcome::ChannelFrequencyInitialized {
         parameter,
         rfpll_lock_observed,
@@ -281,9 +262,7 @@ fn rf_init_prefix_emits_each_procedure_once_in_vendor_order() {
     assert!(rfpll_lock_observed);
     assert!(sar2_reinitialized);
     assert_eq!(completed_xtal_duty, xtal_duty);
-    assert!(channel_frequency.table_was_initialized);
-    assert!(channel_frequency.table_is_initialized);
-    assert_eq!(channel_frequency.calibration, None);
+    assert_eq!(channel_frequency.calibration, CALIBRATION);
 }
 
 /// A procedure's fault ends the prefix at once, whichever procedure it
@@ -330,9 +309,10 @@ fn rf_init_prefix_ends_at_the_crystal_duty_s_fault() {
     let mut transition = PhyRfInitPrefixTransition::new();
     let parameters = XtalDutyCalibrationParameters { restore_duty: 0 };
     transition.step = PhyRfInitPrefixStep::XtalDuty {
-        xtal_parameters: parameters,
         parameter: PhyRfInitParameterSnapshot::new(
-            FilterDcapParameters::new(0x12, 0x34, 0x3a, 0x56, 0x87),
+            crate::analog::i2c::RcCalibration::with_filter_dcap(FilterDcapParameters::new(
+                0x12, 0x34, 0x3a, 0x56, 0x87,
+            )),
             0xaa,
         ),
         rfpll_lock_observed: true,
@@ -350,11 +330,23 @@ fn rf_init_prefix_ends_at_the_crystal_duty_s_fault() {
         PhyRfInitPrefixAction::Complete(PhyRfInitPrefixOutcome::AnalogFailed(fault))
     );
     assert_eq!(
-        transition.advance(PhyRfInitPrefixCompletion::ChannelFrequencyControlCaptured(
-            PhyChannelFrequencyInitControl {
-                frequency_table_initialized: true,
-            },
-        )),
+        transition.advance(PhyRfInitPrefixCompletion::DelayElapsed),
         Err(PhyRfInitPrefixTransitionError::AlreadyComplete)
     );
+}
+
+/// `phy_rc_cal`'s five codes of a result, written out from its formula:
+/// at 0 (base 56), at 45 (base 101) and above 45, bounded to 50 (base 106).
+#[test]
+fn the_rc_calibration_derives_its_five_codes_from_the_vendor_s_formula() {
+    for (result, codes) in [
+        (0, [14, 3, 4, 3, 5]),
+        (45, [33, 12, 14, 11, 16]),
+        (46, [35, 13, 15, 12, 18]),
+        (u8::MAX, [35, 13, 15, 12, 18]),
+    ] {
+        let rc = crate::analog::i2c::RcCalibration::of(result);
+        assert_eq!(rc.result(), result);
+        assert_eq!(rc.filter_dcap().codes(), codes, "{result}");
+    }
 }

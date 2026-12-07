@@ -351,47 +351,34 @@ impl PhyRegisterTransition {
                 self.phase = Some(Phase::Prelude(step));
                 Ok(PhyRegisterLocalStep::External(action))
             }
-            Phase::Rf(mut transition) => {
-                let local = match transition.step_local(state) {
-                    Ok(local) => local,
-                    Err(error) => {
-                        self.phase = Some(Phase::Rf(transition));
-                        return Err(error.into());
-                    }
-                };
-                match local {
-                    crate::calibration::cold::PhyColdLocalStep::StateAdvanced => {
-                        self.phase = Some(Phase::Rf(transition));
-                        Ok(PhyRegisterLocalStep::StateAdvanced)
-                    }
-                    crate::calibration::cold::PhyColdLocalStep::External(action) => {
-                        self.phase = Some(Phase::Rf(transition));
-                        Ok(PhyRegisterLocalStep::External(PhyRegisterAction::Rf(
-                            action,
-                        )))
-                    }
-                    crate::calibration::cold::PhyColdLocalStep::Complete(outcome) => {
-                        let successful = matches!(
-                            outcome,
-                            crate::analog::i2c::PhyRfInitPrefixOutcome::ChannelFrequencyInitialized { .. }
-                        );
-                        #[cfg(oer_trace)]
-                        {
-                            self.rf_calibration = RfCalibrationDiagnostics::from_outcome(outcome);
-                        }
-                        if successful {
-                            self.phase = Some(Phase::Baseband(
-                                crate::calibration::baseband::PhyBbInitTransition::new_on_channel(
-                                    self.channel_or_frequency,
-                                ),
-                            ));
-                        } else {
-                            self.begin_cleanup(PhyRegisterFailure::Rf(outcome));
-                        }
-                        Ok(PhyRegisterLocalStep::StateAdvanced)
-                    }
+            Phase::Rf(mut transition) => match transition.step_local(state) {
+                crate::calibration::cold::PhyColdLocalStep::External(action) => {
+                    self.phase = Some(Phase::Rf(transition));
+                    Ok(PhyRegisterLocalStep::External(PhyRegisterAction::Rf(
+                        action,
+                    )))
                 }
-            }
+                crate::calibration::cold::PhyColdLocalStep::Complete(outcome) => {
+                    let successful = matches!(
+                        outcome,
+                        crate::analog::i2c::PhyRfInitPrefixOutcome::ChannelFrequencyInitialized { .. }
+                    );
+                    #[cfg(oer_trace)]
+                    {
+                        self.rf_calibration = RfCalibrationDiagnostics::from_outcome(outcome);
+                    }
+                    if successful {
+                        self.phase = Some(Phase::Baseband(
+                            crate::calibration::baseband::PhyBbInitTransition::new_on_channel(
+                                self.channel_or_frequency,
+                            ),
+                        ));
+                    } else {
+                        self.begin_cleanup(PhyRegisterFailure::Rf(outcome));
+                    }
+                    Ok(PhyRegisterLocalStep::StateAdvanced)
+                }
+            },
             Phase::Baseband(mut transition) => {
                 let local = match transition.step_local(state) {
                     Ok(local) => local,

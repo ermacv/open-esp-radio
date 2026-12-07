@@ -344,11 +344,6 @@ fn calibration_readings(readings: &mut Readings, snapshot: &PhyCalibrationSnapsh
     );
     words(
         readings,
-        Item::CalibrationRcCalibrated,
-        [u32::from(common.rc_calibrated)],
-    );
-    words(
-        readings,
         Item::CalibrationDcode,
         common.dcode.map(u32::from),
     );

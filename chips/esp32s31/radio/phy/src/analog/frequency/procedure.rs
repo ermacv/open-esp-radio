@@ -189,10 +189,11 @@ const RFPLL_ON: FieldValue = routed!(
 const SDM_REGISTER_SIX: Byte = routed_byte!(analog_i2c::sdm::low::LOW.address());
 
 /// `phy_set_chan_freq_hw_init(2, 4)`, whole: the frequency registers set
-/// up, and unless the table is built already, the RFPLL calibrated at the
-/// nominal, low and high frequencies and the 85-entry table published from
-/// the two outer capacitors; then the cold frequency I2C publication. The
-/// table's bit is the request's.
+/// up, the RFPLL calibrated at the nominal, low and high frequencies and the
+/// 85-entry table published from the two outer capacitors; then the cold
+/// frequency I2C publication. The vendor skips the table when its bit
+/// (`phy_param[0xa4] & 0x20`) says it is built: that bit is clear at every
+/// cold registration, since no build carries a calibration across one.
 ///
 /// # Errors
 ///
@@ -209,9 +210,7 @@ pub(crate) fn channel_frequency_init<
 ) -> Result<PhyChannelFrequencyInitOutcome, PhyFault> {
     const SITE: WaitSite = WaitSite::ChannelFrequencyInit;
     frequency::initialize_registers(registers);
-    let calibration = if request.frequency_table_initialized {
-        None
-    } else {
+    let calibration = {
         write_byte(counter, registers, CAP_LOW, 0xc8, record, SITE)?;
         write_field(counter, registers, CAP_HIGH_OFF, record, SITE)?;
         write_field(counter, registers, RFPLL_OFF, record, SITE)?;
@@ -240,12 +239,12 @@ pub(crate) fn channel_frequency_init<
                 high_frequency_cap: high.final_cap,
             },
         );
-        Some(PhyChannelFrequencyCalibrationOutcome {
+        PhyChannelFrequencyCalibrationOutcome {
             nominal,
             low,
             high,
             table,
-        })
+        }
     };
     let i2c = frequency_i2c(
         counter,
@@ -254,10 +253,5 @@ pub(crate) fn channel_frequency_init<
         record,
         SITE,
     )?;
-    Ok(PhyChannelFrequencyInitOutcome {
-        table_was_initialized: request.frequency_table_initialized,
-        table_is_initialized: true,
-        calibration,
-        i2c,
-    })
+    Ok(PhyChannelFrequencyInitOutcome { calibration, i2c })
 }

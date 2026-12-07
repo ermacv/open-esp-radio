@@ -95,7 +95,6 @@ fn finite_mmio_binding_preserves_dynamic_frequency_identity() {
     // The channel frequency's initialization is one whole action: it lowers
     // to its procedure, never to a register binding.
     let request = crate::analog::frequency::PhyChannelFrequencyInitRequest {
-        frequency_table_initialized: false,
         middle_xtal_duty: 0x1b,
         outer_xtal_duty: 0x24,
     };
@@ -156,7 +155,10 @@ fn external_lowering_has_no_vendor_or_synchronous_fallback_variant() {
     // Each procedure of the prefix is lowered whole, to the one binding that
     // names it.
     let filter_parameters = FilterDcapParameters::new(1, 2, 3, 4, 5);
-    let snapshot = PhyRfInitParameterSnapshot::new(filter_parameters, 6);
+    let snapshot = PhyRfInitParameterSnapshot::new(
+        crate::analog::i2c::RcCalibration::with_filter_dcap(filter_parameters),
+        6,
+    );
     for (action, binding) in [
         (
             PhyRfInitPrefixAction::I2cConfiguration(Operation::BiasRegisters),
@@ -198,16 +200,14 @@ fn external_lowering_has_no_vendor_or_synchronous_fallback_variant() {
         assert_eq!(PhyColdExternalBinding::lower(action), Ok(binding));
     }
     assert_eq!(
-        PhyColdExternalBinding::lower(PhyRfInitPrefixAction::ApplyRcCalibration(0x2d)),
+        PhyColdExternalBinding::lower(PhyRfInitPrefixAction::Complete(
+            crate::analog::i2c::PhyRfInitPrefixOutcome::PbusForceTestTimedOut
+        )),
         Err(PhyColdLoweringError::UnsupportedAction)
     );
     let parameters = XtalDutyCalibrationParameters { restore_duty: 0x2c };
     assert_eq!(
         PhyColdExternalBinding::lower(PhyRfInitPrefixAction::XtalDuty(parameters)),
         Ok(PhyColdExternalBinding::CrystalDuty(parameters))
-    );
-    assert_eq!(
-        PhyColdExternalBinding::lower(PhyRfInitPrefixAction::CaptureFilterDcapParameters),
-        Err(PhyColdLoweringError::UnsupportedAction)
     );
 }

@@ -19,9 +19,9 @@ use oer_portable_settle::{SettleCounter, SettleLimit};
 use oer_portable_time::Duration;
 
 use super::{
-    Byte, FieldValue, PHY_I2C_SDM_STABLE_VALUE, PhyRfInitParameterSnapshot, PhyRfInitPrefixRead,
-    RfpllChargePumpOutcome, RoutedField, analog_i2c, read_byte, read_field, write_byte,
-    write_field,
+    Byte, FieldValue, FilterDcapParameters, PHY_I2C_SDM_STABLE_VALUE, PhyRfInitParameterSnapshot,
+    PhyRfInitPrefixRead, RfpllChargePumpOutcome, RoutedField, analog_i2c, read_byte, read_field,
+    write_byte, write_field,
 };
 use crate::{
     executor::wait::{
@@ -396,9 +396,107 @@ pub(crate) const RC_CALIBRATION_BOUND: Duration = Duration::from_micros(
         * crate::executor::wait::poll::OBSERVATION_MICROS,
 );
 
+/// The RC calibration's result and the five filter-DCAP codes it gives:
+/// made only by [`rc_calibration`], so holding one is the proof that the
+/// calibration ran. Six bytes, by value.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct RcCalibration {
+    result: u8,
+    filter_dcap: FilterDcapParameters,
+}
+
+impl RcCalibration {
+    /// The place's value before a calibration: the vendor's initial data,
+    /// all zero.
+    pub(crate) const UNMEASURED: Self = Self {
+        result: 0,
+        filter_dcap: FilterDcapParameters::new(0, 0, 0, 0, 0),
+    };
+
+    /// Derive the five filter-DCAP codes from one RC-calibration result.
+    ///
+    /// SOURCE(esp32s31): rev0 ROM `phy_rc_cal` computes each code as
+    /// `82 * (result + 56) / (10 * divisor) - 8` (the auxiliary codes as
+    /// `0x334 * (result + 56) / (104 * divisor) - 8`) and saturates it, after
+    /// bounding a result above 45 to 50. `libphy.a[phy_init.o]::phy_rc_cal_init`
+    /// passes the divisor, bound and auxiliary byte arrays retained below.
+    /// The two primary divisors are 20 and 40, equal to the 20 and 40 MHz
+    /// Wi-Fi channel widths, and a code falls as its divisor rises; these
+    /// bodies do not establish the bandwidth each code produces.
+    const fn from_result(result: u8) -> Self {
+        const UPPER: [u8; 4] = [0x28, 0x14, 0x1e, 0x14];
+        const PRIMARY: [u8; 2] = [0x14, 0x28];
+        const AUX: [u8; 4] = [0x24, 0x28, 0x16, 0x20];
+        const fn saturate(value: i32, upper: u8, lower: u8) -> u8 {
+            if value < lower as i32 {
+                lower
+            } else if value > upper as i32 {
+                upper
+            } else {
+                value as u8
+            }
+        }
+        let bounded = if result > 45 { 50 } else { result };
+        let base = bounded as i32 + 56;
+        let mut codes = [0_u8; 5];
+        let mut index = 0;
+        while index != PRIMARY.len() {
+            let value = base * 82 / (PRIMARY[index] as i32 * 10) - 8;
+            codes[index] = saturate(value, UPPER[index], 2);
+            index += 1;
+        }
+        index = 0;
+        while index != AUX.len() {
+            let value = base * 0x334 / (AUX[index] as i32 * 104) - 8;
+            let slot = match index {
+                0 => Some(2),
+                1 => Some(3),
+                3 => Some(4),
+                _ => None,
+            };
+            if let Some(slot) = slot {
+                codes[slot] = saturate(value, UPPER[2 + (index & 1)], 0);
+            }
+            index += 1;
+        }
+        Self {
+            result,
+            filter_dcap: FilterDcapParameters::new(
+                codes[0], codes[1], codes[2], codes[3], codes[4],
+            ),
+        }
+    }
+
+    /// A calibration of `result`, for the tests of its readers.
+    #[cfg(test)]
+    pub(crate) const fn of(result: u8) -> Self {
+        Self::from_result(result)
+    }
+
+    /// A calibration whose codes are `filter_dcap`, for the tests of the
+    /// codes' readers.
+    #[cfg(test)]
+    pub(crate) const fn with_filter_dcap(filter_dcap: FilterDcapParameters) -> Self {
+        Self {
+            result: 0,
+            filter_dcap,
+        }
+    }
+
+    /// The RC calibration's raw result.
+    pub const fn result(self) -> u8 {
+        self.result
+    }
+
+    /// The five filter-DCAP codes.
+    pub const fn filter_dcap(self) -> FilterDcapParameters {
+        self.filter_dcap
+    }
+}
+
 /// Rev0 ROM `phy_get_rc_dout`, whole: the start's four writes, the
-/// vendor's 100 µs on `timer`, the result's read, the end's two writes. The
-/// result is the caller's to apply.
+/// vendor's 100 µs on `timer`, the result's read, the end's two writes,
+/// and `phy_rc_cal`'s codes derived from the result.
 ///
 /// # Errors
 ///
@@ -413,14 +511,14 @@ pub(crate) async fn rc_calibration<
     registers: &mut impl SharedPhyAccess,
     record: &mut PhyRecord,
     site: WaitSite,
-) -> Result<Result<u8, PhyFault>, PhyWaitRefused> {
+) -> Result<Result<RcCalibration, PhyFault>, PhyWaitRefused> {
     for value in RC_START {
         if let Err(fault) = write_field(timer, registers, value, record, site) {
             return Ok(Err(fault));
         }
     }
     delay::<D, T>(timer, Kind::Settle, RC_DELAY_MICROS).await?;
-    Ok(rc_result(timer, registers, record, site))
+    Ok(rc_result(timer, registers, record, site).map(RcCalibration::from_result))
 }
 
 /// The RC calibration's tail: its result read, then the end's writes.

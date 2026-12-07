@@ -307,7 +307,10 @@ fn write_field<S: AnalogSpace>(
 
 const SITE: WaitSite = WaitSite::ColdI2cConfiguration;
 const FILTER: FilterDcapParameters = FilterDcapParameters::new(0x12, 0x34, 0x3a, 0x56, 0x87);
-const SNAPSHOT: PhyRfInitParameterSnapshot = PhyRfInitParameterSnapshot::new(FILTER, 0x55);
+const SNAPSHOT: PhyRfInitParameterSnapshot = PhyRfInitParameterSnapshot::new(
+    crate::analog::i2c::RcCalibration::with_filter_dcap(FILTER),
+    0x55,
+);
 
 fn operations() -> [PhyI2cConfigurationOperation; 8] {
     [
@@ -610,7 +613,7 @@ impl AnalogSpace for Rc {
     }
 }
 
-fn rc<S: AnalogSpace>(devices: Devices<S>) -> Run<u8, S> {
+fn rc<S: AnalogSpace>(devices: Devices<S>) -> Run<crate::analog::i2c::RcCalibration, S> {
     on(devices, |timer, hardware, record| {
         run(rc_calibration::<RomShortDelay, _>(
             timer, hardware, record, RC_SITE,
@@ -622,7 +625,10 @@ fn rc<S: AnalogSpace>(devices: Devices<S>) -> Run<u8, S> {
 #[test]
 fn the_rc_calibration_pulses_waits_its_delay_reads_its_result_and_ends() {
     let done = rc(devices(HostScript::Idle(HostIdle::AtFirstRead), Rc::new(0)));
-    assert_eq!(done.result, Ok(RC_RESULT));
+    assert_eq!(
+        done.result,
+        Ok(crate::analog::i2c::RcCalibration::of(RC_RESULT))
+    );
     assert_eq!(done.record, PhyRecord::Clean);
     assert_eq!(done.delays, [100]);
     // Six field writes and the result's read.
@@ -685,7 +691,7 @@ fn the_rc_calibration_runs_the_rom_s_order() {
                     RC_SITE,
                 ))
                 .expect("the marking timer takes every delay");
-                assert_eq!(result, Ok(RC_RESULT));
+                assert_eq!(result.map(|rc| rc.result()), Ok(RC_RESULT));
             },
             |counter, hardware| {
                 counter.label("phy_get_rc_dout: the dout path, the enable, the pulse");

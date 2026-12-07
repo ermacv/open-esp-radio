@@ -97,30 +97,30 @@ impl PhyRfInitParameterSnapshot {
         ];
 
         let high_filter = saturate_phy_i2c_value(
-            i32::from(self.filter_dcap.parameter_ed).saturating_add(6),
+            i32::from(self.filter_dcap().parameter_ed).saturating_add(6),
             0x3c,
             2,
         );
         let low_filter = saturate_phy_i2c_value(
-            i32::from(self.filter_dcap.parameter_ed).saturating_sub(2),
+            i32::from(self.filter_dcap().parameter_ed).saturating_sub(2),
             0x3c,
             2,
         );
-        let auxiliary = self.filter_dcap.parameter_ee.wrapping_add(2);
+        let auxiliary = self.filter_dcap().parameter_ee.wrapping_add(2);
         let second_value = match index {
             0 => 0x27,
             1 | 2 => high_filter,
             3 => low_filter,
-            4 => self.filter_dcap.parameter_ed,
+            4 => self.filter_dcap().parameter_ed,
             5 | 6 => auxiliary,
-            7 | 8 | 10 => self.filter_dcap.parameter_f0,
+            7 | 8 | 10 => self.filter_dcap().parameter_f0,
             9 => placed!(
                 analog_i2c::bbtop::bluetooth_tx_power_high_0::BIT_6_OPAQUE,
                 1
             )
-            .apply(self.filter_dcap.parameter_f0),
-            11 | 12 | 15 | 16 => self.filter_dcap.parameter_e9,
-            13 | 14 | 17 | 18 => self.filter_dcap.parameter_ea,
+            .apply(self.filter_dcap().parameter_f0),
+            11 | 12 | 15 | 16 => self.filter_dcap().parameter_e9,
+            13 | 14 | 17 | 18 => self.filter_dcap().parameter_ea,
             19..=21 => 0,
             _ => return None,
         };
@@ -154,7 +154,9 @@ mod tests {
     #[test]
     fn current_vendor_profile_keeps_pair_count_dynamic_values_and_initial_rate_class() {
         let profile = PhyRfInitParameterSnapshot::new(
-            FilterDcapParameters::new(0x22, 0x33, 0x3e, 0x55, 0x66),
+            crate::analog::i2c::RcCalibration::with_filter_dcap(FilterDcapParameters::new(
+                0x22, 0x33, 0x3e, 0x55, 0x66,
+            )),
             0x11,
         );
         assert_eq!(

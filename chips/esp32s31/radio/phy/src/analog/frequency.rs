@@ -552,15 +552,7 @@ const fn phy_frequency_i2c_number_addresses(
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct PhyChannelFrequencyInitControl {
-    /// Rust-owned replacement for `phy_param[0xa4] & 0x20`.
-    pub frequency_table_initialized: bool,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyChannelFrequencyInitRequest {
-    /// Rust-owned replacement for `phy_param[0xa4] & 0x20`.
-    pub frequency_table_initialized: bool,
     /// Explicit replacement for `phy_param[0x19f]`.
     pub middle_xtal_duty: u8,
     /// Explicit replacement for `phy_param[0x1a0]`.
@@ -577,9 +569,7 @@ pub struct PhyChannelFrequencyCalibrationOutcome {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyChannelFrequencyInitOutcome {
-    pub table_was_initialized: bool,
-    pub table_is_initialized: bool,
-    pub calibration: Option<PhyChannelFrequencyCalibrationOutcome>,
+    pub calibration: PhyChannelFrequencyCalibrationOutcome,
     pub i2c: PhyFrequencyI2cOutcome,
 }
 

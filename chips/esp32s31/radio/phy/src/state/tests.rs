@@ -461,25 +461,34 @@ fn wifi_tx_calibration_updates_only_wifi_calibration_data() {
     assert_eq!(state.bluetooth_tx_dco(), bluetooth_before);
 }
 
+/// The cold calibration's results reach the wake's parameters and the
+/// diagnostic snapshot whole: the RC result and its codes, the parameter
+/// 0x18e and the three crystal duties.
 #[test]
-fn rf_prefix_consumes_only_typed_views() {
+fn the_cold_results_reach_the_wake_and_the_snapshot() {
     let mut state = PhyState::default();
-    assert!(!state.rc_calibration_complete());
+    let before = state.calibration_snapshot().common;
     assert_eq!(
-        state.xtal_duty_parameters(),
-        XtalDutyCalibrationParameters { restore_duty: 0 }
+        (
+            before.rc_result,
+            before.filter_dcap,
+            before.i2c_frequency_parameter,
+            before.xtal_duty
+        ),
+        (0, [0; 5], 0, [0; 3])
     );
-    assert_eq!(
-        state.channel_frequency_control(),
-        PhyChannelFrequencyInitControl {
-            frequency_table_initialized: false,
-        }
-    );
-
-    state.apply_rc_calibration(45);
-    let snapshot = state.calibration_snapshot();
-    assert!(snapshot.common.rc_calibrated);
-    assert_ne!(snapshot.common.filter_dcap, [0; 5]);
+    let rc = crate::analog::i2c::RcCalibration::of(45);
+    let parameter = crate::analog::i2c::PhyRfInitParameterSnapshot::new(rc, 0x5a);
+    state.write_cold_results(crate::calibration::cold::ColdResults::of_parts(
+        parameter,
+        [0x2a, 0x35, 0x36],
+    ));
+    assert_eq!(state.rf_init_parameter_snapshot(), parameter);
+    let common = state.calibration_snapshot().common;
+    assert_eq!(common.rc_result, 45);
+    assert_eq!(common.filter_dcap, [33, 12, 14, 11, 16]);
+    assert_eq!(common.i2c_frequency_parameter, 0x5a);
+    assert_eq!(common.xtal_duty, [0x2a, 0x35, 0x36]);
 }
 
 #[test]
@@ -503,7 +512,13 @@ fn the_calibration_snapshot_reads_committed_state() {
     state.apply_dcode_outcome(crate::analog::dcode::PhyDcodeOutcome { codes });
     let snapshot = state.calibration_snapshot();
     assert_eq!(snapshot.common.dcode, codes);
-    state.apply_rc_calibration(41);
+    state.write_cold_results(crate::calibration::cold::ColdResults::of_parts(
+        crate::analog::i2c::PhyRfInitParameterSnapshot::new(
+            crate::analog::i2c::RcCalibration::of(41),
+            0,
+        ),
+        [0; 3],
+    ));
     assert_eq!(state.calibration_snapshot().common.rc_result, 41);
     assert_eq!(
         state.rfpll_reference_temperature(),

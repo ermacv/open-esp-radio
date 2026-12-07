@@ -7,10 +7,8 @@
 
 use crate::rx::gain_calibration::FINE_CODES;
 use crate::{
-    analog::crystal_duty::XtalDutyCalibrationParameters,
     analog::dcode::PhyDcodeOutcome,
-    analog::frequency::PhyChannelFrequencyInitControl,
-    analog::i2c::{FilterDcapParameters, PhyRfInitParameterSnapshot, PhyRfInitPrefixOutcome},
+    analog::i2c::PhyRfInitParameterSnapshot,
     analog::temperature::PhyTemperatureOutcome,
     calibration::baseband::{
         PHY_RX_TABLE_ENTRY_COUNT, PhyGeneratedRxGainTable, PhyRegisterInitParameters,
@@ -41,16 +39,6 @@ use crate::{
     tx::power::{PhyTxPowerOutcome, PhyTxPowerParameters},
     tx::power_detector::{PhyPwdetOutcome, PhyPwdetParameters},
 };
-
-const fn saturate_phy_value(value: i32, upper: u8, lower: u8) -> u8 {
-    if value < lower as i32 {
-        lower
-    } else if value > upper as i32 {
-        upper
-    } else {
-        value as u8
-    }
-}
 
 /// The application's choice for one ESP32-S31 radio instance: what the
 /// PHY's vendor cells do not fix.
@@ -136,14 +124,13 @@ impl TemperatureReferences {
         self.power_tracking
     }
 
-    /// The registration temperature step (`phy_get_temp_init`): before the
-    /// frequency table exists it becomes the RFPLL reference, before the
-    /// TX-power calibration the TX-power and transmit references, and every
-    /// registration restarts TX-power tracking from the TX-power reference.
+    /// The registration temperature step (`phy_get_temp_init`): it becomes
+    /// the RFPLL reference (the vendor's guard, the frequency table's bit, is
+    /// clear at every cold registration), before the TX-power calibration
+    /// the TX-power and transmit references, and every registration
+    /// restarts TX-power tracking from the TX-power reference.
     fn commit_registration(&mut self, temperature: i16, control: PhyRegisterTemperatureControl) {
-        if control.updates_offset_130() {
-            self.rfpll = temperature;
-        }
+        self.rfpll = temperature;
         if control.updates_reference_copies() {
             self.power = temperature;
             self.transmit = temperature;
@@ -190,13 +177,11 @@ struct CommonPhyState {
     tracking_gain_base: i8,
     calibrated_attenuation: u8,
     sensor_index: u8,
-    rc_result: u8,
-    filter_dcap: [u8; 5],
-    rc_calibrated: bool,
+    /// The cold calibration's results: written whole by it, from
+    /// [`crate::calibration::cold::ColdResults::UNMEASURED`] at every
+    /// registration.
+    cold: crate::calibration::cold::ColdResults,
     dcode: [u8; 8],
-    i2c_frequency_parameter: u8,
-    xtal_duty: [u8; 3],
-    frequency_table_initialized: bool,
     temperature_debug: [u8; 2],
 }
 
@@ -306,7 +291,6 @@ pub struct PhyCommonCalibration {
     pub sensor_index: u8,
     pub rc_result: u8,
     pub filter_dcap: [u8; 5],
-    pub rc_calibrated: bool,
     pub dcode: [u8; 8],
     pub i2c_frequency_parameter: u8,
     pub xtal_duty: [u8; 3],
@@ -398,19 +382,13 @@ impl PhyTemperatureTrackingDebug {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyRegisterTemperatureControl {
-    update_registration_reference: bool,
     update_calibration_reference: bool,
 }
 
 impl PhyRegisterTemperatureControl {
     pub const FULL: Self = Self {
-        update_registration_reference: true,
         update_calibration_reference: true,
     };
-
-    pub const fn updates_offset_130(self) -> bool {
-        self.update_registration_reference
-    }
 
     pub const fn updates_reference_copies(self) -> bool {
         self.update_calibration_reference
@@ -432,13 +410,8 @@ impl PhyState {
                 tracking_gain_base: 0,
                 calibrated_attenuation,
                 sensor_index: 2,
-                rc_result: 0,
-                filter_dcap: [0; 5],
-                rc_calibrated: false,
+                cold: crate::calibration::cold::ColdResults::UNMEASURED,
                 dcode: [0; 8],
-                i2c_frequency_parameter: 0,
-                xtal_duty: [0; 3],
-                frequency_table_initialized: false,
                 temperature_debug: [0; 2],
             },
             wifi: WifiPhyState {
@@ -1154,12 +1127,11 @@ impl PhyState {
                 txcal_reference_temperature: self.common.references.transmit(),
                 power_reference_temperature: self.common.references.power(),
                 sensor_index: self.common.sensor_index,
-                rc_result: self.common.rc_result,
-                filter_dcap: self.common.filter_dcap,
-                rc_calibrated: self.common.rc_calibrated,
+                rc_result: self.common.cold.parameter().rc().result(),
+                filter_dcap: self.common.cold.parameter().filter_dcap().codes(),
                 dcode: self.common.dcode,
-                i2c_frequency_parameter: self.common.i2c_frequency_parameter,
-                xtal_duty: self.common.xtal_duty,
+                i2c_frequency_parameter: self.common.cold.parameter().parameter_18e(),
+                xtal_duty: self.common.cold.xtal_duty(),
             },
             wifi: PhyWifiCalibration {
                 baseband_calibrated: self
@@ -1216,7 +1188,6 @@ impl PhyState {
 
     pub const fn register_temperature_control(&self) -> PhyRegisterTemperatureControl {
         PhyRegisterTemperatureControl {
-            update_registration_reference: !self.common.frequency_table_initialized,
             update_calibration_reference: !self
                 .wifi
                 .calibration
@@ -1245,107 +1216,21 @@ impl PhyState {
     }
 
     fn clear_calibration_status(&mut self) {
-        self.common.rc_calibrated = false;
-        self.common.frequency_table_initialized = false;
+        self.common.cold = crate::calibration::cold::ColdResults::UNMEASURED;
         self.wifi.calibration = WifiCalibrationStatus::EMPTY;
         self.bluetooth.tx_dc_calibrated = false;
         self.bluetooth.tx_power_calibrated = false;
     }
 
-    pub const fn rc_calibration_complete(&self) -> bool {
-        self.common.rc_calibrated
-    }
-
-    /// Derive the five filter-DCAP parameter bytes from one RC-calibration
-    /// result.
-    ///
-    /// SOURCE(esp32s31): rev0 ROM `phy_rc_cal` computes each code as
-    /// `82 * (result + 56) / (10 * divisor) - 8` (the auxiliary codes as
-    /// `0x334 * (result + 56) / (104 * divisor) - 8`) and saturates it, after
-    /// bounding a result above 45 to 50. `libphy.a[phy_init.o]::phy_rc_cal_init`
-    /// passes the divisor, bound and auxiliary byte arrays retained below.
-    /// The two primary divisors are 20 and 40, equal to the 20 and 40 MHz
-    /// Wi-Fi channel widths, and a code falls as its divisor rises; these
-    /// bodies do not establish the bandwidth each code produces.
-    pub fn apply_rc_calibration(&mut self, result: u8) {
-        const UPPER: [u8; 4] = [0x28, 0x14, 0x1e, 0x14];
-        const PRIMARY: [u8; 2] = [0x14, 0x28];
-        const AUX: [u8; 4] = [0x24, 0x28, 0x16, 0x20];
-        let bounded = if result > 45 { 50 } else { result };
-        let base = i32::from(bounded) + 56;
-        self.common.rc_result = result;
-        let mut index = 0;
-        while index != PRIMARY.len() {
-            let value = base * 82 / (i32::from(PRIMARY[index]) * 10) - 8;
-            self.common.filter_dcap[index] = saturate_phy_value(value, UPPER[index], 2);
-            index += 1;
-        }
-        index = 0;
-        while index != AUX.len() {
-            let value = base * 0x334 / (i32::from(AUX[index]) * 104) - 8;
-            let slot = match index {
-                0 => 2,
-                1 => 3,
-                3 => 4,
-                _ => {
-                    index += 1;
-                    continue;
-                }
-            };
-            self.common.filter_dcap[slot] = saturate_phy_value(value, UPPER[2 + (index & 1)], 0);
-            index += 1;
-        }
-        self.common.rc_calibrated = true;
-    }
-
-    pub const fn filter_dcap_parameters(&self) -> FilterDcapParameters {
-        FilterDcapParameters::new(
-            self.common.filter_dcap[0],
-            self.common.filter_dcap[1],
-            self.common.filter_dcap[2],
-            self.common.filter_dcap[3],
-            self.common.filter_dcap[4],
-        )
-    }
-
-    /// Return the retained parameter snapshot consumed by the wake I²C and
-    /// frequency-publication children.
+    /// The parameters the cold calibration measured, which the wake's I2C
+    /// and frequency-publication children take.
     pub const fn rf_init_parameter_snapshot(&self) -> PhyRfInitParameterSnapshot {
-        PhyRfInitParameterSnapshot::new(
-            self.filter_dcap_parameters(),
-            self.common.i2c_frequency_parameter,
-        )
+        self.common.cold.parameter()
     }
 
-    pub const fn xtal_duty_parameters(&self) -> XtalDutyCalibrationParameters {
-        XtalDutyCalibrationParameters {
-            restore_duty: self.common.xtal_duty[1],
-        }
-    }
-
-    pub const fn channel_frequency_control(&self) -> PhyChannelFrequencyInitControl {
-        PhyChannelFrequencyInitControl {
-            frequency_table_initialized: self.common.frequency_table_initialized,
-        }
-    }
-
-    pub(crate) fn synchronize_success(&mut self, outcome: PhyRfInitPrefixOutcome) {
-        let PhyRfInitPrefixOutcome::ChannelFrequencyInitialized {
-            parameter,
-            xtal_duty,
-            channel_frequency,
-            ..
-        } = outcome
-        else {
-            return;
-        };
-        self.common.i2c_frequency_parameter = parameter.parameter_18e();
-        self.common.xtal_duty = [
-            xtal_duty.initial_duty,
-            xtal_duty.low_frequency.best_candidate,
-            xtal_duty.high_frequency.best_candidate,
-        ];
-        self.common.frequency_table_initialized = channel_frequency.table_is_initialized;
+    /// Write the cold calibration's results whole into their place.
+    pub(crate) fn write_cold_results(&mut self, results: crate::calibration::cold::ColdResults) {
+        self.common.cold = results;
     }
 }
 

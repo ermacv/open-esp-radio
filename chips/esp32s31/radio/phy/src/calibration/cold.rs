@@ -16,6 +16,70 @@ use crate::analog::{
 use crate::serial::PhyI2cError;
 
 pub use crate::state::{PhyRegisterTemperatureControl, PhyState};
+
+/// What the cold calibration measured and the wake and the diagnostic
+/// snapshot read: the RC calibration, the I2C command memory's parameter
+/// 0x18e and the three crystal duties. Made only here, from a completed
+/// prefix, and written whole into the state's place; every registration
+/// first writes [`ColdResults::UNMEASURED`] there.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ColdResults {
+    parameter: PhyRfInitParameterSnapshot,
+    xtal_duty: [u8; 3],
+}
+
+impl ColdResults {
+    /// The place's value before its registration's cold calibration: the
+    /// vendor's initial data (all zero).
+    pub(crate) const UNMEASURED: Self = Self {
+        parameter: PhyRfInitParameterSnapshot::new(
+            crate::analog::i2c::RcCalibration::UNMEASURED,
+            0,
+        ),
+        xtal_duty: [0; 3],
+    };
+
+    /// The results of a prefix that ended initialized; none of another.
+    const fn of(outcome: PhyRfInitPrefixOutcome) -> Option<Self> {
+        match outcome {
+            PhyRfInitPrefixOutcome::ChannelFrequencyInitialized {
+                parameter,
+                xtal_duty,
+                ..
+            } => Some(Self {
+                parameter,
+                xtal_duty: [
+                    xtal_duty.initial_duty,
+                    xtal_duty.low_frequency.best_candidate,
+                    xtal_duty.high_frequency.best_candidate,
+                ],
+            }),
+            _ => None,
+        }
+    }
+
+    /// Results made of their parts, for the tests of their readers.
+    #[cfg(test)]
+    pub(crate) const fn of_parts(
+        parameter: PhyRfInitParameterSnapshot,
+        xtal_duty: [u8; 3],
+    ) -> Self {
+        Self {
+            parameter,
+            xtal_duty,
+        }
+    }
+
+    /// The parameters the wake's I2C and frequency children take.
+    pub const fn parameter(&self) -> PhyRfInitParameterSnapshot {
+        self.parameter
+    }
+
+    /// The initial duty and the low and high passes' best candidates.
+    pub const fn xtal_duty(&self) -> [u8; 3] {
+        self.xtal_duty
+    }
+}
 use oer_chips_esp32s31_hal::radio::phy::i2c::Placed;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -503,9 +567,6 @@ impl PhyColdExternalBinding {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PhyColdLocalStep {
-    /// One finite state-only action was applied.  The caller may consume
-    /// another bounded action in the same executor dispatch or yield.
-    StateAdvanced,
     /// Hardware, timer, or observation work must be completed externally.
     External(PhyRfInitPrefixAction),
     Complete(PhyRfInitPrefixOutcome),
@@ -544,43 +605,16 @@ impl PhyRfColdInit {
         }
     }
 
-    pub fn step_local(
-        &mut self,
-        state: &mut PhyState,
-    ) -> Result<PhyColdLocalStep, PhyColdTransitionError> {
-        let action = self.transition.action();
-        let completion = match action {
-            PhyRfInitPrefixAction::InspectRcCalibrationState => {
-                PhyRfInitPrefixCompletion::RcCalibrationStateInspected {
-                    already_complete: state.rc_calibration_complete(),
-                }
-            }
-            PhyRfInitPrefixAction::ApplyRcCalibration(result) => {
-                state.apply_rc_calibration(result);
-                PhyRfInitPrefixCompletion::RcCalibrationApplied
-            }
-            PhyRfInitPrefixAction::CaptureFilterDcapParameters => {
-                PhyRfInitPrefixCompletion::FilterDcapParametersCaptured(
-                    state.filter_dcap_parameters(),
-                )
-            }
-            PhyRfInitPrefixAction::CaptureXtalDutyParameters => {
-                PhyRfInitPrefixCompletion::XtalDutyParametersCaptured(state.xtal_duty_parameters())
-            }
-            PhyRfInitPrefixAction::CaptureChannelFrequencyControl => {
-                PhyRfInitPrefixCompletion::ChannelFrequencyControlCaptured(
-                    state.channel_frequency_control(),
-                )
-            }
+    pub fn step_local(&mut self, state: &mut PhyState) -> PhyColdLocalStep {
+        match self.transition.action() {
             PhyRfInitPrefixAction::Complete(outcome) => {
-                state.synchronize_success(outcome);
-                return Ok(PhyColdLocalStep::Complete(outcome));
+                if let Some(results) = ColdResults::of(outcome) {
+                    state.write_cold_results(results);
+                }
+                PhyColdLocalStep::Complete(outcome)
             }
-            external => return Ok(PhyColdLocalStep::External(external)),
-        };
-
-        self.transition.advance(completion)?;
-        Ok(PhyColdLocalStep::StateAdvanced)
+            external => PhyColdLocalStep::External(external),
+        }
     }
 
     pub fn advance_external(
@@ -589,8 +623,10 @@ impl PhyRfColdInit {
         completion: PhyRfInitPrefixCompletion,
     ) -> Result<(), PhyColdTransitionError> {
         self.transition.advance(completion)?;
-        if let PhyRfInitPrefixAction::Complete(outcome) = self.transition.action() {
-            state.synchronize_success(outcome);
+        if let PhyRfInitPrefixAction::Complete(outcome) = self.transition.action()
+            && let Some(results) = ColdResults::of(outcome)
+        {
+            state.write_cold_results(results);
         }
         Ok(())
     }
