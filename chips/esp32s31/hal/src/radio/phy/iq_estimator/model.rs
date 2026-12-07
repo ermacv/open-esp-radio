@@ -172,9 +172,21 @@ pub struct Estimator {
     estimates: Cell<u32>,
     /// The measurements: the reads of the sum of I.
     measurements: Cell<u32>,
-    /// The reads of each accumulator and signal word, in [`Answered`]'s
-    /// order: a script's answer at a word's read follows them.
-    reads: Cell<[u32; ANSWERED]>,
+    /// The reads of each accumulator and signal word: a script's answer at
+    /// a word's read follows them.
+    reads: AnsweredReads,
+}
+
+/// The reads of each [`Answered`] word, one cell a word.
+#[derive(Debug)]
+struct AnsweredReads {
+    dc_i: Cell<u32>,
+    dc_q: Cell<u32>,
+    power: Cell<u32>,
+    sum_i: Cell<u32>,
+    difference_i: Cell<u32>,
+    difference_q: Cell<u32>,
+    sum_q: Cell<u32>,
 }
 
 /// The words whose reads the estimator counts, each its own count.
@@ -189,9 +201,6 @@ enum Answered {
     SumQ,
 }
 
-/// The number of [`Answered`] words.
-const ANSWERED: usize = 7;
-
 impl Estimator {
     /// The estimator as `script` says, its enables off.
     pub const fn new(script: EstimatorScript) -> Self {
@@ -203,19 +212,32 @@ impl Estimator {
             activity_reads: Cell::new(0),
             estimates: Cell::new(0),
             measurements: Cell::new(0),
-            reads: Cell::new([0; ANSWERED]),
+            reads: AnsweredReads {
+                dc_i: Cell::new(0),
+                dc_q: Cell::new(0),
+                power: Cell::new(0),
+                sum_i: Cell::new(0),
+                difference_i: Cell::new(0),
+                difference_q: Cell::new(0),
+                sum_q: Cell::new(0),
+            },
         }
     }
 
     /// The reads of `word` before this one; counts this one.
     fn earlier(&self, word: Answered) -> u32 {
-        let mut reads = self.reads.get();
-        let Some(count) = reads.get_mut(word as usize) else {
-            return 0;
+        let reads = &self.reads;
+        let count = match word {
+            Answered::DcI => &reads.dc_i,
+            Answered::DcQ => &reads.dc_q,
+            Answered::Power => &reads.power,
+            Answered::SumI => &reads.sum_i,
+            Answered::DifferenceI => &reads.difference_i,
+            Answered::DifferenceQ => &reads.difference_q,
+            Answered::SumQ => &reads.sum_q,
         };
-        let earlier = *count;
-        *count = earlier.saturating_add(1);
-        self.reads.set(reads);
+        let earlier = count.get();
+        count.set(earlier.saturating_add(1));
         earlier
     }
 

@@ -172,3 +172,238 @@ fn every_residue_is_the_value_modulo_the_field_s_power_of_two() {
         assert_eq!(residue_of_sixteen(value).get(), u32::from(value % 16));
     }
 }
+
+/// The synthesizer's mode and bandwidth operations on the journal of
+/// register accesses, each against the PAC's accessors with literal values
+/// on a second journal, over memory of no bits and of every bit set.
+mod operations {
+    use oer_chips_esp32s31_pac::Bits;
+
+    use super::super::{configure_channel_cbw, set_baseband_mode};
+    use crate::{
+        phy_blocks_mut,
+        radio::phy::{
+            on_journal::{Placement, quiet, same_accesses},
+            registers::FrequencyRegisters,
+        },
+        types::BasebandMode,
+    };
+
+    fn same_on_frequency(
+        operation: impl for<'a> Fn(&mut FrequencyRegisters<Placement<'a>>),
+        expected: impl for<'a> Fn(&mut FrequencyRegisters<Placement<'a>>),
+    ) {
+        for fill in [0, u32::MAX] {
+            same_accesses(
+                quiet,
+                fill,
+                |hardware| operation(&mut phy_blocks_mut(hardware).phy_frequency_channel_oracle),
+                |hardware| expected(&mut phy_blocks_mut(hardware).phy_frequency_channel_oracle),
+            );
+        }
+    }
+
+    #[test]
+    fn the_baseband_mode_is_one_fresh_read_of_its_field() {
+        for mode in [BasebandMode::Calibration, BasebandMode::Idle] {
+            same_on_frequency(
+                |frequency| set_baseband_mode(frequency, mode),
+                |frequency| {
+                    frequency.fe.modify_frequency_parameter_1_status(|w| {
+                        w.set_baseband_mode(mode);
+                    });
+                },
+            );
+        }
+    }
+
+    #[test]
+    fn the_channel_bandwidth_writes_the_offset_then_the_three_fields() {
+        // SOURCE: ROM_REV0_PHY_FREQUENCY_CHANNEL (`phy_bb_cbw_chan_cfg`):
+        // 0x53 gives the offset 3, control 0 3, control 1 4 and 0; 3 gives
+        // 1, 1, 1 and 1; 1 gives 0, 0, 1 and 0.
+        for (cbw, offset, control_0, high, low) in [
+            (
+                0x53,
+                Bits::constant::<3>(),
+                Bits::constant::<3>(),
+                Bits::constant::<4>(),
+                Bits::constant::<0>(),
+            ),
+            (
+                3,
+                Bits::constant::<1>(),
+                Bits::constant::<1>(),
+                Bits::constant::<1>(),
+                Bits::constant::<1>(),
+            ),
+            (
+                1,
+                Bits::constant::<0>(),
+                Bits::constant::<0>(),
+                Bits::constant::<1>(),
+                Bits::constant::<0>(),
+            ),
+        ] {
+            same_on_frequency(
+                |frequency| configure_channel_cbw(frequency, cbw),
+                |frequency| {
+                    frequency.wifi_mac.modify_channel_tx_offset_control(|w| {
+                        w.set_primary_20_channel_offset(offset);
+                    });
+                    frequency.wifi_bb.modify_channel_cbw_control_0(|w| {
+                        w.set_bits_0_1_opaque(control_0);
+                    });
+                    frequency.wifi_bb.modify_channel_cbw_control_1(|w| {
+                        w.set_bits_2_4_opaque(high);
+                    });
+                    frequency.wifi_bb.modify_channel_cbw_control_1(|w| {
+                        w.set_bits_0_1_opaque(low);
+                    });
+                },
+            );
+        }
+    }
+
+    #[test]
+    fn the_initialization_ends_the_switch_then_sets_its_mode_then_its_two_images() {
+        // SOURCE: ROM_REV0_PHY_FREQUENCY_CHANNEL (`phy_freq_reg_init`): the
+        // mode 0x20 with the parameter override, 0x42 by default.
+        use crate::types::{FrequencyRegisterMode, PhyFrequencyControl};
+        for (mode, code) in [
+            (FrequencyRegisterMode::ParameterOverride, 0x20),
+            (FrequencyRegisterMode::Default, 0x42),
+        ] {
+            same_on_frequency(
+                |frequency| super::super::initialize_registers(frequency, mode),
+                |frequency| {
+                    frequency.fe.modify_frequency_control(|w| {
+                        w.set_channel_switch_pulse(false)
+                            .set_hardware_frequency_disable(PhyFrequencyControl::Hardware);
+                    });
+                    frequency.fe.modify_frequency_control(|w| {
+                        w.set_bit_30_opaque(true);
+                    });
+                    frequency.fe.modify_frequency_control(|w| {
+                        w.set_bits_22_29_opaque(code);
+                    });
+                    frequency.fe.frequency_parameter_0();
+                    frequency.fe.frequency_parameter_1_initialization();
+                },
+            );
+        }
+    }
+
+    #[test]
+    fn a_read_s_restore_keeps_what_another_owner_changed_and_pulses_no_writer() {
+        // SOURCE: ROM_REV0_PHY_FREQUENCY_CHANNEL: the read configuration is
+        // taken only from a quiet engine, and its restore writes back the
+        // address, the mode and the control alone.
+        use oer_tools_test_journal::JournalLog;
+
+        use super::super::{
+            FrequencyMemoryAddress, capture_read_configuration, observe, read_memory,
+            restore_read_configuration, set_hardware_control,
+        };
+        use crate::{radio::phy::on_journal::on_journal, types::PhyFrequencyControl};
+        let mut log = JournalLog::new(quiet());
+        on_journal(&mut log, 0, |hardware| {
+            let frequency = &mut phy_blocks_mut(hardware).phy_frequency_channel_oracle;
+            frequency.fe.modify_frequency_control(|w| {
+                w.set_channel_switch_pulse(true);
+            });
+            assert!(capture_read_configuration(frequency).is_none());
+            frequency.fe.modify_frequency_control(|w| {
+                w.set_channel_switch_pulse(false);
+            });
+            let saved = capture_read_configuration(frequency).expect("a quiet engine");
+            set_hardware_control(frequency, PhyFrequencyControl::Software);
+            read_memory(
+                frequency,
+                FrequencyMemoryAddress::new(0x400).expect("in the memory"),
+            );
+            frequency.fe.modify_frequency_control(|w| {
+                w.set_channel_index(17);
+            });
+            restore_read_configuration(frequency, saved);
+            let control = frequency.fe.read_frequency_control();
+            assert_eq!(control.channel_index(), 17);
+            assert_eq!(control.memory_address_low().get(), 0);
+            assert!(!control.memory_address_high());
+            assert_eq!(
+                control.hardware_frequency_disable(),
+                PhyFrequencyControl::Hardware
+            );
+            assert!(!control.memory_write_pulse());
+            assert!(!control.channel_switch_pulse());
+            assert_eq!(
+                frequency
+                    .fe
+                    .read_i2c_number_control()
+                    .memory_read_mode()
+                    .get(),
+                0
+            );
+            assert!(observe(frequency).is_some());
+        });
+    }
+
+    #[test]
+    fn a_written_word_of_each_kind_keeps_its_data_field_alone() {
+        // The data field is the low 24 bits: a wider word's high byte is
+        // never written.
+        use oer_tools_test_journal::JournalLog;
+
+        use super::super::{FrequencyMemoryAddress, FrequencyMemoryPayload, write_memory};
+        use crate::{
+            layouts::{
+                PhyFrequencyI2cCommandCommand, PhyFrequencyMemoryRecordCapAndSdm,
+                PhyFrequencyMemoryRecordSdmHigh, PhyFrequencyMemoryRecordXtalDuty,
+            },
+            radio::phy::{devices::MemoryWord, on_journal::on_journal},
+        };
+        const WIDE: u32 = 0xff12_3456;
+        for payload in [
+            FrequencyMemoryPayload::CapAndSdm(PhyFrequencyMemoryRecordCapAndSdm::from_bits(WIDE)),
+            FrequencyMemoryPayload::SdmHigh(PhyFrequencyMemoryRecordSdmHigh::from_bits(WIDE)),
+            FrequencyMemoryPayload::XtalDuty(PhyFrequencyMemoryRecordXtalDuty::from_bits(WIDE)),
+            FrequencyMemoryPayload::I2cCommand(PhyFrequencyI2cCommandCommand::from_bits(WIDE)),
+        ] {
+            for fill in [0, u32::MAX] {
+                let mut log = JournalLog::new(quiet());
+                on_journal(&mut log, fill, |hardware| {
+                    write_memory(
+                        &mut phy_blocks_mut(hardware).phy_frequency_channel_oracle,
+                        FrequencyMemoryAddress::new(0x5a5).expect("in the memory"),
+                        payload,
+                        0x07,
+                    );
+                });
+                assert_eq!(
+                    log.answers().fe.frequency.words(),
+                    [(
+                        0x5a5,
+                        MemoryWord {
+                            data: 0x12_3456,
+                            mode: 7
+                        }
+                    )]
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_memory_address_past_the_memory_does_not_exist() {
+        use super::super::FrequencyMemoryAddress;
+        assert_eq!(FrequencyMemoryAddress::new(0x800), None);
+        assert_eq!(
+            FrequencyMemoryAddress::new(0x7ff).map(FrequencyMemoryAddress::get),
+            Some(0x7ff)
+        );
+        assert_eq!(
+            FrequencyMemoryAddress::scaled::<7, { 255 + 6 }>(u8::MAX).get(),
+            255 + 255 * 7 + 6
+        );
+    }
+}

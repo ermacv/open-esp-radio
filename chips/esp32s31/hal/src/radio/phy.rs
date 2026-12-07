@@ -41,9 +41,8 @@ pub mod temperature;
 
 #[cfg(test)]
 mod observe_tests;
-
 #[cfg(test)]
-mod ops_tests;
+pub(crate) mod on_journal;
 
 /// Owned physical register sets for PHY operations.
 pub mod registers;

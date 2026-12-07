@@ -41,32 +41,6 @@ pub struct AgcRegisters<P: PhyPlacement = ChipPlacement> {
     pub(crate) wifi_bb_brx: wifi_bb_brx::PhyAgcOracleWifiBbBrx<P::WifiBbBrx>,
 }
 
-#[cfg(test)]
-impl<'a> AgcRegisters<HostPlacement<'a>> {
-    pub(crate) fn host(words: &'a mut [u32]) -> Result<Self, oer_portable_mmio::HostTooSmall> {
-        const REQUIRED: usize = 8223;
-        if words.len() < REQUIRED {
-            return Err(oer_portable_mmio::HostTooSmall {
-                required: REQUIRED * 4,
-                available: words.len() * 4,
-            });
-        }
-        let rest = words;
-        let (_, rest) = rest.split_at_mut(0);
-        let (fe, rest) = rest.split_at_mut(560);
-        let (_, rest) = rest.split_at_mut(6608);
-        let (wifi_bb, rest) = rest.split_at_mut(852);
-        let (_, rest) = rest.split_at_mut(172);
-        let (wifi_bb_brx, rest) = rest.split_at_mut(31);
-        let _ = rest;
-        Ok(Self {
-            fe: fe::PhyAgcOracleFe::host(fe)?,
-            wifi_bb: wifi_bb::PhyAgcOracleWifiBb::host(wifi_bb)?,
-            wifi_bb_brx: wifi_bb_brx::PhyAgcOracleWifiBbBrx::host(wifi_bb_brx)?,
-        })
-    }
-}
-
 /// Exclusive parts used by the phy_baseband_config_oracle operations.
 pub struct BasebandRegisters<P: PhyPlacement = ChipPlacement> {
     pub(crate) fe: fe::PhyBasebandConfigOracleFe<P::Fe>,
@@ -104,29 +78,6 @@ impl<'a> BasebandRegisters<HostPlacement<'a>> {
 pub struct ClockRegisters<P: PhyPlacement = ChipPlacement> {
     pub(crate) fe: fe::PhyClockOracleFe<P::Fe>,
     pub(crate) wifi_bb: wifi_bb::PhyClockOracleWifiBb<P::WifiBb>,
-}
-
-#[cfg(test)]
-impl<'a> ClockRegisters<HostPlacement<'a>> {
-    pub(crate) fn host(words: &'a mut [u32]) -> Result<Self, oer_portable_mmio::HostTooSmall> {
-        const REQUIRED: usize = 7969;
-        if words.len() < REQUIRED {
-            return Err(oer_portable_mmio::HostTooSmall {
-                required: REQUIRED * 4,
-                available: words.len() * 4,
-            });
-        }
-        let rest = words;
-        let (_, rest) = rest.split_at_mut(0);
-        let (fe, rest) = rest.split_at_mut(513);
-        let (_, rest) = rest.split_at_mut(6655);
-        let (wifi_bb, rest) = rest.split_at_mut(801);
-        let _ = rest;
-        Ok(Self {
-            fe: fe::PhyClockOracleFe::host(fe)?,
-            wifi_bb: wifi_bb::PhyClockOracleWifiBb::host(wifi_bb)?,
-        })
-    }
 }
 
 /// Exclusive parts used by the phy_frequency_channel_oracle operations.

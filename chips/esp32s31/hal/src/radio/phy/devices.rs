@@ -2,7 +2,7 @@
 //! accesses, in one value that routes by region: each region has one
 //! model, told of that region's accesses alone, and the answers of `rest`
 //! answer the words no model owns. Two models of one region are a build
-//! error ([`ROUTES`]).
+//! error (`route`).
 //!
 //! No device spans two regions. The front end's devices are one model of
 //! one region ([`FrontEnd`]): PBUS's force test, its table memory, the
@@ -112,43 +112,17 @@ enum Route {
     Temperature,
 }
 
-/// Each region with its model; every other region's accesses go to the
-/// rest.
-const ROUTES: [(Region, Route); 4] = [
-    (regions::i2c_ana_mst::REGION, Route::Analog),
-    (regions::fe::REGION, Route::FrontEnd),
-    (regions::modem_syscon::REGION, Route::Modem),
-    (regions::lp_tsens::REGION, Route::Temperature),
-];
-
-/// Whether no two of `routes` name one region.
-const fn distinct(routes: &[(Region, Route)]) -> bool {
-    let mut rest = routes;
-    while let [(first, _), tail @ ..] = rest {
-        let mut others = tail;
-        while let [(other, _), more @ ..] = others {
-            if first.base() == other.base() {
-                return false;
-            }
-            others = more;
-        }
-        rest = tail;
-    }
-    true
-}
-
-const _: () = {
-    if !distinct(&ROUTES) {
-        panic!("two models of one region");
-    }
-};
-
-/// The model of `region`'s accesses; none for the rest.
+/// The model of `region`'s accesses; none for the rest. Each region is
+/// one arm: a second arm of one region is an unreachable pattern, which the
+/// workspace refuses.
 fn route(region: Region) -> Option<Route> {
-    ROUTES
-        .iter()
-        .find(|(routed, _)| *routed == region)
-        .map(|(_, route)| *route)
+    match region {
+        regions::i2c_ana_mst::REGION => Some(Route::Analog),
+        regions::fe::REGION => Some(Route::FrontEnd),
+        regions::modem_syscon::REGION => Some(Route::Modem),
+        regions::lp_tsens::REGION => Some(Route::Temperature),
+        _ => None,
+    }
 }
 
 impl<A> PhyDevices<A> {
@@ -209,7 +183,7 @@ mod tests {
     use oer_chips_esp32s31_pac::{fe::estimator_control, modem_syscon::wifi_bb_cfg};
     use oer_tools_test_journal::{Answers, Read, Region, Width, Write};
 
-    use super::{PbusScript, PhyDevices, ROUTES, Route, WifiBaseband, distinct};
+    use super::{PbusScript, PhyDevices, WifiBaseband};
     use crate::{radio::phy::registers::journal::HostIdle, regions};
 
     /// The rest, counting the writes it is told of.
@@ -263,17 +237,5 @@ mod tests {
         assert_eq!(elsewhere.fe.estimator.enables(), (false, false));
         assert_eq!(elsewhere.modem.wifi_baseband(), WifiBaseband::Disabled);
         assert_eq!(elsewhere.rest.0.get(), 1);
-    }
-
-    /// The routes name each region once; a list that names one twice is
-    /// refused.
-    #[test]
-    fn two_routes_of_one_region_are_refused() {
-        assert!(distinct(&ROUTES));
-        assert!(!distinct(&[
-            (regions::fe::REGION, Route::FrontEnd),
-            (regions::lp_tsens::REGION, Route::Temperature),
-            (regions::fe::REGION, Route::Modem),
-        ]));
     }
 }

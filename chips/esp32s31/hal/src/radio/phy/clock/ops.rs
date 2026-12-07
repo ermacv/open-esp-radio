@@ -87,3 +87,6 @@ pub fn close_frontend_baseband_clocks<P: PhyPlacement>(clock: &mut ClockRegister
         w.set_state(wifi_bb::word_0c80_opaque::State::Closed);
     });
 }
+
+#[cfg(test)]
+mod tests;
