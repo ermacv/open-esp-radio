@@ -22,14 +22,17 @@ use super::{Image, Result, reachability::matches};
 /// The cores report of the runtime image.
 pub const REPORT: &str = "cores.txt";
 
-/// The linked functions that match one of `patterns`.
+/// The linked functions with a name that matches one of `patterns`. Every
+/// name at a function's address is read, not its first only: a starter
+/// that shares its body with another name is still linked.
 fn linked(image: &Image, patterns: &[String]) -> Vec<String> {
     let mut linked = Vec::new();
     for function in &image.functions {
-        if let Some(name) = image.names.get(&function.address)
-            && patterns.iter().any(|pattern| matches(pattern, name))
-        {
-            linked.push(name.clone());
+        for name in &function.names {
+            let name = oer_tools_analysis_elf::demangle(name);
+            if patterns.iter().any(|pattern| matches(pattern, &name)) {
+                linked.push(name);
+            }
         }
     }
     linked.sort();
