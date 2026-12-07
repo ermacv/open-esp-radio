@@ -18,7 +18,7 @@ use crate::tx::power::PhyTxPowerOutcome;
 /// The chain's places: each written whole by its procedure, each read
 /// after the chain by the channel, the tracking and the diagnostic
 /// snapshot.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct TxResults {
     pub(crate) dc: TxDc,
     pub(crate) capacitance: PhyTxCapOutcome,

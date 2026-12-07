@@ -23,7 +23,7 @@ pub use crate::state::PhyState;
 /// prefix, and written into the state's place, which the cold transition
 /// is lent; every registration first writes [`ColdResults::UNMEASURED`]
 /// there.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ColdResults {
     parameter: PhyRfInitParameterSnapshot,
     xtal_duty: [u8; 3],

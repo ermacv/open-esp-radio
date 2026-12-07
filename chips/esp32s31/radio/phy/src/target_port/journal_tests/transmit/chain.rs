@@ -1,9 +1,19 @@
 //! The TX chain as one program on one journal: from the TX DC to the TX
-//! IQ, its accesses, record, places and answer the same as the chain's
+//! IQ, its accesses, record, places and answer against the chain's
 //! procedures called one after another, each at its site, with what each
-//! wrote handed to the next. Each procedure's own order is compared with
-//! the vendor's in its own module; this compares the program's order of
-//! them and what it hands on.
+//! wrote handed to the next by hand.
+//!
+//! What it establishes: the order between the procedures (none skipped,
+//! none moved, the first fault ending the chain at its step) and what the
+//! program hands from one to the next (the environment from the TX DC's
+//! first row, revised before TX IQ; the capacitance and its attenuation;
+//! the reference codes; TX power's final attenuation; channel 6's
+//! D-codes).
+//!
+//! What it does not establish: equality with the vendor on the chain's
+//! own values. Each procedure's order is compared with the vendor's in its
+//! own module, on that module's models; the chain's values against the
+//! vendor's are the stand session's.
 
 use oer_tools_test_journal::compare_runs;
 
@@ -105,7 +115,6 @@ fn one_by_one<A: Answers>(
         WaitSite::TxPower,
     )
     .map_err(Failure::TxPower)?;
-    let power = results.power;
     crate::target_port::calibration::tx_dc_pwdet::<RomShortDelay, _, _>(
         timer,
         hardware,
@@ -134,8 +143,8 @@ fn one_by_one<A: Answers>(
             },
             capacitance: capacitance.capacitance,
             channel_6_dcode: [low, high],
-            initial_attenuation: power.final_attenuation as i8,
-            reference_codes: power.reference_codes,
+            initial_attenuation: results.power.final_attenuation as i8,
+            reference_codes: results.power.reference_codes,
         },
         &mut results.iq,
         record,

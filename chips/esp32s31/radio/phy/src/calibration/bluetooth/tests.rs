@@ -240,12 +240,9 @@ fn bluetooth_power_take_down_fault_fails_a_good_body() {
         parameters: power_parameters(),
         step: PhyBluetoothTxPowerStep::Calibration,
     };
-    let outcome = crate::tx::power::PhyTxPowerOutcome {
-        reference_codes: [80, 120],
+    let outcome = PhyBluetoothTxPowerOutcome {
         power_curve: [1, 2, 3],
-        point_corrections: [0; 3],
         power_adjustment: 0,
-        final_attenuation: 4,
     };
     transition
         .advance(PhyBluetoothTxPowerCompletion::Calibration(Ok(outcome)))
@@ -296,13 +293,8 @@ fn force_writes_around_publication(
     let mut transition = initial_transition(depth);
     let publication = PhyBluetoothTxGainPublication::new(initial_image());
     transition.power = Some(PhyBluetoothTxPowerOutcome {
-        calibration: crate::tx::power::PhyTxPowerOutcome {
-            reference_codes: [80, 120],
-            power_curve: [-3, 4, 5],
-            point_corrections: [6, -7, 8],
-            power_adjustment: -9,
-            final_attenuation: 13,
-        },
+        power_curve: [-3, 4, 5],
+        power_adjustment: -9,
     });
     transition.step =
         PhyBluetoothTxGainInitStep::Gain(PhyBluetoothTxGainChild::new(publication, depth));
@@ -353,13 +345,8 @@ fn the_tx_power_s_outcome_reaches_the_gain_and_the_state() {
     let mut transition =
         initial_transition(crate::analog::pbus::PhyForceTxRxDepth::OUTERMOST.nested());
     let outcome = PhyBluetoothTxPowerOutcome {
-        calibration: crate::tx::power::PhyTxPowerOutcome {
-            reference_codes: [80, 120],
-            power_curve: [3, 4, 5],
-            point_corrections: [0; 3],
-            power_adjustment: -7,
-            final_attenuation: 40,
-        },
+        power_curve: [3, 4, 5],
+        power_adjustment: -7,
     };
     let mut power = PhyBluetoothTxPowerTransition::new(power_parameters());
     power.step = PhyBluetoothTxPowerStep::Complete(outcome);

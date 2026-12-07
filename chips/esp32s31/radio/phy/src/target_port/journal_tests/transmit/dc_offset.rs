@@ -208,7 +208,8 @@ fn run(
                 record,
                 WaitSite::TxDcOffset,
             )
-            .map(|written| *written.place())
+            // COPY: the comparison takes the place's value.
+            .map(|written| written.place().clone())
         },
         |counter, hardware| {
             vendor_tx_dc(counter, hardware, mode, codes);

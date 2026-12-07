@@ -132,7 +132,7 @@ pub struct PhyTxIqInitParameters {
 
 /// The TX IQ's place, twelve bytes: written whole by
 /// [`procedure::tx_iq_init`].
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PhyTxIqInitOutcome {
     pub coefficient: [u16; 2],
     pub external_dcode: [u8; 2],

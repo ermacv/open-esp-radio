@@ -237,7 +237,7 @@ pub struct PhyTxPowerParameters {
 }
 
 /// The TX power's place, twelve bytes: written whole by [`tx_power`].
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PhyTxPowerOutcome {
     pub reference_codes: [i16; 2],
     pub power_curve: [i8; 3],

@@ -301,9 +301,22 @@ pub struct PhyBluetoothTxPowerParameters {
     pub dco: [u16; 4],
 }
 
+/// What the Bluetooth step reads of its TX power: the curve and the
+/// adjustment, four bytes, read from the procedure's place.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyBluetoothTxPowerOutcome {
-    pub calibration: crate::tx::power::PhyTxPowerOutcome,
+    pub power_curve: [i8; 3],
+    pub power_adjustment: i8,
+}
+
+impl PhyBluetoothTxPowerOutcome {
+    /// The step's part of the TX power's `place`.
+    pub const fn of(place: &crate::tx::power::PhyTxPowerOutcome) -> Self {
+        Self {
+            power_curve: place.power_curve,
+            power_adjustment: place.power_adjustment,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -350,7 +363,7 @@ pub enum PhyBluetoothTxPowerCompletion {
         point: crate::analog::pbus::PbusPoint,
         value: u16,
     },
-    Calibration(Result<crate::tx::power::PhyTxPowerOutcome, crate::fault::PhyFault>),
+    Calibration(Result<PhyBluetoothTxPowerOutcome, crate::fault::PhyFault>),
     /// The environment's take-down, with the first of its faults.
     Cleanup(Option<crate::fault::PhyFault>),
 }
@@ -363,7 +376,7 @@ pub enum PhyBluetoothTxPowerTransitionError {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum PhyBluetoothTxPowerTerminal {
-    Complete(crate::tx::power::PhyTxPowerOutcome),
+    Complete(PhyBluetoothTxPowerOutcome),
     Failed(PhyBluetoothTxPowerFailure),
 }
 
@@ -568,7 +581,7 @@ impl PhyBluetoothTxPowerTransition {
                     PhyBluetoothTxPowerStep::Failed(PhyBluetoothTxPowerFailure::Calibration(fault))
                 }
                 (PhyBluetoothTxPowerTerminal::Complete(calibration), None) => {
-                    PhyBluetoothTxPowerStep::Complete(PhyBluetoothTxPowerOutcome { calibration })
+                    PhyBluetoothTxPowerStep::Complete(calibration)
                 }
             },
             (PhyBluetoothTxPowerStep::Complete(_) | PhyBluetoothTxPowerStep::Failed(_), _) => {
@@ -819,11 +832,11 @@ impl PhyBluetoothTxGainInitTransition {
             PhyBluetoothTxGainInitStep::TxPower(transition) => match transition.action() {
                 PhyBluetoothTxPowerAction::Complete(outcome) => {
                     self.gain.calibration_curve = [
-                        outcome.calibration.power_curve[0] as u8,
-                        outcome.calibration.power_curve[1] as u8,
-                        outcome.calibration.power_curve[2] as u8,
+                        outcome.power_curve[0] as u8,
+                        outcome.power_curve[1] as u8,
+                        outcome.power_curve[2] as u8,
                     ];
-                    self.gain.correction = outcome.calibration.power_adjustment;
+                    self.gain.correction = outcome.power_adjustment;
                     self.power = Some(outcome);
                     self.step = PhyBluetoothTxGainInitStep::TxDcPwdet;
                     PhyBluetoothTxGainInitLocalStep::StateAdvanced

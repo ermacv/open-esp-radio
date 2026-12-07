@@ -409,9 +409,8 @@ impl<
                 Ok(binding.execute_target(registers))
             }
             PhyBluetoothTxPowerExternalBinding::Calibration { parameters } => {
-                // COPY: the Bluetooth step is a machine whose completions
-                // carry values; its power place is this frame's, its 12
-                // bytes copied into the completion.
+                // The Bluetooth step's power place is this frame's; the
+                // completion carries the four bytes the step reads of it.
                 let mut place = crate::tx::power::PhyTxPowerOutcome::UNMEASURED;
                 Ok(PhyBluetoothTxPowerCompletion::Calibration(
                     crate::tx::power::tx_power::<D, _>(
@@ -423,7 +422,11 @@ impl<
                         record,
                         WaitSite::TxPower,
                     )
-                    .map(|written| *written.place()),
+                    .map(|written| {
+                        crate::calibration::bluetooth::PhyBluetoothTxPowerOutcome::of(
+                            written.place(),
+                        )
+                    }),
                 ))
             }
         }

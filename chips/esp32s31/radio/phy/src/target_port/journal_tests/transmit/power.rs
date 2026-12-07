@@ -323,7 +323,8 @@ mod tx_power {
                     record,
                     WaitSite::TxPower,
                 )
-                .map(|written| *written.place())
+                // COPY: the comparison takes the place's value.
+                .map(|written| written.place().clone())
             },
             |counter, hardware| vendor_tx_power(counter, hardware, mode, false, [40, 40, 42]),
         )

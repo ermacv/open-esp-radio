@@ -30,7 +30,7 @@ type GainPosition = crate::ordinal::Ordinal<{ PHY_TX_DC_GAIN_COUNT as usize }>;
 /// The TX DC offset's place: one four-halfword row a gain. Written whole
 /// by [`tx_dc`]; its first three rows revised by the power detector's
 /// search (`crate::tx::dc_power_detector`).
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct TxDc {
     dco: [[u16; 4]; PHY_TX_DC_GAIN_COUNT as usize],
 }

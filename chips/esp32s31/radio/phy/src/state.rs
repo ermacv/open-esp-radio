@@ -153,7 +153,7 @@ impl TemperatureReferences {
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 struct CommonPhyState {
     temperature: i16,
     temperature_acquisition: crate::tracking::temperature::StoredAcquisition,
@@ -190,7 +190,7 @@ impl WifiCalibrationStatus {
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 struct WifiPhyState {
     // Current archive's independent additive gain input. Its initial value is
     // zero; no full-calibration producer or physical unit is established yet.

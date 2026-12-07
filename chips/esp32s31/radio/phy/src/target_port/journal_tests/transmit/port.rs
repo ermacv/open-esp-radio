@@ -199,7 +199,9 @@ fn bluetooth_s_tx_power_is_bluetooth_s_at_its_tone() {
                 record,
                 WaitSite::TxPower,
             )
-            .map(|written| *written.place())
+            .map(|written| {
+                crate::calibration::bluetooth::PhyBluetoothTxPowerOutcome::of(written.place())
+            })
         },
         Site::NeverReady(WaitSite::TxPower),
     );
