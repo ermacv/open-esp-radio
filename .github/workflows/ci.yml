@@ -79,8 +79,6 @@ jobs:
         run: |
           # The workspace run unifies features: sta and the S31 driver are built
           # with test-support. This list records the other sets.
-          cargo test --locked -p oer-chips-esp32s31-radio-phy --features radio-health
-          cargo clippy --locked -p oer-chips-esp32s31-radio-phy --features radio-health --all-targets -- -D warnings
           cargo test --locked -p oer-protocols-ieee80211-core-roles-sta
       - name: Tests under each instrumentation cfg
         # The default members whose sources hold code under an

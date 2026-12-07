@@ -436,16 +436,9 @@ where
 {
     let parameters = state.rx_gain_init_parameters();
     let (tables, record) = state.rx_gain_tables_and_record();
-    crate::rx::gain::rx_gain::<D, K, R, _>(
-        counter,
-        registers,
-        parameters,
-        tables,
-        record,
-        |_, _| {},
-    )
-    .map(|_| ())
-    .map_err(|fault| Stop::Failure(Failure::RxGain(fault)))
+    crate::rx::gain::rx_gain::<D, K, R>(counter, registers, parameters, tables, record)
+        .map(|_| ())
+        .map_err(|fault| Stop::Failure(Failure::RxGain(fault)))
 }
 
 /// Under the baseband off at bandwidth 0: the TX DC through the power

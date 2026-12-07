@@ -53,11 +53,7 @@ const INSTRUMENTATION_WORDS: &[&str] = &[
 /// it. The list only shrinks.
 type Deviation = (&'static str, &'static str, &'static str);
 
-const KNOWN_INSTRUMENTATION_FEATURES: &[Deviation] = &[(
-    "chips/esp32s31/radio/phy",
-    "radio-health",
-    "the PHY under one owner: the PHY's observations move to the observer",
-)];
+const KNOWN_INSTRUMENTATION_FEATURES: &[Deviation] = &[];
 
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))

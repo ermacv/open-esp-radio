@@ -332,15 +332,8 @@ where
     state.apply_rx_saturation(saturation);
     let parameters = state.rx_gain_init_parameters();
     let (tables, record) = state.rx_gain_tables_and_record();
-    crate::rx::gain::rx_gain::<D, _, _, _>(
-        completer.timer,
-        registers,
-        parameters,
-        tables,
-        record,
-        |_, _| {},
-    )
-    .map_err(|fault| Stop::Failure(Failure::RxGain(fault)))?;
+    crate::rx::gain::rx_gain::<D, _, _>(completer.timer, registers, parameters, tables, record)
+        .map_err(|fault| Stop::Failure(Failure::RxGain(fault)))?;
     state.commit_rx_gain_tables();
     oer_chips_esp32s31_hal::radio::phy::agc::disable_rf_rx_saturation(registers);
     // REDUNDANT: `phy_reg_init` again: the RX table's init ran it already

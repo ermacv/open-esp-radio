@@ -168,34 +168,13 @@ operations.
 
 ## Timing observations
 
-[Observation](observation.rs) names outer tracking calls and expensive
-calibration steps. No path of the build feeds the recorder's operation
-events: the outer pass and the calibration program emit none. Default
-observers require no clock or storage.
-
-The allocation-free recorder accepts caller-provided monotonic timestamps.
-It retains attempt/completion/failure counts, total terminal duration and
-maximum duration per operation. Nested durations are inclusive: parent and
-child totals must not be summed as exclusive CPU or RF time. Clock reversal,
-overflow or malformed event pairing marks timing invalid. A selected call can
-complete without performing calibration; committed branch flags retain that
-separate meaning.
-
-DCODE, RX gain and TX DC/PWDET also expose poll count, total time inside polls,
-maximum poll duration, the number of Pending returns, and total/maximum gaps
-from a Pending return to the following poll entry. Each completed child has
-one final Ready poll; cancelled children cannot manufacture that completion.
-Gaps are measured within each invocation, never between successive invocations.
-The target wraps the actual child future without
-adding wakes, polls or timers. These intervals include interrupts and observer
-overhead, so they are not CPU cycle measurements. Operation time minus poll
-time includes suspension, executor scheduling and the pass's own overhead.
-The measured Pending-to-poll gaps exclude the initial poll-entry delay and
-the pass's own overhead, but do not reveal when the awaited hardware or
-timer actually became ready. Neither these gaps nor the remaining time may be
-labelled requested hardware delay or CPU idle time. The recorder
-rejects malformed intervals instead of accepting them as a
-successful measurement. Other operations have no poll breakdown.
+[Observation](observation.rs) keeps the step engine's timings
+(`EngineTiming`, `GainTiming`, the RFPLL commands' `RfpllEngineTrace`) for
+an observer that asks for them (`PhyTargetObserver::engine_completed`,
+`rfpll_engine_trace`), and the operations' names they are told with. The PHY
+keeps no recorder of its own: a measurement is an event under `oer_trace`
+with its reader in a probe, added in one change with it. Default observers
+require no clock or storage.
 
 The vendor's temperature-tracking debug
 policy is a value of the state (`PhyState::set_temperature_tracking_debug`),
@@ -205,8 +184,7 @@ debug-control class (`cfg(oer_debug_control)`).
 The RX gain's recalibration calls the one procedure `rx::gain::rx_gain`
 whole, under the exclusive PHY owner, over the state's tables in their place,
 as cold registration does. Its waits are bounded settles and polls; it does
-not yield. Its observer is told disjoint DC, publication and control
-phases. Journal tests hold the procedure's order and every way out.
+not yield. Journal tests hold the procedure's order and every way out.
 
 A PHY delay (`executor::wait::delay`) distinguishes minimum hardware settles
 from bus-admission and readiness retry backoff. Named nonzero settles up to
@@ -218,12 +196,6 @@ a future deadline uses ordinary timer wake registration. These waits are not
 cooperative execution budgets: several completed waits may permit more hardware
 steps in one poll. The maximum
 poll observation must therefore be considered independently of total pause time.
-
-Diagnostic connected Wi-Fi keeps the recorder beside the parked runtime,
-outside nested PHY futures. Callbacks borrow it briefly, with no borrow across
-a wait and no formatted output. Successful pause reports include a snapshot.
-Physical failures return their existing failure stage without a timing
-snapshot. Diagnostics-off images have no timing observer.
 
 ## Physical ownership and errors
 
@@ -258,17 +230,9 @@ not measure RF quality.
 
 The D-code is one plain function
 ([`analog::dcode::dcode`](../analog/dcode/procedure.rs)), run whole by the
-tracking's proof (`PhyCalibrationDcodeTransition::run`): its waits are spun
-settles and analog-bus windows, and none is reported to the wait recorder. A
+calibration tracking's program: its waits are spun
+settles and analog-bus windows. A
 wait that runs out is written to the PHY's record at `TrackingDcode`.
-
-The timer adapter supplies the same start/deadline used for its own wait.
-Events run after polling the timer; the completion timestamp is sampled before
-recorder work. This avoids making a one-microsecond wait expire merely by
-recording its start before polling. The observer and its state are local to the
-maintenance invocation; no global active-operation identifier or extra wake
-source is used. Overflow, unsupported timing or unmatched events invalidate the
-report. The diagnostic count bound does not change hardware retry limits.
 
 D-code visits Wi-Fi channels 1, 5, 10 and 14 through the frequency-table
 switch path. Each switch waits for channel readiness (at most 10 000 samples

@@ -163,8 +163,7 @@ The parameter target executor calls `PhyTargetObserver::rfpll_completed` only
 after the child reaches its terminal state and commits its reference. The
 value-only `Observation` retains the thermal request and exact procedure result;
 it grants no access to the hardware. No callback runs on an unfinished or failed
-child. The maintenance recorder accepts one such observation while RFPLL timing
-is active and flags duplicate or out-of-scope records as invalid.
+child.
 
 A missing correction means the thermal predicate skipped hardware work. A
 present zero correction may have zero accepted samples; it is not a lock claim.

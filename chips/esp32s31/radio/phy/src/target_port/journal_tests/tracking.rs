@@ -231,15 +231,8 @@ fn common_inner<A: Answers>(
 ) -> Result<(), Failure> {
     let parameters = state.rx_gain_init_parameters();
     let (tables, record) = state.rx_gain_tables_and_record();
-    crate::rx::gain::rx_gain::<RomShortDelay, _, _, _>(
-        timer,
-        hardware,
-        parameters,
-        tables,
-        record,
-        |_, _| {},
-    )
-    .map_err(Failure::RxGain)?;
+    crate::rx::gain::rx_gain::<RomShortDelay, _, _>(timer, hardware, parameters, tables, record)
+        .map_err(Failure::RxGain)?;
     let request = ChannelRequest {
         channel_or_frequency: state.current_wifi_channel(),
         cbw: state.current_wifi_channel_bandwidth(),

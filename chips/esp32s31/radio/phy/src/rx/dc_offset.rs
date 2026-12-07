@@ -392,8 +392,7 @@ pub(crate) const RX_DC_MINIMUM_BOUND: oer_portable_time::Duration =
     );
 
 /// The search for the RX DC estimate of least power, whole:
-/// `phy_rxdc_est_min`. Up to eight DC/IQ estimates, each given to
-/// `estimated`; an estimate below the power found so far is kept when no
+/// `phy_rxdc_est_min`. Up to eight DC/IQ estimates; an estimate below the power found so far is kept when no
 /// activity was seen or saturation was detected; the search ends below 36,
 /// or below 48 after three attempts, else after eight with the vendor's
 /// sentinel power.
@@ -411,7 +410,6 @@ pub(crate) fn rx_dc_minimum<
     request: PhyRxDcMinimumRequest,
     record: &mut crate::record::PhyRecord,
     site: crate::record::WaitSite,
-    mut estimated: impl FnMut(&PhyDcIqEstimateOutcome),
 ) -> Result<PhyRxDcMinimumOutcome, crate::fault::PhyFault> {
     let mut policy = PhyRxDcMinimumPolicyState::new(request.previous);
     loop {
@@ -427,7 +425,6 @@ pub(crate) fn rx_dc_minimum<
             record,
             site,
         )?;
-        estimated(&outcome);
         if let PhyRxDcMinimumDecision::Complete(outcome) = policy.accept(request, outcome) {
             return Ok(outcome);
         }
