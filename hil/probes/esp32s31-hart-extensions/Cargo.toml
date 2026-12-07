@@ -6,10 +6,19 @@ rust-version.workspace = true
 license = "Apache-2.0"
 repository.workspace = true
 publish.workspace = true
-description = "Which ISA extensions of the chip facts the S31's boot hart executes: Zba, Zbb, Zbs, Zcb, every Zcmp form, Zcmt's table jumps and Zifencei, each under the probe's own trap handler"
+description = "Which ISA extensions of the chip facts the S31's hart 1 executes: Zba, Zbb, Zbs, Zcb, every Zcmp form, Zcmt's table jumps and Zifencei, each under the probe's own trap handler, run as the host asks over HIL"
 build = "build.rs"
 
+[dependencies]
+oer-hil-services-hart-extensions = { path = "../../services/hart-extensions" }
+
 [target.'cfg(target_arch = "riscv32")'.dependencies]
+static_cell = { workspace = true }
+oer-portable-clock = { path = "../../../portable/clock" }
+oer-portable-memory = { path = "../../../portable/memory" }
+oer-chips-family-drivers-usb-serial-jtag.workspace = true
+oer-hil-agent = { path = "../../agent" }
+oer-protocols-hil-agent = { path = "../../../protocols/hil/agent", default-features = false }
 oer-chips-esp32s31-platform-board = { path = "../../../chips/esp32s31/platform/board" }
 oer-chips-esp32s31-hal = { path = "../../../chips/esp32s31/hal" }
 oer-chips-family-platform-runtime = { path = "../../../chips/family/platform/runtime" }
@@ -29,7 +38,11 @@ oer-chips-esp32s31-platform-layout = { workspace = true, features = ["build"] }
 workspace = true
 
 [package.metadata.open-radio]
+# The console speaks the HIL protocol: the verdict is `cargo hil run hart-extensions`'s.
+console = "hil"
 critical-section-hart = "boot"
+# Hart 1 starts during boot and runs every case; it runs no executor.
+harts = ["boot", 1]
 # The cases' assembly holds Zcmt table jumps, which the stack sweep does not
 # decode: the image does not declare its task stack proven.
 

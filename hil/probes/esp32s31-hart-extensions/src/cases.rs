@@ -10,8 +10,8 @@
 //! `a1`. An exception records `mcause`, `mepc` and `mtval`, resumes at
 //! `ext_recover`, which takes `sp` back from `EXT_AREA` (and `jvt` when the
 //! Zcmt case had changed it), and returns 0 and 1. An interrupt is counted
-//! and returned from with `mstatus.MPIE` cleared, so the case goes on with
-//! `MIE` clear and the line does not enter again.
+//! and ends the case as an exception does, `mstatus.MPIE` cleared so that
+//! `ext_recover` runs with `MIE` clear and the line does not enter again.
 //!
 //! A case runs between `ext_mask` (clears `MIE`, keeps the old `mstatus`)
 //! and `ext_unmask` (sets `MIE` again when it was set): the runtime's
@@ -21,11 +21,14 @@
 //!
 //! `EXT_AREA` words: 0 the case's `sp`, 4 `mstatus` at `ext_mask`, 8
 //! `mtvec`, 12 `mtvt`, 16 `mscratch`, 20 the handler's `t1`, 24 `mcause`,
-//! 28 `mepc`, 32 `mtval`, 36 interrupts taken, 40 the last interrupt's
-//! `mcause`, 44 whether `jvt` was changed, 48 `jvt` before the change.
+//! 28 `mepc`, 32 `mtval`, 36 interrupts taken, 40 whether `jvt` was
+//! changed, 44 `jvt` before the change.
+//!
+//! Only hart 1 runs the cases: `EXT_AREA` and the CSRs are its own.
 
-use crate::report::{
-    CALLEE_A0, Case, JALT_MARK, JT_MARK, LBU_WORD, RA_MARK, Run, S0_MARK, S1_MARK, S2_MARK, Trap,
+use oer_hil_services_hart_extensions::{
+    CALLEE_A0, Case, End, JALT_MARK, JT_MARK, LBU_WORD, MSTATUS_MIE, RA_MARK, Record, S0_MARK,
+    S1_MARK, S2_MARK,
 };
 
 core::arch::global_asm!(
@@ -36,7 +39,7 @@ core::arch::global_asm!(
     .pushsection .bss.ext_area, "aw", @nobits
     .balign 4
 ext_area:
-    .space 52
+    .space 48
     .popsection
 
     .pushsection .rodata.ext_lbu, "a", @progbits
@@ -71,25 +74,22 @@ ext_jvt_table:
 ext_trap:
     csrrw t0, mscratch, t0
     sw t1, 20(t0)
-    csrr t1, mcause
-    bltz t1, 2f
-    sw t1, 24(t0)
     csrr t1, mepc
     sw t1, 28(t0)
     csrr t1, mtval
     sw t1, 32(t0)
-    la t1, ext_recover
-    csrw mepc, t1
-    lw t1, 20(t0)
-    csrrw t0, mscratch, t0
-    mret
-2:
-    sw t1, 40(t0)
+    csrr t1, mcause
+    sw t1, 24(t0)
+    bgez t1, 1f
+    // An interrupt: counted, and `MIE` stays clear past the `mret`.
     lw t1, 36(t0)
     addi t1, t1, 1
     sw t1, 36(t0)
     li t1, {mpie}
     csrc mstatus, t1
+1:
+    la t1, ext_recover
+    csrw mepc, t1
     lw t1, 20(t0)
     csrrw t0, mscratch, t0
     mret
@@ -110,7 +110,6 @@ ext_enter:
     sw zero, 32(t0)
     sw zero, 36(t0)
     sw zero, 40(t0)
-    sw zero, 44(t0)
     csrw mscratch, t0
     la t1, ext_vectors
     csrw {mtvt}, t1
@@ -124,9 +123,9 @@ ext_enter:
 ext_recover:
     la t0, ext_area
     lw sp, 0(t0)
-    lw t1, 44(t0)
+    lw t1, 40(t0)
     beqz t1, 1f
-    lw t1, 48(t0)
+    lw t1, 44(t0)
     csrw jvt, t1
 1:
     li a0, 0
@@ -282,9 +281,9 @@ ext_leave:
     csrr t5, jvt
     sw t5, 12(t6)
     la t0, ext_area
-    sw t5, 48(t0)
+    sw t5, 44(t0)
     li t1, 1
-    sw t1, 44(t0)
+    sw t1, 40(t0)
     la t1, ext_jvt_table
     csrw jvt, t1
     li a0, 0
@@ -294,7 +293,7 @@ ext_after_jt:
     cm.jalt 32
     csrw jvt, t5
     la t0, ext_area
-    sw zero, 44(t0)
+    sw zero, 40(t0)
     csrr t1, jvt
     sw a0, 0(t6)
     sw a1, 4(t6)
@@ -306,7 +305,8 @@ ext_after_jt:
     li a0, 1
     END ext_case_fence_i
 
-    // MIE is set for two instructions: a raised line is taken here.
+    // MIE is set for two instructions: a raised line is taken here and
+    // ends the case.
     CASE ext_case_control
     csrsi mstatus, {mie}
     nop
@@ -397,7 +397,7 @@ ext_record:
 );
 
 /// `mstatus.MIE` and `mstatus.MPIE` (privileged ISA, `mstatus`).
-const MIE: u32 = crate::report::MSTATUS_MIE;
+const MIE: u32 = MSTATUS_MIE;
 const MPIE: u32 = 1 << 7;
 /// One hart's vector table, its length and alignment in words.
 const VECTOR_WORDS: usize = oer_chips_family_platform_runtime::stacks::VECTOR_TABLE_WORDS;
@@ -493,7 +493,7 @@ pub trait Line {
 
 /// Runs `case` with `MIE` clear; the two masked cases with `line` raised
 /// for their length, lowered before `MIE` returns.
-pub fn run(case: Case, line: &impl Line) -> Run {
+pub fn run(case: Case, line: &impl Line) -> Record {
     let raises = matches!(case, Case::Control | Case::PushMasked);
     let mut words = [0_u32; 4];
     let mut record = [0_u32; 4];
@@ -519,10 +519,14 @@ pub fn run(case: Case, line: &impl Line) -> Run {
     let [cause, pc, value, interrupts] = record;
     let [v0, v1, v2, v3, t0, t1, t2, t3] = result.to_le_bytes();
     let trapped = u32::from_le_bytes([t0, t1, t2, t3]) != 0;
-    Run {
+    Record {
         value: u32::from_le_bytes([v0, v1, v2, v3]),
         words,
-        trap: trapped.then_some(Trap { cause, pc, value }),
+        end: if trapped {
+            End::Trapped { cause, pc, value }
+        } else {
+            End::Returned
+        },
         interrupts,
     }
 }

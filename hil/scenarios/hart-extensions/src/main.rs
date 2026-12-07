@@ -1,0 +1,181 @@
+//! Which of the ISA extensions the chip facts name (`isa` in
+//! `chips/esp32s31/facts/chip.toml`) the S31's hart 1 executes, over the
+//! probe `esp32s31-hart-extensions`: one case of each instruction, run on
+//! hart 1 under the probe's own trap handler. Each case's record is its
+//! measure; the case passes when the record is the one the specification
+//! gives, and `misa` passes when it is read. A failed case refutes the
+//! chip facts' claim for its extension, or, for the two masking cases, the
+//! order the vendor's flag warns of.
+#![forbid(unsafe_code)]
+#![cfg_attr(
+    test,
+    allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_macros,
+        clippy::unreachable,
+        clippy::arithmetic_side_effects,
+        reason = "test code: what the in-tests options of clippy.toml do not cover"
+    )
+)]
+
+use std::time::Duration;
+
+use oer_hil_services_hart_extensions::{
+    CALLEE_A0, Case as Instruction, End, JALT_MARK, JT_MARK, LBU_WORD, MSTATUS_MIE, RA_MARK, Ran,
+    Record, Request, RunCase, S0_MARK, S1_MARK, S2_MARK,
+};
+use oer_protocols_hil_protocol::Service as _;
+use oer_tools_hil_harness::{Case, Cx, Failure, Scenario};
+
+const SCENARIO: Scenario = Scenario::new(
+    "hart-extensions",
+    "esp32s31-hart-extensions",
+    &[Request::KEYS],
+);
+
+/// One case's answer: a case runs in microseconds on hart 1.
+const ANSWER: Duration = Duration::from_secs(5);
+
+/// `mcause`'s interrupt bit (privileged ISA, `mcause`).
+const INTERRUPT: u32 = 1 << 31;
+/// `mcause`'s exception code: its low 12 bits (privileged ISA, `mcause`;
+/// CLIC, `mcause.exccode`).
+const CODE: u32 = 0xfff;
+/// The exception code of an illegal instruction (privileged ISA, table
+/// 3.6).
+const ILLEGAL_INSTRUCTION: u32 = 2;
+
+/// Each scenario case, with its instruction.
+macro_rules! cases {
+    ($($function:ident: $name:literal => $instruction:expr;)*) => {
+        $(
+            fn $function(cx: &mut Cx<'_>) -> Result<(), Failure> {
+                run($name, $instruction, cx)
+            }
+        )*
+        const CASES: &[Case] = &[$(Case { name: $name, run: $function },)*];
+    };
+}
+
+cases! {
+    misa: "misa" => Instruction::Misa;
+    zba: "zba-sh1add" => Instruction::Zba;
+    zbb: "zbb-clz" => Instruction::Zbb;
+    zbs: "zbs-bset" => Instruction::Zbs;
+    zcb_mul: "zcb-c.mul" => Instruction::ZcbMul;
+    zcb_lbu: "zcb-c.lbu" => Instruction::ZcbLbu;
+    push: "zcmp-push-order" => Instruction::Push;
+    popret: "zcmp-popret" => Instruction::PopRet;
+    popretz: "zcmp-popretz" => Instruction::PopRetZ;
+    mva01s: "zcmp-mva01s" => Instruction::MoveToArguments;
+    mvsa01: "zcmp-mvsa01" => Instruction::MoveToSaved;
+    zcmt: "zcmt-jt-jalt" => Instruction::TableJump;
+    fence_i: "zifencei-fence.i" => Instruction::FenceI;
+    control: "control-take" => Instruction::Control;
+    push_masked: "zcmp-push-masked" => Instruction::PushMasked;
+}
+
+fn main() -> oer_tools_hil_harness::Main {
+    oer_tools_hil_harness::main(&SCENARIO, &[oer_tools_hil_harness::Group::any(CASES)])
+}
+
+/// A case's verdict.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Verdict {
+    /// The instruction ran and left what the specification gives.
+    Expected,
+    /// The instruction ran and left something else.
+    Unexpected,
+    /// The hart refused the instruction as illegal.
+    Illegal,
+    /// Another exception ended the case.
+    Fault,
+    /// Read only: the case expects nothing.
+    Reported,
+}
+
+/// The verdict of `record` for `instruction`.
+fn verdict(instruction: Instruction, record: &Record) -> Verdict {
+    let taken = match record.end {
+        End::Trapped { cause, .. } if cause & INTERRUPT == 0 => {
+            return if cause & CODE == ILLEGAL_INSTRUCTION {
+                Verdict::Illegal
+            } else {
+                Verdict::Fault
+            };
+        }
+        End::Trapped { .. } => true,
+        End::Returned => false,
+    };
+    let value = record.value;
+    let [w0, w1, w2, w3] = record.words;
+    let expected = match instruction {
+        // An interrupt ends only the control: in any other case `MIE` was
+        // set where the case holds it clear.
+        Instruction::Control => taken && record.interrupts == 1,
+        _ if taken => false,
+        Instruction::Misa => return Verdict::Reported,
+        Instruction::Zba => value == 11,
+        Instruction::Zbb => value == 15,
+        Instruction::Zbs => value == 0x8000_0000,
+        Instruction::ZcbMul => value == 42,
+        Instruction::ZcbLbu => value == (LBU_WORD >> 8) & 0xff,
+        // Zc 1.0.4, `cm.push`: the list is stored from `sp - 4` down, the
+        // highest saved register first and `ra` last.
+        Instruction::Push => value == 1 && record.words == [RA_MARK, S0_MARK, S1_MARK, S2_MARK],
+        Instruction::PopRet => value == CALLEE_A0 && w0 == S0_MARK,
+        Instruction::PopRetZ => value == 0 && w0 == S0_MARK,
+        Instruction::MoveToArguments | Instruction::MoveToSaved => w0 == S0_MARK && w1 == S1_MARK,
+        Instruction::TableJump => w0 == JT_MARK && w1 == JALT_MARK && w2 == w3,
+        Instruction::FenceI => value == 1,
+        Instruction::PushMasked => value & MSTATUS_MIE == 0 && record.interrupts == 0 && w0 == 1,
+    };
+    if expected {
+        Verdict::Expected
+    } else {
+        Verdict::Unexpected
+    }
+}
+
+/// The record as measured: what the case left and, for a trap, its
+/// exception code and whether it was an interrupt.
+fn measured(record: &Record, verdict: Verdict) -> serde_json::Value {
+    let end = match record.end {
+        End::Returned => serde_json::json!("returned"),
+        End::Trapped { cause, pc, value } => serde_json::json!({
+            "mcause": format!("{cause:#010x}"),
+            "interrupt": cause & INTERRUPT != 0,
+            "code": cause & CODE,
+            "mepc": format!("{pc:#010x}"),
+            "mtval": format!("{value:#010x}"),
+        }),
+    };
+    serde_json::json!({
+        "verdict": format!("{verdict:?}").to_lowercase(),
+        "value": format!("{:#010x}", record.value),
+        "words": record.words.map(|word| format!("{word:#010x}")),
+        "end": end,
+        "interrupts": record.interrupts,
+    })
+}
+
+/// Run `instruction` on hart 1, measure its record and judge it.
+fn run(name: &str, instruction: Instruction, cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let record = match cx.call(RunCase { case: instruction }, ANSWER)? {
+        Ran::Done(record) => record,
+        Ran::Refused(refusal) => {
+            return Err(Failure::Incomplete(format!("{name}: refused {refusal:?}")));
+        }
+    };
+    let verdict = verdict(instruction, &record);
+    cx.measure(name, measured(&record, verdict));
+    match verdict {
+        Verdict::Expected | Verdict::Reported => Ok(()),
+        Verdict::Unexpected | Verdict::Illegal | Verdict::Fault => {
+            Err(Failure::Fail(format!("{name}: {verdict:?}, {record:?}")))
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;
