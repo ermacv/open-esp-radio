@@ -785,3 +785,48 @@ fn each_fault_is_recorded_at_the_tracking_s_site() {
         );
     }
 }
+
+/// A state whose common reference is the temperature, 50, and whose
+/// transmit reference is `delta` below it.
+fn transmit_behind(state: &mut PhyState, delta: i16) {
+    fresh(state);
+    state.apply_temperature_outcome(at(50 - delta));
+    state.commit_transmit_reference();
+    state.apply_temperature_outcome(at(50));
+    state.commit_common_reference();
+}
+
+/// The transmit branch is decided by the threshold the pass is given,
+/// never the state's own (30): at a delta of 20 a threshold of 10 runs it,
+/// at a delta of 35 a threshold of 40 does not. The journal and the
+/// grant show whether it ran.
+#[test]
+fn the_transmit_branch_is_decided_by_the_threshold_given() {
+    for (delta, threshold, runs) in [(20, Some(10), true), (35, Some(40), false)] {
+        let mut log = JournalLog::new(ready());
+        let ran = program(&mut log, |state| transmit_behind(state, delta), threshold);
+        assert_eq!(
+            ran.answer,
+            Ok(CalibrationProgress {
+                common: false,
+                transmit: runs,
+            }),
+            "{threshold:?}"
+        );
+        assert_eq!(ran.edges.len(), if runs { 2 } else { 0 }, "{threshold:?}");
+        let acquired = {
+            let mut log = JournalLog::new(ready());
+            let _ran = over(
+                &mut log,
+                fresh,
+                async |_timer, _hardware, _grant, _state| {},
+            );
+            places(&log).len()
+        };
+        assert_eq!(
+            places(&log).len() > acquired,
+            runs,
+            "{threshold:?}: the branch's accesses"
+        );
+    }
+}
