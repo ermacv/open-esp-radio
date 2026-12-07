@@ -2687,6 +2687,7 @@ dependencies = [
  "object",
  "oer-chips-esp32s31-platform-layout",
  "oer-chips-family-facts",
+ "oer-portable-riscv-isa",
  "oer-portable-wire",
  "oer-tools-analysis-elf",
  "oer-tools-chip-profile",

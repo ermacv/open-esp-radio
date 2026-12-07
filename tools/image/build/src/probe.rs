@@ -148,6 +148,10 @@ pub fn build(parent: Parent, root: &Path, package: &str, jobs: Option<usize>) ->
             root,
             linker_target: &crate::compiler::linker_target(root),
             rust_target: target,
+            target_features: crate::target_features::TargetFeatures::of(
+                &profile.facts.isa,
+                target,
+            )?,
             max_move_bytes: policy.max_move_bytes,
             runtime_environment: policy.runtime_environment(),
             // A probe compiles the probe hooks alone, never a class.

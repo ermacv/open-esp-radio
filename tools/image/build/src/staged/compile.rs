@@ -215,6 +215,7 @@ pub(crate) fn cargo(
             root,
             &crate::linker_cache(root),
             target,
+            crate::target_features::TargetFeatures::of(&profile.facts.isa, target)?,
         ),
     )?;
     sizes.flags("bootstrap", &bootstrap, root)?;

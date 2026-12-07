@@ -19,7 +19,8 @@ for every Rust image build, including bootstrap and probes:
   one function with only one surviving DWARF description.
 - `-Cllvm-args=-enable-machine-outliner=never` disables machine outlining
   explicitly, independently of optimization level, CPU and target features.
-  The pinned RISC-V target's `+m,+a,+c,+f` features need no outlining exception.
+  The pinned RISC-V target's `+m,+a,+c,+f` features and the harts'
+  extensions below need no outlining exception.
 - `pick-merged-source-locations` must not be set, even explicitly to false.
 - No `--icf` option may reach LLD, including `--icf=none`; its default is off.
 
@@ -39,6 +40,30 @@ refused. The [image linker](../linker/README.md) checks the actual expanded
 link command, including build-script options and nested response files.
 These checks are unconditional; selecting reported image gates does not
 relax them.
+
+## The harts' extensions
+
+Every Rust image build (runtime, bootstrap and probes) is compiled for the
+whole standard set of its chip's harts. `src/target_features.rs` reads the
+chip facts' `isa` and passes every name it holds beyond the Rust target's
+letters as one `-C target-feature`, after the flags above: on the ESP32-S31
+`+zifencei,+zcb,+zcmp,+zcmt,+zba,+zbb,+zbs` beside the target's `imafc`.
+No name of the standard the harts hold is left out, `zcmt` among them. The
+vendor's extensions (the facts' `vendor-extensions`) are not names of the
+standard and are not passed.
+
+- `core` and the compiler's builtins are the toolchain's, compiled for the
+  target alone. Every name of the set changes instructions and none the
+  ABI, so they link with code compiled for the set.
+- The pinned compiler warns that these names are "unknown and unstable"
+  features, once for each crate it compiles; the warning stops nothing.
+- Zcmt's `cm.jt` and `cm.jalt` come from no compiler: they are a linker
+  relaxation that no linker of ours performs, and a program that holds
+  them must set the CSR `jvt` before the first. An image that holds one is
+  refused by its own analysis, by name, so a toolchain that begins to make
+  them stops the build instead of running without `jvt` set up. Using
+  Zcmt (`jvt`'s set-up and take-down, the table read by the analysis, the
+  call graph's rule for it) is not supported.
 
 ## Contract
 

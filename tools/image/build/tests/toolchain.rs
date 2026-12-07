@@ -26,7 +26,9 @@ use std::{
     process::{Command, Output, Stdio},
 };
 
-use oer_tools_image_build::{compiler::rustflags, instrumentation::Instrumentation};
+use oer_tools_image_build::{
+    compiler::rustflags, instrumentation::Instrumentation, target_features::TargetFeatures,
+};
 use oer_tools_os_process::Parent;
 use oer_tools_repository_toolchain::Tool;
 
@@ -125,6 +127,7 @@ fn image_moves_above_the_policy_limit_warn_and_compile() {
             limit,
             Path::new("/unused-image-linker"),
             &Instrumentation::default(),
+            TargetFeatures::NONE,
         )
         .unwrap();
         // Object emission runs code generation's move lint without invoking
@@ -182,6 +185,7 @@ fn pinned_codegen_keeps_different_callback_origins_in_distinct_functions() {
             4096,
             Path::new("/unused-linker"),
             &Instrumentation::default(),
+            TargetFeatures::NONE,
         )
         .unwrap();
         if !merge_disabled {
