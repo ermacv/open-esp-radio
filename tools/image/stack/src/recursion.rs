@@ -342,8 +342,11 @@ impl Execution<'_, '_> {
                 let mut next = self.index(next_pc);
                 let mut tail_exit = false;
                 match operation.flow {
-                    InstructionFlow::Trap => return Ok(None),
-                    InstructionFlow::Return { .. } | InstructionFlow::Stop => break,
+                    // A trap or an environment call or breakpoint leaves the
+                    // function to a handler that may come back: no path ends
+                    // there, so the proof does not either.
+                    InstructionFlow::Trap | InstructionFlow::Stop => return Ok(None),
+                    InstructionFlow::Return { .. } => break,
                     InstructionFlow::Branch { displacement } => {
                         let Some((test, left, right)) = operation.branch else {
                             return Ok(None);
