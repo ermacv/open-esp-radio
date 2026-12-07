@@ -8,7 +8,6 @@ const POLICY: PhyParamTrackingPolicy = PhyParamTrackingPolicy {
     calibration_tracking_threshold: None,
     diagnostics: PhyTrackingDiagnostics::Enabled,
     calibration_tracking_enabled: true,
-    relaxed_power_tracking_threshold: false,
 };
 
 fn completion(action: PhyParamTrackingAction) -> PhyParamTrackingCompletion {
@@ -455,12 +454,7 @@ fn an_uncommitted_temperature_child_leaves_parent_and_state_alone() {
     {
         let _uncommitted = transition.begin_temperature_read(&mut state).unwrap();
     }
-    assert_eq!(
-        state
-            .tx_power_tracking_parameters(false)
-            .current_temperature,
-        0
-    );
+    assert_eq!(state.tx_power_tracking_parameters().current_temperature, 0);
     assert_eq!(transition.action(), PhyParamTrackingAction::TemperatureRead);
     let committed = transition
         .begin_temperature_read(&mut state)
@@ -476,12 +470,7 @@ fn an_uncommitted_temperature_child_leaves_parent_and_state_alone() {
             None,
         );
     assert_eq!(committed, PhyParamTrackingCompletion::TemperatureRead);
-    assert_eq!(
-        state
-            .tx_power_tracking_parameters(false)
-            .current_temperature,
-        35
-    );
+    assert_eq!(state.tx_power_tracking_parameters().current_temperature, 35);
     transition.advance(committed).unwrap();
     assert_ne!(transition.action(), PhyParamTrackingAction::TemperatureRead);
 }
@@ -497,14 +486,11 @@ fn registered_policy_projects_cold_facts_and_live_tracking_state() {
     assert_eq!(cold.calibration_tracking_threshold, None);
     assert_eq!(cold.diagnostics, PhyTrackingDiagnostics::Disabled);
     assert!(cold.calibration_tracking_enabled);
-    assert!(cold.relaxed_power_tracking_threshold);
 
-    state.set_tx_power_tracking_slow(0);
     state.set_temperature_tracking_debug(3, 17);
     let configured = PhyParamTrackingPolicy::for_registered_state(&state);
     assert_eq!(configured.rfpll_cap_tracking_threshold, Some(17));
     assert_eq!(configured.calibration_tracking_threshold, Some(17));
-    assert!(!configured.relaxed_power_tracking_threshold);
 }
 
 #[test]

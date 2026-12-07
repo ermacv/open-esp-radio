@@ -11,7 +11,6 @@ const PARAMETERS: PhyCalibrationTrackingParameters = PhyCalibrationTrackingParam
     threshold_override: None,
     current_channel: 13,
     channel_bandwidth: 1,
-    crystal_selector: 0x31,
 };
 
 #[test]

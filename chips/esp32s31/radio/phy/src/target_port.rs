@@ -386,12 +386,11 @@ impl<
                     ),
                 ))
             }
-            PhyBluetoothTxPowerExternalBinding::Cleanup(parameters) => {
+            PhyBluetoothTxPowerExternalBinding::Cleanup => {
                 Ok(PhyBluetoothTxPowerCompletion::Cleanup(
                     crate::tx::calibration::exit_tx_calibration::<D, _>(
                         self.timer,
                         registers,
-                        parameters,
                         record,
                         WaitSite::TxCalibrationEnvironment,
                     ),
@@ -409,19 +408,16 @@ impl<
             PhyBluetoothTxPowerExternalBinding::ReadPbus(binding) => {
                 Ok(binding.execute_target(registers))
             }
-            PhyBluetoothTxPowerExternalBinding::Calibration {
-                parameters,
-                tone_selector,
-            } => Ok(PhyBluetoothTxPowerCompletion::Calibration(
-                crate::tx::power::tx_power::<D, _>(
+            PhyBluetoothTxPowerExternalBinding::Calibration { parameters } => Ok(
+                PhyBluetoothTxPowerCompletion::Calibration(crate::tx::power::tx_power::<D, _>(
                     self.timer,
                     registers,
                     parameters,
-                    crate::tx::power::PhyTxPowerMode::Bluetooth { tone_selector },
+                    crate::tx::power::PhyTxPowerMode::Bluetooth,
                     record,
                     WaitSite::TxPower,
-                ),
-            )),
+                )),
+            ),
         }
     }
 
@@ -448,38 +444,31 @@ impl<
                     crate::tx::power::bluetooth_tx_cap(self.timer, registers, capacitance, record),
                 ))
             }
-            PhyBluetoothTxGainInitExternalBinding::TxDc {
-                parameters,
-                tx_path_value,
-            } => Ok(PhyBluetoothTxGainInitCompletion::TxDc(
-                crate::tx::dc_offset::tx_dc::<D, _>(
+            PhyBluetoothTxGainInitExternalBinding::TxDc => Ok(
+                PhyBluetoothTxGainInitCompletion::TxDc(crate::tx::dc_offset::tx_dc::<D, _>(
                     self.timer,
                     registers,
-                    parameters,
-                    crate::tx::dc_offset::PhyTxDcMode::Bluetooth { tx_path_value },
+                    crate::tx::dc_offset::PhyTxDcMode::Bluetooth,
                     record,
                     WaitSite::TxDcOffset,
-                ),
-            )),
+                )),
+            ),
             PhyBluetoothTxGainInitExternalBinding::TxPower(binding) => {
                 Ok(PhyBluetoothTxGainInitCompletion::TxPower(
                     self.complete_bluetooth_tx_power(binding, registers, record)
                         .await?,
                 ))
             }
-            PhyBluetoothTxGainInitExternalBinding::TxDcPwdet {
-                parameters,
-                tx_path_value,
-            } => Ok(PhyBluetoothTxGainInitCompletion::TxDcPwdet(
-                calibration::tx_dc_pwdet::<D, _, _>(
+            PhyBluetoothTxGainInitExternalBinding::TxDcPwdet { parameters } => Ok(
+                PhyBluetoothTxGainInitCompletion::TxDcPwdet(calibration::tx_dc_pwdet::<D, _, _>(
                     self.timer,
                     registers,
                     parameters,
-                    crate::tx::dc_power_detector::PhyTxDcPwdetMode::Bluetooth { tx_path_value },
+                    crate::tx::dc_power_detector::PhyTxDcPwdetMode::Bluetooth,
                     &mut crate::tx::sar::Unwatched,
                     record,
-                )?,
-            )),
+                )?),
+            ),
             PhyBluetoothTxGainInitExternalBinding::ForceTxRx(force) => {
                 crate::analog::pbus::force_txrx::<D, _>(self.timer, registers, force);
                 Ok(PhyBluetoothTxGainInitCompletion::TxRxForced(force))
@@ -668,11 +657,10 @@ impl<
             PhyBbExternalBinding::Mmio(binding) => {
                 Ok(PhyBbInitCompletion::Mmio(binding.execute_target(registers)))
             }
-            PhyBbExternalBinding::TxDc(parameters) => Ok(PhyBbInitCompletion::TxDc(
+            PhyBbExternalBinding::TxDc => Ok(PhyBbInitCompletion::TxDc(
                 crate::tx::dc_offset::tx_dc::<D, _>(
                     self.timer,
                     registers,
-                    parameters,
                     crate::tx::dc_offset::PhyTxDcMode::Wifi,
                     record,
                     WaitSite::TxDcOffset,
@@ -767,8 +755,8 @@ impl<
                         .await?,
                 ))
             }
-            PhyBbExternalBinding::PbusMemory(parameters) => {
-                crate::analog::pbus::memory::pbus_memory(registers, parameters);
+            PhyBbExternalBinding::PbusMemory => {
+                crate::analog::pbus::memory::pbus_memory(registers);
                 Ok(PhyBbInitCompletion::PbusMemoryProgrammed)
             }
             PhyBbExternalBinding::RxIq(parameters) => {
@@ -780,15 +768,14 @@ impl<
                     self.timer, registers, parameters, record,
                 )))
             }
-            PhyBbExternalBinding::RxSaturation(parameter_002) => Ok(
-                PhyBbInitCompletion::RxSaturation(crate::rx::saturation::rx_saturation::<D, _>(
+            PhyBbExternalBinding::RxSaturation => Ok(PhyBbInitCompletion::RxSaturation(
+                crate::rx::saturation::rx_saturation::<D, _>(
                     self.timer,
                     registers,
-                    parameter_002,
                     record,
                     WaitSite::RxSaturation,
-                )),
-            ),
+                ),
+            )),
             PhyBbExternalBinding::Channel(binding) => Ok(PhyBbInitCompletion::Channel(
                 self.complete_channel(binding, platform, registers, observer, record)
                     .await?,
@@ -1383,7 +1370,7 @@ impl<
 
     fn rx_gain(
         &mut self,
-        parameters: &crate::rx::gain::PhyRxGainInitParameters,
+        parameters: crate::rx::gain::PhyRxGainInitParameters,
         tables: &mut crate::rx::gain_calibration::PhyRxGainTables,
         record: &mut PhyRecord,
     ) -> Result<crate::rx::gain::PhyRxGainInitOutcome, crate::fault::PhyFault> {

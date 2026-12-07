@@ -140,7 +140,6 @@ fn table_words(request: PhyFrequencyTableRequest) -> Vec<(u16, u32, u8)> {
 
 const TABLE: PhyFrequencyTableRequest = PhyFrequencyTableRequest {
     parameters: PhyFrequencyTableParameters {
-        crystal_selector: 1,
         middle_xtal_duty: 0x1b,
         outer_xtal_duty: 0x24,
         sdm_register_six_upper: 0b1010_1000,
@@ -377,7 +376,7 @@ const PUBLICATION_COMMANDS: usize = 5;
 
 /// The command memory's words a cold publication of `outcome` writes, in
 /// their order.
-fn publication_words(outcome: PhyFrequencyI2cOutcome, bit: bool) -> Vec<(u16, u32, u8)> {
+fn publication_words(outcome: PhyFrequencyI2cOutcome) -> Vec<(u16, u32, u8)> {
     let mut expected = Vec::new();
     for index in 0..11 {
         let descriptor = frequency_i2c_descriptor(
@@ -385,7 +384,6 @@ fn publication_words(outcome: PhyFrequencyI2cOutcome, bit: bool) -> Vec<(u16, u3
             outcome.rfpll_register_0b,
             outcome.sdm_register_0,
             outcome.front_end_register_3,
-            bit,
         );
         for copy in 0..descriptor.memory_write_count() {
             let (address, value, mode) = descriptor.memory_write(copy);
@@ -398,11 +396,11 @@ fn publication_words(outcome: PhyFrequencyI2cOutcome, bit: bool) -> Vec<(u16, u3
 #[test]
 fn a_cold_publication_writes_the_command_memory_and_a_wake_s_does_not() {
     let at_once = HostScript::Idle(HostIdle::AtFirstRead);
-    for bit in [false, true] {
-        let cold = publish(publication(at_once), PhyFrequencyI2cRequest::cold(bit));
+    {
+        let cold = publish(publication(at_once), PhyFrequencyI2cRequest::cold());
         let wake = publish(
             publication(at_once),
-            PhyFrequencyI2cRequest::retained_wake(bit),
+            PhyFrequencyI2cRequest::retained_wake(),
         );
         let (cold_outcome, wake_outcome) = (
             cold.result.expect("cold done"),
@@ -410,7 +408,7 @@ fn a_cold_publication_writes_the_command_memory_and_a_wake_s_does_not() {
         );
         // The snapshot reads the bytes as the bus gives them, the search's
         // enable written first.
-        assert_eq!(cold_outcome, wake_outcome, "{bit}");
+        assert_eq!(cold_outcome, wake_outcome);
         assert_eq!(cold_outcome.rfpll_register_0b, 0x5a);
         assert_eq!(cold_outcome.sdm_register_0, 0x8f);
         assert_eq!(cold_outcome.front_end_register_3, 0x10);
@@ -420,10 +418,10 @@ fn a_cold_publication_writes_the_command_memory_and_a_wake_s_does_not() {
         }
         // The cold publication writes each descriptor's copies from the
         // three bytes; the wake's writes none.
-        let expected = publication_words(cold_outcome, bit);
+        let expected = publication_words(cold_outcome);
         let frequency = &cold.log.answers().fe.frequency;
         assert_eq!(expected.len(), 13);
-        assert_eq!(stored(frequency), by_address(&expected), "{bit}");
+        assert_eq!(stored(frequency), by_address(&expected));
         // The command memory as the ROM's arithmetic gives it for these
         // three bytes: eleven descriptors, the last in three copies, the
         // parameter bit in the outer two.
@@ -435,24 +433,24 @@ fn a_cold_publication_writes_the_command_memory_and_a_wake_s_does_not() {
         assert_eq!(at(9), Some((9, 0x0087_0063, 7)));
         assert_eq!(at(12), Some((12, 0x008f_0063, 7)));
         assert_eq!(at(15), Some((15, 0x005a_0b62, 7)));
-        let outer = if bit { 0x0014_0367 } else { 0x0010_0367 };
+        // The shared RX gain calibration's enable, `phy_param[0x1af]` = 1.
+        let outer = 0x0014_0367;
         assert_eq!(
             [at(0), at(3), at(6)],
             [
                 Some((0, outer, 7)),
                 Some((3, 0x0010_0367, 7)),
                 Some((6, outer, 7))
-            ],
-            "{bit}"
+            ]
         );
-        assert!(wake.log.answers().fe.frequency.words().is_empty(), "{bit}");
+        assert!(wake.log.answers().fe.frequency.words().is_empty());
     }
 }
 
 #[test]
 fn the_wake_s_publication_ends_done_or_at_the_command_that_ran_out_within_its_bound() {
-    for bit in [false, true] {
-        let request = PhyFrequencyI2cRequest::retained_wake(bit);
+    {
+        let request = PhyFrequencyI2cRequest::retained_wake();
         for idle in HostIdle::every_for(OBSERVATION_BOUND) {
             let run = publish(publication(HostScript::Idle(idle)), request);
             // Two waits a command, each past its limit by its last sample.
@@ -492,13 +490,9 @@ fn the_wake_s_publication_ends_done_or_at_the_command_that_ran_out_within_its_bo
 }
 
 const CHANNEL_INIT: PhyChannelFrequencyInitRequest = PhyChannelFrequencyInitRequest {
-    frequency_register_mode:
-        oer_chips_esp32s31_hal::types::FrequencyRegisterMode::ParameterOverride,
     frequency_table_initialized: false,
-    crystal_selector: 1,
     middle_xtal_duty: 0x1b,
     outer_xtal_duty: 0x24,
-    front_end_parameter_bit: true,
 };
 
 struct Initialized<S: AnalogSpace> {
@@ -569,7 +563,6 @@ fn a_cold_initialization_calibrates_three_frequencies_and_publishes_the_table_fr
     // publication's command memory.
     let table = PhyFrequencyTableRequest {
         parameters: PhyFrequencyTableParameters {
-            crystal_selector: CHANNEL_INIT.crystal_selector,
             middle_xtal_duty: CHANNEL_INIT.middle_xtal_duty,
             outer_xtal_duty: CHANNEL_INIT.outer_xtal_duty,
             // These answers give the SDM byte the command's own data, zero.
@@ -589,10 +582,7 @@ fn a_cold_initialization_calibrates_three_frequencies_and_publishes_the_table_fr
     // The memory holds the table's words, then the cold publication's
     // command words where they fall on the table's.
     let mut writes = table_words(table);
-    writes.extend(publication_words(
-        outcome.i2c,
-        CHANNEL_INIT.front_end_parameter_bit,
-    ));
+    writes.extend(publication_words(outcome.i2c));
     assert_eq!(stored(&run.log.answers().fe.frequency), by_address(&writes));
 }
 
@@ -628,7 +618,6 @@ fn the_table_takes_its_low_capacitor_from_the_low_run_and_its_high_from_the_high
     );
     let table = PhyFrequencyTableRequest {
         parameters: PhyFrequencyTableParameters {
-            crystal_selector: CHANNEL_INIT.crystal_selector,
             middle_xtal_duty: CHANNEL_INIT.middle_xtal_duty,
             outer_xtal_duty: CHANNEL_INIT.outer_xtal_duty,
             sdm_register_six_upper: 0,
@@ -637,18 +626,15 @@ fn the_table_takes_its_low_capacitor_from_the_low_run_and_its_high_from_the_high
         high_frequency_cap: calibration.high.final_cap,
     };
     let mut writes = table_words(table);
-    writes.extend(publication_words(
-        outcome.i2c,
-        CHANNEL_INIT.front_end_parameter_bit,
-    ));
+    writes.extend(publication_words(outcome.i2c));
     assert_eq!(stored(&run.log.answers().fe.frequency), by_address(&writes));
 }
 
 #[test]
 fn a_publication_ends_with_the_number_addresses_cold_and_at_the_wake() {
     for request in [
-        PhyFrequencyI2cRequest::cold(false),
-        PhyFrequencyI2cRequest::retained_wake(true),
+        PhyFrequencyI2cRequest::cold(),
+        PhyFrequencyI2cRequest::retained_wake(),
     ] {
         let run = publish(
             devices(
@@ -764,8 +750,8 @@ fn the_initialization_s_bound_is_its_longest_run_with_each_wait_at_its_longest()
 #[test]
 fn the_publication_s_bound_is_its_commands_with_each_wait_at_its_longest() {
     for request in [
-        PhyFrequencyI2cRequest::cold(false),
-        PhyFrequencyI2cRequest::retained_wake(true),
+        PhyFrequencyI2cRequest::cold(),
+        PhyFrequencyI2cRequest::retained_wake(),
     ] {
         let run = publish(
             publication(HostScript::Idle(HostIdle::AtFirstRead)),
@@ -821,7 +807,7 @@ type MarkedHardware<'h, 'a, S = Snapshot> = PhyHardware<'h, JournalPlacement<'a,
 const OBSERVATION: u64 = 20;
 
 /// The vendor's cold publication over the snapshot's three bytes, the
-/// parameter bit `bit`, as the HAL's operations.
+/// parameter bit set (`phy_param[0x1af]` = 1), as the HAL's operations.
 ///
 /// SOURCE: ROM_REV0_PHY_FREQUENCY_CHANNEL (`phy_freq_i2c_mem_write`: the
 /// search's enable set, the three bytes read, the eleven descriptors'
@@ -830,7 +816,6 @@ const OBSERVATION: u64 = 20;
 fn vendor_publication<S: AnalogSpace>(
     counter: &Marking<'_, Devices<S>>,
     hardware: &mut MarkedHardware<'_, '_, S>,
-    bit: bool,
 ) {
     use analog_i2c::{
         bbtop::shared_rx_gain_calibration_enable::SHARED_RX_GAIN_CALIBRATION_ENABLE,
@@ -863,7 +848,7 @@ fn vendor_publication<S: AnalogSpace>(
         )
         .expect("the bus is idle");
     }
-    let outer = if bit { 0x0014_0367 } else { 0x0010_0367 };
+    let outer = 0x0014_0367;
     counter.label("the descriptors' command words");
     for (address, data, mode) in [
         (18, 0x0000_0162, 3),
@@ -909,7 +894,7 @@ fn marked<S: AnalogSpace>(log: &mut JournalLog<Devices<S>, Mark>, body: &MarkedB
 
 #[test]
 fn a_cold_publication_s_order_is_the_vendor_s() {
-    for bit in [false, true] {
+    {
         let difference = compare_runs_by(
             || publication(HostScript::Idle(HostIdle::AtFirstRead)),
             bus_view,
@@ -920,7 +905,7 @@ fn a_cold_publication_s_order_is_the_vendor_s() {
                     let _outcome = frequency_i2c(
                         counter,
                         hardware,
-                        PhyFrequencyI2cRequest::cold(bit),
+                        PhyFrequencyI2cRequest::cold(),
                         &mut record,
                         WaitSite::WakeFrequencyI2c,
                     );
@@ -928,11 +913,11 @@ fn a_cold_publication_s_order_is_the_vendor_s() {
             },
             |log| {
                 marked(log, &|counter, hardware| {
-                    vendor_publication(counter, hardware, bit)
+                    vendor_publication(counter, hardware)
                 })
             },
         );
-        assert_eq!(difference, None, "{bit}");
+        assert_eq!(difference, None);
     }
 }
 
@@ -973,7 +958,6 @@ fn vendor_cold_initialization<S: AnalogSpace>(
     use oer_chips_esp32s31_hal::{
         layouts::PhyFrequencyMemoryRecordCapAndSdm,
         radio::phy::frequency::{FrequencyMemoryPayload, initialize_registers},
-        types::FrequencyRegisterMode,
     };
     let field = |field, value| {
         routed_field(field)
@@ -982,7 +966,7 @@ fn vendor_cold_initialization<S: AnalogSpace>(
             .expect("within the field")
     };
     counter.label("phy_freq_reg_init(2, 4)");
-    initialize_registers(hardware, FrequencyRegisterMode::ParameterOverride);
+    initialize_registers(hardware);
     counter.label("the capacitor's low byte 0xc8");
     analog_bus::write_byte(
         analog_master(hardware),
@@ -1013,7 +997,6 @@ fn vendor_cold_initialization<S: AnalogSpace>(
             counter,
             hardware,
             RfpllFrequencyRequest {
-                crystal_selector: 1,
                 frequency_code: code,
                 offset: 0,
             },
@@ -1060,7 +1043,6 @@ fn vendor_cold_initialization<S: AnalogSpace>(
     // the SDM's byte reads as written, zero.
     let table = PhyFrequencyTableRequest {
         parameters: PhyFrequencyTableParameters {
-            crystal_selector: 1,
             middle_xtal_duty: 0x1b,
             outer_xtal_duty: 0x24,
             sdm_register_six_upper: 0,
@@ -1076,7 +1058,7 @@ fn vendor_cold_initialization<S: AnalogSpace>(
             mode,
         );
     }
-    vendor_publication(counter, hardware, true);
+    vendor_publication(counter, hardware);
 }
 
 // Not seen: range ↔ RFPLL on, ninth bit ↔ RFPLL off. Each pair is two fields of one byte already

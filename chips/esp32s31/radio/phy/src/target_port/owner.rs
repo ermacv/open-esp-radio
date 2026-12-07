@@ -185,7 +185,7 @@ where
     // it.
     radio.enable_phy_clocks(right);
     let restore_at_take = idle_hal_state(timer, radio, right);
-    let state = memory.write(PhyState::new(crate::PhyConfig::esp32s31_default()));
+    let state = memory.write(PhyState::new(crate::PhyConfig::production()));
     let mut core = Core::new(PhyParts {
         radio,
         right,

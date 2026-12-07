@@ -31,7 +31,7 @@ use oer_chips_esp32s31_hal::radio::phy::frequency::FrequencyMemoryPayload;
 /// `phy_freq_i2c_num_addr`'s table: each descriptor's number address
 /// depends on its fixed encoded index alone, not on the bytes read.
 const NUMBER_ADDRESSES: PhyFrequencyI2cNumberAddresses =
-    phy_frequency_i2c_number_addresses(0, 0, 0, false);
+    phy_frequency_i2c_number_addresses(0, 0, 0);
 
 /// The descriptors `phy_freq_i2c_write_set` publishes.
 const DESCRIPTORS: u8 = 11;
@@ -156,7 +156,6 @@ pub(crate) fn frequency_i2c<K: SettleCounter + crate::executor::wait::WaitTally 
                 rfpll_register_0b,
                 sdm_register_0,
                 front_end_register_3,
-                request.front_end_parameter_bit,
             );
             for copy in 0..descriptor.memory_write_count() {
                 let (address, value, mode) = descriptor.memory_write(copy);
@@ -209,7 +208,7 @@ pub(crate) fn channel_frequency_init<
     record: &mut PhyRecord,
 ) -> Result<PhyChannelFrequencyInitOutcome, PhyFault> {
     const SITE: WaitSite = WaitSite::ChannelFrequencyInit;
-    frequency::initialize_registers(registers, request.frequency_register_mode);
+    frequency::initialize_registers(registers);
     let calibration = if request.frequency_table_initialized {
         None
     } else {
@@ -217,7 +216,6 @@ pub(crate) fn channel_frequency_init<
         write_field(counter, registers, CAP_HIGH_OFF, record, SITE)?;
         write_field(counter, registers, RFPLL_OFF, record, SITE)?;
         let point = |frequency_code| RfpllFrequencyRequest {
-            crystal_selector: request.crystal_selector,
             frequency_code,
             offset: 0,
         };
@@ -231,7 +229,6 @@ pub(crate) fn channel_frequency_init<
             registers,
             PhyFrequencyTableRequest {
                 parameters: PhyFrequencyTableParameters {
-                    crystal_selector: request.crystal_selector,
                     middle_xtal_duty: request.middle_xtal_duty,
                     outer_xtal_duty: request.outer_xtal_duty,
                     sdm_register_six_upper: placed!(analog_i2c::sdm::low::LOW, 0)
@@ -253,7 +250,7 @@ pub(crate) fn channel_frequency_init<
     let i2c = frequency_i2c(
         counter,
         registers,
-        PhyFrequencyI2cRequest::cold(request.front_end_parameter_bit),
+        PhyFrequencyI2cRequest::cold(),
         record,
         SITE,
     )?;

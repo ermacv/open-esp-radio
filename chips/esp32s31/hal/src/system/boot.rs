@@ -20,7 +20,7 @@ pub use brownout::{BROWNOUT_THRESHOLD, BrownoutLevel, BrownoutRegisters};
 pub use cache::{CacheMap, CacheRegisters};
 pub use clock::{
     BusDividers, ClockRegisters, CpllDividers, CpuRoot, FlashClockWord, LpFastClock, LpFastSource,
-    MemDivider, PsramSupplyLevel, RuntimeCpuClock,
+    MemDivider, PsramSupplyLevel, RuntimeCpuClock, XTAL_HZ,
 };
 pub use flash::{FlashRegisters, FlashTimingCandidate, FlashTimingWords};
 pub use oer_chips_family_boot::{

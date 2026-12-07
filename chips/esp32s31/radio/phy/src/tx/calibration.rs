@@ -21,10 +21,17 @@ use oer_chips_esp32s31_hal::types::PhyClockPair;
 
 pub const PHY_POWER_ATTENUATION_MAX_ITERATIONS: u8 = 6;
 
+/// The power detector's offset, added to every TX power reading.
+///
+/// SOURCE: pinned libphy `phy_init.o`, the initial `.data` of
+/// `phy_param[14..15]` (u16) = 360, read by `phy_tx_pwctrl_init_cal_new`
+/// (+0xba, passed to ROM `phy_rfcal_pwrctrl`) and `phy_tx_cap_init`; no
+/// libphy store writes it, and the 22 vendor calibration blobs of tasks/601
+/// hold 360 (oer-notes/research/620-step2-2026-12-07.md, section 1).
+pub(crate) const POWER_OFFSET: i16 = 360;
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyTxCalibrationParameters {
-    pub pbus_tx_path_value: u8,
-    pub pbus_rx_path_value: u8,
     pub dco: [u16; 4],
 }
 
@@ -42,7 +49,7 @@ const fn tx_debug_pbus(index: u8, parameters: PhyTxCalibrationParameters) -> For
         9 => ForceTest::new(PbusPoint::new(Selector::RftxA, PbusPath::First), 0x0b),
         10 => ForceTest::new(
             PbusPoint::new(Selector::RftxB, PbusPath::First),
-            parameters.pbus_tx_path_value as u16 + 0x1c0,
+            crate::analog::pbus::TX_PATH as u16 + 0x1c0,
         ),
         11 => ForceTest::new(
             PbusPoint::new(Selector::DcoA, PbusPath::First),
@@ -63,7 +70,7 @@ const fn tx_debug_pbus(index: u8, parameters: PhyTxCalibrationParameters) -> For
     }
 }
 
-const fn tx_work_pbus(index: u8, parameters: PhyTxCalibrationParameters) -> ForceTest {
+const fn tx_work_pbus(index: u8) -> ForceTest {
     match index {
         0 => ForceTest::new(PbusPoint::new(Selector::RftxA, PbusPath::First), 0),
         1 => ForceTest::new(PbusPoint::new(Selector::RftxA, PbusPath::Second), 1),
@@ -71,17 +78,17 @@ const fn tx_work_pbus(index: u8, parameters: PhyTxCalibrationParameters) -> Forc
         3 => ForceTest::new(PbusPoint::new(Selector::Rfrx, PbusPath::First), 0x40),
         4 => ForceTest::new(
             PbusPoint::new(Selector::Rfrx, PbusPath::Second),
-            parameters.pbus_rx_path_value as u16,
+            crate::analog::pbus::RX_PATH as u16,
         ),
         5 => ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::First), 0x189),
         _ => ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::Second), 0),
     }
 }
 
-pub fn phy_tx_power_db(sample: u16, reference_codes: [i16; 2], offset: i16) -> i16 {
+pub fn phy_tx_power_db(sample: u16, reference_codes: [i16; 2]) -> i16 {
     let signal = sar_signal_reference(sample, reference_codes);
     phy_linear_to_db(i32::from(signal[0]), 3)
-        .wrapping_add(i32::from(offset))
+        .wrapping_add(i32::from(POWER_OFFSET))
         .wrapping_sub(phy_linear_to_db(i32::from(signal[1]), 3)) as i16
 }
 
@@ -90,7 +97,6 @@ pub struct PhyPowerAttenuationRequest {
     pub tone_selector: u16,
     pub initial_attenuation: u8,
     pub target_power: i16,
-    pub power_offset: i16,
     pub reference_codes: [i16; 2],
 }
 
@@ -174,11 +180,9 @@ const TX_CAP_WRITES: [[TxCapWrite; 16]; 2] = {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyTxCapParameters {
-    pub crystal_selector: u8,
     pub environment: PhyTxCalibrationParameters,
     pub clear_tone_after_ready: bool,
     pub reference_codes: [i16; 2],
-    pub power_offset: i16,
     pub initial_attenuation: u8,
 }
 
@@ -260,7 +264,6 @@ pub(crate) fn calibration_path_off<
 >(
     counter: &K,
     registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyContext,
-    parameters: PhyTxCalibrationParameters,
     record: &mut crate::record::PhyRecord,
     site: crate::record::WaitSite,
 ) -> Option<PhyFault> {
@@ -268,13 +271,9 @@ pub(crate) fn calibration_path_off<
     oer_chips_esp32s31_hal::radio::phy::pbus::configure_tx_clock(registers, PhyClockPair::Disabled);
     let mut first = None;
     for index in 0..TX_WORK_PBUS_COUNT {
-        if let Err(fault) = crate::analog::pbus::force(
-            counter,
-            registers,
-            tx_work_pbus(index, parameters),
-            record,
-            site,
-        ) {
+        if let Err(fault) =
+            crate::analog::pbus::force(counter, registers, tx_work_pbus(index), record, site)
+        {
             first = first.or(Some(fault));
         }
     }
@@ -315,11 +314,10 @@ pub(crate) fn exit_tx_calibration<
 >(
     counter: &K,
     registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyContext,
-    parameters: PhyTxCalibrationParameters,
     record: &mut crate::record::PhyRecord,
     site: crate::record::WaitSite,
 ) -> Option<PhyFault> {
-    let first = calibration_path_off(counter, registers, parameters, record, site);
+    let first = calibration_path_off(counter, registers, record, site);
     crate::analog::pbus::work_mode::<D, K>(counter, registers);
     first
 }
@@ -389,7 +387,6 @@ pub(crate) struct CalibrationPath<'a, K: ?Sized, R> {
     counter: &'a K,
     registers: &'a mut R,
     record: &'a mut crate::record::PhyRecord,
-    parameters: PhyTxCalibrationParameters,
     site: crate::record::WaitSite,
 }
 
@@ -398,14 +395,12 @@ impl<'a, K: ?Sized, R> CalibrationPath<'a, K, R> {
         counter: &'a K,
         registers: &'a mut R,
         record: &'a mut crate::record::PhyRecord,
-        parameters: PhyTxCalibrationParameters,
         site: crate::record::WaitSite,
     ) -> Self {
         Self {
             counter,
             registers,
             record,
-            parameters,
             site,
         }
     }
@@ -427,13 +422,7 @@ impl<
     }
 
     fn take_down(&mut self) -> Option<PhyFault> {
-        calibration_path_off(
-            self.counter,
-            self.registers,
-            self.parameters,
-            self.record,
-            self.site,
-        )
+        calibration_path_off(self.counter, self.registers, self.record, self.site)
     }
 }
 
@@ -491,7 +480,6 @@ impl<
         exit_tx_calibration::<D, K>(
             self.counter,
             self.registers,
-            self.parameters,
             self.record,
             crate::record::WaitSite::TxCalibrationEnvironment,
         )
@@ -578,7 +566,7 @@ pub(crate) fn power_attenuation<
             record,
             site,
         )?;
-        let power = phy_tx_power_db(sample, request.reference_codes, request.power_offset) >> 2;
+        let power = phy_tx_power_db(sample, request.reference_codes) >> 2;
         let error = power.wrapping_sub(request.target_power);
         if iteration != 0 && previous_attenuation < attenuation && previous_power < power {
             attenuation = previous_attenuation.wrapping_sub(20);
@@ -757,7 +745,6 @@ pub(crate) fn tx_cap<
                             tone_selector: 0x80,
                             initial_attenuation: attenuation,
                             target_power: 0x28,
-                            power_offset: parameters.power_offset,
                             reference_codes: parameters.reference_codes,
                         },
                         record,

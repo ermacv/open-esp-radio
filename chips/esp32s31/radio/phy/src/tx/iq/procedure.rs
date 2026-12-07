@@ -31,7 +31,7 @@ use crate::{
     record::{PhyRecord, WaitSite},
     scope::{Level, within},
     tx::{
-        calibration::{PhyPowerAttenuationRequest, PhyTxCalibrationParameters, tone_arm},
+        calibration::{PhyPowerAttenuationRequest, tone_arm},
         power_detector::sar_signal_reference,
         sar::{ReadyPoll, ToneArm},
     },
@@ -485,24 +485,17 @@ struct LoopbackForm<'a, D, K: ?Sized, R> {
     counter: &'a K,
     registers: &'a mut R,
     record: &'a mut PhyRecord,
-    parameters: PhyTxCalibrationParameters,
     word: ToneWord,
     delay: core::marker::PhantomData<D>,
 }
 
 impl<'a, D, K: ?Sized, R: SharedPhyAccess> LoopbackForm<'a, D, K, R> {
-    fn read(
-        counter: &'a K,
-        registers: &'a mut R,
-        record: &'a mut PhyRecord,
-        parameters: PhyTxCalibrationParameters,
-    ) -> Self {
+    fn read(counter: &'a K, registers: &'a mut R, record: &'a mut PhyRecord) -> Self {
         let word = ToneWord::read(registers);
         Self {
             counter,
             registers,
             record,
-            parameters,
             word,
             delay: core::marker::PhantomData,
         }
@@ -531,7 +524,7 @@ impl<D: PhyShortDelay, K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContex
             crate::analog::pbus::force(
                 self.counter,
                 self.registers,
-                loopback_gain_transaction(index, self.parameters.pbus_rx_path_value),
+                loopback_gain_transaction(index),
                 self.record,
                 WaitSite::TxIq,
             )?;
@@ -543,7 +536,6 @@ impl<D: PhyShortDelay, K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContex
         let exit = crate::tx::calibration::exit_tx_calibration::<D, K>(
             self.counter,
             self.registers,
-            self.parameters,
             self.record,
             WaitSite::TxCalibrationEnvironment,
         );
@@ -574,7 +566,6 @@ fn measure<D: PhyShortDelay, K: SettleCounter + WaitTally + ?Sized>(
             tone_selector: request.selector,
             initial_attenuation: request.attenuation,
             target_power: TARGET_POWER,
-            power_offset: request.power_offset,
             reference_codes: request.reference_codes,
         },
         record,
@@ -635,7 +626,7 @@ fn in_environment<D: PhyShortDelay, K: SettleCounter + WaitTally + ?Sized, R: Sh
             })
         }
         PhyTxIqCalibrationVariant::Loopback => within(
-            LoopbackForm::<D, K, _>::read(counter, registers, record, request.environment),
+            LoopbackForm::<D, K, _>::read(counter, registers, record),
             |environment| {
                 let (registers, record) = environment.parts();
                 measure::<D, K>(counter, registers, request, record)
@@ -789,7 +780,6 @@ pub(crate) fn tx_iq_init<
         counter,
         registers,
         crate::analog::rfpll::RfpllFrequencyRequest {
-            crystal_selector: parameters.crystal_selector,
             frequency_code: FREQUENCY_CODE,
             offset: 0,
         },
@@ -818,7 +808,6 @@ pub(crate) fn tx_iq_init<
         environment: parameters.environment,
         attenuation,
         selector: SELECTOR,
-        power_offset: parameters.power_offset,
         reference_codes: parameters.reference_codes,
         clear_tone_after_ready: parameters.clear_tone_after_ready,
     };

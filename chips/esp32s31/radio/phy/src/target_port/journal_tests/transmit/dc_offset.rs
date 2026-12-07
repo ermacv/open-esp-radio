@@ -4,16 +4,13 @@
 
 use super::*;
 use crate::record::ExhaustedWait;
-use crate::tx::dc_offset::{PhyTxDcMode, PhyTxDcOutcome, PhyTxDcParameters};
+use crate::tx::dc_offset::{PhyTxDcMode, PhyTxDcOutcome};
 use PbusPath::{First, Second};
 use Selector::{Bb, DcoA, DcoB, Rfrx, RftxA, RftxB};
 use oer_chips_esp32s31_hal::radio::phy::pbus::model::Pbus;
 
-const RX_PATH: u8 = 0x21;
-const PARAMETERS: PhyTxDcParameters = PhyTxDcParameters {
-    pbus_rx_path_value: RX_PATH,
-};
-const BLUETOOTH: PhyTxDcMode = PhyTxDcMode::Bluetooth { tx_path_value: 5 };
+const RX_PATH: u8 = crate::analog::pbus::RX_PATH;
+const BLUETOOTH: PhyTxDcMode = PhyTxDcMode::Bluetooth;
 
 /// The TX DC word's reads of one gain over hardware ready at once: each of
 /// its twelve iterations three of the trigger's, one of the ready poll's
@@ -138,7 +135,7 @@ fn vendor_tx_dc<A: Answers>(
     let mut entered = forced(counter, hardware, &ENTRY);
     let gains: &[u16] = match mode {
         PhyTxDcMode::Wifi => &[0, 128, 256, 32, 160],
-        PhyTxDcMode::Bluetooth { tx_path_value } => {
+        PhyTxDcMode::Bluetooth => {
             if entered {
                 let first = pbus::read_result(hardware, crate::analog::pbus::BB_FIRST);
                 entered = forced(
@@ -146,7 +143,11 @@ fn vendor_tx_dc<A: Answers>(
                     hardware,
                     &[
                         (Bb, First, first | 2),
-                        (RftxA, Second, u16::from(tx_path_value) << 3),
+                        (
+                            RftxA,
+                            Second,
+                            u16::from(crate::analog::pbus::BLUETOOTH_TX_PATH) << 3,
+                        ),
                     ],
                 );
             }
@@ -201,7 +202,6 @@ fn run(
             crate::tx::dc_offset::tx_dc::<RomShortDelay, _>(
                 counter,
                 hardware,
-                PARAMETERS,
                 mode,
                 record,
                 WaitSite::TxDcOffset,
@@ -337,7 +337,7 @@ fn a_force_test_that_runs_out_ends_the_search_and_takes_its_levels_down() {
     for mode in [PhyTxDcMode::Wifi, BLUETOOTH] {
         let prefix = match mode {
             PhyTxDcMode::Wifi => 0,
-            PhyTxDcMode::Bluetooth { .. } => 2,
+            PhyTxDcMode::Bluetooth => 2,
         };
         // Through the first gain's first force test.
         for stuck in 0..=ENTRY.len() + prefix {

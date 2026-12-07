@@ -26,9 +26,9 @@ use oer_chips_esp32s31_hal::{
 };
 use oer_chips_esp32s31_platform_board as board;
 use oer_chips_esp32s31_radio_phy::{
-    NoopPhyTargetObserver, PhyCalibrationIdentity, PhyChipChannelOutcome, PhyConfig,
-    PhyRegisterConfig, PhyState, PhyTargetObserver, PhyTemperatureOutcome, PhyTxTargetPowerProfile,
-    RomShortDelay, enable_wifi_rx,
+    NoopPhyTargetObserver, PhyCalibrationIdentity, PhyChipChannelOutcome, PhyRegisterConfig,
+    PhyState, PhyTargetObserver, PhyTemperatureOutcome, PhyTxTargetPowerProfile, RomShortDelay,
+    enable_wifi_rx,
     executor::wait::{Polled, WaitTally, Waited},
     owner::{ChipPhy, PhyStateRight, Tracking, tracking_due},
     record::{PhyRecord, Transaction, WaitSite},
@@ -627,14 +627,17 @@ pub(crate) async fn bring_up<'a, 't, O: BringUpObserver>(
         })
         .map(|permitted| {
             permitted.tx_ceiling(board::wifi_power_limits(
-                i32::from(PhyConfig::production().highest_target_power_quarter_dbm()) * 25,
+                i32::from(PhyTxTargetPowerProfile::PRODUCTION.highest_quarter_dbm()) * 25,
                 Some(1000),
             ))
         })
         .ok_or((phase::CEILING, 0))?;
-    let tx_power = open
-        .state()
-        .tx_target_power_profile()
+    // The probe transmits at the targets it had when its state carried the
+    // configuration without a target profile (every target 0): the
+    // production profile capped at 0, then at the ceiling, gives the same
+    // pair for every rate.
+    let tx_power = PhyTxTargetPowerProfile::PRODUCTION
+        .with_maximum_quarter_dbm(0)
         .with_maximum_quarter_dbm(ceiling.quarter_dbm());
     let events = [
         MacCoexEvent::Event1,

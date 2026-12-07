@@ -91,7 +91,6 @@ pub struct PhyGeneratedRxGainTable {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyRxGainMemoryParameters {
-    pub parameter_002: u8,
     pub wifi_auxiliary: u16,
 }
 
@@ -160,7 +159,7 @@ pub fn phy_generated_rx_gain_memory_entry(
         auxiliary,
         encoded,
         mixer_digital_gain,
-        parameters.parameter_002,
+        crate::analog::pbus::RX_PATH,
     )
 }
 
@@ -245,16 +244,12 @@ pub struct PhyRegisterInitParameters {
 /// Explicit inputs captured before the Rust owner publishes the RX table.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyRxTableInitParameters {
-    pub parameter_002: u8,
     pub parameter_121: u8,
 }
 
 /// Reproduce one of the 79 fixed-form `phy_rx_table_init` entries.
-pub const fn phy_rx_table_gain_entry(
-    parameters: PhyRxTableInitParameters,
-    index: u8,
-) -> PhyGainMemoryEntry {
-    PhyGainMemoryEntry::receive_table(index, parameters.parameter_002)
+pub const fn phy_rx_table_gain_entry(index: u8) -> PhyGainMemoryEntry {
+    PhyGainMemoryEntry::receive_table(index, crate::analog::pbus::RX_PATH)
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -479,9 +474,6 @@ pub enum PhyBbMmioAction {
     UpdateAgcRegisters,
     UpdatePostInitRegisters,
     EnableAgc,
-    SetWifiEnabled {
-        enabled: bool,
-    },
     ConfigureTxPowerTracking {
         tracking: PhyTxPowerTracking,
     },
@@ -541,13 +533,6 @@ impl PhyBbMmioBinding {
                 oer_chips_esp32s31_hal::radio::phy::agc::update_post_initialization(registers)
             }
             PhyBbMmioAction::EnableAgc => crate::hardware::enable_phy_agc(registers),
-            PhyBbMmioAction::SetWifiEnabled { enabled } => {
-                if enabled {
-                    oer_chips_esp32s31_hal::radio::phy::frequency::enable_wifi(registers)
-                } else {
-                    oer_chips_esp32s31_hal::radio::phy::frequency::disable_wifi(registers)
-                }
-            }
             PhyBbMmioAction::ConfigureTxPowerTracking { tracking } => {
                 oer_chips_esp32s31_hal::radio::phy::baseband::configure_tx_power_tracking(
                     registers, tracking,
@@ -641,7 +626,7 @@ pub enum PhyBbInitAction {
     Mmio(PhyBbMmioAction),
     /// The TX DC offset, whole: its driver runs
     /// [`crate::tx::dc_offset::tx_dc`] in its Wi-Fi graph.
-    TxDc(crate::tx::dc_offset::PhyTxDcParameters),
+    TxDc,
     /// The power detector's reference codes, whole: its driver runs
     /// [`crate::tx::power_detector::pwdet`].
     Pwdet(crate::tx::power_detector::PhyPwdetParameters),
@@ -666,12 +651,12 @@ pub enum PhyBbInitAction {
     BluetoothTxGain(crate::calibration::bluetooth::PhyBluetoothTxGainInitAction),
     /// The PBUS memory table, whole: its driver runs
     /// [`crate::analog::pbus::memory::pbus_memory`].
-    PbusMemory(crate::analog::pbus::memory::PhyPbusMemoryParameters),
+    PbusMemory,
     /// The RX IQ, whole: its driver runs [`crate::rx::iq::rx_iq_init`].
     RxIq(crate::rx::iq::PhyRxIqInitParameters),
     /// The RX saturation check, whole, with its PBUS parameter: its
     /// driver runs [`crate::rx::saturation::rx_saturation`].
-    RxSaturation(u8),
+    RxSaturation,
     Channel(crate::channel::PhyChipChannelAction),
 }
 
@@ -711,7 +696,7 @@ pub enum PhyBbExternalBindingError {
 #[derive(Debug, Eq, PartialEq)]
 pub enum PhyBbExternalBinding {
     Mmio(PhyBbMmioBinding),
-    TxDc(crate::tx::dc_offset::PhyTxDcParameters),
+    TxDc,
     Pwdet(crate::tx::power_detector::PhyPwdetParameters),
     TxCap(crate::tx::calibration::PhyTxCapParameters),
     Temperature(PhyBbTemperaturePass),
@@ -721,9 +706,9 @@ pub enum PhyBbExternalBinding {
     TxIq(crate::tx::iq::PhyTxIqInitParameters),
     TxCfr(PhyTxCfrMmioBinding),
     BluetoothTxGain(crate::calibration::bluetooth::PhyBluetoothTxGainInitExternalBinding),
-    PbusMemory(crate::analog::pbus::memory::PhyPbusMemoryParameters),
+    PbusMemory,
     RxIq(crate::rx::iq::PhyRxIqInitParameters),
-    RxSaturation(u8),
+    RxSaturation,
     Channel(crate::channel::PhyChipChannelExternalBinding),
 }
 
@@ -731,7 +716,7 @@ impl PhyBbExternalBinding {
     pub fn lower(action: PhyBbInitAction) -> Result<Self, PhyBbExternalBindingError> {
         match action {
             PhyBbInitAction::Mmio(action) => Ok(Self::Mmio(PhyBbMmioBinding::new(action))),
-            PhyBbInitAction::TxDc(parameters) => Ok(Self::TxDc(parameters)),
+            PhyBbInitAction::TxDc => Ok(Self::TxDc),
             PhyBbInitAction::Pwdet(parameters) => Ok(Self::Pwdet(parameters)),
             PhyBbInitAction::TxCap(parameters) => Ok(Self::TxCap(parameters)),
             PhyBbInitAction::Temperature(pass) => Ok(Self::Temperature(pass)),
@@ -747,9 +732,9 @@ impl PhyBbExternalBinding {
                     .map(Self::BluetoothTxGain)
                     .map_err(|_| PhyBbExternalBindingError::UnsupportedAction)
             }
-            PhyBbInitAction::PbusMemory(parameters) => Ok(Self::PbusMemory(parameters)),
+            PhyBbInitAction::PbusMemory => Ok(Self::PbusMemory),
             PhyBbInitAction::RxIq(parameters) => Ok(Self::RxIq(parameters)),
-            PhyBbInitAction::RxSaturation(parameter_002) => Ok(Self::RxSaturation(parameter_002)),
+            PhyBbInitAction::RxSaturation => Ok(Self::RxSaturation),
 
             PhyBbInitAction::Channel(action) => {
                 crate::channel::PhyChipChannelExternalBinding::lower(action)
@@ -772,7 +757,7 @@ enum PhyBbInitStep {
     EnableForcedDigitalGain,
     DisableForcedDigitalGain,
     FailureDisableForcedDigitalGain(PhyBbInitFailure),
-    TxDc(crate::tx::dc_offset::PhyTxDcParameters),
+    TxDc,
     Pwdet(crate::tx::power_detector::PhyPwdetParameters),
     TxCap(crate::tx::calibration::PhyTxCapParameters),
     TemperatureFirst,
@@ -782,12 +767,12 @@ enum PhyBbInitStep {
     TxIq(crate::tx::iq::PhyTxIqInitParameters),
     TxCfr(PhyTxCfrTransition),
     BluetoothTxGain(crate::calibration::bluetooth::PhyBluetoothTxGainInitTransition),
-    PbusMemory(crate::analog::pbus::memory::PhyPbusMemoryParameters),
+    PbusMemory,
     TemperatureSecond,
     RxIq(crate::rx::iq::PhyRxIqInitParameters),
     RxTable(PhyRxTableInitParameters),
     RxSaturationPrepare,
-    RxSaturation(u8),
+    RxSaturation,
     RxGain,
     RxSaturationFinalize,
     RegisterInit(PhyRegisterInitParameters),
@@ -796,7 +781,6 @@ enum PhyBbInitStep {
     EnableAgc,
     Channel(crate::channel::PhyChipChannelTransition),
     SetIdleMode,
-    DisableWifi,
     ConfigureI2cTxRate,
     ConfigureTxPowerTracking,
     FailureSetIdle(PhyBbInitFailure),
@@ -889,9 +873,7 @@ impl PhyBbInitTransition {
             PhyBbInitLocalStep::External(PhyBbInitAction::Mmio(action))
         }
         let local = match &mut self.step {
-            PhyBbInitStep::TxDc(parameters) => {
-                PhyBbInitLocalStep::External(PhyBbInitAction::TxDc(*parameters))
-            }
+            PhyBbInitStep::TxDc => PhyBbInitLocalStep::External(PhyBbInitAction::TxDc),
             PhyBbInitStep::Pwdet(parameters) => {
                 PhyBbInitLocalStep::External(PhyBbInitAction::Pwdet(*parameters))
             }
@@ -944,7 +926,7 @@ impl PhyBbInitTransition {
                     outcome,
                 ) => {
                     state.apply_bluetooth_tx_gain_init_outcome(outcome);
-                    self.step = PhyBbInitStep::PbusMemory(state.pbus_memory_parameters());
+                    self.step = PhyBbInitStep::PbusMemory;
                     PhyBbInitLocalStep::StateAdvanced
                 }
                 crate::calibration::bluetooth::PhyBluetoothTxGainInitLocalStep::Failed(failure) => {
@@ -952,17 +934,15 @@ impl PhyBbInitTransition {
                     PhyBbInitLocalStep::StateAdvanced
                 }
             },
-            PhyBbInitStep::PbusMemory(parameters) => {
-                PhyBbInitLocalStep::External(PhyBbInitAction::PbusMemory(*parameters))
-            }
+            PhyBbInitStep::PbusMemory => PhyBbInitLocalStep::External(PhyBbInitAction::PbusMemory),
             PhyBbInitStep::TemperatureSecond => PhyBbInitLocalStep::External(
                 PhyBbInitAction::Temperature(PhyBbTemperaturePass::Second),
             ),
             PhyBbInitStep::RxIq(parameters) => {
                 PhyBbInitLocalStep::External(PhyBbInitAction::RxIq(*parameters))
             }
-            PhyBbInitStep::RxSaturation(parameter_002) => {
-                PhyBbInitLocalStep::External(PhyBbInitAction::RxSaturation(*parameter_002))
+            PhyBbInitStep::RxSaturation => {
+                PhyBbInitLocalStep::External(PhyBbInitAction::RxSaturation)
             }
             PhyBbInitStep::RxGain => PhyBbInitLocalStep::RxGain(state.rx_gain_init_parameters()),
             PhyBbInitStep::Channel(transition) => match transition.action() {
@@ -1018,7 +998,6 @@ impl PhyBbInitTransition {
                     mode: BasebandMode::Idle,
                 })
             }
-            PhyBbInitStep::DisableWifi => mmio(PhyBbMmioAction::SetWifiEnabled { enabled: false }),
             PhyBbInitStep::ConfigureI2cTxRate => mmio(PhyBbMmioAction::ConfigureI2cTxRate),
             PhyBbInitStep::ConfigureTxPowerTracking => {
                 mmio(PhyBbMmioAction::ConfigureTxPowerTracking {
@@ -1058,10 +1037,10 @@ impl PhyBbInitTransition {
                 if state.baseband_calibration_complete() {
                     PhyBbInitStep::TxCfr(PhyTxCfrTransition::new())
                 } else {
-                    PhyBbInitStep::TxDc(state.tx_dc_parameters())
+                    PhyBbInitStep::TxDc
                 }
             }
-            (PhyBbInitStep::TxDc(_), PhyBbInitCompletion::TxDc(result)) => match result {
+            (PhyBbInitStep::TxDc, PhyBbInitCompletion::TxDc(result)) => match result {
                 Ok(outcome) => {
                     state.apply_tx_dc_outcome(outcome);
                     PhyBbInitStep::Pwdet(state.pwdet_parameters())
@@ -1155,7 +1134,7 @@ impl PhyBbInitTransition {
                     .map_err(|_| PhyBbInitTransitionError::WrongCompletion)?;
                 PhyBbInitStep::BluetoothTxGain(*transition)
             }
-            (PhyBbInitStep::PbusMemory(_), PhyBbInitCompletion::PbusMemoryProgrammed) => {
+            (PhyBbInitStep::PbusMemory, PhyBbInitCompletion::PbusMemoryProgrammed) => {
                 PhyBbInitStep::DisableForcedDigitalGain
             }
             (PhyBbInitStep::TemperatureSecond, PhyBbInitCompletion::Temperature(result)) => {
@@ -1195,9 +1174,9 @@ impl PhyBbInitTransition {
                         phase: PhyRfRxSaturationPhase::PrepareCheck,
                     }) =>
             {
-                PhyBbInitStep::RxSaturation(state.rx_saturation_parameter_002())
+                PhyBbInitStep::RxSaturation
             }
-            (PhyBbInitStep::RxSaturation(_), PhyBbInitCompletion::RxSaturation(result)) => {
+            (PhyBbInitStep::RxSaturation, PhyBbInitCompletion::RxSaturation(result)) => {
                 match result {
                     Ok(measured) => {
                         state.apply_rx_saturation(measured);
@@ -1259,15 +1238,6 @@ impl PhyBbInitTransition {
                     == (PhyBbMmioAction::SetBasebandMode {
                         mode: BasebandMode::Idle,
                     }) =>
-            {
-                if state.disable_wifi_after_baseband_init() {
-                    PhyBbInitStep::DisableWifi
-                } else {
-                    PhyBbInitStep::ConfigureI2cTxRate
-                }
-            }
-            (PhyBbInitStep::DisableWifi, PhyBbInitCompletion::Mmio(completed))
-                if completed.action == PhyBbMmioAction::SetWifiEnabled { enabled: false } =>
             {
                 PhyBbInitStep::ConfigureI2cTxRate
             }

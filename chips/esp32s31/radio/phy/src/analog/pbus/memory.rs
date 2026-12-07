@@ -57,12 +57,6 @@ const TABLE_D: [u32; 8] = [0x0014_f9ff, 0x0057_81ff, 0x00f3_0000, 0, 0, 0, 0, 0]
 
 const TABLE_E: [u32; 8] = [0x0014_fdff, 0x0057_81ff, 0x00f3_0000, 0, 0, 0, 0, 0];
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct PhyPbusMemoryParameters {
-    pub parameter_002: u8,
-    pub parameter_014: u8,
-}
-
 const fn group_count(group: u8) -> u8 {
     match group {
         0 | 2 | 6 | 8 => 8,
@@ -85,9 +79,11 @@ const fn word_at(words: [u32; 8], index: u8) -> u32 {
     }
 }
 
-const fn first_table(parameter_002: u8) -> [u32; 8] {
+const fn first_table() -> [u32; 8] {
     [
-        oer_chips_esp32s31_hal::radio::phy::memory::pbus_memory_parameter_002_data(parameter_002),
+        oer_chips_esp32s31_hal::radio::phy::memory::pbus_memory_parameter_002_data(
+            crate::analog::pbus::RX_PATH,
+        ),
         0x0044_01ff,
         0x0017_13ff,
         0x0048_03ff,
@@ -98,9 +94,9 @@ const fn first_table(parameter_002: u8) -> [u32; 8] {
     ]
 }
 
-const fn data_word(parameters: PhyPbusMemoryParameters, group: u8, index: u8) -> u32 {
+const fn data_word(group: u8, index: u8) -> u32 {
     match group {
-        0 => word_at(first_table(parameters.parameter_002), index),
+        0 => word_at(first_table(), index),
         1 | 7 => word_at(TABLE_A, index),
         2 => word_at(TABLE_B, index),
         3 | 9 => word_at(TABLE_C, index),
@@ -110,13 +106,13 @@ const fn data_word(parameters: PhyPbusMemoryParameters, group: u8, index: u8) ->
             if index == 2 {
                 0x0017_17ff
             } else {
-                word_at(first_table(parameters.parameter_002), index)
+                word_at(first_table(), index)
             }
         }
         8 => match index {
             1 => 0x0014_fdff,
             2 => oer_chips_esp32s31_hal::radio::phy::memory::pbus_memory_parameter_014_data(
-                parameters.parameter_014,
+                crate::analog::pbus::BLUETOOTH_TX_PATH,
             ),
             _ => word_at(TABLE_B, index),
         },
@@ -210,13 +206,12 @@ pub(super) const SLOTS: [Slot; ENTRY_COUNT] = {
 /// two parameters'.
 pub(crate) fn pbus_memory(
     registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,
-    parameters: PhyPbusMemoryParameters,
 ) {
     for slot in &SLOTS {
         oer_chips_esp32s31_hal::radio::phy::memory::program_pbus_memory_entry(
             registers,
             slot.boundary,
-            data_word(parameters, slot.group, slot.index),
+            data_word(slot.group, slot.index),
             slot.command,
         );
     }

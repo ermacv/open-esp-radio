@@ -14,7 +14,6 @@ fn complete_calibration_cache() -> PhyCalibrationCache {
     state.common.references.common = 17;
     state.common.references.transmit = 13;
     state.common.sensor_index = 3;
-    state.common.crystal_selector = 2;
     state.common.rc_result = 41;
     state.common.filter_dcap = [2, 3, 4, 5, 6];
     state.common.rc_calibrated = true;
@@ -290,15 +289,13 @@ fn periodic_gain_tracking_commits_only_terminal_runtime_outcomes() {
         found_dac: 4,
     });
     assert_eq!(
-        state.tx_power_tracking_parameters(true),
+        state.tx_power_tracking_parameters(),
         PhyTxPowerTrackingParameters {
             current_temperature: 25,
             reference_temperature: 0,
             previous_tracking_temperature: 0,
             previous_tracking_gain_base: 0,
             wifi_gain_base: 0,
-            relaxed_threshold: true,
-            wifi_gain_publication_skipped: false,
         }
     );
 
@@ -311,15 +308,13 @@ fn periodic_gain_tracking_commits_only_terminal_runtime_outcomes() {
     assert_eq!(state.channel_parameters().tx_gain_base, 5);
     assert_eq!(state.config, immutable_config);
     assert_eq!(
-        state.tx_power_tracking_parameters(false),
+        state.tx_power_tracking_parameters(),
         PhyTxPowerTrackingParameters {
             current_temperature: 25,
             reference_temperature: 0,
             previous_tracking_temperature: 25,
             previous_tracking_gain_base: 5,
             wifi_gain_base: 5,
-            relaxed_threshold: false,
-            wifi_gain_publication_skipped: false,
         }
     );
 
@@ -332,15 +327,15 @@ fn periodic_gain_tracking_commits_only_terminal_runtime_outcomes() {
     assert_eq!(state.channel_parameters().tx_gain_base, 5);
     assert_eq!(
         state
-            .tx_power_tracking_parameters(false)
+            .tx_power_tracking_parameters()
             .previous_tracking_temperature,
         25
     );
 }
 
 #[test]
-fn tracking_gain_regeneration_uses_live_typed_state_and_honors_wifi_skip() {
-    let mut state = PhyState::new(PhyConfig::production());
+fn tracking_gain_regeneration_uses_live_typed_state() {
+    let state = PhyState::new(PhyConfig::production());
     let parameters = state.channel_parameters();
     let mut wifi = calculate_wifi_tx_gain(PhyWifiTxGainRequest {
         channel: 11,
@@ -350,16 +345,12 @@ fn tracking_gain_regeneration_uses_live_typed_state_and_honors_wifi_skip() {
     });
     wifi.seed = parameters.tx_gain_seed;
     wifi.config = parameters.tx_gain_config;
-    assert_eq!(state.wifi_tracking_gain_image(11, 5), Some(wifi));
-
-    state.config.tx_gain_skip_publication = true;
-    assert_eq!(state.wifi_tracking_gain_image(11, 5), None);
-    assert!(state.tracking_gain_generator(11, 5).is_none());
+    assert_eq!(state.wifi_tracking_gain_image(11, 5), wifi);
 }
 
 #[test]
 fn calibration_gain_regeneration_uses_pending_txdc_seed_before_state_commit() {
-    let mut state = PhyState::new(PhyConfig::production());
+    let state = PhyState::new(PhyConfig::production());
     let pending = PhyTxDcPwdetOutcome {
         dco: [[0x1234; 4]; 3],
         total_measurements: 144,
@@ -368,12 +359,9 @@ fn calibration_gain_regeneration_uses_pending_txdc_seed_before_state_commit() {
 
     assert_ne!(state.channel_parameters().tx_gain_seed, expected_seed);
     assert_eq!(
-        state.wifi_calibration_gain_image(11, pending).unwrap().seed,
+        state.wifi_calibration_gain_image(11, pending).seed,
         expected_seed
     );
-
-    state.config.tx_gain_skip_publication = true;
-    assert_eq!(state.wifi_calibration_gain_image(11, pending), None);
 }
 
 #[test]
@@ -381,8 +369,6 @@ fn cache_contains_calibration_but_not_runtime_role_state() {
     let mut calibrated = PhyState::new(PhyConfig::production());
     calibrated.set_dot11p_configuration(1, 4);
     calibrated.set_current_level(9);
-    calibrated.set_tx_power_tracking_slow(0);
-    calibrated.set_ble_channel_base(21);
     calibrated.mark_baseband_calibration_complete();
     calibrated.apply_tx_power_outcome(PhyTxPowerOutcome {
         reference_codes: [80, 120],
@@ -403,7 +389,7 @@ fn cache_contains_calibration_but_not_runtime_role_state() {
     assert_eq!(snapshot.wifi.tx_power_corrections, [6, -7, 8]);
     assert_eq!(snapshot.wifi.tx_power_adjustment, -9);
 
-    let restored = PhyState::new(PhyConfig::esp32s31_default());
+    let restored = PhyState::new(PhyConfig::production());
     assert_eq!(
         restored.dot11p_configuration(),
         PhyDot11pConfiguration {
@@ -412,8 +398,6 @@ fn cache_contains_calibration_but_not_runtime_role_state() {
         }
     );
     assert_eq!(restored.current_level(), 0);
-    assert_eq!(restored.tx_power_tracking_slow(), 1);
-    assert_eq!(restored.ble_channel_base(), 0);
     assert!(
         !restored
             .channel_frequency_control()
@@ -466,10 +450,9 @@ fn cached_calibration_restores_products_but_resets_runtime_and_hardware_epoch_st
     let cache = complete_calibration_cache();
     let snapshot = *cache.snapshot();
     let config = PhyConfig::production();
-    let mut state = PhyState::new(PhyConfig::esp32s31_default());
+    let mut state = PhyState::new(PhyConfig::production());
     state.set_dot11p_configuration(1, 7);
     state.set_current_level(8);
-    state.set_ble_channel_base(9);
     state.common.frequency_table_initialized = true;
     state.wifi.channel_initialized = true;
 
@@ -524,14 +507,10 @@ fn cached_calibration_restores_products_but_resets_runtime_and_hardware_epoch_st
     );
     assert_eq!(state.dot11p_configuration().enabled, 0);
     assert_eq!(state.current_level(), 0);
-    assert_eq!(state.ble_channel_base(), 0);
-    assert_eq!(
-        state.wifi.tracking_gain_base,
-        config.initial_wifi_tx_gain_base
-    );
+    assert_eq!(state.wifi.tracking_gain_base, INITIAL_WIFI_TX_GAIN_BASE);
     assert_eq!(
         state.bluetooth.tracking_gain_base,
-        config.initial_bluetooth_tx_gain_base
+        INITIAL_BLUETOOTH_TX_GAIN_BASE
     );
 }
 
@@ -540,7 +519,7 @@ fn rejected_cache_does_not_modify_live_state() {
     let mut cache = complete_calibration_cache().into_snapshot();
     cache.bluetooth.tx_power_calibrated = false;
     let cache = PhyCalibrationCache::from_snapshot(cache).unwrap();
-    let mut state = PhyState::new(PhyConfig::esp32s31_default());
+    let mut state = PhyState::new(PhyConfig::production());
     state.set_current_level(19);
     let before = state.calibration_snapshot(IDENTITY);
 
@@ -557,10 +536,7 @@ fn runtime_views_are_independent_named_state() {
     let mut state = PhyState::default();
     state.set_dot11p_configuration(1, 0x5a);
     state.set_current_level(0x34);
-    state.set_ble_channel_base(0x56);
-    state.set_initialization_parameter(u32::MAX);
     state.set_temperature_tracking_debug(0x78, 0x9a);
-    state.set_tx_power_tracking_slow(0xbc);
 
     assert_eq!(
         state.dot11p_configuration(),
@@ -570,8 +546,6 @@ fn runtime_views_are_independent_named_state() {
         }
     );
     assert_eq!(state.current_level(), 0x34);
-    assert_eq!(state.ble_channel_base(), 0x56);
-    assert!(state.initialization_parameter());
     assert_eq!(
         state.temperature_tracking_debug(),
         PhyTemperatureTrackingDebug {
@@ -579,7 +553,6 @@ fn runtime_views_are_independent_named_state() {
             second: 0x9a,
         }
     );
-    assert_eq!(state.tx_power_tracking_slow(), 0xbc);
 }
 
 #[test]
@@ -612,7 +585,7 @@ fn registration_restarts_power_tracking_from_the_power_reference() {
     };
     let mut state = PhyState::new(PhyConfig::production());
     state.apply_register_temperature_outcome(PhyRegisterTemperatureControl::FULL, temperature(23));
-    let power = state.tx_power_tracking_parameters(false);
+    let power = state.tx_power_tracking_parameters();
     assert_eq!(power.reference_temperature, 23);
     assert_eq!(power.previous_tracking_temperature, 23);
 
@@ -625,7 +598,7 @@ fn registration_restarts_power_tracking_from_the_power_reference() {
         .set(WifiCalibrationStatus::TX_POWER, true);
     let control = state.register_temperature_control();
     state.apply_register_temperature_outcome(control, temperature(30));
-    let power = state.tx_power_tracking_parameters(false);
+    let power = state.tx_power_tracking_parameters();
     assert_eq!(power.reference_temperature, 23);
     assert_eq!(power.previous_tracking_temperature, 23);
 }
@@ -651,7 +624,6 @@ fn rx_table_preparation_updates_both_semantic_indices() {
     assert_eq!(
         state.prepare_rx_table_init(),
         PhyRxTableInitParameters {
-            parameter_002: 0xbf,
             parameter_121: PHY_RX_TABLE_ENTRY_COUNT,
         }
     );
@@ -667,7 +639,6 @@ fn rx_table_preparation_updates_both_semantic_indices() {
 #[test]
 fn rx_saturation_is_one_way() {
     let mut state = PhyState::default();
-    assert_eq!(state.rx_saturation_parameter_002(), 0xbf);
     state.apply_rx_saturation(PhyRxSaturation {
         saturated_samples: 0,
     });
@@ -735,18 +706,12 @@ fn rf_prefix_consumes_only_typed_views() {
     assert!(!state.rc_calibration_complete());
     assert_eq!(
         state.xtal_duty_parameters(),
-        XtalDutyCalibrationParameters {
-            restore_duty: 0,
-            rf_frequency_offset_base: 0,
-            pbus_rx_path_value: 0xbf,
-        }
+        XtalDutyCalibrationParameters { restore_duty: 0 }
     );
     assert_eq!(
         state.channel_frequency_control(),
         PhyChannelFrequencyInitControl {
-            frequency_register_mode: FrequencyRegisterMode::Default,
             frequency_table_initialized: false,
-            front_end_parameter_bit: true,
         }
     );
 
@@ -759,13 +724,11 @@ fn rf_prefix_consumes_only_typed_views() {
 #[test]
 fn wifi_gain_adjustment_is_separate_from_bluetooth_attenuation() {
     let mut state = PhyState::new(PhyConfig::production());
-    let baseline = state.wifi_tracking_gain_image(13, 127).unwrap();
-    state.config.bluetooth_tx_gain_attenuation = 31;
-    assert_eq!(state.wifi_tracking_gain_image(13, 127), Some(baseline));
+    let baseline = state.wifi_tracking_gain_image(13, 127);
     let bluetooth = state.bluetooth_tx_gain_image();
     state.wifi.tx_gain_adjustment = 1;
     assert_eq!(state.bluetooth_tx_gain_image(), bluetooth);
-    assert_ne!(state.wifi_tracking_gain_image(13, 127), Some(baseline));
+    assert_ne!(state.wifi_tracking_gain_image(13, 127), baseline);
     assert_eq!(state.channel_parameters().tx_gain_adjustment, 1);
     assert_eq!(
         state.calibration_snapshot(IDENTITY).wifi.tx_gain_adjustment,
@@ -779,7 +742,7 @@ fn wifi_gain_adjustment_is_separate_from_bluetooth_attenuation() {
     });
     expected.seed = state.channel_parameters().tx_gain_seed;
     expected.config = state.channel_parameters().tx_gain_config;
-    assert_eq!(state.wifi_tracking_gain_image(13, 127), Some(expected));
+    assert_eq!(state.wifi_tracking_gain_image(13, 127), expected);
 }
 
 #[test]
@@ -793,20 +756,5 @@ fn the_retained_calibration_snapshot_reads_committed_state() {
     assert_eq!(
         state.rfpll_reference_temperature(),
         snapshot.common.rfpll_reference_temperature
-    );
-}
-
-#[test]
-fn the_bluetooth_channel_base_selects_the_frequency_registers_mode() {
-    use oer_chips_esp32s31_hal::types::FrequencyRegisterMode;
-    let mut state = PhyState::default();
-    assert_eq!(
-        state.channel_frequency_control().frequency_register_mode,
-        FrequencyRegisterMode::Default
-    );
-    state.set_ble_channel_base(3);
-    assert_eq!(
-        state.channel_frequency_control().frequency_register_mode,
-        FrequencyRegisterMode::ParameterOverride
     );
 }

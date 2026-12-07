@@ -185,7 +185,6 @@ pub(super) async fn execute_rf_wake_with_hal<D: PhyShortDelay>(
     let frequency_mhz = crate::channel::channel_to_frequency(channel);
     let tx_cap = crate::channel::retained_tx_cap_value(channel, channel_parameters.tx_capacitance);
     let register_parameters = state.register_init_parameters();
-    let frequency_control = state.channel_frequency_control();
     let mut transition = crate::lifecycle::PhyRfWakeTransition::new();
 
     for _ in 0..RF_OPERATION_LIMIT {
@@ -298,10 +297,7 @@ pub(super) async fn execute_rf_wake_with_hal<D: PhyShortDelay>(
                     oer_chips_esp32s31_hal::radio::phy::i2c::configure_master_registers(registers);
                 }
                 PhyRfWakeOperation::ConfigureFrequencyRegisters => {
-                    oer_chips_esp32s31_hal::radio::phy::frequency::initialize_registers(
-                        registers,
-                        frequency_control.frequency_register_mode,
-                    );
+                    oer_chips_esp32s31_hal::radio::phy::frequency::initialize_registers(registers);
                 }
                 PhyRfWakeOperation::ConfigureFrontendRegisters => {
                     crate::hardware::configure_phy_front_end_registers(registers);
@@ -338,9 +334,7 @@ pub(super) async fn execute_rf_wake_with_hal<D: PhyShortDelay>(
                     crate::analog::frequency::frequency_i2c(
                         timer,
                         registers,
-                        crate::analog::frequency::PhyFrequencyI2cRequest::retained_wake(
-                            frequency_control.front_end_parameter_bit,
-                        ),
+                        crate::analog::frequency::PhyFrequencyI2cRequest::retained_wake(),
                         state.record_mut(),
                         crate::record::WaitSite::WakeFrequencyI2c,
                     )

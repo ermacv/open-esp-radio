@@ -6,8 +6,6 @@ const PARAMETERS: PhyTxPowerTrackingParameters = PhyTxPowerTrackingParameters {
     previous_tracking_temperature: 0,
     previous_tracking_gain_base: -3,
     wifi_gain_base: 1,
-    relaxed_threshold: false,
-    wifi_gain_publication_skipped: false,
 };
 
 const REQUEST: PhyTxPowerTrackingRequest = PhyTxPowerTrackingRequest {
@@ -16,28 +14,13 @@ const REQUEST: PhyTxPowerTrackingRequest = PhyTxPowerTrackingRequest {
 };
 
 #[test]
-fn decision_preserves_threshold_and_temperature_boundaries() {
-    let decision = decide_tx_power_tracking(
-        REQUEST,
-        PhyTxPowerTrackingParameters {
-            current_temperature: 81,
-            reference_temperature: 74,
-            previous_tracking_temperature: 76,
-            ..PARAMETERS
-        },
-    );
-    assert_eq!(decision.bounded_temperature, 80);
-    assert_eq!(decision.threshold, 2);
-    assert!(decision.recomputed);
-
+fn decision_holds_the_relaxed_threshold_and_bounds_the_temperature() {
     let decision = decide_tx_power_tracking(
         REQUEST,
         PhyTxPowerTrackingParameters {
             current_temperature: 85,
             reference_temperature: 78,
-            previous_tracking_temperature: 76,
-            relaxed_threshold: true,
-            wifi_gain_publication_skipped: false,
+            previous_tracking_temperature: 71,
             ..PARAMETERS
         },
     );
@@ -46,17 +29,32 @@ fn decision_preserves_threshold_and_temperature_boundaries() {
     assert!(!decision.recomputed);
     assert_eq!(decision.gain_base, PARAMETERS.previous_tracking_gain_base);
 
+    // Nine degrees from the last tracking: below the threshold, whatever
+    // the reference delta (the strict pair would have recomputed).
     let decision = decide_tx_power_tracking(
         REQUEST,
         PhyTxPowerTrackingParameters {
-            current_temperature: 8,
+            current_temperature: 9,
             reference_temperature: 0,
-            previous_tracking_temperature: 4,
+            previous_tracking_temperature: 0,
             ..PARAMETERS
         },
     );
-    assert_eq!(decision.threshold, 4);
+    assert_eq!(decision.threshold, 10);
+    assert!(!decision.recomputed);
+
+    // Ten degrees: at the threshold, recomputed from the reference.
+    let decision = decide_tx_power_tracking(
+        REQUEST,
+        PhyTxPowerTrackingParameters {
+            current_temperature: 16,
+            reference_temperature: 0,
+            previous_tracking_temperature: 6,
+            ..PARAMETERS
+        },
+    );
     assert!(decision.recomputed);
+    assert_eq!(decision.gain_base, 2);
 }
 
 #[test]
@@ -143,31 +141,6 @@ fn wifi_update_owns_bbpll_and_gain_order() {
             tracking_gain_base: 3,
             wifi_gain_base: 3,
         })
-    );
-}
-
-#[test]
-fn skipped_wifi_publication_leaves_force_mode_unchanged() {
-    let mut transition = PhyTxPowerTrackingTransition::new(
-        REQUEST,
-        PhyTxPowerTrackingParameters {
-            wifi_gain_publication_skipped: true,
-            ..PARAMETERS
-        },
-    );
-    transition
-        .advance(PhyTxPowerTrackingCompletion::BbpllCalibrationSet {
-            calibration: PhyBbpllCalibration::Enabled,
-        })
-        .unwrap();
-    assert_eq!(complete_force(&mut transition), None);
-    transition.gain_published().unwrap();
-    assert_eq!(complete_force(&mut transition), None);
-    assert_eq!(
-        transition.action(),
-        PhyTxPowerTrackingAction::SetBbpllCalibration {
-            calibration: PhyBbpllCalibration::Disabled
-        }
     );
 }
 

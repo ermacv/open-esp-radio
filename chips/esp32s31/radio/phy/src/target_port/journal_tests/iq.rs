@@ -252,7 +252,7 @@ fn vendor_dc_offset<A: Answers>(
 }
 
 /// The loopback's seven gain force tests of the search at the baseband
-/// gain `baseband`, with the RX path 0x21.
+/// gain `baseband`, with the RX path `phy_param[2]` = 0xbf.
 ///
 /// SOURCE: libphy `phy_set_rx_gain_cal_iq_new`.
 const fn loopback_gain(baseband: u16) -> [(Selector, PbusPath, u16); 7] {
@@ -261,7 +261,7 @@ const fn loopback_gain(baseband: u16) -> [(Selector, PbusPath, u16); 7] {
         (RftxA, First, 0x83),
         (RftxB, First, 0x1c0),
         (Rfrx, First, 0x43),
-        (Rfrx, Second, 0x21),
+        (Rfrx, Second, 0xbf),
         (Bb, First, 0x1f9),
         (Bb, Second, baseband),
     ]
@@ -367,7 +367,7 @@ fn vendor_search<A: Answers>(
 }
 
 /// The root's seven force tests that turn the receive path on, with the
-/// RX path 0x21.
+/// RX path `phy_param[2]` = 0xbf.
 ///
 /// SOURCE: libphy `phy_rxiq_cal_init`.
 const RX_ON: [(Selector, PbusPath, u16); 7] = [
@@ -375,7 +375,7 @@ const RX_ON: [(Selector, PbusPath, u16); 7] = [
     (RftxA, Second, 1),
     (RftxB, First, 0),
     (Rfrx, First, 0x40),
-    (Rfrx, Second, 0x21),
+    (Rfrx, Second, 0xbf),
     (Bb, First, 0x189),
     (Bb, Second, 0),
 ];
@@ -413,7 +413,6 @@ fn vendor_root<A: Answers>(
         counter,
         hardware,
         crate::analog::rfpll::RfpllFrequencyRequest {
-            crystal_selector: 0,
             frequency_code: 0x985,
             offset: 0,
         },
@@ -445,8 +444,6 @@ fn vendor_root<A: Answers>(
 /// The root's parameters, the coefficients `coefficients`.
 fn root_parameters(coefficients: [u16; 4]) -> PhyRxIqInitParameters {
     PhyRxIqInitParameters {
-        crystal_selector: 0,
-        pbus_rx_path_value: 0x21,
         capacitance: [0x11, 0x12, 0x13, 0x14, 0x15, 0x16],
         channel_6_dcode: [0x21, 0x1e],
         loopback_tx_iq: LOOPBACK,
@@ -809,7 +806,6 @@ fn searched(
                 counter,
                 hardware,
                 PhyRxIqGainParameters {
-                    pbus_rx_path_value: 0x21,
                     channel_6_dcode: dcode,
                     loopback_tx_iq: loopback,
                 },
@@ -1028,7 +1024,6 @@ fn every_fault_of_the_root_takes_its_levels_down() {
             counter,
             hardware,
             crate::analog::rfpll::RfpllFrequencyRequest {
-                crystal_selector: 0,
                 frequency_code: 0x985,
                 offset: 0,
             },
@@ -1178,7 +1173,6 @@ fn every_force_fault_of_the_search_keeps_its_site() {
                     counter,
                     hardware,
                     PhyRxIqGainParameters {
-                        pbus_rx_path_value: 0x21,
                         channel_6_dcode: [0x21, 0x1e],
                         loopback_tx_iq: LOOPBACK,
                     },
@@ -1290,7 +1284,6 @@ mod bounds {
                 counter,
                 registers,
                 PhyRxIqGainParameters {
-                    pbus_rx_path_value: 0x21,
                     channel_6_dcode: [0x21, 0x1e],
                     loopback_tx_iq: LOOPBACK,
                 },

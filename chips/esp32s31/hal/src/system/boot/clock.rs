@@ -21,10 +21,10 @@ use oer_chips_esp32s31_pac::{
     pmu::PmuBootClock,
 };
 
-/// The chip's supported crystal, used by the clock owner's divider calculation.
+/// The chip's supported crystal, in hertz: the clock owner's divider
+/// calculation and the PHY's RFPLL read it.
 /// SOURCE: ESP-IDF 4d80c1b2 `soc/esp32s31/include/soc/clk_tree_defs.h:125-127`.
-#[cfg(any(target_arch = "riscv32", test))]
-const XTAL_HZ: u32 = 40_000_000;
+pub const XTAL_HZ: u32 = 40_000_000;
 
 /// A stable CPU rate, derived from the owned clock registers, never ROM state.
 #[cfg(any(target_arch = "riscv32", test))]

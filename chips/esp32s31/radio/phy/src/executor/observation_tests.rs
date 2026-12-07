@@ -48,7 +48,6 @@ fn executor_observes_rejected_completions_and_preserves_cancelled_attempts() {
             calibration_tracking_threshold: None,
             diagnostics: PhyTrackingDiagnostics::Disabled,
             calibration_tracking_enabled: false,
-            relaxed_power_tracking_threshold: false,
         };
         let mut pending = crate::tracking::parameters::PhyParamTrackingTransition::new(policy);
         let mut state = crate::PhyState::new(crate::PhyConfig::production());

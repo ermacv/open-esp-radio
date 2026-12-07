@@ -92,14 +92,10 @@ fn runtime_quarter_dbm_limit_matches_vendor_mac_power_code() {
 }
 
 #[test]
-fn cold_state_exports_an_owned_target_profile_snapshot() {
+fn a_profile_pairs_its_target_below_its_maximum() {
     let mut targets = [0; PHY_TX_TARGET_POWER_COUNT];
     targets[0] = 44;
-    let state = crate::state::PhyState::new(
-        crate::state::PhyConfig::esp32s31_default().with_target_power(80, targets),
-    );
-    let profile = state.tx_target_power_profile();
-    let _ = state;
+    let profile = PhyTxTargetPowerProfile::new(80, targets);
     assert_eq!(
         profile.pair(0),
         PhyTxTargetPowerPair {
@@ -128,9 +124,7 @@ fn point_power_average_matches_rom_zero_floor() {
 /// the distance from the mode's centre (12, 10).
 #[test]
 fn a_first_point_within_its_mode_s_range_shifts_nothing() {
-    let bluetooth = PhyTxPowerMode::Bluetooth {
-        tone_selector: 0x40,
-    };
+    let bluetooth = PhyTxPowerMode::Bluetooth;
     for (mode, first, shift) in [
         (PhyTxPowerMode::Wifi, -1, -13),
         (PhyTxPowerMode::Wifi, 0, 0),

@@ -12,6 +12,17 @@ use crate::{
 };
 use oer_chips_esp32s31_hal::types::PhyBbpllCalibration;
 
+/// The tracking's threshold, in degrees: the relaxed one, selected by the
+/// byte `phy_txpwr_cal_track_new` reads, which is set; the strict pair
+/// (4 beyond a reference delta of 7, else 2) is never selected.
+///
+/// SOURCE: pinned libphy `phy_init.o`, the initial `.data` of
+/// `phy_param[0x1ab]` = 1, read by `phy_txpwr_cal_track_new`
+/// (oer-notes/research/620-step2-2026-12-07.md, section 2). The pairing
+/// of that byte with this choice is by its reader alone; the cell is
+/// marked "not traced" there.
+const RELAXED_THRESHOLD: u8 = 10;
+
 /// Caller-owned inputs that the vendor reads from the shared `phy_param` image.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyTxPowerTrackingParameters {
@@ -20,10 +31,6 @@ pub struct PhyTxPowerTrackingParameters {
     pub previous_tracking_temperature: i16,
     pub previous_tracking_gain_base: i8,
     pub wifi_gain_base: i8,
-    pub relaxed_threshold: bool,
-    /// Vendor `tx_gain_skip_publication`: the Wi-Fi gain child returns before
-    /// its force-TX/RX pair and gain-memory publication.
-    pub wifi_gain_publication_skipped: bool,
 }
 
 /// One invocation of Wi-Fi's transmit-power tracking.
@@ -49,15 +56,7 @@ pub const fn decide_tx_power_tracking(
     request: PhyTxPowerTrackingRequest,
     parameters: PhyTxPowerTrackingParameters,
 ) -> PhyTxPowerTrackingDecision {
-    let reference_delta = (parameters.current_temperature as i32)
-        .wrapping_sub(parameters.reference_temperature as i32);
-    let threshold = if parameters.relaxed_threshold {
-        10
-    } else if absolute_temperature(reference_delta) > 7 {
-        4
-    } else {
-        2
-    };
+    let threshold = RELAXED_THRESHOLD;
     // Wi-Fi's upper bound.
     let bounded_temperature =
         saturate_signed(parameters.current_temperature as i32, 80, -60) as i16;
@@ -130,10 +129,6 @@ enum PhyTxPowerTrackingStep {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyTxPowerTrackingTransition {
     request: PhyTxPowerTrackingRequest,
-    /// The gain child publishes and therefore brackets itself with the
-    /// outermost `phy_force_txrx_off_new` pair; power tracking runs at
-    /// nesting level zero.
-    publishes: bool,
     decision: PhyTxPowerTrackingDecision,
     outcome: PhyTxPowerTrackingOutcome,
     step: PhyTxPowerTrackingStep,
@@ -162,7 +157,6 @@ impl PhyTxPowerTrackingTransition {
 
         Self {
             request,
-            publishes: !parameters.wifi_gain_publication_skipped,
             decision,
             outcome,
             step,
@@ -197,12 +191,12 @@ impl PhyTxPowerTrackingTransition {
         }
     }
 
+    /// The gain child publishes and therefore brackets itself with the
+    /// outermost `phy_force_txrx_off_new` pair; power tracking runs at
+    /// nesting level zero. The vendor skips the publication when a
+    /// `phy_param` byte is set; the initial data leaves it clear.
     const fn after_gain(&self) -> PhyTxPowerTrackingStep {
-        if self.publishes {
-            PhyTxPowerTrackingStep::ReleaseTxRx
-        } else {
-            PhyTxPowerTrackingStep::BbpllOff
-        }
+        PhyTxPowerTrackingStep::ReleaseTxRx
     }
 
     /// Internal acknowledgement after the cursor consumed every complete record
@@ -226,13 +220,7 @@ impl PhyTxPowerTrackingTransition {
                 PhyTxPowerTrackingCompletion::BbpllCalibrationSet {
                     calibration: PhyBbpllCalibration::Enabled,
                 },
-            ) => {
-                if self.publishes {
-                    PhyTxPowerTrackingStep::ForceTxRx
-                } else {
-                    PhyTxPowerTrackingStep::RegenerateGain
-                }
-            }
+            ) => PhyTxPowerTrackingStep::ForceTxRx,
             (
                 PhyTxPowerTrackingStep::ForceTxRx,
                 PhyTxPowerTrackingCompletion::TxRxForced(ForceTxRx::Hold),

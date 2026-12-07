@@ -691,13 +691,14 @@ mod rx_saturation {
     /// The eleven force tests, as the vendor's check forces them.
     ///
     /// SOURCE: BLOB_LIBPHY_PHY_CHECK_RX_SAT (`phy_check_rx_sat`).
-    fn forces(parameter_002: u8) -> [(Selector, PbusPath, u16); 11] {
+    fn forces() -> [(Selector, PbusPath, u16); 11] {
         [
             (RftxA, First, 0),
             (RftxA, Second, 1),
             (RftxB, First, 0),
             (Rfrx, First, 0x40),
-            (Rfrx, Second, u16::from(parameter_002)),
+            // `phy_param[2]`.
+            (Rfrx, Second, 0xbf),
             (Bb, First, 0x189),
             (Bb, Second, 0),
             (DcoA, First, 0x100),
@@ -713,49 +714,46 @@ mod rx_saturation {
         use oer_chips_family_radio_phy::pbus::{configure_debug_mode, configure_work_mode};
         for stuck in [None, Some(0), Some(5), Some(10)] {
             for active in [0, 1, 42, 100, 200] {
-                for parameter_002 in [0, 0x5a] {
-                    let pbus = stuck.map_or(PbusScript::Idle(HostIdle::AtFirstRead), |stuck| {
-                        PbusScript::StuckFrom(stuck)
-                    });
-                    let (result, record) = same(
-                        || devices_with(Pbus::new(pbus), script(Readiness::Never, active)),
-                        |counter, hardware, record| {
-                            crate::rx::saturation::rx_saturation::<RomShortDelay, _>(
-                                counter,
-                                hardware,
-                                parameter_002,
-                                record,
-                                WaitSite::RxSaturation,
-                            )
-                        },
-                        |counter, hardware| {
-                            configure_debug_mode(&mut port(hardware));
-                            if vendor_forces(counter, hardware, &forces(parameter_002), stuck) {
-                                settle(counter, 5);
-                                for _ in 0..100 {
-                                    let _ = iq_estimator::sample_activity(hardware);
-                                }
+                let pbus = stuck.map_or(PbusScript::Idle(HostIdle::AtFirstRead), |stuck| {
+                    PbusScript::StuckFrom(stuck)
+                });
+                let (result, record) = same(
+                    || devices_with(Pbus::new(pbus), script(Readiness::Never, active)),
+                    |counter, hardware, record| {
+                        crate::rx::saturation::rx_saturation::<RomShortDelay, _>(
+                            counter,
+                            hardware,
+                            record,
+                            WaitSite::RxSaturation,
+                        )
+                    },
+                    |counter, hardware| {
+                        configure_debug_mode(&mut port(hardware));
+                        if vendor_forces(counter, hardware, &forces(), stuck) {
+                            settle(counter, 5);
+                            for _ in 0..100 {
+                                let _ = iq_estimator::sample_activity(hardware);
                             }
-                            let _ = configure_work_mode(&mut port(hardware));
-                        },
-                    );
-                    match stuck {
-                        None => {
-                            let measured = result.expect("the check ends");
-                            assert_eq!(u32::from(measured.saturated_samples), active.min(100));
-                            assert_eq!(record, PhyRecord::Clean);
                         }
-                        Some(_) => {
-                            assert_eq!(result, Err(PhyFault::Pbus));
-                            assert_eq!(record.count(), 1);
-                            assert!(matches!(
-                                record.last(),
-                                Some(ExhaustedWait {
-                                    site: WaitSite::RxSaturation,
-                                    transaction: Transaction::Pbus(_),
-                                })
-                            ));
-                        }
+                        let _ = configure_work_mode(&mut port(hardware));
+                    },
+                );
+                match stuck {
+                    None => {
+                        let measured = result.expect("the check ends");
+                        assert_eq!(u32::from(measured.saturated_samples), active.min(100));
+                        assert_eq!(record, PhyRecord::Clean);
+                    }
+                    Some(_) => {
+                        assert_eq!(result, Err(PhyFault::Pbus));
+                        assert_eq!(record.count(), 1);
+                        assert!(matches!(
+                            record.last(),
+                            Some(ExhaustedWait {
+                                site: WaitSite::RxSaturation,
+                                transaction: Transaction::Pbus(_),
+                            })
+                        ));
                     }
                 }
             }
@@ -947,11 +945,8 @@ mod crystal_duty {
         devices
     }
 
-    pub(super) const PARAMETER: XtalDutyCalibrationParameters = XtalDutyCalibrationParameters {
-        restore_duty: 0x21,
-        rf_frequency_offset_base: 0x31,
-        pbus_rx_path_value: 0x42,
-    };
+    pub(super) const PARAMETER: XtalDutyCalibrationParameters =
+        XtalDutyCalibrationParameters { restore_duty: 0x21 };
 
     /// The vendor's first candidate around the initial duty.
     ///
@@ -1033,7 +1028,7 @@ mod crystal_duty {
         (RftxA, Second, 1),
         (RftxB, First, 0),
         (Rfrx, First, 0x40),
-        (Rfrx, Second, PARAMETER.pbus_rx_path_value as u16),
+        (Rfrx, Second, crate::analog::pbus::RX_PATH as u16),
         (Bb, First, 0x189),
         (Bb, Second, 0xf0),
         (Rfrx, First, 0x43),
@@ -1446,7 +1441,6 @@ mod crystal_duty {
                         hardware,
                         record,
                         WaitSite::CrystalDuty,
-                        PARAMETER.pbus_rx_path_value,
                     );
                     crate::scope::within(prepared, |_| body(fails))
                 },
@@ -1591,7 +1585,6 @@ mod bounds {
             crate::rx::saturation::rx_saturation::<RomShortDelay, _>(
                 counter,
                 registers,
-                0,
                 record,
                 WaitSite::RxSaturation,
             )
@@ -1612,7 +1605,6 @@ mod bounds {
                 let result = crate::rx::saturation::rx_saturation::<RomShortDelay, _>(
                     counter,
                     registers,
-                    0,
                     record,
                     WaitSite::RxSaturation,
                 );

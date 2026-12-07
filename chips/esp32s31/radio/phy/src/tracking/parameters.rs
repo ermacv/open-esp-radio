@@ -50,7 +50,6 @@ pub(crate) struct PhyParamTrackingPolicy {
     pub(crate) calibration_tracking_threshold: Option<u8>,
     pub(crate) diagnostics: PhyTrackingDiagnostics,
     pub(crate) calibration_tracking_enabled: bool,
-    pub(crate) relaxed_power_tracking_threshold: bool,
 }
 
 impl PhyParamTrackingPolicy {
@@ -72,7 +71,6 @@ impl PhyParamTrackingPolicy {
             calibration_tracking_threshold: debug.calibration_threshold_override(),
             diagnostics: PhyTrackingDiagnostics::Disabled,
             calibration_tracking_enabled: true,
-            relaxed_power_tracking_threshold: state.tx_power_tracking_slow() != 0,
         }
     }
 }
@@ -360,7 +358,7 @@ impl PhyParamTrackingTransition {
         &self,
         state: &'state mut crate::state::PhyState,
     ) -> Result<PhyParamTrackingTxPowerTransition<'state>, PhyParamTrackingChildError> {
-        PhyParamTrackingTxPowerTransition::lower(self.action(), self.policy, state)
+        PhyParamTrackingTxPowerTransition::lower(self.action(), state)
     }
 
     /// Lower only the Wi-Fi PHY-I2C child while retaining exclusive access to
@@ -665,7 +663,6 @@ impl fmt::Debug for PhyParamTrackingTxPowerTransition<'_> {
 impl<'state> PhyParamTrackingTxPowerTransition<'state> {
     fn lower(
         parent_action: PhyParamTrackingAction,
-        policy: PhyParamTrackingPolicy,
         state: &'state mut crate::state::PhyState,
     ) -> Result<Self, PhyParamTrackingChildError> {
         let PhyParamTrackingAction::WifiTxPowerTrack {
@@ -683,7 +680,7 @@ impl<'state> PhyParamTrackingTxPowerTransition<'state> {
             diagnostics,
             child: crate::tracking::power::PhyTxPowerTrackingTransition::new(
                 request,
-                state.tx_power_tracking_parameters(policy.relaxed_power_tracking_threshold),
+                state.tx_power_tracking_parameters(),
             ),
             state,
         })

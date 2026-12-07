@@ -491,7 +491,7 @@ pub(crate) fn rx_iq_gain<D: PhyShortDelay, K: SettleCounter + WaitTally + ?Sized
             crate::analog::pbus::force(
                 counter,
                 registers,
-                loopback_gain_transaction(index, parameters.pbus_rx_path_value, baseband_gain),
+                loopback_gain_transaction(index, baseband_gain),
                 record,
                 site,
             )?;
@@ -594,7 +594,6 @@ struct ReceivePath<'a, D, K: ?Sized, R> {
     counter: &'a K,
     registers: &'a mut R,
     record: &'a mut PhyRecord,
-    pbus_rx_path_value: u8,
     delay: core::marker::PhantomData<D>,
 }
 
@@ -616,7 +615,7 @@ impl<D: PhyShortDelay, K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContex
             crate::analog::pbus::force(
                 self.counter,
                 self.registers,
-                root_rx_on(index, self.pbus_rx_path_value),
+                root_rx_on(index),
                 self.record,
                 WaitSite::RxIqInit,
             )?;
@@ -707,7 +706,6 @@ pub(crate) fn rx_iq_init<
         counter,
         registers,
         crate::analog::rfpll::RfpllFrequencyRequest {
-            crystal_selector: parameters.crystal_selector,
             frequency_code: FREQUENCY_CODE,
             offset: 0,
         },
@@ -727,7 +725,6 @@ pub(crate) fn rx_iq_init<
         counter,
         registers,
         record,
-        pbus_rx_path_value: parameters.pbus_rx_path_value,
         delay: core::marker::PhantomData,
     };
     let gain = within(receive_path, |receive_path| {
@@ -738,7 +735,6 @@ pub(crate) fn rx_iq_init<
                 counter,
                 registers,
                 PhyRxIqGainParameters {
-                    pbus_rx_path_value: parameters.pbus_rx_path_value,
                     channel_6_dcode: parameters.channel_6_dcode,
                     loopback_tx_iq: parameters.loopback_tx_iq,
                 },

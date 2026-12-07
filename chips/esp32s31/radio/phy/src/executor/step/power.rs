@@ -87,7 +87,6 @@ enum Work {
     Complete,
     Control(crate::tracking::power::ControlBinding),
     Lower(u8),
-    Skipped,
     Record(oer_chips_esp32s31_hal::types::PhyGainMemoryEntry, bool),
 }
 #[inline(never)]
@@ -103,12 +102,8 @@ fn prepare(action: Action, state: &PhyState, gain: &mut Cursor) -> Result<Work, 
         }
     };
     if gain.entry == u8::MAX {
-        if let Some(generator) = state.tracking_gain_generator(channel, gain_base) {
-            gain.generator = generator;
-            Ok(Work::Lower(bank))
-        } else {
-            Ok(Work::Skipped)
-        }
+        gain.generator = state.tracking_gain_generator(channel, gain_base);
+        Ok(Work::Lower(bank))
     } else {
         let record = gain_record(state, gain)?;
         Ok(Work::Record(record, gain.entry + 1 == count))
@@ -142,10 +137,6 @@ pub(super) fn advance<
             gain.memory_base = io.gain_base(action)?.wrapping_add(bank);
             gain.entry = 0;
             elapsed(clock, started, &mut gain.timing.lower_micros);
-        }
-        Work::Skipped => {
-            elapsed(clock, started, &mut gain.timing.lower_micros);
-            acknowledge(transition)?;
         }
         Work::Record(record, last) => {
             elapsed(clock, started, &mut gain.timing.arithmetic_micros);

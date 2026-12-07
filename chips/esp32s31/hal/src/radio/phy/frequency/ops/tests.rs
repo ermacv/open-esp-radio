@@ -287,30 +287,22 @@ mod operations {
     #[test]
     fn the_initialization_ends_the_switch_then_sets_its_mode_then_its_two_images() {
         // SOURCE: ROM_REV0_PHY_FREQUENCY_CHANNEL (`phy_freq_reg_init`): the
-        // mode 0x20 with the parameter override, 0x42 by default.
-        use crate::types::{FrequencyRegisterMode, PhyFrequencyControl};
-        for (mode, code) in [
-            (FrequencyRegisterMode::ParameterOverride, 0x20),
-            (FrequencyRegisterMode::Default, 0x42),
-        ] {
-            same_on_frequency(
-                |frequency| super::super::initialize_registers(frequency, mode),
-                |frequency| {
-                    frequency.fe.modify_frequency_control(|w| {
-                        w.set_channel_switch_pulse(false)
-                            .set_hardware_frequency_disable(PhyFrequencyControl::Hardware);
-                    });
-                    frequency.fe.modify_frequency_control(|w| {
-                        w.set_bit_30_opaque(true);
-                    });
-                    frequency.fe.modify_frequency_control(|w| {
-                        w.set_bits_22_29_opaque(code);
-                    });
-                    frequency.fe.frequency_parameter_0();
-                    frequency.fe.frequency_parameter_1_initialization();
-                },
-            );
-        }
+        // default mode 0x42.
+        use crate::types::PhyFrequencyControl;
+        same_on_frequency(super::super::initialize_registers, |frequency| {
+            frequency.fe.modify_frequency_control(|w| {
+                w.set_channel_switch_pulse(false)
+                    .set_hardware_frequency_disable(PhyFrequencyControl::Hardware);
+            });
+            frequency.fe.modify_frequency_control(|w| {
+                w.set_bit_30_opaque(true);
+            });
+            frequency.fe.modify_frequency_control(|w| {
+                w.set_bits_22_29_opaque(0x42);
+            });
+            frequency.fe.frequency_parameter_0();
+            frequency.fe.frequency_parameter_1_initialization();
+        });
     }
 
     #[test]

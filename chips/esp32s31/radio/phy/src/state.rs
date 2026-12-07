@@ -11,7 +11,6 @@ use crate::{
     analog::dcode::PhyDcodeOutcome,
     analog::frequency::PhyChannelFrequencyInitControl,
     analog::i2c::{FilterDcapParameters, PhyRfInitParameterSnapshot, PhyRfInitPrefixOutcome},
-    analog::pbus::memory::PhyPbusMemoryParameters,
     analog::temperature::PhyTemperatureOutcome,
     calibration::baseband::{
         PHY_RX_TABLE_ENTRY_COUNT, PHY_SHARED_RX_GAIN_LAST_INDEX, PHY_WIFI_RX_GAIN_LAST_INDEX,
@@ -37,15 +36,12 @@ use crate::{
     },
     tracking::power::{PhyTxPowerTrackingOutcome, PhyTxPowerTrackingParameters},
     tx::calibration::{PhyTxCalibrationParameters, PhyTxCapOutcome, PhyTxCapParameters},
-    tx::dc_offset::{PhyTxDcOutcome, PhyTxDcParameters},
+    tx::dc_offset::PhyTxDcOutcome,
     tx::dc_power_detector::{PhyTxDcPwdetOutcome, PhyTxDcPwdetParameters},
     tx::iq::{PhyTxIqInitOutcome, PhyTxIqInitParameters},
-    tx::power::{
-        PHY_TX_TARGET_POWER_COUNT, PhyTxPowerOutcome, PhyTxPowerParameters, PhyTxTargetPowerProfile,
-    },
+    tx::power::{PhyTxPowerOutcome, PhyTxPowerParameters},
     tx::power_detector::{PhyPwdetOutcome, PhyPwdetParameters},
 };
-use oer_chips_esp32s31_hal::types::FrequencyRegisterMode;
 
 const fn saturate_phy_value(value: i32, upper: u8, lower: u8) -> u8 {
     if value < lower as i32 {
@@ -57,129 +53,46 @@ const fn saturate_phy_value(value: i32, upper: u8, lower: u8) -> u8 {
     }
 }
 
-/// Immutable parameters selected for one ESP32-S31 radio instance.
+/// The application's choice for one ESP32-S31 radio instance: what the
+/// PHY's vendor cells do not fix.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyConfig {
-    pbus_rx_path: u8,
-    tone_selector: u8,
-    tx_power_path: u8,
-    bluetooth_power_path: u8,
-    bluetooth_tx_path: u8,
-    power_offset: i16,
-    initial_calibration_attenuation: u8,
-    bluetooth_tx_gain_attenuation: u8,
-    initial_wifi_tx_gain_base: u8,
-    initial_bluetooth_tx_gain_base: u8,
-    target_power_maximum: i8,
-    target_power: [i8; PHY_TX_TARGET_POWER_COUNT],
-    target_adjustment: u8,
     channel_14_mic_enabled: bool,
-    tx_gain_skip_publication: bool,
 }
 
 impl PhyConfig {
-    /// Initial source-owned S31 configuration before board policy clamps TX.
-    ///
-    /// SOURCE: each value is the initial `.data` byte of `phy_param` in the
-    /// pinned libphy's `phy_init.o` at the offset its vendor reader loads,
-    /// and holds unchanged in the 22 vendor calibration blobs of tasks/601
-    /// (`oer-notes/research/620-step2-2026-12-07.md`), unless its line says
-    /// otherwise.
-    pub const fn esp32s31_default() -> Self {
+    /// The configuration the product registers with.
+    pub const fn production() -> Self {
         Self {
-            // SOURCE: `phy_param[2]`, read by `phy_rx_table_init` and
-            // `phy_wr_rx_gain_mem_new`.
-            pbus_rx_path: 0xbf,
-            // SOURCE: `phy_param[3]`, read by `phy_tx_pwctrl_init_cal_new`'s
-            // Bluetooth branch.
-            tone_selector: 0x20,
-            // SOURCE: `phy_param[18]`, by its position among the TX paths
-            // (no direct load in the field map; a pointer argument).
-            tx_power_path: 0x1f,
-            // SOURCE: `phy_param[19]`, read by `phy_bt_tx_pwctrl_init`.
-            bluetooth_power_path: 0x16,
-            // SOURCE: `phy_param[20]`, read by `phy_bt_tx_pwctrl_init`,
-            // `phy_bt_txdc_cal_new` and `phy_txdc_cal_pwdet_init`.
-            bluetooth_tx_path: 1,
-            // SOURCE: `phy_param[14..15]` (u16, 0x168), read by
-            // `phy_tx_pwctrl_init_cal_new` (+0xba, passed to ROM
-            // `phy_rfcal_pwrctrl`) and `phy_tx_cap_init`; no libphy store
-            // writes it, and all 22 blobs of tasks/601 hold 360.
-            power_offset: 0x168,
-            // SOURCE: `phy_param[24]`, read by `phy_tx_pwctrl_init_cal_new`
-            // (+0xb0) and `phy_txiq_cal_init`; the calibration stores the
-            // result over it (35..38 in the blobs).
-            initial_calibration_attenuation: 0x50,
-            // Not established by tasks/620 step 2: no vendor offset traced.
-            bluetooth_tx_gain_attenuation: 0,
-            // SOURCE: `phy_param[7]`, read by `phy_wifi_set_tx_gain_new`.
-            initial_wifi_tx_gain_base: 0,
-            // SOURCE: `phy_param[8]`, read by `phy_bt_get_tx_tab_new`.
-            initial_bluetooth_tx_gain_base: 0,
-            // SOURCE: `phy_param[6]`, read by `phy_chan14_mic_cfg_new` and
-            // stored by `phy_set_most_tpw`.
-            target_power_maximum: 0x54,
-            // The per-rate targets are the init data's profile, not a
-            // `phy_param` default: `production` sets them.
-            target_power: [0; PHY_TX_TARGET_POWER_COUNT],
-            // SOURCE: `phy_param[43]`, read by `phy_tx_pwctrl_init_cal_new`
-            // (+0x24: the point's target is 56 minus it).
-            target_adjustment: 0,
             // `phy_chan14_mic_cfg_new`'s argument, not a `phy_param` cell.
             channel_14_mic_enabled: false,
-            // Not established by tasks/620 step 2: no vendor offset traced.
-            tx_gain_skip_publication: false,
         }
-    }
-
-    /// Qualified production defaults that the vendor init selects from
-    /// profile. Unused bytes from that profile are deliberately absent.
-    pub const fn production() -> Self {
-        Self::esp32s31_default().with_target_power(
-            0x54,
-            [
-                0x50, 0x50, 0x50, 0x50, 0x4c, 0x48, 0x50, 0x50, 0x4c, 0x48, 0x40, 0x3c, 0x3c, 0x3c,
-                0x4c, 0x4c, 0x48, 0x44,
-            ],
-        )
-    }
-
-    /// The largest calibrated target power over every rate, in quarter dBm:
-    /// the most the PHY tunes any transmission to.
-    pub const fn highest_target_power_quarter_dbm(&self) -> i8 {
-        let mut highest = self.target_power[0];
-        let mut index = 1;
-        while index < PHY_TX_TARGET_POWER_COUNT {
-            if self.target_power[index] > highest {
-                highest = self.target_power[index];
-            }
-            index += 1;
-        }
-        highest
-    }
-
-    /// The per-rate target powers this configuration tunes to
-    /// (`phy_get_max_pwr`'s inputs), before any transmit-power ceiling.
-    pub const fn tx_target_power_profile(&self) -> PhyTxTargetPowerProfile {
-        PhyTxTargetPowerProfile::new(self.target_power_maximum, self.target_power)
-    }
-
-    pub const fn with_target_power(
-        mut self,
-        maximum: i8,
-        target: [i8; PHY_TX_TARGET_POWER_COUNT],
-    ) -> Self {
-        self.target_power_maximum = maximum;
-        self.target_power = target;
-        self
     }
 }
 
-impl Default for PhyConfig {
-    fn default() -> Self {
-        Self::esp32s31_default()
-    }
-}
+// The values a registration seeds its results with, before its
+// calibrations replace them.
+//
+// SOURCE: pinned libphy `phy_init.o`, the initial `.data` of `phy_param` at
+// the offset each line names, the same in the 22 vendor calibration blobs of
+// tasks/601 except where the line says otherwise
+// (oer-notes/research/620-step2-2026-12-07.md, section 1).
+
+/// The crystal selector the calibration cache's record keeps: the vendor's
+/// `phy_param[0x4f]` for the 40 MHz crystal, whose divisor the RFPLL takes
+/// from the HAL's `XTAL_HZ`.
+///
+/// SOURCE: `phy_param[0x4f]` = 0 (oer-notes/research/622-step1-2026-12-07.md).
+pub const CACHED_CRYSTAL_SELECTOR: u8 = 0;
+
+/// SOURCE: `phy_param[24]`, read by `phy_tx_pwctrl_init_cal_new` (+0xb0)
+/// and `phy_txiq_cal_init`; the calibration stores its result over it
+/// (35..38 in the blobs).
+const INITIAL_CALIBRATION_ATTENUATION: u8 = 0x50;
+/// SOURCE: `phy_param[7]`, read by `phy_wifi_set_tx_gain_new`.
+const INITIAL_WIFI_TX_GAIN_BASE: u8 = 0;
+/// SOURCE: `phy_param[8]`, read by `phy_bt_get_tx_tab_new`.
+const INITIAL_BLUETOOTH_TX_GAIN_BASE: u8 = 0;
 
 /// The tracking reference temperatures of one registration, in °C.
 ///
@@ -297,7 +210,6 @@ struct CommonPhyState {
     tracking_gain_base: i8,
     calibrated_attenuation: u8,
     sensor_index: u8,
-    crystal_selector: u8,
     rc_result: u8,
     filter_dcap: [u8; 5],
     rc_calibrated: bool,
@@ -305,9 +217,7 @@ struct CommonPhyState {
     i2c_frequency_parameter: u8,
     xtal_duty: [u8; 3],
     frequency_table_initialized: bool,
-    front_end_parameter: bool,
     clear_tone_after_ready: bool,
-    initialization_parameter: bool,
     temperature_debug: [u8; 2],
 }
 
@@ -347,7 +257,6 @@ struct WifiPhyState {
     dot11p_enabled: u8,
     dot11p_configuration: u8,
     current_level: u8,
-    tx_power_tracking_slow: u8,
     tx_i2c_tracking_band: PhyWifiI2cTrackingBand,
     calibration: WifiCalibrationStatus,
     tx_dco: [[u16; 4]; 5],
@@ -378,7 +287,6 @@ struct BluetoothPhyState {
     tx_power_curve: [i8; 3],
     tx_power_corrections: [i8; 3],
     tx_power_adjustment: i8,
-    channel_base: u8,
 }
 
 /// Unique owner of all software state required after PHY registration.
@@ -442,6 +350,8 @@ pub struct PhyCommonCalibration {
     /// every registration copies into the tracking temperature.
     pub power_reference_temperature: i16,
     pub sensor_index: u8,
+    /// `phy_param[0x4f]`, the RFPLL's crystal selector: always
+    /// [`CACHED_CRYSTAL_SELECTOR`]; a restore does not read it.
     pub crystal_selector: u8,
     pub rc_result: u8,
     pub filter_dcap: [u8; 5],
@@ -635,9 +545,9 @@ impl PhyRegisterTemperatureControl {
 
 impl PhyState {
     pub const fn new(config: PhyConfig) -> Self {
-        let calibrated_attenuation = config.initial_calibration_attenuation;
-        let wifi_tracking_gain_base = config.initial_wifi_tx_gain_base;
-        let bluetooth_tracking_gain_base = config.initial_bluetooth_tx_gain_base;
+        let calibrated_attenuation = INITIAL_CALIBRATION_ATTENUATION;
+        let wifi_tracking_gain_base = INITIAL_WIFI_TX_GAIN_BASE;
+        let bluetooth_tracking_gain_base = INITIAL_BLUETOOTH_TX_GAIN_BASE;
         Self {
             config,
             common: CommonPhyState {
@@ -648,7 +558,6 @@ impl PhyState {
                 tracking_gain_base: 0,
                 calibrated_attenuation,
                 sensor_index: 2,
-                crystal_selector: 0,
                 rc_result: 0,
                 filter_dcap: [0; 5],
                 rc_calibrated: false,
@@ -656,9 +565,7 @@ impl PhyState {
                 i2c_frequency_parameter: 0,
                 xtal_duty: [0; 3],
                 frequency_table_initialized: false,
-                front_end_parameter: true,
                 clear_tone_after_ready: false,
-                initialization_parameter: false,
                 temperature_debug: [0; 2],
             },
             wifi: WifiPhyState {
@@ -667,7 +574,6 @@ impl PhyState {
                 dot11p_enabled: 0,
                 dot11p_configuration: 0,
                 current_level: 0,
-                tx_power_tracking_slow: 1,
                 tx_i2c_tracking_band: PhyWifiI2cTrackingBand::Nominal,
                 calibration: WifiCalibrationStatus::EMPTY,
                 tx_dco: [[0; 4]; 5],
@@ -696,7 +602,6 @@ impl PhyState {
                 tx_power_curve: [0; 3],
                 tx_power_corrections: [0; 3],
                 tx_power_adjustment: 0,
-                channel_base: 0,
             },
             tracked_at: None,
             record: crate::record::PhyRecord::Clean,
@@ -726,15 +631,6 @@ impl PhyState {
 
     pub const fn config(&self) -> &PhyConfig {
         &self.config
-    }
-
-    #[cfg(test)]
-    pub fn set_tx_power_tracking_slow(&mut self, value: u8) {
-        self.wifi.tx_power_tracking_slow = value;
-    }
-
-    pub const fn tx_power_tracking_slow(&self) -> u8 {
-        self.wifi.tx_power_tracking_slow
     }
 
     pub const fn wifi_i2c_tracking_parameters(&self) -> PhyWifiI2cTrackingParameters {
@@ -796,10 +692,7 @@ impl PhyState {
         calibration.already_calibrated = self.bluetooth.tx_power_calibrated;
         PhyBluetoothTxPowerParameters {
             calibration,
-            pbus_power_path_value: self.config.bluetooth_power_path,
-            pbus_tx_path_value: self.config.bluetooth_tx_path,
             dco: self.bluetooth.tx_dco[0],
-            tone_selector: u16::from(self.config.tone_selector),
         }
     }
 
@@ -852,7 +745,6 @@ impl PhyState {
             ],
             correction: self.bluetooth.tx_power_adjustment,
             base: self.bluetooth.tracking_gain_base,
-            attenuation: self.config.bluetooth_tx_gain_attenuation,
         }
     }
 
@@ -864,18 +756,15 @@ impl PhyState {
         &self,
         channel: u16,
         gain_base: i8,
-    ) -> Option<crate::tx::gain::Generator> {
+    ) -> crate::tx::gain::Generator {
         let parameters = self.channel_parameters();
-        if parameters.tx_gain_skip_publication {
-            return None;
-        }
-        Some(crate::channel::begin_wifi_tx_gain(PhyWifiTxGainRequest {
+        crate::channel::begin_wifi_tx_gain(PhyWifiTxGainRequest {
             channel,
             calibration_curve: parameters.tx_gain_curve,
             correction: parameters.tx_gain_correction,
             base_and_delta: (gain_base as u8).wrapping_add(parameters.tx_gain_adjustment as u8)
                 as i8,
-        }))
+        })
     }
 
     pub(crate) const fn tracking_gain_seed(&self, gain_64: u16) -> Option<([u16; 4], u16)> {
@@ -896,13 +785,8 @@ impl PhyState {
     ) -> PhyBluetoothTxGainInitTransition {
         PhyBluetoothTxGainInitTransition::new(
             PhyBluetoothTxGainInitParameters {
-                crystal_selector: self.common.crystal_selector,
                 capacitance: self.wifi.tx_capacitance,
                 tx_dc_calibrated: self.bluetooth.tx_dc_calibrated,
-                tx_dc: PhyTxDcParameters {
-                    pbus_rx_path_value: self.config.pbus_rx_path,
-                },
-                tx_path_value: self.config.bluetooth_tx_path,
                 tx_power: self.bluetooth_tx_power_parameters(),
                 tx_dc_pwdet: PhyTxDcPwdetParameters {
                     dco: self.bluetooth.tx_dco,
@@ -918,25 +802,6 @@ impl PhyState {
         self.bluetooth.tx_dc_calibrated = outcome.tx_dc_calibrated;
         self.bluetooth.tx_dco = outcome.dco;
         self.apply_bluetooth_tx_power_outcome(outcome.tx_power);
-    }
-
-    #[cfg(test)]
-    pub fn set_ble_channel_base(&mut self, value: u8) {
-        self.bluetooth.channel_base = value;
-    }
-
-    #[cfg(test)]
-    pub const fn ble_channel_base(&self) -> u8 {
-        self.bluetooth.channel_base
-    }
-
-    #[cfg(test)]
-    pub fn set_initialization_parameter(&mut self, value: u32) {
-        self.common.initialization_parameter = value & 1 != 0;
-    }
-
-    pub const fn initialization_parameter(&self) -> bool {
-        self.common.initialization_parameter
     }
 
     pub fn set_temperature_tracking_debug(&mut self, first: u8, second: u8) {
@@ -961,10 +826,6 @@ impl PhyState {
         }
     }
 
-    pub const fn tx_target_power_profile(&self) -> PhyTxTargetPowerProfile {
-        self.config.tx_target_power_profile()
-    }
-
     pub const fn baseband_calibration_complete(&self) -> bool {
         self.wifi
             .calibration
@@ -975,10 +836,6 @@ impl PhyState {
         self.wifi
             .calibration
             .set(WifiCalibrationStatus::BASEBAND, true);
-    }
-
-    pub const fn disable_wifi_after_baseband_init(&self) -> bool {
-        self.common.initialization_parameter
     }
 
     pub const fn register_init_parameters(&self) -> PhyRegisterInitParameters {
@@ -992,14 +849,12 @@ impl PhyState {
         self.wifi.wifi_rx_table_last_index = PHY_RX_TABLE_ENTRY_COUNT;
         self.wifi.shared_rx_table_last_index = PHY_RX_TABLE_ENTRY_COUNT;
         PhyRxTableInitParameters {
-            parameter_002: self.config.pbus_rx_path,
             parameter_121: PHY_RX_TABLE_ENTRY_COUNT,
         }
     }
 
     pub const fn rx_gain_memory_parameters(&self) -> PhyRxGainMemoryParameters {
         PhyRxGainMemoryParameters {
-            parameter_002: self.config.pbus_rx_path,
             wifi_auxiliary: self.wifi.rx_iq_coefficients[0],
         }
     }
@@ -1011,8 +866,6 @@ impl PhyState {
 
     pub const fn rx_gain_dc_parameters(&self) -> PhyRxGainDcParameters {
         PhyRxGainDcParameters {
-            crystal_selector: self.common.crystal_selector,
-            pbus_rx_path_value: self.config.pbus_rx_path,
             rx_saturation_detected: self
                 .wifi
                 .calibration
@@ -1074,17 +927,6 @@ impl PhyState {
         self.wifi
             .calibration
             .set(WifiCalibrationStatus::RX_GAIN_TABLES, true);
-    }
-
-    pub const fn rx_saturation_parameter_002(&self) -> u8 {
-        self.config.pbus_rx_path
-    }
-
-    pub const fn pbus_memory_parameters(&self) -> PhyPbusMemoryParameters {
-        PhyPbusMemoryParameters {
-            parameter_002: self.config.pbus_rx_path,
-            parameter_014: self.config.bluetooth_tx_path,
-        }
     }
 
     pub fn apply_temperature_outcome(&mut self, outcome: PhyTemperatureOutcome) {
@@ -1155,7 +997,6 @@ impl PhyState {
             threshold_override,
             current_channel: self.wifi.current_channel,
             channel_bandwidth: self.wifi.channel_bandwidth,
-            crystal_selector: self.common.crystal_selector,
         }
     }
 
@@ -1215,20 +1056,13 @@ impl PhyState {
 
     /// Project the semantic state consumed by periodic TX-power tracking.
     ///
-    /// `relaxed_threshold` is supplied by the reviewed outer tracking policy;
-    /// it is not persisted as an unexplained vendor parameter byte.
-    pub const fn tx_power_tracking_parameters(
-        &self,
-        relaxed_threshold: bool,
-    ) -> PhyTxPowerTrackingParameters {
+    pub const fn tx_power_tracking_parameters(&self) -> PhyTxPowerTrackingParameters {
         PhyTxPowerTrackingParameters {
             current_temperature: self.common.temperature,
             reference_temperature: self.common.references.power(),
             previous_tracking_temperature: self.common.references.power_tracking(),
             previous_tracking_gain_base: self.common.tracking_gain_base,
             wifi_gain_base: self.wifi.tracking_gain_base as i8,
-            relaxed_threshold,
-            wifi_gain_publication_skipped: self.config.tx_gain_skip_publication,
         }
     }
 
@@ -1251,8 +1085,6 @@ impl PhyState {
     pub const fn pwdet_parameters(&self) -> PhyPwdetParameters {
         PhyPwdetParameters {
             already_calibrated: self.wifi.calibration.contains(WifiCalibrationStatus::PWDET),
-            pbus_tx_path_value: self.config.tx_power_path,
-            pbus_rx_path_value: self.config.pbus_rx_path,
             dco: self.wifi.tx_dco[0],
             clear_tone_after_ready: self.common.clear_tone_after_ready,
             reference_codes: self.wifi.tx_reference_codes,
@@ -1268,27 +1100,17 @@ impl PhyState {
         }
     }
 
-    pub const fn tx_dc_parameters(&self) -> PhyTxDcParameters {
-        PhyTxDcParameters {
-            pbus_rx_path_value: self.config.pbus_rx_path,
-        }
-    }
-
     pub fn apply_tx_dc_outcome(&mut self, outcome: PhyTxDcOutcome) {
         self.wifi.tx_dco = outcome.dco;
     }
 
     pub const fn tx_cap_parameters(&self) -> PhyTxCapParameters {
         PhyTxCapParameters {
-            crystal_selector: self.common.crystal_selector,
             environment: PhyTxCalibrationParameters {
-                pbus_tx_path_value: self.config.tx_power_path,
-                pbus_rx_path_value: self.config.pbus_rx_path,
                 dco: self.wifi.tx_dco[0],
             },
             clear_tone_after_ready: self.common.clear_tone_after_ready,
             reference_codes: self.wifi.tx_reference_codes,
-            power_offset: self.config.power_offset,
             initial_attenuation: self.common.calibrated_attenuation,
         }
     }
@@ -1304,15 +1126,10 @@ impl PhyState {
                 .wifi
                 .calibration
                 .contains(WifiCalibrationStatus::TX_POWER),
-            crystal_selector: self.common.crystal_selector,
             environment: PhyTxCalibrationParameters {
-                pbus_tx_path_value: self.config.tx_power_path,
-                pbus_rx_path_value: self.config.pbus_rx_path,
                 dco: self.wifi.tx_dco[0],
             },
             capacitance: self.wifi.tx_capacitance,
-            target_adjustment: self.config.target_adjustment,
-            power_offset: self.config.power_offset,
             initial_attenuation: self.common.calibrated_attenuation,
             clear_tone_after_ready: self.common.clear_tone_after_ready,
             reference_codes: self.wifi.tx_reference_codes,
@@ -1355,16 +1172,12 @@ impl PhyState {
     pub const fn tx_iq_parameters(&self) -> PhyTxIqInitParameters {
         PhyTxIqInitParameters {
             already_calibrated: self.wifi.calibration.contains(WifiCalibrationStatus::TX_IQ),
-            crystal_selector: self.common.crystal_selector,
             environment: PhyTxCalibrationParameters {
-                pbus_tx_path_value: self.config.tx_power_path,
-                pbus_rx_path_value: self.config.pbus_rx_path,
                 dco: self.wifi.tx_dco[0],
             },
             capacitance: self.wifi.tx_capacitance,
             channel_6_dcode: [self.common.dcode[2], self.common.dcode[3]],
             initial_attenuation: self.common.calibrated_attenuation as i8,
-            power_offset: self.config.power_offset,
             reference_codes: self.wifi.tx_reference_codes,
             clear_tone_after_ready: self.common.clear_tone_after_ready,
         }
@@ -1388,8 +1201,6 @@ impl PhyState {
 
     pub const fn rx_iq_parameters(&self) -> PhyRxIqInitParameters {
         PhyRxIqInitParameters {
-            crystal_selector: self.common.crystal_selector,
-            pbus_rx_path_value: self.config.pbus_rx_path,
             capacitance: self.wifi.tx_capacitance,
             channel_6_dcode: [self.common.dcode[2], self.common.dcode[3]],
             loopback_tx_iq: self.wifi.tx_iq_coefficient,
@@ -1414,9 +1225,7 @@ impl PhyState {
     pub const fn channel_parameters(&self) -> PhyChipChannelParameters {
         PhyChipChannelParameters {
             frequency_offset: 0,
-            crystal_selector: self.common.crystal_selector,
             channel_14_mic_enabled: self.config.channel_14_mic_enabled,
-            tx_gain_skip_publication: self.config.tx_gain_skip_publication,
             tx_gain_seed: self.wifi_seed(),
             tx_gain_config: self.wifi.tx_iq_config,
             tx_gain_curve: [
@@ -1445,18 +1254,12 @@ impl PhyState {
     }
 
     /// Regenerate the Wi-Fi gain bank from live calibration state.
-    ///
-    /// `None` preserves the vendor's explicit skip-publication configuration;
-    /// the surrounding tracking child still completes normally in that case.
     pub const fn wifi_tracking_gain_image(
         &self,
         channel: u16,
         gain_base: i8,
-    ) -> Option<PhyWifiTxGainImage> {
+    ) -> PhyWifiTxGainImage {
         let parameters = self.channel_parameters();
-        if parameters.tx_gain_skip_publication {
-            return None;
-        }
         let mut image = calculate_wifi_tx_gain(PhyWifiTxGainRequest {
             channel,
             calibration_curve: parameters.tx_gain_curve,
@@ -1466,7 +1269,7 @@ impl PhyState {
         });
         image.seed = parameters.tx_gain_seed;
         image.config = parameters.tx_gain_config;
-        Some(image)
+        image
     }
 
     /// Regenerate the Wi-Fi calibration gain bank from a just-completed
@@ -1479,14 +1282,10 @@ impl PhyState {
         &self,
         channel: u16,
         tx_dc_pwdet: PhyTxDcPwdetOutcome,
-    ) -> Option<PhyWifiTxGainImage> {
-        let mut image =
-            match self.wifi_tracking_gain_image(channel, self.wifi.tracking_gain_base as i8) {
-                Some(image) => image,
-                None => return None,
-            };
+    ) -> PhyWifiTxGainImage {
+        let mut image = self.wifi_tracking_gain_image(channel, self.wifi.tracking_gain_base as i8);
         image.seed = Self::packed_seed(&tx_dc_pwdet.dco);
-        Some(image)
+        image
     }
 
     pub fn apply_channel_outcome(&mut self, outcome: PhyChipChannelOutcome) {
@@ -1507,11 +1306,10 @@ impl PhyState {
     }
 
     pub fn begin_full_calibration(&mut self, config: PhyConfig) {
-        self.common.calibrated_attenuation = config.initial_calibration_attenuation;
-        self.wifi.tracking_gain_base = config.initial_wifi_tx_gain_base;
-        self.bluetooth.tracking_gain_base = config.initial_bluetooth_tx_gain_base;
+        self.common.calibrated_attenuation = INITIAL_CALIBRATION_ATTENUATION;
+        self.wifi.tracking_gain_base = INITIAL_WIFI_TX_GAIN_BASE;
+        self.bluetooth.tracking_gain_base = INITIAL_BLUETOOTH_TX_GAIN_BASE;
         self.config = config;
-        self.common.crystal_selector = 0;
         self.clear_calibration_status();
     }
 
@@ -1541,7 +1339,6 @@ impl PhyState {
         );
         restored.common.calibrated_attenuation = snapshot.wifi.calibrated_attenuation;
         restored.common.sensor_index = snapshot.common.sensor_index;
-        restored.common.crystal_selector = snapshot.common.crystal_selector;
         restored.common.rc_result = snapshot.common.rc_result;
         restored.common.filter_dcap = snapshot.common.filter_dcap;
         restored.common.rc_calibrated = snapshot.common.rc_calibrated;
@@ -1647,7 +1444,7 @@ impl PhyState {
                 txcal_reference_temperature: self.common.references.transmit(),
                 power_reference_temperature: self.common.references.power(),
                 sensor_index: self.common.sensor_index,
-                crystal_selector: self.common.crystal_selector,
+                crystal_selector: CACHED_CRYSTAL_SELECTOR,
                 rc_result: self.common.rc_result,
                 filter_dcap: self.common.filter_dcap,
                 rc_calibrated: self.common.rc_calibrated,
@@ -1823,29 +1620,13 @@ impl PhyState {
     pub const fn xtal_duty_parameters(&self) -> XtalDutyCalibrationParameters {
         XtalDutyCalibrationParameters {
             restore_duty: self.common.xtal_duty[1],
-            rf_frequency_offset_base: self.common.crystal_selector,
-            pbus_rx_path_value: self.config.pbus_rx_path,
         }
     }
 
     pub const fn channel_frequency_control(&self) -> PhyChannelFrequencyInitControl {
         PhyChannelFrequencyInitControl {
-            frequency_register_mode: if self.bluetooth.channel_base != 0 {
-                FrequencyRegisterMode::ParameterOverride
-            } else {
-                FrequencyRegisterMode::Default
-            },
             frequency_table_initialized: self.common.frequency_table_initialized,
-            front_end_parameter_bit: self.common.front_end_parameter,
         }
-    }
-
-    pub fn set_xtal_frequency_mhz(&mut self, frequency_mhz: u32) {
-        self.common.crystal_selector = match frequency_mhz {
-            26 => 1,
-            32 => 2,
-            _ => 0,
-        };
     }
 
     pub(crate) fn synchronize_success(&mut self, outcome: PhyRfInitPrefixOutcome) {
@@ -1870,7 +1651,7 @@ impl PhyState {
 
 impl Default for PhyState {
     fn default() -> Self {
-        Self::new(PhyConfig::esp32s31_default())
+        Self::new(PhyConfig::production())
     }
 }
 

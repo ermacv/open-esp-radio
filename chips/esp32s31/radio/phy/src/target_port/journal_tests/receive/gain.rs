@@ -24,14 +24,9 @@ const WHOLE: PhyRxGainInitParameters = PhyRxGainInitParameters {
     dc_calibrated: false,
     tables_initialized: false,
     dc: PhyRxGainDcParameters {
-        crystal_selector: 0,
-        pbus_rx_path_value: PATH,
         rx_saturation_detected: false,
     },
-    memory: PhyRxGainMemoryParameters {
-        parameter_002: PATH,
-        wifi_auxiliary: 3,
-    },
+    memory: PhyRxGainMemoryParameters { wifi_auxiliary: 3 },
 };
 
 /// The tables of a calibration whose every search ends at its initial
@@ -625,7 +620,7 @@ fn procedure<A: Answers>(
     let result = crate::rx::gain::rx_gain::<RomShortDelay, _, _, _>(
         counter,
         hardware,
-        &parameters,
+        parameters,
         &mut tables,
         record,
         |_, _| {},
@@ -810,8 +805,7 @@ fn each_level_takes_itself_down_once_on_either_arm() {
         let (result, record) = same(
             || models(Receiver::Quiet),
             |counter, hardware, record| {
-                let bank =
-                    CalibrationBank::<RomShortDelay, _, _>::new(counter, hardware, record, PATH);
+                let bank = CalibrationBank::<RomShortDelay, _, _>::new(counter, hardware, record);
                 within(bank, |_| body(fails))
             },
             |counter, hardware| {
@@ -1147,7 +1141,7 @@ fn observed<T>(
         crate::rx::gain::rx_gain::<RomShortDelay, _, _, _>(
             counter,
             hardware,
-            &parameters,
+            parameters,
             &mut tables,
             record,
             |operation, event| kept.extend(told(operation, event)),

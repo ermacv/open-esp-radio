@@ -146,7 +146,6 @@ pub struct PhyRxIqDataOutcome {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyRxIqGainParameters {
-    pub pbus_rx_path_value: u8,
     pub channel_6_dcode: [u8; 2],
     /// The loopback TX-IQ word the search writes before its first tone:
     /// the vendor's `LB_TXIQ` (`phy_param+230`), what TX-IQ's loopback
@@ -163,11 +162,7 @@ pub struct PhyRxIqGainOutcome {
     pub rf_attempts: u8,
 }
 
-const fn loopback_gain_transaction(
-    index: u8,
-    pbus_rx_path_value: u8,
-    baseband_gain: u8,
-) -> ForceTest {
+const fn loopback_gain_transaction(index: u8, baseband_gain: u8) -> ForceTest {
     match index {
         0 => ForceTest::new(PbusPoint::new(Selector::RftxA, PbusPath::Second), 1),
         1 => ForceTest::new(PbusPoint::new(Selector::RftxA, PbusPath::First), 0x83),
@@ -175,7 +170,7 @@ const fn loopback_gain_transaction(
         3 => ForceTest::new(PbusPoint::new(Selector::Rfrx, PbusPath::First), 0x43),
         4 => ForceTest::new(
             PbusPoint::new(Selector::Rfrx, PbusPath::Second),
-            pbus_rx_path_value as u16,
+            crate::analog::pbus::RX_PATH as u16,
         ),
         5 => ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::First), 0x1f9),
         _ => ForceTest::new(
@@ -195,8 +190,6 @@ const fn tone_pbus_transaction(index: u8) -> ForceTest {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyRxIqInitParameters {
-    pub crystal_selector: u8,
-    pub pbus_rx_path_value: u8,
     pub capacitance: [u8; 6],
     pub channel_6_dcode: [u8; 2],
     /// As [`PhyRxIqGainParameters::loopback_tx_iq`].
@@ -211,7 +204,7 @@ pub struct PhyRxIqInitOutcome {
     pub gain: PhyRxIqGainOutcome,
 }
 
-const fn root_rx_on(index: u8, pbus_rx_path_value: u8) -> ForceTest {
+const fn root_rx_on(index: u8) -> ForceTest {
     match index {
         0 => ForceTest::new(PbusPoint::new(Selector::RftxA, PbusPath::First), 0),
         1 => ForceTest::new(PbusPoint::new(Selector::RftxA, PbusPath::Second), 1),
@@ -219,7 +212,7 @@ const fn root_rx_on(index: u8, pbus_rx_path_value: u8) -> ForceTest {
         3 => ForceTest::new(PbusPoint::new(Selector::Rfrx, PbusPath::First), 0x40),
         4 => ForceTest::new(
             PbusPoint::new(Selector::Rfrx, PbusPath::Second),
-            pbus_rx_path_value as u16,
+            crate::analog::pbus::RX_PATH as u16,
         ),
         5 => ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::First), 0x189),
         _ => ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::Second), 0),

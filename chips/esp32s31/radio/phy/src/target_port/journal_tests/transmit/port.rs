@@ -18,9 +18,8 @@ use crate::{
     },
     target_port::{NoopPhyTargetObserver, PhyTargetPortError, TargetCompleter},
     tx::{
-        calibration::PhyTxCapParameters, dc_offset::PhyTxDcParameters,
-        dc_power_detector::PhyTxDcPwdetParameters, power::PhyTxPowerParameters,
-        power_detector::PhyPwdetParameters,
+        calibration::PhyTxCapParameters, dc_power_detector::PhyTxDcPwdetParameters,
+        power::PhyTxPowerParameters, power_detector::PhyPwdetParameters,
     },
 };
 
@@ -131,35 +130,24 @@ enum Site {
     PbusBusy(WaitSite),
 }
 
-const TX_DC: PhyTxDcParameters = PhyTxDcParameters {
-    pbus_rx_path_value: 0x21,
-};
-
 const PWDET: PhyPwdetParameters = PhyPwdetParameters {
     already_calibrated: false,
-    pbus_tx_path_value: ENVIRONMENT.pbus_tx_path_value,
-    pbus_rx_path_value: ENVIRONMENT.pbus_rx_path_value,
     dco: ENVIRONMENT.dco,
     clear_tone_after_ready: true,
     reference_codes: REFERENCE_CODES,
 };
 
 const TX_CAP: PhyTxCapParameters = PhyTxCapParameters {
-    crystal_selector: 0,
     environment: ENVIRONMENT,
     clear_tone_after_ready: true,
     reference_codes: REFERENCE_CODES,
-    power_offset: 3,
     initial_attenuation: 40,
 };
 
 const TX_POWER: PhyTxPowerParameters = PhyTxPowerParameters {
     already_calibrated: false,
-    crystal_selector: 0,
     environment: ENVIRONMENT,
     capacitance: [0x10, 0x11, 0x12, 0x13, 0x14, 0x15],
-    target_adjustment: 4,
-    power_offset: 3,
     initial_attenuation: 40,
     clear_tone_after_ready: true,
     reference_codes: REFERENCE_CODES,
@@ -178,7 +166,7 @@ const TX_DC_PWDET: PhyTxDcPwdetParameters = PhyTxDcPwdetParameters {
 #[test]
 fn the_baseband_s_tx_dc_is_wi_fi_s() {
     same_as_direct(
-        || PhyBbExternalBinding::TxDc(TX_DC),
+        || PhyBbExternalBinding::TxDc,
         |completion| match completion {
             PhyBbInitCompletion::TxDc(result) => Some(result),
             _ => None,
@@ -187,7 +175,6 @@ fn the_baseband_s_tx_dc_is_wi_fi_s() {
             crate::tx::dc_offset::tx_dc::<RomShortDelay, _>(
                 timer,
                 registers,
-                TX_DC,
                 crate::tx::dc_offset::PhyTxDcMode::Wifi,
                 record,
                 WaitSite::TxDcOffset,
@@ -294,12 +281,7 @@ fn the_baseband_s_tx_dc_through_the_power_detector_is_wi_fi_s() {
 #[test]
 fn bluetooth_s_tx_dc_is_bluetooth_s_with_its_path() {
     same_as_direct(
-        || {
-            PhyBbExternalBinding::BluetoothTxGain(PhyBluetoothTxGainInitExternalBinding::TxDc {
-                parameters: TX_DC,
-                tx_path_value: 5,
-            })
-        },
+        || PhyBbExternalBinding::BluetoothTxGain(PhyBluetoothTxGainInitExternalBinding::TxDc),
         |completion| match completion {
             PhyBbInitCompletion::BluetoothTxGain(PhyBluetoothTxGainInitCompletion::TxDc(
                 result,
@@ -310,8 +292,7 @@ fn bluetooth_s_tx_dc_is_bluetooth_s_with_its_path() {
             crate::tx::dc_offset::tx_dc::<RomShortDelay, _>(
                 timer,
                 registers,
-                TX_DC,
-                crate::tx::dc_offset::PhyTxDcMode::Bluetooth { tx_path_value: 5 },
+                crate::tx::dc_offset::PhyTxDcMode::Bluetooth,
                 record,
                 WaitSite::TxDcOffset,
             )
@@ -329,7 +310,6 @@ fn bluetooth_s_tx_power_is_bluetooth_s_at_its_tone() {
             PhyBbExternalBinding::BluetoothTxGain(PhyBluetoothTxGainInitExternalBinding::TxPower(
                 PhyBluetoothTxPowerExternalBinding::Calibration {
                     parameters: TX_POWER,
-                    tone_selector: 0x40,
                 },
             ))
         },
@@ -344,9 +324,7 @@ fn bluetooth_s_tx_power_is_bluetooth_s_at_its_tone() {
                 timer,
                 registers,
                 TX_POWER,
-                crate::tx::power::PhyTxPowerMode::Bluetooth {
-                    tone_selector: 0x40,
-                },
+                crate::tx::power::PhyTxPowerMode::Bluetooth,
                 record,
                 WaitSite::TxPower,
             )
@@ -364,7 +342,6 @@ fn bluetooth_s_tx_dc_through_the_power_detector_is_bluetooth_s() {
             PhyBbExternalBinding::BluetoothTxGain(
                 PhyBluetoothTxGainInitExternalBinding::TxDcPwdet {
                     parameters: TX_DC_PWDET,
-                    tx_path_value: 5,
                 },
             )
         },
@@ -379,7 +356,7 @@ fn bluetooth_s_tx_dc_through_the_power_detector_is_bluetooth_s() {
                 timer,
                 registers,
                 TX_DC_PWDET,
-                crate::tx::dc_power_detector::PhyTxDcPwdetMode::Bluetooth { tx_path_value: 5 },
+                crate::tx::dc_power_detector::PhyTxDcPwdetMode::Bluetooth,
                 &mut crate::tx::sar::Unwatched,
                 record,
             )

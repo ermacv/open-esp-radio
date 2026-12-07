@@ -149,19 +149,27 @@ impl RfpllSdmImage {
     }
 }
 
+/// The crystal's frequency in megahertz, the SDM's divisor.
+///
+/// SOURCE: the HAL's `XTAL_HZ` (ESP-IDF 4d80c1b2
+/// `soc/esp32s31/include/soc/clk_tree_defs.h:125-127`); rev0 ROM
+/// `phy_rfpll_set_freq` divides by 0x28 for it, the selector byte
+/// `phy_param[0x4f]` being 0 (oer-notes/research/622-step1-2026-12-07.md).
+const CRYSTAL_MHZ: u64 = {
+    use oer_chips_esp32s31_hal::system::boot::XTAL_HZ;
+    if !XTAL_HZ.is_multiple_of(1_000_000) || XTAL_HZ / 1_000_000 != 0x28 {
+        panic!("the ROM's SDM divisor for its selector 0 is the 40 MHz crystal");
+    }
+    (XTAL_HZ / 1_000_000) as u64
+};
+
 /// Stateless body of rev0 ROM `phy_rfpll_set_freq`, less its unread fifth byte.
-pub const fn calculate_rfpll_sdm(
-    frequency_code: u16,
-    crystal_selector: u8,
-    offset: u8,
-) -> RfpllSdmImage {
-    let selector_index = crystal_selector.wrapping_sub(1);
-    let divisor = match selector_index {
-        0 => 0x1a_u64,
-        1 => 0x20_u64,
-        2 => 0x30_u64,
-        _ => 0x28_u64,
-    };
+///
+/// The ROM divides by the crystal's frequency in megahertz, chosen by its
+/// selector byte among 26, 32, 48 and 40 MHz; the S31 has one crystal, so
+/// the divisor is that crystal's.
+pub const fn calculate_rfpll_sdm(frequency_code: u16, offset: u8) -> RfpllSdmImage {
+    let divisor = CRYSTAL_MHZ;
 
     let scaled_offset = ((offset as u32).wrapping_shl(18) as i32 / 1_000) as u32;
     let scaled_frequency = (frequency_code as u32).wrapping_shl(18);
@@ -187,7 +195,6 @@ pub const fn calculate_rfpll_sdm(
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct RfpllFrequencyRequest {
-    pub crystal_selector: u8,
     pub frequency_code: u16,
     pub offset: u8,
 }

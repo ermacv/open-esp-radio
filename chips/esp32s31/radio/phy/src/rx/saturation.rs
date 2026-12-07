@@ -10,7 +10,7 @@ pub const PHY_RX_SATURATION_SAMPLE_COUNT: u8 = 100;
 
 const PHY_RX_SATURATION_PBUS_COUNT: u8 = 11;
 
-const fn pbus_transaction(index: u8, parameter_002: u8) -> ForceTest {
+const fn pbus_transaction(index: u8) -> ForceTest {
     match index {
         0 => ForceTest::new(PbusPoint::new(Selector::RftxA, PbusPath::First), 0),
         1 => ForceTest::new(PbusPoint::new(Selector::RftxA, PbusPath::Second), 1),
@@ -18,7 +18,7 @@ const fn pbus_transaction(index: u8, parameter_002: u8) -> ForceTest {
         3 => ForceTest::new(PbusPoint::new(Selector::Rfrx, PbusPath::First), 0x40),
         4 => ForceTest::new(
             PbusPoint::new(Selector::Rfrx, PbusPath::Second),
-            parameter_002 as u16,
+            crate::analog::pbus::RX_PATH as u16,
         ),
         5 => ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::First), 0x189),
         6 => ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::Second), 0),
@@ -96,7 +96,6 @@ pub(crate) fn rx_saturation<
 >(
     counter: &K,
     registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyContext,
-    parameter_002: u8,
     record: &mut crate::record::PhyRecord,
     site: crate::record::WaitSite,
 ) -> Result<PhyRxSaturation, crate::fault::PhyFault> {
@@ -110,7 +109,7 @@ pub(crate) fn rx_saturation<
             crate::analog::pbus::force(
                 counter,
                 level.registers,
-                pbus_transaction(index, parameter_002),
+                pbus_transaction(index),
                 record,
                 site,
             )?;

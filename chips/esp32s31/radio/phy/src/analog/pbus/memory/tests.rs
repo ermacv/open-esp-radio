@@ -32,19 +32,9 @@ fn the_sixty_entries_lie_in_the_rom_s_twelve_groups() {
 }
 
 #[test]
-fn modeled_pbus_parameter_words_match_the_old_unmasked_or() {
-    for parameter in 0..=u8::MAX {
-        let parameters = PhyPbusMemoryParameters {
-            parameter_002: parameter,
-            parameter_014: parameter,
-        };
-        assert_eq!(
-            data_word(parameters, 0, 0),
-            (u32::from(parameter) << 9) | 0x0008_01ff
-        );
-        assert_eq!(
-            data_word(parameters, 8, 2),
-            (u32::from(parameter) << 12) | 0x0480_01ff
-        );
-    }
+fn the_parameter_words_carry_the_two_phy_param_bytes() {
+    // `phy_param[2]` = 0xbf shifted to bit 9, `phy_param[20]` = 1 to bit 12.
+    assert_eq!(data_word(0, 0), 0x0009_7fff);
+    assert_eq!(data_word(6, 0), 0x0009_7fff);
+    assert_eq!(data_word(8, 2), 0x0480_11ff);
 }

@@ -326,30 +326,15 @@ pub fn set_hardware_control<P: PhyPlacement>(
     });
 }
 
-/// Complete rev0 ROM `phy_freq_reg_init`'s register mode with the
-/// parameter override.
-///
-/// SOURCE: ROM_REV0_PHY_FREQUENCY_CHANNEL.
-const REGISTER_MODE_PARAMETER_OVERRIDE: u8 = 0x20;
-
-/// Complete rev0 ROM `phy_freq_reg_init`'s default register mode.
+/// Complete rev0 ROM `phy_freq_reg_init`'s default register mode: the
+/// mode of its parameter override (0x20) is selected by a `phy_param` byte
+/// this chip's PHY never sets.
 ///
 /// SOURCE: ROM_REV0_PHY_FREQUENCY_CHANNEL.
 const REGISTER_MODE_DEFAULT: u8 = 0x42;
 
-/// The register mode `phy_freq_reg_init` writes: its default, or the one of
-/// the parameter override.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum FrequencyRegisterMode {
-    Default,
-    ParameterOverride,
-}
-
 /// Apply complete rev0 ROM `phy_freq_reg_init(2, 4)`.
-pub fn initialize_registers<P: PhyPlacement>(
-    frequency: &mut FrequencyRegisters<P>,
-    mode: FrequencyRegisterMode,
-) {
+pub fn initialize_registers<P: PhyPlacement>(frequency: &mut FrequencyRegisters<P>) {
     // SOURCE: ROM_REV0_PHY_FREQUENCY_CHANNEL, S31_ESP_PACS_SVD.
     frequency.fe.modify_frequency_control(|w| {
         w.set_channel_switch_pulse(false)
@@ -359,12 +344,8 @@ pub fn initialize_registers<P: PhyPlacement>(
     frequency.fe.modify_frequency_control(|w| {
         w.set_bit_30_opaque(true);
     });
-    let mode = match mode {
-        FrequencyRegisterMode::ParameterOverride => REGISTER_MODE_PARAMETER_OVERRIDE,
-        FrequencyRegisterMode::Default => REGISTER_MODE_DEFAULT,
-    };
     frequency.fe.modify_frequency_control(|w| {
-        w.set_bits_22_29_opaque(mode);
+        w.set_bits_22_29_opaque(REGISTER_MODE_DEFAULT);
     });
     // The two vendor initialization images write undeclared bits; they stay
     // whole-word PAC operations.

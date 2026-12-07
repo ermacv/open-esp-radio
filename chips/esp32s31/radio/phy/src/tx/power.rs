@@ -55,8 +55,38 @@ pub struct PhyTxTargetPowerProfile {
 }
 
 impl PhyTxTargetPowerProfile {
+    /// The profile the product transmits with: the vendor init data's
+    /// per-rate targets in quarter dBm, and their calibrated maximum.
+    ///
+    /// SOURCE: the maximum is `phy_param[6]` = 0x54 of the pinned libphy
+    /// `phy_init.o`, read by `phy_chan14_mic_cfg_new` and stored by
+    /// `phy_set_most_tpw` (oer-notes/research/620-step2-2026-12-07.md,
+    /// section 1); the targets are the profile the vendor init selects.
+    pub const PRODUCTION: Self = Self {
+        maximum: 0x54,
+        target: [
+            0x50, 0x50, 0x50, 0x50, 0x4c, 0x48, 0x50, 0x50, 0x4c, 0x48, 0x40, 0x3c, 0x3c, 0x3c,
+            0x4c, 0x4c, 0x48, 0x44,
+        ],
+    };
+
+    #[cfg(test)]
     pub(crate) const fn new(maximum: i8, target: [i8; PHY_TX_TARGET_POWER_COUNT]) -> Self {
         Self { maximum, target }
+    }
+
+    /// The largest calibrated target power over every rate, in quarter dBm:
+    /// the most the PHY tunes any transmission to.
+    pub const fn highest_quarter_dbm(&self) -> i8 {
+        let mut highest = self.target[0];
+        let mut index = 1;
+        while index < PHY_TX_TARGET_POWER_COUNT {
+            if self.target[index] > highest {
+                highest = self.target[index];
+            }
+            index += 1;
+        }
+        highest
     }
 
     /// Apply the transmit-power ceiling expressed in quarter-dBm: the least of
@@ -184,7 +214,6 @@ pub struct PhyPowerControlPointRequest {
     pub tone_selector: u16,
     pub base_attenuation: i16,
     pub initial_serial_error: i16,
-    pub power_offset: i16,
     pub reference_codes: [i16; 2],
     pub clear_tone_after_ready: bool,
 }
@@ -200,11 +229,8 @@ pub struct PhyPowerControlPointOutcome {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyTxPowerParameters {
     pub already_calibrated: bool,
-    pub crystal_selector: u8,
     pub environment: PhyTxCalibrationParameters,
     pub capacitance: [u8; 6],
-    pub target_adjustment: u8,
-    pub power_offset: i16,
     pub initial_attenuation: u8,
     pub clear_tone_after_ready: bool,
     /// Existing SAR reference codes. Wi-Fi replaces these during its
@@ -225,6 +251,23 @@ pub struct PhyTxPowerOutcome {
 }
 
 /// Which branch of `phy_tx_pwctrl_init_cal_new` runs.
+/// The adjustment of the TX power's target: the point's target is 56
+/// minus it.
+///
+/// SOURCE: pinned libphy `phy_init.o`, the initial `.data` of
+/// `phy_param[43]` = 0, the same in the 22 vendor calibration blobs of
+/// tasks/601, read by `phy_tx_pwctrl_init_cal_new` (+0x24)
+/// (oer-notes/research/620-step2-2026-12-07.md, section 1).
+const TARGET_ADJUSTMENT: u8 = 0;
+
+/// The tone selector of the TX power's Bluetooth mode.
+///
+/// SOURCE: pinned libphy `phy_init.o`, the initial `.data` of
+/// `phy_param[3]` = 0x20, the same in the 22 vendor calibration blobs of
+/// tasks/601, read by `phy_tx_pwctrl_init_cal_new`'s Bluetooth branch
+/// (oer-notes/research/620-step2-2026-12-07.md, section 1).
+const BLUETOOTH_TONE_SELECTOR: u16 = 0x20;
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum PhyTxPowerMode {
     /// Mode zero, `phy_tx_pwctrl_init`'s: in its own environment, the
@@ -233,35 +276,35 @@ pub(crate) enum PhyTxPowerMode {
     /// Mode one, `phy_bt_tx_pwctrl_init`'s: the parent owns the
     /// environment; channel six's capacitance once, the reference codes
     /// given.
-    Bluetooth { tone_selector: u16 },
+    Bluetooth,
 }
 
 impl PhyTxPowerMode {
     const fn base_attenuation(self) -> i16 {
         match self {
             Self::Wifi => 52,
-            Self::Bluetooth { .. } => 8,
+            Self::Bluetooth => 8,
         }
     }
 
     const fn tone_selector(self) -> u16 {
         match self {
             Self::Wifi => 0x80,
-            Self::Bluetooth { tone_selector } => tone_selector,
+            Self::Bluetooth => BLUETOOTH_TONE_SELECTOR,
         }
     }
 
     const fn adjustment_center(self) -> i16 {
         match self {
             Self::Wifi => 12,
-            Self::Bluetooth { .. } => 10,
+            Self::Bluetooth => 10,
         }
     }
 
     const fn accepted_first_power(self) -> core::ops::RangeInclusive<i16> {
         match self {
             Self::Wifi => 0..=16,
-            Self::Bluetooth { .. } => 0..=22,
+            Self::Bluetooth => 0..=22,
         }
     }
 }
@@ -346,7 +389,7 @@ pub(crate) fn power_control_point<
                 record,
                 site,
             )?;
-            *power = phy_tx_power_db(sample, request.reference_codes, request.power_offset);
+            *power = phy_tx_power_db(sample, request.reference_codes);
         }
         let [first, second] = powers;
         let error = crate::calibration::math::saturate_signed(
@@ -454,7 +497,7 @@ pub(crate) fn tx_power<
                     calibrate::<D, K>(counter, registers, parameters, mode, record, site)
                 },
             )?,
-            PhyTxPowerMode::Bluetooth { .. } => {
+            PhyTxPowerMode::Bluetooth => {
                 calibrate::<D, K>(counter, registers, parameters, mode, record, site)?
             }
         }
@@ -468,7 +511,7 @@ pub(crate) fn tx_power<
         (
             points.power_curve.map(|point| point.wrapping_sub(shift)),
             56_i16
-                .wrapping_sub(i16::from(parameters.target_adjustment))
+                .wrapping_sub(i16::from(TARGET_ADJUSTMENT))
                 .wrapping_add(i16::from(shift)) as i8,
         )
     };
@@ -483,7 +526,7 @@ pub(crate) fn tx_power<
         // three-channel calibration search without publishing that
         // implementation detail into the same field.
         current_channel: match (parameters.already_calibrated, mode) {
-            (true, _) | (false, PhyTxPowerMode::Bluetooth { .. }) => 0,
+            (true, _) | (false, PhyTxPowerMode::Bluetooth) => 0,
             (false, PhyTxPowerMode::Wifi) => 11,
         },
         calibration_performed: !parameters.already_calibrated,
@@ -525,7 +568,7 @@ fn calibrate<
         point_corrections: [0; 3],
         attenuation: parameters.initial_attenuation,
     };
-    if let PhyTxPowerMode::Bluetooth { .. } = mode {
+    if let PhyTxPowerMode::Bluetooth = mode {
         crate::analog::i2c::write_byte(
             counter,
             registers,
@@ -569,11 +612,10 @@ fn calibrate<
             registers,
             PhyPowerControlPointRequest {
                 identity: this.get(),
-                target: 56_i16.wrapping_sub(i16::from(parameters.target_adjustment)),
+                target: 56_i16.wrapping_sub(i16::from(TARGET_ADJUSTMENT)),
                 tone_selector: mode.tone_selector(),
                 base_attenuation,
                 initial_serial_error: i16::from(points.attenuation).wrapping_sub(base_attenuation),
-                power_offset: parameters.power_offset,
                 reference_codes: points.reference_codes,
                 // `phy_tx_pwctrl_init_cal_new` forces the vendor's
                 // `phy_param[0x1aa] = 1` around all three point searches.

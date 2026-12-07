@@ -9,7 +9,6 @@ use crate::analog::i2c::{
     PhyRfInitPrefixCompletion, PhyRfInitPrefixRead, analog_i2c,
 };
 use crate::serial::PhyI2cError;
-use oer_chips_esp32s31_hal::types::FrequencyRegisterMode;
 
 #[test]
 fn an_unrouted_address_is_reported_without_turning_into_a_pending_edge() {
@@ -96,12 +95,9 @@ fn finite_mmio_binding_preserves_dynamic_frequency_identity() {
     // The channel frequency's initialization is one whole action: it lowers
     // to its procedure, never to a register binding.
     let request = crate::analog::frequency::PhyChannelFrequencyInitRequest {
-        frequency_register_mode: FrequencyRegisterMode::ParameterOverride,
         frequency_table_initialized: false,
-        crystal_selector: 1,
         middle_xtal_duty: 0x1b,
         outer_xtal_duty: 0x24,
-        front_end_parameter_bit: true,
     };
     let outer_action = PhyRfInitPrefixAction::ChannelFrequency(request);
     assert!(matches!(
@@ -205,11 +201,7 @@ fn external_lowering_has_no_vendor_or_synchronous_fallback_variant() {
         PhyColdExternalBinding::lower(PhyRfInitPrefixAction::ApplyRcCalibration(0x2d)),
         Err(PhyColdLoweringError::UnsupportedAction)
     );
-    let parameters = XtalDutyCalibrationParameters {
-        restore_duty: 0x2c,
-        rf_frequency_offset_base: 0x31,
-        pbus_rx_path_value: 0x42,
-    };
+    let parameters = XtalDutyCalibrationParameters { restore_duty: 0x2c };
     assert_eq!(
         PhyColdExternalBinding::lower(PhyRfInitPrefixAction::XtalDuty(parameters)),
         Ok(PhyColdExternalBinding::CrystalDuty(parameters))

@@ -60,7 +60,7 @@ pub(crate) enum PhyTxDcPwdetMode {
     Wifi,
     /// Bluetooth's `(1, 0, 1)`: its path's PBUS read and force after the
     /// entry.
-    Bluetooth { tx_path_value: u8 },
+    Bluetooth,
 }
 
 const fn tx_off(index: u8) -> ForceTest {
@@ -501,7 +501,7 @@ pub(crate) fn tx_dc_pwdet<
             for command in (0..11).map(tx_on) {
                 force(counter, registers, command, record, site)?;
             }
-            if let PhyTxDcPwdetMode::Bluetooth { tx_path_value } = mode {
+            if let PhyTxDcPwdetMode::Bluetooth = mode {
                 let value = oer_chips_esp32s31_hal::radio::phy::pbus::read_result(
                     registers,
                     crate::analog::pbus::BB_FIRST,
@@ -510,7 +510,7 @@ pub(crate) fn tx_dc_pwdet<
                     ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::First), value | 2),
                     ForceTest::new(
                         PbusPoint::new(Selector::RftxA, PbusPath::Second),
-                        u16::from(tx_path_value) << 3,
+                        u16::from(crate::analog::pbus::BLUETOOTH_TX_PATH) << 3,
                     ),
                 ] {
                     force(counter, registers, command, record, site)?;

@@ -241,8 +241,6 @@ pub enum PhyRxGainDcBank {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyRxGainDcParameters {
-    pub crystal_selector: u8,
-    pub pbus_rx_path_value: u8,
     pub rx_saturation_detected: bool,
 }
 
@@ -268,7 +266,7 @@ impl PhyRxGainTables {
     };
 }
 
-pub(crate) const fn rx_on(index: u8, pbus_rx_path_value: u8) -> ForceTest {
+pub(crate) const fn rx_on(index: u8) -> ForceTest {
     match index {
         0 => ForceTest::new(PbusPoint::new(Selector::RftxA, PbusPath::First), 0),
         1 => ForceTest::new(PbusPoint::new(Selector::RftxA, PbusPath::Second), 1),
@@ -276,7 +274,7 @@ pub(crate) const fn rx_on(index: u8, pbus_rx_path_value: u8) -> ForceTest {
         3 => ForceTest::new(PbusPoint::new(Selector::Rfrx, PbusPath::First), 0x40),
         4 => ForceTest::new(
             PbusPoint::new(Selector::Rfrx, PbusPath::Second),
-            pbus_rx_path_value as u16,
+            crate::analog::pbus::RX_PATH as u16,
         ),
         5 => ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::First), 0x189),
         _ => ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::Second), 0),
@@ -305,11 +303,7 @@ pub(crate) const fn fine_code(index: FinePosition) -> u16 {
 /// Expand complete ROM `phy_pbus_set_rxgain`, size 92, into its three
 /// independently completed PBus commands. The final command's vendor
 /// `phy_param[0x002]` dependency is an explicit Rust-owned input.
-pub(crate) const fn set_rx_gain_transaction(
-    encoded_gain: u32,
-    pbus_rx_path_value: u8,
-    transaction: u8,
-) -> ForceTest {
+pub(crate) const fn set_rx_gain_transaction(encoded_gain: u32, transaction: u8) -> ForceTest {
     match transaction {
         0 => ForceTest::new(
             PbusPoint::new(Selector::Bb, PbusPath::Second),
@@ -321,7 +315,7 @@ pub(crate) const fn set_rx_gain_transaction(
         ),
         _ => ForceTest::new(
             PbusPoint::new(Selector::Rfrx, PbusPath::Second),
-            pbus_rx_path_value as u16,
+            crate::analog::pbus::RX_PATH as u16,
         ),
     }
 }
@@ -340,10 +334,10 @@ const fn shared_mixer_dgain(index: u8) -> u8 {
     }
 }
 
-pub(crate) const fn shared_mixer_dgain_transaction(index: u8, pbus_rx_path_value: u8) -> ForceTest {
+pub(crate) const fn shared_mixer_dgain_transaction(index: u8) -> ForceTest {
     ForceTest::new(
         PbusPoint::new(Selector::Rfrx, PbusPath::Second),
-        ((pbus_rx_path_value & 0xf8) | shared_mixer_dgain(index)) as u16,
+        ((crate::analog::pbus::RX_PATH & 0xf8) | shared_mixer_dgain(index)) as u16,
     )
 }
 

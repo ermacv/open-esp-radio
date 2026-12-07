@@ -28,11 +28,6 @@ const TX_GAINS: [u16; PHY_TX_DC_GAIN_COUNT as usize] = [0, 128, 256, 32, 160];
 type GainPosition = crate::ordinal::Ordinal<{ PHY_TX_DC_GAIN_COUNT as usize }>;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct PhyTxDcParameters {
-    pub pbus_rx_path_value: u8,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyTxDcOutcome {
     pub dco: [[u16; 4]; PHY_TX_DC_GAIN_COUNT as usize],
 }
@@ -85,10 +80,10 @@ impl Search {
 }
 
 /// The PBus force selecting the Bluetooth transmit path.
-const fn bluetooth_tx_path_transaction(tx_path_value: u8) -> ForceTest {
+const fn bluetooth_tx_path_transaction() -> ForceTest {
     ForceTest::new(
         PbusPoint::new(Selector::RftxA, PbusPath::Second),
-        (tx_path_value as u16) << 3,
+        (crate::analog::pbus::BLUETOOTH_TX_PATH as u16) << 3,
     )
 }
 
@@ -99,7 +94,7 @@ pub(crate) enum PhyTxDcMode {
     Wifi,
     /// `phy_bt_txdc_cal_new`'s: three gains, after the Bluetooth path's
     /// PBUS preparation.
-    Bluetooth { tx_path_value: u8 },
+    Bluetooth,
 }
 
 impl PhyTxDcMode {
@@ -154,7 +149,7 @@ const fn enter_pbus_transaction(index: u8) -> ForceTest {
     }
 }
 
-const fn exit_pbus_transaction(index: u8, parameters: PhyTxDcParameters) -> ForceTest {
+const fn exit_pbus_transaction(index: u8) -> ForceTest {
     match index {
         0 => ForceTest::new(PbusPoint::new(Selector::RftxA, PbusPath::First), 0),
         1 => ForceTest::new(PbusPoint::new(Selector::RftxA, PbusPath::Second), 1),
@@ -162,7 +157,7 @@ const fn exit_pbus_transaction(index: u8, parameters: PhyTxDcParameters) -> Forc
         3 => ForceTest::new(PbusPoint::new(Selector::Rfrx, PbusPath::First), 0x040),
         4 => ForceTest::new(
             PbusPoint::new(Selector::Rfrx, PbusPath::Second),
-            parameters.pbus_rx_path_value as u16,
+            crate::analog::pbus::RX_PATH as u16,
         ),
         5 => ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::First), 0x189),
         _ => ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::Second), 0),
@@ -233,14 +228,14 @@ impl<
                 self.site,
             )?;
         }
-        if let PhyTxDcMode::Bluetooth { tx_path_value } = self.mode {
+        if let PhyTxDcMode::Bluetooth = self.mode {
             let value = oer_chips_esp32s31_hal::radio::phy::pbus::read_result(
                 self.registers,
                 crate::analog::pbus::BB_FIRST,
             );
             for command in [
                 ForceTest::new(crate::analog::pbus::BB_FIRST, value | 2),
-                bluetooth_tx_path_transaction(tx_path_value),
+                bluetooth_tx_path_transaction(),
             ] {
                 crate::analog::pbus::force(
                     self.counter,
@@ -272,7 +267,6 @@ struct Exiting<'a, K: ?Sized, R> {
     counter: &'a K,
     registers: &'a mut R,
     record: &'a mut crate::record::PhyRecord,
-    parameters: PhyTxDcParameters,
     site: crate::record::WaitSite,
 }
 
@@ -291,7 +285,7 @@ impl<
             if let Err(fault) = crate::analog::pbus::force(
                 self.counter,
                 self.registers,
-                exit_pbus_transaction(index, self.parameters),
+                exit_pbus_transaction(index),
                 self.record,
                 self.site,
             ) {
@@ -409,7 +403,6 @@ pub(crate) fn tx_dc<
 >(
     counter: &K,
     registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyContext,
-    parameters: PhyTxDcParameters,
     mode: PhyTxDcMode,
     record: &mut crate::record::PhyRecord,
     site: crate::record::WaitSite,
@@ -436,7 +429,6 @@ pub(crate) fn tx_dc<
                     counter,
                     registers,
                     record,
-                    parameters,
                     site,
                 },
                 |exiting| {
