@@ -695,3 +695,93 @@ fn a_failed_tx_dc_ends_in_the_transmit_branch_s_take_downs() {
         |failure| matches!(failure, Failure::TxDcPwdet(_)),
     );
 }
+
+/// Each fault of a pass is recorded at its own site: the PBUS clear's
+/// force tests (PBUS busy from the first), the D-code's (the synthesizer
+/// never ready), the RX gain's (the estimator never ready) and Wi-Fi's TX
+/// DC's search (the SAR never ready).
+#[test]
+fn each_fault_is_recorded_at_the_tracking_s_site() {
+    type Case = (
+        fn() -> PhyDevices<AsWritten>,
+        fn(&mut PhyState),
+        Option<u8>,
+        fn(&Failure) -> bool,
+        WaitSite,
+    );
+    let cases: [Case; 4] = [
+        (
+            || {
+                models(|devices| {
+                    devices.fe.pbus = oer_chips_esp32s31_hal::radio::phy::pbus::model::Pbus::new(
+                        PbusScript::StuckFrom(0),
+                    );
+                })
+            },
+            fresh,
+            DUE,
+            |failure| matches!(failure, Failure::PbusClearTimedOut),
+            WaitSite::TrackingPbusClear,
+        ),
+        (
+            || {
+                models(|devices| {
+                    devices.fe.frequency =
+                        FrequencySynthesizer::with_readiness(0, FrequencyReadiness::Never);
+                })
+            },
+            fresh,
+            DUE,
+            |failure| matches!(failure, Failure::Dcode(_)),
+            WaitSite::TrackingDcode,
+        ),
+        (
+            || {
+                models(|devices| {
+                    devices.fe.estimator = Estimator::new(EstimatorScript {
+                        ready: Readiness::For(0),
+                        activity: Activity::First(0),
+                        accumulators: Accumulators::Constant([0, 0, 0x40]),
+                        signal: Signal::Constant([0; 4]),
+                    });
+                })
+            },
+            fresh,
+            DUE,
+            |failure| matches!(failure, Failure::RxGain(_)),
+            WaitSite::RxGain,
+        ),
+        (
+            || {
+                models(|devices| {
+                    devices.fe.sar = Sar::new(SarScript {
+                        ready: Conversion::Never,
+                        samples: Samples::Cycling {
+                            base: 0x0f0,
+                            step: 37,
+                            period: 211,
+                        },
+                    });
+                })
+            },
+            transmit_due,
+            THRESHOLD,
+            |failure| matches!(failure, Failure::TxDcPwdet(_)),
+            // The SAR's first wait is the search's: the procedure's own site.
+            WaitSite::TxDcPowerDetectorSearch,
+        ),
+    ];
+    for (make, prepare, threshold, fault, site) in cases {
+        let mut log = JournalLog::new(make());
+        let ran = program(&mut log, prepare, threshold);
+        let Err(Stop::Failure(failure)) = ran.answer else {
+            panic!("the pass fails: {:?}", ran.answer)
+        };
+        assert!(fault(&failure), "{failure:?}");
+        assert_eq!(
+            ran.state.record().last().map(|last| last.site),
+            Some(site),
+            "{failure:?}"
+        );
+    }
+}
