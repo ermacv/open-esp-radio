@@ -894,6 +894,8 @@ impl State {
                 self.csr(op, dest, operand, writes, csr)
             }
             Instruction::A(_) => Step::Fail("an atomic access in a trap entry"),
+            // `fence.i` writes no register and accesses no memory, as a fence.
+            Instruction::Zifencei => Step::Next,
             Instruction::Zcmp(
                 Stack::Push { .. }
                 | Stack::Pop { .. }

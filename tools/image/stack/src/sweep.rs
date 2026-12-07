@@ -377,10 +377,9 @@ impl std::fmt::Display for LevelDrop {
 
 /// The words outside the decoder's set that transfer no control: `wfi`
 /// (`0x10500073`, privileged ISA, its own encoding with every other field
-/// zero), which waits and continues at the next instruction, and `fence.i`
-/// (`0x0000100f`, Zifencei, with its reserved fields zero). The trap returns
-/// are [`LevelDrop::Return`].
-const NO_TRANSFER: [u32; 2] = [0x1050_0073, 0x0000_100f];
+/// zero), which waits and continues at the next instruction. The trap
+/// returns are [`LevelDrop::Return`].
+const NO_TRANSFER: [u32; 1] = [0x1050_0073];
 
 /// Every call and out-of-function jump of `function` in `elf`.
 /// What a sweep finds in one function.
@@ -468,7 +467,7 @@ pub(crate) fn transfers(
                 | Undecoded::NotSelected { .. }),
             ) => {
                 // An encoding outside the decoder's set has its length in its low
-                // bits. A trap return, `wfi` or `fence.i` carries no direct
+                // bits. A trap return or `wfi` carries no direct
                 // transfer; any other may be a call or jump the sweep cannot
                 // see, such as a custom opcode, and is recorded as undecoded.
                 let word = bytes

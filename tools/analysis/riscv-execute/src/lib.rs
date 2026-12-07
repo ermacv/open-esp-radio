@@ -294,7 +294,8 @@ impl Machine {
             | Instruction::Zba(_)
             | Instruction::Zbb(_)
             | Instruction::Zbs(_)
-            | Instruction::Zcmp(_) => Err(Stop::Undecoded { parcel }),
+            | Instruction::Zcmp(_)
+            | Instruction::Zifencei => Err(Stop::Undecoded { parcel }),
         }
     }
 

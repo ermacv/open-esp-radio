@@ -35,6 +35,9 @@ impl FunctionSemantics for RiscvDecoder {
             Some((Instruction::Zbb(integer), _)) => lift_basic(integer),
             Some((Instruction::Zbs(integer), _)) => lift_integer(bit_op(integer.op), integer),
             Some((Instruction::Zcmp(stack), _)) => return lift_stack(stack),
+            // `fence.i` orders instruction fetches: no register and no
+            // memory of the model changes.
+            Some((Instruction::Zifencei, _)) => SemanticOp::None,
             None => SemanticOp::Unsupported,
             // A CSR access's only integer-register effect is the old CSR
             // value, outside the integer model.

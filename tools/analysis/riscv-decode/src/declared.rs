@@ -34,10 +34,10 @@ const fn decoding(name: Name) -> Decoding {
         Name::Zcb => Decoding::Flag(Extensions::ZCB),
         Name::Zcmp => Decoding::Flag(Extensions::ZCMP),
         Name::Zicsr => Decoding::Flag(Extensions::ZICSR),
+        Name::Zifencei => Decoding::Flag(Extensions::ZIFENCEI),
         Name::B => Decoding::Parts,
         Name::D
         | Name::Q
-        | Name::Zifencei
         | Name::Zmmul
         | Name::Zaamo
         | Name::Zalrsc
@@ -175,7 +175,7 @@ mod tests {
     }
 
     #[test]
-    fn a_versioned_declaration_decodes_imafc_and_zicsr_and_names_zifencei() {
+    fn a_versioned_declaration_decodes_imafc_zicsr_and_zifencei() {
         // A `Tag_RISCV_arch` with every version written.
         let base = declared("rv32i2p1_m2p0_a2p1_f2p2_c2p0_zicsr2p0_zifencei2p0");
         assert_eq!(
@@ -185,8 +185,9 @@ mod tests {
                 .union(Extensions::F)
                 .union(Extensions::C)
                 .union(Extensions::ZICSR)
+                .union(Extensions::ZIFENCEI)
         );
-        assert_eq!(not_decoded(&base), [NotDecoded::Name(Name::Zifencei)]);
+        assert_eq!(not_decoded(&base), []);
     }
 
     #[test]
@@ -217,15 +218,11 @@ mod tests {
         let multiply = declared("rv32i_zmmul");
         assert_eq!(multiply.set, Extensions::NONE);
         assert_eq!(not_decoded(&multiply), [NotDecoded::Name(Name::Zmmul)]);
-        // A set with D, Zifencei and Zcmt: none of the three is decoded.
+        // A set with D, Zifencei and Zcmt: D and Zcmt are not decoded.
         let wide = declared("rv32imafdc_zicsr_zifencei_zba_zbb_zbs_zcb_zcmp_zcmt");
         assert_eq!(
             not_decoded(&wide),
-            [
-                NotDecoded::Name(Name::D),
-                NotDecoded::Name(Name::Zifencei),
-                NotDecoded::Name(Name::Zcmt)
-            ]
+            [NotDecoded::Name(Name::D), NotDecoded::Name(Name::Zcmt)]
         );
         // A name outside the reader's enum is reported as written.
         let vendor = declared("rv32imac_xmadeup");

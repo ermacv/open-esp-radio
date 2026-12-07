@@ -4,7 +4,8 @@
 //! The pinned rv-asm 0.2.1 decodes the RV32I base with M, A and C, and this
 //! crate decodes the forms it lacks: the Zba, Zbb and Zbs integer forms, the
 //! Zcb loads, stores and arithmetic, the Zcmp push, pop and register moves,
-//! the Zicsr CSR accesses and the single-precision F extension with its compressed loads and stores.
+//! the Zicsr CSR accesses, Zifencei's `fence.i` and the single-precision F
+//! extension with its compressed loads and stores.
 //! The caller selects the instruction set with [`Extensions`]; what does
 //! not decode is an [`Undecoded`] that says why, with the length wherever
 //! the encoding gives one. Neither this crate nor rv-asm has I/O, ELF
@@ -93,13 +94,15 @@ impl Extensions {
     /// with Zcmt, [`decode`] refuses one as [`Undecoded::TableJump`];
     /// without it, the same bits are [`Undecoded::Outside`].
     pub const ZCMT: Self = Self(1 << 10);
+    pub const ZIFENCEI: Self = Self(1 << 11);
     /// RV32IMAC.
     pub const RV32IMAC: Self = Self::M.union(Self::A).union(Self::C);
     /// Every extension this crate decodes:
-    /// `rv32imafc_zicsr_zba_zbb_zbs_zcb_zcmp` without Zcmt.
+    /// `rv32imafc_zicsr_zifencei_zba_zbb_zbs_zcb_zcmp` without Zcmt.
     pub const ALL: Self = Self::RV32IMAC
         .union(Self::F)
         .union(Self::ZICSR)
+        .union(Self::ZIFENCEI)
         .union(Self::ZBA)
         .union(Self::ZBB)
         .union(Self::ZBS)
@@ -152,6 +155,9 @@ pub enum Instruction {
     Zbb(Integer<BasicOp>),
     Zbs(Integer<SingleBitOp>),
     Zcmp(Stack),
+    /// Zifencei's `fence.i`: it orders the hart's instruction fetches after
+    /// its earlier stores, and writes no register and no memory.
+    Zifencei,
 }
 
 impl Instruction {
@@ -169,6 +175,7 @@ impl Instruction {
             Self::Zbb(integer) => integer.writes(),
             Self::Zbs(integer) => integer.writes(),
             Self::Zcmp(stack) => stack.writes(),
+            Self::Zifencei => Registers::NONE,
         }
     }
 
@@ -184,7 +191,8 @@ impl Instruction {
             | Self::Zicsr(_)
             | Self::Zba(_)
             | Self::Zbb(_)
-            | Self::Zbs(_) => Memory::None,
+            | Self::Zbs(_)
+            | Self::Zifencei => Memory::None,
         }
     }
 }
@@ -202,6 +210,7 @@ impl fmt::Display for Instruction {
             Instruction::Zbb(integer) => fmt::Display::fmt(integer, f),
             Instruction::Zbs(integer) => fmt::Display::fmt(integer, f),
             Instruction::Zcmp(stack) => fmt::Display::fmt(stack, f),
+            Instruction::Zifencei => f.write_str("fence.i"),
         }
     }
 }

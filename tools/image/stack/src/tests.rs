@@ -864,6 +864,22 @@ fn an_undecoded_encoding_leaves_a_recorded_function_s_bound_partial() {
 }
 
 #[test]
+fn a_frame_is_observed_across_fence_i_without_a_record() {
+    // Zifencei is decoded: `fence.i` is no gap of the local graph, so the
+    // frame a function without a `.stack_sizes` record observes bounds it.
+    let image = executable(&[Symbol {
+        name: "root",
+        words: vec![SP_DOWN_16, SAVE_RA, FENCE_I, LOAD_RA, SP_UP_16, RET],
+        frame: None,
+    }]);
+    let analysis = analyze(&image, &[], &[]).unwrap();
+    assert_eq!(analysis.functions[&TEXT].observed, Some(16));
+    let bound = analysis.bound(TEXT).unwrap();
+    assert_eq!(bound.bytes, Some(16));
+    assert!(bound.unresolved.is_empty());
+}
+
+#[test]
 fn a_table_jump_in_a_function_s_code_refuses_the_analysis() {
     for (word, name) in [(CM_JALT_NOP, "cm.jalt 32"), (CM_JT_NOP, "cm.jt 5")] {
         let error = analyze(&holding(word), &[], &[]).unwrap_err();
