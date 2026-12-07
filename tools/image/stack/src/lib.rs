@@ -303,8 +303,11 @@ pub enum Reason {
     IndirectJump,
     /// A transfer to an address outside the image's code: ROM.
     OutsideImage,
-    /// A transfer into the middle of a function.
+    /// A transfer inside a function's extent, not at its entry.
     IntoFunction,
+    /// A transfer into the image's code that lies in no function: a label
+    /// without a type and a size, outside every sized function.
+    OutsideFunctions,
     /// A function without a frame record and with an incomplete control-flow
     /// graph: hand-written assembly.
     Unframed,
@@ -354,6 +357,9 @@ impl Reason {
                 "a function entry at the target address; no rule bounds a transfer into a \
                  function's middle"
             }
+            Reason::OutsideFunctions => {
+                "a function symbol (a type and a size) whose entry is the target address"
+            }
             Reason::Unframed => {
                 "a `.stack_sizes` record, or a complete control-flow graph for an observed frame"
             }
@@ -385,6 +391,7 @@ impl fmt::Display for Reason {
             Reason::IndirectJump => "indirect jump out of a function",
             Reason::OutsideImage => "transfer outside the image",
             Reason::IntoFunction => "transfer into a function's middle",
+            Reason::OutsideFunctions => "transfer to code in no function",
             Reason::Unframed => "function without a frame",
             Reason::Recursion => "recursion",
             Reason::NoCandidate => "indirect site whose facts found no target",
@@ -1119,6 +1126,14 @@ impl Analysis {
                 .is_some_and(|callee| callee.keeps_sp)
     }
 
+    /// Whether `address` lies inside a function's extent.
+    fn in_function(&self, address: u32) -> bool {
+        self.functions
+            .range(..=address)
+            .next_back()
+            .is_some_and(|(&start, facts)| address.wrapping_sub(start) < facts.function.size)
+    }
+
     fn in_code(&self, address: u32) -> bool {
         self.code
             .iter()
@@ -1248,8 +1263,10 @@ impl Walk<'_> {
                     continue;
                 }
                 if !self.analysis.functions.contains_key(&target) {
-                    let reason = if self.analysis.in_code(target) {
+                    let reason = if self.analysis.in_function(target) {
                         Reason::IntoFunction
+                    } else if self.analysis.in_code(target) {
+                        Reason::OutsideFunctions
                     } else {
                         Reason::OutsideImage
                     };

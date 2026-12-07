@@ -223,8 +223,9 @@ Bounds fail closed. A root has a number only when nothing it reaches is
 unresolved; otherwise `Bound::reasons` counts the unresolved sites and
 functions by `Reason`: indirect calls through a stack slot
 (`core::hint::black_box`), through a loaded pointer or another register,
-indirect tail calls through a pointer, transfers outside the image (ROM) or into
-a function's middle, functions without a frame, recursion, indirect
+indirect tail calls through a pointer, transfers outside the image (ROM), into
+a function's middle or to code in no function (a label without a type and a
+size), functions without a frame, recursion, indirect
 sites whose facts found no target, encodings the decoder does not know,
 resolved targets a refused summary leaves out, and calls through `t0` whose
 callee does not keep `sp`. `Reason::needs` names the proof that would

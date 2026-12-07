@@ -614,6 +614,7 @@ fn every_reason_names_the_proof_it_needs_and_promises_no_stage() {
         Reason::IndirectJump,
         Reason::OutsideImage,
         Reason::IntoFunction,
+        Reason::OutsideFunctions,
         Reason::Unframed,
         Reason::Recursion,
         Reason::NoCandidate,

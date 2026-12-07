@@ -83,3 +83,51 @@ fn an_external_conditional_branch_does_not_hide_an_invalid_or_unframed_target() 
         assert!(bound.reasons().contains_key(&reason), "{reason:?}");
     }
 }
+
+#[test]
+fn a_transfer_to_code_in_no_function_is_told_from_one_into_a_function_s_middle() {
+    // `root`, `leaf` (12 bytes at TEXT + 12) and a `ret` at TEXT + 24
+    // whose symbol is made a local label without a size: code in no
+    // function.
+    let image = |delta| {
+        let mut elf = executable(&[
+            Symbol {
+                name: "root",
+                words: vec![SP_DOWN_16, branch(delta, 0), RET],
+                frame: None,
+            },
+            leaf(None),
+            Symbol {
+                name: "label",
+                words: vec![RET],
+                frame: None,
+            },
+        ]);
+        let mut entry = (TEXT + 24).to_le_bytes().to_vec();
+        entry.extend_from_slice(&4u32.to_le_bytes());
+        entry.push(0x12);
+        let at = elf
+            .windows(entry.len())
+            .position(|window| window == entry)
+            .expect("the label's symbol entry");
+        // STB_LOCAL, STT_NOTYPE, no size.
+        elf[at + 4..at + 8].copy_from_slice(&0u32.to_le_bytes());
+        elf[at + 8] = 0x00;
+        elf
+    };
+    for (delta, reason) in [
+        // TEXT + 16: inside `leaf`, past its entry.
+        (12, Reason::IntoFunction),
+        // TEXT + 24: the label, after `leaf` ends.
+        (20, Reason::OutsideFunctions),
+    ] {
+        let analysis = analyze(&image(delta), &[], &[]).unwrap();
+        let bound = analysis.bound(TEXT).unwrap();
+        assert_eq!(bound.bytes, None, "{reason:?}");
+        assert_eq!(bound.reasons(), BTreeMap::from([(reason, 1)]), "{reason:?}");
+        assert_ne!(
+            Reason::IntoFunction.to_string(),
+            Reason::OutsideFunctions.to_string()
+        );
+    }
+}
