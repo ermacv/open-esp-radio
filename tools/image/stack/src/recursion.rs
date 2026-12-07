@@ -537,3 +537,7 @@ pub(crate) fn terminal_callees(
     }
     Ok(true)
 }
+
+#[cfg(test)]
+#[path = "recursion_step_tests.rs"]
+mod step_tests;

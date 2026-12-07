@@ -292,6 +292,14 @@ impl Form {
 /// `a1 = sp`.
 const DIRECT_ARGUMENT: [u32; 1] = [0x0001_0593]; // mv a1, sp
 
+/// The table base: `lui a3, 2`, or `auipc a3` and `addi a3` reaching
+/// the same address from the instruction's own `pc`.
+#[derive(Clone, Copy)]
+enum TableBase {
+    Absolute,
+    PcRelative,
+}
+
 /// The form of `StoredAcquisition::new` in `esp32s31-rx-ring`: a frame
 /// pushed for `ra`, a word read through `a1` indexing a jump table by
 /// `sh2add`, and an arm that stores `tag` in a stack slot, passes the
@@ -299,19 +307,41 @@ const DIRECT_ARGUMENT: [u32; 1] = [0x0001_0593]; // mv a1, sp
 /// and 1 of the table return at once; entry 2 is the recursive arm. The
 /// slot is written again by `between`, and `argument` sets `a1`.
 fn slot_dispatch(form: Form, tag: i32, between: &[u32], argument: &[u32], zero: bool) -> Vec<u8> {
-    let mut words = form.prologue();
+    let mut arm = vec![immediate(0x13, 0, 12, 0, tag), store(2, 12, 2, 0)];
+    arm.extend(between);
+    arm.extend(argument);
+    dispatch(form, &[], TableBase::Absolute, &arm, zero)
+}
+
+/// [`slot_dispatch`]'s function with `head` before the frame is pushed,
+/// the table's base reached by `base`, and `arm` before the self-call.
+fn dispatch(form: Form, head: &[u32], base: TableBase, arm: &[u32], zero: bool) -> Vec<u8> {
+    let mut words = head.to_vec();
+    words.extend(form.prologue());
+    words.push(immediate(3, 2, 12, 11, 0)); // lw a2, 0(a1)
+    let at = |words: &Vec<u32>| TEXT + 4 * words.len() as u32;
+    match base {
+        TableBase::Absolute => words.push(0x0000_26b7), // lui a3, 2
+        TableBase::PcRelative => {
+            let offset = RODATA.wrapping_sub(at(&words));
+            let upper = offset.wrapping_add(0x800) & !0xfff;
+            words.push(upper | 13 << 7 | 0x17); // auipc a3, %pcrel_hi
+            words.push(immediate(
+                0x13,
+                0,
+                13,
+                13,
+                offset.wrapping_sub(upper) as i32,
+            ));
+        }
+    }
     words.extend([
-        immediate(3, 2, 12, 11, 0), // lw a2, 0(a1)
-        0x0000_26b7,                // lui a3, 2
         0x20d6_4633,                // sh2add a2, a2, a3
         immediate(3, 2, 12, 12, 0), // lw a2, 0(a2)
         immediate(0x67, 0, 0, 12, 0),
     ]);
-    let at = |words: &Vec<u32>| TEXT + 4 * words.len() as u32;
     let recursive = at(&words);
-    words.extend([immediate(0x13, 0, 12, 0, tag), store(2, 12, 2, 0)]);
-    words.extend(between);
-    words.extend(argument);
+    words.extend(arm);
     words.push(call(at(&words), TEXT));
     words.extend(form.epilogue(false));
     let terminal = at(&words);
@@ -390,4 +420,63 @@ fn a_moved_pair_passes_the_slot_in_its_second_register() {
     let swapped = [immediate(0x13, 0, 9, 2, 0), compressed(CM_MVA01S_S1_S0)];
     let elf = slot_dispatch(Form::Zcmp, 0, &[], &swapped, false);
     assert_eq!(answer(&elf), (false, None));
+}
+
+#[test]
+fn a_push_saves_its_registers_at_their_addresses_after_what_was_there() {
+    // A terminal tag stored where the push saves `ra` (`-4(sp)`) is
+    // overwritten by the unknown `ra`; one stored below the saved word
+    // (`-8(sp)`) stays. The self-call passes the slot's address after the
+    // frame of 48 bytes is pushed.
+    let tag_at = |offset: i32| {
+        [
+            immediate(0x13, 0, 12, 0, 0),
+            store(2, 12, 2, offset as u32 & 0xfff),
+        ]
+    };
+    let saved = tag_at(-4);
+    let below = tag_at(-8);
+    for form in [Form::Zcmp, Form::Base] {
+        let pass = |at: i32| [immediate(0x13, 0, 11, 2, 48 + at)]; // addi a1, sp, 48 + at
+        let overwritten = dispatch(form, &saved, TableBase::Absolute, &pass(-4), false);
+        assert_eq!(answer(&overwritten), (false, None));
+        let kept = dispatch(form, &below, TableBase::Absolute, &pass(-8), false);
+        assert_eq!(answer(&kept), (true, Some(96)));
+    }
+}
+
+#[test]
+fn an_upper_immediate_added_to_its_own_pc_reaches_the_table() {
+    for form in [Form::Zcmp, Form::Base] {
+        let arm = [
+            immediate(0x13, 0, 12, 0, 0),
+            store(2, 12, 2, 0),
+            DIRECT_ARGUMENT[0],
+        ];
+        let elf = dispatch(form, &[], TableBase::PcRelative, &arm, false);
+        assert_eq!(answer(&elf), (true, Some(96)));
+    }
+}
+
+#[test]
+fn a_memory_access_of_a_kind_the_proof_does_not_model_ends_it() {
+    // Each touches 16(sp), a word apart from the slot: only its kind can
+    // end the proof.
+    let kinds = [
+        0x0005_202f, // amoadd.w zero, zero, (a0)
+        0x1005_202f, // lr.w zero, (a0)
+        0x1805_202f, // sc.w zero, zero, (a0)
+        0x0005_2007, // flw f0, 0(a0)
+    ];
+    for form in [Form::Zcmp, Form::Base] {
+        for kind in kinds {
+            let between = [immediate(0x13, 0, 10, 2, 16), kind]; // addi a0, sp, 16
+            let elf = slot_dispatch(form, 0, &between, &DIRECT_ARGUMENT, false);
+            assert_eq!(answer(&elf), (false, None), "{kind:#010x}");
+        }
+        // The same address written by a plain store keeps the proof.
+        let between = [immediate(0x13, 0, 10, 2, 16), store(2, 0, 10, 0)];
+        let elf = slot_dispatch(form, 0, &between, &DIRECT_ARGUMENT, false);
+        assert_eq!(answer(&elf), (true, Some(96)));
+    }
 }
