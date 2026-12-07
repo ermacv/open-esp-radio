@@ -197,7 +197,6 @@ struct CommonPhyState {
     i2c_frequency_parameter: u8,
     xtal_duty: [u8; 3],
     frequency_table_initialized: bool,
-    clear_tone_after_ready: bool,
     temperature_debug: [u8; 2],
 }
 
@@ -232,7 +231,6 @@ impl WifiCalibrationStatus {
 struct WifiPhyState {
     // Current archive's independent additive gain input. Its initial value is
     // zero; no full-calibration producer or physical unit is established yet.
-    tx_gain_adjustment: i8,
     tracking_gain_base: u8,
     dot11p_enabled: u8,
     dot11p_configuration: u8,
@@ -312,13 +310,11 @@ pub struct PhyCommonCalibration {
     pub dcode: [u8; 8],
     pub i2c_frequency_parameter: u8,
     pub xtal_duty: [u8; 3],
-    pub clear_tone_after_ready: bool,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyWifiCalibration {
     /// Independent additive gain input; does not encode Bluetooth attenuation.
-    pub tx_gain_adjustment: i8,
     pub baseband_calibrated: bool,
     pub pwdet_calibrated: bool,
     pub tx_power_calibrated: bool,
@@ -443,11 +439,9 @@ impl PhyState {
                 i2c_frequency_parameter: 0,
                 xtal_duty: [0; 3],
                 frequency_table_initialized: false,
-                clear_tone_after_ready: false,
                 temperature_debug: [0; 2],
             },
             wifi: WifiPhyState {
-                tx_gain_adjustment: 0,
                 tracking_gain_base: wifi_tracking_gain_base,
                 dot11p_enabled: 0,
                 dot11p_configuration: 0,
@@ -565,7 +559,6 @@ impl PhyState {
         self.bluetooth.tx_power_curve = calibration.power_curve;
         self.bluetooth.tx_power_adjustment = calibration.power_adjustment;
         self.common.calibrated_attenuation = calibration.final_attenuation;
-        self.common.clear_tone_after_ready = false;
         self.bluetooth.tx_power_calibrated = true;
     }
 
@@ -622,8 +615,7 @@ impl PhyState {
             channel,
             calibration_curve: parameters.tx_gain_curve,
             correction: parameters.tx_gain_correction,
-            base_and_delta: (gain_base as u8).wrapping_add(parameters.tx_gain_adjustment as u8)
-                as i8,
+            base_and_delta: gain_base,
         })
     }
 
@@ -649,7 +641,6 @@ impl PhyState {
                 tx_power: self.bluetooth_tx_power_parameters(),
                 tx_dc_pwdet: PhyTxDcPwdetParameters {
                     dco: self.bluetooth.tx_dco,
-                    clear_tone_after_ready: self.common.clear_tone_after_ready,
                 },
                 gain: self.bluetooth_tx_gain_parameters(),
             },
@@ -944,7 +935,6 @@ impl PhyState {
     pub const fn pwdet_parameters(&self) -> PhyPwdetParameters {
         PhyPwdetParameters {
             dco: self.wifi.tx_dco[0],
-            clear_tone_after_ready: self.common.clear_tone_after_ready,
             reference_codes: self.wifi.tx_reference_codes,
         }
     }
@@ -965,7 +955,6 @@ impl PhyState {
             environment: PhyTxCalibrationParameters {
                 dco: self.wifi.tx_dco[0],
             },
-            clear_tone_after_ready: self.common.clear_tone_after_ready,
             reference_codes: self.wifi.tx_reference_codes,
             initial_attenuation: self.common.calibrated_attenuation,
         }
@@ -983,7 +972,6 @@ impl PhyState {
             },
             capacitance: self.wifi.tx_capacitance,
             initial_attenuation: self.common.calibrated_attenuation,
-            clear_tone_after_ready: self.common.clear_tone_after_ready,
             reference_codes: self.wifi.tx_reference_codes,
         }
     }
@@ -994,7 +982,6 @@ impl PhyState {
         self.wifi.tx_power_corrections = outcome.point_corrections;
         self.wifi.tx_power_adjustment = outcome.power_adjustment;
         self.common.calibrated_attenuation = outcome.final_attenuation;
-        self.common.clear_tone_after_ready = false;
         self.wifi
             .calibration
             .set(WifiCalibrationStatus::TX_POWER, true);
@@ -1008,7 +995,6 @@ impl PhyState {
                 self.wifi.tx_dco[1],
                 self.wifi.tx_dco[2],
             ],
-            clear_tone_after_ready: self.common.clear_tone_after_ready,
         }
     }
 
@@ -1027,7 +1013,6 @@ impl PhyState {
             channel_6_dcode: [self.common.dcode[2], self.common.dcode[3]],
             initial_attenuation: self.common.calibrated_attenuation as i8,
             reference_codes: self.wifi.tx_reference_codes,
-            clear_tone_after_ready: self.common.clear_tone_after_ready,
         }
     }
 
@@ -1081,7 +1066,6 @@ impl PhyState {
             ],
             tx_gain_correction: self.wifi.tx_power_adjustment,
             tx_gain_base: self.wifi.tracking_gain_base,
-            tx_gain_adjustment: self.wifi.tx_gain_adjustment,
             tx_capacitance: self.wifi.tx_capacitance,
         }
     }
@@ -1107,8 +1091,7 @@ impl PhyState {
             channel,
             calibration_curve: parameters.tx_gain_curve,
             correction: parameters.tx_gain_correction,
-            base_and_delta: (gain_base as u8).wrapping_add(parameters.tx_gain_adjustment as u8)
-                as i8,
+            base_and_delta: gain_base,
         });
         image.seed = parameters.tx_gain_seed;
         image.config = parameters.tx_gain_config;
@@ -1177,10 +1160,8 @@ impl PhyState {
                 dcode: self.common.dcode,
                 i2c_frequency_parameter: self.common.i2c_frequency_parameter,
                 xtal_duty: self.common.xtal_duty,
-                clear_tone_after_ready: self.common.clear_tone_after_ready,
             },
             wifi: PhyWifiCalibration {
-                tx_gain_adjustment: self.wifi.tx_gain_adjustment,
                 baseband_calibrated: self
                     .wifi
                     .calibration

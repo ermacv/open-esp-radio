@@ -8,7 +8,6 @@ const PARAMETERS: PhyChipChannelParameters = PhyChipChannelParameters {
     tx_gain_curve: [7, 8, 9, 10, 11, 12],
     tx_gain_correction: -3,
     tx_gain_base: 20,
-    tx_gain_adjustment: 2,
     tx_capacitance: [1, 2, 3, 4, 5, 6],
 };
 
@@ -19,12 +18,11 @@ const REQUEST: PhyChipChannelRequest = PhyChipChannelRequest {
 };
 
 #[test]
-fn channel_gain_adds_independent_adjustment_with_signed_byte_wrapping() {
-    for (base, adjustment, expected) in [(20, 2, 22), (127, 1, -128), (128, -1, 127), (0, -1, -1)] {
+fn channel_gain_takes_its_base_as_a_signed_byte() {
+    for (base, expected) in [(20, 20), (127, 127), (128, -128), (255, -1)] {
         let transition = PhyChipChannelTransition::new(PhyChipChannelRequest {
             parameters: PhyChipChannelParameters {
                 tx_gain_base: base,
-                tx_gain_adjustment: adjustment,
                 ..PARAMETERS
             },
             ..REQUEST

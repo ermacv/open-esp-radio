@@ -351,7 +351,6 @@ pub enum Item {
     CalibrationI2cFrequencyParameter,
     CalibrationXtalDuty,
     /// The PHY's Wi-Fi calibration results (`PhyWifiCalibration`).
-    WifiTxGainAdjustment,
     WifiCalibratedFlags,
     WifiTxDco,
     WifiTxReferenceCodes,

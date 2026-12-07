@@ -215,7 +215,6 @@ pub struct PhyPowerControlPointRequest {
     pub base_attenuation: i16,
     pub initial_serial_error: i16,
     pub reference_codes: [i16; 2],
-    pub clear_tone_after_ready: bool,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -231,7 +230,6 @@ pub struct PhyTxPowerParameters {
     pub environment: PhyTxCalibrationParameters,
     pub capacitance: [u8; 6],
     pub initial_attenuation: u8,
-    pub clear_tone_after_ready: bool,
     /// Existing SAR reference codes. Wi-Fi replaces these during its
     /// reference phase; Bluetooth consumes the values established earlier in
     /// the shared cold-calibration graph.
@@ -365,7 +363,10 @@ pub(crate) fn power_control_point<
     record: &mut crate::record::PhyRecord,
     site: crate::record::WaitSite,
 ) -> Result<PhyPowerControlPointOutcome, PhyFault> {
-    let arm = crate::tx::calibration::tone_arm(request.clear_tone_after_ready);
+    // SOURCE: `phy_tx_pwctrl_init_cal_new` forces the vendor's
+    // `phy_param[0x1aa] = 1` around all three point searches: the point's
+    // conversions clear the arm after ready.
+    let arm = crate::tx::sar::ToneArm::Cleared;
     let mut serial_error = request.initial_serial_error;
     let mut previous_error = 2_i16;
     let mut iteration = 0_u8;
@@ -579,13 +580,7 @@ fn calibrate<
                 WaitSite::TxCalibrationField,
             )?;
             if this == PointChannel::FIRST {
-                points.reference_codes = reference_codes::<D, K>(
-                    counter,
-                    registers,
-                    parameters.clear_tone_after_ready,
-                    record,
-                    site,
-                )?;
+                points.reference_codes = reference_codes::<D, K>(counter, registers, record, site)?;
             }
         }
         let base_attenuation = mode.base_attenuation();
@@ -599,9 +594,6 @@ fn calibrate<
                 base_attenuation,
                 initial_serial_error: i16::from(points.attenuation).wrapping_sub(base_attenuation),
                 reference_codes: points.reference_codes,
-                // `phy_tx_pwctrl_init_cal_new` forces the vendor's
-                // `phy_param[0x1aa] = 1` around all three point searches.
-                clear_tone_after_ready: true,
             },
             record,
             site,
@@ -627,7 +619,6 @@ fn reference_codes<
 >(
     counter: &K,
     registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,
-    clear_tone_after_ready: bool,
     record: &mut crate::record::PhyRecord,
     site: crate::record::WaitSite,
 ) -> Result<[i16; 2], PhyFault> {
@@ -642,7 +633,7 @@ fn reference_codes<
             registers,
             FOUR_SAMPLES,
             crate::tx::sar::ReadyPoll::Tone,
-            crate::tx::calibration::tone_arm(clear_tone_after_ready),
+            crate::tx::calibration::TONE_ARM,
             record,
             site,
         )? as i16;

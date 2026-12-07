@@ -126,7 +126,6 @@ type TxCapChannel = Ordinal<{ TX_CAP_CHANNELS.len() }>;
 pub struct PhyTxCapSearchRequest {
     pub tone_selector: u16,
     pub attenuation: u8,
-    pub clear_tone_after_ready: bool,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -181,7 +180,6 @@ const TX_CAP_WRITES: [[TxCapWrite; 16]; 2] = {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyTxCapParameters {
     pub environment: PhyTxCalibrationParameters,
-    pub clear_tone_after_ready: bool,
     pub reference_codes: [i16; 2],
     pub initial_attenuation: u8,
 }
@@ -495,14 +493,13 @@ const TWO_SAMPLES: core::num::NonZeroU8 = match core::num::NonZeroU8::new(2) {
 /// The one tone conversion of a capacitance candidate.
 const ONE_SAMPLE: core::num::NonZeroU8 = core::num::NonZeroU8::MIN;
 
-/// The arm a request's flag names: cleared after ready when it is set.
-pub(crate) const fn tone_arm(clear_tone_after_ready: bool) -> crate::tx::sar::ToneArm {
-    if clear_tone_after_ready {
-        crate::tx::sar::ToneArm::Cleared
-    } else {
-        crate::tx::sar::ToneArm::Kept
-    }
-}
+/// The arm of every conversion of the TX calibration but the power
+/// control point's.
+///
+/// SOURCE: `phy_param[0x1aa]`, the tone's clear after ready: 0 in the
+/// initial data and written 0 after each TX power calibration
+/// (oer-notes/research/622-step1-2026-12-07.md).
+pub(crate) const TONE_ARM: crate::tx::sar::ToneArm = crate::tx::sar::ToneArm::Kept;
 
 /// The longest [`power_attenuation`] spins: its iterations, each two tone
 /// conversions; the tone's writes are writes.
@@ -664,7 +661,7 @@ pub(crate) fn tx_cap_search<
                 registers,
                 ONE_SAMPLE,
                 crate::tx::sar::ReadyPoll::Tone,
-                tone_arm(request.clear_tone_after_ready),
+                TONE_ARM,
                 record,
                 site,
             )?;
@@ -758,7 +755,6 @@ pub(crate) fn tx_cap<
                     PhyTxCapSearchRequest {
                         tone_selector: 0x80,
                         attenuation,
-                        clear_tone_after_ready: parameters.clear_tone_after_ready,
                     },
                     record,
                     site,

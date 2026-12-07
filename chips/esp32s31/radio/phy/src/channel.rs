@@ -57,7 +57,6 @@ pub struct PhyChipChannelParameters {
     pub tx_gain_base: u8,
     /// Added to the base with signed-byte wrapping before gain calculation.
     /// Independent of Bluetooth's subtractive attenuation; physical units unknown.
-    pub tx_gain_adjustment: i8,
     /// The vendor's `phy_param[0xdc..=0xe1]`. Only bytes 0, 2 and 4 are selected
     /// by complete ROM `phy_set_txcap_reg`.
     pub tx_capacitance: [u8; 6],
@@ -512,12 +511,7 @@ impl PhyChipChannelTransition {
             channel: self.channel,
             calibration_curve: self.request.parameters.tx_gain_curve,
             correction: self.request.parameters.tx_gain_correction,
-            base_and_delta: self
-                .request
-                .parameters
-                .tx_gain_base
-                .wrapping_add(self.request.parameters.tx_gain_adjustment as u8)
-                as i8,
+            base_and_delta: self.request.parameters.tx_gain_base as i8,
         }
     }
 

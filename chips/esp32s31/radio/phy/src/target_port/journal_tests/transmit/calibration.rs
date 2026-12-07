@@ -285,11 +285,10 @@ mod tx_cap {
 
     const ATTENUATION: u8 = 40;
 
-    fn request(clear_tone_after_ready: bool) -> PhyTxCapSearchRequest {
+    fn request() -> PhyTxCapSearchRequest {
         PhyTxCapSearchRequest {
             tone_selector: 0x80,
             attenuation: ATTENUATION,
-            clear_tone_after_ready,
         }
     }
 
@@ -297,7 +296,6 @@ mod tx_cap {
     /// `best`: its result and its record.
     fn search(
         models: impl Fn() -> Devices,
-        clear: bool,
         best: [u8; 2],
     ) -> (Result<PhyTxCapSearchOutcome, PhyFault>, PhyRecord) {
         same(
@@ -306,13 +304,13 @@ mod tx_cap {
                 crate::tx::calibration::tx_cap_search::<RomShortDelay, _>(
                     counter,
                     hardware,
-                    request(clear),
+                    request(),
                     record,
                     WaitSite::TxCap,
                 )
             },
             |counter, hardware| {
-                let _ended = vendor_search(counter, hardware, ATTENUATION, clear, best);
+                let _ended = vendor_search(counter, hardware, ATTENUATION, false, best);
             },
         )
     }
@@ -339,16 +337,14 @@ mod tx_cap {
                 })
                 .collect();
             let samples = Samples::Listed(samples.leak());
-            for clear in [false, true] {
-                assert_eq!(
-                    search(|| sampled(Conversion::After(0), samples, IDLE), clear, best),
-                    (
-                        Ok(PhyTxCapSearchOutcome { capacitance: best }),
-                        PhyRecord::Clean
-                    ),
-                    "{peaks:?} {clear}"
-                );
-            }
+            assert_eq!(
+                search(|| sampled(Conversion::After(0), samples, IDLE), best),
+                (
+                    Ok(PhyTxCapSearchOutcome { capacitance: best }),
+                    PhyRecord::Clean
+                ),
+                "{peaks:?}"
+            );
         }
     }
 
@@ -357,7 +353,7 @@ mod tx_cap {
     /// environment's take-down.
     #[test]
     fn a_fault_ends_the_search_where_it_happened() {
-        let (result, record) = search(|| devices(Conversion::Never, IDLE), true, [7, 13]);
+        let (result, record) = search(|| devices(Conversion::Never, IDLE), [7, 13]);
         assert_eq!(result, Err(PhyFault::SarReady));
         assert_eq!(record.count(), 1);
         for stuck in [0, 1, 2, 15, 16, 17] {
@@ -368,7 +364,7 @@ mod tx_cap {
                     AnalogMaster::new(HostScript::StuckFrom(stuck), AnalogAsWritten::new(0));
                 models
             };
-            let (result, record) = search(host, true, [7, 13]);
+            let (result, record) = search(host, [7, 13]);
             assert_eq!(result, Err(PhyFault::AnalogBus), "{stuck}");
             assert_eq!(record.count(), 1, "{stuck}");
             assert_eq!(
@@ -379,10 +375,9 @@ mod tx_cap {
         }
     }
 
-    fn parameters(clear_tone_after_ready: bool) -> PhyTxCapParameters {
+    fn parameters() -> PhyTxCapParameters {
         PhyTxCapParameters {
             environment: ENVIRONMENT,
-            clear_tone_after_ready,
             reference_codes: LOW_REFERENCE_CODES,
             initial_attenuation: 40,
         }
@@ -448,7 +443,6 @@ mod tx_cap {
     /// its record.
     fn capacitance_over(
         models: impl Fn() -> Devices,
-        clear: bool,
     ) -> (Result<PhyTxCapOutcome, PhyFault>, PhyRecord) {
         same(
             models,
@@ -456,12 +450,12 @@ mod tx_cap {
                 crate::tx::calibration::tx_cap::<RomShortDelay, _>(
                     counter,
                     hardware,
-                    parameters(clear),
+                    parameters(),
                     record,
                     WaitSite::TxCap,
                 )
             },
-            |counter, hardware| vendor_tx_cap(counter, hardware, clear, [7, 13]),
+            |counter, hardware| vendor_tx_cap(counter, hardware, false, [7, 13]),
         )
     }
 
@@ -477,21 +471,18 @@ mod tx_cap {
     /// environment left at the end.
     #[test]
     fn the_capacitance_visits_its_three_channels_in_the_environment() {
-        for clear in [false, true] {
-            // Every sample alike: the attenuation's first measurement is
-            // within its window, and each bank keeps its largest.
-            assert_eq!(
-                capacitance_over(at_power(0x28), clear),
-                (
-                    Ok(PhyTxCapOutcome {
-                        capacitance: [7, 13, 7, 13, 7, 13],
-                        attenuation: 40,
-                    }),
-                    PhyRecord::Clean
-                ),
-                "{clear}"
-            );
-        }
+        // Every sample alike: the attenuation's first measurement is
+        // within its window, and each bank keeps its largest.
+        assert_eq!(
+            capacitance_over(at_power(0x28)),
+            (
+                Ok(PhyTxCapOutcome {
+                    capacitance: [7, 13, 7, 13, 7, 13],
+                    attenuation: 40,
+                }),
+                PhyRecord::Clean
+            ),
+        );
     }
 
     /// `phy_tx_cap_init`'s attenuation aims at 0x28: a power three from it
@@ -500,7 +491,7 @@ mod tx_cap {
     #[test]
     fn the_attenuation_aims_at_forty_and_the_searches_run_at_it() {
         let attenuation = |power| {
-            capacitance_over(at_power(power), true)
+            capacitance_over(at_power(power))
                 .0
                 .map(|outcome| outcome.attenuation)
         };
@@ -515,15 +506,12 @@ mod tx_cap {
     /// site.
     #[test]
     fn a_frequency_never_ready_is_the_fault_at_its_site() {
-        let (result, record) = capacitance_over(
-            || {
-                let mut models = devices(Conversion::After(0), IDLE);
-                models.fe.frequency =
-                    FrequencySynthesizer::with_readiness(0, FrequencyReadiness::Never);
-                models
-            },
-            true,
-        );
+        let (result, record) = capacitance_over(|| {
+            let mut models = devices(Conversion::After(0), IDLE);
+            models.fe.frequency =
+                FrequencySynthesizer::with_readiness(0, FrequencyReadiness::Never);
+            models
+        });
         assert_eq!(result, Err(PhyFault::FrequencyReady));
         assert_eq!(
             record.last(),
@@ -538,12 +526,10 @@ mod tx_cap {
     /// entry that runs out, a conversion that never reads ready.
     #[test]
     fn the_environment_is_left_on_every_way_out() {
-        let (result, _) = capacitance_over(
-            || devices(Conversion::After(0), PbusScript::StuckFrom(3)),
-            true,
-        );
+        let (result, _) =
+            capacitance_over(|| devices(Conversion::After(0), PbusScript::StuckFrom(3)));
         assert_eq!(result, Err(PhyFault::Pbus));
-        let (result, record) = capacitance_over(|| devices(Conversion::Never, IDLE), true);
+        let (result, record) = capacitance_over(|| devices(Conversion::Never, IDLE));
         assert_eq!(result, Err(PhyFault::SarReady));
         assert_eq!(record.count(), 1);
     }

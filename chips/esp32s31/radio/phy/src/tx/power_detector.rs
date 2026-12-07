@@ -23,7 +23,6 @@ pub const PHY_PWDET_SAMPLES_PER_REFERENCE: u8 = 4;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyPwdetParameters {
     pub dco: [u16; 4],
-    pub clear_tone_after_ready: bool,
     pub reference_codes: [i16; 2],
 }
 
@@ -129,7 +128,7 @@ pub(crate) fn pwdet<
                             registers,
                             SAMPLES_PER_REFERENCE,
                             crate::tx::sar::ReadyPoll::Reference,
-                            crate::tx::calibration::tone_arm(parameters.clear_tone_after_ready),
+                            crate::tx::calibration::TONE_ARM,
                             record,
                             site,
                         )? as i16;

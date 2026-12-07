@@ -120,7 +120,7 @@ fn vendor_search<A: Answers>(
             }
             settle(counter, 10);
             for _ in 0..2 {
-                if vendor_conversion(counter, hardware, crate::tx::sar::ReadyPoll::Tone, true)
+                if vendor_conversion(counter, hardware, crate::tx::sar::ReadyPoll::Tone, false)
                     .is_none()
                 {
                     counter.ran_out();
@@ -152,7 +152,6 @@ fn searched(
                 PhyTxDcPwdetSearchRequest {
                     identity: 1,
                     initial: INITIAL,
-                    clear_tone_after_ready: true,
                 },
                 &mut crate::tx::sar::Unwatched,
                 record,
@@ -547,10 +546,7 @@ fn run(
             crate::tx::dc_power_detector::tx_dc_pwdet::<RomShortDelay, _, _>(
                 counter,
                 hardware,
-                PhyTxDcPwdetParameters {
-                    dco,
-                    clear_tone_after_ready: true,
-                },
+                PhyTxDcPwdetParameters { dco },
                 mode,
                 &mut crate::tx::sar::Unwatched,
                 record,

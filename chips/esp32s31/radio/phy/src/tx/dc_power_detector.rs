@@ -31,7 +31,6 @@ type Row = Ordinal<{ TX_BB_GAIN.len() }>;
 pub struct PhyTxDcPwdetSearchRequest {
     pub identity: u8,
     pub initial: [u16; 4],
-    pub clear_tone_after_ready: bool,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -44,7 +43,6 @@ pub struct PhyTxDcPwdetSearchOutcome {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyTxDcPwdetParameters {
     pub dco: [[u16; 4]; 3],
-    pub clear_tone_after_ready: bool,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -310,7 +308,7 @@ pub(crate) fn tx_dc_pwdet_search<
     record: &mut crate::record::PhyRecord,
     site: crate::record::WaitSite,
 ) -> Result<PhyTxDcPwdetSearchOutcome, crate::fault::PhyFault> {
-    let arm = crate::tx::calibration::tone_arm(request.clear_tone_after_ready);
+    let arm = crate::tx::calibration::TONE_ARM;
     let mut measurements = 0_u8;
     let mut measure = |registers: &mut _, record: &mut _, word| {
         force_dco(counter, registers, word, record, site)?;
@@ -540,7 +538,6 @@ pub(crate) fn tx_dc_pwdet<
                     PhyTxDcPwdetSearchRequest {
                         identity: row.get(),
                         initial: row.at(&dco),
-                        clear_tone_after_ready: parameters.clear_tone_after_ready,
                     },
                     watch,
                     record,

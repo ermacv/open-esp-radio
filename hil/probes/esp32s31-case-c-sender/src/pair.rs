@@ -363,11 +363,6 @@ fn calibration_readings(readings: &mut Readings, snapshot: &PhyCalibrationSnapsh
         common.xtal_duty.map(u32::from),
     );
     let wifi = &snapshot.wifi;
-    signed(
-        readings,
-        Item::WifiTxGainAdjustment,
-        [i32::from(wifi.tx_gain_adjustment)],
-    );
     words(
         readings,
         Item::WifiCalibratedFlags,

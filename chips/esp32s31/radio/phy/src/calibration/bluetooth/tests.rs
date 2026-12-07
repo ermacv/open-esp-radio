@@ -47,7 +47,6 @@ fn power_parameters() -> PhyBluetoothTxPowerParameters {
             environment: crate::tx::calibration::PhyTxCalibrationParameters { dco: [0; 4] },
             capacitance: [1, 2, 3, 4, 5, 6],
             initial_attenuation: 8,
-            clear_tone_after_ready: false,
             reference_codes: [80, 120],
         },
         dco: [0x101, 0x102, 0x103, 0x104],
