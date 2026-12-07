@@ -101,6 +101,57 @@ fn an_entry_that_uses_the_stack_first_or_installs_another_stack_is_refused() {
     );
 }
 
+/// `c.jal target` at `site`, followed by `c.nop`: the call of 16 bits the
+/// linker's relaxation writes for `call`.
+fn compressed_call(site: u32, target: u32) -> u32 {
+    let offset = target.wrapping_sub(site);
+    let bit = |from: u32, to: u32| (offset >> from & 1) << to;
+    let half = 0b001 << 13
+        | bit(11, 12)
+        | bit(4, 11)
+        | bit(9, 10)
+        | bit(8, 9)
+        | bit(10, 8)
+        | bit(6, 7)
+        | bit(7, 6)
+        | bit(3, 5)
+        | bit(2, 4)
+        | bit(1, 3)
+        | bit(5, 2)
+        | 0b01;
+    half | 0x0001 << 16
+}
+
+#[test]
+fn a_jal_or_c_jal_call_on_the_path_is_followed_as_the_auipc_jalr_pair_is() {
+    // `entry` calls `callee` at `TEXT + 16` from its first word.
+    let callee = TEXT + 16;
+    for call_word in [call(TEXT, callee), compressed_call(TEXT, callee)] {
+        let entry = || code("entry", vec![call_word, NOP, NOP, RET]);
+        scan(
+            vec![entry(), code("callee", vec![AUIPC_SP, ADDI_SP_0, RET])],
+            "entry",
+            callee,
+        )
+        .unwrap();
+        let error = scan(
+            vec![
+                entry(),
+                code("callee", vec![SP_DOWN_16, AUIPC_SP, ADDI_SP_0, RET]),
+            ],
+            "entry",
+            callee,
+        )
+        .unwrap_err();
+        assert!(
+            error.contains(&format!(
+                "callee {callee:#010x} of the call at {TEXT:#010x}"
+            )) && error.contains("sp is "),
+            "{call_word:#010x}: {error}"
+        );
+    }
+}
+
 fn jump_target(words: Vec<u32>, site: u32) -> Option<u32> {
     let bytes = executable(&[code("jumper", words)], &[]);
     let elf = oer_tools_analysis_elf::Elf::executable(&bytes).unwrap();

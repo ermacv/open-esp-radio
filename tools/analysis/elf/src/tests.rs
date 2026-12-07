@@ -310,7 +310,7 @@ fn the_relocation_table_is_pinned() {
         (41, "GOT32_PCREL", F::Data(4), R::Other),
         (43, "ALIGN", F::None, R::Hint),
         (44, "RVC_BRANCH", F::CompressedBranch, R::Branch),
-        (45, "RVC_JUMP", F::CompressedJump, R::Branch),
+        (45, "RVC_JUMP", F::CompressedJump, R::Jump),
         (46, "RVC_LUI", F::CompressedUpper, R::Other),
         (47, "GPREL_I", F::Immediate, R::Other),
         (48, "GPREL_S", F::Store, R::Other),
@@ -335,6 +335,29 @@ fn the_relocation_table_is_pinned() {
     assert_eq!(rows, expected);
     assert_eq!(rv32::kind(42).field, F::Unknown);
     assert_eq!(rv32::kind(255).role, R::Other);
+}
+
+/// A relocation that may enter another function is a call or a jump of
+/// either length; a conditional branch of either length only transfers.
+#[test]
+fn every_jump_enters_and_a_conditional_branch_only_transfers() {
+    for r_type in [
+        rv32::R_RISCV_CALL,
+        rv32::R_RISCV_CALL_PLT,
+        rv32::R_RISCV_JAL,
+        rv32::R_RISCV_RVC_JUMP,
+    ] {
+        assert!(rv32::enters(r_type.0), "{r_type:?}");
+        assert!(rv32::transfers(r_type.0), "{r_type:?}");
+    }
+    for r_type in [rv32::R_RISCV_BRANCH, rv32::R_RISCV_RVC_BRANCH] {
+        assert!(!rv32::enters(r_type.0), "{r_type:?}");
+        assert!(rv32::transfers(r_type.0), "{r_type:?}");
+    }
+    for r_type in [rv32::R_RISCV_32, rv32::R_RISCV_HI20, rv32::R_RISCV_RELAX] {
+        assert!(!rv32::enters(r_type.0), "{r_type:?}");
+        assert!(!rv32::transfers(r_type.0), "{r_type:?}");
+    }
 }
 
 /// The masks, pinned per field on an all-ones location.

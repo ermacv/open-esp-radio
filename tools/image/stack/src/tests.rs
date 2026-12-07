@@ -184,6 +184,32 @@ mod compiled_frames;
 mod external_branches;
 mod irq_paths;
 
+/// `c.jal`: a call of 16 bits, as the linker's relaxation writes `call`.
+const C_JAL: u32 = 0b001;
+/// `c.j`: a jump of 16 bits, as the linker's relaxation writes `tail`.
+const C_J: u32 = 0b101;
+
+/// The compressed jump `funct3` (`C_JAL` or `C_J`) at `site` to `target`,
+/// followed by `c.nop`, so that the words after it stay aligned.
+fn compressed_jump(funct3: u32, site: u32, target: u32) -> u32 {
+    let offset = target.wrapping_sub(site);
+    let bit = |from: u32, to: u32| (offset >> from & 1) << to;
+    let half = funct3 << 13
+        | bit(11, 12)
+        | bit(4, 11)
+        | bit(9, 10)
+        | bit(8, 9)
+        | bit(10, 8)
+        | bit(6, 7)
+        | bit(7, 6)
+        | bit(3, 5)
+        | bit(2, 4)
+        | bit(1, 3)
+        | bit(5, 2)
+        | 0b01;
+    half | 0x0001 << 16
+}
+
 /// `jal ra, target` at `site`.
 fn call(site: u32, target: u32) -> u32 {
     let offset = target.wrapping_sub(site);
@@ -494,6 +520,70 @@ fn a_callee_runs_below_its_call_site_depth() {
     assert_eq!(bound.path, [(TEXT, 16), (leaf_address, 32)]);
     // A direct call is no indirect site.
     assert!(bound.sites.is_empty());
+}
+
+/// `root` (16 bytes) calls `leaf` (32 bytes) through `call_word` at
+/// `TEXT + 8`.
+fn calling_root(call_word: u32) -> Vec<u8> {
+    executable(&[
+        Symbol {
+            name: "root",
+            words: vec![SP_DOWN_16, SAVE_RA, call_word, LOAD_RA, SP_UP_16, RET],
+            frame: Some(16),
+        },
+        leaf(Some(32)),
+    ])
+}
+
+/// What the sweep and the bound make of `elf`'s first function.
+fn transfers_and_bound(elf: &[u8]) -> (Vec<(u32, Option<u32>, TransferKind)>, Bound) {
+    let transfers = swept(elf)
+        .unwrap()
+        .transfers
+        .iter()
+        .map(|transfer| (transfer.site, transfer.target, transfer.kind))
+        .collect();
+    (
+        transfers,
+        analyze(elf, &[], &[]).unwrap().bound(TEXT).unwrap(),
+    )
+}
+
+#[test]
+fn a_compressed_call_is_a_call_as_a_jal_is() {
+    let leaf_address = TEXT + 24;
+    let jal = calling_root(call(TEXT + 8, leaf_address));
+    let compressed = calling_root(compressed_jump(C_JAL, TEXT + 8, leaf_address));
+    let (transfers, bound) = transfers_and_bound(&compressed);
+    assert_eq!(
+        transfers,
+        [(TEXT + 8, Some(leaf_address), TransferKind::Call)]
+    );
+    assert_eq!(bound.bytes, Some(48));
+    assert_eq!(bound.path, [(TEXT, 16), (leaf_address, 32)]);
+    assert_eq!((transfers, bound), transfers_and_bound(&jal));
+}
+
+#[test]
+fn a_compressed_jump_out_of_the_function_is_a_tail_as_a_jal_zero_is() {
+    // `root` (no frame) jumps to `leaf` at `TEXT + 8`.
+    let leaf_address = TEXT + 8;
+    let tail = |jump: u32| {
+        executable(&[
+            Symbol {
+                name: "root",
+                words: vec![jump, RET],
+                frame: Some(0),
+            },
+            leaf(Some(32)),
+        ])
+    };
+    let jal_zero = tail(call(TEXT, leaf_address) - (1 << 7));
+    let compressed = tail(compressed_jump(C_J, TEXT, leaf_address));
+    let (transfers, bound) = transfers_and_bound(&compressed);
+    assert_eq!(transfers, [(TEXT, Some(leaf_address), TransferKind::Tail)]);
+    assert_eq!(bound.bytes, Some(32));
+    assert_eq!((transfers, bound), transfers_and_bound(&jal_zero));
 }
 
 #[test]

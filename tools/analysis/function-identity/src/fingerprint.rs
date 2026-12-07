@@ -41,7 +41,7 @@ pub struct Function {
     /// One token per instruction, for similarity.
     pub tokens: Vec<u64>,
     /// Named targets of the relocations that may enter another function
-    /// (`call`, `jal`), in body order.
+    /// (`call`, `jal`, `c.jal`, `c.j`), in body order.
     pub calls: Vec<String>,
 }
 
