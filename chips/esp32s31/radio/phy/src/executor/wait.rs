@@ -15,8 +15,6 @@ use oer_portable_time::Duration;
 
 pub mod tx;
 
-pub(crate) mod i2c;
-
 pub(crate) mod poll;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -184,8 +182,6 @@ pub enum Waited {
     Completion,
     /// A [`Kind::BusBusy`] wait on the timer.
     BusBusy,
-    /// A step engine's wait before its next observation, on the timer.
-    EngineRetry,
     /// A cooperative yield to the executor: nothing is asked, its time is
     /// until the engine is polled again.
     Yield,

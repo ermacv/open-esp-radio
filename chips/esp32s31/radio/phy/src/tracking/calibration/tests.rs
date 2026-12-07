@@ -21,22 +21,10 @@ const RX_GAIN_OUTCOME: crate::rx::gain::PhyRxGainInitOutcome =
         dc: crate::rx::gain_calibration::PhyRxGainDcQuality::EMPTY,
     };
 
-const fn channel_outcome(
-    channel: u16,
-    cbw: u8,
-    temperature: i16,
-) -> crate::channel::PhyChipChannelOutcome {
-    crate::channel::PhyChipChannelOutcome {
-        channel,
-        frequency_mhz: 2_407 + channel * 5,
-        cbw,
-        init_complete: cbw != 0,
-        temperature: crate::analog::temperature::PhyTemperatureOutcome {
-            temperature,
-            sensor_index: 2,
-            next_dac: 15,
-            found_dac: 15,
-        },
+const fn channel_outcome(channel: u16, cbw: u8, temperature: i16) -> ChannelRestored {
+    ChannelRestored {
+        tuned: crate::channel::Tuned { channel, cbw },
+        temperature,
     }
 }
 
@@ -638,8 +626,12 @@ fn rx_gain_parent_proof_forces_dc_and_tables_through_complete_hardware_graph() {
 }
 
 #[test]
-fn channel_parent_proof_starts_the_complete_async_hardware_graph() {
+fn the_restore_asks_the_channel_program_for_the_parent_s_channel_inside_its_pair() {
     let mut transition = admitted(PARAMETERS);
+    assert_eq!(
+        transition.channel_restore_request(),
+        Err(PhyCalibrationTrackingChildError::UnsupportedAction)
+    );
     for action in [
         PhyCalibrationTrackingAction::ForceTxRxOff { enabled: true },
         PhyCalibrationTrackingAction::ClearPbus,
@@ -650,20 +642,18 @@ fn channel_parent_proof_starts_the_complete_async_hardware_graph() {
         assert_eq!(transition.action(), action);
         transition.advance(completion(action)).unwrap();
     }
-
-    let state = crate::state::PhyState::new(crate::state::PhyConfig::production());
-    let child = transition
-        .begin_channel_restore(state.channel_parameters())
-        .unwrap();
+    // Inside the common branch's outermost pair: the restore's pairs are
+    // nested in it.
     assert_eq!(
-        child.action(),
-        crate::channel::PhyChipChannelAction::SetAgc { enabled: false }
+        transition.channel_restore_request(),
+        Ok((
+            crate::channel::ChannelRequest {
+                channel_or_frequency: PARAMETERS.current_channel,
+                cbw: PARAMETERS.channel_bandwidth,
+            },
+            crate::analog::pbus::PhyForceTxRxDepth::OUTERMOST.nested(),
+        ))
     );
-    assert!(matches!(
-        child.lower_external(),
-        Ok(crate::channel::PhyChipChannelExternalBinding::Mmio(_))
-    ));
-    assert!(child.commit().is_err());
 }
 
 #[test]
@@ -1406,79 +1396,6 @@ fn a_transmit_branch_alone_holds_its_grant_pair_in_the_transmit_branch() {
             (Some(PhyCalibrationTrackingBranch::Transmit), false),
         ]
     );
-}
-
-/// The tracking's channel child at its parent's channel, driven to its end
-/// with each completion of the channel's own tests; `temperature` answers
-/// its sensor. Its commit before the end returns it.
-fn channel_child(
-    temperature: Result<crate::analog::temperature::PhyTemperatureOutcome, crate::fault::PhyFault>,
-) -> PhyCalibrationTrackingCompletion {
-    let mut transition = admitted(PARAMETERS);
-    for action in [
-        PhyCalibrationTrackingAction::ForceTxRxOff { enabled: true },
-        PhyCalibrationTrackingAction::ClearPbus,
-        PhyCalibrationTrackingAction::CalibrateDcode,
-        PhyCalibrationTrackingAction::DisableWifiBaseband,
-        PhyCalibrationTrackingAction::RecalibrateRxGain,
-    ] {
-        transition.advance(completion(action)).unwrap();
-    }
-    let state = crate::state::PhyState::new(crate::state::PhyConfig::production());
-    let mut child = transition
-        .begin_channel_restore(state.channel_parameters())
-        .unwrap();
-    for _ in 0..200 {
-        if child.is_terminal() {
-            return child.commit().expect("a terminal child commits");
-        }
-        let action = child.action();
-        let next = match action {
-            crate::channel::PhyChipChannelAction::Temperature => {
-                crate::channel::PhyChipChannelCompletion::Temperature(temperature)
-            }
-            _ => crate::channel::tests::direct_completion(action, true),
-        };
-        child.advance(next).unwrap();
-        assert!(
-            child.action() != action || child.is_terminal(),
-            "{action:?} moves on"
-        );
-    }
-    panic!("the channel child ends within its steps")
-}
-
-#[test]
-fn the_channel_child_commits_its_outcome_at_the_parent_s_channel() {
-    let PhyCalibrationTrackingCompletion::ChipChannelRestored(PhyCalibrationChannelCompletion {
-        result: Ok(outcome),
-    }) = channel_child(Ok(crate::analog::temperature::PhyTemperatureOutcome {
-        temperature: 35,
-        sensor_index: 2,
-        next_dac: 15,
-        found_dac: 15,
-    }))
-    else {
-        panic!("the channel restored")
-    };
-    assert_eq!(
-        (
-            outcome.channel,
-            outcome.cbw,
-            outcome.temperature.temperature
-        ),
-        (PARAMETERS.current_channel, PARAMETERS.channel_bandwidth, 35)
-    );
-}
-
-#[test]
-fn the_channel_child_commits_its_failure() {
-    assert!(matches!(
-        channel_child(Err(crate::fault::PhyFault::TemperatureDac)),
-        PhyCalibrationTrackingCompletion::ChipChannelRestored(PhyCalibrationChannelCompletion {
-            result: Err(_),
-        })
-    ));
 }
 
 /// The forced digital gain's binding writes both gains at -120 through

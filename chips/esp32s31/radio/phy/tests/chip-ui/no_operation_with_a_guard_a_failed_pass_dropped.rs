@@ -8,9 +8,8 @@ where
         + oer_portable_clock::Clock
         + WaitTally,
 {
-    let mut platform = ();
     let Err(_failure) =
-        oer_chips_esp32s31_radio_phy::track(open, &mut platform, NoopPhyTargetObserver).await
+        oer_chips_esp32s31_radio_phy::track(open, NoopPhyTargetObserver).await
     else {
         return;
     };

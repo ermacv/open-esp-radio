@@ -6901,11 +6901,6 @@ const ERROR_STATES: &[(&str, usize, &str)] = &[
         BY_PHY_PROGRAMS,
     ),
     (
-        "chips/esp32s31/radio/phy/src/channel.rs",
-        1,
-        BY_PHY_PROGRAMS,
-    ),
-    (
         "chips/esp32s31/radio/phy/src/lifecycle.rs",
         1,
         BY_PHY_PROGRAMS,
@@ -6972,11 +6967,6 @@ const STATUS_FAILURES: &[(&str, usize, &str)] = &[
     (
         "chips/esp32s31/radio/phy/src/calibration/registration.rs",
         2,
-        BY_PHY_PROGRAMS,
-    ),
-    (
-        "chips/esp32s31/radio/phy/src/channel.rs",
-        1,
         BY_PHY_PROGRAMS,
     ),
     (
@@ -9635,12 +9625,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "clippy::result_large_err",
         1,
         "a registration's failure is its report, made once an operation",
-    ),
-    (
-        "chips/esp32s31/radio/phy/src/tracking/calibration.rs",
-        "clippy::result_large_err",
-        1,
-        "the pending variant must return the allocation-free complete channel owner",
     ),
     (
         "chips/esp32s31/radio/phy/src/tracking/parameters.rs",

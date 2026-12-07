@@ -31,7 +31,7 @@ pub struct PhyCalibrationTrackingOutcome {
     pub transmit_updated: bool,
     pub dcode: Option<crate::analog::dcode::PhyDcodeOutcome>,
     pub rx_gain: Option<crate::rx::gain::PhyRxGainInitOutcome>,
-    pub channel: Option<crate::channel::PhyChipChannelOutcome>,
+    pub channel: Option<ChannelRestored>,
     pub wifi_tx_dc_pwdet: Option<crate::tx::dc_power_detector::PhyTxDcPwdetOutcome>,
 }
 
@@ -186,7 +186,25 @@ pub struct PhyCalibrationRxGainCompletion {
 /// ```
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyCalibrationChannelCompletion {
-    result: Result<crate::channel::PhyChipChannelOutcome, crate::channel::PhyChipChannelFailure>,
+    result: Result<ChannelRestored, crate::channel::PhyChipChannelFailure>,
+}
+
+impl PhyCalibrationChannelCompletion {
+    /// The channel program's answer to the restore the transition asked
+    /// for.
+    pub(crate) const fn new(
+        result: Result<ChannelRestored, crate::channel::PhyChipChannelFailure>,
+    ) -> Self {
+        Self { result }
+    }
+}
+
+/// What the channel restore tuned, and the temperature its read wrote to
+/// the state.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ChannelRestored {
+    pub tuned: crate::channel::Tuned,
+    pub temperature: i16,
 }
 
 /// Opaque terminal result of the complete Wi-Fi TXDC/PWDET child.
@@ -312,7 +330,7 @@ pub struct PhyCalibrationTrackingTransition {
     transmit_updated: bool,
     dcode: Option<crate::analog::dcode::PhyDcodeOutcome>,
     rx_gain: Option<crate::rx::gain::PhyRxGainInitOutcome>,
-    channel: Option<crate::channel::PhyChipChannelOutcome>,
+    channel: Option<ChannelRestored>,
     tx_dc_pwdet: Option<crate::tx::dc_power_detector::PhyTxDcPwdetOutcome>,
     failure: Option<PhyCalibrationTrackingFailure>,
     /// The branch whose grant-protect bracket is open or last opened: the
@@ -508,10 +526,10 @@ impl PhyCalibrationTrackingTransition {
                 PhyCalibrationTrackingCompletion::ChipChannelRestored(completion),
             ) => match completion.result {
                 Ok(outcome)
-                    if outcome.channel == self.parameters.current_channel
-                        && outcome.cbw == self.parameters.channel_bandwidth =>
+                    if outcome.tuned.channel == self.parameters.current_channel
+                        && outcome.tuned.cbw == self.parameters.channel_bandwidth =>
                 {
-                    self.parameters.current_temperature = outcome.temperature.temperature;
+                    self.parameters.current_temperature = outcome.temperature;
                     self.channel = Some(outcome);
                     Step::CommonEnableMac
                 }
@@ -696,13 +714,29 @@ impl PhyCalibrationTrackingTransition {
         PhyCalibrationRxGainTransition::lower(self.action(), parameters)
     }
 
-    /// Lower the selected common channel restore into complete asynchronous
-    /// channel, temperature, PHY-I2C, TX-gain and cleanup hardware ownership.
-    pub fn begin_channel_restore(
+    /// The selected common channel restore's request (the state's channel
+    /// and bandwidth) and the depth of forced TX/RX it runs inside: the
+    /// common branch holds the outermost pair, so the restore's pairs are
+    /// nested in it.
+    pub(crate) const fn channel_restore_request(
         &self,
-        parameters: crate::channel::PhyChipChannelParameters,
-    ) -> Result<PhyCalibrationChannelTransition, PhyCalibrationTrackingChildError> {
-        PhyCalibrationChannelTransition::lower(self.action(), parameters)
+    ) -> Result<
+        (
+            crate::channel::ChannelRequest,
+            crate::analog::pbus::PhyForceTxRxDepth,
+        ),
+        PhyCalibrationTrackingChildError,
+    > {
+        match self.action() {
+            PhyCalibrationTrackingAction::RestoreChipChannel { channel, cbw } => Ok((
+                crate::channel::ChannelRequest {
+                    channel_or_frequency: channel,
+                    cbw,
+                },
+                crate::analog::pbus::PhyForceTxRxDepth::OUTERMOST.nested(),
+            )),
+            _ => Err(PhyCalibrationTrackingChildError::UnsupportedAction),
+        }
     }
 
     /// The Wi-Fi form of the complete `phy_txdc_cal_pwdet_init` hardware
@@ -804,12 +838,6 @@ pub struct PhyCalibrationRxGainTransition {
     parameters: crate::rx::gain::PhyRxGainInitParameters,
 }
 
-/// Non-cloneable calibration-child owner for complete channel restoration.
-#[derive(Debug, Eq, PartialEq)]
-pub struct PhyCalibrationChannelTransition {
-    child: crate::channel::PhyChipChannelTransition,
-}
-
 /// Non-cloneable calibration-child owner for one whole Wi-Fi TX DC through
 /// the power detector.
 #[derive(Debug, Eq, PartialEq)]
@@ -893,68 +921,6 @@ impl PhyCalibrationTxDcPwdetTransition {
         PhyCalibrationTrackingCompletion::TxDcPwdetCalibrated(PhyCalibrationTxDcPwdetCompletion {
             result,
         })
-    }
-}
-
-impl PhyCalibrationChannelTransition {
-    pub(crate) const fn is_terminal(&self) -> bool {
-        self.child.is_terminal()
-    }
-
-    fn lower(
-        parent_action: PhyCalibrationTrackingAction,
-        parameters: crate::channel::PhyChipChannelParameters,
-    ) -> Result<Self, PhyCalibrationTrackingChildError> {
-        let PhyCalibrationTrackingAction::RestoreChipChannel { channel, cbw } = parent_action
-        else {
-            return Err(PhyCalibrationTrackingChildError::UnsupportedAction);
-        };
-        // The common parent holds the outermost force-TX/RX level.
-        Ok(Self {
-            child: crate::channel::PhyChipChannelTransition::at_depth(
-                crate::channel::PhyChipChannelRequest {
-                    channel_or_frequency: channel,
-                    cbw,
-                    parameters,
-                },
-                crate::analog::pbus::PhyForceTxRxDepth::OUTERMOST.nested(),
-            ),
-        })
-    }
-
-    pub const fn action(&self) -> crate::channel::PhyChipChannelAction {
-        self.child.action()
-    }
-
-    pub fn advance(
-        &mut self,
-        completion: crate::channel::PhyChipChannelCompletion,
-    ) -> Result<(), crate::channel::PhyChipChannelTransitionError> {
-        self.child.advance(completion)
-    }
-
-    pub fn lower_external(
-        &self,
-    ) -> Result<
-        crate::channel::PhyChipChannelExternalBinding,
-        crate::channel::PhyChipChannelExternalBindingError,
-    > {
-        crate::channel::PhyChipChannelExternalBinding::lower(self.action())
-    }
-
-    #[expect(
-        clippy::result_large_err,
-        reason = "the pending variant must return the allocation-free complete channel owner"
-    )]
-    pub fn commit(self) -> Result<PhyCalibrationTrackingCompletion, Self> {
-        let result = match self.child.action() {
-            crate::channel::PhyChipChannelAction::Complete(outcome) => Ok(outcome),
-            crate::channel::PhyChipChannelAction::Failed(failure) => Err(failure),
-            _ => return Err(self),
-        };
-        Ok(PhyCalibrationTrackingCompletion::ChipChannelRestored(
-            PhyCalibrationChannelCompletion { result },
-        ))
     }
 }
 

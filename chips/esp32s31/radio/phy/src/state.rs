@@ -12,10 +12,7 @@ use crate::{
     analog::temperature::PhyTemperatureOutcome,
     calibration::baseband::PhyRxGainMemoryParameters,
     calibration::bluetooth::PhyBluetoothTxGainInitTransition,
-    channel::{
-        PhyChipChannelOutcome, PhyChipChannelParameters, PhyWifiTxGainImage, PhyWifiTxGainRequest,
-        calculate_wifi_tx_gain,
-    },
+    channel::{PhyWifiTxGainImage, Tuned},
     rx::gain::PhyRxGainInitParameters,
     rx::gain_calibration::{PhyRxGainDcParameters, PhyRxGainTables},
     rx::iq::PhyRxIqInitParameters,
@@ -169,9 +166,6 @@ struct WifiPhyState {
     // Current archive's independent additive gain input. Its initial value is
     // zero; no full-calibration producer or physical unit is established yet.
     tracking_gain_base: u8,
-    dot11p_enabled: u8,
-    dot11p_configuration: u8,
-    current_level: u8,
     tx_i2c_tracking_band: PhyWifiI2cTrackingBand,
     /// The registration's saturation check: written by it, `Clear` from
     /// the profile step on; read by RX gain and the tracking's RX gain.
@@ -182,7 +176,6 @@ struct WifiPhyState {
     /// IQ, read by RX gain's memory and the snapshot.
     rx_iq_coefficient: u16,
     current_channel: u16,
-    channel_initialized: bool,
     channel_bandwidth: u8,
     /// RX gain's place: written whole by the registration's RX gain,
     /// cleared at its profile step; the tracking replaces it whole.
@@ -253,12 +246,6 @@ pub struct PhyWifiCalibration {
     pub shared_index_dc: [[u16; 2]; 11],
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct PhyDot11pConfiguration {
-    pub enabled: u8,
-    pub configuration: u8,
-}
-
 /// The calibration tracking's thermal threshold, in PHY sensor units.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum CalibrationThreshold {
@@ -314,15 +301,11 @@ impl PhyState {
             },
             wifi: WifiPhyState {
                 tracking_gain_base: wifi_tracking_gain_base,
-                dot11p_enabled: 0,
-                dot11p_configuration: 0,
-                current_level: 0,
                 tx_i2c_tracking_band: PhyWifiI2cTrackingBand::Nominal,
                 rx_saturation: crate::rx::saturation::RxSaturation::Clear,
                 tx: TxResults::UNMEASURED,
                 rx_iq_coefficient: 0,
                 current_channel: 0,
-                channel_initialized: false,
                 channel_bandwidth: 0,
                 rx_gain_tables: PhyRxGainTables::CLEARED,
             },
@@ -367,55 +350,16 @@ impl PhyState {
         self.wifi.tx_i2c_tracking_band = outcome.band;
     }
 
-    /// Owned 802.11p configuration. Channel selection has no 802.11p step:
-    /// complete `phy_chip_set_chan` passes these bytes to `phy_11p_set`,
-    /// whose body only writes them back to the same `phy_param` bytes.
-    #[cfg(test)]
-    pub fn set_dot11p_configuration(&mut self, enabled: u8, configuration: u8) {
-        self.wifi.dot11p_enabled = enabled;
-        self.wifi.dot11p_configuration = configuration;
-    }
-
-    pub const fn dot11p_configuration(&self) -> PhyDot11pConfiguration {
-        PhyDot11pConfiguration {
-            enabled: self.wifi.dot11p_enabled,
-            configuration: self.wifi.dot11p_configuration,
-        }
-    }
-
-    #[cfg(test)]
-    pub fn set_current_level(&mut self, value: u8) {
-        self.wifi.current_level = value;
-    }
-
-    pub const fn current_level(&self) -> u8 {
-        self.wifi.current_level
-    }
-
-    const fn packed_seed(rows: &[[u16; 4]; 3]) -> [u32; 6] {
-        let mut seed = [0; 6];
-        let mut index = 0;
-        while index != seed.len() {
-            let first = rows[index / 2][(index % 2) * 2];
-            let second = rows[index / 2][(index % 2) * 2 + 1];
-            seed[index] = first as u32 | ((second as u32) << 16);
-            index += 1;
-        }
-        seed
-    }
-
     pub(crate) fn tracking_gain_generator(
         &self,
         channel: u16,
         gain_base: i8,
     ) -> crate::tx::gain::Generator {
-        let parameters = self.channel_parameters();
-        crate::channel::begin_wifi_tx_gain(PhyWifiTxGainRequest {
+        crate::channel::begin_wifi_tx_gain(crate::channel::wifi_tx_gain_request(
+            &self.wifi.tx,
             channel,
-            calibration_curve: parameters.tx_gain_curve,
-            correction: parameters.tx_gain_correction,
-            base_and_delta: gain_base,
-        })
+            gain_base,
+        ))
     }
 
     pub(crate) const fn tracking_gain_seed(&self, gain_64: u16) -> Option<([u16; 4], u16)> {
@@ -615,7 +559,7 @@ impl PhyState {
             (true, Some(dcode), Some(rx_gain), Some(channel)) => {
                 // The channel child refreshes the temperature before the
                 // vendor stores the common tracking reference.
-                if channel.temperature.temperature != outcome.common_reference_temperature {
+                if channel.temperature != outcome.common_reference_temperature {
                     return;
                 }
                 Some((dcode, rx_gain, channel))
@@ -637,7 +581,8 @@ impl PhyState {
             // branch's, so only that one is written. Its outcome is the
             // tables' DC quality, which nothing here reads.
             let _ = rx_gain;
-            self.apply_channel_outcome(channel);
+            // The channel's program wrote the temperature it read.
+            self.apply_tuned(channel.tuned);
             self.common
                 .references
                 .commit_common(outcome.common_reference_temperature);
@@ -705,36 +650,23 @@ impl PhyState {
         self.wifi.rx_iq_coefficient = coefficient;
     }
 
-    const fn wifi_seed(&self) -> [u32; 6] {
-        Self::packed_seed(&self.wifi.tx.dc().power_detector_rows())
+    /// Channel 14's mic option, which the profile refuses.
+    pub(crate) const fn channel_14_mic_enabled(&self) -> bool {
+        self.config.channel_14_mic_enabled
     }
 
-    pub const fn channel_parameters(&self) -> PhyChipChannelParameters {
-        PhyChipChannelParameters {
-            frequency_offset: 0,
-            channel_14_mic_enabled: self.config.channel_14_mic_enabled,
-            tx_gain_seed: self.wifi_seed(),
-            tx_gain_config: self.wifi.tx.iq().coefficient[0],
-            tx_gain_curve: [
-                self.wifi.tx.power().power_curve[0] as u8,
-                self.wifi.tx.power().power_curve[1] as u8,
-                self.wifi.tx.power().power_curve[2] as u8,
-                self.wifi.tx.power().point_corrections[0] as u8,
-                self.wifi.tx.power().point_corrections[1] as u8,
-                self.wifi.tx.power().point_corrections[2] as u8,
-            ],
-            tx_gain_correction: self.wifi.tx.power().power_adjustment,
-            tx_gain_base: self.wifi.tracking_gain_base,
-            tx_capacitance: self.wifi.tx.capacitance().capacitance,
-        }
+    /// The Wi-Fi gain base the channel's TX gain is computed at, as the
+    /// signed byte the vendor reads.
+    pub(crate) const fn wifi_tx_gain_base(&self) -> i8 {
+        self.wifi.tracking_gain_base as i8
     }
 
-    /// Channel selected by the completed typed channel transition.
+    /// Channel the last channel tuned.
     pub const fn current_wifi_channel(&self) -> u16 {
         self.wifi.current_channel
     }
 
-    /// Channel-width image last committed by the typed channel transition.
+    /// Channel-width image the last channel tuned.
     pub const fn current_wifi_channel_bandwidth(&self) -> u8 {
         self.wifi.channel_bandwidth
     }
@@ -745,16 +677,7 @@ impl PhyState {
         channel: u16,
         gain_base: i8,
     ) -> PhyWifiTxGainImage {
-        let parameters = self.channel_parameters();
-        let mut image = calculate_wifi_tx_gain(PhyWifiTxGainRequest {
-            channel,
-            calibration_curve: parameters.tx_gain_curve,
-            correction: parameters.tx_gain_correction,
-            base_and_delta: gain_base,
-        });
-        image.seed = parameters.tx_gain_seed;
-        image.config = parameters.tx_gain_config;
-        image
+        crate::channel::wifi_tx_gain_image(&self.wifi.tx, channel, gain_base)
     }
 
     /// Regenerate the Wi-Fi calibration gain bank from a just-completed
@@ -769,15 +692,14 @@ impl PhyState {
         tx_dc_pwdet: PhyTxDcPwdetOutcome,
     ) -> PhyWifiTxGainImage {
         let mut image = self.wifi_tracking_gain_image(channel, self.wifi.tracking_gain_base as i8);
-        image.seed = Self::packed_seed(&tx_dc_pwdet.dco);
+        image.seed = crate::channel::packed_seed(&tx_dc_pwdet.dco);
         image
     }
 
-    pub fn apply_channel_outcome(&mut self, outcome: PhyChipChannelOutcome) {
-        self.wifi.current_channel = outcome.channel;
-        self.wifi.channel_initialized = outcome.init_complete;
-        self.wifi.channel_bandwidth = outcome.cbw;
-        self.apply_temperature_outcome(outcome.temperature);
+    /// The channel a channel tuned: its number and its bandwidth image.
+    pub(crate) const fn apply_tuned(&mut self, tuned: Tuned) {
+        self.wifi.current_channel = tuned.channel;
+        self.wifi.channel_bandwidth = tuned.cbw;
     }
 
     /// The saturation check's verdict: any saturated sample is a

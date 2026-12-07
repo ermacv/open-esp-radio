@@ -296,7 +296,7 @@ the settle counter the caller gives beside its timer (`executor::wait::PhyTimer`
 on the chip, the HAL's `CycleCounter` at the CPU rate the runtime handover adopted.
 A timer made with `PhyTimer::counted` tells its tally (`executor::wait::WaitTally`)
 of every wait as it ends, by kind (`Waited`: a spun or a timed settle, a
-completion or bus-busy wait, a step engine's retry, a cooperative yield),
+completion or bus-busy wait, a cooperative yield),
 with the microseconds asked and taken; `PhyTimer::new`'s tally counts nothing
 and reads no clock for it.
 The transmit leaves are plain procedures in the same form, called whole by
@@ -375,11 +375,28 @@ code in the record, and nothing is sampled or written. The final temperature chi
 close's observation and the registration's reads call it.
 
 The [`executor::step`](src/executor/step.rs) transport driver runs the
-remaining tracking atoms with cooperative batching. At `Runnable`, the driver continues while CPU admission allows; otherwise it
-self-wakes and returns `Pending` without a timer. A future `WaitAt` constructs
-and polls the timer; an already reached `WaitAt` still yields once before
-another hardware step. The gap between RMW commands has no command in
-flight; its first busy-at-start attempt establishes that phase's bound.
+remaining tracking atoms (the RFPLL's capacitor tracking and the TX power
+tracking's gain) with cooperative batching. At `Runnable`, the driver
+continues while CPU admission allows; otherwise it self-wakes and returns
+`Pending`. It holds no timer: no atom it runs waits on one. The gap between
+RMW commands has no command in flight; its first busy-at-start attempt
+establishes that phase's bound.
+
+The channel ([`target_port::channel`](src/target_port/channel.rs),
+`phy_chip_set_chan`) is one program, called whole by the registration's
+baseband, `select_channel`, `switch_channel` and the calibration
+tracking's restore, each at the depth of forced TX/RX it holds. Three
+scopes hold its levels (`scope::within_waiting`): the AGC off (its
+take-down the DC memory's clear and the AGC's enable), inside it the
+forced TX/RX its depth selects, inside that the BBPLL calibration. The
+vendor runs the same take-downs on success and on failure, so both traces
+are the vendor's. It reads the TX chain's places by reference, writes the
+temperature it reads and the channel it tunes into the state, and answers
+`Tuned` (the channel and its bandwidth). Its frequency step is
+`set_table_frequency`; its two TX-capacitance transactions wait on the
+timer. Its longest stretch between two timer waits, at its bounds, is
+10 212 µs of settles and samples (`LONGEST_STRETCH`, the frequency's ready
+samples nearly all of it), said at its site with what it holds off.
 
 Wi-Fi temperature-band tracking (T3) is a plain function: its two field
 writes run in order, each one whole analog-bus transaction

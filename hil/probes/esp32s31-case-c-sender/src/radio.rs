@@ -26,8 +26,8 @@ use oer_chips_esp32s31_hal::{
 };
 use oer_chips_esp32s31_platform_board as board;
 use oer_chips_esp32s31_radio_phy::{
-    NoopPhyTargetObserver, PhyChipChannelOutcome, PhyState, PhyTargetObserver,
-    PhyTemperatureOutcome, PhyTxTargetPowerProfile, RomShortDelay, enable_wifi_rx,
+    NoopPhyTargetObserver, PhyState, PhyTargetObserver, PhyTemperatureOutcome,
+    PhyTxTargetPowerProfile, RomShortDelay, enable_wifi_rx,
     executor::wait::{Polled, WaitTally, Waited},
     owner::{ChipPhy, PhyStateRight, Tracking, tracking_due},
     record::{PhyRecord, Transaction, WaitSite},
@@ -99,7 +99,6 @@ impl WaitTally for WaitBook {
             Waited::SettleTimed => &mut waits.settle_timed,
             Waited::Completion => &mut waits.completion,
             Waited::BusBusy => &mut waits.bus_busy,
-            Waited::EngineRetry => &mut waits.engine_retry,
             Waited::Yield => &mut waits.yields,
         };
         wait.count = wait.count.saturating_add(1);
@@ -155,9 +154,6 @@ impl FirstDac {
 impl PhyTargetObserver for &FirstDac {
     fn temperature_completed(&mut self, outcome: PhyTemperatureOutcome) {
         self.seen(outcome.found_dac);
-    }
-    fn channel_completed(&mut self, outcome: PhyChipChannelOutcome, _operations: u32) {
-        self.seen(outcome.temperature.found_dac);
     }
 }
 
@@ -232,6 +228,7 @@ const fn site_of(site: WaitSite) -> service::WaitSite {
         WaitSite::BasebandTemperatureSecond => S::BasebandTemperatureSecond,
         WaitSite::RegistrationTemperature => S::RegistrationTemperature,
         WaitSite::ChannelTemperature => S::ChannelTemperature,
+        WaitSite::ChannelFrequency => S::ChannelFrequency,
         WaitSite::TrackingTemperature => S::TrackingTemperature,
         WaitSite::TxIqTemperature => S::TxIqTemperature,
         WaitSite::CloseTemperature => S::CloseTemperature,
@@ -381,26 +378,22 @@ pub(crate) async fn register<'a, 't>(
 pub(crate) async fn track_if_due<'a, 't>(
     open: RfOpen<'a, 't>,
     timer: &CooperativeTimer<'_>,
-    platform: &mut (),
     dac: &FirstDac,
 ) -> Result<RfOpen<'a, 't>, Failure> {
     if let Tracking::NotBefore(_) = tracking_due(open.state(), timer.now()) {
         return Ok(open);
     }
-    track(open, platform, dac).await
+    track(open, dac).await
 }
 
 /// The PHY's tracking pass, observed by `observer`.
 pub(crate) async fn track<'a, 't>(
     open: RfOpen<'a, 't>,
-    platform: &mut (),
     observer: impl PhyTargetObserver,
 ) -> Result<RfOpen<'a, 't>, Failure> {
-    apart!(oer_chips_esp32s31_radio_phy::track(
-        open, platform, observer
-    ))
-    .map(|(open, _outcome)| open)
-    .map_err(|_| (phase::MAINTAIN, 0))
+    apart!(oer_chips_esp32s31_radio_phy::track(open, observer))
+        .map(|(open, _outcome)| open)
+        .map_err(|_| (phase::MAINTAIN, 0))
 }
 
 /// The channel's selection, by its primary number (20 MHz), over the
@@ -538,7 +531,6 @@ pub(crate) trait BringUpObserver {
         &mut self,
         open: RfOpen<'a, 't>,
         timer: &CooperativeTimer<'_>,
-        platform: &mut (),
     ) -> Result<RfOpen<'a, 't>, Failure>;
 }
 
@@ -555,7 +547,6 @@ impl BringUpObserver for Unobserved {
         &mut self,
         open: RfOpen<'a, 't>,
         _timer: &CooperativeTimer<'_>,
-        _platform: &mut (),
     ) -> Result<RfOpen<'a, 't>, Failure> {
         Ok(open)
     }
@@ -603,12 +594,12 @@ pub(crate) async fn bring_up<'a, 't, O: BringUpObserver>(
         crate::pair::power_words(observed, platform)
     };
     let dac = FirstDac::default();
-    let mut open = track_if_due(open, timer, platform, &dac).await?;
+    let mut open = track_if_due(open, timer, &dac).await?;
     enable_wifi_rx(&mut open);
     let channel =
         Ghz2_4Channel::new(CHANNEL, ChannelWidth::Mhz20).map_err(|_| (phase::CHANNEL, 0))?;
     let (open, channel_micros) = apart!(tune(open, &mut clocked, platform, channel, timer, &dac))?;
-    let mut open = apart!(observer.tuned(open, timer, platform))?;
+    let mut open = apart!(observer.tuned(open, timer))?;
     let ceiling = Country::new(*b"DE")
         .ok()
         .and_then(RegulatoryDomain::of)

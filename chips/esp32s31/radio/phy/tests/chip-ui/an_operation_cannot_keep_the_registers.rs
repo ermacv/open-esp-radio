@@ -9,8 +9,7 @@ where
         + WaitTally,
 {
     let _ = open.radio();
-    let mut platform = ();
-    let pass = oer_chips_esp32s31_radio_phy::track(open, &mut platform, NoopPhyTargetObserver);
+    let pass = oer_chips_esp32s31_radio_phy::track(open, NoopPhyTargetObserver);
     #[cfg(ui_reject)]
     open.radio().enable_wifi_rx(); // ui-error: E0382
     drop(pass);

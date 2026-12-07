@@ -1,7 +1,6 @@
 use super::*;
 use crate::serial::PhyI2cError;
 use oer_portable_clock::Timer;
-mod channel_gain;
 mod power;
 mod wifi_i2c;
 pub(crate) struct TestDelay;
@@ -14,11 +13,8 @@ impl crate::executor::wait::PhyShortDelay for TestDelay {
     }
 }
 
+use crate::calibration::cold::{PhyColdI2cAction, PhyColdI2cObservation, PhyColdI2cTransaction};
 use crate::executor::test_clock::VirtualClock;
-use crate::{
-    calibration::cold::{PhyColdI2cAction, PhyColdI2cObservation, PhyColdI2cTransaction},
-    channel::{PhyChipChannelCompletion, PhyChipChannelExternalBinding},
-};
 use oer_portable_clock::Clock;
 use oer_portable_time::Duration;
 use std::{
@@ -58,9 +54,6 @@ pub(crate) struct Io {
     power_failure: Option<usize>,
     power_gain_entries: Vec<oer_chips_esp32s31_hal::types::PhyGainMemoryEntry>,
     power_gain_failure: Option<usize>,
-    channel_base_reads: usize,
-    /// The answer of the channel's one direct command.
-    channel_answer: Option<PhyChipChannelCompletion>,
     byte: u8,
     busy: Rc<Cell<bool>>,
     pub(crate) atoms: Rc<Cell<usize>>,
@@ -228,10 +221,6 @@ impl Io {
         }
         .map_err(|_| Failure::Binding)
     }
-    pub(super) fn channel_direct(&mut self) -> Result<PhyChipChannelCompletion, Failure> {
-        self.atom();
-        self.channel_answer.take().ok_or(Failure::Binding)
-    }
 }
 impl Registers for Io {
     fn advance<
@@ -243,9 +232,8 @@ impl Registers for Io {
         &mut self,
         job: &mut Job<'_>,
         clock: &C,
-        now: Instant,
     ) -> Step {
-        job.advance_one::<D, _>(super::io::Io::Test(self), clock, now)
+        job.advance_one::<D, _>(super::io::Io::Test(self), clock)
     }
     fn advance_power<
         D: crate::executor::wait::PhyShortDelay,
@@ -275,80 +263,6 @@ fn context() -> (Waker, Arc<WakeCount>) {
     let wakes = Arc::new(WakeCount(std::sync::atomic::AtomicUsize::new(0)));
     (Waker::from(wakes.clone()), wakes)
 }
-/// A channel job of one direct command, which the fixture answers with
-/// `answer`.
-fn direct(io: &mut Io, answer: PhyChipChannelCompletion) -> Option<PhyChipChannelExternalBinding> {
-    io.channel_answer = Some(answer);
-    Some(PhyChipChannelExternalBinding::Temperature)
-}
-
-const NOT_READY: PhyChipChannelCompletion =
-    PhyChipChannelCompletion::FrequencyReadyObserved { ready: false };
-const READY: PhyChipChannelCompletion =
-    PhyChipChannelCompletion::FrequencyReadyObserved { ready: true };
-
-#[test]
-fn an_immediately_ready_async_timer_is_not_polled_after_completion() {
-    struct AsyncTimer(VirtualClock<1>);
-    impl crate::executor::wait::WaitTally for AsyncTimer {
-        const COUNTS: bool = false;
-        fn waited(&self, _kind: crate::executor::wait::Waited, _asked: u64, _taken: u64) {}
-        fn polled(
-            &self,
-            _kind: crate::executor::wait::Polled,
-            _reads: u32,
-            _ready: bool,
-            _taken: u64,
-        ) {
-        }
-    }
-    impl oer_portable_settle::SettleCounter for AsyncTimer {
-        fn cycles(&self, limit: oer_portable_settle::SettleLimit) -> u32 {
-            limit.micros()
-        }
-        fn sample(&self) -> u32 {
-            crate::executor::test_clock::sample_at(oer_portable_clock::Clock::now(self))
-        }
-    }
-    impl Clock for AsyncTimer {
-        fn now(&self) -> Instant {
-            self.0.now()
-        }
-    }
-    impl oer_portable_cooperate::CooperativeTimer for AsyncTimer {
-        fn should_yield(&self) -> bool {
-            true
-        }
-    }
-    impl Timer for AsyncTimer {
-        async fn wait_until(&self, at: Instant) {
-            self.0.wait_until(at).await;
-        }
-    }
-    let clock = AsyncTimer(VirtualClock::<1>::new());
-    let mut io = Io::default();
-    let atoms = io.atoms.clone();
-    let mut binding = direct(&mut io, NOT_READY);
-    let mut completion = None;
-    let mut job = Job::channel(&mut binding, &mut completion, clock.now()).expect("clock fits");
-    let (waker, _) = context();
-    let mut cx = Context::from_waker(&waker);
-    {
-        let mut future = core::pin::pin!(drive::<TestDelay, _, _>(
-            &mut job, &mut io, &clock, None, None
-        ));
-        assert!(future.as_mut().poll(&mut cx).is_pending());
-        assert_eq!(atoms.get(), 1);
-        clock
-            .0
-            .advance(Duration::from_micros(1))
-            .expect("time fits");
-        assert_eq!(future.as_mut().poll(&mut cx), Poll::Ready(Ok(())));
-        assert_eq!(atoms.get(), 1);
-    }
-    assert_eq!(completion, Some(NOT_READY));
-}
-
 /// A tally that keeps every wait it is told of.
 #[derive(Default)]
 struct Kept(core::cell::RefCell<std::vec::Vec<(crate::executor::wait::Waited, u64, u64)>>);
@@ -365,117 +279,31 @@ impl crate::executor::wait::WaitTally for Kept {
 #[test]
 fn a_counting_timer_is_told_of_each_yield_and_its_time() {
     use crate::executor::wait::Waited;
-    let clock = VirtualClock::<1>::new();
-    let kept = Kept::default();
+    let clock = Rc::new(VirtualClock::<1>::new());
     clock.set_ready_peers(true);
-    let timer = crate::executor::wait::PhyTimer::counted(&clock, &clock, &kept);
-    let mut io = Io::default();
-    let mut binding = direct(&mut io, READY);
-    let mut completion = None;
-    let mut job = Job::channel(&mut binding, &mut completion, clock.now()).expect("clock fits");
-    let (waker, _) = context();
-    let mut cx = Context::from_waker(&waker);
-    let mut future = core::pin::pin!(drive::<TestDelay, _, _>(
-        &mut job, &mut io, &timer, None, None
-    ));
-    assert!(future.as_mut().poll(&mut cx).is_pending());
-    clock.advance(Duration::from_micros(3)).expect("time fits");
-    assert!(future.as_mut().poll(&mut cx).is_ready());
-    assert_eq!(*kept.0.borrow(), [(Waited::Yield, 0, 3)]);
-}
-
-#[test]
-fn a_counting_timer_is_told_of_each_retry_with_what_it_asked_and_took() {
-    use crate::executor::wait::Waited;
-    let clock = VirtualClock::<1>::new();
-    clock.set_ready_peers(false);
     let kept = Kept::default();
-    let timer = crate::executor::wait::PhyTimer::counted(&clock, &clock, &kept);
-    let mut io = Io::default();
-    let mut binding = direct(&mut io, NOT_READY);
-    let mut completion = None;
-    let mut job = Job::channel(&mut binding, &mut completion, clock.now()).expect("clock fits");
+    let timer = crate::executor::wait::PhyTimer::counted(clock.as_ref(), clock.as_ref(), &kept);
+    let mut io = Io {
+        rfpll_clock: Some(clock.clone()),
+        rfpll_command_micros: 10,
+        rfpll_initial: 100,
+        ..Io::default()
+    };
+    let mut search = crate::tracking::rfpll::search::Search::new();
+    let mut job = Job::rfpll(rfpll::Cursor::Search(&mut search), clock.now()).expect("clock fits");
     let (waker, _) = context();
     let mut cx = Context::from_waker(&waker);
     let mut future = core::pin::pin!(drive::<TestDelay, _, _>(
         &mut job, &mut io, &timer, None, None
     ));
     assert!(future.as_mut().poll(&mut cx).is_pending());
-    let asked = kept.0.borrow().len();
-    clock.advance(Duration::from_micros(7)).expect("time fits");
-    assert!(future.as_mut().poll(&mut cx).is_ready());
-    assert_eq!(asked, 0, "a wait is counted when it ends");
-    assert_eq!(*kept.0.borrow(), [(Waited::EngineRetry, 1, 7)]);
-}
-
-#[test]
-fn runnable_yields_without_constructing_or_polling_a_timer() {
-    struct Probe<'a> {
-        clock: &'a VirtualClock<1>,
-        constructed: Cell<u32>,
-        polled: Cell<u32>,
-    }
-    impl crate::executor::wait::WaitTally for Probe<'_> {
-        const COUNTS: bool = false;
-        fn waited(&self, _kind: crate::executor::wait::Waited, _asked: u64, _taken: u64) {}
-        fn polled(
-            &self,
-            _kind: crate::executor::wait::Polled,
-            _reads: u32,
-            _ready: bool,
-            _taken: u64,
-        ) {
-        }
-    }
-    impl oer_portable_settle::SettleCounter for Probe<'_> {
-        fn cycles(&self, limit: oer_portable_settle::SettleLimit) -> u32 {
-            limit.micros()
-        }
-        fn sample(&self) -> u32 {
-            crate::executor::test_clock::sample_at(oer_portable_clock::Clock::now(self))
-        }
-    }
-    impl Clock for Probe<'_> {
-        fn now(&self) -> Instant {
-            self.clock.now()
-        }
-    }
-    impl oer_portable_cooperate::CooperativeTimer for Probe<'_> {
-        fn should_yield(&self) -> bool {
-            true
-        }
-    }
-    impl Timer for Probe<'_> {
-        fn wait_until(&self, _: Instant) -> impl Future<Output = ()> {
-            self.constructed.set(self.constructed.get() + 1);
-            core::future::poll_fn(|_| {
-                self.polled.set(self.polled.get() + 1);
-                Poll::Ready(())
-            })
-        }
-    }
-    let clock = VirtualClock::<1>::new();
-    let timer = Probe {
-        clock: &clock,
-        constructed: Cell::new(0),
-        polled: Cell::new(0),
-    };
-    let mut io = Io::default();
-    let mut binding = direct(&mut io, READY);
-    let mut completion = None;
-    let mut job = Job::channel(&mut binding, &mut completion, clock.now()).expect("clock fits");
-    let (waker, wakes) = context();
-    let mut cx = Context::from_waker(&waker);
-    {
-        let mut future = core::pin::pin!(drive::<TestDelay, _, _>(
-            &mut job, &mut io, &timer, None, None
-        ));
-        assert!(future.as_mut().poll(&mut cx).is_pending());
-        clock.advance(Duration::from_micros(3)).expect("time fits");
-        assert_eq!(future.as_mut().poll(&mut cx), Poll::Ready(Ok(())));
-    }
-    assert_eq!((timer.constructed.get(), timer.polled.get()), (0, 0));
-    assert_eq!(wakes.0.load(std::sync::atomic::Ordering::Relaxed), 1);
+    assert!(
+        kept.0.borrow().is_empty(),
+        "a yield is counted when it ends"
+    );
+    clock.advance(Duration::from_micros(3)).expect("time fits");
+    assert!(future.as_mut().poll(&mut cx).is_pending());
+    assert_eq!(kept.0.borrow().first(), Some(&(Waited::Yield, 0, 3)));
 }
 
 #[test]
@@ -544,7 +372,7 @@ fn rfpll_preserves_signed_search_and_all_memory_effects_at_bounded_checkpoints()
                 loop {
                     let before = io.rfpll_actions.len();
                     let bus_before = io.actions.len();
-                    let result = io.advance::<TestDelay, _>(&mut job, &clock, clock.now());
+                    let result = io.advance::<TestDelay, _>(&mut job, &clock);
                     let actions = &io.rfpll_actions[before..];
                     if result == Step::Complete {
                         assert!(actions.is_empty());
@@ -656,7 +484,7 @@ fn rfpll_status_waits_from_the_completed_write_and_only_settles_the_remainder() 
         // Two initial reads, two enable RMW commands and three cap writes.
         for _ in 0..7 {
             assert_eq!(
-                io.advance::<TestDelay, _>(&mut job, &*clock, clock.now()),
+                io.advance::<TestDelay, _>(&mut job, &*clock),
                 Step::Runnable
             );
         }
@@ -677,7 +505,7 @@ fn rfpll_status_waits_from_the_completed_write_and_only_settles_the_remainder() 
         );
         clock.advance(Duration::from_micros(gap)).expect("gap fits");
         assert_eq!(
-            io.advance::<TestDelay, _>(&mut job, &*clock, clock.now()),
+            io.advance::<TestDelay, _>(&mut job, &*clock),
             Step::Runnable
         );
         let remainder = 5_u64.saturating_sub(gap);
@@ -712,10 +540,7 @@ fn rfpll_settle_deadline_overflow_cannot_read_status() {
         let mut job = Job::rfpll(rfpll::Cursor::Search(&mut search), clock.now())
             .expect("initial deadline fits");
         for _ in 0..6 {
-            assert_eq!(
-                io.advance::<TestDelay, _>(&mut job, &clock, clock.now()),
-                Step::Runnable
-            );
+            assert_eq!(io.advance::<TestDelay, _>(&mut job, &clock), Step::Runnable);
         }
         clock
             .advance(Duration::from_micros(
@@ -723,7 +548,7 @@ fn rfpll_settle_deadline_overflow_cannot_read_status() {
             ))
             .expect("time fits");
         assert_eq!(
-            io.advance::<TestDelay, _>(&mut job, &clock, clock.now()),
+            io.advance::<TestDelay, _>(&mut job, &clock),
             Step::Failure(Failure::DeadlineOverflow)
         );
     }
@@ -747,10 +572,7 @@ fn rfpll_rmw_keeps_the_captured_byte_and_model_owner_across_the_checkpoint() {
         let mut job =
             Job::rfpll(rfpll::Cursor::Search(&mut search), clock.now()).expect("deadline fits");
         for _ in 0..3 {
-            assert_eq!(
-                io.advance::<TestDelay, _>(&mut job, &clock, clock.now()),
-                Step::Runnable
-            );
+            assert_eq!(io.advance::<TestDelay, _>(&mut job, &clock), Step::Runnable);
         }
         // Only the initial read has completed at the pure model boundary.
         assert_eq!(
@@ -762,10 +584,7 @@ fn rfpll_rmw_keeps_the_captured_byte_and_model_owner_across_the_checkpoint() {
                 .insert_truncated(0xa5, 1);
         io.byte = 0;
         let before = io.actions.len();
-        assert_eq!(
-            io.advance::<TestDelay, _>(&mut job, &clock, clock.now()),
-            Step::Runnable
-        );
+        assert_eq!(io.advance::<TestDelay, _>(&mut job, &clock), Step::Runnable);
         assert!(
             matches!(io.actions[before..], [PhyColdI2cAction::StartWrite { value, .. }, PhyColdI2cAction::AwaitWriteCompletionEdge { .. }] if value == captured)
         );
@@ -774,10 +593,7 @@ fn rfpll_rmw_keeps_the_captured_byte_and_model_owner_across_the_checkpoint() {
             Some(&Action::Search(search::Action::EnableSearch))
         );
         for _ in 0..2 {
-            assert_eq!(
-                io.advance::<TestDelay, _>(&mut job, &clock, clock.now()),
-                Step::Runnable
-            );
+            assert_eq!(io.advance::<TestDelay, _>(&mut job, &clock), Step::Runnable);
         }
         // Cancel after the high-bit read: no CapWritten, settle or status.
     }
@@ -824,7 +640,7 @@ fn rfpll_busy_command_times_out_without_consuming_a_partial_helper() {
         let mut job =
             Job::rfpll(rfpll::Cursor::Search(&mut search), clock.now()).expect("deadline fits");
         assert_eq!(
-            io.advance::<TestDelay, _>(&mut job, &clock, clock.now()),
+            io.advance::<TestDelay, _>(&mut job, &clock),
             Step::Failure(Failure::TimedOut)
         );
     }

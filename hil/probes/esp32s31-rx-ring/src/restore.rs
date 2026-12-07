@@ -93,7 +93,6 @@ impl BringUpObserver for Book {
         &mut self,
         mut open: RfOpen<'a, 't>,
         _timer: &CooperativeTimer<'_>,
-        platform: &mut (),
     ) -> Result<RfOpen<'a, 't>, Failure> {
         self.keep(RestoreAt::Tuned, with_rf_open(&mut open));
         open.set_calibration_threshold(
@@ -101,7 +100,6 @@ impl BringUpObserver for Book {
         );
         let tracked = crate::radio::apart!(oer_chips_esp32s31_radio_phy::track(
             open,
-            platform,
             oer_chips_esp32s31_radio_phy::NoopPhyTargetObserver
         ));
         let (mut open, outcome) = tracked.map_err(|_| (crate::radio::phase::MAINTAIN, 1))?;

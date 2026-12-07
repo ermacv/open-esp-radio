@@ -178,12 +178,14 @@ pub(super) async fn execute_rf_wake_with_hal<D: PhyShortDelay>(
     use oer_chips_esp32s31_hal::radio::phy::i2c::{PhyAdcRate, PhyI2cConfigurationOperation};
 
     let init_parameters = state.rf_init_parameter_snapshot();
-    let channel_parameters = state.channel_parameters();
     let channel = state.current_wifi_channel();
     let cbw = state.current_wifi_channel_bandwidth();
     let frequency_index = crate::analog::frequency::phy_frequency_channel_index(channel);
     let frequency_mhz = crate::channel::channel_to_frequency(channel);
-    let tx_cap = crate::channel::retained_tx_cap_value(channel, channel_parameters.tx_capacitance);
+    let tx_cap = crate::channel::retained_tx_cap_value(
+        channel,
+        state.tx_results().capacitance().capacitance,
+    );
     let register_parameters = crate::calibration::baseband::REGISTER_INIT;
     let mut transition = crate::lifecycle::PhyRfWakeTransition::new();
 

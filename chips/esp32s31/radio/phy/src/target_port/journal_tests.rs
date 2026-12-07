@@ -584,8 +584,9 @@ fn the_front_end_update_s_binding_writes_the_update() {
     assert!(!log.accesses().is_empty());
 }
 
-/// The analog bus's whole transactions against today's direct completion
-/// (`executor/wait/i2c.rs`) of the same request, over the same answers.
+/// The analog bus's whole transactions against the tracking engine's
+/// direct completion of the cold transaction as it stood (`complete`
+/// below), of the same request, over the same answers.
 mod analog_bus {
     use core::cell::Cell;
 
@@ -704,6 +705,39 @@ mod analog_bus {
         None => panic!("the value fits the field"),
     };
 
+    /// The tracking engine's direct completion of a cold transaction, as it
+    /// stood before the channel's program: every step inside one
+    /// observation settle, a published command sampled once in the same
+    /// attempt. The reference the bus's transactions are compared with.
+    fn complete<S, E, C: oer_portable_clock::Clock + oer_portable_settle::SettleCounter>(
+        clock: &C,
+        state: &mut S,
+        action: impl Fn(&S) -> PhyColdI2cAction,
+        mut advance: impl FnMut(&mut S, PhyColdI2cAction) -> Result<(), E>,
+    ) -> Result<bool, E> {
+        crate::executor::wait::poll::bounded(clock, || {
+            let next = action(state);
+            if matches!(next, PhyColdI2cAction::Complete(_)) {
+                return Ok(true);
+            }
+            advance(state, next)?;
+            let after = action(state);
+            if matches!(
+                (next, after),
+                (
+                    PhyColdI2cAction::StartRead { .. },
+                    PhyColdI2cAction::AwaitReadCompletionEdge { .. }
+                ) | (
+                    PhyColdI2cAction::StartWrite { .. },
+                    PhyColdI2cAction::AwaitWriteCompletionEdge { .. }
+                )
+            ) {
+                advance(state, after)?;
+            }
+            Ok(matches!(action(state), PhyColdI2cAction::Complete(_)))
+        })
+    }
+
     /// Today's direct completion of `request` in one observation settle:
     /// its outcome, none when the settle passed.
     fn today<A: Answers>(
@@ -715,7 +749,7 @@ mod analog_bus {
         let timer = Marking::new(log);
         with_hardware(log, memories, |hardware| {
             let mut transaction = PhyColdI2cTransaction::new(request);
-            let completed = crate::executor::wait::i2c::complete(
+            let completed = complete(
                 &timer,
                 &mut transaction,
                 PhyColdI2cTransaction::action,
@@ -966,6 +1000,7 @@ mod analog_bus {
 }
 
 mod baseband;
+mod channel;
 mod iq;
 mod receive;
 mod transmit;

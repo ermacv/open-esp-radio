@@ -31,7 +31,6 @@ pub(super) fn temperature<
 }
 pub(crate) fn port_error(error: Failure) -> PhyTargetPortError {
     match error {
-        Failure::Target(error) => error,
         Failure::DeadlineOverflow => PhyTargetPortError::DeadlineOverflow,
         Failure::TimedOut => PhyTargetPortError::HardwareEdgeTimedOut,
         Failure::Binding => PhyTargetPortError::UnexpectedBinding,

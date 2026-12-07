@@ -1,28 +1,19 @@
-//! Rust-owned ESP32-S31 channel-programming transition.
+//! The channel's values: what a request names, what it tunes, how it
+//! fails, and the pure arithmetic of its TX gain image and its
+//! frequencies. Its program is `target_port::channel`.
 //!
 //! The pinned root is `libphy.a[phy_rfpll.o]::phy_chip_set_chan`, size
 //! `0x122`.  Its qualified Wi-Fi AP/STA path reaches only channels 1 through
 //! 13.  The two vendor PHY-I2C critical-section callbacks are single `ret`
 //! instructions in the final image and are intentionally absent: the unique
-//! Rust radio owner serializes the complete transition.
-//!
-//! The rev0 ROM fast-frequency child used for 2.4-GHz channels contains a
-//! one-microsecond delay, a ten-microsecond delay and an unbounded poll of
-//! `FREQUENCY_PARAMETER_1_STATUS.FREQUENCY_READY`. Rust represents both delays
-//! and every readiness sample
-//! as caller-completed actions.  Because no completion interrupt for that bit
-//! is proved by the available PAC/SVD or ROM symbols, the outer async owner
-//! may deliver further samples; it must deliver `FrequencyReadyTimedOut` at
-//! its finite deadline.  No transition method spins, sleeps or self-wakes.
+//! Rust radio owner serializes the complete channel.
 
 use crate::analog::{
     i2c::{Address, analog_i2c},
-    pbus::{ForceTxRx, PhyForceTxRxDepth},
-    temperature::PhyTemperatureOutcome,
+    rfpll::TableFrequency,
 };
-use oer_chips_esp32s31_hal::types::PhyBbpllCalibration;
 
-const TX_CAP_ADDRESS: Address = analog_i2c::txrf::tx_capacitor_low::ADDRESS;
+pub(crate) const TX_CAP_ADDRESS: Address = analog_i2c::txrf::tx_capacitor_low::ADDRESS;
 
 // ESP32-S31 Wi-Fi gain profile consumed by `phy_wifi_get_tx_tab_new` in
 // esp-phy-lib 20f1db053a0e6cb9f1c09d255c43bf42483041d0, libphy.a SHA-256
@@ -43,33 +34,6 @@ const WIFI_TX_GAIN_TABLE_HIGH: [u16; 18] = [
     0x001b, 0x0018, 0x0015, 0x000e, 0x0006, 0x0000, 0xfff6, 0xffe9, 0xffe1, 0xffd7, 0xffd0, 0xffc9,
     0xffc4, 0xffbe, 0xffb8, 0xffb0, 0xffa5, 0xff97,
 ];
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct PhyChipChannelParameters {
-    pub frequency_offset: i16,
-    /// The qualified basic AP/STA profile requires this vendor option to be
-    /// disabled. Channel 14 is rejected independently.
-    pub channel_14_mic_enabled: bool,
-    pub tx_gain_seed: [u32; 6],
-    pub tx_gain_config: u16,
-    pub tx_gain_curve: [u8; 6],
-    pub tx_gain_correction: i8,
-    pub tx_gain_base: u8,
-    /// Added to the base with signed-byte wrapping before gain calculation.
-    /// Independent of Bluetooth's subtractive attenuation; physical units unknown.
-    /// The vendor's `phy_param[0xdc..=0xe1]`. Only bytes 0, 2 and 4 are selected
-    /// by complete ROM `phy_set_txcap_reg`.
-    pub tx_capacitance: [u8; 6],
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct PhyChipChannelRequest {
-    /// A channel number or frequency in MHz, exactly as accepted by the
-    /// pinned root.
-    pub channel_or_frequency: u16,
-    pub cbw: u8,
-    pub parameters: PhyChipChannelParameters,
-}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyWifiTxGainRequest {
@@ -177,13 +141,27 @@ pub(crate) const fn next_wifi_tx_gain(
     value
 }
 
+/// A channel number or frequency in MHz, exactly as the pinned root
+/// accepts it, and the bandwidth image to program.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct PhyChipChannelOutcome {
-    pub channel: u16,
-    pub frequency_mhz: u16,
+pub struct ChannelRequest {
+    pub channel_or_frequency: u16,
     pub cbw: u8,
-    pub init_complete: bool,
-    pub temperature: PhyTemperatureOutcome,
+}
+
+/// What a channel tuned: its number and its bandwidth image.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Tuned {
+    pub channel: u16,
+    pub cbw: u8,
+}
+
+/// A request the profile admits: what it tunes, and the table frequency
+/// its input names.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct Validated {
+    pub(crate) tuned: Tuned,
+    pub(crate) frequency: TableFrequency,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -194,192 +172,97 @@ pub enum PhyChipChannelFailure {
     /// The temperature read; the record keeps
     /// [`crate::record::WaitSite::ChannelTemperature`].
     Temperature(crate::fault::PhyFault),
-    FrequencyReadyTimedOut {
-        samples: u32,
-    },
+    /// The frequency's step; the record keeps
+    /// [`crate::record::WaitSite::ChannelFrequency`].
+    Frequency(crate::fault::PhyFault),
     I2cTimedOut {
         address: Address,
     },
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum PhyChipChannelDelay {
-    FrequencyStartPulse,
-    FrequencySettle,
+impl ChannelRequest {
+    /// The request as the profile admits it, before any write: channel
+    /// 14's mic option disabled, channels 1 to 13, a frequency of the
+    /// table.
+    ///
+    /// # Errors
+    ///
+    /// What the profile refuses, the first of them.
+    pub(crate) const fn validate(
+        self,
+        channel_14_mic_enabled: bool,
+    ) -> Result<Validated, PhyChipChannelFailure> {
+        let channel = normalized_channel(self.channel_or_frequency);
+        if channel_14_mic_enabled {
+            return Err(PhyChipChannelFailure::Channel14MicEnabled);
+        }
+        if channel == 0 || channel > 13 {
+            return Err(PhyChipChannelFailure::UnsupportedChannel(channel));
+        }
+        match TableFrequency::new(self.channel_or_frequency) {
+            Some(frequency) => Ok(Validated {
+                tuned: Tuned {
+                    channel,
+                    cbw: self.cbw,
+                },
+                frequency,
+            }),
+            None => Err(PhyChipChannelFailure::UnsupportedFrequency(
+                channel_to_frequency(self.channel_or_frequency),
+            )),
+        }
+    }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum PhyChipChannelI2cPhase {
-    ProgramTxCap,
-    CaptureTxCap,
+/// The Wi-Fi gain request of `channel` from the TX chain's places, at
+/// `gain_base`: the TX power's curve, its corrections and its adjustment.
+pub(crate) const fn wifi_tx_gain_request(
+    tx: &crate::tx::chain::TxResults,
+    channel: u16,
+    gain_base: i8,
+) -> PhyWifiTxGainRequest {
+    let power = tx.power();
+    PhyWifiTxGainRequest {
+        channel,
+        calibration_curve: [
+            power.power_curve[0] as u8,
+            power.power_curve[1] as u8,
+            power.power_curve[2] as u8,
+            power.point_corrections[0] as u8,
+            power.point_corrections[1] as u8,
+            power.point_corrections[2] as u8,
+        ],
+        correction: power.power_adjustment,
+        base_and_delta: gain_base,
+    }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum PhyChipChannelAction {
-    SetAgc {
-        enabled: bool,
-    },
-    /// The force or release of TX/RX the `phy_force_txrx_off_new` depth
-    /// selects, whole.
-    ForceTxRx(ForceTxRx),
-    SetBbpllCalibration {
-        calibration: PhyBbpllCalibration,
-    },
-    /// The temperature read, whole: its driver runs
-    /// [`crate::analog::temperature::temperature`].
-    Temperature,
-    StartFrequencySwitch {
-        frequency_index: u8,
-    },
-    DelayMicros {
-        phase: PhyChipChannelDelay,
-        micros: u32,
-    },
-    ClearFrequencySwitch,
-    AwaitFrequencyReadyEdge {
-        samples: u32,
-    },
-    ConfigureNrx {
-        frequency_mhz: u16,
-    },
-    ConfigureBssCbw {
-        cbw: u8,
-    },
-    ConfigureRxCompensation,
-    WriteI2c {
-        phase: PhyChipChannelI2cPhase,
-        address: Address,
-        value: u8,
-    },
-    CalculateTxGain(PhyWifiTxGainRequest),
-    PublishTxGain(PhyWifiTxGainImage),
-    ReadI2c {
-        phase: PhyChipChannelI2cPhase,
-        address: Address,
-    },
-    PublishTxCapCommandMemory {
-        value: u8,
-    },
-    ConfigureChannelCbw {
-        cbw: u8,
-    },
-    ClearDcMemory,
-    Complete(PhyChipChannelOutcome),
-    Failed(PhyChipChannelFailure),
+/// The Wi-Fi gain image of `channel` from the TX chain's places, at
+/// `gain_base`: [`wifi_tx_gain_request`]'s image, the TX DC's power
+/// detector rows as its seed, TX IQ's first word as its configuration.
+pub(crate) const fn wifi_tx_gain_image(
+    tx: &crate::tx::chain::TxResults,
+    channel: u16,
+    gain_base: i8,
+) -> PhyWifiTxGainImage {
+    let mut image = calculate_wifi_tx_gain(wifi_tx_gain_request(tx, channel, gain_base));
+    image.seed = packed_seed(&tx.dc().power_detector_rows());
+    image.config = tx.iq().coefficient[0];
+    image
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum PhyChipChannelCompletion {
-    AgcSet {
-        enabled: bool,
-    },
-    TxRxForced(ForceTxRx),
-    BbpllCalibrationSet {
-        calibration: PhyBbpllCalibration,
-    },
-    Temperature(Result<PhyTemperatureOutcome, crate::fault::PhyFault>),
-    FrequencySwitchStarted {
-        frequency_index: u8,
-    },
-    DelayElapsed {
-        phase: PhyChipChannelDelay,
-        micros: u32,
-    },
-    FrequencySwitchCleared,
-    FrequencyReadyObserved {
-        ready: bool,
-    },
-    FrequencyReadyTimedOut,
-    NrxConfigured {
-        frequency_mhz: u16,
-    },
-    BssCbwConfigured {
-        cbw: u8,
-    },
-    RxCompensationConfigured,
-    I2cWriteCompleted {
-        phase: PhyChipChannelI2cPhase,
-        address: Address,
-        value: u8,
-    },
-    I2cReadCompleted {
-        phase: PhyChipChannelI2cPhase,
-        address: Address,
-        value: u8,
-    },
-    I2cTimedOut {
-        phase: PhyChipChannelI2cPhase,
-        address: Address,
-    },
-    TxGainCalculated {
-        request: PhyWifiTxGainRequest,
-        image: PhyWifiTxGainImage,
-    },
-    TxGainPublished,
-    TxCapCommandMemoryPublished {
-        value: u8,
-    },
-    ChannelCbwConfigured {
-        cbw: u8,
-    },
-    DcMemoryCleared,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum PhyChipChannelTransitionError {
-    WrongCompletion,
-    AlreadyComplete,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum CleanupContinuation {
-    Complete(PhyChipChannelOutcome),
-    Failed(PhyChipChannelFailure),
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Tuning {
-    StartFrequencySwitch,
-    FrequencyStartDelay,
-    ClearFrequencySwitch,
-    FrequencySettleDelay,
-    AwaitFrequencyReady {
-        samples: u32,
-    },
-    ConfigureNrxFirst,
-    ConfigureBssCbw,
-    ConfigureRxCompensationFirst,
-    ProgramTxCap,
-    ConfigureNrxSecond,
-    CalculateTxGain,
-    PublishTxGain(PhyWifiTxGainImage),
-    /// The TX-gain child's release, which forces again at depth one.
-    ReassertTxRx(ForceTxRx),
-    CaptureTxCap,
-    PublishTxCapCommandMemory {
-        value: u8,
-    },
-    ConfigureChannelCbw,
-    ConfigureRxCompensationSecond,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Step {
-    DisableAgc,
-    ForceTxRx(ForceTxRx),
-    EnableBbpll,
-    Temperature,
-    /// Every step past the temperature reading, which it carries.
-    Tuning {
-        temperature: PhyTemperatureOutcome,
-        step: Tuning,
-    },
-    DisableBbpll(CleanupContinuation),
-    ReleaseTxRx(ForceTxRx, CleanupContinuation),
-    ClearDcMemory(CleanupContinuation),
-    EnableAgc(CleanupContinuation),
-    Complete(PhyChipChannelOutcome),
-    Failed(PhyChipChannelFailure),
+/// Three power detector rows as the gain image's six seed words, two
+/// halfwords a word.
+pub(crate) const fn packed_seed(rows: &[[u16; 4]; 3]) -> [u32; 6] {
+    let mut seed = [0; 6];
+    let mut index = 0;
+    while index != seed.len() {
+        let first = rows[index / 2][(index % 2) * 2];
+        let second = rows[index / 2][(index % 2) * 2 + 1];
+        seed[index] = first as u32 | ((second as u32) << 16);
+        index += 1;
+    }
+    seed
 }
 
 /// Exact pure translation of rev0 ROM `phy_chan_to_freq`.
@@ -412,7 +295,7 @@ const fn normalized_channel(channel_or_frequency: u16) -> u16 {
     }
 }
 
-const fn tx_cap_value(channel: u16, capacitance: [u8; 6]) -> u8 {
+pub(crate) const fn tx_cap_value(channel: u16, capacitance: [u8; 6]) -> u8 {
     let selected = if channel <= 3 {
         capacitance[0]
     } else if channel <= 8 {
@@ -437,830 +320,6 @@ pub(crate) const fn retained_tx_cap_value(channel: u16, capacitance: [u8; 6]) ->
         4
     };
     capacitance[index] | capacitance[index + 1].wrapping_shl(4)
-}
-
-impl PhyChipChannelRequest {
-    pub const fn validate(self) -> Result<(), PhyChipChannelFailure> {
-        let channel = normalized_channel(self.channel_or_frequency);
-        if self.parameters.channel_14_mic_enabled {
-            return Err(PhyChipChannelFailure::Channel14MicEnabled);
-        }
-        if channel == 0 || channel > 13 {
-            return Err(PhyChipChannelFailure::UnsupportedChannel(channel));
-        }
-        let frequency = channel_to_frequency(self.channel_or_frequency);
-        let index = frequency.wrapping_sub(2_400);
-        if index > 84 {
-            return Err(PhyChipChannelFailure::UnsupportedFrequency(frequency));
-        }
-        Ok(())
-    }
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct PhyChipChannelTransition {
-    request: PhyChipChannelRequest,
-    /// Force-TX/RX nesting count held by the caller.
-    depth: PhyForceTxRxDepth,
-    channel: u16,
-    frequency_mhz: u16,
-    step: Step,
-}
-
-impl PhyChipChannelTransition {
-    /// Outermost channel programming: no caller holds a force-TX/RX level.
-    pub const fn new(request: PhyChipChannelRequest) -> Self {
-        Self::at_depth(request, PhyForceTxRxDepth::OUTERMOST)
-    }
-
-    /// Channel programming inside callers holding `depth` force-TX/RX levels.
-    /// The root's own pair and the nested TX-gain child's pair run the
-    /// sequences [`PhyForceTxRxDepth`] selects.
-    pub const fn at_depth(request: PhyChipChannelRequest, depth: PhyForceTxRxDepth) -> Self {
-        let channel = normalized_channel(request.channel_or_frequency);
-        let frequency_mhz = channel_to_frequency(request.channel_or_frequency);
-        let step = match request.validate() {
-            Ok(()) => Step::DisableAgc,
-            Err(failure) => Step::Failed(failure),
-        };
-        Self {
-            request,
-            depth,
-            channel,
-            frequency_mhz,
-            step,
-        }
-    }
-
-    const fn frequency_index(self) -> u8 {
-        self.frequency_mhz.wrapping_sub(2_400) as u8
-    }
-
-    const fn outcome(self, temperature: PhyTemperatureOutcome) -> PhyChipChannelOutcome {
-        PhyChipChannelOutcome {
-            channel: self.channel,
-            frequency_mhz: self.frequency_mhz,
-            cbw: self.request.cbw,
-            init_complete: self.request.cbw != 0,
-            temperature,
-        }
-    }
-
-    const fn tx_gain_request(self) -> PhyWifiTxGainRequest {
-        PhyWifiTxGainRequest {
-            channel: self.channel,
-            calibration_curve: self.request.parameters.tx_gain_curve,
-            correction: self.request.parameters.tx_gain_correction,
-            base_and_delta: self.request.parameters.tx_gain_base as i8,
-        }
-    }
-
-    pub(crate) const fn is_terminal(&self) -> bool {
-        matches!(&self.step, Step::Complete(_) | Step::Failed(_))
-    }
-
-    const fn tuning_action(self, step: Tuning) -> PhyChipChannelAction {
-        match step {
-            Tuning::StartFrequencySwitch => PhyChipChannelAction::StartFrequencySwitch {
-                frequency_index: self.frequency_index(),
-            },
-            Tuning::FrequencyStartDelay => PhyChipChannelAction::DelayMicros {
-                phase: PhyChipChannelDelay::FrequencyStartPulse,
-                micros: 1,
-            },
-            Tuning::ClearFrequencySwitch => PhyChipChannelAction::ClearFrequencySwitch,
-            Tuning::FrequencySettleDelay => PhyChipChannelAction::DelayMicros {
-                phase: PhyChipChannelDelay::FrequencySettle,
-                micros: 10,
-            },
-            Tuning::AwaitFrequencyReady { samples } => {
-                PhyChipChannelAction::AwaitFrequencyReadyEdge { samples }
-            }
-            Tuning::ConfigureNrxFirst => PhyChipChannelAction::ConfigureNrx {
-                frequency_mhz: self.frequency_mhz,
-            },
-            // The pinned root accepts off-grid MHz inputs. Its first NRX
-            // update receives that raw input, while the second update follows
-            // TX-cap programming and receives the canonical frequency of the
-            // truncated channel number.
-            Tuning::ConfigureNrxSecond => PhyChipChannelAction::ConfigureNrx {
-                frequency_mhz: channel_to_frequency(self.channel),
-            },
-            Tuning::ConfigureBssCbw => PhyChipChannelAction::ConfigureBssCbw {
-                cbw: self.request.cbw,
-            },
-            Tuning::ConfigureRxCompensationFirst => PhyChipChannelAction::ConfigureRxCompensation,
-            Tuning::ProgramTxCap => PhyChipChannelAction::WriteI2c {
-                phase: PhyChipChannelI2cPhase::ProgramTxCap,
-                address: TX_CAP_ADDRESS,
-                value: tx_cap_value(self.channel, self.request.parameters.tx_capacitance),
-            },
-            Tuning::CalculateTxGain => {
-                PhyChipChannelAction::CalculateTxGain(self.tx_gain_request())
-            }
-            Tuning::PublishTxGain(image) => PhyChipChannelAction::PublishTxGain(image),
-            Tuning::CaptureTxCap => PhyChipChannelAction::ReadI2c {
-                phase: PhyChipChannelI2cPhase::CaptureTxCap,
-                address: TX_CAP_ADDRESS,
-            },
-            Tuning::PublishTxCapCommandMemory { value } => {
-                PhyChipChannelAction::PublishTxCapCommandMemory { value }
-            }
-            Tuning::ConfigureChannelCbw => PhyChipChannelAction::ConfigureChannelCbw {
-                cbw: self.request.cbw,
-            },
-            Tuning::ConfigureRxCompensationSecond => PhyChipChannelAction::ConfigureRxCompensation,
-            Tuning::ReassertTxRx(force) => PhyChipChannelAction::ForceTxRx(force),
-        }
-    }
-
-    pub const fn action(self) -> PhyChipChannelAction {
-        match self.step {
-            Step::DisableAgc => PhyChipChannelAction::SetAgc { enabled: false },
-            Step::ForceTxRx(force) | Step::ReleaseTxRx(force, _) => {
-                PhyChipChannelAction::ForceTxRx(force)
-            }
-            Step::EnableBbpll => PhyChipChannelAction::SetBbpllCalibration {
-                calibration: PhyBbpllCalibration::Enabled,
-            },
-            Step::Temperature => PhyChipChannelAction::Temperature,
-            Step::Tuning { step, .. } => self.tuning_action(step),
-            Step::DisableBbpll(_) => PhyChipChannelAction::SetBbpllCalibration {
-                calibration: PhyBbpllCalibration::Disabled,
-            },
-            Step::ClearDcMemory(_) => PhyChipChannelAction::ClearDcMemory,
-            Step::EnableAgc(_) => PhyChipChannelAction::SetAgc { enabled: true },
-            Step::Complete(outcome) => PhyChipChannelAction::Complete(outcome),
-            Step::Failed(failure) => PhyChipChannelAction::Failed(failure),
-        }
-    }
-
-    /// A completion of a step past the temperature reading.
-    fn advance_tuning(
-        &self,
-        temperature: PhyTemperatureOutcome,
-        step: Tuning,
-        completion: PhyChipChannelCompletion,
-    ) -> Result<Step, PhyChipChannelTransitionError> {
-        let tuned = |step| Step::Tuning { temperature, step };
-        Ok(match (step, completion) {
-            (
-                Tuning::StartFrequencySwitch,
-                PhyChipChannelCompletion::FrequencySwitchStarted { frequency_index },
-            ) if frequency_index == self.frequency_index() => tuned(Tuning::FrequencyStartDelay),
-            (
-                Tuning::FrequencyStartDelay,
-                PhyChipChannelCompletion::DelayElapsed {
-                    phase: PhyChipChannelDelay::FrequencyStartPulse,
-                    micros: 1,
-                },
-            ) => tuned(Tuning::ClearFrequencySwitch),
-            (Tuning::ClearFrequencySwitch, PhyChipChannelCompletion::FrequencySwitchCleared) => {
-                tuned(Tuning::FrequencySettleDelay)
-            }
-            (
-                Tuning::FrequencySettleDelay,
-                PhyChipChannelCompletion::DelayElapsed {
-                    phase: PhyChipChannelDelay::FrequencySettle,
-                    micros: 10,
-                },
-            ) => tuned(Tuning::AwaitFrequencyReady { samples: 0 }),
-            (
-                Tuning::AwaitFrequencyReady { samples },
-                PhyChipChannelCompletion::FrequencyReadyObserved { ready },
-            ) => {
-                if ready {
-                    tuned(Tuning::ConfigureNrxFirst)
-                } else {
-                    tuned(Tuning::AwaitFrequencyReady {
-                        samples: samples.wrapping_add(1),
-                    })
-                }
-            }
-            (
-                Tuning::AwaitFrequencyReady { samples },
-                PhyChipChannelCompletion::FrequencyReadyTimedOut,
-            ) => Step::DisableBbpll(CleanupContinuation::Failed(
-                PhyChipChannelFailure::FrequencyReadyTimedOut { samples },
-            )),
-            (
-                Tuning::ConfigureNrxFirst,
-                PhyChipChannelCompletion::NrxConfigured { frequency_mhz },
-            ) if frequency_mhz == self.frequency_mhz => tuned(Tuning::ConfigureBssCbw),
-            (Tuning::ConfigureBssCbw, PhyChipChannelCompletion::BssCbwConfigured { cbw })
-                if cbw == self.request.cbw =>
-            {
-                tuned(Tuning::ConfigureRxCompensationFirst)
-            }
-            (
-                Tuning::ConfigureRxCompensationFirst,
-                PhyChipChannelCompletion::RxCompensationConfigured,
-            ) => tuned(Tuning::ProgramTxCap),
-            (
-                Tuning::ProgramTxCap,
-                PhyChipChannelCompletion::I2cWriteCompleted {
-                    phase: PhyChipChannelI2cPhase::ProgramTxCap,
-                    address: TX_CAP_ADDRESS,
-                    value,
-                },
-            ) if value == tx_cap_value(self.channel, self.request.parameters.tx_capacitance) => {
-                tuned(Tuning::ConfigureNrxSecond)
-            }
-            (
-                Tuning::ProgramTxCap,
-                PhyChipChannelCompletion::I2cTimedOut {
-                    phase: PhyChipChannelI2cPhase::ProgramTxCap,
-                    address: TX_CAP_ADDRESS,
-                },
-            ) => Step::DisableBbpll(CleanupContinuation::Failed(
-                PhyChipChannelFailure::I2cTimedOut {
-                    address: TX_CAP_ADDRESS,
-                },
-            )),
-            (
-                Tuning::ConfigureNrxSecond,
-                PhyChipChannelCompletion::NrxConfigured { frequency_mhz },
-            ) if frequency_mhz == channel_to_frequency(self.channel) => {
-                tuned(Tuning::CalculateTxGain)
-            }
-            (
-                Tuning::CalculateTxGain,
-                PhyChipChannelCompletion::TxGainCalculated { request, mut image },
-            ) if request == self.tx_gain_request() => {
-                image.seed = self.request.parameters.tx_gain_seed;
-                image.config = self.request.parameters.tx_gain_config;
-                tuned(Tuning::PublishTxGain(image))
-            }
-            // `phy_wifi_set_tx_gain_new` brackets its publication with a
-            // pair nested inside this root's pair.
-            (Tuning::PublishTxGain(_), PhyChipChannelCompletion::TxGainPublished) => {
-                match self.depth.nested().leave() {
-                    Some(force) => tuned(Tuning::ReassertTxRx(force)),
-                    None => tuned(Tuning::CaptureTxCap),
-                }
-            }
-            (
-                Tuning::CaptureTxCap,
-                PhyChipChannelCompletion::I2cReadCompleted {
-                    phase: PhyChipChannelI2cPhase::CaptureTxCap,
-                    address: TX_CAP_ADDRESS,
-                    value,
-                },
-            ) => tuned(Tuning::PublishTxCapCommandMemory { value }),
-            (
-                Tuning::CaptureTxCap,
-                PhyChipChannelCompletion::I2cTimedOut {
-                    phase: PhyChipChannelI2cPhase::CaptureTxCap,
-                    address: TX_CAP_ADDRESS,
-                },
-            ) => Step::DisableBbpll(CleanupContinuation::Failed(
-                PhyChipChannelFailure::I2cTimedOut {
-                    address: TX_CAP_ADDRESS,
-                },
-            )),
-            (
-                Tuning::PublishTxCapCommandMemory { value },
-                PhyChipChannelCompletion::TxCapCommandMemoryPublished { value: completed },
-            ) if value == completed => tuned(Tuning::ConfigureChannelCbw),
-            (
-                Tuning::ConfigureChannelCbw,
-                PhyChipChannelCompletion::ChannelCbwConfigured { cbw },
-            ) if cbw == self.request.cbw => tuned(Tuning::ConfigureRxCompensationSecond),
-            (
-                Tuning::ConfigureRxCompensationSecond,
-                PhyChipChannelCompletion::RxCompensationConfigured,
-            ) => Step::DisableBbpll(CleanupContinuation::Complete(self.outcome(temperature))),
-            (Tuning::ReassertTxRx(force), PhyChipChannelCompletion::TxRxForced(forced))
-                if force == forced =>
-            {
-                tuned(Tuning::CaptureTxCap)
-            }
-            _ => return Err(PhyChipChannelTransitionError::WrongCompletion),
-        })
-    }
-
-    pub fn advance(
-        &mut self,
-        completion: PhyChipChannelCompletion,
-    ) -> Result<(), PhyChipChannelTransitionError> {
-        self.step = match (self.step, completion) {
-            (Step::DisableAgc, PhyChipChannelCompletion::AgcSet { enabled: false }) => {
-                match self.depth.enter() {
-                    Some(force) => Step::ForceTxRx(force),
-                    None => Step::EnableBbpll,
-                }
-            }
-            (Step::ForceTxRx(force), PhyChipChannelCompletion::TxRxForced(forced))
-                if force == forced =>
-            {
-                Step::EnableBbpll
-            }
-            (
-                Step::ReleaseTxRx(force, continuation),
-                PhyChipChannelCompletion::TxRxForced(forced),
-            ) if force == forced => Step::ClearDcMemory(continuation),
-            (
-                Step::EnableBbpll,
-                PhyChipChannelCompletion::BbpllCalibrationSet {
-                    calibration: PhyBbpllCalibration::Enabled,
-                },
-            ) => Step::Temperature,
-            (Step::Temperature, PhyChipChannelCompletion::Temperature(result)) => match result {
-                Ok(outcome) => Step::Tuning {
-                    temperature: outcome,
-                    step: Tuning::StartFrequencySwitch,
-                },
-                Err(fault) => Step::DisableBbpll(CleanupContinuation::Failed(
-                    PhyChipChannelFailure::Temperature(fault),
-                )),
-            },
-            (Step::Tuning { temperature, step }, completion) => {
-                self.advance_tuning(temperature, step, completion)?
-            }
-            (
-                Step::DisableBbpll(continuation),
-                PhyChipChannelCompletion::BbpllCalibrationSet {
-                    calibration: PhyBbpllCalibration::Disabled,
-                },
-            ) => match self.depth.leave() {
-                Some(force) => Step::ReleaseTxRx(force, continuation),
-                None => Step::ClearDcMemory(continuation),
-            },
-            (Step::ClearDcMemory(continuation), PhyChipChannelCompletion::DcMemoryCleared) => {
-                Step::EnableAgc(continuation)
-            }
-            (Step::EnableAgc(continuation), PhyChipChannelCompletion::AgcSet { enabled: true }) => {
-                match continuation {
-                    CleanupContinuation::Complete(outcome) => Step::Complete(outcome),
-                    CleanupContinuation::Failed(failure) => Step::Failed(failure),
-                }
-            }
-            (Step::Complete(_) | Step::Failed(_), _) => {
-                return Err(PhyChipChannelTransitionError::AlreadyComplete);
-            }
-            _ => return Err(PhyChipChannelTransitionError::WrongCompletion),
-        };
-        Ok(())
-    }
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum PhyChipChannelBindingError {
-    NotDirectMmio,
-}
-
-/// The actions this binding admits.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum PhyChipChannelMmioAction {
-    SetAgc { enabled: bool },
-    SetBbpllCalibration { calibration: PhyBbpllCalibration },
-    StartFrequencySwitch { frequency_index: u8 },
-    ClearFrequencySwitch,
-    AwaitFrequencyReadyEdge { samples: u32 },
-    ConfigureNrx { frequency_mhz: u16 },
-    ConfigureBssCbw { cbw: u8 },
-    ConfigureRxCompensation,
-    PublishTxGain(PhyWifiTxGainImage),
-    PublishTxCapCommandMemory { value: u8 },
-    ConfigureChannelCbw { cbw: u8 },
-    ClearDcMemory,
-}
-
-/// Non-cloneable token for one finite channel-specific MMIO edge.
-#[derive(Debug, Eq, PartialEq)]
-pub struct PhyChipChannelMmioBinding {
-    action: PhyChipChannelMmioAction,
-}
-
-impl PhyChipChannelMmioBinding {
-    pub(crate) fn tx_gain_image(&self) -> Option<&PhyWifiTxGainImage> {
-        match &self.action {
-            PhyChipChannelMmioAction::PublishTxGain(image) => Some(image),
-            _ => None,
-        }
-    }
-    pub fn new(action: PhyChipChannelAction) -> Result<Self, PhyChipChannelBindingError> {
-        let action = match action {
-            PhyChipChannelAction::SetAgc { enabled } => {
-                PhyChipChannelMmioAction::SetAgc { enabled }
-            }
-            PhyChipChannelAction::SetBbpllCalibration { calibration } => {
-                PhyChipChannelMmioAction::SetBbpllCalibration { calibration }
-            }
-            PhyChipChannelAction::StartFrequencySwitch { frequency_index } => {
-                PhyChipChannelMmioAction::StartFrequencySwitch { frequency_index }
-            }
-            PhyChipChannelAction::ClearFrequencySwitch => {
-                PhyChipChannelMmioAction::ClearFrequencySwitch
-            }
-            PhyChipChannelAction::AwaitFrequencyReadyEdge { samples } => {
-                PhyChipChannelMmioAction::AwaitFrequencyReadyEdge { samples }
-            }
-            PhyChipChannelAction::ConfigureNrx { frequency_mhz } => {
-                PhyChipChannelMmioAction::ConfigureNrx { frequency_mhz }
-            }
-            PhyChipChannelAction::ConfigureBssCbw { cbw } => {
-                PhyChipChannelMmioAction::ConfigureBssCbw { cbw }
-            }
-            PhyChipChannelAction::ConfigureRxCompensation => {
-                PhyChipChannelMmioAction::ConfigureRxCompensation
-            }
-            PhyChipChannelAction::PublishTxGain(v0) => PhyChipChannelMmioAction::PublishTxGain(v0),
-            PhyChipChannelAction::PublishTxCapCommandMemory { value } => {
-                PhyChipChannelMmioAction::PublishTxCapCommandMemory { value }
-            }
-            PhyChipChannelAction::ConfigureChannelCbw { cbw } => {
-                PhyChipChannelMmioAction::ConfigureChannelCbw { cbw }
-            }
-            PhyChipChannelAction::ClearDcMemory => PhyChipChannelMmioAction::ClearDcMemory,
-            _ => return Err(PhyChipChannelBindingError::NotDirectMmio),
-        };
-        Ok(Self { action })
-    }
-
-    pub const fn action(&self) -> PhyChipChannelAction {
-        match self.action {
-            PhyChipChannelMmioAction::SetAgc { enabled } => {
-                PhyChipChannelAction::SetAgc { enabled }
-            }
-            PhyChipChannelMmioAction::SetBbpllCalibration { calibration } => {
-                PhyChipChannelAction::SetBbpllCalibration { calibration }
-            }
-            PhyChipChannelMmioAction::StartFrequencySwitch { frequency_index } => {
-                PhyChipChannelAction::StartFrequencySwitch { frequency_index }
-            }
-            PhyChipChannelMmioAction::ClearFrequencySwitch => {
-                PhyChipChannelAction::ClearFrequencySwitch
-            }
-            PhyChipChannelMmioAction::AwaitFrequencyReadyEdge { samples } => {
-                PhyChipChannelAction::AwaitFrequencyReadyEdge { samples }
-            }
-            PhyChipChannelMmioAction::ConfigureNrx { frequency_mhz } => {
-                PhyChipChannelAction::ConfigureNrx { frequency_mhz }
-            }
-            PhyChipChannelMmioAction::ConfigureBssCbw { cbw } => {
-                PhyChipChannelAction::ConfigureBssCbw { cbw }
-            }
-            PhyChipChannelMmioAction::ConfigureRxCompensation => {
-                PhyChipChannelAction::ConfigureRxCompensation
-            }
-            PhyChipChannelMmioAction::PublishTxGain(v0) => PhyChipChannelAction::PublishTxGain(v0),
-            PhyChipChannelMmioAction::PublishTxCapCommandMemory { value } => {
-                PhyChipChannelAction::PublishTxCapCommandMemory { value }
-            }
-            PhyChipChannelMmioAction::ConfigureChannelCbw { cbw } => {
-                PhyChipChannelAction::ConfigureChannelCbw { cbw }
-            }
-            PhyChipChannelMmioAction::ClearDcMemory => PhyChipChannelAction::ClearDcMemory,
-        }
-    }
-
-    pub fn execute_channel_hal<P>(
-        self,
-        channel: &mut oer_chips_esp32s31_hal::radio::ieee80211::channel::RadioChannelHal<'_, P>,
-    ) -> PhyChipChannelCompletion {
-        match self.action {
-            PhyChipChannelMmioAction::SetAgc { enabled } => {
-                if enabled {
-                    channel.enable_agc();
-                } else {
-                    channel.disable_agc();
-                }
-                PhyChipChannelCompletion::AgcSet { enabled }
-            }
-            PhyChipChannelMmioAction::SetBbpllCalibration { calibration } => {
-                channel.set_bbpll_calibration(calibration);
-                PhyChipChannelCompletion::BbpllCalibrationSet { calibration }
-            }
-            PhyChipChannelMmioAction::StartFrequencySwitch { frequency_index } => {
-                channel.start_frequency_switch(frequency_index);
-                PhyChipChannelCompletion::FrequencySwitchStarted { frequency_index }
-            }
-            PhyChipChannelMmioAction::ClearFrequencySwitch => {
-                channel.clear_frequency_switch();
-                PhyChipChannelCompletion::FrequencySwitchCleared
-            }
-            PhyChipChannelMmioAction::AwaitFrequencyReadyEdge { .. } => {
-                PhyChipChannelCompletion::FrequencyReadyObserved {
-                    ready: channel.frequency_ready(),
-                }
-            }
-            PhyChipChannelMmioAction::ConfigureNrx { frequency_mhz } => {
-                channel.configure_nrx(frequency_mhz);
-                PhyChipChannelCompletion::NrxConfigured { frequency_mhz }
-            }
-            PhyChipChannelMmioAction::ConfigureBssCbw { cbw } => {
-                channel.configure_bss_cbw(cbw);
-                PhyChipChannelCompletion::BssCbwConfigured { cbw }
-            }
-            PhyChipChannelMmioAction::ConfigureRxCompensation => {
-                channel.configure_rx_compensation();
-                PhyChipChannelCompletion::RxCompensationConfigured
-            }
-            PhyChipChannelMmioAction::PublishTxGain(image) => {
-                crate::hardware::publish_phy_tx_gain_memory_channel(channel, false, image);
-                PhyChipChannelCompletion::TxGainPublished
-            }
-            PhyChipChannelMmioAction::PublishTxCapCommandMemory { value } => {
-                channel.publish_tx_cap(value);
-                PhyChipChannelCompletion::TxCapCommandMemoryPublished { value }
-            }
-            PhyChipChannelMmioAction::ConfigureChannelCbw { cbw } => {
-                channel.configure_channel_cbw(cbw);
-                PhyChipChannelCompletion::ChannelCbwConfigured { cbw }
-            }
-            PhyChipChannelMmioAction::ClearDcMemory => {
-                channel.clear_dc_memory();
-                PhyChipChannelCompletion::DcMemoryCleared
-            }
-        }
-    }
-
-    pub fn execute_target<P>(
-        self,
-        _platform: &mut P,
-        registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,
-    ) -> PhyChipChannelCompletion {
-        match self.action {
-            PhyChipChannelMmioAction::SetAgc { enabled } => {
-                crate::hardware::set_phy_channel_agc(registers, enabled);
-                PhyChipChannelCompletion::AgcSet { enabled }
-            }
-            PhyChipChannelMmioAction::SetBbpllCalibration { calibration } => {
-                oer_chips_esp32s31_hal::radio::phy::i2c::configure_bbpll_calibration(
-                    registers,
-                    calibration,
-                );
-                PhyChipChannelCompletion::BbpllCalibrationSet { calibration }
-            }
-            PhyChipChannelMmioAction::StartFrequencySwitch { frequency_index } => {
-                oer_chips_esp32s31_hal::radio::phy::frequency::start_channel_switch(
-                    registers,
-                    frequency_index,
-                );
-                PhyChipChannelCompletion::FrequencySwitchStarted { frequency_index }
-            }
-            PhyChipChannelMmioAction::ClearFrequencySwitch => {
-                oer_chips_esp32s31_hal::radio::phy::frequency::clear_channel_switch(registers);
-                PhyChipChannelCompletion::FrequencySwitchCleared
-            }
-            PhyChipChannelMmioAction::AwaitFrequencyReadyEdge { .. } => {
-                PhyChipChannelCompletion::FrequencyReadyObserved {
-                    ready: oer_chips_esp32s31_hal::radio::phy::frequency::sample_frequency_ready(
-                        registers,
-                    ),
-                }
-            }
-            PhyChipChannelMmioAction::ConfigureNrx { frequency_mhz } => {
-                oer_chips_esp32s31_hal::radio::phy::frequency::configure_nrx_frequency(
-                    registers,
-                    u32::from(frequency_mhz),
-                );
-                PhyChipChannelCompletion::NrxConfigured { frequency_mhz }
-            }
-            PhyChipChannelMmioAction::ConfigureBssCbw { cbw } => {
-                oer_chips_esp32s31_hal::radio::phy::frequency::configure_bss_cbw(registers, cbw);
-                PhyChipChannelCompletion::BssCbwConfigured { cbw }
-            }
-            PhyChipChannelMmioAction::ConfigureRxCompensation => {
-                oer_chips_esp32s31_hal::radio::phy::agc::configure_rx_compensation(registers);
-                PhyChipChannelCompletion::RxCompensationConfigured
-            }
-            PhyChipChannelMmioAction::PublishTxGain(ref image) => {
-                crate::hardware::publish_phy_tx_gain_memory(registers, false, image);
-                PhyChipChannelCompletion::TxGainPublished
-            }
-            PhyChipChannelMmioAction::PublishTxCapCommandMemory { value } => {
-                oer_chips_esp32s31_hal::radio::phy::frequency::publish_tx_cap(registers, value);
-                PhyChipChannelCompletion::TxCapCommandMemoryPublished { value }
-            }
-            PhyChipChannelMmioAction::ConfigureChannelCbw { cbw } => {
-                oer_chips_esp32s31_hal::radio::phy::frequency::configure_channel_cbw(
-                    registers,
-                    u32::from(cbw),
-                );
-                PhyChipChannelCompletion::ChannelCbwConfigured { cbw }
-            }
-            PhyChipChannelMmioAction::ClearDcMemory => {
-                oer_chips_esp32s31_hal::radio::phy::agc::clear_dc_memory(registers);
-                PhyChipChannelCompletion::DcMemoryCleared
-            }
-        }
-    }
-}
-
-/// Non-cloneable token for the pure Rust TX-gain calculation.
-#[derive(Debug, Eq, PartialEq)]
-pub struct PhyWifiTxGainBinding {
-    request: PhyWifiTxGainRequest,
-}
-
-impl PhyWifiTxGainBinding {
-    pub fn new(action: PhyChipChannelAction) -> Result<Self, PhyChipChannelBindingError> {
-        match action {
-            PhyChipChannelAction::CalculateTxGain(request) => Ok(Self { request }),
-            _ => Err(PhyChipChannelBindingError::NotDirectMmio),
-        }
-    }
-
-    pub const fn request(&self) -> PhyWifiTxGainRequest {
-        self.request
-    }
-
-    pub const fn execute(self) -> PhyChipChannelCompletion {
-        PhyChipChannelCompletion::TxGainCalculated {
-            request: self.request,
-            image: calculate_wifi_tx_gain(self.request),
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum PhyChipChannelExternalBindingError {
-    UnsupportedAction,
-    IncompleteTransaction,
-    UnexpectedOutcome,
-}
-
-#[derive(Debug, Eq, PartialEq)]
-pub struct PhyChipChannelTimerBinding {
-    phase: PhyChipChannelDelay,
-    micros: u32,
-}
-
-impl PhyChipChannelTimerBinding {
-    pub fn new(action: PhyChipChannelAction) -> Result<Self, PhyChipChannelExternalBindingError> {
-        match action {
-            PhyChipChannelAction::DelayMicros { phase, micros } => Ok(Self { phase, micros }),
-            _ => Err(PhyChipChannelExternalBindingError::UnsupportedAction),
-        }
-    }
-
-    pub const fn micros(&self) -> u32 {
-        self.micros
-    }
-
-    pub const fn into_completion(self) -> PhyChipChannelCompletion {
-        PhyChipChannelCompletion::DelayElapsed {
-            phase: self.phase,
-            micros: self.micros,
-        }
-    }
-}
-
-/// The actions an I2C binding carries out.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum PhyChipChannelI2cAction {
-    Write {
-        phase: PhyChipChannelI2cPhase,
-        address: Address,
-        value: u8,
-    },
-    Read {
-        phase: PhyChipChannelI2cPhase,
-        address: Address,
-    },
-}
-
-#[derive(Debug, Eq, PartialEq)]
-pub struct PhyChipChannelI2cBinding {
-    outer_action: PhyChipChannelI2cAction,
-    transaction: crate::calibration::cold::PhyColdI2cTransaction,
-}
-
-impl PhyChipChannelI2cBinding {
-    pub fn new(action: PhyChipChannelAction) -> Result<Self, PhyChipChannelExternalBindingError> {
-        let (outer_action, request) = match action {
-            PhyChipChannelAction::WriteI2c {
-                phase,
-                address,
-                value,
-            } => (
-                PhyChipChannelI2cAction::Write {
-                    phase,
-                    address,
-                    value,
-                },
-                crate::calibration::cold::PhyColdI2cRequest::write_byte(address, value),
-            ),
-            PhyChipChannelAction::ReadI2c { phase, address } => (
-                PhyChipChannelI2cAction::Read { phase, address },
-                crate::calibration::cold::PhyColdI2cRequest::read_byte(address),
-            ),
-            _ => return Err(PhyChipChannelExternalBindingError::UnsupportedAction),
-        };
-        Ok(Self {
-            outer_action,
-            transaction: crate::calibration::cold::PhyColdI2cTransaction::new(request),
-        })
-    }
-
-    pub const fn action(&self) -> crate::calibration::cold::PhyColdI2cAction {
-        self.transaction.action()
-    }
-
-    pub fn start_target<P: oer_chips_esp32s31_hal::system::owner::SharedPhyAccess>(
-        &mut self,
-        platform: &mut P,
-    ) -> Result<(), crate::calibration::cold::PhyColdI2cError> {
-        self.transaction.start_target(platform)
-    }
-
-    pub fn observe_target_edge<P: oer_chips_esp32s31_hal::system::owner::SharedPhyAccess>(
-        &mut self,
-        platform: &mut P,
-    ) -> Result<
-        crate::calibration::cold::PhyColdI2cObservation,
-        crate::calibration::cold::PhyColdI2cError,
-    > {
-        self.transaction.observe_target_edge(platform)
-    }
-
-    pub fn into_completion(
-        self,
-    ) -> Result<PhyChipChannelCompletion, PhyChipChannelExternalBindingError> {
-        let crate::calibration::cold::PhyColdI2cAction::Complete(outcome) =
-            self.transaction.action()
-        else {
-            return Err(PhyChipChannelExternalBindingError::IncompleteTransaction);
-        };
-        match (self.outer_action, outcome) {
-            (
-                PhyChipChannelI2cAction::Write {
-                    phase,
-                    address,
-                    value,
-                },
-                crate::calibration::cold::PhyColdI2cOutcome::Written { address: completed },
-            ) if completed == address => Ok(PhyChipChannelCompletion::I2cWriteCompleted {
-                phase,
-                address,
-                value,
-            }),
-            (
-                PhyChipChannelI2cAction::Read { phase, address },
-                crate::calibration::cold::PhyColdI2cOutcome::Read {
-                    address: completed,
-                    value,
-                },
-            ) if completed == address => Ok(PhyChipChannelCompletion::I2cReadCompleted {
-                phase,
-                address,
-                value,
-            }),
-            _ => Err(PhyChipChannelExternalBindingError::UnexpectedOutcome),
-        }
-    }
-
-    pub const fn into_timeout_completion(self) -> PhyChipChannelCompletion {
-        match self.outer_action {
-            PhyChipChannelI2cAction::Write { phase, address, .. }
-            | PhyChipChannelI2cAction::Read { phase, address } => {
-                PhyChipChannelCompletion::I2cTimedOut { phase, address }
-            }
-        }
-    }
-}
-
-/// Exhaustive lowering of every non-terminal channel action.
-///
-#[derive(Debug, Eq, PartialEq)]
-pub enum PhyChipChannelExternalBinding {
-    Mmio(PhyChipChannelMmioBinding),
-    /// The temperature read, whole: its driver runs
-    /// [`crate::analog::temperature::temperature`].
-    Temperature,
-    Timer(PhyChipChannelTimerBinding),
-    I2c(PhyChipChannelI2cBinding),
-    TxGain(PhyWifiTxGainBinding),
-    /// The force or release of TX/RX, whole: its driver runs
-    /// [`crate::analog::pbus::force_txrx`].
-    ForceTxRx(ForceTxRx),
-}
-
-impl PhyChipChannelExternalBinding {
-    pub fn lower(action: PhyChipChannelAction) -> Result<Self, PhyChipChannelExternalBindingError> {
-        if let Ok(binding) = PhyChipChannelMmioBinding::new(action) {
-            return Ok(Self::Mmio(binding));
-        }
-        match action {
-            PhyChipChannelAction::Temperature => Ok(Self::Temperature),
-            PhyChipChannelAction::DelayMicros { .. } => {
-                PhyChipChannelTimerBinding::new(action).map(Self::Timer)
-            }
-            PhyChipChannelAction::ForceTxRx(force) => Ok(Self::ForceTxRx(force)),
-            PhyChipChannelAction::WriteI2c { .. } | PhyChipChannelAction::ReadI2c { .. } => {
-                PhyChipChannelI2cBinding::new(action).map(Self::I2c)
-            }
-            PhyChipChannelAction::CalculateTxGain(_) => PhyWifiTxGainBinding::new(action)
-                .map(Self::TxGain)
-                .map_err(|_| PhyChipChannelExternalBindingError::UnsupportedAction),
-            PhyChipChannelAction::Complete(_) | PhyChipChannelAction::Failed(_) => {
-                Err(PhyChipChannelExternalBindingError::UnsupportedAction)
-            }
-            _ => Err(PhyChipChannelExternalBindingError::UnsupportedAction),
-        }
-    }
 }
 
 #[cfg(test)]

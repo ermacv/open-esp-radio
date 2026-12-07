@@ -83,54 +83,6 @@ impl<P> RadioChannelHal<'_, P> {
         self.platform
     }
 
-    pub fn enable_agc(&mut self) {
-        crate::radio::phy::agc::enable(self);
-    }
-
-    pub fn disable_agc(&mut self) {
-        crate::radio::phy::agc::disable(self);
-    }
-
-    pub fn start_frequency_switch(&mut self, frequency_index: u8) {
-        crate::radio::phy::frequency::start_channel_switch(self, frequency_index);
-    }
-
-    pub fn clear_frequency_switch(&mut self) {
-        crate::radio::phy::frequency::clear_channel_switch(self);
-    }
-
-    pub fn frequency_ready(&mut self) -> bool {
-        crate::radio::phy::frequency::sample_frequency_ready(self)
-    }
-
-    pub fn configure_nrx(&mut self, frequency_mhz: u16) {
-        crate::radio::phy::frequency::configure_nrx_frequency(self, u32::from(frequency_mhz));
-    }
-
-    pub fn configure_rx_compensation(&mut self) {
-        crate::radio::phy::agc::configure_rx_compensation(self);
-    }
-
-    pub fn publish_tx_cap(&mut self, value: u8) {
-        crate::radio::phy::frequency::publish_tx_cap(self, value);
-    }
-
-    pub fn configure_channel_cbw(&mut self, cbw: u8) {
-        crate::radio::phy::frequency::configure_channel_cbw(self, u32::from(cbw));
-    }
-
-    pub fn clear_dc_memory(&mut self) {
-        crate::radio::phy::agc::clear_dc_memory(self);
-    }
-
-    pub fn table_memory_base_index(&self) -> u8 {
-        crate::radio::phy::memory::read_table_memory_base_index(self)
-    }
-
-    pub fn program_gain_memory_entry(&mut self, entry: crate::types::PhyGainMemoryEntry) {
-        crate::radio::phy::memory::program_gain_memory_entry(self, entry);
-    }
-
     pub fn request_mac_stop(&mut self) {
         crate::radio::ieee80211::mac::WifiMacHal::from_mac(self.registers.mac_mut())
             .request_channel_stop();
@@ -144,17 +96,5 @@ impl<P> RadioChannelHal<'_, P> {
     pub fn restart_mac(&mut self) -> u8 {
         crate::radio::ieee80211::mac::WifiMacHal::from_mac(self.registers.mac_mut())
             .restart_after_channel_switch()
-    }
-}
-
-impl<P> RadioChannelHal<'_, P> {
-    pub fn set_bbpll_calibration(&mut self, mode: crate::types::PhyBbpllCalibration) {
-        crate::radio::phy::i2c::configure_bbpll_calibration(self, mode);
-    }
-}
-
-impl<P> RadioChannelHal<'_, P> {
-    pub fn configure_bss_cbw(&mut self, cbw: u8) {
-        crate::radio::phy::frequency::configure_bss_cbw(self, cbw);
     }
 }

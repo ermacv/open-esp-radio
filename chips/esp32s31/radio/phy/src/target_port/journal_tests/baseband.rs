@@ -85,7 +85,6 @@ fn program_on<A: Answers>(
             .expect("TSENS is idle");
         super::run(crate::target_port::baseband::baseband(
             &TargetCompleter::<RomShortDelay, _>::new(&timer),
-            &mut (),
             hardware,
             &mut NoopPhyTargetObserver,
             state,
@@ -118,15 +117,7 @@ async fn vendor_order<A: Answers>(
     baseband::configure_forced_digital_gain(hardware, PhyForcedDigitalGain::Disabled, -120, -120);
     receive(&completer, hardware, &mut NoopPhyTargetObserver, state)?;
     crate::hardware::enable_phy_agc(hardware);
-    channel(
-        &completer,
-        &mut (),
-        hardware,
-        &mut NoopPhyTargetObserver,
-        state,
-        11,
-    )
-    .await?;
+    channel(&completer, hardware, &mut NoopPhyTargetObserver, state, 11).await?;
     frequency::set_baseband_mode(hardware, BasebandMode::Idle);
     baseband::configure_i2c_tx_rate(hardware);
     baseband::configure_tx_power_tracking(hardware, PhyTxPowerTracking::Enabled);
@@ -339,7 +330,6 @@ fn the_core_s_take_down_follows_the_program_s() {
             .expect("TSENS is idle");
         let answer = super::run(crate::target_port::baseband::baseband(
             &TargetCompleter::<RomShortDelay, _>::new(&timer),
-            &mut (),
             hardware,
             &mut NoopPhyTargetObserver,
             &mut state,
@@ -390,18 +380,7 @@ fn the_program_writes_its_results_into_the_state() {
         found_dac: 15,
     });
     state.commit_rx_gain_tables();
-    state.apply_channel_outcome(crate::channel::PhyChipChannelOutcome {
-        channel: 1,
-        frequency_mhz: 2_412,
-        cbw: 0,
-        init_complete: true,
-        temperature: crate::analog::temperature::PhyTemperatureOutcome {
-            temperature: 33,
-            sensor_index: 2,
-            next_dac: 15,
-            found_dac: 15,
-        },
-    });
+    state.apply_tuned(crate::channel::Tuned { channel: 1, cbw: 0 });
     let before = state.calibration_snapshot();
     let mut log = JournalLog::new(models());
     assert_eq!(program_on(&mut log, &mut state), Ok(Ok(())));

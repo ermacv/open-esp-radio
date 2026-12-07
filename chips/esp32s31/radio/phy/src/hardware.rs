@@ -5,9 +5,7 @@
 //! operations that realize each action. It does not own PAC capabilities,
 //! register identities, polling policy, or runtime/protocol state.
 
-use oer_chips_esp32s31_hal::{
-    radio::ieee80211::channel::RadioChannelHal, system::owner::SharedPhyAccess,
-};
+use oer_chips_esp32s31_hal::system::owner::SharedPhyAccess;
 
 /// Gate the calibration region around `phy_rf_init` and `phy_bb_init`.
 pub(crate) fn set_phy_register_calibration_clock(
@@ -37,14 +35,6 @@ pub(crate) fn enable_phy_agc(registers: &mut impl SharedPhyAccess) {
 /// field in the shared AGC/antenna control word.
 /// Re-enabling uses the already recovered three-write `phy_enable_agc`
 /// sequence. Both branches are finite and touch no software state.
-pub(crate) fn set_phy_channel_agc(registers: &mut impl SharedPhyAccess, enabled: bool) {
-    if enabled {
-        oer_chips_esp32s31_hal::radio::phy::agc::enable(registers);
-    } else {
-        oer_chips_esp32s31_hal::radio::phy::agc::disable(registers);
-    }
-}
-
 /// Complete both branches of rev0 ROM `phy_rx_11b_opt`, size `0xc4`.
 fn configure_phy_rx_11b_optimization(registers: &mut impl SharedPhyAccess, enabled: bool) {
     if enabled {
@@ -396,66 +386,6 @@ pub(crate) fn clear_phy_tx_dc_measurement(registers: &mut impl SharedPhyAccess) 
     registers.clear_tx_dc_measurement();
 }
 
-/// Encode and publish a finite PHY transmit-gain table.
-///
-/// Reference: pinned
-/// `libphy.a[phy_tx_gain.o]::phy_set_tx_gain_mem_new`, size `0x130`, plus the
-/// complete rev0 ROM leaves `phy_txbbgain_to_index` at `0x2f826ac8` and
-/// `phy_write_gain_mem` at `0x2f8274f0`.
-///
-/// The vendor body accepts 16 BT or 32 Wi-Fi entries. The open channel path
-/// owns and publishes the exact 32-entry Wi-Fi image. Its historical
-/// `seed_and_output_32` pointer treated the six seed words and eight packed
-/// output words as one contiguous halfword view; Rust models that
-/// concatenation explicitly instead of relying on struct layout or pointer
-/// arithmetic.
-///
-/// Every iteration performs three ordinary input reads and selects four
-/// halfwords from that contiguous layout. It passes those semantic values to
-/// the PAC-owned gain-memory encoder and publisher. There is no allocation,
-/// wait, indirect call, hidden state, raw pointer, or hardware-dependent loop
-/// exit.
-trait PhyGainMemory {
-    fn table_memory_base_index(&self) -> u8;
-    fn program_gain_memory_entry(
-        &mut self,
-        entry: oer_chips_esp32s31_hal::types::PhyGainMemoryEntry,
-    );
-}
-
-struct SharedPhyGainMemory<'registers, T: SharedPhyAccess> {
-    registers: &'registers mut T,
-}
-
-impl<T: SharedPhyAccess> PhyGainMemory for SharedPhyGainMemory<'_, T> {
-    fn table_memory_base_index(&self) -> u8 {
-        oer_chips_esp32s31_hal::radio::phy::memory::read_table_memory_base_index(self.registers)
-    }
-
-    fn program_gain_memory_entry(
-        &mut self,
-        entry: oer_chips_esp32s31_hal::types::PhyGainMemoryEntry,
-    ) {
-        oer_chips_esp32s31_hal::radio::phy::memory::program_gain_memory_entry(
-            self.registers,
-            entry,
-        );
-    }
-}
-
-impl<P> PhyGainMemory for RadioChannelHal<'_, P> {
-    fn table_memory_base_index(&self) -> u8 {
-        self.table_memory_base_index()
-    }
-
-    fn program_gain_memory_entry(
-        &mut self,
-        entry: oer_chips_esp32s31_hal::types::PhyGainMemoryEntry,
-    ) {
-        self.program_gain_memory_entry(entry);
-    }
-}
-
 /// Encode one complete entry using the same cold/channel publication arithmetic.
 pub(crate) fn tx_gain_memory_entry(
     image: &crate::channel::PhyWifiTxGainImage,
@@ -476,34 +406,38 @@ pub(crate) fn tx_gain_memory_entry(
     )
 }
 
-fn publish_phy_tx_gain_memory_to(
-    registers: &mut impl PhyGainMemory,
-    bank: bool,
-    image: &crate::channel::PhyWifiTxGainImage,
-) {
-    let hardware_base = registers.table_memory_base_index();
-    let memory_base = hardware_base.wrapping_add(if bank { 32 } else { 0 });
-    let mut entry = Some(TxGainEntry::FIRST);
-    while let Some(at) = entry {
-        registers.program_gain_memory_entry(tx_gain_memory_entry(image, memory_base, at));
-        entry = at.next();
-    }
-}
-
+/// Encode and publish a finite PHY transmit-gain table.
+///
+/// Reference: pinned
+/// `libphy.a[phy_tx_gain.o]::phy_set_tx_gain_mem_new`, size `0x130`, plus the
+/// complete rev0 ROM leaves `phy_txbbgain_to_index` at `0x2f826ac8` and
+/// `phy_write_gain_mem` at `0x2f8274f0`.
+///
+/// The vendor body accepts 16 BT or 32 Wi-Fi entries. The open channel path
+/// owns and publishes the exact 32-entry Wi-Fi image. Its historical
+/// `seed_and_output_32` pointer treated the six seed words and eight packed
+/// output words as one contiguous halfword view; Rust models that
+/// concatenation explicitly instead of relying on struct layout or pointer
+/// arithmetic.
+///
+/// Every iteration performs three ordinary input reads and selects four
+/// halfwords from that contiguous layout. It passes those semantic values to
+/// the PAC-owned gain-memory encoder and publisher. There is no allocation,
+/// wait, indirect call, hidden state, raw pointer, or hardware-dependent loop
+/// exit.
 pub(crate) fn publish_phy_tx_gain_memory(
     registers: &mut impl SharedPhyAccess,
     bank: bool,
     image: &crate::channel::PhyWifiTxGainImage,
 ) {
-    publish_phy_tx_gain_memory_to(&mut SharedPhyGainMemory { registers }, bank, image);
-}
-
-pub(crate) fn publish_phy_tx_gain_memory_channel<P>(
-    channel: &mut RadioChannelHal<'_, P>,
-    bank: bool,
-    image: crate::channel::PhyWifiTxGainImage,
-) {
-    publish_phy_tx_gain_memory_to(channel, bank, &image);
+    use oer_chips_esp32s31_hal::radio::phy::memory;
+    let hardware_base = memory::read_table_memory_base_index(registers);
+    let memory_base = hardware_base.wrapping_add(if bank { 32 } else { 0 });
+    let mut entry = Some(TxGainEntry::FIRST);
+    while let Some(at) = entry {
+        memory::program_gain_memory_entry(registers, tx_gain_memory_entry(image, memory_base, at));
+        entry = at.next();
+    }
 }
 
 /// Publish the 16-entry Bluetooth bank produced by
