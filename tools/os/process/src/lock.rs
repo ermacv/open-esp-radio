@@ -380,6 +380,18 @@ pub enum Released {
     NotUnlocked(LockError),
 }
 
+impl Released {
+    /// The line a person reads after `work`, done under the lock: none when
+    /// the lock was given back, else the work named done and what the
+    /// unlock answered.
+    pub fn report(self, work: &str) -> Option<String> {
+        match self {
+            Self::Unlocked => None,
+            Self::NotUnlocked(error) => Some(format!("{work}; its lock was not released: {error}")),
+        }
+    }
+}
+
 /// A held lock on one file, ended by [`Self::release`] (or, as the last
 /// resort, dropped).
 #[derive(Debug)]
@@ -511,9 +523,9 @@ impl FileLock {
         unlocked.map_err(|error| LockError::os("unlock", &path, error))
     }
 
-    /// [`Self::release`] after the work the lock guarded is done, where
-    /// the site's own crate does not report to a person: the work's result
-    /// stands, and the release's answer travels beside it.
+    /// [`Self::release`] after the work the lock guarded is done: the
+    /// work's result stands, and the release's answer travels beside it to
+    /// the caller that reports to a person ([`Released::report`]).
     pub fn release_beside(self) -> Released {
         match self.release() {
             Ok(()) => Released::Unlocked,

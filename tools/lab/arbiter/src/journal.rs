@@ -42,14 +42,29 @@ const MAX_BYTES: u64 = 1 << 20;
 const RETAINED_RECORDS: usize = 2000;
 
 /// An event appended to the journal: the cut of a torn tail its write
-/// found, and what the release of the journal's lock answered after the
-/// append. The event stands either way; a caller that reports the cut
-/// reports a failed release beside it.
-#[must_use = "a cut and a failed release are reported where a person reads them"]
+/// found, what the trim after it did, and what the release of the
+/// journal's lock answered. The append is the acceptance point: the event
+/// stands whatever the trim and the release did, and a caller that reports
+/// the cut reports a failed trim and a failed release beside it.
+#[must_use = "a cut, a failed trim and a failed release are reported where a person reads them"]
 #[derive(Debug)]
 pub struct Appended {
     pub repair: Repair,
+    pub trim: Trim,
     pub released: Released,
+}
+
+/// What the trim after an append did to a journal past its size.
+#[derive(Debug)]
+pub enum Trim {
+    /// The journal was within its size.
+    NotNeeded,
+    /// The journal keeps its newest lines; the trim's own cut of a torn
+    /// tail (none after a clean append).
+    Done(Repair),
+    /// The size read or the trim failed; the journal holds the event and
+    /// stays as long as it was.
+    Failed(Box<dyn std::error::Error + Send + Sync>),
 }
 
 /// The board journal at one path of a file system.
@@ -197,16 +212,19 @@ impl Journal {
             Mode::Exclusive,
             Moved::Variables(&oer_tools_lab_model::paths::ARBITER_VARIABLES),
         )?;
-        let repair = self.write(&event, SystemTime::now())?;
+        let (repair, trim) = self.write(&event, SystemTime::now())?;
         Ok(Appended {
             repair,
+            trim,
             released: lock.release_beside(),
         })
     }
 
     /// Append `event`, synced, and keep the journal bounded; a torn tail
-    /// is kept under `now`. The caller holds the journal's lock.
-    fn write(&self, event: &BoardEvent, now: SystemTime) -> Result<Repair> {
+    /// is kept under `now`. The append is the acceptance point: only its
+    /// failure is this call's, and the trim's answer travels beside its cut.
+    /// The caller holds the journal's lock.
+    fn write(&self, event: &BoardEvent, now: SystemTime) -> Result<(Repair, Trim)> {
         let appended = oer_tools_os_durable::jsonl::append(
             &*self.fs,
             &self.path,
@@ -214,16 +232,25 @@ impl Journal {
             Durability::Synced,
             now,
         )?;
-        if self.fs.metadata(&self.path)?.len <= MAX_BYTES {
-            return Ok(appended);
+        Ok((appended, self.trim(now)))
+    }
+
+    /// Keep the newest [`RETAINED_RECORDS`] lines of a journal past
+    /// [`MAX_BYTES`], every line byte for byte.
+    fn trim(&self, now: SystemTime) -> Trim {
+        match self.fs.metadata(&self.path) {
+            Ok(metadata) if metadata.len <= MAX_BYTES => Trim::NotNeeded,
+            Ok(_) => match oer_tools_os_durable::jsonl::retain_newest(
+                &*self.fs,
+                &self.path,
+                RETAINED_RECORDS,
+                now,
+            ) {
+                Ok(repair) => Trim::Done(repair),
+                Err(error) => Trim::Failed(error),
+            },
+            Err(error) => Trim::Failed(error.into()),
         }
-        let trimmed = oer_tools_os_durable::jsonl::retain_newest::<BoardEvent>(
-            &*self.fs,
-            &self.path,
-            RETAINED_RECORDS,
-            now,
-        )?;
-        Ok(first_cut(appended, trimmed))
     }
 }
 
@@ -248,16 +275,6 @@ fn not_a_flash(kind: &BoardEventKind) -> Result<()> {
         return Err("a flash is journaled by the flash operation (record_flash) only".into());
     }
     Ok(())
-}
-
-/// The cut of `appended`, else that of `trimmed`: the trim follows an
-/// append that left the journal ending in a newline, so it finds no tail
-/// of its own under the same lock.
-pub(crate) fn first_cut(appended: Repair, trimmed: Repair) -> Repair {
-    match (appended, trimmed) {
-        (Repair::Cut(kept), _) | (Repair::Clean, Repair::Cut(kept)) => Repair::Cut(kept),
-        (Repair::Clean, Repair::Clean) => Repair::Clean,
-    }
 }
 
 #[cfg(test)]
@@ -475,7 +492,9 @@ mod tests {
         assert_eq!(latest.owner, "b");
         assert_eq!(journal.events().unwrap().len(), 2);
         // Its next write cuts the tail off, keeps it beside and loses nothing.
-        let Repair::Cut(kept) = journal.write(&flashed("c", "third", 'c'), at()).unwrap() else {
+        let (Repair::Cut(kept), Trim::NotNeeded) =
+            journal.write(&flashed("c", "third", 'c'), at()).unwrap()
+        else {
             panic!("the torn tail was not cut");
         };
         assert_eq!(kept.bytes, torn.len());
@@ -493,9 +512,16 @@ mod tests {
         assert_eq!(journal.latest_flash(MAC).unwrap().unwrap().owner, "c");
         // The next write finds a clean journal.
         assert_eq!(
-            journal.write(&flashed("d", "fourth", 'd'), at()).unwrap(),
+            journal.write(&flashed("d", "fourth", 'd'), at()).unwrap().0,
             Repair::Clean
         );
+    }
+
+    /// A journal at `path` of `fs` filled with `event` past its size.
+    fn filled(fs: &oer_tools_os_durable::Memory, path: &Path, event: &BoardEvent) {
+        while fs.metadata(path).map_or(0, |metadata| metadata.len) <= MAX_BYTES {
+            oer_tools_os_durable::jsonl::append(fs, path, event, Durability::Cached, at()).unwrap();
+        }
     }
 
     #[test]
@@ -504,21 +530,83 @@ mod tests {
         let fs = Arc::new(oer_tools_os_durable::Memory::new());
         let journal = Journal::at(fs.clone(), "/arbiter/board.jsonl");
         let event = event("a", MAC, flash(&image("first", 'a')).unwrap());
-        while fs
-            .metadata(journal.path())
-            .map_or(0, |metadata| metadata.len)
-            <= MAX_BYTES
-        {
-            oer_tools_os_durable::jsonl::append(
-                &*fs,
+        filled(&fs, journal.path(), &event);
+        assert!(matches!(
+            journal.write(&event, at()).unwrap(),
+            (Repair::Clean, Trim::Done(Repair::Clean))
+        ));
+        assert_eq!(journal.events().unwrap().len(), RETAINED_RECORDS);
+    }
+
+    #[test]
+    fn an_appended_flash_stands_when_the_trim_after_it_fails() {
+        const MAC: &str = "02:00:00:00:25:64";
+        use oer_tools_os_durable::{Errno, Fault, Operation};
+        for operation in [Operation::Metadata, Operation::Rename] {
+            let fs = Arc::new(oer_tools_os_durable::Memory::new());
+            let journal = Journal::at(fs.clone(), "/arbiter/board.jsonl");
+            filled(
+                &fs,
                 journal.path(),
-                &event,
-                Durability::Cached,
+                &event("a", MAC, flash(&image("first", 'a')).unwrap()),
+            );
+            let length = fs.metadata(journal.path()).unwrap().len;
+            // The append reads its directory's metadata once; the trim's
+            // size read is the next.
+            let passes = usize::from(operation == Operation::Metadata);
+            fs.fail_after(operation, passes, Fault::Refuse(Errno::IO));
+            let (repair, trim) = journal
+                .write(
+                    &event("b", MAC, flash(&image("second", 'b')).unwrap()),
+                    at(),
+                )
+                .unwrap();
+            assert_eq!(repair, Repair::Clean);
+            let Trim::Failed(error) = trim else {
+                panic!("{operation:?}: the trim's failure is not answered: {trim:?}");
+            };
+            let error = error.downcast_ref::<std::io::Error>().unwrap();
+            assert_eq!(error.raw_os_error(), Some(Errno::IO.raw_os_error()));
+            fs.heal();
+            if operation == Operation::Metadata {
+                // The refused read is the trim's, of the journal itself.
+                assert_eq!(
+                    fs.asked(operation).last().map(PathBuf::as_path),
+                    Some(journal.path())
+                );
+            }
+            // The journal holds the event, untrimmed.
+            assert!(fs.metadata(journal.path()).unwrap().len > length);
+            assert_eq!(journal.latest_flash(MAC).unwrap().unwrap().owner, "b");
+        }
+    }
+
+    #[test]
+    fn a_line_of_another_shape_survives_the_trim_and_the_strict_read_still_refuses_it() {
+        const MAC: &str = "02:00:00:00:25:64";
+        let fs = Arc::new(oer_tools_os_durable::Memory::new());
+        let journal = Journal::at(fs.clone(), "/arbiter/board.jsonl");
+        let older = event("a", MAC, flash(&image("first", 'a')).unwrap());
+        filled(&fs, journal.path(), &older);
+        let foreign = br#"{"unix":8,"owner":"newer","kind":"a-kind-of-a-newer-build"}"#;
+        let mut bytes = fs.read(journal.path()).unwrap();
+        bytes.extend_from_slice(foreign);
+        bytes.push(b'\n');
+        fs.put(journal.path(), &bytes).unwrap();
+        assert!(journal.latest_flash(MAC).is_err());
+        let (_, trim) = journal
+            .write(
+                &event("b", MAC, flash(&image("second", 'b')).unwrap()),
                 at(),
             )
             .unwrap();
-        }
-        assert_eq!(journal.write(&event, at()).unwrap(), Repair::Clean);
-        assert_eq!(journal.events().unwrap().len(), RETAINED_RECORDS);
+        assert!(matches!(trim, Trim::Done(Repair::Clean)), "{trim:?}");
+        let after = fs.read(journal.path()).unwrap();
+        assert!(
+            after.windows(foreign.len()).any(|window| window == foreign),
+            "the line of another shape left the journal"
+        );
+        assert!(journal.latest_flash(MAC).is_err());
+        assert_eq!(journal.events().unwrap().len(), RETAINED_RECORDS - 1);
     }
 }

@@ -25,7 +25,7 @@ use std::{
 use oer_tools_lab_arbiter::{
     HARD_LIMIT, Priority,
     balance::MIN_SLICE,
-    journal::{Appended, Kept, Repair},
+    journal::{Appended, Kept, Repair, Trim},
     process::ProcessIdentity,
     readiness::{Confirmation, Recovery},
     scheduler::{Due, Queued, Scheduler},
@@ -1642,10 +1642,19 @@ pub(crate) fn report_cut(log: &std::path::Path, repair: Repair) {
 
 /// Report on the service's standard error what an append to the board
 /// journal at `log` found beside the event it wrote: a torn tail it cut
-/// ([`report_cut`]) and a release of the journal's lock that failed after
-/// the event was written.
+/// ([`report_cut`]), the trim after it (its cut, or its failure) and a
+/// release of the journal's lock that failed after the event was written.
 pub(crate) fn report_appended(log: &std::path::Path, appended: Appended) {
     report_cut(log, appended.repair);
+    match appended.trim {
+        Trim::NotNeeded => {}
+        Trim::Done(repair) => report_cut(log, repair),
+        Trim::Failed(error) => eprintln!(
+            "lab-service: the event is appended to {}; its trim failed and it keeps its size: \
+             {error}",
+            log.display()
+        ),
+    }
     if let Released::NotUnlocked(error) = appended.released {
         eprintln!(
             "lab-service: the event is appended to {}; its lock was not released: {error}",

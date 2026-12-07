@@ -250,7 +250,9 @@ pub fn build(parent: Parent, root: &Path, package: &str, jobs: Option<usize>) ->
             );
         }
     }
-    cache_lock.release()?;
+    if let Some(line) = cache_lock.release_beside().report("the probes are built") {
+        eprintln!("warning: {line}");
+    }
     Ok(image(root, package, target))
 }
 

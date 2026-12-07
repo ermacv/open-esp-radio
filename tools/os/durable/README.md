@@ -40,9 +40,10 @@ the host.
   synced, a new log's name and the directories made for it too; a failed
   sync fails the call, is not retried, and the record may or may not be on
   the disk) or `Cached`, and the time a cut tail is kept under.
-  `retain_newest` keeps the newest records, cuts a torn tail as `append`
-  does, and replaces the log by a synced temporary renamed over it, the
-  directory synced after the rename. The caller excludes a second writer;
+  `retain_newest` keeps the newest committed lines byte for byte, a line
+  this build cannot read included, cuts a torn tail as `append` does, and
+  replaces the log by a synced temporary renamed over it, the directory
+  synced after the rename. The caller excludes a second writer;
 - `sha256_file` and `sha256_bytes`, lowercase hex;
 - `unix_millis` and `unix_seconds`, wall-clock time;
 - `xdg`: the user's state directories. Every cache, store, lock directory and

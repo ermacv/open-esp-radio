@@ -49,7 +49,9 @@ pub fn build(parent: Parent, root: &Path) -> Result<()> {
         && old.get("binary_sha256").and_then(serde_json::Value::as_str)
             == Some(oer_tools_os_durable::sha256_bytes(&bytes).as_str())
     {
-        lock.release()?;
+        if let Some(line) = lock.release_beside().report("udhcpc is built and verified") {
+            eprintln!("{line}");
+        }
         return Ok(());
     }
     // The archive is a cache, verified on use: one absent, or cut short by
@@ -123,7 +125,9 @@ pub fn build(parent: Parent, root: &Path) -> Result<()> {
     fs::set_permissions(&binary, fs::Permissions::from_mode(0o755))?;
     fs::write(record, serde_json::to_vec_pretty(&provenance)?)?;
     eprintln!("udhcpc built and applet set verified");
-    lock.release()?;
+    if let Some(line) = lock.release_beside().report("udhcpc is built and verified") {
+        eprintln!("{line}");
+    }
     Ok(())
 }
 
