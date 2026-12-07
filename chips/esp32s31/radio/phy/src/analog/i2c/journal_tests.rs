@@ -566,20 +566,40 @@ fn a_prefix_read_reads_its_byte_or_its_field() {
 const RC_SITE: WaitSite = WaitSite::ColdRcCalibration;
 const RC_RESULT: u8 = 0x2a;
 
-/// The RC calibration's registers: its result's reads `RC_RESULT` in its
-/// field over `fill`; every other register reads `fill`, whatever was
-/// written.
-#[derive(Clone, Copy)]
+/// The RC calibration's registers: its result reads `RC_RESULT` in its
+/// field over `fill` once the procedure's own delay has passed since the
+/// last write of the pulse's register (the pulse's rise), and `fill`
+/// before; every other register reads `fill`, whatever was written.
 struct Rc {
     fill: u8,
+    pulse_at: Cell<Option<u32>>,
+}
+
+impl Rc {
+    const fn new(fill: u8) -> Self {
+        Self {
+            fill,
+            pulse_at: Cell::new(None),
+        }
+    }
 }
 
 impl AnalogSpace for Rc {
-    fn written(&self, _: Address, _: u8, _: u32) {}
+    fn written(&self, address: Address, _: u8, now: u32) {
+        if address == analog_i2c::txrf::rc_calibration_enable::RC_CALIBRATION_PULSE.address() {
+            self.pulse_at.set(Some(now));
+        }
+    }
 
-    fn answer(&self, address: Address, _: u32) -> u8 {
+    fn answer(&self, address: Address, now: u32) -> u8 {
         let field = analog_i2c::txrf::rc_calibration_result::RC_CALIBRATION_RESULT;
-        if address == field.address() {
+        // SOURCE: `super::procedure::RC_DELAY_MICROS`, the vendor's 100 µs
+        // between the pulse and the result.
+        let settled = self
+            .pulse_at
+            .get()
+            .is_some_and(|at| u64::from(now.wrapping_sub(at)) >= 100);
+        if address == field.address() && settled {
             field
                 .place(RC_RESULT)
                 .expect("fits its field")
@@ -601,10 +621,7 @@ fn rc<S: AnalogSpace>(devices: Devices<S>) -> Run<u8, S> {
 
 #[test]
 fn the_rc_calibration_pulses_waits_its_delay_reads_its_result_and_ends() {
-    let done = rc(devices(
-        HostScript::Idle(HostIdle::AtFirstRead),
-        Rc { fill: 0 },
-    ));
+    let done = rc(devices(HostScript::Idle(HostIdle::AtFirstRead), Rc::new(0)));
     assert_eq!(done.result, Ok(RC_RESULT));
     assert_eq!(done.record, PhyRecord::Clean);
     assert_eq!(done.delays, [100]);
@@ -612,7 +629,7 @@ fn the_rc_calibration_pulses_waits_its_delay_reads_its_result_and_ends() {
     assert_eq!(done.commands(), 13);
     // The delay lies between the start's writes and the result's read.
     for (command, delays) in [(0, 0), (7, 0), (8, 1), (12, 1)] {
-        let run = rc(devices(HostScript::StuckFrom(command), Rc { fill: 0 }));
+        let run = rc(devices(HostScript::StuckFrom(command), Rc::new(0)));
         run.ends_at_the_bus(command + 1, RC_SITE);
         assert_eq!(run.delays.len(), delays, "{command}");
     }
@@ -658,7 +675,7 @@ fn the_rc_calibration_runs_the_rom_s_order() {
     // another's byte differs from the right one in at least one fill.
     for fill in [ANSWERED, !ANSWERED] {
         same_order(
-            || devices(HostScript::Idle(HostIdle::AtFirstRead), Rc { fill }),
+            || devices(HostScript::Idle(HostIdle::AtFirstRead), Rc::new(fill)),
             |counter, hardware| {
                 let mut record = PhyRecord::Clean;
                 let result = run(rc_calibration::<RomShortDelay, _>(
@@ -694,16 +711,13 @@ fn the_rc_calibration_runs_the_rom_s_order() {
 
 #[test]
 fn the_rc_calibration_s_bound_is_its_commands_each_wait_at_its_longest() {
-    let done = rc(devices(
-        HostScript::Idle(HostIdle::AtFirstRead),
-        Rc { fill: 0 },
-    ));
+    let done = rc(devices(HostScript::Idle(HostIdle::AtFirstRead), Rc::new(0)));
     assert_eq!(
         done.commands() as u64 * COMMAND_LONGEST,
         RC_CALIBRATION_BOUND.as_micros()
     );
     for host in HostIdle::every_for(OBSERVATION_BOUND) {
-        let run = rc(devices(HostScript::Idle(host), Rc { fill: 0 }));
+        let run = rc(devices(HostScript::Idle(host), Rc::new(0)));
         let waits = run.commands() as u64 * super::COMMAND_WAITS;
         let delayed: u64 = run.delays.iter().sum();
         within(

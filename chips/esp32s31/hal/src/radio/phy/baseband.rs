@@ -194,3 +194,6 @@ pub fn configure_forced_digital_gain(
         gain_1,
     );
 }
+
+#[cfg(test)]
+mod tests;

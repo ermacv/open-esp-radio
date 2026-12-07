@@ -20,7 +20,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use crate::{Result, instrumentation::Instrumentation};
+use crate::{Result, instrumentation::Instrumentation, target_features::TargetFeatures};
 use oer_tools_os_process::{Parent, Program};
 use oer_tools_repository_toolchain::Tool;
 
@@ -33,11 +33,13 @@ pub fn of_policy<'a>(
     root: &'a Path,
     linker_target: &'a Path,
     rust_target: &'a str,
+    target_features: TargetFeatures,
 ) -> ImageCompiler<'a> {
     ImageCompiler {
         root,
         linker_target,
         rust_target,
+        target_features,
         max_move_bytes: policy.max_move_bytes,
         runtime_environment: policy.runtime_environment(),
         instrumentation: instrumentation.clone(),
@@ -154,6 +156,8 @@ pub struct ImageCompiler<'a> {
     pub linker_target: &'a Path,
     /// The image's Rust target triple.
     pub rust_target: &'a str,
+    /// The harts' extensions beyond the target's, from the chip facts.
+    pub target_features: TargetFeatures,
     /// The move size above which the compiler warns (`-Z move-size-limit`).
     pub max_move_bytes: u64,
     /// Variables the image's runtime reads at compile time (its stack
@@ -205,6 +209,7 @@ pub fn configure(
         compiler.max_move_bytes,
         &linker,
         &compiler.instrumentation,
+        compiler.target_features,
     )?;
 
     Ok(())
@@ -283,6 +288,7 @@ fn configure_flags(
     max_move_bytes: u64,
     linker: &Path,
     instrumentation: &Instrumentation,
+    target_features: TargetFeatures,
 ) -> Result<()> {
     let flags = rustflags(
         inherited_rustflags(
@@ -292,6 +298,7 @@ fn configure_flags(
         max_move_bytes,
         linker,
         instrumentation,
+        target_features,
     )?;
     command
         .env("RUSTC_BOOTSTRAP", "1")
@@ -332,6 +339,7 @@ pub fn rustflags(
     max_move_bytes: u64,
     linker: &Path,
     instrumentation: &Instrumentation,
+    target_features: TargetFeatures,
 ) -> Result<Vec<String>> {
     let linker = linker.to_str().ok_or_else(|| {
         format!(
@@ -355,6 +363,7 @@ pub fn rustflags(
         "-C".to_owned(),
         "linker-flavor=ld.lld".to_owned(),
     ]);
+    flags.extend(["-C".to_owned(), target_features.option()]);
     flags.extend(instrumentation.rustflags().flat_map(|flag| {
         flag.split_whitespace()
             .map(str::to_owned)
@@ -405,13 +414,15 @@ mod tests {
                 4096,
                 Path::new("/repo/target/image-linker/debug/oer-image-linker"),
                 &Instrumentation::default(),
+                TargetFeatures::NONE,
             )
             .unwrap()
             .join(" "),
             "-C debuginfo=1 -Z emit-stack-sizes -Z move-size-limit=4096 \
              -W large-assignments -Z share-generics=y \
              -Zmerge-functions=disabled -Cllvm-args=-enable-machine-outliner=never \
-             -C linker=/repo/target/image-linker/debug/oer-image-linker -C linker-flavor=ld.lld"
+             -C linker=/repo/target/image-linker/debug/oer-image-linker -C linker-flavor=ld.lld \
+             -C target-feature=+relax"
         );
         // Encoded flags preserve a linker path containing spaces.
         assert!(
@@ -419,10 +430,35 @@ mod tests {
                 Vec::new(),
                 4096,
                 Path::new("/a b/linker"),
-                &Instrumentation::default()
+                &Instrumentation::default(),
+                TargetFeatures::NONE,
             )
             .unwrap()
             .contains(&"linker=/a b/linker".to_owned())
+        );
+    }
+
+    #[test]
+    fn the_harts_extensions_follow_the_required_flags() {
+        let s31 = TargetFeatures::of(
+            "rv32imafc_zicsr_zifencei_zba_zbb_zbs_zcb_zcmp_zcmt",
+            "riscv32imafc-unknown-none-elf",
+        )
+        .unwrap();
+        let flags = rustflags(
+            Vec::new(),
+            4096,
+            Path::new("/linker"),
+            &Instrumentation::default(),
+            s31,
+        )
+        .unwrap();
+        assert_eq!(
+            flags[flags.len() - 2..],
+            [
+                "-C",
+                "target-feature=+zifencei,+zcb,+zcmp,+zcmt,+zba,+zbb,+zbs,+relax"
+            ]
         );
     }
 
@@ -432,13 +468,19 @@ mod tests {
         let instrumentation: Instrumentation =
             [Class::DebugControl, Class::Trace].into_iter().collect();
         assert_eq!(
-            rustflags(Vec::new(), 4096, Path::new("/linker"), &instrumentation)
-                .unwrap()
-                .join(" "),
+            rustflags(
+                Vec::new(),
+                4096,
+                Path::new("/linker"),
+                &instrumentation,
+                TargetFeatures::NONE,
+            )
+            .unwrap()
+            .join(" "),
             "-Z emit-stack-sizes -Z move-size-limit=4096 -W large-assignments \
              -Z share-generics=y -Zmerge-functions=disabled \
              -Cllvm-args=-enable-machine-outliner=never -C linker=/linker -C linker-flavor=ld.lld \
-             --cfg oer_trace --cfg oer_debug_control"
+             -C target-feature=+relax --cfg oer_trace --cfg oer_debug_control"
         );
         let root = Path::new("/checkout");
         assert_eq!(
@@ -466,6 +508,7 @@ mod tests {
             4096,
             Path::new("/a b/linker"),
             &Instrumentation::default(),
+            TargetFeatures::NONE,
         )
         .unwrap();
         let encoded = environment(&command, "CARGO_ENCODED_RUSTFLAGS")
@@ -500,6 +543,7 @@ mod tests {
                 4096,
                 Path::new("/linker"),
                 &Instrumentation::default(),
+                TargetFeatures::NONE,
             )
             .unwrap_err();
             assert!(

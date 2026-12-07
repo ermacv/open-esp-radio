@@ -3,12 +3,32 @@
 use crate::image::{Function, function_bytes};
 use oer_portable_riscv::{clic, machine::float};
 use oer_tools_analysis_riscv_decode::{
-    Access, AccessKind, Base, Csr, Direction, Extensions, Instruction, Memory, Reg, Register,
-    Stack, StackAccess, decode, list_registers,
+    Access, AccessKind, AddressOp, Base, Csr, Direction, Extensions, Instruction, Integer, Memory,
+    Operand, Reg, Register, Stack, StackAccess, TableJump, Undecoded, decode, list_registers,
 };
 use oer_tools_analysis_riscv_model::*;
 use oer_tools_analysis_riscv_program::facts::ImageFacts;
 use std::collections::BTreeSet;
+
+/// What the sweep decodes: the decoder's whole set, and Zcmt so that a
+/// table jump is named and refused (`table_jump`). Images are compiled
+/// with Zcmt in their set (the image pipeline's README, "The harts'
+/// extensions").
+const IMAGE_SET: Extensions = Extensions::ALL.union(Extensions::ZCMT);
+
+/// The refusal of a Zcmt table jump at `pc` in a function's code: no
+/// image sets up `jvt`, and the analysis does not read its table.
+fn table_jump(pc: u32, jump: TableJump) -> Error {
+    let name = if jump.links() { "cm.jalt" } else { "cm.jt" };
+    Error::new(
+        ErrorCode::Incompatible,
+        format!(
+            "{name} {} at {pc:#010x}: a Zcmt table jump; images do not set up `jvt`, \
+             and the analysis reads no jump-vector table",
+            jump.index
+        ),
+    )
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
 pub enum TransferKind {
@@ -196,6 +216,26 @@ fn fact(
             };
             Some(Fact::TableAddress { base, entries })
         }
+        // Zba `sh2add`: the index, rs1, scaled by a word, plus the base, rs2.
+        // Only the shifted operand is an index; the compiler-table case of
+        // `add`, with the table in either operand, is not admitted.
+        Instruction::Zba(Integer {
+            op: AddressOp::ShiftAdd2,
+            left,
+            right: Operand::Register(right),
+            ..
+        }) => {
+            let entries = match get(left) {
+                Some(Fact::Bounded { entries }) => Some(entries),
+                _ => None,
+            };
+            let base = match get(right) {
+                Some(Fact::Constant(address)) => TableBase::Address(address),
+                Some(Fact::Scaled { .. }) => return None,
+                _ => TableBase::Register(right.number()),
+            };
+            Some(Fact::TableAddress { base, entries })
+        }
         Instruction::I(Base::Lw { offset, base, .. }) => match get(base) {
             // An index offset by a constant still selects an entry of the
             // compiler's table.
@@ -229,7 +269,7 @@ fn merges(bytes: &[u8], start: u32, end: u32) -> BTreeSet<u32> {
     let mut offset = 0usize;
     while offset < bytes.len() {
         let pc = start + offset as u32;
-        let (instruction, length) = match decode(&bytes[offset..], Extensions::ALL) {
+        let (instruction, length) = match decode(&bytes[offset..], IMAGE_SET) {
             Ok(decoded) => (decoded.instruction(), decoded.length().bytes()),
             // An encoding outside the decoder's set has its length in its
             // low bits; past one longer than 32 bits nothing is read, and
@@ -417,13 +457,20 @@ pub(crate) fn transfers(
             facts = [None; 32];
             loads = [None; 32];
         }
-        let (instruction, length) = match decode(&bytes[offset..], Extensions::ALL) {
+        let (instruction, length) = match decode(&bytes[offset..], IMAGE_SET) {
             Ok(decoded) => (decoded.instruction(), decoded.length().bytes()),
-            Err(refusal) => {
+            Err(Undecoded::TableJump(jump)) => return Err(table_jump(pc, jump)),
+            Err(
+                refusal @ (Undecoded::Empty
+                | Undecoded::Truncated { .. }
+                | Undecoded::LongerThan32Bits
+                | Undecoded::Outside { .. }
+                | Undecoded::NotSelected { .. }),
+            ) => {
                 // An encoding outside the decoder's set has its length in its low
                 // bits. A trap return, `wfi` or `fence.i` carries no direct
                 // transfer; any other may be a call or jump the sweep cannot
-                // see, such as a Zcmt `cm.jalt`, and is recorded as undecoded.
+                // see, such as a custom opcode, and is recorded as undecoded.
                 let word = bytes
                     .get(offset..offset + 4)
                     .map(|word| u32::from_le_bytes(word.try_into().expect("4 bytes")));

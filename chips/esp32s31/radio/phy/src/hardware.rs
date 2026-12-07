@@ -219,6 +219,22 @@ pub(crate) fn configure_phy_power_control_tone(
     registers.configure_power_control_tone(selector, step);
 }
 
+/// The ROM power-control tone's stop before its 5 µs wait: selectors and
+/// paths, the first path disarmed.
+pub(crate) fn disarm_phy_power_control_tone(
+    registers: &mut impl SharedPhyAccess,
+    selector: u16,
+    step: u8,
+) {
+    registers.disarm_power_control_tone(selector, step);
+}
+
+/// The ROM power-control tone's stop after its 5 µs wait: the stop
+/// control, the TX gain compensation and the DAC scale.
+pub(crate) fn release_phy_power_control_tone(registers: &mut impl SharedPhyAccess) {
+    registers.release_power_control_tone();
+}
+
 /// Wide-selector form used by TX-DC calibration, whose evidenced selector is
 /// 600 and therefore cannot be represented by the older `u8` child actions.
 #[inline(always)]

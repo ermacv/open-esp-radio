@@ -16,7 +16,6 @@ use oer_chips_esp32s31_pac::instances;
 use oer_tools_test_journal::{Read, Write};
 
 use crate::radio::phy::pbus::{PbusPath, PbusPoint, Selector, model::Pbus};
-use crate::regions;
 
 /// The words of the front-end block a copy holds: the block's window.
 const FE_WORDS: usize = instances::fe::SIZE / 4;
@@ -173,6 +172,33 @@ pub struct Estimator {
     estimates: Cell<u32>,
     /// The measurements: the reads of the sum of I.
     measurements: Cell<u32>,
+    /// The reads of each accumulator and signal word: a script's answer at
+    /// a word's read follows them.
+    reads: AnsweredReads,
+}
+
+/// The reads of each [`Answered`] word, one cell a word.
+#[derive(Debug)]
+struct AnsweredReads {
+    dc_i: Cell<u32>,
+    dc_q: Cell<u32>,
+    power: Cell<u32>,
+    sum_i: Cell<u32>,
+    difference_i: Cell<u32>,
+    difference_q: Cell<u32>,
+    sum_q: Cell<u32>,
+}
+
+/// The words whose reads the estimator counts, each its own count.
+#[derive(Clone, Copy)]
+enum Answered {
+    DcI,
+    DcQ,
+    Power,
+    SumI,
+    DifferenceI,
+    DifferenceQ,
+    SumQ,
 }
 
 impl Estimator {
@@ -186,7 +212,33 @@ impl Estimator {
             activity_reads: Cell::new(0),
             estimates: Cell::new(0),
             measurements: Cell::new(0),
+            reads: AnsweredReads {
+                dc_i: Cell::new(0),
+                dc_q: Cell::new(0),
+                power: Cell::new(0),
+                sum_i: Cell::new(0),
+                difference_i: Cell::new(0),
+                difference_q: Cell::new(0),
+                sum_q: Cell::new(0),
+            },
         }
+    }
+
+    /// The reads of `word` before this one; counts this one.
+    fn earlier(&self, word: Answered) -> u32 {
+        let reads = &self.reads;
+        let count = match word {
+            Answered::DcI => &reads.dc_i,
+            Answered::DcQ => &reads.dc_q,
+            Answered::Power => &reads.power,
+            Answered::SumI => &reads.sum_i,
+            Answered::DifferenceI => &reads.difference_i,
+            Answered::DifferenceQ => &reads.difference_q,
+            Answered::SumQ => &reads.sum_q,
+        };
+        let earlier = count.get();
+        count.set(earlier.saturating_add(1));
+        earlier
     }
 
     /// The start's and the measurement's enables, as the control word was
@@ -230,8 +282,7 @@ impl Estimator {
 
     /// Told of `write`: a write of the control word.
     pub fn written(&self, write: &Write) {
-        if write.region == regions::fe::REGION && write.offset / 4 == estimator_control::OFFSET / 4
-        {
+        if write.offset / 4 == estimator_control::OFFSET / 4 {
             self.control.set(write.word);
             self.since_control.set(Some(0));
         }
@@ -239,10 +290,7 @@ impl Estimator {
 
     /// The answer of `read` if it reads one of the estimator's answered
     /// words, the DCO codes and the level read from `pbus`.
-    pub fn answer(&self, read: &Read<'_>, pbus: &Pbus) -> Option<u32> {
-        if read.region != regions::fe::REGION {
-            return None;
-        }
+    pub fn answer(&self, read: &Read, pbus: &Pbus) -> Option<u32> {
         let bump = |cell: &Cell<u32>| cell.set(cell.get().saturating_add(1));
         let flag = |on: bool, mask: u32| {
             if on {
@@ -252,14 +300,17 @@ impl Estimator {
             }
         };
         let word = |value: i32| Some(value.cast_unsigned());
-        let [sum_i, difference_i, difference_q, sum_q] = self.script.signal.at(read.earlier);
+        let signal = |word: Answered, at: fn([i32; 4]) -> i32| {
+            Some(at(self.script.signal.at(self.earlier(word))).cast_unsigned())
+        };
         match read.offset {
             estimator_ready_status::OFFSET => {
-                let since = self.since_control.get().unwrap_or(read.earlier);
+                let earlier = self.ready_reads.get();
+                let since = self.since_control.get().unwrap_or(earlier);
                 let ready = match self.script.ready {
                     Readiness::After(reads) => since >= reads,
                     Readiness::Never => false,
-                    Readiness::For(reads) => read.earlier < reads,
+                    Readiness::For(reads) => earlier < reads,
                 };
                 self.since_control.set(
                     self.since_control
@@ -271,7 +322,7 @@ impl Estimator {
             }
             word_08d0_opaque::OFFSET => {
                 let active = match self.script.activity {
-                    Activity::First(reads) => read.earlier < reads,
+                    Activity::First(reads) => self.activity_reads.get() < reads,
                     Activity::FromEstimate(estimate) => self.estimates.get() >= estimate,
                 };
                 bump(&self.activity_reads);
@@ -279,17 +330,27 @@ impl Estimator {
             }
             dc_i_accumulator::OFFSET => {
                 bump(&self.estimates);
-                word(self.accumulators(read.earlier, pbus)[0])
+                word(self.accumulators(self.earlier(Answered::DcI), pbus)[0])
             }
-            dc_q_accumulator::OFFSET => word(self.accumulators(read.earlier, pbus)[1]),
-            power_accumulator::OFFSET => word(self.accumulators(read.earlier, pbus)[2]),
+            dc_q_accumulator::OFFSET => {
+                word(self.accumulators(self.earlier(Answered::DcQ), pbus)[1])
+            }
+            power_accumulator::OFFSET => {
+                word(self.accumulators(self.earlier(Answered::Power), pbus)[2])
+            }
             signal_power_sum_i::OFFSET => {
                 bump(&self.measurements);
-                word(sum_i)
+                signal(Answered::SumI, |[sum_i, ..]| sum_i)
             }
-            signal_power_difference_i::OFFSET => word(difference_i),
-            signal_power_difference_q::OFFSET => word(difference_q),
-            signal_power_sum_q::OFFSET => word(sum_q),
+            signal_power_difference_i::OFFSET => {
+                signal(Answered::DifferenceI, |[_, difference_i, ..]| difference_i)
+            }
+            signal_power_difference_q::OFFSET => {
+                signal(Answered::DifferenceQ, |[_, _, difference_q, _]| {
+                    difference_q
+                })
+            }
+            signal_power_sum_q::OFFSET => signal(Answered::SumQ, |[.., sum_q]| sum_q),
             _ => None,
         }
     }

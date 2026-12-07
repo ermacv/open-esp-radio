@@ -22,7 +22,6 @@ use oer_chips_esp32s31_pac::{
 use oer_tools_test_journal::{Read, Write};
 
 use super::ops::RF_MEMORY_READ_MODE;
-use crate::regions;
 
 /// The words of the front-end block a copy holds: the block's window.
 const FE_WORDS: usize = instances::fe::SIZE / 4;
@@ -91,6 +90,9 @@ pub struct FrequencySynthesizer {
     result: Cell<Option<u32>>,
     /// The channel switches the control word's pulse started.
     switches: Cell<usize>,
+    /// The reads of the parameter status since the control word's last
+    /// write, or since the run's start before the first.
+    ready_reads: Cell<u32>,
 }
 
 impl core::fmt::Debug for FrequencySynthesizer {
@@ -122,6 +124,7 @@ impl FrequencySynthesizer {
             memory: Cell::new(BTreeMap::new()),
             result: Cell::new(None),
             switches: Cell::new(0),
+            ready_reads: Cell::new(0),
         }
     }
 
@@ -177,13 +180,11 @@ impl FrequencySynthesizer {
     /// Told of `write`: a write of the control, the data, the number
     /// control or the read control word.
     pub fn written(&self, write: &Write) {
-        if write.region != regions::fe::REGION {
-            return;
-        }
         let mut words = [0; FE_WORDS];
         match write.offset {
             frequency_control::OFFSET => {
                 self.control.set(Some(write.word));
+                self.ready_reads.set(0);
                 let Some(block) = Self::over(&mut words, write.offset, write.word) else {
                     return;
                 };
@@ -239,16 +240,12 @@ impl FrequencySynthesizer {
 
     /// The answer of `read` if it reads the read result after a read
     /// pulse latched one, or the parameter status.
-    pub fn answer(&self, read: &Read<'_>) -> Option<u32> {
-        if read.region != regions::fe::REGION {
-            return None;
-        }
+    pub fn answer(&self, read: &Read) -> Option<u32> {
         match read.offset {
             frequency_memory_read_result::OFFSET => self.result.get(),
             frequency_parameter_1_status::OFFSET => {
-                let reads = read
-                    .since_write_of(frequency_control::OFFSET)
-                    .unwrap_or(read.earlier);
+                let reads = self.ready_reads.get();
+                self.ready_reads.set(reads.saturating_add(1));
                 let ready = match self.readiness {
                     FrequencyReadiness::After(not_ready) => reads >= not_ready,
                     FrequencyReadiness::StuckFrom(switch) => self.switches.get() <= switch,

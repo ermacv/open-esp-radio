@@ -82,6 +82,7 @@ pub mod probe;
 pub mod sizes;
 pub mod staged;
 mod strict;
+pub mod target_features;
 pub mod task_stack;
 mod test_support;
 
@@ -251,7 +252,12 @@ pub fn check(
             check.subcommand()
         )
     })?;
-    cache_lock.release()?;
+    if let Some(line) = cache_lock
+        .release_beside()
+        .report("the runtime type check is done")
+    {
+        eprintln!("warning: {line}");
+    }
     Ok(())
 }
 
@@ -321,6 +327,10 @@ fn runtime_command(
             &spec.root,
             &linker_cache(&spec.root),
             &profile.facts.rust_target,
+            crate::target_features::TargetFeatures::of(
+                &profile.facts.isa,
+                &profile.facts.rust_target,
+            )?,
         ),
     )?;
     runtime_link(&mut command, spec)?;

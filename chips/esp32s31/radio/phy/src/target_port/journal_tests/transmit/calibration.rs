@@ -534,7 +534,7 @@ mod tx_cap {
         let (result, record) = capacitance_over(
             || {
                 let mut models = devices(Conversion::After(0), IDLE);
-                models.frequency =
+                models.fe.frequency =
                     FrequencySynthesizer::with_readiness(0, FrequencyReadiness::Never);
                 models
             },
@@ -582,7 +582,7 @@ fn a_table_frequency_switches_to_its_own_index() {
         });
         assert_eq!(result, Ok(()), "{code}");
         assert_eq!(
-            log.answers().frequency.channel_index(),
+            log.answers().fe.frequency.channel_index(),
             Some(index),
             "{code}"
         );

@@ -57,79 +57,21 @@ fn every_access_is_recorded_in_order_with_its_value() {
 }
 
 #[test]
-fn a_read_is_answered_by_the_tests_function_of_the_read_and_the_memory() {
-    // Ready at the third read of word 0; word 4 answers what was written
-    // to word 0 plus one.
-    let answers = |read: &Read<'_>| match read.offset {
-        0 if read.earlier >= 2 => 1,
-        0 => 0,
-        _ => read.word(REGION, 0).map_or(0, |word| word.wrapping_add(1)),
+fn a_read_is_answered_by_the_tests_function_of_its_word_as_written() {
+    // Word 4 answers what was written there plus one; word 0 as written.
+    let answers = |read: &Read| match read.offset {
+        4 => read.written().wrapping_add(1),
+        _ => read.written(),
     };
     let (log, memory) = log(answers, 0);
     let mut block = Block::<_, Words>::hooked(&log, memory).unwrap();
-    let polls: Vec<u32> = (0..4).map(|_| block.read::<0>()).collect();
-    assert_eq!(polls, [0, 0, 1, 1]);
-    block.write::<0>(41);
-    assert_eq!(block.read::<4>(), 42);
-}
-
-#[test]
-fn a_read_counts_the_reads_of_its_word_since_the_word_s_last_write() {
-    let seen = RefCell::new(Vec::new());
-    let answers = |read: &Read<'_>| {
-        seen.borrow_mut()
-            .push((read.offset, read.earlier, read.since_write));
-        0
-    };
-    let (log, memory) = log(answers, 0);
-    let mut block = Block::<_, Words>::hooked(&log, memory).unwrap();
-    block.read::<0>();
-    block.write::<0>(1);
-    block.read::<0>();
-    block.read::<4>();
-    block.read::<0>();
-    // A byte's write is a write of its word.
-    block.write_byte::<9>(2);
-    block.read_byte::<9>();
-    block.write::<0>(3);
-    block.read::<0>();
-    assert_eq!(
-        *seen.borrow(),
-        [
-            (0, 0, None),
-            (0, 1, Some(0)),
-            (4, 0, None),
-            (0, 2, Some(1)),
-            (9, 0, Some(0)),
-            (0, 3, Some(0)),
-        ]
-    );
-}
-
-#[test]
-fn a_read_counts_the_reads_of_its_word_since_another_word_s_last_write() {
-    let seen = RefCell::new(Vec::new());
-    let answers = |read: &Read<'_>| {
-        seen.borrow_mut().push(read.since_write_of(0));
-        0
-    };
-    let (log, memory) = log(answers, 0);
-    let mut block = Block::<_, Words>::hooked(&log, memory).unwrap();
-    // Word 4 is the status, word 0 the command.
-    block.read::<4>();
-    block.write::<0>(1);
-    block.read::<4>();
-    block.read::<0>();
-    block.read::<4>();
-    // A write of another word is not the command's.
-    block.write::<4>(2);
-    block.read::<4>();
-    block.write::<0>(3);
-    block.read::<4>();
-    assert_eq!(
-        *seen.borrow(),
-        [None, Some(0), Some(0), Some(1), Some(2), Some(0)]
-    );
+    assert_eq!(block.read::<4>(), 1);
+    block.write::<4>(41);
+    block.write::<0>(7);
+    assert_eq!((block.read::<4>(), block.read::<0>()), (42, 7));
+    // A byte's read is its byte of the word as written.
+    block.write_byte::<9>(0xab);
+    assert_eq!(block.read_byte::<9>(), 0xab);
 }
 
 #[test]
@@ -238,7 +180,7 @@ impl Answers for Counter {
         }
     }
 
-    fn answer(&self, read: &Read<'_>) -> u32 {
+    fn answer(&self, read: &Read) -> u32 {
         match read.offset {
             4 => self.writes.get(),
             _ => read.written(),
@@ -496,71 +438,20 @@ fn a_byte_write_keeps_every_other_byte_of_its_word() {
     assert_eq!(log.word(REGION, 8), Some(0x5555_ab55));
 }
 
-#[test]
-fn a_read_sees_the_words_and_the_history_of_its_memory() {
-    // Word 0 written 1, word 4 written 2; the read of word 8 answers the
-    // word at 4, and how many accesses came before it.
-    let answers = |read: &Read<'_>| match read.offset {
-        8 => read.word(REGION, 4).unwrap_or(0) * 100 + u32::try_from(read.history().len()).unwrap(),
-        _ => read.written(),
-    };
-    let (log, memory) = log(answers, 0);
-    let mut block = Block::<_, WordsTo8>::hooked(&log, memory).unwrap();
-    block.write::<0>(1);
-    block.write::<4>(2);
-    assert_eq!(block.read::<8>(), 202);
-}
-
-#[test]
-fn reads_since_the_write_of_another_word_count_this_word_s_reads() {
-    // Word 4 written, then two reads of word 8 and one of word 0; the
-    // third read of word 8 sees two of its word since the write of word 4.
-    let answers = |read: &Read<'_>| match read.offset {
-        8 => read.since_write_of(4).map_or(99, |reads| reads),
-        _ => 0,
-    };
-    let (log, memory) = log(answers, 0);
-    let mut block = Block::<_, WordsTo8>::hooked(&log, memory).unwrap();
-    block.write::<4>(1);
-    let first = block.read::<8>();
-    block.read::<0>();
-    let second = block.read::<8>();
-    let third = block.read::<8>();
-    assert_eq!((first, second, third), (0, 1, 2));
-}
-
-struct WordsTo8;
-
-impl Registers for WordsTo8 {
-    type Sharing = Owned;
-    const WORDS: &'static [usize] = &[0, 4, 8];
-    const BYTES: &'static [usize] = &[];
-}
-
-/// What a model saw of the run's time: each write's, and each read's with
-/// its word's last write and word 0's.
+/// What a model saw of the run's time: each write's and each read's.
 #[derive(Default)]
 struct Clocked {
     writes: RefCell<Vec<(usize, u32)>>,
-    reads: RefCell<Vec<ClockedRead>>,
+    reads: RefCell<Vec<(usize, u32)>>,
 }
-
-/// A read's offset, its time, its word's last write, word 0's and word 4's.
-type ClockedRead = (usize, u32, Option<u32>, Option<u32>, Option<u32>);
 
 impl Answers for Clocked {
     fn written(&self, write: &Write) {
         self.writes.borrow_mut().push((write.offset, write.now));
     }
 
-    fn answer(&self, read: &Read<'_>) -> u32 {
-        self.reads.borrow_mut().push((
-            read.offset,
-            read.now,
-            read.written_at,
-            read.written_at_of(0),
-            read.written_at_of(4),
-        ));
+    fn answer(&self, read: &Read) -> u32 {
+        self.reads.borrow_mut().push((read.offset, read.now));
         0
     }
 }
@@ -578,24 +469,21 @@ fn a_run_s_time_starts_at_zero_and_moves_only_when_moved() {
 }
 
 #[test]
-fn each_access_carries_the_run_s_time_and_its_word_s_last_write() {
+fn each_access_carries_the_run_s_time() {
     let (log, memory) = log(Clocked::default(), 0);
     let mut block = Block::<_, Words>::hooked(&log, memory).unwrap();
-    // Nothing written yet at 0 µs.
     block.read::<4>();
     log.time().advance(3);
     block.write::<0>(1);
     log.time().advance(4);
     block.read::<4>();
     block.read::<0>();
-    // A byte's write is a write of its word, at its own time.
     log.time().advance(2);
     block.write_byte::<9>(5);
     block.read_byte::<9>();
-    // Another write of word 0 moves its time; no access moves the run's.
+    // No access moves the run's time.
     block.write::<0>(2);
     block.read::<4>();
-    // Word 4's own write, seen from word 0 by its offset.
     log.time().advance(1);
     block.write::<4>(6);
     block.read::<0>();
@@ -605,14 +493,7 @@ fn each_access_carries_the_run_s_time_and_its_word_s_last_write() {
     );
     assert_eq!(
         *log.answers().reads.borrow(),
-        [
-            (4, 0, None, None, None),
-            (4, 7, None, Some(3), None),
-            (0, 7, Some(3), Some(3), None),
-            (9, 9, Some(9), Some(3), None),
-            (4, 9, None, Some(9), None),
-            (0, 10, Some(9), Some(9), Some(10)),
-        ]
+        [(4, 0), (4, 7), (0, 7), (9, 9), (4, 9), (0, 10)]
     );
     assert_eq!(log.time().now(), 10);
 }

@@ -65,7 +65,7 @@ const UP: [u16; 12] = [256, 380, 443, 475, 492, 501, 506, 509, 511, 511, 511, 51
 /// `i` and `q` say, PBUS as `pbus` says.
 fn comparing(ready: Measurement, i: Comparator, q: Comparator, pbus: PbusScript) -> Devices {
     let mut devices = devices(Conversion::After(0), pbus);
-    devices.tx_dc = TxDcMeasurement::new(TxDcScript { ready, i, q });
+    devices.fe.tx_dc = TxDcMeasurement::new(TxDcScript { ready, i, q });
     devices
 }
 
@@ -169,9 +169,12 @@ fn vendor_tx_dc<A: Answers>(
             pbus::configure_tx_clock(hardware, PhyClockPair::Enabled);
             hardware.configure_power_control_tone(600, 120);
             let searched = vendor_search(counter, hardware, codes);
-            hardware.stop_calibration_tone(600, 120);
-            hardware.stop_power_detector_tone();
+            // ROM `phy_start_tx_tone_step(0, 600, 0x78, 0, 0, 0)`: the
+            // selectors and paths, 5 µs, then the stop control, the TX gain
+            // compensation and the DAC scale.
+            hardware.disarm_power_control_tone(600, 120);
             settle(counter, 5);
+            hardware.release_power_control_tone();
             if !searched {
                 break;
             }
@@ -299,7 +302,7 @@ fn bluetooth_s_graph_prepares_its_path_and_searches_three_gains() {
                     Comparator::Constant(true),
                     IDLE,
                 );
-                devices.pbus = Pbus::with_bb_results(IDLE, Some([first, 0]));
+                devices.fe.pbus = Pbus::with_bb_results(IDLE, Some([first, 0]));
                 devices
             },
             BLUETOOTH,

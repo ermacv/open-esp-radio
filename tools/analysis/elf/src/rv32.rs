@@ -70,9 +70,9 @@ pub enum Role {
     Hint,
     /// An `auipc`+`jalr` call of the target.
     Call,
-    /// A `jal` to the target.
+    /// A `jal`, `c.jal` or `c.j` to the target.
     Jump,
-    /// A conditional branch, `c.j` or `c.jal` to the target.
+    /// A conditional branch to the target (`BRANCH`, `RVC_BRANCH`).
     Branch,
     /// The upper 20 bits of the target's absolute address (`HI20`).
     AbsoluteHigh,
@@ -144,7 +144,7 @@ pub fn kind(r_type: u32) -> Kind {
         R_RISCV_GOT32_PCREL => ("GOT32_PCREL", F::Data(4), R::Other),
         R_RISCV_ALIGN => ("ALIGN", F::None, R::Hint),
         R_RISCV_RVC_BRANCH => ("RVC_BRANCH", F::CompressedBranch, R::Branch),
-        R_RISCV_RVC_JUMP => ("RVC_JUMP", F::CompressedJump, R::Branch),
+        R_RISCV_RVC_JUMP => ("RVC_JUMP", F::CompressedJump, R::Jump),
         R_RISCV_RVC_LUI => ("RVC_LUI", F::CompressedUpper, R::Other),
         R_RISCV_GPREL_I => ("GPREL_I", F::Immediate, R::Other),
         R_RISCV_GPREL_S => ("GPREL_S", F::Store, R::Other),
@@ -171,7 +171,7 @@ pub fn kind(r_type: u32) -> Kind {
 }
 
 /// Whether a relocation of `r_type` may enter another function: an
-/// `auipc`+`jalr` call or a `jal`.
+/// `auipc`+`jalr` call, a `jal`, a `c.jal` or a `c.j`.
 pub fn enters(r_type: u32) -> bool {
     matches!(kind(r_type).role, Role::Call | Role::Jump)
 }

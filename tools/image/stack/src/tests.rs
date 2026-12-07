@@ -184,6 +184,32 @@ mod compiled_frames;
 mod external_branches;
 mod irq_paths;
 
+/// `c.jal`: a call of 16 bits, as the linker's relaxation writes `call`.
+const C_JAL: u32 = 0b001;
+/// `c.j`: a jump of 16 bits, as the linker's relaxation writes `tail`.
+const C_J: u32 = 0b101;
+
+/// The compressed jump `funct3` (`C_JAL` or `C_J`) at `site` to `target`,
+/// followed by `c.nop`, so that the words after it stay aligned.
+fn compressed_jump(funct3: u32, site: u32, target: u32) -> u32 {
+    let offset = target.wrapping_sub(site);
+    let bit = |from: u32, to: u32| (offset >> from & 1) << to;
+    let half = funct3 << 13
+        | bit(11, 12)
+        | bit(4, 11)
+        | bit(9, 10)
+        | bit(8, 9)
+        | bit(10, 8)
+        | bit(6, 7)
+        | bit(7, 6)
+        | bit(3, 5)
+        | bit(2, 4)
+        | bit(1, 3)
+        | bit(5, 2)
+        | 0b01;
+    half | 0x0001 << 16
+}
+
 /// `jal ra, target` at `site`.
 fn call(site: u32, target: u32) -> u32 {
     let offset = target.wrapping_sub(site);
@@ -496,6 +522,70 @@ fn a_callee_runs_below_its_call_site_depth() {
     assert!(bound.sites.is_empty());
 }
 
+/// `root` (16 bytes) calls `leaf` (32 bytes) through `call_word` at
+/// `TEXT + 8`.
+fn calling_root(call_word: u32) -> Vec<u8> {
+    executable(&[
+        Symbol {
+            name: "root",
+            words: vec![SP_DOWN_16, SAVE_RA, call_word, LOAD_RA, SP_UP_16, RET],
+            frame: Some(16),
+        },
+        leaf(Some(32)),
+    ])
+}
+
+/// What the sweep and the bound make of `elf`'s first function.
+fn transfers_and_bound(elf: &[u8]) -> (Vec<(u32, Option<u32>, TransferKind)>, Bound) {
+    let transfers = swept(elf)
+        .unwrap()
+        .transfers
+        .iter()
+        .map(|transfer| (transfer.site, transfer.target, transfer.kind))
+        .collect();
+    (
+        transfers,
+        analyze(elf, &[], &[]).unwrap().bound(TEXT).unwrap(),
+    )
+}
+
+#[test]
+fn a_compressed_call_is_a_call_as_a_jal_is() {
+    let leaf_address = TEXT + 24;
+    let jal = calling_root(call(TEXT + 8, leaf_address));
+    let compressed = calling_root(compressed_jump(C_JAL, TEXT + 8, leaf_address));
+    let (transfers, bound) = transfers_and_bound(&compressed);
+    assert_eq!(
+        transfers,
+        [(TEXT + 8, Some(leaf_address), TransferKind::Call)]
+    );
+    assert_eq!(bound.bytes, Some(48));
+    assert_eq!(bound.path, [(TEXT, 16), (leaf_address, 32)]);
+    assert_eq!((transfers, bound), transfers_and_bound(&jal));
+}
+
+#[test]
+fn a_compressed_jump_out_of_the_function_is_a_tail_as_a_jal_zero_is() {
+    // `root` (no frame) jumps to `leaf` at `TEXT + 8`.
+    let leaf_address = TEXT + 8;
+    let tail = |jump: u32| {
+        executable(&[
+            Symbol {
+                name: "root",
+                words: vec![jump, RET],
+                frame: Some(0),
+            },
+            leaf(Some(32)),
+        ])
+    };
+    let jal_zero = tail(call(TEXT, leaf_address) - (1 << 7));
+    let compressed = tail(compressed_jump(C_J, TEXT, leaf_address));
+    let (transfers, bound) = transfers_and_bound(&compressed);
+    assert_eq!(transfers, [(TEXT, Some(leaf_address), TransferKind::Tail)]);
+    assert_eq!(bound.bytes, Some(32));
+    assert_eq!((transfers, bound), transfers_and_bound(&jal_zero));
+}
+
 #[test]
 fn an_unresolved_call_leaves_the_bound_unknown_with_its_reason() {
     // root loads a pointer from its stack slot and calls through it.
@@ -731,8 +821,10 @@ fn an_external_tail_does_not_hide_unknown_targets_stack_writes_or_decode_gaps() 
 }
 
 /// `cm.jalt 32`, a Zcmt call through the jump-vector table the decoder
-/// refuses, then `c.nop`.
+/// names and does not decode, then `c.nop`.
 const CM_JALT_NOP: u32 = 0x0001_a082;
+/// `cm.jt 5`, a Zcmt jump through the same table, then `c.nop`.
+const CM_JT_NOP: u32 = 0x0001_a016;
 /// A word of the custom-0 major opcode.
 const CUSTOM_0: u32 = 0x0000_000b;
 const WFI: u32 = 0x1050_0073;
@@ -752,7 +844,7 @@ fn an_undecoded_encoding_leaves_a_recorded_function_s_bound_partial() {
     // The first byte of a 48-bit encoding (`011111`): nothing after it is
     // read, and its hole stands for the rest.
     const LONGER_THAN_32_BITS: u32 = 0x0000_001f;
-    for word in [CM_JALT_NOP, CUSTOM_0, LONGER_THAN_32_BITS] {
+    for word in [CUSTOM_0, LONGER_THAN_32_BITS] {
         let analysis = analyze(&holding(word), &[], &[]).unwrap();
         assert_eq!(analysis.functions[&TEXT].frame, Some(16));
         let bound = analysis.bound(TEXT).unwrap();
@@ -768,6 +860,31 @@ fn an_undecoded_encoding_leaves_a_recorded_function_s_bound_partial() {
             .unwrap();
         assert_eq!(bound.bytes, Some(16), "{word:#010x}");
     }
+}
+
+#[test]
+fn a_table_jump_in_a_function_s_code_refuses_the_analysis() {
+    for (word, name) in [(CM_JALT_NOP, "cm.jalt 32"), (CM_JT_NOP, "cm.jt 5")] {
+        let error = analyze(&holding(word), &[], &[]).unwrap_err();
+        assert_eq!(error.code, ErrorCode::Incompatible, "{name}");
+        assert!(
+            error
+                .message
+                .starts_with(&format!("{name} at {:#010x}:", TEXT + 8)),
+            "{}",
+            error.message
+        );
+    }
+}
+
+#[test]
+fn a_table_jump_s_bytes_in_a_data_object_refuse_nothing() {
+    // The same bytes as words of a sized address table: not code.
+    let elf = image(&[leaf(Some(32))], &[CM_JALT_NOP, CM_JT_NOP], true);
+    assert_eq!(
+        analyze(&elf, &[], &[]).unwrap().bound(TEXT).unwrap().bytes,
+        Some(32)
+    );
 }
 
 #[test]
@@ -813,6 +930,19 @@ fn a_frame_record_wider_than_64_bits_is_refused() {
 /// lw a0, 0(a0); jr a0`, then two returns as the table's arms; `bounded`
 /// first checks the index: `li a1, 1; bltu a1, a0, <first arm>`.
 fn dispatch(bounded: bool) -> Symbol {
+    indexed_dispatch(bounded, SCALED_ADD)
+}
+
+/// `slli a0, a0, 2` then `add a0, a0, a2`: the base set's word index.
+const SCALED_ADD: [u32; 2] = [0x0025_1513, 0x00c5_0533];
+
+/// `nop` then Zba `sh2add a0, a0, a2`: the same word index in one
+/// instruction, the arms at the same addresses.
+const SHIFT_ADD_2: [u32; 2] = [0x0000_0013, 0x20c5_4533];
+
+/// [`dispatch`] with its index formed by `index`: the instruction in place
+/// of `slli` and the one in place of `add`.
+fn indexed_dispatch(bounded: bool, index: [u32; 2]) -> Symbol {
     let check: &[u32] = if bounded {
         &[0x0010_0593, 0x00a5_ee63]
     } else {
@@ -820,10 +950,10 @@ fn dispatch(bounded: bool) -> Symbol {
     };
     let mut words = check.to_vec();
     words.extend([
-        0x0025_1513,
+        index[0],
         0x0000_2637,
         0x0006_0613,
-        0x00c5_0533,
+        index[1],
         0x0005_2503,
         0x0005_0067,
         RET,
@@ -902,6 +1032,96 @@ fn a_table_base_set_before_an_exit_is_found_by_its_dispatch_record() {
     let analysis = analyze(&image, &[], &[]).unwrap();
     assert!(analysis.functions[&TEXT].complete);
     assert_eq!(analysis.bound(TEXT).unwrap().bytes, Some(16));
+}
+
+#[test]
+fn a_shift_add_jump_table_reads_exactly_its_entries() {
+    let image = image(
+        &[indexed_dispatch(true, SHIFT_ADD_2)],
+        &[TEXT + 32, TEXT + 36, 0x5000],
+        false,
+    );
+    let swept = swept(&image).unwrap();
+    assert_eq!(swept.transfers, []);
+    assert_eq!(swept.jumps, [(TEXT + 28, vec![TEXT + 32, TEXT + 36])]);
+    let bound = analyze(&image, &[], &[]).unwrap().bound(TEXT).unwrap();
+    assert_eq!(bound.bytes, Some(0));
+}
+
+#[test]
+fn a_shift_add_jump_table_without_a_bound_stays_unknown() {
+    let image = image(
+        &[indexed_dispatch(false, SHIFT_ADD_2)],
+        &[TEXT + 24, TEXT + 28],
+        false,
+    );
+    let bound = analyze(&image, &[], &[]).unwrap().bound(TEXT).unwrap();
+    assert_eq!(bound.bytes, None);
+    assert_eq!(bound.unresolved, [(TEXT + 20, Reason::IndirectJump)]);
+}
+
+#[test]
+fn a_labelled_table_indexed_by_shift_add_is_read_from_its_relocations() {
+    // The compiler's table at any index, as `hil-aes` built with Zba
+    // indexes `adoption::Error::name`'s.
+    let image = labelled(
+        &[indexed_dispatch(false, SHIFT_ADD_2)],
+        &[TEXT + 24, TEXT + 28],
+    );
+    let swept = swept(&image).unwrap();
+    assert_eq!(swept.transfers, []);
+    assert_eq!(swept.jumps, [(TEXT + 20, vec![TEXT + 24, TEXT + 28])]);
+    let bound = analyze(&image, &[], &[]).unwrap().bound(TEXT).unwrap();
+    assert_eq!(bound.bytes, Some(0));
+}
+
+#[test]
+fn only_a_word_scaled_shift_add_indexes_a_table() {
+    // `sh1add a0, a0, a2` and `sh3add a0, a0, a2` scale by a halfword and a
+    // doubleword: the sweep selects no word entry by them.
+    for index in [[0x0000_0013, 0x20c5_2533], [0x0000_0013, 0x20c5_6533]] {
+        let image = image(
+            &[indexed_dispatch(true, index)],
+            &[TEXT + 32, TEXT + 36, 0x5000],
+            false,
+        );
+        assert!(swept(&image).unwrap().jumps.is_empty());
+    }
+}
+
+/// A word table indexed through `a3` and bounded by `bound`: `bound`;
+/// `lui a2, %hi(RODATA)`; `addi a2, a2, 0`; `sh2add a3, a3, a2`;
+/// `lw a3, 0(a3)`; `jr a3`, then two returns as the table's arms.
+fn byte_dispatch(bound: u32) -> Symbol {
+    Symbol {
+        name: "dispatch",
+        words: vec![
+            bound,
+            0x0000_2637,
+            0x0006_0613,
+            0x20c6_c6b3,
+            0x0006_a683,
+            0x0006_8067,
+            RET,
+            RET,
+        ],
+        frame: Some(0),
+    }
+}
+
+#[test]
+fn a_byte_zero_extension_bounds_a_table_by_256_entries() {
+    // `93 f6 f6 0f` is `andi a3, a3, 255` (`zext.b`); `e1 9e 01 00` is Zcb
+    // `c.zext.b a3` then `c.nop`, which the decoder gives as the same `andi`.
+    let table: Vec<u32> = (0..256).map(|i| TEXT + 24 + 4 * (i % 2)).collect();
+    for bound in [0x0ff6_f693, 0x0001_9ee1] {
+        let image = image(&[byte_dispatch(bound)], &table, false);
+        let swept = swept(&image).unwrap();
+        assert_eq!(swept.jumps.len(), 1, "{bound:#010x}");
+        assert_eq!(swept.jumps[0].1.len(), 256, "{bound:#010x}");
+        let bound = analyze(&image, &[], &[]).unwrap().bound(TEXT).unwrap();
+        assert_eq!(bound.bytes, Some(0));
+    }
 }
 
 #[test]

@@ -243,6 +243,8 @@ pub fn run(parent: Parent) -> Result<()> {
     serde_json::to_writer(std::io::stdout().lock(), &report)?;
     println!();
     report.validate()?;
-    lock.release()?;
+    if let Some(line) = lock.release_beside().report("the probe is reported") {
+        eprintln!("{line}");
+    }
     Ok(())
 }

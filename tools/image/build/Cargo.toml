@@ -22,6 +22,7 @@ oer-tools-repository-toolchain = { path = "../../repository/toolchain" }
 oer-tools-os-durable = { path = "../../os/durable" }
 oer-tools-os-process = { path = "../../os/process" }
 oer-portable-wire = { path = "../../../portable/wire" }
+oer-portable-riscv-isa = { path = "../../../portable/riscv-isa" }
 espflash = { version = "4.7.0", default-features = false }
 md-5 = { workspace = true }
 serde = { workspace = true, features = ["derive"] }

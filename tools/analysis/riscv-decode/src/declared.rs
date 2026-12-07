@@ -12,6 +12,9 @@ enum Decoding {
     Flag(Extensions),
     /// Nothing of its own: it is wholly its parts ([`Name::implies`]).
     Parts,
+    /// Encodings the decoder names by its flag and decodes into no
+    /// instruction.
+    Named(Extensions),
     /// The decoder does not decode it, unless as a part of a name it
     /// decodes.
     Not,
@@ -40,8 +43,8 @@ const fn decoding(name: Name) -> Decoding {
         | Name::Zalrsc
         | Name::Zca
         | Name::Zcf
-        | Name::Zcd
-        | Name::Zcmt => Decoding::Not,
+        | Name::Zcd => Decoding::Not,
+        Name::Zcmt => Decoding::Named(Extensions::ZCMT),
     }
 }
 
@@ -98,7 +101,7 @@ fn decoded(name: Name, parts: Names) -> bool {
             .implies()
             .iter()
             .all(|part| matches!(decoding(part), Decoding::Flag(_))),
-        Decoding::Not => parts.contains(name),
+        Decoding::Named(_) | Decoding::Not => parts.contains(name),
     }
 }
 
@@ -120,7 +123,7 @@ fn parts_of_decoded(held: Names) -> Names {
 fn set(held: Names) -> Extensions {
     held.iter()
         .fold(Extensions::NONE, |set, name| match decoding(name) {
-            Decoding::Flag(flag) => set.union(flag),
+            Decoding::Flag(flag) | Decoding::Named(flag) => set.union(flag),
             Decoding::Parts | Decoding::Not => set,
         })
 }
@@ -231,6 +234,9 @@ mod tests {
         let no_float = declared("rv32ic_zcf");
         assert_eq!(not_decoded(&no_float), [NotDecoded::Name(Name::Zcf)]);
         assert!(wide.set.contains(Extensions::ZCMP.union(Extensions::ZCB)));
+        // Zcmt is named by its flag and still not decoded.
+        assert!(wide.set.contains(Extensions::ZCMT));
+        assert!(!declared("rv32imac").set.contains(Extensions::ZCMT));
     }
 
     #[test]

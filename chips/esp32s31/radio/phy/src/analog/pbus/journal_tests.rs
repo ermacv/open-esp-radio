@@ -116,7 +116,7 @@ fn the_clear_ends_done_with_or_without_its_pulse_or_at_the_test_that_ran_out() {
     for baseband in [WifiBaseband::Disabled, WifiBaseband::Enabled] {
         for idle in HostIdle::every_for(OBSERVATION_BOUND) {
             let run = clear(PbusScript::Idle(idle), baseband);
-            let pbus = &run.log.answers().pbus;
+            let pbus = &run.log.answers().fe.pbus;
             match run.cleared {
                 Ok(()) => {
                     // Done: all twelve published and closed, the last idle,
@@ -263,8 +263,8 @@ fn the_clear_stops_at_the_force_test_that_runs_out_and_records_it() {
     for (stuck, &command) in CLEAR.iter().enumerate() {
         let run = clear(PbusScript::StuckFrom(stuck), WifiBaseband::Enabled);
         assert_eq!(run.cleared, Err(PhyFault::Pbus), "{stuck}");
-        assert_eq!(run.log.answers().pbus.commands(), stuck + 1, "{stuck}");
-        assert!(run.log.answers().pbus.open(), "{stuck}");
+        assert_eq!(run.log.answers().fe.pbus.commands(), stuck + 1, "{stuck}");
+        assert!(run.log.answers().fe.pbus.open(), "{stuck}");
         assert_eq!(
             run.record.last().map(|last| (last.site, last.transaction)),
             Some((WaitSite::WakePbusClear, Transaction::Pbus(command))),
@@ -450,14 +450,14 @@ fn the_table_stores_sixty_entries_in_the_rom_s_twelve_groups() {
     let log = table(NO_PARAMETERS);
     let devices = log.answers();
     // Entries 0 to 59 stored, no other.
-    for (index, entry) in devices.pbus_table.entries().iter().enumerate() {
+    for (index, entry) in devices.fe.pbus_table.entries().iter().enumerate() {
         assert_eq!(entry.is_some(), index < 60, "{index}");
     }
     let groups: Vec<(u8, u8)> = GROUPS
         .iter()
         .map(|&(_, first, last)| (first, last))
         .collect();
-    assert_eq!(devices.pbus_table.groups().to_vec(), groups);
+    assert_eq!(devices.fe.pbus_table.groups().to_vec(), groups);
 }
 
 #[test]
@@ -472,7 +472,7 @@ fn the_table_programs_its_sixty_entries_by_index_each_group_s_boundary_at_its_fi
     // The data words as the table's memory holds them after the procedure:
     // their content is the parameters' test's; here they only fill the
     // expectation's entries.
-    let stored = table(parameters).answers().pbus_table.entries();
+    let stored = table(parameters).answers().fe.pbus_table.entries();
     let difference = compare_runs(
         || {
             devices(
@@ -512,12 +512,13 @@ fn the_table_programs_its_sixty_entries_by_index_each_group_s_boundary_at_its_fi
 #[test]
 fn each_parameter_changes_its_own_words_and_no_other() {
     let words = |parameters| -> Vec<Option<u32>> {
-        table(parameters).answers().pbus_table.entries().to_vec()
+        table(parameters).answers().fe.pbus_table.entries().to_vec()
     };
     let base = words(NO_PARAMETERS);
     // Each group's first entry, as the table's memory holds its groups.
     let firsts: Vec<usize> = table(NO_PARAMETERS)
         .answers()
+        .fe
         .pbus_table
         .groups()
         .iter()
@@ -622,7 +623,7 @@ fn a_parent_s_force_test_runs_on_the_bus_and_gives_the_parent_its_ending() {
                 WaitSite::TxIq,
             )
         });
-        let pbus = &log.answers().pbus;
+        let pbus = &log.answers().fe.pbus;
         (completion, record, (pbus.commands(), pbus.open()))
     };
     // Idle: the command published and closed, the parent's completed input.

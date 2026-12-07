@@ -54,7 +54,7 @@ fn devices(ready: FrequencyReadiness, script: HostScript) -> Devices {
         AnalogMaster::new(script, CountedSpace::new(|address, _| byte(address))),
         AsWritten,
     );
-    devices.frequency = FrequencySynthesizer::with_readiness(0, ready);
+    devices.fe.frequency = FrequencySynthesizer::with_readiness(0, ready);
     devices
 }
 

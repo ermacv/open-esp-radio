@@ -217,3 +217,69 @@ fn the_reset_after_a_stop_is_the_same_pulse_and_gives_the_release_proof() {
         ]
     );
 }
+
+/// The take-down's record is kept as the last one; absent before the first.
+#[test]
+fn the_last_take_down_is_the_one_recorded_last() {
+    let mut radio = radio_domain();
+    let mut right = PhyStateRight::issued();
+    assert_eq!(radio.last_phy_take_down(), None);
+    for record in [
+        PhyTakeDown {
+            close_control: Written::Made,
+            bluetooth_restore: Written::Missed,
+        },
+        PhyTakeDown {
+            close_control: Written::Missed,
+            bluetooth_restore: Written::Made,
+        },
+    ] {
+        radio.record_phy_take_down(&mut right, record);
+        assert_eq!(radio.last_phy_take_down(), Some(record));
+    }
+    right.returned();
+    let _parts = radio.into_parts();
+}
+
+/// Each view the domain lends the PHY is over the domain's own route
+/// state: a registration begun through it is the domain's.
+#[test]
+fn each_lent_view_is_over_the_domain_s_own_route_state() {
+    use crate::system::owner::PhyInitializationAccess;
+    let mut radio = radio_domain();
+    let mut right = PhyStateRight::issued();
+    let through_hardware = radio
+        .phy_hardware(&mut right)
+        .reborrow()
+        .begin_registration()
+        .epoch();
+    assert_eq!(radio.registration_epoch(), Some(through_hardware));
+    let through_loan = {
+        let mut loan = radio.phy_loan(&mut right);
+        loan.hardware_mut().begin_registration().epoch()
+    };
+    assert_eq!(radio.registration_epoch(), Some(through_loan));
+    let through_split = {
+        let mut loan = radio.phy_loan(&mut right);
+        let (hardware, _grant) = loan.hardware_and_grant();
+        hardware.begin_registration().epoch()
+    };
+    assert_eq!(radio.registration_epoch(), Some(through_split));
+    assert_ne!(through_hardware, through_split);
+    right.returned();
+    let _parts = radio.into_parts();
+}
+
+/// With no grant-protect request and nothing owed, the obligations end
+/// with nothing and no write.
+#[test]
+fn the_obligations_of_an_idle_phy_end_with_nothing() {
+    let mut radio = radio_domain();
+    let mut right = PhyStateRight::issued();
+    assert!(matches!(
+        radio.end_phy_obligations(&mut right),
+        crate::radio::phy::restore::Owed::Nothing
+    ));
+    right.returned();
+    let _parts = radio.into_parts();
+}

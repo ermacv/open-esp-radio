@@ -61,8 +61,8 @@ pub use effects::{
     Access, AccessKind, Direction, Extend, LoadWidth, Memory, Registers, StackAccess, Width,
 };
 pub use extensions::{
-    AddressOp, BasicOp, Csr, CsrOp, Integer, RegisterList, SingleBitOp, Stack, list_registers,
-    register_name,
+    AddressOp, BasicOp, Csr, CsrOp, Integer, RegisterList, SingleBitOp, Stack, TableJump,
+    list_registers, register_name,
 };
 pub use float::{Float, Register, Rounding};
 pub use reg::{FReg, Reg};
@@ -89,6 +89,10 @@ impl Extensions {
     /// Requires C.
     pub const ZCMP: Self = Self(1 << 8);
     pub const ZICSR: Self = Self(1 << 9);
+    /// Requires C. Its table jumps are named and not decoded: in a set
+    /// with Zcmt, [`decode`] refuses one as [`Undecoded::TableJump`];
+    /// without it, the same bits are [`Undecoded::Outside`].
+    pub const ZCMT: Self = Self(1 << 10);
     /// RV32IMAC.
     pub const RV32IMAC: Self = Self::M.union(Self::A).union(Self::C);
     /// Every extension this crate decodes:
@@ -275,6 +279,8 @@ pub enum Undecoded {
     /// An encoding of this crate whose extensions, `needs`, are outside the
     /// caller's set.
     NotSelected { length: Length, needs: Extensions },
+    /// A Zcmt table jump, in a set with Zcmt and C: 16 bits.
+    TableJump(TableJump),
 }
 
 impl Undecoded {
@@ -286,6 +292,7 @@ impl Undecoded {
             Self::Truncated { length }
             | Self::Outside { length }
             | Self::NotSelected { length, .. } => Some(length),
+            Self::TableJump(_) => Some(Length::Bits16),
         }
     }
 }
@@ -298,7 +305,14 @@ pub fn decode(bytes: &[u8], extensions: Extensions) -> Result<Decoded, Undecoded
     let bytes = bytes
         .get(..length.bytes())
         .ok_or(Undecoded::Truncated { length })?;
-    let (instruction, needs) = decode_any(bytes, length).ok_or(Undecoded::Outside { length })?;
+    let Some((instruction, needs)) = decode_any(bytes, length) else {
+        return Err(match extensions::table_jump(bytes, length) {
+            Some(jump) if extensions.contains(Extensions::ZCMT.union(Extensions::C)) => {
+                Undecoded::TableJump(jump)
+            }
+            Some(_) | None => Undecoded::Outside { length },
+        });
+    };
     let needs = match length {
         Length::Bits16 => needs.union(Extensions::C),
         Length::Bits32 => needs,
@@ -324,7 +338,7 @@ fn decode_any(bytes: &[u8], length: Length) -> Option<(Instruction, Extensions)>
     }
     match extensions::classify(bytes, length) {
         extensions::Classified::Found(instruction, needs) => return Some((instruction, needs)),
-        extensions::Classified::Reserved => return None,
+        extensions::Classified::Reserved | extensions::Classified::TableJump(_) => return None,
         extensions::Classified::Base => {}
     }
     let &[low, high] = bytes.first_chunk()?;

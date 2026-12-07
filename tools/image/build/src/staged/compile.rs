@@ -98,7 +98,9 @@ pub(crate) fn cargo(
                 "runtime",
                 output,
             )?;
-            slot.release()?;
+            if let Some(line) = slot.release_beside().report("the runtime is built") {
+                eprintln!("warning: {line}");
+            }
             Ok(())
         };
         if strict {
@@ -128,7 +130,12 @@ pub(crate) fn cargo(
                 bundle.reports.push(file.to_owned());
             }
         }
-        runtime_cache.release()?;
+        if let Some(line) = runtime_cache
+            .release_beside()
+            .report("the runtime is linked and kept")
+        {
+            eprintln!("warning: {line}");
+        }
         elf
     };
     let runtime_bin = output.join(files::RUNTIME_BIN);
@@ -215,6 +222,7 @@ pub(crate) fn cargo(
             root,
             &crate::linker_cache(root),
             target,
+            crate::target_features::TargetFeatures::of(&profile.facts.isa, target)?,
         ),
     )?;
     sizes.flags("bootstrap", &bootstrap, root)?;
@@ -236,7 +244,12 @@ pub(crate) fn cargo(
         output,
         files::BOOTSTRAP_ELF,
     )?;
-    bootstrap_cache.release()?;
+    if let Some(line) = bootstrap_cache
+        .release_beside()
+        .report("the bootstrap is built and kept")
+    {
+        eprintln!("warning: {line}");
+    }
     Ok(Compiled {
         runtime_elf,
         runtime_crc32: crc,

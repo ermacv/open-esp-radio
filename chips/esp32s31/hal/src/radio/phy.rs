@@ -40,10 +40,11 @@ pub mod rx_dco;
 pub mod temperature;
 
 #[cfg(test)]
-mod observe_tests;
-
+mod entry_tests;
 #[cfg(test)]
-mod ops_tests;
+mod observe_tests;
+#[cfg(test)]
+pub(crate) mod on_journal;
 
 /// Owned physical register sets for PHY operations.
 pub mod registers;

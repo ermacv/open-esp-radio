@@ -137,7 +137,12 @@ pub fn serve(parent: oer_tools_os_process::Parent, root: PathBuf) -> Result<()> 
         std::process::exit(0);
     });
     service.serve(listener)?;
-    instance.release()?;
+    if let Some(line) = instance
+        .release_beside()
+        .report("the service stopped serving")
+    {
+        eprintln!("lab-service: {line}");
+    }
     Ok(())
 }
 

@@ -87,6 +87,20 @@ pub trait SharedPhyAccess: sealed::SharedPhyAccess {
         );
     }
 
+    /// The ROM power-control tone's stop before its 5 µs wait.
+    fn disarm_power_control_tone(&mut self, selector: u16, step: u8) {
+        bb_ops::disarm_power_control_tone(
+            &mut phy_blocks_mut(self).phy_baseband_config_oracle,
+            selector,
+            step,
+        );
+    }
+
+    /// The ROM power-control tone's stop after its 5 µs wait.
+    fn release_power_control_tone(&mut self) {
+        bb_ops::release_power_control_tone(&mut phy_blocks_mut(self).phy_baseband_config_oracle);
+    }
+
     fn start_calibration_tone(&mut self, selector: u16, step: u8) {
         bb_ops::start_calibration_tone(
             &mut phy_blocks_mut(self).phy_baseband_config_oracle,

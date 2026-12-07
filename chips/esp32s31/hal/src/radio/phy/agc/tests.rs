@@ -1,48 +1,40 @@
-//! The work mode's pulse on the journal of register accesses, each
+//! The AGC's operations on the journal of register accesses, each
 //! operation against the PAC's accessors with literal values on a second
-//! journal, over the PBUS and modem models.
+//! journal, over memory of no bits and of every bit set.
 
-use oer_chips_esp32s31_pac::wifi_bb::agc_shared_control::ForcedGainEnable;
-use oer_tools_test_journal::{AsWritten, JournalLog, Unmarked, compare_runs};
+use oer_chips_esp32s31_pac::{Bits, wifi_bb::agc_shared_control::ForcedGainEnable};
 
+use super::ops;
 use crate::{
     phy_blocks_mut,
-    radio::{
-        domain::PhyHardware,
-        phy::{
-            devices::{PbusScript, PhyDevices, WifiBaseband},
-            registers::journal::{HostIdle, JournalPlacement, RadioMemories, with_hardware},
-        },
+    radio::phy::{
+        on_journal::{Hardware, Placement, quiet},
+        registers::AgcRegisters,
     },
 };
 
-type Devices = PhyDevices<AsWritten>;
-type Hardware<'h, 'a> = PhyHardware<'h, JournalPlacement<'a, Devices, Unmarked>>;
+/// The fills of memory each operation runs over.
+const FILLS: [u32; 2] = [0, u32::MAX];
 
-/// Run `run` on a PHY over `log`.
-fn on_journal(log: &mut JournalLog<Devices>, run: impl FnOnce(&mut Hardware<'_, '_>)) {
-    let memories = RadioMemories::new(log, 0);
-    with_hardware(log, memories, run).expect("each memory holds its block's window");
+/// `operation` and `expected` make the same accesses over each fill.
+fn same_accesses(
+    operation: impl Fn(&mut Hardware<'_, '_>),
+    expected: impl Fn(&mut Hardware<'_, '_>),
+) {
+    for fill in FILLS {
+        crate::radio::phy::on_journal::same_accesses(quiet, fill, &operation, &expected);
+    }
 }
 
-/// `operation` and `expected`, each on a journal of its own over fresh
-/// models, make the same accesses in the same order.
-fn same_accesses(
-    operation: impl FnOnce(&mut Hardware<'_, '_>),
-    expected: impl FnOnce(&mut Hardware<'_, '_>),
+/// `operation` on the AGC's block against `expected` on the same block.
+fn same_on_agc(
+    operation: impl for<'a> Fn(&mut AgcRegisters<Placement<'a>>),
+    expected: impl for<'a> Fn(&mut AgcRegisters<Placement<'a>>),
 ) {
-    let difference = compare_runs(
-        || {
-            PhyDevices::new(
-                PbusScript::Idle(HostIdle::AtFirstRead),
-                WifiBaseband::Enabled,
-                AsWritten,
-            )
-        },
-        |log| on_journal(log, operation),
-        |log| on_journal(log, expected),
+    same_accesses(
+        |hardware| operation(&mut phy_blocks_mut(hardware).phy_agc_oracle),
+        |hardware| expected(&mut phy_blocks_mut(hardware).phy_agc_oracle),
     );
-    assert_eq!(difference, None);
 }
 
 #[test]
@@ -76,6 +68,342 @@ fn the_work_mode_s_pulse_ends_with_the_force_disabled() {
                 .modify_agc_shared_control(|w| {
                     w.set_forced_gain_enable(ForcedGainEnable::Disabled);
                 });
+        },
+    );
+}
+
+#[test]
+fn the_baseband_update_writes_its_images_and_fields_in_the_rom_s_order() {
+    // SOURCE: ROM_REV0_PHY_AGC (`phy_bb_agc_reg_update`).
+    same_on_agc(
+        |agc| {
+            ops::update_baseband_registers(agc);
+        },
+        |agc| {
+            agc.wifi_bb_brx.initialize_agc_update_8070();
+            agc.wifi_bb.initialize_agc_update_78a4();
+            agc.wifi_bb_brx.modify_rx_11b_mode_control(|w| {
+                w.set_bit_26_opaque(false);
+            });
+            agc.wifi_bb_brx.initialize_agc_update_8010();
+            agc.wifi_bb_brx.initialize_agc_update_8018();
+            agc.wifi_bb_brx.initialize_agc_update_801c();
+            agc.wifi_bb_brx.initialize_agc_update_8020();
+            agc.wifi_bb_brx.initialize_agc_update_8028();
+            agc.wifi_bb_brx.initialize_agc_update_802c();
+            agc.wifi_bb_brx.modify_agc_update_8078_control(|w| {
+                w.set_bits_20_22_opaque(Bits::constant::<0x7>());
+            });
+            agc.wifi_bb.modify_rx_11b_path_control_0(|w| {
+                w.set_rx_sense(0xfe)
+                    .set_bits_8_13_opaque(Bits::constant::<0x21>())
+                    .set_bits_14_15_opaque(Bits::constant::<0x3>())
+                    .set_bits_16_21_opaque(Bits::constant::<0x3f>())
+                    .set_bits_22_31_opaque(Bits::constant::<0x3f8>());
+            });
+            agc.wifi_bb.initialize_agc_update_7048();
+            agc.wifi_bb.initialize_rx_11b_window_control();
+            agc.wifi_bb.modify_rx_11b_path_control_1(|w| {
+                w.set_bits_0_3_opaque(Bits::constant::<0x3>())
+                    .set_bits_4_9_opaque(Bits::constant::<0x15>())
+                    .set_bits_10_15_opaque(Bits::constant::<0x21>())
+                    .set_bits_16_31_opaque(0xb220);
+            });
+        },
+    );
+}
+
+#[test]
+fn the_enable_clears_the_antenna_bit_and_pulses_the_force() {
+    // SOURCE: ROM_REV0_PHY_AGC (`phy_enable_agc`).
+    same_on_agc(
+        |agc| {
+            ops::enable(agc);
+        },
+        |agc| {
+            agc.wifi_bb.modify_agc_antenna_control(|w| {
+                w.set_bit_29_opaque(false);
+            });
+            agc.wifi_bb.modify_agc_shared_control(|w| {
+                w.set_forced_gain_enable(ForcedGainEnable::Enabled);
+            });
+            agc.wifi_bb.modify_agc_shared_control(|w| {
+                w.set_forced_gain_enable(ForcedGainEnable::Disabled);
+            });
+        },
+    );
+}
+
+#[test]
+fn the_disable_sets_the_antenna_bit() {
+    // SOURCE: ROM_REV0_PHY_AGC (`phy_disable_agc`).
+    same_on_agc(
+        |agc| {
+            ops::disable(agc);
+        },
+        |agc| {
+            agc.wifi_bb.modify_agc_antenna_control(|w| {
+                w.set_bit_29_opaque(true);
+            });
+        },
+    );
+}
+
+#[test]
+fn the_initialization_takes_parameter_121_less_one_and_parameter_120_offset() {
+    // SOURCE: ROM_REV0_PHY_AGC (`phy_agc_reg_init`): parameter 121 0x40
+    // gives the limits 0x3f and the index 0x40; parameter 120 0x12 gives
+    // 0x62.
+    same_on_agc(
+        |agc| ops::initialize_registers(agc, 0x40, 0x12),
+        |agc| {
+            agc.wifi_bb.modify_rx_gain_limit_control(|w| {
+                w.set_rx_initial_gain_index_low_bits(0x3f);
+            });
+            agc.wifi_bb.modify_agc_gain_limit_low(|w| {
+                w.set_agc_initial_gain_index_low_bits(0x3f);
+            });
+            agc.wifi_bb.modify_agc_shared_control(|w| {
+                w.set_wifi_max_gain_index_low_bits(0x40);
+            });
+            agc.wifi_bb.modify_agc_saturation_control(|w| {
+                w.set_bits_0_18_opaque(Bits::constant::<0xbb8>());
+            });
+            agc.fe.modify_agc_parameter_control(|w| {
+                w.set_bits_4_11_opaque(0x40);
+            });
+            agc.fe.modify_agc_parameter_control(|w| {
+                w.set_bits_12_19_opaque(0x62);
+            });
+            agc.wifi_bb.modify_agc_shared_control(|w| {
+                w.set_forced_gain_index(0x32);
+            });
+            agc.wifi_bb.modify_agc_shared_control(|w| {
+                w.set_forced_gain_enable(ForcedGainEnable::Enabled);
+            });
+            agc.wifi_bb.modify_agc_shared_control(|w| {
+                w.set_forced_gain_enable(ForcedGainEnable::Disabled);
+            });
+            agc.wifi_bb.modify_agc_init_high_control(|w| {
+                w.set_bits_24_31_opaque(0xd2);
+            });
+        },
+    );
+}
+
+#[test]
+fn the_gain_limits_take_the_last_index_and_the_limit_clamped_to_0x4c() {
+    // SOURCE: BLOB_LIBPHY_PHY_SET_RX_GAIN_TABLE: below the maximum the
+    // limit is the index; above it, the maximum.
+    for (index, limit) in [(0x30, 0x30), (0x4c, 0x4c), (0x60, 0x4c)] {
+        same_on_agc(
+            |agc| ops::configure_rx_gain_limits(agc, index),
+            |agc| {
+                agc.wifi_bb.modify_agc_shared_control(|w| {
+                    w.set_wifi_max_gain_index_low_bits(index);
+                });
+                agc.wifi_bb.modify_rx_gain_limit_control(|w| {
+                    w.set_rx_initial_gain_index_low_bits(limit);
+                });
+            },
+        );
+    }
+}
+
+#[test]
+fn the_saturation_s_enable_and_disable_differ_in_their_bits_and_threshold() {
+    // SOURCE: ROM_REV0_PHY_AGC (`phy_rfrx_sat_rst`), its two branches.
+    same_on_agc(
+        |agc| {
+            ops::enable_rf_rx_saturation(agc);
+        },
+        |agc| {
+            agc.wifi_bb.initialize_rf_rx_saturation_config();
+            agc.wifi_bb.modify_agc_saturation_control(|w| {
+                w.set_bit_19_opaque(true)
+                    .set_bit_24_opaque(true)
+                    .set_bit_28_opaque(true)
+                    .set_bits_30_31_opaque(Bits::constant::<0x3>());
+            });
+            agc.wifi_bb.modify_agc_saturation_control(|w| {
+                w.set_bits_0_18_opaque(Bits::constant::<0x800>());
+            });
+        },
+    );
+    same_on_agc(
+        |agc| {
+            ops::disable_rf_rx_saturation(agc);
+        },
+        |agc| {
+            agc.wifi_bb.initialize_rf_rx_saturation_config();
+            agc.wifi_bb.modify_agc_saturation_control(|w| {
+                w.set_bit_19_opaque(false)
+                    .set_bit_24_opaque(false)
+                    .set_bit_28_opaque(false)
+                    .set_bits_30_31_opaque(Bits::constant::<0x0>());
+            });
+            agc.wifi_bb.modify_agc_saturation_control(|w| {
+                w.set_bits_0_18_opaque(Bits::constant::<0x400>());
+            });
+        },
+    );
+}
+
+#[test]
+fn the_post_initialization_writes_the_saturation_gain_to_both_words() {
+    // SOURCE: BLOB_LIBPHY_PHY_REG_UPDATE_NEW: the gain 0x0818_212d in its
+    // two words between the saturation bit and the window and RX fields.
+    same_on_agc(
+        |agc| {
+            ops::update_post_initialization(agc);
+        },
+        |agc| {
+            agc.wifi_bb.modify_agc_saturation_control(|w| {
+                w.set_bit_26_opaque(true);
+            });
+            agc.wifi_bb.write_saturation_gain_low(|w| {
+                w.set_value(0x0818_212d);
+            });
+            agc.wifi_bb.write_saturation_gain_high(|w| {
+                w.set_value(0x0818_212d);
+            });
+            agc.wifi_bb.modify_rx_11b_window_control(|w| {
+                w.set_bits_0_8_opaque(Bits::constant::<0x1c0>());
+            });
+            agc.wifi_bb.modify_post_init_rx_control(|w| {
+                w.set_bits_0_6_opaque(Bits::constant::<0x17>());
+            });
+            agc.wifi_bb.modify_post_init_rx_control(|w| {
+                w.set_bits_7_13_opaque(Bits::constant::<0x17>());
+            });
+        },
+    );
+}
+
+#[test]
+fn the_11b_optimization_s_branches_write_their_values() {
+    // SOURCE: ROM_REV0_PHY_AGC (`phy_rx_11b_opt`), its two branches: the
+    // same six fields, the window alike.
+    same_on_agc(
+        |agc| {
+            ops::enable_rx_11b_optimization(agc);
+        },
+        |agc| {
+            agc.wifi_bb.modify_rx_11b_path_control_0(|w| {
+                w.set_bits_16_21_opaque(Bits::constant::<0x3f>());
+            });
+            agc.wifi_bb.modify_rx_11b_path_control_0(|w| {
+                w.set_bits_8_13_opaque(Bits::constant::<0x21>());
+            });
+            agc.wifi_bb.modify_rx_11b_path_control_1(|w| {
+                w.set_bits_10_15_opaque(Bits::constant::<0x21>());
+            });
+            agc.wifi_bb.modify_rx_11b_path_control_1(|w| {
+                w.set_bits_0_3_opaque(Bits::constant::<0x3>());
+            });
+            agc.wifi_bb_brx.modify_rx_11b_mode_control(|w| {
+                w.set_bits_12_15_opaque(Bits::constant::<0x9>());
+            });
+            agc.wifi_bb.modify_rx_11b_window_control(|w| {
+                w.set_bits_0_8_opaque(Bits::constant::<0x1c8>());
+            });
+        },
+    );
+    same_on_agc(
+        |agc| {
+            ops::disable_rx_11b_optimization(agc);
+        },
+        |agc| {
+            agc.wifi_bb.modify_rx_11b_path_control_0(|w| {
+                w.set_bits_16_21_opaque(Bits::constant::<0x3e>());
+            });
+            agc.wifi_bb.modify_rx_11b_path_control_0(|w| {
+                w.set_bits_8_13_opaque(Bits::constant::<0x18>());
+            });
+            agc.wifi_bb.modify_rx_11b_path_control_1(|w| {
+                w.set_bits_10_15_opaque(Bits::constant::<0x18>());
+            });
+            agc.wifi_bb.modify_rx_11b_path_control_1(|w| {
+                w.set_bits_0_3_opaque(Bits::constant::<0x4>());
+            });
+            agc.wifi_bb_brx.modify_rx_11b_mode_control(|w| {
+                w.set_bits_12_15_opaque(Bits::constant::<0x6>());
+            });
+            agc.wifi_bb.modify_rx_11b_window_control(|w| {
+                w.set_bits_0_8_opaque(Bits::constant::<0x1c8>());
+            });
+        },
+    );
+}
+
+#[test]
+fn the_antenna_clears_its_selection_then_sets_0x34_then_both_thresholds_0x1e() {
+    // SOURCE: ROM_REV0_PHY_ANT_INIT, each word by a fresh read.
+    same_accesses(
+        |hardware| super::configure_antenna(hardware),
+        |hardware| {
+            let agc = &mut phy_blocks_mut(hardware).phy_agc_oracle;
+            agc.wifi_bb.modify_antenna_control_0(|w| {
+                w.set_bits_0_10_opaque(Bits::constant::<0x0>())
+                    .set_bit_12_opaque(false);
+            });
+            agc.wifi_bb.modify_agc_antenna_control(|w| {
+                w.set_bits_11_17_opaque(Bits::constant::<0x34>());
+            });
+            agc.wifi_bb.modify_antenna_control_2(|w| {
+                w.set_bits_8_15_opaque(0x1e).set_bits_24_31_opaque(0x1e);
+            });
+        },
+    );
+}
+
+#[test]
+fn the_receive_compensation_writes_0xed_to_its_shared_then_its_high_field() {
+    // SOURCE: ROM_REV0_PHY_AGC, each word by a fresh read.
+    same_accesses(
+        |hardware| super::configure_rx_compensation(hardware),
+        |hardware| {
+            let agc = &mut phy_blocks_mut(hardware).phy_agc_oracle;
+            agc.wifi_bb.modify_agc_shared_control(|w| {
+                w.set_bits_0_7_opaque(0xed);
+            });
+            agc.wifi_bb.modify_rx_compensation_high_control(|w| {
+                w.set_bits_24_31_opaque(0xed);
+            });
+        },
+    );
+}
+
+#[test]
+fn the_dc_memory_clear_sets_its_bit_then_clears_it() {
+    // SOURCE: BLOB_LIBPHY_PHY_DC_MEM_CLR, each edge by a fresh read.
+    same_accesses(
+        |hardware| super::clear_dc_memory(hardware),
+        |hardware| {
+            let agc = &mut phy_blocks_mut(hardware).phy_agc_oracle;
+            agc.wifi_bb.modify_dc_memory_control(|w| {
+                w.set_bit_20_opaque(true);
+            });
+            agc.wifi_bb.modify_dc_memory_control(|w| {
+                w.set_bit_20_opaque(false);
+            });
+        },
+    );
+}
+
+#[test]
+fn the_baseband_update_entry_ends_with_register_updates_enabled() {
+    // SOURCE: ROM_REV0_PHY_AGC: the system update follows the fourteen AGC
+    // edges.
+    use oer_chips_esp32s31_pac::modem_syscon::wifi_bb_cfg::Bits11_13Opaque;
+    same_accesses(
+        |hardware| super::update_baseband_registers(hardware),
+        |hardware| {
+            let blocks = phy_blocks_mut(hardware);
+            ops::update_baseband_registers(&mut blocks.phy_agc_oracle);
+            blocks.modem_syscon_radio.modify_wifi_bb_cfg(|w| {
+                w.set_bits_11_13_opaque(Bits11_13Opaque::RegisterUpdatesEnabled);
+            });
         },
     );
 }

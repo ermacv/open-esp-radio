@@ -19,7 +19,8 @@ for every Rust image build, including bootstrap and probes:
   one function with only one surviving DWARF description.
 - `-Cllvm-args=-enable-machine-outliner=never` disables machine outlining
   explicitly, independently of optimization level, CPU and target features.
-  The pinned RISC-V target's `+m,+a,+c,+f` features need no outlining exception.
+  The pinned RISC-V target's `+m,+a,+c,+f` features and the harts'
+  extensions below need no outlining exception.
 - `pick-merged-source-locations` must not be set, even explicitly to false.
 - No `--icf` option may reach LLD, including `--icf=none`; its default is off.
 
@@ -39,6 +40,66 @@ refused. The [image linker](../linker/README.md) checks the actual expanded
 link command, including build-script options and nested response files.
 These checks are unconditional; selecting reported image gates does not
 relax them.
+
+## The harts' extensions
+
+Every Rust image build (runtime, bootstrap and probes) is compiled for the
+whole standard set of its chip's harts. `src/target_features.rs` reads the
+chip facts' `isa` and passes every name it holds beyond the Rust target's
+letters as one `-C target-feature`, after the flags above: on the ESP32-S31
+`+zifencei,+zcb,+zcmp,+zcmt,+zba,+zbb,+zbs` beside the target's `imafc`.
+No name of the standard the harts hold is left out, `zcmt` among them. The
+vendor's extensions (the facts' `vendor-extensions`) are not names of the
+standard and are not passed.
+
+- `core` and the compiler's builtins are the toolchain's, compiled for the
+  target alone. Every name of the set changes instructions and none the
+  ABI, so they link with code compiled for the set.
+- The pinned compiler warns that `zcmp` and `zcmt` are "unknown and
+  unstable" features, once for each crate it compiles; the warning stops
+  nothing.
+- Zcmt's `cm.jt` and `cm.jalt` come from no compiler: they are a linker
+  relaxation that no linker of ours performs, and a program that holds
+  them must set the CSR `jvt` before the first. The decoder names their
+  encoding (`Undecoded::TableJump`, in a set with Zcmt) and decodes it into
+  no instruction; the [stack analysis](../stack/README.md)'s sweep refuses
+  an image that holds one in a function's code, with the instruction and
+  its address, so a toolchain that begins to make them stops the build
+  instead of running without `jvt` set up. Using Zcmt (`jvt`'s set-up and
+  take-down, the table read by the analysis, the call graph's rule for it)
+  is not supported; the instruction is decoded when it is.
+
+## The linker's relaxation
+
+The same `-C target-feature` ends with `+relax` (`RELAX` in
+`src/target_features.rs`), for every image whatever its harts hold. The
+compiler then marks each call and address it writes with
+`R_RISCV_RELAX`, and each alignment of code with `R_RISCV_ALIGN`; the
+image linker (`rust-lld`, whose relaxation is on by default) rewrites a
+call within ±2 KiB as `c.jal` and one within ±1 MiB as `jal`, and `tail`
+as `c.j` or `j`, keeping every marked alignment. On the ESP32-S31 a call
+within one memory (SRAM or flash) is within reach; a call between SRAM
+and flash lies beyond ±1 MiB and stays an `auipc`+`jalr` pair.
+
+- `--relax-gp` is not passed: a load or address within ±2 KiB of
+  `__global_pointer$` would become relative to `gp`, which every context
+  would then have to hold. Each entry still installs `gp`, under
+  `.option norelax`.
+- Hand-written assembly whose bytes or distances are measured lies under
+  `.option norelax` (the trap entries of the runtime's `vectors.s`, the
+  boot hart's start up to its stack and copies); its calls stay pairs.
+- `core` and the compiler's builtins are the toolchain's, compiled
+  without `relax`: their calls stay pairs.
+- A function's size (`.size` by `.` arithmetic) and the line and frame
+  tables (`R_RISCV_ADD*`/`SUB*`) are resolved by the linker after it
+  relaxes; the image's analysis reads the final ELF.
+- The image's analysis reads `jal` and `c.jal` as calls and `j`/`c.j` out
+  of a function as tails, as it reads the pair (the stack sweep, the
+  recursion proof, the bootstrap's hand-off), and `R_RISCV_RVC_JUMP` is a
+  jump as `R_RISCV_JAL` is.
+- The pinned compiler warns that `relax` is an "unstable feature", once
+  for each crate it compiles; the warning stops nothing
+  (`tests/toolchain.rs` holds the marked calls and the warning).
 
 ## Contract
 

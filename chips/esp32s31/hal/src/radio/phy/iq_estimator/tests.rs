@@ -44,7 +44,7 @@ fn devices(script: EstimatorScript) -> Devices {
         WifiBaseband::Enabled,
         AsWritten,
     );
-    devices.estimator = Estimator::new(script);
+    devices.fe.estimator = Estimator::new(script);
     devices
 }
 
@@ -129,7 +129,7 @@ fn each_enable_is_one_read_modify_write_of_its_bit() {
             set_measurement_enabled(hardware, measurement);
         });
         assert_eq!(
-            log.answers().estimator.enables(),
+            log.answers().fe.estimator.enables(),
             (
                 start == StartEnable::Enabled,
                 measurement == MeasurementEnable::Enabled
@@ -342,7 +342,7 @@ fn readiness(script: EstimatorScript, reads: u32, more: u32) -> (std::vec::Vec<b
         }
         seen
     });
-    let estimator = &log.answers().estimator;
+    let estimator = &log.answers().fe.estimator;
     (seen, (estimator.ready_reads(), estimator.activity_reads()))
 }
 
@@ -374,7 +374,7 @@ fn the_activity_follows_its_script() {
             .collect::<std::vec::Vec<_>>()
     });
     assert_eq!(seen, [false, false, true]);
-    assert_eq!(log.answers().estimator.estimates(), 3);
+    assert_eq!(log.answers().fe.estimator.estimates(), 3);
     let mut log = JournalLog::new(devices(script(Readiness::Never, Activity::First(2))));
     let seen = on_journal(&mut log, |hardware| {
         (0..3)
@@ -477,7 +477,7 @@ fn the_signal_words_follow_their_script() {
                 .map(|_| read_signal_power(hardware).sum_i)
                 .collect::<std::vec::Vec<_>>()
         });
-        assert_eq!(log.answers().estimator.measurements(), 6);
+        assert_eq!(log.answers().fe.estimator.measurements(), 6);
         sums
     };
     assert_eq!(
@@ -511,7 +511,7 @@ fn pbus_holds_each_point_s_last_value_and_its_scripted_results() {
         }
         crate::radio::phy::pbus::read_result(hardware, LEVEL)
     });
-    let pbus: &Pbus = &log.answers().pbus;
+    let pbus: &Pbus = &log.answers().fe.pbus;
     assert_eq!(
         (pbus.forced(LEVEL), pbus.forced(other)),
         (Some(0x1a5), None)
@@ -519,7 +519,7 @@ fn pbus_holds_each_point_s_last_value_and_its_scripted_results() {
     // Unscripted, the results read as written.
     assert_eq!(results, 0);
     let mut scripted = devices(EstimatorScript::QUIET);
-    scripted.pbus = Pbus::with_bb_results(
+    scripted.fe.pbus = Pbus::with_bb_results(
         PbusScript::Idle(HostIdle::AtFirstRead),
         Some([0x105, 0x07f]),
     );

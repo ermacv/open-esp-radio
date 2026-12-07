@@ -31,7 +31,7 @@ fn devices(unwritten: u32) -> Devices {
         WifiBaseband::Enabled,
         AsWritten,
     );
-    devices.frequency = FrequencySynthesizer::new(unwritten);
+    devices.fe.frequency = FrequencySynthesizer::new(unwritten);
     devices
 }
 
@@ -108,7 +108,7 @@ fn a_written_word_is_stored_at_its_address_with_its_mode() {
         write_memory(hardware, other, word(0x00_0043), 3);
     });
     assert_eq!(
-        log.answers().frequency.words(),
+        log.answers().fe.frequency.words(),
         [
             (
                 0x0a5,
@@ -207,9 +207,9 @@ fn the_channel_index_is_restored_without_a_switch() {
         },
     );
     let mut log = JournalLog::new(devices(0));
-    assert_eq!(log.answers().frequency.channel_index(), None);
+    assert_eq!(log.answers().fe.frequency.channel_index(), None);
     on_journal(&mut log, |hardware| restore_channel_index(hardware, 0x2c));
-    assert_eq!(log.answers().frequency.channel_index(), Some(0x2c));
+    assert_eq!(log.answers().fe.frequency.channel_index(), Some(0x2c));
 }
 
 #[test]
@@ -235,7 +235,7 @@ fn a_switch_selects_its_index_pulses_and_its_clear_ends_the_pulse() {
     );
     let mut log = JournalLog::new(devices(0));
     on_journal(&mut log, |hardware| start_channel_switch(hardware, 0x31));
-    assert_eq!(log.answers().frequency.channel_index(), Some(0x31));
+    assert_eq!(log.answers().fe.frequency.channel_index(), Some(0x31));
 }
 
 #[test]
@@ -267,7 +267,7 @@ fn the_frequency_reads_ready_as_its_readiness_says() {
         (FrequencyReadiness::Unanswered, [false, false, false]),
     ] {
         let mut d = devices(0);
-        d.frequency = FrequencySynthesizer::with_readiness(0, readiness);
+        d.fe.frequency = FrequencySynthesizer::with_readiness(0, readiness);
         let mut log = JournalLog::new(d);
         let found = on_journal(&mut log, |hardware| {
             start_channel_switch(hardware, 0x31);
@@ -286,7 +286,7 @@ fn the_frequency_reads_ready_as_its_readiness_says() {
 fn the_frequency_sticks_from_the_switch_its_readiness_names() {
     use crate::radio::phy::devices::FrequencyReadiness;
     let mut d = devices(0);
-    d.frequency = FrequencySynthesizer::with_readiness(0, FrequencyReadiness::StuckFrom(1));
+    d.fe.frequency = FrequencySynthesizer::with_readiness(0, FrequencyReadiness::StuckFrom(1));
     let mut log = JournalLog::new(d);
     let found = on_journal(&mut log, |hardware| {
         [0x31, 0x32, 0x33].map(|index| {
@@ -296,4 +296,173 @@ fn the_frequency_sticks_from_the_switch_its_readiness_names() {
         })
     });
     assert_eq!(found, [true, false, false]);
+}
+
+/// The entries below over memory of no bits and of every bit set.
+fn same_over_fills(
+    operation: impl Fn(&mut crate::radio::phy::on_journal::Hardware<'_, '_>),
+    expected: impl Fn(&mut crate::radio::phy::on_journal::Hardware<'_, '_>),
+) {
+    use crate::radio::phy::on_journal::{quiet, same_accesses};
+    for fill in [0, u32::MAX] {
+        same_accesses(quiet, fill, &operation, &expected);
+    }
+}
+
+#[test]
+fn the_module_reset_takes_the_address_bit_low_then_high() {
+    // SOURCE: ROM_REV0_PHY_FREQUENCY_CHANNEL (`phy_freq_module_resetn`).
+    same_over_fills(
+        |hardware| {
+            super::reset_module(hardware);
+        },
+        |hardware| {
+            let frequency = &mut phy_blocks_mut(hardware).phy_frequency_channel_oracle;
+            frequency.fe.modify_frequency_control(|w| {
+                w.set_memory_address_high(false);
+            });
+            frequency.fe.modify_frequency_control(|w| {
+                w.set_memory_address_high(true);
+            });
+        },
+    );
+}
+
+#[test]
+fn the_bluetooth_filter_sets_bit_25_clears_bit_22_then_the_two_bits_above() {
+    same_over_fills(
+        |hardware| {
+            super::configure_bt_filter(hardware);
+        },
+        |hardware| {
+            let frequency = &mut phy_blocks_mut(hardware).phy_frequency_channel_oracle;
+            frequency.fe.modify_fbw_bt_filter_control(|w| {
+                w.set_bit_25_opaque(true);
+            });
+            frequency.fe.modify_fbw_bt_filter_control(|w| {
+                w.set_bit_22_opaque(false);
+            });
+            frequency.fe.modify_fbw_bt_filter_control(|w| {
+                w.set_bits_23_24_opaque(Bits::constant::<0x0>());
+            });
+        },
+    );
+}
+
+#[test]
+fn the_bss_bandwidth_writes_its_offset_the_modem_s_40_mhz_state_then_the_filter() {
+    // SOURCE: ROM_REV0_PHY_FREQUENCY_CHANNEL: the primary channel's offset
+    // is 2 for bandwidth code 2, 1 for 3 and 0 otherwise; the modem's 40 MHz
+    // state clears its adjacent bit 3 either way; the filter's
+    // selection is 0 for code 0 and 1 for any other.
+    use oer_chips_esp32s31_pac::modem_syscon::wifi_bb_cfg::BssCbw40Digital;
+    for (cbw, offset, state, selection) in [
+        (
+            0,
+            Bits::constant::<0>(),
+            BssCbw40Digital::Disabled,
+            Bits::constant::<0>(),
+        ),
+        (
+            1,
+            Bits::constant::<0>(),
+            BssCbw40Digital::Enabled,
+            Bits::constant::<1>(),
+        ),
+        (
+            2,
+            Bits::constant::<2>(),
+            BssCbw40Digital::Enabled,
+            Bits::constant::<1>(),
+        ),
+        (
+            3,
+            Bits::constant::<1>(),
+            BssCbw40Digital::Enabled,
+            Bits::constant::<1>(),
+        ),
+    ] {
+        let offset: Bits<4> = offset;
+        let selection: Bits<2> = selection;
+        same_over_fills(
+            |hardware| super::configure_bss_cbw(hardware, cbw),
+            |hardware| {
+                let blocks = phy_blocks_mut(hardware);
+                let frequency = &mut blocks.phy_frequency_channel_oracle;
+                frequency.wifi_mac.modify_channel_tx_offset_control(|w| {
+                    w.set_primary_20_channel_offset(offset);
+                });
+                blocks.modem_syscon_radio.modify_wifi_bb_cfg(|w| {
+                    w.set_bss_cbw_40_digital(state);
+                    // Both states clear the adjacent bit.
+                    w.set_bit_3_opaque(false);
+                });
+                let frequency = &mut blocks.phy_frequency_channel_oracle;
+                frequency.fe.modify_fbw_bt_filter_control(|w| {
+                    w.set_bit_16_opaque(false).set_bit_19_opaque(false);
+                });
+                frequency.fe.modify_fbw_bt_filter_control(|w| {
+                    w.set_bits_17_18_opaque(selection);
+                });
+                frequency.fe.modify_fbw_bt_filter_control(|w| {
+                    w.set_bits_20_21_opaque(selection);
+                });
+            },
+        );
+    }
+}
+
+#[test]
+fn the_transmit_capacitor_is_command_slot_one_to_txrf_register_2() {
+    same_over_fills(
+        |hardware| super::publish_tx_cap(hardware, 0x9c),
+        |hardware| {
+            phy_blocks_mut(hardware)
+                .phy_i2c_command_ram
+                .write_command_memory(oer_portable_bounded::Index::constant::<1>(), |w| {
+                    w.set_block(oer_chips_esp32s31_pac::analog_i2c::blocks::TXRF.code())
+                        .set_register(2)
+                        .set_data(0x9c);
+                });
+        },
+    );
+}
+
+#[test]
+fn the_software_boundary_reads_the_counter_then_the_number_control() {
+    // SOURCE: ROM_REV0_PHY_WAIT_I2C_SDM_STABLE: the counter's read is the
+    // MAC local time's one accessor.
+    same_over_fills(
+        |hardware| {
+            super::observe_software_frequency_boundary(hardware);
+        },
+        |hardware| {
+            let phy = crate::phy_pac_mut(hardware);
+            let _counter = phy.sample_sdm_deadline_counter();
+            let _control = phy
+                .peripherals
+                .phy_frequency_channel_oracle
+                .fe
+                .read_i2c_number_control();
+        },
+    );
+}
+
+#[test]
+fn the_common_control_s_preparation_clears_bit_0_and_the_wifi_enable() {
+    // SOURCE: BLOB_LIBPHY_PHY_INIT (`register_chipv7_phy`).
+    use oer_chips_esp32s31_pac::modem_syscon::wifi_bb_cfg::WifiEnable;
+    same_over_fills(
+        |hardware| {
+            super::prepare_common_phy_control(hardware);
+        },
+        |hardware| {
+            phy_blocks_mut(hardware)
+                .modem_syscon_radio
+                .modify_wifi_bb_cfg(|w| {
+                    w.set_bit_0_opaque(false);
+                    w.set_wifi_enable(WifiEnable::Disabled);
+                });
+        },
+    );
 }

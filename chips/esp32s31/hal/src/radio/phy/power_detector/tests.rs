@@ -36,8 +36,8 @@ fn devices(sar: SarScript, tx_dc: TxDcScript) -> Devices {
         WifiBaseband::Enabled,
         AsWritten,
     );
-    devices.sar = Sar::new(sar);
-    devices.tx_dc = TxDcMeasurement::new(tx_dc);
+    devices.fe.sar = Sar::new(sar);
+    devices.fe.tx_dc = TxDcMeasurement::new(tx_dc);
     devices
 }
 
@@ -224,7 +224,7 @@ fn sar_readiness(script: SarScript, triggers: usize, reads: usize) -> (Vec<bool>
         }
         seen
     });
-    (seen, log.answers().sar.conversions())
+    (seen, log.answers().fe.sar.conversions())
 }
 
 #[test]
@@ -266,7 +266,7 @@ fn a_write_that_keeps_the_trigger_set_starts_no_conversion() {
         [first, sample_ready(hardware)]
     });
     assert_eq!(seen, [false, true]);
-    assert_eq!(log.answers().sar.conversions(), 1);
+    assert_eq!(log.answers().fe.sar.conversions(), 1);
 }
 
 #[test]
@@ -282,7 +282,7 @@ fn the_samples_follow_their_script() {
         let read = on_journal(&mut log, 0, |hardware| {
             [0; 4].map(|_: u8| sample_sar(hardware))
         });
-        assert_eq!(log.answers().sar.samples(), 4);
+        assert_eq!(log.answers().fe.sar.samples(), 4);
         read
     };
     assert_eq!(samples(Samples::Constant(0x1abc)), [0x1abc; 4]);
@@ -398,7 +398,7 @@ fn a_measurement_reads_ready_and_its_comparators_as_its_script_says() {
         (before, ready, comparators)
     });
     assert_eq!(seen, (false, [false, true], [[true, false], [true, true]]));
-    assert_eq!(log.answers().tx_dc.measurements(), 1);
+    assert_eq!(log.answers().fe.tx_dc.measurements(), 1);
     let mut never = JournalLog::new(devices(
         SarScript::QUIET,
         TxDcScript {
@@ -560,4 +560,96 @@ fn the_power_detector_s_enable_clears_three_bits_sets_its_sar_and_reference_and_
             });
         },
     );
+}
+
+#[test]
+fn the_background_mode_enables_the_detector_selects_mode_four_then_sets_bit_16() {
+    // SOURCE: ROM_REV0_PHY_POWER_DETECTOR (`phy_en_pwdet`,
+    // `phy_pwdet_sar2_init`): three control bits cleared, the SAR's two
+    // bits set and bit 9 cleared, the reference 0x016a, the circuit mode
+    // four, then the background bit.
+    use crate::radio::phy::on_journal::{quiet, same_accesses};
+    for fill in [0, u32::MAX] {
+        same_accesses(
+            quiet,
+            fill,
+            |hardware| {
+                super::configure_background(hardware);
+            },
+            |hardware| {
+                let blocks = phy_blocks_mut(hardware);
+                let bb = &mut blocks.phy_baseband_config_oracle;
+                bb.fe.modify_power_detector_control(|w| {
+                    w.set_bit_2_opaque(false);
+                });
+                bb.fe.modify_power_detector_control(|w| {
+                    w.set_bit_1_opaque(false);
+                });
+                bb.fe.modify_power_detector_control(|w| {
+                    w.set_bit_3_opaque(false);
+                });
+                bb.fe.modify_power_detector_sar_control_status(|w| {
+                    w.set_bits_12_13_opaque(Bits::constant::<0x3>());
+                });
+                bb.fe.modify_power_detector_sar_control_status(|w| {
+                    w.set_bit_9_opaque(false);
+                });
+                bb.fe.write_power_detector_reference(|w| {
+                    w.set_reference_code(0x016a);
+                });
+                blocks.lp_aon_clkrst.modify_rtc_sar2_pwdet_cct(|w| {
+                    w.set_rtc_sar2_pwdet_cct(Bits::constant::<4>());
+                });
+                blocks
+                    .phy_baseband_config_oracle
+                    .fe
+                    .modify_power_detector_control(|w| {
+                        w.set_bit_16_opaque(true);
+                    });
+            },
+        );
+    }
+}
+
+#[test]
+fn the_initialization_writes_its_registers_then_circuit_four_and_is_refused_while_a_restore_is_owed()
+ {
+    use crate::radio::phy::on_journal::{quiet, same_accesses};
+    // SOURCE: ROM_REV0_PHY_POWER_DETECTOR (`phy_pwdet_reg_init`): the
+    // baseband's six stores hold their own test (`baseband::ops::tests`).
+    for fill in [0, u32::MAX] {
+        same_accesses(
+            quiet,
+            fill,
+            |hardware| {
+                assert_eq!(super::initialize_registers(hardware), Ok(()));
+            },
+            |hardware| {
+                let blocks = phy_blocks_mut(hardware);
+                crate::radio::phy::baseband::ops::initialize_power_detector_registers(
+                    &mut blocks.phy_baseband_config_oracle,
+                );
+                blocks.lp_aon_clkrst.modify_rtc_sar2_pwdet_cct(|w| {
+                    w.set_rtc_sar2_pwdet_cct(Bits::constant::<4>());
+                });
+            },
+        );
+        // With the TX DC fields owed, the refusal writes nothing.
+        same_accesses(
+            quiet,
+            fill,
+            |hardware| {
+                crate::radio::phy::temperature::acquire(hardware, || {}).expect("TSENS is idle");
+                prepare_txdc_calibration(hardware).expect("no calibration is pending");
+                assert_eq!(
+                    super::initialize_registers(hardware),
+                    Err(super::TxDcPwdetLifecycleError::RestorePending)
+                );
+            },
+            |hardware| {
+                crate::radio::phy::temperature::acquire(hardware, || {}).expect("TSENS is idle");
+                prepare_txdc_calibration(hardware).expect("no calibration is pending");
+            },
+        );
+    }
 }

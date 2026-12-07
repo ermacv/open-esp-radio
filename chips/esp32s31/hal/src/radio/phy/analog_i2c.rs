@@ -71,3 +71,6 @@ pub fn power_off_rf_circuits(registers: &mut impl SharedPhyAccess) {
 pub fn enable_frontend_baseband_power(registers: &mut impl SharedPhyAccess) {
     SharedPhyAccess::enable_frontend_baseband_power(registers);
 }
+
+#[cfg(test)]
+mod tests;

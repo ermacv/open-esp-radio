@@ -1,5 +1,8 @@
 use super::*;
-use oer_tools_analysis_elf::rv32::{R_RISCV_BRANCH, R_RISCV_CALL, R_RISCV_HI20, R_RISCV_LO12_I};
+use oer_tools_analysis_elf::rv32::{
+    R_RISCV_BRANCH, R_RISCV_CALL, R_RISCV_HI20, R_RISCV_JAL, R_RISCV_LO12_I, R_RISCV_RVC_BRANCH,
+    R_RISCV_RVC_JUMP,
+};
 
 fn site(offset: usize, r_type: u32, reference: Reference) -> Site {
     Site {
@@ -73,6 +76,32 @@ fn call_immediates_do_not_change_identity_but_registers_do() {
     assert_eq!(a.code, b.code);
     assert_ne!(a.code, c.code);
     assert_eq!(b.calls, ["r_named_callee"]);
+}
+
+#[test]
+fn the_calls_are_the_targets_of_every_jump_and_of_no_conditional_branch() {
+    // jal ra, 0; c.jal 0; c.j 0; beq zero, zero, 0; c.beqz a0, 0.
+    let code = [
+        0x0000_00efu32.to_le_bytes().as_slice(),
+        &0x2001u16.to_le_bytes(),
+        &0xa001u16.to_le_bytes(),
+        &0x0000_0063u32.to_le_bytes(),
+        &0xc101u16.to_le_bytes(),
+    ]
+    .concat();
+    let named =
+        |offset, r_type: u32, name: &str| site(offset, r_type, Reference::Symbol(name.into()));
+    let f = function(
+        &code,
+        vec![
+            named(0, R_RISCV_JAL.0, "r_jal"),
+            named(4, R_RISCV_RVC_JUMP.0, "r_c_jal"),
+            named(6, R_RISCV_RVC_JUMP.0, "r_c_j"),
+            named(8, R_RISCV_BRANCH.0, "r_beq"),
+            named(12, R_RISCV_RVC_BRANCH.0, "r_c_beqz"),
+        ],
+    );
+    assert_eq!(f.calls, ["r_jal", "r_c_jal", "r_c_j"]);
 }
 
 #[test]
