@@ -1036,3 +1036,59 @@ fn a_failed_child_ends_the_pass_before_the_temperature() {
         Some(WaitSite::RxGain)
     );
 }
+
+/// A policy without the RFPLL and the calibration runs neither: the trace
+/// is the vendor order's without them, no grant is asked, the outcome
+/// names neither.
+#[test]
+fn a_disabled_child_does_not_run() {
+    let disabled = crate::tracking::parameters::PhyParamTrackingPolicy {
+        rfpll_cap_tracking_enabled: false,
+        calibration_tracking_enabled: false,
+        ..policy(DUE)
+    };
+    let mut ours = None;
+    let difference = oer_tools_test_journal::compare_runs(
+        ready,
+        |log| ours = Some(pass(log, warm, disabled)),
+        |log| {
+            let _ran = over(log, warm, async |timer, hardware, _grant, state| {
+                use crate::tracking::parameters::{
+                    PhyParamTrackingTxPowerTransition, PhyParamTrackingWifiI2cTransition,
+                };
+                crate::executor::step::wifi_i2c::run_param_wifi_i2c(
+                    timer,
+                    PhyParamTrackingWifiI2cTransition::new(state),
+                    hardware,
+                )
+                .expect("the I2C band ends");
+                let (power, _, _) =
+                    crate::executor::step::power::run_param_tx_power::<RomShortDelay, _, _>(
+                        timer,
+                        PhyParamTrackingTxPowerTransition::new(disabled.diagnostics, state),
+                        hardware,
+                        false,
+                    )
+                    .await;
+                power.expect("the TX power ends");
+                crate::analog::temperature::temperature(
+                    timer,
+                    hardware,
+                    state.record_mut(),
+                    WaitSite::TrackingTemperature,
+                )
+                .expect("the temperature is read");
+            });
+        },
+    );
+    assert_eq!(difference, None);
+    let Some(ran) = ours else {
+        panic!("the pass ran")
+    };
+    let Ok(outcome) = ran.answer else {
+        panic!("the pass ends: {:?}", ran.answer)
+    };
+    assert!(!outcome.rfpll_corrected);
+    assert_eq!(outcome.calibration, CalibrationProgress::default());
+    assert!(ran.edges.is_empty());
+}
