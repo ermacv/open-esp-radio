@@ -172,7 +172,7 @@ const fn exit_pbus_transaction(index: u8, parameters: PhyTxDcParameters) -> Forc
 /// The 2 µs before each comparator measurement.
 const COMPARATOR_SETTLE: oer_portable_settle::SettleLimit =
     crate::executor::wait::SETTLE_TWO_MICROS;
-/// The 5 µs after the tone stops.
+/// The 5 µs between the tone's paths and its stop control.
 const TONE_STOP_MICROS: u64 = 5;
 const TONE_STOP_SETTLE: oer_portable_settle::SettleLimit =
     match oer_portable_settle::SettleLimit::new(oer_portable_time::Duration::from_micros(
@@ -334,16 +334,13 @@ impl<
     }
 
     fn take_down(&mut self) -> Option<crate::fault::PhyFault> {
-        // The selector and path write of `phy_start_tx_tone_step(0, ...)`,
-        // then the stop controls and the DAC scale restored.
-        crate::hardware::configure_phy_calibration_tone_wide(
-            self.registers,
-            false,
-            TONE_SELECTOR,
-            TONE_STEP,
-        );
-        crate::hardware::stop_phy_power_detector_tone(self.registers);
+        // Rev0 ROM `phy_txdc_cal+0x1b2` ends by a tail jump to
+        // `phy_start_tx_tone_step(0, 600, 0x78, 0, 0, 0)`: the selectors and
+        // paths, 5 µs, then the stop control, the TX gain compensation and
+        // the DAC scale.
+        crate::hardware::disarm_phy_power_control_tone(self.registers, TONE_SELECTOR, TONE_STEP);
         D::settle(self.counter, TONE_STOP_SETTLE);
+        crate::hardware::release_phy_power_control_tone(self.registers);
         None
     }
 }
