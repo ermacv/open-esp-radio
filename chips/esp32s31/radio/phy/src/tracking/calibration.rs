@@ -714,18 +714,27 @@ impl PhyCalibrationTrackingTransition {
         PhyCalibrationRxGainTransition::lower(self.action(), parameters)
     }
 
-    /// The selected common channel restore's request: the state's channel
-    /// and bandwidth, for the channel's program.
+    /// The selected common channel restore's request (the state's channel
+    /// and bandwidth) and the depth of forced TX/RX it runs inside: the
+    /// common branch holds the outermost pair, so the restore's pairs are
+    /// nested in it.
     pub(crate) const fn channel_restore_request(
         &self,
-    ) -> Result<crate::channel::ChannelRequest, PhyCalibrationTrackingChildError> {
+    ) -> Result<
+        (
+            crate::channel::ChannelRequest,
+            crate::analog::pbus::PhyForceTxRxDepth,
+        ),
+        PhyCalibrationTrackingChildError,
+    > {
         match self.action() {
-            PhyCalibrationTrackingAction::RestoreChipChannel { channel, cbw } => {
-                Ok(crate::channel::ChannelRequest {
+            PhyCalibrationTrackingAction::RestoreChipChannel { channel, cbw } => Ok((
+                crate::channel::ChannelRequest {
                     channel_or_frequency: channel,
                     cbw,
-                })
-            }
+                },
+                crate::analog::pbus::PhyForceTxRxDepth::OUTERMOST.nested(),
+            )),
             _ => Err(PhyCalibrationTrackingChildError::UnsupportedAction),
         }
     }

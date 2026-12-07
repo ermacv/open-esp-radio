@@ -626,7 +626,7 @@ fn rx_gain_parent_proof_forces_dc_and_tables_through_complete_hardware_graph() {
 }
 
 #[test]
-fn the_restore_asks_the_channel_program_for_the_parent_s_channel_and_nothing_else() {
+fn the_restore_asks_the_channel_program_for_the_parent_s_channel_inside_its_pair() {
     let mut transition = admitted(PARAMETERS);
     assert_eq!(
         transition.channel_restore_request(),
@@ -642,12 +642,17 @@ fn the_restore_asks_the_channel_program_for_the_parent_s_channel_and_nothing_els
         assert_eq!(transition.action(), action);
         transition.advance(completion(action)).unwrap();
     }
+    // Inside the common branch's outermost pair: the restore's pairs are
+    // nested in it.
     assert_eq!(
         transition.channel_restore_request(),
-        Ok(crate::channel::ChannelRequest {
-            channel_or_frequency: PARAMETERS.current_channel,
-            cbw: PARAMETERS.channel_bandwidth,
-        })
+        Ok((
+            crate::channel::ChannelRequest {
+                channel_or_frequency: PARAMETERS.current_channel,
+                cbw: PARAMETERS.channel_bandwidth,
+            },
+            crate::analog::pbus::PhyForceTxRxDepth::OUTERMOST.nested(),
+        ))
     );
 }
 

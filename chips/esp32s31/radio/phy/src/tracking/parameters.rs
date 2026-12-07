@@ -583,16 +583,20 @@ impl<'state> PhyParamTrackingCalibrationTransition<'state> {
             .begin_rx_gain_recalibration(self.state.rx_gain_init_parameters())
     }
 
-    /// The channel restore's request and the state the channel's program
-    /// tunes over.
+    /// The channel restore's request, the depth of forced TX/RX it runs
+    /// inside, and the state the channel's program tunes over.
     pub(crate) fn channel_restore(
         &mut self,
     ) -> Result<
-        (crate::channel::ChannelRequest, &mut crate::state::PhyState),
+        (
+            crate::channel::ChannelRequest,
+            crate::analog::pbus::PhyForceTxRxDepth,
+            &mut crate::state::PhyState,
+        ),
         crate::tracking::calibration::PhyCalibrationTrackingChildError,
     > {
-        let request = self.child.channel_restore_request()?;
-        Ok((request, &mut *self.state))
+        let (request, depth) = self.child.channel_restore_request()?;
+        Ok((request, depth, &mut *self.state))
     }
 
     #[inline(always)]

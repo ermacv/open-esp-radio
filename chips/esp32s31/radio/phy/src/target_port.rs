@@ -946,16 +946,15 @@ impl<
                 completion
             }
             PhyCalibrationTrackingAction::RestoreChipChannel { .. } => {
-                let (request, state) = transition
+                let (request, depth, state) = transition
                     .channel_restore()
                     .map_err(|_| PhyTargetPortError::UnexpectedBinding)?;
-                // The common branch holds the outermost force-TX/RX level.
                 let result = match channel::channel::<D, _, _, _>(
                     self.timer,
                     self.physical.hardware_mut(),
                     &mut *self.observer,
                     state,
-                    crate::analog::pbus::PhyForceTxRxDepth::OUTERMOST.nested(),
+                    depth,
                     request,
                 )
                 .await

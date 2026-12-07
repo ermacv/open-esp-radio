@@ -288,10 +288,13 @@ where
         registers,
         u32::from(crate::channel::channel_to_frequency(channel)),
     );
-    // DATUM: the gain image, 186 bytes, built in this frame from the TX
-    // chain's places and published whole.
-    let image = wifi_tx_gain_image(state.tx_results(), channel, state.wifi_tx_gain_base());
-    crate::hardware::publish_phy_tx_gain_memory(registers, false, &image);
+    {
+        // DATUM: the gain image, 186 bytes, built in this frame from the TX
+        // chain's places and published whole; it ends before the next wait,
+        // so the future keeps none of it.
+        let image = wifi_tx_gain_image(state.tx_results(), channel, state.wifi_tx_gain_base());
+        crate::hardware::publish_phy_tx_gain_memory(registers, false, &image);
+    }
     // `phy_wifi_set_tx_gain_new` brackets its publication with a pair
     // nested inside this one: its enter selects nothing at any depth past
     // the outermost, its leave forces again at depth one.
