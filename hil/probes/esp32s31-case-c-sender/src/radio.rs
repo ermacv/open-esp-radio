@@ -531,7 +531,6 @@ pub(crate) trait BringUpObserver {
         &mut self,
         open: RfOpen<'a, 't>,
         timer: &CooperativeTimer<'_>,
-        platform: &mut (),
     ) -> Result<RfOpen<'a, 't>, Failure>;
 }
 
@@ -548,7 +547,6 @@ impl BringUpObserver for Unobserved {
         &mut self,
         open: RfOpen<'a, 't>,
         _timer: &CooperativeTimer<'_>,
-        _platform: &mut (),
     ) -> Result<RfOpen<'a, 't>, Failure> {
         Ok(open)
     }
@@ -601,7 +599,7 @@ pub(crate) async fn bring_up<'a, 't, O: BringUpObserver>(
     let channel =
         Ghz2_4Channel::new(CHANNEL, ChannelWidth::Mhz20).map_err(|_| (phase::CHANNEL, 0))?;
     let (open, channel_micros) = apart!(tune(open, &mut clocked, platform, channel, timer, &dac))?;
-    let mut open = apart!(observer.tuned(open, timer, platform))?;
+    let mut open = apart!(observer.tuned(open, timer))?;
     let ceiling = Country::new(*b"DE")
         .ok()
         .and_then(RegulatoryDomain::of)

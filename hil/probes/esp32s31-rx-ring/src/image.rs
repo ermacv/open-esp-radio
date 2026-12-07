@@ -1723,7 +1723,6 @@ impl PhyTargetObserver for &mut ConversionTally<'_> {
 async fn track_now<'a, 't>(
     mut open: RfOpen<'a, 't>,
     timer: &CooperativeTimer<'_>,
-    platform: &mut (),
     dac: &FirstDac,
 ) -> Result<(RfOpen<'a, 't>, u32, service::Conversions), Failure> {
     let mut tally = ConversionTally(service::Conversions::default(), dac);
@@ -2695,7 +2694,7 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
                             match apart!(close_and_wake(open, timer, platform)) {
                                 Ok((open, close_micros, wake_micros, woken)) => {
                                     record.woken = Some(woken);
-                                    apart!(track_now(open, timer, platform, &dac)).map(
+                                    apart!(track_now(open, timer, &dac)).map(
                                         |(open, track_micros, conversions)| {
                                             (
                                                 open,

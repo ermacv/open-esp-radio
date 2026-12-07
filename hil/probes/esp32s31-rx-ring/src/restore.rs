@@ -93,7 +93,6 @@ impl BringUpObserver for Book {
         &mut self,
         mut open: RfOpen<'a, 't>,
         _timer: &CooperativeTimer<'_>,
-        platform: &mut (),
     ) -> Result<RfOpen<'a, 't>, Failure> {
         self.keep(RestoreAt::Tuned, with_rf_open(&mut open));
         open.set_calibration_threshold(
