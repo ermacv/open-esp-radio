@@ -300,7 +300,14 @@ fn bus_stuck_from(commands: usize) -> PhyDevices<AsWritten> {
 /// stops at the TX capacitance's write (the temperature reads and writes
 /// the bus first).
 fn stuck_at_the_tx_capacitance() -> PhyDevices<AsWritten> {
-    let commands = (0..64)
+    bus_stuck_from(tx_capacitance_write_command())
+}
+
+/// The bus's command that is the TX capacitance's write: the fewest
+/// commands idle for which the program passes its temperature and stops
+/// at it (the temperature reads and writes the bus first).
+fn tx_capacitance_write_command() -> usize {
+    (0..64)
         .find(|commands| {
             let mut log = JournalLog::new(bus_stuck_from(*commands));
             matches!(
@@ -308,8 +315,13 @@ fn stuck_at_the_tx_capacitance() -> PhyDevices<AsWritten> {
                 Err(Failure::TxCap(_))
             )
         })
-        .expect("the TX capacitance's write follows the temperature's commands");
-    bus_stuck_from(commands)
+        .expect("the TX capacitance's write follows the temperature's commands")
+}
+
+/// The models whose bus completes the TX capacitance's write and is busy
+/// from its read on: the command after the write's.
+fn stuck_at_the_tx_capacitance_read() -> PhyDevices<AsWritten> {
+    bus_stuck_from(tx_capacitance_write_command() + 1)
 }
 
 /// A fault inside the three scopes, at its first step (the temperature's
@@ -600,7 +612,7 @@ fn the_journal_is_the_same_before_and_after_the_whole_transactions() {
 #[test]
 fn each_fault_is_recorded_at_the_channel_s_site() {
     type Models = fn() -> PhyDevices<AsWritten>;
-    let sites: [(Models, WaitSite); 3] = [
+    let sites: [(Models, WaitSite); 4] = [
         (
             || models(HostScript::StuckFrom(0), FrequencyReadiness::After(0)),
             WaitSite::ChannelTemperature,
@@ -615,6 +627,7 @@ fn each_fault_is_recorded_at_the_channel_s_site() {
             WaitSite::ChannelFrequency,
         ),
         (stuck_at_the_tx_capacitance, WaitSite::ChannelTxCap),
+        (stuck_at_the_tx_capacitance_read, WaitSite::ChannelTxCap),
     ];
     for (make, site) in sites {
         let mut log = JournalLog::new(make());
@@ -704,4 +717,46 @@ fn places_and_values<A: Answers>(log: &JournalLog<A>) -> std::vec::Vec<(Place, u
             )
         })
         .collect()
+}
+
+/// A bus that completes the TX capacitance's write and hangs on its read:
+/// the program stops at the read (after the gain's publication, which
+/// lies between the two), with the bus's fault at the TX capacitance's
+/// site and byte.
+#[test]
+fn a_bus_hung_on_the_tx_capacitance_read_stops_the_channel_at_it() {
+    let writes = |make: fn() -> PhyDevices<AsWritten>| {
+        let mut log = JournalLog::new(make());
+        let (answer, state) = over(&mut log, async |timer, hardware, state| {
+            channel::<RomShortDelay, _, _, _>(
+                timer,
+                hardware,
+                &mut NoopPhyTargetObserver,
+                state,
+                PhyForceTxRxDepth::OUTERMOST,
+                REQUEST,
+            )
+        });
+        let count = places_and_values(&log).len();
+        (answer, state.record().last(), count)
+    };
+    let (at_write, _, write_count) = writes(stuck_at_the_tx_capacitance);
+    let (at_read, last, read_count) = writes(stuck_at_the_tx_capacitance_read);
+    assert_eq!(
+        at_write,
+        Err(Failure::TxCap(crate::fault::PhyFault::AnalogBus))
+    );
+    assert_eq!(
+        at_read,
+        Err(Failure::TxCap(crate::fault::PhyFault::AnalogBus))
+    );
+    let last = last.expect("the read's wait is recorded");
+    assert_eq!(last.site, WaitSite::ChannelTxCap);
+    assert_eq!(
+        last.transaction,
+        crate::record::Transaction::AnalogBus(TX_CAP_ADDRESS)
+    );
+    // The write completed: the gain's 32 entries and the nested pair were
+    // written before the read hung.
+    assert!(read_count > write_count, "{read_count} {write_count}");
 }
