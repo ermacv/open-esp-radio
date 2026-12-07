@@ -666,7 +666,9 @@ pub enum PhyBluetoothTxGainInitAction {
 pub enum PhyBluetoothTxGainInitCompletion {
     Rfpll(Result<crate::analog::rfpll::RfpllFrequencyOutcome, crate::fault::PhyFault>),
     TxCap(Result<(), crate::fault::PhyFault>),
-    TxDc(Result<crate::tx::dc_offset::PhyTxDcOutcome, crate::fault::PhyFault>),
+    /// The TX DC's three Bluetooth rows (24 bytes, by value: a completion
+    /// of this step's machine).
+    TxDc(Result<[[u16; 4]; 3], crate::fault::PhyFault>),
     TxPower(PhyBluetoothTxPowerCompletion),
     TxDcPwdet(Result<crate::tx::dc_power_detector::PhyTxDcPwdetOutcome, crate::fault::PhyFault>),
     TxRxForced(crate::analog::pbus::ForceTxRx),
@@ -717,6 +719,47 @@ pub struct PhyBluetoothTxGainInitTransition {
 }
 
 impl PhyBluetoothTxGainInitTransition {
+    /// The step after the TX chain, whose places it reads: the
+    /// capacitance, the TX power's reference codes and final attenuation,
+    /// the TX DC's first row and the TX IQ's configuration word. Its own
+    /// results start from the vendor's initial data (zero) and stay its
+    /// own: nothing reads them after the step.
+    pub(crate) const fn after_chain(
+        tx: &crate::tx::chain::TxResults,
+        _done: crate::tx::chain::TxChainDone,
+        depth: crate::analog::pbus::PhyForceTxRxDepth,
+    ) -> Self {
+        Self::new(
+            PhyBluetoothTxGainInitParameters {
+                capacitance: tx.capacitance().capacitance,
+                tx_power: PhyBluetoothTxPowerParameters {
+                    calibration: crate::tx::power::PhyTxPowerParameters {
+                        environment: crate::tx::calibration::PhyTxCalibrationParameters {
+                            dco: tx.dc().first_row(),
+                        },
+                        capacitance: tx.capacitance().capacitance,
+                        initial_attenuation: tx.power().final_attenuation,
+                        reference_codes: tx.power().reference_codes,
+                    },
+                    dco: [0; 4],
+                },
+                tx_dc_pwdet: crate::tx::dc_power_detector::PhyTxDcPwdetParameters {
+                    dco: [[0; 4]; 3],
+                },
+                gain: PhyBluetoothTxGainParameters {
+                    seed: [0; 6],
+                    config: tx.iq().coefficient[0],
+                    calibration_curve: [0; 3],
+                    correction: 0,
+                    // SOURCE: the vendor's Bluetooth gain base, 0 in the
+                    // initial data (oer-notes/research/620-step2-2026-12-07.md).
+                    base: 0,
+                },
+            },
+            depth,
+        )
+    }
+
     /// `depth` is the force-TX/RX nesting count held when the vendor
     /// `phy_bt_set_tx_gain_new` child brackets its publication.
     pub const fn new(
@@ -859,12 +902,8 @@ impl PhyBluetoothTxGainInitTransition {
             },
             (PhyBluetoothTxGainInitStep::TxDc, PhyBluetoothTxGainInitCompletion::TxDc(result)) => {
                 match result {
-                    Ok(outcome) => {
-                        let mut row = 0;
-                        while row != self.dco.len() {
-                            self.dco[row] = outcome.dco[row];
-                            row += 1;
-                        }
+                    Ok(rows) => {
+                        self.dco = rows;
                         PhyBluetoothTxGainInitStep::TxPower(self.tx_power_transition())
                     }
                     Err(fault) => PhyBluetoothTxGainInitStep::Failed(

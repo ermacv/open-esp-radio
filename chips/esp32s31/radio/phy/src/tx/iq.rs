@@ -130,11 +130,41 @@ pub struct PhyTxIqInitParameters {
     pub reference_codes: [i16; 2],
 }
 
+/// The TX IQ's place, twelve bytes: written whole by
+/// [`procedure::tx_iq_init`].
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyTxIqInitOutcome {
     pub coefficient: [u16; 2],
     pub external_dcode: [u8; 2],
     pub temperature: PhyTemperatureOutcome,
+}
+
+impl PhyTxIqInitOutcome {
+    /// The place before its calibration: zero, the temperature unread.
+    pub const UNMEASURED: Self = Self {
+        coefficient: [0; 2],
+        external_dcode: [0; 2],
+        temperature: PhyTemperatureOutcome {
+            temperature: 0,
+            sensor_index: 0,
+            next_dac: 0,
+            found_dac: 0,
+        },
+    };
+}
+
+/// The proof that the TX IQ wrote its place: the chain's last, from which
+/// its end is made ([`crate::tx::chain::TxChainDone`]).
+#[derive(Debug)]
+pub struct TxIqWritten<'a> {
+    _place: &'a PhyTxIqInitOutcome,
+}
+
+impl<'a> TxIqWritten<'a> {
+    /// Made by the TX IQ alone, once it wrote `place`.
+    const fn written(place: &'a PhyTxIqInitOutcome) -> Self {
+        Self { _place: place }
+    }
 }
 
 #[cfg(test)]

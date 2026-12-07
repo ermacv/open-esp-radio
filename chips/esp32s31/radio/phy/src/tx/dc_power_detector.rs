@@ -457,7 +457,9 @@ impl<D, K: ?Sized, R> PwdetPath<'_, D, K, R> {
 /// ([`PwdetPath`]) the TX and RX off and on force tests around the wide
 /// tone, in `mode`'s Bluetooth use its path, the SAR's mode, and for each
 /// of the three rows its two force tests and its search
-/// ([`tx_dc_pwdet_search`] at [`crate::record::WaitSite::TxDcPowerDetectorSearch`]).
+/// ([`tx_dc_pwdet_search`] at [`crate::record::WaitSite::TxDcPowerDetectorSearch`]),
+/// each row read from `dc` and its result written back there. It answers
+/// the searches' measurements.
 ///
 /// SOURCE: pinned esp-phy-lib `phy_txdc_cal_pwdet_init`, size 562, in
 /// its cleanup-enabled form.
@@ -474,12 +476,12 @@ pub(crate) fn tx_dc_pwdet<
 >(
     counter: &K,
     registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyContext,
-    parameters: PhyTxDcPwdetParameters,
+    dc: &mut crate::tx::dc_offset::TxDc,
     mode: PhyTxDcPwdetMode,
     watch: &mut W,
     record: &mut crate::record::PhyRecord,
     site: crate::record::WaitSite,
-) -> Result<PhyTxDcPwdetOutcome, crate::fault::PhyFault> {
+) -> Result<u16, crate::fault::PhyFault> {
     use crate::analog::pbus::force;
     crate::scope::within(
         PwdetPath::<D, K, _> {
@@ -515,7 +517,6 @@ pub(crate) fn tx_dc_pwdet<
                 }
             }
             oer_chips_esp32s31_hal::radio::phy::power_detector::configure_txdc_sar(registers);
-            let mut dco = parameters.dco;
             let mut total_measurements = 0_u16;
             let mut next = Some(Row::FIRST);
             while let Some(row) = next {
@@ -537,20 +538,17 @@ pub(crate) fn tx_dc_pwdet<
                     registers,
                     PhyTxDcPwdetSearchRequest {
                         identity: row.get(),
-                        initial: row.at(&dco),
+                        initial: dc.power_detector_row(row),
                     },
                     watch,
                     record,
                     crate::record::WaitSite::TxDcPowerDetectorSearch,
                 )?;
-                *row.slot(&mut dco) = outcome.dco;
+                *dc.power_detector_row_mut(row) = outcome.dco;
                 total_measurements =
                     total_measurements.wrapping_add(u16::from(outcome.measurements));
             }
-            Ok(PhyTxDcPwdetOutcome {
-                dco,
-                total_measurements,
-            })
+            Ok(total_measurements)
         },
     )
 }

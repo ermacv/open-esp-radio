@@ -38,6 +38,18 @@ impl PhyRegisterPort for StopAfterFirstMmio {
         Err(crate::fault::PhyFault::Pbus)
     }
 
+    fn tx_chain(
+        &mut self,
+        _results: &mut crate::tx::chain::TxResults,
+        _record: &mut crate::record::PhyRecord,
+    ) -> Result<
+        Result<crate::tx::chain::TxChainDone, crate::calibration::baseband::PhyBbInitFailure>,
+        Self::Error,
+    > {
+        // The run stops at its first MMIO edge, before the chain.
+        Err(0xfe)
+    }
+
     fn complete<'a>(
         &'a mut self,
         binding: PhyRegisterExternalBinding,

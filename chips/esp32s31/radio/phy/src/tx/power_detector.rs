@@ -20,17 +20,6 @@
 // returns the unsigned average.
 pub const PHY_PWDET_SAMPLES_PER_REFERENCE: u8 = 4;
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct PhyPwdetParameters {
-    pub dco: [u16; 4],
-    pub reference_codes: [i16; 2],
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct PhyPwdetOutcome {
-    pub reference_codes: [i16; 2],
-}
-
 /// Reproduce `phy_get_sar_sig_ref` using explicit Rust-owned reference codes.
 pub const fn sar_signal_reference(sample: u16, reference_codes: [i16; 2]) -> [i16; 2] {
     let sample = sample.wrapping_add(25);
@@ -96,14 +85,11 @@ pub(crate) fn pwdet<
 >(
     counter: &K,
     registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyContext,
-    parameters: PhyPwdetParameters,
+    environment: crate::tx::calibration::PhyTxCalibrationParameters,
     record: &mut crate::record::PhyRecord,
     site: crate::record::WaitSite,
-) -> Result<PhyPwdetOutcome, crate::fault::PhyFault> {
-    use crate::tx::calibration::{CalibrationPath, PbusDebug, PhyTxCalibrationParameters};
-    let environment = PhyTxCalibrationParameters {
-        dco: parameters.dco,
-    };
+) -> Result<[i16; 2], crate::fault::PhyFault> {
+    use crate::tx::calibration::{CalibrationPath, PbusDebug};
     crate::scope::within(
         PbusDebug::<D, K, _>::new(counter, registers, record, environment, site),
         |debug| {
@@ -134,7 +120,7 @@ pub(crate) fn pwdet<
                         )? as i16;
                     }
                     write_reference(registers, last);
-                    Ok(PhyPwdetOutcome { reference_codes })
+                    Ok(reference_codes)
                 },
             )
         },

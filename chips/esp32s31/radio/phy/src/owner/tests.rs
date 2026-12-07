@@ -111,16 +111,15 @@ fn the_calibration_snapshot_is_the_live_state_s() {
     let before = open.calibration_snapshot();
     // A later write to the registered state is in the next snapshot: the
     // reading is of the state as it is, not of the registration's end.
-    open.0
-        .parts()
-        .state_mut()
-        .write_cold_results(crate::calibration::cold::ColdResults::of_parts(
+    open.0.parts().state_mut().write_cold_results_for_tests(
+        crate::calibration::cold::ColdResults::of_parts(
             crate::analog::i2c::PhyRfInitParameterSnapshot::new(
                 crate::analog::i2c::RcCalibration::of(45),
                 0,
             ),
             [0; 3],
-        ));
+        ),
+    );
     let after = open.calibration_snapshot();
     assert_ne!(after, before);
     assert_eq!(after, open.state().calibration_snapshot());

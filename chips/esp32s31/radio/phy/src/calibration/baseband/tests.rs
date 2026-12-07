@@ -295,7 +295,7 @@ fn complete_parent_mmio(
 }
 
 #[test]
-fn complete_parent_enters_or_skips_the_guarded_calibration_prefix() {
+fn complete_parent_enters_the_tx_chain_after_its_forced_gain() {
     let mut fresh_state = crate::state::PhyState::default();
     let mut fresh = super::PhyBbInitTransition::new();
     assert_eq!(
@@ -325,44 +325,54 @@ fn complete_parent_enters_or_skips_the_guarded_calibration_prefix() {
     );
     assert_eq!(
         fresh.step_local(&mut fresh_state).unwrap(),
-        super::PhyBbInitLocalStep::External(super::PhyBbInitAction::TxDc)
+        super::PhyBbInitLocalStep::TxChain
     );
+}
 
-    let mut retained_state = crate::state::PhyState::default();
-    retained_state.mark_baseband_calibration_complete();
-    let mut retained = super::PhyBbInitTransition::new();
-    complete_parent_mmio(
-        &mut retained,
-        &mut retained_state,
-        PhyBbMmioAction::EnableBasebandInitialization,
-    );
-    complete_parent_mmio(
-        &mut retained,
-        &mut retained_state,
-        PhyBbMmioAction::SetBasebandMode {
-            mode: oer_chips_esp32s31_hal::types::BasebandMode::Calibration,
-        },
-    );
-    complete_parent_mmio(
-        &mut retained,
-        &mut retained_state,
-        PhyBbMmioAction::SetForcedDigitalGain {
-            gain: PhyForcedDigitalGain::Enabled,
-        },
-    );
-    assert_eq!(
-        retained.step_local(&mut retained_state).unwrap(),
-        super::PhyBbInitLocalStep::External(super::PhyBbInitAction::TxCfr(
-            PhyTxCfrAction::ReadStartIndex
-        ))
-    );
+/// The chain's end makes its TX IQ's temperature the state's and goes on
+/// to the TX CFR with the chain's proof; its fault takes the forced gain
+/// down with the fault as the failure.
+#[test]
+fn the_chain_s_answer_leads_to_the_tx_cfr_or_to_the_failure() {
+    let mut state = crate::state::PhyState::default();
+    state.tx_results_and_record().0.iq.temperature.temperature = 31;
+    let mut transition = super::PhyBbInitTransition::new();
+    transition.step = super::PhyBbInitStep::TxChain;
+    transition
+        .advance_external(
+            &mut state,
+            super::PhyBbInitCompletion::TxChain(Ok(crate::tx::chain::TxChainDone::for_tests())),
+        )
+        .unwrap();
+    assert!(matches!(transition.step, super::PhyBbInitStep::TxCfr(_, _)));
+    assert_eq!(state.calibration_snapshot().common.temperature, 31);
+
+    let mut state = crate::state::PhyState::default();
+    let failure = super::PhyBbInitFailure::TxCap(crate::fault::PhyFault::FrequencyReady);
+    let mut transition = super::PhyBbInitTransition::new();
+    transition.step = super::PhyBbInitStep::TxChain;
+    transition
+        .advance_external(
+            &mut state,
+            super::PhyBbInitCompletion::TxChain(Err(failure)),
+        )
+        .unwrap();
+    assert!(matches!(
+        transition.step,
+        super::PhyBbInitStep::FailureDisableForcedDigitalGain(found) if found == failure
+    ));
+    // A chain that did not end leaves the state's temperature.
+    assert_eq!(state.calibration_snapshot().common.temperature, 0);
 }
 
 #[test]
 fn complete_parent_enters_the_recovered_bluetooth_gain_parent() {
     let mut transition_state = crate::state::PhyState::default();
     let mut transition = super::PhyBbInitTransition::new();
-    transition.step = super::PhyBbInitStep::TxCfr(PhyTxCfrTransition::new());
+    transition.step = super::PhyBbInitStep::TxCfr(
+        PhyTxCfrTransition::new(),
+        crate::tx::chain::TxChainDone::for_tests(),
+    );
     transition
         .advance_external(
             &mut transition_state,

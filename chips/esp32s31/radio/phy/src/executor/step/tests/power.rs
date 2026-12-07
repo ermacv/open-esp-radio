@@ -75,16 +75,10 @@ fn child(state: &mut PhyState) -> PhyParamTrackingTxPowerTransition<'_> {
 
 fn state(temperature: i16) -> PhyState {
     let mut state = PhyState::new(PhyConfig::production());
-    let dco = crate::tx::dc_offset::PhyTxDcOutcome {
-        dco: [
-            [1, 2, 3, 4],
-            [5, 6, 7, 8],
-            [9, 10, 11, 12],
-            [13, 14, 15, 16],
-            [17, 18, 19, 20],
-        ],
-    };
-    state.apply_tx_dc_outcome(dco);
+    state.apply_tx_dc_pwdet_outcome(crate::tx::dc_power_detector::PhyTxDcPwdetOutcome {
+        dco: [[1, 2, 3, 4], [5, 6, 7, 8], [9, 10, 11, 12]],
+        total_measurements: 0,
+    });
     state.apply_temperature_outcome(crate::analog::temperature::PhyTemperatureOutcome {
         temperature,
         sensor_index: 3,

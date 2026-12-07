@@ -313,14 +313,17 @@ mod tx_power {
         same(
             make,
             |counter, hardware, record| {
+                let mut place = PhyTxPowerOutcome::UNMEASURED;
                 crate::tx::power::tx_power::<RomShortDelay, _>(
                     counter,
                     hardware,
-                    parameters(),
+                    &parameters(),
                     mode,
+                    &mut place,
                     record,
                     WaitSite::TxPower,
                 )
+                .map(|written| *written.place())
             },
             |counter, hardware| vendor_tx_power(counter, hardware, mode, false, [40, 40, 42]),
         )
@@ -375,7 +378,6 @@ mod tx_power {
                 point_corrections: [-12, -12, -10],
                 power_adjustment: 32,
                 final_attenuation: 42,
-                current_channel: 11,
             }),
         );
     }
@@ -398,7 +400,6 @@ mod tx_power {
                 point_corrections: [32, 32, 34],
                 power_adjustment: 78,
                 final_attenuation: 42,
-                current_channel: 0,
             })
         );
     }

@@ -17,10 +17,7 @@ use crate::{
         },
     },
     target_port::{NoopPhyTargetObserver, PhyTargetPortError, TargetCompleter},
-    tx::{
-        calibration::PhyTxCapParameters, dc_power_detector::PhyTxDcPwdetParameters,
-        power::PhyTxPowerParameters, power_detector::PhyPwdetParameters,
-    },
+    tx::{dc_power_detector::PhyTxDcPwdetParameters, power::PhyTxPowerParameters},
 };
 
 /// The journal's hardware runs no step machine: no transmit action of
@@ -130,17 +127,6 @@ enum Site {
     PbusBusy(WaitSite),
 }
 
-const PWDET: PhyPwdetParameters = PhyPwdetParameters {
-    dco: ENVIRONMENT.dco,
-    reference_codes: REFERENCE_CODES,
-};
-
-const TX_CAP: PhyTxCapParameters = PhyTxCapParameters {
-    environment: ENVIRONMENT,
-    reference_codes: REFERENCE_CODES,
-    initial_attenuation: 40,
-};
-
 const TX_POWER: PhyTxPowerParameters = PhyTxPowerParameters {
     environment: ENVIRONMENT,
     capacitance: [0x10, 0x11, 0x12, 0x13, 0x14, 0x15],
@@ -156,120 +142,6 @@ const TX_DC_PWDET: PhyTxDcPwdetParameters = PhyTxDcPwdetParameters {
     ],
 };
 
-/// The baseband's TX DC is Wi-Fi's, at the TX DC offset's site.
-#[test]
-fn the_baseband_s_tx_dc_is_wi_fi_s() {
-    same_as_direct(
-        || PhyBbExternalBinding::TxDc,
-        |completion| match completion {
-            PhyBbInitCompletion::TxDc(result) => Some(result),
-            _ => None,
-        },
-        |timer, registers, record| {
-            crate::tx::dc_offset::tx_dc::<RomShortDelay, _>(
-                timer,
-                registers,
-                crate::tx::dc_offset::PhyTxDcMode::Wifi,
-                record,
-                WaitSite::TxDcOffset,
-            )
-        },
-        Site::NeverReady(WaitSite::TxDcOffset),
-    );
-}
-
-/// The baseband's power detector codes, at the power detector's site.
-#[test]
-fn the_baseband_s_power_detector_runs_at_its_site() {
-    same_as_direct(
-        || PhyBbExternalBinding::Pwdet(PWDET),
-        |completion| match completion {
-            PhyBbInitCompletion::Pwdet(result) => Some(result),
-            _ => None,
-        },
-        |timer, registers, record| {
-            crate::tx::power_detector::pwdet::<RomShortDelay, _>(
-                timer,
-                registers,
-                PWDET,
-                record,
-                WaitSite::TxPowerDetector,
-            )
-        },
-        Site::NeverReady(WaitSite::TxPowerDetector),
-    );
-}
-
-/// The baseband's TX capacitance, at its site.
-#[test]
-fn the_baseband_s_tx_capacitance_runs_at_its_site() {
-    same_as_direct(
-        || PhyBbExternalBinding::TxCap(TX_CAP),
-        |completion| match completion {
-            PhyBbInitCompletion::TxCap(result) => Some(result),
-            _ => None,
-        },
-        |timer, registers, record| {
-            crate::tx::calibration::tx_cap::<RomShortDelay, _>(
-                timer,
-                registers,
-                TX_CAP,
-                record,
-                WaitSite::TxCap,
-            )
-        },
-        Site::NeverReady(WaitSite::TxCap),
-    );
-}
-
-/// The baseband's TX power is Wi-Fi's, at the TX power's site.
-#[test]
-fn the_baseband_s_tx_power_is_wi_fi_s() {
-    same_as_direct(
-        || PhyBbExternalBinding::TxPower(TX_POWER),
-        |completion| match completion {
-            PhyBbInitCompletion::TxPower(result) => Some(result),
-            _ => None,
-        },
-        |timer, registers, record| {
-            crate::tx::power::tx_power::<RomShortDelay, _>(
-                timer,
-                registers,
-                TX_POWER,
-                crate::tx::power::PhyTxPowerMode::Wifi,
-                record,
-                WaitSite::TxPower,
-            )
-        },
-        Site::NeverReady(WaitSite::TxPower),
-    );
-}
-
-/// The baseband's TX DC through the power detector is Wi-Fi's, in the
-/// wrapper's slot.
-#[test]
-fn the_baseband_s_tx_dc_through_the_power_detector_is_wi_fi_s() {
-    same_as_direct(
-        || PhyBbExternalBinding::TxDcPwdet(TX_DC_PWDET),
-        |completion| match completion {
-            PhyBbInitCompletion::TxDcPwdet(result) => Some(result),
-            _ => None,
-        },
-        |timer, registers, record| {
-            super::super::super::calibration::tx_dc_pwdet::<RomShortDelay, _, _>(
-                timer,
-                registers,
-                TX_DC_PWDET,
-                crate::tx::dc_power_detector::PhyTxDcPwdetMode::Wifi,
-                &mut crate::tx::sar::Unwatched,
-                record,
-            )
-            .expect("the slot holds the fields")
-        },
-        Site::PbusBusy(WaitSite::TxDcPowerDetector),
-    );
-}
-
 /// Bluetooth's TX DC is Bluetooth's, with its TX path, at the TX DC
 /// offset's site.
 #[test]
@@ -283,13 +155,16 @@ fn bluetooth_s_tx_dc_is_bluetooth_s_with_its_path() {
             _ => None,
         },
         |timer, registers, record| {
+            let mut place = crate::tx::dc_offset::TxDc::UNMEASURED;
             crate::tx::dc_offset::tx_dc::<RomShortDelay, _>(
                 timer,
                 registers,
                 crate::tx::dc_offset::PhyTxDcMode::Bluetooth,
+                &mut place,
                 record,
                 WaitSite::TxDcOffset,
             )
+            .map(|written| written.place().power_detector_rows())
         },
         Site::NeverReady(WaitSite::TxDcOffset),
     );
@@ -314,14 +189,17 @@ fn bluetooth_s_tx_power_is_bluetooth_s_at_its_tone() {
             _ => None,
         },
         |timer, registers, record| {
+            let mut place = crate::tx::power::PhyTxPowerOutcome::UNMEASURED;
             crate::tx::power::tx_power::<RomShortDelay, _>(
                 timer,
                 registers,
-                TX_POWER,
+                &TX_POWER,
                 crate::tx::power::PhyTxPowerMode::Bluetooth,
+                &mut place,
                 record,
                 WaitSite::TxPower,
             )
+            .map(|written| *written.place())
         },
         Site::NeverReady(WaitSite::TxPower),
     );
@@ -346,15 +224,22 @@ fn bluetooth_s_tx_dc_through_the_power_detector_is_bluetooth_s() {
             _ => None,
         },
         |timer, registers, record| {
+            let mut place = crate::tx::dc_offset::TxDc::with_power_detector_rows(TX_DC_PWDET.dco);
             super::super::super::calibration::tx_dc_pwdet::<RomShortDelay, _, _>(
                 timer,
                 registers,
-                TX_DC_PWDET,
+                &mut place,
                 crate::tx::dc_power_detector::PhyTxDcPwdetMode::Bluetooth,
                 &mut crate::tx::sar::Unwatched,
                 record,
             )
             .expect("the slot holds the fields")
+            .map(|total_measurements| {
+                crate::tx::dc_power_detector::PhyTxDcPwdetOutcome {
+                    dco: place.power_detector_rows(),
+                    total_measurements,
+                }
+            })
         },
         Site::PbusBusy(WaitSite::TxDcPowerDetector),
     );
@@ -375,10 +260,12 @@ fn the_wrapper_prepares_the_slot_s_fields_and_restores_them() {
             || devices(ready, IDLE),
             |log| {
                 wrapped = Some(on(log, |timer, registers, record| {
+                    let mut place =
+                        crate::tx::dc_offset::TxDc::with_power_detector_rows(TX_DC_PWDET.dco);
                     super::super::super::calibration::tx_dc_pwdet::<RomShortDelay, _, _>(
                         timer,
                         registers,
-                        TX_DC_PWDET,
+                        &mut place,
                         crate::tx::dc_power_detector::PhyTxDcPwdetMode::Wifi,
                         &mut crate::tx::sar::Unwatched,
                         record,
@@ -390,10 +277,12 @@ fn the_wrapper_prepares_the_slot_s_fields_and_restores_them() {
                     use oer_chips_esp32s31_hal::radio::phy::power_detector;
                     power_detector::prepare_txdc_calibration(registers)
                         .expect("no calibration is pending");
+                    let mut place =
+                        crate::tx::dc_offset::TxDc::with_power_detector_rows(TX_DC_PWDET.dco);
                     let _result = crate::tx::dc_power_detector::tx_dc_pwdet::<RomShortDelay, _, _>(
                         timer,
                         registers,
-                        TX_DC_PWDET,
+                        &mut place,
                         crate::tx::dc_power_detector::PhyTxDcPwdetMode::Wifi,
                         &mut crate::tx::sar::Unwatched,
                         record,
@@ -427,11 +316,12 @@ fn the_slot_s_refusal_is_the_wrapper_s_answer_before_any_write() {
     let memories = RadioMemories::new(&mut log, 0);
     let timer = super::super::Stepping(log.time());
     let mut record = PhyRecord::Clean;
+    let mut place = crate::tx::dc_offset::TxDc::with_power_detector_rows(TX_DC_PWDET.dco);
     let result = with_hardware(&log, memories, |hardware| {
         super::super::super::calibration::tx_dc_pwdet::<RomShortDelay, _, _>(
             &timer,
             hardware,
-            TX_DC_PWDET,
+            &mut place,
             crate::tx::dc_power_detector::PhyTxDcPwdetMode::Wifi,
             &mut crate::tx::sar::Unwatched,
             &mut record,

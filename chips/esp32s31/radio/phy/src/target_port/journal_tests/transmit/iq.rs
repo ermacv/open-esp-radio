@@ -927,7 +927,16 @@ fn rooted<A: Answers>(
         without_tone_word_reads,
         |counter, hardware, record| {
             toned(hardware);
-            tx_iq_init::<RomShortDelay, _, _>(counter, hardware, parameters, record)
+            let mut place = PhyTxIqInitOutcome::UNMEASURED;
+            let result = tx_iq_init::<RomShortDelay, _, _>(
+                counter,
+                hardware,
+                &parameters,
+                &mut place,
+                record,
+            )
+            .map(|_| ());
+            result.map(|()| place)
         },
         |counter, hardware| {
             toned(hardware);

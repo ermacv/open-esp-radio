@@ -38,6 +38,18 @@ pub trait PhyRegisterPort {
         record: &mut crate::record::PhyRecord,
     ) -> Result<crate::rx::gain::PhyRxGainInitOutcome, crate::fault::PhyFault>;
 
+    /// The TX chain, whole, each of its places in `results` written by its
+    /// procedure; a wait of its hardware that runs out is written to
+    /// `record`.
+    fn tx_chain(
+        &mut self,
+        results: &mut crate::tx::chain::TxResults,
+        record: &mut crate::record::PhyRecord,
+    ) -> Result<
+        Result<crate::tx::chain::TxChainDone, crate::calibration::baseband::PhyBbInitFailure>,
+        Self::Error,
+    >;
+
     /// One external edge; a wait of its hardware that runs out is written
     /// to `record`.
     fn complete<'a>(
@@ -161,6 +173,20 @@ pub async fn run_phy_register<P: PhyRegisterPort>(
                         state,
                         PhyRegisterCompletion::Baseband(
                             crate::calibration::baseband::PhyBbInitCompletion::RxGain(result),
+                        ),
+                    )
+                    .map_err(PhyRegisterRunError::Transition)?;
+            }
+            PhyRegisterLocalStep::TxChain => {
+                let (results, record) = state.tx_results_and_record();
+                let result = port
+                    .tx_chain(results, record)
+                    .map_err(PhyRegisterRunError::Port)?;
+                transition
+                    .advance_external(
+                        state,
+                        PhyRegisterCompletion::Baseband(
+                            crate::calibration::baseband::PhyBbInitCompletion::TxChain(result),
                         ),
                     )
                     .map_err(PhyRegisterRunError::Transition)?;

@@ -145,6 +145,9 @@ pub enum PhyRegisterLocalStep {
     /// [`crate::rx::gain`]'s procedure with the tables' place and completes
     /// with the baseband's `RxGain` completion.
     RxGain(crate::rx::gain::PhyRxGainInitParameters),
+    /// The TX chain, whole: the caller runs its program over the state's
+    /// TX places and completes with the baseband's `TxChain` completion.
+    TxChain,
     External(PhyRegisterAction),
     Complete(PhyRegisterOutcome),
     Failed(PhyRegisterFailure),
@@ -202,7 +205,6 @@ enum Phase {
 pub struct PhyRegisterTransition {
     config: Option<crate::state::PhyConfig>,
     channel_or_frequency: u16,
-    temperature_control: Option<crate::calibration::cold::PhyRegisterTemperatureControl>,
     #[cfg(oer_trace)]
     rf_calibration: Option<RfCalibrationDiagnostics>,
     phase: Option<Phase>,
@@ -216,7 +218,6 @@ impl PhyRegisterTransition {
         Self {
             config: Some(config),
             channel_or_frequency,
-            temperature_control: None,
             #[cfg(oer_trace)]
             rf_calibration: None,
             phase: Some(Phase::Prelude(PreludeStep::Prepare)),
@@ -299,9 +300,6 @@ impl PhyRegisterTransition {
                     return Err(PhyRegisterTransitionError::MissingStateOwner);
                 };
                 state.begin_full_calibration(config);
-                // Pinned parent saves this flag word before either child can
-                // mutate it and uses the snapshot after both return.
-                self.temperature_control = Some(state.register_temperature_control());
                 self.phase = Some(Phase::Prelude(PreludeStep::ConfigureXtal));
                 Ok(PhyRegisterLocalStep::StateAdvanced)
             }
@@ -395,6 +393,10 @@ impl PhyRegisterTransition {
                     crate::calibration::baseband::PhyBbInitLocalStep::RxGain(parameters) => {
                         self.phase = Some(Phase::Baseband(transition));
                         Ok(PhyRegisterLocalStep::RxGain(parameters))
+                    }
+                    crate::calibration::baseband::PhyBbInitLocalStep::TxChain => {
+                        self.phase = Some(Phase::Baseband(transition));
+                        Ok(PhyRegisterLocalStep::TxChain)
                     }
                     crate::calibration::baseband::PhyBbInitLocalStep::External(action) => {
                         self.phase = Some(Phase::Baseband(transition));
@@ -602,11 +604,7 @@ impl PhyRegisterTransition {
             }
             (Phase::Temperature, PhyRegisterCompletion::Temperature(result)) => match result {
                 Ok(outcome) => {
-                    let Some(control) = self.temperature_control else {
-                        self.phase = Some(Phase::Temperature);
-                        return Err(PhyRegisterTransitionError::MissingStateOwner);
-                    };
-                    state.apply_register_temperature_outcome(control, outcome);
+                    state.apply_register_temperature_outcome(outcome);
                     Phase::Tail(TailStep::BbpllOff)
                 }
                 Err(fault) => {

@@ -181,8 +181,13 @@ const TX_CAP_WRITES: [[TxCapWrite; 16]; 2] = {
 pub struct PhyTxCapParameters {
     pub environment: PhyTxCalibrationParameters,
     pub reference_codes: [i16; 2],
-    pub initial_attenuation: u8,
 }
+
+/// The attenuation the capacitance's first channel starts its search from.
+///
+/// SOURCE: `phy_param[24]`, 0x50 in the initial data, read by
+/// `phy_tx_cap_init`'s attenuation (oer-notes/research/620-step2-2026-12-07.md).
+pub(crate) const INITIAL_ATTENUATION: u8 = 0x50;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyTxCapOutcome {
@@ -703,7 +708,7 @@ pub(crate) fn tx_cap<
 >(
     counter: &K,
     registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyContext,
-    parameters: PhyTxCapParameters,
+    parameters: &PhyTxCapParameters,
     record: &mut crate::record::PhyRecord,
     site: crate::record::WaitSite,
 ) -> Result<PhyTxCapOutcome, PhyFault> {
@@ -711,7 +716,7 @@ pub(crate) fn tx_cap<
         TxCalibration::<D, K, _>::new(counter, registers, record, parameters.environment),
         |environment| {
             let (registers, record) = environment.parts();
-            let mut attenuation = parameters.initial_attenuation;
+            let mut attenuation = INITIAL_ATTENUATION;
             let mut capacitance = [[0_u8; 2]; TX_CAP_CHANNELS.len()];
             let mut channel = Some(TxCapChannel::FIRST);
             while let Some(this) = channel {

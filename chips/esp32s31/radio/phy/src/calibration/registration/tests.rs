@@ -173,10 +173,10 @@ fn wrong_baseband_completion_preserves_the_exact_child_owner() {
     );
 }
 
-/// A temperature outcome without its state owner is refused and leaves
-/// the phase where it was; with the owner, the outcome is applied.
+/// The registration's temperature is applied and the tail goes on: the
+/// reference copies are written at every registration.
 #[test]
-fn a_temperature_without_its_state_owner_keeps_the_phase() {
+fn the_registration_s_temperature_is_applied_and_the_tail_goes_on() {
     let outcome = crate::analog::temperature::PhyTemperatureOutcome {
         temperature: 24,
         sensor_index: 2,
@@ -187,14 +187,9 @@ fn a_temperature_without_its_state_owner_keeps_the_phase() {
     let mut transition = PhyRegisterTransition::production();
     transition.phase = Some(super::Phase::Temperature);
     assert_eq!(
-        transition.advance_external(&mut phy, PhyRegisterCompletion::Temperature(Ok(outcome))),
-        Err(super::PhyRegisterTransitionError::MissingStateOwner)
-    );
-    assert_eq!(
         transition.step_local(&mut phy).unwrap(),
         PhyRegisterLocalStep::External(PhyRegisterAction::Temperature)
     );
-    transition.temperature_control = Some(phy.register_temperature_control());
     transition
         .advance_external(&mut phy, PhyRegisterCompletion::Temperature(Ok(outcome)))
         .unwrap();
@@ -202,6 +197,14 @@ fn a_temperature_without_its_state_owner_keeps_the_phase() {
         transition.phase,
         Some(super::Phase::Tail(super::TailStep::BbpllOff))
     ));
+    let power = phy.tx_power_tracking_parameters();
+    assert_eq!(
+        (
+            power.reference_temperature,
+            power.previous_tracking_temperature
+        ),
+        (24, 24)
+    );
 }
 
 /// A temperature fault begins the cleanup with the fault as its failure.
@@ -648,6 +651,17 @@ impl crate::executor::PhyRegisterPort for RxGainAnswers {
         self.outcome
     }
 
+    fn tx_chain(
+        &mut self,
+        _results: &mut crate::tx::chain::TxResults,
+        _record: &mut crate::record::PhyRecord,
+    ) -> Result<
+        Result<crate::tx::chain::TxChainDone, crate::calibration::baseband::PhyBbInitFailure>,
+        Self::Error,
+    > {
+        Err(())
+    }
+
     fn complete<'a>(
         &'a mut self,
         _binding: super::PhyRegisterExternalBinding,
@@ -713,24 +727,23 @@ fn the_registration_publishes_the_rx_gain_s_tables_only_with_its_calibration() {
 #[test]
 fn the_profile_step_clears_what_a_state_held() {
     let mut phy = crate::state::PhyState::new(crate::state::PhyConfig::production());
-    phy.apply_pwdet_outcome(crate::tx::power_detector::PhyPwdetOutcome {
-        reference_codes: [1, 2],
-    });
-    phy.write_cold_results(crate::calibration::cold::ColdResults::of_parts(
+    phy.tx_results_and_record().0.power.final_attenuation = 7;
+    phy.write_cold_results_for_tests(crate::calibration::cold::ColdResults::of_parts(
         crate::analog::i2c::PhyRfInitParameterSnapshot::new(
             crate::analog::i2c::RcCalibration::of(45),
             0x5a,
         ),
         [1, 2, 3],
     ));
-    assert!(phy.calibration_snapshot().wifi.pwdet_calibrated);
+    assert_eq!(phy.calibration_snapshot().wifi.calibrated_attenuation, 7);
     let mut transition = PhyRegisterTransition::production();
     transition.phase = Some(super::Phase::ApplyProfile);
     assert_eq!(
         transition.step_local(&mut phy).unwrap(),
         PhyRegisterLocalStep::StateAdvanced
     );
-    assert!(!phy.calibration_snapshot().wifi.pwdet_calibrated);
+    // The TX chain's places are written back to their unmeasured values.
+    assert_eq!(phy.calibration_snapshot().wifi.calibrated_attenuation, 0x50);
     // The cold results' place is written back to its unmeasured value.
     let common = phy.calibration_snapshot().common;
     assert_eq!(
