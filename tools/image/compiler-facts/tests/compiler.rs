@@ -427,6 +427,7 @@ fn each_forging_form_is_refused_with_its_instance_and_the_erasing_one_is_not() {
                 "pun",
                 "erase",
                 "same_class",
+                "first",
             ]
             .into_iter()
             .find(|name| names(instance, name))

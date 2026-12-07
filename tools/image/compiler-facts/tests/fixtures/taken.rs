@@ -117,6 +117,11 @@ pub fn erase(pointer: *const fn()) -> *const u8 {
 }
 
 #[inline(never)]
+pub fn first(table: *mut [fn(&u32) -> u32]) -> *mut fn(&u32) -> u32 {
+    table.cast()
+}
+
+#[inline(never)]
 pub fn forge_cast(pointer: *const usize) -> *const fn() {
     pointer.cast()
 }

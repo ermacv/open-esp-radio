@@ -216,6 +216,14 @@ fn word_at(classes: &dyn Classes, ty: Ty, offset: u64, depth: usize) -> Option<T
     found
 }
 
+/// What a pointer to `ty` points at first: a slice's element, or `ty`.
+fn element(classes: &dyn Classes, ty: Ty) -> Ty {
+    match kind(classes, ty) {
+        TyKind::RigidTy(RigidTy::Slice(element)) => element,
+        _ => ty,
+    }
+}
+
 /// The pointee of a reference, a raw pointer or a box.
 fn pointee(classes: &dyn Classes, ty: Ty) -> Option<Ty> {
     kind(classes, ty)
@@ -624,10 +632,11 @@ impl Taken {
                 }
             }
             CastKind::PtrToPtr | CastKind::PointerWithExposedProvenance => {
-                if let Some(to) = pointee(classes, target)
+                if let Some(to) = pointee(classes, target).map(|to| element(classes, to))
                     && !Self::classes_of(classes, to).is_empty()
-                    && !pointee(classes, source)
-                        .is_some_and(|from| Self::holds_the_same(classes, to, from))
+                    && !pointee(classes, source).is_some_and(|from| {
+                        Self::holds_the_same(classes, to, element(classes, from))
+                    })
                 {
                     self.refuse(
                         generated,
