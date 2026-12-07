@@ -1,7 +1,4 @@
 use super::*;
-use crate::tracking::calibration::{
-    PhyCalibrationTrackingAction, PhyCalibrationTrackingTransition,
-};
 
 const PARAMETERS: PhyCalibrationTrackingParameters = PhyCalibrationTrackingParameters {
     current_temperature: 50,
@@ -20,29 +17,18 @@ fn independent_references_select_only_due_hardware_branches() {
         assert!(!decision.common.is_due());
         assert!(decision.transmit.is_due());
         assert_eq!(decision.transmit.delta(), 30);
-        assert_eq!(
-            PhyCalibrationTrackingTransition::new(PARAMETERS).action(),
-            PhyCalibrationTrackingAction::SetGrantProtect { enabled: true },
-        );
         let unchanged = PhyCalibrationTrackingParameters {
             transmit_reference_temperature: 50,
 
             ..PARAMETERS
         };
-        assert!(matches!(
-            PhyCalibrationTrackingTransition::new(unchanged).action(),
-            PhyCalibrationTrackingAction::Complete(outcome)
-                if !outcome.common_updated && !outcome.transmit_updated
-        ));
+        assert!(!unchanged.decision().common.is_due());
+        assert!(!unchanged.decision().transmit.is_due());
         let forced = PhyCalibrationTrackingParameters {
             threshold_override: Some(0),
             ..unchanged
         };
         assert!(forced.decision().transmit.is_due());
-        assert_eq!(
-            PhyCalibrationTrackingTransition::new(forced).action(),
-            PhyCalibrationTrackingAction::SetGrantProtect { enabled: true },
-        );
         // Observing demand did not commit or overwrite the source references.
         assert_eq!(unchanged.transmit_reference_temperature, 50);
         assert_eq!(unchanged.common_reference_temperature, 21);

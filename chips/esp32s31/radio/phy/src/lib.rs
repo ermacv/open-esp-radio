@@ -167,7 +167,7 @@ pub use calibration::registration::{
 pub use calibration::registration::{
     PhyRegisterBindingError, PhyRegisterFailure, PhyRegisterOutcome, PhyRegisterStage,
 };
-pub use executor::{PhyCalibrationTrackingRunError, PhyParamTrackingRunError, PhyRegisterRunError};
+pub use executor::{PhyParamTrackingRunError, PhyRegisterRunError};
 pub use state::{
     CalibrationThreshold, PhyCalibrationSnapshot, PhyCommonCalibration, PhyConfig, PhyState,
     PhyWifiCalibration,
@@ -183,7 +183,7 @@ pub use {
         gain_calibration::{FINE_CODES as PHY_RX_FINE_DC_CODES, PhyRxGainDcQuality},
         saturation::RxSaturation,
     },
-    tracking::calibration::{PhyCalibrationTrackingFailure, PhyCalibrationTrackingTransitionError},
+    tracking::calibration::PhyCalibrationTrackingFailure,
     tx::dc_power_detector::PhyTxDcPwdetOutcome,
 };
 /// Shared finite observation/attempt bound used by target executors and host

@@ -4,8 +4,8 @@ use core::{
 };
 
 use super::{
-    PhyCalibrationTrackingPort, PhyParamTrackingPort, PhyRegisterPort, PhyRegisterRunError,
-    run_phy_calibration_tracking, run_phy_param_tracking, run_phy_register,
+    PhyParamTrackingPort, PhyRegisterPort, PhyRegisterRunError, run_phy_param_tracking,
+    run_phy_register,
 };
 use crate::calibration::registration::{
     PhyRegisterAction, PhyRegisterCompletion, PhyRegisterExternalBinding,
@@ -74,84 +74,6 @@ fn executor_awaits_only_lowered_identity_bound_operations() {
             )
         )
     ));
-}
-
-struct RestoreOnlyCalibrationPort {
-    calls: u8,
-}
-
-impl PhyCalibrationTrackingPort for RestoreOnlyCalibrationPort {
-    type Error = ();
-
-    fn complete<'port, 'state>(
-        &'port mut self,
-        transition: &'port mut crate::tracking::parameters::PhyParamTrackingCalibrationTransition<
-            'state,
-        >,
-    ) -> impl Future<
-        Output = Result<
-            crate::tracking::calibration::PhyCalibrationTrackingCompletion,
-            Self::Error,
-        >,
-    > + 'port {
-        self.calls += 1;
-        ready(match transition.action() {
-                crate::tracking::calibration::PhyCalibrationTrackingAction::RestoreTxGainCompensation => {
-                    Ok(crate::tracking::calibration::PhyCalibrationTrackingCompletion::TxGainCompensationRestored)
-                }
-                _ => Err(()),
-            })
-    }
-}
-
-#[test]
-fn skipped_calibration_executor_never_calls_the_hardware_port() {
-    let policy = crate::tracking::parameters::PhyParamTrackingPolicy {
-        tracking_inhibited: false,
-        rfpll_cap_tracking_enabled: false,
-        rfpll_cap_tracking_threshold: None,
-        calibration_tracking_threshold: None,
-        diagnostics: crate::tracking::parameters::PhyTrackingDiagnostics::Enabled,
-        calibration_tracking_enabled: true,
-    };
-    let mut outer = crate::tracking::parameters::PhyParamTrackingTransition::new(policy);
-    outer
-        .advance(crate::tracking::parameters::PhyParamTrackingCompletion::EnteredCritical)
-        .unwrap();
-    outer
-        .advance(
-            crate::tracking::parameters::PhyParamTrackingCompletion::WifiI2cTracked {
-                band_changed: false,
-            },
-        )
-        .unwrap();
-    outer
-        .advance(
-            crate::tracking::parameters::PhyParamTrackingCompletion::WifiTxPowerTracked {
-                enabled: true,
-                gain_updated: false,
-            },
-        )
-        .unwrap();
-
-    let mut state = crate::PhyState::new(crate::PhyConfig::production());
-    let mut child = outer.begin_calibration_tracking(&mut state).unwrap();
-    let mut port = RestoreOnlyCalibrationPort { calls: 0 };
-    assert_eq!(
-        run_ready(run_phy_calibration_tracking(&mut child, &mut port)),
-        Ok(())
-    );
-    assert_eq!(port.calls, 0);
-    assert!(matches!(
-        child.action(),
-        crate::tracking::calibration::PhyCalibrationTrackingAction::Complete(_)
-    ));
-    let completion = child.commit().unwrap();
-    outer.advance(completion).unwrap();
-    assert_eq!(
-        outer.action(),
-        crate::tracking::parameters::PhyParamTrackingAction::TemperatureRead
-    );
 }
 
 struct CriticalOnlyTrackingPort {

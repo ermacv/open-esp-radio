@@ -198,10 +198,7 @@ impl EngineTiming {
     }
 }
 
-use super::{
-    calibration::PhyCalibrationTrackingAction as Calibration,
-    parameters::PhyParamTrackingAction as Parameter,
-};
+use super::parameters::PhyParamTrackingAction as Parameter;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[repr(u8)]
@@ -245,18 +242,6 @@ pub const OPERATION_COUNT: usize = 21;
 const POLLED_COUNT: usize = 3;
 
 impl Operation {
-    /// Coarse phase boundaries independent of intrusive per-edge timing.
-    ///
-    /// Minimum searches and sampled inner/outer edges belong exclusively to
-    /// the explicit RX-step profile. Even a start/terminal timestamp pair per
-    /// minimum materially perturbs the calibration path it is meant to time.
-    pub(crate) const fn is_rx_gain_region(self) -> bool {
-        matches!(
-            self,
-            Self::RxGainDcPhase | Self::RxGainPublishPhase | Self::RxGainControlPhase
-        )
-    }
-
     const fn poll_index(self) -> Option<usize> {
         match self {
             Self::Dcode => Some(0),
@@ -277,72 +262,6 @@ impl Operation {
                 return None;
             }
         })
-    }
-
-    pub(crate) fn calibration(action: Calibration) -> Option<Self> {
-        Some(match action {
-            Calibration::ClearPbus => Self::PbusClear,
-            Calibration::CalibrateDcode => Self::Dcode,
-            Calibration::RecalibrateRxGain => Self::RxGain,
-            Calibration::RestoreChipChannel { .. } => Self::ChannelRestore,
-            Calibration::ForceTxRxOff { .. } => Self::ForceTxRx,
-            Calibration::CalibrateTxDcPwdet => Self::TxDcPwdet,
-            Calibration::PublishWifiTxGain { .. } => Self::TxGainPublication,
-            Calibration::AwaitSoftwareFrequencySettle => Self::FrequencySettle,
-            Calibration::SetHardwareFrequencyControl { .. }
-            | Calibration::SetForcedDigitalGain { .. }
-            | Calibration::ConfigureBasebandChannel { .. }
-            | Calibration::DisableWifiBaseband
-            | Calibration::EnableMacBaseband
-            | Calibration::RestoreTxGainCompensation
-            | Calibration::SetGrantProtect { .. }
-            | Calibration::Complete(_)
-            | Calibration::Failed(_) => return None,
-        })
-    }
-}
-
-/// The RF-hold interval edge a calibration action opens or closes: the
-/// grant-protect request held around `branch`, or the Wi-Fi baseband held
-/// off. A terminal transition (no branch) programs no request.
-pub(crate) const fn calibration_hold_edge(
-    action: Calibration,
-    branch: Option<super::calibration::PhyCalibrationTrackingBranch>,
-) -> Option<(Operation, Event)> {
-    use super::calibration::PhyCalibrationTrackingBranch as Branch;
-    match action {
-        Calibration::SetGrantProtect { enabled } => {
-            let operation = match branch {
-                Some(Branch::Common) => Operation::GrantProtectCommon,
-                Some(Branch::Transmit) => Operation::GrantProtectTransmit,
-                None => return None,
-            };
-            Some((operation, grant_protect_edge(enabled)))
-        }
-        Calibration::DisableWifiBaseband => Some((Operation::WifiBasebandOff, Event::Started)),
-        Calibration::EnableMacBaseband => Some((Operation::WifiBasebandOff, Event::Completed)),
-        _ => None,
-    }
-}
-
-/// The grant-protect edge of an RFPLL thermal correction action.
-pub(crate) const fn rfpll_hold_edge(
-    action: super::rfpll::thermal::Action,
-) -> Option<(Operation, Event)> {
-    match action {
-        super::rfpll::thermal::Action::SetGrantProtect { enabled } => {
-            Some((Operation::GrantProtectRfpll, grant_protect_edge(enabled)))
-        }
-        _ => None,
-    }
-}
-
-/// Setting the request opens its interval; releasing it closes it.
-const fn grant_protect_edge(enabled: bool) -> Event {
-    if enabled {
-        Event::Started
-    } else {
-        Event::Completed
     }
 }
 

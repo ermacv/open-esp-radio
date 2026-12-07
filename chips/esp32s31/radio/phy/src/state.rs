@@ -17,7 +17,7 @@ use crate::{
     rx::gain_calibration::{PhyRxGainDcParameters, PhyRxGainTables},
     rx::iq::PhyRxIqInitParameters,
     rx::saturation::PhyRxSaturation,
-    tracking::calibration::{PhyCalibrationTrackingOutcome, PhyCalibrationTrackingParameters},
+    tracking::calibration::PhyCalibrationTrackingParameters,
     tracking::i2c::{
         PhyWifiI2cTrackingBand, PhyWifiI2cTrackingOutcome, PhyWifiI2cTrackingParameters,
     },
@@ -435,7 +435,7 @@ impl PhyState {
         self.wifi.rx_gain_tables
     }
 
-    /// RX gain's place, lent to the registration's RX gain, with the
+    /// RX gain's place, lent to the registration's and the tracking's RX gain, with the
     /// record its waits write.
     pub(crate) const fn rx_gain_tables_and_record(
         &mut self,
@@ -447,13 +447,6 @@ impl PhyState {
         PhyRxGainDcParameters {
             rx_saturation: self.wifi.rx_saturation,
         }
-    }
-
-    /// Publish a calibration's whole new tables: one assignment, after
-    /// its `Ok`. A confirmed result is not replaced until the new one is
-    /// whole.
-    pub(crate) fn publish_rx_gain_tables(&mut self, tables: &PhyRxGainTables) {
-        self.wifi.rx_gain_tables = *tables;
     }
 
     pub const fn rx_gain_init_parameters(&self) -> PhyRxGainInitParameters {
@@ -544,57 +537,20 @@ impl PhyState {
         }
     }
 
-    /// Commit only references whose complete calibration branch reached its
-    /// terminal restore edge.
-    pub(crate) fn apply_calibration_tracking_outcome(
-        &mut self,
-        outcome: PhyCalibrationTrackingOutcome,
-    ) {
-        let common = match (
-            outcome.common_updated,
-            outcome.dcode,
-            outcome.rx_gain,
-            outcome.channel,
-        ) {
-            (true, Some(dcode), Some(rx_gain), Some(channel)) => {
-                // The channel child refreshes the temperature before the
-                // vendor stores the common tracking reference.
-                if channel.temperature != outcome.common_reference_temperature {
-                    return;
-                }
-                Some((dcode, rx_gain, channel))
-            }
-            (false, None, None, None) => None,
-            // A terminal common branch publishes all three values atomically.
-            // Reject structurally inconsistent caller-created outcomes.
-            _ => return,
-        };
-        // Validate the complete requested TX set before publishing any result.
-        if outcome.wifi_tx_dc_pwdet.is_some() != outcome.transmit_updated {
-            return;
-        }
+    /// The calibration tracking's common branch ended in success: its
+    /// reference is the temperature now, which its channel read.
+    pub(crate) const fn commit_common_reference(&mut self) {
+        self.common
+            .references
+            .commit_common(self.common.temperature);
+    }
 
-        if let Some((dcode, rx_gain, channel)) = common {
-            self.apply_dcode_outcome(dcode);
-            // The RX gain wrote fresh tables; the vendor's own commit of
-            // the common reference at them is overwritten below by the
-            // branch's, so only that one is written. Its outcome is the
-            // tables' DC quality, which nothing here reads.
-            let _ = rx_gain;
-            // The channel's program wrote the temperature it read.
-            self.apply_tuned(channel.tuned);
-            self.common
-                .references
-                .commit_common(outcome.common_reference_temperature);
-        }
-        if let Some(result) = outcome.wifi_tx_dc_pwdet {
-            self.apply_tx_dc_pwdet_outcome(result);
-        }
-        if outcome.transmit_updated {
-            self.common
-                .references
-                .commit_transmit(outcome.transmit_reference_temperature);
-        }
+    /// The calibration tracking's transmit branch ended in success: its
+    /// reference is the temperature now.
+    pub(crate) const fn commit_transmit_reference(&mut self) {
+        self.common
+            .references
+            .commit_transmit(self.common.temperature);
     }
 
     /// Project the semantic state consumed by periodic TX-power tracking.

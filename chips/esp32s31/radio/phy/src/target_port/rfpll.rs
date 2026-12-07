@@ -26,7 +26,6 @@ pub(super) fn envelope<D: PhyShortDelay, K: oer_portable_settle::SettleCounter +
     child: &mut rfpll::thermal::Transition,
     registers: &mut impl SharedPhyAccess,
     grant: &mut impl super::PhyGrantProtectPort,
-    observer: &mut impl super::PhyTargetObserver,
 ) -> Result<(), PhyTargetPortError> {
     use oer_chips_esp32s31_hal::radio::phy::frequency;
     use rfpll::thermal::{Action, Completion};
@@ -61,9 +60,6 @@ pub(super) fn envelope<D: PhyShortDelay, K: oer_portable_settle::SettleCounter +
                 Completion::HardwareControlRestored
             }
         };
-        if let Some((operation, event)) = crate::tracking::observation::rfpll_hold_edge(action) {
-            observer.tracking_operation(operation, event);
-        }
         child
             .advance(completion)
             .map_err(|_| PhyTargetPortError::UnexpectedBinding)?;

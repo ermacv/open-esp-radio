@@ -3,7 +3,6 @@
 //! Only the crate's target ports and validation probes drive these graphs;
 //! protocol code reaches them through the registered owners.
 
-use crate::tracking::observation::{Event, Operation};
 use core::future::Future;
 
 use crate::calibration::registration::{
@@ -11,7 +10,6 @@ use crate::calibration::registration::{
     PhyRegisterLocalStep, PhyRegisterOutcome, PhyRegisterTransition, PhyRegisterTransitionError,
 };
 
-use crate::tracking::calibration::CALIBRATION_TRACKING_ACTION_LIMIT;
 const PARAM_TRACKING_PARENT_EDGE_LIMIT: u8 = 16;
 
 /// Async completion boundary for one identity-bound PHY hardware operation.
@@ -50,34 +48,9 @@ pub trait PhyRegisterPort {
     ) -> impl Future<Output = Result<PhyRegisterCompletion, Self::Error>> + 'a;
 }
 
-/// Async completion boundary for one complete periodic-calibration child.
-///
-/// The port receives the retained live-state owner rather than a forgeable
-/// action/completion pair. Opaque child proofs can therefore be produced only
-/// by driving the selected typed child to its terminal edge.
-pub trait PhyCalibrationTrackingPort {
-    type Error;
-
-    fn observe(&mut self, _operation: Operation, _event: Event) {}
-
-    fn complete<'port, 'state>(
-        &'port mut self,
-        transition: &'port mut crate::tracking::parameters::PhyParamTrackingCalibrationTransition<
-            'state,
-        >,
-    ) -> impl Future<
-        Output = Result<
-            crate::tracking::calibration::PhyCalibrationTrackingCompletion,
-            Self::Error,
-        >,
-    > + 'port;
-}
-
 /// Async completion boundary for one complete outer periodic-tracking child.
 pub trait PhyParamTrackingPort {
     type Error;
-
-    fn observe(&mut self, _operation: Operation, _event: Event) {}
 
     fn complete<'port>(
         &'port mut self,
@@ -112,15 +85,6 @@ pub enum PhyRegisterRunError<E> {
     Port(E),
     Transition(PhyRegisterTransitionError),
     Radio(PhyRegisterFailure),
-}
-
-/// Failure while driving the bounded parent of `phy_cal_param_track`.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum PhyCalibrationTrackingRunError<E> {
-    Port(E),
-    Transition(crate::tracking::calibration::PhyCalibrationTrackingTransitionError),
-    Radio(crate::tracking::calibration::PhyCalibrationTrackingFailure),
-    ParentEdgeLimit,
 }
 
 /// Failure while driving one complete `phy_param_track_tot` request.
@@ -184,69 +148,6 @@ pub async fn run_phy_register<P: PhyRegisterPort>(
     }
 }
 
-pin_project_lite::pin_project! {
-    struct CalibrationParent<F> { #[pin] inner: F }
-}
-impl<F: Future> Future for CalibrationParent<F> {
-    type Output = F::Output;
-    #[inline(never)]
-    fn poll(
-        self: core::pin::Pin<&mut Self>,
-        cx: &mut core::task::Context<'_>,
-    ) -> core::task::Poll<Self::Output> {
-        self.project().inner.poll(cx)
-    }
-}
-/// Drive one complete periodic calibration parent through identity-bound
-/// children without exposing its live [`crate::PhyState`] owner.
-///
-/// Terminal success leaves `transition` ready for its consuming `commit`.
-/// Every error leaves the exact transition and state borrow with the caller;
-/// the surrounding PHY-client owner must then enter its fail-stop state.
-pub fn run_phy_calibration_tracking<'a, P: PhyCalibrationTrackingPort>(
-    transition: &'a mut crate::tracking::parameters::PhyParamTrackingCalibrationTransition<'_>,
-    port: &'a mut P,
-) -> impl Future<Output = Result<(), PhyCalibrationTrackingRunError<P::Error>>> + 'a {
-    CalibrationParent {
-        inner: async move {
-            for _ in 0..CALIBRATION_TRACKING_ACTION_LIMIT {
-                match transition.action() {
-                    crate::tracking::calibration::PhyCalibrationTrackingAction::Complete(_) => {
-                        return Ok(());
-                    }
-                    crate::tracking::calibration::PhyCalibrationTrackingAction::Failed(failure) => {
-                        return Err(PhyCalibrationTrackingRunError::Radio(failure));
-                    }
-                    action => {
-                        let operation = Operation::calibration(action);
-                        if let Some(operation) = operation {
-                            port.observe(operation, Event::Started);
-                        }
-                        let result = match port.complete(transition).await {
-                            Ok(completion) => transition
-                                .advance(completion)
-                                .map_err(PhyCalibrationTrackingRunError::Transition),
-                            Err(error) => Err(PhyCalibrationTrackingRunError::Port(error)),
-                        };
-                        if let Some(operation) = operation {
-                            port.observe(
-                                operation,
-                                if result.is_ok() {
-                                    Event::Completed
-                                } else {
-                                    Event::Failed
-                                },
-                            );
-                        }
-                        result?;
-                    }
-                }
-            }
-            Err(PhyCalibrationTrackingRunError::ParentEdgeLimit)
-        },
-    }
-}
-
 /// Drive every selected child of one unique pending PHY-client request.
 ///
 /// `EnterCritical`/`ExitCritical` are ownership boundaries rather than CPU
@@ -262,41 +163,21 @@ pub async fn run_phy_param_tracking<P: PhyParamTrackingPort>(
     port: &mut P,
 ) -> Result<crate::tracking::parameters::PhyParamTrackingOutcome, PhyParamTrackingRunError<P::Error>>
 {
-    port.observe(Operation::Tracking, Event::Started);
     for _ in 0..PARAM_TRACKING_PARENT_EDGE_LIMIT {
         match pending.action() {
             crate::tracking::parameters::PhyParamTrackingAction::Complete(outcome) => {
-                port.observe(Operation::Tracking, Event::Completed);
                 return Ok(outcome);
             }
-            action => {
-                let operation = Operation::parameter(action);
-                if let Some(operation) = operation {
-                    port.observe(operation, Event::Started);
-                }
-                let result = match port.complete(pending, state).await {
-                    Ok(completion) => pending
-                        .advance(completion)
-                        .map_err(PhyParamTrackingRunError::Transition),
-                    Err(error) => Err(PhyParamTrackingRunError::Port(error)),
-                };
-                if let Some(operation) = operation {
-                    port.observe(
-                        operation,
-                        if result.is_ok() {
-                            Event::Completed
-                        } else {
-                            Event::Failed
-                        },
-                    );
-                }
-                if let Err(error) = result {
-                    port.observe(Operation::Tracking, Event::Failed);
-                    return Err(error);
-                }
+            _ => {
+                let completion = port
+                    .complete(pending, state)
+                    .await
+                    .map_err(PhyParamTrackingRunError::Port)?;
+                pending
+                    .advance(completion)
+                    .map_err(PhyParamTrackingRunError::Transition)?;
             }
         }
     }
-    port.observe(Operation::Tracking, Event::Failed);
     Err(PhyParamTrackingRunError::ParentEdgeLimit)
 }
