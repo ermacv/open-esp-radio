@@ -179,7 +179,7 @@ pub fn configure(
         parent,
         command,
         compiler.root,
-        &compiler.root.join("target/fw/large-values-driver"),
+        &compiler.root.join("target/fw/compiler-facts-driver"),
         compiler.rust_target,
         compiler.max_move_bytes,
     )?;

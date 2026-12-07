@@ -14,7 +14,7 @@ use serde_json::Value;
 
 use crate::{Result, build_log::BuildLog};
 
-const BINARY: &str = "oer-tools-image-large-values";
+const BINARY: &str = "oer-tools-image-compiler-facts";
 const SUFFIX: &str = ".large-values.json";
 
 /// Which file of the host a path names: two paths with one identity are
