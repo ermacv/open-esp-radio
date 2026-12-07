@@ -55,8 +55,9 @@ standard and are not passed.
 - `core` and the compiler's builtins are the toolchain's, compiled for the
   target alone. Every name of the set changes instructions and none the
   ABI, so they link with code compiled for the set.
-- The pinned compiler warns that these names are "unknown and unstable"
-  features, once for each crate it compiles; the warning stops nothing.
+- The pinned compiler warns that `zcmp` and `zcmt` are "unknown and
+  unstable" features, once for each crate it compiles; the warning stops
+  nothing.
 - Zcmt's `cm.jt` and `cm.jalt` come from no compiler: they are a linker
   relaxation that no linker of ours performs, and a program that holds
   them must set the CSR `jvt` before the first. The decoder names their
