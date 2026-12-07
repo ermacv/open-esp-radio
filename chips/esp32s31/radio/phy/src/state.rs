@@ -79,22 +79,55 @@ pub struct PhyConfig {
 
 impl PhyConfig {
     /// Initial source-owned S31 configuration before board policy clamps TX.
+    ///
+    /// SOURCE: each value is the initial `.data` byte of `phy_param` in the
+    /// pinned libphy's `phy_init.o` at the offset its vendor reader loads,
+    /// and holds unchanged in the 22 vendor calibration blobs of tasks/601
+    /// (`oer-notes/research/620-step2-2026-12-07.md`), unless its line says
+    /// otherwise.
     pub const fn esp32s31_default() -> Self {
         Self {
+            // SOURCE: `phy_param[2]`, read by `phy_rx_table_init` and
+            // `phy_wr_rx_gain_mem_new`.
             pbus_rx_path: 0xbf,
+            // SOURCE: `phy_param[3]`, read by `phy_tx_pwctrl_init_cal_new`'s
+            // Bluetooth branch.
             tone_selector: 0x20,
+            // SOURCE: `phy_param[18]`, by its position among the TX paths
+            // (no direct load in the field map; a pointer argument).
             tx_power_path: 0x1f,
+            // SOURCE: `phy_param[19]`, read by `phy_bt_tx_pwctrl_init`.
             bluetooth_power_path: 0x16,
+            // SOURCE: `phy_param[20]`, read by `phy_bt_tx_pwctrl_init`,
+            // `phy_bt_txdc_cal_new` and `phy_txdc_cal_pwdet_init`.
             bluetooth_tx_path: 1,
-            power_offset: 0x160,
+            // SOURCE: `phy_param[14..15]` (u16, 0x168), read by
+            // `phy_tx_pwctrl_init_cal_new` (+0xba, passed to ROM
+            // `phy_rfcal_pwrctrl`) and `phy_tx_cap_init`; no libphy store
+            // writes it, and all 22 blobs of tasks/601 hold 360.
+            power_offset: 0x168,
+            // SOURCE: `phy_param[24]`, read by `phy_tx_pwctrl_init_cal_new`
+            // (+0xb0) and `phy_txiq_cal_init`; the calibration stores the
+            // result over it (35..38 in the blobs).
             initial_calibration_attenuation: 0x50,
+            // Not established by tasks/620 step 2: no vendor offset traced.
             bluetooth_tx_gain_attenuation: 0,
+            // SOURCE: `phy_param[7]`, read by `phy_wifi_set_tx_gain_new`.
             initial_wifi_tx_gain_base: 0,
+            // SOURCE: `phy_param[8]`, read by `phy_bt_get_tx_tab_new`.
             initial_bluetooth_tx_gain_base: 0,
+            // SOURCE: `phy_param[6]`, read by `phy_chan14_mic_cfg_new` and
+            // stored by `phy_set_most_tpw`.
             target_power_maximum: 0x54,
+            // The per-rate targets are the init data's profile, not a
+            // `phy_param` default: `production` sets them.
             target_power: [0; PHY_TX_TARGET_POWER_COUNT],
+            // SOURCE: `phy_param[43]`, read by `phy_tx_pwctrl_init_cal_new`
+            // (+0x24: the point's target is 56 minus it).
             target_adjustment: 0,
+            // `phy_chan14_mic_cfg_new`'s argument, not a `phy_param` cell.
             channel_14_mic_enabled: false,
+            // Not established by tasks/620 step 2: no vendor offset traced.
             tx_gain_skip_publication: false,
         }
     }
