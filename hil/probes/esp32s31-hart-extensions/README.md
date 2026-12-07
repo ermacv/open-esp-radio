@@ -41,7 +41,6 @@ word; the host reads its interrupt bit and its exception code.
 | `zcmp-push-order` | `cm.push {ra, s0-s2}, -16`, the four words read at `sp + 0, 4, 8, 12`, then `cm.pop` |
 | `zcmp-popret`, `zcmp-popretz` | a callee's `cm.popret {ra, s0}, 16`; `cm.popretz` over `a0` = `0x1234` |
 | `zcmp-mva01s`, `zcmp-mvsa01` | `cm.mva01s s0, s1`; `cm.mvsa01 s0, s1` |
-| `zcmt-jt-jalt` | `jvt` read, set to the probe's table, `cm.jt 0`, `cm.jalt 32`, `jvt` restored |
 | `zifencei-fence.i` | `fence.i` |
 | `control-take` | `FROM_CPU1` raised, `MIE` set for two instructions: the interrupt ends the case |
 | `zcmp-push-masked` | the line raised, `MIE` = 0, `cm.push {ra, s0}, -16`, `mstatus` read, `cm.pop` |
@@ -52,9 +51,8 @@ cm.push may re-enable interrupts even when global interrupts are disabled"
 lowered before `MIE` returns, so its table entry's handler is never
 entered.
 
-The Zcmt case's jump table lies in `.rodata` (`.rodata.ext_jvt`), read by
-`cm.jt`/`cm.jalt` as data; the psABI places a linker-made table in an
-executable section.
+The probe executes no Zcmt table jump (`cm.jt`, `cm.jalt`): the image
+pipeline refuses an image that holds one.
 
 ```console
 cargo hil run hart-extensions --board <board>

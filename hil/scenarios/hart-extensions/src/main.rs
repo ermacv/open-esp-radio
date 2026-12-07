@@ -21,8 +21,8 @@
 use std::time::Duration;
 
 use oer_hil_services_hart_extensions::{
-    CALLEE_A0, Case as Instruction, End, JALT_MARK, JT_MARK, LBU_WORD, MSTATUS_MIE, RA_MARK, Ran,
-    Record, Request, RunCase, S0_MARK, S1_MARK, S2_MARK,
+    CALLEE_A0, Case as Instruction, End, LBU_WORD, MSTATUS_MIE, RA_MARK, Ran, Record, Request,
+    RunCase, S0_MARK, S1_MARK, S2_MARK,
 };
 use oer_protocols_hil_protocol::Service as _;
 use oer_tools_hil_harness::{Case, Cx, Failure, Scenario};
@@ -69,7 +69,6 @@ cases! {
     popretz: "zcmp-popretz" => Instruction::PopRetZ;
     mva01s: "zcmp-mva01s" => Instruction::MoveToArguments;
     mvsa01: "zcmp-mvsa01" => Instruction::MoveToSaved;
-    zcmt: "zcmt-jt-jalt" => Instruction::TableJump;
     fence_i: "zifencei-fence.i" => Instruction::FenceI;
     control: "control-take" => Instruction::Control;
     push_masked: "zcmp-push-masked" => Instruction::PushMasked;
@@ -108,7 +107,7 @@ fn verdict(instruction: Instruction, record: &Record) -> Verdict {
         End::Returned => false,
     };
     let value = record.value;
-    let [w0, w1, w2, w3] = record.words;
+    let [w0, w1, ..] = record.words;
     let expected = match instruction {
         // An interrupt ends only the control: in any other case `MIE` was
         // set where the case holds it clear.
@@ -126,7 +125,6 @@ fn verdict(instruction: Instruction, record: &Record) -> Verdict {
         Instruction::PopRet => value == CALLEE_A0 && w0 == S0_MARK,
         Instruction::PopRetZ => value == 0 && w0 == S0_MARK,
         Instruction::MoveToArguments | Instruction::MoveToSaved => w0 == S0_MARK && w1 == S1_MARK,
-        Instruction::TableJump => w0 == JT_MARK && w1 == JALT_MARK && w2 == w3,
         Instruction::FenceI => value == 1,
         Instruction::PushMasked => value & MSTATUS_MIE == 0 && record.interrupts == 0 && w0 == 1,
     };

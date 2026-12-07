@@ -8,8 +8,8 @@
 //! there. The case runs its instruction; `ext_leave` puts back the three
 //! CSRs and the saved registers and returns the value in `a0` and 0 in
 //! `a1`. An exception records `mcause`, `mepc` and `mtval`, resumes at
-//! `ext_recover`, which takes `sp` back from `EXT_AREA` (and `jvt` when the
-//! Zcmt case had changed it), and returns 0 and 1. An interrupt is counted
+//! `ext_recover`, which takes `sp` back from `EXT_AREA`, and returns 0 and
+//! 1. An interrupt is counted
 //! and ends the case as an exception does, `mstatus.MPIE` cleared so that
 //! `ext_recover` runs with `MIE` clear and the line does not enter again.
 //!
@@ -21,25 +21,23 @@
 //!
 //! `EXT_AREA` words: 0 the case's `sp`, 4 `mstatus` at `ext_mask`, 8
 //! `mtvec`, 12 `mtvt`, 16 `mscratch`, 20 the handler's `t1`, 24 `mcause`,
-//! 28 `mepc`, 32 `mtval`, 36 interrupts taken, 40 whether `jvt` was
-//! changed, 44 `jvt` before the change.
+//! 28 `mepc`, 32 `mtval`, 36 interrupts taken.
 //!
 //! Only hart 1 runs the cases: `EXT_AREA` and the CSRs are its own.
 
 use oer_hil_services_hart_extensions::{
-    CALLEE_A0, Case, End, JALT_MARK, JT_MARK, LBU_WORD, MSTATUS_MIE, RA_MARK, Record, S0_MARK,
-    S1_MARK, S2_MARK,
+    CALLEE_A0, Case, End, LBU_WORD, MSTATUS_MIE, RA_MARK, Record, S0_MARK, S1_MARK, S2_MARK,
 };
 
 core::arch::global_asm!(
     r#"
     .option push
-    .option arch, +zba, +zbb, +zbs, +zcb, +zcmp, +zcmt
+    .option arch, +zba, +zbb, +zbs, +zcb, +zcmp
 
     .pushsection .bss.ext_area, "aw", @nobits
     .balign 4
 ext_area:
-    .space 48
+    .space 40
     .popsection
 
     .pushsection .rodata.ext_lbu, "a", @progbits
@@ -55,18 +53,6 @@ ext_vectors:
     .rept {vector_words}
     .word ext_trap
     .endr
-    .popsection
-
-    // Zc 1.0.4, Zcmt: `jvt.base` is 64-byte aligned; entries 0–31 serve
-    // `cm.jt`, 32–255 `cm.jalt`.
-    .pushsection .rodata.ext_jvt, "a", @progbits
-    .balign 64
-ext_jvt_table:
-    .word ext_jt_target
-    .rept 31
-    .word 0
-    .endr
-    .word ext_jalt_target
     .popsection
 
     .section .text.ext_trap, "ax", @progbits
@@ -109,7 +95,6 @@ ext_enter:
     sw zero, 28(t0)
     sw zero, 32(t0)
     sw zero, 36(t0)
-    sw zero, 40(t0)
     csrw mscratch, t0
     la t1, ext_vectors
     csrw {mtvt}, t1
@@ -123,11 +108,6 @@ ext_enter:
 ext_recover:
     la t0, ext_area
     lw sp, 0(t0)
-    lw t1, 40(t0)
-    beqz t1, 1f
-    lw t1, 44(t0)
-    csrw jvt, t1
-1:
     li a0, 0
     li a1, 1
 ext_leave:
@@ -275,31 +255,6 @@ ext_leave:
     sw s1, 4(t6)
     END ext_case_mvsa01
 
-    // `jvt` is read first: without Zcmt that read is the illegal
-    // instruction and nothing has changed.
-    CASE ext_case_zcmt
-    csrr t5, jvt
-    sw t5, 12(t6)
-    la t0, ext_area
-    sw t5, 44(t0)
-    li t1, 1
-    sw t1, 40(t0)
-    la t1, ext_jvt_table
-    csrw jvt, t1
-    li a0, 0
-    li a1, 0
-    cm.jt 0
-ext_after_jt:
-    cm.jalt 32
-    csrw jvt, t5
-    la t0, ext_area
-    sw zero, 40(t0)
-    csrr t1, jvt
-    sw a0, 0(t6)
-    sw a1, 4(t6)
-    sw t1, 8(t6)
-    END ext_case_zcmt
-
     CASE ext_case_fence_i
     fence.i
     li a0, 1
@@ -334,14 +289,6 @@ ext_popretz_callee:
     li s0, 0x77
     li a0, {callee_a0}
     cm.popretz {{ra, s0}}, 16
-
-ext_jt_target:
-    li a0, {jt}
-    j ext_after_jt
-
-ext_jalt_target:
-    li a1, {jalt}
-    ret
 
     .section .text.ext_mask, "ax", @progbits
     .balign 4
@@ -387,8 +334,6 @@ ext_record:
     ra = const RA_MARK,
     callee_a0 = const CALLEE_A0,
     lbu_word = const LBU_WORD,
-    jt = const JT_MARK,
-    jalt = const JALT_MARK,
     mie = const MIE,
     mpie = const MPIE,
     mtvt = const oer_portable_riscv::clic::MTVT,
@@ -417,7 +362,6 @@ unsafe extern "C" {
     fn ext_case_popretz(out: *mut [u32; 4]) -> u64;
     fn ext_case_mva01s(out: *mut [u32; 4]) -> u64;
     fn ext_case_mvsa01(out: *mut [u32; 4]) -> u64;
-    fn ext_case_zcmt(out: *mut [u32; 4]) -> u64;
     fn ext_case_fence_i(out: *mut [u32; 4]) -> u64;
     fn ext_case_control(out: *mut [u32; 4]) -> u64;
     fn ext_case_push_masked(out: *mut [u32; 4]) -> u64;
@@ -468,9 +412,6 @@ unsafe fn call(case: Case, out: &mut [u32; 4]) -> u64 {
         // SAFETY: `call`'s contract keeps `MIE` clear; `out` is four words
         // of its own.
         Case::MoveToSaved => unsafe { ext_case_mvsa01(out) },
-        // SAFETY: `call`'s contract keeps `MIE` clear; `out` is four words
-        // of its own.
-        Case::TableJump => unsafe { ext_case_zcmt(out) },
         // SAFETY: `call`'s contract keeps `MIE` clear; `out` is four words
         // of its own.
         Case::FenceI => unsafe { ext_case_fence_i(out) },

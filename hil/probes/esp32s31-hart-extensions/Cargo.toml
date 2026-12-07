@@ -6,7 +6,7 @@ rust-version.workspace = true
 license = "Apache-2.0"
 repository.workspace = true
 publish.workspace = true
-description = "Which ISA extensions of the chip facts the S31's hart 1 executes: Zba, Zbb, Zbs, Zcb, every Zcmp form, Zcmt's table jumps and Zifencei, each under the probe's own trap handler, run as the host asks over HIL"
+description = "Which ISA extensions of the chip facts the S31's hart 1 executes: Zba, Zbb, Zbs, Zcb, every Zcmp form and Zifencei, each under the probe's own trap handler, run as the host asks over HIL"
 build = "build.rs"
 
 [dependencies]
@@ -43,8 +43,6 @@ console = "hil"
 critical-section-hart = "boot"
 # Hart 1 starts during boot and runs every case; it runs no executor.
 harts = ["boot", 1]
-# The cases' assembly holds Zcmt table jumps, which the stack sweep does not
-# decode: the image does not declare its task stack proven.
 
 [package.metadata.open-radio.panic-budget]
 # Reachable panic sites by layer (the image check's `*-panics.txt`): each a

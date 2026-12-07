@@ -26,7 +26,7 @@ fn trapped(cause: u32) -> Record {
     }
 }
 
-const ALL: [Instruction; 15] = [
+const ALL: [Instruction; 14] = [
     Instruction::Misa,
     Instruction::Zba,
     Instruction::Zbb,
@@ -38,7 +38,6 @@ const ALL: [Instruction; 15] = [
     Instruction::PopRetZ,
     Instruction::MoveToArguments,
     Instruction::MoveToSaved,
-    Instruction::TableJump,
     Instruction::FenceI,
     Instruction::Control,
     Instruction::PushMasked,
@@ -122,7 +121,7 @@ fn a_returning_pop_returns_with_s0_restored_and_popretz_clears_a0() {
 }
 
 #[test]
-fn the_moves_and_the_table_jumps_leave_their_marks() {
+fn the_moves_leave_their_marks() {
     let pair = [S0_MARK, S1_MARK, 0, 0];
     assert_eq!(
         verdict(Instruction::MoveToArguments, &returned(0, pair)),
@@ -137,17 +136,6 @@ fn the_moves_and_the_table_jumps_leave_their_marks() {
             Instruction::MoveToSaved,
             &returned(0, [S1_MARK, S0_MARK, 0, 0])
         ),
-        Verdict::Unexpected
-    );
-    let jumps = [JT_MARK, JALT_MARK, 0x40, 0x40];
-    assert_eq!(
-        verdict(Instruction::TableJump, &returned(0, jumps)),
-        Verdict::Expected
-    );
-    // `jvt` not restored.
-    let kept = [JT_MARK, JALT_MARK, 0x4000_0040, 0];
-    assert_eq!(
-        verdict(Instruction::TableJump, &returned(0, kept)),
         Verdict::Unexpected
     );
 }

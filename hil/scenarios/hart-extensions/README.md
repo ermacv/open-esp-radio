@@ -21,7 +21,6 @@ case. An interrupt ends only `control-take` as expected.
 | `zcmp-popret` | the callee's `a0` and the caller's `s0` |
 | `zcmp-popretz` | `a0` = 0 and the caller's `s0` |
 | `zcmp-mva01s`, `zcmp-mvsa01` | the pair moved |
-| `zcmt-jt-jalt` | both targets ran; `jvt` read back equal to its value before |
 | `zifencei-fence.i` | executed |
 | `control-take` | ended by an interrupt, one taken |
 | `zcmp-push-masked` | returned, `MIE` still 0 after the push, no interrupt, the line still raised |

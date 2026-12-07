@@ -34,10 +34,6 @@ pub const RA_MARK: u32 = 0x5a00_0001;
 pub const CALLEE_A0: u32 = 0x1234;
 /// The word whose byte 1 `c.lbu` reads.
 pub const LBU_WORD: u32 = 0x1122_3344;
-/// What the `cm.jt` target writes.
-pub const JT_MARK: u32 = 0x6a;
-/// What the `cm.jalt` target writes.
-pub const JALT_MARK: u32 = 0x6b;
 /// `mstatus.MIE` (privileged ISA, `mstatus`).
 pub const MSTATUS_MIE: u32 = 1 << 3;
 
@@ -83,10 +79,6 @@ pub enum Case {
     MoveToArguments,
     /// `cm.mvsa01 s0, s1`: words 0 and 1 are `s0` and `s1`.
     MoveToSaved,
-    /// Zcmt: `jvt` read, set to the probe's table, `cm.jt 0` and `cm.jalt
-    /// 32`, `jvt` restored: words 0 and 1 are the targets' marks, word 2
-    /// `jvt` read back after its restore, word 3 `jvt` before the case.
-    TableJump,
     /// Zifencei `fence.i`: the value is 1 past it.
     FenceI,
     /// The control of [`Self::PushMasked`]: a software line raised, `MIE`
