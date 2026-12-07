@@ -15,10 +15,8 @@ pub(crate) mod step;
 // through the crate's target ports and registered owners.
 mod run;
 
-pub(crate) use run::{
-    PhyParamTrackingPort, PhyRegisterPort, run_phy_param_tracking, run_phy_register,
-};
-pub use run::{PhyParamTrackingRunError, PhyRegisterRunError};
+pub use run::PhyRegisterRunError;
+pub(crate) use run::{PhyRegisterPort, run_phy_register};
 
 #[cfg(test)]
 pub(crate) mod test_clock;

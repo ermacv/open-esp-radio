@@ -2,7 +2,7 @@
 use super::Failure;
 use crate::tracking::{
     i2c::{PhyWifiI2cTrackingAction, PhyWifiI2cTrackingCompletion},
-    parameters::{PhyParamTrackingCompletion, PhyParamTrackingWifiI2cTransition},
+    parameters::PhyParamTrackingWifiI2cTransition,
 };
 
 /// Write the band's fields and commit it; a write that ran out is written
@@ -13,7 +13,7 @@ pub(crate) fn run_param_wifi_i2c<
     counter: &K,
     mut child: PhyParamTrackingWifiI2cTransition<'_>,
     registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,
-) -> Result<PhyParamTrackingCompletion, Failure> {
+) -> Result<bool, Failure> {
     // Two writes, then the commit; one turn more is the transition's error.
     for _ in 0..3 {
         match child.action() {

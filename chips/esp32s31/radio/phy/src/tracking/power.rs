@@ -163,10 +163,6 @@ impl PhyTxPowerTrackingTransition {
         }
     }
 
-    pub(crate) const fn request(&self) -> PhyTxPowerTrackingRequest {
-        self.request
-    }
-
     pub const fn action(self) -> PhyTxPowerTrackingAction {
         match self.step {
             PhyTxPowerTrackingStep::BbpllOn => PhyTxPowerTrackingAction::SetBbpllCalibration {

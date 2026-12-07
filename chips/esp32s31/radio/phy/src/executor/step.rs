@@ -165,7 +165,7 @@ trait Engine: Future<Output = Result<(), Failure>> {
         self: Pin<&mut Self>,
         result: Result<(), Failure>,
     ) -> (
-        Result<crate::tracking::parameters::PhyParamTrackingCompletion, Failure>,
+        Result<bool, Failure>,
         EngineTiming,
         crate::tracking::observation::GainTiming,
     );
@@ -181,7 +181,7 @@ impl<
         self: Pin<&mut Self>,
         result: Result<(), Failure>,
     ) -> (
-        Result<crate::tracking::parameters::PhyParamTrackingCompletion, Failure>,
+        Result<bool, Failure>,
         EngineTiming,
         crate::tracking::observation::GainTiming,
     ) {

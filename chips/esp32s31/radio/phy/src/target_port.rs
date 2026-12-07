@@ -15,12 +15,13 @@ use core::marker::PhantomData;
 mod baseband;
 pub mod calibration;
 pub(crate) mod channel;
+mod pass;
 pub mod rfpll;
 mod step;
 mod tracking;
 
 use crate::{
-    HARDWARE_EDGE_LIMIT, PhyParamTrackingRunError, PhyRegisterRunError,
+    HARDWARE_EDGE_LIMIT, PhyRegisterRunError,
     analog::i2c::{PhyRfInitPrefixAction, PhyRfInitPrefixCompletion},
     calibration::{
         bluetooth::{
@@ -34,18 +35,14 @@ use crate::{
         },
     },
     channel::{ChannelRequest, PhyChipChannelFailure, Tuned},
-    executor::{PhyParamTrackingPort, PhyRegisterPort, run_phy_param_tracking, run_phy_register},
+    executor::{PhyRegisterPort, run_phy_register},
     record::{PhyRecord, WaitSite},
     state::PhyState,
     target_executor::{
         PhyTargetPortError, complete_bluetooth_i2c, complete_final_i2c, read_i2c_direct,
         write_i2c_direct,
     },
-    tracking::parameters::PhyParamTrackingTransition,
-    tracking::parameters::{
-        PhyParamTrackingAction, PhyParamTrackingCompletion, PhyParamTrackingOutcome,
-        PhyParamTrackingRfpllTransition,
-    },
+    tracking::parameters::{PhyParamTrackingOutcome, PhyParamTrackingRfpllTransition},
 };
 
 mod owner;
@@ -250,35 +247,23 @@ pub struct TargetPhyRegisterPort<'a, P, R, D, T, O = NoopPhyTargetObserver> {
     short: PhantomData<D>,
 }
 
-/// Complete target port for one affine outer periodic-tracking request.
-pub struct TargetPhyParamTrackingPort<'a, 'l, D, T, O = NoopPhyTargetObserver> {
-    physical: &'a mut oer_chips_esp32s31_hal::radio::domain::PhyLoan<'l>,
-    observer: O,
-    timer: &'a T,
-    short: PhantomData<D>,
-}
-
+/// How a tracking pass failed: its child's error, the record keeping its
+/// site.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum TargetPhyParamTrackingError {
-    Run(PhyParamTrackingRunError<PhyParamTrackingPortError>),
-}
-
-/// How one child of a periodic parameter-tracking request failed.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum PhyParamTrackingPortError {
-    /// A step of the request itself or of one of its leaf children.
+    /// A child's hardware step, or the grant's request.
     Step(PhyTargetPortError),
-    /// The calibration tracking failed; the record keeps its site.
+    /// The calibration tracking.
     Calibration(crate::tracking::calibration::PhyCalibrationTrackingFailure),
 }
 
-impl From<PhyTargetPortError> for PhyParamTrackingPortError {
+impl From<PhyTargetPortError> for TargetPhyParamTrackingError {
     fn from(error: PhyTargetPortError) -> Self {
         Self::Step(error)
     }
 }
 
-impl oer_portable_diagnostics::DiagnosticPath for PhyParamTrackingPortError {
+impl oer_portable_diagnostics::DiagnosticPath for TargetPhyParamTrackingError {
     fn push_path(&self, path: &mut oer_portable_diagnostics::DiagPath) {
         match self {
             Self::Step(error) => {
@@ -287,17 +272,6 @@ impl oer_portable_diagnostics::DiagnosticPath for PhyParamTrackingPortError {
             }
             Self::Calibration(error) => {
                 path.name("Calibration");
-                oer_portable_diagnostics::DiagnosticPath::push_path(error, path);
-            }
-        }
-    }
-}
-
-impl oer_portable_diagnostics::DiagnosticPath for TargetPhyParamTrackingError {
-    fn push_path(&self, path: &mut oer_portable_diagnostics::DiagPath) {
-        match self {
-            Self::Run(error) => {
-                path.name("Run");
                 oer_portable_diagnostics::DiagnosticPath::push_path(error, path);
             }
         }
@@ -688,7 +662,7 @@ impl<
         registers: &'a mut (impl SharedPhyAccess + crate::executor::step::Registers),
         grant: &'a mut impl PhyGrantProtectPort,
         observer: &'a mut O,
-    ) -> Result<PhyParamTrackingCompletion, PhyTargetPortError> {
+    ) -> Result<bool, PhyTargetPortError> {
         let mut timing = crate::tracking::observation::EngineTiming::default();
         let sample_age_micros = O::OBSERVE_RFPLL_AGE
             .then(|| self.timer.now().as_micros())
@@ -730,7 +704,7 @@ impl<
             return Err(PhyTargetPortError::UnexpectedBinding);
         };
         let request = child.request();
-        let completion = child
+        let corrected = child
             .commit()
             .map_err(|_| PhyTargetPortError::UnexpectedBinding)?;
         observer.rfpll_completed(crate::tracking::rfpll::Observation {
@@ -741,7 +715,7 @@ impl<
         if O::OBSERVE_ENGINE_POLLS {
             observer.engine_completed(crate::tracking::observation::Operation::Rfpll, timing);
         }
-        Ok(completion)
+        Ok(corrected)
     }
 }
 
@@ -761,124 +735,6 @@ impl<'a, P, R, D, T, O> TargetPhyRegisterPort<'a, P, R, D, T, O> {
     /// Snapshot operation counts without releasing the radio borrow.
     pub const fn counters(&self) -> PhyTargetPortCounters {
         self.counters
-    }
-}
-
-impl<'a, 'l, D, T, O> TargetPhyParamTrackingPort<'a, 'l, D, T, O> {
-    pub fn new(
-        physical: &'a mut oer_chips_esp32s31_hal::radio::domain::PhyLoan<'l>,
-        timer: &'a T,
-        observer: O,
-    ) -> Self {
-        Self {
-            physical,
-            timer,
-            observer,
-            short: PhantomData,
-        }
-    }
-}
-
-impl<
-    D: PhyShortDelay,
-    T: Timer + oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally,
-    O: PhyTargetObserver,
-> PhyParamTrackingPort for TargetPhyParamTrackingPort<'_, '_, D, T, O>
-{
-    type Error = PhyParamTrackingPortError;
-
-    async fn complete<'port>(
-        &'port mut self,
-        pending: &'port mut PhyParamTrackingTransition,
-        state: &'port mut PhyState,
-    ) -> Result<PhyParamTrackingCompletion, Self::Error> {
-        let completion = match pending.action() {
-            PhyParamTrackingAction::EnterCritical => PhyParamTrackingCompletion::EnteredCritical,
-            PhyParamTrackingAction::ExitCritical => PhyParamTrackingCompletion::ExitedCritical,
-            PhyParamTrackingAction::RfpllCapTrack { .. } => {
-                let (registers, mut grant) = self.physical.hardware_and_grant();
-                TargetCompleter::<D, T>::new(self.timer)
-                    .run_param_rfpll(
-                        pending
-                            .begin_rfpll_cap_tracking(state)
-                            .map_err(|_| PhyTargetPortError::UnexpectedBinding)?,
-                        registers,
-                        &mut grant,
-                        &mut self.observer,
-                    )
-                    .await?
-            }
-            PhyParamTrackingAction::WifiTxPowerTrack { .. } => {
-                let operation =
-                    crate::tracking::observation::Operation::parameter(pending.action())
-                        .ok_or(PhyTargetPortError::UnexpectedBinding)?;
-                let (result, timing, gain) =
-                    crate::executor::step::power::run_param_tx_power::<D, _, _>(
-                        self.timer,
-                        pending
-                            .begin_tx_power_tracking(state)
-                            .map_err(|_| PhyTargetPortError::UnexpectedBinding)?,
-                        self.physical.hardware_mut(),
-                        O::OBSERVE_ENGINE_POLLS,
-                    )
-                    .await;
-                if O::OBSERVE_ENGINE_POLLS {
-                    self.observer.engine_completed(operation, timing);
-                    self.observer.power_gain_completed(operation, gain);
-                }
-                result.map_err(step::port_error)?
-            }
-            PhyParamTrackingAction::CalibrationTrack { .. } => {
-                let threshold = pending
-                    .calibration_tracking_threshold()
-                    .map_err(|_| PhyTargetPortError::UnexpectedBinding)?;
-                let (registers, mut grant) = self.physical.hardware_and_grant();
-                let progress = tracking::calibration::<D, _, _, _, _>(
-                    self.timer,
-                    registers,
-                    &mut grant,
-                    &mut self.observer,
-                    state,
-                    threshold,
-                )
-                .map_err(|stop| match stop {
-                    tracking::Stop::Failure(failure) => {
-                        PhyParamTrackingPortError::Calibration(failure)
-                    }
-                    tracking::Stop::Port(error) => PhyParamTrackingPortError::Step(error),
-                })?;
-                PhyParamTrackingCompletion::CalibrationTracked(
-                    crate::tracking::parameters::PhyParamTrackingCalibrationCompletion::new(
-                        progress,
-                    ),
-                )
-            }
-            PhyParamTrackingAction::WifiI2cTrack => {
-                crate::executor::step::wifi_i2c::run_param_wifi_i2c(
-                    self.timer,
-                    pending
-                        .begin_wifi_i2c_tracking(state)
-                        .map_err(|_| PhyTargetPortError::UnexpectedBinding)?,
-                    self.physical.hardware_mut(),
-                )
-                .map_err(step::port_error)?
-            }
-            PhyParamTrackingAction::TemperatureRead => {
-                let (completion, outcome) = step::temperature(
-                    self.timer,
-                    pending
-                        .begin_temperature_read(state)
-                        .map_err(|_| PhyTargetPortError::UnexpectedBinding)?,
-                    self.physical.hardware_mut(),
-                )?;
-                self.observer.temperature_completed(outcome);
-                completion
-            }
-            PhyParamTrackingAction::Complete(_) => {
-                return Err(PhyTargetPortError::UnexpectedBinding.into());
-            }
-        };
-        Ok(completion)
     }
 }
 

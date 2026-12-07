@@ -4,7 +4,7 @@ use crate::{
     state::PhyState,
     tracking::{
         observation::{EngineTiming, GainTiming},
-        parameters::{PhyParamTrackingCompletion, PhyParamTrackingTxPowerTransition},
+        parameters::PhyParamTrackingTxPowerTransition,
         power::{PhyTxPowerTrackingAction as Action, PhyTxPowerTrackingTransition},
     },
 };
@@ -14,11 +14,7 @@ pin_project_lite::pin_project! {
     struct Power<F> { #[pin] inner: F }
 }
 impl<F: super::Engine> core::future::Future for Power<F> {
-    type Output = (
-        Result<PhyParamTrackingCompletion, Failure>,
-        EngineTiming,
-        GainTiming,
-    );
+    type Output = (Result<bool, Failure>, EngineTiming, GainTiming);
     #[inline(never)]
     fn poll(
         self: core::pin::Pin<&mut Self>,
@@ -44,13 +40,7 @@ pub(crate) fn run_param_tx_power<
     child: PhyParamTrackingTxPowerTransition<'a>,
     registers: &'a mut R,
     measured: bool,
-) -> impl core::future::Future<
-    Output = (
-        Result<PhyParamTrackingCompletion, Failure>,
-        EngineTiming,
-        GainTiming,
-    ),
-> + 'a {
+) -> impl core::future::Future<Output = (Result<bool, Failure>, EngineTiming, GainTiming)> + 'a {
     Power {
         inner: super::driver::<D, _, _>(
             super::Input::Power { child, measured },
