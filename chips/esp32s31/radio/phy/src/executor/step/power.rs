@@ -4,7 +4,7 @@ use crate::{
     state::PhyState,
     tracking::{
         observation::{EngineTiming, GainTiming},
-        parameters::{PhyParamTrackingCompletion, PhyParamTrackingTxPowerTransition},
+        parameters::PhyParamTrackingTxPowerTransition,
         power::{PhyTxPowerTrackingAction as Action, PhyTxPowerTrackingTransition},
     },
 };
@@ -14,11 +14,7 @@ pin_project_lite::pin_project! {
     struct Power<F> { #[pin] inner: F }
 }
 impl<F: super::Engine> core::future::Future for Power<F> {
-    type Output = (
-        Result<PhyParamTrackingCompletion, Failure>,
-        EngineTiming,
-        GainTiming,
-    );
+    type Output = (Result<bool, Failure>, EngineTiming, GainTiming);
     #[inline(never)]
     fn poll(
         self: core::pin::Pin<&mut Self>,
@@ -44,13 +40,7 @@ pub(crate) fn run_param_tx_power<
     child: PhyParamTrackingTxPowerTransition<'a>,
     registers: &'a mut R,
     measured: bool,
-) -> impl core::future::Future<
-    Output = (
-        Result<PhyParamTrackingCompletion, Failure>,
-        EngineTiming,
-        GainTiming,
-    ),
-> + 'a {
+) -> impl core::future::Future<Output = (Result<bool, Failure>, EngineTiming, GainTiming)> + 'a {
     Power {
         inner: super::driver::<D, _, _>(
             super::Input::Power { child, measured },
@@ -118,8 +108,9 @@ pub(super) fn advance<
     C: oer_portable_clock::Clock
         + oer_portable_settle::SettleCounter
         + crate::executor::wait::WaitTally,
+    P: oer_chips_esp32s31_hal::radio::phy::registers::RadioPlacement,
 >(
-    io: &mut Io<'_>,
+    io: &mut Io<'_, P>,
     child: &mut PhyParamTrackingTxPowerTransition<'_>,
     gain: &mut Cursor,
     action: Action,
@@ -131,7 +122,7 @@ pub(super) fn advance<
     match prepare(action, state, gain)? {
         Work::Complete => return Ok(Step::Complete),
         Work::Control(binding) => {
-            execute::<D, _>(io, clock, transition, binding)?;
+            execute::<D, _, _>(io, clock, transition, binding)?;
         }
         Work::Lower(bank) => {
             gain.memory_base = io.gain_base(action)?.wrapping_add(bank);
@@ -194,8 +185,9 @@ fn gain_record(
 fn execute<
     D: crate::executor::wait::PhyShortDelay,
     K: oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally + ?Sized,
+    P: oer_chips_esp32s31_hal::radio::phy::registers::RadioPlacement,
 >(
-    io: &mut Io<'_>,
+    io: &mut Io<'_, P>,
     counter: &K,
     transition: &mut PhyTxPowerTrackingTransition,
     binding: crate::tracking::power::ControlBinding,

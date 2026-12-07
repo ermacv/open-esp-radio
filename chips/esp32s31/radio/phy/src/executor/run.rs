@@ -1,6 +1,6 @@
-//! Port traits and async drivers for the registration and tracking graphs.
+//! The port trait and async driver of the registration graph.
 //!
-//! Only the crate's target ports and validation probes drive these graphs;
+//! Only the crate's target ports and validation probes drive this graph;
 //! protocol code reaches them through the registered owners.
 
 use core::future::Future;
@@ -9,8 +9,6 @@ use crate::calibration::registration::{
     PhyRegisterBindingError, PhyRegisterCompletion, PhyRegisterExternalBinding, PhyRegisterFailure,
     PhyRegisterLocalStep, PhyRegisterOutcome, PhyRegisterTransition, PhyRegisterTransitionError,
 };
-
-const PARAM_TRACKING_PARENT_EDGE_LIMIT: u8 = 16;
 
 /// Async completion boundary for one identity-bound PHY hardware operation.
 ///
@@ -48,19 +46,6 @@ pub trait PhyRegisterPort {
     ) -> impl Future<Output = Result<PhyRegisterCompletion, Self::Error>> + 'a;
 }
 
-/// Async completion boundary for one complete outer periodic-tracking child.
-pub trait PhyParamTrackingPort {
-    type Error;
-
-    fn complete<'port>(
-        &'port mut self,
-        pending: &'port mut crate::tracking::parameters::PhyParamTrackingTransition,
-        state: &'port mut crate::PhyState,
-    ) -> impl Future<
-        Output = Result<crate::tracking::parameters::PhyParamTrackingCompletion, Self::Error>,
-    > + 'port;
-}
-
 /// Failure reported while driving a caller-owned registration transition.
 ///
 /// This generic executor is also the host-model boundary: safe test ports may
@@ -85,14 +70,6 @@ pub enum PhyRegisterRunError<E> {
     Port(E),
     Transition(PhyRegisterTransitionError),
     Radio(PhyRegisterFailure),
-}
-
-/// Failure while driving one complete `phy_param_track_tot` request.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum PhyParamTrackingRunError<E> {
-    Port(E),
-    Transition(crate::tracking::parameters::PhyParamTrackingTransitionError),
-    ParentEdgeLimit,
 }
 
 /// Drive `register_chipv7_phy` as a Rust async state machine or host model.
@@ -146,38 +123,4 @@ pub async fn run_phy_register<P: PhyRegisterPort>(
             }
         }
     }
-}
-
-/// Drive every selected child of one unique pending PHY-client request.
-///
-/// `EnterCritical`/`ExitCritical` are ownership boundaries rather than CPU
-/// interrupt masking: the affine [`crate::tracking::parameters::PhyParamTrackingTransition`]
-/// owner excludes a concurrent radio transition while asynchronous hardware
-/// timers and interrupts remain able to make progress.
-///
-/// On error, callers must consume `pending` through its fail-stop path. A
-/// terminal success leaves it ready for `into_owner`.
-pub async fn run_phy_param_tracking<P: PhyParamTrackingPort>(
-    pending: &mut crate::tracking::parameters::PhyParamTrackingTransition,
-    state: &mut crate::PhyState,
-    port: &mut P,
-) -> Result<crate::tracking::parameters::PhyParamTrackingOutcome, PhyParamTrackingRunError<P::Error>>
-{
-    for _ in 0..PARAM_TRACKING_PARENT_EDGE_LIMIT {
-        match pending.action() {
-            crate::tracking::parameters::PhyParamTrackingAction::Complete(outcome) => {
-                return Ok(outcome);
-            }
-            _ => {
-                let completion = port
-                    .complete(pending, state)
-                    .await
-                    .map_err(PhyParamTrackingRunError::Port)?;
-                pending
-                    .advance(completion)
-                    .map_err(PhyParamTrackingRunError::Transition)?;
-            }
-        }
-    }
-    Err(PhyParamTrackingRunError::ParentEdgeLimit)
 }

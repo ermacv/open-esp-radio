@@ -449,9 +449,8 @@ where
 }
 
 /// Under the baseband off at bandwidth 0: the TX DC through the power
-/// detector from the state's rows, its rows written into the state, the
-/// gain published from them, and the gain pair's force again (its leave at
-/// depth one).
+/// detector over the state's rows in their place, the gain published from
+/// them, and the gain pair's force again (its leave at depth one).
 fn tx_dc_and_gain<D, K, R, O>(
     counter: &K,
     registers: &mut R,
@@ -464,24 +463,19 @@ where
     R: SharedPhyContext,
     O: PhyTargetObserver,
 {
-    // COPY: the search carries its rows by value (24 bytes in and out); its
-    // own place is this frame's.
-    let mut place =
-        crate::tx::dc_offset::TxDc::with_power_detector_rows(state.tx_dc_pwdet_parameters().dco);
     let slot = ObserverSlot::new(observer);
-    let total_measurements = super::calibration::tx_dc_pwdet::<D, _, _>(
+    let (dc, record) = state.tx_dc_and_record();
+    // The search revises the power detector's rows in their place; its
+    // count of measurements has no reader.
+    let _measurements = super::calibration::tx_dc_pwdet::<D, _, _>(
         counter,
         registers,
-        &mut place,
+        dc,
         crate::tx::dc_power_detector::PhyTxDcPwdetMode::Wifi,
         &mut super::calibration::Conversions(&slot),
-        state.record_mut(),
+        record,
     )?
     .map_err(|fault| Stop::Failure(Failure::TxDcPwdet(fault)))?;
-    state.apply_tx_dc_pwdet_outcome(crate::tx::dc_power_detector::PhyTxDcPwdetOutcome {
-        dco: place.power_detector_rows(),
-        total_measurements,
-    });
     // DATUM: the gain image, 186 bytes, built in this frame from the
     // state's places, the new rows among them, and published whole.
     let image =

@@ -15,11 +15,10 @@ use oer_chips_esp32s31_hal::radio::ieee80211::client::WifiClocked;
 
 use super::domain::{PhyRegisterFailed, register_state};
 use super::{
-    PhyParamTrackingOutcome, PhyParamTrackingTransition, PhyRegisterOutcome,
-    PhyRfCloseTemperatureFailure, PhyShortDelay, PhyState, PhyTargetObserver,
-    PhyTargetPortCounters, PhyTargetPortError, SharedPhyAccess, TargetPhyParamTrackingError,
-    TargetPhyParamTrackingPort, radio_lifecycle, read_i2c_direct, run_phy_param_tracking,
-    select_phy_channel_with_hal, switch_phy_channel_with_hal_and_mac_restart, write_i2c_direct,
+    PhyParamTrackingOutcome, PhyRegisterOutcome, PhyRfCloseTemperatureFailure, PhyShortDelay,
+    PhyState, PhyTargetObserver, PhyTargetPortCounters, PhyTargetPortError, SharedPhyAccess,
+    TargetPhyParamTrackingError, radio_lifecycle, read_i2c_direct, select_phy_channel_with_hal,
+    switch_phy_channel_with_hal_and_mac_restart, write_i2c_direct,
 };
 use crate::owner::{ChipPhy, Core, Parts, PhyStateRight};
 
@@ -360,7 +359,7 @@ where
 /// state's last tracking.
 pub async fn track<'a, T, D, O>(
     mut open: RfOpen<'a, T, D>,
-    observer: O,
+    mut observer: O,
 ) -> Result<(RfOpen<'a, T, D>, PhyParamTrackingOutcome), TrackingFailure>
 where
     T: oer_portable_cooperate::CooperativeTimer
@@ -371,16 +370,21 @@ where
     O: PhyTargetObserver,
 {
     let parts = open.0.parts();
-    let mut tracking = PhyParamTrackingTransition::new(
-        crate::tracking::parameters::PhyParamTrackingPolicy::for_registered_state(parts.state),
-    );
+    let policy =
+        crate::tracking::parameters::PhyParamTrackingPolicy::for_registered_state(parts.state);
     let timer = parts.timer;
-    let result = {
+    let result: Result<_, TargetPhyParamTrackingError> = {
         let mut loan = parts.radio.phy_loan(parts.right);
-        let mut port = TargetPhyParamTrackingPort::<D, _, _>::new(&mut loan, timer, observer);
-        run_phy_param_tracking(&mut tracking, parts.state, &mut port)
-            .await
-            .map_err(TargetPhyParamTrackingError::Run)
+        let (registers, mut grant) = loan.hardware_and_grant();
+        super::pass::pass::<D, _, _, _, _>(
+            timer,
+            registers,
+            &mut grant,
+            &mut observer,
+            parts.state,
+            policy,
+        )
+        .await
     };
     match result {
         Ok(outcome) => {

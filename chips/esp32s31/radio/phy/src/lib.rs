@@ -167,7 +167,7 @@ pub use calibration::registration::{
 pub use calibration::registration::{
     PhyRegisterBindingError, PhyRegisterFailure, PhyRegisterOutcome, PhyRegisterStage,
 };
-pub use executor::{PhyParamTrackingRunError, PhyRegisterRunError};
+pub use executor::PhyRegisterRunError;
 pub use state::{
     CalibrationThreshold, PhyCalibrationSnapshot, PhyCommonCalibration, PhyConfig, PhyState,
     PhyWifiCalibration,
@@ -199,7 +199,6 @@ pub use target_port::{
     switch_channel, track, wake,
 };
 pub use target_port::{
-    NoopPhyTargetObserver, PhyGrantProtectPort, PhyParamTrackingPortError, PhyRegisterFailed,
-    PhyRfBoundary, PhyTargetObserver, PhyTargetPortCounters, TargetPhyParamTrackingError,
-    TargetPhyRegisterError,
+    NoopPhyTargetObserver, PhyGrantProtectPort, PhyRegisterFailed, PhyRfBoundary,
+    PhyTargetObserver, PhyTargetPortCounters, TargetPhyParamTrackingError, TargetPhyRegisterError,
 };

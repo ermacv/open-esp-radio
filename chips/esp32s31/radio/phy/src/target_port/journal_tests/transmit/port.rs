@@ -17,23 +17,6 @@ use crate::{
     tx::{dc_power_detector::PhyTxDcPwdetParameters, power::PhyTxPowerParameters},
 };
 
-/// The journal's hardware runs no step machine: no transmit action of
-/// the port advances one, and one that did would fail its binding.
-impl<A: Answers> crate::executor::step::Registers for Hardware<'_, '_, A> {
-    fn advance<
-        D: crate::executor::wait::PhyShortDelay,
-        C: oer_portable_clock::Clock
-            + oer_portable_settle::SettleCounter
-            + crate::executor::wait::WaitTally,
-    >(
-        &mut self,
-        _job: &mut crate::executor::step::Job<'_>,
-        _clock: &C,
-    ) -> crate::executor::step::Step {
-        crate::executor::step::Step::Failure(crate::executor::step::Failure::Binding)
-    }
-}
-
 /// `run` over the chip's blocks of `log`, TSENS acquired: its result and
 /// its record.
 fn on<A: Answers, R>(

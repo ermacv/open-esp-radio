@@ -27,11 +27,7 @@ use crate::{
     record::{PhyRecord, Transaction, WaitSite},
     state::{PhyConfig, PhyState},
     tracking::{
-        i2c::PhyWifiI2cTrackingBand as Band,
-        parameters::{
-            PhyParamTrackingCompletion, PhyParamTrackingPolicy, PhyParamTrackingTransition,
-            PhyParamTrackingWifiI2cTransition,
-        },
+        i2c::PhyWifiI2cTrackingBand as Band, parameters::PhyParamTrackingWifiI2cTransition,
     },
 };
 
@@ -47,13 +43,7 @@ fn state(temperature: i16) -> PhyState {
 }
 
 fn child(state: &mut PhyState) -> PhyParamTrackingWifiI2cTransition<'_> {
-    let mut policy = PhyParamTrackingPolicy::for_registered_state(state);
-    policy.rfpll_cap_tracking_enabled = false;
-    let mut parent = PhyParamTrackingTransition::new(policy);
-    parent
-        .advance(PhyParamTrackingCompletion::EnteredCritical)
-        .expect("enter the tracking owner");
-    parent.begin_wifi_i2c_tracking(state).expect("T3 selected")
+    PhyParamTrackingWifiI2cTransition::new(state)
 }
 
 type Devices = PhyDevices<AsWritten, AnalogAsWritten>;
@@ -83,13 +73,7 @@ fn marked(
 
 /// The family's run over hosts idle as `idle` says: its result, and its
 /// journal with the models after it.
-fn run(
-    state: &mut PhyState,
-    idle: HostIdle,
-) -> (
-    Result<PhyParamTrackingCompletion, Failure>,
-    JournalLog<Devices>,
-) {
+fn run(state: &mut PhyState, idle: HostIdle) -> (Result<bool, Failure>, JournalLog<Devices>) {
     let mut log = JournalLog::new(devices(idle));
     let memories = RadioMemories::new(&mut log, 0);
     let counter = log.time();
@@ -156,10 +140,7 @@ fn each_changed_band_writes_its_two_fields_as_the_vendor_does() {
 fn a_changed_band_writes_both_fields_then_commits_it() {
     let mut state = state(100);
     let (result, log) = run(&mut state, HostIdle::AtFirstRead);
-    assert_eq!(
-        result,
-        Ok(PhyParamTrackingCompletion::WifiI2cTracked { band_changed: true })
-    );
+    assert_eq!(result, Ok(true));
     // Two field writes, each a read command and a write command.
     let analog = &log.answers().analog;
     assert_eq!(analog.commands(), 4);
@@ -175,12 +156,7 @@ fn a_changed_band_writes_both_fields_then_commits_it() {
 fn an_unchanged_band_finishes_without_hardware() {
     let mut state = state(25);
     let (result, log) = run(&mut state, HostIdle::AtFirstRead);
-    assert_eq!(
-        result,
-        Ok(PhyParamTrackingCompletion::WifiI2cTracked {
-            band_changed: false
-        })
-    );
+    assert_eq!(result, Ok(false));
     assert_eq!(log.accesses().len(), 0);
 }
 

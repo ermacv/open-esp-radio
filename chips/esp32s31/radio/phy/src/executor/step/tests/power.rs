@@ -3,10 +3,7 @@ use crate::{
     analog::pbus::ForceTxRx,
     state::{PhyConfig, PhyState},
     tracking::{
-        parameters::{
-            PhyParamTrackingCompletion as Done, PhyParamTrackingPolicy, PhyParamTrackingTransition,
-            PhyParamTrackingTxPowerTransition,
-        },
+        parameters::{PhyParamTrackingPolicy, PhyParamTrackingTxPowerTransition},
         power::{PhyTxPowerTrackingAction as Action, PhyTxPowerTrackingCompletion as Completion},
     },
 };
@@ -59,18 +56,8 @@ impl Io {
 }
 
 fn child(state: &mut PhyState) -> PhyParamTrackingTxPowerTransition<'_> {
-    let mut policy = PhyParamTrackingPolicy::for_registered_state(state);
-    policy.rfpll_cap_tracking_enabled = false;
-    let mut parent = PhyParamTrackingTransition::new(policy);
-    parent.advance(Done::EnteredCritical).expect("enter owner");
-    parent
-        .advance(Done::WifiI2cTracked {
-            band_changed: false,
-        })
-        .expect("complete preceding T3");
-    parent
-        .begin_tx_power_tracking(state)
-        .expect("power selected")
+    let policy = PhyParamTrackingPolicy::for_registered_state(state);
+    PhyParamTrackingTxPowerTransition::new(policy.diagnostics, state)
 }
 
 fn state(temperature: i16) -> PhyState {
@@ -127,13 +114,7 @@ fn power_yields_between_atoms_keeps_force_settles_and_commits_after_bbpll_off() 
                     .expect("virtual time fits");
             }
         };
-        assert!(matches!(
-            result,
-            Ok(Done::WifiTxPowerTracked {
-                gain_updated: true,
-                ..
-            })
-        ));
+        assert_eq!(result, Ok(true));
         assert_eq!(
             (
                 timing.polls,
@@ -232,15 +213,7 @@ fn unchanged_power_finishes_without_hardware_or_pending() {
             >(
                 &clock, child(&mut state), &mut io, true
             ));
-            let Poll::Ready((
-                Ok(Done::WifiTxPowerTracked {
-                    gain_updated: false,
-                    ..
-                }),
-                timing,
-                _,
-            )) = future.as_mut().poll(&mut cx)
-            else {
+            let Poll::Ready((Ok(false), timing, _)) = future.as_mut().poll(&mut cx) else {
                 panic!("no-op is ready");
             };
             assert_eq!(

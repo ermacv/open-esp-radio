@@ -101,8 +101,11 @@ impl<'a> Run<'a> {
 /// edge; a masked write's retained transaction publishes its write on the
 /// next call.
 #[inline(never)]
-pub(super) fn direct_i2c<C: Clock + ?Sized + oer_portable_settle::SettleCounter>(
-    io: &mut Io<'_>,
+pub(super) fn direct_i2c<
+    C: Clock + ?Sized + oer_portable_settle::SettleCounter,
+    P: oer_chips_esp32s31_hal::radio::phy::registers::RadioPlacement,
+>(
+    io: &mut Io<'_, P>,
     clock: &C,
     transaction: &mut PhyColdI2cTransaction,
     command: Option<crate::tracking::observation::RfpllCommand>,

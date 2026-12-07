@@ -3,22 +3,6 @@
 
 use oer_portable_diagnostics::{DiagPath, DiagnosticPath};
 
-impl<E: DiagnosticPath> DiagnosticPath for crate::executor::PhyParamTrackingRunError<E> {
-    fn push_path(&self, path: &mut DiagPath) {
-        match self {
-            Self::Port(error) => {
-                path.name("Port");
-                error.push_path(path);
-            }
-            Self::Transition(error) => {
-                path.name("Transition");
-                error.push_path(path);
-            }
-            Self::ParentEdgeLimit => path.name("ParentEdgeLimit"),
-        }
-    }
-}
-
 impl DiagnosticPath for crate::tracking::calibration::PhyCalibrationTrackingFailure {
     fn push_path(&self, path: &mut DiagPath) {
         path.name(match self {
@@ -27,15 +11,6 @@ impl DiagnosticPath for crate::tracking::calibration::PhyCalibrationTrackingFail
             Self::RxGain(_) => "RxGain",
             Self::Channel(_) => "Channel",
             Self::TxDcPwdet(_) => "TxDcPwdet",
-        });
-    }
-}
-
-impl DiagnosticPath for crate::tracking::parameters::PhyParamTrackingTransitionError {
-    fn push_path(&self, path: &mut DiagPath) {
-        path.name(match self {
-            Self::WrongCompletion => "WrongCompletion",
-            Self::AlreadyComplete => "AlreadyComplete",
         });
     }
 }

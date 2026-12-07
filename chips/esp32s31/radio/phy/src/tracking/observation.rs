@@ -198,8 +198,6 @@ impl EngineTiming {
     }
 }
 
-use super::parameters::PhyParamTrackingAction as Parameter;
-
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[repr(u8)]
 pub enum Operation {
@@ -249,19 +247,6 @@ impl Operation {
             Self::TxDcPwdet => Some(2),
             _ => None,
         }
-    }
-
-    pub(crate) fn parameter(action: Parameter) -> Option<Self> {
-        Some(match action {
-            Parameter::RfpllCapTrack { .. } => Self::Rfpll,
-            Parameter::WifiTxPowerTrack { .. } => Self::WifiPower,
-            Parameter::WifiI2cTrack => Self::WifiI2c,
-            Parameter::CalibrationTrack { .. } => Self::Calibration,
-            Parameter::TemperatureRead => Self::Temperature,
-            Parameter::EnterCritical | Parameter::ExitCritical | Parameter::Complete(_) => {
-                return None;
-            }
-        })
     }
 }
 

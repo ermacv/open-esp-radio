@@ -233,7 +233,10 @@ impl Registers for Io {
         job: &mut Job<'_>,
         clock: &C,
     ) -> Step {
-        job.advance_one::<D, _>(super::io::Io::Test(self), clock)
+        job.advance_one::<D, _, oer_chips_esp32s31_hal::radio::phy::registers::ChipPlacement>(
+            super::io::Io::Test(self),
+            clock,
+        )
     }
     fn advance_power<
         D: crate::executor::wait::PhyShortDelay,
@@ -248,7 +251,7 @@ impl Registers for Io {
         clock: &C,
         measured: bool,
     ) -> Step {
-        super::power::advance::<D, _>(
+        super::power::advance::<D, _, oer_chips_esp32s31_hal::radio::phy::registers::ChipPlacement>(
             &mut super::io::Io::Test(self),
             child,
             gain,

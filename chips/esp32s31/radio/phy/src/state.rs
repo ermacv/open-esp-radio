@@ -587,6 +587,17 @@ impl PhyState {
         }
     }
 
+    /// The TX DC's place, lent to the tracking's search through the power
+    /// detector, with the record its waits write.
+    pub(crate) const fn tx_dc_and_record(
+        &mut self,
+    ) -> (
+        &mut crate::tx::dc_offset::TxDc,
+        &mut crate::record::PhyRecord,
+    ) {
+        (&mut self.wifi.tx.dc, &mut self.record)
+    }
+
     pub fn apply_tx_dc_pwdet_outcome(&mut self, outcome: PhyTxDcPwdetOutcome) {
         self.wifi.tx.dc.set_power_detector_rows(outcome.dco);
     }
