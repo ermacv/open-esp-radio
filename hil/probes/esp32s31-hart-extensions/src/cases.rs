@@ -16,8 +16,9 @@
 //! A case runs between `ext_mask` (clears `MIE`, keeps the old `mstatus`)
 //! and `ext_unmask` (sets `MIE` again when it was set): the runtime's
 //! handlers never see the probe's vectors, and a line the probe raises is
-//! lowered before `MIE` returns. The extensions are named for the cases
-//! alone (`.option arch`); the image is built for the pinned target.
+//! lowered before `MIE` returns. The image is compiled with the facts'
+//! extensions; the cases write each instruction themselves (`.option
+//! arch`), so that each is checked whatever the compiler chooses to emit.
 //!
 //! `EXT_AREA` words: 0 the case's `sp`, 4 `mstatus` at `ext_mask`, 8
 //! `mtvec`, 12 `mtvt`, 16 `mscratch`, 20 the handler's `t1`, 24 `mcause`,

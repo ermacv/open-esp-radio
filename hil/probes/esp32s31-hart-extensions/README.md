@@ -1,10 +1,12 @@
 # esp32s31-hart-extensions
 
 Which of the ISA extensions the chip facts name (`isa` in
-`chips/esp32s31/facts/chip.toml`) the S31's hart 1 executes. The image is
-built for the pinned target (`riscv32imafc`); the cases name their
-extensions in their own assembly (`.option arch`), so nothing else in the
-image uses them. No radio is started. The host program, its cases'
+`chips/esp32s31/facts/chip.toml`) the S31's hart 1 executes. The image
+pipeline compiles the whole image with the facts' extensions
+(`tools/image/build/README.md`, "The harts' extensions"); the cases write
+each instruction themselves in their own assembly (`.option arch`), so
+that each is checked whatever the compiler chooses to emit. No radio is
+started. The host program, its cases'
 expectations and the verdict are the scenario
 [`hart-extensions`](../../scenarios/hart-extensions/README.md); the
 messages are the service `oer-hil-services-hart-extensions`.
