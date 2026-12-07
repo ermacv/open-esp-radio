@@ -707,6 +707,43 @@ pub fn configure_power_control_tone<P: PhyPlacement>(
     configure_tone_paths(bb, crate::types::PhyTone::Armed, selector, step);
 }
 
+/// The ROM power-control tone's stop up to its wait: both selectors and
+/// both paths, the first path disarmed at its selector and step.
+///
+/// SOURCE: ROM_REV0_PHY_START_STOP_TX_TONE: `phy_start_tx_tone_step(0, …)`
+/// skips the start's prefix and writes `0x428` twice, `0x41c` and `0x420`;
+/// it then waits 5 µs before [`release_power_control_tone`].
+pub fn disarm_power_control_tone<P: PhyPlacement>(
+    bb: &mut BasebandRegisters<P>,
+    selector: u16,
+    step: u8,
+) {
+    configure_tone_selectors(bb, selector, 0);
+    configure_tone_paths(bb, crate::types::PhyTone::Disarmed, selector, step);
+}
+
+/// The ROM power-control tone's stop after its wait: the stop control's
+/// low bits set, the TX gain compensation restored, the DAC scale set.
+///
+/// SOURCE: ROM_REV0_PHY_START_STOP_TX_TONE: `0x40c |= 3`, then
+/// `g_phyFuns[12](1)` (the library's `phy_txgain_comp_pacfg_new(1)`), then
+/// the tail jump to `phy_dac_scale_set(1)`.
+pub fn release_power_control_tone<P: PhyPlacement>(bb: &mut BasebandRegisters<P>) {
+    // SOURCE: ROM_REV0_PHY_START_STOP_TX_TONE, S31_ESP_PACS_SVD.
+    bb.fe.modify_front_end_and_tone_stop_control(|w| {
+        w.set_bits_0_1_opaque(Bits::constant::<0x3>());
+    });
+    restore_tx_gain_compensation(bb);
+    // SOURCE: ROM_REV0_PHY_START_STOP_TX_TONE, S31_ESP_PACS_SVD.
+    bb.fe.modify_dac_scale_control(|w| {
+        w.set_bits_16_23_opaque(0xff);
+    });
+    // SOURCE: ROM_REV0_PHY_START_STOP_TX_TONE, S31_ESP_PACS_SVD.
+    bb.fe.modify_dac_scale_control(|w| {
+        w.set_bits_8_15_opaque(0xff);
+    });
+}
+
 /// The first TX-IQ mismatch-power edge.
 ///
 /// SOURCE: ROM_REV0_PHY_TXIQ_GET_MIS_PWR. The first edge selects mismatch

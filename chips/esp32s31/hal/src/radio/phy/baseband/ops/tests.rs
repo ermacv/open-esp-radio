@@ -470,6 +470,73 @@ mod operations {
     }
 
     #[test]
+    fn the_power_control_tone_s_stop_writes_its_paths_then_after_its_wait_its_controls() {
+        // SOURCE: ROM_REV0_PHY_START_STOP_TX_TONE, `phy_start_tx_tone_step(0,
+        // 600, 0x78, 0, 0, 0)`: the prefix skipped; `0x428` path 0's low
+        // selector 600 & 3 = 0, then path 1's 0; `0x41c` selector 600 >> 2 =
+        // 0x96, step 0x78 negated 0x88, bit 18 clear, bits 19..27 zero;
+        // `0x420` all zero; the 5 µs wait; `0x40c |= 3`;
+        // `phy_txgain_comp_pacfg_new(1)`; `phy_dac_scale_set(1)`.
+        same_on_baseband(
+            |bb| ops::disarm_power_control_tone(bb, 600, 0x78),
+            |bb| {
+                bb.fe.modify_tone_selector_control(|w| {
+                    w.set_path_0_selector_low(Bits::constant::<0>());
+                });
+                bb.fe.modify_tone_selector_control(|w| {
+                    w.set_path_1_selector_low(Bits::constant::<0>());
+                });
+                bb.fe.modify_tone_path_0_control(|w| {
+                    w.set_selector_high(0x96)
+                        .set_bits_8_9_opaque(Bits::constant::<0>())
+                        .set_negated_step_or_attenuation(0x88)
+                        .set_tone_enable_or_arm(PhyTone::Disarmed)
+                        .set_bits_19_21_opaque(Bits::constant::<0>())
+                        .set_bits_22_23_opaque(Bits::constant::<0>())
+                        .set_txiq_polarity_image(Bits::constant::<0>());
+                });
+                bb.fe.modify_tone_path_1_control(|w| {
+                    w.set_selector_high(fe::tone_path_1_control::SelectorHigh::Cleared)
+                        .set_bits_8_9_opaque(fe::tone_path_1_control::Bits8_9Opaque::Cleared)
+                        .set_negated_step_or_attenuation(
+                            fe::tone_path_1_control::NegatedStepOrAttenuation::Cleared,
+                        )
+                        .set_tone_enable_or_arm(false)
+                        .set_bits_19_27_opaque(fe::tone_path_1_control::Bits19_27Opaque::Cleared);
+                });
+            },
+        );
+        same_on_baseband(
+            |bb| {
+                ops::release_power_control_tone(bb);
+            },
+            |bb| {
+                bb.fe.modify_front_end_and_tone_stop_control(|w| {
+                    w.set_bits_0_1_opaque(Bits::constant::<0x3>());
+                });
+                bb.fe.modify_tx_gain_compensation(|w| {
+                    w.set_bits_0_7_opaque(0x0);
+                });
+                bb.fe.modify_tx_gain_compensation(|w| {
+                    w.set_bits_8_15_opaque(0xfb);
+                });
+                bb.fe.modify_tx_gain_compensation(|w| {
+                    w.set_bits_16_23_opaque(0x3);
+                });
+                bb.fe.modify_tx_gain_compensation(|w| {
+                    w.set_bits_24_31_opaque(0x0);
+                });
+                bb.fe.modify_dac_scale_control(|w| {
+                    w.set_bits_16_23_opaque(0xff);
+                });
+                bb.fe.modify_dac_scale_control(|w| {
+                    w.set_bits_8_15_opaque(0xff);
+                });
+            },
+        );
+    }
+
+    #[test]
     fn the_mismatch_power_s_first_edge_takes_mode_5_and_its_polarity() {
         // SOURCE: ROM_REV0_PHY_TXIQ_GET_MIS_PWR: selector 0x2a6 (0xa9 high,
         // 2 low), attenuation 7 negated 0xf9, polarity 4 inverted, 0 normal.

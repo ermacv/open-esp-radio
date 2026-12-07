@@ -169,9 +169,12 @@ fn vendor_tx_dc<A: Answers>(
             pbus::configure_tx_clock(hardware, PhyClockPair::Enabled);
             hardware.configure_power_control_tone(600, 120);
             let searched = vendor_search(counter, hardware, codes);
-            hardware.stop_calibration_tone(600, 120);
-            hardware.stop_power_detector_tone();
+            // ROM `phy_start_tx_tone_step(0, 600, 0x78, 0, 0, 0)`: the
+            // selectors and paths, 5 µs, then the stop control, the TX gain
+            // compensation and the DAC scale.
+            hardware.disarm_power_control_tone(600, 120);
             settle(counter, 5);
+            hardware.release_power_control_tone();
             if !searched {
                 break;
             }
