@@ -525,6 +525,39 @@ mod tests {
     }
 
     #[test]
+    fn a_journal_at_its_size_is_kept_whole_and_one_byte_more_is_trimmed() {
+        const MAC: &str = "02:00:00:00:25:64";
+        let event = event("a", MAC, flash(&image("first", 'a')).unwrap());
+        let mut line = serde_json::to_vec(&event).unwrap();
+        line.push(b'\n');
+        let size = usize::try_from(MAX_BYTES).unwrap();
+        // Whole records, blank lines to the byte, and room for the write's
+        // own record.
+        let records = (size - line.len()) / line.len();
+        for extra in [0, 1] {
+            let fs = Arc::new(oer_tools_os_durable::Memory::new());
+            let journal = Journal::at(fs.clone(), "/arbiter/board.jsonl");
+            let mut text = line.repeat(records);
+            text.resize(size - line.len() + extra, b'\n');
+            fs.put(journal.path(), &text).unwrap();
+            let (repair, trim) = journal.write(&event, at()).unwrap();
+            assert_eq!(repair, Repair::Clean);
+            let length = fs.metadata(journal.path()).unwrap().len;
+            if extra == 0 {
+                // Exactly at its size: nothing is cut.
+                assert!(matches!(trim, Trim::NotNeeded), "{trim:?}");
+                assert_eq!(length, MAX_BYTES);
+                assert_eq!(journal.events().unwrap().len(), records + 1);
+            } else {
+                // One byte past it: the newest records stay.
+                assert!(matches!(trim, Trim::Done(Repair::Clean)), "{trim:?}");
+                assert!(length < MAX_BYTES, "{length}");
+                assert_eq!(journal.events().unwrap().len(), RETAINED_RECORDS);
+            }
+        }
+    }
+
+    #[test]
     fn a_journal_past_its_size_keeps_its_newest_records() {
         const MAC: &str = "02:00:00:00:25:64";
         let fs = Arc::new(oer_tools_os_durable::Memory::new());
