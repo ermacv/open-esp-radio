@@ -66,3 +66,15 @@ fn each_reader_of_the_power_port_reads_what_its_atom_wrote() {
         });
     }
 }
+
+#[test]
+fn the_front_end_baseband_power_is_the_atom_it_names() {
+    for fill in [0, u32::MAX] {
+        same_accesses(
+            quiet,
+            fill,
+            |hardware| super::enable_frontend_baseband_power(hardware),
+            |hardware| hardware.enable_frontend_baseband_power(),
+        );
+    }
+}

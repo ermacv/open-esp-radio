@@ -210,3 +210,17 @@ fn low_block_knowledge_does_not_admit_a_production_transaction() {
         assert!(words.iter().all(|word| *word == 0));
     }
 }
+
+#[test]
+fn the_port_samples_the_byte_a_finished_read_left() {
+    let mut words = memory();
+    words[HOST_1] = 0x5a << 16;
+    let mut master = I2cAnaMst::host(&mut words).expect("memory holds the block");
+    assert_eq!(
+        oer_chips_family_radio_phy::serial::try_finish_read(
+            &MasterPort::new(&mut master),
+            analog_i2c::bbtop::rf_close_control::ADDRESS
+        ),
+        Ok(0x5a)
+    );
+}
