@@ -599,7 +599,8 @@ fn the_journal_is_the_same_before_and_after_the_whole_transactions() {
 /// the frequency's, the TX capacitance's.
 #[test]
 fn each_fault_is_recorded_at_the_channel_s_site() {
-    let sites: [(fn() -> PhyDevices<AsWritten>, WaitSite); 3] = [
+    type Models = fn() -> PhyDevices<AsWritten>;
+    let sites: [(Models, WaitSite); 3] = [
         (
             || models(HostScript::StuckFrom(0), FrequencyReadiness::After(0)),
             WaitSite::ChannelTemperature,
