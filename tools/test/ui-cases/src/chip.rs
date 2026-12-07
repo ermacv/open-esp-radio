@@ -7,9 +7,10 @@ use std::{
     process::Command,
 };
 
-/// Build `packages` with their chip features, then check each source's pass
-/// and reject twins with rustc metadata only. Mark every expected rejection
-/// with the same `ui-error` markers as the host cases.
+/// Build `packages`, each with its chip feature where it names one, then
+/// check each source's pass and reject twins with rustc metadata only.
+/// Mark every expected rejection with the same `ui-error` markers as the
+/// host cases.
 ///
 /// # Panics
 /// On a failed dependency build, a rejected pass twin, or an error that does
@@ -18,7 +19,7 @@ pub fn run_chip(
     root: &Path,
     scratch: &Path,
     target: &str,
-    packages: &[(&str, &str)],
+    packages: &[(&str, Option<&str>)],
     sources: &[&str],
 ) {
     std::fs::create_dir_all(scratch).expect("create the chip UI scratch directory");
@@ -33,7 +34,10 @@ pub fn run_chip(
     ]);
     cargo.build_in(&build);
     for (package, feature) in packages {
-        cargo.args(["-p", package, "--features", &format!("{package}/{feature}")]);
+        cargo.args(["-p", package]);
+        if let Some(feature) = feature {
+            cargo.args(["--features", &format!("{package}/{feature}")]);
+        }
     }
     let built = cargo.output().expect("build chip ownership dependencies");
     std::fs::write(scratch.join("cargo.log"), &built.stderr).expect("save chip build diagnostics");

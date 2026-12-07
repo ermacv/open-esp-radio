@@ -12,8 +12,8 @@ fn an_interrupt_executor_starts_only_the_task_set_its_entry_polls() {
         scratch.path(),
         "riscv32imafc-unknown-none-elf",
         &[
-            ("oer-chips-family-platform-executor", "chip"),
-            ("oer-chips-family-platform-port", "esp32s31"),
+            ("oer-chips-family-platform-executor", Some("chip")),
+            ("oer-chips-family-platform-port", Some("esp32s31")),
         ],
         &["chips/family/platform/executor/tests/chip-ui/executor_round.rs"],
     );

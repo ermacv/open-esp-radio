@@ -15,7 +15,7 @@ fn the_guards_hold_what_the_types_say() {
         root,
         scratch.path(),
         "riscv32imafc-unknown-none-elf",
-        &[],
+        &[("oer-chips-esp32s31-radio-phy", None)],
         &[
             "chips/esp32s31/radio/phy/tests/chip-ui/an_operation_cannot_keep_the_registers.rs",
             "chips/esp32s31/radio/phy/tests/chip-ui/no_second_registration_while_a_guard_lives.rs",
