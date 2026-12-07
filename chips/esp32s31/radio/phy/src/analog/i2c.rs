@@ -556,6 +556,14 @@ impl PhyRfInitPrefixTransition {
         }
     }
 
+    /// A prefix that ended in `outcome`, for the tests of its readers.
+    #[cfg(test)]
+    pub(crate) const fn ended(outcome: PhyRfInitPrefixOutcome) -> Self {
+        Self {
+            step: PhyRfInitPrefixStep::Complete(outcome),
+        }
+    }
+
     pub const fn action(self) -> PhyRfInitPrefixAction {
         match self.step {
             PhyRfInitPrefixStep::FeBbClock => PhyRfInitPrefixAction::ConfigureFeBbClock,
