@@ -155,3 +155,244 @@ fn data_scan_resource_failure_is_an_error_even_after_candidates_were_found() {
     assert_eq!(error.code, ErrorCode::ResourceLimited);
     assert!(!scan.references.is_empty());
 }
+
+mod feeds {
+    use super::super::Flow;
+    use oer_tools_analysis_riscv_model::{
+        AbstractValue, DecodedOp, FunctionRecord, InstructionFlow, MemoryKind, Result, Work,
+    };
+
+    /// The scan before it was one pass: every record for each value. The
+    /// answers of [`Flow::feeds_transfer`] are checked against it.
+    fn reference(records: &[FunctionRecord], offset: u64, register: u8, address: u32) -> bool {
+        let mut end = u64::MAX;
+        let mut transfer = None;
+        let mut store = None;
+        for record in records {
+            match record {
+                FunctionRecord::Block {
+                    start,
+                    end: block_end,
+                    ..
+                } if *start <= offset && offset < *block_end => end = end.min(*block_end),
+                FunctionRecord::Value {
+                    offset: next,
+                    register: written,
+                    ..
+                } if *next > offset && *written == register => end = end.min(*next),
+                FunctionRecord::Instruction {
+                    offset: next,
+                    decoded,
+                    ..
+                } if *next > offset => {
+                    if matches!(decoded.flow, InstructionFlow::Indirect { base, offset: 0, .. } if base == register)
+                    {
+                        transfer = Some(transfer.unwrap_or(u64::MAX).min(*next));
+                    } else if decoded.flow != InstructionFlow::Next {
+                        end = end.min(*next);
+                    }
+                }
+                FunctionRecord::MemoryAccess {
+                    offset: next,
+                    access: MemoryKind::Store | MemoryKind::StoreConditional,
+                    value: Some(value),
+                    ..
+                } if *next >= offset
+                    && (matches!(value, AbstractValue::Constant { value } if *value == address)
+                        || matches!(value, AbstractValue::ImageAddress { address: value } if *value == address)) =>
+                {
+                    store = Some(store.unwrap_or(u64::MAX).min(*next));
+                }
+                _ => {}
+            }
+        }
+        let Some(site) =
+            transfer.filter(|site| *site <= end && store.is_none_or(|store| store > *site))
+        else {
+            return false;
+        };
+        records.iter().any(|record| matches!(record, FunctionRecord::Transfer { offset, target: AbstractValue::ImageAddress { address: target }, .. } if *offset == site && *target == address))
+    }
+
+    fn answer(records: &[FunctionRecord], offset: u64, register: u8, address: u32) -> Result<bool> {
+        let c = &mut Work::new(u64::MAX);
+        let flow = Flow::of(records, c)?;
+        let end = flow.block_ends([offset].into_iter(), c)?[0];
+        flow.feeds_transfer(offset, register, address, end, c)
+    }
+
+    const A: u32 = 0x4000;
+
+    fn block(start: u64, end: u64) -> FunctionRecord {
+        FunctionRecord::Block {
+            id: start,
+            start,
+            end,
+        }
+    }
+
+    fn value(offset: u64, register: u8, address: u32) -> FunctionRecord {
+        FunctionRecord::Value {
+            offset,
+            register,
+            value: AbstractValue::ImageAddress { address },
+            relocation: None,
+        }
+    }
+
+    fn instruction(offset: u64, flow: InstructionFlow) -> FunctionRecord {
+        FunctionRecord::Instruction {
+            offset,
+            bytes: vec![0; 4],
+            decoded: DecodedOp {
+                length: 4,
+                text: String::new(),
+                flow,
+            },
+        }
+    }
+
+    fn call_through(offset: u64, base: u8) -> FunctionRecord {
+        instruction(
+            offset,
+            InstructionFlow::Indirect {
+                base,
+                offset: 0,
+                link: true,
+            },
+        )
+    }
+
+    fn transfer(offset: u64, address: u32) -> FunctionRecord {
+        FunctionRecord::Transfer {
+            offset,
+            target: AbstractValue::ImageAddress { address },
+            call: true,
+        }
+    }
+
+    fn store(offset: u64, address: u32) -> FunctionRecord {
+        FunctionRecord::MemoryAccess {
+            offset,
+            access: MemoryKind::Store,
+            width: 4,
+            address: AbstractValue::Constant { value: 0x9000 },
+            value: Some(AbstractValue::ImageAddress { address }),
+            relocation: None,
+        }
+    }
+
+    /// `a0` takes `A` at 4 and is called through at 12, which the analysis
+    /// resolves to `A`: one block from 0 to 32.
+    fn feeding() -> Vec<FunctionRecord> {
+        vec![
+            block(0, 32),
+            value(4, 10, A),
+            instruction(8, InstructionFlow::Next),
+            call_through(12, 10),
+            transfer(12, A),
+        ]
+    }
+
+    #[test]
+    fn each_case_of_the_rule_answers_as_the_scan_did() {
+        let cases: [(&str, Vec<FunctionRecord>, bool); 7] = [
+            ("called through", feeding(), true),
+            (
+                "overwritten before the transfer",
+                {
+                    let mut records = feeding();
+                    records.push(value(8, 10, 0x5000));
+                    records
+                },
+                false,
+            ),
+            (
+                "stored and called later",
+                {
+                    let mut records = feeding();
+                    records.push(store(8, A));
+                    records
+                },
+                false,
+            ),
+            (
+                "stored after the call",
+                {
+                    let mut records = feeding();
+                    records.push(store(16, A));
+                    records
+                },
+                true,
+            ),
+            (
+                "the transfer in another block",
+                {
+                    let mut records = feeding();
+                    records[0] = block(0, 8);
+                    records.push(block(8, 32));
+                    records
+                },
+                false,
+            ),
+            (
+                "a different control transfer between",
+                {
+                    let mut records = feeding();
+                    records.push(instruction(8, InstructionFlow::Branch { displacement: 8 }));
+                    records
+                },
+                false,
+            ),
+            (
+                "the transfer resolved elsewhere",
+                {
+                    let mut records = feeding();
+                    records[4] = transfer(12, 0x5000);
+                    records
+                },
+                false,
+            ),
+        ];
+        for (name, records, expected) in cases {
+            assert_eq!(reference(&records, 4, 10, A), expected, "{name}: the scan");
+            assert_eq!(answer(&records, 4, 10, A).unwrap(), expected, "{name}");
+        }
+    }
+
+    #[test]
+    fn every_value_of_every_mixture_answers_as_the_scan_did() {
+        // Each subset of five changes to the feeding function, asked at
+        // every value offset, register and address it holds.
+        let changes: [fn(&mut Vec<FunctionRecord>); 5] = [
+            |records| records.push(value(8, 10, 0x5000)),
+            |records| records.push(store(8, A)),
+            |records| records.push(block(8, 32)),
+            |records| records.push(instruction(10, InstructionFlow::Return { base: 1 })),
+            |records| {
+                records.push(value(16, 11, A));
+                records.push(call_through(20, 11));
+                records.push(transfer(20, A));
+            },
+        ];
+        for mask in 0u32..32 {
+            let mut records = feeding();
+            for (bit, change) in changes.iter().enumerate() {
+                if mask & (1 << bit) != 0 {
+                    change(&mut records);
+                }
+            }
+            for offset in [0, 4, 8, 12, 16, 20] {
+                for register in [10, 11] {
+                    for address in [A, 0x5000] {
+                        assert_eq!(
+                            answer(&records, offset, register, address).unwrap(),
+                            reference(&records, offset, register, address),
+                            "mask {mask:#b}, a value of x{register} at {offset}, {address:#x}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}

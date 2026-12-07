@@ -549,3 +549,63 @@ fn parameter_origins_with_stores_follow_a_parameter_kept_across_a_call() {
     // unknown, and no store is the parameter's.
     assert!(stores("1", &[]).is_empty());
 }
+
+/// `jal ra` from `from` to `to`.
+fn jal(from: u32, to: u32) -> u32 {
+    let d = to.wrapping_sub(from);
+    ((d >> 20 & 1) << 31)
+        | ((d >> 1 & 0x3ff) << 21)
+        | ((d >> 11 & 1) << 20)
+        | ((d >> 12 & 0xff) << 12)
+        | (1 << 7)
+        | 0x6f
+}
+
+/// An image whose `loader` loads `target`'s address `k` times, each into
+/// `a1` and passed to `register`: the work units of `command` over it.
+fn work_of_loading(command: &str, k: u32) -> u64 {
+    let base = 0x10000u32;
+    let target = base;
+    let register = base + 16;
+    let loader = base + 32;
+    let mut code = vec![0x8067, 0x13, 0x13, 0x13, 0x8067, 0x13, 0x13, 0x13];
+    for i in 0..k {
+        let (hi, lo) = ((target + 0x800) & 0xffff_f000, target & 0xfff);
+        code.extend([
+            hi | (11 << 7) | 0x37,
+            (lo << 20) | (11 << 15) | (11 << 7) | 0x13,
+            jal(loader + 12 * i + 8, register),
+        ]);
+    }
+    code.push(0x8067);
+    let symbols = [
+        ("target", target, 16, 2, 1),
+        ("register", register, 16, 2, 1),
+        ("loader", loader, 12 * k + 4, 2, 1),
+    ];
+    let input = image(base, &code, &symbols, false);
+    let output = invoke(command, &[input], &[]);
+    assert!(
+        output.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let doc: Value = serde_json::from_slice(&output.stdout).unwrap();
+    doc["analysis_resources"]["usage"]["work_units"]
+        .as_u64()
+        .unwrap()
+}
+
+#[test]
+fn the_work_of_a_function_loading_one_address_many_times_grows_with_it_not_its_square() {
+    for command in ["callers", "call-arguments"] {
+        let (small, large) = (work_of_loading(command, 64), work_of_loading(command, 256));
+        // Four times the loads: within twice their ratio, far below its
+        // square (16).
+        assert!(
+            large < 8 * small,
+            "{command}: {small} units at 64 loads, {large} at 256"
+        );
+        println!("{command}: {small} at 64, {large} at 256");
+    }
+}
