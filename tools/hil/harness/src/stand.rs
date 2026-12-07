@@ -248,6 +248,7 @@ impl Session {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .release()
+            .into_result()
     }
 }
 

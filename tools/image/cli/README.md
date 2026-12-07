@@ -124,6 +124,10 @@ resets the board into its image, which stops what the command left running.
   `[package.metadata.open-radio]` prints no `OER-RESULT:`: `run` opens its
   HIL link instead and exits 0 when the built image's boot says Hello within
   the timeout, 2 otherwise; its verdict is its scenario's (`cargo hil run`).
+- `flash`, `run` and `power-cycle` end their lease after the work and print
+  the end beside its result: an end that left a resource unavailable, or
+  was not heard, turns an exit 0 into 3 and leaves every other code as the
+  work gave it.
 - `monitor` opens the console without a reset: RTS is released before DTR.
   `--start` resets it into its flashed image first.
 - `boards` lists each attached board, as the LAB service finds it, with the

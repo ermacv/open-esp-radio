@@ -208,14 +208,14 @@ fn run(parent: oer_tools_os_process::Parent) -> Result<ExitCode> {
                     &mut lease,
                     oer_tools_lab_client::protocol::Operation::ProbeRouter,
                 )?)?;
-            lease.release()?;
-            let local =
-                local_fixtures::probe_local(parent, &oer_tools_lab_model::paths::stand_file()?);
             println!("Equipment over SSH (the LAB service):");
             print!("{}", oer_tools_lab_model::equipment::describe(&remote));
+            let code = service::end_lease(&mut lease, ExitCode::SUCCESS);
+            let local =
+                local_fixtures::probe_local(parent, &oer_tools_lab_model::paths::stand_file()?);
             println!("Host fixtures:");
             print!("{}", oer_tools_lab_model::equipment::describe(&local));
-            Ok(ExitCode::SUCCESS)
+            Ok(code)
         }
         Some(StandCommand::StandFile(StandFileCli::Convert { output, in_place })) => {
             let path = oer_tools_lab_model::paths::stand_file()?;

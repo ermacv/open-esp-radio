@@ -81,8 +81,11 @@ returns. Then every stateful resource it held goes to its driver's
 recovery, which brings it to its end state actively, whatever the lease
 did, and only a confirmed end state makes it ready again. A client that
 releases its lease hears the end once every recovery ended, with each
-resource left unavailable and why; `cargo hil`, `cargo fw` and `cargo stand
-lease` fail on such an end. A recovery has a deadline (180 s); one past it
+resource left unavailable and why (`Client::release` answers `Ended`: clean,
+unavailable with each resource and why, or unheard). `cargo fw` and `cargo
+stand` print their work's result first and the end beside it; they keep
+the work's exit code, except that work which passed (0) and an end that is
+not clean exit 3. `cargo hil` fails its run on such an end. A recovery has a deadline (180 s); one past it
 leaves the resource unavailable, untouched until the driver returns. A
 driver that panics confirms nothing: its resource is left unavailable for
 that, with an unknown emission, and no longer counts as recovering, so a

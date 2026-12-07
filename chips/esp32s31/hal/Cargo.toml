@@ -64,7 +64,7 @@ oer-portable-bounded = { path = "../../../portable/bounded" }
 oer-portable-mmio = { path = "../../../portable/mmio", features = ["test-support"] }
 oer-portable-riscv = { path = "../../../portable/riscv", features = ["test-support"] }
 oer-tools-test-journal = { path = "../../../tools/test/journal" }
-serde_json = "=1.0.151"
+serde_json = "=1.0.157"
 tempfile = "=3.27.0"
 
 [lints]

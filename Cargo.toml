@@ -370,7 +370,7 @@ rustix = "1.1.6"
 # version's decoding (tools/analysis/riscv-decode/README.md).
 rv-asm = "=0.2.1"
 serde = "1.0.229"
-serde_json = "1.0.151"
+serde_json = "1.0.157"
 serialport = { version = "4.10.1", default-features = false }
 sha2 = "0.10.9"
 shlex = "2.0.1"

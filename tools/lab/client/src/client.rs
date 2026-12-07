@@ -27,6 +27,65 @@ pub const ROUTE_BUDGET: usize = 1 << 20;
 /// How often a client waiting for its lease looks whether it was cancelled.
 const WAIT_POLL: std::time::Duration = std::time::Duration::from_millis(200);
 
+/// The exit code of a command whose work passed and whose lease's end did
+/// not ([`Ended::exit_code`]).
+pub const LEASE_END_FAILED: u8 = 3;
+
+/// How a lease's end answered.
+#[must_use = "a lease's end that left resources unavailable is reported where a person reads it"]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum Ended {
+    /// Every resource's recovery confirmed it ready, or the lease was not
+    /// this client's to end (joined, or ended before).
+    Clean,
+    /// The lease ended with these resources left unavailable, each with
+    /// why; the scheduler keeps each one out until a person returns it.
+    Unavailable(Vec<(String, String)>),
+    /// No end was heard: the service refused the release, or the
+    /// connection failed. The service ends a lost client's lease all the
+    /// same; what it recovered is not known here.
+    Unheard(String),
+}
+
+impl Ended {
+    /// The line a person reads about the end; none for a clean one.
+    pub fn report(&self) -> Option<String> {
+        match self {
+            Self::Clean => None,
+            Self::Unavailable(unavailable) => Some(format!(
+                "the lease ended with {} left unavailable",
+                unavailable
+                    .iter()
+                    .map(|(resource, reason)| format!("{resource} ({reason})"))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )),
+            Self::Unheard(reason) => Some(format!("the lease's end was not heard: {reason}")),
+        }
+    }
+
+    /// The command's exit code after work that answered `work`: the work's
+    /// own code, unless the work passed (0) and the end was not clean:
+    /// then [`LEASE_END_FAILED`].
+    pub fn exit_code(&self, work: std::process::ExitCode) -> std::process::ExitCode {
+        match self {
+            Self::Unavailable(_) | Self::Unheard(_) if work == std::process::ExitCode::SUCCESS => {
+                std::process::ExitCode::from(LEASE_END_FAILED)
+            }
+            Self::Clean | Self::Unavailable(_) | Self::Unheard(_) => work,
+        }
+    }
+
+    /// The end as a result, for a caller whose work and end fail alike
+    /// (a scenario's harness): the report as the error.
+    pub fn into_result(self) -> Result<()> {
+        match self.report() {
+            None => Ok(()),
+            Some(report) => Err(report),
+        }
+    }
+}
+
 pub struct Client {
     stream: UnixStream,
     writer: Arc<Mutex<UnixStream>>,
@@ -418,36 +477,29 @@ impl Client {
 
     /// Finish the lease: the service admits no more operations, waits until
     /// its operations stopped, recovers its resources and reports each.
-    /// An error names every resource left unavailable and why: the run that
-    /// held it did not end clean. A joined lease stays with the command
-    /// that holds it.
-    pub fn release(&mut self) -> Result<()> {
+    /// The answer is the lease's end ([`Ended`]), never an error: the work
+    /// done under the lease is the caller's answer, and the end travels
+    /// beside it. A joined lease stays with the command that holds it.
+    pub fn release(&mut self) -> Ended {
         if self.joined || self.released {
-            return Ok(());
+            return Ended::Clean;
         }
-        self.send(&Request::Release)?;
+        if let Err(error) = self.send(&Request::Release) {
+            return Ended::Unheard(error);
+        }
         self.released = true;
         self.ended()
     }
 
-    /// Wait until the lease ended and its resources' recoveries ended; an
-    /// error names each resource left unavailable.
-    pub fn ended(&mut self) -> Result<()> {
+    /// Wait until the lease ended and its resources' recoveries ended.
+    pub fn ended(&mut self) -> Ended {
         loop {
-            match self.reply()? {
-                Reply::Ended { unavailable } if unavailable.is_empty() => return Ok(()),
-                Reply::Ended { unavailable } => {
-                    return Err(format!(
-                        "the lease ended with {} left unavailable",
-                        unavailable
-                            .iter()
-                            .map(|(resource, reason)| format!("{resource} ({reason})"))
-                            .collect::<Vec<_>>()
-                            .join(", ")
-                    ));
-                }
-                Reply::Refused { reason } => return Err(reason),
-                _ => {}
+            match self.reply() {
+                Ok(Reply::Ended { unavailable }) if unavailable.is_empty() => return Ended::Clean,
+                Ok(Reply::Ended { unavailable }) => return Ended::Unavailable(unavailable),
+                Ok(Reply::Refused { reason }) => return Ended::Unheard(reason),
+                Ok(_) => {}
+                Err(error) => return Ended::Unheard(error),
             }
         }
     }
@@ -850,5 +902,47 @@ mod tests {
         let received = service.join().unwrap();
         assert_eq!(received.len(), 1);
         assert!(matches!(received[0], Request::Hello { protocol: 6, .. }));
+    }
+
+    #[test]
+    fn a_lease_s_end_is_reported_beside_the_work_and_chooses_the_code() {
+        use std::process::ExitCode;
+        let unavailable = Ended::Unavailable(vec![
+            ("s31-a".into(), "no boot".into()),
+            ("router".into(), "ssh broke".into()),
+        ]);
+        let unheard = Ended::Unheard("connection reset".into());
+        assert_eq!(Ended::Clean.report(), None);
+        assert_eq!(
+            unavailable.report().as_deref(),
+            Some("the lease ended with s31-a (no boot), router (ssh broke) left unavailable")
+        );
+        assert_eq!(
+            unheard.report().as_deref(),
+            Some("the lease's end was not heard: connection reset")
+        );
+        // A clean end keeps every code of the work.
+        for work in [0, 1, 2, 130] {
+            assert_eq!(
+                Ended::Clean.exit_code(ExitCode::from(work)),
+                ExitCode::from(work)
+            );
+        }
+        // Work that passed and an end that did not: 3; work that failed
+        // keeps its own code.
+        for end in [&unavailable, &unheard] {
+            assert_eq!(
+                end.exit_code(ExitCode::SUCCESS),
+                ExitCode::from(LEASE_END_FAILED)
+            );
+            for work in [1, 2, 130] {
+                assert_eq!(end.exit_code(ExitCode::from(work)), ExitCode::from(work));
+            }
+        }
+        assert_eq!(Ended::Clean.into_result(), Ok(()));
+        assert_eq!(
+            unheard.into_result(),
+            Err("the lease's end was not heard: connection reset".to_owned())
+        );
     }
 }
