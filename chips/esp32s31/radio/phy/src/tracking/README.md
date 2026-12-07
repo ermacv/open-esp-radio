@@ -40,13 +40,13 @@ protocol-selected maintenance of individual operations. See the
 ## Operations and hardware effects
 
 The following effects are implemented source operations. They are not a list
-of operations qualified for concurrent radio use. Child operations are
-ordered inside the outer transition; completing one child does not release
-the outer owner's lease.
+of operations qualified for concurrent radio use. The pass
+(`target_port::pass`) runs its children in order inside one borrow of the
+radio's registers and grant; completing one child does not release it.
 
 | Operation | Selection and effects | Commit / restoration boundary |
 | --- | --- | --- |
-| [Outer parameter tracking](parameters.rs) | Registered policy selects RFPLL, Wi-Fi I2C, power and calibration, and temperature children. Inhibited policy skips hardware children. | Critical-section actions bracket the graph. The current target port acknowledges them logically; the caller supplies actual exclusion. Inhibited completion does not mean calibration data was refreshed. |
+| [The pass](../target_port/pass.rs) | Registered policy ([parameters](parameters.rs)) selects RFPLL, Wi-Fi I2C, power and calibration, and temperature children. Inhibited policy skips hardware children. | The vendor's critical section is the borrow the pass holds; the pass writes no hardware of its own. A child's failure ends the pass after that child's take-downs. Inhibited completion does not mean calibration data was refreshed. |
 | [Power compensation](power.rs) | Computes a temperature decision; changed enabled gain publishes Wi-Fi's gain through BBPLL calibration enable/disable edges. | Gain/temperature outcome follows the child and BBPLL tail. An unchanged decision does not publish gain. Live gain publication atomicity is not qualified. |
 | [Wi-Fi I2C tracking](i2c.rs) | A temperature-band change executes two field writes, each one whole analog-bus transaction whose four waits are each an observation settle of its own. | The new band is committed only after both writes. No band change means no writes. The analog bus must have one transaction owner. Safe overlap with active TX/RX is not established. |
 | [Temperature sampling](../analog/temperature.rs) | Reads PHY-I2C range and sensor code; may also write a new range. This is not an unconditional read-only operation. | The sensor transition carries matching completions. Concurrent sensor/range access is not qualified. |
@@ -108,7 +108,7 @@ flowchart TD
 
 ## Current parent and grant boundaries
 
-The outer graph follows `phy_param_track_tot` in the pinned esp-phy-lib:
+The pass follows `phy_param_track_tot` in the pinned esp-phy-lib:
 
 ```mermaid
 flowchart LR
@@ -189,9 +189,9 @@ Gaps are measured within each invocation, never between successive invocations.
 The target wraps the actual child future without
 adding wakes, polls or timers. These intervals include interrupts and observer
 overhead, so they are not CPU cycle measurements. Operation time minus poll
-time includes suspension, executor scheduling and outer transition overhead.
+time includes suspension, executor scheduling and the pass's own overhead.
 The measured Pending-to-poll gaps exclude the initial poll-entry delay and
-outer transition overhead, but do not reveal when the awaited hardware or
+the pass's own overhead, but do not reveal when the awaited hardware or
 timer actually became ready. Neither these gaps nor the remaining time may be
 labelled requested hardware delay or CPU idle time. The recorder
 rejects malformed intervals instead of accepting them as a
