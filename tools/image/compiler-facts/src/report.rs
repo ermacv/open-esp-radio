@@ -11,7 +11,10 @@ use sha2::{Digest, Sha256};
 
 pub struct Configuration {
     pub limit: u64,
-    pub output: PathBuf,
+    /// The large-values report's path: a workspace crate's alone.
+    pub output: Option<PathBuf>,
+    /// The taken-address sidecar's path: every crate compiled for the target.
+    pub taken: PathBuf,
     pub manifest: PathBuf,
     pub metadata_hash: String,
     pub driver_id: String,
@@ -28,8 +31,7 @@ impl Configuration {
             serde_json::from_str(&std::env::var("OER_LARGE_VALUES_WORKSPACE").ok()?).ok()?;
         let target = std::env::var("OER_LARGE_VALUES_TARGET").ok()?;
         let kind = super::argument(arguments, "--crate-type")?;
-        if !workspace.contains(&manifest)
-            || kind.split(',').any(|kind| kind == "proc-macro")
+        if kind.split(',').any(|kind| kind == "proc-macro")
             || super::argument(arguments, "--target")? != target
             || !super::argument(arguments, "--emit")?
                 .split(',')
@@ -37,19 +39,18 @@ impl Configuration {
         {
             return None;
         }
-        let output = super::output_path(arguments)?;
-        let binary = kind.split(',').any(|kind| kind == "bin").then(|| {
-            output.with_file_name(
-                output
-                    .file_name()
-                    .expect("the report has a file name")
-                    .to_string_lossy()
-                    .trim_end_matches(".large-values.json"),
-            )
-        });
+        let stem = super::output_stem(arguments)?;
+        let binary = kind
+            .split(',')
+            .any(|kind| kind == "bin")
+            .then(|| stem.clone());
+        let output = workspace
+            .contains(&manifest)
+            .then(|| super::with_suffix(&stem, ".large-values.json"));
         Some(Self {
             limit: std::env::var("OER_LARGE_VALUES_LIMIT").ok()?.parse().ok()?,
             output,
+            taken: super::with_suffix(&stem, ".taken.json"),
             manifest,
             metadata_hash: super::codegen_argument(arguments, "metadata").unwrap_or_default(),
             driver_id: std::env::var("OER_LARGE_VALUES_DRIVER_ID").ok()?,
@@ -88,13 +89,16 @@ impl CrateReport {
         &mut self,
         configuration: &Configuration,
     ) -> Result<(), Box<dyn std::error::Error>> {
+        let Some(output) = &configuration.output else {
+            return Ok(());
+        };
         if let Some(binary) = &configuration.binary {
             let mut file = std::fs::File::open(binary)?;
             let mut digest = Sha256::new();
             std::io::copy(&mut file, &mut digest)?;
             self.binary_sha256 = Some(format!("{:x}", digest.finalize()));
         }
-        std::fs::write(&configuration.output, serde_json::to_vec(self)?)?;
+        std::fs::write(output, serde_json::to_vec(self)?)?;
         Ok(())
     }
 }

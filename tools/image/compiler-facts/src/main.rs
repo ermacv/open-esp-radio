@@ -15,6 +15,7 @@ extern crate rustc_public;
 
 mod bridge;
 mod report;
+mod taken;
 
 use std::{ffi::OsString, path::PathBuf, process::ExitCode};
 
@@ -47,14 +48,24 @@ fn main() -> ExitCode {
         return ExitCode::FAILURE;
     };
     let mut collected = None;
-    let status = bridge::run(&arguments, |instances, source_span| {
-        collected = Some(report::collect(instances, &configuration, source_span));
+    let status = bridge::run(&arguments, |generated| {
+        let report = configuration
+            .output
+            .is_some()
+            .then(|| report::collect(generated.instances, &configuration, generated.source_span));
+        collected = Some((report, taken::Taken::collect(generated)));
     });
     if status == ExitCode::SUCCESS
-        && let Some(mut report) = collected
-        && let Err(error) = report.write(&configuration)
+        && let Some((report, taken)) = collected
     {
-        eprintln!("warning: large-values report: {error}");
+        if let Some(mut report) = report
+            && let Err(error) = report.write(&configuration)
+        {
+            eprintln!("warning: large-values report: {error}");
+        }
+        if let Err(error) = taken::write(&taken, &configuration) {
+            eprintln!("warning: taken report: {error}");
+        }
     }
     status
 }
@@ -72,11 +83,18 @@ fn argument(arguments: &[OsString], name: &str) -> Option<String> {
     })
 }
 
-fn output_path(arguments: &[OsString]) -> Option<PathBuf> {
+/// The crate's output path without an extension: `<crate><extra-filename>`.
+fn output_stem(arguments: &[OsString]) -> Option<PathBuf> {
     let directory = PathBuf::from(argument(arguments, "--out-dir")?);
     let name = argument(arguments, "--crate-name")?;
     let extra = codegen_argument(arguments, "extra-filename").unwrap_or_default();
-    Some(directory.join(format!("{name}{extra}.large-values.json")))
+    Some(directory.join(format!("{name}{extra}")))
+}
+
+fn with_suffix(stem: &std::path::Path, suffix: &str) -> PathBuf {
+    let mut path = stem.as_os_str().to_owned();
+    path.push(suffix);
+    PathBuf::from(path)
 }
 
 fn codegen_argument(arguments: &[OsString], name: &str) -> Option<String> {
