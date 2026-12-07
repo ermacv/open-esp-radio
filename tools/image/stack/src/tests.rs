@@ -3315,3 +3315,32 @@ fn a_zcmp_pop_writes_its_list_so_an_earlier_load_is_not_the_call_target() {
     assert_eq!(call.source, Some(sweep::TargetSource::StackSlot));
     assert_eq!(call.load, None);
 }
+
+#[test]
+fn a_source_line_is_the_innermost_frame_s_file_and_line() {
+    let elf = fixture("writer");
+    let (dwarf, _) = debug(&elf);
+    let copied = oer_tools_analysis_elf::dwarf::Symbolizer::new(&elf).unwrap();
+    let mut lines = 0;
+    for function in functions(&elf).unwrap() {
+        for address in (function.address..function.address + function.size).step_by(2) {
+            let expected = copied
+                .frames(u64::from(address))
+                .unwrap()
+                .into_iter()
+                .find_map(|frame| match (frame.file, frame.line) {
+                    (Some(file), Some(line)) => Some(format!("{file}:{line}")),
+                    _ => None,
+                });
+            assert_eq!(
+                dwarf.source_line(address).unwrap(),
+                expected,
+                "{address:#010x}"
+            );
+            lines += usize::from(expected.is_some());
+        }
+    }
+    assert!(lines > 0, "the fixture names lines");
+    // No code at the address: no line.
+    assert_eq!(dwarf.source_line(0xffff_fffc).unwrap(), None);
+}

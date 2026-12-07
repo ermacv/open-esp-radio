@@ -648,6 +648,21 @@ impl Dwarf {
             .collect())
     }
 
+    /// The source line of the code at `address`, `file:line` of its innermost
+    /// frame; none where the DWARF covers no code there or names no line.
+    pub fn source_line(&self, address: u32) -> Result<Option<String>> {
+        let frames = self
+            .symbolizer
+            .frames(u64::from(address))
+            .map_err(|error| invalid(error.to_string()))?;
+        Ok(frames
+            .into_iter()
+            .find_map(|frame| match (frame.file, frame.line) {
+                (Some(file), Some(line)) => Some(format!("{file}:{line}")),
+                _ => None,
+            }))
+    }
+
     /// The copies of the executor's task poll boundaries: the subprograms
     /// a parameter of type [`crate::TASK_POLL_MARK`] marks.
     pub fn poll_boundaries(&self) -> &Marked {

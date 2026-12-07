@@ -17,6 +17,22 @@ pub struct Allocation {
 
 /// The allocation for the bound of the first ELF's task stack. The bound must
 /// be complete and rest only on admitted assumptions.
+/// Write the runtime's task-stack report into `directory`, then [`select`]:
+/// a refusal leaves the report beside it.
+pub(super) fn report_and_select(
+    fs: &dyn oer_tools_os_durable::FileSystem,
+    directory: &std::path::Path,
+    audit: &StackAudit,
+    policy: &StackPolicy,
+) -> Result<Vec<Allocation>> {
+    crate::write_over(
+        fs,
+        directory.join(crate::stack::RUNTIME_REPORT),
+        audit.render().as_bytes(),
+    )?;
+    select(audit, policy)
+}
+
 pub(super) fn select(audit: &StackAudit, policy: &StackPolicy) -> Result<Vec<Allocation>> {
     policy
         .proven_task_stacks()?
@@ -238,6 +254,21 @@ mod hart_tests {
         let image = image(&code, &[("task_0", 0, 1024)]);
         let audit = StackAudit::of(&fs, &image, &policy, &policy.runtime_task_stacks()).unwrap();
 
+        // The refusal leaves the report in the output directory.
+        {
+            use oer_tools_os_durable::FileSystem as _;
+            let out = oer_tools_os_durable::Memory::new();
+            let directory = std::path::Path::new("/out");
+            out.create_dir(directory).unwrap();
+            let error = report_and_select(&out, directory, &audit, &policy)
+                .unwrap_err()
+                .to_string();
+            assert!(error.contains("unresolved sites"), "{error}");
+            let report = out
+                .read(&directory.join(crate::stack::RUNTIME_REPORT))
+                .unwrap();
+            assert_eq!(String::from_utf8(report).unwrap(), audit.render());
+        }
         for which in ["first", "final"] {
             let error = proven_bound(&audit, 0, which).unwrap_err().to_string();
             for detail in [

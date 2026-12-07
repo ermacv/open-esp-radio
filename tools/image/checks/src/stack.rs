@@ -401,6 +401,16 @@ impl Image {
 
     /// The name of the function (of the image or a companion) that holds
     /// `address`.
+    /// An unresolved site's label: the function and offset that hold it,
+    /// and its source line where the DWARF has one.
+    pub(crate) fn site_at(&self, address: u32) -> Result<String> {
+        let function = self.function_at(address);
+        Ok(match self.dwarf.source_line(address)? {
+            Some(line) => format!("{function} ({line})"),
+            None => function,
+        })
+    }
+
     pub(crate) fn function_at(&self, address: u32) -> String {
         match self.containing(address) {
             Some((name, 0)) => name,
@@ -560,8 +570,8 @@ impl StackAudit {
                 let mut unresolved = walked
                     .unresolved
                     .iter()
-                    .map(|&(site, reason)| (reason, site, image.function_at(site)))
-                    .collect::<Vec<_>>();
+                    .map(|&(site, reason)| Ok((reason, site, image.site_at(site)?)))
+                    .collect::<Result<Vec<_>>>()?;
                 unresolved.sort();
                 bounds.push(StackBound {
                     name: name.clone(),
