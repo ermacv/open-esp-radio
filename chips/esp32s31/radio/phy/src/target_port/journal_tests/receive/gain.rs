@@ -1154,7 +1154,7 @@ fn the_observer_is_told_each_estimate_and_each_correction() {
     /// An offset every search's first round accepts.
     const NEAR: [i32; 3] = [0x10, -0x08, 0x40];
     let mut devices = models(Receiver::Quiet);
-    devices.estimator = Estimator::new(EstimatorScript {
+    devices.fe.estimator = Estimator::new(EstimatorScript {
         ready: Readiness::After(0),
         activity: Activity::First(0),
         accumulators: Accumulators::Constant(NEAR),
