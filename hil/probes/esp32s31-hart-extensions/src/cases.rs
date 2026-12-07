@@ -156,10 +156,12 @@ ext_restore:
     ret
     .endm
 
+    // Each case's `.global` stands before its `CASE`, outside the macro,
+    // so that a reader of the source sees every symbol this assembly
+    // defines (the ROM facts' check of foreign declarations).
     .macro CASE name
     .section .text.\name, "ax", @progbits
     .balign 4
-    .global \name
     .type \name, @function
 \name:
     addi sp, sp, -64
@@ -195,33 +197,39 @@ ext_restore:
     .size \name, . - \name
     .endm
 
+    .global ext_case_misa
     CASE ext_case_misa
     csrr a0, misa
     END ext_case_misa
 
+    .global ext_case_zba
     CASE ext_case_zba
     li a1, 3
     li a2, 5
     sh1add a0, a1, a2
     END ext_case_zba
 
+    .global ext_case_zbb
     CASE ext_case_zbb
     li a1, 0x10000
     clz a0, a1
     END ext_case_zbb
 
+    .global ext_case_zbs
     CASE ext_case_zbs
     li a1, 0
     li a2, 31
     bset a0, a1, a2
     END ext_case_zbs
 
+    .global ext_case_zcb_mul
     CASE ext_case_zcb_mul
     li a0, 7
     li a1, 6
     c.mul a0, a1
     END ext_case_zcb_mul
 
+    .global ext_case_zcb_lbu
     CASE ext_case_zcb_lbu
     la a1, ext_lbu_word
     c.lbu a0, 1(a1)
@@ -229,6 +237,7 @@ ext_restore:
 
     // The four words a push leaves, read at their addresses, then the pop:
     // the value is 1 when s0-s2 and sp are as before.
+    .global ext_case_push
     CASE ext_case_push
     li ra, {ra}
     mv t5, sp
@@ -257,22 +266,26 @@ ext_restore:
 1:
     END ext_case_push
 
+    .global ext_case_popret
     CASE ext_case_popret
     call ext_popret_callee
     sw s0, 0(t6)
     END ext_case_popret
 
+    .global ext_case_popretz
     CASE ext_case_popretz
     call ext_popretz_callee
     sw s0, 0(t6)
     END ext_case_popretz
 
+    .global ext_case_mva01s
     CASE ext_case_mva01s
     cm.mva01s s0, s1
     sw a0, 0(t6)
     sw a1, 4(t6)
     END ext_case_mva01s
 
+    .global ext_case_mvsa01
     CASE ext_case_mvsa01
     li s0, 0
     li s1, 0
@@ -283,6 +296,7 @@ ext_restore:
     sw s1, 4(t6)
     END ext_case_mvsa01
 
+    .global ext_case_fence_i
     CASE ext_case_fence_i
     fence.i
     li a0, 1
@@ -290,6 +304,7 @@ ext_restore:
 
     // MIE is set for two instructions: a raised line is taken here and
     // ends the case.
+    .global ext_case_control
     CASE ext_case_control
     csrsi mstatus, {mie}
     nop
@@ -298,6 +313,7 @@ ext_restore:
     li a0, 0
     END ext_case_control
 
+    .global ext_case_push_masked
     CASE ext_case_push_masked
     cm.push {{ra, s0}}, -16
     csrr a0, mstatus
