@@ -276,7 +276,7 @@ fn run(
         &bundle,
         measurements,
     );
-    let released = client.release();
+    let released = client.release().into_result();
     ran.and(released)
 }
 

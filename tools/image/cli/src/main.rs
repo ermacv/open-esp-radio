@@ -305,7 +305,9 @@ fn tool(parent: oer_tools_os_process::Parent) -> ExitCode {
             Command::Probe { package, jobs } => {
                 println!("{}", probe::build(parent, &root, &package, jobs)?.display());
             }
-            Command::Flash { image, board } => command::flash_image(parent, &root, &image, &board)?,
+            Command::Flash { image, board } => {
+                return command::flash_image(parent, &root, &image, &board);
+            }
             Command::Run {
                 image,
                 board,
@@ -328,7 +330,7 @@ fn tool(parent: oer_tools_os_process::Parent) -> ExitCode {
             }
             Command::Monitor { board, start } => command::monitor(&board, start)?,
             Command::Boards => command::list_boards()?,
-            Command::PowerCycle { board } => command::power_cycle(&board)?,
+            Command::PowerCycle { board } => return command::power_cycle(&board),
             Command::Idf {
                 command: IdfCommand::List,
             } => idf::list(&root)?,

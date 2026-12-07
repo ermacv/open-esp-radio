@@ -77,13 +77,15 @@ pub(crate) fn init(root: &Path, cli: InitCli) -> Result<std::process::ExitCode> 
     write_private(&path, &text)?;
     // The service recovers the boards it reads to their end states.
     client.administer(oer_tools_lab_client::protocol::Request::Reload)?;
-    client.release()?;
     println!("wrote {} with {} board(s)", path.display(), boards.len());
     println!(
         "next: name each board as written on it, add the hubs and the fixture sections \
          (tools/lab/model/stand.example.toml), then `cargo stand discover` and `cargo stand doctor`"
     );
-    Ok(std::process::ExitCode::SUCCESS)
+    Ok(crate::service::end_lease(
+        &mut client,
+        std::process::ExitCode::SUCCESS,
+    ))
 }
 
 /// The stand file of `boards` (MAC and chip profile) on the host `host`.
