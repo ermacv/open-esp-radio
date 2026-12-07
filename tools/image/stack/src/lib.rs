@@ -88,6 +88,7 @@
     reason = "host tool: the ban covers the code an image reaches"
 )]
 
+mod census;
 mod cha;
 mod contexts;
 mod dwarf;
@@ -112,6 +113,7 @@ use oer_tools_analysis_riscv_program::facts::ImageFacts;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
+pub use census::{Census, Holding, Refusal, census, census_resolutions};
 pub use cha::{
     AddressUseAudit, FunctionPointerAudit, FunctionPointerType, PcRelativeUse, StorageEvidence,
     TypeFacts, TypedStore, UnknownUse, audit_function_addresses, function_pointer_resolutions,

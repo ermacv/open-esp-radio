@@ -27,6 +27,12 @@ pub enum Fact {
     /// to the entry and that the entry installs its stack pointer before any
     /// stack access; the bootstrap's stack path ends there.
     StageTwoEntry,
+    /// The census of code addresses the image holds as a value
+    /// ([`crate::census`]): an indirect call or jump no finer fact resolves
+    /// may reach any of them. It names no [`Assumption`]; it rests on the
+    /// image's relocations being whole and on no code forging a code
+    /// address.
+    AddressCensus,
 }
 
 /// What a resolution takes for granted that the analysis does not prove: a
@@ -67,7 +73,7 @@ impl Fact {
     /// on the executor invariant.
     pub fn assumption(self) -> Option<Assumption> {
         match self {
-            Self::StageTwoEntry | Self::WakerVtables => None,
+            Self::StageTwoEntry | Self::WakerVtables | Self::AddressCensus => None,
             Self::FieldType => Some(Assumption::ExecutorInvariant),
         }
     }

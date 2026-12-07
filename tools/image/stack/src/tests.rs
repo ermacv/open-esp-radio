@@ -174,10 +174,10 @@ const LOAD_RA: u32 = 0x00c1_2083; // lw ra, 12(sp)
 const SP_UP_16: u32 = 0x0101_0113; // addi sp, sp, 16
 const SP_DOWN_32: u32 = 0xfe01_0113; // addi sp, sp, -32
 const SP_UP_32: u32 = 0x0201_0113; // addi sp, sp, 32
-const RET: u32 = 0x0000_8067; // jalr zero, 0(ra)
+pub(crate) const RET: u32 = 0x0000_8067; // jalr zero, 0(ra)
 const LOAD_SLOT: u32 = 0x0001_2783; // lw a5, 0(sp)
 const CALL_A5: u32 = 0x0007_80e7; // jalr ra, 0(a5)
-const TEXT: u32 = 0x1000;
+pub(crate) const TEXT: u32 = 0x1000;
 const BRANCH_NEXT: u32 = 0x0000_0263; // beq zero, zero, 4
 
 mod compiled_frames;
@@ -228,7 +228,7 @@ pub(crate) struct Symbol {
     pub(crate) frame: Option<u8>,
 }
 
-const RODATA: u32 = 0x2000;
+pub(crate) const RODATA: u32 = 0x2000;
 
 /// A static RV32 executable with one loaded `.text` holding the symbols in
 /// order from `TEXT`, a symbol table and `.stack_sizes`.
@@ -283,14 +283,14 @@ fn placed(
 /// `.rodata` words at `RODATA`: which of them carry an `R_RISCV_32`
 /// relocation (by index), and its symbols as (name, byte offset, size); a
 /// size of zero is a label.
-struct Rodata<'a> {
-    words: &'a [u32],
-    relocated: &'a [usize],
-    objects: &'a [(&'static str, u32, u32)],
+pub(crate) struct Rodata<'a> {
+    pub(crate) words: &'a [u32],
+    pub(crate) relocated: &'a [usize],
+    pub(crate) objects: &'a [(&'static str, u32, u32)],
 }
 
 /// An executable of `symbols` at `text_base` and `rodata`.
-fn built(text_base: u32, symbols: &[Symbol], rodata: &Rodata<'_>) -> Vec<u8> {
+pub(crate) fn built(text_base: u32, symbols: &[Symbol], rodata: &Rodata<'_>) -> Vec<u8> {
     recorded(text_base, symbols, rodata, None)
 }
 
