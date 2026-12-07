@@ -31,7 +31,7 @@ use crate::{
     record::{PhyRecord, WaitSite},
     scope::{Level, within},
     tx::{
-        calibration::{PhyPowerAttenuationRequest, tone_arm},
+        calibration::PhyPowerAttenuationRequest,
         power_detector::sar_signal_reference,
         sar::{ReadyPoll, ToneArm},
     },
@@ -202,7 +202,7 @@ pub(crate) fn tx_iq_mis_power<D: PhyShortDelay, K: SettleCounter + WaitTally + ?
             panic!("the backend completes the polarity's two-microsecond settle");
         }
     }
-    let arm = tone_arm(request.clear_tone_after_ready);
+    let arm = crate::tx::calibration::TONE_ARM;
     let mut power = [0_i16; 2];
     for (first, power) in [true, false].into_iter().zip(power.iter_mut()) {
         crate::hardware::configure_phy_txiq_mis_power(
@@ -282,7 +282,6 @@ pub(crate) fn tx_iq_cover<D: PhyShortDelay, K: SettleCounter + WaitTally + ?Size
         attenuation,
         selector: request.selector,
         reference_codes: request.reference_codes,
-        clear_tone_after_ready: request.clear_tone_after_ready,
     };
     let mut gain = 0_i8;
     let mut phase = 0_i8;
@@ -580,7 +579,6 @@ fn measure<D: PhyShortDelay, K: SettleCounter + WaitTally + ?Sized>(
             attenuation,
             selector: request.selector,
             reference_codes: request.reference_codes,
-            clear_tone_after_ready: request.clear_tone_after_ready,
         },
         record,
         WaitSite::TxIq,
@@ -801,7 +799,6 @@ pub(crate) fn tx_iq_init<
         attenuation,
         selector: SELECTOR,
         reference_codes: parameters.reference_codes,
-        clear_tone_after_ready: parameters.clear_tone_after_ready,
     };
     let initial = tx_iq_calibration::<D, K, R>(
         counter,

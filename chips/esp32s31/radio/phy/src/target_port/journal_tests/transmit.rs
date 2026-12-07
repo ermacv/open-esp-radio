@@ -563,7 +563,6 @@ pub(super) mod bounds {
         let request = crate::tx::calibration::PhyTxCapSearchRequest {
             tone_selector: 0x80,
             attenuation: 40,
-            clear_tone_after_ready: true,
         };
         let (result, micros) = spun(devices(last_read(), IDLE), |counter, registers, record| {
             crate::tx::calibration::tx_cap_search::<RomShortDelay, _>(
@@ -588,7 +587,6 @@ pub(super) mod bounds {
             base_attenuation: 20,
             initial_serial_error: 4,
             reference_codes: REFERENCE_CODES,
-            clear_tone_after_ready: true,
         };
         let (result, micros) = spun(far(last_read(), IDLE), |counter, registers, record| {
             crate::tx::power::power_control_point::<RomShortDelay, _>(
@@ -610,7 +608,6 @@ pub(super) mod bounds {
             environment: ENVIRONMENT,
             capacitance: [0x10, 0x11, 0x12, 0x13, 0x14, 0x15],
             initial_attenuation: 40,
-            clear_tone_after_ready: true,
             reference_codes: REFERENCE_CODES,
         };
         for mode in [
@@ -640,7 +637,6 @@ pub(super) mod bounds {
         let bound = crate::tx::power_detector::PWDET_BOUND.as_micros();
         let parameters = crate::tx::power_detector::PhyPwdetParameters {
             dco: ENVIRONMENT.dco,
-            clear_tone_after_ready: true,
             reference_codes: REFERENCE_CODES,
         };
         let (result, micros) = spun(
@@ -689,7 +685,6 @@ pub(super) mod bounds {
         let request = crate::tx::dc_power_detector::PhyTxDcPwdetSearchRequest {
             identity: 0,
             initial: [0x100; 4],
-            clear_tone_after_ready: true,
         };
         let (result, micros) = spun(
             devices(last_read(), slow_pbus()),
@@ -710,7 +705,6 @@ pub(super) mod bounds {
         let bound = crate::tx::dc_power_detector::TX_DC_PWDET_BOUND.as_micros();
         let parameters = crate::tx::dc_power_detector::PhyTxDcPwdetParameters {
             dco: [[0x100; 4]; 3],
-            clear_tone_after_ready: true,
         };
         for mode in [
             crate::tx::dc_power_detector::PhyTxDcPwdetMode::Wifi,
@@ -752,7 +746,7 @@ pub(super) mod bounds {
                 counter,
                 registers,
                 REFERENCE_CODES,
-                crate::tx::calibration::tone_arm(true),
+                crate::tx::sar::ToneArm::Cleared,
                 record,
                 WaitSite::TxIq,
             )
@@ -765,7 +759,6 @@ pub(super) mod bounds {
             attenuation: 0x30,
             selector: 0x80,
             reference_codes: REFERENCE_CODES,
-            clear_tone_after_ready: true,
         };
         let (result, micros) = spun(slow(), |counter, registers, record| {
             tx_iq_mis_power::<RomShortDelay, _>(
@@ -783,7 +776,6 @@ pub(super) mod bounds {
             attenuation: 0x30,
             selector: 0x80,
             reference_codes: REFERENCE_CODES,
-            clear_tone_after_ready: true,
         };
         let (result, micros) = spun(slow(), |counter, registers, record| {
             tx_iq_cover::<RomShortDelay, _>(counter, registers, cover, record, WaitSite::TxIq)
@@ -816,7 +808,6 @@ pub(super) mod bounds {
                         attenuation: 0x40,
                         selector: 0x80,
                         reference_codes: REFERENCE_CODES,
-                        clear_tone_after_ready: true,
                     },
                     record,
                 )
@@ -833,7 +824,6 @@ pub(super) mod bounds {
             initial_attenuation: 0x50,
             environment: ENVIRONMENT,
             reference_codes: REFERENCE_CODES,
-            clear_tone_after_ready: true,
         };
         let (result, micros) = spun(slow(), |counter, registers, record| {
             tx_iq_init::<RomShortDelay, _, _>(counter, registers, parameters, record)

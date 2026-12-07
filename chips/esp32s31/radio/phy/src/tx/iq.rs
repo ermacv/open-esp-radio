@@ -51,7 +51,6 @@ pub struct PhyTxIqMisPowerRequest {
     pub attenuation: u8,
     pub selector: u16,
     pub reference_codes: [i16; 2],
-    pub clear_tone_after_ready: bool,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -72,7 +71,6 @@ pub struct PhyTxIqCoverRequest {
     pub attenuation: u8,
     pub selector: u16,
     pub reference_codes: [i16; 2],
-    pub clear_tone_after_ready: bool,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -97,7 +95,6 @@ pub struct PhyTxIqCalibrationRequest {
     pub attenuation: u8,
     pub selector: u16,
     pub reference_codes: [i16; 2],
-    pub clear_tone_after_ready: bool,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -131,7 +128,6 @@ pub struct PhyTxIqInitParameters {
     pub channel_6_dcode: [u8; 2],
     pub initial_attenuation: i8,
     pub reference_codes: [i16; 2],
-    pub clear_tone_after_ready: bool,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

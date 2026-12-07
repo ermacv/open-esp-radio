@@ -251,7 +251,7 @@ fn vendor_calibration<A: Answers>(
             hardware.configure_power_control_tone(0x80, step);
             vendor_average(counter, hardware, 2, ReadyPoll::Tone, false).is_some()
         })
-        && vendor_cover(counter, hardware, measured.cover, true, measured.written);
+        && vendor_cover(counter, hardware, measured.cover, false, measured.written);
     vendor_exit(counter, hardware);
     write_back_txiq_tone_control(hardware, word);
     if variant == Loopback {
@@ -275,7 +275,6 @@ fn calibration(variant: PhyTxIqCalibrationVariant) -> PhyTxIqCalibrationRequest 
         attenuation: 0x40,
         selector: 0x80,
         reference_codes: REFERENCE_CODES,
-        clear_tone_after_ready: true,
     }
 }
 
@@ -338,7 +337,11 @@ fn the_linear_power_sums_two_passes_of_the_signal_over_the_reference() {
                         counter,
                         hardware,
                         codes,
-                        crate::tx::calibration::tone_arm(cleared),
+                        if cleared {
+                            crate::tx::sar::ToneArm::Cleared
+                        } else {
+                            crate::tx::sar::ToneArm::Kept
+                        },
                         record,
                         WaitSite::TxIq,
                     )
@@ -373,7 +376,6 @@ fn the_mismatch_power_measures_each_polarity_image_after_two_microseconds() {
                         attenuation: 0x2c,
                         selector: 0x81,
                         reference_codes: REFERENCE_CODES,
-                        clear_tone_after_ready: true,
                     },
                     record,
                     WaitSite::TxIq,
@@ -381,7 +383,7 @@ fn the_mismatch_power_measures_each_polarity_image_after_two_microseconds() {
             },
             |counter, hardware| {
                 assert!(vendor_mis_power(
-                    counter, hardware, polarity, 0x2c, 0x81, true
+                    counter, hardware, polarity, 0x2c, 0x81, false
                 ));
             },
         );
@@ -414,14 +416,19 @@ fn covered(
                     attenuation: 0x30,
                     selector: 0x80,
                     reference_codes: REFERENCE_CODES,
-                    clear_tone_after_ready: true,
                 },
                 record,
                 WaitSite::TxIq,
             )
         },
         |counter, hardware| {
-            assert!(vendor_cover(counter, hardware, [0x24, 0x30], true, written));
+            assert!(vendor_cover(
+                counter,
+                hardware,
+                [0x24, 0x30],
+                false,
+                written
+            ));
         },
     )
 }
@@ -769,7 +776,6 @@ fn parameters(initial_attenuation: i8, channel_6_dcode: [u8; 2]) -> PhyTxIqInitP
         initial_attenuation,
         environment: ENVIRONMENT,
         reference_codes: REFERENCE_CODES,
-        clear_tone_after_ready: true,
     }
 }
 

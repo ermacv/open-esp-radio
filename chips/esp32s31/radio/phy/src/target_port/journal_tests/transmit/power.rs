@@ -28,7 +28,7 @@ mod power_control_point {
     /// to 30 can be read.
     const TARGET: i16 = 26;
 
-    fn request(base: i16, serial: i16, clear: bool) -> PhyPowerControlPointRequest {
+    fn request(base: i16, serial: i16) -> PhyPowerControlPointRequest {
         PhyPowerControlPointRequest {
             identity: 1,
             target: TARGET,
@@ -36,13 +36,13 @@ mod power_control_point {
             base_attenuation: base,
             initial_serial_error: serial,
             reference_codes: LOW_REFERENCE_CODES,
-            clear_tone_after_ready: clear,
         }
     }
 
     /// The point over iterations whose errors are `errors`, the last
-    /// repeated, against the vendor's iterations at `tones`, with the arm
-    /// kept and cleared: its outcome, the same either way.
+    /// repeated, against the vendor's iterations at `tones`, the arm cleared
+    /// (`phy_tx_pwctrl_init_cal_new` forces `phy_param[0x1aa]` to 1): its
+    /// outcome.
     fn point(
         base: i16,
         serial: i16,
@@ -55,27 +55,25 @@ mod power_control_point {
             .flat_map(|&error| [sample_of_level(TARGET + error, LOW_REFERENCE_CODES); 4])
             .collect();
         let samples = Samples::Listed(samples.leak());
-        let [kept, cleared] = [false, true].map(|clear| {
+        {
             let (result, record) = same(
                 || sampled(Conversion::After(0), samples, IDLE),
                 |counter, hardware, record| {
                     crate::tx::power::power_control_point::<RomShortDelay, _>(
                         counter,
                         hardware,
-                        request(base, serial, clear),
+                        request(base, serial),
                         record,
                         WaitSite::TxPower,
                     )
                 },
                 |counter, hardware| {
-                    assert!(vendor_point(counter, hardware, 0x80, tones, clear));
+                    assert!(vendor_point(counter, hardware, 0x80, tones, true));
                 },
             );
             assert_eq!(record, PhyRecord::Clean);
             result
-        });
-        assert_eq!(kept, cleared);
-        kept
+        }
     }
 
     fn ended(
@@ -177,7 +175,7 @@ mod power_control_point {
                 crate::tx::power::power_control_point::<RomShortDelay, _>(
                     counter,
                     hardware,
-                    request(20, 4, true),
+                    request(20, 4),
                     record,
                     WaitSite::TxPower,
                 )
@@ -198,12 +196,11 @@ mod tx_power {
     const CAPACITANCE: [u8; 6] = [0x10, 0x11, 0x12, 0x13, 0x14, 0x15];
     const BLUETOOTH: PhyTxPowerMode = PhyTxPowerMode::Bluetooth;
 
-    fn parameters(clear: bool) -> PhyTxPowerParameters {
+    fn parameters() -> PhyTxPowerParameters {
         PhyTxPowerParameters {
             environment: ENVIRONMENT,
             capacitance: CAPACITANCE,
             initial_attenuation: 40,
-            clear_tone_after_ready: clear,
             reference_codes: REFERENCE_CODES,
         }
     }
@@ -312,7 +309,6 @@ mod tx_power {
     fn run(
         make: impl Fn() -> Devices,
         mode: PhyTxPowerMode,
-        clear: bool,
     ) -> (Result<PhyTxPowerOutcome, PhyFault>, PhyRecord) {
         same(
             make,
@@ -320,13 +316,13 @@ mod tx_power {
                 crate::tx::power::tx_power::<RomShortDelay, _>(
                     counter,
                     hardware,
-                    parameters(clear),
+                    parameters(),
                     mode,
                     record,
                     WaitSite::TxPower,
                 )
             },
-            |counter, hardware| vendor_tx_power(counter, hardware, mode, clear, [40, 40, 42]),
+            |counter, hardware| vendor_tx_power(counter, hardware, mode, false, [40, 40, 42]),
         )
     }
 
@@ -343,7 +339,6 @@ mod tx_power {
                     devices
                 },
                 mode,
-                true,
             );
             assert_eq!(result, Err(PhyFault::FrequencyReady), "{mode:?}");
             assert_eq!(
@@ -364,29 +359,25 @@ mod tx_power {
     /// each with their controls 0, 0x5555, then 0xaaaa; then the point.
     #[test]
     fn wi_fi_s_graph_visits_its_three_channels_in_the_environment() {
-        for clear in [false, true] {
-            let (result, record) = run(
-                || models(PhyTxPowerMode::Wifi, Conversion::After(0), IDLE),
-                PhyTxPowerMode::Wifi,
-                clear,
-            );
-            assert_eq!(record, PhyRecord::Clean);
-            // The points: -12 at 40; -12 at 40, +2 on the second; -10 at 42.
-            // The first lies below 0..=16: every point shifts by its
-            // distance from 12, -24.
-            assert_eq!(
-                result,
-                Ok(PhyTxPowerOutcome {
-                    reference_codes: REFERENCE_CODES,
-                    power_curve: [12, 14, 14],
-                    point_corrections: [-12, -12, -10],
-                    power_adjustment: 32,
-                    final_attenuation: 42,
-                    current_channel: 11,
-                }),
-                "{clear}"
-            );
-        }
+        let (result, record) = run(
+            || models(PhyTxPowerMode::Wifi, Conversion::After(0), IDLE),
+            PhyTxPowerMode::Wifi,
+        );
+        assert_eq!(record, PhyRecord::Clean);
+        // The points: -12 at 40; -12 at 40, +2 on the second; -10 at 42.
+        // The first lies below 0..=16: every point shifts by its
+        // distance from 12, -24.
+        assert_eq!(
+            result,
+            Ok(PhyTxPowerOutcome {
+                reference_codes: REFERENCE_CODES,
+                power_curve: [12, 14, 14],
+                point_corrections: [-12, -12, -10],
+                power_adjustment: 32,
+                final_attenuation: 42,
+                current_channel: 11,
+            }),
+        );
     }
 
     /// Bluetooth's graph in its parent's environment: channel six's
@@ -395,11 +386,7 @@ mod tx_power {
     /// parameters'.
     #[test]
     fn bluetooth_s_graph_writes_channel_six_s_capacitance_then_its_points() {
-        let (result, record) = run(
-            || models(BLUETOOTH, Conversion::After(0), IDLE),
-            BLUETOOTH,
-            true,
-        );
+        let (result, record) = run(|| models(BLUETOOTH, Conversion::After(0), IDLE), BLUETOOTH);
         assert_eq!(record, PhyRecord::Clean);
         // The points: 32 at 40; 32 at 40, +2; 34 at 42. The first lies
         // above 0..=22: every point shifts by its distance from 10, 22.
@@ -463,15 +450,10 @@ mod tx_power {
             let (result, _) = run(
                 || models(PhyTxPowerMode::Wifi, ready, pbus),
                 PhyTxPowerMode::Wifi,
-                true,
             );
             assert_eq!(result, Err(fault));
         }
-        let (result, _) = run(
-            || models(BLUETOOTH, Conversion::Never, IDLE),
-            BLUETOOTH,
-            true,
-        );
+        let (result, _) = run(|| models(BLUETOOTH, Conversion::Never, IDLE), BLUETOOTH);
         assert_eq!(result, Err(PhyFault::SarReady));
     }
 }

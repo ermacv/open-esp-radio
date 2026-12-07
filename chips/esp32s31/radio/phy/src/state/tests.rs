@@ -262,7 +262,7 @@ fn tracking_gain_regeneration_uses_live_typed_state() {
         channel: 11,
         calibration_curve: parameters.tx_gain_curve,
         correction: parameters.tx_gain_correction,
-        base_and_delta: (5_u8).wrapping_add(parameters.tx_gain_adjustment as u8) as i8,
+        base_and_delta: 5,
     });
     wifi.seed = parameters.tx_gain_seed;
     wifi.config = parameters.tx_gain_config;
@@ -483,20 +483,13 @@ fn rf_prefix_consumes_only_typed_views() {
 }
 
 #[test]
-fn wifi_gain_adjustment_is_separate_from_bluetooth_attenuation() {
-    let mut state = PhyState::new(PhyConfig::production());
-    let baseline = state.wifi_tracking_gain_image(13, 127);
-    let bluetooth = state.bluetooth_tx_gain_image();
-    state.wifi.tx_gain_adjustment = 1;
-    assert_eq!(state.bluetooth_tx_gain_image(), bluetooth);
-    assert_ne!(state.wifi_tracking_gain_image(13, 127), baseline);
-    assert_eq!(state.channel_parameters().tx_gain_adjustment, 1);
-    assert_eq!(state.calibration_snapshot().wifi.tx_gain_adjustment, 1);
+fn the_tracking_gain_image_takes_its_base_unadjusted() {
+    let state = PhyState::new(PhyConfig::production());
     let mut expected = calculate_wifi_tx_gain(PhyWifiTxGainRequest {
         channel: 13,
         calibration_curve: state.channel_parameters().tx_gain_curve,
         correction: state.channel_parameters().tx_gain_correction,
-        base_and_delta: -128,
+        base_and_delta: 127,
     });
     expected.seed = state.channel_parameters().tx_gain_seed;
     expected.config = state.channel_parameters().tx_gain_config;

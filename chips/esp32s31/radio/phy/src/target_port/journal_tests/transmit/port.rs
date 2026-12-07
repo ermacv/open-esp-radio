@@ -132,13 +132,11 @@ enum Site {
 
 const PWDET: PhyPwdetParameters = PhyPwdetParameters {
     dco: ENVIRONMENT.dco,
-    clear_tone_after_ready: true,
     reference_codes: REFERENCE_CODES,
 };
 
 const TX_CAP: PhyTxCapParameters = PhyTxCapParameters {
     environment: ENVIRONMENT,
-    clear_tone_after_ready: true,
     reference_codes: REFERENCE_CODES,
     initial_attenuation: 40,
 };
@@ -147,7 +145,6 @@ const TX_POWER: PhyTxPowerParameters = PhyTxPowerParameters {
     environment: ENVIRONMENT,
     capacitance: [0x10, 0x11, 0x12, 0x13, 0x14, 0x15],
     initial_attenuation: 40,
-    clear_tone_after_ready: true,
     reference_codes: REFERENCE_CODES,
 };
 
@@ -157,7 +154,6 @@ const TX_DC_PWDET: PhyTxDcPwdetParameters = PhyTxDcPwdetParameters {
         [0x101, 0x0ff, 0x102, 0x0fe],
         [0x0f8, 0x108, 0x0f9, 0x107],
     ],
-    clear_tone_after_ready: true,
 };
 
 /// The baseband's TX DC is Wi-Fi's, at the TX DC offset's site.
