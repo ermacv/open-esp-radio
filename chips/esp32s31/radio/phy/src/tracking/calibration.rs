@@ -687,15 +687,12 @@ impl PhyCalibrationTrackingTransition {
     /// two-bank RX-gain table generation.
     ///
     /// The vendor parent clears completion bits `0x80` and `0x200` immediately
-    /// before calling `phy_set_rx_gain_table`. Force both semantic guards off
-    /// here so a caller cannot accidentally turn the periodic refresh into a
-    /// table-only or limits-only path.
+    /// before calling `phy_set_rx_gain_table`; the procedure takes no such
+    /// bits and always runs whole.
     pub fn begin_rx_gain_recalibration(
         &self,
-        mut parameters: crate::rx::gain::PhyRxGainInitParameters,
+        parameters: crate::rx::gain::PhyRxGainInitParameters,
     ) -> Result<PhyCalibrationRxGainTransition, PhyCalibrationTrackingChildError> {
-        parameters.dc_calibrated = false;
-        parameters.tables_initialized = false;
         PhyCalibrationRxGainTransition::lower(self.action(), parameters)
     }
 
@@ -998,10 +995,11 @@ impl PhyCalibrationRxGainTransition {
             &mut tables,
             state.record_mut(),
             observe,
-        );
-        if let Ok(crate::rx::gain::PhyRxGainInitOutcome { dc: Some(_), .. }) = result {
-            state.publish_rx_gain_tables(&tables);
-        }
+        )
+        .map(|written| {
+            state.publish_rx_gain_tables(written.place());
+            written.outcome()
+        });
         PhyCalibrationTrackingCompletion::RxGainRecalibrated(PhyCalibrationRxGainCompletion {
             result,
         })

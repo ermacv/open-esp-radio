@@ -194,14 +194,6 @@ pub struct PhyRxIqInitParameters {
     pub channel_6_dcode: [u8; 2],
     /// As [`PhyRxIqGainParameters::loopback_tx_iq`].
     pub loopback_tx_iq: u16,
-    pub coefficients: [u16; 4],
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct PhyRxIqInitOutcome {
-    pub coefficients: [u16; 4],
-    pub current_channel: u16,
-    pub gain: PhyRxIqGainOutcome,
 }
 
 const fn root_rx_on(index: u8) -> ForceTest {

@@ -632,23 +632,32 @@ fn an_active_transition_refuses_its_end_and_comes_back_whole() {
 }
 
 /// A port whose RX gain writes `written` into the tables it is lent and
-/// answers `outcome`; every edge after it is refused, ending the run.
+/// answers `fault`'s error, or its proof; every edge after it is refused,
+/// ending the run.
 struct RxGainAnswers {
     written: crate::rx::gain_calibration::PhyRxGainTables,
-    outcome: Result<crate::rx::gain::PhyRxGainInitOutcome, crate::fault::PhyFault>,
+    fault: Option<crate::fault::PhyFault>,
 }
 
 impl crate::executor::PhyRegisterPort for RxGainAnswers {
     type Error = ();
 
-    fn rx_gain(
+    fn rx_gain<'a>(
         &mut self,
         _parameters: crate::rx::gain::PhyRxGainInitParameters,
-        tables: &mut crate::rx::gain_calibration::PhyRxGainTables,
+        tables: &'a mut crate::rx::gain_calibration::PhyRxGainTables,
         _record: &mut crate::record::PhyRecord,
-    ) -> Result<crate::rx::gain::PhyRxGainInitOutcome, crate::fault::PhyFault> {
+    ) -> Result<crate::rx::gain::RxGainWritten<'a>, crate::fault::PhyFault> {
         *tables = self.written;
-        self.outcome
+        match self.fault {
+            Some(fault) => Err(fault),
+            None => Ok(crate::rx::gain::RxGainWritten::for_tests(
+                tables,
+                crate::rx::gain::PhyRxGainInitOutcome {
+                    dc: crate::rx::gain_calibration::PhyRxGainDcQuality::EMPTY,
+                },
+            )),
+        }
     }
 
     fn tx_chain(
@@ -671,40 +680,26 @@ impl crate::executor::PhyRegisterPort for RxGainAnswers {
     }
 }
 
-/// The registration publishes the tables the RX gain wrote only when it
-/// ends with its DC calibration's: a fault, or an outcome without the
-/// calibration, leaves the state's tables as they were.
+/// The registration's RX gain writes its tables in the state's place,
+/// which the profile step cleared: what it wrote is there after its
+/// answer, an outcome or a fault (a failed registration keeps nothing
+/// confirmed; the next one's profile step clears the place again).
 #[test]
-fn the_registration_publishes_the_rx_gain_s_tables_only_with_its_calibration() {
-    use crate::rx::gain::PhyRxGainInitOutcome;
-    use crate::rx::gain_calibration::{PhyRxGainDcQuality, PhyRxGainTables};
+fn the_registration_s_rx_gain_writes_the_state_s_place() {
+    use crate::rx::gain_calibration::PhyRxGainTables;
     let written = PhyRxGainTables {
         wifi_index_dc: [[0x111; 2]; 8],
         wifi_fine_dc: [[0x122; 2]; 5],
         shared_index_dc: [[0x133; 2]; 11],
     };
-    let outcome = |dc| PhyRxGainInitOutcome {
-        dc,
-        generated_tables: true,
-        wifi_last_index: 0x47,
-        shared_last_index: 0x4b,
-    };
-    for (answer, published) in [
-        (Err(crate::fault::PhyFault::Pbus), false),
-        (Ok(outcome(None)), false),
-        (Ok(outcome(Some(PhyRxGainDcQuality::EMPTY))), true),
-    ] {
+    for fault in [Some(crate::fault::PhyFault::Pbus), None] {
         let mut transition = PhyRegisterTransition::production();
         transition.phase = Some(super::Phase::Baseband(
             crate::calibration::baseband::PhyBbInitTransition::at_rx_gain(),
         ));
         let mut state = crate::state::PhyState::new(crate::state::PhyConfig::production());
-        let before = state.rx_gain_tables();
-        assert_ne!(before, written);
-        let mut port = RxGainAnswers {
-            written,
-            outcome: answer,
-        };
+        assert_eq!(state.rx_gain_tables(), PhyRxGainTables::CLEARED);
+        let mut port = RxGainAnswers { written, fault };
         let mut context = core::task::Context::from_waker(core::task::Waker::noop());
         {
             let mut run = core::pin::pin!(crate::executor::run_phy_register(
@@ -717,8 +712,7 @@ fn the_registration_publishes_the_rx_gain_s_tables_only_with_its_calibration() {
                 core::task::Poll::Ready(Err(crate::executor::PhyRegisterRunError::Port(())))
             ));
         }
-        let expected = if published { written } else { before };
-        assert_eq!(state.rx_gain_tables(), expected, "{answer:?}");
+        assert_eq!(state.rx_gain_tables(), written, "{fault:?}");
     }
 }
 
@@ -728,6 +722,10 @@ fn the_registration_publishes_the_rx_gain_s_tables_only_with_its_calibration() {
 fn the_profile_step_clears_what_a_state_held() {
     let mut phy = crate::state::PhyState::new(crate::state::PhyConfig::production());
     phy.tx_results_and_record().0.power.final_attenuation = 7;
+    phy.rx_gain_tables_and_record().0.wifi_index_dc = [[5; 2]; 8];
+    phy.apply_rx_saturation(crate::rx::saturation::PhyRxSaturation {
+        saturated_samples: 1,
+    });
     phy.write_cold_results_for_tests(crate::calibration::cold::ColdResults::of_parts(
         crate::analog::i2c::PhyRfInitParameterSnapshot::new(
             crate::analog::i2c::RcCalibration::of(45),
@@ -742,8 +740,17 @@ fn the_profile_step_clears_what_a_state_held() {
         transition.step_local(&mut phy).unwrap(),
         PhyRegisterLocalStep::StateAdvanced
     );
-    // The TX chain's places are written back to their unmeasured values.
+    // The TX chain's places are written back to their unmeasured values,
+    // RX gain's to its cleared tables, the saturation to clear.
     assert_eq!(phy.calibration_snapshot().wifi.calibrated_attenuation, 0x50);
+    assert_eq!(
+        phy.rx_gain_tables(),
+        crate::rx::gain_calibration::PhyRxGainTables::CLEARED
+    );
+    assert_eq!(
+        phy.calibration_snapshot().wifi.rx_saturation,
+        crate::rx::saturation::RxSaturation::Clear
+    );
     // The cold results' place is written back to its unmeasured value.
     let common = phy.calibration_snapshot().common;
     assert_eq!(

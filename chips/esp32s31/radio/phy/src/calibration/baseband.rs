@@ -25,6 +25,19 @@ const PHY_TX_CFR_DATA_PREFIX_VALUE: u32 = 0x0000_0e13;
 /// Hardware initialization count/limit used by `phy_reg_init`: not either
 /// generated gain bank's final valid index.
 pub const PHY_RX_TABLE_ENTRY_COUNT: u8 = 0x4f;
+
+/// The RX table's init: its entry count, which the vendor also stores as
+/// both last indices before the RX gain replaces them.
+const RX_TABLE_INIT: PhyRxTableInitParameters = PhyRxTableInitParameters {
+    parameter_121: PHY_RX_TABLE_ENTRY_COUNT,
+};
+
+/// The register init after the RX gain: the generated tables' last
+/// indices, as the RX gain stores them; constants of the build.
+pub(crate) const REGISTER_INIT: PhyRegisterInitParameters = PhyRegisterInitParameters {
+    parameter_121: crate::rx::gain::WIFI_TABLE_LAST_INDEX,
+    parameter_120: crate::rx::gain::SHARED_TABLE_LAST_INDEX,
+};
 pub const PHY_WIFI_RX_GAIN_GENERATED_CAPACITY: usize = 0x55;
 
 // Pinned `libphy.a[phy_rx_gain.o]` `.rodata` and stack initializers used by
@@ -639,7 +652,8 @@ pub enum PhyBbInitCompletion {
     TxCfr(PhyTxCfrCompletion),
     BluetoothTxGain(crate::calibration::bluetooth::PhyBluetoothTxGainInitCompletion),
     PbusMemoryProgrammed,
-    RxIq(Result<crate::rx::iq::PhyRxIqInitOutcome, crate::fault::PhyFault>),
+    /// RX IQ's coefficient, converted.
+    RxIq(Result<u16, crate::fault::PhyFault>),
     RxSaturation(Result<crate::rx::saturation::PhyRxSaturation, crate::fault::PhyFault>),
     /// The RX gain, whole; its tables are published by its caller.
     RxGain(Result<crate::rx::gain::PhyRxGainInitOutcome, crate::fault::PhyFault>),
@@ -1010,7 +1024,7 @@ impl PhyBbInitTransition {
             (PhyBbInitStep::RxIq(_), PhyBbInitCompletion::RxIq(result)) => match result {
                 Ok(outcome) => {
                     state.apply_rx_iq_outcome(outcome);
-                    PhyBbInitStep::RxTable(state.prepare_rx_table_init())
+                    PhyBbInitStep::RxTable(RX_TABLE_INIT)
                 }
                 Err(fault) => {
                     PhyBbInitStep::FailureDisableForcedDigitalGain(PhyBbInitFailure::RxIq(fault))
@@ -1044,8 +1058,8 @@ impl PhyBbInitTransition {
                 }
             }
             (PhyBbInitStep::RxGain, PhyBbInitCompletion::RxGain(result)) => match result {
-                Ok(outcome) => {
-                    state.apply_rx_gain_init_outcome(outcome);
+                Ok(_) => {
+                    state.commit_rx_gain_tables();
                     PhyBbInitStep::RxSaturationFinalize
                 }
                 Err(fault) => {
@@ -1058,7 +1072,7 @@ impl PhyBbInitTransition {
                         phase: PhyRfRxSaturationPhase::Finalize,
                     }) =>
             {
-                PhyBbInitStep::RegisterInit(state.register_init_parameters())
+                PhyBbInitStep::RegisterInit(REGISTER_INIT)
             }
             (PhyBbInitStep::RegisterInit(parameters), PhyBbInitCompletion::Mmio(completed))
                 if completed.action

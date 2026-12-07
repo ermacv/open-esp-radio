@@ -181,6 +181,7 @@ pub use {
     rx::{
         gain::PhyRxGainInitOutcome,
         gain_calibration::{FINE_CODES as PHY_RX_FINE_DC_CODES, PhyRxGainDcQuality},
+        saturation::RxSaturation,
     },
     tracking::calibration::{PhyCalibrationTrackingFailure, PhyCalibrationTrackingTransitionError},
     tx::dc_power_detector::PhyTxDcPwdetOutcome,

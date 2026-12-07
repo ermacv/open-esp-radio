@@ -17,11 +17,10 @@ use oer_portable_settle::SettleCounter;
 
 use super::{
     PhyRxIqCoefficientKind, PhyRxIqCoverOutcome, PhyRxIqCoverRequest, PhyRxIqDataOutcome,
-    PhyRxIqDataRequest, PhyRxIqGainOutcome, PhyRxIqGainParameters, PhyRxIqInitOutcome,
-    PhyRxIqInitParameters, PhyRxIqMismatchSnapshot, PhyRxIqRfCalibrationOutcome,
-    PhyRxIqRfCalibrationRequest, bounded_rxiq_coefficient, convert_rxiq_coefficient,
-    decode_txiq_coefficient, loopback_gain_transaction, root_rx_on, root_tx_off, rxiq_mismatch,
-    tone_pbus_transaction,
+    PhyRxIqDataRequest, PhyRxIqGainOutcome, PhyRxIqGainParameters, PhyRxIqInitParameters,
+    PhyRxIqMismatchSnapshot, PhyRxIqRfCalibrationOutcome, PhyRxIqRfCalibrationRequest,
+    bounded_rxiq_coefficient, convert_rxiq_coefficient, decode_txiq_coefficient,
+    loopback_gain_transaction, root_rx_on, root_tx_off, rxiq_mismatch, tone_pbus_transaction,
 };
 use crate::{
     executor::wait::{PhyShortDelay, WaitTally},
@@ -62,9 +61,6 @@ const TX_OFF_FORCES: u8 = 5;
 /// The frequency code the calibration runs at. SOURCE: libphy
 /// `phy_rxiq_cal_init`'s `phy_set_rf_freq_offset_new(0x985, 0)`.
 const FREQUENCY_CODE: u16 = 0x985;
-
-/// The channel the root publishes. SOURCE: libphy `phy_rxiq_cal_init`.
-const CALIBRATION_CHANNEL: u16 = 6;
 
 /// The longest one estimate spins: the estimator's two settles and its
 /// readiness poll.
@@ -683,8 +679,10 @@ impl<R: SharedPhyAccess> Level for Correction<'_, R> {
 /// `phy_rxiq_cal_init(0, …, 0)`, whole: the direct frequency 0x985, the TX
 /// capacitance; then its two levels (the receive path with the root's
 /// status and the loopback, the correction mode, from the outside in) around
-/// the gain search with channel six published; the four coefficients,
-/// the first the search's, converted.
+/// the gain search with channel six published; the search's coefficient,
+/// converted. The vendor's three other coefficients are zero in every run
+/// (zero at the start, converted to zero, written by nothing else), and
+/// no reader takes them: the result is the one coefficient.
 ///
 /// # Errors
 ///
@@ -699,9 +697,9 @@ pub(crate) fn rx_iq_init<
 >(
     counter: &K,
     registers: &mut R,
-    parameters: PhyRxIqInitParameters,
+    parameters: &PhyRxIqInitParameters,
     record: &mut PhyRecord,
-) -> Result<PhyRxIqInitOutcome, PhyFault> {
+) -> Result<u16, PhyFault> {
     crate::analog::rfpll::set_frequency::<D, K>(
         counter,
         registers,
@@ -742,13 +740,5 @@ pub(crate) fn rx_iq_init<
             )
         })
     })?;
-    let mut coefficients = parameters.coefficients;
-    if let Some(first) = coefficients.first_mut() {
-        *first = gain.coefficient;
-    }
-    Ok(PhyRxIqInitOutcome {
-        coefficients: coefficients.map(convert_rxiq_coefficient),
-        current_channel: CALIBRATION_CHANNEL,
-        gain,
-    })
+    Ok(convert_rxiq_coefficient(gain.coefficient))
 }

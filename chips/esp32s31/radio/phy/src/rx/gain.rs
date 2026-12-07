@@ -53,22 +53,69 @@ pub(super) const fn generated_table(bank: PhyRxGainBank) -> &'static PhyGenerate
 
 /// Explicit vendor `phy_param` inputs of complete
 /// `libphy.a[phy_rx_gain.o]::phy_set_rx_gain_table`, size 650.
+///
+/// The vendor's two completion bits (`0x80`, DC calibrated; `0x200`,
+/// tables initialized) skip the DC calibration and the publication when
+/// set. Both are clear at every caller: the registration reads them right
+/// after its profile step cleared them, and the tracking's parent clears
+/// them before its call. So the procedure always calibrates and publishes,
+/// and the bits are not inputs.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyRxGainInitParameters {
-    pub dc_calibrated: bool,
-    pub tables_initialized: bool,
     pub dc: PhyRxGainDcParameters,
     pub memory: PhyRxGainMemoryParameters,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyRxGainInitOutcome {
-    /// The DC calibration's convergence, when it ran; its tables are in the
-    /// place the caller lent.
-    pub dc: Option<PhyRxGainDcQuality>,
-    pub generated_tables: bool,
-    pub wifi_last_index: u8,
-    pub shared_last_index: u8,
+    /// The DC calibration's convergence; its tables are in the place the
+    /// caller lent.
+    pub dc: PhyRxGainDcQuality,
+}
+
+/// The generated gain tables' last indices, capped at the RX table's entry
+/// count as the vendor's `phy_set_rx_gain_table` stores them
+/// (`phy_param+0x121` for Wi-Fi, `+0x120` for the shared bank): constants
+/// of the build, evaluated here at compile time.
+pub(crate) const WIFI_TABLE_LAST_INDEX: u8 =
+    capped(generate_phy_rx_gain_table(PhyRxGainBank::Wifi).last_index);
+pub(crate) const SHARED_TABLE_LAST_INDEX: u8 =
+    capped(generate_phy_rx_gain_table(PhyRxGainBank::Shared).last_index);
+
+const fn capped(last: u8) -> u8 {
+    if last < crate::calibration::baseband::PHY_RX_TABLE_ENTRY_COUNT {
+        last
+    } else {
+        crate::calibration::baseband::PHY_RX_TABLE_ENTRY_COUNT
+    }
+}
+
+/// The proof that [`rx_gain`] wrote its tables' place whole; a reader
+/// borrows the place from it.
+pub struct RxGainWritten<'a> {
+    place: &'a PhyRxGainTables,
+    outcome: PhyRxGainInitOutcome,
+}
+
+impl<'a> RxGainWritten<'a> {
+    /// The tables the procedure wrote.
+    pub const fn place(&self) -> &'a PhyRxGainTables {
+        self.place
+    }
+
+    /// The procedure's outcome beside its tables.
+    pub const fn outcome(&self) -> PhyRxGainInitOutcome {
+        self.outcome
+    }
+    /// A proof over `place` for a test's port, which stands for the
+    /// procedure.
+    #[cfg(test)]
+    pub(crate) const fn for_tests(
+        place: &'a PhyRxGainTables,
+        outcome: PhyRxGainInitOutcome,
+    ) -> Self {
+        Self { place, outcome }
+    }
 }
 
 /// Every PBUS force test and DC/IQ estimate of the RX gain's procedure is
@@ -174,6 +221,7 @@ pub(crate) const RADIO_ROUNDS: u8 = 8;
 /// [`WaitSite::RxGainFrequency`], the shared field's write at
 /// [`WaitSite::RxGainField`].
 pub(crate) fn rx_gain<
+    'a,
     D: PhyShortDelay,
     K: SettleCounter + WaitTally + ?Sized,
     R: SharedPhyContext,
@@ -182,10 +230,10 @@ pub(crate) fn rx_gain<
     counter: &K,
     registers: &mut R,
     parameters: PhyRxGainInitParameters,
-    tables: &mut PhyRxGainTables,
+    tables: &'a mut PhyRxGainTables,
     record: &mut PhyRecord,
     observe: O,
-) -> Result<PhyRxGainInitOutcome, PhyFault> {
+) -> Result<RxGainWritten<'a>, PhyFault> {
     const {
         if (D::MAX_MICROS as u64) < SEARCH_SETTLE_MICROS {
             panic!("the backend completes the search's settle");
@@ -202,7 +250,11 @@ pub(crate) fn rx_gain<
     } else {
         Event::Failed
     });
-    result
+    let outcome = result?;
+    Ok(RxGainWritten {
+        place: tables,
+        outcome,
+    })
 }
 
 /// The phase the procedure is in, told to the observer at each edge.
@@ -247,31 +299,23 @@ fn rx_gain_phases<
     record: &mut PhyRecord,
     phases: &mut Phases<O>,
 ) -> Result<PhyRxGainInitOutcome, PhyFault> {
-    let initialized = parameters.tables_initialized;
-    let dc = if !parameters.dc_calibrated && !initialized {
+    phases.enter(Operation::RxGainControlPhase);
+    let dc = within(ControlCleared::new(&mut *registers), |root| {
+        phases.enter(Operation::RxGainDcPhase);
+        let quality = calibrate::<D, K, R, O>(
+            counter,
+            root.registers(),
+            parameters.dc,
+            tables,
+            record,
+            phases,
+        )?;
         phases.enter(Operation::RxGainControlPhase);
-        let quality = within(ControlCleared::new(&mut *registers), |root| {
-            phases.enter(Operation::RxGainDcPhase);
-            let quality = calibrate::<D, K, R, O>(
-                counter,
-                root.registers(),
-                parameters.dc,
-                tables,
-                record,
-                phases,
-            )?;
-            phases.enter(Operation::RxGainControlPhase);
-            Ok(quality)
-        })?;
-        Some(quality)
-    } else {
-        None
-    };
-    if !initialized {
-        phases.enter(Operation::RxGainPublishPhase);
-        for bank in [PhyRxGainBank::Wifi, PhyRxGainBank::Shared] {
-            publish::<D, K, R>(counter, registers, parameters.memory, tables, bank, record)?;
-        }
+        Ok(quality)
+    })?;
+    phases.enter(Operation::RxGainPublishPhase);
+    for bank in [PhyRxGainBank::Wifi, PhyRxGainBank::Shared] {
+        publish::<D, K, R>(counter, registers, parameters.memory, tables, bank, record)?;
     }
     phases.enter(Operation::RxGainControlPhase);
     oer_chips_esp32s31_hal::radio::phy::agc::configure_rx_gain_limits(
@@ -279,12 +323,7 @@ fn rx_gain_phases<
         generated_table(PhyRxGainBank::Wifi).last_index,
     );
     oer_chips_esp32s31_hal::radio::phy::baseband::enable_iq_correction(registers);
-    Ok(PhyRxGainInitOutcome {
-        dc,
-        generated_tables: !initialized,
-        wifi_last_index: generated_table(PhyRxGainBank::Wifi).last_index,
-        shared_last_index: generated_table(PhyRxGainBank::Shared).last_index,
-    })
+    Ok(PhyRxGainInitOutcome { dc })
 }
 
 /// Both banks' DC searches, the shared bank first: each in its bank's
@@ -420,7 +459,7 @@ impl<K: SettleCounter + WaitTally + ?Sized, O: FnMut(Operation, Event)> Search<'
                     Ordinal::<N>::FIRST.at(index_dc)
                 },
                 gain_index: index,
-                rx_saturation_detected: self.dc.rx_saturation_detected,
+                rx_saturation: self.dc.rx_saturation,
             };
             let outcome = self.search::<D, R>(
                 registers,
@@ -468,7 +507,7 @@ impl<K: SettleCounter + WaitTally + ?Sized, O: FnMut(Operation, Event)> Search<'
                 control: SEARCH_CONTROL,
                 initial: current,
                 gain_index: 0,
-                rx_saturation_detected: self.dc.rx_saturation_detected,
+                rx_saturation: self.dc.rx_saturation,
             };
             let outcome = self.search::<D, R>(
                 registers,
@@ -543,7 +582,7 @@ impl<K: SettleCounter + WaitTally + ?Sized, O: FnMut(Operation, Event)> Search<'
                         let minimum = PhyRxDcMinimumRequest {
                             control: request.control,
                             mode: u8::from(baseband),
-                            rx_saturation_detected: request.rx_saturation_detected,
+                            rx_saturation: request.rx_saturation,
                             previous: if baseband && !high {
                                 policy.low
                             } else {

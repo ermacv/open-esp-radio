@@ -29,14 +29,15 @@ const PARAM_TRACKING_PARENT_EDGE_LIMIT: u8 = 16;
 pub trait PhyRegisterPort {
     type Error;
 
-    /// The RX gain, whole, its tables written into `tables`; a wait of its
-    /// hardware that runs out is written to `record`.
-    fn rx_gain(
+    /// The RX gain, whole, its tables written into `tables`, the place it
+    /// is lent; a wait of its hardware that runs out is written to
+    /// `record`.
+    fn rx_gain<'a>(
         &mut self,
         parameters: crate::rx::gain::PhyRxGainInitParameters,
-        tables: &mut crate::rx::gain_calibration::PhyRxGainTables,
+        tables: &'a mut crate::rx::gain_calibration::PhyRxGainTables,
         record: &mut crate::record::PhyRecord,
-    ) -> Result<crate::rx::gain::PhyRxGainInitOutcome, crate::fault::PhyFault>;
+    ) -> Result<crate::rx::gain::RxGainWritten<'a>, crate::fault::PhyFault>;
 
     /// The TX chain, whole, each of its places in `results` written by its
     /// procedure; a wait of its hardware that runs out is written to
@@ -160,14 +161,13 @@ pub async fn run_phy_register<P: PhyRegisterPort>(
         {
             PhyRegisterLocalStep::StateAdvanced => {}
             PhyRegisterLocalStep::RxGain(parameters) => {
-                // COPY: the new tables are built beside the confirmed ones,
-                // which stay the state's until the new ones are whole; 96
-                // bytes on this frame, across no await.
-                let mut tables = state.rx_gain_tables();
-                let result = port.rx_gain(parameters, &mut tables, state.record_mut());
-                if let Ok(crate::rx::gain::PhyRxGainInitOutcome { dc: Some(_), .. }) = result {
-                    state.publish_rx_gain_tables(&tables);
-                }
+                // The registration's tables are written in their place: the
+                // profile step cleared it, and a failed registration leaves
+                // nothing confirmed to keep.
+                let (tables, record) = state.rx_gain_tables_and_record();
+                let result = port
+                    .rx_gain(parameters, tables, record)
+                    .map(|written| written.outcome());
                 transition
                     .advance_external(
                         state,

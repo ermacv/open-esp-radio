@@ -721,7 +721,10 @@ impl<
                     _,
                     _,
                 >(
-                    self.timer, registers, parameters, record,
+                    self.timer,
+                    registers,
+                    &parameters,
+                    record,
                 )))
             }
             PhyBbExternalBinding::RxSaturation => Ok(PhyBbInitCompletion::RxSaturation(
@@ -1334,12 +1337,12 @@ impl<
 {
     type Error = PhyTargetPortError;
 
-    fn rx_gain(
+    fn rx_gain<'a>(
         &mut self,
         parameters: crate::rx::gain::PhyRxGainInitParameters,
-        tables: &mut crate::rx::gain_calibration::PhyRxGainTables,
+        tables: &'a mut crate::rx::gain_calibration::PhyRxGainTables,
         record: &mut PhyRecord,
-    ) -> Result<crate::rx::gain::PhyRxGainInitOutcome, crate::fault::PhyFault> {
+    ) -> Result<crate::rx::gain::RxGainWritten<'a>, crate::fault::PhyFault> {
         self.observer.operation_started();
         let result = crate::rx::gain::rx_gain::<D, _, _, _>(
             self.timer,

@@ -27,20 +27,34 @@ fn the_rx_gain_step_asks_for_the_procedure_and_takes_only_its_completion() {
         Err(super::PhyBbInitTransitionError::WrongCompletion)
     );
     assert!(matches!(parent.step, super::PhyBbInitStep::RxGain));
-    assert!(!parent_state.rx_gain_init_parameters().tables_initialized);
+    parent_state.apply_temperature_outcome(crate::analog::temperature::PhyTemperatureOutcome {
+        temperature: 33,
+        sensor_index: 2,
+        next_dac: 15,
+        found_dac: 15,
+    });
+    let reference = parent_state
+        .calibration_snapshot()
+        .common
+        .rxcal_reference_temperature;
+    assert_ne!(reference, 33);
     parent
         .advance_external(
             &mut parent_state,
             super::PhyBbInitCompletion::RxGain(Ok(crate::rx::gain::PhyRxGainInitOutcome {
-                dc: Some(crate::rx::gain_calibration::PhyRxGainDcQuality::EMPTY),
-                generated_tables: true,
-                wifi_last_index: 71,
-                shared_last_index: 75,
+                dc: crate::rx::gain_calibration::PhyRxGainDcQuality::EMPTY,
             })),
         )
         .expect("the procedure's outcome");
-    assert!(parent_state.rx_gain_init_parameters().tables_initialized);
-    assert!(parent_state.rx_gain_init_parameters().dc_calibrated);
+    // The tables' commit makes the temperature the RX calibration's
+    // reference.
+    assert_eq!(
+        parent_state
+            .calibration_snapshot()
+            .common
+            .rxcal_reference_temperature,
+        33
+    );
     assert!(matches!(
         parent.step,
         super::PhyBbInitStep::RxSaturationFinalize
@@ -52,6 +66,16 @@ fn the_rx_gain_s_fault_fails_the_baseband_and_publishes_nothing() {
     let mut parent_state = crate::state::PhyState::default();
     let mut parent = super::PhyBbInitTransition::new();
     parent.step = super::PhyBbInitStep::RxGain;
+    parent_state.apply_temperature_outcome(crate::analog::temperature::PhyTemperatureOutcome {
+        temperature: 33,
+        sensor_index: 2,
+        next_dac: 15,
+        found_dac: 15,
+    });
+    let reference = parent_state
+        .calibration_snapshot()
+        .common
+        .rxcal_reference_temperature;
     parent
         .advance_external(
             &mut parent_state,
@@ -64,8 +88,13 @@ fn the_rx_gain_s_fault_fails_the_baseband_and_publishes_nothing() {
             crate::fault::PhyFault::EstimatorReady
         ))
     ));
-    assert!(!parent_state.rx_gain_init_parameters().tables_initialized);
-    assert!(!parent_state.rx_gain_init_parameters().dc_calibrated);
+    assert_eq!(
+        parent_state
+            .calibration_snapshot()
+            .common
+            .rxcal_reference_temperature,
+        reference
+    );
 }
 
 /// The RX saturation's step takes only the procedure's completion: its
@@ -77,15 +106,18 @@ fn the_rx_saturation_step_takes_its_completion() {
             Ok(crate::rx::saturation::PhyRxSaturation {
                 saturated_samples: 3,
             }),
-            true,
+            crate::rx::saturation::RxSaturation::Detected,
         ),
         (
             Ok(crate::rx::saturation::PhyRxSaturation {
                 saturated_samples: 0,
             }),
-            false,
+            crate::rx::saturation::RxSaturation::Clear,
         ),
-        (Err(crate::fault::PhyFault::Pbus), false),
+        (
+            Err(crate::fault::PhyFault::Pbus),
+            crate::rx::saturation::RxSaturation::Clear,
+        ),
     ] {
         let mut state = crate::state::PhyState::default();
         let mut parent = super::PhyBbInitTransition::new();
@@ -106,10 +138,7 @@ fn the_rx_saturation_step_takes_its_completion() {
                 ) if found == fault
             )),
         }
-        assert_eq!(
-            state.rx_gain_dc_parameters().rx_saturation_detected,
-            saturated
-        );
+        assert_eq!(state.rx_gain_dc_parameters().rx_saturation, saturated);
     }
 }
 

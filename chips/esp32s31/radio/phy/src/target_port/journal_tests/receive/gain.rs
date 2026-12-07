@@ -21,10 +21,8 @@ const PATH: u8 = 0xbf;
 
 /// The parameters of the whole graph: the DC search and the publication.
 const WHOLE: PhyRxGainInitParameters = PhyRxGainInitParameters {
-    dc_calibrated: false,
-    tables_initialized: false,
     dc: PhyRxGainDcParameters {
-        rx_saturation_detected: false,
+        rx_saturation: crate::rx::saturation::RxSaturation::Clear,
     },
     memory: PhyRxGainMemoryParameters { wifi_auxiliary: 3 },
 };
@@ -558,51 +556,34 @@ fn publish<A: Answers>(
     run
 }
 
-/// Which of the procedure's parts a run takes, as its parameters choose.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Parts {
-    /// The DC calibration and the publication.
-    Whole,
-    /// The publication of the tables lent.
-    Publication,
-    /// Neither: the tables initialized.
-    Neither,
-}
-
-/// The vendor's `phy_set_rx_gain_table` over `receiver`: when `parts`
-/// asks, the DC control cleared around both banks' calibrations; when it
-/// asks, both banks' publication, the Wi-Fi bank's entries carrying
-/// `tables`' fine pair and both banks' its index pair; then the gain
-/// limits and the IQ correction. A fault ends it after the take-downs of
-/// the levels open.
+/// The vendor's `phy_set_rx_gain_table` over `receiver`, its completion
+/// bits clear: the DC control cleared around both banks' calibrations;
+/// both banks' publication, the Wi-Fi bank's entries carrying `tables`'
+/// fine pair and both banks' its index pair; then the gain limits and the
+/// IQ correction. A fault ends it after the take-downs of the levels open.
 ///
 /// SOURCE: BLOB_LIBPHY_PHY_SET_RX_GAIN_TABLE.
 fn vendor<A: Answers>(
     counter: &runs::Marking<'_, A>,
     hardware: &mut Marked<'_, '_, A>,
     receiver: Receiver,
-    parts: Parts,
     tables: [[u16; 2]; 2],
 ) -> Run {
     use oer_chips_esp32s31_hal::radio::phy::{agc, baseband, rx_dco};
-    if parts == Parts::Whole {
-        rx_dco::clear_control(hardware);
-        let run = calibrate(counter, hardware, receiver);
-        rx_dco::leave_control(hardware);
-        run?;
-    }
-    if parts != Parts::Neither {
-        counter.label("the publication");
-        let [fine, index_dc] = tables;
-        let wifi = (0..)
-            .zip(memory::WIFI)
-            .map(|(index, encoded)| (index, 3, encoded, 7));
-        publish(counter, hardware, wifi, fine, index_dc)?;
-        let shared = (0x50..)
-            .zip(memory::SHARED)
-            .map(|(index, (encoded, mixer))| (index, 0, encoded, mixer));
-        publish(counter, hardware, shared, [0x100; 2], index_dc)?;
-    }
+    rx_dco::clear_control(hardware);
+    let run = calibrate(counter, hardware, receiver);
+    rx_dco::leave_control(hardware);
+    run?;
+    counter.label("the publication");
+    let [fine, index_dc] = tables;
+    let wifi = (0..)
+        .zip(memory::WIFI)
+        .map(|(index, encoded)| (index, 3, encoded, 7));
+    publish(counter, hardware, wifi, fine, index_dc)?;
+    let shared = (0x50..)
+        .zip(memory::SHARED)
+        .map(|(index, (encoded, mixer))| (index, 0, encoded, mixer));
+    publish(counter, hardware, shared, [0x100; 2], index_dc)?;
     agc::configure_rx_gain_limits(hardware, 0x47);
     baseband::enable_iq_correction(hardware);
     Ok(())
@@ -624,7 +605,8 @@ fn procedure<A: Answers>(
         &mut tables,
         record,
         |_, _| {},
-    );
+    )
+    .map(|written| written.outcome());
     (result, tables)
 }
 
@@ -641,56 +623,36 @@ fn the_whole_graph_is_the_vendor_s() {
             || models(receiver),
             |counter, hardware, record| procedure(counter, hardware, record, WHOLE, lent),
             |counter, hardware| {
-                let _run = vendor(counter, hardware, receiver, Parts::Whole, [[0x100; 2]; 2]);
+                let _run = vendor(counter, hardware, receiver, [[0x100; 2]; 2]);
             },
         );
         let outcome = result.expect("the procedure ends");
         assert_eq!(record, PhyRecord::Clean, "{receiver:?}");
         assert_eq!(left, UNSET, "{receiver:?}");
-        assert!(outcome.generated_tables);
-        assert_eq!(outcome.wifi_last_index, 0x47);
-        assert_eq!(outcome.shared_last_index, 0x4b);
-        assert!(outcome.dc.is_some());
+        let _ = outcome;
     }
 }
 
-/// Each path the parameters choose is the vendor's, with and without the
-/// saturation found: the whole graph when neither the DC nor the tables
-/// are done, the publication of the tables lent when the DC is, neither
-/// when the tables are; the gain limits and the IQ correction always. The
-/// tables lent are left as they were but by the calibration.
+/// The whole graph is the vendor's with and without the saturation
+/// found; the tables lent are left at the codes the searches end at.
 #[test]
-fn each_path_the_parameters_choose_is_the_vendor_s() {
-    let cases = [
-        (false, false, Parts::Whole),
-        (true, false, Parts::Publication),
-        (false, true, Parts::Neither),
-        (true, true, Parts::Neither),
-    ];
-    for (dc_calibrated, tables_initialized, parts) in cases {
-        for rx_saturation_detected in [false, true] {
-            let mut parameters = WHOLE;
-            parameters.dc_calibrated = dc_calibrated;
-            parameters.tables_initialized = tables_initialized;
-            parameters.dc.rx_saturation_detected = rx_saturation_detected;
-            let published = match parts {
-                Parts::Whole => [[0x100; 2]; 2],
-                Parts::Publication | Parts::Neither => [[0x122; 2], [0x111; 2]],
-            };
-            let ((result, left), record) = same(
-                || models(Receiver::Quiet),
-                |counter, hardware, record| procedure(counter, hardware, record, parameters, LENT),
-                |counter, hardware| {
-                    let _run = vendor(counter, hardware, Receiver::Quiet, parts, published);
-                },
-            );
-            let outcome = result.expect("the procedure ends");
-            assert_eq!(record, PhyRecord::Clean);
-            assert_eq!(outcome.dc.is_some(), parts == Parts::Whole, "{parts:?}");
-            assert_eq!(outcome.generated_tables, !tables_initialized);
-            let expected = if parts == Parts::Whole { UNSET } else { LENT };
-            assert_eq!(left, expected, "{parts:?}");
-        }
+fn the_whole_graph_is_the_vendor_s_with_either_saturation() {
+    for rx_saturation in [
+        crate::rx::saturation::RxSaturation::Clear,
+        crate::rx::saturation::RxSaturation::Detected,
+    ] {
+        let mut parameters = WHOLE;
+        parameters.dc.rx_saturation = rx_saturation;
+        let ((result, left), record) = same(
+            || models(Receiver::Quiet),
+            |counter, hardware, record| procedure(counter, hardware, record, parameters, LENT),
+            |counter, hardware| {
+                let _run = vendor(counter, hardware, Receiver::Quiet, [[0x100; 2]; 2]);
+            },
+        );
+        assert!(result.is_ok(), "{rx_saturation:?}");
+        assert_eq!(record, PhyRecord::Clean);
+        assert_eq!(left, UNSET, "{rx_saturation:?}");
     }
 }
 
@@ -745,13 +707,7 @@ fn a_fault_ends_the_procedure_after_the_take_downs_open() {
             || faulty(Receiver::Quiet, fault),
             |counter, hardware, record| procedure(counter, hardware, record, WHOLE, LENT),
             |counter, hardware| {
-                let _run = vendor(
-                    counter,
-                    hardware,
-                    Receiver::Quiet,
-                    Parts::Whole,
-                    [[0x100; 2]; 2],
-                );
+                let _run = vendor(counter, hardware, Receiver::Quiet, [[0x100; 2]; 2]);
                 ran_out.set(counter.waits_run_out());
             },
         );
@@ -917,8 +873,7 @@ fn quality(
 ) {
     let (result, left, record, _) = alone(devices);
     assert_eq!(record, PhyRecord::Clean);
-    let quality = result.expect("the procedure ends").dc;
-    (quality.expect("the DC searches ran"), left)
+    (result.expect("the procedure ends").dc, left)
 }
 
 /// Each bank's baseband search has its own threshold: an offset of 10
@@ -1022,7 +977,7 @@ fn plant() -> Devices {
 fn the_tables_hold_the_codes_each_search_found() {
     let (result, left, record, _) = alone(plant());
     let outcome = result.expect("the procedure ends");
-    assert!(outcome.dc.expect("the calibration ran").all_converged());
+    assert!(outcome.dc.all_converged());
     assert_eq!(record, PhyRecord::Clean);
     assert_eq!(left.wifi_index_dc, [CANCEL_FIRST; 8]);
     assert_eq!(left.wifi_fine_dc, [CANCEL_SECOND; 5]);
@@ -1176,25 +1131,11 @@ fn the_observer_is_told_each_phase_s_edges() {
         }
         events
     };
-    let published = PhyRxGainInitParameters {
-        dc_calibrated: true,
-        ..WHOLE
-    };
-    let initialized = PhyRxGainInitParameters {
-        tables_initialized: true,
-        ..WHOLE
-    };
-    for (p, phases) in [
-        (WHOLE, &[Control, Dc, Control, Publish, Control][..]),
-        (published, &[Publish, Control][..]),
-        (initialized, &[Control][..]),
-    ] {
-        let (result, events, _) = observed(models(Receiver::Quiet), p, edge);
-        assert_eq!(result, Ok(()));
-        let mut expected = edges(phases);
-        expected.push((Control, Event::Completed));
-        assert_eq!(events, expected);
-    }
+    let (result, events, _) = observed(models(Receiver::Quiet), WHOLE, edge);
+    assert_eq!(result, Ok(()));
+    let mut expected = edges(&[Control, Dc, Control, Publish, Control]);
+    expected.push((Control, Event::Completed));
+    assert_eq!(events, expected);
     let (result, events, _) = observed(faulty(Receiver::Quiet, Fault::Pbus(0)), WHOLE, edge);
     assert_eq!(result, Err(PhyFault::Pbus));
     let mut expected = edges(&[Control, Dc]);

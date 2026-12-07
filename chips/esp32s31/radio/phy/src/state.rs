@@ -10,18 +10,15 @@ use crate::{
     analog::dcode::PhyDcodeOutcome,
     analog::i2c::PhyRfInitParameterSnapshot,
     analog::temperature::PhyTemperatureOutcome,
-    calibration::baseband::{
-        PHY_RX_TABLE_ENTRY_COUNT, PhyGeneratedRxGainTable, PhyRegisterInitParameters,
-        PhyRxGainMemoryParameters, PhyRxTableInitParameters,
-    },
+    calibration::baseband::PhyRxGainMemoryParameters,
     calibration::bluetooth::PhyBluetoothTxGainInitTransition,
     channel::{
         PhyChipChannelOutcome, PhyChipChannelParameters, PhyWifiTxGainImage, PhyWifiTxGainRequest,
         calculate_wifi_tx_gain,
     },
-    rx::gain::{PhyRxGainInitOutcome, PhyRxGainInitParameters},
+    rx::gain::PhyRxGainInitParameters,
     rx::gain_calibration::{PhyRxGainDcParameters, PhyRxGainTables},
-    rx::iq::{PhyRxIqInitOutcome, PhyRxIqInitParameters},
+    rx::iq::PhyRxIqInitParameters,
     rx::saturation::PhyRxSaturation,
     tracking::calibration::{PhyCalibrationTrackingOutcome, PhyCalibrationTrackingParameters},
     tracking::i2c::{
@@ -167,29 +164,6 @@ struct CommonPhyState {
     temperature_debug: [u8; 2],
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-struct WifiCalibrationStatus(u8);
-
-impl WifiCalibrationStatus {
-    const RX_GAIN_DC: u8 = 1 << 4;
-    const RX_GAIN_TABLES: u8 = 1 << 5;
-    const RX_SATURATION: u8 = 1 << 6;
-
-    const EMPTY: Self = Self(0);
-
-    const fn contains(self, flag: u8) -> bool {
-        self.0 & flag != 0
-    }
-
-    fn set(&mut self, flag: u8, enabled: bool) {
-        if enabled {
-            self.0 |= flag;
-        } else {
-            self.0 &= !flag;
-        }
-    }
-}
-
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct WifiPhyState {
     // Current archive's independent additive gain input. Its initial value is
@@ -199,15 +173,19 @@ struct WifiPhyState {
     dot11p_configuration: u8,
     current_level: u8,
     tx_i2c_tracking_band: PhyWifiI2cTrackingBand,
-    calibration: WifiCalibrationStatus,
+    /// The registration's saturation check: written by it, `Clear` from
+    /// the profile step on; read by RX gain and the tracking's RX gain.
+    rx_saturation: crate::rx::saturation::RxSaturation,
     /// The TX chain's places, lent to its program whole.
     tx: TxResults,
-    rx_iq_coefficients: [u16; 4],
+    /// RX IQ's coefficient, converted: written by the registration's RX
+    /// IQ, read by RX gain's memory and the snapshot.
+    rx_iq_coefficient: u16,
     current_channel: u16,
     channel_initialized: bool,
     channel_bandwidth: u8,
-    wifi_rx_table_last_index: u8,
-    shared_rx_table_last_index: u8,
+    /// RX gain's place: written whole by the registration's RX gain,
+    /// cleared at its profile step; the tracking replaces it whole.
     rx_gain_tables: crate::rx::gain_calibration::PhyRxGainTables,
 }
 
@@ -255,9 +233,7 @@ pub struct PhyCommonCalibration {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyWifiCalibration {
-    pub rx_gain_dc_calibrated: bool,
-    pub rx_gain_tables_initialized: bool,
-    pub rx_saturation_detected: bool,
+    pub rx_saturation: crate::rx::saturation::RxSaturation,
     pub tx_dco: [[u16; 4]; 5],
     pub tx_reference_codes: [i16; 2],
     pub tx_capacitance: [u8; 6],
@@ -267,12 +243,11 @@ pub struct PhyWifiCalibration {
     pub calibrated_attenuation: u8,
     pub tx_iq_config: u16,
     pub tx_iq_coefficient: u16,
-    pub rx_iq_coefficients: [u16; 4],
+    /// RX IQ's coefficient, converted.
+    pub rx_iq_coefficient: u16,
     pub external_dcode: [u8; 2],
     pub calibration_temperature: i16,
     pub calibration_channel: u16,
-    pub wifi_rx_table_last_index: u8,
-    pub shared_rx_table_last_index: u8,
     pub wifi_index_dc: [[u16; 2]; 8],
     pub wifi_fine_dc: [[u16; 2]; FINE_CODES],
     pub shared_index_dc: [[u16; 2]; 11],
@@ -343,14 +318,12 @@ impl PhyState {
                 dot11p_configuration: 0,
                 current_level: 0,
                 tx_i2c_tracking_band: PhyWifiI2cTrackingBand::Nominal,
-                calibration: WifiCalibrationStatus::EMPTY,
+                rx_saturation: crate::rx::saturation::RxSaturation::Clear,
                 tx: TxResults::UNMEASURED,
-                rx_iq_coefficients: [0; 4],
+                rx_iq_coefficient: 0,
                 current_channel: 0,
                 channel_initialized: false,
                 channel_bandwidth: 0,
-                wifi_rx_table_last_index: 0,
-                shared_rx_table_last_index: 0,
                 rx_gain_tables: PhyRxGainTables::CLEARED,
             },
             tracked_at: None,
@@ -507,24 +480,9 @@ impl PhyState {
         }
     }
 
-    pub const fn register_init_parameters(&self) -> PhyRegisterInitParameters {
-        PhyRegisterInitParameters {
-            parameter_121: self.wifi.wifi_rx_table_last_index,
-            parameter_120: self.wifi.shared_rx_table_last_index,
-        }
-    }
-
-    pub fn prepare_rx_table_init(&mut self) -> PhyRxTableInitParameters {
-        self.wifi.wifi_rx_table_last_index = PHY_RX_TABLE_ENTRY_COUNT;
-        self.wifi.shared_rx_table_last_index = PHY_RX_TABLE_ENTRY_COUNT;
-        PhyRxTableInitParameters {
-            parameter_121: PHY_RX_TABLE_ENTRY_COUNT,
-        }
-    }
-
     pub const fn rx_gain_memory_parameters(&self) -> PhyRxGainMemoryParameters {
         PhyRxGainMemoryParameters {
-            wifi_auxiliary: self.wifi.rx_iq_coefficients[0],
+            wifi_auxiliary: self.wifi.rx_iq_coefficient,
         }
     }
 
@@ -533,12 +491,17 @@ impl PhyState {
         self.wifi.rx_gain_tables
     }
 
+    /// RX gain's place, lent to the registration's RX gain, with the
+    /// record its waits write.
+    pub(crate) const fn rx_gain_tables_and_record(
+        &mut self,
+    ) -> (&mut PhyRxGainTables, &mut crate::record::PhyRecord) {
+        (&mut self.wifi.rx_gain_tables, &mut self.record)
+    }
+
     pub const fn rx_gain_dc_parameters(&self) -> PhyRxGainDcParameters {
         PhyRxGainDcParameters {
-            rx_saturation_detected: self
-                .wifi
-                .calibration
-                .contains(WifiCalibrationStatus::RX_SATURATION),
+            rx_saturation: self.wifi.rx_saturation,
         }
     }
 
@@ -551,51 +514,19 @@ impl PhyState {
 
     pub const fn rx_gain_init_parameters(&self) -> PhyRxGainInitParameters {
         PhyRxGainInitParameters {
-            dc_calibrated: self
-                .wifi
-                .calibration
-                .contains(WifiCalibrationStatus::RX_GAIN_DC),
-            tables_initialized: self
-                .wifi
-                .calibration
-                .contains(WifiCalibrationStatus::RX_GAIN_TABLES),
             dc: self.rx_gain_dc_parameters(),
             memory: self.rx_gain_memory_parameters(),
         }
     }
 
-    /// Commit an RX-gain initialization. Generated tables also commit the
-    /// latest temperature as the common calibration reference, as
-    /// `phy_set_rx_gain_table` of the pinned libphy stores `phy_param[0]`
-    /// into `phy_param[400]` after publishing them.
-    pub fn apply_rx_gain_init_outcome(&mut self, outcome: PhyRxGainInitOutcome) {
-        if outcome.dc.is_some() {
-            self.wifi
-                .calibration
-                .set(WifiCalibrationStatus::RX_GAIN_DC, true);
-        }
-        if outcome.generated_tables {
-            self.wifi.wifi_rx_table_last_index = outcome.wifi_last_index.min(0x4f);
-            self.wifi.shared_rx_table_last_index = outcome.shared_last_index.min(0x4f);
-            self.wifi
-                .calibration
-                .set(WifiCalibrationStatus::RX_GAIN_TABLES, true);
-            self.common
-                .references
-                .commit_rx_gain_tables(self.common.temperature);
-        }
-    }
-
-    pub fn apply_generated_rx_gain_tables(
-        &mut self,
-        wifi: PhyGeneratedRxGainTable,
-        shared: PhyGeneratedRxGainTable,
-    ) {
-        self.wifi.wifi_rx_table_last_index = wifi.last_index.min(PHY_RX_TABLE_ENTRY_COUNT);
-        self.wifi.shared_rx_table_last_index = shared.last_index.min(PHY_RX_TABLE_ENTRY_COUNT);
-        self.wifi
-            .calibration
-            .set(WifiCalibrationStatus::RX_GAIN_TABLES, true);
+    /// The registration's RX gain wrote its tables: the latest temperature
+    /// becomes the common calibration reference, as `phy_set_rx_gain_table`
+    /// of the pinned libphy stores `phy_param[0]` into `phy_param[400]`
+    /// after publishing them.
+    pub fn commit_rx_gain_tables(&mut self) {
+        self.common
+            .references
+            .commit_rx_gain_tables(self.common.temperature);
     }
 
     pub fn apply_temperature_outcome(&mut self, outcome: PhyTemperatureOutcome) {
@@ -682,15 +613,9 @@ impl PhyState {
             outcome.channel,
         ) {
             (true, Some(dcode), Some(rx_gain), Some(channel)) => {
-                // The periodic parent forcibly clears both vendor completion
-                // guards. Its successful child must therefore contain fresh
-                // RX-DC data and freshly generated tables. The channel child
-                // also refreshes temperature before the vendor stores the
-                // common tracking reference.
-                if rx_gain.dc.is_none()
-                    || !rx_gain.generated_tables
-                    || channel.temperature.temperature != outcome.common_reference_temperature
-                {
+                // The channel child refreshes the temperature before the
+                // vendor stores the common tracking reference.
+                if channel.temperature.temperature != outcome.common_reference_temperature {
                     return;
                 }
                 Some((dcode, rx_gain, channel))
@@ -707,7 +632,11 @@ impl PhyState {
 
         if let Some((dcode, rx_gain, channel)) = common {
             self.apply_dcode_outcome(dcode);
-            self.apply_rx_gain_init_outcome(rx_gain);
+            // The RX gain wrote fresh tables; the vendor's own commit of
+            // the common reference at them is overwritten below by the
+            // branch's, so only that one is written. Its outcome is the
+            // tables' DC quality, which nothing here reads.
+            let _ = rx_gain;
             self.apply_channel_outcome(channel);
             self.common
                 .references
@@ -766,13 +695,14 @@ impl PhyState {
             capacitance: self.wifi.tx.capacitance().capacitance,
             channel_6_dcode: self.wifi.tx.channel_6_dcode(),
             loopback_tx_iq: self.wifi.tx.iq().coefficient[1],
-            coefficients: self.wifi.rx_iq_coefficients,
         }
     }
 
-    pub fn apply_rx_iq_outcome(&mut self, outcome: PhyRxIqInitOutcome) {
-        self.wifi.rx_iq_coefficients = outcome.coefficients;
-        self.wifi.current_channel = outcome.current_channel;
+    /// RX IQ's coefficient, converted. The vendor's root also publishes
+    /// channel 6 as the current channel; the channel step writes the
+    /// channel before any reader, so it is not kept.
+    pub fn apply_rx_iq_outcome(&mut self, coefficient: u16) {
+        self.wifi.rx_iq_coefficient = coefficient;
     }
 
     const fn wifi_seed(&self) -> [u32; 6] {
@@ -850,14 +780,10 @@ impl PhyState {
         self.apply_temperature_outcome(outcome.temperature);
     }
 
-    /// The saturation check's measurement: any saturated sample marks the
-    /// calibration's RX saturation.
+    /// The saturation check's verdict: any saturated sample is a
+    /// saturation. One check a registration, from `Clear`.
     pub fn apply_rx_saturation(&mut self, measured: PhyRxSaturation) {
-        if measured.saturated_samples != 0 {
-            self.wifi
-                .calibration
-                .set(WifiCalibrationStatus::RX_SATURATION, true);
-        }
+        self.wifi.rx_saturation = measured.verdict();
     }
 
     pub fn begin_full_calibration(&mut self, config: PhyConfig) {
@@ -889,18 +815,7 @@ impl PhyState {
                 xtal_duty: self.common.cold.xtal_duty(),
             },
             wifi: PhyWifiCalibration {
-                rx_gain_dc_calibrated: self
-                    .wifi
-                    .calibration
-                    .contains(WifiCalibrationStatus::RX_GAIN_DC),
-                rx_gain_tables_initialized: self
-                    .wifi
-                    .calibration
-                    .contains(WifiCalibrationStatus::RX_GAIN_TABLES),
-                rx_saturation_detected: self
-                    .wifi
-                    .calibration
-                    .contains(WifiCalibrationStatus::RX_SATURATION),
+                rx_saturation: self.wifi.rx_saturation,
                 tx_dco: self.wifi.tx.dc().rows(),
                 tx_reference_codes: self.wifi.tx.power().reference_codes,
                 tx_capacitance: self.wifi.tx.capacitance().capacitance,
@@ -910,12 +825,10 @@ impl PhyState {
                 calibrated_attenuation: self.wifi.tx.power().final_attenuation,
                 tx_iq_config: self.wifi.tx.iq().coefficient[0],
                 tx_iq_coefficient: self.wifi.tx.iq().coefficient[1],
-                rx_iq_coefficients: self.wifi.rx_iq_coefficients,
+                rx_iq_coefficient: self.wifi.rx_iq_coefficient,
                 external_dcode: self.wifi.tx.iq().external_dcode,
                 calibration_temperature: self.wifi.tx.iq().temperature.temperature,
                 calibration_channel: self.wifi.current_channel,
-                wifi_rx_table_last_index: self.wifi.wifi_rx_table_last_index,
-                shared_rx_table_last_index: self.wifi.shared_rx_table_last_index,
                 wifi_index_dc: self.wifi.rx_gain_tables.wifi_index_dc,
                 wifi_fine_dc: self.wifi.rx_gain_tables.wifi_fine_dc,
                 shared_index_dc: self.wifi.rx_gain_tables.shared_index_dc,
@@ -939,7 +852,8 @@ impl PhyState {
 
     fn clear_calibration_status(&mut self) {
         self.common.cold = crate::calibration::cold::ColdResults::UNMEASURED;
-        self.wifi.calibration = WifiCalibrationStatus::EMPTY;
+        self.wifi.rx_saturation = crate::rx::saturation::RxSaturation::Clear;
+        self.wifi.rx_gain_tables = PhyRxGainTables::CLEARED;
     }
 
     /// The parameters the cold calibration measured, which the wake's I2C
