@@ -72,17 +72,53 @@ fn held(name: &str, bytes: &[u8]) -> (std::fs::File, PathBuf) {
     (memory, path)
 }
 
-/// The report of the crate `name` of `source`, compiled into `directory`.
-/// The crate stands for this package: the driver reports a crate of the
-/// workspace it is handed, named by its manifest, and the manifest is this
-/// package's own, only named.
+/// The large-values report of the crate `name` of `source`, compiled into
+/// `directory`.
 fn compile(directory: &Path, source: &str, name: &str, extra: &[&str]) -> Value {
+    build(directory, source, name, extra);
+    report(directory, &format!("{name}.large-values.json"))
+}
+
+/// The taken-address sidecar of the crate `name` of `source`, compiled into
+/// `directory`.
+fn taken(directory: &Path, source: &str, name: &str) -> Value {
+    build(directory, source, name, &[]);
+    report(directory, &format!("{name}.taken.json"))
+}
+
+fn report(directory: &Path, file: &str) -> Value {
+    serde_json::from_slice(
+        &std::fs::read(directory.join(file)).expect("compiler fixture data is valid"),
+    )
+    .expect("compiler fixture data is valid")
+}
+
+/// Compile the crate `name` of `source` into `directory`. The crate stands
+/// for this package: the driver reports a crate of the workspace it is
+/// handed, named by its manifest, and the manifest is this package's own,
+/// only named.
+fn build(directory: &Path, source: &str, name: &str, extra: &[&str]) {
+    build_in(directory, source, name, extra, Membership::Workspace);
+}
+
+/// Whether the compiled crate stands for a crate of the workspace.
+#[derive(Clone, Copy)]
+enum Membership {
+    Workspace,
+    Outside,
+}
+
+fn build_in(directory: &Path, source: &str, name: &str, extra: &[&str], member: Membership) {
     let (_source, source_path) = held(name, source.as_bytes());
     let package = Path::new(env!("CARGO_MANIFEST_DIR"));
     let manifest = package
         .join("Cargo.toml")
         .canonicalize()
         .expect("the package has its manifest");
+    let workspace = match member {
+        Membership::Workspace => vec![manifest],
+        Membership::Outside => Vec::new(),
+    };
     let output = Command::new(DRIVER)
         .current_dir(package.join("../../.."))
         .arg("rustc")
@@ -106,7 +142,7 @@ fn compile(directory: &Path, source: &str, name: &str, extra: &[&str]) -> Value 
         .env("CARGO_MANIFEST_DIR", package)
         .env(
             "OER_LARGE_VALUES_WORKSPACE",
-            serde_json::to_string(&[manifest]).expect("compiler fixture data is valid"),
+            serde_json::to_string(&workspace).expect("compiler fixture data is valid"),
         )
         .env("OER_LARGE_VALUES_DRIVER_ID", "fixture")
         .output()
@@ -116,11 +152,6 @@ fn compile(directory: &Path, source: &str, name: &str, extra: &[&str]) -> Value 
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    serde_json::from_slice(
-        &std::fs::read(directory.join(format!("{name}.large-values.json")))
-            .expect("compiler fixture data is valid"),
-    )
-    .expect("compiler fixture data is valid")
 }
 
 #[test]
@@ -270,4 +301,173 @@ fn imported_constructor_arguments_and_returns_need_no_exported_mir_body() {
             "{report:#}"
         );
     }
+}
+
+/// The entries of a sidecar's list `list` as (the named field's text, the
+/// form, the class).
+fn entries(report: &Value, list: &str, field: &str) -> Vec<(String, String, Value)> {
+    report[list]
+        .as_array()
+        .expect("compiler fixture data is valid")
+        .iter()
+        .map(|entry| {
+            (
+                entry[field]
+                    .as_str()
+                    .expect("compiler fixture data is valid")
+                    .into(),
+                entry["form"].as_str().unwrap_or_default().into(),
+                entry["class"].clone(),
+            )
+        })
+        .collect()
+}
+
+/// Whether a v0 symbol names the item `name` (its last identifier).
+fn names(symbol: &str, name: &str) -> bool {
+    symbol.ends_with(&format!("{}{name}", name.len()))
+}
+
+fn pointer(signature: &str) -> Value {
+    serde_json::json!({"kind": "pointer", "signature": signature})
+}
+
+#[test]
+fn a_taken_address_has_its_form_and_its_class_by_the_language_types() {
+    let directory = Build::new("taken-targets");
+    let report = taken(&directory, include_str!("fixtures/taken.rs"), "taken");
+    assert_eq!(report["errors"], serde_json::json!([]), "{report:#}");
+    let targets = entries(&report, "targets", "symbol");
+    let method = serde_json::json!({"kind": "method", "method": "taken::Speak::speak"});
+    let drop = serde_json::json!({"kind": "drop", "object": "dyn taken::Speak"});
+    for (symbol, form, class) in [
+        // A lifetime and `unsafe` are not a class of their own.
+        ("plain", "reify", pointer("fn(&u32) -> u32")),
+        ("unsafe_one", "reify", pointer("fn(&u32) -> u32")),
+        // The ABI is.
+        ("c_abi", "reify", pointer("extern \"C\" fn(u32) -> u32")),
+        ("c_abi", "constant", pointer("extern \"C\" fn(u32) -> u32")),
+        ("plain", "static", pointer("fn(&u32) -> u32")),
+        ("closure0", "closure", pointer("fn(u32) -> u32")),
+        // A vtable's method entry is the trait's method; its drop the object.
+        ("speak", "vtable", method.clone()),
+    ] {
+        assert!(
+            targets.iter().any(|(taken, taken_form, taken_class)| {
+                taken.contains(symbol) && taken_form == form && *taken_class == class
+            }),
+            "missing {symbol} {form} {class}: {report:#}"
+        );
+    }
+    assert!(
+        targets
+            .iter()
+            .any(|(symbol, form, class)| symbol.contains("drop_glue")
+                && symbol.contains("4Loud")
+                && form == "vtable"
+                && *class == drop),
+        "{report:#}"
+    );
+    // A type that needs no drop has none in its vtable.
+    assert!(
+        !targets
+            .iter()
+            .any(|(symbol, _, _)| symbol.contains("drop_glue") && symbol.contains("5Quiet")),
+        "{report:#}"
+    );
+    // A coercion of a pointer to `unsafe` takes no address.
+    let by = entries(&report, "targets", "by");
+    assert!(!by.iter().any(|(by, _, _)| names(by, "coerce_unsafe")));
+    let statics: BTreeSet<_> = by.iter().map(|(by, _, _)| by.as_str()).collect();
+    assert!(statics.contains("static taken::TABLE"), "{report:#}");
+    assert!(statics.contains("static taken::OBJECT"), "{report:#}");
+}
+
+#[test]
+fn an_indirect_call_has_its_class_by_its_mechanism() {
+    let directory = Build::new("taken-calls");
+    let report = taken(&directory, include_str!("fixtures/taken.rs"), "taken");
+    let calls = entries(&report, "calls", "instance");
+    for (instance, class) in [
+        ("call_pointer", pointer("fn(&u32) -> u32")),
+        ("call_unsafe_pointer", pointer("fn(&u32) -> u32")),
+        (
+            "call_virtual",
+            serde_json::json!({"kind": "method", "method": "taken::Speak::speak"}),
+        ),
+        (
+            "drop_object",
+            serde_json::json!({"kind": "drop", "object": "dyn taken::Speak"}),
+        ),
+    ] {
+        assert!(
+            calls
+                .iter()
+                .any(|(called, _, called_class)| names(called, instance) && *called_class == class),
+            "missing {instance} {class}: {report:#}"
+        );
+    }
+}
+
+#[test]
+fn each_forging_form_is_refused_with_its_instance_and_the_erasing_one_is_not() {
+    let directory = Build::new("taken-refusals");
+    let report = taken(&directory, include_str!("fixtures/taken.rs"), "taken");
+    let refusals: BTreeSet<(String, String)> = report["refusals"]
+        .as_array()
+        .expect("compiler fixture data is valid")
+        .iter()
+        .map(|refusal| {
+            let instance = refusal["instance"]
+                .as_str()
+                .expect("compiler fixture data is valid");
+            let function = [
+                "forge_cast",
+                "forge_transmute",
+                "pun",
+                "erase",
+                "same_class",
+            ]
+            .into_iter()
+            .find(|name| names(instance, name))
+            .unwrap_or(instance);
+            (
+                function.into(),
+                refusal["form"]
+                    .as_str()
+                    .expect("compiler fixture data is valid")
+                    .into(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        refusals,
+        BTreeSet::from([
+            ("forge_cast".into(), "pointer-cast".into()),
+            ("forge_transmute".into(), "transmute".into()),
+            ("pun".into(), "union".into()),
+        ]),
+        "{report:#}"
+    );
+}
+
+#[test]
+fn a_crate_outside_the_workspace_has_its_taken_sidecar_and_no_large_values_report() {
+    let directory = Build::new("taken-outside");
+    build_in(
+        &directory,
+        include_str!("fixtures/taken.rs"),
+        "outside",
+        &[],
+        Membership::Outside,
+    );
+    let report = report(&directory, "outside.taken.json");
+    assert_eq!(report["crate_name"], "outside");
+    assert!(
+        !report["targets"]
+            .as_array()
+            .expect("compiler fixture data is valid")
+            .is_empty()
+    );
+    assert!(!directory.join("outside.large-values.json").exists());
 }

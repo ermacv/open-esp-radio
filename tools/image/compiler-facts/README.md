@@ -3,13 +3,16 @@
 `oer-tools-image-compiler-facts` is the pinned compiler's host wrapper, using
 `rustc-dev` from `rust-toolchain.toml`: it collects facts of the code the
 compiler generates for an image, in per-crate sidecars the pipeline
-assembles. Its one collection today is the large MIR values below. `cargo fw` and HIL builds install it
-through `RUSTC_WRAPPER` in `oer-tools-image-build::compiler::configure`.
+assembles. Its collections are the large MIR values and the taken
+addresses below. `cargo fw` and HIL builds install it through
+`RUSTC_WRAPPER` in `oer-tools-image-build::compiler::configure`.
 
-The filter is the exact list of workspace package manifests from
-`cargo metadata`, matched against Cargo's `CARGO_MANIFEST_DIR`. It also
-requires the image target and code generation. Dependencies outside the
-workspace, build scripts, proc macros, compiler probes and type checks run
+The driver compiles every crate built for the image target with code
+generation, the workspace's and its dependencies'. The large-values report
+covers the workspace's crates alone: the exact list of workspace package
+manifests from `cargo metadata`, matched against Cargo's
+`CARGO_MANIFEST_DIR`. The taken addresses cover every crate the driver
+compiles. Build scripts, proc macros, compiler probes and type checks run
 the original rustc with unchanged arguments: the wrapper `exec`s it, so it
 starts no child and its exit is the compiler's own. Its build script runs
 the compiler once for its sysroot with `std`'s `Command`: Cargo is the
@@ -58,6 +61,48 @@ fingerprints and rerun Cargo once. Any remaining absence is explicit in
 coverage and stderr. Findings and sidecar-write errors do not change the
 compiler verdict. JSON has a versioned image envelope with per-crate
 `facts`; further compiler fact collections can extend those objects.
+
+## Taken addresses
+
+Every crate the driver compiles has a schema-1 sidecar
+`<crate><extra-filename>.taken.json`: each function whose address the code
+generated for the crate takes, each indirect call it makes, and each cast
+that would make a function pointer of another class. A class is what an
+indirect call may reach by the language's types:
+
+| Class | Of a function pointer, a target | Of an indirect call |
+|---|---|---|
+| `pointer` | its signature with its ABI, regions erased and `unsafe` dropped | a call through a function pointer |
+| `method` | a vtable's method entry: the trait method it implements | a virtual call: the trait method |
+| `drop` | a vtable's drop entry: the trait object type | a drop of a trait object |
+| `erased` | an address in a constant's place of no function pointer type | — |
+
+So `PointerCoercion::UnsafeFnPointer` and a change of lifetimes take no
+address and make no class. Each target names its symbol, its form and the
+instance or static that takes it:
+
+| Form | Where |
+|---|---|
+| `reify` | a function item coerced to a function pointer |
+| `closure` | a non-capturing closure coerced to a function pointer, its `FnOnce` shim |
+| `vtable` | an unsizing's vtable, or a vtable inside a constant or a static |
+| `constant` | a function's address inside a MIR constant, by the type at its offset |
+| `static` | a function's address inside a static's initializer |
+
+A vtable lists its drop only for a type that needs one. A refusal names
+its instance, its form and its span (the statement's own: inside a body
+MIR inlined, the inlined callee's):
+
+| Refusal | Form |
+|---|---|
+| `pointer-cast` | a pointer cast to a pointer to a type holding a function pointer, from a pointer to a type that does not hold the same class at that place, or from an integer; the erasing direction is free |
+| `transmute` | a transmute into a type holding a function pointer from a type that does not hold the same class at that place |
+| `union` | a union whose fields hold function pointers of different classes |
+
+Symbols are the compiler's mangled names, the image's own. A small
+function a crate does not use is generated in the crate that uses it, and
+is collected there. Classes are printed in full paths with the crate's
+name, so a class reads the same in every crate.
 
 `compiler::configure` supplies `OER_LARGE_VALUES_WORKSPACE` (JSON manifest
 paths), `OER_LARGE_VALUES_TARGET`, `OER_LARGE_VALUES_LIMIT`, and
