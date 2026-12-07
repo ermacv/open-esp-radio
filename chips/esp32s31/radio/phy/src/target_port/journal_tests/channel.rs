@@ -631,3 +631,76 @@ fn each_fault_is_recorded_at_the_channel_s_site() {
         assert_eq!(state.record().last().map(|last| last.site), Some(site));
     }
 }
+
+/// The analog registers as written, but the TX capacitance's byte, which
+/// reads back as `answer` (made up for a test: what the hardware holds
+/// there after the write is the stand's).
+struct TxCapReadsBack {
+    written: AnalogAsWritten,
+    answer: u8,
+}
+
+impl oer_chips_esp32s31_hal::radio::phy::devices::AnalogSpace for TxCapReadsBack {
+    fn written(&self, address: crate::analog::i2c::Address, byte: u8, now: u32) {
+        self.written.written(address, byte, now);
+    }
+
+    fn answer(&self, address: crate::analog::i2c::Address, now: u32) -> u8 {
+        if address == TX_CAP_ADDRESS {
+            self.answer
+        } else {
+            self.written.answer(address, now)
+        }
+    }
+}
+
+/// The command memory takes the byte the read finds, not the one written:
+/// two runs whose TX capacitance reads back differently make different
+/// journals.
+#[test]
+fn the_command_memory_takes_the_byte_read_back() {
+    let run = |answer| {
+        let mut devices = PhyDevices::with_analog(
+            PbusScript::Idle(HostIdle::AtFirstRead),
+            WifiBaseband::Enabled,
+            AnalogMaster::new(
+                HostScript::Idle(HostIdle::AtFirstRead),
+                TxCapReadsBack {
+                    written: AnalogAsWritten::new(0),
+                    answer,
+                },
+            ),
+            AsWritten,
+        );
+        devices.fe.frequency =
+            FrequencySynthesizer::with_readiness(0, FrequencyReadiness::After(0));
+        let mut log = JournalLog::new(devices);
+        let (answer, _) = over(&mut log, async |timer, hardware, state| {
+            channel::<RomShortDelay, _, _, _>(
+                timer,
+                hardware,
+                &mut NoopPhyTargetObserver,
+                state,
+                PhyForceTxRxDepth::OUTERMOST,
+                REQUEST,
+            )
+        });
+        assert!(answer.is_ok());
+        places_and_values(&log)
+    };
+    assert_ne!(run(0x11), run(0x22));
+}
+
+/// The places and the values of a run's writes.
+fn places_and_values<A: Answers>(log: &JournalLog<A>) -> std::vec::Vec<(Place, u32)> {
+    log.accesses()
+        .iter()
+        .filter(|access| access.direction == oer_tools_test_journal::Direction::Write)
+        .map(|access| {
+            (
+                (access.region, access.offset, access.direction),
+                access.value,
+            )
+        })
+        .collect()
+}
