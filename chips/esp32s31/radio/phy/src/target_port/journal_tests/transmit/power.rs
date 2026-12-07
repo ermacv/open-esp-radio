@@ -198,9 +198,8 @@ mod tx_power {
     const CAPACITANCE: [u8; 6] = [0x10, 0x11, 0x12, 0x13, 0x14, 0x15];
     const BLUETOOTH: PhyTxPowerMode = PhyTxPowerMode::Bluetooth;
 
-    fn parameters(already_calibrated: bool, clear: bool) -> PhyTxPowerParameters {
+    fn parameters(clear: bool) -> PhyTxPowerParameters {
         PhyTxPowerParameters {
-            already_calibrated,
             environment: ENVIRONMENT,
             capacitance: CAPACITANCE,
             initial_attenuation: 40,
@@ -313,7 +312,6 @@ mod tx_power {
     fn run(
         make: impl Fn() -> Devices,
         mode: PhyTxPowerMode,
-        already: bool,
         clear: bool,
     ) -> (Result<PhyTxPowerOutcome, PhyFault>, PhyRecord) {
         same(
@@ -322,17 +320,13 @@ mod tx_power {
                 crate::tx::power::tx_power::<RomShortDelay, _>(
                     counter,
                     hardware,
-                    parameters(already, clear),
+                    parameters(clear),
                     mode,
                     record,
                     WaitSite::TxPower,
                 )
             },
-            |counter, hardware| {
-                if !already {
-                    vendor_tx_power(counter, hardware, mode, clear, [40, 40, 42]);
-                }
-            },
+            |counter, hardware| vendor_tx_power(counter, hardware, mode, clear, [40, 40, 42]),
         )
     }
 
@@ -349,7 +343,6 @@ mod tx_power {
                     devices
                 },
                 mode,
-                false,
                 true,
             );
             assert_eq!(result, Err(PhyFault::FrequencyReady), "{mode:?}");
@@ -375,7 +368,6 @@ mod tx_power {
             let (result, record) = run(
                 || models(PhyTxPowerMode::Wifi, Conversion::After(0), IDLE),
                 PhyTxPowerMode::Wifi,
-                false,
                 clear,
             );
             assert_eq!(record, PhyRecord::Clean);
@@ -391,7 +383,6 @@ mod tx_power {
                     power_adjustment: 32,
                     final_attenuation: 42,
                     current_channel: 11,
-                    calibration_performed: true,
                 }),
                 "{clear}"
             );
@@ -407,7 +398,6 @@ mod tx_power {
         let (result, record) = run(
             || models(BLUETOOTH, Conversion::After(0), IDLE),
             BLUETOOTH,
-            false,
             true,
         );
         assert_eq!(record, PhyRecord::Clean);
@@ -422,7 +412,6 @@ mod tx_power {
                 power_adjustment: 78,
                 final_attenuation: 42,
                 current_channel: 0,
-                calibration_performed: true,
             })
         );
     }
@@ -459,31 +448,6 @@ mod tx_power {
         );
     }
 
-    /// Calibrated already: no access, the parameters' codes and attenuation.
-    #[test]
-    fn calibrated_already_makes_no_access() {
-        for mode in [PhyTxPowerMode::Wifi, BLUETOOTH] {
-            let (result, _) = run(
-                || models(mode, Conversion::After(0), IDLE),
-                mode,
-                true,
-                true,
-            );
-            assert_eq!(
-                result,
-                Ok(PhyTxPowerOutcome {
-                    reference_codes: REFERENCE_CODES,
-                    power_curve: [0; 3],
-                    point_corrections: [0; 3],
-                    power_adjustment: 0,
-                    final_attenuation: 40,
-                    current_channel: 0,
-                    calibration_performed: false,
-                })
-            );
-        }
-    }
-
     /// Wi-Fi's environment is left on every way out; Bluetooth's graph
     /// leaves its parent's.
     #[test]
@@ -499,7 +463,6 @@ mod tx_power {
             let (result, _) = run(
                 || models(PhyTxPowerMode::Wifi, ready, pbus),
                 PhyTxPowerMode::Wifi,
-                false,
                 true,
             );
             assert_eq!(result, Err(fault));
@@ -507,7 +470,6 @@ mod tx_power {
         let (result, _) = run(
             || models(BLUETOOTH, Conversion::Never, IDLE),
             BLUETOOTH,
-            false,
             true,
         );
         assert_eq!(result, Err(PhyFault::SarReady));

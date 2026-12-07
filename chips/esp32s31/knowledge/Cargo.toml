@@ -6,7 +6,7 @@ rust-version.workspace = true
 license = "Apache-2.0"
 repository.workspace = true
 publish = false
-description = "ESP32-S31 chip knowledge: hardware-free calibration records and transmit-power levels"
+description = "ESP32-S31 chip knowledge: hardware-free tables and transmit-power levels"
 
 [lints]
 workspace = true

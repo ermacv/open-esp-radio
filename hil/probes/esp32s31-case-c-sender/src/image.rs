@@ -33,7 +33,6 @@ use oer_chips_esp32s31_hal::{
 };
 use oer_chips_esp32s31_platform_board as board;
 use oer_chips_esp32s31_platform_runtime::Esp32s31;
-use oer_chips_esp32s31_radio_phy::{PhyCalibrationIdentity, phy_get_rf_cal_version};
 use oer_chips_family_platform_executor::{Executor, LevelLine, LevelNotify};
 use oer_hil_services_radio_pair::{self as service, Refusal, SenderCommand, SenderRequest};
 use oer_portable_clock::{Clock, Timer};
@@ -210,11 +209,6 @@ fn main(
     };
     crate::diagnostic::phase(1);
     let factory = FactoryIdentity::read(runtime_efuse);
-    let identity = PhyCalibrationIdentity {
-        rf_cal_version: phy_get_rf_cal_version(),
-        base_mac_address: factory.base_mac(),
-        mac_extension: factory.mac_extension(),
-    };
     let station = factory.address(Interface::Station);
     let ap = factory.address(Interface::AccessPoint);
     let timer = runtime_system_timer;
@@ -283,7 +277,6 @@ fn main(
     };
     let parts = SessionParts {
         radio: runtime_radio,
-        identity,
         mac_irq,
         power_irq,
         seed,
@@ -776,7 +769,6 @@ async fn worker(
     reset: u32,
     waits: &TaskTimer,
 ) -> Result<(SessionParts, RadioWork), Ended> {
-    let identity = parts.identity;
     let cycles = parts.cycles;
     let ap = parts.ap;
     let book = crate::radio::WaitBook::default();
@@ -936,7 +928,7 @@ async fn worker(
             record: crate::radio::phy_record_of(open.state().record()),
         },
     );
-    let up = pair::up(reset, &mut open, identity);
+    let up = pair::up(reset, &mut open);
     // The receiver the host named, absent until its `target`.
     let mut receiver = None;
     let mut steps = Steps::Open;

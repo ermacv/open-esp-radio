@@ -3,8 +3,7 @@ use core::mem::MaybeUninit;
 use oer_chips_esp32s31_hal::radio::domain::{ChipPhy, PhyStateRight, RadioDomain};
 use oer_chips_esp32s31_hal::radio::ieee80211::client::WifiClocked;
 use oer_chips_esp32s31_radio_phy::{
-    NoopPhyTargetObserver, PhyCalibrationIdentity, PhyRegisterConfig, PhyState, RomShortDelay,
-    executor::wait::WaitTally,
+    NoopPhyTargetObserver, PhyState, RomShortDelay, executor::wait::WaitTally,
 };
 
 pub async fn beside<'a, T>(
@@ -13,7 +12,6 @@ pub async fn beside<'a, T>(
     right: &'a mut PhyStateRight<ChipPhy>,
     memory: &'a mut MaybeUninit<PhyState>,
     clocked: &mut WifiClocked,
-    identity: PhyCalibrationIdentity,
 ) where
     T: oer_portable_cooperate::CooperativeTimer
         + oer_portable_settle::SettleCounter
@@ -27,7 +25,6 @@ pub async fn beside<'a, T>(
         right,
         memory,
         &mut platform,
-        PhyRegisterConfig::new(identity),
         NoopPhyTargetObserver,
     )
     .await

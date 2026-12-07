@@ -22,7 +22,6 @@ pub const PHY_PWDET_SAMPLES_PER_REFERENCE: u8 = 4;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyPwdetParameters {
-    pub already_calibrated: bool,
     pub dco: [u16; 4],
     pub clear_tone_after_ready: bool,
     pub reference_codes: [i16; 2],
@@ -31,8 +30,6 @@ pub struct PhyPwdetParameters {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyPwdetOutcome {
     pub reference_codes: [i16; 2],
-    pub calibrated: bool,
-    pub measurement_performed: bool,
 }
 
 /// Reproduce `phy_get_sar_sig_ref` using explicit Rust-owned reference codes.
@@ -105,13 +102,6 @@ pub(crate) fn pwdet<
     site: crate::record::WaitSite,
 ) -> Result<PhyPwdetOutcome, crate::fault::PhyFault> {
     use crate::tx::calibration::{CalibrationPath, PbusDebug, PhyTxCalibrationParameters};
-    if parameters.already_calibrated {
-        return Ok(PhyPwdetOutcome {
-            reference_codes: parameters.reference_codes,
-            calibrated: true,
-            measurement_performed: false,
-        });
-    }
     let environment = PhyTxCalibrationParameters {
         dco: parameters.dco,
     };
@@ -145,11 +135,7 @@ pub(crate) fn pwdet<
                         )? as i16;
                     }
                     write_reference(registers, last);
-                    Ok(PhyPwdetOutcome {
-                        reference_codes,
-                        calibrated: true,
-                        measurement_performed: true,
-                    })
+                    Ok(PhyPwdetOutcome { reference_codes })
                 },
             )
         },

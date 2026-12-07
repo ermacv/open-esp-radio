@@ -228,7 +228,6 @@ pub struct PhyPowerControlPointOutcome {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyTxPowerParameters {
-    pub already_calibrated: bool,
     pub environment: PhyTxCalibrationParameters,
     pub capacitance: [u8; 6],
     pub initial_attenuation: u8,
@@ -247,7 +246,6 @@ pub struct PhyTxPowerOutcome {
     pub power_adjustment: i8,
     pub final_attenuation: u8,
     pub current_channel: u16,
-    pub calibration_performed: bool,
 }
 
 /// Which branch of `phy_tx_pwctrl_init_cal_new` runs.
@@ -476,45 +474,30 @@ pub(crate) fn tx_power<
     record: &mut crate::record::PhyRecord,
     site: crate::record::WaitSite,
 ) -> Result<PhyTxPowerOutcome, PhyFault> {
-    let points = if parameters.already_calibrated {
-        Points {
-            reference_codes: parameters.reference_codes,
-            power_curve: [0; 3],
-            point_corrections: [0; 3],
-            attenuation: parameters.initial_attenuation,
-        }
-    } else {
-        match mode {
-            PhyTxPowerMode::Wifi => crate::scope::within(
-                crate::tx::calibration::TxCalibration::<D, K, _>::new(
-                    counter,
-                    registers,
-                    record,
-                    parameters.environment,
-                ),
-                |environment| {
-                    let (registers, record) = environment.parts();
-                    calibrate::<D, K>(counter, registers, parameters, mode, record, site)
-                },
-            )?,
-            PhyTxPowerMode::Bluetooth => {
-                calibrate::<D, K>(counter, registers, parameters, mode, record, site)?
-            }
+    let points = match mode {
+        PhyTxPowerMode::Wifi => crate::scope::within(
+            crate::tx::calibration::TxCalibration::<D, K, _>::new(
+                counter,
+                registers,
+                record,
+                parameters.environment,
+            ),
+            |environment| {
+                let (registers, record) = environment.parts();
+                calibrate::<D, K>(counter, registers, parameters, mode, record, site)
+            },
+        )?,
+        PhyTxPowerMode::Bluetooth => {
+            calibrate::<D, K>(counter, registers, parameters, mode, record, site)?
         }
     };
     // The first point outside the mode's accepted range shifts every
     // point and the adjustment by its distance from the mode's centre.
-    let (power_curve, power_adjustment) = if parameters.already_calibrated {
-        (points.power_curve, 0)
-    } else {
-        let shift = shift_of(mode, points.power_curve[0]);
-        (
-            points.power_curve.map(|point| point.wrapping_sub(shift)),
-            56_i16
-                .wrapping_sub(i16::from(TARGET_ADJUSTMENT))
-                .wrapping_add(i16::from(shift)) as i8,
-        )
-    };
+    let shift = shift_of(mode, points.power_curve[0]);
+    let power_curve = points.power_curve.map(|point| point.wrapping_sub(shift));
+    let power_adjustment = 56_i16
+        .wrapping_sub(i16::from(TARGET_ADJUSTMENT))
+        .wrapping_add(i16::from(shift)) as i8;
     Ok(PhyTxPowerOutcome {
         reference_codes: points.reference_codes,
         power_curve,
@@ -525,11 +508,10 @@ pub(crate) fn tx_power<
         // shared PHY state. The vendor Bluetooth wrapper reuses the
         // three-channel calibration search without publishing that
         // implementation detail into the same field.
-        current_channel: match (parameters.already_calibrated, mode) {
-            (true, _) | (false, PhyTxPowerMode::Bluetooth) => 0,
-            (false, PhyTxPowerMode::Wifi) => 11,
+        current_channel: match mode {
+            PhyTxPowerMode::Bluetooth => 0,
+            PhyTxPowerMode::Wifi => 11,
         },
-        calibration_performed: !parameters.already_calibrated,
     })
 }
 

@@ -13,9 +13,8 @@ use crate::{
     analog::i2c::{FilterDcapParameters, PhyRfInitParameterSnapshot, PhyRfInitPrefixOutcome},
     analog::temperature::PhyTemperatureOutcome,
     calibration::baseband::{
-        PHY_RX_TABLE_ENTRY_COUNT, PHY_SHARED_RX_GAIN_LAST_INDEX, PHY_WIFI_RX_GAIN_LAST_INDEX,
-        PhyGeneratedRxGainTable, PhyRegisterInitParameters, PhyRxGainMemoryParameters,
-        PhyRxTableInitParameters,
+        PHY_RX_TABLE_ENTRY_COUNT, PhyGeneratedRxGainTable, PhyRegisterInitParameters,
+        PhyRxGainMemoryParameters, PhyRxTableInitParameters,
     },
     calibration::bluetooth::{
         PhyBluetoothTxGainImage, PhyBluetoothTxGainInitOutcome, PhyBluetoothTxGainInitParameters,
@@ -77,13 +76,6 @@ impl PhyConfig {
 // the offset each line names, the same in the 22 vendor calibration blobs of
 // tasks/601 except where the line says otherwise
 // (oer-notes/research/620-step2-2026-12-07.md, section 1).
-
-/// The crystal selector the calibration cache's record keeps: the vendor's
-/// `phy_param[0x4f]` for the 40 MHz crystal, whose divisor the RFPLL takes
-/// from the HAL's `XTAL_HZ`.
-///
-/// SOURCE: `phy_param[0x4f]` = 0 (oer-notes/research/622-step1-2026-12-07.md).
-pub const CACHED_CRYSTAL_SELECTOR: u8 = 0;
 
 /// SOURCE: `phy_param[24]`, read by `phy_tx_pwctrl_init_cal_new` (+0xb0)
 /// and `phy_txiq_cal_init`; the calibration stores its result over it
@@ -187,18 +179,6 @@ impl TemperatureReferences {
     /// A TX-power tracking run that updated the gain.
     const fn commit_power_tracking(&mut self, temperature: i16) {
         self.power_tracking = temperature;
-    }
-
-    /// The references a retained calibration restores; TX-power tracking
-    /// restarts at the next registration.
-    const fn restored(rfpll: i16, common: i16, transmit: i16, power: i16) -> Self {
-        Self {
-            rfpll,
-            common,
-            transmit,
-            power,
-            power_tracking: 0,
-        }
     }
 }
 
@@ -305,37 +285,13 @@ pub struct PhyState {
     record: crate::record::PhyRecord,
 }
 
-/// Typed retained calibration for one physical ESP32-S31 radio.
-///
-/// This is deliberately not `Copy` or `Clone`: persistence code must move the
-/// one cache value instead of duplicating a vendor memory image.
-pub struct PhyCalibrationCache {
-    snapshot: PhyCalibrationSnapshot,
-}
-
-/// Stable, value-only boundary used by caller-selected persistence backends.
-///
-/// This is not a memory image of vendor state. It captures semantic results
-/// from the calibration consumers. Cold registration validates these values,
-/// restores the calibration state, and republishes hardware state which does
-/// not survive a cold epoch.
+/// The registered state's calibration results, field by field: a
+/// diagnostic report a probe reads through the guard, made once a call.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyCalibrationSnapshot {
-    pub schema: u16,
-    pub identity: crate::calibration::registration::PhyCalibrationIdentity,
     pub common: PhyCommonCalibration,
     pub wifi: PhyWifiCalibration,
     pub bluetooth: PhyBluetoothCalibration,
-}
-
-pub const PHY_CALIBRATION_SNAPSHOT_SCHEMA: u16 = 8;
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum PhyCalibrationCacheError {
-    SchemaMismatch,
-    IdentityMismatch,
-    IncompleteCalibration,
-    InvalidRxGainTable,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -350,9 +306,6 @@ pub struct PhyCommonCalibration {
     /// every registration copies into the tracking temperature.
     pub power_reference_temperature: i16,
     pub sensor_index: u8,
-    /// `phy_param[0x4f]`, the RFPLL's crystal selector: always
-    /// [`CACHED_CRYSTAL_SELECTOR`]; a restore does not read it.
-    pub crystal_selector: u8,
     pub rc_result: u8,
     pub filter_dcap: [u8; 5],
     pub rc_calibrated: bool,
@@ -401,81 +354,6 @@ pub struct PhyBluetoothCalibration {
     pub tx_power_curve: [i8; 3],
     pub tx_power_corrections: [i8; 3],
     pub tx_power_adjustment: i8,
-}
-
-impl PhyCalibrationCache {
-    pub(crate) const fn capture(
-        identity: crate::calibration::registration::PhyCalibrationIdentity,
-        state: &PhyState,
-    ) -> Self {
-        Self {
-            snapshot: state.calibration_snapshot(identity),
-        }
-    }
-
-    pub const fn from_snapshot(snapshot: PhyCalibrationSnapshot) -> Option<Self> {
-        if snapshot.schema == PHY_CALIBRATION_SNAPSHOT_SCHEMA {
-            Some(Self { snapshot })
-        } else {
-            None
-        }
-    }
-
-    pub const fn snapshot(&self) -> &PhyCalibrationSnapshot {
-        &self.snapshot
-    }
-
-    pub const fn into_snapshot(self) -> PhyCalibrationSnapshot {
-        self.snapshot
-    }
-
-    pub const fn identity(&self) -> crate::calibration::registration::PhyCalibrationIdentity {
-        self.snapshot.identity
-    }
-
-    pub fn matches(
-        &self,
-        identity: crate::calibration::registration::PhyCalibrationIdentity,
-    ) -> bool {
-        self.snapshot.schema == PHY_CALIBRATION_SNAPSHOT_SCHEMA
-            && self.snapshot.identity == identity
-    }
-
-    /// Validate that this snapshot can seed a cold partial-calibration run.
-    ///
-    /// Identity and completion guards are checked before any live state is
-    /// changed. Hardware-resident frequency and RX gain tables are deliberately
-    /// not trusted as retained; registration regenerates and republishes them.
-    pub fn validate_for_replay(
-        &self,
-        identity: crate::calibration::registration::PhyCalibrationIdentity,
-    ) -> Result<(), PhyCalibrationCacheError> {
-        let snapshot = &self.snapshot;
-        if snapshot.schema != PHY_CALIBRATION_SNAPSHOT_SCHEMA {
-            return Err(PhyCalibrationCacheError::SchemaMismatch);
-        }
-        if snapshot.identity != identity {
-            return Err(PhyCalibrationCacheError::IdentityMismatch);
-        }
-        if !snapshot.common.rc_calibrated
-            || !snapshot.wifi.baseband_calibrated
-            || !snapshot.wifi.pwdet_calibrated
-            || !snapshot.wifi.tx_power_calibrated
-            || !snapshot.wifi.tx_iq_calibrated
-            || !snapshot.wifi.rx_gain_dc_calibrated
-            || !snapshot.wifi.rx_gain_tables_initialized
-            || !snapshot.bluetooth.tx_dc_calibrated
-            || !snapshot.bluetooth.tx_power_calibrated
-        {
-            return Err(PhyCalibrationCacheError::IncompleteCalibration);
-        }
-        if snapshot.wifi.wifi_rx_table_last_index != PHY_WIFI_RX_GAIN_LAST_INDEX
-            || snapshot.wifi.shared_rx_table_last_index != PHY_SHARED_RX_GAIN_LAST_INDEX
-        {
-            return Err(PhyCalibrationCacheError::InvalidRxGainTable);
-        }
-        Ok(())
-    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -669,38 +547,20 @@ impl PhyState {
         self.wifi.current_level
     }
 
-    pub fn apply_bluetooth_tx_dc_outcome(&mut self, outcome: PhyTxDcOutcome) {
-        let mut row = 0;
-        while row != self.bluetooth.tx_dco.len() {
-            self.bluetooth.tx_dco[row] = outcome.dco[row];
-            row += 1;
-        }
-        self.bluetooth.tx_dc_calibrated = true;
-    }
-
-    pub const fn bluetooth_tx_dc_calibrated(&self) -> bool {
-        self.bluetooth.tx_dc_calibrated
-    }
-
     #[cfg(test)]
     pub(crate) const fn bluetooth_tx_dco(&self) -> [[u16; 4]; 3] {
         self.bluetooth.tx_dco
     }
 
     pub fn bluetooth_tx_power_parameters(&self) -> PhyBluetoothTxPowerParameters {
-        let mut calibration = self.tx_power_parameters();
-        calibration.already_calibrated = self.bluetooth.tx_power_calibrated;
         PhyBluetoothTxPowerParameters {
-            calibration,
+            calibration: self.tx_power_parameters(),
             dco: self.bluetooth.tx_dco[0],
         }
     }
 
     pub fn apply_bluetooth_tx_power_outcome(&mut self, outcome: PhyBluetoothTxPowerOutcome) {
         let calibration = outcome.calibration;
-        if !calibration.calibration_performed {
-            return;
-        }
         self.bluetooth.tx_power_corrections = calibration.point_corrections;
         self.bluetooth.tx_power_curve = calibration.power_curve;
         self.bluetooth.tx_power_adjustment = calibration.power_adjustment;
@@ -786,7 +646,6 @@ impl PhyState {
         PhyBluetoothTxGainInitTransition::new(
             PhyBluetoothTxGainInitParameters {
                 capacitance: self.wifi.tx_capacitance,
-                tx_dc_calibrated: self.bluetooth.tx_dc_calibrated,
                 tx_power: self.bluetooth_tx_power_parameters(),
                 tx_dc_pwdet: PhyTxDcPwdetParameters {
                     dco: self.bluetooth.tx_dco,
@@ -799,7 +658,7 @@ impl PhyState {
     }
 
     pub fn apply_bluetooth_tx_gain_init_outcome(&mut self, outcome: PhyBluetoothTxGainInitOutcome) {
-        self.bluetooth.tx_dc_calibrated = outcome.tx_dc_calibrated;
+        self.bluetooth.tx_dc_calibrated = true;
         self.bluetooth.tx_dco = outcome.dco;
         self.apply_bluetooth_tx_power_outcome(outcome.tx_power);
     }
@@ -1084,7 +943,6 @@ impl PhyState {
 
     pub const fn pwdet_parameters(&self) -> PhyPwdetParameters {
         PhyPwdetParameters {
-            already_calibrated: self.wifi.calibration.contains(WifiCalibrationStatus::PWDET),
             dco: self.wifi.tx_dco[0],
             clear_tone_after_ready: self.common.clear_tone_after_ready,
             reference_codes: self.wifi.tx_reference_codes,
@@ -1093,11 +951,9 @@ impl PhyState {
 
     pub fn apply_pwdet_outcome(&mut self, outcome: PhyPwdetOutcome) {
         self.wifi.tx_reference_codes = outcome.reference_codes;
-        if outcome.calibrated {
-            self.wifi
-                .calibration
-                .set(WifiCalibrationStatus::PWDET, true);
-        }
+        self.wifi
+            .calibration
+            .set(WifiCalibrationStatus::PWDET, true);
     }
 
     pub fn apply_tx_dc_outcome(&mut self, outcome: PhyTxDcOutcome) {
@@ -1122,10 +978,6 @@ impl PhyState {
 
     pub const fn tx_power_parameters(&self) -> PhyTxPowerParameters {
         PhyTxPowerParameters {
-            already_calibrated: self
-                .wifi
-                .calibration
-                .contains(WifiCalibrationStatus::TX_POWER),
             environment: PhyTxCalibrationParameters {
                 dco: self.wifi.tx_dco[0],
             },
@@ -1137,9 +989,6 @@ impl PhyState {
     }
 
     pub fn apply_tx_power_outcome(&mut self, outcome: PhyTxPowerOutcome) {
-        if !outcome.calibration_performed {
-            return;
-        }
         self.wifi.tx_reference_codes = outcome.reference_codes;
         self.wifi.tx_power_curve = outcome.power_curve;
         self.wifi.tx_power_corrections = outcome.point_corrections;
@@ -1171,7 +1020,6 @@ impl PhyState {
 
     pub const fn tx_iq_parameters(&self) -> PhyTxIqInitParameters {
         PhyTxIqInitParameters {
-            already_calibrated: self.wifi.calibration.contains(WifiCalibrationStatus::TX_IQ),
             environment: PhyTxCalibrationParameters {
                 dco: self.wifi.tx_dco[0],
             },
@@ -1184,16 +1032,11 @@ impl PhyState {
     }
 
     pub fn apply_tx_iq_outcome(&mut self, outcome: PhyTxIqInitOutcome) {
-        if !outcome.calibration_performed {
-            return;
-        }
         self.wifi.external_dcode = outcome.external_dcode;
         self.wifi.tx_iq_config = outcome.coefficient[0];
         self.wifi.tx_iq_coefficient = outcome.coefficient[1];
-        if let Some(temperature) = outcome.temperature {
-            self.wifi.calibration_temperature = temperature.temperature;
-            self.apply_temperature_outcome(temperature);
-        }
+        self.wifi.calibration_temperature = outcome.temperature.temperature;
+        self.apply_temperature_outcome(outcome.temperature);
         self.wifi
             .calibration
             .set(WifiCalibrationStatus::TX_IQ, true);
@@ -1313,130 +1156,14 @@ impl PhyState {
         self.clear_calibration_status();
     }
 
-    /// Restore semantic calibration products for a cold partial-calibration
-    /// run without retaining runtime ownership or hardware-resident flags.
-    ///
-    /// The caller validates schema and physical identity before invoking this
-    /// transition. A fresh state is assembled locally and published only after
-    /// all fields have been projected, so a rejected cache cannot partially
-    /// modify the live owner.
-    pub(crate) fn begin_cached_calibration(
-        &mut self,
-        config: PhyConfig,
-        cache: &PhyCalibrationCache,
-        identity: crate::calibration::registration::PhyCalibrationIdentity,
-    ) -> Result<(), PhyCalibrationCacheError> {
-        cache.validate_for_replay(identity)?;
-        let snapshot = cache.snapshot;
-        let mut restored = Self::new(config);
-
-        restored.common.temperature = snapshot.common.temperature;
-        restored.common.references = TemperatureReferences::restored(
-            snapshot.common.rfpll_reference_temperature,
-            snapshot.common.rxcal_reference_temperature,
-            snapshot.common.txcal_reference_temperature,
-            snapshot.common.power_reference_temperature,
-        );
-        restored.common.calibrated_attenuation = snapshot.wifi.calibrated_attenuation;
-        restored.common.sensor_index = snapshot.common.sensor_index;
-        restored.common.rc_result = snapshot.common.rc_result;
-        restored.common.filter_dcap = snapshot.common.filter_dcap;
-        restored.common.rc_calibrated = snapshot.common.rc_calibrated;
-        restored.common.dcode = snapshot.common.dcode;
-        restored.common.i2c_frequency_parameter = snapshot.common.i2c_frequency_parameter;
-        restored.common.xtal_duty = snapshot.common.xtal_duty;
-        restored.common.clear_tone_after_ready = snapshot.common.clear_tone_after_ready;
-
-        restored.wifi.tx_gain_adjustment = snapshot.wifi.tx_gain_adjustment;
-        restored.wifi.calibration.set(
-            WifiCalibrationStatus::BASEBAND,
-            snapshot.wifi.baseband_calibrated,
-        );
-        restored
-            .wifi
-            .calibration
-            .set(WifiCalibrationStatus::PWDET, snapshot.wifi.pwdet_calibrated);
-        restored.wifi.calibration.set(
-            WifiCalibrationStatus::TX_POWER,
-            snapshot.wifi.tx_power_calibrated,
-        );
-        restored
-            .wifi
-            .calibration
-            .set(WifiCalibrationStatus::TX_IQ, snapshot.wifi.tx_iq_calibrated);
-        restored.wifi.calibration.set(
-            WifiCalibrationStatus::RX_GAIN_DC,
-            snapshot.wifi.rx_gain_dc_calibrated,
-        );
-        // A cache proves that coefficients exist, not that the cold hardware
-        // bank still contains them. Force the ordinary publisher to rebuild it.
-        restored
-            .wifi
-            .calibration
-            .set(WifiCalibrationStatus::RX_GAIN_TABLES, false);
-        restored.wifi.calibration.set(
-            WifiCalibrationStatus::RX_SATURATION,
-            snapshot.wifi.rx_saturation_detected,
-        );
-        restored.wifi.tx_dco = snapshot.wifi.tx_dco;
-        restored.wifi.tx_reference_codes = snapshot.wifi.tx_reference_codes;
-        restored.wifi.tx_capacitance = snapshot.wifi.tx_capacitance;
-        restored.wifi.tx_power_curve = snapshot.wifi.tx_power_curve;
-        restored.wifi.tx_power_corrections = snapshot.wifi.tx_power_corrections;
-        restored.wifi.tx_power_adjustment = snapshot.wifi.tx_power_adjustment;
-        restored.wifi.tx_iq_config = snapshot.wifi.tx_iq_config;
-        restored.wifi.tx_iq_coefficient = snapshot.wifi.tx_iq_coefficient;
-        restored.wifi.rx_iq_coefficients = snapshot.wifi.rx_iq_coefficients;
-        restored.wifi.external_dcode = snapshot.wifi.external_dcode;
-        restored.wifi.calibration_temperature = snapshot.wifi.calibration_temperature;
-        restored.wifi.current_channel = snapshot.wifi.calibration_channel;
-        restored.wifi.wifi_rx_table_last_index = snapshot.wifi.wifi_rx_table_last_index;
-        restored.wifi.shared_rx_table_last_index = snapshot.wifi.shared_rx_table_last_index;
-        restored.wifi.rx_gain_tables = PhyRxGainTables {
-            wifi_index_dc: snapshot.wifi.wifi_index_dc,
-            wifi_fine_dc: snapshot.wifi.wifi_fine_dc,
-            shared_index_dc: snapshot.wifi.shared_index_dc,
-        };
-
-        restored.bluetooth.tx_dc_calibrated = snapshot.bluetooth.tx_dc_calibrated;
-        restored.bluetooth.tx_power_calibrated = snapshot.bluetooth.tx_power_calibrated;
-        restored.bluetooth.tx_dco = snapshot.bluetooth.tx_dco;
-        restored.bluetooth.tx_power_curve = snapshot.bluetooth.tx_power_curve;
-        restored.bluetooth.tx_power_corrections = snapshot.bluetooth.tx_power_corrections;
-        restored.bluetooth.tx_power_adjustment = snapshot.bluetooth.tx_power_adjustment;
-
-        // Frequency memory and channel state are physical-epoch products. The
-        // cold RF graph regenerates them from retained calibration parameters.
-        restored.common.frequency_table_initialized = false;
-        restored.wifi.channel_initialized = false;
-        *self = restored;
-        Ok(())
-    }
-
-    /// The calibration this state retains, as persistence would capture it,
-    /// under an all-zero identity: what a vendor comparison or a hardware
-    /// cross-check reads the committed fields from.
-    #[cfg(test)]
-    pub const fn retained_calibration_snapshot(&self) -> PhyCalibrationSnapshot {
-        self.calibration_snapshot(crate::calibration::registration::PhyCalibrationIdentity {
-            rf_cal_version: 0,
-            base_mac_address: [0; 6],
-            mac_extension: 0,
-        })
-    }
-
     /// The reference temperature RFPLL tracking compares against.
     pub const fn rfpll_reference_temperature(&self) -> i16 {
         self.rfpll_tracking_request(None).reference_temperature
     }
 
-    pub(crate) const fn calibration_snapshot(
-        &self,
-        identity: crate::calibration::registration::PhyCalibrationIdentity,
-    ) -> PhyCalibrationSnapshot {
+    /// The calibration results this state holds now.
+    pub const fn calibration_snapshot(&self) -> PhyCalibrationSnapshot {
         PhyCalibrationSnapshot {
-            schema: PHY_CALIBRATION_SNAPSHOT_SCHEMA,
-            identity,
             common: PhyCommonCalibration {
                 temperature: self.common.temperature,
                 rfpll_reference_temperature: self.common.references.rfpll(),
@@ -1444,7 +1171,6 @@ impl PhyState {
                 txcal_reference_temperature: self.common.references.transmit(),
                 power_reference_temperature: self.common.references.power(),
                 sensor_index: self.common.sensor_index,
-                crystal_selector: CACHED_CRYSTAL_SELECTOR,
                 rc_result: self.common.rc_result,
                 filter_dcap: self.common.filter_dcap,
                 rc_calibrated: self.common.rc_calibrated,
@@ -1505,13 +1231,6 @@ impl PhyState {
                 tx_power_adjustment: self.bluetooth.tx_power_adjustment,
             },
         }
-    }
-
-    pub(crate) const fn calibration_cache(
-        &self,
-        identity: crate::calibration::registration::PhyCalibrationIdentity,
-    ) -> PhyCalibrationCache {
-        PhyCalibrationCache::capture(identity, self)
     }
 
     pub const fn register_temperature_control(&self) -> PhyRegisterTemperatureControl {

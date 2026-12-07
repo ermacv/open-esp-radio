@@ -7,7 +7,7 @@ use oer_chips_esp32s31_hal::{
     radio::phy::power_words::RadioPowerWords,
     system::owner::RadioAccess,
 };
-use oer_chips_esp32s31_radio_phy::{PhyCalibrationIdentity, PhyCalibrationSnapshot};
+use oer_chips_esp32s31_radio_phy::PhyCalibrationSnapshot;
 use oer_hil_services_radio_pair as service;
 use service::{Item, PAGE_READINGS, Reading, Refusal, SnapshotPage, Value};
 
@@ -209,12 +209,8 @@ fn power<const N: usize>(
 /// temperature code, the RF PLL's frequency block and the PHY's calibration
 /// results the registered state holds now, the first two read over the
 /// PHY's registers lent from `radio`.
-pub(crate) fn up(
-    reset_cause: u32,
-    open: &mut RfOpen<'_, '_>,
-    identity: PhyCalibrationIdentity,
-) -> Readings {
-    let calibration = Some(open.calibration_cache(identity).into_snapshot());
+pub(crate) fn up(reset_cause: u32, open: &mut RfOpen<'_, '_>) -> Readings {
+    let calibration = Some(open.calibration_snapshot());
     let mut readings = {
         let radio = open.radio();
         let observed = radio.observe_power();
@@ -335,11 +331,6 @@ fn calibration_readings(readings: &mut Readings, snapshot: &PhyCalibrationSnapsh
         readings,
         Item::CalibrationSensorIndex,
         [u32::from(common.sensor_index)],
-    );
-    words(
-        readings,
-        Item::CalibrationCrystalSelector,
-        [u32::from(common.crystal_selector)],
     );
     words(
         readings,

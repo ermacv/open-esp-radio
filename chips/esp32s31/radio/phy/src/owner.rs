@@ -97,13 +97,10 @@ macro_rules! registered_guard {
                 self.0.parts.state()
             }
 
-            /// Capture the registered state's current calibration as a
-            /// cache for a later cold registration: the final-state handoff.
-            pub fn calibration_cache(
-                &self,
-                identity: crate::PhyCalibrationIdentity,
-            ) -> crate::PhyCalibrationCache {
-                self.state().calibration_cache(identity)
+            /// The registered state's calibration results now: a diagnostic
+            /// report, made once a call.
+            pub fn calibration_snapshot(&self) -> crate::PhyCalibrationSnapshot {
+                self.state().calibration_snapshot()
             }
 
             /// Select the calibration tracking's thermal threshold for the

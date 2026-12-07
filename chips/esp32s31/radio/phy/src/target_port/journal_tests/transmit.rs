@@ -607,7 +607,6 @@ pub(super) mod bounds {
     fn the_tx_power_spins_within_its_bound_in_both_modes() {
         let bound = crate::tx::power::TX_POWER_BOUND.as_micros();
         let parameters = crate::tx::power::PhyTxPowerParameters {
-            already_calibrated: false,
             environment: ENVIRONMENT,
             capacitance: [0x10, 0x11, 0x12, 0x13, 0x14, 0x15],
             initial_attenuation: 40,
@@ -640,7 +639,6 @@ pub(super) mod bounds {
     fn the_reference_codes_spin_within_their_bound() {
         let bound = crate::tx::power_detector::PWDET_BOUND.as_micros();
         let parameters = crate::tx::power_detector::PhyPwdetParameters {
-            already_calibrated: false,
             dco: ENVIRONMENT.dco,
             clear_tone_after_ready: true,
             reference_codes: REFERENCE_CODES,
@@ -830,7 +828,6 @@ pub(super) mod bounds {
             );
         }
         let parameters = PhyTxIqInitParameters {
-            already_calibrated: false,
             capacitance: [0x11, 0x12, 0x13, 0x14, 0x15, 0x16],
             channel_6_dcode: [0x21, 0x1e],
             initial_attenuation: 0x50,

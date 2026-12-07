@@ -3,27 +3,6 @@
 
 use oer_portable_diagnostics::{DiagPath, DiagnosticPath};
 
-use crate::calibration::registration::PhyCalibrationPath;
-
-impl PhyCalibrationPath {
-    pub const fn name(self) -> oer_portable_diagnostics::Name<32> {
-        match self {
-            Self::FullUncached => oer_portable_diagnostics::name!("FullUncached"; 32),
-            Self::FullForCache => oer_portable_diagnostics::name!("FullForCache"; 32),
-            Self::FullAfterRejectedCache => {
-                oer_portable_diagnostics::name!("FullAfterRejectedCache"; 32)
-            }
-            Self::PartialFromCache => oer_portable_diagnostics::name!("PartialFromCache"; 32),
-        }
-    }
-}
-
-impl DiagnosticPath for PhyCalibrationPath {
-    fn push_path(&self, path: &mut DiagPath) {
-        path.name(self.name().as_str());
-    }
-}
-
 impl<E: DiagnosticPath> DiagnosticPath for crate::executor::PhyParamTrackingRunError<E> {
     fn push_path(&self, path: &mut DiagPath) {
         match self {

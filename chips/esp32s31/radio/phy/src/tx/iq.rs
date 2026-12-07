@@ -126,7 +126,6 @@ const fn loopback_gain_transaction(index: u8) -> ForceTest {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyTxIqInitParameters {
-    pub already_calibrated: bool,
     pub environment: PhyTxCalibrationParameters,
     pub capacitance: [u8; 6],
     pub channel_6_dcode: [u8; 2],
@@ -139,8 +138,7 @@ pub struct PhyTxIqInitParameters {
 pub struct PhyTxIqInitOutcome {
     pub coefficient: [u16; 2],
     pub external_dcode: [u8; 2],
-    pub temperature: Option<PhyTemperatureOutcome>,
-    pub calibration_performed: bool,
+    pub temperature: PhyTemperatureOutcome,
 }
 
 #[cfg(test)]
