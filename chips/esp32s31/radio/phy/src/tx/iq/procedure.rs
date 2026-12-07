@@ -879,6 +879,11 @@ mod tests {
             // The phase's: 7 + 8 is below 16, 8 + 8 is 16.
             ([4103, 4089], 0, 0),
             ([4104, 4088], 0, 1),
+            // The phase's sum is taken in 16 bits, as the vendor's: 36 000
+            // wraps to -29 536, so 4000 * 0x1000 / -29 536 = -554 and
+            // (-554 + 8) >> 4 = -35 (in 32 bits it would be 28). The gain's
+            // (-4000 * 0x800 / 16 000 + 16) >> 5 = -16.
+            ([20000, 16000], -16, -35),
         ] {
             assert_eq!(
                 (gain_delta(pair), phase_delta(pair)),

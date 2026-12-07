@@ -133,18 +133,38 @@ fn cold_power_publication_fills_every_table_from_the_rate_powers() {
         ],
         [44, 45, 0]
     );
-    // The last two immediate-response words both look up rate 18.
-    for word in [8, 9] {
-        let response = init.read_immediate_response(element::<10>(word));
-        assert_eq!(response.sig_mode().get(), 2);
-        assert_eq!(response.rate_index().get(), 18);
-        assert_eq!(response.power_index().get(), 38);
-    }
-    let first = init.read_immediate_response(element::<10>(1));
+    let tb1 = init.read_tb_power(element::<3>(1));
     assert_eq!(
-        (first.rate_index().get(), first.power_index().get()),
-        (1, 20)
+        [tb1.power_0(), tb1.power_1(), tb1.power_2(), tb1.power_3()].map(|v| v.get()),
+        [40, 41, 42, 43]
     );
+    // SOURCE: BLOB_LIBPP_HAL_TX_POWER_INIT, `hal_init_imrsp_power`: each
+    // word's format, encoded rate and the power of the rate it looks up
+    // (rates 0, 0, 5, 11, 10, 9, 16, 17, 18, 18; the power is 20 + rate).
+    let rows: [(u32, u32, u32); 10] = [
+        (0, 0x00, 20),
+        (0, 0x01, 20),
+        (0, 0x05, 25),
+        (0, 0x0b, 31),
+        (0, 0x0a, 30),
+        (0, 0x09, 29),
+        (2, 0x10, 36),
+        (2, 0x11, 37),
+        (2, 0x12, 38),
+        (2, 0x12, 38),
+    ];
+    for (word, row) in rows.into_iter().enumerate() {
+        let response = init.read_immediate_response(element::<10>(word));
+        assert_eq!(
+            (
+                response.sig_mode().get(),
+                response.rate_index().get(),
+                response.power_index().get()
+            ),
+            row,
+            "immediate-response word {word}"
+        );
+    }
     // Rate 16's primary is 36: deltas 26, 29 and 32, the tail keeps 36.
     let ru1 = init.read_tb_ru_power(element::<3>(1));
     assert_eq!((ru1.power_3().get(), ru1.power_4().get()), (26, 29));

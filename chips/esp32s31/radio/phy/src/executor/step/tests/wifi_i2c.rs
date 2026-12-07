@@ -101,51 +101,55 @@ fn run(
 }
 
 #[test]
-fn a_changed_band_writes_the_hot_band_s_two_fields_as_the_vendor_does() {
-    // The hot band: the first field 6, the second 15, each one field
-    // write of the bus.
+fn each_changed_band_writes_its_two_fields_as_the_vendor_does() {
+    // SOURCE: `phy_tx_i2c_track`: from the nominal band, the cold band
+    // (below -19) writes 10 then 15, the elevated (55 to 94) 8 then 15,
+    // the hot (above 94) 6 then 15, each one field write of the bus.
     use analog_i2c::txrf::{
         wifi_tx_temperature_tracking_0::WIFI_TX_TEMPERATURE_TRACKING_0 as FIRST,
         wifi_tx_temperature_tracking_1::WIFI_TX_TEMPERATURE_TRACKING_1 as SECOND,
     };
-    // Each run on a journal of its own, compared by the bus's view.
-    assert_eq!(
-        compare_runs_by(
-            || devices(HostIdle::AtFirstRead),
-            bus_view,
-            |log| {
-                marked(log, |counter, hardware| {
-                    let mut state = state(100);
-                    let result = super::super::wifi_i2c::run_param_wifi_i2c(
-                        counter,
-                        child(&mut state),
-                        hardware,
-                    );
-                    assert!(result.is_ok());
-                })
-            },
-            |log| {
-                marked(log, |counter, hardware| {
-                    for (label, field, value) in [
-                        ("phy_wifi_i2c: the first field", FIRST, 6),
-                        ("phy_wifi_i2c: the second field", SECOND, 15),
-                    ] {
-                        counter.label(label);
-                        analog_bus::write_field(
-                            analog_master(hardware),
-                            routed_field(field)
-                                .expect("a host serves TXRF")
-                                .place(value)
-                                .expect("the value fits its field"),
-                            poll(counter, 20),
-                        )
-                        .expect("the host idles");
-                    }
-                })
-            },
-        ),
-        None
-    );
+    for (temperature, first) in [(-30, 10), (70, 8), (100, 6)] {
+        // Each run on a journal of its own, compared by the bus's view.
+        assert_eq!(
+            compare_runs_by(
+                || devices(HostIdle::AtFirstRead),
+                bus_view,
+                |log| {
+                    marked(log, |counter, hardware| {
+                        let mut state = state(temperature);
+                        let result = super::super::wifi_i2c::run_param_wifi_i2c(
+                            counter,
+                            child(&mut state),
+                            hardware,
+                        );
+                        assert!(result.is_ok());
+                    })
+                },
+                |log| {
+                    marked(log, |counter, hardware| {
+                        for (label, field, value) in [
+                            ("phy_wifi_i2c: the first field", FIRST, first),
+                            ("phy_wifi_i2c: the second field", SECOND, 15),
+                        ] {
+                            counter.label(label);
+                            analog_bus::write_field(
+                                analog_master(hardware),
+                                routed_field(field)
+                                    .expect("a host serves TXRF")
+                                    .place(value)
+                                    .expect("the value fits its field"),
+                                poll(counter, 20),
+                            )
+                            .expect("the host idles");
+                        }
+                    })
+                },
+            ),
+            None,
+            "{temperature}"
+        );
+    }
 }
 
 #[test]
