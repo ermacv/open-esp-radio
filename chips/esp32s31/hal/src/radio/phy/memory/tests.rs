@@ -285,7 +285,17 @@ fn each_packed_field_alone_lands_in_its_own_bits() {
             [0x1fff, 0x1000_0000, 0x7f80],
         ),
     ];
-    for (entry, words) in cases {
+    let narrow = [
+        (
+            Entry::generated_receive(1, [0; 2], [0; 2], 0, 0x7000, 0, 0),
+            [0, 0, 0x1c],
+        ),
+        (
+            Entry::transmit(1, 0, 0x3f, 0, none, 0),
+            [0, 0x13f0_0000, 0x7f80],
+        ),
+    ];
+    for (entry, words) in cases.into_iter().chain(narrow) {
         same_over_fills(
             |hardware| super::program_gain_memory_entry(hardware, entry),
             |hardware| gain_entry(hardware, words, 0x01),
