@@ -1469,3 +1469,15 @@ fn boards_that_could_not_be_read_refuse_the_inventory_and_the_report() {
     assert_eq!(client.inventory(), Err(cause.to_owned()));
     assert_eq!(client.report().map(drop), Err(cause.to_owned()));
 }
+
+#[test]
+fn a_release_the_service_refuses_is_an_unheard_end_with_its_reason() {
+    let fs = Arc::new(Memory::new());
+    let service = open(&fs, &Fake::new());
+    // A connection that holds no lease asks to end one.
+    let mut holder = client(&service);
+    assert_eq!(
+        holder.release(),
+        Ended::Unheard("this connection holds no lease".to_owned())
+    );
+}
