@@ -226,11 +226,8 @@ fn debug_forces(environment: PhyTxCalibrationParameters) -> [(Selector, PbusPath
         (DcoB, Second, 0x100),
         (Bb, Second, 0),
         (RftxA, First, 0x0b),
-        (
-            RftxB,
-            First,
-            u16::from(crate::analog::pbus::TX_PATH) + 0x1c0,
-        ),
+        // 0x1c0 with the TX path `phy_param[19]` = 0x1f.
+        (RftxB, First, 0x1df),
         (DcoA, First, a),
         (DcoB, First, b),
         (DcoA, Second, c),

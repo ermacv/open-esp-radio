@@ -758,3 +758,11 @@ fn the_retained_calibration_snapshot_reads_committed_state() {
         snapshot.common.rfpll_reference_temperature
     );
 }
+
+#[test]
+fn a_new_state_s_tx_cap_starts_at_the_initial_attenuation_0x50() {
+    // `phy_param`'s initial calibration attenuation, before any TX power
+    // calibration has measured one.
+    let state = PhyState::new(PhyConfig::production());
+    assert_eq!(state.tx_cap_parameters().initial_attenuation, 0x50);
+}

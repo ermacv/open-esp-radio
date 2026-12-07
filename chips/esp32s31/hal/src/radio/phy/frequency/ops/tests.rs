@@ -289,7 +289,12 @@ mod operations {
         // SOURCE: ROM_REV0_PHY_FREQUENCY_CHANNEL (`phy_freq_reg_init`): the
         // default mode 0x42.
         use crate::types::PhyFrequencyControl;
-        same_on_frequency(super::super::initialize_registers, |frequency| {
+        // One placement's lifetime for every run: the operation, generic
+        // over its placement, is named for it here.
+        fn initialize(frequency: &mut FrequencyRegisters<Placement<'_>>) {
+            super::super::initialize_registers(frequency);
+        }
+        same_on_frequency(initialize, |frequency| {
             frequency.fe.modify_frequency_control(|w| {
                 w.set_channel_switch_pulse(false)
                     .set_hardware_frequency_disable(PhyFrequencyControl::Hardware);
