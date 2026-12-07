@@ -169,8 +169,8 @@ pub use calibration::registration::{
 };
 pub use executor::{PhyCalibrationTrackingRunError, PhyParamTrackingRunError, PhyRegisterRunError};
 pub use state::{
-    CalibrationThreshold, PhyBluetoothCalibration, PhyCalibrationSnapshot, PhyCommonCalibration,
-    PhyConfig, PhyState, PhyWifiCalibration,
+    CalibrationThreshold, PhyCalibrationSnapshot, PhyCommonCalibration, PhyConfig, PhyState,
+    PhyWifiCalibration,
 };
 pub use tx::power::{PhyTxTargetPowerPair, PhyTxTargetPowerProfile};
 pub use {

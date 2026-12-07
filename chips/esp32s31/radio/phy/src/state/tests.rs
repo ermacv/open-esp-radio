@@ -3,15 +3,12 @@ use super::*;
 #[test]
 fn rfpll_tracking_reference_is_initialized_and_committed_only_on_update() {
     let mut state = PhyState::new(PhyConfig::production());
-    state.apply_register_temperature_outcome(
-        PhyRegisterTemperatureControl::FULL,
-        PhyTemperatureOutcome {
-            temperature: 20,
-            sensor_index: 3,
-            next_dac: 4,
-            found_dac: 4,
-        },
-    );
+    state.apply_register_temperature_outcome(PhyTemperatureOutcome {
+        temperature: 20,
+        sensor_index: 3,
+        next_dac: 4,
+        found_dac: 4,
+    });
     assert_eq!(
         state.rfpll_tracking_request(None),
         crate::tracking::rfpll::thermal::Request {
@@ -54,15 +51,12 @@ fn rfpll_tracking_reference_is_initialized_and_committed_only_on_update() {
 #[test]
 fn calibration_tracking_references_are_semantic_and_commit_per_branch() {
     let mut state = PhyState::new(PhyConfig::production());
-    state.apply_register_temperature_outcome(
-        PhyRegisterTemperatureControl::FULL,
-        PhyTemperatureOutcome {
-            temperature: 20,
-            sensor_index: 2,
-            next_dac: 15,
-            found_dac: 15,
-        },
-    );
+    state.apply_register_temperature_outcome(PhyTemperatureOutcome {
+        temperature: 20,
+        sensor_index: 2,
+        next_dac: 15,
+        found_dac: 15,
+    });
     // A cold registration commits the common reference with its RX-gain
     // tables, not at its temperature step.
     assert_eq!(
@@ -118,7 +112,7 @@ fn calibration_tracking_references_are_semantic_and_commit_per_branch() {
     assert_eq!(committed.common_reference_temperature, 50);
     assert_eq!(committed.transmit_reference_temperature, 50);
 
-    assert_eq!(state.common.dcode, [7; 8]);
+    assert_eq!(state.wifi.tx.dcode().codes, [7; 8]);
     assert_eq!(state.wifi.wifi_rx_table_last_index, 69);
     assert_eq!(state.wifi.shared_rx_table_last_index, 75);
     // The tables are the procedure's caller's to publish, never the
@@ -164,7 +158,7 @@ fn calibration_tracking_references_are_semantic_and_commit_per_branch() {
     assert_eq!(state.tx_dc_pwdet_parameters().dco, [[5; 4]; 3]);
     assert_eq!(rejected.common_reference_temperature, 50);
     assert_eq!(rejected.transmit_reference_temperature, 50);
-    assert_eq!(state.common.dcode, [7; 8]);
+    assert_eq!(state.wifi.tx.dcode().codes, [7; 8]);
 
     state.apply_calibration_tracking_outcome(PhyCalibrationTrackingOutcome {
         threshold: 30,
@@ -196,7 +190,7 @@ fn calibration_tracking_references_are_semantic_and_commit_per_branch() {
     });
     let rejected_partial_rx = state.calibration_tracking_parameters(None);
     assert_eq!(rejected_partial_rx.common_reference_temperature, 50);
-    assert_eq!(state.common.dcode, [7; 8]);
+    assert_eq!(state.wifi.tx.dcode().codes, [7; 8]);
 }
 
 #[test]
@@ -338,20 +332,7 @@ fn registration_restarts_power_tracking_from_the_power_reference() {
         found_dac: 15,
     };
     let mut state = PhyState::new(PhyConfig::production());
-    state.apply_register_temperature_outcome(PhyRegisterTemperatureControl::FULL, temperature(23));
-    let power = state.tx_power_tracking_parameters();
-    assert_eq!(power.reference_temperature, 23);
-    assert_eq!(power.previous_tracking_temperature, 23);
-
-    // A registration after the TX-power calibration keeps the reference and
-    // restarts tracking from it, whatever the sample.
-    state.common.references.power_tracking = 40;
-    state
-        .wifi
-        .calibration
-        .set(WifiCalibrationStatus::TX_POWER, true);
-    let control = state.register_temperature_control();
-    state.apply_register_temperature_outcome(control, temperature(30));
+    state.apply_register_temperature_outcome(temperature(23));
     let power = state.tx_power_tracking_parameters();
     assert_eq!(power.reference_temperature, 23);
     assert_eq!(power.previous_tracking_temperature, 23);
@@ -363,7 +344,7 @@ fn registration_restarts_power_tracking_from_the_power_reference() {
 #[test]
 fn the_rx_iq_root_carries_tx_iq_s_loopback_coefficient() {
     let mut state = PhyState::default();
-    state.apply_tx_iq_outcome(crate::tx::iq::PhyTxIqInitOutcome {
+    state.wifi.tx.iq = crate::tx::iq::PhyTxIqInitOutcome {
         coefficient: [0x0123, 0x0a35],
         external_dcode: [0, 0],
         temperature: crate::analog::temperature::PhyTemperatureOutcome {
@@ -372,8 +353,11 @@ fn the_rx_iq_root_carries_tx_iq_s_loopback_coefficient() {
             next_dac: 15,
             found_dac: 15,
         },
-    });
+    };
+    state.apply_tx_chain_temperature();
     assert_eq!(state.rx_iq_parameters().loopback_tx_iq, 0x0a35);
+    // The chain's end makes the TX IQ's temperature the state's.
+    assert_eq!(state.calibration_snapshot().common.temperature, 25);
     // The calibration's temperature is the outcome's.
     assert_eq!(
         state.calibration_snapshot().wifi.calibration_temperature,
@@ -434,31 +418,36 @@ fn calibration_outputs_have_named_cache_fields() {
     assert_eq!(snapshot.common.dcode, [1, 2, 3, 4, 5, 6, 7, 8]);
 }
 
+/// The tracking's revision of the TX DC writes the place's first three
+/// rows and keeps the last two.
 #[test]
-fn wifi_tx_calibration_updates_only_wifi_calibration_data() {
+fn the_tracking_s_revision_writes_the_tx_dc_s_first_three_rows() {
     let mut state = PhyState::default();
-    let bluetooth_before = state.bluetooth_tx_dco();
-    let outcome = PhyTxDcOutcome {
-        dco: [
-            [1, 2, 3, 4],
-            [5, 6, 7, 8],
-            [9, 10, 11, 12],
+    state.wifi.tx.dc = crate::tx::dc_offset::TxDc::from_rows([
+        [1, 2, 3, 4],
+        [5, 6, 7, 8],
+        [9, 10, 11, 12],
+        [13, 14, 15, 16],
+        [17, 18, 19, 20],
+    ]);
+    state.apply_tx_dc_pwdet_outcome(PhyTxDcPwdetOutcome {
+        dco: [[21, 22, 23, 24], [25, 26, 27, 28], [29, 30, 31, 32]],
+        total_measurements: 0,
+    });
+    assert_eq!(
+        state.calibration_snapshot().wifi.tx_dco,
+        [
+            [21, 22, 23, 24],
+            [25, 26, 27, 28],
+            [29, 30, 31, 32],
             [13, 14, 15, 16],
             [17, 18, 19, 20],
-        ],
-    };
-    state.apply_tx_dc_outcome(outcome);
-    state.apply_pwdet_outcome(PhyPwdetOutcome {
-        reference_codes: [-101, 202],
-    });
-
+        ]
+    );
     assert_eq!(
         state.tx_dc_pwdet_parameters().dco,
-        [outcome.dco[0], outcome.dco[1], outcome.dco[2]]
+        [[21, 22, 23, 24], [25, 26, 27, 28], [29, 30, 31, 32]]
     );
-    assert_eq!(state.pwdet_parameters().reference_codes, [-101, 202]);
-    assert!(state.calibration_snapshot().wifi.pwdet_calibrated);
-    assert_eq!(state.bluetooth_tx_dco(), bluetooth_before);
 }
 
 /// The cold calibration's results reach the wake's parameters and the
@@ -479,7 +468,7 @@ fn the_cold_results_reach_the_wake_and_the_snapshot() {
     );
     let rc = crate::analog::i2c::RcCalibration::of(45);
     let parameter = crate::analog::i2c::PhyRfInitParameterSnapshot::new(rc, 0x5a);
-    state.write_cold_results(crate::calibration::cold::ColdResults::of_parts(
+    state.write_cold_results_for_tests(crate::calibration::cold::ColdResults::of_parts(
         parameter,
         [0x2a, 0x35, 0x36],
     ));
@@ -512,7 +501,7 @@ fn the_calibration_snapshot_reads_committed_state() {
     state.apply_dcode_outcome(crate::analog::dcode::PhyDcodeOutcome { codes });
     let snapshot = state.calibration_snapshot();
     assert_eq!(snapshot.common.dcode, codes);
-    state.write_cold_results(crate::calibration::cold::ColdResults::of_parts(
+    state.write_cold_results_for_tests(crate::calibration::cold::ColdResults::of_parts(
         crate::analog::i2c::PhyRfInitParameterSnapshot::new(
             crate::analog::i2c::RcCalibration::of(41),
             0,
@@ -531,5 +520,8 @@ fn a_new_state_s_tx_cap_starts_at_the_initial_attenuation_0x50() {
     // `phy_param`'s initial calibration attenuation, before any TX power
     // calibration has measured one.
     let state = PhyState::new(PhyConfig::production());
-    assert_eq!(state.tx_cap_parameters().initial_attenuation, 0x50);
+    assert_eq!(
+        state.calibration_snapshot().wifi.calibrated_attenuation,
+        0x50
+    );
 }

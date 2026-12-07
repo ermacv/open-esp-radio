@@ -362,10 +362,6 @@ fn calibration_readings(readings: &mut Readings, snapshot: &PhyCalibrationSnapsh
         readings,
         Item::WifiCalibratedFlags,
         [
-            wifi.baseband_calibrated,
-            wifi.pwdet_calibrated,
-            wifi.tx_power_calibrated,
-            wifi.tx_iq_calibrated,
             wifi.rx_gain_dc_calibrated,
             wifi.rx_gain_tables_initialized,
             wifi.rx_saturation_detected,

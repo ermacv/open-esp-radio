@@ -617,14 +617,17 @@ pub(super) mod bounds {
             let (result, micros) = spun(
                 far(last_read(), slow_pbus()),
                 |counter, registers, record| {
+                    let mut place = crate::tx::power::PhyTxPowerOutcome::UNMEASURED;
                     crate::tx::power::tx_power::<RomShortDelay, _>(
                         counter,
                         registers,
-                        parameters,
+                        &parameters,
                         mode,
+                        &mut place,
                         record,
                         WaitSite::TxPower,
                     )
+                    .map(|_| ())
                 },
             );
             assert!(result.is_ok(), "{mode:?}: {result:?}");
@@ -635,17 +638,13 @@ pub(super) mod bounds {
     #[test]
     fn the_reference_codes_spin_within_their_bound() {
         let bound = crate::tx::power_detector::PWDET_BOUND.as_micros();
-        let parameters = crate::tx::power_detector::PhyPwdetParameters {
-            dco: ENVIRONMENT.dco,
-            reference_codes: REFERENCE_CODES,
-        };
         let (result, micros) = spun(
             devices(Conversion::After(3), slow_pbus()),
             |counter, registers, record| {
                 crate::tx::power_detector::pwdet::<RomShortDelay, _>(
                     counter,
                     registers,
-                    parameters,
+                    ENVIRONMENT,
                     record,
                     WaitSite::TxPowerDetector,
                 )
@@ -665,13 +664,16 @@ pub(super) mod bounds {
             let (result, micros) = spun(
                 devices(Conversion::After(3), slow_pbus()),
                 |counter, registers, record| {
+                    let mut place = crate::tx::dc_offset::TxDc::UNMEASURED;
                     crate::tx::dc_offset::tx_dc::<RomShortDelay, _>(
                         counter,
                         registers,
                         mode,
+                        &mut place,
                         record,
                         WaitSite::TxDcOffset,
                     )
+                    .map(|_| ())
                 },
             );
             assert!(result.is_ok(), "{mode:?}: {result:?}");
@@ -703,9 +705,6 @@ pub(super) mod bounds {
         assert!(micros <= search, "{micros} µs > {search} µs");
 
         let bound = crate::tx::dc_power_detector::TX_DC_PWDET_BOUND.as_micros();
-        let parameters = crate::tx::dc_power_detector::PhyTxDcPwdetParameters {
-            dco: [[0x100; 4]; 3],
-        };
         for mode in [
             crate::tx::dc_power_detector::PhyTxDcPwdetMode::Wifi,
             crate::tx::dc_power_detector::PhyTxDcPwdetMode::Bluetooth,
@@ -713,10 +712,12 @@ pub(super) mod bounds {
             let (result, micros) = spun(
                 devices(last_read(), slow_pbus()),
                 |counter, registers, record| {
+                    let mut place =
+                        crate::tx::dc_offset::TxDc::with_power_detector_rows([[0x100; 4]; 3]);
                     crate::tx::dc_power_detector::tx_dc_pwdet::<RomShortDelay, _, _>(
                         counter,
                         registers,
-                        parameters,
+                        &mut place,
                         mode,
                         &mut crate::tx::sar::Unwatched,
                         record,
@@ -826,7 +827,9 @@ pub(super) mod bounds {
             reference_codes: REFERENCE_CODES,
         };
         let (result, micros) = spun(slow(), |counter, registers, record| {
-            tx_iq_init::<RomShortDelay, _, _>(counter, registers, parameters, record)
+            let mut place = crate::tx::iq::PhyTxIqInitOutcome::UNMEASURED;
+            tx_iq_init::<RomShortDelay, _, _>(counter, registers, &parameters, &mut place, record)
+                .map(|_| ())
         });
         assert!(result.is_ok());
         assert!(micros <= TX_IQ_INIT_BOUND.as_micros(), "{micros}");
@@ -887,6 +890,7 @@ pub(super) mod bounds {
 }
 
 mod calibration;
+mod chain;
 mod dc_offset;
 mod dc_power_detector;
 pub(super) mod iq;

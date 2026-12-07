@@ -379,7 +379,6 @@ mod tx_cap {
         PhyTxCapParameters {
             environment: ENVIRONMENT,
             reference_codes: LOW_REFERENCE_CODES,
-            initial_attenuation: 40,
         }
     }
 
@@ -399,7 +398,7 @@ mod tx_cap {
     ) {
         if vendor_entry(counter, hardware, ENVIRONMENT) {
             let mut record = PhyRecord::Clean;
-            let mut attenuation = 40;
+            let mut attenuation = crate::tx::calibration::INITIAL_ATTENUATION;
             for (index, code) in [1, 6, 11].into_iter().enumerate() {
                 if crate::analog::rfpll::set_table_frequency::<RomShortDelay, _>(
                     counter,
@@ -420,7 +419,8 @@ mod tx_cap {
                         hardware,
                         PhyPowerAttenuationRequest {
                             tone_selector: 0x80,
-                            initial_attenuation: 40,
+                            // SOURCE: `phy_param[24]`, 0x50.
+                            initial_attenuation: 0x50,
                             target_power: 0x28,
                             reference_codes: LOW_REFERENCE_CODES,
                         },
@@ -450,7 +450,7 @@ mod tx_cap {
                 crate::tx::calibration::tx_cap::<RomShortDelay, _>(
                     counter,
                     hardware,
-                    parameters(),
+                    &parameters(),
                     record,
                     WaitSite::TxCap,
                 )
@@ -478,16 +478,17 @@ mod tx_cap {
             (
                 Ok(PhyTxCapOutcome {
                     capacitance: [7, 13, 7, 13, 7, 13],
-                    attenuation: 40,
+                    attenuation: 0x50,
                 }),
                 PhyRecord::Clean
             ),
         );
     }
 
-    /// `phy_tx_cap_init`'s attenuation aims at 0x28: a power three from it
-    /// on either side ends the attenuation at once, four below moves it.
-    /// The searches run at the attenuation found.
+    /// `phy_tx_cap_init`'s attenuation aims at 0x28 from its initial 0x50:
+    /// a power three from the aim on either side ends the attenuation at
+    /// once, four below moves it. The searches run at the attenuation
+    /// found.
     #[test]
     fn the_attenuation_aims_at_forty_and_the_searches_run_at_it() {
         let attenuation = |power| {
@@ -496,10 +497,10 @@ mod tx_cap {
                 .map(|outcome| outcome.attenuation)
         };
         for power in [0x25, 0x2b] {
-            assert_eq!(attenuation(power), Ok(40), "{power}");
+            assert_eq!(attenuation(power), Ok(0x50), "{power}");
         }
-        assert_ne!(attenuation(0x24), Ok(40));
-        assert_ne!(attenuation(0x10), Ok(40));
+        assert_ne!(attenuation(0x24), Ok(0x50));
+        assert_ne!(attenuation(0x10), Ok(0x50));
     }
 
     /// A frequency never ready is the capacitance's fault at its frequency

@@ -236,14 +236,40 @@ pub struct PhyTxPowerParameters {
     pub reference_codes: [i16; 2],
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+/// The TX power's place, twelve bytes: written whole by [`tx_power`].
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PhyTxPowerOutcome {
     pub reference_codes: [i16; 2],
     pub power_curve: [i8; 3],
     pub point_corrections: [i8; 3],
     pub power_adjustment: i8,
     pub final_attenuation: u8,
-    pub current_channel: u16,
+}
+
+impl PhyTxPowerOutcome {
+    /// The place before its calibration: zero, as the vendor's initial
+    /// data, but the attenuation the calibration starts from.
+    pub const UNMEASURED: Self = Self {
+        reference_codes: [0; 2],
+        power_curve: [0; 3],
+        point_corrections: [0; 3],
+        power_adjustment: 0,
+        final_attenuation: crate::tx::calibration::INITIAL_ATTENUATION,
+    };
+}
+
+/// The proof that [`tx_power`] wrote its place; a reader borrows the
+/// place from it.
+#[derive(Debug)]
+pub struct TxPowerWritten<'a> {
+    place: &'a PhyTxPowerOutcome,
+}
+
+impl TxPowerWritten<'_> {
+    /// The written place, to read.
+    pub const fn place(&self) -> &PhyTxPowerOutcome {
+        self.place
+    }
 }
 
 /// Which branch of `phy_tx_pwctrl_init_cal_new` runs.
@@ -447,8 +473,8 @@ struct Points {
     attenuation: u8,
 }
 
-/// `phy_tx_pwctrl_init`, whole: nothing when the parameters say the PHY is
-/// already calibrated; otherwise `phy_tx_pwctrl_init_cal_new` in `mode`.
+/// `phy_tx_pwctrl_init`, whole: `phy_tx_pwctrl_init_cal_new` in `mode`,
+/// its result written into `place`.
 /// Wi-Fi in the TX calibration's environment
 /// ([`crate::tx::calibration::TxCalibration`]): for each of channels 1, 6
 /// and 11 its table frequency and its capacitance, on the first the two
@@ -465,16 +491,18 @@ struct Points {
 /// conversion, the record keeping `site`. The environment is left on
 /// every way out.
 pub(crate) fn tx_power<
+    'a,
     D: crate::executor::wait::PhyShortDelay,
     K: oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally + ?Sized,
 >(
     counter: &K,
     registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyContext,
-    parameters: PhyTxPowerParameters,
+    parameters: &PhyTxPowerParameters,
     mode: PhyTxPowerMode,
+    place: &'a mut PhyTxPowerOutcome,
     record: &mut crate::record::PhyRecord,
     site: crate::record::WaitSite,
-) -> Result<PhyTxPowerOutcome, PhyFault> {
+) -> Result<TxPowerWritten<'a>, PhyFault> {
     let points = match mode {
         PhyTxPowerMode::Wifi => crate::scope::within(
             crate::tx::calibration::TxCalibration::<D, K, _>::new(
@@ -499,21 +527,14 @@ pub(crate) fn tx_power<
     let power_adjustment = 56_i16
         .wrapping_sub(i16::from(TARGET_ADJUSTMENT))
         .wrapping_add(i16::from(shift)) as i8;
-    Ok(PhyTxPowerOutcome {
+    *place = PhyTxPowerOutcome {
         reference_codes: points.reference_codes,
         power_curve,
         point_corrections: points.point_corrections,
         power_adjustment,
         final_attenuation: points.attenuation,
-        // The Wi-Fi calibration publishes its final channel into the
-        // shared PHY state. The vendor Bluetooth wrapper reuses the
-        // three-channel calibration search without publishing that
-        // implementation detail into the same field.
-        current_channel: match mode {
-            PhyTxPowerMode::Bluetooth => 0,
-            PhyTxPowerMode::Wifi => 11,
-        },
-    })
+    };
+    Ok(TxPowerWritten { place })
 }
 
 /// The shift of every point when the first lies outside the mode's
@@ -539,7 +560,7 @@ fn calibrate<
 >(
     counter: &K,
     registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,
-    parameters: PhyTxPowerParameters,
+    parameters: &PhyTxPowerParameters,
     mode: PhyTxPowerMode,
     record: &mut crate::record::PhyRecord,
     site: crate::record::WaitSite,

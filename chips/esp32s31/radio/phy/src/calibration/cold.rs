@@ -15,14 +15,15 @@ use crate::analog::{
 };
 use crate::serial::PhyI2cError;
 
-pub use crate::state::{PhyRegisterTemperatureControl, PhyState};
+pub use crate::state::PhyState;
 
 /// What the cold calibration measured and the wake and the diagnostic
 /// snapshot read: the RC calibration, the I2C command memory's parameter
 /// 0x18e and the three crystal duties. Made only here, from a completed
-/// prefix, and written whole into the state's place; every registration
-/// first writes [`ColdResults::UNMEASURED`] there.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+/// prefix, and written into the state's place, which the cold transition
+/// is lent; every registration first writes [`ColdResults::UNMEASURED`]
+/// there.
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ColdResults {
     parameter: PhyRfInitParameterSnapshot,
     xtal_duty: [u8; 3],
@@ -39,22 +40,21 @@ impl ColdResults {
         xtal_duty: [0; 3],
     };
 
-    /// The results of a prefix that ended initialized; none of another.
-    const fn of(outcome: PhyRfInitPrefixOutcome) -> Option<Self> {
-        match outcome {
-            PhyRfInitPrefixOutcome::ChannelFrequencyInitialized {
-                parameter,
-                xtal_duty,
-                ..
-            } => Some(Self {
-                parameter,
-                xtal_duty: [
-                    xtal_duty.initial_duty,
-                    xtal_duty.low_frequency.best_candidate,
-                    xtal_duty.high_frequency.best_candidate,
-                ],
-            }),
-            _ => None,
+    /// Write the results of a prefix that ended initialized into `self`,
+    /// the state's place; a prefix that ended otherwise writes nothing.
+    const fn write(&mut self, outcome: &PhyRfInitPrefixOutcome) {
+        if let PhyRfInitPrefixOutcome::ChannelFrequencyInitialized {
+            parameter,
+            xtal_duty,
+            ..
+        } = outcome
+        {
+            self.parameter = *parameter;
+            self.xtal_duty = [
+                xtal_duty.initial_duty,
+                xtal_duty.low_frequency.best_candidate,
+                xtal_duty.high_frequency.best_candidate,
+            ];
         }
     }
 
@@ -608,9 +608,7 @@ impl PhyRfColdInit {
     pub fn step_local(&mut self, state: &mut PhyState) -> PhyColdLocalStep {
         match self.transition.action() {
             PhyRfInitPrefixAction::Complete(outcome) => {
-                if let Some(results) = ColdResults::of(outcome) {
-                    state.write_cold_results(results);
-                }
+                state.cold_results_mut().write(&outcome);
                 PhyColdLocalStep::Complete(outcome)
             }
             external => PhyColdLocalStep::External(external),
@@ -623,10 +621,8 @@ impl PhyRfColdInit {
         completion: PhyRfInitPrefixCompletion,
     ) -> Result<(), PhyColdTransitionError> {
         self.transition.advance(completion)?;
-        if let PhyRfInitPrefixAction::Complete(outcome) = self.transition.action()
-            && let Some(results) = ColdResults::of(outcome)
-        {
-            state.write_cold_results(results);
+        if let PhyRfInitPrefixAction::Complete(outcome) = self.transition.action() {
+            state.cold_results_mut().write(&outcome);
         }
         Ok(())
     }

@@ -4,7 +4,7 @@
 
 use super::*;
 use crate::record::ExhaustedWait;
-use crate::tx::dc_offset::{PhyTxDcMode, PhyTxDcOutcome};
+use crate::tx::dc_offset::{PhyTxDcMode, TxDc};
 use PbusPath::{First, Second};
 use Selector::{Bb, DcoA, DcoB, Rfrx, RftxA, RftxB};
 use oer_chips_esp32s31_hal::radio::phy::pbus::model::Pbus;
@@ -194,18 +194,22 @@ fn run(
     make: impl Fn() -> Devices,
     mode: PhyTxDcMode,
     codes: Codes,
-) -> (Result<PhyTxDcOutcome, PhyFault>, PhyRecord, u16) {
+) -> (Result<TxDc, PhyFault>, PhyRecord, u16) {
     let ran_out = core::cell::Cell::new(0);
     let (result, record) = same(
         make,
         |counter, hardware, record| {
+            let mut place = TxDc::UNMEASURED;
             crate::tx::dc_offset::tx_dc::<RomShortDelay, _>(
                 counter,
                 hardware,
                 mode,
+                &mut place,
                 record,
                 WaitSite::TxDcOffset,
             )
+            // COPY: the comparison takes the place's value.
+            .map(|written| written.place().clone())
         },
         |counter, hardware| {
             vendor_tx_dc(counter, hardware, mode, codes);
@@ -238,12 +242,7 @@ fn wi_fi_s_graph_searches_its_five_gains_between_the_entry_and_the_exit() {
         },
     );
     assert_eq!(record, PhyRecord::Clean);
-    assert_eq!(
-        result,
-        Ok(PhyTxDcOutcome {
-            dco: [[0, 511, 256, 256]; 5]
-        })
-    );
+    assert_eq!(result, Ok(TxDc::from_rows([[0, 511, 256, 256]; 5])));
 }
 
 /// The found code sums the codes the last four iterations moved to,
@@ -279,12 +278,7 @@ fn the_found_code_averages_the_last_four_iterations_results() {
     assert_eq!(record, PhyRecord::Clean);
     // I: 2, 3, 4, 5 after the iterations 8 to 11, (14 + 2) / 4.
     // Q: 510, 509, 508, 507, (2034 + 2) / 4.
-    assert_eq!(
-        result,
-        Ok(PhyTxDcOutcome {
-            dco: [[4, 509, 256, 256]; 5]
-        })
-    );
+    assert_eq!(result, Ok(TxDc::from_rows([[4, 509, 256, 256]; 5])));
 }
 
 /// Bluetooth's graph: after the entry, the baseband's first path read
@@ -315,15 +309,13 @@ fn bluetooth_s_graph_prepares_its_path_and_searches_three_gains() {
         assert_eq!(record, PhyRecord::Clean, "{first:#x}");
         assert_eq!(
             result,
-            Ok(PhyTxDcOutcome {
-                dco: [
-                    [511, 0, 256, 256],
-                    [511, 0, 256, 256],
-                    [511, 0, 256, 256],
-                    [256; 4],
-                    [256; 4],
-                ]
-            }),
+            Ok(TxDc::from_rows([
+                [511, 0, 256, 256],
+                [511, 0, 256, 256],
+                [511, 0, 256, 256],
+                [256; 4],
+                [256; 4],
+            ])),
             "{first:#x}"
         );
     }

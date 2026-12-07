@@ -1,6 +1,7 @@
 //! Transmit calibration and power control.
 
 pub mod calibration;
+pub mod chain;
 pub mod dc_offset;
 pub mod dc_power_detector;
 pub mod iq;

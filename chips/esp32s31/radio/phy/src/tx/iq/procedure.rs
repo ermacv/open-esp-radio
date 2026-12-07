@@ -750,15 +750,17 @@ pub(crate) fn write_external_dcodes<K: SettleCounter + WaitTally + ?Sized>(
 /// [`WaitSite::TxIqField`]), of a phase ([`tx_iq_calibration`]) or of the
 /// temperature (the record keeps [`WaitSite::TxIqTemperature`]).
 pub(crate) fn tx_iq_init<
+    'a,
     D: PhyShortDelay,
     K: SettleCounter + WaitTally + ?Sized,
     R: SharedPhyContext,
 >(
     counter: &K,
     registers: &mut R,
-    parameters: PhyTxIqInitParameters,
+    parameters: &PhyTxIqInitParameters,
+    place: &'a mut PhyTxIqInitOutcome,
     record: &mut PhyRecord,
-) -> Result<PhyTxIqInitOutcome, PhyFault> {
+) -> Result<super::TxIqWritten<'a>, PhyFault> {
     use crate::analog::i2c::write_byte;
     let site = WaitSite::TxIqField;
     let attenuation = crate::calibration::math::saturate_signed(
@@ -822,11 +824,12 @@ pub(crate) fn tx_iq_init<
         ),
         record,
     )?;
-    Ok(PhyTxIqInitOutcome {
+    *place = PhyTxIqInitOutcome {
         coefficient: [initial.coefficient, loopback.coefficient],
         external_dcode,
         temperature,
-    })
+    };
+    Ok(super::TxIqWritten::written(place))
 }
 
 #[cfg(test)]

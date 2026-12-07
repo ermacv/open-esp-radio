@@ -27,9 +27,113 @@ const TX_GAINS: [u16; PHY_TX_DC_GAIN_COUNT as usize] = [0, 128, 256, 32, 160];
 
 type GainPosition = crate::ordinal::Ordinal<{ PHY_TX_DC_GAIN_COUNT as usize }>;
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct PhyTxDcOutcome {
-    pub dco: [[u16; 4]; PHY_TX_DC_GAIN_COUNT as usize],
+/// The TX DC offset's place: one four-halfword row a gain. Written whole
+/// by [`tx_dc`]; its first three rows revised by the power detector's
+/// search (`crate::tx::dc_power_detector`).
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct TxDc {
+    dco: [[u16; 4]; PHY_TX_DC_GAIN_COUNT as usize],
+}
+
+/// A row the power detector's search revises: the first three gains.
+pub(crate) type PowerDetectorRow = crate::ordinal::Ordinal<3>;
+
+impl TxDc {
+    /// The place before its calibration: every word zero, as the vendor's
+    /// initial data.
+    pub const UNMEASURED: Self = Self {
+        dco: [[0; 4]; PHY_TX_DC_GAIN_COUNT as usize],
+    };
+
+    /// A place holding `dco`, for the tests of its readers.
+    #[cfg(test)]
+    pub(crate) const fn from_rows(dco: [[u16; 4]; PHY_TX_DC_GAIN_COUNT as usize]) -> Self {
+        Self { dco }
+    }
+
+    /// A place holding `rows` as its first three rows, for a reviser that
+    /// keeps its rows apart (the tracking's search).
+    pub(crate) const fn with_power_detector_rows(rows: [[u16; 4]; 3]) -> Self {
+        let [first, second, third] = rows;
+        Self {
+            dco: [first, second, third, [0; 4], [0; 4]],
+        }
+    }
+
+    /// Revise the power detector's three rows: the tracking's search, whose
+    /// rows come back apart.
+    pub(crate) const fn set_power_detector_rows(&mut self, rows: [[u16; 4]; 3]) {
+        let [first, second, third] = rows;
+        let [_, _, _, fourth, fifth] = self.dco;
+        self.dco = [first, second, third, fourth, fifth];
+    }
+
+    /// The first gain's row: the calibrations' environment.
+    pub const fn first_row(&self) -> [u16; 4] {
+        GainPosition::FIRST.at(&self.dco)
+    }
+
+    /// The power detector's three rows.
+    pub const fn power_detector_rows(&self) -> [[u16; 4]; 3] {
+        let [first, second, third, _, _] = self.dco;
+        [first, second, third]
+    }
+
+    /// Every row: a diagnostic report's copy.
+    pub const fn rows(&self) -> [[u16; 4]; PHY_TX_DC_GAIN_COUNT as usize] {
+        self.dco
+    }
+
+    /// One of the power detector's rows.
+    pub(crate) const fn power_detector_row(&self, row: PowerDetectorRow) -> [u16; 4] {
+        row.widen::<{ PHY_TX_DC_GAIN_COUNT as usize }>()
+            .at(&self.dco)
+    }
+
+    /// One of the power detector's rows, to revise.
+    pub(crate) fn power_detector_row_mut(&mut self, row: PowerDetectorRow) -> &mut [u16; 4] {
+        row.widen::<{ PHY_TX_DC_GAIN_COUNT as usize }>()
+            .slot(&mut self.dco)
+    }
+}
+
+/// The proof that [`tx_dc`] wrote its place: it holds the place
+/// exclusively, since the power detector's search revises it next; a
+/// reader borrows the place from it.
+#[derive(Debug)]
+pub struct TxDcWritten<'a> {
+    place: &'a mut TxDc,
+}
+
+impl<'a> TxDcWritten<'a> {
+    /// The written place, to read.
+    pub const fn place(&self) -> &TxDc {
+        self.place
+    }
+
+    /// Hand the place to the power detector's search, `revise`, and take
+    /// its proof back: the search's measurements, or its error.
+    pub(crate) fn revise<E>(
+        self,
+        revise: impl FnOnce(&mut TxDc) -> Result<u16, E>,
+    ) -> Result<(TxDcRevised<'a>, u16), E> {
+        let measurements = revise(self.place)?;
+        Ok((TxDcRevised { place: self.place }, measurements))
+    }
+}
+
+/// The proof that the power detector's search revised the place [`tx_dc`]
+/// wrote; nothing revises it after.
+#[derive(Debug)]
+pub struct TxDcRevised<'a> {
+    place: &'a TxDc,
+}
+
+impl TxDcRevised<'_> {
+    /// The revised place, to read.
+    pub const fn place(&self) -> &TxDc {
+        self.place
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -398,15 +502,17 @@ fn await_ready<
 /// keeping its command and `site`; [`crate::fault::PhyFault::TxDcReady`]:
 /// the comparators never reported ready, the record keeping `site`.
 pub(crate) fn tx_dc<
+    'a,
     D: crate::executor::wait::PhyShortDelay,
     K: oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally + ?Sized,
 >(
     counter: &K,
     registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyContext,
     mode: PhyTxDcMode,
+    place: &'a mut TxDc,
     record: &mut crate::record::PhyRecord,
     site: crate::record::WaitSite,
-) -> Result<PhyTxDcOutcome, crate::fault::PhyFault> {
+) -> Result<TxDcWritten<'a>, crate::fault::PhyFault> {
     use crate::analog::pbus::force;
     const {
         if (D::MAX_MICROS as u64) < TONE_STOP_MICROS {
@@ -433,7 +539,7 @@ pub(crate) fn tx_dc<
                 },
                 |exiting| {
                     let (registers, record) = exiting.parts();
-                    let mut dco = [[INITIAL_DCO; 4]; PHY_TX_DC_GAIN_COUNT as usize];
+                    place.dco = [[INITIAL_DCO; 4]; PHY_TX_DC_GAIN_COUNT as usize];
                     let mut gain = Some(GainPosition::FIRST);
                     while let Some(this) = gain.filter(|gain| gain.get() < mode.gain_count()) {
                         for command in [
@@ -456,7 +562,7 @@ pub(crate) fn tx_dc<
                             registers,
                             PhyClockPair::Enabled,
                         );
-                        *this.slot(&mut dco) = crate::scope::within(
+                        *this.slot(&mut place.dco) = crate::scope::within(
                             Tone::<D, K, _> {
                                 counter,
                                 registers,
@@ -507,11 +613,12 @@ pub(crate) fn tx_dc<
                         )?;
                         gain = this.next();
                     }
-                    Ok(PhyTxDcOutcome { dco })
+                    Ok(())
                 },
             )
         },
-    )
+    )?;
+    Ok(TxDcWritten { place })
 }
 
 #[cfg(test)]

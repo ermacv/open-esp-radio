@@ -164,15 +164,12 @@ fn rfpll_child_routes_threshold_and_mints_parent_proof_only_after_commit() {
         .unwrap();
 
     let mut state = crate::state::PhyState::new(crate::state::PhyConfig::production());
-    state.apply_register_temperature_outcome(
-        crate::state::PhyRegisterTemperatureControl::FULL,
-        crate::analog::temperature::PhyTemperatureOutcome {
-            temperature: 20,
-            sensor_index: 2,
-            next_dac: 15,
-            found_dac: 15,
-        },
-    );
+    state.apply_register_temperature_outcome(crate::analog::temperature::PhyTemperatureOutcome {
+        temperature: 20,
+        sensor_index: 2,
+        next_dac: 15,
+        found_dac: 15,
+    });
     state.apply_temperature_outcome(crate::analog::temperature::PhyTemperatureOutcome {
         temperature: 25,
         sensor_index: 2,
@@ -225,15 +222,12 @@ fn measured_rfpll_reference_waits_for_restoration_and_parent_commit() {
         .advance(PhyParamTrackingCompletion::EnteredCritical)
         .unwrap();
     let mut state = crate::state::PhyState::new(crate::state::PhyConfig::production());
-    state.apply_register_temperature_outcome(
-        crate::state::PhyRegisterTemperatureControl::FULL,
-        crate::analog::temperature::PhyTemperatureOutcome {
-            temperature: 20,
-            sensor_index: 2,
-            next_dac: 15,
-            found_dac: 15,
-        },
-    );
+    state.apply_register_temperature_outcome(crate::analog::temperature::PhyTemperatureOutcome {
+        temperature: 20,
+        sensor_index: 2,
+        next_dac: 15,
+        found_dac: 15,
+    });
     state.apply_temperature_outcome(crate::analog::temperature::PhyTemperatureOutcome {
         temperature: 35,
         sensor_index: 2,
@@ -348,15 +342,12 @@ fn skipped_calibration_commits_without_hardware_or_reference_changes() {
         .unwrap();
 
     let mut state = crate::state::PhyState::new(crate::state::PhyConfig::production());
-    state.apply_register_temperature_outcome(
-        crate::state::PhyRegisterTemperatureControl::FULL,
-        crate::analog::temperature::PhyTemperatureOutcome {
-            temperature: 20,
-            sensor_index: 2,
-            next_dac: 15,
-            found_dac: 15,
-        },
-    );
+    state.apply_register_temperature_outcome(crate::analog::temperature::PhyTemperatureOutcome {
+        temperature: 20,
+        sensor_index: 2,
+        next_dac: 15,
+        found_dac: 15,
+    });
     state.apply_rx_gain_init_outcome(crate::rx::gain::PhyRxGainInitOutcome {
         dc: None,
         generated_tables: true,

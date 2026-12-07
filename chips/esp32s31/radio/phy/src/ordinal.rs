@@ -37,6 +37,17 @@ impl<const N: usize> Ordinal<N> {
         }
     }
 
+    /// The same position in a table of `W` entries, at least as many as
+    /// these.
+    pub(crate) const fn widen<const W: usize>(self) -> Ordinal<W> {
+        const {
+            if W < N {
+                panic!("a wider table holds every position of this one");
+            }
+        }
+        Ordinal(self.0)
+    }
+
     /// The position in a table of `W` entries, each covering `N / W` of these.
     pub(crate) const fn coarse<const W: usize>(self) -> Ordinal<W> {
         const {

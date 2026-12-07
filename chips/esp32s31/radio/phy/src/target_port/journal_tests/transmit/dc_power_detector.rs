@@ -6,8 +6,7 @@ use super::*;
 use crate::analog::pbus::{ForceTest, PbusPoint};
 use crate::record::ExhaustedWait;
 use crate::tx::dc_power_detector::{
-    PhyTxDcPwdetMode, PhyTxDcPwdetOutcome, PhyTxDcPwdetParameters, PhyTxDcPwdetSearchOutcome,
-    PhyTxDcPwdetSearchRequest,
+    PhyTxDcPwdetMode, PhyTxDcPwdetOutcome, PhyTxDcPwdetSearchOutcome, PhyTxDcPwdetSearchRequest,
 };
 use PbusPath::{First, Second};
 use Selector::{Bb, DcoA, DcoB, Rfrx, RftxA, RftxB};
@@ -543,15 +542,20 @@ fn run(
     let (result, record) = same(
         make,
         |counter, hardware, record| {
+            let mut place = crate::tx::dc_offset::TxDc::with_power_detector_rows(dco);
             crate::tx::dc_power_detector::tx_dc_pwdet::<RomShortDelay, _, _>(
                 counter,
                 hardware,
-                PhyTxDcPwdetParameters { dco },
+                &mut place,
                 mode,
                 &mut crate::tx::sar::Unwatched,
                 record,
                 WaitSite::TxDcPowerDetector,
             )
+            .map(|total_measurements| PhyTxDcPwdetOutcome {
+                dco: place.power_detector_rows(),
+                total_measurements,
+            })
         },
         |counter, hardware| {
             vendor_tx_dc_pwdet(counter, hardware, mode, &rows);
