@@ -96,8 +96,10 @@ pub(crate) fn router(owner: String, cli: RouterCli) -> Result<std::process::Exit
     )?;
     let answer = crate::service::run(&mut client, Operation::Router { request })?;
     println!("{}", serde_json::to_string_pretty(&answer)?);
-    client.release()?;
-    Ok(std::process::ExitCode::SUCCESS)
+    Ok(crate::service::end_lease(
+        &mut client,
+        std::process::ExitCode::SUCCESS,
+    ))
 }
 
 /// Whether this command runs inside a lease it joins.

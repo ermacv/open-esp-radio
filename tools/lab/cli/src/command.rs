@@ -454,13 +454,7 @@ pub(crate) fn lease(
     }
     // The lease ends once the service confirmed the end state of what the
     // command used.
-    if let Err(reason) = client.release() {
-        eprintln!("stand: {reason}");
-        if succeeded {
-            return Ok(std::process::ExitCode::FAILURE);
-        }
-    }
-    Ok(code)
+    Ok(crate::service::end_lease(&mut client, code))
 }
 
 /// `cargo stand board reset|check|console|soak`.

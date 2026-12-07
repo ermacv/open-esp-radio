@@ -4,7 +4,7 @@
 use std::sync::atomic::AtomicU64;
 
 use super::*;
-use oer_tools_lab_client::client::{Client, Event, ROUTE_BUDGET};
+use oer_tools_lab_client::client::{Client, Ended, Event, ROUTE_BUDGET};
 use oer_tools_os_clock::VirtualTime;
 use oer_tools_os_durable::{Errno, Fault, FileSystem as _, Memory};
 
@@ -518,10 +518,15 @@ fn a_failed_recovery_holds_the_board_until_a_person_returns_it() {
     let mut first = client(&service);
     first.acquire(request("ann"), &mut |_| {}).unwrap();
     // The release waits for the recovery and names what it left.
-    let ended = first.release().unwrap_err();
+    let Ended::Unavailable(unavailable) = first.release() else {
+        panic!("the release did not name the board left unavailable");
+    };
     assert!(
-        ended.contains(&board(A)) && ended.contains("neither its image nor its ROM answered"),
-        "{ended}"
+        unavailable
+            .iter()
+            .any(|(resource, reason)| *resource == board(A)
+                && reason.contains("neither its image nor its ROM answered")),
+        "{unavailable:?}"
     );
     service.wait_until(|status| !ready(status));
     service.wait_until(|status| {
@@ -707,7 +712,7 @@ fn a_command_inside_the_lease_joins_it_and_its_loss_stops_only_its_work() {
         !status.holders[0].ending,
         "the enclosing lease is still held"
     );
-    holder.release().unwrap();
+    assert_eq!(holder.release(), Ended::Clean);
 }
 
 #[test]
@@ -738,7 +743,7 @@ fn a_released_lease_waits_for_its_operations() {
         oer_tools_lab_records::readiness::Readiness::InUse { .. }
     ));
     fake.hardware.open();
-    holder.ended().unwrap();
+    assert_eq!(holder.ended(), Ended::Clean);
 }
 
 /// The lease history the service in `fs` wrote.
@@ -768,7 +773,7 @@ fn a_lease_at_the_hard_limit_is_revoked_and_its_work_stopped() {
     assert!(!service.status().holders[0].ending, "not before the limit");
     now.fetch_add(HARD_LIMIT.as_millis() as u64, Ordering::SeqCst);
     service.tick();
-    holder.ended().unwrap();
+    assert_eq!(holder.ended(), Ended::Clean);
     assert_eq!(
         fake.stopped.load(Ordering::SeqCst),
         1,
@@ -796,7 +801,7 @@ fn waiting_maintenance_preempts_the_holders_it_conflicts_with() {
         };
         maintenance.acquire(lease, &mut |_| {}).map(|_| maintenance)
     });
-    holder.ended().unwrap();
+    assert_eq!(holder.ended(), Ended::Clean);
     assert!(
         holder
             .revoked()
@@ -819,7 +824,7 @@ fn a_person_preempts_a_lease_and_its_client_hears_why() {
     assert!(person.preempt(granted.lease, "bob", " ").is_err());
     assert!(person.preempt(granted.lease + 100, "bob", "stuck").is_err());
     person.preempt(granted.lease, "bob", "stuck run").unwrap();
-    holder.ended().unwrap();
+    assert_eq!(holder.ended(), Ended::Clean);
     assert_eq!(
         holder.revoked().as_deref(),
         Some("preempted by bob: stuck run")
@@ -850,7 +855,7 @@ fn divisible_work_is_asked_to_yield_to_a_waiter_with_a_higher_balance() {
     // The notice arrives with the next reply the holder reads.
     holder.status().unwrap();
     assert!(holder.yield_requested().unwrap().contains("bob"));
-    holder.release().unwrap();
+    assert_eq!(holder.release(), Ended::Clean);
     let _next = next.join().unwrap().unwrap();
 }
 
@@ -1083,7 +1088,7 @@ fn a_release_answers_once_its_resources_recovered() {
     service.wait_until(|status| status.recovering.contains(&board(A)));
     assert!(answer.try_recv().is_err());
     fake.recovery.open();
-    assert_eq!(answer.recv().unwrap(), Ok(()));
+    assert_eq!(answer.recv().unwrap(), Ended::Clean);
     releasing.join().unwrap();
 }
 
@@ -1116,7 +1121,7 @@ fn the_first_operation_after_a_grant_is_never_refused_as_early() {
         holder.acquire(request("ann"), &mut |_| {})?;
         // The first operation goes out the moment the grant arrives.
         let result = holder.run(command("hold"), &mut std::io::sink(), None)?;
-        holder.release()?;
+        holder.release().into_result()?;
         Ok::<_, String>(result)
     });
     // Granted in the scheduler, its client still waits for the preparation.
@@ -1174,7 +1179,7 @@ fn a_recovery_releases_its_board_before_the_board_is_offered_again() {
 
     let mut first = client(&service);
     first.acquire(request("ann"), &mut |_| {}).unwrap();
-    first.release().unwrap();
+    assert_eq!(first.release(), Ended::Clean);
     // 1. Its confirmation is out and its worker has not returned.
     let held = held.recv().unwrap();
     // 2. The confirmation ended the lease and the board is granted again.
@@ -1184,7 +1189,7 @@ fn a_recovery_releases_its_board_before_the_board_is_offered_again() {
     let released = second.release();
     drop(held);
     service.wait_until(|status| status.recovering.is_empty());
-    assert_eq!(released, Ok(()));
+    assert_eq!(released, Ended::Clean);
     // The end the release heard came with the board's confirmation.
     assert!(ready(&service.status()));
 }
@@ -1200,7 +1205,7 @@ fn an_unread_operation_never_holds_the_replies_behind_it() {
     // Its output is never read: the release still hears the lease's end.
     let flood = holder.start(command("flood")).unwrap();
     service.wait_until(|status| status.holders.iter().all(|holder| holder.operations == 0));
-    holder.release().unwrap();
+    assert_eq!(holder.release(), Ended::Clean);
     drop(flood);
 }
 
@@ -1299,7 +1304,7 @@ fn a_drain_waits_for_the_last_lease_and_grants_nothing_after_it() {
         panic!("drained while a lease was held");
     };
     assert_eq!(status.holders.len(), 1);
-    holder.release().unwrap();
+    assert_eq!(holder.release(), Ended::Clean);
     assert!(matches!(reply(&mut stream), Reply::Done { changed: true }));
     // The ready board is not granted again: the lease waits, and the
     // status after it holds no lease.
@@ -1336,11 +1341,10 @@ fn a_driver_that_ends_without_a_confirmation_leaves_its_board_to_be_returned() {
     // The release hears the board's end, and the board's mark is gone.
     assert_eq!(
         ended,
-        Err(format!(
-            "the lease ended with {} (its recovery's driver ended without a confirmation) left \
-             unavailable",
-            board(A)
-        ))
+        Ended::Unavailable(vec![(
+            board(A),
+            "its recovery's driver ended without a confirmation".to_owned()
+        )])
     );
     service.wait_until(|status| status.recovering.is_empty());
     let Readiness::Unavailable { reason, .. } = readiness(&service) else {
@@ -1386,7 +1390,7 @@ fn a_board_alone_is_granted_and_used_while_the_router_is_unreachable() {
             .unwrap(),
         serde_json::json!("released")
     );
-    run.release().unwrap();
+    assert_eq!(run.release(), Ended::Clean);
 }
 
 #[test]

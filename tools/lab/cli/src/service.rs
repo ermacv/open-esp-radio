@@ -190,6 +190,21 @@ impl Child {
 }
 
 /// Run `operation` under `client`'s lease to its result.
+/// End `client`'s lease after its work answered `code`: the end is
+/// reported beside the work's result, and the code is the work's unless the
+/// work passed and the end did not
+/// ([`oer_tools_lab_client::client::Ended::exit_code`]).
+pub(crate) fn end_lease(
+    client: &mut Client,
+    code: std::process::ExitCode,
+) -> std::process::ExitCode {
+    let ended = client.release();
+    if let Some(report) = ended.report() {
+        eprintln!("stand: {report}");
+    }
+    ended.exit_code(code)
+}
+
 pub(crate) fn run(client: &mut Client, operation: Operation) -> Result<serde_json::Value> {
     Ok(client.run(operation, &mut std::io::sink(), None)?)
 }

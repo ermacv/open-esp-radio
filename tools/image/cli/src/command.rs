@@ -275,15 +275,27 @@ pub fn run(
     let _ = stop.cancel();
     drop(lines);
     eprintln!("fw: log {}", log_path.display());
-    client.release()?;
-    Ok(match verdict {
+    let code = match verdict {
         Some(Verdict::Pass) => ExitCode::SUCCESS,
         Some(Verdict::Fail) => ExitCode::from(1),
         None => {
             eprintln!("fw: no {RESULT_MARKER}line within {}s", timeout.as_secs());
             ExitCode::from(2)
         }
-    })
+    };
+    Ok(end_lease(&mut client, code))
+}
+
+/// End the lease after its work answered `code`: the end is reported
+/// beside the work's result, and the code is the work's unless the work
+/// passed and the end did not
+/// ([`oer_tools_lab_client::client::Ended::exit_code`]).
+fn end_lease(client: &mut Client, code: ExitCode) -> ExitCode {
+    let ended = client.release();
+    if let Some(report) = ended.report() {
+        eprintln!("fw: {report}");
+    }
+    ended.exit_code(code)
 }
 
 /// `run` of an image whose console speaks the HIL protocol: it prints no
@@ -323,8 +335,7 @@ fn hil_run(
         println!("{note}");
     }
     drop(link);
-    client.release()?;
-    Ok(match booted {
+    let code = match booted {
         Ok(boot) if boot.hello.image_crc32 == expected => {
             println!(
                 "fw: boot {:016x} of {image} said Hello (image {expected:08x})",
@@ -343,7 +354,8 @@ fn hil_run(
             eprintln!("fw: no Hello within {}s: {error}", timeout.as_secs());
             ExitCode::from(2)
         }
-    })
+    };
+    Ok(end_lease(&mut client, code))
 }
 
 /// Print `selector`'s console, after a reset into its flashed image when
@@ -398,7 +410,7 @@ pub fn list_boards() -> Result<()> {
     Ok(())
 }
 
-pub fn power_cycle(selector: &str) -> Result<()> {
+pub fn power_cycle(selector: &str) -> Result<ExitCode> {
     let board = board(selector)?;
     let mut client = lease(&board)?;
     eprintln!("fw: power-cycling {} through its hub port", board.id);
@@ -410,7 +422,7 @@ pub fn power_cycle(selector: &str) -> Result<()> {
         None,
     )?;
     eprintln!("fw: {} is back after {after} ms", board.id);
-    Ok(client.release()?)
+    Ok(end_lease(&mut client, ExitCode::SUCCESS))
 }
 
 /// The checks enforced for a product or an explicitly diagnostic probe build.
@@ -465,11 +477,11 @@ pub fn flash_image(
     root: &Path,
     image_name: &str,
     selector: &str,
-) -> Result<()> {
+) -> Result<ExitCode> {
     let board = board(selector)?;
     let mut client = lease(&board)?;
     write_image(parent, root, image_name, &board, &mut client)?;
-    Ok(client.release()?)
+    Ok(end_lease(&mut client, ExitCode::SUCCESS))
 }
 
 #[cfg(test)]
