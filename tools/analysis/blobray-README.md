@@ -24,6 +24,7 @@ Real input needs your own identified binaries.
 | Inspect inputs | `oer_tools_analysis_blobray_application::captured::inventory` | [Inventory](cli/reference/inventory/README.md#inventory) |
 | Investigate code | `blobray function-records`, `blobray field-accesses`, `blobray callers`, `oer_tools_analysis_blobray_application::library::analyze_library` | [Function analysis](cli/reference/analysis/README.md#function-analysis-contract) |
 | Investigate call arguments | `blobray call-arguments` | [Call arguments](cli/reference/analysis/README.md#call-arguments) |
+| Follow a parameter to the values that reach it | `blobray parameter-origins` | [Parameter origins](cli/reference/analysis/README.md#parameter-origins) |
 | Investigate registers | `blobray register-accesses` | [Library register accesses](cli/reference/registers-data/README.md#library-register-accesses) |
 | Check what a change does to the hardware | `blobray mmio-diff` | [MMIO difference between builds](cli/reference/registers-data/README.md#mmio-difference-between-builds) |
 | Recover tables and coefficients | `oer_tools_analysis_blobray_application::data::export` | [Tables and coefficients](cli/reference/registers-data/README.md#captured-data-tables-and-coefficients) |

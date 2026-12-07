@@ -371,8 +371,12 @@ fn scanning_cli_never_emits_a_success_document_after_work_exhaustion() {
     );
     let input = Executable::new(bytes.clone());
     let mut meter = Work::new(u64::MAX);
-    let targets =
-        Targets::capture(std::slice::from_ref(&input), &["target".into()], &mut meter).unwrap();
+    let targets = Targets::capture(
+        std::slice::from_ref(&input),
+        oer_tools_analysis_blobray_application::references::Names::Listed(&["target".into()]),
+        &mut meter,
+    )
+    .unwrap();
     let mut scan = StoredScan::default();
     scan.scan_data(std::slice::from_ref(&input), &targets, &mut meter)
         .unwrap();
@@ -385,4 +389,63 @@ fn scanning_cli_never_emits_a_success_document_after_work_exhaustion() {
     );
     let error: Value = serde_json::from_slice(&output.stderr).unwrap();
     assert_eq!(error["error"]["code"], "resource-limited");
+}
+
+#[test]
+fn parameter_origins_follow_a_direct_call_to_its_constant_or_name_where_it_stops() {
+    let origins = |code: &[u32]| {
+        let symbols = [
+            ("entry", 0x1000, 4 * code.len() as u32, 2, 1),
+            ("target", 0x2234, 0, 0, 0xfff1),
+        ];
+        let input = image(0x1000, code, &symbols, false);
+        let output = invoke("parameter-origins", &[input], &["--parameter", "0"]);
+        assert!(
+            output.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let doc: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(doc["schema"], 1);
+        assert_eq!(
+            (doc["symbol"].clone(), doc["parameter"].clone()),
+            (json!("target"), json!(0))
+        );
+        doc["origins"].as_array().unwrap().clone()
+    };
+    // `entry` sets a0 = 7 and calls `target`.
+    let found = origins(&CALL);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0]["kind"], "value");
+    assert_eq!(found[0]["value"], json!({"kind":"constant","value":7}));
+    assert_eq!(found[0]["chain"][0]["caller"]["name"], "entry");
+    assert_eq!(found[0]["chain"][0]["offset"], 0x1008);
+    assert_eq!(found[0]["chain"][0]["argument"], 0);
+    // `entry` passes its own a0 on, and nothing calls `entry`.
+    let found = origins(&CALL[1..]);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0]["stop"], json!({"kind":"no-caller"}));
+    assert_eq!(found[0]["chain"][0]["caller"]["name"], "entry");
+}
+
+#[test]
+fn parameter_origins_take_one_of_the_eight_argument_registers() {
+    let input = image(
+        0x1000,
+        &CALL,
+        &[
+            ("entry", 0x1000, 16, 2, 1),
+            ("target", 0x2234, 0, 0, 0xfff1),
+        ],
+        false,
+    );
+    assert!(
+        !invoke(
+            "parameter-origins",
+            std::slice::from_ref(&input),
+            &["--parameter", "8"]
+        )
+        .success()
+    );
+    assert!(invoke("parameter-origins", &[input], &["--parameter", "7"]).success());
 }

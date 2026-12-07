@@ -41,29 +41,34 @@ pub fn call_sites(
     targets: &Targets,
     c: &mut Work,
 ) -> Result<Vec<CallSite>> {
-    references::call_sites(facts.records(), names, targets, c)?
-        .into_iter()
-        .filter(|site| {
-            site.kind != Kind::Relocation
-                || matches!(
-                    site.relocation_kind,
-                    Some(
-                        oer_tools_analysis_riscv_model::ReferenceKind::Call
-                            | oer_tools_analysis_riscv_model::ReferenceKind::Branch
-                    )
+    references::call_sites(
+        facts.records(),
+        references::Names::Listed(names),
+        targets,
+        c,
+    )?
+    .into_iter()
+    .filter(|site| {
+        site.kind != Kind::Relocation
+            || matches!(
+                site.relocation_kind,
+                Some(
+                    oer_tools_analysis_riscv_model::ReferenceKind::Call
+                        | oer_tools_analysis_riscv_model::ReferenceKind::Branch
                 )
+            )
+    })
+    .map(|site| {
+        Ok(CallSite {
+            offset: site.site,
+            target: site.target,
+            kind: site.kind,
+            destination: site.destination,
+            alternatives: site.alternatives,
+            arguments: arguments(facts, site.site, c)?,
         })
-        .map(|site| {
-            Ok(CallSite {
-                offset: site.site,
-                target: site.target,
-                kind: site.kind,
-                destination: site.destination,
-                alternatives: site.alternatives,
-                arguments: arguments(facts, site.site, c)?,
-            })
-        })
-        .collect()
+    })
+    .collect()
 }
 
 pub(crate) fn arguments(

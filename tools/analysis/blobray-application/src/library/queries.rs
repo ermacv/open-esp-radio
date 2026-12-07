@@ -1,6 +1,6 @@
 //! Library queries share outcome accounting before projecting function facts.
 use super::*;
-use crate::{call_arguments, field, references};
+use crate::{call_arguments, field, parameter_origins, references};
 
 type Emit<'e, T> = dyn FnMut(&T, &mut Work) -> Result<()> + 'e;
 
@@ -127,7 +127,8 @@ pub fn call_arguments(
     control: &mut Work,
     emit: &mut Emit<'_, FunctionResult<call_arguments::CallingFunction>>,
 ) -> Result<QuerySummary> {
-    let targets = references::Targets::capture(inputs, symbols, control)?;
+    let targets =
+        references::Targets::capture(inputs, references::Names::Listed(symbols), control)?;
     query(inputs, assumptions, decoder, control, &mut |outcome, c| {
         match outcome {
             LibraryOutcome::Analyzed(analyzed) => {
@@ -168,13 +169,19 @@ pub fn callers(
     control: &mut Work,
     emit: &mut Emit<'_, CallerResult>,
 ) -> Result<CallersSummary> {
-    let targets = references::Targets::capture(inputs, symbols, control)?;
+    let targets =
+        references::Targets::capture(inputs, references::Names::Listed(symbols), control)?;
     let mut stored = references::StoredScan::default();
     stored.scan_data(inputs, &targets, control)?;
     let analysis = query(inputs, assumptions, decoder, control, &mut |outcome, c| {
         match outcome {
             LibraryOutcome::Analyzed(analyzed) => {
-                let references = references::call_sites(analyzed.records, symbols, &targets, c)?;
+                let references = references::call_sites(
+                    analyzed.records,
+                    references::Names::Listed(symbols),
+                    &targets,
+                    c,
+                )?;
                 stored.materialized(analyzed.function, analyzed.records, &targets, c)?;
                 if !references.is_empty() {
                     emit(
@@ -204,6 +211,92 @@ pub fn callers(
     }
     Ok(CallersSummary {
         analysis,
+        scan: stored.summary,
+    })
+}
+
+/// The origins of one parameter of one function, and what the analysis
+/// could not see.
+#[derive(Clone, Debug)]
+pub struct ParameterOrigins {
+    pub analysis: QuerySummary,
+    pub origins: Vec<parameter_origins::Origin>,
+    /// Functions that cannot be analyzed: their calls are unknown, so they
+    /// may hold further sites.
+    pub blocked: Vec<LibraryFunction>,
+    pub scan: references::ScanSummary,
+}
+
+/// Every origin of parameter `a<parameter>` of `symbol`: one library
+/// analysis indexes every direct call and every taken address, then the
+/// walk follows the parameter outward ([`parameter_origins::origins`]).
+pub fn parameter_origins(
+    inputs: &[Executable],
+    assumptions: Assumptions<'_>,
+    symbol: &str,
+    parameter: u8,
+    decoder: &dyn FunctionSemantics,
+    control: &mut Work,
+) -> Result<ParameterOrigins> {
+    let targets = references::Targets::capture(inputs, references::Names::Every, control)?;
+    let mut stored = references::StoredScan::default();
+    stored.scan_data(inputs, &targets, control)?;
+    let mut index = parameter_origins::CallIndex::default();
+    let mut blocked = Vec::new();
+    let analysis = query(inputs, assumptions, decoder, control, &mut |outcome, c| {
+        match outcome {
+            LibraryOutcome::Analyzed(analyzed) => {
+                let facts = FunctionIndex::new(analyzed.records, RecordPolicy::Dictionary, c)?;
+                for reference in
+                    references::call_sites(analyzed.records, references::Names::Every, &targets, c)?
+                {
+                    let call = match reference.kind {
+                        references::Kind::Transfer | references::Kind::TransferMay => true,
+                        references::Kind::Relocation => matches!(
+                            reference.relocation_kind,
+                            Some(ReferenceKind::Call | ReferenceKind::Branch)
+                        ),
+                        references::Kind::StoredWord | references::Kind::Materialized => false,
+                    };
+                    if call {
+                        index.call(
+                            reference.target,
+                            parameter_origins::Edge {
+                                caller: analyzed.function.clone(),
+                                offset: reference.site,
+                                kind: reference.kind,
+                                arguments: call_arguments::arguments(&facts, reference.site, c)?,
+                            },
+                        );
+                    } else {
+                        index.take(
+                            reference.target,
+                            parameter_origins::Taken::Relocation {
+                                function: analyzed.function.clone(),
+                                offset: reference.offset,
+                            },
+                        );
+                    }
+                }
+                stored.materialized(analyzed.function, analyzed.records, &targets, c)?;
+            }
+            LibraryOutcome::Blocked { function, .. } => blocked.push(function.clone()),
+            LibraryOutcome::Gap { .. } => {}
+        }
+        Ok(())
+    })?;
+    for reference in stored.references {
+        let name = match &reference {
+            references::Stored::StoredWord { destination, .. }
+            | references::Stored::Materialized { destination, .. } => destination.name.clone(),
+        };
+        index.take(name, parameter_origins::Taken::Stored { stored: reference });
+    }
+    let origins = parameter_origins::origins(&index, symbol.as_bytes(), parameter, control)?;
+    Ok(ParameterOrigins {
+        analysis,
+        origins,
+        blocked,
         scan: stored.summary,
     })
 }

@@ -227,6 +227,47 @@ pub struct CallArgumentsDocument {
     pub gaps: u64,
 }
 
+/// Schema of the `parameter-origins` document
+/// (`{"schema":1,"inputs":[...],"abi":...,"call_summaries":...,"read_only":[...],"symbol":...,"parameter":N,"origins":[...],"blocked":[...],"partial":N,"partial_causes":{...},"gaps":N,"scan":{...}}`).
+pub const PARAMETER_ORIGINS_SCHEMA: u32 = 1;
+
+/// Every origin of one parameter of one function.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ParameterOriginsDocument {
+    pub schema: u32,
+    pub analysis_resources: oer_tools_analysis_riscv_model::AnalysisResources,
+    pub inputs: Vec<RegisterAccessInput>,
+    /// The calling convention the analysis assumed, if any.
+    pub abi: Option<CallAbi>,
+    /// Whether calls used callee summaries for constants and bit dependencies.
+    pub call_summaries: bool,
+    /// Whether the analysis followed pointers loaded from named or constant
+    /// words (`--pointer-chains`); absent without it.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub pointer_chains: bool,
+    /// The windows the analysis took as read-only.
+    pub read_only: Vec<ReadOnlyWindow>,
+    /// The function whose parameter is followed.
+    pub symbol: String,
+    /// The parameter, as its argument register `a<parameter>`.
+    pub parameter: u8,
+    /// Every origin: a value with its chain of sites, or the site and cause
+    /// that stopped a chain.
+    pub origins: Vec<oer_tools_analysis_blobray_application::parameter_origins::Origin>,
+    /// Functions that cannot be analyzed: their calls are unknown, so they
+    /// can hold further sites.
+    pub blocked: Vec<LibraryFunction>,
+    /// Analyzed functions whose coverage or value semantics are incomplete.
+    pub partial: u64,
+    /// `partial` by cause.
+    pub partial_causes: oer_tools_analysis_blobray_domain::PartialCauses,
+    /// Code no function covers.
+    pub gaps: u64,
+    /// The scan of data words for taken addresses.
+    pub scan: oer_tools_analysis_blobray_application::references::ScanSummary,
+}
+
 /// Schema of the `mmio-diff` document.
 pub const MMIO_DIFF_SCHEMA: u32 = 8;
 
