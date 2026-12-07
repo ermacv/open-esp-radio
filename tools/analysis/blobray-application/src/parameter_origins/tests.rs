@@ -46,15 +46,38 @@ const fn parameter(index: u8) -> ArgumentValue {
     ArgumentValue::EntryArgument { index }
 }
 
-fn walk(index: &CallIndex, function: &str, parameter: u8) -> Vec<Origin> {
-    origins(
-        index,
-        function.as_bytes(),
-        parameter,
-        &mut Work::new(u64::MAX),
-    )
-    .unwrap()
-    .origins
+/// Every name `index` mentions, and `root`: the index a test builds holds
+/// all of each one's calls.
+fn whole(index: &mut CallIndex, root: &str) {
+    let mut names: BTreeSet<Vec<u8>> = index.calls.keys().cloned().collect();
+    names.extend(index.taken.keys().cloned());
+    names.extend(index.definitions.keys().cloned());
+    names.extend(
+        index
+            .calls
+            .values()
+            .flatten()
+            .filter_map(|edge| edge.caller.name.clone()),
+    );
+    names.insert(root.as_bytes().to_vec());
+    index.indexed(names);
+}
+
+fn walked(index: &mut CallIndex, function: &str, parameter: u8, c: &mut Work) -> Result<Walked> {
+    whole(index, function);
+    match origins(index, function.as_bytes(), parameter, c)? {
+        Reach::Walked(walked) => Ok(walked),
+        Reach::Needs(names) => Err(Error::new(
+            ErrorCode::Invariant,
+            format!("a whole index needs {names:?}"),
+        )),
+    }
+}
+
+fn walk(index: &mut CallIndex, function: &str, parameter: u8) -> Vec<Origin> {
+    walked(index, function, parameter, &mut Work::new(u64::MAX))
+        .unwrap()
+        .origins
 }
 
 /// Each origin as its end and its chain of (caller, offset, argument).
@@ -108,7 +131,7 @@ fn a_constant_three_direct_calls_out_reaches_the_parameter_with_its_chain() {
         &[constant(9), constant(0x42)],
     );
     assert_eq!(
-        shown(&walk(&index, "target", 2)),
+        shown(&walk(&mut index, "target", 2)),
         [(
             "Constant { value: 66 }".into(),
             vec![
@@ -126,12 +149,12 @@ fn a_function_without_callers_names_it_and_a_parameter_passed_on_follows_its_cal
     // `entry` passes its own a0 on: `entry` has no caller.
     call(&mut index, "entry", "target", 0x8, &[parameter(0)]);
     assert_eq!(
-        shown(&walk(&index, "target", 0)),
+        shown(&walk(&mut index, "target", 0)),
         [("NoCaller".into(), vec![("entry".into(), 0x8, 0)])]
     );
     // The function asked about has no caller at all.
     assert_eq!(
-        shown(&walk(&index, "alone", 0)),
+        shown(&walk(&mut index, "alone", 0)),
         [("NoCaller".into(), vec![])]
     );
 }
@@ -143,7 +166,7 @@ fn a_cycle_stops_at_the_pair_already_on_the_chain() {
     call(&mut index, "even", "odd", 0x4, &[parameter(0)]);
     call(&mut index, "odd", "even", 0x8, &[parameter(0)]);
     call(&mut index, "main", "even", 0xc, &[constant(7)]);
-    let found = shown(&walk(&index, "odd", 0));
+    let found = shown(&walk(&mut index, "odd", 0));
     assert!(found.contains(&(
         "Constant { value: 7 }".into(),
         vec![("even".into(), 0x4, 0), ("main".into(), 0xc, 0)]
@@ -172,7 +195,7 @@ fn a_taken_address_is_said_beside_the_origins_of_direct_calls() {
             offset: 0x40,
         },
     );
-    let found = walk(&index, "handler_set", 1);
+    let found = walk(&mut index, "handler_set", 1);
     let ends: Vec<_> = shown(&found).into_iter().map(|(end, _)| end).collect();
     assert!(
         ends.iter().any(|end| end.starts_with("AddressTaken")),
@@ -204,7 +227,7 @@ fn alternatives_give_one_origin_each_with_the_same_chain() {
         &[constant(0), constant(5)],
     );
     assert_eq!(
-        shown(&walk(&index, "target", 0)),
+        shown(&walk(&mut index, "target", 0)),
         [
             (
                 "Constant { value: 4 }".into(),
@@ -261,7 +284,7 @@ fn every_stop_names_its_site_and_cause() {
         &[unknown(UnknownCause::CallResult { callsite: 0x30 })],
     );
     assert_eq!(
-        shown(&walk(&index, "target", 0)),
+        shown(&walk(&mut index, "target", 0)),
         [
             (
                 "Expression { cause: Load }".into(),
@@ -289,7 +312,7 @@ fn every_stop_names_its_site_and_cause() {
 fn the_walk_s_work_is_charged_and_its_limit_fails_the_operation() {
     let mut index = CallIndex::default();
     call(&mut index, "caller", "target", 0x10, &[constant(1)]);
-    let error = origins(&index, b"target", 0, &mut Work::new(1)).unwrap_err();
+    let error = walked(&mut index, "target", 0, &mut Work::new(1)).unwrap_err();
     assert_eq!(
         error.code,
         oer_tools_analysis_riscv_model::ErrorCode::ResourceLimited
@@ -303,7 +326,7 @@ fn a_function_calling_itself_with_another_parameter_is_followed_to_its_value() {
     let mut index = CallIndex::default();
     call(&mut index, "f", "f", 0x10, &[parameter(1), constant(7)]);
     call(&mut index, "main", "f", 0x20, &[constant(1), constant(2)]);
-    let found = shown(&walk(&index, "f", 0));
+    let found = shown(&walk(&mut index, "f", 0));
     assert_eq!(
         found,
         [
@@ -334,14 +357,36 @@ fn expression(id: u32, expression: Expression) -> FunctionRecord {
 }
 
 fn store(offset: u64, address: AbstractValue, value: AbstractValue) -> FunctionRecord {
+    store_of(offset, 4, address, value)
+}
+
+fn store_of(
+    offset: u64,
+    width: u8,
+    address: AbstractValue,
+    value: AbstractValue,
+) -> FunctionRecord {
     FunctionRecord::MemoryAccess {
         offset,
         access: MemoryKind::Store,
-        width: 4,
+        width,
         address,
         value: Some(value),
         relocation: None,
     }
+}
+
+/// Expression `id`: expression `source` masked by `mask`, as the analysis
+/// records a store's value.
+fn masked(id: u32, source: u32, mask: u32) -> FunctionRecord {
+    expression(
+        id,
+        Expression::Integer {
+            op: IntegerOp::And,
+            left: AbstractValue::Expression { id: source },
+            right: AbstractValue::Constant { value: mask },
+        },
+    )
 }
 
 fn stored(records: &[FunctionRecord], parameter: u8) -> Result<Vec<Store>> {
@@ -360,7 +405,8 @@ fn stored(records: &[FunctionRecord], parameter: u8) -> Result<Vec<Store>> {
 
 #[test]
 fn a_store_of_the_parameter_is_reported_with_its_address_as_a_tree() {
-    // The slot is a call's result; a1 is stored at +0, a2 at +4.
+    // The slot is a call's result; a1 is stored at +0, a2 at +4, each value
+    // its register masked to the store's width.
     let records = vec![
         expression(1, Expression::EntryRegister { register: 11 }),
         expression(2, Expression::EntryRegister { register: 12 }),
@@ -379,17 +425,19 @@ fn a_store_of_the_parameter_is_reported_with_its_address_as_a_tree() {
                 right: AbstractValue::Constant { value: 4 },
             },
         ),
+        masked(5, 1, u32::MAX),
+        masked(6, 2, u32::MAX),
         store(
             0x24,
             AbstractValue::Expression { id: 3 },
-            AbstractValue::Expression { id: 1 },
+            AbstractValue::Expression { id: 5 },
         ),
         store(
             0x28,
             AbstractValue::Expression { id: 4 },
-            AbstractValue::Expression { id: 2 },
+            AbstractValue::Expression { id: 6 },
         ),
-        // A constant stored, and a load: neither is the parameter's store.
+        // A constant stored: not the parameter's store.
         store(
             0x2c,
             AbstractValue::Expression { id: 3 },
@@ -418,6 +466,47 @@ fn a_store_of_the_parameter_is_reported_with_its_address_as_a_tree() {
 }
 
 #[test]
+fn a_narrow_store_is_the_parameter_only_under_its_own_width_s_mask() {
+    let records = vec![
+        expression(1, Expression::EntryRegister { register: 11 }),
+        masked(2, 1, 0xff),
+        masked(3, 1, 0xffff),
+        // An `and` the body computed: the low byte of a1 kept in a word.
+        masked(4, 1, 0xff),
+        store_of(
+            0x10,
+            1,
+            AbstractValue::Constant { value: 0x100 },
+            AbstractValue::Expression { id: 2 },
+        ),
+        store_of(
+            0x14,
+            2,
+            AbstractValue::Constant { value: 0x104 },
+            AbstractValue::Expression { id: 3 },
+        ),
+        store_of(
+            0x18,
+            4,
+            AbstractValue::Constant { value: 0x108 },
+            AbstractValue::Expression { id: 4 },
+        ),
+        // The register itself, unmasked, is no store value the analysis makes.
+        store(
+            0x1c,
+            AbstractValue::Constant { value: 0x10c },
+            AbstractValue::Expression { id: 1 },
+        ),
+    ];
+    let found = stored(&records, 1).unwrap();
+    let shown: Vec<_> = found
+        .iter()
+        .map(|store| (store.offset, store.width))
+        .collect();
+    assert_eq!(shown, [(0x10, 1), (0x14, 2)]);
+}
+
+#[test]
 fn a_store_naming_a_missing_expression_is_a_broken_record() {
     let records = vec![store(
         0x24,
@@ -440,7 +529,7 @@ fn a_joined_name_with_several_definitions_is_reported_and_others_are_not() {
     for name in ["middle", "middle", "target", "unrelated", "unrelated"] {
         index.define(&function(Some(name)));
     }
-    let walked = origins(&index, b"target", 0, &mut Work::new(u64::MAX)).unwrap();
+    let walked = walked(&mut index, "target", 0, &mut Work::new(u64::MAX)).unwrap();
     let shared: Vec<_> = walked
         .shared
         .iter()
@@ -452,4 +541,47 @@ fn a_joined_name_with_several_definitions_is_reported_and_others_are_not() {
         })
         .collect();
     assert_eq!(shared, [("middle".to_owned(), 2)]);
+}
+
+#[test]
+fn the_walk_names_the_callers_it_reached_that_the_index_does_not_hold() {
+    // Indexed so far: the callers of `target`. `middle` passes its own a0
+    // on; `top`, `middle`'s caller, is not indexed yet.
+    let mut index = CallIndex::default();
+    call(&mut index, "middle", "target", 0x10, &[parameter(0)]);
+    call(&mut index, "side", "target", 0x14, &[parameter(1)]);
+    call(&mut index, "fixed", "target", 0x18, &[constant(3)]);
+    index.indexed([b"target".to_vec()]);
+    let needs = |index: &CallIndex| match origins(index, b"target", 0, &mut Work::new(u64::MAX)) {
+        Ok(Reach::Needs(names)) => names,
+        other => panic!("{other:?}"),
+    };
+    // Every name reached at once, and only those: `fixed` passes a constant.
+    assert_eq!(
+        needs(&index),
+        BTreeSet::from([b"middle".to_vec(), b"side".to_vec()])
+    );
+    call(&mut index, "top", "middle", 0x20, &[constant(7)]);
+    index.indexed([b"middle".to_vec()]);
+    assert_eq!(needs(&index), BTreeSet::from([b"side".to_vec()]));
+    // `side` has no caller: indexed, it ends its chain.
+    index.indexed([b"side".to_vec()]);
+    let Reach::Walked(walked) = origins(&index, b"target", 0, &mut Work::new(u64::MAX)).unwrap()
+    else {
+        panic!("the walk needs more");
+    };
+    assert_eq!(
+        shown(&walked.origins),
+        [
+            (
+                "Constant { value: 7 }".into(),
+                vec![("middle".into(), 0x10, 0), ("top".into(), 0x20, 0)]
+            ),
+            ("NoCaller".into(), vec![("side".into(), 0x14, 0)]),
+            (
+                "Constant { value: 3 }".into(),
+                vec![("fixed".into(), 0x18, 0)]
+            ),
+        ]
+    );
 }

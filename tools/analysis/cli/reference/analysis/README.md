@@ -172,14 +172,17 @@ incomplete, which can hold further sites or less precise values, and
 ### Parameter origins
 
 `blobray parameter-origins --input ROLE=PATH --symbol F --parameter N`
-answers which values reach parameter `aN` of `F`. One library analysis
-indexes every direct call (exact and may transfers of images, call and
-branch relocations of objects) with its argument registers, and every
-other use of a function's address (an object's relocation, a data word,
-an address made in code). The walk then reads argument `N` at each
-direct call of `F`. Where that argument is the caller's own parameter
-(`argK`), it asks the same of the caller's parameter `K`, to the end of
-every chain.
+answers which values reach parameter `aN` of `F`. The walk reads
+argument `N` at each direct call of `F` (exact and may transfers of
+images, call and branch relocations of objects). Where that argument is
+the caller's own parameter (`argK`), it asks the same of the caller's
+parameter `K`, to the end of every chain. A library analysis indexes the
+direct calls, with their argument registers, and every other use of the
+address (an object's relocation, a data word, an address made in code)
+of the names the walk reached: first `F`, then the callers its chains
+reached, until the walk reaches no name the index does not hold. The
+operation runs one library analysis per step of its longest chain, plus
+one.
 
 Every origin is one of two:
 
@@ -201,7 +204,9 @@ calls, since further callers may exist. Functions are joined by name:
 two functions of one name are one function to the walk.
 
 `--stores` also reports where the function's own body stores the
-parameter: each store whose value is `aN` at entry, with its width and
+parameter: each store whose value is `aN` at entry (masked to the
+store's width, as the analysis records every stored value), wherever the
+body kept it until the store, with its width and
 its address as the analysis holds it, a tree of the function's
 expressions down to their leaves (an argument at entry, a call's result,
 a load, arithmetic, a constant or a symbol). The address is not resolved

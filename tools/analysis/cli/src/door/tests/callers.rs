@@ -479,3 +479,73 @@ fn parameter_origins_with_stores_report_the_named_function_s_stores() {
     // stores nothing.
     assert_eq!(doc["stores"], json!([]));
 }
+
+/// Link 5's form: the parameters kept in saved registers across a call,
+/// then stored at the call's result and 4 past it.
+const KEPT_ACROSS_A_CALL: [u32; 15] = [
+    0xff01_0113, // addi sp, sp, -16
+    0x0011_2623, // sw ra, 12(sp)
+    0x0081_2423, // sw s0, 8(sp)
+    0x0091_2223, // sw s1, 4(sp)
+    0x0005_8413, // mv s0, a1
+    0x0006_0493, // mv s1, a2
+    0x0200_00ef, // jal ra, item
+    0x0085_2023, // sw s0, 0(a0)
+    0x0095_2223, // sw s1, 4(a0)
+    0x00c1_2083, // lw ra, 12(sp)
+    0x0081_2403, // lw s0, 8(sp)
+    0x0041_2483, // lw s1, 4(sp)
+    0x0101_0113, // addi sp, sp, 16
+    0x0000_8067, // ret
+    0x0000_8067, // item: ret
+];
+
+#[test]
+fn parameter_origins_with_stores_follow_a_parameter_kept_across_a_call() {
+    let input = image(
+        0x1000,
+        &KEPT_ACROSS_A_CALL,
+        &[("target", 0x1000, 56, 2, 1), ("item", 0x1038, 4, 2, 1)],
+        false,
+    );
+    let result = json!({"kind": "call-result", "callsite": 0x1018, "register": 10});
+    let stores = |parameter: &str, abi: &[&str]| {
+        let mut extra = vec!["--parameter", parameter, "--stores"];
+        extra.extend(abi);
+        let output = invoke("parameter-origins", std::slice::from_ref(&input), &extra);
+        assert!(
+            output.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let doc: Value = serde_json::from_slice(&output.stdout).unwrap();
+        doc["stores"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|store| {
+                (
+                    store["offset"].clone(),
+                    store["width"].clone(),
+                    store["address"].clone(),
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    let abi = ["--abi", "riscv-integer"];
+    assert_eq!(
+        stores("1", &abi),
+        [(json!(0x101c), json!(4), result.clone())]
+    );
+    assert_eq!(
+        stores("2", &abi),
+        [(
+            json!(0x1020),
+            json!(4),
+            json!({"kind": "integer", "op": "add", "left": result, "right": {"kind": "constant", "value": 4}})
+        )]
+    );
+    // Without the ABI the call may change `s0` and `s1`: the stored value is
+    // unknown, and no store is the parameter's.
+    assert!(stores("1", &[]).is_empty());
+}
