@@ -108,8 +108,9 @@ pub(super) fn advance<
     C: oer_portable_clock::Clock
         + oer_portable_settle::SettleCounter
         + crate::executor::wait::WaitTally,
+    P: oer_chips_esp32s31_hal::radio::phy::registers::RadioPlacement,
 >(
-    io: &mut Io<'_>,
+    io: &mut Io<'_, P>,
     child: &mut PhyParamTrackingTxPowerTransition<'_>,
     gain: &mut Cursor,
     action: Action,
@@ -121,7 +122,7 @@ pub(super) fn advance<
     match prepare(action, state, gain)? {
         Work::Complete => return Ok(Step::Complete),
         Work::Control(binding) => {
-            execute::<D, _>(io, clock, transition, binding)?;
+            execute::<D, _, _>(io, clock, transition, binding)?;
         }
         Work::Lower(bank) => {
             gain.memory_base = io.gain_base(action)?.wrapping_add(bank);
@@ -184,8 +185,9 @@ fn gain_record(
 fn execute<
     D: crate::executor::wait::PhyShortDelay,
     K: oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally + ?Sized,
+    P: oer_chips_esp32s31_hal::radio::phy::registers::RadioPlacement,
 >(
-    io: &mut Io<'_>,
+    io: &mut Io<'_, P>,
     counter: &K,
     transition: &mut PhyTxPowerTrackingTransition,
     binding: crate::tracking::power::ControlBinding,

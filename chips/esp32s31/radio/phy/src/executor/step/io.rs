@@ -1,6 +1,7 @@
 //! Closed hardware routes; all dispatch is static or an enum match.
 use super::{Failure, Job, Step};
 use crate::calibration::cold::{PhyColdI2cError, PhyColdI2cObservation, PhyColdI2cTransaction};
+use oer_chips_esp32s31_hal::radio::phy::registers::{ChipPlacement, RadioPlacement};
 use oer_portable_time::Instant;
 
 pub(crate) trait Registers {
@@ -30,12 +31,12 @@ pub(crate) trait Registers {
         Step::Failure(Failure::Binding)
     }
 }
-pub(super) enum Io<'a> {
-    Shared(oer_chips_esp32s31_hal::radio::domain::PhyHardware<'a>),
+pub(super) enum Io<'a, P: RadioPlacement = ChipPlacement> {
+    Shared(oer_chips_esp32s31_hal::radio::domain::PhyHardware<'a, P>),
     #[cfg(test)]
     Test(&'a mut super::tests::Io),
 }
-impl Registers for oer_chips_esp32s31_hal::radio::domain::PhyHardware<'_> {
+impl<P: RadioPlacement> Registers for oer_chips_esp32s31_hal::radio::domain::PhyHardware<'_, P> {
     fn advance<
         D: super::super::wait::PhyShortDelay,
         C: oer_portable_clock::Clock
@@ -46,7 +47,7 @@ impl Registers for oer_chips_esp32s31_hal::radio::domain::PhyHardware<'_> {
         job: &mut Job<'_>,
         clock: &C,
     ) -> Step {
-        job.advance_one::<D, _>(Io::Shared(self.reborrow()), clock)
+        job.advance_one::<D, _, _>(Io::Shared(self.reborrow()), clock)
     }
     fn advance_power<
         D: super::super::wait::PhyShortDelay,
@@ -61,7 +62,7 @@ impl Registers for oer_chips_esp32s31_hal::radio::domain::PhyHardware<'_> {
         clock: &C,
         measured: bool,
     ) -> Step {
-        super::power::advance::<D, _>(
+        super::power::advance::<D, _, _>(
             &mut Io::Shared(self.reborrow()),
             child,
             gain,
@@ -73,7 +74,7 @@ impl Registers for oer_chips_esp32s31_hal::radio::domain::PhyHardware<'_> {
     }
 }
 
-impl Io<'_> {
+impl<P: RadioPlacement> Io<'_, P> {
     pub(super) fn gain_base(
         &mut self,
         action: crate::tracking::power::PhyTxPowerTrackingAction,

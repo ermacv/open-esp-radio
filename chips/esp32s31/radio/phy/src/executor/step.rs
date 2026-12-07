@@ -70,12 +70,13 @@ impl<'a> Job<'a> {
         C: oer_portable_clock::Clock
             + oer_portable_settle::SettleCounter
             + crate::executor::wait::WaitTally,
+        P: oer_chips_esp32s31_hal::radio::phy::registers::RadioPlacement,
     >(
         &mut self,
-        io: Io<'_>,
+        io: Io<'_, P>,
         clock: &C,
     ) -> Step {
-        match self.advance::<D, _>(io, clock) {
+        match self.advance::<D, _, _>(io, clock) {
             Ok(mut step) => {
                 if matches!(step, Step::Rfpll(_)) && !self.rfpll_observed {
                     step = Step::Runnable;
@@ -93,9 +94,10 @@ impl<'a> Job<'a> {
         C: oer_portable_clock::Clock
             + oer_portable_settle::SettleCounter
             + crate::executor::wait::WaitTally,
+        P: oer_chips_esp32s31_hal::radio::phy::registers::RadioPlacement,
     >(
         &mut self,
-        mut io: Io<'_>,
+        mut io: Io<'_, P>,
         clock: &C,
     ) -> Result<Step, Failure> {
         match &mut self.work {

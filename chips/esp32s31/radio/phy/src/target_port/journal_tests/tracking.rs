@@ -287,31 +287,26 @@ fn common_forced<A: Answers>(
 }
 
 /// The transmit branch's steps inside its bandwidth 0: Wi-Fi's TX DC
-/// through the power detector from the state's rows, its rows written,
+/// through the power detector over the state's rows in their place,
 /// the gain published from them and its pair's force again.
 fn transmit_inner<A: Answers>(
     timer: &super::Stepping<'_>,
     hardware: &mut Hardware<'_, '_, A>,
     state: &mut PhyState,
 ) -> Result<(), Failure> {
-    let mut place =
-        crate::tx::dc_offset::TxDc::with_power_detector_rows(state.tx_dc_pwdet_parameters().dco);
     let mut observer = NoopPhyTargetObserver;
     let slot = crate::target_port::ObserverSlot::new(&mut observer);
-    let total_measurements = crate::target_port::calibration::tx_dc_pwdet::<RomShortDelay, _, _>(
+    let (dc, record) = state.tx_dc_and_record();
+    let _measurements = crate::target_port::calibration::tx_dc_pwdet::<RomShortDelay, _, _>(
         timer,
         hardware,
-        &mut place,
+        dc,
         crate::tx::dc_power_detector::PhyTxDcPwdetMode::Wifi,
         &mut crate::target_port::calibration::Conversions(&slot),
-        state.record_mut(),
+        record,
     )
     .expect("the power detector's restore slot is free")
     .map_err(Failure::TxDcPwdet)?;
-    state.apply_tx_dc_pwdet_outcome(crate::tx::dc_power_detector::PhyTxDcPwdetOutcome {
-        dco: place.power_detector_rows(),
-        total_measurements,
-    });
     let image =
         state.wifi_tracking_gain_image(state.current_wifi_channel(), state.wifi_tx_gain_base());
     crate::hardware::publish_phy_tx_gain_memory(hardware, false, &image);
@@ -829,4 +824,207 @@ fn the_transmit_branch_is_decided_by_the_threshold_given() {
             "{threshold:?}: the branch's accesses"
         );
     }
+}
+
+// The pass: `phy_param_track_tot`'s children in the vendor's order.
+
+/// A state for a whole pass: [`fresh`] at 60, the temperature the TX
+/// power's own tests run its gain over.
+fn warm(state: &mut PhyState) {
+    fresh(state);
+    state.apply_temperature_outcome(at(60));
+}
+
+/// The pass's policy: every child enabled, the calibration's threshold
+/// `threshold`; the RFPLL's 255, so that its child runs and corrects
+/// nothing (its search has its own tests over its own models).
+const fn policy(threshold: Option<u8>) -> crate::tracking::parameters::PhyParamTrackingPolicy {
+    crate::tracking::parameters::PhyParamTrackingPolicy {
+        tracking_inhibited: false,
+        rfpll_cap_tracking_enabled: true,
+        rfpll_cap_tracking_threshold: Some(u8::MAX),
+        calibration_tracking_threshold: threshold,
+        diagnostics: crate::tracking::parameters::PhyTrackingDiagnostics::Disabled,
+        calibration_tracking_enabled: true,
+    }
+}
+
+/// The program's pass under `policy` over a state `prepare` set.
+fn pass<A: Answers>(
+    log: &mut JournalLog<A>,
+    prepare: impl FnOnce(&mut PhyState),
+    policy: crate::tracking::parameters::PhyParamTrackingPolicy,
+) -> Ran<
+    Result<
+        crate::tracking::parameters::PhyParamTrackingOutcome,
+        crate::target_port::TargetPhyParamTrackingError,
+    >,
+> {
+    over(log, prepare, async |timer, hardware, grant, state| {
+        crate::target_port::pass::pass::<RomShortDelay, _, _, _, _>(
+            timer,
+            hardware,
+            grant,
+            &mut NoopPhyTargetObserver,
+            state,
+            policy,
+        )
+        .await
+    })
+}
+
+/// `phy_param_track_tot`'s children written out in its order (SOURCE:
+/// libphy `phy_param_track_tot`): the RFPLL capacitance, the Wi-Fi PHY-I2C
+/// band, the Wi-Fi TX power, the calibration tracking, the temperature.
+/// Each child's answer is its part of the outcome.
+async fn vendor_pass<A: Answers>(
+    timer: &super::Stepping<'_>,
+    hardware: &mut Hardware<'_, '_, A>,
+    grant: &mut Grant<'_, A>,
+    state: &mut PhyState,
+    policy: crate::tracking::parameters::PhyParamTrackingPolicy,
+) -> crate::tracking::parameters::PhyParamTrackingOutcome {
+    use crate::tracking::parameters::{
+        PhyParamTrackingRfpllTransition, PhyParamTrackingTxPowerTransition,
+        PhyParamTrackingWifiI2cTransition,
+    };
+    let rfpll_corrected = crate::target_port::TargetCompleter::<RomShortDelay, _>::new(timer)
+        .run_param_rfpll(
+            PhyParamTrackingRfpllTransition::new(policy, state),
+            hardware,
+            grant,
+            &mut NoopPhyTargetObserver,
+        )
+        .await
+        .expect("the RFPLL child ends");
+    let wifi_i2c_changed = crate::executor::step::wifi_i2c::run_param_wifi_i2c(
+        timer,
+        PhyParamTrackingWifiI2cTransition::new(state),
+        hardware,
+    )
+    .expect("the I2C band ends");
+    let (power, _, _) = crate::executor::step::power::run_param_tx_power::<RomShortDelay, _, _>(
+        timer,
+        PhyParamTrackingTxPowerTransition::new(policy.diagnostics, state),
+        hardware,
+        false,
+    )
+    .await;
+    let calibration = calibration::<RomShortDelay, _, _, _, _>(
+        timer,
+        hardware,
+        grant,
+        &mut NoopPhyTargetObserver,
+        state,
+        policy.calibration_tracking_threshold,
+    )
+    .expect("the calibration ends");
+    let temperature = crate::analog::temperature::temperature(
+        timer,
+        hardware,
+        state.record_mut(),
+        WaitSite::TrackingTemperature,
+    )
+    .expect("the temperature is read");
+    state.apply_temperature_outcome(temperature);
+    crate::tracking::parameters::PhyParamTrackingOutcome {
+        tracking_inhibited: false,
+        rfpll_corrected,
+        wifi_i2c_changed,
+        tx_power: crate::tracking::parameters::TxPowerProgress {
+            wifi: power.expect("the TX power ends"),
+        },
+        calibration,
+    }
+}
+
+/// A whole pass, both calibration branches due: the trace is the vendor
+/// order's, and the outcome names what each child committed, the
+/// calibration's two branches among them.
+#[test]
+fn the_pass_traces_the_vendor_s_order_and_reports_each_child() {
+    let mut ours = None;
+    let mut theirs = None;
+    let difference = oer_tools_test_journal::compare_runs(
+        ready,
+        |log| ours = Some(pass(log, warm, policy(DUE)).answer),
+        |log| {
+            theirs = Some(
+                over(log, warm, async |timer, hardware, grant, state| {
+                    vendor_pass(timer, hardware, grant, state, policy(DUE)).await
+                })
+                .answer,
+            );
+        },
+    );
+    assert_eq!(difference, None);
+    let (Some(Ok(ours)), Some(theirs)) = (ours, theirs) else {
+        panic!("the pass ends")
+    };
+    assert_eq!(ours, theirs);
+    assert_eq!(
+        ours.calibration,
+        CalibrationProgress {
+            common: true,
+            transmit: true,
+        }
+    );
+}
+
+/// An inhibited pass runs no child: no access, no grant.
+#[test]
+fn an_inhibited_pass_runs_no_child() {
+    let mut log = JournalLog::new(ready());
+    let ran = pass(
+        &mut log,
+        fresh,
+        crate::tracking::parameters::PhyParamTrackingPolicy {
+            tracking_inhibited: true,
+            ..policy(DUE)
+        },
+    );
+    let Ok(outcome) = ran.answer else {
+        panic!("an inhibited pass ends")
+    };
+    assert!(outcome.tracking_inhibited);
+    assert_eq!(outcome.calibration, CalibrationProgress::default());
+    assert!(ran.edges.is_empty());
+    let acquired = {
+        let mut log = JournalLog::new(ready());
+        let _ran = over(
+            &mut log,
+            fresh,
+            async |_timer, _hardware, _grant, _state| {},
+        );
+        places(&log).len()
+    };
+    assert_eq!(places(&log).len(), acquired);
+}
+
+/// A child's failure ends the pass with it: the calibration's RX gain
+/// stopped, the temperature after it is not read (the record's last site
+/// is the RX gain's), the pass's error is the calibration's.
+#[test]
+fn a_failed_child_ends_the_pass_before_the_temperature() {
+    let mut log = JournalLog::new(models(|devices| {
+        devices.fe.estimator = Estimator::new(EstimatorScript {
+            ready: Readiness::For(0),
+            activity: Activity::First(0),
+            accumulators: Accumulators::Constant([0, 0, 0x40]),
+            signal: Signal::Constant([0; 4]),
+        });
+    }));
+    let ran = pass(&mut log, warm, policy(DUE));
+    assert!(
+        matches!(
+            ran.answer,
+            Err(crate::target_port::TargetPhyParamTrackingError::Calibration(Failure::RxGain(_)))
+        ),
+        "{:?}",
+        ran.answer
+    );
+    assert_eq!(
+        ran.state.record().last().map(|last| last.site),
+        Some(WaitSite::RxGain)
+    );
 }
