@@ -14,12 +14,10 @@
 //! A level that waits in its stop, or that an application holds between
 //! its calls, is not of this kind.
 
-use crate::fault::PhyFault;
-
 /// A level of hardware run by [`within`]: what it borrows for the scope's
 /// life, its set-up and its take-down.
 pub(crate) trait Level {
-    /// What its set-up or take-down can meet: [`PhyFault`] for a level
+    /// What its set-up or take-down can meet: [`crate::fault::PhyFault`] for a level
     /// whose writes wait, [`core::convert::Infallible`] for one of plain
     /// writes.
     type Fault;
@@ -51,10 +49,10 @@ impl<L: Level> Drop for Guard<'_, L> {
 /// reverse of a nesting's set-up when scopes nest. The answer: the
 /// set-up's fault; else the body's; else the take-down's; else the body's
 /// answer.
-pub(crate) fn within<L: Level<Fault = PhyFault>, T>(
+pub(crate) fn within<L: Level, T, E: From<L::Fault>>(
     level: L,
-    body: impl FnOnce(&mut L) -> Result<T, PhyFault>,
-) -> Result<T, PhyFault> {
+    body: impl FnOnce(&mut L) -> Result<T, E>,
+) -> Result<T, E> {
     let mut observed = None;
     let answer = {
         // The guard before the set-up's first write.
@@ -64,11 +62,12 @@ pub(crate) fn within<L: Level<Fault = PhyFault>, T>(
         };
         match guard.level.set_up() {
             Ok(()) => body(&mut guard.level),
-            Err(fault) => Err(fault),
+            Err(fault) => Err(E::from(fault)),
         }
     };
     match (answer, observed) {
-        (Err(fault), _) | (Ok(_), Some(fault)) => Err(fault),
+        (Err(error), _) => Err(error),
+        (Ok(_), Some(fault)) => Err(E::from(fault)),
         (Ok(answer), None) => Ok(answer),
     }
 }

@@ -111,6 +111,8 @@ pub enum WaitSite {
     ChannelTemperature,
     /// A channel's frequency step.
     ChannelFrequency,
+    /// A channel's TX capacitance write or read.
+    ChannelTxCap,
     /// A tracking pass's temperature read.
     TrackingTemperature,
     /// The TX IQ initialization's temperature read.

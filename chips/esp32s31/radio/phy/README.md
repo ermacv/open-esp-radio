@@ -383,20 +383,22 @@ RMW commands has no command in flight; its first busy-at-start attempt
 establishes that phase's bound.
 
 The channel ([`target_port::channel`](src/target_port/channel.rs),
-`phy_chip_set_chan`) is one program, called whole by the registration's
+`phy_chip_set_chan`) is one plain function, called whole by the registration's
 baseband, `select_channel`, `switch_channel` and the calibration
 tracking's restore, each at the depth of forced TX/RX it holds. Three
-scopes hold its levels (`scope::within_waiting`): the AGC off (its
+scopes hold its levels (`scope::within`): the AGC off (its
 take-down the DC memory's clear and the AGC's enable), inside it the
 forced TX/RX its depth selects, inside that the BBPLL calibration. The
 vendor runs the same take-downs on success and on failure, so both traces
 are the vendor's. It reads the TX chain's places by reference, writes the
 temperature it reads and the channel it tunes into the state, and answers
 `Tuned` (the channel and its bandwidth). Its frequency step is
-`set_table_frequency`; its two TX-capacitance transactions wait on the
-timer. Its longest stretch between two timer waits, at its bounds, is
-10 212 µs of settles and samples (`LONGEST_STRETCH`, the frequency's ready
-samples nearly all of it), said at its site with what it holds off.
+`set_table_frequency`; its two TX-capacitance transactions are whole
+analog-bus transactions (`analog::i2c::write_byte`, `read_byte`). Every
+wait in it is a spun settle, so its longest stretch is the whole channel:
+10 296 µs of settles and samples at their bounds (`LONGEST_STRETCH`, the
+frequency's ready samples nearly all of it), said at its site with what it
+holds off.
 
 Wi-Fi temperature-band tracking (T3) is a plain function: its two field
 writes run in order, each one whole analog-bus transaction

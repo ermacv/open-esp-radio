@@ -229,6 +229,7 @@ const fn site_of(site: WaitSite) -> service::WaitSite {
         WaitSite::RegistrationTemperature => S::RegistrationTemperature,
         WaitSite::ChannelTemperature => S::ChannelTemperature,
         WaitSite::ChannelFrequency => S::ChannelFrequency,
+        WaitSite::ChannelTxCap => S::ChannelTxCap,
         WaitSite::TrackingTemperature => S::TrackingTemperature,
         WaitSite::TxIqTemperature => S::TxIqTemperature,
         WaitSite::CloseTemperature => S::CloseTemperature,

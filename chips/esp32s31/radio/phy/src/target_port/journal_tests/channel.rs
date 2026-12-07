@@ -22,10 +22,7 @@ use crate::{
     calibration::cold::PhyColdI2cRequest,
     channel::{ChannelRequest, PhyChipChannelFailure as Failure, TX_CAP_ADDRESS, Tuned},
     record::WaitSite,
-    target_port::{
-        NoopPhyTargetObserver,
-        channel::{Stop, bus, channel},
-    },
+    target_port::{NoopPhyTargetObserver, channel::channel},
 };
 
 type Hardware<'a, 'b, A> =
@@ -88,7 +85,10 @@ fn over<A: Answers, T>(
 }
 
 /// The program at `depth`: its answer.
-fn program<A: Answers>(log: &mut JournalLog<A>, depth: PhyForceTxRxDepth) -> Result<Tuned, Stop> {
+fn program<A: Answers>(
+    log: &mut JournalLog<A>,
+    depth: PhyForceTxRxDepth,
+) -> Result<Tuned, Failure> {
     over(log, async |timer, hardware, state| {
         channel::<RomShortDelay, _, _, _>(
             timer,
@@ -98,9 +98,95 @@ fn program<A: Answers>(log: &mut JournalLog<A>, depth: PhyForceTxRxDepth) -> Res
             depth,
             REQUEST,
         )
-        .await
     })
     .0
+}
+
+/// How the vendor order runs the TX capacitance's two bus transactions:
+/// whole, as the program does (`analog::i2c::write_byte`/`read_byte`), or
+/// as the channel ran them before (the cold transaction, each busy start
+/// and completion edge a microsecond on the timer).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Transactions {
+    Whole,
+    Cold,
+}
+
+/// The cold transaction of `request`, as the channel ran it before: the
+/// byte read, zero for a write, none when its edges ran out.
+async fn cold<A: Answers>(
+    timer: &super::Stepping<'_>,
+    hardware: &mut Hardware<'_, '_, A>,
+    request: PhyColdI2cRequest,
+) -> Option<u8> {
+    use crate::calibration::cold::{PhyColdI2cAction, PhyColdI2cOutcome, PhyColdI2cTransaction};
+    use crate::executor::wait::{Kind, delay};
+    let mut transaction = PhyColdI2cTransaction::new(request);
+    for _ in 0..crate::HARDWARE_EDGE_LIMIT {
+        match transaction.action() {
+            PhyColdI2cAction::StartRead { .. } | PhyColdI2cAction::StartWrite { .. } => {
+                if transaction.start_target(hardware).is_err() {
+                    delay::<RomShortDelay, _>(timer, Kind::BusBusy, 1)
+                        .await
+                        .ok()?;
+                }
+            }
+            PhyColdI2cAction::AwaitReadCompletionEdge { .. }
+            | PhyColdI2cAction::AwaitWriteCompletionEdge { .. } => {
+                delay::<RomShortDelay, _>(timer, Kind::Completion, 1)
+                    .await
+                    .ok()?;
+                transaction.observe_target_edge(hardware).ok()?;
+            }
+            PhyColdI2cAction::Complete(PhyColdI2cOutcome::Read { value, .. }) => {
+                return Some(value);
+            }
+            PhyColdI2cAction::Complete(PhyColdI2cOutcome::Written { .. }) => return Some(0),
+        }
+    }
+    None
+}
+
+/// One of the TX capacitance's two transactions, `byte` written when it
+/// is some, read when none, as `transactions` says.
+async fn tx_cap<A: Answers>(
+    timer: &super::Stepping<'_>,
+    hardware: &mut Hardware<'_, '_, A>,
+    state: &mut PhyState,
+    transactions: Transactions,
+    byte: Option<u8>,
+) -> Result<(), Failure> {
+    const TX_CAP: crate::analog::i2c::Byte = routed_byte!(TX_CAP_ADDRESS);
+    match (transactions, byte) {
+        (Transactions::Whole, Some(value)) => crate::analog::i2c::write_byte(
+            timer,
+            hardware,
+            TX_CAP,
+            value,
+            state.record_mut(),
+            WaitSite::ChannelTxCap,
+        )
+        .map_err(Failure::TxCap),
+        (Transactions::Whole, None) => crate::analog::i2c::read_byte(
+            timer,
+            hardware,
+            TX_CAP,
+            state.record_mut(),
+            WaitSite::ChannelTxCap,
+        )
+        .map(|_| ())
+        .map_err(Failure::TxCap),
+        (Transactions::Cold, byte) => {
+            let request = match byte {
+                Some(value) => PhyColdI2cRequest::write_byte(TX_CAP_ADDRESS, value),
+                None => PhyColdI2cRequest::read_byte(TX_CAP_ADDRESS),
+            };
+            cold(timer, hardware, request)
+                .await
+                .map(|_| ())
+                .ok_or(Failure::TxCap(crate::fault::PhyFault::AnalogBus))
+        }
+    }
 }
 
 /// `phy_chip_set_chan`'s Wi-Fi path written out, step by step (SOURCE:
@@ -119,22 +205,23 @@ async fn vendor_order<A: Answers>(
     hardware: &mut Hardware<'_, '_, A>,
     state: &mut PhyState,
     depth: PhyForceTxRxDepth,
-) -> Result<(), Stop> {
+    transactions: Transactions,
+) -> Result<(), Failure> {
     use oer_chips_esp32s31_hal::radio::phy::{agc, frequency, i2c};
-    let validated = REQUEST.validate(false).map_err(Stop::Failure)?;
+    let validated = REQUEST.validate(false)?;
     agc::disable(hardware);
     if let Some(force) = depth.enter() {
         crate::analog::pbus::force_txrx::<RomShortDelay, _>(timer, hardware, force);
     }
     i2c::configure_bbpll_calibration(hardware, PhyBbpllCalibration::Enabled);
-    let steps: Result<(), Stop> = async {
+    let steps: Result<(), Failure> = async {
         let temperature = crate::analog::temperature::temperature(
             timer,
             hardware,
             state.record_mut(),
             WaitSite::ChannelTemperature,
         )
-        .map_err(|fault| Stop::Failure(Failure::Temperature(fault)))?;
+        .map_err(Failure::Temperature)?;
         state.apply_temperature_outcome(temperature);
         crate::analog::rfpll::set_table_frequency::<RomShortDelay, _>(
             timer,
@@ -143,34 +230,22 @@ async fn vendor_order<A: Answers>(
             state.record_mut(),
             WaitSite::ChannelFrequency,
         )
-        .map_err(|fault| Stop::Failure(Failure::Frequency(fault)))?;
+        .map_err(Failure::Frequency)?;
         frequency::configure_bss_cbw(hardware, 0);
         agc::configure_rx_compensation(hardware);
-        let capacitance = state.tx_results().capacitance().capacitance;
-        bus::<RomShortDelay, _>(
-            timer,
-            hardware,
-            PhyColdI2cRequest::write_byte(
-                TX_CAP_ADDRESS,
-                crate::channel::tx_cap_value(11, capacitance),
-            ),
-        )
-        .await?;
+        let capacitance =
+            crate::channel::tx_cap_value(11, state.tx_results().capacitance().capacitance);
+        tx_cap(timer, hardware, state, transactions, Some(capacitance)).await?;
         frequency::configure_nrx_frequency(hardware, 2_462);
         let image = crate::channel::wifi_tx_gain_image(state.tx_results(), 11, 0);
         crate::hardware::publish_phy_tx_gain_memory(hardware, false, &image);
         if let Some(force) = depth.nested().leave() {
             crate::analog::pbus::force_txrx::<RomShortDelay, _>(timer, hardware, force);
         }
-        bus::<RomShortDelay, _>(
-            timer,
-            hardware,
-            PhyColdI2cRequest::read_byte(TX_CAP_ADDRESS),
-        )
-        .await?;
+        tx_cap(timer, hardware, state, transactions, None).await?;
         // The analog registers read as written: the byte read back is the
         // one the write put there, which the command memory takes.
-        frequency::publish_tx_cap(hardware, crate::channel::tx_cap_value(11, capacitance));
+        frequency::publish_tx_cap(hardware, capacitance);
         frequency::configure_channel_cbw(hardware, 0);
         agc::configure_rx_compensation(hardware);
         Ok(())
@@ -190,14 +265,14 @@ async fn vendor_order<A: Answers>(
 fn compared(
     make: impl Fn() -> PhyDevices<AsWritten>,
     depth: PhyForceTxRxDepth,
-    answers: impl Fn(&Result<(), Stop>),
+    answers: impl Fn(&Result<(), Failure>),
 ) -> Option<oer_tools_test_journal::Difference<oer_tools_test_journal::Unmarked>> {
     oer_tools_test_journal::compare_runs(
         make,
         |log| answers(&program(log, depth).map(|_| ())),
         |log| {
             let (answer, _) = over(log, async |timer, hardware, state| {
-                vendor_order(timer, hardware, state, depth).await
+                vendor_order(timer, hardware, state, depth, Transactions::Whole).await
             });
             answers(&answer);
         },
@@ -225,16 +300,28 @@ fn bus_stuck_from(commands: usize) -> PhyDevices<AsWritten> {
 /// stops at the TX capacitance's write (the temperature reads and writes
 /// the bus first).
 fn stuck_at_the_tx_capacitance() -> PhyDevices<AsWritten> {
-    let commands = (0..64)
+    bus_stuck_from(tx_capacitance_write_command())
+}
+
+/// The bus's command that is the TX capacitance's write: the fewest
+/// commands idle for which the program passes its temperature and stops
+/// at it (the temperature reads and writes the bus first).
+fn tx_capacitance_write_command() -> usize {
+    (0..64)
         .find(|commands| {
             let mut log = JournalLog::new(bus_stuck_from(*commands));
             matches!(
                 program(&mut log, PhyForceTxRxDepth::OUTERMOST),
-                Err(Stop::Failure(Failure::I2cTimedOut { .. }))
+                Err(Failure::TxCap(_))
             )
         })
-        .expect("the TX capacitance's write follows the temperature's commands");
-    bus_stuck_from(commands)
+        .expect("the TX capacitance's write follows the temperature's commands")
+}
+
+/// The models whose bus completes the TX capacitance's write and is busy
+/// from its read on: the command after the write's.
+fn stuck_at_the_tx_capacitance_read() -> PhyDevices<AsWritten> {
+    bus_stuck_from(tx_capacitance_write_command() + 1)
 }
 
 /// A fault inside the three scopes, at its first step (the temperature's
@@ -247,13 +334,13 @@ fn a_fault_inside_the_scopes_takes_all_three_down_as_the_vendor_does() {
     type Case = (
         &'static str,
         fn() -> PhyDevices<AsWritten>,
-        fn(&Result<(), Stop>) -> bool,
+        fn(&Result<(), Failure>) -> bool,
     );
     let cases: [Case; 3] = [
         (
             "temperature",
             || models(HostScript::StuckFrom(0), FrequencyReadiness::After(0)),
-            |answer| matches!(answer, Err(Stop::Failure(Failure::Temperature(_)))),
+            |answer| matches!(answer, Err(Failure::Temperature(_))),
         ),
         (
             "frequency",
@@ -263,10 +350,10 @@ fn a_fault_inside_the_scopes_takes_all_three_down_as_the_vendor_does() {
                     FrequencyReadiness::Never,
                 )
             },
-            |answer| matches!(answer, Err(Stop::Failure(Failure::Frequency(_)))),
+            |answer| matches!(answer, Err(Failure::Frequency(_))),
         ),
         ("TX capacitance", stuck_at_the_tx_capacitance, |answer| {
-            matches!(answer, Err(Stop::Failure(Failure::I2cTimedOut { .. })))
+            matches!(answer, Err(Failure::TxCap(_)))
         }),
     ];
     for (name, make, fault) in cases {
@@ -326,10 +413,7 @@ fn a_fault_ends_in_the_take_downs_and_nothing_after_its_step() {
         FrequencyReadiness::Never,
     ));
     let answer = program(&mut log, PhyForceTxRxDepth::OUTERMOST);
-    assert!(
-        matches!(answer, Err(Stop::Failure(Failure::Frequency(_)))),
-        "{answer:?}"
-    );
+    assert!(matches!(answer, Err(Failure::Frequency(_))), "{answer:?}");
     let trace = places(&log);
     let tail = take_downs();
     assert!(
@@ -367,10 +451,9 @@ fn a_refused_request_writes_nothing() {
                 cbw: 0,
             },
         )
-        .await
     })
     .0;
-    assert_eq!(answer, Err(Stop::Failure(Failure::UnsupportedChannel(14))));
+    assert_eq!(answer, Err(Failure::UnsupportedChannel(14)));
     let acquired = {
         let mut log = JournalLog::new(ready());
         over(&mut log, async |_timer, _hardware, _state| {});
@@ -395,7 +478,6 @@ fn the_program_writes_the_tuned_channel_and_its_temperature() {
             PhyForceTxRxDepth::OUTERMOST,
             REQUEST,
         )
-        .await
     });
     assert_eq!(
         answer,
@@ -433,89 +515,16 @@ fn the_program_writes_the_tuned_channel_and_its_temperature() {
             PhyForceTxRxDepth::OUTERMOST,
             REQUEST,
         )
-        .await
     });
     assert!(answer.is_err());
     assert_eq!(state.temperature_observation().value, read);
     assert_eq!(state.current_wifi_channel(), 3);
 }
 
-/// A timer over [`super::Stepping`] that keeps the longest stretch of the
-/// run's time between two of its waits: from its making to the first, from
-/// the end of each to the start of the next, from the last to its read.
-struct Stretches<'t> {
-    stepping: super::Stepping<'t>,
-    since: core::cell::Cell<u64>,
-    longest: core::cell::Cell<u64>,
-    waits: core::cell::Cell<u32>,
-}
-
-impl<'t> Stretches<'t> {
-    fn new(stepping: super::Stepping<'t>) -> Self {
-        let since = oer_portable_clock::Clock::now(&stepping).as_micros();
-        Self {
-            stepping,
-            since: core::cell::Cell::new(since),
-            longest: core::cell::Cell::new(0),
-            waits: core::cell::Cell::new(0),
-        }
-    }
-
-    fn close(&self) {
-        let now = oer_portable_clock::Clock::now(&self.stepping).as_micros();
-        let stretch = now.saturating_sub(self.since.get());
-        self.longest.set(self.longest.get().max(stretch));
-    }
-
-    /// The longest stretch, the last one closed now, and the waits.
-    fn longest(&self) -> (u64, u32) {
-        self.close();
-        (self.longest.get(), self.waits.get())
-    }
-}
-
-impl oer_portable_clock::Clock for Stretches<'_> {
-    fn now(&self) -> oer_portable_time::Instant {
-        oer_portable_clock::Clock::now(&self.stepping)
-    }
-}
-
-impl oer_portable_clock::Timer for Stretches<'_> {
-    fn wait_until(&self, at: oer_portable_time::Instant) -> impl Future<Output = ()> {
-        self.close();
-        self.waits.set(self.waits.get().saturating_add(1));
-        let waited = oer_portable_clock::Timer::wait_until(&self.stepping, at);
-        self.since.set(at.as_micros().max(self.since.get()));
-        waited
-    }
-}
-
-impl oer_portable_settle::SettleCounter for Stretches<'_> {
-    fn cycles(&self, limit: oer_portable_settle::SettleLimit) -> u32 {
-        self.stepping.cycles(limit)
-    }
-    fn sample(&self) -> u32 {
-        self.stepping.sample()
-    }
-}
-
-impl oer_portable_cooperate::CooperativeTimer for Stretches<'_> {
-    fn should_yield(&self) -> bool {
-        false
-    }
-}
-
-impl crate::executor::wait::WaitTally for Stretches<'_> {
-    const COUNTS: bool = false;
-    fn waited(&self, _kind: crate::executor::wait::Waited, _asked: u64, _taken: u64) {}
-    fn polled(&self, _kind: crate::executor::wait::Polled, _reads: u32, _ready: bool, _taken: u64) {
-    }
-}
-
-/// The program at the outermost depth over `make`'s models: its longest
-/// stretch between two timer waits, in the run's microseconds, and the
-/// count of its timer waits.
-fn stretch(make: impl Fn() -> PhyDevices<AsWritten>) -> (u64, u32) {
+/// The program at the outermost depth over `make`'s models, on a counter
+/// of the run's time: the microseconds from its start to its end, the
+/// whole channel, which waits on no timer (its counter is no timer).
+fn stretch(make: impl Fn() -> PhyDevices<AsWritten>) -> u64 {
     let mut log = JournalLog::new(make());
     let memories = RadioMemories::new(&mut log, 0);
     let log = &log;
@@ -523,29 +532,38 @@ fn stretch(make: impl Fn() -> PhyDevices<AsWritten>) -> (u64, u32) {
     with_hardware(log, memories, |hardware: &mut Hardware<'_, '_, _>| {
         oer_chips_esp32s31_hal::radio::phy::temperature::acquire(hardware, || {})
             .expect("TSENS is idle");
-        let timer = Stretches::new(super::Stepping(log.time()));
-        let answer = super::run(channel::<RomShortDelay, _, _, _>(
-            &timer,
+        let counter = super::Stepping(log.time());
+        let started = oer_portable_clock::Clock::now(&counter).as_micros();
+        let answer = channel::<RomShortDelay, _, _, _>(
+            &counter,
             hardware,
             &mut NoopPhyTargetObserver,
             &mut state,
             PhyForceTxRxDepth::OUTERMOST,
             REQUEST,
-        ));
+        );
         assert!(answer.is_ok(), "{answer:?}");
-        timer.longest()
+        oer_portable_clock::Clock::now(&counter)
+            .as_micros()
+            .saturating_sub(started)
     })
     .expect("each memory holds its block's window")
 }
 
 /// The longest stretch's bound is its exact sum, and a run whose
 /// frequency is ready at its last sample (its longest wait that still
-/// tunes) has its longest stretch within it, past the frequency's own
-/// bound: the opening stretch is the longest.
+/// tunes) is the whole channel within it, past the frequency's own
+/// bound.
 #[test]
-fn the_longest_stretch_between_two_waits_is_the_opening_within_its_bound() {
+fn the_whole_channel_is_its_one_stretch_within_its_bound() {
     use super::super::channel::LONGEST_STRETCH;
-    assert_eq!(LONGEST_STRETCH.as_micros(), 2 + 200 + (1 + 10 + 9_999));
+    // Three force or release pairs of 2 µs, the temperature's 200, the
+    // frequency's 1 + 10 + 9 999, the TX capacitance's write and read of
+    // two 20-µs observation settles each.
+    assert_eq!(
+        LONGEST_STRETCH.as_micros(),
+        3 * 2 + 200 + (1 + 10 + 9_999) + 2 * 2 * 20
+    );
     let at_once = stretch(ready);
     let last_sample = stretch(|| {
         models(
@@ -555,19 +573,190 @@ fn the_longest_stretch_between_two_waits_is_the_opening_within_its_bound() {
     });
     // Each settle past its limit by its last sample, a microsecond on this
     // counter (as the frequency's own bound test allows): the ready
-    // samples' settles, the switch's two, the force's two and the
-    // temperature's ten observation settles.
-    let settles = u64::from(crate::analog::rfpll::FREQUENCY_READY_SAMPLES) + 2 + 2 + 10;
+    // samples' settles, the switch's two, the three pairs' six, the
+    // temperature's ten and the TX capacitance's four observation settles.
+    let settles = u64::from(crate::analog::rfpll::FREQUENCY_READY_SAMPLES) + 2 + 6 + 10 + 4;
     assert!(
-        last_sample.0 <= LONGEST_STRETCH.as_micros() + settles,
-        "{last_sample:?}"
+        last_sample <= LONGEST_STRETCH.as_micros() + settles,
+        "{last_sample}"
     );
     assert!(
-        last_sample.0 >= crate::analog::rfpll::SET_TABLE_FREQUENCY_BOUND.as_micros(),
-        "{last_sample:?}"
+        last_sample >= crate::analog::rfpll::SET_TABLE_FREQUENCY_BOUND.as_micros(),
+        "{last_sample}"
     );
-    assert!(at_once.0 < last_sample.0, "{at_once:?} {last_sample:?}");
-    // The TX capacitance's two transactions wait on the timer, one
-    // completion edge each when the bus is idle at once.
-    assert_eq!(at_once.1, 2);
+    assert!(at_once < last_sample, "{at_once} {last_sample}");
+}
+
+/// The whole transactions make the same journal as the cold ones the
+/// channel ran before, over a bus idle at once: the program's trace is
+/// the vendor order's with the cold transactions, at every depth.
+#[test]
+fn the_journal_is_the_same_before_and_after_the_whole_transactions() {
+    for depth in DEPTHS {
+        let difference = oer_tools_test_journal::compare_runs(
+            ready,
+            |log| assert!(program(log, depth).is_ok()),
+            |log| {
+                let (answer, _) = over(log, async |timer, hardware, state| {
+                    vendor_order(timer, hardware, state, depth, Transactions::Cold).await
+                });
+                assert_eq!(answer, Ok(()));
+            },
+        );
+        assert_eq!(difference, None, "{depth:?}");
+    }
+}
+
+/// Each fault's site in the record is the channel's own: the temperature's,
+/// the frequency's, the TX capacitance's.
+#[test]
+fn each_fault_is_recorded_at_the_channel_s_site() {
+    type Models = fn() -> PhyDevices<AsWritten>;
+    let sites: [(Models, WaitSite); 4] = [
+        (
+            || models(HostScript::StuckFrom(0), FrequencyReadiness::After(0)),
+            WaitSite::ChannelTemperature,
+        ),
+        (
+            || {
+                models(
+                    HostScript::Idle(HostIdle::AtFirstRead),
+                    FrequencyReadiness::Never,
+                )
+            },
+            WaitSite::ChannelFrequency,
+        ),
+        (stuck_at_the_tx_capacitance, WaitSite::ChannelTxCap),
+        (stuck_at_the_tx_capacitance_read, WaitSite::ChannelTxCap),
+    ];
+    for (make, site) in sites {
+        let mut log = JournalLog::new(make());
+        let (answer, state) = over(&mut log, async |timer, hardware, state| {
+            channel::<RomShortDelay, _, _, _>(
+                timer,
+                hardware,
+                &mut NoopPhyTargetObserver,
+                state,
+                PhyForceTxRxDepth::OUTERMOST,
+                REQUEST,
+            )
+        });
+        assert!(answer.is_err(), "{site:?}");
+        assert_eq!(state.record().last().map(|last| last.site), Some(site));
+    }
+}
+
+/// The analog registers as written, but the TX capacitance's byte, which
+/// reads back as `answer` (made up for a test: what the hardware holds
+/// there after the write is the stand's).
+struct TxCapReadsBack {
+    written: AnalogAsWritten,
+    answer: u8,
+}
+
+impl oer_chips_esp32s31_hal::radio::phy::devices::AnalogSpace for TxCapReadsBack {
+    fn written(&self, address: crate::analog::i2c::Address, byte: u8, now: u32) {
+        self.written.written(address, byte, now);
+    }
+
+    fn answer(&self, address: crate::analog::i2c::Address, now: u32) -> u8 {
+        if address == TX_CAP_ADDRESS {
+            self.answer
+        } else {
+            self.written.answer(address, now)
+        }
+    }
+}
+
+/// The command memory takes the byte the read finds, not the one written:
+/// two runs whose TX capacitance reads back differently make different
+/// journals.
+#[test]
+fn the_command_memory_takes_the_byte_read_back() {
+    let run = |answer| {
+        let mut devices = PhyDevices::with_analog(
+            PbusScript::Idle(HostIdle::AtFirstRead),
+            WifiBaseband::Enabled,
+            AnalogMaster::new(
+                HostScript::Idle(HostIdle::AtFirstRead),
+                TxCapReadsBack {
+                    written: AnalogAsWritten::new(0),
+                    answer,
+                },
+            ),
+            AsWritten,
+        );
+        devices.fe.frequency =
+            FrequencySynthesizer::with_readiness(0, FrequencyReadiness::After(0));
+        let mut log = JournalLog::new(devices);
+        let (answer, _) = over(&mut log, async |timer, hardware, state| {
+            channel::<RomShortDelay, _, _, _>(
+                timer,
+                hardware,
+                &mut NoopPhyTargetObserver,
+                state,
+                PhyForceTxRxDepth::OUTERMOST,
+                REQUEST,
+            )
+        });
+        assert!(answer.is_ok());
+        places_and_values(&log)
+    };
+    assert_ne!(run(0x11), run(0x22));
+}
+
+/// The places and the values of a run's writes.
+fn places_and_values<A: Answers>(log: &JournalLog<A>) -> std::vec::Vec<(Place, u32)> {
+    log.accesses()
+        .iter()
+        .filter(|access| access.direction == oer_tools_test_journal::Direction::Write)
+        .map(|access| {
+            (
+                (access.region, access.offset, access.direction),
+                access.value,
+            )
+        })
+        .collect()
+}
+
+/// A bus that completes the TX capacitance's write and hangs on its read:
+/// the program stops at the read (after the gain's publication, which
+/// lies between the two), with the bus's fault at the TX capacitance's
+/// site and byte.
+#[test]
+fn a_bus_hung_on_the_tx_capacitance_read_stops_the_channel_at_it() {
+    let writes = |make: fn() -> PhyDevices<AsWritten>| {
+        let mut log = JournalLog::new(make());
+        let (answer, state) = over(&mut log, async |timer, hardware, state| {
+            channel::<RomShortDelay, _, _, _>(
+                timer,
+                hardware,
+                &mut NoopPhyTargetObserver,
+                state,
+                PhyForceTxRxDepth::OUTERMOST,
+                REQUEST,
+            )
+        });
+        let count = places_and_values(&log).len();
+        (answer, state.record().last(), count)
+    };
+    let (at_write, _, write_count) = writes(stuck_at_the_tx_capacitance);
+    let (at_read, last, read_count) = writes(stuck_at_the_tx_capacitance_read);
+    assert_eq!(
+        at_write,
+        Err(Failure::TxCap(crate::fault::PhyFault::AnalogBus))
+    );
+    assert_eq!(
+        at_read,
+        Err(Failure::TxCap(crate::fault::PhyFault::AnalogBus))
+    );
+    let last = last.expect("the read's wait is recorded");
+    assert_eq!(last.site, WaitSite::ChannelTxCap);
+    assert_eq!(
+        last.transaction,
+        crate::record::Transaction::AnalogBus(TX_CAP_ADDRESS)
+    );
+    // The write completed: the gain's 32 entries and the nested pair were
+    // written before the read hung.
+    assert!(read_count > write_count, "{read_count} {write_count}");
 }

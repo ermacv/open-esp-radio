@@ -510,18 +510,15 @@ impl<
             state,
             crate::analog::pbus::PhyForceTxRxDepth::OUTERMOST,
             request,
-        )
-        .await
-        {
+        ) {
             Ok(tuned) => {
                 observer.channel_completed(tuned);
                 Ok(())
             }
-            Err(channel::Stop::Failure(failure)) => {
+            Err(failure) => {
                 observer.channel_failed(failure);
                 Err(PhyTargetPortError::UnexpectedBinding)
             }
-            Err(channel::Stop::Port(error)) => Err(error),
         }
     }
 
@@ -956,15 +953,12 @@ impl<
                     state,
                     depth,
                     request,
-                )
-                .await
-                {
+                ) {
                     Ok(tuned) => Ok(crate::tracking::calibration::ChannelRestored {
                         tuned,
                         temperature: state.temperature_observation().value,
                     }),
-                    Err(channel::Stop::Failure(failure)) => Err(failure),
-                    Err(channel::Stop::Port(error)) => return Err(error),
+                    Err(failure) => Err(failure),
                 };
                 PhyCalibrationTrackingCompletion::ChipChannelRestored(
                     crate::tracking::calibration::PhyCalibrationChannelCompletion::new(result),

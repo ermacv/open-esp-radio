@@ -533,6 +533,7 @@ pub enum WaitSite {
     CloseTemperature,
     CrystalDuty,
     ChannelFrequency,
+    ChannelTxCap,
 }
 
 /// The kind of the transaction whose wait ran out, as the PHY's

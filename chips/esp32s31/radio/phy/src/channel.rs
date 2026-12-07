@@ -175,9 +175,9 @@ pub enum PhyChipChannelFailure {
     /// The frequency's step; the record keeps
     /// [`crate::record::WaitSite::ChannelFrequency`].
     Frequency(crate::fault::PhyFault),
-    I2cTimedOut {
-        address: Address,
-    },
+    /// The TX capacitance's write or read on the analog bus; the record
+    /// keeps [`crate::record::WaitSite::ChannelTxCap`].
+    TxCap(crate::fault::PhyFault),
 }
 
 impl ChannelRequest {
