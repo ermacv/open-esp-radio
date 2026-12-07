@@ -16,9 +16,12 @@
 //! functions of one name are one function to the walk.
 use crate::references::{Kind, Stored};
 use oer_tools_analysis_blobray_domain::{ArgumentValue, LibraryFunction, UnknownCause};
-use oer_tools_analysis_riscv_model::{Result, Work};
+use oer_tools_analysis_riscv_model::{
+    AbstractValue, Error, ErrorCode, Expression, FunctionIndex, FunctionRecord, IntegerOp,
+    MemoryKind, Result, ValueAlternative, Work,
+};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// One site of a chain: `caller` calls the chain's previous function at
 /// `offset`, passing the value as its argument `argument`.
@@ -111,14 +114,25 @@ pub struct Edge {
 }
 
 /// Every direct call and every taken address of one library analysis, by
-/// the callee's name.
+/// the callee's name, and every function that defines each name.
 #[derive(Debug, Default)]
 pub struct CallIndex {
     calls: BTreeMap<Vec<u8>, Vec<Edge>>,
     taken: BTreeMap<Vec<u8>, Vec<Taken>>,
+    definitions: BTreeMap<Vec<u8>, Vec<LibraryFunction>>,
 }
 
 impl CallIndex {
+    /// `function` defines its name: an analyzed or a blocked function.
+    pub fn define(&mut self, function: &LibraryFunction) {
+        if let Some(name) = &function.name {
+            self.definitions
+                .entry(name.clone())
+                .or_default()
+                .push(function.clone());
+        }
+    }
+
     pub fn call(&mut self, callee: Vec<u8>, edge: Edge) {
         self.calls.entry(callee).or_default().push(edge);
     }
@@ -128,21 +142,49 @@ impl CallIndex {
     }
 }
 
+/// A name the walk joined that more than one function defines: the walk
+/// took them as one.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SharedName {
+    #[serde(with = "oer_tools_analysis_riscv_model::symbol_name")]
+    pub name: Vec<u8>,
+    pub definitions: Vec<LibraryFunction>,
+}
+
+/// What the walk found: every origin, and every name it joined whose
+/// functions are several.
+#[derive(Clone, Debug)]
+pub struct Walked {
+    pub origins: Vec<Origin>,
+    pub shared: Vec<SharedName>,
+}
+
 /// Every origin of parameter `parameter` (`a<parameter>`) of `function`.
-pub fn origins(
-    index: &CallIndex,
-    function: &[u8],
-    parameter: u8,
-    c: &mut Work,
-) -> Result<Vec<Origin>> {
+pub fn origins(index: &CallIndex, function: &[u8], parameter: u8, c: &mut Work) -> Result<Walked> {
     let mut walk = Walk {
         index,
         chain: Vec::new(),
         open: Vec::new(),
         origins: Vec::new(),
+        joined: BTreeSet::new(),
     };
     walk.expand(function, parameter, c)?;
-    Ok(walk.origins)
+    let shared = walk
+        .joined
+        .iter()
+        .filter_map(|name| {
+            let definitions = index.definitions.get(*name)?;
+            (definitions.len() > 1).then(|| SharedName {
+                name: name.to_vec(),
+                definitions: definitions.clone(),
+            })
+        })
+        .collect();
+    Ok(Walked {
+        origins: walk.origins,
+        shared,
+    })
 }
 
 struct Walk<'a> {
@@ -151,6 +193,8 @@ struct Walk<'a> {
     /// The (function, parameter) pairs on the chain.
     open: Vec<(&'a [u8], u8)>,
     origins: Vec<Origin>,
+    /// Every name whose callers the walk looked up.
+    joined: BTreeSet<&'a [u8]>,
 }
 
 impl<'a> Walk<'a> {
@@ -172,6 +216,9 @@ impl<'a> Walk<'a> {
             return Ok(());
         }
         let index = self.index;
+        if let Some((name, _)) = index.definitions.get_key_value(function) {
+            self.joined.insert(name.as_slice());
+        }
         let called = index.calls.get_key_value(function);
         let taken = index.taken.get(function);
         if called.is_none() && taken.is_none() {
@@ -258,6 +305,200 @@ impl<'a> Walk<'a> {
         });
         Ok(())
     }
+}
+
+/// A store's address as the analysis holds it: a tree of the function's
+/// expressions down to their leaves.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
+pub enum Term {
+    Constant {
+        value: u32,
+    },
+    ImageAddress {
+        address: u32,
+    },
+    Symbol {
+        #[serde(with = "oer_tools_analysis_riscv_model::symbol_name")]
+        name: Vec<u8>,
+        addend: i64,
+    },
+    Section {
+        section: u32,
+        offset: i64,
+    },
+    /// An address on the function's stack at its entry plus `offset`.
+    EntryStack {
+        offset: i64,
+    },
+    /// The function's own argument `a<index>` at its entry.
+    EntryArgument {
+        index: u8,
+    },
+    /// Another register's value at the function's entry.
+    EntryRegister {
+        register: u8,
+    },
+    /// The result register `register` of the call at `callsite`.
+    CallResult {
+        callsite: u64,
+        register: u8,
+    },
+    /// A word loaded from `address`.
+    Load {
+        address: Box<Term>,
+        width: u8,
+        signed: bool,
+    },
+    Integer {
+        op: IntegerOp,
+        left: Box<Term>,
+        right: Box<Term>,
+    },
+    /// One of a finite set.
+    Alternatives {
+        values: Vec<Term>,
+    },
+    /// No value held.
+    Unknown,
+}
+
+/// A store of the function's own parameter: where it puts it.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Store {
+    pub function: LibraryFunction,
+    pub offset: u64,
+    pub width: u8,
+    pub address: Term,
+}
+
+/// Every store in `function`'s body whose value is its own parameter
+/// `a<parameter>` at entry, with the address it writes.
+pub fn stores(
+    function: &LibraryFunction,
+    facts: &FunctionIndex<'_>,
+    parameter: u8,
+    c: &mut Work,
+) -> Result<Vec<Store>> {
+    let mut found = Vec::new();
+    for record in facts.records() {
+        c.checkpoint(1)?;
+        let FunctionRecord::MemoryAccess {
+            offset,
+            access: MemoryKind::Store,
+            width,
+            address,
+            value: Some(AbstractValue::Expression { id }),
+            ..
+        } = record
+        else {
+            continue;
+        };
+        let stored = facts.expression(*id, c)?.ok_or_else(|| missing(*id))?;
+        if *stored
+            != (Expression::EntryRegister {
+                register: parameter.saturating_add(10),
+            })
+        {
+            continue;
+        }
+        found.push(Store {
+            function: function.clone(),
+            offset: *offset,
+            width: *width,
+            address: term(address, facts, c)?,
+        });
+    }
+    Ok(found)
+}
+
+fn missing(id: u32) -> Error {
+    Error::new(
+        ErrorCode::Integrity,
+        format!("a value names expression {id}, which its function does not hold"),
+    )
+}
+
+fn leaf(value: &ValueAlternative, facts: &FunctionIndex<'_>, c: &mut Work) -> Result<Term> {
+    c.checkpoint(1)?;
+    Ok(match value {
+        ValueAlternative::Constant { value } => Term::Constant { value: *value },
+        ValueAlternative::ImageAddress { address } => Term::ImageAddress { address: *address },
+        ValueAlternative::Section { section, offset } => Term::Section {
+            section: *section,
+            offset: *offset,
+        },
+        ValueAlternative::Symbol { symbol, addend } => Term::Symbol {
+            name: facts
+                .reference(symbol, c)?
+                .map(|target| target.name.clone())
+                .unwrap_or_else(|| format!("symbol{}", symbol.index).into_bytes()),
+            addend: *addend,
+        },
+        ValueAlternative::EntryStack { offset } => Term::EntryStack { offset: *offset },
+    })
+}
+
+/// `value` as a tree. The expressions are a DAG of earlier records, so the
+/// tree is finite; each node is charged.
+fn term(value: &AbstractValue, facts: &FunctionIndex<'_>, c: &mut Work) -> Result<Term> {
+    c.checkpoint(1)?;
+    Ok(match value {
+        AbstractValue::Unknown => Term::Unknown,
+        AbstractValue::Constant { value } => Term::Constant { value: *value },
+        AbstractValue::ImageAddress { address } => Term::ImageAddress { address: *address },
+        AbstractValue::Section { section, offset } => Term::Section {
+            section: *section,
+            offset: *offset,
+        },
+        AbstractValue::Symbol { symbol, addend } => leaf(
+            &ValueAlternative::Symbol {
+                symbol: symbol.clone(),
+                addend: *addend,
+            },
+            facts,
+            c,
+        )?,
+        AbstractValue::EntryStack { offset } => Term::EntryStack { offset: *offset },
+        AbstractValue::Alternatives { values } => Term::Alternatives {
+            values: values
+                .values()
+                .iter()
+                .map(|value| leaf(value, facts, c))
+                .collect::<Result<_>>()?,
+        },
+        AbstractValue::Expression { id } => {
+            match facts.expression(*id, c)?.ok_or_else(|| missing(*id))? {
+                Expression::EntryRegister { register } if (10..18).contains(register) => {
+                    Term::EntryArgument {
+                        index: register - 10,
+                    }
+                }
+                Expression::EntryRegister { register } => Term::EntryRegister {
+                    register: *register,
+                },
+                Expression::CallResult { callsite, register } => Term::CallResult {
+                    callsite: *callsite,
+                    register: *register,
+                },
+                Expression::Load {
+                    address,
+                    width,
+                    signed,
+                } => Term::Load {
+                    address: Box::new(term(address, facts, c)?),
+                    width: *width,
+                    signed: *signed,
+                },
+                Expression::Integer { op, left, right } => Term::Integer {
+                    op: *op,
+                    left: Box::new(term(left, facts, c)?),
+                    right: Box::new(term(right, facts, c)?),
+                },
+            }
+        }
+    })
 }
 
 #[cfg(test)]

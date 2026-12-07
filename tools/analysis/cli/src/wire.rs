@@ -228,8 +228,10 @@ pub struct CallArgumentsDocument {
 }
 
 /// Schema of the `parameter-origins` document
-/// (`{"schema":1,"inputs":[...],"abi":...,"call_summaries":...,"read_only":[...],"symbol":...,"parameter":N,"origins":[...],"blocked":[...],"partial":N,"partial_causes":{...},"gaps":N,"scan":{...}}`).
-pub const PARAMETER_ORIGINS_SCHEMA: u32 = 1;
+/// (`{"schema":2,"inputs":[...],"abi":...,"call_summaries":...,"read_only":[...],"symbol":...,"parameter":N,"origins":[...],"shared":[...],"stores":[...]?,"blocked":[...],"partial":N,"partial_causes":{...},"gaps":N,"scan":{...}}`).
+/// Schema 2: the names the walk joined that several functions define
+/// (`shared`), and the parameter's stores (`stores`, with `--stores`).
+pub const PARAMETER_ORIGINS_SCHEMA: u32 = 2;
 
 /// Every origin of one parameter of one function.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -255,6 +257,13 @@ pub struct ParameterOriginsDocument {
     /// Every origin: a value with its chain of sites, or the site and cause
     /// that stopped a chain.
     pub origins: Vec<oer_tools_analysis_blobray_application::parameter_origins::Origin>,
+    /// Every name the walk joined that more than one function defines: the
+    /// walk took them as one function.
+    pub shared: Vec<oer_tools_analysis_blobray_application::parameter_origins::SharedName>,
+    /// With `--stores`: every store of the parameter in the bodies of the
+    /// functions the symbol names, with its address.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stores: Option<Vec<oer_tools_analysis_blobray_application::parameter_origins::Store>>,
     /// Functions that cannot be analyzed: their calls are unknown, so they
     /// can hold further sites.
     pub blocked: Vec<LibraryFunction>,

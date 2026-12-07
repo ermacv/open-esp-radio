@@ -40,8 +40,9 @@ and each command's `--help`.
 `blobray __command-tree` prints every visible command with its long flags as
 JSON, tracked in [`command-tree.json`](command-tree.json) so documentation
 checks need not build Blobray. `cargo test -p oer-tools-analysis-cli` fails when the
-tracked tree differs from the command line; run it with
-`BLOBRAY_COMMAND_TREE_UPDATE=1` to rewrite the file.
+tracked tree differs from the command line
+(`the_tracked_tree_is_the_command_line_s`); rewrite the file with
+`cargo run -q -p oer-tools-analysis-blobray -- __command-tree > tools/analysis/cli/command-tree.json`.
 
 | Reference | Use it to |
 | --- | --- |

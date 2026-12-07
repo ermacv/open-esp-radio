@@ -200,10 +200,21 @@ A taken address is reported beside the origins found through direct
 calls, since further callers may exist. Functions are joined by name:
 two functions of one name are one function to the walk.
 
+`--stores` also reports where the function's own body stores the
+parameter: each store whose value is `aN` at entry, with its width and
+its address as the analysis holds it, a tree of the function's
+expressions down to their leaves (an argument at entry, a call's result,
+a load, arithmetic, a constant or a symbol). The address is not resolved
+further. With several functions of that name, each one's stores are
+listed. The document names every function name the walk joined that more
+than one function defines (`shared`, each with its definitions): the
+walk took them as one.
+
 The walk charges the operation's work (`--max-work-units`); past the
 limit the command fails, as every analysis does, with no partial
 answer. The JSON document is
-`{"schema":1,"analysis_resources":{...},"inputs":[...],"abi":...,"call_summaries":...,"read_only":[...],"symbol":...,"parameter":N,"origins":[...],"blocked":[...],"partial":N,"partial_causes":{...},"gaps":N,"scan":{...}}`.
+`{"schema":2,"analysis_resources":{...},"inputs":[...],"abi":...,"call_summaries":...,"read_only":[...],"symbol":...,"parameter":N,"origins":[...],"shared":[...],"stores":[...],"blocked":[...],"partial":N,"partial_causes":{...},"gaps":N,"scan":{...}}`,
+`stores` present with `--stores` only.
 `blocked` lists the functions that cannot be analyzed, which can hold
 further sites.
 

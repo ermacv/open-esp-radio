@@ -58,6 +58,15 @@ fn walk(command: &clap::Command, path: Vec<String>, nodes: &mut Vec<serde_json::
 #[cfg(test)]
 mod tests {
     #[test]
+    fn the_tracked_tree_is_the_command_line_s() {
+        assert_eq!(
+            super::json::<crate::door::PathBinding>(),
+            include_str!("../../command-tree.json"),
+            "regenerate cli/command-tree.json with `blobray __command-tree` (README)"
+        );
+    }
+
+    #[test]
     fn result_names_are_repeatable_and_scoped_to_register_accesses() {
         use clap::Parser;
         let cli = crate::door::Cli::<crate::door::PathBinding>::try_parse_from([
