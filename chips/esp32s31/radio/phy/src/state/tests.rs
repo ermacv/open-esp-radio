@@ -65,12 +65,7 @@ fn calibration_tracking_references_are_semantic_and_commit_per_branch() {
             .common_reference_temperature,
         0
     );
-    state.apply_rx_gain_init_outcome(crate::rx::gain::PhyRxGainInitOutcome {
-        dc: None,
-        generated_tables: true,
-        wifi_last_index: 69,
-        shared_last_index: 75,
-    });
+    state.commit_rx_gain_tables();
     let initial = state.calibration_tracking_parameters(None);
     assert_eq!(initial.common_reference_temperature, 20);
     assert_eq!(initial.transmit_reference_temperature, 20);
@@ -85,10 +80,7 @@ fn calibration_tracking_references_are_semantic_and_commit_per_branch() {
         transmit_updated: true,
         dcode: Some(PhyDcodeOutcome { codes: [7; 8] }),
         rx_gain: Some(crate::rx::gain::PhyRxGainInitOutcome {
-            dc: Some(Default::default()),
-            generated_tables: true,
-            wifi_last_index: 69,
-            shared_last_index: 75,
+            dc: crate::rx::gain_calibration::PhyRxGainDcQuality::EMPTY,
         }),
         channel: Some(crate::channel::PhyChipChannelOutcome {
             channel: 11,
@@ -113,25 +105,11 @@ fn calibration_tracking_references_are_semantic_and_commit_per_branch() {
     assert_eq!(committed.transmit_reference_temperature, 50);
 
     assert_eq!(state.wifi.tx.dcode().codes, [7; 8]);
-    assert_eq!(state.wifi.wifi_rx_table_last_index, 69);
-    assert_eq!(state.wifi.shared_rx_table_last_index, 75);
     // The tables are the procedure's caller's to publish, never the
     // outcome's.
     assert_eq!(
         state.rx_gain_tables(),
         crate::rx::gain_calibration::PhyRxGainTables::CLEARED
-    );
-    assert!(
-        state
-            .wifi
-            .calibration
-            .contains(WifiCalibrationStatus::RX_GAIN_DC)
-    );
-    assert!(
-        state
-            .wifi
-            .calibration
-            .contains(WifiCalibrationStatus::RX_GAIN_TABLES)
     );
     assert_eq!(state.current_wifi_channel(), 11);
     assert_eq!(state.common.temperature, 50);
@@ -159,38 +137,8 @@ fn calibration_tracking_references_are_semantic_and_commit_per_branch() {
     assert_eq!(rejected.common_reference_temperature, 50);
     assert_eq!(rejected.transmit_reference_temperature, 50);
     assert_eq!(state.wifi.tx.dcode().codes, [7; 8]);
-
-    state.apply_calibration_tracking_outcome(PhyCalibrationTrackingOutcome {
-        threshold: 30,
-        common_reference_temperature: 70,
-        transmit_reference_temperature: 70,
-
-        common_updated: true,
-        transmit_updated: false,
-        dcode: Some(PhyDcodeOutcome { codes: [9; 8] }),
-        rx_gain: Some(crate::rx::gain::PhyRxGainInitOutcome {
-            dc: None,
-            generated_tables: true,
-            wifi_last_index: 69,
-            shared_last_index: 75,
-        }),
-        channel: Some(crate::channel::PhyChipChannelOutcome {
-            channel: 11,
-            frequency_mhz: 2_462,
-            cbw: 1,
-            init_complete: true,
-            temperature: PhyTemperatureOutcome {
-                temperature: 70,
-                sensor_index: 3,
-                next_dac: 15,
-                found_dac: 15,
-            },
-        }),
-        wifi_tx_dc_pwdet: None,
-    });
-    let rejected_partial_rx = state.calibration_tracking_parameters(None);
-    assert_eq!(rejected_partial_rx.common_reference_temperature, 50);
-    assert_eq!(state.wifi.tx.dcode().codes, [7; 8]);
+    // An RX gain without its DC calibration is not a value: the type holds
+    // what the outcome's partial case once checked.
 }
 
 #[test]
@@ -308,18 +256,7 @@ fn generated_rx_gain_tables_commit_the_latest_temperature_as_common_reference() 
     let mut state = PhyState::default();
     state.common.temperature = 27;
     state.common.references.common = 20;
-    let outcome = crate::rx::gain::PhyRxGainInitOutcome {
-        dc: None,
-        generated_tables: false,
-        wifi_last_index: 69,
-        shared_last_index: 75,
-    };
-    state.apply_rx_gain_init_outcome(outcome);
-    assert_eq!(state.common.references.common, 20);
-    state.apply_rx_gain_init_outcome(crate::rx::gain::PhyRxGainInitOutcome {
-        generated_tables: true,
-        ..outcome
-    });
+    state.commit_rx_gain_tables();
     assert_eq!(state.common.references.common, 27);
 }
 
@@ -365,38 +302,44 @@ fn the_rx_iq_root_carries_tx_iq_s_loopback_coefficient() {
     );
 }
 
+/// The register init's indices are the generated tables' last indices,
+/// capped at the RX table's entry count: constants of the build.
 #[test]
-fn rx_table_preparation_updates_both_semantic_indices() {
-    let mut state = PhyState::default();
+fn the_register_init_takes_the_generated_tables_last_indices() {
     assert_eq!(
-        state.prepare_rx_table_init(),
-        PhyRxTableInitParameters {
-            parameter_121: PHY_RX_TABLE_ENTRY_COUNT,
-        }
-    );
-    assert_eq!(
-        state.register_init_parameters(),
-        PhyRegisterInitParameters {
-            parameter_121: PHY_RX_TABLE_ENTRY_COUNT,
-            parameter_120: PHY_RX_TABLE_ENTRY_COUNT,
+        crate::calibration::baseband::REGISTER_INIT,
+        crate::calibration::baseband::PhyRegisterInitParameters {
+            parameter_121: 71,
+            parameter_120: 75,
         }
     );
 }
 
+/// The saturation check's verdict: any saturated sample is a saturation;
+/// the state keeps the last check's verdict.
 #[test]
-fn rx_saturation_is_one_way() {
+fn the_saturation_verdict_is_the_last_check_s() {
+    use crate::rx::saturation::RxSaturation;
     let mut state = PhyState::default();
-    state.apply_rx_saturation(PhyRxSaturation {
-        saturated_samples: 0,
-    });
-    assert!(!state.rx_gain_dc_parameters().rx_saturation_detected);
-    state.apply_rx_saturation(PhyRxSaturation {
-        saturated_samples: 1,
-    });
-    state.apply_rx_saturation(PhyRxSaturation {
-        saturated_samples: 0,
-    });
-    assert!(state.rx_gain_dc_parameters().rx_saturation_detected);
+    assert_eq!(
+        state.rx_gain_dc_parameters().rx_saturation,
+        RxSaturation::Clear
+    );
+    for (samples, verdict) in [
+        (0, RxSaturation::Clear),
+        (1, RxSaturation::Detected),
+        (8, RxSaturation::Detected),
+        (0, RxSaturation::Clear),
+    ] {
+        state.apply_rx_saturation(PhyRxSaturation {
+            saturated_samples: samples,
+        });
+        assert_eq!(
+            state.rx_gain_dc_parameters().rx_saturation,
+            verdict,
+            "{samples}"
+        );
+    }
 }
 
 #[test]
@@ -524,4 +467,17 @@ fn a_new_state_s_tx_cap_starts_at_the_initial_attenuation_0x50() {
         state.calibration_snapshot().wifi.calibrated_attenuation,
         0x50
     );
+}
+
+/// RX IQ's coefficient is the RX gain memory's Wi-Fi auxiliary word and
+/// the snapshot's.
+#[test]
+fn rx_iq_s_coefficient_reaches_the_rx_gain_and_the_snapshot() {
+    let mut state = PhyState::default();
+    state.apply_rx_iq_outcome(0x037c);
+    assert_eq!(
+        state.rx_gain_init_parameters().memory.wifi_auxiliary,
+        0x037c
+    );
+    assert_eq!(state.calibration_snapshot().wifi.rx_iq_coefficient, 0x037c);
 }

@@ -37,6 +37,30 @@ pub struct PhyRxSaturation {
     pub saturated_samples: u8,
 }
 
+impl PhyRxSaturation {
+    /// The check's verdict: any sample with the indication set is a
+    /// saturation (the vendor's `phy_param[0x1ae]` set to 1).
+    pub const fn verdict(self) -> RxSaturation {
+        if self.saturated_samples == 0 {
+            RxSaturation::Clear
+        } else {
+            RxSaturation::Detected
+        }
+    }
+}
+
+/// Whether the registration's saturation check found the receiver
+/// saturated: the RX DC searches then admit an estimate whatever its
+/// readiness activity. Written by the registration, read by its RX gain
+/// and the tracking's.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RxSaturation {
+    /// No sample found the indication set, or no check has run.
+    Clear,
+    /// At least one sample found it set.
+    Detected,
+}
+
 const SATURATION_SETTLE: oer_portable_settle::SettleLimit =
     match oer_portable_settle::SettleLimit::new(oer_portable_time::Duration::from_micros(
         PHY_RX_SATURATION_DELAY_MICROS as u64,
@@ -63,6 +87,8 @@ struct DebugMode<'a, R: oer_chips_esp32s31_hal::system::owner::SharedPhyContext>
 impl<R: oer_chips_esp32s31_hal::system::owner::SharedPhyContext> crate::scope::Level
     for DebugMode<'_, R>
 {
+    type Fault = crate::fault::PhyFault;
+
     fn set_up(&mut self) -> Result<(), crate::fault::PhyFault> {
         oer_chips_family_radio_phy::pbus::configure_debug_mode(
             &mut oer_chips_esp32s31_hal::radio::phy::pbus::port(self.registers),

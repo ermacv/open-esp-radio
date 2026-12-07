@@ -12,9 +12,9 @@ use crate::analog::rfpll::journal_tests::{AT_ONCE, CountedSpace, Synthesizer};
 use crate::journal_runs::{self as runs, same, settle, vendor_force, work_mode};
 use crate::rx::iq::{
     PhyRxIqCoverOutcome, PhyRxIqCoverRequest, PhyRxIqDataOutcome, PhyRxIqDataRequest,
-    PhyRxIqGainOutcome, PhyRxIqGainParameters, PhyRxIqInitOutcome, PhyRxIqInitParameters,
-    PhyRxIqRfCalibrationRequest, rx_iq_cover, rx_iq_data, rx_iq_gain, rx_iq_init, rx_iq_mismatch,
-    rx_iq_rf_calibration, rx_iq_total_power,
+    PhyRxIqGainOutcome, PhyRxIqGainParameters, PhyRxIqInitParameters, PhyRxIqRfCalibrationRequest,
+    rx_iq_cover, rx_iq_data, rx_iq_gain, rx_iq_init, rx_iq_mismatch, rx_iq_rf_calibration,
+    rx_iq_total_power,
 };
 use crate::{
     RomShortDelay,
@@ -441,13 +441,12 @@ fn vendor_root<A: Answers>(
     work_mode(counter, hardware);
 }
 
-/// The root's parameters, the coefficients `coefficients`.
-fn root_parameters(coefficients: [u16; 4]) -> PhyRxIqInitParameters {
+/// The root's parameters.
+const fn root_parameters() -> PhyRxIqInitParameters {
     PhyRxIqInitParameters {
         capacitance: [0x11, 0x12, 0x13, 0x14, 0x15, 0x16],
         channel_6_dcode: [0x21, 0x1e],
         loopback_tx_iq: LOOPBACK,
-        coefficients,
     }
 }
 
@@ -460,11 +459,11 @@ fn rooted<A: Answers>(
     capacitance: u8,
     search: Search,
     ready: bool,
-) -> (Result<PhyRxIqInitOutcome, PhyFault>, PhyRecord) {
+) -> (Result<u16, PhyFault>, PhyRecord) {
     same(
         make,
         |counter, hardware, record| {
-            rx_iq_init::<RomShortDelay, _, _>(counter, hardware, parameters, record)
+            rx_iq_init::<RomShortDelay, _, _>(counter, hardware, &parameters, record)
         },
         |counter, hardware| vendor_root(counter, hardware, capacitance, search, ready),
     )
@@ -954,34 +953,26 @@ fn the_gain_search_carries_its_dc_offset_into_its_second_pass() {
 /// capacitance's third byte with its two top bits; the root's status, the
 /// receive path, the loopback, the correction mode around the search;
 /// then the loopback off, the transmit path's five forces, PBUS's work
-/// mode. The four coefficients, the first the search's, are converted:
-/// bits 8 to 13 down to 7 to 12 over the low seven.
+/// mode. The search's coefficient 0x06fc is converted: bits 8 to 13 down
+/// to 7 to 12 over the low seven.
 #[test]
-fn the_root_nests_its_levels_and_converts_its_coefficients() {
+fn the_root_nests_its_levels_and_converts_its_coefficient() {
     let (result, record) = rooted(
         || models(estimating(0x0080_0000, Signal::Constant(A))),
-        root_parameters([0, 0xffff, 0x0080, 0x007f]),
+        root_parameters(),
         0xd3,
         ONE_PASS,
         true,
     );
-    let outcome = result.expect("the root ends");
+    assert_eq!(result, Ok(0x037c));
     assert_eq!(record, PhyRecord::Clean);
-    assert_eq!(
-        (
-            outcome.coefficients,
-            outcome.current_channel,
-            outcome.gain.coefficient
-        ),
-        ([0x037c, 0x1fff, 0, 0x7f], 6, 0x06fc)
-    );
 }
 
 /// The RX root's TX capacitance byte carries its two top bits set,
 /// whatever the parameter's third byte holds there.
 #[test]
 fn the_root_s_capacitance_byte_sets_its_two_top_bits() {
-    let mut parameters = root_parameters([0; 4]);
+    let mut parameters = root_parameters();
     parameters.capacitance[2] = 0x93;
     let (result, _) = rooted(
         || models(estimating(0x0080_0000, Signal::Constant(A))),
@@ -1011,7 +1002,7 @@ fn every_fault_of_the_root_takes_its_levels_down() {
     // The clean run's commands; the frequency's analog commands alone.
     let mut log = oer_tools_test_journal::JournalLog::marked(clean());
     let (result, _) = runs::marked(&mut log, |counter, hardware, record| {
-        rx_iq_init::<RomShortDelay, _, _>(counter, hardware, root_parameters([0; 4]), record)
+        rx_iq_init::<RomShortDelay, _, _>(counter, hardware, &root_parameters(), record)
     });
     assert!(result.is_ok());
     let (forces, commands) = (
@@ -1042,7 +1033,7 @@ fn every_fault_of_the_root_takes_its_levels_down() {
                 devices.fe.pbus = Pbus::new(PbusScript::StuckFrom(stuck));
                 devices
             },
-            root_parameters([0; 4]),
+            root_parameters(),
             0xd3,
             ONE_PASS,
             true,
@@ -1064,7 +1055,7 @@ fn every_fault_of_the_root_takes_its_levels_down() {
                 );
                 devices
             },
-            root_parameters([0; 4]),
+            root_parameters(),
             0xd3,
             ONE_PASS,
             true,
@@ -1086,7 +1077,7 @@ fn every_fault_of_the_root_takes_its_levels_down() {
                 ..script
             })
         },
-        root_parameters([0; 4]),
+        root_parameters(),
         0xd3,
         ONE_PASS,
         false,
@@ -1112,7 +1103,7 @@ fn every_fault_of_the_root_takes_its_levels_down() {
             );
             devices
         },
-        root_parameters([0; 4]),
+        root_parameters(),
         0xd3,
         ONE_PASS,
         true,
@@ -1136,7 +1127,7 @@ fn every_fault_of_the_root_takes_its_levels_down() {
                 devices.fe.pbus = Pbus::new(pbus);
                 devices
             },
-            root_parameters([0; 4]),
+            root_parameters(),
             0xd3,
             ONE_PASS,
             true,
@@ -1302,7 +1293,7 @@ mod bounds {
         );
         assert!(micros <= RX_IQ_GAIN_BOUND.as_micros(), "{micros}");
         let (result, micros) = spun(slow(), |counter, registers, record| {
-            rx_iq_init::<RomShortDelay, _, _>(counter, registers, root_parameters([0; 4]), record)
+            rx_iq_init::<RomShortDelay, _, _>(counter, registers, &root_parameters(), record)
         });
         assert!(result.is_ok(), "{result:?}");
         assert!(micros <= RX_IQ_INIT_BOUND.as_micros(), "{micros}");

@@ -18,10 +18,7 @@ const PARAMETERS: PhyCalibrationTrackingParameters = PhyCalibrationTrackingParam
 
 const RX_GAIN_OUTCOME: crate::rx::gain::PhyRxGainInitOutcome =
     crate::rx::gain::PhyRxGainInitOutcome {
-        dc: Some(crate::rx::gain_calibration::PhyRxGainDcQuality::EMPTY),
-        generated_tables: true,
-        wifi_last_index: 69,
-        shared_last_index: 75,
+        dc: crate::rx::gain_calibration::PhyRxGainDcQuality::EMPTY,
     };
 
 const fn channel_outcome(
@@ -626,20 +623,18 @@ fn rx_gain_parent_proof_forces_dc_and_tables_through_complete_hardware_graph() {
         transition.advance(completion(action)).unwrap();
     }
 
-    let child = transition
-        .begin_rx_gain_recalibration(crate::rx::gain::PhyRxGainInitParameters {
-            dc_calibrated: true,
-            tables_initialized: true,
-            dc: crate::rx::gain_calibration::PhyRxGainDcParameters {
-                rx_saturation_detected: false,
-            },
-            memory: crate::calibration::baseband::PhyRxGainMemoryParameters { wifi_auxiliary: 0 },
-        })
-        .unwrap();
-    // The recalibration runs the whole graph: the DC calibration and the
-    // tables' publication, whatever the state says was done.
-    assert!(!child.parameters.dc_calibrated);
-    assert!(!child.parameters.tables_initialized);
+    let parameters = crate::rx::gain::PhyRxGainInitParameters {
+        dc: crate::rx::gain_calibration::PhyRxGainDcParameters {
+            rx_saturation: crate::rx::saturation::RxSaturation::Detected,
+        },
+        memory: crate::calibration::baseband::PhyRxGainMemoryParameters {
+            wifi_auxiliary: 0x37c,
+        },
+    };
+    let child = transition.begin_rx_gain_recalibration(parameters).unwrap();
+    // The recalibration takes the state's saturation and RX IQ's
+    // coefficient as they are; the procedure always runs whole.
+    assert_eq!(child.parameters, parameters);
 }
 
 #[test]

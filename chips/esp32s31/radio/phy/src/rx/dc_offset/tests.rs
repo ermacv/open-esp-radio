@@ -13,7 +13,7 @@ fn compensation_matches_reachable_rom_branches() {
 const MINIMUM_REQUEST: PhyRxDcMinimumRequest = PhyRxDcMinimumRequest {
     control: 0x0fa0,
     mode: 0,
-    rx_saturation_detected: false,
+    rx_saturation: crate::rx::saturation::RxSaturation::Clear,
     previous: PhyDcIqEstimate {
         i: 0,
         q: 0,
@@ -125,7 +125,7 @@ fn a_clean_attempt_after_activity_is_admitted_and_saturation_can_admit_activity(
     );
     assert_eq!(outcome.readiness_activity_edges, 1);
     let request = PhyRxDcMinimumRequest {
-        rx_saturation_detected: true,
+        rx_saturation: crate::rx::saturation::RxSaturation::Detected,
         ..MINIMUM_REQUEST
     };
     let mut policy = PhyRxDcMinimumPolicyState::new(request.previous);

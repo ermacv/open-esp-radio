@@ -360,13 +360,11 @@ fn calibration_readings(readings: &mut Readings, snapshot: &PhyCalibrationSnapsh
     let wifi = &snapshot.wifi;
     words(
         readings,
-        Item::WifiCalibratedFlags,
-        [
-            wifi.rx_gain_dc_calibrated,
-            wifi.rx_gain_tables_initialized,
-            wifi.rx_saturation_detected,
-        ]
-        .map(u32::from),
+        Item::WifiRxSaturation,
+        [u32::from(matches!(
+            wifi.rx_saturation,
+            oer_chips_esp32s31_radio_phy::RxSaturation::Detected
+        ))],
     );
     words(
         readings,
@@ -415,8 +413,8 @@ fn calibration_readings(readings: &mut Readings, snapshot: &PhyCalibrationSnapsh
     );
     words(
         readings,
-        Item::WifiRxIqCoefficients,
-        wifi.rx_iq_coefficients.map(u32::from),
+        Item::WifiRxIqCoefficient,
+        [u32::from(wifi.rx_iq_coefficient)],
     );
     words(
         readings,
@@ -432,16 +430,6 @@ fn calibration_readings(readings: &mut Readings, snapshot: &PhyCalibrationSnapsh
         readings,
         Item::WifiCalibrationChannel,
         [u32::from(wifi.calibration_channel)],
-    );
-    words(
-        readings,
-        Item::WifiRxTableLastIndex,
-        [u32::from(wifi.wifi_rx_table_last_index)],
-    );
-    words(
-        readings,
-        Item::WifiSharedRxTableLastIndex,
-        [u32::from(wifi.shared_rx_table_last_index)],
     );
     words(
         readings,

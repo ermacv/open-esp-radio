@@ -350,7 +350,8 @@ pub enum Item {
     CalibrationI2cFrequencyParameter,
     CalibrationXtalDuty,
     /// The PHY's Wi-Fi calibration results (`PhyWifiCalibration`).
-    WifiCalibratedFlags,
+    /// The registration's saturation verdict: 1 when detected.
+    WifiRxSaturation,
     WifiTxDco,
     WifiTxReferenceCodes,
     WifiTxCapacitance,
@@ -360,12 +361,10 @@ pub enum Item {
     WifiCalibratedAttenuation,
     WifiTxIqConfig,
     WifiTxIqCoefficient,
-    WifiRxIqCoefficients,
+    WifiRxIqCoefficient,
     WifiExternalDcode,
     WifiCalibrationTemperature,
     WifiCalibrationChannel,
-    WifiRxTableLastIndex,
-    WifiSharedRxTableLastIndex,
     WifiIndexDc,
     WifiFineDc,
     WifiSharedIndexDc,

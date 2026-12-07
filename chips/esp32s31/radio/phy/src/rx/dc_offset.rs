@@ -39,7 +39,7 @@ pub struct PhyRxDcMinimumRequest {
     pub control: u16,
     pub mode: u8,
     /// Rust-owned replacement for `phy_param[0x1ae] == 1`.
-    pub rx_saturation_detected: bool,
+    pub rx_saturation: crate::rx::saturation::RxSaturation,
     /// Estimate the caller's output slot holds before the search. ROM
     /// `phy_rxdc_est_min` writes that slot only for an admitted estimate, so a
     /// search that admits none returns these I/Q values with the exhausted
@@ -93,7 +93,11 @@ impl PhyRxDcMinimumPolicyState {
         // `phy_iq_est_enable` clears `phy_param[0x1ac]` before every child
         // estimate, so admission considers this attempt's activity only.
         if outcome.estimate.power < self.minimum_power
-            && (outcome.readiness_activity_edges == 0 || request.rx_saturation_detected)
+            && (outcome.readiness_activity_edges == 0
+                || matches!(
+                    request.rx_saturation,
+                    crate::rx::saturation::RxSaturation::Detected
+                ))
         {
             self.best = outcome.estimate;
             self.minimum_power = outcome.estimate.power;
@@ -228,6 +232,8 @@ impl<'a, R: oer_chips_esp32s31_hal::system::owner::SharedPhyAccess> ControlClear
 impl<R: oer_chips_esp32s31_hal::system::owner::SharedPhyAccess> crate::scope::Level
     for ControlCleared<'_, R>
 {
+    type Fault = crate::fault::PhyFault;
+
     fn set_up(&mut self) -> Result<(), crate::fault::PhyFault> {
         oer_chips_esp32s31_hal::radio::phy::rx_dco::clear_control(self.registers);
         Ok(())

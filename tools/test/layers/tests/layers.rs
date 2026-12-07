@@ -6882,7 +6882,7 @@ const ERROR_STATES: &[(&str, usize, &str)] = &[
     ),
     (
         "chips/esp32s31/radio/phy/src/calibration/baseband.rs",
-        2,
+        1,
         BY_PHY_PROGRAMS,
     ),
     (
@@ -6964,11 +6964,6 @@ const ERROR_STATES: &[(&str, usize, &str)] = &[
 /// `…Selection` with a failure among its variants), by file with their
 /// count of failure variants. The list only shrinks.
 const STATUS_FAILURES: &[(&str, usize, &str)] = &[
-    (
-        "chips/esp32s31/radio/phy/src/calibration/baseband.rs",
-        2,
-        BY_PHY_PROGRAMS,
-    ),
     (
         "chips/esp32s31/radio/phy/src/calibration/bluetooth.rs",
         3,

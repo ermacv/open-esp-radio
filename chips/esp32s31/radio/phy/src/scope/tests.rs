@@ -25,6 +25,8 @@ struct Journaled<'a> {
 }
 
 impl Level for Journaled<'_> {
+    type Fault = crate::fault::PhyFault;
+
     fn set_up(&mut self) -> Result<(), PhyFault> {
         self.steps.push(Step::Up(self.name, 1));
         if self.set_up_fails {
@@ -156,4 +158,128 @@ fn an_inner_take_down_s_fault_is_the_outer_body_s_and_holds_over_the_outer_one()
     // take-down's fault comes after it.
     assert_eq!(answer, Err(PhyFault::Pbus));
     assert_eq!(steps.last(), Some(&Step::Down('o', 2)));
+}
+
+/// Poll `future` to its end; none of these futures waits.
+fn ready<F: core::future::Future>(future: F) -> F::Output {
+    let mut future = core::pin::pin!(future);
+    let mut context = core::task::Context::from_waker(core::task::Waker::noop());
+    match future.as_mut().poll(&mut context) {
+        core::task::Poll::Ready(output) => output,
+        core::task::Poll::Pending => panic!("a test's body does not wait"),
+    }
+}
+
+/// A future that waits once: pending at its first poll, ready after.
+struct Once(bool);
+
+impl core::future::Future for Once {
+    type Output = ();
+
+    fn poll(
+        mut self: core::pin::Pin<&mut Self>,
+        _: &mut core::task::Context<'_>,
+    ) -> core::task::Poll<()> {
+        if self.0 {
+            core::task::Poll::Ready(())
+        } else {
+            self.0 = true;
+            core::task::Poll::Pending
+        }
+    }
+}
+
+#[test]
+fn the_waiting_scope_answers_and_takes_down_as_the_plain_one() {
+    use super::within_waiting;
+    for (set_up, body, take_down) in [
+        (true, true, true),
+        (true, true, false),
+        (true, false, false),
+        (true, false, true),
+        (false, true, false),
+        (false, true, true),
+    ] {
+        let mut steps = Vec::new();
+        let answer = ready(within_waiting(
+            level('a', &mut steps, set_up, take_down),
+            async |level: &mut Journaled<'_>| {
+                level.steps.push(Step::Body);
+                if body {
+                    Ok(7)
+                } else {
+                    Err(PhyFault::EstimatorReady)
+                }
+            },
+        ));
+        assert_eq!(
+            (answer, steps),
+            run(set_up, body, take_down),
+            "{set_up} {body} {take_down}"
+        );
+    }
+}
+
+#[test]
+fn nested_waiting_scopes_are_taken_down_in_the_reverse_of_their_set_up() {
+    use super::within_waiting;
+    let mut steps = Vec::new();
+    let answer = ready(within_waiting(
+        level('o', &mut steps, true, true),
+        async |outer: &mut Journaled<'_>| {
+            within_waiting(
+                level('i', outer.steps, true, true),
+                async |inner: &mut Journaled<'_>| {
+                    inner.steps.push(Step::Body);
+                    Err::<(), _>(PhyFault::EstimatorReady)
+                },
+            )
+            .await
+        },
+    ));
+    assert_eq!(answer, Err(PhyFault::EstimatorReady));
+    assert_eq!(
+        steps,
+        vec![
+            Step::Up('o', 1),
+            Step::Up('o', 2),
+            Step::Up('i', 1),
+            Step::Up('i', 2),
+            Step::Body,
+            Step::Down('i', 1),
+            Step::Down('i', 2),
+            Step::Down('o', 1),
+            Step::Down('o', 2),
+        ]
+    );
+}
+
+/// A future let go while its body waits takes its level down once, as
+/// the body's end would.
+#[test]
+fn a_waiting_scope_let_go_in_its_wait_is_taken_down_once() {
+    use super::within_waiting;
+    let mut steps = Vec::new();
+    {
+        let mut future = core::pin::pin!(within_waiting(
+            level('a', &mut steps, true, true),
+            async |level: &mut Journaled<'_>| {
+                level.steps.push(Step::Body);
+                Once(false).await;
+                Ok::<(), PhyFault>(())
+            },
+        ));
+        let mut context = core::task::Context::from_waker(core::task::Waker::noop());
+        assert!(future.as_mut().poll(&mut context).is_pending());
+    }
+    assert_eq!(
+        steps,
+        vec![
+            Step::Up('a', 1),
+            Step::Up('a', 2),
+            Step::Body,
+            Step::Down('a', 1),
+            Step::Down('a', 2),
+        ]
+    );
 }

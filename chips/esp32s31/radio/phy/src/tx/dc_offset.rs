@@ -319,6 +319,8 @@ impl<
     R: oer_chips_esp32s31_hal::system::owner::SharedPhyContext,
 > crate::scope::Level for Entered<'_, D, K, R>
 {
+    type Fault = crate::fault::PhyFault;
+
     fn set_up(&mut self) -> Result<(), crate::fault::PhyFault> {
         oer_chips_family_radio_phy::pbus::configure_debug_mode(
             &mut oer_chips_esp32s31_hal::radio::phy::pbus::port(self.registers),
@@ -379,6 +381,8 @@ impl<
     R: oer_chips_esp32s31_hal::system::owner::SharedPhyContext,
 > crate::scope::Level for Exiting<'_, K, R>
 {
+    type Fault = crate::fault::PhyFault;
+
     fn set_up(&mut self) -> Result<(), crate::fault::PhyFault> {
         Ok(())
     }
@@ -422,6 +426,8 @@ impl<
     R: oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,
 > crate::scope::Level for Tone<'_, D, K, R>
 {
+    type Fault = crate::fault::PhyFault;
+
     fn set_up(&mut self) -> Result<(), crate::fault::PhyFault> {
         // Rev0 ROM `phy_txdc_cal+0x56` calls the original
         // `phy_start_tx_tone_step`, not the archive `_new` replacement. The

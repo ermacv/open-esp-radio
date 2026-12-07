@@ -367,6 +367,8 @@ impl<
     R: oer_chips_esp32s31_hal::system::owner::SharedPhyContext,
 > crate::scope::Level for PbusDebug<'_, D, K, R>
 {
+    type Fault = crate::fault::PhyFault;
+
     fn set_up(&mut self) -> Result<(), PhyFault> {
         enter_debug(
             self.counter,
@@ -419,6 +421,8 @@ impl<
     R: oer_chips_esp32s31_hal::system::owner::SharedPhyContext,
 > crate::scope::Level for CalibrationPath<'_, K, R>
 {
+    type Fault = crate::fault::PhyFault;
+
     fn set_up(&mut self) -> Result<(), PhyFault> {
         calibration_path_on(self.registers);
         Ok(())
@@ -469,6 +473,8 @@ impl<
     R: oer_chips_esp32s31_hal::system::owner::SharedPhyContext,
 > crate::scope::Level for TxCalibration<'_, D, K, R>
 {
+    type Fault = crate::fault::PhyFault;
+
     fn set_up(&mut self) -> Result<(), PhyFault> {
         enter_tx_calibration(
             self.counter,

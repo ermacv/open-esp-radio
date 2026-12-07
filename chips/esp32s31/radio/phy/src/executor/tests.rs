@@ -28,25 +28,12 @@ struct StopAfterFirstMmio {
 impl PhyRegisterPort for StopAfterFirstMmio {
     type Error = u8;
 
-    fn rx_gain(
-        &mut self,
-        _parameters: crate::rx::gain::PhyRxGainInitParameters,
-        _tables: &mut crate::rx::gain_calibration::PhyRxGainTables,
-        _record: &mut crate::record::PhyRecord,
-    ) -> Result<crate::rx::gain::PhyRxGainInitOutcome, crate::fault::PhyFault> {
-        // The run stops at its first MMIO edge, before the RX gain.
-        Err(crate::fault::PhyFault::Pbus)
-    }
-
-    fn tx_chain(
-        &mut self,
-        _results: &mut crate::tx::chain::TxResults,
-        _record: &mut crate::record::PhyRecord,
-    ) -> Result<
-        Result<crate::tx::chain::TxChainDone, crate::calibration::baseband::PhyBbInitFailure>,
-        Self::Error,
-    > {
-        // The run stops at its first MMIO edge, before the chain.
+    async fn baseband<'a>(
+        &'a mut self,
+        _state: &'a mut crate::PhyState,
+        _channel_or_frequency: u16,
+    ) -> Result<Result<(), crate::calibration::baseband::PhyBbInitFailure>, u8> {
+        // The run stops at its first MMIO edge, before the baseband.
         Err(0xfe)
     }
 

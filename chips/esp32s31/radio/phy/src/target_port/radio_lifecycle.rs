@@ -184,7 +184,7 @@ pub(super) async fn execute_rf_wake_with_hal<D: PhyShortDelay>(
     let frequency_index = crate::analog::frequency::phy_frequency_channel_index(channel);
     let frequency_mhz = crate::channel::channel_to_frequency(channel);
     let tx_cap = crate::channel::retained_tx_cap_value(channel, channel_parameters.tx_capacitance);
-    let register_parameters = state.register_init_parameters();
+    let register_parameters = crate::calibration::baseband::REGISTER_INIT;
     let mut transition = crate::lifecycle::PhyRfWakeTransition::new();
 
     for _ in 0..RF_OPERATION_LIMIT {

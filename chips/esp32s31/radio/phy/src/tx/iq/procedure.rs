@@ -398,6 +398,8 @@ impl<R> Correction<'_, R> {
 }
 
 impl<R: SharedPhyAccess> Level for Correction<'_, R> {
+    type Fault = crate::fault::PhyFault;
+
     fn set_up(&mut self) -> Result<(), PhyFault> {
         crate::hardware::configure_phy_txiq_correction(self.registers, true);
         Ok(())
@@ -461,6 +463,8 @@ impl<'a, R: SharedPhyAccess> ToneWordLevel<'a, R> {
 }
 
 impl<R: SharedPhyAccess> Level for ToneWordLevel<'_, R> {
+    type Fault = crate::fault::PhyFault;
+
     fn set_up(&mut self) -> Result<(), PhyFault> {
         Ok(())
     }
@@ -508,6 +512,8 @@ impl<'a, D, K: ?Sized, R: SharedPhyAccess> LoopbackForm<'a, D, K, R> {
 impl<D: PhyShortDelay, K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext> Level
     for LoopbackForm<'_, D, K, R>
 {
+    type Fault = crate::fault::PhyFault;
+
     fn set_up(&mut self) -> Result<(), PhyFault> {
         oer_chips_family_radio_phy::pbus::configure_debug_mode(
             &mut oer_chips_esp32s31_hal::radio::phy::pbus::port(self.registers),

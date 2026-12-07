@@ -16,7 +16,7 @@ fn radio_final_iteration_publishes_the_codes_actually_forced_and_baseband_exhaus
             control: 0x800,
             initial: [0x100; 2],
             gain_index: 3,
-            rx_saturation_detected: false,
+            rx_saturation: crate::rx::saturation::RxSaturation::Clear,
         };
         let mut policy = PhyRxDcCalibrationPolicyState::new(request.initial);
         let iterations = if stage == PhyRxDcCalibrationStage::Radio {

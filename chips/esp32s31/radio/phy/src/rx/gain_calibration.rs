@@ -27,7 +27,7 @@ pub struct PhyRxDcCalibrationRequest {
     pub control: u16,
     pub initial: [u16; 2],
     pub gain_index: u8,
-    pub rx_saturation_detected: bool,
+    pub rx_saturation: crate::rx::saturation::RxSaturation,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -241,7 +241,7 @@ pub enum PhyRxGainDcBank {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyRxGainDcParameters {
-    pub rx_saturation_detected: bool,
+    pub rx_saturation: crate::rx::saturation::RxSaturation,
 }
 
 /// The RX gain calibration's three DC tables, 96 bytes: what the
