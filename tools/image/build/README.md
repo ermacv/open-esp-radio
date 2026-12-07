@@ -59,11 +59,14 @@ standard and are not passed.
   features, once for each crate it compiles; the warning stops nothing.
 - Zcmt's `cm.jt` and `cm.jalt` come from no compiler: they are a linker
   relaxation that no linker of ours performs, and a program that holds
-  them must set the CSR `jvt` before the first. An image that holds one is
-  refused by its own analysis, by name, so a toolchain that begins to make
-  them stops the build instead of running without `jvt` set up. Using
-  Zcmt (`jvt`'s set-up and take-down, the table read by the analysis, the
-  call graph's rule for it) is not supported.
+  them must set the CSR `jvt` before the first. The decoder names their
+  encoding (`Undecoded::TableJump`, in a set with Zcmt) and decodes it into
+  no instruction; the [stack analysis](../stack/README.md)'s sweep refuses
+  an image that holds one in a function's code, with the instruction and
+  its address, so a toolchain that begins to make them stops the build
+  instead of running without `jvt` set up. Using Zcmt (`jvt`'s set-up and
+  take-down, the table read by the analysis, the call graph's rule for it)
+  is not supported; the instruction is decoded when it is.
 
 ## Contract
 

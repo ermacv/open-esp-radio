@@ -193,6 +193,8 @@ pub(crate) enum Classified {
     /// The instruction and the extensions its encoding needs beside the
     /// base and, for a 16-bit encoding, C.
     Found(Instruction, Extensions),
+    /// A Zcmt table jump: named, not decoded.
+    TableJump(TableJump),
     /// Inside a space this module owns but not a supported encoding.
     Reserved,
     /// Not an extension encoding; the base decoder applies.
@@ -466,10 +468,41 @@ fn compressed(half: u16) -> Classified {
                     first: saved_prime::<7>(word),
                     second: saved_prime::<2>(word),
                 }),
+                (_, 0b101000, _) => Classified::TableJump(TableJump {
+                    index: field::<2, 8>(word),
+                }),
                 _ => Classified::Reserved,
             }
         }
         _ => Classified::Base,
+    }
+}
+
+/// A Zcmt table jump: `cm.jt` or `cm.jalt`, a jump or a call through the
+/// table whose base the CSR `jvt` holds. This crate names it and decodes
+/// it into no instruction.
+///
+/// SOURCE: The RISC-V Instruction Set Manual, Volume I: Unprivileged ISA
+/// (version 20250508), "Zcmt" (`cm.jt`, `cm.jalt`): one 16-bit encoding in
+/// quadrant 2 with `funct3` 101 and bits 12:10 000, the table's index in
+/// bits 9:2; an index below 32 is `cm.jt`, from 32 `cm.jalt`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct TableJump {
+    pub index: u8,
+}
+
+impl TableJump {
+    /// Whether it links `ra`: `cm.jalt`.
+    pub const fn links(self) -> bool {
+        self.index >= 32
+    }
+}
+
+/// The table jump `bytes` encode, if they encode one.
+pub(crate) fn table_jump(bytes: &[u8], length: crate::Length) -> Option<TableJump> {
+    match classify(bytes, length) {
+        Classified::TableJump(jump) => Some(jump),
+        Classified::Found(..) | Classified::Reserved | Classified::Base => None,
     }
 }
 

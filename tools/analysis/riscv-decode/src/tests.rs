@@ -549,3 +549,39 @@ fn a_register_is_one_of_32_made_from_its_field() {
     assert_eq!(Reg::prime::<2>(0).number(), 8);
     assert_eq!(FReg::prime::<7>(0b111 << 7).number(), 15);
 }
+
+#[test]
+fn a_table_jump_is_named_only_in_a_set_with_zcmt() {
+    // `cm.jt 0`, `cm.jalt 32` and `cm.jalt 255`.
+    let jumps = [
+        (0xa002_u16, 0, false),
+        (0xa082, 32, true),
+        (0xa3fe, 255, true),
+    ];
+    let zcmt = Extensions::ALL.union(Extensions::ZCMT);
+    for (half, index, links) in jumps {
+        let bytes = half.to_le_bytes();
+        let refusal = decode(&bytes, zcmt).unwrap_err();
+        assert_eq!(
+            refusal,
+            Undecoded::TableJump(TableJump { index }),
+            "{half:#06x}"
+        );
+        assert_eq!(refusal.length(), Some(Length::Bits16));
+        if let Undecoded::TableJump(jump) = refusal {
+            assert_eq!(jump.links(), links);
+        }
+        // Without Zcmt, or without C, the bits are what they were.
+        for set in [Extensions::ALL, Extensions::ZCMT, Extensions::NONE] {
+            assert_eq!(
+                decode(&bytes, set),
+                Err(Undecoded::Outside {
+                    length: Length::Bits16
+                }),
+                "{half:#06x} in {set:?}"
+            );
+        }
+    }
+    // Zcmp's forms beside it decode as before: `cm.push {ra}, -16`.
+    assert!(decode(&0xb842_u16.to_le_bytes(), zcmt).is_ok());
+}
