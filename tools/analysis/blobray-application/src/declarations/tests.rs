@@ -88,9 +88,19 @@ fn a_store_of_another_known_value_or_part_of_the_word_refuses_it_naming_the_stor
         )
         .unwrap(),
     };
+    // One alternative another known value, the other one the analysis does
+    // not know: it may write the other value.
+    let partly = AbstractValue::Alternatives {
+        values: oer_tools_analysis_riscv_model::ValueAlternatives::new(vec![
+            oer_tools_analysis_riscv_model::ValueAlternative::Constant { value: 8 },
+            oer_tools_analysis_riscv_model::ValueAlternative::EntryStack { offset: -8 },
+        ])
+        .unwrap(),
+    };
     for records in [
         vec![store(0x14, 4, 0x100, Some(8))],
         vec![store_of(0x14, 0x100, alternatives(&[7, 8]))],
+        vec![store_of(0x14, 0x100, partly)],
         vec![store(0x14, 1, 0x102, Some(7))],
         vec![store(0x14, 1, 0x102, None)],
     ] {
