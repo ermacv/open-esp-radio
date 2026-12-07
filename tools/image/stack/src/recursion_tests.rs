@@ -115,6 +115,67 @@ fn every_unfolded_frame_keeps_its_nonrecursive_callees() {
     assert_eq!(analysis.bound(TEXT).unwrap().bytes, Some(160));
 }
 
+/// `byte_phase` with its self-call at `TEXT + 28`, and its child call at
+/// `TEXT + 32` when `child`, replaced by `self_call(site, target)` and
+/// `child_call(site, target)`, and `leaf` (96 bytes) after it when `child`.
+fn byte_phase_with(
+    tag: i32,
+    child: bool,
+    self_call: impl Fn(u32, u32) -> u32,
+    child_call: impl Fn(u32, u32) -> u32,
+) -> Vec<u8> {
+    let mut symbol = byte_phase(tag, child);
+    symbol.words[7] = self_call(TEXT + 28, TEXT);
+    if !child {
+        return executable(&[symbol]);
+    }
+    symbol.words[8] = child_call(TEXT + 32, TEXT + 48);
+    executable(&[symbol, leaf(Some(96))])
+}
+
+/// `jal zero, target` at `site`.
+fn jump(site: u32, target: u32) -> u32 {
+    call(site, target) - (1 << 7)
+}
+
+#[test]
+fn a_compressed_self_call_or_child_call_gives_the_jal_s_answer() {
+    let c_jal = |site, target| compressed_jump(C_JAL, site, target);
+    for (tag, child, expected) in [
+        (1, false, (true, Some(64))),
+        (1, true, (true, Some(160))),
+        (0, false, (false, None)),
+        (0, true, (false, None)),
+    ] {
+        assert_eq!(
+            answer(&byte_phase_with(tag, child, c_jal, c_jal)),
+            expected,
+            "tag {tag}, child {child}",
+        );
+        assert_eq!(
+            answer(&byte_phase_with(tag, child, call, call)),
+            expected,
+            "tag {tag}, child {child}",
+        );
+    }
+}
+
+#[test]
+fn a_compressed_tail_gives_the_jal_zero_s_answer() {
+    // The child call becomes a tail to `leaf`.
+    let c_jal = |site, target| compressed_jump(C_JAL, site, target);
+    let c_j = |site, target| compressed_jump(C_J, site, target);
+    for tag in [0, 1] {
+        let compressed = answer(&byte_phase_with(tag, true, c_jal, c_j));
+        assert_eq!(
+            compressed,
+            answer(&byte_phase_with(tag, true, call, jump)),
+            "tag {tag}"
+        );
+        assert_eq!(compressed.0, tag == 1, "tag {tag}");
+    }
+}
+
 #[test]
 fn a_proven_direct_recursion_does_not_hide_another_cycle() {
     let helper_at = TEXT + 48;

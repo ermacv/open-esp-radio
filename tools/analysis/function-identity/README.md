@@ -28,7 +28,8 @@ carries:
   obfuscated callees were renamed keeps its `code` fingerprint;
 - `tokens`: one per instruction (RISC-V length encoding), compared by
   `similarity_ppm` (longest common subsequence) and `shingles`;
-- `calls`: the named targets of its `call` and `jal` relocations.
+- `calls`: the named targets of its `call`, `jal`, `c.jal` and `c.j`
+  relocations.
 
 A test pins one function's fingerprint and `oer-tools-analysis-elf` pins the
 relocation table: changing either changes the fingerprints registered by
