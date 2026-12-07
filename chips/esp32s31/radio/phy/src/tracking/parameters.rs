@@ -171,6 +171,17 @@ pub struct PhyParamTrackingCalibrationCompletion {
     transmit_updated: bool,
 }
 
+impl PhyParamTrackingCalibrationCompletion {
+    /// The calibration tracking's program's answer: the branches that ran
+    /// to their end.
+    pub(crate) const fn new(progress: CalibrationProgress) -> Self {
+        Self {
+            common_updated: progress.common,
+            transmit_updated: progress.transmit,
+        }
+    }
+}
+
 /// Committed calibration branches, not merely invocation of their wrapper.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct CalibrationProgress {
@@ -343,13 +354,17 @@ impl PhyParamTrackingTransition {
         PhyParamTrackingRfpllTransition::lower(self.action(), self.policy, state)
     }
 
-    /// Lower only the selected calibration action and retain its two live
-    /// semantic temperature references until terminal commit.
-    pub fn begin_calibration_tracking<'state>(
+    /// The selected calibration action's threshold override, for the
+    /// calibration tracking's program.
+    pub(crate) const fn calibration_tracking_threshold(
         &self,
-        state: &'state mut crate::state::PhyState,
-    ) -> Result<PhyParamTrackingCalibrationTransition<'state>, PhyParamTrackingChildError> {
-        PhyParamTrackingCalibrationTransition::lower(self.action(), self.policy, state)
+    ) -> Result<Option<u8>, PhyParamTrackingChildError> {
+        match self.action() {
+            PhyParamTrackingAction::CalibrationTrack { .. } => {
+                Ok(self.policy.calibration_tracking_threshold)
+            }
+            _ => Err(PhyParamTrackingChildError::UnsupportedAction),
+        }
     }
 
     /// Lower only the currently selected TX-power child, using the immutable
@@ -458,187 +473,6 @@ impl<'state> PhyParamTrackingRfpllTransition<'state> {
             PhyParamTrackingRfpllCompletion {
                 committed: (),
                 corrected: outcome.correction.is_some(),
-            },
-        ))
-    }
-}
-
-/// Complete calibration child selected by the outer periodic transition.
-///
-/// The owner holds exclusive access to both semantic calibration
-/// references. It can mint the corresponding outer completion only after the
-/// child reaches its terminal action and commits its outcome.
-pub struct PhyParamTrackingCalibrationTransition<'state> {
-    parent_action: PhyParamTrackingAction,
-    child: crate::tracking::calibration::PhyCalibrationTrackingTransition,
-    state: &'state mut crate::state::PhyState,
-}
-
-impl fmt::Debug for PhyParamTrackingCalibrationTransition<'_> {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter
-            .debug_struct("PhyParamTrackingCalibrationTransition")
-            .field("parent_action", &self.parent_action)
-            .field("action", &self.child.action())
-            .finish_non_exhaustive()
-    }
-}
-
-impl<'state> PhyParamTrackingCalibrationTransition<'state> {
-    pub(crate) fn lower(
-        parent_action: PhyParamTrackingAction,
-        policy: PhyParamTrackingPolicy,
-        state: &'state mut crate::state::PhyState,
-    ) -> Result<Self, PhyParamTrackingChildError> {
-        let PhyParamTrackingAction::CalibrationTrack { .. } = parent_action else {
-            return Err(PhyParamTrackingChildError::UnsupportedAction);
-        };
-        Ok(Self {
-            parent_action,
-            child: crate::tracking::calibration::PhyCalibrationTrackingTransition::start(
-                state.calibration_tracking_parameters(policy.calibration_tracking_threshold),
-            ),
-            state,
-        })
-    }
-
-    pub const fn action(&self) -> crate::tracking::calibration::PhyCalibrationTrackingAction {
-        self.child.action()
-    }
-
-    /// The calibration branch of the current action.
-    pub const fn branch(
-        &self,
-    ) -> Option<crate::tracking::calibration::PhyCalibrationTrackingBranch> {
-        self.child.branch()
-    }
-
-    pub fn advance(
-        &mut self,
-        completion: crate::tracking::calibration::PhyCalibrationTrackingCompletion,
-    ) -> Result<(), crate::tracking::calibration::PhyCalibrationTrackingTransitionError> {
-        self.child.advance(completion)
-    }
-
-    /// The PHY's record, lent to a child's procedure beside the registers.
-    pub(crate) const fn record_mut(&mut self) -> &mut crate::record::PhyRecord {
-        self.state.record_mut()
-    }
-
-    /// The RX gain's recalibration, whole, over the state it publishes its
-    /// tables into.
-    pub(crate) fn run_rx_gain<
-        D: crate::executor::wait::PhyShortDelay,
-        K: oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally + ?Sized,
-        R: oer_chips_esp32s31_hal::system::owner::SharedPhyContext,
-        O: FnMut(crate::tracking::observation::Operation, crate::tracking::observation::Event),
-    >(
-        &mut self,
-        child: crate::tracking::calibration::PhyCalibrationRxGainTransition,
-        counter: &K,
-        registers: &mut R,
-        observe: O,
-    ) -> crate::tracking::calibration::PhyCalibrationTrackingCompletion {
-        child.run::<D, K, R, O>(counter, registers, self.state, observe)
-    }
-
-    #[inline(always)]
-    pub fn begin_force_txrx(
-        &self,
-    ) -> Result<
-        crate::tracking::calibration::PhyCalibrationForceTxRxTransition,
-        crate::tracking::calibration::PhyCalibrationTrackingChildError,
-    > {
-        self.child.begin_force_txrx()
-    }
-
-    #[inline(always)]
-    pub fn begin_pbus_clear(
-        &self,
-    ) -> Result<
-        crate::tracking::calibration::PhyCalibrationPbusClearTransition,
-        crate::tracking::calibration::PhyCalibrationTrackingChildError,
-    > {
-        self.child.begin_pbus_clear()
-    }
-
-    #[inline(always)]
-    pub fn begin_dcode(
-        &self,
-    ) -> Result<
-        crate::tracking::calibration::PhyCalibrationDcodeTransition,
-        crate::tracking::calibration::PhyCalibrationTrackingChildError,
-    > {
-        self.child.begin_dcode()
-    }
-
-    #[inline(always)]
-    pub fn begin_rx_gain_recalibration(
-        &self,
-    ) -> Result<
-        crate::tracking::calibration::PhyCalibrationRxGainTransition,
-        crate::tracking::calibration::PhyCalibrationTrackingChildError,
-    > {
-        self.child
-            .begin_rx_gain_recalibration(self.state.rx_gain_init_parameters())
-    }
-
-    /// The channel restore's request, the depth of forced TX/RX it runs
-    /// inside, and the state the channel's program tunes over.
-    pub(crate) fn channel_restore(
-        &mut self,
-    ) -> Result<
-        (
-            crate::channel::ChannelRequest,
-            crate::analog::pbus::PhyForceTxRxDepth,
-            &mut crate::state::PhyState,
-        ),
-        crate::tracking::calibration::PhyCalibrationTrackingChildError,
-    > {
-        let (request, depth) = self.child.channel_restore_request()?;
-        Ok((request, depth, &mut *self.state))
-    }
-
-    #[inline(always)]
-    pub fn begin_tx_dc_pwdet(
-        &self,
-    ) -> Result<
-        crate::tracking::calibration::PhyCalibrationTxDcPwdetTransition,
-        crate::tracking::calibration::PhyCalibrationTrackingChildError,
-    > {
-        self.child
-            .begin_tx_dc_pwdet(self.state.tx_dc_pwdet_parameters())
-    }
-
-    pub fn begin_tx_gain_publication(
-        &self,
-    ) -> Result<
-        crate::tracking::calibration::PhyCalibrationTxGainBinding,
-        crate::tracking::calibration::PhyCalibrationTrackingChildError,
-    > {
-        self.child.begin_tx_gain_publication(self.state)
-    }
-
-    pub fn lower_external(
-        &self,
-    ) -> Result<
-        crate::tracking::calibration::PhyCalibrationTrackingExternalBinding,
-        crate::tracking::calibration::PhyCalibrationTrackingBindingError,
-    > {
-        crate::tracking::calibration::PhyCalibrationTrackingExternalBinding::lower(self.action())
-    }
-
-    pub fn commit(self) -> Result<PhyParamTrackingCompletion, Self> {
-        let crate::tracking::calibration::PhyCalibrationTrackingAction::Complete(outcome) =
-            self.child.action()
-        else {
-            return Err(self);
-        };
-        self.state.apply_calibration_tracking_outcome(outcome);
-        Ok(PhyParamTrackingCompletion::CalibrationTracked(
-            PhyParamTrackingCalibrationCompletion {
-                common_updated: outcome.common_updated,
-                transmit_updated: outcome.transmit_updated,
             },
         ))
     }

@@ -16,13 +16,10 @@ pub(crate) mod step;
 mod run;
 
 pub(crate) use run::{
-    PhyCalibrationTrackingPort, PhyParamTrackingPort, PhyRegisterPort,
-    run_phy_calibration_tracking, run_phy_param_tracking, run_phy_register,
+    PhyParamTrackingPort, PhyRegisterPort, run_phy_param_tracking, run_phy_register,
 };
-pub use run::{PhyCalibrationTrackingRunError, PhyParamTrackingRunError, PhyRegisterRunError};
+pub use run::{PhyParamTrackingRunError, PhyRegisterRunError};
 
-#[cfg(test)]
-mod observation_tests;
 #[cfg(test)]
 pub(crate) mod test_clock;
 #[cfg(test)]

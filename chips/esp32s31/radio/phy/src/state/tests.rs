@@ -71,73 +71,29 @@ fn calibration_tracking_references_are_semantic_and_commit_per_branch() {
     assert_eq!(initial.transmit_reference_temperature, 20);
     assert_eq!(initial.transmit_reference_temperature, 20);
 
-    let temperature = state.common.temperature;
-    state.apply_calibration_tracking_outcome(PhyCalibrationTrackingOutcome {
-        threshold: 30,
-        common_reference_temperature: 50,
-        transmit_reference_temperature: 50,
-
-        common_updated: true,
-        transmit_updated: true,
-        dcode: Some(PhyDcodeOutcome { codes: [7; 8] }),
-        rx_gain: Some(crate::rx::gain::PhyRxGainInitOutcome {
-            dc: crate::rx::gain_calibration::PhyRxGainDcQuality::EMPTY,
-        }),
-        channel: Some(crate::tracking::calibration::ChannelRestored {
-            tuned: crate::channel::Tuned {
-                channel: 11,
-                cbw: 1,
-            },
-            temperature: 50,
-        }),
-        wifi_tx_dc_pwdet: Some(crate::tx::dc_power_detector::PhyTxDcPwdetOutcome {
-            dco: [[5; 4]; 3],
-            total_measurements: 144,
-        }),
+    // Each branch commits its own reference at the current temperature,
+    // when it ends; the other's stays.
+    state.apply_temperature_outcome(PhyTemperatureOutcome {
+        temperature: 50,
+        sensor_index: 2,
+        next_dac: 15,
+        found_dac: 15,
     });
-    let committed = state.calibration_tracking_parameters(Some(31));
-    assert_eq!(committed.threshold_override, Some(31));
-    assert_eq!(committed.common_reference_temperature, 50);
-    assert_eq!(committed.transmit_reference_temperature, 50);
-
-    assert_eq!(state.wifi.tx.dcode().codes, [7; 8]);
-    // The tables are the procedure's caller's to publish, never the
-    // outcome's.
-    assert_eq!(
-        state.rx_gain_tables(),
-        crate::rx::gain_calibration::PhyRxGainTables::CLEARED
-    );
-    assert_eq!(state.current_wifi_channel(), 11);
-    assert_eq!(state.current_wifi_channel_bandwidth(), 1);
-    // The channel's program wrote the temperature it read; the commit
-    // writes none.
-    assert_eq!(state.common.temperature, temperature);
-    assert_eq!(state.tx_dc_pwdet_parameters().dco, [[5; 4]; 3]);
-
-    state.apply_calibration_tracking_outcome(PhyCalibrationTrackingOutcome {
-        threshold: 30,
-        common_reference_temperature: 60,
-        transmit_reference_temperature: 60,
-
-        common_updated: true,
-        transmit_updated: true,
-        dcode: None,
-        rx_gain: None,
-        channel: None,
-        wifi_tx_dc_pwdet: Some(crate::tx::dc_power_detector::PhyTxDcPwdetOutcome {
-            dco: [[6; 4]; 3],
-            total_measurements: 144,
-        }),
+    state.commit_common_reference();
+    let common = state.calibration_tracking_parameters(Some(31));
+    assert_eq!(common.threshold_override, Some(31));
+    assert_eq!(common.common_reference_temperature, 50);
+    assert_eq!(common.transmit_reference_temperature, 20);
+    state.apply_temperature_outcome(PhyTemperatureOutcome {
+        temperature: 60,
+        sensor_index: 2,
+        next_dac: 15,
+        found_dac: 15,
     });
-    // A common update without its dcode, RX-gain and channel results is
-    // inconsistent: nothing of it is published, the transmit half included.
-    let rejected = state.calibration_tracking_parameters(None);
-    assert_eq!(state.tx_dc_pwdet_parameters().dco, [[5; 4]; 3]);
-    assert_eq!(rejected.common_reference_temperature, 50);
-    assert_eq!(rejected.transmit_reference_temperature, 50);
-    assert_eq!(state.wifi.tx.dcode().codes, [7; 8]);
-    // An RX gain without its DC calibration is not a value: the type holds
-    // what the outcome's partial case once checked.
+    state.commit_transmit_reference();
+    let transmit = state.calibration_tracking_parameters(None);
+    assert_eq!(transmit.common_reference_temperature, 50);
+    assert_eq!(transmit.transmit_reference_temperature, 60);
 }
 
 #[test]

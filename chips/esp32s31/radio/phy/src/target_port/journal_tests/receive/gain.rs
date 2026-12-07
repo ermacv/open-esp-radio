@@ -605,8 +605,7 @@ fn procedure<A: Answers>(
         &mut tables,
         record,
         |_, _| {},
-    )
-    .map(|written| written.outcome());
+    );
     (result, tables)
 }
 
@@ -1277,39 +1276,6 @@ fn each_estimate_is_told_with_its_search_s_measurement() {
         longest = longest.max(expected);
     }
     assert!(longest >= 2, "a search ran more than one round");
-}
-
-/// A fault at any estimate leaves the state's tables as they were: the
-/// procedure builds them beside the state's, and the bridge publishes
-/// them after `Ok` alone. The run without a fault publishes.
-#[test]
-fn a_fault_at_each_estimate_leaves_the_state_s_tables() {
-    use crate::tracking::calibration::{
-        PhyCalibrationRxGainTransition, PhyCalibrationTrackingAction,
-    };
-    let run = |fault| {
-        let mut state = crate::state::PhyState::default();
-        state.publish_rx_gain_tables(&LENT);
-        let mut log = JournalLog::marked(faulty(Receiver::Quiet, fault));
-        let ((), _) = marked(&mut log, |counter, hardware, _| {
-            PhyCalibrationRxGainTransition::lower(
-                PhyCalibrationTrackingAction::RecalibrateRxGain,
-                WHOLE,
-            )
-            .expect("the RX gain's action")
-            .run::<RomShortDelay, _, _, _>(counter, hardware, &mut state, |_, _| {});
-        });
-        let estimates = log.answers().fe.estimator.estimates();
-        (state.rx_gain_tables(), state.record().count(), estimates)
-    };
-    let (published, faults, estimates) = run(Fault::None);
-    assert_eq!((published, faults), (UNSET, 0));
-    assert_eq!(estimates, 43);
-    for estimate in 0..estimates {
-        let (kept, faults, _) = run(Fault::Estimator(estimate));
-        assert_eq!(faults, 1, "the estimate {estimate} ran out");
-        assert_eq!(kept, LENT, "after a fault at the estimate {estimate}");
-    }
 }
 
 /// The RX gain's bound counts its longest run: no search accepts a round,

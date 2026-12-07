@@ -19,36 +19,15 @@ impl<E: DiagnosticPath> DiagnosticPath for crate::executor::PhyParamTrackingRunE
     }
 }
 
-impl<E: DiagnosticPath> DiagnosticPath for crate::executor::PhyCalibrationTrackingRunError<E> {
+impl DiagnosticPath for crate::tracking::calibration::PhyCalibrationTrackingFailure {
     fn push_path(&self, path: &mut DiagPath) {
-        use crate::tracking::calibration::{
-            PhyCalibrationTrackingFailure as Failure,
-            PhyCalibrationTrackingTransitionError as Transition,
-        };
-        match self {
-            Self::Port(error) => {
-                path.name("Port");
-                error.push_path(path);
-            }
-            Self::Transition(error) => {
-                path.name("Transition");
-                path.name(match error {
-                    Transition::WrongCompletion => "WrongCompletion",
-                    Transition::AlreadyComplete => "AlreadyComplete",
-                });
-            }
-            Self::Radio(failure) => {
-                path.name("Radio");
-                path.name(match failure {
-                    Failure::PbusClearTimedOut => "PbusClearTimedOut",
-                    Failure::Dcode(_) => "Dcode",
-                    Failure::RxGain(_) => "RxGain",
-                    Failure::Channel(_) => "Channel",
-                    Failure::TxDcPwdet(_) => "TxDcPwdet",
-                });
-            }
-            Self::ParentEdgeLimit => path.name("ParentEdgeLimit"),
-        }
+        path.name(match self {
+            Self::PbusClearTimedOut => "PbusClearTimedOut",
+            Self::Dcode(_) => "Dcode",
+            Self::RxGain(_) => "RxGain",
+            Self::Channel(_) => "Channel",
+            Self::TxDcPwdet(_) => "TxDcPwdet",
+        });
     }
 }
 
@@ -63,30 +42,22 @@ impl DiagnosticPath for crate::tracking::parameters::PhyParamTrackingTransitionE
 
 #[cfg(test)]
 mod tests {
-    use oer_portable_diagnostics::{DiagPath, DiagnosticPath};
+    use oer_portable_diagnostics::DiagPath;
 
-    use crate::{executor::PhyCalibrationTrackingRunError, tracking::calibration};
-
-    struct Leaf;
-
-    impl DiagnosticPath for Leaf {
-        fn push_path(&self, path: &mut DiagPath) {
-            path.name("Leaf");
-        }
-    }
+    use crate::tracking::calibration::PhyCalibrationTrackingFailure;
 
     #[test]
-    fn a_calibration_tracking_error_names_its_own_step() {
-        let port = PhyCalibrationTrackingRunError::Port(Leaf);
-        assert_eq!(DiagPath::of(&port).names(), ["Port", "Leaf"]);
-        let transition = PhyCalibrationTrackingRunError::<Leaf>::Transition(
-            calibration::PhyCalibrationTrackingTransitionError::WrongCompletion,
+    fn a_calibration_tracking_failure_names_its_step() {
+        assert_eq!(
+            DiagPath::of(&PhyCalibrationTrackingFailure::PbusClearTimedOut).names(),
+            ["PbusClearTimedOut"]
         );
         assert_eq!(
-            DiagPath::of(&transition).names(),
-            ["Transition", "WrongCompletion"]
+            DiagPath::of(&PhyCalibrationTrackingFailure::TxDcPwdet(
+                crate::fault::PhyFault::AnalogBus
+            ))
+            .names(),
+            ["TxDcPwdet"]
         );
-        let limit = PhyCalibrationTrackingRunError::<Leaf>::ParentEdgeLimit;
-        assert_eq!(DiagPath::of(&limit).names(), ["ParentEdgeLimit"]);
     }
 }

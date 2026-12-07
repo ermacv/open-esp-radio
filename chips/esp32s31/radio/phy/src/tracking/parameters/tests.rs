@@ -319,7 +319,7 @@ fn measured_rfpll_reference_waits_for_restoration_and_parent_commit() {
 }
 
 #[test]
-fn skipped_calibration_commits_without_hardware_or_reference_changes() {
+fn a_threshold_no_delta_reaches_completes_the_calibration_with_no_branch() {
     let policy = PhyParamTrackingPolicy {
         rfpll_cap_tracking_enabled: false,
         calibration_tracking_threshold: Some(31),
@@ -356,14 +356,14 @@ fn skipped_calibration_commits_without_hardware_or_reference_changes() {
         found_dac: 15,
     });
 
-    let child = transition.begin_calibration_tracking(&mut state).unwrap();
-    assert_eq!(child.parent_action(), transition.action());
-    assert!(matches!(
-        child.action(),
-        crate::tracking::calibration::PhyCalibrationTrackingAction::Complete(_)
-    ));
-    assert!(child.lower_external().is_err());
-    let completion = child.commit().unwrap();
+    let threshold = transition.calibration_tracking_threshold().unwrap();
+    assert_eq!(threshold, Some(31));
+    let decision = state.calibration_tracking_parameters(threshold).decision();
+    assert!(!decision.common.is_due());
+    assert!(!decision.transmit.is_due());
+    let completion = PhyParamTrackingCompletion::CalibrationTracked(
+        PhyParamTrackingCalibrationCompletion::new(CalibrationProgress::default()),
+    );
 
     let committed = state.calibration_tracking_parameters(None);
     assert_eq!(committed.common_reference_temperature, 20);
@@ -557,15 +557,5 @@ impl PhyParamTrackingCalibrationCompletion {
 
     pub(crate) const fn transmit_updated(self) -> bool {
         self.transmit_updated
-    }
-}
-
-impl PhyParamTrackingCalibrationTransition<'_> {
-    pub(crate) const fn parent_action(&self) -> PhyParamTrackingAction {
-        self.parent_action
-    }
-
-    pub(crate) const fn state(&self) -> &crate::state::PhyState {
-        self.state
     }
 }

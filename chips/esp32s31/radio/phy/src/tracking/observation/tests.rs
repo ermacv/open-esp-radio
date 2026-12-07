@@ -41,17 +41,6 @@ fn poll_stamp_includes_the_completed_body_and_preserves_the_ready_endpoint() {
 }
 
 #[test]
-fn coarse_rx_observation_contains_only_phase_boundaries() {
-    for operation in [
-        Operation::RxGainControlPhase,
-        Operation::RxGainDcPhase,
-        Operation::RxGainPublishPhase,
-    ] {
-        assert!(operation.is_rx_gain_region(), "{operation:?}");
-    }
-}
-
-#[test]
 fn temperature_outcome_is_single_and_scoped_to_the_active_child() {
     let outcome = crate::analog::temperature::PhyTemperatureOutcome {
         temperature: 61,

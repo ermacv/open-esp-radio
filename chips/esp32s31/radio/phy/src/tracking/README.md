@@ -81,7 +81,8 @@ pass. A serializable calibration snapshot does not certify hardware
 restoration.
 
 `PhyCalibrationTrackingParameters::decision()` is the single read-only
-thermal decision used by the calibration transition. It exposes independent
+thermal decision the calibration tracking's program
+(`target_port::tracking`) reads before each branch. It exposes independent
 RX and shared TX demand, their reference samples, absolute deltas
 and thresholds in sensor units. Equality is due; a zero diagnostic threshold
 forces both branches. It does not commit references, certify sample freshness
@@ -101,7 +102,8 @@ flowchart TD
     tx -- yes --> transmit[Wi-Fi TXDC and gain publication, then one cleanup]
     tx -- no --> outcome[Return typed calibration outcome]
     transmit --> outcome
-    outcome --> owner[Parent accepts completion and commits references]
+    rx -. each branch's end .-> refs[Its reference written at the temperature]
+    transmit -. its end .-> refs
 ```
 
 ## Current parent and grant boundaries
@@ -120,8 +122,10 @@ flowchart LR
 The combined calibration call keeps one RX reference and one shared TX
 reference. When RX channel restoration replaces the sample, TX demand is
 reevaluated against that sample. Wi-Fi's TX result completes inside one
-frequency/forced-gain envelope. Failure of any child prevents terminal
-publication of the combined outcome. Each measurement
+frequency/forced-gain envelope. Each result is written into the state's
+place when its procedure gives it, and a branch's reference when the branch
+has ended; a failed pass ends with its error and leaves the caller no PHY
+(`owner::track`), so nothing half-written is read. Each measurement
 branch explicitly disables Wi-Fi baseband: after DCODE and before RX gain
 calibration, or after TX PBus clearing and before calibration bandwidth setup.
 This register operation is not a substitute for physical maintenance admission.
@@ -129,16 +133,20 @@ This register operation is not a substitute for physical maintenance admission.
 The vendor RX branch and shared TX branch each acquire and release grant
 protection separately, as does RFPLL. The pinned `libcoexist.a` (`fa152b3b`)
 provides strong hooks that request/release an event through the coex timer
-engine. OER follows those brackets: the calibration and RFPLL transitions emit
-`SetGrantProtect` at the same positions, and the target port executes them
-through `PhyGrantProtectPort`. The radio domain lends one
+engine. OER follows those brackets: each calibration branch runs inside a
+grant scope (set at its set-up; at its take-down the TX gain compensation
+restored, then the request released), the RFPLL transition emits
+`SetGrantProtect` at the vendor's positions, and both go through
+`PhyGrantProtectPort`. The radio domain lends one
 `PhyGrantProtect` request beside the shared PHY, so
 the request is programmed in every configuration, including Wi-Fi alone. The
 hooks do not themselves wait for a grant acknowledgement or prove MAC/DMA
 quiescence. OER retains the exclusive mutable radio-domain borrow through the
 complete call; the current pending-state admission supplies no additional
-hard-window or exclusive-grant check. A failed branch ends the pass with its
-error and leaves the request programmed.
+hard-window or exclusive-grant check. A failed calibration branch takes its
+scopes down in the reverse of their set-up, the compensation's restore and the
+grant's release last; the vendor has no failure path here (SOURCE: libphy
+`phy_cal_param_track`, its root reads no child's answer).
 
 The vendor composition combines archive request/event mapping with ROM release
 and timer operations. Its initializer installs the new mapper in the callback
@@ -154,17 +162,16 @@ The physical grant request has no nested-acquisition count. The shared owner
 serializes it; independent callers cannot manufacture separate grant leases.
 MAC, DMA and peer reception require their own completion proofs.
 
-A failed TXCAL cannot return a normal owner or publish partial calibration
-state. Earlier completed power or RFPLL children remain committed; the outer
-transaction does not roll back already executed hardware operations.
+A failed pass returns no owner. Earlier completed power or RFPLL children
+remain committed; the outer pass does not roll back already executed hardware
+operations.
 
 ## Timing observations
 
 [Observation](observation.rs) names outer tracking calls and expensive
-calibration steps. The executor emits `Started` before awaiting the port and
-`Completed` only after accepting its completion. Port errors or rejected
-completions emit `Failed`. Cancellation emits no fabricated terminal event.
-Default observers require no clock or storage.
+calibration steps. No path of the build feeds the recorder's operation
+events: the outer pass and the calibration program emit none. Default
+observers require no clock or storage.
 
 The allocation-free recorder accepts caller-provided monotonic timestamps.
 It retains attempt/completion/failure counts, total terminal duration and
@@ -190,24 +197,15 @@ labelled requested hardware delay or CPU idle time. The recorder
 rejects malformed intervals instead of accepting them as a
 successful measurement. Other operations have no poll breakdown.
 
-The RF hold of a tick is timed as held intervals separate from the
-operations nested in them:
-- `GrantProtectRfpll`, `GrantProtectCommon` and `GrantProtectTransmit` run
-  from each bracket's grant-protect set to its release, by the calibration
-  branch the transition reports (`PhyCalibrationTrackingBranch`);
-- `WifiBasebandOff` runs from `DisableWifiBaseband` to `EnableMacBaseband`.
-
-A grant-protect interval is the time the request was programmed. It is not
-an observation of RF exclusion. The vendor's temperature-tracking debug
+The vendor's temperature-tracking debug
 policy is a value of the state (`PhyState::set_temperature_tracking_debug`),
 which the tracking tests set to force branches. The PHY has no code under the
 debug-control class (`cfg(oer_debug_control)`).
 
 The RX gain's recalibration calls the one procedure `rx::gain::rx_gain`
-whole, under the exclusive PHY owner, as cold registration does. Its waits are
-bounded settles and polls; it does not yield. It fills a copy of the state's
-tables, and the state takes the copy by one assignment only after an outcome
-with its DC tables. Diagnostics record disjoint DC, publication and control
+whole, under the exclusive PHY owner, over the state's tables in their place,
+as cold registration does. Its waits are bounded settles and polls; it does
+not yield. Its observer is told disjoint DC, publication and control
 phases. Journal tests hold the procedure's order and every way out.
 
 A PHY delay (`executor::wait::delay`) distinguishes minimum hardware settles

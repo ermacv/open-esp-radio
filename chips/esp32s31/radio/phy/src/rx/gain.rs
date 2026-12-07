@@ -90,25 +90,6 @@ const fn capped(last: u8) -> u8 {
     }
 }
 
-/// The proof that [`rx_gain`] wrote its tables' place whole; a reader
-/// borrows the place from it.
-pub struct RxGainWritten<'a> {
-    place: &'a PhyRxGainTables,
-    outcome: PhyRxGainInitOutcome,
-}
-
-impl<'a> RxGainWritten<'a> {
-    /// The tables the procedure wrote.
-    pub const fn place(&self) -> &'a PhyRxGainTables {
-        self.place
-    }
-
-    /// The procedure's outcome beside its tables.
-    pub const fn outcome(&self) -> PhyRxGainInitOutcome {
-        self.outcome
-    }
-}
-
 /// Every PBUS force test and DC/IQ estimate of the RX gain's procedure is
 /// recorded at this site.
 const SITE: WaitSite = WaitSite::RxGain;
@@ -212,7 +193,6 @@ pub(crate) const RADIO_ROUNDS: u8 = 8;
 /// [`WaitSite::RxGainFrequency`], the shared field's write at
 /// [`WaitSite::RxGainField`].
 pub(crate) fn rx_gain<
-    'a,
     D: PhyShortDelay,
     K: SettleCounter + WaitTally + ?Sized,
     R: SharedPhyContext,
@@ -221,10 +201,10 @@ pub(crate) fn rx_gain<
     counter: &K,
     registers: &mut R,
     parameters: PhyRxGainInitParameters,
-    tables: &'a mut PhyRxGainTables,
+    tables: &mut PhyRxGainTables,
     record: &mut PhyRecord,
     observe: O,
-) -> Result<RxGainWritten<'a>, PhyFault> {
+) -> Result<PhyRxGainInitOutcome, PhyFault> {
     const {
         if (D::MAX_MICROS as u64) < SEARCH_SETTLE_MICROS {
             panic!("the backend completes the search's settle");
@@ -241,11 +221,7 @@ pub(crate) fn rx_gain<
     } else {
         Event::Failed
     });
-    let outcome = result?;
-    Ok(RxGainWritten {
-        place: tables,
-        outcome,
-    })
+    result
 }
 
 /// The phase the procedure is in, told to the observer at each edge.

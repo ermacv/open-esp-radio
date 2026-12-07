@@ -153,7 +153,7 @@ where
                 },
             )
             .await?;
-            receive(completer, mode.registers, observer, state)?;
+            receive(completer, mode.registers, state)?;
             // REDUNDANT: the AGC's second enable (`phy_bb_init`'s, after the RX
             // table's init enabled it): its first write clears the disable bit
             // (`AGC_ANTENNA_CONTROL` bit 29), which is clear already: no disabler
@@ -288,17 +288,15 @@ fn tx_cfr<R: PhyInitializationAccess>(registers: &mut R) -> Result<(), Stop> {
 /// After the forced gain, in the calibration mode: the second temperature,
 /// RX IQ, the RX table, the saturation check around RX gain, the register
 /// init and the AGC's updates.
-pub(super) fn receive<D, T, R, O>(
+pub(super) fn receive<D, T, R>(
     completer: &TargetCompleter<'_, D, T>,
     registers: &mut R,
-    observer: &mut O,
     state: &mut PhyState,
 ) -> Result<(), Stop>
 where
     D: PhyShortDelay,
     T: Timer + oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally,
     R: PhyInitializationAccess + crate::executor::step::Registers,
-    O: PhyTargetObserver,
 {
     let temperature = crate::analog::temperature::temperature(
         completer.timer,
@@ -334,18 +332,13 @@ where
     state.apply_rx_saturation(saturation);
     let parameters = state.rx_gain_init_parameters();
     let (tables, record) = state.rx_gain_tables_and_record();
-    #[cfg(not(feature = "radio-health"))]
-    let _ = &observer;
     crate::rx::gain::rx_gain::<D, _, _, _>(
         completer.timer,
         registers,
         parameters,
         tables,
         record,
-        #[cfg(not(feature = "radio-health"))]
         |_, _| {},
-        #[cfg(feature = "radio-health")]
-        |operation, event| observer.tracking_operation(operation, event),
     )
     .map_err(|fault| Stop::Failure(Failure::RxGain(fault)))?;
     state.commit_rx_gain_tables();

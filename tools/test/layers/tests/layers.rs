@@ -6906,11 +6906,6 @@ const ERROR_STATES: &[(&str, usize, &str)] = &[
         BY_PHY_PROGRAMS,
     ),
     (
-        "chips/esp32s31/radio/phy/src/tracking/calibration.rs",
-        1,
-        BY_PHY_PROGRAMS,
-    ),
-    (
         "chips/esp32s31/radio/phy/src/tracking/i2c.rs",
         1,
         BY_PHY_PROGRAMS,
@@ -6971,11 +6966,6 @@ const STATUS_FAILURES: &[(&str, usize, &str)] = &[
     ),
     (
         "chips/esp32s31/radio/phy/src/executor/step.rs",
-        1,
-        BY_PHY_PROGRAMS,
-    ),
-    (
-        "chips/esp32s31/radio/phy/src/tracking/calibration.rs",
         1,
         BY_PHY_PROGRAMS,
     ),

@@ -1,0 +1,685 @@
+//! The calibration tracking's program on the journal over the devices'
+//! models: each branch's whole trace against the vendor's order written
+//! out, the grant's two edges where that order puts them, and a fault in
+//! each branch's innermost scope with the take-downs that follow, the
+//! compensation's restore and the grant's release last.
+
+use oer_chips_esp32s31_hal::radio::{
+    domain::PhyHardware,
+    phy::{
+        devices::{
+            Accumulators, Activity, AnalogAsWritten, AnalogMaster, Conversion, Estimator,
+            EstimatorScript, FrequencyReadiness, FrequencySynthesizer, HostScript, PbusScript,
+            PhyDevices, Readiness, Samples, Sar, SarScript, Signal, WifiBaseband,
+        },
+        registers::journal::{HostIdle, JournalPlacement, RadioMemories, with_hardware},
+    },
+};
+use oer_chips_esp32s31_hal::types::{BasebandMode, PhyForcedDigitalGain};
+use oer_tools_test_journal::{Answers, AsWritten, JournalLog};
+
+use crate::{
+    PhyConfig, PhyState, RomShortDelay,
+    analog::pbus::{ForceTxRx, PhyForceTxRxDepth},
+    analog::temperature::PhyTemperatureOutcome,
+    channel::ChannelRequest,
+    record::WaitSite,
+    target_executor::PhyTargetPortError,
+    target_port::{
+        NoopPhyTargetObserver, PhyGrantProtectPort,
+        tracking::{Stop, calibration},
+    },
+    tracking::calibration::PhyCalibrationTrackingFailure as Failure,
+    tracking::parameters::CalibrationProgress,
+};
+
+type Hardware<'a, 'b, A> =
+    PhyHardware<'a, JournalPlacement<'b, A, oer_tools_test_journal::Unmarked>>;
+
+/// The threshold no delta misses: every branch is due.
+const DUE: Option<u8> = Some(0);
+
+/// The threshold of the runs that select by the references.
+const THRESHOLD: Option<u8> = Some(30);
+
+/// The models of a pass: PBUS and every analog host idle at once, the
+/// baseband enabled, the synthesizer ready at once, the estimator ready
+/// at once with no offset under a small power, the SAR ready at once with
+/// a sample that moves; `change` changes one of them.
+fn models(change: impl FnOnce(&mut PhyDevices<AsWritten>)) -> PhyDevices<AsWritten> {
+    let mut devices = PhyDevices::with_analog(
+        PbusScript::Idle(HostIdle::AtFirstRead),
+        WifiBaseband::Enabled,
+        AnalogMaster::new(
+            HostScript::Idle(HostIdle::AtFirstRead),
+            AnalogAsWritten::new(0),
+        ),
+        AsWritten,
+    );
+    devices.fe.frequency = FrequencySynthesizer::with_readiness(0, FrequencyReadiness::After(0));
+    devices.fe.estimator = Estimator::new(EstimatorScript {
+        ready: Readiness::After(0),
+        activity: Activity::First(0),
+        accumulators: Accumulators::Constant([0, 0, 0x40]),
+        signal: Signal::Constant([0; 4]),
+    });
+    devices.fe.sar = Sar::new(SarScript {
+        ready: Conversion::After(0),
+        samples: Samples::Cycling {
+            base: 0x0f0,
+            step: 37,
+            period: 211,
+        },
+    });
+    change(&mut devices);
+    devices
+}
+
+fn ready() -> PhyDevices<AsWritten> {
+    models(|_| {})
+}
+
+/// The grant protect over the run's journal: each edge with the number of
+/// accesses the journal held when it came.
+struct Grant<'l, A: Answers> {
+    log: &'l JournalLog<A>,
+    held: bool,
+    edges: std::vec::Vec<(bool, usize)>,
+}
+
+impl<A: Answers> PhyGrantProtectPort for Grant<'_, A> {
+    fn set_grant_protect(&mut self, enabled: bool) -> Result<(), PhyTargetPortError> {
+        if self.held == enabled {
+            return Err(PhyTargetPortError::HardwareInvariant);
+        }
+        self.held = enabled;
+        self.edges.push((enabled, self.log.accesses().len()));
+        Ok(())
+    }
+}
+
+/// The results a pass writes into the state: the references and the
+/// temperature, the D-codes, Wi-Fi's TX DC rows, the RX gain's tables and
+/// the channel.
+fn results(
+    state: &PhyState,
+) -> (
+    crate::tracking::calibration::PhyCalibrationTrackingParameters,
+    crate::analog::dcode::PhyDcodeOutcome,
+    [[u16; 4]; 3],
+    crate::rx::gain_calibration::PhyRxGainTables,
+) {
+    (
+        state.calibration_tracking_parameters(None),
+        *state.tx_results().dcode(),
+        state.tx_dc_pwdet_parameters().dco,
+        state.rx_gain_tables(),
+    )
+}
+
+/// What a run left: its answer, the state after it, the grant's edges.
+struct Ran<T> {
+    answer: T,
+    state: PhyState,
+    edges: std::vec::Vec<(bool, usize)>,
+}
+
+/// `run` over the chip's blocks of `log` and a grant over it, TSENS
+/// acquired, from a new state `prepare` set.
+fn over<A: Answers, T>(
+    log: &mut JournalLog<A>,
+    prepare: impl FnOnce(&mut PhyState),
+    run: impl AsyncFnOnce(
+        &super::Stepping<'_>,
+        &mut Hardware<'_, '_, A>,
+        &mut Grant<'_, A>,
+        &mut PhyState,
+    ) -> T,
+) -> Ran<T> {
+    let memories = RadioMemories::new(log, 0);
+    let log = &*log;
+    let timer = super::Stepping(log.time());
+    let mut state = PhyState::new(PhyConfig::production());
+    prepare(&mut state);
+    let mut grant = Grant {
+        log,
+        held: false,
+        edges: std::vec::Vec::new(),
+    };
+    let answer = with_hardware(log, memories, |hardware: &mut Hardware<'_, '_, A>| {
+        oer_chips_esp32s31_hal::radio::phy::temperature::acquire(hardware, || {})
+            .expect("TSENS is idle");
+        super::run(run(&timer, hardware, &mut grant, &mut state))
+    })
+    .expect("each memory holds its block's window");
+    Ran {
+        answer,
+        state,
+        edges: grant.edges,
+    }
+}
+
+/// The temperature `celsius`, as a sensor read gives it.
+const fn at(celsius: i16) -> PhyTemperatureOutcome {
+    PhyTemperatureOutcome {
+        temperature: celsius,
+        sensor_index: 2,
+        next_dac: 15,
+        found_dac: 15,
+    }
+}
+
+/// The channel the state is tuned to: 11 at the bandwidth image 1, which
+/// the transmit branch's bandwidth 0 departs from and returns to.
+const TUNED: crate::channel::Tuned = crate::channel::Tuned {
+    channel: 11,
+    cbw: 1,
+};
+
+/// A state whose common reference is the temperature: only the transmit
+/// branch is due at [`THRESHOLD`].
+fn transmit_due(state: &mut PhyState) {
+    fresh(state);
+    state.apply_temperature_outcome(at(50));
+    state.commit_common_reference();
+}
+
+/// A state tuned to [`TUNED`], both references and the temperature at
+/// zero.
+fn fresh(state: &mut PhyState) {
+    state.apply_tuned(TUNED);
+}
+
+/// The program's pass with `threshold` over a state `prepare` set.
+fn program<A: Answers>(
+    log: &mut JournalLog<A>,
+    prepare: impl FnOnce(&mut PhyState),
+    threshold: Option<u8>,
+) -> Ran<Result<CalibrationProgress, Stop>> {
+    over(log, prepare, async |timer, hardware, grant, state| {
+        calibration::<RomShortDelay, _, _, _, _>(
+            timer,
+            hardware,
+            grant,
+            &mut NoopPhyTargetObserver,
+            state,
+            threshold,
+        )
+    })
+}
+
+/// Which branches the vendor order runs.
+#[derive(Clone, Copy, Debug)]
+enum Branches {
+    Both,
+    Transmit,
+}
+
+/// The common branch's steps inside its baseband off: the RX gain over
+/// the state's tables, then the channel's restore nested in the branch's
+/// force.
+fn common_inner<A: Answers>(
+    timer: &super::Stepping<'_>,
+    hardware: &mut Hardware<'_, '_, A>,
+    state: &mut PhyState,
+) -> Result<(), Failure> {
+    let parameters = state.rx_gain_init_parameters();
+    let (tables, record) = state.rx_gain_tables_and_record();
+    crate::rx::gain::rx_gain::<RomShortDelay, _, _, _>(
+        timer,
+        hardware,
+        parameters,
+        tables,
+        record,
+        |_, _| {},
+    )
+    .map_err(Failure::RxGain)?;
+    let request = ChannelRequest {
+        channel_or_frequency: state.current_wifi_channel(),
+        cbw: state.current_wifi_channel_bandwidth(),
+    };
+    crate::target_port::channel::channel::<RomShortDelay, _, _, _>(
+        timer,
+        hardware,
+        &mut NoopPhyTargetObserver,
+        state,
+        PhyForceTxRxDepth::OUTERMOST.nested(),
+        request,
+    )
+    .map(|_| ())
+    .map_err(Failure::Channel)
+}
+
+/// The common branch's steps inside its force: the PBUS clear, the
+/// D-code, the baseband's disable, [`common_inner`] and, whatever it
+/// answered, the MAC's baseband enabled.
+fn common_forced<A: Answers>(
+    timer: &super::Stepping<'_>,
+    hardware: &mut Hardware<'_, '_, A>,
+    state: &mut PhyState,
+) -> Result<(), Failure> {
+    use oer_chips_esp32s31_hal::radio::phy::frequency;
+    crate::analog::pbus::pbus_clear::<RomShortDelay, _>(
+        timer,
+        hardware,
+        state.record_mut(),
+        WaitSite::TrackingPbusClear,
+    )
+    .map_err(|_| Failure::PbusClearTimedOut)?;
+    let codes = crate::analog::dcode::dcode::<RomShortDelay, _>(
+        timer,
+        hardware,
+        state.record_mut(),
+        WaitSite::TrackingDcode,
+    )
+    .map_err(Failure::Dcode)?;
+    state.apply_dcode_outcome(codes);
+    frequency::disable_wifi(hardware);
+    let inner = common_inner(timer, hardware, state);
+    frequency::enable_mac_baseband(hardware);
+    inner
+}
+
+/// The transmit branch's steps inside its bandwidth 0: Wi-Fi's TX DC
+/// through the power detector from the state's rows, its rows written,
+/// the gain published from them and its pair's force again.
+fn transmit_inner<A: Answers>(
+    timer: &super::Stepping<'_>,
+    hardware: &mut Hardware<'_, '_, A>,
+    state: &mut PhyState,
+) -> Result<(), Failure> {
+    let mut place =
+        crate::tx::dc_offset::TxDc::with_power_detector_rows(state.tx_dc_pwdet_parameters().dco);
+    let mut observer = NoopPhyTargetObserver;
+    let slot = crate::target_port::ObserverSlot::new(&mut observer);
+    let total_measurements = crate::target_port::calibration::tx_dc_pwdet::<RomShortDelay, _, _>(
+        timer,
+        hardware,
+        &mut place,
+        crate::tx::dc_power_detector::PhyTxDcPwdetMode::Wifi,
+        &mut crate::target_port::calibration::Conversions(&slot),
+        state.record_mut(),
+    )
+    .expect("the power detector's restore slot is free")
+    .map_err(Failure::TxDcPwdet)?;
+    state.apply_tx_dc_pwdet_outcome(crate::tx::dc_power_detector::PhyTxDcPwdetOutcome {
+        dco: place.power_detector_rows(),
+        total_measurements,
+    });
+    let image =
+        state.wifi_tracking_gain_image(state.current_wifi_channel(), state.wifi_tx_gain_base());
+    crate::hardware::publish_phy_tx_gain_memory(hardware, false, &image);
+    crate::analog::pbus::force_txrx::<RomShortDelay, _>(timer, hardware, ForceTxRx::Hold);
+    Ok(())
+}
+
+/// The transmit branch's steps inside its forced gain: the PBUS clear,
+/// the baseband's disable and the bandwidth 0, [`transmit_inner`] and,
+/// whatever it answered, the bandwidth restored and the MAC's baseband
+/// enabled.
+fn transmit_gained<A: Answers>(
+    timer: &super::Stepping<'_>,
+    hardware: &mut Hardware<'_, '_, A>,
+    state: &mut PhyState,
+) -> Result<(), Failure> {
+    use oer_chips_esp32s31_hal::radio::phy::frequency;
+    crate::analog::pbus::pbus_clear::<RomShortDelay, _>(
+        timer,
+        hardware,
+        state.record_mut(),
+        WaitSite::TrackingPbusClear,
+    )
+    .map_err(|_| Failure::PbusClearTimedOut)?;
+    let cbw = state.current_wifi_channel_bandwidth();
+    frequency::disable_wifi(hardware);
+    frequency::configure_channel_cbw(hardware, 0);
+    let inner = transmit_inner(timer, hardware, state);
+    frequency::configure_channel_cbw(hardware, cbw.into());
+    frequency::enable_mac_baseband(hardware);
+    inner
+}
+
+/// The compensation's restore, then the grant's release.
+fn release<A: Answers>(hardware: &mut Hardware<'_, '_, A>, grant: &mut Grant<'_, A>) {
+    oer_chips_esp32s31_hal::radio::phy::baseband::restore_tx_gain_compensation(hardware);
+    grant.set_grant_protect(false).expect("the grant is held");
+}
+
+/// `phy_cal_param_track`'s two branches written out, step by step
+/// (SOURCE: libphy `phy_cal_param_track`; tasks/622, the Blobray read of
+/// its order): the common branch's grant, force, PBUS clear, D-code,
+/// baseband off, RX gain, channel, MAC's baseband on, force released,
+/// compensation restored, grant released; the transmit branch's grant,
+/// hardware frequency off and its 2 µs, force, digital gain on, PBUS
+/// clear, baseband off, bandwidth 0, Wi-Fi's TX DC, its gain, bandwidth
+/// restored, MAC's baseband on, digital gain off, force released,
+/// hardware frequency on, compensation restored, grant released. A fault
+/// inside a branch skips its later steps and runs the take-downs of what
+/// it opened, the transmit branch then not run; each branch's reference
+/// written at its end.
+fn vendor_order<A: Answers>(
+    timer: &super::Stepping<'_>,
+    hardware: &mut Hardware<'_, '_, A>,
+    grant: &mut Grant<'_, A>,
+    state: &mut PhyState,
+    branches: Branches,
+) -> Result<CalibrationProgress, Failure> {
+    use oer_chips_esp32s31_hal::radio::phy::{baseband, frequency};
+    let mut progress = CalibrationProgress::default();
+    if matches!(branches, Branches::Both) {
+        grant.set_grant_protect(true).expect("the grant is free");
+        crate::analog::pbus::force_txrx::<RomShortDelay, _>(timer, hardware, ForceTxRx::Hold);
+        let steps = common_forced(timer, hardware, state);
+        crate::analog::pbus::force_txrx::<RomShortDelay, _>(timer, hardware, ForceTxRx::Release);
+        release(hardware, grant);
+        steps?;
+        state.commit_common_reference();
+        progress.common = true;
+    }
+    grant.set_grant_protect(true).expect("the grant is free");
+    frequency::set_baseband_mode(hardware, BasebandMode::Calibration);
+    <RomShortDelay as crate::executor::wait::PhyShortDelay>::settle(
+        timer,
+        crate::executor::wait::SETTLE_TWO_MICROS,
+    );
+    frequency::observe_software_frequency_boundary(hardware);
+    crate::analog::pbus::force_txrx::<RomShortDelay, _>(timer, hardware, ForceTxRx::Hold);
+    baseband::configure_forced_digital_gain(hardware, PhyForcedDigitalGain::Enabled, -120, -120);
+    let steps = transmit_gained(timer, hardware, state);
+    baseband::configure_forced_digital_gain(hardware, PhyForcedDigitalGain::Disabled, -120, -120);
+    crate::analog::pbus::force_txrx::<RomShortDelay, _>(timer, hardware, ForceTxRx::Release);
+    frequency::set_baseband_mode(hardware, BasebandMode::Idle);
+    release(hardware, grant);
+    steps?;
+    state.commit_transmit_reference();
+    progress.transmit = true;
+    Ok(progress)
+}
+
+/// A run of the program or of the vendor order, the port's refusals
+/// unwrapped.
+type Answered = Ran<Result<CalibrationProgress, Failure>>;
+
+/// The journals' difference, if any.
+type Difference = Option<oer_tools_test_journal::Difference<oer_tools_test_journal::Unmarked>>;
+
+/// The program's run and the vendor order's over `make`'s models from a
+/// state `prepare` set: their journals compared, both answers and both
+/// grants' edges.
+fn compared(
+    make: impl Fn() -> PhyDevices<AsWritten>,
+    prepare: fn(&mut PhyState),
+    threshold: Option<u8>,
+    branches: Branches,
+) -> (Difference, [Answered; 2]) {
+    let mut first = None;
+    let mut second = None;
+    let difference = oer_tools_test_journal::compare_runs(
+        make,
+        |log| {
+            let ran = program(log, prepare, threshold);
+            first = Some(Ran {
+                answer: ran.answer.map_err(|stop| match stop {
+                    Stop::Failure(failure) => failure,
+                    Stop::Port(error) => panic!("the port refused: {error:?}"),
+                }),
+                state: ran.state,
+                edges: ran.edges,
+            });
+        },
+        |log| {
+            second = Some(over(log, prepare, async |timer, hardware, grant, state| {
+                vendor_order(timer, hardware, grant, state, branches)
+            }));
+        },
+    );
+    let (Some(ours), Some(vendor)) = (first, second) else {
+        panic!("both runs ran")
+    };
+    assert_eq!(
+        results(&ours.state),
+        results(&vendor.state),
+        "the program writes the vendor order's results"
+    );
+    (difference, [ours, vendor])
+}
+
+/// Both branches due: the program's trace is the vendor's, each branch
+/// bracketed by its grant where the vendor's is, both references written
+/// at the temperature the channel read.
+#[test]
+fn both_branches_trace_the_vendor_s_order() {
+    let (difference, [ours, vendor]) = compared(ready, fresh, DUE, Branches::Both);
+    assert_eq!(difference, None);
+    assert_eq!(
+        ours.answer,
+        Ok(CalibrationProgress {
+            common: true,
+            transmit: true,
+        })
+    );
+    assert_eq!(ours.answer, vendor.answer);
+    assert_eq!(ours.edges, vendor.edges);
+    assert_eq!(ours.edges.len(), 4);
+    let parameters = ours.state.calibration_tracking_parameters(None);
+    assert_eq!(
+        parameters.common_reference_temperature,
+        parameters.current_temperature
+    );
+    assert_eq!(
+        parameters.transmit_reference_temperature,
+        parameters.current_temperature
+    );
+}
+
+/// The transmit branch alone: the common one's reference is at the
+/// temperature, the transmit one's 50 below it.
+#[test]
+fn the_transmit_branch_alone_traces_the_vendor_s_order() {
+    let (difference, [ours, vendor]) = compared(ready, transmit_due, THRESHOLD, Branches::Transmit);
+    assert_eq!(difference, None);
+    assert_eq!(
+        ours.answer,
+        Ok(CalibrationProgress {
+            common: false,
+            transmit: true,
+        })
+    );
+    assert_eq!(ours.edges, vendor.edges);
+    assert_eq!(ours.edges.len(), 2);
+}
+
+/// A branch that ended is not run again at the same delta: the second
+/// pass over the first's state, at the same temperature, touches nothing
+/// and asks no grant.
+#[test]
+fn a_branch_that_ended_is_not_repeated_at_the_same_delta() {
+    let mut log = JournalLog::new(ready());
+    let first = program(&mut log, transmit_due, THRESHOLD);
+    assert!(first.answer.is_ok(), "{:?}", first.answer);
+    let after = first.state;
+    let mut log = JournalLog::new(ready());
+    let memories = RadioMemories::new(&mut log, 0);
+    let mut state = after;
+    let mut grant = Grant {
+        log: &log,
+        held: false,
+        edges: std::vec::Vec::new(),
+    };
+    let timer = super::Stepping(log.time());
+    let answer = with_hardware(&log, memories, |hardware: &mut Hardware<'_, '_, _>| {
+        calibration::<RomShortDelay, _, _, _, _>(
+            &timer,
+            hardware,
+            &mut grant,
+            &mut NoopPhyTargetObserver,
+            &mut state,
+            THRESHOLD,
+        )
+    })
+    .expect("each memory holds its block's window");
+    assert_eq!(answer, Ok(CalibrationProgress::default()));
+    assert!(grant.edges.is_empty());
+    assert!(log.accesses().is_empty());
+}
+
+/// The places of `log`'s accesses.
+fn places<A: Answers>(
+    log: &JournalLog<A>,
+) -> std::vec::Vec<(
+    oer_tools_test_journal::Region,
+    usize,
+    oer_tools_test_journal::Direction,
+)> {
+    log.accesses()
+        .iter()
+        .map(|access| (access.region, access.offset, access.direction))
+        .collect()
+}
+
+/// A fault in a branch's innermost scope: the trace is the vendor
+/// order's cut at the fault, with every take-down of what the branch
+/// opened in the reverse of its set-up; the last access is the
+/// compensation's restore, then the grant's release, and nothing after
+/// it; the transmit branch did not run after a failed common one.
+fn a_fault_ends_in_the_take_downs(
+    make: fn() -> PhyDevices<AsWritten>,
+    prepare: fn(&mut PhyState),
+    threshold: Option<u8>,
+    branches: Branches,
+    fault: fn(&Failure) -> bool,
+) {
+    let (difference, [ours, vendor]) = compared(make, prepare, threshold, branches);
+    assert_eq!(difference, None);
+    let Err(failure) = ours.answer else {
+        panic!("the pass fails: {:?}", ours.answer)
+    };
+    assert!(fault(&failure), "{failure:?}");
+    assert_eq!(ours.answer, vendor.answer);
+    assert_eq!(ours.edges, vendor.edges);
+    // One branch ran: its grant set, then released last.
+    let [(true, _), (false, released)] = ours.edges[..] else {
+        panic!("one grant, released: {:?}", ours.edges)
+    };
+    let mut log = JournalLog::new(make());
+    let _ran = program(&mut log, prepare, threshold);
+    let trace = places(&log);
+    assert_eq!(released, trace.len(), "nothing after the grant's release");
+    let restore = {
+        let mut log = JournalLog::new(make());
+        let _ran = over(&mut log, fresh, async |_timer, hardware, _grant, _state| {
+            oer_chips_esp32s31_hal::radio::phy::baseband::restore_tx_gain_compensation(hardware);
+        });
+        let acquired = {
+            let mut log = JournalLog::new(make());
+            over(
+                &mut log,
+                fresh,
+                async |_timer, _hardware, _grant, _state| {},
+            );
+            places(&log).len()
+        };
+        places(&log)[acquired..].to_vec()
+    };
+    assert!(
+        trace.ends_with(&restore),
+        "the compensation's restore is the last access"
+    );
+}
+
+/// The common row: the estimator never ready stops the RX gain inside
+/// the baseband off; the MAC's baseband is enabled, the force released,
+/// the compensation restored and the grant released.
+#[test]
+fn a_failed_rx_gain_ends_in_the_common_branch_s_take_downs() {
+    a_fault_ends_in_the_take_downs(
+        || {
+            models(|devices| {
+                devices.fe.estimator = Estimator::new(EstimatorScript {
+                    ready: Readiness::For(0),
+                    activity: Activity::First(0),
+                    accumulators: Accumulators::Constant([0, 0, 0x40]),
+                    signal: Signal::Constant([0; 4]),
+                });
+            })
+        },
+        fresh,
+        DUE,
+        Branches::Both,
+        |failure| matches!(failure, Failure::RxGain(_)),
+    );
+}
+
+/// The common row's other step: the channel's restore stopped inside it,
+/// on the bus (its temperature's or its TX capacitance's), the RX gain
+/// before it whole.
+#[test]
+fn a_failed_channel_restore_ends_in_the_common_branch_s_take_downs() {
+    a_fault_ends_in_the_take_downs(
+        stuck_in_the_channel,
+        fresh,
+        DUE,
+        Branches::Both,
+        |failure| {
+            matches!(
+                failure,
+                Failure::Channel(
+                    crate::channel::PhyChipChannelFailure::Temperature(_)
+                        | crate::channel::PhyChipChannelFailure::TxCap(_)
+                )
+            )
+        },
+    );
+}
+
+/// The models with the bus's hosts busy from the fewest commands for
+/// which the pass passes its RX gain and stops in the channel's restore.
+fn stuck_in_the_channel() -> PhyDevices<AsWritten> {
+    let commands = (0..4_096)
+        .find(|commands| {
+            let mut log = JournalLog::new(stuck_from(*commands));
+            matches!(
+                program(&mut log, fresh, DUE).answer,
+                Err(Stop::Failure(Failure::Channel(
+                    crate::channel::PhyChipChannelFailure::Temperature(_)
+                        | crate::channel::PhyChipChannelFailure::TxCap(_)
+                )))
+            )
+        })
+        .expect("the channel's restore reaches the bus after the RX gain");
+    stuck_from(commands)
+}
+
+fn stuck_from(commands: usize) -> PhyDevices<AsWritten> {
+    models(|devices| {
+        devices.analog =
+            AnalogMaster::new(HostScript::StuckFrom(commands), AnalogAsWritten::new(0));
+    })
+}
+
+/// The transmit row: the power detector's SAR never ready stops Wi-Fi's
+/// TX DC inside the bandwidth 0; the bandwidth is restored, the MAC's
+/// baseband enabled, the digital gain released, the force released, the
+/// hardware frequency control on, the compensation restored and the grant
+/// released.
+#[test]
+fn a_failed_tx_dc_ends_in_the_transmit_branch_s_take_downs() {
+    a_fault_ends_in_the_take_downs(
+        || {
+            models(|devices| {
+                devices.fe.sar = Sar::new(SarScript {
+                    ready: Conversion::Never,
+                    samples: Samples::Cycling {
+                        base: 0x0f0,
+                        step: 37,
+                        period: 211,
+                    },
+                });
+            })
+        },
+        transmit_due,
+        THRESHOLD,
+        Branches::Transmit,
+        |failure| matches!(failure, Failure::TxDcPwdet(_)),
+    );
+}
