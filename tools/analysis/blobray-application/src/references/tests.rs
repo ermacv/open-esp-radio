@@ -1,4 +1,4 @@
-use super::{StoredScan, Targets};
+use super::{Names, StoredScan, Targets};
 use crate::in_process::Executable;
 use oer_tools_analysis_riscv_model::{ErrorCode, Work};
 fn executable(code: &[u32]) -> Vec<u8> {
@@ -131,7 +131,7 @@ fn data_scan_resource_failure_is_an_error_even_after_candidates_were_found() {
     ));
     let targets = Targets::capture(
         std::slice::from_ref(&input),
-        &["target".into()],
+        Names::Listed(&["target".into()]),
         &mut Work::new(u64::MAX),
     )
     .unwrap();

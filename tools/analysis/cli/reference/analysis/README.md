@@ -169,6 +169,44 @@ a value does not prove that its path runs. The JSON document is
 incomplete, which can hold further sites or less precise values, and
 `partial_causes` breaks them down by cause.
 
+### Parameter origins
+
+`blobray parameter-origins --input ROLE=PATH --symbol F --parameter N`
+answers which values reach parameter `aN` of `F`. One library analysis
+indexes every direct call (exact and may transfers of images, call and
+branch relocations of objects) with its argument registers, and every
+other use of a function's address (an object's relocation, a data word,
+an address made in code). The walk then reads argument `N` at each
+direct call of `F`. Where that argument is the caller's own parameter
+(`argK`), it asks the same of the caller's parameter `K`, to the end of
+every chain.
+
+Every origin is one of two:
+
+- a value (a constant, an image address, a symbol plus addend or a
+  section offset) with its chain of sites, from `F`'s caller outward;
+- a stop with its chain, one of:
+  - an unknown argument with its cause (as `call-arguments` gives it);
+  - an address on the caller's stack;
+  - another entry register;
+  - a site without register state;
+  - a caller without a name;
+  - a function no direct call reaches (`no-caller`);
+  - a function whose address is taken (`address-taken`, with every such
+    use);
+  - a cycle.
+
+A taken address is reported beside the origins found through direct
+calls, since further callers may exist. Functions are joined by name:
+two functions of one name are one function to the walk.
+
+The walk charges the operation's work (`--max-work-units`); past the
+limit the command fails, as every analysis does, with no partial
+answer. The JSON document is
+`{"schema":1,"analysis_resources":{...},"inputs":[...],"abi":...,"call_summaries":...,"read_only":[...],"symbol":...,"parameter":N,"origins":[...],"blocked":[...],"partial":N,"partial_causes":{...},"gaps":N,"scan":{...}}`.
+`blocked` lists the functions that cannot be analyzed, which can hold
+further sites.
+
 ### Calling convention
 
 Without an assumption, every register is unknown after a call the analysis

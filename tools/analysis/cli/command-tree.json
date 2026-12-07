@@ -15,7 +15,8 @@
       "mmio-diff",
       "symbols",
       "strings",
-      "call-arguments"
+      "call-arguments",
+      "parameter-origins"
     ]
   },
   {
@@ -166,6 +167,26 @@
     "path": [
       "blobray",
       "call-arguments"
+    ],
+    "subcommands": []
+  },
+  {
+    "flags": [
+      "--input",
+      "--symbol",
+      "--parameter",
+      "--abi",
+      "--call-summaries",
+      "--signatures",
+      "--read-only",
+      "--pointer-chains",
+      "--analysis-profile",
+      "--max-work-units"
+    ],
+    "forwards": false,
+    "path": [
+      "blobray",
+      "parameter-origins"
     ],
     "subcommands": []
   }

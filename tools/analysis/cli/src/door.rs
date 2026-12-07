@@ -244,6 +244,26 @@ enum Command<B: Binding> {
         #[command(flatten)]
         limits: InProcessOptions,
     },
+    /// Analyze every function of captured inputs in this process and report
+    /// every value that reaches one parameter of one function: the argument
+    /// at each direct call, followed to the callers' callers where it is
+    /// the caller's own parameter, each with its chain of sites, or the
+    /// site and cause that stopped it.
+    ParameterOrigins {
+        /// Repeat; a function names its input by position.
+        #[arg(long = "input", required = true, value_name = "ROLE=PATH", value_parser = BindingParser::<B>::new())]
+        inputs: Vec<B>,
+        /// The function whose parameter is followed.
+        #[arg(long = "symbol", required = true, value_name = "NAME")]
+        symbol: String,
+        /// The parameter: its argument register `a<N>`, 0 to 7.
+        #[arg(long = "parameter", required = true, value_name = "N", value_parser = clap::value_parser!(u8).range(0..8))]
+        parameter: u8,
+        #[command(flatten)]
+        assumptions: Assumptions,
+        #[command(flatten)]
+        limits: InProcessOptions,
+    },
 }
 
 impl<B: Binding> Command<B> {
@@ -270,6 +290,13 @@ impl<B: Binding> Command<B> {
             }
             Command::Callers { symbols, .. } | Command::CallArguments { symbols, .. } => {
                 vec![named("--symbol", Held::Symbol, symbols)]
+            }
+            Command::ParameterOrigins { symbol, .. } => {
+                vec![named(
+                    "--symbol",
+                    Held::Symbol,
+                    std::slice::from_ref(symbol),
+                )]
             }
             Command::FieldAccesses { .. }
             | Command::MmioDiff { .. }
@@ -539,6 +566,21 @@ fn run<B: Binding>(
             parse_inputs(files, inputs)?,
             &named,
             symbols,
+            assumptions.analysis(),
+            limits,
+            files,
+            Answer { format, sink },
+        ),
+        Command::ParameterOrigins {
+            inputs,
+            symbol,
+            parameter,
+            assumptions,
+            limits,
+        } => parameter_origins(
+            parse_inputs(files, inputs)?,
+            &named,
+            Question { symbol, parameter },
             assumptions.analysis(),
             limits,
             files,
@@ -1577,6 +1619,98 @@ fn call_arguments(
                 callers.len(),
                 crate::partial::human(&partial_causes),
                 blocked.len(),
+            )
+            .map_err(io_error)?;
+        }
+    }
+    out.flush().map_err(io_error)?;
+    Ok(ExitCode::SUCCESS)
+}
+
+/// The parameter `parameter-origins` follows.
+struct Question {
+    symbol: String,
+    parameter: u8,
+}
+
+/// Analyze the libraries `inputs` name in this process and print every
+/// origin of one parameter of one function.
+fn parameter_origins(
+    inputs: Vec<Input>,
+    named: &[app::names::Named],
+    question: Question,
+    assumptions: app::library::Assumptions<'_>,
+    limits: InProcessOptions,
+    files: &mut impl Files,
+    answer: Answer<'_, impl Write>,
+) -> Result<ExitCode> {
+    let Answer { format, sink } = answer;
+    let Question { symbol, parameter } = question;
+    let executables = inputs
+        .iter()
+        .map(|input| {
+            files
+                .read(&input.path)
+                .map(app::in_process::Executable::new)
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let mut control = limits.control();
+    app::names::refuse_absent(&executables, named, &mut control)?;
+    let app::library::ParameterOrigins {
+        analysis,
+        origins,
+        blocked,
+        scan,
+    } = app::library::parameter_origins(
+        &executables,
+        assumptions,
+        &symbol,
+        parameter,
+        &oer_tools_analysis_riscv_lift::RiscvDecoder,
+        &mut control,
+    )?;
+    let mut out = std::io::BufWriter::new(sink);
+    match format {
+        Format::Json => {
+            let document = crate::wire::ParameterOriginsDocument {
+                schema: crate::wire::PARAMETER_ORIGINS_SCHEMA,
+                analysis_resources: limits.resources(&control, analysis.limited),
+                inputs: inputs
+                    .iter()
+                    .zip(&executables)
+                    .map(|(input, executable)| crate::wire::RegisterAccessInput {
+                        role: input.role.clone(),
+                        sha256: executable.id().clone(),
+                    })
+                    .collect(),
+                abi: assumptions.abi,
+                call_summaries: assumptions.call_summaries,
+                pointer_chains: assumptions.pointer_chains,
+                read_only: assumptions.read_only.to_vec(),
+                symbol,
+                parameter,
+                origins,
+                blocked,
+                partial: analysis.partial,
+                partial_causes: analysis.partial_causes,
+                gaps: analysis.gaps,
+                scan,
+            };
+            serde_json::to_writer(&mut out, &document).map_err(json_error)?;
+            writeln!(out).map_err(io_error)?;
+        }
+        Format::Human => {
+            for origin in &origins {
+                writeln!(out, "{}", crate::parameter_origins::human(origin)).map_err(io_error)?;
+            }
+            writeln!(
+                out,
+                "{} origins of {symbol} a{parameter}; {} partial{}, {} blocked, {} gaps",
+                origins.len(),
+                analysis.partial,
+                crate::partial::human(&analysis.partial_causes),
+                blocked.len(),
+                analysis.gaps,
             )
             .map_err(io_error)?;
         }

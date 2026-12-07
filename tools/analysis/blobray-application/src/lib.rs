@@ -77,6 +77,7 @@ pub mod in_process;
 pub mod library;
 pub mod mmio_diff;
 pub mod names;
+pub mod parameter_origins;
 pub mod references;
 mod registers;
 pub mod symbols;

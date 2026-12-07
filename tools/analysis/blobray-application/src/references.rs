@@ -19,12 +19,30 @@ pub struct Target {
     pub name: Vec<u8>,
 }
 
+/// Which names a search selects: the listed ones, or every one.
+#[derive(Clone, Copy, Debug)]
+pub enum Names<'a> {
+    Listed(&'a [String]),
+    /// Every defined code symbol of the inputs: the parameter walk's index
+    /// of every direct call.
+    Every,
+}
+
+impl Names<'_> {
+    fn hold(self, name: &[u8]) -> bool {
+        match self {
+            Names::Listed(names) => names.iter().any(|wanted| wanted.as_bytes() == name),
+            Names::Every => true,
+        }
+    }
+}
+
 /// Sorted, cross-input address lookup.
 pub struct Targets {
     entries: Vec<Target>,
 }
 impl Targets {
-    pub fn capture(inputs: &[Executable], names: &[String], c: &mut Work) -> Result<Self> {
+    pub fn capture(inputs: &[Executable], names: Names<'_>, c: &mut Work) -> Result<Self> {
         let mut entries = Vec::new();
         for (input, executable) in inputs.iter().enumerate() {
             let mut position = c.position();
@@ -46,11 +64,7 @@ impl Targets {
                     {
                         continue;
                     }
-                    let Some(name) = symbol.name.as_ref().filter(|name| {
-                        names
-                            .iter()
-                            .any(|wanted| wanted.as_bytes() == name.as_slice())
-                    }) else {
+                    let Some(name) = symbol.name.as_ref().filter(|name| names.hold(name)) else {
                         continue;
                     };
                     entries
@@ -152,7 +166,7 @@ pub struct Reference {
 /// already means a call or an out-of-function jump (including a tail call).
 pub fn call_sites(
     records: &[FunctionRecord],
-    names: &[String],
+    names: Names<'_>,
     targets: &Targets,
     c: &mut Work,
 ) -> Result<Vec<Reference>> {
@@ -165,7 +179,7 @@ pub fn call_sites(
                 reference_kind: kind,
                 target,
                 ..
-            } if names.iter().any(|name| name.as_bytes() == target.name) => {
+            } if names.hold(&target.name) => {
                 found.push(Reference {
                     offset: raw.offset,
                     site: raw.offset + if *kind == ReferenceKind::Call { 4 } else { 0 },

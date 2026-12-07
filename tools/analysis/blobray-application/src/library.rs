@@ -12,8 +12,8 @@ mod queries;
 mod selection_tests;
 mod summaries;
 pub use queries::{
-    CallerResult, CallersSummary, FieldSummary, FunctionResult, QuerySummary, call_arguments,
-    callers, field_accesses,
+    CallerResult, CallersSummary, FieldSummary, FunctionResult, ParameterOrigins, QuerySummary,
+    call_arguments, callers, field_accesses, parameter_origins,
 };
 
 /// One analyzed function with its records, borrowed for a visit.

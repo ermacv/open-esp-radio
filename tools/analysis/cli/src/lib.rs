@@ -50,6 +50,7 @@ pub mod door;
 pub mod jump_table;
 pub mod listing;
 pub mod mmio;
+pub mod parameter_origins;
 pub mod partial;
 pub mod references;
 pub mod wire;
