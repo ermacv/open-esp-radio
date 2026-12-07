@@ -2,11 +2,17 @@
 //! facts: every standard name the harts' `isa` holds beyond the Rust
 //! target's letters, as `-C target-feature`. The vendor's extensions
 //! (`vendor-extensions`) are no names of the standard and stay out; no
-//! name of the standard is left out.
+//! name of the standard is left out. The same option asks for the
+//! linker's relaxation (`relax`), which is no extension of the harts.
 
 use oer_portable_riscv_isa::{Isa, Names};
 
 use crate::Result;
+
+/// The compiler's feature that writes the relocations the linker relaxes
+/// (`R_RISCV_RELAX` on each call and address, `R_RISCV_ALIGN` at each
+/// alignment of code): a call within reach becomes `jal` or `c.jal`.
+pub const RELAX: &str = "relax";
 
 /// The names the harts hold beyond the Rust target.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -41,14 +47,15 @@ impl TargetFeatures {
     }
 
     /// The codegen option enabling the names, in the order of
-    /// [`oer_portable_riscv_isa::Name`]; none when there are none.
-    pub fn option(self) -> Option<String> {
+    /// [`oer_portable_riscv_isa::Name`], and then [`RELAX`].
+    pub fn option(self) -> String {
         let names: Vec<String> = self
             .0
             .iter()
             .map(|name| format!("+{}", name.text()))
+            .chain([format!("+{RELAX}")])
             .collect();
-        (!names.is_empty()).then(|| format!("target-feature={}", names.join(",")))
+        format!("target-feature={}", names.join(","))
     }
 }
 
@@ -64,16 +71,16 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            features.option().as_deref(),
-            Some("target-feature=+zifencei,+zcb,+zcmp,+zcmt,+zba,+zbb,+zbs")
+            features.option(),
+            "target-feature=+zifencei,+zcb,+zcmp,+zcmt,+zba,+zbb,+zbs,+relax"
         );
     }
 
     #[test]
-    fn a_target_with_every_name_of_the_harts_adds_none() {
+    fn a_target_with_every_name_of_the_harts_adds_relax_alone() {
         let features = TargetFeatures::of("rv32imac", "riscv32imac-unknown-none-elf").unwrap();
         assert_eq!(features, TargetFeatures::NONE);
-        assert_eq!(features.option(), None);
+        assert_eq!(features.option(), "target-feature=+relax");
     }
 
     #[test]

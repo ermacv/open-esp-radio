@@ -228,6 +228,68 @@ fn pinned_codegen_keeps_different_callback_origins_in_distinct_functions() {
     }
 }
 
+#[test]
+fn under_the_image_flags_every_call_is_marked_for_the_linker_s_relaxation() {
+    let build = Build::new("toolchain-relaxation", OnFailure::Remove);
+    let object = build.case("out").join("relax.o");
+    let source = r#"
+        #![no_std]
+        #[inline(never)] #[unsafe(no_mangle)]
+        pub extern "C" fn callee(x: u32) -> u32 { x.wrapping_mul(3) }
+        #[unsafe(no_mangle)]
+        pub extern "C" fn caller(x: u32) -> u32 { callee(x).wrapping_add(callee(x ^ 1)) }
+    "#;
+    let mut flags = rustflags(
+        Vec::new(),
+        4096,
+        Path::new("/unused-linker"),
+        &Instrumentation::default(),
+        TargetFeatures::of(
+            "rv32imafc_zicsr_zifencei_zba_zbb_zbs_zcb_zcmp_zcmt",
+            "riscv32imafc-unknown-none-elf",
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    flags.extend(
+        [
+            "--target",
+            "riscv32imafc-unknown-none-elf",
+            "-Copt-level=3",
+            "-o",
+        ]
+        .map(str::to_owned),
+    );
+    flags.push(object.display().to_string());
+    let output = rustc("relaxation", source, &flags);
+    let diagnostics = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{diagnostics}");
+    assert!(
+        diagnostics.contains("unstable feature specified for `-Ctarget-feature`: `relax`"),
+        "{diagnostics}"
+    );
+    use oer_tools_analysis_elf::rv32;
+    let bytes = std::fs::read(object).unwrap();
+    let elf = oer_tools_analysis_elf::Elf::parse(&bytes).unwrap();
+    let mut calls = Vec::new();
+    let mut relaxed = std::collections::BTreeSet::new();
+    for section in elf.sections().filter(|section| section.executable) {
+        for relocation in elf.relocations(section.index).unwrap() {
+            let site = (section.index, relocation.at);
+            if relocation.r_type == rv32::R_RISCV_CALL_PLT.0 {
+                calls.push(site);
+            } else if relocation.r_type == rv32::R_RISCV_RELAX.0 {
+                relaxed.insert(site);
+            }
+        }
+    }
+    assert_eq!(calls.len(), 2, "{calls:?}");
+    assert!(
+        calls.iter().all(|call| relaxed.contains(call)),
+        "{calls:?} {relaxed:?}"
+    );
+}
+
 /// The relocatable object of the bootstrap loader fixture: an entry, the
 /// ESP-IDF application descriptor and read-only payload and tuning
 /// reference inputs of `profile`'s sizes. The committed

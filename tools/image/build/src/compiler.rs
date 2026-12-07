@@ -363,9 +363,7 @@ pub fn rustflags(
         "-C".to_owned(),
         "linker-flavor=ld.lld".to_owned(),
     ]);
-    if let Some(option) = target_features.option() {
-        flags.extend(["-C".to_owned(), option]);
-    }
+    flags.extend(["-C".to_owned(), target_features.option()]);
     flags.extend(instrumentation.rustflags().flat_map(|flag| {
         flag.split_whitespace()
             .map(str::to_owned)
@@ -423,7 +421,8 @@ mod tests {
             "-C debuginfo=1 -Z emit-stack-sizes -Z move-size-limit=4096 \
              -W large-assignments -Z share-generics=y \
              -Zmerge-functions=disabled -Cllvm-args=-enable-machine-outliner=never \
-             -C linker=/repo/target/image-linker/debug/oer-image-linker -C linker-flavor=ld.lld"
+             -C linker=/repo/target/image-linker/debug/oer-image-linker -C linker-flavor=ld.lld \
+             -C target-feature=+relax"
         );
         // Encoded flags preserve a linker path containing spaces.
         assert!(
@@ -458,7 +457,7 @@ mod tests {
             flags[flags.len() - 2..],
             [
                 "-C",
-                "target-feature=+zifencei,+zcb,+zcmp,+zcmt,+zba,+zbb,+zbs"
+                "target-feature=+zifencei,+zcb,+zcmp,+zcmt,+zba,+zbb,+zbs,+relax"
             ]
         );
     }
