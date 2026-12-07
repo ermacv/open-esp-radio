@@ -563,6 +563,8 @@ codegen-units = 1
 # riscv32imafc-unknown-none-elf -p <image>` (`cargo fw`).
 [profile.firmware]
 inherits = "release"
+# The images are built for size.
+opt-level = "s"
 panic = "abort"
 strip = false
 
