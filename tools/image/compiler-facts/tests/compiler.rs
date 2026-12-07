@@ -410,7 +410,7 @@ fn an_indirect_call_has_its_class_by_its_mechanism() {
 }
 
 #[test]
-fn each_forging_form_is_refused_with_its_instance_and_the_erasing_one_is_not() {
+fn each_forging_form_is_refused_with_its_instance_and_the_erasing_and_retyping_ones_are_not() {
     let directory = Build::new("taken-refusals");
     let report = taken(&directory, include_str!("fixtures/taken.rs"), "taken");
     let refusals: BTreeSet<(String, String)> = report["refusals"]
@@ -428,6 +428,8 @@ fn each_forging_form_is_refused_with_its_instance_and_the_erasing_one_is_not() {
                 "erase",
                 "same_class",
                 "first",
+                "retype_transmute",
+                "retype_cast",
             ]
             .into_iter()
             .find(|name| names(instance, name))
@@ -471,4 +473,34 @@ fn a_crate_outside_the_workspace_has_its_taken_sidecar_and_no_large_values_repor
             .is_empty()
     );
     assert!(!directory.join("outside.large-values.json").exists());
+}
+
+#[test]
+fn a_function_pointer_given_another_class_is_an_edge_between_the_classes() {
+    let directory = Build::new("taken-retypings");
+    let report = taken(&directory, include_str!("fixtures/taken.rs"), "taken");
+    let retypings: BTreeSet<String> = report["retypings"]
+        .as_array()
+        .expect("compiler fixture data is valid")
+        .iter()
+        .map(|retyping| {
+            let instance = retyping["instance"]
+                .as_str()
+                .expect("compiler fixture data is valid");
+            let function = ["retype_transmute", "retype_cast"]
+                .into_iter()
+                .find(|name| names(instance, name))
+                .unwrap_or(instance);
+            assert_eq!(retyping["from"], pointer("fn(u32)"), "{report:#}");
+            assert_eq!(retyping["to"], pointer("fn(u64)"), "{report:#}");
+            function.into()
+        })
+        .collect();
+    // A transmute and a pointer cast between two function pointer types;
+    // a change of lifetime alone (`same_class`) is no edge.
+    assert_eq!(
+        retypings,
+        BTreeSet::from(["retype_transmute".into(), "retype_cast".into()]),
+        "{report:#}"
+    );
 }

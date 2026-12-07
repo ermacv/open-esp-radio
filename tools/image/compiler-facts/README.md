@@ -66,8 +66,9 @@ compiler verdict. JSON has a versioned image envelope with per-crate
 
 Every crate the driver compiles has a schema-1 sidecar
 `<crate><extra-filename>.taken.json`: each function whose address the code
-generated for the crate takes, each indirect call it makes, and each cast
-that would make a function pointer of another class. A class is what an
+generated for the crate takes, each indirect call it makes, each
+function pointer given another class, and each cast that would make a
+function pointer from what holds none. A class is what an
 indirect call may reach by the language's types:
 
 | Class | Of a function pointer, a target | Of an indirect call |
@@ -89,14 +90,29 @@ instance or static that takes it:
 | `constant` | a function's address inside a MIR constant, by the type at its offset |
 | `static` | a function's address inside a static's initializer |
 
-A vtable lists its drop only for a type that needs one. A refusal names
+A vtable lists its drop only for a type that needs one.
+
+A transmute, and a pointer cast between two pointees, is read place by
+place, at each place where its target holds a function pointer (a slice
+pointee is read as its element):
+
+- the source holds a function pointer of the same class there: nothing;
+- of another class: a **retyping**, recorded as its instance, the class
+  the pointer had (`from`) and the class it is given (`to`). The value is
+  in general a parameter, not a named function, so a retyping is an edge
+  between two classes: what the first may reach, a call of the second may
+  reach; the consumer closes over the edges;
+- no function pointer there, or the source is an integer: a refusal.
+
+A cast that erases (the target holds no function pointer) is free. A
+refusal names
 its instance, its form and its span (the statement's own: inside a body
 MIR inlined, the inlined callee's):
 
 | Refusal | Form |
 |---|---|
-| `pointer-cast` | a pointer cast to a pointer to a type holding a function pointer, from a pointer to a type that does not hold the same class at that place, or from an integer; the erasing direction is free |
-| `transmute` | a transmute into a type holding a function pointer from a type that does not hold the same class at that place |
+| `pointer-cast` | a pointer cast to a pointer to a type holding a function pointer, from a pointer to a type that holds none at that place, or from an integer |
+| `transmute` | a transmute into a type holding a function pointer, from a type that holds none at that place |
 | `union` | a union whose fields hold function pointers of different classes |
 
 The pinned public API panics on an async closure's kind

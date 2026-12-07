@@ -75,16 +75,27 @@ pub struct Call {
     pub class: Class,
 }
 
-/// A form that would make a function pointer of another class.
+/// A function pointer of one class given another class: whatever the first
+/// class may reach, a call of the second may reach. The value is in general
+/// a parameter, not a named function, so the record is an edge between the
+/// two classes, which the consumer closes over.
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+pub struct Retyping {
+    pub instance: String,
+    pub from: Class,
+    pub to: Class,
+}
+
+/// A form that would make a function pointer from what holds none.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Forging {
     /// A cast to a pointer to a type holding a function pointer, from a
-    /// pointer to a type that does not hold it there (the erasing direction
-    /// is free), or from an integer.
+    /// pointer to a type that holds no function pointer at that place (the
+    /// erasing direction is free), or from an integer.
     PointerCast,
     /// A transmute into a type holding a function pointer, from a type that
-    /// does not hold the same class there.
+    /// holds no function pointer at that place.
     Transmute,
     /// A union whose fields hold function pointers of different classes.
     Union,
@@ -103,8 +114,17 @@ pub struct Taken {
     pub crate_name: String,
     pub targets: BTreeSet<Target>,
     pub calls: BTreeSet<Call>,
+    pub retypings: BTreeSet<Retyping>,
     pub refusals: BTreeSet<Refusal>,
     pub errors: BTreeSet<String>,
+}
+
+/// What a source holds at the places its target holds function pointers.
+enum Places {
+    /// A function pointer at each, and the pairs of classes that differ.
+    Held(Vec<(Class, Class)>),
+    /// No function pointer at one of them.
+    Unheld,
 }
 
 /// How deep a type is walked for the function pointers it holds.
@@ -256,12 +276,48 @@ impl Taken {
             .collect()
     }
 
-    /// Whether `from` holds, at each place `to` holds a function pointer, one
-    /// of the same class.
-    fn holds_the_same(classes: &dyn Classes, to: Ty, from: Ty) -> bool {
-        let wanted = Self::classes_of(classes, to);
-        let held = Self::classes_of(classes, from);
-        wanted.iter().all(|place| held.contains(place))
+    /// What `from` holds at each place `to` holds a function pointer
+    /// (`None` for a `from` that is no value of a type: an integer's
+    /// address).
+    fn places(classes: &dyn Classes, to: Ty, from: Option<Ty>) -> Places {
+        let held = from.map_or_else(Vec::new, |from| Self::classes_of(classes, from));
+        let mut retyped = Vec::new();
+        for (offset, wanted) in Self::classes_of(classes, to) {
+            match held.iter().find(|(at, _)| *at == offset) {
+                Some((_, class)) if *class == wanted => {}
+                Some((_, Some(class))) => {
+                    if let Some(wanted) = wanted {
+                        retyped.push((class.clone(), wanted));
+                    }
+                }
+                Some((_, None)) | None => return Places::Unheld,
+            }
+        }
+        Places::Held(retyped)
+    }
+
+    /// A transmute's or a pointer cast's outcome by place.
+    fn retype(
+        &mut self,
+        generated: &Generated<'_>,
+        by: &str,
+        form: Forging,
+        places: Places,
+        detail: String,
+        span: Span,
+    ) {
+        match places {
+            Places::Held(retyped) => {
+                for (from, to) in retyped {
+                    self.retypings.insert(Retyping {
+                        instance: by.into(),
+                        from,
+                        to,
+                    });
+                }
+            }
+            Places::Unheld => self.refuse(generated, by, form, detail, span),
+        }
     }
 
     /// The function addresses an allocation of type `ty` holds.
@@ -619,32 +675,16 @@ impl Taken {
                 }
             }
             CastKind::Transmute => {
-                if !Self::classes_of(classes, target).is_empty()
-                    && !Self::holds_the_same(classes, target, source)
-                {
-                    self.refuse(
-                        generated,
-                        by,
-                        Forging::Transmute,
-                        format!("{source} -> {target}"),
-                        span,
-                    );
-                }
+                let places = Self::places(classes, target, Some(source));
+                let detail = format!("{source} -> {target}");
+                self.retype(generated, by, Forging::Transmute, places, detail, span);
             }
             CastKind::PtrToPtr | CastKind::PointerWithExposedProvenance => {
-                if let Some(to) = pointee(classes, target).map(|to| element(classes, to))
-                    && !Self::classes_of(classes, to).is_empty()
-                    && !pointee(classes, source).is_some_and(|from| {
-                        Self::holds_the_same(classes, to, element(classes, from))
-                    })
-                {
-                    self.refuse(
-                        generated,
-                        by,
-                        Forging::PointerCast,
-                        format!("{source} -> {target}"),
-                        span,
-                    );
+                if let Some(to) = pointee(classes, target).map(|to| element(classes, to)) {
+                    let from = pointee(classes, source).map(|from| element(classes, from));
+                    let places = Self::places(classes, to, from);
+                    let detail = format!("{source} -> {target}");
+                    self.retype(generated, by, Forging::PointerCast, places, detail, span);
                 }
             }
             _ => {}

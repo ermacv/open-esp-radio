@@ -138,6 +138,17 @@ pub fn same_class(function: fn(&'static u32) -> u32) -> fn(&u32) -> u32 {
     unsafe { core::mem::transmute(function) }
 }
 
+#[inline(never)]
+pub fn retype_transmute(function: fn(u32)) -> fn(u64) {
+    // SAFETY: none; the fixture's transmute is the retyping's subject.
+    unsafe { core::mem::transmute(function) }
+}
+
+#[inline(never)]
+pub fn retype_cast(table: *const fn(u32)) -> *const fn(u64) {
+    table.cast()
+}
+
 pub union Pun {
     pub narrow: fn(u32),
     pub wide: fn(u64),
