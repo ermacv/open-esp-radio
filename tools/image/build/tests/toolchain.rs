@@ -276,10 +276,12 @@ fn under_the_image_flags_every_call_is_marked_for_the_linker_s_relaxation() {
     for section in elf.sections().filter(|section| section.executable) {
         for relocation in elf.relocations(section.index).unwrap() {
             let site = (section.index, relocation.at);
-            if relocation.r_type == rv32::R_RISCV_CALL_PLT.0 {
-                calls.push(site);
-            } else if relocation.r_type == rv32::R_RISCV_RELAX.0 {
-                relaxed.insert(site);
+            match relocation.r_type {
+                r_type if r_type == rv32::R_RISCV_CALL_PLT.0 => calls.push(site),
+                r_type if r_type == rv32::R_RISCV_RELAX.0 => {
+                    relaxed.insert(site);
+                }
+                _ => {}
             }
         }
     }

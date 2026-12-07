@@ -480,7 +480,7 @@ mod tests {
             "-Z emit-stack-sizes -Z move-size-limit=4096 -W large-assignments \
              -Z share-generics=y -Zmerge-functions=disabled \
              -Cllvm-args=-enable-machine-outliner=never -C linker=/linker -C linker-flavor=ld.lld \
-             --cfg oer_trace --cfg oer_debug_control"
+             -C target-feature=+relax --cfg oer_trace --cfg oer_debug_control"
         );
         let root = Path::new("/checkout");
         assert_eq!(
