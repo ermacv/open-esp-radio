@@ -512,7 +512,7 @@ const fn csr(word: u32) -> u16 {
     u16::from_le_bytes([low, high])
 }
 
-/// A Zba, Zbb, Zbs or Zicsr word, with the extension it needs.
+/// A Zba, Zbb, Zbs, Zicsr or Zifencei word, with the extension it needs.
 fn word(word: u32) -> Option<(Instruction, Extensions)> {
     let dest = Reg::field::<7>(word);
     let funct3 = field::<12, 3>(word);
@@ -606,6 +606,12 @@ fn word(word: u32) -> Option<(Instruction, Extensions)> {
             }),
             Extensions::ZICSR,
         )),
+        // SOURCE: the unprivileged ISA, Zifencei: `fence.i` is MISC-MEM with
+        // funct3 001. "The unused fields in the FENCE.I instruction,
+        // imm[11:0], rs1, and rd, are reserved for finer-grain fences in
+        // future extensions. For forward compatibility, base implementations
+        // shall ignore these fields": any value of them is `fence.i`.
+        (0x0f, _, 1) => Some((Instruction::Zifencei, Extensions::ZIFENCEI)),
         _ => None,
     }
 }

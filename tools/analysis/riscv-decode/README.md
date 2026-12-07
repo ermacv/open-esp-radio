@@ -22,11 +22,12 @@ field `s0`..`s7`, and rv-asm's register, the one boundary to that crate,
 enters in the `base` module. `Reg::SP`, `Reg::RA`, `Reg::A0`, `Reg::A1` and
 `constant::<N>()` are checked by the build; `get()` indexes a table of 32.
 `Extensions::ALL` is
-`rv32imafc_zicsr_zba_zbb_zbs_zcb_zcmp` without Zcmt; `Extensions::RV32IMAC` is the
+`rv32imafc_zicsr_zifencei_zba_zbb_zbs_zcb_zcmp` without Zcmt; `Extensions::RV32IMAC` is the
 base with M, A and C.
 
 `Instruction` has a variant an extension: `I`, `M`, `A`, `F`, `Zicsr`,
-`Zba`, `Zbb`, `Zbs` and `Zcmp`, and `Unimp` for the encodings guaranteed to
+`Zba`, `Zbb`, `Zbs`, `Zcmp` and `Zifencei` (`fence.i`, which writes no
+register and no memory), and `Unimp` for the encodings guaranteed to
 trap. A 16-bit encoding has no variant of its own: a C or Zcb form decodes
 to the operation it encodes (`c.lbu` to `I(Lbu)`, `c.zext.b` to
 `I(Andi 255)`, `c.not` to `I(Xori -1)`, `c.mul` to `M(Mul)`, `c.sext.b`,
@@ -80,10 +81,10 @@ The `llvm_reference` test checks the accepted encoding space against the
 and every major opcode, `funct3` and bits 31:20 with sampled register fields.
 It runs with the crate's tests, in a few seconds. It compares which encodings
 decode, not their text, so a Zcb form printed as its operation reads as
-before. It names the expected differences: Zifencei is outside
-`Extensions::ALL`, privileged instructions (`mret`, `wfi`, …) are not decoded,
-FENCE decodes with the reserved `rd`, `rs1` and
-`fm` values base implementations ignore, and `cm.mvsa01` with equal registers
+before. It names the expected differences: privileged instructions
+(`mret`, `wfi`, …) are not decoded, FENCE decodes with the reserved `rd`,
+`rs1` and `fm` values base implementations ignore, FENCE.I with the
+reserved `imm`, `rs1` and `rd` values they ignore, and `cm.mvsa01` with equal registers
 is reserved.
 
 ```console

@@ -158,7 +158,10 @@ fn expected(encoding: u32, compressed: bool, decoded: bool) -> Option<&'static s
         (0x73, _, false) => {
             Some("privileged instructions (mret, wfi, sret, sfence.vma) are not decoded")
         }
-        (0x0f, 1, false) => Some("Zifencei is outside Extensions::ALL"),
+        (0x0f, 1, true) => Some(
+            "FENCE.I with nonzero imm, rs1 or rd: base implementations ignore those fields; \
+             LLVM does not decode them",
+        ),
         (0x0f, 0, true) => Some(
             "FENCE with nonzero rd, rs1 or a reserved fm: base implementations ignore \
              those fields; LLVM does not decode them",

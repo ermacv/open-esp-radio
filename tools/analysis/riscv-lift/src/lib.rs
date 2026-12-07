@@ -99,7 +99,8 @@ impl FunctionDecoder for RiscvDecoder {
             | Instruction::Zba(_)
             | Instruction::Zbb(_)
             | Instruction::Zbs(_)
-            | Instruction::Zcmp(_) => InstructionFlow::Next,
+            | Instruction::Zcmp(_)
+            | Instruction::Zifencei => InstructionFlow::Next,
         };
         Some(DecodedOp {
             length: width as u8,
@@ -252,6 +253,14 @@ mod tests {
                 SemanticOp::Integer { right: Operand::Immediate(value), .. }
                 if value == signed as u32));
         }
+    }
+    #[test]
+    fn fence_i_falls_through_and_changes_nothing_of_the_model() {
+        let fence_i = 0x0000_100fu32.to_le_bytes();
+        let decoded = RiscvDecoder.decode(&fence_i).unwrap();
+        assert_eq!(decoded.flow, InstructionFlow::Next);
+        assert_eq!((decoded.length, decoded.text.as_str()), (4, "fence.i"));
+        assert_eq!(RiscvDecoder.lift(&fence_i).operation(), SemanticOp::None);
     }
     #[test]
     fn only_a_jump_through_a_link_register_at_zero_that_links_none_returns() {

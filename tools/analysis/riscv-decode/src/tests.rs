@@ -133,6 +133,7 @@ fn all_but(missing: Extensions) -> Extensions {
         Extensions::ZCB,
         Extensions::ZCMP,
         Extensions::ZICSR,
+        Extensions::ZIFENCEI,
     ]
     .into_iter()
     .filter(|single| *single != missing)
@@ -168,6 +169,28 @@ fn a_zba_form_needs_zba() {
             &0x20c5_e533u32.to_le_bytes(),
         ],
     );
+}
+
+#[test]
+fn fence_i_needs_zifencei_and_takes_any_value_of_its_reserved_fields() {
+    // `fence.i` (LLVM's encoding), then with imm, rs1 and rd all set: base
+    // implementations ignore those fields.
+    let plain = 0x0000_100fu32.to_le_bytes();
+    // imm, rs1 and rd all ones; funct3 001; MISC-MEM.
+    let reserved = 0xffff_9f8fu32;
+    needs_only(Extensions::ZIFENCEI, &[&plain, &reserved.to_le_bytes()]);
+    for bytes in [plain, reserved.to_le_bytes()] {
+        let (instruction, length) = decoded(&bytes, Extensions::ALL).unwrap();
+        assert_eq!((instruction, length), (Instruction::Zifencei, 4));
+        assert_eq!(instruction.to_string(), "fence.i");
+        assert_eq!(instruction.writes(), Registers::NONE);
+        assert_eq!(instruction.memory(), Memory::None);
+    }
+    // FENCE (funct3 000) stays the base's.
+    assert!(matches!(
+        decoded(&0x0ff0_000fu32.to_le_bytes(), Extensions::ALL),
+        Some((Instruction::I(Base::Fence { .. }), 4))
+    ));
 }
 
 #[test]
