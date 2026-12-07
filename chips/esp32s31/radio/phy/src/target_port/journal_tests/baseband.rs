@@ -117,7 +117,7 @@ async fn vendor_order<A: Answers>(
     baseband::configure_forced_digital_gain(hardware, PhyForcedDigitalGain::Disabled, -120, -120);
     receive(&completer, hardware, &mut NoopPhyTargetObserver, state)?;
     crate::hardware::enable_phy_agc(hardware);
-    channel(&completer, hardware, &mut NoopPhyTargetObserver, state, 11).await?;
+    channel(&completer, hardware, &mut NoopPhyTargetObserver, state, 11)?;
     frequency::set_baseband_mode(hardware, BasebandMode::Idle);
     baseband::configure_i2c_tx_rate(hardware);
     baseband::configure_tx_power_tracking(hardware, PhyTxPowerTracking::Enabled);

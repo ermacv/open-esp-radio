@@ -172,7 +172,6 @@ where
                 state,
                 channel_or_frequency,
             )
-            .await
         },
     )
     .await;
@@ -370,7 +369,7 @@ where
 
 /// The channel, whole, inside the registration's force-TX/RX pair; what
 /// it reads and tunes is the state's.
-pub(super) async fn channel<D, T, R, O>(
+pub(super) fn channel<D, T, R, O>(
     completer: &TargetCompleter<'_, D, T>,
     registers: &mut R,
     observer: &mut O,
@@ -394,10 +393,6 @@ where
             cbw: 0,
         },
     )
-    .await
     .map(|_| ())
-    .map_err(|stop| match stop {
-        super::channel::Stop::Failure(failure) => Stop::Failure(Failure::Channel(failure)),
-        super::channel::Stop::Port(error) => Stop::Port(error),
-    })
+    .map_err(|failure| Stop::Failure(Failure::Channel(failure)))
 }
