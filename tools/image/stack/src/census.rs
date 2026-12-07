@@ -378,6 +378,7 @@ impl Inputs<'_, '_> {
             function.address,
             function.address.saturating_add(function.size),
         );
+        let dispatches = dispatches(self.image, start, end, control)?;
         let mut written: BTreeMap<u32, u32> = BTreeMap::new();
         let mut pending = vec![(start, 0u32)];
         let mut inputs = 0u32;
@@ -456,9 +457,13 @@ impl Inputs<'_, '_> {
                     if dest == Reg::ZERO && base == Reg::RA {
                         through |= RESULTS & unwritten;
                     } else if dest == Reg::ZERO {
-                        // A jump the walk does not follow: it may go on
-                        // anywhere with what is unwritten.
-                        inputs |= unwritten;
+                        // A jump the walk does not follow: a tail call,
+                        // which takes the arguments, or a dispatch of one of
+                        // the function's compiler tables.
+                        inputs |= ARGUMENTS & unwritten;
+                        for &entry in &dispatches {
+                            pending.push((entry, state));
+                        }
                     } else {
                         inputs |= ARGUMENTS & unwritten;
                         pending.push((after, state | !SAVED));
@@ -581,22 +586,7 @@ fn walk(
     // reads them, and every entry of the compiler's tables whose entries
     // lie in the function: where its dispatches may go.
     let swept = crate::sweep::transfers(image, function, control)?;
-    let mut dispatches = Vec::new();
-    for symbol in image.file().symbols() {
-        control.checkpoint(1)?;
-        let Ok(table) = u32::try_from(symbol.address) else {
-            continue;
-        };
-        if !image.is_jump_table(table) {
-            continue;
-        }
-        let words: Vec<u32> = image.jump_table(table).into_iter().flatten().collect();
-        if !words.is_empty() && words.iter().all(|&word| word >= start && word < end) {
-            dispatches.extend(words.iter().map(|word| word & !1));
-        }
-    }
-    dispatches.sort_unstable();
-    dispatches.dedup();
+    let dispatches = dispatches(image, start, end, control)?;
     // At each instruction: the registers holding an address made from the
     // value (`held`) and those holding a word loaded through one (`loaded`).
     let mut seen: BTreeMap<u32, (u32, u32)> = BTreeMap::new();
@@ -840,6 +830,33 @@ fn walk(
         (true, true) => Use::Dispatched,
         (true, false) => Use::Read,
     })
+}
+
+/// Every entry of the compiler's tables whose entries all lie in
+/// `[start, end)`: where a dispatch of that function may go.
+fn dispatches(
+    image: &ImageFacts<'_>,
+    start: u32,
+    end: u32,
+    control: &mut Work,
+) -> Result<Vec<u32>> {
+    let mut dispatches = Vec::new();
+    for symbol in image.file().symbols() {
+        control.checkpoint(1)?;
+        let Ok(table) = u32::try_from(symbol.address) else {
+            continue;
+        };
+        if !image.is_jump_table(table) {
+            continue;
+        }
+        let words: Vec<u32> = image.jump_table(table).into_iter().flatten().collect();
+        if !words.is_empty() && words.iter().all(|&word| word >= start && word < end) {
+            dispatches.extend(words.iter().map(|word| word & !1));
+        }
+    }
+    dispatches.sort_unstable();
+    dispatches.dedup();
+    Ok(dispatches)
 }
 
 /// The bytes of the instruction 4 bytes before `pc`.
