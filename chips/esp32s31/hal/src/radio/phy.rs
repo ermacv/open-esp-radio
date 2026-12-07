@@ -40,6 +40,8 @@ pub mod rx_dco;
 pub mod temperature;
 
 #[cfg(test)]
+mod entry_tests;
+#[cfg(test)]
 mod observe_tests;
 #[cfg(test)]
 pub(crate) mod on_journal;
