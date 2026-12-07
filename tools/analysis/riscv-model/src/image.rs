@@ -48,3 +48,56 @@ impl ReadOnlyWindow {
         })
     }
 }
+
+/// What a caller declares constant beyond what the image proves: the
+/// caller's claim, which an analysis checks only against the stores it sees.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
+pub enum Declared {
+    /// One aligned word that holds `value` at every load, whatever the file
+    /// holds there (a word placed in RAM has no bytes of its own).
+    Word { address: u32, value: u32 },
+    /// A range of a writable section whose file bytes are constant.
+    Bytes { start: u32, length: u32 },
+}
+
+impl Declared {
+    /// The bytes it covers: `[start, end)`.
+    pub fn range(self) -> (u64, u64) {
+        match self {
+            Self::Word { address, .. } => (u64::from(address), u64::from(address) + 4),
+            Self::Bytes { start, length } => {
+                (u64::from(start), u64::from(start) + u64::from(length))
+            }
+        }
+    }
+
+    /// Whether it covers all of `[start, start + length)`.
+    pub fn covers(self, start: u64, length: u64) -> bool {
+        let (first, end) = self.range();
+        start >= first && start.saturating_add(length) <= end
+    }
+
+    /// Whether it covers any byte of `[start, start + length)`.
+    pub fn touches(self, start: u64, length: u64) -> bool {
+        let (first, end) = self.range();
+        start < end && start.saturating_add(length) > first
+    }
+}
+
+/// A declaration with the caller's text for where it comes from.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Declaration {
+    pub declared: Declared,
+    pub source: String,
+}
+
+/// What an image's memory holds constant: the sections the image proves,
+/// the caller's read-only windows over whole sections, and the caller's
+/// declarations (a word or a range), each read before the file's bytes.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ConstantMemory<'a> {
+    pub read_only: &'a [ReadOnlyWindow],
+    pub declarations: &'a [Declaration],
+}

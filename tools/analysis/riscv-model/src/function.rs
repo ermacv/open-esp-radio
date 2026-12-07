@@ -17,6 +17,11 @@ pub trait ImageMemory {
         None
     }
     fn read_constant(&self, address: u32, bytes: &mut [u8], control: &mut Work) -> Result<bool>;
+    /// The index of the caller's declaration that `read_constant` reads for
+    /// `[address, address + length)`, if one does.
+    fn declaration(&self, _address: u32, _length: u64) -> Option<u32> {
+        None
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Serialize, Deserialize)]
@@ -252,6 +257,12 @@ pub enum FunctionRecord {
     SemanticGap {
         offset: u64,
         reason: SemanticGapReason,
+    },
+    /// The load at `offset` read the caller's declaration `declaration`
+    /// (its index), not the image's bytes.
+    DeclaredRead {
+        offset: u64,
+        declaration: u32,
     },
     Instruction {
         offset: u64,

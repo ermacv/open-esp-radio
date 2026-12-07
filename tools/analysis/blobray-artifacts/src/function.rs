@@ -61,13 +61,14 @@ fn reserved<T>(count: usize) -> Result<Vec<T>> {
     Ok(v)
 }
 /// Own captured bytes in this callback scope; parsed views cannot escape it.
-/// A linked image's sections inside `read_only` hold constants whatever
-/// their flags say ([`ReadOnlyWindow`]). An object outside the profile is
-/// the inner refusal, and `consume` does not run.
+/// A linked image's sections inside `constants`' read-only windows hold
+/// constants whatever their flags say ([`ReadOnlyWindow`]), and its
+/// declarations are read before the file's bytes. An object outside the
+/// profile is the inner refusal, and `consume` does not run.
 pub fn with_prepared_object<T>(
     source: &dyn ByteSource,
     payload: &ArtifactId,
-    read_only: &[ReadOnlyWindow],
+    constants: ConstantMemory<'_>,
     control: &mut Work,
     consume: impl FnOnce(&mut PreparedObject<'_>, &mut Work) -> Result<T>,
 ) -> Result<std::result::Result<T, OutsideProfile>> {
@@ -75,7 +76,7 @@ pub fn with_prepared_object<T>(
     // Lossless on the 64-bit host (the `compile_error!` above).
     let mut bytes = vec![0; source.len() as usize];
     source.read_at(0, &mut bytes, control)?;
-    match prepare_captured(&bytes, payload, read_only, control)? {
+    match prepare_captured(&bytes, payload, constants, control)? {
         Ok(mut object) => consume(&mut object, control).map(Ok),
         Err(outside) => Ok(Err(outside)),
     }
@@ -88,7 +89,7 @@ pub fn with_prepared_object<T>(
 pub fn prepare_captured<'a>(
     bytes: &'a [u8],
     payload: &ArtifactId,
-    read_only: &[ReadOnlyWindow],
+    constants: ConstantMemory<'a>,
     control: &mut Work,
 ) -> Result<std::result::Result<PreparedObject<'a>, OutsideProfile>> {
     control.phase(RunPhase::PrepareObject)?;
@@ -133,7 +134,7 @@ pub fn prepare_captured<'a>(
         return Err(malformed("ambiguous physical symbol tables"));
     }
     let image = if file.kind() == object::ObjectKind::Executable {
-        match oer_tools_analysis_riscv_program::ProgramView::new(bytes, &view, read_only, control)?
+        match oer_tools_analysis_riscv_program::ProgramView::new(bytes, &view, constants, control)?
         {
             Ok(image) => Some(image),
             Err(outside) => return Ok(Err(outside)),

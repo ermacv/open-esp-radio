@@ -183,7 +183,7 @@ fn analyze_without_summaries(
                 input,
                 member,
                 assumptions.abi,
-                assumptions.read_only,
+                assumptions.constants(),
                 assumptions.functions,
                 assumptions.pointer_chains,
                 &NoSummaries,
@@ -359,9 +359,20 @@ pub struct Assumptions<'a> {
     /// section flags say, such as flash mapped for reading: constants are
     /// read from the file-backed bytes inside them.
     pub read_only: &'a [ReadOnlyWindow],
+    /// The caller's declarations of constant words and ranges, read before
+    /// the file's bytes: its claim, checked only against the stores seen.
+    pub declarations: &'a [Declaration],
 }
 
-impl Assumptions<'_> {
+impl<'a> Assumptions<'a> {
+    /// What the image's memory holds constant under these assumptions.
+    pub fn constants(self) -> ConstantMemory<'a> {
+        ConstantMemory {
+            read_only: self.read_only,
+            declarations: self.declarations,
+        }
+    }
+
     fn selects(self, name: Option<&[u8]>) -> bool {
         self.functions.is_empty()
             || name.is_some_and(|name| {
@@ -520,7 +531,7 @@ fn analyze_object(
     input: u64,
     member: Member<'_>,
     abi: Option<oer_tools_analysis_riscv_model::CallAbi>,
-    read_only: &[ReadOnlyWindow],
+    constants: ConstantMemory<'_>,
     names: &[String],
     pointer_chains: bool,
     returns: &dyn CallSummaries,
@@ -611,7 +622,7 @@ fn analyze_object(
     let prepared = oer_tools_analysis_blobray_artifacts::with_prepared_object(
         bytes,
         &payload,
-        read_only,
+        constants,
         control,
         |prepared, c| {
             let bytes = prepared.bytes();
@@ -639,7 +650,9 @@ fn analyze_object(
                 }
                 Some(elf::ObjectKind::Executable) => {
                     match oer_tools_analysis_riscv_program::facts::ImageFacts::new(
-                        bytes, read_only, c,
+                        bytes,
+                        constants.read_only,
+                        c,
                     ) {
                         Ok(facts) => image_facts = Some(facts),
                         Err(error) => unreadable(error, c)?,

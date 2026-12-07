@@ -34,6 +34,7 @@ fn call(
             offset,
             kind: Kind::Transfer,
             arguments: arguments.to_vec(),
+            declarations: Vec::new(),
         },
     );
 }
@@ -274,6 +275,7 @@ fn every_stop_names_its_site_and_cause() {
             offset: 0x5,
             kind: Kind::Relocation,
             arguments: vec![parameter(0)],
+            declarations: Vec::new(),
         },
     );
     call(

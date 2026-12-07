@@ -238,6 +238,8 @@ pub struct ParameterOrigins {
     /// may hold further sites.
     pub blocked: Vec<LibraryFunction>,
     pub scan: references::ScanSummary,
+    /// Every declaration, with the stores seen that agree with it.
+    pub declarations: Vec<crate::declarations::Checked>,
 }
 
 /// Every origin of parameter `a<parameter>` of `symbol`. The walk follows
@@ -264,6 +266,7 @@ pub fn parameter_origins(
     let mut blocked = Vec::new();
     let mut stored_parameter = stores.then(Vec::new);
     let mut names = BTreeSet::from([symbol.as_bytes().to_vec()]);
+    let mut checks = crate::declarations::Checks::new(assumptions.declarations);
     let (analysis, scan) = index_pass(
         inputs,
         assumptions,
@@ -275,9 +278,12 @@ pub fn parameter_origins(
             parameter,
             blocked: &mut blocked,
             stores: stored_parameter.as_mut(),
+            checks: &mut checks,
         },
         control,
     )?;
+    // A declaration the image's stores contradict refuses the answer.
+    let declarations = checks.finish()?;
     loop {
         index.indexed(core::mem::take(&mut names));
         match parameter_origins::origins(&index, symbol.as_bytes(), parameter, control)? {
@@ -289,6 +295,7 @@ pub fn parameter_origins(
                     stores: stored_parameter,
                     blocked,
                     scan,
+                    declarations,
                 });
             }
             parameter_origins::Reach::Needs(needed) => names = needed,
@@ -306,13 +313,14 @@ pub fn parameter_origins(
 }
 
 /// What one indexing analysis gathers beside the calls of its names.
-enum Pass<'p> {
+enum Pass<'p, 'd> {
     /// The first: every definition, the blocked functions and the stores.
     First {
         symbol: &'p str,
         parameter: u8,
         blocked: &'p mut Vec<LibraryFunction>,
         stores: Option<&'p mut Vec<parameter_origins::Store>>,
+        checks: &'p mut crate::declarations::Checks<'d>,
     },
     Later,
 }
@@ -325,7 +333,7 @@ fn index_pass(
     decoder: &dyn FunctionSemantics,
     names: &BTreeSet<Vec<u8>>,
     index: &mut parameter_origins::CallIndex,
-    mut pass: Pass<'_>,
+    mut pass: Pass<'_, '_>,
     control: &mut Work,
 ) -> Result<(QuerySummary, references::ScanSummary)> {
     let reached = references::Names::Reached(names);
@@ -336,14 +344,17 @@ fn index_pass(
         match outcome {
             LibraryOutcome::Analyzed(analyzed) => {
                 let facts = FunctionIndex::new(analyzed.records, RecordPolicy::Dictionary, c)?;
+                let read = crate::declarations::read(analyzed.records, c)?;
                 if let Pass::First {
                     symbol,
                     parameter,
                     stores,
+                    checks,
                     ..
                 } = &mut pass
                 {
                     index.define(analyzed.function);
+                    checks.function(analyzed.function, analyzed.records, &facts, c)?;
                     if let Some(found) = stores
                         && analyzed.function.name.as_deref() == Some(symbol.as_bytes())
                     {
@@ -372,6 +383,7 @@ fn index_pass(
                                 offset: reference.site,
                                 kind: reference.kind,
                                 arguments: call_arguments::arguments(&facts, reference.site, c)?,
+                                declarations: read.clone(),
                             },
                         );
                     } else {

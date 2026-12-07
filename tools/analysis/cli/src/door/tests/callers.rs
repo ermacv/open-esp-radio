@@ -406,7 +406,7 @@ fn parameter_origins_follow_a_direct_call_to_its_constant_or_name_where_it_stops
             String::from_utf8_lossy(&output.stderr)
         );
         let doc: Value = serde_json::from_slice(&output.stdout).unwrap();
-        assert_eq!(doc["schema"], 2);
+        assert_eq!(doc["schema"], 3);
         // Without `--stores` the document holds no stores; no name is shared.
         assert!(doc.get("stores").is_none(), "{doc}");
         assert_eq!(doc["shared"], json!([]));
@@ -608,4 +608,215 @@ fn the_work_of_a_function_loading_one_address_many_times_grows_with_it_not_its_s
         );
         println!("{command}: {small} at 64, {large} at 256");
     }
+}
+
+/// `rd = imm << 12`.
+fn lui(rd: u32, imm: u32) -> u32 {
+    (imm << 12) | (rd << 7) | 0x37
+}
+
+/// `rd = rs + imm`.
+fn addi(rd: u32, rs: u32, imm: u32) -> u32 {
+    (imm << 20) | (rs << 15) | (rd << 7) | 0x13
+}
+
+/// `lw rd, off(rs)`.
+fn lw(rd: u32, rs: u32, off: u32) -> u32 {
+    (off << 20) | (rs << 15) | (2 << 12) | (rd << 7) | 0x03
+}
+
+/// `sw rs2, off(rs1)`.
+fn sw(rs2: u32, rs1: u32, off: u32) -> u32 {
+    ((off >> 5) << 25) | (rs2 << 20) | (rs1 << 15) | (2 << 12) | ((off & 31) << 7) | 0x23
+}
+
+/// `target` at 0x2334; `dispatch` at 0x2010 loads the word at `word` and
+/// calls through it with `a0` = 7; `writer` at 0x2030, when given, stores
+/// `stored` there. `.data` (`rw_callbacks`) is at 0x234c and holds 0,
+/// 0x2334 and 0xffff_ffff.
+fn declared_image(word: u32, stored: Option<u32>) -> Vec<u8> {
+    let mut code = vec![0x13; 0x340 / 4];
+    let at = |code: &mut Vec<u32>, address: u32, words: &[u32]| {
+        for (index, word) in words.iter().enumerate() {
+            code[(address - 0x2000) as usize / 4 + index] = *word;
+        }
+    };
+    at(
+        &mut code,
+        0x2010,
+        &[
+            lui(15, word >> 12),
+            lw(15, 15, word & 0xfff),
+            addi(10, 0, 7),
+            0x0007_80e7, // jalr ra, 0(a5)
+            0x8067,
+        ],
+    );
+    if let Some(stored) = stored {
+        at(
+            &mut code,
+            0x2030,
+            &[
+                lui(14, word >> 12),
+                lui(13, stored >> 12),
+                addi(13, 13, stored & 0xfff),
+                sw(13, 14, word & 0xfff),
+                0x8067,
+            ],
+        );
+    }
+    at(&mut code, 0x2334, &[0x8067]);
+    let mut symbols = vec![("dispatch", 0x2010, 20, 2, 1), ("target", 0x2334, 4, 2, 1)];
+    if stored.is_some() {
+        symbols.push(("writer", 0x2030, 20, 2, 1));
+    }
+    image(0x2000, &code, &symbols, true)
+}
+
+/// The origins of `target`'s `a0` with `declarations`.
+fn declared_origins(input: Vec<u8>, declarations: &[&str]) -> super::Output {
+    let mut extra = vec!["--parameter", "0"];
+    extra.extend(declarations);
+    invoke("parameter-origins", &[input], &extra)
+}
+
+fn constant_seven(doc: &Value) -> Option<Value> {
+    doc["origins"]
+        .as_array()?
+        .iter()
+        .find(|origin| origin["value"] == json!({"kind": "constant", "value": 7}))
+        .cloned()
+}
+
+#[test]
+fn a_declared_word_makes_the_call_through_it_a_caller_edge_that_names_it() {
+    let word = 0x2354;
+    let without = declared_origins(declared_image(word, None), &[]);
+    let doc: Value = serde_json::from_slice(&without.stdout).unwrap();
+    assert_eq!(constant_seven(&doc), None, "{doc}");
+    let with = declared_origins(
+        declared_image(word, None),
+        &["--constant-word", "0x2354=0x2334@the ROM's table"],
+    );
+    assert!(with.success(), "{}", String::from_utf8_lossy(&with.stderr));
+    let doc: Value = serde_json::from_slice(&with.stdout).unwrap();
+    let origin = constant_seven(&doc).unwrap_or_else(|| panic!("{doc}"));
+    assert_eq!(origin["chain"][0]["caller"]["name"], "dispatch");
+    assert_eq!(origin["chain"][0]["declarations"], json!([0]));
+    assert_eq!(
+        doc["declarations"],
+        json!([{
+            "declaration": {"declared": {"kind": "word", "address": 0x2354, "value": 0x2334}, "source": "the ROM's table"},
+            "agreeing": [],
+            "unchecked": []
+        }])
+    );
+}
+
+#[test]
+fn declared_bytes_are_read_from_the_file() {
+    let with = declared_origins(
+        declared_image(0x2350, None),
+        &["--constant-bytes", "0x234c:12@the table in .data"],
+    );
+    assert!(with.success(), "{}", String::from_utf8_lossy(&with.stderr));
+    let doc: Value = serde_json::from_slice(&with.stdout).unwrap();
+    assert!(constant_seven(&doc).is_some(), "{doc}");
+}
+
+#[test]
+fn a_declaration_the_images_stores_contradict_is_refused_naming_the_store() {
+    let refused = declared_origins(
+        declared_image(0x2354, Some(5)),
+        &["--constant-word", "0x2354=0x2334@the ROM's table"],
+    );
+    assert!(!refused.success());
+    let stderr = String::from_utf8_lossy(&refused.stderr);
+    assert!(
+        stderr.contains("the ROM's table") && stderr.contains("0x203c in writer"),
+        "{stderr}"
+    );
+    let ranged = declared_origins(
+        declared_image(0x2350, Some(0x2334)),
+        &["--constant-bytes", "0x234c:12@the table in .data"],
+    );
+    assert!(!ranged.success());
+    assert!(String::from_utf8_lossy(&ranged.stderr).contains("0x203c in writer"));
+    // A store of the declared value agrees and is listed.
+    let agreed = declared_origins(
+        declared_image(0x2354, Some(0x2334)),
+        &["--constant-word", "0x2354=0x2334@the ROM's table"],
+    );
+    assert!(
+        agreed.success(),
+        "{}",
+        String::from_utf8_lossy(&agreed.stderr)
+    );
+    let doc: Value = serde_json::from_slice(&agreed.stdout).unwrap();
+    assert_eq!(
+        doc["declarations"][0]["agreeing"][0]["function"]["name"],
+        "writer"
+    );
+    assert_eq!(doc["declarations"][0]["agreeing"][0]["offset"], 0x203c);
+}
+
+#[test]
+fn a_declaration_is_written_with_its_source() {
+    for bad in [
+        ["--constant-word", "0x2354=0x2334"],
+        ["--constant-word", "0x2356=0x2334@unaligned"],
+        ["--constant-bytes", "0x234c:12@"],
+    ] {
+        let output = declared_origins(declared_image(0x2354, None), &bad);
+        assert!(!output.success(), "{bad:?}");
+    }
+    // A range outside the file bytes of one data section.
+    let output = declared_origins(
+        declared_image(0x2354, None),
+        &["--constant-bytes", "0x2000:16@code"],
+    );
+    assert!(!output.success());
+}
+
+#[test]
+fn a_store_of_a_parameter_into_a_declared_word_is_listed_unchecked() {
+    // `writer` stores its own a0 into the declared word.
+    let word = 0x2354u32;
+    let mut input = declared_image(word, Some(0));
+    let writer = [
+        lui(14, word >> 12),
+        sw(10, 14, word & 0xfff),
+        0x8067,
+        0x13,
+        0x13,
+    ];
+    let code_at = 256 + (0x2030 - 0x2000) as usize;
+    for (index, instruction) in writer.iter().enumerate() {
+        input[code_at + 4 * index..code_at + 4 * index + 4]
+            .copy_from_slice(&instruction.to_le_bytes());
+    }
+    let output = declared_origins(input, &["--constant-word", "0x2354=0x2334@the ROM's table"]);
+    assert!(
+        output.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let doc: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert!(constant_seven(&doc).is_some(), "{doc}");
+    assert_eq!(doc["declarations"][0]["agreeing"], json!([]));
+    let unchecked = &doc["declarations"][0]["unchecked"];
+    assert_eq!(unchecked.as_array().unwrap().len(), 1, "{doc}");
+    assert_eq!(unchecked[0]["function"]["name"], "writer");
+    assert_eq!(unchecked[0]["offset"], 0x2034);
+    // As the analysis holds a stored value: its source masked to the
+    // store's width.
+    assert_eq!(
+        unchecked[0]["value"],
+        json!({
+            "kind": "integer",
+            "op": "and",
+            "left": {"kind": "entry-argument", "index": 0},
+            "right": {"kind": "constant", "value": 0xffff_ffffu32}
+        })
+    );
 }

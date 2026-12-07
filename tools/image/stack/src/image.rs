@@ -415,8 +415,8 @@ pub(crate) fn observing<R>(
     body: impl FnOnce(&mut Observe<'_>, &mut Work) -> Result<R>,
 ) -> Result<R> {
     let file = image.file();
-    let view =
-        ProgramView::new(image.bytes(), file, &[], control)?.map_err(crate::outside_profile)?;
+    let view = ProgramView::new(image.bytes(), file, ConstantMemory::default(), control)?
+        .map_err(crate::outside_profile)?;
     let mut observe = |function: &Function,
                        jumps: &[KnownJump],
                        tables: &Tables<'_>,

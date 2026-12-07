@@ -442,6 +442,7 @@ pub fn compare(
                     signatures: None,
                     call_results: &[],
                     read_only,
+                    declarations: &[],
                 },
                 windows,
                 &decoder,

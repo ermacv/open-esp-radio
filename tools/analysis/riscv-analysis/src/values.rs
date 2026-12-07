@@ -4,7 +4,7 @@
 //! also admits affine expression bases; different bases may alias.
 use super::value_sets::Sets;
 use super::*;
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 mod alignment;
 
@@ -1466,6 +1466,27 @@ fn analyze_with_symbols(
                 let address = public(addr, input, &symbols.sets);
                 summary.accesses += 1;
                 summary.known_addresses += u64::from(known(&address));
+                // A load the caller's declaration answers says so.
+                if matches!(access, MemoryKind::Load | MemoryKind::FloatLoad)
+                    && let Some(image) = input.image
+                {
+                    let mut read = BTreeSet::new();
+                    for &at in address.concrete().values() {
+                        control.checkpoint(1)?;
+                        if let Some(declaration) = image.declaration(at, u64::from(width)) {
+                            read.insert(declaration);
+                        }
+                    }
+                    for declaration in read {
+                        sink.record(
+                            &FunctionRecord::DeclaredRead {
+                                offset: node.offset,
+                                declaration,
+                            },
+                            control,
+                        )?;
+                    }
+                }
                 sink.record(
                     &FunctionRecord::MemoryAccess {
                         offset: node.offset,

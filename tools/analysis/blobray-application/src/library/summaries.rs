@@ -355,7 +355,7 @@ pub(super) fn analyze(
                         ..usize::try_from(end).map_err(|_| invariant())?,
                 )
                 .ok_or_else(invariant)?;
-            let prepared = match prepare_captured(bytes, &payload, assumptions.read_only, c)? {
+            let prepared = match prepare_captured(bytes, &payload, assumptions.constants(), c)? {
                 Ok(p) => p,
                 // An object outside the profile blocks each of its functions.
                 Err(outside) => {

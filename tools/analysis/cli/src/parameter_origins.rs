@@ -1,8 +1,10 @@
 //! Human rendering of parameter origins.
 use crate::listing::signed_hex;
+use oer_tools_analysis_blobray_application::declarations::Checked;
 use oer_tools_analysis_blobray_application::parameter_origins::{
     Leaf, Origin, SharedName, Site, Stop, Store, Taken, Term,
 };
+use oer_tools_analysis_riscv_model::Declared;
 
 /// `0x7 <- caller+0x10 a2 <- top+0x30 a1`, or `stop: no caller <- …`.
 pub fn human(origin: &Origin) -> String {
@@ -36,8 +38,20 @@ fn site_human(site: &Site) -> String {
         .as_deref()
         .map(String::from_utf8_lossy)
         .unwrap_or_default();
+    let declared = if site.declarations.is_empty() {
+        String::new()
+    } else {
+        format!(
+            " declared {}",
+            site.declarations
+                .iter()
+                .map(u32::to_string)
+                .collect::<Vec<_>>()
+                .join(",")
+        )
+    };
     format!(
-        "{name} (input {})+{:#x} {} a{}",
+        "{name} (input {})+{:#x} {} a{}{declared}",
         site.caller.input,
         site.offset,
         crate::references::kind_human(site.kind),
@@ -101,6 +115,35 @@ pub fn store_human(store: &Store) -> String {
 }
 
 /// `shared name f: 2 definitions (inputs 0, 1)`.
+/// `declaration 0 (the caller's claim, checked against the stores seen):
+/// word 0x100 = 0x7 from SOURCE; 1 agreeing store`.
+pub fn declaration_human(index: usize, checked: &Checked) -> String {
+    let claim = match checked.declaration.declared {
+        Declared::Word { address, value } => format!("word {address:#x} = {value:#x}"),
+        Declared::Bytes { start, length } => format!("bytes {start:#x}:{length:#x}"),
+    };
+    let mut text = format!(
+        "declaration {index} (the caller's claim, checked against the stores seen): {claim} from {}; {} agreeing stores, {} unchecked",
+        checked.declaration.source,
+        checked.agreeing.len(),
+        checked.unchecked.len()
+    );
+    for store in &checked.unchecked {
+        let function = store
+            .function
+            .name
+            .as_deref()
+            .map(String::from_utf8_lossy)
+            .unwrap_or_default();
+        text.push_str(&format!(
+            "\n  unchecked: the store at {:#x} in {function} of {}",
+            store.offset,
+            term_human(&store.value)
+        ));
+    }
+    text
+}
+
 pub fn shared_human(shared: &SharedName) -> String {
     format!(
         "shared name {}: {} definitions (inputs {})",

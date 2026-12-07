@@ -340,15 +340,20 @@ fn captured_preparation_verifies_identity_and_reuses_metadata() {
     let error = prepare_captured(
         &bytes,
         &ArtifactId::of_bytes(b"different"),
-        &[],
+        ConstantMemory::default(),
         &mut Work::new(u64::MAX),
     )
     .err()
     .expect("identity mismatch");
     assert_eq!(error.code, ErrorCode::Invariant);
-    let mut prepared = prepare_captured(&bytes, &payload, &[], &mut Work::new(u64::MAX))
-        .expect("captured metadata")
-        .expect("inside the profile");
+    let mut prepared = prepare_captured(
+        &bytes,
+        &payload,
+        ConstantMemory::default(),
+        &mut Work::new(u64::MAX),
+    )
+    .expect("captured metadata")
+    .expect("inside the profile");
     let mut first = None;
     for _ in 0..2 {
         prepared

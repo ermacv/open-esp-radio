@@ -215,6 +215,42 @@ listed. The document names every function name the walk joined that more
 than one function defines (`shared`, each with its definitions): the
 walk took them as one.
 
+`--constant-word ADDRESS=VALUE@SOURCE` and `--constant-bytes
+START:LENGTH@SOURCE` declare memory constant beyond what the image
+proves:
+- a declared word holds `VALUE` at every load, whatever the file holds
+  (a word placed in RAM has no bytes of its own);
+- a declared range of a writable section holds its file bytes.
+
+`SOURCE` is the caller's text for where the claim comes from. `--read-only`
+keeps its rule of whole sections. A declared word is aligned, a range lies
+in the file bytes of one loaded data section, and no two declarations
+overlap.
+
+A load the analysis reads from a declaration is recorded as
+`declared-read` with the declaration's index. A call through a declared
+value becomes a direct call, and so a caller edge. Each site of a chain
+names the declarations its caller's analysis read (`declarations`), on
+which its target or argument may rest.
+
+A declaration is the caller's claim, checked only against the stores the
+analysis sees:
+- any store into a declared range refuses the run, naming each such store;
+- a store into a declared word agrees when it writes the whole word and
+  every value it may be is the declared one; it is listed beside the
+  declaration (`agreeing`);
+- it contradicts when it writes part of the word, or another value the
+  analysis knows it may be, and refuses the run, naming each such store;
+- it is not checked when it writes the whole word with a value the analysis
+  does not know (a function's parameter, a load); it is listed beside the
+  declaration with that value as the analysis holds it (`unchecked`) and
+  refuses nothing;
+- a store whose address the analysis does not know refuses nothing and
+  proves nothing.
+
+The declaration rests on its unchecked stores and on every store the
+analysis did not see.
+
 The walk charges the operation's work (`--max-work-units`); past the
 limit the command fails, as every analysis does, with no partial
 answer. The JSON document is
