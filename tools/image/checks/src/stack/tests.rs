@@ -84,6 +84,17 @@ fn executable(code: &[Code], data: &[(&str, u32, u32)]) -> Vec<u8> {
 }
 
 fn executable_at(text_address: u32, code: &[Code], data: &[(&str, u32, u32)]) -> Vec<u8> {
+    executable_with_aliases(text_address, code, data, &[])
+}
+
+/// [`executable_at`] where each `(alias, function)` adds the global function
+/// symbol `alias` at `function`'s address and size: two names, one body.
+fn executable_with_aliases(
+    text_address: u32,
+    code: &[Code],
+    data: &[(&str, u32, u32)],
+    aliases: &[(&'static str, &'static str)],
+) -> Vec<u8> {
     let mut text = Vec::new();
     let mut sizes = Vec::new();
     let mut symbols = Vec::new();
@@ -99,6 +110,17 @@ fn executable_at(text_address: u32, code: &[Code], data: &[(&str, u32, u32)]) ->
             0x12_u8,
             1_u16,
         ));
+        for &(alias, function) in aliases {
+            if function == symbol.name {
+                symbols.push((
+                    alias,
+                    address,
+                    4 * symbol.words.len() as u32,
+                    0x12_u8,
+                    1_u16,
+                ));
+            }
+        }
         if let Some(frame) = symbol.frame {
             sizes.extend_from_slice(&address.to_le_bytes());
             sizes.push(frame);
@@ -1354,6 +1376,31 @@ minimum_free_bytes = 16
             &[("boot_stack", 0, 1024), BOOT_ONLY],
         );
         cores::audit_runtime(&image, &policy, &chip()).unwrap();
+    }
+
+    #[test]
+    fn a_starter_behind_an_alias_that_sorts_first_is_still_a_starter() {
+        let (_fs, policy) = policy_with(POLICY, "");
+        let starter_name = "oer_chips_esp32s31_hal::system::cores::Cores::start_hart1";
+        // Two names, one body: `aaa_shared_body` sorts before the starter, so
+        // it is the address's first name.
+        let image = from_bytes(executable_with_aliases(
+            TEXT,
+            &with(Some(starter(starter_name))),
+            &[("boot_stack", 0, 1024), BOOT_ONLY],
+            &[("aaa_shared_body", starter_name)],
+        ));
+        let address = image.symbol(starter_name).unwrap();
+        assert_eq!(image.names[&address], "aaa_shared_body");
+        let error = cores::audit_runtime(&image, &policy, &chip())
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("declares the task stack of core 1 unused"),
+            "{error}"
+        );
+        assert!(error.contains(starter_name), "{error}");
+        assert!(cores::audit_bootstrap(&image, &chip()).is_err());
     }
 
     #[test]
