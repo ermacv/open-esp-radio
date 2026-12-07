@@ -107,15 +107,6 @@ impl<'a> RxGainWritten<'a> {
     pub const fn outcome(&self) -> PhyRxGainInitOutcome {
         self.outcome
     }
-    /// A proof over `place` for a test's port, which stands for the
-    /// procedure.
-    #[cfg(test)]
-    pub(crate) const fn for_tests(
-        place: &'a PhyRxGainTables,
-        outcome: PhyRxGainInitOutcome,
-    ) -> Self {
-        Self { place, outcome }
-    }
 }
 
 /// Every PBUS force test and DC/IQ estimate of the RX gain's procedure is
@@ -723,6 +714,8 @@ impl<D: PhyShortDelay, K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContex
 impl<D: PhyShortDelay, K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext> Level
     for Debug<'_, D, K, R>
 {
+    type Fault = crate::fault::PhyFault;
+
     fn set_up(&mut self) -> Result<(), PhyFault> {
         oer_chips_family_radio_phy::pbus::configure_debug_mode(
             &mut oer_chips_esp32s31_hal::radio::phy::pbus::port(self.registers),
@@ -776,6 +769,8 @@ impl<D: PhyShortDelay, K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContex
 {
     /// The registers' write, then the rest of the set-up: a fault in it
     /// ends the set-up there, and the whole take-down follows.
+    type Fault = crate::fault::PhyFault;
+
     fn set_up(&mut self) -> Result<(), PhyFault> {
         use oer_chips_esp32s31_hal::radio::phy::pbus;
         crate::hardware::configure_phy_rx_gain_dc_registers(
@@ -862,6 +857,8 @@ impl<'a, K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext>
 impl<K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext> Level
     for SharedCalibrationOff<'_, K, R>
 {
+    type Fault = crate::fault::PhyFault;
+
     fn set_up(&mut self) -> Result<(), PhyFault> {
         i2c::write_field(
             self.counter,
@@ -929,6 +926,8 @@ impl<'a, K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext> ForcedCodes
 }
 
 impl<K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext> Level for ForcedCodes<'_, K, R> {
+    type Fault = crate::fault::PhyFault;
+
     fn set_up(&mut self) -> Result<(), PhyFault> {
         Ok(())
     }

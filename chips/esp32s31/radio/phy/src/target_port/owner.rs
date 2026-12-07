@@ -460,21 +460,35 @@ fn take_down_hardware<D: PhyShortDelay>(
     let owed = radio.end_phy_obligations(right);
     let mut registers = radio.phy_hardware(right);
     let bluetooth_restore = write_back(timer, &mut registers, owed);
-    let mut close_control = Written::Made;
-    for operation in crate::lifecycle::PHY_RF_CLOSE_OPERATIONS {
-        if radio_lifecycle::execute_rf_close_step::<D, _>(timer, &mut registers, operation).is_err()
-        {
-            close_control = Written::Missed;
-        }
-    }
-    oer_chips_esp32s31_hal::radio::phy::temperature::release(&mut registers);
-    oer_chips_esp32s31_hal::radio::phy::own_fields::switch_off(&mut registers);
+    let close_control = take_down_phy_registers::<D, _>(timer, &mut registers);
     radio.release_calibration_clocks(right);
     radio.release_phy_clocks(right);
     PhyTakeDown {
         close_control,
         bluetooth_restore,
     }
+}
+
+/// The PHY's take-down on its registers: every edge of the RF's close (the
+/// AGC's disable among them), TSENS released, the PHY's own fields
+/// switched off. No refusal: a write that misses its bound is in the
+/// answer, and the rest goes on.
+pub(in crate::target_port) fn take_down_phy_registers<
+    D: PhyShortDelay,
+    R: oer_chips_esp32s31_hal::system::owner::SharedPhyContext,
+>(
+    timer: &(impl oer_portable_clock::Clock + oer_portable_settle::SettleCounter + ?Sized),
+    registers: &mut R,
+) -> Written {
+    let mut close_control = Written::Made;
+    for operation in crate::lifecycle::PHY_RF_CLOSE_OPERATIONS {
+        if radio_lifecycle::execute_rf_close_step::<D, _>(timer, registers, operation).is_err() {
+            close_control = Written::Missed;
+        }
+    }
+    oer_chips_esp32s31_hal::radio::phy::temperature::release(registers);
+    oer_chips_esp32s31_hal::radio::phy::own_fields::switch_off(registers);
+    close_control
 }
 
 /// The HAL's atoms for what the restore slot owed.

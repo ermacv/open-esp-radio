@@ -232,6 +232,8 @@ impl<'a, R: oer_chips_esp32s31_hal::system::owner::SharedPhyAccess> ControlClear
 impl<R: oer_chips_esp32s31_hal::system::owner::SharedPhyAccess> crate::scope::Level
     for ControlCleared<'_, R>
 {
+    type Fault = crate::fault::PhyFault;
+
     fn set_up(&mut self) -> Result<(), crate::fault::PhyFault> {
         oer_chips_esp32s31_hal::radio::phy::rx_dco::clear_control(self.registers);
         Ok(())

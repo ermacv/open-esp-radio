@@ -87,6 +87,8 @@ struct DebugMode<'a, R: oer_chips_esp32s31_hal::system::owner::SharedPhyContext>
 impl<R: oer_chips_esp32s31_hal::system::owner::SharedPhyContext> crate::scope::Level
     for DebugMode<'_, R>
 {
+    type Fault = crate::fault::PhyFault;
+
     fn set_up(&mut self) -> Result<(), crate::fault::PhyFault> {
         oer_chips_family_radio_phy::pbus::configure_debug_mode(
             &mut oer_chips_esp32s31_hal::radio::phy::pbus::port(self.registers),

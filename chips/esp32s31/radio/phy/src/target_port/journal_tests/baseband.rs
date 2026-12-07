@@ -1,0 +1,430 @@
+//! The baseband's program on the journal over the devices' models: its
+//! scopes' take-downs on every way out.
+
+use oer_chips_esp32s31_hal::radio::{
+    domain::PhyHardware,
+    phy::{
+        devices::{
+            Accumulators, Activity, Comparator, Conversion, Estimator, EstimatorScript,
+            FrequencyReadiness, FrequencySynthesizer, Measurement, PbusScript, PhyDevices,
+            Readiness, Samples, Sar, SarScript, Signal, TxDcMeasurement, TxDcScript, WifiBaseband,
+        },
+        registers::journal::{HostIdle, JournalPlacement, RadioMemories, with_hardware},
+    },
+};
+use oer_tools_test_journal::{Answers, AsWritten, JournalLog};
+
+use crate::{
+    PhyConfig, PhyState, RomShortDelay,
+    calibration::baseband::PhyBbInitFailure as Failure,
+    target_port::{NoopPhyTargetObserver, PhyTargetPortError, TargetCompleter},
+};
+
+use crate::target_port::baseband::{Stop, channel, receive, transmit};
+
+type Hardware<'a, 'b, A> =
+    PhyHardware<'a, JournalPlacement<'b, A, oer_tools_test_journal::Unmarked>>;
+
+/// The models of a whole baseband: every wait over at its first read, the
+/// SAR's sample moving, the TX DC's comparators cycling, the estimator
+/// ready with a steady signal (made up for a test).
+fn models() -> PhyDevices<AsWritten> {
+    let mut devices = PhyDevices::new(
+        PbusScript::Idle(HostIdle::AtFirstRead),
+        WifiBaseband::Enabled,
+        AsWritten,
+    );
+    devices.fe.frequency = FrequencySynthesizer::with_readiness(0, FrequencyReadiness::After(0));
+    devices.fe.sar = Sar::new(SarScript {
+        ready: Conversion::After(0),
+        samples: Samples::Cycling {
+            base: 0x0f0,
+            step: 37,
+            period: 211,
+        },
+    });
+    devices.fe.tx_dc = TxDcMeasurement::new(TxDcScript {
+        ready: Measurement::After(0),
+        i: Comparator::Cycling {
+            every: 3,
+            from: 0,
+            until: 1,
+        },
+        q: Comparator::Cycling {
+            every: 5,
+            from: 0,
+            until: 2,
+        },
+    });
+    devices.fe.estimator = Estimator::new(EstimatorScript {
+        ready: Readiness::After(0),
+        activity: Activity::First(0),
+        accumulators: Accumulators::Constant([0, 0, 0x0080_0000]),
+        signal: Signal::Constant([0x10, 0x10, 0x10, 0x10]),
+    });
+    devices
+}
+
+/// The program over the chip's blocks of `log`, TSENS acquired, from a new
+/// state: its answer.
+fn program<A: Answers>(log: &mut JournalLog<A>) -> Result<Result<(), Failure>, PhyTargetPortError> {
+    program_on(log, &mut PhyState::new(PhyConfig::production()))
+}
+
+/// The program over the chip's blocks of `log`, TSENS acquired, over
+/// `state`: its answer.
+fn program_on<A: Answers>(
+    log: &mut JournalLog<A>,
+    state: &mut PhyState,
+) -> Result<Result<(), Failure>, PhyTargetPortError> {
+    let memories = RadioMemories::new(log, 0);
+    let log = &*log;
+    let timer = super::Stepping(log.time());
+    with_hardware(log, memories, |hardware: &mut Hardware<'_, '_, A>| {
+        oer_chips_esp32s31_hal::radio::phy::temperature::acquire(hardware, || {})
+            .expect("TSENS is idle");
+        super::run(crate::target_port::baseband::baseband(
+            &TargetCompleter::<RomShortDelay, _>::new(&timer),
+            &mut (),
+            hardware,
+            &mut NoopPhyTargetObserver,
+            state,
+            11,
+        ))
+    })
+    .expect("each memory holds its block's window")
+}
+
+/// The program's steps in the vendor's order, written out: the
+/// calibration clock, the calibration mode, the gain's enable, the TX
+/// side, the gain's disable after PBUS memory, the receive side, the AGC's
+/// enable, the channel, the idle mode, the I2C TX rate and the TX power
+/// tracking (SOURCE: libphy `phy_bb_init`).
+async fn vendor_order<A: Answers>(
+    timer: &super::Stepping<'_>,
+    hardware: &mut Hardware<'_, '_, A>,
+    state: &mut PhyState,
+) -> Result<(), Stop> {
+    use oer_chips_esp32s31_hal::{
+        radio::phy::{baseband, frequency},
+        system::owner::SharedPhyAccess,
+        types::{BasebandMode, PhyForcedDigitalGain, PhyTxPowerTracking},
+    };
+    let completer = TargetCompleter::<RomShortDelay, _>::new(timer);
+    hardware.enable_phy_calibration_clock();
+    frequency::set_baseband_mode(hardware, BasebandMode::Calibration);
+    baseband::configure_forced_digital_gain(hardware, PhyForcedDigitalGain::Enabled, -120, -120);
+    transmit(&completer, hardware, state).await?;
+    baseband::configure_forced_digital_gain(hardware, PhyForcedDigitalGain::Disabled, -120, -120);
+    receive(&completer, hardware, &mut NoopPhyTargetObserver, state)?;
+    crate::hardware::enable_phy_agc(hardware);
+    channel(
+        &completer,
+        &mut (),
+        hardware,
+        &mut NoopPhyTargetObserver,
+        state,
+        11,
+    )
+    .await?;
+    frequency::set_baseband_mode(hardware, BasebandMode::Idle);
+    baseband::configure_i2c_tx_rate(hardware);
+    baseband::configure_tx_power_tracking(hardware, PhyTxPowerTracking::Enabled);
+    Ok(())
+}
+
+/// `run` over the chip's blocks of `log`, TSENS acquired, from a new
+/// state.
+fn over<A: Answers, T>(
+    log: &mut JournalLog<A>,
+    run: impl AsyncFnOnce(&super::Stepping<'_>, &mut Hardware<'_, '_, A>, &mut PhyState) -> T,
+) -> T {
+    let memories = RadioMemories::new(log, 0);
+    let log = &*log;
+    let timer = super::Stepping(log.time());
+    let mut state = PhyState::new(PhyConfig::production());
+    with_hardware(log, memories, |hardware: &mut Hardware<'_, '_, A>| {
+        oer_chips_esp32s31_hal::radio::phy::temperature::acquire(hardware, || {})
+            .expect("TSENS is idle");
+        super::run(run(&timer, hardware, &mut state))
+    })
+    .expect("each memory holds its block's window")
+}
+
+#[test]
+fn the_success_trace_is_the_vendor_s() {
+    let difference = oer_tools_test_journal::compare_runs(
+        models,
+        |log| assert_eq!(program(log), Ok(Ok(()))),
+        |log| {
+            let answer = over(log, async |timer, hardware, state| {
+                vendor_order(timer, hardware, state).await
+            });
+            assert!(answer.is_ok());
+        },
+    );
+    assert_eq!(difference, None);
+}
+
+/// Where an access went, and which way.
+type Place = (
+    oer_tools_test_journal::Region,
+    usize,
+    oer_tools_test_journal::Direction,
+);
+
+/// The places of `writes`' accesses on a journal of its own.
+fn places_of<A: Answers>(
+    make: impl FnOnce() -> A,
+    writes: impl FnOnce(&mut Hardware<'_, '_, A>),
+) -> std::vec::Vec<Place> {
+    let mut log = JournalLog::new(make());
+    let memories = RadioMemories::new(&mut log, 0);
+    with_hardware(&log, memories, writes).expect("each memory holds its block's window");
+    log.accesses()
+        .iter()
+        .map(|access| (access.region, access.offset, access.direction))
+        .collect()
+}
+
+/// The forced gain's take-down's places.
+fn gain_disable() -> std::vec::Vec<Place> {
+    places_of(models, |hardware| {
+        oer_chips_esp32s31_hal::radio::phy::baseband::configure_forced_digital_gain(
+            hardware,
+            oer_chips_esp32s31_hal::types::PhyForcedDigitalGain::Disabled,
+            -120,
+            -120,
+        )
+    })
+}
+
+/// The calibration mode's take-down's places.
+fn idle() -> std::vec::Vec<Place> {
+    places_of(models, |hardware| {
+        oer_chips_esp32s31_hal::radio::phy::frequency::set_baseband_mode(
+            hardware,
+            oer_chips_esp32s31_hal::types::BasebandMode::Idle,
+        )
+    })
+}
+
+/// The AGC's enable's places.
+fn agc_enable() -> std::vec::Vec<Place> {
+    places_of(models, |hardware| crate::hardware::enable_phy_agc(hardware))
+}
+
+/// The program over `make`'s models: its answer and the places of its
+/// accesses.
+fn failed(make: impl Fn() -> PhyDevices<AsWritten>) -> (Result<(), Failure>, std::vec::Vec<Place>) {
+    let mut log = JournalLog::new(make());
+    let answer = program(&mut log).expect("the port's waits end");
+    let places = log
+        .accesses()
+        .iter()
+        .map(|access| (access.region, access.offset, access.direction))
+        .collect();
+    (answer, places)
+}
+
+/// `places` ends with `tail`.
+fn ends_with(places: &[Place], tail: &[Place]) -> bool {
+    places.len() >= tail.len() && places[places.len() - tail.len()..] == *tail
+}
+
+/// A fault inside the gain's scope (the TX DC's conversion never ready)
+/// ends the program with the gain's disable, then the idle mode: the two
+/// scopes open, taken down in the reverse of their set-up. No AGC enable
+/// follows (the vendor's failure path writes one; the RF's close disables
+/// it again, see the program's DEPARTURE).
+#[test]
+fn a_fault_inside_the_gain_s_scope_takes_down_both_scopes() {
+    let (answer, places) = failed(|| {
+        let mut devices = models();
+        devices.fe.tx_dc = TxDcMeasurement::new(TxDcScript {
+            ready: Measurement::Never,
+            i: Comparator::Cycling {
+                every: 3,
+                from: 0,
+                until: 1,
+            },
+            q: Comparator::Cycling {
+                every: 5,
+                from: 0,
+                until: 2,
+            },
+        });
+        devices
+    });
+    assert!(matches!(answer, Err(Failure::TxDc(_))), "{answer:?}");
+    let tail = [gain_disable(), idle()].concat();
+    assert!(ends_with(&places, &tail));
+    let agc = agc_enable();
+    assert!(
+        !places
+            .windows(agc.len())
+            .any(|window| window == agc.as_slice())
+    );
+}
+
+/// A fault after the gain's scope ended and before the channel (RX IQ's
+/// estimator never ready) ends the program with the idle mode alone: the
+/// gain's disable is not written again.
+#[test]
+fn a_fault_after_the_gain_s_scope_takes_down_the_calibration_mode_alone() {
+    let (answer, places) = failed(|| {
+        let mut devices = models();
+        devices.fe.estimator = Estimator::new(EstimatorScript {
+            ready: Readiness::Never,
+            activity: Activity::First(0),
+            accumulators: Accumulators::Constant([0, 0, 0x0080_0000]),
+            signal: Signal::Constant([0x10, 0x10, 0x10, 0x10]),
+        });
+        devices
+    });
+    assert!(matches!(answer, Err(Failure::RxIq(_))), "{answer:?}");
+    let gain = gain_disable();
+    let tail = [gain.clone(), idle()].concat();
+    assert!(ends_with(&places, &idle()));
+    assert!(!ends_with(&places, &tail));
+}
+
+/// The models with the synthesizer ready for the first `switches` channel
+/// switches and never after.
+fn stuck_after(switches: usize) -> PhyDevices<AsWritten> {
+    let mut devices = models();
+    devices.fe.frequency =
+        FrequencySynthesizer::with_readiness(0, FrequencyReadiness::StuckFrom(switches));
+    devices
+}
+
+/// The models whose synthesizer is never ready again from the channel's
+/// switch on: the fewest switches ready at once for which the program
+/// reaches the channel and fails in it (the earlier procedures switch the
+/// frequency too).
+fn stuck_in_the_channel() -> PhyDevices<AsWritten> {
+    let switches = (0..256)
+        .find(|switches| {
+            let mut log = JournalLog::new(stuck_after(*switches));
+            matches!(program(&mut log), Ok(Err(Failure::Channel(_))))
+        })
+        .expect("the channel switches the frequency after the procedures");
+    stuck_after(switches)
+}
+
+/// A fault in the channel ends the program with the idle mode alone.
+#[test]
+fn a_fault_in_the_channel_takes_down_the_calibration_mode_alone() {
+    let (answer, places) = failed(stuck_in_the_channel);
+    assert!(matches!(answer, Err(Failure::Channel(_))), "{answer:?}");
+    assert!(ends_with(&places, &idle()));
+    assert!(!ends_with(&places, &[gain_disable(), idle()].concat()));
+}
+
+/// A failed registration drops the PHY's core: after the program's
+/// take-downs its destructor's take-down of the PHY's registers runs, the
+/// RF's close with the AGC's disable among its edges, TSENS released, the
+/// PHY's own fields off (`owner::take_down_phy_registers`, the registers'
+/// part of `take_down_hardware`; its clocks are the domain's, outside the
+/// journal).
+#[test]
+fn the_core_s_take_down_follows_the_program_s() {
+    let make = stuck_in_the_channel;
+    let mut log = JournalLog::new(make());
+    let memories = RadioMemories::new(&mut log, 0);
+    let timer = super::Stepping(log.time());
+    let mut state = PhyState::new(PhyConfig::production());
+    let answer = with_hardware(&log, memories, |hardware: &mut Hardware<'_, '_, _>| {
+        oer_chips_esp32s31_hal::radio::phy::temperature::acquire(hardware, || {})
+            .expect("TSENS is idle");
+        let answer = super::run(crate::target_port::baseband::baseband(
+            &TargetCompleter::<RomShortDelay, _>::new(&timer),
+            &mut (),
+            hardware,
+            &mut NoopPhyTargetObserver,
+            &mut state,
+            11,
+        ));
+        crate::target_port::owner::take_down_phy_registers::<RomShortDelay, _>(&timer, hardware);
+        answer
+    })
+    .expect("each memory holds its block's window");
+    assert!(matches!(answer, Ok(Err(Failure::Channel(_)))), "{answer:?}");
+    let places: std::vec::Vec<Place> = log
+        .accesses()
+        .iter()
+        .map(|access| (access.region, access.offset, access.direction))
+        .collect();
+    let take_down = places_of(make, |hardware| {
+        oer_chips_esp32s31_hal::radio::phy::temperature::acquire(hardware, || {})
+            .expect("TSENS is idle");
+        crate::target_port::owner::take_down_phy_registers::<RomShortDelay, _>(
+            &super::Stepping(&oer_portable_time_virtual::VirtualCounter::new(0, 1)),
+            hardware,
+        );
+    });
+    let acquire = places_of(make, |hardware| {
+        oer_chips_esp32s31_hal::radio::phy::temperature::acquire(hardware, || {})
+            .expect("TSENS is idle");
+    });
+    let tail = [idle(), take_down[acquire.len()..].to_vec()].concat();
+    assert!(ends_with(&places, &tail));
+}
+
+/// The program writes each of its results into the state: RX IQ's
+/// coefficient, the saturation's verdict, the RX calibration's reference
+/// at the RX gain's tables, the channel. Each starts at a mark the run's
+/// value differs from (made up for a test), so a result left unwritten
+/// shows.
+#[test]
+fn the_program_writes_its_results_into_the_state() {
+    let mut state = PhyState::new(PhyConfig::production());
+    state.apply_rx_iq_outcome(0x0dea);
+    state.apply_rx_saturation(crate::rx::saturation::PhyRxSaturation {
+        saturated_samples: 1,
+    });
+    state.apply_temperature_outcome(crate::analog::temperature::PhyTemperatureOutcome {
+        temperature: 33,
+        sensor_index: 2,
+        next_dac: 15,
+        found_dac: 15,
+    });
+    state.commit_rx_gain_tables();
+    state.apply_channel_outcome(crate::channel::PhyChipChannelOutcome {
+        channel: 1,
+        frequency_mhz: 2_412,
+        cbw: 0,
+        init_complete: true,
+        temperature: crate::analog::temperature::PhyTemperatureOutcome {
+            temperature: 33,
+            sensor_index: 2,
+            next_dac: 15,
+            found_dac: 15,
+        },
+    });
+    let before = state.calibration_snapshot();
+    let mut log = JournalLog::new(models());
+    assert_eq!(program_on(&mut log, &mut state), Ok(Ok(())));
+    let after = state.calibration_snapshot();
+    // The run's values on these models.
+    assert_eq!(
+        (
+            after.wifi.rx_iq_coefficient,
+            after.wifi.rx_saturation,
+            after.common.rxcal_reference_temperature,
+            after.wifi.calibration_channel,
+        ),
+        (0, crate::rx::saturation::RxSaturation::Clear, -48, 11)
+    );
+    // Each differs from its mark.
+    assert_ne!(after.wifi.rx_iq_coefficient, before.wifi.rx_iq_coefficient);
+    assert_ne!(after.wifi.rx_saturation, before.wifi.rx_saturation);
+    assert_ne!(
+        after.common.rxcal_reference_temperature,
+        before.common.rxcal_reference_temperature
+    );
+    assert_ne!(
+        after.wifi.calibration_channel,
+        before.wifi.calibration_channel
+    );
+}

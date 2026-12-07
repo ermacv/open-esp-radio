@@ -406,6 +406,8 @@ impl<
 {
     /// The tone, the clocks and the debug mode, which cannot fail; then
     /// the ten force tests, the first that runs out the set-up's fault.
+    type Fault = crate::fault::PhyFault;
+
     fn set_up(&mut self) -> Result<(), PhyFault> {
         use oer_chips_esp32s31_hal::radio::phy::pbus;
         crate::hardware::configure_phy_calibration_tone(self.registers, true, 0x80, 0);

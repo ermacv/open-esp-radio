@@ -415,6 +415,8 @@ impl<
     R: oer_chips_esp32s31_hal::system::owner::SharedPhyContext,
 > crate::scope::Level for PwdetPath<'_, D, K, R>
 {
+    type Fault = crate::fault::PhyFault;
+
     fn set_up(&mut self) -> Result<(), crate::fault::PhyFault> {
         use oer_chips_esp32s31_hal::radio::phy::{pbus, power_detector};
         pbus::configure_tx_clock(self.registers, PhyClockPair::Enabled);

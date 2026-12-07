@@ -9,14 +9,11 @@ use oer_tools_test_journal::compare_runs;
 
 use super::*;
 use crate::{
-    calibration::{
-        baseband::{PhyBbExternalBinding, PhyBbInitCompletion},
-        bluetooth::{
-            PhyBluetoothTxGainInitCompletion, PhyBluetoothTxGainInitExternalBinding,
-            PhyBluetoothTxPowerCompletion, PhyBluetoothTxPowerExternalBinding,
-        },
+    calibration::bluetooth::{
+        PhyBluetoothTxGainInitCompletion, PhyBluetoothTxGainInitExternalBinding,
+        PhyBluetoothTxPowerCompletion, PhyBluetoothTxPowerExternalBinding,
     },
-    target_port::{NoopPhyTargetObserver, PhyTargetPortError, TargetCompleter},
+    target_port::{PhyTargetPortError, TargetCompleter},
     tx::{dc_power_detector::PhyTxDcPwdetParameters, power::PhyTxPowerParameters},
 };
 
@@ -57,20 +54,18 @@ fn on<A: Answers, R>(
     (result, record)
 }
 
-/// `binding` through the port's baseband completion.
+/// `binding` through the port's Bluetooth step's completion.
 fn through_port<A: Answers>(
     log: &mut JournalLog<A>,
-    binding: PhyBbExternalBinding,
-) -> (Result<PhyBbInitCompletion, PhyTargetPortError>, PhyRecord) {
+    binding: PhyBluetoothTxGainInitExternalBinding,
+) -> (
+    Result<PhyBluetoothTxGainInitCompletion, PhyTargetPortError>,
+    PhyRecord,
+) {
     on(log, |timer, registers, record| {
         super::super::run(
-            TargetCompleter::<RomShortDelay, _>::new(timer).complete_baseband(
-                binding,
-                &mut (),
-                registers,
-                &mut NoopPhyTargetObserver,
-                record,
-            ),
+            TargetCompleter::<RomShortDelay, _>::new(timer)
+                .complete_bluetooth_tx_gain(binding, registers, record),
         )
     })
 }
@@ -81,8 +76,8 @@ fn through_port<A: Answers>(
 /// completion; over the models `site` names, the record's fault at its
 /// site.
 fn same_as_direct<C: core::fmt::Debug + PartialEq>(
-    binding: impl Fn() -> PhyBbExternalBinding,
-    completion: impl Fn(PhyBbInitCompletion) -> Option<C>,
+    binding: impl Fn() -> PhyBluetoothTxGainInitExternalBinding,
+    completion: impl Fn(PhyBluetoothTxGainInitCompletion) -> Option<C>,
     direct: impl Fn(&super::super::Stepping<'_>, &mut Hardware<'_, '_, Devices>, &mut PhyRecord) -> C,
     site: Site,
 ) {
@@ -147,11 +142,9 @@ const TX_DC_PWDET: PhyTxDcPwdetParameters = PhyTxDcPwdetParameters {
 #[test]
 fn bluetooth_s_tx_dc_is_bluetooth_s_with_its_path() {
     same_as_direct(
-        || PhyBbExternalBinding::BluetoothTxGain(PhyBluetoothTxGainInitExternalBinding::TxDc),
+        || PhyBluetoothTxGainInitExternalBinding::TxDc,
         |completion| match completion {
-            PhyBbInitCompletion::BluetoothTxGain(PhyBluetoothTxGainInitCompletion::TxDc(
-                result,
-            )) => Some(result),
+            PhyBluetoothTxGainInitCompletion::TxDc(result) => Some(result),
             _ => None,
         },
         |timer, registers, record| {
@@ -176,16 +169,16 @@ fn bluetooth_s_tx_dc_is_bluetooth_s_with_its_path() {
 fn bluetooth_s_tx_power_is_bluetooth_s_at_its_tone() {
     same_as_direct(
         || {
-            PhyBbExternalBinding::BluetoothTxGain(PhyBluetoothTxGainInitExternalBinding::TxPower(
+            PhyBluetoothTxGainInitExternalBinding::TxPower(
                 PhyBluetoothTxPowerExternalBinding::Calibration {
                     parameters: TX_POWER,
                 },
-            ))
+            )
         },
         |completion| match completion {
-            PhyBbInitCompletion::BluetoothTxGain(PhyBluetoothTxGainInitCompletion::TxPower(
+            PhyBluetoothTxGainInitCompletion::TxPower(
                 PhyBluetoothTxPowerCompletion::Calibration(result),
-            )) => Some(result),
+            ) => Some(result),
             _ => None,
         },
         |timer, registers, record| {
@@ -212,17 +205,11 @@ fn bluetooth_s_tx_power_is_bluetooth_s_at_its_tone() {
 #[test]
 fn bluetooth_s_tx_dc_through_the_power_detector_is_bluetooth_s() {
     same_as_direct(
-        || {
-            PhyBbExternalBinding::BluetoothTxGain(
-                PhyBluetoothTxGainInitExternalBinding::TxDcPwdet {
-                    parameters: TX_DC_PWDET,
-                },
-            )
+        || PhyBluetoothTxGainInitExternalBinding::TxDcPwdet {
+            parameters: TX_DC_PWDET,
         },
         |completion| match completion {
-            PhyBbInitCompletion::BluetoothTxGain(PhyBluetoothTxGainInitCompletion::TxDcPwdet(
-                result,
-            )) => Some(result),
+            PhyBluetoothTxGainInitCompletion::TxDcPwdet(result) => Some(result),
             _ => None,
         },
         |timer, registers, record| {

@@ -51,7 +51,6 @@ pub enum PhyRegisterAction {
         sample: u16,
     },
     Rf(crate::analog::i2c::PhyRfInitPrefixAction),
-    Baseband(crate::calibration::baseband::PhyBbInitAction),
     /// The temperature read, whole: its driver runs
     /// [`crate::analog::temperature::temperature`].
     Temperature,
@@ -71,7 +70,6 @@ pub enum PhyRegisterStage {
     Delay,
     I2cMasterResetSample,
     Rf,
-    Baseband,
     Temperature,
     FinalI2cRead,
 }
@@ -85,7 +83,6 @@ impl PhyRegisterAction {
             Self::DelayMicros { .. } => PhyRegisterStage::Delay,
             Self::SampleI2cMasterReset { .. } => PhyRegisterStage::I2cMasterResetSample,
             Self::Rf(_) => PhyRegisterStage::Rf,
-            Self::Baseband(_) => PhyRegisterStage::Baseband,
             Self::Temperature => PhyRegisterStage::Temperature,
             Self::ReadFinalI2c { .. } => PhyRegisterStage::FinalI2cRead,
         }
@@ -106,7 +103,9 @@ pub enum PhyRegisterCompletion {
         busy: bool,
     },
     Rf(crate::analog::i2c::PhyRfInitPrefixCompletion),
-    Baseband(crate::calibration::baseband::PhyBbInitCompletion),
+    /// The baseband's program, whole: its end, or the radio's failure with
+    /// its site in the record.
+    Baseband(Result<(), crate::calibration::baseband::PhyBbInitFailure>),
     Temperature(Result<crate::analog::temperature::PhyTemperatureOutcome, crate::fault::PhyFault>),
     FinalI2cRead {
         address: crate::analog::i2c::Address,
@@ -141,13 +140,12 @@ pub struct PhyRegisterOutcome {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PhyRegisterLocalStep {
     StateAdvanced,
-    /// The RX gain, whole, with its parameters: the caller runs
-    /// [`crate::rx::gain`]'s procedure with the tables' place and completes
-    /// with the baseband's `RxGain` completion.
-    RxGain(crate::rx::gain::PhyRxGainInitParameters),
-    /// The TX chain, whole: the caller runs its program over the state's
-    /// TX places and completes with the baseband's `TxChain` completion.
-    TxChain,
+    /// The baseband, whole: the caller runs its program over the state's
+    /// places, tuning to `channel_or_frequency`, and completes with
+    /// [`PhyRegisterCompletion::Baseband`].
+    Baseband {
+        channel_or_frequency: u16,
+    },
     External(PhyRegisterAction),
     Complete(PhyRegisterOutcome),
     Failed(PhyRegisterFailure),
@@ -189,7 +187,7 @@ enum Phase {
     Prelude(PreludeStep),
     ApplyProfile,
     Rf(crate::calibration::cold::PhyRfColdInit),
-    Baseband(crate::calibration::baseband::PhyBbInitTransition),
+    Baseband,
     Temperature,
     Tail(TailStep),
     Cleanup {
@@ -366,53 +364,18 @@ impl PhyRegisterTransition {
                         self.rf_calibration = RfCalibrationDiagnostics::from_outcome(outcome);
                     }
                     if successful {
-                        self.phase = Some(Phase::Baseband(
-                            crate::calibration::baseband::PhyBbInitTransition::new_on_channel(
-                                self.channel_or_frequency,
-                            ),
-                        ));
+                        self.phase = Some(Phase::Baseband);
                     } else {
                         self.begin_cleanup(PhyRegisterFailure::Rf(outcome));
                     }
                     Ok(PhyRegisterLocalStep::StateAdvanced)
                 }
             },
-            Phase::Baseband(mut transition) => {
-                let local = match transition.step_local(state) {
-                    Ok(local) => local,
-                    Err(error) => {
-                        self.phase = Some(Phase::Baseband(transition));
-                        return Err(error.into());
-                    }
-                };
-                match local {
-                    crate::calibration::baseband::PhyBbInitLocalStep::StateAdvanced => {
-                        self.phase = Some(Phase::Baseband(transition));
-                        Ok(PhyRegisterLocalStep::StateAdvanced)
-                    }
-                    crate::calibration::baseband::PhyBbInitLocalStep::RxGain(parameters) => {
-                        self.phase = Some(Phase::Baseband(transition));
-                        Ok(PhyRegisterLocalStep::RxGain(parameters))
-                    }
-                    crate::calibration::baseband::PhyBbInitLocalStep::TxChain => {
-                        self.phase = Some(Phase::Baseband(transition));
-                        Ok(PhyRegisterLocalStep::TxChain)
-                    }
-                    crate::calibration::baseband::PhyBbInitLocalStep::External(action) => {
-                        self.phase = Some(Phase::Baseband(transition));
-                        Ok(PhyRegisterLocalStep::External(PhyRegisterAction::Baseband(
-                            action,
-                        )))
-                    }
-                    crate::calibration::baseband::PhyBbInitLocalStep::Complete(_) => {
-                        self.phase = Some(Phase::Tail(TailStep::CalibrationClockOff));
-                        Ok(PhyRegisterLocalStep::StateAdvanced)
-                    }
-                    crate::calibration::baseband::PhyBbInitLocalStep::Failed(failure) => {
-                        self.begin_cleanup(PhyRegisterFailure::Baseband(failure));
-                        Ok(PhyRegisterLocalStep::StateAdvanced)
-                    }
-                }
+            Phase::Baseband => {
+                self.phase = Some(Phase::Baseband);
+                Ok(PhyRegisterLocalStep::Baseband {
+                    channel_or_frequency: self.channel_or_frequency,
+                })
             }
             Phase::Temperature => {
                 self.phase = Some(Phase::Temperature);
@@ -587,12 +550,12 @@ impl PhyRegisterTransition {
                 }
                 Phase::Rf(transition)
             }
-            (Phase::Baseband(mut transition), PhyRegisterCompletion::Baseband(completed)) => {
-                if let Err(error) = transition.advance_external(state, completed) {
-                    self.phase = Some(Phase::Baseband(transition));
-                    return Err(error.into());
-                }
-                Phase::Baseband(transition)
+            (Phase::Baseband, PhyRegisterCompletion::Baseband(Ok(()))) => {
+                Phase::Tail(TailStep::CalibrationClockOff)
+            }
+            (Phase::Baseband, PhyRegisterCompletion::Baseband(Err(failure))) => {
+                self.begin_cleanup(PhyRegisterFailure::Baseband(failure));
+                return Ok(());
             }
             (
                 Phase::Tail(TailStep::CalibrationClockOff),
@@ -728,19 +691,6 @@ impl From<crate::calibration::cold::PhyColdTransitionError> for PhyRegisterTrans
                 Self::WrongCompletion
             }
             crate::calibration::cold::PhyColdTransitionError::AlreadyComplete => {
-                Self::AlreadyComplete
-            }
-        }
-    }
-}
-
-impl From<crate::calibration::baseband::PhyBbInitTransitionError> for PhyRegisterTransitionError {
-    fn from(error: crate::calibration::baseband::PhyBbInitTransitionError) -> Self {
-        match error {
-            crate::calibration::baseband::PhyBbInitTransitionError::WrongCompletion => {
-                Self::WrongCompletion
-            }
-            crate::calibration::baseband::PhyBbInitTransitionError::AlreadyComplete => {
                 Self::AlreadyComplete
             }
         }
@@ -955,7 +905,6 @@ pub enum PhyRegisterExternalBinding {
     Timer(PhyRegisterTimerBinding),
     ResetSample(PhyRegisterResetSampleBinding),
     Rf(crate::calibration::cold::PhyColdExternalBinding),
-    Baseband(crate::calibration::baseband::PhyBbExternalBinding),
     /// The temperature read, whole: its driver runs
     /// [`crate::analog::temperature::temperature`].
     Temperature,
@@ -976,11 +925,6 @@ impl PhyRegisterExternalBinding {
             PhyRegisterAction::Rf(action) => {
                 crate::calibration::cold::PhyColdExternalBinding::lower(action)
                     .map(Self::Rf)
-                    .map_err(|_| PhyRegisterBindingError::UnsupportedAction)
-            }
-            PhyRegisterAction::Baseband(action) => {
-                crate::calibration::baseband::PhyBbExternalBinding::lower(action)
-                    .map(Self::Baseband)
                     .map_err(|_| PhyRegisterBindingError::UnsupportedAction)
             }
             PhyRegisterAction::Temperature => Ok(Self::Temperature),

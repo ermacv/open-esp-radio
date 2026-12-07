@@ -965,6 +965,7 @@ mod analog_bus {
     }
 }
 
+mod baseband;
 mod iq;
 mod receive;
 mod transmit;

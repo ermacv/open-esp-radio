@@ -275,6 +275,8 @@ impl<R> SearchTone<'_, R> {
 }
 
 impl<R: SharedPhyAccess> Level for SearchTone<'_, R> {
+    type Fault = crate::fault::PhyFault;
+
     fn set_up(&mut self) -> Result<(), PhyFault> {
         crate::hardware::configure_phy_calibration_tone_wide(
             self.registers,
@@ -313,6 +315,8 @@ impl<R> RfTone<'_, R> {
 }
 
 impl<R: SharedPhyAccess> Level for RfTone<'_, R> {
+    type Fault = crate::fault::PhyFault;
+
     fn set_up(&mut self) -> Result<(), PhyFault> {
         crate::hardware::configure_phy_power_control_tone(
             self.registers,
@@ -602,6 +606,8 @@ impl<D, K: ?Sized, R> ReceivePath<'_, D, K, R> {
 impl<D: PhyShortDelay, K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext> Level
     for ReceivePath<'_, D, K, R>
 {
+    type Fault = crate::fault::PhyFault;
+
     fn set_up(&mut self) -> Result<(), PhyFault> {
         oer_chips_esp32s31_hal::radio::phy::baseband::configure_rxiq_root_status(self.registers);
         oer_chips_family_radio_phy::pbus::configure_debug_mode(
@@ -665,6 +671,8 @@ impl<R> Correction<'_, R> {
 }
 
 impl<R: SharedPhyAccess> Level for Correction<'_, R> {
+    type Fault = crate::fault::PhyFault;
+
     fn set_up(&mut self) -> Result<(), PhyFault> {
         oer_chips_esp32s31_hal::radio::phy::baseband::begin_rxiq_root_correction(self.registers);
         Ok(())

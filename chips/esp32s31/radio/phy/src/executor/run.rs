@@ -29,27 +29,17 @@ const PARAM_TRACKING_PARENT_EDGE_LIMIT: u8 = 16;
 pub trait PhyRegisterPort {
     type Error;
 
-    /// The RX gain, whole, its tables written into `tables`, the place it
-    /// is lent; a wait of its hardware that runs out is written to
-    /// `record`.
-    fn rx_gain<'a>(
-        &mut self,
-        parameters: crate::rx::gain::PhyRxGainInitParameters,
-        tables: &'a mut crate::rx::gain_calibration::PhyRxGainTables,
-        record: &mut crate::record::PhyRecord,
-    ) -> Result<crate::rx::gain::RxGainWritten<'a>, crate::fault::PhyFault>;
-
-    /// The TX chain, whole, each of its places in `results` written by its
-    /// procedure; a wait of its hardware that runs out is written to
-    /// `record`.
-    fn tx_chain(
-        &mut self,
-        results: &mut crate::tx::chain::TxResults,
-        record: &mut crate::record::PhyRecord,
-    ) -> Result<
-        Result<crate::tx::chain::TxChainDone, crate::calibration::baseband::PhyBbInitFailure>,
-        Self::Error,
-    >;
+    /// The baseband, whole: its program over `state`'s places, tuning to
+    /// `channel_or_frequency`; a wait of its hardware that runs out is
+    /// written to the state's record. The radio's failure is the inner
+    /// answer.
+    fn baseband<'a>(
+        &'a mut self,
+        state: &'a mut crate::PhyState,
+        channel_or_frequency: u16,
+    ) -> impl Future<
+        Output = Result<Result<(), crate::calibration::baseband::PhyBbInitFailure>, Self::Error>,
+    > + 'a;
 
     /// One external edge; a wait of its hardware that runs out is written
     /// to `record`.
@@ -160,35 +150,15 @@ pub async fn run_phy_register<P: PhyRegisterPort>(
             .map_err(PhyRegisterRunError::Transition)?
         {
             PhyRegisterLocalStep::StateAdvanced => {}
-            PhyRegisterLocalStep::RxGain(parameters) => {
-                // The registration's tables are written in their place: the
-                // profile step cleared it, and a failed registration leaves
-                // nothing confirmed to keep.
-                let (tables, record) = state.rx_gain_tables_and_record();
+            PhyRegisterLocalStep::Baseband {
+                channel_or_frequency,
+            } => {
                 let result = port
-                    .rx_gain(parameters, tables, record)
-                    .map(|written| written.outcome());
-                transition
-                    .advance_external(
-                        state,
-                        PhyRegisterCompletion::Baseband(
-                            crate::calibration::baseband::PhyBbInitCompletion::RxGain(result),
-                        ),
-                    )
-                    .map_err(PhyRegisterRunError::Transition)?;
-            }
-            PhyRegisterLocalStep::TxChain => {
-                let (results, record) = state.tx_results_and_record();
-                let result = port
-                    .tx_chain(results, record)
+                    .baseband(state, channel_or_frequency)
+                    .await
                     .map_err(PhyRegisterRunError::Port)?;
                 transition
-                    .advance_external(
-                        state,
-                        PhyRegisterCompletion::Baseband(
-                            crate::calibration::baseband::PhyBbInitCompletion::TxChain(result),
-                        ),
-                    )
+                    .advance_external(state, PhyRegisterCompletion::Baseband(result))
                     .map_err(PhyRegisterRunError::Transition)?;
             }
             PhyRegisterLocalStep::External(action) => {

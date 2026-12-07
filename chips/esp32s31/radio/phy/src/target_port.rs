@@ -12,6 +12,7 @@ use oer_portable_cooperate::CooperativeTimer as Timer;
 
 use core::marker::PhantomData;
 
+mod baseband;
 pub mod calibration;
 pub mod rfpll;
 mod step;
@@ -20,7 +21,6 @@ use crate::{
     HARDWARE_EDGE_LIMIT, PhyParamTrackingRunError, PhyRegisterRunError,
     analog::i2c::{PhyRfInitPrefixAction, PhyRfInitPrefixCompletion},
     calibration::{
-        baseband::{PhyBbExternalBinding, PhyBbInitCompletion},
         bluetooth::{
             PhyBluetoothTxGainInitCompletion, PhyBluetoothTxGainInitExternalBinding,
             PhyBluetoothTxPowerCompletion, PhyBluetoothTxPowerExternalBinding,
@@ -675,73 +675,6 @@ impl<
         Err(PhyTargetPortError::HardwareEdgeTimedOut)
     }
 
-    async fn complete_baseband<P, O: PhyTargetObserver>(
-        &self,
-        binding: PhyBbExternalBinding,
-        platform: &mut P,
-        registers: &mut (impl PhyInitializationAccess + crate::executor::step::Registers),
-        observer: &mut O,
-        record: &mut PhyRecord,
-    ) -> Result<PhyBbInitCompletion, PhyTargetPortError> {
-        match binding {
-            PhyBbExternalBinding::Mmio(binding) => {
-                Ok(PhyBbInitCompletion::Mmio(binding.execute_target(registers)))
-            }
-            PhyBbExternalBinding::Temperature(pass) => Ok(PhyBbInitCompletion::Temperature(
-                crate::analog::temperature::temperature(
-                    self.timer,
-                    registers,
-                    record,
-                    match pass {
-                        crate::calibration::baseband::PhyBbTemperaturePass::First => {
-                            WaitSite::BasebandTemperatureFirst
-                        }
-                        crate::calibration::baseband::PhyBbTemperaturePass::Second => {
-                            WaitSite::BasebandTemperatureSecond
-                        }
-                    },
-                ),
-            )),
-            PhyBbExternalBinding::TxCfr(binding) => Ok(PhyBbInitCompletion::TxCfr(
-                binding.execute_target(registers),
-            )),
-            PhyBbExternalBinding::BluetoothTxGain(binding) => {
-                Ok(PhyBbInitCompletion::BluetoothTxGain(
-                    self.complete_bluetooth_tx_gain(binding, registers, record)
-                        .await?,
-                ))
-            }
-            PhyBbExternalBinding::PbusMemory => {
-                crate::analog::pbus::memory::pbus_memory(registers);
-                Ok(PhyBbInitCompletion::PbusMemoryProgrammed)
-            }
-            PhyBbExternalBinding::RxIq(parameters) => {
-                Ok(PhyBbInitCompletion::RxIq(crate::rx::iq::rx_iq_init::<
-                    D,
-                    _,
-                    _,
-                >(
-                    self.timer,
-                    registers,
-                    &parameters,
-                    record,
-                )))
-            }
-            PhyBbExternalBinding::RxSaturation => Ok(PhyBbInitCompletion::RxSaturation(
-                crate::rx::saturation::rx_saturation::<D, _>(
-                    self.timer,
-                    registers,
-                    record,
-                    WaitSite::RxSaturation,
-                ),
-            )),
-            PhyBbExternalBinding::Channel(binding) => Ok(PhyBbInitCompletion::Channel(
-                self.complete_channel(binding, platform, registers, observer, record)
-                    .await?,
-            )),
-        }
-    }
-
     async fn complete_rf<O: PhyTargetObserver>(
         &self,
         binding: PhyColdExternalBinding,
@@ -1337,41 +1270,21 @@ impl<
 {
     type Error = PhyTargetPortError;
 
-    fn rx_gain<'a>(
-        &mut self,
-        parameters: crate::rx::gain::PhyRxGainInitParameters,
-        tables: &'a mut crate::rx::gain_calibration::PhyRxGainTables,
-        record: &mut PhyRecord,
-    ) -> Result<crate::rx::gain::RxGainWritten<'a>, crate::fault::PhyFault> {
+    async fn baseband<'a>(
+        &'a mut self,
+        state: &'a mut PhyState,
+        channel_or_frequency: u16,
+    ) -> Result<Result<(), crate::calibration::baseband::PhyBbInitFailure>, Self::Error> {
         self.observer.operation_started();
-        let result = crate::rx::gain::rx_gain::<D, _, _, _>(
-            self.timer,
+        let result = baseband::baseband(
+            &TargetCompleter::<D, T>::new(self.timer),
+            self.platform,
             self.registers,
-            parameters,
-            tables,
-            record,
-            #[cfg(not(feature = "radio-health"))]
-            |_, _| {},
-            #[cfg(feature = "radio-health")]
-            |operation, event| self.observer.tracking_operation(operation, event),
-        );
-        if result.is_ok() {
-            self.counters.baseband_operations += 1;
-            self.observer.operation_completed();
-        }
-        result
-    }
-
-    fn tx_chain(
-        &mut self,
-        results: &mut crate::tx::chain::TxResults,
-        record: &mut PhyRecord,
-    ) -> Result<
-        Result<crate::tx::chain::TxChainDone, crate::calibration::baseband::PhyBbInitFailure>,
-        Self::Error,
-    > {
-        self.observer.operation_started();
-        let result = calibration::tx_chain::<D, _>(self.timer, self.registers, results, record)?;
+            &mut self.observer,
+            state,
+            channel_or_frequency,
+        )
+        .await?;
         if result.is_ok() {
             self.counters.baseband_operations += 1;
             self.observer.operation_completed();
@@ -1415,19 +1328,6 @@ impl<
                     self.counters.rf_operations += 1;
                     Ok(PhyRegisterCompletion::Rf(completion))
                 }
-            }
-            PhyRegisterExternalBinding::Baseband(binding) => {
-                let completion = TargetCompleter::<D, T>::new(self.timer)
-                    .complete_baseband(
-                        binding,
-                        self.platform,
-                        self.registers,
-                        &mut self.observer,
-                        record,
-                    )
-                    .await?;
-                self.counters.baseband_operations += 1;
-                Ok(PhyRegisterCompletion::Baseband(completion))
             }
             PhyRegisterExternalBinding::Temperature => Ok(PhyRegisterCompletion::Temperature(
                 crate::analog::temperature::temperature(

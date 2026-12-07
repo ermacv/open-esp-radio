@@ -140,37 +140,49 @@ fn wrong_rf_completion_preserves_the_exact_child_owner() {
     );
 }
 
+/// The baseband's phase asks for its program, takes only its completion
+/// and goes on: to the tail on its end, to the cleanup on its failure.
 #[test]
-fn wrong_baseband_completion_preserves_the_exact_child_owner() {
+fn the_baseband_phase_asks_for_its_program_and_takes_its_answer() {
     let mut phy = crate::state::PhyState::new(crate::state::PhyConfig::production());
     let mut transition = PhyRegisterTransition::production();
-    transition.phase = Some(super::Phase::Baseband(
-        crate::calibration::baseband::PhyBbInitTransition::new(),
-    ));
-
+    transition.phase = Some(super::Phase::Baseband);
+    assert_eq!(
+        transition.step_local(&mut phy).unwrap(),
+        PhyRegisterLocalStep::Baseband {
+            channel_or_frequency: transition.channel_or_frequency
+        }
+    );
     assert_eq!(
         transition.advance_external(
             &mut phy,
-            PhyRegisterCompletion::Baseband(
-                crate::calibration::baseband::PhyBbInitCompletion::Mmio(
-                    crate::calibration::baseband::PhyBbMmioCompletion {
-                        action: crate::calibration::baseband::PhyBbMmioAction::SetBasebandMode {
-                            mode: oer_chips_esp32s31_hal::types::BasebandMode::Calibration,
-                        },
-                    }
-                ),
-            )
+            PhyRegisterCompletion::Temperature(Err(crate::fault::PhyFault::TemperatureDac))
         ),
         Err(super::PhyRegisterTransitionError::WrongCompletion)
     );
-    assert_eq!(
-        transition.step_local(&mut phy).unwrap(),
-        PhyRegisterLocalStep::External(PhyRegisterAction::Baseband(
-            crate::calibration::baseband::PhyBbInitAction::Mmio(
-                crate::calibration::baseband::PhyBbMmioAction::EnableBasebandInitialization,
-            ),
-        ))
+    assert!(matches!(transition.phase, Some(super::Phase::Baseband)));
+    transition
+        .advance_external(&mut phy, PhyRegisterCompletion::Baseband(Ok(())))
+        .unwrap();
+    assert!(matches!(
+        transition.phase,
+        Some(super::Phase::Tail(super::TailStep::CalibrationClockOff))
+    ));
+    let failure = crate::calibration::baseband::PhyBbInitFailure::RxIq(
+        crate::fault::PhyFault::EstimatorReady,
     );
+    let mut transition = PhyRegisterTransition::production();
+    transition.phase = Some(super::Phase::Baseband);
+    transition
+        .advance_external(&mut phy, PhyRegisterCompletion::Baseband(Err(failure)))
+        .unwrap();
+    assert!(matches!(
+        transition.phase,
+        Some(super::Phase::Cleanup {
+            step: super::TailStep::CalibrationClockOff,
+            failure: super::PhyRegisterFailure::Baseband(found),
+        }) if found == failure
+    ));
 }
 
 /// The registration's temperature is applied and the tail goes on: the
@@ -629,91 +641,6 @@ fn an_active_transition_refuses_its_end_and_comes_back_whole() {
     ));
     assert!(transition.config.is_some());
     assert!(transition.step_local(&mut phy).is_ok());
-}
-
-/// A port whose RX gain writes `written` into the tables it is lent and
-/// answers `fault`'s error, or its proof; every edge after it is refused,
-/// ending the run.
-struct RxGainAnswers {
-    written: crate::rx::gain_calibration::PhyRxGainTables,
-    fault: Option<crate::fault::PhyFault>,
-}
-
-impl crate::executor::PhyRegisterPort for RxGainAnswers {
-    type Error = ();
-
-    fn rx_gain<'a>(
-        &mut self,
-        _parameters: crate::rx::gain::PhyRxGainInitParameters,
-        tables: &'a mut crate::rx::gain_calibration::PhyRxGainTables,
-        _record: &mut crate::record::PhyRecord,
-    ) -> Result<crate::rx::gain::RxGainWritten<'a>, crate::fault::PhyFault> {
-        *tables = self.written;
-        match self.fault {
-            Some(fault) => Err(fault),
-            None => Ok(crate::rx::gain::RxGainWritten::for_tests(
-                tables,
-                crate::rx::gain::PhyRxGainInitOutcome {
-                    dc: crate::rx::gain_calibration::PhyRxGainDcQuality::EMPTY,
-                },
-            )),
-        }
-    }
-
-    fn tx_chain(
-        &mut self,
-        _results: &mut crate::tx::chain::TxResults,
-        _record: &mut crate::record::PhyRecord,
-    ) -> Result<
-        Result<crate::tx::chain::TxChainDone, crate::calibration::baseband::PhyBbInitFailure>,
-        Self::Error,
-    > {
-        Err(())
-    }
-
-    fn complete<'a>(
-        &'a mut self,
-        _binding: super::PhyRegisterExternalBinding,
-        _record: &'a mut crate::record::PhyRecord,
-    ) -> impl core::future::Future<Output = Result<PhyRegisterCompletion, Self::Error>> + 'a {
-        core::future::ready(Err(()))
-    }
-}
-
-/// The registration's RX gain writes its tables in the state's place,
-/// which the profile step cleared: what it wrote is there after its
-/// answer, an outcome or a fault (a failed registration keeps nothing
-/// confirmed; the next one's profile step clears the place again).
-#[test]
-fn the_registration_s_rx_gain_writes_the_state_s_place() {
-    use crate::rx::gain_calibration::PhyRxGainTables;
-    let written = PhyRxGainTables {
-        wifi_index_dc: [[0x111; 2]; 8],
-        wifi_fine_dc: [[0x122; 2]; 5],
-        shared_index_dc: [[0x133; 2]; 11],
-    };
-    for fault in [Some(crate::fault::PhyFault::Pbus), None] {
-        let mut transition = PhyRegisterTransition::production();
-        transition.phase = Some(super::Phase::Baseband(
-            crate::calibration::baseband::PhyBbInitTransition::at_rx_gain(),
-        ));
-        let mut state = crate::state::PhyState::new(crate::state::PhyConfig::production());
-        assert_eq!(state.rx_gain_tables(), PhyRxGainTables::CLEARED);
-        let mut port = RxGainAnswers { written, fault };
-        let mut context = core::task::Context::from_waker(core::task::Waker::noop());
-        {
-            let mut run = core::pin::pin!(crate::executor::run_phy_register(
-                &mut transition,
-                &mut state,
-                &mut port
-            ));
-            assert!(matches!(
-                run.as_mut().poll(&mut context),
-                core::task::Poll::Ready(Err(crate::executor::PhyRegisterRunError::Port(())))
-            ));
-        }
-        assert_eq!(state.rx_gain_tables(), written, "{fault:?}");
-    }
 }
 
 /// The profile's step begins a full calibration: whatever a state held,
