@@ -707,3 +707,21 @@ fn the_registration_publishes_the_rx_gain_s_tables_only_with_its_calibration() {
         assert_eq!(state.rx_gain_tables(), expected, "{answer:?}");
     }
 }
+
+/// The profile's step begins a full calibration: whatever a state held,
+/// its calibration status is cleared before the first measurement.
+#[test]
+fn the_profile_step_clears_what_a_state_held() {
+    let mut phy = crate::state::PhyState::new(crate::state::PhyConfig::production());
+    phy.apply_pwdet_outcome(crate::tx::power_detector::PhyPwdetOutcome {
+        reference_codes: [1, 2],
+    });
+    assert!(phy.calibration_snapshot().wifi.pwdet_calibrated);
+    let mut transition = PhyRegisterTransition::production();
+    transition.phase = Some(super::Phase::ApplyProfile);
+    assert_eq!(
+        transition.step_local(&mut phy).unwrap(),
+        PhyRegisterLocalStep::StateAdvanced
+    );
+    assert!(!phy.calibration_snapshot().wifi.pwdet_calibrated);
+}

@@ -374,6 +374,11 @@ fn the_rx_iq_root_carries_tx_iq_s_loopback_coefficient() {
         },
     });
     assert_eq!(state.rx_iq_parameters().loopback_tx_iq, 0x0a35);
+    // The calibration's temperature is the outcome's.
+    assert_eq!(
+        state.calibration_snapshot().wifi.calibration_temperature,
+        25
+    );
 }
 
 #[test]
@@ -505,6 +510,8 @@ fn the_calibration_snapshot_reads_committed_state() {
     state.apply_dcode_outcome(crate::analog::dcode::PhyDcodeOutcome { codes });
     let snapshot = state.calibration_snapshot();
     assert_eq!(snapshot.common.dcode, codes);
+    state.apply_rc_calibration(41);
+    assert_eq!(state.calibration_snapshot().common.rc_result, 41);
     assert_eq!(
         state.rfpll_reference_temperature(),
         snapshot.common.rfpll_reference_temperature
