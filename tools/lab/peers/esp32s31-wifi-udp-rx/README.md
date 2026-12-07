@@ -90,6 +90,7 @@ host ignores any other output. At start the peer prints
 | `REPORT <run>` | Wait for run `run`'s completion, which must name it and confirm its stop, then print its counts and counters (below); `unknown-run` for another run. |
 | `START <channel>` | Once per boot instead of `JOIN`: start the station with no network, HT only, 40 MHz with the secondary channel below `channel` (5–13), power save off. For `REGS` beside a running radio. |
 | `REGS` | Print `@REGS started=<0/1> channel_tx_offset=<word> i2c_tx_rate=<word> radio_init=<word>`: the three words inside the Wi-Fi MAC block that the open driver's register model gives to the PHY and the shared radio (`WIFI_MAC` `0x400`, `0x48c`, `0xc24`), read now. |
+| `CAL` | After `START`: read the calibration the vendor's registration stored (NVS namespace `phy`: `cal_version` and the `cal_data` blob, `esp_phy_calibration_data_t`), print it as one `@CAL` line, then erase it with `esp_phy_erase_cal_data_in_nvs()`, so that the next boot calibrates in full and stores again. `@CAL state=stored version=<v> data=<hex>` carries the blob's bytes 12..507 (the library's calibration state and its sum); a blob that is absent, of another length or of another version is `state=absent error=<code>`, `state=length length=<n> expected=<n>` or `state=version stored=<v> expected=<v>`, never data. |
 | `DUMP` | `esp_wifi_statis_dump(WIFI_STATIS_ALL)` with INFO logging around it, between `@DUMP begin` and `@DUMP end error=<code>`: counts since boot, read after the drain. |
 
 `REPORT` prints, every line with `run=<run>`:

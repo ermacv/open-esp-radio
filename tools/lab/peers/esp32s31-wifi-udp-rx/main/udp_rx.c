@@ -32,6 +32,8 @@
 #include "esp_event.h"
 #include "esp_log.h"
 #include "esp_mac.h"
+#include "esp_phy_init.h"
+#include "esp_private/phy.h"
 #include "esp_netif.h"
 #include "esp_private/esp_wifi_he_private.h"
 #include "esp_timer.h"
@@ -44,6 +46,7 @@
 #include "lwip/priv/tcpip_priv.h"
 #include "lwip/sockets.h"
 #include "lwip/stats.h"
+#include "nvs.h"
 #include "nvs_flash.h"
 #include "sdkconfig.h"
 #include "soc/soc.h"
@@ -1082,6 +1085,64 @@ static void command_start(char **argv, int argc)
     reply_ok("START");
 }
 
+/* The calibration the vendor's registration stored, as ESP-IDF keeps it:
+ * namespace `phy`, `cal_version` and the `cal_data` blob
+ * (`esp_phy_calibration_data_t`, ESP-IDF `components/esp_phy/src/phy_init.c`).
+ * Bytes 12..507 of the blob are the library's calibration state and its
+ * sum; the rest is not printed. */
+#define CAL_FIRST 12
+#define CAL_END 508
+
+/* `CAL`: after `START`, print the stored calibration as one `@CAL` line,
+ * then erase it with the vendor's call, so that the next boot calibrates
+ * in full and stores again. `state=stored version=<v> data=<hex>`, or
+ * `state=absent error=<code>`, `state=length length=<n> expected=<n>`,
+ * `state=version stored=<v> expected=<v>`: an absent, short or other
+ * version's blob is its own answer, never data. */
+static void command_cal(void)
+{
+    if (!s_started) {
+        reply_error("CAL", "not-started");
+        return;
+    }
+    nvs_handle_t handle;
+    esp_err_t error = nvs_open("phy", NVS_READONLY, &handle);
+    if (error != ESP_OK) {
+        printf("@CAL state=absent error=0x%x\n", (unsigned)error);
+        reply_ok("CAL");
+        return;
+    }
+    uint32_t stored = 0;
+    const uint32_t expected = phy_get_rf_cal_version() & ~BIT(16);
+    static esp_phy_calibration_data_t data;
+    size_t length = 0;
+    if ((error = nvs_get_u32(handle, "cal_version", &stored)) != ESP_OK ||
+        (error = nvs_get_blob(handle, "cal_data", NULL, &length)) != ESP_OK) {
+        printf("@CAL state=absent error=0x%x\n", (unsigned)error);
+    } else if (stored != expected) {
+        printf("@CAL state=version stored=%" PRIu32 " expected=%" PRIu32 "\n", stored, expected);
+    } else if (length != sizeof(data)) {
+        printf("@CAL state=length length=%u expected=%u\n", (unsigned)length,
+               (unsigned)sizeof(data));
+    } else if ((error = nvs_get_blob(handle, "cal_data", &data, &length)) != ESP_OK) {
+        printf("@CAL state=absent error=0x%x\n", (unsigned)error);
+    } else {
+        const uint8_t *bytes = (const uint8_t *)&data;
+        printf("@CAL state=stored version=%" PRIu32 " data=", stored);
+        for (size_t index = CAL_FIRST; index < CAL_END; index++) {
+            printf("%02x", bytes[index]);
+        }
+        printf("\n");
+    }
+    nvs_close(handle);
+    fflush(stdout);
+    if ((error = esp_phy_erase_cal_data_in_nvs()) != ESP_OK) {
+        reply_esp_error("CAL", "erase", error);
+        return;
+    }
+    reply_ok("CAL");
+}
+
 static void dispatch(char *line)
 {
     char *argv[7];
@@ -1102,6 +1163,8 @@ static void dispatch(char *line)
         command_regs();
     } else if (strcmp(argv[0], "START") == 0) {
         command_start(argv, argc);
+    } else if (strcmp(argv[0], "CAL") == 0 && argc == 1) {
+        command_cal();
     } else if (strcmp(argv[0], "DUMP") == 0 && argc == 1) {
         command_dump();
     } else if (strcmp(argv[0], "SYNC") == 0 && argc == 1) {
