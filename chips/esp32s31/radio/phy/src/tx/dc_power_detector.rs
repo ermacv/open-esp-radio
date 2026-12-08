@@ -234,7 +234,7 @@ fn component_result(
     for index in 0..count {
         let head = index == 0 || index == boundary + 1;
         let neighbour = if head {
-            scanned.get(index + 1).copied()
+            scanned.get(index.wrapping_add(1)).copied()
         } else {
             index
                 .checked_sub(1)
@@ -355,8 +355,11 @@ pub(crate) fn tx_dc_pwdet_search<
             let mut offset = 0_u8;
             loop {
                 let delta = match direction {
-                    Direction::Up => i16::from(positive_step) + i16::from(offset),
-                    Direction::Down => -(i16::from(negative_step) + i16::from(offset)),
+                    // Two bytes' sum and its negation cannot wrap in 16 bits.
+                    Direction::Up => i16::from(positive_step).wrapping_add(i16::from(offset)),
+                    Direction::Down => i16::from(negative_step)
+                        .wrapping_add(i16::from(offset))
+                        .wrapping_neg(),
                 };
                 component.set(&mut working, base.wrapping_add(delta as u16));
                 let sample = measure(registers, record, working)?;
@@ -366,11 +369,12 @@ pub(crate) fn tx_dc_pwdet_search<
                 count = count.saturating_add(1);
                 minimum = minimum.min(sample);
                 if (offset >= 6 && sample > minimum.wrapping_add(30))
-                    || offset + 1 == SCAN_POINT_LIMIT
+                    || offset.wrapping_add(1) == SCAN_POINT_LIMIT
                 {
                     break;
                 }
-                offset += 1;
+                // Below the scan's limit: no wrap.
+                offset = offset.wrapping_add(1);
             }
             if direction == Direction::Up {
                 boundary = offset;

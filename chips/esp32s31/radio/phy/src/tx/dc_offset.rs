@@ -166,13 +166,15 @@ impl Search {
         self.step = if self.step == 2 {
             1
         } else {
-            (self.step >> 1) + 1
+            // The ROM's byte arithmetic: half a step plus one cannot wrap.
+            (self.step >> 1).wrapping_add(1)
         };
         if self.iteration > 7 {
             self.i_sum = self.i_sum.wrapping_add(self.i);
             self.q_sum = self.q_sum.wrapping_add(self.q);
         }
-        self.iteration += 1;
+        // At most the search's iterations: no wrap.
+        self.iteration = self.iteration.wrapping_add(1);
     }
 
     const fn average(self) -> [u16; 2] {
@@ -220,11 +222,12 @@ impl PhyTxDcMode {
     }
 }
 
+/// The gain of `index`. An index past the table is the ROM's own case,
+/// which answers 128.
 pub const fn tx_bb_gain(index: u8) -> u16 {
-    if index < PHY_TX_DC_GAIN_COUNT {
-        TX_GAINS[index as usize]
-    } else {
-        128
+    match TX_GAINS.split_at_checked(index as usize) {
+        Some((_, [gain, ..])) => *gain,
+        _ => 128,
     }
 }
 

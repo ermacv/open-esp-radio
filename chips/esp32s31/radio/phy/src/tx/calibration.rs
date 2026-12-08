@@ -35,6 +35,10 @@ pub struct PhyTxCalibrationParameters {
     pub dco: [u16; 4],
 }
 
+/// The forced value of the second transmit DCO point: the transmit path
+/// above 0x1c0.
+const TX_PATH_FORCE: u16 = crate::analog::pbus::TX_PATH as u16 + 0x1c0;
+
 const fn tx_debug_pbus(index: u8, parameters: PhyTxCalibrationParameters) -> ForceTest {
     match index {
         0 => ForceTest::new(PbusPoint::new(Selector::Rfrx, PbusPath::First), 0x80),
@@ -49,7 +53,7 @@ const fn tx_debug_pbus(index: u8, parameters: PhyTxCalibrationParameters) -> For
         9 => ForceTest::new(PbusPoint::new(Selector::RftxA, PbusPath::First), 0x0b),
         10 => ForceTest::new(
             PbusPoint::new(Selector::RftxB, PbusPath::First),
-            crate::analog::pbus::TX_PATH as u16 + 0x1c0,
+            TX_PATH_FORCE,
         ),
         11 => ForceTest::new(
             PbusPoint::new(Selector::DcoA, PbusPath::First),
@@ -152,29 +156,40 @@ type TxCapWrite = crate::analog::i2c::FieldValue;
 
 /// The write of each value of each bank: all of them fit, at compile time.
 const TX_CAP_WRITES: [[TxCapWrite; 16]; 2] = {
-    /// Every value's write of one bank; read by this item alone.
-    const fn bank(bank: u8) -> [TxCapWrite; 16] {
+    // Each bank's sixteen places in turn, walked as slices; every place is
+    // written, bank 0's zero fills them first.
+    let filler =
+        match oer_chips_esp32s31_hal::peripherals::analog_bus::routed_field(tx_cap_field(0)) {
+            Some(field) => match field.place(0) {
+                Some(zero) => zero,
+                None => panic!("zero fits every field"),
+            },
+            None => panic!("a host serves the capacitance's block"),
+        };
+    let mut banks = [[filler; 16]; 2];
+    let mut rest: &mut [[TxCapWrite; 16]] = &mut banks;
+    let mut bank = 0;
+    while let [writes, later @ ..] = rest {
         let field =
             match oer_chips_esp32s31_hal::peripherals::analog_bus::routed_field(tx_cap_field(bank))
             {
                 Some(field) => field,
                 None => panic!("a host serves the capacitance's block"),
             };
-        let mut writes = match field.place(0) {
-            Some(zero) => [zero; 16],
-            None => panic!("zero fits every field"),
-        };
-        let mut value = 1;
-        while value < 16 {
-            writes[value] = match field.place(value as u8) {
+        let mut places: &mut [TxCapWrite] = writes;
+        let mut value = 0;
+        while let [place, more @ ..] = places {
+            *place = match field.place(value) {
                 Some(write) => write,
                 None => panic!("every value of four bits fits its field"),
             };
             value += 1;
+            places = more;
         }
-        writes
+        bank += 1;
+        rest = later;
     }
-    [bank(0), bank(1)]
+    banks
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

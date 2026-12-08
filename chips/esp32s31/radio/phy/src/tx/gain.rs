@@ -42,7 +42,8 @@ pub(crate) const fn select_gain_position(
             }
             index = previous;
         }
-        iteration += 1;
+        // At most the table's length: no wrap.
+        iteration = iteration.wrapping_add(1);
     }
     index
 }
