@@ -30,7 +30,6 @@ fn a_set_holds_what_was_put_in_and_lists_it_in_order() {
     assert!(!SET.contains(Three::Second));
     assert!(SET.includes(Three::Third.set()));
     assert!(!SET.includes(Set::all()));
-    assert!(SET.meets(Three::First.set()) && !SET.meets(Three::Second.set()));
     assert!(SET.without(Three::First.set()).includes(Three::Third.set()));
     assert!(!SET.without(Three::First.set()).contains(Three::First));
     assert_eq!(SET.intersection(Three::First.set()), Three::First.set());

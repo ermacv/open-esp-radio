@@ -109,12 +109,6 @@ impl<M> Set<M> {
         self.bits & other.bits == other.bits
     }
 
-    /// Whether the two sets have a member in common.
-    #[must_use]
-    pub const fn meets(self, other: Self) -> bool {
-        self.bits & other.bits != 0
-    }
-
     /// Whether the set has no member.
     #[must_use]
     pub const fn is_empty(self) -> bool {
@@ -236,6 +230,18 @@ impl<M> core::ops::BitOr for Set<M> {
 ///     }
 /// }
 /// let _ = Gap::First.set();
+/// ```
+///
+/// An enum of more members than a set's word holds refuses to build:
+///
+/// ```compile_fail,E0080
+/// oer_portable_bounded::members! {
+///     #[derive(Clone, Copy)]
+///     pub enum Wide {
+///         M0, M1, M2, M3, M4, M5, M6, M7, M8, M9, M10, M11, M12, M13, M14, M15, M16, M17, M18, M19, M20, M21, M22, M23, M24, M25, M26, M27, M28, M29, M30, M31, M32,
+///     }
+/// }
+/// let _ = Wide::M0.set();
 /// ```
 #[macro_export]
 macro_rules! members {
