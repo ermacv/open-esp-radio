@@ -379,6 +379,15 @@ fn variants() -> Vec<(&'static str, Vec<Edit>)> {
             ]),
         ),
         (
+            "narrow_field",
+            owned(&[(
+                "types/radio.toml",
+                "name = \"LEVEL\"\nbits = \"6:4\"\nclass = \"plain\"\nwrite-range = { min = 1, max = 5 }",
+                "name = \"LEVEL\"\nbits = \"6:4\"\nclass = \"plain\"\n\
+             values = [{ name = \"LOW\", value = 1 }, { name = \"HIGH\", value = 6 }]",
+            )]),
+        ),
+        (
             "open_dictionary",
             owned(&[
                 (
