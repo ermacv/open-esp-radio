@@ -226,7 +226,7 @@ impl<R: Registers, K: SettleCounter> AesBlocks<R, K> {
         words.zeroize();
         engine.registers.start();
         let registers = &engine.registers;
-        let mut observation = AesStateField::constant::<{ AesState::Work.bits() }>();
+        let mut observation = AesState::Work.bits();
         let settled = settle(Settle::new(BLOCK_SETTLE, &engine.counter), || {
             observation = registers.state();
             (state(observation) != Some(AesState::Work)).then_some(())
@@ -272,7 +272,7 @@ impl<R: Registers, K: SettleCounter> Drop for Keyed<'_, R, K> {
 
 /// The name of an observed `STATE` code, if it has one.
 const fn state(observation: AesStateField) -> Option<AesState> {
-    AesState::from_bits(observation.get())
+    AesState::from_bits(observation)
 }
 
 fn to_words(bytes: &[u8; 16]) -> BlockWords {
