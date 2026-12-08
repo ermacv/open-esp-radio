@@ -32,7 +32,7 @@ pub struct FrequencyCalibrationDiagnostics {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct RfCalibrationDiagnostics {
     pub charge_pump_locked: bool,
-    pub frequency: Option<FrequencyCalibrationDiagnostics>,
+    pub frequency: FrequencyCalibrationDiagnostics,
 }
 
 impl RfCalibrationDiagnostics {
@@ -47,14 +47,12 @@ impl RfCalibrationDiagnostics {
         };
         Some(Self {
             charge_pump_locked: rfpll_lock_observed,
-            frequency: channel_frequency.calibration.map(|calibration| {
-                FrequencyCalibrationDiagnostics {
-                    nominal: calibration.nominal.into(),
-                    low: calibration.low.into(),
-                    high: calibration.high.into(),
-                    table_entries: calibration.table.entries_written,
-                }
-            }),
+            frequency: FrequencyCalibrationDiagnostics {
+                nominal: channel_frequency.calibration.nominal.into(),
+                low: channel_frequency.calibration.low.into(),
+                high: channel_frequency.calibration.high.into(),
+                table_entries: channel_frequency.calibration.table.entries_written,
+            },
         })
     }
 }
