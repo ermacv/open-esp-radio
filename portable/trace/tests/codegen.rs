@@ -136,7 +136,7 @@ fn points_without_the_trace_cfg_compile_to_the_code_of_an_owner_without_them() {
              [workspace]\n[lib]\npath = \"case.rs\"\n\
              [dependencies]\noer-portable-trace = {{ path = {manifest:?} }}\n\
              [lints.rust]\nunexpected_cfgs = {{ level = \"warn\", check-cfg = [\"cfg(oer_trace)\"] }}\n\
-             [profile.release]\nopt-level = 3\ncodegen-units = 1\npanic = \"abort\"\ndebug = false\n"
+             [profile.release]\nopt-level = \"s\"\ncodegen-units = 1\npanic = \"abort\"\ndebug = false\n"
         ),
     )
     .expect("write isolated compiler manifest");
