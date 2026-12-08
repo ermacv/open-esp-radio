@@ -1,5 +1,6 @@
-//! Bounded numbers: a number below a bound, or a length of at most one,
-//! made only by a checked constructor or a conversion that loses nothing. The register code takes
+//! What is closed when it compiles: a number below a bound, a length of at
+//! most one, and a set of an enum's named members; each made only by a
+//! checked constructor or a conversion that loses nothing. The register code takes
 //! its array indices from here, and the sans-IO layers their bounded
 //! values (a priority of sixteen, the last word of a chunk), so a bound
 //! proven once crosses every layer as a type.
@@ -18,8 +19,10 @@
 use core::num::NonZeroUsize;
 
 mod length;
+pub mod set;
 
 pub use length::{Length, LengthError};
+pub use set::{Member, Set};
 
 /// A number below `COUNT`: an element of a register array, or any number
 /// the type bounds (a lane, the last word of a chunk, a table entry).
