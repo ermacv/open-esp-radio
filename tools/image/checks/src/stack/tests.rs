@@ -270,7 +270,7 @@ pub(crate) fn fixture(
     contract: Option<Contract>,
 ) -> Result<Image> {
     let taken = explained(&elf);
-    Image::new(elf, companions, summaries, contract, &taken)
+    Image::new(elf, companions, summaries, contract, &taken, &[])
 }
 
 pub(crate) fn image(code: &[Code], data: &[(&str, u32, u32)]) -> Image {
@@ -628,6 +628,7 @@ flash-xip = { access = "rx", kind = "cached" }
         stage_two_elf: None,
         panics: None,
         taken: &oer_tools_image_stack::taken::Fact::default(),
+        installed: &[],
     };
     for checks in [&[Check::Stack][..], &[Check::Frames][..]] {
         let image = fixture(bootstrap.clone(), &[&rom], &summaries, None)

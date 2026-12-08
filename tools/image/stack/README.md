@@ -59,6 +59,22 @@ fact; a missing or unreadable list is the one such unit. The link's own
 crate is listed without a hash: its sidecar is written in the list's
 session, before the list.
 
+## A load of `sp` that hands the stack back
+
+A function whose `sp` stops being relative to its entry is unframed, with one
+exception, read in its own instructions. The first value off its entry's
+frame is a load of `sp` from memory through another register. After the
+load, in order to the function's end, come only these:
+- loads and stores whose base is not `sp` and which neither load into nor
+  store `sp`;
+- CSR accesses that read and write no `sp`;
+- then one way out: a return through `ra` or `t0`, or a trap return.
+
+No transfer and no other instruction lies between. Such a load hands the
+function's stack to whatever it loads (a trap entry giving the interrupted
+code its `sp` back). The function's depth is what it used before the load;
+where its exit goes is not claimed.
+
 ## The compiler's classes
 
 `classes::resolutions` gives the image's indirect sites their targets from
@@ -95,6 +111,10 @@ lists them under "compiler facts' refusals".
   form (`Forged`), it refuses the facts: a hole of every site the machine
   code leaves unresolved, and of no bound that reaches none, which does
   not rest on the facts.
+- **An installed trap entry** (`Resolutions::add_installed_entry`), which an
+  image declares and installs in place of the chip's, may be taken on top
+  of any point of any root's stack: its depth joins every bound, its holes
+  too.
 - **Calls without a body anywhere** (in no instance read and in no
   archive) are counted by kind in the stack report; no code exists for
   them to read.

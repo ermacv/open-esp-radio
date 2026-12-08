@@ -55,6 +55,10 @@ pub struct Spec {
     /// The highest hot level the image takes (`hot`); absent, none.
     #[serde(default)]
     pub hot: Option<super::hot::Level>,
+    /// The trap entries the image installs in place of the chip's
+    /// (`installed-trap`).
+    #[serde(default)]
+    pub installed_traps: Vec<crate::roots::InstalledTrap>,
 }
 
 impl Spec {
@@ -104,6 +108,7 @@ impl Spec {
             crate::stack::Link {
                 stage: oer_chips_family_facts::generate::Stage::Runtime,
                 taken: &taken,
+                installed: &self.installed_traps,
             },
             inputs,
         )?;

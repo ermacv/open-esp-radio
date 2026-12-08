@@ -774,6 +774,9 @@ pub fn interrupt_stacks(
         crate::stack::Link {
             stage: oer_chips_family_facts::generate::Stage::Runtime,
             taken,
+            // A probe's bundle names no installed trap here; this reader
+            // has no caller that declares one.
+            installed: &[],
         },
     )?)
 }

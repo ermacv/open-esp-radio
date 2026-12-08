@@ -24,6 +24,28 @@ use oer_tools_analysis_elf::Elf;
 
 use crate::Result;
 
+/// A trap entry an image installs in place of the chip's, for a window it
+/// opens and closes itself (`[package.metadata.open-radio] installed-trap`):
+/// the entry, the function that installs it, and the object whose every
+/// word is the entry's address, where the image has one (a CLIC vector
+/// table of its own).
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct InstalledTrap {
+    pub entry: String,
+    pub installer: String,
+    #[serde(default)]
+    pub holder: Option<String>,
+}
+
+/// An installed trap the image holds as declared.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CheckedTrap {
+    pub entry: u32,
+    /// The holder's extent, where the declaration names one.
+    pub holder: Option<(u32, u32)>,
+}
+
 /// What the check reads of an image.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct View {
@@ -38,12 +60,18 @@ pub struct View {
     pub references: Vec<(u32, u32)>,
     /// The vector table's words, hart after hart, where the image has one.
     pub vector_words: Vec<u32>,
+    /// Every relocation of an allocated section, code or data:
+    /// `(at, target)`.
+    pub uses: Vec<(u32, u32)>,
+    /// The data objects an installed trap names as holders: their start
+    /// and their words.
+    pub objects: BTreeMap<String, (u32, Vec<u32>)>,
 }
 
 impl View {
     /// The view of `elf`, whose vector table is `vector_table` with `words`
     /// words, where the stage has one.
-    pub fn of(elf: &Elf<'_>, vector_table: Option<(&str, u32)>) -> Result<Self> {
+    pub fn of(elf: &Elf<'_>, vector_table: Option<(&str, u32)>, holders: &[&str]) -> Result<Self> {
         let mut functions = BTreeMap::new();
         for function in elf.functions()? {
             let end = function.address.saturating_add(function.size);
@@ -77,6 +105,42 @@ impl View {
                 }
             }
         }
+        let mut uses = Vec::new();
+        let allocated: Vec<usize> = elf
+            .sections()
+            .filter(|section| section.allocated)
+            .map(|section| section.index)
+            .collect();
+        for index in allocated {
+            for relocation in elf.relocations(index)? {
+                let Ok(target) = elf.target_address(&relocation) else {
+                    continue;
+                };
+                if let (Ok(at), Ok(target)) = (u32::try_from(relocation.at), u32::try_from(target))
+                {
+                    uses.push((at, target));
+                }
+            }
+        }
+        let mut objects = BTreeMap::new();
+        for &name in holders {
+            let Some(symbol) = elf.symbol(name) else {
+                continue;
+            };
+            let start = u32::try_from(symbol.address)?;
+            let section = elf
+                .sections()
+                .find(|section| section.contains(symbol.address))
+                .ok_or_else(|| format!("the object `{name}` lies in no section"))?;
+            let mut words = Vec::new();
+            for word in 0..symbol.size / 4 {
+                let address = symbol.address + 4 * word;
+                words.push(section.word(address).ok_or_else(|| {
+                    format!("the object `{name}` has no word at {address:#010x}")
+                })?);
+            }
+            objects.insert(name.to_owned(), (start, words));
+        }
         let mut vector_words = Vec::new();
         if let Some((name, words)) = vector_table {
             let start = elf
@@ -99,6 +163,8 @@ impl View {
             entry: elf.entry(),
             references,
             vector_words,
+            uses,
+            objects,
         })
     }
 
@@ -223,6 +289,84 @@ pub fn check(view: &View, roots: &[Root], bounds: &[String], slots: u32) -> Resu
         roots: checked,
         bounds: found,
     })
+}
+
+/// Check each installed trap of `traps` against `view`: its entry and its
+/// installer are functions of the image; its holder, where it names one,
+/// is an object of the image whose every word is the entry's address;
+/// every use of the entry's address lies in the installer or in the
+/// holder; every use of the holder's address lies in the installer. A
+/// refusal names every trap that fails and why.
+pub fn check_installed(view: &View, traps: &[InstalledTrap]) -> Result<Vec<CheckedTrap>> {
+    let mut failures = Vec::new();
+    let mut checked = Vec::new();
+    for trap in traps {
+        let function = |name: &str| view.functions.get(name).copied();
+        let (Some((entry, _)), Some(installer)) =
+            (function(&trap.entry), function(&trap.installer))
+        else {
+            failures.push(format!(
+                "`{}` or its installer `{}` is not a function of the image",
+                trap.entry, trap.installer
+            ));
+            continue;
+        };
+        let inside = |at: u32, (start, end): (u32, u32)| start <= at && at < end;
+        let holder = match &trap.holder {
+            None => None,
+            Some(name) => match view.objects.get(name) {
+                Some((start, words))
+                    if !words.is_empty() && words.iter().all(|&word| word == entry) =>
+                {
+                    let bytes = u32::try_from(words.len())?.saturating_mul(4);
+                    Some((*start, start.saturating_add(bytes)))
+                }
+                Some(_) => {
+                    failures.push(format!(
+                        "`{name}` holds a word that is not `{}`'s address",
+                        trap.entry
+                    ));
+                    continue;
+                }
+                None => {
+                    failures.push(format!("`{name}` is not an object of the image"));
+                    continue;
+                }
+            },
+        };
+        for &(at, target) in &view.uses {
+            let place = if target == entry {
+                Some(&trap.entry)
+            } else if holder.is_some_and(|(start, _)| target == start) {
+                trap.holder.as_ref()
+            } else {
+                None
+            };
+            let Some(name) = place else { continue };
+            let allowed = inside(at, installer)
+                || (target == entry && holder.is_some_and(|extent| inside(at, extent)));
+            if !allowed {
+                failures.push(format!(
+                    "`{name}`'s address is made at {at:#010x}, outside `{}`{}",
+                    trap.installer,
+                    if target == entry && holder.is_some() {
+                        " and its holder"
+                    } else {
+                        ""
+                    }
+                ));
+            }
+        }
+        checked.push(CheckedTrap { entry, holder });
+    }
+    if !failures.is_empty() {
+        return Err(format!(
+            "the installed traps refuse the image: {}",
+            failures.join("; ")
+        )
+        .into());
+    }
+    Ok(checked)
 }
 
 #[cfg(test)]
