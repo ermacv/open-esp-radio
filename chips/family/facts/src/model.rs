@@ -662,6 +662,18 @@ pub struct StagedBoot {
     /// on a chip whose bootstrap does not tune flash.
     pub flash_tuning_reference_bytes: u32,
     pub stage_two: StageTwo,
+    pub bootstrap: BootstrapEntries,
+}
+
+/// The `[staged.bootstrap]` table: the bootstrap's entries, as its assembly
+/// (chips/family/platform/bootstrap `entry.rs`) names them.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+pub struct BootstrapEntries {
+    /// The ELF's entry point, which the second-stage bootloader enters.
+    pub entry_symbol: String,
+    /// The exception entry its reset entry installs in `mtvec`.
+    pub exception_entry_symbol: String,
 }
 
 /// The `[boot-chain]` table: what the pinned ESP-IDF second-stage

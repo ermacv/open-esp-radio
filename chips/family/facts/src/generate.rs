@@ -30,7 +30,10 @@ macro_rules! add_line {
 }
 
 mod pma;
+mod roots;
 mod stacks;
+
+pub use roots::{Root, RootKind, Stage, layout_bounds, roots};
 
 pub use pma::{PMA_ADDRESS_INDEX, Pma, PmaEntry, PmaWrite};
 
@@ -346,13 +349,24 @@ impl Vectors {
         format!("_runtime_start_h{hart}")
     }
 
+    /// The fault entry a secondary hart's entry installs in `mtvec` before
+    /// it installs its own.
+    pub fn secondary_fault(hart: u32) -> String {
+        format!("_runtime_secondary_fault_h{hart}")
+    }
+
     /// The secondary entries' assembly: the PMA program `pma` and one
-    /// `SECONDARY_ENTRY <hart>` instantiation of the runtime's entry macro
+    /// `SECONDARY_ENTRY <hart>, <entry>, <fault>` instantiation of the runtime's entry macro
     /// per secondary hart, expanded after that macro's definition.
     pub fn secondary_assembly(&self, pma: &Pma) -> String {
         let mut text = pma.assembly();
         for hart in self.secondaries() {
-            add_line!(text, "    SECONDARY_ENTRY {hart}");
+            add_line!(
+                text,
+                "    SECONDARY_ENTRY {hart}, {}, {}",
+                Self::secondary_entry(hart),
+                Self::secondary_fault(hart)
+            );
         }
         text
     }
@@ -652,11 +666,13 @@ pub fn tracked_layout(id: &str) -> Result<(String, Vec<String>)> {
 }
 
 /// The names of a line family, for tests and tools: every entry of every
-/// hart, hart by hart.
+/// hart, hart by hart, as [`Vectors::roots`] declares them.
 pub fn entry_symbols(vectors: &Vectors) -> Vec<String> {
     vectors
-        .entries()
-        .map(|(hart, line)| Vectors::entry(hart, line))
+        .roots()
+        .into_iter()
+        .filter(|root| matches!(root.kind, RootKind::VectorEntry { .. }))
+        .map(|root| root.symbol)
         .collect()
 }
 
@@ -793,13 +809,15 @@ mod tests {
                 secondary.find(".endm").unwrap()
                     < secondary.find("SECONDARY_ENTRY").unwrap_or(usize::MAX)
             );
-            assert!(!secondary.contains(&format!("SECONDARY_ENTRY {}\n", vectors.boot_hart)));
+            assert!(!secondary.contains(&format!("SECONDARY_ENTRY {},", vectors.boot_hart)));
             let rust = vectors.secondary_rust();
             syn::parse_file(&rust).expect("secondary Rust");
             // The roots are the images' (`secondary_entry!`), not generated.
             assert!(!rust.contains("runtime_secondary_main_h"));
             for hart in vectors.secondaries() {
-                assert!(secondary.contains(&format!("SECONDARY_ENTRY {hart}\n")));
+                assert!(secondary.contains(&format!(
+                    "SECONDARY_ENTRY {hart}, _runtime_start_h{hart}, _runtime_secondary_fault_h{hart}\n"
+                )));
                 assert!(rust.contains(&format!("safe static _runtime_start_h{hart}: [u8; 0];")));
                 assert!(linker.contains(&format!(
                     "hart {hart}'s entry in .isr.text takes the ROM main path"

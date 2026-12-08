@@ -158,7 +158,8 @@ _runtime_enable_fpu:
 );
 
 // A secondary hart's entry, instantiated once per secondary hart from the chip
-// facts (`secondary.s`, after the PMA program it expands). The ROM's `main`
+// facts (`secondary.s`, after the PMA program it expands), with the entry's and
+// its fault stub's symbols as the generator names them. The ROM's `main`
 // path jumps here with interrupts enabled, its own trap vector and stack. The
 // entry touches no stack and no data but the SRAM handshake until it installs
 // its own: it masks interrupts with its first instruction, installs its
@@ -174,17 +175,17 @@ _runtime_enable_fpu:
 #[cfg(chip_vectors)]
 core::arch::global_asm!(
     r#"
-    .macro SECONDARY_ENTRY hart
+    .macro SECONDARY_ENTRY hart, entry, fault
     .pushsection .rwtext.secondary_h\hart, "ax", @progbits
     .balign 64
-    .global _runtime_secondary_fault_h\hart
-    .type _runtime_secondary_fault_h\hart, @function
-_runtime_secondary_fault_h\hart:
+    .global \fault
+    .type \fault, @function
+\fault:
     li a0, {kind_exception}
     csrr a1, mcause
     csrr t0, mepc
     csrr t1, mtval
-    .size _runtime_secondary_fault_h\hart, . - _runtime_secondary_fault_h\hart
+    .size \fault, . - \fault
     .global _runtime_secondary_report_h\hart
     .type _runtime_secondary_report_h\hart, @function
 _runtime_secondary_report_h\hart:
@@ -202,13 +203,13 @@ _runtime_secondary_report_h\hart:
     .size _runtime_secondary_report_h\hart, . - _runtime_secondary_report_h\hart
 
     .balign 4
-    .global _runtime_start_h\hart
-    .type _runtime_start_h\hart, @function
-_runtime_start_h\hart:
+    .global \entry
+    .type \entry, @function
+\entry:
     csrrci zero, mstatus, {mie}
     csrr t0, mtvec
     andi t0, t0, 3
-    la t1, _runtime_secondary_fault_h\hart
+    la t1, \fault
     or t1, t1, t0
     csrw mtvec, t1
     la t2, {handshake}
@@ -242,7 +243,7 @@ _runtime_start_h\hart:
     la sp, __runtime_cpu\hart\()_task_stack_top
     call _runtime_enable_fpu
     tail runtime_secondary_main_h\hart
-    .size _runtime_start_h\hart, . - _runtime_start_h\hart
+    .size \entry, . - \entry
     .popsection
     .endm
 "#,
