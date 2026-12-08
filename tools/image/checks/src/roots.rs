@@ -117,10 +117,9 @@ impl View {
                 // no function or object, even where its value equals one's
                 // address, as the census reads it.
                 if let oer_tools_analysis_elf::Target::Symbol(symbol) = relocation.target
-                    && elf.symbol_at(symbol).is_ok_and(|symbol| {
-                        symbol.kind == oer_tools_analysis_elf::SymbolKind::Unknown
-                            && symbol.section.is_none()
-                    })
+                    && elf
+                        .symbol_at(symbol)
+                        .is_ok_and(|symbol| oer_tools_image_stack::classes::names_a_bound(&symbol))
                 {
                     continue;
                 }

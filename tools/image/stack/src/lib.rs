@@ -231,6 +231,8 @@ pub struct FunctionFacts {
     pub unresolved_registers: BTreeMap<u32, [Option<u32>; 32]>,
     /// Instructions that can lower the interrupt level, by site.
     pub level_drops: Vec<(u32, LevelDrop)>,
+    /// Writes of `mcause` or `mintthresh`, by site and CSR.
+    pub trap_state_writes: Vec<(u32, u16)>,
     /// Floating-point instructions and floating-point CSR accesses, by site.
     pub float_sites: Vec<u32>,
     /// What the analysis could not follow in the function's own code, by
@@ -1046,6 +1048,7 @@ fn function_facts(
         code_facts,
         site_depths: observation.site_depths,
         level_drops: swept.level_drops,
+        trap_state_writes: swept.trap_state_writes,
         float_sites: swept.float_sites,
         holes,
         alternate_links: swept.alternate_links,
@@ -1124,6 +1127,19 @@ impl Analysis {
                     format!("the installed trap entry {entry:#010x} is not a function start"),
                 ));
             }
+            // Its own trap return ends its trap, not a handler's work it
+            // joins: no level drop of the bounds it joins, where it writes
+            // neither the state that return restores the level from nor the
+            // threshold.
+            if let Some(&(site, csr)) = self.functions[&entry].trap_state_writes.first() {
+                return Err(Error::new(
+                    ErrorCode::Integrity,
+                    format!(
+                        "the installed trap entry {} writes CSR {csr:#05x} at {site:#010x}",
+                        self.functions[&entry].function.label()
+                    ),
+                ));
+            }
             let (depth, _) = walk.visit(entry)?;
             bytes = bytes.checked_add(depth).ok_or_else(|| {
                 Error::new(
@@ -1135,9 +1151,17 @@ impl Analysis {
         // An unfolded recursive function has both ordinary and terminal
         // memo entries; code checks need each reached function only once.
         let reached: BTreeSet<_> = walk.memo.keys().map(|(address, _)| *address).collect();
+        let installed = resolutions.installed_entries();
         let level_drops = reached
             .iter()
-            .flat_map(|function| self.functions[function].level_drops.iter().copied())
+            .flat_map(|function| {
+                let own = installed.contains(function);
+                self.functions[function]
+                    .level_drops
+                    .iter()
+                    .copied()
+                    .filter(move |&(_, drop)| !(own && drop == LevelDrop::Return))
+            })
             .collect();
         Ok(Bound {
             root,

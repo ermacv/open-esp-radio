@@ -118,12 +118,7 @@ pub fn view(
         ) {
             continue;
         }
-        // A linker script's absolute symbol (a section's bound, typed by
-        // nothing) names no function, even where its value equals one's
-        // entry: the copy loops' bounds of a placed section.
-        if address_use.symbol.as_ref().is_some_and(|symbol| {
-            symbol.kind == oer_tools_analysis_elf::SymbolKind::Unknown && symbol.section.is_none()
-        }) {
+        if address_use.symbol.as_ref().is_some_and(names_a_bound) {
             continue;
         }
         let Some(value) = crate::relocations::taken_address(address_use) else {
@@ -137,6 +132,15 @@ pub fn view(
         }
     }
     (view, sizes)
+}
+
+/// Whether `symbol` is a linker script's absolute symbol (a section's
+/// bound, typed by nothing and in no section): it names no function or
+/// object, even where its value equals one's address, as a placed
+/// section's copy loop bounds do. The census and the check of an image's
+/// installed traps both leave its uses out.
+pub fn names_a_bound(symbol: &oer_tools_analysis_elf::Symbol<'_>) -> bool {
+    symbol.kind == oer_tools_analysis_elf::SymbolKind::Unknown && symbol.section.is_none()
 }
 
 /// The compiler's facts indexed for the closures.

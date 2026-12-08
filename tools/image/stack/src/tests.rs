@@ -913,6 +913,74 @@ fn an_installed_trap_entrys_depth_joins_every_bound() {
     assert!(analysis.bound_with(TEXT, &wrong).is_err());
 }
 
+const MRET_WORD: u32 = 0x3020_0073;
+
+/// The bound of `root` (a frame of 16 bytes) with `entry`, of
+/// `entry_words`, installed, and a `callee` of `callee_words` after it.
+fn installed_bound(entry_words: Vec<u32>, callee_words: Option<Vec<u32>>) -> Result<Bound> {
+    let mut symbols = vec![
+        Symbol {
+            name: "root",
+            words: vec![SP_DOWN_16, SP_UP_16, RET],
+            frame: Some(16),
+        },
+        Symbol {
+            name: "entry",
+            words: entry_words,
+            frame: None,
+        },
+    ];
+    if let Some(words) = callee_words {
+        symbols.push(Symbol {
+            name: "callee",
+            words,
+            frame: None,
+        });
+    }
+    let analysis = analyze(&executable(&symbols), &[], &[]).unwrap();
+    let mut resolutions = Resolutions::new();
+    resolutions.add_installed_entry(TEXT + 3 * 4);
+    analysis.bound_with(TEXT, &resolutions)
+}
+
+#[test]
+fn an_installed_entrys_own_trap_return_is_no_level_drop_of_the_bounds_it_joins() {
+    // Its own `mret` ends its own trap: no drop of the root's bound.
+    let own = installed_bound(vec![MRET_WORD], None).unwrap();
+    assert_eq!(own.bytes, Some(16));
+    assert!(own.level_drops.is_empty(), "{:?}", own.level_drops);
+    // A drop in a function it calls stays.
+    let entry = TEXT + 3 * 4;
+    let callee = entry + 2 * 4;
+    let called =
+        installed_bound(vec![call(entry, callee), MRET_WORD], Some(vec![MRET_WORD])).unwrap();
+    assert_eq!(called.level_drops, [(callee, LevelDrop::Return)]);
+}
+
+#[test]
+fn an_installed_entry_that_writes_mcause_is_refused_by_name() {
+    // csrw mcause, t1
+    let error = installed_bound(vec![0x3423_1073, MRET_WORD], None)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("entry") && error.contains("0x342"),
+        "{error}"
+    );
+}
+
+#[test]
+fn an_installed_entry_that_writes_the_threshold_is_refused_by_name() {
+    // csrw mintthresh, t1
+    let error = installed_bound(vec![0x3473_1073, MRET_WORD], None)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("entry") && error.contains("0x347"),
+        "{error}"
+    );
+}
+
 #[test]
 fn recursion_leaves_the_bound_unknown() {
     let image = executable(&[Symbol {
