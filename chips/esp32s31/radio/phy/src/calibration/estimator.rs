@@ -292,24 +292,79 @@ pub(crate) fn dc_iq<D: PhyShortDelay, K: SettleCounter + WaitTally + ?Sized>(
 /// The lookup table is the sixteen-byte image at ROM address `0x2f84_832c`.
 /// Shift counts retain RISC-V's low-five-bit behavior.
 pub fn phy_linear_to_db(value: i32, scale: u8) -> i32 {
+    // The ROM's shifts keep RISC-V's low five bits of the count, as
+    // `wrapping_shl` and `wrapping_shr` do; the counts' subtractions are
+    // the ROM's byte arithmetic, and neither wraps on its branch.
     let scaled = if scale <= 2 {
-        value.wrapping_shl(u32::from(3 - scale))
+        value.wrapping_shl(u32::from(3_u8.wrapping_sub(scale)))
     } else {
-        value >> (u32::from(scale - 3) & 0x1f)
+        value.wrapping_shr(u32::from(scale.wrapping_sub(3)))
     };
     let exponent = i32::from((28_i32.wrapping_sub((scaled as u32).leading_zeros() as i32)) as i8);
     let (exponent, fraction) = if exponent > 0 {
         (
             exponent,
-            ((scaled >> ((exponent - 1) as u32)) & 0x0f) as usize,
+            scaled.wrapping_shr(exponent.wrapping_sub(1) as u32),
         )
     } else {
-        (0, (scaled & 0x0f) as usize)
+        (0, scaled)
     };
     let result = (exponent as u16)
         .wrapping_mul(48)
-        .wrapping_add(u16::from(LINEAR_TO_DB_FRACTION[fraction]));
+        .wrapping_add(u16::from(fraction_of(fraction)));
     i32::from(result as i16)
+}
+
+/// The table's entry for the low four bits of `value`: every nibble names
+/// one of its sixteen.
+const fn fraction_of(value: i32) -> u8 {
+    let [
+        f0,
+        f1,
+        f2,
+        f3,
+        f4,
+        f5,
+        f6,
+        f7,
+        f8,
+        f9,
+        f10,
+        f11,
+        f12,
+        f13,
+        f14,
+        f15,
+    ] = LINEAR_TO_DB_FRACTION;
+    match value & 0x0f {
+        0 => f0,
+        1 => f1,
+        2 => f2,
+        3 => f3,
+        4 => f4,
+        5 => f5,
+        6 => f6,
+        7 => f7,
+        8 => f8,
+        9 => f9,
+        10 => f10,
+        11 => f11,
+        12 => f12,
+        13 => f13,
+        14 => f14,
+        _ => f15,
+    }
+}
+
+/// The ROM's signed division (truncating toward zero) by a positive
+/// divisor: the quotient of the magnitudes, given the dividend's sign.
+fn divide(value: i32, divisor: core::num::NonZeroU32) -> i32 {
+    let quotient = (value.unsigned_abs() / divisor).cast_signed();
+    if value < 0 {
+        quotient.wrapping_neg()
+    } else {
+        quotient
+    }
 }
 
 /// Convert the three exact accumulator words read after the ready edge.
@@ -318,16 +373,17 @@ pub fn calculate_dc_iq_estimate(
     snapshot: PhyDcIqAccumulatorSnapshot,
 ) -> PhyDcIqEstimate {
     let shift = if request.mode == 0 { 6 } else { 4 };
-    let divisor = i32::from(request.control) + 1;
-    let i = (snapshot.i >> shift) / divisor;
-    let q = (snapshot.q >> shift) / divisor;
+    // The ROM divides by the control plus one: at least one.
+    let divisor = core::num::NonZeroU32::MIN.saturating_add(u32::from(request.control));
+    let i = divide(snapshot.i >> shift, divisor);
+    let q = divide(snapshot.q >> shift, divisor);
     let squares = i.wrapping_mul(i).wrapping_add(q.wrapping_mul(q));
     let squares = if request.mode == 0 {
         squares
     } else {
         squares >> 4
     };
-    let linear = (snapshot.power / divisor)
+    let linear = divide(snapshot.power, divisor)
         .wrapping_shl(3)
         .wrapping_sub(squares);
     let linear = if linear < 0 { 0 } else { linear };

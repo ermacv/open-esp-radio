@@ -130,15 +130,18 @@ pub(super) const BOUNDARIES: [PbusMemoryGroupBoundary; GROUP_COUNT as usize] = {
         None => panic!("group 0 is one of the twelve"),
     };
     let mut boundaries = [filler; GROUP_COUNT as usize];
+    // Each place in turn, walked as a slice: one group a place.
+    let mut rest: &mut [PbusMemoryGroupBoundary] = &mut boundaries;
     let (mut group, mut first) = (0, 0);
-    while group < GROUP_COUNT {
+    while let [place, tail @ ..] = rest {
         let last = first + group_count(group) - 1;
-        boundaries[group as usize] = match PbusMemoryGroupBoundary::new(group, first, last) {
+        *place = match PbusMemoryGroupBoundary::new(group, first, last) {
             Some(boundary) => boundary,
             None => panic!("a group of the twelve"),
         };
         first += group_count(group);
         group += 1;
+        rest = tail;
     }
     boundaries
 };
@@ -176,27 +179,33 @@ const ENTRY_COUNT: usize = {
 
 pub(super) const SLOTS: [Slot; ENTRY_COUNT] = {
     let mut slots = [FILLER; ENTRY_COUNT];
-    let (mut group, mut entry) = (0, 0);
-    while group < GROUP_COUNT {
+    // The slots and the groups' boundaries in turn, walked as slices: a
+    // group's entries take the next of its size, the first publishing the
+    // group's boundary.
+    let mut rest: &mut [Slot] = &mut slots;
+    let mut groups: &[PbusMemoryGroupBoundary] = &BOUNDARIES;
+    let (mut group, mut entry) = (0, 0_u16);
+    while let [boundary, later @ ..] = groups {
         let mut index = 0;
         while index < group_count(group) {
-            slots[entry] = Slot {
+            let [place, tail @ ..] = rest else {
+                panic!("the table holds every group's entries");
+            };
+            *place = Slot {
                 group,
                 index,
-                boundary: if index == 0 {
-                    Some(BOUNDARIES[group as usize])
-                } else {
-                    None
-                },
-                command: match PbusMemoryCommand::new(0x200 + entry as u16) {
+                boundary: if index == 0 { Some(*boundary) } else { None },
+                command: match PbusMemoryCommand::new(0x200 + entry) {
                     Some(command) => command,
                     None => panic!("every command fits ten bits"),
                 },
             };
+            rest = tail;
             index += 1;
             entry += 1;
         }
         group += 1;
+        groups = later;
     }
     slots
 };

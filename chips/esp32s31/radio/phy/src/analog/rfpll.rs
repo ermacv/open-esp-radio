@@ -162,18 +162,17 @@ const CRYSTAL_MHZ: u64 = {
 /// selector byte among 26, 32, 48 and 40 MHz; the S31 has one crystal, so
 /// the divisor is that crystal's.
 pub const fn calculate_rfpll_sdm(frequency_code: u16, offset: u8) -> RfpllSdmImage {
-    let divisor = CRYSTAL_MHZ;
-
     let scaled_offset = ((offset as u32).wrapping_shl(18) as i32 / 1_000) as u32;
     let scaled_frequency = (frequency_code as u32).wrapping_shl(18);
     let scaled = scaled_offset.wrapping_add(scaled_frequency);
-    let (shift, first_divisor) = if frequency_code > 4_000 {
-        (5_u32, 27_u64)
+    // The ROM's 64-bit shift and divisions: a 32-bit value shifted by five
+    // at most cannot wrap, and every divisor is a nonzero constant.
+    let shifted = if frequency_code > 4_000 {
+        (scaled as u64).wrapping_shl(5) / 27
     } else {
-        (3_u32, 3_u64)
+        (scaled as u64).wrapping_shl(3) / 3
     };
-    let encoded =
-        ((((scaled as u64) << shift) / first_divisor / divisor) as u32).wrapping_add(0xff00_0000);
+    let encoded = ((shifted / CRYSTAL_MHZ) as u32).wrapping_add(0xff00_0000);
 
     let image = PhyRfpllSdmCodeEncoded::from_bits(encoded);
     RfpllSdmImage {

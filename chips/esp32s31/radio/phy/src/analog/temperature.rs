@@ -32,11 +32,15 @@ pub struct PhyTemperatureOutcome {
 
 /// Exact arithmetic of ROM `phy_code_to_temp`.
 pub const fn temperature_from_code(code: u8, calibration: i8) -> i16 {
-    let scaled = (code as i32) * 44 + (calibration as i32) * -2_788;
+    // The ROM's 32-bit arithmetic: a byte times 44 and a signed byte times
+    // 2 788 cannot wrap.
+    let scaled = (code as i32)
+        .wrapping_mul(44)
+        .wrapping_add((calibration as i32).wrapping_mul(-2_788));
     if scaled > 27_151 {
         250
     } else {
-        let temperature = (scaled - 2_052) / 100;
+        let temperature = scaled.wrapping_sub(2_052) / 100;
         if temperature < -200 {
             -200
         } else {
