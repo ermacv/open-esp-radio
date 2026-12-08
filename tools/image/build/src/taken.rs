@@ -3,10 +3,11 @@
 //! (`tools/image/compiler-facts`), with the functions none of them has a
 //! body for read in the toolchain's archives ([`crate::prebuilt`]).
 //!
-//! The fact merges the units' lists: a symbol read in any unit is a body,
-//! generated where any unit generates it; a callee is bodiless only where
-//! no unit read it; every other list is the union of the units'. Each
-//! unit's coverage (checked, or missing with why) is kept.
+//! The fact is a stage's (the runtime's, the bootstrap's: each its own
+//! ELF), and merges that stage's units' lists: a symbol read in any unit is
+//! a body, generated where any unit generates it; a callee is bodiless only
+//! where no unit read it; every other list is the union of the units'.
+//! Each unit's coverage (checked, or missing with why) is kept.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -44,11 +45,17 @@ struct Bodiless {
     kind: String,
 }
 
-/// The image's fact.
+/// The image's facts, a stage each.
+#[derive(Serialize)]
+struct Image<'a> {
+    schema: u32,
+    stages: BTreeMap<&'a str, Fact<'a>>,
+}
+
+/// One stage's fact.
 #[derive(Serialize)]
 struct Fact<'a> {
-    schema: u32,
-    units: &'a [Unit],
+    units: Vec<&'a Unit>,
     sysroot_crates: BTreeMap<String, PathBuf>,
     instances: Vec<Read>,
     edges: Vec<Value>,
@@ -66,9 +73,11 @@ fn list<'a>(facts: &'a Value, name: &str) -> impl Iterator<Item = &'a Value> {
 }
 
 /// The sysroot crates the units name, each with its archive.
-pub(crate) fn sysroot_crates(units: &[Unit]) -> BTreeMap<String, PathBuf> {
+pub(crate) fn sysroot_crates<'a>(
+    units: impl IntoIterator<Item = &'a Unit>,
+) -> BTreeMap<String, PathBuf> {
     let mut crates = BTreeMap::new();
-    for facts in units.iter().filter_map(|unit| unit.facts.as_ref()) {
+    for facts in units.into_iter().filter_map(|unit| unit.facts.as_ref()) {
         for entry in list(facts, "sysroot_crates") {
             if let (Some(name), Some(rlib)) = (entry["name"].as_str(), entry["rlib"].as_str()) {
                 crates.insert(name.to_owned(), PathBuf::from(rlib));
@@ -78,9 +87,25 @@ pub(crate) fn sysroot_crates(units: &[Unit]) -> BTreeMap<String, PathBuf> {
     crates
 }
 
-/// The fact of `units`, whose sysroot crates' archives are `archives`
-/// (`(crate, bytes)`), as JSON.
+/// The facts of `units`, a stage each, whose sysroot crates' archives are
+/// `archives` (`(crate, bytes)`), as JSON.
 pub(crate) fn fact(units: &[Unit], archives: &[(String, Vec<u8>)]) -> Result<Vec<u8>> {
+    let mut stages: BTreeMap<&str, Vec<&Unit>> = BTreeMap::new();
+    for unit in units {
+        stages.entry(unit.stage.as_str()).or_default().push(unit);
+    }
+    let mut image = Image {
+        schema: 1,
+        stages: BTreeMap::new(),
+    };
+    for (stage, units) in stages {
+        image.stages.insert(stage, stage_fact(units, archives)?);
+    }
+    Ok(serde_json::to_vec(&image)?)
+}
+
+/// The fact of one stage's `units`.
+fn stage_fact<'a>(units: Vec<&'a Unit>, archives: &[(String, Vec<u8>)]) -> Result<Fact<'a>> {
     let mut instances: BTreeMap<String, bool> = BTreeMap::new();
     let mut bodiless: BTreeMap<String, String> = BTreeMap::new();
     let mut sets: BTreeMap<&str, BTreeMap<String, Value>> = BTreeMap::new();
@@ -121,9 +146,7 @@ pub(crate) fn fact(units: &[Unit], archives: &[(String, Vec<u8>)]) -> Result<Vec
             .unwrap_or_default()
     };
     let fact = Fact {
-        schema: 1,
-        units,
-        sysroot_crates: sysroot_crates(units),
+        sysroot_crates: sysroot_crates(units.iter().copied()),
         edges: take("edges"),
         targets: take("targets"),
         calls: take("calls"),
@@ -139,8 +162,9 @@ pub(crate) fn fact(units: &[Unit], archives: &[(String, Vec<u8>)]) -> Result<Vec
             .collect(),
         errors: errors.into_iter().collect(),
         prebuilt,
+        units,
     };
-    Ok(serde_json::to_vec(&fact)?)
+    Ok(fact)
 }
 
 /// Write the fact of `units` into `output` as `taken.json`, reading the

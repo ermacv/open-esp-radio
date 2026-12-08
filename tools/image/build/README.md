@@ -500,9 +500,10 @@ sidecar of every unit compiled for the target, the workspace's and its
 dependencies' (`tools/image/compiler-facts`). Each unit's sidecar is read
 from Cargo's artifact messages as the large values' are, current with its
 outputs, and a missing or stale one invalidates its unit, a dependency's
-by its package id's name. The fact merges the units' lists: a symbol read
-in any unit is a body, generated where any unit generates it, and a callee
-is bodiless only where no unit read it. The bodiless functions are read in
+by its package id's name. The fact holds a fact a stage (`stages`: the
+runtime's and the bootstrap's, each its own ELF), which merges that stage's
+units' lists: a symbol read in any unit is a body, generated where any
+unit generates it, and a callee is bodiless only where no unit read it. The bodiless functions are read in
 the toolchain's own archives the sidecars name (`src/prebuilt.rs`): each
 function and the archive's functions its transfers lead to, with its
 indirect sites, its exits, whether it writes `t0`, its transfers and the

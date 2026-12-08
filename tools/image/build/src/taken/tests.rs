@@ -62,9 +62,15 @@ fn units() -> Vec<Unit> {
     ])
 }
 
-fn fact_of(units: &[Unit]) -> Value {
+/// The image's facts of `units`.
+fn image_of(units: &[Unit]) -> Value {
     let archives = [("core".to_owned(), crate::prebuilt::tests::fixture())];
     serde_json::from_slice(&fact(units, &archives).unwrap()).unwrap()
+}
+
+/// The runtime's fact of `units`.
+fn fact_of(units: &[Unit]) -> Value {
+    image_of(units)["stages"]["runtime"].clone()
 }
 
 #[test]
@@ -121,4 +127,44 @@ fn a_unit_without_facts_is_kept_with_why() {
     let stale = &fact["units"][2];
     assert_eq!(stale["status"], "missing taken facts");
     assert_eq!(stale["error"], "taken facts predate the artifact");
+}
+
+#[test]
+fn each_stage_has_its_own_fact() {
+    let mut units = units();
+    // The library is the bootstrap's alone.
+    units[1].stage = "bootstrap".into();
+    let image = image_of(&units);
+    assert_eq!(image["schema"], 1);
+    let runtime = &image["stages"]["runtime"];
+    let bootstrap = &image["stages"]["bootstrap"];
+    assert_eq!(runtime["units"].as_array().unwrap().len(), 1);
+    assert_eq!(bootstrap["units"].as_array().unwrap().len(), 1);
+    // In the runtime, `helper` has no body: the bootstrap read it, not it.
+    let bodiless: Vec<&str> = runtime["bodiless"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|callee| callee["symbol"].as_str().unwrap())
+        .collect();
+    assert_eq!(bodiless, ["caller", "helper"]);
+    assert_eq!(
+        runtime["instances"],
+        serde_json::json!([
+            {"symbol": "main", "generated": true},
+            {"symbol": "shared", "generated": false},
+        ])
+    );
+    assert_eq!(
+        bootstrap["instances"],
+        serde_json::json!([
+            {"symbol": "helper", "generated": true},
+            {"symbol": "shared", "generated": true},
+        ])
+    );
+    // `helper` is in no archive: listed.
+    assert_eq!(
+        runtime["prebuilt"]["missing"],
+        serde_json::json!(["helper"])
+    );
 }
