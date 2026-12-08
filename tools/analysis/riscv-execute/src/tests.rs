@@ -1667,6 +1667,16 @@ fn each_stop_names_its_pc_and_what_was_attempted() {
             (CODE, Stop::Trap(Trap::Ebreak), 0),
         ),
         (
+            "mret",
+            0x3020_0073_u32.to_le_bytes().to_vec(),
+            &[],
+            (
+                CODE,
+                Stop::TrapReturn(oer_tools_analysis_riscv_decode::TrapReturn::Machine),
+                0,
+            ),
+        ),
+        (
             "a register nobody set",
             encode(&[Inst::Add {
                 dest: A0,
