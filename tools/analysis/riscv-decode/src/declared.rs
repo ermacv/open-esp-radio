@@ -1,7 +1,8 @@
 //! A file's set, read from the architecture it declares: the names
 //! `oer_portable_riscv_isa` reads, turned into what this crate decodes.
 
-use oer_portable_riscv_isa::{BaseIsa, Isa, IsaError, Name, Names, Xlen};
+use oer_portable_bounded::Set;
+use oer_portable_riscv_isa::{BaseIsa, Isa, IsaError, Name, Xlen};
 
 use crate::Extensions;
 
@@ -85,7 +86,7 @@ impl<'a> Declared<'a> {
         let parts = parts_of_decoded(self.isa.held());
         self.isa
             .written()
-            .iter()
+            .members()
             .filter(move |name| !decoded(*name, parts))
             .map(NotDecoded::Name)
             .chain(self.isa.unknown().map(NotDecoded::Written))
@@ -94,12 +95,12 @@ impl<'a> Declared<'a> {
 
 /// Whether the decoder decodes `name`, given the parts of the decoded
 /// names the ISA holds.
-fn decoded(name: Name, parts: Names) -> bool {
+fn decoded(name: Name, parts: Set<Name>) -> bool {
     match decoding(name) {
         Decoding::Flag(_) => true,
         Decoding::Parts => name
             .implies()
-            .iter()
+            .members()
             .all(|part| matches!(decoding(part), Decoding::Flag(_))),
         Decoding::Named(_) | Decoding::Not => parts.contains(name),
     }
@@ -107,21 +108,21 @@ fn decoded(name: Name, parts: Names) -> bool {
 
 /// What the decoded names of `held` imply, and `zcf` where `held` has `c`
 /// and `f`: the decoder's C with its F decodes `c.flw` and its kin.
-fn parts_of_decoded(held: Names) -> Names {
+fn parts_of_decoded(held: Set<Name>) -> Set<Name> {
     let parts = held
-        .iter()
+        .members()
         .filter(|name| matches!(decoding(*name), Decoding::Flag(_)))
-        .fold(Names::NONE, |parts, name| parts.union(name.implies()));
+        .fold(Set::EMPTY, |parts, name| parts.union(name.implies()));
     if held.contains(Name::C) && held.contains(Name::F) {
-        parts.with(Name::Zcf)
+        parts.union(Name::Zcf.set())
     } else {
         parts
     }
 }
 
 /// The decoder's set of what `held` holds.
-fn set(held: Names) -> Extensions {
-    held.iter()
+fn set(held: Set<Name>) -> Extensions {
+    held.members()
         .fold(Extensions::NONE, |set, name| match decoding(name) {
             Decoding::Flag(flag) | Decoding::Named(flag) => set.union(flag),
             Decoding::Parts | Decoding::Not => set,

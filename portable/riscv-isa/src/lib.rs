@@ -29,6 +29,8 @@
 //! a tool does with them: it holds no decoder's flag and allocates
 //! nothing.
 
+use oer_portable_bounded::{Member, Set};
+
 /// The width of the base integer ISA.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Xlen {
@@ -45,59 +47,36 @@ pub enum BaseIsa {
     E,
 }
 
-/// An extension this crate knows: what `g` stands for, every name the
-/// implications reach, and the names its readers ask.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
-pub enum Name {
-    M,
-    A,
-    F,
-    D,
-    Q,
-    C,
-    B,
-    Zicsr,
-    Zifencei,
-    Zmmul,
-    Zaamo,
-    Zalrsc,
-    Zca,
-    Zcf,
-    Zcd,
-    Zcb,
-    Zcmp,
-    Zcmt,
-    Zba,
-    Zbb,
-    Zbs,
+oer_portable_bounded::members! {
+    /// An extension this crate knows: what `g` stands for, every name the
+    /// implications reach, and the names its readers ask.
+    #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
+    pub enum Name {
+        M,
+        A,
+        F,
+        D,
+        Q,
+        C,
+        B,
+        Zicsr,
+        Zifencei,
+        Zmmul,
+        Zaamo,
+        Zalrsc,
+        Zca,
+        Zcf,
+        Zcd,
+        Zcb,
+        Zcmp,
+        Zcmt,
+        Zba,
+        Zbb,
+        Zbs,
+    }
 }
 
 impl Name {
-    /// Every name, in the order of the enum.
-    pub const ALL: [Self; 21] = [
-        Self::M,
-        Self::A,
-        Self::F,
-        Self::D,
-        Self::Q,
-        Self::C,
-        Self::B,
-        Self::Zicsr,
-        Self::Zifencei,
-        Self::Zmmul,
-        Self::Zaamo,
-        Self::Zalrsc,
-        Self::Zca,
-        Self::Zcf,
-        Self::Zcd,
-        Self::Zcb,
-        Self::Zcmp,
-        Self::Zcmt,
-        Self::Zba,
-        Self::Zbb,
-        Self::Zbs,
-    ];
-
     /// The name as the string writes it, lowercase.
     pub const fn text(self) -> &'static str {
         match self {
@@ -127,7 +106,10 @@ impl Name {
 
     /// The name `text` writes, if this crate knows it.
     pub fn parse(text: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|name| name.text() == text)
+        <Self as Member>::ALL
+            .iter()
+            .copied()
+            .find(|name| name.text() == text)
     }
 
     /// The names this one implies, closed: each holds every name it
@@ -135,33 +117,33 @@ impl Name {
     /// [`Isa::parse`]'s.
     ///
     /// SOURCE: Unprivileged ISA, each arm's chapter, quoted at the arm.
-    pub const fn implies(self) -> Names {
+    pub const fn implies(self) -> Set<Name> {
         match self {
             // "M" Extension for Integer Multiplication and Division: "The
             // Zmmul extension implements the multiplication subset".
-            Self::M => Names::of(&[Self::Zmmul]),
+            Self::M => names(&[Self::Zmmul]),
             // "A" Extension for Atomic Instructions: "comprises
             // instructions provided by the Zaamo and Zalrsc extensions".
-            Self::A => Names::of(&[Self::Zaamo, Self::Zalrsc]),
+            Self::A => names(&[Self::Zaamo, Self::Zalrsc]),
             // "F" Standard Extension: "depends on the Zicsr extension".
-            Self::F => Names::of(&[Self::Zicsr]),
+            Self::F => names(&[Self::Zicsr]),
             // "D" Standard Extension: "depends on the base single-precision
             // instruction subset F".
-            Self::D => Names::of(&[Self::F, Self::Zicsr]),
+            Self::D => names(&[Self::F, Self::Zicsr]),
             // "Q" Standard Extension: "depends on the double-precision
             // floating-point extension D".
-            Self::Q => Names::of(&[Self::D, Self::F, Self::Zicsr]),
+            Self::Q => names(&[Self::D, Self::F, Self::Zicsr]),
             // "Zc*": "The C extension is the superset of ... Zca, Zcf if F
             // is specified (RV32 only), Zcd if D is specified".
-            Self::C => Names::of(&[Self::Zca]),
+            Self::C => names(&[Self::Zca]),
             // "B" Extension for Bit Manipulation: "comprises instructions
             // provided by the Zba, Zbb, and Zbs extensions".
-            Self::B => Names::of(&[Self::Zba, Self::Zbb, Self::Zbs]),
+            Self::B => names(&[Self::Zba, Self::Zbb, Self::Zbs]),
             // "Zc*": "Zcb requires Zca", "Zcmp requires Zca", "Zcf",
             // "Zcd" each "requires Zca".
-            Self::Zcb | Self::Zcmp | Self::Zcf | Self::Zcd => Names::of(&[Self::Zca]),
+            Self::Zcb | Self::Zcmp | Self::Zcf | Self::Zcd => names(&[Self::Zca]),
             // "Zc*": "Zcmt requires Zca and Zicsr".
-            Self::Zcmt => Names::of(&[Self::Zca, Self::Zicsr]),
+            Self::Zcmt => names(&[Self::Zca, Self::Zicsr]),
             Self::Zicsr
             | Self::Zifencei
             | Self::Zmmul
@@ -170,72 +152,34 @@ impl Name {
             | Self::Zca
             | Self::Zba
             | Self::Zbb
-            | Self::Zbs => Names::NONE,
+            | Self::Zbs => Set::EMPTY,
         }
-    }
-
-    const fn bit(self) -> u32 {
-        1 << (self as u32)
     }
 }
 
-/// A set of [`Name`]s.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub struct Names(u32);
-
-impl Names {
-    pub const NONE: Self = Self(0);
-
-    /// The set of `names`.
-    pub const fn of(names: &[Name]) -> Self {
-        let mut set = 0;
-        let mut rest = names;
-        while let [first, tail @ ..] = rest {
-            set |= first.bit();
-            rest = tail;
-        }
-        Self(set)
+/// The set of `list`, built in const items.
+pub const fn names(list: &[Name]) -> Set<Name> {
+    let mut set = Set::EMPTY;
+    let mut rest = list;
+    while let [first, tail @ ..] = rest {
+        set = set.union(first.set());
+        rest = tail;
     }
+    set
+}
 
-    #[must_use]
-    pub const fn with(self, name: Name) -> Self {
-        Self(self.0 | name.bit())
-    }
-
-    #[must_use]
-    pub const fn union(self, other: Self) -> Self {
-        Self(self.0 | other.0)
-    }
-
-    pub const fn contains(self, name: Name) -> bool {
-        self.0 & name.bit() != 0
-    }
-
-    /// Every name of `other` is in this set.
-    pub const fn includes(self, other: Self) -> bool {
-        other.0 & !self.0 == 0
-    }
-
-    /// Its names, in the order of the enum.
-    pub fn iter(self) -> impl Iterator<Item = Name> {
-        Name::ALL
-            .into_iter()
-            .filter(move |name| self.contains(*name))
-    }
-
-    /// This set and what each of its names implies.
-    #[must_use]
-    pub fn closed(self) -> Self {
-        self.iter()
-            .fold(self, |set, name| set.union(name.implies()))
-    }
+/// `set` and what each of its names implies.
+#[must_use]
+pub fn closed(set: Set<Name>) -> Set<Name> {
+    set.members()
+        .fold(set, |closed, name| closed.union(name.implies()))
 }
 
 /// What `G` stands for besides the base `I`.
 ///
 /// SOURCE: Unprivileged ISA, "ISA Extension Naming Conventions" ("Base
 /// Integer ISA"): `G` is `IMAFD_Zicsr_Zifencei`.
-const GENERAL: Names = Names::of(&[
+const GENERAL: Set<Name> = names(&[
     Name::M,
     Name::A,
     Name::F,
@@ -274,9 +218,9 @@ pub struct Isa<'a> {
     xlen: Xlen,
     base: BaseIsa,
     /// The names the string writes that this crate knows.
-    written: Names,
+    written: Set<Name>,
     /// What the ISA holds: the names written, `g`'s, and what they imply.
-    held: Names,
+    held: Set<Name>,
     /// The string after the base and its version: read again only for the
     /// names this crate does not know.
     rest: &'a str,
@@ -297,20 +241,20 @@ impl<'a> Isa<'a> {
             (None, None) => return Err(IsaError::NoWidth),
         };
         let (base, general, after) = match after.strip_prefix('i') {
-            Some(after) => (BaseIsa::I, Names::NONE, after),
+            Some(after) => (BaseIsa::I, Set::EMPTY, after),
             None => match (after.strip_prefix('e'), after.strip_prefix('g')) {
-                (Some(after), _) => (BaseIsa::E, Names::NONE, after),
+                (Some(after), _) => (BaseIsa::E, Set::EMPTY, after),
                 (None, Some(after)) => (BaseIsa::I, GENERAL, after),
                 (None, None) => return Err(IsaError::NoBase),
             },
         };
         let rest = version(after)?;
-        let mut written = Names::NONE;
+        let mut written = Set::EMPTY;
         for (index, extension) in written_names(rest).enumerate() {
             let text = extension?;
             match Name::parse(text) {
                 Some(name) if written.contains(name) => return Err(IsaError::Twice),
-                Some(name) => written = written.with(name),
+                Some(name) => written = written.union(name.set()),
                 None => {
                     if written_names(rest)
                         .take(index)
@@ -321,14 +265,14 @@ impl<'a> Isa<'a> {
                 }
             }
         }
-        let closed = written.union(general).closed();
+        let closed = closed(written.union(general));
         // "Zc*": Zcf with C and F on RV32 alone, Zcd with C and D.
         let zcf = xlen == Xlen::Rv32 && closed.contains(Name::C) && closed.contains(Name::F);
         let zcd = closed.contains(Name::C) && closed.contains(Name::D);
         let held = match (zcf, zcd) {
-            (true, true) => closed.with(Name::Zcf).with(Name::Zcd),
-            (true, false) => closed.with(Name::Zcf),
-            (false, true) => closed.with(Name::Zcd),
+            (true, true) => closed.union(Name::Zcf.set()).union(Name::Zcd.set()),
+            (true, false) => closed.union(Name::Zcf.set()),
+            (false, true) => closed.union(Name::Zcd.set()),
             (false, false) => closed,
         };
         Ok(Self {
@@ -350,18 +294,18 @@ impl<'a> Isa<'a> {
 
     /// The names the string writes that this crate knows; `g`'s are not
     /// among them.
-    pub const fn written(&self) -> Names {
+    pub const fn written(&self) -> Set<Name> {
         self.written
     }
 
     /// Every name the ISA holds: written, `g`'s, and what they imply.
-    pub const fn held(&self) -> Names {
+    pub const fn held(&self) -> Set<Name> {
         self.held
     }
 
     /// Whether the ISA holds `name`.
     pub const fn holds(&self, name: Name) -> bool {
-        self.held.contains(name)
+        self.held.includes(name.set())
     }
 
     /// The names the string writes that this crate does not know, as they
@@ -497,24 +441,21 @@ fn version(rest: &str) -> Result<&str, IsaError> {
 mod tests {
     use super::*;
 
-    fn names(names: &[Name]) -> Names {
-        Names::of(names)
-    }
-
     #[test]
     fn every_name_is_read_from_its_text_and_back() {
-        for name in Name::ALL {
+        for &name in <Name as Member>::ALL {
             assert_eq!(Name::parse(name.text()), Some(name));
         }
         assert_eq!(Name::parse("zfoo"), None);
         assert_eq!(Name::parse("M"), None);
         // No two names share a bit.
-        for (index, name) in Name::ALL.into_iter().enumerate() {
-            let others = Name::ALL
-                .into_iter()
+        for (index, name) in <Name as Member>::ALL.iter().copied().enumerate() {
+            let others = <Name as Member>::ALL
+                .iter()
+                .copied()
                 .enumerate()
                 .filter(|(other, _)| *other != index)
-                .fold(Names::NONE, |set, (_, other)| set.with(other));
+                .fold(Set::EMPTY, |set, (_, other)| set.union(other.set()));
             assert!(!others.contains(name), "{name:?}");
         }
     }
@@ -686,18 +627,22 @@ mod tests {
 
     #[test]
     fn what_a_name_implies_is_closed() {
-        for name in Name::ALL {
+        for &name in <Name as Member>::ALL {
             let implied = name.implies();
-            assert_eq!(implied.closed(), implied, "{name:?}");
+            assert_eq!(closed(implied), implied, "{name:?}");
             assert!(!implied.contains(name), "{name:?}");
         }
         assert_eq!(Name::B.implies(), names(&[Name::Zba, Name::Zbb, Name::Zbs]));
         assert_eq!(Name::Zcmt.implies(), names(&[Name::Zca, Name::Zicsr]));
         // Adding a name a set has leaves the set as it was.
-        assert_eq!(names(&[Name::M]).with(Name::M), names(&[Name::M]));
+        assert_eq!(names(&[Name::M]).union(Name::M.set()), names(&[Name::M]));
         assert!(names(&[Name::M, Name::A]).includes(names(&[Name::A])));
         assert!(!names(&[Name::M]).includes(names(&[Name::M, Name::A])));
-        assert!(names(&[Name::Zba, Name::M]).iter().eq([Name::M, Name::Zba]));
+        assert!(
+            names(&[Name::Zba, Name::M])
+                .members()
+                .eq([Name::M, Name::Zba])
+        );
     }
 
     #[test]
