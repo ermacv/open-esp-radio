@@ -10,6 +10,7 @@
 
 use oer_chips_esp32s31_hal::system::owner::SharedPhyAccess;
 use oer_portable_settle::{SettleCounter, SettleLimit};
+#[cfg(test)]
 use oer_portable_time::Duration;
 
 use super::{
@@ -76,20 +77,13 @@ pub(crate) use table_frequency;
 
 /// `phy_wait_rfpll_cal_end`'s delay before each lock read.
 const LOCK_SETTLE_MICROS: u64 = 20;
-const LOCK_SETTLE: SettleLimit = settle_of(LOCK_SETTLE_MICROS);
+const LOCK_SETTLE: SettleLimit = crate::executor::wait::settle_micros::<LOCK_SETTLE_MICROS>();
 /// `phy_rfpll_cap_init_cal_new`'s delay after each capacitor write.
 const CAP_SETTLE_MICROS: u64 = 5;
-const CAP_SETTLE: SettleLimit = settle_of(CAP_SETTLE_MICROS);
+const CAP_SETTLE: SettleLimit = crate::executor::wait::settle_micros::<CAP_SETTLE_MICROS>();
 /// `phy_set_chan_freq_sw_start`'s delay after the clear.
 const SWITCH_SETTLE_MICROS: u64 = 10;
-const SWITCH_SETTLE: SettleLimit = settle_of(SWITCH_SETTLE_MICROS);
-
-const fn settle_of(micros: u64) -> SettleLimit {
-    match SettleLimit::new(Duration::from_micros(micros)) {
-        Some(limit) => limit,
-        None => panic!("the vendor's delay lies within the longest a settle may wait"),
-    }
-}
+const SWITCH_SETTLE: SettleLimit = crate::executor::wait::settle_micros::<SWITCH_SETTLE_MICROS>();
 
 /// The frequency-ready poll's samples: the sample comes first, and a
 /// microsecond's settle follows each busy one but the last.

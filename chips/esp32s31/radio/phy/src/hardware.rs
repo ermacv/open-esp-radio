@@ -80,11 +80,9 @@ pub(crate) fn configure_phy_rx_table(
     registers: &mut impl oer_chips_esp32s31_hal::system::owner::PhyInitializationAccess,
     parameters: crate::calibration::baseband::PhyRxTableInitParameters,
 ) {
-    let mut index = 0_u8;
-    while index != crate::calibration::baseband::PHY_RX_TABLE_ENTRY_COUNT {
+    for index in 0..crate::calibration::baseband::PHY_RX_TABLE_ENTRY_COUNT {
         let entry = crate::calibration::baseband::phy_rx_table_gain_entry(index);
         oer_chips_esp32s31_hal::radio::phy::memory::program_gain_memory_entry(registers, entry);
-        index += 1;
     }
     configure_phy_registers(
         registers,
@@ -115,12 +113,25 @@ pub(crate) const fn tx_baseband_gain_row(gain: u16) -> crate::ordinal::Ordinal<5
     }
 }
 
-pub(crate) const fn packed_halfword(words: &[u32; 16], entry: TxGainEntry) -> u16 {
-    (entry.coarse::<16>().at(words) >> ((entry.get() & 1) * 16)) as u16
+/// The entry's halfword of its word: the even entry the low half.
+pub(crate) fn packed_halfword(words: &[u32; 16], entry: TxGainEntry) -> u16 {
+    let [b0, b1, b2, b3] = entry.coarse::<16>().at(words).to_le_bytes();
+    if entry.get() & 1 == 0 {
+        u16::from_le_bytes([b0, b1])
+    } else {
+        u16::from_le_bytes([b2, b3])
+    }
 }
 
-const fn packed_byte(words: &[u32; 8], entry: TxGainEntry) -> u8 {
-    (entry.coarse::<8>().at(words) >> ((entry.get() & 3) * 8)) as u8
+/// The entry's byte of its word, from the low byte up.
+fn packed_byte(words: &[u32; 8], entry: TxGainEntry) -> u8 {
+    let [b0, b1, b2, b3] = entry.coarse::<8>().at(words).to_le_bytes();
+    match entry.get() & 3 {
+        0 => b0,
+        1 => b1,
+        2 => b2,
+        _ => b3,
+    }
 }
 
 /// A 32-bit word's two halves, low first.

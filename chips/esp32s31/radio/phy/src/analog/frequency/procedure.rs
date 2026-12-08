@@ -8,14 +8,14 @@ use oer_portable_settle::SettleCounter;
 use oer_portable_time::Duration;
 
 use super::{
-    PHY_FREQUENCY_MEMORY_MODE, PHY_FREQUENCY_TABLE_ENTRY_COUNT, PHY_RF_FREQUENCY_MEMORY_WRITE_MODE,
-    PhyChannelFrequencyCalibrationOutcome, PhyChannelFrequencyInitOutcome,
-    PhyChannelFrequencyInitRequest, PhyFrequencyCapMemoryOutcome, PhyFrequencyCapMemoryRequest,
-    PhyFrequencyI2cNumberAddresses, PhyFrequencyI2cOutcome, PhyFrequencyI2cPublication,
+    NUMBER_ADDRESSES, PHY_FREQUENCY_MEMORY_MODE, PHY_FREQUENCY_TABLE_ENTRY_COUNT,
+    PHY_RF_FREQUENCY_MEMORY_WRITE_MODE, PhyChannelFrequencyCalibrationOutcome,
+    PhyChannelFrequencyInitOutcome, PhyChannelFrequencyInitRequest, PhyFrequencyCapMemoryOutcome,
+    PhyFrequencyCapMemoryRequest, PhyFrequencyI2cOutcome, PhyFrequencyI2cPublication,
     PhyFrequencyI2cRequest, PhyFrequencyTableOutcome, PhyFrequencyTableParameters,
     PhyFrequencyTableRequest, RecordWord, TableEntry, frequency_i2c_descriptor,
-    phy_frequency_cap_adjusted_word, phy_frequency_channel_index,
-    phy_frequency_i2c_number_addresses, phy_frequency_memory_record, record_address,
+    phy_frequency_cap_adjusted_word, phy_frequency_channel_index, phy_frequency_memory_record,
+    record_address,
 };
 use crate::{
     analog::{
@@ -27,11 +27,6 @@ use crate::{
     record::{PhyRecord, WaitSite},
 };
 use oer_chips_esp32s31_hal::radio::phy::frequency::FrequencyMemoryPayload;
-
-/// `phy_freq_i2c_num_addr`'s table: each descriptor's number address
-/// depends on its fixed encoded index alone, not on the bytes read.
-const NUMBER_ADDRESSES: PhyFrequencyI2cNumberAddresses =
-    phy_frequency_i2c_number_addresses(0, 0, 0);
 
 /// The descriptors `phy_freq_i2c_write_set` publishes.
 const DESCRIPTORS: u8 = 11;

@@ -49,20 +49,31 @@ impl<const N: usize> Ordinal<N> {
     }
 
     /// The position in a table of `W` entries, each covering `N / W` of these.
-    pub(crate) const fn coarse<const W: usize>(self) -> Ordinal<W> {
+    pub(crate) fn coarse<const W: usize>(self) -> Ordinal<W> {
         const {
             if W == 0 || !N.is_multiple_of(W) {
                 panic!("a coarse table divides this one evenly");
             }
             let () = Ordinal::<W>::SIZE;
         }
-        Ordinal((self.0 as usize / (N / W)) as u8)
+        // The step is nonzero, checked where this is monomorphized: `W`
+        // divides `N`, so `N / W` is at least one.
+        let step = const {
+            if N / W == 0 || N / W > u8::MAX as usize {
+                panic!("a coarse entry covers between 1 and 255 positions");
+            }
+            match core::num::NonZeroU8::new((N / W) as u8) {
+                Some(step) => step,
+                None => panic!("a coarse entry covers at least one position"),
+            }
+        };
+        Ordinal(self.0 / step)
     }
 
     /// The position `index`, or the last one past the table's end.
     pub(crate) const fn clamped(index: u8) -> Self {
         let () = Self::SIZE;
-        let last = (N - 1) as u8;
+        let last = const { (N - 1) as u8 };
         Self(if index > last { last } else { index })
     }
 
@@ -81,11 +92,10 @@ impl<const N: usize> Ordinal<N> {
 
     /// The position after this one; `None` past the last.
     pub(crate) const fn next(self) -> Option<Self> {
-        let next = self.0 as usize + 1;
-        if next < N {
-            Some(Self(next as u8))
-        } else {
-            None
+        // A position is at most 255: past it, a table of 256 has ended.
+        match self.0.checked_add(1) {
+            Some(next) if (next as usize) < N => Some(Self(next)),
+            _ => None,
         }
     }
 
