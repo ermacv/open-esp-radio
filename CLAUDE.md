@@ -386,16 +386,13 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
   its caller passes, and the test passes one held in memory. What another
   program prints is given to a test as data; the call that obtains it
   stays a thin line without a test. The package's own built binary is not
-  an external program: a test may start it in a role, without files. Two
-  exceptions start a program and write its output: a test may run a
+  an external program: a test may start it in a role, without files. One
+  exception starts a program and writes its output: a test may run a
   program of the pinned toolchain (`rust-toolchain.toml`) into a build
   directory of its own, only where that program's behavior on our code is
-  what is checked (a compile failure, a link, a reference disassembly);
-  and the vendor UDP receiver's link host test builds with a host C11
-  compiler as
-  [hil/scenarios/wifi-load/README.md](hil/scenarios/wifi-load/README.md)
-  describes. An existing test that creates a file or starts a program
-  outside these exceptions is debt to remove, never a precedent to repeat.
+  what is checked (a compile failure, a link, a reference disassembly).
+  An existing test that creates a file or starts a program outside this
+  exception is debt to remove, never a precedent to repeat.
 - **Generated files.** `chips/*/pac/src/generated.rs` and
   `chips/*/vendor/facts/**/*.toml` (including TOML files directly in
   `facts/`) are never read whole or edited by hand: grep them by path,
