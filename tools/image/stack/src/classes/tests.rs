@@ -484,12 +484,16 @@ fn an_unexplained_address_held_in_a_function_of_ours_is_refused() {
 /// - `PCREL_HI20` at `f` naming `g` (a use that makes `g`'s address),
 /// - `PCREL_LO12_I` at `f + 4` naming `.Lpcrel_hi0` (its low part),
 /// - `RELAX` at `f` naming `f` (a hint),
-/// - `PCREL_HI20` at `f + 8` naming `__bound` (a section's bound).
+/// - `PCREL_HI20` at `f + 8` naming `__bound` (a section's bound),
+/// - `HI20` at `f + 12` naming `g` (a use that makes `g`'s address),
+/// - `LO12_I` at `f + 16` naming `g` (its low part).
 fn relocated() -> Vec<u8> {
-    use oer_tools_analysis_elf::rv32::{R_RISCV_PCREL_HI20, R_RISCV_PCREL_LO12_I, R_RISCV_RELAX};
+    use oer_tools_analysis_elf::rv32::{
+        R_RISCV_HI20, R_RISCV_LO12_I, R_RISCV_PCREL_HI20, R_RISCV_PCREL_LO12_I, R_RISCV_RELAX,
+    };
     const BASE: u32 = 0x1000;
     let f = BASE;
-    let g = BASE + 16;
+    let g = BASE + 24;
     let auipc = |rd: u32, from: u32, to: u32| {
         let offset = to.wrapping_sub(from);
         (offset.wrapping_add(0x800) & 0xffff_f000) | rd << 7 | 0x17
@@ -500,10 +504,13 @@ fn relocated() -> Vec<u8> {
         (low & 0xfff) << 20 | rd << 15 | rd << 7 | 0x13
     };
     const RET: u32 = 0x0000_8067;
+    let lui = |rd: u32, to: u32| (to.wrapping_add(0x800) & 0xffff_f000) | rd << 7 | 0x37;
     let words = [
         auipc(10, f, g),
         addi(10, f, g),
         auipc(11, f + 8, f),
+        lui(12, g),
+        addi(12, 0, g),
         RET,
         RET,
     ];
@@ -522,7 +529,7 @@ fn relocated() -> Vec<u8> {
     };
     let mut symtab = vec![0u8; 16];
     symtab.extend(symbol(1, f, 0, 0x00, 1)); // 1: local NOTYPE in .text
-    symtab.extend(symbol(13, f, 16, 0x12, 1)); // 2: global FUNC
+    symtab.extend(symbol(13, f, 24, 0x12, 1)); // 2: global FUNC
     symtab.extend(symbol(15, g, 4, 0x12, 1)); // 3: global FUNC
     symtab.extend(symbol(17, f, 0, 0x10, 0xfff1)); // 4: global NOTYPE ABS
     let mut rela = Vec::new();
@@ -531,6 +538,8 @@ fn relocated() -> Vec<u8> {
         (f + 4, R_RISCV_PCREL_LO12_I, 1),
         (f, R_RISCV_RELAX, 2),
         (f + 8, R_RISCV_PCREL_HI20, 4),
+        (f + 12, R_RISCV_HI20, 3),
+        (f + 16, R_RISCV_LO12_I, 3),
     ] {
         rela.extend_from_slice(&at.to_le_bytes());
         rela.extend_from_slice(&(index << 8 | kind.0).to_le_bytes());
@@ -596,8 +605,9 @@ fn the_view_counts_only_the_uses_that_make_a_functions_address() {
         Ok(super::view(facts, &analysis, BTreeSet::new(), Vec::new()))
     })
     .expect("the fixture's facts");
-    // `g`'s address made at `f` counts; the low part naming its `auipc`'s
-    // label, the hint and the linker script's absolute symbol, each equal
-    // to `f`'s entry, do not.
-    assert_eq!(view.addresses, [(0x1000, 0x1010)]);
+    // `g`'s address made at `f` and at `f + 12` counts; the low part naming
+    // its `auipc`'s label and the linker script's absolute symbol, each
+    // equal to `f`'s entry, do not, nor the absolute low part naming `g`;
+    // the hint is not in the index of uses at all.
+    assert_eq!(view.addresses, [(0x1000, 0x1018), (0x100c, 0x1018)]);
 }

@@ -110,12 +110,11 @@ pub fn view(
     for address_use in image.address_uses() {
         // A use that makes an address: a low part completes the high part
         // that makes it (a `PCREL_LO12` names its `auipc`'s label, not the
-        // address), and a hint patches nothing.
+        // address). The index holds no hint and no transfer.
         if matches!(
             address_use.role,
             oer_tools_analysis_elf::rv32::Role::PcRelativeLow
                 | oer_tools_analysis_elf::rv32::Role::AbsoluteLow
-                | oer_tools_analysis_elf::rv32::Role::Hint
         ) {
             continue;
         }
