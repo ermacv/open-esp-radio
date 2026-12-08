@@ -7,13 +7,13 @@
 //! acknowledgement; WDEVPWR uses the generated masked clear-every-event image
 //! (`clear_all_mac_power_interrupts`).
 
-use oer_chips_esp32s31_pac::Bits;
 use oer_chips_esp32s31_pac::{
     modem_pwr,
     modem_pwr::WifiMacPowerInterrupt,
     wifi_mac,
     wifi_mac::{WifiMacInterruptEnable, WifiMacInterruptEvents},
 };
+use oer_portable_bounded::bits::U32;
 use oer_portable_mmio::Placement;
 
 use oer_portable_bounded::{Set, members};
@@ -398,28 +398,28 @@ fn publish_mac_interrupt_mask<P: Placement>(
         )
     };
     interrupt.modify_enable(|w| {
-        w.set_bits_0_4_opaque(Bits::constant::<0>())
+        w.set_bits_0_4_opaque(U32::constant::<0>())
             .set_rx_associated_auxiliary_5(auxiliary_5)
             .set_bit_6_opaque(station)
             .set_tx_complete(station)
             .set_tx_queue_collision(false)
-            .set_bits_9_10_opaque(Bits::constant::<0>())
+            .set_bits_9_10_opaque(U32::constant::<0>())
             .set_watchdog(station)
             .set_bit_12_opaque(station)
             .set_bit_13_opaque(station)
             .set_rx_success(success)
             .set_sta_beacon_filter(false)
-            .set_bits_16_18_opaque(Bits::constant::<0>())
+            .set_bits_16_18_opaque(U32::constant::<0>())
             .set_tx_timeout(station)
             .set_bit_20_opaque(false)
             .set_fatal_assertion(station)
             .set_bit_22_opaque(false)
             .set_bit_23_opaque(station)
             .set_rx_associated_auxiliary_24(auxiliary_24)
-            .set_bits_25_26_opaque(Bits::constant::<0>())
+            .set_bits_25_26_opaque(U32::constant::<0>())
             .set_wdev_timer_0(station)
             .set_wdev_timer_1(station)
-            .set_bits_29_31_opaque(Bits::constant::<0>());
+            .set_bits_29_31_opaque(U32::constant::<0>());
     });
 }
 
@@ -437,13 +437,13 @@ fn mask_mac_power_interrupts<P: Placement>(power: &mut WifiMacPowerInterrupt<P>)
             .set_tsf_timer_2(oer_chips_esp32s31_pac::modem_pwr::dictionaries::EventEnable::Disabled)
             .set_tsf_timer_1(oer_chips_esp32s31_pac::modem_pwr::dictionaries::EventEnable::Disabled)
             .set_tsf_timer_0(oer_chips_esp32s31_pac::modem_pwr::dictionaries::EventEnable::Disabled)
-            .set_bits_8_16_opaque(Bits::constant::<0>())
+            .set_bits_8_16_opaque(U32::constant::<0>())
             .set_beacon_filter_wake(
                 oer_chips_esp32s31_pac::modem_pwr::dictionaries::EventEnable::Disabled,
             )
             .set_bit_18_opaque(false)
             .set_beacon_miss(oer_chips_esp32s31_pac::modem_pwr::dictionaries::EventEnable::Disabled)
-            .set_bits_20_31_opaque(Bits::constant::<0>());
+            .set_bits_20_31_opaque(U32::constant::<0>());
     });
 }
 

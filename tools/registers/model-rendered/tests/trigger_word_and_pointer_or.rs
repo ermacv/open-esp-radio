@@ -56,7 +56,8 @@ fn pointer_and_triggers() {
         });
         // Two triggers in one write.
         task.trigger_kick(|t| {
-            t.go().level(crate::Bits::new(5).expect("3 bits"));
+            t.go()
+                .level(oer_portable_bounded::bits::U32::new(5).expect("3 bits"));
         });
     }
     println!("low {}", hex(memory[0x68 / 4]));

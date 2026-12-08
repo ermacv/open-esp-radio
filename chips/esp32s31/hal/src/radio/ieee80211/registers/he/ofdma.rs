@@ -1,7 +1,7 @@
 //! Typed HE trigger/OFDMA control and best-effort hardware diagnostics.
 
-use oer_chips_esp32s31_pac::Bits;
 use oer_portable_bounded::Index;
+use oer_portable_bounded::bits::U32;
 
 use crate::radio::ieee80211::registers::{
     MacPlacement, ORDINARY_QUEUE_COUNT, WifiRadioRegisters, byte, element, halfword,
@@ -12,7 +12,7 @@ use crate::radio::ieee80211::registers::{
 /// Keeping this as a bounded newtype means array and MMIO indexing cannot
 /// receive an arbitrary `u8`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct MacHeTid(Bits<{ oer_chips_esp32s31_pac::wifi_mac::queue_control::TID_WIDTH }>);
+pub struct MacHeTid(U32<{ oer_chips_esp32s31_pac::wifi_mac::queue_control::TID_WIDTH }>);
 
 impl MacHeTid {
     pub const COUNT: usize = oer_chips_esp32s31_pac::wifi_mac::hardware_bsr::COUNT;
@@ -21,7 +21,7 @@ impl MacHeTid {
         if value >= Self::COUNT as u8 {
             return None;
         }
-        match Bits::new(value as u32) {
+        match U32::new(value as u32) {
             Ok(field) => Some(Self(field)),
             Err(_) => None,
         }
@@ -35,7 +35,7 @@ impl MacHeTid {
     /// The TID as the queue control's field.
     pub const fn field(
         self,
-    ) -> Bits<{ oer_chips_esp32s31_pac::wifi_mac::queue_control::TID_WIDTH }> {
+    ) -> U32<{ oer_chips_esp32s31_pac::wifi_mac::queue_control::TID_WIDTH }> {
         self.0
     }
 
@@ -48,7 +48,7 @@ impl MacHeTid {
 /// fourteen-bit length of its link entry.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct MacHeMpduLength(
-    Bits<{ oer_chips_esp32s31_pac::wifi_mac::he_scratch::MPDU_LENGTH_WIDTH }>,
+    U32<{ oer_chips_esp32s31_pac::wifi_mac::he_scratch::MPDU_LENGTH_WIDTH }>,
 );
 
 impl MacHeMpduLength {
@@ -57,7 +57,7 @@ impl MacHeMpduLength {
         if length == 0 {
             return None;
         }
-        match Bits::new(length as u32) {
+        match U32::new(length as u32) {
             Ok(field) => Some(Self(field)),
             Err(_) => None,
         }
@@ -66,7 +66,7 @@ impl MacHeMpduLength {
     /// The length as its link entry's field.
     pub const fn field(
         self,
-    ) -> Bits<{ oer_chips_esp32s31_pac::wifi_mac::he_scratch::MPDU_LENGTH_WIDTH }> {
+    ) -> U32<{ oer_chips_esp32s31_pac::wifi_mac::he_scratch::MPDU_LENGTH_WIDTH }> {
         self.0
     }
 }
@@ -274,8 +274,8 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         if mpdu_lengths.len() != usize::from(reservation.count) {
             return Err(MacHeTbProgramError::LengthCountMismatch);
         }
-        let queued: Bits<{ oer_chips_esp32s31_pac::wifi_mac::software_bsr::VALUE_WIDTH }> =
-            Bits::new(queued_msdu_bytes).map_err(|_| MacHeTbProgramError::QueuedBytesTooLarge)?;
+        let queued: U32<{ oer_chips_esp32s31_pac::wifi_mac::software_bsr::VALUE_WIDTH }> =
+            U32::new(queued_msdu_bytes).map_err(|_| MacHeTbProgramError::QueuedBytesTooLarge)?;
 
         let queue = reservation.queue;
         let physical_queue = trigger_queue_element(queue);
@@ -298,14 +298,14 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
             .read_queue_control(physical_queue)
             .qos_null_to_translated_bss();
         suffix.modify_queue_control(physical_queue, |w| {
-            w.set_low_cleared_by_tb_setup(Bits::constant::<0>())
+            w.set_low_cleared_by_tb_setup(U32::constant::<0>())
                 .set_qos_null_to_translated_bss(qos_null_to_translated_bss)
                 .set_trigger_based_enable(true)
-                .set_mu_edca_timer_select(Bits::from(queue))
-                .set_mpdu_length_link_address(Bits::from(reservation.first))
+                .set_mu_edca_timer_select(U32::from(queue))
+                .set_mpdu_length_link_address(U32::from(reservation.first))
                 .set_tid(tid.field())
-                .set_minimum_tx_power(Bits::constant::<0>())
-                .set_high_cleared_by_tb_setup(Bits::constant::<0>());
+                .set_minimum_tx_power(U32::constant::<0>())
+                .set_high_cleared_by_tb_setup(U32::constant::<0>());
         });
 
         // The lengths are the reservation's count, checked above: their
@@ -355,7 +355,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
             .wifi_mac_he_init_suffix
             .modify_he_scratch(index, |w| {
                 w.set_mpdu_length(length.field()).set_next_link(match next {
-                    MacHeTbNextLink::Link(link) => Bits::from(link),
+                    MacHeTbNextLink::Link(link) => U32::from(link),
                     MacHeTbNextLink::End => {
                         oer_chips_esp32s31_pac::wifi_mac::he_scratch::NextLink::End.into()
                     }
@@ -365,7 +365,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
             self.mac
                 .wifi_mac_tx_queue_vector
                 .modify_he_mpdu_length_tail(reservation_bank(reservation), |w| {
-                    w.set_link_index(Bits::from(index));
+                    w.set_link_index(U32::from(index));
                 });
         }
     }
@@ -488,7 +488,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
     pub fn disable_he_obss_narrow_band_ru(&mut self) {
         let registers = &mut self.mac.wifi_mac_he_obss_narrow_band_ru;
         registers.modify_disable_bitmap(|w| {
-            w.set_value(Bits::constant::<0x000f_ffff>());
+            w.set_value(U32::constant::<0x000f_ffff>());
         });
         registers.modify_he_obss_narrow_band_ru_control(|w| {
             w.set_class_disable(oer_chips_esp32s31_pac::wifi_mac::he_obss_narrow_band_ru_control::ClassDisable::AllDisabled.into());
@@ -503,7 +503,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
     pub fn enable_he_obss_narrow_band_ru(&mut self) {
         let registers = &mut self.mac.wifi_mac_he_obss_narrow_band_ru;
         registers.modify_disable_bitmap(|w| {
-            w.set_value(Bits::constant::<0>());
+            w.set_value(U32::constant::<0>());
         });
         registers.modify_he_obss_narrow_band_ru_control(|w| {
             w.set_class_disable(oer_chips_esp32s31_pac::wifi_mac::he_obss_narrow_band_ru_control::ClassDisable::AllEnabled.into());

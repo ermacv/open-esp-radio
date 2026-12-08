@@ -54,7 +54,7 @@ fn a_field_whose_every_value_is_named_reads_as_its_name() {
     assert!(!rust.contains("enable_variant"), "{rust}");
     // Partial: the number, and the name if it is one.
     assert!(
-        rust.contains("pub const fn mode(self) -> crate::Bits<2> {"),
+        rust.contains("pub const fn mode(self) -> oer_portable_bounded::bits::U32<2> {"),
         "{rust}"
     );
     assert!(

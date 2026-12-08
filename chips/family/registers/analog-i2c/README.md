@@ -12,5 +12,4 @@ so the crate sits below the PAC and depends on nothing. The bus driver
 (`oer-chips-family-drivers-regi2c`) takes its hosts.
 
 `AnalogField::insert_truncated` keeps only the low field bits of a byte
-input, as `Bits::truncate` does for a register field; the layer test
-counts its calls (`TRUNCATIONS`).
+input; the layer test counts its calls (`TRUNCATIONS`).

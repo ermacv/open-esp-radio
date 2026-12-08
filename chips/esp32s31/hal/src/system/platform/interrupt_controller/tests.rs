@@ -3,7 +3,6 @@ use oer_portable_riscv::clic::Control;
 use std::vec;
 use std::vec::Vec;
 
-use oer_chips_esp32s31_pac::Bits;
 use oer_chips_esp32s31_pac::{
     clic::{self, Clic, ClicEnables, ClicObserver, ClicPending},
     instances,
@@ -11,6 +10,7 @@ use oer_chips_esp32s31_pac::{
 };
 use oer_chips_family_platform_interrupt_table::{Controller, Error, NoBindings, Router};
 use oer_portable_bounded::Index;
+use oer_portable_bounded::bits::U32;
 use oer_portable_mmio::{Host, InterruptSource};
 
 use oer_portable_riscv::OnHart;
@@ -162,7 +162,7 @@ fn configured_memory(control_bits: u8, lines: u16, level_bits: u8) -> Memory {
         | clic::int_info::VERSION_MASK
         | !(clic::int_info::CTLBITS_MASK | clic::int_info::NUM_INT_MASK);
     memory.clic_observer().modify_int_config(|config| {
-        config.set_mnlbits(Bits::new(u32::from(level_bits)).expect("four-bit fixture"));
+        config.set_mnlbits(U32::new(u32::from(level_bits)).expect("four-bit fixture"));
     });
     memory
 }
@@ -257,7 +257,7 @@ fn verification_rechecks_mnlbits_after_installation() {
         Router::<_, 0, _>::install(controller, NoBindings).expect("matching geometry installs");
     assert_eq!(router.verify(), Ok(()));
     config.modify_int_config(|config| {
-        config.set_mnlbits(Bits::constant::<0>());
+        config.set_mnlbits(U32::constant::<0>());
     });
     assert_eq!(
         router.verify(),
@@ -361,7 +361,7 @@ fn a_route_writes_its_source_s_line_alone_and_keeps_the_rest_of_its_word() {
     let mut memory = Memory::filled(u32::MAX);
     // Every other bit set, source 12 on the CLIC's last line.
     memory.matrix().modify_route(source(12), |route| {
-        route.set_map(Bits::constant::<47>());
+        route.set_map(U32::constant::<47>());
     });
     let before = memory.matrix.clone();
     let mut controller = memory.controller();

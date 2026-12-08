@@ -1,8 +1,8 @@
 //! The interface-zero HE20 association: its BSS before authentication, its
 //! installation after a successful Association Response and its removal.
 
-use oer_chips_esp32s31_pac::Bits;
 use oer_portable_bounded::Index;
+use oer_portable_bounded::bits::U32;
 
 use crate::radio::ieee80211::registers::{
     MacAssociationId, MacHeBssColor, MacHeDefaultPacketExtensionDuration,
@@ -98,7 +98,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         });
         let color = match enabled {
             crate::types::MacHeBssColorEnable::Enabled => color.field(),
-            crate::types::MacHeBssColorEnable::Disabled => Bits::constant::<0>(),
+            crate::types::MacHeBssColorEnable::Disabled => U32::constant::<0>(),
         };
         control.modify_multi_bssid_control(|w| {
             w.set_bss_color(color);
@@ -281,19 +281,19 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
             w.set_enable(true);
         });
         init.modify_broadcast_ru_low(|w| {
-            w.set_value(Bits::constant::<0>());
+            w.set_value(U32::constant::<0>());
         });
         init.modify_broadcast_ru_high(|w| {
             w.set_low_enable(true);
         });
         init.modify_broadcast_ru_high(|w| {
-            w.set_low_value(Bits::constant::<0>());
+            w.set_low_value(U32::constant::<0>());
         });
         init.modify_broadcast_ru_high(|w| {
             w.set_high_enable(true);
         });
         init.modify_broadcast_ru_high(|w| {
-            w.set_high_value(Bits::constant::<0>());
+            w.set_high_value(U32::constant::<0>());
         });
         self.set_he_packet_padding(peer.packet_padding_duration);
         self.initialize_he_buffer_status_report();
@@ -317,7 +317,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         self.clear_he_color_bitmap();
         self.set_interface_zero_he_bss_color(
             crate::types::MacHeBssColorEnable::Disabled,
-            MacHeBssColor::from_bits(Bits::constant::<0>()),
+            MacHeBssColor::from_bits(U32::constant::<0>()),
             crate::types::MacHePartialBssColorEnable::Disabled,
         );
     }

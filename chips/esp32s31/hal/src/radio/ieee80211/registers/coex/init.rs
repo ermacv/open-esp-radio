@@ -1,6 +1,6 @@
 //! The complete cold COEX/PTI transaction.
 
-use oer_chips_esp32s31_pac::Bits;
+use oer_portable_bounded::bits::U32;
 
 use super::super::{MacPlacement, MacPti, WifiRadioRegisters, byte};
 
@@ -13,7 +13,7 @@ pub struct MacCoexPrioritySnapshot {
 }
 
 /// The four-bit field value of a PTI.
-const fn pti(value: MacPti) -> Bits<4> {
+const fn pti(value: MacPti) -> U32<4> {
     value.field()
 }
 
@@ -55,7 +55,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
 
         // Preserve the separate setter RMWs from complete hal_init.
         coex.modify_rx_pti(|w| {
-            w.set_rx_active(Bits::constant::<0>());
+            w.set_rx_active(U32::constant::<0>());
         });
         coex.modify_rx_pti(|w| {
             w.set_rx_ack(pti(rx_ack));
@@ -105,7 +105,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
             w.set_multi_target_1(pti(multi_target_1));
         });
         coex.modify_beamforming(|w| {
-            w.set_multi_target_0(Bits::from(multi_target_0));
+            w.set_multi_target_0(U32::from(multi_target_0));
         });
     }
 }

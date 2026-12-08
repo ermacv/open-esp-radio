@@ -4,9 +4,9 @@
 #![forbid(unsafe_code)]
 
 use crate::radio::phy::registers::{ClockRegisters, PhyPlacement};
-use oer_chips_esp32s31_pac::Bits;
 use oer_chips_esp32s31_pac::fe::PhyMemory;
 use oer_portable_bounded::Index;
+use oer_portable_bounded::bits::U32;
 use oer_portable_mmio::Placement;
 
 /// Parameter-dependent first PBUS table word (`phy_set_pbus_mem`).
@@ -62,13 +62,13 @@ impl PbusMemoryGroupBoundary {
 ///
 /// SOURCE: ROM_REV0_PHY_WRITE_PBUS_MEM.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct PbusMemoryCommand(Bits<10>);
+pub struct PbusMemoryCommand(U32<10>);
 
 impl PbusMemoryCommand {
     /// The command `command`, when it fits ten bits: build it in a const
     /// item, which then refuses a wider one.
     pub const fn new(command: u16) -> Option<Self> {
-        match Bits::new(command as u32) {
+        match U32::new(command as u32) {
             Ok(bits) => Some(Self(bits)),
             Err(_) => None,
         }
@@ -289,7 +289,7 @@ pub(crate) fn program_gain_memory_entry<P: Placement>(
         w.set_value(data_2);
     });
     memory.modify_memory_command(|w| {
-        w.set_bits_0_10_opaque(Bits::constant::<0>())
+        w.set_bits_0_10_opaque(U32::constant::<0>())
             .set_memory_index(entry.index)
             .set_gain_write_or_pbus_command_bit_8(true);
     });

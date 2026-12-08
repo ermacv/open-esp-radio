@@ -27,7 +27,7 @@ fn requested(timer: &mut PhyGrantProtectTimer<oer_portable_mmio::Host<'_>>) {
         w.set_parameter_1(Parameter1::PhyGrantProtect.into());
     });
     timer.modify_configuration5(|w| {
-        w.set_parameter_2(oer_chips_esp32s31_pac::Bits::new(u32::from(pti)).expect("four bits"));
+        w.set_parameter_2(oer_portable_bounded::bits::U32::new(u32::from(pti)).expect("four bits"));
     });
     timer.modify_configuration5(|w| {
         w.set_primary_tick_image_low_bits(0);

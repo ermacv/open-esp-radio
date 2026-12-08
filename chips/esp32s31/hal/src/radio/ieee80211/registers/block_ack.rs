@@ -1,8 +1,8 @@
 //! The finite MAC BlockAck register leaves.
 
-use oer_chips_esp32s31_pac::Bits;
 use oer_chips_esp32s31_pac::wifi_mac::WifiMacBlockAck;
 use oer_portable_bounded::Index;
+use oer_portable_bounded::bits::U32;
 use oer_portable_mmio::Placement;
 
 use super::{
@@ -141,7 +141,7 @@ const fn rx_block_ack_update_bit(hardware_index: MacRxBlockAckEntryIndex) -> u8 
 }
 
 /// The extra-SoftAP staging index field of a bounded entry index.
-const fn extra_softap_index(hardware_index: MacExtraSoftApRxBlockAckEntryIndex) -> Bits<5> {
+const fn extra_softap_index(hardware_index: MacExtraSoftApRxBlockAckEntryIndex) -> U32<5> {
     hardware_index.field()
 }
 
@@ -169,7 +169,7 @@ fn store_rx_block_ack_peer<P: Placement>(
         w.set_peer_address_tail(tail)
             .set_interface(interface)
             .set_window(window.field())
-            .set_bits_25_31_opaque(Bits::constant::<0>());
+            .set_bits_25_31_opaque(U32::constant::<0>());
     });
 }
 
@@ -188,9 +188,9 @@ fn clear_rx_block_ack_bitmap_load<P: Placement>(block: &mut WifiMacBlockAck<P>, 
 fn clear_rx_block_ack_entry_control<P: Placement>(block: &mut WifiMacBlockAck<P>, entry: Index<8>) {
     block.modify_rx_block_ack_entry_control(entry, |w| {
         w.set_enable(false)
-            .set_bits_1_11_opaque(Bits::constant::<0>())
-            .set_tid(Bits::constant::<0>())
-            .set_bits_16_29_opaque(Bits::constant::<0>())
+            .set_bits_1_11_opaque(U32::constant::<0>())
+            .set_tid(U32::constant::<0>())
+            .set_bits_16_29_opaque(U32::constant::<0>())
             .set_write(false)
             .set_valid(false);
     });
@@ -217,9 +217,9 @@ fn publish_rx_block_ack_active_control<P: Placement>(
 ) {
     block.modify_rx_block_ack_entry_control(entry, |w| {
         w.set_enable(true)
-            .set_bits_1_11_opaque(Bits::constant::<0>())
+            .set_bits_1_11_opaque(U32::constant::<0>())
             .set_tid(tid.field())
-            .set_bits_16_29_opaque(Bits::constant::<0>())
+            .set_bits_16_29_opaque(U32::constant::<0>())
             .set_write(true)
             .set_valid(true);
     });
@@ -237,7 +237,7 @@ fn clear_extra_softap_bitmap<P: Placement>(block: &mut WifiMacBlockAck<P>) {
 }
 
 /// Select one extra-SoftAP entry in the staging window.
-fn select_extra_softap_entry<P: Placement>(block: &mut WifiMacBlockAck<P>, index: Bits<5>) {
+fn select_extra_softap_entry<P: Placement>(block: &mut WifiMacBlockAck<P>, index: U32<5>) {
     block.modify_extra_softap_rx_block_ack_control(|w| {
         w.set_index(index);
     });
@@ -422,7 +422,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
             w.set_peer_address_tail(peer_tail)
                 .set_interface(interface)
                 .set_window(window.field())
-                .set_bits_25_31_opaque(Bits::constant::<0>());
+                .set_bits_25_31_opaque(U32::constant::<0>());
         });
         block.modify_extra_softap_rx_block_ack_start_sequence(|w| {
             w.set_sequence(starting_sequence.field());
@@ -431,11 +431,11 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         // The zero-based `extra_softap_rx_block_ack_active_control` store.
         block.modify_extra_softap_rx_block_ack_control(|w| {
             w.set_enable(true)
-                .set_bits_1_4_opaque(Bits::constant::<0>())
+                .set_bits_1_4_opaque(U32::constant::<0>())
                 .set_index(index)
-                .set_bits_10_11_opaque(Bits::constant::<0>())
+                .set_bits_10_11_opaque(U32::constant::<0>())
                 .set_tid(tid.field())
-                .set_bits_16_29_opaque(Bits::constant::<0>())
+                .set_bits_16_29_opaque(U32::constant::<0>())
                 .set_write(true)
                 .set_valid(true);
         });

@@ -25,11 +25,11 @@
 //! }
 //! ```
 
-use oer_chips_esp32s31_pac::Bits;
 use oer_chips_family_drivers_watchdog::{
     Access, MainConfig, MainStageAction, MainWatchdogEnable, MainWatchdogRegisters, ResetLength,
     RtcStageAction, RtcWatchdogArm, RtcWatchdogRegisters, SuperWatchdogRegisters, WriteProtected,
 };
+use oer_portable_bounded::bits::U32;
 use oer_portable_mmio::{Fixed, Placement};
 
 use oer_chips_esp32s31_pac::{
@@ -180,27 +180,27 @@ impl<P: Placement> SwdRegisters<P> {
 /// SOURCE: ESP-IDF 4d80c1b2 `timer_group_reg.h:464-470` (`TIMG_WDT_STG0`).
 /// SOURCE: ESP-IDF 4d80c1b2 `rtc_wdt_reg.h` (`RTC_WDT_STG0`: 4 the RTC
 /// reset).
-const fn rtc_stage(action: RtcStageAction) -> Bits<3> {
+const fn rtc_stage(action: RtcStageAction) -> U32<3> {
     match action {
-        RtcStageAction::ResetSystem => Bits::constant::<3>(),
-        RtcStageAction::ResetRtc => Bits::constant::<4>(),
+        RtcStageAction::ResetSystem => U32::constant::<3>(),
+        RtcStageAction::ResetRtc => U32::constant::<4>(),
     }
 }
 
-const fn main_stage(action: MainStageAction) -> Bits<2> {
+const fn main_stage(action: MainStageAction) -> U32<2> {
     match action {
-        MainStageAction::Off => Bits::constant::<0>(),
-        MainStageAction::Interrupt => Bits::constant::<1>(),
-        MainStageAction::ResetCpu => Bits::constant::<2>(),
-        MainStageAction::ResetSystem => Bits::constant::<3>(),
+        MainStageAction::Off => U32::constant::<0>(),
+        MainStageAction::Interrupt => U32::constant::<1>(),
+        MainStageAction::ResetCpu => U32::constant::<2>(),
+        MainStageAction::ResetSystem => U32::constant::<3>(),
     }
 }
 
 /// A reset length's three-bit selector field.
 /// SOURCE: ESP-IDF 4d80c1b2 `timer_group_reg.h:388-425` and `wdt_hal_iram.c:58-59,79-80`.
-const fn reset_length(length: ResetLength) -> Bits<3> {
+const fn reset_length(length: ResetLength) -> U32<3> {
     match length {
-        ResetLength::Longest => Bits::constant::<7>(),
+        ResetLength::Longest => U32::constant::<7>(),
     }
 }
 

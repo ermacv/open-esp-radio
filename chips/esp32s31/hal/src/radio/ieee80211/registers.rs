@@ -6,7 +6,6 @@
 //! owners are generic over where the parts live ([`MacPlacement`]): the chip
 //! by default, or host memory in a test, which runs the same operations.
 
-use oer_chips_esp32s31_pac::Bits;
 use oer_chips_esp32s31_pac::{
     instances,
     modem_pwr::{
@@ -37,6 +36,7 @@ use oer_chips_esp32s31_pac::{
     },
 };
 use oer_portable_bounded::Index;
+use oer_portable_bounded::bits::U32;
 use oer_portable_mmio::{Fixed, Placement};
 
 pub use values::*;
@@ -488,7 +488,7 @@ pub(crate) const fn element<const N: usize>(position: usize) -> Index<N> {
 }
 
 /// A field of at most eight bits, as the byte it holds.
-pub(crate) const fn byte<const WIDTH: u32>(value: Bits<WIDTH>) -> u8 {
+pub(crate) const fn byte<const WIDTH: u32>(value: U32<WIDTH>) -> u8 {
     const {
         if WIDTH > 8 {
             panic!("the field fits a byte")
@@ -498,7 +498,7 @@ pub(crate) const fn byte<const WIDTH: u32>(value: Bits<WIDTH>) -> u8 {
 }
 
 /// A field of at most sixteen bits, as the halfword it holds.
-pub(crate) const fn halfword<const WIDTH: u32>(value: Bits<WIDTH>) -> u16 {
+pub(crate) const fn halfword<const WIDTH: u32>(value: U32<WIDTH>) -> u16 {
     const {
         if WIDTH > 16 {
             panic!("the field fits a halfword")

@@ -1,7 +1,7 @@
 //! TSF transactions serialized by the single Wi-Fi register owner.
 
-use oer_chips_esp32s31_pac::Bits;
 use oer_chips_esp32s31_pac::modem_pwr::{WifiMacTsfLoad, sta_tsf_control::StaTsfMode};
+use oer_portable_bounded::bits::U32;
 use oer_portable_mmio::Placement;
 
 use super::{MacPlacement, WifiRadioRegisters};
@@ -224,7 +224,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         self.mac
             .wifi_mac_rtc_timer_update
             .modify_sta_tbtt_interval(|w| {
-                w.set_interval_tsf_bits_35_10(Bits::from(interval_tu));
+                w.set_interval_tsf_bits_35_10(U32::from(interval_tu));
             });
     }
 }

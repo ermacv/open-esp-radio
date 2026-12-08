@@ -1,12 +1,12 @@
 //! The flash owner: the SPI1 user command port, the controllers' input
 //! timing words and the flash MMU (`FLASH_SPI0`).
 
-use oer_chips_esp32s31_pac::Bits;
 use oer_chips_family_boot::{
     Access, Busy,
     flash::{CHUNK_WORDS, FlashCommandRegisters, FlashReadMode, FlashTimingRegisters},
     mmu::{MmuEntry, MmuRegisters, MmuTarget},
 };
+use oer_portable_bounded::bits::U32;
 use oer_portable_mmio::{Fixed, Placement};
 
 use oer_chips_esp32s31_pac::{
@@ -73,7 +73,7 @@ impl<P: Placement, Q: Placement> FlashCommandRegisters for FlashRegisters<P, Q> 
     fn configure_read(&mut self, _: Access<'_>, mode: FlashReadMode) {
         let command = read_command(mode);
         let (dummy, dummy_cyclelen) = match command.dummy {
-            DummyPhase::None => (false, Bits::constant::<0>()),
+            DummyPhase::None => (false, U32::constant::<0>()),
             DummyPhase::Cycles(length) => (true, length),
         };
         self.spi1.modify_user(|w| {
@@ -84,7 +84,7 @@ impl<P: Placement, Q: Placement> FlashCommandRegisters for FlashRegisters<P, Q> 
                 .set_usr_dummy(dummy);
         });
         self.spi1.modify_user2(|w| {
-            w.set_usr_command_bitlen(Bits::constant::<7>())
+            w.set_usr_command_bitlen(U32::constant::<7>())
                 .set_usr_command_value(command.opcode);
         });
         self.spi1.modify_user1(|w| {
@@ -106,7 +106,7 @@ impl<P: Placement, Q: Placement> FlashCommandRegisters for FlashRegisters<P, Q> 
         // `32 · (last + 1) − 1 = 32 · last + 31`, which the field holds by
         // `affine`'s build check.
         self.spi1.modify_miso_dlen(|w| {
-            w.set_usr_miso_dbitlen(Bits::affine::<32, 31, CHUNK_WORDS>(last));
+            w.set_usr_miso_dbitlen(U32::affine::<32, 31, CHUNK_WORDS>(last));
         });
     }
 
@@ -161,9 +161,9 @@ impl<P: Placement, Q: Placement> FlashCommandRegisters for FlashRegisters<P, Q> 
 /// every data input, and the extra dummy cycles.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct FlashTimingCandidate {
-    pub din_mode: Bits<3>,
-    pub din_num: Bits<2>,
-    pub extra_dummy: Bits<3>,
+    pub din_mode: U32<3>,
+    pub din_num: U32<2>,
+    pub extra_dummy: U32<3>,
 }
 
 /// The timing words as the bootloader left them.
@@ -349,14 +349,14 @@ impl<P: Placement, Q: Placement> MmuRegisters for FlashRegisters<P, Q> {
 
     fn write_entry(&mut self, _: Access<'_>, index: u16, entry: MmuEntry) {
         let page = match entry.target {
-            MmuTarget::Flash => Bits::new(entry.page).ok(),
+            MmuTarget::Flash => U32::new(entry.page).ok(),
             MmuTarget::Psram => None,
         };
         self.spi0.modify_spi_mem_mmu_item_index(|w| {
             w.set_spi_mmu_item_index(u32::from(index));
         });
         self.spi0.modify_mmu_item_content(|w| {
-            w.set_paddr(page.unwrap_or(Bits::constant::<0>()))
+            w.set_paddr(page.unwrap_or(U32::constant::<0>()))
                 .set_valid(page.is_some())
                 .set_sensitive(false);
         });
@@ -383,7 +383,7 @@ impl<'a, 'b> FlashRegisters<oer_portable_mmio::Host<'a>, oer_portable_mmio::Host
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct FlashReadCommand {
     pub(crate) opcode: spi1::user2::UsrCommandValue,
-    pub(crate) address_bitlen: Bits<{ spi1::user1::USR_ADDR_BITLEN_WIDTH }>,
+    pub(crate) address_bitlen: U32<{ spi1::user1::USR_ADDR_BITLEN_WIDTH }>,
     pub(crate) dummy: DummyPhase,
 }
 
@@ -391,7 +391,7 @@ pub(crate) struct FlashReadCommand {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum DummyPhase {
     None,
-    Cycles(Bits<{ spi1::user1::USR_DUMMY_CYCLELEN_WIDTH }>),
+    Cycles(U32<{ spi1::user1::USR_DUMMY_CYCLELEN_WIDTH }>),
 }
 
 /// The read command of `mode`, as the ROM's flash read sends it:
@@ -416,32 +416,32 @@ pub(crate) const fn read_command(mode: FlashReadMode) -> FlashReadCommand {
     let (opcode, address_bitlen, dummy) = match mode {
         FlashReadMode::Qio => (
             Opcode::QioRead,
-            Bits::constant::<{ 24 + 8 - 1 }>(),
-            DummyPhase::Cycles(Bits::constant::<{ 4 - 1 }>()),
+            U32::constant::<{ 24 + 8 - 1 }>(),
+            DummyPhase::Cycles(U32::constant::<{ 4 - 1 }>()),
         ),
         FlashReadMode::Dio => (
             Opcode::DioRead,
-            Bits::constant::<{ 24 + 4 - 1 }>(),
-            DummyPhase::Cycles(Bits::constant::<{ 2 - 1 }>()),
+            U32::constant::<{ 24 + 4 - 1 }>(),
+            DummyPhase::Cycles(U32::constant::<{ 2 - 1 }>()),
         ),
         FlashReadMode::Qout => (
             Opcode::QoutRead,
-            Bits::constant::<{ 24 - 1 }>(),
-            DummyPhase::Cycles(Bits::constant::<{ 8 - 1 }>()),
+            U32::constant::<{ 24 - 1 }>(),
+            DummyPhase::Cycles(U32::constant::<{ 8 - 1 }>()),
         ),
         FlashReadMode::Dout => (
             Opcode::DoutRead,
-            Bits::constant::<{ 24 - 1 }>(),
-            DummyPhase::Cycles(Bits::constant::<{ 8 - 1 }>()),
+            U32::constant::<{ 24 - 1 }>(),
+            DummyPhase::Cycles(U32::constant::<{ 8 - 1 }>()),
         ),
         FlashReadMode::FastRead => (
             Opcode::FastRead,
-            Bits::constant::<{ 24 - 1 }>(),
-            DummyPhase::Cycles(Bits::constant::<{ 8 - 1 }>()),
+            U32::constant::<{ 24 - 1 }>(),
+            DummyPhase::Cycles(U32::constant::<{ 8 - 1 }>()),
         ),
         FlashReadMode::SlowRead => (
             Opcode::SlowRead,
-            Bits::constant::<{ 24 - 1 }>(),
+            U32::constant::<{ 24 - 1 }>(),
             DummyPhase::None,
         ),
     };

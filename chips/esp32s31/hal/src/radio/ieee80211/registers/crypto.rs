@@ -5,7 +5,7 @@ use oer_portable_bounded::Index;
 use oer_portable_mmio::Placement;
 
 use super::{MacInterface, MacKeyEntryIndex, MacPlacement, WifiRadioRegisters, element};
-use oer_chips_esp32s31_pac::Bits;
+use oer_portable_bounded::bits::U32;
 
 const KEY_ENTRY_COUNT: usize = oer_chips_esp32s31_pac::wifi_mac::entry_peer_control::COUNT;
 
@@ -163,7 +163,7 @@ fn publish_key_entry_validity<P: Placement>(
 /// The fields of one interface-control store, the others zero.
 #[derive(Clone, Copy)]
 struct InterfaceControl {
-    bits_0_1: Bits<2>,
+    bits_0_1: U32<2>,
     bit_8: bool,
     spp_amsdu: MacSppMode,
     bit_16: bool,
@@ -208,12 +208,12 @@ fn store_interface_control<P: Placement>(
 #[derive(Clone, Copy)]
 struct PeerControl {
     peer_high: u16,
-    algorithm: Bits<{ oer_chips_esp32s31_pac::wifi_mac::entry_peer_control::ALGORITHM_WIDTH }>,
-    direction: Bits<{ oer_chips_esp32s31_pac::wifi_mac::entry_peer_control::DIRECTION_WIDTH }>,
+    algorithm: U32<{ oer_chips_esp32s31_pac::wifi_mac::entry_peer_control::ALGORITHM_WIDTH }>,
+    direction: U32<{ oer_chips_esp32s31_pac::wifi_mac::entry_peer_control::DIRECTION_WIDTH }>,
     interface: MacInterface,
     logical_index_not_three: bool,
     logical_key_index:
-        Bits<{ oer_chips_esp32s31_pac::wifi_mac::entry_peer_control::LOGICAL_KEY_INDEX_WIDTH }>,
+        U32<{ oer_chips_esp32s31_pac::wifi_mac::entry_peer_control::LOGICAL_KEY_INDEX_WIDTH }>,
 }
 
 /// Store one key entry's peer-control word: the zero-based
@@ -270,11 +270,11 @@ fn clear_key_entry_words<P: Placement>(
         index,
         PeerControl {
             peer_high: 0,
-            algorithm: Bits::constant::<0>(),
-            direction: Bits::constant::<0>(),
+            algorithm: U32::constant::<0>(),
+            direction: U32::constant::<0>(),
             interface: MacInterface::Station,
             logical_index_not_three: false,
-            logical_key_index: Bits::constant::<0>(),
+            logical_key_index: U32::constant::<0>(),
         },
     );
     store_key_words(table, index, [0; 4]);
@@ -304,7 +304,7 @@ fn enable_ccmp<P: Placement>(
         control,
         index,
         InterfaceControl {
-            bits_0_1: Bits::constant::<3>(),
+            bits_0_1: U32::constant::<3>(),
             bit_8: true,
             spp_amsdu: spp,
             bit_16: true,
@@ -342,7 +342,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
                 control,
                 element::<3>(position),
                 InterfaceControl {
-                    bits_0_1: Bits::constant::<0>(),
+                    bits_0_1: U32::constant::<0>(),
                     bit_8: false,
                     spp_amsdu: MacSppMode::Unauthenticated,
                     bit_16: initial_flags,
@@ -434,21 +434,21 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         let (peer, direction, logical_key_index) = match identity {
             MacCcmpKeyIdentity::Pairwise { peer } => (
                 peer,
-                Bits::from(
+                U32::from(
                     oer_chips_esp32s31_pac::wifi_mac::entry_peer_control::Direction::Pairwise,
                 ),
-                Bits::from(
+                U32::from(
                     oer_chips_esp32s31_pac::wifi_mac::entry_peer_control::LogicalKeyIndex::Pairwise,
                 ),
             ),
             MacCcmpKeyIdentity::Group { key_id } => {
                 // The field's own bound: a wider identifier is refused.
-                let Ok(key_id) = Bits::new(u32::from(key_id)) else {
+                let Ok(key_id) = U32::new(u32::from(key_id)) else {
                     return MacKeyInstallOutcome::Rejected;
                 };
                 (
                     [u8::MAX; 6],
-                    Bits::from(
+                    U32::from(
                         oer_chips_esp32s31_pac::wifi_mac::entry_peer_control::Direction::Group,
                     ),
                     key_id,
@@ -482,7 +482,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
                 direction,
                 interface: interface.interface(),
                 logical_index_not_three: logical_key_index
-                    != Bits::from(oer_chips_esp32s31_pac::wifi_mac::entry_peer_control::LogicalKeyIndex::WithoutFlag),
+                    != U32::from(oer_chips_esp32s31_pac::wifi_mac::entry_peer_control::LogicalKeyIndex::WithoutFlag),
                 logical_key_index,
             },
         );

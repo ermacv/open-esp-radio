@@ -3,20 +3,20 @@
 //! `LP_AON_CLKRST` belongs to the shared route-owned PHY PAC partition. This
 //! module exposes only the two encodings evidenced by complete ROM code.
 
-use oer_chips_esp32s31_pac::Bits;
 use oer_chips_esp32s31_pac::lp_aonclkrst::LpAonClkrst;
+use oer_portable_bounded::bits::U32;
 use oer_portable_mmio::Placement;
 
 /// Complete power-detector initialization and enable bodies select circuit
 /// mode four.
 ///
 /// SOURCE: ROM_REV0_PHY_POWER_DETECTOR.
-const POWER_DETECTOR_INITIALIZATION_MODE: Bits<3> = Bits::constant::<4>();
+const POWER_DETECTOR_INITIALIZATION_MODE: U32<3> = U32::constant::<4>();
 
 /// Complete TX-calibration debug mode selects circuit mode two.
 ///
 /// SOURCE: ROM_REV0_PHY_POWER_DETECTOR.
-const POWER_DETECTOR_CALIBRATION_MODE: Bits<3> = Bits::constant::<2>();
+const POWER_DETECTOR_CALIBRATION_MODE: U32<3> = U32::constant::<2>();
 
 /// Select the power-detector circuit mode of initialization and enable.
 pub(crate) fn select_circuit_initialization_mode<P: Placement>(aon: &mut LpAonClkrst<P>) {

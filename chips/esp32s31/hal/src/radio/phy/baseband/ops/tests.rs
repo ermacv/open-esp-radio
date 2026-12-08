@@ -1,7 +1,7 @@
 use super::{TonePath0, TxIqToneControlFields, configure_tone_path_0, reset_frontend_txrx};
 use crate::radio::phy::registers::BasebandRegisters;
-use oer_chips_esp32s31_pac::Bits;
 use oer_chips_esp32s31_pac::fe::PhyFedataRecovered;
+use oer_portable_bounded::bits::U32;
 use std::{vec, vec::Vec};
 
 fn changed(before: &[u32], after: &[u32]) -> Vec<u32> {
@@ -37,8 +37,8 @@ fn a_tone_path_edge_zeroes_both_reserved_lanes_and_keeps_the_high_nibble() {
             selector_high: 0x12,
             negated_step: 0x34,
             tone: crate::types::PhyTone::Armed,
-            mismatch_mode: Bits::constant::<5>(),
-            polarity: Bits::constant::<4>(),
+            mismatch_mode: U32::constant::<5>(),
+            polarity: U32::constant::<4>(),
         },
     );
     let control = block.fe.read_tone_path_0_control();
@@ -174,13 +174,11 @@ mod adc_rate {
 /// against the PAC's accessors with literal values on a second journal,
 /// over memory of no bits and of every bit set.
 mod operations {
-    use oer_chips_esp32s31_pac::{
-        Bits,
-        fe::{
-            self,
-            adc_rate_and_front_end_control::{Bit0Opaque, Bit1Opaque},
-        },
+    use oer_chips_esp32s31_pac::fe::{
+        self,
+        adc_rate_and_front_end_control::{Bit0Opaque, Bit1Opaque},
     };
+    use oer_portable_bounded::bits::U32;
 
     use super::super::{self as ops, TxIqMismatchPolarity};
     use crate::{
@@ -220,10 +218,10 @@ mod operations {
                     w.set_track_enable(PhyTxPowerTracking::Enabled);
                 });
                 w.modify_tx_power_track_control_0(|w| {
-                    w.set_bits_1_4_opaque(Bits::constant::<0x0>());
+                    w.set_bits_1_4_opaque(U32::constant::<0x0>());
                 });
                 w.modify_tx_power_track_control_0(|w| {
-                    w.set_bits_5_9_opaque(Bits::constant::<0x1f>());
+                    w.set_bits_5_9_opaque(U32::constant::<0x1f>());
                 });
                 w.modify_tx_power_track_control_1(|w| {
                     w.set_bit_0_opaque(false);
@@ -275,13 +273,13 @@ mod operations {
             |bb| {
                 let w = &mut bb.wifi_bb;
                 w.modify_word_0400_opaque(|w| {
-                    w.set_bits_13_14_opaque(Bits::constant::<0x3>());
+                    w.set_bits_13_14_opaque(U32::constant::<0x3>());
                 });
                 w.modify_word_0808_opaque(|w| {
-                    w.set_bits_7_13_opaque(Bits::constant::<0x60>());
+                    w.set_bits_7_13_opaque(U32::constant::<0x60>());
                 });
                 w.modify_word_08dc_opaque(|w| {
-                    w.set_bits_7_13_opaque(Bits::constant::<0x2>());
+                    w.set_bits_7_13_opaque(U32::constant::<0x2>());
                 });
                 w.modify_word_08e4_opaque(|w| {
                     w.set_bit_22_opaque(false);
@@ -312,13 +310,13 @@ mod operations {
                         .set_bit_1_opaque(true)
                         .set_bit_2_opaque(true)
                         .set_bit_3_opaque(true)
-                        .set_bits_16_19_opaque(Bits::constant::<0xf>());
+                        .set_bits_16_19_opaque(U32::constant::<0xf>());
                 });
                 w.modify_baseband_tx_pa_control(|w| {
                     w.set_bit_9_opaque(true);
                 });
                 w.modify_word_043c_opaque(|w| {
-                    w.set_bits_6_7_opaque(Bits::constant::<0x0>());
+                    w.set_bits_6_7_opaque(U32::constant::<0x0>());
                 });
                 w.modify_word_043c_opaque(|w| {
                     w.set_bit_8_opaque(false);
@@ -327,14 +325,14 @@ mod operations {
                     w.set_bit_14_opaque(true);
                 });
                 w.modify_word_0428_opaque(|w| {
-                    w.set_bits_8_13_opaque(Bits::constant::<0x15>());
+                    w.set_bits_8_13_opaque(U32::constant::<0x15>());
                 });
                 w.modify_word_0cd0_opaque(|w| {
                     w.set_bit_0_opaque(true)
                         .set_bit_1_opaque(true)
                         .set_bit_2_opaque(true)
                         .set_bit_3_opaque(true)
-                        .set_bits_16_19_opaque(Bits::constant::<0xf>());
+                        .set_bits_16_19_opaque(U32::constant::<0xf>());
                 });
             },
         );
@@ -349,14 +347,14 @@ mod operations {
             },
             |bb| {
                 bb.wifi_bb.modify_baseband_tx_pa_control(|w| {
-                    w.set_bits_11_20_opaque(Bits::constant::<0x14>());
+                    w.set_bits_11_20_opaque(U32::constant::<0x14>());
                 });
                 bb.fe.modify_tx_pa_control_0(|w| {
                     w.set_bits_8_15_opaque(0x78);
                 });
                 bb.wifi_bb.initialize_tx_pa_table();
                 bb.wifi_bb.modify_baseband_tx_pa_timing(|w| {
-                    w.set_bits_0_9_opaque(Bits::constant::<0x1e>());
+                    w.set_bits_0_9_opaque(U32::constant::<0x1e>());
                 });
                 bb.fe.modify_tx_pa_control_1(|w| {
                     w.set_bits_16_31_opaque(0xa0e);
@@ -385,7 +383,7 @@ mod operations {
                     w.set_reference_code(0xaaaa);
                 });
                 bb.fe.modify_power_detector_control(|w| {
-                    w.set_bits_20_22_opaque(Bits::constant::<0x2>());
+                    w.set_bits_20_22_opaque(U32::constant::<0x2>());
                 });
             },
         );
@@ -396,7 +394,7 @@ mod operations {
     /// selector 0x155 and step 3 (0x55 high, 1 low, the step negated 0xfd).
     fn tone_head(bb: &mut BasebandRegisters<Placement<'_>>, tone: PhyTone) {
         bb.fe.modify_front_end_and_tone_stop_control(|w| {
-            w.set_bits_0_1_opaque(Bits::constant::<0x0>());
+            w.set_bits_0_1_opaque(U32::constant::<0x0>());
         });
         bb.fe.modify_tx_gain_compensation(|w| {
             w.set_bits_0_7_opaque(0x0)
@@ -408,19 +406,19 @@ mod operations {
             w.set_value(0);
         });
         bb.fe.modify_tone_selector_control(|w| {
-            w.set_path_0_selector_low(Bits::constant::<1>());
+            w.set_path_0_selector_low(U32::constant::<1>());
         });
         bb.fe.modify_tone_selector_control(|w| {
-            w.set_path_1_selector_low(Bits::constant::<0>());
+            w.set_path_1_selector_low(U32::constant::<0>());
         });
         bb.fe.modify_tone_path_0_control(|w| {
             w.set_selector_high(0x55)
-                .set_bits_8_9_opaque(Bits::constant::<0>())
+                .set_bits_8_9_opaque(U32::constant::<0>())
                 .set_negated_step_or_attenuation(0xfd)
                 .set_tone_enable_or_arm(tone)
-                .set_bits_19_21_opaque(Bits::constant::<0>())
-                .set_bits_22_23_opaque(Bits::constant::<0>())
-                .set_txiq_polarity_image(Bits::constant::<0>());
+                .set_bits_19_21_opaque(U32::constant::<0>())
+                .set_bits_22_23_opaque(U32::constant::<0>())
+                .set_txiq_polarity_image(U32::constant::<0>());
         });
         bb.fe.modify_tone_path_1_control(|w| {
             w.set_selector_high(fe::tone_path_1_control::SelectorHigh::Cleared)
@@ -451,7 +449,7 @@ mod operations {
             |bb| {
                 tone_head(bb, PhyTone::Disarmed);
                 bb.fe.modify_front_end_and_tone_stop_control(|w| {
-                    w.set_bits_0_1_opaque(Bits::constant::<0x3>());
+                    w.set_bits_0_1_opaque(U32::constant::<0x3>());
                 });
                 bb.fe.modify_tx_gain_compensation(|w| {
                     w.set_bits_0_7_opaque(0x0);
@@ -481,19 +479,19 @@ mod operations {
             |bb| ops::disarm_power_control_tone(bb, 600, 0x78),
             |bb| {
                 bb.fe.modify_tone_selector_control(|w| {
-                    w.set_path_0_selector_low(Bits::constant::<0>());
+                    w.set_path_0_selector_low(U32::constant::<0>());
                 });
                 bb.fe.modify_tone_selector_control(|w| {
-                    w.set_path_1_selector_low(Bits::constant::<0>());
+                    w.set_path_1_selector_low(U32::constant::<0>());
                 });
                 bb.fe.modify_tone_path_0_control(|w| {
                     w.set_selector_high(0x96)
-                        .set_bits_8_9_opaque(Bits::constant::<0>())
+                        .set_bits_8_9_opaque(U32::constant::<0>())
                         .set_negated_step_or_attenuation(0x88)
                         .set_tone_enable_or_arm(PhyTone::Disarmed)
-                        .set_bits_19_21_opaque(Bits::constant::<0>())
-                        .set_bits_22_23_opaque(Bits::constant::<0>())
-                        .set_txiq_polarity_image(Bits::constant::<0>());
+                        .set_bits_19_21_opaque(U32::constant::<0>())
+                        .set_bits_22_23_opaque(U32::constant::<0>())
+                        .set_txiq_polarity_image(U32::constant::<0>());
                 });
                 bb.fe.modify_tone_path_1_control(|w| {
                     w.set_selector_high(fe::tone_path_1_control::SelectorHigh::Cleared)
@@ -512,7 +510,7 @@ mod operations {
             },
             |bb| {
                 bb.fe.modify_front_end_and_tone_stop_control(|w| {
-                    w.set_bits_0_1_opaque(Bits::constant::<0x3>());
+                    w.set_bits_0_1_opaque(U32::constant::<0x3>());
                 });
                 bb.fe.modify_tx_gain_compensation(|w| {
                     w.set_bits_0_7_opaque(0x0);
@@ -541,23 +539,23 @@ mod operations {
         // SOURCE: ROM_REV0_PHY_TXIQ_GET_MIS_PWR: selector 0x2a6 (0xa9 high,
         // 2 low), attenuation 7 negated 0xf9, polarity 4 inverted, 0 normal.
         for (polarity, image) in [
-            (TxIqMismatchPolarity::Inverted, Bits::constant::<4>()),
-            (TxIqMismatchPolarity::Normal, Bits::constant::<0>()),
+            (TxIqMismatchPolarity::Inverted, U32::constant::<4>()),
+            (TxIqMismatchPolarity::Normal, U32::constant::<0>()),
         ] {
             same_on_baseband(
                 |bb| ops::configure_txiq_mismatch_power_first(bb, polarity, 7, 0x2a6),
                 |bb| {
                     bb.fe.modify_tone_path_0_control(|w| {
                         w.set_selector_high(0xa9)
-                            .set_bits_8_9_opaque(Bits::constant::<0>())
+                            .set_bits_8_9_opaque(U32::constant::<0>())
                             .set_negated_step_or_attenuation(0xf9)
                             .set_tone_enable_or_arm(PhyTone::Armed)
-                            .set_bits_19_21_opaque(Bits::constant::<5>())
-                            .set_bits_22_23_opaque(Bits::constant::<0>())
+                            .set_bits_19_21_opaque(U32::constant::<5>())
+                            .set_bits_22_23_opaque(U32::constant::<0>())
                             .set_txiq_polarity_image(image);
                     });
                     bb.fe.modify_tone_selector_control(|w| {
-                        w.set_path_0_selector_low(Bits::constant::<2>());
+                        w.set_path_0_selector_low(U32::constant::<2>());
                     });
                 },
             );
@@ -568,8 +566,8 @@ mod operations {
     fn the_mismatch_power_s_second_edge_takes_8_inverted_and_1_normal() {
         // SOURCE: ROM_REV0_PHY_TXIQ_GET_MIS_PWR.
         for (polarity, image) in [
-            (TxIqMismatchPolarity::Inverted, Bits::constant::<8>()),
-            (TxIqMismatchPolarity::Normal, Bits::constant::<1>()),
+            (TxIqMismatchPolarity::Inverted, U32::constant::<8>()),
+            (TxIqMismatchPolarity::Normal, U32::constant::<1>()),
         ] {
             same_on_baseband(
                 |bb| ops::configure_txiq_mismatch_power_second(bb, polarity),

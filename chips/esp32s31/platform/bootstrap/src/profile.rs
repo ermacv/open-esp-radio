@@ -1,10 +1,11 @@
 //! S31 profiles and cold-start platform binding, separate from HAL atoms.
 #![forbid(unsafe_code)]
-use oer_chips_esp32s31_hal::system::boot::{BROWNOUT_THRESHOLD, Bits, BrownoutLevel, LpFastSource};
+use oer_chips_esp32s31_hal::system::boot::{BROWNOUT_THRESHOLD, BrownoutLevel, LpFastSource};
 use oer_chips_family_boot::{
     drivers::{brownout, clock, entropy},
     wait::BootWait,
 };
+use oer_portable_bounded::bits::U32;
 use oer_portable_time::Duration;
 
 include!(concat!(env!("OUT_DIR"), "/lp-fast-source.rs"));
@@ -27,10 +28,10 @@ pub const LP_FAST: clock::LpFastProfile<LpFastSource> = clock::LpFastProfile {
 /// The 1 ms bound is ours and bounds each of the threshold write's four
 /// waits, under the boot's deadline; the vendor's `regi2c_write_mask` waits
 /// without a bound.
-pub const BROWNOUT: brownout::Profile<Bits<10>, BrownoutLevel> = brownout::Profile {
+pub const BROWNOUT: brownout::Profile<U32<10>, BrownoutLevel> = brownout::Profile {
     settings: brownout::Settings {
-        interrupt_wait: Bits::constant::<2>(),
-        reset_wait: Bits::constant::<0x3ff>(),
+        interrupt_wait: U32::constant::<2>(),
+        reset_wait: U32::constant::<0x3ff>(),
         close_flash: true,
         power_down_rf: true,
         reset_enabled: true,
@@ -53,11 +54,11 @@ pub const BROWNOUT: brownout::Profile<Bits<10>, BrownoutLevel> = brownout::Profi
 /// SOURCE: ESP-IDF 4d80c1b2 `hal/esp32s31/include/hal/rng_ll.h:163-178`:
 /// noise source/position 0x10, repetition/adaptive cutoffs 0x1f/0x12,
 /// 1024 startup health-test samples.
-pub const ENTROPY: entropy::Profile<Bits<5>, Bits<9>> = entropy::Profile {
-    noise_source: Bits::constant::<0x10>(),
-    noise_position: Bits::constant::<0x10>(),
-    repetition_cutoff: Bits::constant::<0x1f>(),
-    adaptive_cutoff: Bits::constant::<0x12>(),
+pub const ENTROPY: entropy::Profile<U32<5>, U32<9>> = entropy::Profile {
+    noise_source: U32::constant::<0x10>(),
+    noise_position: U32::constant::<0x10>(),
+    repetition_cutoff: U32::constant::<0x1f>(),
+    adaptive_cutoff: U32::constant::<0x12>(),
     startup_samples: 1024,
 };
 

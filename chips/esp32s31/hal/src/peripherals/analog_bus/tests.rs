@@ -8,13 +8,13 @@
 use core::cell::Cell;
 
 use oer_chips_esp32s31_pac::{
-    Bits,
     analog_i2c::{self, Address, Host, Request, Route},
     i2c_ana_mst::{I2cAnaMst, ana_conf0::BbpllCalMode, dictionaries::ReadWrite},
     i2c_ana_mst_mem::PhyI2cCommandRam,
 };
 use oer_chips_family_registers_analog_i2c::AnalogField;
 use oer_portable_bounded::Index;
+use oer_portable_bounded::bits::U32;
 use oer_portable_mmio::{Block, hook::Hooked};
 use oer_portable_settle::{Settle, SettleLimit, Unsettled};
 use oer_portable_time::Duration;
@@ -177,9 +177,9 @@ fn the_host_map_selects_host_0_for_bbpll_saradc_and_dig_reg() {
                     .set_bias_mst0_select(false)
                     .set_bbpll_mst0_select(true)
                     .set_ulp_bod_mst0_select(false)
-                    .set_bits_11_12_opaque(Bits::constant::<3>())
+                    .set_bits_11_12_opaque(U32::constant::<3>())
                     .set_saradc_mst0_select(true)
-                    .set_bits_14_16_opaque(Bits::constant::<7>())
+                    .set_bits_14_16_opaque(U32::constant::<7>())
                     .set_dig_reg_mst0_select(true);
             });
         },
@@ -202,9 +202,9 @@ fn the_parallel_host_map_selects_host_0_for_txrf_and_rfpll() {
                     .set_bias_mst0_select(false)
                     .set_bbpll_mst0_select(false)
                     .set_ulp_bod_mst0_select(false)
-                    .set_bits_11_12_opaque(Bits::constant::<0>())
+                    .set_bits_11_12_opaque(U32::constant::<0>())
                     .set_saradc_mst0_select(false)
-                    .set_bits_14_16_opaque(Bits::constant::<0>())
+                    .set_bits_14_16_opaque(U32::constant::<0>())
                     .set_dig_reg_mst0_select(false);
             });
         },
@@ -221,7 +221,7 @@ fn the_read_mask_is_the_route_s_selection_complemented() {
         same(
             || answers(HostIdle::AtFirstRead),
             |master, _| publish_read_mask(master, route),
-            |master, _| master.publish_phy_i2c_read_mask(Bits::from_le_bytes(octets)),
+            |master, _| master.publish_phy_i2c_read_mask(U32::from_le_bytes(octets)),
         );
     }
 }
@@ -293,22 +293,22 @@ fn the_clock_selection_is_six_writes_guard_then_pulse_of_each_host() {
         },
         |master, _| {
             master.modify_i2c0_ctrl1(|w| {
-                w.set_i2c0_sda_side_guard(Bits::constant::<2>());
+                w.set_i2c0_sda_side_guard(U32::constant::<2>());
             });
             master.modify_i2c0_ctrl1(|w| {
-                w.set_i2c0_scl_pulse_dur(Bits::constant::<4>());
+                w.set_i2c0_scl_pulse_dur(U32::constant::<4>());
             });
             master.modify_i2c1_ctrl1(|w| {
-                w.set_i2c1_sda_side_guard(Bits::constant::<2>());
+                w.set_i2c1_sda_side_guard(U32::constant::<2>());
             });
             master.modify_i2c1_ctrl1(|w| {
-                w.set_i2c1_scl_pulse_dur(Bits::constant::<4>());
+                w.set_i2c1_scl_pulse_dur(U32::constant::<4>());
             });
             master.modify_hw_i2c_ctrl(|w| {
-                w.set_hw_i2c_sda_side_guard(Bits::constant::<2>());
+                w.set_hw_i2c_sda_side_guard(U32::constant::<2>());
             });
             master.modify_hw_i2c_ctrl(|w| {
-                w.set_hw_i2c_scl_pulse_dur(Bits::constant::<4>());
+                w.set_hw_i2c_scl_pulse_dur(U32::constant::<4>());
             });
         },
     );
@@ -323,7 +323,7 @@ fn the_master_registers_are_mode_two_then_the_enable() {
         },
         |master, _| {
             master.modify_ana_conf0(|w| {
-                w.set_phy_register_mode(Bits::constant::<2>());
+                w.set_phy_register_mode(U32::constant::<2>());
             });
             master.modify_ana_conf0(|w| {
                 w.set_phy_register_enable(true);
@@ -336,8 +336,8 @@ fn the_master_registers_are_mode_two_then_the_enable() {
 fn the_bbpll_calibration_writes_its_mode() {
     // The field's codes: 1 for the disabled mode, 2 for the enabled.
     for (mode, code) in [
-        (BbpllCalMode::Disabled, Bits::constant::<1>()),
-        (BbpllCalMode::Enabled, Bits::constant::<2>()),
+        (BbpllCalMode::Disabled, U32::constant::<1>()),
+        (BbpllCalMode::Enabled, U32::constant::<2>()),
     ] {
         same(
             || answers(HostIdle::AtFirstRead),

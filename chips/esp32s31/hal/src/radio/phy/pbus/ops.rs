@@ -64,7 +64,7 @@ pub(crate) fn publish_command<P: Placement>(pbus: &mut PhyPbus<P>, command: supe
             .set_selector(command.point.selector.into())
             .set_test_value_of_command(value)
             .set_path_of_command(
-                oer_chips_esp32s31_pac::Bits::<2>::from(command.point.path).get()
+                oer_portable_bounded::bits::U32::<2>::from(command.point.path).get()
                     | (value >> TEST_VALUE_WIDTH),
             );
     });
@@ -90,7 +90,7 @@ pub(crate) fn read_result<P: Placement>(pbus: &PhyPbus<P>, point: super::PbusPoi
         PbusPath::{First, Second},
         Selector::{Bb, DcoA, DcoB, Rfrx, RftxA, RftxB},
     };
-    let bits: oer_chips_esp32s31_pac::Bits<9> = match (point.selector, point.path) {
+    let bits: oer_portable_bounded::bits::U32<9> = match (point.selector, point.path) {
         (Rfrx, First) => pbus.read_read_result_3().bits_18_26_opaque(),
         (Rfrx, Second) => pbus.read_read_result_3().bits_9_17_opaque(),
         (Bb, First) => pbus.read_read_result_0().bits_9_17_opaque(),

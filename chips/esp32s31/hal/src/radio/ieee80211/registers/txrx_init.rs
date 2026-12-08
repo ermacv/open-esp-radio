@@ -1,7 +1,7 @@
 //! The direct `mac_txrx_init` transactions.
 
-use oer_chips_esp32s31_pac::Bits;
 use oer_portable_bounded::Index;
+use oer_portable_bounded::bits::U32;
 
 use super::{MacPlacement, WifiRadioRegisters, WifiRxDmaRegisters, element};
 
@@ -62,7 +62,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
 
         for queue in 0..4 {
             init.modify_rx_control_frame_dump(element(queue), |w| {
-                w.set_bits_16_22_opaque(Bits::constant::<0>())
+                w.set_bits_16_22_opaque(U32::constant::<0>())
                     .set_control_wrapper_enable(false)
                     .set_block_ack_request_enable(false)
                     .set_block_ack_enable(false)
@@ -103,7 +103,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
             w.set_bits_20_27_opaque(0x1b);
         });
         init.modify_txrx_prefix_shared_enable_control(|w| {
-            w.set_bits_0_1_opaque(Bits::constant::<3>());
+            w.set_bits_0_1_opaque(U32::constant::<3>());
         });
     }
 
@@ -119,19 +119,19 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
 
         let callbacks = &mut self.mac.wifi_mac_txrx_callbacks;
         callbacks.modify_delay_primary(|w| {
-            w.set_rx_cck_delay(Bits::constant::<0x3b9>());
+            w.set_rx_cck_delay(U32::constant::<0x3b9>());
         });
         callbacks.modify_delay_primary(|w| {
-            w.set_rx_ofdm_delay(Bits::affine::<1, 0xf5, 11>(delay_slot));
+            w.set_rx_ofdm_delay(U32::affine::<1, 0xf5, 11>(delay_slot));
         });
         callbacks.modify_delay_primary(|w| {
-            w.set_tx_ofdm_delay(Bits::constant::<0x5e>());
+            w.set_tx_ofdm_delay(U32::constant::<0x5e>());
         });
         callbacks.modify_delay_secondary(|w| {
-            w.set_rx_11g_ofdm_delay(Bits::affine::<1, 0xfa, 11>(delay_slot));
+            w.set_rx_11g_ofdm_delay(U32::affine::<1, 0xfa, 11>(delay_slot));
         });
         callbacks.modify_delay_secondary(|w| {
-            w.set_tx_cck_delay(Bits::constant::<0x276>());
+            w.set_tx_cck_delay(U32::constant::<0x276>());
         });
 
         callbacks.modify_ack_rate_table(|w| {
@@ -168,7 +168,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
             .set_rate_2m_short_preamble(
                 oer_chips_esp32s31_pac::wifi_mac::ack_cck_rate_table::Rate2mShortPreamble::Dsss2mShort.into(),
             )
-            .set_bits_24_27_opaque(Bits::constant::<0>())
+            .set_bits_24_27_opaque(U32::constant::<0>())
             .set_bit_30_opaque(false);
         });
         callbacks.modify_cts_cck_rate_table(|w| {
@@ -183,7 +183,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
             );
         });
         callbacks.modify_bb_rx_hang_control(|w| {
-            w.set_hang_time(Bits::constant::<0x00f>());
+            w.set_hang_time(U32::constant::<0x00f>());
         });
     }
 
@@ -204,13 +204,13 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         });
         let init = &mut self.mac.wifi_mac_txrx_suffix;
         init.modify_default_image_a(|w| {
-            w.set_bits_0_11_opaque(Bits::constant::<0x0f0>());
+            w.set_bits_0_11_opaque(U32::constant::<0x0f0>());
         });
         init.modify_field_control(|w| {
-            w.set_bits_4_7_opaque(Bits::constant::<4>());
+            w.set_bits_4_7_opaque(U32::constant::<4>());
         });
         init.modify_gate_control(|w| {
-            w.set_bits_16_30_opaque(Bits::constant::<0x7fff>());
+            w.set_bits_16_30_opaque(U32::constant::<0x7fff>());
         });
         init.modify_gate_control(|w| {
             w.set_bit_31_opaque(true);

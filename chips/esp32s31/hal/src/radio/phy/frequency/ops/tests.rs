@@ -5,7 +5,7 @@ use super::{
     residue_of_sixteen, rv32_signed_div,
 };
 use crate::radio::phy::registers::FrequencyRegisters;
-use oer_chips_esp32s31_pac::Bits;
+use oer_portable_bounded::bits::U32;
 use std::{vec, vec::Vec};
 
 fn changed(before: &[u32], after: &[u32]) -> Vec<u32> {
@@ -124,8 +124,8 @@ fn the_nrx_shift_comes_from_the_first_sample_and_the_high_fields_from_the_second
     let mut registers = FrequencyRegisters::host(&mut memory).expect("memory holds the block");
     let first_shift = 0x03 + 0x20;
     // The word the second sample reads: high fields 0x05 and 0.
-    let second_low = oer_chips_esp32s31_pac::Bits::<5>::new(0x05).expect("five bits");
-    let second_high = oer_chips_esp32s31_pac::Bits::<3>::new(0).expect("three bits");
+    let second_low = oer_portable_bounded::bits::U32::<5>::new(0x05).expect("five bits");
+    let second_high = oer_portable_bounded::bits::U32::<3>::new(0).expect("three bits");
     let second_shift = 0x05;
     assert_ne!(
         nrx_frequency_quotient(first_shift, 2412),
@@ -135,7 +135,7 @@ fn the_nrx_shift_comes_from_the_first_sample_and_the_high_fields_from_the_second
     configure_nrx_frequency_between_samples(&mut registers, 2412, |registers| {
         between_samples += 1;
         registers.wifi_bb.modify_nrx_frequency_control(|w| {
-            w.set_bits_0_23_opaque(oer_chips_esp32s31_pac::Bits::constant::<0>())
+            w.set_bits_0_23_opaque(oer_portable_bounded::bits::U32::constant::<0>())
                 .set_frequency_numerator_shift(second_low)
                 .set_bits_29_31_opaque(second_high);
         });
@@ -158,10 +158,10 @@ fn cbw_fields(
     control_1_low: u32,
 ) -> ChannelCbwFields {
     ChannelCbwFields {
-        tx_offset: Bits::new(tx_offset).unwrap(),
-        control_0: Bits::new(control_0).unwrap(),
-        control_1_high: Bits::new(control_1_high).unwrap(),
-        control_1_low: Bits::new(control_1_low).unwrap(),
+        tx_offset: U32::new(tx_offset).unwrap(),
+        control_0: U32::new(control_0).unwrap(),
+        control_1_high: U32::new(control_1_high).unwrap(),
+        control_1_low: U32::new(control_1_low).unwrap(),
     }
 }
 
@@ -181,7 +181,7 @@ fn every_residue_is_the_value_modulo_the_field_s_power_of_two() {
 /// register accesses, each against the PAC's accessors with literal values
 /// on a second journal, over memory of no bits and of every bit set.
 mod operations {
-    use oer_chips_esp32s31_pac::Bits;
+    use oer_portable_bounded::bits::U32;
 
     use super::super::{configure_channel_cbw, set_baseband_mode};
     use crate::{
@@ -244,24 +244,24 @@ mod operations {
         for (cbw, offset, control_0, high, low) in [
             (
                 0x53,
-                Bits::constant::<3>(),
-                Bits::constant::<3>(),
-                Bits::constant::<4>(),
-                Bits::constant::<0>(),
+                U32::constant::<3>(),
+                U32::constant::<3>(),
+                U32::constant::<4>(),
+                U32::constant::<0>(),
             ),
             (
                 3,
-                Bits::constant::<1>(),
-                Bits::constant::<1>(),
-                Bits::constant::<1>(),
-                Bits::constant::<1>(),
+                U32::constant::<1>(),
+                U32::constant::<1>(),
+                U32::constant::<1>(),
+                U32::constant::<1>(),
             ),
             (
                 1,
-                Bits::constant::<0>(),
-                Bits::constant::<0>(),
-                Bits::constant::<1>(),
-                Bits::constant::<0>(),
+                U32::constant::<0>(),
+                U32::constant::<0>(),
+                U32::constant::<1>(),
+                U32::constant::<0>(),
             ),
         ] {
             same_on_frequency(

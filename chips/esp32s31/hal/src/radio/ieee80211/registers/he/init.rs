@@ -1,6 +1,6 @@
 //! The bounded prefix of complete `hal_he_init`, through `hal_init_tb_tx`.
 
-use oer_chips_esp32s31_pac::Bits;
+use oer_portable_bounded::bits::U32;
 
 use crate::radio::ieee80211::registers::{MacPlacement, WifiRadioRegisters};
 
@@ -44,10 +44,10 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         // +0x46..0x56 replaces bits 7:1 with 0x10 and keeps bit 0. The older
         // oracle (BLOB_LIBPP_HAL_HE_INIT_PREFIX) replaced the whole low byte.
         init.modify_bf_timing_control(|w| {
-            w.set_rx_bfrp_timeout_ms(Bits::constant::<0x10>());
+            w.set_rx_bfrp_timeout_ms(U32::constant::<0x10>());
         });
         init.modify_bf_timing_control(|w| {
-            w.set_he_beam_hw_sequence_select(Bits::constant::<5>());
+            w.set_he_beam_hw_sequence_select(U32::constant::<5>());
         });
         init.modify_bf_timing_control(|w| {
             w.set_bit_25_opaque(true);
@@ -57,10 +57,10 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
             w.set_bit_31_opaque(true);
         });
         init.modify_bf_vector_control(|w| {
-            w.set_bits_12_23_opaque(Bits::constant::<0x801>());
+            w.set_bits_12_23_opaque(U32::constant::<0x801>());
         });
         init.modify_bf_high_image(|w| {
-            w.set_bits_20_31_opaque(Bits::constant::<0x690>());
+            w.set_bits_20_31_opaque(U32::constant::<0x690>());
         });
         init.modify_bf_mode_control(|w| {
             w.set_high_selector_class(false);
@@ -109,11 +109,11 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         self.mac
             .wifi_mac_rx_bssid_list
             .modify_rx_bssid_list_control(|w| {
-                w.set_rx_control_9_bssid_position(Bits::constant::<2>());
+                w.set_rx_control_9_bssid_position(U32::constant::<2>());
             });
         let init = &mut self.mac.wifi_mac_he_init_prefix;
         init.modify_rx_field_control(|w| {
-            w.set_timeout_seconds(Bits::constant::<0x3c>());
+            w.set_timeout_seconds(U32::constant::<0x3c>());
         });
         init.modify_interrupt_1_enable(|w| {
             w.set_bss_color_collision_enable(true);

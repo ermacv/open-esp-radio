@@ -2,9 +2,9 @@
 //! placement: the owners call them, and host tests run them on memory.
 #![forbid(unsafe_code)]
 
-use oer_chips_esp32s31_pac::Bits;
 use oer_chips_esp32s31_pac::{aes, hp_sys_clkrst};
 use oer_portable_bounded::Index;
+use oer_portable_bounded::bits::U32;
 use oer_portable_mmio::Placement;
 
 use super::{BlockWords, DmaBlockMode, KeyWords};
@@ -108,7 +108,7 @@ pub(super) fn write_block<P: Placement>(program: &mut aes::AesProgram<P>, words:
 pub(super) fn start<P: Placement>(program: &mut aes::AesProgram<P>) {
     program.trigger_trigger_trigger();
 }
-pub(super) fn state<P: Placement>(program: &aes::AesProgram<P>) -> Bits<2> {
+pub(super) fn state<P: Placement>(program: &aes::AesProgram<P>) -> U32<2> {
     program.read_state().state()
 }
 pub(super) fn is_done<P: Placement>(program: &aes::AesProgram<P>) -> bool {

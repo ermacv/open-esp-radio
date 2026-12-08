@@ -6,8 +6,8 @@
 #![forbid(unsafe_code)]
 
 use crate::radio::phy::registers::{ClockRegisters, PhyPlacement};
-use oer_chips_esp32s31_pac::Bits;
 use oer_chips_esp32s31_pac::{fe, wifi_bb};
+use oer_portable_bounded::bits::U32;
 use {oer_chips_esp32s31_pac::modem_syscon::ModemSysconRadio, oer_portable_mmio::Placement};
 
 /// Clear the Wi-Fi enable bit, the only baseband-control bit complete
@@ -54,8 +54,8 @@ pub fn calibration_clock_enabled<P: PhyPlacement>(clock: &ClockRegisters<P>) -> 
 pub fn open_frontend_baseband_internal_clocks<P: PhyPlacement>(clock: &mut ClockRegisters<P>) {
     // SOURCE: ROM_REV0_PHY_OPEN_FE_BB_CLK.
     clock.fe.write_word_0400_opaque(|w| {
-        w.set_bits_0_2_opaque(Bits::constant::<0x7>())
-            .set_bits_5_8_opaque(Bits::constant::<0xf>());
+        w.set_bits_0_2_opaque(U32::constant::<0x7>())
+            .set_bits_5_8_opaque(U32::constant::<0xf>());
     });
     // SOURCE: ROM_REV0_PHY_OPEN_FE_BB_CLK.
     clock.fe.modify_word_0800_opaque(|w| {
@@ -75,8 +75,8 @@ pub fn open_frontend_baseband_internal_clocks<P: PhyPlacement>(clock: &mut Clock
 pub fn close_frontend_baseband_clocks<P: PhyPlacement>(clock: &mut ClockRegisters<P>) {
     // SOURCE: BLOB_LIBPHY_PHY_CLOSE_FE_BB_CLK.
     clock.fe.write_word_0400_opaque(|w| {
-        w.set_bits_0_2_opaque(Bits::constant::<0x0>())
-            .set_bits_5_8_opaque(Bits::constant::<0x0>());
+        w.set_bits_0_2_opaque(U32::constant::<0x0>())
+            .set_bits_5_8_opaque(U32::constant::<0x0>());
     });
     // SOURCE: BLOB_LIBPHY_PHY_CLOSE_FE_BB_CLK.
     clock.fe.modify_word_0800_opaque(|w| {

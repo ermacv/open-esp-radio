@@ -7,7 +7,6 @@
 
 use std::{vec, vec::Vec};
 
-use oer_chips_esp32s31_pac::Bits;
 use oer_chips_family_boot::{
     Access, BootFailure, FlashFailure, MmuFailure, WaitFailure,
     cache::{CacheGeometry, SuspendWaits, publish_code, with_fetch_suspended},
@@ -17,6 +16,7 @@ use oer_chips_family_boot::{
     psram::{self, OctalPsramProfile, PsramOwners, PsramWaits},
     wait::{BootBudget, BootDeadline, BootWait},
 };
+use oer_portable_bounded::bits::U32;
 use oer_portable_clock::Clock;
 use oer_portable_time::{Duration, Instant};
 use oer_portable_time_virtual::VirtualClock;
@@ -110,7 +110,7 @@ const PROFILE: CpuClockProfile<CpuRoot, BusDividers, CpllDividers> = CpuClockPro
     root: CpuRoot::Cpll,
     pll: Some(CpllDividers {
         feedback: 8,
-        reference: Bits::constant::<1>(),
+        reference: U32::constant::<1>(),
     }),
     dividers: BusDividers {
         cpu: 1,
@@ -612,7 +612,7 @@ fn a_psram_entry_needs_its_access_flag_and_valid_flag() {
     {
         let mut view = Memspi2::host(&mut words.memspi2).expect("host memory holds it");
         view.modify_mmu_item_content(|w| {
-            w.set_valid(true).set_paddr(Bits::constant::<5>());
+            w.set_valid(true).set_paddr(U32::constant::<5>());
         });
     }
     let mut owner = words.owner();
@@ -642,8 +642,8 @@ fn a_psram_entry_needs_its_access_flag_and_valid_flag() {
 
 const PSRAM_PROFILE: OctalPsramProfile<PsramSupplyLevel> = OctalPsramProfile {
     supply: PsramSupplyLevel {
-        dref: Bits::constant::<6>(),
-        mul: Bits::constant::<5>(),
+        dref: U32::constant::<6>(),
+        mul: U32::constant::<5>(),
     },
     divider: 2,
     read_latency: 6,

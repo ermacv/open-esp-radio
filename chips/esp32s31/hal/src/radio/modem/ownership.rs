@@ -3,8 +3,8 @@
 #[cfg(test)]
 use super::CoexGrantTimerRegisters;
 use crate::radio::phy::RadioPhyRegisters;
-use oer_chips_esp32s31_pac::Bits;
 use oer_chips_esp32s31_pac::ownership::{CoexistencePeripherals, SharedRadioPeripherals};
+use oer_portable_bounded::bits::U32;
 
 /// The fields of the three words inside the `WIFI_MAC` block that are not
 /// the Wi-Fi MAC's (the PHY's channel offset word, the PHY's I2C TX rate
@@ -17,23 +17,23 @@ use oer_chips_esp32s31_pac::ownership::{CoexistencePeripherals, SharedRadioPerip
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ForeignWifiMacWords {
     /// `CHANNEL_TX_OFFSET_CONTROL.PRIMARY_20_CHANNEL_OFFSET` [3:0], the PHY's.
-    pub primary_20_channel_offset: Bits<4>,
+    pub primary_20_channel_offset: U32<4>,
     /// `MINIMUM_POWER_LOW` [7:4].
-    pub minimum_power_low: Bits<4>,
+    pub minimum_power_low: U32<4>,
     /// `MINIMUM_POWER_HIGH` [9:8].
-    pub minimum_power_high: Bits<2>,
+    pub minimum_power_high: U32<2>,
     /// `BITS_10_16_OPAQUE` [16:10].
-    pub channel_bits_10_16: Bits<7>,
+    pub channel_bits_10_16: U32<7>,
     /// `BIT_17_OPAQUE` [17].
     pub channel_bit_17: bool,
     /// `BITS_18_31_OPAQUE` [31:18].
-    pub channel_bits_18_31: Bits<14>,
+    pub channel_bits_18_31: U32<14>,
     /// `I2C_TX_RATE_CONTROL.BITS_0_1_OPAQUE` [1:0], the PHY's.
-    pub i2c_bits_0_1: Bits<2>,
+    pub i2c_bits_0_1: U32<2>,
     /// `I2C_TX_RATE_CONTROL.BITS_18_25_OPAQUE` [25:18], the PHY's.
     pub i2c_bits_18_25: u8,
     /// `RADIO_INIT_CONTROL.BITS_0_11_OPAQUE` [11:0].
-    pub init_low: Bits<12>,
+    pub init_low: U32<12>,
     /// `RADIO_INIT_CONTROL.BIT_31_OPAQUE` [31].
     pub init_bit_31: bool,
 }
@@ -174,14 +174,14 @@ pub(crate) fn write_back_wifi_mac_foreign_words<
     };
     crate::radio::phy::frequency::ops::write_channel_tx_offset(channel, u32::from(cbw));
     channel.modify_channel_tx_offset_control(|w| {
-        w.set_minimum_power_low(Bits::constant::<MINIMUM_POWER_LOW>())
-            .set_minimum_power_high(Bits::constant::<MINIMUM_POWER_HIGH>());
+        w.set_minimum_power_low(U32::constant::<MINIMUM_POWER_LOW>())
+            .set_minimum_power_high(U32::constant::<MINIMUM_POWER_HIGH>());
     });
     channel.modify_channel_tx_offset_control(|w| {
         w.set_bit_17_opaque(true);
     });
     init.modify_radio_init_control(|w| {
-        w.set_bits_0_11_opaque(Bits::constant::<0x0f0>());
+        w.set_bits_0_11_opaque(U32::constant::<0x0f0>());
     });
     // The complete `hal_he_init` prefix reads this word and discards it; the
     // read is kept because an MMIO read may synchronize hardware state.

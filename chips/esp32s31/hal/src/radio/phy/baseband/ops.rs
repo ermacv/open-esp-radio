@@ -8,9 +8,9 @@
 #![forbid(unsafe_code)]
 
 use crate::radio::phy::registers::{BasebandRegisters, ClockRegisters, PhyPlacement};
-use oer_chips_esp32s31_pac::Bits;
 use oer_chips_esp32s31_pac::fe;
 use oer_chips_esp32s31_pac::fe::PhyPbus;
+use oer_portable_bounded::bits::U32;
 use {oer_chips_esp32s31_pac::fe::PhyFedataRecovered, oer_portable_mmio::Placement};
 
 use crate::radio::phy::i2c::PhyAdcRate;
@@ -26,13 +26,13 @@ pub struct TxDcPwdetFields {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct TxIqToneControlFields {
     selector_high: u8,
-    low_reserved_clear_opaque: Bits<2>,
+    low_reserved_clear_opaque: U32<2>,
     negated_step_or_attenuation: u8,
     tone: crate::types::PhyTone,
-    txiq_mismatch_mode_opaque: Bits<3>,
-    middle_reserved_clear_opaque: Bits<2>,
-    txiq_polarity_image: Bits<4>,
-    high_nibble_opaque: Bits<4>,
+    txiq_mismatch_mode_opaque: U32<3>,
+    middle_reserved_clear_opaque: U32<2>,
+    txiq_polarity_image: U32<4>,
+    high_nibble_opaque: U32<4>,
 }
 
 impl TxIqToneControlFields {
@@ -81,8 +81,8 @@ pub(crate) struct TonePath0 {
     pub(crate) selector_high: u8,
     pub(crate) negated_step: u8,
     pub(crate) tone: crate::types::PhyTone,
-    pub(crate) mismatch_mode: Bits<3>,
-    pub(crate) polarity: Bits<4>,
+    pub(crate) mismatch_mode: U32<3>,
+    pub(crate) polarity: U32<4>,
 }
 
 /// One fresh-read RMW of the first tone path's control: the selector's
@@ -95,11 +95,11 @@ pub(crate) fn configure_tone_path_0<P: PhyPlacement>(
 ) {
     bb.fe.modify_tone_path_0_control(|w| {
         w.set_selector_high(path.selector_high)
-            .set_bits_8_9_opaque(Bits::constant::<0>())
+            .set_bits_8_9_opaque(U32::constant::<0>())
             .set_negated_step_or_attenuation(path.negated_step)
             .set_tone_enable_or_arm(path.tone)
             .set_bits_19_21_opaque(path.mismatch_mode)
-            .set_bits_22_23_opaque(Bits::constant::<0>())
+            .set_bits_22_23_opaque(U32::constant::<0>())
             .set_txiq_polarity_image(path.polarity);
     });
 }
@@ -186,11 +186,11 @@ pub fn configure_tx_power_tracking<P: PhyPlacement>(
     });
     // SOURCE: BLOB_LIBPHY_PHY_BASEBAND_CONFIG, S31_ESP_PACS_SVD.
     bb.wifi_bb.modify_tx_power_track_control_0(|w| {
-        w.set_bits_1_4_opaque(Bits::constant::<0x0>());
+        w.set_bits_1_4_opaque(U32::constant::<0x0>());
     });
     // SOURCE: BLOB_LIBPHY_PHY_BASEBAND_CONFIG, S31_ESP_PACS_SVD.
     bb.wifi_bb.modify_tx_power_track_control_0(|w| {
-        w.set_bits_5_9_opaque(Bits::constant::<0x1f>());
+        w.set_bits_5_9_opaque(U32::constant::<0x1f>());
     });
 
     // The complete body clears the adjacent bits through separate reads.
@@ -249,7 +249,7 @@ pub fn configure_i2c_tx_rate<P: PhyPlacement>(bb: &mut BasebandRegisters<P>) {
     });
     // SOURCE: ROM_REV0_PHY_REGISTER_INITIALIZATION, S31_ESP_PACS_SVD.
     bb.wifi_mac.modify_i2c_tx_rate_control(|w| {
-        w.set_bits_0_1_opaque(Bits::constant::<0x2>());
+        w.set_bits_0_1_opaque(U32::constant::<0x2>());
     });
     restore_tx_gain_compensation(bb);
 }
@@ -294,7 +294,7 @@ pub fn configure_noise_floor_auto<P: PhyPlacement>(bb: &mut BasebandRegisters<P>
 pub fn configure_tx_pa_on<P: PhyPlacement>(bb: &mut BasebandRegisters<P>) {
     // SOURCE: ROM_REV0_PHY_REGISTER_INITIALIZATION, S31_ESP_PACS_SVD.
     bb.wifi_bb.modify_baseband_tx_pa_control(|w| {
-        w.set_bits_11_20_opaque(Bits::constant::<0x14>());
+        w.set_bits_11_20_opaque(U32::constant::<0x14>());
     });
     // SOURCE: ROM_REV0_PHY_REGISTER_INITIALIZATION, S31_ESP_PACS_SVD.
     bb.fe.modify_tx_pa_control_0(|w| {
@@ -303,7 +303,7 @@ pub fn configure_tx_pa_on<P: PhyPlacement>(bb: &mut BasebandRegisters<P>) {
     bb.wifi_bb.initialize_tx_pa_table();
     // SOURCE: ROM_REV0_PHY_REGISTER_INITIALIZATION, S31_ESP_PACS_SVD.
     bb.wifi_bb.modify_baseband_tx_pa_timing(|w| {
-        w.set_bits_0_9_opaque(Bits::constant::<0x1e>());
+        w.set_bits_0_9_opaque(U32::constant::<0x1e>());
     });
     // SOURCE: ROM_REV0_PHY_REGISTER_INITIALIZATION, S31_ESP_PACS_SVD.
     bb.fe.modify_tx_pa_control_1(|w| {
@@ -319,7 +319,7 @@ pub fn configure_tx_pa_on<P: PhyPlacement>(bb: &mut BasebandRegisters<P>) {
 pub fn initialize_baseband_prefix<P: PhyPlacement>(bb: &mut BasebandRegisters<P>) {
     // SOURCE: ROM_REV0_PHY_REGISTER_INITIALIZATION, S31_ESP_PACS_SVD.
     bb.wifi_bb.modify_word_0400_opaque(|w| {
-        w.set_bits_13_14_opaque(Bits::constant::<0x3>());
+        w.set_bits_13_14_opaque(U32::constant::<0x3>());
     });
 }
 
@@ -327,11 +327,11 @@ pub fn initialize_baseband_prefix<P: PhyPlacement>(bb: &mut BasebandRegisters<P>
 pub fn initialize_baseband_middle<P: PhyPlacement>(bb: &mut BasebandRegisters<P>) {
     // SOURCE: ROM_REV0_PHY_REGISTER_INITIALIZATION, S31_ESP_PACS_SVD.
     bb.wifi_bb.modify_word_0808_opaque(|w| {
-        w.set_bits_7_13_opaque(Bits::constant::<0x60>());
+        w.set_bits_7_13_opaque(U32::constant::<0x60>());
     });
     // SOURCE: ROM_REV0_PHY_REGISTER_INITIALIZATION, S31_ESP_PACS_SVD.
     bb.wifi_bb.modify_word_08dc_opaque(|w| {
-        w.set_bits_7_13_opaque(Bits::constant::<0x2>());
+        w.set_bits_7_13_opaque(U32::constant::<0x2>());
     });
     // SOURCE: ROM_REV0_PHY_REGISTER_INITIALIZATION, S31_ESP_PACS_SVD.
     bb.wifi_bb.modify_word_08e4_opaque(|w| {
@@ -373,7 +373,7 @@ pub fn initialize_baseband_middle<P: PhyPlacement>(bb: &mut BasebandRegisters<P>
             .set_bit_1_opaque(true)
             .set_bit_2_opaque(true)
             .set_bit_3_opaque(true)
-            .set_bits_16_19_opaque(Bits::constant::<0xf>());
+            .set_bits_16_19_opaque(U32::constant::<0xf>());
     });
     // SOURCE: ROM_REV0_PHY_REGISTER_INITIALIZATION, S31_ESP_PACS_SVD.
     bb.wifi_bb.modify_baseband_tx_pa_control(|w| {
@@ -386,7 +386,7 @@ pub fn initialize_baseband_tail<P: PhyPlacement>(bb: &mut BasebandRegisters<P>) 
     // Complete ROM clears bits 7:6 and bit 8 through separate reads.
     // SOURCE: ROM_REV0_PHY_REGISTER_INITIALIZATION, S31_ESP_PACS_SVD.
     bb.wifi_bb.modify_word_043c_opaque(|w| {
-        w.set_bits_6_7_opaque(Bits::constant::<0x0>());
+        w.set_bits_6_7_opaque(U32::constant::<0x0>());
     });
     // SOURCE: ROM_REV0_PHY_REGISTER_INITIALIZATION, S31_ESP_PACS_SVD.
     bb.wifi_bb.modify_word_043c_opaque(|w| {
@@ -398,7 +398,7 @@ pub fn initialize_baseband_tail<P: PhyPlacement>(bb: &mut BasebandRegisters<P>) 
     });
     // SOURCE: ROM_REV0_PHY_REGISTER_INITIALIZATION, S31_ESP_PACS_SVD.
     bb.wifi_bb.modify_word_0428_opaque(|w| {
-        w.set_bits_8_13_opaque(Bits::constant::<0x15>());
+        w.set_bits_8_13_opaque(U32::constant::<0x15>());
     });
     // SOURCE: ROM_REV0_PHY_REGISTER_INITIALIZATION, S31_ESP_PACS_SVD.
     bb.wifi_bb.modify_word_0cd0_opaque(|w| {
@@ -406,7 +406,7 @@ pub fn initialize_baseband_tail<P: PhyPlacement>(bb: &mut BasebandRegisters<P>) 
             .set_bit_1_opaque(true)
             .set_bit_2_opaque(true)
             .set_bit_3_opaque(true)
-            .set_bits_16_19_opaque(Bits::constant::<0xf>());
+            .set_bits_16_19_opaque(U32::constant::<0xf>());
     });
 }
 
@@ -431,7 +431,7 @@ pub fn initialize_power_detector_registers<P: PhyPlacement>(bb: &mut BasebandReg
     write_power_detector_reference(bb, POWER_DETECTOR_INITIAL_REFERENCE);
     // SOURCE: ROM_REV0_PHY_POWER_DETECTOR, S31_ESP_PACS_SVD.
     bb.fe.modify_power_detector_control(|w| {
-        w.set_bits_20_22_opaque(Bits::constant::<0x2>());
+        w.set_bits_20_22_opaque(U32::constant::<0x2>());
     });
 }
 
@@ -451,7 +451,7 @@ pub fn configure_power_detector_enabled<P: PhyPlacement>(bb: &mut BasebandRegist
     });
     // SOURCE: ROM_REV0_PHY_POWER_DETECTOR, S31_ESP_PACS_SVD.
     bb.fe.modify_power_detector_sar_control_status(|w| {
-        w.set_bits_12_13_opaque(Bits::constant::<0x3>());
+        w.set_bits_12_13_opaque(U32::constant::<0x3>());
     });
     // SOURCE: ROM_REV0_PHY_POWER_DETECTOR, S31_ESP_PACS_SVD.
     bb.fe.modify_power_detector_sar_control_status(|w| {
@@ -492,7 +492,7 @@ pub fn apply_txdc_power_detector_calibration<P: PhyPlacement>(bb: &mut BasebandR
 pub fn configure_txdc_power_detector_sar<P: PhyPlacement>(bb: &mut BasebandRegisters<P>) {
     // SOURCE: ROM_REV0_PHY_POWER_DETECTOR, S31_ESP_PACS_SVD.
     bb.fe.modify_power_detector_sar_control_status(|w| {
-        w.set_bits_12_13_opaque(Bits::constant::<0x1>());
+        w.set_bits_12_13_opaque(U32::constant::<0x1>());
     });
 }
 
@@ -509,7 +509,7 @@ pub fn restore_txdc_power_detector<P: PhyPlacement>(
     });
     // SOURCE: ROM_REV0_PHY_POWER_DETECTOR, S31_ESP_PACS_SVD.
     bb.fe.modify_power_detector_sar_control_status(|w| {
-        w.set_bits_12_13_opaque(Bits::constant::<0x3>());
+        w.set_bits_12_13_opaque(U32::constant::<0x3>());
     });
 }
 
@@ -534,7 +534,7 @@ pub fn trigger_power_detector_sar<P: PhyPlacement>(bb: &mut BasebandRegisters<P>
 
 /// Read the SVD-described power-detector readiness field.
 pub fn power_detector_ready<P: PhyPlacement>(bb: &BasebandRegisters<P>) -> bool {
-    bb.fe.read_power_detector_sar_control_status().sar_ready() == Bits::constant::<0b111>()
+    bb.fe.read_power_detector_sar_control_status().sar_ready() == U32::constant::<0b111>()
 }
 
 /// Read the SVD-described power-detector SAR sample field.
@@ -610,8 +610,8 @@ fn configure_tone_paths<P: PhyPlacement>(
             selector_high: tone_selector_high(path_0_selector),
             negated_step: path_0_step.wrapping_neg(),
             tone,
-            mismatch_mode: Bits::constant::<0>(),
-            polarity: Bits::constant::<0>(),
+            mismatch_mode: U32::constant::<0>(),
+            polarity: U32::constant::<0>(),
         },
     );
     // SOURCE: BLOB_LIBPHY_PHY_START_TX_TONE_STEP_NEW, ROM_REV0_PHY_START_STOP_TX_TONE, S31_ESP_PACS_SVD.
@@ -657,7 +657,7 @@ pub fn start_calibration_tone<P: PhyPlacement>(
 ) {
     // SOURCE: ROM_REV0_PHY_START_STOP_TX_TONE, S31_ESP_PACS_SVD.
     bb.fe.modify_front_end_and_tone_stop_control(|w| {
-        w.set_bits_0_1_opaque(Bits::constant::<0x0>());
+        w.set_bits_0_1_opaque(U32::constant::<0x0>());
     });
     clear_tx_gain_compensation(bb);
     configure_tone_selectors(bb, selector, 0);
@@ -672,14 +672,14 @@ pub fn stop_calibration_tone<P: PhyPlacement>(
 ) {
     // SOURCE: ROM_REV0_PHY_START_STOP_TX_TONE, S31_ESP_PACS_SVD.
     bb.fe.modify_front_end_and_tone_stop_control(|w| {
-        w.set_bits_0_1_opaque(Bits::constant::<0x0>());
+        w.set_bits_0_1_opaque(U32::constant::<0x0>());
     });
     clear_tx_gain_compensation(bb);
     configure_tone_selectors(bb, selector, 0);
     configure_tone_paths(bb, crate::types::PhyTone::Disarmed, selector, step);
     // SOURCE: BLOB_LIBPHY_PHY_START_TX_TONE_STEP_NEW, ROM_REV0_PHY_START_STOP_TX_TONE, S31_ESP_PACS_SVD.
     bb.fe.modify_front_end_and_tone_stop_control(|w| {
-        w.set_bits_0_1_opaque(Bits::constant::<0x3>());
+        w.set_bits_0_1_opaque(U32::constant::<0x3>());
     });
     restore_tx_gain_compensation(bb);
 }
@@ -692,7 +692,7 @@ pub fn configure_power_control_tone<P: PhyPlacement>(
 ) {
     // SOURCE: ROM_REV0_PHY_START_STOP_TX_TONE, S31_ESP_PACS_SVD.
     bb.fe.modify_front_end_and_tone_stop_control(|w| {
-        w.set_bits_0_1_opaque(Bits::constant::<0x0>());
+        w.set_bits_0_1_opaque(U32::constant::<0x0>());
     });
     // SOURCE: ROM_REV0_PHY_START_STOP_TX_TONE, S31_ESP_PACS_SVD.
     bb.fe.modify_dac_scale_control(|w| {
@@ -731,7 +731,7 @@ pub fn disarm_power_control_tone<P: PhyPlacement>(
 pub fn release_power_control_tone<P: PhyPlacement>(bb: &mut BasebandRegisters<P>) {
     // SOURCE: ROM_REV0_PHY_START_STOP_TX_TONE, S31_ESP_PACS_SVD.
     bb.fe.modify_front_end_and_tone_stop_control(|w| {
-        w.set_bits_0_1_opaque(Bits::constant::<0x3>());
+        w.set_bits_0_1_opaque(U32::constant::<0x3>());
     });
     restore_tx_gain_compensation(bb);
     // SOURCE: ROM_REV0_PHY_START_STOP_TX_TONE, S31_ESP_PACS_SVD.
@@ -761,10 +761,10 @@ pub fn configure_txiq_mismatch_power_first<P: PhyPlacement>(
             selector_high: tone_selector_high(selector),
             negated_step: attenuation.wrapping_neg(),
             tone: crate::types::PhyTone::Armed,
-            mismatch_mode: Bits::constant::<5>(),
+            mismatch_mode: U32::constant::<5>(),
             polarity: match polarity {
-                TxIqMismatchPolarity::Inverted => Bits::constant::<4>(),
-                TxIqMismatchPolarity::Normal => Bits::constant::<0>(),
+                TxIqMismatchPolarity::Inverted => U32::constant::<4>(),
+                TxIqMismatchPolarity::Normal => U32::constant::<0>(),
             },
         },
     );
@@ -778,9 +778,9 @@ pub fn configure_txiq_mismatch_power_second<P: PhyPlacement>(
     bb: &mut BasebandRegisters<P>,
     polarity: TxIqMismatchPolarity,
 ) {
-    let second: Bits<4> = match polarity {
-        TxIqMismatchPolarity::Inverted => Bits::constant::<8>(),
-        TxIqMismatchPolarity::Normal => Bits::constant::<1>(),
+    let second: U32<4> = match polarity {
+        TxIqMismatchPolarity::Inverted => U32::constant::<8>(),
+        TxIqMismatchPolarity::Normal => U32::constant::<1>(),
     };
     bb.fe.modify_tone_path_0_control(|w| {
         w.set_txiq_polarity_image(second);
@@ -836,7 +836,7 @@ pub fn stop_calibration_tone_paths<P: PhyPlacement>(bb: &mut BasebandRegisters<P
     });
     // SOURCE: BLOB_LIBPHY_PHY_START_TX_TONE_STEP_NEW, ROM_REV0_PHY_START_STOP_TX_TONE, S31_ESP_PACS_SVD.
     bb.fe.modify_front_end_and_tone_stop_control(|w| {
-        w.set_bits_0_1_opaque(Bits::constant::<0x3>());
+        w.set_bits_0_1_opaque(U32::constant::<0x3>());
     });
 }
 

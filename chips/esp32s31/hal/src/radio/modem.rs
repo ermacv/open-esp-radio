@@ -16,7 +16,7 @@ pub use clock_device::ModemClockDevice;
 pub use ownership::{ForeignWifiMacWords, SharedRadioRegisters};
 pub use syscon::*;
 
-const fn field_byte<const WIDTH: u32>(value: oer_chips_esp32s31_pac::Bits<WIDTH>) -> u8 {
+const fn field_byte<const WIDTH: u32>(value: oer_portable_bounded::bits::U32<WIDTH>) -> u8 {
     const {
         if WIDTH > 8 {
             panic!("build-time check: WIDTH <= 8")

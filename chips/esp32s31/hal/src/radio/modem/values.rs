@@ -5,7 +5,7 @@
 /// Twelve-bit divider accepted by the canonical MODEM_LPCON low-power timer selector.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct ModemLowPowerClockDivider(
-    oer_chips_esp32s31_pac::Bits<
+    oer_portable_bounded::bits::U32<
         { oer_chips_esp32s31_pac::modem_lpcon::lp_timer_conf::CLK_LP_TIMER_DIV_NUM_WIDTH },
     >,
 );
@@ -16,7 +16,7 @@ impl ModemLowPowerClockDivider {
 
     /// Construct a value only when it lies in the reviewed inclusive range.
     pub const fn new(value: u32) -> Option<Self> {
-        match oer_chips_esp32s31_pac::Bits::new(value) {
+        match oer_portable_bounded::bits::U32::new(value) {
             Ok(field) => Some(Self(field)),
             Err(_) => None,
         }
@@ -30,7 +30,7 @@ impl ModemLowPowerClockDivider {
     /// The value's field.
     pub const fn field(
         self,
-    ) -> oer_chips_esp32s31_pac::Bits<
+    ) -> oer_portable_bounded::bits::U32<
         { oer_chips_esp32s31_pac::modem_lpcon::lp_timer_conf::CLK_LP_TIMER_DIV_NUM_WIDTH },
     > {
         self.0
@@ -41,7 +41,7 @@ impl ModemLowPowerClockDivider {
 /// Two-bit coexistence client selector published by complete coex_hw_timer_set.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct CoexTimerClientValue(
-    oer_chips_esp32s31_pac::Bits<
+    oer_portable_bounded::bits::U32<
         { oer_chips_esp32s31_pac::coex::configuration::PARAMETER_1_WIDTH },
     >,
 );
@@ -57,7 +57,7 @@ impl CoexTimerClientValue {
 
     /// Construct a value only when it lies in the reviewed inclusive range.
     pub const fn new(value: u32) -> Option<Self> {
-        match oer_chips_esp32s31_pac::Bits::new(value) {
+        match oer_portable_bounded::bits::U32::new(value) {
             Ok(field) => Some(Self(field)),
             Err(_) => None,
         }
@@ -71,7 +71,7 @@ impl CoexTimerClientValue {
     /// The value's field.
     pub const fn field(
         self,
-    ) -> oer_chips_esp32s31_pac::Bits<
+    ) -> oer_portable_bounded::bits::U32<
         { oer_chips_esp32s31_pac::coex::configuration::PARAMETER_1_WIDTH },
     > {
         self.0
@@ -82,7 +82,7 @@ impl CoexTimerClientValue {
 /// Four-bit coexistence priority value published by complete coex_hw_timer_set.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct CoexTimerPtiValue(
-    oer_chips_esp32s31_pac::Bits<
+    oer_portable_bounded::bits::U32<
         { oer_chips_esp32s31_pac::coex::configuration::PARAMETER_2_WIDTH },
     >,
 );
@@ -92,7 +92,7 @@ impl CoexTimerPtiValue {
 
     /// Construct a value only when it lies in the reviewed inclusive range.
     pub const fn new(value: u32) -> Option<Self> {
-        match oer_chips_esp32s31_pac::Bits::new(value) {
+        match oer_portable_bounded::bits::U32::new(value) {
             Ok(field) => Some(Self(field)),
             Err(_) => None,
         }
@@ -106,7 +106,7 @@ impl CoexTimerPtiValue {
     /// The value's field.
     pub const fn field(
         self,
-    ) -> oer_chips_esp32s31_pac::Bits<
+    ) -> oer_portable_bounded::bits::U32<
         { oer_chips_esp32s31_pac::coex::configuration::PARAMETER_2_WIDTH },
     > {
         self.0
@@ -117,7 +117,7 @@ impl CoexTimerPtiValue {
 /// Six-bit transmit-power table index accepted by complete rev0 ROM phy_force_pwr_index.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct PhyForcedPowerIndex(
-    oer_chips_esp32s31_pac::Bits<
+    oer_portable_bounded::bits::U32<
         { oer_chips_esp32s31_pac::fe::table_memory_index_source::FORCED_POWER_INDEX_WIDTH },
     >,
 );
@@ -128,7 +128,7 @@ impl PhyForcedPowerIndex {
 
     /// Construct a value only when it lies in the reviewed inclusive range.
     pub const fn new(value: u32) -> Option<Self> {
-        match oer_chips_esp32s31_pac::Bits::new(value) {
+        match oer_portable_bounded::bits::U32::new(value) {
             Ok(field) => Some(Self(field)),
             Err(_) => None,
         }
@@ -142,7 +142,7 @@ impl PhyForcedPowerIndex {
     /// The value's field.
     pub const fn field(
         self,
-    ) -> oer_chips_esp32s31_pac::Bits<
+    ) -> oer_portable_bounded::bits::U32<
         { oer_chips_esp32s31_pac::fe::table_memory_index_source::FORCED_POWER_INDEX_WIDTH },
     > {
         self.0
@@ -151,22 +151,24 @@ impl PhyForcedPowerIndex {
 
 // The HAL domains fit the generated accessor argument widths without narrowing.
 const _: () = {
-    if !(ModemLowPowerClockDivider::MAX == oer_chips_esp32s31_pac::Bits::<12>::MAX) {
+    if !(ModemLowPowerClockDivider::MAX == oer_portable_bounded::bits::U32::<12>::MAX) {
         panic!(
-            "build-time check: ModemLowPowerClockDivider::MAX == oer_chips_esp32s31_pac::Bits::<12>::MAX"
+            "build-time check: ModemLowPowerClockDivider::MAX == oer_portable_bounded::bits::U32::<12>::MAX"
         )
     };
-    if !(CoexTimerClientValue::MAX == oer_chips_esp32s31_pac::Bits::<2>::MAX) {
+    if !(CoexTimerClientValue::MAX == oer_portable_bounded::bits::U32::<2>::MAX) {
         panic!(
-            "build-time check: CoexTimerClientValue::MAX == oer_chips_esp32s31_pac::Bits::<2>::MAX"
+            "build-time check: CoexTimerClientValue::MAX == oer_portable_bounded::bits::U32::<2>::MAX"
         )
     };
-    if !(CoexTimerPtiValue::MAX == oer_chips_esp32s31_pac::Bits::<4>::MAX) {
-        panic!("build-time check: CoexTimerPtiValue::MAX == oer_chips_esp32s31_pac::Bits::<4>::MAX")
-    };
-    if !(PhyForcedPowerIndex::MAX == oer_chips_esp32s31_pac::Bits::<6>::MAX) {
+    if !(CoexTimerPtiValue::MAX == oer_portable_bounded::bits::U32::<4>::MAX) {
         panic!(
-            "build-time check: PhyForcedPowerIndex::MAX == oer_chips_esp32s31_pac::Bits::<6>::MAX"
+            "build-time check: CoexTimerPtiValue::MAX == oer_portable_bounded::bits::U32::<4>::MAX"
+        )
+    };
+    if !(PhyForcedPowerIndex::MAX == oer_portable_bounded::bits::U32::<6>::MAX) {
+        panic!(
+            "build-time check: PhyForcedPowerIndex::MAX == oer_portable_bounded::bits::U32::<6>::MAX"
         )
     };
 };

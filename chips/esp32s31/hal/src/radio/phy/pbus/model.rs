@@ -9,11 +9,11 @@ use core::cell::Cell;
 use alloc::vec::Vec;
 
 use oer_chips_esp32s31_pac::{
-    Bits,
     fe::{PhyPbus, pbus_command, read_result_0, status_clock_force},
     instances,
     modem_syscon::{ModemSysconRadio, wifi_bb_cfg},
 };
+use oer_portable_bounded::bits::U32;
 use oer_tools_test_journal::{Read, Write};
 
 use crate::radio::phy::registers::journal::HostIdle;
@@ -39,8 +39,8 @@ pub enum PbusScript {
 /// fields and its value.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Published {
-    pub selector: Bits<4>,
-    pub path: Bits<2>,
+    pub selector: U32<4>,
+    pub path: U32<2>,
     pub value: u16,
 }
 
@@ -48,8 +48,8 @@ impl Published {
     /// The test of `value` at `point`, as published.
     pub fn at(point: super::PbusPoint, value: u16) -> Self {
         Self {
-            selector: Bits::from(point.selector),
-            path: Bits::from(point.path),
+            selector: U32::from(point.selector),
+            path: U32::from(point.path),
             value,
         }
     }

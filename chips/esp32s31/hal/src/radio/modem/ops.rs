@@ -1,9 +1,9 @@
 //! Register-local modem operations over the physical generated parts.
 #![forbid(unsafe_code)]
 use super::values::ModemLowPowerClockDivider;
-use oer_chips_esp32s31_pac::Bits;
 use oer_chips_esp32s31_pac::dictionaries::{IcgState, Reset};
 use oer_chips_esp32s31_pac::modem_syscon::dictionaries::ClockGate;
+use oer_portable_bounded::bits::U32;
 use oer_portable_mmio::Placement;
 
 // SOURCE: ESP_RADIO_7F914782_S31_WIFI_CLOCKS, S31_MODEM_SYSCON_STRUCT.
@@ -607,7 +607,7 @@ pub(crate) fn select_modem_32khz_clock_crystal<P: Placement>(
     registers: &mut oer_chips_esp32s31_pac::modem_lpcon::ModemLpconPower<P>,
 ) {
     registers.modify_modem_32k_clk_conf(|w| {
-        w.set_clk_modem_32k_sel(Bits::constant::<0>());
+        w.set_clk_modem_32k_sel(U32::constant::<0>());
     });
 }
 

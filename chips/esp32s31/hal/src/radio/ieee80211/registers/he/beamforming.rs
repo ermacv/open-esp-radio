@@ -1,6 +1,6 @@
 //! Typed HE beamforming report-rate configuration.
 
-use oer_chips_esp32s31_pac::Bits;
+use oer_portable_bounded::bits::U32;
 
 use crate::radio::ieee80211::registers::{MacPlacement, WifiRadioRegisters};
 
@@ -21,9 +21,8 @@ pub enum MacHeBeamformingReportProfileError {
 /// rely on unsigned wrap and field truncation.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct MacHeBeamformingReportProfile {
-    signal_mode:
-        Bits<{ oer_chips_esp32s31_pac::wifi_mac::bf_report_rate::QAM16_SIGNAL_MODE_WIDTH }>,
-    normalized_rate: Bits<{ oer_chips_esp32s31_pac::wifi_mac::bf_report_rate::QAM16_RATE_WIDTH }>,
+    signal_mode: U32<{ oer_chips_esp32s31_pac::wifi_mac::bf_report_rate::QAM16_SIGNAL_MODE_WIDTH }>,
+    normalized_rate: U32<{ oer_chips_esp32s31_pac::wifi_mac::bf_report_rate::QAM16_RATE_WIDTH }>,
     dcm: crate::types::MacHeBeamformingReportDcm,
     extended_range_single_user: crate::types::MacHeBeamformingReportErsu,
 }
@@ -36,7 +35,7 @@ impl MacHeBeamformingReportProfile {
         dcm: crate::types::MacHeBeamformingReportDcm,
         extended_range_single_user: crate::types::MacHeBeamformingReportErsu,
     ) -> Result<Self, MacHeBeamformingReportProfileError> {
-        let Ok(mode) = Bits::new(signal_mode as u32) else {
+        let Ok(mode) = U32::new(signal_mode as u32) else {
             return Err(MacHeBeamformingReportProfileError::SignalMode(signal_mode));
         };
         // Mode zero takes the rate code as it is; the others take the
@@ -51,7 +50,7 @@ impl MacHeBeamformingReportProfile {
             None
         };
         let rate = match normalized {
-            Some(normalized) => match Bits::new(normalized as u32) {
+            Some(normalized) => match U32::new(normalized as u32) {
                 Ok(rate) => Some(rate),
                 Err(_) => None,
             },

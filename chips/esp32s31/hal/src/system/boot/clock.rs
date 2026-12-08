@@ -4,13 +4,13 @@
 mod lp_fast;
 pub use lp_fast::{LpFastClock, LpFastSource};
 
-use oer_chips_esp32s31_pac::Bits;
 use oer_chips_family_boot::{
     Access, Busy,
     clock::{ClockUpdate, CpuClockRegisters, PllPower, PllRegisters},
     flash::FlashClockRegisters,
     psram::MemoryClockRegisters,
 };
+use oer_portable_bounded::bits::U32;
 use oer_portable_mmio::{Fixed, Placement};
 
 use oer_chips_esp32s31_pac::{
@@ -119,7 +119,7 @@ pub struct BusDividers {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct CpllDividers {
     pub feedback: u8,
-    pub reference: Bits<4>,
+    pub reference: U32<4>,
 }
 
 /// The CPU clock's root selection and dividers (`HP_SYS_CLKRST`) and the
@@ -240,7 +240,7 @@ impl<P: Placement, Q: Placement, R: Placement, S: Placement> CpuClockRegisters
 
     fn stage(&mut self, _: Access<'_>, root: CpuRoot, dividers: BusDividers) {
         let clocks = &mut self.hp_sys_clkrst;
-        let zero = Bits::constant::<0>();
+        let zero = U32::constant::<0>();
         clocks.modify_cpu_freq_ctrl0(|w| {
             w.set_reg_cpu_clk_div_num(dividers.cpu)
                 .set_reg_cpu_clk_div_numerator(zero)
@@ -341,10 +341,10 @@ enum PllLane {
 }
 
 impl PllLane {
-    const fn bit(self) -> Bits<4> {
+    const fn bit(self) -> U32<4> {
         match self {
-            Self::Cpll => Bits::constant::<0b0001>(),
-            Self::Mpll => Bits::constant::<0b1000>(),
+            Self::Cpll => U32::constant::<0b0001>(),
+            Self::Mpll => U32::constant::<0b1000>(),
         }
     }
 }
@@ -378,7 +378,7 @@ pub struct FlashClockWord(flash_ctrl0::R);
 
 /// SOURCE: esp-hal 1f646c5 `esp-hal/src/flash/timing.rs:73-90`:
 /// SPLL / 4, the 120 MHz flash tuning clock.
-const FLASH_TUNING_SOURCE: Bits<2> = Bits::constant::<1>();
+const FLASH_TUNING_SOURCE: U32<2> = U32::constant::<1>();
 /// SOURCE: esp-hal 1f646c5 `esp-hal/src/flash/timing.rs:73-90`: divisor minus one.
 const FLASH_TUNING_DIVIDER: u8 = 3;
 
@@ -421,12 +421,12 @@ impl<P: Placement, Q: Placement, R: Placement, S: Placement> FlashClockRegisters
 /// codes.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PsramSupplyLevel {
-    pub dref: Bits<4>,
-    pub mul: Bits<3>,
+    pub dref: U32<4>,
+    pub mul: U32<3>,
 }
 
 /// SOURCE: ESP-IDF 4d80c1b2 `psram_ctrlr_ll.h:414-433`: source 1 is MPLL.
-const PSRAM_MEMORY_PLL_SOURCE: Bits<2> = Bits::constant::<1>();
+const PSRAM_MEMORY_PLL_SOURCE: U32<2> = U32::constant::<1>();
 /// SOURCE: esp-hal 1f646c5 `esp-hal/src/soc/esp32s31/clocks.rs:283-351`.
 const REFERENCE_25M_DIVIDER: u8 = 19;
 /// SOURCE: esp-hal 1f646c5 `esp-hal/src/soc/esp32s31/clocks.rs:283-351`.
@@ -596,7 +596,7 @@ mod frequency_tests {
             }
         }
         let mut pll = pll;
-        pll.reference = Bits::constant::<0>();
+        pll.reference = U32::constant::<0>();
         assert_eq!(
             cpu_rate(CpuRoot::Cpll, 0, false, pll),
             CpuRate::Unsupported(UnsupportedCpuClock::UnknownRate)
@@ -607,7 +607,7 @@ mod frequency_tests {
     fn an_unmeasured_or_invalid_source_cannot_supply_a_delay_rate() {
         let mut pll = super::super::CPLL_320;
         assert_eq!(CpuFrequency::from_dividers(CpuRoot::RcFast, 0, pll), None);
-        pll.reference = Bits::constant::<0>();
+        pll.reference = U32::constant::<0>();
         assert_eq!(CpuFrequency::from_dividers(CpuRoot::Cpll, 0, pll), None);
     }
 }

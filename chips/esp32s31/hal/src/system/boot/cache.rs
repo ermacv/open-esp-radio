@@ -1,6 +1,5 @@
 //! The L1 cache owner: core 0's fetch suspension and the sync engine.
 
-use oer_chips_esp32s31_pac::Bits;
 use oer_chips_family_boot::{
     Access, Busy,
     cache::{
@@ -8,6 +7,7 @@ use oer_chips_family_boot::{
         SecondaryFetchRegisters, SyncCommand,
     },
 };
+use oer_portable_bounded::bits::U32;
 use oer_portable_mmio::{Fixed, Placement};
 
 use oer_chips_esp32s31_pac::{cache::CacheBoot, instances};
@@ -25,10 +25,10 @@ pub enum CacheMap {
 }
 
 impl CacheMap {
-    const fn code(self) -> Bits<6> {
+    const fn code(self) -> U32<6> {
         match self {
-            Self::Data => Bits::constant::<0x10>(),
-            Self::BothInstructionCaches => Bits::constant::<0x03>(),
+            Self::Data => U32::constant::<0x10>(),
+            Self::BothInstructionCaches => U32::constant::<0x03>(),
         }
     }
 }
@@ -242,7 +242,7 @@ impl<P: Placement> CacheSyncRegisters for CacheRegisters<P> {
         range: LineRange,
     ) -> Result<(), CacheFailure> {
         // The 28-bit size field is the one limit, refused before any write.
-        let size = Bits::new(range.size()).map_err(|_| CacheFailure::RangeTooLarge)?;
+        let size = U32::new(range.size()).map_err(|_| CacheFailure::RangeTooLarge)?;
         self.0.modify_sync_map(|w| {
             w.set_sync_map(map.code());
         });

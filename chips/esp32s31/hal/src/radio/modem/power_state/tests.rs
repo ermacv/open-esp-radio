@@ -7,7 +7,7 @@ fn read<P: crate::radio::phy::registers::RadioPlacement>(
     registers: &RadioPhyRegisters<P>,
 ) -> (
     RegModemClkEn,
-    oer_chips_esp32s31_pac::Bits<2>,
+    oer_portable_bounded::bits::U32<2>,
     [IcgStateMap; 10],
 ) {
     let parts = &registers.peripherals;
