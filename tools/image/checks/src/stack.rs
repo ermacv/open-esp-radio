@@ -162,6 +162,10 @@ pub struct Image {
     /// The roots and bounds the contract declares, as the image holds them;
     /// none without a contract.
     pub roots: crate::roots::Checks,
+    /// The calls of the compiler's facts to a callee with no body anywhere
+    /// (no instance read, not in the archives), by kind (`tasks/628`, rule
+    /// 4): counted, no code to read.
+    pub bodiless: BTreeMap<oer_tools_image_stack::taken::BodilessKind, usize>,
     /// What the analysis used of its [`budget`].
     pub resources: Box<oer_tools_analysis_riscv_model::AnalysisResources>,
     /// The family's selectors, which apply even when an image supplies its
@@ -419,6 +423,12 @@ impl Image {
         }
         let (view, sizes) =
             oer_tools_image_stack::classes::view(&facts, &analysis, declared, holders);
+        let mut bodiless = BTreeMap::new();
+        for callee in &taken.bodiless {
+            if taken.prebuilt.missing.contains(&callee.symbol) {
+                *bodiless.entry(callee.kind).or_insert(0) += 1;
+            }
+        }
         resolutions.extend(oer_tools_image_stack::classes::resolutions(
             &view, &sizes, taken,
         ));
@@ -437,6 +447,7 @@ impl Image {
             resolutions: Resolutions::new(),
             contract,
             roots,
+            bodiless,
             resources: Box::new(budget::resources(0, Default::default())),
             observed_functions: Vec::new(),
         };
@@ -547,6 +558,11 @@ pub struct StackAudit {
     pub handoff: Option<handoff::Handoff>,
     /// The declared roots and bounds, as the image holds them.
     pub roots: crate::roots::Checks,
+    /// The calls without a body anywhere, by kind ([`Image::bodiless`]).
+    pub bodiless: BTreeMap<oer_tools_image_stack::taken::BodilessKind, usize>,
+    /// The compiler facts' refusals: the image's, its functions', its
+    /// sites', each with what it names.
+    pub refusals: Vec<String>,
 }
 
 /// One stack's budget and its root's bound.
@@ -669,6 +685,17 @@ impl StackAudit {
         Ok(Self {
             expression_limited_functions: image.analysis.expression_limited_functions(),
             roots: image.roots.clone(),
+            bodiless: image.bodiless.clone(),
+            refusals: image
+                .resolutions
+                .refusals()
+                .map(|refused| {
+                    format!(
+                        "{:#010x} {}: {}",
+                        refused.at, refused.reason, refused.detail
+                    )
+                })
+                .collect(),
             traps: image.traps.clone(),
             coverage,
             stacks: bounds,
@@ -814,6 +841,19 @@ impl StackAudit {
         let _ = writeln!(out, "layout bounds: {}", self.roots.bounds.len());
         for (symbol, address) in &self.roots.bounds {
             let _ = writeln!(out, "  {address:#010x} {symbol}");
+        }
+        let _ = writeln!(
+            out,
+            "calls without a body anywhere (counted, no code): {}",
+            self.bodiless
+                .iter()
+                .map(|(kind, count)| format!("{kind:?} {count}"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
+        let _ = writeln!(out, "compiler facts' refusals: {}", self.refusals.len());
+        for refusal in &self.refusals {
+            let _ = writeln!(out, "  {refusal}");
         }
         let _ = writeln!(
             out,
