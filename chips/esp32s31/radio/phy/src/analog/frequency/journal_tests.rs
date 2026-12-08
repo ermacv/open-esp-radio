@@ -237,18 +237,18 @@ fn corrected(
 #[test]
 fn the_capacitor_correction_writes_each_entry_corrected_within_nine_bits_and_restores_the_channel()
 {
-    // The last read answers its whole result word with bits 31:24 set: they
-    // lie in no field of the record, and the written word is the one of the
-    // record's 24 bits.
+    // The last read answers its whole result word with bits 31:24 and the SDM
+    // byte set: the high byte lies in no field of the record, the SDM byte
+    // is cleared, and the written word is the one of the capacitor's fields.
     for (fill, delta) in [
         (0x0000_0080, 5),
         (0x0000_0180, -2),
         (0x0000_01f0, 40),
-        (0xff00_0080, 5),
+        (0xffaa_0080, 5),
     ] {
         let (outcome, log) = corrected(fill, delta);
         let correction = PhyFrequencyCapCorrection::from_delta(delta);
-        let adjusted = phy_frequency_cap_adjusted_word(read_word(fill & 0x00ff_ffff), correction)
+        let adjusted = phy_frequency_cap_adjusted_word(read_word(fill & 0x0000_ffff), correction)
             .expect("these codes stay within nine bits");
         let mut expected = Vec::new();
         let mut entry = Some(TableEntry::FIRST);

@@ -43,6 +43,7 @@ oer-protocols-ieee80211-contracts-security = { path = "../../../protocols/ieee80
 oer-protocols-radio-regulatory = { path = "../../../protocols/radio/regulatory" }
 
 [dev-dependencies]
+oer-hil-services-radio-pair = { path = "../../services/radio-pair" }
 oer-portable-diagnostics = { path = "../../../portable/diagnostics" }
 
 [build-dependencies]

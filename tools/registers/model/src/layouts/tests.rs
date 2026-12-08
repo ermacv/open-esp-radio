@@ -555,6 +555,7 @@ fn a_cpu_written_byte_layout_renders_a_typed_writer() {
         "pub struct HeadMut<'a> {\nbytes: &'a mut [u8; 8],",
         "pub fn set_flags(&mut self, value: HeadFlags)",
         "impl crate::LayoutWord for HeadFlags {\ntype Word = u32;",
+        "pub struct HeadFlags(pub(crate) u32);",
         "pub const fn with_ready(self, value: bool) -> Self",
         "pub const fn with_state(self, value: u8) -> Option<Self>",
     ] {

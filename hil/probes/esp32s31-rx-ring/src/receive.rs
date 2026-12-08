@@ -564,7 +564,7 @@ impl RingWords<RING, REPORT> for RingState {
                         control.word()
                     }),
                 Some(seat) => controls.get(seat).map_or(NONE, |control| {
-                    crate::pair::seat_word(crate::pair::seat(*control))
+                    crate::seat::seat_word(crate::pair::seat(*control))
                 }),
             },
         }
@@ -600,7 +600,7 @@ pub(crate) fn ring_report(
     };
     let controls = core::array::from_fn(|at| word(at.saturating_add(HEAD)));
     let seats = core::array::from_fn(|at| {
-        crate::pair::seat_of_word(word(at.saturating_add(HEAD).saturating_add(RING)))
+        crate::seat::seat_of_word(word(at.saturating_add(HEAD).saturating_add(RING)))
     });
     (standing, controls, seats)
 }
