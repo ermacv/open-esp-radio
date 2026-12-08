@@ -216,6 +216,22 @@ fn hardware_code_neither_polls_tasks_nor_calls_wakers_and_its_data_is_reported()
         &BTreeSet::from([root]),
     );
     assert!(found.is_empty());
+    // A site that may reach a waker function and another one still calls a
+    // waker.
+    let mut mixed = Resolutions::new();
+    mixed.add(
+        dequeue,
+        oer_tools_image_stack::Fact::Classes,
+        [shared, root],
+    );
+    let found = hardware_code(
+        "waker",
+        &analysis,
+        &reached,
+        &mixed,
+        &BTreeSet::from([shared]),
+    );
+    assert_eq!(found[0].breach, Breach::WakerCall);
 
     // Cached data is reported, never failed.
     stacks.strict_data = vec![CachedData {

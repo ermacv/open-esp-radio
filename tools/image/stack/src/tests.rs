@@ -1924,6 +1924,58 @@ fn a_jump_through_t0_is_a_return_only_by_rule_3() {
     }
 }
 
+/// A function only `jal t0` enters, whose address a relocated word in data
+/// makes: an indirect transfer may enter there, linking no `t0`, so its
+/// jump through `t0` is an indirect jump.
+#[test]
+fn a_jump_through_t0_of_a_function_whose_address_is_made_is_no_return() {
+    let callee = TEXT + 28;
+    let root = || Symbol {
+        name: "root",
+        words: vec![
+            SP_DOWN_16,
+            SAVE_RA,
+            call_t0(TEXT + 8, callee),
+            BRANCH_NEXT,
+            LOAD_RA,
+            SP_UP_16,
+            RET,
+        ],
+        frame: Some(16),
+    };
+    let outlined = || Symbol {
+        name: "outlined",
+        words: vec![0x0006_8793, RETURN_T0], // mv a5, a3
+        frame: None,
+    };
+    let held = built(
+        TEXT,
+        &[root(), outlined()],
+        &Rodata {
+            words: &[callee],
+            relocated: &[0],
+            objects: &[("holder", 0, 4)],
+        },
+    );
+    let analysis = analyze(&held, &[], &[]).unwrap();
+    assert_eq!(
+        analysis.functions[&callee].holes,
+        [(callee + 4, Reason::IndirectJump)]
+    );
+    // The same word without its relocation makes no address.
+    let unheld = built(
+        TEXT,
+        &[root(), outlined()],
+        &Rodata {
+            words: &[callee],
+            relocated: &[],
+            objects: &[("holder", 0, 4)],
+        },
+    );
+    let analysis = analyze(&unheld, &[], &[]).unwrap();
+    assert!(analysis.functions[&callee].holes.is_empty());
+}
+
 #[test]
 fn rule_3_needs_an_entry_and_one_way_out() {
     let t0 = oer_tools_analysis_riscv_decode::Reg::T0.number();
