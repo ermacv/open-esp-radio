@@ -68,5 +68,5 @@ one stride's ticks, so equal parts of the window keep equal samples.
   reports it; observers by reference forward.
 - `tests/codegen.rs`: an owner with points, built without the cfg for
   `riscv32imafc-unknown-none-elf` with the firmware profile's code
-  generation, emits the same assembly as the owner without them; with the
+  generation (`opt-level = "s"`), emits the same assembly as the owner without them; with the
   cfg the points add the clock calls.
