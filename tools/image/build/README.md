@@ -504,12 +504,10 @@ by its package id's name. The fact holds a fact a stage (`stages`: the
 runtime's and the bootstrap's, each its own ELF), which merges that stage's
 units' lists: a symbol read in any unit is a body, generated where any
 unit generates it, and a callee is bodiless only where no unit read it. The bodiless functions are read in
-the toolchain's own archives the sidecars name (`src/prebuilt.rs`): each
-function and the archive's functions its transfers lead to, with its
-indirect sites, its exits, whether it writes `t0`, its transfers and the
-functions whose addresses it makes, and, where it leaves through an
-indirect jump, every transfer into it with the register that transfer
-links in. A symbol no archive defines is listed.
+the toolchain's own archives the sidecars name, with the Rust target's
+set (`target_features::target_set`), by the stack analysis's reader
+(`tools/image/stack/README.md`, "The toolchain's archives"). A symbol no
+archive defines is listed.
 
 Every staged app and HIL image has `large-values.json` and `large-values.txt`
 beside its ELFs; probe reports are in `target/fw/probes/<package>/`. These

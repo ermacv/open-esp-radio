@@ -1,4 +1,50 @@
 use super::*;
+use object::write::{
+    Object as Writer, Relocation as WriteRelocation, StandardSection, Symbol as WriteSymbol,
+    SymbolSection,
+};
+use object::{Architecture, BinaryFormat, Endianness, SymbolFlags, SymbolKind, SymbolScope};
+
+/// A relocatable RV32 object: `outlined` (`mv a7, a5; jr t0`) and `caller`
+/// (`auipc t0; jalr t0, t0` to it under `R_RISCV_CALL_PLT`, then `ret`).
+fn archive() -> Vec<u8> {
+    let mut writer = Writer::new(BinaryFormat::Elf, Architecture::Riscv32, Endianness::Little);
+    let text = writer.section_id(StandardSection::Text);
+    let mut ids = Vec::new();
+    let mut offset = 0u64;
+    for (name, words) in [
+        ("outlined", &[0x0007_8893u32, 0x0002_8067][..]),
+        ("caller", &[0x0000_0297, 0x0002_82e7, 0x0000_8067][..]),
+    ] {
+        let code: Vec<u8> = words.iter().flat_map(|word| word.to_le_bytes()).collect();
+        writer.append_section_data(text, &code, 2);
+        ids.push(writer.add_symbol(WriteSymbol {
+            name: name.as_bytes().to_vec(),
+            value: offset,
+            size: code.len() as u64,
+            kind: SymbolKind::Text,
+            scope: SymbolScope::Linkage,
+            weak: false,
+            section: SymbolSection::Section(text),
+            flags: SymbolFlags::None,
+        }));
+        offset += code.len() as u64;
+    }
+    writer
+        .add_relocation(
+            text,
+            WriteRelocation {
+                offset: 8,
+                symbol: ids[0],
+                addend: 0,
+                flags: object::RelocationFlags::Elf {
+                    r_type: oer_tools_analysis_elf::rv32::R_RISCV_CALL_PLT,
+                },
+            },
+        )
+        .unwrap();
+    writer.write().unwrap()
+}
 
 /// A unit whose sidecar is `facts`.
 fn unit(target: &str, facts: Value) -> Unit {
@@ -64,8 +110,9 @@ fn units() -> Vec<Unit> {
 
 /// The image's facts of `units`.
 fn image_of(units: &[Unit]) -> Value {
-    let archives = [("core".to_owned(), crate::prebuilt::tests::fixture())];
-    serde_json::from_slice(&fact(units, &archives).unwrap()).unwrap()
+    let archives = [("core".to_owned(), archive())];
+    let set = crate::target_features::target_set("riscv32imac-unknown-none-elf").unwrap();
+    serde_json::from_slice(&fact(units, &archives, set).unwrap()).unwrap()
 }
 
 /// The runtime's fact of `units`.

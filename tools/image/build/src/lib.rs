@@ -78,7 +78,6 @@ mod irq_stack;
 mod large_values;
 mod manifest;
 pub mod panic_budget;
-mod prebuilt;
 pub mod probe;
 pub mod sizes;
 pub mod staged;

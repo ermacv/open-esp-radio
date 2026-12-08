@@ -428,6 +428,31 @@ fn realignment(instruction: &Instruction) -> Option<u64> {
         .then(|| alignment - ENTRY_ALIGNMENT)
 }
 
+/// What a `jalr` is by its registers and displacement alone, before any
+/// value is known: the one definition an image's sweep and an archive's
+/// reading ([`crate::archive`]) share.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Jalr {
+    /// It links `ra`, or `t0`, the alternate link register: a call.
+    Call,
+    /// Through `ra` or `t0` at displacement 0, linking nothing: a return.
+    Return,
+    /// Linking nothing through another register, or at a displacement: a
+    /// jump (a tail call, a table's dispatch or an indirect jump).
+    Jump,
+}
+
+/// The [`Jalr`] of `jalr dest, displacement(base)`.
+pub fn jalr(base: Reg, dest: Reg, displacement: i32) -> Jalr {
+    if matches!(dest, Reg::RA | Reg::T0) {
+        Jalr::Call
+    } else if dest == Reg::ZERO && matches!(base, Reg::RA | Reg::T0) && displacement == 0 {
+        Jalr::Return
+    } else {
+        Jalr::Jump
+    }
+}
+
 pub(crate) fn transfers(
     image: &ImageFacts<'_>,
     function: &Function,
@@ -551,7 +576,8 @@ pub(crate) fn transfers(
                 base,
                 dest,
             }) => {
-                let link = matches!(dest, Reg::RA | Reg::T0);
+                let class = jalr(base, dest, displacement.as_i32());
+                let link = class == Jalr::Call;
                 // The link's relocations name a compiler table exactly; a
                 // bounds check or mask only bounds the index.
                 let dispatched = match facts[base.get()] {
@@ -584,9 +610,7 @@ pub(crate) fn transfers(
                         }
                     }
                     // `ret`: a return, not a transfer.
-                    _ if dest == Reg::ZERO
-                        && matches!(base, Reg::RA | Reg::T0)
-                        && displacement.as_i32() == 0 => {}
+                    _ if class == Jalr::Return => {}
                     // A table of exactly known length: each entry is a
                     // call, or a jump out of the function; the sweep
                     // already covers jumps inside it.

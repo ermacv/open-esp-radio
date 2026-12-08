@@ -1,7 +1,7 @@
 //! The image's taken-address fact (`taken.json`), assembled from the taken
 //! sidecars of every unit the image's build compiles for its target
 //! (`tools/image/compiler-facts`), with the functions none of them has a
-//! body for read in the toolchain's archives ([`crate::prebuilt`]).
+//! body for read in the toolchain's archives ([`oer_tools_image_stack::archive`]).
 //!
 //! The fact is a stage's (the runtime's, the bootstrap's: each its own
 //! ELF), and merges that stage's units' lists: a symbol read in any unit is
@@ -12,6 +12,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
+use oer_tools_analysis_riscv_decode::Extensions;
 use serde::Serialize;
 use serde_json::Value;
 
@@ -65,7 +66,7 @@ struct Fact<'a> {
     retypings: Vec<Value>,
     refusals: Vec<Value>,
     errors: Vec<String>,
-    prebuilt: crate::prebuilt::Prebuilt,
+    prebuilt: oer_tools_image_stack::archive::Prebuilt,
 }
 
 fn list<'a>(facts: &'a Value, name: &str) -> impl Iterator<Item = &'a Value> {
@@ -89,7 +90,11 @@ pub(crate) fn sysroot_crates<'a>(
 
 /// The facts of `units`, a stage each, whose sysroot crates' archives are
 /// `archives` (`(crate, bytes)`), as JSON.
-pub(crate) fn fact(units: &[Unit], archives: &[(String, Vec<u8>)]) -> Result<Vec<u8>> {
+pub(crate) fn fact(
+    units: &[Unit],
+    archives: &[(String, Vec<u8>)],
+    extensions: Extensions,
+) -> Result<Vec<u8>> {
     let mut stages: BTreeMap<&str, Vec<&Unit>> = BTreeMap::new();
     for unit in units {
         stages.entry(unit.stage.as_str()).or_default().push(unit);
@@ -99,13 +104,19 @@ pub(crate) fn fact(units: &[Unit], archives: &[(String, Vec<u8>)]) -> Result<Vec
         stages: BTreeMap::new(),
     };
     for (stage, units) in stages {
-        image.stages.insert(stage, stage_fact(units, archives)?);
+        image
+            .stages
+            .insert(stage, stage_fact(units, archives, extensions)?);
     }
     Ok(serde_json::to_vec(&image)?)
 }
 
 /// The fact of one stage's `units`.
-fn stage_fact<'a>(units: Vec<&'a Unit>, archives: &[(String, Vec<u8>)]) -> Result<Fact<'a>> {
+fn stage_fact<'a>(
+    units: Vec<&'a Unit>,
+    archives: &[(String, Vec<u8>)],
+    extensions: Extensions,
+) -> Result<Fact<'a>> {
     let mut instances: BTreeMap<String, bool> = BTreeMap::new();
     let mut bodiless: BTreeMap<String, String> = BTreeMap::new();
     let mut sets: BTreeMap<&str, BTreeMap<String, Value>> = BTreeMap::new();
@@ -139,7 +150,11 @@ fn stage_fact<'a>(units: Vec<&'a Unit>, archives: &[(String, Vec<u8>)]) -> Resul
     }
     // A callee some unit read has a body.
     bodiless.retain(|symbol, _| !instances.contains_key(symbol));
-    let prebuilt = crate::prebuilt::read(archives, &bodiless.keys().cloned().collect())?;
+    let prebuilt = oer_tools_image_stack::archive::read(
+        archives,
+        &bodiless.keys().cloned().collect(),
+        extensions,
+    )?;
     let mut take = |name: &str| -> Vec<Value> {
         sets.remove(name)
             .map(|set| set.into_values().collect())
@@ -170,12 +185,16 @@ fn stage_fact<'a>(units: Vec<&'a Unit>, archives: &[(String, Vec<u8>)]) -> Resul
 /// Write the fact of `units` into `output` as `taken.json`, reading the
 /// archives the units name: a thin line, held by no test (the fact is
 /// tested as data by [`fact`]).
-pub(crate) fn publish(units: &[Unit], output: &Path) -> Result<()> {
+pub(crate) fn publish(units: &[Unit], output: &Path, rust_target: &str) -> Result<()> {
     let mut archives = Vec::new();
     for (name, rlib) in sysroot_crates(units) {
         archives.push((name, std::fs::read(&rlib)?));
     }
-    std::fs::write(output.join("taken.json"), fact(units, &archives)?)?;
+    let extensions = crate::target_features::target_set(rust_target)?;
+    std::fs::write(
+        output.join("taken.json"),
+        fact(units, &archives, extensions)?,
+    )?;
     Ok(())
 }
 

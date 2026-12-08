@@ -88,6 +88,7 @@
     reason = "host tool: the ban covers the code an image reaches"
 )]
 
+pub mod archive;
 mod cha;
 mod contexts;
 mod dwarf;

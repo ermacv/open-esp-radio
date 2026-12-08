@@ -36,6 +36,30 @@ broadened scope does not itself establish a Waker method; the existing
 scope/load checks still have to identify the slot. Prebuilt compiler-runtime
 code retains its separate [coverage boundary](../../../docs/unsafe.md).
 
+## The toolchain's archives
+
+`archive::read` reads the functions an image's code reaches without a body
+of ours in the toolchain's own archives (the prebuilt `core` and
+`compiler_builtins`), by their symbols, with the set the Rust target's
+letters name. It classes a `jalr` by the one definition the sweep uses,
+`sweep::jalr`:
+- a call links `ra` or `t0`, the alternate link register;
+- a return goes through `ra` or `t0` at displacement 0 and links nothing;
+- anything else is a jump.
+
+A call or tail call whose `auipc` a relocation names is a transfer. Any
+other call or jump is an indirect site: a table's dispatch too, since no
+structural check reads an archive's tables. For each function the reading
+reaches, through the transfers of what it reads, it records:
+- its indirect sites;
+- its exits (a return with its register, an indirect jump, a tail
+  transfer);
+- whether it writes `t0`;
+- the offsets the decoder cannot read, from which the function is unread;
+- its transfers, and the functions whose addresses it makes;
+- where it returns through `t0`, every transfer into it in the archives,
+  with the register that transfer links in.
+
 ## Analysis facts
 
 `taken_addresses`, task-spawn ownership and the shared callback audit

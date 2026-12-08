@@ -184,7 +184,7 @@ pub(crate) fn build<H: Hold>(
             .warnings
             .push(format!("large-values report: {error}")),
     }
-    match values.publish_taken(&output) {
+    match values.publish_taken(&output, &profile.facts.rust_target) {
         Ok(()) => bundle.reports.push("taken.json".into()),
         Err(error) => bundle.warnings.push(format!("taken report: {error}")),
     }
