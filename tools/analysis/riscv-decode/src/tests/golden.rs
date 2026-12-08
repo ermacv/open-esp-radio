@@ -459,25 +459,25 @@ fn the_encoding_spaces_decode_as_they_did() {
 
 const HALVES_HELD: Digest = Digest {
     text: 0x6194_3d18_e96a_fe9d,
-    structure: 0xf42b_2e49_d979_560f,
+    structure: 0x54fc_ef35_e982_70ad,
 };
 const SHORT_HELD: Digest = Digest {
     text: 0xc8fc_6446_6a20_8287,
-    structure: 0x3ce8_371f_2b8d_8c93,
+    structure: 0xce58_15e1_76bd_cb11,
 };
 /// In the order of [`MAJORS`].
 const MAJORS_HELD: [Digest; 10] = [
     Digest {
         text: 0xe216_3ea8_66de_8b9b,
-        structure: 0x0a38_2e0a_1a19_8f7e,
+        structure: 0x40ee_b696_4c2a_b476,
     },
     Digest {
         text: 0x6b12_5c99_ec6c_96a3,
-        structure: 0x7ffa_bd53_1af2_47ab,
+        structure: 0x18b8_2e47_ba1a_e405,
     },
     Digest {
         text: 0x1916_86ae_781c_1cc2,
-        structure: 0x3217_8842_a0bd_4f92,
+        structure: 0xd851_cc93_b734_e412,
     },
     Digest {
         text: 0x1f1f_5a84_c386_e8b3,

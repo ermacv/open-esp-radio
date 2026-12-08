@@ -2,9 +2,9 @@
 
 `oer-tools-analysis-riscv-decode` turns instruction bytes into a typed instruction and its
 length (2 or 4 bytes), and prints it as assembler text. It has no I/O and no
-ELF knowledge and builds for the host and `no_std`; its only dependency is the
-pinned rv-asm 0.2.1, which is itself `no_std` and dependency-free. Blobray's
-RV32 backend decodes through it.
+ELF knowledge and builds for the host and `no_std`; it decodes every form
+itself (its dependencies are the workspace's bounded index and ISA
+constants). Blobray's RV32 backend decodes through it.
 
 `decode(bytes, extensions)` returns a `Decoded`, the instruction and its
 `Length`, or an `Undecoded` that says why not: no bytes (`Empty`), fewer
@@ -18,8 +18,7 @@ integer file and `FReg` in the float file, each an
 `oer_portable_bounded::Index<32>` made only from the encoding: a five-bit
 field is the residue of the shifted word by 32, a compressed form's
 three-bit field names `x8`..`x15` (or `f8`..`f15`), a Zcmp saved-register
-field `s0`..`s7`, and rv-asm's register, the one boundary to that crate,
-enters in the `base` module. `Reg::SP`, `Reg::RA`, `Reg::A0`, `Reg::A1` and
+field `s0`..`s7`. `Reg::SP`, `Reg::RA`, `Reg::A0`, `Reg::A1` and
 `constant::<N>()` are checked by the build; `get()` indexes a table of 32.
 `Extensions::ALL` is
 `rv32imafc_zicsr_zifencei_zba_zbb_zbs_zcb_zcmp` without Zcmt; `Extensions::RV32IMAC` is the
@@ -36,24 +35,24 @@ compressed. The extensions an encoding needs are named where it is matched,
 never derived from the decoded value: a 16-bit `andi` is C's `c.andi` or
 Zcb's `c.zext.b`.
 
-rv-asm decodes RV32I with M, A and C; its one type also admits the RV64
-forms. The `base` module translates its RV32 forms once into the crate's own
-`Base`, `Multiply` and `Atomic`, with the crate's own fields (`fields`:
-`Imm`, RV32's 32-bit value, `Fence`, `FenceSet`, `AmoOp` and
-`AmoOrdering`), and back to rv-asm's type for the text. The
-crate corrects rv-asm's unsigned C.ANDI immediate to the ISA's signed
-six-bit value and rejects the reserved C.ADDI16SP with a zero immediate,
-which rv-asm decodes, as the
+An extension being decoded here is a module with its forms, its encodings
+and their sources, its text and its effects: `base` (RV32I's `Base`, with
+`Fence` and `FenceSet`), `multiply` (M's `Multiply`), `atomic` (A's
+`Atomic`, `AmoOp`, `AmoOrdering`) and `compressed` (C, whose forms expand
+into `Base`: C.ANDI's immediate is signed and C.ADDI16SP, C.ADDI4SPN and
+C.LUI with a zero immediate are reserved, as the
 [C extension](https://docs.riscv.org/reference/isa/v20260120/unpriv/c-st-ext.html)
-defines them. The `extensions` module decodes the forms rv-asm lacks: the
+defines them). `fields` holds what they share: `Imm`, RV32's 32-bit value,
+and the reading of an immediate's scattered bits. The `extensions` module
+decodes: the
 Zba, Zbb and Zbs integer forms (`Integer<AddressOp>`, `Integer<BasicOp>`,
 `Integer<SingleBitOp>`), the Zcb loads, stores and arithmetic, the Zcmp
 `cm.push`, `cm.pop`, `cm.popret`, `cm.popretz`, `cm.mvsa01` and `cm.mva01s`
 (`Stack`), and the
 [Zicsr](https://docs.riscv.org/reference/isa/unpriv/zicsr.html) `csrrw`,
 `csrrs`, `csrrc` and their immediate forms (`Csr`; `mret` and `wfi` stay
-undecoded). It classifies the Zcmp and Zcb encoding spaces before rv-asm,
-which would read the Zcmp space as the D-extension C.FSDSP. `c.sext.b`,
+undecoded). It classifies the Zcmp and Zcb encoding spaces before C, whose
+map has the D-extension C.FSDSP in the Zcmp space. `c.sext.b`,
 `c.zext.h` and `c.sext.h` also need Zbb, and `c.mul` M. Zcmt table jumps
 need the `jvt` CSR and stay undecoded.
 
@@ -73,9 +72,10 @@ with its list and frame, or none. `Csr::writes_csr()` says whether a CSR
 access writes its CSR.
 
 The text of a 16-bit form is the operation it encodes, one rule for C and
-Zcb: rv-asm's for base forms, which prints compressed forms expanded and uses
-its aliases (`li`, `mv`, `ret`, `j`, `nop`), and the assembler's for the
-other forms. It is versioned with the crate, not a parsing interface:
+Zcb: for base forms the crate's own spelling, which prints compressed forms
+expanded and uses the aliases `li`, `mv`, `ret`, `j`, `nop`, `fence.tso` and
+`pause`, as rv-asm 0.2.1 spells them, and the assembler's for the other
+forms. It is versioned with the crate, not a parsing interface:
 consumers read the typed instruction.
 
 The `llvm_reference` test checks the accepted encoding space against the
@@ -92,3 +92,9 @@ is reserved.
 ```console
 cargo test -p oer-tools-analysis-riscv-decode
 ```
+
+The `rv_asm_oracle` test compares the decoding of the base, M, A and C forms
+with rv-asm 0.2.1, a dev-dependency kept for it alone, field by field: every
+16-bit half, and every major opcode, `funct3`, `funct7` and `rs2` with
+sampled `rd` and `rs1`. It holds what the text does not print (a fence's
+`fm`, an AMO's ordering bits).

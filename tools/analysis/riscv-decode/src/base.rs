@@ -1,315 +1,568 @@
-//! The RV32I base, the M extension and the A extension, each its own type.
+//! The RV32I base: its forms, their 32-bit encodings, their text and what
+//! they read, write and do to memory. C's forms expand into these
+//! ([`crate::compressed`]).
 //!
-//! rv-asm 0.2.1 decodes all three into one `Inst`, which also admits the
-//! RV64 forms. Here its RV32 forms are translated once into three types,
-//! with the same variant and field names and this crate's fields
-//! ([`crate::fields`]), so that a reader's `match` names the extension it
-//! handles. The translation back gives rv-asm's assembler text unchanged.
-//! The translation leaves when this crate decodes the forms itself.
-use crate::Extensions;
-use crate::Reg;
+//! SOURCE: The RISC-V Instruction Set Manual, Volume I: Unprivileged ISA,
+//! "RV32I Base Integer Instruction Set" (its instruction formats and the
+//! table of RV32I opcodes) and "Memory Ordering Instructions" (`fence`).
 use crate::effects::{Access, AccessKind, Extend, LoadWidth, Memory, Registers, Width};
-use crate::fields::{AmoOp, AmoOrdering, Fence, FenceSet, Imm};
+use crate::field;
+use crate::fields::{Imm, bits, signed};
 use crate::float::Register;
-use rv_asm::Inst;
+use crate::{Reg, register_name};
+use core::fmt;
 
-/// An immediate shift's amount: 0 to 31, as RV32 shifts. An `Imm` also
-/// holds RV64's 32 to 63; such a form is RV64's and is no `Base`.
+/// An immediate shift's amount: 0 to 31, as RV32 shifts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct ShiftAmount(u8);
 
 impl ShiftAmount {
-    /// The amount `amount` is, if RV32 shifts by it.
-    const fn of(amount: u64) -> Option<Self> {
-        let [low, _, _, _, _, _, _, _] = amount.to_le_bytes();
-        if amount < 32 { Some(Self(low)) } else { None }
-    }
-
     /// An amount of 0 to 31; none for a larger one.
     pub const fn new(amount: u32) -> Option<Self> {
-        Self::of(amount as u64)
+        let [low, _, _, _] = amount.to_le_bytes();
+        if amount < 32 { Some(Self(low)) } else { None }
     }
 
     /// The amount.
     pub const fn get(self) -> u32 {
         u32::from_le_bytes([self.0, 0, 0, 0])
     }
-}
 
-/// A field of an rv-asm form and of this crate's: the same value, or for a
-/// register this crate's type made from rv-asm's.
-trait Field: Sized {
-    type Asm;
-    fn from_asm(asm: Self::Asm) -> Self;
-    fn to_asm(self) -> Self::Asm;
-}
-
-/// rv-asm's register, `Reg(pub u8)`, which its decoder makes from a
-/// five-bit field: this module is the one boundary to it, and the field's
-/// value is the residue of its number by 32.
-impl Field for Reg {
-    type Asm = rv_asm::Reg;
-    fn from_asm(asm: rv_asm::Reg) -> Self {
-        Reg::field::<0>(u32::from(asm.0))
-    }
-    fn to_asm(self) -> rv_asm::Reg {
-        rv_asm::Reg(self.number())
+    /// The five-bit amount of `word` at bit 20.
+    const fn of(word: u32) -> Self {
+        Self(field::<20, 5>(word))
     }
 }
 
-/// rv-asm's immediate holds RV64's 64 bits; an RV32 form's is its low 32.
-impl Field for Imm {
-    type Asm = rv_asm::Imm;
-    fn from_asm(asm: rv_asm::Imm) -> Self {
-        Imm::new_u32(asm.as_u32())
-    }
-    fn to_asm(self) -> rv_asm::Imm {
-        rv_asm::Imm::new_u32(self.as_u32())
-    }
+/// A `fence`'s fields.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Fence {
+    /// The fence mode: `0b0000` a normal fence, `0b1000` with `rw,rw` a
+    /// `fence.tso`.
+    pub fm: u8,
+    /// The predecessor set.
+    pub pred: FenceSet,
+    /// The successor set.
+    pub succ: FenceSet,
+    /// The `rd` field, reserved: zero in every standard fence.
+    pub dest: Reg,
+    /// The `rs1` field, reserved: zero in every standard fence.
+    pub src: Reg,
 }
 
-impl Field for FenceSet {
-    type Asm = rv_asm::FenceSet;
-    fn from_asm(asm: rv_asm::FenceSet) -> Self {
-        let rv_asm::FenceSet {
-            device_input,
-            device_output,
-            memory_read,
-            memory_write,
-        } = asm;
+/// A fence's set: device input and output, memory reads and writes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct FenceSet {
+    pub device_input: bool,
+    pub device_output: bool,
+    pub memory_read: bool,
+    pub memory_write: bool,
+}
+
+impl FenceSet {
+    /// The set of the four bits of `word` from bit `AT` up: I, O, R, W
+    /// from the highest.
+    fn of<const AT: u32>(word: u32) -> Self {
+        let set = field::<AT, 4>(word);
         Self {
-            device_input,
-            device_output,
-            memory_read,
-            memory_write,
+            device_input: set & 0b1000 != 0,
+            device_output: set & 0b0100 != 0,
+            memory_read: set & 0b0010 != 0,
+            memory_write: set & 0b0001 != 0,
         }
     }
-    fn to_asm(self) -> rv_asm::FenceSet {
-        let Self {
-            device_input,
-            device_output,
-            memory_read,
-            memory_write,
-        } = self;
-        rv_asm::FenceSet {
-            device_input,
-            device_output,
-            memory_read,
-            memory_write,
-        }
+
+    /// Reads and writes memory, whatever its device bits.
+    const fn reads_and_writes_memory(self) -> bool {
+        self.memory_read && self.memory_write
     }
 }
 
-impl Field for Fence {
-    type Asm = rv_asm::Fence;
-    fn from_asm(asm: rv_asm::Fence) -> Self {
-        Self {
-            fm: asm.fm,
-            pred: Field::from_asm(asm.pred),
-            succ: Field::from_asm(asm.succ),
-            dest: Field::from_asm(asm.dest),
-            src: Field::from_asm(asm.src),
-        }
+impl Fence {
+    /// `fence.tso`: mode `0b1000`, and both sets order memory reads and
+    /// writes.
+    const fn is_tso(self) -> bool {
+        self.fm == 0b1000
+            && self.pred.reads_and_writes_memory()
+            && self.succ.reads_and_writes_memory()
     }
-    fn to_asm(self) -> rv_asm::Fence {
-        rv_asm::Fence {
-            fm: self.fm,
-            pred: self.pred.to_asm(),
-            succ: self.succ.to_asm(),
-            dest: self.dest.to_asm(),
-            src: self.src.to_asm(),
-        }
-    }
-}
 
-impl Field for AmoOrdering {
-    type Asm = rv_asm::AmoOrdering;
-    fn from_asm(asm: rv_asm::AmoOrdering) -> Self {
-        match asm {
-            rv_asm::AmoOrdering::Relaxed => Self::Relaxed,
-            rv_asm::AmoOrdering::Acquire => Self::Acquire,
-            rv_asm::AmoOrdering::Release => Self::Release,
-            rv_asm::AmoOrdering::SeqCst => Self::SeqCst,
-        }
-    }
-    fn to_asm(self) -> rv_asm::AmoOrdering {
-        match self {
-            Self::Relaxed => rv_asm::AmoOrdering::Relaxed,
-            Self::Acquire => rv_asm::AmoOrdering::Acquire,
-            Self::Release => rv_asm::AmoOrdering::Release,
-            Self::SeqCst => rv_asm::AmoOrdering::SeqCst,
-        }
-    }
-}
-
-impl Field for AmoOp {
-    type Asm = rv_asm::AmoOp;
-    fn from_asm(asm: rv_asm::AmoOp) -> Self {
-        match asm {
-            rv_asm::AmoOp::Swap => Self::Swap,
-            rv_asm::AmoOp::Add => Self::Add,
-            rv_asm::AmoOp::Xor => Self::Xor,
-            rv_asm::AmoOp::And => Self::And,
-            rv_asm::AmoOp::Or => Self::Or,
-            rv_asm::AmoOp::Min => Self::Min,
-            rv_asm::AmoOp::Max => Self::Max,
-            rv_asm::AmoOp::Minu => Self::Minu,
-            rv_asm::AmoOp::Maxu => Self::Maxu,
-        }
-    }
-    fn to_asm(self) -> rv_asm::AmoOp {
-        match self {
-            Self::Swap => rv_asm::AmoOp::Swap,
-            Self::Add => rv_asm::AmoOp::Add,
-            Self::Xor => rv_asm::AmoOp::Xor,
-            Self::And => rv_asm::AmoOp::And,
-            Self::Or => rv_asm::AmoOp::Or,
-            Self::Min => rv_asm::AmoOp::Min,
-            Self::Max => rv_asm::AmoOp::Max,
-            Self::Minu => rv_asm::AmoOp::Minu,
-            Self::Maxu => rv_asm::AmoOp::Maxu,
-        }
-    }
-}
-
-/// One type of rv-asm forms: each variant with its fields, translated into
-/// and out of `Inst` by name.
-macro_rules! forms {
-    (
-        $(#[$meta:meta])*
-        $name:ident {
-            $($variant:ident { $($field:ident: $type:ty),* $(,)? }),* $(,)?
-        }
-        $(shifts { $($shift:ident),* $(,)? })?
-        $(units { $($unit:ident),* $(,)? })?
-    ) => {
-        $(#[$meta])*
-        #[derive(Clone, Copy, PartialEq, Eq, Hash)]
-        pub enum $name {
-            $($variant { $($field: $type),* },)*
-            $($($shift { shamt: ShiftAmount, dest: Reg, src1: Reg },)*)?
-            $($($unit,)*)?
-        }
-
-        impl $name {
-            /// The form `inst` is, if it is one of this type's.
-            fn of(inst: Inst) -> Option<Self> {
-                match inst {
-                    $(Inst::$variant { $($field),* } => Some(Self::$variant {
-                        $($field: <$type as Field>::from_asm($field)),*
-                    }),)*
-                    $($(Inst::$shift { imm, dest, src1 } => Some(Self::$shift {
-                        shamt: ShiftAmount::of(imm.as_u64())?,
-                        dest: Field::from_asm(dest),
-                        src1: Field::from_asm(src1),
-                    }),)*)?
-                    $($(Inst::$unit => Some(Self::$unit),)*)?
-                    _ => None,
+    /// Zihintpause's `pause`: `fence w,0` with its reserved fields zero.
+    fn is_pause(self) -> bool {
+        let none = FenceSet {
+            device_input: false,
+            device_output: false,
+            memory_read: false,
+            memory_write: false,
+        };
+        self.fm == 0
+            && self.pred
+                == FenceSet {
+                    memory_write: true,
+                    ..none
                 }
-            }
+            && self.succ == none
+            && self.dest == Reg::ZERO
+            && self.src == Reg::ZERO
+    }
+}
 
-            /// rv-asm's form of the instruction, for its assembler text.
-            pub(crate) fn inst(self) -> Inst {
-                match self {
-                    $(Self::$variant { $($field),* } => Inst::$variant {
-                        $($field: Field::to_asm($field)),*
-                    },)*
-                    $($(Self::$shift { shamt, dest, src1 } => Inst::$shift {
-                        imm: rv_asm::Imm::new_u32(shamt.get()),
-                        dest: Field::to_asm(dest),
-                        src1: Field::to_asm(src1),
-                    },)*)?
-                    $($(Self::$unit => Inst::$unit,)*)?
-                }
+/// An RV32I base instruction.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Base {
+    Lui {
+        uimm: Imm,
+        dest: Reg,
+    },
+    Auipc {
+        uimm: Imm,
+        dest: Reg,
+    },
+    Jal {
+        offset: Imm,
+        dest: Reg,
+    },
+    Jalr {
+        offset: Imm,
+        base: Reg,
+        dest: Reg,
+    },
+    Beq {
+        offset: Imm,
+        src1: Reg,
+        src2: Reg,
+    },
+    Bne {
+        offset: Imm,
+        src1: Reg,
+        src2: Reg,
+    },
+    Blt {
+        offset: Imm,
+        src1: Reg,
+        src2: Reg,
+    },
+    Bge {
+        offset: Imm,
+        src1: Reg,
+        src2: Reg,
+    },
+    Bltu {
+        offset: Imm,
+        src1: Reg,
+        src2: Reg,
+    },
+    Bgeu {
+        offset: Imm,
+        src1: Reg,
+        src2: Reg,
+    },
+    Lb {
+        offset: Imm,
+        dest: Reg,
+        base: Reg,
+    },
+    Lbu {
+        offset: Imm,
+        dest: Reg,
+        base: Reg,
+    },
+    Lh {
+        offset: Imm,
+        dest: Reg,
+        base: Reg,
+    },
+    Lhu {
+        offset: Imm,
+        dest: Reg,
+        base: Reg,
+    },
+    Lw {
+        offset: Imm,
+        dest: Reg,
+        base: Reg,
+    },
+    Sb {
+        offset: Imm,
+        src: Reg,
+        base: Reg,
+    },
+    Sh {
+        offset: Imm,
+        src: Reg,
+        base: Reg,
+    },
+    Sw {
+        offset: Imm,
+        src: Reg,
+        base: Reg,
+    },
+    Addi {
+        imm: Imm,
+        dest: Reg,
+        src1: Reg,
+    },
+    Slti {
+        imm: Imm,
+        dest: Reg,
+        src1: Reg,
+    },
+    Sltiu {
+        imm: Imm,
+        dest: Reg,
+        src1: Reg,
+    },
+    Xori {
+        imm: Imm,
+        dest: Reg,
+        src1: Reg,
+    },
+    Ori {
+        imm: Imm,
+        dest: Reg,
+        src1: Reg,
+    },
+    Andi {
+        imm: Imm,
+        dest: Reg,
+        src1: Reg,
+    },
+    Add {
+        dest: Reg,
+        src1: Reg,
+        src2: Reg,
+    },
+    Sub {
+        dest: Reg,
+        src1: Reg,
+        src2: Reg,
+    },
+    Sll {
+        dest: Reg,
+        src1: Reg,
+        src2: Reg,
+    },
+    Slt {
+        dest: Reg,
+        src1: Reg,
+        src2: Reg,
+    },
+    Sltu {
+        dest: Reg,
+        src1: Reg,
+        src2: Reg,
+    },
+    Xor {
+        dest: Reg,
+        src1: Reg,
+        src2: Reg,
+    },
+    Srl {
+        dest: Reg,
+        src1: Reg,
+        src2: Reg,
+    },
+    Sra {
+        dest: Reg,
+        src1: Reg,
+        src2: Reg,
+    },
+    Or {
+        dest: Reg,
+        src1: Reg,
+        src2: Reg,
+    },
+    And {
+        dest: Reg,
+        src1: Reg,
+        src2: Reg,
+    },
+    Fence {
+        fence: Fence,
+    },
+    Slli {
+        shamt: ShiftAmount,
+        dest: Reg,
+        src1: Reg,
+    },
+    Srli {
+        shamt: ShiftAmount,
+        dest: Reg,
+        src1: Reg,
+    },
+    Srai {
+        shamt: ShiftAmount,
+        dest: Reg,
+        src1: Reg,
+    },
+    Ecall,
+    Ebreak,
+}
+
+/// The I-type immediate: bits 31:20, signed.
+const fn imm_i(word: u32) -> Imm {
+    signed::<12>(bits::<20, 12, 0>(word))
+}
+
+/// The S-type immediate: bits 31:25 and 11:7, signed.
+const fn imm_s(word: u32) -> Imm {
+    signed::<12>(bits::<25, 7, 5>(word) | bits::<7, 5, 0>(word))
+}
+
+/// The B-type offset: bits 31, 7, 30:25 and 11:8 as 12, 11, 10:5 and 4:1,
+/// signed.
+const fn imm_b(word: u32) -> Imm {
+    signed::<13>(
+        bits::<31, 1, 12>(word)
+            | bits::<7, 1, 11>(word)
+            | bits::<25, 6, 5>(word)
+            | bits::<8, 4, 1>(word),
+    )
+}
+
+/// The U-type immediate: bits 31:12 in place.
+const fn imm_u(word: u32) -> Imm {
+    Imm::new_u32(bits::<12, 20, 12>(word))
+}
+
+/// The J-type offset: bits 31, 30:21, 20 and 19:12 as 20, 10:1, 11 and
+/// 19:12, signed.
+const fn imm_j(word: u32) -> Imm {
+    signed::<21>(
+        bits::<31, 1, 20>(word)
+            | bits::<21, 10, 1>(word)
+            | bits::<20, 1, 11>(word)
+            | bits::<12, 8, 12>(word),
+    )
+}
+
+/// The base instruction a 32-bit `word` encodes, if it is one.
+pub(crate) fn word(word: u32) -> Option<Base> {
+    let dest = Reg::field::<7>(word);
+    let src1 = Reg::field::<15>(word);
+    let src2 = Reg::field::<20>(word);
+    let funct3 = field::<12, 3>(word);
+    let funct7 = field::<25, 7>(word);
+    let base = src1;
+    let form = match field::<0, 7>(word) {
+        0b011_0111 => Base::Lui {
+            uimm: imm_u(word),
+            dest,
+        },
+        0b001_0111 => Base::Auipc {
+            uimm: imm_u(word),
+            dest,
+        },
+        0b110_1111 => Base::Jal {
+            offset: imm_j(word),
+            dest,
+        },
+        0b110_0111 if funct3 == 0 => Base::Jalr {
+            offset: imm_i(word),
+            base,
+            dest,
+        },
+        0b110_0011 => {
+            let offset = imm_b(word);
+            match funct3 {
+                0b000 => Base::Beq { offset, src1, src2 },
+                0b001 => Base::Bne { offset, src1, src2 },
+                0b100 => Base::Blt { offset, src1, src2 },
+                0b101 => Base::Bge { offset, src1, src2 },
+                0b110 => Base::Bltu { offset, src1, src2 },
+                0b111 => Base::Bgeu { offset, src1, src2 },
+                _ => return None,
             }
         }
-
-        /// rv-asm's own form, whose fields have no `Debug` of their own.
-        impl core::fmt::Debug for $name {
-            fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-                core::fmt::Debug::fmt(&self.inst(), f)
+        0b000_0011 => {
+            let offset = imm_i(word);
+            match funct3 {
+                0b000 => Base::Lb { offset, dest, base },
+                0b001 => Base::Lh { offset, dest, base },
+                0b010 => Base::Lw { offset, dest, base },
+                0b100 => Base::Lbu { offset, dest, base },
+                0b101 => Base::Lhu { offset, dest, base },
+                _ => return None,
             }
         }
+        0b010_0011 => {
+            let (offset, src) = (imm_s(word), src2);
+            match funct3 {
+                0b000 => Base::Sb { offset, src, base },
+                0b001 => Base::Sh { offset, src, base },
+                0b010 => Base::Sw { offset, src, base },
+                _ => return None,
+            }
+        }
+        0b001_0011 => {
+            let imm = imm_i(word);
+            let shamt = ShiftAmount::of(word);
+            match (funct3, funct7) {
+                (0b000, _) => Base::Addi { imm, dest, src1 },
+                (0b010, _) => Base::Slti { imm, dest, src1 },
+                (0b011, _) => Base::Sltiu { imm, dest, src1 },
+                (0b100, _) => Base::Xori { imm, dest, src1 },
+                (0b110, _) => Base::Ori { imm, dest, src1 },
+                (0b111, _) => Base::Andi { imm, dest, src1 },
+                (0b001, 0b000_0000) => Base::Slli { shamt, dest, src1 },
+                (0b101, 0b000_0000) => Base::Srli { shamt, dest, src1 },
+                (0b101, 0b010_0000) => Base::Srai { shamt, dest, src1 },
+                _ => return None,
+            }
+        }
+        0b011_0011 => match (funct3, funct7) {
+            (0b000, 0b000_0000) => Base::Add { dest, src1, src2 },
+            (0b000, 0b010_0000) => Base::Sub { dest, src1, src2 },
+            (0b001, 0b000_0000) => Base::Sll { dest, src1, src2 },
+            (0b010, 0b000_0000) => Base::Slt { dest, src1, src2 },
+            (0b011, 0b000_0000) => Base::Sltu { dest, src1, src2 },
+            (0b100, 0b000_0000) => Base::Xor { dest, src1, src2 },
+            (0b101, 0b000_0000) => Base::Srl { dest, src1, src2 },
+            (0b101, 0b010_0000) => Base::Sra { dest, src1, src2 },
+            (0b110, 0b000_0000) => Base::Or { dest, src1, src2 },
+            (0b111, 0b000_0000) => Base::And { dest, src1, src2 },
+            _ => return None,
+        },
+        // `fence` takes any value of its reserved fields (`fm`, `rd`,
+        // `rs1`), as the ISA has implementations ignore them.
+        0b000_1111 if funct3 == 0 => Base::Fence {
+            fence: Fence {
+                fm: field::<28, 4>(word),
+                pred: FenceSet::of::<24>(word),
+                succ: FenceSet::of::<20>(word),
+                dest,
+                src: src1,
+            },
+        },
+        // ECALL and EBREAK: SYSTEM with funct3, rd and rs1 zero.
+        0b111_0011 if funct3 == 0 && dest == Reg::ZERO && src1 == Reg::ZERO => {
+            match bits::<20, 12, 0>(word) {
+                0 => Base::Ecall,
+                1 => Base::Ebreak,
+                _ => return None,
+            }
+        }
+        _ => return None,
     };
+    Some(form)
 }
 
-forms! {
-    /// An RV32I base instruction.
-    Base {
-        Lui { uimm: Imm, dest: Reg },
-        Auipc { uimm: Imm, dest: Reg },
-        Jal { offset: Imm, dest: Reg },
-        Jalr { offset: Imm, base: Reg, dest: Reg },
-        Beq { offset: Imm, src1: Reg, src2: Reg },
-        Bne { offset: Imm, src1: Reg, src2: Reg },
-        Blt { offset: Imm, src1: Reg, src2: Reg },
-        Bge { offset: Imm, src1: Reg, src2: Reg },
-        Bltu { offset: Imm, src1: Reg, src2: Reg },
-        Bgeu { offset: Imm, src1: Reg, src2: Reg },
-        Lb { offset: Imm, dest: Reg, base: Reg },
-        Lbu { offset: Imm, dest: Reg, base: Reg },
-        Lh { offset: Imm, dest: Reg, base: Reg },
-        Lhu { offset: Imm, dest: Reg, base: Reg },
-        Lw { offset: Imm, dest: Reg, base: Reg },
-        Sb { offset: Imm, src: Reg, base: Reg },
-        Sh { offset: Imm, src: Reg, base: Reg },
-        Sw { offset: Imm, src: Reg, base: Reg },
-        Addi { imm: Imm, dest: Reg, src1: Reg },
-        Slti { imm: Imm, dest: Reg, src1: Reg },
-        Sltiu { imm: Imm, dest: Reg, src1: Reg },
-        Xori { imm: Imm, dest: Reg, src1: Reg },
-        Ori { imm: Imm, dest: Reg, src1: Reg },
-        Andi { imm: Imm, dest: Reg, src1: Reg },
-        Add { dest: Reg, src1: Reg, src2: Reg },
-        Sub { dest: Reg, src1: Reg, src2: Reg },
-        Sll { dest: Reg, src1: Reg, src2: Reg },
-        Slt { dest: Reg, src1: Reg, src2: Reg },
-        Sltu { dest: Reg, src1: Reg, src2: Reg },
-        Xor { dest: Reg, src1: Reg, src2: Reg },
-        Srl { dest: Reg, src1: Reg, src2: Reg },
-        Sra { dest: Reg, src1: Reg, src2: Reg },
-        Or { dest: Reg, src1: Reg, src2: Reg },
-        And { dest: Reg, src1: Reg, src2: Reg },
-        Fence { fence: Fence },
-    }
-    shifts { Slli, Srli, Srai }
-    units { Ecall, Ebreak }
-}
-
-forms! {
-    /// An M-extension instruction: integer multiplication and division.
-    Multiply {
-        Mul { dest: Reg, src1: Reg, src2: Reg },
-        Mulh { dest: Reg, src1: Reg, src2: Reg },
-        Mulhsu { dest: Reg, src1: Reg, src2: Reg },
-        Mulhu { dest: Reg, src1: Reg, src2: Reg },
-        Div { dest: Reg, src1: Reg, src2: Reg },
-        Divu { dest: Reg, src1: Reg, src2: Reg },
-        Rem { dest: Reg, src1: Reg, src2: Reg },
-        Remu { dest: Reg, src1: Reg, src2: Reg },
+impl fmt::Display for FenceSet {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let bits = [
+            (self.device_input, "i"),
+            (self.device_output, "o"),
+            (self.memory_read, "r"),
+            (self.memory_write, "w"),
+        ];
+        let mut any = false;
+        for (set, letter) in bits {
+            if set {
+                any = true;
+                f.write_str(letter)?;
+            }
+        }
+        if any { Ok(()) } else { f.write_str("0") }
     }
 }
 
-forms! {
-    /// An A-extension instruction: a reserved load, a conditional store or
-    /// an atomic memory operation, each on a word.
-    Atomic {
-        LrW { order: AmoOrdering, dest: Reg, addr: Reg },
-        ScW { order: AmoOrdering, dest: Reg, addr: Reg, src: Reg },
-        AmoW { order: AmoOrdering, op: AmoOp, dest: Reg, addr: Reg, src: Reg },
+/// The text: the assembler's mnemonic and operands, with the aliases `j`,
+/// `ret`, `nop`, `li`, `mv`, `fence.tso` and `pause`, immediates in
+/// decimal and an upper immediate as its 20 bits.
+impl fmt::Display for Base {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let r = register_name;
+        let branch = |f: &mut fmt::Formatter<'_>, mnemonic, offset: Imm, src1, src2| {
+            write!(
+                f,
+                "{mnemonic} {}, {}, {}",
+                r(src1),
+                r(src2),
+                offset.as_i32()
+            )
+        };
+        let memory = |f: &mut fmt::Formatter<'_>, mnemonic, register, offset: Imm, base| {
+            write!(
+                f,
+                "{mnemonic} {}, {}({})",
+                r(register),
+                offset.as_i32(),
+                r(base)
+            )
+        };
+        let immediate = |f: &mut fmt::Formatter<'_>, mnemonic, dest, src1, imm: i32| {
+            write!(f, "{mnemonic} {}, {}, {imm}", r(dest), r(src1))
+        };
+        let shift = |f: &mut fmt::Formatter<'_>, mnemonic, dest, src1, shamt: ShiftAmount| {
+            write!(f, "{mnemonic} {}, {}, {}", r(dest), r(src1), shamt.get())
+        };
+        let register = |f: &mut fmt::Formatter<'_>, mnemonic, dest, src1, src2| {
+            write!(f, "{mnemonic} {}, {}, {}", r(dest), r(src1), r(src2))
+        };
+        match *self {
+            Self::Lui { uimm, dest } => write!(f, "lui {}, {}", r(dest), uimm.as_u32() >> 12),
+            Self::Auipc { uimm, dest } => write!(f, "auipc {}, {}", r(dest), uimm.as_u32() >> 12),
+            Self::Jal { offset, dest } if dest == Reg::ZERO => write!(f, "j {}", offset.as_i32()),
+            Self::Jal { offset, dest } => write!(f, "jal {}, {}", r(dest), offset.as_i32()),
+            Self::Jalr { offset, base, dest }
+                if dest == Reg::ZERO && offset == Imm::ZERO && base == Reg::RA =>
+            {
+                f.write_str("ret")
+            }
+            Self::Jalr { offset, base, dest } => {
+                write!(f, "jalr {}, {}({})", r(dest), offset.as_i32(), r(base))
+            }
+            Self::Beq { offset, src1, src2 } => branch(f, "beq", offset, src1, src2),
+            Self::Bne { offset, src1, src2 } => branch(f, "bne", offset, src1, src2),
+            Self::Blt { offset, src1, src2 } => branch(f, "blt", offset, src1, src2),
+            Self::Bge { offset, src1, src2 } => branch(f, "bge", offset, src1, src2),
+            Self::Bltu { offset, src1, src2 } => branch(f, "bltu", offset, src1, src2),
+            Self::Bgeu { offset, src1, src2 } => branch(f, "bgeu", offset, src1, src2),
+            Self::Lb { offset, dest, base } => memory(f, "lb", dest, offset, base),
+            Self::Lbu { offset, dest, base } => memory(f, "lbu", dest, offset, base),
+            Self::Lh { offset, dest, base } => memory(f, "lh", dest, offset, base),
+            Self::Lhu { offset, dest, base } => memory(f, "lhu", dest, offset, base),
+            Self::Lw { offset, dest, base } => memory(f, "lw", dest, offset, base),
+            Self::Sb { offset, src, base } => memory(f, "sb", src, offset, base),
+            Self::Sh { offset, src, base } => memory(f, "sh", src, offset, base),
+            Self::Sw { offset, src, base } => memory(f, "sw", src, offset, base),
+            Self::Addi { imm, dest, src1 }
+                if dest == Reg::ZERO && src1 == Reg::ZERO && imm == Imm::ZERO =>
+            {
+                f.write_str("nop")
+            }
+            Self::Addi { imm, dest, src1 } if src1 == Reg::ZERO => {
+                write!(f, "li {}, {}", r(dest), imm.as_i32())
+            }
+            Self::Addi { imm, dest, src1 } if imm == Imm::ZERO => {
+                write!(f, "mv {}, {}", r(dest), r(src1))
+            }
+            Self::Addi { imm, dest, src1 } => immediate(f, "addi", dest, src1, imm.as_i32()),
+            Self::Slti { imm, dest, src1 } => immediate(f, "slti", dest, src1, imm.as_i32()),
+            Self::Sltiu { imm, dest, src1 } => immediate(f, "sltiu", dest, src1, imm.as_i32()),
+            Self::Xori { imm, dest, src1 } => immediate(f, "xori", dest, src1, imm.as_i32()),
+            Self::Ori { imm, dest, src1 } => immediate(f, "ori", dest, src1, imm.as_i32()),
+            Self::Andi { imm, dest, src1 } => immediate(f, "andi", dest, src1, imm.as_i32()),
+            Self::Slli { shamt, dest, src1 } => shift(f, "slli", dest, src1, shamt),
+            Self::Srli { shamt, dest, src1 } => shift(f, "srli", dest, src1, shamt),
+            Self::Srai { shamt, dest, src1 } => shift(f, "srai", dest, src1, shamt),
+            Self::Add { dest, src1, src2 } => register(f, "add", dest, src1, src2),
+            Self::Sub { dest, src1, src2 } => register(f, "sub", dest, src1, src2),
+            Self::Sll { dest, src1, src2 } => register(f, "sll", dest, src1, src2),
+            Self::Slt { dest, src1, src2 } => register(f, "slt", dest, src1, src2),
+            Self::Sltu { dest, src1, src2 } => register(f, "sltu", dest, src1, src2),
+            Self::Xor { dest, src1, src2 } => register(f, "xor", dest, src1, src2),
+            Self::Srl { dest, src1, src2 } => register(f, "srl", dest, src1, src2),
+            Self::Sra { dest, src1, src2 } => register(f, "sra", dest, src1, src2),
+            Self::Or { dest, src1, src2 } => register(f, "or", dest, src1, src2),
+            Self::And { dest, src1, src2 } => register(f, "and", dest, src1, src2),
+            Self::Fence { fence } if fence.is_tso() => f.write_str("fence.tso"),
+            Self::Fence { fence } if fence.is_pause() => f.write_str("pause"),
+            Self::Fence { fence } => write!(f, "fence {},{}", fence.pred, fence.succ),
+            Self::Ecall => f.write_str("ecall"),
+            Self::Ebreak => f.write_str("ebreak"),
+        }
     }
-}
-
-/// The instruction an RV32 form of rv-asm is, with the extension its
-/// encoding needs beside the base: none for an RV64 form.
-pub(crate) fn of(inst: Inst) -> Option<(crate::Instruction, Extensions)> {
-    if let Some(base) = Base::of(inst) {
-        return Some((crate::Instruction::I(base), Extensions::NONE));
-    }
-    if let Some(multiply) = Multiply::of(inst) {
-        return Some((crate::Instruction::M(multiply), Extensions::M));
-    }
-    Atomic::of(inst).map(|atomic| (crate::Instruction::A(atomic), Extensions::A))
 }
 
 impl Base {
@@ -427,62 +680,5 @@ impl Base {
             | Self::Ecall
             | Self::Ebreak => Memory::None,
         }
-    }
-}
-
-impl Multiply {
-    /// The registers the instruction writes: its destination.
-    pub const fn writes(self) -> Registers {
-        match self {
-            Self::Mul { dest, .. }
-            | Self::Mulh { dest, .. }
-            | Self::Mulhsu { dest, .. }
-            | Self::Mulhu { dest, .. }
-            | Self::Div { dest, .. }
-            | Self::Divu { dest, .. }
-            | Self::Rem { dest, .. }
-            | Self::Remu { dest, .. } => Registers::integer(dest),
-        }
-    }
-}
-
-impl Atomic {
-    /// The registers the instruction writes: its destination.
-    pub const fn writes(self) -> Registers {
-        match self {
-            Self::LrW { dest, .. } | Self::ScW { dest, .. } | Self::AmoW { dest, .. } => {
-                Registers::integer(dest)
-            }
-        }
-    }
-
-    /// The instruction's memory access, at the address `addr` holds.
-    pub fn memory(self) -> Memory {
-        let (addr, kind) = match self {
-            Self::LrW { dest, addr, .. } => (addr, AccessKind::LoadReserved { into: dest }),
-            Self::ScW {
-                dest, addr, src, ..
-            } => (
-                addr,
-                AccessKind::StoreConditional {
-                    from: src,
-                    result: dest,
-                },
-            ),
-            Self::AmoW {
-                dest, addr, src, ..
-            } => (
-                addr,
-                AccessKind::Atomic {
-                    from: src,
-                    into: dest,
-                },
-            ),
-        };
-        Memory::Access(Access {
-            base: addr,
-            displacement: 0,
-            kind,
-        })
     }
 }

@@ -1,6 +1,6 @@
-//! The fields of the forms beside the registers: an immediate, a fence's
-//! sets, an atomic memory operation and its ordering. Each is RV32's: an
-//! immediate is the 32-bit value the instruction uses.
+//! What the extensions share beside the registers: an immediate, and the
+//! reading of an immediate's bits from an encoding. An immediate is RV32's:
+//! the 32-bit value the instruction uses.
 
 /// An immediate of an instruction: the value it uses, sign-extended where
 /// the instruction sign-extends it and shifted where it is an upper
@@ -33,59 +33,25 @@ impl Imm {
     }
 }
 
-/// A `fence`'s fields (RISC-V Unprivileged ISA, "Memory Ordering
-/// Instructions").
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct Fence {
-    /// The fence mode: `0b0000` a normal fence, `0b1000` with `rw,rw` a
-    /// `fence.tso`.
-    pub fm: u8,
-    /// The predecessor set.
-    pub pred: FenceSet,
-    /// The successor set.
-    pub succ: FenceSet,
-    /// The `rd` field, reserved: zero in every standard fence.
-    pub dest: crate::Reg,
-    /// The `rs1` field, reserved: zero in every standard fence.
-    pub src: crate::Reg,
+/// The `WIDTH` bits of `word` from bit `AT` up, one to 32 of them, placed
+/// at bit `TO`: an immediate's piece as the encoding scatters it.
+pub(crate) const fn bits<const AT: u32, const WIDTH: u32, const TO: u32>(word: u32) -> u32 {
+    let mask = const {
+        if WIDTH == 0 || WIDTH > u32::BITS || AT > u32::BITS - WIDTH || TO > u32::BITS - WIDTH {
+            panic!("an immediate's piece is one to 32 bits inside its word");
+        }
+        u32::MAX >> (u32::BITS - WIDTH)
+    };
+    ((word >> AT) & mask) << TO
 }
 
-/// A fence's set: device input and output, memory reads and writes.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct FenceSet {
-    pub device_input: bool,
-    pub device_output: bool,
-    pub memory_read: bool,
-    pub memory_write: bool,
-}
-
-/// An atomic memory operation's ordering: its `aq` and `rl` bits.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum AmoOrdering {
-    /// Neither bit.
-    Relaxed,
-    /// `aq`.
-    Acquire,
-    /// `rl`.
-    Release,
-    /// `aq` and `rl`.
-    SeqCst,
-}
-
-/// An atomic memory operation of the A extension (Zaamo).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum AmoOp {
-    Swap,
-    Add,
-    Xor,
-    And,
-    Or,
-    /// Signed minimum.
-    Min,
-    /// Signed maximum.
-    Max,
-    /// Unsigned minimum.
-    Minu,
-    /// Unsigned maximum.
-    Maxu,
+/// `value`'s low `BITS` bits, sign-extended from the highest of them.
+pub(crate) const fn signed<const BITS: u32>(value: u32) -> Imm {
+    let spare = const {
+        if BITS == 0 || BITS > u32::BITS {
+            panic!("a signed immediate is one to 32 bits");
+        }
+        u32::BITS - BITS
+    };
+    Imm::new_i32((value << spare).cast_signed() >> spare)
 }
