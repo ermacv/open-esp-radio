@@ -2020,3 +2020,42 @@ fn an_engines_window_is_refused_exactly_at_its_bounds() {
     assert_eq!(engine_refusal(64, 33, 32), Some(capability));
     assert_eq!(engine_refusal(64, 32, 32), None);
 }
+
+/// With every client held, one pass of an access point's `fill` blocks
+/// each of the sixteen queues that hold an MSDU, once, and ends: nothing
+/// goes and no queue is ready after it. The pass ends within its budget's
+/// takes and a block a queue, whatever the queues' masks say.
+#[test]
+fn an_access_points_fill_with_every_queue_blocked_ends_with_each_queue_blocked() {
+    running::<AccessPointModel<2>, _>(|run| {
+        let mut engine = ApEngine::<'_, 2, 16>::new(4, POLICY);
+        let mut around = access_point(run, &mut engine);
+        for peer in [0, 1] {
+            let mut flowing = ap_flowing(&mut engine);
+            let PeerPlace::Linked(mut linked) = flowing.peer(Peer::new(peer).unwrap()) else {
+                panic!("the client is linked");
+            };
+            let _ = linked.hold(&mut around.turn());
+        }
+        let mut tag = 0;
+        for client in [CLIENT_A, CLIENT_B] {
+            for tid in WmmUserPriority::ALL {
+                tag += 1;
+                around.net.offer(tag, tid, client);
+            }
+        }
+        let _ = engine.offered(&mut around.turn());
+        assert_eq!(engine.queued(), 16, "nothing goes");
+        // Every queue ready again, then one pass.
+        engine.queues.unblock();
+        let mut taken = 0;
+        let moved = engine.fill(Seal(()), &mut around.turn(), &mut taken);
+        assert_eq!((moved, taken), (0, 0), "nothing goes");
+        for peer in [0, 1] {
+            for tid in WmmUserPriority::ALL {
+                let queue = QueueId::new(Peer::new(peer).unwrap(), tid);
+                assert!(!engine.queues.ready(queue), "{peer} {tid:?} is blocked");
+            }
+        }
+    });
+}

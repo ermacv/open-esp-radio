@@ -1258,11 +1258,23 @@ impl<
         }
     }
 
-    /// `peer`'s linked entry, while the data flows.
+    /// `peer`'s linked entry. Its callers are the views of a linked peer
+    /// (`LinkedPeer`, `DrainingTid`, `NamedTid`), made only by
+    /// `FlowingData::peer` on flowing data with that entry linked, and
+    /// holding the engine by `&mut`: neither the data nor the entry
+    /// changes while one lives, so the data is not asked again.
+    ///
+    /// The entry's `Option` stays: the entry is a sum the engine holds, and
+    /// the view reaches it through the whole engine, whose methods (the
+    /// receive round, the intake) take it by `&mut self`. Narrowing it in
+    /// the type needs the view to hold the linked entry beside the rest of
+    /// the engine, a split of the engine's place the methods do not admit.
+    /// A free entry here is a contract between this module's views and
+    /// its table, not a refusal: its callers do nothing.
     fn linked_mut(&mut self, peer: Peer<PEERS>) -> Option<&mut Linked<EntryOf<'id, P, F, T>>> {
-        match (&self.data, peer.slot(&mut self.entries)) {
-            (Data::Flowing(_), Entry::Linked(linked)) => Some(linked),
-            _ => None,
+        match peer.slot(&mut self.entries) {
+            Entry::Linked(linked) => Some(linked),
+            Entry::Free => None,
         }
     }
 
@@ -3595,7 +3607,12 @@ where
     ) -> u8 {
         let mut moved: u8 = 0;
         let budget = self.budget;
-        while *taken < budget {
+        // Longest run: `budget` takes and `QueueId::<PEERS>::COUNT` blocks.
+        // Each turn takes an MSDU, counted against the budget, or blocks a
+        // queue, counted here, so the loop ends within `budget + PEERS × 8`
+        // turns whatever the queues' masks say; `select`'s order is kept.
+        let mut blocks: usize = 0;
+        while *taken < budget && blocks < QueueId::<PEERS>::COUNT {
             let Self {
                 data,
                 entries,
@@ -3630,11 +3647,13 @@ where
             ) else {
                 // This queue waits for its hardware queue, or for its link.
                 queues.block(queue);
+                blocks = blocks.saturating_add(1);
                 continue;
             };
             if linked.carrying != Carrying::Carrying || linked.hold.tid() == Some(tid) {
                 // Its link carries nothing of it now.
                 queues.block(queue);
+                blocks = blocks.saturating_add(1);
                 continue;
             }
             let Some(msdu) = queues.pop(queue) else {
