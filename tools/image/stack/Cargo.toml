@@ -19,6 +19,8 @@ oer-tools-analysis-riscv-model = { path = "../../analysis/riscv-model" }
 oer-tools-analysis-riscv-program = { path = "../../analysis/riscv-program" }
 oer-portable-riscv = { path = "../../../portable/riscv" }
 serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+oer-tools-image-taken = { path = "../taken" }
 toml = { workspace = true }
 
 [dev-dependencies]

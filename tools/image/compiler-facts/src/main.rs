@@ -53,19 +53,34 @@ fn main() -> ExitCode {
             .output
             .is_some()
             .then(|| report::collect(generated.instances, &configuration, generated.source_span));
-        collected = Some((report, taken::Taken::collect(generated)));
+        collected = report;
+        // The taken facts are written when the analysis is done, before
+        // code generation, for every crate alike: a crate that links reads
+        // them in its own link, by the list written beside its output.
+        // A link's list is written after its own crate's sidecar, in the
+        // same session, or not at all: an earlier list is removed first.
+        let taken = taken::Collection::collect(generated);
+        if let Some(output) = &configuration.binary
+            && let Err(error) = taken::remove_link(output)
+        {
+            eprintln!("warning: taken link list: {error}");
+        }
+        match taken::write(taken, generated.crate_hash.clone(), &configuration) {
+            Err(error) => eprintln!("warning: taken report: {error}"),
+            Ok(()) => {
+                if let Some(output) = &configuration.binary
+                    && let Err(error) = taken::write_link(generated, output, &configuration)
+                {
+                    eprintln!("warning: taken link list: {error}");
+                }
+            }
+        }
     });
     if status == ExitCode::SUCCESS
-        && let Some((report, taken)) = collected
+        && let Some(mut report) = collected
+        && let Err(error) = report.write(&configuration)
     {
-        if let Some(mut report) = report
-            && let Err(error) = report.write(&configuration)
-        {
-            eprintln!("warning: large-values report: {error}");
-        }
-        if let Err(error) = taken::write(&taken, &configuration) {
-            eprintln!("warning: taken report: {error}");
-        }
+        eprintln!("warning: large-values report: {error}");
     }
     status
 }

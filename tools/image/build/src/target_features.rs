@@ -14,25 +14,6 @@ use crate::Result;
 /// alignment of code): a call within reach becomes `jal` or `c.jal`.
 pub const RELAX: &str = "relax";
 
-/// What code built for the bare-metal RV32 `rust_target` may hold, by the
-/// letters of its name (`riscv32imafc` holds `rv32imafc`), as the decoder
-/// decodes them: the set of the toolchain's prebuilt archives.
-pub fn target_set(rust_target: &str) -> Result<oer_tools_analysis_riscv_decode::Extensions> {
-    let letters = rust_target
-        .strip_prefix("riscv32")
-        .and_then(|rest| rest.strip_suffix("-unknown-none-elf"))
-        .ok_or_else(|| format!("`{rust_target}` is no bare-metal RV32 target"))?;
-    let isa = format!("rv32{letters}");
-    match oer_tools_analysis_riscv_decode::FileSet::read(Some(&isa))
-        .map_err(|error| format!("the letters of `{rust_target}`: {error:?}"))?
-    {
-        oer_tools_analysis_riscv_decode::FileSet::Declared(declared) => Ok(declared.set),
-        oer_tools_analysis_riscv_decode::FileSet::Undeclared => {
-            Err(format!("`{rust_target}` declares no set").into())
-        }
-    }
-}
-
 /// The names the harts hold beyond the Rust target.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct TargetFeatures(Names);
@@ -81,29 +62,6 @@ impl TargetFeatures {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn the_targets_set_is_its_letters_alone() {
-        use oer_tools_analysis_riscv_decode::Extensions;
-        let set = target_set("riscv32imafc-unknown-none-elf").unwrap();
-        for held in [Extensions::M, Extensions::A, Extensions::F, Extensions::C] {
-            assert!(set.contains(held));
-        }
-        for beyond in [Extensions::ZCB, Extensions::ZCMP, Extensions::ZBA] {
-            assert!(!set.contains(beyond));
-        }
-        assert!(
-            target_set("riscv32imac-unknown-none-elf")
-                .unwrap()
-                .contains(Extensions::C)
-        );
-        assert!(
-            !target_set("riscv32imac-unknown-none-elf")
-                .unwrap()
-                .contains(Extensions::F)
-        );
-        assert!(target_set("thumbv7em-none-eabi").is_err());
-    }
 
     #[test]
     fn the_s31_set_is_every_name_beyond_imafc_zcmt_included() {

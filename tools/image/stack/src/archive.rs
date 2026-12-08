@@ -31,7 +31,7 @@ use oer_tools_analysis_elf::{Elf, SymbolKind, Target, objects, rv32};
 use oer_tools_analysis_riscv_decode::{
     Base, Extensions, Instruction, Reg, Register, Stack, decode,
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::sweep::{Jalr, jalr};
 
@@ -39,7 +39,7 @@ pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + S
 
 /// An indirect jump or call: its offset in the function, its text, the
 /// register it jumps through and the one it links in.
-#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
 pub struct Site {
     pub offset: u64,
     pub text: String,
@@ -48,7 +48,7 @@ pub struct Site {
 }
 
 /// A way out of a function.
-#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 pub enum Exit {
     /// Through `ra`, or `t0` (rule 3 decides whether that is a return).
@@ -61,14 +61,14 @@ pub enum Exit {
 
 /// A transfer into a function: the function it leaves and the register it
 /// links in.
-#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
 pub struct Entry {
     pub caller: String,
     pub link: u8,
 }
 
 /// One function read in an archive.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct Read {
     pub symbol: String,
     pub archive: String,
@@ -86,7 +86,7 @@ pub struct Read {
 }
 
 /// The reading of the archives.
-#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct Prebuilt {
     pub read: Vec<Read>,
     /// Symbols asked for that no archive defines as a function.

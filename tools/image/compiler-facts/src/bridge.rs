@@ -20,7 +20,7 @@ use rustc_public::{
     ty::{FnDef, RigidTy, Span, Ty, TyKind},
 };
 
-use crate::taken::Class;
+use oer_tools_image_taken::Class;
 
 /// A function pointer type, which [`Classes::pointer`] classes.
 #[derive(Clone, Copy, Debug)]
@@ -45,7 +45,25 @@ pub struct Generated<'a> {
     /// The crates the session loads from the toolchain's sysroot (the
     /// prebuilt `core` and `compiler_builtins`), each with its rlib.
     pub sysroot_crates: &'a [(String, std::path::PathBuf)],
+    /// The crate's own hash (its SVH), which every crate that loads it
+    /// records; `None` for a crate without metadata (a binary), which no
+    /// crate loads and the compiler does not hash.
+    pub crate_hash: Option<String>,
+    /// Every crate the session loads with an archive (a proc macro, a host
+    /// library, has none), with its hash and its archive: what a link of
+    /// this crate holds.
+    pub linked: &'a [Linked],
     pub classes: &'a dyn Classes,
+}
+
+/// A crate a link holds, as the compiler loaded it.
+pub struct Linked {
+    pub name: String,
+    pub hash: String,
+    pub rlib: std::path::PathBuf,
+    /// The archive is the toolchain's (the prebuilt `core`,
+    /// `compiler_builtins`): it has no sidecar.
+    pub sysroot: bool,
 }
 
 /// The class of an indirect call or of a target, by the compiler's types.
@@ -129,6 +147,7 @@ impl<F: FnMut(&Generated<'_>)> Callbacks for Reporter<F> {
             // The prebuilt crates the link takes, by their archives.
             let sysroot = tcx.sess.opts.sysroot.path();
             let mut sysroot_crates = Vec::new();
+            let mut linked = Vec::new();
             for &crate_number in tcx.crates(()) {
                 let source = tcx.used_crate_source(crate_number);
                 // A library's session loads the metadata alone; the archive
@@ -140,15 +159,28 @@ impl<F: FnMut(&Generated<'_>)> Callbacks for Reporter<F> {
                         .map(|rmeta| rmeta.with_extension("rlib"))
                         .filter(|rlib| rlib.is_file())
                 });
-                if let Some(rlib) = rlib
-                    && rlib.starts_with(sysroot)
-                {
-                    sysroot_crates.push((tcx.crate_name(crate_number).to_string(), rlib));
+                let Some(rlib) = rlib else {
+                    continue;
+                };
+                let name = tcx.crate_name(crate_number).to_string();
+                let in_sysroot = rlib.starts_with(sysroot);
+                if in_sysroot {
+                    sysroot_crates.push((name.clone(), rlib.clone()));
                 }
+                linked.push(Linked {
+                    name,
+                    hash: tcx.crate_hash(crate_number).to_string(),
+                    rlib,
+                    sysroot: in_sysroot,
+                });
             }
             (self.0)(&Generated {
                 instances: &instances,
                 sysroot_crates: &sysroot_crates,
+                crate_hash: tcx
+                    .needs_hir_hash()
+                    .then(|| tcx.crate_hash(rustc_span::def_id::LOCAL_CRATE).to_string()),
+                linked: &linked,
                 statics: &statics,
                 source_span: &source_span,
                 classes: &Compiler(tcx),

@@ -50,7 +50,7 @@ impl Configuration {
         Some(Self {
             limit: std::env::var("OER_LARGE_VALUES_LIMIT").ok()?.parse().ok()?,
             output,
-            taken: super::with_suffix(&stem, ".taken.json"),
+            taken: oer_tools_image_taken::sidecar_path(&stem),
             manifest,
             metadata_hash: super::codegen_argument(arguments, "metadata").unwrap_or_default(),
             driver_id: std::env::var("OER_LARGE_VALUES_DRIVER_ID").ok()?,

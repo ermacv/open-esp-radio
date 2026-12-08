@@ -16,7 +16,6 @@ use crate::{Result, build_log::BuildLog};
 
 const BINARY: &str = "oer-tools-image-compiler-facts";
 const SUFFIX: &str = ".large-values.json";
-const TAKEN_SUFFIX: &str = ".taken.json";
 
 /// Which file of the host a path names: two paths with one identity are
 /// links of one file.
@@ -224,10 +223,10 @@ pub(crate) struct Report {
     schema: u32,
     max_move_bytes: u64,
     crates: Vec<Coverage>,
-    /// Every unit compiled for the target with its taken sidecar, which
-    /// [`Report::publish_taken`] assembles into the image's fact.
+    /// Every link the build made, with its taken fact, which
+    /// [`Report::publish_taken`] writes as the image's.
     #[serde(skip)]
-    taken: Vec<crate::taken::Unit>,
+    taken: Vec<crate::taken::Link>,
 }
 
 impl Report {
@@ -245,10 +244,9 @@ impl Report {
         self.taken.extend(other.taken);
     }
 
-    /// Write the image's taken-address fact (`taken.json`) into `output`,
-    /// reading the archives with `rust_target`'s set.
-    pub(crate) fn publish_taken(&self, output: &Path, rust_target: &str) -> Result<()> {
-        crate::taken::publish(&self.taken, output, rust_target)
+    /// Write the image's taken-address fact (`taken.json`) into `output`.
+    pub(crate) fn publish_taken(&self, output: &Path) -> Result<()> {
+        crate::taken::publish(&self.taken, output)
     }
 
     pub(crate) fn publish(&mut self, output: &Path) -> Result<()> {
@@ -341,6 +339,18 @@ struct Collector {
     intermediates: PathBuf,
     driver_id: String,
     limit: u64,
+    /// What code built for the target may hold: the set the toolchain's
+    /// archives are read with.
+    extensions: oer_tools_analysis_riscv_decode::Extensions,
+}
+
+/// The collector's cache as the files the taken assembler reads.
+struct Files<'a, C>(&'a C);
+
+impl<C: Cache> oer_tools_image_stack::taken::Files for Files<'_, C> {
+    fn read(&self, path: &Path) -> std::io::Result<Vec<u8>> {
+        self.0.read(path).map_err(std::io::Error::other)
+    }
 }
 
 impl Collector {
@@ -376,6 +386,7 @@ impl Collector {
             limit: environment("OER_LARGE_VALUES_LIMIT")
                 .ok_or("no compiler value limit")?
                 .parse()?,
+            extensions: oer_tools_image_stack::taken::target_set(target)?,
         })
     }
 
@@ -484,8 +495,8 @@ impl Collector {
         Ok(report)
     }
 
-    /// The taken sidecar of `artifact`'s unit, current with its outputs.
-    fn taken(&self, cache: &impl Cache, artifact: &Artifact) -> Result<Value> {
+    /// The taken sidecar `artifact`'s unit has beside its hashed output.
+    fn taken_sidecar(&self, cache: &impl Cache, artifact: &Artifact) -> Result<PathBuf> {
         let path = self.artifact(cache, artifact)?;
         let stem = path
             .file_stem()
@@ -497,26 +508,9 @@ impl Collector {
             stem.strip_prefix("lib")
                 .ok_or("invalid Rust library name")?
         };
-        let sidecar = path.with_file_name(format!("{name}{TAKEN_SUFFIX}"));
-        let written = cache.modified(&sidecar)?;
-        for file in artifact
-            .filenames
-            .iter()
-            .filter(|file| file.parent() == path.parent())
-            .chain(std::iter::once(&path))
-        {
-            if written < cache.modified(file)? {
-                return Err("taken facts predate the artifact".into());
-            }
-        }
-        let report: Value = serde_json::from_slice(&cache.read(&sidecar)?)?;
-        if report["schema"] != crate::taken::SCHEMA
-            || report["driver_id"] != self.driver_id
-            || !report["metadata_hash"].is_string()
-        {
-            return Err(format!("stale or invalid taken facts: {}", sidecar.display()).into());
-        }
-        Ok(report)
+        Ok(oer_tools_image_taken::sidecar_path(
+            &path.with_file_name(name),
+        ))
     }
 
     /// The Cargo unit hash of `artifact`'s hashed output.
@@ -540,6 +534,10 @@ impl Collector {
     ) -> Result<(Report, BTreeSet<(String, String)>)> {
         let mut report = Report::new(self.limit);
         let mut missing = BTreeSet::new();
+        // Each unit's taken sidecar, and each binary's list, by its path:
+        // the unit's package id and hash.
+        let mut units: BTreeMap<PathBuf, (String, String)> = BTreeMap::new();
+        let mut links = Vec::new();
         for line in messages
             .split(|byte| *byte == b'\n')
             .filter(|line| !line.is_empty())
@@ -585,35 +583,46 @@ impl Collector {
             } else {
                 coverage.status = "outside workspace".into();
             }
-            // Every unit compiled for the target has its taken sidecar,
-            // the workspace's and its dependencies'.
+            // Every unit compiled for the target has its taken sidecar, the
+            // workspace's and its dependencies', which a link it is in
+            // reads; a binary's link has its list beside its output.
             if coverage.status != "host (ordinary rustc)" {
-                let (status, facts, error) = match self.taken(cache, &artifact) {
-                    Ok(facts) => ("checked", Some(facts), None),
-                    Err(error) => {
-                        // A workspace package by the workspace's metadata, a
-                        // dependency by its package id.
-                        let name = self
-                            .packages
-                            .get(&artifact.package_id)
-                            .map(|package| package.name.as_str())
-                            .or_else(|| package_name(&artifact.package_id))
-                            .ok_or("a Cargo package id without a name")?;
-                        missing.insert((name.to_owned(), self.unit_hash(cache, &artifact)?));
-                        ("missing taken facts", None, Some(error.to_string()))
-                    }
-                };
-                report.taken.push(crate::taken::Unit {
-                    stage: stage.into(),
-                    package_id: artifact.package_id.clone(),
-                    target: artifact.target.name.clone(),
-                    features: artifact.features.clone(),
-                    status: status.into(),
-                    facts,
-                    error,
-                });
+                let unit = (
+                    artifact.package_id.clone(),
+                    self.unit_hash(cache, &artifact)?,
+                );
+                units.insert(self.taken_sidecar(cache, &artifact)?, unit.clone());
+                if artifact.executable.is_some() {
+                    let list =
+                        oer_tools_image_stack::taken::list_path(&self.artifact(cache, &artifact)?);
+                    units.insert(list.clone(), unit);
+                    links.push((artifact.target.name.clone(), list));
+                }
             }
             report.crates.push(coverage);
+        }
+        for (binary, list) in links {
+            let fact =
+                oer_tools_image_stack::taken::assemble(&list, &Files(cache), self.extensions)?;
+            // A unit of the build is rebuilt; a toolchain's archive is not.
+            for unit in fact.missing() {
+                if let Some((package_id, hash)) = units.get(&unit.file) {
+                    // A workspace package by the workspace's metadata, a
+                    // dependency by its package id.
+                    let name = self
+                        .packages
+                        .get(package_id)
+                        .map(|package| package.name.as_str())
+                        .or_else(|| package_name(package_id))
+                        .ok_or("a Cargo package id without a name")?;
+                    missing.insert((name.to_owned(), hash.clone()));
+                }
+            }
+            report.taken.push(crate::taken::Link {
+                stage: stage.into(),
+                binary,
+                fact,
+            });
         }
         report.sort();
         Ok((report, missing))

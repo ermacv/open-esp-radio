@@ -36,6 +36,29 @@ broadened scope does not itself establish a Waker method; the existing
 scope/load checks still have to identify the slot. Prebuilt compiler-runtime
 code retains its separate [coverage boundary](../../../docs/unsafe.md).
 
+## A link's taken fact
+
+`taken::assemble` is the one assembler of a link's taken-address fact,
+reading the sidecars and the list by the format's types
+(`oer-tools-image-taken`, `tools/image/taken`): the
+link's analysis calls it with the list beside its output
+(`taken::list_path`), the image pipeline with the same list for its
+report. Compiler facts are an input of the link: the wrapper
+(`tools/image/compiler-facts`) writes each crate's sidecar before code
+generation and the list of the crates a link holds before it links. The
+fact merges the sidecars (a symbol read in any unit is a body, generated
+where any unit generates it; a callee is bodiless only where no unit read
+it; every other list is the union) and reads the bodiless functions in the
+toolchain's archives the list names, with the Rust target's set
+(`taken::target_set`, by the letters of the target's name).
+
+A unit whose sidecar is missing, unreadable, of another schema or driver,
+or names another crate hash than the list (written for another build of
+the crate) is `Coverage::Missing` with why, and its facts are not in the
+fact; a missing or unreadable list is the one such unit. The link's own
+crate is listed without a hash: its sidecar is written in the list's
+session, before the list.
+
 ## The toolchain's archives
 
 `archive::read` reads the functions an image's code reaches without a body

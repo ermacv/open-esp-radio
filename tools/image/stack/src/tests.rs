@@ -3290,7 +3290,7 @@ fn past_an_instruction_longer_than_32_bits_the_sweep_records_the_hole_and_no_cal
             .iter()
             .map(|transfer| transfer.site)
             .collect::<Vec<u32>>(),
-        []
+        Vec::<u32>::new()
     );
 }
 
