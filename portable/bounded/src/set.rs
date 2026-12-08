@@ -15,6 +15,8 @@
 
 use core::marker::PhantomData;
 
+use crate::Index;
+
 /// The seal of [`Member`]: implemented by [`members!`](crate::members)
 /// alone.
 #[doc(hidden)]
@@ -30,8 +32,8 @@ pub trait Member: sealed::Sealed + Copy + 'static {
     /// Every member, in its place's order.
     const ALL: &'static [Self];
 
-    /// The member's place in its enum.
-    fn place(self) -> u8;
+    /// The member's place in its enum: one of the set's 32 bits.
+    fn place(self) -> Index<32>;
 }
 
 /// A set of the members of `M`: a bit a member, its place's.
@@ -63,13 +65,13 @@ impl<M> Set<M> {
     };
 
     /// The set of the one member at `place`: the one function that gives a
-    /// member its bit. [`members!`](crate::members) proves every member's
-    /// place below 32 at compile time, so the shift is exact.
+    /// member its bit. The place is below 32 by its type, so the shift is
+    /// exact.
     #[doc(hidden)]
     #[must_use]
-    pub const fn of_place(place: u8) -> Self {
+    pub const fn of_place(place: Index<32>) -> Self {
         Self {
-            bits: 1_u32.wrapping_shl(place as u32),
+            bits: 1_u32 << place.to_u32(),
             members: PhantomData,
         }
     }
@@ -253,8 +255,9 @@ macro_rules! members {
         impl $crate::set::Member for $name {
             const ALL: &'static [Self] = &[$(Self::$member),+];
 
-            fn place(self) -> u8 {
-                self as u8
+            fn place(self) -> $crate::Index<32> {
+                // Below 32: `set` proves every member's place below 32.
+                $crate::Index::clamped(self as usize)
             }
         }
 
@@ -277,7 +280,8 @@ macro_rules! members {
                         rest = tail;
                     }
                 };
-                $crate::Set::of_place(self as u8)
+                // Below 32 (checked above): the clamp is exact.
+                $crate::Set::of_place($crate::Index::clamped(self as usize))
             }
         }
     };

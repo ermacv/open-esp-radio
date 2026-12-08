@@ -15,7 +15,7 @@ crate::members! {
 fn each_member_has_its_own_bit_by_its_place() {
     let mut seen = Set::<Three>::EMPTY;
     for (place, member) in Three::ALL.iter().copied().enumerate() {
-        assert_eq!(usize::from(member.place()), place);
+        assert_eq!(member.place().get(), place);
         assert!(!seen.contains(member));
         assert_eq!(member.set(), Set::of(member));
         seen = seen.union(member.set());
