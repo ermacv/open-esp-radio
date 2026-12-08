@@ -77,9 +77,9 @@ impl IndividualTwtFlowId {
         Self(FlowNumber::Flow7),
     ];
     pub const fn new(value: u8) -> Option<Self> {
-        match oer_portable_wire::U8::new(value) {
-            Some(field) => Some(Self::from_field(field)),
-            None => None,
+        match oer_portable_bounded::bits::U8::new(value) {
+            Ok(field) => Some(Self::from_field(field)),
+            Err(_) => None,
         }
     }
     pub const fn get(self) -> u8 {
@@ -87,11 +87,11 @@ impl IndividualTwtFlowId {
     }
     /// The flow a three-bit Flow Identifier field names: each of its eight
     /// values names one.
-    pub const fn from_field(field: oer_portable_wire::U8<3>) -> Self {
+    pub const fn from_field(field: oer_portable_bounded::bits::U8<3>) -> Self {
         Self(FlowNumber::from_encoding(field))
     }
     /// The flow's three-bit Flow Identifier field.
-    pub const fn field(self) -> oer_portable_wire::U8<3> {
+    pub const fn field(self) -> oer_portable_bounded::bits::U8<3> {
         self.0.encoding()
     }
     pub const fn index(self) -> usize {
@@ -649,7 +649,7 @@ mod tests {
             assert_eq!(IndividualTwtFlowId::from_field(flow.field()), flow);
         }
         for value in 0..8 {
-            let field = oer_portable_wire::U8::<3>::new(value).unwrap();
+            let field = oer_portable_bounded::bits::U8::<3>::new(value).unwrap();
             assert_eq!(
                 IndividualTwtSetupCommand::from_encoding(field).encoding(),
                 field
@@ -666,7 +666,7 @@ mod tests {
                 request: TwtRequestFields::from_bytes([0; 2])
                     .with_setup_command(IndividualTwtSetupCommand::Reject)
                     .with_flow_id(IndividualTwtFlowId::ALL[0].field())
-                    .with_wake_interval_exponent(oer_portable_wire::U8::constant::<31>()),
+                    .with_wake_interval_exponent(oer_portable_bounded::bits::U8::constant::<31>()),
                 target_wake_time: crate::tsf::TsfInstant::from_micros(0),
                 nominal_minimum_wake_duration: 0,
                 wake_interval_mantissa: 0,
@@ -697,7 +697,7 @@ mod tests {
                     .with_implicit(true)
                     .with_flow_type(true)
                     .with_flow_id(IndividualTwtFlowId::ALL[5].field())
-                    .with_wake_interval_exponent(oer_portable_wire::U8::constant::<10>())
+                    .with_wake_interval_exponent(oer_portable_bounded::bits::U8::constant::<10>())
                     .with_protection(true),
                 target_wake_time: crate::tsf::TsfInstant::from_micros(0x0123_4567_89ab_cdef),
                 nominal_minimum_wake_duration: 0x40,

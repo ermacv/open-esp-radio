@@ -116,13 +116,13 @@ impl Ipv4Fields {
 
 /// Valid six-bit IPv4/IPv6 Differentiated Services Code Point.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Dscp(oer_portable_wire::U8<6>);
+pub struct Dscp(oer_portable_bounded::bits::U8<6>);
 
 impl Dscp {
     pub const fn new(value: u8) -> Option<Self> {
-        match oer_portable_wire::U8::new(value) {
-            Some(value) => Some(Self(value)),
-            None => None,
+        match oer_portable_bounded::bits::U8::new(value) {
+            Ok(value) => Some(Self(value)),
+            Err(_) => None,
         }
     }
 
@@ -131,7 +131,7 @@ impl Dscp {
     }
 
     /// The codepoint a Differentiated Services field carries.
-    pub const fn from_field(value: oer_portable_wire::U8<6>) -> Self {
+    pub const fn from_field(value: oer_portable_bounded::bits::U8<6>) -> Self {
         Self(value)
     }
 

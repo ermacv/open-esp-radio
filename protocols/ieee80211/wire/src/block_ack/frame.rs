@@ -37,13 +37,13 @@ pub enum DelbaInitiator {
 /// A Block Ack agreement's window: the Buffer Size of an agreement, 1 to
 /// 1023 MPDUs (IEEE Std 802.11-2020, 9.4.1.14, a ten-bit field).
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
-pub struct BlockAckWindow(oer_portable_wire::U16<10>);
+pub struct BlockAckWindow(oer_portable_bounded::bits::U16<10>);
 
 impl BlockAckWindow {
     /// `mpdus`, when it is 1 to 1023.
     pub const fn new(mpdus: u16) -> Option<Self> {
-        match oer_portable_wire::U16::new(mpdus) {
-            Some(field) if mpdus != 0 => Some(Self(field)),
+        match oer_portable_bounded::bits::U16::new(mpdus) {
+            Ok(field) if mpdus != 0 => Some(Self(field)),
             _ => None,
         }
     }
@@ -55,7 +55,7 @@ impl BlockAckWindow {
                 panic!("a Block Ack window is 1 to 1023 MPDUs");
             }
         }
-        Self(oer_portable_wire::U16::constant::<MPDUS>())
+        Self(oer_portable_bounded::bits::U16::constant::<MPDUS>())
     }
 
     /// The MPDUs.
@@ -84,7 +84,7 @@ pub enum BufferSize {
 
 impl BufferSize {
     /// The subfield holding `field`.
-    pub const fn of_field(field: oer_portable_wire::U16<10>) -> Self {
+    pub const fn of_field(field: oer_portable_bounded::bits::U16<10>) -> Self {
         if field.get() == 0 {
             Self::Unnamed
         } else {
@@ -93,9 +93,9 @@ impl BufferSize {
     }
 
     /// Its ten bits.
-    pub const fn field(self) -> oer_portable_wire::U16<10> {
+    pub const fn field(self) -> oer_portable_bounded::bits::U16<10> {
         match self {
-            Self::Unnamed => oer_portable_wire::U16::constant::<0>(),
+            Self::Unnamed => oer_portable_bounded::bits::U16::constant::<0>(),
             Self::Window(BlockAckWindow(field)) => field,
         }
     }

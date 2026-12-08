@@ -9,6 +9,7 @@ description = "Checked fixed-width wire fields and bounded byte cursors"
 
 [dependencies]
 bytemuck = { version = "1.25.2", default-features = false }
+oer-portable-bounded = { path = "../bounded" }
 
 [lints]
 workspace = true

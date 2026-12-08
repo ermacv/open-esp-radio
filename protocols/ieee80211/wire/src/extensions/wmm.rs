@@ -20,9 +20,9 @@ const ALL_ACCESS_CATEGORIES: u8 = 0b1111;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct WmmAcParameters {
     pub admission_control_mandatory: bool,
-    pub aifsn: oer_portable_wire::U8<4>,
-    pub ecw_min: oer_portable_wire::U8<4>,
-    pub ecw_max: oer_portable_wire::U8<4>,
+    pub aifsn: oer_portable_bounded::bits::U8<4>,
+    pub ecw_min: oer_portable_bounded::bits::U8<4>,
+    pub ecw_max: oer_portable_bounded::bits::U8<4>,
     /// The record's TXOP limit.
     pub txop_limit: TxopLimit,
 }
@@ -102,30 +102,30 @@ impl WmmParameterSet {
         [
             // AC_BE: aCWmin, aCWmax, AIFSN 3.
             WmmAcParameters::contention(
-                oer_portable_wire::U8::constant::<3>(),
-                oer_portable_wire::U8::constant::<4>(),
-                oer_portable_wire::U8::constant::<10>(),
+                oer_portable_bounded::bits::U8::constant::<3>(),
+                oer_portable_bounded::bits::U8::constant::<4>(),
+                oer_portable_bounded::bits::U8::constant::<10>(),
                 TxopLimit::ONE_FRAME,
             ),
             // AC_BK: aCWmin, aCWmax, AIFSN 7.
             WmmAcParameters::contention(
-                oer_portable_wire::U8::constant::<7>(),
-                oer_portable_wire::U8::constant::<4>(),
-                oer_portable_wire::U8::constant::<10>(),
+                oer_portable_bounded::bits::U8::constant::<7>(),
+                oer_portable_bounded::bits::U8::constant::<4>(),
+                oer_portable_bounded::bits::U8::constant::<10>(),
                 TxopLimit::ONE_FRAME,
             ),
             // AC_VI: (aCWmin+1)/2-1, aCWmin, AIFSN 2, TXOP 3.008 ms.
             WmmAcParameters::contention(
-                oer_portable_wire::U8::constant::<2>(),
-                oer_portable_wire::U8::constant::<3>(),
-                oer_portable_wire::U8::constant::<4>(),
+                oer_portable_bounded::bits::U8::constant::<2>(),
+                oer_portable_bounded::bits::U8::constant::<3>(),
+                oer_portable_bounded::bits::U8::constant::<4>(),
                 TxopLimit::new(94),
             ),
             // AC_VO: (aCWmin+1)/4-1, (aCWmin+1)/2-1, AIFSN 2, TXOP 1.504 ms.
             WmmAcParameters::contention(
-                oer_portable_wire::U8::constant::<2>(),
-                oer_portable_wire::U8::constant::<2>(),
-                oer_portable_wire::U8::constant::<3>(),
+                oer_portable_bounded::bits::U8::constant::<2>(),
+                oer_portable_bounded::bits::U8::constant::<2>(),
+                oer_portable_bounded::bits::U8::constant::<3>(),
                 TxopLimit::new(47),
             ),
         ],
@@ -138,9 +138,9 @@ impl WmmParameterSet {
         0,
         Uapsd::NotSupported,
         [WmmAcParameters::contention(
-            oer_portable_wire::U8::constant::<2>(),
-            oer_portable_wire::U8::constant::<4>(),
-            oer_portable_wire::U8::constant::<10>(),
+            oer_portable_bounded::bits::U8::constant::<2>(),
+            oer_portable_bounded::bits::U8::constant::<4>(),
+            oer_portable_bounded::bits::U8::constant::<10>(),
             TxopLimit::ONE_FRAME,
         ); 4],
     );
@@ -149,9 +149,9 @@ impl WmmParameterSet {
 impl WmmAcParameters {
     /// A record without admission control.
     const fn contention(
-        aifsn: oer_portable_wire::U8<4>,
-        ecw_min: oer_portable_wire::U8<4>,
-        ecw_max: oer_portable_wire::U8<4>,
+        aifsn: oer_portable_bounded::bits::U8<4>,
+        ecw_min: oer_portable_bounded::bits::U8<4>,
+        ecw_max: oer_portable_bounded::bits::U8<4>,
         txop_limit: TxopLimit,
     ) -> Self {
         Self {
@@ -179,10 +179,10 @@ pub(crate) const fn encode_wmm_parameter_element(
         fields
             .with_aifsn(parameters.aifsn)
             .with_aci(match category {
-                WmmAccessCategory::BestEffort => oer_portable_wire::U8::constant::<0>(),
-                WmmAccessCategory::Background => oer_portable_wire::U8::constant::<1>(),
-                WmmAccessCategory::Video => oer_portable_wire::U8::constant::<2>(),
-                WmmAccessCategory::Voice => oer_portable_wire::U8::constant::<3>(),
+                WmmAccessCategory::BestEffort => oer_portable_bounded::bits::U8::constant::<0>(),
+                WmmAccessCategory::Background => oer_portable_bounded::bits::U8::constant::<1>(),
+                WmmAccessCategory::Video => oer_portable_bounded::bits::U8::constant::<2>(),
+                WmmAccessCategory::Voice => oer_portable_bounded::bits::U8::constant::<3>(),
             })
             .with_ecw_min(parameters.ecw_min)
             .with_ecw_max(parameters.ecw_max)

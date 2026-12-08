@@ -83,7 +83,7 @@ fn basic_trigger_encoder_round_trips_every_owned_field() {
             .and_then(|fields| fields.with_uplink_bandwidth_encoding(0))
             .and_then(|fields| fields.with_gi_ltf(TriggerGiLtf::TwoLtf1600Ns.encoding()))
             .and_then(|fields| fields.with_he_ltf_symbols_and_midamble_periodicity(5))
-            .map(|fields| fields.with_ap_tx_power_encoding(oer_portable_wire::U8::constant::<42>()))
+            .map(|fields| fields.with_ap_tx_power_encoding(oer_portable_bounded::bits::U8::constant::<42>()))
             .and_then(|fields| fields.with_pre_fec_padding_factor_encoding(2))
             .map(|fields| fields.with_uplink_spatial_reuse(0xbeef))
             .and_then(|fields| fields.with_uplink_he_sig_a2_reserved(0x155))
@@ -103,7 +103,7 @@ fn basic_trigger_encoder_round_trips_every_owned_field() {
             .and_then(|fields| fields.with_starting_spatial_stream_encoding(2))
             .and_then(|fields| fields.with_spatial_stream_count_encoding(3))
             .map(|fields| {
-                fields.with_target_rssi_encoding(oer_portable_wire::U8::constant::<0x55>())
+                fields.with_target_rssi_encoding(oer_portable_bounded::bits::U8::constant::<0x55>())
             })
             .unwrap()
             .with_ru_allocation_region(true)
@@ -195,7 +195,7 @@ fn basic_trigger_encoder_rejects_truncation_and_unbounded_fields() {
         common: TriggerCommonFields::from_bytes([0; 8])
             .with_uplink_length(1)
             .and_then(|fields| fields.with_gi_ltf(TriggerGiLtf::OneLtf1600Ns.encoding()))
-            .map(|fields| fields.with_ap_tx_power_encoding(oer_portable_wire::U8::constant::<20>()))
+            .map(|fields| fields.with_ap_tx_power_encoding(oer_portable_bounded::bits::U8::constant::<20>()))
             .and_then(|fields| fields.with_pre_fec_padding_factor_encoding(1))
             .and_then(|fields| fields.with_uplink_he_sig_a2_reserved(0x1ff))
             .unwrap(),
@@ -203,7 +203,7 @@ fn basic_trigger_encoder_rejects_truncation_and_unbounded_fields() {
             .with_aid12(1)
             .and_then(|fields| fields.with_ru_allocation(61))
             .map(|fields| {
-                fields.with_target_rssi_encoding(oer_portable_wire::U8::constant::<0x7f>())
+                fields.with_target_rssi_encoding(oer_portable_bounded::bits::U8::constant::<0x7f>())
             })
             .unwrap(),
         dependent: TriggerBasicDependentInfo {
@@ -504,7 +504,7 @@ fn every_prefix_of_a_trigger_frame_is_handled() {
 fn every_bounded_power_encoding_has_its_exact_dbm_value() {
     for code in 0..128 {
         let actual =
-            TriggerTargetRssi::from_user_encoding(oer_portable_wire::U8::new(code).unwrap());
+            TriggerTargetRssi::from_user_encoding(oer_portable_bounded::bits::U8::new(code).unwrap());
         let expected = if code == 127 {
             TriggerTargetRssi::Reserved
         } else {
@@ -514,12 +514,12 @@ fn every_bounded_power_encoding_has_its_exact_dbm_value() {
     }
     for code in 0..64 {
         assert_eq!(
-            TriggerApTxPower::from_common_encoding(oer_portable_wire::U8::new(code).unwrap()),
+            TriggerApTxPower::from_common_encoding(oer_portable_bounded::bits::U8::new(code).unwrap()),
             TriggerApTxPower::Dbm((i16::from(code) - 20) as i8)
         );
     }
     for code in 0..32 {
-        let code_value = oer_portable_wire::U8::new(code).unwrap();
+        let code_value = oer_portable_bounded::bits::U8::new(code).unwrap();
         assert_eq!(
             TriggerTargetRssi::from_trs_encoding(code_value),
             if code == 31 {

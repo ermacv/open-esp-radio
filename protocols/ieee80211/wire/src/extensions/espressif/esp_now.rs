@@ -265,14 +265,14 @@ impl EspNowRandomValue {
 /// was checked or that the frame is fresh.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 #[repr(transparent)]
-pub struct EspNowCcmpPacketNumber(oer_portable_wire::U64<48>);
+pub struct EspNowCcmpPacketNumber(oer_portable_bounded::bits::U64<48>);
 
 impl EspNowCcmpPacketNumber {
     pub const fn new(value: u64) -> Result<Self, EspNowCcmpPacketNumberError> {
         if value == 0 {
             return Err(EspNowCcmpPacketNumberError::Zero);
         }
-        match oer_portable_wire::U64::new(value) {
+        match oer_portable_bounded::bits::U64::new(value) {
             Some(value) => Ok(Self(value)),
             None => Err(EspNowCcmpPacketNumberError::Exceeds48Bits(value)),
         }
@@ -283,7 +283,7 @@ impl EspNowCcmpPacketNumber {
     }
 
     /// The PN as its 48-bit field holds it.
-    pub const fn wire(self) -> oer_portable_wire::U64<48> {
+    pub const fn wire(self) -> oer_portable_bounded::bits::U64<48> {
         self.0
     }
 

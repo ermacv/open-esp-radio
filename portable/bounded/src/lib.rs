@@ -1,6 +1,8 @@
 //! What is closed when it compiles: a number below a bound, a length of at
-//! most one, and a set of an enum's named members; each made only by a
-//! checked constructor or a conversion that loses nothing. The register code takes
+//! most one, a number of exactly a width of bits, and a set of an enum's
+//! named members; each made only by a
+//! checked constructor, a field cut by its geometry or a conversion that
+//! loses nothing. The register code takes
 //! its array indices from here, and the sans-IO layers their bounded
 //! values (a priority of sixteen, the last word of a chunk), so a bound
 //! proven once crosses every layer as a type.
@@ -18,6 +20,7 @@
 
 use core::num::NonZeroUsize;
 
+pub mod bits;
 mod length;
 pub mod set;
 

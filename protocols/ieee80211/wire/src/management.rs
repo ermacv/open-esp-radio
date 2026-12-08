@@ -197,7 +197,7 @@ impl ManagementHeader {
 /// ```
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 #[repr(transparent)]
-pub struct AssociationId(oer_portable_wire::U16<14>);
+pub struct AssociationId(oer_portable_bounded::bits::U16<14>);
 
 impl AssociationId {
     /// The largest identifier.
@@ -205,8 +205,8 @@ impl AssociationId {
 
     /// `value`, when it is an identifier.
     pub const fn new(value: u16) -> Option<Self> {
-        match oer_portable_wire::U16::new(value) {
-            Some(aid) if value != 0 && value <= Self::MAX => Some(Self(aid)),
+        match oer_portable_bounded::bits::U16::new(value) {
+            Ok(aid) if value != 0 && value <= Self::MAX => Some(Self(aid)),
             _ => None,
         }
     }
@@ -225,7 +225,7 @@ impl AssociationId {
     pub const fn field(self) -> AidField {
         AidField::from_bytes([0; 2])
             .with_aid(self.0)
-            .with_marker(oer_portable_wire::U8::constant::<3>())
+            .with_marker(oer_portable_bounded::bits::U8::constant::<3>())
     }
 }
 

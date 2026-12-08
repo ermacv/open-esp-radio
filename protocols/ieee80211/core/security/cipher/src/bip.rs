@@ -53,7 +53,7 @@ impl<'a> BipFrame<'a> {
     }
 
     /// The frame's IPN, as its six-octet field holds it.
-    pub const fn packet_number(&self) -> oer_portable_wire::U64<48> {
+    pub const fn packet_number(&self) -> oer_portable_bounded::bits::U64<48> {
         self.0.packet_number()
     }
 
@@ -77,7 +77,7 @@ pub fn protect<E: Aes128Engine>(
     engine: &mut E,
     key_id: IgtkKeyId,
     key: &Aes128Key,
-    packet_number: oer_portable_wire::U64<48>,
+    packet_number: oer_portable_bounded::bits::U64<48>,
     frame: &mut [u8],
     length: usize,
 ) -> Result<usize, BipProtectError<E::Stop>> {

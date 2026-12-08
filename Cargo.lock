@@ -2159,6 +2159,7 @@ name = "oer-portable-wire"
 version = "0.1.0"
 dependencies = [
  "bytemuck",
+ "oer-portable-bounded",
 ]
 
 [[package]]
@@ -2282,6 +2283,7 @@ name = "oer-protocols-ieee80211-core-roles-ap"
 version = "0.1.0"
 dependencies = [
  "oer-portable-aes-software",
+ "oer-portable-bounded",
  "oer-portable-crypto",
  "oer-portable-time",
  "oer-portable-wire",
@@ -2327,6 +2329,7 @@ name = "oer-protocols-ieee80211-core-security-cipher"
 version = "0.1.0"
 dependencies = [
  "oer-portable-aes-software",
+ "oer-portable-bounded",
  "oer-portable-crypto",
  "oer-portable-wire",
  "oer-protocols-ieee802-wire",

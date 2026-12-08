@@ -3,8 +3,8 @@ use super::*;
 /// The highest IPN: six octets.
 const HIGHEST: u64 = (1 << 48) - 1;
 
-fn ipn(value: u64) -> oer_portable_wire::U64<48> {
-    oer_portable_wire::U64::new(value).unwrap()
+fn ipn(value: u64) -> oer_portable_bounded::bits::U64<48> {
+    oer_portable_bounded::bits::U64::new(value).unwrap()
 }
 
 /// A group Deauthentication to the broadcast address from 02:..:01 with

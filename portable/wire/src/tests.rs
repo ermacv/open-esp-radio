@@ -257,12 +257,12 @@ crate::bitfield! {
 
 #[test]
 fn proved_fields_refuse_bad_input_before_infallible_insertion() {
-    assert!(crate::U8::<4>::new(16).is_none());
-    assert!(crate::U16::<12>::new(4096).is_none());
+    assert!(oer_portable_bounded::bits::U8::<4>::new(16).is_err());
+    assert!(oer_portable_bounded::bits::U16::<12>::new(4096).is_err());
     for sequence in 0..4096 {
         let value = Proved::from_bytes([0xa5, 0x5a])
-            .with_sequence(crate::U16::new(sequence).unwrap())
-            .with_fragment(crate::U8::constant::<13>());
+            .with_sequence(oer_portable_bounded::bits::U16::new(sequence).unwrap())
+            .with_fragment(oer_portable_bounded::bits::U8::constant::<13>());
         assert_eq!(
             value
                 .with_sequence(value.sequence())
@@ -421,7 +421,7 @@ fn a_closed_enum_field_reads_and_writes_every_value() {
         (3, Quarter::Fourth),
     ];
     for (value, name) in names {
-        let proved = crate::U8::<2>::new(value).unwrap();
+        let proved = oer_portable_bounded::bits::U8::<2>::new(value).unwrap();
         assert_eq!(Quarter::from_encoding(proved), name);
         assert_eq!(name.encoding(), proved);
         for (high_value, high) in names {
@@ -490,11 +490,11 @@ fn a_whole_field_writes_every_octet_and_keeps_the_rest() {
 #[test]
 fn a_proven_length_and_value_narrow_without_loss_up_to_their_bounds() {
     for value in [0, 1, 0x0102_0304, 0xffff_fffe, 0xffff_ffff] {
-        let admitted = crate::U64::<32>::new(value).unwrap();
+        let admitted = oer_portable_bounded::bits::U64::<32>::new(value).unwrap();
         assert_eq!(u64::from(admitted.to_u32()), value);
     }
     assert_eq!(
-        crate::U64::<21>::constant::<0x1f_fffe>().to_u32(),
+        oer_portable_bounded::bits::U64::<21>::constant::<0x1f_fffe>().to_u32(),
         0x1f_fffe
     );
 }

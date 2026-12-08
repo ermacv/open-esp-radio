@@ -20,8 +20,6 @@
 //! do not fit and retain every other bit, including reserved bits.
 
 mod code;
-mod value;
-pub use value::{U8, U16, U32, U64};
 
 mod cursor;
 pub use cursor::{Reader, Writer};
@@ -60,7 +58,7 @@ pub enum Error {
 /// retain their complete encoding in `Reserved`. Optional conversion method names
 /// can follow the raw type, as `(from_raw, raw)`. Numeric and enum setters return
 /// `Result<Self, Error>`; a boolean setter is infallible. Parenthesized integer
-/// types, such as `(u16)`, return a width-proved [`U16`] from the getter and
+/// types, such as `(u16)`, return a width-proved [`U16`](oer_portable_bounded::bits::U16) from the getter and
 /// take that same type in an infallible setter; such a field is narrower
 /// than its type. A field that is its type's whole width is written in
 /// braces, such as `{u16}`: its getter returns the primitive and its
@@ -116,9 +114,9 @@ macro_rules! bitfield {
             >(
                 bytes: &[u8; N],
             ) -> Self {
-                Self::from_encoding(<$crate::bitfield!(@bounded $raw, $width)>::from_field::<
-                    START, END, LITTLE, N
-                >(bytes))
+                Self::from_encoding($crate::bitfield!(
+                    @from_field $raw, $width, START, END, LITTLE, N, bytes
+                ))
             }
             #[doc(hidden)]
             pub const fn to_field<
@@ -130,7 +128,7 @@ macro_rules! bitfield {
                 self,
                 bytes: &mut [u8; N],
             ) {
-                self.encoding().to_field::<START, END, LITTLE, N>(bytes);
+                $crate::bitfield!(@to_field $raw, $width, START, END, LITTLE, N, self.encoding(), bytes);
             }
         }
     };
@@ -256,19 +254,54 @@ macro_rules! bitfield {
         $start:literal, $end:literal, $size:literal, $order:ident) => {
         $(#[$meta])*
         $vis const fn $get(self) -> $crate::bitfield!(@bounded $ty, {$end - $start}) {
-            <$crate::bitfield!(@bounded $ty, {$end - $start})>::from_field::<
-                $start, $end, {$crate::bitfield!(@order $order)}, $size
-            >(&self.0)
+            $crate::bitfield!(
+                @from_field $ty, {$end - $start}, $start, $end,
+                {$crate::bitfield!(@order $order)}, $size, &self.0
+            )
         }
         $vis const fn $set(mut self, value: $crate::bitfield!(@bounded $ty, {$end - $start})) -> Self {
-            value.to_field::<$start, $end, {$crate::bitfield!(@order $order)}, $size>(&mut self.0);
+            $crate::bitfield!(
+                @to_field $ty, {$end - $start}, $start, $end,
+                {$crate::bitfield!(@order $order)}, $size, value, &mut self.0
+            );
             self
         }
     };
-    (@bounded u8, $width:expr) => { $crate::U8<$width> };
-    (@bounded u16, $width:expr) => { $crate::U16<$width> };
-    (@bounded u32, $width:expr) => { $crate::U32<$width> };
-    (@bounded u64, $width:expr) => { $crate::U64<$width> };
+    (@bounded u8, $width:expr) => { $crate::__private::U8<$width> };
+    (@bounded u16, $width:expr) => { $crate::__private::U16<$width> };
+    (@bounded u32, $width:expr) => { $crate::__private::U32<$width> };
+    (@bounded u64, $width:expr) => { $crate::__private::U64<$width> };
+    (@from_field u8, $width:expr, $start:expr, $end:expr, $order:expr, $size:expr, $bytes:expr) => {
+        $crate::__private::u8_from_field::<{$width}, {$start}, {$end}, {$order}, {$size}>($bytes)
+    };
+    (@to_field u8, $width:expr, $start:expr, $end:expr, $order:expr, $size:expr, $value:expr, $bytes:expr) => {
+        $crate::__private::u8_to_field::<{$width}, {$start}, {$end}, {$order}, {$size}>($value, $bytes)
+    };
+    (@from_field u16, $width:expr, $start:expr, $end:expr, $order:expr, $size:expr, $bytes:expr) => {
+        $crate::__private::u16_from_field::<{$width}, {$start}, {$end}, {$order}, {$size}>($bytes)
+    };
+    (@to_field u16, $width:expr, $start:expr, $end:expr, $order:expr, $size:expr, $value:expr, $bytes:expr) => {
+        $crate::__private::u16_to_field::<{$width}, {$start}, {$end}, {$order}, {$size}>($value, $bytes)
+    };
+    (@from_field u32, $width:expr, $start:expr, $end:expr, $order:expr, $size:expr, $bytes:expr) => {
+        $crate::__private::u32_from_field::<{$width}, {$start}, {$end}, {$order}, {$size}>($bytes)
+    };
+    (@to_field u32, $width:expr, $start:expr, $end:expr, $order:expr, $size:expr, $value:expr, $bytes:expr) => {
+        $crate::__private::u32_to_field::<{$width}, {$start}, {$end}, {$order}, {$size}>($value, $bytes)
+    };
+    (@from_field u64, $width:expr, $start:expr, $end:expr, $order:expr, $size:expr, $bytes:expr) => {
+        $crate::__private::u64_from_field::<{$width}, {$start}, {$end}, {$order}, {$size}>($bytes)
+    };
+    (@to_field u64, $width:expr, $start:expr, $end:expr, $order:expr, $size:expr, $value:expr, $bytes:expr) => {
+        $crate::__private::u64_to_field::<{$width}, {$start}, {$end}, {$order}, {$size}>($value, $bytes)
+    };
+    // A closed enum: its own `from_field` and `to_field` prove the width.
+    (@from_field $ty:ident, $width:expr, $start:expr, $end:expr, $order:expr, $size:expr, $bytes:expr) => {
+        <$ty>::from_field::<{$start}, {$end}, {$order}, {$size}>($bytes)
+    };
+    (@to_field $ty:ident, $width:expr, $start:expr, $end:expr, $order:expr, $size:expr, $value:expr, $bytes:expr) => {
+        $value.to_field::<{$start}, {$end}, {$order}, {$size}>($bytes)
+    };
     // A closed enum: its own `from_field` and `to_field` prove the width.
     (@bounded $ty:ident, $width:expr) => { $ty };
     // A width-proved integer is narrower than its type; the whole width is
@@ -375,6 +408,176 @@ pub mod __private {
             remaining = rest;
         }
         true
+    }
+
+    pub use oer_portable_bounded::bits::{U8, U16, U32, U64};
+
+    /// The field at `START..END` of `bytes` as a number of its width: the
+    /// octets' walk yields exactly `END - START` bits, so the narrowing is
+    /// lossless and the cut at zero keeps every bit.
+    #[inline(always)]
+    pub const fn u8_from_field<
+        const WIDTH: u32,
+        const START: usize,
+        const END: usize,
+        const LITTLE: bool,
+        const N: usize,
+    >(
+        bytes: &[u8; N],
+    ) -> U8<WIDTH> {
+        const {
+            if !(START < END && END - START == WIDTH as usize) {
+                panic!("invalid wire field geometry or value");
+            }
+        }
+        U8::<WIDTH>::field::<0>(get::<START, END, LITTLE, N>(bytes) as u8)
+    }
+
+    /// `value` into the field at `START..END` of `bytes`, every other bit
+    /// kept.
+    #[inline(always)]
+    pub const fn u8_to_field<
+        const WIDTH: u32,
+        const START: usize,
+        const END: usize,
+        const LITTLE: bool,
+        const N: usize,
+    >(
+        value: U8<WIDTH>,
+        bytes: &mut [u8; N],
+    ) {
+        const {
+            if !(START < END && END - START == WIDTH as usize) {
+                panic!("invalid wire field geometry or value");
+            }
+        }
+        set::<START, END, LITTLE, N>(bytes, value.get() as u64);
+    }
+
+    /// The field at `START..END` of `bytes` as a number of its width: the
+    /// octets' walk yields exactly `END - START` bits, so the narrowing is
+    /// lossless and the cut at zero keeps every bit.
+    #[inline(always)]
+    pub const fn u16_from_field<
+        const WIDTH: u32,
+        const START: usize,
+        const END: usize,
+        const LITTLE: bool,
+        const N: usize,
+    >(
+        bytes: &[u8; N],
+    ) -> U16<WIDTH> {
+        const {
+            if !(START < END && END - START == WIDTH as usize) {
+                panic!("invalid wire field geometry or value");
+            }
+        }
+        U16::<WIDTH>::field::<0>(get::<START, END, LITTLE, N>(bytes) as u16)
+    }
+
+    /// `value` into the field at `START..END` of `bytes`, every other bit
+    /// kept.
+    #[inline(always)]
+    pub const fn u16_to_field<
+        const WIDTH: u32,
+        const START: usize,
+        const END: usize,
+        const LITTLE: bool,
+        const N: usize,
+    >(
+        value: U16<WIDTH>,
+        bytes: &mut [u8; N],
+    ) {
+        const {
+            if !(START < END && END - START == WIDTH as usize) {
+                panic!("invalid wire field geometry or value");
+            }
+        }
+        set::<START, END, LITTLE, N>(bytes, value.get() as u64);
+    }
+
+    /// The field at `START..END` of `bytes` as a number of its width: the
+    /// octets' walk yields exactly `END - START` bits, so the narrowing is
+    /// lossless and the cut at zero keeps every bit.
+    #[inline(always)]
+    pub const fn u32_from_field<
+        const WIDTH: u32,
+        const START: usize,
+        const END: usize,
+        const LITTLE: bool,
+        const N: usize,
+    >(
+        bytes: &[u8; N],
+    ) -> U32<WIDTH> {
+        const {
+            if !(START < END && END - START == WIDTH as usize) {
+                panic!("invalid wire field geometry or value");
+            }
+        }
+        U32::<WIDTH>::field::<0>(get::<START, END, LITTLE, N>(bytes) as u32)
+    }
+
+    /// `value` into the field at `START..END` of `bytes`, every other bit
+    /// kept.
+    #[inline(always)]
+    pub const fn u32_to_field<
+        const WIDTH: u32,
+        const START: usize,
+        const END: usize,
+        const LITTLE: bool,
+        const N: usize,
+    >(
+        value: U32<WIDTH>,
+        bytes: &mut [u8; N],
+    ) {
+        const {
+            if !(START < END && END - START == WIDTH as usize) {
+                panic!("invalid wire field geometry or value");
+            }
+        }
+        set::<START, END, LITTLE, N>(bytes, value.get() as u64);
+    }
+
+    /// The field at `START..END` of `bytes` as a number of its width: the
+    /// octets' walk yields exactly `END - START` bits, so the narrowing is
+    /// lossless and the cut at zero keeps every bit.
+    #[inline(always)]
+    pub const fn u64_from_field<
+        const WIDTH: u32,
+        const START: usize,
+        const END: usize,
+        const LITTLE: bool,
+        const N: usize,
+    >(
+        bytes: &[u8; N],
+    ) -> U64<WIDTH> {
+        const {
+            if !(START < END && END - START == WIDTH as usize) {
+                panic!("invalid wire field geometry or value");
+            }
+        }
+        U64::<WIDTH>::field::<0>(get::<START, END, LITTLE, N>(bytes))
+    }
+
+    /// `value` into the field at `START..END` of `bytes`, every other bit
+    /// kept.
+    #[inline(always)]
+    pub const fn u64_to_field<
+        const WIDTH: u32,
+        const START: usize,
+        const END: usize,
+        const LITTLE: bool,
+        const N: usize,
+    >(
+        value: U64<WIDTH>,
+        bytes: &mut [u8; N],
+    ) {
+        const {
+            if !(START < END && END - START == WIDTH as usize) {
+                panic!("invalid wire field geometry or value");
+            }
+        }
+        set::<START, END, LITTLE, N>(bytes, value.get());
     }
 
     pub const fn fits(value: u64, width: usize) -> bool {
@@ -558,22 +761,6 @@ pub struct InvalidDeclarations;
 
 /// Width, value and prefix geometry are checked during monomorphization.
 ///
-/// ```compile_fail
-/// let _ = oer_portable_wire::U8::<4>::constant::<16>();
-/// ```
-/// ```compile_fail
-/// let _ = oer_portable_wire::U8::<0>::new(0);
-/// ```
-/// ```compile_fail
-/// let _ = oer_portable_wire::U8::<9>::constant::<0>();
-/// ```
-/// ```compile_fail,E0599
-/// // No constructor cuts a number to a width.
-/// let _ = oer_portable_wire::U8::<4>::from_low_bits(0);
-/// ```
-/// ```compile_fail
-/// let _ = oer_portable_wire::U16::<12>::ZERO.widen::<8>();
-/// ```
 /// ```compile_fail
 /// let _ = oer_portable_wire::Reader::new(&[0]).bits::<0>(0);
 /// ```

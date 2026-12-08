@@ -22,7 +22,7 @@ use zeroize::{Zeroize, ZeroizeOnDrop};
 
 /// A six-octet BIP IPN. This value cannot be used as a CCMP PN.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
-pub struct BipPacketNumber(oer_portable_wire::U64<48>);
+pub struct BipPacketNumber(oer_portable_bounded::bits::U64<48>);
 
 impl BipPacketNumber {
     pub const fn from_bytes(bytes: [u8; RSN_IPN_LEN]) -> Self {
@@ -37,7 +37,7 @@ impl BipPacketNumber {
 impl PacketNumber48 for BipPacketNumber {
     fn checked_add(self, distance: u64) -> Option<Self> {
         let next = self.0.get().checked_add(distance)?;
-        oer_portable_wire::U64::new(next).map(Self)
+        oer_portable_bounded::bits::U64::new(next).ok().map(Self)
     }
 }
 

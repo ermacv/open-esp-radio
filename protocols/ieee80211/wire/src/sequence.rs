@@ -12,21 +12,21 @@
 /// Sequence numbers are modular, so the type deliberately has no ordering;
 /// window decisions take the MAC's modular arithmetic.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Hash)]
-pub struct SequenceNumber(oer_portable_wire::U16<12>);
+pub struct SequenceNumber(oer_portable_bounded::bits::U16<12>);
 
 impl SequenceNumber {
     /// Size of the sequence-number space.
     pub const MODULUS: u16 = 4096;
-    pub const ZERO: Self = Self(oer_portable_wire::U16::ZERO);
-    pub const MAX: Self = Self(oer_portable_wire::U16::constant::<{ Self::MASK }>());
+    pub const ZERO: Self = Self(oer_portable_bounded::bits::U16::ZERO);
+    pub const MAX: Self = Self(oer_portable_bounded::bits::U16::constant::<{ Self::MASK }>());
 
     const MASK: u16 = Self::MODULUS - 1;
 
     /// A sequence number, or `None` when `value` exceeds twelve bits.
     pub const fn new(value: u16) -> Option<Self> {
-        match oer_portable_wire::U16::new(value) {
-            Some(value) => Some(Self(value)),
-            None => None,
+        match oer_portable_bounded::bits::U16::new(value) {
+            Ok(value) => Some(Self(value)),
+            Err(_) => None,
         }
     }
 

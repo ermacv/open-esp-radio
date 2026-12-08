@@ -49,7 +49,7 @@ const ARP_FRAME: usize = ethernet::HEADER_LEN + arp::PACKET_LEN;
 /// An echo reply's Ethernet and IPv4 headers.
 const ECHO_HEADERS: usize = ethernet::HEADER_LEN + IPV4_HEADER_LEN;
 /// What control work and a default socket carry.
-const BEST_EFFORT: Dscp = Dscp::from_field(oer_portable_wire::U8::constant::<0>());
+const BEST_EFFORT: Dscp = Dscp::from_field(oer_portable_bounded::bits::U8::constant::<0>());
 
 /// A peer's address and port.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

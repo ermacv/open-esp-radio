@@ -643,9 +643,9 @@ impl PhyRate {
             checked!(bits.checked_mul(spacing_ns)),
             checked!(checked!(divisor.checked_mul(symbol_ns)).checked_mul(8))
         ));
-        match oer_portable_wire::U64::<32>::new(bytes) {
-            Some(bytes) => Some(bytes.to_u32()),
-            None => None,
+        match oer_portable_bounded::bits::U64::<32>::new(bytes) {
+            Ok(bytes) => Some(bytes.to_u32()),
+            Err(_) => None,
         }
     }
 
@@ -780,9 +780,9 @@ impl PhyRate {
                 )
             }
         };
-        match oer_portable_wire::U64::<32>::new(micros) {
-            Some(micros) => Some(Duration::from_micros(micros.get())),
-            None => None,
+        match oer_portable_bounded::bits::U64::<32>::new(micros) {
+            Ok(micros) => Some(Duration::from_micros(micros.get())),
+            Err(_) => None,
         }
     }
 
