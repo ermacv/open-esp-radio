@@ -1664,27 +1664,24 @@ impl<'f, 'a> ReadUsesEvaluator<'f, 'a> {
 }
 
 fn opaque_read_registers(bytes: &[u8], operation: SemanticOp) -> u32 {
-    use oer_tools_analysis_riscv_decode::{
-        Csr, Float, Instruction, Operand as IsaOperand, Register,
-    };
-    match oer_tools_analysis_riscv_decode::decode(bytes, DECODED)
+    use oer_tools_analysis_riscv_decode::{Extension, Memory};
+    let instruction = oer_tools_analysis_riscv_decode::decode(bytes, DECODED)
         .ok()
-        .map(oer_tools_analysis_riscv_decode::Decoded::instruction)
-    {
-        Some(Instruction::Zicsr(Csr {
-            source: IsaOperand::Register(register),
-            ..
-        })) => 1u32.wrapping_shl(u32::from(register.number())) & !1,
-        Some(Instruction::F(Float::Operation { operands, .. })) => operands
-            .iter()
-            .skip(1)
-            .filter_map(|operand| match operand {
-                Some(Register::Integer(register)) => {
-                    Some(1u32.wrapping_shl(u32::from(register.number())))
-                }
-                _ => None,
+        .map(oer_tools_analysis_riscv_decode::Decoded::instruction);
+    match instruction {
+        // A CSR access's source, and an F operation's integer operands (an
+        // F load's or store's base is an address, which the model reads):
+        // the integer registers the model does not follow. `x0` is never
+        // among them.
+        Some(instruction)
+            if instruction.csr().is_some()
+                || (instruction.extension() == Some(Extension::F)
+                    && instruction.memory() == Memory::None) =>
+        {
+            instruction.reads().integers().fold(0, |mask, register| {
+                mask | 1u32.wrapping_shl(u32::from(register.number()))
             })
-            .fold(0, |a, b| a | b),
+        }
         _ if operation == SemanticOp::Unsupported => !1,
         _ => 0,
     }

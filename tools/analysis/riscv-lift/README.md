@@ -31,8 +31,9 @@ every other `jalr` is `Indirect`, so no consumer recognizes returns by
 register.
 
 `is_base_instruction` is the provenance consumers' classification: an
-`Instruction::I`, `M` or `A` operation, of either length (a C or Zcb form is
-the operation it encodes). It excludes Zicsr, Zba, Zbb, Zbs, Zcmp and
+operation of the RV32I base, M or A, as the decoder's `extension()` names
+it, of either length (a C or Zcb form is the operation it encodes); `unimp`
+and a trap return, of no extension either, are told apart by their flow. It excludes Zicsr, Zba, Zbb, Zbs, Zcmp and
 floating-point forms even when their semantics are supported; it does not
 assert complete register effects. Queries over
 `SemanticOp` live in the model, independently of this machine classification.
