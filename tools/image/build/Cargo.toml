@@ -21,6 +21,8 @@ oer-chips-family-facts = { path = "../../../chips/family/facts" }
 # The chips' runtime layouts the image linker gets for an image on the
 # application entry.
 oer-chips-esp32s31-platform-layout = { path = "../../../chips/esp32s31/platform/layout", features = ["build"] }
+# The stage-two contract the writer packs for: its payload CRC.
+oer-chips-family-platform-layout = { path = "../../../chips/family/platform/layout" }
 oer-tools-repository-toolchain = { path = "../../repository/toolchain" }
 oer-tools-os-durable = { path = "../../os/durable" }
 oer-tools-os-process = { path = "../../os/process" }

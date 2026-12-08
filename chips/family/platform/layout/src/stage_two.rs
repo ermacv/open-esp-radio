@@ -44,8 +44,6 @@ pub const HEADER_BYTES: usize = size_of::<Header>();
 /// Byte offset of [`Header::payload_crc32`] in the image.
 pub const CRC_OFFSET: usize = offset_of!(Header, payload_crc32);
 
-const CRC_END: usize = CRC_OFFSET + size_of::<u32>();
-
 /// The entry word of an image's header, readable in a constant: the address
 /// the bootstrap enters. `None` for an image too short to hold it.
 pub const fn entry_of(image: &[u8]) -> Option<u32> {
@@ -137,28 +135,36 @@ impl Header {
 /// Incremental CRC-32 (IEEE 802.3) over payload bytes in image order.
 ///
 /// Bytes at the checksum field's offset are hashed as zero, so the stored
-/// value does not affect its own calculation.
+/// value does not affect its own calculation. The field is [`CRC_OFFSET`]'s
+/// ([`Self::new`]), or the one the image writer's contract names
+/// ([`Self::at`]).
 #[derive(Clone, Copy, Debug)]
 pub struct PayloadCrc {
     state: u32,
     index: usize,
+    /// The checksum field's first byte.
+    field: usize,
 }
 
 impl PayloadCrc {
+    /// The CRC of an image whose checksum field is [`CRC_OFFSET`]'s.
     pub const fn new() -> Self {
+        Self::at(CRC_OFFSET)
+    }
+
+    /// The CRC of an image whose checksum field starts at byte `field`.
+    pub const fn at(field: usize) -> Self {
         Self {
             state: 0xffff_ffff,
             index: 0,
+            field,
         }
     }
 
     /// Hashes the next payload byte.
     pub fn push(&mut self, byte: u8) {
-        let byte = if (CRC_OFFSET..CRC_END).contains(&self.index) {
-            0
-        } else {
-            byte
-        };
+        let field = self.field..self.field.saturating_add(size_of::<u32>());
+        let byte = if field.contains(&self.index) { 0 } else { byte };
         self.index += 1;
         self.state ^= u32::from(byte);
         for _ in 0..8 {
@@ -177,9 +183,10 @@ impl Default for PayloadCrc {
     }
 }
 
-/// CRC of a complete payload held in memory.
-pub fn payload_crc32(payload: &[u8]) -> u32 {
-    let mut crc = PayloadCrc::new();
+/// CRC of a complete payload held in memory, whose checksum field starts
+/// at byte `field` ([`CRC_OFFSET`] for this contract's header).
+pub fn payload_crc32(payload: &[u8], field: usize) -> u32 {
+    let mut crc = PayloadCrc::at(field);
     payload.iter().for_each(|byte| crc.push(*byte));
     crc.finish()
 }
@@ -197,7 +204,7 @@ mod tests {
             payload_end: 0x2000,
             bss_start: 0x2000,
             bss_end: 0x2100,
-            header_size: HEADER_BYTES as u32,
+            header_size: u32::try_from(HEADER_BYTES).unwrap(),
             text_start: 0x1030,
             text_end: 0x1800,
             harts: 0b11,
@@ -213,16 +220,22 @@ mod tests {
 
     #[test]
     fn stored_checksum_does_not_affect_the_payload_crc() {
-        assert_eq!(payload_crc32(&image(0)), payload_crc32(&image(0xdead_beef)));
+        assert_eq!(
+            payload_crc32(&image(0), CRC_OFFSET),
+            payload_crc32(&image(0xdead_beef), CRC_OFFSET)
+        );
         let mut changed = image(0);
         changed[HEADER_BYTES] ^= 1;
-        assert_ne!(payload_crc32(&image(0)), payload_crc32(&changed));
+        assert_ne!(
+            payload_crc32(&image(0), CRC_OFFSET),
+            payload_crc32(&changed, CRC_OFFSET)
+        );
     }
 
     #[test]
     fn checksum_is_standard_crc32_for_bytes_outside_the_field() {
         // CRC-32/ISO-HDLC check value of "123456789".
-        assert_eq!(payload_crc32(b"123456789"), 0xcbf4_3926);
+        assert_eq!(payload_crc32(b"123456789", CRC_OFFSET), 0xcbf4_3926);
     }
 
     #[test]
@@ -274,17 +287,17 @@ mod tests {
         let mut unpacked = [0_u8; 64];
         assert_eq!(hex.len(), unpacked.len() * 2);
         for (byte, pair) in unpacked.iter_mut().zip(hex.chunks_exact(2)) {
-            let digit = |c: u8| (c as char).to_digit(16).unwrap() as u8;
+            let digit = |c: u8| u8::try_from((c as char).to_digit(16).unwrap()).unwrap();
             *byte = digit(pair[0]) << 4 | digit(pair[1]);
         }
         let crc = u32::from_str_radix(fixture("crc32"), 16).unwrap();
         let header = Header::from_le_bytes(&unpacked).unwrap();
         assert!(header.is_compatible());
         assert_eq!(header.payload_crc32, 0);
-        assert_eq!(payload_crc32(&unpacked), crc);
+        assert_eq!(payload_crc32(&unpacked, CRC_OFFSET), crc);
         // The stored CRC does not change its own calculation.
         let mut packed = unpacked;
-        packed[CRC_OFFSET..CRC_END].copy_from_slice(&crc.to_le_bytes());
-        assert_eq!(payload_crc32(&packed), crc);
+        packed[CRC_OFFSET..CRC_OFFSET + size_of::<u32>()].copy_from_slice(&crc.to_le_bytes());
+        assert_eq!(payload_crc32(&packed, CRC_OFFSET), crc);
     }
 }
