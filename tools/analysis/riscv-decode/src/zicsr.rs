@@ -44,6 +44,15 @@ impl Csr {
     pub const fn writes(self) -> Registers {
         Registers::integer(self.dest)
     }
+
+    /// The registers the access reads: its source register; an immediate
+    /// source reads none.
+    pub const fn reads(self) -> Registers {
+        match self.source {
+            Operand::Register(source) => Registers::integer(source),
+            Operand::Immediate(_) => Registers::NONE,
+        }
+    }
 }
 
 /// How a Zicsr access changes its CSR.

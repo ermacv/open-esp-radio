@@ -71,6 +71,28 @@ impl Stack {
         }
     }
 
+    /// The registers the form reads.
+    ///
+    /// SOURCE: the unprivileged ISA, Zcmp: `cm.push` stores its list below
+    /// `sp`; `cm.pop` and the returning pops load from `sp`; `cm.mvsa01`
+    /// moves `a0` and `a1` into its two saved registers, `cm.mva01s` its
+    /// two saved registers into `a0` and `a1`.
+    pub fn reads(self) -> Registers {
+        let sp = Registers::integer(Reg::SP);
+        match self {
+            Self::Push { list, .. } => list_registers(list)
+                .map(Registers::integer)
+                .fold(sp, Registers::union),
+            Self::Pop { .. } => sp,
+            Self::MoveToSaved { .. } => {
+                Registers::integer(Reg::A0).union(Registers::integer(Reg::A1))
+            }
+            Self::MoveFromSaved { first, second } => {
+                Registers::integer(first).union(Registers::integer(second))
+            }
+        }
+    }
+
     /// The form's memory accesses: the stack forms' list, the moves none.
     pub const fn memory(self) -> Memory {
         match self {

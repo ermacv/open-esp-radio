@@ -735,3 +735,75 @@ fn each_form_answers_where_control_goes() {
     // add a0, a1, a2
     assert_eq!(at(0x00c5_8533), Flow::Next);
 }
+
+/// What each form reads: its sources, never `x0`; an immediate reads none.
+#[test]
+fn each_form_answers_what_it_reads() {
+    let reads = |bytes: &[u8]| decode(bytes, DECODED).unwrap().instruction().reads();
+    let x = |n: usize| Register::Integer(Reg::every()[n]);
+    let f = |n: usize| Register::Float(FReg::every()[n]);
+    let set = |registers: &[Register]| {
+        registers.iter().fold(Registers::NONE, |set, &register| {
+            set.union(Registers::of(register))
+        })
+    };
+    for (word, read) in [
+        // add a0, a1, a2; addi a0, a1, 5; sw a2, 8(a1); lw a0, 8(a1)
+        (0x00c5_8533_u32, set(&[x(11), x(12)])),
+        (0x0055_8513, set(&[x(11)])),
+        (0x00c5_a423, set(&[x(11), x(12)])),
+        (0x0085_a503, set(&[x(11)])),
+        // jal ra, 16; lui a0, 1; addi a0, zero, 1 (`li`: `x0` is no read)
+        (0x0100_00ef, Registers::NONE),
+        (0x0000_1537, Registers::NONE),
+        (0x0010_0513, Registers::NONE),
+        // bltu a1, a0, -8; jalr ra, 0(a5)
+        (0xfea5_ece3, set(&[x(10), x(11)])),
+        (0x0007_80e7, set(&[x(15)])),
+        // mul a0, a1, a2; lr.w a0, (a1); amoadd.w a0, a2, (a1)
+        (0x02c5_8533, set(&[x(11), x(12)])),
+        (0x1005_a52f, set(&[x(11)])),
+        (0x00c5_a52f, set(&[x(11), x(12)])),
+        // flw fa0, 0(a1); fsw fa0, 0(a1); fadd.s fa0, fa1, fa2
+        (0x0005_a507, set(&[x(11)])),
+        (0x00a5_a027, set(&[x(11), f(10)])),
+        (0x00c5_f553, set(&[f(11), f(12)])),
+        // csrrw a0, mscratch, a1; csrrwi a0, mscratch, 5
+        (0x3405_9573, set(&[x(11)])),
+        (0x3402_d573, Registers::NONE),
+        // sh2add a0, a1, a2; clz a0, a1 (unary: no right)
+        (0x20c5_c533, set(&[x(11), x(12)])),
+        (0x6005_9513, set(&[x(11)])),
+    ] {
+        assert_eq!(reads(&word.to_le_bytes()), read, "{word:#010x}");
+    }
+    // cm.push {ra, s0}, -16: the list and `sp`; cm.pop {ra}, 16: `sp`;
+    // cm.mvsa01 s0, s1: `a0`, `a1`; cm.mva01s s0, s1: `s0`, `s1`.
+    for (half, read) in [
+        (0xb852_u16, set(&[x(1), x(2), x(8)])),
+        (0xba42, set(&[x(2)])),
+        (0xac26, set(&[x(10), x(11)])),
+        (0xac66, set(&[x(8), x(9)])),
+    ] {
+        assert_eq!(reads(&half.to_le_bytes()), read, "{half:#06x}");
+    }
+}
+
+/// A CSR access answers its access; any other form none.
+#[test]
+fn only_a_csr_access_answers_one() {
+    let csr = |word: u32| {
+        decode(&word.to_le_bytes(), DECODED)
+            .unwrap()
+            .instruction()
+            .csr()
+    };
+    // csrrw a0, mscratch, a1
+    let access = csr(0x3405_9573).unwrap();
+    assert_eq!(
+        (access.op, access.csr, access.dest),
+        (CsrOp::Write, 0x340, Reg::A0)
+    );
+    // add a0, a1, a2
+    assert_eq!(csr(0x00c5_8533), None);
+}

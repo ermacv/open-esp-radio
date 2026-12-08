@@ -68,6 +68,11 @@ impl Registers {
         self.integer == 0 && self.float == 0
     }
 
+    /// Whether the set holds a float register.
+    pub const fn has_float(self) -> bool {
+        self.float != 0
+    }
+
     /// The integer registers in the set, from `x1` up.
     pub fn integers(self) -> impl Iterator<Item = Reg> {
         Reg::every()

@@ -209,6 +209,19 @@ impl fmt::Display for Atomic {
 }
 
 impl Atomic {
+    /// The registers the instruction reads: the address, and the value a
+    /// conditional store or an AMO writes.
+    pub const fn reads(self) -> Registers {
+        match self {
+            Self::LrW { addr, .. } => Registers::integer(addr),
+            Self::ScW { addr, src, .. } | Self::AmoW { addr, src, .. } => {
+                Registers::integer(addr).union(Registers::integer(src))
+            }
+        }
+    }
+}
+
+impl Atomic {
     /// The registers the instruction writes: its destination.
     pub const fn writes(self) -> Registers {
         match self {

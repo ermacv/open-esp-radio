@@ -521,12 +521,13 @@ pub(crate) fn transfers(
                 continue;
             }
         };
-        if let Instruction::Zicsr(access) = instruction
+        let csr = instruction.csr();
+        if let Some(access) = csr
             && let Some(drop) = LevelDrop::of_csr(access)
         {
             level_drops.push((pc, drop));
         }
-        if let Instruction::Zicsr(access) = instruction
+        if let Some(access) = csr
             && access.writes_csr()
             && matches!(
                 access.csr,
@@ -539,14 +540,10 @@ pub(crate) fn transfers(
         if let Instruction::TrapReturn(_) = instruction {
             level_drops.push((pc, LevelDrop::Return));
         }
-        if matches!(
-            instruction,
-            Instruction::F(_)
-                | Instruction::Zicsr(Csr {
-                    csr: float::FFLAGS..=float::FCSR,
-                    ..
-                })
-        ) {
+        // A float register read or written, or a float CSR accessed.
+        if instruction.reads().union(instruction.writes()).has_float()
+            || csr.is_some_and(|access| (float::FFLAGS..=float::FCSR).contains(&access.csr))
+        {
             float_sites.push(pc);
         }
         if let Some(slack) = realignment(&instruction) {
