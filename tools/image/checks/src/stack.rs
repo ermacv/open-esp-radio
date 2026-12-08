@@ -404,7 +404,21 @@ impl Image {
             .map(|root| root.address)
             .chain(roots.bounds.iter().map(|&(_, address)| address))
             .collect();
-        let (view, sizes) = oer_tools_image_stack::classes::view(&facts, &analysis, declared);
+        // The vector table the pipeline generates: every word an entry the
+        // hardware enters, each hart's of the chip, whether this image uses
+        // the hart or not.
+        let mut holders = Vec::new();
+        if let Some(contract) = &contract
+            && contract.stage == Stage::Runtime
+            && let Some(table) = oer_tools_analysis_elf::Elf::parse(&elf)?
+                .symbol(&contract.interrupts.vector_table_symbol)
+        {
+            let start = u32::try_from(table.address)?;
+            let end = start.saturating_add(u32::try_from(table.size)?);
+            holders.push((start, end));
+        }
+        let (view, sizes) =
+            oer_tools_image_stack::classes::view(&facts, &analysis, declared, holders);
         resolutions.extend(oer_tools_image_stack::classes::resolutions(
             &view, &sizes, taken,
         ));

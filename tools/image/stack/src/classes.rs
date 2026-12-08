@@ -28,9 +28,11 @@
 //! function is a site: no structural check reads an archive's tables.
 //!
 //! **The census is the cross-check.** Every function entry whose address
-//! the image's relocations make is a member of a class (a target of the
-//! facts, by any of its names), a declared root or bound, or made by an
-//! archive function (the prebuilt part, whose own sites refuse where
+//! the image's relocations make (a use that makes it: not the low part
+//! completing a high part) is a member of a class (a target of the facts,
+//! by any of its names), a declared root or bound, a word of a generated
+//! object whose every word the hardware enters (the vector table), or made
+//! by an archive function (the prebuilt part, whose own sites refuse where
 //! reached). Any other address refuses every bound
 //! ([`Reason::Unexplained`]), named with the code or data that holds it. A
 //! forging form in the facts ([`Reason::Forged`]) and a crate whose facts
@@ -59,6 +61,10 @@ pub struct View {
     /// The entries the pipeline declares and the image was checked to hold
     /// (the roots), and the layout's bounds that equal a function's entry.
     pub declared: BTreeSet<u32>,
+    /// The extents (start, end) of the objects the pipeline generates whose
+    /// every word is an entry the hardware enters: the vector table, for
+    /// every hart of the chip, a hart this image leaves unused among them.
+    pub declared_holders: Vec<(u32, u32)>,
 }
 
 impl View {
@@ -75,9 +81,11 @@ pub fn view(
     image: &oer_tools_analysis_riscv_program::facts::ImageFacts<'_>,
     analysis: &crate::Analysis,
     declared: BTreeSet<u32>,
+    declared_holders: Vec<(u32, u32)>,
 ) -> (View, BTreeMap<u32, u32>) {
     let mut view = View {
         declared,
+        declared_holders,
         ..View::default()
     };
     let mut sizes = BTreeMap::new();
@@ -93,6 +101,17 @@ pub fn view(
     view.sites.sort_unstable();
     view.sites.dedup();
     for address_use in image.address_uses() {
+        // A use that makes an address: a low part completes the high part
+        // that makes it (a `PCREL_LO12` names its `auipc`'s label, not the
+        // address), and a hint patches nothing.
+        if matches!(
+            address_use.role,
+            oer_tools_analysis_elf::rv32::Role::PcRelativeLow
+                | oer_tools_analysis_elf::rv32::Role::AbsoluteLow
+                | oer_tools_analysis_elf::rv32::Role::Hint
+        ) {
+            continue;
+        }
         let Some(value) = crate::relocations::taken_address(address_use) else {
             continue;
         };
@@ -390,6 +409,10 @@ pub fn resolutions(view: &View, sizes: &BTreeMap<u32, u32>, fact: &taken::Fact) 
         let holder = view.holder(at, sizes);
         if members.contains(&value)
             || view.declared.contains(&value)
+            || view
+                .declared_holders
+                .iter()
+                .any(|&(start, end)| start <= at && at < end)
             || holder.is_some_and(|holder| archive_functions.contains(&holder))
         {
             continue;

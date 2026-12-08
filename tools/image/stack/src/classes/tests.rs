@@ -79,6 +79,7 @@ fn view() -> (View, BTreeMap<u32, u32>) {
             // The vtable in data holds both waker functions.
             addresses: Vec::from([(0x9000, WAKE), (0x9004, DROP)]),
             declared: BTreeSet::new(),
+            declared_holders: Vec::new(),
         },
         sizes,
     )
@@ -332,6 +333,12 @@ fn the_census_refuses_an_address_no_class_root_or_archive_explains() {
     // Declared, it is explained.
     view.0.declared.insert(POLL);
     assert!(reasons(&of(&view, &fact())).is_empty());
+    // Held in a generated table whose every word the hardware enters, it
+    // is declared by its generator.
+    view.0.declared.clear();
+    view.0.declared_holders.push((0x9008, 0x900c));
+    assert!(reasons(&of(&view, &fact())).is_empty());
+    view.0.declared_holders.clear();
     // Made by an archive function, it is the prebuilt part's.
     view.0.declared.clear();
     view.0.addresses.pop();
