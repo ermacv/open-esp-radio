@@ -3730,7 +3730,7 @@ const JUMP_A1: u32 = 0x0005_8067;
 #[test]
 fn a_jump_through_another_register_without_a_known_table_leaves_its_site_open() {
     // At displacement 0 and linking nothing, as a return would be; but
-    // through `a1`, so a jump (`sweep::jalr`), not a return.
+    // through `a1`, so a jump (`Flow::Jump`), not a return.
     let image = executable(&[Symbol {
         name: "root",
         words: vec![JUMP_A1],

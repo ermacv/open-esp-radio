@@ -3,8 +3,9 @@
 use crate::image::{Function, function_bytes};
 use oer_portable_riscv::{clic, machine::float};
 use oer_tools_analysis_riscv_decode::{
-    Access, AccessKind, AddressOp, Base, Csr, Direction, Extensions, Instruction, Integer, Memory,
-    Operand, Reg, Register, Stack, StackAccess, TableJump, Undecoded, decode, list_registers,
+    Access, AccessKind, AddressOp, Base, Comparison, Csr, Direction, Extensions, Flow, Instruction,
+    Integer, Link, Memory, Operand, Reg, Register, StackAccess, TableJump, Target, Trap, Undecoded,
+    decode, list_registers,
 };
 use oer_tools_analysis_riscv_model::*;
 use oer_tools_analysis_riscv_program::facts::ImageFacts;
@@ -279,16 +280,12 @@ fn merges(bytes: &[u8], start: u32, end: u32) -> BTreeSet<u32> {
                 continue;
             }
         };
-        let displacement = match instruction {
-            Instruction::I(
-                Base::Jal { offset, .. }
-                | Base::Beq { offset, .. }
-                | Base::Bne { offset, .. }
-                | Base::Blt { offset, .. }
-                | Base::Bge { offset, .. }
-                | Base::Bltu { offset, .. }
-                | Base::Bgeu { offset, .. },
-            ) => Some(offset.as_u32()),
+        let displacement = match instruction.flow() {
+            Flow::Branch { offset, .. }
+            | Flow::Jump {
+                target: Target::Direct { offset },
+                ..
+            } => Some(offset.as_u32()),
             _ => None,
         };
         if let Some(target) = displacement.map(|d| pc.wrapping_add(d))
@@ -311,10 +308,24 @@ fn fall_through(instruction: &Instruction, facts: &[Option<Fact>; 32]) -> Option
         (_, Some(Fact::Constant(value))) => Some(value),
         _ => None,
     };
-    let (index, entries) = match *instruction {
-        Instruction::I(Base::Bltu { src1, src2, .. }) => (src2, constant(src1)?.checked_add(1)?),
-        Instruction::I(Base::Bgeu { src1, src2, .. }) => (src1, constant(src2)?),
-        _ => return None,
+    let Flow::Branch {
+        comparison,
+        left,
+        right,
+        ..
+    } = instruction.flow()
+    else {
+        return None;
+    };
+    let (index, entries) = match comparison {
+        Comparison::LessUnsigned => (right, constant(left)?.checked_add(1)?),
+        Comparison::GreaterOrEqualUnsigned => (left, constant(right)?),
+        Comparison::Equal
+        | Comparison::NotEqual
+        | Comparison::Less
+        | Comparison::GreaterOrEqual => {
+            return None;
+        }
     };
     (index != Reg::ZERO).then_some((index, bounded(entries)?))
 }
@@ -430,20 +441,6 @@ fn realignment(instruction: &Instruction) -> Option<u64> {
         .then(|| alignment - ENTRY_ALIGNMENT)
 }
 
-/// What a `jalr` is by its registers and displacement alone, before any
-/// value is known: the one definition an image's sweep and an archive's
-/// reading ([`crate::archive`]) share.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Jalr {
-    /// It links `ra`, or `t0`, the alternate link register: a call.
-    Call,
-    /// Through `ra` or `t0` at displacement 0, linking nothing: a return.
-    Return,
-    /// Linking nothing through another register, or at a displacement: a
-    /// jump (a tail call, a table's dispatch or an indirect jump).
-    Jump,
-}
-
 /// Rule 3 (`tasks/628`): a jump through `t0`, the alternate link register,
 /// is a return of its function where every transfer into the function links
 /// `t0` (`links`, the register each entry links in, at least one), the
@@ -458,17 +455,6 @@ pub fn alternate_return(
 ) -> bool {
     let mut links = links.into_iter().peekable();
     links.peek().is_some() && links.all(|link| link == Reg::T0.number()) && !writes_t0 && exits == 1
-}
-
-/// The [`Jalr`] of `jalr dest, displacement(base)`.
-pub fn jalr(base: Reg, dest: Reg, displacement: i32) -> Jalr {
-    if matches!(dest, Reg::RA | Reg::T0) {
-        Jalr::Call
-    } else if dest == Reg::ZERO && matches!(base, Reg::RA | Reg::T0) && displacement == 0 {
-        Jalr::Return
-    } else {
-        Jalr::Jump
-    }
 }
 
 pub(crate) fn transfers(
@@ -565,8 +551,11 @@ pub(crate) fn transfers(
         if let Some(slack) = realignment(&instruction) {
             realigned = realigned.max(slack);
         }
-        if let Instruction::I(Base::Jal { dest: Reg::T0, .. } | Base::Jalr { dest: Reg::T0, .. }) =
-            instruction
+        let flow = instruction.flow();
+        if let Flow::Jump {
+            link: Link::Call(Reg::T0),
+            ..
+        } = flow
         {
             alternate_links.push(pc);
         }
@@ -578,38 +567,48 @@ pub(crate) fn transfers(
             table: None,
             load: None,
         };
-        match instruction {
-            Instruction::I(
-                Base::Beq { offset, .. }
-                | Base::Bne { offset, .. }
-                | Base::Blt { offset, .. }
-                | Base::Bge { offset, .. }
-                | Base::Bltu { offset, .. }
-                | Base::Bgeu { offset, .. },
-            ) => {
+        match flow {
+            Flow::Branch { offset, .. } => {
                 let target = pc.wrapping_add(offset.as_u32());
                 if outside(target) {
                     transfers.push(resolved(target, TransferKind::Tail));
                 }
             }
-            Instruction::I(Base::Jal {
-                offset: displacement,
-                dest,
-            }) => {
-                let target = pc.wrapping_add(displacement.as_u32());
-                if matches!(dest, Reg::RA | Reg::T0) {
+            Flow::Jump {
+                target: Target::Direct { offset },
+                link,
+            } => {
+                let target = pc.wrapping_add(offset.as_u32());
+                if matches!(link, Link::Call(_)) {
                     transfers.push(resolved(target, TransferKind::Call));
                 } else if outside(target) {
                     transfers.push(resolved(target, TransferKind::Tail));
                 }
             }
-            Instruction::I(Base::Jalr {
-                offset: displacement,
-                base,
-                dest,
-            }) => {
-                let class = jalr(base, dest, displacement.as_i32());
-                let link = class == Jalr::Call;
+            // A return through a register an `auipc`/`lui` just set, which
+            // the instruction itself does not write, goes where that value
+            // says: a jump, not a return.
+            Flow::Return { through } => match previous {
+                Some((register, value))
+                    if register == through
+                        && !instruction.writes().contains(Register::Integer(through)) =>
+                {
+                    let target = value & !1;
+                    if outside(target) {
+                        transfers.push(resolved(target, TransferKind::Tail));
+                    }
+                }
+                _ => returns.push((pc, through.number())),
+            },
+            Flow::Jump {
+                target:
+                    Target::Indirect {
+                        base,
+                        offset: displacement,
+                    },
+                link,
+            } => {
+                let link = matches!(link, Link::Call(_));
                 // The link's relocations name a compiler table exactly; a
                 // bounds check or mask only bounds the index.
                 let dispatched = match facts[base.get()] {
@@ -641,8 +640,6 @@ pub(crate) fn transfers(
                             transfers.push(resolved(target, kind));
                         }
                     }
-                    // `ret`: a return, not a transfer.
-                    _ if class == Jalr::Return => returns.push((pc, base.number())),
                     // A table of exactly known length: each entry is a
                     // call, or a jump out of the function; the sweep
                     // already covers jumps inside it.
@@ -689,11 +686,7 @@ pub(crate) fn transfers(
                     }),
                 }
             }
-            // cm.popret and cm.popretz return through ra.
-            Instruction::Zcmp(Stack::Pop { ret: Some(_), .. }) => {
-                returns.push((pc, Reg::RA.number()));
-            }
-            _ => {}
+            Flow::Next | Flow::TrapReturn(_) | Flow::Trap(_) => {}
         }
         previous = upper(&instruction, pc);
         let next = fact(&instruction, pc, &facts, image);
@@ -746,14 +739,17 @@ pub(crate) fn transfers(
         }
         // Code after a trap or unconditional transfer needs independent facts.
         if matches!(
-            instruction,
-            Instruction::Unimp
-                | Instruction::I(
-                    Base::Jal {
-                        dest: Reg::ZERO,
-                        ..
-                    } | Base::Jalr { .. }
-                )
+            flow,
+            Flow::Trap(Trap::Illegal)
+                | Flow::Return { .. }
+                | Flow::Jump {
+                    target: Target::Indirect { .. },
+                    ..
+                }
+                | Flow::Jump {
+                    target: Target::Direct { .. },
+                    link: Link::Nothing,
+                }
         ) {
             facts = [None; 32];
             loads = [None; 32];

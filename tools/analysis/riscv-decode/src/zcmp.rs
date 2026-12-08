@@ -4,6 +4,7 @@
 //! SOURCE: <https://docs.riscv.org/reference/isa/unpriv/zc.html>, "Zcmp".
 use crate::effects::{Direction, Memory, Registers, StackAccess};
 use crate::extensions::Classified;
+use crate::flow::Flow;
 use crate::{Extensions, Instruction, Reg, field, register_name};
 use core::fmt;
 
@@ -24,6 +25,20 @@ pub enum Stack {
     MoveToSaved { first: Reg, second: Reg },
     /// `cm.mva01s`: `a0` and `a1` take two saved registers.
     MoveFromSaved { first: Reg, second: Reg },
+}
+
+impl Stack {
+    /// Where control goes after the form: `cm.popret` and `cm.popretz`
+    /// return through `ra`.
+    pub const fn flow(self) -> Flow {
+        match self {
+            Self::Pop { ret: Some(_), .. } => Flow::Return { through: Reg::RA },
+            Self::Push { .. }
+            | Self::Pop { ret: None, .. }
+            | Self::MoveToSaved { .. }
+            | Self::MoveFromSaved { .. } => Flow::Next,
+        }
+    }
 }
 
 impl Stack {

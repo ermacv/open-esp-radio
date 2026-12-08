@@ -137,10 +137,11 @@ lists them under "compiler facts' refusals".
 `archive::read` reads the functions an image's code reaches without a body
 of ours in the toolchain's own archives (the prebuilt `core` and
 `compiler_builtins`), by their symbols, with the set the Rust target's
-letters name. It classes a `jalr` by the one definition the sweep uses,
-`sweep::jalr`:
+letters name. Where control goes is the decoder's answer
+(`Instruction::flow`), as for the sweep:
 - a call links `ra` or `t0`, the alternate link register;
-- a return goes through `ra` or `t0` at displacement 0 and links nothing;
+- a return goes through `ra` or `t0` at displacement 0 and writes no
+  register (or is a returning `cm.popret`);
 - anything else is a jump.
 
 A call or tail call whose `auipc` a relocation names is a transfer. Any

@@ -58,6 +58,7 @@ mod effects;
 mod extensions;
 mod fields;
 mod float;
+mod flow;
 mod integer;
 mod multiply;
 mod reg;
@@ -79,6 +80,7 @@ pub use effects::{
 };
 pub use fields::Imm;
 pub use float::{Float, Register, Rounding};
+pub use flow::{Comparison, Flow, Link, Target, Trap};
 pub use integer::Integer;
 pub use multiply::Multiply;
 pub use reg::register_name;
@@ -187,6 +189,24 @@ pub enum Instruction {
 }
 
 impl Instruction {
+    /// Where control goes after the instruction: each extension's answer.
+    pub fn flow(self) -> Flow {
+        match self {
+            Self::Unimp => Flow::Trap(Trap::Illegal),
+            Self::I(base) => base.flow(),
+            Self::Zcmp(stack) => stack.flow(),
+            Self::TrapReturn(trap_return) => Flow::TrapReturn(trap_return),
+            Self::M(_)
+            | Self::A(_)
+            | Self::F(_)
+            | Self::Zicsr(_)
+            | Self::Zba(_)
+            | Self::Zbb(_)
+            | Self::Zbs(_)
+            | Self::Zifencei => Flow::Next,
+        }
+    }
+
     /// Every register the instruction writes. The empty set is "writes
     /// nothing": a branch, a store, `unimp`.
     pub fn writes(self) -> Registers {

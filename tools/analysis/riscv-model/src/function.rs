@@ -108,8 +108,10 @@ pub enum InstructionFlow {
         link: bool,
     },
     /// A return to the caller: a jump through the link register `base` at
-    /// offset zero that links nothing, as the ISA's return-address-stack
-    /// hints define it. The decoder marks it, so no consumer tests registers.
+    /// offset zero that writes no register (`rd` is `x0`), or a stack form
+    /// that returns through it. The decoder answers it
+    /// (`oer_tools_analysis_riscv_decode::Flow::Return`), so no consumer
+    /// tests registers.
     Return {
         base: u8,
     },

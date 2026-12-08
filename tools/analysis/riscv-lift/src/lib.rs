@@ -39,7 +39,7 @@
     reason = "host tool: the ban covers the code an image reaches"
 )]
 use oer_tools_analysis_elf::rv32::{self, Role};
-use oer_tools_analysis_riscv_decode::{Base, Extensions, Instruction, Stack};
+use oer_tools_analysis_riscv_decode::{Extensions, Flow, Instruction, Link, Target, Trap};
 use oer_tools_analysis_riscv_model::*;
 pub struct RiscvDecoder;
 impl FunctionDecoder for RiscvDecoder {
@@ -83,23 +83,7 @@ impl FunctionDecoder for RiscvDecoder {
     }
     fn decode(&self, bytes: &[u8]) -> Option<DecodedOp> {
         let (instruction, width) = decode_instruction(bytes)?;
-        let flow = match instruction {
-            Instruction::Unimp => InstructionFlow::Trap,
-            Instruction::I(base) => base_flow(base),
-            Instruction::Zcmp(Stack::Pop { ret: Some(_), .. }) => InstructionFlow::Return {
-                base: oer_tools_analysis_riscv_decode::Reg::RA.number(),
-            },
-            Instruction::M(_)
-            | Instruction::A(_)
-            | Instruction::F(_)
-            | Instruction::Zicsr(_)
-            | Instruction::Zba(_)
-            | Instruction::Zbb(_)
-            | Instruction::Zbs(_)
-            | Instruction::Zcmp(_)
-            | Instruction::Zifencei => InstructionFlow::Next,
-            Instruction::TrapReturn(_) => InstructionFlow::TrapReturn,
-        };
+        let flow = flow(instruction.flow());
         Some(DecodedOp {
             length: width as u8,
             text: instruction.to_string(),
@@ -270,16 +254,18 @@ mod tests {
     }
 
     #[test]
-    fn only_a_jump_through_a_link_register_at_zero_that_links_none_returns() {
+    fn only_a_jump_through_a_link_register_at_zero_that_links_nothing_returns() {
         let flow = |word: u32| RiscvDecoder.decode(&word.to_le_bytes()).unwrap().flow;
-        // jr t0; jalr t1, 0(ra)
+        // jr t0
         assert_eq!(flow(0x0002_8067), InstructionFlow::Return { base: 5 });
-        assert_eq!(flow(0x0000_8367), InstructionFlow::Return { base: 1 });
-        // jalr zero, 4(ra); jalr ra, 0(t0); jr a5
+        // jalr zero, 4(ra); jalr ra, 0(t0); jr a5; jalr t1, 0(ra), which
+        // writes a register and so does not return, though the ISA's
+        // return-address-stack hints would pop for it
         for (word, base, offset, link) in [
             (0x0040_8067, 1, 4, false),
             (0x0002_80e7, 5, 0, true),
             (0x0007_8067, 15, 0, false),
+            (0x0000_8367, 1, 0, false),
         ] {
             assert_eq!(
                 flow(word),
@@ -309,39 +295,36 @@ mod tests {
     }
 }
 
-/// The control flow of an RV32I operation.
-fn base_flow(base: Base) -> InstructionFlow {
-    match base {
-        Base::Jal { offset, dest } => InstructionFlow::Jump {
+/// The model's flow of the decoder's: a link is a call's only where it
+/// writes a link register (`ra` or `t0`).
+fn flow(flow: Flow) -> InstructionFlow {
+    let calls = |link| matches!(link, Link::Call(_));
+    match flow {
+        Flow::Next => InstructionFlow::Next,
+        Flow::Branch { offset, .. } => InstructionFlow::Branch {
             displacement: offset.as_i32(),
-            link: matches!(dest.number(), 1 | 5),
         },
-        // A jump through a link register that links none returns: the
-        // pop hint of the unprivileged ISA's `jalr` table.
-        Base::Jalr { offset, base, dest }
-            if offset.as_i32() == 0
-                && matches!(base.number(), 1 | 5)
-                && !matches!(dest.number(), 1 | 5) =>
-        {
-            InstructionFlow::Return {
-                base: base.number(),
-            }
-        }
-        Base::Jalr { offset, base, dest } => InstructionFlow::Indirect {
+        Flow::Jump {
+            target: Target::Direct { offset },
+            link,
+        } => InstructionFlow::Jump {
+            displacement: offset.as_i32(),
+            link: calls(link),
+        },
+        Flow::Jump {
+            target: Target::Indirect { base, offset },
+            link,
+        } => InstructionFlow::Indirect {
             base: base.number(),
             offset: offset.as_i32(),
-            link: matches!(dest.number(), 1 | 5),
+            link: calls(link),
         },
-        Base::Beq { offset, .. }
-        | Base::Bne { offset, .. }
-        | Base::Blt { offset, .. }
-        | Base::Bge { offset, .. }
-        | Base::Bltu { offset, .. }
-        | Base::Bgeu { offset, .. } => InstructionFlow::Branch {
-            displacement: offset.as_i32(),
+        Flow::Return { through } => InstructionFlow::Return {
+            base: through.number(),
         },
-        Base::Ecall | Base::Ebreak => InstructionFlow::Stop,
-        _ => InstructionFlow::Next,
+        Flow::TrapReturn(_) => InstructionFlow::TrapReturn,
+        Flow::Trap(Trap::Illegal) => InstructionFlow::Trap,
+        Flow::Trap(Trap::EnvironmentCall | Trap::Breakpoint) => InstructionFlow::Stop,
     }
 }
 

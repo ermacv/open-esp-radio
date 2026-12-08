@@ -217,23 +217,6 @@ fn an_offset_outside_the_targets_set_is_unread_from_there() {
 }
 
 #[test]
-fn a_jalr_is_classed_by_its_registers_and_displacement() {
-    let t1 = Reg::constant::<6>();
-    for (base, dest, displacement, class) in [
-        (Reg::RA, Reg::ZERO, 0, Jalr::Return),
-        (Reg::T0, Reg::ZERO, 0, Jalr::Return),
-        (Reg::T0, Reg::ZERO, 4, Jalr::Jump),
-        (t1, Reg::ZERO, 0, Jalr::Jump),
-        // Through a register that is neither link register: a jump.
-        (Reg::A1, Reg::ZERO, 0, Jalr::Jump),
-        (Reg::A0, Reg::RA, 0, Jalr::Call),
-        (Reg::T0, Reg::T0, 0, Jalr::Call),
-    ] {
-        assert_eq!(jalr(base, dest, displacement), class);
-    }
-}
-
-#[test]
 fn a_jump_through_another_register_is_an_indirect_site_of_the_function() {
     // `jalr zero, 0(a1)`: no return, though it links nothing at
     // displacement 0.

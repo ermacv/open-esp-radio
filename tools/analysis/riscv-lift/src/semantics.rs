@@ -1,26 +1,32 @@
 //! RV32 instruction lifting. Compressed forms are expanded by the pinned decoder.
 use super::*;
 use oer_tools_analysis_riscv_decode::{
-    AddressOp, Atomic, BasicOp, Integer, Multiply, SingleBitOp, list_registers,
+    AddressOp, Atomic, Base, BasicOp, Comparison, Integer, Multiply, SingleBitOp, Stack,
+    list_registers,
 };
 impl FunctionSemantics for RiscvDecoder {
     fn branch(&self, bytes: &[u8]) -> Option<(BranchTest, Operand, Operand)> {
-        let (Instruction::I(inst), _) = decode_instruction(bytes)? else {
+        let Flow::Branch {
+            comparison,
+            left,
+            right,
+            ..
+        } = decode_instruction(bytes)?.0.flow()
+        else {
             return None;
         };
-        let (test, a, b) = match inst {
-            Base::Beq { src1, src2, .. } => (BranchTest::Eq, src1, src2),
-            Base::Bne { src1, src2, .. } => (BranchTest::Ne, src1, src2),
-            Base::Blt { src1, src2, .. } => (BranchTest::Lt, src1, src2),
-            Base::Bge { src1, src2, .. } => (BranchTest::Ge, src1, src2),
-            Base::Bltu { src1, src2, .. } => (BranchTest::Ltu, src1, src2),
-            Base::Bgeu { src1, src2, .. } => (BranchTest::Geu, src1, src2),
-            _ => return None,
+        let test = match comparison {
+            Comparison::Equal => BranchTest::Eq,
+            Comparison::NotEqual => BranchTest::Ne,
+            Comparison::Less => BranchTest::Lt,
+            Comparison::GreaterOrEqual => BranchTest::Ge,
+            Comparison::LessUnsigned => BranchTest::Ltu,
+            Comparison::GreaterOrEqualUnsigned => BranchTest::Geu,
         };
         Some((
             test,
-            Operand::Register(a.number()),
-            Operand::Register(b.number()),
+            Operand::Register(left.number()),
+            Operand::Register(right.number()),
         ))
     }
 
