@@ -224,9 +224,37 @@ fn a_jalr_is_classed_by_its_registers_and_displacement() {
         (Reg::T0, Reg::ZERO, 0, Jalr::Return),
         (Reg::T0, Reg::ZERO, 4, Jalr::Jump),
         (t1, Reg::ZERO, 0, Jalr::Jump),
+        // Through a register that is neither link register: a jump.
+        (Reg::A1, Reg::ZERO, 0, Jalr::Jump),
         (Reg::A0, Reg::RA, 0, Jalr::Call),
         (Reg::T0, Reg::T0, 0, Jalr::Call),
     ] {
         assert_eq!(jalr(base, dest, displacement), class);
     }
+}
+
+#[test]
+fn a_jump_through_another_register_is_an_indirect_site_of_the_function() {
+    // `jalr zero, 0(a1)`: no return, though it links nothing at
+    // displacement 0.
+    const JUMP_A1: u32 = 0x0005_8067;
+    let prebuilt = read(
+        &[(
+            "core".to_owned(),
+            object(&[("through_a1", &[JUMP_A1])], &[]),
+        )],
+        &["through_a1".to_owned()].into(),
+        Extensions::RV32IMAC,
+    )
+    .unwrap();
+    let read = function(&prebuilt, "through_a1");
+    assert_eq!(read.indirect.len(), 1);
+    assert_eq!(read.indirect[0].base, Reg::A1.number());
+    assert_eq!(
+        read.exits,
+        [Exit::Jump {
+            offset: 0,
+            register: Reg::A1.number(),
+        }]
+    );
 }

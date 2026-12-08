@@ -3344,3 +3344,21 @@ fn a_source_line_is_the_innermost_frame_s_file_and_line() {
     // No code at the address: no line.
     assert_eq!(dwarf.source_line(0xffff_fffc).unwrap(), None);
 }
+
+/// `jalr zero, 0(a1)`: a jump through a register that is neither link
+/// register.
+const JUMP_A1: u32 = 0x0005_8067;
+
+#[test]
+fn a_jump_through_another_register_without_a_known_table_leaves_its_site_open() {
+    // At displacement 0 and linking nothing, as a return would be; but
+    // through `a1`, so a jump (`sweep::jalr`), not a return.
+    let image = executable(&[Symbol {
+        name: "root",
+        words: vec![JUMP_A1],
+        frame: Some(0),
+    }]);
+    let bound = analyze(&image, &[], &[]).unwrap().bound(TEXT).unwrap();
+    assert_eq!(bound.bytes, None);
+    assert_eq!(bound.unresolved, [(TEXT, Reason::IndirectJump)]);
+}
