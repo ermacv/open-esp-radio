@@ -153,3 +153,37 @@ fn a_bound_the_image_lacks_refuses_and_every_failure_is_named() {
     assert!(refused.contains("`trap`"));
     assert!(refused.contains("the layout's bound `absent` is not in the image"));
 }
+
+#[test]
+fn a_vector_entry_is_read_in_its_own_harts_table() {
+    const STUB_H1: u32 = 0x340;
+    let roots = Vec::from([
+        root(
+            "stub",
+            RootKind::VectorEntry { hart: 0, line: 1 },
+            Presence::Required,
+        ),
+        root(
+            "stub_h1",
+            RootKind::VectorEntry { hart: 1, line: 1 },
+            Presence::Required,
+        ),
+    ]);
+    let mut view = installed();
+    view.functions
+        .insert("stub_h1".into(), (STUB_H1, STUB_H1 + 0x40));
+    // Hart 1's table starts at word `SLOTS`: its line 1 is word 5, and the
+    // two harts' tables differ there.
+    view.vector_words[usize::try_from(SLOTS + 1).expect("a word")] = STUB_H1 | 1;
+    let checks = check(&view, &roots, &[], SLOTS).expect("each in its hart's table");
+    assert_eq!(
+        checks.address(RootKind::VectorEntry { hart: 1, line: 1 }),
+        Some(STUB_H1)
+    );
+    // Hart 1's entry in hart 0's word, and hart 0's in hart 1's: both refuse.
+    view.vector_words[1] = STUB_H1 | 1;
+    view.vector_words[usize::try_from(SLOTS + 1).expect("a word")] = STUB | 1;
+    let refused = refusal(&view, &roots, &[]);
+    assert!(refused.contains("`stub`"), "{refused}");
+    assert!(refused.contains("`stub_h1`"), "{refused}");
+}
