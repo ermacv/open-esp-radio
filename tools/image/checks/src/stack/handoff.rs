@@ -16,7 +16,9 @@
 use std::collections::BTreeSet;
 
 use oer_tools_analysis_elf::Elf;
-use oer_tools_analysis_riscv_decode::{Base, Extensions, Instruction, Reg, decode};
+use oer_tools_analysis_riscv_decode::{
+    Base, Extensions, Flow, Imm, Instruction, Link, Reg, Register, Target, decode,
+};
 use oer_tools_analysis_riscv_lift::RiscvDecoder;
 use oer_tools_analysis_riscv_model::{FunctionSemantics, SemanticOp};
 use oer_tools_image_stack::Fact;
@@ -147,7 +149,7 @@ pub(super) fn constant_jump_target(
     else {
         return None;
     };
-    let Instruction::I(Base::Jalr { offset, base, dest }) = *jump else {
+    let Some((base, offset, Link::Nothing)) = through(*jump) else {
         return None;
     };
     let (
@@ -161,7 +163,7 @@ pub(super) fn constant_jump_target(
     else {
         return None;
     };
-    if dest != Reg::ZERO || upper != base || low != base || src1 != base {
+    if upper != base || low != base || src1 != base {
         return None;
     }
     // An `li`-then-`jr` pair jumps to a constant; a return jumps out.
@@ -173,31 +175,28 @@ pub(super) fn constant_jump_target(
             return false;
         };
         matches!(
-            (previous[0].1, previous[1].1, instructions[index].1),
+            (previous[0].1, previous[1].1, through(instructions[index].1)),
             (
                 Instruction::I(Base::Lui { dest: a, .. }),
                 Instruction::I(Base::Addi { dest: b, src1: c, .. }),
-                Instruction::I(Base::Jalr { base, .. }),
+                Some((base, ..)),
             ) if a == b && b == c && c == base
         )
     };
     let joined = instructions
         .iter()
         .enumerate()
-        .any(|(index, &(pc, instruction, _))| match instruction {
-            Instruction::I(
-                Base::Jal { offset, .. }
-                | Base::Beq { offset, .. }
-                | Base::Bne { offset, .. }
-                | Base::Blt { offset, .. }
-                | Base::Bge { offset, .. }
-                | Base::Bltu { offset, .. }
-                | Base::Bgeu { offset, .. },
-            ) => [*addi_pc, site].contains(&pc.wrapping_add(offset.as_u32())),
+        .any(|(index, &(pc, instruction, _))| match instruction.flow() {
+            Flow::Branch { offset, .. }
+            | Flow::Jump {
+                target: Target::Direct { offset },
+                ..
+            } => [*addi_pc, site].contains(&pc.wrapping_add(offset.as_u32())),
             // A computed jump inside the function could land anywhere.
-            Instruction::I(Base::Jalr { dest, base, .. }) => {
-                dest == Reg::ZERO && !matches!(base, Reg::RA | Reg::T0) && !constant_jump(index)
-            }
+            Flow::Jump {
+                target: Target::Indirect { base, .. },
+                link: Link::Nothing,
+            } => !matches!(base, Reg::RA | Reg::T0) && !constant_jump(index),
             _ => false,
         });
     let _ = lui_pc;
@@ -207,6 +206,23 @@ pub(super) fn constant_jump_target(
             .wrapping_add(offset.as_u32())
             & !1
     })
+}
+
+/// The register a jump through a register (a return among them) reads its
+/// target from, its offset and its link. A `jalr` reads its base before it
+/// writes its link; a returning `cm.popret` loads `ra` first, so no earlier
+/// constant is its target: none for it.
+fn through(instruction: Instruction) -> Option<(Reg, Imm, Link)> {
+    match instruction.flow() {
+        Flow::Jump {
+            target: Target::Indirect { base, offset },
+            link,
+        } => Some((base, offset, link)),
+        Flow::Return { through } if !instruction.writes().contains(Register::Integer(through)) => {
+            Some((through, Imm::ZERO, Link::Nothing))
+        }
+        _ => None,
+    }
 }
 
 /// How deep calls before the installation may nest.
@@ -255,10 +271,13 @@ pub(super) fn installs_stack_pointer(
         let next = pc + length as u32;
         let relative = |displacement: u32| pc.wrapping_add(displacement);
         let within = |target: u32| target >= entry && target < end;
-        match instruction {
-            Instruction::I(Base::Jal { offset, dest }) => {
+        match instruction.flow() {
+            Flow::Jump {
+                target: Target::Direct { offset },
+                link,
+            } => {
                 let target = relative(offset.as_u32());
-                if dest == Reg::ZERO {
+                if link == Link::Nothing {
                     if !within(target) {
                         return Err(format!("the jump at {pc:#010x} leaves the function"));
                     }
@@ -269,8 +288,11 @@ pub(super) fn installs_stack_pointer(
                 }
                 continue;
             }
-            Instruction::I(Base::Jalr { offset, base, dest }) => match (upper, dest) {
-                (Some((register, value)), Reg::RA) if register == base => {
+            Flow::Jump {
+                target: Target::Indirect { base, offset },
+                link,
+            } => match (upper, link) {
+                (Some((register, value)), Link::Call(Reg::RA)) if register == base => {
                     let target = value.wrapping_add(offset.as_u32()) & !1;
                     call(elf, target, top, depth, calls, pc)?;
                     continue;
@@ -281,14 +303,17 @@ pub(super) fn installs_stack_pointer(
                     ));
                 }
             },
-            Instruction::I(
-                Base::Beq { offset, src1, src2 }
-                | Base::Bne { offset, src1, src2 }
-                | Base::Blt { offset, src1, src2 }
-                | Base::Bge { offset, src1, src2 }
-                | Base::Bltu { offset, src1, src2 }
-                | Base::Bgeu { offset, src1, src2 },
-            ) => {
+            Flow::Return { .. } => {
+                return Err(format!(
+                    "the indirect jump at {pc:#010x} is not a call to a known function"
+                ));
+            }
+            Flow::Branch {
+                offset,
+                left: src1,
+                right: src2,
+                ..
+            } => {
                 if src1 == Reg::SP || src2 == Reg::SP {
                     return Err(format!("the branch at {pc:#010x} reads sp"));
                 }
@@ -300,7 +325,7 @@ pub(super) fn installs_stack_pointer(
                 pending.push((next, None));
                 continue;
             }
-            _ => {}
+            Flow::Next | Flow::TrapReturn(_) | Flow::Trap(_) => {}
         }
         // The installation: `auipc sp, hi` followed by `addi sp, sp, lo`
         // forms `top`; nothing else may write or read `sp`.

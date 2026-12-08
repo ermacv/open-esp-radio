@@ -625,3 +625,100 @@ fn a_table_jump_is_named_only_in_a_set_with_zcmt() {
     // Zcmp's forms beside it decode as before: `cm.push {ra}, -16`.
     assert!(decode(&0xb842_u16.to_le_bytes(), zcmt).is_ok());
 }
+
+/// A `jalr` returns only through a link register (`ra`, `t0`) at offset 0
+/// writing nothing; every other one is a jump through its base, linking
+/// what it writes.
+#[test]
+fn a_jalr_returns_only_through_a_link_register_at_zero_writing_nothing() {
+    let (t1, a0, a1) = (Reg::constant::<6>(), Reg::A0, Reg::A1);
+    let flow = |base, dest, offset: i32| {
+        Base::Jalr {
+            offset: Imm::new_i32(offset),
+            base,
+            dest,
+        }
+        .flow()
+    };
+    let jump = |base, offset: i32, link| Flow::Jump {
+        target: Target::Indirect {
+            base,
+            offset: Imm::new_i32(offset),
+        },
+        link,
+    };
+    assert_eq!(
+        flow(Reg::RA, Reg::ZERO, 0),
+        Flow::Return { through: Reg::RA }
+    );
+    assert_eq!(
+        flow(Reg::T0, Reg::ZERO, 0),
+        Flow::Return { through: Reg::T0 }
+    );
+    assert_eq!(flow(Reg::T0, Reg::ZERO, 4), jump(Reg::T0, 4, Link::Nothing));
+    assert_eq!(flow(t1, Reg::ZERO, 0), jump(t1, 0, Link::Nothing));
+    assert_eq!(flow(a1, Reg::ZERO, 0), jump(a1, 0, Link::Nothing));
+    assert_eq!(flow(a0, Reg::RA, 0), jump(a0, 0, Link::Call(Reg::RA)));
+    assert_eq!(
+        flow(Reg::T0, Reg::T0, 0),
+        jump(Reg::T0, 0, Link::Call(Reg::T0))
+    );
+    // Through `ra` at 0, writing `a0`: a jump, not a return.
+    assert_eq!(flow(Reg::RA, a0, 0), jump(Reg::RA, 0, Link::Register(a0)));
+}
+
+/// Every other form's flow: branches with their comparison, `jal` with its
+/// link, the stack's returning pops, the traps and the trap returns.
+#[test]
+fn each_form_answers_where_control_goes() {
+    let at = |word: u32| {
+        decode(&word.to_le_bytes(), Extensions::ALL)
+            .unwrap()
+            .instruction()
+            .flow()
+    };
+    let half = |half: u16| {
+        decode(&half.to_le_bytes(), Extensions::ALL)
+            .unwrap()
+            .instruction()
+            .flow()
+    };
+    // bltu a1, a0, -8
+    assert_eq!(
+        at(0xfea5_ece3),
+        Flow::Branch {
+            comparison: Comparison::LessUnsigned,
+            left: Reg::A1,
+            right: Reg::A0,
+            offset: Imm::new_i32(-8),
+        }
+    );
+    // jal ra, 16; j 16
+    assert_eq!(
+        at(0x0100_00ef),
+        Flow::Jump {
+            target: Target::Direct {
+                offset: Imm::new_i32(16)
+            },
+            link: Link::Call(Reg::RA),
+        }
+    );
+    assert_eq!(
+        at(0x0100_006f),
+        Flow::Jump {
+            target: Target::Direct {
+                offset: Imm::new_i32(16)
+            },
+            link: Link::Nothing,
+        }
+    );
+    // cm.popret {ra}, 16; cm.pop {ra}, 16
+    assert_eq!(half(0xbe42), Flow::Return { through: Reg::RA });
+    assert_eq!(half(0xba42), Flow::Next);
+    assert_eq!(at(0x0000_0073), Flow::Trap(Trap::EnvironmentCall));
+    assert_eq!(at(0x0010_0073), Flow::Trap(Trap::Breakpoint));
+    assert_eq!(half(0), Flow::Trap(Trap::Illegal));
+    assert_eq!(at(0x3020_0073), Flow::TrapReturn(TrapReturn::Machine));
+    // add a0, a1, a2
+    assert_eq!(at(0x00c5_8533), Flow::Next);
+}

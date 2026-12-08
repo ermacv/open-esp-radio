@@ -3,9 +3,9 @@
 //! inputs of the image's rules on the prebuilt part (`tasks/628`, rules 2
 //! and 3).
 //!
-//! A `jalr` is classed by the one definition the image's sweep uses
-//! ([`crate::sweep::jalr`]); a call or tail call whose `auipc` a relocation
-//! names is its transfer. For each function the reading reaches, from the
+//! A jump, a call or a return is the decoder's answer
+//! (`Instruction::flow`), as for the image's sweep; a call or tail call
+//! whose `auipc` a relocation names is its transfer. For each function the reading reaches, from the
 //! symbols asked for and through the transfers of what it reads, it
 //! records:
 //! - its indirect sites: a call or jump through a register no relocated
@@ -29,11 +29,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use oer_tools_analysis_elf::{Elf, SymbolKind, Target, objects, rv32};
 use oer_tools_analysis_riscv_decode::{
-    Base, Extensions, Instruction, Reg, Register, Stack, decode,
+    Base, Extensions, Flow, Instruction, Link, Reg, Register, Target as Jump, decode,
 };
 use serde::{Deserialize, Serialize};
-
-use crate::sweep::{Jalr, jalr};
 
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
@@ -234,11 +232,9 @@ impl<'data> Object<'data> {
                 };
                 let link = linking.and_then(|at| self.instruction(section, at)).map_or(
                     u8::MAX,
-                    |(instruction, _)| match instruction {
-                        Instruction::I(Base::Jalr { dest, .. } | Base::Jal { dest, .. }) => {
-                            dest.number()
-                        }
-                        // A branch links nothing.
+                    |(instruction, _)| match instruction.flow() {
+                        Flow::Jump { link, .. } => link.written().unwrap_or(Reg::ZERO).number(),
+                        // A branch, a return links nothing.
                         _ => Reg::ZERO.number(),
                     },
                 );
@@ -302,77 +298,93 @@ impl<'data> Object<'data> {
                     .find(|relocation| kind(relocation.r_type))
                     .map(|relocation| relocation.symbol.clone())
             };
-            match instruction {
-                Instruction::I(Base::Auipc { dest, .. }) => {
-                    pair = at(offset)
-                        .any(|relocation| is_call(relocation.r_type))
-                        .then_some(dest);
+            // The register a jump through a register reads, with what it
+            // links: a return links nothing. A `jalr` reads its base before
+            // it writes its link; a returning `cm.popret` loads `ra` first,
+            // so no earlier value of it is its target.
+            let flow = instruction.flow();
+            let through = match flow {
+                Flow::Return { through }
+                    if !instruction.writes().contains(Register::Integer(through)) =>
+                {
+                    Some((through, Link::Nothing))
                 }
-                Instruction::I(Base::Jalr {
-                    base,
-                    dest,
-                    offset: displacement,
-                }) => {
-                    if pair == Some(base) {
-                        // A relocated call pair's `jalr`: its transfer is
-                        // the `auipc`'s.
-                        if dest == Reg::ZERO {
-                            let symbol = relocations
-                                .iter()
-                                .rev()
-                                .find(|relocation| relocation.at < offset)
-                                .map(|relocation| relocation.symbol.clone())
-                                .unwrap_or_default();
-                            read.exits.push(Exit::Tail {
-                                offset: local,
-                                symbol,
-                            });
-                        }
-                    } else {
-                        match jalr(base, dest, displacement.as_i32()) {
-                            Jalr::Return => read.exits.push(Exit::Return {
-                                offset: local,
-                                register: base.number(),
-                            }),
-                            Jalr::Call | Jalr::Jump => {
-                                read.indirect.push(Site {
-                                    offset: local,
-                                    text: instruction.to_string(),
-                                    base: base.number(),
-                                    link: dest.number(),
-                                });
-                                if dest == Reg::ZERO {
-                                    read.exits.push(Exit::Jump {
-                                        offset: local,
-                                        register: base.number(),
-                                    });
-                                }
-                            }
-                        }
-                    }
-                    pair = None;
-                }
-                Instruction::I(Base::Jal { dest, .. }) => {
-                    if dest == Reg::ZERO
-                        && let Some(symbol) = named(is_transfer)
-                        && symbol != read.symbol
-                    {
+                Flow::Jump {
+                    target: Jump::Indirect { base, .. },
+                    link,
+                } => Some((base, link)),
+                _ => None,
+            };
+            match through {
+                // A relocated call pair's `jalr`: its transfer is the
+                // `auipc`'s.
+                Some((base, link)) if pair == Some(base) => {
+                    if link == Link::Nothing {
+                        let symbol = relocations
+                            .iter()
+                            .rev()
+                            .find(|relocation| relocation.at < offset)
+                            .map(|relocation| relocation.symbol.clone())
+                            .unwrap_or_default();
                         read.exits.push(Exit::Tail {
                             offset: local,
                             symbol,
                         });
                     }
-                    pair = None;
                 }
-                Instruction::Zcmp(Stack::Pop { ret: Some(_), .. }) => {
-                    read.exits.push(Exit::Return {
+                _ => match flow {
+                    Flow::Return { through } => read.exits.push(Exit::Return {
                         offset: local,
-                        register: Reg::RA.number(),
-                    });
-                    pair = None;
-                }
-                _ => pair = None,
+                        register: through.number(),
+                    }),
+                    Flow::Jump {
+                        target: Jump::Indirect { base, .. },
+                        link,
+                    } => {
+                        read.indirect.push(Site {
+                            offset: local,
+                            text: instruction.to_string(),
+                            base: base.number(),
+                            link: link.written().unwrap_or(Reg::ZERO).number(),
+                        });
+                        if link == Link::Nothing {
+                            read.exits.push(Exit::Jump {
+                                offset: local,
+                                register: base.number(),
+                            });
+                        }
+                    }
+                    Flow::Jump {
+                        target: Jump::Direct { .. },
+                        link: Link::Nothing,
+                    } => {
+                        if let Some(symbol) = named(is_transfer)
+                            && symbol != read.symbol
+                        {
+                            read.exits.push(Exit::Tail {
+                                offset: local,
+                                symbol,
+                            });
+                        }
+                    }
+                    Flow::Next
+                    | Flow::Branch { .. }
+                    | Flow::Jump {
+                        target: Jump::Direct { .. },
+                        ..
+                    }
+                    | Flow::TrapReturn(_)
+                    | Flow::Trap(_) => {}
+                },
             }
+            // The `auipc` of a relocated call pair: its register, for the
+            // next instruction alone.
+            pair = match instruction {
+                Instruction::I(Base::Auipc { dest, .. }) => at(offset)
+                    .any(|relocation| is_call(relocation.r_type))
+                    .then_some(dest),
+                _ => None,
+            };
             offset = offset.saturating_add(length);
         }
         let mut transfers = BTreeSet::new();

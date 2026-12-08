@@ -9,6 +9,7 @@ use crate::effects::{Access, AccessKind, Extend, LoadWidth, Memory, Registers, W
 use crate::field;
 use crate::fields::{Imm, bits, immediate};
 use crate::float::Register;
+use crate::flow::{Comparison, Flow, Link, Target, Trap};
 use crate::{Reg, register_name};
 use core::fmt;
 
@@ -646,6 +647,77 @@ impl fmt::Display for Base {
 }
 
 impl Base {
+    /// Where control goes after the form.
+    pub fn flow(self) -> Flow {
+        let branch = |comparison, left, right, offset| Flow::Branch {
+            comparison,
+            left,
+            right,
+            offset,
+        };
+        match self {
+            Self::Jal { offset, dest } => Flow::Jump {
+                target: Target::Direct { offset },
+                link: Link::of(dest),
+            },
+            Self::Jalr { offset, base, dest }
+                if dest == Reg::ZERO
+                    && offset == Imm::ZERO
+                    && matches!(base, Reg::RA | Reg::T0) =>
+            {
+                Flow::Return { through: base }
+            }
+            Self::Jalr { offset, base, dest } => Flow::Jump {
+                target: Target::Indirect { base, offset },
+                link: Link::of(dest),
+            },
+            Self::Beq { offset, src1, src2 } => branch(Comparison::Equal, src1, src2, offset),
+            Self::Bne { offset, src1, src2 } => branch(Comparison::NotEqual, src1, src2, offset),
+            Self::Blt { offset, src1, src2 } => branch(Comparison::Less, src1, src2, offset),
+            Self::Bge { offset, src1, src2 } => {
+                branch(Comparison::GreaterOrEqual, src1, src2, offset)
+            }
+            Self::Bltu { offset, src1, src2 } => {
+                branch(Comparison::LessUnsigned, src1, src2, offset)
+            }
+            Self::Bgeu { offset, src1, src2 } => {
+                branch(Comparison::GreaterOrEqualUnsigned, src1, src2, offset)
+            }
+            Self::Ecall => Flow::Trap(Trap::EnvironmentCall),
+            Self::Ebreak => Flow::Trap(Trap::Breakpoint),
+            Self::Lui { .. }
+            | Self::Auipc { .. }
+            | Self::Lb { .. }
+            | Self::Lbu { .. }
+            | Self::Lh { .. }
+            | Self::Lhu { .. }
+            | Self::Lw { .. }
+            | Self::Sb { .. }
+            | Self::Sh { .. }
+            | Self::Sw { .. }
+            | Self::Addi { .. }
+            | Self::Slti { .. }
+            | Self::Sltiu { .. }
+            | Self::Xori { .. }
+            | Self::Ori { .. }
+            | Self::Andi { .. }
+            | Self::Slli { .. }
+            | Self::Srli { .. }
+            | Self::Srai { .. }
+            | Self::Add { .. }
+            | Self::Sub { .. }
+            | Self::Sll { .. }
+            | Self::Slt { .. }
+            | Self::Sltu { .. }
+            | Self::Xor { .. }
+            | Self::Srl { .. }
+            | Self::Sra { .. }
+            | Self::Or { .. }
+            | Self::And { .. }
+            | Self::Fence { .. } => Flow::Next,
+        }
+    }
+
     /// The registers the instruction writes: its destination, if it has
     /// one.
     pub const fn writes(self) -> Registers {

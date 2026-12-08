@@ -410,7 +410,7 @@ pub(crate) type Observe<'a> =
 /// - a load or store whose base is not `sp` (no access through the stack
 ///   the load handed over);
 /// - a CSR access;
-/// - then one way out: a return ([`crate::sweep::jalr`]'s [`Jalr::Return`])
+/// - then one way out: a return of no memory access (a `jalr`, `Flow::Return`)
 ///   or a trap return, with no transfer and no other instruction between.
 ///
 /// The load itself may read through `sp`: it reads the function's own
@@ -420,9 +420,8 @@ pub(crate) type Observe<'a> =
 /// function's. The function's stack is handed back by the load: what it used
 /// before the load is its depth, and where the exit goes is not claimed.
 fn hands_back(code: &[u8], start: u32, first: u64) -> bool {
-    use crate::sweep::{Jalr, jalr};
     use oer_tools_analysis_riscv_decode::{
-        Access, AccessKind, Base, Extensions, Instruction, Memory, Reg, Register, decode,
+        Access, AccessKind, Extensions, Flow, Instruction, Memory, Reg, Register, decode,
     };
     let sp = Reg::SP;
     let Some(mut offset) = first
@@ -448,15 +447,18 @@ fn hands_back(code: &[u8], start: u32, first: u64) -> bool {
                 _ => return false,
             }
         } else {
-            match instruction {
-                Instruction::TrapReturn(_) => return true,
-                Instruction::I(Base::Jalr { offset, base, dest }) => {
-                    return jalr(base, dest, offset.as_i32()) == Jalr::Return;
-                }
-                Instruction::Zicsr(_) => {}
-                Instruction::I(_) if matches!(memory, Memory::Access(access) if access.base != sp) =>
-                    {}
-                _ => return false,
+            match instruction.flow() {
+                Flow::TrapReturn(_) => return true,
+                // A `cm.popret` loads through the stack the load handed
+                // over: not this way out.
+                Flow::Return { .. } => return memory == Memory::None,
+                Flow::Next => match instruction {
+                    Instruction::Zicsr(_) => {}
+                    Instruction::I(_) if matches!(memory, Memory::Access(access) if access.base != sp) =>
+                        {}
+                    _ => return false,
+                },
+                Flow::Branch { .. } | Flow::Jump { .. } | Flow::Trap(_) => return false,
             }
         }
         offset += decoded.length().bytes();
