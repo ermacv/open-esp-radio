@@ -4,6 +4,7 @@
 //! copies and a link), so these cases are made as values, not bytes.
 use super::*;
 use crate::tests::{Symbol, executable, with_facts};
+use oer_tools_analysis_riscv_decode::IntegerOp;
 
 const AT: u32 = 0x1000;
 

@@ -39,8 +39,7 @@
     reason = "host tool: the ban covers the code an image reaches"
 )]
 use oer_tools_analysis_elf::rv32::{self, Role};
-use oer_tools_analysis_riscv_decode::DECODED;
-use oer_tools_analysis_riscv_decode::{Flow, Instruction, Link, Target, Trap};
+use oer_tools_analysis_riscv_decode::{Comparison, DECODED, Flow, Instruction, Link, Target, Trap};
 use oer_tools_analysis_riscv_model::*;
 pub struct RiscvDecoder;
 impl FunctionDecoder for RiscvDecoder {
@@ -156,6 +155,7 @@ impl FunctionDecoder for RiscvDecoder {
 mod tests {
     use super::*;
     use oer_tools_analysis_elf::rv32::{R_RISCV_PCREL_HI20, R_RISCV_PCREL_LO12_I};
+    use oer_tools_analysis_riscv_decode::IntegerOp;
     fn relocation(offset: u64, kind: u32, target_offset: u64) -> FunctionRelocation {
         FunctionRelocation {
             section: 9,
@@ -385,7 +385,7 @@ impl FunctionSemantics for StructuralRiscvDecoder {
     fn interrupt_wait(&self, bytes: &[u8]) -> bool {
         RiscvDecoder.interrupt_wait(bytes)
     }
-    fn branch(&self, bytes: &[u8]) -> Option<(BranchTest, Operand, Operand)> {
+    fn branch(&self, bytes: &[u8]) -> Option<(Comparison, Operand, Operand)> {
         RiscvDecoder.branch(bytes)
     }
     fn lift(&self, bytes: &[u8]) -> Lifted {

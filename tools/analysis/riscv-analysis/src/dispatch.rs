@@ -13,6 +13,7 @@
 //! prove, or whose entries leave the function, stays an indirect gap.
 use crate::KnownJump;
 use crate::tables::{JumpTableSource, ProvenTables};
+use oer_tools_analysis_riscv_decode::{Comparison, IntegerOp};
 use oer_tools_analysis_riscv_model::*;
 
 #[cfg(test)]
@@ -342,15 +343,17 @@ fn guarding_bound(
     };
     let entries = match (test, relation) {
         // `bltu limit, index` leaves the range when taken.
-        (BranchTest::Ltu, EdgeKind::Fallthrough) if right == index => {
+        (Comparison::LessUnsigned, EdgeKind::Fallthrough) if right == index => {
             constant(left).and_then(|limit| limit.checked_add(1))
         }
         // `bgeu index, limit` leaves the range when taken.
-        (BranchTest::Geu, EdgeKind::Fallthrough) if left == index => constant(right),
+        (Comparison::GreaterOrEqualUnsigned, EdgeKind::Fallthrough) if left == index => {
+            constant(right)
+        }
         // `bltu index, limit` enters the range when taken.
-        (BranchTest::Ltu, EdgeKind::Taken) if left == index => constant(right),
+        (Comparison::LessUnsigned, EdgeKind::Taken) if left == index => constant(right),
         // `bgeu limit, index` enters the range when taken.
-        (BranchTest::Geu, EdgeKind::Taken) if right == index => {
+        (Comparison::GreaterOrEqualUnsigned, EdgeKind::Taken) if right == index => {
             constant(left).and_then(|limit| limit.checked_add(1))
         }
         _ => None,

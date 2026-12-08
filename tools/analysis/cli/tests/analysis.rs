@@ -38,6 +38,7 @@ use oer_tools_analysis_blobray_application::in_process::Executable;
 use oer_tools_analysis_blobray_application::library::{
     Assumptions, LibraryOutcome, analyze_library,
 };
+use oer_tools_analysis_riscv_decode::IntegerOp;
 use oer_tools_analysis_riscv_model::Work;
 use oer_tools_analysis_riscv_model::*;
 

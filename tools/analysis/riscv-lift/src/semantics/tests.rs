@@ -35,7 +35,11 @@ fn semantic_register_queries_do_not_describe_all_machine_reads() {
     assert!(!op.reads_register(10));
     assert_eq!(
         RiscvDecoder.branch(&branch),
-        Some((BranchTest::Eq, Operand::Register(10), Operand::Register(11)))
+        Some((
+            Comparison::Equal,
+            Operand::Register(10),
+            Operand::Register(11)
+        ))
     );
 
     let indirect = 0x0005_00e7u32.to_le_bytes(); // jalr ra, 0(a0)

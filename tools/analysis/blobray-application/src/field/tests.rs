@@ -1,10 +1,11 @@
+use oer_tools_analysis_riscv_decode::IntegerOp;
 use oer_tools_analysis_riscv_model::Work;
 use std::sync::Arc;
 
 use oer_tools_analysis_riscv_model::{
-    AbstractValue, ArtifactId, Expression, FunctionRecord, FunctionRelocation, IntegerOp,
-    MemoryKind, ObjectId, ObjectLocation, ReferenceKind, ReferenceTarget, SymbolDefinition,
-    SymbolId, SymbolTableKind,
+    AbstractValue, ArtifactId, Expression, FunctionRecord, FunctionRelocation, MemoryKind,
+    ObjectId, ObjectLocation, ReferenceKind, ReferenceTarget, SymbolDefinition, SymbolId,
+    SymbolTableKind,
 };
 
 use super::{FieldRoot, unknown_addresses};

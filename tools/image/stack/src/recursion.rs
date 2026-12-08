@@ -7,6 +7,7 @@
 //! acyclic local graph. Unknown conditions fork; missing semantics, unknown
 //! local jumps, cycles and the local resource limits leave recursion unknown.
 use crate::{Function, Transfer, TransferKind, image};
+use oer_tools_analysis_riscv_decode::{Comparison, IntegerOp};
 use oer_tools_analysis_riscv_lift::RiscvDecoder;
 use oer_tools_analysis_riscv_model::*;
 use oer_tools_analysis_riscv_program::facts::ImageFacts;
@@ -162,7 +163,7 @@ fn stack_value(at: Option<i64>) -> Value {
         .map_or(Value::Unknown, Value::Stack)
 }
 
-fn condition(test: BranchTest, left: Value, right: Value) -> Option<bool> {
+fn condition(test: Comparison, left: Value, right: Value) -> Option<bool> {
     let (Value::Constant(a), Value::Constant(b)) = (left, right) else {
         return None;
     };
@@ -175,7 +176,7 @@ struct Operation {
     flow: InstructionFlow,
     /// The instruction's operations in the order it performs them.
     steps: Lifted,
-    branch: Option<(BranchTest, Operand, Operand)>,
+    branch: Option<(Comparison, Operand, Operand)>,
 }
 
 struct Pending {

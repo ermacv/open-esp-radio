@@ -300,7 +300,7 @@ fn an_unknown_argument_names_what_the_analysis_holds_instead() {
             id: 6,
             offset: 0,
             expression: Expression::Integer {
-                op: oer_tools_analysis_riscv_model::IntegerOp::Add,
+                op: oer_tools_analysis_riscv_decode::IntegerOp::Add,
                 left: AbstractValue::Expression { id: 5 },
                 right: constant(4),
             },

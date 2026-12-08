@@ -9,6 +9,7 @@ publish = false
 description = "Identities, errors, run control and the function decoding and lifting contracts of the RV32 program model"
 
 [dependencies]
+oer-tools-analysis-riscv-decode = { path = "../riscv-decode" }
 hex = { workspace = true }
 serde = { workspace = true, features = ["derive", "rc"] }
 sha2 = { workspace = true }

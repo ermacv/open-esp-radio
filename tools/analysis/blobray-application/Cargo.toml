@@ -9,6 +9,7 @@ publish = false
 description = "Blobray operations over captured executables inside the calling process"
 
 [dependencies]
+oer-tools-analysis-riscv-decode = { path = "../riscv-decode" }
 toml = { workspace = true }
 oer-tools-analysis-elf = { path = "../elf" }
 oer-tools-analysis-function-identity = { path = "../function-identity" }

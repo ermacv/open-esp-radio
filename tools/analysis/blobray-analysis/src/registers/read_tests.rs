@@ -1,4 +1,5 @@
 use super::*;
+use oer_tools_analysis_riscv_decode::{Comparison, IntegerOp};
 
 #[test]
 fn read_flow_uses_the_formula_written_in_the_report() {
@@ -38,9 +39,9 @@ impl FunctionDecoder for Decoder {
     }
 }
 impl FunctionSemantics for Decoder {
-    fn branch(&self, bytes: &[u8]) -> Option<(BranchTest, Operand, Operand)> {
+    fn branch(&self, bytes: &[u8]) -> Option<(Comparison, Operand, Operand)> {
         (bytes.first() == Some(&3)).then_some((
-            BranchTest::Ne,
+            Comparison::NotEqual,
             Operand::Register(6),
             Operand::Immediate(0),
         ))

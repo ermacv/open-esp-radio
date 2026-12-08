@@ -1,5 +1,6 @@
 //! Expression identity and measured interning complexity.
 use super::*;
+use oer_tools_analysis_riscv_decode::IntegerOp;
 /// Work whose limit is already passed: every checkpoint refuses.
 fn exhausted() -> Work {
     let mut work = Work::new(0);

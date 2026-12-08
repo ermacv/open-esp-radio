@@ -9,6 +9,7 @@ publish = false
 description = "Bounded control-flow and value analysis of one function over the RV32 program model"
 
 [dependencies]
+oer-tools-analysis-riscv-decode = { path = "../riscv-decode" }
 oer-tools-analysis-riscv-model = { path = "../riscv-model" }
 
 [lints]

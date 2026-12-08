@@ -2,6 +2,7 @@
 use crate::navigation::Facts;
 use oer_tools_analysis_blobray_domain::*;
 use oer_tools_analysis_riscv_decode::DECODED;
+use oer_tools_analysis_riscv_decode::{Comparison, IntegerOp};
 use oer_tools_analysis_riscv_model::*;
 use std::collections::BTreeMap;
 mod arguments;
@@ -302,7 +303,7 @@ impl ReadKnown {
         result
     }
     fn integer(op: IntegerOp, a: Self, b: Self) -> Self {
-        use IntegerOp::*;
+        use oer_tools_analysis_riscv_decode::IntegerOp::*;
         match op {
             AndNot => Self::integer(And, a, b.not()),
             OrNot => Self::integer(Or, a, b.not()),
@@ -413,7 +414,7 @@ struct ReadInstruction<'a> {
     site: u64,
     opaque: u32,
     operation: SemanticOp,
-    branch: Option<(BranchTest, Operand, Operand)>,
+    branch: Option<(Comparison, Operand, Operand)>,
     flow: InstructionFlow,
     address: Option<&'a AbstractValue>,
     value: Option<(u8, ReadAtom, ReadKnown)>,
@@ -1698,7 +1699,7 @@ fn read_operation(
 ) -> ReadDependency {
     let mut out = ReadDependency::empty(l.source);
     let right = b.constant_value();
-    use IntegerOp::*;
+    use oer_tools_analysis_riscv_decode::IntegerOp::*;
     match op {
         And | Or | Xor | AndNot | OrNot | XorNot => {
             let (b, r) = if matches!(op, AndNot | OrNot | XorNot) {

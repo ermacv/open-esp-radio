@@ -1,0 +1,143 @@
+//! What the extensions share: the integer operations an instruction
+//! computes (the base's, M's and the three bit-manipulation parts'), and
+//! their one arithmetic, which every reader evaluates.
+//!
+//! SOURCE: the unprivileged ISA, "RV32I Base Integer Instruction Set"
+//! (integer computational instructions), "M Extension for Integer
+//! Multiplication and Division" (the division-by-zero and overflow results
+//! of its table), and "B Extension for Bit Manipulation" (Zba, Zbb, Zbs).
+use serde::{Deserialize, Serialize};
+
+/// An integer operation over two words. A unary operation ignores its
+/// right operand.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum IntegerOp {
+    Add,
+    Sub,
+    And,
+    Or,
+    Xor,
+    Shl,
+    Shr,
+    Sar,
+    Lt,
+    Ltu,
+    Mul,
+    Mulh,
+    Mulhsu,
+    Mulhu,
+    Div,
+    Divu,
+    Rem,
+    Remu,
+    /// Zba `shNadd`: the left operand shifted by N, plus the right.
+    ShiftAdd1,
+    ShiftAdd2,
+    ShiftAdd3,
+    /// Zbb logic with an inverted right operand.
+    AndNot,
+    OrNot,
+    XorNot,
+    Min,
+    Minu,
+    Max,
+    Maxu,
+    RotateLeft,
+    RotateRight,
+    /// Zbb unary operations; the right operand is ignored.
+    CountLeadingZeros,
+    CountTrailingZeros,
+    PopCount,
+    SignExtendByte,
+    SignExtendHalf,
+    OrCombineBytes,
+    ByteReverse,
+    /// Zbs single-bit operations on the bit the right operand indexes.
+    BitSet,
+    BitClear,
+    BitInvert,
+    BitExtract,
+}
+
+/// The high word of a 64-bit product.
+const fn high(product: u64) -> u32 {
+    let [_, _, _, _, a, b, c, d] = product.to_le_bytes();
+    u32::from_le_bytes([a, b, c, d])
+}
+
+impl IntegerOp {
+    /// The RV32 result of this operation on two words.
+    pub fn evaluate(self, a: u32, b: u32) -> u32 {
+        use IntegerOp::*;
+        let (sa, sb) = (a.cast_signed(), b.cast_signed());
+        // A shift amount, an index of a bit or a rotation is the low five
+        // bits of the right operand.
+        let amount = b & 31;
+        let bit = 1_u32.wrapping_shl(amount);
+        let [low, half, ..] = a.to_le_bytes();
+        match self {
+            Add => a.wrapping_add(b),
+            Sub => a.wrapping_sub(b),
+            And => a & b,
+            Or => a | b,
+            Xor => a ^ b,
+            Shl => a.wrapping_shl(amount),
+            Shr => a.wrapping_shr(amount),
+            Sar => sa.wrapping_shr(amount).cast_unsigned(),
+            Lt => u32::from(sa < sb),
+            Ltu => u32::from(a < b),
+            Mul => a.wrapping_mul(b),
+            Mulh => high(i64::from(sa).wrapping_mul(i64::from(sb)).cast_unsigned()),
+            Mulhsu => high(i64::from(sa).wrapping_mul(i64::from(b)).cast_unsigned()),
+            Mulhu => high(u64::from(a).wrapping_mul(u64::from(b))),
+            // Division by zero gives all ones; the overflowing signed
+            // division gives the dividend (the M extension's table).
+            Div => match sa.checked_div(sb) {
+                Some(quotient) => quotient.cast_unsigned(),
+                None if b == 0 => u32::MAX,
+                None => a,
+            },
+            Divu => a.checked_div(b).unwrap_or(u32::MAX),
+            // The remainder by zero is the dividend; of the overflowing
+            // division, zero.
+            Rem => match sa.checked_rem(sb) {
+                Some(remainder) => remainder.cast_unsigned(),
+                None if b == 0 => a,
+                None => 0,
+            },
+            Remu => a.checked_rem(b).unwrap_or(a),
+            ShiftAdd1 => a.wrapping_shl(1).wrapping_add(b),
+            ShiftAdd2 => a.wrapping_shl(2).wrapping_add(b),
+            ShiftAdd3 => a.wrapping_shl(3).wrapping_add(b),
+            AndNot => a & !b,
+            OrNot => a | !b,
+            XorNot => !(a ^ b),
+            Min if sa < sb => a,
+            Min => b,
+            Minu if a < b => a,
+            Minu => b,
+            Max if sa > sb => a,
+            Max => b,
+            Maxu if a > b => a,
+            Maxu => b,
+            RotateLeft => a.rotate_left(amount),
+            RotateRight => a.rotate_right(amount),
+            CountLeadingZeros => a.leading_zeros(),
+            CountTrailingZeros => a.trailing_zeros(),
+            PopCount => a.count_ones(),
+            SignExtendByte => i32::from(low.cast_signed()).cast_unsigned(),
+            SignExtendHalf => i32::from(i16::from_le_bytes([low, half])).cast_unsigned(),
+            OrCombineBytes => {
+                let [b0, b1, b2, b3] = a.to_le_bytes();
+                let or = |byte: u8| if byte == 0 { 0 } else { 0xff };
+                u32::from_le_bytes([or(b0), or(b1), or(b2), or(b3)])
+            }
+            ByteReverse => a.swap_bytes(),
+            BitSet => a | bit,
+            BitClear => a & !bit,
+            BitInvert => a ^ bit,
+            BitExtract => a.wrapping_shr(amount) & 1,
+        }
+    }
+}

@@ -12,6 +12,7 @@
     reason = "test code: a test may panic"
 )]
 use oer_tools_analysis_riscv_analysis::*;
+use oer_tools_analysis_riscv_decode::{Comparison, IntegerOp};
 use oer_tools_analysis_riscv_model::*;
 
 const TABLE: u32 = 0x1000;
@@ -122,11 +123,15 @@ impl FunctionSemantics for Fixture {
         })
     }
 
-    fn branch(&self, bytes: &[u8]) -> Option<(BranchTest, Operand, Operand)> {
+    fn branch(&self, bytes: &[u8]) -> Option<(Comparison, Operand, Operand)> {
         match u64::from(bytes[0]) * 2 {
-            0..=12 => Some((BranchTest::Eq, Operand::Register(10), Operand::Register(0))),
+            0..=12 => Some((
+                Comparison::Equal,
+                Operand::Register(10),
+                Operand::Register(0),
+            )),
             50 if self.bounded => Some((
-                BranchTest::Ltu,
+                Comparison::LessUnsigned,
                 Operand::Register(12),
                 Operand::Register(11),
             )),

@@ -1,11 +1,12 @@
 //! RV32 instruction lifting. Compressed forms are expanded by the pinned decoder.
 use super::*;
+use oer_tools_analysis_riscv_decode::IntegerOp;
 use oer_tools_analysis_riscv_decode::{
     AddressOp, Atomic, Base, BasicOp, Comparison, Integer, Multiply, SingleBitOp, Stack,
     list_registers,
 };
 impl FunctionSemantics for RiscvDecoder {
-    fn branch(&self, bytes: &[u8]) -> Option<(BranchTest, Operand, Operand)> {
+    fn branch(&self, bytes: &[u8]) -> Option<(Comparison, Operand, Operand)> {
         let Flow::Branch {
             comparison,
             left,
@@ -15,16 +16,8 @@ impl FunctionSemantics for RiscvDecoder {
         else {
             return None;
         };
-        let test = match comparison {
-            Comparison::Equal => BranchTest::Eq,
-            Comparison::NotEqual => BranchTest::Ne,
-            Comparison::Less => BranchTest::Lt,
-            Comparison::GreaterOrEqual => BranchTest::Ge,
-            Comparison::LessUnsigned => BranchTest::Ltu,
-            Comparison::GreaterOrEqualUnsigned => BranchTest::Geu,
-        };
         Some((
-            test,
+            comparison,
             Operand::Register(left.number()),
             Operand::Register(right.number()),
         ))

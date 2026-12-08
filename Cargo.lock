@@ -2562,6 +2562,7 @@ dependencies = [
  "oer-tools-analysis-elf",
  "oer-tools-analysis-function-identity",
  "oer-tools-analysis-riscv-analysis",
+ "oer-tools-analysis-riscv-decode",
  "oer-tools-analysis-riscv-lift",
  "oer-tools-analysis-riscv-model",
  "oer-tools-analysis-riscv-program",
@@ -2640,6 +2641,7 @@ dependencies = [
 name = "oer-tools-analysis-riscv-analysis"
 version = "0.1.0"
 dependencies = [
+ "oer-tools-analysis-riscv-decode",
  "oer-tools-analysis-riscv-model",
 ]
 
@@ -2649,6 +2651,7 @@ version = "0.1.0"
 dependencies = [
  "oer-portable-bounded",
  "oer-portable-riscv-isa",
+ "serde",
 ]
 
 [[package]]
@@ -2674,6 +2677,7 @@ name = "oer-tools-analysis-riscv-model"
 version = "0.1.0"
 dependencies = [
  "hex",
+ "oer-tools-analysis-riscv-decode",
  "serde",
  "serde_json",
  "sha2 0.10.9",

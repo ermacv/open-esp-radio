@@ -7,9 +7,9 @@
 //! fold into the current displacement; every load starts the next one.
 
 use oer_tools_analysis_blobray_domain::LibraryFunction;
+use oer_tools_analysis_riscv_decode::IntegerOp;
 use oer_tools_analysis_riscv_model::{
-    AbstractValue, Expression, FunctionIndex, FunctionRecord, IntegerOp, MemoryKind, Result,
-    SymbolId, Work,
+    AbstractValue, Expression, FunctionIndex, FunctionRecord, MemoryKind, Result, SymbolId, Work,
 };
 use serde::{Deserialize, Serialize};
 
