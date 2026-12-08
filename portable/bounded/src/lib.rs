@@ -144,6 +144,25 @@ impl<const COUNT: usize> Index<COUNT> {
         Self(byte as usize)
     }
 
+    /// The number of zeros below `word`'s lowest one, 128 for an empty
+    /// word, when every such number (at most 128) is below `COUNT`. A
+    /// smaller bound refuses to build:
+    ///
+    /// ```compile_fail,E0080
+    /// let zeros = oer_portable_bounded::Index::<128>::trailing_zeros(8);
+    /// # let _ = zeros;
+    /// ```
+    pub const fn trailing_zeros(word: u128) -> Self {
+        const {
+            if COUNT <= u128::BITS as usize {
+                panic!("every count of a word's trailing zeros is below the bound");
+            }
+        };
+        // At most 128: the low byte is the whole number.
+        let [byte, ..] = word.trailing_zeros().to_le_bytes();
+        Self(byte as usize)
+    }
+
     /// `value`'s remainder by `COUNT`. A bound of zero has none and refuses
     /// to build:
     ///

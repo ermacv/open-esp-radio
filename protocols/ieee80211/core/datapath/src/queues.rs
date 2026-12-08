@@ -29,6 +29,9 @@ const END: u8 = u8::MAX;
 const TID_BITS: u32 = 3;
 /// TIDs, hence queues, of one peer.
 const TIDS: usize = 1 << TID_BITS;
+/// The positions a mask's lowest set bit has: a bit of a `u128`, or 128
+/// for an empty mask.
+const POSITIONS: usize = 129;
 
 /// One logical queue: a peer's TID.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -81,15 +84,15 @@ impl<const PEERS: usize> QueueId<PEERS> {
         1_u128.wrapping_shl(self.position())
     }
 
-    /// The queue of a set bit of the masks, `position` its trailing zeros.
-    /// A mask holds the bits of queues alone, below 128: the low byte is
-    /// the whole position, its peer one of the `PEERS` (the reduction
-    /// below `PEERS` is the reads' own).
-    fn of_bit(position: u32) -> Self {
-        let [low, ..] = position.to_le_bytes();
+    /// The queue of a mask's lowest set bit, `position` its index. A mask
+    /// holds the bits of queues alone and is not empty where it is read,
+    /// so its position's peer is one of the `PEERS` (the reduction below
+    /// `PEERS` is the reads' own).
+    fn of_bit(position: Index<POSITIONS>) -> Self {
+        let position = position.get();
         Self {
-            peer: Peer::of_index(Index::residue(usize::from(low.wrapping_shr(TID_BITS)))),
-            tid: Index::<TIDS>::residue(usize::from(low)).read(&WmmUserPriority::ALL),
+            peer: Peer::of_index(Index::residue(position.wrapping_shr(TID_BITS))),
+            tid: Index::<TIDS>::residue(position).read(&WmmUserPriority::ALL),
         }
     }
 }
@@ -289,7 +292,7 @@ impl<M, const POOL: usize, const PEERS: usize> TxQueues<M, POOL, PEERS> {
         if self.active == 0 {
             return None;
         }
-        self.pop(QueueId::of_bit(self.active.trailing_zeros()))
+        self.pop(QueueId::of_bit(Index::trailing_zeros(self.active)))
     }
 
     /// `queue`'s head waits for its window: the queue is not ready until
@@ -315,7 +318,7 @@ impl<M, const POOL: usize, const PEERS: usize> TxQueues<M, POOL, PEERS> {
         }
         // Only one: no comparison.
         if ready.is_power_of_two() {
-            return Some(QueueId::of_bit(ready.trailing_zeros()));
+            return Some(QueueId::of_bit(Index::trailing_zeros(ready)));
         }
         // The highest category any ready queue holds.
         let rank = Peer::<PEERS>::every()
@@ -391,7 +394,7 @@ impl<M, const POOL: usize, const PEERS: usize> TxQueues<M, POOL, PEERS> {
         if mine == 0 {
             return None;
         }
-        self.pop(QueueId::of_bit(mine.trailing_zeros()))
+        self.pop(QueueId::of_bit(Index::trailing_zeros(mine)))
     }
 
     /// Start `peer`'s accounts anew and clear its waits, its queues empty:
