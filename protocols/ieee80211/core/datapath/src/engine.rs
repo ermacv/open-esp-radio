@@ -3890,7 +3890,7 @@ where
     fn own_number(&mut self, _seal: Seal, peer: Peer<PEERS>) -> Option<SequenceNumber> {
         match peer.slot(&mut self.entries) {
             Entry::Linked(linked) => linked.link.numbers.take(LinkSpace::Station),
-            _ => None,
+            Entry::Free => None,
         }
     }
 
