@@ -22,6 +22,16 @@ operations of the PHY crate and the HAL, in the radio system's order
   `MacFirstReset`), the PHY client and the tracking due;
 - RX enable and channel 13 at 20 MHz.
 
+It transmits at the product's per-rate targets
+(`PhyTxTargetPowerProfile::PRODUCTION`) under the regulatory ceiling: the
+least of the domain's limit less the antenna's gain, the chip's maximum and
+the installation's cap, which the probe sets to 10 dBm. Every target is
+above the cap, so every rate's pair is the cap's power code, 10. The
+receiver (`esp32s31-rx-ring`, which shares `src/radio.rs`) transmits its
+acknowledgements at every target 0, the code 0; each probe gives its
+targets by its own `transmit_targets`. The pair's figures in the notes up
+to `tasks/622`'s session are of a sender at the code 0.
+
 It then starts the MAC on the receive ring's atoms, over a small ring of
 its own (8 descriptors, 256-octet buffers), which it serves no frame
 of; its state is in the counters:

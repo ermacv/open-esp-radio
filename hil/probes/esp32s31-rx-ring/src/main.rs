@@ -63,5 +63,14 @@ mod restore;
 mod usb;
 #[cfg(target_arch = "riscv32")]
 use image::{ConsoleUsb, InterruptTable, WakeToken};
+#[cfg(target_arch = "riscv32")]
+/// The targets the receiver transmits at (its acknowledgements), before the
+/// regulatory ceiling (`radio.rs`): every target 0, the power code 0 at
+/// every rate, as when its state carried the configuration without a target
+/// profile.
+pub(crate) fn transmit_targets() -> oer_chips_esp32s31_radio_phy::PhyTxTargetPowerProfile {
+    oer_chips_esp32s31_radio_phy::PhyTxTargetPowerProfile::PRODUCTION.with_maximum_quarter_dbm(0)
+}
+
 #[cfg(not(target_arch = "riscv32"))]
 fn main() {}

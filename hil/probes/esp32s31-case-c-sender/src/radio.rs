@@ -616,13 +616,8 @@ pub(crate) async fn bring_up<'a, 't, O: BringUpObserver>(
             ))
         })
         .ok_or((phase::CEILING, 0))?;
-    // The probe transmits at the targets it had when its state carried the
-    // configuration without a target profile (every target 0): the
-    // production profile capped at 0, then at the ceiling, gives the same
-    // pair for every rate.
-    let tx_power = PhyTxTargetPowerProfile::PRODUCTION
-        .with_maximum_quarter_dbm(0)
-        .with_maximum_quarter_dbm(ceiling.quarter_dbm());
+    // The probe's own targets (`crate::transmit_targets`), under the ceiling.
+    let tx_power = crate::transmit_targets().with_maximum_quarter_dbm(ceiling.quarter_dbm());
     let events = [
         MacCoexEvent::Event1,
         MacCoexEvent::Event3,
