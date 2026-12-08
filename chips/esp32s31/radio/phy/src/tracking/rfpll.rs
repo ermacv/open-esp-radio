@@ -15,16 +15,6 @@
 pub mod search;
 pub mod thermal;
 
-/// Value-only terminal observation. This is not an RF access or lock proof.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct Observation {
-    pub request: thermal::Request,
-    pub outcome: thermal::Outcome,
-    /// Age from sensor acquisition start at RFPLL entry, including sensor waits.
-    /// None means the acquisition or observation clock was unavailable/invalid.
-    pub sample_age_micros: Option<u64>,
-}
-
 use crate::analog::frequency::{
     PhyFrequencyCapCorrection, PhyFrequencyCapMemoryOutcome, PhyFrequencyCapMemoryRequest,
 };

@@ -156,25 +156,3 @@ RF behavior, elapsed time or linked coexistence grants.
 
 Production runs this child only inside the periodic parameter-tracking graph,
 under its normal thermal predicate; no protocol selects it alone.
-
-## Terminal observations
-
-The parameter target executor calls `PhyTargetObserver::rfpll_completed` only
-after the child reaches its terminal state and commits its reference. The
-value-only `Observation` retains the thermal request and exact procedure result;
-it grants no access to the hardware. No callback runs on an unfinished or failed
-child.
-
-A missing correction means the thermal predicate skipped hardware work. A
-present zero correction may have zero accepted samples; it is not a lock claim.
-For a nonzero correction, the result includes the completed memory entry count
-and restored frequency index. The selected capacitor is the requested helper
-input, not readback of the clamped value. Temperature is the retained sample used
-at invocation, not an implicit new sensor reading. These distinctions remain
-explicit in a separate, correlated RFPLL detail record, preserving the bounded
-main pause record. Normal production observers remain no-ops.
-
-Observers opting into `OBSERVE_RFPLL_AGE` also receive the conservative sample
-age at RFPLL entry, measured from acquisition start. Missing or invalid timing
-is `None`; zero is never substituted. With observation disabled, this detail
-adds no clock read. Age records provenance and does not authorize RF access.

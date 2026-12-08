@@ -319,6 +319,17 @@ fn the_largest_answer_of_each_endpoint_fits_one_frame() {
             }),
         ),
         (
+            "last passed",
+            encoded_length(&LastPassed::Passed(TrackingPass {
+                temperature: i16::MIN,
+                rfpll: Child::Updated,
+                wifi_i2c: Child::Updated,
+                tx_power: Child::Updated,
+                calibration_common: Branch::Committed,
+                calibration_transmit: Branch::Committed,
+            })),
+        ),
+        (
             "level restarted",
             encoded_length(&LevelRestarted::Restarted {
                 late_polls: u32::MAX,
@@ -449,11 +460,11 @@ fn both_images_share_the_radio_s_endpoints_and_keep_their_own_apart() {
     // answers: the two snapshots share their page.
     assert_eq!(shared.len(), 13);
     // Each side's own: the sender four endpoints and four answers, the
-    // receiver nine and eight (the hand-over's, the take-down's, the warm
-    // reset's and the restore fields' among them; the power words answer
-    // with the page).
+    // receiver ten and nine (the hand-over's, the take-down's, the warm
+    // reset's, the restore fields' and the last pass's among them; the
+    // power words answer with the page).
     assert_eq!(sender.len(), 13 + 8);
-    assert_eq!(receiver.len(), 13 + 19);
+    assert_eq!(receiver.len(), 13 + 21);
 }
 
 fn signal_of(values: &[i8]) -> Signal {

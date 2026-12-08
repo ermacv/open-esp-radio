@@ -81,7 +81,7 @@ fn measured_rfpll_reference_waits_for_restoration_and_commit() {
     for _ in 0..256 {
         assert_eq!(
             child
-                .state()
+                .state
                 .rfpll_tracking_request(None)
                 .reference_temperature,
             20
@@ -151,7 +151,7 @@ fn measured_rfpll_reference_waits_for_restoration_and_commit() {
         .unwrap();
     assert_eq!(
         child
-            .state()
+            .state
             .rfpll_tracking_request(None)
             .reference_temperature,
         20

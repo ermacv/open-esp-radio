@@ -59,6 +59,19 @@ pub struct ModemWords {
 pub struct ModemBusOpen<'a>(PhantomData<&'a ()>);
 
 impl<P: RadioPlacement> RadioPhyRegisters<P> {
+    /// The AGC's antenna control word (`AGC_ANTENNA_CONTROL`, its disable
+    /// gate bit 29 among its fields) as the hardware holds it, read behind
+    /// the open modem register bus `_bus`. Writes nothing.
+    pub fn observe_agc_antenna_control(
+        &self,
+        _bus: &ModemBusOpen<'_>,
+    ) -> oer_chips_esp32s31_pac::wifi_bb::agc_antenna_control::R {
+        self.peripherals
+            .phy_agc_oracle
+            .wifi_bb
+            .read_agc_antenna_control()
+    }
+
     /// The radio's power words, and the modem register bus: its words and
     /// its proof when its gate words read open. Writes nothing.
     pub fn observe_power(&self) -> (RadioPowerWords, ModemBus<'_>) {

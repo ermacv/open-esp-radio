@@ -296,9 +296,11 @@ fn main(
         cold: {
             let observed = parts.radio.observe_power();
             let platform = parts.radio.observe_platform_clocks(&observed.1);
+            let agc_disable = pair::agc_disable(&parts.radio, &observed.1);
             pair::cold(
                 u32::from(reset_cause.code()),
                 observed,
+                agc_disable,
                 platform,
                 pads.received(),
                 pair::debugger_attached(),

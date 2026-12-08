@@ -169,10 +169,9 @@ operations.
 ## Timing observations
 
 [Observation](observation.rs) keeps the step engine's timings
-(`EngineTiming`, `GainTiming`, the RFPLL commands' `RfpllEngineTrace`) for
-an observer that asks for them (`PhyTargetObserver::engine_completed`,
-`rfpll_engine_trace`), and the operations' names they are told with. The PHY
-keeps no recorder of its own: a measurement is an event under `oer_trace`
+(`EngineTiming`, `GainTiming`, the RFPLL commands' `RfpllEngineTrace`) and the
+operations' names; the engine fills them when its caller lends a place, and
+no caller in the build does. The PHY keeps no recorder of its own: a measurement is an event under `oer_trace`
 with its reader in a probe, added in one change with it. Default observers
 require no clock or storage.
 

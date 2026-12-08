@@ -27,9 +27,9 @@ use std::{
 
 use oer_hil_services_radio_pair::{
     self as service, BringUp, BroughtUp, Counters, Expect, Expecting, HandOver, HandedOver,
-    PhyRecord, ReceiveCounters, ReceiverRequest, Record, RegistrationWaits, Round, SenderRequest,
-    Sent, SnapshotCold, SnapshotPage, SnapshotUp, Stall, Stood, Stop, Stopped, Target, Targeted,
-    Turn, TurnKind, Turned, TurnedRf, Window, Windowed,
+    LastPass, PhyRecord, ReceiveCounters, ReceiverRequest, Record, RegistrationWaits, Round,
+    SenderRequest, Sent, SnapshotCold, SnapshotPage, SnapshotUp, Stall, Stood, Stop, Stopped,
+    Target, Targeted, Turn, TurnKind, Turned, TurnedRf, Window, Windowed,
 };
 use oer_protocols_hil_protocol::Service as _;
 use oer_tools_hil_harness::{Case, Cx, Failure, Role, Scenario, check};
@@ -592,6 +592,8 @@ fn turns(
     name: &str,
 ) -> Result<(), Failure> {
     let mut turns = Vec::new();
+    // Each turn's tracking pass: its temperature and what each child did.
+    let mut passes = Vec::new();
     for turn in 0..count {
         let began = timeline.now();
         let turned = cx.device(RECEIVER)?.call(
@@ -641,8 +643,10 @@ fn turns(
         if ended {
             break;
         }
+        passes.push(cx.device(RECEIVER)?.call(LastPass, STEP)?);
     }
     keep(cx, RECEIVER, &format!("{name}-turns"), &turns);
+    keep(cx, RECEIVER, &format!("{name}-passes"), &passes);
     counters(cx, RECEIVER, &format!("counters-{name}"))
 }
 
@@ -815,7 +819,13 @@ fn case_c(cx: &mut Cx<'_>) -> Result<(), Failure> {
                 cx,
                 SENDER,
                 "rounds-failure",
-                &serde_json::json!({ "millis": at, "receiver_step": during }),
+                // The queue's raised events say how the failed round's frame
+                // ended at the MAC: completed, timed out or collided.
+                &serde_json::json!({
+                    "millis": at,
+                    "receiver_step": during,
+                    "raised": stopped.queue.raised,
+                }),
             );
             failed.push(format!(
                 "case C: {stopped:?}, the receiver at {}",
@@ -824,6 +834,14 @@ fn case_c(cx: &mut Cx<'_>) -> Result<(), Failure> {
         }
         other @ Sent::Refused(_) => failed.push(format!("case C: {other:?}")),
     }
+    // The power codes the sender's ordinary queue holds after its rounds:
+    // the codes its last frames were sent with.
+    let sender_up = snapshot(cx, SENDER, Snapshot::Up)?;
+    let queue_power: Vec<_> = sender_up
+        .iter()
+        .filter(|reading| reading.item == service::Item::MacTxQueuePower)
+        .collect();
+    keep(cx, SENDER, "queue-power-after-case-c", &queue_power);
     if failed.is_empty() {
         return Ok(());
     }

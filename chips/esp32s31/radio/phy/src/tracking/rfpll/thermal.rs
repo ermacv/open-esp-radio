@@ -23,8 +23,9 @@ impl Request {
     }
 
     pub const fn is_due(self) -> bool {
-        (self.current_temperature as i32 - self.reference_temperature as i32).unsigned_abs()
-            >= self.threshold() as u32
+        self.current_temperature
+            .abs_diff(self.reference_temperature)
+            >= self.threshold() as u16
     }
 }
 
@@ -90,10 +91,6 @@ impl Transition {
             })
         };
         Self { request, step }
-    }
-
-    pub const fn request(&self) -> Request {
-        self.request
     }
 
     #[inline(always)]

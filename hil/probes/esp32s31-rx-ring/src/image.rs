@@ -503,9 +503,11 @@ fn main(
         cold: {
             let observed = parts.radio.observe_power();
             let platform = parts.radio.observe_platform_clocks(&observed.1);
+            let agc_disable = pair::agc_disable(&parts.radio, &observed.1);
             pair::cold(
                 u32::from(reset_cause.code()),
                 observed,
+                agc_disable,
                 platform,
                 pads.received(),
                 pair::debugger_attached(),
@@ -1159,6 +1161,13 @@ pub(crate) enum Answer {
     LevelWaited(service::LevelWaited),
     LevelRestarted(service::LevelRestarted),
     RestoreTable(service::RestoreTable),
+    LastPassed(service::LastPassed),
+}
+
+impl From<service::LastPassed> for Answer {
+    fn from(answer: service::LastPassed) -> Self {
+        Self::LastPassed(answer)
+    }
 }
 
 impl From<service::RestoreTable> for Answer {
@@ -1294,6 +1303,7 @@ impl oer_hil_agent::serve::Answer for Answer {
             Self::LevelWaited(answer) => frame.write(answer),
             Self::LevelRestarted(answer) => frame.write(answer),
             Self::RestoreTable(answer) => frame.write(answer),
+            Self::LastPassed(answer) => frame.write(answer),
         }
     }
 }
@@ -1629,6 +1639,8 @@ struct PowerTurned<'a, 't> {
     reset: oer_chips_esp32s31_hal::radio::ieee80211::init::MacBlockReset,
     down: pair::PowerReadings,
     up: pair::PowerReadings,
+    /// The tracking pass the turn ran when one was due.
+    pass: Option<service::TrackingPass>,
 }
 
 /// A turn of power: RF closed, Wi-Fi's clocks released, coexistence left
@@ -1669,7 +1681,7 @@ async fn power_turn<'a, 't>(
     ))
     .map_err(|_| (POWER_TURN, 8))?;
     let wake_micros = crate::radio::micros_between(began, timer.now());
-    let mut open = apart!(track_if_due(open, timer, dac))?;
+    let (mut open, pass) = apart!(track_if_due(open, timer, dac))?;
     let reset = open
         .radio()
         .reset_wifi_mac_block(clocked.clocks_on(), first, crate::radio::CBW);
@@ -1684,6 +1696,7 @@ async fn power_turn<'a, 't>(
         reset,
         down,
         up,
+        pass,
     })
 }
 
@@ -1731,15 +1744,23 @@ async fn track_now<'a, 't>(
     mut open: RfOpen<'a, 't>,
     timer: &CooperativeTimer<'_>,
     dac: &FirstDac,
-) -> Result<(RfOpen<'a, 't>, u32, service::Conversions), Failure> {
+) -> Result<
+    (
+        RfOpen<'a, 't>,
+        u32,
+        service::Conversions,
+        service::TrackingPass,
+    ),
+    Failure,
+> {
     let mut tally = ConversionTally(service::Conversions::default(), dac);
     open.set_calibration_threshold(CalibrationThreshold::Diagnostic(0));
     let began = timer.now();
     let tracked = crate::radio::track(open, &mut tally).await;
     let track_micros = crate::radio::micros_between(began, timer.now());
-    let mut open = tracked?;
+    let (mut open, pass) = tracked?;
     open.set_calibration_threshold(CalibrationThreshold::Vendor);
-    Ok((open, track_micros, tally.conversions()))
+    Ok((open, track_micros, tally.conversions(), pass))
 }
 
 async fn close_and_wake<'a, 't>(
@@ -1822,6 +1843,7 @@ fn refuse(
         ReceiverCommand::RestoreFields(_) => {
             answer(identity, service::RestoreTable::Refused(refusal));
         }
+        ReceiverCommand::LastPass(_) => answer(identity, service::LastPassed::Refused(refusal)),
     }
 }
 
@@ -2324,6 +2346,8 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
     };
     let mut sender = None;
     let mut record = PowerRecord::default();
+    // The last turn's tracking pass: absent when it ran none.
+    let mut last_pass: Option<service::TrackingPass> = None;
     let mut receiving = Receiving::Up {
         running,
         open,
@@ -2559,6 +2583,13 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
                     },
                 }));
             }
+            ReceiverCommand::LastPass(_) => answer(
+                id,
+                match last_pass {
+                    Some(pass) => service::LastPassed::Passed(pass),
+                    None => service::LastPassed::NoPass,
+                },
+            ),
             ReceiverCommand::Turn(request) => {
                 let Some(sender) = sender else {
                     answer(id, service::Turned::Refused(Refusal::NoSender));
@@ -2662,7 +2693,8 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
                 // turn's first temperature read tells its DAC, after the
                 // wake where the turn has one.
                 let dac = FirstDac::default();
-                let (open, rf, mut clocked, reset) = if request.kind == service::TurnKind::PowerTurn
+                let (open, rf, mut clocked, reset, pass) = if request.kind
+                    == service::TurnKind::PowerTurn
                 {
                     match apart!(power_turn(
                         &mut held, open, access, clocks_on, timer, platform, &dac
@@ -2671,7 +2703,13 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
                             // The stop's reset is spent by the turn's own.
                             let _stop_reset = reset;
                             record.turned(turned.down, turned.up);
-                            (turned.open, turned.rf, turned.clocked, turned.reset)
+                            (
+                                turned.open,
+                                turned.rf,
+                                turned.clocked,
+                                turned.reset,
+                                turned.pass,
+                            )
                         }
                         Err((phase, index)) => failed!(Receiving::Stopped, phase, index),
                     }
@@ -2679,18 +2717,19 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
                     let rf = match request.kind {
                         // A power turn is the branch below.
                         service::TurnKind::PowerTurn => Err((POWER_TURN, 0x7f)),
-                        service::TurnKind::Restart => Ok((open, service::TurnedRf::Kept)),
+                        service::TurnKind::Restart => Ok((open, service::TurnedRf::Kept, None)),
                         service::TurnKind::CloseAndWake => {
                             match apart!(close_and_wake(open, timer, platform)) {
                                 Ok((open, close_micros, wake_micros, woken)) => {
                                     record.woken = Some(woken);
-                                    apart!(track_if_due(open, timer, &dac)).map(|open| {
+                                    apart!(track_if_due(open, timer, &dac)).map(|(open, pass)| {
                                         (
                                             open,
                                             service::TurnedRf::ClosedAndWoken {
                                                 close_micros,
                                                 wake_micros,
                                             },
+                                            pass,
                                         )
                                     })
                                 }
@@ -2702,7 +2741,7 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
                                 Ok((open, close_micros, wake_micros, woken)) => {
                                     record.woken = Some(woken);
                                     apart!(track_now(open, timer, &dac)).map(
-                                        |(open, track_micros, conversions)| {
+                                        |(open, track_micros, conversions, pass)| {
                                             (
                                                 open,
                                                 service::TurnedRf::Tracked {
@@ -2711,6 +2750,7 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
                                                     track_micros,
                                                     conversions,
                                                 },
+                                                Some(pass),
                                             )
                                         },
                                     )
@@ -2719,20 +2759,24 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
                             }
                         }
                     };
-                    let (open, rf, clocked, reset) = match rf {
-                        Ok((open, rf)) => (
+                    let (open, rf, clocked, reset, pass) = match rf {
+                        Ok((open, rf, pass)) => (
                             open,
                             rf,
                             WifiClocked::from_running(access, clocks_on),
                             reset,
+                            pass,
                         ),
                         Err((phase, index)) => {
                             turns.access = Some((access, clocks_on));
                             failed!(Receiving::Stopped, phase, index)
                         }
                     };
-                    (open, rf, clocked, reset)
+                    (open, rf, clocked, reset, pass)
                 };
+                // The turn's pass, answered by `LastPass`: the turn's own
+                // answer has no room left in a frame.
+                last_pass = pass;
                 // T5: the next start from the cold preparation.
                 let began = EmbassyClock.now();
                 let mut walker = parts.walker;
@@ -2942,7 +2986,8 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
                     | ReceiverCommand::WarmReset(_)
                     | ReceiverCommand::LevelWait(_)
                     | ReceiverCommand::LevelRestart(_)
-                    | ReceiverCommand::RestoreFields(_) => {}
+                    | ReceiverCommand::RestoreFields(_)
+                    | ReceiverCommand::LastPass(_) => {}
                 }
             }
         }
