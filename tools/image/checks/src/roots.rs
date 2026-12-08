@@ -60,8 +60,8 @@ pub struct View {
     pub references: Vec<(u32, u32)>,
     /// The vector table's words, hart after hart, where the image has one.
     pub vector_words: Vec<u32>,
-    /// Every relocation of an allocated section, code or data:
-    /// `(at, target)`.
+    /// Every relocation of an allocated section, code or data, but one that
+    /// names a linker script's absolute symbol: `(at, target)`.
     pub uses: Vec<(u32, u32)>,
     /// The data objects an installed trap names as holders: their start
     /// and their words.
@@ -113,6 +113,17 @@ impl View {
             .collect();
         for index in allocated {
             for relocation in elf.relocations(index)? {
+                // A linker script's absolute symbol (a section's bound) names
+                // no function or object, even where its value equals one's
+                // address, as the census reads it.
+                if let oer_tools_analysis_elf::Target::Symbol(symbol) = relocation.target
+                    && elf.symbol_at(symbol).is_ok_and(|symbol| {
+                        symbol.kind == oer_tools_analysis_elf::SymbolKind::Unknown
+                            && symbol.section.is_none()
+                    })
+                {
+                    continue;
+                }
                 let Ok(target) = elf.target_address(&relocation) else {
                     continue;
                 };
