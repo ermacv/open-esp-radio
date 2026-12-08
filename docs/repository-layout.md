@@ -30,7 +30,7 @@ tools/analysis/{blobray, blobray-analysis, blobray-application, blobray-artifact
 tools/chip/profile/
 tools/hil/{cli, harness, link}/
 tools/image/{build, bundle, checks, cli, compiler-facts, esp-idf, linker,
-    stack}/
+    stack, taken}/
 tools/lab/{arbiter, board, cli, client, fixture, fixture-helpers, model,
     records, router, service}/
 tools/os/{clock, durable, process, serial}/

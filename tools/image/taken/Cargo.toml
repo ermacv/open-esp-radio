@@ -1,0 +1,18 @@
+[package]
+name = "oer-tools-image-taken"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "The format of the taken-address facts between the compiler wrapper and the link's assembler"
+
+[dependencies]
+serde = { workspace = true, features = ["derive"] }
+
+[dev-dependencies]
+serde_json = { workspace = true }
+
+[lints]
+workspace = true

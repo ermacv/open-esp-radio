@@ -144,14 +144,17 @@ calls, which a closure over the image reads:
 **The link's list.** Compiler facts are an input of the link. A crate
 that links (a binary) has, beside its link's output, the list
 `<output>.taken-link.json` of the crates that link holds: its own first,
-with the sidecar this session wrote before the list; each crate it loads
-from the build, with its sidecar beside its archive and the hash that
-sidecar must name; and each crate of the toolchain's sysroot, with its
-archive. The list of an earlier session is removed before the sidecar is
-written, and a list is written only after its crate's sidecar. The link's
-stack analysis finds the list by its output's path and assembles the
-link's taken fact from it (`oer_tools_image_stack`); the wrapper collects,
-writes and assembles nothing else, and depends on no analysis crate.
+with the sidecar this session wrote before the list and no hash; each
+crate it loads from the build, with its sidecar beside its archive and the
+hash that sidecar must name; and each crate of the toolchain's sysroot,
+with its archive. The list of an earlier session is removed before the
+sidecar is written, and a list is written only after its crate's sidecar.
+The sidecar and the list are written with the types of
+`oer-tools-image-taken` (`tools/image/taken`), the format's one
+description, which the link's assembler reads with. The link's stack
+analysis finds the list by its output's path and assembles the link's
+taken fact from it (`oer_tools_image_stack`); the wrapper collects, writes
+and assembles nothing else, and depends on no analysis crate.
 
 A class is read only from a function pointer type (`bridge::FnPointer`),
 so the rule by place never meets a place without one.

@@ -59,13 +59,13 @@ fn main() -> ExitCode {
         // them in its own link, by the list written beside its output.
         // A link's list is written after its own crate's sidecar, in the
         // same session, or not at all: an earlier list is removed first.
-        let taken = taken::Taken::collect(generated);
+        let taken = taken::Collection::collect(generated);
         if let Some(output) = &configuration.binary
             && let Err(error) = taken::remove_link(output)
         {
             eprintln!("warning: taken link list: {error}");
         }
-        match taken::write(&taken, generated.crate_hash.as_deref(), &configuration) {
+        match taken::write(taken, generated.crate_hash.clone(), &configuration) {
             Err(error) => eprintln!("warning: taken report: {error}"),
             Ok(()) => {
                 if let Some(output) = &configuration.binary

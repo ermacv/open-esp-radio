@@ -651,11 +651,11 @@ fn a_sidecar_names_its_crate_hash_and_a_link_lists_every_crate_it_holds() {
         "leaf",
         &[],
     );
-    let leaf = report(&directory, "leaf.taken.json");
-    let hash = leaf["crate_hash"]
-        .as_str()
-        .expect("the sidecar names its crate's hash");
-    assert!(!hash.is_empty(), "{leaf:#}");
+    let leaf: oer_tools_image_taken::Sidecar = read(&directory, "leaf.taken.json");
+    let hash = leaf
+        .crate_hash
+        .expect("a library's sidecar names its crate's hash");
+    assert!(!hash.is_empty());
     // A library links nothing: it has no list.
     assert!(!directory.join("leaf.taken-link.json").exists());
     let external = format!("leaf={}", directory.join("libleaf.rlib").display());
@@ -667,42 +667,51 @@ fn a_sidecar_names_its_crate_hash_and_a_link_lists_every_crate_it_holds() {
         Membership::Workspace,
         "bin",
     );
-    let image = report(&directory, "image.taken.json");
-    let list = report(&directory, "image.taken-link.json");
-    let crates = list["crates"]
-        .as_array()
-        .expect("the list holds the link's crates");
+    let image: oer_tools_image_taken::Sidecar = read(&directory, "image.taken.json");
+    let list: oer_tools_image_taken::List = read(&directory, "image.taken-link.json");
+    use oer_tools_image_taken::Source;
     // The link's own crate comes first, with its own sidecar, written in
     // the same session: a binary has no hash to check it by.
-    assert_eq!(crates[0]["name"], "image", "{list:#}");
-    assert!(crates[0]["hash"].is_null(), "{list:#}");
-    assert!(image["crate_hash"].is_null(), "{image:#}");
+    let own = &list.crates[0];
+    assert_eq!(own.name, "image");
+    assert_eq!(own.hash, None);
+    assert_eq!(image.crate_hash, None);
     assert_eq!(
-        crates[0]["sidecar"],
-        directory.join("image.taken.json").display().to_string()
+        own.source,
+        Source::Sidecar {
+            path: directory.join("image.taken.json")
+        }
     );
     // A crate it loads has the sidecar beside its archive, named with the
     // hash that sidecar records.
-    let leaf_entry = crates
+    let leaf = list
+        .crates
         .iter()
-        .find(|entry| entry["name"] == "leaf")
+        .find(|linked| linked.name == "leaf")
         .expect("the link holds `leaf`");
-    assert_eq!(leaf_entry["hash"], hash, "{list:#}");
+    assert_eq!(leaf.hash.as_deref(), Some(hash.as_str()));
     assert_eq!(
-        leaf_entry["sidecar"],
-        directory.join("leaf.taken.json").display().to_string()
+        leaf.source,
+        Source::Sidecar {
+            path: directory.join("leaf.taken.json")
+        }
     );
-    assert!(leaf_entry["archive"].is_null(), "{list:#}");
-    // The toolchain's crates are named by their archives, with no sidecar.
-    let core = crates
+    // The toolchain's crates are named by their archives.
+    let core = list
+        .crates
         .iter()
-        .find(|entry| entry["name"] == "core")
+        .find(|linked| linked.name == "core")
         .expect("the link holds `core`");
-    assert!(core["sidecar"].is_null(), "{list:#}");
     assert!(
-        core["archive"]
-            .as_str()
-            .is_some_and(|archive| archive.ends_with(".rlib")),
-        "{list:#}"
+        matches!(&core.source, Source::Archive { path } if path.extension().is_some_and(|extension| extension == "rlib")),
+        "{core:?}"
     );
+}
+
+/// The file `file` of `directory`, read by the format's type.
+fn read<T: serde::de::DeserializeOwned>(directory: &Path, file: &str) -> T {
+    serde_json::from_slice(
+        &std::fs::read(directory.join(file)).expect("compiler fixture data is valid"),
+    )
+    .expect("compiler fixture data is valid")
 }

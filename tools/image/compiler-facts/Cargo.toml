@@ -9,6 +9,7 @@ publish = false
 description = "Reports large monomorphized MIR values through the pinned compiler's public API"
 
 [dependencies]
+oer-tools-image-taken = { path = "../taken" }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 sha2 = { workspace = true }

@@ -11,6 +11,10 @@
 //! - a trait object type, for a vtable's drop.
 use std::collections::BTreeSet;
 
+use oer_tools_image_taken::{
+    Bodiless, BodilessKind, Call, Class, Edge, Forging, Form, Generation, LIST_SCHEMA, Linked,
+    List, Read, Refusal, Retyping, SIDECAR_SCHEMA, Sidecar, Source, SysrootCrate, Taken, Target,
+};
 use rustc_public::{
     CrateDef, CrateItem, ItemKind,
     mir::{
@@ -20,173 +24,20 @@ use rustc_public::{
     },
     ty::{AdtKind, Allocation, ClosureKind, ConstantKind, MirConst, RigidTy, Span, Ty, TyKind},
 };
-use serde::Serialize;
 
 use crate::bridge::{Classes, FnPointer, Generated, Shape};
 
-/// What an indirect call of the class may reach.
-#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize)]
-#[serde(tag = "kind", rename_all = "kebab-case")]
-pub enum Class {
-    Pointer {
-        signature: String,
-    },
-    Method {
-        method: String,
-    },
-    Drop {
-        object: String,
-    },
-    /// A function's address in a place whose type is no function pointer
-    /// (an erased pointer): its class is not the place's.
-    Erased {
-        place: String,
-    },
-}
-
-/// How a target's address is taken.
-#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum Form {
-    /// A function item coerced to a function pointer.
-    Reify,
-    /// A non-capturing closure coerced to a function pointer.
-    Closure,
-    /// An entry of a vtable an unsizing or a constant makes.
-    Vtable,
-    /// A function's address inside a constant.
-    Constant,
-    /// A function's address inside a static's initializer.
-    Static,
-}
-
-#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize)]
-pub struct Target {
-    pub symbol: String,
-    pub form: Form,
-    pub class: Class,
-    /// The instance or the static that takes it.
-    pub by: String,
-}
-
-#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize)]
-pub struct Call {
-    pub instance: String,
-    pub class: Class,
-}
-
-/// A function pointer of one class given another class: whatever the first
-/// class may reach, a call of the second may reach. The value is in general
-/// a parameter, not a named function, so the record is an edge between the
-/// two classes, which the consumer closes over.
-#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize)]
-pub struct Retyping {
-    pub instance: String,
-    pub from: Class,
-    pub to: Class,
-}
-
-/// A form that would make a function pointer from what holds none.
-#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum Forging {
-    /// A cast to a pointer to a type holding a function pointer, from a
-    /// pointer to a type that holds no function pointer at that place (the
-    /// erasing direction is free), or from an integer.
-    PointerCast,
-    /// A transmute into a type holding a function pointer, from a type that
-    /// holds no function pointer at that place.
-    Transmute,
-    /// A union whose fields hold function pointers of different classes.
-    Union,
-}
-
-#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize)]
-pub struct Refusal {
-    pub instance: String,
-    pub form: Forging,
-    pub detail: String,
-    pub span: String,
-}
-
-/// An instance whose body the collection read: one the crate generates,
-/// or a callee with a body that it does not (rule 4: a body is read whether
-/// it is generated or not).
-#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize)]
-pub struct Read {
-    pub symbol: String,
-    pub generated: Generation,
-}
-
-#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum Generation {
-    Generated,
-    NotGenerated,
-}
-
-/// A direct call, or a drop's glue, from an instance read to its callee.
-#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize)]
-pub struct Edge {
-    pub caller: String,
-    pub callee: String,
-}
-
-/// A callee the compiler has no body for, by what it is.
-#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize)]
-pub struct Bodiless {
-    pub symbol: String,
-    pub kind: BodilessKind,
-}
-
-#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum BodilessKind {
-    /// A compiler-made body (drop glue, a shim).
-    Shim,
-    /// A foreign function: the linker's, the assembly's or the ROM's.
-    Foreign,
-    /// A variant's or a struct's constructor.
-    Constructor,
-    /// A function of another crate whose MIR its metadata does not carry.
-    Item,
-}
-
-impl BodilessKind {
-    fn of(instance: &Instance) -> Self {
-        if matches!(instance.kind, InstanceKind::Shim) {
-            Self::Shim
-        } else if instance.is_foreign_item() {
-            Self::Foreign
-        } else if matches!(CrateItem(instance.def.def_id()).kind(), ItemKind::Ctor(_)) {
-            Self::Constructor
-        } else {
-            Self::Item
-        }
+/// What a callee without a body is.
+fn bodiless_kind(instance: &Instance) -> BodilessKind {
+    if matches!(instance.kind, InstanceKind::Shim) {
+        BodilessKind::Shim
+    } else if instance.is_foreign_item() {
+        BodilessKind::Foreign
+    } else if matches!(CrateItem(instance.def.def_id()).kind(), ItemKind::Ctor(_)) {
+        BodilessKind::Constructor
+    } else {
+        BodilessKind::Item
     }
-}
-
-/// A crate the session loads from the toolchain's sysroot, by its archive.
-#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize)]
-pub struct SysrootCrate {
-    pub name: String,
-    pub rlib: std::path::PathBuf,
-}
-
-#[derive(Default, Serialize)]
-pub struct Taken {
-    pub crate_name: String,
-    /// The prebuilt crates whose archives hold the bodiless functions.
-    pub sysroot_crates: BTreeSet<SysrootCrate>,
-    /// Every instance read, generated or not.
-    pub instances: BTreeSet<Read>,
-    pub edges: BTreeSet<Edge>,
-    pub bodiless: BTreeSet<Bodiless>,
-    pub targets: BTreeSet<Target>,
-    pub calls: BTreeSet<Call>,
-    pub retypings: BTreeSet<Retyping>,
-    pub refusals: BTreeSet<Refusal>,
-    pub errors: BTreeSet<String>,
 }
 
 /// What a source holds at the places its target holds function pointers.
@@ -327,9 +178,27 @@ fn pointee(classes: &dyn Classes, ty: Ty) -> Option<Ty> {
         .map(|pointee| pointee.ty)
 }
 
-impl Taken {
-    pub fn collect(generated: &Generated<'_>) -> Self {
-        let mut taken = Self {
+/// A crate's collection while it is made: the format's [`Taken`] with the
+/// methods that read the compiler.
+pub struct Collection(Taken);
+
+impl std::ops::Deref for Collection {
+    type Target = Taken;
+
+    fn deref(&self) -> &Taken {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for Collection {
+    fn deref_mut(&mut self) -> &mut Taken {
+        &mut self.0
+    }
+}
+
+impl Collection {
+    pub fn collect(generated: &Generated<'_>) -> Taken {
+        let mut taken = Self(Taken {
             crate_name: rustc_public::local_crate().name,
             sysroot_crates: generated
                 .sysroot_crates
@@ -339,8 +208,8 @@ impl Taken {
                     rlib: rlib.clone(),
                 })
                 .collect(),
-            ..Self::default()
-        };
+            ..Taken::default()
+        });
         // The crate's instances, and every callee with a body they reach
         // that the crate does not generate (rule 4), each read once.
         let mut known: BTreeSet<String> = generated
@@ -363,7 +232,7 @@ impl Taken {
         for def in generated.statics {
             taken.static_def(generated.classes, *def);
         }
-        taken
+        taken.0
     }
 
     /// The function pointers' classes a type holds, at their offsets.
@@ -608,7 +477,7 @@ impl Taken {
         let Some(body) = instance.body() else {
             self.bodiless.insert(Bodiless {
                 symbol: by,
-                kind: BodilessKind::of(instance),
+                kind: bodiless_kind(instance),
             });
             return Vec::new();
         };
@@ -835,74 +704,42 @@ impl Taken {
 }
 
 /// The sidecar beside a crate's outputs.
-#[derive(Serialize)]
-struct Sidecar<'a> {
-    schema: u32,
-    /// The crate's hash (SVH): the list of a link that holds the crate
-    /// names the same, or the sidecar is not this archive's. `None` for a
-    /// binary, whose list is written in its own session.
-    crate_hash: Option<&'a str>,
-    metadata_hash: &'a str,
-    driver_id: &'a str,
-    #[serde(flatten)]
-    taken: &'a Taken,
-}
-
 pub fn write(
-    taken: &Taken,
-    crate_hash: Option<&str>,
+    taken: Taken,
+    crate_hash: Option<String>,
     configuration: &crate::report::Configuration,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let sidecar = Sidecar {
-        schema: 3,
-        metadata_hash: &configuration.metadata_hash,
-        driver_id: &configuration.driver_id,
+        schema: SIDECAR_SCHEMA,
         crate_hash,
+        metadata_hash: configuration.metadata_hash.clone(),
+        driver_id: configuration.driver_id.clone(),
         taken,
     };
     std::fs::write(&configuration.taken, serde_json::to_vec(&sidecar)?)?;
     Ok(())
 }
 
-/// One crate of a link: its sidecar, or the toolchain's archive.
-#[derive(Serialize)]
-struct LinkedCrate<'a> {
-    name: &'a str,
-    /// The hash the crate's sidecar must name: `None` for the link's own
-    /// crate, whose sidecar this session wrote before the list.
-    hash: Option<&'a str>,
-    /// The crate's taken sidecar, beside its archive: `None` for the
-    /// toolchain's own crates.
-    sidecar: Option<std::path::PathBuf>,
-    /// The toolchain's archive: `None` for a crate with a sidecar.
-    archive: Option<&'a std::path::Path>,
-}
-
-#[derive(Serialize)]
-struct LinkList<'a> {
-    schema: u32,
-    driver_id: &'a str,
-    crates: Vec<LinkedCrate<'a>>,
-}
-
 /// The list of the crates a link of this crate holds, each with its
 /// sidecar (its own among them) or the toolchain's archive, written beside
-/// the link's `output` (`<output>.taken-link.json`).
+/// the link's `output`.
 pub fn write_link(
     generated: &crate::bridge::Generated<'_>,
     output: &std::path::Path,
     configuration: &crate::report::Configuration,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let local = rustc_public::local_crate().name;
-    let mut crates = vec![LinkedCrate {
-        name: &local,
+    let mut crates = vec![Linked {
+        name: rustc_public::local_crate().name,
         hash: None,
-        sidecar: Some(configuration.taken.clone()),
-        archive: None,
+        source: Source::Sidecar {
+            path: configuration.taken.clone(),
+        },
     }];
     for linked in generated.linked {
-        let (sidecar, archive) = if linked.sysroot {
-            (None, Some(linked.rlib.as_path()))
+        let source = if linked.sysroot {
+            Source::Archive {
+                path: linked.rlib.clone(),
+            }
         } else {
             // `lib<crate><extra>.rlib` has `<crate><extra>.taken.json`.
             let stem = linked
@@ -911,37 +748,31 @@ pub fn write_link(
                 .and_then(|stem| stem.to_str())
                 .and_then(|stem| stem.strip_prefix("lib"))
                 .ok_or_else(|| format!("{}: no Rust library's name", linked.rlib.display()))?;
-            (
-                Some(linked.rlib.with_file_name(format!("{stem}.taken.json"))),
-                None,
-            )
+            Source::Sidecar {
+                path: oer_tools_image_taken::sidecar_path(&linked.rlib.with_file_name(stem)),
+            }
         };
-        crates.push(LinkedCrate {
-            name: &linked.name,
-            hash: Some(&linked.hash),
-            sidecar,
-            archive,
+        crates.push(Linked {
+            name: linked.name.clone(),
+            hash: Some(linked.hash.clone()),
+            source,
         });
     }
-    let list = LinkList {
-        schema: 1,
-        driver_id: &configuration.driver_id,
+    let list = List {
+        schema: LIST_SCHEMA,
+        driver_id: configuration.driver_id.clone(),
         crates,
     };
-    std::fs::write(link_path(output), serde_json::to_vec(&list)?)?;
+    std::fs::write(
+        oer_tools_image_taken::list_path(output),
+        serde_json::to_vec(&list)?,
+    )?;
     Ok(())
-}
-
-/// The list of the link whose output is `output`.
-fn link_path(output: &std::path::Path) -> std::path::PathBuf {
-    let mut path = output.as_os_str().to_owned();
-    path.push(".taken-link.json");
-    path.into()
 }
 
 /// Remove the list an earlier session wrote beside `output`, if any.
 pub fn remove_link(output: &std::path::Path) -> std::io::Result<()> {
-    match std::fs::remove_file(link_path(output)) {
+    match std::fs::remove_file(oer_tools_image_taken::list_path(output)) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
         result => result,
     }

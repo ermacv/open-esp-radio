@@ -1,5 +1,6 @@
 //! A link's taken-address fact: the taken sidecars of every crate the link
-//! holds (`tools/image/compiler-facts`), merged, with the functions none of
+//! holds (`tools/image/compiler-facts`, read by the format's types,
+//! `oer_tools_image_taken`), merged, with the functions none of
 //! them has a body for read in the toolchain's archives ([`crate::archive`]).
 //!
 //! Compiler facts are an input of the link. The wrapper writes, beside the
@@ -24,16 +25,16 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use oer_tools_analysis_riscv_decode::Extensions;
+pub use oer_tools_image_taken::{
+    Bodiless, BodilessKind, Call, Class, Edge, Forging, Form, Generation, LIST_SCHEMA, Read,
+    Refusal, Retyping, SIDECAR_SCHEMA, Target, list_path,
+};
+use oer_tools_image_taken::{Linked, List, Sidecar, Source};
 use serde::{Deserialize, Serialize};
 
 use crate::archive::{self, Prebuilt};
 
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
-
-/// The sidecar's schema this assembler reads.
-pub const SIDECAR_SCHEMA: u32 = 3;
-/// The list's schema this assembler reads.
-pub const LIST_SCHEMA: u32 = 1;
 
 /// What code built for the bare-metal RV32 `rust_target` may hold, by the
 /// letters of its name (`riscv32imafc` holds `rv32imafc`), as the decoder
@@ -52,156 +53,6 @@ pub fn target_set(rust_target: &str) -> Result<Extensions> {
             Err(format!("`{rust_target}` declares no set").into())
         }
     }
-}
-
-/// The list of the link whose output is `output`.
-pub fn list_path(output: &Path) -> PathBuf {
-    let mut path = output.as_os_str().to_owned();
-    path.push(".taken-link.json");
-    path.into()
-}
-
-/// What an indirect call of the class may reach, by the language's types.
-#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "kebab-case")]
-pub enum Class {
-    Pointer {
-        signature: String,
-    },
-    Method {
-        method: String,
-    },
-    Drop {
-        object: String,
-    },
-    /// A function's address in a place whose type is no function pointer.
-    Erased {
-        place: String,
-    },
-}
-
-/// How a target's address is taken.
-#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum Form {
-    Reify,
-    Closure,
-    Vtable,
-    Constant,
-    Static,
-}
-
-/// A function whose address is taken, with its class.
-#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
-pub struct Target {
-    pub symbol: String,
-    pub form: Form,
-    pub class: Class,
-    pub by: String,
-}
-
-/// An indirect call an instance makes, with its class.
-#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
-pub struct Call {
-    pub instance: String,
-    pub class: Class,
-}
-
-/// A function pointer of one class given another class.
-#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
-pub struct Retyping {
-    pub instance: String,
-    pub from: Class,
-    pub to: Class,
-}
-
-/// A form that would make a function pointer from what holds none.
-#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum Forging {
-    PointerCast,
-    Transmute,
-    Union,
-}
-
-#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
-pub struct Refusal {
-    pub instance: String,
-    pub form: Forging,
-    pub detail: String,
-    pub span: String,
-}
-
-/// A direct call, or a drop's glue, from an instance read to its callee.
-#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
-pub struct Edge {
-    pub caller: String,
-    pub callee: String,
-}
-
-#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum BodilessKind {
-    Shim,
-    Foreign,
-    Constructor,
-    Item,
-}
-
-/// A callee no unit has a body for, by what it is.
-#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
-pub struct Bodiless {
-    pub symbol: String,
-    pub kind: BodilessKind,
-}
-
-#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum Generation {
-    Generated,
-    NotGenerated,
-}
-
-/// A body some unit read: generated where any unit generates it.
-#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
-pub struct Read {
-    pub symbol: String,
-    pub generated: Generation,
-}
-
-/// A crate's taken sidecar, as the wrapper writes it.
-#[derive(Deserialize)]
-struct Sidecar {
-    schema: u32,
-    crate_hash: Option<String>,
-    driver_id: String,
-    crate_name: String,
-    instances: Vec<Read>,
-    edges: Vec<Edge>,
-    bodiless: Vec<Bodiless>,
-    targets: Vec<Target>,
-    calls: Vec<Call>,
-    retypings: Vec<Retyping>,
-    refusals: Vec<Refusal>,
-    errors: Vec<String>,
-}
-
-/// One crate of a link, as its list names it.
-#[derive(Deserialize)]
-struct Listed {
-    name: String,
-    /// The hash its sidecar must name: none for the link's own crate,
-    /// whose sidecar the list's session wrote.
-    hash: Option<String>,
-    sidecar: Option<PathBuf>,
-    archive: Option<PathBuf>,
-}
-
-#[derive(Deserialize)]
-struct List {
-    schema: u32,
-    driver_id: String,
-    crates: Vec<Listed>,
 }
 
 /// Whether a unit's facts are in the fact.
@@ -277,7 +128,7 @@ fn missing(name: &str, file: &Path, why: impl ToString) -> Unit {
 /// The sidecar `file` of the crate `listed`, from the list of `driver_id`.
 fn sidecar(
     files: &impl Files,
-    listed: &Listed,
+    listed: &Linked,
     file: &Path,
     driver_id: &str,
 ) -> std::result::Result<Sidecar, String> {
@@ -333,34 +184,29 @@ pub fn assemble(list: &Path, files: &impl Files, extensions: Extensions) -> Resu
     let mut sidecars = Vec::new();
     let mut archives = Vec::new();
     for listed in &parsed.crates {
-        match (&listed.sidecar, &listed.archive) {
-            (Some(file), None) => match sidecar(files, listed, file, &parsed.driver_id) {
+        match &listed.source {
+            Source::Sidecar { path } => match sidecar(files, listed, path, &parsed.driver_id) {
                 Ok(read) => {
                     units.push(Unit {
                         name: listed.name.clone(),
-                        file: file.clone(),
+                        file: path.clone(),
                         coverage: Coverage::Checked,
                     });
                     sidecars.push(read);
                 }
-                Err(why) => units.push(missing(&listed.name, file, why)),
+                Err(why) => units.push(missing(&listed.name, path, why)),
             },
-            (None, Some(file)) => match files.read(file) {
+            Source::Archive { path } => match files.read(path) {
                 Ok(bytes) => {
                     units.push(Unit {
                         name: listed.name.clone(),
-                        file: file.clone(),
+                        file: path.clone(),
                         coverage: Coverage::Checked,
                     });
                     archives.push((listed.name.clone(), bytes));
                 }
-                Err(error) => units.push(missing(&listed.name, file, error)),
+                Err(error) => units.push(missing(&listed.name, path, error)),
             },
-            _ => units.push(missing(
-                &listed.name,
-                list,
-                "listed with neither one sidecar nor one archive",
-            )),
         }
     }
     merge(units, &sidecars, &archives, extensions)
@@ -383,7 +229,7 @@ fn merge(
     let mut refusals = BTreeSet::new();
     let mut errors = BTreeSet::new();
     for sidecar in sidecars {
-        for read in &sidecar.instances {
+        for read in &sidecar.taken.instances {
             let generated = instances
                 .entry(read.symbol.clone())
                 .or_insert(Generation::NotGenerated);
@@ -391,16 +237,16 @@ fn merge(
                 *generated = Generation::Generated;
             }
         }
-        for callee in &sidecar.bodiless {
+        for callee in &sidecar.taken.bodiless {
             bodiless.entry(callee.symbol.clone()).or_insert(callee.kind);
         }
-        edges.extend(sidecar.edges.iter().cloned());
-        targets.extend(sidecar.targets.iter().cloned());
-        calls.extend(sidecar.calls.iter().cloned());
-        retypings.extend(sidecar.retypings.iter().cloned());
-        refusals.extend(sidecar.refusals.iter().cloned());
-        for error in &sidecar.errors {
-            errors.insert(format!("{}: {error}", sidecar.crate_name));
+        edges.extend(sidecar.taken.edges.iter().cloned());
+        targets.extend(sidecar.taken.targets.iter().cloned());
+        calls.extend(sidecar.taken.calls.iter().cloned());
+        retypings.extend(sidecar.taken.retypings.iter().cloned());
+        refusals.extend(sidecar.taken.refusals.iter().cloned());
+        for error in &sidecar.taken.errors {
+            errors.insert(format!("{}: {error}", sidecar.taken.crate_name));
         }
     }
     // A callee some unit read has a body.

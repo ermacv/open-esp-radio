@@ -20,7 +20,7 @@ use rustc_public::{
     ty::{FnDef, RigidTy, Span, Ty, TyKind},
 };
 
-use crate::taken::Class;
+use oer_tools_image_taken::Class;
 
 /// A function pointer type, which [`Classes::pointer`] classes.
 #[derive(Clone, Copy, Debug)]

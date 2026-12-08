@@ -38,7 +38,9 @@ code retains its separate [coverage boundary](../../../docs/unsafe.md).
 
 ## A link's taken fact
 
-`taken::assemble` is the one assembler of a link's taken-address fact: the
+`taken::assemble` is the one assembler of a link's taken-address fact,
+reading the sidecars and the list by the format's types
+(`oer-tools-image-taken`, `tools/image/taken`): the
 link's analysis calls it with the list beside its output
 (`taken::list_path`), the image pipeline with the same list for its
 report. Compiler facts are an input of the link: the wrapper

@@ -16,7 +16,6 @@ use crate::{Result, build_log::BuildLog};
 
 const BINARY: &str = "oer-tools-image-compiler-facts";
 const SUFFIX: &str = ".large-values.json";
-const TAKEN_SUFFIX: &str = ".taken.json";
 
 /// Which file of the host a path names: two paths with one identity are
 /// links of one file.
@@ -509,7 +508,9 @@ impl Collector {
             stem.strip_prefix("lib")
                 .ok_or("invalid Rust library name")?
         };
-        Ok(path.with_file_name(format!("{name}{TAKEN_SUFFIX}")))
+        Ok(oer_tools_image_taken::sidecar_path(
+            &path.with_file_name(name),
+        ))
     }
 
     /// The Cargo unit hash of `artifact`'s hashed output.

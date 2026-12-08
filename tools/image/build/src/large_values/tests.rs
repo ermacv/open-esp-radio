@@ -153,16 +153,28 @@ fn facts(manifest: &Path, hash: &str, binary: Option<String>, records: Value) ->
     facts
 }
 
+/// The taken sidecar of `name` naming the crate hash `crate_hash`, as the
+/// wrapper writes it.
+fn sidecar(name: &str, crate_hash: &str) -> Vec<u8> {
+    serde_json::to_vec(&oer_tools_image_taken::Sidecar {
+        schema: oer_tools_image_taken::SIDECAR_SCHEMA,
+        crate_hash: Some(crate_hash.into()),
+        metadata_hash: "m".into(),
+        driver_id: "current".into(),
+        taken: oer_tools_image_taken::Taken {
+            crate_name: name.into(),
+            ..oer_tools_image_taken::Taken::default()
+        },
+    })
+    .unwrap()
+}
+
 /// The taken sidecar of the unit `hash` of `name` in `deps`, naming the
 /// crate hash `name` (as a link's list does), written at `second`.
 fn taken(view: &View, deps: &Path, name: &str, hash: &str, second: u64) {
     view.file(
         &deps.join(format!("{name}-{hash}.taken.json")),
-        serde_json::json!({"schema":3,"driver_id":"current","metadata_hash":hash,
-            "crate_hash":name,"crate_name":name,"instances":[],"edges":[],"bodiless":[],
-            "targets":[],"calls":[],"retypings":[],"refusals":[],"errors":[]})
-        .to_string()
-        .as_bytes(),
+        &sidecar(name, name),
         second,
     );
 }
@@ -171,17 +183,31 @@ fn taken(view: &View, deps: &Path, name: &str, hash: &str, second: u64) {
 /// and the sidecar of each `(name, hash)` of `crates`, whose crate hash is
 /// its name.
 fn link_list(view: &View, deps: &Path, binary: &str, crates: &[(&str, &str)]) {
-    let mut listed = Vec::from([serde_json::json!({"name": binary.split('-').next(),
-        "hash": null, "sidecar": deps.join(format!("{binary}.taken.json")), "archive": null})]);
+    use oer_tools_image_taken::{LIST_SCHEMA, Linked, List, Source};
+    let mut listed = Vec::from([Linked {
+        name: binary.split('-').next().unwrap_or(binary).into(),
+        hash: None,
+        source: Source::Sidecar {
+            path: deps.join(format!("{binary}.taken.json")),
+        },
+    }]);
     for (name, hash) in crates {
-        listed.push(serde_json::json!({"name": name, "hash": name,
-            "sidecar": deps.join(format!("{name}-{hash}.taken.json")), "archive": null}));
+        listed.push(Linked {
+            name: (*name).into(),
+            hash: Some((*name).into()),
+            source: Source::Sidecar {
+                path: deps.join(format!("{name}-{hash}.taken.json")),
+            },
+        });
     }
+    let list = List {
+        schema: LIST_SCHEMA,
+        driver_id: "current".into(),
+        crates: listed,
+    };
     view.file(
         &deps.join(format!("{binary}.taken-link.json")),
-        serde_json::json!({"schema":1,"driver_id":"current","crates":listed})
-            .to_string()
-            .as_bytes(),
+        &serde_json::to_vec(&list).unwrap(),
         0,
     );
 }
@@ -725,11 +751,7 @@ fn a_links_unit_without_its_taken_facts_is_invalidated_by_its_package_name() {
     // stale, however recent.
     view.file(
         &deps.join("serde_core-2222222222222222.taken.json"),
-        serde_json::json!({"schema":3,"driver_id":"current","crate_hash":"another",
-            "crate_name":"serde_core","instances":[],"edges":[],"bodiless":[],
-            "targets":[],"calls":[],"retypings":[],"refusals":[],"errors":[]})
-        .to_string()
-        .as_bytes(),
+        &sidecar("serde_core", "another"),
         9,
     );
     let (_, missing) = collect();

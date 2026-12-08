@@ -5,7 +5,7 @@ use object::write::{
     SymbolSection,
 };
 use object::{Architecture, BinaryFormat, Endianness, SymbolFlags, SymbolKind, SymbolScope};
-use serde_json::{Value, json};
+use oer_tools_image_taken::{Linked, List, Sidecar, Source};
 
 /// A relocatable RV32 object: `outlined` (`mv a7, a5; jr t0`) and `caller`
 /// (`auipc t0; jalr t0, t0` to it under `R_RISCV_CALL_PLT`, then `ret`).
@@ -69,85 +69,134 @@ impl Files for Held {
 
 const LIST: &str = "/deps/image-1.taken-link.json";
 
-/// A sidecar of `crate_name` naming `hash`, with the lists of `lists`.
-fn sidecar(crate_name: &str, hash: Option<&str>, lists: Value) -> Vec<u8> {
-    let mut sidecar = json!({
-        "schema": SIDECAR_SCHEMA,
-        "crate_hash": hash,
-        "metadata_hash": "m",
-        "driver_id": "driver",
-        "crate_name": crate_name,
-        "sysroot_crates": [],
-        "instances": [],
-        "edges": [],
-        "bodiless": [],
-        "targets": [],
-        "calls": [],
-        "retypings": [],
-        "refusals": [],
-        "errors": [],
-    });
-    for (name, list) in lists.as_object().unwrap() {
-        sidecar[name] = list.clone();
+fn read(symbol: &str, generated: Generation) -> Read {
+    Read {
+        symbol: symbol.into(),
+        generated,
     }
-    serde_json::to_vec(&sidecar).unwrap()
+}
+
+fn edge(caller: &str, callee: &str) -> Edge {
+    Edge {
+        caller: caller.into(),
+        callee: callee.into(),
+    }
+}
+
+fn reified(symbol: &str) -> Target {
+    Target {
+        symbol: symbol.into(),
+        form: Form::Reify,
+        class: Class::Pointer {
+            signature: "fn()".into(),
+        },
+        by: "image".into(),
+    }
+}
+
+/// The sidecar of `taken`'s crate naming `hash`, as the wrapper writes it.
+fn sidecar(hash: Option<&str>, taken: oer_tools_image_taken::Taken) -> Vec<u8> {
+    serde_json::to_vec(&Sidecar {
+        schema: SIDECAR_SCHEMA,
+        crate_hash: hash.map(str::to_owned),
+        metadata_hash: "m".into(),
+        driver_id: "driver".into(),
+        taken,
+    })
+    .unwrap()
+}
+
+fn taken_of(crate_name: &str) -> oer_tools_image_taken::Taken {
+    oer_tools_image_taken::Taken {
+        crate_name: crate_name.into(),
+        ..oer_tools_image_taken::Taken::default()
+    }
+}
+
+fn linked(name: &str, hash: Option<&str>, source: Source) -> Linked {
+    Linked {
+        name: name.into(),
+        hash: hash.map(str::to_owned),
+        source,
+    }
 }
 
 /// A link of `image` (a binary) and `library` (hash `h1`), with `core`'s
 /// archive.
 fn link() -> Held {
     let mut held = Held::default();
-    held.put(
-        LIST,
-        serde_json::to_vec(&json!({
-            "schema": LIST_SCHEMA,
-            "driver_id": "driver",
-            "crates": [
-                {"name": "image", "hash": null, "sidecar": "/deps/image-1.taken.json", "archive": null},
-                {"name": "library", "hash": "h1", "sidecar": "/deps/library-2.taken.json", "archive": null},
-                {"name": "core", "hash": "c", "sidecar": null, "archive": "/sysroot/libcore.rlib"},
-            ],
-        }))
-        .unwrap(),
-    );
+    let list = List {
+        schema: LIST_SCHEMA,
+        driver_id: "driver".into(),
+        crates: Vec::from([
+            linked(
+                "image",
+                None,
+                Source::Sidecar {
+                    path: "/deps/image-1.taken.json".into(),
+                },
+            ),
+            linked(
+                "library",
+                Some("h1"),
+                Source::Sidecar {
+                    path: "/deps/library-2.taken.json".into(),
+                },
+            ),
+            linked(
+                "core",
+                Some("c"),
+                Source::Archive {
+                    path: "/sysroot/libcore.rlib".into(),
+                },
+            ),
+        ]),
+    };
+    held.put(LIST, serde_json::to_vec(&list).unwrap());
     held.put(
         "/deps/image-1.taken.json",
         sidecar(
-            "image",
             None,
-            json!({
-                "instances": [
-                    {"symbol": "main", "generated": "generated"},
-                    {"symbol": "shared", "generated": "not-generated"},
-                ],
-                "edges": [
-                    {"caller": "main", "callee": "shared"},
-                    {"caller": "main", "callee": "caller"},
-                    {"caller": "main", "callee": "helper"},
-                ],
+            oer_tools_image_taken::Taken {
+                instances: BTreeSet::from([
+                    read("main", Generation::Generated),
+                    read("shared", Generation::NotGenerated),
+                ]),
+                edges: BTreeSet::from([
+                    edge("main", "shared"),
+                    edge("main", "caller"),
+                    edge("main", "helper"),
+                ]),
                 // `helper` is another unit's body; `caller` is the archive's.
-                "bodiless": [
-                    {"symbol": "helper", "kind": "item"},
-                    {"symbol": "caller", "kind": "item"},
-                ],
-                "targets": [{"symbol": "main", "form": "reify", "class": {"kind": "pointer", "signature": "fn()"}, "by": "image"}],
-                "errors": ["a callee"],
-            }),
+                bodiless: BTreeSet::from([
+                    Bodiless {
+                        symbol: "helper".into(),
+                        kind: BodilessKind::Item,
+                    },
+                    Bodiless {
+                        symbol: "caller".into(),
+                        kind: BodilessKind::Item,
+                    },
+                ]),
+                targets: BTreeSet::from([reified("main")]),
+                errors: BTreeSet::from(["a callee".to_owned()]),
+                ..taken_of("image")
+            },
         ),
     );
     held.put(
         "/deps/library-2.taken.json",
         sidecar(
-            "library",
             Some("h1"),
-            json!({
-                "instances": [
-                    {"symbol": "shared", "generated": "generated"},
-                    {"symbol": "helper", "generated": "generated"},
-                ],
-                "edges": [{"caller": "main", "callee": "shared"}],
-                "targets": [{"symbol": "main", "form": "reify", "class": {"kind": "pointer", "signature": "fn()"}, "by": "image"}],
-            }),
+            oer_tools_image_taken::Taken {
+                instances: BTreeSet::from([
+                    read("shared", Generation::Generated),
+                    read("helper", Generation::Generated),
+                ]),
+                edges: BTreeSet::from([edge("main", "shared")]),
+                targets: BTreeSet::from([reified("main")]),
+                ..taken_of("library")
+            },
         ),
     );
     held.put("/sysroot/libcore.rlib", archive());
@@ -227,7 +276,7 @@ fn a_sidecar_that_names_another_hash_is_a_missing_unit_with_why() {
     let mut held = link();
     held.put(
         "/deps/library-2.taken.json",
-        sidecar("library", Some("h0"), json!({})),
+        sidecar(Some("h0"), taken_of("library")),
     );
     let fact = fact_of(&held);
     let missing: Vec<&Unit> = fact.missing().collect();
@@ -258,31 +307,24 @@ fn a_missing_unreadable_or_foreign_sidecar_is_a_missing_unit() {
         symbols(fact_of(&held).missing().map(|unit| &unit.name)),
         ["library"]
     );
-    // Of another driver.
-    let mut held = link();
-    let mut other: Value =
-        serde_json::from_slice(&sidecar("library", Some("h1"), json!({}))).unwrap();
-    other["driver_id"] = json!("another");
-    held.put(
-        "/deps/library-2.taken.json",
-        serde_json::to_vec(&other).unwrap(),
-    );
-    assert_eq!(
-        symbols(fact_of(&held).missing().map(|unit| &unit.name)),
-        ["library"]
-    );
-    // Of another schema.
-    let mut held = link();
-    other["driver_id"] = json!("driver");
-    other["schema"] = json!(2);
-    held.put(
-        "/deps/library-2.taken.json",
-        serde_json::to_vec(&other).unwrap(),
-    );
-    assert_eq!(
-        symbols(fact_of(&held).missing().map(|unit| &unit.name)),
-        ["library"]
-    );
+    // Of another driver, and of another schema.
+    for change in [
+        (|sidecar: &mut Sidecar| sidecar.driver_id = "another".into()) as fn(&mut Sidecar),
+        |sidecar: &mut Sidecar| sidecar.schema = 2,
+    ] {
+        let mut held = link();
+        let mut other: Sidecar =
+            serde_json::from_slice(&sidecar(Some("h1"), taken_of("library"))).unwrap();
+        change(&mut other);
+        held.put(
+            "/deps/library-2.taken.json",
+            serde_json::to_vec(&other).unwrap(),
+        );
+        assert_eq!(
+            symbols(fact_of(&held).missing().map(|unit| &unit.name)),
+            ["library"]
+        );
+    }
     // The toolchain's archive.
     let mut held = link();
     held.0.remove(Path::new("/sysroot/libcore.rlib"));
@@ -298,7 +340,7 @@ fn the_links_own_crate_has_no_hash_to_check() {
     // Whatever hash the binary's sidecar names, the list asks none.
     held.put(
         "/deps/image-1.taken.json",
-        sidecar("image", Some("any"), json!({})),
+        sidecar(Some("any"), taken_of("image")),
     );
     assert_eq!(fact_of(&held).missing().count(), 0);
 }
