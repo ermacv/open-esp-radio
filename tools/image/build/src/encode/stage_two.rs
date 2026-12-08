@@ -16,20 +16,15 @@ fn word(bytes: &[u8], offset: u32) -> Option<u32> {
     Some(u32::from_le_bytes([word[0], word[1], word[2], word[3]]))
 }
 
-/// CRC-32 (IEEE 802.3) of `payload` with the four bytes at `crc_offset`
-/// read as zero.
-pub fn payload_crc32(payload: &[u8], crc_offset: u32) -> u32 {
-    let start = crc_offset as usize;
-    let field = start..start.saturating_add(4);
-    let mut state = 0xffff_ffff_u32;
-    for (index, byte) in payload.iter().enumerate() {
-        let byte = if field.contains(&index) { 0 } else { *byte };
-        state ^= u32::from(byte);
-        for _ in 0..8 {
-            state = (state >> 1) ^ (0xedb8_8320 & 0_u32.wrapping_sub(state & 1));
-        }
-    }
-    !state
+/// The stage-two contract's payload CRC
+/// ([`oer_chips_family_platform_layout::stage_two::payload_crc32`]) of
+/// `payload`, whose checksum field the chip's contract places at
+/// `crc_offset`.
+fn payload_crc32(payload: &[u8], crc_offset: u32) -> Result<u32> {
+    Ok(oer_chips_family_platform_layout::stage_two::payload_crc32(
+        payload,
+        usize::try_from(crc_offset)?,
+    ))
 }
 
 /// Store the payload CRC in the stage-two runtime image at `path` and
@@ -41,7 +36,7 @@ pub fn pack_runtime(header: &StageTwo, path: &Path) -> Result<u32> {
     fs::write(path, bytes)?;
     let packed = fs::read(path)?;
     if word(&packed, header.crc_offset) != Some(crc)
-        || payload_crc32(&packed, header.crc_offset) != crc
+        || payload_crc32(&packed, header.crc_offset)? != crc
     {
         return Err("runtime CRC did not survive packing".into());
     }
@@ -82,7 +77,7 @@ fn pack(header: &StageTwo, bytes: &mut [u8]) -> Result<u32> {
     {
         return Err("runtime image has an incompatible stage-two header".into());
     }
-    let crc = payload_crc32(bytes, header.crc_offset);
+    let crc = payload_crc32(bytes, header.crc_offset)?;
     let at = header.crc_offset as usize;
     bytes
         .get_mut(at..at + 4)
@@ -144,7 +139,10 @@ mod tests {
         assert_eq!(packed[at..at + 4], checksum.to_le_bytes());
         assert_eq!(packed[..at], image[..at]);
         assert_eq!(packed[at + 4..], image[at + 4..]);
-        assert_eq!(payload_crc32(&packed, contract.crc_offset), checksum);
+        assert_eq!(
+            payload_crc32(&packed, contract.crc_offset).unwrap(),
+            checksum
+        );
     }
 
     #[test]
