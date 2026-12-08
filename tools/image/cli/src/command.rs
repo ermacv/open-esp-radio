@@ -491,10 +491,10 @@ mod tests {
     #[test]
     fn reported_build_checks_require_an_explicit_probe_request() {
         assert_eq!(
-            build_enforcement("oer-examples-wifi-station", false).unwrap(),
+            build_enforcement("oer-examples-example", false).unwrap(),
             Enforced::Only([Check::Interrupts].into())
         );
-        assert!(build_enforcement("oer-examples-wifi-station", true).is_err());
+        assert!(build_enforcement("oer-examples-example", true).is_err());
         assert!(matches!(
             build_enforcement("oer-hil-probes-esp32s31-rx-ring", true).unwrap(),
             Enforced::Reported
@@ -541,7 +541,7 @@ mod tests {
             bytes.extend_from_slice(chunk);
             Ok::<_, ()>(())
         })
-        .note(&oer_portable_diagnostics::typed_line!("OER-RESULT: pass wifi-station").note())
+        .note(&oer_portable_diagnostics::typed_line!("OER-RESULT: pass example").note())
         .unwrap();
         let mut decoder = crate::diagnostics::Decoder::default();
         // The console's lines as `lines` splits them; a frame starts on a
@@ -560,10 +560,7 @@ mod tests {
                 .find(|(text, _)| !text.is_empty())
                 .cloned()
                 .unwrap(),
-            (
-                "OER-RESULT: pass wifi-station".to_owned(),
-                Some(Verdict::Pass)
-            )
+            ("OER-RESULT: pass example".to_owned(), Some(Verdict::Pass))
         );
     }
 

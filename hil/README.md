@@ -19,23 +19,15 @@ A probe differs from a scenario only in what it is allowed to use. A probe may u
 | Image | Services |
 | --- | --- |
 | [`hil-aes`](images/aes/README.md) | AES |
-| [`hil-wifi-access-point`](images/wifi-access-point/README.md) (outside the build) | Wi-Fi access point: serve, status and stop over the `oer` access point |
-| [`hil-wifi-station`](images/wifi-station/README.md) (outside the build) | SDK station: connect, address, link loss and status over the `oer` station and its network core, which has no TCP: an exchange is refused; Wi-Fi station: join, status and leave over the same station; fault: an exception raised on request; load: UDP load on the station's address and the library's observations of its work |
 
-The images and scenarios marked "outside the build" stand on the old Wi-Fi
-path and stay as sources ([repository layout](../docs/repository-layout.md)),
-and so do the scenarios and services that serve only them (`sdk-station`,
-`wifi-access-point`, `fault`).
+The images, scenarios and services of the old Wi-Fi path are at the tag
+`legacy-unbuilt-2026-12-08` ([repository layout](../docs/repository-layout.md)).
 
 | Scenario | Image | Checks |
 | --- | --- | --- |
 | [`aes`](scenarios/aes/README.md) | [`hil-aes`](images/aes/README.md) | The product hardware RFC 3394 key unwrap against the RFC's known answer and an independent host wrap |
 | [`radio-pair`](scenarios/radio-pair/README.md) | the probes [`esp32s31-rx-ring`](probes/esp32s31-rx-ring/README.md) (receiver) and [`esp32s31-case-c-sender`](probes/esp32s31-case-c-sender/README.md) (sender) | The receive ring's cases R1 to R4 over case C's frames, each boot's snapshots and receive counters kept for `radio-pair-compare` |
-| [`sdk-station`](scenarios/sdk-station/README.md) (outside the build) | [`hil-wifi-station`](images/wifi-station/README.md) | The `oer` station on the lab router's WPA2 network: a wrong passphrase is a handled failure without a reset, it joins, takes a DHCP address, exchanges a line over TCP with the host, rejoins after a deauthentication, and its address wait times out while the router serves no DHCP; an exception raised on request is recorded, reset and served once by the next boot |
 | [`timer-facts`](scenarios/timer-facts/README.md) | the probe [`esp32s31-timer-facts`](probes/esp32s31-timer-facts/README.md) | Whether a SYSTIMER comparator of the ESP32-S31 whose enable and interrupt enable were written once at boot takes a new target; every answer is a measure of the results file |
-| [`wifi-access-point`](scenarios/wifi-access-point/README.md) (outside the build) | [`hil-wifi-access-point`](images/wifi-access-point/README.md) | The `oer` Wi-Fi access point against the stand's Linux station: it serves a WPA2 BSS and beacons, the station associates and pings it, and it stops |
-| [`wifi-load`](scenarios/wifi-load/README.md) (outside the build) | [`hil-wifi-station`](images/wifi-station/README.md) | UDP load between the host and the station through the lab router, RX, TX and both, up to 100 Mbit/s offered: throughput, loss, reordering, RTT and CPU, reported only |
-| [`wifi-station`](scenarios/wifi-station/README.md) (outside the build) | [`hil-wifi-station`](images/wifi-station/README.md) | The `oer` Wi-Fi station joins the lab router's WPA2 network, takes a DHCP address, answers the router's pings and leaves, each checked on the router |
 
 A scenario of several devices names each by its role
 (`Scenario::with_roles`, `Role`); its program runs with `--board

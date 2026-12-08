@@ -1523,11 +1523,9 @@ of an image declaring the `trace` class keeps.
 Instrumentation is never a Cargo feature of a library under
 `chips/`, `protocols/` or `portable/`; `oer-tools-test-layers` rejects feature
 names carrying an instrumentation word, and its list of remaining ones only
-shrinks. `oer-portable-trace-recorder`, outside the build with the old
-Wi-Fi backend that used it, owns the retained recorder, commit/clear protocol, global installation and previous-boot
-policy. The image places its retained storage and recorder and supplies its
-clock with `trace_clock!`. It preserves OETR layout 1: the six-word
-header, 16-byte entries, three-word snapshot headers and snapshot payload words.
+shrinks. No package of the tree records a trace into retained memory today;
+the retained recorder that served the old Wi-Fi backend is at the tag
+`legacy-unbuilt-2026-12-08`.
 Retained storage uses plain atomic loads/stores; the recorder's read-modify-write
 counters and global pointer/mask stay in ordinary atomic RAM.
 
@@ -1569,8 +1567,8 @@ main stages. The counters, where each is counted and the cost while off are
 in [the runtime's README](../protocols/network/runtime/README.md#diagnostics).
 Only an observing image carries them: its network
 service counts through them, the network's task their one writer, and the
-image switches, resets and reads them. No built image carries them: the one
-that did, `hil-wifi-station` for its load service, is outside the build.
+image switches, resets and reads them. No image in the tree carries them;
+the one that did is at the tag `legacy-unbuilt-2026-12-08`.
 Every other network image's service has `()`, which leaves no code, so the
 remaining cost while off is the observing image's alone.
 

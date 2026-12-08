@@ -161,24 +161,6 @@ members = [
     "hil/probes/esp32s31-boot-smoke",
 ]
 # Host builds and tests: every member but the chip-only firmware packages.
-# Not built. Awaiting deletion at their successor: what stood on the old Wi-Fi
-# path (tag `legacy-wifi-2026-11-20`).
-exclude = [
-    "hil/services/load",
-    "protocols/ieee80211/core/extensions/esp-now",
-    "hil/images/wifi-station",
-    "hil/images/wifi-access-point",
-    "examples/wifi-station",
-    "hil/services/wifi-station",
-    "hil/scenarios/wifi-station",
-    "hil/scenarios/wifi-load",
-    "hil/services/sdk-station",
-    "hil/scenarios/sdk-station",
-    "hil/services/wifi-access-point",
-    "hil/scenarios/wifi-access-point",
-    "hil/services/fault",
-    "portable/trace-recorder",
-]
 default-members = [
     "chips/esp32s31/knowledge",
     "tools/vendor/cli",

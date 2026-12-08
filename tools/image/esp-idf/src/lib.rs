@@ -473,21 +473,6 @@ fn project_files(
     Ok(())
 }
 
-/// The record of the last build of `project` when it followed the current
-/// [`recipe`]; an error when the project is not built or its build followed
-/// another recipe.
-pub fn current(fs: &dyn FileSystem, root: &Path, pins: &str, project: &Project) -> Result<Build> {
-    let record = output(root, project).join(BUILD_RECORD);
-    let Ok(bytes) = fs.read(&record) else {
-        return Err(format!("{} is not built", project.name).into());
-    };
-    let build: Build = serde_json::from_slice(&bytes)?;
-    if build.recipe != recipe(fs, root, pins, project)? {
-        return Err(format!("the build of {} follows another recipe", project.name).into());
-    }
-    Ok(build)
-}
-
 /// Build `projects` against the ESP-IDF and vendor archives pinned by the
 /// `artifacts.toml` of `pins`, each for its own target chip, and write their
 /// `build.json`. An image linking an archive named like a pinned artifact but

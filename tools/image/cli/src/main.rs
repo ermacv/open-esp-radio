@@ -433,21 +433,21 @@ mod tests {
             oer_tools_image_build::Level::from(LevelArg::Speed).profile(),
             "firmware-speed"
         );
-        match parse("fw build wifi-station --features station,extra --features third")
+        match parse("fw build example --features station,extra --features third")
             .unwrap()
             .command
         {
             Command::Build { features, .. } => assert_eq!(features, ["station", "extra", "third"]),
             _ => panic!("a build"),
         }
-        match parse("fw run wifi-station --board s31-a --features station")
+        match parse("fw run example --board s31-a --features station")
             .unwrap()
             .command
         {
             Command::Run { features, .. } => assert_eq!(features, ["station"]),
             _ => panic!("a run"),
         }
-        match parse("fw build wifi-station --no-default-features")
+        match parse("fw build example --no-default-features")
             .unwrap()
             .command
         {
@@ -468,8 +468,8 @@ mod tests {
     fn removed_application_commands_and_options_are_rejected() {
         for line in [
             "fw bluetooth-controller --board s31-a --peer-board c5-a --base-sizes base",
-            "fw wifi-station ax211",
-            "fw wifi-station check --console console --observations router",
+            "fw example ax211",
+            "fw example check --console console --observations router",
             "fw router",
             "fw build boot-smoke --analysis",
             "fw run radio-root --board s31-a --load-1ms",

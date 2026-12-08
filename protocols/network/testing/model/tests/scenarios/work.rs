@@ -18,7 +18,7 @@ use oer_protocols_network_runtime::{
     Diagnosis, Diagnostics, Interest, LocalEnd, Next, Offer, Produce, Work,
 };
 
-/// The image's network geometry (`hil/images/wifi-station`).
+/// The network geometry of a load image: one sender's sockets and buffers.
 const LOAD_SIZE: usize = 1472;
 const LOAD_SOCKETS: usize = 2;
 const LOAD_CREDITS: usize = 32;
@@ -33,7 +33,7 @@ const AGGREGATE: usize = 32;
 const AT_THE_PORT: usize = 63;
 /// The UDP payload of a load datagram, which fills one frame.
 const DATAGRAM: usize = 1472;
-/// The load header's length (`hil/services/load`), and its filler.
+/// The load header's length (a run and a sequence number), and its filler.
 const HEADER: usize = 28;
 const FILLER: u8 = 0x5a;
 const LOAD_PORT: u16 = 5001;

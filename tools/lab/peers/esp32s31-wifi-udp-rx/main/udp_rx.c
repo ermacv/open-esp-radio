@@ -2,8 +2,9 @@
  * Vendor UDP load receiver for the open-esp-radio stand.
  *
  * The vendor Wi-Fi station and IP stack join the stand's access point with
- * the network a run generated and count the host's UDP load by the load
- * header of hil/services/load/src/header.rs (run, sequence), so the host's
+ * the network a run generated and count the host's UDP load by its load
+ * header (run, sequence; the load service is at the tag
+ * legacy-unbuilt-2026-12-08), so the host's
  * load levels run against the vendor driver on the same board as against the
  * open station. A line protocol on the console drives it; every protocol
  * line starts with '@' and the host ignores any other output. The network's
@@ -62,7 +63,7 @@
 #define PROTOCOL_VERSION 3
 #define LINE_CAPACITY 192
 #define JOIN_TIMEOUT_MS 30000
-/* The load header (hil/services/load/src/header.rs), big-endian. */
+/* The load header: run and sequence, big-endian. */
 #define HEADER_LEN 28
 #define FLAG_ECHO_REQUEST 1
 #define FLAG_ECHO_REPLY 2
@@ -320,7 +321,7 @@ static bool read_header(const uint8_t *payload, size_t length, uint8_t *flags, u
     return true;
 }
 
-/* Count the arrival of `sequence` (the tally of hil/services/load/src/tally.rs). */
+/* Count the arrival of `sequence` in the run's tally. */
 static void count(uint64_t sequence, size_t length, int64_t now)
 {
     counts_t *counts = &s_counts;

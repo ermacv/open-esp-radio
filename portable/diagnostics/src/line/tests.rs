@@ -201,8 +201,8 @@ fn the_host_prints_the_line_as_its_application_wrote_it() {
         "-3 true 0xbeef 18446744073709551615"
     );
     assert_eq!(
-        text(crate::typed_line!("OER-RESULT: pass wifi-station")),
-        "OER-RESULT: pass wifi-station"
+        text(crate::typed_line!("OER-RESULT: pass example")),
+        "OER-RESULT: pass example"
     );
     let mut full = Line::new();
     for _ in 0..=MAX_SEGMENTS {

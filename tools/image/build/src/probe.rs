@@ -385,7 +385,7 @@ mod tests {
             chip_of("oer-hil-probes-esp32x9-radio", &chips).unwrap(),
             "esp32x9"
         );
-        assert!(chip_of("oer-examples-wifi-station", &chips).is_err());
+        assert!(chip_of("oer-examples-example", &chips).is_err());
         assert!(chip_of("oer-hil-probes-esp32s3-probe", &chips).is_err());
         assert!(chip_of("oer-hil-probes-esp32s31", &chips).is_err());
     }
