@@ -23,6 +23,7 @@ An `ImageBundle` is one directory with a `bundle.json` and these files:
 | `interrupt-placement.txt` | Interrupt code placement, paths to cached functions, static data references and objects, and free SRAM |
 | `image-linker.toml`, `strict-text.x`, `strict-placement.toml` | Runtime linker analysis inputs, generated strict-code fragment and the functions moved with their input sections |
 | `large-values.json`, `large-values.txt` | Compiler values above the move limit and workspace coverage |
+| `taken.json` | The image's taken-address fact: every unit's coverage, the bodies read and their direct calls, the callees without a body, targets, indirect calls, retypings and refusals, and the bodiless functions read in the toolchain's archives |
 | `build.log` | Every step's standard error |
 
 The manifest uses schema 9 and records `purpose: Flash` or `Analysis`, the

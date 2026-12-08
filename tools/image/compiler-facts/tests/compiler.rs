@@ -560,6 +560,26 @@ fn a_direct_call_is_an_edge_and_a_callee_without_a_body_is_listed_by_kind() {
             "{report:#}"
         );
     }
+    // The prebuilt crates are named by the archives the link takes.
+    let sysroot: Vec<(String, String)> = report["sysroot_crates"]
+        .as_array()
+        .expect("compiler fixture data is valid")
+        .iter()
+        .map(|entry| {
+            (
+                entry["name"].as_str().unwrap_or_default().into(),
+                entry["rlib"].as_str().unwrap_or_default().into(),
+            )
+        })
+        .collect();
+    for name in ["core", "compiler_builtins"] {
+        assert!(
+            sysroot.iter().any(|(listed, rlib)| listed == name
+                && rlib.contains(&format!("/lib{name}-"))
+                && rlib.ends_with(".rlib")),
+            "{report:#}"
+        );
+    }
     // A callee without a body is no instance read.
     assert!(
         !report["instances"]

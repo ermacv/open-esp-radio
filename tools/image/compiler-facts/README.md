@@ -55,7 +55,9 @@ unhashed uplift to the hashed artifact by file identity (device/inode),
 including byte-identical cached feature variants. Library reports follow hashed rlib/rmeta artifacts.
 
 The pipeline reads Cargo artifact messages, including Fresh units, to
-assemble `large-values.json` and `large-values.txt` beside the image. Sidecars must postdate all unit outputs, including an ordinary compiler
+assemble `large-values.json` and `large-values.txt` beside the image, and
+the taken sidecars of every unit into `taken.json`
+(`tools/image/build/README.md`). Sidecars must postdate all unit outputs, including an ordinary compiler
 rebuild with the same metadata hash. Missing or stale facts invalidate only the affected workspace packages' target
 fingerprints and rerun Cargo once. Any remaining absence is explicit in
 coverage and stderr. Findings and sidecar-write errors do not change the
@@ -130,6 +132,10 @@ calls, which a closure over the image reads:
   `foreign` (the linker's, an assembly's or the ROM's), `constructor`, or
   `item` (a function of another crate whose metadata carries no MIR, such
   as a non-generic function of the prebuilt `core`).
+
+- `sysroot_crates`: the crates the session loads from the toolchain's
+  sysroot (the prebuilt `core` and `compiler_builtins`), each with the
+  archive the link takes, where the bodiless functions' code is read.
 
 A class is read only from a function pointer type (`bridge::FnPointer`),
 so the rule by place never meets a place without one.

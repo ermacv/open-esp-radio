@@ -2735,6 +2735,7 @@ dependencies = [
  "oer-portable-riscv-isa",
  "oer-portable-wire",
  "oer-tools-analysis-elf",
+ "oer-tools-analysis-riscv-decode",
  "oer-tools-chip-profile",
  "oer-tools-image-bundle",
  "oer-tools-image-checks",

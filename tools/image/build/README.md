@@ -494,6 +494,23 @@ wrapper preserves Cargo artifact hashes and the image compiler flags.
 CI uploads the `*.txt` and `*.json` reports of every image it builds as its
 run's `image-reports` artifact, also when a later build fails.
 
+Every staged app and HIL image has `taken.json` beside its ELFs: the
+image's taken-address fact (`src/taken.rs`), assembled from the taken
+sidecar of every unit compiled for the target, the workspace's and its
+dependencies' (`tools/image/compiler-facts`). Each unit's sidecar is read
+from Cargo's artifact messages as the large values' are, current with its
+outputs, and a missing or stale one invalidates its unit, a dependency's
+by its package id's name. The fact holds a fact a stage (`stages`: the
+runtime's and the bootstrap's, each its own ELF), which merges that stage's
+units' lists: a symbol read in any unit is a body, generated where any
+unit generates it, and a callee is bodiless only where no unit read it. The bodiless functions are read in
+the toolchain's own archives the sidecars name (`src/prebuilt.rs`): each
+function and the archive's functions its transfers lead to, with its
+indirect sites, its exits, whether it writes `t0`, its transfers and the
+functions whose addresses it makes, and, where it leaves through an
+indirect jump, every transfer into it with the register that transfer
+links in. A symbol no archive defines is listed.
+
 Every staged app and HIL image has `large-values.json` and `large-values.txt`
 beside its ELFs; probe reports are in `target/fw/probes/<package>/`. These
 report monomorphized MIR locals, temporaries, arguments, return slots and
@@ -515,8 +532,9 @@ across filesystems require a unique byte-identical hashed output, rejecting
 ambiguous variants. Copy timestamps do not replace compiler-output freshness. The
 full ELF digest verifies the contents. Even byte-identical feature variants
 retain their own facts.
-Missing or stale facts invalidate only the affected workspace packages'
-fingerprints in that image cache, then rerun Cargo once. A remaining missing
+Missing or stale facts invalidate only the affected units' fingerprints in
+that image cache (the workspace packages' for large values, every target
+unit's for taken facts), then rerun Cargo once. A remaining missing
 report or inspection error is explicit. The image JSON envelope and each
 crate's compiler facts have independent schema versions.
 

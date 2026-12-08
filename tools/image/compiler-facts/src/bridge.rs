@@ -42,6 +42,9 @@ pub struct Generated<'a> {
     pub statics: &'a [StaticDef],
     /// The macro call site of a span.
     pub source_span: &'a dyn Fn(Span) -> String,
+    /// The crates the session loads from the toolchain's sysroot (the
+    /// prebuilt `core` and `compiler_builtins`), each with its rlib.
+    pub sysroot_crates: &'a [(String, std::path::PathBuf)],
     pub classes: &'a dyn Classes,
 }
 
@@ -123,8 +126,29 @@ impl<F: FnMut(&Generated<'_>)> Callbacks for Reporter<F> {
                 let span: Span = rustc_public::rustc_internal::stable(span.source_callsite());
                 span.diagnostic()
             };
+            // The prebuilt crates the link takes, by their archives.
+            let sysroot = tcx.sess.opts.sysroot.path();
+            let mut sysroot_crates = Vec::new();
+            for &crate_number in tcx.crates(()) {
+                let source = tcx.used_crate_source(crate_number);
+                // A library's session loads the metadata alone; the archive
+                // the link takes lies beside it.
+                let rlib = source.rlib.clone().or_else(|| {
+                    source
+                        .rmeta
+                        .as_ref()
+                        .map(|rmeta| rmeta.with_extension("rlib"))
+                        .filter(|rlib| rlib.is_file())
+                });
+                if let Some(rlib) = rlib
+                    && rlib.starts_with(sysroot)
+                {
+                    sysroot_crates.push((tcx.crate_name(crate_number).to_string(), rlib));
+                }
+            }
             (self.0)(&Generated {
                 instances: &instances,
+                sysroot_crates: &sysroot_crates,
                 statics: &statics,
                 source_span: &source_span,
                 classes: &Compiler(tcx),

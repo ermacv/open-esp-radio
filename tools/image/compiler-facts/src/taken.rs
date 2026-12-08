@@ -166,9 +166,18 @@ impl BodilessKind {
     }
 }
 
+/// A crate the session loads from the toolchain's sysroot, by its archive.
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+pub struct SysrootCrate {
+    pub name: String,
+    pub rlib: std::path::PathBuf,
+}
+
 #[derive(Default, Serialize)]
 pub struct Taken {
     pub crate_name: String,
+    /// The prebuilt crates whose archives hold the bodiless functions.
+    pub sysroot_crates: BTreeSet<SysrootCrate>,
     /// Every instance read, generated or not.
     pub instances: BTreeSet<Read>,
     pub edges: BTreeSet<Edge>,
@@ -322,6 +331,14 @@ impl Taken {
     pub fn collect(generated: &Generated<'_>) -> Self {
         let mut taken = Self {
             crate_name: rustc_public::local_crate().name,
+            sysroot_crates: generated
+                .sysroot_crates
+                .iter()
+                .map(|(name, rlib)| SysrootCrate {
+                    name: name.clone(),
+                    rlib: rlib.clone(),
+                })
+                .collect(),
             ..Self::default()
         };
         // The crate's instances, and every callee with a body they reach
