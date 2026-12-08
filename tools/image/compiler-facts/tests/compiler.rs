@@ -504,3 +504,106 @@ fn a_function_pointer_given_another_class_is_an_edge_between_the_classes() {
         "{report:#}"
     );
 }
+
+/// The `(caller, callee)` pairs of a sidecar's edges.
+fn edges(report: &Value) -> Vec<(String, String)> {
+    report["edges"]
+        .as_array()
+        .expect("compiler fixture data is valid")
+        .iter()
+        .map(|edge| {
+            (
+                edge["caller"].as_str().unwrap_or_default().into(),
+                edge["callee"].as_str().unwrap_or_default().into(),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn a_direct_call_is_an_edge_and_a_callee_without_a_body_is_listed_by_kind() {
+    let directory = Build::new("taken-edges");
+    let report = taken(&directory, include_str!("fixtures/taken.rs"), "taken");
+    assert_eq!(report["errors"], serde_json::json!([]), "{report:#}");
+    let edges = edges(&report);
+    assert!(
+        edges
+            .iter()
+            .any(|(caller, callee)| names(caller, "calls_direct") && names(callee, "plain")),
+        "{report:#}"
+    );
+    let bodiless: Vec<(String, String)> = report["bodiless"]
+        .as_array()
+        .expect("compiler fixture data is valid")
+        .iter()
+        .map(|entry| {
+            (
+                entry["symbol"].as_str().unwrap_or_default().into(),
+                entry["kind"].as_str().unwrap_or_default().into(),
+            )
+        })
+        .collect();
+    for (symbol, kind) in [
+        ("external", "foreign"),
+        ("4Some0", "constructor"),
+        ("9panic_fmt", "item"),
+    ] {
+        assert!(
+            bodiless
+                .iter()
+                .any(|(listed, listed_kind)| listed.contains(symbol) && listed_kind == kind),
+            "missing {symbol} {kind}: {report:#}"
+        );
+        // The call to it is an edge.
+        assert!(
+            edges.iter().any(|(_, callee)| callee.contains(symbol)),
+            "{report:#}"
+        );
+    }
+    // A callee without a body is no instance read.
+    assert!(
+        !report["instances"]
+            .as_array()
+            .expect("compiler fixture data is valid")
+            .iter()
+            .any(|read| read["symbol"] == "external"),
+        "{report:#}"
+    );
+}
+
+#[test]
+fn a_callee_with_a_body_no_crate_generates_is_read_as_not_generated() {
+    let directory = Build::new("taken-not-generated");
+    let report = taken(&directory, include_str!("fixtures/taken.rs"), "taken");
+    let reads: Vec<(String, String)> = report["instances"]
+        .as_array()
+        .expect("compiler fixture data is valid")
+        .iter()
+        .map(|read| {
+            (
+                read["symbol"].as_str().unwrap_or_default().into(),
+                read["generated"].as_str().unwrap_or_default().into(),
+            )
+        })
+        .collect();
+    let generation = |name: &str| {
+        reads
+            .iter()
+            .find(|(symbol, _)| names(symbol, name))
+            .map(|(_, generated)| generated.clone())
+    };
+    assert_eq!(generation("plain").as_deref(), Some("generated"));
+    // `from_raw_parts::<u32>`'s precondition check, behind the UB checks.
+    assert_eq!(
+        generation("precondition_check").as_deref(),
+        Some("not-generated"),
+        "{report:#}"
+    );
+    // Its own callees are read in turn: an edge from it, to a body or not.
+    assert!(
+        edges(&report)
+            .iter()
+            .any(|(caller, _)| names(caller, "precondition_check")),
+        "{report:#}"
+    );
+}

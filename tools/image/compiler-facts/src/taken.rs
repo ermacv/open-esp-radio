@@ -12,7 +12,7 @@
 use std::collections::BTreeSet;
 
 use rustc_public::{
-    CrateDef,
+    CrateDef, CrateItem, ItemKind,
     mir::{
         CastKind, Operand, PointerCoercion, Rvalue, StatementKind, TerminatorKind,
         alloc::{AllocId, GlobalAlloc},
@@ -22,7 +22,7 @@ use rustc_public::{
 };
 use serde::Serialize;
 
-use crate::bridge::{Classes, Generated, Shape};
+use crate::bridge::{Classes, FnPointer, Generated, Shape};
 
 /// What an indirect call of the class may reach.
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize)]
@@ -109,9 +109,70 @@ pub struct Refusal {
     pub span: String,
 }
 
+/// An instance whose body the collection read: one the crate generates,
+/// or a callee with a body that it does not (rule 4: a body is read whether
+/// it is generated or not).
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+pub struct Read {
+    pub symbol: String,
+    pub generated: Generation,
+}
+
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Generation {
+    Generated,
+    NotGenerated,
+}
+
+/// A direct call, or a drop's glue, from an instance read to its callee.
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+pub struct Edge {
+    pub caller: String,
+    pub callee: String,
+}
+
+/// A callee the compiler has no body for, by what it is.
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+pub struct Bodiless {
+    pub symbol: String,
+    pub kind: BodilessKind,
+}
+
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum BodilessKind {
+    /// A compiler-made body (drop glue, a shim).
+    Shim,
+    /// A foreign function: the linker's, the assembly's or the ROM's.
+    Foreign,
+    /// A variant's or a struct's constructor.
+    Constructor,
+    /// A function of another crate whose MIR its metadata does not carry.
+    Item,
+}
+
+impl BodilessKind {
+    fn of(instance: &Instance) -> Self {
+        if matches!(instance.kind, InstanceKind::Shim) {
+            Self::Shim
+        } else if instance.is_foreign_item() {
+            Self::Foreign
+        } else if matches!(CrateItem(instance.def.def_id()).kind(), ItemKind::Ctor(_)) {
+            Self::Constructor
+        } else {
+            Self::Item
+        }
+    }
+}
+
 #[derive(Default, Serialize)]
 pub struct Taken {
     pub crate_name: String,
+    /// Every instance read, generated or not.
+    pub instances: BTreeSet<Read>,
+    pub edges: BTreeSet<Edge>,
+    pub bodiless: BTreeSet<Bodiless>,
     pub targets: BTreeSet<Target>,
     pub calls: BTreeSet<Call>,
     pub retypings: BTreeSet<Retyping>,
@@ -139,12 +200,18 @@ fn kind(classes: &dyn Classes, ty: Ty) -> TyKind {
 }
 
 /// The function pointers `ty` holds by value, at their byte offsets.
-fn pointers(classes: &dyn Classes, ty: Ty, base: u64, depth: usize, found: &mut Vec<(u64, Ty)>) {
+fn pointers(
+    classes: &dyn Classes,
+    ty: Ty,
+    base: u64,
+    depth: usize,
+    found: &mut Vec<(u64, FnPointer)>,
+) {
     if depth == 0 {
         return;
     }
-    if matches!(kind(classes, ty), TyKind::RigidTy(RigidTy::FnPtr(..))) {
-        found.push((base, ty));
+    if let Some(pointer) = FnPointer::of(&kind(classes, ty), ty) {
+        found.push((base, pointer));
         return;
     }
     for (offset, field) in fields(classes, ty) {
@@ -257,8 +324,24 @@ impl Taken {
             crate_name: rustc_public::local_crate().name,
             ..Self::default()
         };
-        for instance in generated.instances {
-            taken.instance(generated, instance);
+        // The crate's instances, and every callee with a body they reach
+        // that the crate does not generate (rule 4), each read once.
+        let mut known: BTreeSet<String> = generated
+            .instances
+            .iter()
+            .map(Instance::mangled_name)
+            .collect();
+        let mut work: Vec<(Instance, Generation)> = generated
+            .instances
+            .iter()
+            .map(|instance| (*instance, Generation::Generated))
+            .collect();
+        while let Some((instance, generation)) = work.pop() {
+            for callee in taken.instance(generated, &instance, generation) {
+                if known.insert(callee.mangled_name()) {
+                    work.push((callee, Generation::NotGenerated));
+                }
+            }
         }
         for def in generated.statics {
             taken.static_def(generated.classes, *def);
@@ -267,7 +350,7 @@ impl Taken {
     }
 
     /// The function pointers' classes a type holds, at their offsets.
-    fn classes_of(classes: &dyn Classes, ty: Ty) -> Vec<(u64, Option<Class>)> {
+    fn classes_of(classes: &dyn Classes, ty: Ty) -> Vec<(u64, Class)> {
         let mut found = Vec::new();
         pointers(classes, ty, 0, DEPTH, &mut found);
         found
@@ -285,12 +368,8 @@ impl Taken {
         for (offset, wanted) in Self::classes_of(classes, to) {
             match held.iter().find(|(at, _)| *at == offset) {
                 Some((_, class)) if *class == wanted => {}
-                Some((_, Some(class))) => {
-                    if let Some(wanted) = wanted {
-                        retyped.push((class.clone(), wanted));
-                    }
-                }
-                Some((_, None)) | None => return Places::Unheld,
+                Some((_, class)) => retyped.push((class.clone(), wanted)),
+                None => return Places::Unheld,
             }
         }
         Places::Held(retyped)
@@ -349,7 +428,8 @@ impl Taken {
         match GlobalAlloc::from(id) {
             GlobalAlloc::Function(instance) => {
                 let class = place
-                    .and_then(|place| classes.pointer(place))
+                    .and_then(|place| FnPointer::of(&kind(classes, place), place))
+                    .map(|pointer| classes.pointer(pointer))
                     .unwrap_or_else(|| Class::Erased {
                         place: place.map_or_else(|| "unknown".into(), |place| place.to_string()),
                     });
@@ -481,7 +561,7 @@ impl Taken {
         if let TyKind::RigidTy(RigidTy::Adt(def, args)) = kind(generated.classes, ty)
             && def.kind() == AdtKind::Union
         {
-            let mut held: BTreeSet<Option<Class>> = BTreeSet::new();
+            let mut held: BTreeSet<Class> = BTreeSet::new();
             for variant in def.variants_iter() {
                 for field in variant.fields() {
                     for (_, class) in Self::classes_of(generated.classes, field.ty_with_args(&args))
@@ -499,12 +579,27 @@ impl Taken {
         }
     }
 
-    fn instance(&mut self, generated: &Generated<'_>, instance: &Instance) {
+    /// Read `instance`'s body, and answer its callees.
+    fn instance(
+        &mut self,
+        generated: &Generated<'_>,
+        instance: &Instance,
+        generation: Generation,
+    ) -> Vec<Instance> {
         let classes = generated.classes;
         let by = instance.mangled_name();
         let Some(body) = instance.body() else {
-            return;
+            self.bodiless.insert(Bodiless {
+                symbol: by,
+                kind: BodilessKind::of(instance),
+            });
+            return Vec::new();
         };
+        self.instances.insert(Read {
+            symbol: by.clone(),
+            generated: generation,
+        });
+        let mut callees = Vec::new();
         let mut seen = Vec::new();
         let mut operands: Vec<Operand> = Vec::new();
         // Ty is not ordered: an instance's types are told apart by a list.
@@ -541,11 +636,11 @@ impl Taken {
                 TerminatorKind::Call { func, args, .. } => {
                     operands.extend(args.iter().cloned());
                     match func.ty(body.locals()).map(|ty| (ty, kind(classes, ty))) {
-                        Ok((ty, TyKind::RigidTy(RigidTy::FnPtr(..)))) => {
-                            if let Some(class) = classes.pointer(ty) {
+                        Ok((ty, kind @ TyKind::RigidTy(RigidTy::FnPtr(..)))) => {
+                            if let Some(pointer) = FnPointer::of(&kind, ty) {
                                 self.calls.insert(Call {
                                     instance: by.clone(),
-                                    class,
+                                    class: classes.pointer(pointer),
                                 });
                             }
                         }
@@ -574,6 +669,13 @@ impl Taken {
                                             instance: by.clone(),
                                             class: classes.drop(object),
                                         });
+                                    } else if !matches!(callee.kind, InstanceKind::Intrinsic)
+                                        && !callee.is_empty_shim()
+                                    {
+                                        self.edge(&by, callee, &mut callees);
+                                    } else {
+                                        // An intrinsic or an empty shim
+                                        // generates no call.
                                     }
                                 }
                                 Err(error) => {
@@ -587,16 +689,27 @@ impl Taken {
                         }
                     }
                 }
-                TerminatorKind::Drop { place, .. } => {
-                    if let Ok(ty) = place.ty(body.locals())
-                        && matches!(kind(classes, ty), TyKind::RigidTy(RigidTy::Dynamic(..)))
+                TerminatorKind::Drop { place, .. } => match place.ty(body.locals()) {
+                    Ok(ty)
+                        if matches!(kind(classes, ty), TyKind::RigidTy(RigidTy::Dynamic(..))) =>
                     {
                         self.calls.insert(Call {
                             instance: by.clone(),
                             class: classes.drop(ty),
                         });
                     }
-                }
+                    // A drop's glue is a direct call of it.
+                    Ok(ty) => {
+                        let glue = Instance::resolve_drop_in_place(ty);
+                        if !glue.is_empty_shim() {
+                            self.edge(&by, glue, &mut callees);
+                        }
+                    }
+                    Err(error) => {
+                        self.errors
+                            .insert(format!("{by}: a dropped place's type {error:?}"));
+                    }
+                },
                 _ => {}
             }
         }
@@ -605,6 +718,16 @@ impl Taken {
                 self.constant(classes, &by, &constant.const_, &mut seen);
             }
         }
+        callees
+    }
+
+    /// The direct call from `caller` to `callee`.
+    fn edge(&mut self, caller: &str, callee: Instance, callees: &mut Vec<Instance>) {
+        self.edges.insert(Edge {
+            caller: caller.into(),
+            callee: callee.mangled_name(),
+        });
+        callees.push(callee);
     }
 
     fn cast(
@@ -626,7 +749,8 @@ impl Taken {
                 };
                 match (
                     Instance::resolve_for_fn_ptr(def, &args),
-                    classes.pointer(target),
+                    FnPointer::of(&self::kind(classes, target), target)
+                        .map(|pointer| classes.pointer(pointer)),
                 ) {
                     (Ok(instance), Some(class)) => {
                         self.targets.insert(Target {
@@ -651,7 +775,8 @@ impl Taken {
                 // As codegen resolves a reified closure.
                 match (
                     Instance::resolve_closure(def, &args, ClosureKind::FnOnce),
-                    classes.pointer(target),
+                    FnPointer::of(&self::kind(classes, target), target)
+                        .map(|pointer| classes.pointer(pointer)),
                 ) {
                     (Ok(instance), Some(class)) => {
                         self.targets.insert(Target {
@@ -707,7 +832,7 @@ pub fn write(
     configuration: &crate::report::Configuration,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let sidecar = Sidecar {
-        schema: 1,
+        schema: 2,
         metadata_hash: &configuration.metadata_hash,
         driver_id: &configuration.driver_id,
         taken,
