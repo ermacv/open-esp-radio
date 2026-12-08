@@ -1,8 +1,10 @@
 //! The generated tables' compile-time checks, as the pinned rustc
 //! (`rust-toolchain.toml`) evaluates them: a valid table builds, and an
 //! empty span, an invalid country code and overlapping rules each fail
-//! with E0080 and its message. rustc reads the regulatory crate on its
-//! standard input, with the rendered module inline, and writes only into
+//! with E0080 and its message. rustc builds the metadata of
+//! `oer-portable-bounded`, the regulatory crate's one dependency, from its
+//! sources, then reads the regulatory crate on its standard input, with
+//! the rendered module inline, and writes only into
 //! a build directory of its own below `CARGO_TARGET_TMPDIR`, the one
 //! exception of the repository's test rule for a program of the pinned
 //! toolchain.
@@ -83,6 +85,24 @@ fn compile_generated(build: &Build, name: &str, countries: &[(&str, &[Rule])]) -
         1,
     );
     let directory = build.case(name);
+    let bounded = Command::new("rustc")
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .args([
+            "--edition=2024",
+            "--crate-type=lib",
+            "--crate-name=oer_portable_bounded",
+            "--emit=metadata",
+        ])
+        .arg("--out-dir")
+        .arg(&directory)
+        .arg("../../../portable/bounded/src/lib.rs")
+        .output()
+        .unwrap();
+    assert!(
+        bounded.status.success(),
+        "{}",
+        String::from_utf8_lossy(&bounded.stderr)
+    );
     let mut rustc = Command::new("rustc")
         .current_dir(env!("CARGO_MANIFEST_DIR"))
         .args([
@@ -91,6 +111,11 @@ fn compile_generated(build: &Build, name: &str, countries: &[(&str, &[Rule])]) -
             "--crate-name=oer_protocols_radio_regulatory",
             "--emit=metadata",
         ])
+        .arg("--extern")
+        .arg(format!(
+            "oer_portable_bounded={}",
+            directory.join("liboer_portable_bounded.rmeta").display()
+        ))
         .arg("--out-dir")
         .arg(&directory)
         .arg("-")
