@@ -820,6 +820,32 @@ fn a_refusal_is_a_hole_of_every_bound_its_scope_reaches() {
 }
 
 #[test]
+fn a_trap_return_closes_the_local_graph_as_a_return() {
+    const MRET: u32 = 0x3020_0073;
+    // A frame of 16 bytes, given back, then `mret`; and one left as it is:
+    // either way the graph is complete and the frame observed.
+    for words in [vec![SP_DOWN_16, SP_UP_16, MRET], vec![SP_DOWN_16, MRET]] {
+        let analysis = analyze(
+            &executable(&[Symbol {
+                name: "entry",
+                words,
+                frame: None,
+            }]),
+            &[],
+            &[],
+        )
+        .unwrap();
+        let facts = &analysis.functions[&TEXT];
+        assert!(facts.complete);
+        assert_eq!(facts.frame, Some(16));
+        // The trap return is the function's level drop, and no hole.
+        assert_eq!(facts.level_drops.len(), 1);
+        assert!(facts.holes.is_empty());
+        assert_eq!(analysis.bound(TEXT).unwrap().bytes, Some(16));
+    }
+}
+
+#[test]
 fn recursion_leaves_the_bound_unknown() {
     let image = executable(&[Symbol {
         name: "root",

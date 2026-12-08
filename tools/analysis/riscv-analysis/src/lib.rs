@@ -662,6 +662,9 @@ fn analyze_pass(
                     }
                 }
             }
+            // A trap return leaves the function as a return does; where it
+            // goes is not claimed.
+            InstructionFlow::TrapReturn => outgoing.push((None, EdgeKind::Return)),
             InstructionFlow::Trap => outgoing.push((None, EdgeKind::Trap)),
             InstructionFlow::Stop => {
                 summary.coverage.control_flow = false;

@@ -349,11 +349,6 @@ pub enum LevelDrop {
 }
 
 impl LevelDrop {
-    /// The drop an undecoded 32-bit word is.
-    fn of_word(word: u32) -> Option<Self> {
-        matches!(word, 0x3020_0073 | 0x1020_0073 | 0x7b20_0073).then_some(Self::Return)
-    }
-
     /// The drop a CSR access is: a write of `mnxti` or `mintstatus` (a read,
     /// `csrrs`/`csrrc` of `x0` or 0, has no effect on either).
     pub(crate) fn of_csr(access: Csr) -> Option<Self> {
@@ -378,7 +373,8 @@ impl std::fmt::Display for LevelDrop {
 /// The words outside the decoder's set that transfer no control: `wfi`
 /// (`0x10500073`, privileged ISA, its own encoding with every other field
 /// zero), which waits and continues at the next instruction. The trap
-/// returns are [`LevelDrop::Return`].
+/// returns are decoded (`Instruction::TrapReturn`), each a
+/// [`LevelDrop::Return`].
 const NO_TRANSFER: [u32; 1] = [0x1050_0073];
 
 /// Every call and out-of-function jump of `function` in `elf`.
@@ -492,16 +488,14 @@ pub(crate) fn transfers(
                 | Undecoded::NotSelected { .. }),
             ) => {
                 // An encoding outside the decoder's set has its length in its low
-                // bits. A trap return or `wfi` carries no direct
-                // transfer; any other may be a call or jump the sweep cannot
-                // see, such as a custom opcode, and is recorded as undecoded.
+                // bits. `wfi` carries no direct transfer; any other may be a
+                // call or jump the sweep cannot see, such as a custom opcode,
+                // and is recorded as undecoded.
                 let word = bytes
                     .get(offset..offset + 4)
                     .map(|word| u32::from_le_bytes(word.try_into().expect("4 bytes")));
-                match word.and_then(LevelDrop::of_word) {
-                    Some(drop) => level_drops.push((pc, drop)),
-                    None if word.is_some_and(|word| NO_TRANSFER.contains(&word)) => {}
-                    None => undecoded.push(pc),
+                if !word.is_some_and(|word| NO_TRANSFER.contains(&word)) {
+                    undecoded.push(pc);
                 }
                 // Past an instruction longer than 32 bits nothing is read: its
                 // hole, recorded above, stands for the rest of the function.
@@ -519,6 +513,10 @@ pub(crate) fn transfers(
             && let Some(drop) = LevelDrop::of_csr(access)
         {
             level_drops.push((pc, drop));
+        }
+        // A trap return restores `mil` from `mcause.mpil`.
+        if let Instruction::TrapReturn(_) = instruction {
+            level_drops.push((pc, LevelDrop::Return));
         }
         if matches!(
             instruction,

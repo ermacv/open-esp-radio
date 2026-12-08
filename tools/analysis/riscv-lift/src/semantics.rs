@@ -38,6 +38,9 @@ impl FunctionSemantics for RiscvDecoder {
             // `fence.i` orders instruction fetches: no register and no
             // memory of the model changes.
             Some((Instruction::Zifencei, _)) => SemanticOp::None,
+            // A trap return writes no register of the model; it ends the
+            // path ([`InstructionFlow::TrapReturn`]).
+            Some((Instruction::TrapReturn(_), _)) => SemanticOp::None,
             None => SemanticOp::Unsupported,
             // A CSR access's only integer-register effect is the old CSR
             // value, outside the integer model.
