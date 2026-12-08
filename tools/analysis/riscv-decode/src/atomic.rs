@@ -245,10 +245,15 @@ impl Atomic {
                 },
             ),
             Self::AmoW {
-                dest, addr, src, ..
+                op,
+                dest,
+                addr,
+                src,
+                ..
             } => (
                 addr,
                 AccessKind::Atomic {
+                    op,
                     from: src,
                     into: dest,
                 },

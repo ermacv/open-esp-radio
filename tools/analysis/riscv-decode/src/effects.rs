@@ -5,7 +5,7 @@
 //! Each part is complete for every [`Instruction`](crate::Instruction):
 //! an empty set of written registers is "writes nothing", never "not
 //! described". What is not decoded has no description at all.
-use crate::{Reg, Register, RegisterList};
+use crate::{AmoOp, Reg, Register, RegisterList};
 
 /// A set of registers of both files. `x0` is never a member: a write to it
 /// is discarded and a read of it reads zero.
@@ -115,9 +115,9 @@ pub enum AccessKind {
     /// `sc.w`: `from` is written if the reservation holds, and `result`
     /// takes 0 for a write and nonzero for none.
     StoreConditional { from: Reg, result: Reg },
-    /// An AMO: `into` takes the word, which becomes the operation of it
-    /// and `from` (the operation is the instruction's).
-    Atomic { from: Reg, into: Reg },
+    /// An AMO: `into` takes the word, which becomes `op` of it and
+    /// `from`.
+    Atomic { op: AmoOp, from: Reg, into: Reg },
 }
 
 /// The width of a store.

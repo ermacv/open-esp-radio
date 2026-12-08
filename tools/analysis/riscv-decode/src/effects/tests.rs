@@ -167,6 +167,7 @@ fn an_access_names_its_base_displacement_and_the_register_it_moves() {
             12,
             0,
             AccessKind::Atomic {
+                op: AmoOp::Add,
                 from: Reg::x(11),
                 into: Reg::x(10)
             }

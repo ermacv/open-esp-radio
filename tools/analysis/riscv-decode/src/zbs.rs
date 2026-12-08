@@ -4,7 +4,8 @@
 //! "Zbs".
 use crate::Extension;
 use crate::integer::{Integer, text};
-use crate::{Extensions, Instruction, Operand, Reg, field};
+use crate::value::Value;
+use crate::{Extensions, Instruction, IntegerOp, Operand, Reg, field};
 use core::fmt;
 
 /// A Zbs operation on the bit the right operand names.
@@ -60,5 +61,17 @@ impl fmt::Display for Integer<SingleBitOp> {
             (SingleBitOp::Extract, false) => "bext",
         };
         text(f, mnemonic, false, self.dest, self.left, self.right)
+    }
+}
+
+impl Integer<SingleBitOp> {
+    /// What the form computes on the bit its right operand names.
+    pub const fn value(&self) -> Value {
+        Value::One(self.computation(match self.op {
+            SingleBitOp::Set => IntegerOp::BitSet,
+            SingleBitOp::Clear => IntegerOp::BitClear,
+            SingleBitOp::Invert => IntegerOp::BitInvert,
+            SingleBitOp::Extract => IntegerOp::BitExtract,
+        }))
     }
 }

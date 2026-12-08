@@ -6,7 +6,8 @@ use crate::Extension;
 use crate::effects::{Direction, Memory, Registers, StackAccess};
 use crate::extensions::Classified;
 use crate::flow::Flow;
-use crate::{Instruction, Reg, field, register_name};
+use crate::value::{Computation, Value};
+use crate::{Instruction, IntegerOp, Reg, field, register_name};
 use core::fmt;
 
 /// A Zcmp form: the stack forms have no 32-bit counterpart.
@@ -321,6 +322,40 @@ impl fmt::Display for Stack {
                 "cm.mva01s {}, {}",
                 register_name(first),
                 register_name(second)
+            ),
+        }
+    }
+}
+
+impl Stack {
+    /// What the form computes into registers, in its order; the loads and
+    /// stores of its list are its memory ([`Stack::memory`]).
+    ///
+    /// SOURCE: the RISC-V Code Size Reduction (Zc) specification v1.0,
+    /// Zcmp, the pseudo-code of each instruction: `cm.push` ends with
+    /// `sp -= stack_adj`; `cm.pop` with `sp += stack_adj`, which
+    /// `cm.popretz` precedes with `li a0, 0`; `cm.mvsa01 r1s', r2s'` is
+    /// `x[r1s'] = x[10]; x[r2s'] = x[11]` and `cm.mva01s r1s', r2s'`
+    /// `x[10] = x[r1s']; x[11] = x[r2s']`.
+    pub fn value(self) -> Value {
+        // `sp` moved by `by`, a two's-complement immediate as `addi` holds
+        // it.
+        let move_sp = |by| Computation::immediate(IntegerOp::Add, Reg::SP, Reg::SP, by);
+        match self {
+            Self::Push { adjustment, .. } => Value::One(move_sp(adjustment.wrapping_neg())),
+            Self::Pop {
+                adjustment,
+                ret: Some(true),
+                ..
+            } => Value::Two(Computation::copy(Reg::A0, Reg::ZERO), move_sp(adjustment)),
+            Self::Pop { adjustment, .. } => Value::One(move_sp(adjustment)),
+            Self::MoveToSaved { first, second } => Value::Two(
+                Computation::copy(first, Reg::A0),
+                Computation::copy(second, Reg::A1),
+            ),
+            Self::MoveFromSaved { first, second } => Value::Two(
+                Computation::copy(Reg::A0, first),
+                Computation::copy(Reg::A1, second),
             ),
         }
     }

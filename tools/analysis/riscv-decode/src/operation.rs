@@ -141,3 +141,6 @@ impl IntegerOp {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;
