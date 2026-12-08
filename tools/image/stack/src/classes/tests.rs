@@ -476,3 +476,128 @@ fn an_unexplained_address_held_in_a_function_of_ours_is_refused() {
         refused[0].detail
     );
 }
+
+/// A linked RV32 executable on bytes: `.text` at `BASE` with `f` (a
+/// function of four words) and `g` (one `ret`); a local label
+/// `.Lpcrel_hi0` at `f`'s entry, where its `auipc` lies; a linker script's
+/// absolute symbol `__bound` equal to `f`'s entry; and in `.rela.text`:
+/// - `PCREL_HI20` at `f` naming `g` (a use that makes `g`'s address),
+/// - `PCREL_LO12_I` at `f + 4` naming `.Lpcrel_hi0` (its low part),
+/// - `RELAX` at `f` naming `f` (a hint),
+/// - `PCREL_HI20` at `f + 8` naming `__bound` (a section's bound).
+fn relocated() -> Vec<u8> {
+    use oer_tools_analysis_elf::rv32::{R_RISCV_PCREL_HI20, R_RISCV_PCREL_LO12_I, R_RISCV_RELAX};
+    const BASE: u32 = 0x1000;
+    let f = BASE;
+    let g = BASE + 16;
+    let auipc = |rd: u32, from: u32, to: u32| {
+        let offset = to.wrapping_sub(from);
+        (offset.wrapping_add(0x800) & 0xffff_f000) | rd << 7 | 0x17
+    };
+    let addi = |rd: u32, from: u32, to: u32| {
+        let offset = to.wrapping_sub(from);
+        let low = offset.wrapping_sub(offset.wrapping_add(0x800) & 0xffff_f000);
+        (low & 0xfff) << 20 | rd << 15 | rd << 7 | 0x13
+    };
+    const RET: u32 = 0x0000_8067;
+    let words = [
+        auipc(10, f, g),
+        addi(10, f, g),
+        auipc(11, f + 8, f),
+        RET,
+        RET,
+    ];
+    let text: Vec<u8> = words.iter().flat_map(|word| word.to_le_bytes()).collect();
+    // Symbols: null, `.Lpcrel_hi0` (local), then the globals.
+    let names = b"\0.Lpcrel_hi0\0f\0g\0__bound\0";
+    let symbol = |name: u32, value: u32, size: u32, info: u8, section: u16| {
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(&name.to_le_bytes());
+        bytes.extend_from_slice(&value.to_le_bytes());
+        bytes.extend_from_slice(&size.to_le_bytes());
+        bytes.push(info);
+        bytes.push(0);
+        bytes.extend_from_slice(&section.to_le_bytes());
+        bytes
+    };
+    let mut symtab = vec![0u8; 16];
+    symtab.extend(symbol(1, f, 0, 0x00, 1)); // 1: local NOTYPE in .text
+    symtab.extend(symbol(13, f, 16, 0x12, 1)); // 2: global FUNC
+    symtab.extend(symbol(15, g, 4, 0x12, 1)); // 3: global FUNC
+    symtab.extend(symbol(17, f, 0, 0x10, 0xfff1)); // 4: global NOTYPE ABS
+    let mut rela = Vec::new();
+    for (at, kind, index) in [
+        (f, R_RISCV_PCREL_HI20, 3u32),
+        (f + 4, R_RISCV_PCREL_LO12_I, 1),
+        (f, R_RISCV_RELAX, 2),
+        (f + 8, R_RISCV_PCREL_HI20, 4),
+    ] {
+        rela.extend_from_slice(&at.to_le_bytes());
+        rela.extend_from_slice(&(index << 8 | kind.0).to_le_bytes());
+        rela.extend_from_slice(&0u32.to_le_bytes());
+    }
+    let shstrtab = b"\0.text\0.symtab\0.strtab\0.shstrtab\0.rela.text\0";
+    let mut out = vec![0u8; 52 + 32];
+    let mut place = |bytes: &[u8]| {
+        while !out.len().is_multiple_of(4) {
+            out.push(0);
+        }
+        let offset = out.len() as u32;
+        out.extend_from_slice(bytes);
+        offset
+    };
+    let text_at = place(&text);
+    let symtab_at = place(&symtab);
+    let strtab_at = place(names);
+    let shstrtab_at = place(shstrtab);
+    let rela_at = place(&rela);
+    while !out.len().is_multiple_of(4) {
+        out.push(0);
+    }
+    let sections = out.len() as u32;
+    let headers: [[u32; 10]; 6] = [
+        [0; 10],
+        [1, 1, 6, BASE, text_at, text.len() as u32, 0, 0, 4, 0],
+        [7, 2, 0, 0, symtab_at, symtab.len() as u32, 3, 2, 4, 16],
+        [15, 3, 0, 0, strtab_at, names.len() as u32, 0, 0, 1, 0],
+        [23, 3, 0, 0, shstrtab_at, shstrtab.len() as u32, 0, 0, 1, 0],
+        // SHT_RELA with SHF_INFO_LINK for .text (1), symbols in .symtab (2).
+        [33, 4, 0x40, 0, rela_at, rela.len() as u32, 2, 1, 4, 12],
+    ];
+    for fields in headers {
+        for field in fields {
+            out.extend_from_slice(&field.to_le_bytes());
+        }
+    }
+    // ELF header: ELFCLASS32, little endian, ET_EXEC, EM_RISCV; one PT_LOAD.
+    let mut elf = Vec::new();
+    elf.extend_from_slice(b"\x7fELF\x01\x01\x01\0\0\0\0\0\0\0\0\0");
+    elf.extend_from_slice(&2u16.to_le_bytes());
+    elf.extend_from_slice(&243u16.to_le_bytes());
+    for word in [1u32, BASE, 52, sections, 0] {
+        elf.extend_from_slice(&word.to_le_bytes());
+    }
+    for half in [52u16, 32, 1, 40, 6, 4] {
+        elf.extend_from_slice(&half.to_le_bytes());
+    }
+    let length = text.len() as u32;
+    for word in [1u32, text_at, BASE, BASE, length, length, 5, 4] {
+        elf.extend_from_slice(&word.to_le_bytes());
+    }
+    elf.extend_from_slice(&out[elf.len()..]);
+    elf
+}
+
+#[test]
+fn the_view_counts_only_the_uses_that_make_a_functions_address() {
+    let elf = relocated();
+    let analysis = crate::tests::analyze(&elf, &[], &[]).expect("the fixture is analysed");
+    let (view, _) = crate::tests::with_facts(&elf, |facts| {
+        Ok(super::view(facts, &analysis, BTreeSet::new(), Vec::new()))
+    })
+    .expect("the fixture's facts");
+    // `g`'s address made at `f` counts; the low part naming its `auipc`'s
+    // label, the hint and the linker script's absolute symbol, each equal
+    // to `f`'s entry, do not.
+    assert_eq!(view.addresses, [(0x1000, 0x1010)]);
+}
