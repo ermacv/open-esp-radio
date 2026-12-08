@@ -109,3 +109,42 @@ fn the_tx_cap_command_selects_one_channel_group_s_byte() {
     assert_eq!(tx_cap_value(4, capacitance), 0xc3);
     assert_eq!(tx_cap_value(13, capacitance), 0xc5);
 }
+
+/// `phy_set_chan_cal_interp`: channels 1 to 6 interpolate between the
+/// curve's first two points in fifths, 6 to 11 between its second and
+/// third, and past 11 the third point plus two; the ROM's division
+/// truncates toward zero.
+#[test]
+fn the_curve_interpolates_in_fifths_and_adds_two_past_channel_eleven() {
+    let curve = [0, 20, (-10_i8) as u8, 0, 0, 0];
+    let at = |channel| interpolate_tx_gain_curve(channel, curve);
+    assert_eq!(at(1), 0);
+    assert_eq!(at(2), 4);
+    assert_eq!(at(4), 12);
+    assert_eq!(at(6), 20);
+    assert_eq!(at(8), 8);
+    assert_eq!(at(9), 2);
+    assert_eq!(at(11), -10);
+    assert_eq!(at(12), -8);
+    assert_eq!(at(13), -8);
+}
+
+/// `phy_get_tx_gain_value`'s target: the base and delta, plus 0x54, less
+/// the correction.
+#[test]
+fn the_gain_target_is_the_base_plus_0x54_less_the_correction() {
+    let generator = begin_wifi_tx_gain(PhyWifiTxGainRequest {
+        channel: 1,
+        calibration_curve: [0; 6],
+        correction: 3,
+        base_and_delta: 10,
+    });
+    assert_eq!(generator.target, 91);
+    let generator = begin_wifi_tx_gain(PhyWifiTxGainRequest {
+        channel: 1,
+        calibration_curve: [0; 6],
+        correction: -5,
+        base_and_delta: -20,
+    });
+    assert_eq!(generator.target, 69);
+}
