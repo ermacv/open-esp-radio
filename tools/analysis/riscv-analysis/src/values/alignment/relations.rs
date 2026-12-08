@@ -2,6 +2,7 @@
 //! registers equal one proved align-up expression; joins intersect all paths.
 //! Register effects are evaluated by the existing value engine, never here.
 use super::*;
+use oer_tools_analysis_riscv_decode::{Comparison, IntegerOp};
 
 #[allow(clippy::too_many_arguments)]
 pub(in crate::values) fn analyze(
@@ -269,7 +270,7 @@ fn edge_equality(
     };
     let zero_edge = matches!(
         (test, edge.relation),
-        (BranchTest::Eq, EdgeKind::Taken) | (BranchTest::Ne, EdgeKind::Fallthrough)
+        (Comparison::Equal, EdgeKind::Taken) | (Comparison::NotEqual, EdgeKind::Fallthrough)
     );
     if !zero_edge {
         return Ok((bits, AlignmentValueOrigin::Propagation));

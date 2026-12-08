@@ -4,7 +4,8 @@
 //! "Zbb".
 use crate::Extension;
 use crate::integer::{Integer, text};
-use crate::{Extensions, Instruction, Operand, Reg, field};
+use crate::value::{Computation, Value};
+use crate::{Extensions, Instruction, IntegerOp, Operand, Reg, field};
 use core::fmt;
 
 /// A Zbb operation.
@@ -102,5 +103,40 @@ impl fmt::Display for Integer<BasicOp> {
             ByteReverse => ("rev8", true),
         };
         text(f, mnemonic, unary, self.dest, self.left, self.right)
+    }
+}
+
+impl Integer<BasicOp> {
+    /// What the form computes. `zext.h` is an `and` with the mask of the
+    /// half it keeps.
+    pub const fn value(&self) -> Value {
+        use BasicOp as B;
+        let op = match self.op {
+            B::ZeroExtendHalf => {
+                return Value::One(Computation::immediate(
+                    IntegerOp::And,
+                    self.dest,
+                    self.left,
+                    0xffff,
+                ));
+            }
+            B::AndNot => IntegerOp::AndNot,
+            B::OrNot => IntegerOp::OrNot,
+            B::XorNot => IntegerOp::XorNot,
+            B::Min => IntegerOp::Min,
+            B::Minu => IntegerOp::Minu,
+            B::Max => IntegerOp::Max,
+            B::Maxu => IntegerOp::Maxu,
+            B::RotateLeft => IntegerOp::RotateLeft,
+            B::RotateRight => IntegerOp::RotateRight,
+            B::CountLeadingZeros => IntegerOp::CountLeadingZeros,
+            B::CountTrailingZeros => IntegerOp::CountTrailingZeros,
+            B::PopCount => IntegerOp::PopCount,
+            B::SignExtendByte => IntegerOp::SignExtendByte,
+            B::SignExtendHalf => IntegerOp::SignExtendHalf,
+            B::OrCombineBytes => IntegerOp::OrCombineBytes,
+            B::ByteReverse => IntegerOp::ByteReverse,
+        };
+        Value::One(self.computation(op))
     }
 }

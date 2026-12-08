@@ -29,7 +29,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use oer_tools_analysis_elf::{Elf, SymbolKind, Target, objects, rv32};
 use oer_tools_analysis_riscv_decode::{
-    Base, Extensions, Flow, Instruction, Link, Reg, Register, Target as Jump, decode,
+    Computation, Extensions, Flow, Input, Instruction, Link, Reg, Register, Target as Jump, Value,
+    decode,
 };
 use serde::{Deserialize, Serialize};
 
@@ -379,11 +380,15 @@ impl<'data> Object<'data> {
             }
             // The `auipc` of a relocated call pair: its register, for the
             // next instruction alone.
-            pair = match instruction {
-                Instruction::I(Base::Auipc { dest, .. }) => at(offset)
+            pair = match instruction.value() {
+                Value::One(Computation {
+                    dest,
+                    left: Input::Pc,
+                    ..
+                }) => at(offset)
                     .any(|relocation| is_call(relocation.r_type))
                     .then_some(dest),
-                _ => None,
+                Value::None | Value::One(_) | Value::Two(..) => None,
             };
             offset = offset.saturating_add(length);
         }

@@ -11,27 +11,12 @@
         reason = "host tool: the rule covers the code an image reaches"
     )
 )]
-#![cfg_attr(
-    not(test),
-    expect(
-        clippy::enum_glob_use,
-        reason = "host tool: the rule covers the code an image reaches"
-    )
-)]
 #![expect(
     clippy::cast_lossless,
     reason = "host tool: the rule covers the code an image reaches"
 )]
 #![expect(
     clippy::cast_possible_truncation,
-    reason = "host tool: the rule covers the code an image reaches"
-)]
-#![expect(
-    clippy::cast_possible_wrap,
-    reason = "host tool: the rule covers the code an image reaches"
-)]
-#![expect(
-    clippy::cast_sign_loss,
     reason = "host tool: the rule covers the code an image reaches"
 )]
 #![forbid(unsafe_code)]

@@ -16,9 +16,10 @@
 //! functions of one name are one function to the walk.
 use crate::references::{Kind, Stored};
 use oer_tools_analysis_blobray_domain::{ArgumentValue, LibraryFunction, UnknownCause};
+use oer_tools_analysis_riscv_decode::IntegerOp;
 use oer_tools_analysis_riscv_model::{
-    AbstractValue, Error, ErrorCode, Expression, FunctionIndex, FunctionRecord, IntegerOp,
-    MemoryKind, Result, ValueAlternative, Work,
+    AbstractValue, Error, ErrorCode, Expression, FunctionIndex, FunctionRecord, MemoryKind, Result,
+    ValueAlternative, Work,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};

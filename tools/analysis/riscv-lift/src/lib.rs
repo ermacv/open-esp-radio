@@ -39,8 +39,9 @@
     reason = "host tool: the ban covers the code an image reaches"
 )]
 use oer_tools_analysis_elf::rv32::{self, Role};
-use oer_tools_analysis_riscv_decode::DECODED;
-use oer_tools_analysis_riscv_decode::{Flow, Instruction, Link, Target, Trap};
+use oer_tools_analysis_riscv_decode::{
+    Comparison, DECODED, Extension, Flow, Instruction, Link, Target, Trap,
+};
 use oer_tools_analysis_riscv_model::*;
 pub struct RiscvDecoder;
 impl FunctionDecoder for RiscvDecoder {
@@ -156,6 +157,7 @@ impl FunctionDecoder for RiscvDecoder {
 mod tests {
     use super::*;
     use oer_tools_analysis_elf::rv32::{R_RISCV_PCREL_HI20, R_RISCV_PCREL_LO12_I};
+    use oer_tools_analysis_riscv_decode::IntegerOp;
     fn relocation(offset: u64, kind: u32, target_offset: u64) -> FunctionRelocation {
         FunctionRelocation {
             section: 9,
@@ -343,10 +345,17 @@ pub fn decode_instruction(bytes: &[u8]) -> Option<(Instruction, usize)> {
 /// lift to supported integer operations. This classification does not
 /// imply that all semantic effects are known.
 pub fn is_base_instruction(bytes: &[u8]) -> bool {
-    matches!(
-        decode_instruction(bytes),
-        Some((Instruction::I(_) | Instruction::M(_) | Instruction::A(_), _))
-    )
+    // `unimp` and a trap return are of no extension either: their flows
+    // tell them from the base.
+    decode_instruction(bytes).is_some_and(|(instruction, _)| {
+        matches!(
+            instruction.extension(),
+            None | Some(Extension::M | Extension::A)
+        ) && !matches!(
+            instruction.flow(),
+            Flow::Trap(Trap::Illegal) | Flow::TrapReturn(_)
+        )
+    })
 }
 
 mod semantics;
@@ -385,7 +394,7 @@ impl FunctionSemantics for StructuralRiscvDecoder {
     fn interrupt_wait(&self, bytes: &[u8]) -> bool {
         RiscvDecoder.interrupt_wait(bytes)
     }
-    fn branch(&self, bytes: &[u8]) -> Option<(BranchTest, Operand, Operand)> {
+    fn branch(&self, bytes: &[u8]) -> Option<(Comparison, Operand, Operand)> {
         RiscvDecoder.branch(bytes)
     }
     fn lift(&self, bytes: &[u8]) -> Lifted {

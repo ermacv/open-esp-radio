@@ -5,7 +5,8 @@
 //! "M Extension for Integer Multiplication and Division".
 use crate::effects::Registers;
 use crate::field;
-use crate::{Reg, register_name};
+use crate::value::{Computation, Value};
+use crate::{IntegerOp, Reg, register_name};
 use core::fmt;
 
 /// An M-extension instruction.
@@ -116,5 +117,22 @@ impl Multiply {
             | Self::Rem { dest, .. }
             | Self::Remu { dest, .. } => Registers::integer(dest),
         }
+    }
+}
+
+impl Multiply {
+    /// What the form computes: `dest = op(src1, src2)`.
+    pub const fn value(self) -> Value {
+        let (op, dest, src1, src2) = match self {
+            Self::Mul { dest, src1, src2 } => (IntegerOp::Mul, dest, src1, src2),
+            Self::Mulh { dest, src1, src2 } => (IntegerOp::Mulh, dest, src1, src2),
+            Self::Mulhsu { dest, src1, src2 } => (IntegerOp::Mulhsu, dest, src1, src2),
+            Self::Mulhu { dest, src1, src2 } => (IntegerOp::Mulhu, dest, src1, src2),
+            Self::Div { dest, src1, src2 } => (IntegerOp::Div, dest, src1, src2),
+            Self::Divu { dest, src1, src2 } => (IntegerOp::Divu, dest, src1, src2),
+            Self::Rem { dest, src1, src2 } => (IntegerOp::Rem, dest, src1, src2),
+            Self::Remu { dest, src1, src2 } => (IntegerOp::Remu, dest, src1, src2),
+        };
+        Value::One(Computation::registers(op, dest, src1, src2))
     }
 }

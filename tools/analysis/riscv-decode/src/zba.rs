@@ -4,7 +4,8 @@
 //! "Zba".
 use crate::Extension;
 use crate::integer::{Integer, text};
-use crate::{Extensions, Instruction, Operand, Reg, field};
+use crate::value::Value;
+use crate::{Extensions, Instruction, IntegerOp, Operand, Reg, field};
 use core::fmt;
 
 /// A Zba operation: `shNadd`, the left operand shifted by N, plus the
@@ -47,5 +48,16 @@ impl fmt::Display for Integer<AddressOp> {
             AddressOp::ShiftAdd3 => "sh3add",
         };
         text(f, mnemonic, false, self.dest, self.left, self.right)
+    }
+}
+
+impl Integer<AddressOp> {
+    /// What the form computes: `dest = (left << N) + right`.
+    pub const fn value(&self) -> Value {
+        Value::One(self.computation(match self.op {
+            AddressOp::ShiftAdd1 => IntegerOp::ShiftAdd1,
+            AddressOp::ShiftAdd2 => IntegerOp::ShiftAdd2,
+            AddressOp::ShiftAdd3 => IntegerOp::ShiftAdd3,
+        }))
     }
 }

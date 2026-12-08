@@ -193,7 +193,7 @@ pub enum FunctionRecord {
     },
     Condition {
         offset: u64,
-        test: BranchTest,
+        test: Comparison,
         left: AbstractValue,
         right: AbstractValue,
     },

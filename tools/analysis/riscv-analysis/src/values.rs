@@ -4,6 +4,7 @@
 //! also admits affine expression bases; different bases may alias.
 use super::value_sets::Sets;
 use super::*;
+use oer_tools_analysis_riscv_decode::IntegerOp;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 mod alignment;
@@ -422,7 +423,7 @@ fn offset(v: Value, delta: i64) -> Value {
     }
 }
 fn integer(op: IntegerOp, a: Value, b: Value) -> Value {
-    use IntegerOp::*;
+    use oer_tools_analysis_riscv_decode::IntegerOp::*;
     if let (Value::Constant(a), Value::Constant(b)) = (a, b) {
         return Value::Constant(op.evaluate(a, b));
     }
@@ -2140,7 +2141,7 @@ mod tests {
     }
     #[test]
     fn rv32_arithmetic_handles_wrap_shifts_and_division_boundaries() {
-        use IntegerOp::*;
+        use oer_tools_analysis_riscv_decode::IntegerOp::*;
         for (op, a, b, expected) in [
             (Add, u32::MAX, 1, 0),
             (Sub, 0, 1, u32::MAX),

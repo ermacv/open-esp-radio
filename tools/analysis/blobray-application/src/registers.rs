@@ -409,6 +409,7 @@ impl<'s> oer_tools_analysis_blobray_analysis::registers::CallAt<'s> for Selected
 #[cfg(test)]
 mod tests {
     use super::*;
+    use oer_tools_analysis_riscv_decode::IntegerOp;
 
     const NODES: u32 = 40;
 

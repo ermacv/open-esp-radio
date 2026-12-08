@@ -1,7 +1,8 @@
 //! What the three bit-manipulation parts share (Zba, Zbb, Zbs): the shape
 //! `dest = left op right` of their integer forms and its text.
 use crate::effects::Registers;
-use crate::{Operand, Reg, register_name};
+use crate::value::{Computation, Input};
+use crate::{IntegerOp, Operand, Reg, register_name};
 use core::fmt;
 
 /// `dest = left op right`, the integer form of a Zba, Zbb or Zbs
@@ -51,5 +52,21 @@ pub(crate) fn text(
         _ if unary => Ok(()),
         Operand::Register(r) => write!(f, ", {}", register_name(r)),
         Operand::Immediate(v) => write!(f, ", {v}"),
+    }
+}
+
+impl<Op> Integer<Op> {
+    /// The form's computation, `dest = op(left, right)`, with `op` its
+    /// operation as the integer operations name it.
+    pub(crate) const fn computation(&self, op: IntegerOp) -> Computation {
+        Computation {
+            op,
+            dest: self.dest,
+            left: Input::Register(self.left),
+            right: match self.right {
+                Operand::Register(right) => Input::Register(right),
+                Operand::Immediate(value) => Input::Immediate(value),
+            },
+        }
     }
 }

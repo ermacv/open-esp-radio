@@ -1,4 +1,5 @@
 use super::*;
+use oer_tools_analysis_riscv_decode::{Comparison, IntegerOp};
 
 const TEXT: u32 = 1;
 
@@ -209,7 +210,7 @@ fn records(bounded: bool) -> Vec<FunctionRecord> {
     if bounded {
         records.push(FunctionRecord::Condition {
             offset: 4,
-            test: BranchTest::Ltu,
+            test: Comparison::LessUnsigned,
             left: AbstractValue::Constant { value: 2 },
             right: AbstractValue::Expression { id: 0 },
         });

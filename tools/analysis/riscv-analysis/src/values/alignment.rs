@@ -1,6 +1,7 @@
 //! A structural induction proof over the existing CFG and prepared semantics.
 //! No execution samples, instruction decoding or second value interpreter.
 use super::*;
+use oer_tools_analysis_riscv_decode::{Comparison, IntegerOp};
 
 pub(super) mod relations;
 
@@ -92,7 +93,7 @@ pub(super) fn prove(
     let condition = isa.branch(&input.bytes[start..start + nodes[latch].decoded.length as usize]);
     if !matches!(
         condition,
-        Some((BranchTest::Ne, Operand::Register(r), Operand::Register(0))) if r == residue
+        Some((Comparison::NotEqual, Operand::Register(r), Operand::Register(0))) if r == residue
     ) {
         return Ok(None);
     }

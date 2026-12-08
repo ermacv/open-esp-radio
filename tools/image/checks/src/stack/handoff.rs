@@ -18,7 +18,7 @@ use std::collections::BTreeSet;
 
 use oer_tools_analysis_elf::Elf;
 use oer_tools_analysis_riscv_decode::{
-    Base, Flow, Imm, Instruction, Link, Reg, Register, Target, decode,
+    Computation, Flow, Imm, Input, Instruction, IntegerOp, Link, Reg, Register, Target, decode,
 };
 use oer_tools_analysis_riscv_lift::RiscvDecoder;
 use oer_tools_analysis_riscv_model::{FunctionSemantics, SemanticOp};
@@ -121,6 +121,33 @@ pub(super) fn function_code<'a>(
         .get(start..start.checked_add(function.size as usize)?)
 }
 
+/// A `lui`'s destination and constant: a computation of no register and
+/// no PC.
+fn constant(instruction: Instruction) -> Option<(Reg, u32)> {
+    match instruction.value().single()? {
+        computation @ Computation {
+            left: Input::Immediate(_),
+            right: Input::Immediate(_),
+            ..
+        } => Some((computation.dest, computation.constant(0)?)),
+        _ => None,
+    }
+}
+
+/// An `addi dest, src1, imm` (and its compressed forms): its destination,
+/// source and immediate.
+fn add_immediate(instruction: Instruction) -> Option<(Reg, Reg, u32)> {
+    match instruction.value().single()? {
+        Computation {
+            op: IntegerOp::Add,
+            dest,
+            left: Input::Register(src1),
+            right: Input::Immediate(imm),
+        } => Some((dest, src1, imm)),
+        _ => None,
+    }
+}
+
 /// The address a `jr` at `site` in `function` jumps to, when it is the
 /// `lui`/`addi` constant (`li`) written to its register by the two
 /// instructions right before it, and no branch or jump of the function lands
@@ -138,8 +165,8 @@ pub(super) fn constant_jump_target(
         // low bits and cannot be a branch the scan misses. Past one longer
         // than 32 bits nothing is read: a site there is not a constant's.
         let (instruction, length) = match decode(&code[offset..], DECODED) {
-            Ok(decoded) => (decoded.instruction(), decoded.length().bytes()),
-            Err(refusal) => (Instruction::Unimp, refusal.length()?.bytes()),
+            Ok(decoded) => (Some(decoded.instruction()), decoded.length().bytes()),
+            Err(refusal) => (None, refusal.length()?.bytes()),
         };
         instructions.push((function.address + offset as u32, instruction, length as u32));
         offset += length;
@@ -150,17 +177,11 @@ pub(super) fn constant_jump_target(
     else {
         return None;
     };
-    let Some((base, offset, Link::Nothing)) = through(*jump) else {
+    let Some((base, offset, Link::Nothing)) = jump.and_then(through) else {
         return None;
     };
-    let (
-        Instruction::I(Base::Lui { uimm, dest: upper }),
-        Instruction::I(Base::Addi {
-            imm,
-            dest: low,
-            src1,
-        }),
-    ) = (*lui, *addi)
+    let (Some((upper, uimm)), Some((low, src1, imm))) =
+        (lui.and_then(constant), addi.and_then(add_immediate))
     else {
         return None;
     };
@@ -176,37 +197,38 @@ pub(super) fn constant_jump_target(
             return false;
         };
         matches!(
-            (previous[0].1, previous[1].1, through(instructions[index].1)),
             (
-                Instruction::I(Base::Lui { dest: a, .. }),
-                Instruction::I(Base::Addi { dest: b, src1: c, .. }),
-                Some((base, ..)),
-            ) if a == b && b == c && c == base
+                previous[0].1.and_then(constant),
+                previous[1].1.and_then(add_immediate),
+                instructions[index].1.and_then(through),
+            ),
+            (Some((a, _)), Some((b, c, _)), Some((base, ..))) if a == b && b == c && c == base
         )
     };
     let joined = instructions
         .iter()
         .enumerate()
-        .any(|(index, &(pc, instruction, _))| match instruction.flow() {
-            Flow::Branch { offset, .. }
-            | Flow::Jump {
-                target: Target::Direct { offset },
-                ..
-            } => [*addi_pc, site].contains(&pc.wrapping_add(offset.as_u32())),
-            // A computed jump inside the function could land anywhere.
-            Flow::Jump {
-                target: Target::Indirect { base, .. },
-                link: Link::Nothing,
-            } => !matches!(base, Reg::RA | Reg::T0) && !constant_jump(index),
-            _ => false,
+        .any(|(index, &(pc, instruction, _))| {
+            // An encoding outside the set transfers no control the scan
+            // follows.
+            match instruction.map(Instruction::flow) {
+                Some(
+                    Flow::Branch { offset, .. }
+                    | Flow::Jump {
+                        target: Target::Direct { offset },
+                        ..
+                    },
+                ) => [*addi_pc, site].contains(&pc.wrapping_add(offset.as_u32())),
+                // A computed jump inside the function could land anywhere.
+                Some(Flow::Jump {
+                    target: Target::Indirect { base, .. },
+                    link: Link::Nothing,
+                }) => !matches!(base, Reg::RA | Reg::T0) && !constant_jump(index),
+                _ => false,
+            }
         });
     let _ = lui_pc;
-    (!joined).then(|| {
-        uimm.as_u32()
-            .wrapping_add(imm.as_u32())
-            .wrapping_add(offset.as_u32())
-            & !1
-    })
+    (!joined).then(|| uimm.wrapping_add(imm).wrapping_add(offset.as_u32()) & !1)
 }
 
 /// The register a jump through a register (a return among them) reads its
@@ -330,20 +352,24 @@ pub(super) fn installs_stack_pointer(
         }
         // The installation: `auipc sp, hi` followed by `addi sp, sp, lo`
         // forms `top`; nothing else may write or read `sp`.
-        if let Instruction::I(Base::Auipc { uimm, dest }) = instruction
-            && dest == Reg::SP
+        if let Some(Computation {
+            op: IntegerOp::Add,
+            dest: Reg::SP,
+            left: Input::Pc,
+            right: Input::Immediate(uimm),
+        }) = instruction.value().single()
         {
-            let value = relative(uimm.as_u32());
-            let Some(Instruction::I(Base::Addi { imm, dest, src1 })) = code
+            let value = relative(uimm);
+            let Some((dest, src1, imm)) = code
                 .get(offset + length..)
                 .and_then(|rest| decode(rest, DECODED).ok())
-                .map(oer_tools_analysis_riscv_decode::Decoded::instruction)
+                .and_then(|decoded| add_immediate(decoded.instruction()))
             else {
                 return Err(format!(
                     "the write of sp at {pc:#010x} is not `la sp, symbol`"
                 ));
             };
-            if dest != Reg::SP || src1 != Reg::SP || value.wrapping_add(imm.as_u32()) != top {
+            if dest != Reg::SP || src1 != Reg::SP || value.wrapping_add(imm) != top {
                 return Err(format!(
                     "sp is not set to the boot hart task stack's top at {pc:#010x}"
                 ));
@@ -351,11 +377,10 @@ pub(super) fn installs_stack_pointer(
             continue;
         }
         let operation = RiscvDecoder.lift(bytes).operation();
-        let upper_now = match instruction {
-            Instruction::I(Base::Lui { uimm, dest }) => Some((dest, uimm.as_u32())),
-            Instruction::I(Base::Auipc { uimm, dest }) => Some((dest, relative(uimm.as_u32()))),
-            _ => None,
-        };
+        let upper_now = instruction
+            .value()
+            .single()
+            .and_then(|computation| Some((computation.dest, computation.constant(pc)?)));
         let sp = Register::Integer(Reg::SP);
         // A CSR access (`csrr t0, mhartid`) touches no memory: it may
         // neither write `sp` nor read it before the installation.

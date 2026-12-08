@@ -1,5 +1,6 @@
 //! Fixed-size bit provenance. Joining different tags always yields Unknown.
 use super::*;
+use oer_tools_analysis_riscv_decode::IntegerOp;
 
 /// Compact encoding of Unknown, zero, one, or a word/entry source and bit.
 /// No sets or expression nodes grow behind a cell.
@@ -83,7 +84,7 @@ impl ProvenanceValue {
         }))
     }
     fn integer(op: IntegerOp, a: Self, b: Self, amount: Option<u32>) -> Self {
-        use IntegerOp::*;
+        use oer_tools_analysis_riscv_decode::IntegerOp::*;
         match op {
             AndNot => Self::integer(And, a, Self(b.0.map(Tag::not)), amount),
             OrNot => Self::integer(Or, a, Self(b.0.map(Tag::not)), amount),

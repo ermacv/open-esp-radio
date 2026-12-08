@@ -62,8 +62,10 @@ mod float;
 mod flow;
 mod integer;
 mod multiply;
+mod operation;
 mod reg;
 mod trap_return;
+mod value;
 mod zba;
 mod zbb;
 mod zbs;
@@ -84,9 +86,11 @@ pub use float::{Float, Register, Rounding};
 pub use flow::{Comparison, Flow, Link, Target, Trap};
 pub use integer::Integer;
 pub use multiply::Multiply;
+pub use operation::IntegerOp;
 pub use reg::register_name;
 pub use reg::{FReg, Reg};
 pub use trap_return::TrapReturn;
+pub use value::{Computation, Input, Value};
 pub use zba::AddressOp;
 pub use zbb::BasicOp;
 pub use zbs::SingleBitOp;
@@ -257,6 +261,66 @@ impl Instruction {
             | Self::Zcmp(_)
             | Self::Zifencei
             | Self::TrapReturn(_) => None,
+        }
+    }
+
+    /// What the instruction computes into its integer registers, in its
+    /// order: each extension's answer. A link is its flow's, a load its
+    /// memory's, a CSR's old value its CSR access's: none is a computation.
+    pub fn value(self) -> Value {
+        match self {
+            Self::I(base) => base.value(),
+            Self::M(multiply) => multiply.value(),
+            Self::Zba(integer) => integer.value(),
+            Self::Zbb(integer) => integer.value(),
+            Self::Zbs(integer) => integer.value(),
+            Self::Zcmp(stack) => stack.value(),
+            Self::Unimp
+            | Self::A(_)
+            | Self::F(_)
+            | Self::Zicsr(_)
+            | Self::Zifencei
+            | Self::TrapReturn(_) => Value::None,
+        }
+    }
+
+    /// The instruction's `fence`, if it is one. `fence.i` orders the
+    /// hart's instruction fetches, not its memory accesses: it is none.
+    pub const fn fence(self) -> Option<Fence> {
+        match self {
+            Self::I(base) => base.fence(),
+            Self::Unimp
+            | Self::M(_)
+            | Self::A(_)
+            | Self::F(_)
+            | Self::Zicsr(_)
+            | Self::Zba(_)
+            | Self::Zbb(_)
+            | Self::Zbs(_)
+            | Self::Zcmp(_)
+            | Self::Zifencei
+            | Self::TrapReturn(_) => None,
+        }
+    }
+
+    /// The extension the instruction's operation belongs to; none for the
+    /// RV32I base, and for the two that belong to none of the set: `unimp`
+    /// (its flow is [`Trap::Illegal`]) and a trap return (the privileged
+    /// architecture's, its flow [`Flow::TrapReturn`]). A 16-bit form
+    /// answers the extension of the operation it encodes, as it decodes to
+    /// it.
+    pub const fn extension(self) -> Option<Extension> {
+        match self {
+            Self::I(_) | Self::Unimp | Self::TrapReturn(_) => None,
+            Self::M(_) => Some(Extension::M),
+            Self::A(_) => Some(Extension::A),
+            Self::F(_) => Some(Extension::F),
+            Self::Zicsr(_) => Some(Extension::Zicsr),
+            Self::Zba(_) => Some(Extension::Zba),
+            Self::Zbb(_) => Some(Extension::Zbb),
+            Self::Zbs(_) => Some(Extension::Zbs),
+            Self::Zcmp(_) => Some(Extension::Zcmp),
+            Self::Zifencei => Some(Extension::Zifencei),
         }
     }
 

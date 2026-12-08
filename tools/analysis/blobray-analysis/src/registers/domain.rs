@@ -1,5 +1,6 @@
 //! Value-domain operations for the shared instruction CFG interpreter.
 use super::*;
+use oer_tools_analysis_riscv_decode::IntegerOp;
 
 pub(super) trait FlowValue: Copy + Default + Ord {
     fn constant(value: u32) -> Self;

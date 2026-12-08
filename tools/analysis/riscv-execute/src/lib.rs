@@ -23,7 +23,6 @@
 )]
 
 mod base;
-mod m;
 mod memory;
 mod runs;
 #[cfg(test)]
@@ -36,7 +35,9 @@ pub use runs::{C, Implemented, M, Runs};
 
 use memory::Fault;
 use oer_tools_analysis_riscv_decode::{
-    Instruction, Length, LongerThan32Bits, TrapReturn, decode, length,
+    Access, AccessKind, Computation, Extend, Extension, Flow, Input, Instruction, Length,
+    LoadWidth, LongerThan32Bits, Memory as Accesses, Register, Target, Trap as DecodedTrap,
+    TrapReturn, decode, length,
 };
 use std::collections::BTreeMap;
 
@@ -55,6 +56,15 @@ impl Width {
             Self::Byte => 1,
             Self::Half => 2,
             Self::Word => 4,
+        }
+    }
+
+    /// The width of the decoder's access.
+    const fn of(width: oer_tools_analysis_riscv_decode::Width) -> Self {
+        match width {
+            oer_tools_analysis_riscv_decode::Width::Byte => Self::Byte,
+            oer_tools_analysis_riscv_decode::Width::Half => Self::Half,
+            oer_tools_analysis_riscv_decode::Width::Word => Self::Word,
         }
     }
 
@@ -277,32 +287,117 @@ impl Machine {
         }
     }
 
-    /// One instruction: the program counter moves only when it completes.
+    /// One instruction of the set, as the decoder describes it: its flow,
+    /// its access and its computations, each computed by the one
+    /// arithmetic of the integer operations. The program counter moves
+    /// only when it completes.
     fn step(&mut self, bus: &mut impl Bus) -> Result<(), Stop> {
         let (instruction, length, parcel) = self.fetch()?;
-        let next = self.pc.wrapping_add(length);
-        match instruction {
-            Instruction::I(base) => self.execute(base, next, bus),
-            Instruction::M(form) => {
-                let (dest, value) = m::multiply(form, &self.registers)?;
-                self.registers.set(dest, value);
-                self.pc = next;
-                Ok(())
-            }
-            // `unimp` is the encoding defined illegal; `Runs` holds no
-            // other extension, so the decoder gives none of the rest. Each
-            // ends as every parcel outside the set ends.
-            Instruction::Unimp
-            | Instruction::A(_)
-            | Instruction::F(_)
-            | Instruction::Zicsr(_)
-            | Instruction::Zba(_)
-            | Instruction::Zbb(_)
-            | Instruction::Zbs(_)
-            | Instruction::Zcmp(_)
-            | Instruction::Zifencei => Err(Stop::Undecoded { parcel }),
-            Instruction::TrapReturn(trap_return) => Err(Stop::TrapReturn(trap_return)),
+        let pc = self.pc;
+        let next = pc.wrapping_add(length);
+        // The base and M: `Runs` holds no other extension with semantics,
+        // so the decoder gives no other but the base's `unimp` and a trap
+        // return, which end below.
+        match instruction.extension() {
+            None | Some(Extension::M) => {}
+            Some(_) => return Err(Stop::Undecoded { parcel }),
         }
+        // An instruction reads its sources before it writes: they are
+        // read from the registers as they stood at its start.
+        let registers = self.registers;
+        let r = |register| registers.read(register);
+        match instruction.flow() {
+            // `unimp` is the encoding defined illegal: it ends as every
+            // parcel outside the set ends.
+            Flow::Trap(DecodedTrap::Illegal) => return Err(Stop::Undecoded { parcel }),
+            Flow::Trap(DecodedTrap::EnvironmentCall) => return Err(Stop::Trap(Trap::Ecall)),
+            Flow::Trap(DecodedTrap::Breakpoint) => return Err(Stop::Trap(Trap::Ebreak)),
+            Flow::TrapReturn(trap_return) => return Err(Stop::TrapReturn(trap_return)),
+            Flow::Jump { target, link } => {
+                let target = match target {
+                    Target::Direct { offset } => pc.wrapping_add(offset.as_u32()),
+                    Target::Indirect { base, offset } => {
+                        r(base)?.wrapping_add(offset.as_u32()) & !1
+                    }
+                };
+                return self.transfer(target, link.written().unwrap_or(Reg::ZERO), next, bus);
+            }
+            Flow::Return { through } => {
+                return self.transfer(r(through)? & !1, Reg::ZERO, next, bus);
+            }
+            Flow::Branch {
+                comparison,
+                left,
+                right,
+                offset,
+            } => {
+                self.pc = if comparison.evaluate(r(left)?, r(right)?) {
+                    pc.wrapping_add(offset.as_u32())
+                } else {
+                    next
+                };
+                return Ok(());
+            }
+            Flow::Next => {}
+        }
+        match instruction.memory() {
+            Accesses::None => {}
+            Accesses::Access(Access {
+                base,
+                displacement,
+                kind,
+            }) => {
+                let address = r(base)?.wrapping_add(displacement.cast_unsigned());
+                match kind {
+                    AccessKind::Load {
+                        into: Register::Integer(dest),
+                        width,
+                    } => {
+                        let value = self.load(address, Width::of(width.width()), dest, bus)?;
+                        let value = match width {
+                            LoadWidth::Byte(Extend::Sign) => base::extend(value, Width::Byte),
+                            LoadWidth::Half(Extend::Sign) => base::extend(value, Width::Half),
+                            LoadWidth::Byte(Extend::Zero)
+                            | LoadWidth::Half(Extend::Zero)
+                            | LoadWidth::Word => value,
+                        };
+                        self.registers.set(dest, value);
+                    }
+                    AccessKind::Store {
+                        from: Register::Integer(src),
+                        width,
+                    } => self.store(address, Width::of(width), r(src)?, bus)?,
+                    // The float file and the A extension's accesses are
+                    // not of the set.
+                    AccessKind::Load { .. }
+                    | AccessKind::Store { .. }
+                    | AccessKind::LoadReserved { .. }
+                    | AccessKind::StoreConditional { .. }
+                    | AccessKind::Atomic { .. } => return Err(Stop::Undecoded { parcel }),
+                }
+            }
+            // Zcmp is not of the set.
+            Accesses::Stack(_) => return Err(Stop::Undecoded { parcel }),
+        }
+        // A fence has no computation: one hart, and its bus sees each
+        // access in program order.
+        for Computation {
+            op,
+            dest,
+            left,
+            right,
+        } in instruction.value().computations()
+        {
+            let input = |input| match input {
+                Input::Register(register) => r(register),
+                Input::Immediate(value) => Ok(value),
+                Input::Pc => Ok(pc),
+            };
+            let (left, right) = (input(left)?, input(right)?);
+            self.registers.set(dest, op.evaluate(left, right));
+        }
+        self.pc = next;
+        Ok(())
     }
 
     /// The instruction at the program counter, its length and its parcel.

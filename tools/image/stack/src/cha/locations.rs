@@ -2,6 +2,7 @@
 use super::{Field, TypeFacts};
 use crate::dwarf::locations::Place;
 use oer_tools_analysis_elf::dwarf::gimli;
+use oer_tools_analysis_riscv_decode::IntegerOp;
 use oer_tools_analysis_riscv_lift::{RiscvDecoder, is_base_instruction};
 use oer_tools_analysis_riscv_model::*;
 use oer_tools_analysis_riscv_program::facts::ImageFacts;

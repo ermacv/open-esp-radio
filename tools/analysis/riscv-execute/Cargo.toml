@@ -12,8 +12,6 @@ description = "Concrete RV32 execution of a function, under the extensions its c
 oer-tools-analysis-riscv-decode = { path = "../riscv-decode" }
 
 [dev-dependencies]
-oer-tools-analysis-riscv-lift = { path = "../riscv-lift" }
-oer-tools-analysis-riscv-model = { path = "../riscv-model" }
 oer-tools-analysis-riscv-decode = { path = "../riscv-decode", features = ["test-support"] }
 
 [lints]

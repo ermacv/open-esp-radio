@@ -5,6 +5,7 @@
 //! (`x5`). SOURCE: RISC-V ELF psABI, "Integer Register Convention": `ra`
 //! the return address, `t0` the alternate link register.
 use crate::{Imm, Reg, TrapReturn};
+use serde::{Deserialize, Serialize};
 
 /// Where control goes after the instruction.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
@@ -33,17 +34,40 @@ pub enum Flow {
     Trap(Trap),
 }
 
-/// A branch's comparison of its two registers.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+/// A branch's comparison of its two registers. Its serialized names are
+/// the assembler's conditions, as the analysis's reports write them.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Serialize, Deserialize)]
 pub enum Comparison {
+    #[serde(rename = "eq")]
     Equal,
+    #[serde(rename = "ne")]
     NotEqual,
     /// Signed.
+    #[serde(rename = "lt")]
     Less,
     /// Signed.
+    #[serde(rename = "ge")]
     GreaterOrEqual,
+    #[serde(rename = "ltu")]
     LessUnsigned,
+    #[serde(rename = "geu")]
     GreaterOrEqualUnsigned,
+}
+
+impl Comparison {
+    /// Whether `left` and `right` satisfy the comparison, signed where it
+    /// is signed.
+    pub const fn evaluate(self, left: u32, right: u32) -> bool {
+        let (signed_left, signed_right) = (left.cast_signed(), right.cast_signed());
+        match self {
+            Self::Equal => left == right,
+            Self::NotEqual => left != right,
+            Self::Less => signed_left < signed_right,
+            Self::GreaterOrEqual => signed_left >= signed_right,
+            Self::LessUnsigned => left < right,
+            Self::GreaterOrEqualUnsigned => left >= right,
+        }
+    }
 }
 
 /// A jump's target.

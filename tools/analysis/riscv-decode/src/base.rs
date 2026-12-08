@@ -10,7 +10,8 @@ use crate::field;
 use crate::fields::{Imm, bits, immediate};
 use crate::float::Register;
 use crate::flow::{Comparison, Flow, Link, Target, Trap};
-use crate::{Reg, register_name};
+use crate::value::{Computation, Input, Value};
+use crate::{IntegerOp, Reg, register_name};
 use core::fmt;
 
 /// An immediate shift's amount: 0 to 31, as RV32 shifts.
@@ -881,6 +882,81 @@ impl Base {
             | Self::Fence { .. }
             | Self::Ecall
             | Self::Ebreak => Memory::None,
+        }
+    }
+}
+
+impl Base {
+    /// What the form computes into its destination: an operation of its
+    /// sources, a `lui`'s constant or an `auipc`'s address. A link, an
+    /// access, a branch, a fence and a trap compute none.
+    pub fn value(self) -> Value {
+        let r = |op, dest, src1, src2| Value::One(Computation::registers(op, dest, src1, src2));
+        let i = |op, dest, src1, imm: Imm| {
+            Value::One(Computation::immediate(op, dest, src1, imm.as_u32()))
+        };
+        let shift = |op, dest, src1, shamt: ShiftAmount| {
+            Value::One(Computation::immediate(op, dest, src1, shamt.get()))
+        };
+        match self {
+            Self::Lui { uimm, dest } => Value::One(Computation {
+                op: IntegerOp::Add,
+                dest,
+                left: Input::Immediate(uimm.as_u32()),
+                right: Input::Immediate(0),
+            }),
+            Self::Auipc { uimm, dest } => Value::One(Computation {
+                op: IntegerOp::Add,
+                dest,
+                left: Input::Pc,
+                right: Input::Immediate(uimm.as_u32()),
+            }),
+            Self::Addi { imm, dest, src1 } => i(IntegerOp::Add, dest, src1, imm),
+            Self::Slti { imm, dest, src1 } => i(IntegerOp::Lt, dest, src1, imm),
+            Self::Sltiu { imm, dest, src1 } => i(IntegerOp::Ltu, dest, src1, imm),
+            Self::Xori { imm, dest, src1 } => i(IntegerOp::Xor, dest, src1, imm),
+            Self::Ori { imm, dest, src1 } => i(IntegerOp::Or, dest, src1, imm),
+            Self::Andi { imm, dest, src1 } => i(IntegerOp::And, dest, src1, imm),
+            Self::Slli { shamt, dest, src1 } => shift(IntegerOp::Shl, dest, src1, shamt),
+            Self::Srli { shamt, dest, src1 } => shift(IntegerOp::Shr, dest, src1, shamt),
+            Self::Srai { shamt, dest, src1 } => shift(IntegerOp::Sar, dest, src1, shamt),
+            Self::Add { dest, src1, src2 } => r(IntegerOp::Add, dest, src1, src2),
+            Self::Sub { dest, src1, src2 } => r(IntegerOp::Sub, dest, src1, src2),
+            Self::Slt { dest, src1, src2 } => r(IntegerOp::Lt, dest, src1, src2),
+            Self::Sltu { dest, src1, src2 } => r(IntegerOp::Ltu, dest, src1, src2),
+            Self::Xor { dest, src1, src2 } => r(IntegerOp::Xor, dest, src1, src2),
+            Self::Or { dest, src1, src2 } => r(IntegerOp::Or, dest, src1, src2),
+            Self::And { dest, src1, src2 } => r(IntegerOp::And, dest, src1, src2),
+            Self::Sll { dest, src1, src2 } => r(IntegerOp::Shl, dest, src1, src2),
+            Self::Srl { dest, src1, src2 } => r(IntegerOp::Shr, dest, src1, src2),
+            Self::Sra { dest, src1, src2 } => r(IntegerOp::Sar, dest, src1, src2),
+            Self::Jal { .. }
+            | Self::Jalr { .. }
+            | Self::Beq { .. }
+            | Self::Bne { .. }
+            | Self::Blt { .. }
+            | Self::Bge { .. }
+            | Self::Bltu { .. }
+            | Self::Bgeu { .. }
+            | Self::Lb { .. }
+            | Self::Lbu { .. }
+            | Self::Lh { .. }
+            | Self::Lhu { .. }
+            | Self::Lw { .. }
+            | Self::Sb { .. }
+            | Self::Sh { .. }
+            | Self::Sw { .. }
+            | Self::Fence { .. }
+            | Self::Ecall
+            | Self::Ebreak => Value::None,
+        }
+    }
+
+    /// The form's fence, if it is one.
+    pub const fn fence(self) -> Option<Fence> {
+        match self {
+            Self::Fence { fence } => Some(fence),
+            _ => None,
         }
     }
 }
