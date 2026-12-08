@@ -4,54 +4,33 @@
 
 use std::vec::Vec;
 
-use oer_chips_family_radio_modem_clock::DependencySet;
-
 use super::*;
 
 /// The IEEE 802.15.4 module set, low bit first.
 const IEEE802154_EDGES: [Dependency; 7] = [
-    Dependency(crate::power::clock::ChipDependency::Pll160AndModemSource),
-    Dependency(crate::power::clock::ChipDependency::Coexistence),
-    Dependency(crate::power::clock::ChipDependency::WifiBb80x1),
-    Dependency(crate::power::clock::ChipDependency::Etm),
-    Dependency(crate::power::clock::ChipDependency::BtApbAndSecurity),
-    Dependency(crate::power::clock::ChipDependency::BtIeee802154CommonBaseband),
-    Dependency(crate::power::clock::ChipDependency::Ieee802154ApbAndMac),
+    Dependency::Pll160AndModemSource,
+    Dependency::Coexistence,
+    Dependency::WifiBb80x1,
+    Dependency::Etm,
+    Dependency::BtApbAndSecurity,
+    Dependency::BtIeee802154CommonBaseband,
+    Dependency::Ieee802154ApbAndMac,
 ];
 
 fn acquire(clocks: &mut ModemClocks, module: ModemClockModule) -> Vec<Dependency> {
-    clocks
-        .acquire(Module(module), || ())
-        .low_bit_first()
-        .collect()
+    clocks.acquire(module, || ()).members().collect()
 }
 
 fn release(clocks: &mut ModemClocks, module: ModemClockModule) -> Vec<Dependency> {
     use oer_chips_family_radio_modem_clock::Released;
-    match clocks.release(Module(module)) {
+    match clocks.release(module) {
         Released::NotHeld => Vec::new(),
-        Released::Held { edges } | Released::Last { edges } => edges.low_bit_first().collect(),
+        Released::Held { edges } | Released::Last { edges } => edges.members().collect(),
     }
 }
 
-#[test]
-fn the_tables_are_in_index_order() {
-    use oer_chips_family_radio_modem_clock::ModemClockModule as _;
-    for (position, dependency) in Dependency::LOW_BIT_FIRST.iter().enumerate() {
-        assert_eq!(dependency.index().get(), position);
-    }
-    for (position, module) in Module::ALL.iter().enumerate() {
-        assert_eq!(module.index().get(), position);
-        assert_eq!(module.dependencies(), set(module.0));
-    }
-}
-
-fn chip(dependencies: &[ChipDependency]) -> Vec<Dependency> {
-    dependencies.iter().copied().map(Dependency).collect()
-}
-
-fn set(module: ModemClockModule) -> DependencySet<Dependency> {
-    crate::power::clock::module_dependencies(module)
+fn chip(dependencies: &[Dependency]) -> Vec<Dependency> {
+    dependencies.to_vec()
 }
 
 #[test]
@@ -69,7 +48,7 @@ fn the_ieee802154_set_is_acquired_and_released_low_bit_first() {
 
 #[test]
 fn a_second_module_enables_only_its_missing_dependencies() {
-    use ChipDependency as D;
+    use Dependency as D;
     let mut clocks = ModemClocks::new();
     acquire(&mut clocks, ModemClockModule::Wifi);
     // Coexistence, the PLL source and the 80x1 clock are already on for Wi-Fi.
@@ -105,7 +84,7 @@ fn a_second_module_enables_only_its_missing_dependencies() {
 
 #[test]
 fn the_analog_i2c_master_edge_follows_its_last_lister() {
-    let analog = Dependency(ChipDependency::AnalogI2cMaster);
+    let analog = Dependency::AnalogI2cMaster;
     let mut clocks = ModemClocks::new();
     assert!(acquire(&mut clocks, ModemClockModule::Phy).contains(&analog));
     // The PHY lists the master already: a second lister has no edge.

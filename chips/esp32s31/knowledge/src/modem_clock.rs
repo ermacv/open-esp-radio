@@ -5,166 +5,136 @@
 //! `modem/include/modem/modem_clock_impl.h` and S31 `soc_caps.h`.
 //! DATADUMP has no module dependency.
 
-/// Exact low-bit-first dependency identities, in the vendor device order.
-///
-/// Discriminants are planner indices, not public register masks.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-#[repr(u8)]
-pub enum Dependency {
-    /// Common front-end APB and ADC clocks.
-    ModemAdcCommonFe,
-    /// Private front-end clocks.
-    ModemPrivateFe,
-    /// First acquires the upstream 160 MHz source, then opens the modem
-    /// PLL-source gate; release closes the gate first.
-    Pll160AndModemSource,
-    /// Coexistence.
-    Coexistence,
-    /// Acquires the platform analog-I2C clock reference.
-    AnalogI2cMaster,
-    /// Wi-Fi APB clock.
-    WifiApb,
-    /// Wi-Fi 44 MHz baseband clock.
-    WifiBb44m,
-    /// Wi-Fi MAC clock.
-    WifiMac,
-    /// Enabling pulses the Wi-Fi baseband reset before the clock.
-    WifiBb,
-    /// Shared Wi-Fi/Bluetooth 80x1 baseband clock.
-    WifiBb80x1,
-    /// Event Task Matrix clock.
-    Etm,
-    /// Bluetooth MAC clock.
-    BtMac,
-    /// Bluetooth security and timer clocks.
-    BtPeripheral,
-    /// Bluetooth and security APB clocks.
-    BtApbAndSecurity,
-    /// Shared Bluetooth/IEEE 802.15.4 baseband clock.
-    BtIeee802154CommonBaseband,
-    /// IEEE 802.15.4 APB and MAC clocks.
-    Ieee802154ApbAndMac,
+use oer_portable_bounded::Set;
+
+oer_portable_bounded::members! {
+    /// Exact low-bit-first dependency identities, in the vendor device order.
+    ///
+    /// A member's place is its position in the vendor device order: a set's
+    /// bit, never a register mask.
+    #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+    #[repr(u8)]
+    pub enum Dependency {
+        /// Common front-end APB and ADC clocks.
+        ModemAdcCommonFe,
+        /// Private front-end clocks.
+        ModemPrivateFe,
+        /// First acquires the upstream 160 MHz source, then opens the modem
+        /// PLL-source gate; release closes the gate first.
+        Pll160AndModemSource,
+        /// Coexistence.
+        Coexistence,
+        /// Acquires the platform analog-I2C clock reference.
+        AnalogI2cMaster,
+        /// Wi-Fi APB clock.
+        WifiApb,
+        /// Wi-Fi 44 MHz baseband clock.
+        WifiBb44m,
+        /// Wi-Fi MAC clock.
+        WifiMac,
+        /// Enabling pulses the Wi-Fi baseband reset before the clock.
+        WifiBb,
+        /// Shared Wi-Fi/Bluetooth 80x1 baseband clock.
+        WifiBb80x1,
+        /// Event Task Matrix clock.
+        Etm,
+        /// Bluetooth MAC clock.
+        BtMac,
+        /// Bluetooth security and timer clocks.
+        BtPeripheral,
+        /// Bluetooth and security APB clocks.
+        BtApbAndSecurity,
+        /// Shared Bluetooth/IEEE 802.15.4 baseband clock.
+        BtIeee802154CommonBaseband,
+        /// IEEE 802.15.4 APB and MAC clocks.
+        Ieee802154ApbAndMac,
+    }
 }
 
-impl Dependency {
-    /// Dependencies in vendor device order.
-    pub const LOW_BIT_FIRST: [Self; 16] = [
-        Self::ModemAdcCommonFe,
-        Self::ModemPrivateFe,
-        Self::Pll160AndModemSource,
-        Self::Coexistence,
-        Self::AnalogI2cMaster,
-        Self::WifiApb,
-        Self::WifiBb44m,
-        Self::WifiMac,
-        Self::WifiBb,
-        Self::WifiBb80x1,
-        Self::Etm,
-        Self::BtMac,
-        Self::BtPeripheral,
-        Self::BtApbAndSecurity,
-        Self::BtIeee802154CommonBaseband,
-        Self::Ieee802154ApbAndMac,
-    ];
-}
-
-/// Radio modules that request modem clocks, with their vendor dependency sets.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ModemClockModule {
-    /// Analog I2C master module.
-    AnalogI2cMaster,
-    /// PHY module.
-    Phy,
-    /// Common front-end APB and ADC clocks.
-    ModemAdcCommonFe,
-    /// Coexistence.
-    Coexistence,
-    /// Wi-Fi module.
-    Wifi,
-    /// Bluetooth module.
-    Bluetooth,
-    /// PHY calibration module.
-    PhyCalibration,
-    /// IEEE 802.15.4 module.
-    Ieee802154,
-    /// Modem Event Task Matrix module.
-    ModemEtm,
-    /// Bluetooth APB module.
-    BluetoothApb,
+oer_portable_bounded::members! {
+    /// Radio modules that request modem clocks, with their vendor dependency sets.
+    #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+    pub enum ModemClockModule {
+        /// Analog I2C master module.
+        AnalogI2cMaster,
+        /// PHY module.
+        Phy,
+        /// Common front-end APB and ADC clocks.
+        ModemAdcCommonFe,
+        /// Coexistence.
+        Coexistence,
+        /// Wi-Fi module.
+        Wifi,
+        /// Bluetooth module.
+        Bluetooth,
+        /// PHY calibration module.
+        PhyCalibration,
+        /// IEEE 802.15.4 module.
+        Ieee802154,
+        /// Modem Event Task Matrix module.
+        ModemEtm,
+        /// Bluetooth APB module.
+        BluetoothApb,
+    }
 }
 
 impl ModemClockModule {
-    /// Every module, in declaration order.
-    pub const ALL: [Self; 10] = [
-        Self::AnalogI2cMaster,
-        Self::Phy,
-        Self::ModemAdcCommonFe,
-        Self::Coexistence,
-        Self::Wifi,
-        Self::Bluetooth,
-        Self::PhyCalibration,
-        Self::Ieee802154,
-        Self::ModemEtm,
-        Self::BluetoothApb,
-    ];
-
     /// The module's exact vendor dependency set.
-    pub const fn dependencies(self) -> &'static [Dependency] {
+    pub const fn dependencies(self) -> Set<Dependency> {
         use Dependency::{
             AnalogI2cMaster, BtApbAndSecurity, BtIeee802154CommonBaseband, BtMac, BtPeripheral,
             Coexistence, Etm, Ieee802154ApbAndMac, ModemAdcCommonFe, ModemPrivateFe,
             Pll160AndModemSource, WifiApb, WifiBb, WifiBb44m, WifiBb80x1, WifiMac,
         };
         match self {
-            Self::AnalogI2cMaster => &[AnalogI2cMaster],
-            Self::Phy => &[
-                ModemAdcCommonFe,
-                ModemPrivateFe,
-                Pll160AndModemSource,
-                WifiBb80x1,
-                AnalogI2cMaster,
-            ],
-            Self::ModemAdcCommonFe => &[ModemAdcCommonFe, Pll160AndModemSource],
-            Self::Coexistence => &[Coexistence, Pll160AndModemSource],
-            Self::Wifi => &[
-                WifiMac,
-                WifiApb,
-                WifiBb,
-                WifiBb44m,
-                Coexistence,
-                WifiBb80x1,
-                Pll160AndModemSource,
-            ],
-            Self::Bluetooth => &[
-                BtMac,
-                BtIeee802154CommonBaseband,
-                Etm,
-                Coexistence,
-                WifiBb80x1,
-                Pll160AndModemSource,
-                BtApbAndSecurity,
-                BtPeripheral,
-            ],
-            Self::PhyCalibration => &[
-                WifiApb,
-                WifiBb,
-                WifiBb44m,
-                WifiBb80x1,
-                Pll160AndModemSource,
-                BtIeee802154CommonBaseband,
-                BtApbAndSecurity,
-            ],
-            Self::Ieee802154 => &[
-                Ieee802154ApbAndMac,
-                BtIeee802154CommonBaseband,
-                Etm,
-                Coexistence,
-                WifiBb80x1,
-                Pll160AndModemSource,
-                BtApbAndSecurity,
-            ],
-            Self::ModemEtm => &[Etm],
-            Self::BluetoothApb => &[BtApbAndSecurity, Etm, Pll160AndModemSource, BtMac],
+            Self::AnalogI2cMaster => AnalogI2cMaster.set(),
+            Self::Phy => ModemAdcCommonFe
+                .set()
+                .union(ModemPrivateFe.set())
+                .union(Pll160AndModemSource.set())
+                .union(WifiBb80x1.set())
+                .union(AnalogI2cMaster.set()),
+            Self::ModemAdcCommonFe => ModemAdcCommonFe.set().union(Pll160AndModemSource.set()),
+            Self::Coexistence => Coexistence.set().union(Pll160AndModemSource.set()),
+            Self::Wifi => WifiMac
+                .set()
+                .union(WifiApb.set())
+                .union(WifiBb.set())
+                .union(WifiBb44m.set())
+                .union(Coexistence.set())
+                .union(WifiBb80x1.set())
+                .union(Pll160AndModemSource.set()),
+            Self::Bluetooth => BtMac
+                .set()
+                .union(BtIeee802154CommonBaseband.set())
+                .union(Etm.set())
+                .union(Coexistence.set())
+                .union(WifiBb80x1.set())
+                .union(Pll160AndModemSource.set())
+                .union(BtApbAndSecurity.set())
+                .union(BtPeripheral.set()),
+            Self::PhyCalibration => WifiApb
+                .set()
+                .union(WifiBb.set())
+                .union(WifiBb44m.set())
+                .union(WifiBb80x1.set())
+                .union(Pll160AndModemSource.set())
+                .union(BtIeee802154CommonBaseband.set())
+                .union(BtApbAndSecurity.set()),
+            Self::Ieee802154 => Ieee802154ApbAndMac
+                .set()
+                .union(BtIeee802154CommonBaseband.set())
+                .union(Etm.set())
+                .union(Coexistence.set())
+                .union(WifiBb80x1.set())
+                .union(Pll160AndModemSource.set())
+                .union(BtApbAndSecurity.set()),
+            Self::ModemEtm => Etm.set(),
+            Self::BluetoothApb => BtApbAndSecurity
+                .set()
+                .union(Etm.set())
+                .union(Pll160AndModemSource.set())
+                .union(BtMac.set()),
         }
     }
 }

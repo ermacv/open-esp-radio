@@ -70,9 +70,9 @@ impl<H: ModemClockPort, G: PlatformGates>
         dependency: Dependency,
     ) -> oer_chips_family_radio_modem_clock::execution::Action<ModemClockDevice, PlatformClock>
     {
-        use super::ChipDependency as D;
+        use super::Dependency as D;
         use oer_chips_family_radio_modem_clock::execution::Action;
-        Action::Device(match dependency.0 {
+        Action::Device(match dependency {
             D::ModemAdcCommonFe => ModemClockDevice::ModemAdcCommonFe,
             D::ModemPrivateFe => ModemClockDevice::ModemPrivateFe,
             D::WifiApb => ModemClockDevice::WifiApb,

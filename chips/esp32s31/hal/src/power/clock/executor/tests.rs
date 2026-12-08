@@ -3,7 +3,7 @@ use std::{cell::RefCell, rc::Rc, vec::Vec};
 use super::*;
 use crate::power::clock::ModemClockModule;
 
-type ModemClocks = oer_chips_family_radio_modem_clock::ModemClocks<super::super::Module>;
+type ModemClocks = super::super::ModemClocks;
 use crate::power::test_gates::{GateEvent, RecordingGates};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -131,7 +131,7 @@ fn execute_acquire(
 ) {
     oer_chips_family_radio_modem_clock::execution::acquire(
         clocks,
-        super::super::Module(module),
+        module,
         &mut ModemExecution { port, platform },
     );
 }
@@ -144,7 +144,7 @@ fn execute_release(
 ) {
     oer_chips_family_radio_modem_clock::execution::release(
         clocks,
-        super::super::Module(module),
+        module,
         &mut ModemExecution { port, platform },
     );
 }

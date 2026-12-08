@@ -1360,6 +1360,9 @@ dependencies = [
 [[package]]
 name = "oer-chips-esp32s31-knowledge"
 version = "0.1.0"
+dependencies = [
+ "oer-portable-bounded",
+]
 
 [[package]]
 name = "oer-chips-esp32s31-pac"
@@ -1669,6 +1672,9 @@ dependencies = [
 [[package]]
 name = "oer-chips-family-radio-modem-clock"
 version = "0.1.0"
+dependencies = [
+ "oer-portable-bounded",
+]
 
 [[package]]
 name = "oer-chips-family-radio-phy"

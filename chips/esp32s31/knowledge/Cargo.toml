@@ -8,5 +8,8 @@ repository.workspace = true
 publish = false
 description = "ESP32-S31 chip knowledge: hardware-free tables and transmit-power levels"
 
+[dependencies]
+oer-portable-bounded = { path = "../../../portable/bounded" }
+
 [lints]
 workspace = true

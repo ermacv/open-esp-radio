@@ -1,45 +1,36 @@
 use super::*;
-use crate::{DependencyIndex, DependencySet, ModemClockModule, ModuleIndex};
+use oer_portable_bounded::Set;
 use std::vec::Vec;
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Dependency {
-    Source,
-    Analog,
-    Gate,
-}
-
-impl ModemClockDependency for Dependency {
-    const LOW_BIT_FIRST: &'static [Self] = &[Self::Source, Self::Analog, Self::Gate];
-    fn index(self) -> DependencyIndex {
-        match self {
-            Self::Source => DependencyIndex::constant::<0>(),
-            Self::Analog => DependencyIndex::constant::<1>(),
-            Self::Gate => DependencyIndex::constant::<2>(),
-        }
+oer_portable_bounded::members! {
+    #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+    enum Dependency {
+        Source,
+        Analog,
+        Gate,
     }
 }
 
-/// A module that lists every dependency, and one that lists the gate alone.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Module {
-    Every,
-    Gate,
+oer_portable_bounded::members! {
+    /// A module that lists every dependency, and one that lists the gate alone.
+    #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+    enum Module {
+        Every,
+        Gate,
+    }
 }
 
-impl ModemClockModule for Module {
+/// The fixture's table.
+struct Table;
+
+impl ModemClockTable for Table {
+    type Module = Module;
     type Dependency = Dependency;
-    const ALL: &'static [Self] = &[Self::Every, Self::Gate];
-    fn index(self) -> ModuleIndex {
-        match self {
-            Self::Every => ModuleIndex::constant::<0>(),
-            Self::Gate => ModuleIndex::constant::<1>(),
-        }
-    }
-    fn dependencies(self) -> DependencySet<Dependency> {
-        match self {
-            Self::Every => DependencySet::of(Dependency::LOW_BIT_FIRST),
-            Self::Gate => DependencySet::of(&[Dependency::Gate]),
+
+    fn dependencies(module: Module) -> Set<Dependency> {
+        match module {
+            Module::Every => Set::all(),
+            Module::Gate => Set::of_each([Dependency::Gate]),
         }
     }
 }
@@ -94,7 +85,7 @@ impl RegisterPort<Dependency> for Port {
 
 #[test]
 fn upstream_brackets_its_device_in_both_directions_in_order() {
-    let mut clocks = ModemClocks::new();
+    let mut clocks = ModemClocks::<Table>::new();
     let mut port = Port::default();
     acquire(&mut clocks, Module::Every, &mut port);
     assert_eq!(
@@ -123,7 +114,7 @@ fn upstream_brackets_its_device_in_both_directions_in_order() {
 
 #[test]
 fn a_second_lister_publishes_nothing_and_performs_no_edge() {
-    let mut clocks = ModemClocks::new();
+    let mut clocks = ModemClocks::<Table>::new();
     let mut port = Port::default();
     acquire(&mut clocks, Module::Every, &mut port);
     port.events.clear();
