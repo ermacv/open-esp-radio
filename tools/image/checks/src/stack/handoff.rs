@@ -209,19 +209,20 @@ pub(super) fn constant_jump_target(
 }
 
 /// The register a jump through a register (a return among them) reads its
-/// target from, its offset and its link; none for a form that writes that
-/// register itself (a `cm.popret` loads `ra`), whose target no earlier
-/// constant gives.
+/// target from, its offset and its link. A `jalr` reads its base before it
+/// writes its link; a returning `cm.popret` loads `ra` first, so no earlier
+/// constant is its target: none for it.
 fn through(instruction: Instruction) -> Option<(Reg, Imm, Link)> {
-    let (base, offset, link) = match instruction.flow() {
+    match instruction.flow() {
         Flow::Jump {
             target: Target::Indirect { base, offset },
             link,
-        } => (base, offset, link),
-        Flow::Return { through } => (through, Imm::ZERO, Link::Nothing),
-        _ => return None,
-    };
-    (!instruction.writes().contains(Register::Integer(base))).then_some((base, offset, link))
+        } => Some((base, offset, link)),
+        Flow::Return { through } if !instruction.writes().contains(Register::Integer(through)) => {
+            Some((through, Imm::ZERO, Link::Nothing))
+        }
+        _ => None,
+    }
 }
 
 /// How deep calls before the installation may nest.

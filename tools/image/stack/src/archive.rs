@@ -299,10 +299,16 @@ impl<'data> Object<'data> {
                     .map(|relocation| relocation.symbol.clone())
             };
             // The register a jump through a register reads, with what it
-            // links: a return links nothing.
+            // links: a return links nothing. A `jalr` reads its base before
+            // it writes its link; a returning `cm.popret` loads `ra` first,
+            // so no earlier value of it is its target.
             let flow = instruction.flow();
             let through = match flow {
-                Flow::Return { through } => Some((through, Link::Nothing)),
+                Flow::Return { through }
+                    if !instruction.writes().contains(Register::Integer(through)) =>
+                {
+                    Some((through, Link::Nothing))
+                }
                 Flow::Jump {
                     target: Jump::Indirect { base, .. },
                     link,
@@ -311,12 +317,8 @@ impl<'data> Object<'data> {
             };
             match through {
                 // A relocated call pair's `jalr`: its transfer is the
-                // `auipc`'s. A form that writes the register itself (a
-                // `cm.popret` loads `ra`) is no such `jalr`.
-                Some((base, link))
-                    if pair == Some(base)
-                        && !instruction.writes().contains(Register::Integer(base)) =>
-                {
+                // `auipc`'s.
+                Some((base, link)) if pair == Some(base) => {
                     if link == Link::Nothing {
                         let symbol = relocations
                             .iter()
