@@ -325,7 +325,7 @@ fn the_census_refuses_an_address_no_class_root_or_archive_explains() {
     // `poll`'s address held in data: no member, no root.
     view.0.addresses.push((0x9008, POLL));
     let resolutions = of(&view, &fact());
-    let refused: Vec<&Refused> = resolutions.refused_image().iter().collect();
+    let refused: Vec<&Refused> = resolutions.refused_bounds().iter().collect();
     assert_eq!(refused.len(), 1);
     assert_eq!(refused[0].reason, Reason::Unexplained);
     assert_eq!(refused[0].at, 0x9008);
@@ -369,10 +369,110 @@ fn missing_facts_and_a_forging_form_refuse_the_image() {
     });
     let resolutions = of(&view(), &fact);
     let reasons: Vec<Reason> = resolutions
-        .refused_image()
+        .refused_facts()
         .iter()
         .map(|refused| refused.reason)
         .collect();
     assert_eq!(reasons, [Reason::FactsMissing, Reason::Forged]);
-    assert!(resolutions.refused_image()[0].detail.contains("library"));
+    assert!(resolutions.refused_facts()[0].detail.contains("library"));
+    // The facts' refusals are no refusal of every bound.
+    assert!(resolutions.refused_bounds().is_empty());
+}
+
+#[test]
+fn a_return_through_t0_into_a_function_nothing_is_seen_to_enter_is_refused() {
+    let read = outlined(Vec::from([t0_return()]), Vec::new(), false);
+    assert_eq!(
+        of(&view(), &with_archive(read))
+            .refused_function(POLL)
+            .len(),
+        1
+    );
+}
+
+#[test]
+fn the_closure_crosses_a_first_archive_function_both_ways() {
+    // `poll` calls the archive's clean `outlined`, which leads to the
+    // archive's `deeper` with an indirect site: `poll` is refused.
+    let mut first = outlined(Vec::new(), Vec::new(), false);
+    first.transfers.push("deeper".into());
+    let mut deeper = outlined(Vec::new(), Vec::new(), false);
+    deeper.symbol = "deeper".into();
+    deeper.indirect.push(Site {
+        offset: 0,
+        text: "jalr a5".into(),
+        base: 15,
+        link: 1,
+    });
+    let mut fact = with_archive(first.clone());
+    fact.prebuilt.read.push(deeper);
+    let refused = of(&view(), &fact);
+    assert_eq!(refused.refused_function(POLL).len(), 1);
+    assert!(refused.refused_function(POLL)[0].detail.contains("deeper"));
+    // `outlined` leads back into ours, to `back`, which calls another
+    // class: `poll`'s site reaches its members.
+    first.transfers = Vec::from(["back".to_owned()]);
+    let mut fact = with_archive(first);
+    fact.calls.clear();
+    fact.instances.push(instance("back"));
+    fact.calls.push(Call {
+        instance: "back".into(),
+        class: pointer("fn(u32)"),
+    });
+    let resolutions = of(&view(), &fact);
+    assert_eq!(
+        resolutions.get(SITE).expect("resolved").targets,
+        BTreeSet::from([OTHER])
+    );
+}
+
+#[test]
+fn the_closure_crosses_an_indirect_call_into_its_classes_members() {
+    // `poll`'s one indirect call is of the waker's class; `wake`, its
+    // member with a body of ours, calls `fn(u32)`: the site reaches both
+    // classes' members.
+    let mut fact = fact();
+    fact.edges.clear();
+    fact.calls = Vec::from([
+        Call {
+            instance: "poll".into(),
+            class: waker(),
+        },
+        Call {
+            instance: "wake".into(),
+            class: pointer("fn(u32)"),
+        },
+    ]);
+    fact.instances.push(instance("wake"));
+    let resolutions = of(&view(), &fact);
+    assert_eq!(
+        resolutions.get(SITE).expect("resolved").targets,
+        BTreeSet::from([WAKE, DROP, OTHER])
+    );
+}
+
+#[test]
+fn an_address_just_past_a_declared_holder_is_not_its() {
+    let mut view = view();
+    view.0.addresses.push((0x900c, POLL));
+    view.0.declared_holders.push((0x9008, 0x900c));
+    let resolutions = of(&view, &fact());
+    assert_eq!(resolutions.refused_bounds().len(), 1);
+    assert_eq!(resolutions.refused_bounds()[0].at, 0x900c);
+}
+
+#[test]
+fn an_unexplained_address_held_in_a_function_of_ours_is_refused() {
+    let mut view = view();
+    // `poll`'s code makes `poll`'s own address: no member, no root, and
+    // `poll` is no archive function.
+    view.0.addresses.push((POLL + 8, POLL));
+    let resolutions = of(&view, &fact());
+    let refused = resolutions.refused_bounds();
+    assert_eq!(refused.len(), 1);
+    assert!(
+        refused[0].detail.contains("in poll"),
+        "{}",
+        refused[0].detail
+    );
 }

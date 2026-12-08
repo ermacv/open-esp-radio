@@ -115,10 +115,13 @@ pub struct Resolutions {
     refused_sites: BTreeMap<u32, Refused>,
     /// Functions a fact refuses: a hole of every bound that reaches one.
     refused_functions: BTreeMap<u32, Vec<Refused>>,
-    /// Refusals of the image's facts (an address the census cannot place,
-    /// missing facts, a forging form): a hole of every site the machine code
-    /// leaves unresolved, whose targets those facts would give.
-    refused_image: Vec<Refused>,
+    /// Refusals of the facts (missing facts, a forging form): a hole of
+    /// every site the machine code leaves unresolved, whose targets those
+    /// facts would give.
+    refused_facts: Vec<Refused>,
+    /// Refusals of every bound (an address the census cannot place, which
+    /// may be entered with no site of ours).
+    refused_bounds: Vec<Refused>,
 }
 
 /// A refusal of a fact: where it lies, why, and what it names.
@@ -194,10 +197,15 @@ impl Resolutions {
             .push(refused);
     }
 
-    /// Refuse the image's facts: a hole of every site the machine code
-    /// leaves unresolved.
-    pub fn refuse_image(&mut self, refused: Refused) {
-        self.refused_image.push(refused);
+    /// Refuse the facts: a hole of every site the machine code leaves
+    /// unresolved.
+    pub fn refuse_facts(&mut self, refused: Refused) {
+        self.refused_facts.push(refused);
+    }
+
+    /// Refuse every bound.
+    pub fn refuse_every_bound(&mut self, refused: Refused) {
+        self.refused_bounds.push(refused);
     }
 
     /// The refusal of `site`, if a fact refuses it.
@@ -212,15 +220,21 @@ impl Resolutions {
             .map_or(&[], Vec::as_slice)
     }
 
-    /// The refusals of the whole image.
-    pub fn refused_image(&self) -> &[Refused] {
-        &self.refused_image
+    /// The refusals of the facts.
+    pub fn refused_facts(&self) -> &[Refused] {
+        &self.refused_facts
+    }
+
+    /// The refusals of every bound.
+    pub fn refused_bounds(&self) -> &[Refused] {
+        &self.refused_bounds
     }
 
     /// Every refusal, for a report: of the image, of functions, of sites.
     pub fn refusals(&self) -> impl Iterator<Item = &Refused> {
-        self.refused_image
+        self.refused_bounds
             .iter()
+            .chain(&self.refused_facts)
             .chain(self.refused_functions.values().flatten())
             .chain(self.refused_sites.values())
     }
@@ -234,7 +248,8 @@ impl Resolutions {
                 .or_default()
                 .extend(refused);
         }
-        self.refused_image.extend(other.refused_image);
+        self.refused_facts.extend(other.refused_facts);
+        self.refused_bounds.extend(other.refused_bounds);
         self.exits.extend(other.exits);
         self.task_polls.extend(other.task_polls);
         self.task_roots.extend(other.task_roots);

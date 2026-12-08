@@ -3,8 +3,10 @@
 //!
 //! **A site's targets.** A site in a function with a body of ours (an
 //! instance the compiler read) takes the classes of the indirect calls of
-//! that function's MIR closure: its instance and every instance its direct
-//! calls reach (the optimiser moves code only along calls). Its targets are
+//! that function's MIR closure: its instance and every instance its calls
+//! reach, the direct ones and, through each class it calls, every member of
+//! that class (the optimiser moves code only along calls, a devirtualised
+//! one among them). Its targets are
 //! the image's functions whose address the program takes in one of those
 //! classes, the classes closed over the retypings (a pointer of class `D`
 //! given class `C` makes `D`'s members `C`'s). The graph's edges stay the
@@ -35,11 +37,13 @@
 //! object whose every word the hardware enters (the vector table), or made
 //! by an archive function (the prebuilt part, whose own sites refuse where
 //! reached). Any other address ([`Reason::Unexplained`]), named with the
-//! code or data that holds it, refuses the facts: it is a hole of every site
-//! the machine code leaves unresolved, whose targets the facts would give;
-//! a bound that reaches no such site does not rest on the facts. A forging
-//! form in the facts ([`Reason::Forged`]) and a crate whose facts are
-//! missing ([`Reason::FactsMissing`]) refuse them the same way.
+//! code or data that holds it, is a hole of every bound: the hardware may
+//! enter it through a register the image writes, or code not ours given it,
+//! with no site of ours, on whatever stack is current. A forging form in the
+//! facts ([`Reason::Forged`]) and a crate whose facts are missing
+//! ([`Reason::FactsMissing`]) refuse the facts: a hole of every site the
+//! machine code leaves unresolved, whose targets the facts would give; a
+//! bound that reaches no such site does not rest on them.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -224,8 +228,16 @@ impl<'a> Index<'a> {
         let mut work = Vec::from([symbol]);
         while let Some(symbol) = work.pop() {
             let next: Vec<&str> = if instances.contains(symbol) {
-                classes.extend(self.calls.get(symbol).into_iter().flatten().copied());
-                self.callees.get(symbol).cloned().unwrap_or_default()
+                // Its direct callees, and every member of each class it
+                // calls: a devirtualised, inlined callee's own indirect
+                // calls are the caller's.
+                let called = self.calls.get(symbol).into_iter().flatten().copied();
+                let mut next = self.callees.get(symbol).cloned().unwrap_or_default();
+                for class in called {
+                    classes.insert(class);
+                    next.extend(self.members.get(class).into_iter().flatten().copied());
+                }
+                next
             } else if let Some(read) = self.archive.get(symbol) {
                 if refused.is_none()
                     && let Some(why) = refusal(read)
@@ -307,7 +319,7 @@ pub fn resolutions(view: &View, sizes: &BTreeMap<u32, u32>, fact: &taken::Fact) 
     // Refusals of the image: missing facts, forging forms.
     for unit in fact.missing() {
         if let taken::Coverage::Missing { why } = &unit.coverage {
-            resolutions.refuse_image(Refused {
+            resolutions.refuse_facts(Refused {
                 at: 0,
                 reason: Reason::FactsMissing,
                 detail: format!("{} ({}): {why}", unit.name, unit.file.display()),
@@ -315,7 +327,7 @@ pub fn resolutions(view: &View, sizes: &BTreeMap<u32, u32>, fact: &taken::Fact) 
         }
     }
     for forged in &fact.refusals {
-        resolutions.refuse_image(Refused {
+        resolutions.refuse_facts(Refused {
             at: 0,
             reason: Reason::Forged,
             detail: format!(
@@ -428,7 +440,7 @@ pub fn resolutions(view: &View, sizes: &BTreeMap<u32, u32>, fact: &taken::Fact) 
         {
             continue;
         }
-        resolutions.refuse_image(Refused {
+        resolutions.refuse_every_bound(Refused {
             at,
             reason: Reason::Unexplained,
             detail: format!(

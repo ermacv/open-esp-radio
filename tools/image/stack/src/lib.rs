@@ -1103,7 +1103,12 @@ impl Analysis {
             cut,
             memo: BTreeMap::new(),
             stack: Vec::new(),
-            unresolved: BTreeSet::new(),
+            // A refusal of every bound.
+            unresolved: resolutions
+                .refused_bounds()
+                .iter()
+                .map(|refused| (refused.at, refused.reason))
+                .collect(),
             assumptions: BTreeSet::new(),
             sites: BTreeMap::new(),
             root,
@@ -1260,7 +1265,7 @@ impl Walk<'_> {
             // a fact that answers for itself refuses it whatever another
             // fact gives it.
             if transfer.target.is_none() {
-                let image = self.resolutions.refused_image();
+                let image = self.resolutions.refused_facts();
                 self.unresolved
                     .extend(image.iter().map(|refused| (refused.at, refused.reason)));
                 if let Some(refused) = self.resolutions.refused_site(transfer.site) {
