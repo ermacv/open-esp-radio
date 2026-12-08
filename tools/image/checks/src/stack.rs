@@ -167,6 +167,9 @@ pub struct Image {
     pub names: BTreeMap<u32, String>,
     pub dwarf: Dwarf,
     pub resolutions: Resolutions,
+    /// The functions of the image's one waker vtable, the executor's
+    /// (`oer_tools_image_stack::waker_vtable`): what a waker call reaches.
+    pub waker_functions: BTreeSet<u32>,
     /// The chip's address map and interrupt contract, when it names them.
     pub contract: Option<Contract>,
     /// The roots and bounds the contract declares, as the image holds them;
@@ -414,10 +417,13 @@ impl Image {
         // The typed locations the resolutions can ask for, which only the
         // instruction pass names.
         {
-            let queries = location_queries(&facts, &analysis, &mut control)?;
+            let queries = location_queries(&facts, &mut control)?;
             read_locations(&mut types, &queries, &mut control)?;
         }
-        let mut resolutions = image_resolutions(&facts, &analysis, &dwarf, &types, &mut control)?;
+        let oer_tools_image_stack::ImageResolutions {
+            mut resolutions,
+            waker_vtable,
+        } = image_resolutions(&facts, &analysis, &dwarf, &types, &mut control)?;
         // The compiler's classes, beside today's facts; each refusal of
         // theirs is a hole of its own (`tasks/628`). What the pipeline
         // declares, checked above, the census does not ask of the classes.
@@ -469,6 +475,7 @@ impl Image {
             names,
             dwarf,
             resolutions: Resolutions::new(),
+            waker_functions: waker_vtable.into_iter().flatten().collect(),
             contract,
             roots,
             bodiless,

@@ -444,7 +444,7 @@ mod tests {
     fn a_probe_build_adds_the_cfg_in_its_own_target_directory() {
         let root = Path::new("/checkout");
         let mut compiler = Program::new("cargo");
-        let pinned = "-Zmerge-functions=disabled\x1f-Cllvm-args=-enable-machine-outliner=never\x1f-C\x1flinker=image-linker";
+        let pinned = "-Zmerge-functions=disabled\x1f-C\x1flinker=image-linker";
         compiler.env("CARGO_ENCODED_RUSTFLAGS", pinned);
         let command = command(
             compiler,

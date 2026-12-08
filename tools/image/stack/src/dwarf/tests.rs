@@ -124,7 +124,7 @@ fn read_fixture(elf: &Rc<[u8]>) -> (Dwarf, TypeFacts) {
 
 /// Every fixture PC asked: no location of the fixtures' code is filtered.
 fn every_pc() -> LocationQueries {
-    LocationQueries::asking(&(0..0x1000).collect::<Vec<_>>(), &[])
+    LocationQueries::asking(&(0..0x1000).collect::<Vec<_>>())
 }
 
 /// [`read_fixture`] with the locations [`every_pc`] asks for.
@@ -678,7 +678,7 @@ fn the_type_read_does_not_decode_parameter_locations_and_the_location_read_does(
     // Asking nothing filters every location, but each is still decoded.
     let error = read_locations(
         &mut types,
-        &LocationQueries::asking(&[], &[]),
+        &LocationQueries::asking(&[]),
         &mut Work::new(u64::MAX),
     )
     .err()
@@ -709,7 +709,7 @@ fn located(start: u32, end: u32, bytes: Option<u64>, place: Place) -> Location {
 
 #[test]
 fn a_point_keeps_every_place_whose_half_open_range_contains_it() {
-    let queries = LocationQueries::asking(&[19, 10, 10], &[]);
+    let queries = LocationQueries::asking(&[19, 10, 10]);
     for place in [
         Place::Register(10),
         Place::Memory(2, 8),
@@ -726,38 +726,4 @@ fn a_point_keeps_every_place_whose_half_open_range_contains_it() {
             assert!(!queries.keeps(&located(11, 19, bytes, place)));
         }
     }
-}
-
-#[test]
-fn a_window_keeps_only_intersecting_complete_register_words() {
-    let queries = LocationQueries::asking(&[], &[(30, 40)]);
-    for bytes in [None, Some(4)] {
-        let register = |start, end| located(start, end, bytes, Place::Register(13));
-        assert!(queries.keeps(&register(25, 31)), "starts before the window");
-        assert!(queries.keeps(&register(39, 50)), "ends after the window");
-        assert!(queries.keeps(&register(0, 100)), "spans the window");
-        assert!(!queries.keeps(&register(40, 50)), "adjoins after it");
-        assert!(!queries.keeps(&register(20, 30)), "adjoins before it");
-    }
-    // A Waker continuation is a complete register word: other pieces and
-    // places in the window are never asked by it.
-    assert!(!queries.keeps(&located(30, 40, Some(1), Place::Register(13))));
-    assert!(!queries.keeps(&located(30, 40, Some(8), Place::Register(13))));
-    assert!(!queries.keeps(&located(30, 40, None, Place::Memory(2, 0))));
-    assert!(!queries.keeps(&located(30, 40, None, Place::Pointer(2, 0))));
-}
-
-#[test]
-fn overlapping_and_adjoining_windows_merge_and_empty_ones_ask_nothing() {
-    let queries = LocationQueries::asking(&[], &[(10, 20), (50, 50), (5, 12), (20, 25), (40, 45)]);
-    let register = |start, end| located(start, end, Some(4), Place::Register(10));
-    for (start, end) in [(5, 6), (12, 13), (24, 26), (44, 60)] {
-        assert!(queries.keeps(&register(start, end)), "{start}..{end}");
-    }
-    for (start, end) in [(0, 5), (25, 40), (45, 60), (50, 51)] {
-        assert!(!queries.keeps(&register(start, end)), "{start}..{end}");
-    }
-    // A window may end at the top of the address space.
-    let top = LocationQueries::asking(&[], &[(u32::MAX - 4, 1 << 32)]);
-    assert!(top.keeps(&register(u32::MAX - 1, u32::MAX)));
 }

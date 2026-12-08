@@ -194,10 +194,6 @@ pub fn read(elf: &Rc<[u8]>, control: &mut Work) -> Result<(Dwarf, TypeFacts)> {
     copies.resolve_origins(control)?;
     let marked = returns.marked(crate::TASK_POLL_MARK, control)?;
     let mut types = types.finish();
-    for &id in &returns.types {
-        control.checkpoint(1)?;
-        types.identify_waker(id, &returns.qualified(id));
-    }
     types.source = Some(elf.clone());
     let symbolizer = Symbolizer::shared(elf.clone()).map_err(|error| invalid(error.to_string()))?;
     let mut out = Dwarf {

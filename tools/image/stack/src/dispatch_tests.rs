@@ -238,7 +238,7 @@ fn a_table_reachable_unimp_keeps_both_observers_open_at_unknown() {
             &mut Work::new(u64::MAX),
             |observe, control| {
                 let observed = observe(function, &[], &tables, control)?;
-                assert!(!observed.closed_graph());
+                assert!(!observed.open_graph.closed());
                 assert!(!observed.complete);
                 assert!(observed.predecessors[&(TEXT + 68)].contains(&(TEXT + 56)));
                 Ok(())

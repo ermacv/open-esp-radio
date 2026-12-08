@@ -1,8 +1,7 @@
-//! Waker calls. A call the analysis leaves unresolved where the DWARF says
-//! `Waker::wake` (or `wake_by_ref`, `drop`, `clone`) is inlined reaches the
-//! matching slot of the image's one `RawWakerVTable`.
-//!
-//! The census of vtables. Every `Waker` carries a `&'static RawWakerVTable`:
+//! The image's one `RawWakerVTable`, the executor's: the census of vtables.
+//! Its functions are what a waker call reaches, and an executor's waker
+//! needs its task poll boundaries ([`crate::task_poll_resolutions`]).
+//! Every `Waker` carries a `&'static RawWakerVTable`:
 //! `Waker::from_raw` and `Waker::new` (both unsafe) take one, `Waker::noop`
 //! carries `core`'s own and `Clone` copies the one a clone function returns.
 //! A `RawWakerVTable` is four function pointers; the first, the clone
@@ -43,9 +42,9 @@
 //! - memory safety: unsafe code, the image's and its dependencies', does not
 //!   forge a `RawWakerVTable` or write the vtable pointer inside a waker by
 //!   other means than the constructors above.
+use crate::Analysis;
 use crate::cha::TypeFacts;
 use crate::dwarf::{Dwarf, Returned};
-use crate::{Analysis, Fact, Resolutions, TransferKind};
 use oer_tools_analysis_elf::rv32::Role;
 use oer_tools_analysis_riscv_model::{Error, ErrorCode, Result, Work};
 use oer_tools_analysis_riscv_program::facts::ImageFacts;
@@ -54,21 +53,6 @@ use std::collections::{BTreeMap, BTreeSet};
 
 const RAW_WAKER: &str = "core::task::wake::RawWaker";
 const RAW_WAKER_VTABLE: &str = "RawWakerVTable";
-
-/// The slot of a waker method in `RawWakerVTable`: clone, wake,
-/// wake_by_ref, drop.
-fn slot(function: &str) -> Option<usize> {
-    match function {
-        "<core::task::wake::Waker as core::clone::Clone>::clone" => Some(0),
-        // An inherent method demangles as `<Type>::method`.
-        "<core::task::wake::Waker>::wake" | "core::task::wake::Waker::wake" => Some(1),
-        "<core::task::wake::Waker>::wake_by_ref" | "core::task::wake::Waker::wake_by_ref" => {
-            Some(2)
-        }
-        "<core::task::wake::Waker as core::ops::drop::Drop>::drop" => Some(3),
-        _ => None,
-    }
-}
 
 fn unclassified(message: String) -> Error {
     Error::new(
@@ -234,105 +218,4 @@ pub fn waker_vtable(
         }
     }
     Ok(census.found.map(|(_, vtable)| vtable))
-}
-
-/// Targets proved by Waker method scopes or typed vtable locations with
-/// constant local address arithmetic. `analysis`, `dwarf` and `types` must
-/// describe the same ELF (companions contribute no typed locations).
-/// Without a vtable each such site gets an empty set, a hole.
-pub fn waker_resolutions(
-    analysis: &Analysis,
-    dwarf: &Dwarf,
-    types: &TypeFacts,
-    vtable: Option<&[u32; 4]>,
-    control: &mut Work,
-) -> Result<Resolutions> {
-    let file = types
-        .source
-        .as_ref()
-        .map(|source| {
-            oer_tools_analysis_elf::Elf::parse(source)
-                .map_err(|_| crate::dwarf::invalid("invalid typed-location ELF"))
-        })
-        .transpose()?;
-    let vtables = vtable.as_slice();
-    let mut resolutions = Resolutions::new();
-    for facts in analysis.functions.values() {
-        for transfer in &facts.transfers {
-            if transfer.target.is_some()
-                || !matches!(transfer.kind, TransferKind::Call | TransferKind::Tail)
-            {
-                continue;
-            }
-            let chain = dwarf.inline_chain(transfer.site)?;
-            let mut open_exit = false;
-            let mut slots = BTreeSet::new();
-            if let Some(slot) = chain.first().and_then(|function| slot(function)) {
-                slots.insert(slot);
-            } else {
-                // A source scope can end before the call. Use every reaching
-                // target load in the complete local graph, including merges
-                // of wake and wake_by_ref. A single unknown path leaves a hole.
-                let loads = facts.target_loads.get(&transfer.site).or_else(|| {
-                    open_exit = true;
-                    facts.open_exit_target_loads.get(&transfer.site)
-                });
-                let Some(loads) = loads else {
-                    continue;
-                };
-                let mut known = true;
-                for load in loads {
-                    control.checkpoint(1)?;
-                    let chain = dwarf.inline_chain(load.site)?;
-                    if let Some(slot) = chain.first().and_then(|function| slot(function)) {
-                        if load.offset != 4 * slot as i32 {
-                            known = false;
-                            break;
-                        }
-                        slots.insert(slot);
-                    } else if let Some(file) = &file
-                        && let Some(proven) = crate::waker_locations::slots(
-                            file,
-                            facts,
-                            types,
-                            load,
-                            transfer.site,
-                            control,
-                        )?
-                    {
-                        for slot in proven {
-                            slots.insert(slot);
-                        }
-                    } else {
-                        known = false;
-                        break;
-                    }
-                }
-                if !known || slots.is_empty() {
-                    continue;
-                }
-            }
-            if open_exit {
-                let start = u64::from(facts.function.address);
-                let end = start + u64::from(facts.function.size);
-                let mut local_target = false;
-                for vtable in vtables {
-                    for slot in &slots {
-                        control.checkpoint(1)?;
-                        if (start..end).contains(&u64::from(vtable[*slot])) {
-                            local_target = true;
-                        }
-                    }
-                }
-                if local_target {
-                    continue;
-                }
-            }
-            let targets = vtables
-                .iter()
-                .flat_map(|vtable| slots.iter().map(|slot| vtable[*slot]));
-            resolutions.add(transfer.site, Fact::WakerVtables, targets);
-        }
-    }
-    Ok(resolutions)
 }

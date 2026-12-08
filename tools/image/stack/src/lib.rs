@@ -95,7 +95,6 @@ mod contexts;
 mod dwarf;
 mod image;
 mod interrupts;
-mod producers;
 mod recursion;
 mod relocations;
 mod resolutions;
@@ -105,9 +104,9 @@ pub mod taken;
 mod tasks;
 mod trap;
 mod trap_semantics;
-mod waker_locations;
 mod wakers;
 
+use oer_tools_analysis_riscv_decode::Reg;
 use oer_tools_analysis_riscv_model::{
     CallBehavior, CodeRange, Error, ErrorCode, FunctionRecord, JumpDispatch, Result, Work,
 };
@@ -133,7 +132,6 @@ pub use oer_tools_analysis_riscv_analysis::TrapSemantics;
 use oer_tools_analysis_riscv_analysis::{
     JumpTableSource, KnownJump, ProvenTables, RecognizedTables,
 };
-pub use producers::{BaseBarrier, LoadBase, RegisterWitness};
 pub use relocations::taken_addresses;
 pub use resolutions::{Assumption, Fact, Refused, Resolution, Resolutions, task_poll_sites};
 pub use summaries::{Summary, parse as parse_summaries};
@@ -141,7 +139,16 @@ pub use sweep::{LevelDrop, Load, TableBase, TargetSource, Transfer, TransferKind
 pub use tasks::{TASK_POLL_MARK, task_poll_resolutions};
 pub use trap::{ENTRY_RECORD, TrapEntry, interrupt_entry, trap_entry, vector_table};
 pub use trap_semantics::{TrapFact, TrapFailure, prove_traps};
-pub use wakers::{waker_resolutions, waker_vtable};
+pub use wakers::waker_vtable;
+
+/// The common image-derived resolutions and the executor's waker vtable.
+#[derive(Clone, Debug, Default)]
+pub struct ImageResolutions {
+    pub resolutions: Resolutions,
+    /// The image's one waker vtable's four functions ([`waker_vtable`]):
+    /// what a waker call reaches.
+    pub waker_vtable: Option<[u32; 4]>,
+}
 
 /// The common image-derived resolutions. Reuses the already captured ELF,
 /// analysis and typed DWARF; callers add platform interrupt routing facts.
@@ -153,19 +160,20 @@ pub fn image_resolutions(
     dwarf: &Dwarf,
     types: &TypeFacts,
     control: &mut Work,
-) -> Result<Resolutions> {
-    let vtable = waker_vtable(image, dwarf, types, analysis, control)?;
-    let mut resolutions = waker_resolutions(analysis, dwarf, types, vtable.as_ref(), control)?;
+) -> Result<ImageResolutions> {
+    let waker_vtable = waker_vtable(image, dwarf, types, analysis, control)?;
     let audit = audit_function_addresses(image, analysis, types, control)?;
-    let pointers = function_pointer_resolutions(&audit, control)?;
+    let mut resolutions = function_pointer_resolutions(&audit, control)?;
     resolutions.extend(task_poll_resolutions(
         analysis,
         dwarf,
-        vtable.is_some(),
+        waker_vtable.is_some(),
         control,
     )?);
-    resolutions.extend(pointers);
-    Ok(resolutions)
+    Ok(ImageResolutions {
+        resolutions,
+        waker_vtable,
+    })
 }
 
 /// Where a function's frame comes from.
@@ -203,20 +211,6 @@ pub struct FunctionFacts {
     /// The indirect sites whose targets the machine code itself gives, by
     /// site: their [`Self::transfers`] carry the targets.
     pub code_facts: BTreeMap<u32, CodeFact>,
-    /// Every reaching word-load definition of each unresolved transfer's
-    /// target, only when the local graph and every incoming path prove it.
-    pub target_loads: BTreeMap<u32, Vec<Load>>,
-    /// Target loads proved with only the transfer's own indirect exit open.
-    /// A consumer must prove every target lies outside this function before
-    /// using these; ordinary callback and base provenance excludes them.
-    pub open_exit_target_loads: BTreeMap<u32, Vec<Load>>,
-    /// Earlier equal register values for each target load's address base,
-    /// bounded by the first merge, definition, memory write or unknown step.
-    pub load_bases: BTreeMap<u32, LoadBase>,
-    /// Local predecessors retained only when target loads have a closed
-    /// graph (or a sole conditional external exit). Typed Waker address
-    /// proofs use every incoming path; ordinary base witnesses stay separate.
-    pub target_predecessors: BTreeMap<u32, Vec<u32>>,
     /// Bytes below the entry `sp` at each transfer the value analysis
     /// reached; a transfer it did not reach is taken at the whole frame.
     pub site_depths: BTreeMap<u32, u64>,
@@ -237,18 +231,33 @@ pub struct FunctionFacts {
     pub float_sites: Vec<u32>,
     /// What the analysis could not follow in the function's own code, by
     /// site, besides its unresolved transfers: an encoding the decoder
-    /// refuses ([`Reason::Undecoded`]), or a resolved target a refused
-    /// summary leaves out ([`Reason::SummaryOmits`]). Each leaves every bound
-    /// that reaches the function partial.
+    /// refuses ([`Reason::Undecoded`]), a resolved target a refused summary
+    /// leaves out ([`Reason::SummaryOmits`]), or a jump through `t0` that is
+    /// no return by rule 3 ([`Reason::IndirectJump`]). Each leaves every
+    /// bound that reaches the function partial.
     pub holes: Vec<(u32, Reason)>,
     /// Calls that link `t0` (x5), by site in ascending order: the psABI's
     /// preserved-register contract holds across one only when its callee
     /// [keeps `sp`](Self::keeps_sp).
     pub alternate_links: Vec<u32>,
+    /// Its jumps through `t0` with what rule 3 asks of the function itself,
+    /// where it has one ([`AlternateReturn`]).
+    pub alternate_return: Option<AlternateReturn>,
     /// The complete control-flow graph never moves `sp` from its entry
     /// value, so the function returns with `sp` where it found it through
     /// whichever register it returns.
     pub keeps_sp: bool,
+}
+
+/// A function's jumps through `t0` (`jr t0`) and what rule 3
+/// ([`sweep::alternate_return`]) asks of the function itself: whether it
+/// writes `t0`, and its ways out (its returns, through any register, and its
+/// tail transfers). Who enters it the image answers.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct AlternateReturn {
+    pub sites: Vec<u32>,
+    pub writes_t0: bool,
+    pub exits: usize,
 }
 
 /// How the machine code itself gives an indirect site's targets, with no
@@ -613,6 +622,7 @@ pub fn analyze_with_traps(
         }
         analysis.functions.extend(functions);
     }
+    alternate_returns(&mut analysis, image, control)?;
     analysis.summaries =
         summaries::apply(&mut analysis, &own.unwrap_or_default(), summaries, control)?;
     Ok(analysis)
@@ -865,20 +875,6 @@ fn function_facts(
         observation = observe(&function, &jumps, &tables, control)?;
     }
     let mut transfers = swept.transfers;
-    for transfer in &mut transfers {
-        if let Some(load) = &mut transfer.load {
-            load.exclusive_producer = observation.closed_graph()
-                && observation
-                    .predecessors
-                    .get(&transfer.site)
-                    .is_some_and(|incoming| incoming.as_slice() == [load.site]);
-        }
-    }
-    let producers::TargetLoads {
-        closed: target_loads,
-        open_exit: open_exit_target_loads,
-    } = producers::loads(elf, &function, &transfers, &observation, control)?;
-    let load_bases = producers::bases(elf, &function, &target_loads, &observation, control)?;
     let mut table_bases = BTreeMap::new();
     let mut unresolved_registers = BTreeMap::new();
     for t in transfers.iter().filter(|t| t.target.is_none()) {
@@ -1023,11 +1019,21 @@ fn function_facts(
     }
     let terminal_recursive_callees =
         recursion::terminal_callees(elf, &function, &transfers, &swept.jumps, control)?;
-    let target_predecessors = if target_loads.is_empty() && open_exit_target_loads.is_empty() {
-        BTreeMap::new()
-    } else {
-        observation.predecessors
-    };
+    let sites: Vec<u32> = swept
+        .returns
+        .iter()
+        .filter(|&&(_, register)| register == Reg::T0.number())
+        .map(|&(site, _)| site)
+        .collect();
+    let alternate_return = (!sites.is_empty()).then(|| AlternateReturn {
+        sites,
+        writes_t0: swept.writes_t0,
+        exits: swept.returns.len()
+            + transfers
+                .iter()
+                .filter(|transfer| transfer.kind == TransferKind::Tail)
+                .count(),
+    });
     Ok(FunctionFacts {
         function,
         frame,
@@ -1040,10 +1046,6 @@ fn function_facts(
         expression_limited: observation.expression_limited,
         limit_events: observation.limit_events,
         terminal_recursive_callees,
-        target_loads,
-        open_exit_target_loads,
-        load_bases,
-        target_predecessors,
         transfers,
         code_facts,
         site_depths: observation.site_depths,
@@ -1052,8 +1054,80 @@ fn function_facts(
         float_sites: swept.float_sites,
         holes,
         alternate_links: swept.alternate_links,
+        alternate_return,
         keeps_sp: observation.keeps_sp,
     })
+}
+
+/// Rule 3 over the image: a function's jump through `t0` is a return only
+/// where every entry into it links `t0` ([`sweep::alternate_return`]);
+/// otherwise each such jump is a hole of the function, an indirect jump.
+/// The entries are every transfer of the analysis into it, with the
+/// register it links (`ra` or `t0` for a call, none for a tail transfer),
+/// and every address of it the image makes or holds and the image's entry
+/// point: an indirect transfer or the hardware enters there, neither known
+/// to link `t0`.
+fn alternate_returns(
+    analysis: &mut Analysis,
+    image: &ImageFacts<'_>,
+    control: &mut Work,
+) -> Result<()> {
+    let mut links: BTreeMap<u32, Vec<u8>> = analysis
+        .functions
+        .iter()
+        .filter(|(_, facts)| facts.alternate_return.is_some())
+        .map(|(&entry, _)| (entry, Vec::new()))
+        .collect();
+    if links.is_empty() {
+        return Ok(());
+    }
+    for facts in analysis.functions.values() {
+        control.checkpoint(1)?;
+        for transfer in &facts.transfers {
+            let Some(entry) = transfer.target.and_then(|target| links.get_mut(&target)) else {
+                continue;
+            };
+            entry.push(match transfer.kind {
+                TransferKind::Call
+                    if facts.alternate_links.binary_search(&transfer.site).is_ok() =>
+                {
+                    Reg::T0.number()
+                }
+                TransferKind::Call => Reg::RA.number(),
+                TransferKind::Tail => Reg::ZERO.number(),
+            });
+        }
+    }
+    let unknown = Reg::ZERO.number();
+    for address_use in image.address_uses() {
+        control.checkpoint(1)?;
+        if let Some(entry) =
+            relocations::taken_address(address_use).and_then(|address| links.get_mut(&address))
+        {
+            entry.push(unknown);
+        }
+    }
+    if let Some(entry) = u32::try_from(image.file().entry())
+        .ok()
+        .and_then(|address| links.get_mut(&address))
+    {
+        entry.push(unknown);
+    }
+    for (address, links) in links {
+        let Some(facts) = analysis.functions.get_mut(&address) else {
+            continue;
+        };
+        let Some(alternate) = &facts.alternate_return else {
+            continue;
+        };
+        if !sweep::alternate_return(links, alternate.writes_t0, alternate.exits) {
+            let sites = alternate.sites.clone();
+            facts
+                .holes
+                .extend(sites.into_iter().map(|site| (site, Reason::IndirectJump)));
+        }
+    }
+    Ok(())
 }
 
 impl Analysis {

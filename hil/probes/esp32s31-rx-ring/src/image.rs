@@ -1800,10 +1800,7 @@ struct Turns<'a> {
 /// data.
 type Reply<'a> = crate::radio::Done<'a, Outcome>;
 
-/// Gives a command's result through its permit. A function of its own, so
-/// that the waker call of the hand-over keeps its inline scope and the image's
-/// stack analysis resolves it to the executor's vtable (`Fact::WakerVtables`).
-#[inline(never)]
+/// Gives a command's result through its permit.
 fn answer(done: Reply<'_>, body: impl Into<Answer>) {
     done.answer(Outcome::Answer(body.into()));
 }

@@ -4,9 +4,7 @@
 //! (`oer_chips_family_platform_interrupt_table::Class`, and the level task
 //! table for a task), never a level number or a handler's name.
 
-use oer_tools_image_stack::{
-    Analysis, Class, Fact, Resolutions, TableEntry, Violation, task_poll_sites,
-};
+use oer_tools_image_stack::{Analysis, Class, Resolutions, TableEntry, Violation, task_poll_sites};
 use std::collections::BTreeSet;
 use std::fmt;
 
@@ -95,7 +93,7 @@ pub(super) fn misplaced(table: &[TableEntry]) -> Vec<String> {
 pub enum Breach {
     /// A call that polls an executor's tasks.
     TaskPoll,
-    /// A call through a waker's vtable.
+    /// A call that may reach a function of the executor's waker vtable.
     WakerCall,
 }
 
@@ -135,12 +133,14 @@ pub struct Finding {
 }
 
 /// The breaches of the hardware class in `reached`, the code of `subject`
-/// under its context's `resolutions`.
+/// under its context's `resolutions`; `wakers` are the functions of the
+/// image's waker vtable.
 pub(super) fn hardware_code(
     subject: &str,
     analysis: &Analysis,
     reached: &BTreeSet<u32>,
     resolutions: &Resolutions,
+    wakers: &BTreeSet<u32>,
 ) -> Vec<Finding> {
     let polls = task_poll_sites(resolutions);
     let finding = |function, site, breach| Finding {
@@ -163,7 +163,7 @@ pub(super) fn hardware_code(
                 Some(finding(function, site, Breach::TaskPoll))
             } else if resolutions
                 .get(site)
-                .is_some_and(|resolution| resolution.facts.contains(&Fact::WakerVtables))
+                .is_some_and(|resolution| !resolution.targets.is_disjoint(wakers))
             {
                 Some(finding(function, site, Breach::WakerCall))
             } else {

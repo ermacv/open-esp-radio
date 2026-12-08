@@ -172,14 +172,6 @@ pub(crate) const FIXTURES: &[Fixture] = &[
         ["shared.rs", "main.rs"]
     ),
     fixture!(
-        "extracted-wake-two-tails",
-        Build::Program {
-            optimization: "3",
-            link: &[]
-        },
-        ["main.rs"]
-    ),
-    fixture!(
         "hook",
         Build::Program {
             optimization: "s",
@@ -209,14 +201,6 @@ pub(crate) const FIXTURES: &[Fixture] = &[
         Build::Program {
             optimization: "s",
             link: &[]
-        },
-        ["main.rs"]
-    ),
-    fixture!(
-        "merged-two-vtables",
-        Build::Program {
-            optimization: "s",
-            link: &["--undefined=keep_other"]
         },
         ["main.rs"]
     ),
@@ -309,14 +293,6 @@ pub(crate) const FIXTURES: &[Fixture] = &[
         ["main.rs"]
     ),
     fixture!(
-        "pre-823-merged-slots",
-        Build::Program {
-            optimization: "s",
-            link: &[]
-        },
-        ["main.rs"]
-    ),
-    fixture!(
         "realigned-frame",
         Build::Program {
             optimization: "s",
@@ -348,14 +324,6 @@ pub(crate) const FIXTURES: &[Fixture] = &[
             program: "main"
         },
         ["shared.rs", "main.rs"]
-    ),
-    fixture!(
-        "tail-merged-wakes",
-        Build::Program {
-            optimization: "s",
-            link: &[]
-        },
-        ["main.rs"]
     ),
     fixture!(
         "typed-and-untyped-vtables",

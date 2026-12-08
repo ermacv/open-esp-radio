@@ -29,20 +29,16 @@ pub(crate) struct Location {
     pub(crate) place: Place,
 }
 
-/// Where the typed-location consumers can ask, built from the instruction
+/// Where the typed-location consumer can ask, built from the instruction
 /// pass before the locations are read ([`crate::location_queries`]). A
 /// [`Location`] is kept only when [`Self::keeps`] it; every other one is
-/// skipped by each consumer on its own conditions, so the answers are those
+/// skipped by the consumer on its own conditions, so the answers are those
 /// of the complete collection.
 #[derive(Debug, Default)]
 pub struct LocationQueries {
     /// PCs at which a register of any place may be asked (`fields`):
     /// sorted and unique once finished.
     points: Vec<u32>,
-    /// Half-open PC ranges in which a complete register word may be asked
-    /// with its continuation (`waker_register`): sorted, disjoint and
-    /// non-adjacent once finished.
-    windows: Vec<(u32, u64)>,
 }
 
 impl LocationQueries {
@@ -50,15 +46,7 @@ impl LocationQueries {
         self.points.push(pc);
     }
 
-    /// An empty range asks nothing and is not retained.
-    pub(crate) fn window(&mut self, start: u32, end: u64) {
-        if u64::from(start) < end {
-            self.windows.push((start, end));
-        }
-    }
-
-    /// Sort the points and merge the windows in place; a union intersects a
-    /// range exactly when one of its members does.
+    /// Sort the points in place.
     pub(crate) fn finish(&mut self, control: &mut Work) -> Result<()> {
         let charge = |count: usize| {
             (count as u64).saturating_mul(u64::from(usize::BITS - count.leading_zeros()))
@@ -66,63 +54,25 @@ impl LocationQueries {
         control.checkpoint(charge(self.points.len()))?;
         self.points.sort_unstable();
         self.points.dedup();
-        control.checkpoint(charge(self.windows.len()))?;
-        self.windows.sort_unstable();
-        // Sorted by start, a window overlapping or adjoining the last kept
-        // one extends it.
-        self.windows.dedup_by(|next, kept| {
-            let joins = u64::from(next.0) <= kept.1;
-            if joins {
-                kept.1 = kept.1.max(next.1);
-            }
-            joins
-        });
         Ok(())
     }
 
+    /// Queries of exactly `points`, finished.
     #[cfg(test)]
-    pub(crate) fn points(&self) -> &[u32] {
-        &self.points
-    }
-
-    /// Queries of exactly `points` and `windows`, finished.
-    #[cfg(test)]
-    pub(crate) fn asking(points: &[u32], windows: &[(u32, u64)]) -> Self {
+    pub(crate) fn asking(points: &[u32]) -> Self {
         let mut queries = Self::default();
         for &pc in points {
             queries.point(pc);
-        }
-        for &(start, end) in windows {
-            queries.window(start, end);
         }
         queries.finish(&mut Work::new(u64::MAX)).unwrap();
         queries
     }
 
-    /// `location` is kept when its range `[start, end)` contains a point, or,
-    /// for a register place whose piece is a complete word or the whole value,
-    /// when it intersects a window. A point consumer reads only locations
-    /// containing its PC. The window consumer reads only such register places
-    /// (a piece of another size never has its four bytes), and only those
-    /// intersecting its range `[pc, end)`: its first location contains `pc`,
-    /// and each joined continuation starts at or before a covered PC below
-    /// `end` and ends after a covered PC above `pc`.
+    /// `location` is kept when its range `[start, end)` contains a point:
+    /// the consumer reads only locations containing its PC.
     pub(crate) fn keeps(&self, location: &Location) -> bool {
         let at = self.points.partition_point(|&pc| pc < location.start);
-        if self.points.get(at).is_some_and(|&pc| pc < location.end) {
-            return true;
-        }
-        if !matches!(location.place, Place::Register(_))
-            || location.bytes.is_some_and(|bytes| bytes != 4)
-        {
-            return false;
-        }
-        let at = self
-            .windows
-            .partition_point(|&(_, end)| end <= u64::from(location.start));
-        self.windows
-            .get(at)
-            .is_some_and(|&(start, _)| start < location.end)
+        self.points.get(at).is_some_and(|&pc| pc < location.end)
     }
 }
 

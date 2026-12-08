@@ -24,7 +24,6 @@ pub enum Kind {
     JumpTable,
     ValueAnalysis,
     StageTwoEntry,
-    WakerVtables,
     FieldType,
     Classes,
 }
@@ -40,7 +39,6 @@ impl Kind {
     fn of_fact(fact: Fact) -> Self {
         match fact {
             Fact::StageTwoEntry => Self::StageTwoEntry,
-            Fact::WakerVtables => Self::WakerVtables,
             Fact::FieldType => Self::FieldType,
             Fact::Classes => Self::Classes,
         }

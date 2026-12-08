@@ -51,12 +51,10 @@ with the rest.
 | `executor-renamed` | `shared.rs`, `main.rs` | library `oer_chips_family_platform_executor` at debuginfo 2, and the program | `abbrev`, `info`, `line`, `ranges`, `str` | yes |
 | `executor-taken` | `shared.rs`, `main.rs` | library `oer_chips_family_platform_executor` at debuginfo 2, and the program | `abbrev`, `info`, `line`, `loc`, `ranges`, `str` | yes |
 | `executor-unmarked` | `shared.rs`, `main.rs` | library `oer_chips_family_platform_executor` at debuginfo 2, and the program | `abbrev`, `info`, `line`, `ranges`, `str` | yes |
-| `extracted-wake-two-tails` | `main.rs` | program, opt-level 3 | `abbrev`, `info`, `line`, `loc`, `ranges`, `str` | no |
 | `hook` | `main.rs` | program, opt-level s | `abbrev`, `info`, `line`, `loc`, `ranges`, `str` | no |
 | `hook-exposed-callee` | `main.rs` | program, opt-level s | `abbrev`, `info`, `line`, `loc`, `ranges`, `str` | no |
 | `limited-library` | `shared.rs`, `main.rs` | library `shared` at debuginfo limited, and the program | `abbrev`, `info`, `line`, `loc`, `ranges`, `str` | no |
 | `merged` | `main.rs` | program, opt-level s | `abbrev`, `info`, `line`, `loc`, `ranges`, `str` | no |
-| `merged-two-vtables` | `main.rs` | program, opt-level s, linked with `--undefined=keep_other` | `abbrev`, `info`, `line`, `loc`, `ranges`, `str` | yes |
 | `pcrel-another-use` | `main.rs` | program, opt-level s | `abbrev`, `info`, `line`, `loc`, `ranges`, `str` | no |
 | `pcrel-bypass-low` | `main.rs` | program, opt-level s | `abbrev`, `info`, `line`, `loc`, `ranges`, `str` | no |
 | `pcrel-bypass-store` | `main.rs` | program, opt-level s | `abbrev`, `info`, `line`, `loc`, `ranges`, `str` | no |
@@ -68,12 +66,10 @@ with the rest.
 | `pcrel-program` | `main.rs` | program, opt-level s | `abbrev`, `info`, `line`, `loc`, `ranges`, `str` | no |
 | `pcrel-store-low` | `main.rs` | program, opt-level s | `abbrev`, `info`, `line`, `loc`, `ranges`, `str` | no |
 | `pcrel-unknown-store` | `main.rs` | program, opt-level s | `abbrev`, `info`, `line`, `loc`, `ranges`, `str` | no |
-| `pre-823-merged-slots` | `main.rs` | program, opt-level s | `abbrev`, `info`, `line`, `loc`, `ranges`, `str` | yes |
 | `realigned-frame` | `main.rs` | program, opt-level s | `abbrev`, `info`, `line`, `loc`, `ranges`, `str` | yes |
 | `second-vtable-keep` | `main.rs` | program, opt-level s, linked with `--undefined=keep` | `abbrev`, `info`, `line`, `loc`, `ranges`, `str` | yes |
 | `second-vtable-keep-other` | `main.rs` | program, opt-level s, linked with `--undefined=keep_other` | `abbrev`, `info`, `line`, `loc`, `ranges`, `str` | yes |
 | `shared-library` | `shared.rs`, `main.rs` | library `shared` at debuginfo 2, and the program | `abbrev`, `info`, `line`, `loc`, `ranges`, `str` | no |
-| `tail-merged-wakes` | `main.rs` | program, opt-level s | `abbrev`, `info`, `line`, `loc`, `ranges`, `str` | no |
 | `typed-and-untyped-vtables` | `shared.rs`, `main.rs` | library `shared` at debuginfo line-tables-only, and the program | `abbrev`, `info`, `line`, `loc`, `ranges`, `str` | yes |
 | `untyped-clone-heading` | `shared.rs`, `main.rs` | library `shared` at debuginfo line-tables-only, and the program | `abbrev`, `info`, `line`, `loc`, `ranges`, `str` | no |
 | `untyped-row` | `shared.rs`, `main.rs` | library `shared` at debuginfo line-tables-only, and the program | `abbrev`, `info`, `line`, `loc`, `ranges`, `str` | no |

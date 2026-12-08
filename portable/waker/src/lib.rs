@@ -109,7 +109,7 @@ impl AtomicWaker {
                     let stored = unsafe { self.take_stored() };
                     self.state.swap(WAITING, AcqRel);
                     waker.wake_by_ref();
-                    release(stored);
+                    drop(stored);
                 }
             }
             WAKING => waker.wake_by_ref(),
@@ -170,19 +170,6 @@ impl AtomicWaker {
             stored.take()
         })
     }
-}
-
-/// Drop the waker a registration took out of the cell.
-///
-/// BRIDGE (`tasks/629`, removed by `tasks/628`'s last pull request with the
-/// other seven marks of the stack analysis): a call of its own, so that at
-/// `opt-level = "s"` this drop through the waker's vtable is not merged with
-/// the registration's other tail call through it (the `WAKING` arm's
-/// `wake_by_ref`) into one jump that keeps neither method's debug scope,
-/// which the analysis's waker rule reads.
-#[inline(never)]
-fn release(stored: Option<Waker>) {
-    drop(stored);
 }
 
 impl Default for AtomicWaker {

@@ -85,9 +85,6 @@ pub struct Load {
     /// The instruction that defined the target register. It remains a
     /// producer only while no control-flow merge or register write loses it.
     pub site: u32,
-    /// The complete value-analysis graph proves this load is the call's
-    /// sole predecessor. This is separate from tracking its address base.
-    pub exclusive_producer: bool,
     /// The register the load's address is based on, unchanged from the load
     /// to the transfer.
     pub base: u8,
@@ -400,6 +397,11 @@ pub(crate) struct Swept {
     /// Calls that link `t0` (x5), the alternate link register of millicode
     /// such as `__riscv_save_N`, by site in ascending order.
     pub alternate_links: Vec<u32>,
+    /// Its returns (`ret`, `jr t0`, `cm.popret`), by site with the register
+    /// each returns through.
+    pub returns: Vec<(u32, u8)>,
+    /// Whether any of its instructions writes `t0`.
+    pub writes_t0: bool,
     /// The bytes an `andi sp, sp, -N` (`N` a power of two above 16) may
     /// lower `sp` beyond a 16-byte aligned value, `N - 16`, for the largest
     /// such `N`; zero without one.
@@ -442,6 +444,22 @@ pub enum Jalr {
     Jump,
 }
 
+/// Rule 3 (`tasks/628`): a jump through `t0`, the alternate link register,
+/// is a return of its function where every transfer into the function links
+/// `t0` (`links`, the register each entry links in, at least one), the
+/// function does not write `t0`, and the jump is its only way out (`exits`,
+/// its returns, tail transfers and indirect jumps). Anywhere else it is an
+/// indirect jump. The one definition for the archives' functions and the
+/// image's.
+pub fn alternate_return(
+    links: impl IntoIterator<Item = u8>,
+    writes_t0: bool,
+    exits: usize,
+) -> bool {
+    let mut links = links.into_iter().peekable();
+    links.peek().is_some() && links.all(|link| link == Reg::T0.number()) && !writes_t0 && exits == 1
+}
+
 /// The [`Jalr`] of `jalr dest, displacement(base)`.
 pub fn jalr(base: Reg, dest: Reg, displacement: i32) -> Jalr {
     if matches!(dest, Reg::RA | Reg::T0) {
@@ -475,6 +493,8 @@ pub(crate) fn transfers(
     let mut float_sites = Vec::new();
     let mut undecoded = Vec::new();
     let mut alternate_links = Vec::new();
+    let mut returns = Vec::new();
+    let mut writes_t0 = false;
     let mut realigned = 0;
     while offset < bytes.len() {
         let pc = start + offset as u32;
@@ -622,7 +642,7 @@ pub(crate) fn transfers(
                         }
                     }
                     // `ret`: a return, not a transfer.
-                    _ if class == Jalr::Return => {}
+                    _ if class == Jalr::Return => returns.push((pc, base.number())),
                     // A table of exactly known length: each entry is a
                     // call, or a jump out of the function; the sweep
                     // already covers jumps inside it.
@@ -670,7 +690,9 @@ pub(crate) fn transfers(
                 }
             }
             // cm.popret and cm.popretz return through ra.
-            Instruction::Zcmp(Stack::Pop { ret: Some(_), .. }) => {}
+            Instruction::Zcmp(Stack::Pop { ret: Some(_), .. }) => {
+                returns.push((pc, Reg::RA.number()));
+            }
             _ => {}
         }
         previous = upper(&instruction, pc);
@@ -678,7 +700,6 @@ pub(crate) fn transfers(
         let load = match instruction {
             Instruction::I(Base::Lw { offset, base, .. }) => Some(Load {
                 site: pc,
-                exclusive_producer: false,
                 base: base.number(),
                 offset: offset.as_i32(),
                 address: match facts[base.get()] {
@@ -689,6 +710,7 @@ pub(crate) fn transfers(
             _ => None,
         };
         for register in instruction.writes().integers() {
+            writes_t0 |= register == Reg::T0;
             writes[register.get()] = Some(write(instruction, register));
             // A load based on this register no longer names its address,
             // unless the address was known when it loaded.
@@ -747,6 +769,8 @@ pub(crate) fn transfers(
         float_sites,
         undecoded,
         alternate_links,
+        returns,
+        writes_t0,
         realignment: realigned,
     })
 }
