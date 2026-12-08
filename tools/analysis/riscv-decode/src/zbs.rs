@@ -1,0 +1,63 @@
+//! Zbs: the single-bit forms of OP and OP-IMM.
+//!
+//! SOURCE: <https://docs.riscv.org/reference/isa/unpriv/b-st-ext.html>,
+//! "Zbs".
+use crate::integer::{Integer, text};
+use crate::{Extensions, Instruction, Operand, Reg, field};
+use core::fmt;
+
+/// A Zbs operation on the bit the right operand names.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum SingleBitOp {
+    Set,
+    Clear,
+    Invert,
+    Extract,
+}
+
+/// The Zbs form `word` encodes, if it is one.
+pub(crate) fn word(word: u32) -> Option<(Instruction, Extensions)> {
+    let register = Operand::Register(Reg::field::<20>(word));
+    let shamt = Operand::Immediate(u32::from(field::<20, 5>(word)));
+    let (op, right) = match (
+        field::<0, 7>(word),
+        field::<25, 7>(word),
+        field::<12, 3>(word),
+    ) {
+        (0x33, 0x14, 1) => (SingleBitOp::Set, register),
+        (0x33, 0x24, 1) => (SingleBitOp::Clear, register),
+        (0x33, 0x34, 1) => (SingleBitOp::Invert, register),
+        (0x33, 0x24, 5) => (SingleBitOp::Extract, register),
+        (0x13, 0x14, 1) => (SingleBitOp::Set, shamt),
+        (0x13, 0x24, 1) => (SingleBitOp::Clear, shamt),
+        (0x13, 0x34, 1) => (SingleBitOp::Invert, shamt),
+        (0x13, 0x24, 5) => (SingleBitOp::Extract, shamt),
+        _ => return None,
+    };
+    Some((
+        Instruction::Zbs(Integer {
+            op,
+            dest: Reg::field::<7>(word),
+            left: Reg::field::<15>(word),
+            right,
+        }),
+        Extensions::ZBS,
+    ))
+}
+
+impl fmt::Display for Integer<SingleBitOp> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let immediate = matches!(self.right, Operand::Immediate(_));
+        let mnemonic = match (self.op, immediate) {
+            (SingleBitOp::Set, true) => "bseti",
+            (SingleBitOp::Set, false) => "bset",
+            (SingleBitOp::Clear, true) => "bclri",
+            (SingleBitOp::Clear, false) => "bclr",
+            (SingleBitOp::Invert, true) => "binvi",
+            (SingleBitOp::Invert, false) => "binv",
+            (SingleBitOp::Extract, true) => "bexti",
+            (SingleBitOp::Extract, false) => "bext",
+        };
+        text(f, mnemonic, false, self.dest, self.left, self.right)
+    }
+}

@@ -35,26 +35,40 @@ compressed. The extensions an encoding needs are named where it is matched,
 never derived from the decoded value: a 16-bit `andi` is C's `c.andi` or
 Zcb's `c.zext.b`.
 
-An extension being decoded here is a module with its forms, its encodings
-and their sources, its text and its effects: `base` (RV32I's `Base`, with
-`Fence` and `FenceSet`), `multiply` (M's `Multiply`), `atomic` (A's
-`Atomic`, `AmoOp`, `AmoOrdering`) and `compressed` (C, whose forms expand
-into `Base`: C.ANDI's immediate is signed and C.ADDI16SP, C.ADDI4SPN and
-C.LUI with a zero immediate are reserved, as the
-[C extension](https://docs.riscv.org/reference/isa/v20260120/unpriv/c-st-ext.html)
-defines them). `fields` holds what they share: `Imm`, RV32's 32-bit value,
-and the reading of an immediate's scattered bits. The `extensions` module
-decodes: the
-Zba, Zbb and Zbs integer forms (`Integer<AddressOp>`, `Integer<BasicOp>`,
-`Integer<SingleBitOp>`), the Zcb loads, stores and arithmetic, the Zcmp
-`cm.push`, `cm.pop`, `cm.popret`, `cm.popretz`, `cm.mvsa01` and `cm.mva01s`
-(`Stack`), and the
-[Zicsr](https://docs.riscv.org/reference/isa/unpriv/zicsr.html) `csrrw`,
-`csrrs`, `csrrc` and their immediate forms (`Csr`; `mret` and `wfi` stay
-undecoded). It classifies the Zcmp and Zcb encoding spaces before C, whose
-map has the D-extension C.FSDSP in the Zcmp space. `c.sext.b`,
-`c.zext.h` and `c.sext.h` also need Zbb, and `c.mul` M. Zcmt table jumps
-need the `jvt` CSR and stay undecoded.
+Each extension is a module with its forms, its encodings and their
+sources, its text and its effects, and no module names another
+extension's encodings:
+- `base` (RV32I's `Base`, with `Fence` and `FenceSet`), `multiply` (M's
+  `Multiply`), `atomic` (A's `Atomic`, `AmoOp`, `AmoOrdering`);
+- `compressed` (C, whose forms expand into `Base`: C.ANDI's immediate is
+  signed and C.ADDI16SP, C.ADDI4SPN and C.LUI with a zero immediate are
+  reserved, as the
+  [C extension](https://docs.riscv.org/reference/isa/v20260120/unpriv/c-st-ext.html)
+  defines them; the all-zero half is its illegal instruction, `unimp`);
+- `float` (F, below);
+- `zba`, `zbb` and `zbs` (`Integer<AddressOp>`, `Integer<BasicOp>`,
+  `Integer<SingleBitOp>`);
+- `zicsr` ([Zicsr](https://docs.riscv.org/reference/isa/unpriv/zicsr.html)'s
+  `csrrw`, `csrrs`, `csrrc` and their immediate forms, `Csr`; and the
+  assembler's `unimp`, a write of the read-only `cycle`);
+- `zifencei` (`fence.i`);
+- `zcb` (the 16-bit loads, stores and arithmetic, each decoded to the base,
+  Zbb or M form it encodes: `c.sext.b`, `c.zext.h` and `c.sext.h` also need
+  Zbb, and `c.mul` M);
+- `zcmp` (`cm.push`, `cm.pop`, `cm.popret`, `cm.popretz`, `cm.mvsa01` and
+  `cm.mva01s`, `Stack`);
+- `zcmt` (the table jumps, recognised and not decoded: they need the `jvt`
+  CSR's table);
+- `trap_return` (`mret`, `sret`, `dret`, privileged; `wfi` stays
+  undecoded).
+
+What they share is named as shared: `fields` (`Imm`, RV32's 32-bit value,
+and the reading of an immediate's scattered bits), `integer` (the
+`dest = left op right` shape of the three bit-manipulation parts and its
+text), `reg` (the registers and their ABI names) and `extensions`, the order
+in which the extensions are asked. That order sorts the Zcb, Zcmt and Zcmp
+spaces out before C, whose map gives them to other forms (the Zcmp space to
+the D extension's C.FSDSP); the dispatch names no encoding.
 
 The `float` module decodes the single-precision F extension
 (`Instruction::F`): `flw`/`fsw` with `C.FLW`, `C.FSW`, `C.FLWSP` and
