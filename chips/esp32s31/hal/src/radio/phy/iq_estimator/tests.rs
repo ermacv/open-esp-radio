@@ -2,10 +2,8 @@
 //! over its model: each operation against the PAC's accessors with literal
 //! values on a second journal, what it returned, and the model's rules.
 
-use oer_chips_esp32s31_pac::{
-    Bits,
-    fe::estimator_control::{MeasurementEnable, StartEnable},
-};
+use oer_chips_esp32s31_pac::fe::estimator_control::{MeasurementEnable, StartEnable};
+use oer_portable_bounded::bits::U32;
 use oer_tools_test_journal::{AsWritten, JournalLog, Unmarked, compare_runs};
 
 use super::{
@@ -89,13 +87,13 @@ fn the_configuration_writes_its_two_codes_then_the_control() {
         |hardware| {
             let estimator = &mut phy_blocks_mut(hardware).phy_iq_estimator_oracle;
             estimator.modify_estimator_config(|w| {
-                w.set_bits_26_27_opaque(Bits::constant::<1>());
+                w.set_bits_26_27_opaque(U32::constant::<1>());
             });
             estimator.modify_estimator_control(|w| {
-                w.set_bits_19_20_opaque(Bits::constant::<2>());
+                w.set_bits_19_20_opaque(U32::constant::<2>());
             });
             estimator.modify_estimator_control(|w| {
-                w.set_bits_2_16_opaque(Bits::constant::<0x4123>());
+                w.set_bits_2_16_opaque(U32::constant::<0x4123>());
             });
         },
     );
@@ -160,11 +158,11 @@ fn a_restore_writes_the_saved_codes_window_and_enables() {
             set_start_enabled(hardware, StartEnable::Enabled);
             let estimator = &mut phy_blocks_mut(hardware).phy_iq_estimator_oracle;
             estimator.modify_estimator_config(|w| {
-                w.set_bits_26_27_opaque(Bits::constant::<1>());
+                w.set_bits_26_27_opaque(U32::constant::<1>());
             });
             estimator.modify_estimator_control(|w| {
-                w.set_bits_19_20_opaque(Bits::constant::<2>())
-                    .set_bits_2_16_opaque(Bits::constant::<0x0123>());
+                w.set_bits_19_20_opaque(U32::constant::<2>())
+                    .set_bits_2_16_opaque(U32::constant::<0x0123>());
             });
             estimator.modify_estimator_control(|w| {
                 w.set_start_enable(StartEnable::Disabled);

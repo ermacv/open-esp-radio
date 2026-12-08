@@ -33,7 +33,10 @@ fn preserve() {
     let mut mode = counter::Mode::host(&mut words).unwrap();
     for hart in Hart::ALL {
         mode.modify_mode(|w| {
-            w.set_step(hart.index(), crate::Bits::constant::<0>());
+            w.set_step(
+                hart.index(),
+                oer_portable_bounded::bits::U32::constant::<0>(),
+            );
         });
         let r = mode.read_mode();
         for peer in Hart::ALL {

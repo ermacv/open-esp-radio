@@ -3,7 +3,7 @@
 //! the PAC's accessors with literal values on a second journal, what it
 //! returned, and the models' rules.
 
-use oer_chips_esp32s31_pac::Bits;
+use oer_portable_bounded::bits::U32;
 use oer_tools_test_journal::{AsWritten, JournalLog, Unmarked, compare_runs};
 use std::vec::Vec;
 
@@ -131,7 +131,7 @@ fn the_tx_dc_sar_mode_is_one_read_modify_write_of_its_field() {
                 .phy_baseband_config_oracle
                 .fe
                 .modify_power_detector_sar_control_status(|w| {
-                    w.set_bits_12_13_opaque(Bits::constant::<1>());
+                    w.set_bits_12_13_opaque(U32::constant::<1>());
                 });
         },
     );
@@ -168,7 +168,7 @@ fn the_tx_dc_fields_are_read_then_set_and_restored_to_what_was_read() {
                 w.set_bits_4_11_opaque(0xff);
             });
             fe.modify_power_detector_sar_control_status(|w| {
-                w.set_bits_12_13_opaque(Bits::constant::<3>());
+                w.set_bits_12_13_opaque(U32::constant::<3>());
             });
         },
     );
@@ -427,7 +427,7 @@ fn the_power_control_tone_clears_its_stop_and_scales_then_arms_its_first_path_at
         |hardware| {
             let fe = &mut phy_blocks_mut(hardware).phy_baseband_config_oracle.fe;
             fe.modify_front_end_and_tone_stop_control(|w| {
-                w.set_bits_0_1_opaque(Bits::constant::<0>());
+                w.set_bits_0_1_opaque(U32::constant::<0>());
             });
             fe.modify_dac_scale_control(|w| {
                 w.set_bits_16_23_opaque(0);
@@ -445,19 +445,19 @@ fn the_power_control_tone_clears_its_stop_and_scales_then_arms_its_first_path_at
                 w.set_value(0);
             });
             fe.modify_tone_selector_control(|w| {
-                w.set_path_0_selector_low(Bits::constant::<3>());
+                w.set_path_0_selector_low(U32::constant::<3>());
             });
             fe.modify_tone_selector_control(|w| {
-                w.set_path_1_selector_low(Bits::constant::<0>());
+                w.set_path_1_selector_low(U32::constant::<0>());
             });
             fe.modify_tone_path_0_control(|w| {
                 w.set_selector_high(0x40)
-                    .set_bits_8_9_opaque(Bits::constant::<0>())
+                    .set_bits_8_9_opaque(U32::constant::<0>())
                     .set_negated_step_or_attenuation(0xd8)
                     .set_tone_enable_or_arm(crate::types::PhyTone::Armed)
-                    .set_bits_19_21_opaque(Bits::constant::<0>())
-                    .set_bits_22_23_opaque(Bits::constant::<0>())
-                    .set_txiq_polarity_image(Bits::constant::<0>());
+                    .set_bits_19_21_opaque(U32::constant::<0>())
+                    .set_bits_22_23_opaque(U32::constant::<0>())
+                    .set_txiq_polarity_image(U32::constant::<0>());
             });
             fe.modify_tone_path_1_control(|w| {
                 w.set_selector_high(path_1::SelectorHigh::Cleared)
@@ -486,7 +486,7 @@ fn the_power_detector_s_tone_stop_disarms_both_paths_and_restores_the_scales() {
                 w.set_tone_enable_or_arm(false);
             });
             fe.modify_front_end_and_tone_stop_control(|w| {
-                w.set_bits_0_1_opaque(Bits::constant::<3>());
+                w.set_bits_0_1_opaque(U32::constant::<3>());
             });
             fe.modify_dac_scale_control(|w| {
                 w.set_bits_16_23_opaque(0xff);
@@ -544,7 +544,7 @@ fn the_power_detector_s_enable_clears_three_bits_sets_its_sar_and_reference_and_
                 w.set_bit_3_opaque(false);
             });
             fe.modify_power_detector_sar_control_status(|w| {
-                w.set_bits_12_13_opaque(Bits::constant::<3>());
+                w.set_bits_12_13_opaque(U32::constant::<3>());
             });
             fe.modify_power_detector_sar_control_status(|w| {
                 w.set_bit_9_opaque(false);
@@ -553,10 +553,10 @@ fn the_power_detector_s_enable_clears_three_bits_sets_its_sar_and_reference_and_
                 w.set_reference_code(0x016a);
             });
             blocks.lp_aon_clkrst.modify_rtc_sar2_pwdet_cct(|w| {
-                w.set_rtc_sar2_pwdet_cct(Bits::constant::<4>());
+                w.set_rtc_sar2_pwdet_cct(U32::constant::<4>());
             });
             blocks.lp_aon_clkrst.modify_rtc_sar2_pwdet_cct(|w| {
-                w.set_rtc_sar2_pwdet_cct(Bits::constant::<2>());
+                w.set_rtc_sar2_pwdet_cct(U32::constant::<2>());
             });
         },
     );
@@ -589,7 +589,7 @@ fn the_background_mode_enables_the_detector_selects_mode_four_then_sets_bit_16()
                     w.set_bit_3_opaque(false);
                 });
                 bb.fe.modify_power_detector_sar_control_status(|w| {
-                    w.set_bits_12_13_opaque(Bits::constant::<0x3>());
+                    w.set_bits_12_13_opaque(U32::constant::<0x3>());
                 });
                 bb.fe.modify_power_detector_sar_control_status(|w| {
                     w.set_bit_9_opaque(false);
@@ -598,7 +598,7 @@ fn the_background_mode_enables_the_detector_selects_mode_four_then_sets_bit_16()
                     w.set_reference_code(0x016a);
                 });
                 blocks.lp_aon_clkrst.modify_rtc_sar2_pwdet_cct(|w| {
-                    w.set_rtc_sar2_pwdet_cct(Bits::constant::<4>());
+                    w.set_rtc_sar2_pwdet_cct(U32::constant::<4>());
                 });
                 blocks
                     .phy_baseband_config_oracle
@@ -630,7 +630,7 @@ fn the_initialization_writes_its_registers_then_circuit_four_and_is_refused_whil
                     &mut blocks.phy_baseband_config_oracle,
                 );
                 blocks.lp_aon_clkrst.modify_rtc_sar2_pwdet_cct(|w| {
-                    w.set_rtc_sar2_pwdet_cct(Bits::constant::<4>());
+                    w.set_rtc_sar2_pwdet_cct(U32::constant::<4>());
                 });
             },
         );

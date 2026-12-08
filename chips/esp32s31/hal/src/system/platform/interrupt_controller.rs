@@ -54,7 +54,7 @@ pub struct Source(Index<{ interrupt_core::route::COUNT }>);
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Line {
     ctrl: Index<{ clic::ip::COUNT }>,
-    map: Bits<6>,
+    map: U32<6>,
 }
 
 /// Every source, source `n` at `n`.
@@ -77,12 +77,12 @@ const SOURCES: [Source; interrupt_core::route::COUNT] = {
 const LINES: [Line; clic::ip::COUNT] = {
     let mut lines = [Line {
         ctrl: Index::constant::<0>(),
-        map: Bits::constant::<0>(),
+        map: U32::constant::<0>(),
     }; clic::ip::COUNT];
     let mut rest: &mut [Line] = &mut lines;
     let (mut number, mut map) = (0, 0);
     while let [line, tail @ ..] = rest {
-        *line = match (Index::new(number), Bits::new(map)) {
+        *line = match (Index::new(number), U32::new(map)) {
             (Ok(ctrl), Ok(map)) => Line { ctrl, map },
             _ => panic!("the line lies inside the CLIC and its number in MAP"),
         };
@@ -96,8 +96,8 @@ use oer_portable_memory::{ClaimCell, zeroed::ZeroedOnce};
 use oer_portable_riscv::clic::{Control, LevelBits};
 
 use crate::system::cores::{StopTheWorld, key};
-use oer_chips_esp32s31_pac::Bits;
 use oer_portable_bounded::Index;
+use oer_portable_bounded::bits::U32;
 use oer_portable_mmio::{Fixed, Placement};
 
 /// Controller geometry generated from the chip facts, shared with runtime
@@ -225,7 +225,7 @@ impl InterruptBlocks {
 /// fields.
 fn set_level_bits<C: Placement>(config: &mut ClicObserver<C>) {
     config.modify_int_config(|config| {
-        config.set_mnlbits(Bits::constant::<{ facts::LEVEL_BITS as u32 }>());
+        config.set_mnlbits(U32::constant::<{ facts::LEVEL_BITS as u32 }>());
     });
 }
 

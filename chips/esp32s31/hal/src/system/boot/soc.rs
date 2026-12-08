@@ -16,7 +16,6 @@
 //! `oer-notes/research/s31-soc-init.md`.
 
 use crate::system::platform::{Hart, SecondaryHart, core_control::CoreControlRegisters};
-use oer_chips_esp32s31_pac::Bits;
 use oer_chips_esp32s31_pac::{
     hp_apm::HpApmFilter, hp_mem_apm::HpMemApmFilter, instances, lp_apm::LpApmFilter,
     lp_peri_clkrst::LpPericlkrstRngInit, trng::TrngInit,
@@ -25,6 +24,7 @@ use oer_chips_family_boot::{
     Access,
     drivers::{access_control, cores, entropy},
 };
+use oer_portable_bounded::bits::U32;
 use oer_portable_mmio::{Fixed, Placement};
 
 /// The SoC words the bootstrap initializes: the three APM filters, the LP
@@ -117,8 +117,8 @@ impl<P: Placement, Q: Placement, R: Placement, S: Placement, T: Placement> acces
 impl<P: Placement, Q: Placement, R: Placement, S: Placement, T: Placement> entropy::Registers
     for Soc<P, Q, R, S, T>
 {
-    type Noise = Bits<5>;
-    type Cutoff = Bits<9>;
+    type Noise = U32<5>;
+    type Cutoff = U32<9>;
     fn open_bus_clock(&mut self, _: Access<'_>) {
         self.rng_clock.modify_rng_ctrl(|w| {
             w.set_lp_rng_clk_en(true);

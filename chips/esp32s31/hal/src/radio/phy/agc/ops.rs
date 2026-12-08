@@ -7,7 +7,7 @@
 #![forbid(unsafe_code)]
 
 use crate::radio::phy::registers::{AgcRegisters, PhyPlacement};
-use oer_chips_esp32s31_pac::Bits;
+use oer_portable_bounded::bits::U32;
 
 /// Complete rev0 ROM `phy_reg_update_new` saturation-gain image.
 ///
@@ -40,23 +40,23 @@ pub fn update_baseband_registers<P: PhyPlacement>(agc: &mut AgcRegisters<P>) {
     agc.wifi_bb_brx.initialize_agc_update_802c();
     // SOURCE: ROM_REV0_PHY_AGC, S31_ESP_PACS_SVD.
     agc.wifi_bb_brx.modify_agc_update_8078_control(|w| {
-        w.set_bits_20_22_opaque(Bits::constant::<0x7>());
+        w.set_bits_20_22_opaque(U32::constant::<0x7>());
     });
     // SOURCE: ROM_REV0_PHY_AGC.
     agc.wifi_bb.modify_rx_11b_path_control_0(|w| {
         w.set_rx_sense(0xfe)
-            .set_bits_8_13_opaque(Bits::constant::<0x21>())
-            .set_bits_14_15_opaque(Bits::constant::<0x3>())
-            .set_bits_16_21_opaque(Bits::constant::<0x3f>())
-            .set_bits_22_31_opaque(Bits::constant::<0x3f8>());
+            .set_bits_8_13_opaque(U32::constant::<0x21>())
+            .set_bits_14_15_opaque(U32::constant::<0x3>())
+            .set_bits_16_21_opaque(U32::constant::<0x3f>())
+            .set_bits_22_31_opaque(U32::constant::<0x3f8>());
     });
     agc.wifi_bb.initialize_agc_update_7048();
     agc.wifi_bb.initialize_rx_11b_window_control();
     // SOURCE: ROM_REV0_PHY_AGC.
     agc.wifi_bb.modify_rx_11b_path_control_1(|w| {
-        w.set_bits_0_3_opaque(Bits::constant::<0x3>())
-            .set_bits_4_9_opaque(Bits::constant::<0x15>())
-            .set_bits_10_15_opaque(Bits::constant::<0x21>())
+        w.set_bits_0_3_opaque(U32::constant::<0x3>())
+            .set_bits_4_9_opaque(U32::constant::<0x15>())
+            .set_bits_10_15_opaque(U32::constant::<0x21>())
             .set_bits_16_31_opaque(0xb220);
     });
 }
@@ -155,7 +155,7 @@ pub fn initialize_registers<P: PhyPlacement>(
     });
     // SOURCE: ROM_REV0_PHY_AGC, S31_ESP_PACS_SVD.
     agc.wifi_bb.modify_agc_saturation_control(|w| {
-        w.set_bits_0_18_opaque(Bits::constant::<0xbb8>());
+        w.set_bits_0_18_opaque(U32::constant::<0xbb8>());
     });
     agc.fe.modify_agc_parameter_control(|w| {
         w.set_bits_4_11_opaque(parameter_121);
@@ -189,12 +189,12 @@ pub fn initialize_registers<P: PhyPlacement>(
 pub fn configure_antenna<P: PhyPlacement>(agc: &mut AgcRegisters<P>) {
     // SOURCE: ROM_REV0_PHY_ANT_INIT, S31_ESP_PACS_SVD.
     agc.wifi_bb.modify_antenna_control_0(|w| {
-        w.set_bits_0_10_opaque(Bits::constant::<0x0>())
+        w.set_bits_0_10_opaque(U32::constant::<0x0>())
             .set_bit_12_opaque(false);
     });
     // SOURCE: ROM_REV0_PHY_ANT_INIT, S31_ESP_PACS_SVD.
     agc.wifi_bb.modify_agc_antenna_control(|w| {
-        w.set_bits_11_17_opaque(Bits::constant::<0x34>());
+        w.set_bits_11_17_opaque(U32::constant::<0x34>());
     });
     // SOURCE: ROM_REV0_PHY_ANT_INIT, S31_ESP_PACS_SVD.
     agc.wifi_bb.modify_antenna_control_2(|w| {
@@ -211,11 +211,11 @@ pub fn enable_rf_rx_saturation<P: PhyPlacement>(agc: &mut AgcRegisters<P>) {
         w.set_bit_19_opaque(true)
             .set_bit_24_opaque(true)
             .set_bit_28_opaque(true)
-            .set_bits_30_31_opaque(Bits::constant::<0x3>());
+            .set_bits_30_31_opaque(U32::constant::<0x3>());
     });
     // SOURCE: ROM_REV0_PHY_AGC, S31_ESP_PACS_SVD.
     agc.wifi_bb.modify_agc_saturation_control(|w| {
-        w.set_bits_0_18_opaque(Bits::constant::<0x800>());
+        w.set_bits_0_18_opaque(U32::constant::<0x800>());
     });
 }
 
@@ -228,11 +228,11 @@ pub fn disable_rf_rx_saturation<P: PhyPlacement>(agc: &mut AgcRegisters<P>) {
         w.set_bit_19_opaque(false)
             .set_bit_24_opaque(false)
             .set_bit_28_opaque(false)
-            .set_bits_30_31_opaque(Bits::constant::<0x0>());
+            .set_bits_30_31_opaque(U32::constant::<0x0>());
     });
     // SOURCE: ROM_REV0_PHY_AGC, S31_ESP_PACS_SVD.
     agc.wifi_bb.modify_agc_saturation_control(|w| {
-        w.set_bits_0_18_opaque(Bits::constant::<0x400>());
+        w.set_bits_0_18_opaque(U32::constant::<0x400>());
     });
 }
 
@@ -275,15 +275,15 @@ pub fn update_post_initialization<P: PhyPlacement>(agc: &mut AgcRegisters<P>) {
     set_saturation_gain(agc, POST_INITIALIZATION_SATURATION_GAIN);
     // SOURCE: BLOB_LIBPHY_PHY_REG_UPDATE_NEW, S31_ESP_PACS_SVD.
     agc.wifi_bb.modify_rx_11b_window_control(|w| {
-        w.set_bits_0_8_opaque(Bits::constant::<0x1c0>());
+        w.set_bits_0_8_opaque(U32::constant::<0x1c0>());
     });
     // SOURCE: BLOB_LIBPHY_PHY_REG_UPDATE_NEW, S31_ESP_PACS_SVD.
     agc.wifi_bb.modify_post_init_rx_control(|w| {
-        w.set_bits_0_6_opaque(Bits::constant::<0x17>());
+        w.set_bits_0_6_opaque(U32::constant::<0x17>());
     });
     // SOURCE: BLOB_LIBPHY_PHY_REG_UPDATE_NEW, S31_ESP_PACS_SVD.
     agc.wifi_bb.modify_post_init_rx_control(|w| {
-        w.set_bits_7_13_opaque(Bits::constant::<0x17>());
+        w.set_bits_7_13_opaque(U32::constant::<0x17>());
     });
 }
 
@@ -291,27 +291,27 @@ pub fn update_post_initialization<P: PhyPlacement>(agc: &mut AgcRegisters<P>) {
 pub fn enable_rx_11b_optimization<P: PhyPlacement>(agc: &mut AgcRegisters<P>) {
     // SOURCE: ROM_REV0_PHY_AGC, S31_ESP_PACS_SVD.
     agc.wifi_bb.modify_rx_11b_path_control_0(|w| {
-        w.set_bits_16_21_opaque(Bits::constant::<0x3f>());
+        w.set_bits_16_21_opaque(U32::constant::<0x3f>());
     });
     // SOURCE: ROM_REV0_PHY_AGC, S31_ESP_PACS_SVD.
     agc.wifi_bb.modify_rx_11b_path_control_0(|w| {
-        w.set_bits_8_13_opaque(Bits::constant::<0x21>());
+        w.set_bits_8_13_opaque(U32::constant::<0x21>());
     });
     // SOURCE: ROM_REV0_PHY_AGC, S31_ESP_PACS_SVD.
     agc.wifi_bb.modify_rx_11b_path_control_1(|w| {
-        w.set_bits_10_15_opaque(Bits::constant::<0x21>());
+        w.set_bits_10_15_opaque(U32::constant::<0x21>());
     });
     // SOURCE: ROM_REV0_PHY_AGC, S31_ESP_PACS_SVD.
     agc.wifi_bb.modify_rx_11b_path_control_1(|w| {
-        w.set_bits_0_3_opaque(Bits::constant::<0x3>());
+        w.set_bits_0_3_opaque(U32::constant::<0x3>());
     });
     // SOURCE: ROM_REV0_PHY_AGC, S31_ESP_PACS_SVD.
     agc.wifi_bb_brx.modify_rx_11b_mode_control(|w| {
-        w.set_bits_12_15_opaque(Bits::constant::<0x9>());
+        w.set_bits_12_15_opaque(U32::constant::<0x9>());
     });
     // SOURCE: ROM_REV0_PHY_AGC, S31_ESP_PACS_SVD.
     agc.wifi_bb.modify_rx_11b_window_control(|w| {
-        w.set_bits_0_8_opaque(Bits::constant::<0x1c8>());
+        w.set_bits_0_8_opaque(U32::constant::<0x1c8>());
     });
 }
 
@@ -319,26 +319,26 @@ pub fn enable_rx_11b_optimization<P: PhyPlacement>(agc: &mut AgcRegisters<P>) {
 pub fn disable_rx_11b_optimization<P: PhyPlacement>(agc: &mut AgcRegisters<P>) {
     // SOURCE: ROM_REV0_PHY_AGC, S31_ESP_PACS_SVD.
     agc.wifi_bb.modify_rx_11b_path_control_0(|w| {
-        w.set_bits_16_21_opaque(Bits::constant::<0x3e>());
+        w.set_bits_16_21_opaque(U32::constant::<0x3e>());
     });
     // SOURCE: ROM_REV0_PHY_AGC, S31_ESP_PACS_SVD.
     agc.wifi_bb.modify_rx_11b_path_control_0(|w| {
-        w.set_bits_8_13_opaque(Bits::constant::<0x18>());
+        w.set_bits_8_13_opaque(U32::constant::<0x18>());
     });
     // SOURCE: ROM_REV0_PHY_AGC, S31_ESP_PACS_SVD.
     agc.wifi_bb.modify_rx_11b_path_control_1(|w| {
-        w.set_bits_10_15_opaque(Bits::constant::<0x18>());
+        w.set_bits_10_15_opaque(U32::constant::<0x18>());
     });
     // SOURCE: ROM_REV0_PHY_AGC, S31_ESP_PACS_SVD.
     agc.wifi_bb.modify_rx_11b_path_control_1(|w| {
-        w.set_bits_0_3_opaque(Bits::constant::<0x4>());
+        w.set_bits_0_3_opaque(U32::constant::<0x4>());
     });
     // SOURCE: ROM_REV0_PHY_AGC, S31_ESP_PACS_SVD.
     agc.wifi_bb_brx.modify_rx_11b_mode_control(|w| {
-        w.set_bits_12_15_opaque(Bits::constant::<0x6>());
+        w.set_bits_12_15_opaque(U32::constant::<0x6>());
     });
     // SOURCE: ROM_REV0_PHY_AGC, S31_ESP_PACS_SVD.
     agc.wifi_bb.modify_rx_11b_window_control(|w| {
-        w.set_bits_0_8_opaque(Bits::constant::<0x1c8>());
+        w.set_bits_0_8_opaque(U32::constant::<0x1c8>());
     });
 }

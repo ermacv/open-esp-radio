@@ -95,7 +95,7 @@ fn only_the_irreducible_policy_items_render() {
         "pub fn mask_and_clear_events(&mut self)",
         "pub fn sample_radio_events(&self)",
         "pub fn acknowledge_radio_events(",
-        "pub fn publish_low(&mut self, low: crate::Bits<24>)",
+        "pub fn publish_low(&mut self, low: oer_portable_bounded::bits::U32<24>)",
     ] {
         assert!(rust.contains(item), "{item}\n{rust}");
     }

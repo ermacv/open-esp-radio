@@ -5,7 +5,6 @@
 //! after a software reset.
 
 use super::{Hart, SecondaryHart};
-use oer_chips_esp32s31_pac::Bits;
 use oer_chips_esp32s31_pac::{
     hp_sys_clkrst::{HpSysClkrstCore, HpSysClkrstUart0},
     hp_system::HpSysCoreStallStatus,
@@ -15,6 +14,7 @@ use oer_chips_esp32s31_pac::{
     ownership::{CoreControlPeripherals, Uart0ClockPeripherals},
     pmu::PmuCpuStall,
 };
+use oer_portable_bounded::bits::U32;
 use oer_portable_mmio::{Fixed, Placement};
 
 #[cfg(test)]
@@ -35,7 +35,7 @@ const STALL: u8 = 0x86;
 const RUN: u8 = 0xff;
 
 /// SOURCE: ESP-IDF 4d80c1b2 `uart_ll.h` (`uart_ll_set_sclk`): XTAL undivided.
-const UART0_XTAL: Bits<2> = Bits::constant::<0>();
+const UART0_XTAL: U32<2> = U32::constant::<0>();
 /// SOURCE: ESP-IDF 4d80c1b2 `hp_sys_clkrst_reg.h:1408-1446`: zero integer and fractional codes.
 const UART0_UNDIVIDED: u8 = 0;
 

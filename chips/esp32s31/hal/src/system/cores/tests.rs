@@ -409,9 +409,9 @@ mod launch {
     use crate::system::cores::launch::{LaunchPermit, retire_with, start_with};
     use crate::system::cores::{SecondaryEntry, SecondaryHart, StartError};
 
-    use oer_chips_esp32s31_pac::Bits;
     use oer_chips_esp32s31_pac::{instances, interrupt_core::InterruptCore1};
     use oer_portable_bounded::Index;
+    use oer_portable_bounded::bits::U32;
 
     const HART: SecondaryHart = Hart::SECONDARIES[0];
     const ENTRY: u32 = 0x2f00_1000;
@@ -452,7 +452,7 @@ mod launch {
             let mut bank = InterruptCore1::host(&mut permit.routes).expect("host bank");
             for &source in connected {
                 bank.modify_route(Index::new(source).expect("a source"), |route| {
-                    route.set_map(Bits::constant::<17>());
+                    route.set_map(U32::constant::<17>());
                 });
             }
             permit

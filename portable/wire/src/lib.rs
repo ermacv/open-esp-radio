@@ -412,173 +412,55 @@ pub mod __private {
 
     pub use oer_portable_bounded::bits::{U8, U16, U32, U64};
 
-    /// The field at `START..END` of `bytes` as a number of its width: the
-    /// octets' walk yields exactly `END - START` bits, so the narrowing is
-    /// lossless and the cut at zero keeps every bit.
-    #[inline(always)]
-    pub const fn u8_from_field<
-        const WIDTH: u32,
-        const START: usize,
-        const END: usize,
-        const LITTLE: bool,
-        const N: usize,
-    >(
-        bytes: &[u8; N],
-    ) -> U8<WIDTH> {
-        const {
-            if !(START < END && END - START == WIDTH as usize) {
-                panic!("invalid wire field geometry or value");
+    /// The field at `START..END` of `bytes` as a number of its width, and
+    /// back: the octets' walk yields exactly `END - START` bits, so the
+    /// narrowing is lossless and the cut at zero keeps every bit; the
+    /// write keeps every other bit.
+    macro_rules! carried {
+        ($from:ident, $to:ident, $number:ident, narrow: [$($narrow:tt)*], widen: [$($widen:tt)*]) => {
+            #[inline(always)]
+            pub const fn $from<
+                const WIDTH: u32,
+                const START: usize,
+                const END: usize,
+                const LITTLE: bool,
+                const N: usize,
+            >(
+                bytes: &[u8; N],
+            ) -> $number<WIDTH> {
+                const {
+                    if !(START < END && END - START == WIDTH as usize) {
+                        panic!("invalid wire field geometry or value");
+                    }
+                }
+                $number::<WIDTH>::field::<0>(get::<START, END, LITTLE, N>(bytes) $($narrow)*)
             }
-        }
-        U8::<WIDTH>::field::<0>(get::<START, END, LITTLE, N>(bytes) as u8)
+
+            #[inline(always)]
+            pub const fn $to<
+                const WIDTH: u32,
+                const START: usize,
+                const END: usize,
+                const LITTLE: bool,
+                const N: usize,
+            >(
+                value: $number<WIDTH>,
+                bytes: &mut [u8; N],
+            ) {
+                const {
+                    if !(START < END && END - START == WIDTH as usize) {
+                        panic!("invalid wire field geometry or value");
+                    }
+                }
+                set::<START, END, LITTLE, N>(bytes, value.get() $($widen)*);
+            }
+        };
     }
 
-    /// `value` into the field at `START..END` of `bytes`, every other bit
-    /// kept.
-    #[inline(always)]
-    pub const fn u8_to_field<
-        const WIDTH: u32,
-        const START: usize,
-        const END: usize,
-        const LITTLE: bool,
-        const N: usize,
-    >(
-        value: U8<WIDTH>,
-        bytes: &mut [u8; N],
-    ) {
-        const {
-            if !(START < END && END - START == WIDTH as usize) {
-                panic!("invalid wire field geometry or value");
-            }
-        }
-        set::<START, END, LITTLE, N>(bytes, value.get() as u64);
-    }
-
-    /// The field at `START..END` of `bytes` as a number of its width: the
-    /// octets' walk yields exactly `END - START` bits, so the narrowing is
-    /// lossless and the cut at zero keeps every bit.
-    #[inline(always)]
-    pub const fn u16_from_field<
-        const WIDTH: u32,
-        const START: usize,
-        const END: usize,
-        const LITTLE: bool,
-        const N: usize,
-    >(
-        bytes: &[u8; N],
-    ) -> U16<WIDTH> {
-        const {
-            if !(START < END && END - START == WIDTH as usize) {
-                panic!("invalid wire field geometry or value");
-            }
-        }
-        U16::<WIDTH>::field::<0>(get::<START, END, LITTLE, N>(bytes) as u16)
-    }
-
-    /// `value` into the field at `START..END` of `bytes`, every other bit
-    /// kept.
-    #[inline(always)]
-    pub const fn u16_to_field<
-        const WIDTH: u32,
-        const START: usize,
-        const END: usize,
-        const LITTLE: bool,
-        const N: usize,
-    >(
-        value: U16<WIDTH>,
-        bytes: &mut [u8; N],
-    ) {
-        const {
-            if !(START < END && END - START == WIDTH as usize) {
-                panic!("invalid wire field geometry or value");
-            }
-        }
-        set::<START, END, LITTLE, N>(bytes, value.get() as u64);
-    }
-
-    /// The field at `START..END` of `bytes` as a number of its width: the
-    /// octets' walk yields exactly `END - START` bits, so the narrowing is
-    /// lossless and the cut at zero keeps every bit.
-    #[inline(always)]
-    pub const fn u32_from_field<
-        const WIDTH: u32,
-        const START: usize,
-        const END: usize,
-        const LITTLE: bool,
-        const N: usize,
-    >(
-        bytes: &[u8; N],
-    ) -> U32<WIDTH> {
-        const {
-            if !(START < END && END - START == WIDTH as usize) {
-                panic!("invalid wire field geometry or value");
-            }
-        }
-        U32::<WIDTH>::field::<0>(get::<START, END, LITTLE, N>(bytes) as u32)
-    }
-
-    /// `value` into the field at `START..END` of `bytes`, every other bit
-    /// kept.
-    #[inline(always)]
-    pub const fn u32_to_field<
-        const WIDTH: u32,
-        const START: usize,
-        const END: usize,
-        const LITTLE: bool,
-        const N: usize,
-    >(
-        value: U32<WIDTH>,
-        bytes: &mut [u8; N],
-    ) {
-        const {
-            if !(START < END && END - START == WIDTH as usize) {
-                panic!("invalid wire field geometry or value");
-            }
-        }
-        set::<START, END, LITTLE, N>(bytes, value.get() as u64);
-    }
-
-    /// The field at `START..END` of `bytes` as a number of its width: the
-    /// octets' walk yields exactly `END - START` bits, so the narrowing is
-    /// lossless and the cut at zero keeps every bit.
-    #[inline(always)]
-    pub const fn u64_from_field<
-        const WIDTH: u32,
-        const START: usize,
-        const END: usize,
-        const LITTLE: bool,
-        const N: usize,
-    >(
-        bytes: &[u8; N],
-    ) -> U64<WIDTH> {
-        const {
-            if !(START < END && END - START == WIDTH as usize) {
-                panic!("invalid wire field geometry or value");
-            }
-        }
-        U64::<WIDTH>::field::<0>(get::<START, END, LITTLE, N>(bytes))
-    }
-
-    /// `value` into the field at `START..END` of `bytes`, every other bit
-    /// kept.
-    #[inline(always)]
-    pub const fn u64_to_field<
-        const WIDTH: u32,
-        const START: usize,
-        const END: usize,
-        const LITTLE: bool,
-        const N: usize,
-    >(
-        value: U64<WIDTH>,
-        bytes: &mut [u8; N],
-    ) {
-        const {
-            if !(START < END && END - START == WIDTH as usize) {
-                panic!("invalid wire field geometry or value");
-            }
-        }
-        set::<START, END, LITTLE, N>(bytes, value.get());
-    }
+    carried!(u8_from_field, u8_to_field, U8, narrow: [as u8], widen: [as u64]);
+    carried!(u16_from_field, u16_to_field, U16, narrow: [as u16], widen: [as u64]);
+    carried!(u32_from_field, u32_to_field, U32, narrow: [as u32], widen: [as u64]);
+    carried!(u64_from_field, u64_to_field, U64, narrow: [], widen: []);
 
     pub const fn fits(value: u64, width: usize) -> bool {
         width >= 64 || value < (1_u64 << width)

@@ -9,8 +9,8 @@ use crate::layouts::{
 };
 use crate::radio::phy::registers::{FrequencyRegisters, PhyPlacement};
 use crate::radio::phy::residue_of_four;
-use oer_chips_esp32s31_pac::Bits;
 use oer_portable_bounded::Index;
+use oer_portable_bounded::bits::U32;
 use {oer_chips_esp32s31_pac::i2c_ana_mst_mem::PhyI2cCommandRam, oer_portable_mmio::Placement};
 
 /// Capture admission and the exact fields changed by ownership and read selection.
@@ -111,17 +111,17 @@ pub enum FrequencyMemoryPayload {
 /// descriptor graph.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyFrequencyI2cNumberAddresses {
-    values: [Bits<5>; 11],
+    values: [U32<5>; 11],
 }
 
 impl PhyFrequencyI2cNumberAddresses {
     /// Bind the complete recovered address sequence to its five-bit hardware
     /// domain.
     pub const fn new(values: [u8; 11]) -> Option<Self> {
-        let mut bits = [Bits::<5>::constant::<0>(); 11];
+        let mut bits = [U32::<5>::constant::<0>(); 11];
         let mut index = 0;
         while index != values.len() {
-            match Bits::new(values[index] as u32) {
+            match U32::new(values[index] as u32) {
                 Ok(value) => bits[index] = value,
                 Err(_) => return None,
             }
@@ -133,55 +133,55 @@ impl PhyFrequencyI2cNumberAddresses {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct ChannelCbwFields {
-    pub(crate) tx_offset: Bits<4>,
-    pub(crate) control_0: Bits<2>,
-    pub(crate) control_1_high: Bits<3>,
-    pub(crate) control_1_low: Bits<2>,
+    pub(crate) tx_offset: U32<4>,
+    pub(crate) control_0: U32<2>,
+    pub(crate) control_1_high: U32<3>,
+    pub(crate) control_1_low: U32<2>,
 }
 
 /// `value` modulo eight, the three-bit field's value.
-const fn residue_of_eight(value: u8) -> Bits<3> {
+const fn residue_of_eight(value: u8) -> U32<3> {
     match value % 8 {
-        0 => Bits::constant::<0>(),
-        1 => Bits::constant::<1>(),
-        2 => Bits::constant::<2>(),
-        3 => Bits::constant::<3>(),
-        4 => Bits::constant::<4>(),
-        5 => Bits::constant::<5>(),
-        6 => Bits::constant::<6>(),
-        _ => Bits::constant::<7>(),
+        0 => U32::constant::<0>(),
+        1 => U32::constant::<1>(),
+        2 => U32::constant::<2>(),
+        3 => U32::constant::<3>(),
+        4 => U32::constant::<4>(),
+        5 => U32::constant::<5>(),
+        6 => U32::constant::<6>(),
+        _ => U32::constant::<7>(),
     }
 }
 
 /// `value` modulo sixteen, the four-bit field's value.
-const fn residue_of_sixteen(value: u8) -> Bits<4> {
+const fn residue_of_sixteen(value: u8) -> U32<4> {
     match value % 16 {
-        0 => Bits::constant::<0>(),
-        1 => Bits::constant::<1>(),
-        2 => Bits::constant::<2>(),
-        3 => Bits::constant::<3>(),
-        4 => Bits::constant::<4>(),
-        5 => Bits::constant::<5>(),
-        6 => Bits::constant::<6>(),
-        7 => Bits::constant::<7>(),
-        8 => Bits::constant::<8>(),
-        9 => Bits::constant::<9>(),
-        10 => Bits::constant::<10>(),
-        11 => Bits::constant::<11>(),
-        12 => Bits::constant::<12>(),
-        13 => Bits::constant::<13>(),
-        14 => Bits::constant::<14>(),
-        _ => Bits::constant::<15>(),
+        0 => U32::constant::<0>(),
+        1 => U32::constant::<1>(),
+        2 => U32::constant::<2>(),
+        3 => U32::constant::<3>(),
+        4 => U32::constant::<4>(),
+        5 => U32::constant::<5>(),
+        6 => U32::constant::<6>(),
+        7 => U32::constant::<7>(),
+        8 => U32::constant::<8>(),
+        9 => U32::constant::<9>(),
+        10 => U32::constant::<10>(),
+        11 => U32::constant::<11>(),
+        12 => U32::constant::<12>(),
+        13 => U32::constant::<13>(),
+        14 => U32::constant::<14>(),
+        _ => U32::constant::<15>(),
     }
 }
 
-pub(crate) const fn bss_tx_offset(cbw: u8) -> Bits<4> {
+pub(crate) const fn bss_tx_offset(cbw: u8) -> U32<4> {
     if cbw == 2 {
-        Bits::constant::<2>()
+        U32::constant::<2>()
     } else if cbw == 3 {
-        Bits::constant::<1>()
+        U32::constant::<1>()
     } else {
-        Bits::constant::<0>()
+        U32::constant::<0>()
     }
 }
 
@@ -205,14 +205,14 @@ pub(crate) fn channel_cbw_fields(cbw: u32) -> ChannelCbwFields {
             tx_offset: residue_of_sixteen(normalized),
             control_0: residue_of_four(u16::from(normalized)),
             control_1_high: if low != 0 {
-                Bits::constant::<1>()
+                U32::constant::<1>()
             } else {
-                Bits::constant::<0>()
+                U32::constant::<0>()
             },
             control_1_low: if low >= 2 {
-                Bits::constant::<1>()
+                U32::constant::<1>()
             } else {
-                Bits::constant::<0>()
+                U32::constant::<0>()
             },
         }
     }
@@ -240,7 +240,7 @@ pub(crate) fn nrx_frequency_quotient(shift: u32, frequency: u32) -> u32 {
 /// One address of frequency memory: eleven bits, of which the low ten and
 /// the top one go to separate fields.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct FrequencyMemoryAddress(Bits<11>);
+pub struct FrequencyMemoryAddress(U32<11>);
 
 impl FrequencyMemoryAddress {
     /// The last address of the domain.
@@ -248,7 +248,7 @@ impl FrequencyMemoryAddress {
 
     /// The address `value`, when the memory has it.
     pub const fn new(value: u16) -> Option<Self> {
-        match Bits::new(value as u32) {
+        match U32::new(value as u32) {
             Ok(address) => Some(Self(address)),
             Err(_) => None,
         }
@@ -259,7 +259,7 @@ impl FrequencyMemoryAddress {
     /// largest value, checked where it is monomorphized, so no run-time
     /// value can leave the memory.
     pub const fn scaled<const STRIDE: u32, const BIAS: u32>(index: u8) -> Self {
-        Self(Bits::affine::<STRIDE, BIAS, 256>(
+        Self(U32::affine::<STRIDE, BIAS, 256>(
             oer_portable_bounded::Index::from_byte(index),
         ))
     }
@@ -271,7 +271,7 @@ impl FrequencyMemoryAddress {
 
     /// The address's low ten bits and its top bit, the register's two
     /// fields.
-    const fn fields(self) -> (Bits<10>, bool) {
+    const fn fields(self) -> (U32<10>, bool) {
         let (low, high) = self.0.split::<10, 1>();
         (low, high.get() != 0)
     }
@@ -280,12 +280,12 @@ impl FrequencyMemoryAddress {
 /// The read mode of `phy_read_rf_freq_mem`.
 ///
 /// SOURCE: ROM_REV0_PHY_FREQUENCY_CHANNEL.
-pub(crate) const RF_MEMORY_READ_MODE: Bits<2> = Bits::constant::<2>();
+pub(crate) const RF_MEMORY_READ_MODE: U32<2> = U32::constant::<2>();
 
 /// The read mode the P-FREQ diagnostic sheet held for its reads.
 ///
 /// SOURCE: HW19_S31_FREQUENCY_SELECTION_20261027.
-const DIAGNOSTIC_MEMORY_READ_MODE: Bits<2> = Bits::constant::<0>();
+const DIAGNOSTIC_MEMORY_READ_MODE: U32<2> = U32::constant::<0>();
 
 /// Select the recovered two-bit baseband mode.
 pub fn set_baseband_mode<P: PhyPlacement>(
@@ -450,7 +450,7 @@ pub fn configure_i2c_number_addresses<P: PhyPlacement>(
     addresses: PhyFrequencyI2cNumberAddresses,
 ) {
     let [a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10] = addresses.values;
-    let zero = Bits::<5>::constant::<0>();
+    let zero = U32::<5>::constant::<0>();
     frequency.fe.modify_i2c_number_control(|w| {
         w.set_bits_8_12_opaque(a0).set_bits_13_17_opaque(a1);
     });
@@ -467,7 +467,7 @@ pub fn configure_i2c_number_addresses<P: PhyPlacement>(
 fn write_i2c_number_word<P: PhyPlacement>(
     frequency: &mut FrequencyRegisters<P>,
     index: Index<3>,
-    [f0, f1, f2, f3, f4, f5]: [Bits<5>; 6],
+    [f0, f1, f2, f3, f4, f5]: [U32<5>; 6],
 ) {
     frequency.fe.write_i2c_number_word(index, |w| {
         w.set_bits_0_4_opaque(f0)
@@ -476,7 +476,7 @@ fn write_i2c_number_word<P: PhyPlacement>(
             .set_bits_15_19_opaque(f3)
             .set_bits_20_24_opaque(f4)
             .set_bits_25_29_opaque(f5)
-            .set_bits_30_31_opaque(Bits::constant::<0>());
+            .set_bits_30_31_opaque(U32::constant::<0>());
     });
 }
 
@@ -541,11 +541,11 @@ pub fn initialize_nrx_baseband<P: PhyPlacement>(frequency: &mut FrequencyRegiste
     // with this bounded initialization image.
     // SOURCE: ROM_REV0_PHY_FREQUENCY_CHANNEL, S31_ESP_PACS_SVD.
     frequency.wifi_bb.modify_nrx_frequency_control(|w| {
-        w.set_bits_0_23_opaque(Bits::constant::<0x433af>());
+        w.set_bits_0_23_opaque(U32::constant::<0x433af>());
     });
     // SOURCE: ROM_REV0_PHY_FREQUENCY_CHANNEL, S31_ESP_PACS_SVD.
     frequency.wifi_bb.modify_nrx_frequency_control(|w| {
-        w.set_frequency_numerator_shift(Bits::constant::<0x17>());
+        w.set_frequency_numerator_shift(U32::constant::<0x17>());
     });
 }
 
@@ -559,10 +559,10 @@ pub fn configure_bss_cbw_prefix<P: PhyPlacement>(frequency: &mut FrequencyRegist
 
 /// Publish the three FBW suffix edges of complete `phy_bb_bss_cbw40`.
 pub fn configure_bss_cbw_suffix<P: PhyPlacement>(frequency: &mut FrequencyRegisters<P>, cbw: u8) {
-    let selection: Bits<2> = if cbw == 0 {
-        Bits::constant::<0>()
+    let selection: U32<2> = if cbw == 0 {
+        U32::constant::<0>()
     } else {
-        Bits::constant::<1>()
+        U32::constant::<1>()
     };
     // SOURCE: ROM_REV0_PHY_FREQUENCY_CHANNEL, S31_ESP_PACS_SVD.
     frequency.fe.modify_fbw_bt_filter_control(|w| {
@@ -626,7 +626,7 @@ pub fn configure_bt_filter<P: PhyPlacement>(frequency: &mut FrequencyRegisters<P
     });
     // SOURCE: ROM_REV0_PHY_FREQUENCY_CHANNEL, S31_ESP_PACS_SVD.
     frequency.fe.modify_fbw_bt_filter_control(|w| {
-        w.set_bits_23_24_opaque(Bits::constant::<0x0>());
+        w.set_bits_23_24_opaque(U32::constant::<0x0>());
     });
 }
 

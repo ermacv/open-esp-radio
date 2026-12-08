@@ -10,8 +10,8 @@ fn report_profile_matches_all_three_complete_trc_policy_outputs() {
             crate::types::MacHeBeamformingReportErsu::Disabled
         ),
         Ok(MacHeBeamformingReportProfile {
-            signal_mode: Bits::constant::<1>(),
-            normalized_rate: Bits::constant::<0>(),
+            signal_mode: U32::constant::<1>(),
+            normalized_rate: U32::constant::<0>(),
             dcm: crate::types::MacHeBeamformingReportDcm::Disabled,
             extended_range_single_user: crate::types::MacHeBeamformingReportErsu::Disabled,
         })
@@ -24,8 +24,8 @@ fn report_profile_matches_all_three_complete_trc_policy_outputs() {
             crate::types::MacHeBeamformingReportErsu::Enabled
         ),
         Ok(MacHeBeamformingReportProfile {
-            signal_mode: Bits::constant::<2>(),
-            normalized_rate: Bits::constant::<0>(),
+            signal_mode: U32::constant::<2>(),
+            normalized_rate: U32::constant::<0>(),
             dcm: crate::types::MacHeBeamformingReportDcm::Enabled,
             extended_range_single_user: crate::types::MacHeBeamformingReportErsu::Enabled,
         })
@@ -38,8 +38,8 @@ fn report_profile_matches_all_three_complete_trc_policy_outputs() {
             crate::types::MacHeBeamformingReportErsu::Disabled
         ),
         Ok(MacHeBeamformingReportProfile {
-            signal_mode: Bits::constant::<0>(),
-            normalized_rate: Bits::constant::<0x0b>(),
+            signal_mode: U32::constant::<0>(),
+            normalized_rate: U32::constant::<0x0b>(),
             dcm: crate::types::MacHeBeamformingReportDcm::Disabled,
             extended_range_single_user: crate::types::MacHeBeamformingReportErsu::Disabled,
         })

@@ -117,7 +117,7 @@ fn shapes_behaviour() {
     {
         let counter = counter::Counter::host(&mut memory).expect("memory holds the block");
         let shared = &counter;
-        shared.trigger_update_update(crate::Bits::new(9).expect("4 bits"));
+        shared.trigger_update_update(oer_portable_bounded::bits::U32::new(9).expect("4 bits"));
         shared.store_latch1(5);
     }
     println!("counter {} {}", hex(memory[1]), hex(memory[4]));

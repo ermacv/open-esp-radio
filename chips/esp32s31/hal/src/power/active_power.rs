@@ -27,8 +27,9 @@
 
 use core::marker::PhantomData;
 
-use oer_chips_esp32s31_pac::{Bits, instances, pmu::PmuActiveCkPower};
+use oer_chips_esp32s31_pac::{instances, pmu::PmuActiveCkPower};
 use oer_chips_family_boot::{Access, clock::ActivePllPower};
+use oer_portable_bounded::bits::U32;
 use oer_portable_mmio::{Fixed, Placement};
 
 #[cfg(test)]
@@ -140,7 +141,7 @@ impl<P: Placement> ActivePower<Radio, P> {
     pub(crate) fn enable_frontend_baseband_power(&mut self) {
         self.part.modify_hp_active_hp_ck_power(|w| {
             // SOURCE: BLOB_ROM_S31_PMU_ACTIVE_CK_LOW4; observed configuration image.
-            w.set_bits_0_3_opaque(Bits::constant::<0xf>());
+            w.set_bits_0_3_opaque(U32::constant::<0xf>());
             w.set_hp_active_xpd_bb_i2c(true);
         });
     }

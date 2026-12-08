@@ -1,13 +1,13 @@
 //! The PSRAM owner: the cache's controller (`PSRAM_MSPI0`), the command port
 //! (`PSRAM_MSPI1`), the PSRAM pads and the PSRAM MMU.
 
-use oer_chips_esp32s31_pac::Bits;
 use oer_chips_family_boot::{
     Access, Busy,
     mmu::{MmuEntry, MmuRegisters, MmuTarget},
     psram::{PsramCommand, PsramCommandRegisters, PsramControllerRegisters},
 };
 use oer_portable_bounded::Index;
+use oer_portable_bounded::bits::U32;
 use oer_portable_mmio::{Fixed, Placement};
 
 use oer_chips_esp32s31_pac::{
@@ -77,15 +77,15 @@ impl<P: Placement, Q: Placement, R: Placement> oer_chips_family_boot::psram::Psr
 /// SOURCE: ESP-IDF 4d80c1b2
 /// `components/esp_psram/device/esp_psram_impl_ap_oct.c:430`
 /// (`mspi_timing_ll_pin_drv_set(2)`).
-const PAD_DRIVE: Bits<3> = Bits::constant::<2>();
+const PAD_DRIVE: U32<3> = U32::constant::<2>();
 
 /// The cache's 32-bit address phase, as its length − 1.
 /// SOURCE: ESP-IDF 4d80c1b2 `psram_ctrlr_ll.h:70-362`.
-const ADDRESS_BITLEN: Bits<6> = Bits::constant::<31>();
+const ADDRESS_BITLEN: U32<6> = U32::constant::<31>();
 /// The cache's 16-bit synchronous read and write commands, the lengths as
 /// length − 1.
 /// SOURCE: ESP-IDF 4d80c1b2 `psram_ctrlr_ll.h:70-362`.
-const COMMAND_BITLEN: Bits<4> = Bits::constant::<15>();
+const COMMAND_BITLEN: U32<4> = U32::constant::<15>();
 
 /// The controllers' bus clock, DLL, pads, chip select and the cache's octal
 /// DDR access.
@@ -182,9 +182,9 @@ impl<P: Placement, Q: Placement, R: Placement> PsramControllerRegisters
             w.set_cs_setup(true)
                 .set_cs_hold(true)
                 .set_split_trans_en(true)
-                .set_cs_setup_time(Bits::constant::<{ 4 - 1 }>())
-                .set_cs_hold_time(Bits::constant::<{ 4 - 1 }>())
-                .set_cs_hold_delay(Bits::constant::<{ 3 - 1 }>());
+                .set_cs_setup_time(U32::constant::<{ 4 - 1 }>())
+                .set_cs_hold_time(U32::constant::<{ 4 - 1 }>())
+                .set_cs_hold_delay(U32::constant::<{ 3 - 1 }>());
         });
     }
 
@@ -203,8 +203,8 @@ impl<P: Placement, Q: Placement, R: Placement> PsramControllerRegisters
                 .set_usr_wr_sram_dummy(true)
                 .set_usr_rd_sram_dummy(true)
                 .set_cache_sram_usr_rcmd(true)
-                .set_sram_rdummy_cyclelen(Bits::constant::<{ 34 - 1 }>())
-                .set_sram_wdummy_cyclelen(Bits::constant::<{ 16 - 1 }>())
+                .set_sram_rdummy_cyclelen(U32::constant::<{ 34 - 1 }>())
+                .set_sram_wdummy_cyclelen(U32::constant::<{ 16 - 1 }>())
                 .set_sram_addr_bitlen(ADDRESS_BITLEN)
                 .set_cache_sram_usr_wcmd(true)
                 .set_sram_oct(true);
@@ -311,20 +311,20 @@ impl<P: Placement, Q: Placement, R: Placement> PsramCommandRegisters for PsramRe
                 0x4040,
                 address,
                 None,
-                Some(Bits::constant::<{ 16 - 1 }>()),
-                Some(Bits::constant::<{ 16 - 1 }>()),
+                Some(U32::constant::<{ 16 - 1 }>()),
+                Some(U32::constant::<{ 16 - 1 }>()),
             ),
             PsramCommand::RegisterWrite { address } => (
                 0xc0c0,
                 address,
-                Some(Bits::constant::<{ 16 - 1 }>()),
+                Some(U32::constant::<{ 16 - 1 }>()),
                 None,
                 None,
             ),
         };
         let spi = &mut self.memspi3;
         spi.modify_user2(|w| {
-            w.set_usr_command_bitlen(Bits::constant::<{ 16 - 1 }>())
+            w.set_usr_command_bitlen(U32::constant::<{ 16 - 1 }>())
                 .set_usr_command_value(opcode);
         });
         spi.modify_user(|w| {
@@ -335,8 +335,8 @@ impl<P: Placement, Q: Placement, R: Placement> PsramCommandRegisters for PsramRe
                 .set_usr_dummy(dummy.is_some());
         });
         spi.modify_user1(|w| {
-            w.set_usr_addr_bitlen(Bits::constant::<{ 32 - 1 }>())
-                .set_usr_dummy_cyclelen(dummy.unwrap_or(Bits::constant::<0>()));
+            w.set_usr_addr_bitlen(U32::constant::<{ 32 - 1 }>())
+                .set_usr_dummy_cyclelen(dummy.unwrap_or(U32::constant::<0>()));
         });
         spi.modify_addr(|w| {
             w.set_usr_addr_value(address);
@@ -345,10 +345,10 @@ impl<P: Placement, Q: Placement, R: Placement> PsramCommandRegisters for PsramRe
             w.set_cache_usr_addr_4byte(true);
         });
         spi.modify_mosi_dlen(|w| {
-            w.set_usr_mosi_dbitlen(output.unwrap_or(Bits::constant::<0>()));
+            w.set_usr_mosi_dbitlen(output.unwrap_or(U32::constant::<0>()));
         });
         spi.modify_miso_dlen(|w| {
-            w.set_usr_miso_dbitlen(input.unwrap_or(Bits::constant::<0>()));
+            w.set_usr_miso_dbitlen(input.unwrap_or(U32::constant::<0>()));
         });
     }
 
@@ -399,14 +399,14 @@ impl<P: Placement, Q: Placement, R: Placement> MmuRegisters for PsramRegisters<P
 
     fn write_entry(&mut self, _: Access<'_>, index: u16, entry: MmuEntry) {
         let page = match entry.target {
-            MmuTarget::Psram => Bits::new(entry.page).ok(),
+            MmuTarget::Psram => U32::new(entry.page).ok(),
             MmuTarget::Flash => None,
         };
         self.memspi2.modify_mmu_item_index(|w| {
             w.set_mmu_item_index(u32::from(index));
         });
         self.memspi2.modify_mmu_item_content(|w| {
-            w.set_paddr(page.unwrap_or(Bits::constant::<0>()))
+            w.set_paddr(page.unwrap_or(U32::constant::<0>()))
                 .set_access_psram(true)
                 .set_valid(page.is_some())
                 .set_sensitive(false);

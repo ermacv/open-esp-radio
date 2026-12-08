@@ -32,8 +32,8 @@ fn config<P: RadioPlacement>(
     parts: &RadioPhyParts<P>,
 ) -> (
     oer_chips_esp32s31_pac::modem_syscon::wifi_bb_cfg::BssCbw40Digital,
-    oer_chips_esp32s31_pac::Bits<3>,
-    oer_chips_esp32s31_pac::Bits<6>,
+    oer_portable_bounded::bits::U32<3>,
+    oer_portable_bounded::bits::U32<6>,
 ) {
     let baseband = parts.modem_syscon_radio.read_wifi_bb_cfg();
     (

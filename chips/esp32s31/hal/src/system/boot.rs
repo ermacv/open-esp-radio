@@ -36,8 +36,8 @@ pub use psram::PsramRegisters;
 pub use soc::Soc;
 
 use crate::peripherals::analog_bus;
-pub use oer_chips_esp32s31_pac::Bits;
 use oer_chips_esp32s31_pac::{lp_ana::LpAnaBrownout, ownership::AnalogBusPeripherals};
+use oer_portable_bounded::bits::U32;
 use oer_portable_time::Duration;
 
 #[cfg(test)]
@@ -126,7 +126,7 @@ pub const CPLL_HZ: u32 = 320_000_000;
 /// (`clk_ll_cpll_set_freq_mhz`: feedback 8, reference 1).
 pub const CPLL_320: CpllDividers = CpllDividers {
     feedback: 8,
-    reference: Bits::constant::<1>(),
+    reference: U32::constant::<1>(),
 };
 
 /// An image's CPU clock profile.
@@ -362,9 +362,9 @@ pub const fn flash_geometry(capacity: u32) -> FlashGeometry {
 const fn candidate<const DIN_MODE: u32, const DIN_NUM: u32, const EXTRA_DUMMY: u32>()
 -> FlashTimingCandidate {
     FlashTimingCandidate {
-        din_mode: Bits::constant::<DIN_MODE>(),
-        din_num: Bits::constant::<DIN_NUM>(),
-        extra_dummy: Bits::constant::<EXTRA_DUMMY>(),
+        din_mode: U32::constant::<DIN_MODE>(),
+        din_num: U32::constant::<DIN_NUM>(),
+        extra_dummy: U32::constant::<EXTRA_DUMMY>(),
     }
 }
 
@@ -430,8 +430,8 @@ pub const fn psram_supply_level(millivolts: u32) -> PsramSupplyLevel {
         code += 1;
     }
     PsramSupplyLevel {
-        dref: Bits::affine::<1, 0, 16>(level.0),
-        mul: Bits::affine::<1, 0, 8>(level.1),
+        dref: U32::affine::<1, 0, 16>(level.0),
+        mul: U32::affine::<1, 0, 8>(level.1),
     }
 }
 

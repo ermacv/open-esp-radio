@@ -4,12 +4,12 @@
 //! queue-vector arrays; every leaf here takes the logical queue.
 
 use crate::types::MacTxQueueIndex;
-use oer_chips_esp32s31_pac::Bits;
 use oer_chips_esp32s31_pac::wifi_mac::{
     AcknowledgeMacTxCompletionConsumed, WifiMacTxCommon, WifiMacTxQueueControl,
     WifiMacTxQueueVector,
 };
 use oer_portable_bounded::Index;
+use oer_portable_bounded::bits::U32;
 use oer_portable_mmio::Placement;
 
 use super::MacTxProtection;
@@ -84,7 +84,7 @@ pub(crate) fn disable_he_rts_threshold<P: Placement>(vector: &mut WifiMacTxQueue
 #[inline(always)]
 pub(crate) fn set_cca_force<P: Placement>(
     registers: &mut WifiMacTxCommon<P>,
-    value: Bits<{ oer_chips_esp32s31_pac::wifi_mac::cca_control::FORCE_WIDTH }>,
+    value: U32<{ oer_chips_esp32s31_pac::wifi_mac::cca_control::FORCE_WIDTH }>,
 ) -> u32 {
     registers.modify_cca_control(|writer| {
         writer.set_force(value);
@@ -253,8 +253,8 @@ pub(crate) fn publish_queue<P: Placement>(
 pub(crate) fn configure_edca<P: Placement>(
     registers: &mut WifiMacTxQueueControl<P>,
     queue: MacTxQueueIndex,
-    aifsn: Bits<{ oer_chips_esp32s31_pac::wifi_mac::config::AIFSN_WIDTH }>,
-    contention_window: Bits<{ oer_chips_esp32s31_pac::wifi_mac::config::CONTENTION_WINDOW_WIDTH }>,
+    aifsn: U32<{ oer_chips_esp32s31_pac::wifi_mac::config::AIFSN_WIDTH }>,
+    contention_window: U32<{ oer_chips_esp32s31_pac::wifi_mac::config::CONTENTION_WINDOW_WIDTH }>,
     interface: MacInterface,
 ) {
     let bank = bank(queue);

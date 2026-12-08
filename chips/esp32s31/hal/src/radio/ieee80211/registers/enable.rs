@@ -1,9 +1,9 @@
 //! Register-local cold MAC preparation and runtime start.
 
-use oer_chips_esp32s31_pac::Bits;
 use oer_chips_esp32s31_pac::wifi_mac::{
     control::PowerSaveTxBlock, core_enable_control::Bits4_7Opaque,
 };
+use oer_portable_bounded::bits::U32;
 
 use super::{MacPlacement, WifiRadioRegisters};
 
@@ -31,11 +31,11 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
     /// keep their value.
     fn open_mac_control_cold(&mut self) {
         self.mac.wifi_mac_control.modify_control(|w| {
-            w.set_bits_0_11_opaque(Bits::constant::<0>())
+            w.set_bits_0_11_opaque(U32::constant::<0>())
                 .set_no_retention_stop_request(false)
                 .set_tx_block_stop_request_low(false)
                 .set_power_save_tx_block(PowerSaveTxBlock::Run)
-                .set_tx_block_stop_request_high(Bits::constant::<0>())
+                .set_tx_block_stop_request_high(U32::constant::<0>())
                 .set_bits_24_31_opaque(0);
         });
     }

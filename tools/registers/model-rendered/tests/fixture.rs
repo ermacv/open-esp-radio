@@ -88,7 +88,7 @@ fn behaviour() {
         });
         println!("ch1 cnt {:x}", task.read_ch1_cnt().n());
         task.store_vendor_word();
-        task.publish_low(crate::Bits::new(0x00ab_cdef).expect("24 bits"));
+        task.publish_low(oer_portable_bounded::bits::U32::new(0x00ab_cdef).expect("24 bits"));
         println!("mixed on={}", task.read_mixed().on());
         println!("observed version {}", irq.read_config().version());
         let events = irq.sample_radio_events();

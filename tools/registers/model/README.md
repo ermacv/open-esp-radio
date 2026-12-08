@@ -1028,7 +1028,7 @@ the only others are the generated controls of the root's links (below).
 Names are the model's in snake case (`r#` before a keyword). A repeated
 register takes `index: oer_portable_bounded::Index<COUNT>` first. A field value is
 `bool` for one bit, the native integer for 8, 16 and 32 bits,
-the PAC's `Bits<WIDTH>` otherwise. A field limited to its `values` by
+`oer_portable_bounded::bits::U32<WIDTH>` otherwise. A field limited to its `values` by
 `write-values-only`, or one whose `values` cover its width, takes its enum
 unless a narrower `write-range` bounds it: then it takes a bounded
 `<Field>Range`. A field whose `values` cover its width reads as its enum:

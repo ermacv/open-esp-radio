@@ -104,18 +104,6 @@ macro_rules! number {
                 };
                 (word & !Self::MAX.wrapping_shl(START)) | self.0.wrapping_shl(START)
             }
-
-            /// The value as its low `LOW` bits and its high `HIGH` bits, the
-            /// two fields one number is written to: `LOW + HIGH` is the
-            /// width, checked where it is monomorphized, so no bit is lost.
-            pub const fn split<const LOW: u32, const HIGH: u32>(self) -> ($name<LOW>, $name<HIGH>) {
-                const {
-                    if LOW == 0 || HIGH == 0 || LOW as u64 + HIGH as u64 != WIDTH as u64 {
-                        panic!("the two parts are the whole value");
-                    }
-                };
-                ($name::<LOW>::field::<0>(self.0), $name::<HIGH>::field::<LOW>(self.0))
-            }
         }
 
         impl<const WIDTH: u32> From<$name<WIDTH>> for $raw {
@@ -160,6 +148,21 @@ impl<const WIDTH: u32> U64<WIDTH> {
 }
 
 impl<const WIDTH: u32> U32<WIDTH> {
+    /// The value as its low `LOW` bits and its high `HIGH` bits, the
+    /// two fields one number is written to: `LOW + HIGH` is the
+    /// width, checked where it is monomorphized, so no bit is lost.
+    pub const fn split<const LOW: u32, const HIGH: u32>(self) -> (U32<LOW>, U32<HIGH>) {
+        const {
+            if LOW == 0 || HIGH == 0 || LOW as u64 + HIGH as u64 != WIDTH as u64 {
+                panic!("the two parts are the whole value");
+            }
+        };
+        (
+            U32::<LOW>::field::<0>(self.0),
+            U32::<HIGH>::field::<LOW>(self.0),
+        )
+    }
+
     /// `SCALE · index + BIAS`: a constant times a bounded number plus a
     /// constant, whose largest value the width holds, checked where it is
     /// monomorphized. A width too narrow refuses to build.
@@ -266,7 +269,38 @@ impl<const COUNT: usize, const WIDTH: u32> From<crate::Index<COUNT>> for U32<WID
 /// let _ = oer_portable_bounded::bits::U8::<4>::ZERO.place::<5>(0);
 /// ```
 /// ```compile_fail
-/// let _ = oer_portable_bounded::bits::U8::<5>::ZERO.split::<2, 2>();
+/// let _ = oer_portable_bounded::bits::U32::<5>::ZERO.split::<2, 2>();
+/// ```
+///
+/// A conversion that loses nothing refuses to build where the number does
+/// not hold every value: a byte into four bits, a halfword into twelve, an
+/// index of five into two bits, a scaled index past the width and two
+/// bytes into twelve bits.
+///
+/// ```compile_fail,E0080
+/// let field: oer_portable_bounded::bits::U32<4> = oer_portable_bounded::bits::U32::from(0xff_u8);
+/// # let _ = field;
+/// ```
+/// ```compile_fail,E0080
+/// let field: oer_portable_bounded::bits::U32<12> = oer_portable_bounded::bits::U32::from(0xffff_u16);
+/// # let _ = field;
+/// ```
+/// ```compile_fail,E0080
+/// use oer_portable_bounded::Index;
+/// let field: oer_portable_bounded::bits::U32<2> =
+///     oer_portable_bounded::bits::U32::from(Index::<5>::constant::<4>());
+/// # let _ = field;
+/// ```
+/// ```compile_fail,E0080
+/// use oer_portable_bounded::Index;
+/// let field: oer_portable_bounded::bits::U32<4> =
+///     oer_portable_bounded::bits::U32::affine::<3, 1, 8>(Index::constant::<7>());
+/// # let _ = field;
+/// ```
+/// ```compile_fail,E0080
+/// let field: oer_portable_bounded::bits::U32<12> =
+///     oer_portable_bounded::bits::U32::from_le_bytes([1, 2]);
+/// # let _ = field;
 /// ```
 #[cfg(doctest)]
 pub struct InvalidNumbers;

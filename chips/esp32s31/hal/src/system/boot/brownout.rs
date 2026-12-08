@@ -22,7 +22,6 @@
 
 use crate::peripherals::analog_bus::{self, Fault, Master, Request, routed_field};
 use crate::wait::Wait;
-use oer_chips_esp32s31_pac::Bits;
 use oer_chips_esp32s31_pac::{analog_i2c, instances, lp_ana::LpAnaBrownout};
 use oer_chips_family_boot::{
     Access,
@@ -30,6 +29,7 @@ use oer_chips_family_boot::{
     wait::{BoundedWait, WaitFailure},
 };
 use oer_chips_family_registers_analog_i2c::{AnalogField, FieldValue};
+use oer_portable_bounded::bits::U32;
 use oer_portable_clock::Clock;
 use oer_portable_mmio::{Fixed, Placement};
 
@@ -84,7 +84,7 @@ impl BrownoutRegisters {
 }
 
 impl<P: Placement> Registers for BrownoutRegisters<P> {
-    type Wait = Bits<10>;
+    type Wait = U32<10>;
     fn configure_mode0(&mut self, _: Access<'_>, settings: Settings<Self::Wait>) {
         // brownout_ll_ana_reset_enable(false): take mode 1 into software
         // control, then disarm its reset.

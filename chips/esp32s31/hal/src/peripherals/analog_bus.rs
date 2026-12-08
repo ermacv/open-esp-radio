@@ -17,13 +17,13 @@
 /// A byte the normal profile routes: its route and its index.
 pub use oer_chips_esp32s31_pac::analog_i2c::Request;
 use oer_chips_esp32s31_pac::{
-    Bits,
     analog_i2c::{Address, Field, Host, Profile, Route},
     i2c_ana_mst::{I2cAnaMst, dictionaries::ReadWrite},
     i2c_ana_mst_mem::{PhyI2cCommandRam, command_memory},
 };
 use oer_chips_family_registers_analog_i2c::{AnalogField, FieldValue};
 use oer_portable_bounded::Index;
+use oer_portable_bounded::bits::U32;
 use oer_portable_mmio::Placement;
 
 use crate::wait::Wait;
@@ -242,9 +242,9 @@ pub(crate) fn configure_host_map<P: Placement>(master: &mut I2cAnaMst<P>) {
             .set_bias_mst0_select(false)
             .set_bbpll_mst0_select(true)
             .set_ulp_bod_mst0_select(false)
-            .set_bits_11_12_opaque(Bits::constant::<3>())
+            .set_bits_11_12_opaque(U32::constant::<3>())
             .set_saradc_mst0_select(true)
-            .set_bits_14_16_opaque(Bits::constant::<7>())
+            .set_bits_14_16_opaque(U32::constant::<7>())
             .set_dig_reg_mst0_select(true);
     });
 }
@@ -260,9 +260,9 @@ pub(crate) fn select_parallel_host_map<P: Placement>(master: &mut I2cAnaMst<P>) 
             .set_bias_mst0_select(false)
             .set_bbpll_mst0_select(false)
             .set_ulp_bod_mst0_select(false)
-            .set_bits_11_12_opaque(Bits::constant::<0>())
+            .set_bits_11_12_opaque(U32::constant::<0>())
             .set_saradc_mst0_select(false)
-            .set_bits_14_16_opaque(Bits::constant::<0>())
+            .set_bits_14_16_opaque(U32::constant::<0>())
             .set_dig_reg_mst0_select(false);
     });
 }
@@ -272,7 +272,7 @@ pub(crate) fn publish_read_mask<P: Placement>(master: &mut I2cAnaMst<P>, block: 
     // SOURCE: ROM_REV0_PHY_I2C, BLOB_LIBPHY_PHY_I2C. The field is the
     // complemented selection with `0xff` above it; the published word's top
     // byte is its fixed `0xff`.
-    master.publish_phy_i2c_read_mask(Bits::from_le_bytes(block.read_mask_octets()));
+    master.publish_phy_i2c_read_mask(U32::from_le_bytes(block.read_mask_octets()));
 }
 
 /// Publish one complete host command in the reviewed vendor order.
@@ -318,27 +318,27 @@ pub(crate) fn pulse_master_reset<P: Placement>(master: &mut I2cAnaMst<P>, host: 
 pub(crate) fn configure_clock_selection<P: Placement>(master: &mut I2cAnaMst<P>) {
     // SOURCE: ROM_REV0_PHY_I2C, S31_ESP_PACS_SVD.
     master.modify_i2c0_ctrl1(|w| {
-        w.set_i2c0_sda_side_guard(Bits::constant::<0x2>());
+        w.set_i2c0_sda_side_guard(U32::constant::<0x2>());
     });
     // SOURCE: ROM_REV0_PHY_I2C, S31_ESP_PACS_SVD.
     master.modify_i2c0_ctrl1(|w| {
-        w.set_i2c0_scl_pulse_dur(Bits::constant::<0x4>());
+        w.set_i2c0_scl_pulse_dur(U32::constant::<0x4>());
     });
     // SOURCE: ROM_REV0_PHY_I2C, S31_ESP_PACS_SVD.
     master.modify_i2c1_ctrl1(|w| {
-        w.set_i2c1_sda_side_guard(Bits::constant::<0x2>());
+        w.set_i2c1_sda_side_guard(U32::constant::<0x2>());
     });
     // SOURCE: ROM_REV0_PHY_I2C, S31_ESP_PACS_SVD.
     master.modify_i2c1_ctrl1(|w| {
-        w.set_i2c1_scl_pulse_dur(Bits::constant::<0x4>());
+        w.set_i2c1_scl_pulse_dur(U32::constant::<0x4>());
     });
     // SOURCE: ROM_REV0_PHY_I2C, S31_ESP_PACS_SVD.
     master.modify_hw_i2c_ctrl(|w| {
-        w.set_hw_i2c_sda_side_guard(Bits::constant::<0x2>());
+        w.set_hw_i2c_sda_side_guard(U32::constant::<0x2>());
     });
     // SOURCE: ROM_REV0_PHY_I2C, S31_ESP_PACS_SVD.
     master.modify_hw_i2c_ctrl(|w| {
-        w.set_hw_i2c_scl_pulse_dur(Bits::constant::<0x4>());
+        w.set_hw_i2c_scl_pulse_dur(U32::constant::<0x4>());
     });
 }
 
@@ -347,7 +347,7 @@ pub(crate) fn configure_clock_selection<P: Placement>(master: &mut I2cAnaMst<P>)
 pub(crate) fn configure_master_registers<P: Placement>(master: &mut I2cAnaMst<P>) {
     // SOURCE: ROM_REV0_PHY_I2C, S31_ESP_PACS_SVD.
     master.modify_ana_conf0(|w| {
-        w.set_phy_register_mode(Bits::constant::<2>());
+        w.set_phy_register_mode(U32::constant::<2>());
     });
     // SOURCE: ROM_REV0_PHY_I2C, S31_ESP_PACS_SVD.
     master.modify_ana_conf0(|w| {

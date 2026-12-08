@@ -43,8 +43,10 @@ impl BootProfile for S31 {
     const BUDGET: boot::BootBudget = boot::BOOT_BUDGET;
     const LP_FAST: oer_chips_family_boot::drivers::clock::LpFastProfile<boot::LpFastSource> =
         super::LP_FAST;
-    const ENTROPY: oer_chips_family_boot::drivers::entropy::Profile<boot::Bits<5>, boot::Bits<9>> =
-        super::ENTROPY;
+    const ENTROPY: oer_chips_family_boot::drivers::entropy::Profile<
+        oer_portable_bounded::bits::U32<5>,
+        oer_portable_bounded::bits::U32<9>,
+    > = super::ENTROPY;
     const CPU: boot::CpuClockProfile<boot::CpuRoot, boot::BusDividers, boot::CpllDividers> =
         boot::CpuProfile::DEFAULT.clock();
     const CLOCK_WAITS: boot::ClockWaits = boot::CLOCK_WAITS;

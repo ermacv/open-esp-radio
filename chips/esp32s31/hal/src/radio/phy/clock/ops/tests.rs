@@ -2,7 +2,8 @@
 //! against the PAC's accessors with literal values on a second journal,
 //! over memory of no bits and of every bit set.
 
-use oer_chips_esp32s31_pac::{Bits, fe, wifi_bb};
+use oer_chips_esp32s31_pac::{fe, wifi_bb};
+use oer_portable_bounded::bits::U32;
 
 use crate::{
     phy_blocks_mut,
@@ -58,8 +59,8 @@ fn the_internal_clocks_open_with_two_whole_words_and_one_field() {
         },
         |clock| {
             clock.fe.write_word_0400_opaque(|w| {
-                w.set_bits_0_2_opaque(Bits::constant::<0x7>())
-                    .set_bits_5_8_opaque(Bits::constant::<0xf>());
+                w.set_bits_0_2_opaque(U32::constant::<0x7>())
+                    .set_bits_5_8_opaque(U32::constant::<0xf>());
             });
             clock.fe.modify_word_0800_opaque(|w| {
                 w.set_bits_0_1_opaque(fe::word_0800_opaque::Bits0_1Opaque::Open);

@@ -2,7 +2,8 @@
 //! operation against the PAC's accessors with literal values on a second
 //! journal, over memory of no bits and of every bit set.
 
-use oer_chips_esp32s31_pac::{Bits, wifi_bb::agc_shared_control::ForcedGainEnable};
+use oer_chips_esp32s31_pac::wifi_bb::agc_shared_control::ForcedGainEnable;
+use oer_portable_bounded::bits::U32;
 
 use super::ops;
 use crate::{
@@ -92,21 +93,21 @@ fn the_baseband_update_writes_its_images_and_fields_in_the_rom_s_order() {
             agc.wifi_bb_brx.initialize_agc_update_8028();
             agc.wifi_bb_brx.initialize_agc_update_802c();
             agc.wifi_bb_brx.modify_agc_update_8078_control(|w| {
-                w.set_bits_20_22_opaque(Bits::constant::<0x7>());
+                w.set_bits_20_22_opaque(U32::constant::<0x7>());
             });
             agc.wifi_bb.modify_rx_11b_path_control_0(|w| {
                 w.set_rx_sense(0xfe)
-                    .set_bits_8_13_opaque(Bits::constant::<0x21>())
-                    .set_bits_14_15_opaque(Bits::constant::<0x3>())
-                    .set_bits_16_21_opaque(Bits::constant::<0x3f>())
-                    .set_bits_22_31_opaque(Bits::constant::<0x3f8>());
+                    .set_bits_8_13_opaque(U32::constant::<0x21>())
+                    .set_bits_14_15_opaque(U32::constant::<0x3>())
+                    .set_bits_16_21_opaque(U32::constant::<0x3f>())
+                    .set_bits_22_31_opaque(U32::constant::<0x3f8>());
             });
             agc.wifi_bb.initialize_agc_update_7048();
             agc.wifi_bb.initialize_rx_11b_window_control();
             agc.wifi_bb.modify_rx_11b_path_control_1(|w| {
-                w.set_bits_0_3_opaque(Bits::constant::<0x3>())
-                    .set_bits_4_9_opaque(Bits::constant::<0x15>())
-                    .set_bits_10_15_opaque(Bits::constant::<0x21>())
+                w.set_bits_0_3_opaque(U32::constant::<0x3>())
+                    .set_bits_4_9_opaque(U32::constant::<0x15>())
+                    .set_bits_10_15_opaque(U32::constant::<0x21>())
                     .set_bits_16_31_opaque(0xb220);
             });
         },
@@ -167,7 +168,7 @@ fn the_initialization_takes_parameter_121_less_one_and_parameter_120_offset() {
                 w.set_wifi_max_gain_index_low_bits(0x40);
             });
             agc.wifi_bb.modify_agc_saturation_control(|w| {
-                w.set_bits_0_18_opaque(Bits::constant::<0xbb8>());
+                w.set_bits_0_18_opaque(U32::constant::<0xbb8>());
             });
             agc.fe.modify_agc_parameter_control(|w| {
                 w.set_bits_4_11_opaque(0x40);
@@ -223,10 +224,10 @@ fn the_saturation_s_enable_and_disable_differ_in_their_bits_and_threshold() {
                 w.set_bit_19_opaque(true)
                     .set_bit_24_opaque(true)
                     .set_bit_28_opaque(true)
-                    .set_bits_30_31_opaque(Bits::constant::<0x3>());
+                    .set_bits_30_31_opaque(U32::constant::<0x3>());
             });
             agc.wifi_bb.modify_agc_saturation_control(|w| {
-                w.set_bits_0_18_opaque(Bits::constant::<0x800>());
+                w.set_bits_0_18_opaque(U32::constant::<0x800>());
             });
         },
     );
@@ -240,10 +241,10 @@ fn the_saturation_s_enable_and_disable_differ_in_their_bits_and_threshold() {
                 w.set_bit_19_opaque(false)
                     .set_bit_24_opaque(false)
                     .set_bit_28_opaque(false)
-                    .set_bits_30_31_opaque(Bits::constant::<0x0>());
+                    .set_bits_30_31_opaque(U32::constant::<0x0>());
             });
             agc.wifi_bb.modify_agc_saturation_control(|w| {
-                w.set_bits_0_18_opaque(Bits::constant::<0x400>());
+                w.set_bits_0_18_opaque(U32::constant::<0x400>());
             });
         },
     );
@@ -268,13 +269,13 @@ fn the_post_initialization_writes_the_saturation_gain_to_both_words() {
                 w.set_value(0x0818_212d);
             });
             agc.wifi_bb.modify_rx_11b_window_control(|w| {
-                w.set_bits_0_8_opaque(Bits::constant::<0x1c0>());
+                w.set_bits_0_8_opaque(U32::constant::<0x1c0>());
             });
             agc.wifi_bb.modify_post_init_rx_control(|w| {
-                w.set_bits_0_6_opaque(Bits::constant::<0x17>());
+                w.set_bits_0_6_opaque(U32::constant::<0x17>());
             });
             agc.wifi_bb.modify_post_init_rx_control(|w| {
-                w.set_bits_7_13_opaque(Bits::constant::<0x17>());
+                w.set_bits_7_13_opaque(U32::constant::<0x17>());
             });
         },
     );
@@ -290,22 +291,22 @@ fn the_11b_optimization_s_branches_write_their_values() {
         },
         |agc| {
             agc.wifi_bb.modify_rx_11b_path_control_0(|w| {
-                w.set_bits_16_21_opaque(Bits::constant::<0x3f>());
+                w.set_bits_16_21_opaque(U32::constant::<0x3f>());
             });
             agc.wifi_bb.modify_rx_11b_path_control_0(|w| {
-                w.set_bits_8_13_opaque(Bits::constant::<0x21>());
+                w.set_bits_8_13_opaque(U32::constant::<0x21>());
             });
             agc.wifi_bb.modify_rx_11b_path_control_1(|w| {
-                w.set_bits_10_15_opaque(Bits::constant::<0x21>());
+                w.set_bits_10_15_opaque(U32::constant::<0x21>());
             });
             agc.wifi_bb.modify_rx_11b_path_control_1(|w| {
-                w.set_bits_0_3_opaque(Bits::constant::<0x3>());
+                w.set_bits_0_3_opaque(U32::constant::<0x3>());
             });
             agc.wifi_bb_brx.modify_rx_11b_mode_control(|w| {
-                w.set_bits_12_15_opaque(Bits::constant::<0x9>());
+                w.set_bits_12_15_opaque(U32::constant::<0x9>());
             });
             agc.wifi_bb.modify_rx_11b_window_control(|w| {
-                w.set_bits_0_8_opaque(Bits::constant::<0x1c8>());
+                w.set_bits_0_8_opaque(U32::constant::<0x1c8>());
             });
         },
     );
@@ -315,22 +316,22 @@ fn the_11b_optimization_s_branches_write_their_values() {
         },
         |agc| {
             agc.wifi_bb.modify_rx_11b_path_control_0(|w| {
-                w.set_bits_16_21_opaque(Bits::constant::<0x3e>());
+                w.set_bits_16_21_opaque(U32::constant::<0x3e>());
             });
             agc.wifi_bb.modify_rx_11b_path_control_0(|w| {
-                w.set_bits_8_13_opaque(Bits::constant::<0x18>());
+                w.set_bits_8_13_opaque(U32::constant::<0x18>());
             });
             agc.wifi_bb.modify_rx_11b_path_control_1(|w| {
-                w.set_bits_10_15_opaque(Bits::constant::<0x18>());
+                w.set_bits_10_15_opaque(U32::constant::<0x18>());
             });
             agc.wifi_bb.modify_rx_11b_path_control_1(|w| {
-                w.set_bits_0_3_opaque(Bits::constant::<0x4>());
+                w.set_bits_0_3_opaque(U32::constant::<0x4>());
             });
             agc.wifi_bb_brx.modify_rx_11b_mode_control(|w| {
-                w.set_bits_12_15_opaque(Bits::constant::<0x6>());
+                w.set_bits_12_15_opaque(U32::constant::<0x6>());
             });
             agc.wifi_bb.modify_rx_11b_window_control(|w| {
-                w.set_bits_0_8_opaque(Bits::constant::<0x1c8>());
+                w.set_bits_0_8_opaque(U32::constant::<0x1c8>());
             });
         },
     );
@@ -344,11 +345,11 @@ fn the_antenna_clears_its_selection_then_sets_0x34_then_both_thresholds_0x1e() {
         |hardware| {
             let agc = &mut phy_blocks_mut(hardware).phy_agc_oracle;
             agc.wifi_bb.modify_antenna_control_0(|w| {
-                w.set_bits_0_10_opaque(Bits::constant::<0x0>())
+                w.set_bits_0_10_opaque(U32::constant::<0x0>())
                     .set_bit_12_opaque(false);
             });
             agc.wifi_bb.modify_agc_antenna_control(|w| {
-                w.set_bits_11_17_opaque(Bits::constant::<0x34>());
+                w.set_bits_11_17_opaque(U32::constant::<0x34>());
             });
             agc.wifi_bb.modify_antenna_control_2(|w| {
                 w.set_bits_8_15_opaque(0x1e).set_bits_24_31_opaque(0x1e);

@@ -3,11 +3,11 @@
 //! second journal, over memory of no bits and of every bit set.
 
 use oer_chips_esp32s31_pac::{
-    Bits,
     fe::adc_rate_and_front_end_control::{Bit0Opaque, Bit1Opaque},
     modem_syscon::wifi_bb_cfg::Bits11_13Opaque,
     wifi_bb::baseband_watchdog_enable::WatchdogResetEnable,
 };
+use oer_portable_bounded::bits::U32;
 
 use super::ops;
 use crate::{
@@ -66,7 +66,7 @@ fn the_i2c_transmit_rate_writes_its_two_fields_then_the_gain_compensation() {
                 w.set_bits_18_25_opaque(0x55);
             });
             bb.wifi_mac.modify_i2c_tx_rate_control(|w| {
-                w.set_bits_0_1_opaque(Bits::constant::<0x2>());
+                w.set_bits_0_1_opaque(U32::constant::<0x2>());
             });
             gain_compensation(bb);
         },
@@ -214,10 +214,10 @@ fn the_baseband_initialization_puts_the_synthesizer_and_the_agc_mode_between_its
             ops::initialize_baseband_prefix(&mut blocks.phy_baseband_config_oracle);
             let frequency = &mut blocks.phy_frequency_channel_oracle;
             frequency.wifi_bb.modify_nrx_frequency_control(|w| {
-                w.set_bits_0_23_opaque(Bits::constant::<0x433af>());
+                w.set_bits_0_23_opaque(U32::constant::<0x433af>());
             });
             frequency.wifi_bb.modify_nrx_frequency_control(|w| {
-                w.set_frequency_numerator_shift(Bits::constant::<0x17>());
+                w.set_frequency_numerator_shift(U32::constant::<0x17>());
             });
             ops::initialize_baseband_middle(&mut blocks.phy_baseband_config_oracle);
             blocks.modem_syscon_radio.modify_wifi_bb_cfg(|w| {
@@ -290,7 +290,7 @@ fn the_power_detector_s_fields_written_back_are_the_fields_captured() {
                 w.set_bits_4_11_opaque(0xc3);
             });
             bb.fe.modify_power_detector_sar_control_status(|w| {
-                w.set_bits_12_13_opaque(Bits::constant::<0x3>());
+                w.set_bits_12_13_opaque(U32::constant::<0x3>());
             });
         },
     );

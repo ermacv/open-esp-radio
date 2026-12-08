@@ -11,7 +11,6 @@
 //! ([`Released::take_interrupts`]): the staged runtime hands it to the hart,
 //! which alone makes its controller from it.
 
-use oer_chips_esp32s31_pac::Bits;
 use oer_chips_esp32s31_pac::{
     cache::CacheBusObserver,
     clic::{Clic, ClicEnables, ClicObserver, ClicPending},
@@ -24,6 +23,7 @@ use oer_chips_family_boot::drivers::cores::{
 };
 use oer_chips_family_platform_port::SecondaryEntry;
 use oer_portable_bounded::Index;
+use oer_portable_bounded::bits::U32;
 use oer_portable_memory::ClaimCell;
 use oer_portable_mmio::{Fixed, Placement};
 
@@ -242,7 +242,7 @@ pub(super) fn start_with<
             disconnected = disconnected.saturating_add(1);
             first = first.or(u16::try_from(source).ok());
             routes.modify_route(index, |route| {
-                route.set_map(Bits::constant::<0>());
+                route.set_map(U32::constant::<0>());
             });
         }
     }

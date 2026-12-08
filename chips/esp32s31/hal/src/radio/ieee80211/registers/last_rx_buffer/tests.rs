@@ -72,7 +72,7 @@ fn each_whole_word_step_stores_its_own_entry_s_word() {
             .mac
             .wifi_mac_last_rx_buffer
             .write_entry_parameter_b(element::<6>(entry), |w| {
-                w.set_bits_0_11_opaque(oer_chips_esp32s31_pac::Bits::constant::<1>());
+                w.set_bits_0_11_opaque(oer_portable_bounded::bits::U32::constant::<1>());
             });
         let word = |after: &HostWords| {
             let changes = before.changes(after);

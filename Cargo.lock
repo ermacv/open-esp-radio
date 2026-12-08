@@ -1395,6 +1395,7 @@ dependencies = [
  "oer-chips-family-drivers-system-timer",
  "oer-chips-family-facts",
  "oer-chips-family-platform-bootstrap",
+ "oer-portable-bounded",
  "oer-portable-clock",
  "oer-portable-time",
  "static_cell",

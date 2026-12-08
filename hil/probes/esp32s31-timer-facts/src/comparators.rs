@@ -11,9 +11,9 @@ use oer_chips_esp32s31_pac::systimer::{
     Systimer, SystimerClaim, SystimerCounter, SystimerCounterClaim,
     dictionaries::{ComparatorInterrupt, ComparatorWork},
 };
-use oer_chips_esp32s31_pac::{Bits, ValueError};
 use oer_chips_family_drivers_system_timer::{CounterLatch, Unverified};
 use oer_portable_bounded::Index;
+use oer_portable_bounded::bits::{U32, ValueError};
 
 /// The counter's range: a target is a value below it.
 const RANGE: u64 = 1 << oer_hil_services_timer_facts::COUNTER_BITS;
@@ -93,14 +93,14 @@ pub(crate) fn claim() -> (One, Two, Ticks) {
 
 /// A target's words: its low 32 bits and its high 20, the value taken
 /// modulo the counter's range first, so that its high word fits.
-fn words(target: u64) -> Result<(u32, Bits<20>), ValueError> {
+fn words(target: u64) -> Result<(u32, U32<20>), ValueError<u32>> {
     let [low, high]: [u32; 2] = bytemuck::cast(target % RANGE);
-    Ok((low, Bits::new(high)?))
+    Ok((low, U32::new(high)?))
 }
 
 impl One {
     /// `TARGET1_HI` alone, with no load.
-    pub(crate) fn write_high(&mut self, target: u64) -> Result<(), ValueError> {
+    pub(crate) fn write_high(&mut self, target: u64) -> Result<(), ValueError<u32>> {
         let (_, high) = words(target)?;
         self.0.modify_target_hi(ONE, |word| {
             word.set_hi(high);
@@ -109,7 +109,7 @@ impl One {
     }
 
     /// `TARGET1_LO` alone, with no load.
-    pub(crate) fn write_low(&mut self, target: u64) -> Result<(), ValueError> {
+    pub(crate) fn write_low(&mut self, target: u64) -> Result<(), ValueError<u32>> {
         let (low, _) = words(target)?;
         self.0.modify_target_lo(ONE, |word| {
             word.set_lo(low);
@@ -123,7 +123,7 @@ impl One {
     }
 
     /// The target's high and low words, without the strobe.
-    pub(crate) fn prepare(&mut self, target: u64) -> Result<(), ValueError> {
+    pub(crate) fn prepare(&mut self, target: u64) -> Result<(), ValueError<u32>> {
         let (low, high) = words(target)?;
         self.0.modify_target_hi(ONE, |word| {
             word.set_hi(high);
@@ -136,7 +136,7 @@ impl One {
 
     /// The target's high and low words, then the load's strobe; the
     /// comparator's enable untouched.
-    pub(crate) fn load(&mut self, target: u64) -> Result<(), ValueError> {
+    pub(crate) fn load(&mut self, target: u64) -> Result<(), ValueError<u32>> {
         self.prepare(target)?;
         self.strobe();
         Ok(())
@@ -170,7 +170,7 @@ impl One {
 
 impl Two {
     /// The target's high and low words, then the load's strobe.
-    pub(crate) fn load(&mut self, target: u64) -> Result<(), ValueError> {
+    pub(crate) fn load(&mut self, target: u64) -> Result<(), ValueError<u32>> {
         let (low, high) = words(target)?;
         self.0.modify_target_hi(TWO, |word| {
             word.set_hi(high);

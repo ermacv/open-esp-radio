@@ -2,8 +2,8 @@
 
 #![forbid(unsafe_code)]
 
-use oer_chips_esp32s31_pac::Bits;
 use oer_chips_esp32s31_pac::fe::PhyIqEstimatorOracle;
+use oer_portable_bounded::bits::U32;
 use oer_portable_mmio::Placement;
 
 /// Capture only the software fields this engine changes.
@@ -50,11 +50,11 @@ pub(crate) fn sample_indications<P: Placement>(
 pub(crate) fn configure<P: Placement>(estimator: &mut PhyIqEstimatorOracle<P>, control: u16) {
     // SOURCE: ROM_REV0_PHY_IQ_ESTIMATOR, S31_ESP_PACS_SVD.
     estimator.modify_estimator_config(|w| {
-        w.set_bits_26_27_opaque(Bits::constant::<0x1>());
+        w.set_bits_26_27_opaque(U32::constant::<0x1>());
     });
     // SOURCE: ROM_REV0_PHY_IQ_ESTIMATOR, S31_ESP_PACS_SVD.
     estimator.modify_estimator_control(|w| {
-        w.set_bits_19_20_opaque(Bits::constant::<0x2>());
+        w.set_bits_19_20_opaque(U32::constant::<0x2>());
     });
     estimator.modify_estimator_control(|w| {
         w.set_estimator_control_low_bits(control);

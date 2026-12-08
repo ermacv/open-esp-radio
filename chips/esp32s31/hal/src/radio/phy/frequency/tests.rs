@@ -2,7 +2,8 @@
 //! register accesses, over its model: each operation against the PAC's
 //! accessors with literal values, and what the model holds after it.
 
-use oer_chips_esp32s31_pac::{Bits, layouts::PhyFrequencyMemoryRecordCapAndSdm};
+use oer_chips_esp32s31_pac::layouts::PhyFrequencyMemoryRecordCapAndSdm;
+use oer_portable_bounded::bits::U32;
 use oer_tools_test_journal::{AsWritten, JournalLog, Unmarked, compare_runs};
 
 use super::{
@@ -70,7 +71,7 @@ fn select(hardware: &mut Hardware<'_, '_>) {
         .phy_frequency_channel_oracle
         .fe
         .modify_frequency_control(|w| {
-            w.set_memory_address_low(Bits::constant::<0x0a5>())
+            w.set_memory_address_low(U32::constant::<0x0a5>())
                 .set_memory_address_high(true);
         });
 }
@@ -139,7 +140,7 @@ fn an_rf_read_selects_the_address_and_mode_pulses_and_reads_the_result() {
             select(hardware);
             let fe = &mut phy_blocks_mut(hardware).phy_frequency_channel_oracle.fe;
             fe.modify_i2c_number_control(|w| {
-                w.set_memory_read_mode(Bits::constant::<2>());
+                w.set_memory_read_mode(U32::constant::<2>());
             });
             fe.modify_frequency_memory_read_control(|w| {
                 w.set_read_pulse(true);
@@ -174,7 +175,7 @@ fn a_mode_zero_read_selects_the_address_and_mode_pulses_and_reads_the_result() {
             select(hardware);
             let fe = &mut phy_blocks_mut(hardware).phy_frequency_channel_oracle.fe;
             fe.modify_i2c_number_control(|w| {
-                w.set_memory_read_mode(Bits::constant::<0>());
+                w.set_memory_read_mode(U32::constant::<0>());
             });
             fe.modify_frequency_memory_read_control(|w| {
                 w.set_read_pulse(true);
@@ -343,7 +344,7 @@ fn the_bluetooth_filter_sets_bit_25_clears_bit_22_then_the_two_bits_above() {
                 w.set_bit_22_opaque(false);
             });
             frequency.fe.modify_fbw_bt_filter_control(|w| {
-                w.set_bits_23_24_opaque(Bits::constant::<0x0>());
+                w.set_bits_23_24_opaque(U32::constant::<0x0>());
             });
         },
     );
@@ -359,31 +360,31 @@ fn the_bss_bandwidth_writes_its_offset_the_modem_s_40_mhz_state_then_the_filter(
     for (cbw, offset, state, selection) in [
         (
             0,
-            Bits::constant::<0>(),
+            U32::constant::<0>(),
             BssCbw40Digital::Disabled,
-            Bits::constant::<0>(),
+            U32::constant::<0>(),
         ),
         (
             1,
-            Bits::constant::<0>(),
+            U32::constant::<0>(),
             BssCbw40Digital::Enabled,
-            Bits::constant::<1>(),
+            U32::constant::<1>(),
         ),
         (
             2,
-            Bits::constant::<2>(),
+            U32::constant::<2>(),
             BssCbw40Digital::Enabled,
-            Bits::constant::<1>(),
+            U32::constant::<1>(),
         ),
         (
             3,
-            Bits::constant::<1>(),
+            U32::constant::<1>(),
             BssCbw40Digital::Enabled,
-            Bits::constant::<1>(),
+            U32::constant::<1>(),
         ),
     ] {
-        let offset: Bits<4> = offset;
-        let selection: Bits<2> = selection;
+        let offset: U32<4> = offset;
+        let selection: U32<2> = selection;
         same_over_fills(
             |hardware| super::configure_bss_cbw(hardware, cbw),
             |hardware| {

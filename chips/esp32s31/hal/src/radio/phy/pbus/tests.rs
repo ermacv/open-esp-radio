@@ -2,14 +2,12 @@
 //! the PAC's accessors with literal values on a second journal, over the
 //! PBUS and modem models; the force test's endings and observations.
 
-use oer_chips_esp32s31_pac::{
-    Bits,
-    fe::{
-        mode::WorkModeEnable,
-        pbus_command::DebugModeEnable,
-        status_clock_force::{Bit14Opaque, Bit15Opaque, TxClockEnablePair},
-    },
+use oer_chips_esp32s31_pac::fe::{
+    mode::WorkModeEnable,
+    pbus_command::DebugModeEnable,
+    status_clock_force::{Bit14Opaque, Bit15Opaque, TxClockEnablePair},
 };
+use oer_portable_bounded::bits::U32;
 use oer_portable_settle::SettleCounter;
 use oer_portable_settle::{Settle, SettleLimit, Unsettled};
 use oer_portable_time::Duration;
@@ -126,7 +124,7 @@ fn a_force_test_ends_done_or_with_its_command_and_its_exhaustion() {
         // wider one spills onto the path, as the vendor's packing does.
         let expected = match command.value {
             0xfe42 => Published {
-                path: Bits::constant::<3>(),
+                path: U32::constant::<3>(),
                 value: 0x42,
                 ..Published::at(command.point, 0)
             },
@@ -173,7 +171,7 @@ fn a_force_test_publishes_its_command_observes_until_idle_and_closes_it() {
     let publish = |hardware: &mut Hardware<'_, '_>| {
         phy_blocks_mut(hardware).phy_pbus.modify_pbus_command(|w| {
             w.set_transaction_start(true)
-                .set_selector(Bits::from(Selector::DcoB))
+                .set_selector(U32::from(Selector::DcoB))
                 .set_test_value_of_command(0x042)
                 .set_path_of_command(0b11);
         });
@@ -362,7 +360,7 @@ fn each_point_reads_its_own_field() {
     // point's nine-bit field of it.
     use PbusPath::{First, Second};
     use Selector::{Bb, DcoA, DcoB, Rfrx, RftxA, RftxB};
-    type Field = fn(&Answered<'_, '_>) -> oer_chips_esp32s31_pac::Bits<9>;
+    type Field = fn(&Answered<'_, '_>) -> oer_portable_bounded::bits::U32<9>;
     let fields: [(Selector, PbusPath, Field); 12] = [
         (Rfrx, First, |h| {
             phy_blocks(h)

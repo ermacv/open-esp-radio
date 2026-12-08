@@ -1,7 +1,7 @@
 //! The complete post-power `hal_he_init` suffix and the HE BSR, ER-SU and
 //! MPDU-length-table leaves beside it.
 
-use oer_chips_esp32s31_pac::Bits;
+use oer_portable_bounded::bits::U32;
 
 use crate::radio::ieee80211::registers::{
     MacPlacement, WifiRadioRegisters, byte, element, halfword,
@@ -146,7 +146,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
 
         // Here the vendor's hal_set_tx_min_pwr(-11): the MAC reset's.
         init.modify_he_default_control(|w| {
-            w.set_mpdu_length_offset(Bits::constant::<0x17c>());
+            w.set_mpdu_length_offset(U32::constant::<0x17c>());
         });
 
         // SOURCE: BLOB_LIBPP_HAL_HE_INIT_PIN_20261108, `hal_he_init`
@@ -171,7 +171,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
             w.set_enable_0(true);
         });
         init.modify_tx_mode_control(|w| {
-            w.set_beacon_filter_frame_crc_state(Bits::constant::<1>());
+            w.set_beacon_filter_frame_crc_state(U32::constant::<1>());
         });
 
         // Complete hal_he_set_bcast_ru(0x7fd, 0, 0): six independent RMWs.
@@ -179,27 +179,27 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
             w.set_enable(true);
         });
         init.modify_broadcast_ru_low(|w| {
-            w.set_value(Bits::constant::<0x7fd>());
+            w.set_value(U32::constant::<0x7fd>());
         });
         init.modify_broadcast_ru_high(|w| {
             w.set_low_enable(true);
         });
         init.modify_broadcast_ru_high(|w| {
-            w.set_low_value(Bits::constant::<0>());
+            w.set_low_value(U32::constant::<0>());
         });
         init.modify_broadcast_ru_high(|w| {
             w.set_high_enable(true);
         });
         init.modify_broadcast_ru_high(|w| {
-            w.set_high_value(Bits::constant::<0>());
+            w.set_high_value(U32::constant::<0>());
         });
 
         // Complete hal_he_set_uora_parameter with packed argument byte 0x2b.
         init.modify_uora_control(|w| {
-            w.set_low_window(Bits::constant::<7>());
+            w.set_low_window(U32::constant::<7>());
         });
         init.modify_uora_control(|w| {
-            w.set_high_window(Bits::constant::<31>());
+            w.set_high_window(U32::constant::<31>());
         });
 
         // Here the vendor sets bit 17 of the channel TX-offset word: the MAC

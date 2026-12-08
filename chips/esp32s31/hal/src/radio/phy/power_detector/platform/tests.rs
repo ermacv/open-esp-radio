@@ -43,7 +43,7 @@ fn public_api_exposes_only_rom_evidenced_encodings() {
 fn each_circuit_mode_is_one_fresh_read_of_its_field() {
     // SOURCE: ROM_REV0_PHY_POWER_DETECTOR: mode four for initialization,
     // two for TX-calibration debug.
-    use oer_chips_esp32s31_pac::Bits;
+    use oer_portable_bounded::bits::U32;
 
     use crate::{
         phy_blocks_mut,
@@ -60,10 +60,10 @@ fn each_circuit_mode_is_one_fresh_read_of_its_field() {
             |hardware| {
                 let aon = &mut phy_blocks_mut(hardware).lp_aon_clkrst;
                 aon.modify_rtc_sar2_pwdet_cct(|w| {
-                    w.set_rtc_sar2_pwdet_cct(Bits::constant::<4>());
+                    w.set_rtc_sar2_pwdet_cct(U32::constant::<4>());
                 });
                 aon.modify_rtc_sar2_pwdet_cct(|w| {
-                    w.set_rtc_sar2_pwdet_cct(Bits::constant::<2>());
+                    w.set_rtc_sar2_pwdet_cct(U32::constant::<2>());
                 });
             },
         );

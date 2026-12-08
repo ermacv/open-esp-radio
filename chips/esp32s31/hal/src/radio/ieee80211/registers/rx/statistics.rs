@@ -1,6 +1,6 @@
 //! Typed snapshots of hardware RX counters recovered from the blob decoders.
 
-use oer_chips_esp32s31_pac::Bits;
+use oer_portable_bounded::bits::U32;
 
 use crate::radio::ieee80211::registers::{MacPlacement, WifiRadioRegisters, halfword};
 
@@ -200,7 +200,7 @@ pub struct MacRxStatisticsSnapshot {
 }
 
 /// A ten-bit decoder counter, as the halfword the snapshot keeps.
-const fn count10(count: Bits<10>) -> u16 {
+const fn count10(count: U32<10>) -> u16 {
     halfword(count)
 }
 

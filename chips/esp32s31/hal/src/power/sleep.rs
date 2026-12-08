@@ -16,7 +16,6 @@
 //! (`pmu_sleep_start`: wake and reject enables, acknowledgements, request
 //! and outcome).
 
-use oer_chips_esp32s31_pac::Bits;
 use oer_chips_esp32s31_pac::{
     ownership::SleepPeripherals,
     pmu::{
@@ -29,6 +28,7 @@ use oer_chips_family_drivers_pmu::{
     Access,
     sleep::{RawOutcome, Registers, RtcTicks, SleepClocks},
 };
+use oer_portable_bounded::bits::U32;
 use oer_portable_mmio::{Fixed, Placement};
 
 #[cfg(test)]
@@ -56,11 +56,11 @@ const fn cycles(micros: u64, hz: u64) -> u64 {
 
 /// A cycle count checked, when the crate compiles, to fit a field of
 /// `WIDTH` bits.
-const fn field<const WIDTH: u32>(cycles: u64) -> Bits<WIDTH> {
+const fn field<const WIDTH: u32>(cycles: u64) -> U32<WIDTH> {
     if cycles > u32::MAX as u64 {
         panic!("a wait wider than a register word");
     }
-    match Bits::new(cycles as u32) {
+    match U32::new(cycles as u32) {
         Ok(bits) => bits,
         Err(_) => panic!("a wait wider than its field"),
     }
@@ -69,25 +69,25 @@ const fn field<const WIDTH: u32>(cycles: u64) -> Bits<WIDTH> {
 /// The PMU's minimum sleep, HP and LP: 450 µs of the slow clock.
 ///
 /// SOURCE: `pmu_param.h:499-503,512` (`min_slp_time_us` 450, LP and HP).
-const MIN_SLEEP_CYCLES: Bits<8> = const { field(cycles(450, RC_SLOW_HZ)) };
+const MIN_SLEEP_CYCLES: U32<8> = const { field(cycles(450, RC_SLOW_HZ)) };
 /// The HP regulator's power-up wait: 154 µs of the fast clock.
 ///
 /// SOURCE: `pmu_param.h:515` (`hp.analog_wait_time_us` 154).
-const HP_ANALOG_WAIT_CYCLES: Bits<16> = const { field(cycles(154, RC_FAST_HZ)) };
+const HP_ANALOG_WAIT_CYCLES: U32<16> = const { field(cycles(154, RC_FAST_HZ)) };
 /// The LP regulator's power-up wait: 154 µs of the slow clock.
 ///
 /// SOURCE: `pmu_param.h:502` (`lp.analog_wait_time_us` 154).
-const LP_ANALOG_WAIT_CYCLES: Bits<8> = const { field(cycles(154, RC_SLOW_HZ)) };
+const LP_ANALOG_WAIT_CYCLES: U32<8> = const { field(cycles(154, RC_SLOW_HZ)) };
 /// The main crystal's stabilization while it stays on: 250 µs of the slow
 /// clock.
 ///
 /// SOURCE: `pmu_param.h:503` (`lp.xtal_wait_stable_time_us` 250) and
 /// `pmu_sleep.c:191-195` (slow-clock cycles while the crystal is on).
-const XTAL_STABLE_CYCLES: Bits<16> = const { field(cycles(250, RC_SLOW_HZ)) };
+const XTAL_STABLE_CYCLES: U32<16> = const { field(cycles(250, RC_SLOW_HZ)) };
 /// The PLLs' stabilization: 50 µs of the fast clock.
 ///
 /// SOURCE: `pmu_param.h:528` (`hp.pll_wait_stable_time_us` 50).
-const PLL_STABLE_CYCLES: Bits<16> = const { field(cycles(50, RC_FAST_HZ)) };
+const PLL_STABLE_CYCLES: U32<16> = const { field(cycles(50, RC_FAST_HZ)) };
 /// The digital power supply and power-up waits, HP and LP: 2 µs each of
 /// the fast clock.
 ///
@@ -98,14 +98,14 @@ const POWER_WAIT_CYCLES: u64 = cycles(2, RC_FAST_HZ);
 ///
 /// SOURCE: `pmu_param.h:506-507,518-519` (`isolate_wait_time_us`,
 /// `reset_wait_time_us` 1).
-const CONTROL_WAIT_CYCLES: Bits<8> = const { field(cycles(1, RC_FAST_HZ)) };
+const CONTROL_WAIT_CYCLES: U32<8> = const { field(cycles(1, RC_FAST_HZ)) };
 
 /// The regulators' active output, kept while the crystal stays on.
 ///
 /// SOURCE: `pmu_param.h:22-23` (`HP_CALI_DBIAS_DEFAULT`,
 /// `LP_CALI_DBIAS_DEFAULT` 26) and `pmu_sleep.c:229-234` (kept unless the
 /// crystal and the fast RC oscillator both power down).
-const ACTIVE_DBIAS: Bits<5> = Bits::constant::<26>();
+const ACTIVE_DBIAS: U32<5> = U32::constant::<26>();
 
 /// The PMU's wake-enable bit of the LP main timer.
 ///
@@ -196,7 +196,7 @@ impl<P: Placement, Q: Placement, T: Placement> Registers for SleepRegisters<P, Q
             w.set_hp_sleep_vdd_spi_pd_en(false)
                 .set_hp_sleep_pd_hp_alive_pd_en(false)
                 .set_hp_sleep_hp_mem_dslp(false)
-                .set_hp_sleep_pd_hp_mem_pd_en(Bits::constant::<0>())
+                .set_hp_sleep_pd_hp_mem_pd_en(U32::constant::<0>())
                 .set_hp_sleep_pd_modem_top_pd_en(false)
                 .set_hp_sleep_pd_hp_cnnt_pd_en(false)
                 .set_hp_sleep_pd_hp_cpu_pd_en(false)
@@ -267,7 +267,7 @@ impl<P: Placement, Q: Placement, T: Placement> Registers for SleepRegisters<P, Q
         });
         state.modify_hp_active_bias(|w| {
             w.set_hp_active_xpd_bias(true)
-                .set_hp_active_dbg_atten(Bits::constant::<0>())
+                .set_hp_active_dbg_atten(U32::constant::<0>())
                 .set_hp_active_pd_cur(false)
                 .set_sleep(false);
         });
@@ -292,7 +292,7 @@ impl<P: Placement, Q: Placement, T: Placement> Registers for SleepRegisters<P, Q
         });
         state.modify_hp_sleep_bias(|w| {
             w.set_hp_sleep_xpd_bias(false)
-                .set_hp_sleep_dbg_atten(Bits::constant::<0>())
+                .set_hp_sleep_dbg_atten(U32::constant::<0>())
                 .set_hp_sleep_pd_cur(false)
                 .set_sleep(true);
         });
@@ -301,12 +301,12 @@ impl<P: Placement, Q: Placement, T: Placement> Registers for SleepRegisters<P, Q
                 .set_hp_sleep_hp_regulator_slp_mem_xpd(false)
                 .set_hp_sleep_hp_regulator_slp_logic_xpd(false)
                 .set_hp_sleep_hp_regulator_xpd(true)
-                .set_hp_sleep_hp_regulator_slp_mem_dbias(Bits::constant::<0>())
-                .set_hp_sleep_hp_regulator_slp_logic_dbias(Bits::constant::<0>())
+                .set_hp_sleep_hp_regulator_slp_mem_dbias(U32::constant::<0>())
+                .set_hp_sleep_hp_regulator_slp_logic_dbias(U32::constant::<0>())
                 .set_hp_sleep_hp_regulator_dbias(ACTIVE_DBIAS);
         });
         state.modify_hp_sleep_hp_regulator1(|w| {
-            w.set_hp_sleep_hp_regulator_drv_b(Bits::constant::<0>());
+            w.set_hp_sleep_hp_regulator_drv_b(U32::constant::<0>());
         });
         // The LP system's sleep: its peripherals and the fast RC oscillator
         // stay on, the 32 kHz oscillators stay off.
@@ -325,25 +325,25 @@ impl<P: Placement, Q: Placement, T: Placement> Registers for SleepRegisters<P, Q
         });
         state.modify_lp_sleep_bias(|w| {
             w.set_lp_sleep_xpd_bias(false)
-                .set_lp_sleep_dbg_atten(Bits::constant::<0>())
+                .set_lp_sleep_dbg_atten(U32::constant::<0>())
                 .set_lp_sleep_pd_cur(false)
                 .set_sleep(true);
         });
         state.modify_lp_sleep_lp_regulator0(|w| {
             w.set_lp_sleep_lp_regulator_slp_xpd(false)
                 .set_lp_sleep_lp_regulator_xpd(true)
-                .set_lp_sleep_lp_regulator_slp_dbias(Bits::constant::<0>())
+                .set_lp_sleep_lp_regulator_slp_dbias(U32::constant::<0>())
                 .set_lp_sleep_lp_regulator_dbias(ACTIVE_DBIAS);
         });
         state.modify_lp_sleep_lp_regulator1(|w| {
-            w.set_lp_sleep_lp_regulator_drv_b(Bits::constant::<0>());
+            w.set_lp_sleep_lp_regulator_drv_b(U32::constant::<0>());
         });
     }
 
     fn configure_waits(&mut self, _: Access<'_>) {
-        const HP_POWER: Bits<9> = const { field(POWER_WAIT_CYCLES) };
-        const LP_POWER_UP: Bits<7> = const { field(POWER_WAIT_CYCLES) };
-        const LP_SUPPLY: Bits<9> = const { field(POWER_WAIT_CYCLES) };
+        const HP_POWER: U32<9> = const { field(POWER_WAIT_CYCLES) };
+        const LP_POWER_UP: U32<7> = const { field(POWER_WAIT_CYCLES) };
+        const LP_SUPPLY: U32<9> = const { field(POWER_WAIT_CYCLES) };
         let control = &mut self.control;
         control.modify_slp_wakeup_cntl3(|w| {
             w.set_lp_min_slp_val(MIN_SLEEP_CYCLES.get() as u8)
