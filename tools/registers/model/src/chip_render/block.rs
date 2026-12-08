@@ -360,8 +360,8 @@ impl FieldPlan<'_> {
             8 => format!("({shifted} & 0xff) as u8"),
             16 => format!("({shifted} & 0xffff) as u16"),
             _ => format!(
-                "oer_portable_bounded::bits::U32::field::<0>({})",
-                shifted.trim_start_matches('(').trim_end_matches(')')
+                "oer_portable_bounded::bits::U32::<{}>::field::<{}>({bits})",
+                self.width, self.low
             ),
         }
     }
@@ -1259,6 +1259,11 @@ pub(super) fn render_register_module(output: &mut String, template: &Template<'_
             }
             let assignment = if field.width == 32 {
                 format!("self.0 = {};", field.positioned())
+            } else if field
+                .write_type(None)
+                .starts_with("oer_portable_bounded::bits::U32<")
+            {
+                format!("self.0 = value.place::<{}>(self.0);", field.low)
             } else {
                 format!(
                     "self.0 = (self.0 & 0x{:08x}) | {};",
@@ -1789,7 +1794,7 @@ fn render_dictionary_enums(
                 32 => ("u32".to_owned(), "value.bits()".to_owned()),
                 _ => (
                     format!("oer_portable_bounded::bits::U32<{width}>"),
-                    "oer_portable_bounded::bits::U32::field::<0>(value.bits())".to_owned(),
+                    constant_match(&values),
                 ),
             };
             let _ = writeln!(
@@ -1820,7 +1825,7 @@ fn render_open_from(output: &mut String, field: &FieldPlan<'_>) {
                 8 => "(value.bits() & 0xff) as u8".to_owned(),
                 16 => "(value.bits() & 0xffff) as u16".to_owned(),
                 32 => "value.bits()".to_owned(),
-                _ => "oer_portable_bounded::bits::U32::field::<0>(value.bits())".to_owned(),
+                _ => constant_match(values),
             };
             (field.native(), body)
         }
@@ -1841,6 +1846,24 @@ fn render_open_from(output: &mut String, field: &FieldPlan<'_>) {
          #[inline]\nfn from(value: {name}) -> Self {{\n{body}\n}}\n}}\n",
         field.field.name
     );
+}
+
+/// A named value as the number of its field's width: one checked constant
+/// for each value the enum names, so the conversion keeps every bit.
+fn constant_match(values: &Values) -> String {
+    let mut seen = BTreeSet::new();
+    let arms = values
+        .variants
+        .iter()
+        .filter(|(_, value, _)| seen.insert(*value))
+        .map(|(variant, value, _)| {
+            format!(
+                "{}::{variant} => oer_portable_bounded::bits::U32::constant::<0x{value:x}>(),",
+                values.name
+            )
+        })
+        .collect::<String>();
+    format!("match value {{\n{arms}\n}}")
 }
 
 fn render_range(output: &mut String, field: &FieldPlan<'_>, min: u32, max: u32) {
