@@ -777,3 +777,19 @@ fn addresses_differ_by_what_an_i64_holds_or_by_nothing() {
     assert_eq!(signed_difference(1 << 63, 0), None);
     assert_eq!(signed_difference(0, u64::MAX), None);
 }
+
+#[test]
+fn the_entry_point_is_the_headers() {
+    // An RV32 executable's 52-byte ELF header alone: no program or section
+    // headers, `e_entry` at offset 24.
+    let mut header = vec![0u8; 52];
+    header[..7].copy_from_slice(&[0x7f, b'E', b'L', b'F', 1, 1, 1]);
+    header[16..18].copy_from_slice(&2u16.to_le_bytes()); // ET_EXEC
+    header[18..20].copy_from_slice(&0xf3u16.to_le_bytes()); // EM_RISCV
+    header[20..24].copy_from_slice(&1u32.to_le_bytes());
+    header[24..28].copy_from_slice(&0x2f00_0000u32.to_le_bytes());
+    header[40..42].copy_from_slice(&52u16.to_le_bytes());
+    header[46..48].copy_from_slice(&40u16.to_le_bytes());
+    let file = Elf::parse(&header).unwrap();
+    assert_eq!(file.entry(), 0x2f00_0000);
+}

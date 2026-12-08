@@ -4,6 +4,7 @@
 
 use oer_tools_chip_profile::Profile;
 
+use oer_chips_family_facts::generate::{Root, Stage};
 use oer_chips_family_facts::{InterruptContract, Memory};
 
 /// The chip's address map and interrupt contract, and the stack policy's
@@ -14,18 +15,44 @@ pub struct Contract {
     pub interrupts: InterruptContract,
     /// `irq_stack_margin_percent` of the chip's stack policy.
     pub irq_margin_percent: u32,
+    /// The image's stage, and the roots and the layout's bounds the facts
+    /// declare for it (`generate::roots`, `generate::layout_bounds`), which
+    /// the image is checked to hold.
+    pub stage: Stage,
+    pub roots: Vec<Root>,
+    pub bounds: Vec<String>,
 }
 
 impl Contract {
-    /// The contract `profile` names, with its stack policy's interrupt-stack
-    /// margin; `None` when it names no `[memory]` map or no `[interrupts]`
-    /// contract.
-    pub fn of(profile: &Profile, irq_margin_percent: u32) -> Option<Self> {
-        Some(Self {
-            memory: profile.facts.memory.clone()?,
-            interrupts: profile.facts.interrupts.clone()?,
+    /// The contract `profile` names for an image of `stage`, with its stack
+    /// policy's interrupt-stack margin; `None` when it names no `[memory]`
+    /// map or no `[interrupts]` contract.
+    ///
+    /// # Errors
+    ///
+    /// The facts declare no roots for `stage`.
+    pub fn of(
+        profile: &Profile,
+        irq_margin_percent: u32,
+        stage: Stage,
+    ) -> oer_chips_family_facts::Result<Option<Self>> {
+        let (Some(memory), Some(interrupts)) = (&profile.facts.memory, &profile.facts.interrupts)
+        else {
+            return Ok(None);
+        };
+        let roots = oer_chips_family_facts::generate::roots(&profile.facts, stage)?;
+        let bounds = match stage {
+            Stage::Runtime => oer_chips_family_facts::generate::layout_bounds(&profile.facts)?,
+            Stage::Bootstrap => Vec::new(),
+        };
+        Ok(Some(Self {
+            memory: memory.clone(),
+            interrupts: interrupts.clone(),
             irq_margin_percent,
-        })
+            stage,
+            roots,
+            bounds,
+        }))
     }
 
     /// What an interrupt stack whose bound is `bound` must hold above its

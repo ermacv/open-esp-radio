@@ -636,6 +636,11 @@ impl<'data> Elf<'data> {
         Ok(elf)
     }
 
+    /// The header's entry point (`e_entry`).
+    pub fn entry(&self) -> u64 {
+        self.file.entry()
+    }
+
     /// Whether the file is a relocatable object.
     pub fn is_relocatable(&self) -> bool {
         self.file.kind() == object::ObjectKind::Relocatable

@@ -99,6 +99,7 @@ pub mod interrupts;
 pub mod linker;
 pub mod panics;
 pub mod placement;
+pub mod roots;
 pub mod sizes;
 pub mod stack;
 #[cfg(feature = "test-support")]
@@ -405,11 +406,18 @@ impl Gates {
         }
         {
             // One analysis serves the frame, task-stack and interrupt checks.
-            match crate::stack::Image::read(parent, input.fs, input.root, profile, input.elf)
-                .and_then(|mut image| {
-                    image.hold_irq_stacks_to(input.policy)?;
-                    Ok(image)
-                }) {
+            match crate::stack::Image::read(
+                parent,
+                input.fs,
+                input.root,
+                profile,
+                input.elf,
+                oer_chips_family_facts::generate::Stage::Runtime,
+            )
+            .and_then(|mut image| {
+                image.hold_irq_stacks_to(input.policy)?;
+                Ok(image)
+            }) {
                 Ok(image) => {
                     // These are memory-safety prerequisites, independent of optional
                     // product/diagnostic checks and their reporting policy.
@@ -740,20 +748,25 @@ impl Gates {
             }
             return Ok(outcome);
         }
-        let image =
-            match crate::stack::Image::read(parent, input.fs, input.root, input.profile, input.elf)
-            {
-                Ok(image) => image,
-                Err(error) => {
-                    for name in self.requested(CheckedElf::Bootstrap) {
-                        outcome.results.push((
-                            name,
-                            CheckResult::Failed(format!("the image analysis failed: {error}")),
-                        ));
-                    }
-                    return Ok(outcome);
+        let image = match crate::stack::Image::read(
+            parent,
+            input.fs,
+            input.root,
+            input.profile,
+            input.elf,
+            oer_chips_family_facts::generate::Stage::Bootstrap,
+        ) {
+            Ok(image) => image,
+            Err(error) => {
+                for name in self.requested(CheckedElf::Bootstrap) {
+                    outcome.results.push((
+                        name,
+                        CheckResult::Failed(format!("the image analysis failed: {error}")),
+                    ));
                 }
-            };
+                return Ok(outcome);
+            }
+        };
         self.bootstrap_image(input, image)
     }
 

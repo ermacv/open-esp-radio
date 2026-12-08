@@ -26,11 +26,23 @@ pub enum RootKind {
     SecondaryFault { hart: u32 },
 }
 
-/// A declared root: its symbol and who enters it.
+/// Whether an image must link a root.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub enum Presence {
+    /// Every image of its stage links it.
+    Required,
+    /// An image links it with the code that installs it: a secondary hart's
+    /// entries, which an image that never starts the hart does not link.
+    Linked,
+}
+
+/// A declared root: its symbol, who enters it and whether every image
+/// links it.
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub struct Root {
     pub symbol: String,
     pub kind: RootKind,
+    pub presence: Presence,
 }
 
 /// The image a set of roots is declared for.
@@ -51,22 +63,26 @@ impl Vectors {
             roots.push(Root {
                 symbol: Self::entry(hart, line),
                 kind: RootKind::VectorEntry { hart, line },
+                presence: Presence::Required,
             });
         }
         for (hart, line) in self.entries() {
             roots.push(Root {
                 symbol: Self::handler(hart, line),
                 kind: RootKind::Handler { hart, line },
+                presence: Presence::Required,
             });
         }
         for hart in self.secondaries() {
             roots.push(Root {
                 symbol: Self::secondary_entry(hart),
                 kind: RootKind::SecondaryEntry { hart },
+                presence: Presence::Linked,
             });
             roots.push(Root {
                 symbol: Self::secondary_fault(hart),
                 kind: RootKind::SecondaryFault { hart },
+                presence: Presence::Linked,
             });
         }
         roots
@@ -85,10 +101,12 @@ pub fn roots(facts: &Facts, stage: Stage) -> Result<Vec<Root>> {
                 Root {
                     symbol: staged.bootstrap.entry_symbol.clone(),
                     kind: RootKind::StageEntry,
+                    presence: Presence::Required,
                 },
                 Root {
                     symbol: staged.bootstrap.exception_entry_symbol.clone(),
                     kind: RootKind::ExceptionEntry,
+                    presence: Presence::Required,
                 },
             ]))
         }
@@ -108,10 +126,12 @@ pub fn roots(facts: &Facts, stage: Stage) -> Result<Vec<Root>> {
                 Root {
                     symbol: entry.symbol.clone(),
                     kind: RootKind::StageEntry,
+                    presence: Presence::Required,
                 },
                 Root {
                     symbol: interrupts.exception_entry_symbol.clone(),
                     kind: RootKind::ExceptionEntry,
+                    presence: Presence::Required,
                 },
             ]);
             roots.extend(Vectors::of(facts)?.roots());
@@ -199,6 +219,24 @@ mod tests {
                 [format!("_runtime_secondary_fault_h{hart}")]
             );
         }
+        // A secondary hart's entries are linked with the code that starts
+        // it; every other root is linked by every runtime image.
+        for root in &roots {
+            let linked = matches!(
+                root.kind,
+                RootKind::SecondaryEntry { .. } | RootKind::SecondaryFault { .. }
+            );
+            assert_eq!(
+                root.presence,
+                if linked {
+                    Presence::Linked
+                } else {
+                    Presence::Required
+                },
+                "{}",
+                root.symbol
+            );
+        }
         // No line 0 entry: line 0 is the exception entry's.
         assert!(!roots.iter().any(|root| matches!(
             root.kind,
@@ -214,11 +252,13 @@ mod tests {
             [
                 Root {
                     symbol: "_start".into(),
-                    kind: RootKind::StageEntry
+                    kind: RootKind::StageEntry,
+                    presence: Presence::Required,
                 },
                 Root {
                     symbol: "_bootstrap_trap".into(),
-                    kind: RootKind::ExceptionEntry
+                    kind: RootKind::ExceptionEntry,
+                    presence: Presence::Required,
                 },
             ]
         );

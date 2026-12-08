@@ -88,7 +88,15 @@ impl Spec {
         .with_image_irq_stack_guard(self.irq_stack_guard)
         .with_image_task_stack_reserve(self.task_stack_reserve_bytes);
         let profile = policy.runtime_profile(&profile)?;
-        let mut image = Image::read_with_inputs(parent, fs, &self.root, &profile, elf, inputs)?;
+        let mut image = Image::read_with_inputs(
+            parent,
+            fs,
+            &self.root,
+            &profile,
+            elf,
+            oer_chips_family_facts::generate::Stage::Runtime,
+            inputs,
+        )?;
         image.hold_irq_stacks_to(&policy)?;
         Ok(Some((image, profile, policy)))
     }

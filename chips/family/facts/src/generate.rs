@@ -33,7 +33,7 @@ mod pma;
 mod roots;
 mod stacks;
 
-pub use roots::{Root, RootKind, Stage, layout_bounds, roots};
+pub use roots::{Presence, Root, RootKind, Stage, layout_bounds, roots};
 
 pub use pma::{PMA_ADDRESS_INDEX, Pma, PmaEntry, PmaWrite};
 

@@ -764,7 +764,14 @@ pub fn interrupt_stacks(
         }
         contract.harts = harts;
     }
-    interrupt_stacks_of(&Image::of_bytes(parent, fs, root, &profile, elf)?)
+    interrupt_stacks_of(&Image::of_bytes(
+        parent,
+        fs,
+        root,
+        &profile,
+        elf,
+        oer_chips_family_facts::generate::Stage::Runtime,
+    )?)
 }
 
 /// [`interrupt_stacks`] of an analysed runtime image.
@@ -783,11 +790,6 @@ pub fn interrupt_stacks_of(image: &Image) -> Result<InterruptStacks> {
         .as_ref()
         .ok_or("the image's chip names no [memory] map or [interrupts] contract")?;
     let interrupts = &contract.interrupts;
-    let symbol = |name: &str| -> Result<u32> {
-        image
-            .symbol(name)
-            .ok_or_else(|| format!("the runtime has no `{name}`").into())
-    };
     let field = |(offset, size): (u32, u32)| Field { offset, size };
     let mut control = crate::stack::budget::of_image();
     let facts = ImageFacts::new(elf, &[], &mut control)?;
@@ -839,7 +841,10 @@ pub fn interrupt_stacks_of(image: &Image) -> Result<InterruptStacks> {
     }
     let exception = trap_entry(
         &facts,
-        symbol(&interrupts.exception_entry_symbol)?,
+        image
+            .roots
+            .address(oer_chips_family_facts::generate::RootKind::ExceptionEntry)
+            .ok_or("the runtime holds no declared exception entry")?,
         &mut control,
     )?;
     // The handler a slot calls is a direct call of the slot's own code: a

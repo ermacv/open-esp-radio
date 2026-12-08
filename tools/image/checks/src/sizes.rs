@@ -145,7 +145,12 @@ impl Measurements {
             runtime = policy.runtime_profile(profile)?;
             &runtime
         };
-        let image = Image::read(parent, environment.fs, root, profile, elf)?;
+        let stage = if bootstrap {
+            oer_chips_family_facts::generate::Stage::Bootstrap
+        } else {
+            oer_chips_family_facts::generate::Stage::Runtime
+        };
+        let image = Image::read(parent, environment.fs, root, profile, elf, stage)?;
         let mut measured = Self::of(&image, profile)?;
         let tasks = if bootstrap {
             policy
