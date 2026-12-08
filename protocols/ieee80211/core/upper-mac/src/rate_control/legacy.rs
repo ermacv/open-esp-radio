@@ -1,7 +1,8 @@
 //! The nonempty legacy-rate set carried from association into rate selection.
 
+use oer_portable_bounded::{Member, Set};
 use oer_protocols_ieee80211_wire::phy::LegacyRate;
-use oer_protocols_ieee80211_wire::rates::{LEGACY_RATES, LegacyRateSet, RateSelection};
+use oer_protocols_ieee80211_wire::rates::{RateSelection, SupportedRate, of_rate_elements};
 
 /// All legacy rates admitted by an association. Unlike
 /// [`BasicRates`](crate::protection::BasicRates), this
@@ -9,13 +10,13 @@ use oer_protocols_ieee80211_wire::rates::{LEGACY_RATES, LegacyRateSet, RateSelec
 /// recognized rate; an empty advertisement cannot imply OFDM support.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct NegotiatedLegacyRates {
-    set: LegacyRateSet,
+    set: Set<SupportedRate>,
     /// Always a member, so selection never needs an out-of-set fallback.
     first: LegacyRate,
-    /// [`Self::constrain`] of each entry of [`LEGACY_RATES`], by its index;
+    /// [`Self::constrain`] of each [`SupportedRate`], by its place;
     /// `None` where the rate is admitted and keeps its preamble. Rate plans
     /// constrain every retry stage, so this is read, not computed.
-    constrained: [Option<LegacyRate>; LEGACY_RATES.len()],
+    constrained: [Option<LegacyRate>; <SupportedRate as Member>::ALL.len()],
 }
 
 impl NegotiatedLegacyRates {
@@ -23,15 +24,18 @@ impl NegotiatedLegacyRates {
     /// The caller supplies the association's common rates. Entries naming
     /// membership selectors or unsupported encodings do not name legacy rates.
     pub fn from_rate_elements(supported: &[u8], extended: &[u8]) -> Option<Self> {
-        let set = LegacyRateSet::from_rate_elements(supported, extended, RateSelection::All);
+        let set = of_rate_elements(supported, extended, RateSelection::All);
         Self::of_set(set)
     }
 
     /// The rates of a nonempty `set`.
-    fn of_set(set: LegacyRateSet) -> Option<Self> {
-        let first = set.rates().next()?;
-        let mut constrained = [None; LEGACY_RATES.len()];
-        for (slot, (_, rate)) in constrained.iter_mut().zip(LEGACY_RATES) {
+    fn of_set(set: Set<SupportedRate>) -> Option<Self> {
+        let first = set.members().next()?.rate();
+        let mut constrained = [None; <SupportedRate as Member>::ALL.len()];
+        for (slot, rate) in constrained
+            .iter_mut()
+            .zip(<SupportedRate as Member>::ALL.iter().map(|row| row.rate()))
+        {
             let chosen = constrain_in(set, first, rate);
             *slot = (chosen.kbps() != rate.kbps()).then_some(chosen);
         }
@@ -44,7 +48,7 @@ impl NegotiatedLegacyRates {
 
     /// Every admitted rate, with the long preamble for DSSS/CCK.
     pub fn rates(self) -> impl Iterator<Item = LegacyRate> {
-        self.set.rates()
+        self.set.members().map(SupportedRate::rate)
     }
 
     /// Support is independent of the separately negotiated DSSS preamble.
@@ -71,9 +75,9 @@ impl NegotiatedLegacyRates {
     /// selected preamble; another DSSS/CCK rate uses the long preamble.
     pub fn constrain(self, proposed: LegacyRate) -> LegacyRate {
         let kbps = proposed.kbps();
-        LEGACY_RATES
+        <SupportedRate as Member>::ALL
             .iter()
-            .position(|(_, rate)| rate.kbps() == kbps)
+            .position(|row| row.rate().kbps() == kbps)
             .and_then(|index| self.constrained.get(index).copied())
             .map_or_else(
                 || constrain_in(self.set, self.first, proposed),
@@ -85,11 +89,11 @@ impl NegotiatedLegacyRates {
 /// The fastest rate of `set` no faster than `proposed`, or its slowest if
 /// all exceed it; `proposed` itself when admitted. One pass, each the first
 /// of equals.
-fn constrain_in(set: LegacyRateSet, first: LegacyRate, proposed: LegacyRate) -> LegacyRate {
+fn constrain_in(set: Set<SupportedRate>, first: LegacyRate, proposed: LegacyRate) -> LegacyRate {
     let wanted = proposed.kbps();
     let mut slowest = first;
     let mut fastest_below: Option<LegacyRate> = None;
-    for rate in set.rates() {
+    for rate in set.members().map(SupportedRate::rate) {
         let kbps = rate.kbps();
         if kbps == wanted {
             return proposed;
@@ -162,15 +166,20 @@ mod tests {
 
     #[test]
     fn the_single_pass_selects_as_the_definition_for_every_set_and_rate() {
-        use oer_protocols_ieee80211_wire::rates::LegacyRateSet;
-        let proposals = LEGACY_RATES.iter().map(|(_, rate)| *rate).chain([
+        let rows = <SupportedRate as Member>::ALL;
+        let proposals = rows.iter().map(|row| row.rate()).chain([
             LegacyRate::Dsss2M(DsssPreamble::Short),
             LegacyRate::Cck5M5(DsssPreamble::Short),
             LegacyRate::Cck11M(DsssPreamble::Short),
         ]);
         let proposals: std::vec::Vec<LegacyRate> = proposals.collect();
-        for bits in 1_u16..(1 << LEGACY_RATES.len()) {
-            let set = LegacyRateSet::from_bits(bits);
+        for bits in 1_u16..(1 << rows.len()) {
+            let set = Set::of_each(
+                rows.iter()
+                    .enumerate()
+                    .filter(|(place, _)| bits & (1 << place) != 0)
+                    .map(|(_, row)| *row),
+            );
             let rates = NegotiatedLegacyRates::of_set(set).unwrap();
             for &proposed in &proposals {
                 assert_eq!(

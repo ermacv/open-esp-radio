@@ -20,7 +20,7 @@ fn bounded_filter_combines_type_rssi_and_address_without_payload_matching() {
         logical_length: bytes.len(),
     };
     let filter = MonitorFilter::all()
-        .frame_types(MonitorFrameTypeMask::DATA)
+        .frame_types(MonitorFrameType::Data.set())
         .minimum_rssi(oer_protocols_ieee80211_wire::power::Dbm::new(-60))
         .any_address(Eui48::new(selected));
 
@@ -32,7 +32,7 @@ fn bounded_filter_combines_type_rssi_and_address_without_payload_matching() {
     );
     assert!(
         !filter
-            .frame_types(MonitorFrameTypeMask::MANAGEMENT)
+            .frame_types(MonitorFrameType::Management.set())
             .accepts(&frame)
     );
 

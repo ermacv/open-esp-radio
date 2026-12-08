@@ -1,35 +1,44 @@
 //! Protection inputs and decisions shared by upper-MAC and the family policy.
+use oer_portable_bounded::Set;
 use oer_protocols_ieee802_wire::{Eui48, Eui48Kind};
 use oer_protocols_ieee80211_contracts_port::Protection;
 use oer_protocols_ieee80211_wire::{
     he::{HePacketPadding, HeTxopDurationRtsThreshold},
     phy::{LegacyRate, PhyRate},
     protection::{ErpProtection, HtProtectionMode},
-    rates::{LEGACY_RATES, LegacyRateSet, RateSelection},
+    rates::{RateSelection, SupportedRate, of_rate_elements},
 };
 
 /// Non-HT rates in one BSSBasicRateSet.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub struct BasicRates(LegacyRateSet);
+pub struct BasicRates(Set<SupportedRate>);
 
 impl BasicRates {
     /// No rate.
-    pub const EMPTY: Self = Self(LegacyRateSet::EMPTY);
+    pub const EMPTY: Self = Self(Set::EMPTY);
 
     /// Rates that every ERP station supports when a BSS names no usable
     /// rate: 1, 2, 5.5, 11, 6, 12 and 24 Mb/s.
-    pub const ERP_MANDATORY: Self = Self(LegacyRateSet::from_bits(0b0000_0001_0101_1111));
+    pub const ERP_MANDATORY: Self = Self(
+        SupportedRate::Dsss1M
+            .set()
+            .union(SupportedRate::Dsss2M.set())
+            .union(SupportedRate::Cck5M5.set())
+            .union(SupportedRate::Cck11M.set())
+            .union(SupportedRate::Ofdm6M.set())
+            .union(SupportedRate::Ofdm12M.set())
+            .union(SupportedRate::Ofdm24M.set()),
+    );
 
     /// Lowest mandatory ERP control rate.
-    pub const ERP_MANDATORY_HEAD: LegacyRate = {
-        let [(_, first), ..] = LEGACY_RATES;
-        first
-    };
+    pub const ERP_MANDATORY_HEAD: LegacyRate = SupportedRate::Dsss1M.rate();
 }
 
 // The mandatory set's first entry is present and eligible both with and
 // without ERP protection, so its iterator has this head before skip(1).
-const _: [(); 1] = [(); (BasicRates::ERP_MANDATORY.0.bits() & 1 != 0
+const _: [(); 1] = [(); (BasicRates::ERP_MANDATORY
+    .0
+    .includes(SupportedRate::Dsss1M.set())
     && matches!(BasicRates::ERP_MANDATORY_HEAD, LegacyRate::Dsss1M))
     as usize];
 
@@ -37,11 +46,7 @@ impl BasicRates {
     /// Collect rates marked basic in Supported Rates and Extended Supported
     /// Rates element bodies.
     pub fn from_rate_elements(supported: &[u8], extended: &[u8]) -> Self {
-        Self(LegacyRateSet::from_rate_elements(
-            supported,
-            extended,
-            RateSelection::Basic,
-        ))
+        Self(of_rate_elements(supported, extended, RateSelection::Basic))
     }
 
     /// Whether no requirement or rate is present.
@@ -51,7 +56,7 @@ impl BasicRates {
 
     /// The rates of the set, each with its long preamble.
     pub fn rates(self) -> impl Iterator<Item = LegacyRate> {
-        self.0.rates()
+        self.0.members().map(SupportedRate::rate)
     }
 }
 
@@ -155,36 +160,19 @@ pub struct ProtectedPpdu {
     pub psdu: TxPsdu,
 }
 
-/// Why one PPDU is protected; several sources can apply at once.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub struct TxProtectionReasons(u8);
-
-impl TxProtectionReasons {
-    /// ERP protection applies.
-    pub const ERP: Self = Self(1 << 0);
-    /// HT protection applies.
-    pub const HT: Self = Self(1 << 1);
-    /// HE duration exceeds the advertised threshold.
-    pub const HE_TXOP_DURATION: Self = Self(1 << 2);
-    /// PSDU length exceeds the local RTS threshold.
-    pub const LENGTH: Self = Self(1 << 3);
-
-    /// Whether all supplied reasons are present.
-    pub const fn contains(self, other: Self) -> bool {
-        self.0 & other.0 == other.0
-    }
-
-    /// Whether no requirement or rate is present.
-    pub const fn is_empty(self) -> bool {
-        self.0 == 0
-    }
-
-    /// Include a reason when its requirement applies (`Some`).
-    pub const fn with(self, other: Option<Self>) -> Self {
-        match other {
-            Some(other) => Self(self.0 | other.0),
-            None => self,
-        }
+oer_portable_bounded::members! {
+    /// Why one PPDU is protected; several sources can apply at once, a set
+    /// of them.
+    #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+    pub enum TxProtectionReason {
+        /// ERP protection applies.
+        Erp,
+        /// HT protection applies.
+        Ht,
+        /// HE duration exceeds the advertised threshold.
+        HeTxopDuration,
+        /// PSDU length exceeds the local RTS threshold.
+        Length,
     }
 }
 
@@ -194,13 +182,13 @@ pub struct TxProtectionDecision {
     /// Control exchange selected by the profile.
     pub protection: Protection,
     /// Requirements that selected this exchange.
-    pub reasons: TxProtectionReasons,
+    pub reasons: Set<TxProtectionReason>,
 }
 
 impl TxProtectionDecision {
     /// No preceding control exchange or applicable reason.
     pub const UNPROTECTED: Self = Self {
         protection: Protection::None,
-        reasons: TxProtectionReasons(0),
+        reasons: Set::EMPTY,
     };
 }

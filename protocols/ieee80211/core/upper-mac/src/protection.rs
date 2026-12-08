@@ -20,6 +20,7 @@
 //! estimate a transmitter uses, so it is an [`HeTxopRtsBudget`] the caller
 //! supplies.
 
+use oer_portable_bounded::Set;
 use oer_protocols_ieee80211_wire::{
     he::{HePacketPadding, HeTxopDurationRtsThreshold},
     phy::{DsssPreamble, HeRate, LegacyRate, PhyRate, PpduBandwidth},
@@ -51,7 +52,7 @@ impl<B: HeTxopRtsBudget + ?Sized> HeTxopRtsBudget for &B {
 mod bss;
 pub use bss::{
     BasicRates, BssProtection, ProtectedPpdu, RtsLengthThreshold, TxProtectionDecision,
-    TxProtectionReasons, TxPsdu, TxReceiver,
+    TxProtectionReason, TxPsdu, TxReceiver,
 };
 use oer_protocols_ieee80211_contracts_port::Protection;
 
@@ -142,11 +143,12 @@ impl ProtectionPolicy {
             TxPsdu::Ampdu { .. } => false,
         };
         let erp = self.bss.erp.use_protection() && non_dsss;
-        let reasons = TxProtectionReasons::default()
-            .with(erp.then_some(TxProtectionReasons::ERP))
-            .with(ht_protected.then_some(TxProtectionReasons::HT))
-            .with((individual && he_txop).then_some(TxProtectionReasons::HE_TXOP_DURATION))
-            .with((individual && length).then_some(TxProtectionReasons::LENGTH));
+        let reasons = Set::of_present([
+            (erp, TxProtectionReason::Erp),
+            (ht_protected, TxProtectionReason::Ht),
+            (individual && he_txop, TxProtectionReason::HeTxopDuration),
+            (individual && length, TxProtectionReason::Length),
+        ]);
 
         let rts = individual && (ht_protected || he_txop || length);
         let protection = if rts {
