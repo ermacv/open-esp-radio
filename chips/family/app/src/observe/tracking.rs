@@ -5,6 +5,7 @@
 //! and the longest tick belong to an epoch (the parts' epoch): the first
 //! tick of a new epoch starts them afresh. Counts wrap at 2^32.
 
+use oer_portable_bounded::{Member, Set};
 use core::sync::atomic::{AtomicU32, Ordering, fence};
 
 use super::{Concurrent, bump};
@@ -21,40 +22,28 @@ pub struct Tick {
 /// Whether a tick tracked.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum Ran {
-    Tracked(Branches),
+    Tracked(Set<Branch>),
     #[default]
     NotDue,
     Unavailable,
 }
 
-/// A branch a tracked tick may commit.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Branch {
-    Inhibited,
-    RfpllCorrected,
-    WifiI2cChanged,
-    WifiTxPower,
-    BluetoothIeee802154TxPower,
-    CalibrationCommon,
-    CalibrationTransmit,
+oer_portable_bounded::members! {
+    /// A branch a tracked tick may commit; the branches of one tick are a
+    /// set of them.
+    #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+    pub enum Branch {
+        Inhibited,
+        RfpllCorrected,
+        WifiI2cChanged,
+        WifiTxPower,
+        BluetoothIeee802154TxPower,
+        CalibrationCommon,
+        CalibrationTransmit,
+    }
 }
 
 impl Branch {
-    /// Every branch, in its count's order.
-    pub const ALL: [Self; 7] = [
-        Self::Inhibited,
-        Self::RfpllCorrected,
-        Self::WifiI2cChanged,
-        Self::WifiTxPower,
-        Self::BluetoothIeee802154TxPower,
-        Self::CalibrationCommon,
-        Self::CalibrationTransmit,
-    ];
-
-    const fn bit(self) -> u8 {
-        1 << self as u8
-    }
-
     const fn count(self) -> usize {
         match self {
             Self::Inhibited => INHIBITED,
@@ -65,27 +54,6 @@ impl Branch {
             Self::CalibrationCommon => CALIBRATION_COMMON,
             Self::CalibrationTransmit => CALIBRATION_TRANSMIT,
         }
-    }
-}
-
-/// The branches one tracked tick committed, a set of [`Branch`]es.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub struct Branches(u8);
-
-impl Branches {
-    /// No branch.
-    pub const NONE: Self = Self(0);
-
-    /// These branches and `branch`.
-    #[must_use]
-    pub const fn with(self, branch: Branch) -> Self {
-        Self(self.0 | branch.bit())
-    }
-
-    /// Whether `branch` is among them.
-    #[must_use]
-    pub const fn contains(self, branch: Branch) -> bool {
-        self.0 & branch.bit() != 0
     }
 }
 
@@ -175,7 +143,7 @@ impl TrackingCounter {
         match tick.ran {
             Ran::Tracked(branches) => {
                 self.bump(TICKS, 1);
-                for branch in Branch::ALL {
+                for &branch in <Branch as Member>::ALL {
                     self.bump(branch.count(), u32::from(branches.contains(branch)));
                 }
             }
