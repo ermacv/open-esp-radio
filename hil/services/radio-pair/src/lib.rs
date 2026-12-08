@@ -375,6 +375,11 @@ pub enum Item {
     HpSysClkrstUsbDeviceCtrl0,
     /// `CNNT_SYS.SYS_HP_USB_DEVICE_CTRL`, the console's PHY clock and reset.
     CnntSysHpUsbDeviceCtrl,
+    /// The ordinary transmit queue's `WIFI_MAC` `POWER` word as the sender
+    /// reads it when the snapshot is asked, signed codes: index 0 the data
+    /// primary, 1 the data alternate, 2 the RTS primary, 3 the RTS
+    /// alternate.
+    MacTxQueuePower,
 }
 
 /// Bring the radio up: the PHY's registration, coexistence, power, clocks,

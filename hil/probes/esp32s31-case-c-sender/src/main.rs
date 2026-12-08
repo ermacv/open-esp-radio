@@ -61,5 +61,12 @@ mod radio;
 mod usb;
 #[cfg(target_arch = "riscv32")]
 use image::{ConsoleUsb, InterruptTable, WakeToken};
+#[cfg(target_arch = "riscv32")]
+/// The targets the sender transmits at, before the regulatory ceiling
+/// (`radio.rs`): the product's per-rate targets (`tasks/624`).
+pub(crate) fn transmit_targets() -> oer_chips_esp32s31_radio_phy::PhyTxTargetPowerProfile {
+    oer_chips_esp32s31_radio_phy::PhyTxTargetPowerProfile::PRODUCTION
+}
+
 #[cfg(not(target_arch = "riscv32"))]
 fn main() {}

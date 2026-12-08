@@ -488,6 +488,27 @@ pub(super) fn queue_state(access: &mut RadioAccess) -> service::QueueState {
     }
 }
 
+/// The ordinary queue's power codes as the MAC holds them now (`WIFI_MAC`
+/// queue `POWER`, read through the HAL's queue snapshot), as snapshot
+/// readings: the data primary and alternate, then the RTS primary and
+/// alternate.
+pub(super) fn queue_power(access: &mut RadioAccess) -> [service::Reading; 4] {
+    let codes = access
+        .wifi_mac_hal()
+        .ordinary_tx_queue_snapshot(QUEUE)
+        .power_codes;
+    let mut index = 0_u8;
+    codes.map(|code| {
+        let reading = service::Reading {
+            item: service::Item::MacTxQueuePower,
+            index,
+            value: service::Value::Signed(i32::from(code)),
+        };
+        index = index.saturating_add(1);
+        reading
+    })
+}
+
 /// The pool and the ordinary descriptor, made once a boot: every round
 /// borrows them.
 pub(super) fn prepare(sources: &Sources) -> Result<(Frames, Descriptor), Failure> {
