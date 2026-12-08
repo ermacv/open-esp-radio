@@ -16,7 +16,7 @@ channel context. `WifiPlan` retains the checked station, AP and monitor
 configuration; `standalone_monitor` narrows it to an exclusive monitor plan.
 Credentials, scan policy, DMA storage and executor resources belong to the
 service or composition. Monitor filters remain upper-MAC policy. ESP-NOW's
-exclusive station-address plan is outside the build (`core/extensions/esp-now`).
+exclusive station-address plan is at the tag `legacy-unbuilt-2026-12-08`.
 
 The arbiter carries the lower-MAC `GateOpen<'id>` and `GateClosed<'id>`
 directly. Both own the install's one `GatePlace`; only the backend's

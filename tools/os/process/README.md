@@ -199,10 +199,7 @@ started by the stub, with these exceptions, each named at its site:
 - a program whose parent is Cargo: the build script of
   `tools/image/compiler-facts` asks the compiler for its sysroot;
 - test code: the tests' own commands and `tools/test/ui-cases`, a harness
-  only tests reach, whose owner is the test binary;
-- the HIL scenarios outside the workspace (`hil/scenarios/wifi-access-point`,
-  `sdk-station`, `wifi-load`), which start `ip`, `ping`, `wpa_cli` and
-  `sudo` with `std`'s `Command`.
+  only tests reach, whose owner is the test binary.
 
 `Program::supervised_output` is a bounded output probe.
 Captured stdout and stderr are drained concurrently. Background captures should

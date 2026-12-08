@@ -113,10 +113,10 @@ supplied number. Its `sequence.rs` owns the transmit sequence spaces of every
 role. Espressif policy parameters live in
 [`oer-chips-family-radio-ieee80211-policy`](../../chips/family/radio/ieee80211/policy/README.md).
 
-ESP-NOW (`core/extensions/esp-now`, the wire's `extensions/espressif`), NDP
+ESP-NOW's wire formats (the wire's `extensions/espressif`), NDP
 Announcement (the wire's `ndpa.rs`), Trigger frames (`trigger.rs`) and the monitor's channel sequence
 (`core/upper-mac/src/monitor/channels.rs`) are kept as sources outside the
-build.
+build. ESP-NOW's own package is at the tag `legacy-unbuilt-2026-12-08`.
 
 The cores and the runtime keep no counters or diagnostics of their own work.
 An owner (the station, its data plane, the receive agreements) takes `&mut impl oer_portable_events::EventSink<E>` as a call

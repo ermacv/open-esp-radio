@@ -2,7 +2,7 @@
 
 Builds the staged images, writes them into a stand board's flash and runs
 them to a verdict. An image is named by its directory: an example
-(`examples/wifi-station` is `wifi-station`), a probe (`hil/probes/esp32s31-rx-ring`
+(`examples/<name>` is `<name>`), a probe (`hil/probes/esp32s31-rx-ring`
 is `esp32s31-rx-ring`) or a HIL image as `hil-<directory>` (`hil/images/aes` is
 `hil-aes`). A path is refused, so a bundle stays below `target/fw/`. An image
 on the application entry names no chip: the build selects the board's chip

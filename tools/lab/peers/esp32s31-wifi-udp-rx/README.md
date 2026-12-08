@@ -2,9 +2,9 @@
 
 This ESP-IDF application turns an ESP32-S31 board into a vendor Wi-Fi
 station that joins the stand's access point and counts the host's UDP load,
-so the [Wi-Fi load scenario](../../../../hil/scenarios/wifi-load/README.md)'s
-RX levels run against the vendor driver and IP stack on the same board as
-against the open station. The radio starts only on `JOIN`: a boot leaves it
+so that a Wi-Fi load scenario's RX levels run against the vendor driver and
+IP stack on the same board as against the open station. The scenario that
+drove it, `wifi-load`, is at the tag `legacy-unbuilt-2026-12-08`. The radio starts only on `JOIN`: a boot leaves it
 off.
 
 ## Variants
@@ -32,19 +32,13 @@ it is built again.
 ```console
 cargo fw idf build wifi-udp-rx-peer
 cargo fw idf build wifi-udp-rx-fast-peer
-OER_WIFI_LOAD_VENDOR=fast OER_WIFI_LOAD_MBPS=100 cargo hil run wifi-load --board <board>
 ```
 
-`OER_WIFI_LOAD_VENDOR=socket|fast` makes the scenario's program run its RX
-levels against this peer instead of its cases (`--list`, `--case path|rx`
-and `--board` as for the cases, read before the stand). It leases the
-board, the router and the air exclusively, writes the variant's image
-bundle unless the board runs it (the LAB service journals it; the next HIL
-run writes its own image again), resets the board, applies the router's
-station profile with a generated network and hands that network to the peer
-in one `JOIN` line of its console input. The network's name and passphrase
-are never printed, stored or put in an argument; every console line the host
-keeps has them removed.
+The host program that leased the board, the router and the air, wrote the
+variant's bundle, applied the router's station profile with a generated
+network and handed it to the peer in one `JOIN` line is the `wifi-load`
+scenario at the tag `legacy-unbuilt-2026-12-08`. The network's name and passphrase are
+never printed, stored or put in an argument.
 
 `sdkconfig.defaults` sets the open station's receive conditions: AMPDU RX
 on with a 16-MPDU Block Ack window, 32 static RX buffers (the open
@@ -65,10 +59,10 @@ applied up to the last one pending after the joined link's facts were read
 still says associated and addressed, and none of those events changed the
 link since the read began (its epoch): a disconnection queued behind the
 address is no join, and facts read on a link that went and came back are
-read again on the new one, within the join's 30 s. Its host test
-([`test/link_test.c`](test/link_test.c)) runs in
-`cargo test -p oer-hil-scenarios-wifi-load` (`tests/peer_link.rs`) with the
-host's C compiler (`$OER_HOST_CC`, else `cc`); a missing compiler fails it.
+read again on the new one, within the join's 30 s. Its host test is
+[`test/link_test.c`](test/link_test.c); its Rust runner, which compiled it
+with the host's C compiler, is `tests/peer_link.rs` of the `wifi-load`
+scenario at the tag `legacy-unbuilt-2026-12-08`, and nothing in the tree runs it.
 
 The IP stack's counters are read in lwIP's own thread (`tcpip_api_call`):
 the run task samples them every 100 ms and adds up their 16-bit differences
@@ -95,9 +89,8 @@ host ignores any other output. At start the peer prints
 
 `REPORT` prints, every line with `run=<run>`:
 
-- `@RX`: the load header's count, the
-  [tally](../../../../hil/services/load/src/tally.rs) the image and the host
-  keep: distinct `datagrams` and `bytes`, those within the window
+- `@RX`: the load header's count, the tally the image and the host keep (a
+  run's sequence numbers, the load service at the tag `legacy-unbuilt-2026-12-08`): distinct `datagrams` and `bytes`, those within the window
   (`window_datagrams`, `window_bytes`), `lost` (sequences up to the highest
   that never arrived), `reordered`, `duplicates`, `untracked` (at or past the
   peer's 2^18 sequences), `highest`, `foreign` datagrams, probes `echoed` and

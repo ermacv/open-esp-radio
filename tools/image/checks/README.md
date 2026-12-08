@@ -210,10 +210,8 @@ smaller ones counted and variable ones per caller. Each listed site and
 caller names the panic check's roots whose bound reaches its caller, and
 each root has its totals (sites, constant sites and bytes, variable sites);
 `-` collects the sites no root reaches. `runtime-copies.json`
-(`copies::Copies`, read with `copies::read`) holds every site with its
-return address, its caller's code range, its source and roots, and the copy
-entries' code ranges, for a host program that weights the sites by a PC
-profile. The report decides nothing and fails no build.
+(`copies::Copies`) holds every site with its return address, its caller's
+code range, its source and roots, and the copy entries' code ranges. The report decides nothing and fails no build.
 
 The S31 accesses flash and PSRAM through separate MSPI controllers: a flash
 operation does not disable the PSRAM cache. Placement follows this hardware

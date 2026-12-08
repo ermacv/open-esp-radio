@@ -54,21 +54,6 @@ fn the_name_follows_the_path() {
         ("hil/services/aes", "oer-hil-services-aes"),
         ("hil/scenarios/radio-pair", "oer-hil-scenarios-radio-pair"),
         ("hil/services/radio-pair", "oer-hil-services-radio-pair"),
-        ("hil/services/load", "oer-hil-services-load"),
-        ("hil/scenarios/wifi-load", "oer-hil-scenarios-wifi-load"),
-        (
-            "hil/scenarios/wifi-station",
-            "oer-hil-scenarios-wifi-station",
-        ),
-        ("hil/services/wifi-station", "oer-hil-services-wifi-station"),
-        (
-            "hil/scenarios/wifi-access-point",
-            "oer-hil-scenarios-wifi-access-point",
-        ),
-        (
-            "hil/services/wifi-access-point",
-            "oer-hil-services-wifi-access-point",
-        ),
         ("tools/image/build", "oer-tools-image-build"),
         ("tools/image/bundle", "oer-tools-image-bundle"),
         ("tools/image/cli", "oer-tools-image-cli"),
@@ -165,7 +150,7 @@ fn the_boundary_is_named_by_package_or_domain() {
         "portable/interrupt-table",
         "tools/os/durable",
         "tools/hil/link",
-        "examples/wifi-station",
+        "examples/example",
         "hil/images/aes",
         "tools/lab/fixture-helpers",
     ] {
@@ -3449,7 +3434,7 @@ fn the_tool_rule_refuses_an_edge_from_a_product_and_takes_one_between_tools() {
         member("chips/esp32s31/hal", &["tools/test/journal", tool]),
         member("portable/time", &["tools/analysis/elf"]),
         member("tools/test/journal", &["tools/analysis/elf"]),
-        member("examples/wifi-station", &["hil/scenarios/aes"]),
+        member("examples/example", &["hil/scenarios/aes"]),
     ];
     assert_eq!(
         forbidden_edges(&members, product_reaches_a_tool),
@@ -3458,7 +3443,7 @@ fn the_tool_rule_refuses_an_edge_from_a_product_and_takes_one_between_tools() {
                 ("chips/esp32s31/hal", tool),
                 ("portable/time", "tools/analysis/elf"),
                 ("tools/test/journal", "tools/analysis/elf"),
-                ("examples/wifi-station", "hil/scenarios/aes"),
+                ("examples/example", "hil/scenarios/aes"),
             ]
             .map(|(from, to)| (from.to_owned(), to.to_owned()))
         )
@@ -4432,7 +4417,7 @@ fn hil_roles_keep_radio_out_of_the_framework_and_images_behind_the_entry() {
             (Role::Platform, "chips/family/platform/runtime", true),
             (Role::HardwareAccess, "portable/riscv", true),
             (Role::HardwareAccess, "portable/mmio", false),
-            (Role::HilBinding, "hil/services/sdk-station", false),
+            (Role::HilBinding, "hil/services/example", false),
             (Role::Hal, "chips/esp32s31/hal", false),
         ],
     );
@@ -4596,12 +4581,7 @@ fn every_hil_image_is_an_application_of_the_entry() {
 #[test]
 fn a_hil_image_without_the_entry_is_named_and_another_image_is_not() {
     let members = [
-        member(
-            "hil/images/wifi-station",
-            "station",
-            Built::Executable,
-            &["oer"],
-        ),
+        member("hil/images/example", "station", Built::Executable, &["oer"]),
         member(
             "hil/images/aes",
             "hand-built",
@@ -5665,16 +5645,16 @@ fn the_trait_object_scan_takes_library_packages_and_skips_tests_and_tools() {
         "chips/esp32s31/hal",
         "oer",
         "hil/agent",
-        "hil/images/wifi-station",
-        "hil/services/load",
+        "hil/images/example",
+        "hil/services/example",
     ] {
         assert!(reaches_images(library), "{library}");
     }
     for other in [
         "tools/image/build",
-        "hil/scenarios/wifi-load",
+        "hil/scenarios/example",
         "hil/probes/esp32s31-rx-ring",
-        "examples/wifi-station",
+        "examples/example",
     ] {
         assert!(!reaches_images(other), "{other}");
     }
@@ -6796,8 +6776,6 @@ const STEP_BY_PLACE: &[(&str, &str)] = &[
     ("oer/", BY_PUMP),
     ("protocols/network/runtime", BY_PUMP),
     ("protocols/network/testing", BY_PUMP),
-    ("hil/scenarios/sdk-station", BY_PUMP),
-    ("hil/scenarios/wifi-access-point", BY_PUMP),
     ("protocols/ieee80211/core/arbiter", BY_CONTROLLER),
     ("protocols/ieee80211/core/roles", BY_CONTROLLER),
     ("protocols/ieee80211/core/datapath", BY_CONTROLLER),

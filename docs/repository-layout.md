@@ -84,15 +84,17 @@ knowledge and the vendor facts) and no code.
 The last tree in which CI built both radios is the tag
 `legacy-bluetooth-ieee802154-2026-11-15`.
 
-The workspace's `exclude` names the packages that stay as sources and are
-not built. Kept, until a plan takes it up: ESP-NOW
-(`protocols/ieee80211/core/extensions/esp-now/`).
+Every package in the tree builds. The packages that stood outside the build
+(ESP-NOW's `protocols/ieee80211/core/extensions/esp-now/`, the old Wi-Fi
+path's images, scenarios and services, and the retained trace recorder) are
+at the tag `legacy-unbuilt-2026-12-08`; the old path's own backend, station, radio
+system and client are at `legacy-wifi-2026-11-20`.
 
 Inside built packages, files stay as sources outside their
 crate's module tree:
 - the family application's observation counters
-  (`chips/family/app/src/observe{.rs,/}`), whose one reader is
-  `hil/images/wifi-station`.
+  (`chips/family/app/src/observe{.rs,/}`), whose one reader is at the tag
+  `legacy-unbuilt-2026-12-08`;
 - the access point's SAE responder, until the access point's role serves
   SAE: `rsn`'s `authenticator/sae{.rs,/}`, the validity of a station's
   Commit and the anti-clogging tokens (`sae/access_point.rs`, with their
@@ -102,15 +104,6 @@ crate's module tree:
   (`extensions/espressif{.rs,/}`), NDP Announcement (`ndpa{.rs,/}`) and
   Trigger frames with HE control (`trigger{.rs,/}`), and the upper MAC's
   monitor channel sequence and policy (`monitor/channels.rs`).
-
-Awaiting deletion at their successor:
-- what stood on the old Wi-Fi path (its backend, station, radio system and
-  client at the tag `legacy-wifi-2026-11-20`): `examples/wifi-station/`,
-  `hil/images/{wifi-station, wifi-access-point}/`,
-  `hil/scenarios/{wifi-load, wifi-station}/`, `hil/services/{load, wifi-station}/`;
-- what served only those images: `hil/services/{fault, sdk-station,
-  wifi-access-point}/` and `hil/scenarios/{sdk-station, wifi-access-point}/`;
-- the old backend's retained trace recorder (`portable/trace-recorder/`).
 
 The station's acceptance suite
 (`protocols/network/testing/model/station-suite/`) is kept beside its package;

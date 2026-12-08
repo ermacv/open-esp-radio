@@ -125,8 +125,8 @@ polls it (`!Send`).
 ## A hart's counters (`oer::cpu`)
 
 The family's observation counters (`chips/family/app/src/observe`) are
-outside the build with their one reader, `hil-wifi-station`; their files
-stay as sources. What a hart counts of its own work is in `oer::cpu`, in
+outside the build; their files stay as sources, and their one reader is at
+the tag `legacy-unbuilt-2026-12-08`. What a hart counts of its own work is in `oer::cpu`, in
 every build: it hooks no poll and no frame. The entry hands
 each hart's reader to the code that runs there; each stays on its hart.
 

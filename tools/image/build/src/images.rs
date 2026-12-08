@@ -273,11 +273,11 @@ mod tests {
 
     #[test]
     fn an_image_is_named_by_its_directory_and_never_by_a_path() {
-        let fs = repository(&["hil/images/wifi-station"]);
+        let fs = repository(&["hil/images/example"]);
         let root = Path::new(ROOT);
         for path in [
             "../../hil/images/station",
-            "hil/images/wifi-station",
+            "hil/images/example",
             ".station",
             "",
         ] {
@@ -285,11 +285,11 @@ mod tests {
             assert!(refused.contains("not an image name"), "{path}: {refused}");
         }
         assert_eq!(
-            package(&fs, root, "hil-wifi-station").unwrap(),
-            "oer-hil-images-wifi-station"
+            package(&fs, root, "hil-example").unwrap(),
+            "oer-hil-images-example"
         );
         // A HIL image is named with its root's prefix, never bare.
-        assert!(package(&fs, root, "wifi-station").is_err());
+        assert!(package(&fs, root, "example").is_err());
     }
 
     #[test]

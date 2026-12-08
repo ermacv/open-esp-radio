@@ -197,15 +197,6 @@ fn the_machine_readable_sites_hold_return_addresses_code_ranges_and_roots() {
     assert_eq!((large.entry.as_str(), large.bytes), ("memmove", Some(1240)));
     assert_eq!(large.roots, ["hart0-P2"]);
     assert!(copies.sites[2].roots.is_empty());
-
-    assert_eq!(
-        parse(&serde_json::to_vec(&copies).unwrap()).unwrap(),
-        copies
-    );
-    let mut other = copies.clone();
-    other.schema = SCHEMA + 1;
-    let error = parse(&serde_json::to_vec(&other).unwrap()).unwrap_err();
-    assert!(error.to_string().contains("schema"), "{error}");
 }
 
 #[test]

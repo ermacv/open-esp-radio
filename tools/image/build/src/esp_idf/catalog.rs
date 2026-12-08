@@ -146,22 +146,6 @@ pub fn build(parent: oer_tools_os_process::Parent, root: &Path, image: &str) -> 
         .ok_or_else(|| "the build produced no image".into())
 }
 
-/// The record of the catalog entry `image`'s last build in the tree at
-/// `root` when it followed the entry's current recipe; an error naming the
-/// build command when the entry is not built or its sources or pins changed
-/// since. Its path signature stays for wifi-load, which reads the host.
-pub fn current(root: &Path, image: &str) -> Result<idf::Build> {
-    current_in(&oer_tools_os_durable::Host, root, image)
-}
-
-/// [`current`] with the tree at `root` in `fs`.
-fn current_in(fs: &dyn FileSystem, root: &Path, image: &str) -> Result<idf::Build> {
-    let entries = entries(fs, root)?;
-    let entry = entry(&entries, image)?;
-    idf::current(fs, root, &entry.pins, &entry.project(root))
-        .map_err(|error| format!("{error}; run `cargo fw idf build {image}`").into())
-}
-
 /// The application a built entry provides and its SHA-256.
 pub fn product(build: &idf::Build) -> (PathBuf, String) {
     (
@@ -320,105 +304,6 @@ mod tests {
         assert_eq!(subdirectories(&fs, peers).unwrap(), [peers.join("a")]);
         fs.fail_after(Operation::SymlinkMetadata, 1, Fault::Refuse(Errno::ACCESS));
         assert!(subdirectories(&fs, peers).is_err());
-    }
-
-    /// Record in `fs` a build of `entry` that followed its current recipe.
-    fn record_current_build(fs: &Memory, root: &Path, entry: &Entry) {
-        let project = entry.project(root);
-        let output = idf::output(root, &project);
-        let recipe = idf::recipe(fs, root, &entry.pins, &project).unwrap();
-        let build: idf::Build = serde_json::from_value(serde_json::json!({
-            "chip": entry.chip,
-            "project": project.name,
-            "idf_revision": "aa",
-            "overrides": [],
-            "application": "",
-            "application_sha256": "",
-            "elf": "",
-            "recipe": recipe,
-        }))
-        .unwrap();
-        fs.put(
-            &output.join("build.json"),
-            &serde_json::to_vec(&build).unwrap(),
-        )
-        .unwrap();
-    }
-
-    #[test]
-    fn a_shared_file_makes_every_entry_that_reads_it_not_current_when_it_changes() {
-        let fs = Memory::new();
-        let root = Path::new("/repository");
-        fs.put(
-            &root.join("chips/chip-a/vendor/artifacts.toml"),
-            b"schema = 1\nartifact = []\n\n[[source]]\nid = \"esp-idf\"\nkind = \"git\"\n\
-              repository = \"https://example.invalid/esp-idf\"\nrevision = \"aa\"\n",
-        )
-        .unwrap();
-        const TABLE: &str = "../../../../chips/chip-a/facts/partitions/applications.csv";
-        put_project(
-            &fs,
-            root,
-            "tools/lab/peers/socket",
-            &format!(
-                "image = \"socket-peer\"\nchip = \"chip-a\"\npins = \"chip-a\"\n\
-                 shared = [\"{TABLE}\"]\n"
-            ),
-        );
-        put_project(
-            &fs,
-            root,
-            "tools/lab/peers/fast",
-            &format!(
-                "image = \"fast-peer\"\nchip = \"chip-a\"\npins = \"chip-a\"\n\
-                 shared = [\"../socket/main/peer.c\", \"../socket/sdkconfig.defaults\", \"{TABLE}\"]\n"
-            ),
-        );
-        let socket = root.join("tools/lab/peers/socket");
-        fs.put(&socket.join("main/peer.c"), b"#define PROTOCOL_VERSION 2\n")
-            .unwrap();
-        fs.put(
-            &socket.join("sdkconfig.defaults"),
-            format!("CONFIG_PARTITION_TABLE_CUSTOM_FILENAME=\"{TABLE}\"\n").as_bytes(),
-        )
-        .unwrap();
-        let table = root.join("chips/chip-a/facts/partitions/applications.csv");
-        fs.put(&table, b"ota_0, app, ota_0, 0x20000, 0x400000,\n")
-            .unwrap();
-        let entries = entries(&fs, root).unwrap();
-        for entry in &entries {
-            record_current_build(&fs, root, entry);
-        }
-        let current = |image: &str| current_in(&fs, root, image).is_ok();
-        assert!(current("socket-peer") && current("fast-peer"));
-        for (path, changed) in [
-            (socket.join("main/peer.c"), "#define PROTOCOL_VERSION 3\n"),
-            (socket.join("sdkconfig.defaults"), "CONFIG_A=n\n"),
-            (table.clone(), "ota_0, app, ota_0, 0x20000, 0x300000,\n"),
-        ] {
-            let file = path.display();
-            let before = fs.read(&path).unwrap();
-            fs.put(&path, changed.as_bytes()).unwrap();
-            assert!(!current("socket-peer"), "{file} changed: socket current");
-            assert!(!current("fast-peer"), "{file} changed: fast current");
-            fs.put(&path, &before).unwrap();
-            assert!(
-                current("socket-peer") && current("fast-peer"),
-                "{file} restored"
-            );
-            fs.remove_file(&path).unwrap();
-            assert!(!current("socket-peer"), "{file} removed: socket current");
-            let error = current_in(&fs, root, "fast-peer")
-                .err()
-                .unwrap()
-                .to_string();
-            assert!(error.contains("shared file"), "{file} removed: {error}");
-            fs.put(&path, &before).unwrap();
-            assert!(
-                current("socket-peer") && current("fast-peer"),
-                "{file} restored"
-            );
-        }
     }
 
     /// A manifest `manifest` of the project `directory` below `root` in
