@@ -22,7 +22,15 @@ pub fn probe(
     elf: &std::path::Path,
     output: &std::path::Path,
 ) -> super::Result<()> {
-    let image = Image::read(parent, environment.fs, root, profile, elf)?;
+    // The probe images are runtime images.
+    let image = Image::read(
+        parent,
+        environment.fs,
+        root,
+        profile,
+        elf,
+        oer_chips_family_facts::generate::Stage::Runtime,
+    )?;
     let report = Report::new(&image, policy);
     let mut body = {
         let mut body = String::new();

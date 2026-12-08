@@ -14,7 +14,12 @@ pub(crate) fn contract() -> Contract {
         .map(crate::stack::contract::tracked_profile)
         .find_map(|profile| {
             let margin = crate::stack::contract::tracked_margin(&profile.facts.id);
-            Contract::of(&profile, margin)
+            Contract::of(
+                &profile,
+                margin,
+                oer_chips_family_facts::generate::Stage::Runtime,
+            )
+            .expect("the tracked roots")
         })
         .expect("a chip names an interrupt contract")
 }

@@ -1,0 +1,189 @@
+use super::*;
+
+const ENTRY: u32 = 0x100;
+const TRAP: u32 = 0x200;
+const STUB: u32 = 0x300;
+const HANDLER: u32 = 0x400;
+const SECONDARY: u32 = 0x500;
+const FAULT: u32 = 0x600;
+const STARTER: u32 = 0x700;
+const SLOTS: u32 = 4;
+
+fn root(symbol: &str, kind: RootKind, presence: Presence) -> Root {
+    Root {
+        symbol: symbol.into(),
+        kind,
+        presence,
+    }
+}
+
+/// One of each kind: hart 0's line 1 entry and handler, and hart 1's
+/// entries.
+fn roots() -> Vec<Root> {
+    Vec::from([
+        root("entry", RootKind::StageEntry, Presence::Required),
+        root("trap", RootKind::ExceptionEntry, Presence::Required),
+        root(
+            "stub",
+            RootKind::VectorEntry { hart: 0, line: 1 },
+            Presence::Required,
+        ),
+        root(
+            "handler",
+            RootKind::Handler { hart: 0, line: 1 },
+            Presence::Required,
+        ),
+        root(
+            "secondary",
+            RootKind::SecondaryEntry { hart: 1 },
+            Presence::Linked,
+        ),
+        root(
+            "fault",
+            RootKind::SecondaryFault { hart: 1 },
+            Presence::Linked,
+        ),
+    ])
+}
+
+/// An image that installs every root of [`roots`] where its kind says.
+fn installed() -> View {
+    let mut functions = BTreeMap::new();
+    for (name, start) in [
+        ("entry", ENTRY),
+        ("trap", TRAP),
+        ("stub", STUB),
+        ("handler", HANDLER),
+        ("secondary", SECONDARY),
+        ("fault", FAULT),
+        ("starter", STARTER),
+    ] {
+        functions.insert(name.into(), (start, start + 0x40));
+    }
+    View {
+        functions,
+        symbols: BTreeMap::from([("bound".into(), 0x800)]),
+        entry: u64::from(ENTRY),
+        references: Vec::from([
+            // The stage entry installs the trap; the stub calls the handler;
+            // the starter writes the secondary entry; the secondary entry
+            // installs its fault entry.
+            (ENTRY + 8, TRAP),
+            (STUB + 4, HANDLER),
+            (STARTER + 12, SECONDARY),
+            (SECONDARY + 16, FAULT),
+        ]),
+        // Hart 0's line 1 holds the stub (with the CLIC mode bit).
+        vector_words: Vec::from([0, STUB | 1, 0, 0, 0, 0, 0, 0]),
+    }
+}
+
+fn refusal(view: &View, roots: &[Root], bounds: &[String]) -> String {
+    check(view, roots, bounds, SLOTS)
+        .expect_err("a refusal")
+        .to_string()
+}
+
+#[test]
+fn every_root_installed_where_its_kind_says_is_checked_with_its_address() {
+    let checks = check(&installed(), &roots(), &["bound".into()], SLOTS).expect("checked");
+    assert_eq!(checks.roots.len(), roots().len());
+    assert_eq!(checks.address(RootKind::ExceptionEntry), Some(TRAP));
+    assert_eq!(
+        checks.address(RootKind::Handler { hart: 0, line: 1 }),
+        Some(HANDLER)
+    );
+    assert_eq!(checks.bounds, [("bound".to_owned(), 0x800)]);
+}
+
+#[test]
+fn a_required_root_the_image_lacks_refuses_by_name() {
+    let mut view = installed();
+    view.functions.remove("trap");
+    assert!(refusal(&view, &roots(), &[]).contains("`trap` is not a function of the image"));
+}
+
+#[test]
+fn each_kind_refuses_where_its_installer_does_not_make_it() {
+    // The stage entry is not the ELF's entry point.
+    let mut view = installed();
+    view.entry = u64::from(TRAP);
+    assert!(refusal(&view, &roots(), &[]).contains("`entry`"));
+    // The trap's address is made, but outside the stage entry.
+    let mut view = installed();
+    view.references[0].0 = STARTER;
+    assert!(refusal(&view, &roots(), &[]).contains("`trap`"));
+    // The vector table's word names another function.
+    let mut view = installed();
+    view.vector_words[1] = HANDLER;
+    assert!(refusal(&view, &roots(), &[]).contains("`stub`"));
+    // The handler is not called by its line's entry.
+    let mut view = installed();
+    view.references[1].0 = ENTRY;
+    assert!(refusal(&view, &roots(), &[]).contains("`handler`"));
+    // No code makes the secondary entry's address.
+    let mut view = installed();
+    view.references.remove(2);
+    assert!(refusal(&view, &roots(), &[]).contains("`secondary`"));
+    // The fault entry is installed outside its hart's entry.
+    let mut view = installed();
+    view.references[3].0 = STARTER;
+    assert!(refusal(&view, &roots(), &[]).contains("`fault`"));
+}
+
+#[test]
+fn a_secondary_harts_entries_are_linked_together_or_not_at_all() {
+    // Neither: an image that never starts the hart.
+    let mut view = installed();
+    view.functions.remove("secondary");
+    view.functions.remove("fault");
+    let checks = check(&view, &roots(), &[], SLOTS).expect("checked");
+    assert_eq!(checks.roots.len(), roots().len() - 2);
+    // One without the other refuses.
+    let mut view = installed();
+    view.functions.remove("fault");
+    assert!(refusal(&view, &roots(), &[]).contains("`fault` is missing beside its hart's entry"));
+}
+
+#[test]
+fn a_bound_the_image_lacks_refuses_and_every_failure_is_named() {
+    let mut view = installed();
+    view.functions.remove("trap");
+    let refused = refusal(&view, &roots(), &["absent".into()]);
+    assert!(refused.contains("`trap`"));
+    assert!(refused.contains("the layout's bound `absent` is not in the image"));
+}
+
+#[test]
+fn a_vector_entry_is_read_in_its_own_harts_table() {
+    const STUB_H1: u32 = 0x340;
+    let roots = Vec::from([
+        root(
+            "stub",
+            RootKind::VectorEntry { hart: 0, line: 1 },
+            Presence::Required,
+        ),
+        root(
+            "stub_h1",
+            RootKind::VectorEntry { hart: 1, line: 1 },
+            Presence::Required,
+        ),
+    ]);
+    let mut view = installed();
+    view.functions
+        .insert("stub_h1".into(), (STUB_H1, STUB_H1 + 0x40));
+    // Hart 1's table starts at word `SLOTS`: its line 1 is word 5, and the
+    // two harts' tables differ there.
+    view.vector_words[usize::try_from(SLOTS + 1).expect("a word")] = STUB_H1 | 1;
+    let checks = check(&view, &roots, &[], SLOTS).expect("each in its hart's table");
+    assert_eq!(
+        checks.address(RootKind::VectorEntry { hart: 1, line: 1 }),
+        Some(STUB_H1)
+    );
+    // Hart 1's entry in hart 0's word, and hart 0's in hart 1's: both refuse.
+    view.vector_words[1] = STUB_H1 | 1;
+    view.vector_words[usize::try_from(SLOTS + 1).expect("a word")] = STUB | 1;
+    let refused = refusal(&view, &roots, &[]);
+    assert!(refused.contains("`stub`"), "{refused}");
+    assert!(refused.contains("`stub_h1`"), "{refused}");
+}

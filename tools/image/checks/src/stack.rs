@@ -30,6 +30,7 @@ use std::fmt::Write as _;
 use std::path::Path;
 use std::rc::Rc;
 
+use oer_chips_family_facts::generate::{RootKind, Stage};
 use oer_tools_analysis_riscv_program::facts::ImageFacts;
 use oer_tools_image_stack::{
     Analysis, Bound, Dwarf, Function, Reason, Resolutions, Summary, analyze, image_resolutions,
@@ -157,6 +158,9 @@ pub struct Image {
     pub resolutions: Resolutions,
     /// The chip's address map and interrupt contract, when it names them.
     pub contract: Option<Contract>,
+    /// The roots and bounds the contract declares, as the image holds them;
+    /// none without a contract.
+    pub roots: crate::roots::Checks,
     /// What the analysis used of its [`budget`].
     pub resources: Box<oer_tools_analysis_riscv_model::AnalysisResources>,
     /// The family's selectors, which apply even when an image supplies its
@@ -168,12 +172,14 @@ impl Image {
     /// The analysis of `elf` with the chip's pinned ROM ELF and its
     /// reviewed summaries (`[rom]` of the chip profile).
     /// A missing ROM ELF is fetched by programs started under `parent`.
+    /// `stage` names the roots the image is checked to hold.
     pub fn read(
         parent: Parent,
         fs: &dyn oer_tools_os_durable::FileSystem,
         root: &Path,
         profile: &oer_tools_chip_profile::Profile,
         elf: &Path,
+        stage: Stage,
     ) -> Result<Self> {
         Self::read_with_inputs(
             parent,
@@ -181,6 +187,7 @@ impl Image {
             root,
             profile,
             elf,
+            stage,
             &mut oer_tools_os_durable::inputs::Inputs::default(),
         )
     }
@@ -193,12 +200,13 @@ impl Image {
         root: &Path,
         profile: &oer_tools_chip_profile::Profile,
         elf: &Path,
+        stage: Stage,
         inputs: &mut oer_tools_os_durable::inputs::Inputs,
     ) -> Result<Self> {
         let elf = fs
             .read(elf)
             .map_err(|error| format!("cannot read {}: {error}", elf.display()))?;
-        Self::of_bytes_with_inputs(parent, fs, root, profile, elf, inputs)
+        Self::of_bytes_with_inputs(parent, fs, root, profile, elf, stage, inputs)
     }
 
     /// Hold the interrupt stacks to `policy`'s margin: the image's own, where
@@ -222,6 +230,7 @@ impl Image {
         root: &Path,
         profile: &oer_tools_chip_profile::Profile,
         elf: Vec<u8>,
+        stage: Stage,
     ) -> Result<Self> {
         Self::of_bytes_with_inputs(
             parent,
@@ -229,6 +238,7 @@ impl Image {
             root,
             profile,
             elf,
+            stage,
             &mut oer_tools_os_durable::inputs::Inputs::default(),
         )
     }
@@ -239,6 +249,7 @@ impl Image {
         root: &Path,
         profile: &oer_tools_chip_profile::Profile,
         elf: Vec<u8>,
+        stage: Stage,
         inputs: &mut oer_tools_os_durable::inputs::Inputs,
     ) -> Result<Self> {
         let rom = profile.facts.rom.as_ref().ok_or_else(|| {
@@ -267,7 +278,7 @@ impl Image {
                     &root.join(profile.stack_policy()),
                     inputs,
                 )?;
-                Contract::of(profile, policy.irq_stack_margin_percent()?)
+                Contract::of(profile, policy.irq_stack_margin_percent()?, stage)?
             }
             _ => None,
         };
@@ -296,16 +307,41 @@ impl Image {
         let companions: Vec<&ImageFacts<'_>> = companions.iter().collect();
         let (dwarf, mut types) = read_debug(&elf, &mut control)?;
         let mut preliminary = BTreeMap::new();
+        // The declared roots, checked against the image before any bound
+        // rests on them.
+        let roots = match &contract {
+            Some(contract) => {
+                let interrupts = &contract.interrupts;
+                let vector_table = match contract.stage {
+                    Stage::Runtime => Some((
+                        interrupts.vector_table_symbol.as_str(),
+                        u32::try_from(interrupts.harts.len())?
+                            .checked_mul(interrupts.vector_table_hart_slots)
+                            .ok_or("the vector tables' words overflow")?,
+                    )),
+                    Stage::Bootstrap => None,
+                };
+                let view = crate::roots::View::of(
+                    &oer_tools_analysis_elf::Elf::parse(&elf)?,
+                    vector_table,
+                )?;
+                crate::roots::check(
+                    &view,
+                    &contract.roots,
+                    &contract.bounds,
+                    interrupts.vector_table_hart_slots,
+                )?
+            }
+            None => crate::roots::Checks::default(),
+        };
         let traps = if let Some(contract) = &contract {
             let interrupts = &contract.interrupts;
-            let mut entry = None;
-            for function in facts.functions() {
-                control.checkpoint(1 + function.names.len() as u64)?;
-                if function.names.contains(&interrupts.exception_entry_symbol) {
-                    entry = Some(function.address);
-                    break;
-                }
-            }
+            // The runtime's trap semantics are proven from its exception
+            // entry; the bootstrap's trap is a root, its semantics not.
+            let entry = match contract.stage {
+                Stage::Runtime => roots.address(RootKind::ExceptionEntry),
+                Stage::Bootstrap => None,
+            };
             let mut entries = Vec::new();
             for &hart in &interrupts.harts {
                 control.checkpoint(1)?;
@@ -365,6 +401,7 @@ impl Image {
             dwarf,
             resolutions: Resolutions::new(),
             contract,
+            roots,
             resources: Box::new(budget::resources(0, Default::default())),
             observed_functions: Vec::new(),
         };
@@ -473,6 +510,8 @@ pub struct StackAudit {
     pub size_sources: BTreeMap<u32, crate::linker::task_stack::SizeSource>,
     /// The verified jump into stage two that ends the bootstrap stack's path.
     pub handoff: Option<handoff::Handoff>,
+    /// The declared roots and bounds, as the image holds them.
+    pub roots: crate::roots::Checks,
 }
 
 /// One stack's budget and its root's bound.
@@ -594,6 +633,7 @@ impl StackAudit {
         };
         Ok(Self {
             expression_limited_functions: image.analysis.expression_limited_functions(),
+            roots: image.roots.clone(),
             traps: image.traps.clone(),
             coverage,
             stacks: bounds,
@@ -724,6 +764,22 @@ impl StackAudit {
             );
         }
         let _ = writeln!(out, "{}", self.traps);
+        let _ = writeln!(
+            out,
+            "declared roots: {} installed where their kinds say",
+            self.roots.roots.len()
+        );
+        for root in &self.roots.roots {
+            let _ = writeln!(
+                out,
+                "  {:#010x} {:?} {}",
+                root.address, root.kind, root.symbol
+            );
+        }
+        let _ = writeln!(out, "layout bounds: {}", self.roots.bounds.len());
+        for (symbol, address) in &self.roots.bounds {
+            let _ = writeln!(out, "  {address:#010x} {symbol}");
+        }
         let _ = writeln!(
             out,
             "frame coverage: {} of {} functions have a compiler frame record; {} reviewed, {} \

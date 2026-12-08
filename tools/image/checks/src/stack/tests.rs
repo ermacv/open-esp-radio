@@ -884,7 +884,9 @@ fn the_fact_boot_identity_selects_which_partial_task_bound_can_pass() {
         let mut contract = Contract::of(
             &crate::stack::contract::tracked_profile("esp32s31"),
             crate::stack::contract::tracked_margin("esp32s31"),
+            oer_chips_family_facts::generate::Stage::Runtime,
         )
+        .unwrap()
         .unwrap();
         contract.interrupts.harts = (0..harts).collect();
         contract.interrupts.boot_hart = boot;
@@ -1599,4 +1601,23 @@ fn every_hart_has_its_own_root_bound_and_nonoverlapping_task_storage() {
             assert!(error.contains("overlaps"), "{error}");
         }
     }
+}
+
+#[test]
+fn the_stack_report_lists_the_declared_roots_and_bounds_the_image_holds() {
+    let (fs, policy) = policy_with(BASE, ASM_REVIEW);
+    let mut image = image_with_stack(256);
+    image.roots = crate::roots::Checks {
+        roots: Vec::from([crate::roots::Checked {
+            symbol: "_start_trap".into(),
+            kind: oer_chips_family_facts::generate::RootKind::ExceptionEntry,
+            address: 0x2f00_0040,
+        }]),
+        bounds: Vec::from([("__runtime_isr_start".to_owned(), 0x2f00_0000)]),
+    };
+    let report = audit_of(&fs, &policy, &image).render();
+    assert!(report.contains("declared roots: 1 installed where their kinds say"));
+    assert!(report.contains("  0x2f000040 ExceptionEntry _start_trap"));
+    assert!(report.contains("layout bounds: 1"));
+    assert!(report.contains("  0x2f000000 __runtime_isr_start"));
 }
