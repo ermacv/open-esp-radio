@@ -6,6 +6,12 @@
 //! corrections (C.ANDI's immediate is signed; C.ADDI16SP with a zero
 //! immediate is reserved). The structure digests of `tests/golden.rs` were
 //! held again on the day this test showed both decodings equal.
+#![allow(
+    clippy::arithmetic_side_effects,
+    clippy::indexing_slicing,
+    reason = "test code: a test may panic"
+)]
+
 use oer_tools_analysis_riscv_decode::{
     AmoOp, AmoOrdering, Atomic, Base, Extensions, Fence, FenceSet, Imm, Instruction, Multiply, Reg,
     ShiftAmount, decode,
