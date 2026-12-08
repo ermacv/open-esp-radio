@@ -14,6 +14,13 @@ impl<const N: usize> Ordinal<N> {
         }
     };
 
+    /// The table's length, not zero: the divisor that keeps a position
+    /// read from memory inside the table.
+    const LENGTH: core::num::NonZeroUsize = match core::num::NonZeroUsize::new(N) {
+        Some(length) => length,
+        None => panic!("an ordinal's table has at least one entry"),
+    };
+
     /// The first position.
     pub(crate) const FIRST: Self = {
         let () = Self::SIZE;
@@ -99,14 +106,22 @@ impl<const N: usize> Ordinal<N> {
         }
     }
 
-    /// The entry at this position.
+    /// The entry at this position. A `const fn` on the pinned compiler
+    /// takes no remainder by a `NonZeroUsize` (`Rem` is not a const trait),
+    /// so this one divides by `N`, which `SIZE` proves nonzero.
+    #[expect(clippy::indexing_slicing, reason = "the index is reduced below N")]
+    #[expect(
+        clippy::arithmetic_side_effects,
+        reason = "SIZE, evaluated by every constructor, proves N nonzero"
+    )]
     pub(crate) const fn at<T: Copy>(self, table: &[T; N]) -> T {
         table[self.0 as usize % N]
     }
 
     /// The entry at this position, to write.
+    #[expect(clippy::indexing_slicing, reason = "the index is reduced below N")]
     pub(crate) fn slot<T>(self, table: &mut [T; N]) -> &mut T {
-        &mut table[self.0 as usize % N]
+        &mut table[self.0 as usize % Self::LENGTH]
     }
 }
 
