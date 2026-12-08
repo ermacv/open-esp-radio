@@ -204,7 +204,7 @@ mod tests {
             payload_end: 0x2000,
             bss_start: 0x2000,
             bss_end: 0x2100,
-            header_size: HEADER_BYTES as u32,
+            header_size: u32::try_from(HEADER_BYTES).unwrap(),
             text_start: 0x1030,
             text_end: 0x1800,
             harts: 0b11,
@@ -287,7 +287,7 @@ mod tests {
         let mut unpacked = [0_u8; 64];
         assert_eq!(hex.len(), unpacked.len() * 2);
         for (byte, pair) in unpacked.iter_mut().zip(hex.chunks_exact(2)) {
-            let digit = |c: u8| (c as char).to_digit(16).unwrap() as u8;
+            let digit = |c: u8| u8::try_from((c as char).to_digit(16).unwrap()).unwrap();
             *byte = digit(pair[0]) << 4 | digit(pair[1]);
         }
         let crc = u32::from_str_radix(fixture("crc32"), 16).unwrap();
