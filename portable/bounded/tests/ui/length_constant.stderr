@@ -1,0 +1,20 @@
+error[E0080]: evaluation panicked: the length lies within its maximum
+ --> $RUST/core/src/panic.rs
+  |
+  |         $crate::panicking::panic_fmt($crate::const_format_args!($($t)+));
+  |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ evaluation of `oer_portable_bounded::Length::<4>::constant::<5>::{constant#0}` failed here
+  |
+ ::: src/length.rs
+  |
+  |                 panic!("the length lies within its maximum");
+  |                 -------------------------------------------- in this macro invocation
+
+note: erroneous constant encountered
+ --> src/length.rs
+  |
+  | /         const {
+  | |             if LENGTH > MAX {
+  | |                 panic!("the length lies within its maximum");
+  | |             }
+  | |         };
+  | |_________^

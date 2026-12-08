@@ -2800,7 +2800,8 @@ fn ieee80211_foreign_edges(members: &[Member]) -> BTreeSet<Edge> {
 
 /// The strict codecs, each with its every normal and build dependency: the
 /// IEEE 802 wire stands on `oer-portable-wire`, the two wires that carry its
-/// addresses on both; each may take the values of time, never its ports.
+/// addresses on both; each may take the values of time, never its ports,
+/// and the two above it the bounded lengths of their owned prefixes.
 const STRICT_CODECS: [(&str, &[&str]); 3] = [
     (
         "protocols/ieee802/wire",
@@ -2809,6 +2810,7 @@ const STRICT_CODECS: [(&str, &[&str]); 3] = [
     (
         "protocols/ieee80211/wire",
         &[
+            "oer-portable-bounded",
             "oer-portable-time",
             "oer-portable-wire",
             "oer-protocols-ieee802-wire",
@@ -2817,6 +2819,7 @@ const STRICT_CODECS: [(&str, &[&str]); 3] = [
     (
         "protocols/network/wire",
         &[
+            "oer-portable-bounded",
             "oer-portable-time",
             "oer-portable-wire",
             "oer-protocols-ieee802-wire",
@@ -6103,6 +6106,7 @@ const NETWORK_LAYERS: [(&str, &[&str]); 5] = [
     (
         "protocols/network/wire",
         &[
+            "oer-portable-bounded",
             "oer-portable-time",
             "oer-portable-wire",
             "oer-protocols-ieee802-wire",
@@ -6115,6 +6119,7 @@ const NETWORK_LAYERS: [(&str, &[&str]); 5] = [
     (
         "protocols/network/core",
         &[
+            "oer-portable-bounded",
             "oer-portable-events",
             "oer-portable-time",
             "oer-portable-wire",
