@@ -141,6 +141,10 @@ pub struct NoopPhyTargetObserver;
 impl PhyTargetObserver for NoopPhyTargetObserver {}
 
 /// Operation counts produced by one PHY registration run.
+///
+/// Each count saturates: a count that reached its type's top stays there.
+/// `rf_operations` grows only while below `RF_OPERATION_LIMIT`, so it ends
+/// at that limit at most.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct PhyTargetPortCounters {
     pub mmio: u16,
@@ -630,7 +634,7 @@ impl<
         )
         .await?;
         if result.is_ok() {
-            self.counters.baseband_operations += 1;
+            self.counters.baseband_operations = self.counters.baseband_operations.saturating_add(1);
         }
         Ok(result)
     }
@@ -642,7 +646,7 @@ impl<
     ) -> Result<PhyRegisterCompletion, Self::Error> {
         match binding {
             PhyRegisterExternalBinding::Mmio(binding) => {
-                self.counters.mmio += 1;
+                self.counters.mmio = self.counters.mmio.saturating_add(1);
                 Ok(PhyRegisterCompletion::Mmio(
                     binding.execute_target(self.platform, self.registers),
                 ))
@@ -653,11 +657,11 @@ impl<
             }
             PhyRegisterExternalBinding::Timer(binding) => {
                 delay::<D, _>(self.timer, Kind::Settle, u64::from(binding.micros())).await?;
-                self.counters.delays += 1;
+                self.counters.delays = self.counters.delays.saturating_add(1);
                 Ok(binding.into_completion())
             }
             PhyRegisterExternalBinding::ResetSample(binding) => {
-                self.counters.reset_samples += 1;
+                self.counters.reset_samples = self.counters.reset_samples.saturating_add(1);
                 Ok(binding.execute_target(self.registers))
             }
             PhyRegisterExternalBinding::Rf(binding) => {
@@ -667,7 +671,7 @@ impl<
                     let completion = TargetCompleter::<D, T>::new(self.timer)
                         .complete_rf(binding, self.registers, record)
                         .await?;
-                    self.counters.rf_operations += 1;
+                    self.counters.rf_operations = self.counters.rf_operations.saturating_add(1);
                     Ok(PhyRegisterCompletion::Rf(completion))
                 }
             }

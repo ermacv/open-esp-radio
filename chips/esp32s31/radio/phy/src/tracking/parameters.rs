@@ -83,8 +83,8 @@ pub const fn temperature_to_tracking_power(
     reference_temperature: i16,
 ) -> i8 {
     let delta = current_temperature.wrapping_sub(reference_temperature);
-    let divisor = if delta > 0 { 8 } else { 3 };
-    (delta / divisor) as i8
+    let power = if delta > 0 { delta / 8 } else { delta / 3 };
+    power as i8
 }
 
 /// Committed calibration branches, not merely invocation of their wrapper.
