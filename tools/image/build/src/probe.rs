@@ -293,6 +293,7 @@ fn analysis(
         // policy's.
         task_stack_reserve_bytes: None,
         hot: crate::hot::of_metadata(metadata, package)?,
+        installed_traps: crate::installed_trap::of_metadata(metadata, package)?,
     })
 }
 

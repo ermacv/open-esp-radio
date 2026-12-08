@@ -774,6 +774,9 @@ pub fn interrupt_stacks(
         crate::stack::Link {
             stage: oer_chips_family_facts::generate::Stage::Runtime,
             taken,
+            // A probe's bundle names no installed trap here; this reader
+            // has no caller that declares one.
+            installed: &[],
         },
     )?)
 }
@@ -1394,6 +1397,7 @@ pub(crate) mod tests {
             table_bases: BTreeMap::new(),
             unresolved_registers: BTreeMap::new(),
             level_drops: Vec::new(),
+            trap_state_writes: Vec::new(),
             float_sites: Vec::new(),
             holes: Vec::new(),
             alternate_links: Vec::new(),

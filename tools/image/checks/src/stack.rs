@@ -40,6 +40,8 @@ use oer_tools_image_stack::taken::Fact as Taken;
 pub struct Link<'a> {
     pub stage: Stage,
     pub taken: &'a Taken,
+    /// The trap entries the image installs in place of the chip's.
+    pub installed: &'a [crate::roots::InstalledTrap],
 }
 use oer_tools_image_stack::{
     Analysis, Bound, Dwarf, Function, Reason, Resolutions, Summary, analyze, image_resolutions,
@@ -295,7 +297,14 @@ impl Image {
             }
             _ => None,
         };
-        let mut image = Self::new(elf, &[&rom_elf], &summaries, contract, link.taken)?;
+        let mut image = Self::new(
+            elf,
+            &[&rom_elf],
+            &summaries,
+            contract,
+            link.taken,
+            link.installed,
+        )?;
         image.observed_functions = profile.facts.observed_functions.clone();
         Ok(image)
     }
@@ -308,6 +317,7 @@ impl Image {
         summaries: &[Summary],
         contract: Option<Contract>,
         taken: &Taken,
+        installed: &[crate::roots::InstalledTrap],
     ) -> Result<Self> {
         let mut control = crate::stack::budget::of_image();
         // The image's bytes move into the buffer the DWARF readers share,
@@ -323,6 +333,7 @@ impl Image {
         let mut preliminary = BTreeMap::new();
         // The declared roots, checked against the image before any bound
         // rests on them.
+        let mut installed_traps = Vec::new();
         let roots = match &contract {
             Some(contract) => {
                 let interrupts = &contract.interrupts;
@@ -335,10 +346,16 @@ impl Image {
                     )),
                     Stage::Bootstrap => None,
                 };
+                let holders: Vec<&str> = installed
+                    .iter()
+                    .filter_map(|trap| trap.holder.as_deref())
+                    .collect();
                 let view = crate::roots::View::of(
                     &oer_tools_analysis_elf::Elf::parse(&elf)?,
                     vector_table,
+                    &holders,
                 )?;
+                installed_traps = crate::roots::check_installed(&view, installed)?;
                 crate::roots::check(
                     &view,
                     &contract.roots,
@@ -409,6 +426,7 @@ impl Image {
             .iter()
             .map(|root| root.address)
             .chain(roots.bounds.iter().map(|&(_, address)| address))
+            .chain(installed_traps.iter().map(|trap| trap.entry))
             .collect();
         // The vector table the pipeline generates: every word an entry the
         // hardware enters, each hart's of the chip, whether this image uses
@@ -423,6 +441,7 @@ impl Image {
             let end = start.saturating_add(u32::try_from(table.size)?);
             holders.push((start, end));
         }
+        holders.extend(installed_traps.iter().filter_map(|trap| trap.holder));
         let (view, sizes) =
             oer_tools_image_stack::classes::view(&facts, &analysis, declared, holders);
         let mut bodiless = BTreeMap::new();
@@ -434,6 +453,9 @@ impl Image {
         resolutions.extend(oer_tools_image_stack::classes::resolutions(
             &view, &sizes, taken,
         ));
+        for trap in &installed_traps {
+            resolutions.add_installed_entry(trap.entry);
+        }
         drop(types);
         let stack_sizes = stack_sizes(&facts, &mut control)?;
         drop(companions);

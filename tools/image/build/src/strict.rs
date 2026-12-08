@@ -28,6 +28,7 @@ pub(crate) fn configure(
         irq_stack_margin_percent: spec.irq_stack_margin_percent,
         irq_stack_guard: spec.irq_stack_guard,
         task_stack_reserve_bytes: spec.task_stack_reserve_bytes,
+        installed_traps: spec.installed_traps.clone(),
         hot: spec.hot,
     };
     let path = std::path::absolute(output.join(SPEC_FILE))?;
@@ -191,6 +192,7 @@ mod tests {
             irq_stack_guard: oer_tools_chip_profile::policy::IrqStackGuard::Placed,
             task_stack_reserve_bytes: None,
             hot: None,
+            installed_traps: Vec::new(),
         };
         let mut command = Program::new("not-executed");
         let path = configure(&fs, &mut command, &spec, root, true).unwrap();

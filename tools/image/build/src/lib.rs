@@ -73,6 +73,7 @@ pub mod exclusion;
 mod harts;
 mod hot;
 pub mod images;
+mod installed_trap;
 pub mod instrumentation;
 mod irq_stack;
 mod large_values;
@@ -198,6 +199,7 @@ pub fn build(
     let irq_stacks = irq_stack::declared(parent, &spec.root, &spec.application.package, &profile)?;
     let panics = panic_budget::declared(parent, &spec.root, &spec.application.package)?;
     let hot = hot::declared(parent, &spec.root, &spec.application.package)?;
+    let installed = installed_trap::declared(parent, &spec.root, &spec.application.package)?;
     // The bundle's output is this build's alone; the host's file system
     // holds it.
     let lease = exclusion::lease(&spec.output)?;
@@ -213,6 +215,7 @@ pub fn build(
             critical_section_hart,
             harts: &harts,
             irq_stacks: &irq_stacks,
+            installed: &installed,
             panics: &panics,
             hot,
         },

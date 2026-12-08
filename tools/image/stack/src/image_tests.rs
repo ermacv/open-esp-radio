@@ -4,7 +4,7 @@ fn observation(records: &[FunctionRecord]) -> Observation {
     let mut observer = Observer {
         deepest: 0,
         shallowest: 0,
-        dynamic: false,
+        dynamic: None,
         expression_limited: false,
         unexpanded: Vec::new(),
         site_depths: BTreeMap::new(),

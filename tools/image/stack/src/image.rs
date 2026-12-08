@@ -291,7 +291,8 @@ impl OpenGraph {
 struct Observer {
     deepest: i64,
     shallowest: i64,
-    dynamic: bool,
+    /// The first offset where some `sp` value is not entry-relative.
+    dynamic: Option<u64>,
     expression_limited: bool,
     unexpanded: Vec<u32>,
     site_depths: BTreeMap<u32, u64>,
@@ -321,6 +322,7 @@ impl FunctionSink for Observer {
                 }
             }
             FunctionRecord::Value {
+                offset: at,
                 register: SP,
                 value,
                 ..
@@ -329,7 +331,9 @@ impl FunctionSink for Observer {
                     self.deepest = self.deepest.min(*offset);
                     self.shallowest = self.shallowest.max(*offset);
                 }
-                _ => self.dynamic = true,
+                _ => {
+                    self.dynamic = Some(self.dynamic.map_or(*at, |first| first.min(*at)));
+                }
             },
             FunctionRecord::Transfer {
                 offset,
@@ -403,6 +407,67 @@ pub(crate) type Tables<'a> = dyn JumpTableSource<Table = JumpDispatch> + 'a;
 pub(crate) type Observe<'a> =
     dyn FnMut(&Function, &[KnownJump], &Tables<'_>, &mut Work) -> Result<Observation> + 'a;
 
+/// Whether the first `sp` value that is not entry-relative, at `first`
+/// (an offset of the function at `start`), is a load of `sp` from memory
+/// after which the function can only leave. After the load, in order to the
+/// function's end, only these may come:
+/// - a load or store whose base is not `sp` (no access through the stack
+///   the load handed over);
+/// - a CSR access;
+/// - then one way out: a return ([`crate::sweep::jalr`]'s [`Jalr::Return`])
+///   or a trap return, with no transfer and no other instruction between.
+///
+/// The load itself may read through `sp`: it reads the function's own
+/// frame, which its depth already counts. What a later instruction does with
+/// `sp`'s value (a CSR takes it, a store writes it to memory through another
+/// base, a load or a CSR read replaces it) touches no stack of this
+/// function's. The function's stack is handed back by the load: what it used
+/// before the load is its depth, and where the exit goes is not claimed.
+fn hands_back(code: &[u8], start: u32, first: u64) -> bool {
+    use crate::sweep::{Jalr, jalr};
+    use oer_tools_analysis_riscv_decode::{
+        Access, AccessKind, Base, Extensions, Instruction, Memory, Reg, Register, decode,
+    };
+    let sp = Reg::SP;
+    let Some(mut offset) = first
+        .checked_sub(u64::from(start))
+        .and_then(|offset| usize::try_from(offset).ok())
+    else {
+        return false;
+    };
+    let mut loaded = false;
+    while let Some(bytes) = code.get(offset..) {
+        let Ok(decoded) = decode(bytes, Extensions::ALL) else {
+            return false;
+        };
+        let instruction = decoded.instruction();
+        let memory = instruction.memory();
+        if !loaded {
+            // The first value off the entry's frame is the load itself.
+            match memory {
+                Memory::Access(Access {
+                    kind: AccessKind::Load { into, .. },
+                    ..
+                }) if into == Register::Integer(sp) => loaded = true,
+                _ => return false,
+            }
+        } else {
+            match instruction {
+                Instruction::TrapReturn(_) => return true,
+                Instruction::I(Base::Jalr { offset, base, dest }) => {
+                    return jalr(base, dest, offset.as_i32()) == Jalr::Return;
+                }
+                Instruction::Zicsr(_) => {}
+                Instruction::I(_) if matches!(memory, Memory::Access(access) if access.base != sp) =>
+                    {}
+                _ => return false,
+            }
+        }
+        offset += decoded.length().bytes();
+    }
+    false
+}
+
 /// Run `body` with an observer of `image`'s functions: `observe(function,
 /// jumps, tables)` runs the bounded value analysis over one
 /// function, its control-flow graph following the indirect jumps `jumps`
@@ -428,7 +493,7 @@ pub(crate) fn observing<R>(
         let mut observer = Observer {
             deepest: 0,
             shallowest: 0,
-            dynamic: false,
+            dynamic: None,
             expression_limited: false,
             unexpanded: Vec::new(),
             site_depths: BTreeMap::new(),
@@ -463,12 +528,18 @@ pub(crate) fn observing<R>(
         // Calls retain their local continuation under the psABI even when
         // their target is unknown. Prove this frame from the local graph;
         // the stack walk must still resolve and bound every callee.
+        // A load of `sp` from memory hands the stack to whatever it loads;
+        // where only an exit can follow it, the function's own depth is
+        // what it used before the load.
+        let dynamic = observer
+            .dynamic
+            .is_some_and(|first| !hands_back(code, function.address, first));
         let complete = summary.coverage.decoding
             && observer.open_graph.closed()
             && observer.unexpanded.is_empty()
-            && !observer.dynamic
+            && !dynamic
             && !observer.expression_limited;
-        let depth = (!observer.dynamic).then_some(observer.deepest.unsigned_abs());
+        let depth = (!dynamic).then_some(observer.deepest.unsigned_abs());
         let mut local_jumps = observer.unexpanded;
         for table in &followed.tables {
             local_jumps.push(table.site() as u32);

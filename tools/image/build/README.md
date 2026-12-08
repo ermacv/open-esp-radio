@@ -420,6 +420,20 @@ build, a probe's included, takes the size its image declares,
 `irq-stack = { boot = <bytes>, 1 = <bytes> }` (the bytes above the guard,
 harts named as `harts` names them), plus its guard; neither a proof nor a
 declaration, or a declaration where the bound is proven, fails the build.
+
+An image that installs a trap entry of its own in place of the chip's, for
+a window it opens and closes itself, declares it under
+`[package.metadata.open-radio]`: `installed-trap = [{ entry = "<function>",
+installer = "<function>", holder = "<object>" }]`, `holder` (an object whose
+every word is the entry's address, a vector table of its own) where it has
+one. The link's analysis and the checks after the build hold it against the
+image (`oer_tools_image_checks::roots::check_installed`): `entry` and
+`installer` are functions; every word of `holder` is `entry`'s address;
+`entry`'s address is made only in `installer` or in `holder`, and
+`holder`'s only in `installer`. The census then counts `entry` as declared
+and `holder`'s words as its declaration's, and `entry`'s depth joins every
+bound of the image, since it may be taken on whatever stack is current
+(`tools/image/stack/README.md`).
 The SRAM limits the stacks. `interrupt-stack.txt` reports the bound,
 percentage margin, guard, allocated bytes and source per hart; the usable
 budget is the actual linked allocation minus that hart's guard. The task

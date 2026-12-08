@@ -122,6 +122,10 @@ pub struct Resolutions {
     /// Refusals of every bound (an address the census cannot place, which
     /// may be entered with no site of ours).
     refused_bounds: Vec<Refused>,
+    /// Trap entries the image installs in place of the chip's: each may be
+    /// taken on whatever stack is current, so its depth is added to every
+    /// bound.
+    installed_entries: BTreeSet<u32>,
 }
 
 /// A refusal of a fact: where it lies, why, and what it names.
@@ -197,6 +201,26 @@ impl Resolutions {
             .push(refused);
     }
 
+    /// Declare the function at `entry` a trap entry the image installs in
+    /// place of the chip's: its depth joins every bound.
+    pub fn add_installed_entry(&mut self, entry: u32) {
+        self.installed_entries.insert(entry);
+    }
+
+    /// The trap entries the image installs.
+    pub fn installed_entries(&self) -> &BTreeSet<u32> {
+        &self.installed_entries
+    }
+
+    /// These resolutions without their installed entries: an installed
+    /// entry's own walk, which joins none to itself.
+    pub fn without_installed_entries(&self) -> Self {
+        Self {
+            installed_entries: BTreeSet::new(),
+            ..self.clone()
+        }
+    }
+
     /// Refuse the facts: a hole of every site the machine code leaves
     /// unresolved.
     pub fn refuse_facts(&mut self, refused: Refused) {
@@ -249,6 +273,7 @@ impl Resolutions {
                 .extend(refused);
         }
         self.refused_facts.extend(other.refused_facts);
+        self.installed_entries.extend(other.installed_entries);
         self.refused_bounds.extend(other.refused_bounds);
         self.exits.extend(other.exits);
         self.task_polls.extend(other.task_polls);

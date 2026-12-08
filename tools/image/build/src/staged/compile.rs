@@ -22,6 +22,7 @@ pub(crate) fn cargo(
         critical_section_hart,
         harts,
         irq_stacks,
+        installed,
         panics,
         hot,
         output,
@@ -60,6 +61,7 @@ pub(crate) fn cargo(
             irq_stack_guard: irq_stacks.guard,
             task_stack_reserve_bytes: task_stack_reserve,
             hot,
+            installed_traps: installed.to_vec(),
         };
         let specification = strict::configure(&Host, &mut runtime, &analysis, output, strict)?;
         crate::cargo::ensure_fetched(parent, root)?;
@@ -180,6 +182,7 @@ pub(crate) fn cargo(
                     stage_two_elf: None,
                     panics: Some(panics),
                     taken: values.taken("runtime", None)?,
+                    installed,
                 },
             )
             .map_err(|error| log.failed("runtime checks", error))?;

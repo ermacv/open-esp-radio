@@ -165,6 +165,13 @@ fn one(
     if profile.facts.rust_target != provenance.target {
         return Err("sizes-refresh: configuration target differs from original build".into());
     }
+    // The runtime link's specification the saved build kept: the trap
+    // entries the image installs.
+    let linked = oer_tools_image_checks::linker::strict::Spec::read(
+        fs,
+        &input.join(oer_tools_image_checks::linker::strict::SPEC_FILE),
+        &mut oer_tools_os_durable::inputs::Inputs::default(),
+    )?;
     let mut elfs = BTreeMap::new();
     for name in old["elfs"]
         .as_object()
@@ -196,6 +203,11 @@ fn one(
                         oer_chips_family_facts::generate::Stage::Runtime
                     },
                     taken: links.fact(stage, None)?,
+                    installed: if bootstrap {
+                        &[]
+                    } else {
+                        &linked.installed_traps
+                    },
                 },
             )?,
         );

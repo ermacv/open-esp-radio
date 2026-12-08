@@ -137,6 +137,8 @@ pub struct CheckInput<'a> {
     pub panics: Option<&'a panics::Contract>,
     /// The compiler's taken-address facts of this ELF's link.
     pub taken: &'a oer_tools_image_stack::taken::Fact,
+    /// The trap entries the image installs in place of the chip's.
+    pub installed: &'a [crate::roots::InstalledTrap],
 }
 
 /// What the checks passed with.
@@ -417,6 +419,7 @@ impl Gates {
                 crate::stack::Link {
                     stage: oer_chips_family_facts::generate::Stage::Runtime,
                     taken: input.taken,
+                    installed: input.installed,
                 },
             )
             .and_then(|mut image| {
@@ -762,6 +765,7 @@ impl Gates {
             crate::stack::Link {
                 stage: oer_chips_family_facts::generate::Stage::Bootstrap,
                 taken: input.taken,
+                installed: input.installed,
             },
         ) {
             Ok(image) => image,

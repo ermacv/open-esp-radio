@@ -43,6 +43,10 @@ console = "hil"
 critical-section-hart = "boot"
 # Hart 1 starts during boot and runs every case; it runs no executor.
 harts = ["boot", 1]
+# Each case installs the probe's own trap entry in place of the chip's for its
+# window (`ext_enter`, undone by `ext_restore`): `mtvec` at `ext_trap`, and
+# `mtvt` at `ext_vectors`, whose every word is `ext_trap`.
+installed-trap = [{ entry = "ext_trap", installer = "ext_enter", holder = "ext_vectors" }]
 
 [package.metadata.open-radio.panic-budget]
 # Reachable panic sites by layer (the image check's `*-panics.txt`): each a

@@ -56,10 +56,12 @@ ext_lbu_word:
     // executable `.isr.text`.
     .pushsection .trap.ext_vectors, "a", @progbits
     .balign {vector_bytes}
+    .type ext_vectors, @object
 ext_vectors:
     .rept {vector_words}
     .word ext_trap
     .endr
+    .size ext_vectors, . - ext_vectors
     .popsection
 
     .section .text.ext_trap, "ax", @progbits

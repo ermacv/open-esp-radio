@@ -846,6 +846,179 @@ fn a_trap_return_closes_the_local_graph_as_a_return() {
 }
 
 #[test]
+fn a_load_of_sp_followed_only_by_an_exit_hands_the_stack_back() {
+    const LW_SP_T0: u32 = 0x0002_a103; // lw sp, 0(t0)
+    const CSRRW_T0: u32 = 0x3402_92f3; // csrrw t0, mscratch, t0
+    const MRET: u32 = 0x3020_0073;
+    const SW_T1_SP: u32 = 0x0061_2023; // sw t1, 0(sp)
+    const JALR_RA_T1: u32 = 0x0003_00e7; // jalr ra, 0(t1)
+    let frame = |words: Vec<u32>| {
+        let analysis = analyze(
+            &executable(&[Symbol {
+                name: "entry",
+                words,
+                frame: None,
+            }]),
+            &[],
+            &[],
+        )
+        .unwrap();
+        let facts = &analysis.functions[&TEXT];
+        (facts.complete, facts.frame)
+    };
+    // 16 bytes used, then `sp` loaded from memory, then only a CSR access
+    // and the trap return: the depth is what was used before the load.
+    assert_eq!(
+        frame(vec![SP_DOWN_16, LW_SP_T0, CSRRW_T0, MRET]),
+        (true, Some(16))
+    );
+    // The load may read through `sp` itself: its own frame.
+    const LW_SP_SP: u32 = 0x0001_2103; // lw sp, 0(sp)
+    assert_eq!(frame(vec![SP_DOWN_16, LW_SP_SP, MRET]), (true, Some(16)));
+    // After the load, `sp`'s value given to a CSR or stored through another
+    // base touches no stack of the function's.
+    const CSRW_MSCRATCH_SP: u32 = 0x3401_1073; // csrw mscratch, sp
+    const SW_SP_T0: u32 = 0x0022_a023; // sw sp, 0(t0)
+    for after in [CSRW_MSCRATCH_SP, SW_SP_T0] {
+        assert_eq!(
+            frame(vec![SP_DOWN_16, LW_SP_T0, after, MRET]),
+            (true, Some(16)),
+            "{after:#010x}"
+        );
+    }
+    // A jump through `ra` at a displacement is no return.
+    const JALR_ZERO_4_RA: u32 = 0x0040_8067; // jalr zero, 4(ra)
+    assert_eq!(
+        frame(vec![SP_DOWN_16, LW_SP_T0, JALR_ZERO_4_RA]),
+        (false, None)
+    );
+    // After the load: arithmetic over `sp`, an access through it, a call.
+    for after in [SP_UP_16, SW_T1_SP, JALR_RA_T1] {
+        assert_eq!(
+            frame(vec![SP_DOWN_16, LW_SP_T0, after, MRET]),
+            (false, None),
+            "{after:#010x}"
+        );
+    }
+}
+
+#[test]
+fn an_installed_trap_entrys_depth_joins_every_bound() {
+    let root = Symbol {
+        name: "root",
+        words: vec![SP_DOWN_16, SP_UP_16, RET],
+        frame: Some(16),
+    };
+    let entry = Symbol {
+        name: "entry",
+        words: vec![SP_DOWN_32, SP_UP_32, RET],
+        frame: Some(32),
+    };
+    let analysis = analyze(&executable(&[root, entry]), &[], &[]).unwrap();
+    let entry = TEXT + 3 * 4;
+    let mut resolutions = Resolutions::new();
+    assert_eq!(
+        analysis.bound_with(TEXT, &resolutions).unwrap().bytes,
+        Some(16)
+    );
+    resolutions.add_installed_entry(entry);
+    // The root's own 16 bytes and the entry's 32 on top.
+    assert_eq!(
+        analysis.bound_with(TEXT, &resolutions).unwrap().bytes,
+        Some(48)
+    );
+    // An entry that is no function start refuses.
+    let mut wrong = Resolutions::new();
+    wrong.add_installed_entry(entry + 4);
+    assert!(analysis.bound_with(TEXT, &wrong).is_err());
+}
+
+const MRET_WORD: u32 = 0x3020_0073;
+
+/// The bound of `root` (a frame of 16 bytes) with `entry`, of
+/// `entry_words`, installed, and a `callee` of `callee_words` after it.
+fn installed_bound(entry_words: Vec<u32>, callee_words: Option<Vec<u32>>) -> Result<Bound> {
+    let mut symbols = vec![
+        Symbol {
+            name: "root",
+            words: vec![SP_DOWN_16, SP_UP_16, RET],
+            frame: Some(16),
+        },
+        Symbol {
+            name: "entry",
+            words: entry_words,
+            frame: None,
+        },
+    ];
+    if let Some(words) = callee_words {
+        symbols.push(Symbol {
+            name: "callee",
+            words,
+            frame: None,
+        });
+    }
+    let analysis = analyze(&executable(&symbols), &[], &[]).unwrap();
+    let mut resolutions = Resolutions::new();
+    resolutions.add_installed_entry(TEXT + 3 * 4);
+    analysis.bound_with(TEXT, &resolutions)
+}
+
+#[test]
+fn an_installed_entrys_own_trap_return_is_no_level_drop_of_the_bounds_it_joins() {
+    // Its own `mret` ends its own trap: no drop of the root's bound.
+    let own = installed_bound(vec![MRET_WORD], None).unwrap();
+    assert_eq!(own.bytes, Some(16));
+    assert!(own.level_drops.is_empty(), "{:?}", own.level_drops);
+    // A drop in a function it calls stays.
+    let entry = TEXT + 3 * 4;
+    let callee = entry + 2 * 4;
+    let called =
+        installed_bound(vec![call(entry, callee), MRET_WORD], Some(vec![MRET_WORD])).unwrap();
+    assert_eq!(called.level_drops, [(callee, LevelDrop::Return)]);
+}
+
+#[test]
+fn an_installed_entry_that_writes_mcause_is_refused_by_name() {
+    // csrw mcause, t1
+    let error = installed_bound(vec![0x3423_1073, MRET_WORD], None)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("entry") && error.contains("0x342"),
+        "{error}"
+    );
+}
+
+#[test]
+fn an_installed_entry_whose_callee_writes_mcause_is_refused_by_name() {
+    let entry = TEXT + 3 * 4;
+    let callee = entry + 2 * 4;
+    // csrw mcause, t1 in the function the entry calls.
+    let error = installed_bound(
+        vec![call(entry, callee), MRET_WORD],
+        Some(vec![0x3423_1073, RET]),
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(
+        error.contains("callee") && error.contains("0x342"),
+        "{error}"
+    );
+}
+
+#[test]
+fn an_installed_entry_that_writes_the_threshold_is_refused_by_name() {
+    // csrw mintthresh, t1
+    let error = installed_bound(vec![0x3473_1073, MRET_WORD], None)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("entry") && error.contains("0x347"),
+        "{error}"
+    );
+}
+
+#[test]
 fn recursion_leaves_the_bound_unknown() {
     let image = executable(&[Symbol {
         name: "root",

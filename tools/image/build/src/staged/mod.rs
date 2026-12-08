@@ -39,6 +39,8 @@ pub(crate) struct CompileInput<'a> {
     critical_section_hart: u32,
     harts: &'a [u32],
     irq_stacks: &'a crate::irq_stack::IrqStackChoices,
+    /// The trap entries the image installs in place of the chip's.
+    installed: &'a [oer_tools_image_checks::roots::InstalledTrap],
     panics: &'a oer_tools_image_checks::panics::Contract,
     /// The highest hot level the image takes.
     hot: Option<oer_tools_image_checks::linker::hot::Level>,
@@ -70,6 +72,8 @@ pub(crate) struct Declared<'a> {
     pub(crate) critical_section_hart: u32,
     pub(crate) harts: &'a [u32],
     pub(crate) irq_stacks: &'a crate::irq_stack::IrqStackChoices,
+    /// The trap entries the image installs in place of the chip's.
+    pub(crate) installed: &'a [oer_tools_image_checks::roots::InstalledTrap],
     pub(crate) panics: &'a oer_tools_image_checks::panics::Contract,
     /// The highest hot level the image takes.
     pub(crate) hot: Option<oer_tools_image_checks::linker::hot::Level>,
@@ -91,6 +95,7 @@ pub(crate) fn build<H: Hold>(
         critical_section_hart,
         harts,
         irq_stacks,
+        installed,
         panics,
         hot,
     } = declared;
@@ -146,6 +151,7 @@ pub(crate) fn build<H: Hold>(
             critical_section_hart,
             harts,
             irq_stacks,
+            installed,
             panics,
             hot,
             output: &output,
@@ -205,6 +211,8 @@ pub(crate) fn build<H: Hold>(
                     stage_two_elf: Some(&runtime_elf),
                     panics: Some(panics),
                     taken: values.taken("bootstrap", None)?,
+                    // The bootstrap installs no trap of the image's.
+                    installed: &[],
                 },
             )
             .map_err(|error| log.failed("bootstrap checks", error))?;

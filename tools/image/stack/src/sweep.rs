@@ -387,6 +387,10 @@ pub(crate) struct Swept {
     pub tables: Vec<u32>,
     /// Instructions that can lower the interrupt level, by site.
     pub level_drops: Vec<(u32, LevelDrop)>,
+    /// Writes of the state a trap return restores the level from, or of
+    /// the level's threshold: `mcause` (its `mpil` under the CLIC) and
+    /// `mintthresh`, by site and CSR.
+    pub trap_state_writes: Vec<(u32, u16)>,
     /// Floating-point instructions and accesses of the floating-point CSRs
     /// (`fflags`, `frm`, `fcsr`): each traps while `mstatus.FS` is off.
     pub float_sites: Vec<u32>,
@@ -467,6 +471,7 @@ pub(crate) fn transfers(
     let mut facts = [None::<Fact>; 32];
     let mut loads = [None::<Load>; 32];
     let mut level_drops = Vec::new();
+    let mut trap_state_writes = Vec::new();
     let mut float_sites = Vec::new();
     let mut undecoded = Vec::new();
     let mut alternate_links = Vec::new();
@@ -513,6 +518,15 @@ pub(crate) fn transfers(
             && let Some(drop) = LevelDrop::of_csr(access)
         {
             level_drops.push((pc, drop));
+        }
+        if let Instruction::Zicsr(access) = instruction
+            && access.writes_csr()
+            && matches!(
+                access.csr,
+                oer_portable_riscv::machine::MCAUSE | clic::MINTTHRESH
+            )
+        {
+            trap_state_writes.push((pc, access.csr));
         }
         // A trap return restores `mil` from `mcause.mpil`.
         if let Instruction::TrapReturn(_) = instruction {
@@ -729,6 +743,7 @@ pub(crate) fn transfers(
         jumps,
         tables,
         level_drops,
+        trap_state_writes,
         float_sites,
         undecoded,
         alternate_links,

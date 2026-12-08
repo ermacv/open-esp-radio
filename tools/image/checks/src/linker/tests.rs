@@ -477,6 +477,7 @@ fn the_analysis_only_first_pass_omits_guards_until_the_bound_is_known() {
                 irq_stack_guard: oer_tools_chip_profile::policy::IrqStackGuard::Placed,
                 task_stack_reserve_bytes: None,
                 hot: None,
+                installed_traps: Vec::new(),
             })
             .unwrap()
             .as_bytes(),
@@ -540,6 +541,7 @@ fn the_first_pass_links_the_hot_levels_the_image_takes() {
                 irq_stack_guard: oer_tools_chip_profile::policy::IrqStackGuard::Placed,
                 task_stack_reserve_bytes: None,
                 hot: hot.map(|level| hot::Level::try_from(level).unwrap()),
+                installed_traps: Vec::new(),
             })
             .unwrap()
             .as_bytes(),

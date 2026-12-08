@@ -40,6 +40,8 @@ pub fn probe(
             // The probe images are runtime images.
             stage: oer_chips_family_facts::generate::Stage::Runtime,
             taken,
+            // A probe's report reads no manifest declaration.
+            installed: &[],
         },
     )?;
     let report = Report::new(&image, policy);
