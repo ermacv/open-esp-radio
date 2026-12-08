@@ -31,19 +31,33 @@ pub(crate) type PowerReadings = heapless::Vec<Reading, POWER_READINGS>;
 
 /// Page `page` of `readings`, or the refusal of a page past the last.
 pub(crate) fn page(readings: &[Reading], page: u8) -> SnapshotPage {
-    let length = readings.len();
+    page_with(readings, &[], page)
+}
+
+/// Page `page` of `readings` followed by `then`, or the refusal of a page
+/// past the last: the two read as one list, neither copied whole.
+pub(crate) fn page_with(readings: &[Reading], then: &[Reading], page: u8) -> SnapshotPage {
+    let length = readings.len().saturating_add(then.len());
     let pages = length / PAGE_READINGS + usize::from(!length.is_multiple_of(PAGE_READINGS));
     let start = usize::from(page).saturating_mul(PAGE_READINGS);
-    let Some(rest) = readings.get(start..) else {
-        return SnapshotPage::Refused(Refusal::NoSuchPage);
-    };
-    if usize::from(page) >= pages.max(1) {
+    if start > length || usize::from(page) >= pages.max(1) {
         return SnapshotPage::Refused(Refusal::NoSuchPage);
     }
+    // The page's part of each list: past the first list, its rest is empty
+    // and the second starts that far into its own.
+    let first = readings.get(start..).unwrap_or_default();
+    let second = then
+        .get(start.saturating_sub(readings.len())..)
+        .unwrap_or_default();
     SnapshotPage::Readings {
         page,
         pages: u8::try_from(pages.max(1)).unwrap_or(u8::MAX),
-        readings: rest.iter().take(PAGE_READINGS).copied().collect(),
+        readings: first
+            .iter()
+            .chain(second)
+            .take(PAGE_READINGS)
+            .copied()
+            .collect(),
     }
 }
 

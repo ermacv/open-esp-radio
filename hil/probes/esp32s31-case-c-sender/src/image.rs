@@ -935,7 +935,10 @@ async fn worker(
     loop {
         let (request, id) = inbox.next().await;
         match request {
-            SenderCommand::SnapshotUp(request) => answer(id, pair::page(&up, request.page)),
+            SenderCommand::SnapshotUp(request) => {
+                let power = transmit::queue_power(&mut access);
+                answer(id, pair::page_with(&up, &power, request.page));
+            }
             SenderCommand::RegistrationWaits(_) => answer(id, book.registration()),
             SenderCommand::BringUp(_) => {
                 answer(id, service::BroughtUp::Refused(Refusal::AlreadyUp));
