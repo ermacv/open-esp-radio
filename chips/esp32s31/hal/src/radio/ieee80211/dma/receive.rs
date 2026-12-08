@@ -36,9 +36,10 @@ use oer_portable_settle::{Settle, SettleCounter, SettleLimit, Unsettled, settle}
 use oer_portable_time::Duration;
 
 use oer_chips_family_drivers_receive_list::{
-    Completed, Exchangeable, Geometry, Index, LeftRaw, Port, Raw, RawNext, Rearmable, ReceiveList,
-    Rung, Walk, Word,
+    Completed, Exchangeable, Geometry, LeftRaw, Port, Raw, RawNext, Rearmable, ReceiveList, Rung,
+    Walk, Word,
 };
+use oer_portable_bounded::Index;
 
 use crate::layouts::{DmaRef, DmaWindow, WifiRxDmaDescriptor, WifiRxDmaDescriptorControl};
 use crate::radio::ieee80211::dma::descriptor::{RxDescriptor, cursor_ring_index, rx_armed_word};
@@ -716,7 +717,7 @@ where
             last.publish_next(None);
         }
         if unit.count() > 1
-            && let Some(tail) = self.descriptors.get(unit.last().previous().get())
+            && let Some(tail) = self.descriptors.get(unit.last().retreat().get())
         {
             tail.publish_next(None);
         }

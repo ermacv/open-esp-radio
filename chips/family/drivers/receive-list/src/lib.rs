@@ -38,13 +38,11 @@
 #[cfg(test)]
 extern crate std;
 
-mod index;
-
 use core::marker::PhantomData;
 
 use oer_portable_receive_keeper::{FitRefused, Unit};
 
-pub use index::Index;
+use oer_portable_bounded::Index;
 
 #[cfg(test)]
 mod model;
@@ -291,10 +289,10 @@ impl<const N: usize> Cursor<N> {
     #[must_use]
     pub fn placed(raw: Raw) -> Self {
         Self {
-            last: raw.last.and_then(Index::checked),
+            last: raw.last.and_then(|last| Index::new(last).ok()),
             next: match raw.next {
                 RawNext::Zero => Next::Zero,
-                RawNext::At(at) => Index::checked(at).map_or(Next::Elsewhere, Next::At),
+                RawNext::At(at) => Index::new(at).map_or(Next::Elsewhere, Next::At),
                 RawNext::Elsewhere => Next::Elsewhere,
             },
         }
@@ -322,8 +320,7 @@ struct Publication<G, const N: usize, const LONGEST: usize>(PhantomData<G>);
 
 impl<G: Geometry, const N: usize, const LONGEST: usize> Publication<G, N, LONGEST> {
     const LIST: ReceiveList<N> = {
-        let (Some(start), Some(tail)) = (Index::checked(0), Index::checked(N.wrapping_sub(2)))
-        else {
+        let (Ok(start), Ok(tail)) = (Index::new(0), Index::new(N.wrapping_sub(2))) else {
             panic!("a receive list has three descriptors at least")
         };
         if N < 3 {
@@ -737,7 +734,7 @@ impl<'w, const N: usize, P: Port<N>> Walk<'w, N, P> {
                 count.saturating_sub(1)
             }
         };
-        self.list.tail = unit.last.previous();
+        self.list.tail = unit.last.retreat();
         self.list.start = unit.last.advance(1);
         self.rearmed = self.rearmed.saturating_add(unit.count);
         self.appended = self.appended.saturating_add(appended);

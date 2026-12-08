@@ -26,10 +26,11 @@
 //! What it does not model: timing, BASE on a running walker, the MAC's own
 //! drops, a frame under the No Ack policy.
 
+use oer_portable_bounded::Index;
 use std::vec::Vec;
 
 use crate::{
-    Completed, Exchangeable, Geometry, Index, LeftRaw, Port, Raw, RawNext, Rearmable, Rung, Word,
+    Completed, Exchangeable, Geometry, LeftRaw, Port, Raw, RawNext, Rearmable, Rung, Word,
 };
 
 /// A buffer's identity: the frame it last held, if any.
@@ -308,7 +309,7 @@ impl<const N: usize> Port<N> for Model<N> {
         }
         self.descriptors[unit.last().get()].link = None;
         if unit.count() > 1 {
-            self.descriptors[unit.last().previous().get()].link = None;
+            self.descriptors[unit.last().retreat().get()].link = None;
         }
     }
 

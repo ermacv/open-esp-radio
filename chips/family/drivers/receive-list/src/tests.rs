@@ -1,11 +1,12 @@
 //! The order in every order of events, against the walker that follows links
 //! ([`crate::model`]).
 
+use oer_portable_bounded::Index;
 use std::vec::Vec;
 
 use crate::model::{Air, Buffer, Doorbell, FLOOR, Fate, Model, SIZE};
 use crate::{
-    Anomaly, CopyRefused, Cursor, Index, Next, Offered, Raw, RawNext, RebindBlocked, ReceiveList,
+    Anomaly, CopyRefused, Cursor, Next, Offered, Raw, RawNext, RebindBlocked, ReceiveList,
 };
 
 const N: usize = 8;
@@ -330,7 +331,7 @@ fn a_chain_longer_than_a_place_is_refused_with_the_unit_back() {
 
 #[test]
 fn a_rebind_is_blocked_at_next_and_at_last_with_nothing_armed_ahead() {
-    let at = |index| Index::<N>::checked(index).unwrap();
+    let at = |index| Index::<N>::new(index).unwrap();
     let zero = Cursor::<N>::placed(Raw {
         last: Some(3),
         next: RawNext::Zero,

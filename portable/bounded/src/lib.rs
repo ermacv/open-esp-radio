@@ -185,6 +185,39 @@ impl<const COUNT: usize> Index<COUNT> {
         }
     }
 
+    /// `amount` indices on, wrapping at `COUNT`: a ring's walk.
+    #[must_use]
+    pub fn advance(self, amount: usize) -> Self {
+        let amount = amount % Self::LENGTH;
+        // `self.0 < COUNT`, so `COUNT - self.0` does not wrap.
+        let remaining = COUNT.wrapping_sub(self.0);
+        Self(if amount >= remaining {
+            amount.wrapping_sub(remaining)
+        } else {
+            self.0.wrapping_add(amount)
+        })
+    }
+
+    /// The index before, wrapping at `COUNT`: a ring's step back.
+    #[must_use]
+    pub const fn retreat(self) -> Self {
+        Self(if self.0 == 0 {
+            COUNT.wrapping_sub(1)
+        } else {
+            self.0.wrapping_sub(1)
+        })
+    }
+
+    /// How many indices on `end` lies around the ring, below `COUNT`.
+    #[must_use]
+    pub const fn distance_to(self, end: Self) -> usize {
+        if end.0 >= self.0 {
+            end.0.wrapping_sub(self.0)
+        } else {
+            COUNT.wrapping_sub(self.0).wrapping_add(end.0)
+        }
+    }
+
     /// The index `value`, or the last one past the bound. A bound of zero
     /// has no last index and refuses to build.
     pub const fn clamped(value: usize) -> Self {
