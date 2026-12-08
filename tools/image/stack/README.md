@@ -59,6 +59,46 @@ fact; a missing or unreadable list is the one such unit. The link's own
 crate is listed without a hash: its sidecar is written in the list's
 session, before the list.
 
+## The compiler's classes
+
+`classes::resolutions` gives the image's indirect sites their targets from
+a link's taken fact (`Fact::Classes`), beside the facts of the machine code
+and of the image's types, and refuses where the fact cannot answer. Every
+refusal is a hole that names what it refuses (`Refused`); the stack report
+lists them under "compiler facts' refusals".
+
+- **A site's targets.** A site the machine code leaves unresolved, in a
+  function with a body of ours (an instance the compiler read), takes the
+  classes of the indirect calls of that function's MIR closure (its
+  instance and every instance its direct calls reach). Its targets are the
+  image's functions whose address the program takes in one of those
+  classes, the classes closed over the retypings. The graph's edges stay
+  the image's: the closure classes a site and adds no edge.
+- **The fact answers for itself.** A site whose classes have no member in
+  the image is refused (`NoClassMember`), naming the site, its function
+  and its classes, whatever another fact gives it.
+- **The prebuilt part.** The closure continues into the functions it has
+  no body for, read in the toolchain's archives, and back into ours along
+  their transfers. A function whose closure reaches an archive function
+  with an indirect site (a table's dispatch among them), an unread offset,
+  or a return through `t0` that fails one of rule 3's three conditions
+  (every transfer into it links `t0`; it does not write `t0`; the jump is
+  its only way out) is refused where a bound reaches it (`PrebuiltSite`);
+  so is an archive function the image holds with one.
+- **The census is the cross-check.** Every function entry a relocation of
+  the image makes (a use that makes an address: not the low part
+  completing a high part, nor a linker script's absolute symbol) is a
+  member of a class, a declared root or layout bound, a word of the
+  generated vector table (each hart's of the chip), or made by an archive
+  function. Any other address is refused (`Unexplained`), named with what
+  holds it. With missing facts of a crate (`FactsMissing`) and a forging
+  form (`Forged`), it refuses the facts: a hole of every site the machine
+  code leaves unresolved, and of no bound that reaches none, which does
+  not rest on the facts.
+- **Calls without a body anywhere** (in no instance read and in no
+  archive) are counted by kind in the stack report; no code exists for
+  them to read.
+
 ## The toolchain's archives
 
 `archive::read` reads the functions an image's code reaches without a body
