@@ -5700,20 +5700,19 @@ fn a_40_mhz_join_tunes_the_secondary_the_access_point_names() {
     );
 }
 
-const PHY_NONE: oer_protocols_ieee80211_contracts_port::PhyFormatSet =
-    oer_protocols_ieee80211_contracts_port::PhyFormatSet::EMPTY;
-const PHY_NON_HT: oer_protocols_ieee80211_contracts_port::PhyFormatSet =
+const PHY_NONE: oer_portable_bounded::Set<PhyFormat> =
+    oer_portable_bounded::Set::<PhyFormat>::EMPTY;
+const PHY_NON_HT: oer_portable_bounded::Set<PhyFormat> =
     oer_protocols_ieee80211_contracts_port::PhyFormat::NonHt.set();
-const PHY_HT: oer_protocols_ieee80211_contracts_port::PhyFormatSet =
+const PHY_HT: oer_portable_bounded::Set<PhyFormat> =
     oer_protocols_ieee80211_contracts_port::PhyFormat::Ht.set();
-const PHY_HE: oer_protocols_ieee80211_contracts_port::PhyFormatSet =
+const PHY_HE: oer_portable_bounded::Set<PhyFormat> =
     oer_protocols_ieee80211_contracts_port::PhyFormat::He.set();
-const PHY_NON_HT_AND_HT: oer_protocols_ieee80211_contracts_port::PhyFormatSet =
-    PHY_NON_HT.union(PHY_HT);
+const PHY_NON_HT_AND_HT: oer_portable_bounded::Set<PhyFormat> = PHY_NON_HT.union(PHY_HT);
 
 /// A request of `formats` up to `widest`, checked against `K`.
 fn request<K: Ieee80211Capabilities>(
-    formats: oer_protocols_ieee80211_contracts_port::PhyFormatSet,
+    formats: oer_portable_bounded::Set<PhyFormat>,
     widest: Width,
 ) -> StaPhyRequest<K> {
     StaPhyRequest::new(formats, widest).unwrap()

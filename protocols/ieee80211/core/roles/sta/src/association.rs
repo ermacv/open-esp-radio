@@ -1,8 +1,9 @@
 //! What a station asks an access point for, and what it negotiates with it
 //! from its scan record before any frame: the format once, then the width.
 
+use oer_portable_bounded::Set;
 use oer_protocols_ieee80211_contracts_port::{
-    Ieee80211Capabilities, PhyFormat, PhyFormatSet, SupportedChannel, Width,
+    Ieee80211Capabilities, PhyFormat, SupportedChannel, Width,
 };
 use oer_protocols_ieee80211_core_upper_mac::phy_mode::{NegotiatedPhy, PhyMode};
 use oer_protocols_ieee80211_core_upper_mac::protection::{BasicRates, BssProtection};
@@ -40,7 +41,7 @@ pub struct StaHePower {
 /// as a handled error. The power elements an HE request carries are the
 /// station's fact ([`StaConfig::he_power`](crate::machine::StaConfig::he_power)).
 pub struct StaPhyRequest<K> {
-    formats: PhyFormatSet,
+    formats: Set<PhyFormat>,
     widest: Width,
     brand: core::marker::PhantomData<fn() -> K>,
 }
@@ -84,7 +85,7 @@ pub enum StaPhyRequestError {
 impl<K: Ieee80211Capabilities> StaPhyRequest<K> {
     /// A request of `formats` up to `widest`: each format offered by the
     /// chip at some width, and the widest width offered for one of them.
-    pub const fn new(formats: PhyFormatSet, widest: Width) -> Result<Self, StaPhyRequestError> {
+    pub const fn new(formats: Set<PhyFormat>, widest: Width) -> Result<Self, StaPhyRequestError> {
         let offered = K::CAPS.formats;
         let mut admitted_widest = false;
         let mut any = false;
@@ -118,7 +119,7 @@ impl<K: Ieee80211Capabilities> StaPhyRequest<K> {
 
 impl<K> StaPhyRequest<K> {
     /// The formats it admits.
-    pub const fn formats(&self) -> PhyFormatSet {
+    pub const fn formats(&self) -> Set<PhyFormat> {
         self.formats
     }
 

@@ -9,6 +9,7 @@ description = "Portable Wi-Fi virtual-interface topology and shared-channel arbi
 readme = "README.md"
 
 [dependencies]
+oer-portable-bounded = { path = "../../../../portable/bounded" }
 oer-protocols-ieee80211-contracts-port = { path = "../../contracts/port" }
 oer-protocols-ieee80211-core-upper-mac = { path = "../upper-mac" }
 oer-protocols-ieee80211-wire = { path = "../../wire" }

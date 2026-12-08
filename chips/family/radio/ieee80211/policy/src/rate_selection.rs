@@ -56,10 +56,11 @@ use crate::{
 /// LDPC.
 ///
 /// ```compile_fail,E0080
+/// # use oer_portable_bounded::Set;
 /// # use oer_chips_family_radio_ieee80211_policy::rate_selection::EspressifRateSelection;
 /// # use oer_protocols_ieee80211_contracts_port::*;
 /// # use oer_protocols_ieee80211_wire::phy::{HeMcs, HtMcs};
-/// # const fn caps(bands: BandSet) -> LowerMacCapabilities {
+/// # const fn caps(bands: Set<Band>) -> LowerMacCapabilities {
 /// #     LowerMacCapabilities {
 /// #         bands, formats: oer_protocols_ieee80211_contracts_port::FormatWidths { non_ht: Width::Mhz20.set(), ht: Width::Mhz20.set(), he: Width::Mhz20.set() },
 /// #         rates: RateSupport { dsss_cck: oer_protocols_ieee80211_contracts_port::Support::Supported, ofdm: oer_protocols_ieee80211_contracts_port::Support::Supported, ht_max_mcs: HtMcs::new(7),
@@ -88,10 +89,11 @@ use crate::{
 /// The same port without its 5 GHz band builds one:
 ///
 /// ```
+/// # use oer_portable_bounded::Set;
 /// # use oer_chips_family_radio_ieee80211_policy::rate_selection::EspressifRateSelection;
 /// # use oer_protocols_ieee80211_contracts_port::*;
 /// # use oer_protocols_ieee80211_wire::phy::{HeMcs, HtMcs};
-/// # const fn caps(bands: BandSet) -> LowerMacCapabilities {
+/// # const fn caps(bands: Set<Band>) -> LowerMacCapabilities {
 /// #     LowerMacCapabilities {
 /// #         bands, formats: oer_protocols_ieee80211_contracts_port::FormatWidths { non_ht: Width::Mhz20.set(), ht: Width::Mhz20.set(), he: Width::Mhz20.set() },
 /// #         rates: RateSupport { dsss_cck: oer_protocols_ieee80211_contracts_port::Support::Supported, ofdm: oer_protocols_ieee80211_contracts_port::Support::Supported, ht_max_mcs: HtMcs::new(7),

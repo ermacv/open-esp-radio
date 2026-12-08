@@ -32,10 +32,11 @@
 //!   follows `after` later ([`ChannelCoordinator::upstream_rescan`]).
 
 use core::num::{NonZeroU8, NonZeroU64};
+use oer_portable_bounded::Set;
 use oer_protocols_ieee80211_wire::channel::Band;
 
 use oer_portable_time::{Duration, Instant};
-use oer_protocols_ieee80211_contracts_port::{BandSet, Ieee80211Capabilities, SupportedChannel};
+use oer_protocols_ieee80211_contracts_port::{Ieee80211Capabilities, SupportedChannel};
 use oer_protocols_ieee80211_wire::channel::Channel;
 use oer_protocols_ieee80211_wire::channel_switch::ChannelSwitchMode;
 
@@ -58,7 +59,7 @@ pub enum ApUnservable {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ApFollowPolicy {
     /// The bands an access point beside a station may serve.
-    pub bands: BandSet,
+    pub bands: Set<Band>,
     pub unservable: ApUnservable,
     /// The beacons that announce a move the coordinator starts itself (to
     /// where a lost upstream was found, or where the station joins).
@@ -427,7 +428,7 @@ enum AccessPoint<K> {
 /// One owner can consume facts and move its coordinator:
 /// ```
 /// use oer_protocols_ieee80211_core_arbiter::coordinator::{ApFollowPolicy, ChannelCoordinator};
-/// use oer_protocols_ieee80211_contracts_port::{BandSet, Ieee80211Capabilities, SupportedChannel};
+/// use oer_protocols_ieee80211_contracts_port::{Ieee80211Capabilities, SupportedChannel};
 /// fn accept<K: Ieee80211Capabilities>(channel: SupportedChannel<K>) {
 ///     let mut coordinator = ChannelCoordinator::new(ApFollowPolicy::DEFAULT);
 ///     let actions = coordinator.station_connected(channel);

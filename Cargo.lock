@@ -1477,6 +1477,7 @@ dependencies = [
 name = "oer-chips-family-app"
 version = "0.1.0"
 dependencies = [
+ "oer-portable-bounded",
  "oer-portable-memory",
  "oer-portable-waker",
  "static_cell",
@@ -1659,6 +1660,7 @@ dependencies = [
 name = "oer-chips-family-radio-ieee80211-policy"
 version = "0.1.0"
 dependencies = [
+ "oer-portable-bounded",
  "oer-portable-clock",
  "oer-portable-time",
  "oer-portable-wire",
@@ -2100,6 +2102,9 @@ version = "0.1.0"
 [[package]]
 name = "oer-portable-riscv-isa"
 version = "0.1.0"
+dependencies = [
+ "oer-portable-bounded",
+]
 
 [[package]]
 name = "oer-portable-settle"
@@ -2231,6 +2236,7 @@ dependencies = [
 name = "oer-protocols-ieee80211-core-arbiter"
 version = "0.1.0"
 dependencies = [
+ "oer-portable-bounded",
  "oer-portable-time",
  "oer-protocols-ieee802-wire",
  "oer-protocols-ieee80211-contracts-port",
@@ -2293,6 +2299,7 @@ version = "0.1.0"
 dependencies = [
  "heapless",
  "oer-portable-aes-software",
+ "oer-portable-bounded",
  "oer-portable-clock",
  "oer-portable-crypto",
  "oer-portable-events",
@@ -2752,6 +2759,7 @@ dependencies = [
  "oer-chips-esp32s31-platform-layout",
  "oer-chips-family-facts",
  "oer-chips-family-platform-layout",
+ "oer-portable-bounded",
  "oer-portable-riscv-isa",
  "oer-portable-wire",
  "oer-tools-analysis-elf",

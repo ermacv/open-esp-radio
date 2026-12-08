@@ -14,9 +14,6 @@ oer_portable_bounded::members! {
     }
 }
 
-/// A set of interface roles.
-pub type VifRoleSet = Set<VifRole>;
-
 oer_portable_bounded::members! {
     /// One admission rule of a receive filter.
     #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]

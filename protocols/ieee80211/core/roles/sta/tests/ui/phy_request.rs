@@ -1,8 +1,9 @@
 #![no_std]
 use oer_protocols_ieee80211_contracts_port::{
     Band, FormatWidths, HardwareServices, Ieee80211Capabilities, LowerMacCapabilities,
-    PhyFormat, PhyFormatSet, RateSupport, ReceiveRule, Support, Width,
+    PhyFormat, RateSupport, ReceiveRule, Support, Width,
 };
+use oer_portable_bounded::Set;
 use oer_protocols_ieee80211_core_roles_sta::association::StaPhyRequest;
 
 /// A capability offering non-HT at 20 MHz, HT at 20 and 40 MHz and HE at
@@ -68,7 +69,7 @@ pub const HE_AT_40_MHZ: StaPhyRequest<HtWideHeNarrow> =
 /// The empty set: a request admits some format.
 #[cfg(ui_reject)]
 pub const NO_FORMAT: StaPhyRequest<HtWideHeNarrow> =
-    match StaPhyRequest::new(PhyFormatSet::EMPTY, Width::Mhz20) {
+    match StaPhyRequest::new(Set::<PhyFormat>::EMPTY, Width::Mhz20) {
         Ok(request) => request,
         Err(_) => panic!("a request admits no format"), // ui-error: E0080: evaluation panicked: a request admits no format
     };

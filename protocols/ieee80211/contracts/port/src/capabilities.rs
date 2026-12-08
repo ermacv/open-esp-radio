@@ -11,9 +11,6 @@ use oer_protocols_ieee80211_wire::{
 use crate::control::{ReceiveFilter, VifRole};
 use oer_portable_bounded::Set;
 
-/// A set of bands.
-pub type BandSet = Set<Band>;
-
 oer_portable_bounded::members! {
     /// A channel width without its geometry: the side of a 40 MHz channel's
     /// secondary is the access point's.
@@ -54,9 +51,6 @@ impl Width {
     }
 }
 
-/// A set of channel widths.
-pub type WidthSet = Set<Width>;
-
 oer_portable_bounded::members! {
     /// A PPDU format.
     #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -81,24 +75,21 @@ impl PhyFormat {
     }
 }
 
-/// A set of PPDU formats.
-pub type PhyFormatSet = Set<PhyFormat>;
-
 /// The channel widths a backend sends and receives each PPDU format at: the
 /// pairs of a format and a width it offers.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub struct FormatWidths {
     /// Non-HT.
-    pub non_ht: WidthSet,
+    pub non_ht: Set<Width>,
     /// HT.
-    pub ht: WidthSet,
+    pub ht: Set<Width>,
     /// HE.
-    pub he: WidthSet,
+    pub he: Set<Width>,
 }
 
 impl FormatWidths {
     /// The widths `format` is offered at.
-    pub const fn of(self, format: PhyFormat) -> WidthSet {
+    pub const fn of(self, format: PhyFormat) -> Set<Width> {
         match format {
             PhyFormat::NonHt => self.non_ht,
             PhyFormat::Ht => self.ht,
@@ -108,7 +99,7 @@ impl FormatWidths {
 
     /// Every width some format is offered at: the channels the backend
     /// tunes to.
-    pub const fn channels(self) -> WidthSet {
+    pub const fn channels(self) -> Set<Width> {
         self.non_ht.union(self.ht).union(self.he)
     }
 
@@ -120,7 +111,7 @@ impl FormatWidths {
     ///
     /// SOURCE: IEEE Std 802.11ax-2021, 9.4.2.248.3; see
     /// [`HeChannelWidthSet`].
-    pub const fn he_channel_width_set(self, bands: BandSet) -> Option<HeChannelWidthSet> {
+    pub const fn he_channel_width_set(self, bands: Set<Band>) -> Option<HeChannelWidthSet> {
         let wide = self.he.includes(Width::Mhz40.set());
         if bands.is_empty() {
             return None;
@@ -258,7 +249,7 @@ impl HardwareServices {
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub struct LowerMacCapabilities {
     /// Radio bands the backend can tune to.
-    pub bands: BandSet,
+    pub bands: Set<Band>,
     /// The widths each PPDU format is offered at.
     pub formats: FormatWidths,
     /// Transmit rates and their PHY constraints.
@@ -278,7 +269,7 @@ pub struct LowerMacCapabilities {
     pub tx_power_ceiling_min_dbm: Option<oer_protocols_ieee80211_wire::power::Dbm>,
     /// The PPDU formats that send an individually addressed frame with
     /// [`TxResponse::None`](crate::TxResponse::None).
-    pub individual_no_ack: PhyFormatSet,
+    pub individual_no_ack: Set<PhyFormat>,
     /// The receive rules a station interface may request.
     pub station_receive_filters: ReceiveFilter,
     /// The receive rules an access-point interface may request.
@@ -355,7 +346,7 @@ mod tests {
         phy::{Dcm, HeGiLtf, HeRate, HtGuardInterval, HtRate, SpatialStreams},
     };
 
-    fn capabilities(ht: WidthSet) -> LowerMacCapabilities {
+    fn capabilities(ht: Set<Width>) -> LowerMacCapabilities {
         LowerMacCapabilities {
             bands: Band::Ghz2_4.set(),
             formats: FormatWidths {

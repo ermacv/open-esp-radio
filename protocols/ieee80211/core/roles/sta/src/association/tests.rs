@@ -222,9 +222,10 @@ mod associated_peer {
 
 mod request {
     use super::super::{StaPhyRequest, StaPhyRequestError};
+    use oer_portable_bounded::Set;
     use oer_protocols_ieee80211_contracts_port::{
         FormatWidths, HardwareServices, Ieee80211Capabilities, LowerMacCapabilities, PhyFormat,
-        PhyFormatSet, RateSupport, ReceiveRule, Support, Width, WidthSet,
+        RateSupport, ReceiveRule, Support, Width,
     };
     use oer_protocols_ieee80211_wire::channel::Band;
 
@@ -266,7 +267,7 @@ mod request {
         const CAPS: LowerMacCapabilities = capabilities(FormatWidths {
             non_ht: Width::Mhz20.set(),
             ht: Width::Mhz20.set().union(Width::Mhz40.set()),
-            he: WidthSet::EMPTY,
+            he: Set::<Width>::EMPTY,
         });
     }
 
@@ -281,14 +282,14 @@ mod request {
         });
     }
 
-    const BELOW_HE: PhyFormatSet = PhyFormat::NonHt.set().union(PhyFormat::Ht.set());
+    const BELOW_HE: Set<PhyFormat> = PhyFormat::NonHt.set().union(PhyFormat::Ht.set());
 
     /// The constructor answers a request at run time as it does a constant:
     /// each refusal with its datum, and the requests the chip offers built.
     #[test]
     fn a_request_outside_the_chip_is_refused_with_its_reason() {
         assert_eq!(
-            StaPhyRequest::<WithoutHe>::new(PhyFormatSet::EMPTY, Width::Mhz20),
+            StaPhyRequest::<WithoutHe>::new(Set::<PhyFormat>::EMPTY, Width::Mhz20),
             Err(StaPhyRequestError::NoFormat)
         );
         assert_eq!(
