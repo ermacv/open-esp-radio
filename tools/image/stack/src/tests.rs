@@ -879,6 +879,11 @@ fn a_load_of_sp_followed_only_by_an_exit_hands_the_stack_back() {
             "{after:#010x}"
         );
     }
+    // A return through `ra` that touches no memory hands it back too.
+    assert_eq!(frame(vec![SP_DOWN_16, LW_SP_T0, RET]), (true, Some(16)));
+    // A returning pop loads through the stack the load handed over: no.
+    const POPRET_NOP: u32 = 0x0001_be42; // cm.popret {ra}, 16; c.nop
+    assert_eq!(frame(vec![SP_DOWN_16, LW_SP_T0, POPRET_NOP]), (false, None));
     // A jump through `ra` at a displacement is no return.
     const JALR_ZERO_4_RA: u32 = 0x0040_8067; // jalr zero, 4(ra)
     assert_eq!(
