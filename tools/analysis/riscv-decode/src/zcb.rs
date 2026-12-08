@@ -2,6 +2,7 @@
 //! quadrants 0 and 1, each decoded to the base, Zbb or M form it encodes.
 //!
 //! SOURCE: <https://docs.riscv.org/reference/isa/unpriv/zc.html>, "Zcb".
+use crate::Extension;
 use crate::Reg;
 use crate::base::Base;
 use crate::extensions::Classified;
@@ -9,12 +10,12 @@ use crate::fields::Imm;
 use crate::integer::Integer;
 use crate::multiply::Multiply;
 use crate::zbb::BasicOp;
-use crate::{Extensions, Instruction, Operand, field};
+use crate::{Instruction, Operand, field};
 
 /// How a 16-bit `word` falls into Zcb's spaces: none outside them.
 pub(crate) fn half(word: u32) -> Option<Classified> {
     let found = |instruction, needs| Classified::Found(instruction, needs);
-    let zcb = |instruction| found(instruction, Extensions::ZCB);
+    let zcb = |instruction| found(instruction, Extension::Zcb.set());
     Some(match (field::<0, 2>(word), field::<13, 3>(word)) {
         // Zcb loads and stores: the base loads and stores they encode.
         (0, 4) => {
@@ -63,7 +64,7 @@ pub(crate) fn half(word: u32) -> Option<Classified> {
                         left: dest,
                         right: Operand::Immediate(0),
                     }),
-                    Extensions::ZCB.union(Extensions::ZBB),
+                    Extension::Zcb.set().union(Extension::Zbb.set()),
                 )
             };
             let (rd, rs2) = (dest, Reg::prime::<2>(word));
@@ -87,7 +88,7 @@ pub(crate) fn half(word: u32) -> Option<Classified> {
                         src1: rd,
                         src2: rs2,
                     }),
-                    Extensions::ZCB.union(Extensions::M),
+                    Extension::Zcb.set().union(Extension::M.set()),
                 ),
                 _ => Classified::Reserved,
             }

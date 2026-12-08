@@ -2,6 +2,7 @@
 //! decides at run time, on programs built by the pinned toolchain
 //! (`fixtures/README.md`).
 use super::*;
+use oer_tools_analysis_riscv_decode::DECODED;
 
 /// The address of the function `name` in `analysis`.
 fn address(analysis: &Analysis, name: &str) -> u32 {
@@ -45,10 +46,10 @@ enum SpWrite {
 
 /// The writes of `sp` from `sp` in `code`, in order.
 fn sp_writes(code: &[u8]) -> Vec<SpWrite> {
-    use oer_tools_analysis_riscv_decode::{Base, Extensions, Instruction, Reg, decode};
+    use oer_tools_analysis_riscv_decode::{Base, Instruction, Reg, decode};
     let mut writes = Vec::new();
     let mut offset = 0;
-    while let Ok(decoded) = decode(&code[offset..], Extensions::ALL) {
+    while let Ok(decoded) = decode(&code[offset..], DECODED) {
         match decoded.instruction() {
             Instruction::I(Base::Addi {
                 dest: Reg::SP,

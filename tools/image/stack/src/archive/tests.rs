@@ -6,6 +6,7 @@ use object::write::{
 use object::{
     Architecture, BinaryFormat, Endianness, SymbolFlags, SymbolKind as Kind, SymbolScope,
 };
+use oer_tools_analysis_riscv_decode::{Extension, RV32IMAC};
 
 const MV_A7_A5: u32 = 0x0007_8893;
 const JR_T0: u32 = 0x0002_8067;
@@ -85,7 +86,7 @@ fn read_of(wanted: &[&str]) -> Prebuilt {
     read(
         &[("core".to_owned(), fixture())],
         &wanted.iter().map(|name| (*name).to_owned()).collect(),
-        Extensions::RV32IMAC.union(Extensions::F),
+        RV32IMAC.union(Extension::F.set()),
     )
     .unwrap()
 }
@@ -182,7 +183,7 @@ fn an_indirect_jump_is_a_site_and_an_exit_and_its_entries_are_not_read() {
     let prebuilt = read(
         &[("core".to_owned(), object(&[("jumper_out", &[JR_T1])], &[]))],
         &["jumper_out".to_owned()].into(),
-        Extensions::RV32IMAC,
+        RV32IMAC,
     )
     .unwrap();
     let jumper = function(&prebuilt, "jumper_out");
@@ -208,7 +209,7 @@ fn an_offset_outside_the_targets_set_is_unread_from_there() {
             object(&[("multiplies", &[MV_A7_A5, MUL_A0_A0_A1, RET])], &[]),
         )],
         &["multiplies".to_owned()].into(),
-        Extensions::NONE,
+        Extensions::EMPTY,
     )
     .unwrap();
     let read = function(&prebuilt, "multiplies");
@@ -227,7 +228,7 @@ fn a_jump_through_another_register_is_an_indirect_site_of_the_function() {
             object(&[("through_a1", &[JUMP_A1])], &[]),
         )],
         &["through_a1".to_owned()].into(),
-        Extensions::RV32IMAC,
+        RV32IMAC,
     )
     .unwrap();
     let read = function(&prebuilt, "through_a1");

@@ -1,6 +1,7 @@
 //! A file's set, read from the architecture it declares: the names
 //! `oer_portable_riscv_isa` reads, turned into what this crate decodes.
 
+use crate::Extension;
 use oer_portable_bounded::Set;
 use oer_portable_riscv_isa::{BaseIsa, Isa, IsaError, Name, Xlen};
 
@@ -9,13 +10,12 @@ use crate::Extensions;
 /// What the decoder makes of a name.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Decoding {
-    /// One extension the decoder decodes, by its flag.
-    Flag(Extensions),
+    /// One extension the decoder decodes.
+    Member(Extension),
     /// Nothing of its own: it is wholly its parts ([`Name::implies`]).
     Parts,
-    /// Encodings the decoder names by its flag and decodes into no
-    /// instruction.
-    Named(Extensions),
+    /// Encodings the decoder names and decodes into no instruction.
+    Named(Extension),
     /// The decoder does not decode it, unless as a part of a name it
     /// decodes.
     Not,
@@ -25,17 +25,17 @@ enum Decoding {
 /// until this says which.
 const fn decoding(name: Name) -> Decoding {
     match name {
-        Name::M => Decoding::Flag(Extensions::M),
-        Name::A => Decoding::Flag(Extensions::A),
-        Name::F => Decoding::Flag(Extensions::F),
-        Name::C => Decoding::Flag(Extensions::C),
-        Name::Zba => Decoding::Flag(Extensions::ZBA),
-        Name::Zbb => Decoding::Flag(Extensions::ZBB),
-        Name::Zbs => Decoding::Flag(Extensions::ZBS),
-        Name::Zcb => Decoding::Flag(Extensions::ZCB),
-        Name::Zcmp => Decoding::Flag(Extensions::ZCMP),
-        Name::Zicsr => Decoding::Flag(Extensions::ZICSR),
-        Name::Zifencei => Decoding::Flag(Extensions::ZIFENCEI),
+        Name::M => Decoding::Member(Extension::M),
+        Name::A => Decoding::Member(Extension::A),
+        Name::F => Decoding::Member(Extension::F),
+        Name::C => Decoding::Member(Extension::C),
+        Name::Zba => Decoding::Member(Extension::Zba),
+        Name::Zbb => Decoding::Member(Extension::Zbb),
+        Name::Zbs => Decoding::Member(Extension::Zbs),
+        Name::Zcb => Decoding::Member(Extension::Zcb),
+        Name::Zcmp => Decoding::Member(Extension::Zcmp),
+        Name::Zicsr => Decoding::Member(Extension::Zicsr),
+        Name::Zifencei => Decoding::Member(Extension::Zifencei),
         Name::B => Decoding::Parts,
         Name::D
         | Name::Q
@@ -45,7 +45,7 @@ const fn decoding(name: Name) -> Decoding {
         | Name::Zca
         | Name::Zcf
         | Name::Zcd => Decoding::Not,
-        Name::Zcmt => Decoding::Named(Extensions::ZCMT),
+        Name::Zcmt => Decoding::Named(Extension::Zcmt),
     }
 }
 
@@ -97,11 +97,11 @@ impl<'a> Declared<'a> {
 /// names the ISA holds.
 fn decoded(name: Name, parts: Set<Name>) -> bool {
     match decoding(name) {
-        Decoding::Flag(_) => true,
+        Decoding::Member(_) => true,
         Decoding::Parts => name
             .implies()
             .members()
-            .all(|part| matches!(decoding(part), Decoding::Flag(_))),
+            .all(|part| matches!(decoding(part), Decoding::Member(_))),
         Decoding::Named(_) | Decoding::Not => parts.contains(name),
     }
 }
@@ -111,7 +111,7 @@ fn decoded(name: Name, parts: Set<Name>) -> bool {
 fn parts_of_decoded(held: Set<Name>) -> Set<Name> {
     let parts = held
         .members()
-        .filter(|name| matches!(decoding(*name), Decoding::Flag(_)))
+        .filter(|name| matches!(decoding(*name), Decoding::Member(_)))
         .fold(Set::EMPTY, |parts, name| parts.union(name.implies()));
     if held.contains(Name::C) && held.contains(Name::F) {
         parts.union(Name::Zcf.set())
@@ -123,8 +123,8 @@ fn parts_of_decoded(held: Set<Name>) -> Set<Name> {
 /// The decoder's set of what `held` holds.
 fn set(held: Set<Name>) -> Extensions {
     held.members()
-        .fold(Extensions::NONE, |set, name| match decoding(name) {
-            Decoding::Flag(flag) | Decoding::Named(flag) => set.union(flag),
+        .fold(Extensions::EMPTY, |set, name| match decoding(name) {
+            Decoding::Member(member) | Decoding::Named(member) => set.union(member.set()),
             Decoding::Parts | Decoding::Not => set,
         })
 }
@@ -181,12 +181,13 @@ mod tests {
         let base = declared("rv32i2p1_m2p0_a2p1_f2p2_c2p0_zicsr2p0_zifencei2p0");
         assert_eq!(
             base.set,
-            Extensions::M
-                .union(Extensions::A)
-                .union(Extensions::F)
-                .union(Extensions::C)
-                .union(Extensions::ZICSR)
-                .union(Extensions::ZIFENCEI)
+            Extension::M
+                .set()
+                .union(Extension::A.set())
+                .union(Extension::F.set())
+                .union(Extension::C.set())
+                .union(Extension::Zicsr.set())
+                .union(Extension::Zifencei.set())
         );
         assert_eq!(not_decoded(&base), []);
     }
@@ -201,12 +202,13 @@ mod tests {
         assert_eq!(not_decoded(&image), []);
         // `f` implies `zicsr`; `b` is the three bit-manipulation sets.
         let implied = declared("rv32ifb");
-        assert!(implied.set.contains(Extensions::ZICSR));
+        assert!(implied.set.contains(Extension::Zicsr));
         assert!(
-            implied.set.contains(
-                Extensions::ZBA
-                    .union(Extensions::ZBB)
-                    .union(Extensions::ZBS)
+            implied.set.includes(
+                Extension::Zba
+                    .set()
+                    .union(Extension::Zbb.set())
+                    .union(Extension::Zbs.set())
             )
         );
         // `b` is wholly its three parts, each decoded.
@@ -217,7 +219,7 @@ mod tests {
     fn a_name_without_its_decoded_extension_is_reported() {
         // `zmmul` alone is not M: the decoder's M would also take division.
         let multiply = declared("rv32i_zmmul");
-        assert_eq!(multiply.set, Extensions::NONE);
+        assert_eq!(multiply.set, Extensions::EMPTY);
         assert_eq!(not_decoded(&multiply), [NotDecoded::Name(Name::Zmmul)]);
         // A set with D, Zifencei and Zcmt: D and Zcmt are not decoded.
         let wide = declared("rv32imafdc_zicsr_zifencei_zba_zbb_zbs_zcb_zcmp_zcmt");
@@ -231,10 +233,13 @@ mod tests {
         // `zcf` without `f` is no part of the decoder's C.
         let no_float = declared("rv32ic_zcf");
         assert_eq!(not_decoded(&no_float), [NotDecoded::Name(Name::Zcf)]);
-        assert!(wide.set.contains(Extensions::ZCMP.union(Extensions::ZCB)));
+        assert!(
+            wide.set
+                .includes(Extension::Zcmp.set().union(Extension::Zcb.set()))
+        );
         // Zcmt is named by its flag and still not decoded.
-        assert!(wide.set.contains(Extensions::ZCMT));
-        assert!(!declared("rv32imac").set.contains(Extensions::ZCMT));
+        assert!(wide.set.contains(Extension::Zcmt));
+        assert!(!declared("rv32imac").set.contains(Extension::Zcmt));
     }
 
     #[test]

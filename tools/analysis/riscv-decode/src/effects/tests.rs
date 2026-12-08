@@ -1,5 +1,6 @@
 use super::*;
-use crate::{Extensions, FReg, Instruction, Reg, Register, decode};
+use crate::DECODED;
+use crate::{FReg, Instruction, Reg, Register, decode};
 
 /// Integer register `n`.
 fn x(n: u8) -> Register {
@@ -12,7 +13,7 @@ fn f(n: u8) -> Register {
 }
 
 fn instruction(bytes: &[u8]) -> Instruction {
-    match decode(bytes, Extensions::ALL) {
+    match decode(bytes, DECODED) {
         Ok(decoded) => decoded.instruction(),
         Err(undecoded) => panic!("{bytes:02x?} does not decode: {undecoded:?}"),
     }

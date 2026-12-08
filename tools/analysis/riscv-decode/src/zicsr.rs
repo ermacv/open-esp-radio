@@ -3,6 +3,7 @@
 //! ISA.
 //!
 //! SOURCE: <https://docs.riscv.org/reference/isa/unpriv/zicsr.html>.
+use crate::Extension;
 use crate::effects::Registers;
 use crate::{Extensions, Instruction, Operand, Reg, field, register_name};
 use core::fmt;
@@ -91,7 +92,7 @@ pub(crate) fn word(word: u32) -> Option<(Instruction, Extensions)> {
             },
             csr: csr(word),
         }),
-        Extensions::ZICSR,
+        Extension::Zicsr.set(),
     ))
 }
 

@@ -26,7 +26,7 @@ pub(crate) fn word(word: u32) -> Option<(Instruction, Extensions)> {
         0x7b20_0073 => TrapReturn::Debug,
         _ => return None,
     };
-    Some((Instruction::TrapReturn(trap_return), Extensions::NONE))
+    Some((Instruction::TrapReturn(trap_return), Extensions::EMPTY))
 }
 
 impl fmt::Display for TrapReturn {

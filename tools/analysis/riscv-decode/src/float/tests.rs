@@ -1,5 +1,6 @@
 use super::*;
-use crate::{Decoded, Extensions, Instruction, Reg, decode};
+use crate::DECODED;
+use crate::{Decoded, Instruction, Reg, decode};
 
 /// Encodings and display text from LLVM 23's assembler
 /// (`llvm-mc -triple=riscv32 -mattr=+f,+c -show-encoding`), which prints the
@@ -30,7 +31,7 @@ const FORMS: &[(&[u8], &str)] = &[
 #[test]
 fn single_precision_forms_decode_as_the_assembler_wrote_them() {
     for (bytes, text) in FORMS {
-        let decoded = decode(bytes, Extensions::ALL).unwrap();
+        let decoded = decode(bytes, DECODED).unwrap();
         let (instruction, width) = (decoded.instruction(), decoded.length().bytes());
         assert!(matches!(instruction, Instruction::F(_)), "{text}");
         assert_eq!(instruction.to_string(), *text);
@@ -41,8 +42,7 @@ fn single_precision_forms_decode_as_the_assembler_wrote_them() {
 #[test]
 fn only_an_integer_destination_names_an_integer_register() {
     // fmv.x.w a0, fa0 writes a0; fadd.s ft0, ft1, ft2 writes no integer register.
-    let destination = |bytes: &[u8]| match decode(bytes, Extensions::ALL).map(Decoded::instruction)
-    {
+    let destination = |bytes: &[u8]| match decode(bytes, DECODED).map(Decoded::instruction) {
         Ok(Instruction::F(Float::Operation { operands, .. })) => operands[0],
         other => panic!("{other:?}"),
     };
@@ -55,7 +55,7 @@ fn only_an_integer_destination_names_an_integer_register() {
         Some(Register::Float(FReg::f(0)))
     );
     assert_eq!(
-        decode(&[0x07, 0x25, 0xc1, 0xff], Extensions::ALL).map(Decoded::instruction),
+        decode(&[0x07, 0x25, 0xc1, 0xff], DECODED).map(Decoded::instruction),
         Ok(Instruction::F(Float::Load {
             dest: FReg::f(10),
             base: Reg::SP,
@@ -74,6 +74,6 @@ fn reserved_rounding_modes_and_other_formats_stay_undecoded() {
         &[0x07, 0x35, 0xc1, 0xff],
         &[0x00, 0x20],
     ] {
-        assert!(decode(bytes, Extensions::ALL).is_err(), "{bytes:02x?}");
+        assert!(decode(bytes, DECODED).is_err(), "{bytes:02x?}");
     }
 }

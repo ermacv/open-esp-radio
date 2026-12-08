@@ -13,11 +13,12 @@
 //!
 //! Anything else stays a hole, as before.
 
+use oer_tools_analysis_riscv_decode::DECODED;
 use std::collections::BTreeSet;
 
 use oer_tools_analysis_elf::Elf;
 use oer_tools_analysis_riscv_decode::{
-    Base, Extensions, Flow, Imm, Instruction, Link, Reg, Register, Target, decode,
+    Base, Flow, Imm, Instruction, Link, Reg, Register, Target, decode,
 };
 use oer_tools_analysis_riscv_lift::RiscvDecoder;
 use oer_tools_analysis_riscv_model::{FunctionSemantics, SemanticOp};
@@ -136,7 +137,7 @@ pub(super) fn constant_jump_target(
         // An encoding outside the decoder's set still has its length in its
         // low bits and cannot be a branch the scan misses. Past one longer
         // than 32 bits nothing is read: a site there is not a constant's.
-        let (instruction, length) = match decode(&code[offset..], Extensions::ALL) {
+        let (instruction, length) = match decode(&code[offset..], DECODED) {
             Ok(decoded) => (decoded.instruction(), decoded.length().bytes()),
             Err(refusal) => (Instruction::Unimp, refusal.length()?.bytes()),
         };
@@ -265,8 +266,8 @@ pub(super) fn installs_stack_pointer(
         let Some(bytes) = code.get(offset..) else {
             return Err(format!("control leaves the function at {pc:#010x}"));
         };
-        let decoded = decode(bytes, Extensions::ALL)
-            .map_err(|_| format!("undecodable instruction at {pc:#010x}"))?;
+        let decoded =
+            decode(bytes, DECODED).map_err(|_| format!("undecodable instruction at {pc:#010x}"))?;
         let (instruction, length) = (decoded.instruction(), decoded.length().bytes());
         let next = pc + length as u32;
         let relative = |displacement: u32| pc.wrapping_add(displacement);
@@ -335,7 +336,7 @@ pub(super) fn installs_stack_pointer(
             let value = relative(uimm.as_u32());
             let Some(Instruction::I(Base::Addi { imm, dest, src1 })) = code
                 .get(offset + length..)
-                .and_then(|rest| decode(rest, Extensions::ALL).ok())
+                .and_then(|rest| decode(rest, DECODED).ok())
                 .map(oer_tools_analysis_riscv_decode::Decoded::instruction)
             else {
                 return Err(format!(

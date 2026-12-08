@@ -41,8 +41,9 @@ use oer_portable_riscv::clic::MINTTHRESH;
 use oer_portable_riscv::machine::{MCAUSE, MEPC, MSCRATCH, MSTATUS, status};
 use oer_portable_riscv::trigger::TCONTROL;
 use oer_tools_analysis_elf::rv32::{self, Role};
+use oer_tools_analysis_riscv_decode::DECODED;
 use oer_tools_analysis_riscv_decode::{
-    Base as Rv32i, Csr, Extensions, Instruction, Reg, Stack, TrapReturn, decode,
+    Base as Rv32i, Csr, Instruction, Reg, Stack, TrapReturn, decode,
 };
 use oer_tools_analysis_riscv_model::{Error, ErrorCode, Result, Work};
 use oer_tools_analysis_riscv_program::facts::ImageFacts;
@@ -193,7 +194,7 @@ fn check(
             }
             let pc = state.pc;
             let bytes = code(file, pc).ok_or_else(|| fail(pc, "leaves the code"))?;
-            let decoded = decode(bytes, Extensions::ALL).map_err(|_| fail(pc, "undecodable"))?;
+            let decoded = decode(bytes, DECODED).map_err(|_| fail(pc, "undecodable"))?;
             let instruction = decoded.instruction();
             if instruction == Instruction::TrapReturn(TrapReturn::Machine) {
                 match state.phase {

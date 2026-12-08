@@ -49,6 +49,7 @@
 )]
 
 use core::fmt;
+use oer_portable_bounded::Set;
 
 mod atomic;
 mod base;
@@ -93,54 +94,53 @@ pub use zcmp::{RegisterList, Stack, list_registers};
 pub use zcmt::TableJump;
 pub use zicsr::{Csr, CsrOp};
 
-/// A set of instruction-set extensions beside the RV32I base.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct Extensions(u16);
-
-impl Extensions {
-    /// The RV32I base alone.
-    pub const NONE: Self = Self(0);
-    pub const M: Self = Self(1 << 0);
-    pub const A: Self = Self(1 << 1);
-    /// Single precision; with C, also the compressed FP loads and stores.
-    pub const F: Self = Self(1 << 2);
-    pub const C: Self = Self(1 << 3);
-    pub const ZBA: Self = Self(1 << 4);
-    pub const ZBB: Self = Self(1 << 5);
-    pub const ZBS: Self = Self(1 << 6);
-    /// Requires C; `c.sext.b`, `c.zext.h` and `c.sext.h` also need Zbb and
-    /// `c.mul` M. A Zcb form decodes to the operation it encodes.
-    pub const ZCB: Self = Self(1 << 7);
-    /// Requires C.
-    pub const ZCMP: Self = Self(1 << 8);
-    pub const ZICSR: Self = Self(1 << 9);
-    /// Requires C. Its table jumps are named and not decoded: in a set
-    /// with Zcmt, [`decode`] refuses one as [`Undecoded::TableJump`];
-    /// without it, the same bits are [`Undecoded::Outside`].
-    pub const ZCMT: Self = Self(1 << 10);
-    pub const ZIFENCEI: Self = Self(1 << 11);
-    /// RV32IMAC.
-    pub const RV32IMAC: Self = Self::M.union(Self::A).union(Self::C);
-    /// Every extension this crate decodes:
-    /// `rv32imafc_zicsr_zifencei_zba_zbb_zbs_zcb_zcmp` without Zcmt.
-    pub const ALL: Self = Self::RV32IMAC
-        .union(Self::F)
-        .union(Self::ZICSR)
-        .union(Self::ZIFENCEI)
-        .union(Self::ZBA)
-        .union(Self::ZBB)
-        .union(Self::ZBS)
-        .union(Self::ZCB)
-        .union(Self::ZCMP);
-
-    pub const fn union(self, other: Self) -> Self {
-        Self(self.0 | other.0)
-    }
-
-    pub const fn contains(self, other: Self) -> bool {
-        self.0 & other.0 == other.0
+oer_portable_bounded::members! {
+    /// An instruction-set extension beside the RV32I base.
+    #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+    pub enum Extension {
+        M,
+        A,
+        /// Single precision; with C, also the compressed FP loads and stores.
+        F,
+        C,
+        Zba,
+        Zbb,
+        Zbs,
+        /// Requires C; `c.sext.b`, `c.zext.h` and `c.sext.h` also need Zbb and
+        /// `c.mul` M. A Zcb form decodes to the operation it encodes.
+        Zcb,
+        /// Requires C.
+        Zcmp,
+        Zicsr,
+        /// Requires C. Its table jumps are named and not decoded: in a set
+        /// with Zcmt, [`decode`] refuses one as [`Undecoded::TableJump`];
+        /// without it, the same bits are [`Undecoded::Outside`].
+        Zcmt,
+        Zifencei,
     }
 }
+
+/// A set of extensions beside the RV32I base: the base alone is the empty
+/// set.
+pub type Extensions = Set<Extension>;
+
+/// RV32IMAC.
+pub const RV32IMAC: Extensions = Extension::M
+    .set()
+    .union(Extension::A.set())
+    .union(Extension::C.set());
+
+/// Every extension this crate decodes:
+/// `rv32imafc_zicsr_zifencei_zba_zbb_zbs_zcb_zcmp` without Zcmt.
+pub const DECODED: Extensions = RV32IMAC
+    .union(Extension::F.set())
+    .union(Extension::Zicsr.set())
+    .union(Extension::Zifencei.set())
+    .union(Extension::Zba.set())
+    .union(Extension::Zbb.set())
+    .union(Extension::Zbs.set())
+    .union(Extension::Zcb.set())
+    .union(Extension::Zcmp.set());
 
 /// The `WIDTH` bits of `word` from bit `AT` up, one to eight of them, as a
 /// byte: every field of an instruction is taken through here.
@@ -386,17 +386,17 @@ pub fn decode(bytes: &[u8], extensions: Extensions) -> Result<Decoded, Undecoded
         .ok_or(Undecoded::Truncated { length })?;
     let Some((instruction, needs)) = decode_any(bytes, length) else {
         return Err(match extensions::table_jump(bytes, length) {
-            Some(jump) if extensions.contains(Extensions::ZCMT.union(Extensions::C)) => {
+            Some(jump) if extensions.includes(Extension::Zcmt.set().union(Extension::C.set())) => {
                 Undecoded::TableJump(jump)
             }
             Some(_) | None => Undecoded::Outside { length },
         });
     };
     let needs = match length {
-        Length::Bits16 => needs.union(Extensions::C),
+        Length::Bits16 => needs.union(Extension::C.set()),
         Length::Bits32 => needs,
     };
-    if extensions.contains(needs) {
+    if extensions.includes(needs) {
         Ok(Decoded {
             instruction,
             length,
@@ -421,7 +421,7 @@ fn decode_any(bytes: &[u8], length: Length) -> Option<(Instruction, Extensions)>
             .is_some_and(|word| zicsr::unimp(u32::from_le_bytes(*word))),
     };
     if illegal {
-        return Some((Instruction::Unimp, Extensions::NONE));
+        return Some((Instruction::Unimp, Extensions::EMPTY));
     }
     match extensions::classify(bytes, length) {
         extensions::Classified::Found(instruction, needs) => return Some((instruction, needs)),
@@ -437,20 +437,20 @@ fn decode_any(bytes: &[u8], length: Length) -> Option<(Instruction, Extensions)>
             .and_then(|word| float::word(u32::from_le_bytes(*word))),
     };
     if let Some(float) = float {
-        return Some((Instruction::F(float), Extensions::F));
+        return Some((Instruction::F(float), Extension::F.set()));
     }
     match length {
         Length::Bits16 => {
-            compressed::half(half).map(|base| (Instruction::I(base), Extensions::NONE))
+            compressed::half(half).map(|base| (Instruction::I(base), Extensions::EMPTY))
         }
         Length::Bits32 => {
             let word = u32::from_le_bytes(*bytes.first_chunk()?);
             if let Some(base) = base::word(word) {
-                Some((Instruction::I(base), Extensions::NONE))
+                Some((Instruction::I(base), Extensions::EMPTY))
             } else if let Some(multiply) = multiply::word(word) {
-                Some((Instruction::M(multiply), Extensions::M))
+                Some((Instruction::M(multiply), Extension::M.set()))
             } else {
-                atomic::word(word).map(|atomic| (Instruction::A(atomic), Extensions::A))
+                atomic::word(word).map(|atomic| (Instruction::A(atomic), Extension::A.set()))
             }
         }
     }

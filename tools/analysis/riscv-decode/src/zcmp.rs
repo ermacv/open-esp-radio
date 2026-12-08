@@ -2,10 +2,11 @@
 //! space C's map gives C.FSDSP.
 //!
 //! SOURCE: <https://docs.riscv.org/reference/isa/unpriv/zc.html>, "Zcmp".
+use crate::Extension;
 use crate::effects::{Direction, Memory, Registers, StackAccess};
 use crate::extensions::Classified;
 use crate::flow::Flow;
-use crate::{Extensions, Instruction, Reg, field, register_name};
+use crate::{Instruction, Reg, field, register_name};
 use core::fmt;
 
 /// A Zcmp form: the stack forms have no 32-bit counterpart.
@@ -232,7 +233,7 @@ pub(crate) fn half(word: u32) -> Option<Classified> {
     if (field::<0, 2>(word), field::<13, 3>(word)) != (2, 5) {
         return None;
     }
-    let zcmp = |stack| Classified::Found(Instruction::Zcmp(stack), Extensions::ZCMP);
+    let zcmp = |stack| Classified::Found(Instruction::Zcmp(stack), Extension::Zcmp.set());
     let frame = RegisterList::of(word).map(|list| (list, list.adjustment(word)));
     let stack = |form: Option<Stack>| form.map_or(Classified::Reserved, zcmp);
     let pop = |ret| {

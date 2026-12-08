@@ -5,6 +5,7 @@ use object::write::{
     SymbolSection,
 };
 use object::{Architecture, BinaryFormat, Endianness, SymbolFlags, SymbolKind, SymbolScope};
+use oer_tools_analysis_riscv_decode::Extension;
 use oer_tools_image_taken::{Linked, List, Sidecar, Source};
 
 /// A relocatable RV32 object: `outlined` (`mv a7, a5; jr t0`) and `caller`
@@ -386,23 +387,22 @@ fn a_fact_reads_back_as_it_was_written() {
 
 #[test]
 fn the_targets_set_is_its_letters_alone() {
-    use oer_tools_analysis_riscv_decode::Extensions;
     let set = target_set("riscv32imafc-unknown-none-elf").unwrap();
-    for held in [Extensions::M, Extensions::A, Extensions::F, Extensions::C] {
+    for held in [Extension::M, Extension::A, Extension::F, Extension::C] {
         assert!(set.contains(held));
     }
-    for beyond in [Extensions::ZCB, Extensions::ZCMP, Extensions::ZBA] {
+    for beyond in [Extension::Zcb, Extension::Zcmp, Extension::Zba] {
         assert!(!set.contains(beyond));
     }
     assert!(
         target_set("riscv32imac-unknown-none-elf")
             .unwrap()
-            .contains(Extensions::C)
+            .contains(Extension::C)
     );
     assert!(
         !target_set("riscv32imac-unknown-none-elf")
             .unwrap()
-            .contains(Extensions::F)
+            .contains(Extension::F)
     );
     assert!(target_set("thumbv7em-none-eabi").is_err());
 }

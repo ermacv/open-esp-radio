@@ -1,4 +1,5 @@
 //! Zifencei: `fence.i`.
+use crate::Extension;
 use crate::{Extensions, Instruction, field};
 
 /// `fence.i`, if `word` encodes it.
@@ -10,5 +11,5 @@ use crate::{Extensions, Instruction, field};
 /// fields": any value of them is `fence.i`.
 pub(crate) fn word(word: u32) -> Option<(Instruction, Extensions)> {
     (field::<0, 7>(word) == 0x0f && field::<12, 3>(word) == 1)
-        .then_some((Instruction::Zifencei, Extensions::ZIFENCEI))
+        .then_some((Instruction::Zifencei, Extension::Zifencei.set()))
 }
