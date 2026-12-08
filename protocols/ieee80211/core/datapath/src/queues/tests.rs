@@ -416,3 +416,20 @@ fn an_estimate_past_a_u32_is_charged_as_an_unknown_one() {
         "the dearest known is u32::MAX, halved with its queue"
     );
 }
+
+/// A peer's last TID is its own: its drain returns that TID's MSDU, its
+/// reset clears that TID's wait, and the other peer's queues stay.
+#[test]
+fn a_peer_s_last_tid_drains_and_resets_with_it() {
+    let last = WmmUserPriority::UP7;
+    let mut queues = TxQueues::<u32, 8, 2>::new();
+    assert!(queues.push(of(0, last), msdu(1, last)).is_ok());
+    assert!(queues.push(of(1, last), msdu(2, last)).is_ok());
+    assert_eq!(queues.pop_peer(peer(0)).map(|m| m.memory), Some(1));
+    assert_eq!(queues.pop_peer(peer(0)).map(|m| m.memory), None);
+    assert!(queues.push(of(0, last), msdu(3, last)).is_ok());
+    queues.block(of(0, last));
+    queues.reset_peer(peer(0));
+    assert!(queues.ready(of(0, last)), "the reset clears its wait");
+    assert!(queues.ready(of(1, last)), "the other peer's stays");
+}

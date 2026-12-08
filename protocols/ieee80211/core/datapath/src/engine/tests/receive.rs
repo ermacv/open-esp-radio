@@ -619,6 +619,30 @@ fn an_access_points_client_data_goes_to_the_network() {
     });
 }
 
+/// A management frame of a linked client goes to the controller named by
+/// that client's peer: client B's as the second, client A's as the first.
+#[test]
+fn an_access_points_management_frame_is_told_with_its_clients_peer() {
+    running::<AccessPointModel<2>, _>(|run| {
+        let mut engine = ApEngine::<'_, 2, 8>::new(4, POLICY);
+        let mut around = access_point(run, &mut engine);
+        let from = |client: [u8; 6], sequence: u16| {
+            let mut request = beacon(sequence);
+            request[0] = 0x00;
+            request[4..10].copy_from_slice(&ACCESS_POINT_ADDRESS);
+            request[10..16].copy_from_slice(&client);
+            request
+        };
+        around.port.land(&from(CLIENT_B, 2), meta());
+        around.port.land(&from(CLIENT_A, 3), meta());
+        let _ = engine.received(&mut around.turn());
+        assert_eq!(
+            around.told.frames,
+            [(Some(1), from(CLIENT_B, 2)), (Some(0), from(CLIENT_A, 3))]
+        );
+    });
+}
+
 /// A QoS data MPDU of TID 0 from the access point: sequence `sequence`, a
 /// payload of `tag`.
 pub(super) fn qos_data(sequence: u16, tag: u8) -> Vec<u8> {
