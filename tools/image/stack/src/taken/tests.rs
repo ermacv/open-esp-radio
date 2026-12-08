@@ -359,6 +359,25 @@ fn a_missing_list_is_the_one_missing_unit() {
 }
 
 #[test]
+fn a_list_of_another_schema_is_the_one_missing_unit_with_why() {
+    let mut held = link();
+    let mut list: List = serde_json::from_slice(&held.0[Path::new(LIST)]).unwrap();
+    list.schema = LIST_SCHEMA + 1;
+    held.put(LIST, serde_json::to_vec(&list).unwrap());
+    let fact = fact_of(&held);
+    assert_eq!(fact.units.len(), 1);
+    let unit = &fact.units[0];
+    assert_eq!(unit.name, "the link's list");
+    assert_eq!(unit.file, Path::new(LIST));
+    assert!(
+        matches!(&unit.coverage, Coverage::Missing { why } if why.contains("schema")),
+        "{unit:?}"
+    );
+    // None of the listed sidecars is read.
+    assert!(fact.instances.is_empty());
+}
+
+#[test]
 fn a_fact_reads_back_as_it_was_written() {
     let fact = fact_of(&link());
     let again: Fact = serde_json::from_slice(&serde_json::to_vec(&fact).unwrap()).unwrap();
