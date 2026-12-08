@@ -793,18 +793,18 @@ fn a_refusal_is_a_hole_of_every_bound_its_scope_reaches() {
         analysis.bound_with(alone, &function_refused).unwrap().bytes,
         Some(16)
     );
-    // A refusal of the image is a hole of every bound.
+    // A refusal of the image's facts is a hole of every bound that reaches
+    // a site the machine code leaves unresolved, whatever facts give it,
+    // and of no other.
     let mut image_refused = resolutions;
     image_refused.refuse_image(refused(0x9000, Reason::Unexplained));
-    for root in [TEXT, alone] {
-        assert_eq!(
-            analysis
-                .bound_with(root, &image_refused)
-                .unwrap()
-                .unresolved,
-            [(0x9000, Reason::Unexplained)]
-        );
-    }
+    let bound = analysis.bound_with(TEXT, &image_refused).unwrap();
+    assert_eq!(bound.bytes, None);
+    assert_eq!(bound.unresolved, [(0x9000, Reason::Unexplained)]);
+    assert_eq!(
+        analysis.bound_with(alone, &image_refused).unwrap().bytes,
+        Some(16)
+    );
 }
 
 #[test]

@@ -34,10 +34,12 @@
 //! by any of its names), a declared root or bound, a word of a generated
 //! object whose every word the hardware enters (the vector table), or made
 //! by an archive function (the prebuilt part, whose own sites refuse where
-//! reached). Any other address refuses every bound
-//! ([`Reason::Unexplained`]), named with the code or data that holds it. A
-//! forging form in the facts ([`Reason::Forged`]) and a crate whose facts
-//! are missing ([`Reason::FactsMissing`]) refuse every bound too.
+//! reached). Any other address ([`Reason::Unexplained`]), named with the
+//! code or data that holds it, refuses the facts: it is a hole of every site
+//! the machine code leaves unresolved, whose targets the facts would give;
+//! a bound that reaches no such site does not rest on the facts. A forging
+//! form in the facts ([`Reason::Forged`]) and a crate whose facts are
+//! missing ([`Reason::FactsMissing`]) refuse them the same way.
 
 use std::collections::{BTreeMap, BTreeSet};
 

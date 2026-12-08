@@ -1103,12 +1103,7 @@ impl Analysis {
             cut,
             memo: BTreeMap::new(),
             stack: Vec::new(),
-            // A refusal of the image is a hole of every bound.
-            unresolved: resolutions
-                .refused_image()
-                .iter()
-                .map(|refused| (refused.at, refused.reason))
-                .collect(),
+            unresolved: BTreeSet::new(),
             assumptions: BTreeSet::new(),
             sites: BTreeMap::new(),
             root,
@@ -1260,13 +1255,21 @@ impl Walk<'_> {
                     .insert((transfer.site, Reason::UnpreservedCall));
                 continue;
             }
-            // A fact that answers for itself refuses its site whatever
-            // another fact gives it.
-            if transfer.target.is_none()
-                && let Some(refused) = self.resolutions.refused_site(transfer.site)
-            {
-                self.unresolved.insert((refused.at, refused.reason));
-                continue;
+            // A site the machine code leaves unresolved takes its targets
+            // from facts: a refusal of the image's facts is a hole of it, and
+            // a fact that answers for itself refuses it whatever another
+            // fact gives it.
+            if transfer.target.is_none() {
+                let image = self.resolutions.refused_image();
+                self.unresolved
+                    .extend(image.iter().map(|refused| (refused.at, refused.reason)));
+                if let Some(refused) = self.resolutions.refused_site(transfer.site) {
+                    self.unresolved.insert((refused.at, refused.reason));
+                    continue;
+                }
+                if !image.is_empty() {
+                    continue;
+                }
             }
             let targets: Vec<u32> = match (transfer.target, self.resolutions.get(transfer.site)) {
                 (Some(target), _) => {

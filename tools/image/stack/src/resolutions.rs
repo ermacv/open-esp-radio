@@ -115,7 +115,9 @@ pub struct Resolutions {
     refused_sites: BTreeMap<u32, Refused>,
     /// Functions a fact refuses: a hole of every bound that reaches one.
     refused_functions: BTreeMap<u32, Vec<Refused>>,
-    /// Refusals of the whole image: a hole of every bound.
+    /// Refusals of the image's facts (an address the census cannot place,
+    /// missing facts, a forging form): a hole of every site the machine code
+    /// leaves unresolved, whose targets those facts would give.
     refused_image: Vec<Refused>,
 }
 
@@ -192,7 +194,8 @@ impl Resolutions {
             .push(refused);
     }
 
-    /// Refuse the image: a hole of every bound.
+    /// Refuse the image's facts: a hole of every site the machine code
+    /// leaves unresolved.
     pub fn refuse_image(&mut self, refused: Refused) {
         self.refused_image.push(refused);
     }
