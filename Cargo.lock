@@ -2866,6 +2866,7 @@ dependencies = [
  "oer-tools-repository-toolchain",
  "rustix",
  "serde",
+ "serde_json",
  "toml",
 ]
 
