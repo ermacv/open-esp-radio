@@ -131,6 +131,10 @@ calls, which a closure over the image reads:
   `item` (a function of another crate whose metadata carries no MIR, such
   as a non-generic function of the prebuilt `core`).
 
+- `sysroot_crates`: the crates the session loads from the toolchain's
+  sysroot (the prebuilt `core` and `compiler_builtins`), each with the
+  archive the link takes, where the bodiless functions' code is read.
+
 A class is read only from a function pointer type (`bridge::FnPointer`),
 so the rule by place never meets a place without one.
 
