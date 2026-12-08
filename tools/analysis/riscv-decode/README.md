@@ -88,8 +88,7 @@ access writes its CSR.
 The text of a 16-bit form is the operation it encodes, one rule for C and
 Zcb: for base forms the crate's own spelling, which prints compressed forms
 expanded and uses the aliases `li`, `mv`, `ret`, `j`, `nop`, `fence.tso` and
-`pause`, as rv-asm 0.2.1 spells them, and the assembler's for the other
-forms. It is versioned with the crate, not a parsing interface:
+`pause`, and the assembler's for the other forms. It is versioned with the crate, not a parsing interface:
 consumers read the typed instruction.
 
 The `llvm_reference` test checks the accepted encoding space against the
@@ -107,8 +106,12 @@ is reserved.
 cargo test -p oer-tools-analysis-riscv-decode
 ```
 
-The `rv_asm_oracle` test compares the decoding of the base, M, A and C forms
-with rv-asm 0.2.1, a dev-dependency kept for it alone, field by field: every
-16-bit half, and every major opcode, `funct3`, `funct7` and `rs2` with
-sampled `rd` and `rs1`. It holds what the text does not print (a fence's
-`fm`, an AMO's ordering bits).
+Under `test-support` the crate encodes the base, M and A forms
+(`Instruction::encode`, `Base::encode`, `Multiply::encode`,
+`Atomic::encode`), for the tests of other packages that write programs
+(`oer-tools-analysis-riscv-execute`'s). An immediate's format is stated once,
+as its pieces (`immediate!`), and read and written from that statement. The
+`encoder` unit test holds the encoder by the pinned `llvm-objdump`: one word
+of every form, whose text LLVM prints from it (`-M no-aliases`) is written
+from the form's fields, and which decodes back to the form. Both tests reach
+`llvm-objdump` through `tests/support/objdump.rs`.

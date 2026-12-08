@@ -2628,7 +2628,6 @@ version = "0.1.0"
 dependencies = [
  "oer-portable-bounded",
  "oer-portable-riscv-isa",
- "rv-asm",
 ]
 
 [[package]]
@@ -2638,7 +2637,6 @@ dependencies = [
  "oer-tools-analysis-riscv-decode",
  "oer-tools-analysis-riscv-lift",
  "oer-tools-analysis-riscv-model",
- "rv-asm",
 ]
 
 [[package]]
@@ -3558,12 +3556,6 @@ name = "rustversion"
 version = "1.0.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
-
-[[package]]
-name = "rv-asm"
-version = "0.2.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5713b6e431d860b0c0a95e410df4a859c3579db2b6e98470ae9e69658da59a38"
 
 [[package]]
 name = "ryu"

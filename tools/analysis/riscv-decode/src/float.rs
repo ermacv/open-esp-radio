@@ -1,5 +1,4 @@
-//! RV32F single-precision encodings, which the pinned rv-asm 0.2.1 does not
-//! decode.
+//! RV32F single-precision encodings.
 //!
 //! Code compiled for `rv32imafc`, of every origin, may
 //! contain FP loads, stores, arithmetic and moves between the register

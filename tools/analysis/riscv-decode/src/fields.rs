@@ -55,3 +55,37 @@ pub(crate) const fn signed<const BITS: u32>(value: u32) -> Imm {
     };
     Imm::new_i32((value << spare).cast_signed() >> spare)
 }
+
+/// `value`'s low `WIDTH` bits from bit `TO` up, placed at bit `AT` of a
+/// word: [`bits`]'s inverse, for the encoder.
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) const fn place<const AT: u32, const WIDTH: u32, const TO: u32>(value: u32) -> u32 {
+    bits::<TO, WIDTH, AT>(value)
+}
+
+/// One immediate format, stated once as its pieces (`(AT, WIDTH, TO)`:
+/// `WIDTH` bits of the word from bit `AT` are bits `TO` up of the value)
+/// and the width it is signed from: its reading from a word and, for the
+/// encoder, its writing into one.
+macro_rules! immediate {
+    ($(#[$meta:meta])* $read:ident, $write:ident, $signed:literal: $(($at:literal, $width:literal, $to:literal)),+ $(,)?) => {
+        $(#[$meta])*
+        const fn $read(word: u32) -> $crate::fields::Imm {
+            $crate::fields::signed::<$signed>(0 $(| $crate::fields::bits::<$at, $width, $to>(word))+)
+        }
+
+        $(#[$meta])*
+        #[cfg(any(test, feature = "test-support"))]
+        const fn $write(imm: $crate::fields::Imm) -> u32 {
+            0 $(| $crate::fields::place::<$at, $width, $to>(imm.as_u32()))+
+        }
+    };
+}
+pub(crate) use immediate;
+
+/// The register `register` in the five-bit field at bit `AT`, for the
+/// encoder.
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) fn register<const AT: u32>(register: crate::Reg) -> u32 {
+    place::<AT, 5, 0>(u32::from(register.number()))
+}

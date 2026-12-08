@@ -1,12 +1,14 @@
 //! The machine on programs written in this file: four-byte forms encoded by
-//! rv-asm, two-byte forms as the C extension's table gives them, each run
-//! over a bus held in memory.
+//! the decoder's encoder (`test-support`), two-byte forms as the C
+//! extension's table gives them, each run over a bus held in memory.
 
 use super::{
-    Attempt, Bus, C as Compressed, Called, Contents, End, Layout, Loaded, M, Machine, Memory,
+    Attempt, Bus, C as Compressed, Called, Contents, End, Layout, Loaded, M, Machine, Memory, Reg,
     Registers, Repeat, Runs, Segment, SentinelHeld, Stop, Stored, Trap, Width,
 };
-use rv_asm::{AmoOp, AmoOrdering, Fence, FenceSet, Imm, Inst, Reg, Xlen};
+use oer_tools_analysis_riscv_decode::{
+    AmoOp, AmoOrdering, Atomic, Base, Fence, FenceSet, Imm, Instruction, Multiply, ShiftAmount,
+};
 
 const CODE: u32 = 0x1000;
 const DATA: u32 = 0x2000;
@@ -22,43 +24,42 @@ const BUDGET: u64 = 1000;
 /// The set the tests run, but where a test names its own.
 const RUNS: Runs = Runs::base().with(M).with(Compressed);
 
-const A0: Reg = Reg(10);
-const A1: Reg = Reg(11);
-const A2: Reg = Reg(12);
-const A3: Reg = Reg(13);
-const T0: Reg = Reg(5);
-const T1: Reg = Reg(6);
-const T2: Reg = Reg(7);
-const S0: Reg = Reg(8);
-
-/// The machine's register for rv-asm's register `register`, which the
-/// programs here are encoded with.
-fn x(register: Reg) -> super::Reg {
-    super::Reg::every()[usize::from(register.0)]
-}
+const A0: Reg = Reg::constant::<10>();
+const A1: Reg = Reg::constant::<11>();
+const A2: Reg = Reg::constant::<12>();
+const A3: Reg = Reg::constant::<13>();
+const T0: Reg = Reg::constant::<5>();
+const T1: Reg = Reg::constant::<6>();
+const T2: Reg = Reg::constant::<7>();
+const S0: Reg = Reg::constant::<8>();
 
 const fn imm(value: i32) -> Imm {
     Imm::new_i32(value)
 }
 
+/// The shift amount `amount` holds: the tests shift by 0 to 31.
+fn shamt(amount: Imm) -> ShiftAmount {
+    ShiftAmount::new(amount.as_u32()).expect("an RV32 shift amount")
+}
+
 /// `ret`.
-const RET: Inst = Inst::Jalr {
+const RET: Instruction = Instruction::I(Base::Jalr {
     offset: imm(0),
     base: Reg::RA,
     dest: Reg::ZERO,
-};
+});
 
 /// `jalr x0, 0(t0)`: a return through `t0`.
-const RET_T0: Inst = Inst::Jalr {
+const RET_T0: Instruction = Instruction::I(Base::Jalr {
     offset: imm(0),
     base: T0,
     dest: Reg::ZERO,
-};
+});
 
-fn encode(program: &[Inst]) -> Vec<u8> {
+fn encode(program: &[Instruction]) -> Vec<u8> {
     program
         .iter()
-        .flat_map(|inst| inst.encode_normal(Xlen::Rv32).to_le_bytes())
+        .flat_map(|inst| inst.encode().expect("a base, M or A form").to_le_bytes())
         .collect()
 }
 
@@ -107,14 +108,14 @@ fn run_under(
 ) -> End {
     let mut machine = Machine::new(memory(code, data), CODE, SENTINEL, runs)
         .expect("no segment holds the sentinel");
-    machine.registers_mut().set(x(Reg::SP), STACK + STACK_BYTES);
+    machine.registers_mut().set(Reg::SP, STACK + STACK_BYTES);
     for &(register, value) in set {
-        machine.registers_mut().set(x(register), value);
+        machine.registers_mut().set(register, value);
     }
     machine.run(bus, BUDGET)
 }
 
-fn run(program: &[Inst], set: &[(Reg, u32)]) -> End {
+fn run(program: &[Instruction], set: &[(Reg, u32)]) -> End {
     run_bytes(encode(program), vec![0; 16], set, &mut NoBus)
 }
 
@@ -132,19 +133,19 @@ fn stopped(end: End) -> (u32, Stop, u64) {
     }
 }
 
-type Op = fn(Reg, Reg, Reg) -> Inst;
-type OpImm = fn(Reg, Reg, Imm) -> Inst;
+type Op = fn(Reg, Reg, Reg) -> Instruction;
+type OpImm = fn(Reg, Reg, Imm) -> Instruction;
 
 /// `a2 = op(a0, a1)`.
 fn op(make: Op, a: u32, b: u32) -> u32 {
     let registers = returned(run(&[make(A2, A0, A1), RET], &[(A0, a), (A1, b)]));
-    registers.get(x(A2)).expect("the result is written")
+    registers.get(A2).expect("the result is written")
 }
 
 /// `a2 = op(a0, immediate)`.
 fn op_imm(make: OpImm, a: u32, immediate: i32) -> u32 {
     let registers = returned(run(&[make(A2, A0, imm(immediate)), RET], &[(A0, a)]));
-    registers.get(x(A2)).expect("the result is written")
+    registers.get(A2).expect("the result is written")
 }
 
 const MIN: u32 = 0x8000_0000;
@@ -158,10 +159,12 @@ fn each_register_operation_gives_the_isa_s_result_at_its_edges() {
     let rows: &[(&str, Op, u32, u32, u32)] = &[
         (
             "add",
-            |d, a, b| Inst::Add {
-                dest: d,
-                src1: a,
-                src2: b,
+            |d, a, b| {
+                Instruction::I(Base::Add {
+                    dest: d,
+                    src1: a,
+                    src2: b,
+                })
             },
             1,
             2,
@@ -169,10 +172,12 @@ fn each_register_operation_gives_the_isa_s_result_at_its_edges() {
         ),
         (
             "add wraps",
-            |d, a, b| Inst::Add {
-                dest: d,
-                src1: a,
-                src2: b,
+            |d, a, b| {
+                Instruction::I(Base::Add {
+                    dest: d,
+                    src1: a,
+                    src2: b,
+                })
             },
             MAX,
             1,
@@ -180,10 +185,12 @@ fn each_register_operation_gives_the_isa_s_result_at_its_edges() {
         ),
         (
             "sub wraps",
-            |d, a, b| Inst::Sub {
-                dest: d,
-                src1: a,
-                src2: b,
+            |d, a, b| {
+                Instruction::I(Base::Sub {
+                    dest: d,
+                    src1: a,
+                    src2: b,
+                })
             },
             0,
             1,
@@ -191,10 +198,12 @@ fn each_register_operation_gives_the_isa_s_result_at_its_edges() {
         ),
         (
             "sub",
-            |d, a, b| Inst::Sub {
-                dest: d,
-                src1: a,
-                src2: b,
+            |d, a, b| {
+                Instruction::I(Base::Sub {
+                    dest: d,
+                    src1: a,
+                    src2: b,
+                })
             },
             7,
             2,
@@ -202,10 +211,12 @@ fn each_register_operation_gives_the_isa_s_result_at_its_edges() {
         ),
         (
             "sll 31",
-            |d, a, b| Inst::Sll {
-                dest: d,
-                src1: a,
-                src2: b,
+            |d, a, b| {
+                Instruction::I(Base::Sll {
+                    dest: d,
+                    src1: a,
+                    src2: b,
+                })
             },
             1,
             31,
@@ -213,10 +224,12 @@ fn each_register_operation_gives_the_isa_s_result_at_its_edges() {
         ),
         (
             "sll by 32 is by 0",
-            |d, a, b| Inst::Sll {
-                dest: d,
-                src1: a,
-                src2: b,
+            |d, a, b| {
+                Instruction::I(Base::Sll {
+                    dest: d,
+                    src1: a,
+                    src2: b,
+                })
             },
             1,
             32,
@@ -224,10 +237,12 @@ fn each_register_operation_gives_the_isa_s_result_at_its_edges() {
         ),
         (
             "sll by 33 is by 1",
-            |d, a, b| Inst::Sll {
-                dest: d,
-                src1: a,
-                src2: b,
+            |d, a, b| {
+                Instruction::I(Base::Sll {
+                    dest: d,
+                    src1: a,
+                    src2: b,
+                })
             },
             1,
             33,
@@ -235,10 +250,12 @@ fn each_register_operation_gives_the_isa_s_result_at_its_edges() {
         ),
         (
             "srl 31",
-            |d, a, b| Inst::Srl {
-                dest: d,
-                src1: a,
-                src2: b,
+            |d, a, b| {
+                Instruction::I(Base::Srl {
+                    dest: d,
+                    src1: a,
+                    src2: b,
+                })
             },
             MIN,
             31,
@@ -246,10 +263,12 @@ fn each_register_operation_gives_the_isa_s_result_at_its_edges() {
         ),
         (
             "srl by 32 is by 0",
-            |d, a, b| Inst::Srl {
-                dest: d,
-                src1: a,
-                src2: b,
+            |d, a, b| {
+                Instruction::I(Base::Srl {
+                    dest: d,
+                    src1: a,
+                    src2: b,
+                })
             },
             MIN,
             32,
@@ -257,10 +276,12 @@ fn each_register_operation_gives_the_isa_s_result_at_its_edges() {
         ),
         (
             "sra 31",
-            |d, a, b| Inst::Sra {
-                dest: d,
-                src1: a,
-                src2: b,
+            |d, a, b| {
+                Instruction::I(Base::Sra {
+                    dest: d,
+                    src1: a,
+                    src2: b,
+                })
             },
             MIN,
             31,
@@ -268,10 +289,12 @@ fn each_register_operation_gives_the_isa_s_result_at_its_edges() {
         ),
         (
             "sra by 33 is by 1",
-            |d, a, b| Inst::Sra {
-                dest: d,
-                src1: a,
-                src2: b,
+            |d, a, b| {
+                Instruction::I(Base::Sra {
+                    dest: d,
+                    src1: a,
+                    src2: b,
+                })
             },
             MIN,
             33,
@@ -279,10 +302,12 @@ fn each_register_operation_gives_the_isa_s_result_at_its_edges() {
         ),
         (
             "sra positive",
-            |d, a, b| Inst::Sra {
-                dest: d,
-                src1: a,
-                src2: b,
+            |d, a, b| {
+                Instruction::I(Base::Sra {
+                    dest: d,
+                    src1: a,
+                    src2: b,
+                })
             },
             0x4000_0000,
             1,
@@ -290,10 +315,12 @@ fn each_register_operation_gives_the_isa_s_result_at_its_edges() {
         ),
         (
             "slt -1 < 0",
-            |d, a, b| Inst::Slt {
-                dest: d,
-                src1: a,
-                src2: b,
+            |d, a, b| {
+                Instruction::I(Base::Slt {
+                    dest: d,
+                    src1: a,
+                    src2: b,
+                })
             },
             MAX,
             0,
@@ -301,10 +328,12 @@ fn each_register_operation_gives_the_isa_s_result_at_its_edges() {
         ),
         (
             "slt 0 < -1",
-            |d, a, b| Inst::Slt {
-                dest: d,
-                src1: a,
-                src2: b,
+            |d, a, b| {
+                Instruction::I(Base::Slt {
+                    dest: d,
+                    src1: a,
+                    src2: b,
+                })
             },
             0,
             MAX,
@@ -312,10 +341,12 @@ fn each_register_operation_gives_the_isa_s_result_at_its_edges() {
         ),
         (
             "slt equal",
-            |d, a, b| Inst::Slt {
-                dest: d,
-                src1: a,
-                src2: b,
+            |d, a, b| {
+                Instruction::I(Base::Slt {
+                    dest: d,
+                    src1: a,
+                    src2: b,
+                })
             },
             5,
             5,
@@ -323,10 +354,12 @@ fn each_register_operation_gives_the_isa_s_result_at_its_edges() {
         ),
         (
             "sltu 0 < MAX",
-            |d, a, b| Inst::Sltu {
-                dest: d,
-                src1: a,
-                src2: b,
+            |d, a, b| {
+                Instruction::I(Base::Sltu {
+                    dest: d,
+                    src1: a,
+                    src2: b,
+                })
             },
             0,
             MAX,
@@ -334,10 +367,12 @@ fn each_register_operation_gives_the_isa_s_result_at_its_edges() {
         ),
         (
             "sltu MAX < 0",
-            |d, a, b| Inst::Sltu {
-                dest: d,
-                src1: a,
-                src2: b,
+            |d, a, b| {
+                Instruction::I(Base::Sltu {
+                    dest: d,
+                    src1: a,
+                    src2: b,
+                })
             },
             MAX,
             0,
@@ -345,10 +380,12 @@ fn each_register_operation_gives_the_isa_s_result_at_its_edges() {
         ),
         (
             "sltu equal",
-            |d, a, b| Inst::Sltu {
-                dest: d,
-                src1: a,
-                src2: b,
+            |d, a, b| {
+                Instruction::I(Base::Sltu {
+                    dest: d,
+                    src1: a,
+                    src2: b,
+                })
             },
             5,
             5,
@@ -356,10 +393,12 @@ fn each_register_operation_gives_the_isa_s_result_at_its_edges() {
         ),
         (
             "xor",
-            |d, a, b| Inst::Xor {
-                dest: d,
-                src1: a,
-                src2: b,
+            |d, a, b| {
+                Instruction::I(Base::Xor {
+                    dest: d,
+                    src1: a,
+                    src2: b,
+                })
             },
             0b1100,
             0b1010,
@@ -367,10 +406,12 @@ fn each_register_operation_gives_the_isa_s_result_at_its_edges() {
         ),
         (
             "or",
-            |d, a, b| Inst::Or {
-                dest: d,
-                src1: a,
-                src2: b,
+            |d, a, b| {
+                Instruction::I(Base::Or {
+                    dest: d,
+                    src1: a,
+                    src2: b,
+                })
             },
             0b1100,
             0b1010,
@@ -378,10 +419,12 @@ fn each_register_operation_gives_the_isa_s_result_at_its_edges() {
         ),
         (
             "and",
-            |d, a, b| Inst::And {
-                dest: d,
-                src1: a,
-                src2: b,
+            |d, a, b| {
+                Instruction::I(Base::And {
+                    dest: d,
+                    src1: a,
+                    src2: b,
+                })
             },
             0b1100,
             0b1010,
@@ -389,10 +432,12 @@ fn each_register_operation_gives_the_isa_s_result_at_its_edges() {
         ),
         (
             "mul",
-            |d, a, b| Inst::Mul {
-                dest: d,
-                src1: a,
-                src2: b,
+            |d, a, b| {
+                Instruction::M(Multiply::Mul {
+                    dest: d,
+                    src1: a,
+                    src2: b,
+                })
             },
             6,
             7,
@@ -400,10 +445,12 @@ fn each_register_operation_gives_the_isa_s_result_at_its_edges() {
         ),
         (
             "mul wraps",
-            |d, a, b| Inst::Mul {
-                dest: d,
-                src1: a,
-                src2: b,
+            |d, a, b| {
+                Instruction::M(Multiply::Mul {
+                    dest: d,
+                    src1: a,
+                    src2: b,
+                })
             },
             MIN,
             2,
@@ -411,10 +458,12 @@ fn each_register_operation_gives_the_isa_s_result_at_its_edges() {
         ),
         (
             "mul -1 by -1",
-            |d, a, b| Inst::Mul {
-                dest: d,
-                src1: a,
-                src2: b,
+            |d, a, b| {
+                Instruction::M(Multiply::Mul {
+                    dest: d,
+                    src1: a,
+                    src2: b,
+                })
             },
             MAX,
             MAX,
@@ -422,10 +471,12 @@ fn each_register_operation_gives_the_isa_s_result_at_its_edges() {
         ),
         (
             "mulh MIN by MIN",
-            |d, a, b| Inst::Mulh {
-                dest: d,
-                src1: a,
-                src2: b,
+            |d, a, b| {
+                Instruction::M(Multiply::Mulh {
+                    dest: d,
+                    src1: a,
+                    src2: b,
+                })
             },
             MIN,
             MIN,
@@ -433,10 +484,12 @@ fn each_register_operation_gives_the_isa_s_result_at_its_edges() {
         ),
         (
             "mulh -1 by -1",
-            |d, a, b| Inst::Mulh {
-                dest: d,
-                src1: a,
-                src2: b,
+            |d, a, b| {
+                Instruction::M(Multiply::Mulh {
+                    dest: d,
+                    src1: a,
+                    src2: b,
+                })
             },
             MAX,
             MAX,
@@ -444,10 +497,12 @@ fn each_register_operation_gives_the_isa_s_result_at_its_edges() {
         ),
         (
             "mulh -1 by 1",
-            |d, a, b| Inst::Mulh {
-                dest: d,
-                src1: a,
-                src2: b,
+            |d, a, b| {
+                Instruction::M(Multiply::Mulh {
+                    dest: d,
+                    src1: a,
+                    src2: b,
+                })
             },
             MAX,
             1,
@@ -455,10 +510,12 @@ fn each_register_operation_gives_the_isa_s_result_at_its_edges() {
         ),
         (
             "mulh large",
-            |d, a, b| Inst::Mulh {
-                dest: d,
-                src1: a,
-                src2: b,
+            |d, a, b| {
+                Instruction::M(Multiply::Mulh {
+                    dest: d,
+                    src1: a,
+                    src2: b,
+                })
             },
             0x4000_0000,
             8,
@@ -466,10 +523,12 @@ fn each_register_operation_gives_the_isa_s_result_at_its_edges() {
         ),
         (
             "mulhsu -1 by MAX",
-            |d, a, b| Inst::Mulhsu {
-                dest: d,
-                src1: a,
-                src2: b,
+            |d, a, b| {
+                Instruction::M(Multiply::Mulhsu {
+                    dest: d,
+                    src1: a,
+                    src2: b,
+                })
             },
             MAX,
             MAX,
@@ -477,10 +536,12 @@ fn each_register_operation_gives_the_isa_s_result_at_its_edges() {
         ),
         (
             "mulhsu MIN by MAX",
-            |d, a, b| Inst::Mulhsu {
-                dest: d,
-                src1: a,
-                src2: b,
+            |d, a, b| {
+                Instruction::M(Multiply::Mulhsu {
+                    dest: d,
+                    src1: a,
+                    src2: b,
+                })
             },
             MIN,
             MAX,
@@ -488,10 +549,12 @@ fn each_register_operation_gives_the_isa_s_result_at_its_edges() {
         ),
         (
             "mulhsu 2 by MAX",
-            |d, a, b| Inst::Mulhsu {
-                dest: d,
-                src1: a,
-                src2: b,
+            |d, a, b| {
+                Instruction::M(Multiply::Mulhsu {
+                    dest: d,
+                    src1: a,
+                    src2: b,
+                })
             },
             2,
             MAX,
@@ -499,10 +562,12 @@ fn each_register_operation_gives_the_isa_s_result_at_its_edges() {
         ),
         (
             "mulhu MAX by MAX",
-            |d, a, b| Inst::Mulhu {
-                dest: d,
-                src1: a,
-                src2: b,
+            |d, a, b| {
+                Instruction::M(Multiply::Mulhu {
+                    dest: d,
+                    src1: a,
+                    src2: b,
+                })
             },
             MAX,
             MAX,
@@ -510,10 +575,12 @@ fn each_register_operation_gives_the_isa_s_result_at_its_edges() {
         ),
         (
             "mulhu MIN by 2",
-            |d, a, b| Inst::Mulhu {
-                dest: d,
-                src1: a,
-                src2: b,
+            |d, a, b| {
+                Instruction::M(Multiply::Mulhu {
+                    dest: d,
+                    src1: a,
+                    src2: b,
+                })
             },
             MIN,
             2,
@@ -521,10 +588,12 @@ fn each_register_operation_gives_the_isa_s_result_at_its_edges() {
         ),
         (
             "div",
-            |d, a, b| Inst::Div {
-                dest: d,
-                src1: a,
-                src2: b,
+            |d, a, b| {
+                Instruction::M(Multiply::Div {
+                    dest: d,
+                    src1: a,
+                    src2: b,
+                })
             },
             7,
             2,
@@ -532,10 +601,12 @@ fn each_register_operation_gives_the_isa_s_result_at_its_edges() {
         ),
         (
             "div negative",
-            |d, a, b| Inst::Div {
-                dest: d,
-                src1: a,
-                src2: b,
+            |d, a, b| {
+                Instruction::M(Multiply::Div {
+                    dest: d,
+                    src1: a,
+                    src2: b,
+                })
             },
             neg(-7),
             2,
@@ -543,10 +614,12 @@ fn each_register_operation_gives_the_isa_s_result_at_its_edges() {
         ),
         (
             "div by zero",
-            |d, a, b| Inst::Div {
-                dest: d,
-                src1: a,
-                src2: b,
+            |d, a, b| {
+                Instruction::M(Multiply::Div {
+                    dest: d,
+                    src1: a,
+                    src2: b,
+                })
             },
             7,
             0,
@@ -554,10 +627,12 @@ fn each_register_operation_gives_the_isa_s_result_at_its_edges() {
         ),
         (
             "div MIN by -1",
-            |d, a, b| Inst::Div {
-                dest: d,
-                src1: a,
-                src2: b,
+            |d, a, b| {
+                Instruction::M(Multiply::Div {
+                    dest: d,
+                    src1: a,
+                    src2: b,
+                })
             },
             MIN,
             MAX,
@@ -565,10 +640,12 @@ fn each_register_operation_gives_the_isa_s_result_at_its_edges() {
         ),
         (
             "divu",
-            |d, a, b| Inst::Divu {
-                dest: d,
-                src1: a,
-                src2: b,
+            |d, a, b| {
+                Instruction::M(Multiply::Divu {
+                    dest: d,
+                    src1: a,
+                    src2: b,
+                })
             },
             MAX,
             2,
@@ -576,10 +653,12 @@ fn each_register_operation_gives_the_isa_s_result_at_its_edges() {
         ),
         (
             "divu by zero",
-            |d, a, b| Inst::Divu {
-                dest: d,
-                src1: a,
-                src2: b,
+            |d, a, b| {
+                Instruction::M(Multiply::Divu {
+                    dest: d,
+                    src1: a,
+                    src2: b,
+                })
             },
             7,
             0,
@@ -587,10 +666,12 @@ fn each_register_operation_gives_the_isa_s_result_at_its_edges() {
         ),
         (
             "rem",
-            |d, a, b| Inst::Rem {
-                dest: d,
-                src1: a,
-                src2: b,
+            |d, a, b| {
+                Instruction::M(Multiply::Rem {
+                    dest: d,
+                    src1: a,
+                    src2: b,
+                })
             },
             7,
             2,
@@ -598,10 +679,12 @@ fn each_register_operation_gives_the_isa_s_result_at_its_edges() {
         ),
         (
             "rem negative",
-            |d, a, b| Inst::Rem {
-                dest: d,
-                src1: a,
-                src2: b,
+            |d, a, b| {
+                Instruction::M(Multiply::Rem {
+                    dest: d,
+                    src1: a,
+                    src2: b,
+                })
             },
             neg(-7),
             2,
@@ -609,10 +692,12 @@ fn each_register_operation_gives_the_isa_s_result_at_its_edges() {
         ),
         (
             "rem by zero",
-            |d, a, b| Inst::Rem {
-                dest: d,
-                src1: a,
-                src2: b,
+            |d, a, b| {
+                Instruction::M(Multiply::Rem {
+                    dest: d,
+                    src1: a,
+                    src2: b,
+                })
             },
             neg(-7),
             0,
@@ -620,10 +705,12 @@ fn each_register_operation_gives_the_isa_s_result_at_its_edges() {
         ),
         (
             "rem MIN by -1",
-            |d, a, b| Inst::Rem {
-                dest: d,
-                src1: a,
-                src2: b,
+            |d, a, b| {
+                Instruction::M(Multiply::Rem {
+                    dest: d,
+                    src1: a,
+                    src2: b,
+                })
             },
             MIN,
             MAX,
@@ -631,10 +718,12 @@ fn each_register_operation_gives_the_isa_s_result_at_its_edges() {
         ),
         (
             "remu",
-            |d, a, b| Inst::Remu {
-                dest: d,
-                src1: a,
-                src2: b,
+            |d, a, b| {
+                Instruction::M(Multiply::Remu {
+                    dest: d,
+                    src1: a,
+                    src2: b,
+                })
             },
             MAX,
             2,
@@ -642,10 +731,12 @@ fn each_register_operation_gives_the_isa_s_result_at_its_edges() {
         ),
         (
             "remu by zero",
-            |d, a, b| Inst::Remu {
-                dest: d,
-                src1: a,
-                src2: b,
+            |d, a, b| {
+                Instruction::M(Multiply::Remu {
+                    dest: d,
+                    src1: a,
+                    src2: b,
+                })
             },
             7,
             0,
@@ -662,10 +753,12 @@ fn each_immediate_operation_gives_the_isa_s_result_at_its_edges() {
     let rows: &[(&str, OpImm, u32, i32, u32)] = &[
         (
             "addi -1",
-            |d, a, i| Inst::Addi {
-                imm: i,
-                dest: d,
-                src1: a,
+            |d, a, i| {
+                Instruction::I(Base::Addi {
+                    imm: i,
+                    dest: d,
+                    src1: a,
+                })
             },
             5,
             -1,
@@ -673,10 +766,12 @@ fn each_immediate_operation_gives_the_isa_s_result_at_its_edges() {
         ),
         (
             "addi wraps",
-            |d, a, i| Inst::Addi {
-                imm: i,
-                dest: d,
-                src1: a,
+            |d, a, i| {
+                Instruction::I(Base::Addi {
+                    imm: i,
+                    dest: d,
+                    src1: a,
+                })
             },
             MAX,
             1,
@@ -684,10 +779,12 @@ fn each_immediate_operation_gives_the_isa_s_result_at_its_edges() {
         ),
         (
             "slti -1 < 0",
-            |d, a, i| Inst::Slti {
-                imm: i,
-                dest: d,
-                src1: a,
+            |d, a, i| {
+                Instruction::I(Base::Slti {
+                    imm: i,
+                    dest: d,
+                    src1: a,
+                })
             },
             MAX,
             0,
@@ -695,10 +792,12 @@ fn each_immediate_operation_gives_the_isa_s_result_at_its_edges() {
         ),
         (
             "slti 0 < -1",
-            |d, a, i| Inst::Slti {
-                imm: i,
-                dest: d,
-                src1: a,
+            |d, a, i| {
+                Instruction::I(Base::Slti {
+                    imm: i,
+                    dest: d,
+                    src1: a,
+                })
             },
             0,
             -1,
@@ -706,10 +805,12 @@ fn each_immediate_operation_gives_the_isa_s_result_at_its_edges() {
         ),
         (
             "slti equal",
-            |d, a, i| Inst::Slti {
-                imm: i,
-                dest: d,
-                src1: a,
+            |d, a, i| {
+                Instruction::I(Base::Slti {
+                    imm: i,
+                    dest: d,
+                    src1: a,
+                })
             },
             3,
             3,
@@ -717,10 +818,12 @@ fn each_immediate_operation_gives_the_isa_s_result_at_its_edges() {
         ),
         (
             "sltiu against MAX",
-            |d, a, i| Inst::Sltiu {
-                imm: i,
-                dest: d,
-                src1: a,
+            |d, a, i| {
+                Instruction::I(Base::Sltiu {
+                    imm: i,
+                    dest: d,
+                    src1: a,
+                })
             },
             5,
             -1,
@@ -728,10 +831,12 @@ fn each_immediate_operation_gives_the_isa_s_result_at_its_edges() {
         ),
         (
             "sltiu MAX",
-            |d, a, i| Inst::Sltiu {
-                imm: i,
-                dest: d,
-                src1: a,
+            |d, a, i| {
+                Instruction::I(Base::Sltiu {
+                    imm: i,
+                    dest: d,
+                    src1: a,
+                })
             },
             MAX,
             5,
@@ -739,10 +844,12 @@ fn each_immediate_operation_gives_the_isa_s_result_at_its_edges() {
         ),
         (
             "sltiu equal",
-            |d, a, i| Inst::Sltiu {
-                imm: i,
-                dest: d,
-                src1: a,
+            |d, a, i| {
+                Instruction::I(Base::Sltiu {
+                    imm: i,
+                    dest: d,
+                    src1: a,
+                })
             },
             5,
             5,
@@ -750,10 +857,12 @@ fn each_immediate_operation_gives_the_isa_s_result_at_its_edges() {
         ),
         (
             "xori -1",
-            |d, a, i| Inst::Xori {
-                imm: i,
-                dest: d,
-                src1: a,
+            |d, a, i| {
+                Instruction::I(Base::Xori {
+                    imm: i,
+                    dest: d,
+                    src1: a,
+                })
             },
             0x0f0f,
             -1,
@@ -761,10 +870,12 @@ fn each_immediate_operation_gives_the_isa_s_result_at_its_edges() {
         ),
         (
             "ori",
-            |d, a, i| Inst::Ori {
-                imm: i,
-                dest: d,
-                src1: a,
+            |d, a, i| {
+                Instruction::I(Base::Ori {
+                    imm: i,
+                    dest: d,
+                    src1: a,
+                })
             },
             0b1100,
             0b1010,
@@ -772,10 +883,12 @@ fn each_immediate_operation_gives_the_isa_s_result_at_its_edges() {
         ),
         (
             "andi",
-            |d, a, i| Inst::Andi {
-                imm: i,
-                dest: d,
-                src1: a,
+            |d, a, i| {
+                Instruction::I(Base::Andi {
+                    imm: i,
+                    dest: d,
+                    src1: a,
+                })
             },
             0b1100,
             0b1010,
@@ -783,10 +896,12 @@ fn each_immediate_operation_gives_the_isa_s_result_at_its_edges() {
         ),
         (
             "andi -16",
-            |d, a, i| Inst::Andi {
-                imm: i,
-                dest: d,
-                src1: a,
+            |d, a, i| {
+                Instruction::I(Base::Andi {
+                    imm: i,
+                    dest: d,
+                    src1: a,
+                })
             },
             MAX,
             -16,
@@ -794,10 +909,12 @@ fn each_immediate_operation_gives_the_isa_s_result_at_its_edges() {
         ),
         (
             "slli 0",
-            |d, a, i| Inst::Slli {
-                imm: i,
-                dest: d,
-                src1: a,
+            |d, a, i| {
+                Instruction::I(Base::Slli {
+                    shamt: shamt(i),
+                    dest: d,
+                    src1: a,
+                })
             },
             0x1234,
             0,
@@ -805,10 +922,12 @@ fn each_immediate_operation_gives_the_isa_s_result_at_its_edges() {
         ),
         (
             "slli 31",
-            |d, a, i| Inst::Slli {
-                imm: i,
-                dest: d,
-                src1: a,
+            |d, a, i| {
+                Instruction::I(Base::Slli {
+                    shamt: shamt(i),
+                    dest: d,
+                    src1: a,
+                })
             },
             3,
             31,
@@ -816,10 +935,12 @@ fn each_immediate_operation_gives_the_isa_s_result_at_its_edges() {
         ),
         (
             "srli 31",
-            |d, a, i| Inst::Srli {
-                imm: i,
-                dest: d,
-                src1: a,
+            |d, a, i| {
+                Instruction::I(Base::Srli {
+                    shamt: shamt(i),
+                    dest: d,
+                    src1: a,
+                })
             },
             MAX,
             31,
@@ -827,10 +948,12 @@ fn each_immediate_operation_gives_the_isa_s_result_at_its_edges() {
         ),
         (
             "srai 31",
-            |d, a, i| Inst::Srai {
-                imm: i,
-                dest: d,
-                src1: a,
+            |d, a, i| {
+                Instruction::I(Base::Srai {
+                    shamt: shamt(i),
+                    dest: d,
+                    src1: a,
+                })
             },
             MIN,
             31,
@@ -838,10 +961,12 @@ fn each_immediate_operation_gives_the_isa_s_result_at_its_edges() {
         ),
         (
             "srai 4 positive",
-            |d, a, i| Inst::Srai {
-                imm: i,
-                dest: d,
-                src1: a,
+            |d, a, i| {
+                Instruction::I(Base::Srai {
+                    shamt: shamt(i),
+                    dest: d,
+                    src1: a,
+                })
             },
             0x7000_0000,
             4,
@@ -876,133 +1001,155 @@ fn an_immediate_shift_past_31_is_a_parcel_outside_rv32() {
 fn upper_immediates_are_the_value_and_the_pc_plus_it() {
     let registers = returned(run(
         &[
-            Inst::Lui {
+            Instruction::I(Base::Lui {
                 uimm: Imm::new_u32(0x1234_5000),
                 dest: A0,
-            },
-            Inst::Auipc {
+            }),
+            Instruction::I(Base::Auipc {
                 uimm: Imm::new_u32(0x0000_2000),
                 dest: A1,
-            },
+            }),
             RET,
         ],
         &[],
     ));
-    assert_eq!(registers.get(x(A0)), Some(0x1234_5000));
-    assert_eq!(registers.get(x(A1)), Some(CODE + 4 + 0x2000));
+    assert_eq!(registers.get(A0), Some(0x1234_5000));
+    assert_eq!(registers.get(A1), Some(CODE + 4 + 0x2000));
 }
 
 #[test]
 fn each_load_extends_by_its_width_and_its_sign() {
     let data = vec![0x7f, 0x80, 0xff, 0x7f, 0x00, 0x80, 0x34, 0x12];
-    type Load = fn(Reg, Reg, Imm) -> Inst;
+    type Load = fn(Reg, Reg, Imm) -> Instruction;
     let rows: &[(&str, Load, i32, u32)] = &[
         (
             "lb 0x7f",
-            |d, b, o| Inst::Lb {
-                offset: o,
-                dest: d,
-                base: b,
+            |d, b, o| {
+                Instruction::I(Base::Lb {
+                    offset: o,
+                    dest: d,
+                    base: b,
+                })
             },
             0,
             0x7f,
         ),
         (
             "lb 0x80",
-            |d, b, o| Inst::Lb {
-                offset: o,
-                dest: d,
-                base: b,
+            |d, b, o| {
+                Instruction::I(Base::Lb {
+                    offset: o,
+                    dest: d,
+                    base: b,
+                })
             },
             1,
             0xffff_ff80,
         ),
         (
             "lbu 0x80",
-            |d, b, o| Inst::Lbu {
-                offset: o,
-                dest: d,
-                base: b,
+            |d, b, o| {
+                Instruction::I(Base::Lbu {
+                    offset: o,
+                    dest: d,
+                    base: b,
+                })
             },
             1,
             0x80,
         ),
         (
             "lbu 0xff",
-            |d, b, o| Inst::Lbu {
-                offset: o,
-                dest: d,
-                base: b,
+            |d, b, o| {
+                Instruction::I(Base::Lbu {
+                    offset: o,
+                    dest: d,
+                    base: b,
+                })
             },
             2,
             0xff,
         ),
         (
             "lh 0x807f",
-            |d, b, o| Inst::Lh {
-                offset: o,
-                dest: d,
-                base: b,
+            |d, b, o| {
+                Instruction::I(Base::Lh {
+                    offset: o,
+                    dest: d,
+                    base: b,
+                })
             },
             0,
             0xffff_807f,
         ),
         (
             "lh 0x7fff",
-            |d, b, o| Inst::Lh {
-                offset: o,
-                dest: d,
-                base: b,
+            |d, b, o| {
+                Instruction::I(Base::Lh {
+                    offset: o,
+                    dest: d,
+                    base: b,
+                })
             },
             2,
             0x7fff,
         ),
         (
             "lh 0x8000",
-            |d, b, o| Inst::Lh {
-                offset: o,
-                dest: d,
-                base: b,
+            |d, b, o| {
+                Instruction::I(Base::Lh {
+                    offset: o,
+                    dest: d,
+                    base: b,
+                })
             },
             4,
             0xffff_8000,
         ),
         (
             "lhu 0x807f",
-            |d, b, o| Inst::Lhu {
-                offset: o,
-                dest: d,
-                base: b,
+            |d, b, o| {
+                Instruction::I(Base::Lhu {
+                    offset: o,
+                    dest: d,
+                    base: b,
+                })
             },
             0,
             0x807f,
         ),
         (
             "lhu 0x8000",
-            |d, b, o| Inst::Lhu {
-                offset: o,
-                dest: d,
-                base: b,
+            |d, b, o| {
+                Instruction::I(Base::Lhu {
+                    offset: o,
+                    dest: d,
+                    base: b,
+                })
             },
             4,
             0x8000,
         ),
         (
             "lw",
-            |d, b, o| Inst::Lw {
-                offset: o,
-                dest: d,
-                base: b,
+            |d, b, o| {
+                Instruction::I(Base::Lw {
+                    offset: o,
+                    dest: d,
+                    base: b,
+                })
             },
             4,
             0x1234_8000,
         ),
         (
             "lw negative offset",
-            |d, b, o| Inst::Lw {
-                offset: o,
-                dest: d,
-                base: b,
+            |d, b, o| {
+                Instruction::I(Base::Lw {
+                    offset: o,
+                    dest: d,
+                    base: b,
+                })
             },
             0,
             0x7fff_807f,
@@ -1021,7 +1168,7 @@ fn each_load_extends_by_its_width_and_its_sign() {
             &[(A1, base)],
             &mut NoBus,
         ));
-        assert_eq!(registers.get(x(A0)), Some(expected), "{name}");
+        assert_eq!(registers.get(A0), Some(expected), "{name}");
     }
 }
 
@@ -1030,21 +1177,21 @@ fn each_store_writes_its_width_s_low_bytes() {
     let mut machine = Machine::new(
         memory(
             encode(&[
-                Inst::Sw {
+                Instruction::I(Base::Sw {
                     offset: imm(0),
                     src: A0,
                     base: A1,
-                },
-                Inst::Sh {
+                }),
+                Instruction::I(Base::Sh {
                     offset: imm(4),
                     src: A0,
                     base: A1,
-                },
-                Inst::Sb {
+                }),
+                Instruction::I(Base::Sb {
                     offset: imm(7),
                     src: A0,
                     base: A1,
-                },
+                }),
                 RET,
             ]),
             vec![0xee; 8],
@@ -1054,8 +1201,8 @@ fn each_store_writes_its_width_s_low_bytes() {
         RUNS,
     )
     .expect("no segment holds the sentinel");
-    machine.registers_mut().set(x(A0), 0x1234_5678);
-    machine.registers_mut().set(x(A1), DATA);
+    machine.registers_mut().set(A0, 0x1234_5678);
+    machine.registers_mut().set(A1, DATA);
     assert!(matches!(
         machine.run(&mut NoBus, BUDGET),
         End::Returned { steps: 4, .. }
@@ -1070,34 +1217,34 @@ fn each_store_writes_its_width_s_low_bytes() {
 fn a_stack_byte_is_read_after_it_is_written_and_stops_the_run_before() {
     let registers = returned(run(
         &[
-            Inst::Sw {
+            Instruction::I(Base::Sw {
                 offset: imm(-4),
                 src: A0,
                 base: Reg::SP,
-            },
-            Inst::Lw {
+            }),
+            Instruction::I(Base::Lw {
                 offset: imm(-4),
                 dest: A1,
                 base: Reg::SP,
-            },
+            }),
             RET,
         ],
         &[(A0, 0xcafe_f00d)],
     ));
-    assert_eq!(registers.get(x(A1)), Some(0xcafe_f00d));
+    assert_eq!(registers.get(A1), Some(0xcafe_f00d));
     // One byte written of a word: the next is the first unwritten.
     let (pc, stop, steps) = stopped(run(
         &[
-            Inst::Sb {
+            Instruction::I(Base::Sb {
                 offset: imm(-4),
                 src: A0,
                 base: Reg::SP,
-            },
-            Inst::Lw {
+            }),
+            Instruction::I(Base::Lw {
                 offset: imm(-4),
                 dest: A1,
                 base: Reg::SP,
-            },
+            }),
             RET,
         ],
         &[(A0, 1)],
@@ -1114,59 +1261,59 @@ fn the_links_are_the_next_instruction_s_and_jalr_clears_the_low_bit() {
     // jal t0, +8: t0 is the next pc; the skipped addi leaves a0 unset.
     let registers = returned(run(
         &[
-            Inst::Jal {
+            Instruction::I(Base::Jal {
                 offset: imm(8),
                 dest: T0,
-            },
-            Inst::Addi {
+            }),
+            Instruction::I(Base::Addi {
                 imm: imm(1),
                 dest: A0,
                 src1: Reg::ZERO,
-            },
+            }),
             RET,
         ],
         &[],
     ));
-    assert_eq!(registers.get(x(T0)), Some(CODE + 4));
-    assert_eq!(registers.get(x(A0)), None);
+    assert_eq!(registers.get(T0), Some(CODE + 4));
+    assert_eq!(registers.get(A0), None);
     // jalr t2, 0(t1) with t1 odd lands on the even address below it.
     let registers = returned(run(
         &[
-            Inst::Jalr {
+            Instruction::I(Base::Jalr {
                 offset: imm(0),
                 base: T1,
                 dest: T2,
-            },
-            Inst::Addi {
+            }),
+            Instruction::I(Base::Addi {
                 imm: imm(1),
                 dest: A0,
                 src1: Reg::ZERO,
-            },
+            }),
             RET,
         ],
         &[(T1, CODE + 9)],
     ));
-    assert_eq!(registers.get(x(T2)), Some(CODE + 4));
-    assert_eq!(registers.get(x(A0)), None);
+    assert_eq!(registers.get(T2), Some(CODE + 4));
+    assert_eq!(registers.get(A0), None);
     // jalr whose base is its link: the target is read before the link.
     let registers = returned(run(
         &[
-            Inst::Jalr {
+            Instruction::I(Base::Jalr {
                 offset: imm(8),
                 base: T1,
                 dest: T1,
-            },
-            Inst::Addi {
+            }),
+            Instruction::I(Base::Addi {
                 imm: imm(1),
                 dest: A0,
                 src1: Reg::ZERO,
-            },
+            }),
             RET,
         ],
         &[(T1, CODE)],
     ));
-    assert_eq!(registers.get(x(T1)), Some(CODE + 4));
-    assert_eq!(registers.get(x(A0)), None);
+    assert_eq!(registers.get(T1), Some(CODE + 4));
+    assert_eq!(registers.get(A0), None);
 }
 
 #[test]
@@ -1177,7 +1324,7 @@ fn a_compressed_jump_links_two_bytes_on() {
     code.extend(half(0x0001));
     code.extend(encode(&[RET_T0]));
     let registers = returned(run_bytes(code, vec![0; 4], &[(T0, SENTINEL)], &mut NoBus));
-    assert_eq!(registers.get(x(Reg::RA)), Some(CODE + 2));
+    assert_eq!(registers.get(Reg::RA), Some(CODE + 2));
     // c.jalr t1 (quadrant 2, funct4 1001, rs1 = 6, rs2 = 0).
     let mut code = half(0x9002 | (6 << 7));
     code.extend(encode(&[RET_T0]));
@@ -1187,45 +1334,47 @@ fn a_compressed_jump_links_two_bytes_on() {
         &[(T0, SENTINEL), (T1, CODE + 2)],
         &mut NoBus,
     ));
-    assert_eq!(registers.get(x(Reg::RA)), Some(CODE + 2));
+    assert_eq!(registers.get(Reg::RA), Some(CODE + 2));
 }
 
 #[test]
 fn x0_stays_zero() {
     let registers = returned(run(
         &[
-            Inst::Addi {
+            Instruction::I(Base::Addi {
                 imm: imm(5),
                 dest: Reg::ZERO,
                 src1: Reg::ZERO,
-            },
-            Inst::Add {
+            }),
+            Instruction::I(Base::Add {
                 dest: A0,
                 src1: Reg::ZERO,
                 src2: Reg::ZERO,
-            },
+            }),
             RET,
         ],
         &[],
     ));
-    assert_eq!(registers.get(x(Reg::ZERO)), Some(0));
-    assert_eq!(registers.get(x(A0)), Some(0));
+    assert_eq!(registers.get(Reg::ZERO), Some(0));
+    assert_eq!(registers.get(A0), Some(0));
     let mut registers = Registers::default();
-    registers.set(x(Reg::ZERO), 9);
+    registers.set(Reg::ZERO, 9);
     assert_eq!(registers, Registers::new());
 }
 
-type Branch = fn(Reg, Reg, Imm) -> Inst;
+type Branch = fn(Reg, Reg, Imm) -> Instruction;
 
 #[test]
 fn each_branch_is_taken_as_its_comparison_says() {
     let rows: &[(&str, Branch, u32, u32, bool)] = &[
         (
             "beq equal",
-            |a, b, o| Inst::Beq {
-                offset: o,
-                src1: a,
-                src2: b,
+            |a, b, o| {
+                Instruction::I(Base::Beq {
+                    offset: o,
+                    src1: a,
+                    src2: b,
+                })
             },
             3,
             3,
@@ -1233,10 +1382,12 @@ fn each_branch_is_taken_as_its_comparison_says() {
         ),
         (
             "beq apart",
-            |a, b, o| Inst::Beq {
-                offset: o,
-                src1: a,
-                src2: b,
+            |a, b, o| {
+                Instruction::I(Base::Beq {
+                    offset: o,
+                    src1: a,
+                    src2: b,
+                })
             },
             3,
             4,
@@ -1244,10 +1395,12 @@ fn each_branch_is_taken_as_its_comparison_says() {
         ),
         (
             "bne apart",
-            |a, b, o| Inst::Bne {
-                offset: o,
-                src1: a,
-                src2: b,
+            |a, b, o| {
+                Instruction::I(Base::Bne {
+                    offset: o,
+                    src1: a,
+                    src2: b,
+                })
             },
             3,
             4,
@@ -1255,10 +1408,12 @@ fn each_branch_is_taken_as_its_comparison_says() {
         ),
         (
             "bne equal",
-            |a, b, o| Inst::Bne {
-                offset: o,
-                src1: a,
-                src2: b,
+            |a, b, o| {
+                Instruction::I(Base::Bne {
+                    offset: o,
+                    src1: a,
+                    src2: b,
+                })
             },
             3,
             3,
@@ -1266,10 +1421,12 @@ fn each_branch_is_taken_as_its_comparison_says() {
         ),
         (
             "blt -1 < 0",
-            |a, b, o| Inst::Blt {
-                offset: o,
-                src1: a,
-                src2: b,
+            |a, b, o| {
+                Instruction::I(Base::Blt {
+                    offset: o,
+                    src1: a,
+                    src2: b,
+                })
             },
             MAX,
             0,
@@ -1277,10 +1434,12 @@ fn each_branch_is_taken_as_its_comparison_says() {
         ),
         (
             "blt 0 < -1",
-            |a, b, o| Inst::Blt {
-                offset: o,
-                src1: a,
-                src2: b,
+            |a, b, o| {
+                Instruction::I(Base::Blt {
+                    offset: o,
+                    src1: a,
+                    src2: b,
+                })
             },
             0,
             MAX,
@@ -1288,10 +1447,12 @@ fn each_branch_is_taken_as_its_comparison_says() {
         ),
         (
             "blt equal",
-            |a, b, o| Inst::Blt {
-                offset: o,
-                src1: a,
-                src2: b,
+            |a, b, o| {
+                Instruction::I(Base::Blt {
+                    offset: o,
+                    src1: a,
+                    src2: b,
+                })
             },
             2,
             2,
@@ -1299,10 +1460,12 @@ fn each_branch_is_taken_as_its_comparison_says() {
         ),
         (
             "bge equal",
-            |a, b, o| Inst::Bge {
-                offset: o,
-                src1: a,
-                src2: b,
+            |a, b, o| {
+                Instruction::I(Base::Bge {
+                    offset: o,
+                    src1: a,
+                    src2: b,
+                })
             },
             2,
             2,
@@ -1310,10 +1473,12 @@ fn each_branch_is_taken_as_its_comparison_says() {
         ),
         (
             "bge 0 >= -1",
-            |a, b, o| Inst::Bge {
-                offset: o,
-                src1: a,
-                src2: b,
+            |a, b, o| {
+                Instruction::I(Base::Bge {
+                    offset: o,
+                    src1: a,
+                    src2: b,
+                })
             },
             0,
             MAX,
@@ -1321,10 +1486,12 @@ fn each_branch_is_taken_as_its_comparison_says() {
         ),
         (
             "bge -1 >= 0",
-            |a, b, o| Inst::Bge {
-                offset: o,
-                src1: a,
-                src2: b,
+            |a, b, o| {
+                Instruction::I(Base::Bge {
+                    offset: o,
+                    src1: a,
+                    src2: b,
+                })
             },
             MAX,
             0,
@@ -1332,10 +1499,12 @@ fn each_branch_is_taken_as_its_comparison_says() {
         ),
         (
             "bltu 0 < MAX",
-            |a, b, o| Inst::Bltu {
-                offset: o,
-                src1: a,
-                src2: b,
+            |a, b, o| {
+                Instruction::I(Base::Bltu {
+                    offset: o,
+                    src1: a,
+                    src2: b,
+                })
             },
             0,
             MAX,
@@ -1343,10 +1512,12 @@ fn each_branch_is_taken_as_its_comparison_says() {
         ),
         (
             "bltu MAX < 0",
-            |a, b, o| Inst::Bltu {
-                offset: o,
-                src1: a,
-                src2: b,
+            |a, b, o| {
+                Instruction::I(Base::Bltu {
+                    offset: o,
+                    src1: a,
+                    src2: b,
+                })
             },
             MAX,
             0,
@@ -1354,10 +1525,12 @@ fn each_branch_is_taken_as_its_comparison_says() {
         ),
         (
             "bltu equal",
-            |a, b, o| Inst::Bltu {
-                offset: o,
-                src1: a,
-                src2: b,
+            |a, b, o| {
+                Instruction::I(Base::Bltu {
+                    offset: o,
+                    src1: a,
+                    src2: b,
+                })
             },
             2,
             2,
@@ -1365,10 +1538,12 @@ fn each_branch_is_taken_as_its_comparison_says() {
         ),
         (
             "bgeu equal",
-            |a, b, o| Inst::Bgeu {
-                offset: o,
-                src1: a,
-                src2: b,
+            |a, b, o| {
+                Instruction::I(Base::Bgeu {
+                    offset: o,
+                    src1: a,
+                    src2: b,
+                })
             },
             2,
             2,
@@ -1376,10 +1551,12 @@ fn each_branch_is_taken_as_its_comparison_says() {
         ),
         (
             "bgeu MAX >= 0",
-            |a, b, o| Inst::Bgeu {
-                offset: o,
-                src1: a,
-                src2: b,
+            |a, b, o| {
+                Instruction::I(Base::Bgeu {
+                    offset: o,
+                    src1: a,
+                    src2: b,
+                })
             },
             MAX,
             0,
@@ -1387,10 +1564,12 @@ fn each_branch_is_taken_as_its_comparison_says() {
         ),
         (
             "bgeu 0 >= MAX",
-            |a, b, o| Inst::Bgeu {
-                offset: o,
-                src1: a,
-                src2: b,
+            |a, b, o| {
+                Instruction::I(Base::Bgeu {
+                    offset: o,
+                    src1: a,
+                    src2: b,
+                })
             },
             0,
             MAX,
@@ -1402,16 +1581,16 @@ fn each_branch_is_taken_as_its_comparison_says() {
         let registers = returned(run(
             &[
                 make(A0, A1, imm(8)),
-                Inst::Addi {
+                Instruction::I(Base::Addi {
                     imm: imm(1),
                     dest: A2,
                     src1: Reg::ZERO,
-                },
+                }),
                 RET,
             ],
             &[(A0, a), (A1, b)],
         ));
-        assert_eq!(registers.get(x(A2)).is_none(), taken, "{name}");
+        assert_eq!(registers.get(A2).is_none(), taken, "{name}");
     }
 }
 
@@ -1419,31 +1598,31 @@ fn each_branch_is_taken_as_its_comparison_says() {
 fn a_backward_branch_loops_until_its_condition_fails() {
     let registers = returned(run(
         &[
-            Inst::Addi {
+            Instruction::I(Base::Addi {
                 imm: imm(-1),
                 dest: A0,
                 src1: A0,
-            },
-            Inst::Addi {
+            }),
+            Instruction::I(Base::Addi {
                 imm: imm(1),
                 dest: A1,
                 src1: A1,
-            },
-            Inst::Bne {
+            }),
+            Instruction::I(Base::Bne {
                 offset: imm(-8),
                 src1: A0,
                 src2: Reg::ZERO,
-            },
+            }),
             RET,
         ],
         &[(A0, 5), (A1, 0)],
     ));
-    assert_eq!(registers.get(x(A1)), Some(5));
+    assert_eq!(registers.get(A1), Some(5));
 }
 
 #[test]
 fn a_fence_changes_nothing_and_a_return_counts_its_steps() {
-    let fence = Inst::Fence {
+    let fence = Instruction::I(Base::Fence {
         fence: Fence {
             fm: 0,
             pred: FenceSet {
@@ -1461,36 +1640,44 @@ fn a_fence_changes_nothing_and_a_return_counts_its_steps() {
             dest: Reg::ZERO,
             src: Reg::ZERO,
         },
-    };
+    });
     let end = run(&[fence, RET], &[(A0, 3)]);
     let End::Returned { registers, steps } = end else {
         panic!("{end:?}");
     };
     assert_eq!(steps, 2);
-    assert_eq!(registers.get(x(A0)), Some(3));
+    assert_eq!(registers.get(A0), Some(3));
 }
 
 #[test]
 fn each_stop_names_its_pc_and_what_was_attempted() {
-    let lw = |offset, base| Inst::Lw {
-        offset: imm(offset),
-        dest: A0,
-        base,
+    let lw = |offset, base| {
+        Instruction::I(Base::Lw {
+            offset: imm(offset),
+            dest: A0,
+            base,
+        })
     };
-    let sw = |offset, base| Inst::Sw {
-        offset: imm(offset),
-        src: A0,
-        base,
+    let sw = |offset, base| {
+        Instruction::I(Base::Sw {
+            offset: imm(offset),
+            src: A0,
+            base,
+        })
     };
-    let sh = |offset, base| Inst::Sh {
-        offset: imm(offset),
-        src: A0,
-        base,
+    let sh = |offset, base| {
+        Instruction::I(Base::Sh {
+            offset: imm(offset),
+            src: A0,
+            base,
+        })
     };
-    let jump = |base| Inst::Jalr {
-        offset: imm(0),
-        base,
-        dest: Reg::ZERO,
+    let jump = |base| {
+        Instruction::I(Base::Jalr {
+            offset: imm(0),
+            base,
+            dest: Reg::ZERO,
+        })
     };
     type Row<'a> = (&'a str, Vec<u8>, &'a [(Reg, u32)], (u32, Stop, u64));
     let rows: &[Row<'_>] = &[
@@ -1656,13 +1843,13 @@ fn each_stop_names_its_pc_and_what_was_attempted() {
         ),
         (
             "ecall",
-            encode(&[Inst::Ecall]),
+            encode(&[Instruction::I(Base::Ecall)]),
             &[],
             (CODE, Stop::Trap(Trap::Ecall), 0),
         ),
         (
             "ebreak",
-            encode(&[Inst::Ebreak]),
+            encode(&[Instruction::I(Base::Ebreak)]),
             &[],
             (CODE, Stop::Trap(Trap::Ebreak), 0),
         ),
@@ -1678,21 +1865,21 @@ fn each_stop_names_its_pc_and_what_was_attempted() {
         ),
         (
             "a register nobody set",
-            encode(&[Inst::Add {
+            encode(&[Instruction::I(Base::Add {
                 dest: A0,
                 src1: A1,
                 src2: A2,
-            }]),
+            })]),
             &[],
             (CODE, Stop::UnsetRegister { register: 11 }, 0),
         ),
         (
             "the second source unset",
-            encode(&[Inst::Add {
+            encode(&[Instruction::I(Base::Add {
                 dest: A0,
                 src1: A1,
                 src2: A2,
-            }]),
+            })]),
             &[(A1, 1)],
             (CODE, Stop::UnsetRegister { register: 12 }, 0),
         ),
@@ -1715,13 +1902,13 @@ fn each_stop_names_its_pc_and_what_was_attempted() {
 
 #[test]
 fn an_atomic_is_outside_every_set_the_machine_runs() {
-    let code = encode(&[Inst::AmoW {
+    let code = encode(&[Instruction::A(Atomic::AmoW {
         order: AmoOrdering::Relaxed,
         op: AmoOp::Add,
         dest: A0,
         addr: A1,
         src: A2,
-    }]);
+    })]);
     let parcel = u32::from_le_bytes(code.clone().try_into().expect("one word"));
     assert_eq!(
         stopped(run_bytes(
@@ -1736,11 +1923,11 @@ fn an_atomic_is_outside_every_set_the_machine_runs() {
 
 #[test]
 fn an_extension_left_out_of_the_set_is_not_run() {
-    let mul = encode(&[Inst::Mul {
+    let mul = encode(&[Instruction::M(Multiply::Mul {
         dest: A0,
         src1: A1,
         src2: A2,
-    }]);
+    })]);
     let parcel = u32::from_le_bytes(mul.clone().try_into().expect("one word"));
     let set = [(A1, 6), (A2, 7)];
     for runs in [Runs::base(), Runs::base().with(Compressed)] {
@@ -1759,7 +1946,7 @@ fn an_extension_left_out_of_the_set_is_not_run() {
         &set,
         &mut NoBus,
     ));
-    assert_eq!(registers.get(x(A0)), Some(42));
+    assert_eq!(registers.get(A0), Some(42));
     // c.li a0, 5 (CI: funct3 010, rd a0, imm 5): C's form of `addi`.
     let li = 0x4515_u16.to_le_bytes().to_vec();
     for runs in [Runs::base(), Runs::base().with(M)] {
@@ -1778,7 +1965,7 @@ fn an_extension_left_out_of_the_set_is_not_run() {
         &[],
         &mut NoBus,
     ));
-    assert_eq!(registers.get(x(A0)), Some(5));
+    assert_eq!(registers.get(A0), Some(5));
 }
 
 #[test]
@@ -1798,10 +1985,10 @@ fn a_set_holds_what_it_was_built_with_and_nothing_else() {
 #[test]
 fn the_budget_ends_a_loop_that_never_returns() {
     let end = run(
-        &[Inst::Jal {
+        &[Instruction::I(Base::Jal {
             offset: imm(0),
             dest: Reg::ZERO,
-        }],
+        })],
         &[],
     );
     assert_eq!(stopped(end), (CODE, Stop::Budget, BUDGET));
@@ -1847,9 +2034,9 @@ impl Bus for Device {
         Stored::Done
     }
     fn call(&mut self, target: u32, registers: &mut Registers) -> Called {
-        self.calls.push((target, registers.get(x(Reg::RA))));
+        self.calls.push((target, registers.get(Reg::RA)));
         if target == HOOK {
-            registers.set(x(A0), 41);
+            registers.set(A0, 41);
             Called::Taken
         } else {
             Called::NotTaken
@@ -1865,29 +2052,29 @@ fn an_address_no_segment_holds_goes_to_the_bus_at_its_width() {
     };
     let registers = returned(run_bytes(
         encode(&[
-            Inst::Lbu {
+            Instruction::I(Base::Lbu {
                 offset: imm(1),
                 dest: A0,
                 base: A1,
-            },
-            Inst::Lb {
+            }),
+            Instruction::I(Base::Lb {
                 offset: imm(2),
                 dest: A2,
                 base: A1,
-            },
-            Inst::Sh {
+            }),
+            Instruction::I(Base::Sh {
                 offset: imm(4),
                 src: A3,
                 base: A1,
-            },
+            }),
             RET,
         ]),
         vec![0; 4],
         &[(A1, DEVICE), (A3, 0x1234_5678)],
         &mut device,
     ));
-    assert_eq!(registers.get(x(A0)), Some(0x80));
-    assert_eq!(registers.get(x(A2)), Some(0xffff_ff80));
+    assert_eq!(registers.get(A0), Some(0x80));
+    assert_eq!(registers.get(A2), Some(0xffff_ff80));
     assert_eq!(
         device.loads,
         [
@@ -1904,11 +2091,11 @@ fn a_width_the_bus_refuses_stops_the_run() {
         refuse: true,
         ..Device::default()
     };
-    let lh = encode(&[Inst::Lh {
+    let lh = encode(&[Instruction::I(Base::Lh {
         offset: imm(2),
         dest: A0,
         base: A1,
-    }]);
+    })]);
     assert_eq!(
         stopped(run_bytes(lh, vec![0; 4], &[(A1, DEVICE)], &mut device)),
         (
@@ -1920,11 +2107,11 @@ fn a_width_the_bus_refuses_stops_the_run() {
             0
         )
     );
-    let sb = encode(&[Inst::Sb {
+    let sb = encode(&[Instruction::I(Base::Sb {
         offset: imm(3),
         src: A0,
         base: A1,
-    }]);
+    })]);
     assert_eq!(
         stopped(run_bytes(
             sb,
@@ -1946,25 +2133,25 @@ fn a_width_the_bus_refuses_stops_the_run() {
 #[test]
 fn a_call_the_bus_takes_returns_to_its_link() {
     let call = [
-        Inst::Lui {
+        Instruction::I(Base::Lui {
             uimm: Imm::new_u32(HOOK),
             dest: T0,
-        },
-        Inst::Jalr {
+        }),
+        Instruction::I(Base::Jalr {
             offset: imm(0),
             base: T0,
             dest: Reg::RA,
-        },
-        Inst::Addi {
+        }),
+        Instruction::I(Base::Addi {
             imm: imm(1),
             dest: A1,
             src1: A0,
-        },
-        Inst::Jalr {
+        }),
+        Instruction::I(Base::Jalr {
             offset: imm(0),
             base: S0,
             dest: Reg::ZERO,
-        },
+        }),
     ];
     let mut device = Device::default();
     let registers = returned(run_bytes(
@@ -1973,20 +2160,20 @@ fn a_call_the_bus_takes_returns_to_its_link() {
         &[(S0, SENTINEL)],
         &mut device,
     ));
-    assert_eq!(registers.get(x(A1)), Some(42));
+    assert_eq!(registers.get(A1), Some(42));
     // The bus saw the call with its link written.
     assert_eq!(device.calls, [(HOOK, Some(CODE + 8))]);
     // A tail jump the bus takes returns to the caller's caller.
     let tail = [
-        Inst::Lui {
+        Instruction::I(Base::Lui {
             uimm: Imm::new_u32(HOOK),
             dest: T0,
-        },
+        }),
         RET_T0,
     ];
     let mut device = Device::default();
     let registers = returned(run_bytes(encode(&tail), vec![0; 4], &[], &mut device));
-    assert_eq!(registers.get(x(A0)), Some(41));
+    assert_eq!(registers.get(A0), Some(41));
     assert_eq!(device.calls, [(HOOK, Some(SENTINEL))]);
 }
 
@@ -1995,23 +2182,23 @@ fn a_call_the_bus_leaves_runs_the_code_and_the_sentinel_never_reaches_the_bus() 
     let mut device = Device::default();
     let registers = returned(run_bytes(
         encode(&[
-            Inst::Jal {
+            Instruction::I(Base::Jal {
                 offset: imm(8),
                 dest: T1,
-            },
+            }),
             RET,
-            Inst::Addi {
+            Instruction::I(Base::Addi {
                 imm: imm(7),
                 dest: A0,
                 src1: Reg::ZERO,
-            },
+            }),
             RET,
         ]),
         vec![0; 4],
         &[],
         &mut device,
     ));
-    assert_eq!(registers.get(x(A0)), Some(7));
+    assert_eq!(registers.get(A0), Some(7));
     assert_eq!(device.calls, [(CODE + 8, Some(SENTINEL))]);
 }
 
@@ -2081,7 +2268,12 @@ fn the_widths_are_their_bytes() {
 
 /// The repeats a program's bus loads were given, its device answering
 /// `answers` in order and then `value`.
-fn repeats(program: &[Inst], set: &[(Reg, u32)], answers: &[u32], value: u32) -> Vec<Repeat> {
+fn repeats(
+    program: &[Instruction],
+    set: &[(Reg, u32)],
+    answers: &[u32],
+    value: u32,
+) -> Vec<Repeat> {
     let mut device = Device {
         value,
         answers: answers.iter().rev().copied().collect(),
@@ -2104,22 +2296,22 @@ const C: Repeat = Repeat::Changed;
 const U: Repeat = Repeat::Unchanged;
 
 /// `lw a0, 0(a1)`: the device's status word.
-const STATUS: Inst = Inst::Lw {
+const STATUS: Instruction = Instruction::I(Base::Lw {
     offset: imm(0),
     dest: A0,
     base: A1,
-};
+});
 
 #[test]
 fn a_wait_loop_s_reads_are_unchanged_from_their_second_arrival() {
     // 1: lw a0, 0(a1); bne a0, zero, 1b; ret: busy three reads, then idle.
     let wait = [
         STATUS,
-        Inst::Bne {
+        Instruction::I(Base::Bne {
             offset: imm(-4),
             src1: A0,
             src2: Reg::ZERO,
-        },
+        }),
         RET,
     ];
     // The first arrival has none before it; the second differs from it
@@ -2133,16 +2325,16 @@ fn a_counted_loop_s_reads_are_changed() {
     // average, the counter moves between them.
     let counted = [
         STATUS,
-        Inst::Addi {
+        Instruction::I(Base::Addi {
             imm: imm(-1),
             dest: A2,
             src1: A2,
-        },
-        Inst::Bne {
+        }),
+        Instruction::I(Base::Bne {
             offset: imm(-8),
             src1: A2,
             src2: Reg::ZERO,
-        },
+        }),
         RET,
     ];
     assert_eq!(repeats(&counted, &[(A2, 8)], &[], 5), [C; 8]);
@@ -2154,16 +2346,16 @@ fn a_store_or_a_call_between_two_reads_makes_the_second_changed() {
     // memory, not to the device, and still breaks the repeat.
     let stored = [
         STATUS,
-        Inst::Sw {
+        Instruction::I(Base::Sw {
             offset: imm(0),
             src: A0,
             base: S0,
-        },
-        Inst::Bne {
+        }),
+        Instruction::I(Base::Bne {
             offset: imm(-8),
             src1: A0,
             src2: Reg::ZERO,
-        },
+        }),
         RET,
     ];
     assert_eq!(repeats(&stored, &[], &[1, 1, 1], 0), [C; 4]);
@@ -2171,30 +2363,30 @@ fn a_store_or_a_call_between_two_reads_makes_the_second_changed() {
     // links is a call, though it lands on the next instruction.
     let called = [
         STATUS,
-        Inst::Jal {
+        Instruction::I(Base::Jal {
             offset: imm(4),
             dest: T1,
-        },
-        Inst::Bne {
+        }),
+        Instruction::I(Base::Bne {
             offset: imm(-8),
             src1: A0,
             src2: Reg::ZERO,
-        },
+        }),
         RET,
     ];
     assert_eq!(repeats(&called, &[], &[1, 1, 1], 0), [C; 4]);
     // The same loop with a jump that links nothing: the reads repeat.
     let jumped = [
         STATUS,
-        Inst::Jal {
+        Instruction::I(Base::Jal {
             offset: imm(4),
             dest: Reg::ZERO,
-        },
-        Inst::Bne {
+        }),
+        Instruction::I(Base::Bne {
             offset: imm(-8),
             src1: A0,
             src2: Reg::ZERO,
-        },
+        }),
         RET,
     ];
     assert_eq!(repeats(&jumped, &[], &[1, 1, 1], 0), [C, U, U, U]);
@@ -2205,16 +2397,16 @@ fn a_read_whose_address_moves_is_changed() {
     // 1: lw a1, 0(a1); bne a1, a2, 1b: the destination is the base, so the
     // registers but the destination agree; the address does not.
     let chase = [
-        Inst::Lw {
+        Instruction::I(Base::Lw {
             offset: imm(0),
             dest: A1,
             base: A1,
-        },
-        Inst::Bne {
+        }),
+        Instruction::I(Base::Bne {
             offset: imm(-4),
             src1: A1,
             src2: A2,
-        },
+        }),
         RET,
     ];
     assert_eq!(
@@ -2243,16 +2435,16 @@ fn two_reads_of_one_loop_are_compared_each_with_its_own_last_arrival() {
     // 1: lw a0, 0(a1); lw a2, 4(a1); bne a0, zero, 1b.
     let two = [
         STATUS,
-        Inst::Lw {
+        Instruction::I(Base::Lw {
             offset: imm(4),
             dest: A2,
             base: A1,
-        },
-        Inst::Bne {
+        }),
+        Instruction::I(Base::Bne {
             offset: imm(-8),
             src1: A0,
             src2: Reg::ZERO,
-        },
+        }),
         RET,
     ];
     // Answers in order: status, other, status, other, then 0 for both. The

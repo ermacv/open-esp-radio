@@ -7,7 +7,7 @@
 //! table of RV32I opcodes) and "Memory Ordering Instructions" (`fence`).
 use crate::effects::{Access, AccessKind, Extend, LoadWidth, Memory, Registers, Width};
 use crate::field;
-use crate::fields::{Imm, bits, signed};
+use crate::fields::{Imm, bits, immediate};
 use crate::float::Register;
 use crate::{Reg, register_name};
 use core::fmt;
@@ -70,6 +70,16 @@ impl FenceSet {
             memory_read: set & 0b0010 != 0,
             memory_write: set & 0b0001 != 0,
         }
+    }
+
+    /// The set's four bits, I, O, R, W from the highest: [`Self::of`]'s
+    /// inverse, for the encoder.
+    #[cfg(any(test, feature = "test-support"))]
+    fn bits(self) -> u32 {
+        u32::from(self.device_input) << 3
+            | u32::from(self.device_output) << 2
+            | u32::from(self.memory_read) << 1
+            | u32::from(self.memory_write)
     }
 
     /// Reads and writes memory, whatever its device bits.
@@ -299,41 +309,31 @@ pub enum Base {
     Ebreak,
 }
 
-/// The I-type immediate: bits 31:20, signed.
-const fn imm_i(word: u32) -> Imm {
-    signed::<12>(bits::<20, 12, 0>(word))
+immediate! {
+    /// The I-type immediate: bits 31:20, signed.
+    imm_i, put_i, 12: (20, 12, 0)
 }
 
-/// The S-type immediate: bits 31:25 and 11:7, signed.
-const fn imm_s(word: u32) -> Imm {
-    signed::<12>(bits::<25, 7, 5>(word) | bits::<7, 5, 0>(word))
+immediate! {
+    /// The S-type immediate: bits 31:25 and 11:7, signed.
+    imm_s, put_s, 12: (25, 7, 5), (7, 5, 0)
 }
 
-/// The B-type offset: bits 31, 7, 30:25 and 11:8 as 12, 11, 10:5 and 4:1,
-/// signed.
-const fn imm_b(word: u32) -> Imm {
-    signed::<13>(
-        bits::<31, 1, 12>(word)
-            | bits::<7, 1, 11>(word)
-            | bits::<25, 6, 5>(word)
-            | bits::<8, 4, 1>(word),
-    )
+immediate! {
+    /// The B-type offset: bits 31, 7, 30:25 and 11:8 as 12, 11, 10:5 and
+    /// 4:1, signed.
+    imm_b, put_b, 13: (31, 1, 12), (7, 1, 11), (25, 6, 5), (8, 4, 1)
 }
 
-/// The U-type immediate: bits 31:12 in place.
-const fn imm_u(word: u32) -> Imm {
-    Imm::new_u32(bits::<12, 20, 12>(word))
+immediate! {
+    /// The U-type immediate: bits 31:12 in place.
+    imm_u, put_u, 32: (12, 20, 12)
 }
 
-/// The J-type offset: bits 31, 30:21, 20 and 19:12 as 20, 10:1, 11 and
-/// 19:12, signed.
-const fn imm_j(word: u32) -> Imm {
-    signed::<21>(
-        bits::<31, 1, 20>(word)
-            | bits::<21, 10, 1>(word)
-            | bits::<20, 1, 11>(word)
-            | bits::<12, 8, 12>(word),
-    )
+immediate! {
+    /// The J-type offset: bits 31, 30:21, 20 and 19:12 as 20, 10:1, 11 and
+    /// 19:12, signed.
+    imm_j, put_j, 21: (31, 1, 20), (21, 10, 1), (20, 1, 11), (12, 8, 12)
 }
 
 /// The base instruction a 32-bit `word` encodes, if it is one.
@@ -445,6 +445,86 @@ pub(crate) fn word(word: u32) -> Option<Base> {
         _ => return None,
     };
     Some(form)
+}
+
+/// The encoder of the tests that write programs: the one 32-bit word of
+/// each form, its immediates written by the formats the decoding reads
+/// ([`immediate!`]). It is held by the pinned `llvm-objdump`, not by this
+/// crate's decoding alone (`tests::encoder`).
+#[cfg(any(test, feature = "test-support"))]
+impl Base {
+    pub fn encode(self) -> u32 {
+        use crate::fields::{place, register};
+        let rd = register::<7>;
+        let rs1 = register::<15>;
+        let rs2 = register::<20>;
+        let funct3 = place::<12, 3, 0>;
+        let shift = |op: u32, funct7: u32, shamt: ShiftAmount, dest, src1| {
+            0x13 | funct3(op)
+                | place::<25, 7, 0>(funct7)
+                | rd(dest)
+                | rs1(src1)
+                | place::<20, 5, 0>(shamt.get())
+        };
+        let branch =
+            |op, offset, src1, src2| 0x63 | funct3(op) | rs1(src1) | rs2(src2) | put_b(offset);
+        let load =
+            |op, offset, dest, base| 0x03 | funct3(op) | rd(dest) | rs1(base) | put_i(offset);
+        let store =
+            |op, offset, src, base| 0x23 | funct3(op) | rs2(src) | rs1(base) | put_s(offset);
+        let immediate = |op, imm, dest, src1| 0x13 | funct3(op) | rd(dest) | rs1(src1) | put_i(imm);
+        let register_form = |op, funct7, dest, src1, src2| {
+            0x33 | funct3(op) | place::<25, 7, 0>(funct7) | rd(dest) | rs1(src1) | rs2(src2)
+        };
+        match self {
+            Self::Lui { uimm, dest } => 0x37 | rd(dest) | put_u(uimm),
+            Self::Auipc { uimm, dest } => 0x17 | rd(dest) | put_u(uimm),
+            Self::Jal { offset, dest } => 0x6f | rd(dest) | put_j(offset),
+            Self::Jalr { offset, base, dest } => 0x67 | rd(dest) | rs1(base) | put_i(offset),
+            Self::Beq { offset, src1, src2 } => branch(0, offset, src1, src2),
+            Self::Bne { offset, src1, src2 } => branch(1, offset, src1, src2),
+            Self::Blt { offset, src1, src2 } => branch(4, offset, src1, src2),
+            Self::Bge { offset, src1, src2 } => branch(5, offset, src1, src2),
+            Self::Bltu { offset, src1, src2 } => branch(6, offset, src1, src2),
+            Self::Bgeu { offset, src1, src2 } => branch(7, offset, src1, src2),
+            Self::Lb { offset, dest, base } => load(0, offset, dest, base),
+            Self::Lh { offset, dest, base } => load(1, offset, dest, base),
+            Self::Lw { offset, dest, base } => load(2, offset, dest, base),
+            Self::Lbu { offset, dest, base } => load(4, offset, dest, base),
+            Self::Lhu { offset, dest, base } => load(5, offset, dest, base),
+            Self::Sb { offset, src, base } => store(0, offset, src, base),
+            Self::Sh { offset, src, base } => store(1, offset, src, base),
+            Self::Sw { offset, src, base } => store(2, offset, src, base),
+            Self::Addi { imm, dest, src1 } => immediate(0, imm, dest, src1),
+            Self::Slti { imm, dest, src1 } => immediate(2, imm, dest, src1),
+            Self::Sltiu { imm, dest, src1 } => immediate(3, imm, dest, src1),
+            Self::Xori { imm, dest, src1 } => immediate(4, imm, dest, src1),
+            Self::Ori { imm, dest, src1 } => immediate(6, imm, dest, src1),
+            Self::Andi { imm, dest, src1 } => immediate(7, imm, dest, src1),
+            Self::Slli { shamt, dest, src1 } => shift(1, 0, shamt, dest, src1),
+            Self::Srli { shamt, dest, src1 } => shift(5, 0, shamt, dest, src1),
+            Self::Srai { shamt, dest, src1 } => shift(5, 0x20, shamt, dest, src1),
+            Self::Add { dest, src1, src2 } => register_form(0, 0, dest, src1, src2),
+            Self::Sub { dest, src1, src2 } => register_form(0, 0x20, dest, src1, src2),
+            Self::Sll { dest, src1, src2 } => register_form(1, 0, dest, src1, src2),
+            Self::Slt { dest, src1, src2 } => register_form(2, 0, dest, src1, src2),
+            Self::Sltu { dest, src1, src2 } => register_form(3, 0, dest, src1, src2),
+            Self::Xor { dest, src1, src2 } => register_form(4, 0, dest, src1, src2),
+            Self::Srl { dest, src1, src2 } => register_form(5, 0, dest, src1, src2),
+            Self::Sra { dest, src1, src2 } => register_form(5, 0x20, dest, src1, src2),
+            Self::Or { dest, src1, src2 } => register_form(6, 0, dest, src1, src2),
+            Self::And { dest, src1, src2 } => register_form(7, 0, dest, src1, src2),
+            Self::Fence { fence } => {
+                0x0f | rd(fence.dest)
+                    | rs1(fence.src)
+                    | place::<28, 4, 0>(u32::from(fence.fm))
+                    | place::<24, 4, 0>(fence.pred.bits())
+                    | place::<20, 4, 0>(fence.succ.bits())
+            }
+            Self::Ecall => 0x73,
+            Self::Ebreak => 0x0010_0073,
+        }
+    }
 }
 
 impl fmt::Display for FenceSet {

@@ -43,6 +43,29 @@ pub(crate) fn word(word: u32) -> Option<Multiply> {
     })
 }
 
+/// The encoder of the tests (as [`crate::Base::encode`]'s).
+#[cfg(any(test, feature = "test-support"))]
+impl Multiply {
+    pub fn encode(self) -> u32 {
+        use crate::fields::{place, register};
+        let (op, dest, src1, src2) = match self {
+            Self::Mul { dest, src1, src2 } => (0, dest, src1, src2),
+            Self::Mulh { dest, src1, src2 } => (1, dest, src1, src2),
+            Self::Mulhsu { dest, src1, src2 } => (2, dest, src1, src2),
+            Self::Mulhu { dest, src1, src2 } => (3, dest, src1, src2),
+            Self::Div { dest, src1, src2 } => (4, dest, src1, src2),
+            Self::Divu { dest, src1, src2 } => (5, dest, src1, src2),
+            Self::Rem { dest, src1, src2 } => (6, dest, src1, src2),
+            Self::Remu { dest, src1, src2 } => (7, dest, src1, src2),
+        };
+        0x33 | place::<25, 7, 0>(1)
+            | place::<12, 3, 0>(op)
+            | register::<7>(dest)
+            | register::<15>(src1)
+            | register::<20>(src2)
+    }
+}
+
 impl fmt::Display for Multiply {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let (mnemonic, dest, src1, src2) = match *self {

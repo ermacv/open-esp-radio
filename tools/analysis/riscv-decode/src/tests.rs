@@ -1,5 +1,6 @@
 use super::*;
 
+mod encoder;
 mod golden;
 
 fn decodes(bytes: &[u8], extensions: Extensions) -> bool {

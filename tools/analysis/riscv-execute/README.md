@@ -82,7 +82,7 @@ low bit.
 ## Tests
 
 The unit tests run programs written in their source: four-byte forms encoded
-by rv-asm (a dev-dependency), two-byte forms as the C extension's table gives
+by the decoder's encoder (its `test-support`), two-byte forms as the C extension's table gives
 them, over buses held in memory. They cover each operation at its edges,
 each load's extension, each store's width, each branch both ways, the links
 of `jal`, `jalr` and their compressed forms, the bus's loads, stores and calls,

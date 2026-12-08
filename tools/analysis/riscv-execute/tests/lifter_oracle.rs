@@ -13,27 +13,19 @@
     reason = "test code: a test may panic"
 )]
 
+use oer_tools_analysis_riscv_decode::{Base, Imm, Instruction, Multiply, Reg, ShiftAmount};
 use oer_tools_analysis_riscv_execute::{
     Bus, Called, Contents, End, Loaded, M, Machine, Memory, Registers, Repeat, Runs, Segment,
     Stored, Width,
 };
 use oer_tools_analysis_riscv_lift::RiscvDecoder;
 use oer_tools_analysis_riscv_model::{FunctionSemantics, Operand, SemanticOp};
-use rv_asm::{Imm, Inst, Reg, Xlen};
 
 const CODE: u32 = 0x1000;
 const SENTINEL: u32 = 0xdead_0000;
-const LEFT: Reg = Reg(10);
-const RIGHT: Reg = Reg(11);
-const DEST: Reg = Reg(12);
-
-/// The machine's register for rv-asm's register `register`, which the
-/// programs here are encoded with.
-fn x(register: Reg) -> oer_tools_analysis_riscv_execute::Reg {
-    *oer_tools_analysis_riscv_execute::Reg::every()
-        .get(usize::from(register.0))
-        .unwrap()
-}
+const LEFT: Reg = Reg::constant::<10>();
+const RIGHT: Reg = Reg::constant::<11>();
+const DEST: Reg = Reg::constant::<12>();
 
 /// Register operands at their edges: 0, 1, -1, the minimum, the maximum,
 /// and the shift amounts 31 and 32 (which a register shift takes modulo
@@ -44,18 +36,37 @@ const IMMEDIATES: [i32; 5] = [0, 1, -1, 2047, -2048];
 /// The shift amounts an immediate shift encodes, at their edges.
 const SHAMTS: [i32; 3] = [0, 1, 31];
 
-type RegisterForm = fn(Reg, Reg, Reg) -> Inst;
-type ImmediateForm = fn(Reg, Reg, Imm) -> Inst;
+type RegisterForm = fn(Reg, Reg, Reg) -> Instruction;
+type ImmediateForm = fn(Reg, Reg, Imm) -> Instruction;
 
 macro_rules! register_forms {
-    ($($name:literal => $variant:ident),* $(,)?) => {
-        [$(($name, (|dest, src1, src2| Inst::$variant { dest, src1, src2 }) as RegisterForm)),*]
+    ($($name:literal => $wrap:ident($form:ident::$variant:ident)),* $(,)?) => {
+        [$((
+            $name,
+            (|dest, src1, src2| Instruction::$wrap($form::$variant { dest, src1, src2 }))
+                as RegisterForm,
+        )),*]
     };
 }
 
 macro_rules! immediate_forms {
     ($($name:literal => $variant:ident),* $(,)?) => {
-        [$(($name, (|dest, src1, imm| Inst::$variant { imm, dest, src1 }) as ImmediateForm)),*]
+        [$((
+            $name,
+            (|dest, src1, imm| Instruction::I(Base::$variant { imm, dest, src1 })) as ImmediateForm,
+        )),*]
+    };
+}
+
+macro_rules! shift_forms {
+    ($($name:literal => $variant:ident),* $(,)?) => {
+        [$((
+            $name,
+            (|dest, src1, imm: Imm| {
+                let shamt = ShiftAmount::new(imm.as_u32()).unwrap();
+                Instruction::I(Base::$variant { shamt, dest, src1 })
+            }) as ImmediateForm,
+        )),*]
     };
 }
 
@@ -75,8 +86,8 @@ impl Bus for NoBus {
 }
 
 /// What the lifter says `inst` writes to `DEST` from `left` and `right`.
-fn lifted(name: &str, inst: Inst, left: u32, right: u32) -> u32 {
-    let bytes = inst.encode_normal(Xlen::Rv32).to_le_bytes();
+fn lifted(name: &str, inst: Instruction, left: u32, right: u32) -> u32 {
+    let bytes = inst.encode().unwrap().to_le_bytes();
     let SemanticOp::Integer {
         op,
         dest,
@@ -86,10 +97,10 @@ fn lifted(name: &str, inst: Inst, left: u32, right: u32) -> u32 {
     else {
         panic!("{name}: lifts to {:?}", RiscvDecoder.lift(&bytes));
     };
-    assert_eq!(dest, DEST.0, "{name}");
+    assert_eq!(dest, DEST.number(), "{name}");
     let value = |operand| match operand {
-        Operand::Register(register) if register == LEFT.0 => left,
-        Operand::Register(register) if register == RIGHT.0 => right,
+        Operand::Register(register) if register == LEFT.number() => left,
+        Operand::Register(register) if register == RIGHT.number() => right,
         Operand::Immediate(value) => value,
         Operand::Register(register) => panic!("{name}: reads x{register}"),
     };
@@ -97,22 +108,22 @@ fn lifted(name: &str, inst: Inst, left: u32, right: u32) -> u32 {
 }
 
 /// What the evaluator writes to `DEST` running `inst` and a return.
-fn executed(name: &str, inst: Inst, left: u32, right: u32) -> u32 {
-    let ret = Inst::Jalr {
+fn executed(name: &str, inst: Instruction, left: u32, right: u32) -> u32 {
+    let ret = Instruction::I(Base::Jalr {
         offset: Imm::new_i32(0),
         base: Reg::RA,
         dest: Reg::ZERO,
-    };
+    });
     let code = [inst, ret]
         .iter()
-        .flat_map(|inst| inst.encode_normal(Xlen::Rv32).to_le_bytes())
+        .flat_map(|inst| inst.encode().unwrap().to_le_bytes())
         .collect();
     let memory = Memory::new(vec![Segment::new(CODE, Contents::Code(code))]).unwrap();
     let mut machine = Machine::new(memory, CODE, SENTINEL, Runs::base().with(M)).unwrap();
-    machine.registers_mut().set(x(LEFT), left);
-    machine.registers_mut().set(x(RIGHT), right);
+    machine.registers_mut().set(LEFT, left);
+    machine.registers_mut().set(RIGHT, right);
     match machine.run(&mut NoBus, 2) {
-        End::Returned { registers, .. } => registers.get(x(DEST)).unwrap(),
+        End::Returned { registers, .. } => registers.get(DEST).unwrap(),
         End::Stopped { pc, stop, .. } => panic!("{name}: stopped at {pc:#x}: {stop:?}"),
     }
 }
@@ -120,7 +131,7 @@ fn executed(name: &str, inst: Inst, left: u32, right: u32) -> u32 {
 /// Every difference of the two arithmetics over the forms and operands.
 fn differences() -> Vec<String> {
     let mut differences = Vec::new();
-    let mut compare = |name: &str, inst: Inst, left: u32, right: u32| {
+    let mut compare = |name: &str, inst: Instruction, left: u32, right: u32| {
         let (lifted, executed) = (
             lifted(name, inst, left, right),
             executed(name, inst, left, right),
@@ -132,10 +143,13 @@ fn differences() -> Vec<String> {
         }
     };
     let registers = register_forms![
-        "add" => Add, "sub" => Sub, "sll" => Sll, "slt" => Slt, "sltu" => Sltu,
-        "xor" => Xor, "srl" => Srl, "sra" => Sra, "or" => Or, "and" => And,
-        "mul" => Mul, "mulh" => Mulh, "mulhsu" => Mulhsu, "mulhu" => Mulhu,
-        "div" => Div, "divu" => Divu, "rem" => Rem, "remu" => Remu,
+        "add" => I(Base::Add), "sub" => I(Base::Sub), "sll" => I(Base::Sll),
+        "slt" => I(Base::Slt), "sltu" => I(Base::Sltu), "xor" => I(Base::Xor),
+        "srl" => I(Base::Srl), "sra" => I(Base::Sra), "or" => I(Base::Or),
+        "and" => I(Base::And), "mul" => M(Multiply::Mul), "mulh" => M(Multiply::Mulh),
+        "mulhsu" => M(Multiply::Mulhsu), "mulhu" => M(Multiply::Mulhu),
+        "div" => M(Multiply::Div), "divu" => M(Multiply::Divu), "rem" => M(Multiply::Rem),
+        "remu" => M(Multiply::Remu),
     ];
     for (name, form) in registers {
         for left in WORDS {
@@ -148,7 +162,7 @@ fn differences() -> Vec<String> {
         "addi" => Addi, "slti" => Slti, "sltiu" => Sltiu,
         "xori" => Xori, "ori" => Ori, "andi" => Andi,
     ];
-    let shifts = immediate_forms!["slli" => Slli, "srli" => Srli, "srai" => Srai];
+    let shifts = shift_forms!["slli" => Slli, "srli" => Srli, "srai" => Srai];
     for (forms, values) in [
         (&immediates[..], &IMMEDIATES[..]),
         (&shifts[..], &SHAMTS[..]),

@@ -109,6 +109,56 @@ pub(crate) fn word(word: u32) -> Option<Atomic> {
     })
 }
 
+/// The encoder of the tests (as [`crate::Base::encode`]'s).
+#[cfg(any(test, feature = "test-support"))]
+impl Atomic {
+    pub fn encode(self) -> u32 {
+        use crate::fields::{place, register};
+        let (order, funct5, dest, addr, src) = match self {
+            Self::LrW { order, dest, addr } => (order, 0b00010, dest, addr, Reg::ZERO),
+            Self::ScW {
+                order,
+                dest,
+                addr,
+                src,
+            } => (order, 0b00011, dest, addr, src),
+            Self::AmoW {
+                order,
+                op,
+                dest,
+                addr,
+                src,
+            } => {
+                let funct5 = match op {
+                    AmoOp::Add => 0b00000,
+                    AmoOp::Swap => 0b00001,
+                    AmoOp::Xor => 0b00100,
+                    AmoOp::Or => 0b01000,
+                    AmoOp::And => 0b01100,
+                    AmoOp::Min => 0b10000,
+                    AmoOp::Max => 0b10100,
+                    AmoOp::Minu => 0b11000,
+                    AmoOp::Maxu => 0b11100,
+                };
+                (order, funct5, dest, addr, src)
+            }
+        };
+        let (aq, rl) = match order {
+            AmoOrdering::Relaxed => (0, 0),
+            AmoOrdering::Acquire => (1, 0),
+            AmoOrdering::Release => (0, 1),
+            AmoOrdering::SeqCst => (1, 1),
+        };
+        0x2f | place::<12, 3, 0>(0b010)
+            | place::<27, 5, 0>(funct5)
+            | place::<26, 1, 0>(aq)
+            | place::<25, 1, 0>(rl)
+            | register::<7>(dest)
+            | register::<15>(addr)
+            | register::<20>(src)
+    }
+}
+
 impl fmt::Display for AmoOrdering {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {

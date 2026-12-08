@@ -1,15 +1,16 @@
 //! RV32 instruction decoding: instruction bytes to a typed instruction and its
 //! length, with its assembler text.
 //!
-//! The pinned rv-asm 0.2.1 decodes the RV32I base with M, A and C, and this
-//! crate decodes the forms it lacks: the Zba, Zbb and Zbs integer forms, the
-//! Zcb loads, stores and arithmetic, the Zcmp push, pop and register moves,
-//! the Zicsr CSR accesses, Zifencei's `fence.i` and the single-precision F
-//! extension with its compressed loads and stores.
+//! It decodes, an extension a module, the RV32I base with M, A and C, the
+//! Zba, Zbb and Zbs integer forms, the Zcb loads, stores and arithmetic, the
+//! Zcmp push, pop and register moves, the Zicsr CSR accesses, Zifencei's
+//! `fence.i`, the returns from a trap and the single-precision F extension
+//! with its compressed loads and stores; Zcmt's table jumps are recognised.
 //! The caller selects the instruction set with [`Extensions`]; what does
 //! not decode is an [`Undecoded`] that says why, with the length wherever
-//! the encoding gives one. Neither this crate nor rv-asm has I/O, ELF
-//! knowledge or a `std` dependency.
+//! the encoding gives one. It has no I/O, no ELF knowledge and no `std`
+//! dependency. Under `test-support` it encodes the base, M and A forms, for
+//! tests that write programs.
 //!
 //! Encodings: the unprivileged ISA, <https://docs.riscv.org/reference/isa/unpriv/>.
 #![cfg_attr(
@@ -219,6 +220,28 @@ impl Instruction {
             | Self::Zbs(_)
             | Self::Zifencei
             | Self::TrapReturn(_) => Memory::None,
+        }
+    }
+}
+
+/// The encoder of the tests that write programs (`test-support`): the
+/// word of a base, M or A form; none for the forms it does not encode.
+#[cfg(any(test, feature = "test-support"))]
+impl Instruction {
+    pub fn encode(self) -> Option<u32> {
+        match self {
+            Self::I(base) => Some(base.encode()),
+            Self::M(multiply) => Some(multiply.encode()),
+            Self::A(atomic) => Some(atomic.encode()),
+            Self::Unimp
+            | Self::F(_)
+            | Self::Zicsr(_)
+            | Self::Zba(_)
+            | Self::Zbb(_)
+            | Self::Zbs(_)
+            | Self::Zcmp(_)
+            | Self::Zifencei
+            | Self::TrapReturn(_) => None,
         }
     }
 }
