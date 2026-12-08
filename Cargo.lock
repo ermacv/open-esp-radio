@@ -2236,6 +2236,7 @@ name = "oer-protocols-ieee80211-core-datapath"
 version = "0.1.0"
 dependencies = [
  "heapless",
+ "oer-portable-bounded",
  "oer-portable-events",
  "oer-portable-time",
  "oer-protocols-ieee802-wire",

@@ -8,6 +8,7 @@ repository.workspace = true
 description = "Executor- and chip-independent IEEE 802.11 data plane: the link's numbering, the transmit queues and the data arenas"
 
 [dependencies]
+oer-portable-bounded = { path = "../../../../portable/bounded" }
 oer-portable-events = { path = "../../../../portable/events" }
 oer-portable-time = { path = "../../../../portable/time" }
 oer-protocols-ieee80211-contracts-port = { path = "../../contracts/port" }
