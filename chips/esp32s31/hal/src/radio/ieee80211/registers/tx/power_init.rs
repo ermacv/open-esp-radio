@@ -108,14 +108,14 @@ impl MacTxPowerTable {
     /// The primary byte of the entry rate `RATE` looks up. The entry is
     /// found at compile time, where the rate is written: a rate whose entry
     /// the table does not hold does not build.
-    const fn primary<const RATE: u8>(&self) -> u8 {
+    fn primary<const RATE: u8>(&self) -> u8 {
         let entry = const {
             match table_entry(RATE) {
                 Ok(entry) => entry,
                 Err(_) => panic!("the rate looks up an entry of the table"),
             }
         };
-        self.entries[entry.get()].primary as u8
+        entry.read(&self.entries).primary as u8
     }
 }
 

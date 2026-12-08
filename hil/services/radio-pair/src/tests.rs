@@ -172,9 +172,7 @@ fn the_largest_answer_of_each_endpoint_fits_one_frame() {
         no_place: u32::MAX,
         down_full: u32::MAX,
         blocked: u32::MAX,
-        anomaly: Some(AnomalySeen::Length {
-            word: Some(u32::MAX),
-        }),
+        anomaly: Some(AnomalySeen::Length { word: u32::MAX }),
     };
     let record = PhyRecord {
         count: u16::MAX,

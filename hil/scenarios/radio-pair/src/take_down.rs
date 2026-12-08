@@ -533,7 +533,7 @@ mod tests {
             polls,
             finished,
             keeper: service::KeeperRecord {
-                anomaly: Some(service::AnomalySeen::Length { word: Some(1) }),
+                anomaly: Some(service::AnomalySeen::Length { word: 1 }),
                 ..service::KeeperRecord::default()
             },
         };

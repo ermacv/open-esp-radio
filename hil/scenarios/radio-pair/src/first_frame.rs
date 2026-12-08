@@ -426,7 +426,7 @@ mod tests {
             "a seat not armed again"
         );
         let anomalous = service::KeeperRecord {
-            anomaly: Some(service::AnomalySeen::Length { word: Some(1) }),
+            anomaly: Some(service::AnomalySeen::Length { word: 1 }),
             ..sent(0, 1)
         };
         assert!(

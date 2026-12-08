@@ -26,7 +26,7 @@ use super::{
 };
 
 /// The walker's anomaly as the ring's order reports it.
-type RingAnomaly = Anomaly<Option<crate::layouts::WifiRxDmaDescriptorControl>>;
+type RingAnomaly = Anomaly<crate::layouts::WifiRxDmaDescriptorControl>;
 
 /// One service with the old view's shape: `f` walks, then the walk ends.
 fn serve<B, K, R>(
@@ -760,7 +760,7 @@ fn a_length_past_the_buffer_or_below_the_floor_stops_the_view_as_an_anomaly() {
         let clock = VirtualCounter::new(0, 0);
         let served = lend_first(&mut bench, &clock);
         assert!(
-            matches!(served, Err((RingAnomaly::Length { word: Some(seen) }, None)) if seen == word),
+            matches!(served, Err((RingAnomaly::Length { word: seen }, None)) if seen == word),
             "{case}: the anomaly, no unit"
         );
         assert_eq!(bench.ring.walker.rings, 0, "{case}: nothing re-armed");
@@ -928,7 +928,7 @@ fn a_chain_shows_its_continuations_words_as_the_walker_left_them() {
     let clock = VirtualCounter::new(0, 0);
     let seen = serve(&mut bench.ring, &clock, |view| match view.next_unit() {
         Some(Offered::Chain(chain)) => {
-            let words: Vec<_> = chain.continuations().flatten().collect();
+            let words: Vec<_> = chain.continuations().collect();
             let count = chain.count();
             let Ok(fit) = chain.fit::<PLACE>() else {
                 panic!("a chain fits the place");

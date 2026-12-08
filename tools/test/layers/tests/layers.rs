@@ -5449,13 +5449,13 @@ const PHY_DRIVER: &str = "the PHY under one owner: to the PHY driver, with the P
 /// production file has an entry of its own, so no new file joins there.
 const HAL_DECISIONS: &[(&str, usize, &str)] = &[
     ("radio/ieee80211/dma/descriptor.rs", 382, WIFI_DMA),
-    ("radio/ieee80211/dma/receive.rs", 842, RX_RING_ATOMS),
+    ("radio/ieee80211/dma/receive.rs", 831, RX_RING_ATOMS),
     ("radio/ieee80211/dma/space.rs", 86, WIFI_DMA),
     ("radio/ieee80211/dma/tx_storage.rs", 541, WIFI_DMA),
     ("radio/phy/i2c.rs", 537, PHY_DRIVER),
     ("radio/phy/i2c/commands.rs", 528, PHY_DRIVER),
     ("radio/phy/restore.rs", 252, PHY_DRIVER),
-    ("radio/phy/temperature.rs", 159, PHY_DRIVER),
+    ("radio/phy/temperature.rs", 156, PHY_DRIVER),
     ("radio/phy/temperature/", 79, PHY_DRIVER),
 ];
 
@@ -10215,12 +10215,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "clippy::let_underscore_must_use",
         1,
         BY_UNOWNED_ROWS,
-    ),
-    (
-        "portable/hand-over/src/queue.rs",
-        "clippy::indexing_slicing",
-        1,
-        "internal invariant: a cursor reduced modulo DEPTH is below DEPTH",
     ),
     (
         "portable/hand-over/src/queue.rs",

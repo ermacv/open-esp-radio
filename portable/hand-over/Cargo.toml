@@ -9,6 +9,7 @@ description = "The hand-over between two contexts: a place in a static split onc
 readme = "README.md"
 
 [dependencies]
+oer-portable-bounded = { path = "../bounded" }
 
 [lints]
 workspace = true

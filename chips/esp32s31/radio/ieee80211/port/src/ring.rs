@@ -65,7 +65,7 @@ where
     type Enabled = WalkerEnabled;
     type Edge = WalkerEdge;
     type Buffer = Handle<B>;
-    type Control = Option<WifiRxDmaDescriptorControl>;
+    type Control = WifiRxDmaDescriptorControl;
 
     fn stop(&mut self, enabled: WalkerEnabled) -> WalkerEdge {
         self.ring.stop_walker(enabled)
@@ -84,7 +84,7 @@ where
     >(
         &mut self,
         ends: &mut Ends<'static, 'static, Handle<B>, L, LONGEST, DOWN, SPARES, PLACES>,
-    ) -> Service<Option<WifiRxDmaDescriptorControl>> {
+    ) -> Service<WifiRxDmaDescriptorControl> {
         let cycles = self.cycles;
         let mut service = self.ring.service(&cycles);
         let mut walk = service.walk();

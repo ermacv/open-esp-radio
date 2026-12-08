@@ -26,10 +26,11 @@
 //! What it does not model: timing, BASE on a running walker, the MAC's own
 //! drops, a frame under the No Ack policy.
 
+use oer_portable_bounded::Index;
 use std::vec::Vec;
 
 use crate::{
-    Completed, Exchangeable, Geometry, Index, LeftRaw, Port, Raw, RawNext, Rearmable, Rung, Word,
+    Completed, Exchangeable, Geometry, LeftRaw, Port, Raw, RawNext, Rearmable, Rung, Word,
 };
 
 /// A buffer's identity: the frame it last held, if any.
@@ -244,14 +245,14 @@ impl<const N: usize> Port<N> for Model<N> {
     }
 
     fn word(&self, at: Index<N>) -> Word {
-        match self.descriptors[at.get()].done {
+        match at.read(&self.descriptors).done {
             Some(length) => Word::Done { length },
             None => Word::Armed,
         }
     }
 
     fn control(&self, at: Index<N>) -> Self::Control {
-        let descriptor = &self.descriptors[at.get()];
+        let descriptor = at.entry(&self.descriptors);
         (descriptor.armed, descriptor.done)
     }
 
@@ -274,7 +275,7 @@ impl<const N: usize> Port<N> for Model<N> {
     }
 
     fn rebind(&mut self, unit: Exchangeable<N, usize>, spare: Buffer) -> Buffer {
-        let descriptor = &mut self.descriptors[unit.unit().first().get()];
+        let descriptor = unit.unit().first().slot(&mut self.descriptors);
         assert!(descriptor.done.is_some(), "a rebind of a completed unit");
         let out = descriptor.buffer;
         descriptor.buffer = Buffer {
@@ -289,7 +290,9 @@ impl<const N: usize> Port<N> for Model<N> {
 
     fn copy_chain(&self, unit: &Completed<N>, last: usize, into: &mut [u8]) -> usize {
         let bytes = self.chain_len(unit.count(), last);
-        let serial = self.descriptors[unit.first().get()]
+        let serial = unit
+            .first()
+            .read(&self.descriptors)
             .buffer
             .frame
             .map_or(0, |frame| frame.serial);
@@ -300,20 +303,20 @@ impl<const N: usize> Port<N> for Model<N> {
     fn rearm(&mut self, unit: Rearmable<N>) {
         let unit = unit.unit();
         for offset in 0..unit.count() {
-            let descriptor = &mut self.descriptors[unit.first().advance(offset).get()];
+            let descriptor = unit.first().advance(offset).slot(&mut self.descriptors);
             assert!(!descriptor.armed, "a re-arm of a completed unit");
             descriptor.armed = true;
             descriptor.done = None;
             descriptor.buffer.frame = None;
         }
-        self.descriptors[unit.last().get()].link = None;
+        unit.last().slot(&mut self.descriptors).link = None;
         if unit.count() > 1 {
-            self.descriptors[unit.last().previous().get()].link = None;
+            unit.last().retreat().slot(&mut self.descriptors).link = None;
         }
     }
 
     fn link(&mut self, tail: Index<N>, first: Index<N>) {
-        self.descriptors[tail.get()].link = Some(first.get());
+        tail.slot(&mut self.descriptors).link = Some(first.get());
     }
 
     fn ring(&mut self) -> Rung {

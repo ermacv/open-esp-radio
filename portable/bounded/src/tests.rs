@@ -132,3 +132,21 @@ fn the_walk_ends_at_both_ends_of_the_bound() {
     assert_eq!(Index::<32>::constant::<31>().coarse::<8>().get(), 7);
     assert_eq!(Index::<32>::constant::<4>().coarse::<16>().get(), 2);
 }
+
+// Moved from `chips/family/drivers/receive-list`'s own index (tasks/635).
+
+#[test]
+fn positions_wrap_and_keep_their_distance() {
+    assert!(Index::<16>::new(16).is_err());
+    for start in 0..16 {
+        let index = Index::<16>::new(start).expect("below the bound");
+        assert_eq!(index.retreat().advance(1), index);
+        for distance in 0..=40 {
+            let end = index.advance(distance);
+            assert_eq!(end.get(), (start + distance) % 16);
+            assert_eq!(index.distance_to(end), distance % 16);
+        }
+    }
+    let last = Index::<{ usize::MAX }>::new(usize::MAX - 1).expect("below the bound");
+    assert_eq!(last.advance(2).get(), 1);
+}
