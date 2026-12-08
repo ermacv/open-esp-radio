@@ -15,10 +15,22 @@ struct LastRxBufferEntry {
 /// Which store `ENTRY_PARAMETER_B%s` of one entry takes.
 #[derive(Clone, Copy)]
 enum EntryParameterB {
-    /// The vendor's whole-word image (entries zero to four).
-    WholeWord,
+    /// The vendor's whole-word image (entries zero to four), the PAC's
+    /// step of that entry.
+    WholeWord(WholeWordStep),
     /// The described twelve-bit field, stored from zero.
     Field(oer_chips_esp32s31_pac::Bits<12>),
+}
+
+/// The PAC's whole-word `ENTRY_PARAMETER_B` step, one an entry that stores
+/// one.
+#[derive(Clone, Copy)]
+enum WholeWordStep {
+    B0,
+    B1,
+    B2,
+    B3,
+    B4,
 }
 
 /// The six entries `mac_last_rxbuf_init` stores, in order.
@@ -31,27 +43,27 @@ const LAST_RX_BUFFER_ENTRIES: [LastRxBufferEntry; 6] = [
     LastRxBufferEntry {
         control: 0x0002_3006,
         parameter_a: 0x0000_0608,
-        parameter_b: EntryParameterB::WholeWord,
+        parameter_b: EntryParameterB::WholeWord(WholeWordStep::B0),
     },
     LastRxBufferEntry {
         control: 0x0002_3006,
         parameter_a: 0x0000_0808,
-        parameter_b: EntryParameterB::WholeWord,
+        parameter_b: EntryParameterB::WholeWord(WholeWordStep::B1),
     },
     LastRxBufferEntry {
         control: 0x0002_3006,
         parameter_a: 0x0000_8e88,
-        parameter_b: EntryParameterB::WholeWord,
+        parameter_b: EntryParameterB::WholeWord(WholeWordStep::B2),
     },
     LastRxBufferEntry {
         control: 0x0002_301c,
         parameter_a: 0x4400_4300,
-        parameter_b: EntryParameterB::WholeWord,
+        parameter_b: EntryParameterB::WholeWord(WholeWordStep::B3),
     },
     LastRxBufferEntry {
         control: 0x0002_301c,
         parameter_a: 0x4300_4400,
-        parameter_b: EntryParameterB::WholeWord,
+        parameter_b: EntryParameterB::WholeWord(WholeWordStep::B4),
     },
     LastRxBufferEntry {
         control: 0x0002_3011,
@@ -60,15 +72,14 @@ const LAST_RX_BUFFER_ENTRIES: [LastRxBufferEntry; 6] = [
     },
 ];
 
-/// The PAC's whole-word `ENTRY_PARAMETER_B` step of entry `position`.
-fn whole_word_step<P: Placement>(table: &mut WifiMacLastRxBuffer<P>, position: usize) {
-    match position {
-        0 => table.initialize_mac_last_rx_buffer_entries_entry_parameter_b0(),
-        1 => table.initialize_mac_last_rx_buffer_entries_entry_parameter_b1(),
-        2 => table.initialize_mac_last_rx_buffer_entries_entry_parameter_b2(),
-        3 => table.initialize_mac_last_rx_buffer_entries_entry_parameter_b3(),
-        4 => table.initialize_mac_last_rx_buffer_entries_entry_parameter_b4(),
-        _ => unreachable!("only entries zero to four store a whole-word image"),
+/// The PAC's whole-word `ENTRY_PARAMETER_B` step `step`.
+fn whole_word_step<P: Placement>(table: &mut WifiMacLastRxBuffer<P>, step: WholeWordStep) {
+    match step {
+        WholeWordStep::B0 => table.initialize_mac_last_rx_buffer_entries_entry_parameter_b0(),
+        WholeWordStep::B1 => table.initialize_mac_last_rx_buffer_entries_entry_parameter_b1(),
+        WholeWordStep::B2 => table.initialize_mac_last_rx_buffer_entries_entry_parameter_b2(),
+        WholeWordStep::B3 => table.initialize_mac_last_rx_buffer_entries_entry_parameter_b3(),
+        WholeWordStep::B4 => table.initialize_mac_last_rx_buffer_entries_entry_parameter_b4(),
     }
 }
 
@@ -88,7 +99,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
                 w.set_bits_0_31_opaque(entry.parameter_a);
             });
             match entry.parameter_b {
-                EntryParameterB::WholeWord => whole_word_step(table, position),
+                EntryParameterB::WholeWord(step) => whole_word_step(table, step),
                 EntryParameterB::Field(value) => table.write_entry_parameter_b(index, |w| {
                     w.set_bits_0_11_opaque(value);
                 }),

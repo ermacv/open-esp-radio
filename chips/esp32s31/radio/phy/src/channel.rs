@@ -74,10 +74,9 @@ const fn write_packed_byte(words: &mut [u32; 8], index: usize, value: u8) {
     words[word] = (words[word] & !(0xff_u32 << shift)) | ((value as u32) << shift);
 }
 
-const fn write_packed_halfword<const N: usize>(words: &mut [u32; N], index: usize, value: u16) {
-    let word = index >> 1;
-    let shift = (index & 1) << 4;
-    words[word] = (words[word] & !(0xffff_u32 << shift)) | ((value as u32) << shift);
+/// Two halfwords packed into one word, the first in the low half.
+const fn packed_halfwords(first: u16, second: u16) -> u32 {
+    (first as u32) | ((second as u32) << 16)
 }
 
 /// Current S31 Wi-Fi coefficient profile and pure translation of rev0 ROM
@@ -98,13 +97,17 @@ pub const fn calculate_wifi_tx_gain(request: PhyWifiTxGainRequest) -> PhyWifiTxG
         output_72: [0; 16],
         config: 0,
     };
-    let mut output_index = 0;
-    while output_index != 32 {
-        let value = next_wifi_tx_gain(&mut generator);
-        write_packed_byte(&mut image.output_32, output_index, value.gain_32);
-        write_packed_halfword(&mut image.output_64, output_index, value.gain_64);
-        write_packed_halfword(&mut image.output_72, output_index, value.gain_72);
-        output_index += 1;
+    // Two generated values a halfword word: the loop's bound is the words'
+    // array, so every index the loop makes is one of its words.
+    let mut word = 0;
+    while word < image.output_64.len() {
+        let first = next_wifi_tx_gain(&mut generator);
+        let second = next_wifi_tx_gain(&mut generator);
+        write_packed_byte(&mut image.output_32, 2 * word, first.gain_32);
+        write_packed_byte(&mut image.output_32, 2 * word + 1, second.gain_32);
+        image.output_64[word] = packed_halfwords(first.gain_64, second.gain_64);
+        image.output_72[word] = packed_halfwords(first.gain_72, second.gain_72);
+        word += 1;
     }
     image
 }

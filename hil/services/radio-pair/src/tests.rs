@@ -273,13 +273,11 @@ fn the_largest_answer_of_each_endpoint_fits_one_frame() {
         bound_millis: u32::MAX,
         queue: QueueState {
             ownership: QueueOwnership::Published,
-            raised: [
-                QueueEvent::Completion,
-                QueueEvent::Timeout,
-                QueueEvent::Collision,
-            ]
-            .into_iter()
-            .collect(),
+            raised: QueueRaised {
+                completion: QueueEvent::Raised,
+                timeout: QueueEvent::Raised,
+                collision: QueueEvent::Raised,
+            },
             active_state: u8::MAX,
             hang,
         },

@@ -787,19 +787,26 @@ pub struct RoundFailure {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct QueueState {
     pub ownership: QueueOwnership,
-    /// The queue's raised result events.
-    pub raised: heapless::Vec<QueueEvent, 3>,
+    /// The queue's result events, each raised or not.
+    pub raised: QueueRaised,
     /// The MAC's shared activity code.
     pub active_state: u8,
     pub hang: HangCounters,
 }
 
-/// A transmit queue's result event.
+/// A transmit queue's three result events, each its own state.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct QueueRaised {
+    pub completion: QueueEvent,
+    pub timeout: QueueEvent,
+    pub collision: QueueEvent,
+}
+
+/// One result event of a transmit queue.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub enum QueueEvent {
-    Completion,
-    Timeout,
-    Collision,
+    Clear,
+    Raised,
 }
 
 /// The queue's `ENABLE` and `VALID` bits: who holds it.

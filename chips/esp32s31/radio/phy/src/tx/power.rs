@@ -114,27 +114,148 @@ impl PhyTxTargetPowerProfile {
     /// reserved by the current MAC tables. They fail closed to zero instead of
     /// indexing outside owned state as the ROM routine can.
     pub fn pair(&self, rate: u8) -> PhyTxTargetPowerPair {
-        let Some(index) = rate_to_target_index(rate) else {
+        let Some(slots) = RATE_TARGETS.get(usize::from(rate)).copied().flatten() else {
             return PhyTxTargetPowerPair::ZERO;
         };
-
         // The calibrated maximum, lowered by the regulatory ceiling
         // (`with_maximum_quarter_dbm`), bounds every signed target.
-        let target = |target_index: usize| self.target[target_index].min(self.maximum);
-        let primary = target(index);
-        let alternate = if (6..=9).contains(&index) {
-            target(index + 8)
-        } else {
-            primary
-        };
+        let target = |slot: TargetSlot| self.at(slot).min(self.maximum);
         PhyTxTargetPowerPair {
-            primary: primary >> 2,
-            alternate: alternate >> 2,
+            primary: target(slots.primary) >> 2,
+            alternate: target(slots.alternate) >> 2,
+        }
+    }
+
+    /// The target of `slot`: each slot names one element of the array.
+    const fn at(&self, slot: TargetSlot) -> i8 {
+        let [
+            t0,
+            t1,
+            t2,
+            t3,
+            t4,
+            t5,
+            t6,
+            t7,
+            t8,
+            t9,
+            t10,
+            t11,
+            t12,
+            t13,
+            t14,
+            t15,
+            t16,
+            t17,
+        ] = self.target;
+        match slot {
+            TargetSlot::T0 => t0,
+            TargetSlot::T1 => t1,
+            TargetSlot::T2 => t2,
+            TargetSlot::T3 => t3,
+            TargetSlot::T4 => t4,
+            TargetSlot::T5 => t5,
+            TargetSlot::T6 => t6,
+            TargetSlot::T7 => t7,
+            TargetSlot::T8 => t8,
+            TargetSlot::T9 => t9,
+            TargetSlot::T10 => t10,
+            TargetSlot::T11 => t11,
+            TargetSlot::T12 => t12,
+            TargetSlot::T13 => t13,
+            TargetSlot::T14 => t14,
+            TargetSlot::T15 => t15,
+            TargetSlot::T16 => t16,
+            TargetSlot::T17 => t17,
         }
     }
 }
 
-/// Exact valid-index portion of ROM `phy_rate_to_index` at 0x2f82_491e.
+/// One of the [`PHY_TX_TARGET_POWER_COUNT`] per-rate targets.
+#[derive(Clone, Copy)]
+enum TargetSlot {
+    T0,
+    T1,
+    T2,
+    T3,
+    T4,
+    T5,
+    T6,
+    T7,
+    T8,
+    T9,
+    T10,
+    T11,
+    T12,
+    T13,
+    T14,
+    T15,
+    T16,
+    T17,
+}
+
+impl TargetSlot {
+    /// The slot of array index `index`; a compile-time panic past the last.
+    const fn of(index: usize) -> Self {
+        const SLOTS: [TargetSlot; PHY_TX_TARGET_POWER_COUNT] = [
+            TargetSlot::T0,
+            TargetSlot::T1,
+            TargetSlot::T2,
+            TargetSlot::T3,
+            TargetSlot::T4,
+            TargetSlot::T5,
+            TargetSlot::T6,
+            TargetSlot::T7,
+            TargetSlot::T8,
+            TargetSlot::T9,
+            TargetSlot::T10,
+            TargetSlot::T11,
+            TargetSlot::T12,
+            TargetSlot::T13,
+            TargetSlot::T14,
+            TargetSlot::T15,
+            TargetSlot::T16,
+            TargetSlot::T17,
+        ];
+        if index >= SLOTS.len() {
+            panic!("a rate maps past the recovered targets");
+        }
+        SLOTS[index]
+    }
+}
+
+/// A rate's two target slots: the primary and its alternate.
+#[derive(Clone, Copy)]
+struct TargetSlots {
+    primary: TargetSlot,
+    alternate: TargetSlot,
+}
+
+/// Every MAC rate code up to the last mapped one (42), each with its slots
+/// or `None` for the reserved codes; built in a const item, so a mapping
+/// past the targets fails the build.
+const RATE_TARGETS: [Option<TargetSlots>; 43] = {
+    let mut table = [None; 43];
+    let mut rate = 0;
+    while rate < table.len() {
+        if let Some(index) = rate_to_target_index(rate as u8) {
+            // The alternate of indices 6..=9 is the target eight further
+            // on, as the profile's `pair` read it before this table.
+            let alternate = if index >= 6 && index <= 9 {
+                index + 8
+            } else {
+                index
+            };
+            table[rate] = Some(TargetSlots {
+                primary: TargetSlot::of(index),
+                alternate: TargetSlot::of(alternate),
+            });
+        }
+        rate += 1;
+    }
+    table
+};
+
 const fn rate_to_target_index(rate: u8) -> Option<usize> {
     let index = match rate {
         0..=7 => ((rate >> 1) & 1) as usize,
