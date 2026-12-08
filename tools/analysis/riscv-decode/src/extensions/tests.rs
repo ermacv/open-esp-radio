@@ -1,5 +1,4 @@
-use super::*;
-use crate::{Extensions, Instruction, Multiply, decode};
+use crate::*;
 
 fn instruction(bytes: &[u8]) -> Instruction {
     match decode(bytes, Extensions::ALL) {

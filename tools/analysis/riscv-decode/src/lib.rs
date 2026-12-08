@@ -57,8 +57,18 @@ mod effects;
 mod extensions;
 mod fields;
 mod float;
+mod integer;
 mod multiply;
 mod reg;
+mod trap_return;
+mod zba;
+mod zbb;
+mod zbs;
+mod zcb;
+mod zcmp;
+mod zcmt;
+mod zicsr;
+mod zifencei;
 
 pub use atomic::{AmoOp, AmoOrdering, Atomic};
 pub use base::{Base, Fence, FenceSet, ShiftAmount};
@@ -66,14 +76,19 @@ pub use declared::{Declared, DeclaredError, FileSet, NotDecoded};
 pub use effects::{
     Access, AccessKind, Direction, Extend, LoadWidth, Memory, Registers, StackAccess, Width,
 };
-pub use extensions::{
-    AddressOp, BasicOp, Csr, CsrOp, Integer, RegisterList, SingleBitOp, Stack, TableJump,
-    list_registers, register_name,
-};
 pub use fields::Imm;
 pub use float::{Float, Register, Rounding};
+pub use integer::Integer;
 pub use multiply::Multiply;
+pub use reg::register_name;
 pub use reg::{FReg, Reg};
+pub use trap_return::TrapReturn;
+pub use zba::AddressOp;
+pub use zbb::BasicOp;
+pub use zbs::SingleBitOp;
+pub use zcmp::{RegisterList, Stack, list_registers};
+pub use zcmt::TableJump;
+pub use zicsr::{Csr, CsrOp};
 
 /// A set of instruction-set extensions beside the RV32I base.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -170,17 +185,6 @@ pub enum Instruction {
     TrapReturn(TrapReturn),
 }
 
-/// Which trap a trap return ends.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum TrapReturn {
-    /// `mret`.
-    Machine,
-    /// `sret`.
-    Supervisor,
-    /// `dret`, the end of debug mode.
-    Debug,
-}
-
 impl Instruction {
     /// Every register the instruction writes. The empty set is "writes
     /// nothing": a branch, a store, `unimp`.
@@ -233,9 +237,7 @@ impl fmt::Display for Instruction {
             Instruction::Zbs(integer) => fmt::Display::fmt(integer, f),
             Instruction::Zcmp(stack) => fmt::Display::fmt(stack, f),
             Instruction::Zifencei => f.write_str("fence.i"),
-            Instruction::TrapReturn(TrapReturn::Machine) => f.write_str("mret"),
-            Instruction::TrapReturn(TrapReturn::Supervisor) => f.write_str("sret"),
-            Instruction::TrapReturn(TrapReturn::Debug) => f.write_str("dret"),
+            Instruction::TrapReturn(trap_return) => fmt::Display::fmt(trap_return, f),
         }
     }
 }
@@ -367,7 +369,15 @@ pub fn decode(bytes: &[u8], extensions: Extensions) -> Result<Decoded, Undecoded
 /// The set is named where the encoding is matched, never derived from the
 /// instruction: a 16-bit `andi` is C's `c.andi` or Zcb's `c.zext.b`.
 fn decode_any(bytes: &[u8], length: Length) -> Option<(Instruction, Extensions)> {
-    if bytes == [0, 0] || bytes == 0xc000_1073u32.to_le_bytes() {
+    let illegal = match length {
+        Length::Bits16 => bytes
+            .first_chunk()
+            .is_some_and(|half| compressed::illegal(u16::from_le_bytes(*half))),
+        Length::Bits32 => bytes
+            .first_chunk()
+            .is_some_and(|word| zicsr::unimp(u32::from_le_bytes(*word))),
+    };
+    if illegal {
         return Some((Instruction::Unimp, Extensions::NONE));
     }
     match extensions::classify(bytes, length) {

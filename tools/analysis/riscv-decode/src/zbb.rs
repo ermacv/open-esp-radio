@@ -1,0 +1,105 @@
+//! Zbb: the basic bit-manipulation forms of OP and OP-IMM.
+//!
+//! SOURCE: <https://docs.riscv.org/reference/isa/unpriv/b-st-ext.html>,
+//! "Zbb".
+use crate::integer::{Integer, text};
+use crate::{Extensions, Instruction, Operand, Reg, field};
+use core::fmt;
+
+/// A Zbb operation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum BasicOp {
+    /// Logic with an inverted right operand.
+    AndNot,
+    OrNot,
+    XorNot,
+    Min,
+    Minu,
+    Max,
+    Maxu,
+    RotateLeft,
+    RotateRight,
+    CountLeadingZeros,
+    CountTrailingZeros,
+    PopCount,
+    SignExtendByte,
+    SignExtendHalf,
+    /// `zext.h`: the left operand's low half.
+    ZeroExtendHalf,
+    OrCombineBytes,
+    ByteReverse,
+}
+
+/// The Zbb form `word` encodes, if it is one.
+pub(crate) fn word(word: u32) -> Option<(Instruction, Extensions)> {
+    use BasicOp::*;
+    let rs2 = field::<20, 5>(word);
+    let register = Operand::Register(Reg::field::<20>(word));
+    let shamt = Operand::Immediate(u32::from(rs2));
+    let none = Operand::Immediate(0);
+    let (op, right) = match (
+        field::<0, 7>(word),
+        field::<25, 7>(word),
+        field::<12, 3>(word),
+    ) {
+        (0x33, 0x20, 7) => (AndNot, register),
+        (0x33, 0x20, 6) => (OrNot, register),
+        (0x33, 0x20, 4) => (XorNot, register),
+        (0x33, 0x05, 4) => (Min, register),
+        (0x33, 0x05, 5) => (Minu, register),
+        (0x33, 0x05, 6) => (Max, register),
+        (0x33, 0x05, 7) => (Maxu, register),
+        (0x33, 0x30, 1) => (RotateLeft, register),
+        (0x33, 0x30, 5) => (RotateRight, register),
+        (0x33, 0x04, 4) if rs2 == 0 => (ZeroExtendHalf, none),
+        (0x13, 0x30, 1) => match rs2 {
+            0 => (CountLeadingZeros, none),
+            1 => (CountTrailingZeros, none),
+            2 => (PopCount, none),
+            4 => (SignExtendByte, none),
+            5 => (SignExtendHalf, none),
+            _ => return None,
+        },
+        (0x13, 0x30, 5) => (RotateRight, shamt),
+        (0x13, 0x14, 5) if rs2 == 7 => (OrCombineBytes, none),
+        (0x13, 0x34, 5) if rs2 == 0x18 => (ByteReverse, none),
+        _ => return None,
+    };
+    Some((
+        Instruction::Zbb(Integer {
+            op,
+            dest: Reg::field::<7>(word),
+            left: Reg::field::<15>(word),
+            right,
+        }),
+        Extensions::ZBB,
+    ))
+}
+
+impl fmt::Display for Integer<BasicOp> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        use BasicOp::*;
+        let immediate = matches!(self.right, Operand::Immediate(_));
+        let (mnemonic, unary) = match self.op {
+            AndNot => ("andn", false),
+            OrNot => ("orn", false),
+            XorNot => ("xnor", false),
+            Min => ("min", false),
+            Minu => ("minu", false),
+            Max => ("max", false),
+            Maxu => ("maxu", false),
+            RotateLeft => ("rol", false),
+            RotateRight if immediate => ("rori", false),
+            RotateRight => ("ror", false),
+            CountLeadingZeros => ("clz", true),
+            CountTrailingZeros => ("ctz", true),
+            PopCount => ("cpop", true),
+            SignExtendByte => ("sext.b", true),
+            SignExtendHalf => ("sext.h", true),
+            ZeroExtendHalf => ("zext.h", true),
+            OrCombineBytes => ("orc.b", true),
+            ByteReverse => ("rev8", true),
+        };
+        text(f, mnemonic, unary, self.dest, self.left, self.right)
+    }
+}

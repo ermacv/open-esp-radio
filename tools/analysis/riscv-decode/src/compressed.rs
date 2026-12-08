@@ -11,6 +11,14 @@ use crate::base::{Base, ShiftAmount};
 use crate::field;
 use crate::fields::{Imm, bits, signed};
 
+/// The half of zeros: illegal by the ISA, and so decoded as `unimp`.
+///
+/// SOURCE: the unprivileged ISA, "C Extension for Compressed
+/// Instructions": "the all-zero 16-bit instruction is illegal".
+pub(crate) const fn illegal(half: u16) -> bool {
+    half == 0
+}
+
 /// The offset of `c.j` and `c.jal`: bits 12, 11, 10:9, 8, 7, 6, 5:3 and 2
 /// as 11, 4, 9:8, 10, 6, 7, 3:1 and 5, signed.
 const fn jump(word: u32) -> Imm {

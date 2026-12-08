@@ -1,0 +1,50 @@
+//! Zba: the address-generation `shNadd` forms, OP with funct7 `0010000`.
+//!
+//! SOURCE: <https://docs.riscv.org/reference/isa/unpriv/b-st-ext.html>,
+//! "Zba".
+use crate::integer::{Integer, text};
+use crate::{Extensions, Instruction, Operand, Reg, field};
+use core::fmt;
+
+/// A Zba operation: `shNadd`, the left operand shifted by N, plus the
+/// right.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum AddressOp {
+    ShiftAdd1,
+    ShiftAdd2,
+    ShiftAdd3,
+}
+
+/// The Zba form `word` encodes, if it is one.
+pub(crate) fn word(word: u32) -> Option<(Instruction, Extensions)> {
+    let op = match (
+        field::<0, 7>(word),
+        field::<25, 7>(word),
+        field::<12, 3>(word),
+    ) {
+        (0x33, 0x10, 2) => AddressOp::ShiftAdd1,
+        (0x33, 0x10, 4) => AddressOp::ShiftAdd2,
+        (0x33, 0x10, 6) => AddressOp::ShiftAdd3,
+        _ => return None,
+    };
+    Some((
+        Instruction::Zba(Integer {
+            op,
+            dest: Reg::field::<7>(word),
+            left: Reg::field::<15>(word),
+            right: Operand::Register(Reg::field::<20>(word)),
+        }),
+        Extensions::ZBA,
+    ))
+}
+
+impl fmt::Display for Integer<AddressOp> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mnemonic = match self.op {
+            AddressOp::ShiftAdd1 => "sh1add",
+            AddressOp::ShiftAdd2 => "sh2add",
+            AddressOp::ShiftAdd3 => "sh3add",
+        };
+        text(f, mnemonic, false, self.dest, self.left, self.right)
+    }
+}
