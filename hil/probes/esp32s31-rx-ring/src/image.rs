@@ -627,6 +627,7 @@ struct Counts {
     interrupts: service::Interrupts,
     keeper: service::KeeperTimes,
     rates: service::Rates,
+    signal: service::Signal,
     /// The first foreign units, named.
     named: heapless::Vec<service::ForeignUnit, { service::FOREIGN }>,
 }
@@ -930,14 +931,20 @@ fn name(counts: &mut Counts, frame: &[u8], len: usize, kind: service::UnitKind) 
     });
 }
 
-/// The rate a sender's unit's receive header reports, counted: the
-/// RX-control prefix's L-SIG RATE code (`WIFI_RX_CONTROL_PREFIX.RATE`).
+/// The rate and the RSSI a sender's unit's receive header reports,
+/// counted: the RX-control prefix's L-SIG RATE code
+/// (`WIFI_RX_CONTROL_PREFIX.RATE`) and its RSSI in dBm, a signed byte
+/// (`WIFI_RX_CONTROL_PREFIX.RSSI`).
 fn rate(counts: &mut Counts, header: &[u8; FLOOR]) {
     use oer_chips_esp32s31_hal::layouts::{WifiRxControlPrefix, WifiRxControlPrefixRate};
     let Some(prefix) = header.first_chunk::<{ WifiRxControlPrefix::SIZE }>() else {
         return;
     };
-    let code = WifiRxControlPrefix::new(prefix).rate().rate();
+    let prefix = WifiRxControlPrefix::new(prefix);
+    counts
+        .signal
+        .count(i8::from_le_bytes([prefix.rssi().value()]));
+    let code = prefix.rate().rate();
     let at = match code {
         WifiRxControlPrefixRate::RATE_OFDM_6M => &mut counts.rates.ofdm_6m,
         WifiRxControlPrefixRate::RATE_OFDM_54M => &mut counts.rates.ofdm_54m,
@@ -2861,6 +2868,7 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
                                 id,
                                 service::Windowed::Counted {
                                     counts: counts.to_service(),
+                                    signal: counts.signal,
                                     // The spares up the keeper's queue.
                                     spares: u8::try_from(
                                         SPARES.saturating_sub(receive.ends.spares.free_capacity()),

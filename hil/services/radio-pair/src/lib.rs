@@ -959,6 +959,9 @@ pub enum Record {
 pub enum Windowed {
     Counted {
         counts: Counts,
+        /// The RSSI the receive header reported for the sender's single
+        /// units over the window.
+        signal: Signal,
         spares: u8,
         chains: heapless::Vec<ChainCase, CASES>,
         /// The window's first foreign units, named.
@@ -1061,6 +1064,49 @@ pub struct KeeperTimes {
 pub struct Longest {
     pub poll: u32,
     pub service: u32,
+}
+
+/// The RSSI the receive header reported for the sender's single units
+/// (`WIFI_RX_CONTROL_PREFIX.RSSI`, dBm, a signed byte): none, or how many,
+/// the least, the greatest and their sum, from which the host takes the
+/// mean.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Signal {
+    #[default]
+    NoFrame,
+    Seen {
+        frames: u32,
+        least: i8,
+        greatest: i8,
+        sum: i64,
+    },
+}
+
+impl Signal {
+    /// One more unit of RSSI `value`, counted in place.
+    pub fn count(&mut self, value: i8) {
+        match self {
+            Self::NoFrame => {
+                *self = Self::Seen {
+                    frames: 1,
+                    least: value,
+                    greatest: value,
+                    sum: i64::from(value),
+                };
+            }
+            Self::Seen {
+                frames,
+                least,
+                greatest,
+                sum,
+            } => {
+                *frames = frames.saturating_add(1);
+                *least = (*least).min(value);
+                *greatest = (*greatest).max(value);
+                *sum = sum.saturating_add(i64::from(value));
+            }
+        }
+    }
 }
 
 /// The sender's single units by the rate their receive header reported
