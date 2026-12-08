@@ -9575,18 +9575,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         BY_PHY_PROGRAMS,
     ),
     (
-        "chips/esp32s31/radio/phy/src/lib.rs",
-        "clippy::indexing_slicing",
-        1,
-        BY_PHY_PROGRAMS,
-    ),
-    (
-        "chips/esp32s31/radio/phy/src/lib.rs",
-        "clippy::panic",
-        1,
-        BY_PHY_PROGRAMS,
-    ),
-    (
         "portable/bounded/src/lib.rs",
         "clippy::indexing_slicing",
         2,

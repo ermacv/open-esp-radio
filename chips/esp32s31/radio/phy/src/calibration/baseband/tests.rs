@@ -1,13 +1,13 @@
 use super::{
     PHY_TX_CFR_ENTRY_COUNT, PhyGainMemoryEntry, PhyRxGainBank, PhyRxGainMemoryParameters,
     PhyTxCfrAction, PhyTxCfrBindingError, PhyTxCfrCompletion, PhyTxCfrEntry, PhyTxCfrMmioBinding,
-    PhyTxCfrOutcome, PhyTxCfrTransition, PhyTxCfrTransitionError, generate_phy_rx_gain_table,
+    PhyTxCfrOutcome, PhyTxCfrTransition, PhyTxCfrTransitionError,
     phy_generated_rx_gain_memory_entry,
 };
 
 #[test]
 fn rx_gain_generator_reproduces_both_cold_parent_tables() {
-    let wifi = generate_phy_rx_gain_table(PhyRxGainBank::Wifi);
+    let wifi = *crate::rx::gain::generated_table(PhyRxGainBank::Wifi);
     assert_eq!(wifi.last_index, 71);
     assert_eq!(wifi.words[0], 0x0004_0003);
     assert_eq!(wifi.words[70], 0x0007_f3c4);
@@ -16,7 +16,7 @@ fn rx_gain_generator_reproduces_both_cold_parent_tables() {
     assert_ne!(wifi.words[71], 0);
     assert_eq!(wifi.words[72], 0);
 
-    let shared = generate_phy_rx_gain_table(PhyRxGainBank::Shared);
+    let shared = *crate::rx::gain::generated_table(PhyRxGainBank::Shared);
     assert_eq!(shared.last_index, 75);
     assert_eq!(shared.words[0], 0x0004_0000);
     assert_eq!(shared.words[74], 0x0007_f380);
@@ -34,7 +34,7 @@ fn rx_gain_memory_entry_uses_only_copied_owner_state() {
         shared_index_dc: [[0; 2]; 11],
     };
     let parameters = PhyRxGainMemoryParameters { wifi_auxiliary: 5 };
-    let table = generate_phy_rx_gain_table(PhyRxGainBank::Wifi);
+    let table = *crate::rx::gain::generated_table(PhyRxGainBank::Wifi);
     assert_eq!(
         phy_generated_rx_gain_memory_entry(
             &tables,
@@ -140,7 +140,7 @@ fn binding_rejects_terminal_action_and_preserves_identity() {
 #[test]
 fn every_generated_word_records_the_base_gain_it_came_from() {
     for bank in [PhyRxGainBank::Wifi, PhyRxGainBank::Shared] {
-        let table = generate_phy_rx_gain_table(bank);
+        let table = *crate::rx::gain::generated_table(bank);
         let mut entry = Some(super::PhyRxGainEntry::FIRST);
         while let Some(at) = entry
             && at.to_u8() <= table.last_index
@@ -177,7 +177,7 @@ fn each_entry_takes_the_fine_pair_of_its_population() {
     let parameters = PhyRxGainMemoryParameters { wifi_auxiliary: 5 };
     let mut populations = [0_usize; 7];
     for bank in [PhyRxGainBank::Wifi, PhyRxGainBank::Shared] {
-        let table = generate_phy_rx_gain_table(bank);
+        let table = *crate::rx::gain::generated_table(bank);
         let mut entry = super::PhyRxGainEntry::FIRST;
         loop {
             let population = ((entry.read(&table.words) >> 4) & 0x3f).count_ones() as usize;

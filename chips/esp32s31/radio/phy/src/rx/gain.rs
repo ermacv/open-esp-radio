@@ -13,7 +13,7 @@ use crate::{
     },
     calibration::baseband::{
         PhyGeneratedRxGainTable, PhyRxGainBank, PhyRxGainEntry, PhyRxGainMemoryParameters,
-        generate_phy_rx_gain_table, phy_generated_rx_gain_memory_entry,
+        phy_generated_rx_gain_memory_entry,
     },
     executor::wait::{PhyShortDelay, WaitTally},
     fault::PhyFault,
@@ -38,9 +38,9 @@ use oer_portable_settle::{SettleCounter, SettleLimit};
 
 /// Fixed gain encodings depend only on the hardware bank. They are generated
 /// once at compile time; measured DC corrections remain in each PHY owner.
-pub(super) const fn generated_table(bank: PhyRxGainBank) -> &'static PhyGeneratedRxGainTable {
-    static WIFI: PhyGeneratedRxGainTable = generate_phy_rx_gain_table(PhyRxGainBank::Wifi);
-    static SHARED: PhyGeneratedRxGainTable = generate_phy_rx_gain_table(PhyRxGainBank::Shared);
+pub(crate) const fn generated_table(bank: PhyRxGainBank) -> &'static PhyGeneratedRxGainTable {
+    static WIFI: PhyGeneratedRxGainTable = crate::calibration::baseband::WIFI_RX_GAIN_TABLE;
+    static SHARED: PhyGeneratedRxGainTable = crate::calibration::baseband::SHARED_RX_GAIN_TABLE;
     match bank {
         PhyRxGainBank::Wifi => &WIFI,
         PhyRxGainBank::Shared => &SHARED,
@@ -74,9 +74,9 @@ pub struct PhyRxGainInitOutcome {
 /// (`phy_param+0x121` for Wi-Fi, `+0x120` for the shared bank): constants
 /// of the build, evaluated here at compile time.
 pub(crate) const WIFI_TABLE_LAST_INDEX: u8 =
-    capped(generate_phy_rx_gain_table(PhyRxGainBank::Wifi).last_index);
+    capped(crate::calibration::baseband::WIFI_RX_GAIN_TABLE.last_index);
 pub(crate) const SHARED_TABLE_LAST_INDEX: u8 =
-    capped(generate_phy_rx_gain_table(PhyRxGainBank::Shared).last_index);
+    capped(crate::calibration::baseband::SHARED_RX_GAIN_TABLE.last_index);
 
 const fn capped(last: u8) -> u8 {
     if last < crate::calibration::baseband::PHY_RX_TABLE_ENTRY_COUNT {

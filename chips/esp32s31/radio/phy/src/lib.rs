@@ -34,8 +34,6 @@
 )]
 #![expect(
     clippy::arithmetic_side_effects,
-    clippy::indexing_slicing,
-    clippy::panic,
     reason = "the PHY's procedures as programs"
 )]
 

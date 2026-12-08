@@ -65,21 +65,27 @@ enum PhyRxGainSource {
 }
 
 impl PhyRxGainSource {
-    const fn of(bank: PhyRxGainBank, index: usize) -> Self {
-        let source = match bank {
-            PhyRxGainBank::Wifi => match Index::try_from_byte(index as u8) {
-                Some(position) => Some(Self::Wifi(position)),
-                None => None,
+    /// The base gain `index` of `bank`, if the bank has one.
+    const fn of(bank: PhyRxGainBank, index: usize) -> Option<Self> {
+        match bank {
+            PhyRxGainBank::Wifi => match Index::new(index) {
+                Ok(position) => Some(Self::Wifi(position)),
+                Err(_) => None,
             },
-            PhyRxGainBank::Shared => match Index::try_from_byte(index as u8) {
-                Some(position) => Some(Self::Shared(position)),
-                None => None,
+            PhyRxGainBank::Shared => match Index::new(index) {
+                Ok(position) => Some(Self::Shared(position)),
+                Err(_) => None,
             },
-        };
-        match source {
-            Some(source) => source,
-            None => panic!("the generator walks its bank's base gains"),
         }
+    }
+}
+
+/// The entry `index` of `table`, if it has one: a read made where a
+/// table is built at compile time.
+const fn entry<T: Copy>(table: &[T], index: usize) -> Option<T> {
+    match table.split_at_checked(index) {
+        Some((_, [value, ..])) => Some(*value),
+        _ => None,
     }
 }
 
@@ -127,22 +133,13 @@ pub fn phy_generated_rx_gain_memory_entry(
         PhyRxGainSource::Wifi(source) => source.read(&tables.wifi_index_dc),
         PhyRxGainSource::Shared(source) => source.read(&tables.shared_index_dc),
     };
-    let mut selected_bits = 0_u8;
-    let mut bit = 4_u8;
-    while bit != 10 {
-        selected_bits = selected_bits.wrapping_add(((encoded >> bit) & 1) as u8);
-        bit += 1;
-    }
     // `phy_get_rxbb_dc_new` selects the fine pair of the population of
     // entry bits 4..=9, saturated at the last fine code. The vendor publisher
     // discards it for the shared bank, whose per-gain radio DC values still
     // come from shared_index_dc.
-    let last_fine = crate::rx::gain_calibration::FINE_CODES - 1;
-    let fine = tables.wifi_fine_dc[if usize::from(selected_bits) > last_fine {
-        last_fine
-    } else {
-        selected_bits as usize
-    }];
+    let selected_bits = ((encoded >> 4) & 0x3f).count_ones() as usize;
+    let fine = crate::rx::gain_calibration::FinePosition::clamped(selected_bits)
+        .read(&tables.wifi_fine_dc);
     let [dc_i, dc_q] = match bank {
         PhyRxGainBank::Wifi => fine,
         PhyRxGainBank::Shared => [0x100, 0x100],
@@ -170,68 +167,128 @@ pub fn phy_generated_rx_gain_memory_entry(
     )
 }
 
-/// Pure Rust replacement for complete ROM `phy_gen_rx_gain_table`, size 312.
+/// Pure Rust replacement for complete ROM `phy_gen_rx_gain_table`, size 312,
+/// for one bank, built when the crate is compiled.
 ///
 /// The diagnostic argument of the ROM function only prints intermediate
 /// values and is intentionally absent. The S31 cold parent uses fixed table
-/// objects, so exposing the bank rather than five aliasable raw pointers also
-/// makes every input and bound explicit.
-pub const fn generate_phy_rx_gain_table(bank: PhyRxGainBank) -> PhyGeneratedRxGainTable {
-    let (maximum_gain, entry_count) = match bank {
-        PhyRxGainBank::Wifi => (0x1c_u8, PHY_RX_GAIN_BASE_BANK_0.len()),
-        PhyRxGainBank::Shared => (0x12_u8, PHY_RX_GAIN_BASE_BANK_1.len()),
+/// objects, so the bank stands for its five tables.
+struct GeneratedRxGain<const SHARED: bool>;
+
+impl<const SHARED: bool> GeneratedRxGain<SHARED> {
+    const BANK: PhyRxGainBank = if SHARED {
+        PhyRxGainBank::Shared
+    } else {
+        PhyRxGainBank::Wifi
     };
-    let mut words = [0_u32; PHY_WIFI_RX_GAIN_GENERATED_CAPACITY];
-    let mut sources = [PhyRxGainSource::of(bank, 0); PHY_WIFI_RX_GAIN_GENERATED_CAPACITY];
-    let mut gain = match bank {
-        PhyRxGainBank::Wifi => PHY_RX_GAIN_THRESHOLD_BANK_0[0],
-        PhyRxGainBank::Shared => PHY_RX_GAIN_THRESHOLD_BANK_1[0],
-    };
-    let mut source_index = 0_usize;
-    let mut output_index = 0_usize;
-    loop {
-        let advance = match bank {
-            PhyRxGainBank::Wifi => PHY_RX_GAIN_ADVANCE_BANK_0[source_index],
-            PhyRxGainBank::Shared => PHY_RX_GAIN_ADVANCE_BANK_1[source_index],
-        };
-        let threshold = match bank {
-            PhyRxGainBank::Wifi => PHY_RX_GAIN_THRESHOLD_BANK_0[source_index],
-            PhyRxGainBank::Shared => PHY_RX_GAIN_THRESHOLD_BANK_1[source_index],
-        };
-        if gain == threshold.wrapping_add_signed(advance) && source_index < entry_count - 1 {
-            loop {
-                source_index += 1;
-                let next_advance = match bank {
-                    PhyRxGainBank::Wifi => PHY_RX_GAIN_ADVANCE_BANK_0[source_index],
-                    PhyRxGainBank::Shared => PHY_RX_GAIN_ADVANCE_BANK_1[source_index],
-                };
-                if next_advance != 0 || source_index >= entry_count - 1 {
-                    break;
+
+    const TABLE: PhyGeneratedRxGainTable = {
+        // Every read of a table is an entry the generator's walk reaches;
+        // a read past one refuses to build.
+        macro_rules! at {
+            ($table:expr, $index:expr) => {
+                match entry(&$table, $index) {
+                    Some(value) => value,
+                    None => panic!("the generator walks inside its tables"),
                 }
-            }
-            gain = match bank {
-                PhyRxGainBank::Wifi => PHY_RX_GAIN_THRESHOLD_BANK_0[source_index],
-                PhyRxGainBank::Shared => PHY_RX_GAIN_THRESHOLD_BANK_1[source_index],
             };
         }
-        let base = match bank {
-            PhyRxGainBank::Wifi => PHY_RX_GAIN_BASE_BANK_0[source_index],
-            PhyRxGainBank::Shared => PHY_RX_GAIN_BASE_BANK_1[source_index],
+        macro_rules! of_bank {
+            ($wifi:expr, $shared:expr, $index:expr) => {
+                if SHARED {
+                    at!($shared, $index)
+                } else {
+                    at!($wifi, $index)
+                }
+            };
+        }
+        let (maximum_gain, entry_count) = if SHARED {
+            (0x12_u8, PHY_RX_GAIN_BASE_BANK_1.len())
+        } else {
+            (0x1c_u8, PHY_RX_GAIN_BASE_BANK_0.len())
         };
-        let low = PHY_RX_GAIN_LOW_FIELD[(gain / 6) as usize] & 0x0fff;
-        words[output_index] = base as u32 * 0x1000 + low as u32 * 0x10 + (gain % 6) as u32;
-        sources[output_index] = PhyRxGainSource::of(bank, source_index);
-        if maximum_gain < gain || output_index + 1 == PHY_WIFI_RX_GAIN_GENERATED_CAPACITY {
-            return PhyGeneratedRxGainTable {
-                words,
-                sources,
-                last_index: output_index as u8,
+        let first_source = match PhyRxGainSource::of(Self::BANK, 0) {
+            Some(source) => source,
+            None => panic!("a bank has a first base gain"),
+        };
+        let mut words = [0_u32; PHY_WIFI_RX_GAIN_GENERATED_CAPACITY];
+        let mut sources = [first_source; PHY_WIFI_RX_GAIN_GENERATED_CAPACITY];
+        let mut gain = of_bank!(
+            PHY_RX_GAIN_THRESHOLD_BANK_0,
+            PHY_RX_GAIN_THRESHOLD_BANK_1,
+            0
+        );
+        let mut source_index = 0_usize;
+        let mut output_index = 0_usize;
+        // The output's places in turn, walked as slices: one a generated
+        // gain, the walk ending at the last.
+        let mut word_places: &mut [u32] = &mut words;
+        let mut source_places: &mut [PhyRxGainSource] = &mut sources;
+        loop {
+            let advance = of_bank!(
+                PHY_RX_GAIN_ADVANCE_BANK_0,
+                PHY_RX_GAIN_ADVANCE_BANK_1,
+                source_index
+            );
+            let threshold = of_bank!(
+                PHY_RX_GAIN_THRESHOLD_BANK_0,
+                PHY_RX_GAIN_THRESHOLD_BANK_1,
+                source_index
+            );
+            if gain == threshold.wrapping_add_signed(advance) && source_index < entry_count - 1 {
+                loop {
+                    source_index += 1;
+                    let next_advance = of_bank!(
+                        PHY_RX_GAIN_ADVANCE_BANK_0,
+                        PHY_RX_GAIN_ADVANCE_BANK_1,
+                        source_index
+                    );
+                    if next_advance != 0 || source_index >= entry_count - 1 {
+                        break;
+                    }
+                }
+                gain = of_bank!(
+                    PHY_RX_GAIN_THRESHOLD_BANK_0,
+                    PHY_RX_GAIN_THRESHOLD_BANK_1,
+                    source_index
+                );
+            }
+            let base = of_bank!(
+                PHY_RX_GAIN_BASE_BANK_0,
+                PHY_RX_GAIN_BASE_BANK_1,
+                source_index
+            );
+            let low = at!(PHY_RX_GAIN_LOW_FIELD, (gain / 6) as usize) & 0x0fff;
+            let ([word, more_words @ ..], [source, more_sources @ ..]) =
+                (word_places, source_places)
+            else {
+                panic!("the generated table holds every generated gain");
             };
+            *word = base as u32 * 0x1000 + low as u32 * 0x10 + (gain % 6) as u32;
+            *source = match PhyRxGainSource::of(Self::BANK, source_index) {
+                Some(source) => source,
+                None => panic!("the generator walks its bank's base gains"),
+            };
+            if maximum_gain < gain || output_index + 1 == PHY_WIFI_RX_GAIN_GENERATED_CAPACITY {
+                break;
+            }
+            word_places = more_words;
+            source_places = more_sources;
+            output_index += 1;
+            gain = gain.wrapping_add(1);
         }
-        output_index += 1;
-        gain = gain.wrapping_add(1);
-    }
+        PhyGeneratedRxGainTable {
+            words,
+            sources,
+            last_index: output_index as u8,
+        }
+    };
 }
+
+/// The Wi-Fi bank's generated gain table, a constant of the build.
+pub(crate) const WIFI_RX_GAIN_TABLE: PhyGeneratedRxGainTable = GeneratedRxGain::<false>::TABLE;
+/// The shared bank's generated gain table, a constant of the build.
+pub(crate) const SHARED_RX_GAIN_TABLE: PhyGeneratedRxGainTable = GeneratedRxGain::<true>::TABLE;
 
 /// The two explicit `phy_param` bytes consumed by ROM `phy_reg_init`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -355,7 +412,8 @@ impl PhyTxCfrTransition {
                     },
                 }) =>
             {
-                let next = index + 1;
+                // Below the entry count here: no wrap.
+                let next = index.wrapping_add(1);
                 if next == PHY_TX_CFR_ENTRY_COUNT {
                     PhyTxCfrStep::Complete(PhyTxCfrOutcome {
                         entries_written: next,
