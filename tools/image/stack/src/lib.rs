@@ -1114,7 +1114,24 @@ impl Analysis {
             root,
             predecessors: BTreeMap::new(),
         };
-        let (bytes, path) = walk.visit(root)?;
+        let (mut bytes, path) = walk.visit(root)?;
+        // A trap entry the image installs may be taken on top of any point
+        // of the root's stack: its depth joins the bound, its holes too.
+        for &entry in resolutions.installed_entries() {
+            if !self.functions.contains_key(&entry) {
+                return Err(Error::new(
+                    ErrorCode::NotFound,
+                    format!("the installed trap entry {entry:#010x} is not a function start"),
+                ));
+            }
+            let (depth, _) = walk.visit(entry)?;
+            bytes = bytes.checked_add(depth).ok_or_else(|| {
+                Error::new(
+                    ErrorCode::Integrity,
+                    "a bound and an installed entry overflow",
+                )
+            })?;
+        }
         // An unfolded recursive function has both ordinary and terminal
         // memo entries; code checks need each reached function only once.
         let reached: BTreeSet<_> = walk.memo.keys().map(|(address, _)| *address).collect();

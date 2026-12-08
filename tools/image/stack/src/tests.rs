@@ -846,6 +846,74 @@ fn a_trap_return_closes_the_local_graph_as_a_return() {
 }
 
 #[test]
+fn a_load_of_sp_followed_only_by_an_exit_hands_the_stack_back() {
+    const LW_SP_T0: u32 = 0x0002_a103; // lw sp, 0(t0)
+    const CSRRW_T0: u32 = 0x3402_92f3; // csrrw t0, mscratch, t0
+    const MRET: u32 = 0x3020_0073;
+    const SW_T1_SP: u32 = 0x0061_2023; // sw t1, 0(sp)
+    const JALR_RA_T1: u32 = 0x0003_00e7; // jalr ra, 0(t1)
+    let frame = |words: Vec<u32>| {
+        let analysis = analyze(
+            &executable(&[Symbol {
+                name: "entry",
+                words,
+                frame: None,
+            }]),
+            &[],
+            &[],
+        )
+        .unwrap();
+        let facts = &analysis.functions[&TEXT];
+        (facts.complete, facts.frame)
+    };
+    // 16 bytes used, then `sp` loaded from memory, then only a CSR access
+    // and the trap return: the depth is what was used before the load.
+    assert_eq!(
+        frame(vec![SP_DOWN_16, LW_SP_T0, CSRRW_T0, MRET]),
+        (true, Some(16))
+    );
+    // After the load: arithmetic over `sp`, an access through it, a call.
+    for after in [SP_UP_16, SW_T1_SP, JALR_RA_T1] {
+        assert_eq!(
+            frame(vec![SP_DOWN_16, LW_SP_T0, after, MRET]),
+            (false, None),
+            "{after:#010x}"
+        );
+    }
+}
+
+#[test]
+fn an_installed_trap_entrys_depth_joins_every_bound() {
+    let root = Symbol {
+        name: "root",
+        words: vec![SP_DOWN_16, SP_UP_16, RET],
+        frame: Some(16),
+    };
+    let entry = Symbol {
+        name: "entry",
+        words: vec![SP_DOWN_32, SP_UP_32, RET],
+        frame: Some(32),
+    };
+    let analysis = analyze(&executable(&[root, entry]), &[], &[]).unwrap();
+    let entry = TEXT + 3 * 4;
+    let mut resolutions = Resolutions::new();
+    assert_eq!(
+        analysis.bound_with(TEXT, &resolutions).unwrap().bytes,
+        Some(16)
+    );
+    resolutions.add_installed_entry(entry);
+    // The root's own 16 bytes and the entry's 32 on top.
+    assert_eq!(
+        analysis.bound_with(TEXT, &resolutions).unwrap().bytes,
+        Some(48)
+    );
+    // An entry that is no function start refuses.
+    let mut wrong = Resolutions::new();
+    wrong.add_installed_entry(entry + 4);
+    assert!(analysis.bound_with(TEXT, &wrong).is_err());
+}
+
+#[test]
 fn recursion_leaves_the_bound_unknown() {
     let image = executable(&[Symbol {
         name: "root",
