@@ -429,3 +429,14 @@ fn a_threshold_turned_off_protects_no_long_mpdu() {
         oer_portable_bounded::Set::EMPTY
     );
 }
+
+#[test]
+fn the_erp_mandatory_rates_are_the_seven_every_erp_station_supports() {
+    // SOURCE: IEEE Std 802.11-2020, 15.4.4.1 and 16.3.1 (DSSS 1 and 2,
+    // HR/DSSS 5.5 and 11), 18.1.1 (ERP-OFDM 6, 12 and 24 Mb/s mandatory).
+    let kbps: std::vec::Vec<u32> = BasicRates::ERP_MANDATORY
+        .rates()
+        .map(LegacyRate::kbps)
+        .collect();
+    assert_eq!(kbps, [1000, 2000, 5500, 11_000, 6000, 12_000, 24_000]);
+}

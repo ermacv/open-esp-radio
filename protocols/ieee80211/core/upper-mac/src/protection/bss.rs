@@ -36,11 +36,15 @@ impl BasicRates {
 
 // The mandatory set's first entry is present and eligible both with and
 // without ERP protection, so its iterator has this head before skip(1).
-const _: [(); 1] = [(); (BasicRates::ERP_MANDATORY
-    .0
-    .includes(SupportedRate::Dsss1M.set())
-    && matches!(BasicRates::ERP_MANDATORY_HEAD, LegacyRate::Dsss1M))
-    as usize];
+const _: () = {
+    if !(BasicRates::ERP_MANDATORY
+        .0
+        .includes(SupportedRate::Dsss1M.set())
+        && matches!(BasicRates::ERP_MANDATORY_HEAD, LegacyRate::Dsss1M))
+    {
+        panic!("the mandatory ERP set begins with its head, 1 Mb/s");
+    }
+};
 
 impl BasicRates {
     /// Collect rates marked basic in Supported Rates and Extended Supported
