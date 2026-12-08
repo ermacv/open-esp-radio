@@ -1,0 +1,435 @@
+//! The functions without a body of ours, read in the toolchain's own
+//! archives (the taken sidecars' `sysroot_crates`) by their symbols: the
+//! inputs of the image's rules on the prebuilt part (`tasks/628`, rules 2
+//! and 3).
+//!
+//! For each function the reading reaches, from the symbols asked for and
+//! through the transfers of what it reads, it records:
+//! - its indirect sites: a `jalr` or `jr` that is no return through `ra`
+//!   and no call or tail call whose `auipc` a relocation names;
+//! - its exits: a return through `ra` (`ret`, or `cm.popret`), an indirect
+//!   jump with its register, and a tail transfer with its symbol;
+//! - whether any of its instructions writes `t0`;
+//! - where it leaves through an indirect jump (rule 3's case), every
+//!   transfer into it in the archives, with the register the transfer
+//!   links in (`ra`, `t0`, or `zero` for a tail);
+//! - the symbols its transfers lead to, and the functions whose addresses
+//!   it makes.
+//!
+//! A symbol asked for that no archive defines as a function is listed.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use oer_tools_analysis_elf::{Elf, SymbolKind, Target, objects, rv32};
+use oer_tools_analysis_riscv_decode::{
+    Base, Extensions, Instruction, Reg, Register, Stack, decode,
+};
+use serde::Serialize;
+
+use crate::Result;
+
+/// What the archives' code may hold: the toolchain builds its library for
+/// the base target's extensions.
+const EXTENSIONS: Extensions = Extensions::RV32IMAC
+    .union(Extensions::F)
+    .union(Extensions::ZICSR)
+    .union(Extensions::ZIFENCEI)
+    .union(Extensions::ZCB)
+    .union(Extensions::ZCMP);
+
+/// An indirect jump or call: its offset in the function, its text, the
+/// register it jumps through and the one it links in.
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+pub(crate) struct Site {
+    pub(crate) offset: u64,
+    pub(crate) text: String,
+    pub(crate) base: u8,
+    pub(crate) link: u8,
+}
+
+/// A way out of a function.
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
+pub(crate) enum Exit {
+    /// Through `ra`.
+    Return { offset: u64 },
+    /// Through another register.
+    Jump { offset: u64, register: u8 },
+    /// To another function, linking nothing.
+    Tail { offset: u64, symbol: String },
+}
+
+/// A transfer into a function: the function it leaves and the register it
+/// links in.
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+pub(crate) struct Entry {
+    pub(crate) caller: String,
+    pub(crate) link: u8,
+}
+
+/// One function read in an archive.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub(crate) struct Read {
+    pub(crate) symbol: String,
+    pub(crate) archive: String,
+    pub(crate) member: String,
+    pub(crate) instructions: usize,
+    pub(crate) indirect: Vec<Site>,
+    pub(crate) exits: Vec<Exit>,
+    pub(crate) writes_t0: bool,
+    /// Every transfer into it, read where an exit is an indirect jump.
+    pub(crate) entries: Vec<Entry>,
+    pub(crate) transfers: Vec<String>,
+    pub(crate) addresses: Vec<String>,
+    /// Offsets the decoder could not read.
+    pub(crate) undecoded: Vec<u64>,
+}
+
+/// The reading of the archives.
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
+pub(crate) struct Prebuilt {
+    pub(crate) read: Vec<Read>,
+    /// Symbols asked for that no archive defines as a function.
+    pub(crate) missing: Vec<String>,
+}
+
+/// A relocation of a code section: where it patches, its type and the
+/// symbol it names.
+struct Relocation {
+    at: u64,
+    r_type: u32,
+    symbol: String,
+}
+
+/// A function of an object: its section, start and size.
+struct Function {
+    section: usize,
+    start: u64,
+    size: u64,
+}
+
+/// One object of an archive, read once.
+struct Object<'data> {
+    archive: String,
+    member: String,
+    elf: Elf<'data>,
+    functions: BTreeMap<String, Function>,
+    /// Each code section's relocations, in offset order.
+    relocations: BTreeMap<usize, Vec<Relocation>>,
+}
+
+fn is_call(r_type: u32) -> bool {
+    [rv32::R_RISCV_CALL.0, rv32::R_RISCV_CALL_PLT.0].contains(&r_type)
+}
+
+fn is_transfer(r_type: u32) -> bool {
+    is_call(r_type)
+        || [
+            rv32::R_RISCV_JAL.0,
+            rv32::R_RISCV_RVC_JUMP.0,
+            rv32::R_RISCV_BRANCH.0,
+            rv32::R_RISCV_RVC_BRANCH.0,
+        ]
+        .contains(&r_type)
+}
+
+fn is_address(r_type: u32) -> bool {
+    [
+        rv32::R_RISCV_HI20.0,
+        rv32::R_RISCV_PCREL_HI20.0,
+        rv32::R_RISCV_32.0,
+    ]
+    .contains(&r_type)
+}
+
+impl<'data> Object<'data> {
+    fn of(archive: &str, member: String, elf: Elf<'data>) -> Result<Self> {
+        let executable: BTreeSet<usize> = elf
+            .sections()
+            .filter(|section| section.executable)
+            .map(|section| section.index)
+            .collect();
+        let mut functions = BTreeMap::new();
+        for symbol in elf.symbols() {
+            if let Some(section) = symbol.section
+                && symbol.defined
+                && symbol.kind == SymbolKind::Text
+                && executable.contains(&section)
+            {
+                functions.insert(
+                    symbol.name.to_owned(),
+                    Function {
+                        section,
+                        start: symbol.address,
+                        size: symbol.size,
+                    },
+                );
+            }
+        }
+        let mut relocations = BTreeMap::new();
+        for &section in &executable {
+            let mut list = Vec::new();
+            for relocation in elf.relocations(section)? {
+                let Target::Symbol(index) = relocation.target else {
+                    continue;
+                };
+                list.push(Relocation {
+                    at: relocation.at,
+                    r_type: relocation.r_type,
+                    symbol: elf.symbol_at(index)?.name.to_owned(),
+                });
+            }
+            list.sort_by_key(|relocation| relocation.at);
+            relocations.insert(section, list);
+        }
+        Ok(Self {
+            archive: archive.to_owned(),
+            member,
+            elf,
+            functions,
+            relocations,
+        })
+    }
+
+    /// The decoded instruction at `offset` of `section`.
+    fn instruction(&self, section: usize, offset: u64) -> Option<(Instruction, u64)> {
+        let data = self.elf.section(section).ok()?.data;
+        let bytes = data.get(usize::try_from(offset).ok()?..)?;
+        let decoded = decode(bytes, EXTENSIONS).ok()?;
+        Some((
+            decoded.instruction(),
+            u64::try_from(decoded.length().bytes()).ok()?,
+        ))
+    }
+
+    /// The function of `section` that holds `offset`.
+    fn containing(&self, section: usize, offset: u64) -> Option<&str> {
+        self.functions
+            .iter()
+            .find(|(_, function)| {
+                function.section == section
+                    && function.start <= offset
+                    && offset < function.start.saturating_add(function.size.max(1))
+            })
+            .map(|(name, _)| name.as_str())
+    }
+
+    /// Every transfer of this object into `symbol`, with its link register.
+    fn entries(&self, symbol: &str) -> Vec<Entry> {
+        let mut entries = Vec::new();
+        for (&section, relocations) in &self.relocations {
+            for relocation in relocations {
+                if relocation.symbol != symbol || !is_transfer(relocation.r_type) {
+                    continue;
+                }
+                // A call pair links in its `jalr`, the instruction after the
+                // relocated `auipc`; a jump links in itself.
+                let linking = if is_call(relocation.r_type) {
+                    relocation.at.checked_add(4)
+                } else {
+                    Some(relocation.at)
+                };
+                let link = linking.and_then(|at| self.instruction(section, at)).map_or(
+                    u8::MAX,
+                    |(instruction, _)| match instruction {
+                        Instruction::I(Base::Jalr { dest, .. } | Base::Jal { dest, .. }) => {
+                            dest.number()
+                        }
+                        // A branch links nothing.
+                        _ => Reg::ZERO.number(),
+                    },
+                );
+                entries.push(Entry {
+                    caller: self
+                        .containing(section, relocation.at)
+                        .unwrap_or_default()
+                        .to_owned(),
+                    link,
+                });
+            }
+        }
+        entries
+    }
+
+    /// Read `symbol`, a function of this object.
+    fn read(&self, symbol: &str, function: &Function) -> Read {
+        let end = function.start.saturating_add(function.size);
+        let relocations: Vec<&Relocation> = self
+            .relocations
+            .get(&function.section)
+            .map(|list| {
+                list.iter()
+                    .filter(|relocation| function.start <= relocation.at && relocation.at < end)
+                    .collect()
+            })
+            .unwrap_or_default();
+        let at = |offset: u64| {
+            relocations
+                .iter()
+                .filter(move |relocation| relocation.at == offset)
+        };
+        let mut read = Read {
+            symbol: symbol.to_owned(),
+            archive: self.archive.clone(),
+            member: self.member.clone(),
+            instructions: 0,
+            indirect: Vec::new(),
+            exits: Vec::new(),
+            writes_t0: false,
+            entries: Vec::new(),
+            transfers: Vec::new(),
+            addresses: Vec::new(),
+            undecoded: Vec::new(),
+        };
+        let mut offset = function.start;
+        // The `auipc` a relocated call pair begins with: its register.
+        let mut pair: Option<Reg> = None;
+        while offset < end {
+            let Some((instruction, length)) = self.instruction(function.section, offset) else {
+                read.undecoded.push(offset - function.start);
+                break;
+            };
+            read.instructions += 1;
+            if instruction.writes().contains(Register::Integer(Reg::T0)) {
+                read.writes_t0 = true;
+            }
+            let local = offset - function.start;
+            let named = |kind: fn(u32) -> bool| {
+                at(offset)
+                    .find(|relocation| kind(relocation.r_type))
+                    .map(|relocation| relocation.symbol.clone())
+            };
+            match instruction {
+                Instruction::I(Base::Auipc { dest, .. }) => {
+                    pair = at(offset)
+                        .any(|relocation| is_call(relocation.r_type))
+                        .then_some(dest);
+                }
+                Instruction::I(Base::Jalr { base, dest, .. }) => {
+                    if pair == Some(base) {
+                        // A call pair's `jalr`: its transfer is the `auipc`'s.
+                        if dest == Reg::ZERO {
+                            let symbol = relocations
+                                .iter()
+                                .rev()
+                                .find(|relocation| relocation.at < offset)
+                                .map(|relocation| relocation.symbol.clone())
+                                .unwrap_or_default();
+                            read.exits.push(Exit::Tail {
+                                offset: local,
+                                symbol,
+                            });
+                        }
+                    } else if base == Reg::RA && dest == Reg::ZERO {
+                        read.exits.push(Exit::Return { offset: local });
+                    } else {
+                        read.indirect.push(Site {
+                            offset: local,
+                            text: instruction.to_string(),
+                            base: base.number(),
+                            link: dest.number(),
+                        });
+                        if dest == Reg::ZERO {
+                            read.exits.push(Exit::Jump {
+                                offset: local,
+                                register: base.number(),
+                            });
+                        }
+                    }
+                    pair = None;
+                }
+                Instruction::I(Base::Jal { dest, .. }) => {
+                    if dest == Reg::ZERO
+                        && let Some(symbol) = named(is_transfer)
+                        && symbol != read.symbol
+                    {
+                        read.exits.push(Exit::Tail {
+                            offset: local,
+                            symbol,
+                        });
+                    }
+                    pair = None;
+                }
+                Instruction::Zcmp(Stack::Pop { ret: Some(_), .. }) => {
+                    read.exits.push(Exit::Return { offset: local });
+                    pair = None;
+                }
+                _ => pair = None,
+            }
+            offset = offset.saturating_add(length);
+        }
+        let mut transfers = BTreeSet::new();
+        let mut addresses = BTreeSet::new();
+        for relocation in &relocations {
+            if relocation.symbol.starts_with(".L") || relocation.symbol == read.symbol {
+                continue;
+            }
+            if is_transfer(relocation.r_type) {
+                transfers.insert(relocation.symbol.clone());
+            } else if is_address(relocation.r_type) {
+                addresses.insert(relocation.symbol.clone());
+            } else {
+                // A low part, a difference or a hint names no new target.
+            }
+        }
+        read.transfers = transfers.into_iter().collect();
+        read.addresses = addresses.into_iter().collect();
+        read
+    }
+}
+
+/// Read every function `wanted` names in `archives` (each `(crate, bytes)`),
+/// and every function of the archives their transfers lead to.
+pub(crate) fn read(archives: &[(String, Vec<u8>)], wanted: &BTreeSet<String>) -> Result<Prebuilt> {
+    let mut objects_read = Vec::new();
+    for (name, bytes) in archives {
+        for member in objects(bytes)? {
+            // A member that is no object (the metadata) holds no code.
+            let Ok(object) = member else {
+                continue;
+            };
+            objects_read.push(Object::of(name, object.member, object.elf)?);
+        }
+    }
+    let mut prebuilt = Prebuilt::default();
+    let mut seen: BTreeSet<String> = wanted.clone();
+    let mut work: Vec<String> = wanted.iter().cloned().collect();
+    while let Some(symbol) = work.pop() {
+        let Some((object, function)) = objects_read.iter().find_map(|object| {
+            object
+                .functions
+                .get(&symbol)
+                .map(|function| (object, function))
+        }) else {
+            prebuilt.missing.push(symbol);
+            continue;
+        };
+        let mut read = object.read(&symbol, function);
+        if read
+            .exits
+            .iter()
+            .any(|exit| matches!(exit, Exit::Jump { .. }))
+        {
+            read.entries = objects_read
+                .iter()
+                .flat_map(|object| object.entries(&symbol))
+                .collect();
+            read.entries.sort();
+        }
+        for transfer in &read.transfers {
+            let defined = objects_read
+                .iter()
+                .any(|object| object.functions.contains_key(transfer));
+            if defined && seen.insert(transfer.clone()) {
+                work.push(transfer.clone());
+            }
+        }
+        prebuilt.read.push(read);
+    }
+    prebuilt.read.sort_by(|a, b| a.symbol.cmp(&b.symbol));
+    prebuilt.missing.sort();
+    Ok(prebuilt)
+}
+
+#[cfg(test)]
+pub(crate) mod tests;

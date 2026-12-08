@@ -151,6 +151,19 @@ fn facts(manifest: &Path, hash: &str, binary: Option<String>, records: Value) ->
     facts
 }
 
+/// The taken sidecar of the unit `hash` of `name` in `deps`, written at
+/// `second`.
+fn taken(view: &View, deps: &Path, name: &str, hash: &str, second: u64) {
+    view.file(
+        &deps.join(format!("{name}-{hash}.taken.json")),
+        serde_json::json!({"schema":2,"driver_id":"current","metadata_hash":hash,
+            "crate_name":name})
+        .to_string()
+        .as_bytes(),
+        second,
+    );
+}
+
 #[test]
 fn only_the_missing_package_is_invalidated() {
     let view = View::default();
@@ -287,6 +300,7 @@ fn copied_uplifts_in_a_separate_build_directory_require_unique_matching_outputs(
             serde_json::json!([]),
         );
         view.file(&sidecar, facts.to_string().as_bytes(), 11);
+        taken(&view, &deps, "fixture", "0123456789abcdef", 11);
         // Cargo copies the unit across file systems after the facts.
         let uplift = release.join(name);
         view.copy(&uplift, &hashed, 12);
@@ -378,6 +392,15 @@ fn only_the_workspace_s_target_units_are_checked_and_the_rest_are_named() {
             .as_bytes(),
         2,
     );
+    let deps = release.join("deps");
+    taken(&view, &deps, "fixture", "0123456789abcdef", 2);
+    // A dependency has its taken facts, and no large values.
+    view.file(
+        &deps.join("libexternal-2222222222222222.rlib"),
+        b"dependency",
+        1,
+    );
+    taken(&view, &deps, "external", "2222222222222222", 2);
     let messages = [
         library("fixture", manifest, release, "lib", "0123456789abcdef"),
         // A dependency outside the workspace, though built for the target.
@@ -415,7 +438,7 @@ fn only_the_workspace_s_target_units_are_checked_and_the_rest_are_named() {
     assert_eq!(
         statuses,
         [
-            ("external", "outside workspace (ordinary rustc)"),
+            ("external", "outside workspace"),
             ("fixture", "checked"),
             ("fixture", "host (ordinary rustc)"),
             ("fixture", "host (ordinary rustc)"),
@@ -428,6 +451,14 @@ fn only_the_workspace_s_target_units_are_checked_and_the_rest_are_named() {
         .find_map(|coverage| coverage.facts.as_ref())
         .expect("checked facts");
     assert_eq!(checked["records"], records);
+    // Every unit built for the target has its taken facts, a dependency's
+    // too; the host's have none.
+    let taken = report
+        .taken
+        .iter()
+        .map(|unit| (unit.package_id.as_str(), unit.status.as_str()))
+        .collect::<Vec<_>>();
+    assert_eq!(taken, [("fixture", "checked"), ("external", "checked")]);
     // A unit whose manifest is not its package's is refused.
     let other = Path::new("/root/other/Cargo.toml");
     view.file(other, b"other", 0);
@@ -478,6 +509,13 @@ fn a_unit_with_stale_facts_is_rebuilt_once_and_then_checked() {
                 assert!(!view.holds_directory(&fingerprint));
                 view.file(&unit, b"rebuilt", 3);
                 view.file(&sidecar, current.to_string().as_bytes(), 4);
+                taken(
+                    &view,
+                    &intermediates.join("deps"),
+                    "fixture",
+                    "0123456789abcdef",
+                    4,
+                );
             }
             Ok(messages.clone().into_bytes())
         })
@@ -534,7 +572,20 @@ fn a_fresh_build_renders_the_report_of_its_first_build() {
                 .as_bytes(),
             2,
         );
+        taken(&view, &release.join("deps"), "fixture", hash, 2);
     }
+    view.file(
+        &release.join("deps/libexternal-2222222222222222.rlib"),
+        b"dependency",
+        1,
+    );
+    taken(
+        &view,
+        &release.join("deps"),
+        "external",
+        "2222222222222222",
+        2,
+    );
     // Two feature variants of the workspace's package, and a dependency.
     let mut variant: Value = serde_json::from_str(&library(
         "fixture",
@@ -597,4 +648,56 @@ fn the_workspace_is_its_members_and_the_build_directory_cargo_names() {
     view.remove(member);
     assert!(workspace(&view, stdout.as_bytes()).is_err());
     assert!(workspace(&view, b"not metadata").is_err());
+}
+
+#[test]
+fn a_dependency_without_taken_facts_is_invalidated_by_its_package_name() {
+    let view = View::default();
+    let manifest = Path::new("/root/Cargo.toml");
+    view.file(manifest, b"fixture", 0);
+    let release = Path::new("/root/cache/firmware");
+    let collector = collector(manifest, release, release);
+    let deps = release.join("deps");
+    let unit = deps.join("libserde_core-2222222222222222.rlib");
+    view.file(&unit, b"dependency", 1);
+    let message = serde_json::json!({"reason":"compiler-artifact",
+        "package_id":"registry+https://github.com/rust-lang/crates.io-index#serde_core@1.0.228",
+        "manifest_path":"/registry/serde_core/Cargo.toml",
+        "target":{"name":"serde_core","kind":["lib"]},"filenames":[unit]})
+    .to_string();
+    let (report, missing) = collector
+        .collect(&view, message.as_bytes(), "runtime")
+        .expect("collect");
+    assert_eq!(
+        missing,
+        [("serde_core".into(), "2222222222222222".into())].into()
+    );
+    assert_eq!(report.taken[0].status, "missing taken facts");
+    // Facts older than the unit are stale.
+    taken(&view, &deps, "serde_core", "2222222222222222", 0);
+    let (report, missing) = collector
+        .collect(&view, message.as_bytes(), "runtime")
+        .expect("collect");
+    assert_eq!(missing.len(), 1);
+    assert_eq!(
+        report.taken[0].error.as_deref(),
+        Some("taken facts predate the artifact")
+    );
+    let fingerprint = release.join(".fingerprint/serde_core-2222222222222222");
+    view.directory(&fingerprint);
+    collector.invalidate(&view, &missing).expect("invalidate");
+    assert!(!view.holds_directory(&fingerprint));
+}
+
+#[test]
+fn a_package_ids_name_is_its_specs_or_its_sources_last_segment() {
+    assert_eq!(
+        package_name("registry+https://github.com/rust-lang/crates.io-index#serde_core@1.0.228"),
+        Some("serde_core")
+    );
+    assert_eq!(
+        package_name("path+file:///repository/tools/member#0.1.0"),
+        Some("member")
+    );
+    assert_eq!(package_name("fixture"), None);
 }

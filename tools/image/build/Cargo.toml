@@ -10,6 +10,7 @@ description = "The one image pipeline: build(ImageSpec) -> ImageBundle, with the
 
 [dependencies]
 oer-tools-analysis-elf = { path = "../../analysis/elf" }
+oer-tools-analysis-riscv-decode = { path = "../../analysis/riscv-decode" }
 oer-tools-image-bundle = { path = "../bundle" }
 oer-tools-image-checks = { path = "../checks" }
 oer-tools-image-esp-idf = { path = "../esp-idf" }

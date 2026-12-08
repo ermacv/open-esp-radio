@@ -16,6 +16,7 @@ use crate::{Result, build_log::BuildLog};
 
 const BINARY: &str = "oer-tools-image-compiler-facts";
 const SUFFIX: &str = ".large-values.json";
+const TAKEN_SUFFIX: &str = ".taken.json";
 
 /// Which file of the host a path names: two paths with one identity are
 /// links of one file.
@@ -223,6 +224,10 @@ pub(crate) struct Report {
     schema: u32,
     max_move_bytes: u64,
     crates: Vec<Coverage>,
+    /// Every unit compiled for the target with its taken sidecar, which
+    /// [`Report::publish_taken`] assembles into the image's fact.
+    #[serde(skip)]
+    taken: Vec<crate::taken::Unit>,
 }
 
 impl Report {
@@ -231,11 +236,18 @@ impl Report {
             schema: 1,
             max_move_bytes: limit,
             crates: Vec::new(),
+            taken: Vec::new(),
         }
     }
 
     pub(crate) fn append(&mut self, other: Self) {
         self.crates.extend(other.crates);
+        self.taken.extend(other.taken);
+    }
+
+    /// Write the image's taken-address fact (`taken.json`) into `output`.
+    pub(crate) fn publish_taken(&self, output: &Path) -> Result<()> {
+        crate::taken::publish(&self.taken, output)
     }
 
     pub(crate) fn publish(&mut self, output: &Path) -> Result<()> {
@@ -306,6 +318,15 @@ impl Report {
                 &b.features,
             ))
         });
+    }
+}
+
+/// The package name of a Cargo package id: `…#name@version`, or `…/name#version`.
+fn package_name(id: &str) -> Option<&str> {
+    let (source, spec) = id.rsplit_once('#')?;
+    match spec.split_once('@') {
+        Some((name, _)) => Some(name),
+        None => source.rsplit('/').next(),
     }
 }
 
@@ -462,6 +483,54 @@ impl Collector {
         Ok(report)
     }
 
+    /// The taken sidecar of `artifact`'s unit, current with its outputs.
+    fn taken(&self, cache: &impl Cache, artifact: &Artifact) -> Result<Value> {
+        let path = self.artifact(cache, artifact)?;
+        let stem = path
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .ok_or("invalid artifact name")?;
+        let name = if artifact.executable.is_some() {
+            stem
+        } else {
+            stem.strip_prefix("lib")
+                .ok_or("invalid Rust library name")?
+        };
+        let sidecar = path.with_file_name(format!("{name}{TAKEN_SUFFIX}"));
+        let written = cache.modified(&sidecar)?;
+        for file in artifact
+            .filenames
+            .iter()
+            .filter(|file| file.parent() == path.parent())
+            .chain(std::iter::once(&path))
+        {
+            if written < cache.modified(file)? {
+                return Err("taken facts predate the artifact".into());
+            }
+        }
+        let report: Value = serde_json::from_slice(&cache.read(&sidecar)?)?;
+        if report["schema"] != crate::taken::SCHEMA
+            || report["driver_id"] != self.driver_id
+            || !report["metadata_hash"].is_string()
+        {
+            return Err(format!("stale or invalid taken facts: {}", sidecar.display()).into());
+        }
+        Ok(report)
+    }
+
+    /// The Cargo unit hash of `artifact`'s hashed output.
+    fn unit_hash(&self, cache: &impl Cache, artifact: &Artifact) -> Result<String> {
+        let path = self.artifact(cache, artifact)?;
+        Ok(path
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .and_then(|stem| stem.rsplit_once('-'))
+            .map(|(_, hash)| hash)
+            .filter(|hash| valid_hash(hash))
+            .ok_or("invalid Cargo unit hash")?
+            .to_owned())
+    }
+
     fn collect(
         &self,
         cache: &impl Cache,
@@ -507,21 +576,41 @@ impl Collector {
                         coverage.facts = Some(facts);
                     }
                     Err(error) => {
-                        let path = self.artifact(cache, &artifact)?;
-                        let hash = path
-                            .file_stem()
-                            .and_then(|stem| stem.to_str())
-                            .and_then(|stem| stem.rsplit_once('-'))
-                            .map(|(_, hash)| hash)
-                            .filter(|hash| valid_hash(hash))
-                            .ok_or("invalid Cargo unit hash")?;
-                        missing.insert((package.id.clone(), hash.to_owned()));
+                        missing.insert((package.name.clone(), self.unit_hash(cache, &artifact)?));
                         coverage.status = "missing compiler facts".into();
                         coverage.error = Some(error.to_string());
                     }
                 }
             } else {
-                coverage.status = "outside workspace (ordinary rustc)".into();
+                coverage.status = "outside workspace".into();
+            }
+            // Every unit compiled for the target has its taken sidecar,
+            // the workspace's and its dependencies'.
+            if coverage.status != "host (ordinary rustc)" {
+                let (status, facts, error) = match self.taken(cache, &artifact) {
+                    Ok(facts) => ("checked", Some(facts), None),
+                    Err(error) => {
+                        // A workspace package by the workspace's metadata, a
+                        // dependency by its package id.
+                        let name = self
+                            .packages
+                            .get(&artifact.package_id)
+                            .map(|package| package.name.as_str())
+                            .or_else(|| package_name(&artifact.package_id))
+                            .ok_or("a Cargo package id without a name")?;
+                        missing.insert((name.to_owned(), self.unit_hash(cache, &artifact)?));
+                        ("missing taken facts", None, Some(error.to_string()))
+                    }
+                };
+                report.taken.push(crate::taken::Unit {
+                    stage: stage.into(),
+                    package_id: artifact.package_id.clone(),
+                    target: artifact.target.name.clone(),
+                    features: artifact.features.clone(),
+                    status: status.into(),
+                    facts,
+                    error,
+                });
             }
             report.crates.push(coverage);
         }
@@ -529,21 +618,18 @@ impl Collector {
         Ok((report, missing))
     }
 
+    /// Remove the fingerprint of each unit `(package name, hash)`.
     fn invalidate(&self, cache: &impl Cache, units: &BTreeSet<(String, String)>) -> Result<()> {
-        for (id, hash) in units {
-            let package = self.packages.get(id).ok_or("missing workspace package")?;
+        for (name, hash) in units {
             if !valid_hash(hash) {
                 return Err("invalid Cargo unit hash".into());
             }
-            eprintln!(
-                "large-values: rebuilding {} for missing compiler facts",
-                package.name
-            );
+            eprintln!("compiler facts: rebuilding {name} for missing compiler facts");
             cache.remove_directory(
                 &self
                     .intermediates
                     .join(".fingerprint")
-                    .join(format!("{}-{hash}", package.name)),
+                    .join(format!("{name}-{hash}")),
             )?;
         }
         Ok(())

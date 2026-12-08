@@ -184,6 +184,10 @@ pub(crate) fn build<H: Hold>(
             .warnings
             .push(format!("large-values report: {error}")),
     }
+    match values.publish_taken(&output) {
+        Ok(()) => bundle.reports.push("taken.json".into()),
+        Err(error) => bundle.warnings.push(format!("taken report: {error}")),
+    }
     if let Some(checks) = &spec.checks {
         let outcome = checks
             .bootstrap(

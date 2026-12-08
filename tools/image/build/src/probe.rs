@@ -231,6 +231,9 @@ pub fn build(parent: Parent, root: &Path, package: &str, jobs: Option<usize>) ->
     if let Err(error) = values.borrow_mut().publish(&output) {
         eprintln!("warning: large-values report: {error}");
     }
+    if let Err(error) = values.borrow().publish_taken(&output) {
+        eprintln!("warning: taken report: {error}");
+    }
     for elf in images.borrow().iter() {
         let name = elf.file_name().ok_or("probe executable has no file name")?;
         if let Err(error) = oer_tools_image_checks::stack::reachability::probe(
