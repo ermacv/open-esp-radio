@@ -1,4 +1,4 @@
-error[E0599]: no method named `link` found for struct `LinkedPeer<'a, E>` in the current scope
+error[E0599]: no method named `link` found for struct `LinkedPeer<'a, E, PEERS>` in the current scope
   --> tests/ui/link_of_a_linked_peer.rs:30:14
    |
 30 |         peer.link(); // ui-error: E0599

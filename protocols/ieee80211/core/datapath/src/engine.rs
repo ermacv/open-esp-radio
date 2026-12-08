@@ -52,6 +52,7 @@
 //! both back at the data's stop.
 
 use core::marker::PhantomData;
+use oer_portable_bounded::Index;
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
 
 use oer_portable_events::{EventSink, report};
@@ -137,32 +138,44 @@ pub trait Network<M, L> {
 pub trait Rates<'id, K> {
     /// The plan of a single MPDU of an arena's `plan` to `peer`; `None`
     /// when the policy gives none now, and the arena waits.
-    fn arena_single(&mut self, peer: u8, plan: PpduPlan) -> Option<RetryPlan<PortRate<'id, K>>>;
+    fn arena_single<const PEERS: usize>(
+        &mut self,
+        peer: Peer<PEERS>,
+        plan: PpduPlan,
+    ) -> Option<RetryPlan<PortRate<'id, K>>>;
 
     /// The rates of an aggregate of an arena's `plan` to `peer`; `None`
     /// when the policy gives none now, and the arena waits.
-    fn arena_aggregate(&mut self, peer: u8, plan: PpduPlan) -> Option<AggregateRates<'id, K>>;
+    fn arena_aggregate<const PEERS: usize>(
+        &mut self,
+        peer: Peer<PEERS>,
+        plan: PpduPlan,
+    ) -> Option<AggregateRates<'id, K>>;
 
     /// The retry plan of a single to `peer` of `tid`; `None` when the
     /// policy gives none now, and the MSDU waits.
-    fn single(&mut self, peer: u8, tid: WmmUserPriority) -> Option<RetryPlan<PortRate<'id, K>>>;
+    fn single<const PEERS: usize>(
+        &mut self,
+        peer: Peer<PEERS>,
+        tid: WmmUserPriority,
+    ) -> Option<RetryPlan<PortRate<'id, K>>>;
 
     /// What an end of `peer`'s data teaches.
-    fn learn<A: Copy, B: Copy, D: Copy>(
+    fn learn<A: Copy, B: Copy, D: Copy, const PEERS: usize>(
         &mut self,
-        peer: u8,
+        peer: Peer<PEERS>,
         lesson: RateLesson<A, B, D>,
         now: Instant,
     );
 }
 
 /// The rates of `peer`'s arenas, as the plane asks them.
-struct PeerRates<'a, R> {
+struct PeerRates<'a, R, const PEERS: usize> {
     rates: &'a mut R,
-    peer: u8,
+    peer: Peer<PEERS>,
 }
 
-impl<'id, K, R: Rates<'id, K>> PlanRates<'id, K> for PeerRates<'_, R> {
+impl<'id, K, R: Rates<'id, K>, const PEERS: usize> PlanRates<'id, K> for PeerRates<'_, R, PEERS> {
     fn single(&mut self, plan: PpduPlan) -> Option<RetryPlan<PortRate<'id, K>>> {
         self.rates.arena_single(self.peer, plan)
     }
@@ -216,7 +229,11 @@ pub trait Told<'id> {
     /// A received management frame or EAPOL of `peer` (`None`: of no linked
     /// peer), read in place inside the round: it goes back to the ring
     /// after the call.
-    fn frame<M: RxMetadata>(&mut self, peer: Option<u8>, frame: &Received<'_, M>);
+    fn frame<M: RxMetadata, const PEERS: usize>(
+        &mut self,
+        peer: Option<Peer<PEERS>>,
+        frame: &Received<'_, M>,
+    );
 
     /// The TID `peer`'s link named ([`UnnamedTids::name`]) has nothing in
     /// the port's places: `number` is the one its next data MPDU carries,
@@ -242,31 +259,50 @@ pub struct Turn<'t, P, N, R, E, C> {
 }
 
 /// A peer of an engine of `PEERS`: an index of its table, checked when it
-/// is made.
+/// is made, the one check of a peer's number.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-pub struct Peer<const PEERS: usize>(u8);
+pub struct Peer<const PEERS: usize>(Index<PEERS>);
 
 impl<const PEERS: usize> Peer<PEERS> {
     /// The peer at `index`, when the table has it.
     pub const fn new(index: u8) -> Option<Self> {
-        if (index as usize) < PEERS {
-            Some(Self(index))
-        } else {
-            None
+        match Index::try_from_byte(index) {
+            Some(index) => Some(Self(index)),
+            None => None,
         }
     }
 
-    /// Its index.
-    pub const fn index(self) -> u8 {
-        self.0
+    /// Its number, as the controller names it.
+    pub const fn to_u8(self) -> u8 {
+        self.0.to_u8()
+    }
+
+    /// The peer at a table's `index`.
+    pub(crate) const fn of_index(index: Index<PEERS>) -> Self {
+        Self(index)
+    }
+
+    /// Every peer, in their order.
+    pub(crate) fn every() -> impl Iterator<Item = Self> {
+        Index::every().into_iter().map(Self)
+    }
+
+    /// Its entry of a table of the peers.
+    pub(crate) fn read<T: Copy>(self, table: &[T; PEERS]) -> T {
+        self.0.read(table)
+    }
+
+    pub(crate) fn entry<T>(self, table: &[T; PEERS]) -> &T {
+        self.0.entry(table)
+    }
+
+    pub(crate) fn slot<T>(self, table: &mut [T; PEERS]) -> &mut T {
+        self.0.slot(table)
     }
 }
 
 /// A station's one peer: its access point.
-pub const ACCESS_POINT: Peer<1> = match Peer::new(0) {
-    Some(peer) => peer,
-    None => panic!("a station's table has its access point"),
-};
+pub const ACCESS_POINT: Peer<1> = Peer(Index::FIRST);
 
 /// The link's numbers have no space of that kind: a link without QoS has
 /// no TID spaces (its peer did not negotiate QoS).
@@ -298,7 +334,7 @@ pub trait Form: sealed::Sealed {
     /// The role of the interface whose data goes so.
     type Role: InterfaceRole;
     /// What the form holds while its data runs.
-    type Running<'id, K, const SLOTS: usize>;
+    type Running<'id, K, const PEERS: usize, const SLOTS: usize>;
     /// What a linked peer's entry keeps of its link.
     type Entry<L, T>;
     /// The interface's pairwise key places as the form holds them while
@@ -336,7 +372,7 @@ impl sealed::Sealed for Singles {}
 
 impl Form for Arenas {
     type Role = StationRole;
-    type Running<'id, K, const SLOTS: usize> = StationRunning<'id, K, SLOTS>;
+    type Running<'id, K, const PEERS: usize, const SLOTS: usize> = StationRunning<'id, K, SLOTS>;
     type Entry<L, T> = StationEntry<L>;
     type Keys<'id, T, const PEERS: usize> = StationKey<'id, T>;
     type Rights<
@@ -359,7 +395,7 @@ impl Form for Arenas {
 
 impl Form for Singles {
     type Role = AccessPointRole;
-    type Running<'id, K, const SLOTS: usize> = ApRunning<'id, K, SLOTS>;
+    type Running<'id, K, const PEERS: usize, const SLOTS: usize> = ApRunning<'id, K, PEERS, SLOTS>;
     type Entry<L, T> = ClientLink<L>;
     type Keys<'id, T, const PEERS: usize> = ApKeys<'id, PEERS>;
     type Rights<
@@ -421,27 +457,26 @@ pub struct StationRunning<'id, K, const SLOTS: usize> {
 /// What an access point's data holds while it runs: a lane a transmit
 /// queue, in `WmmAccessCategory::select`'s order, and the long chains,
 /// which its data does not use until its aggregation.
-pub struct ApRunning<'id, K, const SLOTS: usize> {
+pub struct ApRunning<'id, K, const PEERS: usize, const SLOTS: usize> {
     /// The queues' places, a lane each: free, or its chain of one on the
     /// air with what the engine keeps of its single.
-    lanes: QueuePlaces<'id, InFlight<'id, K>>,
+    lanes: QueuePlaces<'id, InFlight<'id, K, PEERS>>,
     chains: (LongChain<'id, First, SLOTS>, LongChain<'id, Second, SLOTS>),
 }
 
 /// What the engine keeps of a single in flight, for its end.
-struct InFlight<'id, K> {
-    peer: u8,
-    queue: QueueId,
+struct InFlight<'id, K, const PEERS: usize> {
+    queue: QueueId<PEERS>,
     plan: RetryPlan<PortRate<'id, K>>,
     psdu: u32,
 }
 
-impl<K> Clone for InFlight<'_, K> {
+impl<K, const PEERS: usize> Clone for InFlight<'_, K, PEERS> {
     fn clone(&self) -> Self {
         *self
     }
 }
-impl<K> Copy for InFlight<'_, K> {}
+impl<K, const PEERS: usize> Copy for InFlight<'_, K, PEERS> {}
 
 /// The gate the controller lent.
 enum Gate<'id> {
@@ -865,7 +900,7 @@ struct Running<
     const SLOTS: usize,
     const WINDOW: usize,
 > {
-    form: F::Running<'id, K, SLOTS>,
+    form: F::Running<'id, K, PEERS, SLOTS>,
     interface: Interface<'id, F::Role, F::Keys<'id, T, PEERS>>,
     groups: [GroupSlot<'id, F::Role>; GROUPS],
     /// The receive agreements and the reorder: a station's, which phase B
@@ -1031,7 +1066,7 @@ pub struct Seal(());
 
 /// The form-specific half of the sections, which only the engine calls
 /// ([`Seal`]).
-pub trait Sections<'id, P: ReceivePort<'id>> {
+pub trait Sections<'id, P: ReceivePort<'id>, const PEERS: usize> {
     /// The rights of the form's layout: the radio's and its interface's.
     type Rights;
     /// The role of the engine's one interface.
@@ -1050,7 +1085,7 @@ pub trait Sections<'id, P: ReceivePort<'id>> {
         _seal: Seal,
         network: &N,
         memory: &P::Memory,
-    ) -> Result<QueueId, IntakeRefusal>;
+    ) -> Result<QueueId<PEERS>, IntakeRefusal>;
 
     /// Take queued MSDUs into the form's places, counting each taken
     /// against the budget in `taken`: the MSDUs that left their queues
@@ -1075,7 +1110,7 @@ pub trait Sections<'id, P: ReceivePort<'id>> {
     ) -> Option<PpduPlan>;
 
     /// The queue the next MSDU would be taken from now.
-    fn next_queue(&self, _seal: Seal) -> Option<QueueId>;
+    fn next_queue(&self, _seal: Seal) -> Option<QueueId<PEERS>>;
 
     /// Read the end of the form's air and settle it, and serve the port's
     /// transmit facts.
@@ -1113,7 +1148,7 @@ pub trait Sections<'id, P: ReceivePort<'id>> {
     fn unlink_form<N: Network<P::Memory, P::Lent>, E: EventSink<DataEvent>>(
         &mut self,
         _seal: Seal,
-        peer: u8,
+        peer: Peer<PEERS>,
         port: &mut P,
         network: &mut N,
         events: &mut E,
@@ -1132,14 +1167,19 @@ pub trait Sections<'id, P: ReceivePort<'id>> {
     ) -> Rest;
 
     /// Take the next number of `peer`'s link's own space.
-    fn own_number(&mut self, _seal: Seal, peer: u8) -> Option<SequenceNumber>;
+    fn own_number(&mut self, _seal: Seal, peer: Peer<PEERS>) -> Option<SequenceNumber>;
 
     /// Name `tid` of `peer`'s link: its intake waits from now.
     ///
     /// # Errors
     ///
     /// The link has no sequence space per TID; nothing changed.
-    fn name_tid(&mut self, _seal: Seal, peer: u8, tid: WmmUserPriority) -> Result<(), NoSpace>;
+    fn name_tid(
+        &mut self,
+        _seal: Seal,
+        peer: Peer<PEERS>,
+        tid: WmmUserPriority,
+    ) -> Result<(), NoSpace>;
 
     /// Tell each draining TID whose port's places hold nothing of it its
     /// number ([`Told::tid_named`]).
@@ -1219,9 +1259,9 @@ impl<
     }
 
     /// `peer`'s linked entry, while the data flows.
-    fn linked_mut(&mut self, peer: u8) -> Option<&mut Linked<EntryOf<'id, P, F, T>>> {
-        match (&self.data, self.entries.get_mut(usize::from(peer))) {
-            (Data::Flowing(_), Some(Entry::Linked(linked))) => Some(linked),
+    fn linked_mut(&mut self, peer: Peer<PEERS>) -> Option<&mut Linked<EntryOf<'id, P, F, T>>> {
+        match (&self.data, peer.slot(&mut self.entries)) {
+            (Data::Flowing(_), Entry::Linked(linked)) => Some(linked),
             _ => None,
         }
     }
@@ -1476,6 +1516,7 @@ where
     Self: Sections<
             'id,
             P,
+            PEERS,
             Rights = F::Rights<'id, PEERS, SLOTS, GROUPS, AGREEMENTS>,
             Key = T,
             Role = F::Role,
@@ -1597,7 +1638,7 @@ where
     /// End `peer`'s link: its queued MSDUs go home, its entry is free.
     fn unlink<N: Network<P::Memory, P::Lent>, E: EventSink<DataEvent>>(
         &mut self,
-        peer: u8,
+        peer: Peer<PEERS>,
         port: &mut P,
         network: &mut N,
         events: &mut E,
@@ -1609,9 +1650,7 @@ where
         // Its accounts start anew at its next link (`link`): what is still
         // on the air charges them after this.
         self.unlink_form(Seal(()), peer, port, network, events);
-        if let Some(entry) = self.entries.get_mut(usize::from(peer)) {
-            *entry = Entry::Free;
-        }
+        *peer.slot(&mut self.entries) = Entry::Free;
     }
 
     /// Link the free `peer`: its entry holds `link`.
@@ -1622,19 +1661,17 @@ where
         C: Told<'id>,
     >(
         &mut self,
-        peer: u8,
+        peer: Peer<PEERS>,
         link: EntryOf<'id, P, F, T>,
         turn: &mut Turn<'_, P, N, R, E, C>,
     ) -> Rest {
         self.links = self.links.wrapping_add(1);
-        if let Some(entry) = self.entries.get_mut(usize::from(peer)) {
-            *entry = Entry::Linked(Linked {
-                link,
-                carrying: Carrying::Carrying,
-                hold: Hold::Nothing,
-                owed: [None; 8],
-            });
-        }
+        *peer.slot(&mut self.entries) = Entry::Linked(Linked {
+            link,
+            carrying: Carrying::Carrying,
+            hold: Hold::Nothing,
+            owed: [None; 8],
+        });
         // The peer's accounts start anew: what was on the air when its last
         // link ended charged them after the unlink.
         self.queues.reset_peer(peer);
@@ -1848,54 +1885,54 @@ pub struct FlowingData<'a, E>(&'a mut E);
 pub struct StoppingData<'a, E>(&'a mut E);
 
 /// What a peer's place is now.
-pub enum PeerPlace<'a, E> {
+pub enum PeerPlace<'a, E, const PEERS: usize> {
     /// It has no link.
-    Free(FreePeer<'a, E>),
+    Free(FreePeer<'a, E, PEERS>),
     /// It has one.
-    Linked(LinkedPeer<'a, E>),
+    Linked(LinkedPeer<'a, E, PEERS>),
 }
 
 /// A free peer's handle.
-pub struct FreePeer<'a, E> {
+pub struct FreePeer<'a, E, const PEERS: usize> {
     engine: &'a mut E,
-    peer: u8,
+    peer: Peer<PEERS>,
 }
 
 /// A linked peer's handle.
-pub struct LinkedPeer<'a, E> {
+pub struct LinkedPeer<'a, E, const PEERS: usize> {
     engine: &'a mut E,
-    peer: u8,
+    peer: Peer<PEERS>,
 }
 
 /// What a linked peer's named TID is now: one TID at a time is named.
-pub enum NamePlace<'a, E> {
+pub enum NamePlace<'a, E, const PEERS: usize> {
     /// No TID is named: one may be.
-    Unnamed(UnnamedTids<'a, E>),
+    Unnamed(UnnamedTids<'a, E, PEERS>),
     /// A TID was named: its intake waits, and its number is told
     /// ([`Told::tid_named`]) once the port's places hold nothing of it.
-    Draining(DrainingTid<'a, E>),
+    Draining(DrainingTid<'a, E, PEERS>),
     /// Its number was told: its intake waits for the agreement's start on
     /// it or for the controller's release.
-    Named(NamedTid<'a, E>),
+    Named(NamedTid<'a, E, PEERS>),
 }
 
 /// The handle of a link with no TID named.
-pub struct UnnamedTids<'a, E> {
+pub struct UnnamedTids<'a, E, const PEERS: usize> {
     engine: &'a mut E,
-    peer: u8,
+    peer: Peer<PEERS>,
 }
 
 /// The handle of a named TID whose number is not told yet.
-pub struct DrainingTid<'a, E> {
+pub struct DrainingTid<'a, E, const PEERS: usize> {
     engine: &'a mut E,
-    peer: u8,
+    peer: Peer<PEERS>,
     tid: WmmUserPriority,
 }
 
 /// The handle of a named TID whose number was told.
-pub struct NamedTid<'a, E> {
+pub struct NamedTid<'a, E, const PEERS: usize> {
     engine: &'a mut E,
-    peer: u8,
+    peer: Peer<PEERS>,
     tid: WmmUserPriority,
     number: SequenceNumber,
 }
@@ -2010,6 +2047,7 @@ where
     engine!(): Sections<
             'id,
             P,
+            PEERS,
             Rights = F::Rights<'id, PEERS, SLOTS, GROUPS, AGREEMENTS>,
             Key = T,
             Role = F::Role,
@@ -2027,18 +2065,12 @@ where
     }
 
     /// `peer`'s place.
-    pub fn peer(&mut self, peer: Peer<PEERS>) -> PeerPlace<'_, engine!()> {
+    pub fn peer(&mut self, peer: Peer<PEERS>) -> PeerPlace<'_, engine!(), PEERS> {
         let engine = &mut *self.0;
-        if let Some(Entry::Linked(_)) = engine.entries.get(usize::from(peer.0)) {
-            PeerPlace::Linked(LinkedPeer {
-                engine,
-                peer: peer.0,
-            })
+        if let Entry::Linked(_) = peer.entry(&engine.entries) {
+            PeerPlace::Linked(LinkedPeer { engine, peer })
         } else {
-            PeerPlace::Free(FreePeer {
-                engine,
-                peer: peer.0,
-            })
+            PeerPlace::Free(FreePeer { engine, peer })
         }
     }
 
@@ -2092,10 +2124,8 @@ where
         turn: &mut Turn<'_, P, N, R, E, C>,
     ) -> DataStop<F::Rights<'id, PEERS, SLOTS, GROUPS, AGREEMENTS>> {
         let engine = self.0;
-        for peer in 0..PEERS {
-            if let Ok(peer) = u8::try_from(peer)
-                && let Some(Entry::Linked(_)) = engine.entries.get(usize::from(peer))
-            {
+        for peer in Peer::<PEERS>::every() {
+            if let Entry::Linked(_) = peer.entry(&engine.entries) {
                 engine.unlink(peer, turn.port, turn.network, turn.events);
             }
         }
@@ -2134,6 +2164,7 @@ where
     engine!(): Sections<
             'id,
             P,
+            PEERS,
             Rights = F::Rights<'id, PEERS, SLOTS, GROUPS, AGREEMENTS>,
             Key = T,
             Role = F::Role,
@@ -2174,11 +2205,12 @@ impl<
     const AGREEMENTS: usize,
     const SLOTS: usize,
     const WINDOW: usize,
-> LinkedPeer<'a, engine!()>
+> LinkedPeer<'a, engine!(), PEERS>
 where
     engine!(): Sections<
             'id,
             P,
+            PEERS,
             Rights = F::Rights<'id, PEERS, SLOTS, GROUPS, AGREEMENTS>,
             Key = T,
             Role = F::Role,
@@ -2264,7 +2296,7 @@ where
     }
 
     /// The place of the link's named TID.
-    pub fn naming(&mut self) -> NamePlace<'_, engine!()> {
+    pub fn naming(&mut self) -> NamePlace<'_, engine!(), PEERS> {
         let hold = self
             .engine
             .linked_mut(self.peer)
@@ -2332,11 +2364,12 @@ impl<
     const AGREEMENTS: usize,
     const SLOTS: usize,
     const WINDOW: usize,
-> UnnamedTids<'a, engine!()>
+> UnnamedTids<'a, engine!(), PEERS>
 where
     engine!(): Sections<
             'id,
             P,
+            PEERS,
             Rights = F::Rights<'id, PEERS, SLOTS, GROUPS, AGREEMENTS>,
             Key = T,
             Role = F::Role,
@@ -2381,11 +2414,12 @@ impl<
     const AGREEMENTS: usize,
     const SLOTS: usize,
     const WINDOW: usize,
-> DrainingTid<'a, engine!()>
+> DrainingTid<'a, engine!(), PEERS>
 where
     engine!(): Sections<
             'id,
             P,
+            PEERS,
             Rights = F::Rights<'id, PEERS, SLOTS, GROUPS, AGREEMENTS>,
             Key = T,
             Role = F::Role,
@@ -2425,11 +2459,12 @@ impl<
     const AGREEMENTS: usize,
     const SLOTS: usize,
     const WINDOW: usize,
-> NamedTid<'a, engine!()>
+> NamedTid<'a, engine!(), PEERS>
 where
     engine!(): Sections<
             'id,
             P,
+            PEERS,
             Rights = F::Rights<'id, PEERS, SLOTS, GROUPS, AGREEMENTS>,
             Key = T,
             Role = F::Role,
@@ -2482,13 +2517,14 @@ fn unhold<
     const WINDOW: usize,
 >(
     engine: &mut engine!(),
-    peer: u8,
+    peer: Peer<PEERS>,
     turn: &mut Turn<'_, P, N, R, E, C>,
 ) -> Rest
 where
     engine!(): Sections<
             'id,
             P,
+            PEERS,
             Rights = F::Rights<'id, PEERS, SLOTS, GROUPS, AGREEMENTS>,
             Key = T,
             Role = F::Role,
@@ -2521,6 +2557,7 @@ where
     engine!(): Sections<
             'id,
             P,
+            PEERS,
             Rights = F::Rights<'id, PEERS, SLOTS, GROUPS, AGREEMENTS>,
             Key = T,
             Role = F::Role,
@@ -2571,6 +2608,7 @@ where
     engine!(): Sections<
             'id,
             P,
+            PEERS,
             Rights = F::Rights<'id, PEERS, SLOTS, GROUPS, AGREEMENTS>,
             Key = T,
             Role = F::Role,
@@ -2614,6 +2652,7 @@ where
     engine!(): Sections<
             'id,
             P,
+            PEERS,
             Rights = F::Rights<'id, PEERS, SLOTS, GROUPS, AGREEMENTS>,
             Key = T,
             Role = F::Role,
@@ -2643,7 +2682,7 @@ impl<
     const AGREEMENTS: usize,
     const SLOTS: usize,
     const WINDOW: usize,
-> FreePeer<'a, station!()>
+> FreePeer<'a, station!(), 1>
 where
     P: ReceivePort<'id, Layout = StationLayout<SLOTS, GROUPS, AGREEMENTS>>,
     P::Ack: Copy,
@@ -2689,7 +2728,7 @@ impl<
     const AGREEMENTS: usize,
     const SLOTS: usize,
     const WINDOW: usize,
-> FreePeer<'a, access_point!()>
+> FreePeer<'a, access_point!(), PEERS>
 where
     P: ReceivePort<'id, Layout = AccessPointLayout<PEERS, SLOTS, GROUPS, AGREEMENTS>>,
     P::Ack: Copy,
@@ -2722,7 +2761,7 @@ impl<
     const AGREEMENTS: usize,
     const SLOTS: usize,
     const WINDOW: usize,
-> LinkedPeer<'a, station!()>
+> LinkedPeer<'a, station!(), 1>
 where
     P: ReceivePort<'id, Layout = StationLayout<SLOTS, GROUPS, AGREEMENTS>>,
     P::Ack: Copy,
@@ -2793,7 +2832,7 @@ impl<
     const AGREEMENTS: usize,
     const SLOTS: usize,
     const WINDOW: usize,
-> NamedTid<'a, station!()>
+> NamedTid<'a, station!(), 1>
 where
     P: ReceivePort<'id, Layout = StationLayout<SLOTS, GROUPS, AGREEMENTS>>,
     P::Ack: Copy,
@@ -2841,7 +2880,7 @@ impl<
     const AGREEMENTS: usize,
     const SLOTS: usize,
     const WINDOW: usize,
-> LinkedPeer<'a, station!()>
+> LinkedPeer<'a, station!(), 1>
 where
     P: ReceivePort<'id, Layout = StationLayout<SLOTS, GROUPS, AGREEMENTS>>,
     P::Ack: Copy,
@@ -2900,7 +2939,7 @@ impl<
     const AGREEMENTS: usize,
     const SLOTS: usize,
     const WINDOW: usize,
-> Sections<'id, P> for station!()
+> Sections<'id, P, 1> for station!()
 where
     P: ReceivePort<'id, Layout = StationLayout<SLOTS, GROUPS, AGREEMENTS>>,
     P::Ack: Copy,
@@ -2949,7 +2988,7 @@ where
         _seal: Seal,
         network: &N,
         memory: &P::Memory,
-    ) -> Result<QueueId, IntakeRefusal> {
+    ) -> Result<QueueId<1>, IntakeRefusal> {
         let (Data::Flowing(running), [Entry::Linked(_)]) = (&self.data, &self.entries) else {
             return Err(IntakeRefusal::NoLink);
         };
@@ -3097,10 +3136,18 @@ where
             return None;
         };
         let rates = &mut *turn.rates;
-        plane.publication(turn.port, gate, turn.now, &mut PeerRates { rates, peer: 0 })
+        plane.publication(
+            turn.port,
+            gate,
+            turn.now,
+            &mut PeerRates {
+                rates,
+                peer: ACCESS_POINT,
+            },
+        )
     }
 
-    fn next_queue(&self, _seal: Seal) -> Option<QueueId> {
+    fn next_queue(&self, _seal: Seal) -> Option<QueueId<1>> {
         // A named TID's queue waits for its name's end.
         let hold = match &self.entries {
             [Entry::Linked(linked)] => linked.hold.tid().map(QueueId::of_tid),
@@ -3159,14 +3206,14 @@ where
             turn.now,
             &mut PeerRates {
                 rates: &mut *turn.rates,
-                peer: 0,
+                peer: ACCESS_POINT,
             },
             |memory| network.home(memory),
             turn.events,
         );
         if let Some(settled) = settled {
             if let Some(lesson) = settled.lesson {
-                turn.rates.learn(0, lesson, turn.now);
+                turn.rates.learn(ACCESS_POINT, lesson, turn.now);
             }
             queues.charge(QueueId::of_tid(settled.tid), settled.cost);
             if let (Some((tid, head)), [Entry::Linked(linked)]) = (settled.bar, entries) {
@@ -3235,7 +3282,7 @@ where
     fn unlink_form<N: Network<P::Memory, P::Lent>, E: EventSink<DataEvent>>(
         &mut self,
         _seal: Seal,
-        _peer: u8,
+        _peer: Peer<1>,
         port: &mut P,
         network: &mut N,
         events: &mut E,
@@ -3400,7 +3447,7 @@ where
                     let to_us =
                         header.receiver == own || IndividualAddress::new(header.receiver).is_none();
                     (header.transmitter == bssid && to_us).then_some(RxPeer {
-                        peer: 0,
+                        peer: ACCESS_POINT,
                         protection,
                         carrying: carrying?,
                     })
@@ -3410,14 +3457,19 @@ where
         )
     }
 
-    fn own_number(&mut self, _seal: Seal, _peer: u8) -> Option<SequenceNumber> {
+    fn own_number(&mut self, _seal: Seal, _peer: Peer<1>) -> Option<SequenceNumber> {
         match &mut self.entries {
             [Entry::Linked(linked)] => linked.link.numbers.take(LinkSpace::Station),
             [Entry::Free] => None,
         }
     }
 
-    fn name_tid(&mut self, _seal: Seal, _peer: u8, tid: WmmUserPriority) -> Result<(), NoSpace> {
+    fn name_tid(
+        &mut self,
+        _seal: Seal,
+        _peer: Peer<1>,
+        tid: WmmUserPriority,
+    ) -> Result<(), NoSpace> {
         match &mut self.entries {
             [Entry::Linked(linked)] if linked.link.numbers.qos() => {
                 linked.hold = Hold::Draining(tid);
@@ -3440,7 +3492,7 @@ where
         }
         let number = linked.link.numbers.next(tid);
         linked.hold = Hold::Named(tid, number);
-        told.tid_named(Peer::<1>(0), tid, number);
+        told.tid_named(ACCESS_POINT, tid, number);
     }
 }
 
@@ -3456,7 +3508,7 @@ impl<
     const AGREEMENTS: usize,
     const SLOTS: usize,
     const WINDOW: usize,
-> Sections<'id, P> for access_point!()
+> Sections<'id, P, PEERS> for access_point!()
 where
     P: ReceivePort<'id, Layout = AccessPointLayout<PEERS, SLOTS, GROUPS, AGREEMENTS>>,
     P::Ack: Copy,
@@ -3508,22 +3560,18 @@ where
         _seal: Seal,
         network: &N,
         memory: &P::Memory,
-    ) -> Result<QueueId, IntakeRefusal> {
+    ) -> Result<QueueId<PEERS>, IntakeRefusal> {
         let Data::Flowing(_) = self.data else {
             return Err(IntakeRefusal::NoLink);
         };
         let frame = network.frame(memory, network.length(memory));
         let (header, _) = MsduHeader::parse(frame).map_err(|_| IntakeRefusal::ShortFrame)?;
-        let found = self
-            .entries
-            .iter()
-            .zip(0_u8..)
-            .find_map(|(entry, peer)| match entry {
-                Entry::Linked(linked) if Eui48::new(linked.link.client) == header.destination => {
-                    Some((peer, linked.link.qos))
-                }
-                _ => None,
-            });
+        let found = Peer::<PEERS>::every().find_map(|peer| match peer.entry(&self.entries) {
+            Entry::Linked(linked) if Eui48::new(linked.link.client) == header.destination => {
+                Some((peer, linked.link.qos))
+            }
+            _ => None,
+        });
         let Some((peer, qos)) = found else {
             return Err(IntakeRefusal::NoLink);
         };
@@ -3531,7 +3579,7 @@ where
             PeerQos::Qos => network.priority(memory),
             PeerQos::NonQos => WmmUserPriority::UP0,
         };
-        QueueId::new(peer, tid).ok_or(IntakeRefusal::NoLink)
+        Ok(QueueId::new(peer, tid))
     }
 
     fn fill<
@@ -3576,9 +3624,9 @@ where
             let tid = queue.tid();
             // The queue's lane and its link, asked once: a free lane's proof
             // goes to the send.
-            let (QueueNow::Free(free), Some(Entry::Linked(linked))) = (
+            let (QueueNow::Free(free), Entry::Linked(linked)) = (
                 lanes.at_mut(tid.access_category()).state(),
-                entries.get_mut(usize::from(queue.peer())),
+                queue.peer().slot(entries),
             ) else {
                 // This queue waits for its hardware queue, or for its link.
                 queues.block(queue);
@@ -3608,7 +3656,7 @@ where
         None
     }
 
-    fn next_queue(&self, _seal: Seal) -> Option<QueueId> {
+    fn next_queue(&self, _seal: Seal) -> Option<QueueId<PEERS>> {
         let Data::Flowing(running) = &self.data else {
             return None;
         };
@@ -3663,7 +3711,7 @@ where
                 single_cost(&flight.plan, flight.psdu, &outcome),
             );
             turn.rates.learn(
-                flight.peer,
+                flight.queue.peer(),
                 RateLesson::<P::Ack, (), P::Denial>::Single(outcome),
                 turn.now,
             );
@@ -3703,7 +3751,7 @@ where
     fn unlink_form<N: Network<P::Memory, P::Lent>, E: EventSink<DataEvent>>(
         &mut self,
         _seal: Seal,
-        _peer: u8,
+        _peer: Peer<PEERS>,
         _port: &mut P,
         _network: &mut N,
         _events: &mut E,
@@ -3820,38 +3868,40 @@ where
             Links {
                 flow,
                 peer_of: |header: &RxHeader| {
-                    entries
-                        .iter()
-                        .zip(0_u8..)
-                        .find_map(|(entry, peer)| match entry {
-                            Entry::Linked(linked)
-                                if header.transmitter == Eui48::new(linked.link.client)
-                                    && header.receiver == Eui48::new(linked.link.access_point) =>
-                            {
-                                Some(RxPeer {
-                                    peer,
-                                    protection: LinkProtection::Open,
-                                    carrying: linked.carrying,
-                                })
-                            }
-                            _ => None,
-                        })
+                    Peer::<PEERS>::every().find_map(|peer| match peer.entry(entries) {
+                        Entry::Linked(linked)
+                            if header.transmitter == Eui48::new(linked.link.client)
+                                && header.receiver == Eui48::new(linked.link.access_point) =>
+                        {
+                            Some(RxPeer {
+                                peer,
+                                protection: LinkProtection::Open,
+                                carrying: linked.carrying,
+                            })
+                        }
+                        _ => None,
+                    })
                 },
                 reorder: Reordering::<'_, 'id, P::Caps, AGREEMENTS, WINDOW>::AccessPoint,
             },
         )
     }
 
-    fn own_number(&mut self, _seal: Seal, peer: u8) -> Option<SequenceNumber> {
-        match self.entries.get_mut(usize::from(peer)) {
-            Some(Entry::Linked(linked)) => linked.link.numbers.take(LinkSpace::Station),
-            _ => None,
+    fn own_number(&mut self, _seal: Seal, peer: Peer<PEERS>) -> Option<SequenceNumber> {
+        match peer.slot(&mut self.entries) {
+            Entry::Linked(linked) => linked.link.numbers.take(LinkSpace::Station),
+            Entry::Free => None,
         }
     }
 
-    fn name_tid(&mut self, _seal: Seal, peer: u8, tid: WmmUserPriority) -> Result<(), NoSpace> {
-        match self.entries.get_mut(usize::from(peer)) {
-            Some(Entry::Linked(linked)) if linked.link.numbers.qos() => {
+    fn name_tid(
+        &mut self,
+        _seal: Seal,
+        peer: Peer<PEERS>,
+        tid: WmmUserPriority,
+    ) -> Result<(), NoSpace> {
+        match peer.slot(&mut self.entries) {
+            Entry::Linked(linked) if linked.link.numbers.qos() => {
                 linked.hold = Hold::Draining(tid);
                 Ok(())
             }
@@ -3863,25 +3913,26 @@ where
         let Data::Flowing(running) = &self.data else {
             return;
         };
-        for (index, entry) in (0..=u8::MAX).zip(self.entries.iter_mut()) {
+        for peer in Peer::<PEERS>::every() {
+            let entry = peer.slot(&mut self.entries);
             let Entry::Linked(linked) = entry else {
                 continue;
             };
             let Hold::Draining(tid) = linked.hold else {
                 continue;
             };
-            let queue = QueueId::new(index, tid);
+            let queue = QueueId::new(peer, tid);
             let held = running
                 .form
                 .lanes
                 .each()
-                .any(|lane| lane.one().is_some_and(|flight| Some(flight.queue) == queue));
+                .any(|lane| lane.one().is_some_and(|flight| flight.queue == queue));
             if held {
                 continue;
             }
             let number = linked.link.numbers.next(tid);
             linked.hold = Hold::Named(tid, number);
-            told.tid_named(Peer::<PEERS>(index), tid, number);
+            told.tid_named(peer, tid, number);
         }
     }
 }
@@ -3913,11 +3964,11 @@ where
         E: EventSink<DataEvent>,
         C: Told<'id>,
     >(
-        free: FreeQueue<'_, 'id, InFlight<'id, P::Caps>>,
+        free: FreeQueue<'_, 'id, InFlight<'id, P::Caps, PEERS>>,
         gate: &GateOpen<'id>,
         linked: &mut Linked<ClientLink<P::Link<AccessPointRole>>>,
         queues: &mut TxQueues<P::Memory, POOL, PEERS>,
-        queue: QueueId,
+        queue: QueueId<PEERS>,
         msdu: OutboundMsdu<P::Memory>,
         turn: &mut Turn<'_, P, N, R, E, C>,
     ) {
@@ -3972,12 +4023,7 @@ where
             u32::try_from(length.get()).map_or(u32::MAX, |mpdu| mpdu.saturating_add(FCS_LEN));
         let _number = counter.take();
         let llc_snap = encapsulation.llc_snap;
-        let flight = InFlight {
-            peer: queue.peer(),
-            queue,
-            plan,
-            psdu,
-        };
+        let flight = InFlight { queue, plan, psdu };
         // The frame goes by its memory's handle in the queue's chain of one:
         // its MAC header and LLC/SNAP are written into the headroom flush
         // against its body.
@@ -4020,14 +4066,14 @@ impl<K: oer_protocols_ieee80211_contracts_port::Ieee80211Capabilities, const SLO
 }
 
 #[cfg(test)]
-impl<K, const SLOTS: usize> Keyed for ApRunning<'_, K, SLOTS> {
+impl<K, const PEERS: usize, const SLOTS: usize> Keyed for ApRunning<'_, K, PEERS, SLOTS> {
     fn key(&self) -> std::string::String {
         self.lanes
             .each()
             .map(|lane| match lane.one() {
                 None => std::string::String::from("free;"),
                 Some(flight) => {
-                    std::format!("air{}|{:?}|{};", flight.peer, flight.queue, flight.psdu)
+                    std::format!("air{:?}|{};", flight.queue, flight.psdu)
                 }
             })
             .collect()
@@ -4069,7 +4115,7 @@ impl<
     const WINDOW: usize,
 > engine!()
 where
-    F::Running<'id, P::Caps, SLOTS>: Keyed,
+    F::Running<'id, P::Caps, PEERS, SLOTS>: Keyed,
     EntryOf<'id, P, F, T>: Keyed,
     P::Memory: core::fmt::Debug,
 {

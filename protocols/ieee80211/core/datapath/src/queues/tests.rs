@@ -12,12 +12,16 @@ const VO: WmmUserPriority = WmmUserPriority::UP6;
 type Station = TxQueues<u32, 16, 1>;
 type Access = TxQueues<u32, 32, 3>;
 
-fn q(tid: WmmUserPriority) -> QueueId {
+fn q(tid: WmmUserPriority) -> QueueId<1> {
     QueueId::of_tid(tid)
 }
 
-fn of(peer: u8, tid: WmmUserPriority) -> QueueId {
-    QueueId::new(peer, tid).unwrap()
+fn peer<const PEERS: usize>(number: u8) -> Peer<PEERS> {
+    Peer::new(number).unwrap()
+}
+
+fn of<const PEERS: usize>(number: u8, tid: WmmUserPriority) -> QueueId<PEERS> {
+    QueueId::new(peer(number), tid)
 }
 
 fn msdu(tag: u32, priority: WmmUserPriority) -> OutboundMsdu<u32> {
@@ -148,7 +152,7 @@ fn peers_share_the_air_and_several_tids_earn_a_peer_no_more() {
     let mut turns = [0_u32; 2];
     for _ in 0..12 {
         let queue = queues.select(None).unwrap();
-        turns[usize::from(queue.peer())] += 1;
+        turns[usize::from(queue.peer().to_u8())] += 1;
         let _msdu = queues.pop(queue);
         queues.charge(queue, estimated(1000));
     }
@@ -162,16 +166,19 @@ fn peers_share_the_air_and_several_tids_earn_a_peer_no_more() {
     let mut air = [0_u32; 2];
     for _ in 0..9 {
         let queue = queues.select(None).unwrap();
-        let cost = if queue.peer() == 0 { 2000 } else { 1000 };
-        air[usize::from(queue.peer())] += cost;
+        let cost = if queue.peer().to_u8() == 0 {
+            2000
+        } else {
+            1000
+        };
+        air[usize::from(queue.peer().to_u8())] += cost;
         let _msdu = queues.pop(queue);
         queues.charge(queue, estimated(cost));
     }
     assert!(air[0].abs_diff(air[1]) <= 2000, "{air:?}");
 }
 
-/// A full pool refuses with the MSDU back; a stop takes every MSDU, once;
-/// a queue past the peers is refused.
+/// A full pool refuses with the MSDU back; a stop takes every MSDU, once.
 #[test]
 fn a_full_pool_refuses_and_a_drain_returns_every_msdu_once() {
     let mut queues = TxQueues::<u32, 4, 1>::new();
@@ -189,11 +196,6 @@ fn a_full_pool_refuses_and_a_drain_returns_every_msdu_once() {
     back.sort_unstable();
     assert_eq!(back, [0, 1, 2, 3]);
     assert!(queues.count() == 0 && queues.has_room());
-    assert_eq!(
-        queues.push(of(1, BE), msdu(7, BE)).err().map(|m| m.memory),
-        Some(7),
-        "one peer only"
-    );
     for tag in 0..4 {
         assert!(queues.push(q(VO), msdu(tag, VO)).is_ok());
     }
@@ -274,10 +276,10 @@ fn a_peer_s_drain_returns_its_msdus_and_only_its_own() {
     queues.charge(of(0, BE), estimated(5_000));
     queues.block(of(0, BE3));
     let mut back = Vec::new();
-    while let Some(msdu) = queues.pop_peer(0) {
+    while let Some(msdu) = queues.pop_peer(peer(0)) {
         back.push(msdu.memory);
     }
-    queues.reset_peer(0);
+    queues.reset_peer(peer(0));
     back.sort_unstable();
     assert_eq!(back, [1, 2]);
     assert_eq!(
@@ -413,4 +415,42 @@ fn an_estimate_past_a_u32_is_charged_as_an_unknown_one() {
         u32::MAX >> 1,
         "the dearest known is u32::MAX, halved with its queue"
     );
+}
+
+/// A peer's last TID is its own: its drain returns that TID's MSDU, its
+/// reset clears that TID's wait, and the other peer's queues stay.
+#[test]
+fn a_peer_s_last_tid_drains_and_resets_with_it() {
+    let last = WmmUserPriority::UP7;
+    let mut queues = TxQueues::<u32, 8, 2>::new();
+    assert!(queues.push(of(0, last), msdu(1, last)).is_ok());
+    assert!(queues.push(of(1, last), msdu(2, last)).is_ok());
+    assert_eq!(queues.pop_peer(peer(0)).map(|m| m.memory), Some(1));
+    assert_eq!(queues.pop_peer(peer(0)).map(|m| m.memory), None);
+    assert!(queues.push(of(0, last), msdu(3, last)).is_ok());
+    queues.block(of(0, last));
+    queues.reset_peer(peer(0));
+    assert!(queues.ready(of(0, last)), "the reset clears its wait");
+    assert!(queues.ready(of(1, last)), "the other peer's stays");
+}
+
+/// A reset starts the peer's whole account anew: the next association in
+/// its place does not pay for the last one's air, and starts level with
+/// the least served busy peer.
+#[test]
+fn a_reset_peer_s_account_starts_at_zero_and_its_next_association_pays_nothing_old() {
+    let mut queues = TxQueues::<u32, 8, 2>::new();
+    assert!(queues.push(of(0, BE), msdu(1, BE)).is_ok());
+    assert!(queues.push(of(1, BE), msdu(2, BE)).is_ok());
+    assert!(queues.push(of(1, BE), msdu(3, BE)).is_ok());
+    queues.charge(of(0, BE), estimated(1_000_000));
+    queues.charge(of(1, BE), estimated(1_000));
+    while queues.pop_peer(peer(0)).is_some() {}
+    queues.reset_peer(peer(0));
+    assert_eq!(queues.peer_served, [0, 1_000], "the peer's account is zero");
+    // The next association: level with peer 1's 1 000, then peer 1 pays
+    // 500 more, so peer 0 goes first.
+    assert!(queues.push(of(0, BE), msdu(4, BE)).is_ok());
+    queues.charge(of(1, BE), estimated(500));
+    assert_eq!(queues.select(None), Some(of(0, BE)));
 }

@@ -224,17 +224,17 @@ pub(super) struct Fixed<'id> {
 }
 
 impl<'id> Rates<'id, ModelCaps> for Fixed<'id> {
-    fn arena_single(
+    fn arena_single<const PEERS: usize>(
         &mut self,
-        _peer: u8,
+        _peer: Peer<PEERS>,
         _plan: PpduPlan,
     ) -> Option<RetryPlan<PortRate<'id, ModelCaps>>> {
         Some(self.plan)
     }
 
-    fn arena_aggregate(
+    fn arena_aggregate<const PEERS: usize>(
         &mut self,
-        _peer: u8,
+        _peer: Peer<PEERS>,
         _plan: PpduPlan,
     ) -> Option<AggregateRates<'id, ModelCaps>> {
         Some(AggregateRates {
@@ -243,17 +243,17 @@ impl<'id> Rates<'id, ModelCaps> for Fixed<'id> {
         })
     }
 
-    fn single(
+    fn single<const PEERS: usize>(
         &mut self,
-        _peer: u8,
+        _peer: Peer<PEERS>,
         _tid: WmmUserPriority,
     ) -> Option<RetryPlan<PortRate<'id, ModelCaps>>> {
         Some(self.plan)
     }
 
-    fn learn<A: Copy, B: Copy, D: Copy>(
+    fn learn<A: Copy, B: Copy, D: Copy, const PEERS: usize>(
         &mut self,
-        _peer: u8,
+        _peer: Peer<PEERS>,
         _lesson: RateLesson<A, B, D>,
         _now: Instant,
     ) {
@@ -319,7 +319,7 @@ impl<'id> Told<'id> for Controller<'id> {
         tid: WmmUserPriority,
         number: SequenceNumber,
     ) {
-        self.named_peers.push(peer.index());
+        self.named_peers.push(peer.to_u8());
         self.named.push((tid, number));
     }
 
@@ -331,8 +331,13 @@ impl<'id> Told<'id> for Controller<'id> {
         self.agreements_ended += 1;
     }
 
-    fn frame<M: RxMetadata>(&mut self, peer: Option<u8>, frame: &Received<'_, M>) {
-        self.frames.push((peer, frame.bytes.to_vec()));
+    fn frame<M: RxMetadata, const PEERS: usize>(
+        &mut self,
+        peer: Option<Peer<PEERS>>,
+        frame: &Received<'_, M>,
+    ) {
+        self.frames
+            .push((peer.map(Peer::to_u8), frame.bytes.to_vec()));
     }
 }
 
@@ -484,7 +489,7 @@ pub(super) fn ap_flowing<'e, 'id, const PEERS: usize, const POOL: usize>(
 /// Act on the station's linked access point.
 pub(super) fn linked<'id, const POOL: usize, const P: usize, const W: usize>(
     engine: &mut StationEngineOn<'id, POOL, P, W>,
-    act: impl FnOnce(&mut LinkedPeer<'_, StationEngineOn<'id, POOL, P, W>>),
+    act: impl FnOnce(&mut LinkedPeer<'_, StationEngineOn<'id, POOL, P, W>, 1>),
 ) {
     let mut data = station_flowing(engine);
     let PeerPlace::Linked(mut linked) = data.peer(ACCESS_POINT) else {
@@ -496,7 +501,7 @@ pub(super) fn linked<'id, const POOL: usize, const P: usize, const W: usize>(
 /// Name `tid` of a link whose places hold nothing of it, and begin its
 /// transmit agreement of `size` on the number told.
 pub(super) fn agree<'id, const POOL: usize>(
-    peer: &mut LinkedPeer<'_, StationEngine<'id, POOL>>,
+    peer: &mut LinkedPeer<'_, StationEngine<'id, POOL>, 1>,
     tid: WmmUserPriority,
     size: u16,
     around: &mut Around<'id, StationModel>,
@@ -1721,7 +1726,7 @@ fn a_second_link_of_a_peer_starts_without_the_first_links_account() {
     running::<AccessPointModel<2>, _>(|run| {
         let mut engine = ApEngine::<'_, 2, 8>::new(4, POLICY);
         let mut around = access_point(run, &mut engine);
-        let queue = QueueId::new(0, WmmUserPriority::UP0).unwrap();
+        let queue = QueueId::new(Peer::new(0).unwrap(), WmmUserPriority::UP0);
         around.net.offer(1, WmmUserPriority::UP0, CLIENT_A);
         around.port.set_air(BEST_EFFORT, Air::Hold);
         let _ = engine.offered(&mut around.turn());

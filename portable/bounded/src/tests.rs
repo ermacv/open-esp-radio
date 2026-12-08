@@ -55,6 +55,10 @@ fn a_run_of_ones_is_counted_from_the_lowest_bit() {
     assert_eq!(Index::<65>::trailing_ones(0b1010).get(), 0);
     assert_eq!(Index::<65>::trailing_ones(0b1011).get(), 2);
     assert_eq!(Index::<65>::trailing_ones(u64::MAX).get(), 64);
+    assert_eq!(Index::<129>::trailing_zeros(1).get(), 0);
+    assert_eq!(Index::<129>::trailing_zeros(0b1000).get(), 3);
+    assert_eq!(Index::<129>::trailing_zeros(1 << 127).get(), 127);
+    assert_eq!(Index::<129>::trailing_zeros(0).get(), 128);
 }
 
 #[test]

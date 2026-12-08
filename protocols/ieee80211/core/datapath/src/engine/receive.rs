@@ -40,7 +40,7 @@ use oer_protocols_ieee80211_wire::ccmp::CCMP_HEADER_LEN;
 use oer_protocols_ieee80211_wire::data::{DataInterfaceRole, decapsulate_data_frames};
 use oer_protocols_ieee80211_wire::security::LinkProtection;
 
-use super::{Agreements, Carrying, Network, Told};
+use super::{Agreements, Carrying, Network, Peer, Told};
 use oer_protocols_ieee80211_contracts_port::Station as StationRole;
 
 mod pressure;
@@ -176,9 +176,9 @@ impl RxRefusals {
 
 /// Who a received frame is from, as the form's links know it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) struct RxPeer {
-    /// The peer's index.
-    pub(super) peer: u8,
+pub(super) struct RxPeer<const PEERS: usize> {
+    /// The peer.
+    pub(super) peer: Peer<PEERS>,
     /// Whether its data is protected.
     pub(super) protection: LinkProtection,
     /// Whether its data goes, or the controller holds the link.
@@ -292,7 +292,16 @@ impl<'id> Receive<'id> {
     }
 
     /// One round over `port`, the links as `links` names them.
-    pub(super) fn round<P, N, C, F, K, const BANKS: usize, const WINDOW: usize>(
+    pub(super) fn round<
+        P,
+        N,
+        C,
+        F,
+        K,
+        const BANKS: usize,
+        const WINDOW: usize,
+        const PEERS: usize,
+    >(
         &mut self,
         port: &mut P,
         network: &mut N,
@@ -304,7 +313,7 @@ impl<'id> Receive<'id> {
         P: ReceivePort<'id>,
         N: Network<P::Memory, P::Lent>,
         C: Told<'id>,
-        F: Fn(&RxHeader) -> Option<RxPeer>,
+        F: Fn(&RxHeader) -> Option<RxPeer<PEERS>>,
         K: Ieee80211Capabilities,
     {
         let Links {
@@ -516,7 +525,7 @@ impl<'id> Receive<'id> {
         clippy::too_many_arguments,
         reason = "the round, the reorder, the network's room and end, the controller and the links"
     )]
-    fn ready<P, N, C, F, K, const BANKS: usize, const WINDOW: usize>(
+    fn ready<P, N, C, F, K, const BANKS: usize, const WINDOW: usize, const PEERS: usize>(
         &mut self,
         round: &mut Round<'_, 'id, P>,
         reorder: &mut Option<&mut Reorder<'_, 'id, K, BANKS, WINDOW>>,
@@ -530,7 +539,7 @@ impl<'id> Receive<'id> {
         P: ReceivePort<'id>,
         N: Network<P::Memory, P::Lent>,
         C: Told<'id>,
-        F: Fn(&RxHeader) -> Option<RxPeer>,
+        F: Fn(&RxHeader) -> Option<RxPeer<PEERS>>,
         K: Ieee80211Capabilities,
     {
         let Some(reorder) = reorder else {
@@ -556,7 +565,7 @@ impl<'id> Receive<'id> {
         clippy::too_many_arguments,
         reason = "the round, the unit, the network's room and end, the controller, the links, the clock and its place"
     )]
-    fn next_in_order<P, N, C, F>(
+    fn next_in_order<P, N, C, F, const PEERS: usize>(
         &mut self,
         round: &mut Round<'_, 'id, P>,
         handle: UnitHandle<'id>,
@@ -570,7 +579,7 @@ impl<'id> Receive<'id> {
         P: ReceivePort<'id>,
         N: Network<P::Memory, P::Lent>,
         C: Told<'id>,
-        F: Fn(&RxHeader) -> Option<RxPeer>,
+        F: Fn(&RxHeader) -> Option<RxPeer<PEERS>>,
     {
         let read = match round.unit(&handle) {
             Some(view) if eapol(&view) => {
@@ -684,10 +693,14 @@ fn need<'id, P: ReceivePort<'id>>(
 }
 
 /// Whether a unit's link carries: a held link's (or of no link) is held.
-fn link<'id, P, F>(round: &Round<'_, 'id, P>, handle: &UnitHandle<'id>, peer_of: &F) -> Link
+fn link<'id, P, F, const PEERS: usize>(
+    round: &Round<'_, 'id, P>,
+    handle: &UnitHandle<'id>,
+    peer_of: &F,
+) -> Link
 where
     P: ReceivePort<'id>,
-    F: Fn(&RxHeader) -> Option<RxPeer>,
+    F: Fn(&RxHeader) -> Option<RxPeer<PEERS>>,
 {
     let held = round
         .unit(handle)
@@ -700,12 +713,12 @@ where
 }
 
 /// Where a staged unit goes.
-enum Route {
+enum Route<const PEERS: usize> {
     /// Back to the ring at the round's close: a control frame (its reader
     /// is the reorder, C2), a frame of no link of ours, a Null.
     Back,
     /// Read by the controller inside the round, then back.
-    Controller(Option<u8>),
+    Controller(Option<Peer<PEERS>>),
     /// Taken for the network.
     Network,
     /// A control frame: the reorder reads a BlockAckReq.
@@ -721,10 +734,10 @@ enum Route {
 }
 
 /// The route of a staged unit.
-fn route<M: RxMetadata>(
+fn route<M: RxMetadata, const PEERS: usize>(
     view: &Received<'_, M>,
-    peer_of: &impl Fn(&RxHeader) -> Option<RxPeer>,
-) -> Route {
+    peer_of: &impl Fn(&RxHeader) -> Option<RxPeer<PEERS>>,
+) -> Route<PEERS> {
     let RxHead::Frame(header) = view.head else {
         return Route::Control;
     };
