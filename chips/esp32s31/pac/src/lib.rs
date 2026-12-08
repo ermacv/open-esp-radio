@@ -148,6 +148,31 @@ extern crate std;
 
 mod generated;
 
+/// The word of a memory layout's image, as the hardware reads it: read by
+/// probes and tests alone, which allow it at their sites; the root
+/// `clippy.toml` bans the method for the product, which reads an image by
+/// its fields. No image is made from a word outside this crate, neither by
+/// its constructor:
+///
+/// ```compile_fail,E0423
+/// use oer_chips_esp32s31_pac::layouts::WifiRxDmaDescriptorControl;
+/// let _made = WifiRxDmaDescriptorControl(0);
+/// ```
+///
+/// nor by a conversion:
+///
+/// ```compile_fail,E0599
+/// use oer_chips_esp32s31_pac::layouts::WifiRxDmaDescriptorControl;
+/// let _made = WifiRxDmaDescriptorControl::from_bits(0);
+/// ```
+pub trait LayoutWord {
+    /// The image's raw word.
+    type Word;
+
+    /// The word.
+    fn word(self) -> Self::Word;
+}
+
 pub use generated::*;
 
 use core::sync::atomic::{AtomicBool, Ordering};

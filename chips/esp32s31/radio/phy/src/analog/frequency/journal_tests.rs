@@ -4,6 +4,7 @@
 //! frequency publication cold and at the wake, and the channel frequency's
 //! initialization with its record, its bound and the fault at each command.
 
+use oer_chips_esp32s31_hal::LayoutWord;
 use oer_chips_esp32s31_hal::{
     layouts::{
         PhyFrequencyI2cCommandCommand, PhyFrequencyMemoryRecordCapAndSdm,
@@ -200,15 +201,9 @@ fn the_table_writes_each_record_s_three_words_entry_by_entry() {
                 for entry in 0..85_u16 {
                     let first = 0x20 + 7 * entry;
                     let words = [
-                        FrequencyMemoryPayload::CapAndSdm(
-                            PhyFrequencyMemoryRecordCapAndSdm::from_bits(data(first)),
-                        ),
-                        FrequencyMemoryPayload::SdmHigh(
-                            PhyFrequencyMemoryRecordSdmHigh::from_bits(data(first + 3)),
-                        ),
-                        FrequencyMemoryPayload::XtalDuty(
-                            PhyFrequencyMemoryRecordXtalDuty::from_bits(data(first + 6)),
-                        ),
+                        FrequencyMemoryPayload::CapAndSdm(cap_and_sdm(data(first))),
+                        FrequencyMemoryPayload::SdmHigh(sdm_high(data(first + 3))),
+                        FrequencyMemoryPayload::XtalDuty(xtal_duty(data(first + 6))),
                     ];
                     for (word, payload) in (0..3_u16).zip(words) {
                         let address = FrequencyMemoryAddress::new(first + 3 * word)
@@ -242,17 +237,25 @@ fn corrected(
 #[test]
 fn the_capacitor_correction_writes_each_entry_corrected_within_nine_bits_and_restores_the_channel()
 {
-    for (fill, delta) in [(0x0000_0080, 5), (0x0000_0180, -2), (0x0000_01f0, 40)] {
+    // The last read answers its whole result word with bits 31:24 set: they
+    // lie in no field of the record, and the written word is the one of the
+    // record's 24 bits.
+    for (fill, delta) in [
+        (0x0000_0080, 5),
+        (0x0000_0180, -2),
+        (0x0000_01f0, 40),
+        (0xff00_0080, 5),
+    ] {
         let (outcome, log) = corrected(fill, delta);
         let correction = PhyFrequencyCapCorrection::from_delta(delta);
-        let adjusted = phy_frequency_cap_adjusted_word(read_word(fill), correction)
+        let adjusted = phy_frequency_cap_adjusted_word(read_word(fill & 0x00ff_ffff), correction)
             .expect("these codes stay within nine bits");
         let mut expected = Vec::new();
         let mut entry = Some(TableEntry::FIRST);
         while let Some(current) = entry {
             expected.push((
                 record_address(current, RecordWord::CapAndSdm).get(),
-                adjusted.bits(),
+                adjusted.word(),
                 PHY_RF_FREQUENCY_MEMORY_WRITE_MODE,
             ));
             entry = current.next();
@@ -842,7 +845,7 @@ fn vendor_publication<S: AnalogSpace>(
         write_memory(
             hardware,
             FrequencyMemoryAddress::new(address).expect("within the memory"),
-            FrequencyMemoryPayload::I2cCommand(PhyFrequencyI2cCommandCommand::from_bits(data)),
+            FrequencyMemoryPayload::I2cCommand(i2c_command(data)),
             mode,
         );
     }
@@ -929,9 +932,8 @@ fn vendor_cold_initialization<S: AnalogSpace>(
         },
         sdm::low::LOW,
     };
-    use oer_chips_esp32s31_hal::{
-        layouts::PhyFrequencyMemoryRecordCapAndSdm,
-        radio::phy::frequency::{FrequencyMemoryPayload, initialize_registers},
+    use oer_chips_esp32s31_hal::radio::phy::frequency::{
+        FrequencyMemoryPayload, initialize_registers,
     };
     let field = |field, value| {
         routed_field(field)
@@ -1028,7 +1030,7 @@ fn vendor_cold_initialization<S: AnalogSpace>(
         write_memory(
             hardware,
             FrequencyMemoryAddress::new(address).expect("within the memory"),
-            FrequencyMemoryPayload::CapAndSdm(PhyFrequencyMemoryRecordCapAndSdm::from_bits(data)),
+            FrequencyMemoryPayload::CapAndSdm(cap_and_sdm(data)),
             mode,
         );
     }
@@ -1061,4 +1063,41 @@ fn a_cold_initialization_s_order_is_the_vendor_s() {
         },
     );
     assert_eq!(difference, None);
+}
+
+/// A vendor table's word as its record kind, its bytes low first into the
+/// kind's fields; the bytes no field holds are zero in every table word.
+fn bytes(word: u32, fields: usize) -> [u8; 3] {
+    let all = word.to_le_bytes();
+    assert!(all[fields..].iter().all(|byte| *byte == 0), "{word:#x}");
+    [all[0], all[1], all[2]]
+}
+
+fn cap_and_sdm(word: u32) -> PhyFrequencyMemoryRecordCapAndSdm {
+    let [low, high, sdm] = bytes(word, 3);
+    PhyFrequencyMemoryRecordCapAndSdm::ZERO
+        .with_cap_low(low)
+        .with_cap_high_byte(high)
+        .with_sdm_low_byte(sdm)
+}
+
+fn sdm_high(word: u32) -> PhyFrequencyMemoryRecordSdmHigh {
+    let [lower, upper, most] = bytes(word, 3);
+    PhyFrequencyMemoryRecordSdmHigh::ZERO
+        .with_lower_middle(lower)
+        .with_upper_middle(upper)
+        .with_most_significant(most)
+}
+
+fn xtal_duty(word: u32) -> PhyFrequencyMemoryRecordXtalDuty {
+    let [value, ..] = bytes(word, 1);
+    PhyFrequencyMemoryRecordXtalDuty::ZERO.with_value(value)
+}
+
+fn i2c_command(word: u32) -> PhyFrequencyI2cCommandCommand {
+    let [block, register, data] = bytes(word, 3);
+    PhyFrequencyI2cCommandCommand::ZERO
+        .with_block(block)
+        .with_register(register)
+        .with_data(data)
 }

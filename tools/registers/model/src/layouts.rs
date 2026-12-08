@@ -69,6 +69,23 @@ struct LayoutSource {
     array: Option<LayoutArray>,
     #[serde(default)]
     review: Option<LayoutReviewDefaults>,
+    /// What carries the fields: memory (the default) or a number the CPU
+    /// computes.
+    #[serde(default)]
+    carrier: LayoutCarrier,
+}
+
+/// What a layout's fields lie in.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum LayoutCarrier {
+    /// Memory: a structure in RAM whose format the hardware defines.
+    #[default]
+    Memory,
+    /// A number the CPU computes, packed into named parts: no memory that
+    /// the hardware reads or writes, so no image and no word. The PAC gives
+    /// the number's split alone.
+    CpuNumber,
 }
 
 #[derive(Deserialize)]
@@ -200,6 +217,8 @@ pub struct MemoryLayout {
     /// Words or byte ranges, in offset order.
     pub units: Vec<LayoutUnit>,
     pub review: Vec<ReviewAnnotation>,
+    /// What carries the fields.
+    pub carrier: LayoutCarrier,
 }
 
 /// A word or a byte range of a layout.
@@ -249,6 +268,11 @@ impl LayoutUnit {
 }
 
 impl LayoutField {
+    /// The field's ones, at bit 0.
+    fn mask_ones(&self) -> u32 {
+        u32::MAX >> (32 - self.width)
+    }
+
     fn is_cpu_written(&self) -> bool {
         self.writer == LayoutWriter::Cpu
             || self
@@ -424,9 +448,43 @@ fn parse_layout(path: &Path, file: LayoutFile) -> Result<MemoryLayout> {
         array: source.array,
         units,
         review: resolved_review,
+        carrier: source.carrier,
     };
     validate_reviews(&layout).map_err(|error| invalid(path, error))?;
+    validate_carrier(&layout).map_err(|reason| invalid(path, reason))?;
     Ok(layout)
+}
+
+/// A number the CPU computes is one range of owned bytes the CPU alone
+/// writes, placed nowhere and pointed at by nothing: the mark is refused on
+/// anything the hardware reads or writes.
+fn validate_carrier(layout: &MemoryLayout) -> core::result::Result<(), String> {
+    if layout.carrier == LayoutCarrier::Memory {
+        return Ok(());
+    }
+    let one_range = matches!(layout.units.as_slice(), [unit] if unit.size == layout.size);
+    let hardware = !layout.placement.is_empty()
+        || layout.same_geometry_as.is_some()
+        || layout
+            .units
+            .iter()
+            .flat_map(|unit| &unit.fields)
+            .any(|field| {
+                field.writer != LayoutWriter::Cpu
+                    || !field.phases.is_empty()
+                    || !field.placement.is_empty()
+                    || field.points_to.is_some()
+                    || field.encoding.is_some()
+                    || !field.values.is_empty()
+            });
+    if layout.kind != LayoutKind::Bytes || !one_range || hardware {
+        return Err(
+            "carrier = \"cpu-number\" is one range of owned bytes the CPU alone writes, \
+             placed nowhere: the hardware neither reads nor writes it"
+                .to_owned(),
+        );
+    }
+    Ok(())
 }
 
 fn parse_unit(kind: LayoutKind, layout_size: u32, source: UnitSource) -> Result<LayoutUnit> {
@@ -681,6 +739,31 @@ fn validate_name(name: &str) -> Result<()> {
 /// Every layout a field links to exists and is a word layout, and no name
 /// is declared twice.
 pub(crate) fn validate_layout_set(layouts: &[MemoryLayout]) -> Result<()> {
+    let numbers = layouts
+        .iter()
+        .filter(|layout| layout.carrier == LayoutCarrier::CpuNumber)
+        .map(|layout| layout.name.as_str())
+        .collect::<BTreeSet<_>>();
+    for layout in layouts {
+        let named = layout
+            .array
+            .iter()
+            .map(|array| array.element.as_str())
+            .chain(
+                layout
+                    .units
+                    .iter()
+                    .flat_map(|unit| &unit.fields)
+                    .filter_map(|field| field.points_to.as_deref()),
+            )
+            .find(|name| numbers.contains(name));
+        if let Some(name) = named {
+            return Err(Error::message(format!(
+                "{} names {name}, a number the CPU computes, which is no memory",
+                layout.name
+            )));
+        }
+    }
     let mut names = BTreeMap::new();
     for layout in layouts {
         if names.insert(layout.name.as_str(), layout.kind).is_some() {
@@ -997,6 +1080,10 @@ pub(crate) fn render(
         render_addresses(&mut output, layouts);
     }
     for layout in layouts {
+        if layout.carrier == LayoutCarrier::CpuNumber {
+            render_number(&mut output, layout);
+            continue;
+        }
         match layout.kind {
             LayoutKind::Words => render_words(&mut output, layout),
             LayoutKind::Bytes => render_bytes(&mut output, layout),
@@ -1212,19 +1299,16 @@ fn render_word(output: &mut String, layout: &MemoryLayout, unit: &LayoutUnit, ty
     let _ = writeln!(
         output,
         "#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]\n\
-         pub struct {value}(u32);\n\n\
+         pub struct {value}(pub(crate) u32);\n\n\
          impl {value} {{\n\
          /// The all-zero word.\n\
-         pub const ZERO: Self = Self(0);\n\n\
-         /// The value of a word image; every bit pattern is one.\n\
-         pub const fn from_bits(bits: u32) -> Self {{ Self(bits) }}\n\n\
-         /// The word image.\n\
-         pub const fn bits(self) -> u32 {{ self.0 }}\n"
+         pub const ZERO: Self = Self(0);\n"
     );
     for field in &unit.fields {
         render_field(output, layout, unit, field, "u32", true);
     }
     output.push_str("}\n\n");
+    render_layout_word(output, &value, "u32");
 }
 
 fn render_field(
@@ -1538,20 +1622,11 @@ fn render_bytes(output: &mut String, layout: &MemoryLayout) {
         let _ = writeln!(
             output,
             "#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]\n\
-             pub struct {value}({unit_type});\n\n\
+             pub struct {value}(pub(crate) {unit_type});\n\n\
              impl {value} {{\n\
              /// The all-zero value, the word a range is built from.\n\
-             pub const ZERO: Self = Self(0);\n\n\
-             /// The range's little-endian value.\n\
-             pub const fn bits(self) -> {unit_type} {{ self.0 }}\n"
+             pub const ZERO: Self = Self(0);\n"
         );
-        if unit.is_cpu_written() {
-            let _ = writeln!(
-                output,
-                "/// The value of a range image; every bit pattern is one.\n\
-                 pub const fn from_bits(bits: {unit_type}) -> Self {{ Self(bits) }}\n"
-            );
-        }
         for field in &unit.fields {
             render_field(
                 output,
@@ -1563,10 +1638,113 @@ fn render_bytes(output: &mut String, layout: &MemoryLayout) {
             );
         }
         output.push_str("}\n\n");
+        render_layout_word(output, &value, unit_type);
     }
     if layout.units.iter().any(LayoutUnit::is_cpu_written) {
         render_bytes_mut(output, layout);
     }
+}
+
+/// A number the CPU computes, as its parts: one structure of the parts, each
+/// of its field's width, and the one function that splits the number. The
+/// number is taken whole; bits outside every part are not stored.
+fn render_number(output: &mut String, layout: &MemoryLayout) {
+    let ty = camel(&layout.name);
+    let Some(unit) = layout.units.first() else {
+        return;
+    };
+    let number = storage(8 * unit.size);
+    push_doc(output, &layout.description, "");
+    let _ = writeln!(
+        output,
+        "///\n/// The parts of a number the CPU computes, each of its field's width: no\n\
+         /// memory, so no image and no word."
+    );
+    if let Some(line) = sources_line(&layout.review, &layout.name) {
+        let _ = writeln!(output, "/// {line}");
+    }
+    let _ = writeln!(
+        output,
+        "#[derive(Clone, Copy, Debug, Eq, PartialEq)]\npub struct {ty} {{"
+    );
+    let part = |field: &LayoutField| {
+        let bits = match field.width {
+            1..=8 => (8, "U8"),
+            9..=16 => (16, "U16"),
+            _ => (32, "U32"),
+        };
+        (
+            bits,
+            format!("oer_portable_bounded::bits::{}<{}>", bits.1, field.width),
+        )
+    };
+    let mut cuts = String::new();
+    let mut widths = String::new();
+    for field in &unit.fields {
+        let entity = format!("{}.{}.{}", layout.name, unit.name, field.name);
+        let description = described(&layout.review, &entity, field.description.as_deref());
+        if !description.is_empty() {
+            push_doc(output, &description, "");
+            output.push_str("///\n");
+        }
+        let _ = writeln!(
+            output,
+            "/// `{}`, bits {}:{} of the number.",
+            field.name,
+            field.low + field.width - 1,
+            field.low
+        );
+        if let Some(line) = sources_line(&layout.review, &entity) {
+            let _ = writeln!(output, "/// {line}");
+        }
+        let ((part_bits, part_name), part_type) = part(field);
+        let _ = writeln!(output, "pub {}: {part_type},", snake(&field.name));
+        let shifted = if field.low == 0 {
+            "number".to_owned()
+        } else {
+            format!("(number >> {})", field.low)
+        };
+        // The part's own width masked before the cast: the cast keeps every
+        // bit the mask leaves.
+        let carried = if 8 * unit.size == part_bits {
+            shifted
+        } else {
+            format!(
+                "({shifted} & 0x{:x}) as {}",
+                field.mask_ones(),
+                storage(part_bits)
+            )
+        };
+        let _ = writeln!(
+            cuts,
+            "{}: oer_portable_bounded::bits::{part_name}::<{}>::field::<0>({carried}),",
+            snake(&field.name),
+            field.width
+        );
+        let _ = writeln!(
+            widths,
+            "/// Width of `{}` in bits.\npub const {}_WIDTH: u32 = {};",
+            field.name, field.name, field.width
+        );
+    }
+    let _ = writeln!(
+        output,
+        "}}\n\nimpl {ty} {{\n{widths}\n\
+         /// The parts of `number`, each cut at its field's bits; bits outside\n\
+         /// every part are not stored.\n\
+         #[inline]\npub const fn split(number: {number}) -> Self {{\nSelf {{\n{cuts}}}\n}}\n}}\n"
+    );
+}
+
+/// An image's word, read through the PAC's one trait: probes and tests read
+/// it, the product does not (the root `clippy.toml` bans the method).
+fn render_layout_word(output: &mut String, value: &str, word: &str) {
+    let _ = writeln!(
+        output,
+        "impl crate::LayoutWord for {value} {{\n\
+         type Word = {word};\n\n\
+         #[inline]\nfn word(self) -> {word} {{ self.0 }}\n}}\n"
+    );
 }
 
 /// The CPU-side view of a byte layout with CPU-written fields: typed getters
@@ -1598,7 +1776,7 @@ fn render_bytes_mut(output: &mut String, layout: &MemoryLayout) {
             output,
             "\n    /// Store the `{}` range, little-endian.\n\
              pub fn set_{name}(&mut self, value: {value}) {{\n\
-             let bytes = value.bits().to_le_bytes();\n{stores}\n}}\n\n\
+             let bytes = value.0.to_le_bytes();\n{stores}\n}}\n\n\
              /// The `{}` range as last stored.\n\
              pub const fn {name}(&self) -> {value} {{ self.view().{name}() }}",
             unit.name, unit.name

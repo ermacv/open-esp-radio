@@ -135,7 +135,12 @@ fn a_trigger_queue_links_its_lengths_and_publishes_validity_last() {
         (last.mpdu_length, last.next_link),
         (
             300,
-            oer_chips_esp32s31_pac::wifi_mac::he_scratch::NextLink::End.bits() as u8
+            u8::try_from(
+                oer_chips_esp32s31_pac::wifi_mac::he_scratch::NextLink::End
+                    .bits()
+                    .get()
+            )
+            .expect("a seven-bit link")
         )
     );
     // Logical queue one is CONF1 element six.

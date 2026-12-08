@@ -11,6 +11,7 @@ use crate::radio::{
 };
 use crate::usb;
 use core::mem::MaybeUninit;
+use oer_chips_esp32s31_hal::LayoutWord;
 use oer_chips_esp32s31_hal::{
     layouts::DmaWindow,
     peripherals::usb_serial_jtag::ConsoleInterrupt,
@@ -949,10 +950,20 @@ async fn worker(
                 id,
                 pair::counters(
                     &access,
-                    Some(pair::ring_state(
-                        ring.standing(),
-                        ring.descriptor_controls(),
-                    )),
+                    Some({
+                        let controls = ring.descriptor_controls();
+                        pair::ring_state(
+                            ring.standing(),
+                            controls.map(|control| {
+                                #[expect(
+                                    clippy::disallowed_methods,
+                                    reason = "the probe reports a descriptor's control word as the hardware holds it"
+                                )]
+                                control.word()
+                            }),
+                            controls.map(pair::seat),
+                        )
+                    }),
                 ),
             ),
             SenderCommand::Target(_) if matches!(steps, Steps::Failed) => {

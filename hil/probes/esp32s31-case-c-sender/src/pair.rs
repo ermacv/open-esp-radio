@@ -9,6 +9,7 @@ use oer_chips_esp32s31_hal::{
 };
 use oer_chips_esp32s31_radio_phy::PhyCalibrationSnapshot;
 use oer_hil_services_radio_pair as service;
+use oer_portable_bounded::bits::U32;
 use service::{Item, PAGE_READINGS, Reading, Refusal, SnapshotPage, Value};
 
 use crate::radio::RfOpen;
@@ -538,19 +539,53 @@ pub(crate) fn counters(
 /// word, in the ring's order.
 pub(crate) fn ring_state<const N: usize>(
     standing: Standing,
-    controls: [oer_chips_esp32s31_hal::layouts::WifiRxDmaDescriptorControl; N],
+    controls: [u32; N],
+    seats: [service::Seat; N],
 ) -> service::RingState {
     // `from_array` refuses at build a ring of more descriptors than the
     // service's state holds.
     service::RingState {
         standing: standing_of(standing),
-        controls: heapless::Vec::from_array(controls.map(|control| control.bits())),
-        seats: heapless::Vec::from_array(controls.map(seat)),
+        controls: heapless::Vec::from_array(controls),
+        seats: heapless::Vec::from_array(seats),
+    }
+}
+
+/// A seat's kind, at bit 0 of its word: the probe's own format between the
+/// keeper's task and the probe's.
+const OTHER: U32<2> = U32::constant::<0>();
+const ARMED: U32<2> = U32::constant::<1>();
+const DONE: U32<2> = U32::constant::<2>();
+
+/// A seat as one word: its kind at bit 0, a done seat's length at bit 2.
+pub(crate) fn seat_word(seat: service::Seat) -> u32 {
+    match seat {
+        service::Seat::Other => OTHER.place::<0>(0),
+        service::Seat::Armed => ARMED.place::<0>(0),
+        service::Seat::Done { length } => U32::<16>::from(length).place::<2>(DONE.place::<0>(0)),
+    }
+}
+
+/// The seat a word of [`seat_word`] holds.
+pub(crate) fn seat_of_word(word: u32) -> service::Seat {
+    let kind = U32::<2>::field::<0>(word);
+    if kind == DONE {
+        // A sixteen-bit field holds a halfword: the conversion keeps it.
+        match u16::try_from(U32::<16>::field::<2>(word).get()) {
+            Ok(length) => service::Seat::Done { length },
+            Err(_) => service::Seat::Other,
+        }
+    } else if kind == ARMED {
+        service::Seat::Armed
+    } else {
+        service::Seat::Other
     }
 }
 
 /// A descriptor's control word as its fields read.
-fn seat(control: oer_chips_esp32s31_hal::layouts::WifiRxDmaDescriptorControl) -> service::Seat {
+pub(crate) fn seat(
+    control: oer_chips_esp32s31_hal::layouts::WifiRxDmaDescriptorControl,
+) -> service::Seat {
     if control.rx_done() {
         service::Seat::Done {
             length: control.length(),

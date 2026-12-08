@@ -488,7 +488,7 @@ fn a_word_layout_renders_cells_values_and_its_placement() {
         "pub const fn control(&self) -> &NodeControlCell {",
         "pub fn read(&self) -> NodeControl {",
         "pub fn write(&self, value: NodeControl) {",
-        "pub const fn from_bits(bits: u32) -> Self",
+        "impl crate::LayoutWord for NodeControl {\ntype Word = u32;",
         "pub const fn owner(self) -> bool",
         "pub const fn with_owner(self, value: bool) -> Self",
         "pub const fn length(self) -> u16",
@@ -506,6 +506,10 @@ fn a_word_layout_renders_cells_values_and_its_placement() {
     ] {
         assert!(rust.contains(item), "{item}\n{rust}");
     }
+    // An image is made inside the PAC alone: no conversion from a word, and
+    // no word read but the trait's.
+    assert!(!rust.contains("fn from_bits"), "{rust}");
+    assert!(!rust.contains("pub const fn bits("), "{rust}");
 }
 
 #[test]
@@ -550,7 +554,7 @@ fn a_cpu_written_byte_layout_renders_a_typed_writer() {
     for item in [
         "pub struct HeadMut<'a> {\nbytes: &'a mut [u8; 8],",
         "pub fn set_flags(&mut self, value: HeadFlags)",
-        "pub const fn from_bits(bits: u32) -> Self { Self(bits) }",
+        "impl crate::LayoutWord for HeadFlags {\ntype Word = u32;",
         "pub const fn with_ready(self, value: bool) -> Self",
         "pub const fn with_state(self, value: u8) -> Option<Self>",
     ] {
@@ -560,6 +564,81 @@ fn a_cpu_written_byte_layout_renders_a_typed_writer() {
         !rust.contains("with_done"),
         "a hardware-written field is read, never built"
     );
+}
+
+/// A number the CPU computes, packed into two parts the way a vendor's
+/// stores keep them: bits 2:0 and 10:3.
+const CODE: &str = r#"schema = 1
+
+[layout]
+name = "CODE"
+description = "A number the fixture CPU computes, stored as two payloads."
+size = 4
+align = 1
+carrier = "cpu-number"
+
+[[layout.bytes]]
+name = "NUMBER"
+offset = 0
+size = 4
+access = "owned"
+fields = [
+    { name = "LOW", bits = "2:0", writer = "cpu" },
+    { name = "MIDDLE", bits = "10:3", writer = "cpu" },
+]
+"#;
+
+fn code_reviewed() -> String {
+    let mut text = CODE.to_owned() + &complete_review("CODE");
+    for entity in ["CODE.NUMBER", "CODE.NUMBER.LOW", "CODE.NUMBER.MIDDLE"] {
+        text += &named_review(entity);
+    }
+    text
+}
+
+#[test]
+fn a_cpu_number_renders_its_split_alone() {
+    let model = load(&[("code.toml", &code_reviewed())]).unwrap();
+    let rust = super::render(model.layouts(), &regions()).unwrap();
+    for item in [
+        "pub struct Code {",
+        "pub low: oer_portable_bounded::bits::U8<3>,",
+        "pub middle: oer_portable_bounded::bits::U8<8>,",
+        "pub const fn split(number: u32) -> Self {",
+        "low: oer_portable_bounded::bits::U8::<3>::field::<0>((number & 0x7) as u8),",
+        "middle: oer_portable_bounded::bits::U8::<8>::field::<0>(((number >> 3) & 0xff) as u8),",
+    ] {
+        assert!(rust.contains(item), "{item}\n{rust}");
+    }
+    // No image of the number: no word, no setter, no conversion.
+    for absent in ["LayoutWord", "with_", "from_bits", "CodeNumber", "CodeMut"] {
+        assert!(!rust.contains(absent), "{absent}\n{rust}");
+    }
+}
+
+#[test]
+fn the_cpu_number_mark_is_refused_on_what_the_hardware_touches() {
+    let refused = "the hardware neither reads nor writes it";
+    let hardware = code_reviewed().replace(
+        "{ name = \"MIDDLE\", bits = \"10:3\", writer = \"cpu\" }",
+        "{ name = \"MIDDLE\", bits = \"10:3\", writer = \"hardware\" }",
+    );
+    assert!(error(&[("code.toml", &hardware)]).contains(refused));
+    let placed =
+        code_reviewed().replace("align = 1\n", "align = 1\nplacement = [\"dma-window\"]\n");
+    assert!(error(&[("code.toml", &placed)]).contains(refused));
+    let words = CODE
+        .replace("[[layout.bytes]]", "[[layout.words]]")
+        .replace("size = 4\naccess = \"owned\"", "access = \"shared\"")
+        .replace("align = 1", "align = 4")
+        + &complete_review("CODE")
+        + &named_review("CODE.NUMBER")
+        + &named_review("CODE.NUMBER.LOW")
+        + &named_review("CODE.NUMBER.MIDDLE");
+    assert!(error(&[("code.toml", &words)]).contains(refused));
+    let pointed = node_with("points-to = \"NODE\"", "points-to = \"CODE\"");
+    let named = error(&[("code.toml", &code_reviewed()), ("node.toml", &pointed)]);
+    assert!(named.contains("a number the CPU computes"), "{named}");
 }
 
 #[test]
@@ -678,7 +757,7 @@ fields = []
     assert_eq!(layout.units.len(), 1);
     assert!(layout.units[0].fields.is_empty());
     let rust = super::render(model.layouts(), &regions()).unwrap();
-    assert!(rust.contains("pub struct EmptyWord0000Opaque(u32)"));
+    assert!(rust.contains("pub struct EmptyWord0000Opaque(pub(crate) u32)"));
     assert!(!rust.contains("with_bits_0_31_opaque"));
     assert!(
         error(&[("empty.toml", &source.replace("offset = 0", "offset = 4"))])

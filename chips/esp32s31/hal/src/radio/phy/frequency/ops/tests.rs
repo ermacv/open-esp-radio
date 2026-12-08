@@ -365,9 +365,8 @@ mod operations {
     }
 
     #[test]
-    fn a_written_word_of_each_kind_keeps_its_data_field_alone() {
-        // The data field is the low 24 bits: a wider word's high byte is
-        // never written.
+    fn a_written_word_of_each_kind_is_its_fields_in_the_data_field() {
+        // The data field is the low 24 bits; each kind's fields fill it.
         use oer_tools_test_journal::JournalLog;
 
         use super::super::{FrequencyMemoryAddress, FrequencyMemoryPayload, write_memory};
@@ -378,12 +377,40 @@ mod operations {
             },
             radio::phy::{devices::MemoryWord, on_journal::on_journal},
         };
-        const WIDE: u32 = 0xff12_3456;
-        for payload in [
-            FrequencyMemoryPayload::CapAndSdm(PhyFrequencyMemoryRecordCapAndSdm::from_bits(WIDE)),
-            FrequencyMemoryPayload::SdmHigh(PhyFrequencyMemoryRecordSdmHigh::from_bits(WIDE)),
-            FrequencyMemoryPayload::XtalDuty(PhyFrequencyMemoryRecordXtalDuty::from_bits(WIDE)),
-            FrequencyMemoryPayload::I2cCommand(PhyFrequencyI2cCommandCommand::from_bits(WIDE)),
+        for (payload, data) in [
+            (
+                FrequencyMemoryPayload::CapAndSdm(
+                    PhyFrequencyMemoryRecordCapAndSdm::ZERO
+                        .with_cap_low(0x56)
+                        .with_cap_high_byte(0x34)
+                        .with_sdm_low_byte(0x12),
+                ),
+                0x12_3456,
+            ),
+            (
+                FrequencyMemoryPayload::SdmHigh(
+                    PhyFrequencyMemoryRecordSdmHigh::ZERO
+                        .with_lower_middle(0x56)
+                        .with_upper_middle(0x34)
+                        .with_most_significant(0x12),
+                ),
+                0x12_3456,
+            ),
+            (
+                FrequencyMemoryPayload::XtalDuty(
+                    PhyFrequencyMemoryRecordXtalDuty::ZERO.with_value(0x56),
+                ),
+                0x56,
+            ),
+            (
+                FrequencyMemoryPayload::I2cCommand(
+                    PhyFrequencyI2cCommandCommand::ZERO
+                        .with_block(0x56)
+                        .with_register(0x34)
+                        .with_data(0x12),
+                ),
+                0x12_3456,
+            ),
         ] {
             for fill in [0, u32::MAX] {
                 let mut log = JournalLog::new(quiet());
@@ -397,13 +424,7 @@ mod operations {
                 });
                 assert_eq!(
                     log.answers().fe.frequency.words(),
-                    [(
-                        0x5a5,
-                        MemoryWord {
-                            data: 0x12_3456,
-                            mode: 7
-                        }
-                    )]
+                    [(0x5a5, MemoryWord { data, mode: 7 })]
                 );
             }
         }

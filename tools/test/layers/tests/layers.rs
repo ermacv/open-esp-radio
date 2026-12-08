@@ -5451,7 +5451,7 @@ const PHY_DRIVER: &str = "the PHY under one owner: to the PHY driver, with the P
 /// it. The list only shrinks; under [`HAL_DECISION_FILE_ROOTS`] every
 /// production file has an entry of its own, so no new file joins there.
 const HAL_DECISIONS: &[(&str, usize, &str)] = &[
-    ("radio/ieee80211/dma/descriptor.rs", 382, WIFI_DMA),
+    ("radio/ieee80211/dma/descriptor.rs", 363, WIFI_DMA),
     ("radio/ieee80211/dma/receive.rs", 831, RX_RING_ATOMS),
     ("radio/ieee80211/dma/space.rs", 86, WIFI_DMA),
     ("radio/ieee80211/dma/tx_storage.rs", 541, WIFI_DMA),
@@ -6611,35 +6611,6 @@ fn compatibility_attribute(attribute: &TokenStream) -> Option<String> {
     }
 }
 
-/// S8a: the packages that reach registers: the HAL, the radio crates and
-/// the platform, the PAC aside.
-fn register_code(path: &str) -> bool {
-    [
-        "chips/esp32s31/hal",
-        "chips/esp32s31/radio/",
-        "chips/esp32s31/platform/",
-        "chips/family/radio/",
-        "chips/family/platform/",
-    ]
-    .iter()
-    .any(|prefix| path.starts_with(prefix))
-}
-
-/// S8a: a call of the PAC's raw conversions, `from_bits` and `.bits()`. The
-/// accessors of a register or field the model names `WORD_…_OPAQUE` or
-/// `BITS_…_OPAQUE` are typed, and the model lists its opaque names itself.
-fn raw_register_at(tokens: &[TokenTree], at: usize) -> Option<String> {
-    let word = ident_at(tokens, at)?;
-    group_at(tokens, at + 1, Delimiter::Parenthesis)?;
-    let method = at
-        .checked_sub(1)
-        .is_some_and(|before| punct_at(tokens, before, '.'));
-    // The raw conversions alone: an accessor of a register or field the
-    // model names `WORD_…_OPAQUE` or `BITS_…_OPAQUE` is a typed one.
-    let raw = word == "from_bits" || (word == "bits" && method);
-    raw.then_some(word)
-}
-
 /// S8b: the protocol packages, the wire crates among them: the one place a
 /// frame's bytes are reached by hand is `oer-portable-wire`, outside them.
 fn protocol_code(path: &str) -> bool {
@@ -6703,7 +6674,8 @@ const BY_CONTROLLER: &str = "the radio's controller and the roles";
 const BY_PUMP: &str = "the pump, the entry and the images";
 const BY_EXCEPTION_PATH: &str = "the CPU exception path as one module";
 const BY_PHY_PROGRAMS: &str = "the PHY's procedures as programs";
-const BY_PAC_CONVERSIONS: &str = "the PAC's raw conversions closed by the language";
+const BY_FIELD_KINDS: &str =
+    "the fields' kinds from their sources (tasks/640); a site no kind reaches has no step";
 const BY_UNOWNED_ROWS: &str = "the rows no step rewrites";
 const BY_PROBE: &str = "the probe's first change: deleted, or moved onto HIL";
 const CORRECT: &str = "correct code: named in the pull request that deletes the scan (`design/name-keyed-lists-2026-11-23.md`)";
@@ -6828,7 +6800,7 @@ fn remover_name(file: &str) -> &'static str {
         ("BY_PUMP", BY_PUMP),
         ("BY_EXCEPTION_PATH", BY_EXCEPTION_PATH),
         ("BY_PHY_PROGRAMS", BY_PHY_PROGRAMS),
-        ("BY_PAC_CONVERSIONS", BY_PAC_CONVERSIONS),
+        ("BY_FIELD_KINDS", BY_FIELD_KINDS),
         ("BY_UNOWNED_ROWS", BY_UNOWNED_ROWS),
         ("BY_PROBE", BY_PROBE),
         ("CORRECT", CORRECT),
@@ -7381,59 +7353,6 @@ const COMPATIBILITY: &[(&str, usize, &str)] = &[
         BY_CONTROLLER,
     ),
 ];
-/// S8a: the PAC's raw conversions outside the PAC, in
-/// the HAL, the radio crates and the platform, by file with their count:
-/// a value reaches a register by hand only through these. An entry that is
-/// a policy `whole-word` image or a hardware-consumed layout says so. The
-/// list only shrinks.
-const RAW_REGISTERS: &[(&str, usize, &str)] = &[
-    (
-        "chips/esp32s31/hal/src/radio/ieee80211/dma/descriptor.rs",
-        2,
-        BY_TRANSMIT,
-    ),
-    (
-        "chips/esp32s31/hal/src/radio/ieee80211/registers/coex/runtime.rs",
-        1,
-        BY_RECEIVE,
-    ),
-    (
-        "chips/esp32s31/hal/src/radio/ieee80211/registers/he/peer.rs",
-        1,
-        BY_TRANSMIT,
-    ),
-    (
-        "chips/esp32s31/hal/src/radio/ieee80211/registers/interrupt.rs",
-        3,
-        BY_RECEIVE,
-    ),
-    (
-        "chips/esp32s31/hal/src/radio/ieee80211/registers/tx.rs",
-        2,
-        BY_TRANSMIT,
-    ),
-    (
-        "chips/esp32s31/hal/src/radio/ieee80211/registers/values.rs",
-        14,
-        BY_TRANSMIT,
-    ),
-    (
-        "chips/esp32s31/hal/src/system/platform/interrupt_controller.rs",
-        3,
-        BY_PAC_CONVERSIONS,
-    ),
-    (
-        "chips/esp32s31/radio/phy/src/analog/rfpll.rs",
-        1,
-        BY_PHY_PROGRAMS,
-    ),
-    (
-        "chips/family/platform/interrupt-table/src/router.rs",
-        1,
-        BY_PAC_CONVERSIONS,
-    ),
-];
-
 /// S8b: byte conversions and indexing of bytes by name in the protocol
 /// packages, the `wire` crates among them, by file with their count: an
 /// air format reaches its bytes by hand only through these, and only
@@ -7517,14 +7436,6 @@ fn memory_kept_out_and_quarantines_are_listed_and_only_shrink() {
 }
 
 #[test]
-fn raw_register_calls_are_listed_and_only_shrink() {
-    assert_scan(
-        &scan_hits(&register_code, &raw_register_at, NO_ATTRIBUTE),
-        RAW_REGISTERS,
-    );
-}
-
-#[test]
 fn raw_byte_access_in_protocols_is_listed_and_only_shrinks() {
     assert_scan(
         &scan_hits(&protocol_code, &raw_bytes_at, NO_ATTRIBUTE),
@@ -7552,7 +7463,6 @@ fn the_rule_lists_name_their_removers() {
         NAMED_DISCARDS,
         KEPT_OUT,
         COMPATIBILITY,
-        RAW_REGISTERS,
         RAW_BYTES,
         HIDDEN_FLAGS,
         HIDDEN_BOOL_PARAMETERS,
@@ -7674,14 +7584,13 @@ mod tests {
     )
     .expect("source");
     let mut found = BTreeMap::<&str, Vec<String>>::new();
-    let finders: [(&str, &Finder); 8] = [
+    let finders: [(&str, &Finder); 7] = [
         ("claims", &claim_at),
         ("errors", &error_state_at),
         ("statuses", &status_failure_at),
         ("dropped", &dropped_result_at),
         ("kept", &kept_out_at),
         ("compatibility", &compatibility_at),
-        ("registers", &raw_register_at),
         ("bytes", &raw_bytes_at),
     ];
     walk_file(&fs, &source, &mut |_: &Path, seen: Seen<'_>| match seen {
@@ -7711,7 +7620,6 @@ mod tests {
         found["compatibility"],
         ["pub use … as", "serde(default)", "deprecated"]
     );
-    assert_eq!(found["registers"], ["from_bits", "bits"]);
     assert_eq!(found["bytes"], ["from_le_bytes", "index", "index"]);
 }
 
@@ -7719,7 +7627,7 @@ mod tests {
 #[ignore = "prints the T8c lists from the scans' hits"]
 fn t8c_print() {
     let none: &AttributeFinder = &|_| None;
-    let scans: [Scan<'_>; 8] = [
+    let scans: [Scan<'_>; 7] = [
         ("CLAIMS", &claims_scope, &claim_at, none),
         ("ERROR_STATES", &product_code, &error_state_at, none),
         ("STATUS_FAILURES", &product_code, &status_failure_at, none),
@@ -7731,7 +7639,6 @@ fn t8c_print() {
             &compatibility_at,
             &compatibility_attribute,
         ),
-        ("RAW_REGISTERS", &register_code, &raw_register_at, none),
         ("RAW_BYTES", &protocol_code, &raw_bytes_at, none),
     ];
     for (name, select, find, attribute) in scans {
@@ -8265,7 +8172,7 @@ fn wifi_path(path: &str) -> bool {
 /// campaign.
 const DEFERRED_BOOL_LINTS: &[(&str, usize, usize, &str)] = &[
     ("chips/esp32s31/drivers/aes", 2, 0, BY_UNOWNED_ROWS),
-    ("chips/esp32s31/hal", 43, 15, BY_PAC_CONVERSIONS),
+    ("chips/esp32s31/hal", 14, 7, BY_FIELD_KINDS),
     ("chips/esp32s31/platform/runtime", 0, 2, BY_EXCEPTION_PATH),
     ("chips/esp32s31/radio/phy", 38, 5, BY_PHY_PROGRAMS),
     ("chips/family/boot", 5, 2, BY_UNOWNED_ROWS),
@@ -10004,6 +9911,18 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "clippy::infinite_loop",
         1,
         "every step is refused until the next boot; the task's type is `Result<Infallible, Ended>`",
+    ),
+    (
+        "hil/probes/esp32s31-case-c-sender/src/image.rs",
+        "clippy::disallowed_methods",
+        1,
+        "a layout image's word is read by probes alone, at the site: the record carries the control word",
+    ),
+    (
+        "hil/probes/esp32s31-rx-ring/src/receive.rs",
+        "clippy::disallowed_methods",
+        2,
+        "a layout image's word is read by probes alone, at the site: the record carries the control word",
     ),
     (
         "hil/probes/esp32s31-case-c-sender/src/image/transmit.rs",

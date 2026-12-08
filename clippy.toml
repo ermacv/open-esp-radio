@@ -426,6 +426,9 @@ disallowed-methods = [
     "core::cell::OnceCell::get_or_try_init",
     "core::cell::LazyCell::force",
     "core::cell::LazyCell::force_mut",
+    # A memory layout's image is read by its fields; its raw word is for
+    # probes and tests, which take it at their sites.
+    { path = "oer_chips_esp32s31_pac::LayoutWord::word", reason = "a layout image's word is read by probes and tests alone" },
 ]
 
 # The workspace panic lints (`unwrap_used`, `expect_used`, `panic`,

@@ -174,7 +174,7 @@ const fn sdm_low(sdm: RfpllSdmImage) -> FieldValue {
     const {
         if analog_i2c::sdm::low::LOW.bit_range().1 != 0
             || analog_i2c::sdm::low::LOW.bit_range().0 + 1
-                != oer_chips_esp32s31_hal::layouts::PhyRfpllSdmCodeEncoded::LOW_WIDTH as u8
+                != oer_chips_esp32s31_hal::layouts::PhyRfpllSdmCode::LOW_WIDTH as u8
         {
             panic!("the layout's low SDM bits are the analog field's lanes");
         }

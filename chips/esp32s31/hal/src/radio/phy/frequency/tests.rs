@@ -2,6 +2,7 @@
 //! register accesses, over its model: each operation against the PAC's
 //! accessors with literal values, and what the model holds after it.
 
+use crate::LayoutWord;
 use oer_chips_esp32s31_pac::layouts::PhyFrequencyMemoryRecordCapAndSdm;
 use oer_portable_bounded::bits::U32;
 use oer_tools_test_journal::{AsWritten, JournalLog, Unmarked, compare_runs};
@@ -61,8 +62,16 @@ fn address() -> FrequencyMemoryAddress {
     FrequencyMemoryAddress::new(ADDRESS).expect("eleven bits")
 }
 
-fn word(bits: u32) -> FrequencyMemoryPayload {
-    FrequencyMemoryPayload::CapAndSdm(PhyFrequencyMemoryRecordCapAndSdm::from_bits(bits))
+/// A cap-and-SDM record by its three bytes, low first.
+fn record(cap_low: u8, cap_high: u8, sdm_low: u8) -> PhyFrequencyMemoryRecordCapAndSdm {
+    PhyFrequencyMemoryRecordCapAndSdm::ZERO
+        .with_cap_low(cap_low)
+        .with_cap_high_byte(cap_high)
+        .with_sdm_low_byte(sdm_low)
+}
+
+fn word(cap_low: u8, cap_high: u8, sdm_low: u8) -> FrequencyMemoryPayload {
+    FrequencyMemoryPayload::CapAndSdm(record(cap_low, cap_high, sdm_low))
 }
 
 /// The address's two fields, as the PAC's accessors write them.
@@ -80,13 +89,12 @@ fn select(hardware: &mut Hardware<'_, '_>) {
 fn a_memory_write_selects_the_address_writes_the_word_and_pulses() {
     same_accesses(
         0,
-        |hardware| write_memory(hardware, address(), word(0x12_3456), 7),
+        |hardware| write_memory(hardware, address(), word(0x56, 0x34, 0x12), 7),
         |hardware| {
             select(hardware);
             let fe = &mut phy_blocks_mut(hardware).phy_frequency_channel_oracle.fe;
             fe.write_frequency_memory_data(|w| {
-                w.set_data_cap_and_sdm(PhyFrequencyMemoryRecordCapAndSdm::from_bits(0x12_3456))
-                    .set_mode(7);
+                w.set_data_cap_and_sdm(record(0x56, 0x34, 0x12)).set_mode(7);
             });
             fe.modify_frequency_control(|w| {
                 w.set_memory_write_pulse(true);
@@ -102,11 +110,11 @@ fn a_memory_write_selects_the_address_writes_the_word_and_pulses() {
 fn a_written_word_is_stored_at_its_address_with_its_mode() {
     let mut log = JournalLog::new(devices(0));
     on_journal(&mut log, |hardware| {
-        write_memory(hardware, address(), word(0x12_3456), 7);
+        write_memory(hardware, address(), word(0x56, 0x34, 0x12), 7);
         let other = FrequencyMemoryAddress::new(0x0a5).expect("eleven bits");
-        write_memory(hardware, other, word(0x00_0042), 3);
+        write_memory(hardware, other, word(0x42, 0, 0), 3);
         // A second write of an address replaces its word.
-        write_memory(hardware, other, word(0x00_0043), 3);
+        write_memory(hardware, other, word(0x43, 0, 0), 3);
     });
     assert_eq!(
         log.answers().fe.frequency.words(),
@@ -157,9 +165,9 @@ fn an_rf_read_selects_the_address_and_mode_pulses_and_reads_the_result() {
 fn an_rf_read_finds_the_word_stored_and_an_unwritten_address_the_memory_s_content() {
     let mut log = JournalLog::new(devices(0x00_0180));
     let (unwritten, stored) = on_journal(&mut log, |hardware| {
-        let unwritten = read_memory(hardware, address()).bits();
-        write_memory(hardware, address(), word(0x12_3456), 7);
-        (unwritten, read_memory(hardware, address()).bits())
+        let unwritten = read_memory(hardware, address()).word();
+        write_memory(hardware, address(), word(0x56, 0x34, 0x12), 7);
+        (unwritten, read_memory(hardware, address()).word())
     });
     assert_eq!((unwritten, stored), (0x00_0180, 0x12_3456));
 }

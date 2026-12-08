@@ -1279,10 +1279,13 @@ pub mod dictionaries {
     }
 
     impl Reset {
-        /// The value's field bits.
+        /// The value as the number of its field's width.
         #[inline]
-        pub const fn bits(self) -> u32 {
-            self as u32
+        pub const fn bits(self) -> oer_portable_bounded::bits::U32<1> {
+            match self {
+                Reset::Released => oer_portable_bounded::bits::U32::constant::<0x0>(),
+                Reset::Asserted => oer_portable_bounded::bits::U32::constant::<0x1>(),
+            }
         }
 
         /// The value of the field in the low bits of `bits`; the field has
@@ -1538,22 +1541,27 @@ pub mod aes {
         }
 
         impl Mode {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<3> {
+                match self {
+                    Mode::Encrypt128 => oer_portable_bounded::bits::U32::constant::<0x0>(),
+                    Mode::Encrypt256 => oer_portable_bounded::bits::U32::constant::<0x2>(),
+                    Mode::Decrypt128 => oer_portable_bounded::bits::U32::constant::<0x4>(),
+                    Mode::Decrypt256 => oer_portable_bounded::bits::U32::constant::<0x6>(),
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits()
+                self.bits().get()
             }
 
             /// The declared value `bits`, if it is one.
             #[inline]
-            pub const fn from_bits(bits: u32) -> Option<Self> {
-                match bits {
+            pub const fn from_bits(bits: oer_portable_bounded::bits::U32<3>) -> Option<Self> {
+                match bits.get() {
                     0x0 => Some(Self::Encrypt128),
                     0x2 => Some(Self::Encrypt256),
                     0x4 => Some(Self::Decrypt128),
@@ -1584,7 +1592,7 @@ pub mod aes {
             /// The `MODE` field as its declared value, if it is one.
             #[inline]
             pub const fn mode_variant(self) -> Option<Mode> {
-                Mode::from_bits(self.0 & 0x7)
+                Mode::from_bits(oer_portable_bounded::bits::U32::<3>::field::<0>(self.0))
             }
 
             /// The `USE_HARDWARE_KEY` field.
@@ -1607,7 +1615,7 @@ pub mod aes {
             /// The `MODE` field as its declared value, if it is one.
             #[inline]
             pub const fn mode_variant(&self) -> Option<Mode> {
-                Mode::from_bits(self.0 & 0x7)
+                Mode::from_bits(oer_portable_bounded::bits::U32::<3>::field::<0>(self.0))
             }
 
             /// The `USE_HARDWARE_KEY` field.
@@ -1619,7 +1627,7 @@ pub mod aes {
             /// Set `MODE`.
             #[inline]
             pub fn set_mode(&mut self, value: Mode) -> &mut Self {
-                self.0 = (self.0 & 0xfffffff8) | value.bits();
+                self.0 = (self.0 & 0xfffffff8) | value.bits().get();
                 self
             }
 
@@ -1740,22 +1748,26 @@ pub mod aes {
         }
 
         impl State {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<2> {
+                match self {
+                    State::Idle => oer_portable_bounded::bits::U32::constant::<0x0>(),
+                    State::Work => oer_portable_bounded::bits::U32::constant::<0x1>(),
+                    State::Done => oer_portable_bounded::bits::U32::constant::<0x2>(),
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits()
+                self.bits().get()
             }
 
             /// The declared value `bits`, if it is one.
             #[inline]
-            pub const fn from_bits(bits: u32) -> Option<Self> {
-                match bits {
+            pub const fn from_bits(bits: oer_portable_bounded::bits::U32<2>) -> Option<Self> {
+                match bits.get() {
                     0x0 => Some(Self::Idle),
                     0x1 => Some(Self::Work),
                     0x2 => Some(Self::Done),
@@ -1778,7 +1790,7 @@ pub mod aes {
             /// The `STATE` field as its declared value, if it is one.
             #[inline]
             pub const fn state_variant(self) -> Option<State> {
-                State::from_bits(self.0 & 0x3)
+                State::from_bits(oer_portable_bounded::bits::U32::<2>::field::<0>(self.0))
             }
         }
     }
@@ -2041,22 +2053,30 @@ pub mod aes {
         }
 
         impl BlockMode {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<3> {
+                match self {
+                    BlockMode::Ecb => oer_portable_bounded::bits::U32::constant::<0x0>(),
+                    BlockMode::Cbc => oer_portable_bounded::bits::U32::constant::<0x1>(),
+                    BlockMode::Ofb => oer_portable_bounded::bits::U32::constant::<0x2>(),
+                    BlockMode::Ctr => oer_portable_bounded::bits::U32::constant::<0x3>(),
+                    BlockMode::Cfb8 => oer_portable_bounded::bits::U32::constant::<0x4>(),
+                    BlockMode::Cfb128 => oer_portable_bounded::bits::U32::constant::<0x5>(),
+                    BlockMode::Gcm => oer_portable_bounded::bits::U32::constant::<0x6>(),
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits()
+                self.bits().get()
             }
 
             /// The declared value `bits`, if it is one.
             #[inline]
-            pub const fn from_bits(bits: u32) -> Option<Self> {
-                match bits {
+            pub const fn from_bits(bits: oer_portable_bounded::bits::U32<3>) -> Option<Self> {
+                match bits.get() {
                     0x0 => Some(Self::Ecb),
                     0x1 => Some(Self::Cbc),
                     0x2 => Some(Self::Ofb),
@@ -2099,7 +2119,7 @@ pub mod aes {
             /// The `BLOCK_MODE` field as its declared value, if it is one.
             #[inline]
             pub const fn block_mode_variant(self) -> Option<BlockMode> {
-                BlockMode::from_bits(self.0 & 0x7)
+                BlockMode::from_bits(oer_portable_bounded::bits::U32::<3>::field::<0>(self.0))
             }
         }
 
@@ -2116,7 +2136,7 @@ pub mod aes {
             /// The `BLOCK_MODE` field as its declared value, if it is one.
             #[inline]
             pub const fn block_mode_variant(&self) -> Option<BlockMode> {
-                BlockMode::from_bits(self.0 & 0x7)
+                BlockMode::from_bits(oer_portable_bounded::bits::U32::<3>::field::<0>(self.0))
             }
 
             /// Set `BLOCK_MODE`.
@@ -4014,22 +4034,25 @@ pub mod axi_dma {
         }
 
         impl PeriInSelCh0 {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<6> {
+                match self {
+                    PeriInSelCh0::Aes => oer_portable_bounded::bits::U32::constant::<0x4>(),
+                    PeriInSelCh0::None => oer_portable_bounded::bits::U32::constant::<0x3f>(),
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits()
+                self.bits().get()
             }
 
             /// The declared value `bits`, if it is one.
             #[inline]
-            pub const fn from_bits(bits: u32) -> Option<Self> {
-                match bits {
+            pub const fn from_bits(bits: oer_portable_bounded::bits::U32<6>) -> Option<Self> {
+                match bits.get() {
                     0x4 => Some(Self::Aes),
                     0x3f => Some(Self::None),
                     _ => None,
@@ -4062,7 +4085,7 @@ pub mod axi_dma {
             /// The `PERI_IN_SEL_CH0` field as its declared value, if it is one.
             #[inline]
             pub const fn peri_in_sel_ch0_variant(self) -> Option<PeriInSelCh0> {
-                PeriInSelCh0::from_bits(self.0 & 0x3f)
+                PeriInSelCh0::from_bits(oer_portable_bounded::bits::U32::<6>::field::<0>(self.0))
             }
         }
 
@@ -4079,7 +4102,7 @@ pub mod axi_dma {
             /// The `PERI_IN_SEL_CH0` field as its declared value, if it is one.
             #[inline]
             pub const fn peri_in_sel_ch0_variant(&self) -> Option<PeriInSelCh0> {
-                PeriInSelCh0::from_bits(self.0 & 0x3f)
+                PeriInSelCh0::from_bits(oer_portable_bounded::bits::U32::<6>::field::<0>(self.0))
             }
 
             /// Set `PERI_IN_SEL_CH0`.
@@ -5050,22 +5073,25 @@ pub mod axi_dma {
         }
 
         impl PeriOutSelCh0 {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<6> {
+                match self {
+                    PeriOutSelCh0::Aes => oer_portable_bounded::bits::U32::constant::<0x4>(),
+                    PeriOutSelCh0::None => oer_portable_bounded::bits::U32::constant::<0x3f>(),
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits()
+                self.bits().get()
             }
 
             /// The declared value `bits`, if it is one.
             #[inline]
-            pub const fn from_bits(bits: u32) -> Option<Self> {
-                match bits {
+            pub const fn from_bits(bits: oer_portable_bounded::bits::U32<6>) -> Option<Self> {
+                match bits.get() {
                     0x4 => Some(Self::Aes),
                     0x3f => Some(Self::None),
                     _ => None,
@@ -5098,7 +5124,7 @@ pub mod axi_dma {
             /// The `PERI_OUT_SEL_CH0` field as its declared value, if it is one.
             #[inline]
             pub const fn peri_out_sel_ch0_variant(self) -> Option<PeriOutSelCh0> {
-                PeriOutSelCh0::from_bits(self.0 & 0x3f)
+                PeriOutSelCh0::from_bits(oer_portable_bounded::bits::U32::<6>::field::<0>(self.0))
             }
         }
 
@@ -5115,7 +5141,7 @@ pub mod axi_dma {
             /// The `PERI_OUT_SEL_CH0` field as its declared value, if it is one.
             #[inline]
             pub const fn peri_out_sel_ch0_variant(&self) -> Option<PeriOutSelCh0> {
-                PeriOutSelCh0::from_bits(self.0 & 0x3f)
+                PeriOutSelCh0::from_bits(oer_portable_bounded::bits::U32::<6>::field::<0>(self.0))
             }
 
             /// Set `PERI_OUT_SEL_CH0`.
@@ -25456,22 +25482,24 @@ pub mod bt_mac {
         }
 
         impl Command {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<32> {
+                match self {
+                    Command::Run => oer_portable_bounded::bits::U32::constant::<0x1>(),
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits()
+                self.bits().get()
             }
 
             /// The declared value `bits`, if it is one.
             #[inline]
-            pub const fn from_bits(bits: u32) -> Option<Self> {
-                match bits {
+            pub const fn from_bits(bits: oer_portable_bounded::bits::U32<32>) -> Option<Self> {
+                match bits.get() {
                     0x1 => Some(Self::Run),
                     _ => None,
                 }
@@ -25485,7 +25513,7 @@ pub mod bt_mac {
             /// Set `COMMAND`.
             #[inline]
             pub fn set_command(&mut self, value: Command) -> &mut Self {
-                self.0 = value.bits();
+                self.0 = value.bits().get();
                 self
             }
         }
@@ -25517,22 +25545,24 @@ pub mod bt_mac {
         }
 
         impl Value {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<32> {
+                match self {
+                    Value::Request => oer_portable_bounded::bits::U32::constant::<0x1>(),
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits()
+                self.bits().get()
             }
 
             /// The declared value `bits`, if it is one.
             #[inline]
-            pub const fn from_bits(bits: u32) -> Option<Self> {
-                match bits {
+            pub const fn from_bits(bits: oer_portable_bounded::bits::U32<32>) -> Option<Self> {
+                match bits.get() {
                     0x1 => Some(Self::Request),
                     _ => None,
                 }
@@ -25543,7 +25573,7 @@ pub mod bt_mac {
         impl From<Value> for u32 {
             #[inline]
             fn from(value: Value) -> Self {
-                value.bits()
+                value.bits().get()
             }
         }
 
@@ -25586,22 +25616,24 @@ pub mod bt_mac {
         }
 
         impl Command {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<32> {
+                match self {
+                    Command::Command1 => oer_portable_bounded::bits::U32::constant::<0x1>(),
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits()
+                self.bits().get()
             }
 
             /// The declared value `bits`, if it is one.
             #[inline]
-            pub const fn from_bits(bits: u32) -> Option<Self> {
-                match bits {
+            pub const fn from_bits(bits: oer_portable_bounded::bits::U32<32>) -> Option<Self> {
+                match bits.get() {
                     0x1 => Some(Self::Command1),
                     _ => None,
                 }
@@ -25612,7 +25644,7 @@ pub mod bt_mac {
         impl From<Command> for u32 {
             #[inline]
             fn from(value: Command) -> Self {
-                value.bits()
+                value.bits().get()
             }
         }
 
@@ -25655,22 +25687,24 @@ pub mod bt_mac {
         }
 
         impl Command {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<32> {
+                match self {
+                    Command::Command1 => oer_portable_bounded::bits::U32::constant::<0x1>(),
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits()
+                self.bits().get()
             }
 
             /// The declared value `bits`, if it is one.
             #[inline]
-            pub const fn from_bits(bits: u32) -> Option<Self> {
-                match bits {
+            pub const fn from_bits(bits: oer_portable_bounded::bits::U32<32>) -> Option<Self> {
+                match bits.get() {
                     0x1 => Some(Self::Command1),
                     _ => None,
                 }
@@ -25681,7 +25715,7 @@ pub mod bt_mac {
         impl From<Command> for u32 {
             #[inline]
             fn from(value: Command) -> Self {
-                value.bits()
+                value.bits().get()
             }
         }
 
@@ -25724,22 +25758,24 @@ pub mod bt_mac {
         }
 
         impl Command {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<32> {
+                match self {
+                    Command::Command1 => oer_portable_bounded::bits::U32::constant::<0x1>(),
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits()
+                self.bits().get()
             }
 
             /// The declared value `bits`, if it is one.
             #[inline]
-            pub const fn from_bits(bits: u32) -> Option<Self> {
-                match bits {
+            pub const fn from_bits(bits: oer_portable_bounded::bits::U32<32>) -> Option<Self> {
+                match bits.get() {
                     0x1 => Some(Self::Command1),
                     _ => None,
                 }
@@ -25750,7 +25786,7 @@ pub mod bt_mac {
         impl From<Command> for u32 {
             #[inline]
             fn from(value: Command) -> Self {
-                value.bits()
+                value.bits().get()
             }
         }
 
@@ -29867,22 +29903,32 @@ pub mod bt_mac {
         }
 
         impl Selection {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<32> {
+                match self {
+                    Selection::SchedulerStatus => {
+                        oer_portable_bounded::bits::U32::constant::<0x38>()
+                    }
+                    Selection::ExecutionModifyProgress => {
+                        oer_portable_bounded::bits::U32::constant::<0xc01>()
+                    }
+                    Selection::ExecutionModifySettle => {
+                        oer_portable_bounded::bits::U32::constant::<0x7>()
+                    }
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits()
+                self.bits().get()
             }
 
             /// The declared value `bits`, if it is one.
             #[inline]
-            pub const fn from_bits(bits: u32) -> Option<Self> {
-                match bits {
+            pub const fn from_bits(bits: oer_portable_bounded::bits::U32<32>) -> Option<Self> {
+                match bits.get() {
                     0x38 => Some(Self::SchedulerStatus),
                     0xc01 => Some(Self::ExecutionModifyProgress),
                     0x7 => Some(Self::ExecutionModifySettle),
@@ -29898,7 +29944,7 @@ pub mod bt_mac {
             /// Set `SELECTION`.
             #[inline]
             pub fn set_selection(&mut self, value: Selection) -> &mut Self {
-                self.0 = value.bits();
+                self.0 = value.bits().get();
                 self
             }
         }
@@ -29932,22 +29978,32 @@ pub mod bt_mac {
         }
 
         impl ProgressState {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<3> {
+                match self {
+                    ProgressState::UnsettledLow => {
+                        oer_portable_bounded::bits::U32::constant::<0x1>()
+                    }
+                    ProgressState::ProgressState2 => {
+                        oer_portable_bounded::bits::U32::constant::<0x2>()
+                    }
+                    ProgressState::ProgressState3 => {
+                        oer_portable_bounded::bits::U32::constant::<0x3>()
+                    }
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits()
+                self.bits().get()
             }
 
             /// The declared value `bits`, if it is one.
             #[inline]
-            pub const fn from_bits(bits: u32) -> Option<Self> {
-                match bits {
+            pub const fn from_bits(bits: oer_portable_bounded::bits::U32<3>) -> Option<Self> {
+                match bits.get() {
                     0x1 => Some(Self::UnsettledLow),
                     0x2 => Some(Self::ProgressState2),
                     0x3 => Some(Self::ProgressState3),
@@ -29977,22 +30033,24 @@ pub mod bt_mac {
         }
 
         impl Stage {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<2> {
+                match self {
+                    Stage::Stage1 => oer_portable_bounded::bits::U32::constant::<0x1>(),
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits() << 12
+                self.bits().get() << 12
             }
 
             /// The declared value `bits`, if it is one.
             #[inline]
-            pub const fn from_bits(bits: u32) -> Option<Self> {
-                match bits {
+            pub const fn from_bits(bits: oer_portable_bounded::bits::U32<2>) -> Option<Self> {
+                match bits.get() {
                     0x1 => Some(Self::Stage1),
                     _ => None,
                 }
@@ -30027,22 +30085,26 @@ pub mod bt_mac {
         }
 
         impl Value0High4 {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<4> {
+                match self {
+                    Value0High4::UnsettledHigh => {
+                        oer_portable_bounded::bits::U32::constant::<0x1>()
+                    }
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits() << 3
+                self.bits().get() << 3
             }
 
             /// The declared value `bits`, if it is one.
             #[inline]
-            pub const fn from_bits(bits: u32) -> Option<Self> {
-                match bits {
+            pub const fn from_bits(bits: oer_portable_bounded::bits::U32<4>) -> Option<Self> {
+                match bits.get() {
                     0x1 => Some(Self::UnsettledHigh),
                     _ => None,
                 }
@@ -30077,7 +30139,7 @@ pub mod bt_mac {
             /// The `PROGRESS_STATE` field as its declared value, if it is one.
             #[inline]
             pub const fn progress_state_variant(self) -> Option<ProgressState> {
-                ProgressState::from_bits(self.0 & 0x7)
+                ProgressState::from_bits(oer_portable_bounded::bits::U32::<3>::field::<0>(self.0))
             }
 
             /// Bit 7 of the lane-zero signal. With SCHEDULER_STATUS selected it is scheduler BUSY, with the polarity of SCHEDULER_STATE.BUSY.
@@ -30095,7 +30157,7 @@ pub mod bt_mac {
             /// The `STAGE` field as its declared value, if it is one.
             #[inline]
             pub const fn stage_variant(self) -> Option<Stage> {
-                Stage::from_bits((self.0 >> 12) & 0x3)
+                Stage::from_bits(oer_portable_bounded::bits::U32::<2>::field::<12>(self.0))
             }
 
             /// The `VALUE_2` field.
@@ -30119,7 +30181,7 @@ pub mod bt_mac {
             /// The `VALUE_0_HIGH_4` field as its declared value, if it is one.
             #[inline]
             pub const fn value_0_high_4_variant(self) -> Option<Value0High4> {
-                Value0High4::from_bits((self.0 >> 3) & 0xf)
+                Value0High4::from_bits(oer_portable_bounded::bits::U32::<4>::field::<3>(self.0))
             }
 
             /// The `VALUE_1_LOW_4` field.
@@ -39387,7 +39449,7 @@ pub mod bt_mac {
             command: scheduler_control::Command,
             change: impl FnOnce(&mut scheduler_control::W),
         ) {
-            let mut value = scheduler_control::W(command.bits());
+            let mut value = scheduler_control::W(command.bits().get());
             change(&mut value);
             self.0.write::<0x0>(value.0);
         }
@@ -41750,7 +41812,7 @@ pub mod bt_mac {
             selection: diagnostic_select::Selection,
             change: impl FnOnce(&mut diagnostic_select::W),
         ) {
-            let mut value = diagnostic_select::W(selection.bits());
+            let mut value = diagnostic_select::W(selection.bits().get());
             change(&mut value);
             self.0.write::<0x1e8>(value.0);
         }
@@ -58558,16 +58620,21 @@ pub mod clic {
         }
 
         impl Trig {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<2> {
+                match self {
+                    Trig::PositiveLevel => oer_portable_bounded::bits::U32::constant::<0x0>(),
+                    Trig::PositiveEdge => oer_portable_bounded::bits::U32::constant::<0x1>(),
+                    Trig::NegativeLevel => oer_portable_bounded::bits::U32::constant::<0x2>(),
+                    Trig::NegativeEdge => oer_portable_bounded::bits::U32::constant::<0x3>(),
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits() << 1
+                self.bits().get() << 1
             }
 
             /// The value of the field in the low bits of `bits`; the field has
@@ -58653,7 +58720,7 @@ pub mod clic {
             /// Set `TRIG`.
             #[inline]
             pub fn set_trig(&mut self, value: Trig) -> &mut Self {
-                self.0 = (self.0 & 0xfffffff9) | (value.bits() << 1);
+                self.0 = (self.0 & 0xfffffff9) | (value.bits().get() << 1);
                 self
             }
         }
@@ -59266,7 +59333,7 @@ pub mod cnnt_sys {
                 &mut self,
                 value: super::super::dictionaries::Reset,
             ) -> &mut Self {
-                self.0 = (self.0 & 0x7fffffff) | (value.bits() << 31);
+                self.0 = (self.0 & 0x7fffffff) | (value.bits().get() << 31);
                 self
             }
         }
@@ -59360,10 +59427,17 @@ pub mod coex {
         }
 
         impl ExternalCoexEnable {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<1> {
+                match self {
+                    ExternalCoexEnable::Disabled => {
+                        oer_portable_bounded::bits::U32::constant::<0x0>()
+                    }
+                    ExternalCoexEnable::Enabled => {
+                        oer_portable_bounded::bits::U32::constant::<0x1>()
+                    }
+                }
             }
 
             /// The value of the field in the low bits of `bits`; the field has
@@ -59422,22 +59496,26 @@ pub mod coex {
         }
 
         impl Parameter1 {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<2> {
+                match self {
+                    Parameter1::PhyGrantProtect => {
+                        oer_portable_bounded::bits::U32::constant::<0x0>()
+                    }
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits() << 28
+                self.bits().get() << 28
             }
 
             /// The declared value `bits`, if it is one.
             #[inline]
-            pub const fn from_bits(bits: u32) -> Option<Self> {
-                match bits {
+            pub const fn from_bits(bits: oer_portable_bounded::bits::U32<2>) -> Option<Self> {
+                match bits.get() {
                     0x0 => Some(Self::PhyGrantProtect),
                     _ => None,
                 }
@@ -59489,7 +59567,7 @@ pub mod coex {
             /// The `PARAMETER_1` field as its declared value, if it is one.
             #[inline]
             pub const fn parameter_1_variant(self) -> Option<Parameter1> {
-                Parameter1::from_bits((self.0 >> 28) & 0x3)
+                Parameter1::from_bits(oer_portable_bounded::bits::U32::<2>::field::<28>(self.0))
             }
 
             /// Bits preserved by libcoexist[coexist_hw.o]::coex_hw_timer_set while PARAMETER_1 is replaced.
@@ -59524,7 +59602,7 @@ pub mod coex {
             /// The `PARAMETER_1` field as its declared value, if it is one.
             #[inline]
             pub const fn parameter_1_variant(&self) -> Option<Parameter1> {
-                Parameter1::from_bits((self.0 >> 28) & 0x3)
+                Parameter1::from_bits(oer_portable_bounded::bits::U32::<2>::field::<28>(self.0))
             }
 
             /// Bits preserved by libcoexist[coexist_hw.o]::coex_hw_timer_set while PARAMETER_1 is replaced.
@@ -59860,22 +59938,25 @@ pub mod coex {
         }
 
         impl WorkMode {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<2> {
+                match self {
+                    WorkMode::Leader => oer_portable_bounded::bits::U32::constant::<0x0>(),
+                    WorkMode::Follower => oer_portable_bounded::bits::U32::constant::<0x2>(),
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits() << 28
+                self.bits().get() << 28
             }
 
             /// The declared value `bits`, if it is one.
             #[inline]
-            pub const fn from_bits(bits: u32) -> Option<Self> {
-                match bits {
+            pub const fn from_bits(bits: oer_portable_bounded::bits::U32<2>) -> Option<Self> {
+                match bits.get() {
                     0x0 => Some(Self::Leader),
                     0x2 => Some(Self::Follower),
                     _ => None,
@@ -59957,7 +60038,7 @@ pub mod coex {
             /// The `WORK_MODE` field as its declared value, if it is one.
             #[inline]
             pub const fn work_mode_variant(self) -> Option<WorkMode> {
-                WorkMode::from_bits((self.0 >> 28) & 0x3)
+                WorkMode::from_bits(oer_portable_bounded::bits::U32::<2>::field::<28>(self.0))
             }
 
             /// Set to 0b11 by hal_set_extern_pti_mode in mode 1 and in the follower mode; the leader mode leaves them unchanged.
@@ -60022,7 +60103,7 @@ pub mod coex {
             /// The `WORK_MODE` field as its declared value, if it is one.
             #[inline]
             pub const fn work_mode_variant(&self) -> Option<WorkMode> {
-                WorkMode::from_bits((self.0 >> 28) & 0x3)
+                WorkMode::from_bits(oer_portable_bounded::bits::U32::<2>::field::<28>(self.0))
             }
 
             /// Set to 0b11 by hal_set_extern_pti_mode in mode 1 and in the follower mode; the leader mode leaves them unchanged.
@@ -60152,16 +60233,19 @@ pub mod coex {
         }
 
         impl ValidateHigh {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<1> {
+                match self {
+                    ValidateHigh::ValidLow => oer_portable_bounded::bits::U32::constant::<0x0>(),
+                    ValidateHigh::ValidHigh => oer_portable_bounded::bits::U32::constant::<0x1>(),
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits()
+                self.bits().get()
             }
 
             /// The value of the field in the low bits of `bits`; the field has
@@ -60295,7 +60379,7 @@ pub mod coex {
             /// Set `VALIDATE_HIGH`.
             #[inline]
             pub fn set_validate_high(&mut self, value: ValidateHigh) -> &mut Self {
-                self.0 = (self.0 & 0xfffffffe) | value.bits();
+                self.0 = (self.0 & 0xfffffffe) | value.bits().get();
                 self
             }
 
@@ -60325,7 +60409,7 @@ pub mod coex {
                 &mut self,
                 value: super::dictionaries::ExternalCoexEnable,
             ) -> &mut Self {
-                self.0 = (self.0 & 0xfffffdff) | (value.bits() << 9);
+                self.0 = (self.0 & 0xfffffdff) | (value.bits().get() << 9);
                 self
             }
 
@@ -60395,7 +60479,7 @@ pub mod coex {
                 &mut self,
                 value: super::dictionaries::ExternalCoexEnable,
             ) -> &mut Self {
-                self.0 = (self.0 & 0xffffbfff) | (value.bits() << 14);
+                self.0 = (self.0 & 0xffffbfff) | (value.bits().get() << 14);
                 self
             }
         }
@@ -71869,22 +71953,26 @@ pub mod fe {
         }
 
         impl Bits0_15Opaque {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<16> {
+                match self {
+                    Bits0_15Opaque::ReviewedImage => {
+                        oer_portable_bounded::bits::U32::constant::<0x10>()
+                    }
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits()
+                self.bits().get()
             }
 
             /// The declared value `bits`, if it is one.
             #[inline]
-            pub const fn from_bits(bits: u32) -> Option<Self> {
-                match bits {
+            pub const fn from_bits(bits: oer_portable_bounded::bits::U32<16>) -> Option<Self> {
+                match bits.get() {
                     0x10 => Some(Self::ReviewedImage),
                     _ => None,
                 }
@@ -71906,22 +71994,26 @@ pub mod fe {
         }
 
         impl Bits16_31Opaque {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<16> {
+                match self {
+                    Bits16_31Opaque::ReviewedImage => {
+                        oer_portable_bounded::bits::U32::constant::<0x640>()
+                    }
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits() << 16
+                self.bits().get() << 16
             }
 
             /// The declared value `bits`, if it is one.
             #[inline]
-            pub const fn from_bits(bits: u32) -> Option<Self> {
-                match bits {
+            pub const fn from_bits(bits: oer_portable_bounded::bits::U32<16>) -> Option<Self> {
+                match bits.get() {
                     0x640 => Some(Self::ReviewedImage),
                     _ => None,
                 }
@@ -71942,7 +72034,7 @@ pub mod fe {
             /// The `BITS_0_15_OPAQUE` field as its declared value, if it is one.
             #[inline]
             pub const fn bits_0_15_opaque_variant(self) -> Option<Bits0_15Opaque> {
-                Bits0_15Opaque::from_bits(self.0 & 0xffff)
+                Bits0_15Opaque::from_bits(oer_portable_bounded::bits::U32::<16>::field::<0>(self.0))
             }
 
             /// Fixed 0x0640 image published by the first coex_pti_v2 RMW.
@@ -71954,7 +72046,9 @@ pub mod fe {
             /// The `BITS_16_31_OPAQUE` field as its declared value, if it is one.
             #[inline]
             pub const fn bits_16_31_opaque_variant(self) -> Option<Bits16_31Opaque> {
-                Bits16_31Opaque::from_bits((self.0 >> 16) & 0xffff)
+                Bits16_31Opaque::from_bits(oer_portable_bounded::bits::U32::<16>::field::<16>(
+                    self.0,
+                ))
             }
         }
 
@@ -71971,7 +72065,7 @@ pub mod fe {
             /// The `BITS_0_15_OPAQUE` field as its declared value, if it is one.
             #[inline]
             pub const fn bits_0_15_opaque_variant(&self) -> Option<Bits0_15Opaque> {
-                Bits0_15Opaque::from_bits(self.0 & 0xffff)
+                Bits0_15Opaque::from_bits(oer_portable_bounded::bits::U32::<16>::field::<0>(self.0))
             }
 
             /// Fixed 0x0640 image published by the first coex_pti_v2 RMW.
@@ -71983,20 +72077,22 @@ pub mod fe {
             /// The `BITS_16_31_OPAQUE` field as its declared value, if it is one.
             #[inline]
             pub const fn bits_16_31_opaque_variant(&self) -> Option<Bits16_31Opaque> {
-                Bits16_31Opaque::from_bits((self.0 >> 16) & 0xffff)
+                Bits16_31Opaque::from_bits(oer_portable_bounded::bits::U32::<16>::field::<16>(
+                    self.0,
+                ))
             }
 
             /// Set `BITS_0_15_OPAQUE`.
             #[inline]
             pub fn set_bits_0_15_opaque(&mut self, value: Bits0_15Opaque) -> &mut Self {
-                self.0 = (self.0 & 0xffff0000) | value.bits();
+                self.0 = (self.0 & 0xffff0000) | value.bits().get();
                 self
             }
 
             /// Set `BITS_16_31_OPAQUE`.
             #[inline]
             pub fn set_bits_16_31_opaque(&mut self, value: Bits16_31Opaque) -> &mut Self {
-                self.0 = (self.0 & 0x0000ffff) | (value.bits() << 16);
+                self.0 = (self.0 & 0x0000ffff) | (value.bits().get() << 16);
                 self
             }
         }
@@ -72080,16 +72176,23 @@ pub mod fe {
         }
 
         impl HardwareFrequencyDisable {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<1> {
+                match self {
+                    HardwareFrequencyDisable::Hardware => {
+                        oer_portable_bounded::bits::U32::constant::<0x0>()
+                    }
+                    HardwareFrequencyDisable::Software => {
+                        oer_portable_bounded::bits::U32::constant::<0x1>()
+                    }
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits() << 31
+                self.bits().get() << 31
             }
 
             /// The value of the field in the low bits of `bits`; the field has
@@ -72293,7 +72396,7 @@ pub mod fe {
                 &mut self,
                 value: HardwareFrequencyDisable,
             ) -> &mut Self {
-                self.0 = (self.0 & 0x7fffffff) | (value.bits() << 31);
+                self.0 = (self.0 & 0x7fffffff) | (value.bits().get() << 31);
                 self
             }
 
@@ -72418,22 +72521,25 @@ pub mod fe {
         }
 
         impl BasebandMode {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<2> {
+                match self {
+                    BasebandMode::Idle => oer_portable_bounded::bits::U32::constant::<0x0>(),
+                    BasebandMode::Calibration => oer_portable_bounded::bits::U32::constant::<0x2>(),
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits()
+                self.bits().get()
             }
 
             /// The declared value `bits`, if it is one.
             #[inline]
-            pub const fn from_bits(bits: u32) -> Option<Self> {
-                match bits {
+            pub const fn from_bits(bits: oer_portable_bounded::bits::U32<2>) -> Option<Self> {
+                match bits.get() {
                     0x0 => Some(Self::Idle),
                     0x2 => Some(Self::Calibration),
                     _ => None,
@@ -72476,7 +72582,7 @@ pub mod fe {
             /// The `BASEBAND_MODE` field as its declared value, if it is one.
             #[inline]
             pub const fn baseband_mode_variant(self) -> Option<BasebandMode> {
-                BasebandMode::from_bits(self.0 & 0x3)
+                BasebandMode::from_bits(oer_portable_bounded::bits::U32::<2>::field::<0>(self.0))
             }
 
             /// The complete channel parent samples bit 8 after the frequency-switch delay and branches on its asserted edge.
@@ -72511,7 +72617,7 @@ pub mod fe {
             /// The `BASEBAND_MODE` field as its declared value, if it is one.
             #[inline]
             pub const fn baseband_mode_variant(&self) -> Option<BasebandMode> {
-                BasebandMode::from_bits(self.0 & 0x3)
+                BasebandMode::from_bits(oer_portable_bounded::bits::U32::<2>::field::<0>(self.0))
             }
 
             /// The complete channel parent samples bit 8 after the frequency-switch delay and branches on its asserted edge.
@@ -72535,7 +72641,7 @@ pub mod fe {
             /// Set `BASEBAND_MODE`.
             #[inline]
             pub fn set_baseband_mode(&mut self, value: BasebandMode) -> &mut Self {
-                self.0 = (self.0 & 0xfffffffc) | value.bits();
+                self.0 = (self.0 & 0xfffffffc) | value.bits().get();
                 self
             }
 
@@ -72605,7 +72711,7 @@ pub mod fe {
                 &mut self,
                 value: super::super::layouts::PhyFrequencyMemoryRecordCapAndSdm,
             ) -> &mut Self {
-                self.0 = (self.0 & 0xff000000) | (value.bits() & 0xffffff);
+                self.0 = (self.0 & 0xff000000) | (value.0 & 0xffffff);
                 self
             }
 
@@ -72616,7 +72722,7 @@ pub mod fe {
                 &mut self,
                 value: super::super::layouts::PhyFrequencyMemoryRecordSdmHigh,
             ) -> &mut Self {
-                self.0 = (self.0 & 0xff000000) | (value.bits() & 0xffffff);
+                self.0 = (self.0 & 0xff000000) | (value.0 & 0xffffff);
                 self
             }
 
@@ -72627,7 +72733,7 @@ pub mod fe {
                 &mut self,
                 value: super::super::layouts::PhyFrequencyMemoryRecordXtalDuty,
             ) -> &mut Self {
-                self.0 = (self.0 & 0xff000000) | (value.bits() & 0xffffff);
+                self.0 = (self.0 & 0xff000000) | (value.0 & 0xffffff);
                 self
             }
 
@@ -72638,7 +72744,7 @@ pub mod fe {
                 &mut self,
                 value: super::super::layouts::PhyFrequencyI2cCommandCommand,
             ) -> &mut Self {
-                self.0 = (self.0 & 0xff000000) | (value.bits() & 0xffffff);
+                self.0 = (self.0 & 0xff000000) | (value.0 & 0xffffff);
                 self
             }
 
@@ -72939,9 +73045,7 @@ pub mod fe {
             pub const fn value_cap_and_sdm(
                 self,
             ) -> super::super::layouts::PhyFrequencyMemoryRecordCapAndSdm {
-                super::super::layouts::PhyFrequencyMemoryRecordCapAndSdm::from_bits(
-                    self.0 & 0xffffff,
-                )
+                super::super::layouts::PhyFrequencyMemoryRecordCapAndSdm(self.0 & 0xffffff)
             }
         }
     }
@@ -73039,16 +73143,23 @@ pub mod fe {
         }
 
         impl ForceDigitalGainEnable {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<1> {
+                match self {
+                    ForceDigitalGainEnable::Disabled => {
+                        oer_portable_bounded::bits::U32::constant::<0x0>()
+                    }
+                    ForceDigitalGainEnable::Enabled => {
+                        oer_portable_bounded::bits::U32::constant::<0x1>()
+                    }
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits() << 16
+                self.bits().get() << 16
             }
 
             /// The value of the field in the low bits of `bits`; the field has
@@ -73086,16 +73197,21 @@ pub mod fe {
         }
 
         impl ForcePowerEnable {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<1> {
+                match self {
+                    ForcePowerEnable::Disabled => {
+                        oer_portable_bounded::bits::U32::constant::<0x0>()
+                    }
+                    ForcePowerEnable::Enabled => oer_portable_bounded::bits::U32::constant::<0x1>(),
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits() << 23
+                self.bits().get() << 23
             }
 
             /// The value of the field in the low bits of `bits`; the field has
@@ -73218,7 +73334,7 @@ pub mod fe {
                 &mut self,
                 value: ForceDigitalGainEnable,
             ) -> &mut Self {
-                self.0 = (self.0 & 0xfffeffff) | (value.bits() << 16);
+                self.0 = (self.0 & 0xfffeffff) | (value.bits().get() << 16);
                 self
             }
 
@@ -73235,7 +73351,7 @@ pub mod fe {
             /// Set `FORCE_POWER_ENABLE`.
             #[inline]
             pub fn set_force_power_enable(&mut self, value: ForcePowerEnable) -> &mut Self {
-                self.0 = (self.0 & 0xff7fffff) | (value.bits() << 23);
+                self.0 = (self.0 & 0xff7fffff) | (value.bits().get() << 23);
                 self
             }
 
@@ -73728,16 +73844,19 @@ pub mod fe {
         }
 
         impl ToneEnableOrArm {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<1> {
+                match self {
+                    ToneEnableOrArm::Disarmed => oer_portable_bounded::bits::U32::constant::<0x0>(),
+                    ToneEnableOrArm::Armed => oer_portable_bounded::bits::U32::constant::<0x1>(),
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits() << 18
+                self.bits().get() << 18
             }
 
             /// The value of the field in the low bits of `bits`; the field has
@@ -73912,7 +74031,7 @@ pub mod fe {
             /// Set `TONE_ENABLE_OR_ARM`.
             #[inline]
             pub fn set_tone_enable_or_arm(&mut self, value: ToneEnableOrArm) -> &mut Self {
-                self.0 = (self.0 & 0xfffbffff) | (value.bits() << 18);
+                self.0 = (self.0 & 0xfffbffff) | (value.bits().get() << 18);
                 self
             }
 
@@ -73984,22 +74103,24 @@ pub mod fe {
         }
 
         impl SelectorHigh {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<8> {
+                match self {
+                    SelectorHigh::Cleared => oer_portable_bounded::bits::U32::constant::<0x0>(),
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits()
+                self.bits().get()
             }
 
             /// The declared value `bits`, if it is one.
             #[inline]
-            pub const fn from_bits(bits: u32) -> Option<Self> {
-                match bits {
+            pub const fn from_bits(bits: oer_portable_bounded::bits::U32<8>) -> Option<Self> {
+                match bits.get() {
                     0x0 => Some(Self::Cleared),
                     _ => None,
                 }
@@ -74020,22 +74141,24 @@ pub mod fe {
         }
 
         impl Bits8_9Opaque {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<2> {
+                match self {
+                    Bits8_9Opaque::Cleared => oer_portable_bounded::bits::U32::constant::<0x0>(),
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits() << 8
+                self.bits().get() << 8
             }
 
             /// The declared value `bits`, if it is one.
             #[inline]
-            pub const fn from_bits(bits: u32) -> Option<Self> {
-                match bits {
+            pub const fn from_bits(bits: oer_portable_bounded::bits::U32<2>) -> Option<Self> {
+                match bits.get() {
                     0x0 => Some(Self::Cleared),
                     _ => None,
                 }
@@ -74056,22 +74179,26 @@ pub mod fe {
         }
 
         impl NegatedStepOrAttenuation {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<8> {
+                match self {
+                    NegatedStepOrAttenuation::Cleared => {
+                        oer_portable_bounded::bits::U32::constant::<0x0>()
+                    }
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits() << 10
+                self.bits().get() << 10
             }
 
             /// The declared value `bits`, if it is one.
             #[inline]
-            pub const fn from_bits(bits: u32) -> Option<Self> {
-                match bits {
+            pub const fn from_bits(bits: oer_portable_bounded::bits::U32<8>) -> Option<Self> {
+                match bits.get() {
                     0x0 => Some(Self::Cleared),
                     _ => None,
                 }
@@ -74099,22 +74226,24 @@ pub mod fe {
         }
 
         impl Bits19_27Opaque {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<9> {
+                match self {
+                    Bits19_27Opaque::Cleared => oer_portable_bounded::bits::U32::constant::<0x0>(),
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits() << 19
+                self.bits().get() << 19
             }
 
             /// The declared value `bits`, if it is one.
             #[inline]
-            pub const fn from_bits(bits: u32) -> Option<Self> {
-                match bits {
+            pub const fn from_bits(bits: oer_portable_bounded::bits::U32<9>) -> Option<Self> {
+                match bits.get() {
                     0x0 => Some(Self::Cleared),
                     _ => None,
                 }
@@ -74142,7 +74271,7 @@ pub mod fe {
             /// The `SELECTOR_HIGH` field as its declared value, if it is one.
             #[inline]
             pub const fn selector_high_variant(self) -> Option<SelectorHigh> {
-                SelectorHigh::from_bits(self.0 & 0xff)
+                SelectorHigh::from_bits(oer_portable_bounded::bits::U32::<8>::field::<0>(self.0))
             }
 
             /// The `BITS_8_9_OPAQUE` field.
@@ -74154,7 +74283,7 @@ pub mod fe {
             /// The `BITS_8_9_OPAQUE` field as its declared value, if it is one.
             #[inline]
             pub const fn bits_8_9_opaque_variant(self) -> Option<Bits8_9Opaque> {
-                Bits8_9Opaque::from_bits((self.0 >> 8) & 0x3)
+                Bits8_9Opaque::from_bits(oer_portable_bounded::bits::U32::<2>::field::<8>(self.0))
             }
 
             /// The `NEGATED_STEP_OR_ATTENUATION` field.
@@ -74168,7 +74297,9 @@ pub mod fe {
             pub const fn negated_step_or_attenuation_variant(
                 self,
             ) -> Option<NegatedStepOrAttenuation> {
-                NegatedStepOrAttenuation::from_bits((self.0 >> 10) & 0xff)
+                NegatedStepOrAttenuation::from_bits(
+                    oer_portable_bounded::bits::U32::<8>::field::<10>(self.0),
+                )
             }
 
             /// The `TONE_ENABLE_OR_ARM` field.
@@ -74186,7 +74317,9 @@ pub mod fe {
             /// The `BITS_19_27_OPAQUE` field as its declared value, if it is one.
             #[inline]
             pub const fn bits_19_27_opaque_variant(self) -> Option<Bits19_27Opaque> {
-                Bits19_27Opaque::from_bits((self.0 >> 19) & 0x1ff)
+                Bits19_27Opaque::from_bits(oer_portable_bounded::bits::U32::<9>::field::<19>(
+                    self.0,
+                ))
             }
 
             /// High nibble preserved by all recovered second-path tone updates.
@@ -74209,7 +74342,7 @@ pub mod fe {
             /// The `SELECTOR_HIGH` field as its declared value, if it is one.
             #[inline]
             pub const fn selector_high_variant(&self) -> Option<SelectorHigh> {
-                SelectorHigh::from_bits(self.0 & 0xff)
+                SelectorHigh::from_bits(oer_portable_bounded::bits::U32::<8>::field::<0>(self.0))
             }
 
             /// The `BITS_8_9_OPAQUE` field.
@@ -74221,7 +74354,7 @@ pub mod fe {
             /// The `BITS_8_9_OPAQUE` field as its declared value, if it is one.
             #[inline]
             pub const fn bits_8_9_opaque_variant(&self) -> Option<Bits8_9Opaque> {
-                Bits8_9Opaque::from_bits((self.0 >> 8) & 0x3)
+                Bits8_9Opaque::from_bits(oer_portable_bounded::bits::U32::<2>::field::<8>(self.0))
             }
 
             /// The `NEGATED_STEP_OR_ATTENUATION` field.
@@ -74235,7 +74368,9 @@ pub mod fe {
             pub const fn negated_step_or_attenuation_variant(
                 &self,
             ) -> Option<NegatedStepOrAttenuation> {
-                NegatedStepOrAttenuation::from_bits((self.0 >> 10) & 0xff)
+                NegatedStepOrAttenuation::from_bits(
+                    oer_portable_bounded::bits::U32::<8>::field::<10>(self.0),
+                )
             }
 
             /// The `TONE_ENABLE_OR_ARM` field.
@@ -74253,7 +74388,9 @@ pub mod fe {
             /// The `BITS_19_27_OPAQUE` field as its declared value, if it is one.
             #[inline]
             pub const fn bits_19_27_opaque_variant(&self) -> Option<Bits19_27Opaque> {
-                Bits19_27Opaque::from_bits((self.0 >> 19) & 0x1ff)
+                Bits19_27Opaque::from_bits(oer_portable_bounded::bits::U32::<9>::field::<19>(
+                    self.0,
+                ))
             }
 
             /// High nibble preserved by all recovered second-path tone updates.
@@ -74265,14 +74402,14 @@ pub mod fe {
             /// Set `SELECTOR_HIGH`.
             #[inline]
             pub fn set_selector_high(&mut self, value: SelectorHigh) -> &mut Self {
-                self.0 = (self.0 & 0xffffff00) | value.bits();
+                self.0 = (self.0 & 0xffffff00) | value.bits().get();
                 self
             }
 
             /// Set `BITS_8_9_OPAQUE`.
             #[inline]
             pub fn set_bits_8_9_opaque(&mut self, value: Bits8_9Opaque) -> &mut Self {
-                self.0 = (self.0 & 0xfffffcff) | (value.bits() << 8);
+                self.0 = (self.0 & 0xfffffcff) | (value.bits().get() << 8);
                 self
             }
 
@@ -74282,7 +74419,7 @@ pub mod fe {
                 &mut self,
                 value: NegatedStepOrAttenuation,
             ) -> &mut Self {
-                self.0 = (self.0 & 0xfffc03ff) | (value.bits() << 10);
+                self.0 = (self.0 & 0xfffc03ff) | (value.bits().get() << 10);
                 self
             }
 
@@ -74296,7 +74433,7 @@ pub mod fe {
             /// Set `BITS_19_27_OPAQUE`.
             #[inline]
             pub fn set_bits_19_27_opaque(&mut self, value: Bits19_27Opaque) -> &mut Self {
-                self.0 = (self.0 & 0xf007ffff) | (value.bits() << 19);
+                self.0 = (self.0 & 0xf007ffff) | (value.bits().get() << 19);
                 self
             }
 
@@ -74344,22 +74481,25 @@ pub mod fe {
         }
 
         impl Bits5_6Opaque {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<2> {
+                match self {
+                    Bits5_6Opaque::Disabled => oer_portable_bounded::bits::U32::constant::<0x0>(),
+                    Bits5_6Opaque::Enabled => oer_portable_bounded::bits::U32::constant::<0x3>(),
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits() << 5
+                self.bits().get() << 5
             }
 
             /// The declared value `bits`, if it is one.
             #[inline]
-            pub const fn from_bits(bits: u32) -> Option<Self> {
-                match bits {
+            pub const fn from_bits(bits: oer_portable_bounded::bits::U32<2>) -> Option<Self> {
+                match bits.get() {
                     0x0 => Some(Self::Disabled),
                     0x3 => Some(Self::Enabled),
                     _ => None,
@@ -74392,7 +74532,7 @@ pub mod fe {
             /// The `BITS_5_6_OPAQUE` field as its declared value, if it is one.
             #[inline]
             pub const fn bits_5_6_opaque_variant(self) -> Option<Bits5_6Opaque> {
-                Bits5_6Opaque::from_bits((self.0 >> 5) & 0x3)
+                Bits5_6Opaque::from_bits(oer_portable_bounded::bits::U32::<2>::field::<5>(self.0))
             }
         }
 
@@ -74409,7 +74549,7 @@ pub mod fe {
             /// The `BITS_5_6_OPAQUE` field as its declared value, if it is one.
             #[inline]
             pub const fn bits_5_6_opaque_variant(&self) -> Option<Bits5_6Opaque> {
-                Bits5_6Opaque::from_bits((self.0 >> 5) & 0x3)
+                Bits5_6Opaque::from_bits(oer_portable_bounded::bits::U32::<2>::field::<5>(self.0))
             }
 
             /// Set `BITS_5_6_OPAQUE`.
@@ -75139,16 +75279,19 @@ pub mod fe {
         }
 
         impl Bit0Opaque {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<1> {
+                match self {
+                    Bit0Opaque::Low => oer_portable_bounded::bits::U32::constant::<0x0>(),
+                    Bit0Opaque::High => oer_portable_bounded::bits::U32::constant::<0x1>(),
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits()
+                self.bits().get()
             }
 
             /// The value of the field in the low bits of `bits`; the field has
@@ -75179,16 +75322,19 @@ pub mod fe {
         }
 
         impl Bit1Opaque {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<1> {
+                match self {
+                    Bit1Opaque::Low => oer_portable_bounded::bits::U32::constant::<0x0>(),
+                    Bit1Opaque::High => oer_portable_bounded::bits::U32::constant::<0x1>(),
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits() << 1
+                self.bits().get() << 1
             }
 
             /// The value of the field in the low bits of `bits`; the field has
@@ -75258,14 +75404,14 @@ pub mod fe {
             /// Set `BIT_0_OPAQUE`.
             #[inline]
             pub fn set_bit_0_opaque(&mut self, value: Bit0Opaque) -> &mut Self {
-                self.0 = (self.0 & 0xfffffffe) | value.bits();
+                self.0 = (self.0 & 0xfffffffe) | value.bits().get();
                 self
             }
 
             /// Set `BIT_1_OPAQUE`.
             #[inline]
             pub fn set_bit_1_opaque(&mut self, value: Bit1Opaque) -> &mut Self {
-                self.0 = (self.0 & 0xfffffffd) | (value.bits() << 1);
+                self.0 = (self.0 & 0xfffffffd) | (value.bits().get() << 1);
                 self
             }
 
@@ -75363,16 +75509,19 @@ pub mod fe {
         }
 
         impl StartEnable {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<1> {
+                match self {
+                    StartEnable::Disabled => oer_portable_bounded::bits::U32::constant::<0x0>(),
+                    StartEnable::Enabled => oer_portable_bounded::bits::U32::constant::<0x1>(),
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits()
+                self.bits().get()
             }
 
             /// The value of the field in the low bits of `bits`; the field has
@@ -75403,16 +75552,23 @@ pub mod fe {
         }
 
         impl MeasurementEnable {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<1> {
+                match self {
+                    MeasurementEnable::Disabled => {
+                        oer_portable_bounded::bits::U32::constant::<0x0>()
+                    }
+                    MeasurementEnable::Enabled => {
+                        oer_portable_bounded::bits::U32::constant::<0x1>()
+                    }
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits() << 1
+                self.bits().get() << 1
             }
 
             /// The value of the field in the low bits of `bits`; the field has
@@ -75501,14 +75657,14 @@ pub mod fe {
             /// Set `START_ENABLE`.
             #[inline]
             pub fn set_start_enable(&mut self, value: StartEnable) -> &mut Self {
-                self.0 = (self.0 & 0xfffffffe) | value.bits();
+                self.0 = (self.0 & 0xfffffffe) | value.bits().get();
                 self
             }
 
             /// Set `MEASUREMENT_ENABLE`.
             #[inline]
             pub fn set_measurement_enable(&mut self, value: MeasurementEnable) -> &mut Self {
-                self.0 = (self.0 & 0xfffffffd) | (value.bits() << 1);
+                self.0 = (self.0 & 0xfffffffd) | (value.bits().get() << 1);
                 self
             }
 
@@ -75903,22 +76059,25 @@ pub mod fe {
         }
 
         impl Bits0_1Opaque {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<2> {
+                match self {
+                    Bits0_1Opaque::Closed => oer_portable_bounded::bits::U32::constant::<0x0>(),
+                    Bits0_1Opaque::Open => oer_portable_bounded::bits::U32::constant::<0x3>(),
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits()
+                self.bits().get()
             }
 
             /// The declared value `bits`, if it is one.
             #[inline]
-            pub const fn from_bits(bits: u32) -> Option<Self> {
-                match bits {
+            pub const fn from_bits(bits: oer_portable_bounded::bits::U32<2>) -> Option<Self> {
+                match bits.get() {
                     0x0 => Some(Self::Closed),
                     0x3 => Some(Self::Open),
                     _ => None,
@@ -75954,7 +76113,7 @@ pub mod fe {
             /// The `BITS_0_1_OPAQUE` field as its declared value, if it is one.
             #[inline]
             pub const fn bits_0_1_opaque_variant(self) -> Option<Bits0_1Opaque> {
-                Bits0_1Opaque::from_bits(self.0 & 0x3)
+                Bits0_1Opaque::from_bits(oer_portable_bounded::bits::U32::<2>::field::<0>(self.0))
             }
 
             /// The phy_bb_init parent sets bit 2 before calibration; the individual hardware meaning remains unknown.
@@ -75983,7 +76142,7 @@ pub mod fe {
             /// The `BITS_0_1_OPAQUE` field as its declared value, if it is one.
             #[inline]
             pub const fn bits_0_1_opaque_variant(&self) -> Option<Bits0_1Opaque> {
-                Bits0_1Opaque::from_bits(self.0 & 0x3)
+                Bits0_1Opaque::from_bits(oer_portable_bounded::bits::U32::<2>::field::<0>(self.0))
             }
 
             /// The phy_bb_init parent sets bit 2 before calibration; the individual hardware meaning remains unknown.
@@ -76001,7 +76160,7 @@ pub mod fe {
             /// Set `BITS_0_1_OPAQUE`.
             #[inline]
             pub fn set_bits_0_1_opaque(&mut self, value: Bits0_1Opaque) -> &mut Self {
-                self.0 = (self.0 & 0xfffffffc) | value.bits();
+                self.0 = (self.0 & 0xfffffffc) | value.bits().get();
                 self
             }
 
@@ -77698,16 +77857,19 @@ pub mod fe {
         }
 
         impl DebugModeEnable {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<1> {
+                match self {
+                    DebugModeEnable::Disabled => oer_portable_bounded::bits::U32::constant::<0x0>(),
+                    DebugModeEnable::Enabled => oer_portable_bounded::bits::U32::constant::<0x1>(),
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits()
+                self.bits().get()
             }
 
             /// The value of the field in the low bits of `bits`; the field has
@@ -77753,22 +77915,29 @@ pub mod fe {
         }
 
         impl Selector {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<4> {
+                match self {
+                    Selector::Rfrx => oer_portable_bounded::bits::U32::constant::<0x0>(),
+                    Selector::Bb => oer_portable_bounded::bits::U32::constant::<0x1>(),
+                    Selector::DcoA => oer_portable_bounded::bits::U32::constant::<0x2>(),
+                    Selector::DcoB => oer_portable_bounded::bits::U32::constant::<0x3>(),
+                    Selector::RftxA => oer_portable_bounded::bits::U32::constant::<0x4>(),
+                    Selector::RftxB => oer_portable_bounded::bits::U32::constant::<0x5>(),
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits() << 2
+                self.bits().get() << 2
             }
 
             /// The declared value `bits`, if it is one.
             #[inline]
-            pub const fn from_bits(bits: u32) -> Option<Self> {
-                match bits {
+            pub const fn from_bits(bits: oer_portable_bounded::bits::U32<4>) -> Option<Self> {
+                match bits.get() {
                     0x0 => Some(Self::Rfrx),
                     0x1 => Some(Self::Bb),
                     0x2 => Some(Self::DcoA),
@@ -77819,22 +77988,25 @@ pub mod fe {
         }
 
         impl Path {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<2> {
+                match self {
+                    Path::First => oer_portable_bounded::bits::U32::constant::<0x1>(),
+                    Path::Second => oer_portable_bounded::bits::U32::constant::<0x2>(),
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits() << 15
+                self.bits().get() << 15
             }
 
             /// The declared value `bits`, if it is one.
             #[inline]
-            pub const fn from_bits(bits: u32) -> Option<Self> {
-                match bits {
+            pub const fn from_bits(bits: oer_portable_bounded::bits::U32<2>) -> Option<Self> {
+                match bits.get() {
                     0x1 => Some(Self::First),
                     0x2 => Some(Self::Second),
                     _ => None,
@@ -77879,7 +78051,7 @@ pub mod fe {
             /// The `SELECTOR` field as its declared value, if it is one.
             #[inline]
             pub const fn selector_variant(self) -> Option<Selector> {
-                Selector::from_bits((self.0 >> 2) & 0xf)
+                Selector::from_bits(oer_portable_bounded::bits::U32::<4>::field::<2>(self.0))
             }
 
             /// Physical nine-bit value field. The ROM publication expression
@@ -77903,7 +78075,7 @@ pub mod fe {
             /// The `PATH` field as its declared value, if it is one.
             #[inline]
             pub const fn path_variant(self) -> Option<Path> {
-                Path::from_bits((self.0 >> 15) & 0x3)
+                Path::from_bits(oer_portable_bounded::bits::U32::<2>::field::<15>(self.0))
             }
         }
 
@@ -77932,7 +78104,7 @@ pub mod fe {
             /// The `SELECTOR` field as its declared value, if it is one.
             #[inline]
             pub const fn selector_variant(&self) -> Option<Selector> {
-                Selector::from_bits((self.0 >> 2) & 0xf)
+                Selector::from_bits(oer_portable_bounded::bits::U32::<4>::field::<2>(self.0))
             }
 
             /// Physical nine-bit value field. The ROM publication expression
@@ -77956,13 +78128,13 @@ pub mod fe {
             /// The `PATH` field as its declared value, if it is one.
             #[inline]
             pub const fn path_variant(&self) -> Option<Path> {
-                Path::from_bits((self.0 >> 15) & 0x3)
+                Path::from_bits(oer_portable_bounded::bits::U32::<2>::field::<15>(self.0))
             }
 
             /// Set `DEBUG_MODE_ENABLE`.
             #[inline]
             pub fn set_debug_mode_enable(&mut self, value: DebugModeEnable) -> &mut Self {
-                self.0 = (self.0 & 0xfffffffe) | value.bits();
+                self.0 = (self.0 & 0xfffffffe) | value.bits().get();
                 self
             }
 
@@ -78055,16 +78227,19 @@ pub mod fe {
         }
 
         impl WorkModeEnable {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<1> {
+                match self {
+                    WorkModeEnable::Disabled => oer_portable_bounded::bits::U32::constant::<0x0>(),
+                    WorkModeEnable::Enabled => oer_portable_bounded::bits::U32::constant::<0x1>(),
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits() << 26
+                self.bits().get() << 26
             }
 
             /// The value of the field in the low bits of `bits`; the field has
@@ -78141,7 +78316,7 @@ pub mod fe {
             /// Set `WORK_MODE_ENABLE`.
             #[inline]
             pub fn set_work_mode_enable(&mut self, value: WorkModeEnable) -> &mut Self {
-                self.0 = (self.0 & 0xfbffffff) | (value.bits() << 26);
+                self.0 = (self.0 & 0xfbffffff) | (value.bits().get() << 26);
                 self
             }
 
@@ -78194,22 +78369,35 @@ pub mod fe {
         }
 
         impl Bits8_11Opaque {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<4> {
+                match self {
+                    Bits8_11Opaque::EnableInitialPhase => {
+                        oer_portable_bounded::bits::U32::constant::<0x8>()
+                    }
+                    Bits8_11Opaque::EnableFinalPhase => {
+                        oer_portable_bounded::bits::U32::constant::<0xa>()
+                    }
+                    Bits8_11Opaque::DisableInitialPhase => {
+                        oer_portable_bounded::bits::U32::constant::<0x2>()
+                    }
+                    Bits8_11Opaque::DisableFinalPhase => {
+                        oer_portable_bounded::bits::U32::constant::<0x0>()
+                    }
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits() << 8
+                self.bits().get() << 8
             }
 
             /// The declared value `bits`, if it is one.
             #[inline]
-            pub const fn from_bits(bits: u32) -> Option<Self> {
-                match bits {
+            pub const fn from_bits(bits: oer_portable_bounded::bits::U32<4>) -> Option<Self> {
+                match bits.get() {
                     0x8 => Some(Self::EnableInitialPhase),
                     0xa => Some(Self::EnableFinalPhase),
                     0x2 => Some(Self::DisableInitialPhase),
@@ -78236,16 +78424,19 @@ pub mod fe {
         }
 
         impl Bit14Opaque {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<1> {
+                match self {
+                    Bit14Opaque::Disabled => oer_portable_bounded::bits::U32::constant::<0x0>(),
+                    Bit14Opaque::Enabled => oer_portable_bounded::bits::U32::constant::<0x1>(),
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits() << 14
+                self.bits().get() << 14
             }
 
             /// The value of the field in the low bits of `bits`; the field has
@@ -78276,16 +78467,19 @@ pub mod fe {
         }
 
         impl Bit15Opaque {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<1> {
+                match self {
+                    Bit15Opaque::Disabled => oer_portable_bounded::bits::U32::constant::<0x0>(),
+                    Bit15Opaque::Enabled => oer_portable_bounded::bits::U32::constant::<0x1>(),
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits() << 15
+                self.bits().get() << 15
             }
 
             /// The value of the field in the low bits of `bits`; the field has
@@ -78316,22 +78510,29 @@ pub mod fe {
         }
 
         impl TxClockEnablePair {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<2> {
+                match self {
+                    TxClockEnablePair::Disabled => {
+                        oer_portable_bounded::bits::U32::constant::<0x0>()
+                    }
+                    TxClockEnablePair::Enabled => {
+                        oer_portable_bounded::bits::U32::constant::<0x3>()
+                    }
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits() << 16
+                self.bits().get() << 16
             }
 
             /// The declared value `bits`, if it is one.
             #[inline]
-            pub const fn from_bits(bits: u32) -> Option<Self> {
-                match bits {
+            pub const fn from_bits(bits: oer_portable_bounded::bits::U32<2>) -> Option<Self> {
+                match bits.get() {
                     0x0 => Some(Self::Disabled),
                     0x3 => Some(Self::Enabled),
                     _ => None,
@@ -78381,7 +78582,7 @@ pub mod fe {
             /// The `BITS_8_11_OPAQUE` field as its declared value, if it is one.
             #[inline]
             pub const fn bits_8_11_opaque_variant(self) -> Option<Bits8_11Opaque> {
-                Bits8_11Opaque::from_bits((self.0 >> 8) & 0xf)
+                Bits8_11Opaque::from_bits(oer_portable_bounded::bits::U32::<4>::field::<8>(self.0))
             }
 
             /// phy_set_rxclk_en writes this bit with its neighbor as a pair; complete phy_rxiq_cal_init independently sets it first at root entry. The shared electrical identity remains unknown.
@@ -78405,7 +78606,9 @@ pub mod fe {
             /// The `TX_CLOCK_ENABLE_PAIR` field as its declared value, if it is one.
             #[inline]
             pub const fn tx_clock_enable_pair_variant(self) -> Option<TxClockEnablePair> {
-                TxClockEnablePair::from_bits((self.0 >> 16) & 0x3)
+                TxClockEnablePair::from_bits(oer_portable_bounded::bits::U32::<2>::field::<16>(
+                    self.0,
+                ))
             }
 
             /// The `BUSY` field.
@@ -78446,7 +78649,7 @@ pub mod fe {
             /// The `BITS_8_11_OPAQUE` field as its declared value, if it is one.
             #[inline]
             pub const fn bits_8_11_opaque_variant(&self) -> Option<Bits8_11Opaque> {
-                Bits8_11Opaque::from_bits((self.0 >> 8) & 0xf)
+                Bits8_11Opaque::from_bits(oer_portable_bounded::bits::U32::<4>::field::<8>(self.0))
             }
 
             /// phy_set_rxclk_en writes this bit with its neighbor as a pair; complete phy_rxiq_cal_init independently sets it first at root entry. The shared electrical identity remains unknown.
@@ -78470,7 +78673,9 @@ pub mod fe {
             /// The `TX_CLOCK_ENABLE_PAIR` field as its declared value, if it is one.
             #[inline]
             pub const fn tx_clock_enable_pair_variant(&self) -> Option<TxClockEnablePair> {
-                TxClockEnablePair::from_bits((self.0 >> 16) & 0x3)
+                TxClockEnablePair::from_bits(oer_portable_bounded::bits::U32::<2>::field::<16>(
+                    self.0,
+                ))
             }
 
             /// The `BUSY` field.
@@ -78500,28 +78705,28 @@ pub mod fe {
             /// Set `BITS_8_11_OPAQUE`.
             #[inline]
             pub fn set_bits_8_11_opaque(&mut self, value: Bits8_11Opaque) -> &mut Self {
-                self.0 = (self.0 & 0xfffff0ff) | (value.bits() << 8);
+                self.0 = (self.0 & 0xfffff0ff) | (value.bits().get() << 8);
                 self
             }
 
             /// Set `BIT_14_OPAQUE`.
             #[inline]
             pub fn set_bit_14_opaque(&mut self, value: Bit14Opaque) -> &mut Self {
-                self.0 = (self.0 & 0xffffbfff) | (value.bits() << 14);
+                self.0 = (self.0 & 0xffffbfff) | (value.bits().get() << 14);
                 self
             }
 
             /// Set `BIT_15_OPAQUE`.
             #[inline]
             pub fn set_bit_15_opaque(&mut self, value: Bit15Opaque) -> &mut Self {
-                self.0 = (self.0 & 0xffff7fff) | (value.bits() << 15);
+                self.0 = (self.0 & 0xffff7fff) | (value.bits().get() << 15);
                 self
             }
 
             /// Set `TX_CLOCK_ENABLE_PAIR`.
             #[inline]
             pub fn set_tx_clock_enable_pair(&mut self, value: TxClockEnablePair) -> &mut Self {
-                self.0 = (self.0 & 0xfffcffff) | (value.bits() << 16);
+                self.0 = (self.0 & 0xfffcffff) | (value.bits().get() << 16);
                 self
             }
 
@@ -93912,16 +94117,21 @@ pub mod hp_sys_clkrst {
         }
 
         impl RegSocClkSel {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<2> {
+                match self {
+                    RegSocClkSel::Xtal => oer_portable_bounded::bits::U32::constant::<0x0>(),
+                    RegSocClkSel::Cpll => oer_portable_bounded::bits::U32::constant::<0x1>(),
+                    RegSocClkSel::RcFast => oer_portable_bounded::bits::U32::constant::<0x2>(),
+                    RegSocClkSel::PllF240m => oer_portable_bounded::bits::U32::constant::<0x3>(),
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits()
+                self.bits().get()
             }
 
             /// The value of the field in the low bits of `bits`; the field has
@@ -93962,7 +94172,7 @@ pub mod hp_sys_clkrst {
             /// Set `REG_SOC_CLK_SEL`.
             #[inline]
             pub fn set_reg_soc_clk_sel(&mut self, value: RegSocClkSel) -> &mut Self {
-                self.0 = (self.0 & 0xfffffffc) | value.bits();
+                self.0 = (self.0 & 0xfffffffc) | value.bits().get();
                 self
             }
         }
@@ -95966,16 +96176,19 @@ pub mod hp_sys_clkrst {
         }
 
         impl RegModemClkEn {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<1> {
+                match self {
+                    RegModemClkEn::Disabled => oer_portable_bounded::bits::U32::constant::<0x0>(),
+                    RegModemClkEn::Enabled => oer_portable_bounded::bits::U32::constant::<0x1>(),
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits()
+                self.bits().get()
             }
 
             /// The value of the field in the low bits of `bits`; the field has
@@ -96021,7 +96234,7 @@ pub mod hp_sys_clkrst {
             /// Set `REG_MODEM_CLK_EN`.
             #[inline]
             pub fn set_reg_modem_clk_en(&mut self, value: RegModemClkEn) -> &mut Self {
-                self.0 = (self.0 & 0xfffffffe) | value.bits();
+                self.0 = (self.0 & 0xfffffffe) | value.bits().get();
                 self
             }
         }
@@ -104907,22 +105120,32 @@ pub mod hp_sys_clkrst {
         }
 
         impl RegTimergrp0T0SrcSel {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<2> {
+                match self {
+                    RegTimergrp0T0SrcSel::Xtal => {
+                        oer_portable_bounded::bits::U32::constant::<0x0>()
+                    }
+                    RegTimergrp0T0SrcSel::RcFast => {
+                        oer_portable_bounded::bits::U32::constant::<0x1>()
+                    }
+                    RegTimergrp0T0SrcSel::RefF80m => {
+                        oer_portable_bounded::bits::U32::constant::<0x2>()
+                    }
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits() << 3
+                self.bits().get() << 3
             }
 
             /// The declared value `bits`, if it is one.
             #[inline]
-            pub const fn from_bits(bits: u32) -> Option<Self> {
-                match bits {
+            pub const fn from_bits(bits: oer_portable_bounded::bits::U32<2>) -> Option<Self> {
+                match bits.get() {
                     0x0 => Some(Self::Xtal),
                     0x1 => Some(Self::RcFast),
                     0x2 => Some(Self::RefF80m),
@@ -104998,7 +105221,9 @@ pub mod hp_sys_clkrst {
             /// The `REG_TIMERGRP0_T0_SRC_SEL` field as its declared value, if it is one.
             #[inline]
             pub const fn reg_timergrp0_t0_src_sel_variant(self) -> Option<RegTimergrp0T0SrcSel> {
-                RegTimergrp0T0SrcSel::from_bits((self.0 >> 3) & 0x3)
+                RegTimergrp0T0SrcSel::from_bits(oer_portable_bounded::bits::U32::<2>::field::<3>(
+                    self.0,
+                ))
             }
 
             /// need_des
@@ -105063,7 +105288,9 @@ pub mod hp_sys_clkrst {
             /// The `REG_TIMERGRP0_T0_SRC_SEL` field as its declared value, if it is one.
             #[inline]
             pub const fn reg_timergrp0_t0_src_sel_variant(&self) -> Option<RegTimergrp0T0SrcSel> {
-                RegTimergrp0T0SrcSel::from_bits((self.0 >> 3) & 0x3)
+                RegTimergrp0T0SrcSel::from_bits(oer_portable_bounded::bits::U32::<2>::field::<3>(
+                    self.0,
+                ))
             }
 
             /// need_des
@@ -105123,7 +105350,7 @@ pub mod hp_sys_clkrst {
                 &mut self,
                 value: RegTimergrp0T0SrcSel,
             ) -> &mut Self {
-                self.0 = (self.0 & 0xffffffe7) | (value.bits() << 3);
+                self.0 = (self.0 & 0xffffffe7) | (value.bits().get() << 3);
                 self
             }
 
@@ -105336,22 +105563,32 @@ pub mod hp_sys_clkrst {
         }
 
         impl RegTimergrp1T0SrcSel {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<2> {
+                match self {
+                    RegTimergrp1T0SrcSel::Xtal => {
+                        oer_portable_bounded::bits::U32::constant::<0x0>()
+                    }
+                    RegTimergrp1T0SrcSel::RcFast => {
+                        oer_portable_bounded::bits::U32::constant::<0x1>()
+                    }
+                    RegTimergrp1T0SrcSel::RefF80m => {
+                        oer_portable_bounded::bits::U32::constant::<0x2>()
+                    }
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits() << 3
+                self.bits().get() << 3
             }
 
             /// The declared value `bits`, if it is one.
             #[inline]
-            pub const fn from_bits(bits: u32) -> Option<Self> {
-                match bits {
+            pub const fn from_bits(bits: oer_portable_bounded::bits::U32<2>) -> Option<Self> {
+                match bits.get() {
                     0x0 => Some(Self::Xtal),
                     0x1 => Some(Self::RcFast),
                     0x2 => Some(Self::RefF80m),
@@ -105383,22 +105620,32 @@ pub mod hp_sys_clkrst {
         }
 
         impl RegTimergrp1T1SrcSel {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<2> {
+                match self {
+                    RegTimergrp1T1SrcSel::Xtal => {
+                        oer_portable_bounded::bits::U32::constant::<0x0>()
+                    }
+                    RegTimergrp1T1SrcSel::RcFast => {
+                        oer_portable_bounded::bits::U32::constant::<0x1>()
+                    }
+                    RegTimergrp1T1SrcSel::RefF80m => {
+                        oer_portable_bounded::bits::U32::constant::<0x2>()
+                    }
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits() << 6
+                self.bits().get() << 6
             }
 
             /// The declared value `bits`, if it is one.
             #[inline]
-            pub const fn from_bits(bits: u32) -> Option<Self> {
-                match bits {
+            pub const fn from_bits(bits: oer_portable_bounded::bits::U32<2>) -> Option<Self> {
+                match bits.get() {
                     0x0 => Some(Self::Xtal),
                     0x1 => Some(Self::RcFast),
                     0x2 => Some(Self::RefF80m),
@@ -105428,22 +105675,26 @@ pub mod hp_sys_clkrst {
         }
 
         impl RegTimergrp1WdtSrcSel {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<2> {
+                match self {
+                    RegTimergrp1WdtSrcSel::Xtal => {
+                        oer_portable_bounded::bits::U32::constant::<0x0>()
+                    }
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits() << 9
+                self.bits().get() << 9
             }
 
             /// The declared value `bits`, if it is one.
             #[inline]
-            pub const fn from_bits(bits: u32) -> Option<Self> {
-                match bits {
+            pub const fn from_bits(bits: oer_portable_bounded::bits::U32<2>) -> Option<Self> {
+                match bits.get() {
                     0x0 => Some(Self::Xtal),
                     _ => None,
                 }
@@ -105489,7 +105740,9 @@ pub mod hp_sys_clkrst {
             /// The `REG_TIMERGRP1_T0_SRC_SEL` field as its declared value, if it is one.
             #[inline]
             pub const fn reg_timergrp1_t0_src_sel_variant(self) -> Option<RegTimergrp1T0SrcSel> {
-                RegTimergrp1T0SrcSel::from_bits((self.0 >> 3) & 0x3)
+                RegTimergrp1T0SrcSel::from_bits(oer_portable_bounded::bits::U32::<2>::field::<3>(
+                    self.0,
+                ))
             }
 
             /// need_des
@@ -105507,7 +105760,9 @@ pub mod hp_sys_clkrst {
             /// The `REG_TIMERGRP1_T1_SRC_SEL` field as its declared value, if it is one.
             #[inline]
             pub const fn reg_timergrp1_t1_src_sel_variant(self) -> Option<RegTimergrp1T1SrcSel> {
-                RegTimergrp1T1SrcSel::from_bits((self.0 >> 6) & 0x3)
+                RegTimergrp1T1SrcSel::from_bits(oer_portable_bounded::bits::U32::<2>::field::<6>(
+                    self.0,
+                ))
             }
 
             /// need_des
@@ -105525,7 +105780,9 @@ pub mod hp_sys_clkrst {
             /// The `REG_TIMERGRP1_WDT_SRC_SEL` field as its declared value, if it is one.
             #[inline]
             pub const fn reg_timergrp1_wdt_src_sel_variant(self) -> Option<RegTimergrp1WdtSrcSel> {
-                RegTimergrp1WdtSrcSel::from_bits((self.0 >> 9) & 0x3)
+                RegTimergrp1WdtSrcSel::from_bits(oer_portable_bounded::bits::U32::<2>::field::<9>(
+                    self.0,
+                ))
             }
 
             /// Watchdog clock enable.
@@ -105566,7 +105823,9 @@ pub mod hp_sys_clkrst {
             /// The `REG_TIMERGRP1_T0_SRC_SEL` field as its declared value, if it is one.
             #[inline]
             pub const fn reg_timergrp1_t0_src_sel_variant(&self) -> Option<RegTimergrp1T0SrcSel> {
-                RegTimergrp1T0SrcSel::from_bits((self.0 >> 3) & 0x3)
+                RegTimergrp1T0SrcSel::from_bits(oer_portable_bounded::bits::U32::<2>::field::<3>(
+                    self.0,
+                ))
             }
 
             /// need_des
@@ -105584,7 +105843,9 @@ pub mod hp_sys_clkrst {
             /// The `REG_TIMERGRP1_T1_SRC_SEL` field as its declared value, if it is one.
             #[inline]
             pub const fn reg_timergrp1_t1_src_sel_variant(&self) -> Option<RegTimergrp1T1SrcSel> {
-                RegTimergrp1T1SrcSel::from_bits((self.0 >> 6) & 0x3)
+                RegTimergrp1T1SrcSel::from_bits(oer_portable_bounded::bits::U32::<2>::field::<6>(
+                    self.0,
+                ))
             }
 
             /// need_des
@@ -105602,7 +105863,9 @@ pub mod hp_sys_clkrst {
             /// The `REG_TIMERGRP1_WDT_SRC_SEL` field as its declared value, if it is one.
             #[inline]
             pub const fn reg_timergrp1_wdt_src_sel_variant(&self) -> Option<RegTimergrp1WdtSrcSel> {
-                RegTimergrp1WdtSrcSel::from_bits((self.0 >> 9) & 0x3)
+                RegTimergrp1WdtSrcSel::from_bits(oer_portable_bounded::bits::U32::<2>::field::<9>(
+                    self.0,
+                ))
             }
 
             /// Watchdog clock enable.
@@ -105638,7 +105901,7 @@ pub mod hp_sys_clkrst {
                 &mut self,
                 value: RegTimergrp1T0SrcSel,
             ) -> &mut Self {
-                self.0 = (self.0 & 0xffffffe7) | (value.bits() << 3);
+                self.0 = (self.0 & 0xffffffe7) | (value.bits().get() << 3);
                 self
             }
 
@@ -105655,7 +105918,7 @@ pub mod hp_sys_clkrst {
                 &mut self,
                 value: RegTimergrp1T1SrcSel,
             ) -> &mut Self {
-                self.0 = (self.0 & 0xffffff3f) | (value.bits() << 6);
+                self.0 = (self.0 & 0xffffff3f) | (value.bits().get() << 6);
                 self
             }
 
@@ -105672,7 +105935,7 @@ pub mod hp_sys_clkrst {
                 &mut self,
                 value: RegTimergrp1WdtSrcSel,
             ) -> &mut Self {
-                self.0 = (self.0 & 0xfffff9ff) | (value.bits() << 9);
+                self.0 = (self.0 & 0xfffff9ff) | (value.bits().get() << 9);
                 self
             }
 
@@ -112870,10 +113133,13 @@ pub mod i2c_ana_mst {
         }
 
         impl ReadWrite {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<1> {
+                match self {
+                    ReadWrite::Read => oer_portable_bounded::bits::U32::constant::<0x0>(),
+                    ReadWrite::Write => oer_portable_bounded::bits::U32::constant::<0x1>(),
+                }
             }
 
             /// The value of the field in the low bits of `bits`; the field has
@@ -113010,7 +113276,7 @@ pub mod i2c_ana_mst {
             /// Set `READ_WRITE`.
             #[inline]
             pub fn set_read_write(&mut self, value: super::dictionaries::ReadWrite) -> &mut Self {
-                self.0 = (self.0 & 0xfeffffff) | (value.bits() << 24);
+                self.0 = (self.0 & 0xfeffffff) | (value.bits().get() << 24);
                 self
             }
 
@@ -113154,7 +113420,7 @@ pub mod i2c_ana_mst {
             /// Set `READ_WRITE`.
             #[inline]
             pub fn set_read_write(&mut self, value: super::dictionaries::ReadWrite) -> &mut Self {
-                self.0 = (self.0 & 0xfeffffff) | (value.bits() << 24);
+                self.0 = (self.0 & 0xfeffffff) | (value.bits().get() << 24);
                 self
             }
 
@@ -113511,22 +113777,25 @@ pub mod i2c_ana_mst {
         }
 
         impl BbpllCalMode {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<2> {
+                match self {
+                    BbpllCalMode::Disabled => oer_portable_bounded::bits::U32::constant::<0x1>(),
+                    BbpllCalMode::Enabled => oer_portable_bounded::bits::U32::constant::<0x2>(),
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits() << 2
+                self.bits().get() << 2
             }
 
             /// The declared value `bits`, if it is one.
             #[inline]
-            pub const fn from_bits(bits: u32) -> Option<Self> {
-                match bits {
+            pub const fn from_bits(bits: oer_portable_bounded::bits::U32<2>) -> Option<Self> {
+                match bits.get() {
                     0x1 => Some(Self::Disabled),
                     0x2 => Some(Self::Enabled),
                     _ => None,
@@ -113580,22 +113849,26 @@ pub mod i2c_ana_mst {
         }
 
         impl PhyRegisterMode {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<2> {
+                match self {
+                    PhyRegisterMode::RegisterMode => {
+                        oer_portable_bounded::bits::U32::constant::<0x2>()
+                    }
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits() << 9
+                self.bits().get() << 9
             }
 
             /// The declared value `bits`, if it is one.
             #[inline]
-            pub const fn from_bits(bits: u32) -> Option<Self> {
-                match bits {
+            pub const fn from_bits(bits: oer_portable_bounded::bits::U32<2>) -> Option<Self> {
+                match bits.get() {
                     0x2 => Some(Self::RegisterMode),
                     _ => None,
                 }
@@ -113648,7 +113921,7 @@ pub mod i2c_ana_mst {
             /// The `BBPLL_CAL_MODE` field as its declared value, if it is one.
             #[inline]
             pub const fn bbpll_cal_mode_variant(self) -> Option<BbpllCalMode> {
-                BbpllCalMode::from_bits((self.0 >> 2) & 0x3)
+                BbpllCalMode::from_bits(oer_portable_bounded::bits::U32::<2>::field::<2>(self.0))
             }
 
             /// The `BITS_4_5_OPAQUE` field.
@@ -113678,7 +113951,7 @@ pub mod i2c_ana_mst {
             /// The `PHY_REGISTER_MODE` field as its declared value, if it is one.
             #[inline]
             pub const fn phy_register_mode_variant(self) -> Option<PhyRegisterMode> {
-                PhyRegisterMode::from_bits((self.0 >> 9) & 0x3)
+                PhyRegisterMode::from_bits(oer_portable_bounded::bits::U32::<2>::field::<9>(self.0))
             }
 
             /// The `BITS_11_23_OPAQUE` field.
@@ -113713,7 +113986,7 @@ pub mod i2c_ana_mst {
             /// The `BBPLL_CAL_MODE` field as its declared value, if it is one.
             #[inline]
             pub const fn bbpll_cal_mode_variant(&self) -> Option<BbpllCalMode> {
-                BbpllCalMode::from_bits((self.0 >> 2) & 0x3)
+                BbpllCalMode::from_bits(oer_portable_bounded::bits::U32::<2>::field::<2>(self.0))
             }
 
             /// The `BITS_4_5_OPAQUE` field.
@@ -113743,7 +114016,7 @@ pub mod i2c_ana_mst {
             /// The `PHY_REGISTER_MODE` field as its declared value, if it is one.
             #[inline]
             pub const fn phy_register_mode_variant(&self) -> Option<PhyRegisterMode> {
-                PhyRegisterMode::from_bits((self.0 >> 9) & 0x3)
+                PhyRegisterMode::from_bits(oer_portable_bounded::bits::U32::<2>::field::<9>(self.0))
             }
 
             /// The `BITS_11_23_OPAQUE` field.
@@ -115162,22 +115435,33 @@ pub mod i2c_ana_mst_mem {
         }
 
         impl Block {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<8> {
+                match self {
+                    Block::Sar1 => oer_portable_bounded::bits::U32::constant::<0x10>(),
+                    Block::Ulp => oer_portable_bounded::bits::U32::constant::<0x61>(),
+                    Block::Rfpll => oer_portable_bounded::bits::U32::constant::<0x62>(),
+                    Block::RfpllSdm => oer_portable_bounded::bits::U32::constant::<0x63>(),
+                    Block::Bbpll => oer_portable_bounded::bits::U32::constant::<0x66>(),
+                    Block::Bbtop => oer_portable_bounded::bits::U32::constant::<0x67>(),
+                    Block::Perif => oer_portable_bounded::bits::U32::constant::<0x69>(),
+                    Block::Bias => oer_portable_bounded::bits::U32::constant::<0x6a>(),
+                    Block::Txrf => oer_portable_bounded::bits::U32::constant::<0x6b>(),
+                    Block::DigReg => oer_portable_bounded::bits::U32::constant::<0x6d>(),
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits()
+                self.bits().get()
             }
 
             /// The declared value `bits`, if it is one.
             #[inline]
-            pub const fn from_bits(bits: u32) -> Option<Self> {
-                match bits {
+            pub const fn from_bits(bits: oer_portable_bounded::bits::U32<8>) -> Option<Self> {
+                match bits.get() {
                     0x10 => Some(Self::Sar1),
                     0x61 => Some(Self::Ulp),
                     0x62 => Some(Self::Rfpll),
@@ -115197,7 +115481,7 @@ pub mod i2c_ana_mst_mem {
         impl From<Block> for u8 {
             #[inline]
             fn from(value: Block) -> Self {
-                (value.bits() & 0xff) as u8
+                (value.bits().get() & 0xff) as u8
             }
         }
 
@@ -115355,22 +115639,35 @@ pub mod ieee802154 {
         }
 
         impl Opcode {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<8> {
+                match self {
+                    Opcode::TxStart => oer_portable_bounded::bits::U32::constant::<0x41>(),
+                    Opcode::RxStart => oer_portable_bounded::bits::U32::constant::<0x42>(),
+                    Opcode::CcaTxStart => oer_portable_bounded::bits::U32::constant::<0x43>(),
+                    Opcode::EdStart => oer_portable_bounded::bits::U32::constant::<0x44>(),
+                    Opcode::Stop => oer_portable_bounded::bits::U32::constant::<0x45>(),
+                    Opcode::TestTxStart => oer_portable_bounded::bits::U32::constant::<0x46>(),
+                    Opcode::TestRxStart => oer_portable_bounded::bits::U32::constant::<0x47>(),
+                    Opcode::TestStop => oer_portable_bounded::bits::U32::constant::<0x48>(),
+                    Opcode::Timer0Start => oer_portable_bounded::bits::U32::constant::<0x4c>(),
+                    Opcode::Timer0Stop => oer_portable_bounded::bits::U32::constant::<0x4d>(),
+                    Opcode::Timer1Start => oer_portable_bounded::bits::U32::constant::<0x4e>(),
+                    Opcode::Timer1Stop => oer_portable_bounded::bits::U32::constant::<0x4f>(),
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits()
+                self.bits().get()
             }
 
             /// The declared value `bits`, if it is one.
             #[inline]
-            pub const fn from_bits(bits: u32) -> Option<Self> {
-                match bits {
+            pub const fn from_bits(bits: oer_portable_bounded::bits::U32<8>) -> Option<Self> {
+                match bits.get() {
                     0x41 => Some(Self::TxStart),
                     0x42 => Some(Self::RxStart),
                     0x43 => Some(Self::CcaTxStart),
@@ -115395,7 +115692,7 @@ pub mod ieee802154 {
             /// Set `OPCODE`.
             #[inline]
             pub fn set_opcode(&mut self, value: Opcode) -> &mut Self {
-                self.0 = (self.0 & 0xffffff00) | value.bits();
+                self.0 = (self.0 & 0xffffff00) | value.bits().get();
                 self
             }
         }
@@ -116618,16 +116915,21 @@ pub mod ieee802154 {
         }
 
         impl EdSampleRate {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<2> {
+                match self {
+                    EdSampleRate::OnePerUs => oer_portable_bounded::bits::U32::constant::<0x0>(),
+                    EdSampleRate::TwoPerUs => oer_portable_bounded::bits::U32::constant::<0x1>(),
+                    EdSampleRate::FourPerUs => oer_portable_bounded::bits::U32::constant::<0x2>(),
+                    EdSampleRate::EightPerUs => oer_portable_bounded::bits::U32::constant::<0x3>(),
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits() << 11
+                self.bits().get() << 11
             }
 
             /// The value of the field in the low bits of `bits`; the field has
@@ -116658,16 +116960,19 @@ pub mod ieee802154 {
         }
 
         impl EdSampleMode {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<1> {
+                match self {
+                    EdSampleMode::Maximum => oer_portable_bounded::bits::U32::constant::<0x0>(),
+                    EdSampleMode::Average => oer_portable_bounded::bits::U32::constant::<0x1>(),
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits() << 13
+                self.bits().get() << 13
             }
 
             /// The value of the field in the low bits of `bits`; the field has
@@ -116698,16 +117003,25 @@ pub mod ieee802154 {
         }
 
         impl CcaMode {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<2> {
+                match self {
+                    CcaMode::Carrier => oer_portable_bounded::bits::U32::constant::<0x0>(),
+                    CcaMode::EnergyDetection => oer_portable_bounded::bits::U32::constant::<0x1>(),
+                    CcaMode::CarrierOrEnergyDetection => {
+                        oer_portable_bounded::bits::U32::constant::<0x2>()
+                    }
+                    CcaMode::CarrierAndEnergyDetection => {
+                        oer_portable_bounded::bits::U32::constant::<0x3>()
+                    }
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits() << 14
+                self.bits().get() << 14
             }
 
             /// The value of the field in the low bits of `bits`; the field has
@@ -116829,21 +117143,21 @@ pub mod ieee802154 {
             /// Set `ED_SAMPLE_RATE`.
             #[inline]
             pub fn set_ed_sample_rate(&mut self, value: EdSampleRate) -> &mut Self {
-                self.0 = (self.0 & 0xffffe7ff) | (value.bits() << 11);
+                self.0 = (self.0 & 0xffffe7ff) | (value.bits().get() << 11);
                 self
             }
 
             /// Set `ED_SAMPLE_MODE`.
             #[inline]
             pub fn set_ed_sample_mode(&mut self, value: EdSampleMode) -> &mut Self {
-                self.0 = (self.0 & 0xffffdfff) | (value.bits() << 13);
+                self.0 = (self.0 & 0xffffdfff) | (value.bits().get() << 13);
                 self
             }
 
             /// Set `CCA_MODE`.
             #[inline]
             pub fn set_cca_mode(&mut self, value: CcaMode) -> &mut Self {
-                self.0 = (self.0 & 0xffff3fff) | (value.bits() << 14);
+                self.0 = (self.0 & 0xffff3fff) | (value.bits().get() << 14);
                 self
             }
         }
@@ -119051,22 +119365,24 @@ pub mod ieee802154 {
         }
 
         impl NotifyImage {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<32> {
+                match self {
+                    NotifyImage::GenerateDone => oer_portable_bounded::bits::U32::constant::<0x1>(),
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits()
+                self.bits().get()
             }
 
             /// The declared value `bits`, if it is one.
             #[inline]
-            pub const fn from_bits(bits: u32) -> Option<Self> {
-                match bits {
+            pub const fn from_bits(bits: oer_portable_bounded::bits::U32<32>) -> Option<Self> {
+                match bits.get() {
                     0x1 => Some(Self::GenerateDone),
                     _ => None,
                 }
@@ -119077,7 +119393,7 @@ pub mod ieee802154 {
         impl From<NotifyImage> for u32 {
             #[inline]
             fn from(value: NotifyImage) -> Self {
-                value.bits()
+                value.bits().get()
             }
         }
 
@@ -119146,22 +119462,51 @@ pub mod ieee802154 {
         }
 
         impl AbortReason {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<5> {
+                match self {
+                    AbortReason::RxStop => oer_portable_bounded::bits::U32::constant::<0x1>(),
+                    AbortReason::SfdTimeout => oer_portable_bounded::bits::U32::constant::<0x2>(),
+                    AbortReason::CrcError => oer_portable_bounded::bits::U32::constant::<0x3>(),
+                    AbortReason::InvalidLength => {
+                        oer_portable_bounded::bits::U32::constant::<0x4>()
+                    }
+                    AbortReason::FilterFail => oer_portable_bounded::bits::U32::constant::<0x5>(),
+                    AbortReason::NoRss => oer_portable_bounded::bits::U32::constant::<0x6>(),
+                    AbortReason::CoexBreak => oer_portable_bounded::bits::U32::constant::<0x7>(),
+                    AbortReason::UnexpectedAck => {
+                        oer_portable_bounded::bits::U32::constant::<0x8>()
+                    }
+                    AbortReason::RxRestart => oer_portable_bounded::bits::U32::constant::<0x9>(),
+                    AbortReason::TxAckTimeout => {
+                        oer_portable_bounded::bits::U32::constant::<0x10>()
+                    }
+                    AbortReason::TxAckStop => oer_portable_bounded::bits::U32::constant::<0x11>(),
+                    AbortReason::TxAckCoexBreak => {
+                        oer_portable_bounded::bits::U32::constant::<0x12>()
+                    }
+                    AbortReason::EnhancedAckSecurityError => {
+                        oer_portable_bounded::bits::U32::constant::<0x13>()
+                    }
+                    AbortReason::EdAbort => oer_portable_bounded::bits::U32::constant::<0x18>(),
+                    AbortReason::EdStop => oer_portable_bounded::bits::U32::constant::<0x19>(),
+                    AbortReason::EdCoexReject => {
+                        oer_portable_bounded::bits::U32::constant::<0x1a>()
+                    }
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits() << 4
+                self.bits().get() << 4
             }
 
             /// The declared value `bits`, if it is one.
             #[inline]
-            pub const fn from_bits(bits: u32) -> Option<Self> {
-                match bits {
+            pub const fn from_bits(bits: oer_portable_bounded::bits::U32<5>) -> Option<Self> {
+                match bits.get() {
                     0x1 => Some(Self::RxStop),
                     0x2 => Some(Self::SfdTimeout),
                     0x3 => Some(Self::CrcError),
@@ -119197,22 +119542,24 @@ pub mod ieee802154 {
         }
 
         impl State {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<3> {
+                match self {
+                    State::ReceiveSfd => oer_portable_bounded::bits::U32::constant::<0x1>(),
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits() << 16
+                self.bits().get() << 16
             }
 
             /// The declared value `bits`, if it is one.
             #[inline]
-            pub const fn from_bits(bits: u32) -> Option<Self> {
-                match bits {
+            pub const fn from_bits(bits: oer_portable_bounded::bits::U32<3>) -> Option<Self> {
+                match bits.get() {
                     0x1 => Some(Self::ReceiveSfd),
                     _ => None,
                 }
@@ -119260,7 +119607,7 @@ pub mod ieee802154 {
             /// The `ABORT_REASON` field as its declared value, if it is one.
             #[inline]
             pub const fn abort_reason_variant(self) -> Option<AbortReason> {
-                AbortReason::from_bits((self.0 >> 4) & 0x1f)
+                AbortReason::from_bits(oer_portable_bounded::bits::U32::<5>::field::<4>(self.0))
             }
 
             /// Three-bit receive state. Only RECEIVE_SFD is named; the public LL tests for later states with a greater-than comparison. SOURCE: esp-idf-7b9cc1ac-ieee802154-common-ll, IEEE802154_RX_STATUS_RECEIVE_SFD and ieee802154_ll_is_current_rx_frame.
@@ -119272,7 +119619,7 @@ pub mod ieee802154 {
             /// The `STATE` field as its declared value, if it is one.
             #[inline]
             pub const fn state_variant(self) -> Option<State> {
-                State::from_bits((self.0 >> 16) & 0x7)
+                State::from_bits(oer_portable_bounded::bits::U32::<3>::field::<16>(self.0))
             }
 
             /// The `CURRENT_CHANNEL_INDEX` field.
@@ -119346,22 +119693,54 @@ pub mod ieee802154 {
         }
 
         impl AbortReason {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<5> {
+                match self {
+                    AbortReason::RxAckStop => oer_portable_bounded::bits::U32::constant::<0x1>(),
+                    AbortReason::RxAckSfdTimeout => {
+                        oer_portable_bounded::bits::U32::constant::<0x2>()
+                    }
+                    AbortReason::RxAckCrcError => {
+                        oer_portable_bounded::bits::U32::constant::<0x3>()
+                    }
+                    AbortReason::RxAckInvalidLength => {
+                        oer_portable_bounded::bits::U32::constant::<0x4>()
+                    }
+                    AbortReason::RxAckFilterFail => {
+                        oer_portable_bounded::bits::U32::constant::<0x5>()
+                    }
+                    AbortReason::RxAckNoRss => oer_portable_bounded::bits::U32::constant::<0x6>(),
+                    AbortReason::RxAckCoexBreak => {
+                        oer_portable_bounded::bits::U32::constant::<0x7>()
+                    }
+                    AbortReason::RxAckTypeNotAck => {
+                        oer_portable_bounded::bits::U32::constant::<0x8>()
+                    }
+                    AbortReason::RxAckRestart => oer_portable_bounded::bits::U32::constant::<0x9>(),
+                    AbortReason::RxAckTimeout => {
+                        oer_portable_bounded::bits::U32::constant::<0x10>()
+                    }
+                    AbortReason::TxStop => oer_portable_bounded::bits::U32::constant::<0x11>(),
+                    AbortReason::TxCoexBreak => oer_portable_bounded::bits::U32::constant::<0x12>(),
+                    AbortReason::TxSecurityError => {
+                        oer_portable_bounded::bits::U32::constant::<0x13>()
+                    }
+                    AbortReason::CcaFailed => oer_portable_bounded::bits::U32::constant::<0x18>(),
+                    AbortReason::CcaBusy => oer_portable_bounded::bits::U32::constant::<0x19>(),
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits() << 4
+                self.bits().get() << 4
             }
 
             /// The declared value `bits`, if it is one.
             #[inline]
-            pub const fn from_bits(bits: u32) -> Option<Self> {
-                match bits {
+            pub const fn from_bits(bits: oer_portable_bounded::bits::U32<5>) -> Option<Self> {
+                match bits.get() {
                     0x1 => Some(Self::RxAckStop),
                     0x2 => Some(Self::RxAckSfdTimeout),
                     0x3 => Some(Self::RxAckCrcError),
@@ -119400,22 +119779,38 @@ pub mod ieee802154 {
         }
 
         impl SecurityError {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<4> {
+                match self {
+                    SecurityError::FrameControlNotSet => {
+                        oer_portable_bounded::bits::U32::constant::<0x1>()
+                    }
+                    SecurityError::ReservedSecurityLevel => {
+                        oer_portable_bounded::bits::U32::constant::<0x2>()
+                    }
+                    SecurityError::HeaderParse => {
+                        oer_portable_bounded::bits::U32::constant::<0x3>()
+                    }
+                    SecurityError::PayloadError => {
+                        oer_portable_bounded::bits::U32::constant::<0x4>()
+                    }
+                    SecurityError::FrameCounterSuppression => {
+                        oer_portable_bounded::bits::U32::constant::<0x5>()
+                    }
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits() << 16
+                self.bits().get() << 16
             }
 
             /// The declared value `bits`, if it is one.
             #[inline]
-            pub const fn from_bits(bits: u32) -> Option<Self> {
-                match bits {
+            pub const fn from_bits(bits: oer_portable_bounded::bits::U32<4>) -> Option<Self> {
+                match bits.get() {
                     0x1 => Some(Self::FrameControlNotSet),
                     0x2 => Some(Self::ReservedSecurityLevel),
                     0x3 => Some(Self::HeaderParse),
@@ -119446,7 +119841,7 @@ pub mod ieee802154 {
             /// The `ABORT_REASON` field as its declared value, if it is one.
             #[inline]
             pub const fn abort_reason_variant(self) -> Option<AbortReason> {
-                AbortReason::from_bits((self.0 >> 4) & 0x1f)
+                AbortReason::from_bits(oer_portable_bounded::bits::U32::<5>::field::<4>(self.0))
             }
 
             /// The `SECURITY_ERROR` field.
@@ -119458,7 +119853,7 @@ pub mod ieee802154 {
             /// The `SECURITY_ERROR` field as its declared value, if it is one.
             #[inline]
             pub const fn security_error_variant(self) -> Option<SecurityError> {
-                SecurityError::from_bits((self.0 >> 16) & 0xf)
+                SecurityError::from_bits(oer_portable_bounded::bits::U32::<4>::field::<16>(self.0))
             }
         }
     }
@@ -121438,7 +121833,7 @@ pub mod ieee802154 {
             opcode: command::Opcode,
             change: impl FnOnce(&mut command::W),
         ) {
-            let mut value = command::W(opcode.bits());
+            let mut value = command::W(opcode.bits().get());
             change(&mut value);
             self.0.write::<0x0>(value.0);
         }
@@ -122252,22 +122647,24 @@ pub mod interrupt_core {
         }
 
         impl Map {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<6> {
+                match self {
+                    Map::Disconnected => oer_portable_bounded::bits::U32::constant::<0x0>(),
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits()
+                self.bits().get()
             }
 
             /// The declared value `bits`, if it is one.
             #[inline]
-            pub const fn from_bits(bits: u32) -> Option<Self> {
-                match bits {
+            pub const fn from_bits(bits: oer_portable_bounded::bits::U32<6>) -> Option<Self> {
+                match bits.get() {
                     0x0 => Some(Self::Disconnected),
                     _ => None,
                 }
@@ -122305,7 +122702,7 @@ pub mod interrupt_core {
             /// The `MAP` field as its declared value, if it is one.
             #[inline]
             pub const fn map_variant(self) -> Option<Map> {
-                Map::from_bits(self.0 & 0x3f)
+                Map::from_bits(oer_portable_bounded::bits::U32::<6>::field::<0>(self.0))
             }
 
             /// Set as Non-zero value to enable interrupt-remap feature of the interrupt source. 0=disable remap feature. 1=enable remap feature with S-Level. 2/3=enable remap feature with M-Level. SOURCE: HW7_S31_MATRIX_20261026 observes selected source routes inheriting zero after ROM RAM loading. On hart0 FROM_CPU2 with NMBITS=0, writes 0/1/2/3 read back and each delivers to the machine-mode line. This does not qualify S-mode or other sources.
@@ -122328,7 +122725,7 @@ pub mod interrupt_core {
             /// The `MAP` field as its declared value, if it is one.
             #[inline]
             pub const fn map_variant(&self) -> Option<Map> {
-                Map::from_bits(self.0 & 0x3f)
+                Map::from_bits(oer_portable_bounded::bits::U32::<6>::field::<0>(self.0))
             }
 
             /// Set as Non-zero value to enable interrupt-remap feature of the interrupt source. 0=disable remap feature. 1=enable remap feature with S-Level. 2/3=enable remap feature with M-Level. SOURCE: HW7_S31_MATRIX_20261026 observes selected source routes inheriting zero after ROM RAM loading. On hart0 FROM_CPU2 with NMBITS=0, writes 0/1/2/3 read back and each delivers to the machine-mode line. This does not qualify S-mode or other sources.
@@ -127420,22 +127817,25 @@ pub mod lp_aonclkrst {
         }
 
         impl FastClkSel {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<2> {
+                match self {
+                    FastClkSel::RcFast => oer_portable_bounded::bits::U32::constant::<0x0>(),
+                    FastClkSel::Xtal => oer_portable_bounded::bits::U32::constant::<0x1>(),
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits() << 26
+                self.bits().get() << 26
             }
 
             /// The declared value `bits`, if it is one.
             #[inline]
-            pub const fn from_bits(bits: u32) -> Option<Self> {
-                match bits {
+            pub const fn from_bits(bits: oer_portable_bounded::bits::U32<2>) -> Option<Self> {
+                match bits.get() {
                     0x0 => Some(Self::RcFast),
                     0x1 => Some(Self::Xtal),
                     _ => None,
@@ -127497,7 +127897,7 @@ pub mod lp_aonclkrst {
             /// The `LP_AONCLKRST_FAST_CLK_SEL` field as its declared value, if it is one.
             #[inline]
             pub const fn fast_clk_sel_variant(self) -> Option<FastClkSel> {
-                FastClkSel::from_bits((self.0 >> 26) & 0x3)
+                FastClkSel::from_bits(oer_portable_bounded::bits::U32::<2>::field::<26>(self.0))
             }
 
             /// need_des
@@ -127550,7 +127950,7 @@ pub mod lp_aonclkrst {
             /// The `LP_AONCLKRST_FAST_CLK_SEL` field as its declared value, if it is one.
             #[inline]
             pub const fn fast_clk_sel_variant(&self) -> Option<FastClkSel> {
-                FastClkSel::from_bits((self.0 >> 26) & 0x3)
+                FastClkSel::from_bits(oer_portable_bounded::bits::U32::<2>::field::<26>(self.0))
             }
 
             /// need_des
@@ -127590,7 +127990,7 @@ pub mod lp_aonclkrst {
             /// Set `LP_AONCLKRST_FAST_CLK_SEL`.
             #[inline]
             pub fn set_fast_clk_sel(&mut self, value: FastClkSel) -> &mut Self {
-                self.0 = (self.0 & 0xf3ffffff) | (value.bits() << 26);
+                self.0 = (self.0 & 0xf3ffffff) | (value.bits().get() << 26);
                 self
             }
 
@@ -131526,16 +131926,19 @@ pub mod lp_peri_clkrst {
         }
 
         impl LpTsensClkEn {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<1> {
+                match self {
+                    LpTsensClkEn::Disabled => oer_portable_bounded::bits::U32::constant::<0x0>(),
+                    LpTsensClkEn::Enabled => oer_portable_bounded::bits::U32::constant::<0x1>(),
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits() << 30
+                self.bits().get() << 30
             }
 
             /// The value of the field in the low bits of `bits`; the field has
@@ -131593,7 +131996,7 @@ pub mod lp_peri_clkrst {
             /// Set `LP_TSENS_CLK_EN`.
             #[inline]
             pub fn set_lp_tsens_clk_en(&mut self, value: LpTsensClkEn) -> &mut Self {
-                self.0 = (self.0 & 0xbfffffff) | (value.bits() << 30);
+                self.0 = (self.0 & 0xbfffffff) | (value.bits().get() << 30);
                 self
             }
 
@@ -131603,7 +132006,7 @@ pub mod lp_peri_clkrst {
                 &mut self,
                 value: super::super::dictionaries::Reset,
             ) -> &mut Self {
-                self.0 = (self.0 & 0x7fffffff) | (value.bits() << 31);
+                self.0 = (self.0 & 0x7fffffff) | (value.bits().get() << 31);
                 self
             }
         }
@@ -133882,22 +134285,33 @@ pub mod modem_etm {
         }
 
         impl Id {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<32> {
+                match self {
+                    Id::Ieee802154Timer1Overflow => {
+                        oer_portable_bounded::bits::U32::constant::<0x4f>()
+                    }
+                    Id::Ieee802154Timer0Overflow => {
+                        oer_portable_bounded::bits::U32::constant::<0x50>()
+                    }
+                    Id::BtdmLowPowerEvent43 => oer_portable_bounded::bits::U32::constant::<0x43>(),
+                    Id::BtdmLowPowerEvent45 => oer_portable_bounded::bits::U32::constant::<0x45>(),
+                    Id::BtdmLowPowerEvent46 => oer_portable_bounded::bits::U32::constant::<0x46>(),
+                    Id::BlePhyEvent08 => oer_portable_bounded::bits::U32::constant::<0x8>(),
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits()
+                self.bits().get()
             }
 
             /// The declared value `bits`, if it is one.
             #[inline]
-            pub const fn from_bits(bits: u32) -> Option<Self> {
-                match bits {
+            pub const fn from_bits(bits: oer_portable_bounded::bits::U32<32>) -> Option<Self> {
+                match bits.get() {
                     0x4f => Some(Self::Ieee802154Timer1Overflow),
                     0x50 => Some(Self::Ieee802154Timer0Overflow),
                     0x43 => Some(Self::BtdmLowPowerEvent43),
@@ -133913,7 +134327,7 @@ pub mod modem_etm {
         impl From<Id> for u32 {
             #[inline]
             fn from(value: Id) -> Self {
-                value.bits()
+                value.bits().get()
             }
         }
 
@@ -133931,7 +134345,7 @@ pub mod modem_etm {
             /// The `ID` field as its declared value, if it is one.
             #[inline]
             pub const fn id_variant(self) -> Option<Id> {
-                Id::from_bits(self.0)
+                Id::from_bits(oer_portable_bounded::bits::U32::<32>::field::<0>(self.0))
             }
         }
 
@@ -133948,7 +134362,7 @@ pub mod modem_etm {
             /// The `ID` field as its declared value, if it is one.
             #[inline]
             pub const fn id_variant(&self) -> Option<Id> {
-                Id::from_bits(self.0)
+                Id::from_bits(oer_portable_bounded::bits::U32::<32>::field::<0>(self.0))
             }
 
             /// Set `ID`.
@@ -133996,22 +134410,30 @@ pub mod modem_etm {
         }
 
         impl Id {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<32> {
+                match self {
+                    Id::Ieee802154EdTrigTx => oer_portable_bounded::bits::U32::constant::<0x54>(),
+                    Id::Ieee802154RxStart => oer_portable_bounded::bits::U32::constant::<0x55>(),
+                    Id::Ieee802154TxStart => oer_portable_bounded::bits::U32::constant::<0x58>(),
+                    Id::BtdmLowPowerTask12 => oer_portable_bounded::bits::U32::constant::<0x12>(),
+                    Id::BtdmLowPowerTask11 => oer_portable_bounded::bits::U32::constant::<0x11>(),
+                    Id::BtdmLowPowerTask0f => oer_portable_bounded::bits::U32::constant::<0xf>(),
+                    Id::BlePhyTask14 => oer_portable_bounded::bits::U32::constant::<0x14>(),
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits()
+                self.bits().get()
             }
 
             /// The declared value `bits`, if it is one.
             #[inline]
-            pub const fn from_bits(bits: u32) -> Option<Self> {
-                match bits {
+            pub const fn from_bits(bits: oer_portable_bounded::bits::U32<32>) -> Option<Self> {
+                match bits.get() {
                     0x54 => Some(Self::Ieee802154EdTrigTx),
                     0x55 => Some(Self::Ieee802154RxStart),
                     0x58 => Some(Self::Ieee802154TxStart),
@@ -134028,7 +134450,7 @@ pub mod modem_etm {
         impl From<Id> for u32 {
             #[inline]
             fn from(value: Id) -> Self {
-                value.bits()
+                value.bits().get()
             }
         }
 
@@ -134046,7 +134468,7 @@ pub mod modem_etm {
             /// The `ID` field as its declared value, if it is one.
             #[inline]
             pub const fn id_variant(self) -> Option<Id> {
-                Id::from_bits(self.0)
+                Id::from_bits(oer_portable_bounded::bits::U32::<32>::field::<0>(self.0))
             }
         }
 
@@ -134063,7 +134485,7 @@ pub mod modem_etm {
             /// The `ID` field as its declared value, if it is one.
             #[inline]
             pub const fn id_variant(&self) -> Option<Id> {
-                Id::from_bits(self.0)
+                Id::from_bits(oer_portable_bounded::bits::U32::<32>::field::<0>(self.0))
             }
 
             /// Set `ID`.
@@ -138031,10 +138453,13 @@ pub mod modem_pwr {
         }
 
         impl EventEnable {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<1> {
+                match self {
+                    EventEnable::Disabled => oer_portable_bounded::bits::U32::constant::<0x0>(),
+                    EventEnable::Enabled => oer_portable_bounded::bits::U32::constant::<0x1>(),
+                }
             }
 
             /// The value of the field in the low bits of `bits`; the field has
@@ -138061,10 +138486,13 @@ pub mod modem_pwr {
         }
 
         impl Run {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<1> {
+                match self {
+                    Run::Stopped => oer_portable_bounded::bits::U32::constant::<0x0>(),
+                    Run::Running => oer_portable_bounded::bits::U32::constant::<0x1>(),
+                }
             }
 
             /// The value of the field in the low bits of `bits`; the field has
@@ -138091,10 +138519,13 @@ pub mod modem_pwr {
         }
 
         impl Snapshot {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<1> {
+                match self {
+                    Snapshot::Unselected => oer_portable_bounded::bits::U32::constant::<0x0>(),
+                    Snapshot::Selected => oer_portable_bounded::bits::U32::constant::<0x1>(),
+                }
             }
 
             /// The value of the field in the low bits of `bits`; the field has
@@ -138136,22 +138567,24 @@ pub mod modem_pwr {
         }
 
         impl Command {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<32> {
+                match self {
+                    Command::Start => oer_portable_bounded::bits::U32::constant::<0x1>(),
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits()
+                self.bits().get()
             }
 
             /// The declared value `bits`, if it is one.
             #[inline]
-            pub const fn from_bits(bits: u32) -> Option<Self> {
-                match bits {
+            pub const fn from_bits(bits: oer_portable_bounded::bits::U32<32>) -> Option<Self> {
+                match bits.get() {
                     0x1 => Some(Self::Start),
                     _ => None,
                 }
@@ -138165,7 +138598,7 @@ pub mod modem_pwr {
             /// Set `COMMAND`.
             #[inline]
             pub fn set_command(&mut self, value: Command) -> &mut Self {
-                self.0 = value.bits();
+                self.0 = value.bits().get();
                 self
             }
         }
@@ -138473,22 +138906,24 @@ pub mod modem_pwr {
         }
 
         impl LowByte {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<8> {
+                match self {
+                    LowByte::SoftwarePending => oer_portable_bounded::bits::U32::constant::<0x1>(),
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits()
+                self.bits().get()
             }
 
             /// The declared value `bits`, if it is one.
             #[inline]
-            pub const fn from_bits(bits: u32) -> Option<Self> {
-                match bits {
+            pub const fn from_bits(bits: oer_portable_bounded::bits::U32<8>) -> Option<Self> {
+                match bits.get() {
                     0x1 => Some(Self::SoftwarePending),
                     _ => None,
                 }
@@ -138499,7 +138934,7 @@ pub mod modem_pwr {
         impl From<LowByte> for u8 {
             #[inline]
             fn from(value: LowByte) -> Self {
-                (value.bits() & 0xff) as u8
+                (value.bits().get() & 0xff) as u8
             }
         }
 
@@ -138517,7 +138952,7 @@ pub mod modem_pwr {
             /// The `LOW_BYTE` field as its declared value, if it is one.
             #[inline]
             pub const fn low_byte_variant(self) -> Option<LowByte> {
-                LowByte::from_bits(self.0 & 0xff)
+                LowByte::from_bits(oer_portable_bounded::bits::U32::<8>::field::<0>(self.0))
             }
 
             /// The whole word as the hardware has it, for a diagnostic record
@@ -138541,7 +138976,7 @@ pub mod modem_pwr {
             /// The `LOW_BYTE` field as its declared value, if it is one.
             #[inline]
             pub const fn low_byte_variant(&self) -> Option<LowByte> {
-                LowByte::from_bits(self.0 & 0xff)
+                LowByte::from_bits(oer_portable_bounded::bits::U32::<8>::field::<0>(self.0))
             }
 
             /// Set `LOW_BYTE`.
@@ -139813,7 +140248,7 @@ pub mod modem_pwr {
                 &mut self,
                 value: super::dictionaries::Snapshot,
             ) -> &mut Self {
-                self.0 = (self.0 & 0xfffffffe) | value.bits();
+                self.0 = (self.0 & 0xfffffffe) | value.bits().get();
                 self
             }
 
@@ -139823,7 +140258,7 @@ pub mod modem_pwr {
                 &mut self,
                 value: super::dictionaries::Snapshot,
             ) -> &mut Self {
-                self.0 = (self.0 & 0xfffffffd) | (value.bits() << 1);
+                self.0 = (self.0 & 0xfffffffd) | (value.bits().get() << 1);
                 self
             }
 
@@ -139851,14 +140286,14 @@ pub mod modem_pwr {
             /// Set `SNAPSHOT_TSF2`.
             #[inline]
             pub fn set_snapshot_tsf2(&mut self, value: super::dictionaries::Snapshot) -> &mut Self {
-                self.0 = (self.0 & 0xfffffffb) | (value.bits() << 2);
+                self.0 = (self.0 & 0xfffffffb) | (value.bits().get() << 2);
                 self
             }
 
             /// Set `SNAPSHOT_TSF3`.
             #[inline]
             pub fn set_snapshot_tsf3(&mut self, value: super::dictionaries::Snapshot) -> &mut Self {
-                self.0 = (self.0 & 0xfffffff7) | (value.bits() << 3);
+                self.0 = (self.0 & 0xfffffff7) | (value.bits().get() << 3);
                 self
             }
 
@@ -141038,22 +141473,26 @@ pub mod modem_pwr {
         }
 
         impl ActiveLink {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<4> {
+                match self {
+                    ActiveLink::WifiNoPowerSave => {
+                        oer_portable_bounded::bits::U32::constant::<0x4>()
+                    }
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits() << 17
+                self.bits().get() << 17
             }
 
             /// The declared value `bits`, if it is one.
             #[inline]
-            pub const fn from_bits(bits: u32) -> Option<Self> {
-                match bits {
+            pub const fn from_bits(bits: oer_portable_bounded::bits::U32<4>) -> Option<Self> {
+                match bits.get() {
                     0x4 => Some(Self::WifiNoPowerSave),
                     _ => None,
                 }
@@ -141100,7 +141539,7 @@ pub mod modem_pwr {
             /// The `ACTIVE_LINK` field as its declared value, if it is one.
             #[inline]
             pub const fn active_link_variant(self) -> Option<ActiveLink> {
-                ActiveLink::from_bits((self.0 >> 17) & 0xf)
+                ActiveLink::from_bits(oer_portable_bounded::bits::U32::<4>::field::<17>(self.0))
             }
 
             /// libpp[hal_pwr.o]::pwr_hal_set_mac_modem_tbtt_auto_period_interval replaces bits 30:21 from the low ten argument bits.
@@ -141143,7 +141582,7 @@ pub mod modem_pwr {
             /// The `ACTIVE_LINK` field as its declared value, if it is one.
             #[inline]
             pub const fn active_link_variant(&self) -> Option<ActiveLink> {
-                ActiveLink::from_bits((self.0 >> 17) & 0xf)
+                ActiveLink::from_bits(oer_portable_bounded::bits::U32::<4>::field::<17>(self.0))
             }
 
             /// libpp[hal_pwr.o]::pwr_hal_set_mac_modem_tbtt_auto_period_interval replaces bits 30:21 from the low ten argument bits.
@@ -141177,7 +141616,7 @@ pub mod modem_pwr {
             /// Set `ACTIVE_LINK`.
             #[inline]
             pub fn set_active_link(&mut self, value: ActiveLink) -> &mut Self {
-                self.0 = (self.0 & 0xffe1ffff) | (value.bits() << 17);
+                self.0 = (self.0 & 0xffe1ffff) | (value.bits().get() << 17);
                 self
             }
 
@@ -141641,22 +142080,25 @@ pub mod modem_pwr {
         }
 
         impl StaTsfMode {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<4> {
+                match self {
+                    StaTsfMode::Disabled => oer_portable_bounded::bits::U32::constant::<0x0>(),
+                    StaTsfMode::Enabled => oer_portable_bounded::bits::U32::constant::<0x1>(),
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits() << 19
+                self.bits().get() << 19
             }
 
             /// The declared value `bits`, if it is one.
             #[inline]
-            pub const fn from_bits(bits: u32) -> Option<Self> {
-                match bits {
+            pub const fn from_bits(bits: oer_portable_bounded::bits::U32<4>) -> Option<Self> {
+                match bits.get() {
                     0x0 => Some(Self::Disabled),
                     0x1 => Some(Self::Enabled),
                     _ => None,
@@ -141754,7 +142196,7 @@ pub mod modem_pwr {
             /// The `STA_TSF_MODE` field as its declared value, if it is one.
             #[inline]
             pub const fn sta_tsf_mode_variant(self) -> Option<StaTsfMode> {
-                StaTsfMode::from_bits((self.0 >> 19) & 0xf)
+                StaTsfMode::from_bits(oer_portable_bounded::bits::U32::<4>::field::<19>(self.0))
             }
 
             /// libpp[hal_pwr.o]::pwr_hal_set_mac_modem_state_wakeup_protect_enable sets this bit and the corresponding disable leaf clears it.
@@ -141837,7 +142279,7 @@ pub mod modem_pwr {
             /// The `STA_TSF_MODE` field as its declared value, if it is one.
             #[inline]
             pub const fn sta_tsf_mode_variant(&self) -> Option<StaTsfMode> {
-                StaTsfMode::from_bits((self.0 >> 19) & 0xf)
+                StaTsfMode::from_bits(oer_portable_bounded::bits::U32::<4>::field::<19>(self.0))
             }
 
             /// libpp[hal_pwr.o]::pwr_hal_set_mac_modem_state_wakeup_protect_enable sets this bit and the corresponding disable leaf clears it.
@@ -141910,7 +142352,7 @@ pub mod modem_pwr {
             /// Set `STA_TSF_MODE`.
             #[inline]
             pub fn set_sta_tsf_mode(&mut self, value: StaTsfMode) -> &mut Self {
-                self.0 = (self.0 & 0xff87ffff) | (value.bits() << 19);
+                self.0 = (self.0 & 0xff87ffff) | (value.bits().get() << 19);
                 self
             }
 
@@ -141924,7 +142366,7 @@ pub mod modem_pwr {
             /// Set `STA_TBTT_ENABLE`.
             #[inline]
             pub fn set_sta_tbtt_enable(&mut self, value: super::dictionaries::Run) -> &mut Self {
-                self.0 = (self.0 & 0xfbffffff) | (value.bits() << 26);
+                self.0 = (self.0 & 0xfbffffff) | (value.bits().get() << 26);
                 self
             }
 
@@ -142305,7 +142747,7 @@ pub mod modem_pwr {
             /// Set `TBTT_ENABLE`.
             #[inline]
             pub fn set_tbtt_enable(&mut self, value: super::dictionaries::Run) -> &mut Self {
-                self.0 = (self.0 & 0xfbffffff) | (value.bits() << 26);
+                self.0 = (self.0 & 0xfbffffff) | (value.bits().get() << 26);
                 self
             }
 
@@ -142441,22 +142883,25 @@ pub mod modem_pwr {
         }
 
         impl TsfMode {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<4> {
+                match self {
+                    TsfMode::Disabled => oer_portable_bounded::bits::U32::constant::<0x0>(),
+                    TsfMode::Enabled => oer_portable_bounded::bits::U32::constant::<0x4>(),
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits() << 19
+                self.bits().get() << 19
             }
 
             /// The declared value `bits`, if it is one.
             #[inline]
-            pub const fn from_bits(bits: u32) -> Option<Self> {
-                match bits {
+            pub const fn from_bits(bits: oer_portable_bounded::bits::U32<4>) -> Option<Self> {
+                match bits.get() {
                     0x0 => Some(Self::Disabled),
                     0x4 => Some(Self::Enabled),
                     _ => None,
@@ -142548,7 +142993,7 @@ pub mod modem_pwr {
             /// The `TSF_MODE` field as its declared value, if it is one.
             #[inline]
             pub const fn tsf_mode_variant(self) -> Option<TsfMode> {
-                TsfMode::from_bits((self.0 >> 19) & 0xf)
+                TsfMode::from_bits(oer_portable_bounded::bits::U32::<4>::field::<19>(self.0))
             }
 
             /// The `TSF_ENABLE_LOW` field.
@@ -142625,7 +143070,7 @@ pub mod modem_pwr {
             /// The `TSF_MODE` field as its declared value, if it is one.
             #[inline]
             pub const fn tsf_mode_variant(&self) -> Option<TsfMode> {
-                TsfMode::from_bits((self.0 >> 19) & 0xf)
+                TsfMode::from_bits(oer_portable_bounded::bits::U32::<4>::field::<19>(self.0))
             }
 
             /// The `TSF_ENABLE_LOW` field.
@@ -142691,7 +143136,7 @@ pub mod modem_pwr {
             /// Set `TSF_MODE`.
             #[inline]
             pub fn set_tsf_mode(&mut self, value: TsfMode) -> &mut Self {
-                self.0 = (self.0 & 0xff87ffff) | (value.bits() << 19);
+                self.0 = (self.0 & 0xff87ffff) | (value.bits().get() << 19);
                 self
             }
 
@@ -142746,7 +143191,7 @@ pub mod modem_pwr {
             /// Set `TBTT_ENABLE`.
             #[inline]
             pub fn set_tbtt_enable(&mut self, value: super::dictionaries::Run) -> &mut Self {
-                self.0 = (self.0 & 0xfbffffff) | (value.bits() << 26);
+                self.0 = (self.0 & 0xfbffffff) | (value.bits().get() << 26);
                 self
             }
 
@@ -142882,22 +143327,25 @@ pub mod modem_pwr {
         }
 
         impl TsfMode {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<4> {
+                match self {
+                    TsfMode::Disabled => oer_portable_bounded::bits::U32::constant::<0x0>(),
+                    TsfMode::Enabled => oer_portable_bounded::bits::U32::constant::<0x1>(),
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits() << 19
+                self.bits().get() << 19
             }
 
             /// The declared value `bits`, if it is one.
             #[inline]
-            pub const fn from_bits(bits: u32) -> Option<Self> {
-                match bits {
+            pub const fn from_bits(bits: oer_portable_bounded::bits::U32<4>) -> Option<Self> {
+                match bits.get() {
                     0x0 => Some(Self::Disabled),
                     0x1 => Some(Self::Enabled),
                     _ => None,
@@ -142989,7 +143437,7 @@ pub mod modem_pwr {
             /// The `TSF_MODE` field as its declared value, if it is one.
             #[inline]
             pub const fn tsf_mode_variant(self) -> Option<TsfMode> {
-                TsfMode::from_bits((self.0 >> 19) & 0xf)
+                TsfMode::from_bits(oer_portable_bounded::bits::U32::<4>::field::<19>(self.0))
             }
 
             /// The `TSF_ENABLE_LOW` field.
@@ -143066,7 +143514,7 @@ pub mod modem_pwr {
             /// The `TSF_MODE` field as its declared value, if it is one.
             #[inline]
             pub const fn tsf_mode_variant(&self) -> Option<TsfMode> {
-                TsfMode::from_bits((self.0 >> 19) & 0xf)
+                TsfMode::from_bits(oer_portable_bounded::bits::U32::<4>::field::<19>(self.0))
             }
 
             /// The `TSF_ENABLE_LOW` field.
@@ -143132,7 +143580,7 @@ pub mod modem_pwr {
             /// Set `TSF_MODE`.
             #[inline]
             pub fn set_tsf_mode(&mut self, value: TsfMode) -> &mut Self {
-                self.0 = (self.0 & 0xff87ffff) | (value.bits() << 19);
+                self.0 = (self.0 & 0xff87ffff) | (value.bits().get() << 19);
                 self
             }
 
@@ -143187,7 +143635,7 @@ pub mod modem_pwr {
             /// Set `TBTT_ENABLE`.
             #[inline]
             pub fn set_tbtt_enable(&mut self, value: super::dictionaries::Run) -> &mut Self {
-                self.0 = (self.0 & 0xfbffffff) | (value.bits() << 26);
+                self.0 = (self.0 & 0xfbffffff) | (value.bits().get() << 26);
                 self
             }
 
@@ -143525,7 +143973,7 @@ pub mod modem_pwr {
             /// Set `TIMER_ENABLE`.
             #[inline]
             pub fn set_timer_enable(&mut self, value: super::dictionaries::Run) -> &mut Self {
-                self.0 = (self.0 & 0x7fffffff) | (value.bits() << 31);
+                self.0 = (self.0 & 0x7fffffff) | (value.bits().get() << 31);
                 self
             }
 
@@ -143625,22 +144073,24 @@ pub mod modem_pwr {
         }
 
         impl Bits0_31Opaque {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<32> {
+                match self {
+                    Bits0_31Opaque::RxBeacon => oer_portable_bounded::bits::U32::constant::<0x1>(),
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits()
+                self.bits().get()
             }
 
             /// The declared value `bits`, if it is one.
             #[inline]
-            pub const fn from_bits(bits: u32) -> Option<Self> {
-                match bits {
+            pub const fn from_bits(bits: oer_portable_bounded::bits::U32<32>) -> Option<Self> {
+                match bits.get() {
                     0x1 => Some(Self::RxBeacon),
                     _ => None,
                 }
@@ -143651,7 +144101,7 @@ pub mod modem_pwr {
         impl From<Bits0_31Opaque> for u32 {
             #[inline]
             fn from(value: Bits0_31Opaque) -> Self {
-                value.bits()
+                value.bits().get()
             }
         }
 
@@ -143669,7 +144119,7 @@ pub mod modem_pwr {
             /// The `BITS_0_31_OPAQUE` field as its declared value, if it is one.
             #[inline]
             pub const fn bits_0_31_opaque_variant(self) -> Option<Bits0_31Opaque> {
-                Bits0_31Opaque::from_bits(self.0)
+                Bits0_31Opaque::from_bits(oer_portable_bounded::bits::U32::<32>::field::<0>(self.0))
             }
         }
 
@@ -143686,7 +144136,7 @@ pub mod modem_pwr {
             /// The `BITS_0_31_OPAQUE` field as its declared value, if it is one.
             #[inline]
             pub const fn bits_0_31_opaque_variant(&self) -> Option<Bits0_31Opaque> {
-                Bits0_31Opaque::from_bits(self.0)
+                Bits0_31Opaque::from_bits(oer_portable_bounded::bits::U32::<32>::field::<0>(self.0))
             }
 
             /// Set `BITS_0_31_OPAQUE`.
@@ -144312,28 +144762,28 @@ pub mod modem_pwr {
             /// Set `TBTT_3`.
             #[inline]
             pub fn set_tbtt_3(&mut self, value: super::dictionaries::EventEnable) -> &mut Self {
-                self.0 = (self.0 & 0xfffffffe) | value.bits();
+                self.0 = (self.0 & 0xfffffffe) | value.bits().get();
                 self
             }
 
             /// Set `TBTT_2`.
             #[inline]
             pub fn set_tbtt_2(&mut self, value: super::dictionaries::EventEnable) -> &mut Self {
-                self.0 = (self.0 & 0xfffffffd) | (value.bits() << 1);
+                self.0 = (self.0 & 0xfffffffd) | (value.bits().get() << 1);
                 self
             }
 
             /// Set `TBTT_1`.
             #[inline]
             pub fn set_tbtt_1(&mut self, value: super::dictionaries::EventEnable) -> &mut Self {
-                self.0 = (self.0 & 0xfffffffb) | (value.bits() << 2);
+                self.0 = (self.0 & 0xfffffffb) | (value.bits().get() << 2);
                 self
             }
 
             /// Set `TBTT_0`.
             #[inline]
             pub fn set_tbtt_0(&mut self, value: super::dictionaries::EventEnable) -> &mut Self {
-                self.0 = (self.0 & 0xfffffff7) | (value.bits() << 3);
+                self.0 = (self.0 & 0xfffffff7) | (value.bits().get() << 3);
                 self
             }
 
@@ -144343,7 +144793,7 @@ pub mod modem_pwr {
                 &mut self,
                 value: super::dictionaries::EventEnable,
             ) -> &mut Self {
-                self.0 = (self.0 & 0xffffffef) | (value.bits() << 4);
+                self.0 = (self.0 & 0xffffffef) | (value.bits().get() << 4);
                 self
             }
 
@@ -144353,7 +144803,7 @@ pub mod modem_pwr {
                 &mut self,
                 value: super::dictionaries::EventEnable,
             ) -> &mut Self {
-                self.0 = (self.0 & 0xffffffdf) | (value.bits() << 5);
+                self.0 = (self.0 & 0xffffffdf) | (value.bits().get() << 5);
                 self
             }
 
@@ -144363,7 +144813,7 @@ pub mod modem_pwr {
                 &mut self,
                 value: super::dictionaries::EventEnable,
             ) -> &mut Self {
-                self.0 = (self.0 & 0xffffffbf) | (value.bits() << 6);
+                self.0 = (self.0 & 0xffffffbf) | (value.bits().get() << 6);
                 self
             }
 
@@ -144373,7 +144823,7 @@ pub mod modem_pwr {
                 &mut self,
                 value: super::dictionaries::EventEnable,
             ) -> &mut Self {
-                self.0 = (self.0 & 0xffffff7f) | (value.bits() << 7);
+                self.0 = (self.0 & 0xffffff7f) | (value.bits().get() << 7);
                 self
             }
 
@@ -144393,7 +144843,7 @@ pub mod modem_pwr {
                 &mut self,
                 value: super::dictionaries::EventEnable,
             ) -> &mut Self {
-                self.0 = (self.0 & 0xfffdffff) | (value.bits() << 17);
+                self.0 = (self.0 & 0xfffdffff) | (value.bits().get() << 17);
                 self
             }
 
@@ -144410,7 +144860,7 @@ pub mod modem_pwr {
                 &mut self,
                 value: super::dictionaries::EventEnable,
             ) -> &mut Self {
-                self.0 = (self.0 & 0xfff7ffff) | (value.bits() << 19);
+                self.0 = (self.0 & 0xfff7ffff) | (value.bits().get() << 19);
                 self
             }
 
@@ -146635,7 +147085,7 @@ pub mod modem_pwr {
             command: runtime_timer_start_command::Command,
             change: impl FnOnce(&mut runtime_timer_start_command::W),
         ) {
-            let mut value = runtime_timer_start_command::W(command.bits());
+            let mut value = runtime_timer_start_command::W(command.bits().get());
             change(&mut value);
             self.0.write::<0x0>(value.0);
         }
@@ -147100,10 +147550,13 @@ pub mod modem_syscon {
         }
 
         impl ClockGate {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<1> {
+                match self {
+                    ClockGate::Disabled => oer_portable_bounded::bits::U32::constant::<0x0>(),
+                    ClockGate::Enabled => oer_portable_bounded::bits::U32::constant::<0x1>(),
+                }
             }
 
             /// The value of the field in the low bits of `bits`; the field has
@@ -147468,16 +147921,21 @@ pub mod modem_syscon {
         }
 
         impl ClkI2cMstSel160m {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<1> {
+                match self {
+                    ClkI2cMstSel160m::Default => oer_portable_bounded::bits::U32::constant::<0x0>(),
+                    ClkI2cMstSel160m::I2cMst160m => {
+                        oer_portable_bounded::bits::U32::constant::<0x1>()
+                    }
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits() << 12
+                self.bits().get() << 12
             }
 
             /// The value of the field in the low bits of `bits`; the field has
@@ -147846,7 +148304,7 @@ pub mod modem_syscon {
             /// Set `CLK_I2C_MST_SEL_160M`.
             #[inline]
             pub fn set_clk_i2c_mst_sel_160m(&mut self, value: ClkI2cMstSel160m) -> &mut Self {
-                self.0 = (self.0 & 0xffffefff) | (value.bits() << 12);
+                self.0 = (self.0 & 0xffffefff) | (value.bits().get() << 12);
                 self
             }
 
@@ -147867,7 +148325,7 @@ pub mod modem_syscon {
             /// Set `CLK_ETM_EN`.
             #[inline]
             pub fn set_clk_etm_en(&mut self, value: super::dictionaries::ClockGate) -> &mut Self {
-                self.0 = (self.0 & 0xffbfffff) | (value.bits() << 22);
+                self.0 = (self.0 & 0xffbfffff) | (value.bits().get() << 22);
                 self
             }
 
@@ -147877,14 +148335,14 @@ pub mod modem_syscon {
                 &mut self,
                 value: super::dictionaries::ClockGate,
             ) -> &mut Self {
-                self.0 = (self.0 & 0xff7fffff) | (value.bits() << 23);
+                self.0 = (self.0 & 0xff7fffff) | (value.bits().get() << 23);
                 self
             }
 
             /// Set `CLK_ZBMAC_EN`.
             #[inline]
             pub fn set_clk_zbmac_en(&mut self, value: super::dictionaries::ClockGate) -> &mut Self {
-                self.0 = (self.0 & 0xfeffffff) | (value.bits() << 24);
+                self.0 = (self.0 & 0xfeffffff) | (value.bits().get() << 24);
                 self
             }
 
@@ -147894,7 +148352,7 @@ pub mod modem_syscon {
                 &mut self,
                 value: super::dictionaries::ClockGate,
             ) -> &mut Self {
-                self.0 = (self.0 & 0xfdffffff) | (value.bits() << 25);
+                self.0 = (self.0 & 0xfdffffff) | (value.bits().get() << 25);
                 self
             }
 
@@ -147904,7 +148362,7 @@ pub mod modem_syscon {
                 &mut self,
                 value: super::dictionaries::ClockGate,
             ) -> &mut Self {
-                self.0 = (self.0 & 0xfbffffff) | (value.bits() << 26);
+                self.0 = (self.0 & 0xfbffffff) | (value.bits().get() << 26);
                 self
             }
 
@@ -147914,7 +148372,7 @@ pub mod modem_syscon {
                 &mut self,
                 value: super::dictionaries::ClockGate,
             ) -> &mut Self {
-                self.0 = (self.0 & 0xf7ffffff) | (value.bits() << 27);
+                self.0 = (self.0 & 0xf7ffffff) | (value.bits().get() << 27);
                 self
             }
 
@@ -147924,7 +148382,7 @@ pub mod modem_syscon {
                 &mut self,
                 value: super::dictionaries::ClockGate,
             ) -> &mut Self {
-                self.0 = (self.0 & 0xefffffff) | (value.bits() << 28);
+                self.0 = (self.0 & 0xefffffff) | (value.bits().get() << 28);
                 self
             }
 
@@ -147934,7 +148392,7 @@ pub mod modem_syscon {
                 &mut self,
                 value: super::dictionaries::ClockGate,
             ) -> &mut Self {
-                self.0 = (self.0 & 0xdfffffff) | (value.bits() << 29);
+                self.0 = (self.0 & 0xdfffffff) | (value.bits().get() << 29);
                 self
             }
 
@@ -147944,7 +148402,7 @@ pub mod modem_syscon {
                 &mut self,
                 value: super::dictionaries::ClockGate,
             ) -> &mut Self {
-                self.0 = (self.0 & 0xbfffffff) | (value.bits() << 30);
+                self.0 = (self.0 & 0xbfffffff) | (value.bits().get() << 30);
                 self
             }
 
@@ -149035,7 +149493,7 @@ pub mod modem_syscon {
                 &mut self,
                 value: super::super::dictionaries::Reset,
             ) -> &mut Self {
-                self.0 = (self.0 & 0xfffffeff) | (value.bits() << 8);
+                self.0 = (self.0 & 0xfffffeff) | (value.bits().get() << 8);
                 self
             }
 
@@ -149045,7 +149503,7 @@ pub mod modem_syscon {
                 &mut self,
                 value: super::super::dictionaries::Reset,
             ) -> &mut Self {
-                self.0 = (self.0 & 0xfffffdff) | (value.bits() << 9);
+                self.0 = (self.0 & 0xfffffdff) | (value.bits().get() << 9);
                 self
             }
 
@@ -149090,14 +149548,14 @@ pub mod modem_syscon {
                 &mut self,
                 value: super::super::dictionaries::Reset,
             ) -> &mut Self {
-                self.0 = (self.0 & 0xffff7fff) | (value.bits() << 15);
+                self.0 = (self.0 & 0xffff7fff) | (value.bits().get() << 15);
                 self
             }
 
             /// Set `RST_BTMAC`.
             #[inline]
             pub fn set_rst_btmac(&mut self, value: super::super::dictionaries::Reset) -> &mut Self {
-                self.0 = (self.0 & 0xfffeffff) | (value.bits() << 16);
+                self.0 = (self.0 & 0xfffeffff) | (value.bits().get() << 16);
                 self
             }
 
@@ -149142,14 +149600,14 @@ pub mod modem_syscon {
                 &mut self,
                 value: super::super::dictionaries::Reset,
             ) -> &mut Self {
-                self.0 = (self.0 & 0xff7fffff) | (value.bits() << 23);
+                self.0 = (self.0 & 0xff7fffff) | (value.bits().get() << 23);
                 self
             }
 
             /// Set `RST_ZBMAC`.
             #[inline]
             pub fn set_rst_zbmac(&mut self, value: super::super::dictionaries::Reset) -> &mut Self {
-                self.0 = (self.0 & 0xfeffffff) | (value.bits() << 24);
+                self.0 = (self.0 & 0xfeffffff) | (value.bits().get() << 24);
                 self
             }
 
@@ -149159,7 +149617,7 @@ pub mod modem_syscon {
                 &mut self,
                 value: super::super::dictionaries::Reset,
             ) -> &mut Self {
-                self.0 = (self.0 & 0xfdffffff) | (value.bits() << 25);
+                self.0 = (self.0 & 0xfdffffff) | (value.bits().get() << 25);
                 self
             }
 
@@ -149169,7 +149627,7 @@ pub mod modem_syscon {
                 &mut self,
                 value: super::super::dictionaries::Reset,
             ) -> &mut Self {
-                self.0 = (self.0 & 0xfbffffff) | (value.bits() << 26);
+                self.0 = (self.0 & 0xfbffffff) | (value.bits().get() << 26);
                 self
             }
 
@@ -149179,7 +149637,7 @@ pub mod modem_syscon {
                 &mut self,
                 value: super::super::dictionaries::Reset,
             ) -> &mut Self {
-                self.0 = (self.0 & 0xf7ffffff) | (value.bits() << 27);
+                self.0 = (self.0 & 0xf7ffffff) | (value.bits().get() << 27);
                 self
             }
 
@@ -149189,7 +149647,7 @@ pub mod modem_syscon {
                 &mut self,
                 value: super::super::dictionaries::Reset,
             ) -> &mut Self {
-                self.0 = (self.0 & 0xdfffffff) | (value.bits() << 29);
+                self.0 = (self.0 & 0xdfffffff) | (value.bits().get() << 29);
                 self
             }
 
@@ -149199,7 +149657,7 @@ pub mod modem_syscon {
                 &mut self,
                 value: super::super::dictionaries::Reset,
             ) -> &mut Self {
-                self.0 = (self.0 & 0xbfffffff) | (value.bits() << 30);
+                self.0 = (self.0 & 0xbfffffff) | (value.bits().get() << 30);
                 self
             }
 
@@ -149684,7 +150142,7 @@ pub mod modem_syscon {
                 &mut self,
                 value: super::dictionaries::ClockGate,
             ) -> &mut Self {
-                self.0 = (self.0 & 0xfffffffe) | value.bits();
+                self.0 = (self.0 & 0xfffffffe) | value.bits().get();
                 self
             }
 
@@ -149694,7 +150152,7 @@ pub mod modem_syscon {
                 &mut self,
                 value: super::dictionaries::ClockGate,
             ) -> &mut Self {
-                self.0 = (self.0 & 0xfffffffd) | (value.bits() << 1);
+                self.0 = (self.0 & 0xfffffffd) | (value.bits().get() << 1);
                 self
             }
 
@@ -149704,7 +150162,7 @@ pub mod modem_syscon {
                 &mut self,
                 value: super::dictionaries::ClockGate,
             ) -> &mut Self {
-                self.0 = (self.0 & 0xfffffffb) | (value.bits() << 2);
+                self.0 = (self.0 & 0xfffffffb) | (value.bits().get() << 2);
                 self
             }
 
@@ -149714,7 +150172,7 @@ pub mod modem_syscon {
                 &mut self,
                 value: super::dictionaries::ClockGate,
             ) -> &mut Self {
-                self.0 = (self.0 & 0xfffffff7) | (value.bits() << 3);
+                self.0 = (self.0 & 0xfffffff7) | (value.bits().get() << 3);
                 self
             }
 
@@ -149724,7 +150182,7 @@ pub mod modem_syscon {
                 &mut self,
                 value: super::dictionaries::ClockGate,
             ) -> &mut Self {
-                self.0 = (self.0 & 0xffffffef) | (value.bits() << 4);
+                self.0 = (self.0 & 0xffffffef) | (value.bits().get() << 4);
                 self
             }
 
@@ -149734,7 +150192,7 @@ pub mod modem_syscon {
                 &mut self,
                 value: super::dictionaries::ClockGate,
             ) -> &mut Self {
-                self.0 = (self.0 & 0xffffffdf) | (value.bits() << 5);
+                self.0 = (self.0 & 0xffffffdf) | (value.bits().get() << 5);
                 self
             }
 
@@ -149744,7 +150202,7 @@ pub mod modem_syscon {
                 &mut self,
                 value: super::dictionaries::ClockGate,
             ) -> &mut Self {
-                self.0 = (self.0 & 0xffffffbf) | (value.bits() << 6);
+                self.0 = (self.0 & 0xffffffbf) | (value.bits().get() << 6);
                 self
             }
 
@@ -149754,7 +150212,7 @@ pub mod modem_syscon {
                 &mut self,
                 value: super::dictionaries::ClockGate,
             ) -> &mut Self {
-                self.0 = (self.0 & 0xffffff7f) | (value.bits() << 7);
+                self.0 = (self.0 & 0xffffff7f) | (value.bits().get() << 7);
                 self
             }
 
@@ -149764,7 +150222,7 @@ pub mod modem_syscon {
                 &mut self,
                 value: super::dictionaries::ClockGate,
             ) -> &mut Self {
-                self.0 = (self.0 & 0xfffffeff) | (value.bits() << 8);
+                self.0 = (self.0 & 0xfffffeff) | (value.bits().get() << 8);
                 self
             }
 
@@ -149774,7 +150232,7 @@ pub mod modem_syscon {
                 &mut self,
                 value: super::dictionaries::ClockGate,
             ) -> &mut Self {
-                self.0 = (self.0 & 0xfffffdff) | (value.bits() << 9);
+                self.0 = (self.0 & 0xfffffdff) | (value.bits().get() << 9);
                 self
             }
 
@@ -149784,7 +150242,7 @@ pub mod modem_syscon {
                 &mut self,
                 value: super::dictionaries::ClockGate,
             ) -> &mut Self {
-                self.0 = (self.0 & 0xfffffbff) | (value.bits() << 10);
+                self.0 = (self.0 & 0xfffffbff) | (value.bits().get() << 10);
                 self
             }
 
@@ -149808,7 +150266,7 @@ pub mod modem_syscon {
                 &mut self,
                 value: super::dictionaries::ClockGate,
             ) -> &mut Self {
-                self.0 = (self.0 & 0xffffdfff) | (value.bits() << 13);
+                self.0 = (self.0 & 0xffffdfff) | (value.bits().get() << 13);
                 self
             }
 
@@ -149818,7 +150276,7 @@ pub mod modem_syscon {
                 &mut self,
                 value: super::dictionaries::ClockGate,
             ) -> &mut Self {
-                self.0 = (self.0 & 0xffffbfff) | (value.bits() << 14);
+                self.0 = (self.0 & 0xffffbfff) | (value.bits().get() << 14);
                 self
             }
 
@@ -149828,7 +150286,7 @@ pub mod modem_syscon {
                 &mut self,
                 value: super::dictionaries::ClockGate,
             ) -> &mut Self {
-                self.0 = (self.0 & 0xffff7fff) | (value.bits() << 15);
+                self.0 = (self.0 & 0xffff7fff) | (value.bits().get() << 15);
                 self
             }
 
@@ -149838,21 +150296,21 @@ pub mod modem_syscon {
                 &mut self,
                 value: super::dictionaries::ClockGate,
             ) -> &mut Self {
-                self.0 = (self.0 & 0xfffeffff) | (value.bits() << 16);
+                self.0 = (self.0 & 0xfffeffff) | (value.bits().get() << 16);
                 self
             }
 
             /// Set `CLK_BTBB_EN`.
             #[inline]
             pub fn set_clk_btbb_en(&mut self, value: super::dictionaries::ClockGate) -> &mut Self {
-                self.0 = (self.0 & 0xfffdffff) | (value.bits() << 17);
+                self.0 = (self.0 & 0xfffdffff) | (value.bits().get() << 17);
                 self
             }
 
             /// Set `CLK_BTMAC_EN`.
             #[inline]
             pub fn set_clk_btmac_en(&mut self, value: super::dictionaries::ClockGate) -> &mut Self {
-                self.0 = (self.0 & 0xfffbffff) | (value.bits() << 18);
+                self.0 = (self.0 & 0xfffbffff) | (value.bits().get() << 18);
                 self
             }
 
@@ -149862,7 +150320,7 @@ pub mod modem_syscon {
                 &mut self,
                 value: super::dictionaries::ClockGate,
             ) -> &mut Self {
-                self.0 = (self.0 & 0xfff7ffff) | (value.bits() << 19);
+                self.0 = (self.0 & 0xfff7ffff) | (value.bits().get() << 19);
                 self
             }
 
@@ -149872,7 +150330,7 @@ pub mod modem_syscon {
                 &mut self,
                 value: super::dictionaries::ClockGate,
             ) -> &mut Self {
-                self.0 = (self.0 & 0xffefffff) | (value.bits() << 20);
+                self.0 = (self.0 & 0xffefffff) | (value.bits().get() << 20);
                 self
             }
 
@@ -149882,7 +150340,7 @@ pub mod modem_syscon {
                 &mut self,
                 value: super::dictionaries::ClockGate,
             ) -> &mut Self {
-                self.0 = (self.0 & 0xffdfffff) | (value.bits() << 21);
+                self.0 = (self.0 & 0xffdfffff) | (value.bits().get() << 21);
                 self
             }
 
@@ -149934,16 +150392,19 @@ pub mod modem_syscon {
         }
 
         impl WifiEnable {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<1> {
+                match self {
+                    WifiEnable::Disabled => oer_portable_bounded::bits::U32::constant::<0x0>(),
+                    WifiEnable::Enabled => oer_portable_bounded::bits::U32::constant::<0x1>(),
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits() << 1
+                self.bits().get() << 1
             }
 
             /// The value of the field in the low bits of `bits`; the field has
@@ -149972,16 +150433,19 @@ pub mod modem_syscon {
         }
 
         impl BssCbw40Digital {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<1> {
+                match self {
+                    BssCbw40Digital::Disabled => oer_portable_bounded::bits::U32::constant::<0x0>(),
+                    BssCbw40Digital::Enabled => oer_portable_bounded::bits::U32::constant::<0x1>(),
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits() << 2
+                self.bits().get() << 2
             }
 
             /// The value of the field in the low bits of `bits`; the field has
@@ -150024,22 +150488,29 @@ pub mod modem_syscon {
         }
 
         impl Bits11_13Opaque {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<3> {
+                match self {
+                    Bits11_13Opaque::Initialization => {
+                        oer_portable_bounded::bits::U32::constant::<0x1>()
+                    }
+                    Bits11_13Opaque::RegisterUpdatesEnabled => {
+                        oer_portable_bounded::bits::U32::constant::<0x7>()
+                    }
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits() << 11
+                self.bits().get() << 11
             }
 
             /// The declared value `bits`, if it is one.
             #[inline]
-            pub const fn from_bits(bits: u32) -> Option<Self> {
-                match bits {
+            pub const fn from_bits(bits: oer_portable_bounded::bits::U32<3>) -> Option<Self> {
+                match bits.get() {
                     0x1 => Some(Self::Initialization),
                     0x7 => Some(Self::RegisterUpdatesEnabled),
                     _ => None,
@@ -150071,16 +150542,19 @@ pub mod modem_syscon {
         }
 
         impl Bit28Opaque {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<1> {
+                match self {
+                    Bit28Opaque::Disabled => oer_portable_bounded::bits::U32::constant::<0x0>(),
+                    Bit28Opaque::Enabled => oer_portable_bounded::bits::U32::constant::<0x1>(),
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits() << 28
+                self.bits().get() << 28
             }
 
             /// The value of the field in the low bits of `bits`; the field has
@@ -150145,7 +150619,9 @@ pub mod modem_syscon {
             /// The `BITS_11_13_OPAQUE` field as its declared value, if it is one.
             #[inline]
             pub const fn bits_11_13_opaque_variant(self) -> Option<Bits11_13Opaque> {
-                Bits11_13Opaque::from_bits((self.0 >> 11) & 0x7)
+                Bits11_13Opaque::from_bits(oer_portable_bounded::bits::U32::<3>::field::<11>(
+                    self.0,
+                ))
             }
 
             /// Observed source use; the individual hardware meaning is unknown.
@@ -150217,7 +150693,9 @@ pub mod modem_syscon {
             /// The `BITS_11_13_OPAQUE` field as its declared value, if it is one.
             #[inline]
             pub const fn bits_11_13_opaque_variant(&self) -> Option<Bits11_13Opaque> {
-                Bits11_13Opaque::from_bits((self.0 >> 11) & 0x7)
+                Bits11_13Opaque::from_bits(oer_portable_bounded::bits::U32::<3>::field::<11>(
+                    self.0,
+                ))
             }
 
             /// Observed source use; the individual hardware meaning is unknown.
@@ -150248,14 +150726,14 @@ pub mod modem_syscon {
             /// Set `WIFI_ENABLE`.
             #[inline]
             pub fn set_wifi_enable(&mut self, value: WifiEnable) -> &mut Self {
-                self.0 = (self.0 & 0xfffffffd) | (value.bits() << 1);
+                self.0 = (self.0 & 0xfffffffd) | (value.bits().get() << 1);
                 self
             }
 
             /// Set `BSS_CBW_40_DIGITAL`.
             #[inline]
             pub fn set_bss_cbw_40_digital(&mut self, value: BssCbw40Digital) -> &mut Self {
-                self.0 = (self.0 & 0xfffffffb) | (value.bits() << 2);
+                self.0 = (self.0 & 0xfffffffb) | (value.bits().get() << 2);
                 self
             }
 
@@ -150279,7 +150757,7 @@ pub mod modem_syscon {
             /// Set `BITS_11_13_OPAQUE`.
             #[inline]
             pub fn set_bits_11_13_opaque(&mut self, value: Bits11_13Opaque) -> &mut Self {
-                self.0 = (self.0 & 0xffffc7ff) | (value.bits() << 11);
+                self.0 = (self.0 & 0xffffc7ff) | (value.bits().get() << 11);
                 self
             }
 
@@ -150296,7 +150774,7 @@ pub mod modem_syscon {
             /// Set `BIT_28_OPAQUE`.
             #[inline]
             pub fn set_bit_28_opaque(&mut self, value: Bit28Opaque) -> &mut Self {
-                self.0 = (self.0 & 0xefffffff) | (value.bits() << 28);
+                self.0 = (self.0 & 0xefffffff) | (value.bits().get() << 28);
                 self
             }
 
@@ -151523,22 +152001,32 @@ pub mod pmu {
         }
 
         impl HpActiveDigIcgModemCode {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<2> {
+                match self {
+                    HpActiveDigIcgModemCode::Sleep => {
+                        oer_portable_bounded::bits::U32::constant::<0x0>()
+                    }
+                    HpActiveDigIcgModemCode::Modem => {
+                        oer_portable_bounded::bits::U32::constant::<0x1>()
+                    }
+                    HpActiveDigIcgModemCode::Active => {
+                        oer_portable_bounded::bits::U32::constant::<0x2>()
+                    }
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits() << 30
+                self.bits().get() << 30
             }
 
             /// The declared value `bits`, if it is one.
             #[inline]
-            pub const fn from_bits(bits: u32) -> Option<Self> {
-                match bits {
+            pub const fn from_bits(bits: oer_portable_bounded::bits::U32<2>) -> Option<Self> {
+                match bits.get() {
                     0x0 => Some(Self::Sleep),
                     0x1 => Some(Self::Modem),
                     0x2 => Some(Self::Active),
@@ -151581,7 +152069,9 @@ pub mod pmu {
             pub const fn hp_active_dig_icg_modem_code_variant(
                 self,
             ) -> Option<HpActiveDigIcgModemCode> {
-                HpActiveDigIcgModemCode::from_bits((self.0 >> 30) & 0x3)
+                HpActiveDigIcgModemCode::from_bits(
+                    oer_portable_bounded::bits::U32::<2>::field::<30>(self.0),
+                )
             }
 
             /// The whole word as the hardware has it, for a diagnostic record
@@ -151607,7 +152097,9 @@ pub mod pmu {
             pub const fn hp_active_dig_icg_modem_code_variant(
                 &self,
             ) -> Option<HpActiveDigIcgModemCode> {
-                HpActiveDigIcgModemCode::from_bits((self.0 >> 30) & 0x3)
+                HpActiveDigIcgModemCode::from_bits(
+                    oer_portable_bounded::bits::U32::<2>::field::<30>(self.0),
+                )
             }
 
             /// Set `HP_ACTIVE_DIG_ICG_MODEM_CODE`.
@@ -155868,22 +156360,26 @@ pub mod pmu {
         }
 
         impl HpSleepDigIcgModemCode {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<2> {
+                match self {
+                    HpSleepDigIcgModemCode::Sleep => {
+                        oer_portable_bounded::bits::U32::constant::<0x0>()
+                    }
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits() << 30
+                self.bits().get() << 30
             }
 
             /// The declared value `bits`, if it is one.
             #[inline]
-            pub const fn from_bits(bits: u32) -> Option<Self> {
-                match bits {
+            pub const fn from_bits(bits: oer_portable_bounded::bits::U32<2>) -> Option<Self> {
+                match bits.get() {
                     0x0 => Some(Self::Sleep),
                     _ => None,
                 }
@@ -155906,7 +156402,9 @@ pub mod pmu {
             pub const fn hp_sleep_dig_icg_modem_code_variant(
                 self,
             ) -> Option<HpSleepDigIcgModemCode> {
-                HpSleepDigIcgModemCode::from_bits((self.0 >> 30) & 0x3)
+                HpSleepDigIcgModemCode::from_bits(
+                    oer_portable_bounded::bits::U32::<2>::field::<30>(self.0),
+                )
             }
         }
 
@@ -155925,7 +156423,9 @@ pub mod pmu {
             pub const fn hp_sleep_dig_icg_modem_code_variant(
                 &self,
             ) -> Option<HpSleepDigIcgModemCode> {
-                HpSleepDigIcgModemCode::from_bits((self.0 >> 30) & 0x3)
+                HpSleepDigIcgModemCode::from_bits(
+                    oer_portable_bounded::bits::U32::<2>::field::<30>(self.0),
+                )
             }
 
             /// Set `HP_SLEEP_DIG_ICG_MODEM_CODE`.
@@ -155934,7 +156434,7 @@ pub mod pmu {
                 &mut self,
                 value: HpSleepDigIcgModemCode,
             ) -> &mut Self {
-                self.0 = (self.0 & 0x3fffffff) | (value.bits() << 30);
+                self.0 = (self.0 & 0x3fffffff) | (value.bits().get() << 30);
                 self
             }
         }
@@ -157130,22 +157630,24 @@ pub mod pmu {
         }
 
         impl HpSleepDigSysClkSel {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<2> {
+                match self {
+                    HpSleepDigSysClkSel::Xtal => oer_portable_bounded::bits::U32::constant::<0x0>(),
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits() << 30
+                self.bits().get() << 30
             }
 
             /// The declared value `bits`, if it is one.
             #[inline]
-            pub const fn from_bits(bits: u32) -> Option<Self> {
-                match bits {
+            pub const fn from_bits(bits: oer_portable_bounded::bits::U32<2>) -> Option<Self> {
+                match bits.get() {
                     0x0 => Some(Self::Xtal),
                     _ => None,
                 }
@@ -157190,7 +157692,9 @@ pub mod pmu {
             /// The `HP_SLEEP_DIG_SYS_CLK_SEL` field as its declared value, if it is one.
             #[inline]
             pub const fn hp_sleep_dig_sys_clk_sel_variant(self) -> Option<HpSleepDigSysClkSel> {
-                HpSleepDigSysClkSel::from_bits((self.0 >> 30) & 0x3)
+                HpSleepDigSysClkSel::from_bits(oer_portable_bounded::bits::U32::<2>::field::<30>(
+                    self.0,
+                ))
             }
         }
 
@@ -157231,7 +157735,9 @@ pub mod pmu {
             /// The `HP_SLEEP_DIG_SYS_CLK_SEL` field as its declared value, if it is one.
             #[inline]
             pub const fn hp_sleep_dig_sys_clk_sel_variant(&self) -> Option<HpSleepDigSysClkSel> {
-                HpSleepDigSysClkSel::from_bits((self.0 >> 30) & 0x3)
+                HpSleepDigSysClkSel::from_bits(oer_portable_bounded::bits::U32::<2>::field::<30>(
+                    self.0,
+                ))
             }
 
             /// Set `HP_SLEEP_DIG_SYS_CLK_NO_DIV`.
@@ -157268,7 +157774,7 @@ pub mod pmu {
                 &mut self,
                 value: HpSleepDigSysClkSel,
             ) -> &mut Self {
-                self.0 = (self.0 & 0x3fffffff) | (value.bits() << 30);
+                self.0 = (self.0 & 0x3fffffff) | (value.bits().get() << 30);
                 self
             }
         }
@@ -162189,22 +162695,24 @@ pub mod pmu {
         }
 
         impl SleepPrtSel {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<2> {
+                match self {
+                    SleepPrtSel::HpLpSleep => oer_portable_bounded::bits::U32::constant::<0x2>(),
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits() << 16
+                self.bits().get() << 16
             }
 
             /// The declared value `bits`, if it is one.
             #[inline]
-            pub const fn from_bits(bits: u32) -> Option<Self> {
-                match bits {
+            pub const fn from_bits(bits: oer_portable_bounded::bits::U32<2>) -> Option<Self> {
+                match bits.get() {
                     0x2 => Some(Self::HpLpSleep),
                     _ => None,
                 }
@@ -162237,7 +162745,7 @@ pub mod pmu {
             /// The `SLEEP_PRT_SEL` field as its declared value, if it is one.
             #[inline]
             pub const fn sleep_prt_sel_variant(self) -> Option<SleepPrtSel> {
-                SleepPrtSel::from_bits((self.0 >> 16) & 0x3)
+                SleepPrtSel::from_bits(oer_portable_bounded::bits::U32::<2>::field::<16>(self.0))
             }
         }
 
@@ -162266,7 +162774,7 @@ pub mod pmu {
             /// The `SLEEP_PRT_SEL` field as its declared value, if it is one.
             #[inline]
             pub const fn sleep_prt_sel_variant(&self) -> Option<SleepPrtSel> {
-                SleepPrtSel::from_bits((self.0 >> 16) & 0x3)
+                SleepPrtSel::from_bits(oer_portable_bounded::bits::U32::<2>::field::<16>(self.0))
             }
 
             /// Set `LP_MIN_SLP_VAL`.
@@ -162286,7 +162794,7 @@ pub mod pmu {
             /// Set `SLEEP_PRT_SEL`.
             #[inline]
             pub fn set_sleep_prt_sel(&mut self, value: SleepPrtSel) -> &mut Self {
-                self.0 = (self.0 & 0xfffcffff) | (value.bits() << 16);
+                self.0 = (self.0 & 0xfffcffff) | (value.bits().get() << 16);
                 self
             }
         }
@@ -162810,22 +163318,27 @@ pub mod pmu {
         }
 
         impl XpdRfCircuit {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<16> {
+                match self {
+                    XpdRfCircuit::PoweredOff => oer_portable_bounded::bits::U32::constant::<0x0>(),
+                    XpdRfCircuit::PoweredOn => {
+                        oer_portable_bounded::bits::U32::constant::<0xffff>()
+                    }
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits() << 16
+                self.bits().get() << 16
             }
 
             /// The declared value `bits`, if it is one.
             #[inline]
-            pub const fn from_bits(bits: u32) -> Option<Self> {
-                match bits {
+            pub const fn from_bits(bits: oer_portable_bounded::bits::U32<16>) -> Option<Self> {
+                match bits.get() {
                     0x0 => Some(Self::PoweredOff),
                     0xffff => Some(Self::PoweredOn),
                     _ => None,
@@ -162847,7 +163360,7 @@ pub mod pmu {
             /// The `XPD_RF_CIRCUIT` field as its declared value, if it is one.
             #[inline]
             pub const fn xpd_rf_circuit_variant(self) -> Option<XpdRfCircuit> {
-                XpdRfCircuit::from_bits((self.0 >> 16) & 0xffff)
+                XpdRfCircuit::from_bits(oer_portable_bounded::bits::U32::<16>::field::<16>(self.0))
             }
 
             /// The whole word as the hardware has it, for a diagnostic record
@@ -162871,13 +163384,13 @@ pub mod pmu {
             /// The `XPD_RF_CIRCUIT` field as its declared value, if it is one.
             #[inline]
             pub const fn xpd_rf_circuit_variant(&self) -> Option<XpdRfCircuit> {
-                XpdRfCircuit::from_bits((self.0 >> 16) & 0xffff)
+                XpdRfCircuit::from_bits(oer_portable_bounded::bits::U32::<16>::field::<16>(self.0))
             }
 
             /// Set `XPD_RF_CIRCUIT`.
             #[inline]
             pub fn set_xpd_rf_circuit(&mut self, value: XpdRfCircuit) -> &mut Self {
-                self.0 = (self.0 & 0x0000ffff) | (value.bits() << 16);
+                self.0 = (self.0 & 0x0000ffff) | (value.bits().get() << 16);
                 self
             }
         }
@@ -170907,22 +171420,25 @@ pub mod rtc_wdt {
         }
 
         impl WdtWkey {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<32> {
+                match self {
+                    WdtWkey::Unlock => oer_portable_bounded::bits::U32::constant::<0x50d83aa1>(),
+                    WdtWkey::Lock => oer_portable_bounded::bits::U32::constant::<0x0>(),
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits()
+                self.bits().get()
             }
 
             /// The declared value `bits`, if it is one.
             #[inline]
-            pub const fn from_bits(bits: u32) -> Option<Self> {
-                match bits {
+            pub const fn from_bits(bits: oer_portable_bounded::bits::U32<32>) -> Option<Self> {
+                match bits.get() {
                     0x50d83aa1 => Some(Self::Unlock),
                     0x0 => Some(Self::Lock),
                     _ => None,
@@ -170934,7 +171450,7 @@ pub mod rtc_wdt {
         impl From<WdtWkey> for u32 {
             #[inline]
             fn from(value: WdtWkey) -> Self {
-                value.bits()
+                value.bits().get()
             }
         }
 
@@ -170952,7 +171468,7 @@ pub mod rtc_wdt {
             /// The `WDT_WKEY` field as its declared value, if it is one.
             #[inline]
             pub const fn wdt_wkey_variant(self) -> Option<WdtWkey> {
-                WdtWkey::from_bits(self.0)
+                WdtWkey::from_bits(oer_portable_bounded::bits::U32::<32>::field::<0>(self.0))
             }
         }
 
@@ -170969,7 +171485,7 @@ pub mod rtc_wdt {
             /// The `WDT_WKEY` field as its declared value, if it is one.
             #[inline]
             pub const fn wdt_wkey_variant(&self) -> Option<WdtWkey> {
-                WdtWkey::from_bits(self.0)
+                WdtWkey::from_bits(oer_portable_bounded::bits::U32::<32>::field::<0>(self.0))
             }
 
             /// Set `WDT_WKEY`.
@@ -208784,22 +209300,33 @@ pub mod spi1_mem_c {
         }
 
         impl UsrCommandValue {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<16> {
+                match self {
+                    UsrCommandValue::QioRead => oer_portable_bounded::bits::U32::constant::<0xeb>(),
+                    UsrCommandValue::DioRead => oer_portable_bounded::bits::U32::constant::<0xbb>(),
+                    UsrCommandValue::QoutRead => {
+                        oer_portable_bounded::bits::U32::constant::<0x6b>()
+                    }
+                    UsrCommandValue::DoutRead => {
+                        oer_portable_bounded::bits::U32::constant::<0x3b>()
+                    }
+                    UsrCommandValue::FastRead => oer_portable_bounded::bits::U32::constant::<0xb>(),
+                    UsrCommandValue::SlowRead => oer_portable_bounded::bits::U32::constant::<0x3>(),
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits()
+                self.bits().get()
             }
 
             /// The declared value `bits`, if it is one.
             #[inline]
-            pub const fn from_bits(bits: u32) -> Option<Self> {
-                match bits {
+            pub const fn from_bits(bits: oer_portable_bounded::bits::U32<16>) -> Option<Self> {
+                match bits.get() {
                     0xeb => Some(Self::QioRead),
                     0xbb => Some(Self::DioRead),
                     0x6b => Some(Self::QoutRead),
@@ -208832,7 +209359,9 @@ pub mod spi1_mem_c {
             /// The `SPI_MEM_USR_COMMAND_VALUE` field as its declared value, if it is one.
             #[inline]
             pub const fn usr_command_value_variant(self) -> Option<UsrCommandValue> {
-                UsrCommandValue::from_bits(self.0 & 0xffff)
+                UsrCommandValue::from_bits(oer_portable_bounded::bits::U32::<16>::field::<0>(
+                    self.0,
+                ))
             }
 
             /// The length in bits of command phase. The register value shall be (bit_num-1)
@@ -208855,7 +209384,9 @@ pub mod spi1_mem_c {
             /// The `SPI_MEM_USR_COMMAND_VALUE` field as its declared value, if it is one.
             #[inline]
             pub const fn usr_command_value_variant(&self) -> Option<UsrCommandValue> {
-                UsrCommandValue::from_bits(self.0 & 0xffff)
+                UsrCommandValue::from_bits(oer_portable_bounded::bits::U32::<16>::field::<0>(
+                    self.0,
+                ))
             }
 
             /// The length in bits of command phase. The register value shall be (bit_num-1)
@@ -208867,7 +209398,7 @@ pub mod spi1_mem_c {
             /// Set `SPI_MEM_USR_COMMAND_VALUE`.
             #[inline]
             pub fn set_usr_command_value(&mut self, value: UsrCommandValue) -> &mut Self {
-                self.0 = (self.0 & 0xffff0000) | value.bits();
+                self.0 = (self.0 & 0xffff0000) | value.bits().get();
                 self
             }
 
@@ -238182,22 +238713,26 @@ pub mod spi_mem_s {
         }
 
         impl CacheSramUsrRdCmdValue {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<16> {
+                match self {
+                    CacheSramUsrRdCmdValue::SyncRead => {
+                        oer_portable_bounded::bits::U32::constant::<0x0>()
+                    }
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits()
+                self.bits().get()
             }
 
             /// The declared value `bits`, if it is one.
             #[inline]
-            pub const fn from_bits(bits: u32) -> Option<Self> {
-                match bits {
+            pub const fn from_bits(bits: oer_portable_bounded::bits::U32<16>) -> Option<Self> {
+                match bits.get() {
                     0x0 => Some(Self::SyncRead),
                     _ => None,
                 }
@@ -238227,7 +238762,9 @@ pub mod spi_mem_s {
             pub const fn cache_sram_usr_rd_cmd_value_variant(
                 self,
             ) -> Option<CacheSramUsrRdCmdValue> {
-                CacheSramUsrRdCmdValue::from_bits(self.0 & 0xffff)
+                CacheSramUsrRdCmdValue::from_bits(
+                    oer_portable_bounded::bits::U32::<16>::field::<0>(self.0),
+                )
             }
 
             /// For SPI0,When cache mode is enable it is the length in bits of command phase for sram. The register value shall be (bit_num-1). This field is only for internal debugging purposes. Do not use it in applications.
@@ -238252,7 +238789,9 @@ pub mod spi_mem_s {
             pub const fn cache_sram_usr_rd_cmd_value_variant(
                 &self,
             ) -> Option<CacheSramUsrRdCmdValue> {
-                CacheSramUsrRdCmdValue::from_bits(self.0 & 0xffff)
+                CacheSramUsrRdCmdValue::from_bits(
+                    oer_portable_bounded::bits::U32::<16>::field::<0>(self.0),
+                )
             }
 
             /// For SPI0,When cache mode is enable it is the length in bits of command phase for sram. The register value shall be (bit_num-1). This field is only for internal debugging purposes. Do not use it in applications.
@@ -238267,7 +238806,7 @@ pub mod spi_mem_s {
                 &mut self,
                 value: CacheSramUsrRdCmdValue,
             ) -> &mut Self {
-                self.0 = (self.0 & 0xffff0000) | value.bits();
+                self.0 = (self.0 & 0xffff0000) | value.bits().get();
                 self
             }
 
@@ -238313,22 +238852,26 @@ pub mod spi_mem_s {
         }
 
         impl CacheSramUsrWrCmdValue {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<16> {
+                match self {
+                    CacheSramUsrWrCmdValue::SyncWrite => {
+                        oer_portable_bounded::bits::U32::constant::<0x8080>()
+                    }
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits()
+                self.bits().get()
             }
 
             /// The declared value `bits`, if it is one.
             #[inline]
-            pub const fn from_bits(bits: u32) -> Option<Self> {
-                match bits {
+            pub const fn from_bits(bits: oer_portable_bounded::bits::U32<16>) -> Option<Self> {
+                match bits.get() {
                     0x8080 => Some(Self::SyncWrite),
                     _ => None,
                 }
@@ -238358,7 +238901,9 @@ pub mod spi_mem_s {
             pub const fn cache_sram_usr_wr_cmd_value_variant(
                 self,
             ) -> Option<CacheSramUsrWrCmdValue> {
-                CacheSramUsrWrCmdValue::from_bits(self.0 & 0xffff)
+                CacheSramUsrWrCmdValue::from_bits(
+                    oer_portable_bounded::bits::U32::<16>::field::<0>(self.0),
+                )
             }
 
             /// For SPI0,When cache mode is enable it is the in bits of command phase  for sram. The register value shall be (bit_num-1). This field is only for internal debugging purposes. Do not use it in applications.
@@ -238383,7 +238928,9 @@ pub mod spi_mem_s {
             pub const fn cache_sram_usr_wr_cmd_value_variant(
                 &self,
             ) -> Option<CacheSramUsrWrCmdValue> {
-                CacheSramUsrWrCmdValue::from_bits(self.0 & 0xffff)
+                CacheSramUsrWrCmdValue::from_bits(
+                    oer_portable_bounded::bits::U32::<16>::field::<0>(self.0),
+                )
             }
 
             /// For SPI0,When cache mode is enable it is the in bits of command phase  for sram. The register value shall be (bit_num-1). This field is only for internal debugging purposes. Do not use it in applications.
@@ -238398,7 +238945,7 @@ pub mod spi_mem_s {
                 &mut self,
                 value: CacheSramUsrWrCmdValue,
             ) -> &mut Self {
-                self.0 = (self.0 & 0xffff0000) | value.bits();
+                self.0 = (self.0 & 0xffff0000) | value.bits().get();
                 self
             }
 
@@ -247755,10 +248302,13 @@ pub mod systimer {
         }
 
         impl ComparatorWork {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<1> {
+                match self {
+                    ComparatorWork::Disabled => oer_portable_bounded::bits::U32::constant::<0x0>(),
+                    ComparatorWork::Enabled => oer_portable_bounded::bits::U32::constant::<0x1>(),
+                }
             }
 
             /// The value of the field in the low bits of `bits`; the field has
@@ -247785,10 +248335,17 @@ pub mod systimer {
         }
 
         impl ComparatorInterrupt {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<1> {
+                match self {
+                    ComparatorInterrupt::Disabled => {
+                        oer_portable_bounded::bits::U32::constant::<0x0>()
+                    }
+                    ComparatorInterrupt::Enabled => {
+                        oer_portable_bounded::bits::U32::constant::<0x1>()
+                    }
+                }
             }
 
             /// The value of the field in the low bits of `bits`; the field has
@@ -248051,7 +248608,7 @@ pub mod systimer {
                 &mut self,
                 value: super::dictionaries::ComparatorWork,
             ) -> &mut Self {
-                self.0 = (self.0 & 0xffbfffff) | (value.bits() << 22);
+                self.0 = (self.0 & 0xffbfffff) | (value.bits().get() << 22);
                 self
             }
 
@@ -248061,7 +248618,7 @@ pub mod systimer {
                 &mut self,
                 value: super::dictionaries::ComparatorWork,
             ) -> &mut Self {
-                self.0 = (self.0 & 0xff7fffff) | (value.bits() << 23);
+                self.0 = (self.0 & 0xff7fffff) | (value.bits().get() << 23);
                 self
             }
 
@@ -248071,7 +248628,7 @@ pub mod systimer {
                 &mut self,
                 value: super::dictionaries::ComparatorWork,
             ) -> &mut Self {
-                self.0 = (self.0 & 0xfeffffff) | (value.bits() << 24);
+                self.0 = (self.0 & 0xfeffffff) | (value.bits().get() << 24);
                 self
             }
 
@@ -248994,7 +249551,7 @@ pub mod systimer {
                 &mut self,
                 value: super::dictionaries::ComparatorInterrupt,
             ) -> &mut Self {
-                self.0 = (self.0 & 0xfffffffe) | value.bits();
+                self.0 = (self.0 & 0xfffffffe) | value.bits().get();
                 self
             }
 
@@ -249004,7 +249561,7 @@ pub mod systimer {
                 &mut self,
                 value: super::dictionaries::ComparatorInterrupt,
             ) -> &mut Self {
-                self.0 = (self.0 & 0xfffffffd) | (value.bits() << 1);
+                self.0 = (self.0 & 0xfffffffd) | (value.bits().get() << 1);
                 self
             }
 
@@ -249014,7 +249571,7 @@ pub mod systimer {
                 &mut self,
                 value: super::dictionaries::ComparatorInterrupt,
             ) -> &mut Self {
-                self.0 = (self.0 & 0xfffffffb) | (value.bits() << 2);
+                self.0 = (self.0 & 0xfffffffb) | (value.bits().get() << 2);
                 self
             }
         }
@@ -251741,16 +252298,19 @@ pub mod timg {
         }
 
         impl T0IntEna {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<1> {
+                match self {
+                    T0IntEna::Disabled => oer_portable_bounded::bits::U32::constant::<0x0>(),
+                    T0IntEna::Enabled => oer_portable_bounded::bits::U32::constant::<0x1>(),
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits()
+                self.bits().get()
             }
 
             /// The value of the field in the low bits of `bits`; the field has
@@ -251827,7 +252387,7 @@ pub mod timg {
             /// Set `T0_INT_ENA`.
             #[inline]
             pub fn set_t0_int_ena(&mut self, value: T0IntEna) -> &mut Self {
-                self.0 = (self.0 & 0xfffffffe) | value.bits();
+                self.0 = (self.0 & 0xfffffffe) | value.bits().get();
                 self
             }
 
@@ -255044,16 +255604,19 @@ pub mod tsens {
         }
 
         impl PowerUp {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<1> {
+                match self {
+                    PowerUp::Disabled => oer_portable_bounded::bits::U32::constant::<0x0>(),
+                    PowerUp::Enabled => oer_portable_bounded::bits::U32::constant::<0x1>(),
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits() << 22
+                self.bits().get() << 22
             }
 
             /// The value of the field in the low bits of `bits`; the field has
@@ -255275,7 +255838,7 @@ pub mod tsens {
             /// Set `POWER_UP`.
             #[inline]
             pub fn set_power_up(&mut self, value: PowerUp) -> &mut Self {
-                self.0 = (self.0 & 0xffbfffff) | (value.bits() << 22);
+                self.0 = (self.0 & 0xffbfffff) | (value.bits().get() << 22);
                 self
             }
 
@@ -265439,16 +266002,21 @@ pub mod wifi_bb {
         }
 
         impl ForcedGainEnable {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<1> {
+                match self {
+                    ForcedGainEnable::Disabled => {
+                        oer_portable_bounded::bits::U32::constant::<0x0>()
+                    }
+                    ForcedGainEnable::Enabled => oer_portable_bounded::bits::U32::constant::<0x1>(),
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits() << 23
+                self.bits().get() << 23
             }
 
             /// The value of the field in the low bits of `bits`; the field has
@@ -265575,7 +266143,7 @@ pub mod wifi_bb {
             /// Set `FORCED_GAIN_ENABLE`.
             #[inline]
             pub fn set_forced_gain_enable(&mut self, value: ForcedGainEnable) -> &mut Self {
-                self.0 = (self.0 & 0xff7fffff) | (value.bits() << 23);
+                self.0 = (self.0 & 0xff7fffff) | (value.bits().get() << 23);
                 self
             }
 
@@ -267113,16 +267681,19 @@ pub mod wifi_bb {
         }
 
         impl Bit11Opaque {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<1> {
+                match self {
+                    Bit11Opaque::Disabled => oer_portable_bounded::bits::U32::constant::<0x0>(),
+                    Bit11Opaque::Enabled => oer_portable_bounded::bits::U32::constant::<0x1>(),
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits() << 11
+                self.bits().get() << 11
             }
 
             /// The value of the field in the low bits of `bits`; the field has
@@ -267221,7 +267792,7 @@ pub mod wifi_bb {
             /// Set `BIT_11_OPAQUE`.
             #[inline]
             pub fn set_bit_11_opaque(&mut self, value: Bit11Opaque) -> &mut Self {
-                self.0 = (self.0 & 0xfffff7ff) | (value.bits() << 11);
+                self.0 = (self.0 & 0xfffff7ff) | (value.bits().get() << 11);
                 self
             }
 
@@ -268391,16 +268962,19 @@ pub mod wifi_bb {
         }
 
         impl TrackEnable {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<1> {
+                match self {
+                    TrackEnable::Disabled => oer_portable_bounded::bits::U32::constant::<0x0>(),
+                    TrackEnable::Enabled => oer_portable_bounded::bits::U32::constant::<0x1>(),
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits()
+                self.bits().get()
             }
 
             /// The value of the field in the low bits of `bits`; the field has
@@ -268477,7 +269051,7 @@ pub mod wifi_bb {
             /// Set `TRACK_ENABLE`.
             #[inline]
             pub fn set_track_enable(&mut self, value: TrackEnable) -> &mut Self {
-                self.0 = (self.0 & 0xfffffffe) | value.bits();
+                self.0 = (self.0 & 0xfffffffe) | value.bits().get();
                 self
             }
 
@@ -268890,16 +269464,19 @@ pub mod wifi_bb {
         }
 
         impl Enable {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<1> {
+                match self {
+                    Enable::Disabled => oer_portable_bounded::bits::U32::constant::<0x0>(),
+                    Enable::Enabled => oer_portable_bounded::bits::U32::constant::<0x1>(),
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits() << 22
+                self.bits().get() << 22
             }
 
             /// The value of the field in the low bits of `bits`; the field has
@@ -268976,7 +269553,7 @@ pub mod wifi_bb {
             /// Set `ENABLE`.
             #[inline]
             pub fn set_enable(&mut self, value: Enable) -> &mut Self {
-                self.0 = (self.0 & 0xffbfffff) | (value.bits() << 22);
+                self.0 = (self.0 & 0xffbfffff) | (value.bits().get() << 22);
                 self
             }
 
@@ -269110,16 +269687,19 @@ pub mod wifi_bb {
         }
 
         impl ForceEnable {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<1> {
+                match self {
+                    ForceEnable::Disabled => oer_portable_bounded::bits::U32::constant::<0x0>(),
+                    ForceEnable::Enabled => oer_portable_bounded::bits::U32::constant::<0x1>(),
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits()
+                self.bits().get()
             }
 
             /// The value of the field in the low bits of `bits`; the field has
@@ -269157,16 +269737,19 @@ pub mod wifi_bb {
         }
 
         impl ForceModeLow {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<1> {
+                match self {
+                    ForceModeLow::Low => oer_portable_bounded::bits::U32::constant::<0x0>(),
+                    ForceModeLow::High => oer_portable_bounded::bits::U32::constant::<0x1>(),
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits() << 13
+                self.bits().get() << 13
             }
 
             /// The value of the field in the low bits of `bits`; the field has
@@ -269197,16 +269780,19 @@ pub mod wifi_bb {
         }
 
         impl ForceModeHigh {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<1> {
+                match self {
+                    ForceModeHigh::Low => oer_portable_bounded::bits::U32::constant::<0x0>(),
+                    ForceModeHigh::High => oer_portable_bounded::bits::U32::constant::<0x1>(),
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits() << 14
+                self.bits().get() << 14
             }
 
             /// The value of the field in the low bits of `bits`; the field has
@@ -269300,7 +269886,7 @@ pub mod wifi_bb {
             /// Set `FORCE_ENABLE`.
             #[inline]
             pub fn set_force_enable(&mut self, value: ForceEnable) -> &mut Self {
-                self.0 = (self.0 & 0xfffffffe) | value.bits();
+                self.0 = (self.0 & 0xfffffffe) | value.bits().get();
                 self
             }
 
@@ -269317,14 +269903,14 @@ pub mod wifi_bb {
             /// Set `FORCE_MODE_LOW`.
             #[inline]
             pub fn set_force_mode_low(&mut self, value: ForceModeLow) -> &mut Self {
-                self.0 = (self.0 & 0xffffdfff) | (value.bits() << 13);
+                self.0 = (self.0 & 0xffffdfff) | (value.bits().get() << 13);
                 self
             }
 
             /// Set `FORCE_MODE_HIGH`.
             #[inline]
             pub fn set_force_mode_high(&mut self, value: ForceModeHigh) -> &mut Self {
-                self.0 = (self.0 & 0xffffbfff) | (value.bits() << 14);
+                self.0 = (self.0 & 0xffffbfff) | (value.bits().get() << 14);
                 self
             }
 
@@ -269366,22 +269952,25 @@ pub mod wifi_bb {
         }
 
         impl Gate {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<2> {
+                match self {
+                    Gate::Enabled => oer_portable_bounded::bits::U32::constant::<0x0>(),
+                    Gate::Disabled => oer_portable_bounded::bits::U32::constant::<0x3>(),
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits() << 25
+                self.bits().get() << 25
             }
 
             /// The declared value `bits`, if it is one.
             #[inline]
-            pub const fn from_bits(bits: u32) -> Option<Self> {
-                match bits {
+            pub const fn from_bits(bits: oer_portable_bounded::bits::U32<2>) -> Option<Self> {
+                match bits.get() {
                     0x0 => Some(Self::Enabled),
                     0x3 => Some(Self::Disabled),
                     _ => None,
@@ -269403,7 +269992,7 @@ pub mod wifi_bb {
             /// The `GATE` field as its declared value, if it is one.
             #[inline]
             pub const fn gate_variant(self) -> Option<Gate> {
-                Gate::from_bits((self.0 >> 25) & 0x3)
+                Gate::from_bits(oer_portable_bounded::bits::U32::<2>::field::<25>(self.0))
             }
         }
 
@@ -269420,13 +270009,13 @@ pub mod wifi_bb {
             /// The `GATE` field as its declared value, if it is one.
             #[inline]
             pub const fn gate_variant(&self) -> Option<Gate> {
-                Gate::from_bits((self.0 >> 25) & 0x3)
+                Gate::from_bits(oer_portable_bounded::bits::U32::<2>::field::<25>(self.0))
             }
 
             /// Set `GATE`.
             #[inline]
             pub fn set_gate(&mut self, value: Gate) -> &mut Self {
-                self.0 = (self.0 & 0xf9ffffff) | (value.bits() << 25);
+                self.0 = (self.0 & 0xf9ffffff) | (value.bits().get() << 25);
                 self
             }
         }
@@ -271253,16 +271842,23 @@ pub mod wifi_bb {
         }
 
         impl WatchdogTimeoutClearRequest {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<1> {
+                match self {
+                    WatchdogTimeoutClearRequest::Idle => {
+                        oer_portable_bounded::bits::U32::constant::<0x0>()
+                    }
+                    WatchdogTimeoutClearRequest::Requested => {
+                        oer_portable_bounded::bits::U32::constant::<0x1>()
+                    }
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits() << 29
+                self.bits().get() << 29
             }
 
             /// The value of the field in the low bits of `bits`; the field has
@@ -271293,16 +271889,23 @@ pub mod wifi_bb {
         }
 
         impl WatchdogInterruptEnable {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<1> {
+                match self {
+                    WatchdogInterruptEnable::Disabled => {
+                        oer_portable_bounded::bits::U32::constant::<0x0>()
+                    }
+                    WatchdogInterruptEnable::Enabled => {
+                        oer_portable_bounded::bits::U32::constant::<0x1>()
+                    }
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits() << 30
+                self.bits().get() << 30
             }
 
             /// The value of the field in the low bits of `bits`; the field has
@@ -271333,16 +271936,23 @@ pub mod wifi_bb {
         }
 
         impl WatchdogResetEnable {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<1> {
+                match self {
+                    WatchdogResetEnable::Disabled => {
+                        oer_portable_bounded::bits::U32::constant::<0x0>()
+                    }
+                    WatchdogResetEnable::Enabled => {
+                        oer_portable_bounded::bits::U32::constant::<0x1>()
+                    }
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits() << 31
+                self.bits().get() << 31
             }
 
             /// The value of the field in the low bits of `bits`; the field has
@@ -271427,7 +272037,7 @@ pub mod wifi_bb {
                 &mut self,
                 value: WatchdogTimeoutClearRequest,
             ) -> &mut Self {
-                self.0 = (self.0 & 0xdfffffff) | (value.bits() << 29);
+                self.0 = (self.0 & 0xdfffffff) | (value.bits().get() << 29);
                 self
             }
 
@@ -271437,14 +272047,14 @@ pub mod wifi_bb {
                 &mut self,
                 value: WatchdogInterruptEnable,
             ) -> &mut Self {
-                self.0 = (self.0 & 0xbfffffff) | (value.bits() << 30);
+                self.0 = (self.0 & 0xbfffffff) | (value.bits().get() << 30);
                 self
             }
 
             /// Set `WATCHDOG_RESET_ENABLE`.
             #[inline]
             pub fn set_watchdog_reset_enable(&mut self, value: WatchdogResetEnable) -> &mut Self {
-                self.0 = (self.0 & 0x7fffffff) | (value.bits() << 31);
+                self.0 = (self.0 & 0x7fffffff) | (value.bits().get() << 31);
                 self
             }
 
@@ -271773,22 +272383,25 @@ pub mod wifi_bb {
         }
 
         impl State {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<32> {
+                match self {
+                    State::Closed => oer_portable_bounded::bits::U32::constant::<0x0>(),
+                    State::Open => oer_portable_bounded::bits::U32::constant::<0xffffffff>(),
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits()
+                self.bits().get()
             }
 
             /// The declared value `bits`, if it is one.
             #[inline]
-            pub const fn from_bits(bits: u32) -> Option<Self> {
-                match bits {
+            pub const fn from_bits(bits: oer_portable_bounded::bits::U32<32>) -> Option<Self> {
+                match bits.get() {
                     0x0 => Some(Self::Closed),
                     0xffffffff => Some(Self::Open),
                     _ => None,
@@ -271803,7 +272416,7 @@ pub mod wifi_bb {
             /// Set `STATE`.
             #[inline]
             pub fn set_state(&mut self, value: State) -> &mut Self {
-                self.0 = value.bits();
+                self.0 = value.bits().get();
                 self
             }
         }
@@ -272362,16 +272975,19 @@ pub mod wifi_bb {
         }
 
         impl Enable {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<1> {
+                match self {
+                    Enable::Disabled => oer_portable_bounded::bits::U32::constant::<0x0>(),
+                    Enable::Enabled => oer_portable_bounded::bits::U32::constant::<0x1>(),
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits()
+                self.bits().get()
             }
 
             /// The value of the field in the low bits of `bits`; the field has
@@ -272410,7 +273026,7 @@ pub mod wifi_bb {
             /// Set `ENABLE`.
             #[inline]
             pub fn set_enable(&mut self, value: Enable) -> &mut Self {
-                self.0 = (self.0 & 0xfffffffe) | value.bits();
+                self.0 = (self.0 & 0xfffffffe) | value.bits().get();
                 self
             }
         }
@@ -274338,10 +274954,13 @@ pub mod wifi_bb_brx {
         }
 
         impl LowRate {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<1> {
+                match self {
+                    LowRate::Disabled => oer_portable_bounded::bits::U32::constant::<0x0>(),
+                    LowRate::Enabled => oer_portable_bounded::bits::U32::constant::<0x1>(),
+                }
             }
 
             /// The value of the field in the low bits of `bits`; the field has
@@ -274784,7 +275403,7 @@ pub mod wifi_bb_brx {
                 &mut self,
                 value: super::dictionaries::LowRate,
             ) -> &mut Self {
-                self.0 = (self.0 & 0xfffffbff) | (value.bits() << 10);
+                self.0 = (self.0 & 0xfffffbff) | (value.bits().get() << 10);
                 self
             }
 
@@ -274794,7 +275413,7 @@ pub mod wifi_bb_brx {
                 &mut self,
                 value: super::dictionaries::LowRate,
             ) -> &mut Self {
-                self.0 = (self.0 & 0xfffff7ff) | (value.bits() << 11);
+                self.0 = (self.0 & 0xfffff7ff) | (value.bits().get() << 11);
                 self
             }
 
@@ -274990,7 +275609,7 @@ pub mod wifi_bb_brx {
                 &mut self,
                 value: super::dictionaries::LowRate,
             ) -> &mut Self {
-                self.0 = (self.0 & 0xfffff7ff) | (value.bits() << 11);
+                self.0 = (self.0 & 0xfffff7ff) | (value.bits().get() << 11);
                 self
             }
 
@@ -275499,16 +276118,21 @@ pub mod wifi_mac {
         }
 
         impl ErsuAckRate {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<8> {
+                match self {
+                    ErsuAckRate::Ordinary => oer_portable_bounded::bits::U32::constant::<0x80>(),
+                    ErsuAckRate::ExtendedRange => {
+                        oer_portable_bounded::bits::U32::constant::<0xa0>()
+                    }
+                }
             }
 
             /// The declared value `bits`, if it is one.
             #[inline]
-            pub const fn from_bits(bits: u32) -> Option<Self> {
-                match bits {
+            pub const fn from_bits(bits: oer_portable_bounded::bits::U32<8>) -> Option<Self> {
+                match bits.get() {
                     0x80 => Some(Self::Ordinary),
                     0xa0 => Some(Self::ExtendedRange),
                     _ => None,
@@ -275519,7 +276143,7 @@ pub mod wifi_mac {
         impl From<ErsuAckRate> for u8 {
             #[inline]
             fn from(value: ErsuAckRate) -> Self {
-                (value.bits() & 0xff) as u8
+                (value.bits().get() & 0xff) as u8
             }
         }
 
@@ -275540,10 +276164,15 @@ pub mod wifi_mac {
         }
 
         impl Interface {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<2> {
+                match self {
+                    Interface::Station => oer_portable_bounded::bits::U32::constant::<0x0>(),
+                    Interface::AccessPoint => oer_portable_bounded::bits::U32::constant::<0x1>(),
+                    Interface::Context2 => oer_portable_bounded::bits::U32::constant::<0x2>(),
+                    Interface::Context3 => oer_portable_bounded::bits::U32::constant::<0x3>(),
+                }
             }
 
             /// The value of the field in the low bits of `bits`; the field has
@@ -275572,10 +276201,13 @@ pub mod wifi_mac {
         }
 
         impl TriggerBasedTid {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<1> {
+                match self {
+                    TriggerBasedTid::Disabled => oer_portable_bounded::bits::U32::constant::<0x0>(),
+                    TriggerBasedTid::Enabled => oer_portable_bounded::bits::U32::constant::<0x1>(),
+                }
             }
 
             /// The value of the field in the low bits of `bits`; the field has
@@ -275602,10 +276234,13 @@ pub mod wifi_mac {
         }
 
         impl SppAmsdu {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<1> {
+                match self {
+                    SppAmsdu::Unauthenticated => oer_portable_bounded::bits::U32::constant::<0x0>(),
+                    SppAmsdu::Authenticated => oer_portable_bounded::bits::U32::constant::<0x1>(),
+                }
             }
 
             /// The value of the field in the low bits of `bits`; the field has
@@ -275632,10 +276267,13 @@ pub mod wifi_mac {
         }
 
         impl BfReportDcm {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<1> {
+                match self {
+                    BfReportDcm::Disabled => oer_portable_bounded::bits::U32::constant::<0x0>(),
+                    BfReportDcm::Enabled => oer_portable_bounded::bits::U32::constant::<0x1>(),
+                }
             }
 
             /// The value of the field in the low bits of `bits`; the field has
@@ -275662,10 +276300,13 @@ pub mod wifi_mac {
         }
 
         impl BfReportErsu {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<1> {
+                match self {
+                    BfReportErsu::Disabled => oer_portable_bounded::bits::U32::constant::<0x0>(),
+                    BfReportErsu::Enabled => oer_portable_bounded::bits::U32::constant::<0x1>(),
+                }
             }
 
             /// The value of the field in the low bits of `bits`; the field has
@@ -275793,16 +276434,23 @@ pub mod wifi_mac {
         }
 
         impl AddressCheckEnable {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<1> {
+                match self {
+                    AddressCheckEnable::Disabled => {
+                        oer_portable_bounded::bits::U32::constant::<0x0>()
+                    }
+                    AddressCheckEnable::Enabled => {
+                        oer_portable_bounded::bits::U32::constant::<0x1>()
+                    }
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits() << 31
+                self.bits().get() << 31
             }
 
             /// The value of the field in the low bits of `bits`; the field has
@@ -275923,7 +276571,7 @@ pub mod wifi_mac {
             /// Set `ADDRESS_CHECK_ENABLE`.
             #[inline]
             pub fn set_address_check_enable(&mut self, value: AddressCheckEnable) -> &mut Self {
-                self.0 = (self.0 & 0x7fffffff) | (value.bits() << 31);
+                self.0 = (self.0 & 0x7fffffff) | (value.bits().get() << 31);
                 self
             }
         }
@@ -275998,16 +276646,19 @@ pub mod wifi_mac {
         }
 
         impl BssColorEnable {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<1> {
+                match self {
+                    BssColorEnable::Disabled => oer_portable_bounded::bits::U32::constant::<0x0>(),
+                    BssColorEnable::Enabled => oer_portable_bounded::bits::U32::constant::<0x1>(),
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits() << 27
+                self.bits().get() << 27
             }
 
             /// The value of the field in the low bits of `bits`; the field has
@@ -276036,16 +276687,23 @@ pub mod wifi_mac {
         }
 
         impl PartialBssColorEnable {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<1> {
+                match self {
+                    PartialBssColorEnable::Disabled => {
+                        oer_portable_bounded::bits::U32::constant::<0x0>()
+                    }
+                    PartialBssColorEnable::Enabled => {
+                        oer_portable_bounded::bits::U32::constant::<0x1>()
+                    }
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits() << 28
+                self.bits().get() << 28
             }
 
             /// The value of the field in the low bits of `bits`; the field has
@@ -276073,22 +276731,24 @@ pub mod wifi_mac {
         }
 
         impl BssidSelect {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<2> {
+                match self {
+                    BssidSelect::Interface0 => oer_portable_bounded::bits::U32::constant::<0x0>(),
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits() << 29
+                self.bits().get() << 29
             }
 
             /// The declared value `bits`, if it is one.
             #[inline]
-            pub const fn from_bits(bits: u32) -> Option<Self> {
-                match bits {
+            pub const fn from_bits(bits: oer_portable_bounded::bits::U32<2>) -> Option<Self> {
+                match bits.get() {
                     0x0 => Some(Self::Interface0),
                     _ => None,
                 }
@@ -276188,7 +276848,7 @@ pub mod wifi_mac {
             /// The `BSSID_SELECT` field as its declared value, if it is one.
             #[inline]
             pub const fn bssid_select_variant(self) -> Option<BssidSelect> {
-                BssidSelect::from_bits((self.0 >> 29) & 0x3)
+                BssidSelect::from_bits(oer_portable_bounded::bits::U32::<2>::field::<29>(self.0))
             }
 
             /// Complete hal_he_bssid_init sets bit 31 for interface zero before clearing BSSID_SELECT; hal_he_bssid_deinit clears it, and dbg_read_rx_misc names it HE_BSSID_EN.
@@ -276271,7 +276931,7 @@ pub mod wifi_mac {
             /// The `BSSID_SELECT` field as its declared value, if it is one.
             #[inline]
             pub const fn bssid_select_variant(&self) -> Option<BssidSelect> {
-                BssidSelect::from_bits((self.0 >> 29) & 0x3)
+                BssidSelect::from_bits(oer_portable_bounded::bits::U32::<2>::field::<29>(self.0))
             }
 
             /// Complete hal_he_bssid_init sets bit 31 for interface zero before clearing BSSID_SELECT; hal_he_bssid_deinit clears it, and dbg_read_rx_misc names it HE_BSSID_EN.
@@ -276340,7 +277000,7 @@ pub mod wifi_mac {
             /// Set `BSS_COLOR_ENABLE`.
             #[inline]
             pub fn set_bss_color_enable(&mut self, value: BssColorEnable) -> &mut Self {
-                self.0 = (self.0 & 0xf7ffffff) | (value.bits() << 27);
+                self.0 = (self.0 & 0xf7ffffff) | (value.bits().get() << 27);
                 self
             }
 
@@ -276350,7 +277010,7 @@ pub mod wifi_mac {
                 &mut self,
                 value: PartialBssColorEnable,
             ) -> &mut Self {
-                self.0 = (self.0 & 0xefffffff) | (value.bits() << 28);
+                self.0 = (self.0 & 0xefffffff) | (value.bits().get() << 28);
                 self
             }
 
@@ -277134,16 +277794,19 @@ pub mod wifi_mac {
         }
 
         impl RxPolicyEnable {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<1> {
+                match self {
+                    RxPolicyEnable::Disabled => oer_portable_bounded::bits::U32::constant::<0x0>(),
+                    RxPolicyEnable::Enabled => oer_portable_bounded::bits::U32::constant::<0x1>(),
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits() << 16
+                self.bits().get() << 16
             }
 
             /// The value of the field in the low bits of `bits`; the field has
@@ -277220,7 +277883,7 @@ pub mod wifi_mac {
             /// Set `RX_POLICY_ENABLE`.
             #[inline]
             pub fn set_rx_policy_enable(&mut self, value: RxPolicyEnable) -> &mut Self {
-                self.0 = (self.0 & 0xfffeffff) | (value.bits() << 16);
+                self.0 = (self.0 & 0xfffeffff) | (value.bits().get() << 16);
                 self
             }
 
@@ -277349,16 +278012,19 @@ pub mod wifi_mac {
         }
 
         impl WalkerEnable {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<1> {
+                match self {
+                    WalkerEnable::Disabled => oer_portable_bounded::bits::U32::constant::<0x0>(),
+                    WalkerEnable::Enabled => oer_portable_bounded::bits::U32::constant::<0x1>(),
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits() << 31
+                self.bits().get() << 31
             }
 
             /// The value of the field in the low bits of `bits`; the field has
@@ -277542,7 +278208,7 @@ pub mod wifi_mac {
             /// Set `WALKER_ENABLE`.
             #[inline]
             pub fn set_walker_enable(&mut self, value: WalkerEnable) -> &mut Self {
-                self.0 = (self.0 & 0x7fffffff) | (value.bits() << 31);
+                self.0 = (self.0 & 0x7fffffff) | (value.bits().get() << 31);
                 self
             }
 
@@ -277846,22 +278512,26 @@ pub mod wifi_mac {
         }
 
         impl Bits0_7Opaque {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<8> {
+                match self {
+                    Bits0_7Opaque::Initialized => {
+                        oer_portable_bounded::bits::U32::constant::<0x1>()
+                    }
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits()
+                self.bits().get()
             }
 
             /// The declared value `bits`, if it is one.
             #[inline]
-            pub const fn from_bits(bits: u32) -> Option<Self> {
-                match bits {
+            pub const fn from_bits(bits: oer_portable_bounded::bits::U32<8>) -> Option<Self> {
+                match bits.get() {
                     0x1 => Some(Self::Initialized),
                     _ => None,
                 }
@@ -277882,22 +278552,26 @@ pub mod wifi_mac {
         }
 
         impl Bits8_15Opaque {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<8> {
+                match self {
+                    Bits8_15Opaque::Initialized => {
+                        oer_portable_bounded::bits::U32::constant::<0x1>()
+                    }
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits() << 8
+                self.bits().get() << 8
             }
 
             /// The declared value `bits`, if it is one.
             #[inline]
-            pub const fn from_bits(bits: u32) -> Option<Self> {
-                match bits {
+            pub const fn from_bits(bits: oer_portable_bounded::bits::U32<8>) -> Option<Self> {
+                match bits.get() {
                     0x1 => Some(Self::Initialized),
                     _ => None,
                 }
@@ -277925,22 +278599,24 @@ pub mod wifi_mac {
         }
 
         impl CsiAppendEnable {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<1> {
+                match self {
+                    CsiAppendEnable::Enabled => oer_portable_bounded::bits::U32::constant::<0x1>(),
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits() << 23
+                self.bits().get() << 23
             }
 
             /// The declared value `bits`, if it is one.
             #[inline]
-            pub const fn from_bits(bits: u32) -> Option<Self> {
-                match bits {
+            pub const fn from_bits(bits: oer_portable_bounded::bits::U32<1>) -> Option<Self> {
+                match bits.get() {
                     0x1 => Some(Self::Enabled),
                     _ => None,
                 }
@@ -277951,7 +278627,7 @@ pub mod wifi_mac {
         impl From<CsiAppendEnable> for bool {
             #[inline]
             fn from(value: CsiAppendEnable) -> Self {
-                value.bits() != 0
+                value.bits().get() != 0
             }
         }
 
@@ -277976,7 +278652,7 @@ pub mod wifi_mac {
             /// The `BITS_0_7_OPAQUE` field as its declared value, if it is one.
             #[inline]
             pub const fn bits_0_7_opaque_variant(self) -> Option<Bits0_7Opaque> {
-                Bits0_7Opaque::from_bits(self.0 & 0xff)
+                Bits0_7Opaque::from_bits(oer_portable_bounded::bits::U32::<8>::field::<0>(self.0))
             }
 
             /// Complete hal_init replaces bits 15:8 with one through a separate RMW.
@@ -277988,7 +278664,7 @@ pub mod wifi_mac {
             /// The `BITS_8_15_OPAQUE` field as its declared value, if it is one.
             #[inline]
             pub const fn bits_8_15_opaque_variant(self) -> Option<Bits8_15Opaque> {
-                Bits8_15Opaque::from_bits((self.0 >> 8) & 0xff)
+                Bits8_15Opaque::from_bits(oer_portable_bounded::bits::U32::<8>::field::<8>(self.0))
             }
 
             /// Final set edge of mac_last_rxbuf_init; its narrower interaction with CSI is unknown.
@@ -278006,7 +278682,9 @@ pub mod wifi_mac {
             /// The `CSI_APPEND_ENABLE` field as its declared value, if it is one.
             #[inline]
             pub const fn csi_append_enable_variant(self) -> Option<CsiAppendEnable> {
-                CsiAppendEnable::from_bits((self.0 >> 23) & 0x1)
+                CsiAppendEnable::from_bits(oer_portable_bounded::bits::U32::<1>::field::<23>(
+                    self.0,
+                ))
             }
 
             /// Observed source use; the individual hardware meaning is unknown.
@@ -278029,7 +278707,7 @@ pub mod wifi_mac {
             /// The `BITS_0_7_OPAQUE` field as its declared value, if it is one.
             #[inline]
             pub const fn bits_0_7_opaque_variant(&self) -> Option<Bits0_7Opaque> {
-                Bits0_7Opaque::from_bits(self.0 & 0xff)
+                Bits0_7Opaque::from_bits(oer_portable_bounded::bits::U32::<8>::field::<0>(self.0))
             }
 
             /// Complete hal_init replaces bits 15:8 with one through a separate RMW.
@@ -278041,7 +278719,7 @@ pub mod wifi_mac {
             /// The `BITS_8_15_OPAQUE` field as its declared value, if it is one.
             #[inline]
             pub const fn bits_8_15_opaque_variant(&self) -> Option<Bits8_15Opaque> {
-                Bits8_15Opaque::from_bits((self.0 >> 8) & 0xff)
+                Bits8_15Opaque::from_bits(oer_portable_bounded::bits::U32::<8>::field::<8>(self.0))
             }
 
             /// Final set edge of mac_last_rxbuf_init; its narrower interaction with CSI is unknown.
@@ -278059,7 +278737,9 @@ pub mod wifi_mac {
             /// The `CSI_APPEND_ENABLE` field as its declared value, if it is one.
             #[inline]
             pub const fn csi_append_enable_variant(&self) -> Option<CsiAppendEnable> {
-                CsiAppendEnable::from_bits((self.0 >> 23) & 0x1)
+                CsiAppendEnable::from_bits(oer_portable_bounded::bits::U32::<1>::field::<23>(
+                    self.0,
+                ))
             }
 
             /// Observed source use; the individual hardware meaning is unknown.
@@ -278071,14 +278751,14 @@ pub mod wifi_mac {
             /// Set `BITS_0_7_OPAQUE`.
             #[inline]
             pub fn set_bits_0_7_opaque(&mut self, value: Bits0_7Opaque) -> &mut Self {
-                self.0 = (self.0 & 0xffffff00) | value.bits();
+                self.0 = (self.0 & 0xffffff00) | value.bits().get();
                 self
             }
 
             /// Set `BITS_8_15_OPAQUE`.
             #[inline]
             pub fn set_bits_8_15_opaque(&mut self, value: Bits8_15Opaque) -> &mut Self {
-                self.0 = (self.0 & 0xffff00ff) | (value.bits() << 8);
+                self.0 = (self.0 & 0xffff00ff) | (value.bits().get() << 8);
                 self
             }
 
@@ -278497,22 +279177,32 @@ pub mod wifi_mac {
         }
 
         impl InterfaceSelection {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<4> {
+                match self {
+                    InterfaceSelection::Station => {
+                        oer_portable_bounded::bits::U32::constant::<0x1>()
+                    }
+                    InterfaceSelection::SoftAp => {
+                        oer_portable_bounded::bits::U32::constant::<0x2>()
+                    }
+                    InterfaceSelection::StationAndSoftAp => {
+                        oer_portable_bounded::bits::U32::constant::<0x3>()
+                    }
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits() << 12
+                self.bits().get() << 12
             }
 
             /// The declared value `bits`, if it is one.
             #[inline]
-            pub const fn from_bits(bits: u32) -> Option<Self> {
-                match bits {
+            pub const fn from_bits(bits: oer_portable_bounded::bits::U32<4>) -> Option<Self> {
+                match bits.get() {
                     0x1 => Some(Self::Station),
                     0x2 => Some(Self::SoftAp),
                     0x3 => Some(Self::StationAndSoftAp),
@@ -278535,7 +279225,9 @@ pub mod wifi_mac {
             /// The `INTERFACE_SELECTION` field as its declared value, if it is one.
             #[inline]
             pub const fn interface_selection_variant(self) -> Option<InterfaceSelection> {
-                InterfaceSelection::from_bits((self.0 >> 12) & 0xf)
+                InterfaceSelection::from_bits(oer_portable_bounded::bits::U32::<4>::field::<12>(
+                    self.0,
+                ))
             }
         }
 
@@ -278552,13 +279244,15 @@ pub mod wifi_mac {
             /// The `INTERFACE_SELECTION` field as its declared value, if it is one.
             #[inline]
             pub const fn interface_selection_variant(&self) -> Option<InterfaceSelection> {
-                InterfaceSelection::from_bits((self.0 >> 12) & 0xf)
+                InterfaceSelection::from_bits(oer_portable_bounded::bits::U32::<4>::field::<12>(
+                    self.0,
+                ))
             }
 
             /// Set `INTERFACE_SELECTION`.
             #[inline]
             pub fn set_interface_selection(&mut self, value: InterfaceSelection) -> &mut Self {
-                self.0 = (self.0 & 0xffff0fff) | (value.bits() << 12);
+                self.0 = (self.0 & 0xffff0fff) | (value.bits().get() << 12);
                 self
             }
         }
@@ -281232,7 +281926,7 @@ pub mod wifi_mac {
             /// Set `INTERFACE`.
             #[inline]
             pub fn set_interface(&mut self, value: super::dictionaries::Interface) -> &mut Self {
-                self.0 = (self.0 & 0xfffcffff) | (value.bits() << 16);
+                self.0 = (self.0 & 0xfffcffff) | (value.bits().get() << 16);
                 self
             }
 
@@ -281623,16 +282317,23 @@ pub mod wifi_mac {
         }
 
         impl ExtraSoftapReadbackLatch {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<1> {
+                match self {
+                    ExtraSoftapReadbackLatch::Released => {
+                        oer_portable_bounded::bits::U32::constant::<0x0>()
+                    }
+                    ExtraSoftapReadbackLatch::Latched => {
+                        oer_portable_bounded::bits::U32::constant::<0x1>()
+                    }
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits() << 9
+                self.bits().get() << 9
             }
 
             /// The value of the field in the low bits of `bits`; the field has
@@ -281731,7 +282432,7 @@ pub mod wifi_mac {
                 &mut self,
                 value: ExtraSoftapReadbackLatch,
             ) -> &mut Self {
-                self.0 = (self.0 & 0xfffffdff) | (value.bits() << 9);
+                self.0 = (self.0 & 0xfffffdff) | (value.bits().get() << 9);
                 self
             }
 
@@ -284159,7 +284860,9 @@ pub mod wifi_mac {
             /// The `RATE_0` field as its declared value, if it is one.
             #[inline]
             pub const fn rate_0_variant(self) -> Option<super::dictionaries::ErsuAckRate> {
-                super::dictionaries::ErsuAckRate::from_bits(self.0 & 0xff)
+                super::dictionaries::ErsuAckRate::from_bits(
+                    oer_portable_bounded::bits::U32::<8>::field::<0>(self.0),
+                )
             }
 
             /// Second byte written by libpp[hal_mac_ctl.o]::hal_he_set_ersu_ack_rate.
@@ -284171,7 +284874,9 @@ pub mod wifi_mac {
             /// The `RATE_1` field as its declared value, if it is one.
             #[inline]
             pub const fn rate_1_variant(self) -> Option<super::dictionaries::ErsuAckRate> {
-                super::dictionaries::ErsuAckRate::from_bits((self.0 >> 8) & 0xff)
+                super::dictionaries::ErsuAckRate::from_bits(
+                    oer_portable_bounded::bits::U32::<8>::field::<8>(self.0),
+                )
             }
 
             /// Third byte written by libpp[hal_mac_ctl.o]::hal_he_set_ersu_ack_rate.
@@ -284183,7 +284888,9 @@ pub mod wifi_mac {
             /// The `RATE_2` field as its declared value, if it is one.
             #[inline]
             pub const fn rate_2_variant(self) -> Option<super::dictionaries::ErsuAckRate> {
-                super::dictionaries::ErsuAckRate::from_bits((self.0 >> 16) & 0xff)
+                super::dictionaries::ErsuAckRate::from_bits(
+                    oer_portable_bounded::bits::U32::<8>::field::<16>(self.0),
+                )
             }
 
             /// Fourth byte written by libpp[hal_mac_ctl.o]::hal_he_set_ersu_ack_rate.
@@ -284195,7 +284902,9 @@ pub mod wifi_mac {
             /// The `RATE_3` field as its declared value, if it is one.
             #[inline]
             pub const fn rate_3_variant(self) -> Option<super::dictionaries::ErsuAckRate> {
-                super::dictionaries::ErsuAckRate::from_bits((self.0 >> 24) & 0xff)
+                super::dictionaries::ErsuAckRate::from_bits(
+                    oer_portable_bounded::bits::U32::<8>::field::<24>(self.0),
+                )
             }
         }
 
@@ -284212,7 +284921,9 @@ pub mod wifi_mac {
             /// The `RATE_0` field as its declared value, if it is one.
             #[inline]
             pub const fn rate_0_variant(&self) -> Option<super::dictionaries::ErsuAckRate> {
-                super::dictionaries::ErsuAckRate::from_bits(self.0 & 0xff)
+                super::dictionaries::ErsuAckRate::from_bits(
+                    oer_portable_bounded::bits::U32::<8>::field::<0>(self.0),
+                )
             }
 
             /// Second byte written by libpp[hal_mac_ctl.o]::hal_he_set_ersu_ack_rate.
@@ -284224,7 +284935,9 @@ pub mod wifi_mac {
             /// The `RATE_1` field as its declared value, if it is one.
             #[inline]
             pub const fn rate_1_variant(&self) -> Option<super::dictionaries::ErsuAckRate> {
-                super::dictionaries::ErsuAckRate::from_bits((self.0 >> 8) & 0xff)
+                super::dictionaries::ErsuAckRate::from_bits(
+                    oer_portable_bounded::bits::U32::<8>::field::<8>(self.0),
+                )
             }
 
             /// Third byte written by libpp[hal_mac_ctl.o]::hal_he_set_ersu_ack_rate.
@@ -284236,7 +284949,9 @@ pub mod wifi_mac {
             /// The `RATE_2` field as its declared value, if it is one.
             #[inline]
             pub const fn rate_2_variant(&self) -> Option<super::dictionaries::ErsuAckRate> {
-                super::dictionaries::ErsuAckRate::from_bits((self.0 >> 16) & 0xff)
+                super::dictionaries::ErsuAckRate::from_bits(
+                    oer_portable_bounded::bits::U32::<8>::field::<16>(self.0),
+                )
             }
 
             /// Fourth byte written by libpp[hal_mac_ctl.o]::hal_he_set_ersu_ack_rate.
@@ -284248,7 +284963,9 @@ pub mod wifi_mac {
             /// The `RATE_3` field as its declared value, if it is one.
             #[inline]
             pub const fn rate_3_variant(&self) -> Option<super::dictionaries::ErsuAckRate> {
-                super::dictionaries::ErsuAckRate::from_bits((self.0 >> 24) & 0xff)
+                super::dictionaries::ErsuAckRate::from_bits(
+                    oer_portable_bounded::bits::U32::<8>::field::<24>(self.0),
+                )
             }
 
             /// Set `RATE_0`.
@@ -284326,22 +285043,32 @@ pub mod wifi_mac {
         }
 
         impl RateIndex {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<6> {
+                match self {
+                    RateIndex::Rate00 => oer_portable_bounded::bits::U32::constant::<0x0>(),
+                    RateIndex::Rate01 => oer_portable_bounded::bits::U32::constant::<0x1>(),
+                    RateIndex::Rate05 => oer_portable_bounded::bits::U32::constant::<0x5>(),
+                    RateIndex::Rate0b => oer_portable_bounded::bits::U32::constant::<0xb>(),
+                    RateIndex::Rate0a => oer_portable_bounded::bits::U32::constant::<0xa>(),
+                    RateIndex::Rate09 => oer_portable_bounded::bits::U32::constant::<0x9>(),
+                    RateIndex::Rate10 => oer_portable_bounded::bits::U32::constant::<0x10>(),
+                    RateIndex::Rate11 => oer_portable_bounded::bits::U32::constant::<0x11>(),
+                    RateIndex::Rate12 => oer_portable_bounded::bits::U32::constant::<0x12>(),
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits() << 16
+                self.bits().get() << 16
             }
 
             /// The declared value `bits`, if it is one.
             #[inline]
-            pub const fn from_bits(bits: u32) -> Option<Self> {
-                match bits {
+            pub const fn from_bits(bits: oer_portable_bounded::bits::U32<6>) -> Option<Self> {
+                match bits.get() {
                     0x0 => Some(Self::Rate00),
                     0x1 => Some(Self::Rate01),
                     0x5 => Some(Self::Rate05),
@@ -284389,22 +285116,25 @@ pub mod wifi_mac {
         }
 
         impl SigMode {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<2> {
+                match self {
+                    SigMode::Format0 => oer_portable_bounded::bits::U32::constant::<0x0>(),
+                    SigMode::Format2 => oer_portable_bounded::bits::U32::constant::<0x2>(),
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits() << 22
+                self.bits().get() << 22
             }
 
             /// The declared value `bits`, if it is one.
             #[inline]
-            pub const fn from_bits(bits: u32) -> Option<Self> {
-                match bits {
+            pub const fn from_bits(bits: oer_portable_bounded::bits::U32<2>) -> Option<Self> {
+                match bits.get() {
                     0x0 => Some(Self::Format0),
                     0x2 => Some(Self::Format2),
                     _ => None,
@@ -284464,7 +285194,7 @@ pub mod wifi_mac {
             /// The `RATE_INDEX` field as its declared value, if it is one.
             #[inline]
             pub const fn rate_index_variant(self) -> Option<RateIndex> {
-                RateIndex::from_bits((self.0 >> 16) & 0x3f)
+                RateIndex::from_bits(oer_portable_bounded::bits::U32::<6>::field::<16>(self.0))
             }
 
             /// Project-assigned name. Immediate-response PHY signal mode identified by the libpp sig_mode diagnostic: zero for six legacy response entries and two for four HE response entries.
@@ -284476,7 +285206,7 @@ pub mod wifi_mac {
             /// The `SIG_MODE` field as its declared value, if it is one.
             #[inline]
             pub const fn sig_mode_variant(self) -> Option<SigMode> {
-                SigMode::from_bits((self.0 >> 22) & 0x3)
+                SigMode::from_bits(oer_portable_bounded::bits::U32::<2>::field::<22>(self.0))
             }
 
             /// Observed source use; the individual hardware meaning is unknown.
@@ -284517,7 +285247,7 @@ pub mod wifi_mac {
             /// The `RATE_INDEX` field as its declared value, if it is one.
             #[inline]
             pub const fn rate_index_variant(&self) -> Option<RateIndex> {
-                RateIndex::from_bits((self.0 >> 16) & 0x3f)
+                RateIndex::from_bits(oer_portable_bounded::bits::U32::<6>::field::<16>(self.0))
             }
 
             /// Project-assigned name. Immediate-response PHY signal mode identified by the libpp sig_mode diagnostic: zero for six legacy response entries and two for four HE response entries.
@@ -284529,7 +285259,7 @@ pub mod wifi_mac {
             /// The `SIG_MODE` field as its declared value, if it is one.
             #[inline]
             pub const fn sig_mode_variant(&self) -> Option<SigMode> {
-                SigMode::from_bits((self.0 >> 22) & 0x3)
+                SigMode::from_bits(oer_portable_bounded::bits::U32::<2>::field::<22>(self.0))
             }
 
             /// Observed source use; the individual hardware meaning is unknown.
@@ -285158,22 +285888,24 @@ pub mod wifi_mac {
         }
 
         impl BpskRate {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<8> {
+                match self {
+                    BpskRate::Ofdm6m => oer_portable_bounded::bits::U32::constant::<0xb>(),
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits()
+                self.bits().get()
             }
 
             /// The declared value `bits`, if it is one.
             #[inline]
-            pub const fn from_bits(bits: u32) -> Option<Self> {
-                match bits {
+            pub const fn from_bits(bits: oer_portable_bounded::bits::U32<8>) -> Option<Self> {
+                match bits.get() {
                     0xb => Some(Self::Ofdm6m),
                     _ => None,
                 }
@@ -285184,7 +285916,7 @@ pub mod wifi_mac {
         impl From<BpskRate> for u8 {
             #[inline]
             fn from(value: BpskRate) -> Self {
-                (value.bits() & 0xff) as u8
+                (value.bits().get() & 0xff) as u8
             }
         }
 
@@ -285202,22 +285934,24 @@ pub mod wifi_mac {
         }
 
         impl QpskRate {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<8> {
+                match self {
+                    QpskRate::Ofdm12m => oer_portable_bounded::bits::U32::constant::<0xa>(),
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits() << 8
+                self.bits().get() << 8
             }
 
             /// The declared value `bits`, if it is one.
             #[inline]
-            pub const fn from_bits(bits: u32) -> Option<Self> {
-                match bits {
+            pub const fn from_bits(bits: oer_portable_bounded::bits::U32<8>) -> Option<Self> {
+                match bits.get() {
                     0xa => Some(Self::Ofdm12m),
                     _ => None,
                 }
@@ -285228,7 +285962,7 @@ pub mod wifi_mac {
         impl From<QpskRate> for u8 {
             #[inline]
             fn from(value: QpskRate) -> Self {
-                (value.bits() & 0xff) as u8
+                (value.bits().get() & 0xff) as u8
             }
         }
 
@@ -285246,22 +285980,24 @@ pub mod wifi_mac {
         }
 
         impl Qam16Rate {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<8> {
+                match self {
+                    Qam16Rate::Ofdm24m => oer_portable_bounded::bits::U32::constant::<0x9>(),
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits() << 16
+                self.bits().get() << 16
             }
 
             /// The declared value `bits`, if it is one.
             #[inline]
-            pub const fn from_bits(bits: u32) -> Option<Self> {
-                match bits {
+            pub const fn from_bits(bits: oer_portable_bounded::bits::U32<8>) -> Option<Self> {
+                match bits.get() {
                     0x9 => Some(Self::Ofdm24m),
                     _ => None,
                 }
@@ -285272,7 +286008,7 @@ pub mod wifi_mac {
         impl From<Qam16Rate> for u8 {
             #[inline]
             fn from(value: Qam16Rate) -> Self {
-                (value.bits() & 0xff) as u8
+                (value.bits().get() & 0xff) as u8
             }
         }
 
@@ -285297,7 +286033,7 @@ pub mod wifi_mac {
             /// The `BPSK_RATE` field as its declared value, if it is one.
             #[inline]
             pub const fn bpsk_rate_variant(self) -> Option<BpskRate> {
-                BpskRate::from_bits(self.0 & 0xff)
+                BpskRate::from_bits(oer_portable_bounded::bits::U32::<8>::field::<0>(self.0))
             }
 
             /// The `QPSK_RATE` field.
@@ -285309,7 +286045,7 @@ pub mod wifi_mac {
             /// The `QPSK_RATE` field as its declared value, if it is one.
             #[inline]
             pub const fn qpsk_rate_variant(self) -> Option<QpskRate> {
-                QpskRate::from_bits((self.0 >> 8) & 0xff)
+                QpskRate::from_bits(oer_portable_bounded::bits::U32::<8>::field::<8>(self.0))
             }
 
             /// The `QAM16_RATE` field.
@@ -285321,7 +286057,7 @@ pub mod wifi_mac {
             /// The `QAM16_RATE` field as its declared value, if it is one.
             #[inline]
             pub const fn qam16_rate_variant(self) -> Option<Qam16Rate> {
-                Qam16Rate::from_bits((self.0 >> 16) & 0xff)
+                Qam16Rate::from_bits(oer_portable_bounded::bits::U32::<8>::field::<16>(self.0))
             }
 
             /// The `BITS_24_31_OPAQUE` field.
@@ -285344,7 +286080,7 @@ pub mod wifi_mac {
             /// The `BPSK_RATE` field as its declared value, if it is one.
             #[inline]
             pub const fn bpsk_rate_variant(&self) -> Option<BpskRate> {
-                BpskRate::from_bits(self.0 & 0xff)
+                BpskRate::from_bits(oer_portable_bounded::bits::U32::<8>::field::<0>(self.0))
             }
 
             /// The `QPSK_RATE` field.
@@ -285356,7 +286092,7 @@ pub mod wifi_mac {
             /// The `QPSK_RATE` field as its declared value, if it is one.
             #[inline]
             pub const fn qpsk_rate_variant(&self) -> Option<QpskRate> {
-                QpskRate::from_bits((self.0 >> 8) & 0xff)
+                QpskRate::from_bits(oer_portable_bounded::bits::U32::<8>::field::<8>(self.0))
             }
 
             /// The `QAM16_RATE` field.
@@ -285368,7 +286104,7 @@ pub mod wifi_mac {
             /// The `QAM16_RATE` field as its declared value, if it is one.
             #[inline]
             pub const fn qam16_rate_variant(&self) -> Option<Qam16Rate> {
-                Qam16Rate::from_bits((self.0 >> 16) & 0xff)
+                Qam16Rate::from_bits(oer_portable_bounded::bits::U32::<8>::field::<16>(self.0))
             }
 
             /// The `BITS_24_31_OPAQUE` field.
@@ -285433,22 +286169,24 @@ pub mod wifi_mac {
         }
 
         impl Rate1m {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<8> {
+                match self {
+                    Rate1m::Dsss1m => oer_portable_bounded::bits::U32::constant::<0x0>(),
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits()
+                self.bits().get()
             }
 
             /// The declared value `bits`, if it is one.
             #[inline]
-            pub const fn from_bits(bits: u32) -> Option<Self> {
-                match bits {
+            pub const fn from_bits(bits: oer_portable_bounded::bits::U32<8>) -> Option<Self> {
+                match bits.get() {
                     0x0 => Some(Self::Dsss1m),
                     _ => None,
                 }
@@ -285459,7 +286197,7 @@ pub mod wifi_mac {
         impl From<Rate1m> for u8 {
             #[inline]
             fn from(value: Rate1m) -> Self {
-                (value.bits() & 0xff) as u8
+                (value.bits().get() & 0xff) as u8
             }
         }
 
@@ -285477,22 +286215,24 @@ pub mod wifi_mac {
         }
 
         impl Rate2m {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<8> {
+                match self {
+                    Rate2m::Dsss2m => oer_portable_bounded::bits::U32::constant::<0x1>(),
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits() << 8
+                self.bits().get() << 8
             }
 
             /// The declared value `bits`, if it is one.
             #[inline]
-            pub const fn from_bits(bits: u32) -> Option<Self> {
-                match bits {
+            pub const fn from_bits(bits: oer_portable_bounded::bits::U32<8>) -> Option<Self> {
+                match bits.get() {
                     0x1 => Some(Self::Dsss2m),
                     _ => None,
                 }
@@ -285503,7 +286243,7 @@ pub mod wifi_mac {
         impl From<Rate2m> for u8 {
             #[inline]
             fn from(value: Rate2m) -> Self {
-                (value.bits() & 0xff) as u8
+                (value.bits().get() & 0xff) as u8
             }
         }
 
@@ -285521,22 +286261,26 @@ pub mod wifi_mac {
         }
 
         impl Rate2mShortPreamble {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<8> {
+                match self {
+                    Rate2mShortPreamble::Dsss2mShort => {
+                        oer_portable_bounded::bits::U32::constant::<0x5>()
+                    }
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits() << 16
+                self.bits().get() << 16
             }
 
             /// The declared value `bits`, if it is one.
             #[inline]
-            pub const fn from_bits(bits: u32) -> Option<Self> {
-                match bits {
+            pub const fn from_bits(bits: oer_portable_bounded::bits::U32<8>) -> Option<Self> {
+                match bits.get() {
                     0x5 => Some(Self::Dsss2mShort),
                     _ => None,
                 }
@@ -285547,7 +286291,7 @@ pub mod wifi_mac {
         impl From<Rate2mShortPreamble> for u8 {
             #[inline]
             fn from(value: Rate2mShortPreamble) -> Self {
-                (value.bits() & 0xff) as u8
+                (value.bits().get() & 0xff) as u8
             }
         }
 
@@ -285579,7 +286323,7 @@ pub mod wifi_mac {
             /// The `RATE_1M` field as its declared value, if it is one.
             #[inline]
             pub const fn rate_1m_variant(self) -> Option<Rate1m> {
-                Rate1m::from_bits(self.0 & 0xff)
+                Rate1m::from_bits(oer_portable_bounded::bits::U32::<8>::field::<0>(self.0))
             }
 
             /// The `RATE_2M` field.
@@ -285591,7 +286335,7 @@ pub mod wifi_mac {
             /// The `RATE_2M` field as its declared value, if it is one.
             #[inline]
             pub const fn rate_2m_variant(self) -> Option<Rate2m> {
-                Rate2m::from_bits((self.0 >> 8) & 0xff)
+                Rate2m::from_bits(oer_portable_bounded::bits::U32::<8>::field::<8>(self.0))
             }
 
             /// The `RATE_2M_SHORT_PREAMBLE` field.
@@ -285603,7 +286347,9 @@ pub mod wifi_mac {
             /// The `RATE_2M_SHORT_PREAMBLE` field as its declared value, if it is one.
             #[inline]
             pub const fn rate_2m_short_preamble_variant(self) -> Option<Rate2mShortPreamble> {
-                Rate2mShortPreamble::from_bits((self.0 >> 16) & 0xff)
+                Rate2mShortPreamble::from_bits(oer_portable_bounded::bits::U32::<8>::field::<16>(
+                    self.0,
+                ))
             }
 
             /// Observed source use; the individual hardware meaning is unknown.
@@ -285632,7 +286378,7 @@ pub mod wifi_mac {
             /// The `RATE_1M` field as its declared value, if it is one.
             #[inline]
             pub const fn rate_1m_variant(&self) -> Option<Rate1m> {
-                Rate1m::from_bits(self.0 & 0xff)
+                Rate1m::from_bits(oer_portable_bounded::bits::U32::<8>::field::<0>(self.0))
             }
 
             /// The `RATE_2M` field.
@@ -285644,7 +286390,7 @@ pub mod wifi_mac {
             /// The `RATE_2M` field as its declared value, if it is one.
             #[inline]
             pub const fn rate_2m_variant(&self) -> Option<Rate2m> {
-                Rate2m::from_bits((self.0 >> 8) & 0xff)
+                Rate2m::from_bits(oer_portable_bounded::bits::U32::<8>::field::<8>(self.0))
             }
 
             /// The `RATE_2M_SHORT_PREAMBLE` field.
@@ -285656,7 +286402,9 @@ pub mod wifi_mac {
             /// The `RATE_2M_SHORT_PREAMBLE` field as its declared value, if it is one.
             #[inline]
             pub const fn rate_2m_short_preamble_variant(&self) -> Option<Rate2mShortPreamble> {
-                Rate2mShortPreamble::from_bits((self.0 >> 16) & 0xff)
+                Rate2mShortPreamble::from_bits(oer_portable_bounded::bits::U32::<8>::field::<16>(
+                    self.0,
+                ))
             }
 
             /// Observed source use; the individual hardware meaning is unknown.
@@ -285865,22 +286613,24 @@ pub mod wifi_mac {
         }
 
         impl BpskRate {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<8> {
+                match self {
+                    BpskRate::Ofdm6m => oer_portable_bounded::bits::U32::constant::<0xb>(),
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits()
+                self.bits().get()
             }
 
             /// The declared value `bits`, if it is one.
             #[inline]
-            pub const fn from_bits(bits: u32) -> Option<Self> {
-                match bits {
+            pub const fn from_bits(bits: oer_portable_bounded::bits::U32<8>) -> Option<Self> {
+                match bits.get() {
                     0xb => Some(Self::Ofdm6m),
                     _ => None,
                 }
@@ -285891,7 +286641,7 @@ pub mod wifi_mac {
         impl From<BpskRate> for u8 {
             #[inline]
             fn from(value: BpskRate) -> Self {
-                (value.bits() & 0xff) as u8
+                (value.bits().get() & 0xff) as u8
             }
         }
 
@@ -285909,22 +286659,24 @@ pub mod wifi_mac {
         }
 
         impl QpskRate {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<8> {
+                match self {
+                    QpskRate::Ofdm12m => oer_portable_bounded::bits::U32::constant::<0xa>(),
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits() << 8
+                self.bits().get() << 8
             }
 
             /// The declared value `bits`, if it is one.
             #[inline]
-            pub const fn from_bits(bits: u32) -> Option<Self> {
-                match bits {
+            pub const fn from_bits(bits: oer_portable_bounded::bits::U32<8>) -> Option<Self> {
+                match bits.get() {
                     0xa => Some(Self::Ofdm12m),
                     _ => None,
                 }
@@ -285935,7 +286687,7 @@ pub mod wifi_mac {
         impl From<QpskRate> for u8 {
             #[inline]
             fn from(value: QpskRate) -> Self {
-                (value.bits() & 0xff) as u8
+                (value.bits().get() & 0xff) as u8
             }
         }
 
@@ -285953,22 +286705,24 @@ pub mod wifi_mac {
         }
 
         impl Qam16Rate {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<8> {
+                match self {
+                    Qam16Rate::Ofdm24m => oer_portable_bounded::bits::U32::constant::<0x9>(),
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits() << 16
+                self.bits().get() << 16
             }
 
             /// The declared value `bits`, if it is one.
             #[inline]
-            pub const fn from_bits(bits: u32) -> Option<Self> {
-                match bits {
+            pub const fn from_bits(bits: oer_portable_bounded::bits::U32<8>) -> Option<Self> {
+                match bits.get() {
                     0x9 => Some(Self::Ofdm24m),
                     _ => None,
                 }
@@ -285979,7 +286733,7 @@ pub mod wifi_mac {
         impl From<Qam16Rate> for u8 {
             #[inline]
             fn from(value: Qam16Rate) -> Self {
-                (value.bits() & 0xff) as u8
+                (value.bits().get() & 0xff) as u8
             }
         }
 
@@ -286004,7 +286758,7 @@ pub mod wifi_mac {
             /// The `BPSK_RATE` field as its declared value, if it is one.
             #[inline]
             pub const fn bpsk_rate_variant(self) -> Option<BpskRate> {
-                BpskRate::from_bits(self.0 & 0xff)
+                BpskRate::from_bits(oer_portable_bounded::bits::U32::<8>::field::<0>(self.0))
             }
 
             /// The `QPSK_RATE` field.
@@ -286016,7 +286770,7 @@ pub mod wifi_mac {
             /// The `QPSK_RATE` field as its declared value, if it is one.
             #[inline]
             pub const fn qpsk_rate_variant(self) -> Option<QpskRate> {
-                QpskRate::from_bits((self.0 >> 8) & 0xff)
+                QpskRate::from_bits(oer_portable_bounded::bits::U32::<8>::field::<8>(self.0))
             }
 
             /// The `QAM16_RATE` field.
@@ -286028,7 +286782,7 @@ pub mod wifi_mac {
             /// The `QAM16_RATE` field as its declared value, if it is one.
             #[inline]
             pub const fn qam16_rate_variant(self) -> Option<Qam16Rate> {
-                Qam16Rate::from_bits((self.0 >> 16) & 0xff)
+                Qam16Rate::from_bits(oer_portable_bounded::bits::U32::<8>::field::<16>(self.0))
             }
 
             /// The `BITS_24_31_OPAQUE` field.
@@ -286051,7 +286805,7 @@ pub mod wifi_mac {
             /// The `BPSK_RATE` field as its declared value, if it is one.
             #[inline]
             pub const fn bpsk_rate_variant(&self) -> Option<BpskRate> {
-                BpskRate::from_bits(self.0 & 0xff)
+                BpskRate::from_bits(oer_portable_bounded::bits::U32::<8>::field::<0>(self.0))
             }
 
             /// The `QPSK_RATE` field.
@@ -286063,7 +286817,7 @@ pub mod wifi_mac {
             /// The `QPSK_RATE` field as its declared value, if it is one.
             #[inline]
             pub const fn qpsk_rate_variant(&self) -> Option<QpskRate> {
-                QpskRate::from_bits((self.0 >> 8) & 0xff)
+                QpskRate::from_bits(oer_portable_bounded::bits::U32::<8>::field::<8>(self.0))
             }
 
             /// The `QAM16_RATE` field.
@@ -286075,7 +286829,7 @@ pub mod wifi_mac {
             /// The `QAM16_RATE` field as its declared value, if it is one.
             #[inline]
             pub const fn qam16_rate_variant(&self) -> Option<Qam16Rate> {
-                Qam16Rate::from_bits((self.0 >> 16) & 0xff)
+                Qam16Rate::from_bits(oer_portable_bounded::bits::U32::<8>::field::<16>(self.0))
             }
 
             /// The `BITS_24_31_OPAQUE` field.
@@ -286140,22 +286894,24 @@ pub mod wifi_mac {
         }
 
         impl Rate1m {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<8> {
+                match self {
+                    Rate1m::Dsss1m => oer_portable_bounded::bits::U32::constant::<0x0>(),
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits()
+                self.bits().get()
             }
 
             /// The declared value `bits`, if it is one.
             #[inline]
-            pub const fn from_bits(bits: u32) -> Option<Self> {
-                match bits {
+            pub const fn from_bits(bits: oer_portable_bounded::bits::U32<8>) -> Option<Self> {
+                match bits.get() {
                     0x0 => Some(Self::Dsss1m),
                     _ => None,
                 }
@@ -286166,7 +286922,7 @@ pub mod wifi_mac {
         impl From<Rate1m> for u8 {
             #[inline]
             fn from(value: Rate1m) -> Self {
-                (value.bits() & 0xff) as u8
+                (value.bits().get() & 0xff) as u8
             }
         }
 
@@ -286184,22 +286940,24 @@ pub mod wifi_mac {
         }
 
         impl Rate2m {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<8> {
+                match self {
+                    Rate2m::Dsss2m => oer_portable_bounded::bits::U32::constant::<0x1>(),
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits() << 8
+                self.bits().get() << 8
             }
 
             /// The declared value `bits`, if it is one.
             #[inline]
-            pub const fn from_bits(bits: u32) -> Option<Self> {
-                match bits {
+            pub const fn from_bits(bits: oer_portable_bounded::bits::U32<8>) -> Option<Self> {
+                match bits.get() {
                     0x1 => Some(Self::Dsss2m),
                     _ => None,
                 }
@@ -286210,7 +286968,7 @@ pub mod wifi_mac {
         impl From<Rate2m> for u8 {
             #[inline]
             fn from(value: Rate2m) -> Self {
-                (value.bits() & 0xff) as u8
+                (value.bits().get() & 0xff) as u8
             }
         }
 
@@ -286228,22 +286986,26 @@ pub mod wifi_mac {
         }
 
         impl Rate2mShortPreamble {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<8> {
+                match self {
+                    Rate2mShortPreamble::Dsss2mShort => {
+                        oer_portable_bounded::bits::U32::constant::<0x5>()
+                    }
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits() << 16
+                self.bits().get() << 16
             }
 
             /// The declared value `bits`, if it is one.
             #[inline]
-            pub const fn from_bits(bits: u32) -> Option<Self> {
-                match bits {
+            pub const fn from_bits(bits: oer_portable_bounded::bits::U32<8>) -> Option<Self> {
+                match bits.get() {
                     0x5 => Some(Self::Dsss2mShort),
                     _ => None,
                 }
@@ -286254,7 +287016,7 @@ pub mod wifi_mac {
         impl From<Rate2mShortPreamble> for u8 {
             #[inline]
             fn from(value: Rate2mShortPreamble) -> Self {
-                (value.bits() & 0xff) as u8
+                (value.bits().get() & 0xff) as u8
             }
         }
 
@@ -286272,7 +287034,7 @@ pub mod wifi_mac {
             /// The `RATE_1M` field as its declared value, if it is one.
             #[inline]
             pub const fn rate_1m_variant(self) -> Option<Rate1m> {
-                Rate1m::from_bits(self.0 & 0xff)
+                Rate1m::from_bits(oer_portable_bounded::bits::U32::<8>::field::<0>(self.0))
             }
 
             /// The `RATE_2M` field.
@@ -286284,7 +287046,7 @@ pub mod wifi_mac {
             /// The `RATE_2M` field as its declared value, if it is one.
             #[inline]
             pub const fn rate_2m_variant(self) -> Option<Rate2m> {
-                Rate2m::from_bits((self.0 >> 8) & 0xff)
+                Rate2m::from_bits(oer_portable_bounded::bits::U32::<8>::field::<8>(self.0))
             }
 
             /// The `RATE_2M_SHORT_PREAMBLE` field.
@@ -286296,7 +287058,9 @@ pub mod wifi_mac {
             /// The `RATE_2M_SHORT_PREAMBLE` field as its declared value, if it is one.
             #[inline]
             pub const fn rate_2m_short_preamble_variant(self) -> Option<Rate2mShortPreamble> {
-                Rate2mShortPreamble::from_bits((self.0 >> 16) & 0xff)
+                Rate2mShortPreamble::from_bits(oer_portable_bounded::bits::U32::<8>::field::<16>(
+                    self.0,
+                ))
             }
         }
 
@@ -286313,7 +287077,7 @@ pub mod wifi_mac {
             /// The `RATE_1M` field as its declared value, if it is one.
             #[inline]
             pub const fn rate_1m_variant(&self) -> Option<Rate1m> {
-                Rate1m::from_bits(self.0 & 0xff)
+                Rate1m::from_bits(oer_portable_bounded::bits::U32::<8>::field::<0>(self.0))
             }
 
             /// The `RATE_2M` field.
@@ -286325,7 +287089,7 @@ pub mod wifi_mac {
             /// The `RATE_2M` field as its declared value, if it is one.
             #[inline]
             pub const fn rate_2m_variant(&self) -> Option<Rate2m> {
-                Rate2m::from_bits((self.0 >> 8) & 0xff)
+                Rate2m::from_bits(oer_portable_bounded::bits::U32::<8>::field::<8>(self.0))
             }
 
             /// The `RATE_2M_SHORT_PREAMBLE` field.
@@ -286337,7 +287101,9 @@ pub mod wifi_mac {
             /// The `RATE_2M_SHORT_PREAMBLE` field as its declared value, if it is one.
             #[inline]
             pub const fn rate_2m_short_preamble_variant(&self) -> Option<Rate2mShortPreamble> {
-                Rate2mShortPreamble::from_bits((self.0 >> 16) & 0xff)
+                Rate2mShortPreamble::from_bits(oer_portable_bounded::bits::U32::<8>::field::<16>(
+                    self.0,
+                ))
             }
 
             /// Set `RATE_1M`.
@@ -286517,22 +287283,24 @@ pub mod wifi_mac {
         }
 
         impl BpskRate {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<5> {
+                match self {
+                    BpskRate::NormalizedRate0 => oer_portable_bounded::bits::U32::constant::<0x0>(),
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits()
+                self.bits().get()
             }
 
             /// The declared value `bits`, if it is one.
             #[inline]
-            pub const fn from_bits(bits: u32) -> Option<Self> {
-                match bits {
+            pub const fn from_bits(bits: oer_portable_bounded::bits::U32<5>) -> Option<Self> {
+                match bits.get() {
                     0x0 => Some(Self::NormalizedRate0),
                     _ => None,
                 }
@@ -286563,22 +287331,24 @@ pub mod wifi_mac {
         }
 
         impl BpskSignalMode {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<2> {
+                match self {
+                    BpskSignalMode::Mode1 => oer_portable_bounded::bits::U32::constant::<0x1>(),
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits() << 5
+                self.bits().get() << 5
             }
 
             /// The declared value `bits`, if it is one.
             #[inline]
-            pub const fn from_bits(bits: u32) -> Option<Self> {
-                match bits {
+            pub const fn from_bits(bits: oer_portable_bounded::bits::U32<2>) -> Option<Self> {
+                match bits.get() {
                     0x1 => Some(Self::Mode1),
                     _ => None,
                 }
@@ -286623,22 +287393,24 @@ pub mod wifi_mac {
         }
 
         impl QpskRate {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<5> {
+                match self {
+                    QpskRate::NormalizedRate0 => oer_portable_bounded::bits::U32::constant::<0x0>(),
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits() << 9
+                self.bits().get() << 9
             }
 
             /// The declared value `bits`, if it is one.
             #[inline]
-            pub const fn from_bits(bits: u32) -> Option<Self> {
-                match bits {
+            pub const fn from_bits(bits: oer_portable_bounded::bits::U32<5>) -> Option<Self> {
+                match bits.get() {
                     0x0 => Some(Self::NormalizedRate0),
                     _ => None,
                 }
@@ -286669,22 +287441,24 @@ pub mod wifi_mac {
         }
 
         impl QpskSignalMode {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<2> {
+                match self {
+                    QpskSignalMode::Mode1 => oer_portable_bounded::bits::U32::constant::<0x1>(),
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits() << 14
+                self.bits().get() << 14
             }
 
             /// The declared value `bits`, if it is one.
             #[inline]
-            pub const fn from_bits(bits: u32) -> Option<Self> {
-                match bits {
+            pub const fn from_bits(bits: oer_portable_bounded::bits::U32<2>) -> Option<Self> {
+                match bits.get() {
                     0x1 => Some(Self::Mode1),
                     _ => None,
                 }
@@ -286729,22 +287503,26 @@ pub mod wifi_mac {
         }
 
         impl Qam16Rate {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<5> {
+                match self {
+                    Qam16Rate::NormalizedRate0 => {
+                        oer_portable_bounded::bits::U32::constant::<0x0>()
+                    }
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits() << 18
+                self.bits().get() << 18
             }
 
             /// The declared value `bits`, if it is one.
             #[inline]
-            pub const fn from_bits(bits: u32) -> Option<Self> {
-                match bits {
+            pub const fn from_bits(bits: oer_portable_bounded::bits::U32<5>) -> Option<Self> {
+                match bits.get() {
                     0x0 => Some(Self::NormalizedRate0),
                     _ => None,
                 }
@@ -286777,22 +287555,24 @@ pub mod wifi_mac {
         }
 
         impl Qam16SignalMode {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<2> {
+                match self {
+                    Qam16SignalMode::Mode1 => oer_portable_bounded::bits::U32::constant::<0x1>(),
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits() << 23
+                self.bits().get() << 23
             }
 
             /// The declared value `bits`, if it is one.
             #[inline]
-            pub const fn from_bits(bits: u32) -> Option<Self> {
-                match bits {
+            pub const fn from_bits(bits: oer_portable_bounded::bits::U32<2>) -> Option<Self> {
+                match bits.get() {
                     0x1 => Some(Self::Mode1),
                     _ => None,
                 }
@@ -286844,7 +287624,7 @@ pub mod wifi_mac {
             /// The `BPSK_RATE` field as its declared value, if it is one.
             #[inline]
             pub const fn bpsk_rate_variant(self) -> Option<BpskRate> {
-                BpskRate::from_bits(self.0 & 0x1f)
+                BpskRate::from_bits(oer_portable_bounded::bits::U32::<5>::field::<0>(self.0))
             }
 
             /// The `BPSK_SIGNAL_MODE` field.
@@ -286856,7 +287636,7 @@ pub mod wifi_mac {
             /// The `BPSK_SIGNAL_MODE` field as its declared value, if it is one.
             #[inline]
             pub const fn bpsk_signal_mode_variant(self) -> Option<BpskSignalMode> {
-                BpskSignalMode::from_bits((self.0 >> 5) & 0x3)
+                BpskSignalMode::from_bits(oer_portable_bounded::bits::U32::<2>::field::<5>(self.0))
             }
 
             /// The `BPSK_DCM` field.
@@ -286880,7 +287660,7 @@ pub mod wifi_mac {
             /// The `QPSK_RATE` field as its declared value, if it is one.
             #[inline]
             pub const fn qpsk_rate_variant(self) -> Option<QpskRate> {
-                QpskRate::from_bits((self.0 >> 9) & 0x1f)
+                QpskRate::from_bits(oer_portable_bounded::bits::U32::<5>::field::<9>(self.0))
             }
 
             /// The `QPSK_SIGNAL_MODE` field.
@@ -286892,7 +287672,7 @@ pub mod wifi_mac {
             /// The `QPSK_SIGNAL_MODE` field as its declared value, if it is one.
             #[inline]
             pub const fn qpsk_signal_mode_variant(self) -> Option<QpskSignalMode> {
-                QpskSignalMode::from_bits((self.0 >> 14) & 0x3)
+                QpskSignalMode::from_bits(oer_portable_bounded::bits::U32::<2>::field::<14>(self.0))
             }
 
             /// The `QPSK_DCM` field.
@@ -286916,7 +287696,7 @@ pub mod wifi_mac {
             /// The `QAM16_RATE` field as its declared value, if it is one.
             #[inline]
             pub const fn qam16_rate_variant(self) -> Option<Qam16Rate> {
-                Qam16Rate::from_bits((self.0 >> 18) & 0x1f)
+                Qam16Rate::from_bits(oer_portable_bounded::bits::U32::<5>::field::<18>(self.0))
             }
 
             /// The `QAM16_SIGNAL_MODE` field.
@@ -286928,7 +287708,9 @@ pub mod wifi_mac {
             /// The `QAM16_SIGNAL_MODE` field as its declared value, if it is one.
             #[inline]
             pub const fn qam16_signal_mode_variant(self) -> Option<Qam16SignalMode> {
-                Qam16SignalMode::from_bits((self.0 >> 23) & 0x3)
+                Qam16SignalMode::from_bits(oer_portable_bounded::bits::U32::<2>::field::<23>(
+                    self.0,
+                ))
             }
 
             /// The `QAM16_DCM` field.
@@ -286963,7 +287745,7 @@ pub mod wifi_mac {
             /// The `BPSK_RATE` field as its declared value, if it is one.
             #[inline]
             pub const fn bpsk_rate_variant(&self) -> Option<BpskRate> {
-                BpskRate::from_bits(self.0 & 0x1f)
+                BpskRate::from_bits(oer_portable_bounded::bits::U32::<5>::field::<0>(self.0))
             }
 
             /// The `BPSK_SIGNAL_MODE` field.
@@ -286975,7 +287757,7 @@ pub mod wifi_mac {
             /// The `BPSK_SIGNAL_MODE` field as its declared value, if it is one.
             #[inline]
             pub const fn bpsk_signal_mode_variant(&self) -> Option<BpskSignalMode> {
-                BpskSignalMode::from_bits((self.0 >> 5) & 0x3)
+                BpskSignalMode::from_bits(oer_portable_bounded::bits::U32::<2>::field::<5>(self.0))
             }
 
             /// The `BPSK_DCM` field.
@@ -286999,7 +287781,7 @@ pub mod wifi_mac {
             /// The `QPSK_RATE` field as its declared value, if it is one.
             #[inline]
             pub const fn qpsk_rate_variant(&self) -> Option<QpskRate> {
-                QpskRate::from_bits((self.0 >> 9) & 0x1f)
+                QpskRate::from_bits(oer_portable_bounded::bits::U32::<5>::field::<9>(self.0))
             }
 
             /// The `QPSK_SIGNAL_MODE` field.
@@ -287011,7 +287793,7 @@ pub mod wifi_mac {
             /// The `QPSK_SIGNAL_MODE` field as its declared value, if it is one.
             #[inline]
             pub const fn qpsk_signal_mode_variant(&self) -> Option<QpskSignalMode> {
-                QpskSignalMode::from_bits((self.0 >> 14) & 0x3)
+                QpskSignalMode::from_bits(oer_portable_bounded::bits::U32::<2>::field::<14>(self.0))
             }
 
             /// The `QPSK_DCM` field.
@@ -287035,7 +287817,7 @@ pub mod wifi_mac {
             /// The `QAM16_RATE` field as its declared value, if it is one.
             #[inline]
             pub const fn qam16_rate_variant(&self) -> Option<Qam16Rate> {
-                Qam16Rate::from_bits((self.0 >> 18) & 0x1f)
+                Qam16Rate::from_bits(oer_portable_bounded::bits::U32::<5>::field::<18>(self.0))
             }
 
             /// The `QAM16_SIGNAL_MODE` field.
@@ -287047,7 +287829,9 @@ pub mod wifi_mac {
             /// The `QAM16_SIGNAL_MODE` field as its declared value, if it is one.
             #[inline]
             pub const fn qam16_signal_mode_variant(&self) -> Option<Qam16SignalMode> {
-                Qam16SignalMode::from_bits((self.0 >> 23) & 0x3)
+                Qam16SignalMode::from_bits(oer_portable_bounded::bits::U32::<2>::field::<23>(
+                    self.0,
+                ))
             }
 
             /// The `QAM16_DCM` field.
@@ -287091,14 +287875,14 @@ pub mod wifi_mac {
             /// Set `BPSK_DCM`.
             #[inline]
             pub fn set_bpsk_dcm(&mut self, value: super::dictionaries::BfReportDcm) -> &mut Self {
-                self.0 = (self.0 & 0xffffff7f) | (value.bits() << 7);
+                self.0 = (self.0 & 0xffffff7f) | (value.bits().get() << 7);
                 self
             }
 
             /// Set `BPSK_ERSU`.
             #[inline]
             pub fn set_bpsk_ersu(&mut self, value: super::dictionaries::BfReportErsu) -> &mut Self {
-                self.0 = (self.0 & 0xfffffeff) | (value.bits() << 8);
+                self.0 = (self.0 & 0xfffffeff) | (value.bits().get() << 8);
                 self
             }
 
@@ -287125,14 +287909,14 @@ pub mod wifi_mac {
             /// Set `QPSK_DCM`.
             #[inline]
             pub fn set_qpsk_dcm(&mut self, value: super::dictionaries::BfReportDcm) -> &mut Self {
-                self.0 = (self.0 & 0xfffeffff) | (value.bits() << 16);
+                self.0 = (self.0 & 0xfffeffff) | (value.bits().get() << 16);
                 self
             }
 
             /// Set `QPSK_ERSU`.
             #[inline]
             pub fn set_qpsk_ersu(&mut self, value: super::dictionaries::BfReportErsu) -> &mut Self {
-                self.0 = (self.0 & 0xfffdffff) | (value.bits() << 17);
+                self.0 = (self.0 & 0xfffdffff) | (value.bits().get() << 17);
                 self
             }
 
@@ -287159,7 +287943,7 @@ pub mod wifi_mac {
             /// Set `QAM16_DCM`.
             #[inline]
             pub fn set_qam16_dcm(&mut self, value: super::dictionaries::BfReportDcm) -> &mut Self {
-                self.0 = (self.0 & 0xfdffffff) | (value.bits() << 25);
+                self.0 = (self.0 & 0xfdffffff) | (value.bits().get() << 25);
                 self
             }
 
@@ -287169,7 +287953,7 @@ pub mod wifi_mac {
                 &mut self,
                 value: super::dictionaries::BfReportErsu,
             ) -> &mut Self {
-                self.0 = (self.0 & 0xfbffffff) | (value.bits() << 26);
+                self.0 = (self.0 & 0xfbffffff) | (value.bits().get() << 26);
                 self
             }
 
@@ -289317,7 +290101,7 @@ pub mod wifi_mac {
             /// Set `SPP_AMSDU`.
             #[inline]
             pub fn set_spp_amsdu(&mut self, value: super::dictionaries::SppAmsdu) -> &mut Self {
-                self.0 = (self.0 & 0xfffffdff) | (value.bits() << 9);
+                self.0 = (self.0 & 0xfffffdff) | (value.bits().get() << 9);
                 self
             }
 
@@ -289552,7 +290336,7 @@ pub mod wifi_mac {
             /// Set `SPP_AMSDU`.
             #[inline]
             pub fn set_spp_amsdu(&mut self, value: super::dictionaries::SppAmsdu) -> &mut Self {
-                self.0 = (self.0 & 0xfffffdff) | (value.bits() << 9);
+                self.0 = (self.0 & 0xfffffdff) | (value.bits().get() << 9);
                 self
             }
 
@@ -290406,22 +291190,25 @@ pub mod wifi_mac {
         }
 
         impl Bits4_7Opaque {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<4> {
+                match self {
+                    Bits4_7Opaque::Enabled => oer_portable_bounded::bits::U32::constant::<0x0>(),
+                    Bits4_7Opaque::Disabled => oer_portable_bounded::bits::U32::constant::<0xf>(),
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits() << 4
+                self.bits().get() << 4
             }
 
             /// The declared value `bits`, if it is one.
             #[inline]
-            pub const fn from_bits(bits: u32) -> Option<Self> {
-                match bits {
+            pub const fn from_bits(bits: oer_portable_bounded::bits::U32<4>) -> Option<Self> {
+                match bits.get() {
                     0x0 => Some(Self::Enabled),
                     0xf => Some(Self::Disabled),
                     _ => None,
@@ -290450,7 +291237,7 @@ pub mod wifi_mac {
             /// The `BITS_4_7_OPAQUE` field as its declared value, if it is one.
             #[inline]
             pub const fn bits_4_7_opaque_variant(self) -> Option<Bits4_7Opaque> {
-                Bits4_7Opaque::from_bits((self.0 >> 4) & 0xf)
+                Bits4_7Opaque::from_bits(oer_portable_bounded::bits::U32::<4>::field::<4>(self.0))
             }
 
             /// Set before and cleared after the 0x20104308 clear pulse by complete esp_test_clr_hw_statistics.
@@ -290473,7 +291260,7 @@ pub mod wifi_mac {
             /// The `BITS_4_7_OPAQUE` field as its declared value, if it is one.
             #[inline]
             pub const fn bits_4_7_opaque_variant(&self) -> Option<Bits4_7Opaque> {
-                Bits4_7Opaque::from_bits((self.0 >> 4) & 0xf)
+                Bits4_7Opaque::from_bits(oer_portable_bounded::bits::U32::<4>::field::<4>(self.0))
             }
 
             /// Set before and cleared after the 0x20104308 clear pulse by complete esp_test_clr_hw_statistics.
@@ -290485,7 +291272,7 @@ pub mod wifi_mac {
             /// Set `BITS_4_7_OPAQUE`.
             #[inline]
             pub fn set_bits_4_7_opaque(&mut self, value: Bits4_7Opaque) -> &mut Self {
-                self.0 = (self.0 & 0xffffff0f) | (value.bits() << 4);
+                self.0 = (self.0 & 0xffffff0f) | (value.bits().get() << 4);
                 self
             }
 
@@ -291016,16 +291803,23 @@ pub mod wifi_mac {
         }
 
         impl RxAssociatedAuxiliary5 {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<1> {
+                match self {
+                    RxAssociatedAuxiliary5::Disabled => {
+                        oer_portable_bounded::bits::U32::constant::<0x0>()
+                    }
+                    RxAssociatedAuxiliary5::Enabled => {
+                        oer_portable_bounded::bits::U32::constant::<0x1>()
+                    }
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits() << 5
+                self.bits().get() << 5
             }
 
             /// The value of the field in the low bits of `bits`; the field has
@@ -291103,16 +291897,19 @@ pub mod wifi_mac {
         }
 
         impl RxSuccess {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<1> {
+                match self {
+                    RxSuccess::Disabled => oer_portable_bounded::bits::U32::constant::<0x0>(),
+                    RxSuccess::Enabled => oer_portable_bounded::bits::U32::constant::<0x1>(),
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits() << 14
+                self.bits().get() << 14
             }
 
             /// The value of the field in the low bits of `bits`; the field has
@@ -291190,16 +291987,23 @@ pub mod wifi_mac {
         }
 
         impl RxAssociatedAuxiliary24 {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<1> {
+                match self {
+                    RxAssociatedAuxiliary24::Disabled => {
+                        oer_portable_bounded::bits::U32::constant::<0x0>()
+                    }
+                    RxAssociatedAuxiliary24::Enabled => {
+                        oer_portable_bounded::bits::U32::constant::<0x1>()
+                    }
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits() << 24
+                self.bits().get() << 24
             }
 
             /// The value of the field in the low bits of `bits`; the field has
@@ -291531,7 +292335,7 @@ pub mod wifi_mac {
                 &mut self,
                 value: RxAssociatedAuxiliary5,
             ) -> &mut Self {
-                self.0 = (self.0 & 0xffffffdf) | (value.bits() << 5);
+                self.0 = (self.0 & 0xffffffdf) | (value.bits().get() << 5);
                 self
             }
 
@@ -291590,7 +292394,7 @@ pub mod wifi_mac {
             /// Set `RX_SUCCESS`.
             #[inline]
             pub fn set_rx_success(&mut self, value: RxSuccess) -> &mut Self {
-                self.0 = (self.0 & 0xffffbfff) | (value.bits() << 14);
+                self.0 = (self.0 & 0xffffbfff) | (value.bits().get() << 14);
                 self
             }
 
@@ -291652,7 +292456,7 @@ pub mod wifi_mac {
                 &mut self,
                 value: RxAssociatedAuxiliary24,
             ) -> &mut Self {
-                self.0 = (self.0 & 0xfeffffff) | (value.bits() << 24);
+                self.0 = (self.0 & 0xfeffffff) | (value.bits().get() << 24);
                 self
             }
 
@@ -293164,22 +293968,26 @@ pub mod wifi_mac {
         }
 
         impl BsrAciHighComparisonMethod {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<2> {
+                match self {
+                    BsrAciHighComparisonMethod::Method1 => {
+                        oer_portable_bounded::bits::U32::constant::<0x1>()
+                    }
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits()
+                self.bits().get()
             }
 
             /// The declared value `bits`, if it is one.
             #[inline]
-            pub const fn from_bits(bits: u32) -> Option<Self> {
-                match bits {
+            pub const fn from_bits(bits: oer_portable_bounded::bits::U32<2>) -> Option<Self> {
+                match bits.get() {
                     0x1 => Some(Self::Method1),
                     _ => None,
                 }
@@ -293269,16 +294077,21 @@ pub mod wifi_mac {
         }
 
         impl AutoAckAllowErsu {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<1> {
+                match self {
+                    AutoAckAllowErsu::Disallowed => {
+                        oer_portable_bounded::bits::U32::constant::<0x0>()
+                    }
+                    AutoAckAllowErsu::Allowed => oer_portable_bounded::bits::U32::constant::<0x1>(),
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits() << 10
+                self.bits().get() << 10
             }
 
             /// The value of the field in the low bits of `bits`; the field has
@@ -293314,16 +294127,19 @@ pub mod wifi_mac {
         }
 
         impl TbCareCcaAndNav {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<1> {
+                match self {
+                    TbCareCcaAndNav::Disabled => oer_portable_bounded::bits::U32::constant::<0x0>(),
+                    TbCareCcaAndNav::Enabled => oer_portable_bounded::bits::U32::constant::<0x1>(),
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits() << 12
+                self.bits().get() << 12
             }
 
             /// The value of the field in the low bits of `bits`; the field has
@@ -293404,7 +294220,9 @@ pub mod wifi_mac {
             pub const fn bsr_aci_high_comparison_method_variant(
                 self,
             ) -> Option<BsrAciHighComparisonMethod> {
-                BsrAciHighComparisonMethod::from_bits(self.0 & 0x3)
+                BsrAciHighComparisonMethod::from_bits(
+                    oer_portable_bounded::bits::U32::<2>::field::<0>(self.0),
+                )
             }
 
             /// Complete dbg_read_bsr_info names this PREAC_DIS_LOWACTX EMPTY.
@@ -293533,7 +294351,9 @@ pub mod wifi_mac {
             pub const fn bsr_aci_high_comparison_method_variant(
                 &self,
             ) -> Option<BsrAciHighComparisonMethod> {
-                BsrAciHighComparisonMethod::from_bits(self.0 & 0x3)
+                BsrAciHighComparisonMethod::from_bits(
+                    oer_portable_bounded::bits::U32::<2>::field::<0>(self.0),
+                )
             }
 
             /// Complete dbg_read_bsr_info names this PREAC_DIS_LOWACTX EMPTY.
@@ -293716,7 +294536,7 @@ pub mod wifi_mac {
             /// Set `AUTO_ACK_ALLOW_ERSU`.
             #[inline]
             pub fn set_auto_ack_allow_ersu(&mut self, value: AutoAckAllowErsu) -> &mut Self {
-                self.0 = (self.0 & 0xfffffbff) | (value.bits() << 10);
+                self.0 = (self.0 & 0xfffffbff) | (value.bits().get() << 10);
                 self
             }
 
@@ -293730,7 +294550,7 @@ pub mod wifi_mac {
             /// Set `TB_CARE_CCA_AND_NAV`.
             #[inline]
             pub fn set_tb_care_cca_and_nav(&mut self, value: TbCareCcaAndNav) -> &mut Self {
-                self.0 = (self.0 & 0xffffefff) | (value.bits() << 12);
+                self.0 = (self.0 & 0xffffefff) | (value.bits().get() << 12);
                 self
             }
 
@@ -293880,16 +294700,19 @@ pub mod wifi_mac {
         }
 
         impl UlMuDataDisable {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<1> {
+                match self {
+                    UlMuDataDisable::Enabled => oer_portable_bounded::bits::U32::constant::<0x0>(),
+                    UlMuDataDisable::Disabled => oer_portable_bounded::bits::U32::constant::<0x1>(),
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits() << 30
+                self.bits().get() << 30
             }
 
             /// The value of the field in the low bits of `bits`; the field has
@@ -293918,16 +294741,19 @@ pub mod wifi_mac {
         }
 
         impl UlMuDisable {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<1> {
+                match self {
+                    UlMuDisable::Enabled => oer_portable_bounded::bits::U32::constant::<0x0>(),
+                    UlMuDisable::Disabled => oer_portable_bounded::bits::U32::constant::<0x1>(),
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits() << 31
+                self.bits().get() << 31
             }
 
             /// The value of the field in the low bits of `bits`; the field has
@@ -294136,14 +294962,14 @@ pub mod wifi_mac {
             /// Set `UL_MU_DATA_DISABLE`.
             #[inline]
             pub fn set_ul_mu_data_disable(&mut self, value: UlMuDataDisable) -> &mut Self {
-                self.0 = (self.0 & 0xbfffffff) | (value.bits() << 30);
+                self.0 = (self.0 & 0xbfffffff) | (value.bits().get() << 30);
                 self
             }
 
             /// Set `UL_MU_DISABLE`.
             #[inline]
             pub fn set_ul_mu_disable(&mut self, value: UlMuDisable) -> &mut Self {
-                self.0 = (self.0 & 0x7fffffff) | (value.bits() << 31);
+                self.0 = (self.0 & 0x7fffffff) | (value.bits().get() << 31);
                 self
             }
         }
@@ -295494,22 +296320,25 @@ pub mod wifi_mac {
         }
 
         impl PowerSaveTxBlock {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<3> {
+                match self {
+                    PowerSaveTxBlock::Run => oer_portable_bounded::bits::U32::constant::<0x0>(),
+                    PowerSaveTxBlock::Blocked => oer_portable_bounded::bits::U32::constant::<0x7>(),
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits() << 17
+                self.bits().get() << 17
             }
 
             /// The declared value `bits`, if it is one.
             #[inline]
-            pub const fn from_bits(bits: u32) -> Option<Self> {
-                match bits {
+            pub const fn from_bits(bits: oer_portable_bounded::bits::U32<3>) -> Option<Self> {
+                match bits.get() {
                     0x0 => Some(Self::Run),
                     0x7 => Some(Self::Blocked),
                     _ => None,
@@ -295532,22 +296361,29 @@ pub mod wifi_mac {
         }
 
         impl TxBlockStopRequestHigh {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<4> {
+                match self {
+                    TxBlockStopRequestHigh::Run => {
+                        oer_portable_bounded::bits::U32::constant::<0x0>()
+                    }
+                    TxBlockStopRequestHigh::StopAll => {
+                        oer_portable_bounded::bits::U32::constant::<0xf>()
+                    }
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits() << 20
+                self.bits().get() << 20
             }
 
             /// The declared value `bits`, if it is one.
             #[inline]
-            pub const fn from_bits(bits: u32) -> Option<Self> {
-                match bits {
+            pub const fn from_bits(bits: oer_portable_bounded::bits::U32<4>) -> Option<Self> {
+                match bits.get() {
                     0x0 => Some(Self::Run),
                     0xf => Some(Self::StopAll),
                     _ => None,
@@ -295615,7 +296451,9 @@ pub mod wifi_mac {
             /// The `POWER_SAVE_TX_BLOCK` field as its declared value, if it is one.
             #[inline]
             pub const fn power_save_tx_block_variant(self) -> Option<PowerSaveTxBlock> {
-                PowerSaveTxBlock::from_bits((self.0 >> 17) & 0x7)
+                PowerSaveTxBlock::from_bits(oer_portable_bounded::bits::U32::<3>::field::<17>(
+                    self.0,
+                ))
             }
 
             /// Bits 23:20 of the eight stop-request bits libpp[hal_mac.o]::hal_mac_deinit sets and hal_mac_init clears with the WIFI_PS_NONE retention mask.
@@ -295629,7 +296467,9 @@ pub mod wifi_mac {
             pub const fn tx_block_stop_request_high_variant(
                 self,
             ) -> Option<TxBlockStopRequestHigh> {
-                TxBlockStopRequestHigh::from_bits((self.0 >> 20) & 0xf)
+                TxBlockStopRequestHigh::from_bits(
+                    oer_portable_bounded::bits::U32::<4>::field::<20>(self.0),
+                )
             }
 
             /// The `BITS_24_31_OPAQUE` field.
@@ -295676,7 +296516,9 @@ pub mod wifi_mac {
             /// The `POWER_SAVE_TX_BLOCK` field as its declared value, if it is one.
             #[inline]
             pub const fn power_save_tx_block_variant(&self) -> Option<PowerSaveTxBlock> {
-                PowerSaveTxBlock::from_bits((self.0 >> 17) & 0x7)
+                PowerSaveTxBlock::from_bits(oer_portable_bounded::bits::U32::<3>::field::<17>(
+                    self.0,
+                ))
             }
 
             /// Bits 23:20 of the eight stop-request bits libpp[hal_mac.o]::hal_mac_deinit sets and hal_mac_init clears with the WIFI_PS_NONE retention mask.
@@ -295690,7 +296532,9 @@ pub mod wifi_mac {
             pub const fn tx_block_stop_request_high_variant(
                 &self,
             ) -> Option<TxBlockStopRequestHigh> {
-                TxBlockStopRequestHigh::from_bits((self.0 >> 20) & 0xf)
+                TxBlockStopRequestHigh::from_bits(
+                    oer_portable_bounded::bits::U32::<4>::field::<20>(self.0),
+                )
             }
 
             /// The `BITS_24_31_OPAQUE` field.
@@ -295726,7 +296570,7 @@ pub mod wifi_mac {
             /// Set `POWER_SAVE_TX_BLOCK`.
             #[inline]
             pub fn set_power_save_tx_block(&mut self, value: PowerSaveTxBlock) -> &mut Self {
-                self.0 = (self.0 & 0xfff1ffff) | (value.bits() << 17);
+                self.0 = (self.0 & 0xfff1ffff) | (value.bits().get() << 17);
                 self
             }
 
@@ -297024,16 +297868,19 @@ pub mod wifi_mac {
         }
 
         impl SoftwareRts {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<1> {
+                match self {
+                    SoftwareRts::None => oer_portable_bounded::bits::U32::constant::<0x0>(),
+                    SoftwareRts::Requested => oer_portable_bounded::bits::U32::constant::<0x1>(),
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits() << 31
+                self.bits().get() << 31
             }
 
             /// The value of the field in the low bits of `bits`; the field has
@@ -297064,16 +297911,19 @@ pub mod wifi_mac {
         }
 
         impl SoftwareCts {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<1> {
+                match self {
+                    SoftwareCts::None => oer_portable_bounded::bits::U32::constant::<0x0>(),
+                    SoftwareCts::Requested => oer_portable_bounded::bits::U32::constant::<0x1>(),
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits() << 30
+                self.bits().get() << 30
             }
 
             /// The value of the field in the low bits of `bits`; the field has
@@ -297190,14 +298040,14 @@ pub mod wifi_mac {
             /// Set `SOFTWARE_RTS`.
             #[inline]
             pub fn set_software_rts(&mut self, value: SoftwareRts) -> &mut Self {
-                self.0 = (self.0 & 0x7fffffff) | (value.bits() << 31);
+                self.0 = (self.0 & 0x7fffffff) | (value.bits().get() << 31);
                 self
             }
 
             /// Set `SOFTWARE_CTS`.
             #[inline]
             pub fn set_software_cts(&mut self, value: SoftwareCts) -> &mut Self {
-                self.0 = (self.0 & 0xbfffffff) | (value.bits() << 30);
+                self.0 = (self.0 & 0xbfffffff) | (value.bits().get() << 30);
                 self
             }
         }
@@ -297344,7 +298194,7 @@ pub mod wifi_mac {
             /// Set `INTERFACE`.
             #[inline]
             pub fn set_interface(&mut self, value: super::dictionaries::Interface) -> &mut Self {
-                self.0 = (self.0 & 0xff3fffff) | (value.bits() << 22);
+                self.0 = (self.0 & 0xff3fffff) | (value.bits().get() << 22);
                 self
             }
 
@@ -297428,16 +298278,23 @@ pub mod wifi_mac {
         }
 
         impl PlcpFormat {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<3> {
+                match self {
+                    PlcpFormat::NoResponse => oer_portable_bounded::bits::U32::constant::<0x0>(),
+                    PlcpFormat::AckResponse => oer_portable_bounded::bits::U32::constant::<0x1>(),
+                    PlcpFormat::BlockAckResponse => {
+                        oer_portable_bounded::bits::U32::constant::<0x2>()
+                    }
+                    PlcpFormat::HeAmpdu => oer_portable_bounded::bits::U32::constant::<0x5>(),
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits() << 24
+                self.bits().get() << 24
             }
 
             /// Context-specific name for the same field image.
@@ -297460,8 +298317,8 @@ pub mod wifi_mac {
             pub const HeSmpdu: Self = Self::AckResponse;
             /// The declared value `bits`, if it is one.
             #[inline]
-            pub const fn from_bits(bits: u32) -> Option<Self> {
-                match bits {
+            pub const fn from_bits(bits: oer_portable_bounded::bits::U32<3>) -> Option<Self> {
+                match bits.get() {
                     0x0 => Some(Self::NoResponse),
                     0x1 => Some(Self::AckResponse),
                     0x2 => Some(Self::BlockAckResponse),
@@ -297545,7 +298402,7 @@ pub mod wifi_mac {
             /// The `PLCP_FORMAT` field as its declared value, if it is one.
             #[inline]
             pub const fn plcp_format_variant(self) -> Option<PlcpFormat> {
-                PlcpFormat::from_bits((self.0 >> 24) & 0x7)
+                PlcpFormat::from_bits(oer_portable_bounded::bits::U32::<3>::field::<24>(self.0))
             }
 
             /// Remaining low control bits before ownership publication.
@@ -297611,7 +298468,7 @@ pub mod wifi_mac {
             /// The `PLCP_FORMAT` field as its declared value, if it is one.
             #[inline]
             pub const fn plcp_format_variant(&self) -> Option<PlcpFormat> {
-                PlcpFormat::from_bits((self.0 >> 24) & 0x7)
+                PlcpFormat::from_bits(oer_portable_bounded::bits::U32::<3>::field::<24>(self.0))
             }
 
             /// Remaining low control bits before ownership publication.
@@ -298357,7 +299214,7 @@ pub mod wifi_mac {
                 &mut self,
                 value: super::dictionaries::TriggerBasedTid,
             ) -> &mut Self {
-                self.0 = (self.0 & 0xffffdfff) | (value.bits() << 13);
+                self.0 = (self.0 & 0xffffdfff) | (value.bits().get() << 13);
                 self
             }
 
@@ -298367,7 +299224,7 @@ pub mod wifi_mac {
                 &mut self,
                 value: super::dictionaries::TriggerBasedTid,
             ) -> &mut Self {
-                self.0 = (self.0 & 0xffffbfff) | (value.bits() << 14);
+                self.0 = (self.0 & 0xffffbfff) | (value.bits().get() << 14);
                 self
             }
 
@@ -298377,7 +299234,7 @@ pub mod wifi_mac {
                 &mut self,
                 value: super::dictionaries::TriggerBasedTid,
             ) -> &mut Self {
-                self.0 = (self.0 & 0xffff7fff) | (value.bits() << 15);
+                self.0 = (self.0 & 0xffff7fff) | (value.bits().get() << 15);
                 self
             }
 
@@ -298387,7 +299244,7 @@ pub mod wifi_mac {
                 &mut self,
                 value: super::dictionaries::TriggerBasedTid,
             ) -> &mut Self {
-                self.0 = (self.0 & 0xfffeffff) | (value.bits() << 16);
+                self.0 = (self.0 & 0xfffeffff) | (value.bits().get() << 16);
                 self
             }
 
@@ -298397,7 +299254,7 @@ pub mod wifi_mac {
                 &mut self,
                 value: super::dictionaries::TriggerBasedTid,
             ) -> &mut Self {
-                self.0 = (self.0 & 0xfffdffff) | (value.bits() << 17);
+                self.0 = (self.0 & 0xfffdffff) | (value.bits().get() << 17);
                 self
             }
 
@@ -298407,7 +299264,7 @@ pub mod wifi_mac {
                 &mut self,
                 value: super::dictionaries::TriggerBasedTid,
             ) -> &mut Self {
-                self.0 = (self.0 & 0xfffbffff) | (value.bits() << 18);
+                self.0 = (self.0 & 0xfffbffff) | (value.bits().get() << 18);
                 self
             }
 
@@ -298417,7 +299274,7 @@ pub mod wifi_mac {
                 &mut self,
                 value: super::dictionaries::TriggerBasedTid,
             ) -> &mut Self {
-                self.0 = (self.0 & 0xfff7ffff) | (value.bits() << 19);
+                self.0 = (self.0 & 0xfff7ffff) | (value.bits().get() << 19);
                 self
             }
 
@@ -298427,7 +299284,7 @@ pub mod wifi_mac {
                 &mut self,
                 value: super::dictionaries::TriggerBasedTid,
             ) -> &mut Self {
-                self.0 = (self.0 & 0xffefffff) | (value.bits() << 20);
+                self.0 = (self.0 & 0xffefffff) | (value.bits().get() << 20);
                 self
             }
 
@@ -300706,16 +301563,19 @@ pub mod wifi_mac {
         }
 
         impl GlobalDisable {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<1> {
+                match self {
+                    GlobalDisable::Enabled => oer_portable_bounded::bits::U32::constant::<0x0>(),
+                    GlobalDisable::Disabled => oer_portable_bounded::bits::U32::constant::<0x1>(),
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits()
+                self.bits().get()
             }
 
             /// The value of the field in the low bits of `bits`; the field has
@@ -300744,22 +301604,27 @@ pub mod wifi_mac {
         }
 
         impl ClassDisable {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<5> {
+                match self {
+                    ClassDisable::AllEnabled => oer_portable_bounded::bits::U32::constant::<0x0>(),
+                    ClassDisable::AllDisabled => {
+                        oer_portable_bounded::bits::U32::constant::<0x1f>()
+                    }
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits() << 4
+                self.bits().get() << 4
             }
 
             /// The declared value `bits`, if it is one.
             #[inline]
-            pub const fn from_bits(bits: u32) -> Option<Self> {
-                match bits {
+            pub const fn from_bits(bits: oer_portable_bounded::bits::U32<5>) -> Option<Self> {
+                match bits.get() {
                     0x0 => Some(Self::AllEnabled),
                     0x1f => Some(Self::AllDisabled),
                     _ => None,
@@ -300800,7 +301665,7 @@ pub mod wifi_mac {
             /// The `CLASS_DISABLE` field as its declared value, if it is one.
             #[inline]
             pub const fn class_disable_variant(self) -> Option<ClassDisable> {
-                ClassDisable::from_bits((self.0 >> 4) & 0x1f)
+                ClassDisable::from_bits(oer_portable_bounded::bits::U32::<5>::field::<4>(self.0))
             }
         }
 
@@ -300823,13 +301688,13 @@ pub mod wifi_mac {
             /// The `CLASS_DISABLE` field as its declared value, if it is one.
             #[inline]
             pub const fn class_disable_variant(&self) -> Option<ClassDisable> {
-                ClassDisable::from_bits((self.0 >> 4) & 0x1f)
+                ClassDisable::from_bits(oer_portable_bounded::bits::U32::<5>::field::<4>(self.0))
             }
 
             /// Set `GLOBAL_DISABLE`.
             #[inline]
             pub fn set_global_disable(&mut self, value: GlobalDisable) -> &mut Self {
-                self.0 = (self.0 & 0xfffffffe) | value.bits();
+                self.0 = (self.0 & 0xfffffffe) | value.bits().get();
                 self
             }
 
@@ -301194,7 +302059,7 @@ pub mod wifi_mac {
             /// Set `INTERFACE`.
             #[inline]
             pub fn set_interface(&mut self, value: super::dictionaries::Interface) -> &mut Self {
-                self.0 = (self.0 & 0xfffcffff) | (value.bits() << 16);
+                self.0 = (self.0 & 0xfffcffff) | (value.bits().get() << 16);
                 self
             }
 
@@ -305005,16 +305870,46 @@ pub mod wifi_mac {
         }
 
         impl Rate {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<5> {
+                match self {
+                    Rate::Dsss1mLong => oer_portable_bounded::bits::U32::constant::<0x0>(),
+                    Rate::Dsss2mLong => oer_portable_bounded::bits::U32::constant::<0x1>(),
+                    Rate::Cck5m5Long => oer_portable_bounded::bits::U32::constant::<0x2>(),
+                    Rate::Cck11mLong => oer_portable_bounded::bits::U32::constant::<0x3>(),
+                    Rate::Dsss2mShort => oer_portable_bounded::bits::U32::constant::<0x5>(),
+                    Rate::Cck5m5Short => oer_portable_bounded::bits::U32::constant::<0x6>(),
+                    Rate::Cck11mShort => oer_portable_bounded::bits::U32::constant::<0x7>(),
+                    Rate::Ofdm48m => oer_portable_bounded::bits::U32::constant::<0x8>(),
+                    Rate::Ofdm24m => oer_portable_bounded::bits::U32::constant::<0x9>(),
+                    Rate::Ofdm12m => oer_portable_bounded::bits::U32::constant::<0xa>(),
+                    Rate::Ofdm6m => oer_portable_bounded::bits::U32::constant::<0xb>(),
+                    Rate::Ofdm54m => oer_portable_bounded::bits::U32::constant::<0xc>(),
+                    Rate::Ofdm36m => oer_portable_bounded::bits::U32::constant::<0xd>(),
+                    Rate::Ofdm18m => oer_portable_bounded::bits::U32::constant::<0xe>(),
+                    Rate::Ofdm9m => oer_portable_bounded::bits::U32::constant::<0xf>(),
+                    Rate::HtLongMcs0 => oer_portable_bounded::bits::U32::constant::<0x10>(),
+                    Rate::HtLongMcs1 => oer_portable_bounded::bits::U32::constant::<0x11>(),
+                    Rate::HtLongMcs2 => oer_portable_bounded::bits::U32::constant::<0x12>(),
+                    Rate::HtLongMcs3 => oer_portable_bounded::bits::U32::constant::<0x13>(),
+                    Rate::HtLongMcs4 => oer_portable_bounded::bits::U32::constant::<0x14>(),
+                    Rate::HtLongMcs5 => oer_portable_bounded::bits::U32::constant::<0x15>(),
+                    Rate::HtLongMcs6 => oer_portable_bounded::bits::U32::constant::<0x16>(),
+                    Rate::HtLongMcs7 => oer_portable_bounded::bits::U32::constant::<0x17>(),
+                    Rate::HtShortMcs0 => oer_portable_bounded::bits::U32::constant::<0x1a>(),
+                    Rate::HtShortMcs1 => oer_portable_bounded::bits::U32::constant::<0x1b>(),
+                    Rate::HtShortMcs2 => oer_portable_bounded::bits::U32::constant::<0x1c>(),
+                    Rate::HtShortMcs3 => oer_portable_bounded::bits::U32::constant::<0x1d>(),
+                    Rate::HtShortMcs4 => oer_portable_bounded::bits::U32::constant::<0x1e>(),
+                    Rate::HtShortMcs5 => oer_portable_bounded::bits::U32::constant::<0x1f>(),
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits() << 12
+                self.bits().get() << 12
             }
 
             /// Context-specific name for the same field image.
@@ -305091,8 +305986,8 @@ pub mod wifi_mac {
             pub const HeMcs9: Self = Self::Cck11mLong;
             /// The declared value `bits`, if it is one.
             #[inline]
-            pub const fn from_bits(bits: u32) -> Option<Self> {
-                match bits {
+            pub const fn from_bits(bits: oer_portable_bounded::bits::U32<5>) -> Option<Self> {
+                match bits.get() {
                     0x0 => Some(Self::Dsss1mLong),
                     0x1 => Some(Self::Dsss2mLong),
                     0x2 => Some(Self::Cck5m5Long),
@@ -305195,22 +306090,26 @@ pub mod wifi_mac {
         }
 
         impl VectorFormat {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<3> {
+                match self {
+                    VectorFormat::Legacy => oer_portable_bounded::bits::U32::constant::<0x0>(),
+                    VectorFormat::Ht => oer_portable_bounded::bits::U32::constant::<0x1>(),
+                    VectorFormat::He => oer_portable_bounded::bits::U32::constant::<0x2>(),
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits() << 25
+                self.bits().get() << 25
             }
 
             /// The declared value `bits`, if it is one.
             #[inline]
-            pub const fn from_bits(bits: u32) -> Option<Self> {
-                match bits {
+            pub const fn from_bits(bits: oer_portable_bounded::bits::U32<3>) -> Option<Self> {
+                match bits.get() {
                     0x0 => Some(Self::Legacy),
                     0x1 => Some(Self::Ht),
                     0x2 => Some(Self::He),
@@ -305272,7 +306171,7 @@ pub mod wifi_mac {
             /// The `RATE` field as its declared value, if it is one.
             #[inline]
             pub const fn rate_variant(self) -> Option<Rate> {
-                Rate::from_bits((self.0 >> 12) & 0x1f)
+                Rate::from_bits(oer_portable_bounded::bits::U32::<5>::field::<12>(self.0))
             }
 
             /// The `KEY_ENTRY_INDEX` field.
@@ -305296,7 +306195,7 @@ pub mod wifi_mac {
             /// The `VECTOR_FORMAT` field as its declared value, if it is one.
             #[inline]
             pub const fn vector_format_variant(self) -> Option<VectorFormat> {
-                VectorFormat::from_bits((self.0 >> 25) & 0x7)
+                VectorFormat::from_bits(oer_portable_bounded::bits::U32::<3>::field::<25>(self.0))
             }
 
             /// The `HIGH_CONTROL_28` field.
@@ -305337,7 +306236,7 @@ pub mod wifi_mac {
             /// The `RATE` field as its declared value, if it is one.
             #[inline]
             pub const fn rate_variant(&self) -> Option<Rate> {
-                Rate::from_bits((self.0 >> 12) & 0x1f)
+                Rate::from_bits(oer_portable_bounded::bits::U32::<5>::field::<12>(self.0))
             }
 
             /// The `KEY_ENTRY_INDEX` field.
@@ -305361,7 +306260,7 @@ pub mod wifi_mac {
             /// The `VECTOR_FORMAT` field as its declared value, if it is one.
             #[inline]
             pub const fn vector_format_variant(&self) -> Option<VectorFormat> {
-                VectorFormat::from_bits((self.0 >> 25) & 0x7)
+                VectorFormat::from_bits(oer_portable_bounded::bits::U32::<3>::field::<25>(self.0))
             }
 
             /// The `HIGH_CONTROL_28` field.
@@ -305594,16 +306493,19 @@ pub mod wifi_mac {
         }
 
         impl Txop {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<1> {
+                match self {
+                    Txop::None => oer_portable_bounded::bits::U32::constant::<0x0>(),
+                    Txop::Held => oer_portable_bounded::bits::U32::constant::<0x1>(),
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits()
+                self.bits().get()
             }
 
             /// The value of the field in the low bits of `bits`; the field has
@@ -305737,7 +306639,7 @@ pub mod wifi_mac {
             /// Set `TXOP`.
             #[inline]
             pub fn set_txop(&mut self, value: Txop) -> &mut Self {
-                self.0 = (self.0 & 0xfffffffe) | value.bits();
+                self.0 = (self.0 & 0xfffffffe) | value.bits().get();
                 self
             }
 
@@ -305869,22 +306771,31 @@ pub mod wifi_mac {
         }
 
         impl Mcs {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<7> {
+                match self {
+                    Mcs::Mcs0 => oer_portable_bounded::bits::U32::constant::<0x0>(),
+                    Mcs::Mcs1 => oer_portable_bounded::bits::U32::constant::<0x1>(),
+                    Mcs::Mcs2 => oer_portable_bounded::bits::U32::constant::<0x2>(),
+                    Mcs::Mcs3 => oer_portable_bounded::bits::U32::constant::<0x3>(),
+                    Mcs::Mcs4 => oer_portable_bounded::bits::U32::constant::<0x4>(),
+                    Mcs::Mcs5 => oer_portable_bounded::bits::U32::constant::<0x5>(),
+                    Mcs::Mcs6 => oer_portable_bounded::bits::U32::constant::<0x6>(),
+                    Mcs::Mcs7 => oer_portable_bounded::bits::U32::constant::<0x7>(),
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits()
+                self.bits().get()
             }
 
             /// The declared value `bits`, if it is one.
             #[inline]
-            pub const fn from_bits(bits: u32) -> Option<Self> {
-                match bits {
+            pub const fn from_bits(bits: oer_portable_bounded::bits::U32<7>) -> Option<Self> {
+                match bits.get() {
                     0x0 => Some(Self::Mcs0),
                     0x1 => Some(Self::Mcs1),
                     0x2 => Some(Self::Mcs2),
@@ -305971,22 +306882,24 @@ pub mod wifi_mac {
         }
 
         impl Stbc {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<2> {
+                match self {
+                    Stbc::None => oer_portable_bounded::bits::U32::constant::<0x0>(),
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits() << 28
+                self.bits().get() << 28
             }
 
             /// The declared value `bits`, if it is one.
             #[inline]
-            pub const fn from_bits(bits: u32) -> Option<Self> {
-                match bits {
+            pub const fn from_bits(bits: oer_portable_bounded::bits::U32<2>) -> Option<Self> {
+                match bits.get() {
                     0x0 => Some(Self::None),
                     _ => None,
                 }
@@ -306031,7 +306944,7 @@ pub mod wifi_mac {
             /// The `MCS` field as its declared value, if it is one.
             #[inline]
             pub const fn mcs_variant(self) -> Option<Mcs> {
-                Mcs::from_bits(self.0 & 0x7f)
+                Mcs::from_bits(oer_portable_bounded::bits::U32::<7>::field::<0>(self.0))
             }
 
             /// Standard HT-SIG1 channel-width bit: zero selects 20 MHz and one selects 40 MHz.
@@ -306079,7 +306992,7 @@ pub mod wifi_mac {
             /// The `STBC` field as its declared value, if it is one.
             #[inline]
             pub const fn stbc_variant(self) -> Option<Stbc> {
-                Stbc::from_bits((self.0 >> 28) & 0x3)
+                Stbc::from_bits(oer_portable_bounded::bits::U32::<2>::field::<28>(self.0))
             }
 
             /// The `FEC_CODING` field.
@@ -306108,7 +307021,7 @@ pub mod wifi_mac {
             /// The `MCS` field as its declared value, if it is one.
             #[inline]
             pub const fn mcs_variant(&self) -> Option<Mcs> {
-                Mcs::from_bits(self.0 & 0x7f)
+                Mcs::from_bits(oer_portable_bounded::bits::U32::<7>::field::<0>(self.0))
             }
 
             /// Standard HT-SIG1 channel-width bit: zero selects 20 MHz and one selects 40 MHz.
@@ -306156,7 +307069,7 @@ pub mod wifi_mac {
             /// The `STBC` field as its declared value, if it is one.
             #[inline]
             pub const fn stbc_variant(&self) -> Option<Stbc> {
-                Stbc::from_bits((self.0 >> 28) & 0x3)
+                Stbc::from_bits(oer_portable_bounded::bits::U32::<2>::field::<28>(self.0))
             }
 
             /// The `FEC_CODING` field.
@@ -306635,22 +307548,33 @@ pub mod wifi_mac {
         }
 
         impl Mcs {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<4> {
+                match self {
+                    Mcs::Mcs0 => oer_portable_bounded::bits::U32::constant::<0x0>(),
+                    Mcs::Mcs1 => oer_portable_bounded::bits::U32::constant::<0x1>(),
+                    Mcs::Mcs2 => oer_portable_bounded::bits::U32::constant::<0x2>(),
+                    Mcs::Mcs3 => oer_portable_bounded::bits::U32::constant::<0x3>(),
+                    Mcs::Mcs4 => oer_portable_bounded::bits::U32::constant::<0x4>(),
+                    Mcs::Mcs5 => oer_portable_bounded::bits::U32::constant::<0x5>(),
+                    Mcs::Mcs6 => oer_portable_bounded::bits::U32::constant::<0x6>(),
+                    Mcs::Mcs7 => oer_portable_bounded::bits::U32::constant::<0x7>(),
+                    Mcs::Mcs8 => oer_portable_bounded::bits::U32::constant::<0x8>(),
+                    Mcs::Mcs9 => oer_portable_bounded::bits::U32::constant::<0x9>(),
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits() << 3
+                self.bits().get() << 3
             }
 
             /// The declared value `bits`, if it is one.
             #[inline]
-            pub const fn from_bits(bits: u32) -> Option<Self> {
-                match bits {
+            pub const fn from_bits(bits: oer_portable_bounded::bits::U32<4>) -> Option<Self> {
+                match bits.get() {
                     0x0 => Some(Self::Mcs0),
                     0x1 => Some(Self::Mcs1),
                     0x2 => Some(Self::Mcs2),
@@ -306727,22 +307651,24 @@ pub mod wifi_mac {
         }
 
         impl Bandwidth {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<2> {
+                match self {
+                    Bandwidth::Mhz20 => oer_portable_bounded::bits::U32::constant::<0x0>(),
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits() << 19
+                self.bits().get() << 19
             }
 
             /// The declared value `bits`, if it is one.
             #[inline]
-            pub const fn from_bits(bits: u32) -> Option<Self> {
-                match bits {
+            pub const fn from_bits(bits: oer_portable_bounded::bits::U32<2>) -> Option<Self> {
+                match bits.get() {
                     0x0 => Some(Self::Mhz20),
                     _ => None,
                 }
@@ -306776,16 +307702,21 @@ pub mod wifi_mac {
         }
 
         impl GiLtf {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<2> {
+                match self {
+                    GiLtf::OneLtf800ns => oer_portable_bounded::bits::U32::constant::<0x0>(),
+                    GiLtf::TwoLtf800ns => oer_portable_bounded::bits::U32::constant::<0x1>(),
+                    GiLtf::TwoLtf1600ns => oer_portable_bounded::bits::U32::constant::<0x2>(),
+                    GiLtf::FourLtf3200ns => oer_portable_bounded::bits::U32::constant::<0x3>(),
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits() << 21
+                self.bits().get() << 21
             }
 
             /// The value of the field in the low bits of `bits`; the field has
@@ -306815,22 +307746,26 @@ pub mod wifi_mac {
         }
 
         impl NstsAndMidamblePeriodicity {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<3> {
+                match self {
+                    NstsAndMidamblePeriodicity::OneStreamNoMidamble => {
+                        oer_portable_bounded::bits::U32::constant::<0x0>()
+                    }
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits() << 23
+                self.bits().get() << 23
             }
 
             /// The declared value `bits`, if it is one.
             #[inline]
-            pub const fn from_bits(bits: u32) -> Option<Self> {
-                match bits {
+            pub const fn from_bits(bits: oer_portable_bounded::bits::U32<3>) -> Option<Self> {
+                match bits.get() {
                     0x0 => Some(Self::OneStreamNoMidamble),
                     _ => None,
                 }
@@ -306888,7 +307823,7 @@ pub mod wifi_mac {
             /// The `MCS` field as its declared value, if it is one.
             #[inline]
             pub const fn mcs_variant(self) -> Option<Mcs> {
-                Mcs::from_bits((self.0 >> 3) & 0xf)
+                Mcs::from_bits(oer_portable_bounded::bits::U32::<4>::field::<3>(self.0))
             }
 
             /// Complete libpp[hal_mac_tx.o]::mac_tx_set_hesig copies descriptor-state word at offset 0x30 bit 15 into HE-SIG-A1 bit 7. Complete libpp[trc.o]::rcGetDCMMaxRate bounds the ordinary BCC DCM rate family to MCS0, MCS1 and MCS3 according to the peer DCM receive constellation. The vendor raw-TX configuration path independently set descriptor byte +0x31 bit 7 while retaining descriptor rate 0x1a, and the live formatter published HE-SIG-A1 0xfc204087. The owned open S-MPDU path reproduced that word and received an ordinary ACK with completion status zero. Rate-bounded open A-MPDUs with 30, 29 and 26 MPDUs then received BlockAck at MCS0 for the three qualified GI/LTF selectors. Explicit DCM and rate-control fallback therefore use distinct descriptor-code domains; BPSK DCM TX is hardware-qualified for both S-MPDU and multi-subframe A-MPDU, while QPSK and 16-QAM still require a capable peer.
@@ -306924,7 +307859,7 @@ pub mod wifi_mac {
             /// The `BANDWIDTH` field as its declared value, if it is one.
             #[inline]
             pub const fn bandwidth_variant(self) -> Option<Bandwidth> {
-                Bandwidth::from_bits((self.0 >> 19) & 0x3)
+                Bandwidth::from_bits(oer_portable_bounded::bits::U32::<2>::field::<19>(self.0))
             }
 
             /// The `GI_LTF` field.
@@ -306944,7 +307879,9 @@ pub mod wifi_mac {
             pub const fn nsts_and_midamble_periodicity_variant(
                 self,
             ) -> Option<NstsAndMidamblePeriodicity> {
-                NstsAndMidamblePeriodicity::from_bits((self.0 >> 23) & 0x7)
+                NstsAndMidamblePeriodicity::from_bits(
+                    oer_portable_bounded::bits::U32::<3>::field::<23>(self.0),
+                )
             }
 
             /// Complete formatter ORs 0xfc000000 before publication; both synchronous vendor captures retained all six bits.
@@ -306985,7 +307922,7 @@ pub mod wifi_mac {
             /// The `MCS` field as its declared value, if it is one.
             #[inline]
             pub const fn mcs_variant(&self) -> Option<Mcs> {
-                Mcs::from_bits((self.0 >> 3) & 0xf)
+                Mcs::from_bits(oer_portable_bounded::bits::U32::<4>::field::<3>(self.0))
             }
 
             /// Complete libpp[hal_mac_tx.o]::mac_tx_set_hesig copies descriptor-state word at offset 0x30 bit 15 into HE-SIG-A1 bit 7. Complete libpp[trc.o]::rcGetDCMMaxRate bounds the ordinary BCC DCM rate family to MCS0, MCS1 and MCS3 according to the peer DCM receive constellation. The vendor raw-TX configuration path independently set descriptor byte +0x31 bit 7 while retaining descriptor rate 0x1a, and the live formatter published HE-SIG-A1 0xfc204087. The owned open S-MPDU path reproduced that word and received an ordinary ACK with completion status zero. Rate-bounded open A-MPDUs with 30, 29 and 26 MPDUs then received BlockAck at MCS0 for the three qualified GI/LTF selectors. Explicit DCM and rate-control fallback therefore use distinct descriptor-code domains; BPSK DCM TX is hardware-qualified for both S-MPDU and multi-subframe A-MPDU, while QPSK and 16-QAM still require a capable peer.
@@ -307021,7 +307958,7 @@ pub mod wifi_mac {
             /// The `BANDWIDTH` field as its declared value, if it is one.
             #[inline]
             pub const fn bandwidth_variant(&self) -> Option<Bandwidth> {
-                Bandwidth::from_bits((self.0 >> 19) & 0x3)
+                Bandwidth::from_bits(oer_portable_bounded::bits::U32::<2>::field::<19>(self.0))
             }
 
             /// The `GI_LTF` field.
@@ -307043,7 +307980,9 @@ pub mod wifi_mac {
             pub const fn nsts_and_midamble_periodicity_variant(
                 &self,
             ) -> Option<NstsAndMidamblePeriodicity> {
-                NstsAndMidamblePeriodicity::from_bits((self.0 >> 23) & 0x7)
+                NstsAndMidamblePeriodicity::from_bits(
+                    oer_portable_bounded::bits::U32::<3>::field::<23>(self.0),
+                )
             }
 
             /// Complete formatter ORs 0xfc000000 before publication; both synchronous vendor captures retained all six bits.
@@ -307127,7 +308066,7 @@ pub mod wifi_mac {
             /// Set `GI_LTF`.
             #[inline]
             pub fn set_gi_ltf(&mut self, value: GiLtf) -> &mut Self {
-                self.0 = (self.0 & 0xff9fffff) | (value.bits() << 21);
+                self.0 = (self.0 & 0xff9fffff) | (value.bits().get() << 21);
                 self
             }
 
@@ -307448,22 +308387,24 @@ pub mod wifi_mac {
         }
 
         impl LinkIndex {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<7> {
+                match self {
+                    LinkIndex::End => oer_portable_bounded::bits::U32::constant::<0x7f>(),
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits()
+                self.bits().get()
             }
 
             /// The declared value `bits`, if it is one.
             #[inline]
-            pub const fn from_bits(bits: u32) -> Option<Self> {
-                match bits {
+            pub const fn from_bits(bits: oer_portable_bounded::bits::U32<7>) -> Option<Self> {
+                match bits.get() {
                     0x7f => Some(Self::End),
                     _ => None,
                 }
@@ -307494,7 +308435,7 @@ pub mod wifi_mac {
             /// The `LINK_INDEX` field as its declared value, if it is one.
             #[inline]
             pub const fn link_index_variant(self) -> Option<LinkIndex> {
-                LinkIndex::from_bits(self.0 & 0x7f)
+                LinkIndex::from_bits(oer_portable_bounded::bits::U32::<7>::field::<0>(self.0))
             }
         }
 
@@ -307511,7 +308452,7 @@ pub mod wifi_mac {
             /// The `LINK_INDEX` field as its declared value, if it is one.
             #[inline]
             pub const fn link_index_variant(&self) -> Option<LinkIndex> {
-                LinkIndex::from_bits(self.0 & 0x7f)
+                LinkIndex::from_bits(oer_portable_bounded::bits::U32::<7>::field::<0>(self.0))
             }
 
             /// Set `LINK_INDEX`.
@@ -307857,22 +308798,31 @@ pub mod wifi_mac {
         }
 
         impl Ht40Mcs {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<4> {
+                match self {
+                    Ht40Mcs::Mcs0 => oer_portable_bounded::bits::U32::constant::<0x0>(),
+                    Ht40Mcs::Mcs1 => oer_portable_bounded::bits::U32::constant::<0x1>(),
+                    Ht40Mcs::Mcs2 => oer_portable_bounded::bits::U32::constant::<0x2>(),
+                    Ht40Mcs::Mcs3 => oer_portable_bounded::bits::U32::constant::<0x3>(),
+                    Ht40Mcs::Mcs4 => oer_portable_bounded::bits::U32::constant::<0x4>(),
+                    Ht40Mcs::Mcs5 => oer_portable_bounded::bits::U32::constant::<0x5>(),
+                    Ht40Mcs::Mcs6 => oer_portable_bounded::bits::U32::constant::<0x6>(),
+                    Ht40Mcs::Mcs7 => oer_portable_bounded::bits::U32::constant::<0x7>(),
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits() << 28
+                self.bits().get() << 28
             }
 
             /// The declared value `bits`, if it is one.
             #[inline]
-            pub const fn from_bits(bits: u32) -> Option<Self> {
-                match bits {
+            pub const fn from_bits(bits: oer_portable_bounded::bits::U32<4>) -> Option<Self> {
+                match bits.get() {
                     0x0 => Some(Self::Mcs0),
                     0x1 => Some(Self::Mcs1),
                     0x2 => Some(Self::Mcs2),
@@ -307935,7 +308885,7 @@ pub mod wifi_mac {
             /// The `HT40_MCS` field as its declared value, if it is one.
             #[inline]
             pub const fn ht40_mcs_variant(self) -> Option<Ht40Mcs> {
-                Ht40Mcs::from_bits((self.0 >> 28) & 0xf)
+                Ht40Mcs::from_bits(oer_portable_bounded::bits::U32::<4>::field::<28>(self.0))
             }
         }
 
@@ -307970,7 +308920,7 @@ pub mod wifi_mac {
             /// The `HT40_MCS` field as its declared value, if it is one.
             #[inline]
             pub const fn ht40_mcs_variant(&self) -> Option<Ht40Mcs> {
-                Ht40Mcs::from_bits((self.0 >> 28) & 0xf)
+                Ht40Mcs::from_bits(oer_portable_bounded::bits::U32::<4>::field::<28>(self.0))
             }
 
             /// Set `HT40_LENGTH`.
@@ -308098,22 +309048,38 @@ pub mod wifi_mac {
         }
 
         impl RtsRate {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<8> {
+                match self {
+                    RtsRate::Dsss1mLong => oer_portable_bounded::bits::U32::constant::<0x0>(),
+                    RtsRate::Dsss2mLong => oer_portable_bounded::bits::U32::constant::<0x1>(),
+                    RtsRate::Cck5m5Long => oer_portable_bounded::bits::U32::constant::<0x2>(),
+                    RtsRate::Cck11mLong => oer_portable_bounded::bits::U32::constant::<0x3>(),
+                    RtsRate::Dsss2mShort => oer_portable_bounded::bits::U32::constant::<0x5>(),
+                    RtsRate::Cck5m5Short => oer_portable_bounded::bits::U32::constant::<0x6>(),
+                    RtsRate::Cck11mShort => oer_portable_bounded::bits::U32::constant::<0x7>(),
+                    RtsRate::Ofdm48m => oer_portable_bounded::bits::U32::constant::<0x8>(),
+                    RtsRate::Ofdm24m => oer_portable_bounded::bits::U32::constant::<0x9>(),
+                    RtsRate::Ofdm12m => oer_portable_bounded::bits::U32::constant::<0xa>(),
+                    RtsRate::Ofdm6m => oer_portable_bounded::bits::U32::constant::<0xb>(),
+                    RtsRate::Ofdm54m => oer_portable_bounded::bits::U32::constant::<0xc>(),
+                    RtsRate::Ofdm36m => oer_portable_bounded::bits::U32::constant::<0xd>(),
+                    RtsRate::Ofdm18m => oer_portable_bounded::bits::U32::constant::<0xe>(),
+                    RtsRate::Ofdm9m => oer_portable_bounded::bits::U32::constant::<0xf>(),
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits() << 6
+                self.bits().get() << 6
             }
 
             /// The declared value `bits`, if it is one.
             #[inline]
-            pub const fn from_bits(bits: u32) -> Option<Self> {
-                match bits {
+            pub const fn from_bits(bits: oer_portable_bounded::bits::U32<8>) -> Option<Self> {
+                match bits.get() {
                     0x0 => Some(Self::Dsss1mLong),
                     0x1 => Some(Self::Dsss2mLong),
                     0x2 => Some(Self::Cck5m5Long),
@@ -308138,7 +309104,7 @@ pub mod wifi_mac {
         impl From<RtsRate> for u8 {
             #[inline]
             fn from(value: RtsRate) -> Self {
-                (value.bits() & 0xff) as u8
+                (value.bits().get() & 0xff) as u8
             }
         }
 
@@ -308179,22 +309145,26 @@ pub mod wifi_mac {
         }
 
         impl TxopListSelect {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<2> {
+                match self {
+                    TxopListSelect::List0 => oer_portable_bounded::bits::U32::constant::<0x0>(),
+                    TxopListSelect::List1 => oer_portable_bounded::bits::U32::constant::<0x1>(),
+                    TxopListSelect::List2 => oer_portable_bounded::bits::U32::constant::<0x2>(),
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits() << 28
+                self.bits().get() << 28
             }
 
             /// The declared value `bits`, if it is one.
             #[inline]
-            pub const fn from_bits(bits: u32) -> Option<Self> {
-                match bits {
+            pub const fn from_bits(bits: oer_portable_bounded::bits::U32<2>) -> Option<Self> {
+                match bits.get() {
                     0x0 => Some(Self::List0),
                     0x1 => Some(Self::List1),
                     0x2 => Some(Self::List2),
@@ -308260,7 +309230,7 @@ pub mod wifi_mac {
             /// The `RTS_RATE` field as its declared value, if it is one.
             #[inline]
             pub const fn rts_rate_variant(self) -> Option<RtsRate> {
-                RtsRate::from_bits((self.0 >> 6) & 0xff)
+                RtsRate::from_bits(oer_portable_bounded::bits::U32::<8>::field::<6>(self.0))
             }
 
             /// The `BITS_14_21_OPAQUE` field.
@@ -308290,7 +309260,7 @@ pub mod wifi_mac {
             /// The `TXOP_LIST_SELECT` field as its declared value, if it is one.
             #[inline]
             pub const fn txop_list_select_variant(self) -> Option<TxopListSelect> {
-                TxopListSelect::from_bits((self.0 >> 28) & 0x3)
+                TxopListSelect::from_bits(oer_portable_bounded::bits::U32::<2>::field::<28>(self.0))
             }
 
             /// Observed source use; the individual hardware meaning is unknown.
@@ -308349,7 +309319,7 @@ pub mod wifi_mac {
             /// The `RTS_RATE` field as its declared value, if it is one.
             #[inline]
             pub const fn rts_rate_variant(&self) -> Option<RtsRate> {
-                RtsRate::from_bits((self.0 >> 6) & 0xff)
+                RtsRate::from_bits(oer_portable_bounded::bits::U32::<8>::field::<6>(self.0))
             }
 
             /// The `BITS_14_21_OPAQUE` field.
@@ -308379,7 +309349,7 @@ pub mod wifi_mac {
             /// The `TXOP_LIST_SELECT` field as its declared value, if it is one.
             #[inline]
             pub const fn txop_list_select_variant(&self) -> Option<TxopListSelect> {
-                TxopListSelect::from_bits((self.0 >> 28) & 0x3)
+                TxopListSelect::from_bits(oer_portable_bounded::bits::U32::<2>::field::<28>(self.0))
             }
 
             /// Observed source use; the individual hardware meaning is unknown.
@@ -308467,7 +309437,7 @@ pub mod wifi_mac {
             /// Set `TXOP_LIST_SELECT`.
             #[inline]
             pub fn set_txop_list_select(&mut self, value: TxopListSelect) -> &mut Self {
-                self.0 = (self.0 & 0xcfffffff) | (value.bits() << 28);
+                self.0 = (self.0 & 0xcfffffff) | (value.bits().get() << 28);
                 self
             }
 
@@ -310317,22 +311287,24 @@ pub mod wifi_mac {
         }
 
         impl NextLink {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<7> {
+                match self {
+                    NextLink::End => oer_portable_bounded::bits::U32::constant::<0x7f>(),
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits() << 14
+                self.bits().get() << 14
             }
 
             /// The declared value `bits`, if it is one.
             #[inline]
-            pub const fn from_bits(bits: u32) -> Option<Self> {
-                match bits {
+            pub const fn from_bits(bits: oer_portable_bounded::bits::U32<7>) -> Option<Self> {
+                match bits.get() {
                     0x7f => Some(Self::End),
                     _ => None,
                 }
@@ -310369,7 +311341,7 @@ pub mod wifi_mac {
             /// The `NEXT_LINK` field as its declared value, if it is one.
             #[inline]
             pub const fn next_link_variant(self) -> Option<NextLink> {
-                NextLink::from_bits((self.0 >> 14) & 0x7f)
+                NextLink::from_bits(oer_portable_bounded::bits::U32::<7>::field::<14>(self.0))
             }
         }
 
@@ -310392,7 +311364,7 @@ pub mod wifi_mac {
             /// The `NEXT_LINK` field as its declared value, if it is one.
             #[inline]
             pub const fn next_link_variant(&self) -> Option<NextLink> {
-                NextLink::from_bits((self.0 >> 14) & 0x7f)
+                NextLink::from_bits(oer_portable_bounded::bits::U32::<7>::field::<14>(self.0))
             }
 
             /// Set `MPDU_LENGTH`.
@@ -310526,22 +311498,28 @@ pub mod wifi_mac {
         }
 
         impl Algorithm {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<3> {
+                match self {
+                    Algorithm::Wep => oer_portable_bounded::bits::U32::constant::<0x1>(),
+                    Algorithm::Tkip => oer_portable_bounded::bits::U32::constant::<0x2>(),
+                    Algorithm::Ccmp => oer_portable_bounded::bits::U32::constant::<0x3>(),
+                    Algorithm::Sms4 => oer_portable_bounded::bits::U32::constant::<0x4>(),
+                    Algorithm::Gcmp => oer_portable_bounded::bits::U32::constant::<0x5>(),
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits() << 18
+                self.bits().get() << 18
             }
 
             /// The declared value `bits`, if it is one.
             #[inline]
-            pub const fn from_bits(bits: u32) -> Option<Self> {
-                match bits {
+            pub const fn from_bits(bits: oer_portable_bounded::bits::U32<3>) -> Option<Self> {
+                match bits.get() {
                     0x1 => Some(Self::Wep),
                     0x2 => Some(Self::Tkip),
                     0x3 => Some(Self::Ccmp),
@@ -310581,22 +311559,25 @@ pub mod wifi_mac {
         }
 
         impl Direction {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<3> {
+                match self {
+                    Direction::Pairwise => oer_portable_bounded::bits::U32::constant::<0x3>(),
+                    Direction::Group => oer_portable_bounded::bits::U32::constant::<0x6>(),
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits() << 21
+                self.bits().get() << 21
             }
 
             /// The declared value `bits`, if it is one.
             #[inline]
-            pub const fn from_bits(bits: u32) -> Option<Self> {
-                match bits {
+            pub const fn from_bits(bits: oer_portable_bounded::bits::U32<3>) -> Option<Self> {
+                match bits.get() {
                     0x3 => Some(Self::Pairwise),
                     0x6 => Some(Self::Group),
                     _ => None,
@@ -310651,22 +311632,27 @@ pub mod wifi_mac {
         }
 
         impl LogicalKeyIndex {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<2> {
+                match self {
+                    LogicalKeyIndex::Pairwise => oer_portable_bounded::bits::U32::constant::<0x0>(),
+                    LogicalKeyIndex::WithoutFlag => {
+                        oer_portable_bounded::bits::U32::constant::<0x3>()
+                    }
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits() << 30
+                self.bits().get() << 30
             }
 
             /// The declared value `bits`, if it is one.
             #[inline]
-            pub const fn from_bits(bits: u32) -> Option<Self> {
-                match bits {
+            pub const fn from_bits(bits: oer_portable_bounded::bits::U32<2>) -> Option<Self> {
+                match bits.get() {
                     0x0 => Some(Self::Pairwise),
                     0x3 => Some(Self::WithoutFlag),
                     _ => None,
@@ -310719,7 +311705,7 @@ pub mod wifi_mac {
             /// The `ALGORITHM` field as its declared value, if it is one.
             #[inline]
             pub const fn algorithm_variant(self) -> Option<Algorithm> {
-                Algorithm::from_bits((self.0 >> 18) & 0x7)
+                Algorithm::from_bits(oer_portable_bounded::bits::U32::<3>::field::<18>(self.0))
             }
 
             /// Key use selector: 3 for a pairwise key, 6 for a group key.
@@ -310731,7 +311717,7 @@ pub mod wifi_mac {
             /// The `DIRECTION` field as its declared value, if it is one.
             #[inline]
             pub const fn direction_variant(self) -> Option<Direction> {
-                Direction::from_bits((self.0 >> 21) & 0x7)
+                Direction::from_bits(oer_portable_bounded::bits::U32::<3>::field::<21>(self.0))
             }
 
             /// Interface the key belongs to: 0 station, 1 access point.
@@ -310761,7 +311747,9 @@ pub mod wifi_mac {
             /// The `LOGICAL_KEY_INDEX` field as its declared value, if it is one.
             #[inline]
             pub const fn logical_key_index_variant(self) -> Option<LogicalKeyIndex> {
-                LogicalKeyIndex::from_bits((self.0 >> 30) & 0x3)
+                LogicalKeyIndex::from_bits(oer_portable_bounded::bits::U32::<2>::field::<30>(
+                    self.0,
+                ))
             }
         }
 
@@ -310796,7 +311784,7 @@ pub mod wifi_mac {
             /// The `ALGORITHM` field as its declared value, if it is one.
             #[inline]
             pub const fn algorithm_variant(&self) -> Option<Algorithm> {
-                Algorithm::from_bits((self.0 >> 18) & 0x7)
+                Algorithm::from_bits(oer_portable_bounded::bits::U32::<3>::field::<18>(self.0))
             }
 
             /// Key use selector: 3 for a pairwise key, 6 for a group key.
@@ -310808,7 +311796,7 @@ pub mod wifi_mac {
             /// The `DIRECTION` field as its declared value, if it is one.
             #[inline]
             pub const fn direction_variant(&self) -> Option<Direction> {
-                Direction::from_bits((self.0 >> 21) & 0x7)
+                Direction::from_bits(oer_portable_bounded::bits::U32::<3>::field::<21>(self.0))
             }
 
             /// Interface the key belongs to: 0 station, 1 access point.
@@ -310838,7 +311826,9 @@ pub mod wifi_mac {
             /// The `LOGICAL_KEY_INDEX` field as its declared value, if it is one.
             #[inline]
             pub const fn logical_key_index_variant(&self) -> Option<LogicalKeyIndex> {
-                LogicalKeyIndex::from_bits((self.0 >> 30) & 0x3)
+                LogicalKeyIndex::from_bits(oer_portable_bounded::bits::U32::<2>::field::<30>(
+                    self.0,
+                ))
             }
 
             /// Set `PEER_HIGH`.
@@ -310885,7 +311875,7 @@ pub mod wifi_mac {
             /// Set `INTERFACE`.
             #[inline]
             pub fn set_interface(&mut self, value: super::dictionaries::Interface) -> &mut Self {
-                self.0 = (self.0 & 0xfcffffff) | (value.bits() << 24);
+                self.0 = (self.0 & 0xfcffffff) | (value.bits().get() << 24);
                 self
             }
 
@@ -311373,22 +312363,26 @@ pub mod wifi_mac {
         }
 
         impl Stream0Code {
-            /// The value's field bits.
+            /// The value as the number of its field's width.
             #[inline]
-            pub const fn bits(self) -> u32 {
-                self as u32
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<8> {
+                match self {
+                    Stream0Code::SaturatedOrInvalid => {
+                        oer_portable_bounded::bits::U32::constant::<0x7f>()
+                    }
+                }
             }
 
             /// The value positioned in its register.
             #[inline]
             pub const fn register_bits(self) -> u32 {
-                self.bits()
+                self.bits().get()
             }
 
             /// The declared value `bits`, if it is one.
             #[inline]
-            pub const fn from_bits(bits: u32) -> Option<Self> {
-                match bits {
+            pub const fn from_bits(bits: oer_portable_bounded::bits::U32<8>) -> Option<Self> {
+                match bits.get() {
                     0x7f => Some(Self::SaturatedOrInvalid),
                     _ => None,
                 }
@@ -311409,7 +312403,7 @@ pub mod wifi_mac {
             /// The `STREAM_0_CODE` field as its declared value, if it is one.
             #[inline]
             pub const fn stream_0_code_variant(self) -> Option<Stream0Code> {
-                Stream0Code::from_bits(self.0 & 0xff)
+                Stream0Code::from_bits(oer_portable_bounded::bits::U32::<8>::field::<0>(self.0))
             }
         }
     }
@@ -323168,16 +324162,11 @@ pub mod layouts {
     /// The `WIFI_RX_RATE_CONTROL_FLAGS.FLAGS` range.
     /// SOURCE: BLOB_LIBPP_RX_RATE_ROUTE.
     #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-    pub struct WifiRxRateControlFlagsFlags(u8);
+    pub struct WifiRxRateControlFlagsFlags(pub(crate) u8);
 
     impl WifiRxRateControlFlagsFlags {
         /// The all-zero value, the word a range is built from.
         pub const ZERO: Self = Self(0);
-
-        /// The range's little-endian value.
-        pub const fn bits(self) -> u8 {
-            self.0
-        }
 
         /// Width of `RXMATCH0` in bits.
         pub const RXMATCH0_WIDTH: u32 = 1;
@@ -323213,6 +324202,15 @@ pub mod layouts {
         /// SOURCE: VENDOR_WIFI_RX_IDENTITIES.
         pub const fn rxmatch2(self) -> bool {
             self.0 & 0x40 != 0
+        }
+    }
+
+    impl crate::LayoutWord for WifiRxRateControlFlagsFlags {
+        type Word = u8;
+
+        #[inline]
+        fn word(self) -> u8 {
+            self.0
         }
     }
 
@@ -323271,21 +324269,11 @@ pub mod layouts {
     /// The `WIFI_TX_DESCRIPTOR_PREFIX.FLAGS` range.
     /// SOURCE: BLOB_LIBNET80211_ORDINARY_TX_DESCRIPTOR.
     #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-    pub struct WifiTxDescriptorPrefixFlags(u32);
+    pub struct WifiTxDescriptorPrefixFlags(pub(crate) u32);
 
     impl WifiTxDescriptorPrefixFlags {
         /// The all-zero value, the word a range is built from.
         pub const ZERO: Self = Self(0);
-
-        /// The range's little-endian value.
-        pub const fn bits(self) -> u32 {
-            self.0
-        }
-
-        /// The value of a range image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
 
         /// Width of `STATION_REQUEST` in bits.
         pub const STATION_REQUEST_WIDTH: u32 = 1;
@@ -323351,26 +324339,25 @@ pub mod layouts {
         }
     }
 
+    impl crate::LayoutWord for WifiTxDescriptorPrefixFlags {
+        type Word = u32;
+
+        #[inline]
+        fn word(self) -> u32 {
+            self.0
+        }
+    }
+
     /// Project-assigned name.
     ///
     /// The `WIFI_TX_DESCRIPTOR_PREFIX.PRIORITY` range.
     /// SOURCE: BLOB_LIBNET80211_ORDINARY_TX_DESCRIPTOR.
     #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-    pub struct WifiTxDescriptorPrefixPriority(u8);
+    pub struct WifiTxDescriptorPrefixPriority(pub(crate) u8);
 
     impl WifiTxDescriptorPrefixPriority {
         /// The all-zero value, the word a range is built from.
         pub const ZERO: Self = Self(0);
-
-        /// The range's little-endian value.
-        pub const fn bits(self) -> u8 {
-            self.0
-        }
-
-        /// The value of a range image; every bit pattern is one.
-        pub const fn from_bits(bits: u8) -> Self {
-            Self(bits)
-        }
 
         /// Width of `USER_PRIORITY` in bits.
         pub const USER_PRIORITY_WIDTH: u32 = 4;
@@ -323439,26 +324426,25 @@ pub mod layouts {
         }
     }
 
+    impl crate::LayoutWord for WifiTxDescriptorPrefixPriority {
+        type Word = u8;
+
+        #[inline]
+        fn word(self) -> u8 {
+            self.0
+        }
+    }
+
     /// Project-assigned name.
     ///
     /// The `WIFI_TX_DESCRIPTOR_PREFIX.SECURITY` range.
     /// SOURCE: BLOB_LIBNET80211_ORDINARY_TX_DESCRIPTOR.
     #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-    pub struct WifiTxDescriptorPrefixSecurity(u32);
+    pub struct WifiTxDescriptorPrefixSecurity(pub(crate) u32);
 
     impl WifiTxDescriptorPrefixSecurity {
         /// The all-zero value, the word a range is built from.
         pub const ZERO: Self = Self(0);
-
-        /// The range's little-endian value.
-        pub const fn bits(self) -> u32 {
-            self.0
-        }
-
-        /// The value of a range image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
 
         /// Width of `STATION_STATE` in bits.
         pub const STATION_STATE_WIDTH: u32 = 1;
@@ -323515,6 +324501,15 @@ pub mod layouts {
         }
     }
 
+    impl crate::LayoutWord for WifiTxDescriptorPrefixSecurity {
+        type Word = u32;
+
+        #[inline]
+        fn word(self) -> u32 {
+            self.0
+        }
+    }
+
     /// A writer over the 20 bytes the CPU fills in: typed ranges, no raw
     /// byte access outside this generated code.
     #[derive(Debug, Eq, PartialEq)]
@@ -323535,7 +324530,7 @@ pub mod layouts {
 
         /// Store the `FLAGS` range, little-endian.
         pub fn set_flags(&mut self, value: WifiTxDescriptorPrefixFlags) {
-            let bytes = value.bits().to_le_bytes();
+            let bytes = value.0.to_le_bytes();
             self.bytes[0] = bytes[0];
             self.bytes[1] = bytes[1];
             self.bytes[2] = bytes[2];
@@ -323549,7 +324544,7 @@ pub mod layouts {
 
         /// Store the `PRIORITY` range, little-endian.
         pub fn set_priority(&mut self, value: WifiTxDescriptorPrefixPriority) {
-            let bytes = value.bits().to_le_bytes();
+            let bytes = value.0.to_le_bytes();
             self.bytes[4] = bytes[0];
         }
 
@@ -323560,7 +324555,7 @@ pub mod layouts {
 
         /// Store the `SECURITY` range, little-endian.
         pub fn set_security(&mut self, value: WifiTxDescriptorPrefixSecurity) {
-            let bytes = value.bits().to_le_bytes();
+            let bytes = value.0.to_le_bytes();
             self.bytes[16] = bytes[0];
             self.bytes[17] = bytes[1];
             self.bytes[18] = bytes[2];
@@ -323613,21 +324608,11 @@ pub mod layouts {
     /// The `PHY_FREQUENCY_I2C_COMMAND.COMMAND` range.
     /// SOURCE: ROM_REV0_PHY_FREQUENCY_PACKING.
     #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-    pub struct PhyFrequencyI2cCommandCommand(u32);
+    pub struct PhyFrequencyI2cCommandCommand(pub(crate) u32);
 
     impl PhyFrequencyI2cCommandCommand {
         /// The all-zero value, the word a range is built from.
         pub const ZERO: Self = Self(0);
-
-        /// The range's little-endian value.
-        pub const fn bits(self) -> u32 {
-            self.0
-        }
-
-        /// The value of a range image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
 
         /// Width of `BLOCK` in bits.
         pub const BLOCK_WIDTH: u32 = 8;
@@ -323681,6 +324666,15 @@ pub mod layouts {
         }
     }
 
+    impl crate::LayoutWord for PhyFrequencyI2cCommandCommand {
+        type Word = u32;
+
+        #[inline]
+        fn word(self) -> u32 {
+            self.0
+        }
+    }
+
     /// A writer over the 4 bytes the CPU fills in: typed ranges, no raw
     /// byte access outside this generated code.
     #[derive(Debug, Eq, PartialEq)]
@@ -323701,7 +324695,7 @@ pub mod layouts {
 
         /// Store the `COMMAND` range, little-endian.
         pub fn set_command(&mut self, value: PhyFrequencyI2cCommandCommand) {
-            let bytes = value.bits().to_le_bytes();
+            let bytes = value.0.to_le_bytes();
             self.bytes[0] = bytes[0];
             self.bytes[1] = bytes[1];
             self.bytes[2] = bytes[2];
@@ -323774,21 +324768,11 @@ pub mod layouts {
     /// The `PHY_FREQUENCY_MEMORY_RECORD.CAP_AND_SDM` range.
     /// SOURCE: BLOB_LIBPHY_PHY_RF_FREQUENCY_PACKING, ROM_REV0_PHY_FREQUENCY_PACKING.
     #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-    pub struct PhyFrequencyMemoryRecordCapAndSdm(u32);
+    pub struct PhyFrequencyMemoryRecordCapAndSdm(pub(crate) u32);
 
     impl PhyFrequencyMemoryRecordCapAndSdm {
         /// The all-zero value, the word a range is built from.
         pub const ZERO: Self = Self(0);
-
-        /// The range's little-endian value.
-        pub const fn bits(self) -> u32 {
-            self.0
-        }
-
-        /// The value of a range image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
 
         /// Width of `CAP_LOW` in bits.
         pub const CAP_LOW_WIDTH: u32 = 8;
@@ -323842,26 +324826,25 @@ pub mod layouts {
         }
     }
 
+    impl crate::LayoutWord for PhyFrequencyMemoryRecordCapAndSdm {
+        type Word = u32;
+
+        #[inline]
+        fn word(self) -> u32 {
+            self.0
+        }
+    }
+
     /// Project-assigned name.
     ///
     /// The `PHY_FREQUENCY_MEMORY_RECORD.SDM_HIGH` range.
     /// SOURCE: BLOB_LIBPHY_PHY_RF_FREQUENCY_PACKING, ROM_REV0_PHY_FREQUENCY_PACKING.
     #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-    pub struct PhyFrequencyMemoryRecordSdmHigh(u32);
+    pub struct PhyFrequencyMemoryRecordSdmHigh(pub(crate) u32);
 
     impl PhyFrequencyMemoryRecordSdmHigh {
         /// The all-zero value, the word a range is built from.
         pub const ZERO: Self = Self(0);
-
-        /// The range's little-endian value.
-        pub const fn bits(self) -> u32 {
-            self.0
-        }
-
-        /// The value of a range image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
 
         /// Width of `LOWER_MIDDLE` in bits.
         pub const LOWER_MIDDLE_WIDTH: u32 = 8;
@@ -323915,26 +324898,25 @@ pub mod layouts {
         }
     }
 
+    impl crate::LayoutWord for PhyFrequencyMemoryRecordSdmHigh {
+        type Word = u32;
+
+        #[inline]
+        fn word(self) -> u32 {
+            self.0
+        }
+    }
+
     /// Project-assigned name.
     ///
     /// The `PHY_FREQUENCY_MEMORY_RECORD.XTAL_DUTY` range.
     /// SOURCE: BLOB_LIBPHY_PHY_RF_FREQUENCY_PACKING, ROM_REV0_PHY_FREQUENCY_PACKING.
     #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-    pub struct PhyFrequencyMemoryRecordXtalDuty(u32);
+    pub struct PhyFrequencyMemoryRecordXtalDuty(pub(crate) u32);
 
     impl PhyFrequencyMemoryRecordXtalDuty {
         /// The all-zero value, the word a range is built from.
         pub const ZERO: Self = Self(0);
-
-        /// The range's little-endian value.
-        pub const fn bits(self) -> u32 {
-            self.0
-        }
-
-        /// The value of a range image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
 
         /// Width of `VALUE` in bits.
         pub const VALUE_WIDTH: u32 = 8;
@@ -323951,6 +324933,15 @@ pub mod layouts {
         /// This value with `VALUE` set to `value`.
         pub const fn with_value(self, value: u8) -> Self {
             Self((self.0 & 0xffffff00) | value as u32)
+        }
+    }
+
+    impl crate::LayoutWord for PhyFrequencyMemoryRecordXtalDuty {
+        type Word = u32;
+
+        #[inline]
+        fn word(self) -> u32 {
+            self.0
         }
     }
 
@@ -323974,7 +324965,7 @@ pub mod layouts {
 
         /// Store the `CAP_AND_SDM` range, little-endian.
         pub fn set_cap_and_sdm(&mut self, value: PhyFrequencyMemoryRecordCapAndSdm) {
-            let bytes = value.bits().to_le_bytes();
+            let bytes = value.0.to_le_bytes();
             self.bytes[0] = bytes[0];
             self.bytes[1] = bytes[1];
             self.bytes[2] = bytes[2];
@@ -323988,7 +324979,7 @@ pub mod layouts {
 
         /// Store the `SDM_HIGH` range, little-endian.
         pub fn set_sdm_high(&mut self, value: PhyFrequencyMemoryRecordSdmHigh) {
-            let bytes = value.bits().to_le_bytes();
+            let bytes = value.0.to_le_bytes();
             self.bytes[4] = bytes[0];
             self.bytes[5] = bytes[1];
             self.bytes[6] = bytes[2];
@@ -324002,7 +324993,7 @@ pub mod layouts {
 
         /// Store the `XTAL_DUTY` range, little-endian.
         pub fn set_xtal_duty(&mut self, value: PhyFrequencyMemoryRecordXtalDuty) {
-            let bytes = value.bits().to_le_bytes();
+            let bytes = value.0.to_le_bytes();
             self.bytes[8] = bytes[0];
             self.bytes[9] = bytes[1];
             self.bytes[10] = bytes[2];
@@ -324015,177 +325006,61 @@ pub mod layouts {
         }
     }
 
-    /// The encoded RFPLL sigma-delta value split into the four analog-register payloads by phy_rfpll_set_freq / phy_write_rfpll_sdm.
+    /// The encoded RFPLL sigma-delta value split into the four analog-register payloads by phy_rfpll_set_freq / phy_write_rfpll_sdm. The ROM's arithmetic adds 0xff00_0000 to the code, and its stores keep bits 26:0 in the four payloads: the bits above are not stored.
     ///
-    /// A decoder over the 4 bytes the hardware wrote, read only after the
-    /// handover that gives them to the CPU.
+    /// The parts of a number the CPU computes, each of its field's width: no
+    /// memory, so no image and no word.
     /// SOURCE: ROM_REV0_PHY_RFPLL_VALUE_PACKING.
     #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-    pub struct PhyRfpllSdmCode<'a> {
-        bytes: &'a [u8; 4],
-    }
-
-    impl<'a> PhyRfpllSdmCode<'a> {
-        /// The structure's size in bytes.
-        pub const SIZE: usize = 4;
-
-        /// Decode the structure from its bytes.
-        pub const fn new(bytes: &'a [u8; 4]) -> Self {
-            Self { bytes }
-        }
-
-        /// The bytes this decoder reads.
-        pub const fn bytes(self) -> &'a [u8; 4] {
-            self.bytes
-        }
-
-        /// The `ENCODED` range: bytes 0x0..0x4, little-endian.
-        pub const fn encoded(self) -> PhyRfpllSdmCodeEncoded {
-            PhyRfpllSdmCodeEncoded(u32::from_le_bytes([
-                self.bytes[0],
-                self.bytes[1],
-                self.bytes[2],
-                self.bytes[3],
-            ]))
-        }
-    }
-
-    /// Project-assigned name.
-    ///
-    /// The `PHY_RFPLL_SDM_CODE.ENCODED` range.
-    /// SOURCE: ROM_REV0_PHY_RFPLL_VALUE_PACKING.
-    #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-    pub struct PhyRfpllSdmCodeEncoded(u32);
-
-    impl PhyRfpllSdmCodeEncoded {
-        /// The all-zero value, the word a range is built from.
-        pub const ZERO: Self = Self(0);
-
-        /// The range's little-endian value.
-        pub const fn bits(self) -> u32 {
-            self.0
-        }
-
-        /// The value of a range image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
-
-        /// Width of `LOW` in bits.
-        pub const LOW_WIDTH: u32 = 3;
-        /// Greatest unsigned image of `LOW`.
-        pub const LOW_MAX: u32 = 0x7;
+    pub struct PhyRfpllSdmCode {
         /// Project-assigned name. Low three SDM bits, written into block 0x63 register 6.
         ///
-        /// `LOW`, bits 2:0; written by the CPU.
+        /// `LOW`, bits 2:0 of the number.
         /// SOURCE: ROM_REV0_PHY_RFPLL_VALUE_PACKING.
-        pub const fn low(self) -> u8 {
-            (self.0 & 0x7) as u8
-        }
-
-        /// This value with `LOW` set to `value`, or `None` when `value` does not
-        /// fit its 3 bits.
-        pub const fn with_low(self, value: u8) -> Option<Self> {
-            if value > 0x7 {
-                None
-            } else {
-                Some(Self((self.0 & 0xfffffff8) | value as u32))
-            }
-        }
-
-        /// This value with `LOW` set to `VALUE`, checked at compile time.
-        pub const fn with_low_constant<const VALUE: u8>(self) -> Self {
-            const {
-                if VALUE > 0x7 {
-                    panic!("the constant fits the layout field")
-                }
-            };
-            let value = VALUE;
-            Self((self.0 & 0xfffffff8) | value as u32)
-        }
-
-        /// Width of `LOWER_MIDDLE` in bits.
-        pub const LOWER_MIDDLE_WIDTH: u32 = 8;
-        /// Greatest unsigned image of `LOWER_MIDDLE`.
-        pub const LOWER_MIDDLE_MAX: u32 = 0xff;
+        pub low: oer_portable_bounded::bits::U8<3>,
         /// Project-assigned name. Payload of block 0x63 register 5.
         ///
-        /// `LOWER_MIDDLE`, bits 10:3; written by the CPU.
+        /// `LOWER_MIDDLE`, bits 10:3 of the number.
         /// SOURCE: ROM_REV0_PHY_RFPLL_VALUE_PACKING.
-        pub const fn lower_middle(self) -> u8 {
-            ((self.0 >> 3) & 0xff) as u8
-        }
-
-        /// This value with `LOWER_MIDDLE` set to `value`.
-        pub const fn with_lower_middle(self, value: u8) -> Self {
-            Self((self.0 & 0xfffff807) | (value as u32) << 3)
-        }
-
-        /// Width of `UPPER_MIDDLE` in bits.
-        pub const UPPER_MIDDLE_WIDTH: u32 = 8;
-        /// Greatest unsigned image of `UPPER_MIDDLE`.
-        pub const UPPER_MIDDLE_MAX: u32 = 0xff;
+        pub lower_middle: oer_portable_bounded::bits::U8<8>,
         /// Project-assigned name. Payload of block 0x63 register 4.
         ///
-        /// `UPPER_MIDDLE`, bits 18:11; written by the CPU.
+        /// `UPPER_MIDDLE`, bits 18:11 of the number.
         /// SOURCE: ROM_REV0_PHY_RFPLL_VALUE_PACKING.
-        pub const fn upper_middle(self) -> u8 {
-            ((self.0 >> 11) & 0xff) as u8
-        }
-
-        /// This value with `UPPER_MIDDLE` set to `value`.
-        pub const fn with_upper_middle(self, value: u8) -> Self {
-            Self((self.0 & 0xfff807ff) | (value as u32) << 11)
-        }
-
-        /// Width of `MOST_SIGNIFICANT` in bits.
-        pub const MOST_SIGNIFICANT_WIDTH: u32 = 8;
-        /// Greatest unsigned image of `MOST_SIGNIFICANT`.
-        pub const MOST_SIGNIFICANT_MAX: u32 = 0xff;
+        pub upper_middle: oer_portable_bounded::bits::U8<8>,
         /// Project-assigned name. Payload of block 0x63 register 3.
         ///
-        /// `MOST_SIGNIFICANT`, bits 26:19; written by the CPU.
+        /// `MOST_SIGNIFICANT`, bits 26:19 of the number.
         /// SOURCE: ROM_REV0_PHY_RFPLL_VALUE_PACKING.
-        pub const fn most_significant(self) -> u8 {
-            ((self.0 >> 19) & 0xff) as u8
-        }
-
-        /// This value with `MOST_SIGNIFICANT` set to `value`.
-        pub const fn with_most_significant(self, value: u8) -> Self {
-            Self((self.0 & 0xf807ffff) | (value as u32) << 19)
-        }
+        pub most_significant: oer_portable_bounded::bits::U8<8>,
     }
 
-    /// A writer over the 4 bytes the CPU fills in: typed ranges, no raw
-    /// byte access outside this generated code.
-    #[derive(Debug, Eq, PartialEq)]
-    pub struct PhyRfpllSdmCodeMut<'a> {
-        bytes: &'a mut [u8; 4],
-    }
+    impl PhyRfpllSdmCode {
+        /// Width of `LOW` in bits.
+        pub const LOW_WIDTH: u32 = 3;
+        /// Width of `LOWER_MIDDLE` in bits.
+        pub const LOWER_MIDDLE_WIDTH: u32 = 8;
+        /// Width of `UPPER_MIDDLE` in bits.
+        pub const UPPER_MIDDLE_WIDTH: u32 = 8;
+        /// Width of `MOST_SIGNIFICANT` in bits.
+        pub const MOST_SIGNIFICANT_WIDTH: u32 = 8;
 
-    impl<'a> PhyRfpllSdmCodeMut<'a> {
-        /// Write through the structure's bytes.
-        pub const fn new(bytes: &'a mut [u8; 4]) -> Self {
-            Self { bytes }
-        }
-
-        /// A read-only decoder over the bytes written so far.
-        pub const fn view(&self) -> PhyRfpllSdmCode<'_> {
-            PhyRfpllSdmCode::new(self.bytes)
-        }
-
-        /// Store the `ENCODED` range, little-endian.
-        pub fn set_encoded(&mut self, value: PhyRfpllSdmCodeEncoded) {
-            let bytes = value.bits().to_le_bytes();
-            self.bytes[0] = bytes[0];
-            self.bytes[1] = bytes[1];
-            self.bytes[2] = bytes[2];
-            self.bytes[3] = bytes[3];
-        }
-
-        /// The `ENCODED` range as last stored.
-        pub const fn encoded(&self) -> PhyRfpllSdmCodeEncoded {
-            self.view().encoded()
+        /// The parts of `number`, each cut at its field's bits; bits outside
+        /// every part are not stored.
+        #[inline]
+        pub const fn split(number: u32) -> Self {
+            Self {
+                low: oer_portable_bounded::bits::U8::<3>::field::<0>((number & 0x7) as u8),
+                lower_middle: oer_portable_bounded::bits::U8::<8>::field::<0>(
+                    ((number >> 3) & 0xff) as u8,
+                ),
+                upper_middle: oer_portable_bounded::bits::U8::<8>::field::<0>(
+                    ((number >> 11) & 0xff) as u8,
+                ),
+                most_significant: oer_portable_bounded::bits::U8::<8>::field::<0>(
+                    ((number >> 19) & 0xff) as u8,
+                ),
+            }
         }
     }
 
@@ -324273,21 +325148,11 @@ pub mod layouts {
     /// A value of the `WIFI_RX_DMA_DESCRIPTOR.CONTROL` word.
     /// SOURCE: HW18_RX_HEAD_LEADING_PRESERVATION_20261027, HW18_RX_OWNER_BARRIER_20261027, HW18_RX_COMMITTED_PREFIX_20261027, HW18_RX_FCS_CORRELATION_20261027, HW18_RX_UNCOMMITTED_WRITES_20261027, ROM_REV0_WDEV_APPEND_RX_BLOCKS, ROM_REV0_HAL_MAC_RX_LAST_DESCRIPTOR, HIL_W1_RX_WALKER_2026_10_18, HIL_OPEN_RX_LIVE_APPEND_2026_07_27.
     #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-    pub struct WifiRxDmaDescriptorControl(u32);
+    pub struct WifiRxDmaDescriptorControl(pub(crate) u32);
 
     impl WifiRxDmaDescriptorControl {
         /// The all-zero word.
         pub const ZERO: Self = Self(0);
-
-        /// The value of a word image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
-
-        /// The word image.
-        pub const fn bits(self) -> u32 {
-            self.0
-        }
 
         /// Width of `SIZE` in bits.
         pub const SIZE_WIDTH: u32 = 14;
@@ -324440,6 +325305,15 @@ pub mod layouts {
         }
     }
 
+    impl crate::LayoutWord for WifiRxDmaDescriptorControl {
+        type Word = u32;
+
+        #[inline]
+        fn word(self) -> u32 {
+            self.0
+        }
+    }
+
     /// The `WIFI_RX_DMA_DESCRIPTOR.BUFFER` word as the hardware may change it: volatile access only.
     #[repr(transparent)]
     #[derive(bytemuck::Zeroable)]
@@ -324464,21 +325338,11 @@ pub mod layouts {
     /// A value of the `WIFI_RX_DMA_DESCRIPTOR.BUFFER` word.
     /// SOURCE: HW18_RX_HEAD_LEADING_PRESERVATION_20261027, HW18_RX_OWNER_BARRIER_20261027, HW18_RX_COMMITTED_PREFIX_20261027, HW18_RX_FCS_CORRELATION_20261027, HW18_RX_UNCOMMITTED_WRITES_20261027, ROM_REV0_WDEV_APPEND_RX_BLOCKS, ROM_REV0_HAL_MAC_RX_LAST_DESCRIPTOR, HIL_W1_RX_WALKER_2026_10_18, HIL_OPEN_RX_LIVE_APPEND_2026_07_27.
     #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-    pub struct WifiRxDmaDescriptorBuffer(u32);
+    pub struct WifiRxDmaDescriptorBuffer(pub(crate) u32);
 
     impl WifiRxDmaDescriptorBuffer {
         /// The all-zero word.
         pub const ZERO: Self = Self(0);
-
-        /// The value of a word image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
-
-        /// The word image.
-        pub const fn bits(self) -> u32 {
-            self.0
-        }
 
         /// Width of `ADDRESS` in bits.
         pub const ADDRESS_WIDTH: u32 = 32;
@@ -324495,6 +325359,15 @@ pub mod layouts {
         /// This value with `ADDRESS` set to `value`.
         pub const fn with_address(self, value: DmaWindowAddress) -> Self {
             Self(value.get())
+        }
+    }
+
+    impl crate::LayoutWord for WifiRxDmaDescriptorBuffer {
+        type Word = u32;
+
+        #[inline]
+        fn word(self) -> u32 {
+            self.0
         }
     }
 
@@ -324522,21 +325395,11 @@ pub mod layouts {
     /// A value of the `WIFI_RX_DMA_DESCRIPTOR.NEXT` word.
     /// SOURCE: HW18_RX_HEAD_LEADING_PRESERVATION_20261027, HW18_RX_OWNER_BARRIER_20261027, HW18_RX_COMMITTED_PREFIX_20261027, HW18_RX_FCS_CORRELATION_20261027, HW18_RX_UNCOMMITTED_WRITES_20261027, ROM_REV0_WDEV_APPEND_RX_BLOCKS, ROM_REV0_HAL_MAC_RX_LAST_DESCRIPTOR, HIL_W1_RX_WALKER_2026_10_18, HIL_OPEN_RX_LIVE_APPEND_2026_07_27.
     #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-    pub struct WifiRxDmaDescriptorNext(u32);
+    pub struct WifiRxDmaDescriptorNext(pub(crate) u32);
 
     impl WifiRxDmaDescriptorNext {
         /// The all-zero word.
         pub const ZERO: Self = Self(0);
-
-        /// The value of a word image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
-
-        /// The word image.
-        pub const fn bits(self) -> u32 {
-            self.0
-        }
 
         /// Width of `ADDRESS` in bits.
         pub const ADDRESS_WIDTH: u32 = 32;
@@ -324556,6 +325419,15 @@ pub mod layouts {
                 Some(reference) => reference.address().get(),
                 None => 0,
             })
+        }
+    }
+
+    impl crate::LayoutWord for WifiRxDmaDescriptorNext {
+        type Word = u32;
+
+        #[inline]
+        fn word(self) -> u32 {
+            self.0
         }
     }
 
@@ -324639,21 +325511,11 @@ pub mod layouts {
     /// A value of the `WIFI_BEACON_RX_DESCRIPTOR.CONTROL` word.
     /// SOURCE: BLOB_MAC_BEACON_RX_MEMORY_20261103.
     #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-    pub struct WifiBeaconRxDescriptorControl(u32);
+    pub struct WifiBeaconRxDescriptorControl(pub(crate) u32);
 
     impl WifiBeaconRxDescriptorControl {
         /// The all-zero word.
         pub const ZERO: Self = Self(0);
-
-        /// The value of a word image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
-
-        /// The word image.
-        pub const fn bits(self) -> u32 {
-            self.0
-        }
 
         /// Width of `SIZE` in bits.
         pub const SIZE_WIDTH: u32 = 14;
@@ -324806,6 +325668,15 @@ pub mod layouts {
         }
     }
 
+    impl crate::LayoutWord for WifiBeaconRxDescriptorControl {
+        type Word = u32;
+
+        #[inline]
+        fn word(self) -> u32 {
+            self.0
+        }
+    }
+
     /// The `WIFI_BEACON_RX_DESCRIPTOR.BUFFER` word as the hardware may change it: volatile access only.
     #[repr(transparent)]
     #[derive(bytemuck::Zeroable)]
@@ -324830,21 +325701,11 @@ pub mod layouts {
     /// A value of the `WIFI_BEACON_RX_DESCRIPTOR.BUFFER` word.
     /// SOURCE: BLOB_MAC_BEACON_RX_MEMORY_20261103.
     #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-    pub struct WifiBeaconRxDescriptorBuffer(u32);
+    pub struct WifiBeaconRxDescriptorBuffer(pub(crate) u32);
 
     impl WifiBeaconRxDescriptorBuffer {
         /// The all-zero word.
         pub const ZERO: Self = Self(0);
-
-        /// The value of a word image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
-
-        /// The word image.
-        pub const fn bits(self) -> u32 {
-            self.0
-        }
 
         /// Width of `ADDRESS` in bits.
         pub const ADDRESS_WIDTH: u32 = 32;
@@ -324861,6 +325722,15 @@ pub mod layouts {
         /// This value with `ADDRESS` set to `value`.
         pub const fn with_address(self, value: u32) -> Self {
             Self(value)
+        }
+    }
+
+    impl crate::LayoutWord for WifiBeaconRxDescriptorBuffer {
+        type Word = u32;
+
+        #[inline]
+        fn word(self) -> u32 {
+            self.0
         }
     }
 
@@ -324888,21 +325758,11 @@ pub mod layouts {
     /// A value of the `WIFI_BEACON_RX_DESCRIPTOR.NEXT` word.
     /// SOURCE: BLOB_MAC_BEACON_RX_MEMORY_20261103.
     #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-    pub struct WifiBeaconRxDescriptorNext(u32);
+    pub struct WifiBeaconRxDescriptorNext(pub(crate) u32);
 
     impl WifiBeaconRxDescriptorNext {
         /// The all-zero word.
         pub const ZERO: Self = Self(0);
-
-        /// The value of a word image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
-
-        /// The word image.
-        pub const fn bits(self) -> u32 {
-            self.0
-        }
 
         /// Width of `ADDRESS` in bits.
         pub const ADDRESS_WIDTH: u32 = 32;
@@ -324919,6 +325779,15 @@ pub mod layouts {
         /// This value with `ADDRESS` set to `value`.
         pub const fn with_address(self, value: u32) -> Self {
             Self(value)
+        }
+    }
+
+    impl crate::LayoutWord for WifiBeaconRxDescriptorNext {
+        type Word = u32;
+
+        #[inline]
+        fn word(self) -> u32 {
+            self.0
         }
     }
 
@@ -324986,21 +325855,11 @@ pub mod layouts {
     /// A value of the `WIFI_TXOP_ENTRY.CONTROL` word.
     /// SOURCE: BLOB_MAC_TXOP_LIST_20261103.
     #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-    pub struct WifiTxopEntryControl(u32);
+    pub struct WifiTxopEntryControl(pub(crate) u32);
 
     impl WifiTxopEntryControl {
         /// The all-zero word.
         pub const ZERO: Self = Self(0);
-
-        /// The value of a word image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
-
-        /// The word image.
-        pub const fn bits(self) -> u32 {
-            self.0
-        }
 
         /// Width of `DESCRIPTOR_ADDRESS_LOW` in bits.
         pub const DESCRIPTOR_ADDRESS_LOW_WIDTH: u32 = 20;
@@ -325066,6 +325925,15 @@ pub mod layouts {
             };
             let value = VALUE;
             Self((self.0 & 0xfffff) | (value as u32) << 20)
+        }
+    }
+
+    impl crate::LayoutWord for WifiTxopEntryControl {
+        type Word = u32;
+
+        #[inline]
+        fn word(self) -> u32 {
+            self.0
         }
     }
 
@@ -325206,21 +326074,11 @@ pub mod layouts {
     /// A value of the `WIFI_TX_DMA_DESCRIPTOR.CONTROL` word.
     /// SOURCE: PROMOTED_LMAC_TX, PROMOTED_TX_AMPDU, HIL_OPEN_STA_RATE_CONTROL_2026_07_30.
     #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-    pub struct WifiTxDmaDescriptorControl(u32);
+    pub struct WifiTxDmaDescriptorControl(pub(crate) u32);
 
     impl WifiTxDmaDescriptorControl {
         /// The all-zero word.
         pub const ZERO: Self = Self(0);
-
-        /// The value of a word image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
-
-        /// The word image.
-        pub const fn bits(self) -> u32 {
-            self.0
-        }
 
         /// Width of `SIZE` in bits.
         pub const SIZE_WIDTH: u32 = 14;
@@ -325352,6 +326210,15 @@ pub mod layouts {
         }
     }
 
+    impl crate::LayoutWord for WifiTxDmaDescriptorControl {
+        type Word = u32;
+
+        #[inline]
+        fn word(self) -> u32 {
+            self.0
+        }
+    }
+
     /// The `WIFI_TX_DMA_DESCRIPTOR.BUFFER` word as the hardware may change it: volatile access only.
     #[repr(transparent)]
     #[derive(bytemuck::Zeroable)]
@@ -325376,21 +326243,11 @@ pub mod layouts {
     /// A value of the `WIFI_TX_DMA_DESCRIPTOR.BUFFER` word.
     /// SOURCE: PROMOTED_LMAC_TX, PROMOTED_TX_AMPDU, HIL_OPEN_STA_RATE_CONTROL_2026_07_30.
     #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-    pub struct WifiTxDmaDescriptorBuffer(u32);
+    pub struct WifiTxDmaDescriptorBuffer(pub(crate) u32);
 
     impl WifiTxDmaDescriptorBuffer {
         /// The all-zero word.
         pub const ZERO: Self = Self(0);
-
-        /// The value of a word image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
-
-        /// The word image.
-        pub const fn bits(self) -> u32 {
-            self.0
-        }
 
         /// Width of `ADDRESS` in bits.
         pub const ADDRESS_WIDTH: u32 = 32;
@@ -325407,6 +326264,15 @@ pub mod layouts {
         /// This value with `ADDRESS` set to `value`.
         pub const fn with_address(self, value: DmaWindowAddress) -> Self {
             Self(value.get())
+        }
+    }
+
+    impl crate::LayoutWord for WifiTxDmaDescriptorBuffer {
+        type Word = u32;
+
+        #[inline]
+        fn word(self) -> u32 {
+            self.0
         }
     }
 
@@ -325434,21 +326300,11 @@ pub mod layouts {
     /// A value of the `WIFI_TX_DMA_DESCRIPTOR.NEXT` word.
     /// SOURCE: PROMOTED_LMAC_TX, PROMOTED_TX_AMPDU, HIL_OPEN_STA_RATE_CONTROL_2026_07_30.
     #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-    pub struct WifiTxDmaDescriptorNext(u32);
+    pub struct WifiTxDmaDescriptorNext(pub(crate) u32);
 
     impl WifiTxDmaDescriptorNext {
         /// The all-zero word.
         pub const ZERO: Self = Self(0);
-
-        /// The value of a word image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
-
-        /// The word image.
-        pub const fn bits(self) -> u32 {
-            self.0
-        }
 
         /// Width of `ADDRESS` in bits.
         pub const ADDRESS_WIDTH: u32 = 32;
@@ -325468,6 +326324,15 @@ pub mod layouts {
                 Some(reference) => reference.address().get(),
                 None => 0,
             })
+        }
+    }
+
+    impl crate::LayoutWord for WifiTxDmaDescriptorNext {
+        type Word = u32;
+
+        #[inline]
+        fn word(self) -> u32 {
+            self.0
         }
     }
 
@@ -325555,21 +326420,11 @@ pub mod layouts {
     /// A value of the `AXI_DMA_DESCRIPTOR.CONTROL` word.
     /// SOURCE: ESP_IDF_4D80C1B2_S31_AXI_DMA_DESCRIPTOR.
     #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-    pub struct AxiDmaDescriptorControl(u32);
+    pub struct AxiDmaDescriptorControl(pub(crate) u32);
 
     impl AxiDmaDescriptorControl {
         /// The all-zero word.
         pub const ZERO: Self = Self(0);
-
-        /// The value of a word image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
-
-        /// The word image.
-        pub const fn bits(self) -> u32 {
-            self.0
-        }
 
         /// Width of `SIZE` in bits.
         pub const SIZE_WIDTH: u32 = 12;
@@ -325701,6 +326556,15 @@ pub mod layouts {
         }
     }
 
+    impl crate::LayoutWord for AxiDmaDescriptorControl {
+        type Word = u32;
+
+        #[inline]
+        fn word(self) -> u32 {
+            self.0
+        }
+    }
+
     /// The `AXI_DMA_DESCRIPTOR.BUFFER` word as the hardware may change it: volatile access only.
     #[repr(transparent)]
     #[derive(bytemuck::Zeroable)]
@@ -325723,21 +326587,11 @@ pub mod layouts {
     /// A value of the `AXI_DMA_DESCRIPTOR.BUFFER` word.
     /// SOURCE: ESP_IDF_4D80C1B2_S31_AXI_DMA_DESCRIPTOR.
     #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-    pub struct AxiDmaDescriptorBuffer(u32);
+    pub struct AxiDmaDescriptorBuffer(pub(crate) u32);
 
     impl AxiDmaDescriptorBuffer {
         /// The all-zero word.
         pub const ZERO: Self = Self(0);
-
-        /// The value of a word image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
-
-        /// The word image.
-        pub const fn bits(self) -> u32 {
-            self.0
-        }
 
         /// Width of `ADDRESS` in bits.
         pub const ADDRESS_WIDTH: u32 = 32;
@@ -325754,6 +326608,15 @@ pub mod layouts {
         /// This value with `ADDRESS` set to `value`.
         pub const fn with_address(self, value: DmaWindowAddress) -> Self {
             Self(value.get())
+        }
+    }
+
+    impl crate::LayoutWord for AxiDmaDescriptorBuffer {
+        type Word = u32;
+
+        #[inline]
+        fn word(self) -> u32 {
+            self.0
         }
     }
 
@@ -325779,21 +326642,11 @@ pub mod layouts {
     /// A value of the `AXI_DMA_DESCRIPTOR.NEXT` word.
     /// SOURCE: ESP_IDF_4D80C1B2_S31_AXI_DMA_DESCRIPTOR.
     #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-    pub struct AxiDmaDescriptorNext(u32);
+    pub struct AxiDmaDescriptorNext(pub(crate) u32);
 
     impl AxiDmaDescriptorNext {
         /// The all-zero word.
         pub const ZERO: Self = Self(0);
-
-        /// The value of a word image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
-
-        /// The word image.
-        pub const fn bits(self) -> u32 {
-            self.0
-        }
 
         /// Width of `ADDRESS` in bits.
         pub const ADDRESS_WIDTH: u32 = 32;
@@ -325813,6 +326666,15 @@ pub mod layouts {
                 Some(reference) => reference.address().get(),
                 None => 0,
             })
+        }
+    }
+
+    impl crate::LayoutWord for AxiDmaDescriptorNext {
+        type Word = u32;
+
+        #[inline]
+        fn word(self) -> u32 {
+            self.0
         }
     }
 
@@ -325840,19 +326702,18 @@ pub mod layouts {
     /// A value of the `AXI_DMA_DESCRIPTOR.PADDING` word.
     /// SOURCE: ESP_IDF_4D80C1B2_S31_AXI_DMA_DESCRIPTOR.
     #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-    pub struct AxiDmaDescriptorPadding(u32);
+    pub struct AxiDmaDescriptorPadding(pub(crate) u32);
 
     impl AxiDmaDescriptorPadding {
         /// The all-zero word.
         pub const ZERO: Self = Self(0);
+    }
 
-        /// The value of a word image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
+    impl crate::LayoutWord for AxiDmaDescriptorPadding {
+        type Word = u32;
 
-        /// The word image.
-        pub const fn bits(self) -> u32 {
+        #[inline]
+        fn word(self) -> u32 {
             self.0
         }
     }
@@ -325974,16 +326835,11 @@ pub mod layouts {
     /// The `WIFI_RX_CONTROL_PREFIX.RSSI` range.
     /// SOURCE: ESP_WIFI_SYS_S31_RXCTRL.
     #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-    pub struct WifiRxControlPrefixRssi(u8);
+    pub struct WifiRxControlPrefixRssi(pub(crate) u8);
 
     impl WifiRxControlPrefixRssi {
         /// The all-zero value, the word a range is built from.
         pub const ZERO: Self = Self(0);
-
-        /// The range's little-endian value.
-        pub const fn bits(self) -> u8 {
-            self.0
-        }
 
         /// Width of `VALUE` in bits.
         pub const VALUE_WIDTH: u32 = 8;
@@ -325998,21 +326854,25 @@ pub mod layouts {
         }
     }
 
+    impl crate::LayoutWord for WifiRxControlPrefixRssi {
+        type Word = u8;
+
+        #[inline]
+        fn word(self) -> u8 {
+            self.0
+        }
+    }
+
     /// Project-assigned name.
     ///
     /// The `WIFI_RX_CONTROL_PREFIX.RATE` range.
     /// SOURCE: ESP_WIFI_SYS_S31_RXCTRL.
     #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-    pub struct WifiRxControlPrefixRate(u8);
+    pub struct WifiRxControlPrefixRate(pub(crate) u8);
 
     impl WifiRxControlPrefixRate {
         /// The all-zero value, the word a range is built from.
         pub const ZERO: Self = Self(0);
-
-        /// The range's little-endian value.
-        pub const fn bits(self) -> u8 {
-            self.0
-        }
 
         /// Width of `RATE` in bits.
         pub const RATE_WIDTH: u32 = 5;
@@ -326066,21 +326926,25 @@ pub mod layouts {
         }
     }
 
+    impl crate::LayoutWord for WifiRxControlPrefixRate {
+        type Word = u8;
+
+        #[inline]
+        fn word(self) -> u8 {
+            self.0
+        }
+    }
+
     /// Project-assigned name.
     ///
     /// The `WIFI_RX_CONTROL_PREFIX.HE_SIGA1` range.
     /// SOURCE: ESP_WIFI_SYS_S31_RXCTRL, ESP_WIFI_SYS_S31_HE_SU_SIG, ESP_WIFI_SYS_S31_HE_MU_SIG, BLOB_LIBPP_DBG_DUMP_RX_PPDU.
     #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-    pub struct WifiRxControlPrefixHeSiga1(u32);
+    pub struct WifiRxControlPrefixHeSiga1(pub(crate) u32);
 
     impl WifiRxControlPrefixHeSiga1 {
         /// The all-zero value, the word a range is built from.
         pub const ZERO: Self = Self(0);
-
-        /// The range's little-endian value.
-        pub const fn bits(self) -> u32 {
-            self.0
-        }
 
         /// Width of `VALUE` in bits.
         pub const VALUE_WIDTH: u32 = 32;
@@ -326095,21 +326959,25 @@ pub mod layouts {
         }
     }
 
+    impl crate::LayoutWord for WifiRxControlPrefixHeSiga1 {
+        type Word = u32;
+
+        #[inline]
+        fn word(self) -> u32 {
+            self.0
+        }
+    }
+
     /// Project-assigned name.
     ///
     /// The `WIFI_RX_CONTROL_PREFIX.RXEND_STATE` range.
     /// SOURCE: ESP_WIFI_SYS_S31_RXCTRL.
     #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-    pub struct WifiRxControlPrefixRxendState(u8);
+    pub struct WifiRxControlPrefixRxendState(pub(crate) u8);
 
     impl WifiRxControlPrefixRxendState {
         /// The all-zero value, the word a range is built from.
         pub const ZERO: Self = Self(0);
-
-        /// The range's little-endian value.
-        pub const fn bits(self) -> u8 {
-            self.0
-        }
 
         /// Width of `VALUE` in bits.
         pub const VALUE_WIDTH: u32 = 8;
@@ -326124,21 +326992,25 @@ pub mod layouts {
         }
     }
 
+    impl crate::LayoutWord for WifiRxControlPrefixRxendState {
+        type Word = u8;
+
+        #[inline]
+        fn word(self) -> u8 {
+            self.0
+        }
+    }
+
     /// Project-assigned name.
     ///
     /// The `WIFI_RX_CONTROL_PREFIX.HE_SIGA2` range.
     /// SOURCE: ESP_WIFI_SYS_S31_RXCTRL, ESP_WIFI_SYS_S31_HE_SU_SIG, ESP_WIFI_SYS_S31_HE_MU_SIG, BLOB_LIBPP_DBG_DUMP_RX_PPDU.
     #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-    pub struct WifiRxControlPrefixHeSiga2(u16);
+    pub struct WifiRxControlPrefixHeSiga2(pub(crate) u16);
 
     impl WifiRxControlPrefixHeSiga2 {
         /// The all-zero value, the word a range is built from.
         pub const ZERO: Self = Self(0);
-
-        /// The range's little-endian value.
-        pub const fn bits(self) -> u16 {
-            self.0
-        }
 
         /// Width of `VALUE` in bits.
         pub const VALUE_WIDTH: u32 = 16;
@@ -326153,21 +327025,25 @@ pub mod layouts {
         }
     }
 
+    impl crate::LayoutWord for WifiRxControlPrefixHeSiga2 {
+        type Word = u16;
+
+        #[inline]
+        fn word(self) -> u16 {
+            self.0
+        }
+    }
+
     /// Project-assigned name.
     ///
     /// The `WIFI_RX_CONTROL_PREFIX.TIMESTAMP` range.
     /// SOURCE: ESP_WIFI_SYS_S31_RXCTRL, BLOB_LIBPP_MAC_LOCAL_TIME.
     #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-    pub struct WifiRxControlPrefixTimestamp(u32);
+    pub struct WifiRxControlPrefixTimestamp(pub(crate) u32);
 
     impl WifiRxControlPrefixTimestamp {
         /// The all-zero value, the word a range is built from.
         pub const ZERO: Self = Self(0);
-
-        /// The range's little-endian value.
-        pub const fn bits(self) -> u32 {
-            self.0
-        }
 
         /// Width of `VALUE` in bits.
         pub const VALUE_WIDTH: u32 = 32;
@@ -326182,21 +327058,25 @@ pub mod layouts {
         }
     }
 
+    impl crate::LayoutWord for WifiRxControlPrefixTimestamp {
+        type Word = u32;
+
+        #[inline]
+        fn word(self) -> u32 {
+            self.0
+        }
+    }
+
     /// Project-assigned name.
     ///
     /// The `WIFI_RX_CONTROL_PREFIX.HE_MU_RU_SIZE` range.
     /// SOURCE: BLOB_LIBPP_DBG_DUMP_RX_SIGB.
     #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-    pub struct WifiRxControlPrefixHeMuRuSize(u8);
+    pub struct WifiRxControlPrefixHeMuRuSize(pub(crate) u8);
 
     impl WifiRxControlPrefixHeMuRuSize {
         /// The all-zero value, the word a range is built from.
         pub const ZERO: Self = Self(0);
-
-        /// The range's little-endian value.
-        pub const fn bits(self) -> u8 {
-            self.0
-        }
 
         /// Width of `RU_SIZE` in bits.
         pub const RU_SIZE_WIDTH: u32 = 2;
@@ -326211,21 +327091,25 @@ pub mod layouts {
         }
     }
 
+    impl crate::LayoutWord for WifiRxControlPrefixHeMuRuSize {
+        type Word = u8;
+
+        #[inline]
+        fn word(self) -> u8 {
+            self.0
+        }
+    }
+
     /// Project-assigned name.
     ///
     /// The `WIFI_RX_CONTROL_PREFIX.HE_MU_RU_POSITION` range.
     /// SOURCE: BLOB_LIBPP_DBG_DUMP_RX_SIGB.
     #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-    pub struct WifiRxControlPrefixHeMuRuPosition(u8);
+    pub struct WifiRxControlPrefixHeMuRuPosition(pub(crate) u8);
 
     impl WifiRxControlPrefixHeMuRuPosition {
         /// The all-zero value, the word a range is built from.
         pub const ZERO: Self = Self(0);
-
-        /// The range's little-endian value.
-        pub const fn bits(self) -> u8 {
-            self.0
-        }
 
         /// Width of `RU_POSITION` in bits.
         pub const RU_POSITION_WIDTH: u32 = 4;
@@ -326240,21 +327124,25 @@ pub mod layouts {
         }
     }
 
+    impl crate::LayoutWord for WifiRxControlPrefixHeMuRuPosition {
+        type Word = u8;
+
+        #[inline]
+        fn word(self) -> u8 {
+            self.0
+        }
+    }
+
     /// Project-assigned name.
     ///
     /// The `WIFI_RX_CONTROL_PREFIX.SINGLE_MPDU` range.
     /// SOURCE: BLOB_LIBPP_DBG_DUMP_RX_PPDU.
     #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-    pub struct WifiRxControlPrefixSingleMpdu(u8);
+    pub struct WifiRxControlPrefixSingleMpdu(pub(crate) u8);
 
     impl WifiRxControlPrefixSingleMpdu {
         /// The all-zero value, the word a range is built from.
         pub const ZERO: Self = Self(0);
-
-        /// The range's little-endian value.
-        pub const fn bits(self) -> u8 {
-            self.0
-        }
 
         /// Width of `SINGLE_MPDU` in bits.
         pub const SINGLE_MPDU_WIDTH: u32 = 1;
@@ -326269,21 +327157,25 @@ pub mod layouts {
         }
     }
 
+    impl crate::LayoutWord for WifiRxControlPrefixSingleMpdu {
+        type Word = u8;
+
+        #[inline]
+        fn word(self) -> u8 {
+            self.0
+        }
+    }
+
     /// Project-assigned name.
     ///
     /// The `WIFI_RX_CONTROL_PREFIX.BB_FORMAT` range.
     /// SOURCE: ESP_WIFI_SYS_S31_RXCTRL, ESP_WIFI_SYS_S31_RX_BB_FORMAT.
     #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-    pub struct WifiRxControlPrefixBbFormat(u8);
+    pub struct WifiRxControlPrefixBbFormat(pub(crate) u8);
 
     impl WifiRxControlPrefixBbFormat {
         /// The all-zero value, the word a range is built from.
         pub const ZERO: Self = Self(0);
-
-        /// The range's little-endian value.
-        pub const fn bits(self) -> u8 {
-            self.0
-        }
 
         /// Width of `BB_FORMAT` in bits.
         pub const BB_FORMAT_WIDTH: u32 = 4;
@@ -326298,21 +327190,25 @@ pub mod layouts {
         }
     }
 
+    impl crate::LayoutWord for WifiRxControlPrefixBbFormat {
+        type Word = u8;
+
+        #[inline]
+        fn word(self) -> u8 {
+            self.0
+        }
+    }
+
     /// Project-assigned name.
     ///
     /// The `WIFI_RX_CONTROL_PREFIX.CHANNEL_ESTIMATE` range.
     /// SOURCE: ESP_WIFI_SYS_S31_RXCTRL.
     #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-    pub struct WifiRxControlPrefixChannelEstimate(u16);
+    pub struct WifiRxControlPrefixChannelEstimate(pub(crate) u16);
 
     impl WifiRxControlPrefixChannelEstimate {
         /// The all-zero value, the word a range is built from.
         pub const ZERO: Self = Self(0);
-
-        /// The range's little-endian value.
-        pub const fn bits(self) -> u16 {
-            self.0
-        }
 
         /// Width of `LENGTH` in bits.
         pub const LENGTH_WIDTH: u32 = 10;
@@ -326339,21 +327235,25 @@ pub mod layouts {
         }
     }
 
+    impl crate::LayoutWord for WifiRxControlPrefixChannelEstimate {
+        type Word = u16;
+
+        #[inline]
+        fn word(self) -> u16 {
+            self.0
+        }
+    }
+
     /// Project-assigned name.
     ///
     /// The `WIFI_RX_CONTROL_PREFIX.HE_SIG_B` range.
     /// SOURCE: BLOB_LIBPP_DBG_DUMP_RX_SIGB.
     #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-    pub struct WifiRxControlPrefixHeSigB(u32);
+    pub struct WifiRxControlPrefixHeSigB(pub(crate) u32);
 
     impl WifiRxControlPrefixHeSigB {
         /// The all-zero value, the word a range is built from.
         pub const ZERO: Self = Self(0);
-
-        /// The range's little-endian value.
-        pub const fn bits(self) -> u32 {
-            self.0
-        }
 
         /// Width of `SELECTED_USER` in bits.
         pub const SELECTED_USER_WIDTH: u32 = 21;
@@ -326404,21 +327304,25 @@ pub mod layouts {
         }
     }
 
+    impl crate::LayoutWord for WifiRxControlPrefixHeSigB {
+        type Word = u32;
+
+        #[inline]
+        fn word(self) -> u32 {
+            self.0
+        }
+    }
+
     /// Project-assigned name.
     ///
     /// The `WIFI_RX_CONTROL_PREFIX.HE_MU_COMMON` range.
     /// SOURCE: BLOB_LIBPP_DBG_DUMP_RX_SIGB.
     #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-    pub struct WifiRxControlPrefixHeMuCommon(u32);
+    pub struct WifiRxControlPrefixHeMuCommon(pub(crate) u32);
 
     impl WifiRxControlPrefixHeMuCommon {
         /// The all-zero value, the word a range is built from.
         pub const ZERO: Self = Self(0);
-
-        /// The range's little-endian value.
-        pub const fn bits(self) -> u32 {
-            self.0
-        }
 
         /// Width of `COMMON_INFO` in bits.
         pub const COMMON_INFO_WIDTH: u32 = 21;
@@ -326430,6 +327334,15 @@ pub mod layouts {
         /// SOURCE: BLOB_LIBPP_DBG_DUMP_RX_SIGB.
         pub const fn common_info(self) -> u32 {
             (self.0 >> 10) & 0x1fffff
+        }
+    }
+
+    impl crate::LayoutWord for WifiRxControlPrefixHeMuCommon {
+        type Word = u32;
+
+        #[inline]
+        fn word(self) -> u32 {
+            self.0
         }
     }
 
@@ -326485,16 +327398,11 @@ pub mod layouts {
     /// The `WIFI_RX_CONTROL_TAIL.SIGNAL_LENGTH` range.
     /// SOURCE: ESP_WIFI_SYS_S31_RXCTRL.
     #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-    pub struct WifiRxControlTailSignalLength(u16);
+    pub struct WifiRxControlTailSignalLength(pub(crate) u16);
 
     impl WifiRxControlTailSignalLength {
         /// The all-zero value, the word a range is built from.
         pub const ZERO: Self = Self(0);
-
-        /// The range's little-endian value.
-        pub const fn bits(self) -> u16 {
-            self.0
-        }
 
         /// Width of `LENGTH` in bits.
         pub const LENGTH_WIDTH: u32 = 14;
@@ -326509,21 +327417,25 @@ pub mod layouts {
         }
     }
 
+    impl crate::LayoutWord for WifiRxControlTailSignalLength {
+        type Word = u16;
+
+        #[inline]
+        fn word(self) -> u16 {
+            self.0
+        }
+    }
+
     /// Project-assigned name.
     ///
     /// The `WIFI_RX_CONTROL_TAIL.DUMP_LENGTH` range.
     /// SOURCE: ESP_WIFI_SYS_S31_RXCTRL.
     #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-    pub struct WifiRxControlTailDumpLength(u16);
+    pub struct WifiRxControlTailDumpLength(pub(crate) u16);
 
     impl WifiRxControlTailDumpLength {
         /// The all-zero value, the word a range is built from.
         pub const ZERO: Self = Self(0);
-
-        /// The range's little-endian value.
-        pub const fn bits(self) -> u16 {
-            self.0
-        }
 
         /// Width of `LENGTH` in bits.
         pub const LENGTH_WIDTH: u32 = 14;
@@ -326538,21 +327450,25 @@ pub mod layouts {
         }
     }
 
+    impl crate::LayoutWord for WifiRxControlTailDumpLength {
+        type Word = u16;
+
+        #[inline]
+        fn word(self) -> u16 {
+            self.0
+        }
+    }
+
     /// Project-assigned name.
     ///
     /// The `WIFI_RX_CONTROL_TAIL.RX_STATE` range.
     /// SOURCE: ESP_WIFI_SYS_S31_RXCTRL.
     #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-    pub struct WifiRxControlTailRxState(u8);
+    pub struct WifiRxControlTailRxState(pub(crate) u8);
 
     impl WifiRxControlTailRxState {
         /// The all-zero value, the word a range is built from.
         pub const ZERO: Self = Self(0);
-
-        /// The range's little-endian value.
-        pub const fn bits(self) -> u8 {
-            self.0
-        }
 
         /// Width of `VALUE` in bits.
         pub const VALUE_WIDTH: u32 = 8;
@@ -326567,21 +327483,25 @@ pub mod layouts {
         }
     }
 
+    impl crate::LayoutWord for WifiRxControlTailRxState {
+        type Word = u8;
+
+        #[inline]
+        fn word(self) -> u8 {
+            self.0
+        }
+    }
+
     /// Opaque: meaning not established.
     ///
     /// The `WIFI_RX_CONTROL_TAIL.BYTE_0005_OPAQUE` range.
     /// SOURCE: ESP_WIFI_SYS_S31_RXCTRL.
     #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-    pub struct WifiRxControlTailByte0005Opaque(u8);
+    pub struct WifiRxControlTailByte0005Opaque(pub(crate) u8);
 
     impl WifiRxControlTailByte0005Opaque {
         /// The all-zero value, the word a range is built from.
         pub const ZERO: Self = Self(0);
-
-        /// The range's little-endian value.
-        pub const fn bits(self) -> u8 {
-            self.0
-        }
 
         /// Width of `BITS_0_7_OPAQUE` in bits.
         pub const BITS_0_7_OPAQUE_WIDTH: u32 = 8;
@@ -326592,6 +327512,15 @@ pub mod layouts {
         /// `BITS_0_7_OPAQUE`, bits 7:0; written by the hardware.
         /// SOURCE: ESP_WIFI_SYS_S31_RXCTRL.
         pub const fn bits_0_7_opaque(self) -> u8 {
+            self.0
+        }
+    }
+
+    impl crate::LayoutWord for WifiRxControlTailByte0005Opaque {
+        type Word = u8;
+
+        #[inline]
+        fn word(self) -> u8 {
             self.0
         }
     }
@@ -326651,21 +327580,11 @@ pub mod layouts {
     /// The `WIFI_TX_METADATA_ENTRY.CONTROL` range.
     /// SOURCE: BLOB_LIBPP_TX_METADATA_ENTRY_20261117, BLOB_LIBPP_PP_HE_SMPDU_LENGTH, HIL_VENDOR_HE_CONTROL_INSERTION_2026_07_30.
     #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-    pub struct WifiTxMetadataEntryControl(u32);
+    pub struct WifiTxMetadataEntryControl(pub(crate) u32);
 
     impl WifiTxMetadataEntryControl {
         /// The all-zero value, the word a range is built from.
         pub const ZERO: Self = Self(0);
-
-        /// The range's little-endian value.
-        pub const fn bits(self) -> u32 {
-            self.0
-        }
-
-        /// The value of a range image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
 
         /// Width of `MPDU_LEN` in bits.
         pub const MPDU_LEN_WIDTH: u32 = 14;
@@ -326805,26 +327724,25 @@ pub mod layouts {
         }
     }
 
+    impl crate::LayoutWord for WifiTxMetadataEntryControl {
+        type Word = u32;
+
+        #[inline]
+        fn word(self) -> u32 {
+            self.0
+        }
+    }
+
     /// Project-assigned name.
     ///
     /// The `WIFI_TX_METADATA_ENTRY.DELIMITERS` range.
     /// SOURCE: BLOB_LIBPP_TX_METADATA_ENTRY_20261117, BLOB_LIBPP_PP_HE_SMPDU_LENGTH.
     #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-    pub struct WifiTxMetadataEntryDelimiters(u32);
+    pub struct WifiTxMetadataEntryDelimiters(pub(crate) u32);
 
     impl WifiTxMetadataEntryDelimiters {
         /// The all-zero value, the word a range is built from.
         pub const ZERO: Self = Self(0);
-
-        /// The range's little-endian value.
-        pub const fn bits(self) -> u32 {
-            self.0
-        }
-
-        /// The value of a range image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
 
         /// Width of `DELI_NUM` in bits.
         pub const DELI_NUM_WIDTH: u32 = 8;
@@ -326899,6 +327817,15 @@ pub mod layouts {
         }
     }
 
+    impl crate::LayoutWord for WifiTxMetadataEntryDelimiters {
+        type Word = u32;
+
+        #[inline]
+        fn word(self) -> u32 {
+            self.0
+        }
+    }
+
     /// A writer over the 8 bytes the CPU fills in: typed ranges, no raw
     /// byte access outside this generated code.
     #[derive(Debug, Eq, PartialEq)]
@@ -326919,7 +327846,7 @@ pub mod layouts {
 
         /// Store the `CONTROL` range, little-endian.
         pub fn set_control(&mut self, value: WifiTxMetadataEntryControl) {
-            let bytes = value.bits().to_le_bytes();
+            let bytes = value.0.to_le_bytes();
             self.bytes[0] = bytes[0];
             self.bytes[1] = bytes[1];
             self.bytes[2] = bytes[2];
@@ -326933,7 +327860,7 @@ pub mod layouts {
 
         /// Store the `DELIMITERS` range, little-endian.
         pub fn set_delimiters(&mut self, value: WifiTxMetadataEntryDelimiters) {
-            let bytes = value.bits().to_le_bytes();
+            let bytes = value.0.to_le_bytes();
             self.bytes[4] = bytes[0];
             self.bytes[5] = bytes[1];
             self.bytes[6] = bytes[2];
@@ -327051,21 +327978,11 @@ pub mod layouts {
     /// A value of the `BLE_BUFFER_HEADER.NEXT` word.
     /// SOURCE: BLOB_LIBBLE_MEMORY_BUFFER_HEADER.
     #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-    pub struct BleBufferHeaderNext(u32);
+    pub struct BleBufferHeaderNext(pub(crate) u32);
 
     impl BleBufferHeaderNext {
         /// The all-zero word.
         pub const ZERO: Self = Self(0);
-
-        /// The value of a word image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
-
-        /// The word image.
-        pub const fn bits(self) -> u32 {
-            self.0
-        }
 
         /// Width of `ADDRESS` in bits.
         pub const ADDRESS_WIDTH: u32 = 20;
@@ -327105,6 +328022,15 @@ pub mod layouts {
         }
     }
 
+    impl crate::LayoutWord for BleBufferHeaderNext {
+        type Word = u32;
+
+        #[inline]
+        fn word(self) -> u32 {
+            self.0
+        }
+    }
+
     /// The `BLE_BUFFER_HEADER.PACKET_BASE` word as the hardware may change it: volatile access only.
     #[repr(transparent)]
     #[derive(bytemuck::Zeroable)]
@@ -327129,21 +328055,11 @@ pub mod layouts {
     /// A value of the `BLE_BUFFER_HEADER.PACKET_BASE` word.
     /// SOURCE: BLOB_LIBBLE_MEMORY_BUFFER_HEADER.
     #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-    pub struct BleBufferHeaderPacketBase(u32);
+    pub struct BleBufferHeaderPacketBase(pub(crate) u32);
 
     impl BleBufferHeaderPacketBase {
         /// The all-zero word.
         pub const ZERO: Self = Self(0);
-
-        /// The value of a word image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
-
-        /// The word image.
-        pub const fn bits(self) -> u32 {
-            self.0
-        }
 
         /// Width of `ADDRESS` in bits.
         pub const ADDRESS_WIDTH: u32 = 20;
@@ -327185,6 +328101,15 @@ pub mod layouts {
         }
     }
 
+    impl crate::LayoutWord for BleBufferHeaderPacketBase {
+        type Word = u32;
+
+        #[inline]
+        fn word(self) -> u32 {
+            self.0
+        }
+    }
+
     /// The `BLE_BUFFER_HEADER.PDU_TARGET` word as the hardware may change it: volatile access only.
     #[repr(transparent)]
     #[derive(bytemuck::Zeroable)]
@@ -327209,21 +328134,11 @@ pub mod layouts {
     /// A value of the `BLE_BUFFER_HEADER.PDU_TARGET` word.
     /// SOURCE: BLOB_LIBBLE_MEMORY_BUFFER_HEADER.
     #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-    pub struct BleBufferHeaderPduTarget(u32);
+    pub struct BleBufferHeaderPduTarget(pub(crate) u32);
 
     impl BleBufferHeaderPduTarget {
         /// The all-zero word.
         pub const ZERO: Self = Self(0);
-
-        /// The value of a word image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
-
-        /// The word image.
-        pub const fn bits(self) -> u32 {
-            self.0
-        }
 
         /// Width of `ADDRESS` in bits.
         pub const ADDRESS_WIDTH: u32 = 20;
@@ -327328,6 +328243,15 @@ pub mod layouts {
         }
     }
 
+    impl crate::LayoutWord for BleBufferHeaderPduTarget {
+        type Word = u32;
+
+        #[inline]
+        fn word(self) -> u32 {
+            self.0
+        }
+    }
+
     /// The `BLE_BUFFER_HEADER.COMPLETION` word as the hardware may change it: volatile access only.
     #[repr(transparent)]
     #[derive(bytemuck::Zeroable)]
@@ -327352,21 +328276,11 @@ pub mod layouts {
     /// A value of the `BLE_BUFFER_HEADER.COMPLETION` word.
     /// SOURCE: BLOB_LIBBLE_MEMORY_BUFFER_HEADER.
     #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-    pub struct BleBufferHeaderCompletion(u32);
+    pub struct BleBufferHeaderCompletion(pub(crate) u32);
 
     impl BleBufferHeaderCompletion {
         /// The all-zero word.
         pub const ZERO: Self = Self(0);
-
-        /// The value of a word image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
-
-        /// The word image.
-        pub const fn bits(self) -> u32 {
-            self.0
-        }
 
         /// Width of `DONE` in bits.
         pub const DONE_WIDTH: u32 = 1;
@@ -327387,6 +328301,15 @@ pub mod layouts {
             } else {
                 Self(self.0 & 0x7fffffff)
             }
+        }
+    }
+
+    impl crate::LayoutWord for BleBufferHeaderCompletion {
+        type Word = u32;
+
+        #[inline]
+        fn word(self) -> u32 {
+            self.0
         }
     }
 
@@ -327414,21 +328337,11 @@ pub mod layouts {
     /// A value of the `BLE_BUFFER_HEADER.ALLOCATION` word.
     /// SOURCE: BLOB_LIBBLE_MEMORY_BUFFER_HEADER.
     #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-    pub struct BleBufferHeaderAllocation(u32);
+    pub struct BleBufferHeaderAllocation(pub(crate) u32);
 
     impl BleBufferHeaderAllocation {
         /// The all-zero word.
         pub const ZERO: Self = Self(0);
-
-        /// The value of a word image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
-
-        /// The word image.
-        pub const fn bits(self) -> u32 {
-            self.0
-        }
 
         /// Width of `TERMINAL` in bits.
         pub const TERMINAL_WIDTH: u32 = 1;
@@ -327511,6 +328424,15 @@ pub mod layouts {
         }
     }
 
+    impl crate::LayoutWord for BleBufferHeaderAllocation {
+        type Word = u32;
+
+        #[inline]
+        fn word(self) -> u32 {
+            self.0
+        }
+    }
+
     /// The `BLE_BUFFER_HEADER.PREVIOUS` word as the hardware may change it: volatile access only.
     #[repr(transparent)]
     #[derive(bytemuck::Zeroable)]
@@ -327535,21 +328457,11 @@ pub mod layouts {
     /// A value of the `BLE_BUFFER_HEADER.PREVIOUS` word.
     /// SOURCE: BLOB_LIBBLE_MEMORY_BUFFER_HEADER.
     #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-    pub struct BleBufferHeaderPrevious(u32);
+    pub struct BleBufferHeaderPrevious(pub(crate) u32);
 
     impl BleBufferHeaderPrevious {
         /// The all-zero word.
         pub const ZERO: Self = Self(0);
-
-        /// The value of a word image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
-
-        /// The word image.
-        pub const fn bits(self) -> u32 {
-            self.0
-        }
 
         /// Width of `ADDRESS` in bits.
         pub const ADDRESS_WIDTH: u32 = 32;
@@ -327569,6 +328481,15 @@ pub mod layouts {
                 Some(reference) => reference.address().get(),
                 None => 0,
             })
+        }
+    }
+
+    impl crate::LayoutWord for BleBufferHeaderPrevious {
+        type Word = u32;
+
+        #[inline]
+        fn word(self) -> u32 {
+            self.0
         }
     }
 
@@ -327682,14 +328603,18 @@ pub mod layouts {
     /// The `BLE_RX_PACKET_PREFIX.BYTE_0000_OPAQUE` range.
     /// SOURCE: BLOB_LIBBLE_MEMORY_RX_PREFIX.
     #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-    pub struct BleRxPacketPrefixByte0000Opaque(u32);
+    pub struct BleRxPacketPrefixByte0000Opaque(pub(crate) u32);
 
     impl BleRxPacketPrefixByte0000Opaque {
         /// The all-zero value, the word a range is built from.
         pub const ZERO: Self = Self(0);
+    }
 
-        /// The range's little-endian value.
-        pub const fn bits(self) -> u32 {
+    impl crate::LayoutWord for BleRxPacketPrefixByte0000Opaque {
+        type Word = u32;
+
+        #[inline]
+        fn word(self) -> u32 {
             self.0
         }
     }
@@ -327699,21 +328624,11 @@ pub mod layouts {
     /// The `BLE_RX_PACKET_PREFIX.BYTE_0004_OPAQUE` range.
     /// SOURCE: BLOB_LIBBLE_MEMORY_RX_PREFIX.
     #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-    pub struct BleRxPacketPrefixByte0004Opaque(u32);
+    pub struct BleRxPacketPrefixByte0004Opaque(pub(crate) u32);
 
     impl BleRxPacketPrefixByte0004Opaque {
         /// The all-zero value, the word a range is built from.
         pub const ZERO: Self = Self(0);
-
-        /// The range's little-endian value.
-        pub const fn bits(self) -> u32 {
-            self.0
-        }
-
-        /// The value of a range image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
 
         /// Width of `BIT_8_OPAQUE` in bits.
         pub const BIT_8_OPAQUE_WIDTH: u32 = 1;
@@ -327758,19 +328673,32 @@ pub mod layouts {
         }
     }
 
+    impl crate::LayoutWord for BleRxPacketPrefixByte0004Opaque {
+        type Word = u32;
+
+        #[inline]
+        fn word(self) -> u32 {
+            self.0
+        }
+    }
+
     /// Opaque: meaning not established. Observed byte range; decoded only after ownership passes to the CPU.
     ///
     /// The `BLE_RX_PACKET_PREFIX.BYTE_0008_OPAQUE` range.
     /// SOURCE: BLOB_LIBBLE_MEMORY_RX_PREFIX.
     #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-    pub struct BleRxPacketPrefixByte0008Opaque(u32);
+    pub struct BleRxPacketPrefixByte0008Opaque(pub(crate) u32);
 
     impl BleRxPacketPrefixByte0008Opaque {
         /// The all-zero value, the word a range is built from.
         pub const ZERO: Self = Self(0);
+    }
 
-        /// The range's little-endian value.
-        pub const fn bits(self) -> u32 {
+    impl crate::LayoutWord for BleRxPacketPrefixByte0008Opaque {
+        type Word = u32;
+
+        #[inline]
+        fn word(self) -> u32 {
             self.0
         }
     }
@@ -327780,21 +328708,11 @@ pub mod layouts {
     /// The `BLE_RX_PACKET_PREFIX.RESULT` range.
     /// SOURCE: BLOB_LIBBLE_MEMORY_RX_PREFIX, VENDOR_BLE_RX_AUXILIARY_TAG.
     #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-    pub struct BleRxPacketPrefixResult(u32);
+    pub struct BleRxPacketPrefixResult(pub(crate) u32);
 
     impl BleRxPacketPrefixResult {
         /// The all-zero value, the word a range is built from.
         pub const ZERO: Self = Self(0);
-
-        /// The range's little-endian value.
-        pub const fn bits(self) -> u32 {
-            self.0
-        }
-
-        /// The value of a range image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
 
         /// Width of `BIT_0_OPAQUE` in bits.
         pub const BIT_0_OPAQUE_WIDTH: u32 = 1;
@@ -328027,21 +328945,25 @@ pub mod layouts {
         }
     }
 
+    impl crate::LayoutWord for BleRxPacketPrefixResult {
+        type Word = u32;
+
+        #[inline]
+        fn word(self) -> u32 {
+            self.0
+        }
+    }
+
     /// Opaque: meaning not established. Captured controller-time image at +0x10; its epoch and on-air interpretation remain outside this layout.
     ///
     /// The `BLE_RX_PACKET_PREFIX.BYTE_0010_OPAQUE` range.
     /// SOURCE: BLOB_LIBBLE_MEMORY_RX_PREFIX.
     #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-    pub struct BleRxPacketPrefixByte0010Opaque(u32);
+    pub struct BleRxPacketPrefixByte0010Opaque(pub(crate) u32);
 
     impl BleRxPacketPrefixByte0010Opaque {
         /// The all-zero value, the word a range is built from.
         pub const ZERO: Self = Self(0);
-
-        /// The range's little-endian value.
-        pub const fn bits(self) -> u32 {
-            self.0
-        }
 
         /// Width of `BITS_0_31_OPAQUE` in bits.
         pub const BITS_0_31_OPAQUE_WIDTH: u32 = 32;
@@ -328056,19 +328978,32 @@ pub mod layouts {
         }
     }
 
+    impl crate::LayoutWord for BleRxPacketPrefixByte0010Opaque {
+        type Word = u32;
+
+        #[inline]
+        fn word(self) -> u32 {
+            self.0
+        }
+    }
+
     /// Opaque: meaning not established. Observed byte range; decoded only after ownership passes to the CPU.
     ///
     /// The `BLE_RX_PACKET_PREFIX.BYTE_0014_OPAQUE` range.
     /// SOURCE: BLOB_LIBBLE_MEMORY_RX_PREFIX.
     #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-    pub struct BleRxPacketPrefixByte0014Opaque(u32);
+    pub struct BleRxPacketPrefixByte0014Opaque(pub(crate) u32);
 
     impl BleRxPacketPrefixByte0014Opaque {
         /// The all-zero value, the word a range is built from.
         pub const ZERO: Self = Self(0);
+    }
 
-        /// The range's little-endian value.
-        pub const fn bits(self) -> u32 {
+    impl crate::LayoutWord for BleRxPacketPrefixByte0014Opaque {
+        type Word = u32;
+
+        #[inline]
+        fn word(self) -> u32 {
             self.0
         }
     }
@@ -328078,21 +329013,11 @@ pub mod layouts {
     /// The `BLE_RX_PACKET_PREFIX.AUXILIARY` range.
     /// SOURCE: BLOB_LIBBLE_MEMORY_RX_PREFIX, VENDOR_BLE_RX_AUXILIARY_TAG.
     #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-    pub struct BleRxPacketPrefixAuxiliary(u32);
+    pub struct BleRxPacketPrefixAuxiliary(pub(crate) u32);
 
     impl BleRxPacketPrefixAuxiliary {
         /// The all-zero value, the word a range is built from.
         pub const ZERO: Self = Self(0);
-
-        /// The range's little-endian value.
-        pub const fn bits(self) -> u32 {
-            self.0
-        }
-
-        /// The value of a range image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
 
         /// Width of `ASSOCIATION_TAG` in bits.
         pub const ASSOCIATION_TAG_WIDTH: u32 = 16;
@@ -328112,21 +329037,25 @@ pub mod layouts {
         }
     }
 
+    impl crate::LayoutWord for BleRxPacketPrefixAuxiliary {
+        type Word = u32;
+
+        #[inline]
+        fn word(self) -> u32 {
+            self.0
+        }
+    }
+
     /// Project-assigned name. Observed byte range; decoded only after ownership passes to the CPU.
     ///
     /// The `BLE_RX_PACKET_PREFIX.PDU_HEADER` range.
     /// SOURCE: BLOB_LIBBLE_MEMORY_RX_PREFIX, VENDOR_BLE_RX_AUXILIARY_TAG.
     #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-    pub struct BleRxPacketPrefixPduHeader(u8);
+    pub struct BleRxPacketPrefixPduHeader(pub(crate) u8);
 
     impl BleRxPacketPrefixPduHeader {
         /// The all-zero value, the word a range is built from.
         pub const ZERO: Self = Self(0);
-
-        /// The range's little-endian value.
-        pub const fn bits(self) -> u8 {
-            self.0
-        }
 
         /// Width of `VALUE` in bits.
         pub const VALUE_WIDTH: u32 = 8;
@@ -328141,21 +329070,25 @@ pub mod layouts {
         }
     }
 
+    impl crate::LayoutWord for BleRxPacketPrefixPduHeader {
+        type Word = u8;
+
+        #[inline]
+        fn word(self) -> u8 {
+            self.0
+        }
+    }
+
     /// Project-assigned name. Observed byte range; decoded only after ownership passes to the CPU.
     ///
     /// The `BLE_RX_PACKET_PREFIX.PAYLOAD_LENGTH` range.
     /// SOURCE: BLOB_LIBBLE_MEMORY_RX_PREFIX, VENDOR_BLE_RX_AUXILIARY_TAG.
     #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-    pub struct BleRxPacketPrefixPayloadLength(u8);
+    pub struct BleRxPacketPrefixPayloadLength(pub(crate) u8);
 
     impl BleRxPacketPrefixPayloadLength {
         /// The all-zero value, the word a range is built from.
         pub const ZERO: Self = Self(0);
-
-        /// The range's little-endian value.
-        pub const fn bits(self) -> u8 {
-            self.0
-        }
 
         /// Width of `VALUE` in bits.
         pub const VALUE_WIDTH: u32 = 8;
@@ -328166,6 +329099,15 @@ pub mod layouts {
         /// `VALUE`, bits 7:0; written by the hardware.
         /// SOURCE: BLOB_LIBBLE_MEMORY_RX_PREFIX, VENDOR_BLE_RX_AUXILIARY_TAG.
         pub const fn value(self) -> u8 {
+            self.0
+        }
+    }
+
+    impl crate::LayoutWord for BleRxPacketPrefixPayloadLength {
+        type Word = u8;
+
+        #[inline]
+        fn word(self) -> u8 {
             self.0
         }
     }
@@ -328190,7 +329132,7 @@ pub mod layouts {
 
         /// Store the `BYTE_0004_OPAQUE` range, little-endian.
         pub fn set_byte_0004_opaque(&mut self, value: BleRxPacketPrefixByte0004Opaque) {
-            let bytes = value.bits().to_le_bytes();
+            let bytes = value.0.to_le_bytes();
             self.bytes[4] = bytes[0];
             self.bytes[5] = bytes[1];
             self.bytes[6] = bytes[2];
@@ -328204,7 +329146,7 @@ pub mod layouts {
 
         /// Store the `RESULT` range, little-endian.
         pub fn set_result(&mut self, value: BleRxPacketPrefixResult) {
-            let bytes = value.bits().to_le_bytes();
+            let bytes = value.0.to_le_bytes();
             self.bytes[12] = bytes[0];
             self.bytes[13] = bytes[1];
             self.bytes[14] = bytes[2];
@@ -328218,7 +329160,7 @@ pub mod layouts {
 
         /// Store the `AUXILIARY` range, little-endian.
         pub fn set_auxiliary(&mut self, value: BleRxPacketPrefixAuxiliary) {
-            let bytes = value.bits().to_le_bytes();
+            let bytes = value.0.to_le_bytes();
             self.bytes[24] = bytes[0];
             self.bytes[25] = bytes[1];
             self.bytes[26] = bytes[2];
@@ -328311,14 +329253,18 @@ pub mod layouts {
     /// The `BLE_TX_PACKET_PREFIX.BYTE_0000_OPAQUE` range.
     /// SOURCE: BLOB_LIBBLE_MEMORY_TX_PREFIX.
     #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-    pub struct BleTxPacketPrefixByte0000Opaque(u32);
+    pub struct BleTxPacketPrefixByte0000Opaque(pub(crate) u32);
 
     impl BleTxPacketPrefixByte0000Opaque {
         /// The all-zero value, the word a range is built from.
         pub const ZERO: Self = Self(0);
+    }
 
-        /// The range's little-endian value.
-        pub const fn bits(self) -> u32 {
+    impl crate::LayoutWord for BleTxPacketPrefixByte0000Opaque {
+        type Word = u32;
+
+        #[inline]
+        fn word(self) -> u32 {
             self.0
         }
     }
@@ -328328,21 +329274,11 @@ pub mod layouts {
     /// The `BLE_TX_PACKET_PREFIX.ALLOCATION` range.
     /// SOURCE: BLOB_LIBBLE_MEMORY_TX_PREFIX.
     #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-    pub struct BleTxPacketPrefixAllocation(u32);
+    pub struct BleTxPacketPrefixAllocation(pub(crate) u32);
 
     impl BleTxPacketPrefixAllocation {
         /// The all-zero value, the word a range is built from.
         pub const ZERO: Self = Self(0);
-
-        /// The range's little-endian value.
-        pub const fn bits(self) -> u32 {
-            self.0
-        }
-
-        /// The value of a range image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
 
         /// Width of `CLASS` in bits.
         pub const CLASS_WIDTH: u32 = 8;
@@ -328385,19 +329321,32 @@ pub mod layouts {
         }
     }
 
+    impl crate::LayoutWord for BleTxPacketPrefixAllocation {
+        type Word = u32;
+
+        #[inline]
+        fn word(self) -> u32 {
+            self.0
+        }
+    }
+
     /// Opaque: meaning not established. Observed byte range; decoded only after ownership passes to the CPU.
     ///
     /// The `BLE_TX_PACKET_PREFIX.BYTE_0008_OPAQUE` range.
     /// SOURCE: BLOB_LIBBLE_MEMORY_TX_PREFIX.
     #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-    pub struct BleTxPacketPrefixByte0008Opaque(u32);
+    pub struct BleTxPacketPrefixByte0008Opaque(pub(crate) u32);
 
     impl BleTxPacketPrefixByte0008Opaque {
         /// The all-zero value, the word a range is built from.
         pub const ZERO: Self = Self(0);
+    }
 
-        /// The range's little-endian value.
-        pub const fn bits(self) -> u32 {
+    impl crate::LayoutWord for BleTxPacketPrefixByte0008Opaque {
+        type Word = u32;
+
+        #[inline]
+        fn word(self) -> u32 {
             self.0
         }
     }
@@ -328407,14 +329356,18 @@ pub mod layouts {
     /// The `BLE_TX_PACKET_PREFIX.BYTE_000C_OPAQUE` range.
     /// SOURCE: BLOB_LIBBLE_MEMORY_TX_PREFIX, VENDOR_BLE_ISO_TX_RESULT.
     #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-    pub struct BleTxPacketPrefixByte000cOpaque(u32);
+    pub struct BleTxPacketPrefixByte000cOpaque(pub(crate) u32);
 
     impl BleTxPacketPrefixByte000cOpaque {
         /// The all-zero value, the word a range is built from.
         pub const ZERO: Self = Self(0);
+    }
 
-        /// The range's little-endian value.
-        pub const fn bits(self) -> u32 {
+    impl crate::LayoutWord for BleTxPacketPrefixByte000cOpaque {
+        type Word = u32;
+
+        #[inline]
+        fn word(self) -> u32 {
             self.0
         }
     }
@@ -328424,21 +329377,11 @@ pub mod layouts {
     /// The `BLE_TX_PACKET_PREFIX.PDU_HEADER` range.
     /// SOURCE: BLOB_LIBBLE_MEMORY_TX_PREFIX.
     #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-    pub struct BleTxPacketPrefixPduHeader(u8);
+    pub struct BleTxPacketPrefixPduHeader(pub(crate) u8);
 
     impl BleTxPacketPrefixPduHeader {
         /// The all-zero value, the word a range is built from.
         pub const ZERO: Self = Self(0);
-
-        /// The range's little-endian value.
-        pub const fn bits(self) -> u8 {
-            self.0
-        }
-
-        /// The value of a range image; every bit pattern is one.
-        pub const fn from_bits(bits: u8) -> Self {
-            Self(bits)
-        }
 
         /// Width of `VALUE` in bits.
         pub const VALUE_WIDTH: u32 = 8;
@@ -328458,26 +329401,25 @@ pub mod layouts {
         }
     }
 
+    impl crate::LayoutWord for BleTxPacketPrefixPduHeader {
+        type Word = u8;
+
+        #[inline]
+        fn word(self) -> u8 {
+            self.0
+        }
+    }
+
     /// Project-assigned name. Observed byte range; decoded only after ownership passes to the CPU.
     ///
     /// The `BLE_TX_PACKET_PREFIX.PAYLOAD_LENGTH` range.
     /// SOURCE: BLOB_LIBBLE_MEMORY_TX_PREFIX.
     #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-    pub struct BleTxPacketPrefixPayloadLength(u8);
+    pub struct BleTxPacketPrefixPayloadLength(pub(crate) u8);
 
     impl BleTxPacketPrefixPayloadLength {
         /// The all-zero value, the word a range is built from.
         pub const ZERO: Self = Self(0);
-
-        /// The range's little-endian value.
-        pub const fn bits(self) -> u8 {
-            self.0
-        }
-
-        /// The value of a range image; every bit pattern is one.
-        pub const fn from_bits(bits: u8) -> Self {
-            Self(bits)
-        }
 
         /// Width of `VALUE` in bits.
         pub const VALUE_WIDTH: u32 = 8;
@@ -328494,6 +329436,15 @@ pub mod layouts {
         /// This value with `VALUE` set to `value`.
         pub const fn with_value(self, value: u8) -> Self {
             Self(value)
+        }
+    }
+
+    impl crate::LayoutWord for BleTxPacketPrefixPayloadLength {
+        type Word = u8;
+
+        #[inline]
+        fn word(self) -> u8 {
+            self.0
         }
     }
 
@@ -328517,7 +329468,7 @@ pub mod layouts {
 
         /// Store the `ALLOCATION` range, little-endian.
         pub fn set_allocation(&mut self, value: BleTxPacketPrefixAllocation) {
-            let bytes = value.bits().to_le_bytes();
+            let bytes = value.0.to_le_bytes();
             self.bytes[4] = bytes[0];
             self.bytes[5] = bytes[1];
             self.bytes[6] = bytes[2];
@@ -328531,7 +329482,7 @@ pub mod layouts {
 
         /// Store the `PDU_HEADER` range, little-endian.
         pub fn set_pdu_header(&mut self, value: BleTxPacketPrefixPduHeader) {
-            let bytes = value.bits().to_le_bytes();
+            let bytes = value.0.to_le_bytes();
             self.bytes[16] = bytes[0];
         }
 
@@ -328542,7 +329493,7 @@ pub mod layouts {
 
         /// Store the `PAYLOAD_LENGTH` range, little-endian.
         pub fn set_payload_length(&mut self, value: BleTxPacketPrefixPayloadLength) {
-            let bytes = value.bits().to_le_bytes();
+            let bytes = value.0.to_le_bytes();
             self.bytes[17] = bytes[0];
         }
 
@@ -328813,21 +329764,11 @@ pub mod layouts {
     /// A value of the `BLE_SCHEDULER_ITEM.HARDWARE_NEXT` word.
     /// SOURCE: BLOB_LIBBLE_MEMORY_SCHEDULER_ITEM.
     #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-    pub struct BleSchedulerItemHardwareNext(u32);
+    pub struct BleSchedulerItemHardwareNext(pub(crate) u32);
 
     impl BleSchedulerItemHardwareNext {
         /// The all-zero word.
         pub const ZERO: Self = Self(0);
-
-        /// The value of a word image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
-
-        /// The word image.
-        pub const fn bits(self) -> u32 {
-            self.0
-        }
 
         /// Width of `ADDRESS` in bits.
         pub const ADDRESS_WIDTH: u32 = 20;
@@ -328984,6 +329925,15 @@ pub mod layouts {
         }
     }
 
+    impl crate::LayoutWord for BleSchedulerItemHardwareNext {
+        type Word = u32;
+
+        #[inline]
+        fn word(self) -> u32 {
+            self.0
+        }
+    }
+
     /// The `BLE_SCHEDULER_ITEM.CONTEXT` word as the hardware may change it: volatile access only.
     #[repr(transparent)]
     #[derive(bytemuck::Zeroable)]
@@ -329008,21 +329958,11 @@ pub mod layouts {
     /// A value of the `BLE_SCHEDULER_ITEM.CONTEXT` word.
     /// SOURCE: BLOB_LIBBLE_MEMORY_SCHEDULER_ITEM.
     #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-    pub struct BleSchedulerItemContext(u32);
+    pub struct BleSchedulerItemContext(pub(crate) u32);
 
     impl BleSchedulerItemContext {
         /// The all-zero word.
         pub const ZERO: Self = Self(0);
-
-        /// The value of a word image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
-
-        /// The word image.
-        pub const fn bits(self) -> u32 {
-            self.0
-        }
 
         /// Width of `ADDRESS` in bits.
         pub const ADDRESS_WIDTH: u32 = 20;
@@ -329086,6 +330026,15 @@ pub mod layouts {
         }
     }
 
+    impl crate::LayoutWord for BleSchedulerItemContext {
+        type Word = u32;
+
+        #[inline]
+        fn word(self) -> u32 {
+            self.0
+        }
+    }
+
     /// The `BLE_SCHEDULER_ITEM.LINK_STATE` word as the hardware may change it: volatile access only.
     #[repr(transparent)]
     #[derive(bytemuck::Zeroable)]
@@ -329110,21 +330059,11 @@ pub mod layouts {
     /// A value of the `BLE_SCHEDULER_ITEM.LINK_STATE` word.
     /// SOURCE: BLOB_LIBBLE_MEMORY_SCHEDULER_ITEM.
     #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-    pub struct BleSchedulerItemLinkState(u32);
+    pub struct BleSchedulerItemLinkState(pub(crate) u32);
 
     impl BleSchedulerItemLinkState {
         /// The all-zero word.
         pub const ZERO: Self = Self(0);
-
-        /// The value of a word image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
-
-        /// The word image.
-        pub const fn bits(self) -> u32 {
-            self.0
-        }
 
         /// Width of `ADDRESS` in bits.
         pub const ADDRESS_WIDTH: u32 = 20;
@@ -329212,6 +330151,15 @@ pub mod layouts {
         }
     }
 
+    impl crate::LayoutWord for BleSchedulerItemLinkState {
+        type Word = u32;
+
+        #[inline]
+        fn word(self) -> u32 {
+            self.0
+        }
+    }
+
     /// The `BLE_SCHEDULER_ITEM.SEQUENCE_START` word as the hardware may change it: volatile access only.
     #[repr(transparent)]
     #[derive(bytemuck::Zeroable)]
@@ -329236,21 +330184,11 @@ pub mod layouts {
     /// A value of the `BLE_SCHEDULER_ITEM.SEQUENCE_START` word.
     /// SOURCE: BLOB_LIBBLE_MEMORY_SCHEDULER_ITEM.
     #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-    pub struct BleSchedulerItemSequenceStart(u32);
+    pub struct BleSchedulerItemSequenceStart(pub(crate) u32);
 
     impl BleSchedulerItemSequenceStart {
         /// The all-zero word.
         pub const ZERO: Self = Self(0);
-
-        /// The value of a word image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
-
-        /// The word image.
-        pub const fn bits(self) -> u32 {
-            self.0
-        }
 
         /// Width of `VALUE` in bits.
         pub const VALUE_WIDTH: u32 = 32;
@@ -329267,6 +330205,15 @@ pub mod layouts {
         /// This value with `VALUE` set to `value`.
         pub const fn with_value(self, value: u32) -> Self {
             Self(value)
+        }
+    }
+
+    impl crate::LayoutWord for BleSchedulerItemSequenceStart {
+        type Word = u32;
+
+        #[inline]
+        fn word(self) -> u32 {
+            self.0
         }
     }
 
@@ -329294,21 +330241,11 @@ pub mod layouts {
     /// A value of the `BLE_SCHEDULER_ITEM.SEQUENCE_DURATION` word.
     /// SOURCE: BLOB_LIBBLE_MEMORY_SCHEDULER_ITEM.
     #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-    pub struct BleSchedulerItemSequenceDuration(u32);
+    pub struct BleSchedulerItemSequenceDuration(pub(crate) u32);
 
     impl BleSchedulerItemSequenceDuration {
         /// The all-zero word.
         pub const ZERO: Self = Self(0);
-
-        /// The value of a word image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
-
-        /// The word image.
-        pub const fn bits(self) -> u32 {
-            self.0
-        }
 
         /// Width of `VALUE` in bits.
         pub const VALUE_WIDTH: u32 = 32;
@@ -329325,6 +330262,15 @@ pub mod layouts {
         /// This value with `VALUE` set to `value`.
         pub const fn with_value(self, value: u32) -> Self {
             Self(value)
+        }
+    }
+
+    impl crate::LayoutWord for BleSchedulerItemSequenceDuration {
+        type Word = u32;
+
+        #[inline]
+        fn word(self) -> u32 {
+            self.0
         }
     }
 
@@ -329352,21 +330298,11 @@ pub mod layouts {
     /// A value of the `BLE_SCHEDULER_ITEM.RATE_AND_POWER` word.
     /// SOURCE: BLOB_LIBBLE_MEMORY_SCHEDULER_ITEM.
     #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-    pub struct BleSchedulerItemRateAndPower(u32);
+    pub struct BleSchedulerItemRateAndPower(pub(crate) u32);
 
     impl BleSchedulerItemRateAndPower {
         /// The all-zero word.
         pub const ZERO: Self = Self(0);
-
-        /// The value of a word image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
-
-        /// The word image.
-        pub const fn bits(self) -> u32 {
-            self.0
-        }
 
         /// Width of `POWER_INDEX` in bits.
         pub const POWER_INDEX_WIDTH: u32 = 8;
@@ -329458,6 +330394,15 @@ pub mod layouts {
         }
     }
 
+    impl crate::LayoutWord for BleSchedulerItemRateAndPower {
+        type Word = u32;
+
+        #[inline]
+        fn word(self) -> u32 {
+            self.0
+        }
+    }
+
     /// The `BLE_SCHEDULER_ITEM.CHANNEL_AND_PRIORITY` word as the hardware may change it: volatile access only.
     #[repr(transparent)]
     #[derive(bytemuck::Zeroable)]
@@ -329482,21 +330427,11 @@ pub mod layouts {
     /// A value of the `BLE_SCHEDULER_ITEM.CHANNEL_AND_PRIORITY` word.
     /// SOURCE: BLOB_LIBBLE_MEMORY_SCHEDULER_ITEM.
     #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-    pub struct BleSchedulerItemChannelAndPriority(u32);
+    pub struct BleSchedulerItemChannelAndPriority(pub(crate) u32);
 
     impl BleSchedulerItemChannelAndPriority {
         /// The all-zero word.
         pub const ZERO: Self = Self(0);
-
-        /// The value of a word image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
-
-        /// The word image.
-        pub const fn bits(self) -> u32 {
-            self.0
-        }
 
         /// Width of `ARBITRATION_PRIORITY` in bits.
         pub const ARBITRATION_PRIORITY_WIDTH: u32 = 4;
@@ -329598,6 +330533,15 @@ pub mod layouts {
         }
     }
 
+    impl crate::LayoutWord for BleSchedulerItemChannelAndPriority {
+        type Word = u32;
+
+        #[inline]
+        fn word(self) -> u32 {
+            self.0
+        }
+    }
+
     /// The `BLE_SCHEDULER_ITEM.WORD_001C_OPAQUE` word as the hardware may change it: volatile access only.
     #[repr(transparent)]
     #[derive(bytemuck::Zeroable)]
@@ -329622,21 +330566,11 @@ pub mod layouts {
     /// A value of the `BLE_SCHEDULER_ITEM.WORD_001C_OPAQUE` word.
     /// SOURCE: BLOB_LIBBLE_MEMORY_SCHEDULER_ITEM.
     #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-    pub struct BleSchedulerItemWord001cOpaque(u32);
+    pub struct BleSchedulerItemWord001cOpaque(pub(crate) u32);
 
     impl BleSchedulerItemWord001cOpaque {
         /// The all-zero word.
         pub const ZERO: Self = Self(0);
-
-        /// The value of a word image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
-
-        /// The word image.
-        pub const fn bits(self) -> u32 {
-            self.0
-        }
 
         /// Width of `BITS_0_20_OPAQUE` in bits.
         pub const BITS_0_20_OPAQUE_WIDTH: u32 = 21;
@@ -329705,6 +330639,15 @@ pub mod layouts {
         }
     }
 
+    impl crate::LayoutWord for BleSchedulerItemWord001cOpaque {
+        type Word = u32;
+
+        #[inline]
+        fn word(self) -> u32 {
+            self.0
+        }
+    }
+
     /// The `BLE_SCHEDULER_ITEM.ALLOCATION_NUMBER` word as the hardware may change it: volatile access only.
     #[repr(transparent)]
     #[derive(bytemuck::Zeroable)]
@@ -329729,21 +330672,11 @@ pub mod layouts {
     /// A value of the `BLE_SCHEDULER_ITEM.ALLOCATION_NUMBER` word.
     /// SOURCE: BLOB_LIBBLE_MEMORY_SCHEDULER_ITEM.
     #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-    pub struct BleSchedulerItemAllocationNumber(u32);
+    pub struct BleSchedulerItemAllocationNumber(pub(crate) u32);
 
     impl BleSchedulerItemAllocationNumber {
         /// The all-zero word.
         pub const ZERO: Self = Self(0);
-
-        /// The value of a word image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
-
-        /// The word image.
-        pub const fn bits(self) -> u32 {
-            self.0
-        }
 
         /// Width of `VALUE` in bits.
         pub const VALUE_WIDTH: u32 = 12;
@@ -329779,6 +330712,15 @@ pub mod layouts {
         }
     }
 
+    impl crate::LayoutWord for BleSchedulerItemAllocationNumber {
+        type Word = u32;
+
+        #[inline]
+        fn word(self) -> u32 {
+            self.0
+        }
+    }
+
     /// The `BLE_SCHEDULER_ITEM.COEXISTENCE_PRIORITY` word as the hardware may change it: volatile access only.
     #[repr(transparent)]
     #[derive(bytemuck::Zeroable)]
@@ -329803,21 +330745,11 @@ pub mod layouts {
     /// A value of the `BLE_SCHEDULER_ITEM.COEXISTENCE_PRIORITY` word.
     /// SOURCE: BLOB_LIBBLE_MEMORY_SCHEDULER_ITEM.
     #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-    pub struct BleSchedulerItemCoexistencePriority(u32);
+    pub struct BleSchedulerItemCoexistencePriority(pub(crate) u32);
 
     impl BleSchedulerItemCoexistencePriority {
         /// The all-zero word.
         pub const ZERO: Self = Self(0);
-
-        /// The value of a word image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
-
-        /// The word image.
-        pub const fn bits(self) -> u32 {
-            self.0
-        }
 
         /// Width of `LANE_0` in bits.
         pub const LANE_0_WIDTH: u32 = 5;
@@ -329952,6 +330884,15 @@ pub mod layouts {
         }
     }
 
+    impl crate::LayoutWord for BleSchedulerItemCoexistencePriority {
+        type Word = u32;
+
+        #[inline]
+        fn word(self) -> u32 {
+            self.0
+        }
+    }
+
     /// The `BLE_SCHEDULER_ITEM.WORD_0028_OPAQUE` word as the hardware may change it: volatile access only.
     #[repr(transparent)]
     #[derive(bytemuck::Zeroable)]
@@ -329976,19 +330917,18 @@ pub mod layouts {
     /// A value of the `BLE_SCHEDULER_ITEM.WORD_0028_OPAQUE` word.
     /// SOURCE: BLOB_LIBBLE_MEMORY_SCHEDULER_ITEM.
     #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-    pub struct BleSchedulerItemWord0028Opaque(u32);
+    pub struct BleSchedulerItemWord0028Opaque(pub(crate) u32);
 
     impl BleSchedulerItemWord0028Opaque {
         /// The all-zero word.
         pub const ZERO: Self = Self(0);
+    }
 
-        /// The value of a word image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
+    impl crate::LayoutWord for BleSchedulerItemWord0028Opaque {
+        type Word = u32;
 
-        /// The word image.
-        pub const fn bits(self) -> u32 {
+        #[inline]
+        fn word(self) -> u32 {
             self.0
         }
     }
@@ -330017,21 +330957,11 @@ pub mod layouts {
     /// A value of the `BLE_SCHEDULER_ITEM.RECEIVE_WAIT` word.
     /// SOURCE: BLOB_LIBBLE_MEMORY_SCHEDULER_ITEM.
     #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-    pub struct BleSchedulerItemReceiveWait(u32);
+    pub struct BleSchedulerItemReceiveWait(pub(crate) u32);
 
     impl BleSchedulerItemReceiveWait {
         /// The all-zero word.
         pub const ZERO: Self = Self(0);
-
-        /// The value of a word image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
-
-        /// The word image.
-        pub const fn bits(self) -> u32 {
-            self.0
-        }
 
         /// Width of `VALUE` in bits.
         pub const VALUE_WIDTH: u32 = 16;
@@ -330084,6 +331014,15 @@ pub mod layouts {
         }
     }
 
+    impl crate::LayoutWord for BleSchedulerItemReceiveWait {
+        type Word = u32;
+
+        #[inline]
+        fn word(self) -> u32 {
+            self.0
+        }
+    }
+
     /// The `BLE_SCHEDULER_ITEM.LIST_POLICY` word as the hardware may change it: volatile access only.
     #[repr(transparent)]
     #[derive(bytemuck::Zeroable)]
@@ -330108,21 +331047,11 @@ pub mod layouts {
     /// A value of the `BLE_SCHEDULER_ITEM.LIST_POLICY` word.
     /// SOURCE: BLOB_LIBBLE_MEMORY_SCHEDULER_ITEM.
     #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-    pub struct BleSchedulerItemListPolicy(u32);
+    pub struct BleSchedulerItemListPolicy(pub(crate) u32);
 
     impl BleSchedulerItemListPolicy {
         /// The all-zero word.
         pub const ZERO: Self = Self(0);
-
-        /// The value of a word image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
-
-        /// The word image.
-        pub const fn bits(self) -> u32 {
-            self.0
-        }
 
         /// Width of `DEVICE_LIST` in bits.
         pub const DEVICE_LIST_WIDTH: u32 = 1;
@@ -330143,6 +331072,15 @@ pub mod layouts {
             } else {
                 Self(self.0 & 0x7fffffff)
             }
+        }
+    }
+
+    impl crate::LayoutWord for BleSchedulerItemListPolicy {
+        type Word = u32;
+
+        #[inline]
+        fn word(self) -> u32 {
+            self.0
         }
     }
 
@@ -330170,21 +331108,11 @@ pub mod layouts {
     /// A value of the `BLE_SCHEDULER_ITEM.CAPTURED_ANCHOR` word.
     /// SOURCE: BLOB_LIBBLE_MEMORY_SCHEDULER_ITEM.
     #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-    pub struct BleSchedulerItemCapturedAnchor(u32);
+    pub struct BleSchedulerItemCapturedAnchor(pub(crate) u32);
 
     impl BleSchedulerItemCapturedAnchor {
         /// The all-zero word.
         pub const ZERO: Self = Self(0);
-
-        /// The value of a word image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
-
-        /// The word image.
-        pub const fn bits(self) -> u32 {
-            self.0
-        }
 
         /// Width of `VALUE` in bits.
         pub const VALUE_WIDTH: u32 = 32;
@@ -330201,6 +331129,15 @@ pub mod layouts {
         /// This value with `VALUE` set to `value`.
         pub const fn with_value(self, value: u32) -> Self {
             Self(value)
+        }
+    }
+
+    impl crate::LayoutWord for BleSchedulerItemCapturedAnchor {
+        type Word = u32;
+
+        #[inline]
+        fn word(self) -> u32 {
+            self.0
         }
     }
 
@@ -330228,21 +331165,11 @@ pub mod layouts {
     /// A value of the `BLE_SCHEDULER_ITEM.STATUS` word.
     /// SOURCE: BLOB_LIBBLE_MEMORY_SCHEDULER_ITEM.
     #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-    pub struct BleSchedulerItemStatus(u32);
+    pub struct BleSchedulerItemStatus(pub(crate) u32);
 
     impl BleSchedulerItemStatus {
         /// The all-zero word.
         pub const ZERO: Self = Self(0);
-
-        /// The value of a word image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
-
-        /// The word image.
-        pub const fn bits(self) -> u32 {
-            self.0
-        }
 
         /// Width of `BITS_0_10_OPAQUE` in bits.
         pub const BITS_0_10_OPAQUE_WIDTH: u32 = 11;
@@ -330341,6 +331268,15 @@ pub mod layouts {
         }
     }
 
+    impl crate::LayoutWord for BleSchedulerItemStatus {
+        type Word = u32;
+
+        #[inline]
+        fn word(self) -> u32 {
+            self.0
+        }
+    }
+
     /// The `BLE_SCHEDULER_ITEM.WORD_003C_OPAQUE` word as the hardware may change it: volatile access only.
     #[repr(transparent)]
     #[derive(bytemuck::Zeroable)]
@@ -330365,19 +331301,18 @@ pub mod layouts {
     /// A value of the `BLE_SCHEDULER_ITEM.WORD_003C_OPAQUE` word.
     /// SOURCE: BLOB_LIBBLE_MEMORY_SCHEDULER_ITEM.
     #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-    pub struct BleSchedulerItemWord003cOpaque(u32);
+    pub struct BleSchedulerItemWord003cOpaque(pub(crate) u32);
 
     impl BleSchedulerItemWord003cOpaque {
         /// The all-zero word.
         pub const ZERO: Self = Self(0);
+    }
 
-        /// The value of a word image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
+    impl crate::LayoutWord for BleSchedulerItemWord003cOpaque {
+        type Word = u32;
 
-        /// The word image.
-        pub const fn bits(self) -> u32 {
+        #[inline]
+        fn word(self) -> u32 {
             self.0
         }
     }
@@ -330406,19 +331341,18 @@ pub mod layouts {
     /// A value of the `BLE_SCHEDULER_ITEM.WORD_0040_OPAQUE` word.
     /// SOURCE: BLOB_LIBBLE_MEMORY_SCHEDULER_ITEM.
     #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-    pub struct BleSchedulerItemWord0040Opaque(u32);
+    pub struct BleSchedulerItemWord0040Opaque(pub(crate) u32);
 
     impl BleSchedulerItemWord0040Opaque {
         /// The all-zero word.
         pub const ZERO: Self = Self(0);
+    }
 
-        /// The value of a word image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
+    impl crate::LayoutWord for BleSchedulerItemWord0040Opaque {
+        type Word = u32;
 
-        /// The word image.
-        pub const fn bits(self) -> u32 {
+        #[inline]
+        fn word(self) -> u32 {
             self.0
         }
     }
@@ -330447,21 +331381,11 @@ pub mod layouts {
     /// A value of the `BLE_SCHEDULER_ITEM.RAW_START` word.
     /// SOURCE: BLOB_LIBBLE_MEMORY_SCHEDULER_ITEM.
     #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-    pub struct BleSchedulerItemRawStart(u32);
+    pub struct BleSchedulerItemRawStart(pub(crate) u32);
 
     impl BleSchedulerItemRawStart {
         /// The all-zero word.
         pub const ZERO: Self = Self(0);
-
-        /// The value of a word image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
-
-        /// The word image.
-        pub const fn bits(self) -> u32 {
-            self.0
-        }
 
         /// Width of `VALUE` in bits.
         pub const VALUE_WIDTH: u32 = 32;
@@ -330478,6 +331402,15 @@ pub mod layouts {
         /// This value with `VALUE` set to `value`.
         pub const fn with_value(self, value: u32) -> Self {
             Self(value)
+        }
+    }
+
+    impl crate::LayoutWord for BleSchedulerItemRawStart {
+        type Word = u32;
+
+        #[inline]
+        fn word(self) -> u32 {
+            self.0
         }
     }
 
@@ -330505,21 +331438,11 @@ pub mod layouts {
     /// A value of the `BLE_SCHEDULER_ITEM.RAW_END` word.
     /// SOURCE: BLOB_LIBBLE_MEMORY_SCHEDULER_ITEM.
     #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-    pub struct BleSchedulerItemRawEnd(u32);
+    pub struct BleSchedulerItemRawEnd(pub(crate) u32);
 
     impl BleSchedulerItemRawEnd {
         /// The all-zero word.
         pub const ZERO: Self = Self(0);
-
-        /// The value of a word image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
-
-        /// The word image.
-        pub const fn bits(self) -> u32 {
-            self.0
-        }
 
         /// Width of `VALUE` in bits.
         pub const VALUE_WIDTH: u32 = 32;
@@ -330536,6 +331459,15 @@ pub mod layouts {
         /// This value with `VALUE` set to `value`.
         pub const fn with_value(self, value: u32) -> Self {
             Self(value)
+        }
+    }
+
+    impl crate::LayoutWord for BleSchedulerItemRawEnd {
+        type Word = u32;
+
+        #[inline]
+        fn word(self) -> u32 {
+            self.0
         }
     }
 
@@ -330563,21 +331495,11 @@ pub mod layouts {
     /// A value of the `BLE_SCHEDULER_ITEM.CONTROL` word.
     /// SOURCE: BLOB_LIBBLE_MEMORY_SCHEDULER_ITEM.
     #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-    pub struct BleSchedulerItemControl(u32);
+    pub struct BleSchedulerItemControl(pub(crate) u32);
 
     impl BleSchedulerItemControl {
         /// The all-zero word.
         pub const ZERO: Self = Self(0);
-
-        /// The value of a word image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
-
-        /// The word image.
-        pub const fn bits(self) -> u32 {
-            self.0
-        }
 
         /// Width of `EVENT` in bits.
         pub const EVENT_WIDTH: u32 = 8;
@@ -330755,6 +331677,15 @@ pub mod layouts {
         }
     }
 
+    impl crate::LayoutWord for BleSchedulerItemControl {
+        type Word = u32;
+
+        #[inline]
+        fn word(self) -> u32 {
+            self.0
+        }
+    }
+
     /// The `BLE_SCHEDULER_ITEM.PREVIOUS` word as the hardware may change it: volatile access only.
     #[repr(transparent)]
     #[derive(bytemuck::Zeroable)]
@@ -330779,21 +331710,11 @@ pub mod layouts {
     /// A value of the `BLE_SCHEDULER_ITEM.PREVIOUS` word.
     /// SOURCE: BLOB_LIBBLE_MEMORY_SCHEDULER_ITEM.
     #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-    pub struct BleSchedulerItemPrevious(u32);
+    pub struct BleSchedulerItemPrevious(pub(crate) u32);
 
     impl BleSchedulerItemPrevious {
         /// The all-zero word.
         pub const ZERO: Self = Self(0);
-
-        /// The value of a word image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
-
-        /// The word image.
-        pub const fn bits(self) -> u32 {
-            self.0
-        }
 
         /// Width of `ADDRESS` in bits.
         pub const ADDRESS_WIDTH: u32 = 32;
@@ -330813,6 +331734,15 @@ pub mod layouts {
                 Some(reference) => reference.address().get(),
                 None => 0,
             })
+        }
+    }
+
+    impl crate::LayoutWord for BleSchedulerItemPrevious {
+        type Word = u32;
+
+        #[inline]
+        fn word(self) -> u32 {
+            self.0
         }
     }
 
@@ -330840,21 +331770,11 @@ pub mod layouts {
     /// A value of the `BLE_SCHEDULER_ITEM.COMPLETION_NEXT` word.
     /// SOURCE: BLOB_LIBBLE_MEMORY_SCHEDULER_ITEM.
     #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-    pub struct BleSchedulerItemCompletionNext(u32);
+    pub struct BleSchedulerItemCompletionNext(pub(crate) u32);
 
     impl BleSchedulerItemCompletionNext {
         /// The all-zero word.
         pub const ZERO: Self = Self(0);
-
-        /// The value of a word image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
-
-        /// The word image.
-        pub const fn bits(self) -> u32 {
-            self.0
-        }
 
         /// Width of `ADDRESS` in bits.
         pub const ADDRESS_WIDTH: u32 = 32;
@@ -330874,6 +331794,15 @@ pub mod layouts {
                 Some(reference) => reference.address().get(),
                 None => 0,
             })
+        }
+    }
+
+    impl crate::LayoutWord for BleSchedulerItemCompletionNext {
+        type Word = u32;
+
+        #[inline]
+        fn word(self) -> u32 {
+            self.0
         }
     }
 
@@ -330901,21 +331830,11 @@ pub mod layouts {
     /// A value of the `BLE_SCHEDULER_ITEM.RECYCLE_CALLBACK` word.
     /// SOURCE: BLOB_LIBBLE_MEMORY_SCHEDULER_ITEM.
     #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-    pub struct BleSchedulerItemRecycleCallback(u32);
+    pub struct BleSchedulerItemRecycleCallback(pub(crate) u32);
 
     impl BleSchedulerItemRecycleCallback {
         /// The all-zero word.
         pub const ZERO: Self = Self(0);
-
-        /// The value of a word image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
-
-        /// The word image.
-        pub const fn bits(self) -> u32 {
-            self.0
-        }
 
         /// Width of `VALUE` in bits.
         pub const VALUE_WIDTH: u32 = 32;
@@ -330932,6 +331851,15 @@ pub mod layouts {
         /// This value with `VALUE` set to `value`.
         pub const fn with_value(self, value: u32) -> Self {
             Self(value)
+        }
+    }
+
+    impl crate::LayoutWord for BleSchedulerItemRecycleCallback {
+        type Word = u32;
+
+        #[inline]
+        fn word(self) -> u32 {
+            self.0
         }
     }
 
@@ -330959,21 +331887,11 @@ pub mod layouts {
     /// A value of the `BLE_SCHEDULER_ITEM.BUFFER_RECYCLE_CALLBACK` word.
     /// SOURCE: BLOB_LIBBLE_MEMORY_SCHEDULER_ITEM.
     #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-    pub struct BleSchedulerItemBufferRecycleCallback(u32);
+    pub struct BleSchedulerItemBufferRecycleCallback(pub(crate) u32);
 
     impl BleSchedulerItemBufferRecycleCallback {
         /// The all-zero word.
         pub const ZERO: Self = Self(0);
-
-        /// The value of a word image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
-
-        /// The word image.
-        pub const fn bits(self) -> u32 {
-            self.0
-        }
 
         /// Width of `VALUE` in bits.
         pub const VALUE_WIDTH: u32 = 32;
@@ -330990,6 +331908,15 @@ pub mod layouts {
         /// This value with `VALUE` set to `value`.
         pub const fn with_value(self, value: u32) -> Self {
             Self(value)
+        }
+    }
+
+    impl crate::LayoutWord for BleSchedulerItemBufferRecycleCallback {
+        type Word = u32;
+
+        #[inline]
+        fn word(self) -> u32 {
+            self.0
         }
     }
 
@@ -331327,21 +332254,11 @@ pub mod layouts {
     /// A value of the `BLE_LINK_STATE.TX_PATH` word.
     /// SOURCE: BLOB_LIBBLE_MEMORY_LINK_STATE.
     #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-    pub struct BleLinkStateTxPath(u32);
+    pub struct BleLinkStateTxPath(pub(crate) u32);
 
     impl BleLinkStateTxPath {
         /// The all-zero word.
         pub const ZERO: Self = Self(0);
-
-        /// The value of a word image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
-
-        /// The word image.
-        pub const fn bits(self) -> u32 {
-            self.0
-        }
 
         /// Width of `HEADER` in bits.
         pub const HEADER_WIDTH: u32 = 20;
@@ -331440,6 +332357,15 @@ pub mod layouts {
         }
     }
 
+    impl crate::LayoutWord for BleLinkStateTxPath {
+        type Word = u32;
+
+        #[inline]
+        fn word(self) -> u32 {
+            self.0
+        }
+    }
+
     /// The `BLE_LINK_STATE.SCAN_RESPONSE` word as the hardware may change it: volatile access only.
     #[repr(transparent)]
     #[derive(bytemuck::Zeroable)]
@@ -331464,21 +332390,11 @@ pub mod layouts {
     /// A value of the `BLE_LINK_STATE.SCAN_RESPONSE` word.
     /// SOURCE: BLOB_LIBBLE_MEMORY_LINK_STATE.
     #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-    pub struct BleLinkStateScanResponse(u32);
+    pub struct BleLinkStateScanResponse(pub(crate) u32);
 
     impl BleLinkStateScanResponse {
         /// The all-zero word.
         pub const ZERO: Self = Self(0);
-
-        /// The value of a word image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
-
-        /// The word image.
-        pub const fn bits(self) -> u32 {
-            self.0
-        }
 
         /// Width of `HEADER` in bits.
         pub const HEADER_WIDTH: u32 = 20;
@@ -331584,6 +332500,15 @@ pub mod layouts {
         }
     }
 
+    impl crate::LayoutWord for BleLinkStateScanResponse {
+        type Word = u32;
+
+        #[inline]
+        fn word(self) -> u32 {
+            self.0
+        }
+    }
+
     /// The `BLE_LINK_STATE.RX_PATH` word as the hardware may change it: volatile access only.
     #[repr(transparent)]
     #[derive(bytemuck::Zeroable)]
@@ -331608,21 +332533,11 @@ pub mod layouts {
     /// A value of the `BLE_LINK_STATE.RX_PATH` word.
     /// SOURCE: BLOB_LIBBLE_MEMORY_LINK_STATE.
     #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-    pub struct BleLinkStateRxPath(u32);
+    pub struct BleLinkStateRxPath(pub(crate) u32);
 
     impl BleLinkStateRxPath {
         /// The all-zero word.
         pub const ZERO: Self = Self(0);
-
-        /// The value of a word image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
-
-        /// The word image.
-        pub const fn bits(self) -> u32 {
-            self.0
-        }
 
         /// Width of `HEADER` in bits.
         pub const HEADER_WIDTH: u32 = 20;
@@ -331712,6 +332627,15 @@ pub mod layouts {
         }
     }
 
+    impl crate::LayoutWord for BleLinkStateRxPath {
+        type Word = u32;
+
+        #[inline]
+        fn word(self) -> u32 {
+            self.0
+        }
+    }
+
     /// The `BLE_LINK_STATE.CONTROL_POLICY` word as the hardware may change it: volatile access only.
     #[repr(transparent)]
     #[derive(bytemuck::Zeroable)]
@@ -331736,21 +332660,11 @@ pub mod layouts {
     /// A value of the `BLE_LINK_STATE.CONTROL_POLICY` word.
     /// SOURCE: BLOB_LIBBLE_MEMORY_LINK_STATE.
     #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-    pub struct BleLinkStateControlPolicy(u32);
+    pub struct BleLinkStateControlPolicy(pub(crate) u32);
 
     impl BleLinkStateControlPolicy {
         /// The all-zero word.
         pub const ZERO: Self = Self(0);
-
-        /// The value of a word image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
-
-        /// The word image.
-        pub const fn bits(self) -> u32 {
-            self.0
-        }
 
         /// Width of `BITS_20_23_OPAQUE` in bits.
         pub const BITS_20_23_OPAQUE_WIDTH: u32 = 4;
@@ -331861,6 +332775,15 @@ pub mod layouts {
         }
     }
 
+    impl crate::LayoutWord for BleLinkStateControlPolicy {
+        type Word = u32;
+
+        #[inline]
+        fn word(self) -> u32 {
+            self.0
+        }
+    }
+
     /// The `BLE_LINK_STATE.WORD_0010_OPAQUE` word as the hardware may change it: volatile access only.
     #[repr(transparent)]
     #[derive(bytemuck::Zeroable)]
@@ -331885,21 +332808,11 @@ pub mod layouts {
     /// A value of the `BLE_LINK_STATE.WORD_0010_OPAQUE` word.
     /// SOURCE: BLOB_LIBBLE_MEMORY_LINK_STATE.
     #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-    pub struct BleLinkStateWord0010Opaque(u32);
+    pub struct BleLinkStateWord0010Opaque(pub(crate) u32);
 
     impl BleLinkStateWord0010Opaque {
         /// The all-zero word.
         pub const ZERO: Self = Self(0);
-
-        /// The value of a word image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
-
-        /// The word image.
-        pub const fn bits(self) -> u32 {
-            self.0
-        }
 
         /// Width of `BITS_20_30_OPAQUE` in bits.
         pub const BITS_20_30_OPAQUE_WIDTH: u32 = 11;
@@ -331935,6 +332848,15 @@ pub mod layouts {
         }
     }
 
+    impl crate::LayoutWord for BleLinkStateWord0010Opaque {
+        type Word = u32;
+
+        #[inline]
+        fn word(self) -> u32 {
+            self.0
+        }
+    }
+
     /// The `BLE_LINK_STATE.PACKET_POLICY` word as the hardware may change it: volatile access only.
     #[repr(transparent)]
     #[derive(bytemuck::Zeroable)]
@@ -331959,21 +332881,11 @@ pub mod layouts {
     /// A value of the `BLE_LINK_STATE.PACKET_POLICY` word.
     /// SOURCE: BLOB_LIBBLE_MEMORY_LINK_STATE.
     #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-    pub struct BleLinkStatePacketPolicy(u32);
+    pub struct BleLinkStatePacketPolicy(pub(crate) u32);
 
     impl BleLinkStatePacketPolicy {
         /// The all-zero word.
         pub const ZERO: Self = Self(0);
-
-        /// The value of a word image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
-
-        /// The word image.
-        pub const fn bits(self) -> u32 {
-            self.0
-        }
 
         /// Width of `BITS_26_27_OPAQUE` in bits.
         pub const BITS_26_27_OPAQUE_WIDTH: u32 = 2;
@@ -332012,6 +332924,15 @@ pub mod layouts {
         }
     }
 
+    impl crate::LayoutWord for BleLinkStatePacketPolicy {
+        type Word = u32;
+
+        #[inline]
+        fn word(self) -> u32 {
+            self.0
+        }
+    }
+
     /// The `BLE_LINK_STATE.RECEIVE_CONTEXT` word as the hardware may change it: volatile access only.
     #[repr(transparent)]
     #[derive(bytemuck::Zeroable)]
@@ -332036,21 +332957,11 @@ pub mod layouts {
     /// A value of the `BLE_LINK_STATE.RECEIVE_CONTEXT` word.
     /// SOURCE: BLOB_LIBBLE_MEMORY_LINK_STATE.
     #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-    pub struct BleLinkStateReceiveContext(u32);
+    pub struct BleLinkStateReceiveContext(pub(crate) u32);
 
     impl BleLinkStateReceiveContext {
         /// The all-zero word.
         pub const ZERO: Self = Self(0);
-
-        /// The value of a word image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
-
-        /// The word image.
-        pub const fn bits(self) -> u32 {
-            self.0
-        }
 
         /// Width of `BITS_0_19_OPAQUE` in bits.
         pub const BITS_0_19_OPAQUE_WIDTH: u32 = 20;
@@ -332236,6 +333147,15 @@ pub mod layouts {
         }
     }
 
+    impl crate::LayoutWord for BleLinkStateReceiveContext {
+        type Word = u32;
+
+        #[inline]
+        fn word(self) -> u32 {
+            self.0
+        }
+    }
+
     /// The `BLE_LINK_STATE.WORD_001C_OPAQUE` word as the hardware may change it: volatile access only.
     #[repr(transparent)]
     #[derive(bytemuck::Zeroable)]
@@ -332260,19 +333180,18 @@ pub mod layouts {
     /// A value of the `BLE_LINK_STATE.WORD_001C_OPAQUE` word.
     /// SOURCE: BLOB_LIBBLE_MEMORY_LINK_STATE.
     #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-    pub struct BleLinkStateWord001cOpaque(u32);
+    pub struct BleLinkStateWord001cOpaque(pub(crate) u32);
 
     impl BleLinkStateWord001cOpaque {
         /// The all-zero word.
         pub const ZERO: Self = Self(0);
+    }
 
-        /// The value of a word image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
+    impl crate::LayoutWord for BleLinkStateWord001cOpaque {
+        type Word = u32;
 
-        /// The word image.
-        pub const fn bits(self) -> u32 {
+        #[inline]
+        fn word(self) -> u32 {
             self.0
         }
     }
@@ -332301,21 +333220,11 @@ pub mod layouts {
     /// A value of the `BLE_LINK_STATE.RX_LIST` word.
     /// SOURCE: BLOB_LIBBLE_MEMORY_LINK_STATE.
     #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-    pub struct BleLinkStateRxList(u32);
+    pub struct BleLinkStateRxList(pub(crate) u32);
 
     impl BleLinkStateRxList {
         /// The all-zero word.
         pub const ZERO: Self = Self(0);
-
-        /// The value of a word image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
-
-        /// The word image.
-        pub const fn bits(self) -> u32 {
-            self.0
-        }
 
         /// Width of `BITS_0_6_OPAQUE` in bits.
         pub const BITS_0_6_OPAQUE_WIDTH: u32 = 7;
@@ -332393,6 +333302,15 @@ pub mod layouts {
         }
     }
 
+    impl crate::LayoutWord for BleLinkStateRxList {
+        type Word = u32;
+
+        #[inline]
+        fn word(self) -> u32 {
+            self.0
+        }
+    }
+
     /// The `BLE_LINK_STATE.OWN_ADDRESS_POLICY` word as the hardware may change it: volatile access only.
     #[repr(transparent)]
     #[derive(bytemuck::Zeroable)]
@@ -332417,21 +333335,11 @@ pub mod layouts {
     /// A value of the `BLE_LINK_STATE.OWN_ADDRESS_POLICY` word.
     /// SOURCE: BLOB_LIBBLE_MEMORY_LINK_STATE.
     #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-    pub struct BleLinkStateOwnAddressPolicy(u32);
+    pub struct BleLinkStateOwnAddressPolicy(pub(crate) u32);
 
     impl BleLinkStateOwnAddressPolicy {
         /// The all-zero word.
         pub const ZERO: Self = Self(0);
-
-        /// The value of a word image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
-
-        /// The word image.
-        pub const fn bits(self) -> u32 {
-            self.0
-        }
 
         /// Width of `RESOLVING_ENTRY` in bits.
         pub const RESOLVING_ENTRY_WIDTH: u32 = 20;
@@ -332605,6 +333513,15 @@ pub mod layouts {
         }
     }
 
+    impl crate::LayoutWord for BleLinkStateOwnAddressPolicy {
+        type Word = u32;
+
+        #[inline]
+        fn word(self) -> u32 {
+            self.0
+        }
+    }
+
     /// The `BLE_LINK_STATE.WORD_0028_OPAQUE` word as the hardware may change it: volatile access only.
     #[repr(transparent)]
     #[derive(bytemuck::Zeroable)]
@@ -332629,19 +333546,18 @@ pub mod layouts {
     /// A value of the `BLE_LINK_STATE.WORD_0028_OPAQUE` word.
     /// SOURCE: BLOB_LIBBLE_MEMORY_LINK_STATE.
     #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-    pub struct BleLinkStateWord0028Opaque(u32);
+    pub struct BleLinkStateWord0028Opaque(pub(crate) u32);
 
     impl BleLinkStateWord0028Opaque {
         /// The all-zero word.
         pub const ZERO: Self = Self(0);
+    }
 
-        /// The value of a word image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
+    impl crate::LayoutWord for BleLinkStateWord0028Opaque {
+        type Word = u32;
 
-        /// The word image.
-        pub const fn bits(self) -> u32 {
+        #[inline]
+        fn word(self) -> u32 {
             self.0
         }
     }
@@ -332670,21 +333586,11 @@ pub mod layouts {
     /// A value of the `BLE_LINK_STATE.CRC_INITIALIZATION` word.
     /// SOURCE: BLOB_LIBBLE_MEMORY_LINK_STATE.
     #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-    pub struct BleLinkStateCrcInitialization(u32);
+    pub struct BleLinkStateCrcInitialization(pub(crate) u32);
 
     impl BleLinkStateCrcInitialization {
         /// The all-zero word.
         pub const ZERO: Self = Self(0);
-
-        /// The value of a word image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
-
-        /// The word image.
-        pub const fn bits(self) -> u32 {
-            self.0
-        }
 
         /// Width of `VALUE` in bits.
         pub const VALUE_WIDTH: u32 = 24;
@@ -332774,6 +333680,15 @@ pub mod layouts {
         }
     }
 
+    impl crate::LayoutWord for BleLinkStateCrcInitialization {
+        type Word = u32;
+
+        #[inline]
+        fn word(self) -> u32 {
+            self.0
+        }
+    }
+
     /// The `BLE_LINK_STATE.SEQUENCE_POLICY` word as the hardware may change it: volatile access only.
     #[repr(transparent)]
     #[derive(bytemuck::Zeroable)]
@@ -332798,21 +333713,11 @@ pub mod layouts {
     /// A value of the `BLE_LINK_STATE.SEQUENCE_POLICY` word.
     /// SOURCE: BLOB_LIBBLE_MEMORY_LINK_STATE.
     #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-    pub struct BleLinkStateSequencePolicy(u32);
+    pub struct BleLinkStateSequencePolicy(pub(crate) u32);
 
     impl BleLinkStateSequencePolicy {
         /// The all-zero word.
         pub const ZERO: Self = Self(0);
-
-        /// The value of a word image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
-
-        /// The word image.
-        pub const fn bits(self) -> u32 {
-            self.0
-        }
 
         /// Width of `BITS_0_7_OPAQUE` in bits.
         pub const BITS_0_7_OPAQUE_WIDTH: u32 = 8;
@@ -332952,6 +333857,15 @@ pub mod layouts {
         }
     }
 
+    impl crate::LayoutWord for BleLinkStateSequencePolicy {
+        type Word = u32;
+
+        #[inline]
+        fn word(self) -> u32 {
+            self.0
+        }
+    }
+
     /// The `BLE_LINK_STATE.EVENT_SPAN` word as the hardware may change it: volatile access only.
     #[repr(transparent)]
     #[derive(bytemuck::Zeroable)]
@@ -332976,21 +333890,11 @@ pub mod layouts {
     /// A value of the `BLE_LINK_STATE.EVENT_SPAN` word.
     /// SOURCE: BLOB_LIBBLE_MEMORY_LINK_STATE.
     #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-    pub struct BleLinkStateEventSpan(u32);
+    pub struct BleLinkStateEventSpan(pub(crate) u32);
 
     impl BleLinkStateEventSpan {
         /// The all-zero word.
         pub const ZERO: Self = Self(0);
-
-        /// The value of a word image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
-
-        /// The word image.
-        pub const fn bits(self) -> u32 {
-            self.0
-        }
 
         /// Width of `VALUE` in bits.
         pub const VALUE_WIDTH: u32 = 32;
@@ -333007,6 +333911,15 @@ pub mod layouts {
         /// This value with `VALUE` set to `value`.
         pub const fn with_value(self, value: u32) -> Self {
             Self(value)
+        }
+    }
+
+    impl crate::LayoutWord for BleLinkStateEventSpan {
+        type Word = u32;
+
+        #[inline]
+        fn word(self) -> u32 {
+            self.0
         }
     }
 
@@ -333034,21 +333947,11 @@ pub mod layouts {
     /// A value of the `BLE_LINK_STATE.ACCESS_ADDRESS` word.
     /// SOURCE: BLOB_LIBBLE_MEMORY_LINK_STATE.
     #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-    pub struct BleLinkStateAccessAddress(u32);
+    pub struct BleLinkStateAccessAddress(pub(crate) u32);
 
     impl BleLinkStateAccessAddress {
         /// The all-zero word.
         pub const ZERO: Self = Self(0);
-
-        /// The value of a word image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
-
-        /// The word image.
-        pub const fn bits(self) -> u32 {
-            self.0
-        }
 
         /// Width of `VALUE` in bits.
         pub const VALUE_WIDTH: u32 = 32;
@@ -333065,6 +333968,15 @@ pub mod layouts {
         /// This value with `VALUE` set to `value`.
         pub const fn with_value(self, value: u32) -> Self {
             Self(value)
+        }
+    }
+
+    impl crate::LayoutWord for BleLinkStateAccessAddress {
+        type Word = u32;
+
+        #[inline]
+        fn word(self) -> u32 {
+            self.0
         }
     }
 
@@ -333092,21 +334004,11 @@ pub mod layouts {
     /// A value of the `BLE_LINK_STATE.OWN_ADDRESS_LOW` word.
     /// SOURCE: BLOB_LIBBLE_MEMORY_LINK_STATE.
     #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-    pub struct BleLinkStateOwnAddressLow(u32);
+    pub struct BleLinkStateOwnAddressLow(pub(crate) u32);
 
     impl BleLinkStateOwnAddressLow {
         /// The all-zero word.
         pub const ZERO: Self = Self(0);
-
-        /// The value of a word image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
-
-        /// The word image.
-        pub const fn bits(self) -> u32 {
-            self.0
-        }
 
         /// Width of `VALUE` in bits.
         pub const VALUE_WIDTH: u32 = 32;
@@ -333123,6 +334025,15 @@ pub mod layouts {
         /// This value with `VALUE` set to `value`.
         pub const fn with_value(self, value: u32) -> Self {
             Self(value)
+        }
+    }
+
+    impl crate::LayoutWord for BleLinkStateOwnAddressLow {
+        type Word = u32;
+
+        #[inline]
+        fn word(self) -> u32 {
+            self.0
         }
     }
 
@@ -333150,21 +334061,11 @@ pub mod layouts {
     /// A value of the `BLE_LINK_STATE.OWN_ADDRESS_HIGH` word.
     /// SOURCE: BLOB_LIBBLE_MEMORY_LINK_STATE.
     #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-    pub struct BleLinkStateOwnAddressHigh(u32);
+    pub struct BleLinkStateOwnAddressHigh(pub(crate) u32);
 
     impl BleLinkStateOwnAddressHigh {
         /// The all-zero word.
         pub const ZERO: Self = Self(0);
-
-        /// The value of a word image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
-
-        /// The word image.
-        pub const fn bits(self) -> u32 {
-            self.0
-        }
 
         /// Width of `VALUE` in bits.
         pub const VALUE_WIDTH: u32 = 16;
@@ -333217,6 +334118,15 @@ pub mod layouts {
         }
     }
 
+    impl crate::LayoutWord for BleLinkStateOwnAddressHigh {
+        type Word = u32;
+
+        #[inline]
+        fn word(self) -> u32 {
+            self.0
+        }
+    }
+
     /// The `BLE_LINK_STATE.WORD_0044_OPAQUE` word as the hardware may change it: volatile access only.
     #[repr(transparent)]
     #[derive(bytemuck::Zeroable)]
@@ -333241,21 +334151,11 @@ pub mod layouts {
     /// A value of the `BLE_LINK_STATE.WORD_0044_OPAQUE` word.
     /// SOURCE: BLOB_LIBBLE_MEMORY_LINK_STATE.
     #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-    pub struct BleLinkStateWord0044Opaque(u32);
+    pub struct BleLinkStateWord0044Opaque(pub(crate) u32);
 
     impl BleLinkStateWord0044Opaque {
         /// The all-zero word.
         pub const ZERO: Self = Self(0);
-
-        /// The value of a word image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
-
-        /// The word image.
-        pub const fn bits(self) -> u32 {
-            self.0
-        }
 
         /// Width of `BITS_0_31_OPAQUE` in bits.
         pub const BITS_0_31_OPAQUE_WIDTH: u32 = 32;
@@ -333272,6 +334172,15 @@ pub mod layouts {
         /// This value with `BITS_0_31_OPAQUE` set to `value`.
         pub const fn with_bits_0_31_opaque(self, value: u32) -> Self {
             Self(value)
+        }
+    }
+
+    impl crate::LayoutWord for BleLinkStateWord0044Opaque {
+        type Word = u32;
+
+        #[inline]
+        fn word(self) -> u32 {
+            self.0
         }
     }
 
@@ -333299,21 +334208,11 @@ pub mod layouts {
     /// A value of the `BLE_LINK_STATE.WORD_0048_OPAQUE` word.
     /// SOURCE: BLOB_LIBBLE_MEMORY_LINK_STATE.
     #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-    pub struct BleLinkStateWord0048Opaque(u32);
+    pub struct BleLinkStateWord0048Opaque(pub(crate) u32);
 
     impl BleLinkStateWord0048Opaque {
         /// The all-zero word.
         pub const ZERO: Self = Self(0);
-
-        /// The value of a word image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
-
-        /// The word image.
-        pub const fn bits(self) -> u32 {
-            self.0
-        }
 
         /// Width of `BITS_0_8_OPAQUE` in bits.
         pub const BITS_0_8_OPAQUE_WIDTH: u32 = 9;
@@ -333387,6 +334286,15 @@ pub mod layouts {
         }
     }
 
+    impl crate::LayoutWord for BleLinkStateWord0048Opaque {
+        type Word = u32;
+
+        #[inline]
+        fn word(self) -> u32 {
+            self.0
+        }
+    }
+
     /// The `BLE_LINK_STATE.WORD_004C_OPAQUE` word as the hardware may change it: volatile access only.
     #[repr(transparent)]
     #[derive(bytemuck::Zeroable)]
@@ -333411,21 +334319,11 @@ pub mod layouts {
     /// A value of the `BLE_LINK_STATE.WORD_004C_OPAQUE` word.
     /// SOURCE: BLOB_LIBBLE_MEMORY_LINK_STATE.
     #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-    pub struct BleLinkStateWord004cOpaque(u32);
+    pub struct BleLinkStateWord004cOpaque(pub(crate) u32);
 
     impl BleLinkStateWord004cOpaque {
         /// The all-zero word.
         pub const ZERO: Self = Self(0);
-
-        /// The value of a word image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
-
-        /// The word image.
-        pub const fn bits(self) -> u32 {
-            self.0
-        }
 
         /// Width of `BITS_0_15_OPAQUE` in bits.
         pub const BITS_0_15_OPAQUE_WIDTH: u32 = 16;
@@ -333442,6 +334340,15 @@ pub mod layouts {
         /// This value with `BITS_0_15_OPAQUE` set to `value`.
         pub const fn with_bits_0_15_opaque(self, value: u16) -> Self {
             Self((self.0 & 0xffff0000) | value as u32)
+        }
+    }
+
+    impl crate::LayoutWord for BleLinkStateWord004cOpaque {
+        type Word = u32;
+
+        #[inline]
+        fn word(self) -> u32 {
+            self.0
         }
     }
 
@@ -333469,21 +334376,11 @@ pub mod layouts {
     /// A value of the `BLE_LINK_STATE.DIRECTION_FINDING` word.
     /// SOURCE: BLOB_LIBBLE_MEMORY_LINK_STATE.
     #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-    pub struct BleLinkStateDirectionFinding(u32);
+    pub struct BleLinkStateDirectionFinding(pub(crate) u32);
 
     impl BleLinkStateDirectionFinding {
         /// The all-zero word.
         pub const ZERO: Self = Self(0);
-
-        /// The value of a word image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
-
-        /// The word image.
-        pub const fn bits(self) -> u32 {
-            self.0
-        }
 
         /// Width of `CONFIGURATION` in bits.
         pub const CONFIGURATION_WIDTH: u32 = 20;
@@ -333634,6 +334531,15 @@ pub mod layouts {
         }
     }
 
+    impl crate::LayoutWord for BleLinkStateDirectionFinding {
+        type Word = u32;
+
+        #[inline]
+        fn word(self) -> u32 {
+            self.0
+        }
+    }
+
     /// The `BLE_LINK_STATE.DIRECTION_FINDING_POLICY` word as the hardware may change it: volatile access only.
     #[repr(transparent)]
     #[derive(bytemuck::Zeroable)]
@@ -333658,21 +334564,11 @@ pub mod layouts {
     /// A value of the `BLE_LINK_STATE.DIRECTION_FINDING_POLICY` word.
     /// SOURCE: BLOB_LIBBLE_MEMORY_LINK_STATE.
     #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-    pub struct BleLinkStateDirectionFindingPolicy(u32);
+    pub struct BleLinkStateDirectionFindingPolicy(pub(crate) u32);
 
     impl BleLinkStateDirectionFindingPolicy {
         /// The all-zero word.
         pub const ZERO: Self = Self(0);
-
-        /// The value of a word image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
-
-        /// The word image.
-        pub const fn bits(self) -> u32 {
-            self.0
-        }
 
         /// Width of `BITS_19_20_OPAQUE` in bits.
         pub const BITS_19_20_OPAQUE_WIDTH: u32 = 2;
@@ -333741,6 +334637,15 @@ pub mod layouts {
         }
     }
 
+    impl crate::LayoutWord for BleLinkStateDirectionFindingPolicy {
+        type Word = u32;
+
+        #[inline]
+        fn word(self) -> u32 {
+            self.0
+        }
+    }
+
     /// The `BLE_LINK_STATE.WORD_0058_OPAQUE` word as the hardware may change it: volatile access only.
     #[repr(transparent)]
     #[derive(bytemuck::Zeroable)]
@@ -333765,19 +334670,18 @@ pub mod layouts {
     /// A value of the `BLE_LINK_STATE.WORD_0058_OPAQUE` word.
     /// SOURCE: BLOB_LIBBLE_MEMORY_LINK_STATE.
     #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-    pub struct BleLinkStateWord0058Opaque(u32);
+    pub struct BleLinkStateWord0058Opaque(pub(crate) u32);
 
     impl BleLinkStateWord0058Opaque {
         /// The all-zero word.
         pub const ZERO: Self = Self(0);
+    }
 
-        /// The value of a word image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
+    impl crate::LayoutWord for BleLinkStateWord0058Opaque {
+        type Word = u32;
 
-        /// The word image.
-        pub const fn bits(self) -> u32 {
+        #[inline]
+        fn word(self) -> u32 {
             self.0
         }
     }
@@ -333806,19 +334710,18 @@ pub mod layouts {
     /// A value of the `BLE_LINK_STATE.WORD_005C_OPAQUE` word.
     /// SOURCE: BLOB_LIBBLE_MEMORY_LINK_STATE.
     #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-    pub struct BleLinkStateWord005cOpaque(u32);
+    pub struct BleLinkStateWord005cOpaque(pub(crate) u32);
 
     impl BleLinkStateWord005cOpaque {
         /// The all-zero word.
         pub const ZERO: Self = Self(0);
+    }
 
-        /// The value of a word image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
+    impl crate::LayoutWord for BleLinkStateWord005cOpaque {
+        type Word = u32;
 
-        /// The word image.
-        pub const fn bits(self) -> u32 {
+        #[inline]
+        fn word(self) -> u32 {
             self.0
         }
     }
@@ -333847,21 +334750,11 @@ pub mod layouts {
     /// A value of the `BLE_LINK_STATE.EVENT` word.
     /// SOURCE: BLOB_LIBBLE_MEMORY_LINK_STATE.
     #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-    pub struct BleLinkStateEvent(u32);
+    pub struct BleLinkStateEvent(pub(crate) u32);
 
     impl BleLinkStateEvent {
         /// The all-zero word.
         pub const ZERO: Self = Self(0);
-
-        /// The value of a word image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
-
-        /// The word image.
-        pub const fn bits(self) -> u32 {
-            self.0
-        }
 
         /// Width of `PRIORITY` in bits.
         pub const PRIORITY_WIDTH: u32 = 8;
@@ -333898,6 +334791,15 @@ pub mod layouts {
         }
     }
 
+    impl crate::LayoutWord for BleLinkStateEvent {
+        type Word = u32;
+
+        #[inline]
+        fn word(self) -> u32 {
+            self.0
+        }
+    }
+
     /// The `BLE_LINK_STATE.SCHEDULER_HEAD` word as the hardware may change it: volatile access only.
     #[repr(transparent)]
     #[derive(bytemuck::Zeroable)]
@@ -333922,21 +334824,11 @@ pub mod layouts {
     /// A value of the `BLE_LINK_STATE.SCHEDULER_HEAD` word.
     /// SOURCE: BLOB_LIBBLE_MEMORY_LINK_STATE.
     #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-    pub struct BleLinkStateSchedulerHead(u32);
+    pub struct BleLinkStateSchedulerHead(pub(crate) u32);
 
     impl BleLinkStateSchedulerHead {
         /// The all-zero word.
         pub const ZERO: Self = Self(0);
-
-        /// The value of a word image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
-
-        /// The word image.
-        pub const fn bits(self) -> u32 {
-            self.0
-        }
 
         /// Width of `ADDRESS` in bits.
         pub const ADDRESS_WIDTH: u32 = 32;
@@ -333956,6 +334848,15 @@ pub mod layouts {
                 Some(reference) => reference.address().get(),
                 None => 0,
             })
+        }
+    }
+
+    impl crate::LayoutWord for BleLinkStateSchedulerHead {
+        type Word = u32;
+
+        #[inline]
+        fn word(self) -> u32 {
+            self.0
         }
     }
 
@@ -333983,21 +334884,11 @@ pub mod layouts {
     /// A value of the `BLE_LINK_STATE.RX_HEAD` word.
     /// SOURCE: BLOB_LIBBLE_MEMORY_LINK_STATE.
     #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-    pub struct BleLinkStateRxHead(u32);
+    pub struct BleLinkStateRxHead(pub(crate) u32);
 
     impl BleLinkStateRxHead {
         /// The all-zero word.
         pub const ZERO: Self = Self(0);
-
-        /// The value of a word image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
-
-        /// The word image.
-        pub const fn bits(self) -> u32 {
-            self.0
-        }
 
         /// Width of `ADDRESS` in bits.
         pub const ADDRESS_WIDTH: u32 = 32;
@@ -334017,6 +334908,15 @@ pub mod layouts {
                 Some(reference) => reference.address().get(),
                 None => 0,
             })
+        }
+    }
+
+    impl crate::LayoutWord for BleLinkStateRxHead {
+        type Word = u32;
+
+        #[inline]
+        fn word(self) -> u32 {
+            self.0
         }
     }
 
@@ -334044,21 +334944,11 @@ pub mod layouts {
     /// A value of the `BLE_LINK_STATE.TX_HEAD` word.
     /// SOURCE: BLOB_LIBBLE_MEMORY_LINK_STATE.
     #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-    pub struct BleLinkStateTxHead(u32);
+    pub struct BleLinkStateTxHead(pub(crate) u32);
 
     impl BleLinkStateTxHead {
         /// The all-zero word.
         pub const ZERO: Self = Self(0);
-
-        /// The value of a word image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
-
-        /// The word image.
-        pub const fn bits(self) -> u32 {
-            self.0
-        }
 
         /// Width of `ADDRESS` in bits.
         pub const ADDRESS_WIDTH: u32 = 32;
@@ -334078,6 +334968,15 @@ pub mod layouts {
                 Some(reference) => reference.address().get(),
                 None => 0,
             })
+        }
+    }
+
+    impl crate::LayoutWord for BleLinkStateTxHead {
+        type Word = u32;
+
+        #[inline]
+        fn word(self) -> u32 {
+            self.0
         }
     }
 
@@ -334105,21 +335004,11 @@ pub mod layouts {
     /// A value of the `BLE_LINK_STATE.RX_TAIL` word.
     /// SOURCE: BLOB_LIBBLE_MEMORY_LINK_STATE.
     #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-    pub struct BleLinkStateRxTail(u32);
+    pub struct BleLinkStateRxTail(pub(crate) u32);
 
     impl BleLinkStateRxTail {
         /// The all-zero word.
         pub const ZERO: Self = Self(0);
-
-        /// The value of a word image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
-
-        /// The word image.
-        pub const fn bits(self) -> u32 {
-            self.0
-        }
 
         /// Width of `ADDRESS` in bits.
         pub const ADDRESS_WIDTH: u32 = 32;
@@ -334139,6 +335028,15 @@ pub mod layouts {
                 Some(reference) => reference.address().get(),
                 None => 0,
             })
+        }
+    }
+
+    impl crate::LayoutWord for BleLinkStateRxTail {
+        type Word = u32;
+
+        #[inline]
+        fn word(self) -> u32 {
+            self.0
         }
     }
 
@@ -334166,21 +335064,11 @@ pub mod layouts {
     /// A value of the `BLE_LINK_STATE.TX_TAIL` word.
     /// SOURCE: BLOB_LIBBLE_MEMORY_LINK_STATE.
     #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-    pub struct BleLinkStateTxTail(u32);
+    pub struct BleLinkStateTxTail(pub(crate) u32);
 
     impl BleLinkStateTxTail {
         /// The all-zero word.
         pub const ZERO: Self = Self(0);
-
-        /// The value of a word image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
-
-        /// The word image.
-        pub const fn bits(self) -> u32 {
-            self.0
-        }
 
         /// Width of `ADDRESS` in bits.
         pub const ADDRESS_WIDTH: u32 = 32;
@@ -334200,6 +335088,15 @@ pub mod layouts {
                 Some(reference) => reference.address().get(),
                 None => 0,
             })
+        }
+    }
+
+    impl crate::LayoutWord for BleLinkStateTxTail {
+        type Word = u32;
+
+        #[inline]
+        fn word(self) -> u32 {
+            self.0
         }
     }
 
@@ -334227,21 +335124,11 @@ pub mod layouts {
     /// A value of the `BLE_LINK_STATE.RX_RESERVE` word.
     /// SOURCE: BLOB_LIBBLE_MEMORY_LINK_STATE.
     #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-    pub struct BleLinkStateRxReserve(u32);
+    pub struct BleLinkStateRxReserve(pub(crate) u32);
 
     impl BleLinkStateRxReserve {
         /// The all-zero word.
         pub const ZERO: Self = Self(0);
-
-        /// The value of a word image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
-
-        /// The word image.
-        pub const fn bits(self) -> u32 {
-            self.0
-        }
 
         /// Width of `ADDRESS` in bits.
         pub const ADDRESS_WIDTH: u32 = 32;
@@ -334261,6 +335148,15 @@ pub mod layouts {
                 Some(reference) => reference.address().get(),
                 None => 0,
             })
+        }
+    }
+
+    impl crate::LayoutWord for BleLinkStateRxReserve {
+        type Word = u32;
+
+        #[inline]
+        fn word(self) -> u32 {
+            self.0
         }
     }
 
@@ -334288,21 +335184,11 @@ pub mod layouts {
     /// A value of the `BLE_LINK_STATE.RX_QUEUE_CONFIGURATION` word.
     /// SOURCE: BLOB_LIBBLE_MEMORY_LINK_STATE.
     #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-    pub struct BleLinkStateRxQueueConfiguration(u32);
+    pub struct BleLinkStateRxQueueConfiguration(pub(crate) u32);
 
     impl BleLinkStateRxQueueConfiguration {
         /// The all-zero word.
         pub const ZERO: Self = Self(0);
-
-        /// The value of a word image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
-
-        /// The word image.
-        pub const fn bits(self) -> u32 {
-            self.0
-        }
 
         /// Width of `ADDRESS` in bits.
         pub const ADDRESS_WIDTH: u32 = 32;
@@ -334319,6 +335205,15 @@ pub mod layouts {
         /// This value with `ADDRESS` set to `value`.
         pub const fn with_address(self, value: u32) -> Self {
             Self(value)
+        }
+    }
+
+    impl crate::LayoutWord for BleLinkStateRxQueueConfiguration {
+        type Word = u32;
+
+        #[inline]
+        fn word(self) -> u32 {
+            self.0
         }
     }
 
@@ -334346,19 +335241,18 @@ pub mod layouts {
     /// A value of the `BLE_LINK_STATE.WORD_0080_OPAQUE` word.
     /// SOURCE: BLOB_LIBBLE_MEMORY_LINK_STATE.
     #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-    pub struct BleLinkStateWord0080Opaque(u32);
+    pub struct BleLinkStateWord0080Opaque(pub(crate) u32);
 
     impl BleLinkStateWord0080Opaque {
         /// The all-zero word.
         pub const ZERO: Self = Self(0);
+    }
 
-        /// The value of a word image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
+    impl crate::LayoutWord for BleLinkStateWord0080Opaque {
+        type Word = u32;
 
-        /// The word image.
-        pub const fn bits(self) -> u32 {
+        #[inline]
+        fn word(self) -> u32 {
             self.0
         }
     }
@@ -334582,19 +335476,18 @@ pub mod layouts {
     /// A value of the `BLE_SCHEDULER_CONTEXT.WORD_0000_OPAQUE` word.
     /// SOURCE: BLOB_LIBBLE_MEMORY_SCHEDULER_CONTEXT.
     #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-    pub struct BleSchedulerContextWord0000Opaque(u32);
+    pub struct BleSchedulerContextWord0000Opaque(pub(crate) u32);
 
     impl BleSchedulerContextWord0000Opaque {
         /// The all-zero word.
         pub const ZERO: Self = Self(0);
+    }
 
-        /// The value of a word image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
+    impl crate::LayoutWord for BleSchedulerContextWord0000Opaque {
+        type Word = u32;
 
-        /// The word image.
-        pub const fn bits(self) -> u32 {
+        #[inline]
+        fn word(self) -> u32 {
             self.0
         }
     }
@@ -334623,19 +335516,18 @@ pub mod layouts {
     /// A value of the `BLE_SCHEDULER_CONTEXT.WORD_0004_OPAQUE` word.
     /// SOURCE: BLOB_LIBBLE_MEMORY_SCHEDULER_CONTEXT.
     #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-    pub struct BleSchedulerContextWord0004Opaque(u32);
+    pub struct BleSchedulerContextWord0004Opaque(pub(crate) u32);
 
     impl BleSchedulerContextWord0004Opaque {
         /// The all-zero word.
         pub const ZERO: Self = Self(0);
+    }
 
-        /// The value of a word image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
+    impl crate::LayoutWord for BleSchedulerContextWord0004Opaque {
+        type Word = u32;
 
-        /// The word image.
-        pub const fn bits(self) -> u32 {
+        #[inline]
+        fn word(self) -> u32 {
             self.0
         }
     }
@@ -334664,19 +335556,18 @@ pub mod layouts {
     /// A value of the `BLE_SCHEDULER_CONTEXT.WORD_0008_OPAQUE` word.
     /// SOURCE: BLOB_LIBBLE_MEMORY_SCHEDULER_CONTEXT.
     #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-    pub struct BleSchedulerContextWord0008Opaque(u32);
+    pub struct BleSchedulerContextWord0008Opaque(pub(crate) u32);
 
     impl BleSchedulerContextWord0008Opaque {
         /// The all-zero word.
         pub const ZERO: Self = Self(0);
+    }
 
-        /// The value of a word image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
+    impl crate::LayoutWord for BleSchedulerContextWord0008Opaque {
+        type Word = u32;
 
-        /// The word image.
-        pub const fn bits(self) -> u32 {
+        #[inline]
+        fn word(self) -> u32 {
             self.0
         }
     }
@@ -334705,19 +335596,18 @@ pub mod layouts {
     /// A value of the `BLE_SCHEDULER_CONTEXT.WORD_000C_OPAQUE` word.
     /// SOURCE: BLOB_LIBBLE_MEMORY_SCHEDULER_CONTEXT.
     #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-    pub struct BleSchedulerContextWord000cOpaque(u32);
+    pub struct BleSchedulerContextWord000cOpaque(pub(crate) u32);
 
     impl BleSchedulerContextWord000cOpaque {
         /// The all-zero word.
         pub const ZERO: Self = Self(0);
+    }
 
-        /// The value of a word image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
+    impl crate::LayoutWord for BleSchedulerContextWord000cOpaque {
+        type Word = u32;
 
-        /// The word image.
-        pub const fn bits(self) -> u32 {
+        #[inline]
+        fn word(self) -> u32 {
             self.0
         }
     }
@@ -334746,19 +335636,18 @@ pub mod layouts {
     /// A value of the `BLE_SCHEDULER_CONTEXT.WORD_0010_OPAQUE` word.
     /// SOURCE: BLOB_LIBBLE_MEMORY_SCHEDULER_CONTEXT.
     #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-    pub struct BleSchedulerContextWord0010Opaque(u32);
+    pub struct BleSchedulerContextWord0010Opaque(pub(crate) u32);
 
     impl BleSchedulerContextWord0010Opaque {
         /// The all-zero word.
         pub const ZERO: Self = Self(0);
+    }
 
-        /// The value of a word image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
+    impl crate::LayoutWord for BleSchedulerContextWord0010Opaque {
+        type Word = u32;
 
-        /// The word image.
-        pub const fn bits(self) -> u32 {
+        #[inline]
+        fn word(self) -> u32 {
             self.0
         }
     }
@@ -334787,19 +335676,18 @@ pub mod layouts {
     /// A value of the `BLE_SCHEDULER_CONTEXT.WORD_0014_OPAQUE` word.
     /// SOURCE: BLOB_LIBBLE_MEMORY_SCHEDULER_CONTEXT.
     #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-    pub struct BleSchedulerContextWord0014Opaque(u32);
+    pub struct BleSchedulerContextWord0014Opaque(pub(crate) u32);
 
     impl BleSchedulerContextWord0014Opaque {
         /// The all-zero word.
         pub const ZERO: Self = Self(0);
+    }
 
-        /// The value of a word image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
+    impl crate::LayoutWord for BleSchedulerContextWord0014Opaque {
+        type Word = u32;
 
-        /// The word image.
-        pub const fn bits(self) -> u32 {
+        #[inline]
+        fn word(self) -> u32 {
             self.0
         }
     }
@@ -334828,19 +335716,18 @@ pub mod layouts {
     /// A value of the `BLE_SCHEDULER_CONTEXT.WORD_0018_OPAQUE` word.
     /// SOURCE: BLOB_LIBBLE_MEMORY_SCHEDULER_CONTEXT.
     #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-    pub struct BleSchedulerContextWord0018Opaque(u32);
+    pub struct BleSchedulerContextWord0018Opaque(pub(crate) u32);
 
     impl BleSchedulerContextWord0018Opaque {
         /// The all-zero word.
         pub const ZERO: Self = Self(0);
+    }
 
-        /// The value of a word image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
+    impl crate::LayoutWord for BleSchedulerContextWord0018Opaque {
+        type Word = u32;
 
-        /// The word image.
-        pub const fn bits(self) -> u32 {
+        #[inline]
+        fn word(self) -> u32 {
             self.0
         }
     }
@@ -334869,19 +335756,18 @@ pub mod layouts {
     /// A value of the `BLE_SCHEDULER_CONTEXT.WORD_001C_OPAQUE` word.
     /// SOURCE: BLOB_LIBBLE_MEMORY_SCHEDULER_CONTEXT.
     #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-    pub struct BleSchedulerContextWord001cOpaque(u32);
+    pub struct BleSchedulerContextWord001cOpaque(pub(crate) u32);
 
     impl BleSchedulerContextWord001cOpaque {
         /// The all-zero word.
         pub const ZERO: Self = Self(0);
+    }
 
-        /// The value of a word image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
+    impl crate::LayoutWord for BleSchedulerContextWord001cOpaque {
+        type Word = u32;
 
-        /// The word image.
-        pub const fn bits(self) -> u32 {
+        #[inline]
+        fn word(self) -> u32 {
             self.0
         }
     }
@@ -334910,19 +335796,18 @@ pub mod layouts {
     /// A value of the `BLE_SCHEDULER_CONTEXT.WORD_0020_OPAQUE` word.
     /// SOURCE: BLOB_LIBBLE_MEMORY_SCHEDULER_CONTEXT.
     #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-    pub struct BleSchedulerContextWord0020Opaque(u32);
+    pub struct BleSchedulerContextWord0020Opaque(pub(crate) u32);
 
     impl BleSchedulerContextWord0020Opaque {
         /// The all-zero word.
         pub const ZERO: Self = Self(0);
+    }
 
-        /// The value of a word image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
+    impl crate::LayoutWord for BleSchedulerContextWord0020Opaque {
+        type Word = u32;
 
-        /// The word image.
-        pub const fn bits(self) -> u32 {
+        #[inline]
+        fn word(self) -> u32 {
             self.0
         }
     }
@@ -334951,19 +335836,18 @@ pub mod layouts {
     /// A value of the `BLE_SCHEDULER_CONTEXT.WORD_0024_OPAQUE` word.
     /// SOURCE: BLOB_LIBBLE_MEMORY_SCHEDULER_CONTEXT.
     #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-    pub struct BleSchedulerContextWord0024Opaque(u32);
+    pub struct BleSchedulerContextWord0024Opaque(pub(crate) u32);
 
     impl BleSchedulerContextWord0024Opaque {
         /// The all-zero word.
         pub const ZERO: Self = Self(0);
+    }
 
-        /// The value of a word image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
+    impl crate::LayoutWord for BleSchedulerContextWord0024Opaque {
+        type Word = u32;
 
-        /// The word image.
-        pub const fn bits(self) -> u32 {
+        #[inline]
+        fn word(self) -> u32 {
             self.0
         }
     }
@@ -334992,19 +335876,18 @@ pub mod layouts {
     /// A value of the `BLE_SCHEDULER_CONTEXT.WORD_0028_OPAQUE` word.
     /// SOURCE: BLOB_LIBBLE_MEMORY_SCHEDULER_CONTEXT.
     #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-    pub struct BleSchedulerContextWord0028Opaque(u32);
+    pub struct BleSchedulerContextWord0028Opaque(pub(crate) u32);
 
     impl BleSchedulerContextWord0028Opaque {
         /// The all-zero word.
         pub const ZERO: Self = Self(0);
+    }
 
-        /// The value of a word image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
+    impl crate::LayoutWord for BleSchedulerContextWord0028Opaque {
+        type Word = u32;
 
-        /// The word image.
-        pub const fn bits(self) -> u32 {
+        #[inline]
+        fn word(self) -> u32 {
             self.0
         }
     }
@@ -335033,19 +335916,18 @@ pub mod layouts {
     /// A value of the `BLE_SCHEDULER_CONTEXT.WORD_002C_OPAQUE` word.
     /// SOURCE: BLOB_LIBBLE_MEMORY_SCHEDULER_CONTEXT.
     #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-    pub struct BleSchedulerContextWord002cOpaque(u32);
+    pub struct BleSchedulerContextWord002cOpaque(pub(crate) u32);
 
     impl BleSchedulerContextWord002cOpaque {
         /// The all-zero word.
         pub const ZERO: Self = Self(0);
+    }
 
-        /// The value of a word image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
+    impl crate::LayoutWord for BleSchedulerContextWord002cOpaque {
+        type Word = u32;
 
-        /// The word image.
-        pub const fn bits(self) -> u32 {
+        #[inline]
+        fn word(self) -> u32 {
             self.0
         }
     }
@@ -335074,19 +335956,18 @@ pub mod layouts {
     /// A value of the `BLE_SCHEDULER_CONTEXT.WORD_0030_OPAQUE` word.
     /// SOURCE: BLOB_LIBBLE_MEMORY_SCHEDULER_CONTEXT.
     #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-    pub struct BleSchedulerContextWord0030Opaque(u32);
+    pub struct BleSchedulerContextWord0030Opaque(pub(crate) u32);
 
     impl BleSchedulerContextWord0030Opaque {
         /// The all-zero word.
         pub const ZERO: Self = Self(0);
+    }
 
-        /// The value of a word image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
+    impl crate::LayoutWord for BleSchedulerContextWord0030Opaque {
+        type Word = u32;
 
-        /// The word image.
-        pub const fn bits(self) -> u32 {
+        #[inline]
+        fn word(self) -> u32 {
             self.0
         }
     }
@@ -335115,19 +335996,18 @@ pub mod layouts {
     /// A value of the `BLE_SCHEDULER_CONTEXT.WORD_0034_OPAQUE` word.
     /// SOURCE: BLOB_LIBBLE_MEMORY_SCHEDULER_CONTEXT.
     #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-    pub struct BleSchedulerContextWord0034Opaque(u32);
+    pub struct BleSchedulerContextWord0034Opaque(pub(crate) u32);
 
     impl BleSchedulerContextWord0034Opaque {
         /// The all-zero word.
         pub const ZERO: Self = Self(0);
+    }
 
-        /// The value of a word image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
+    impl crate::LayoutWord for BleSchedulerContextWord0034Opaque {
+        type Word = u32;
 
-        /// The word image.
-        pub const fn bits(self) -> u32 {
+        #[inline]
+        fn word(self) -> u32 {
             self.0
         }
     }
@@ -335156,19 +336036,18 @@ pub mod layouts {
     /// A value of the `BLE_SCHEDULER_CONTEXT.WORD_0038_OPAQUE` word.
     /// SOURCE: BLOB_LIBBLE_MEMORY_SCHEDULER_CONTEXT.
     #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-    pub struct BleSchedulerContextWord0038Opaque(u32);
+    pub struct BleSchedulerContextWord0038Opaque(pub(crate) u32);
 
     impl BleSchedulerContextWord0038Opaque {
         /// The all-zero word.
         pub const ZERO: Self = Self(0);
+    }
 
-        /// The value of a word image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
+    impl crate::LayoutWord for BleSchedulerContextWord0038Opaque {
+        type Word = u32;
 
-        /// The word image.
-        pub const fn bits(self) -> u32 {
+        #[inline]
+        fn word(self) -> u32 {
             self.0
         }
     }
@@ -335197,19 +336076,18 @@ pub mod layouts {
     /// A value of the `BLE_SCHEDULER_CONTEXT.WORD_003C_OPAQUE` word.
     /// SOURCE: BLOB_LIBBLE_MEMORY_SCHEDULER_CONTEXT.
     #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-    pub struct BleSchedulerContextWord003cOpaque(u32);
+    pub struct BleSchedulerContextWord003cOpaque(pub(crate) u32);
 
     impl BleSchedulerContextWord003cOpaque {
         /// The all-zero word.
         pub const ZERO: Self = Self(0);
+    }
 
-        /// The value of a word image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
+    impl crate::LayoutWord for BleSchedulerContextWord003cOpaque {
+        type Word = u32;
 
-        /// The word image.
-        pub const fn bits(self) -> u32 {
+        #[inline]
+        fn word(self) -> u32 {
             self.0
         }
     }
@@ -335238,19 +336116,18 @@ pub mod layouts {
     /// A value of the `BLE_SCHEDULER_CONTEXT.WORD_0040_OPAQUE` word.
     /// SOURCE: BLOB_LIBBLE_MEMORY_SCHEDULER_CONTEXT.
     #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-    pub struct BleSchedulerContextWord0040Opaque(u32);
+    pub struct BleSchedulerContextWord0040Opaque(pub(crate) u32);
 
     impl BleSchedulerContextWord0040Opaque {
         /// The all-zero word.
         pub const ZERO: Self = Self(0);
+    }
 
-        /// The value of a word image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
+    impl crate::LayoutWord for BleSchedulerContextWord0040Opaque {
+        type Word = u32;
 
-        /// The word image.
-        pub const fn bits(self) -> u32 {
+        #[inline]
+        fn word(self) -> u32 {
             self.0
         }
     }
@@ -335279,19 +336156,18 @@ pub mod layouts {
     /// A value of the `BLE_SCHEDULER_CONTEXT.WORD_0044_OPAQUE` word.
     /// SOURCE: BLOB_LIBBLE_MEMORY_SCHEDULER_CONTEXT.
     #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-    pub struct BleSchedulerContextWord0044Opaque(u32);
+    pub struct BleSchedulerContextWord0044Opaque(pub(crate) u32);
 
     impl BleSchedulerContextWord0044Opaque {
         /// The all-zero word.
         pub const ZERO: Self = Self(0);
+    }
 
-        /// The value of a word image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
+    impl crate::LayoutWord for BleSchedulerContextWord0044Opaque {
+        type Word = u32;
 
-        /// The word image.
-        pub const fn bits(self) -> u32 {
+        #[inline]
+        fn word(self) -> u32 {
             self.0
         }
     }
@@ -335652,19 +336528,18 @@ pub mod layouts {
     /// A value of the `BLE_PHY_ENVIRONMENT.WORD_0000_OPAQUE` word.
     /// SOURCE: BLOB_LIBBLE_MEMORY_PHY_ENVIRONMENT.
     #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-    pub struct BlePhyEnvironmentWord0000Opaque(u32);
+    pub struct BlePhyEnvironmentWord0000Opaque(pub(crate) u32);
 
     impl BlePhyEnvironmentWord0000Opaque {
         /// The all-zero word.
         pub const ZERO: Self = Self(0);
+    }
 
-        /// The value of a word image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
+    impl crate::LayoutWord for BlePhyEnvironmentWord0000Opaque {
+        type Word = u32;
 
-        /// The word image.
-        pub const fn bits(self) -> u32 {
+        #[inline]
+        fn word(self) -> u32 {
             self.0
         }
     }
@@ -335693,19 +336568,18 @@ pub mod layouts {
     /// A value of the `BLE_PHY_ENVIRONMENT.WORD_0004_OPAQUE` word.
     /// SOURCE: BLOB_LIBBLE_MEMORY_PHY_ENVIRONMENT.
     #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-    pub struct BlePhyEnvironmentWord0004Opaque(u32);
+    pub struct BlePhyEnvironmentWord0004Opaque(pub(crate) u32);
 
     impl BlePhyEnvironmentWord0004Opaque {
         /// The all-zero word.
         pub const ZERO: Self = Self(0);
+    }
 
-        /// The value of a word image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
+    impl crate::LayoutWord for BlePhyEnvironmentWord0004Opaque {
+        type Word = u32;
 
-        /// The word image.
-        pub const fn bits(self) -> u32 {
+        #[inline]
+        fn word(self) -> u32 {
             self.0
         }
     }
@@ -335734,19 +336608,18 @@ pub mod layouts {
     /// A value of the `BLE_PHY_ENVIRONMENT.WORD_0008_OPAQUE` word.
     /// SOURCE: BLOB_LIBBLE_MEMORY_PHY_ENVIRONMENT.
     #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-    pub struct BlePhyEnvironmentWord0008Opaque(u32);
+    pub struct BlePhyEnvironmentWord0008Opaque(pub(crate) u32);
 
     impl BlePhyEnvironmentWord0008Opaque {
         /// The all-zero word.
         pub const ZERO: Self = Self(0);
+    }
 
-        /// The value of a word image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
+    impl crate::LayoutWord for BlePhyEnvironmentWord0008Opaque {
+        type Word = u32;
 
-        /// The word image.
-        pub const fn bits(self) -> u32 {
+        #[inline]
+        fn word(self) -> u32 {
             self.0
         }
     }
@@ -335775,19 +336648,18 @@ pub mod layouts {
     /// A value of the `BLE_PHY_ENVIRONMENT.WORD_000C_OPAQUE` word.
     /// SOURCE: BLOB_LIBBLE_MEMORY_PHY_ENVIRONMENT.
     #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-    pub struct BlePhyEnvironmentWord000cOpaque(u32);
+    pub struct BlePhyEnvironmentWord000cOpaque(pub(crate) u32);
 
     impl BlePhyEnvironmentWord000cOpaque {
         /// The all-zero word.
         pub const ZERO: Self = Self(0);
+    }
 
-        /// The value of a word image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
+    impl crate::LayoutWord for BlePhyEnvironmentWord000cOpaque {
+        type Word = u32;
 
-        /// The word image.
-        pub const fn bits(self) -> u32 {
+        #[inline]
+        fn word(self) -> u32 {
             self.0
         }
     }
@@ -335816,19 +336688,18 @@ pub mod layouts {
     /// A value of the `BLE_PHY_ENVIRONMENT.WORD_0010_OPAQUE` word.
     /// SOURCE: BLOB_LIBBLE_MEMORY_PHY_ENVIRONMENT.
     #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-    pub struct BlePhyEnvironmentWord0010Opaque(u32);
+    pub struct BlePhyEnvironmentWord0010Opaque(pub(crate) u32);
 
     impl BlePhyEnvironmentWord0010Opaque {
         /// The all-zero word.
         pub const ZERO: Self = Self(0);
+    }
 
-        /// The value of a word image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
+    impl crate::LayoutWord for BlePhyEnvironmentWord0010Opaque {
+        type Word = u32;
 
-        /// The word image.
-        pub const fn bits(self) -> u32 {
+        #[inline]
+        fn word(self) -> u32 {
             self.0
         }
     }
@@ -335857,19 +336728,18 @@ pub mod layouts {
     /// A value of the `BLE_PHY_ENVIRONMENT.WORD_0014_OPAQUE` word.
     /// SOURCE: BLOB_LIBBLE_MEMORY_PHY_ENVIRONMENT.
     #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-    pub struct BlePhyEnvironmentWord0014Opaque(u32);
+    pub struct BlePhyEnvironmentWord0014Opaque(pub(crate) u32);
 
     impl BlePhyEnvironmentWord0014Opaque {
         /// The all-zero word.
         pub const ZERO: Self = Self(0);
+    }
 
-        /// The value of a word image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
+    impl crate::LayoutWord for BlePhyEnvironmentWord0014Opaque {
+        type Word = u32;
 
-        /// The word image.
-        pub const fn bits(self) -> u32 {
+        #[inline]
+        fn word(self) -> u32 {
             self.0
         }
     }
@@ -335898,19 +336768,18 @@ pub mod layouts {
     /// A value of the `BLE_PHY_ENVIRONMENT.WORD_0018_OPAQUE` word.
     /// SOURCE: BLOB_LIBBLE_MEMORY_PHY_ENVIRONMENT.
     #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-    pub struct BlePhyEnvironmentWord0018Opaque(u32);
+    pub struct BlePhyEnvironmentWord0018Opaque(pub(crate) u32);
 
     impl BlePhyEnvironmentWord0018Opaque {
         /// The all-zero word.
         pub const ZERO: Self = Self(0);
+    }
 
-        /// The value of a word image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
+    impl crate::LayoutWord for BlePhyEnvironmentWord0018Opaque {
+        type Word = u32;
 
-        /// The word image.
-        pub const fn bits(self) -> u32 {
+        #[inline]
+        fn word(self) -> u32 {
             self.0
         }
     }
@@ -335939,19 +336808,18 @@ pub mod layouts {
     /// A value of the `BLE_PHY_ENVIRONMENT.WORD_001C_OPAQUE` word.
     /// SOURCE: BLOB_LIBBLE_MEMORY_PHY_ENVIRONMENT.
     #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-    pub struct BlePhyEnvironmentWord001cOpaque(u32);
+    pub struct BlePhyEnvironmentWord001cOpaque(pub(crate) u32);
 
     impl BlePhyEnvironmentWord001cOpaque {
         /// The all-zero word.
         pub const ZERO: Self = Self(0);
+    }
 
-        /// The value of a word image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
+    impl crate::LayoutWord for BlePhyEnvironmentWord001cOpaque {
+        type Word = u32;
 
-        /// The word image.
-        pub const fn bits(self) -> u32 {
+        #[inline]
+        fn word(self) -> u32 {
             self.0
         }
     }
@@ -335980,19 +336848,18 @@ pub mod layouts {
     /// A value of the `BLE_PHY_ENVIRONMENT.WORD_0020_OPAQUE` word.
     /// SOURCE: BLOB_LIBBLE_MEMORY_PHY_ENVIRONMENT.
     #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-    pub struct BlePhyEnvironmentWord0020Opaque(u32);
+    pub struct BlePhyEnvironmentWord0020Opaque(pub(crate) u32);
 
     impl BlePhyEnvironmentWord0020Opaque {
         /// The all-zero word.
         pub const ZERO: Self = Self(0);
+    }
 
-        /// The value of a word image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
+    impl crate::LayoutWord for BlePhyEnvironmentWord0020Opaque {
+        type Word = u32;
 
-        /// The word image.
-        pub const fn bits(self) -> u32 {
+        #[inline]
+        fn word(self) -> u32 {
             self.0
         }
     }
@@ -336021,19 +336888,18 @@ pub mod layouts {
     /// A value of the `BLE_PHY_ENVIRONMENT.WORD_0024_OPAQUE` word.
     /// SOURCE: BLOB_LIBBLE_MEMORY_PHY_ENVIRONMENT.
     #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-    pub struct BlePhyEnvironmentWord0024Opaque(u32);
+    pub struct BlePhyEnvironmentWord0024Opaque(pub(crate) u32);
 
     impl BlePhyEnvironmentWord0024Opaque {
         /// The all-zero word.
         pub const ZERO: Self = Self(0);
+    }
 
-        /// The value of a word image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
+    impl crate::LayoutWord for BlePhyEnvironmentWord0024Opaque {
+        type Word = u32;
 
-        /// The word image.
-        pub const fn bits(self) -> u32 {
+        #[inline]
+        fn word(self) -> u32 {
             self.0
         }
     }
@@ -336062,19 +336928,18 @@ pub mod layouts {
     /// A value of the `BLE_PHY_ENVIRONMENT.WORD_0028_OPAQUE` word.
     /// SOURCE: BLOB_LIBBLE_MEMORY_PHY_ENVIRONMENT.
     #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-    pub struct BlePhyEnvironmentWord0028Opaque(u32);
+    pub struct BlePhyEnvironmentWord0028Opaque(pub(crate) u32);
 
     impl BlePhyEnvironmentWord0028Opaque {
         /// The all-zero word.
         pub const ZERO: Self = Self(0);
+    }
 
-        /// The value of a word image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
+    impl crate::LayoutWord for BlePhyEnvironmentWord0028Opaque {
+        type Word = u32;
 
-        /// The word image.
-        pub const fn bits(self) -> u32 {
+        #[inline]
+        fn word(self) -> u32 {
             self.0
         }
     }
@@ -336103,19 +336968,18 @@ pub mod layouts {
     /// A value of the `BLE_PHY_ENVIRONMENT.WORD_002C_OPAQUE` word.
     /// SOURCE: BLOB_LIBBLE_MEMORY_PHY_ENVIRONMENT.
     #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-    pub struct BlePhyEnvironmentWord002cOpaque(u32);
+    pub struct BlePhyEnvironmentWord002cOpaque(pub(crate) u32);
 
     impl BlePhyEnvironmentWord002cOpaque {
         /// The all-zero word.
         pub const ZERO: Self = Self(0);
+    }
 
-        /// The value of a word image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
+    impl crate::LayoutWord for BlePhyEnvironmentWord002cOpaque {
+        type Word = u32;
 
-        /// The word image.
-        pub const fn bits(self) -> u32 {
+        #[inline]
+        fn word(self) -> u32 {
             self.0
         }
     }
@@ -336144,21 +337008,11 @@ pub mod layouts {
     /// A value of the `BLE_PHY_ENVIRONMENT.CHANNEL_FREQUENCY_OFFSETS` word.
     /// SOURCE: BLOB_LIBBLE_MEMORY_PHY_ENVIRONMENT.
     #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-    pub struct BlePhyEnvironmentChannelFrequencyOffsets(u32);
+    pub struct BlePhyEnvironmentChannelFrequencyOffsets(pub(crate) u32);
 
     impl BlePhyEnvironmentChannelFrequencyOffsets {
         /// The all-zero word.
         pub const ZERO: Self = Self(0);
-
-        /// The value of a word image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
-
-        /// The word image.
-        pub const fn bits(self) -> u32 {
-            self.0
-        }
 
         /// Width of `ADDRESS` in bits.
         pub const ADDRESS_WIDTH: u32 = 32;
@@ -336175,6 +337029,15 @@ pub mod layouts {
         /// This value with `ADDRESS` set to `value`.
         pub const fn with_address(self, value: DmaWindowAddress) -> Self {
             Self(value.get())
+        }
+    }
+
+    impl crate::LayoutWord for BlePhyEnvironmentChannelFrequencyOffsets {
+        type Word = u32;
+
+        #[inline]
+        fn word(self) -> u32 {
+            self.0
         }
     }
 
@@ -336202,21 +337065,11 @@ pub mod layouts {
     /// A value of the `BLE_PHY_ENVIRONMENT.PACKET_START_OFFSETS` word.
     /// SOURCE: BLOB_LIBBLE_MEMORY_PHY_ENVIRONMENT.
     #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-    pub struct BlePhyEnvironmentPacketStartOffsets(u32);
+    pub struct BlePhyEnvironmentPacketStartOffsets(pub(crate) u32);
 
     impl BlePhyEnvironmentPacketStartOffsets {
         /// The all-zero word.
         pub const ZERO: Self = Self(0);
-
-        /// The value of a word image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
-
-        /// The word image.
-        pub const fn bits(self) -> u32 {
-            self.0
-        }
 
         /// Width of `ADDRESS` in bits.
         pub const ADDRESS_WIDTH: u32 = 32;
@@ -336233,6 +337086,15 @@ pub mod layouts {
         /// This value with `ADDRESS` set to `value`.
         pub const fn with_address(self, value: DmaWindowAddress) -> Self {
             Self(value.get())
+        }
+    }
+
+    impl crate::LayoutWord for BlePhyEnvironmentPacketStartOffsets {
+        type Word = u32;
+
+        #[inline]
+        fn word(self) -> u32 {
+            self.0
         }
     }
 
@@ -336260,21 +337122,11 @@ pub mod layouts {
     /// A value of the `BLE_PHY_ENVIRONMENT.RX_ADDRESS_DELAYS` word.
     /// SOURCE: BLOB_LIBBLE_MEMORY_PHY_ENVIRONMENT.
     #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-    pub struct BlePhyEnvironmentRxAddressDelays(u32);
+    pub struct BlePhyEnvironmentRxAddressDelays(pub(crate) u32);
 
     impl BlePhyEnvironmentRxAddressDelays {
         /// The all-zero word.
         pub const ZERO: Self = Self(0);
-
-        /// The value of a word image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
-
-        /// The word image.
-        pub const fn bits(self) -> u32 {
-            self.0
-        }
 
         /// Width of `ADDRESS` in bits.
         pub const ADDRESS_WIDTH: u32 = 32;
@@ -336291,6 +337143,15 @@ pub mod layouts {
         /// This value with `ADDRESS` set to `value`.
         pub const fn with_address(self, value: DmaWindowAddress) -> Self {
             Self(value.get())
+        }
+    }
+
+    impl crate::LayoutWord for BlePhyEnvironmentRxAddressDelays {
+        type Word = u32;
+
+        #[inline]
+        fn word(self) -> u32 {
+            self.0
         }
     }
 
@@ -336318,19 +337179,18 @@ pub mod layouts {
     /// A value of the `BLE_PHY_ENVIRONMENT.WORD_003C_OPAQUE` word.
     /// SOURCE: BLOB_LIBBLE_MEMORY_PHY_ENVIRONMENT.
     #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-    pub struct BlePhyEnvironmentWord003cOpaque(u32);
+    pub struct BlePhyEnvironmentWord003cOpaque(pub(crate) u32);
 
     impl BlePhyEnvironmentWord003cOpaque {
         /// The all-zero word.
         pub const ZERO: Self = Self(0);
+    }
 
-        /// The value of a word image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
+    impl crate::LayoutWord for BlePhyEnvironmentWord003cOpaque {
+        type Word = u32;
 
-        /// The word image.
-        pub const fn bits(self) -> u32 {
+        #[inline]
+        fn word(self) -> u32 {
             self.0
         }
     }
@@ -336359,19 +337219,18 @@ pub mod layouts {
     /// A value of the `BLE_PHY_ENVIRONMENT.WORD_0040_OPAQUE` word.
     /// SOURCE: BLOB_LIBBLE_MEMORY_PHY_ENVIRONMENT.
     #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-    pub struct BlePhyEnvironmentWord0040Opaque(u32);
+    pub struct BlePhyEnvironmentWord0040Opaque(pub(crate) u32);
 
     impl BlePhyEnvironmentWord0040Opaque {
         /// The all-zero word.
         pub const ZERO: Self = Self(0);
+    }
 
-        /// The value of a word image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
+    impl crate::LayoutWord for BlePhyEnvironmentWord0040Opaque {
+        type Word = u32;
 
-        /// The word image.
-        pub const fn bits(self) -> u32 {
+        #[inline]
+        fn word(self) -> u32 {
             self.0
         }
     }
@@ -336400,19 +337259,18 @@ pub mod layouts {
     /// A value of the `BLE_PHY_ENVIRONMENT.WORD_0044_OPAQUE` word.
     /// SOURCE: BLOB_LIBBLE_MEMORY_PHY_ENVIRONMENT.
     #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-    pub struct BlePhyEnvironmentWord0044Opaque(u32);
+    pub struct BlePhyEnvironmentWord0044Opaque(pub(crate) u32);
 
     impl BlePhyEnvironmentWord0044Opaque {
         /// The all-zero word.
         pub const ZERO: Self = Self(0);
+    }
 
-        /// The value of a word image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
+    impl crate::LayoutWord for BlePhyEnvironmentWord0044Opaque {
+        type Word = u32;
 
-        /// The word image.
-        pub const fn bits(self) -> u32 {
+        #[inline]
+        fn word(self) -> u32 {
             self.0
         }
     }
@@ -336441,19 +337299,18 @@ pub mod layouts {
     /// A value of the `BLE_PHY_ENVIRONMENT.WORD_0048_OPAQUE` word.
     /// SOURCE: BLOB_LIBBLE_MEMORY_PHY_ENVIRONMENT.
     #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-    pub struct BlePhyEnvironmentWord0048Opaque(u32);
+    pub struct BlePhyEnvironmentWord0048Opaque(pub(crate) u32);
 
     impl BlePhyEnvironmentWord0048Opaque {
         /// The all-zero word.
         pub const ZERO: Self = Self(0);
+    }
 
-        /// The value of a word image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
+    impl crate::LayoutWord for BlePhyEnvironmentWord0048Opaque {
+        type Word = u32;
 
-        /// The word image.
-        pub const fn bits(self) -> u32 {
+        #[inline]
+        fn word(self) -> u32 {
             self.0
         }
     }
@@ -336482,21 +337339,11 @@ pub mod layouts {
     /// A value of the `BLE_PHY_ENVIRONMENT.TX_POWER_LEVELS` word.
     /// SOURCE: BLOB_LIBBLE_MEMORY_PHY_ENVIRONMENT.
     #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-    pub struct BlePhyEnvironmentTxPowerLevels(u32);
+    pub struct BlePhyEnvironmentTxPowerLevels(pub(crate) u32);
 
     impl BlePhyEnvironmentTxPowerLevels {
         /// The all-zero word.
         pub const ZERO: Self = Self(0);
-
-        /// The value of a word image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
-
-        /// The word image.
-        pub const fn bits(self) -> u32 {
-            self.0
-        }
 
         /// Width of `ADDRESS` in bits.
         pub const ADDRESS_WIDTH: u32 = 32;
@@ -336513,6 +337360,15 @@ pub mod layouts {
         /// This value with `ADDRESS` set to `value`.
         pub const fn with_address(self, value: DmaWindowAddress) -> Self {
             Self(value.get())
+        }
+    }
+
+    impl crate::LayoutWord for BlePhyEnvironmentTxPowerLevels {
+        type Word = u32;
+
+        #[inline]
+        fn word(self) -> u32 {
+            self.0
         }
     }
 
@@ -336540,21 +337396,11 @@ pub mod layouts {
     /// A value of the `BLE_PHY_ENVIRONMENT.TX_POWER_LEVEL_COUNT` word.
     /// SOURCE: BLOB_LIBBLE_MEMORY_PHY_ENVIRONMENT.
     #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-    pub struct BlePhyEnvironmentTxPowerLevelCount(u32);
+    pub struct BlePhyEnvironmentTxPowerLevelCount(pub(crate) u32);
 
     impl BlePhyEnvironmentTxPowerLevelCount {
         /// The all-zero word.
         pub const ZERO: Self = Self(0);
-
-        /// The value of a word image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
-
-        /// The word image.
-        pub const fn bits(self) -> u32 {
-            self.0
-        }
 
         /// Width of `VALUE` in bits.
         pub const VALUE_WIDTH: u32 = 8;
@@ -336571,6 +337417,15 @@ pub mod layouts {
         /// This value with `VALUE` set to `value`.
         pub const fn with_value(self, value: u8) -> Self {
             Self((self.0 & 0xffffff00) | value as u32)
+        }
+    }
+
+    impl crate::LayoutWord for BlePhyEnvironmentTxPowerLevelCount {
+        type Word = u32;
+
+        #[inline]
+        fn word(self) -> u32 {
+            self.0
         }
     }
 
@@ -336598,19 +337453,18 @@ pub mod layouts {
     /// A value of the `BLE_PHY_ENVIRONMENT.WORD_0054_OPAQUE` word.
     /// SOURCE: BLOB_LIBBLE_MEMORY_PHY_ENVIRONMENT.
     #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-    pub struct BlePhyEnvironmentWord0054Opaque(u32);
+    pub struct BlePhyEnvironmentWord0054Opaque(pub(crate) u32);
 
     impl BlePhyEnvironmentWord0054Opaque {
         /// The all-zero word.
         pub const ZERO: Self = Self(0);
+    }
 
-        /// The value of a word image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
+    impl crate::LayoutWord for BlePhyEnvironmentWord0054Opaque {
+        type Word = u32;
 
-        /// The word image.
-        pub const fn bits(self) -> u32 {
+        #[inline]
+        fn word(self) -> u32 {
             self.0
         }
     }
@@ -336639,19 +337493,18 @@ pub mod layouts {
     /// A value of the `BLE_PHY_ENVIRONMENT.WORD_0058_OPAQUE` word.
     /// SOURCE: BLOB_LIBBLE_MEMORY_PHY_ENVIRONMENT.
     #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-    pub struct BlePhyEnvironmentWord0058Opaque(u32);
+    pub struct BlePhyEnvironmentWord0058Opaque(pub(crate) u32);
 
     impl BlePhyEnvironmentWord0058Opaque {
         /// The all-zero word.
         pub const ZERO: Self = Self(0);
+    }
 
-        /// The value of a word image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
+    impl crate::LayoutWord for BlePhyEnvironmentWord0058Opaque {
+        type Word = u32;
 
-        /// The word image.
-        pub const fn bits(self) -> u32 {
+        #[inline]
+        fn word(self) -> u32 {
             self.0
         }
     }
@@ -336680,19 +337533,18 @@ pub mod layouts {
     /// A value of the `BLE_PHY_ENVIRONMENT.WORD_005C_OPAQUE` word.
     /// SOURCE: BLOB_LIBBLE_MEMORY_PHY_ENVIRONMENT.
     #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-    pub struct BlePhyEnvironmentWord005cOpaque(u32);
+    pub struct BlePhyEnvironmentWord005cOpaque(pub(crate) u32);
 
     impl BlePhyEnvironmentWord005cOpaque {
         /// The all-zero word.
         pub const ZERO: Self = Self(0);
+    }
 
-        /// The value of a word image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
+    impl crate::LayoutWord for BlePhyEnvironmentWord005cOpaque {
+        type Word = u32;
 
-        /// The word image.
-        pub const fn bits(self) -> u32 {
+        #[inline]
+        fn word(self) -> u32 {
             self.0
         }
     }
@@ -336721,19 +337573,18 @@ pub mod layouts {
     /// A value of the `BLE_PHY_ENVIRONMENT.WORD_0060_OPAQUE` word.
     /// SOURCE: BLOB_LIBBLE_MEMORY_PHY_ENVIRONMENT.
     #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-    pub struct BlePhyEnvironmentWord0060Opaque(u32);
+    pub struct BlePhyEnvironmentWord0060Opaque(pub(crate) u32);
 
     impl BlePhyEnvironmentWord0060Opaque {
         /// The all-zero word.
         pub const ZERO: Self = Self(0);
+    }
 
-        /// The value of a word image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
+    impl crate::LayoutWord for BlePhyEnvironmentWord0060Opaque {
+        type Word = u32;
 
-        /// The word image.
-        pub const fn bits(self) -> u32 {
+        #[inline]
+        fn word(self) -> u32 {
             self.0
         }
     }
@@ -336762,19 +337613,18 @@ pub mod layouts {
     /// A value of the `BLE_PHY_ENVIRONMENT.WORD_0064_OPAQUE` word.
     /// SOURCE: BLOB_LIBBLE_MEMORY_PHY_ENVIRONMENT.
     #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-    pub struct BlePhyEnvironmentWord0064Opaque(u32);
+    pub struct BlePhyEnvironmentWord0064Opaque(pub(crate) u32);
 
     impl BlePhyEnvironmentWord0064Opaque {
         /// The all-zero word.
         pub const ZERO: Self = Self(0);
+    }
 
-        /// The value of a word image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
+    impl crate::LayoutWord for BlePhyEnvironmentWord0064Opaque {
+        type Word = u32;
 
-        /// The word image.
-        pub const fn bits(self) -> u32 {
+        #[inline]
+        fn word(self) -> u32 {
             self.0
         }
     }
@@ -336803,19 +337653,18 @@ pub mod layouts {
     /// A value of the `BLE_PHY_ENVIRONMENT.WORD_0068_OPAQUE` word.
     /// SOURCE: BLOB_LIBBLE_MEMORY_PHY_ENVIRONMENT.
     #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-    pub struct BlePhyEnvironmentWord0068Opaque(u32);
+    pub struct BlePhyEnvironmentWord0068Opaque(pub(crate) u32);
 
     impl BlePhyEnvironmentWord0068Opaque {
         /// The all-zero word.
         pub const ZERO: Self = Self(0);
+    }
 
-        /// The value of a word image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
+    impl crate::LayoutWord for BlePhyEnvironmentWord0068Opaque {
+        type Word = u32;
 
-        /// The word image.
-        pub const fn bits(self) -> u32 {
+        #[inline]
+        fn word(self) -> u32 {
             self.0
         }
     }
@@ -336844,19 +337693,18 @@ pub mod layouts {
     /// A value of the `BLE_PHY_ENVIRONMENT.WORD_006C_OPAQUE` word.
     /// SOURCE: BLOB_LIBBLE_MEMORY_PHY_ENVIRONMENT.
     #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-    pub struct BlePhyEnvironmentWord006cOpaque(u32);
+    pub struct BlePhyEnvironmentWord006cOpaque(pub(crate) u32);
 
     impl BlePhyEnvironmentWord006cOpaque {
         /// The all-zero word.
         pub const ZERO: Self = Self(0);
+    }
 
-        /// The value of a word image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
+    impl crate::LayoutWord for BlePhyEnvironmentWord006cOpaque {
+        type Word = u32;
 
-        /// The word image.
-        pub const fn bits(self) -> u32 {
+        #[inline]
+        fn word(self) -> u32 {
             self.0
         }
     }
@@ -336885,19 +337733,18 @@ pub mod layouts {
     /// A value of the `BLE_PHY_ENVIRONMENT.WORD_0070_OPAQUE` word.
     /// SOURCE: BLOB_LIBBLE_MEMORY_PHY_ENVIRONMENT.
     #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-    pub struct BlePhyEnvironmentWord0070Opaque(u32);
+    pub struct BlePhyEnvironmentWord0070Opaque(pub(crate) u32);
 
     impl BlePhyEnvironmentWord0070Opaque {
         /// The all-zero word.
         pub const ZERO: Self = Self(0);
+    }
 
-        /// The value of a word image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
+    impl crate::LayoutWord for BlePhyEnvironmentWord0070Opaque {
+        type Word = u32;
 
-        /// The word image.
-        pub const fn bits(self) -> u32 {
+        #[inline]
+        fn word(self) -> u32 {
             self.0
         }
     }
@@ -336926,19 +337773,18 @@ pub mod layouts {
     /// A value of the `BLE_PHY_ENVIRONMENT.WORD_0074_OPAQUE` word.
     /// SOURCE: BLOB_LIBBLE_MEMORY_PHY_ENVIRONMENT.
     #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-    pub struct BlePhyEnvironmentWord0074Opaque(u32);
+    pub struct BlePhyEnvironmentWord0074Opaque(pub(crate) u32);
 
     impl BlePhyEnvironmentWord0074Opaque {
         /// The all-zero word.
         pub const ZERO: Self = Self(0);
+    }
 
-        /// The value of a word image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
+    impl crate::LayoutWord for BlePhyEnvironmentWord0074Opaque {
+        type Word = u32;
 
-        /// The word image.
-        pub const fn bits(self) -> u32 {
+        #[inline]
+        fn word(self) -> u32 {
             self.0
         }
     }
@@ -336967,19 +337813,18 @@ pub mod layouts {
     /// A value of the `BLE_PHY_ENVIRONMENT.WORD_0078_OPAQUE` word.
     /// SOURCE: BLOB_LIBBLE_MEMORY_PHY_ENVIRONMENT.
     #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-    pub struct BlePhyEnvironmentWord0078Opaque(u32);
+    pub struct BlePhyEnvironmentWord0078Opaque(pub(crate) u32);
 
     impl BlePhyEnvironmentWord0078Opaque {
         /// The all-zero word.
         pub const ZERO: Self = Self(0);
+    }
 
-        /// The value of a word image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
+    impl crate::LayoutWord for BlePhyEnvironmentWord0078Opaque {
+        type Word = u32;
 
-        /// The word image.
-        pub const fn bits(self) -> u32 {
+        #[inline]
+        fn word(self) -> u32 {
             self.0
         }
     }
@@ -337008,21 +337853,11 @@ pub mod layouts {
     /// A value of the `BLE_PHY_ENVIRONMENT.TX_POWER_FIRST_LEVEL` word.
     /// SOURCE: BLOB_LIBBLE_MEMORY_PHY_ENVIRONMENT.
     #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-    pub struct BlePhyEnvironmentTxPowerFirstLevel(u32);
+    pub struct BlePhyEnvironmentTxPowerFirstLevel(pub(crate) u32);
 
     impl BlePhyEnvironmentTxPowerFirstLevel {
         /// The all-zero word.
         pub const ZERO: Self = Self(0);
-
-        /// The value of a word image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
-
-        /// The word image.
-        pub const fn bits(self) -> u32 {
-            self.0
-        }
 
         /// Width of `DBM_SIGN_EXTENDED` in bits.
         pub const DBM_SIGN_EXTENDED_WIDTH: u32 = 32;
@@ -337039,6 +337874,15 @@ pub mod layouts {
         /// This value with `DBM_SIGN_EXTENDED` set to `value`.
         pub const fn with_dbm_sign_extended(self, value: u32) -> Self {
             Self(value)
+        }
+    }
+
+    impl crate::LayoutWord for BlePhyEnvironmentTxPowerFirstLevel {
+        type Word = u32;
+
+        #[inline]
+        fn word(self) -> u32 {
+            self.0
         }
     }
 
@@ -337066,21 +337910,11 @@ pub mod layouts {
     /// A value of the `BLE_PHY_ENVIRONMENT.TX_POWER_LAST_LEVEL` word.
     /// SOURCE: BLOB_LIBBLE_MEMORY_PHY_ENVIRONMENT.
     #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-    pub struct BlePhyEnvironmentTxPowerLastLevel(u32);
+    pub struct BlePhyEnvironmentTxPowerLastLevel(pub(crate) u32);
 
     impl BlePhyEnvironmentTxPowerLastLevel {
         /// The all-zero word.
         pub const ZERO: Self = Self(0);
-
-        /// The value of a word image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
-
-        /// The word image.
-        pub const fn bits(self) -> u32 {
-            self.0
-        }
 
         /// Width of `DBM_SIGN_EXTENDED` in bits.
         pub const DBM_SIGN_EXTENDED_WIDTH: u32 = 32;
@@ -337097,6 +337931,15 @@ pub mod layouts {
         /// This value with `DBM_SIGN_EXTENDED` set to `value`.
         pub const fn with_dbm_sign_extended(self, value: u32) -> Self {
             Self(value)
+        }
+    }
+
+    impl crate::LayoutWord for BlePhyEnvironmentTxPowerLastLevel {
+        type Word = u32;
+
+        #[inline]
+        fn word(self) -> u32 {
+            self.0
         }
     }
 
@@ -337135,21 +337978,11 @@ pub mod layouts {
     /// The `BLE_PHY_CHANNEL_FREQUENCY_OFFSET.VALUE` range.
     /// SOURCE: BLOB_LIBBLE_MEMORY_PHY_LOOKUPS.
     #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-    pub struct BlePhyChannelFrequencyOffsetValue(u8);
+    pub struct BlePhyChannelFrequencyOffsetValue(pub(crate) u8);
 
     impl BlePhyChannelFrequencyOffsetValue {
         /// The all-zero value, the word a range is built from.
         pub const ZERO: Self = Self(0);
-
-        /// The range's little-endian value.
-        pub const fn bits(self) -> u8 {
-            self.0
-        }
-
-        /// The value of a range image; every bit pattern is one.
-        pub const fn from_bits(bits: u8) -> Self {
-            Self(bits)
-        }
 
         /// Width of `OFFSET_MHZ` in bits.
         pub const OFFSET_MHZ_WIDTH: u32 = 8;
@@ -337166,6 +337999,15 @@ pub mod layouts {
         /// This value with `OFFSET_MHZ` set to `value`.
         pub const fn with_offset_mhz(self, value: u8) -> Self {
             Self(value)
+        }
+    }
+
+    impl crate::LayoutWord for BlePhyChannelFrequencyOffsetValue {
+        type Word = u8;
+
+        #[inline]
+        fn word(self) -> u8 {
+            self.0
         }
     }
 
@@ -337189,7 +338031,7 @@ pub mod layouts {
 
         /// Store the `VALUE` range, little-endian.
         pub fn set_value(&mut self, value: BlePhyChannelFrequencyOffsetValue) {
-            let bytes = value.bits().to_le_bytes();
+            let bytes = value.0.to_le_bytes();
             self.bytes[0] = bytes[0];
         }
 
@@ -337297,21 +338139,11 @@ pub mod layouts {
     /// The `BLE_PHY_PACKET_START_OFFSETS.LE_CODED_S2` range.
     /// SOURCE: BLOB_LIBBLE_MEMORY_PHY_LOOKUPS.
     #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-    pub struct BlePhyPacketStartOffsetsLeCodedS2(u16);
+    pub struct BlePhyPacketStartOffsetsLeCodedS2(pub(crate) u16);
 
     impl BlePhyPacketStartOffsetsLeCodedS2 {
         /// The all-zero value, the word a range is built from.
         pub const ZERO: Self = Self(0);
-
-        /// The range's little-endian value.
-        pub const fn bits(self) -> u16 {
-            self.0
-        }
-
-        /// The value of a range image; every bit pattern is one.
-        pub const fn from_bits(bits: u16) -> Self {
-            Self(bits)
-        }
 
         /// Width of `MICROS` in bits.
         pub const MICROS_WIDTH: u32 = 16;
@@ -337328,6 +338160,15 @@ pub mod layouts {
         /// This value with `MICROS` set to `value`.
         pub const fn with_micros(self, value: u16) -> Self {
             Self(value)
+        }
+    }
+
+    impl crate::LayoutWord for BlePhyPacketStartOffsetsLeCodedS2 {
+        type Word = u16;
+
+        #[inline]
+        fn word(self) -> u16 {
+            self.0
         }
     }
 
@@ -337336,21 +338177,11 @@ pub mod layouts {
     /// The `BLE_PHY_PACKET_START_OFFSETS.LE_1M` range.
     /// SOURCE: BLOB_LIBBLE_MEMORY_PHY_LOOKUPS.
     #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-    pub struct BlePhyPacketStartOffsetsLe1m(u16);
+    pub struct BlePhyPacketStartOffsetsLe1m(pub(crate) u16);
 
     impl BlePhyPacketStartOffsetsLe1m {
         /// The all-zero value, the word a range is built from.
         pub const ZERO: Self = Self(0);
-
-        /// The range's little-endian value.
-        pub const fn bits(self) -> u16 {
-            self.0
-        }
-
-        /// The value of a range image; every bit pattern is one.
-        pub const fn from_bits(bits: u16) -> Self {
-            Self(bits)
-        }
 
         /// Width of `MICROS` in bits.
         pub const MICROS_WIDTH: u32 = 16;
@@ -337367,6 +338198,15 @@ pub mod layouts {
         /// This value with `MICROS` set to `value`.
         pub const fn with_micros(self, value: u16) -> Self {
             Self(value)
+        }
+    }
+
+    impl crate::LayoutWord for BlePhyPacketStartOffsetsLe1m {
+        type Word = u16;
+
+        #[inline]
+        fn word(self) -> u16 {
+            self.0
         }
     }
 
@@ -337375,21 +338215,11 @@ pub mod layouts {
     /// The `BLE_PHY_PACKET_START_OFFSETS.LE_2M` range.
     /// SOURCE: BLOB_LIBBLE_MEMORY_PHY_LOOKUPS.
     #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-    pub struct BlePhyPacketStartOffsetsLe2m(u16);
+    pub struct BlePhyPacketStartOffsetsLe2m(pub(crate) u16);
 
     impl BlePhyPacketStartOffsetsLe2m {
         /// The all-zero value, the word a range is built from.
         pub const ZERO: Self = Self(0);
-
-        /// The range's little-endian value.
-        pub const fn bits(self) -> u16 {
-            self.0
-        }
-
-        /// The value of a range image; every bit pattern is one.
-        pub const fn from_bits(bits: u16) -> Self {
-            Self(bits)
-        }
 
         /// Width of `MICROS` in bits.
         pub const MICROS_WIDTH: u32 = 16;
@@ -337409,26 +338239,25 @@ pub mod layouts {
         }
     }
 
+    impl crate::LayoutWord for BlePhyPacketStartOffsetsLe2m {
+        type Word = u16;
+
+        #[inline]
+        fn word(self) -> u16 {
+            self.0
+        }
+    }
+
     /// Project-assigned name. Packet-prefix airtime for this controller PHY mode, in microseconds.
     ///
     /// The `BLE_PHY_PACKET_START_OFFSETS.LE_CODED_S8` range.
     /// SOURCE: BLOB_LIBBLE_MEMORY_PHY_LOOKUPS.
     #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-    pub struct BlePhyPacketStartOffsetsLeCodedS8(u16);
+    pub struct BlePhyPacketStartOffsetsLeCodedS8(pub(crate) u16);
 
     impl BlePhyPacketStartOffsetsLeCodedS8 {
         /// The all-zero value, the word a range is built from.
         pub const ZERO: Self = Self(0);
-
-        /// The range's little-endian value.
-        pub const fn bits(self) -> u16 {
-            self.0
-        }
-
-        /// The value of a range image; every bit pattern is one.
-        pub const fn from_bits(bits: u16) -> Self {
-            Self(bits)
-        }
 
         /// Width of `MICROS` in bits.
         pub const MICROS_WIDTH: u32 = 16;
@@ -337445,6 +338274,15 @@ pub mod layouts {
         /// This value with `MICROS` set to `value`.
         pub const fn with_micros(self, value: u16) -> Self {
             Self(value)
+        }
+    }
+
+    impl crate::LayoutWord for BlePhyPacketStartOffsetsLeCodedS8 {
+        type Word = u16;
+
+        #[inline]
+        fn word(self) -> u16 {
+            self.0
         }
     }
 
@@ -337468,7 +338306,7 @@ pub mod layouts {
 
         /// Store the `LE_CODED_S2` range, little-endian.
         pub fn set_le_coded_s2(&mut self, value: BlePhyPacketStartOffsetsLeCodedS2) {
-            let bytes = value.bits().to_le_bytes();
+            let bytes = value.0.to_le_bytes();
             self.bytes[0] = bytes[0];
             self.bytes[1] = bytes[1];
         }
@@ -337480,7 +338318,7 @@ pub mod layouts {
 
         /// Store the `LE_1M` range, little-endian.
         pub fn set_le_1m(&mut self, value: BlePhyPacketStartOffsetsLe1m) {
-            let bytes = value.bits().to_le_bytes();
+            let bytes = value.0.to_le_bytes();
             self.bytes[2] = bytes[0];
             self.bytes[3] = bytes[1];
         }
@@ -337492,7 +338330,7 @@ pub mod layouts {
 
         /// Store the `LE_2M` range, little-endian.
         pub fn set_le_2m(&mut self, value: BlePhyPacketStartOffsetsLe2m) {
-            let bytes = value.bits().to_le_bytes();
+            let bytes = value.0.to_le_bytes();
             self.bytes[4] = bytes[0];
             self.bytes[5] = bytes[1];
         }
@@ -337504,7 +338342,7 @@ pub mod layouts {
 
         /// Store the `LE_CODED_S8` range, little-endian.
         pub fn set_le_coded_s8(&mut self, value: BlePhyPacketStartOffsetsLeCodedS8) {
-            let bytes = value.bits().to_le_bytes();
+            let bytes = value.0.to_le_bytes();
             self.bytes[6] = bytes[0];
             self.bytes[7] = bytes[1];
         }
@@ -337565,21 +338403,11 @@ pub mod layouts {
     /// The `BLE_PHY_RX_ADDRESS_DELAYS.LE_CODED_S2` range.
     /// SOURCE: BLOB_LIBBLE_MEMORY_PHY_LOOKUPS.
     #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-    pub struct BlePhyRxAddressDelaysLeCodedS2(u8);
+    pub struct BlePhyRxAddressDelaysLeCodedS2(pub(crate) u8);
 
     impl BlePhyRxAddressDelaysLeCodedS2 {
         /// The all-zero value, the word a range is built from.
         pub const ZERO: Self = Self(0);
-
-        /// The range's little-endian value.
-        pub const fn bits(self) -> u8 {
-            self.0
-        }
-
-        /// The value of a range image; every bit pattern is one.
-        pub const fn from_bits(bits: u8) -> Self {
-            Self(bits)
-        }
 
         /// Width of `MICROS` in bits.
         pub const MICROS_WIDTH: u32 = 8;
@@ -337596,6 +338424,15 @@ pub mod layouts {
         /// This value with `MICROS` set to `value`.
         pub const fn with_micros(self, value: u8) -> Self {
             Self(value)
+        }
+    }
+
+    impl crate::LayoutWord for BlePhyRxAddressDelaysLeCodedS2 {
+        type Word = u8;
+
+        #[inline]
+        fn word(self) -> u8 {
+            self.0
         }
     }
 
@@ -337604,21 +338441,11 @@ pub mod layouts {
     /// The `BLE_PHY_RX_ADDRESS_DELAYS.LE_1M` range.
     /// SOURCE: BLOB_LIBBLE_MEMORY_PHY_LOOKUPS.
     #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-    pub struct BlePhyRxAddressDelaysLe1m(u8);
+    pub struct BlePhyRxAddressDelaysLe1m(pub(crate) u8);
 
     impl BlePhyRxAddressDelaysLe1m {
         /// The all-zero value, the word a range is built from.
         pub const ZERO: Self = Self(0);
-
-        /// The range's little-endian value.
-        pub const fn bits(self) -> u8 {
-            self.0
-        }
-
-        /// The value of a range image; every bit pattern is one.
-        pub const fn from_bits(bits: u8) -> Self {
-            Self(bits)
-        }
 
         /// Width of `MICROS` in bits.
         pub const MICROS_WIDTH: u32 = 8;
@@ -337635,6 +338462,15 @@ pub mod layouts {
         /// This value with `MICROS` set to `value`.
         pub const fn with_micros(self, value: u8) -> Self {
             Self(value)
+        }
+    }
+
+    impl crate::LayoutWord for BlePhyRxAddressDelaysLe1m {
+        type Word = u8;
+
+        #[inline]
+        fn word(self) -> u8 {
+            self.0
         }
     }
 
@@ -337643,21 +338479,11 @@ pub mod layouts {
     /// The `BLE_PHY_RX_ADDRESS_DELAYS.LE_2M` range.
     /// SOURCE: BLOB_LIBBLE_MEMORY_PHY_LOOKUPS.
     #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-    pub struct BlePhyRxAddressDelaysLe2m(u8);
+    pub struct BlePhyRxAddressDelaysLe2m(pub(crate) u8);
 
     impl BlePhyRxAddressDelaysLe2m {
         /// The all-zero value, the word a range is built from.
         pub const ZERO: Self = Self(0);
-
-        /// The range's little-endian value.
-        pub const fn bits(self) -> u8 {
-            self.0
-        }
-
-        /// The value of a range image; every bit pattern is one.
-        pub const fn from_bits(bits: u8) -> Self {
-            Self(bits)
-        }
 
         /// Width of `MICROS` in bits.
         pub const MICROS_WIDTH: u32 = 8;
@@ -337677,26 +338503,25 @@ pub mod layouts {
         }
     }
 
+    impl crate::LayoutWord for BlePhyRxAddressDelaysLe2m {
+        type Word = u8;
+
+        #[inline]
+        fn word(self) -> u8 {
+            self.0
+        }
+    }
+
     /// Project-assigned name. Receive address-capture delay for this controller PHY mode, in microseconds.
     ///
     /// The `BLE_PHY_RX_ADDRESS_DELAYS.LE_CODED_S8` range.
     /// SOURCE: BLOB_LIBBLE_MEMORY_PHY_LOOKUPS.
     #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-    pub struct BlePhyRxAddressDelaysLeCodedS8(u8);
+    pub struct BlePhyRxAddressDelaysLeCodedS8(pub(crate) u8);
 
     impl BlePhyRxAddressDelaysLeCodedS8 {
         /// The all-zero value, the word a range is built from.
         pub const ZERO: Self = Self(0);
-
-        /// The range's little-endian value.
-        pub const fn bits(self) -> u8 {
-            self.0
-        }
-
-        /// The value of a range image; every bit pattern is one.
-        pub const fn from_bits(bits: u8) -> Self {
-            Self(bits)
-        }
 
         /// Width of `MICROS` in bits.
         pub const MICROS_WIDTH: u32 = 8;
@@ -337713,6 +338538,15 @@ pub mod layouts {
         /// This value with `MICROS` set to `value`.
         pub const fn with_micros(self, value: u8) -> Self {
             Self(value)
+        }
+    }
+
+    impl crate::LayoutWord for BlePhyRxAddressDelaysLeCodedS8 {
+        type Word = u8;
+
+        #[inline]
+        fn word(self) -> u8 {
+            self.0
         }
     }
 
@@ -337736,7 +338570,7 @@ pub mod layouts {
 
         /// Store the `LE_CODED_S2` range, little-endian.
         pub fn set_le_coded_s2(&mut self, value: BlePhyRxAddressDelaysLeCodedS2) {
-            let bytes = value.bits().to_le_bytes();
+            let bytes = value.0.to_le_bytes();
             self.bytes[0] = bytes[0];
         }
 
@@ -337747,7 +338581,7 @@ pub mod layouts {
 
         /// Store the `LE_1M` range, little-endian.
         pub fn set_le_1m(&mut self, value: BlePhyRxAddressDelaysLe1m) {
-            let bytes = value.bits().to_le_bytes();
+            let bytes = value.0.to_le_bytes();
             self.bytes[1] = bytes[0];
         }
 
@@ -337758,7 +338592,7 @@ pub mod layouts {
 
         /// Store the `LE_2M` range, little-endian.
         pub fn set_le_2m(&mut self, value: BlePhyRxAddressDelaysLe2m) {
-            let bytes = value.bits().to_le_bytes();
+            let bytes = value.0.to_le_bytes();
             self.bytes[2] = bytes[0];
         }
 
@@ -337769,7 +338603,7 @@ pub mod layouts {
 
         /// Store the `LE_CODED_S8` range, little-endian.
         pub fn set_le_coded_s8(&mut self, value: BlePhyRxAddressDelaysLeCodedS8) {
-            let bytes = value.bits().to_le_bytes();
+            let bytes = value.0.to_le_bytes();
             self.bytes[3] = bytes[0];
         }
 
@@ -337980,21 +338814,11 @@ pub mod layouts {
     /// A value of the `BLE_RESOLVING_LIST.WORD_0000_OPAQUE` word.
     /// SOURCE: BLOB_LIBBLE_MEMORY_PHY_ENVIRONMENT.
     #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-    pub struct BleResolvingListWord0000Opaque(u32);
+    pub struct BleResolvingListWord0000Opaque(pub(crate) u32);
 
     impl BleResolvingListWord0000Opaque {
         /// The all-zero word.
         pub const ZERO: Self = Self(0);
-
-        /// The value of a word image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
-
-        /// The word image.
-        pub const fn bits(self) -> u32 {
-            self.0
-        }
 
         /// Width of `END_OF_LIST` in bits.
         pub const END_OF_LIST_WIDTH: u32 = 1;
@@ -338015,6 +338839,15 @@ pub mod layouts {
             } else {
                 Self(self.0 & 0x7fffffff)
             }
+        }
+    }
+
+    impl crate::LayoutWord for BleResolvingListWord0000Opaque {
+        type Word = u32;
+
+        #[inline]
+        fn word(self) -> u32 {
+            self.0
         }
     }
 
@@ -338042,19 +338875,18 @@ pub mod layouts {
     /// A value of the `BLE_RESOLVING_LIST.WORD_0004_OPAQUE` word.
     /// SOURCE: BLOB_LIBBLE_MEMORY_PHY_ENVIRONMENT.
     #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-    pub struct BleResolvingListWord0004Opaque(u32);
+    pub struct BleResolvingListWord0004Opaque(pub(crate) u32);
 
     impl BleResolvingListWord0004Opaque {
         /// The all-zero word.
         pub const ZERO: Self = Self(0);
+    }
 
-        /// The value of a word image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
+    impl crate::LayoutWord for BleResolvingListWord0004Opaque {
+        type Word = u32;
 
-        /// The word image.
-        pub const fn bits(self) -> u32 {
+        #[inline]
+        fn word(self) -> u32 {
             self.0
         }
     }
@@ -338083,19 +338915,18 @@ pub mod layouts {
     /// A value of the `BLE_RESOLVING_LIST.WORD_0008_OPAQUE` word.
     /// SOURCE: BLOB_LIBBLE_MEMORY_PHY_ENVIRONMENT.
     #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-    pub struct BleResolvingListWord0008Opaque(u32);
+    pub struct BleResolvingListWord0008Opaque(pub(crate) u32);
 
     impl BleResolvingListWord0008Opaque {
         /// The all-zero word.
         pub const ZERO: Self = Self(0);
+    }
 
-        /// The value of a word image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
+    impl crate::LayoutWord for BleResolvingListWord0008Opaque {
+        type Word = u32;
 
-        /// The word image.
-        pub const fn bits(self) -> u32 {
+        #[inline]
+        fn word(self) -> u32 {
             self.0
         }
     }
@@ -338124,19 +338955,18 @@ pub mod layouts {
     /// A value of the `BLE_RESOLVING_LIST.WORD_000C_OPAQUE` word.
     /// SOURCE: BLOB_LIBBLE_MEMORY_PHY_ENVIRONMENT.
     #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-    pub struct BleResolvingListWord000cOpaque(u32);
+    pub struct BleResolvingListWord000cOpaque(pub(crate) u32);
 
     impl BleResolvingListWord000cOpaque {
         /// The all-zero word.
         pub const ZERO: Self = Self(0);
+    }
 
-        /// The value of a word image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
+    impl crate::LayoutWord for BleResolvingListWord000cOpaque {
+        type Word = u32;
 
-        /// The word image.
-        pub const fn bits(self) -> u32 {
+        #[inline]
+        fn word(self) -> u32 {
             self.0
         }
     }
@@ -338165,19 +338995,18 @@ pub mod layouts {
     /// A value of the `BLE_RESOLVING_LIST.WORD_0010_OPAQUE` word.
     /// SOURCE: BLOB_LIBBLE_MEMORY_PHY_ENVIRONMENT.
     #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-    pub struct BleResolvingListWord0010Opaque(u32);
+    pub struct BleResolvingListWord0010Opaque(pub(crate) u32);
 
     impl BleResolvingListWord0010Opaque {
         /// The all-zero word.
         pub const ZERO: Self = Self(0);
+    }
 
-        /// The value of a word image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
+    impl crate::LayoutWord for BleResolvingListWord0010Opaque {
+        type Word = u32;
 
-        /// The word image.
-        pub const fn bits(self) -> u32 {
+        #[inline]
+        fn word(self) -> u32 {
             self.0
         }
     }
@@ -338206,19 +339035,18 @@ pub mod layouts {
     /// A value of the `BLE_RESOLVING_LIST.WORD_0014_OPAQUE` word.
     /// SOURCE: BLOB_LIBBLE_MEMORY_PHY_ENVIRONMENT.
     #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-    pub struct BleResolvingListWord0014Opaque(u32);
+    pub struct BleResolvingListWord0014Opaque(pub(crate) u32);
 
     impl BleResolvingListWord0014Opaque {
         /// The all-zero word.
         pub const ZERO: Self = Self(0);
+    }
 
-        /// The value of a word image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
+    impl crate::LayoutWord for BleResolvingListWord0014Opaque {
+        type Word = u32;
 
-        /// The word image.
-        pub const fn bits(self) -> u32 {
+        #[inline]
+        fn word(self) -> u32 {
             self.0
         }
     }
@@ -338247,19 +339075,18 @@ pub mod layouts {
     /// A value of the `BLE_RESOLVING_LIST.WORD_0018_OPAQUE` word.
     /// SOURCE: BLOB_LIBBLE_MEMORY_PHY_ENVIRONMENT.
     #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-    pub struct BleResolvingListWord0018Opaque(u32);
+    pub struct BleResolvingListWord0018Opaque(pub(crate) u32);
 
     impl BleResolvingListWord0018Opaque {
         /// The all-zero word.
         pub const ZERO: Self = Self(0);
+    }
 
-        /// The value of a word image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
+    impl crate::LayoutWord for BleResolvingListWord0018Opaque {
+        type Word = u32;
 
-        /// The word image.
-        pub const fn bits(self) -> u32 {
+        #[inline]
+        fn word(self) -> u32 {
             self.0
         }
     }
@@ -338288,19 +339115,18 @@ pub mod layouts {
     /// A value of the `BLE_RESOLVING_LIST.WORD_001C_OPAQUE` word.
     /// SOURCE: BLOB_LIBBLE_MEMORY_PHY_ENVIRONMENT.
     #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-    pub struct BleResolvingListWord001cOpaque(u32);
+    pub struct BleResolvingListWord001cOpaque(pub(crate) u32);
 
     impl BleResolvingListWord001cOpaque {
         /// The all-zero word.
         pub const ZERO: Self = Self(0);
+    }
 
-        /// The value of a word image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
+    impl crate::LayoutWord for BleResolvingListWord001cOpaque {
+        type Word = u32;
 
-        /// The word image.
-        pub const fn bits(self) -> u32 {
+        #[inline]
+        fn word(self) -> u32 {
             self.0
         }
     }
@@ -338329,19 +339155,18 @@ pub mod layouts {
     /// A value of the `BLE_RESOLVING_LIST.WORD_0020_OPAQUE` word.
     /// SOURCE: BLOB_LIBBLE_MEMORY_PHY_ENVIRONMENT.
     #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-    pub struct BleResolvingListWord0020Opaque(u32);
+    pub struct BleResolvingListWord0020Opaque(pub(crate) u32);
 
     impl BleResolvingListWord0020Opaque {
         /// The all-zero word.
         pub const ZERO: Self = Self(0);
+    }
 
-        /// The value of a word image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
+    impl crate::LayoutWord for BleResolvingListWord0020Opaque {
+        type Word = u32;
 
-        /// The word image.
-        pub const fn bits(self) -> u32 {
+        #[inline]
+        fn word(self) -> u32 {
             self.0
         }
     }
@@ -338370,19 +339195,18 @@ pub mod layouts {
     /// A value of the `BLE_RESOLVING_LIST.WORD_0024_OPAQUE` word.
     /// SOURCE: BLOB_LIBBLE_MEMORY_PHY_ENVIRONMENT.
     #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-    pub struct BleResolvingListWord0024Opaque(u32);
+    pub struct BleResolvingListWord0024Opaque(pub(crate) u32);
 
     impl BleResolvingListWord0024Opaque {
         /// The all-zero word.
         pub const ZERO: Self = Self(0);
+    }
 
-        /// The value of a word image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
+    impl crate::LayoutWord for BleResolvingListWord0024Opaque {
+        type Word = u32;
 
-        /// The word image.
-        pub const fn bits(self) -> u32 {
+        #[inline]
+        fn word(self) -> u32 {
             self.0
         }
     }
@@ -338411,19 +339235,18 @@ pub mod layouts {
     /// A value of the `BLE_RESOLVING_LIST.WORD_0028_OPAQUE` word.
     /// SOURCE: BLOB_LIBBLE_MEMORY_PHY_ENVIRONMENT.
     #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-    pub struct BleResolvingListWord0028Opaque(u32);
+    pub struct BleResolvingListWord0028Opaque(pub(crate) u32);
 
     impl BleResolvingListWord0028Opaque {
         /// The all-zero word.
         pub const ZERO: Self = Self(0);
+    }
 
-        /// The value of a word image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
+    impl crate::LayoutWord for BleResolvingListWord0028Opaque {
+        type Word = u32;
 
-        /// The word image.
-        pub const fn bits(self) -> u32 {
+        #[inline]
+        fn word(self) -> u32 {
             self.0
         }
     }
@@ -338452,19 +339275,18 @@ pub mod layouts {
     /// A value of the `BLE_RESOLVING_LIST.WORD_002C_OPAQUE` word.
     /// SOURCE: BLOB_LIBBLE_MEMORY_PHY_ENVIRONMENT.
     #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-    pub struct BleResolvingListWord002cOpaque(u32);
+    pub struct BleResolvingListWord002cOpaque(pub(crate) u32);
 
     impl BleResolvingListWord002cOpaque {
         /// The all-zero word.
         pub const ZERO: Self = Self(0);
+    }
 
-        /// The value of a word image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
+    impl crate::LayoutWord for BleResolvingListWord002cOpaque {
+        type Word = u32;
 
-        /// The word image.
-        pub const fn bits(self) -> u32 {
+        #[inline]
+        fn word(self) -> u32 {
             self.0
         }
     }
@@ -338493,19 +339315,18 @@ pub mod layouts {
     /// A value of the `BLE_RESOLVING_LIST.WORD_0030_OPAQUE` word.
     /// SOURCE: BLOB_LIBBLE_MEMORY_PHY_ENVIRONMENT.
     #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-    pub struct BleResolvingListWord0030Opaque(u32);
+    pub struct BleResolvingListWord0030Opaque(pub(crate) u32);
 
     impl BleResolvingListWord0030Opaque {
         /// The all-zero word.
         pub const ZERO: Self = Self(0);
+    }
 
-        /// The value of a word image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
+    impl crate::LayoutWord for BleResolvingListWord0030Opaque {
+        type Word = u32;
 
-        /// The word image.
-        pub const fn bits(self) -> u32 {
+        #[inline]
+        fn word(self) -> u32 {
             self.0
         }
     }
@@ -338534,19 +339355,18 @@ pub mod layouts {
     /// A value of the `BLE_RESOLVING_LIST.WORD_0034_OPAQUE` word.
     /// SOURCE: BLOB_LIBBLE_MEMORY_PHY_ENVIRONMENT.
     #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-    pub struct BleResolvingListWord0034Opaque(u32);
+    pub struct BleResolvingListWord0034Opaque(pub(crate) u32);
 
     impl BleResolvingListWord0034Opaque {
         /// The all-zero word.
         pub const ZERO: Self = Self(0);
+    }
 
-        /// The value of a word image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
+    impl crate::LayoutWord for BleResolvingListWord0034Opaque {
+        type Word = u32;
 
-        /// The word image.
-        pub const fn bits(self) -> u32 {
+        #[inline]
+        fn word(self) -> u32 {
             self.0
         }
     }
@@ -338575,19 +339395,18 @@ pub mod layouts {
     /// A value of the `BLE_RESOLVING_LIST.WORD_0038_OPAQUE` word.
     /// SOURCE: BLOB_LIBBLE_MEMORY_PHY_ENVIRONMENT.
     #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-    pub struct BleResolvingListWord0038Opaque(u32);
+    pub struct BleResolvingListWord0038Opaque(pub(crate) u32);
 
     impl BleResolvingListWord0038Opaque {
         /// The all-zero word.
         pub const ZERO: Self = Self(0);
+    }
 
-        /// The value of a word image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
+    impl crate::LayoutWord for BleResolvingListWord0038Opaque {
+        type Word = u32;
 
-        /// The word image.
-        pub const fn bits(self) -> u32 {
+        #[inline]
+        fn word(self) -> u32 {
             self.0
         }
     }
@@ -338616,19 +339435,18 @@ pub mod layouts {
     /// A value of the `BLE_RESOLVING_LIST.WORD_003C_OPAQUE` word.
     /// SOURCE: BLOB_LIBBLE_MEMORY_PHY_ENVIRONMENT.
     #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-    pub struct BleResolvingListWord003cOpaque(u32);
+    pub struct BleResolvingListWord003cOpaque(pub(crate) u32);
 
     impl BleResolvingListWord003cOpaque {
         /// The all-zero word.
         pub const ZERO: Self = Self(0);
+    }
 
-        /// The value of a word image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
+    impl crate::LayoutWord for BleResolvingListWord003cOpaque {
+        type Word = u32;
 
-        /// The word image.
-        pub const fn bits(self) -> u32 {
+        #[inline]
+        fn word(self) -> u32 {
             self.0
         }
     }
@@ -338708,21 +339526,11 @@ pub mod layouts {
     /// A value of the `BLE_DEVICE_TABLE_ENTRY.FLAGS_AND_ADDRESS` word.
     /// SOURCE: BLOB_LIBBLE_DEVICE_TABLE.
     #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-    pub struct BleDeviceTableEntryFlagsAndAddress(u32);
+    pub struct BleDeviceTableEntryFlagsAndAddress(pub(crate) u32);
 
     impl BleDeviceTableEntryFlagsAndAddress {
         /// The all-zero word.
         pub const ZERO: Self = Self(0);
-
-        /// The value of a word image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
-
-        /// The word image.
-        pub const fn bits(self) -> u32 {
-            self.0
-        }
 
         /// Width of `PERIODIC_LIST_MEMBER` in bits.
         pub const PERIODIC_LIST_MEMBER_WIDTH: u32 = 1;
@@ -338880,6 +339688,15 @@ pub mod layouts {
         }
     }
 
+    impl crate::LayoutWord for BleDeviceTableEntryFlagsAndAddress {
+        type Word = u32;
+
+        #[inline]
+        fn word(self) -> u32 {
+            self.0
+        }
+    }
+
     /// The `BLE_DEVICE_TABLE_ENTRY.ADDRESS_HIGH` word as the hardware may change it: volatile access only.
     #[repr(transparent)]
     #[derive(bytemuck::Zeroable)]
@@ -338904,21 +339721,11 @@ pub mod layouts {
     /// A value of the `BLE_DEVICE_TABLE_ENTRY.ADDRESS_HIGH` word.
     /// SOURCE: BLOB_LIBBLE_DEVICE_TABLE.
     #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-    pub struct BleDeviceTableEntryAddressHigh(u32);
+    pub struct BleDeviceTableEntryAddressHigh(pub(crate) u32);
 
     impl BleDeviceTableEntryAddressHigh {
         /// The all-zero word.
         pub const ZERO: Self = Self(0);
-
-        /// The value of a word image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
-
-        /// The word image.
-        pub const fn bits(self) -> u32 {
-            self.0
-        }
 
         /// Width of `VALUE` in bits.
         pub const VALUE_WIDTH: u32 = 32;
@@ -338935,6 +339742,15 @@ pub mod layouts {
         /// This value with `VALUE` set to `value`.
         pub const fn with_value(self, value: u32) -> Self {
             Self(value)
+        }
+    }
+
+    impl crate::LayoutWord for BleDeviceTableEntryAddressHigh {
+        type Word = u32;
+
+        #[inline]
+        fn word(self) -> u32 {
+            self.0
         }
     }
 
@@ -339037,21 +339853,11 @@ pub mod layouts {
     /// A value of the `BLE_DIRECTION_FINDING_CONFIGURATION.WORD_0000_OPAQUE` word.
     /// SOURCE: BLOB_LIBBLE_MEMORY_DF_WORKSPACE.
     #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-    pub struct BleDirectionFindingConfigurationWord0000Opaque(u32);
+    pub struct BleDirectionFindingConfigurationWord0000Opaque(pub(crate) u32);
 
     impl BleDirectionFindingConfigurationWord0000Opaque {
         /// The all-zero word.
         pub const ZERO: Self = Self(0);
-
-        /// The value of a word image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
-
-        /// The word image.
-        pub const fn bits(self) -> u32 {
-            self.0
-        }
 
         /// Width of `BITS_0_7_OPAQUE` in bits.
         pub const BITS_0_7_OPAQUE_WIDTH: u32 = 8;
@@ -339101,6 +339907,15 @@ pub mod layouts {
             };
             let value = VALUE;
             Self((self.0 & 0xff) | (value) << 8)
+        }
+    }
+
+    impl crate::LayoutWord for BleDirectionFindingConfigurationWord0000Opaque {
+        type Word = u32;
+
+        #[inline]
+        fn word(self) -> u32 {
+            self.0
         }
     }
 
@@ -339199,21 +340014,11 @@ pub mod layouts {
     /// A value of the `BLE_DIRECTION_FINDING_DESCRIPTOR.WORD_0000_OPAQUE` word.
     /// SOURCE: BLOB_LIBBLE_MEMORY_DF_WORKSPACE.
     #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-    pub struct BleDirectionFindingDescriptorWord0000Opaque(u32);
+    pub struct BleDirectionFindingDescriptorWord0000Opaque(pub(crate) u32);
 
     impl BleDirectionFindingDescriptorWord0000Opaque {
         /// The all-zero word.
         pub const ZERO: Self = Self(0);
-
-        /// The value of a word image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
-
-        /// The word image.
-        pub const fn bits(self) -> u32 {
-            self.0
-        }
 
         /// Width of `BITS_0_31_OPAQUE` in bits.
         pub const BITS_0_31_OPAQUE_WIDTH: u32 = 32;
@@ -339230,6 +340035,15 @@ pub mod layouts {
         /// This value with `BITS_0_31_OPAQUE` set to `value`.
         pub const fn with_bits_0_31_opaque(self, value: u32) -> Self {
             Self(value)
+        }
+    }
+
+    impl crate::LayoutWord for BleDirectionFindingDescriptorWord0000Opaque {
+        type Word = u32;
+
+        #[inline]
+        fn word(self) -> u32 {
+            self.0
         }
     }
 
@@ -339259,19 +340073,18 @@ pub mod layouts {
     /// A value of the `BLE_DIRECTION_FINDING_DESCRIPTOR.WORD_0004_OPAQUE` word.
     /// SOURCE: BLOB_LIBBLE_MEMORY_DF_WORKSPACE.
     #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-    pub struct BleDirectionFindingDescriptorWord0004Opaque(u32);
+    pub struct BleDirectionFindingDescriptorWord0004Opaque(pub(crate) u32);
 
     impl BleDirectionFindingDescriptorWord0004Opaque {
         /// The all-zero word.
         pub const ZERO: Self = Self(0);
+    }
 
-        /// The value of a word image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
+    impl crate::LayoutWord for BleDirectionFindingDescriptorWord0004Opaque {
+        type Word = u32;
 
-        /// The word image.
-        pub const fn bits(self) -> u32 {
+        #[inline]
+        fn word(self) -> u32 {
             self.0
         }
     }
@@ -339302,19 +340115,18 @@ pub mod layouts {
     /// A value of the `BLE_DIRECTION_FINDING_DESCRIPTOR.WORD_0008_OPAQUE` word.
     /// SOURCE: BLOB_LIBBLE_MEMORY_DF_WORKSPACE.
     #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-    pub struct BleDirectionFindingDescriptorWord0008Opaque(u32);
+    pub struct BleDirectionFindingDescriptorWord0008Opaque(pub(crate) u32);
 
     impl BleDirectionFindingDescriptorWord0008Opaque {
         /// The all-zero word.
         pub const ZERO: Self = Self(0);
+    }
 
-        /// The value of a word image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
+    impl crate::LayoutWord for BleDirectionFindingDescriptorWord0008Opaque {
+        type Word = u32;
 
-        /// The word image.
-        pub const fn bits(self) -> u32 {
+        #[inline]
+        fn word(self) -> u32 {
             self.0
         }
     }
@@ -339345,19 +340157,18 @@ pub mod layouts {
     /// A value of the `BLE_DIRECTION_FINDING_DESCRIPTOR.WORD_000C_OPAQUE` word.
     /// SOURCE: BLOB_LIBBLE_MEMORY_DF_WORKSPACE.
     #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-    pub struct BleDirectionFindingDescriptorWord000cOpaque(u32);
+    pub struct BleDirectionFindingDescriptorWord000cOpaque(pub(crate) u32);
 
     impl BleDirectionFindingDescriptorWord000cOpaque {
         /// The all-zero word.
         pub const ZERO: Self = Self(0);
+    }
 
-        /// The value of a word image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
+    impl crate::LayoutWord for BleDirectionFindingDescriptorWord000cOpaque {
+        type Word = u32;
 
-        /// The word image.
-        pub const fn bits(self) -> u32 {
+        #[inline]
+        fn word(self) -> u32 {
             self.0
         }
     }
@@ -339493,19 +340304,18 @@ pub mod layouts {
     /// A value of the `BLE_DIRECTION_FINDING_WORKSPACE.WORD_0000_OPAQUE` word.
     /// SOURCE: BLOB_LIBBLE_MEMORY_DF_WORKSPACE.
     #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-    pub struct BleDirectionFindingWorkspaceWord0000Opaque(u32);
+    pub struct BleDirectionFindingWorkspaceWord0000Opaque(pub(crate) u32);
 
     impl BleDirectionFindingWorkspaceWord0000Opaque {
         /// The all-zero word.
         pub const ZERO: Self = Self(0);
+    }
 
-        /// The value of a word image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
+    impl crate::LayoutWord for BleDirectionFindingWorkspaceWord0000Opaque {
+        type Word = u32;
 
-        /// The word image.
-        pub const fn bits(self) -> u32 {
+        #[inline]
+        fn word(self) -> u32 {
             self.0
         }
     }
@@ -339536,19 +340346,18 @@ pub mod layouts {
     /// A value of the `BLE_DIRECTION_FINDING_WORKSPACE.WORD_0004_OPAQUE` word.
     /// SOURCE: BLOB_LIBBLE_MEMORY_DF_WORKSPACE.
     #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-    pub struct BleDirectionFindingWorkspaceWord0004Opaque(u32);
+    pub struct BleDirectionFindingWorkspaceWord0004Opaque(pub(crate) u32);
 
     impl BleDirectionFindingWorkspaceWord0004Opaque {
         /// The all-zero word.
         pub const ZERO: Self = Self(0);
+    }
 
-        /// The value of a word image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
+    impl crate::LayoutWord for BleDirectionFindingWorkspaceWord0004Opaque {
+        type Word = u32;
 
-        /// The word image.
-        pub const fn bits(self) -> u32 {
+        #[inline]
+        fn word(self) -> u32 {
             self.0
         }
     }
@@ -339579,21 +340388,11 @@ pub mod layouts {
     /// A value of the `BLE_DIRECTION_FINDING_WORKSPACE.WORD_0008_OPAQUE` word.
     /// SOURCE: BLOB_LIBBLE_MEMORY_DF_WORKSPACE.
     #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-    pub struct BleDirectionFindingWorkspaceWord0008Opaque(u32);
+    pub struct BleDirectionFindingWorkspaceWord0008Opaque(pub(crate) u32);
 
     impl BleDirectionFindingWorkspaceWord0008Opaque {
         /// The all-zero word.
         pub const ZERO: Self = Self(0);
-
-        /// The value of a word image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
-
-        /// The word image.
-        pub const fn bits(self) -> u32 {
-            self.0
-        }
 
         /// Width of `BITS_0_7_OPAQUE` in bits.
         pub const BITS_0_7_OPAQUE_WIDTH: u32 = 8;
@@ -339646,6 +340445,15 @@ pub mod layouts {
         }
     }
 
+    impl crate::LayoutWord for BleDirectionFindingWorkspaceWord0008Opaque {
+        type Word = u32;
+
+        #[inline]
+        fn word(self) -> u32 {
+            self.0
+        }
+    }
+
     /// The `BLE_DIRECTION_FINDING_WORKSPACE.WORD_000C_OPAQUE` word as the hardware may change it: volatile access only.
     #[repr(transparent)]
     #[derive(bytemuck::Zeroable)]
@@ -339672,21 +340480,11 @@ pub mod layouts {
     /// A value of the `BLE_DIRECTION_FINDING_WORKSPACE.WORD_000C_OPAQUE` word.
     /// SOURCE: BLOB_LIBBLE_MEMORY_DF_WORKSPACE.
     #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-    pub struct BleDirectionFindingWorkspaceWord000cOpaque(u32);
+    pub struct BleDirectionFindingWorkspaceWord000cOpaque(pub(crate) u32);
 
     impl BleDirectionFindingWorkspaceWord000cOpaque {
         /// The all-zero word.
         pub const ZERO: Self = Self(0);
-
-        /// The value of a word image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
-
-        /// The word image.
-        pub const fn bits(self) -> u32 {
-            self.0
-        }
 
         /// Width of `BITS_0_31_OPAQUE` in bits.
         pub const BITS_0_31_OPAQUE_WIDTH: u32 = 32;
@@ -339703,6 +340501,15 @@ pub mod layouts {
         /// This value with `BITS_0_31_OPAQUE` set to `value`.
         pub const fn with_bits_0_31_opaque(self, value: u32) -> Self {
             Self(value)
+        }
+    }
+
+    impl crate::LayoutWord for BleDirectionFindingWorkspaceWord000cOpaque {
+        type Word = u32;
+
+        #[inline]
+        fn word(self) -> u32 {
+            self.0
         }
     }
 
@@ -339732,19 +340539,18 @@ pub mod layouts {
     /// A value of the `BLE_DIRECTION_FINDING_WORKSPACE.WORD_0010_OPAQUE` word.
     /// SOURCE: BLOB_LIBBLE_MEMORY_DF_WORKSPACE.
     #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-    pub struct BleDirectionFindingWorkspaceWord0010Opaque(u32);
+    pub struct BleDirectionFindingWorkspaceWord0010Opaque(pub(crate) u32);
 
     impl BleDirectionFindingWorkspaceWord0010Opaque {
         /// The all-zero word.
         pub const ZERO: Self = Self(0);
+    }
 
-        /// The value of a word image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
+    impl crate::LayoutWord for BleDirectionFindingWorkspaceWord0010Opaque {
+        type Word = u32;
 
-        /// The word image.
-        pub const fn bits(self) -> u32 {
+        #[inline]
+        fn word(self) -> u32 {
             self.0
         }
     }
@@ -339775,19 +340581,18 @@ pub mod layouts {
     /// A value of the `BLE_DIRECTION_FINDING_WORKSPACE.WORD_0014_OPAQUE` word.
     /// SOURCE: BLOB_LIBBLE_MEMORY_DF_WORKSPACE.
     #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-    pub struct BleDirectionFindingWorkspaceWord0014Opaque(u32);
+    pub struct BleDirectionFindingWorkspaceWord0014Opaque(pub(crate) u32);
 
     impl BleDirectionFindingWorkspaceWord0014Opaque {
         /// The all-zero word.
         pub const ZERO: Self = Self(0);
+    }
 
-        /// The value of a word image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
+    impl crate::LayoutWord for BleDirectionFindingWorkspaceWord0014Opaque {
+        type Word = u32;
 
-        /// The word image.
-        pub const fn bits(self) -> u32 {
+        #[inline]
+        fn word(self) -> u32 {
             self.0
         }
     }
@@ -339818,19 +340623,18 @@ pub mod layouts {
     /// A value of the `BLE_DIRECTION_FINDING_WORKSPACE.WORD_0018_OPAQUE` word.
     /// SOURCE: BLOB_LIBBLE_MEMORY_DF_WORKSPACE.
     #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-    pub struct BleDirectionFindingWorkspaceWord0018Opaque(u32);
+    pub struct BleDirectionFindingWorkspaceWord0018Opaque(pub(crate) u32);
 
     impl BleDirectionFindingWorkspaceWord0018Opaque {
         /// The all-zero word.
         pub const ZERO: Self = Self(0);
+    }
 
-        /// The value of a word image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
+    impl crate::LayoutWord for BleDirectionFindingWorkspaceWord0018Opaque {
+        type Word = u32;
 
-        /// The word image.
-        pub const fn bits(self) -> u32 {
+        #[inline]
+        fn word(self) -> u32 {
             self.0
         }
     }
@@ -339861,19 +340665,18 @@ pub mod layouts {
     /// A value of the `BLE_DIRECTION_FINDING_WORKSPACE.WORD_001C_OPAQUE` word.
     /// SOURCE: BLOB_LIBBLE_MEMORY_DF_WORKSPACE.
     #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-    pub struct BleDirectionFindingWorkspaceWord001cOpaque(u32);
+    pub struct BleDirectionFindingWorkspaceWord001cOpaque(pub(crate) u32);
 
     impl BleDirectionFindingWorkspaceWord001cOpaque {
         /// The all-zero word.
         pub const ZERO: Self = Self(0);
+    }
 
-        /// The value of a word image; every bit pattern is one.
-        pub const fn from_bits(bits: u32) -> Self {
-            Self(bits)
-        }
+    impl crate::LayoutWord for BleDirectionFindingWorkspaceWord001cOpaque {
+        type Word = u32;
 
-        /// The word image.
-        pub const fn bits(self) -> u32 {
+        #[inline]
+        fn word(self) -> u32 {
             self.0
         }
     }

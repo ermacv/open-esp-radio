@@ -115,20 +115,6 @@ impl core::ops::BitOr for WifiRxCsiControlMask {
     }
 }
 
-/// Reviewed receive-beacon clear requests. The type cannot select an unknown request bit.
-#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-pub enum MacRxBeaconClearRequest {
-    /// The bit-zero receive-beacon clear request traced from hal_clear_rx_beacon_pti.
-    Beacon,
-}
-
-impl MacRxBeaconClearRequest {
-    /// Numeric image for diagnostics.
-    pub const fn bits(self) -> u32 {
-        oer_chips_esp32s31_pac::modem_pwr::clear_request::Bits0_31Opaque::RxBeacon.bits()
-    }
-}
-
 /// The low twenty address bits of a Wi-Fi DMA descriptor that the RX walker cursors and the TX queue head hold.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct WifiDescriptorAddressLow(u32);

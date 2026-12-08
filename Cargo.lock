@@ -1850,6 +1850,7 @@ dependencies = [
  "oer-chips-family-platform-runtime",
  "oer-hil-agent",
  "oer-hil-services-radio-pair",
+ "oer-portable-bounded",
  "oer-portable-clock",
  "oer-portable-cooperate",
  "oer-portable-diagnostics",

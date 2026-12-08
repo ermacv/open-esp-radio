@@ -2,6 +2,7 @@
 //! `descriptor`, which forbids `unsafe`: a host test makes its typed
 //! addresses through the HAL's placed source.
 
+use crate::LayoutWord;
 use crate::system::memory::dma_address;
 
 use crate::radio::ieee80211::dma::descriptor::{
@@ -41,7 +42,7 @@ fn a_descriptor_publishes_its_three_words() {
     );
     tx.clear();
     assert_eq!(
-        (tx.word0().bits(), tx.buffer_address(), tx.next_address()),
+        (tx.word0().word(), tx.buffer_address(), tx.next_address()),
         (0, 0, 0)
     );
 }

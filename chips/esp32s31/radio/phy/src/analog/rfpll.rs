@@ -15,7 +15,7 @@
 //! A missed lock remains ordinary outcome data.
 
 use crate::analog::i2c::analog_i2c;
-use oer_chips_esp32s31_hal::layouts::PhyRfpllSdmCodeEncoded;
+use oer_chips_esp32s31_hal::layouts::PhyRfpllSdmCode;
 
 mod procedure;
 #[cfg(test)]
@@ -131,8 +131,7 @@ impl RfpllSdmImage {
     pub const fn low(self) -> oer_chips_esp32s31_hal::radio::phy::i2c::Placed {
         const {
             if analog_i2c::sdm::low::LOW.bit_range().1 != 0
-                || analog_i2c::sdm::low::LOW.bit_range().0 + 1
-                    != oer_chips_esp32s31_hal::layouts::PhyRfpllSdmCodeEncoded::LOW_WIDTH as u8
+                || analog_i2c::sdm::low::LOW.bit_range().0 + 1 != PhyRfpllSdmCode::LOW_WIDTH as u8
             {
                 panic!("the layout's low SDM bits are the analog field's lanes");
             }
@@ -174,13 +173,13 @@ pub const fn calculate_rfpll_sdm(frequency_code: u16, offset: u8) -> RfpllSdmIma
     };
     let encoded = ((shifted / CRYSTAL_MHZ) as u32).wrapping_add(0xff00_0000);
 
-    let image = PhyRfpllSdmCodeEncoded::from_bits(encoded);
+    let parts = PhyRfpllSdmCode::split(encoded);
     RfpllSdmImage {
         bytes: [
-            image.low(),
-            image.lower_middle(),
-            image.upper_middle(),
-            image.most_significant(),
+            parts.low.get(),
+            parts.lower_middle.get(),
+            parts.upper_middle.get(),
+            parts.most_significant.get(),
         ],
     }
 }

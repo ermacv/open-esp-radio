@@ -715,6 +715,11 @@ fn place_layouts(
             .iter_mut()
             .find(|layout| layout.name == placement.layout)
             .ok_or_else(|| fail(format!("no included layout is {}", placement.layout)))?;
+        if layout.carrier == crate::layouts::LayoutCarrier::CpuNumber {
+            return Err(fail(
+                "a number the CPU computes is no memory and lies in no region".to_owned(),
+            ));
+        }
         layout.placement = placement.regions.clone();
     }
     for layout in layouts.iter() {
