@@ -3,16 +3,23 @@
 //! inputs of the image's rules on the prebuilt part (`tasks/628`, rules 2
 //! and 3).
 //!
-//! For each function the reading reaches, from the symbols asked for and
-//! through the transfers of what it reads, it records:
-//! - its indirect sites: a `jalr` or `jr` that is no return through `ra`
-//!   and no call or tail call whose `auipc` a relocation names;
-//! - its exits: a return through `ra` (`ret`, or `cm.popret`), an indirect
-//!   jump with its register, and a tail transfer with its symbol;
+//! A `jalr` is classed by the one definition the image's sweep uses
+//! ([`crate::sweep::jalr`]); a call or tail call whose `auipc` a relocation
+//! names is its transfer. For each function the reading reaches, from the
+//! symbols asked for and through the transfers of what it reads, it
+//! records:
+//! - its indirect sites: a call or jump through a register no relocated
+//!   `auipc` set (a table's dispatch among them: no structural check reads
+//!   an archive's tables);
+//! - its exits: a return through `ra` or through `t0`, the alternate link
+//!   register (`ret`, `jr t0`, or `cm.popret`), an indirect jump with its
+//!   register, and a tail transfer with its symbol;
 //! - whether any of its instructions writes `t0`;
-//! - where it leaves through an indirect jump (rule 3's case), every
-//!   transfer into it in the archives, with the register the transfer
-//!   links in (`ra`, `t0`, or `zero` for a tail);
+//! - where it returns through `t0` (rule 3's case), every transfer into it
+//!   in the archives, with the register the transfer links in (`ra`, `t0`,
+//!   or `zero` for a tail);
+//! - the offsets the decoder cannot read, from which the function is
+//!   unread;
 //! - the symbols its transfers lead to, and the functions whose addresses
 //!   it makes.
 //!
@@ -26,33 +33,26 @@ use oer_tools_analysis_riscv_decode::{
 };
 use serde::Serialize;
 
-use crate::Result;
+use crate::sweep::{Jalr, jalr};
 
-/// What the archives' code may hold: the toolchain builds its library for
-/// the base target's extensions.
-const EXTENSIONS: Extensions = Extensions::RV32IMAC
-    .union(Extensions::F)
-    .union(Extensions::ZICSR)
-    .union(Extensions::ZIFENCEI)
-    .union(Extensions::ZCB)
-    .union(Extensions::ZCMP);
+pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
 /// An indirect jump or call: its offset in the function, its text, the
 /// register it jumps through and the one it links in.
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize)]
-pub(crate) struct Site {
-    pub(crate) offset: u64,
-    pub(crate) text: String,
-    pub(crate) base: u8,
-    pub(crate) link: u8,
+pub struct Site {
+    pub offset: u64,
+    pub text: String,
+    pub base: u8,
+    pub link: u8,
 }
 
 /// A way out of a function.
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
-pub(crate) enum Exit {
-    /// Through `ra`.
-    Return { offset: u64 },
+pub enum Exit {
+    /// Through `ra`, or `t0` (rule 3 decides whether that is a return).
+    Return { offset: u64, register: u8 },
     /// Through another register.
     Jump { offset: u64, register: u8 },
     /// To another function, linking nothing.
@@ -62,35 +62,35 @@ pub(crate) enum Exit {
 /// A transfer into a function: the function it leaves and the register it
 /// links in.
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize)]
-pub(crate) struct Entry {
-    pub(crate) caller: String,
-    pub(crate) link: u8,
+pub struct Entry {
+    pub caller: String,
+    pub link: u8,
 }
 
 /// One function read in an archive.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
-pub(crate) struct Read {
-    pub(crate) symbol: String,
-    pub(crate) archive: String,
-    pub(crate) member: String,
-    pub(crate) instructions: usize,
-    pub(crate) indirect: Vec<Site>,
-    pub(crate) exits: Vec<Exit>,
-    pub(crate) writes_t0: bool,
-    /// Every transfer into it, read where an exit is an indirect jump.
-    pub(crate) entries: Vec<Entry>,
-    pub(crate) transfers: Vec<String>,
-    pub(crate) addresses: Vec<String>,
+pub struct Read {
+    pub symbol: String,
+    pub archive: String,
+    pub member: String,
+    pub instructions: usize,
+    pub indirect: Vec<Site>,
+    pub exits: Vec<Exit>,
+    pub writes_t0: bool,
+    /// Every transfer into it, read where it returns through `t0`.
+    pub entries: Vec<Entry>,
+    pub transfers: Vec<String>,
+    pub addresses: Vec<String>,
     /// Offsets the decoder could not read.
-    pub(crate) undecoded: Vec<u64>,
+    pub undecoded: Vec<u64>,
 }
 
 /// The reading of the archives.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
-pub(crate) struct Prebuilt {
-    pub(crate) read: Vec<Read>,
+pub struct Prebuilt {
+    pub read: Vec<Read>,
     /// Symbols asked for that no archive defines as a function.
-    pub(crate) missing: Vec<String>,
+    pub missing: Vec<String>,
 }
 
 /// A relocation of a code section: where it patches, its type and the
@@ -110,6 +110,8 @@ struct Function {
 
 /// One object of an archive, read once.
 struct Object<'data> {
+    /// What the archive's code may hold: the target's set.
+    extensions: Extensions,
     archive: String,
     member: String,
     elf: Elf<'data>,
@@ -143,7 +145,7 @@ fn is_address(r_type: u32) -> bool {
 }
 
 impl<'data> Object<'data> {
-    fn of(archive: &str, member: String, elf: Elf<'data>) -> Result<Self> {
+    fn of(archive: &str, member: String, elf: Elf<'data>, extensions: Extensions) -> Result<Self> {
         let executable: BTreeSet<usize> = elf
             .sections()
             .filter(|section| section.executable)
@@ -183,6 +185,7 @@ impl<'data> Object<'data> {
             relocations.insert(section, list);
         }
         Ok(Self {
+            extensions,
             archive: archive.to_owned(),
             member,
             elf,
@@ -195,7 +198,7 @@ impl<'data> Object<'data> {
     fn instruction(&self, section: usize, offset: u64) -> Option<(Instruction, u64)> {
         let data = self.elf.section(section).ok()?.data;
         let bytes = data.get(usize::try_from(offset).ok()?..)?;
-        let decoded = decode(bytes, EXTENSIONS).ok()?;
+        let decoded = decode(bytes, self.extensions).ok()?;
         Some((
             decoded.instruction(),
             u64::try_from(decoded.length().bytes()).ok()?,
@@ -305,9 +308,14 @@ impl<'data> Object<'data> {
                         .any(|relocation| is_call(relocation.r_type))
                         .then_some(dest);
                 }
-                Instruction::I(Base::Jalr { base, dest, .. }) => {
+                Instruction::I(Base::Jalr {
+                    base,
+                    dest,
+                    offset: displacement,
+                }) => {
                     if pair == Some(base) {
-                        // A call pair's `jalr`: its transfer is the `auipc`'s.
+                        // A relocated call pair's `jalr`: its transfer is
+                        // the `auipc`'s.
                         if dest == Reg::ZERO {
                             let symbol = relocations
                                 .iter()
@@ -320,20 +328,26 @@ impl<'data> Object<'data> {
                                 symbol,
                             });
                         }
-                    } else if base == Reg::RA && dest == Reg::ZERO {
-                        read.exits.push(Exit::Return { offset: local });
                     } else {
-                        read.indirect.push(Site {
-                            offset: local,
-                            text: instruction.to_string(),
-                            base: base.number(),
-                            link: dest.number(),
-                        });
-                        if dest == Reg::ZERO {
-                            read.exits.push(Exit::Jump {
+                        match jalr(base, dest, displacement.as_i32()) {
+                            Jalr::Return => read.exits.push(Exit::Return {
                                 offset: local,
                                 register: base.number(),
-                            });
+                            }),
+                            Jalr::Call | Jalr::Jump => {
+                                read.indirect.push(Site {
+                                    offset: local,
+                                    text: instruction.to_string(),
+                                    base: base.number(),
+                                    link: dest.number(),
+                                });
+                                if dest == Reg::ZERO {
+                                    read.exits.push(Exit::Jump {
+                                        offset: local,
+                                        register: base.number(),
+                                    });
+                                }
+                            }
                         }
                     }
                     pair = None;
@@ -351,7 +365,10 @@ impl<'data> Object<'data> {
                     pair = None;
                 }
                 Instruction::Zcmp(Stack::Pop { ret: Some(_), .. }) => {
-                    read.exits.push(Exit::Return { offset: local });
+                    read.exits.push(Exit::Return {
+                        offset: local,
+                        register: Reg::RA.number(),
+                    });
                     pair = None;
                 }
                 _ => pair = None,
@@ -380,7 +397,11 @@ impl<'data> Object<'data> {
 
 /// Read every function `wanted` names in `archives` (each `(crate, bytes)`),
 /// and every function of the archives their transfers lead to.
-pub(crate) fn read(archives: &[(String, Vec<u8>)], wanted: &BTreeSet<String>) -> Result<Prebuilt> {
+pub fn read(
+    archives: &[(String, Vec<u8>)],
+    wanted: &BTreeSet<String>,
+    extensions: Extensions,
+) -> Result<Prebuilt> {
     let mut objects_read = Vec::new();
     for (name, bytes) in archives {
         for member in objects(bytes)? {
@@ -388,7 +409,7 @@ pub(crate) fn read(archives: &[(String, Vec<u8>)], wanted: &BTreeSet<String>) ->
             let Ok(object) = member else {
                 continue;
             };
-            objects_read.push(Object::of(name, object.member, object.elf)?);
+            objects_read.push(Object::of(name, object.member, object.elf, extensions)?);
         }
     }
     let mut prebuilt = Prebuilt::default();
@@ -405,11 +426,10 @@ pub(crate) fn read(archives: &[(String, Vec<u8>)], wanted: &BTreeSet<String>) ->
             continue;
         };
         let mut read = object.read(&symbol, function);
-        if read
-            .exits
-            .iter()
-            .any(|exit| matches!(exit, Exit::Jump { .. }))
-        {
+        // Rule 3 asks of a return through `t0` who enters the function.
+        if read.exits.iter().any(
+            |exit| matches!(exit, Exit::Return { register, .. } if *register == Reg::T0.number()),
+        ) {
             read.entries = objects_read
                 .iter()
                 .flat_map(|object| object.entries(&symbol))
@@ -432,4 +452,4 @@ pub(crate) fn read(archives: &[(String, Vec<u8>)], wanted: &BTreeSet<String>) ->
 }
 
 #[cfg(test)]
-pub(crate) mod tests;
+pub mod tests;

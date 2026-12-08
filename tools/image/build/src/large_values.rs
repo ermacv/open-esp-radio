@@ -245,9 +245,10 @@ impl Report {
         self.taken.extend(other.taken);
     }
 
-    /// Write the image's taken-address fact (`taken.json`) into `output`.
-    pub(crate) fn publish_taken(&self, output: &Path) -> Result<()> {
-        crate::taken::publish(&self.taken, output)
+    /// Write the image's taken-address fact (`taken.json`) into `output`,
+    /// reading the archives with `rust_target`'s set.
+    pub(crate) fn publish_taken(&self, output: &Path, rust_target: &str) -> Result<()> {
+        crate::taken::publish(&self.taken, output, rust_target)
     }
 
     pub(crate) fn publish(&mut self, output: &Path) -> Result<()> {

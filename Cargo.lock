@@ -2740,6 +2740,7 @@ dependencies = [
  "oer-tools-image-bundle",
  "oer-tools-image-checks",
  "oer-tools-image-esp-idf",
+ "oer-tools-image-stack",
  "oer-tools-os-durable",
  "oer-tools-os-process",
  "oer-tools-repository-toolchain",

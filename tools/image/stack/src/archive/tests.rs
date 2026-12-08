@@ -63,7 +63,7 @@ fn object(functions: &[(&str, &[u32])], calls: &[(&str, usize, &str)]) -> Vec<u8
 }
 
 /// An object of every case the reading meets, for the fact's tests too.
-pub(crate) fn fixture() -> Vec<u8> {
+fn fixture() -> Vec<u8> {
     object(
         &[
             ("outlined", &[MV_A7_A5, JR_T0]),
@@ -85,6 +85,7 @@ fn read_of(wanted: &[&str]) -> Prebuilt {
     read(
         &[("core".to_owned(), fixture())],
         &wanted.iter().map(|name| (*name).to_owned()).collect(),
+        Extensions::RV32IMAC.union(Extensions::F),
     )
     .unwrap()
 }
@@ -104,7 +105,13 @@ fn an_outlined_function_is_entered_linking_t0_and_left_through_it() {
     let caller = function(&prebuilt, "caller");
     assert_eq!(caller.transfers, ["outlined"]);
     assert!(caller.indirect.is_empty(), "{caller:#?}");
-    assert_eq!(caller.exits, [Exit::Return { offset: 8 }]);
+    assert_eq!(
+        caller.exits,
+        [Exit::Return {
+            offset: 8,
+            register: Reg::RA.number(),
+        }]
+    );
     let outlined = function(&prebuilt, "outlined");
     // A call links `t0`; a tail call into it links nothing.
     assert_eq!(
@@ -121,12 +128,12 @@ fn an_outlined_function_is_entered_linking_t0_and_left_through_it() {
         ]
     );
     assert!(!outlined.writes_t0);
-    // `jr t0` is an indirect site and its one exit: the rule decides.
-    assert_eq!(outlined.indirect.len(), 1);
-    assert_eq!(outlined.indirect[0].base, Reg::T0.number());
+    // `jr t0` is a return through the alternate link register, by the
+    // sweep's definition, and no site: rule 3 decides whether it holds.
+    assert!(outlined.indirect.is_empty(), "{outlined:#?}");
     assert_eq!(
         outlined.exits,
-        [Exit::Jump {
+        [Exit::Return {
             offset: 4,
             register: Reg::T0.number(),
         }]
@@ -141,7 +148,13 @@ fn an_indirect_call_a_tail_call_and_a_write_of_t0_are_read() {
     let indirect = function(&prebuilt, "indirect");
     assert_eq!(indirect.indirect.len(), 1);
     assert_eq!(indirect.indirect[0].link, Reg::RA.number());
-    assert_eq!(indirect.exits, [Exit::Return { offset: 4 }]);
+    assert_eq!(
+        indirect.exits,
+        [Exit::Return {
+            offset: 4,
+            register: Reg::RA.number(),
+        }]
+    );
     let tailer = function(&prebuilt, "tailer");
     assert!(tailer.indirect.is_empty(), "{tailer:#?}");
     assert_eq!(
@@ -151,7 +164,7 @@ fn an_indirect_call_a_tail_call_and_a_write_of_t0_are_read() {
             symbol: "caller".into(),
         }]
     );
-    // A function that leaves through no indirect jump has no entries read.
+    // A function that returns through no `t0` has no entries read.
     assert!(function(&prebuilt, "caller").entries.is_empty());
     assert!(function(&prebuilt, "writer").writes_t0);
     assert!(!function(&prebuilt, "indirect").writes_t0);
@@ -162,4 +175,86 @@ fn a_symbol_no_archive_defines_is_listed() {
     let prebuilt = read_of(&["caller", "absent"]);
     assert_eq!(prebuilt.missing, ["absent"]);
     assert!(prebuilt.read.iter().all(|read| read.symbol != "absent"));
+}
+
+#[test]
+fn an_indirect_jump_is_a_site_and_an_exit_and_its_entries_are_not_read() {
+    let prebuilt = read(
+        &[("core".to_owned(), object(&[("jumper_out", &[JR_T1])], &[]))],
+        &["jumper_out".to_owned()].into(),
+        Extensions::RV32IMAC,
+    )
+    .unwrap();
+    let jumper = function(&prebuilt, "jumper_out");
+    assert_eq!(jumper.indirect.len(), 1);
+    assert_eq!(jumper.indirect[0].base, 6);
+    assert_eq!(
+        jumper.exits,
+        [Exit::Jump {
+            offset: 0,
+            register: 6,
+        }]
+    );
+    assert!(jumper.entries.is_empty());
+}
+
+#[test]
+fn an_offset_outside_the_targets_set_is_unread_from_there() {
+    // `mul` is M's: a set without it cannot read the second instruction.
+    const MUL_A0_A0_A1: u32 = 0x02b5_0533;
+    let prebuilt = read(
+        &[(
+            "core".to_owned(),
+            object(&[("multiplies", &[MV_A7_A5, MUL_A0_A0_A1, RET])], &[]),
+        )],
+        &["multiplies".to_owned()].into(),
+        Extensions::NONE,
+    )
+    .unwrap();
+    let read = function(&prebuilt, "multiplies");
+    assert_eq!(read.undecoded, [4]);
+    assert_eq!(read.instructions, 1);
+}
+
+#[test]
+fn a_jalr_is_classed_by_its_registers_and_displacement() {
+    let t1 = Reg::constant::<6>();
+    for (base, dest, displacement, class) in [
+        (Reg::RA, Reg::ZERO, 0, Jalr::Return),
+        (Reg::T0, Reg::ZERO, 0, Jalr::Return),
+        (Reg::T0, Reg::ZERO, 4, Jalr::Jump),
+        (t1, Reg::ZERO, 0, Jalr::Jump),
+        // Through a register that is neither link register: a jump.
+        (Reg::A1, Reg::ZERO, 0, Jalr::Jump),
+        (Reg::A0, Reg::RA, 0, Jalr::Call),
+        (Reg::T0, Reg::T0, 0, Jalr::Call),
+    ] {
+        assert_eq!(jalr(base, dest, displacement), class);
+    }
+}
+
+#[test]
+fn a_jump_through_another_register_is_an_indirect_site_of_the_function() {
+    // `jalr zero, 0(a1)`: no return, though it links nothing at
+    // displacement 0.
+    const JUMP_A1: u32 = 0x0005_8067;
+    let prebuilt = read(
+        &[(
+            "core".to_owned(),
+            object(&[("through_a1", &[JUMP_A1])], &[]),
+        )],
+        &["through_a1".to_owned()].into(),
+        Extensions::RV32IMAC,
+    )
+    .unwrap();
+    let read = function(&prebuilt, "through_a1");
+    assert_eq!(read.indirect.len(), 1);
+    assert_eq!(read.indirect[0].base, Reg::A1.number());
+    assert_eq!(
+        read.exits,
+        [Exit::Jump {
+            offset: 0,
+            register: Reg::A1.number(),
+        }]
+    );
 }
