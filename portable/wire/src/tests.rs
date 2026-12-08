@@ -276,25 +276,6 @@ fn proved_fields_refuse_bad_input_before_infallible_insertion() {
 }
 
 #[test]
-fn owned_prefix_lengths_refuse_overlong_input_and_borrow_exactly() {
-    let bytes = [0, 1, 2, 3, 4];
-    for length in 0..=bytes.len() {
-        let admitted = crate::PrefixLength::new(length).unwrap();
-        assert_eq!(admitted.borrow(&bytes), &bytes[..length]);
-        assert_eq!(admitted.get(), length);
-        let mut destination = [0xa5; 5];
-        admitted
-            .borrow_mut(&mut destination)
-            .copy_from_slice(&bytes[..length]);
-        assert_eq!(&destination[..length], &bytes[..length]);
-        assert_eq!(&destination[length..], &[0xa5; 5][length..]);
-    }
-    assert!(crate::PrefixLength::<5>::new(6).is_none());
-    assert!(crate::PrefixLength::<5>::new(usize::MAX).is_none());
-    assert_eq!(crate::PrefixLength::<0>::ZERO.borrow::<u8>(&[]), &[]);
-}
-
-#[test]
 fn unaligned_big_endian_fields_retain_reserved_end_bits() {
     for value in [0, 1, 0x0123_4567_89ab_cdef, u64::MAX] {
         let original = BigSpan::from_bytes([0xa5; 9]);
@@ -506,47 +487,8 @@ fn a_whole_field_writes_every_octet_and_keeps_the_rest() {
     assert_eq!(written.to_bytes(), [0xd0, 0xbc, 0x0a, 0, 0]);
 }
 
-/// A prefix shifted past a fixed head keeps its length plus the head's, in
-/// the larger array, whatever its length within its bound.
-#[test]
-fn a_prefix_after_a_head_is_its_length_plus_the_head() {
-    for length in 0..=4 {
-        let prefix = crate::PrefixLength::<4>::new(length).unwrap();
-        assert_eq!(prefix.after::<3, 7>().get(), length + 3);
-        assert_eq!(prefix.after::<3, 9>().get(), length + 3);
-    }
-}
-
-/// A prefix's length as a 16-bit count is its length, up to the bound.
-#[test]
-fn a_prefix_length_is_its_16_bit_count() {
-    for length in [0, 1, 255, 256, 4095] {
-        let prefix = crate::PrefixLength::<4095>::new(length).unwrap();
-        assert_eq!(usize::from(prefix.to_u16()), length);
-    }
-    assert_eq!(
-        crate::PrefixLength::<65535>::new(65535).unwrap().to_u16(),
-        u16::MAX
-    );
-}
-
-/// A prefix of any items, not only octets, is its admitted length.
-#[test]
-fn a_prefix_of_items_is_its_admitted_length() {
-    let mut items = [10_u16, 20, 30, 40];
-    let prefix = crate::PrefixLength::<4>::new(2).unwrap();
-    assert_eq!(prefix.borrow(&items), &[10, 20]);
-    prefix.borrow_mut(&mut items)[1] = 21;
-    assert_eq!(items, [10, 21, 30, 40]);
-}
-
 #[test]
 fn a_proven_length_and_value_narrow_without_loss_up_to_their_bounds() {
-    for length in [0, 1, 2, 254, 255] {
-        let admitted = crate::PrefixLength::<255>::new(length).unwrap();
-        assert_eq!(usize::from(admitted.to_u8()), length);
-    }
-    assert_eq!(crate::PrefixLength::<3>::constant::<3>().to_u8(), 3);
     for value in [0, 1, 0x0102_0304, 0xffff_fffe, 0xffff_ffff] {
         let admitted = crate::U64::<32>::new(value).unwrap();
         assert_eq!(u64::from(admitted.to_u32()), value);

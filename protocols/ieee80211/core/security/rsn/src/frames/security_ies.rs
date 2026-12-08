@@ -34,13 +34,13 @@ impl<const N: usize> OwnedRsnIe<N> {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct OwnedAssociationSecurityIes<const N: usize = RSN_ASSOC_SECURITY_IES_CAPACITY> {
     bytes: [u8; N],
-    length: oer_portable_wire::PrefixLength<N>,
+    length: oer_portable_bounded::Length<N>,
 }
 
 impl<const N: usize> OwnedAssociationSecurityIes<N> {
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn invalidate_for_test(&mut self) {
-        self.length = oer_portable_wire::PrefixLength::ZERO;
+        self.length = oer_portable_bounded::Length::ZERO;
     }
 
     /// Copy the exact RSN IE plus optional RSNXE emitted by Association.
@@ -68,7 +68,7 @@ impl<const N: usize> OwnedAssociationSecurityIes<N> {
             .as_bytes()
             .len()
             .checked_add(rsnxe.len())
-            .and_then(oer_portable_wire::PrefixLength::new)
+            .and_then(|length| oer_portable_bounded::Length::new(length).ok())
             .ok_or(RsnFrameError::CapacityExceeded)?;
         let mut bytes = [0; N];
         // `length` proves both elements fit the array.
@@ -79,12 +79,12 @@ impl<const N: usize> OwnedAssociationSecurityIes<N> {
     }
 
     pub fn as_bytes(&self) -> &[u8] {
-        self.length.borrow(&self.bytes)
+        self.length.prefix(&self.bytes)
     }
 
     /// The array and the admitted length of its elements: their bound is
     /// the type's.
-    pub(crate) const fn bounded(&self) -> (&[u8; N], oer_portable_wire::PrefixLength<N>) {
+    pub(crate) const fn bounded(&self) -> (&[u8; N], oer_portable_bounded::Length<N>) {
         (&self.bytes, self.length)
     }
 
@@ -123,7 +123,7 @@ mod tests {
             array[..bytes.len()].copy_from_slice(bytes);
             let owned = OwnedAssociationSecurityIes::<4> {
                 bytes: array,
-                length: oer_portable_wire::PrefixLength::new(bytes.len()).unwrap(),
+                length: oer_portable_bounded::Length::new(bytes.len()).unwrap(),
             };
             assert_eq!(owned.rsn_ie(), Err(RsnFrameError::InvalidRsnIe));
             assert_eq!(owned.rsnxe(), Err(RsnFrameError::InvalidRsnIe));

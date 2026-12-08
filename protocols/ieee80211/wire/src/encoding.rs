@@ -102,7 +102,7 @@ impl Fragment<'_> {
 
 /// `N` as the octet an element's Length carries, proven to fit at build.
 pub(crate) const fn octet<const N: usize>() -> u8 {
-    oer_portable_wire::PrefixLength::<N>::constant::<N>().to_u8()
+    oer_portable_bounded::Length::<N>::constant::<N>().to_u8()
 }
 
 struct FragmentPlan<I>(I);

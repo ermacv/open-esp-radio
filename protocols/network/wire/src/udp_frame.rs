@@ -10,7 +10,7 @@
 //! header); RFC 1071 (the sum).
 
 use crate::ip::IpProtocol;
-use oer_portable_wire::PrefixLength;
+use oer_portable_bounded::Length;
 
 use crate::checksum::{Checksum, ChecksumField, ipv4_pseudo_header, udp_field};
 use crate::ethernet::{self, EthernetHeader};
@@ -96,7 +96,7 @@ impl UdpFrameTemplate {
             u16::try_from(UDP_HEADER_LEN.saturating_add(length)).map_err(|_| TooLong)?;
         let total_length = udp_length
             .checked_add(
-                const { PrefixLength::<IPV4_HEADER_LEN>::constant::<IPV4_HEADER_LEN>().to_u16() },
+                const { Length::<IPV4_HEADER_LEN>::constant::<IPV4_HEADER_LEN>().to_u16() },
             )
             .ok_or(TooLong)?;
         *head = self.octets;

@@ -116,7 +116,7 @@ pub enum ScanRecordError {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ScanRecord {
     ssid: [u8; 32],
-    ssid_len: oer_portable_wire::PrefixLength<32>,
+    ssid_len: oer_portable_bounded::Length<32>,
     /// Individual infrastructure BSS address, validated while parsing.
     pub bssid: Bssid,
     /// The DS Parameter Set's Current Channel; `None` when the frame carries
@@ -134,21 +134,21 @@ pub struct ScanRecord {
     /// The Beacon Interval field (IEEE Std 802.11-2020 9.4.1.3).
     pub beacon_interval: crate::tsf::TimeUnits,
     supported_rates: [u8; 8],
-    supported_rates_len: oer_portable_wire::PrefixLength<8>,
+    supported_rates_len: oer_portable_bounded::Length<8>,
     extended_supported_rates: [u8; EXTENDED_RATES_CAPACITY],
-    extended_supported_rates_len: oer_portable_wire::PrefixLength<EXTENDED_RATES_CAPACITY>,
+    extended_supported_rates_len: oer_portable_bounded::Length<EXTENDED_RATES_CAPACITY>,
     ht_capability_ie: Option<[u8; HT_CAPABILITY_IE_LEN]>,
     ht_operation_ie: Option<[u8; HT_OPERATION_IE_LEN]>,
     he_capability_ie: [u8; HE_CAPABILITY_IE_CAPACITY],
-    he_capability_ie_len: oer_portable_wire::PrefixLength<HE_CAPABILITY_IE_CAPACITY>,
+    he_capability_ie_len: oer_portable_bounded::Length<HE_CAPABILITY_IE_CAPACITY>,
     he_operation_ie: [u8; HE_OPERATION_IE_CAPACITY],
-    he_operation_ie_len: oer_portable_wire::PrefixLength<HE_OPERATION_IE_CAPACITY>,
+    he_operation_ie_len: oer_portable_bounded::Length<HE_OPERATION_IE_CAPACITY>,
     wmm_ie: [u8; WMM_IE_CAPACITY],
-    wmm_ie_len: oer_portable_wire::PrefixLength<WMM_IE_CAPACITY>,
+    wmm_ie_len: oer_portable_bounded::Length<WMM_IE_CAPACITY>,
     rsn_ie: [u8; RSN_IE_CAPACITY],
-    rsn_ie_len: oer_portable_wire::PrefixLength<RSN_IE_CAPACITY>,
+    rsn_ie_len: oer_portable_bounded::Length<RSN_IE_CAPACITY>,
     rsnxe: [u8; RSNXE_CAPACITY],
-    rsnxe_len: oer_portable_wire::PrefixLength<RSNXE_CAPACITY>,
+    rsnxe_len: oer_portable_bounded::Length<RSNXE_CAPACITY>,
 }
 
 impl ScanRecord {
@@ -167,7 +167,7 @@ impl ScanRecord {
     pub const fn new(bssid: Bssid) -> Self {
         Self {
             ssid: [0; 32],
-            ssid_len: oer_portable_wire::PrefixLength::ZERO,
+            ssid_len: oer_portable_bounded::Length::ZERO,
             bssid,
             ds_channel: None,
 
@@ -178,21 +178,21 @@ impl ScanRecord {
             timestamp: crate::tsf::TsfInstant::EPOCH,
             beacon_interval: crate::tsf::TimeUnits::ZERO,
             supported_rates: [0; 8],
-            supported_rates_len: oer_portable_wire::PrefixLength::ZERO,
+            supported_rates_len: oer_portable_bounded::Length::ZERO,
             extended_supported_rates: [0; EXTENDED_RATES_CAPACITY],
-            extended_supported_rates_len: oer_portable_wire::PrefixLength::ZERO,
+            extended_supported_rates_len: oer_portable_bounded::Length::ZERO,
             ht_capability_ie: None,
             ht_operation_ie: None,
             he_capability_ie: [0; HE_CAPABILITY_IE_CAPACITY],
-            he_capability_ie_len: oer_portable_wire::PrefixLength::ZERO,
+            he_capability_ie_len: oer_portable_bounded::Length::ZERO,
             he_operation_ie: [0; HE_OPERATION_IE_CAPACITY],
-            he_operation_ie_len: oer_portable_wire::PrefixLength::ZERO,
+            he_operation_ie_len: oer_portable_bounded::Length::ZERO,
             wmm_ie: [0; WMM_IE_CAPACITY],
-            wmm_ie_len: oer_portable_wire::PrefixLength::ZERO,
+            wmm_ie_len: oer_portable_bounded::Length::ZERO,
             rsn_ie: [0; RSN_IE_CAPACITY],
-            rsn_ie_len: oer_portable_wire::PrefixLength::ZERO,
+            rsn_ie_len: oer_portable_bounded::Length::ZERO,
             rsnxe: [0; RSNXE_CAPACITY],
-            rsnxe_len: oer_portable_wire::PrefixLength::ZERO,
+            rsnxe_len: oer_portable_bounded::Length::ZERO,
         }
     }
 
@@ -483,7 +483,8 @@ fn decode_management(frame: &[u8]) -> Option<(ScanRecord, &[u8])> {
                     .zip(value)
                     .map(|(stored, rate)| *stored = *rate)
                     .count();
-                record.extended_supported_rates_len = oer_portable_wire::PrefixLength::new(copied)?;
+                record.extended_supported_rates_len =
+                    oer_portable_bounded::Length::new(copied).ok()?;
                 if copied != value.len() {
                     record.information_elements = ElementList::Truncated;
                 }
@@ -534,24 +535,24 @@ fn decode_management(frame: &[u8]) -> Option<(ScanRecord, &[u8])> {
 }
 
 /// The first `length` bytes of a record buffer: the bytes it holds.
-fn front<const N: usize>(buffer: &[u8; N], length: oer_portable_wire::PrefixLength<N>) -> &[u8] {
-    length.borrow(buffer)
+fn front<const N: usize>(buffer: &[u8; N], length: oer_portable_bounded::Length<N>) -> &[u8] {
+    length.prefix(buffer)
 }
 
 /// Replace the bytes a record buffer holds by `value` and zero the rest, or
 /// refuse a value longer than the buffer and change nothing.
 fn replace<const N: usize>(
     buffer: &mut [u8; N],
-    length: &mut oer_portable_wire::PrefixLength<N>,
+    length: &mut oer_portable_bounded::Length<N>,
     value: &[u8],
 ) -> Result<(), ScanRecordError> {
     let too_long = ScanRecordError::TooLong {
         length: value.len(),
         capacity: N,
     };
-    let value_length = oer_portable_wire::PrefixLength::new(value.len()).ok_or(too_long)?;
+    let value_length = oer_portable_bounded::Length::new(value.len()).map_err(|_| too_long)?;
     buffer.fill(0);
-    oer_portable_wire::Writer::new(value_length.borrow_mut(buffer))
+    oer_portable_wire::Writer::new(value_length.prefix_mut(buffer))
         .write(value)
         .map_err(|_| too_long)?;
     *length = value_length;
@@ -563,9 +564,9 @@ fn replace<const N: usize>(
 pub(crate) fn store_value<const N: usize>(
     buffer: &mut [u8; N],
     value: &[u8],
-) -> Option<oer_portable_wire::PrefixLength<N>> {
-    let length = oer_portable_wire::PrefixLength::new(value.len())?;
-    oer_portable_wire::Writer::new(length.borrow_mut(buffer))
+) -> Option<oer_portable_bounded::Length<N>> {
+    let length = oer_portable_bounded::Length::new(value.len()).ok()?;
+    oer_portable_wire::Writer::new(length.prefix_mut(buffer))
         .write(value)
         .ok()?;
     Some(length)
@@ -577,9 +578,9 @@ fn store_element<const N: usize>(
     buffer: &mut [u8; N],
     header: [u8; 2],
     value: &[u8],
-) -> Option<oer_portable_wire::PrefixLength<N>> {
-    let length = oer_portable_wire::PrefixLength::new(value.len().checked_add(2)?)?;
-    let (stored_header, stored_value) = length.borrow_mut(buffer).split_first_chunk_mut::<2>()?;
+) -> Option<oer_portable_bounded::Length<N>> {
+    let length = oer_portable_bounded::Length::new(value.len().checked_add(2)?).ok()?;
+    let (stored_header, stored_value) = length.prefix_mut(buffer).split_first_chunk_mut::<2>()?;
     *stored_header = header;
     oer_portable_wire::Writer::new(stored_value)
         .write(value)

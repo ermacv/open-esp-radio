@@ -11,7 +11,7 @@ fields.
 Parenthesized integer fields (for example `(u16)`) return a `U16<WIDTH>` proof
 and take that same proof in an infallible setter; raw integer fields admit input with
 `Result`. `constant::<VALUE>()` checks a fixed value at compile time. Numeric
-proofs and `PrefixLength<N>` retain admission instead of asserting it during
+proofs and `oer_portable_bounded::Length<N>` retain admission instead of asserting it during
 encoding or owned-buffer access. Prefix borrowing trims the unused array tail
 through a slice iterator without a panicking split.
 

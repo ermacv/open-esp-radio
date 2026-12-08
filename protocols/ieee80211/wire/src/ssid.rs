@@ -12,7 +12,7 @@ use crate::management::MAX_SSID_LEN;
 #[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
 pub struct Ssid {
     bytes: [u8; MAX_SSID_LEN],
-    length: oer_portable_wire::PrefixLength<MAX_SSID_LEN>,
+    length: oer_portable_bounded::Length<MAX_SSID_LEN>,
 }
 
 impl Ssid {
@@ -21,7 +21,7 @@ impl Ssid {
             return Err(SsidError::Empty);
         }
         let length =
-            oer_portable_wire::PrefixLength::new(bytes.len()).ok_or(SsidError::TooLong {
+            oer_portable_bounded::Length::new(bytes.len()).map_err(|_| SsidError::TooLong {
                 length: bytes.len(),
                 maximum: MAX_SSID_LEN,
             })?;
@@ -36,11 +36,11 @@ impl Ssid {
     }
 
     pub fn as_bytes(&self) -> &[u8] {
-        self.length.borrow(&self.bytes)
+        self.length.prefix(&self.bytes)
     }
 
     /// Its length, proven at most [`MAX_SSID_LEN`].
-    pub(crate) const fn length(&self) -> oer_portable_wire::PrefixLength<MAX_SSID_LEN> {
+    pub(crate) const fn length(&self) -> oer_portable_bounded::Length<MAX_SSID_LEN> {
         self.length
     }
 

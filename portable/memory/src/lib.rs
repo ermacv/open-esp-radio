@@ -63,11 +63,11 @@ mod dma_address;
 mod dma_bytes;
 mod exchange;
 mod execution_context;
-mod frame_len;
 mod init_in_place;
 mod occupied;
 mod once_value;
 mod pinned_tx;
+mod pool_error;
 mod request_slot;
 pub mod retained;
 pub mod signal;
@@ -85,7 +85,6 @@ pub use exchange::{Answered, Answering, Asking, Exchange, Reply};
 #[cfg(any(test, feature = "test-support"))]
 pub use execution_context::HostContext;
 pub use execution_context::{Entered, ExecutionContext, Never};
-pub use frame_len::{FrameLen, FrameLenError, PoolError};
 #[doc(hidden)]
 pub use init_in_place::__InitField;
 pub use occupied::Occupied;
@@ -97,6 +96,7 @@ pub use pinned_tx::{
     PinnedDmaTxPool, PinnedDmaTxPoolHandle, PinnedDmaTxRadioLease, ReturningStableDmaBacking,
     TaggedStableDmaBacking,
 };
+pub use pool_error::PoolError;
 pub use volatile_cell::VolatileCell;
 pub use waking_spsc::{
     QueueNotify, WakingSpscQueue, WakingSpscReceiver, WakingSpscSendPermit, WakingSpscSender,

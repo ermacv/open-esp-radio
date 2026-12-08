@@ -13,7 +13,7 @@ use crate::security::rsn::{
 /// negotiate.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct SelectedRsn {
-    length: oer_portable_wire::PrefixLength<SELECTED_SECURITY_IES_CAPACITY>,
+    length: oer_portable_bounded::Length<SELECTED_SECURITY_IES_CAPACITY>,
     bytes: [u8; SELECTED_SECURITY_IES_CAPACITY],
     security: AssociationSecurity,
 }
@@ -21,14 +21,14 @@ pub struct SelectedRsn {
 impl SelectedRsn {
     /// An Open association: no security element.
     pub const OPEN: Self = Self {
-        length: oer_portable_wire::PrefixLength::ZERO,
+        length: oer_portable_bounded::Length::ZERO,
         bytes: [0; SELECTED_SECURITY_IES_CAPACITY],
         security: AssociationSecurity::Open,
     };
 
     /// The security elements of the association request.
     pub fn as_bytes(&self) -> &[u8] {
-        self.length.borrow(&self.bytes)
+        self.length.prefix(&self.bytes)
     }
 
     /// The security the association negotiates.
@@ -81,7 +81,7 @@ impl SelectedRsn {
             .write(rsnxe)
             .ok()?;
         resumed.length =
-            oer_portable_wire::PrefixLength::new(rsnxe_start.checked_add(rsnxe.len())?)?;
+            oer_portable_bounded::Length::new(rsnxe_start.checked_add(rsnxe.len())?).ok()?;
         Some(resumed)
     }
 }
@@ -114,13 +114,13 @@ impl SelectedRsn {
                 capabilities,
             ),
         );
-        selected.length = oer_portable_wire::PrefixLength::constant::<SELECTED_RSN_IE_LEN>();
+        selected.length = oer_portable_bounded::Length::constant::<SELECTED_RSN_IE_LEN>();
         if let Some(extended) = extended {
             crate::encoding::write_array::<SELECTED_RSN_IE_LEN, _, _>(
                 &mut selected.bytes,
                 &rsnx_element(extended),
             );
-            selected.length = oer_portable_wire::PrefixLength::constant::<
+            selected.length = oer_portable_bounded::Length::constant::<
                 { SELECTED_RSN_IE_LEN + RSNXE_ONE_OCTET_LEN },
             >();
         }

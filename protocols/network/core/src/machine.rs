@@ -8,9 +8,10 @@ use oer_protocols_ieee802_wire::{EtherType, Eui48};
 use oer_protocols_network_wire::address::Ipv4Address;
 use oer_protocols_network_wire::ip::IpProtocol;
 
+use oer_portable_bounded::Length;
 use oer_portable_events::{EventSink, report};
 use oer_portable_time::Instant;
-use oer_portable_wire::{PrefixLength, Writer};
+use oer_portable_wire::Writer;
 use oer_protocols_network_port::{
     Class, CopyReason, EthernetFrameView, FrameMeta, Holding, LinkSnapshot, LinkState, Ready,
 };
@@ -436,8 +437,7 @@ impl<'a> UdpHeaders<'a> {
 fn fits(length: usize) -> Option<u16> {
     let length = u16::try_from(length).ok()?;
     const HEADERS_LEN: usize = IPV4_HEADER_LEN + UDP_HEADER_LEN;
-    length
-        .checked_add(const { PrefixLength::<HEADERS_LEN>::constant::<HEADERS_LEN>().to_u16() })?;
+    length.checked_add(const { Length::<HEADERS_LEN>::constant::<HEADERS_LEN>().to_u16() })?;
     Some(length)
 }
 

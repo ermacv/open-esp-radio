@@ -3,7 +3,7 @@
 use postcard_schema::Schema;
 use serde::{Deserialize, Serialize};
 
-use oer_portable_wire::PrefixLength;
+use oer_portable_bounded::Length;
 
 use crate::Key;
 
@@ -38,7 +38,7 @@ pub struct ImageKeyPage {
 pub struct ImageKeySet<'a> {
     keys: &'a [Key],
     /// How many they are, proven to fit the wire's count.
-    count: PrefixLength<MAX_KEYS>,
+    count: Length<MAX_KEYS>,
 }
 
 /// The most keys the wire's count represents.
@@ -56,7 +56,7 @@ pub enum ImageKeySetError {
 impl<'a> ImageKeySet<'a> {
     /// Validates the strictly ascending keys and their representable wire count.
     pub const fn new(keys: &'a [Key]) -> Result<Self, ImageKeySetError> {
-        let Some(count) = PrefixLength::new(keys.len()) else {
+        let Ok(count) = Length::new(keys.len()) else {
             return Err(ImageKeySetError::Length { length: keys.len() });
         };
         let mut remaining = keys;

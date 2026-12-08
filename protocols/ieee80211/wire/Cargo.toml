@@ -13,6 +13,7 @@ default = []
 test-support = []
 
 [dependencies]
+oer-portable-bounded = { path = "../../../portable/bounded" }
 oer-portable-wire = { path = "../../../portable/wire" }
 oer-protocols-ieee802-wire = { path = "../../ieee802/wire" }
 oer-portable-time = { path = "../../../portable/time" }

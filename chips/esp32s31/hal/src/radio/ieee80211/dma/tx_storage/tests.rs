@@ -33,7 +33,7 @@ fn pool() -> &'static Pool {
 fn lease(pool: &'static Pool, index: u8) -> Lease {
     pool.claim_network(index)
         .unwrap()
-        .publish(oer_portable_memory::FrameLen::constant::<0>(), |_| {});
+        .publish(oer_portable_bounded::Length::constant::<0>(), |_| {});
     pool.claim_radio(index).unwrap()
 }
 

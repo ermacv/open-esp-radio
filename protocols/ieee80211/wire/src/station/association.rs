@@ -11,7 +11,7 @@ use crate::address::OwnAddress;
 use crate::element::{ElementId, ElementIdExtension};
 use crate::management::AidField;
 use crate::status::StatusCode;
-use oer_portable_wire::PrefixLength;
+use oer_portable_bounded::Length;
 use oer_protocols_ieee802_wire::Eui48;
 
 /// Relative HE UL-MU transmit-power capability for MAC rates 16 through 25.
@@ -185,9 +185,8 @@ impl AssociationRequest<'_> {
         capabilities: &AssociationCapabilities,
     ) -> Result<usize, AssociationRequestError> {
         let ssid = self.access_point.ssid_bytes();
-        let ssid_len = PrefixLength::<MAX_SSID_LEN>::new(ssid.len()).ok_or(
-            AssociationRequestError::Frame(StationFrameError::SsidTooLong),
-        )?;
+        let ssid_len = Length::<MAX_SSID_LEN>::new(ssid.len())
+            .map_err(|_| AssociationRequestError::Frame(StationFrameError::SsidTooLong))?;
 
         let rates_len = self
             .access_point
@@ -266,11 +265,10 @@ impl AssociationRequest<'_> {
         })?;
         let extended_rates = reader.remaining();
         let too_many = AssociationRequestError::Frame(StationFrameError::TooManySupportedRates);
-        let first_rates_len =
-            PrefixLength::<SUPPORTED_RATES_ELEMENT_CAPACITY>::new(first_rates.len())
-                .ok_or(too_many)?;
+        let first_rates_len = Length::<SUPPORTED_RATES_ELEMENT_CAPACITY>::new(first_rates.len())
+            .map_err(|_| too_many)?;
         let extended_rates_len =
-            PrefixLength::<MAX_SUPPORTED_RATES_LEN>::new(extended_rates.len()).ok_or(too_many)?;
+            Length::<MAX_SUPPORTED_RATES_LEN>::new(extended_rates.len()).map_err(|_| too_many)?;
         let extended_header = [
             ElementId::EXTENDED_SUPPORTED_RATES.value(),
             extended_rates_len.to_u8(),
@@ -362,9 +360,9 @@ impl AssociationResponse {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ResponseHeElements {
     capability: [u8; crate::scan::HE_CAPABILITY_IE_CAPACITY],
-    capability_len: oer_portable_wire::PrefixLength<{ crate::scan::HE_CAPABILITY_IE_CAPACITY }>,
+    capability_len: oer_portable_bounded::Length<{ crate::scan::HE_CAPABILITY_IE_CAPACITY }>,
     operation: [u8; crate::scan::HE_OPERATION_IE_CAPACITY],
-    operation_len: oer_portable_wire::PrefixLength<{ crate::scan::HE_OPERATION_IE_CAPACITY }>,
+    operation_len: oer_portable_bounded::Length<{ crate::scan::HE_OPERATION_IE_CAPACITY }>,
     unusable: bool,
 }
 
@@ -372,9 +370,9 @@ impl ResponseHeElements {
     /// A response without HE elements.
     pub const NONE: Self = Self {
         capability: [0; crate::scan::HE_CAPABILITY_IE_CAPACITY],
-        capability_len: oer_portable_wire::PrefixLength::ZERO,
+        capability_len: oer_portable_bounded::Length::ZERO,
         operation: [0; crate::scan::HE_OPERATION_IE_CAPACITY],
-        operation_len: oer_portable_wire::PrefixLength::ZERO,
+        operation_len: oer_portable_bounded::Length::ZERO,
         unusable: false,
     };
 
@@ -389,12 +387,12 @@ impl ResponseHeElements {
 
     /// The complete HE Capabilities element; empty without one.
     pub fn capability(&self) -> &[u8] {
-        self.capability_len.borrow(&self.capability)
+        self.capability_len.prefix(&self.capability)
     }
 
     /// The complete HE Operation element; empty without one.
     pub fn operation(&self) -> &[u8] {
-        self.operation_len.borrow(&self.operation)
+        self.operation_len.prefix(&self.operation)
     }
 
     /// Whether either element was too long to keep or repeated.

@@ -21,7 +21,7 @@
 
 mod code;
 mod value;
-pub use value::{PrefixLength, U8, U16, U32, U64};
+pub use value::{U8, U16, U32, U64};
 
 mod cursor;
 pub use cursor::{Reader, Writer};
@@ -573,13 +573,6 @@ pub struct InvalidDeclarations;
 /// ```
 /// ```compile_fail
 /// let _ = oer_portable_wire::U16::<12>::ZERO.widen::<8>();
-/// ```
-/// ```compile_fail
-/// let _ = oer_portable_wire::PrefixLength::<4>::constant::<5>();
-/// ```
-/// ```compile_fail
-/// let length = oer_portable_wire::PrefixLength::<4>::constant::<3>();
-/// let _ = length.borrow(&[0; 5]);
 /// ```
 /// ```compile_fail
 /// let _ = oer_portable_wire::Reader::new(&[0]).bits::<0>(0);

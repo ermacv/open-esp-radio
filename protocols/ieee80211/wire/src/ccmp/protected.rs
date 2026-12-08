@@ -39,12 +39,12 @@ pub enum ProtectedMpduError {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct CcmpAad {
     bytes: [u8; 30],
-    length: oer_portable_wire::PrefixLength<30>,
+    length: oer_portable_bounded::Length<30>,
 }
 
 impl CcmpAad {
     pub fn as_bytes(&self) -> &[u8] {
-        self.length.borrow(&self.bytes)
+        self.length.prefix(&self.bytes)
     }
 }
 
@@ -169,7 +169,7 @@ impl<'a> ProtectedMpdu<'a> {
         ] {
             writer.write(part).ok()?;
         }
-        let length = oer_portable_wire::PrefixLength::new(writer.written())?;
+        let length = oer_portable_bounded::Length::new(writer.written()).ok()?;
         Some(CcmpAad { bytes, length })
     }
 

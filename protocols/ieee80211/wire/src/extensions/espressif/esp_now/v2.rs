@@ -46,12 +46,12 @@ const MIN_ACTION_LEN: usize = ESP_NOW_V2_ACTION_PREFIX_LEN + VENDOR_ELEMENT_ENCO
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct EspNowV2Payload<'payload> {
     bytes: &'payload [u8],
-    length: oer_portable_wire::PrefixLength<ESP_NOW_V2_MAX_PAYLOAD_LEN>,
+    length: oer_portable_bounded::Length<ESP_NOW_V2_MAX_PAYLOAD_LEN>,
 }
 
 impl<'payload> EspNowV2Payload<'payload> {
     pub const fn new(bytes: &'payload [u8]) -> Result<Self, EspNowV2WireError> {
-        match oer_portable_wire::PrefixLength::new(bytes.len()) {
+        match oer_portable_bounded::Length::new(bytes.len()) {
             Some(length) => Ok(Self { bytes, length }),
             None => Err(EspNowV2WireError::PayloadTooLong {
                 length: bytes.len(),
@@ -188,7 +188,7 @@ const _: () = {
 pub struct EspNowV2Action<'payload> {
     random_value: EspNowRandomValue,
     content: EspNowV2ActionContent<'payload>,
-    payload_length: oer_portable_wire::PrefixLength<ESP_NOW_V2_MAX_PAYLOAD_LEN>,
+    payload_length: oer_portable_bounded::Length<ESP_NOW_V2_MAX_PAYLOAD_LEN>,
     element_count: usize,
     encoded_length: u16,
     frame_length: u16,
@@ -246,7 +246,7 @@ impl<'payload> EspNowV2Action<'payload> {
     /// The payload's length, admitted within the 1470-octet maximum.
     pub const fn payload_length(
         self,
-    ) -> oer_portable_wire::PrefixLength<ESP_NOW_V2_MAX_PAYLOAD_LEN> {
+    ) -> oer_portable_bounded::Length<ESP_NOW_V2_MAX_PAYLOAD_LEN> {
         self.payload_length
     }
 
@@ -381,7 +381,7 @@ impl<'payload> EspNowV2Action<'payload> {
 
         let mut rest = elements;
         let mut element_count = 0_usize;
-        let mut payload_length = oer_portable_wire::PrefixLength::ZERO;
+        let mut payload_length = oer_portable_bounded::Length::ZERO;
         while !rest.is_empty() {
             if element_count == ESP_NOW_V2_MAX_ELEMENT_COUNT {
                 return Err(EspNowV2WireError::TooManyElements {
@@ -469,7 +469,7 @@ impl<'payload> EspNowV2Action<'payload> {
                 .get()
                 .checked_add(payload.len())
                 .ok_or(EspNowV2WireError::PayloadTooLong { length: usize::MAX })?;
-            payload_length = oer_portable_wire::PrefixLength::new(total)
+            payload_length = oer_portable_bounded::Length::new(total)
                 .ok_or(EspNowV2WireError::PayloadTooLong { length: total })?;
             element_count = element_count
                 .checked_add(1)

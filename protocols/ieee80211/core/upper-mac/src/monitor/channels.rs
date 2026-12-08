@@ -20,7 +20,7 @@ pub const MONITOR_CHANNEL_SEQUENCE_CAPACITY: usize = 14;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct MonitorChannelSequence {
     channels: [Ghz2_4Channel; MONITOR_CHANNEL_SEQUENCE_CAPACITY],
-    length: oer_portable_wire::PrefixLength<MONITOR_CHANNEL_SEQUENCE_CAPACITY>,
+    length: oer_portable_bounded::Length<MONITOR_CHANNEL_SEQUENCE_CAPACITY>,
     dwell_millis: NonZeroU16,
 }
 
@@ -32,7 +32,7 @@ impl MonitorChannelSequence {
         let Some(&first) = channels.first() else {
             return Err(MonitorChannelSequenceError::Empty);
         };
-        let Some(length) = oer_portable_wire::PrefixLength::new(channels.len()) else {
+        let Some(length) = oer_portable_bounded::Length::new(channels.len()) else {
             return Err(MonitorChannelSequenceError::TooMany {
                 requested: channels.len(),
                 capacity: MONITOR_CHANNEL_SEQUENCE_CAPACITY,

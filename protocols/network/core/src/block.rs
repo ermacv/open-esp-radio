@@ -6,7 +6,8 @@ use crate::serial::Serials;
 use core::marker::PhantomData;
 use core::mem::replace;
 
-use oer_portable_wire::{PrefixLength, Writer};
+use oer_portable_bounded::Length;
+use oer_portable_wire::Writer;
 
 /// Who a value belongs to: a brand no other network shares. Invariant, so no
 /// subtyping between two brands carries a value from one to the other.
@@ -73,7 +74,7 @@ pub struct BlockPlace<'m, const SIZE: usize> {
     link: Link<'m, SIZE>,
     /// How many octets the block holds, and the group it counts toward: set
     /// when it is taken, and read by the block that was.
-    length: PrefixLength<SIZE>,
+    length: Length<SIZE>,
     group: GroupIndex,
     bytes: [u8; SIZE],
 }
@@ -84,7 +85,7 @@ impl<const SIZE: usize> BlockPlace<'_, SIZE> {
     pub const fn new() -> Self {
         Self {
             link: Link::Off,
-            length: PrefixLength::ZERO,
+            length: Length::ZERO,
             group: GroupIndex::SHARED,
             bytes: [0; SIZE],
         }
@@ -158,13 +159,13 @@ impl<B, const SIZE: usize> Block<'_, B, SIZE> {
     /// # Errors
     /// `length` passes the block; what it held stays.
     pub fn set_length(&mut self, length: usize) -> Result<(), BlockTooShort> {
-        self.place.length = PrefixLength::new(length).ok_or(BlockTooShort)?;
+        self.place.length = Length::new(length).map_err(|_| BlockTooShort)?;
         Ok(())
     }
 
     /// The octets the block holds.
     pub fn octets(&self) -> &[u8] {
-        self.place.length.borrow(&self.place.bytes)
+        self.place.length.prefix(&self.place.bytes)
     }
 
     /// Fill the block from `octets`.
@@ -172,7 +173,7 @@ impl<B, const SIZE: usize> Block<'_, B, SIZE> {
     /// # Errors
     /// `octets` do not fit; the block stays as it was.
     pub fn fill(&mut self, octets: &[u8]) -> Result<(), BlockTooShort> {
-        let length = PrefixLength::new(octets.len()).ok_or(BlockTooShort)?;
+        let length = Length::new(octets.len()).map_err(|_| BlockTooShort)?;
         Writer::new(self.place.bytes.as_mut_slice())
             .write(octets)
             .map_err(|_| BlockTooShort)?;
@@ -317,7 +318,7 @@ impl<'m, B, const SIZE: usize, const BLOCKS: usize> Pool<'m, B, SIZE, BLOCKS> {
             return None;
         }
         let place = self.free.pop()?;
-        place.length = PrefixLength::ZERO;
+        place.length = Length::ZERO;
         place.group = group.index;
         if let Some(account) = self.groups.get_mut(group.index.slot()) {
             account.held = account.held.saturating_add(1);

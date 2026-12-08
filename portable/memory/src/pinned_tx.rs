@@ -14,7 +14,8 @@ use core::{
     sync::atomic::{AtomicU8, AtomicUsize, Ordering},
 };
 
-use crate::{FrameLen, PoolError, StableDmaBacking, StableDmaRegion};
+use crate::{PoolError, StableDmaBacking, StableDmaRegion};
+use oer_portable_bounded::Length;
 
 const SLOT_FREE: u8 = 0;
 const SLOT_NETWORK: u8 = 1;
@@ -77,7 +78,7 @@ impl<const FRAME_CAPACITY: usize, const HEADROOM: usize, const TRAILER: usize>
 
     // Only the affine network lease can publish or release NETWORK; only the
     // affine radio lease can release RADIO. Neither state can be stolen.
-    fn publish_ready(&self, length: FrameLen<FRAME_CAPACITY>) {
+    fn publish_ready(&self, length: Length<FRAME_CAPACITY>) {
         // ORDERING: Relaxed: the `Release` store of READY below publishes the
         // length and the bytes.
         self.length.store(length.get(), Ordering::Relaxed);
@@ -351,7 +352,7 @@ impl<const FRAME_CAPACITY: usize, const HEADROOM: usize, const TRAILER: usize>
 
     /// Publish the first `length` bytes written through
     /// [`Self::bytes_mut`], consuming the network lease.
-    pub fn publish_written(mut self, length: FrameLen<FRAME_CAPACITY>) -> u8 {
+    pub fn publish_written(mut self, length: Length<FRAME_CAPACITY>) -> u8 {
         self.slot.publish_ready(length);
         self.live = false;
         self.index
@@ -363,7 +364,7 @@ impl<const FRAME_CAPACITY: usize, const HEADROOM: usize, const TRAILER: usize>
     /// unpublished network lease returns its slot.
     pub fn publish<R>(
         mut self,
-        length: FrameLen<FRAME_CAPACITY>,
+        length: Length<FRAME_CAPACITY>,
         write: impl FnOnce(&mut [u8]) -> R,
     ) -> (u8, R) {
         // The checked length is at most FRAME_CAPACITY.
@@ -380,7 +381,7 @@ impl<const FRAME_CAPACITY: usize, const HEADROOM: usize, const TRAILER: usize>
     /// A callback's ordinary `Err` returns the live lease.
     pub fn try_publish<R, E>(
         mut self,
-        length: FrameLen<FRAME_CAPACITY>,
+        length: Length<FRAME_CAPACITY>,
         write: impl FnOnce(&mut [u8]) -> Result<R, E>,
     ) -> Result<(u8, R), (Self, E)> {
         // The checked length is at most FRAME_CAPACITY.

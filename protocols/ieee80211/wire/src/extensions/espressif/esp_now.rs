@@ -317,12 +317,12 @@ impl core::error::Error for EspNowCcmpPacketNumberError {}
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct EspNowV1Payload<'payload> {
     bytes: &'payload [u8],
-    length: oer_portable_wire::PrefixLength<ESP_NOW_V1_MAX_PAYLOAD_LEN>,
+    length: oer_portable_bounded::Length<ESP_NOW_V1_MAX_PAYLOAD_LEN>,
 }
 
 impl<'payload> EspNowV1Payload<'payload> {
     pub const fn new(bytes: &'payload [u8]) -> Result<Self, EspNowV1WireError> {
-        match oer_portable_wire::PrefixLength::new(bytes.len()) {
+        match oer_portable_bounded::Length::new(bytes.len()) {
             Some(length) => Ok(Self { bytes, length }),
             None => Err(EspNowV1WireError::PayloadTooLong {
                 length: bytes.len(),
@@ -339,7 +339,7 @@ impl<'payload> EspNowV1Payload<'payload> {
     }
 
     /// The payload's length, admitted within the 250-octet maximum.
-    pub const fn length(self) -> oer_portable_wire::PrefixLength<ESP_NOW_V1_MAX_PAYLOAD_LEN> {
+    pub const fn length(self) -> oer_portable_bounded::Length<ESP_NOW_V1_MAX_PAYLOAD_LEN> {
         self.length
     }
 
