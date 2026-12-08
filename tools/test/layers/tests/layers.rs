@@ -10222,6 +10222,12 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         BY_UNOWNED_ROWS,
     ),
     (
+        "portable/hand-over/src/latch.rs",
+        "clippy::disallowed_methods",
+        1,
+        "the latch is the one home of a set's word outside its crate",
+    ),
+    (
         "portable/hand-over/src/queue.rs",
         "unsafe_code",
         6,

@@ -225,7 +225,9 @@ impl<
         self.line.pend(hart);
         let (ended, end) = self.line.ended().await;
         let resting = self.line.retire(ended, hart);
-        let _indication: Indication = self.ends.indication.take();
+        // The stop empties the latch: an anomaly raised before it is
+        // answered by this stop.
+        self.ends.indication.take();
         let KeeperEnd {
             ring,
             edge,

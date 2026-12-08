@@ -27,6 +27,8 @@
 //! # }
 //! ```
 
+use oer_portable_bounded::Set;
+
 pub mod generated;
 
 #[cfg(test)]
