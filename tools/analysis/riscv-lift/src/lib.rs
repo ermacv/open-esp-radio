@@ -39,7 +39,8 @@
     reason = "host tool: the ban covers the code an image reaches"
 )]
 use oer_tools_analysis_elf::rv32::{self, Role};
-use oer_tools_analysis_riscv_decode::{Extensions, Flow, Instruction, Link, Target, Trap};
+use oer_tools_analysis_riscv_decode::DECODED;
+use oer_tools_analysis_riscv_decode::{Flow, Instruction, Link, Target, Trap};
 use oer_tools_analysis_riscv_model::*;
 pub struct RiscvDecoder;
 impl FunctionDecoder for RiscvDecoder {
@@ -331,7 +332,7 @@ fn flow(flow: Flow) -> InstructionFlow {
 /// Every form the decoder knows: `rv32imafc` with the bit-manipulation and
 /// code-size extensions, without Zcmt.
 pub fn decode_instruction(bytes: &[u8]) -> Option<(Instruction, usize)> {
-    oer_tools_analysis_riscv_decode::decode(bytes, Extensions::ALL)
+    oer_tools_analysis_riscv_decode::decode(bytes, DECODED)
         .ok()
         .map(|decoded| (decoded.instruction(), decoded.length().bytes()))
 }

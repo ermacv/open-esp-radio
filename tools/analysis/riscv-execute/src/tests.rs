@@ -6,6 +6,7 @@ use super::{
     Attempt, Bus, C as Compressed, Called, Contents, End, Layout, Loaded, M, Machine, Memory, Reg,
     Registers, Repeat, Runs, Segment, SentinelHeld, Stop, Stored, Trap, Width,
 };
+use oer_tools_analysis_riscv_decode::Extension;
 use oer_tools_analysis_riscv_decode::{
     AmoOp, AmoOrdering, Atomic, Base, Fence, FenceSet, Imm, Instruction, Multiply, ShiftAmount,
 };
@@ -1971,11 +1972,11 @@ fn an_extension_left_out_of_the_set_is_not_run() {
 #[test]
 fn a_set_holds_what_it_was_built_with_and_nothing_else() {
     use oer_tools_analysis_riscv_decode::Extensions;
-    assert_eq!(Runs::base().extensions(), Extensions::NONE);
-    assert_eq!(Runs::base().with(M).extensions(), Extensions::M);
+    assert_eq!(Runs::base().extensions(), Extensions::EMPTY);
+    assert_eq!(Runs::base().with(M).extensions(), Extension::M.set());
     assert_eq!(
         RUNS.extensions(),
-        Extensions::M.union(Extensions::C),
+        Extension::M.set().union(Extension::C.set()),
         "the order of `with` does not matter"
     );
     assert_eq!(Runs::base().with(Compressed).with(M), RUNS);

@@ -4,6 +4,7 @@ use crate::TransferKind;
 use oer_tools_analysis_riscv_analysis::{
     FunctionInput, JumpTableSource, KnownJump, PreparedReferences, research_following_tables,
 };
+use oer_tools_analysis_riscv_decode::DECODED;
 use oer_tools_analysis_riscv_lift::RiscvDecoder;
 use oer_tools_analysis_riscv_model::*;
 use oer_tools_analysis_riscv_program::ProgramView;
@@ -421,7 +422,7 @@ pub(crate) type Observe<'a> =
 /// before the load is its depth, and where the exit goes is not claimed.
 fn hands_back(code: &[u8], start: u32, first: u64) -> bool {
     use oer_tools_analysis_riscv_decode::{
-        Access, AccessKind, Extensions, Flow, Instruction, Memory, Reg, Register, decode,
+        Access, AccessKind, Flow, Instruction, Memory, Reg, Register, decode,
     };
     let sp = Reg::SP;
     let Some(mut offset) = first
@@ -432,7 +433,7 @@ fn hands_back(code: &[u8], start: u32, first: u64) -> bool {
     };
     let mut loaded = false;
     while let Some(bytes) = code.get(offset..) {
-        let Ok(decoded) = decode(bytes, Extensions::ALL) else {
+        let Ok(decoded) = decode(bytes, DECODED) else {
             return false;
         };
         let instruction = decoded.instruction();

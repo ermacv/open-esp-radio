@@ -5,9 +5,10 @@
 //! The CSR numbers are the architecture's, from `oer-portable-riscv` (its
 //! `SOURCE:` lines): `mstatus` and the CLIC's `mintthresh`.
 
+use oer_tools_analysis_riscv_decode::DECODED;
 use std::fmt::Write as _;
 
-use oer_tools_analysis_riscv_decode::{Csr, CsrOp, Extensions, Instruction, Operand, Reg};
+use oer_tools_analysis_riscv_decode::{Csr, CsrOp, Instruction, Operand, Reg};
 
 use crate::{Result, stack::Image};
 
@@ -110,7 +111,7 @@ pub(crate) fn scan(address: u32, code: &[u8]) -> Vec<Site> {
     let mut at = 0_usize;
     while let Some(bytes @ &[_, ..]) = code.get(at..) {
         let here = address.saturating_add(u32::try_from(at).unwrap_or(u32::MAX));
-        let decoded = oer_tools_analysis_riscv_decode::decode(bytes, Extensions::ALL);
+        let decoded = oer_tools_analysis_riscv_decode::decode(bytes, DECODED);
         let Some(length) =
             decoded.map_or_else(|refusal| refusal.length(), |decoded| Some(decoded.length()))
         else {

@@ -20,9 +20,12 @@ field is the residue of the shifted word by 32, a compressed form's
 three-bit field names `x8`..`x15` (or `f8`..`f15`), a Zcmp saved-register
 field `s0`..`s7`. `Reg::SP`, `Reg::RA`, `Reg::A0`, `Reg::A1` and
 `constant::<N>()` are checked by the build; `get()` indexes a table of 32.
-`Extensions::ALL` is
-`rv32imafc_zicsr_zifencei_zba_zbb_zbs_zcb_zcmp` without Zcmt; `Extensions::RV32IMAC` is the
-base with M, A and C.
+An extension is a member of `Extension`, made a set's member by
+`oer_portable_bounded::members!`; a set of them is `Extensions`
+(`Set<Extension>`), the base alone the empty set, and a reader names the
+members (`Extension::C`, `set.contains(Extension::Zcmt)`). `DECODED` is
+`rv32imafc_zicsr_zifencei_zba_zbb_zbs_zcb_zcmp` without Zcmt; `RV32IMAC` is
+the base with M, A and C.
 
 `Instruction` has a variant an extension: `I`, `M`, `A`, `F`, `Zicsr`,
 `Zba`, `Zbb`, `Zbs`, `Zcmp` and `Zifencei` (`fence.i`, which writes no

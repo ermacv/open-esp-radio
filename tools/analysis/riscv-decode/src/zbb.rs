@@ -2,6 +2,7 @@
 //!
 //! SOURCE: <https://docs.riscv.org/reference/isa/unpriv/b-st-ext.html>,
 //! "Zbb".
+use crate::Extension;
 use crate::integer::{Integer, text};
 use crate::{Extensions, Instruction, Operand, Reg, field};
 use core::fmt;
@@ -72,7 +73,7 @@ pub(crate) fn word(word: u32) -> Option<(Instruction, Extensions)> {
             left: Reg::field::<15>(word),
             right,
         }),
-        Extensions::ZBB,
+        Extension::Zbb.set(),
     ))
 }
 

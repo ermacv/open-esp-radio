@@ -7,6 +7,7 @@ use oer_tools_analysis_riscv_decode::{
     Integer, Link, Memory, Operand, Reg, Register, StackAccess, TableJump, Target, Trap, Undecoded,
     decode, list_registers,
 };
+use oer_tools_analysis_riscv_decode::{DECODED, Extension};
 use oer_tools_analysis_riscv_model::*;
 use oer_tools_analysis_riscv_program::facts::ImageFacts;
 use std::collections::BTreeSet;
@@ -15,7 +16,7 @@ use std::collections::BTreeSet;
 /// table jump is named and refused (`table_jump`). Images are compiled
 /// with Zcmt in their set (the image pipeline's README, "The harts'
 /// extensions").
-const IMAGE_SET: Extensions = Extensions::ALL.union(Extensions::ZCMT);
+const IMAGE_SET: Extensions = DECODED.union(Extension::Zcmt.set());
 
 /// The refusal of a Zcmt table jump at `pc` in a function's code: no
 /// image sets up `jvt`, and the analysis does not read its table.

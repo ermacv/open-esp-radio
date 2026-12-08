@@ -2,7 +2,7 @@
 //!
 //! Every 16-bit encoding, and for every 32-bit major opcode every `funct3`
 //! and every value of bits 31:20 with sampled `rd` and `rs1` fields, must
-//! decode with `Extensions::ALL` exactly when LLVM disassembles it with the
+//! decode with `DECODED` exactly when LLVM disassembles it with the
 //! same extensions, except for the differences `expected` names. Field values
 //! are covered by the unit tests; this checks the accepted encoding space.
 //!
@@ -24,7 +24,8 @@
     reason = "test code: a test may panic"
 )]
 
-use oer_tools_analysis_riscv_decode::{Extensions, decode};
+use oer_tools_analysis_riscv_decode::DECODED;
+use oer_tools_analysis_riscv_decode::decode;
 #[path = "support/objdump.rs"]
 mod objdump;
 
@@ -80,7 +81,7 @@ fn compare(encodings: &[u32], compressed: bool, unexpected: &mut Vec<String>) {
         } else {
             encoding.to_le_bytes().to_vec()
         };
-        let ours = decode(&probe, Extensions::ALL);
+        let ours = decode(&probe, DECODED);
         let decoded = ours.is_ok_and(|ours| ours.length().bytes() == probe.len());
         if decoded != llvm_decodes(text) && expected(encoding, compressed, decoded).is_none() {
             unexpected.push(format!(

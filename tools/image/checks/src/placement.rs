@@ -9,6 +9,7 @@
 
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 use oer_chips_family_facts::{InterruptContract, Memory, Placement, Presence, Region, Symbols};
+use oer_tools_analysis_riscv_decode::DECODED;
 use std::{collections::BTreeMap, fs, path::Path};
 
 /// The region name of the mask ROM's code in an interrupt handler rule.
@@ -344,7 +345,7 @@ fn audit_stack_swap_entries(
     entries: &[Symbols],
 ) -> Result<()> {
     use oer_portable_riscv::machine::MSCRATCH;
-    use oer_tools_analysis_riscv_decode::{Csr, CsrOp, Extensions, Instruction, Operand, Reg};
+    use oer_tools_analysis_riscv_decode::{Csr, CsrOp, Instruction, Operand, Reg};
     for name in entries.iter().flat_map(Symbols::names) {
         let address = *symbols
             .get(name.as_str())
@@ -357,7 +358,7 @@ fn audit_stack_swap_entries(
         let instruction = section
             .data
             .get(at..)
-            .and_then(|bytes| oer_tools_analysis_riscv_decode::decode(bytes, Extensions::ALL).ok())
+            .and_then(|bytes| oer_tools_analysis_riscv_decode::decode(bytes, DECODED).ok())
             .map(oer_tools_analysis_riscv_decode::Decoded::instruction)
             .ok_or_else(|| format!("the code has no instruction for `{name}`"))?;
         let swaps = matches!(

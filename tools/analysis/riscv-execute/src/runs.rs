@@ -1,19 +1,19 @@
 //! The extensions a machine runs, beside the base it always runs.
 
-use oer_tools_analysis_riscv_decode::Extensions;
+use oer_tools_analysis_riscv_decode::{Extension, Extensions};
 
 /// An extension this machine implements: only these can enter a [`Runs`],
 /// so a set holding one it does not implement does not compile.
 ///
 /// ```compile_fail
-/// use oer_tools_analysis_riscv_decode::Extensions;
+/// use oer_tools_analysis_riscv_decode::Extension;
 /// use oer_tools_analysis_riscv_execute::Runs;
 /// // The A extension is decoded, but this machine does not run it.
-/// const RUNS: Runs = Runs::base().with(Extensions::A);
+/// const RUNS: Runs = Runs::base().with(Extension::A);
 /// ```
 pub trait Implemented: Copy + sealed::Sealed {
-    /// The decoder's flag of the extension.
-    const EXTENSION: Extensions;
+    /// The decoder's member of the extension.
+    const EXTENSION: Extension;
 }
 
 mod sealed {
@@ -27,7 +27,7 @@ mod sealed {
 pub struct M;
 
 impl Implemented for M {
-    const EXTENSION: Extensions = Extensions::M;
+    const EXTENSION: Extension = Extension::M;
 }
 
 /// The C extension: 16-bit forms of the base's and M's instructions. It
@@ -37,7 +37,7 @@ impl Implemented for M {
 pub struct C;
 
 impl Implemented for C {
-    const EXTENSION: Extensions = Extensions::C;
+    const EXTENSION: Extension = Extension::C;
 }
 
 /// The set a machine runs: the RV32I base and the implemented extensions
@@ -49,13 +49,13 @@ pub struct Runs(Extensions);
 impl Runs {
     /// The RV32I base alone.
     pub const fn base() -> Self {
-        Self(Extensions::NONE)
+        Self(Extensions::EMPTY)
     }
 
     /// This set and `extension`.
     #[must_use]
     pub const fn with<E: Implemented>(self, _extension: E) -> Self {
-        Self(self.0.union(E::EXTENSION))
+        Self(self.0.union(E::EXTENSION.set()))
     }
 
     /// The decoder's set: exactly these extensions.

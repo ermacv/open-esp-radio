@@ -4,6 +4,7 @@
 mod objdump;
 
 use super::*;
+use crate::DECODED;
 
 fn r(n: usize) -> Reg {
     Reg::every()[n]
@@ -484,7 +485,7 @@ fn every_encoded_form_is_the_word_llvm_disassembles_and_decodes_back() {
         assert_eq!(text, Some(expected(*form, 4 * index)), "{form}");
         let word = encode(*form).to_le_bytes();
         assert_eq!(
-            decode(&word, Extensions::ALL).map(Decoded::instruction),
+            decode(&word, DECODED).map(Decoded::instruction),
             Ok(*form),
             "{form}"
         );

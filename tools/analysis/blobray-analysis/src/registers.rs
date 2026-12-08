@@ -1,6 +1,7 @@
 //! Expression observations and bounded CFG bit dataflow, never physical field inference.
 use crate::navigation::Facts;
 use oer_tools_analysis_blobray_domain::*;
+use oer_tools_analysis_riscv_decode::DECODED;
 use oer_tools_analysis_riscv_model::*;
 use std::collections::BTreeMap;
 mod arguments;
@@ -1663,9 +1664,9 @@ impl<'f, 'a> ReadUsesEvaluator<'f, 'a> {
 
 fn opaque_read_registers(bytes: &[u8], operation: SemanticOp) -> u32 {
     use oer_tools_analysis_riscv_decode::{
-        Csr, Extensions, Float, Instruction, Operand as IsaOperand, Register,
+        Csr, Float, Instruction, Operand as IsaOperand, Register,
     };
-    match oer_tools_analysis_riscv_decode::decode(bytes, Extensions::ALL)
+    match oer_tools_analysis_riscv_decode::decode(bytes, DECODED)
         .ok()
         .map(oer_tools_analysis_riscv_decode::Decoded::instruction)
     {

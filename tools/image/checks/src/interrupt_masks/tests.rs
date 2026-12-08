@@ -1,4 +1,5 @@
 use super::*;
+use oer_tools_analysis_riscv_decode::DECODED;
 
 /// Little-endian words of 32-bit instructions.
 fn code(words: &[u32]) -> Vec<u8> {
@@ -99,7 +100,7 @@ const REFUSED_WORD: u32 = 0x0003_000b;
 fn a_mask_write_after_a_refused_word_is_reported() {
     let code = code(&[REFUSED_WORD, CLEAR_MIE]);
     assert_eq!(
-        oer_tools_analysis_riscv_decode::decode(&code, Extensions::ALL).ok(),
+        oer_tools_analysis_riscv_decode::decode(&code, DECODED).ok(),
         None,
         "the fixture's first word is one the decoder refuses"
     );
@@ -151,13 +152,13 @@ fn a_decoded_instruction_is_stepped_whole_and_no_row_comes_from_inside_it() {
     let mut bytes = code(&[ADDI_HIDING_HALF_A_MASK]);
     bytes.extend([0x04, 0x30, 0x01, 0x00]);
     assert_eq!(
-        oer_tools_analysis_riscv_decode::decode(&bytes, Extensions::ALL)
+        oer_tools_analysis_riscv_decode::decode(&bytes, DECODED)
             .ok()
             .map(|decoded| decoded.length().bytes()),
         Some(4),
         "the fixture's first word decodes as one 32-bit instruction"
     );
-    let inside = oer_tools_analysis_riscv_decode::decode(&bytes[2..], Extensions::ALL)
+    let inside = oer_tools_analysis_riscv_decode::decode(&bytes[2..], DECODED)
         .ok()
         .map(|decoded| mask_of(&decoded.instruction()));
     assert_eq!(
