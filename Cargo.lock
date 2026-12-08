@@ -1754,6 +1754,7 @@ dependencies = [
  "oer-hil-agent",
  "oer-hil-services-radio-pair",
  "oer-portable-aes-software",
+ "oer-portable-bounded",
  "oer-portable-clock",
  "oer-portable-cooperate",
  "oer-portable-diagnostics",
@@ -2063,6 +2064,7 @@ name = "oer-portable-memory"
 version = "0.1.0"
 dependencies = [
  "bytemuck",
+ "oer-portable-bounded",
  "oer-portable-hand-over",
  "oer-portable-sync",
  "oer-portable-waker",
@@ -2145,6 +2147,7 @@ name = "oer-portable-wire"
 version = "0.1.0"
 dependencies = [
  "bytemuck",
+ "oer-portable-bounded",
 ]
 
 [[package]]
@@ -2175,6 +2178,7 @@ dependencies = [
  "cobs",
  "crc",
  "heapless",
+ "oer-portable-bounded",
  "oer-portable-wire",
  "postcard",
  "postcard-schema",
@@ -2328,6 +2332,7 @@ dependencies = [
  "heapless",
  "hmac",
  "oer-portable-aes-software",
+ "oer-portable-bounded",
  "oer-portable-crypto",
  "oer-portable-time",
  "oer-portable-wire",
@@ -2400,6 +2405,7 @@ dependencies = [
 name = "oer-protocols-ieee80211-wire"
 version = "0.1.0"
 dependencies = [
+ "oer-portable-bounded",
  "oer-portable-time",
  "oer-portable-wire",
  "oer-protocols-ieee802-wire",
@@ -2412,6 +2418,7 @@ version = "0.1.0"
 dependencies = [
  "embassy-futures",
  "heapless",
+ "oer-portable-bounded",
  "oer-portable-events",
  "oer-portable-time",
  "oer-portable-wire",
@@ -2481,6 +2488,7 @@ dependencies = [
 name = "oer-protocols-network-wire"
 version = "0.1.0"
 dependencies = [
+ "oer-portable-bounded",
  "oer-portable-time",
  "oer-portable-wire",
  "oer-protocols-ieee802-wire",

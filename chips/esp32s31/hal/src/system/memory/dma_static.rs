@@ -535,7 +535,7 @@ mod lease_region_tests {
         for index in 0..2 {
             pool.claim_network(index)
                 .unwrap()
-                .publish(oer_portable_memory::FrameLen::constant::<0>(), |_| {});
+                .publish(oer_portable_bounded::Length::constant::<0>(), |_| {});
             let mut lease = pool.claim_radio(index).unwrap();
             let region = lease.dma_region().unwrap();
             assert_eq!(region.len() as usize, lease.stable_dma_region().len());

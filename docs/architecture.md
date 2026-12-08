@@ -899,7 +899,7 @@ to their end at each entry.
   binding's token and part, a peer's client after a late answer, and the
   single-frame transmit lease. Watchdog expiry is not an explicit fault
   transition.
-- Packet pools accept `oer-portable-memory::FrameLen<CAP>` at publication and prefix
+- Packet pools accept `oer_portable_bounded::Length<CAP>` at publication and prefix
   access. Runtime construction validates input; constants are checked at
   monomorphization. Refused index/state claims lend no bytes. Only affine leases
   publish or release their current slot.

@@ -43,7 +43,7 @@ fn pinned_pool() -> TestHandle {
 
 fn prepared_radio(pool: &TestHandle) -> PinnedDmaTxRadioLease<'_, 32, 8, 4> {
     let network = pool.claim_network(0).unwrap();
-    let (index, ()) = network.publish(crate::FrameLen::constant::<4>(), |frame| {
+    let (index, ()) = network.publish(oer_portable_bounded::Length::constant::<4>(), |frame| {
         frame.copy_from_slice(&[1, 2, 3, 4])
     });
     pool.claim_radio(index).unwrap()
@@ -72,7 +72,7 @@ fn claimed_slots_tracks_publication_and_returns_across_slots() {
     let second = pool.claim_network(1).unwrap();
     assert_eq!(pool.claimed_slots(), 2);
 
-    let (index, ()) = first.publish(crate::FrameLen::constant::<4>(), |frame| {
+    let (index, ()) = first.publish(oer_portable_bounded::Length::constant::<4>(), |frame| {
         frame.copy_from_slice(&[1, 2, 3, 4])
     });
     assert_eq!(pool.claimed_slots(), 2);
@@ -92,7 +92,7 @@ fn radio_backing_runs_target_prepare_only_at_dma_publication_edge() {
     type MarkedPool = PinnedDmaTxPool<32, 8, 4, 1, MarkDmaReadPrepared>;
     let pool = MarkedPool::pin_static(Box::leak(Box::new(MarkedPool::new())));
     let network = pool.claim_network(0).unwrap();
-    let (index, ()) = network.publish(crate::FrameLen::constant::<4>(), |frame| {
+    let (index, ()) = network.publish(oer_portable_bounded::Length::constant::<4>(), |frame| {
         frame.copy_from_slice(&[1, 2, 3, 4])
     });
     let mut radio = pool.claim_radio(index).unwrap();
@@ -107,7 +107,7 @@ fn failed_transactional_writer_never_publishes_the_slot() {
     let pool = pinned_pool();
     let lease = pool.claim_network(0).unwrap();
     let (lease, error) = lease
-        .try_publish(crate::FrameLen::constant::<4>(), |frame| {
+        .try_publish(oer_portable_bounded::Length::constant::<4>(), |frame| {
             frame.copy_from_slice(&[1, 2, 3, 4]);
             Err::<(), _>(7)
         })
@@ -196,7 +196,9 @@ fn radio_claim_outlives_the_affine_handle_without_reinitializing_storage() {
         handle
             .claim_network(0)
             .unwrap()
-            .publish(crate::FrameLen::constant::<4>(), |frame| frame.fill(0x5a));
+            .publish(oer_portable_bounded::Length::constant::<4>(), |frame| {
+                frame.fill(0x5a)
+            });
         handle.claim_radio(0).unwrap()
     };
     assert_eq!(radio.ethernet(), &[0x5a; 4]);
@@ -211,7 +213,9 @@ fn forgotten_radio_and_dropped_handle_keep_the_dma_allocation_reserved() {
         handle
             .claim_network(0)
             .unwrap()
-            .publish(crate::FrameLen::constant::<4>(), |frame| frame.fill(0x6b));
+            .publish(oer_portable_bounded::Length::constant::<4>(), |frame| {
+                frame.fill(0x6b)
+            });
         let radio = handle.claim_radio(0).unwrap();
         let address = radio.ethernet().as_ptr();
         core::mem::forget(radio);
@@ -247,7 +251,7 @@ fn pre_pin_locations_name_the_exact_regions_later_lent_to_radio() {
         let index = u8::try_from(index).unwrap();
         pool.claim_network(index)
             .unwrap()
-            .publish(crate::FrameLen::constant::<0>(), |_| {});
+            .publish(oer_portable_bounded::Length::constant::<0>(), |_| {});
         let mut lease = pool.claim_radio(index).unwrap();
         let bytes = lease.stable_dma_region().into_mut_slice();
         assert_eq!(bytes.as_ptr(), pointer);
@@ -290,7 +294,7 @@ fn a_radio_lease_hands_its_slot_back_to_a_network_writer_without_freeing_it() {
     let network = prepared_radio(&pool).into_network();
     assert_eq!(pool.claimed_slots(), 1, "the writer still holds the slot");
     assert!(pool.claim_network(0).is_err(), "no second writer takes it");
-    let (index, ()) = network.publish(crate::FrameLen::constant::<2>(), |frame| {
+    let (index, ()) = network.publish(oer_portable_bounded::Length::constant::<2>(), |frame| {
         frame.copy_from_slice(&[7, 8])
     });
     let radio = pool.claim_radio(index).unwrap();
@@ -312,7 +316,7 @@ fn a_network_writer_fills_its_bytes_across_calls_and_publishes_what_it_wrote() {
     network.bytes_mut()[2..3].copy_from_slice(&[9]);
     // Unpublished, the slot is no radio owner's.
     assert!(pool.claim_radio(0).is_err());
-    let index = network.publish_written(crate::FrameLen::constant::<3>());
+    let index = network.publish_written(oer_portable_bounded::Length::constant::<3>());
     let radio = pool.claim_radio(index).unwrap();
     assert_eq!(radio.ethernet(), &[7, 8, 9]);
 }

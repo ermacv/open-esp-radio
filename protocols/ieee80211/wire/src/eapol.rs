@@ -229,7 +229,7 @@ pub const fn kde_header(data_type: KdeDataType, data_len: usize) -> Option<[u8; 
     let Some(length) = data_len.checked_add(4) else {
         return None;
     };
-    let Some(length) = oer_portable_wire::PrefixLength::<{ u8::MAX as usize }>::new(length) else {
+    let Ok(length) = oer_portable_bounded::Length::<{ u8::MAX as usize }>::new(length) else {
         return None;
     };
     let [o0, o1, o2] = RSN_OUI;
@@ -490,7 +490,7 @@ pub enum EapolEncodeError {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct EapolKeyBuffer<const N: usize> {
     bytes: [u8; N],
-    length: oer_portable_wire::PrefixLength<N>,
+    length: oer_portable_bounded::Length<N>,
 }
 
 /// The EAPOL header and the EAPOL-Key body before its Key Data, with a
@@ -536,8 +536,8 @@ impl<const N: usize> EapolKeyBuffer<N> {
         let required = EAPOL_HEADER_LEN
             .checked_add(usize::from(body_len))
             .ok_or(EapolEncodeError::KeyDataTooLong)?;
-        let length = oer_portable_wire::PrefixLength::new(required)
-            .ok_or(EapolEncodeError::BufferTooSmall { required })?;
+        let length = oer_portable_bounded::Length::new(required)
+            .map_err(|_| EapolEncodeError::BufferTooSmall { required })?;
         Ok(Self::place(
             &fixed_part(
                 &fields.fixed,
@@ -552,7 +552,7 @@ impl<const N: usize> EapolKeyBuffer<N> {
     /// Encode a packet without Key Data, with a zero Key MIC. It cannot
     /// refuse: the buffer's room for it is checked when `N` is chosen.
     pub fn encode_without_key_data(fields: &EapolKeyFixedFields) -> Self {
-        Self::encode_with_bounded_key_data::<0>(fields, &[], oer_portable_wire::PrefixLength::ZERO)
+        Self::encode_with_bounded_key_data::<0>(fields, &[], oer_portable_bounded::Length::ZERO)
     }
 
     /// Encode a packet whose Key Data is the admitted prefix `length` of
@@ -576,13 +576,13 @@ impl<const N: usize> EapolKeyBuffer<N> {
     /// let _ = EapolKeyBuffer::<65_700>::encode_with_bounded_key_data(
     ///     &fields,
     ///     &key_data,
-    ///     oer_portable_wire::PrefixLength::ZERO,
+    ///     oer_portable_bounded::Length::ZERO,
     /// );
     /// ```
     pub fn encode_with_bounded_key_data<const K: usize>(
         fields: &EapolKeyFixedFields,
         key_data: &[u8; K],
-        length: oer_portable_wire::PrefixLength<K>,
+        length: oer_portable_bounded::Length<K>,
     ) -> Self {
         const {
             match EAPOL_KEY_FIXED_LEN.checked_add(K) {
@@ -598,7 +598,7 @@ impl<const N: usize> EapolKeyBuffer<N> {
                 EapolLength::of(key_data_len.saturating_add(BODY_BEFORE_KEY_DATA)),
                 EapolLength::of(key_data_len),
             ),
-            length.borrow(key_data),
+            length.prefix(key_data),
             length.after::<EAPOL_KEY_PACKET_LEN, N>(),
         )
     }
@@ -608,7 +608,7 @@ impl<const N: usize> EapolKeyBuffer<N> {
     fn place(
         fixed: &[u8; EAPOL_KEY_PACKET_LEN],
         key_data: &[u8],
-        length: oer_portable_wire::PrefixLength<N>,
+        length: oer_portable_bounded::Length<N>,
     ) -> Self {
         let mut bytes = [0; N];
         for (target, source) in bytes.iter_mut().zip(fixed.iter().chain(key_data)) {
@@ -619,7 +619,7 @@ impl<const N: usize> EapolKeyBuffer<N> {
 
     /// The packet.
     pub fn as_bytes(&self) -> &[u8] {
-        self.length.borrow(&self.bytes)
+        self.length.prefix(&self.bytes)
     }
 
     /// The packet as a checked view.
@@ -891,14 +891,14 @@ mod tests {
         // than its bound included.
         let mut bounded = [0xee; 16];
         bounded[..key_data.len()].copy_from_slice(&key_data);
-        let length = oer_portable_wire::PrefixLength::<16>::new(key_data.len()).unwrap();
+        let length = oer_portable_bounded::Length::<16>::new(key_data.len()).unwrap();
         let from_bound =
             EapolKeyBuffer::<160>::encode_with_bounded_key_data(&fixed, &bounded, length);
         assert_eq!(from_bound.as_bytes(), bytes);
         let empty = EapolKeyBuffer::<160>::encode_with_bounded_key_data(
             &fixed,
             &bounded,
-            oer_portable_wire::PrefixLength::ZERO,
+            oer_portable_bounded::Length::ZERO,
         );
         assert_eq!(
             empty.as_bytes(),

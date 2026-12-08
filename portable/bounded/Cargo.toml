@@ -5,7 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "Bounded numbers: a number below a bound, made only by a checked constructor"
+description = "Bounded numbers: a number below a bound, or a length of at most one, made only by a checked constructor"
 
 [dev-dependencies]
 oer-tools-test-ui-cases = { path = "../../tools/test/ui-cases" }

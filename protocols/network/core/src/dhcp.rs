@@ -18,8 +18,9 @@
 //! No address conflict detection: an offered address is bound without an ARP
 //! probe (RFC 2131, 2.2 and 4.4.1; RFC 5227), and no DECLINE is ever sent.
 
+use oer_portable_bounded::Length;
 use oer_portable_time::{Duration, Instant};
-use oer_portable_wire::{Error, PrefixLength, Writer};
+use oer_portable_wire::{Error, Writer};
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_network_wire::address::Ipv4Address;
 use oer_protocols_network_wire::dhcp::{
@@ -102,26 +103,26 @@ impl DhcpState {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Servers {
     addresses: [Ipv4Address; DNS_SERVERS],
-    count: PrefixLength<DNS_SERVERS>,
+    count: Length<DNS_SERVERS>,
 }
 
 impl Default for Servers {
     fn default() -> Self {
         Self {
             addresses: [Ipv4Address::UNSPECIFIED; DNS_SERVERS],
-            count: PrefixLength::ZERO,
+            count: Length::ZERO,
         }
     }
 }
 
 impl Servers {
     pub fn as_slice(&self) -> &[Ipv4Address] {
-        self.count.borrow(&self.addresses)
+        self.count.prefix(&self.addresses)
     }
 
     fn push(&mut self, address: Ipv4Address) {
         let at = self.count.get();
-        if let Some(count) = PrefixLength::new(at.saturating_add(1))
+        if let Ok(count) = Length::new(at.saturating_add(1))
             && let Some(slot) = self.addresses.get_mut(at)
         {
             *slot = address;

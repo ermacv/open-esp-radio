@@ -275,7 +275,7 @@ pub const fn anti_clogging_token_container_header(token_len: usize) -> Option<[u
     let Some(length) = token_len.checked_add(1) else {
         return None;
     };
-    let Some(length) = oer_portable_wire::PrefixLength::<{ u8::MAX as usize }>::new(length) else {
+    let Ok(length) = oer_portable_bounded::Length::<{ u8::MAX as usize }>::new(length) else {
         return None;
     };
     Some([

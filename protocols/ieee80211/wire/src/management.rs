@@ -2,7 +2,7 @@
 
 use crate::element::ElementId;
 use crate::status::{ReasonCode, StatusCode};
-use oer_portable_wire::PrefixLength;
+use oer_portable_bounded::Length;
 use oer_protocols_ieee802_wire::{Eui48, Eui48Kind};
 
 use crate::sequence::SequenceNumber;
@@ -45,8 +45,8 @@ impl ProbeRequest<'_> {
     /// number is emitted as zero. Rate bytes use the standard 500 kbit/s
     /// representation, including any basic-rate bit supplied by the caller.
     pub fn encode(self, output: &mut [u8]) -> Result<usize, ProbeRequestError> {
-        let ssid_len = PrefixLength::<MAX_SSID_LEN>::new(self.ssid.len())
-            .ok_or(ProbeRequestError::SsidTooLong)?;
+        let ssid_len = Length::<MAX_SSID_LEN>::new(self.ssid.len())
+            .map_err(|_| ProbeRequestError::SsidTooLong)?;
         if self.supported_rates.is_empty() {
             return Err(ProbeRequestError::NoSupportedRates);
         }
@@ -63,11 +63,10 @@ impl ProbeRequest<'_> {
             .take(first_rates_len)
             .map_err(|_| ProbeRequestError::TooManySupportedRates)?;
         let extended_rates = reader.remaining();
-        let first_rates_len =
-            PrefixLength::<SUPPORTED_RATES_ELEMENT_CAPACITY>::new(first_rates.len())
-                .ok_or(ProbeRequestError::TooManySupportedRates)?;
-        let extended_rates_len = PrefixLength::<MAX_SUPPORTED_RATES_LEN>::new(extended_rates.len())
-            .ok_or(ProbeRequestError::TooManySupportedRates)?;
+        let first_rates_len = Length::<SUPPORTED_RATES_ELEMENT_CAPACITY>::new(first_rates.len())
+            .map_err(|_| ProbeRequestError::TooManySupportedRates)?;
+        let extended_rates_len = Length::<MAX_SUPPORTED_RATES_LEN>::new(extended_rates.len())
+            .map_err(|_| ProbeRequestError::TooManySupportedRates)?;
         let mut header = [0; MANAGEMENT_HEADER_LEN];
         crate::encoding::write_array::<0, _, _>(
             &mut header,

@@ -14,7 +14,8 @@ use oer_chips_esp32s31_hal::{
         MacTxProtection, MacTxQueueIndex,
     },
 };
-use oer_portable_memory::{FrameLen, PinnedDmaTxPool, PinnedDmaTxRadioLease};
+use oer_portable_bounded::Length;
+use oer_portable_memory::{PinnedDmaTxPool, PinnedDmaTxRadioLease};
 use service::Rate;
 
 /// Case C's longest frame (`tasks/154`, `159`): the provenance series' 1 500.
@@ -153,7 +154,7 @@ impl Frames {
     ) -> Result<Lease, Failure> {
         let frame = length;
         let head = ((frame + FCS) as u32).to_le_bytes();
-        let length = FrameLen::new(transfer(frame)).map_err(|_| (tx_phase::FRAME, 0))?;
+        let length = Length::new(transfer(frame)).map_err(|_| (tx_phase::FRAME, 0))?;
         let network = self
             .pool
             .claim_network(slot)

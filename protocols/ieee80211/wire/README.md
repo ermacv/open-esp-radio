@@ -53,7 +53,7 @@ Channels hold a one-byte index into a const table of admitted geometries;
 frequency accessors and `RadioChannel::span` are total table reads. PHY rates
 hold only their parameters; exhaustive const maps supply rates and N_DBPS. PPDU duration
 calculation returns `None` when microseconds do not fit in `u32`; aggregate
-admission refuses that candidate. Owned byte prefixes retain a `PrefixLength`
+admission refuses that candidate. Owned byte prefixes retain a `Length`
 proof, and width-proved field setters do not revalidate encoder values.
 
 Production code denies unwrap, expect, panic, unreachable, todo, unimplemented,

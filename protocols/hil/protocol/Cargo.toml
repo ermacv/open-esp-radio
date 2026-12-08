@@ -8,6 +8,7 @@ repository.workspace = true
 description = "Target-neutral wire protocol for open ESP radio HIL sessions"
 
 [dependencies]
+oer-portable-bounded = { path = "../../../portable/bounded" }
 cobs = { version = "0.3.0", default-features = false }
 crc = "3.3.0"
 oer-portable-wire = { path = "../../../portable/wire" }
