@@ -126,7 +126,7 @@ impl PhyRxDcCalibrationPolicyState {
                 estimate.i,
                 estimate.q,
                 estimate.power,
-                population.max(2) - 2,
+                population.max(2).wrapping_sub(2),
             ),
             PhyRxDcCalibrationStage::Baseband => (
                 estimate.i.wrapping_sub(self.low.i),
@@ -160,7 +160,8 @@ impl PhyRxDcCalibrationPolicyState {
         // the start of each iteration into its caller's output and returns
         // that output, so the correction of the final unconverged iteration
         // is computed but never published.
-        let last = self.iteration + 1 >= maximum_iterations(request.stage);
+        // An iteration count stays below its limit: no wrap.
+        let last = self.iteration.wrapping_add(1) >= maximum_iterations(request.stage);
         if !converged && !last {
             if delta_i.wrapping_abs() > threshold {
                 self.current[0] =
@@ -172,7 +173,7 @@ impl PhyRxDcCalibrationPolicyState {
             }
         }
 
-        self.iteration += 1;
+        self.iteration = self.iteration.wrapping_add(1);
         if !converged && self.iteration < maximum_iterations(request.stage) {
             return None;
         }
@@ -205,7 +206,7 @@ pub(super) const fn calibration_threshold(
     population: u8,
 ) -> i32 {
     match request.stage {
-        PhyRxDcCalibrationStage::Radio => 2 * population as i32 + 1,
+        PhyRxDcCalibrationStage::Radio => (population as i32).wrapping_mul(2).wrapping_add(1),
         PhyRxDcCalibrationStage::Baseband if request.shared_radio => SHARED_BASEBAND_THRESHOLD,
         PhyRxDcCalibrationStage::Baseband => WIFI_BASEBAND_THRESHOLD,
     }

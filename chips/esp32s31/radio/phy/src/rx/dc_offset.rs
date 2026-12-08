@@ -103,7 +103,8 @@ impl PhyRxDcMinimumPolicyState {
             self.minimum_power = outcome.estimate.power;
         }
 
-        self.attempts += 1;
+        // At most the attempts' limit: no wrap.
+        self.attempts = self.attempts.wrapping_add(1);
         let complete = self.minimum_power < 36 || (self.attempts >= 3 && self.minimum_power < 48);
         if !complete && self.attempts < RX_DC_MINIMUM_MAX_ATTEMPTS {
             return PhyRxDcMinimumDecision::Continue;
@@ -131,7 +132,7 @@ impl PhyRxDcMinimumPolicyState {
 /// intentionally not guessed.
 pub fn rx_dco_compensation_step(measurement: i32, previous: i32, population: u8, upper: u8) -> i32 {
     let upper_group = u32::from(upper >= 4);
-    let shift = u32::from(population) + upper_group;
+    let shift = u32::from(population).wrapping_add(upper_group);
     let mut compensation = measurement >> shift;
     let delta = measurement.wrapping_sub(previous).wrapping_abs();
     let reference = measurement.wrapping_mul(3).wrapping_div(2).wrapping_abs();

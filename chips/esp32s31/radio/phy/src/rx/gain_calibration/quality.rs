@@ -27,11 +27,11 @@ impl PhyRxGainDcQuality {
     }
     pub(crate) fn record_wifi_baseband(&mut self, index: u8, converged: bool) {
         debug_assert!(index < 8);
-        self.record(11 + index, converged);
+        self.record(11_u8.wrapping_add(index), converged);
     }
     pub(crate) fn record_wifi_fine(&mut self, index: u8, converged: bool) {
         debug_assert!(usize::from(index) < super::FINE_CODES);
-        self.record(19 + index, converged);
+        self.record(19_u8.wrapping_add(index), converged);
     }
     /// Shared-radio baseband results, indexed by gain 0 through 10.
     pub fn shared_baseband(self) -> [bool; 11] {
@@ -39,12 +39,12 @@ impl PhyRxGainDcQuality {
     }
     /// Wi-Fi baseband results, indexed by gain 0 through 7.
     pub fn wifi_baseband(self) -> [bool; 8] {
-        core::array::from_fn(|index| self.converged & (1 << (11 + index)) != 0)
+        core::array::from_fn(|index| (self.converged >> 11) & (1 << index) != 0)
     }
     /// Results of the fine radio searches after Wi-Fi baseband gain zero,
     /// in calibration order.
     pub fn wifi_fine(self) -> [bool; super::FINE_CODES] {
-        core::array::from_fn(|index| self.converged & (1 << (19 + index)) != 0)
+        core::array::from_fn(|index| (self.converged >> 19) & (1 << index) != 0)
     }
     /// Whether every search converged before its iteration limit.
     pub const fn all_converged(self) -> bool {

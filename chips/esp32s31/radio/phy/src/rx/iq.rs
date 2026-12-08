@@ -58,11 +58,12 @@ pub fn rxiq_mismatch(exponent: u8, snapshot: PhyRxIqMismatchSnapshot) -> [i8; 2]
         .wrapping_add(i64::from(imaginary).wrapping_mul(i64::from(conjugate_real)))
         .wrapping_mul(0x400);
 
-    let gain = gain_numerator.wrapping_div(denominator) as i8;
-    let phase = phase_numerator.wrapping_div(denominator) as i8;
+    let gain = crate::division::divide_i64(gain_numerator, denominator) as i8;
+    let phase = crate::division::divide_i64(phase_numerator, denominator) as i8;
+    // A byte plus one cannot wrap in 16 bits.
     [
-        ((i16::from(gain) + 1) >> 1) as i8,
-        ((i16::from(phase) + 1) >> 1) as i8,
+        (i16::from(gain).wrapping_add(1) >> 1) as i8,
+        (i16::from(phase).wrapping_add(1) >> 1) as i8,
     ]
 }
 

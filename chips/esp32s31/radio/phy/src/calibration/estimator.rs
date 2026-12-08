@@ -356,34 +356,23 @@ const fn fraction_of(value: i32) -> u8 {
     }
 }
 
-/// The ROM's signed division (truncating toward zero) by a positive
-/// divisor: the quotient of the magnitudes, given the dividend's sign.
-fn divide(value: i32, divisor: core::num::NonZeroU32) -> i32 {
-    let quotient = (value.unsigned_abs() / divisor).cast_signed();
-    if value < 0 {
-        quotient.wrapping_neg()
-    } else {
-        quotient
-    }
-}
-
 /// Convert the three exact accumulator words read after the ready edge.
 pub fn calculate_dc_iq_estimate(
     request: PhyDcIqEstimateRequest,
     snapshot: PhyDcIqAccumulatorSnapshot,
 ) -> PhyDcIqEstimate {
     let shift = if request.mode == 0 { 6 } else { 4 };
-    // The ROM divides by the control plus one: at least one.
-    let divisor = core::num::NonZeroU32::MIN.saturating_add(u32::from(request.control));
-    let i = divide(snapshot.i >> shift, divisor);
-    let q = divide(snapshot.q >> shift, divisor);
+    // The ROM divides by the control plus one, with `div`.
+    let divisor = i32::from(request.control).wrapping_add(1);
+    let i = crate::division::divide_i32(snapshot.i >> shift, divisor);
+    let q = crate::division::divide_i32(snapshot.q >> shift, divisor);
     let squares = i.wrapping_mul(i).wrapping_add(q.wrapping_mul(q));
     let squares = if request.mode == 0 {
         squares
     } else {
         squares >> 4
     };
-    let linear = divide(snapshot.power, divisor)
+    let linear = crate::division::divide_i32(snapshot.power, divisor)
         .wrapping_shl(3)
         .wrapping_sub(squares);
     let linear = if linear < 0 { 0 } else { linear };
