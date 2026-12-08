@@ -43,6 +43,12 @@ console = "hil"
 critical-section-hart = "boot"
 # Hart 1 starts during boot and runs every case; it runs no executor.
 harts = ["boot", 1]
+# Both interrupt stacks are declared, not proven: the probe's assembly makes
+# `ext_trap`'s address (`la t1, ext_trap`, and every word of `ext_vectors`)
+# for its own `mtvec` and `mtvt`, which no generator declares, so the
+# census of the compiler's facts refuses every bound. The sizes are the last
+# proven allocations above each guard.
+irq-stack = { boot = 7168, 1 = 5760 }
 
 [package.metadata.open-radio.panic-budget]
 # Reachable panic sites by layer (the image check's `*-panics.txt`): each a
