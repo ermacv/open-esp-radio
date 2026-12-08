@@ -315,9 +315,13 @@ pub fn check_installed(view: &View, traps: &[InstalledTrap]) -> Result<Vec<Check
         let holder = match &trap.holder {
             None => None,
             Some(name) => match view.objects.get(name) {
-                Some((start, words))
-                    if !words.is_empty() && words.iter().all(|&word| word == entry) =>
-                {
+                Some((_, words)) if words.is_empty() => {
+                    failures.push(format!(
+                        "`{name}` has no size: a holder is an object with its extent"
+                    ));
+                    continue;
+                }
+                Some((start, words)) if words.iter().all(|&word| word == entry) => {
                     let bytes = u32::try_from(words.len())?.saturating_mul(4);
                     Some((*start, start.saturating_add(bytes)))
                 }

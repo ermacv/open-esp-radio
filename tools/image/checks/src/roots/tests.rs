@@ -258,6 +258,10 @@ fn each_clause_of_an_installed_trap_refuses_by_name() {
     view.objects
         .insert("vectors".into(), (VECTORS, Vec::from([ENTERED, INSTALL])));
     assert!(refused(&view, &[trap(Some("vectors"))]).contains("`vectors`"));
+    // A holder without a size.
+    let mut view = installing();
+    view.objects.insert("vectors".into(), (VECTORS, Vec::new()));
+    assert!(refused(&view, &[trap(Some("vectors"))]).contains("no size"));
     // The entry's address made outside the installer and the holder.
     let mut view = installing();
     view.uses.push((ENTRY + 4, ENTERED));
