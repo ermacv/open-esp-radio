@@ -98,7 +98,7 @@ fn report(directory: &Path, file: &str) -> Value {
 /// handed, named by its manifest, and the manifest is this package's own,
 /// only named.
 fn build(directory: &Path, source: &str, name: &str, extra: &[&str]) {
-    build_in(directory, source, name, extra, Membership::Workspace);
+    build_in(directory, source, name, extra, Membership::Workspace, "lib");
 }
 
 /// Whether the compiled crate stands for a crate of the workspace.
@@ -108,7 +108,14 @@ enum Membership {
     Outside,
 }
 
-fn build_in(directory: &Path, source: &str, name: &str, extra: &[&str], member: Membership) {
+fn build_in(
+    directory: &Path,
+    source: &str,
+    name: &str,
+    extra: &[&str],
+    member: Membership,
+    crate_type: &str,
+) {
     let (_source, source_path) = held(name, source.as_bytes());
     let package = Path::new(env!("CARGO_MANIFEST_DIR"));
     let manifest = package
@@ -127,7 +134,13 @@ fn build_in(directory: &Path, source: &str, name: &str, extra: &[&str], member: 
             "--remap-path-prefix={}={name}.rs",
             source_path.display()
         ))
-        .args(["--crate-name", name, "--crate-type=lib", "--edition=2024"])
+        .args([
+            "--crate-name",
+            name,
+            "--crate-type",
+            crate_type,
+            "--edition=2024",
+        ])
         .args(["--target", TARGET, "--emit=link", "--out-dir"])
         .arg(directory)
         .args([
@@ -463,6 +476,7 @@ fn a_crate_outside_the_workspace_has_its_taken_sidecar_and_no_large_values_repor
         "outside",
         &[],
         Membership::Outside,
+        "lib",
     );
     let report = report(&directory, "outside.taken.json");
     assert_eq!(report["crate_name"], "outside");
@@ -625,5 +639,70 @@ fn a_callee_with_a_body_no_crate_generates_is_read_as_not_generated() {
             .iter()
             .any(|(caller, _)| names(caller, "precondition_check")),
         "{report:#}"
+    );
+}
+
+#[test]
+fn a_sidecar_names_its_crate_hash_and_a_link_lists_every_crate_it_holds() {
+    let directory = Build::new("taken-link");
+    build(
+        &directory,
+        "#![no_std]\n#[inline(never)] pub fn leaf(x: u32) -> u32 { x.wrapping_add(1) }",
+        "leaf",
+        &[],
+    );
+    let leaf = report(&directory, "leaf.taken.json");
+    let hash = leaf["crate_hash"]
+        .as_str()
+        .expect("the sidecar names its crate's hash");
+    assert!(!hash.is_empty(), "{leaf:#}");
+    // A library links nothing: it has no list.
+    assert!(!directory.join("leaf.taken-link.json").exists());
+    let external = format!("leaf={}", directory.join("libleaf.rlib").display());
+    build_in(
+        &directory,
+        "#![no_std]\n#![no_main]\n#[panic_handler] fn panic(_: &core::panic::PanicInfo) -> ! { loop {} }\n#[unsafe(no_mangle)] pub extern \"C\" fn entry(x: u32) -> u32 { leaf::leaf(x) }",
+        "image",
+        &["--extern", &external, "-Clink-arg=--entry=entry"],
+        Membership::Workspace,
+        "bin",
+    );
+    let image = report(&directory, "image.taken.json");
+    let list = report(&directory, "image.taken-link.json");
+    let crates = list["crates"]
+        .as_array()
+        .expect("the list holds the link's crates");
+    // The link's own crate comes first, with its own sidecar, written in
+    // the same session: a binary has no hash to check it by.
+    assert_eq!(crates[0]["name"], "image", "{list:#}");
+    assert!(crates[0]["hash"].is_null(), "{list:#}");
+    assert!(image["crate_hash"].is_null(), "{image:#}");
+    assert_eq!(
+        crates[0]["sidecar"],
+        directory.join("image.taken.json").display().to_string()
+    );
+    // A crate it loads has the sidecar beside its archive, named with the
+    // hash that sidecar records.
+    let leaf_entry = crates
+        .iter()
+        .find(|entry| entry["name"] == "leaf")
+        .expect("the link holds `leaf`");
+    assert_eq!(leaf_entry["hash"], hash, "{list:#}");
+    assert_eq!(
+        leaf_entry["sidecar"],
+        directory.join("leaf.taken.json").display().to_string()
+    );
+    assert!(leaf_entry["archive"].is_null(), "{list:#}");
+    // The toolchain's crates are named by their archives, with no sidecar.
+    let core = crates
+        .iter()
+        .find(|entry| entry["name"] == "core")
+        .expect("the link holds `core`");
+    assert!(core["sidecar"].is_null(), "{list:#}");
+    assert!(
+        core["archive"]
+            .as_str()
+            .is_some_and(|archive| archive.ends_with(".rlib")),
+        "{list:#}"
     );
 }

@@ -838,6 +838,10 @@ impl Taken {
 #[derive(Serialize)]
 struct Sidecar<'a> {
     schema: u32,
+    /// The crate's hash (SVH): the list of a link that holds the crate
+    /// names the same, or the sidecar is not this archive's. `None` for a
+    /// binary, whose list is written in its own session.
+    crate_hash: Option<&'a str>,
     metadata_hash: &'a str,
     driver_id: &'a str,
     #[serde(flatten)]
@@ -846,14 +850,99 @@ struct Sidecar<'a> {
 
 pub fn write(
     taken: &Taken,
+    crate_hash: Option<&str>,
     configuration: &crate::report::Configuration,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let sidecar = Sidecar {
-        schema: 2,
+        schema: 3,
         metadata_hash: &configuration.metadata_hash,
         driver_id: &configuration.driver_id,
+        crate_hash,
         taken,
     };
     std::fs::write(&configuration.taken, serde_json::to_vec(&sidecar)?)?;
     Ok(())
+}
+
+/// One crate of a link: its sidecar, or the toolchain's archive.
+#[derive(Serialize)]
+struct LinkedCrate<'a> {
+    name: &'a str,
+    /// The hash the crate's sidecar must name: `None` for the link's own
+    /// crate, whose sidecar this session wrote before the list.
+    hash: Option<&'a str>,
+    /// The crate's taken sidecar, beside its archive: `None` for the
+    /// toolchain's own crates.
+    sidecar: Option<std::path::PathBuf>,
+    /// The toolchain's archive: `None` for a crate with a sidecar.
+    archive: Option<&'a std::path::Path>,
+}
+
+#[derive(Serialize)]
+struct LinkList<'a> {
+    schema: u32,
+    driver_id: &'a str,
+    crates: Vec<LinkedCrate<'a>>,
+}
+
+/// The list of the crates a link of this crate holds, each with its
+/// sidecar (its own among them) or the toolchain's archive, written beside
+/// the link's `output` (`<output>.taken-link.json`).
+pub fn write_link(
+    generated: &crate::bridge::Generated<'_>,
+    output: &std::path::Path,
+    configuration: &crate::report::Configuration,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let local = rustc_public::local_crate().name;
+    let mut crates = vec![LinkedCrate {
+        name: &local,
+        hash: None,
+        sidecar: Some(configuration.taken.clone()),
+        archive: None,
+    }];
+    for linked in generated.linked {
+        let (sidecar, archive) = if linked.sysroot {
+            (None, Some(linked.rlib.as_path()))
+        } else {
+            // `lib<crate><extra>.rlib` has `<crate><extra>.taken.json`.
+            let stem = linked
+                .rlib
+                .file_stem()
+                .and_then(|stem| stem.to_str())
+                .and_then(|stem| stem.strip_prefix("lib"))
+                .ok_or_else(|| format!("{}: no Rust library's name", linked.rlib.display()))?;
+            (
+                Some(linked.rlib.with_file_name(format!("{stem}.taken.json"))),
+                None,
+            )
+        };
+        crates.push(LinkedCrate {
+            name: &linked.name,
+            hash: Some(&linked.hash),
+            sidecar,
+            archive,
+        });
+    }
+    let list = LinkList {
+        schema: 1,
+        driver_id: &configuration.driver_id,
+        crates,
+    };
+    std::fs::write(link_path(output), serde_json::to_vec(&list)?)?;
+    Ok(())
+}
+
+/// The list of the link whose output is `output`.
+fn link_path(output: &std::path::Path) -> std::path::PathBuf {
+    let mut path = output.as_os_str().to_owned();
+    path.push(".taken-link.json");
+    path.into()
+}
+
+/// Remove the list an earlier session wrote beside `output`, if any.
+pub fn remove_link(output: &std::path::Path) -> std::io::Result<()> {
+    match std::fs::remove_file(link_path(output)) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        result => result,
+    }
 }

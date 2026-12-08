@@ -57,8 +57,9 @@ including byte-identical cached feature variants. Library reports follow hashed 
 The pipeline reads Cargo artifact messages, including Fresh units, to
 assemble `large-values.json` and `large-values.txt` beside the image, and
 the taken sidecars of every unit into `taken.json`
-(`tools/image/build/README.md`). Sidecars must postdate all unit outputs, including an ordinary compiler
-rebuild with the same metadata hash. Missing or stale facts invalidate only the affected workspace packages' target
+(`tools/image/build/README.md`). Large-values sidecars must postdate all unit outputs, including an ordinary compiler
+rebuild with the same metadata hash; a taken sidecar is its archive's when
+it names the crate hash its link's list names. Missing or stale facts invalidate only the affected workspace packages' target
 fingerprints and rerun Cargo once. Any remaining absence is explicit in
 coverage and stderr. Findings and sidecar-write errors do not change the
 compiler verdict. JSON has a versioned image envelope with per-crate
@@ -66,8 +67,11 @@ compiler verdict. JSON has a versioned image envelope with per-crate
 
 ## Taken addresses
 
-Every crate the driver compiles has a schema-2 sidecar
-`<crate><extra-filename>.taken.json`: each function whose address the code
+Every crate the driver compiles has a schema-3 sidecar
+`<crate><extra-filename>.taken.json`, written when the analysis is done and
+before code generation, for every crate at the same moment. It names the
+crate's hash (its SVH), which every crate that loads it records; a binary,
+which no crate loads, has none. It lists each function whose address the code
 generated for the crate takes, each indirect call it makes, each
 function pointer given another class, and each cast that would make a
 function pointer from what holds none. A class is what an
@@ -136,6 +140,18 @@ calls, which a closure over the image reads:
 - `sysroot_crates`: the crates the session loads from the toolchain's
   sysroot (the prebuilt `core` and `compiler_builtins`), each with the
   archive the link takes, where the bodiless functions' code is read.
+
+**The link's list.** Compiler facts are an input of the link. A crate
+that links (a binary) has, beside its link's output, the list
+`<output>.taken-link.json` of the crates that link holds: its own first,
+with the sidecar this session wrote before the list; each crate it loads
+from the build, with its sidecar beside its archive and the hash that
+sidecar must name; and each crate of the toolchain's sysroot, with its
+archive. The list of an earlier session is removed before the sidecar is
+written, and a list is written only after its crate's sidecar. The link's
+stack analysis finds the list by its output's path and assembles the
+link's taken fact from it (`oer_tools_image_stack`); the wrapper collects,
+writes and assembles nothing else, and depends on no analysis crate.
 
 A class is read only from a function pointer type (`bridge::FnPointer`),
 so the rule by place never meets a place without one.
