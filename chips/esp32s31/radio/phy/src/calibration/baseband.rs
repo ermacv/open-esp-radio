@@ -13,8 +13,8 @@
 //! accesses per entry. It has no callback, allocation, hidden software state,
 //! wait, delay, or hardware-dependent exit.
 
-use crate::ordinal::Ordinal;
 pub use oer_chips_esp32s31_hal::types::PhyGainMemoryEntry;
+use oer_portable_bounded::Index;
 
 pub const PHY_TX_CFR_ENTRY_COUNT: u8 = 32;
 const PHY_TX_CFR_DATA_PREFIX_ENTRY_COUNT: u8 = 10;
@@ -60,18 +60,18 @@ pub enum PhyRxGainBank {
 /// The base gain of a generated word, in its bank.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum PhyRxGainSource {
-    Wifi(Ordinal<{ PHY_RX_GAIN_BASE_BANK_0.len() }>),
-    Shared(Ordinal<{ PHY_RX_GAIN_BASE_BANK_1.len() }>),
+    Wifi(Index<{ PHY_RX_GAIN_BASE_BANK_0.len() }>),
+    Shared(Index<{ PHY_RX_GAIN_BASE_BANK_1.len() }>),
 }
 
 impl PhyRxGainSource {
     const fn of(bank: PhyRxGainBank, index: usize) -> Self {
         let source = match bank {
-            PhyRxGainBank::Wifi => match Ordinal::position(index as u8) {
+            PhyRxGainBank::Wifi => match Index::try_from_byte(index as u8) {
                 Some(position) => Some(Self::Wifi(position)),
                 None => None,
             },
-            PhyRxGainBank::Shared => match Ordinal::position(index as u8) {
+            PhyRxGainBank::Shared => match Index::try_from_byte(index as u8) {
                 Some(position) => Some(Self::Shared(position)),
                 None => None,
             },
@@ -84,7 +84,7 @@ impl PhyRxGainSource {
 }
 
 /// A position in a generated gain table.
-pub(crate) type PhyRxGainEntry = Ordinal<PHY_WIFI_RX_GAIN_GENERATED_CAPACITY>;
+pub(crate) type PhyRxGainEntry = Index<PHY_WIFI_RX_GAIN_GENERATED_CAPACITY>;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyGeneratedRxGainTable {
@@ -121,11 +121,11 @@ pub fn phy_generated_rx_gain_memory_entry(
     table: &PhyGeneratedRxGainTable,
     index: PhyRxGainEntry,
 ) -> PhyGainMemoryEntry {
-    let encoded = index.at(&table.words);
-    let source = index.at(&table.sources);
+    let encoded = index.read(&table.words);
+    let source = index.read(&table.sources);
     let index_dc = match source {
-        PhyRxGainSource::Wifi(source) => source.at(&tables.wifi_index_dc),
-        PhyRxGainSource::Shared(source) => source.at(&tables.shared_index_dc),
+        PhyRxGainSource::Wifi(source) => source.read(&tables.wifi_index_dc),
+        PhyRxGainSource::Shared(source) => source.read(&tables.shared_index_dc),
     };
     let mut selected_bits = 0_u8;
     let mut bit = 4_u8;
@@ -153,11 +153,11 @@ pub fn phy_generated_rx_gain_memory_entry(
     };
     let mixer_digital_gain: u8 = match source {
         PhyRxGainSource::Wifi(_) => 7,
-        PhyRxGainSource::Shared(source) => shared_rx_mixer_digital_gain(source.get()),
+        PhyRxGainSource::Shared(source) => shared_rx_mixer_digital_gain(source.to_u8()),
     };
     let memory_index = match bank {
-        PhyRxGainBank::Wifi => index.get(),
-        PhyRxGainBank::Shared => index.get().wrapping_add(0x50),
+        PhyRxGainBank::Wifi => index.to_u8(),
+        PhyRxGainBank::Shared => index.to_u8().wrapping_add(0x50),
     };
     PhyGainMemoryEntry::generated_receive(
         memory_index,

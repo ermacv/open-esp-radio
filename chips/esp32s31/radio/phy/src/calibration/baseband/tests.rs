@@ -143,13 +143,15 @@ fn every_generated_word_records_the_base_gain_it_came_from() {
         let table = generate_phy_rx_gain_table(bank);
         let mut entry = Some(super::PhyRxGainEntry::FIRST);
         while let Some(at) = entry
-            && at.get() <= table.last_index
+            && at.to_u8() <= table.last_index
         {
-            let base = (at.at(&table.words) >> 12) as u16;
-            let recorded = match at.at(&table.sources) {
-                super::PhyRxGainSource::Wifi(source) => source.at(&super::PHY_RX_GAIN_BASE_BANK_0),
+            let base = (at.read(&table.words) >> 12) as u16;
+            let recorded = match at.read(&table.sources) {
+                super::PhyRxGainSource::Wifi(source) => {
+                    source.read(&super::PHY_RX_GAIN_BASE_BANK_0)
+                }
                 super::PhyRxGainSource::Shared(source) => {
-                    source.at(&super::PHY_RX_GAIN_BASE_BANK_1)
+                    source.read(&super::PHY_RX_GAIN_BASE_BANK_1)
                 }
             };
             assert_eq!(recorded, base);
@@ -178,7 +180,7 @@ fn each_entry_takes_the_fine_pair_of_its_population() {
         let table = generate_phy_rx_gain_table(bank);
         let mut entry = super::PhyRxGainEntry::FIRST;
         loop {
-            let population = ((entry.at(&table.words) >> 4) & 0x3f).count_ones() as usize;
+            let population = ((entry.read(&table.words) >> 4) & 0x3f).count_ones() as usize;
             let code = population.min(FINE_CODES - 1);
             // A Wi-Fi entry sees its own code's pair in every place; a
             // shared one sees no fine pair at all.
@@ -199,7 +201,7 @@ fn each_entry_takes_the_fine_pair_of_its_population() {
                 populations[population] += 1;
             }
             match entry.next() {
-                Some(next) if entry.get() != table.last_index => entry = next,
+                Some(next) if entry.to_u8() != table.last_index => entry = next,
                 _ => break,
             }
         }

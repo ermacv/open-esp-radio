@@ -12,8 +12,8 @@
 
 use crate::analog::pbus::ForceTest;
 use crate::analog::pbus::{PbusPath, PbusPoint, Selector};
-use crate::ordinal::Ordinal;
 use oer_chips_esp32s31_hal::types::PhyClockPair;
+use oer_portable_bounded::Index;
 
 #[cfg(test)]
 const COMPONENT_COUNT: u8 = 2;
@@ -25,7 +25,7 @@ const MEASUREMENT_CAPACITY: usize = 100;
 const DEFAULT_DCO: [u16; 4] = [0x100; 4];
 const TX_BB_GAIN: [u16; 3] = [0, 0x80, 0x100];
 
-type Row = Ordinal<{ TX_BB_GAIN.len() }>;
+type Row = Index<{ TX_BB_GAIN.len() }>;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyTxDcPwdetSearchRequest {
@@ -534,7 +534,7 @@ pub(crate) fn tx_dc_pwdet<
                     ),
                     ForceTest::new(
                         PbusPoint::new(Selector::Bb, PbusPath::Second),
-                        row.at(&TX_BB_GAIN),
+                        row.read(&TX_BB_GAIN),
                     ),
                 ] {
                     force(counter, registers, command, record, site)?;
@@ -543,7 +543,7 @@ pub(crate) fn tx_dc_pwdet<
                     counter,
                     registers,
                     PhyTxDcPwdetSearchRequest {
-                        identity: row.get(),
+                        identity: row.to_u8(),
                         initial: dc.power_detector_row(row),
                     },
                     watch,

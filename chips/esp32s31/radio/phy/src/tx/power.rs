@@ -8,7 +8,6 @@
 //! command and cleanup edge remains independently completed by the async
 //! executor.
 
-use crate::ordinal::Ordinal;
 use crate::{
     analog::{
         i2c::{Address, analog_i2c},
@@ -17,6 +16,7 @@ use crate::{
     fault::PhyFault,
     tx::calibration::{PhyTxCalibrationParameters, phy_tx_power_db},
 };
+use oer_portable_bounded::Index;
 
 /// Number of signed quarter-unit targets consumed by the rev0 rate mapping.
 pub const PHY_TX_TARGET_POWER_COUNT: usize = 18;
@@ -282,7 +282,7 @@ const CHANNEL_FREQUENCIES: [TableFrequency; CHANNEL_CODES.len()] = [
     table_frequency!(CHANNEL_CODES[2]),
 ];
 
-type PointChannel = Ordinal<{ CHANNEL_CODES.len() }>;
+type PointChannel = Index<{ CHANNEL_CODES.len() }>;
 const POWER_CONTROL_MAX_ITERATIONS: u8 = 10;
 
 const fn average_measured_power(first: i16, second: i16) -> i16 {
@@ -707,7 +707,7 @@ fn calibrate<
         crate::analog::rfpll::set_table_frequency::<D, K>(
             counter,
             registers,
-            this.at(&CHANNEL_FREQUENCIES),
+            this.read(&CHANNEL_FREQUENCIES),
             record,
             WaitSite::TxPowerFrequency,
         )?;
@@ -716,7 +716,7 @@ fn calibrate<
                 counter,
                 registers,
                 TX_CAP_BYTE,
-                tx_cap_value(parameters.capacitance, this.at(&CHANNEL_CODES)),
+                tx_cap_value(parameters.capacitance, this.read(&CHANNEL_CODES)),
                 record,
                 WaitSite::TxCalibrationField,
             )?;
@@ -737,7 +737,7 @@ fn calibrate<
             counter,
             registers,
             PhyPowerControlPointRequest {
-                identity: this.get(),
+                identity: this.to_u8(),
                 target: 56_i16.wrapping_sub(i16::from(TARGET_ADJUSTMENT)),
                 tone_selector: mode.tone_selector(),
                 base_attenuation,

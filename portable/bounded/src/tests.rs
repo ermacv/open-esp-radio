@@ -63,3 +63,72 @@ fn a_residue_is_below_its_modulus() {
     assert_eq!(Index::<64>::residue(64).get(), 0);
     assert_eq!(Index::<3>::residue(usize::MAX).get(), usize::MAX % 3);
 }
+
+// Moved from the PHY's `Ordinal` (tasks/635), with their assertions.
+
+#[test]
+fn a_walk_visits_every_entry_once_and_ends() {
+    let table = [10, 20, 30];
+    let mut walked = [(usize::MAX, 0); 4];
+    let mut count = 0;
+    let mut position = Some(Index::<3>::FIRST);
+    while let Some(at) = position {
+        walked[count] = (at.get(), at.read(&table));
+        count += 1;
+        position = at.next();
+    }
+    assert_eq!(count, 3);
+    assert_eq!(walked[..3], [(0, 10), (1, 20), (2, 30)]);
+}
+
+#[test]
+fn a_position_walks_back_and_clamps_at_the_end() {
+    let last = Index::<3>::clamped(9);
+    assert_eq!(last.get(), 2);
+    assert_eq!(last.previous().map(Index::get), Some(1));
+    assert_eq!(Index::<3>::FIRST.previous(), None);
+    assert_eq!(Index::<3>::clamped(1).get(), 1);
+    assert_eq!(Index::<3>::try_from_byte(3), None);
+}
+
+#[test]
+fn a_slot_writes_the_entry_at_its_position() {
+    let mut table = [0; 2];
+    let second = Index::<2>::FIRST.next().expect("a second entry");
+    *second.slot(&mut table) = 7;
+    assert_eq!(table, [0, 7]);
+}
+
+#[test]
+fn every_index_reads_and_writes_its_own_entry_in_a_table_of_a_power_of_two() {
+    let mut table: [usize; 8] = core::array::from_fn(|n| 100 + n);
+    for index in Index::<8>::every() {
+        assert_eq!(index.read(&table), 100 + index.get());
+        *index.slot(&mut table) = index.get();
+    }
+    assert_eq!(table, [0, 1, 2, 3, 4, 5, 6, 7]);
+}
+
+#[test]
+fn every_index_reads_and_writes_its_own_entry_in_a_table_of_another_size() {
+    let mut table: [usize; 5] = core::array::from_fn(|n| 100 + n);
+    for index in Index::<5>::every() {
+        assert_eq!(index.read(&table), 100 + index.get());
+        *index.slot(&mut table) = index.get();
+    }
+    assert_eq!(table, [0, 1, 2, 3, 4]);
+}
+
+#[test]
+fn the_walk_ends_at_both_ends_of_the_bound() {
+    let last = Index::<5>::clamped(usize::MAX);
+    assert_eq!(last.get(), 4);
+    assert_eq!(last.next(), None);
+    assert_eq!(Index::<5>::FIRST.previous(), None);
+    assert_eq!(Index::<1>::FIRST.next(), None);
+    assert_eq!(Index::<256>::clamped(255).next(), None);
+    assert_eq!(Index::<5>::try_from_byte(4).map(Index::get), Some(4));
+    assert_eq!(Index::<4>::constant::<3>().widen::<8>().get(), 3);
+    assert_eq!(Index::<32>::constant::<31>().coarse::<8>().get(), 7);
+    assert_eq!(Index::<32>::constant::<4>().coarse::<16>().get(), 2);
+}

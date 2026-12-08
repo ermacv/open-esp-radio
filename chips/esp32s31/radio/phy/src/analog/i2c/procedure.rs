@@ -45,7 +45,7 @@ const SDM_SAMPLE: Byte = routed_byte!(analog_i2c::sdm::update_enable::UPDATE_ENA
 pub(crate) const SDM_SAMPLES: u32 = 500;
 /// The hold after an unstable sample: the observation settle's length.
 const SDM_HOLD_MICROS: u64 = crate::executor::wait::poll::OBSERVATION_MICROS;
-const SDM_HOLD: SettleLimit = crate::executor::wait::settle_micros::<SDM_HOLD_MICROS>();
+const SDM_HOLD: SettleLimit = oer_portable_settle::SettleLimit::constant::<SDM_HOLD_MICROS>();
 const _: () = {
     if (SDM_SAMPLES as u64) * SDM_HOLD_MICROS < 10_000 {
         panic!("a run that never sees the SDM stable tries at least the vendor's 9 999 µs");
@@ -558,7 +558,7 @@ pub(crate) const CHARGE_PUMP_LOCK_ATTEMPTS: u32 = 100;
 /// `phy_rfpll_chgp_cal`'s delay before each lock read.
 const CHARGE_PUMP_SETTLE_MICROS: u64 = 20;
 const CHARGE_PUMP_SETTLE: SettleLimit =
-    crate::executor::wait::settle_micros::<CHARGE_PUMP_SETTLE_MICROS>();
+    oer_portable_settle::SettleLimit::constant::<CHARGE_PUMP_SETTLE_MICROS>();
 
 /// The longest the charge pump calibration spins: every lock settle, and
 /// every wait of the bus: the start's three field writes, the lock reads,

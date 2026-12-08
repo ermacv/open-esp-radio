@@ -111,7 +111,7 @@ pub struct PhyBluetoothTxGainImage {
 ///
 /// The debug-print argument used by the vendor caller is zero and is omitted.
 /// Arithmetic retains the vendor's signed 8/16-bit domains explicitly.
-pub const fn calculate_bluetooth_tx_gain(
+pub fn calculate_bluetooth_tx_gain(
     parameters: PhyBluetoothTxGainParameters,
 ) -> PhyBluetoothTxGainImage {
     let mut image = PhyBluetoothTxGainImage {
@@ -145,14 +145,14 @@ pub(crate) const fn begin_bluetooth_tx_gain(
 }
 
 #[inline(always)]
-pub(crate) const fn next_bluetooth_tx_gain(
+pub(crate) fn next_bluetooth_tx_gain(
     generator: &mut crate::tx::gain::Generator,
     entry: u8,
 ) -> (crate::tx::gain::Value, PhyBluetoothBasebandGain) {
-    let driver = -96_i16 + entry as i16 * 12;
+    let driver = -96_i16 + i16::from(entry) * 12;
     let target = generator
         .target
-        .wrapping_add(crate::calibration::math::saturate_signed(driver as i32, 80, -72) as i16);
+        .wrapping_add(crate::calibration::math::saturate_signed(i32::from(driver), 80, -72) as i16);
     let index = crate::tx::gain::select_gain_position(
         &BLUETOOTH_TX_GAIN_TABLE_HIGH,
         generator.table_index,
@@ -160,14 +160,14 @@ pub(crate) const fn next_bluetooth_tx_gain(
     );
     generator.table_index = index;
     let residual = target
-        .wrapping_sub(index.at(&BLUETOOTH_TX_GAIN_TABLE_HIGH) as i16)
-        .wrapping_sub(generator.interpolation as i16);
-    let gain = index.at(&BLUETOOTH_TX_GAIN_TABLE_MID);
+        .wrapping_sub(index.read(&BLUETOOTH_TX_GAIN_TABLE_HIGH) as i16)
+        .wrapping_sub(i16::from(generator.interpolation));
+    let gain = index.read(&BLUETOOTH_TX_GAIN_TABLE_MID);
     (
         crate::tx::gain::Value {
-            gain_72: index.at(&BLUETOOTH_TX_GAIN_TABLE_LOW),
+            gain_72: index.read(&BLUETOOTH_TX_GAIN_TABLE_LOW),
             gain_64: gain.word(),
-            gain_32: crate::calibration::math::saturate_signed(residual as i32, 24, -60) as u8,
+            gain_32: crate::calibration::math::saturate_signed(i32::from(residual), 24, -60) as u8,
         },
         gain,
     )
@@ -737,7 +737,7 @@ impl PhyBluetoothTxGainInitTransition {
     /// the TX DC's first row and the TX IQ's configuration word. Its own
     /// results start from the vendor's initial data (zero) and stay its
     /// own: nothing reads them after the step.
-    pub(crate) const fn after_chain(
+    pub(crate) fn after_chain(
         tx: &crate::tx::chain::TxResults,
         _done: crate::tx::chain::TxChainDone,
         depth: crate::analog::pbus::PhyForceTxRxDepth,

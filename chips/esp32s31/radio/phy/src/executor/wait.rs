@@ -224,22 +224,11 @@ impl<T: ?Sized, K: SettleCounter, W> SettleCounter for PhyTimer<'_, T, K, W> {
     }
 }
 
-/// The settle of `MICROS` microseconds. Its check runs when the call is
-/// compiled: a zero or one beyond [`SettleLimit::MAX`] builds no image.
-pub(crate) const fn settle_micros<const MICROS: u64>() -> SettleLimit {
-    const {
-        match SettleLimit::new(Duration::from_micros(MICROS)) {
-            Some(limit) => limit,
-            None => panic!("a settle lies within the longest a settle may wait"),
-        }
-    }
-}
-
 /// The vendor's one-microsecond settle.
-pub(crate) const SETTLE_ONE_MICRO: SettleLimit = settle_micros::<1>();
+pub(crate) const SETTLE_ONE_MICRO: SettleLimit = SettleLimit::constant::<1>();
 
 /// The vendor's two-microsecond settle.
-pub(crate) const SETTLE_TWO_MICROS: SettleLimit = settle_micros::<2>();
+pub(crate) const SETTLE_TWO_MICROS: SettleLimit = SettleLimit::constant::<2>();
 
 /// The settle of a table's `micros`, if `S` completes it synchronously: not
 /// zero and at most [`PhyShortDelay::MAX_MICROS`].

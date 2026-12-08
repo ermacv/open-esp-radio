@@ -96,26 +96,26 @@ pub(crate) fn configure_phy_rx_table(
 }
 
 /// An entry of a transmit gain image.
-pub(crate) type TxGainEntry = crate::ordinal::Ordinal<32>;
+pub(crate) type TxGainEntry = oer_portable_bounded::Index<32>;
 
 /// The seed row of a baseband gain, a row of [`tx_gain_seed_rows`].
-pub(crate) const fn tx_baseband_gain_row(gain: u16) -> crate::ordinal::Ordinal<5> {
+pub(crate) const fn tx_baseband_gain_row(gain: u16) -> oer_portable_bounded::Index<5> {
     let row = match gain {
-        0x0080 => crate::ordinal::Ordinal::position(1),
-        0x0100 => crate::ordinal::Ordinal::position(2),
-        0x0020 => crate::ordinal::Ordinal::position(3),
-        0x00a0 => crate::ordinal::Ordinal::position(4),
+        0x0080 => oer_portable_bounded::Index::try_from_byte(1),
+        0x0100 => oer_portable_bounded::Index::try_from_byte(2),
+        0x0020 => oer_portable_bounded::Index::try_from_byte(3),
+        0x00a0 => oer_portable_bounded::Index::try_from_byte(4),
         _ => None,
     };
     match row {
         Some(row) => row,
-        None => crate::ordinal::Ordinal::FIRST,
+        None => oer_portable_bounded::Index::FIRST,
     }
 }
 
 /// The entry's halfword of its word: the even entry the low half.
 pub(crate) fn packed_halfword(words: &[u32; 16], entry: TxGainEntry) -> u16 {
-    let [b0, b1, b2, b3] = entry.coarse::<16>().at(words).to_le_bytes();
+    let [b0, b1, b2, b3] = entry.coarse::<16>().read(words).to_le_bytes();
     if entry.get() & 1 == 0 {
         u16::from_le_bytes([b0, b1])
     } else {
@@ -125,7 +125,7 @@ pub(crate) fn packed_halfword(words: &[u32; 16], entry: TxGainEntry) -> u16 {
 
 /// The entry's byte of its word, from the low byte up.
 fn packed_byte(words: &[u32; 8], entry: TxGainEntry) -> u8 {
-    let [b0, b1, b2, b3] = entry.coarse::<8>().at(words).to_le_bytes();
+    let [b0, b1, b2, b3] = entry.coarse::<8>().read(words).to_le_bytes();
     match entry.get() & 3 {
         0 => b0,
         1 => b1,
@@ -406,9 +406,9 @@ pub(crate) fn tx_gain_memory_entry(
     let gain_72 = packed_halfword(&image.output_72, entry);
     let gain_64 = packed_halfword(&image.output_64, entry);
     let gain_32 = packed_byte(&image.output_32, entry);
-    let seed = tx_baseband_gain_row(gain_64).at(&tx_gain_seed_rows(image));
+    let seed = tx_baseband_gain_row(gain_64).read(&tx_gain_seed_rows(image));
     oer_chips_esp32s31_hal::types::PhyGainMemoryEntry::transmit(
-        memory_base.wrapping_add(entry.get()),
+        memory_base.wrapping_add(entry.to_u8()),
         gain_72,
         gain_64,
         gain_32,

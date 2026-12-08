@@ -224,7 +224,11 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
   step that removes it. The root `clippy.toml`
   holds the bans for every product crate; a local file exists only where a
   crate cannot yet pass it, names the step that removes it and retains
-  every common ban; a sans-IO crate has none.
+  every common ban; a sans-IO crate has none. A table is read by its index
+  through `oer_portable_bounded::Index`, whose read reduces the index below
+  the table's length where it reads: it is the one site that expects
+  `clippy::indexing_slicing`, with that proof as its reason, and no crate
+  writes a second index type to hold another.
 - **Terminal decisions.** A reset or a runtime panic exists only at the
   hardware level, behind a proof marked `HW_PANIC_SOURCE: <name>` at the site
   and named in `[proofs]` of `tools/test/layers/terminal-sites.toml`. The

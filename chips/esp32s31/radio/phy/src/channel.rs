@@ -88,7 +88,7 @@ const fn packed_halfwords(first: u16, second: u16) -> u32 {
 /// supplies mode zero, and formatting is outside the radio algorithm. All
 /// inputs and outputs are ordinary values; there is no MMIO, ROM ABI, global
 /// state, allocation, callback, or wait.
-pub const fn calculate_wifi_tx_gain(request: PhyWifiTxGainRequest) -> PhyWifiTxGainImage {
+pub fn calculate_wifi_tx_gain(request: PhyWifiTxGainRequest) -> PhyWifiTxGainImage {
     let mut generator = begin_wifi_tx_gain(request);
     let mut image = PhyWifiTxGainImage {
         seed: [0; 6],
@@ -123,7 +123,7 @@ pub(crate) const fn begin_wifi_tx_gain(
 }
 
 #[inline(always)]
-pub(crate) const fn next_wifi_tx_gain(
+pub(crate) fn next_wifi_tx_gain(
     generator: &mut crate::tx::gain::Generator,
 ) -> crate::tx::gain::Value {
     let index = crate::tx::gain::select_gain_position(
@@ -134,11 +134,11 @@ pub(crate) const fn next_wifi_tx_gain(
     generator.table_index = index;
     let residual = generator
         .target
-        .wrapping_sub(index.at(&WIFI_TX_GAIN_TABLE_HIGH) as i16);
+        .wrapping_sub(index.read(&WIFI_TX_GAIN_TABLE_HIGH) as i16);
     let value = crate::tx::gain::Value {
-        gain_72: index.at(&WIFI_TX_GAIN_TABLE_LOW),
-        gain_64: index.at(&WIFI_TX_GAIN_TABLE_MID),
-        gain_32: residual.wrapping_sub(generator.interpolation as i16) as u8,
+        gain_72: index.read(&WIFI_TX_GAIN_TABLE_LOW),
+        gain_64: index.read(&WIFI_TX_GAIN_TABLE_MID),
+        gain_32: residual.wrapping_sub(i16::from(generator.interpolation)) as u8,
     };
     generator.target = generator.target.wrapping_sub(4);
     value
@@ -243,7 +243,7 @@ pub(crate) const fn wifi_tx_gain_request(
 /// The Wi-Fi gain image of `channel` from the TX chain's places, at
 /// `gain_base`: [`wifi_tx_gain_request`]'s image, the TX DC's power
 /// detector rows as its seed, TX IQ's first word as its configuration.
-pub(crate) const fn wifi_tx_gain_image(
+pub(crate) fn wifi_tx_gain_image(
     tx: &crate::tx::chain::TxResults,
     channel: u16,
     gain_base: i8,

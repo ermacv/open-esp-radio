@@ -77,13 +77,14 @@ pub(crate) use table_frequency;
 
 /// `phy_wait_rfpll_cal_end`'s delay before each lock read.
 const LOCK_SETTLE_MICROS: u64 = 20;
-const LOCK_SETTLE: SettleLimit = crate::executor::wait::settle_micros::<LOCK_SETTLE_MICROS>();
+const LOCK_SETTLE: SettleLimit = oer_portable_settle::SettleLimit::constant::<LOCK_SETTLE_MICROS>();
 /// `phy_rfpll_cap_init_cal_new`'s delay after each capacitor write.
 const CAP_SETTLE_MICROS: u64 = 5;
-const CAP_SETTLE: SettleLimit = crate::executor::wait::settle_micros::<CAP_SETTLE_MICROS>();
+const CAP_SETTLE: SettleLimit = oer_portable_settle::SettleLimit::constant::<CAP_SETTLE_MICROS>();
 /// `phy_set_chan_freq_sw_start`'s delay after the clear.
 const SWITCH_SETTLE_MICROS: u64 = 10;
-const SWITCH_SETTLE: SettleLimit = crate::executor::wait::settle_micros::<SWITCH_SETTLE_MICROS>();
+const SWITCH_SETTLE: SettleLimit =
+    oer_portable_settle::SettleLimit::constant::<SWITCH_SETTLE_MICROS>();
 
 /// The frequency-ready poll's samples: the sample comes first, and a
 /// microsecond's settle follows each busy one but the last.

@@ -25,7 +25,7 @@ const TONE_SELECTOR: u16 = 600;
 const TONE_STEP: u8 = 120;
 const TX_GAINS: [u16; PHY_TX_DC_GAIN_COUNT as usize] = [0, 128, 256, 32, 160];
 
-type GainPosition = crate::ordinal::Ordinal<{ PHY_TX_DC_GAIN_COUNT as usize }>;
+type GainPosition = oer_portable_bounded::Index<{ PHY_TX_DC_GAIN_COUNT as usize }>;
 
 /// The TX DC offset's place: one four-halfword row a gain. Written whole
 /// by [`tx_dc`]; its first three rows revised by the power detector's
@@ -36,7 +36,7 @@ pub struct TxDc {
 }
 
 /// A row the power detector's search revises: the first three gains.
-pub(crate) type PowerDetectorRow = crate::ordinal::Ordinal<3>;
+pub(crate) type PowerDetectorRow = oer_portable_bounded::Index<3>;
 
 impl TxDc {
     /// The place before its calibration: every word zero, as the vendor's
@@ -69,8 +69,8 @@ impl TxDc {
     }
 
     /// The first gain's row: the calibrations' environment.
-    pub const fn first_row(&self) -> [u16; 4] {
-        GainPosition::FIRST.at(&self.dco)
+    pub fn first_row(&self) -> [u16; 4] {
+        GainPosition::FIRST.read(&self.dco)
     }
 
     /// The power detector's three rows.
@@ -85,9 +85,9 @@ impl TxDc {
     }
 
     /// One of the power detector's rows.
-    pub(crate) const fn power_detector_row(&self, row: PowerDetectorRow) -> [u16; 4] {
+    pub(crate) fn power_detector_row(&self, row: PowerDetectorRow) -> [u16; 4] {
         row.widen::<{ PHY_TX_DC_GAIN_COUNT as usize }>()
-            .at(&self.dco)
+            .read(&self.dco)
     }
 
     /// One of the power detector's rows, to revise.
@@ -550,11 +550,11 @@ pub(crate) fn tx_dc<
                     let (registers, record) = exiting.parts();
                     place.dco = [[INITIAL_DCO; 4]; PHY_TX_DC_GAIN_COUNT as usize];
                     let mut gain = Some(GainPosition::FIRST);
-                    while let Some(this) = gain.filter(|gain| gain.get() < mode.gain_count()) {
+                    while let Some(this) = gain.filter(|gain| gain.to_u8() < mode.gain_count()) {
                         for command in [
                             ForceTest::new(
                                 PbusPoint::new(Selector::Bb, PbusPath::Second),
-                                mode.selected_gain(this.get()),
+                                mode.selected_gain(this.to_u8()),
                             ),
                             ForceTest::new(
                                 PbusPoint::new(Selector::DcoA, PbusPath::Second),

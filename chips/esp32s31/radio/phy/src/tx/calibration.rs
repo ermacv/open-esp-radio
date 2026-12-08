@@ -6,7 +6,6 @@
 //! completed operation per transition step.
 
 use crate::analog::pbus::{PbusPath, PbusPoint, Selector};
-use crate::ordinal::Ordinal;
 use crate::{
     analog::{
         i2c::analog_i2c,
@@ -18,6 +17,7 @@ use crate::{
     tx::power_detector::sar_signal_reference,
 };
 use oer_chips_esp32s31_hal::types::PhyClockPair;
+use oer_portable_bounded::Index;
 
 pub const PHY_POWER_ATTENUATION_MAX_ITERATIONS: u8 = 6;
 
@@ -123,8 +123,8 @@ const fn flat_capacitance(capacitance: [[u8; 2]; TX_CAP_CHANNELS.len()]) -> [u8;
     [a, b, c, d, e, f]
 }
 
-type TxCapBank = Ordinal<2>;
-type TxCapChannel = Ordinal<{ TX_CAP_CHANNELS.len() }>;
+type TxCapBank = Index<2>;
+type TxCapChannel = Index<{ TX_CAP_CHANNELS.len() }>;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyTxCapSearchRequest {
@@ -146,11 +146,11 @@ const fn tx_cap_field(bank: u8) -> crate::analog::i2c::Field {
 }
 
 const fn tx_cap_max(bank: TxCapBank) -> TxCapCandidate {
-    Ordinal::clamped(if bank.get() == 0 { 7 } else { 13 })
+    Index::clamped(if bank.get() == 0 { 7 } else { 13 })
 }
 
 /// A value of a capacitance field, four bits wide.
-type TxCapCandidate = Ordinal<16>;
+type TxCapCandidate = Index<16>;
 
 type TxCapWrite = crate::analog::i2c::FieldValue;
 
@@ -670,7 +670,7 @@ pub(crate) fn tx_cap_search<
     let mut capacitance = [0_u8; 2];
     let mut bank = Some(TxCapBank::FIRST);
     while let Some(this) = bank {
-        let writes = this.at(&TX_CAP_WRITES);
+        let writes = this.read(&TX_CAP_WRITES);
         let mut best = tx_cap_max(this);
         let mut best_sample = 0_u16;
         let mut candidate = Some(tx_cap_max(this));
@@ -678,7 +678,7 @@ pub(crate) fn tx_cap_search<
             crate::analog::i2c::write_field(
                 counter,
                 registers,
-                value.at(&writes),
+                value.read(&writes),
                 record,
                 crate::record::WaitSite::TxCalibrationField,
             )?;
@@ -700,11 +700,11 @@ pub(crate) fn tx_cap_search<
         crate::analog::i2c::write_field(
             counter,
             registers,
-            best.at(&writes),
+            best.read(&writes),
             record,
             crate::record::WaitSite::TxCalibrationField,
         )?;
-        *this.slot(&mut capacitance) = best.get();
+        *this.slot(&mut capacitance) = best.to_u8();
         bank = this.next();
     }
     crate::hardware::stop_phy_power_detector_tone(registers);
@@ -744,7 +744,7 @@ pub(crate) fn tx_cap<
                 crate::analog::rfpll::set_table_frequency::<D, K>(
                     counter,
                     registers,
-                    this.at(&TX_CAP_CHANNELS),
+                    this.read(&TX_CAP_CHANNELS),
                     record,
                     crate::record::WaitSite::TxCapFrequency,
                 )?;

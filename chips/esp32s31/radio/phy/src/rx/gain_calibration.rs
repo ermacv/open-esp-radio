@@ -295,10 +295,10 @@ const FINE_CODE_TABLE: [u16; FINE_CODES] = [0x00, 0x20, 0x30, 0x38, 0x3c];
 /// Searches of `phy_rxdc_fine_cal`.
 pub const FINE_CODES: usize = 5;
 /// A search of `phy_rxdc_fine_cal`.
-pub(crate) type FinePosition = crate::ordinal::Ordinal<FINE_CODES>;
+pub(crate) type FinePosition = oer_portable_bounded::Index<FINE_CODES>;
 
-pub(crate) const fn fine_code(index: FinePosition) -> u16 {
-    index.at(&FINE_CODE_TABLE)
+pub(crate) fn fine_code(index: FinePosition) -> u16 {
+    index.read(&FINE_CODE_TABLE)
 }
 
 /// Expand complete ROM `phy_pbus_set_rxgain`, size 92, into its three

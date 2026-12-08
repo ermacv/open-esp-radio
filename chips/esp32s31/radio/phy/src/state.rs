@@ -639,11 +639,7 @@ impl PhyState {
     }
 
     /// Regenerate the Wi-Fi gain bank from live calibration state.
-    pub const fn wifi_tracking_gain_image(
-        &self,
-        channel: u16,
-        gain_base: i8,
-    ) -> PhyWifiTxGainImage {
+    pub fn wifi_tracking_gain_image(&self, channel: u16, gain_base: i8) -> PhyWifiTxGainImage {
         crate::channel::wifi_tx_gain_image(&self.wifi.tx, channel, gain_base)
     }
 
@@ -653,7 +649,7 @@ impl PhyState {
     /// The periodic parent invokes the gain publisher immediately after TXDC
     /// and commits both effects only after restoring the RF guards. Using the
     /// retained state seed here would therefore republish the previous DCO.
-    pub const fn wifi_calibration_gain_image(
+    pub fn wifi_calibration_gain_image(
         &self,
         channel: u16,
         tx_dc_pwdet: PhyTxDcPwdetOutcome,

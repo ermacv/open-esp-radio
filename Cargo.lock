@@ -1454,6 +1454,7 @@ dependencies = [
  "oer-chips-family-platform-interrupt-table",
  "oer-chips-family-radio-phy",
  "oer-chips-family-registers-analog-i2c",
+ "oer-portable-bounded",
  "oer-portable-clock",
  "oer-portable-cooperate",
  "oer-portable-diagnostics",

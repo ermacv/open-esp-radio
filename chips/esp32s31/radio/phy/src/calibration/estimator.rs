@@ -147,12 +147,14 @@ pub(crate) fn read_accumulators_target(
 pub(crate) const READINESS_SAMPLES: u32 = 10_000;
 /// The hold after a sample that is not ready.
 pub(crate) const READINESS_HOLD_MICROS: u64 = 1;
-const READINESS_HOLD: SettleLimit = crate::executor::wait::settle_micros::<READINESS_HOLD_MICROS>();
+const READINESS_HOLD: SettleLimit =
+    oer_portable_settle::SettleLimit::constant::<READINESS_HOLD_MICROS>();
 /// The vendor's delay after the start's enable and after the
 /// measurement's disable. SOURCE: rev0 ROM `phy_iq_est_enable` and
 /// `phy_iq_est_disable`, `ets_delay_us(1)` each.
 pub(crate) const ENABLE_SETTLE_MICROS: u64 = 1;
-const ENABLE_SETTLE: SettleLimit = crate::executor::wait::settle_micros::<ENABLE_SETTLE_MICROS>();
+const ENABLE_SETTLE: SettleLimit =
+    oer_portable_settle::SettleLimit::constant::<ENABLE_SETTLE_MICROS>();
 
 /// The longest [`dc_iq`] spins: its two enable settles and a poll that
 /// never sees ready, every sample with its hold.

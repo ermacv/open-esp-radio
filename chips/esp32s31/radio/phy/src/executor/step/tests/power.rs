@@ -237,7 +237,7 @@ fn expected_records(
     (0..32)
         .map(|i| {
             let gain_64 = packed_halfword(&image.output_64, i);
-            let seed_index = usize::from(tx_baseband_gain_row(gain_64).get()) * 4;
+            let seed_index = tx_baseband_gain_row(gain_64).get() * 4;
             let seed = |index| {
                 if index < 12 {
                     packed_halfword(&image.seed, index)

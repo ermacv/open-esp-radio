@@ -3,6 +3,7 @@
 //! time; the measured DC tables live in the caller's place.
 
 use core::marker::PhantomData;
+use oer_portable_bounded::Index;
 
 use crate::{
     analog::{
@@ -16,7 +17,6 @@ use crate::{
     },
     executor::wait::{PhyShortDelay, WaitTally},
     fault::PhyFault,
-    ordinal::Ordinal,
     record::{PhyRecord, WaitSite},
     rx::{
         dc_offset::{ControlCleared, PhyRxDcMinimumRequest, rx_dc_minimum},
@@ -312,15 +312,15 @@ impl<K: SettleCounter + WaitTally + ?Sized> Search<'_, K> {
         fine_dc: &mut [[u16; 2]; FINE_CODES],
     ) -> Result<(), PhyFault> {
         use crate::analog::pbus::force;
-        let mut position = Some(Ordinal::<N>::FIRST);
+        let mut position = Some(Index::<N>::FIRST);
         while let Some(gain) = position {
-            let index = gain.get();
+            let index = gain.to_u8();
             let baseband = if bank == PhyRxGainDcBank::Wifi && index != 0 {
-                FinePosition::FIRST.at(fine_dc)
+                FinePosition::FIRST.read(fine_dc)
             } else {
                 [DCO_UNSET; 2]
             };
-            let encoded = u32::from(gain.at(gains)) << 12;
+            let encoded = u32::from(gain.read(gains)) << 12;
             let mut commands = [
                 ForceTest::new(PbusPoint::new(Selector::DcoA, PbusPath::First), DCO_UNSET),
                 ForceTest::new(PbusPoint::new(Selector::DcoB, PbusPath::First), DCO_UNSET),
@@ -356,7 +356,7 @@ impl<K: SettleCounter + WaitTally + ?Sized> Search<'_, K> {
                 initial: if index == 0 {
                     [DCO_UNSET; 2]
                 } else {
-                    Ordinal::<N>::FIRST.at(index_dc)
+                    Index::<N>::FIRST.read(index_dc)
                 },
                 gain_index: index,
                 rx_saturation: self.dc.rx_saturation,
@@ -404,7 +404,8 @@ impl<K: SettleCounter + WaitTally + ?Sized> Search<'_, K> {
                 rx_saturation: self.dc.rx_saturation,
             };
             let outcome = self.search::<D, R>(registers, record, request)?;
-            self.quality.record_wifi_fine(fine.get(), outcome.converged);
+            self.quality
+                .record_wifi_fine(fine.to_u8(), outcome.converged);
             current = outcome.configuration;
             *fine.slot(fine_dc) = outcome.configuration;
             position = fine.next();
@@ -531,7 +532,7 @@ fn publish<D: PhyShortDelay, K: SettleCounter + WaitTally + ?Sized, R: SharedPhy
                 phy_generated_rx_gain_memory_entry(tables, memory, bank, table, entry),
             );
             match entry.next() {
-                Some(next) if entry.get() != table.last_index => entry = next,
+                Some(next) if entry.to_u8() != table.last_index => entry = next,
                 _ => break,
             }
         }

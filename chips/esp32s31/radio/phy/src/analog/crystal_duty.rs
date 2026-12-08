@@ -103,7 +103,7 @@ const PASS_FREQUENCIES: [u16; 2] = [0x988, 0x9b0];
 /// SOURCE: libphy `phy_rx_cal.o::phy_xtal_duty_cal`, `ets_delay_us(20)`.
 pub(crate) const CANDIDATE_SETTLE_MICROS: u64 = 20;
 const CANDIDATE_SETTLE: oer_portable_settle::SettleLimit =
-    crate::executor::wait::settle_micros::<CANDIDATE_SETTLE_MICROS>();
+    oer_portable_settle::SettleLimit::constant::<CANDIDATE_SETTLE_MICROS>();
 /// The measurements one candidate takes at most: its four samples, and
 /// two more for each that lies outside its bounds.
 #[cfg(test)]

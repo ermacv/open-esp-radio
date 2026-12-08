@@ -139,19 +139,19 @@ pub enum PhyRfWakeTransitionError {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyRfWakeTransition {
     /// The next operation; `None` once all ran.
-    next: Option<crate::ordinal::Ordinal<{ PHY_RF_WAKE_OPERATIONS.len() }>>,
+    next: Option<oer_portable_bounded::Index<{ PHY_RF_WAKE_OPERATIONS.len() }>>,
 }
 
 impl PhyRfWakeTransition {
     pub const fn new() -> Self {
         Self {
-            next: Some(crate::ordinal::Ordinal::FIRST),
+            next: Some(oer_portable_bounded::Index::FIRST),
         }
     }
 
-    pub const fn action(self) -> PhyRfWakeAction {
+    pub fn action(self) -> PhyRfWakeAction {
         match self.next {
-            Some(next) => PhyRfWakeAction::Execute(next.at(&PHY_RF_WAKE_OPERATIONS)),
+            Some(next) => PhyRfWakeAction::Execute(next.read(&PHY_RF_WAKE_OPERATIONS)),
             None => PhyRfWakeAction::Complete(PhyRfWakeOutcome),
         }
     }
@@ -163,7 +163,7 @@ impl PhyRfWakeTransition {
         let Some(next) = self.next else {
             return Err(PhyRfWakeTransitionError::AlreadyComplete);
         };
-        if completion.operation != next.at(&PHY_RF_WAKE_OPERATIONS) {
+        if completion.operation != next.read(&PHY_RF_WAKE_OPERATIONS) {
             return Err(PhyRfWakeTransitionError::WrongCompletion);
         }
         self.next = next.next();

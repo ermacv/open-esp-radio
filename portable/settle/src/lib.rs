@@ -31,6 +31,22 @@ impl SettleLimit {
         }
     }
 
+    /// The limit of `MICROS` microseconds, checked where it is
+    /// monomorphized: a zero or one beyond [`Self::MAX`] refuses to build.
+    ///
+    /// ```compile_fail,E0080
+    /// let limit = oer_portable_settle::SettleLimit::constant::<21>();
+    /// # let _ = limit;
+    /// ```
+    pub const fn constant<const MICROS: u64>() -> Self {
+        const {
+            match Self::new(Duration::from_micros(MICROS)) {
+                Some(limit) => limit,
+                None => panic!("a settle lies within the longest a settle may wait"),
+            }
+        }
+    }
+
     /// The limit.
     pub const fn limit(self) -> Duration {
         self.0

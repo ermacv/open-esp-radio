@@ -136,7 +136,7 @@ mod calibration;
 mod channel;
 mod hardware;
 mod lifecycle;
-mod ordinal;
+
 mod rx;
 mod scope;
 pub mod state;

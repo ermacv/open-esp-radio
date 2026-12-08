@@ -193,7 +193,7 @@ const RX_DCO_CONTROL: u16 = 0x0fa0;
 /// The settle before each estimate, the same calls' third argument.
 pub(crate) const RX_DCO_SETTLE_MICROS: u64 = 10;
 const RX_DCO_SETTLE: oer_portable_settle::SettleLimit =
-    crate::executor::wait::settle_micros::<RX_DCO_SETTLE_MICROS>();
+    oer_portable_settle::SettleLimit::constant::<RX_DCO_SETTLE_MICROS>();
 
 /// The longest [`rx_dco`] spins: every iteration's two force tests, its
 /// settle and a DC/IQ estimate whose poll never sees ready, after the four
