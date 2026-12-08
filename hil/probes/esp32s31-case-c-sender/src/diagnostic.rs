@@ -102,23 +102,10 @@ pub(crate) fn report_previous() {
         } else {
             oer_portable_diagnostics::Note::fatal_panic(hart, phase, cause, pc, tval)
         };
-        if !oer_chips_esp32s31_hal::peripherals::usb_serial_jtag::early_note(&note).is_whole() {
-            return Err(());
-        }
-        use core::fmt::Write as _;
-        let mut line = heapless::String::<80>::new();
-        writeln!(&mut line, "RXCHAIN previous kind={kind} phase={phase}").map_err(|_| ())?;
-        if !oer_chips_esp32s31_hal::peripherals::usb_serial_jtag::early_text(line.as_bytes())
+        oer_chips_esp32s31_hal::peripherals::usb_serial_jtag::early_note(&note)
             .is_whole()
-        {
-            return Err(());
-        }
-        oer_chips_esp32s31_hal::peripherals::usb_serial_jtag::early_text(
-            b"OER-RESULT: fail rx-chain previous-fault\n",
-        )
-        .is_whole()
-        .then_some(())
-        .ok_or(())
+            .then_some(())
+            .ok_or(())
     });
     drop(fault);
     runtime::fatal_halt::<oer_chips_esp32s31_hal::system::platform::Port>(|_, _| {});

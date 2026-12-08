@@ -173,11 +173,14 @@ pub(crate) fn tx_iq_linear_power<D: PhyShortDelay, K: SettleCounter + WaitTally 
             site,
         )?;
         let [signal, reference] = sar_signal_reference(sample, reference_codes);
-        // SOURCE: libphy `phy_txtone_linear_pwr`, a zero reference read as one.
-        let reference = if reference == 0 { 1 } else { reference };
-        // The signal `<< 10` lies within 26 bits, so the quotient of the
-        // non-zero reference cannot wrap; the vendor keeps its low 16 bits.
-        let ratio = (i32::from(signal) << 10).wrapping_div(i32::from(reference)) as i16;
+        // SOURCE: libphy `phy_txtone_linear_pwr`, a zero reference read as
+        // one. `None` is that zero reference: the quotient by one is the
+        // dividend. The signal `<< 10` lies within 26 bits, so no quotient
+        // wraps; the vendor keeps its low 16 bits.
+        let dividend = i32::from(signal) << 10;
+        let ratio = dividend
+            .checked_div(i32::from(reference))
+            .unwrap_or(dividend) as i16;
         power = power.wrapping_add(ratio);
     }
     Ok(power)

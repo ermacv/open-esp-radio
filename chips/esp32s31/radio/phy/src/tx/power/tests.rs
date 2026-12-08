@@ -146,3 +146,40 @@ fn the_shift_is_held_within_forty() {
         assert_eq!(shift_of(PhyTxPowerMode::Wifi, first), shift, "{first}");
     }
 }
+
+/// Every rate code: each element's target read through its slot, the
+/// mapping written out by class, and every code past 42 zero.
+#[test]
+fn every_rate_reads_the_target_its_class_names() {
+    let profile = target_profile(127, core::array::from_fn(|index| (index as i8) * 4));
+    let expected = |rate: u8| -> Option<(i8, i8)> {
+        let index: i8 = match rate {
+            0..=7 => ((rate >> 1) & 1) as i8,
+            8 | 12 => 5,
+            9 | 13 => 4,
+            10 | 14 => 3,
+            11 | 15 => 2,
+            16..=23 => ((rate >> 1) & 7) as i8 + 6,
+            24..=31 => rate as i8 - 14,
+            41 | 42 => 0,
+            _ => return None,
+        };
+        let alternate = if (6..=9).contains(&index) {
+            index + 8
+        } else {
+            index
+        };
+        Some((index, alternate))
+    };
+    for rate in 0..=u8::MAX {
+        let pair = profile.pair(rate);
+        match expected(rate) {
+            Some((primary, alternate)) => assert_eq!(
+                pair,
+                PhyTxTargetPowerPair { primary, alternate },
+                "rate {rate}"
+            ),
+            None => assert_eq!(pair, PhyTxTargetPowerPair::ZERO, "rate {rate}"),
+        }
+    }
+}

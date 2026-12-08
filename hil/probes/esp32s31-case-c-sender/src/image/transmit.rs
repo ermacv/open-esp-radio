@@ -461,17 +461,23 @@ pub(super) fn queue_state(access: &mut RadioAccess) -> service::QueueState {
             MacTxQueueOwnership::Valid => service::QueueOwnership::Valid,
             MacTxQueueOwnership::Published => service::QueueOwnership::Published,
         },
-        raised: [
-            (
-                snapshot.pending.completion(),
-                service::QueueEvent::Completion,
-            ),
-            (snapshot.pending.timeout(), service::QueueEvent::Timeout),
-            (snapshot.pending.collision(), service::QueueEvent::Collision),
-        ]
-        .into_iter()
-        .filter_map(|(raised, event)| raised.then_some(event))
-        .collect(),
+        raised: service::QueueRaised {
+            completion: if snapshot.pending.completion() {
+                service::QueueEvent::Raised
+            } else {
+                service::QueueEvent::Clear
+            },
+            timeout: if snapshot.pending.timeout() {
+                service::QueueEvent::Raised
+            } else {
+                service::QueueEvent::Clear
+            },
+            collision: if snapshot.pending.collision() {
+                service::QueueEvent::Raised
+            } else {
+                service::QueueEvent::Clear
+            },
+        },
         active_state: snapshot.mac_active_state,
         hang: service::HangCounters {
             rx: snapshot.hang.rx,
