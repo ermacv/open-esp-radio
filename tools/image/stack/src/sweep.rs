@@ -3,9 +3,9 @@
 use crate::image::{Function, function_bytes};
 use oer_portable_riscv::{clic, machine::float};
 use oer_tools_analysis_riscv_decode::{
-    Access, AccessKind, AddressOp, Base, Comparison, Csr, Direction, Extensions, Flow, Instruction,
-    Integer, Link, Memory, Operand, Reg, Register, StackAccess, TableJump, Target, Trap, Undecoded,
-    decode, list_registers,
+    Access, AccessKind, Comparison, Computation, Csr, Direction, Extensions, Flow, Input,
+    Instruction, IntegerOp, Link, LoadWidth, Memory, Reg, Register, StackAccess, TableJump, Target,
+    Trap, Undecoded, decode, list_registers,
 };
 use oer_tools_analysis_riscv_decode::{DECODED, Extension};
 use oer_tools_analysis_riscv_model::*;
@@ -160,6 +160,24 @@ enum Fact {
     },
 }
 
+/// A word load into an integer register (`lw`, `c.lw`, `c.lwsp`): its
+/// access.
+fn word_load(instruction: &Instruction) -> Option<Access> {
+    match instruction.memory() {
+        Memory::Access(
+            access @ Access {
+                kind:
+                    AccessKind::Load {
+                        into: Register::Integer(_),
+                        width: LoadWidth::Word,
+                    },
+                ..
+            },
+        ) => Some(access),
+        _ => None,
+    }
+}
+
 fn bounded(entries: u32) -> Option<Fact> {
     (1..=MAX_ENTRIES)
         .contains(&entries)
@@ -180,23 +198,49 @@ fn fact(
             facts[r.get()]
         }
     };
-    match *instruction {
-        Instruction::I(Base::Lui { uimm, .. }) => Some(Fact::Constant(uimm.as_u32())),
-        Instruction::I(Base::Auipc { uimm, .. }) => {
-            Some(Fact::Constant(pc.wrapping_add(uimm.as_u32())))
-        }
-        Instruction::I(Base::Addi { imm, src1, .. }) => match get(src1) {
-            Some(Fact::Constant(value)) => Some(Fact::Constant(value.wrapping_add(imm.as_u32()))),
+    if let Some(load) = word_load(instruction) {
+        return match get(load.base) {
+            // An index offset by a constant still selects an entry of the
+            // compiler's table.
+            Some(Fact::TableAddress {
+                base: TableBase::Address(table),
+                entries,
+            }) if image.is_jump_table(table) => Some(Fact::TableEntry {
+                base: TableBase::Address(table),
+                entries,
+            }),
+            Some(Fact::TableAddress {
+                base: TableBase::Address(address),
+                entries,
+            }) => Some(Fact::TableEntry {
+                base: TableBase::Address(address.wrapping_add(load.displacement.cast_unsigned())),
+                entries,
+            }),
+            Some(Fact::TableAddress { base, entries }) if load.displacement == 0 => {
+                Some(Fact::TableEntry { base, entries })
+            }
+            _ => None,
+        };
+    }
+    let computation = instruction.value().single()?;
+    if let Some(value) = computation.constant(pc) {
+        return Some(Fact::Constant(value));
+    }
+    match (computation.op, computation.left, computation.right) {
+        (IntegerOp::Add, Input::Register(src1), Input::Immediate(imm)) => match get(src1) {
+            Some(Fact::Constant(value)) => Some(Fact::Constant(value.wrapping_add(imm))),
             _ => None,
         },
-        Instruction::I(Base::Andi { imm, .. }) if imm.as_i32() >= 0 => bounded(imm.as_u32() + 1),
-        Instruction::I(Base::Slli { shamt, src1, .. }) if shamt.get() == 2 => Some(Fact::Scaled {
+        (IntegerOp::And, Input::Register(_), Input::Immediate(imm)) if imm.cast_signed() >= 0 => {
+            bounded(imm + 1)
+        }
+        (IntegerOp::Shl, Input::Register(src1), Input::Immediate(2)) => Some(Fact::Scaled {
             entries: match get(src1) {
                 Some(Fact::Bounded { entries }) => Some(entries),
                 _ => None,
             },
         }),
-        Instruction::I(Base::Add { src1, src2, .. }) => {
+        (IntegerOp::Add, Input::Register(src1), Input::Register(src2)) => {
             let base = |r: Reg| match get(r) {
                 Some(Fact::Constant(address)) => Some(TableBase::Address(address)),
                 Some(Fact::Scaled { .. }) => None,
@@ -218,12 +262,7 @@ fn fact(
         // Zba `sh2add`: the index, rs1, scaled by a word, plus the base, rs2.
         // Only the shifted operand is an index; the compiler-table case of
         // `add`, with the table in either operand, is not admitted.
-        Instruction::Zba(Integer {
-            op: AddressOp::ShiftAdd2,
-            left,
-            right: Operand::Register(right),
-            ..
-        }) => {
+        (IntegerOp::ShiftAdd2, Input::Register(left), Input::Register(right)) => {
             let entries = match get(left) {
                 Some(Fact::Bounded { entries }) => Some(entries),
                 _ => None,
@@ -235,28 +274,6 @@ fn fact(
             };
             Some(Fact::TableAddress { base, entries })
         }
-        Instruction::I(Base::Lw { offset, base, .. }) => match get(base) {
-            // An index offset by a constant still selects an entry of the
-            // compiler's table.
-            Some(Fact::TableAddress {
-                base: TableBase::Address(table),
-                entries,
-            }) if image.is_jump_table(table) => Some(Fact::TableEntry {
-                base: TableBase::Address(table),
-                entries,
-            }),
-            Some(Fact::TableAddress {
-                base: TableBase::Address(address),
-                entries,
-            }) => Some(Fact::TableEntry {
-                base: TableBase::Address(address.wrapping_add(offset.as_u32())),
-                entries,
-            }),
-            Some(Fact::TableAddress { base, entries }) if offset.as_i32() == 0 => {
-                Some(Fact::TableEntry { base, entries })
-            }
-            _ => None,
-        },
         _ => None,
     }
 }
@@ -334,11 +351,8 @@ fn fall_through(instruction: &Instruction, facts: &[Option<Fact>; 32]) -> Option
 /// The upper-immediate value `auipc`/`lui` gave a register, as the target base
 /// of the immediately following `jalr`.
 fn upper(instruction: &Instruction, pc: u32) -> Option<(Reg, u32)> {
-    match instruction {
-        Instruction::I(Base::Lui { uimm, dest }) => Some((*dest, uimm.as_u32())),
-        Instruction::I(Base::Auipc { uimm, dest }) => Some((*dest, pc.wrapping_add(uimm.as_u32()))),
-        _ => None,
-    }
+    let computation = instruction.value().single()?;
+    Some((computation.dest, computation.constant(pc)?))
 }
 
 /// An instruction that can lower the hart's interrupt level (CLIC
@@ -382,7 +396,7 @@ impl std::fmt::Display for LevelDrop {
 /// The words outside the decoder's set that transfer no control: `wfi`
 /// (`0x10500073`, privileged ISA, its own encoding with every other field
 /// zero), which waits and continues at the next instruction. The trap
-/// returns are decoded (`Instruction::TrapReturn`), each a
+/// returns are decoded (their flow is `Flow::TrapReturn`), each a
 /// [`LevelDrop::Return`].
 const NO_TRANSFER: [u32; 1] = [0x1050_0073];
 
@@ -429,16 +443,18 @@ const ENTRY_ALIGNMENT: u64 = 16;
 /// The slack of `andi sp, sp, imm` beyond [`ENTRY_ALIGNMENT`], when the
 /// mask is `-N` for a power of two `N` above it.
 fn realignment(instruction: &Instruction) -> Option<u64> {
-    let Instruction::I(Base::Andi {
+    let Some(Computation {
+        op: IntegerOp::And,
         dest: Reg::SP,
-        src1: Reg::SP,
-        imm,
-    }) = *instruction
+        left: Input::Register(Reg::SP),
+        right: Input::Immediate(imm),
+    }) = instruction.value().single()
     else {
         return None;
     };
-    let alignment = u64::from(imm.as_i32().unsigned_abs());
-    (imm.as_i32() < 0 && alignment.is_power_of_two() && alignment > ENTRY_ALIGNMENT)
+    let imm = imm.cast_signed();
+    let alignment = u64::from(imm.unsigned_abs());
+    (imm < 0 && alignment.is_power_of_two() && alignment > ENTRY_ALIGNMENT)
         .then(|| alignment - ENTRY_ALIGNMENT)
 }
 
@@ -537,7 +553,7 @@ pub(crate) fn transfers(
             trap_state_writes.push((pc, access.csr));
         }
         // A trap return restores `mil` from `mcause.mpil`.
-        if let Instruction::TrapReturn(_) = instruction {
+        if let Flow::TrapReturn(_) = instruction.flow() {
             level_drops.push((pc, LevelDrop::Return));
         }
         // A float register read or written, or a float CSR accessed.
@@ -688,18 +704,17 @@ pub(crate) fn transfers(
         }
         previous = upper(&instruction, pc);
         let next = fact(&instruction, pc, &facts, image);
-        let load = match instruction {
-            Instruction::I(Base::Lw { offset, base, .. }) => Some(Load {
-                site: pc,
-                base: base.number(),
-                offset: offset.as_i32(),
-                address: match facts[base.get()] {
-                    Some(Fact::Constant(value)) => Some(value.wrapping_add(offset.as_u32())),
-                    _ => None,
-                },
-            }),
-            _ => None,
-        };
+        let load = word_load(&instruction).map(|access| Load {
+            site: pc,
+            base: access.base.number(),
+            offset: access.displacement,
+            address: match facts[access.base.get()] {
+                Some(Fact::Constant(value)) => {
+                    Some(value.wrapping_add(access.displacement.cast_unsigned()))
+                }
+                _ => None,
+            },
+        });
         for register in instruction.writes().integers() {
             writes_t0 |= register == Reg::T0;
             writes[register.get()] = Some(write(instruction, register));

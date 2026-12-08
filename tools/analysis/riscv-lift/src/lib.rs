@@ -39,7 +39,9 @@
     reason = "host tool: the ban covers the code an image reaches"
 )]
 use oer_tools_analysis_elf::rv32::{self, Role};
-use oer_tools_analysis_riscv_decode::{Comparison, DECODED, Flow, Instruction, Link, Target, Trap};
+use oer_tools_analysis_riscv_decode::{
+    Comparison, DECODED, Extension, Flow, Instruction, Link, Target, Trap,
+};
 use oer_tools_analysis_riscv_model::*;
 pub struct RiscvDecoder;
 impl FunctionDecoder for RiscvDecoder {
@@ -343,10 +345,17 @@ pub fn decode_instruction(bytes: &[u8]) -> Option<(Instruction, usize)> {
 /// lift to supported integer operations. This classification does not
 /// imply that all semantic effects are known.
 pub fn is_base_instruction(bytes: &[u8]) -> bool {
-    matches!(
-        decode_instruction(bytes),
-        Some((Instruction::I(_) | Instruction::M(_) | Instruction::A(_), _))
-    )
+    // `unimp` and a trap return are of no extension either: their flows
+    // tell them from the base.
+    decode_instruction(bytes).is_some_and(|(instruction, _)| {
+        matches!(
+            instruction.extension(),
+            None | Some(Extension::M | Extension::A)
+        ) && !matches!(
+            instruction.flow(),
+            Flow::Trap(Trap::Illegal) | Flow::TrapReturn(_)
+        )
+    })
 }
 
 mod semantics;

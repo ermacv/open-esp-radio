@@ -159,3 +159,15 @@ fn each_form_names_its_extension_and_the_base_none() {
     assert_eq!(half(0xb842).extension(), Some(Extension::Zcmp));
     assert_eq!(half(0x0000).extension(), None);
 }
+
+#[test]
+fn a_computation_of_no_register_has_its_constant() {
+    // lui a0, 0x12345; auipc a1, 0x1 at 0x4000_0010; addi a0, a0, 1
+    let single = |w| word(w).value().single().unwrap();
+    assert_eq!(single(0x1234_5537).constant(0x10), Some(0x1234_5000));
+    assert_eq!(single(0x0000_1597).constant(0x4000_0010), Some(0x4000_1010));
+    assert_eq!(single(0x0015_0513).constant(0), None);
+    // cm.mvsa01 has two destinations; a branch none.
+    assert_eq!(half(0xaca2).value().single(), None);
+    assert_eq!(word(0x00b5_0063).value().single(), None);
+}

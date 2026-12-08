@@ -56,6 +56,18 @@ impl Computation {
         }
     }
 
+    /// The value of a computation of no register, by the instruction at
+    /// `pc`: a `lui`'s constant, an `auipc`'s address. None for one that
+    /// reads a register.
+    pub fn constant(self, pc: u32) -> Option<u32> {
+        let input = |input| match input {
+            Input::Register(_) => None,
+            Input::Immediate(value) => Some(value),
+            Input::Pc => Some(pc),
+        };
+        Some(self.op.evaluate(input(self.left)?, input(self.right)?))
+    }
+
     /// `dest = source`, as `addi dest, source, 0` computes it.
     pub(crate) const fn copy(dest: Reg, source: Reg) -> Self {
         Self::immediate(IntegerOp::Add, dest, source, 0)
@@ -74,6 +86,14 @@ pub enum Value {
 }
 
 impl Value {
+    /// The computation of an instruction of one destination.
+    pub const fn single(self) -> Option<Computation> {
+        match self {
+            Self::One(computation) => Some(computation),
+            Self::None | Self::Two(..) => None,
+        }
+    }
+
     /// The computations, in their order.
     pub fn computations(self) -> impl Iterator<Item = Computation> {
         let (first, second) = match self {
