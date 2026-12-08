@@ -20,7 +20,7 @@ The ESP32-S31 Wi-Fi port's receive side over the HAL's receive ring.
 - **The port** (`Receive`, `AtRest`, `Running`, `Stopped`) starts the
   keeper with the published ring, the acceptance point, then publishes the
   MAC bank's mask; its stop masks the bank, orders the keeper to stop
-  (`Orders::STOP`), pends its line, awaits its end, retires the line and
+  (`Order::Stop`), pends its line, awaits its end, retires the line and
   takes the indication its life raised. It refuses nothing: what is still
   down is its reader's to give back. Its question of the ring's state
   (`report`) takes the permit only from a running keeper. It works over the

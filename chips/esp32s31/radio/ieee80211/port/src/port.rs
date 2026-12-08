@@ -10,7 +10,7 @@ use oer_portable_receive_keeper::Ends;
 
 use crate::{
     BankEnable, Indication, KeeperEnd, KeeperOutcome, KeeperRecord, KeeperRing, KeeperStart,
-    Masked, Orders, PortEnds, Unmasked,
+    Masked, Order, Orders, PortEnds, Unmasked,
 };
 
 /// What the keeper's start takes beside the ring, while it is at rest.
@@ -221,11 +221,11 @@ impl<
     {
         let Running { unmasked, ask } = running;
         let bank = unmasked.mask();
-        self.ends.orders.raise(Orders::STOP);
+        self.ends.orders.raise(Order::Stop.set());
         self.line.pend(hart);
         let (ended, end) = self.line.ended().await;
         let resting = self.line.retire(ended, hart);
-        let Indication(_) = self.ends.indication.take();
+        let _indication: Indication = self.ends.indication.take();
         let KeeperEnd {
             ring,
             edge,

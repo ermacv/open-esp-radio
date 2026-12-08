@@ -9,7 +9,7 @@ use core::pin::Pin;
 use core::task::{Context, Poll};
 
 use oer_chips_family_drivers_receive_list::{Anomaly, RebindBlocked};
-use oer_portable_hand_over::{AffineSpscQueue, Ask, Latch, LatchSet, Question};
+use oer_portable_hand_over::{AffineSpscQueue, Ask, Latch, Question};
 use oer_portable_receive_keeper::{Down, Ends, Place, Served, Stop};
 
 use super::*;
@@ -184,7 +184,7 @@ fn nothing_is_served_before_the_first_entry_and_each_entry_serves_once() {
     assert!(enter(&mut keeper).is_none());
     assert_eq!(*asked.borrow(), [Asked::Serve, Asked::Serve, Asked::Serve]);
     assert_eq!(fixture.raises.0.get(), 0, "nothing went down: no raise");
-    assert_eq!(fixture.indication.take(), Indication::NONE);
+    assert_eq!(fixture.indication.take(), Indication::EMPTY);
 }
 
 #[test]
@@ -221,7 +221,7 @@ fn a_service_that_sent_units_raises_the_port_once() {
 fn a_stop_before_the_first_entry_makes_the_edge_and_serves_nothing() {
     let fixture = fixture(Vec::new());
     let asked = fixture.asked.clone();
-    fixture.orders.raise(Orders::STOP);
+    fixture.orders.raise(Order::Stop.set());
     let mut keeper = core::pin::pin!(keep(fixture.start, |pend| pend));
     let end = enter(&mut keeper).expect("the stop ends the keeper at its first entry");
     assert_eq!(*asked.borrow(), [Asked::Stop]);
@@ -260,7 +260,7 @@ fn a_stop_after_services_ends_at_the_next_entry_with_the_record_of_each() {
     for _ in 0..4 {
         assert!(enter(&mut keeper).is_none());
     }
-    orders.raise(Orders::STOP);
+    orders.raise(Order::Stop.set());
     let end = enter(&mut keeper).expect("the stop is read at the next entry");
     assert_eq!(asked.borrow().last(), Some(&Asked::Stop));
     assert_eq!(
@@ -305,7 +305,10 @@ fn an_anomaly_is_kept_indicated_once_and_nothing_is_served_after_it() {
     let (orders, mut indication) = (fixture.orders, fixture.indication);
     let mut keeper = core::pin::pin!(keep(fixture.start, |pend| pend));
     enter(&mut keeper);
-    assert!(indication.take().anomaly(), "the indication");
+    assert!(
+        indication.take().contains(Indicated::Anomaly),
+        "the indication"
+    );
     assert_eq!(
         raises.0.get(),
         1,
@@ -313,7 +316,7 @@ fn an_anomaly_is_kept_indicated_once_and_nothing_is_served_after_it() {
     );
     enter(&mut keeper);
     enter(&mut keeper);
-    assert_eq!(indication.take(), Indication::NONE, "indicated once");
+    assert_eq!(indication.take(), Indication::EMPTY, "indicated once");
     assert_eq!(
         asked
             .borrow()
@@ -324,7 +327,7 @@ fn an_anomaly_is_kept_indicated_once_and_nothing_is_served_after_it() {
         "nothing served after the anomaly"
     );
     assert_eq!(raises.0.get(), 1);
-    orders.raise(Orders::STOP);
+    orders.raise(Order::Stop.set());
     let end = enter(&mut keeper).expect("the stop still ends it");
     assert_eq!(
         end.outcome,
@@ -350,25 +353,14 @@ fn an_anomaly_with_nothing_sent_still_raises_the_port() {
 fn the_end_gives_back_the_ends_and_latches_its_start_took() {
     let fixture = fixture(Vec::new());
     let orders = fixture.orders;
-    orders.raise(Orders::STOP);
+    orders.raise(Order::Stop.set());
     let mut keeper = core::pin::pin!(keep(fixture.start, |pend| pend));
     let mut end = enter(&mut keeper).expect("ended");
     // The orders' reader came back: a second stop reaches it.
-    orders.raise(Orders::STOP);
-    assert!(end.orders.take().stops());
+    orders.raise(Order::Stop.set());
+    assert!(end.orders.take().contains(Order::Stop));
     // The down queue's sender came back with room.
     assert!(end.ends.down.try_reserve().is_ok());
-}
-
-#[test]
-fn the_latch_sets_keep_only_their_members() {
-    assert_eq!(Orders::of_word(u32::MAX), Orders::STOP);
-    assert_eq!(Orders::of_word(Orders::STOP.word()), Orders::STOP);
-    assert!(!Orders::NONE.stops());
-    assert_eq!(Orders::NONE.word(), 0, "no order raises nothing");
-    assert_eq!(Indication::NONE.word(), 0, "no indication raises nothing");
-    assert_eq!(Indication::of_word(u32::MAX), Indication::ANOMALY);
-    assert!(!Indication::NONE.anomaly());
 }
 
 /// What the guard did to the enable word, in order.

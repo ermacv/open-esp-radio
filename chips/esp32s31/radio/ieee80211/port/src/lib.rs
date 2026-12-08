@@ -29,7 +29,7 @@
 //!   [`Unmasked`]) whose drop masks every source.
 //! - The port ([`Receive`]) starts the keeper with the published ring (the
 //!   acceptance point) and then publishes the bank's mask; its stop masks
-//!   the bank, raises [`Orders::STOP`], pends the keeper's line, awaits its
+//!   the bank, raises [`Order::Stop`], pends the keeper's line, awaits its
 //!   end and retires the line. It works over the platform's contract of a
 //!   level task's line
 //!   ([`LevelTaskLine`](oer_chips_family_platform_port::LevelTaskLine)),
@@ -48,7 +48,7 @@ use oer_chips_esp32s31_hal::system::owner::MacInterruptEnable;
 use oer_chips_family_drivers_receive_list::{Anomaly, RebindBlocked};
 use oer_chips_family_platform_port::LevelRun;
 use oer_portable_hand_over::{
-    AffineSpscReceiver, AffineSpscSender, Answerer, Asker, LatchRaise, LatchSet, LatchTake,
+    AffineSpscReceiver, AffineSpscSender, Answerer, Asker, LatchRaise, LatchTake,
 };
 use oer_portable_receive_keeper::{Down, Ends, Place, Served, Stop};
 
@@ -59,60 +59,36 @@ pub use mac::{MacEvents, MacRaise, MacSeen, mac_hand_over, wifi_interrupt};
 pub use port::{AtRest, KeeperParts, Receive, Running, Stopped};
 pub use ring::{HalRing, RingWords};
 
+use oer_portable_bounded::Set;
+
 #[cfg(test)]
 mod tests;
 
+oer_portable_bounded::members! {
+    /// An order of the port to its keeper.
+    #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+    pub enum Order {
+        /// End the service: the walker's edge, and the keeper's end.
+        Stop,
+    }
+}
+
 /// What the port orders its keeper, as the orders' latch holds them.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub struct Orders(u32);
+pub type Orders = Set<Order>;
 
-impl Orders {
-    /// No order.
-    pub const NONE: Self = Self(0);
-    /// End the service: the walker's edge, and the keeper's end.
-    pub const STOP: Self = Self(1);
-
-    /// Whether the set holds the stop.
-    pub const fn stops(self) -> bool {
-        self.0 & Self::STOP.0 != 0
+oer_portable_bounded::members! {
+    /// What the keeper indicates to the port. An indication carries no
+    /// payload; what was observed is the keeper's outcome
+    /// ([`KeeperOutcome`]), given with its end.
+    #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+    pub enum Indicated {
+        /// The walk saw what the hardware must not do.
+        Anomaly,
     }
 }
 
-impl LatchSet for Orders {
-    fn word(self) -> u32 {
-        self.0
-    }
-    fn of_word(word: u32) -> Self {
-        Self(word & Self::STOP.0)
-    }
-}
-
-/// The keeper's indication to the port: its walk saw what the hardware
-/// must not do. It carries no payload; what was observed is the keeper's
-/// outcome ([`KeeperOutcome`]), given with its end.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub struct Indication(u32);
-
-impl Indication {
-    /// Nothing indicated.
-    pub const NONE: Self = Self(0);
-    /// An anomaly of the walk.
-    pub const ANOMALY: Self = Self(1);
-
-    /// Whether the set holds the anomaly.
-    pub const fn anomaly(self) -> bool {
-        self.0 & Self::ANOMALY.0 != 0
-    }
-}
-
-impl LatchSet for Indication {
-    fn word(self) -> u32 {
-        self.0
-    }
-    fn of_word(word: u32) -> Self {
-        Self(word & Self::ANOMALY.0)
-    }
-}
+/// The keeper's indications to the port, as their latch holds them.
+pub type Indication = Set<Indicated>;
 
 /// One service of a ring: what the keeper served and the walk's end.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -308,19 +284,19 @@ where
     let enabled = walker;
     let mut record = KeeperRecord::default();
     let outcome = loop {
-        if orders.take().stops() {
+        if orders.take().contains(Order::Stop) {
             break KeeperOutcome::Stopped;
         }
         record.entries = record.entries.saturating_add(1);
         answer(&mut ring, &raise, &mut question);
         if let Err(anomaly) = entry(&mut ring, &mut ends, &mut record, &raise) {
-            indication.raise(Indication::ANOMALY);
+            indication.raise(Indicated::Anomaly.set());
             // The port is raised once, for the unit and the anomaly both.
             raise.raise();
             // Nothing more is served: the questions answered until the stop.
             loop {
                 raise.next_entry().await;
-                if orders.take().stops() {
+                if orders.take().contains(Order::Stop) {
                     break;
                 }
                 record.entries = record.entries.saturating_add(1);
