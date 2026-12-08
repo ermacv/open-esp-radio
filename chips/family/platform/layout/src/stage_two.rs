@@ -163,8 +163,8 @@ impl PayloadCrc {
 
     /// Hashes the next payload byte.
     pub fn push(&mut self, byte: u8) {
-        let in_field = self.index >= self.field && self.index - self.field < size_of::<u32>();
-        let byte = if in_field { 0 } else { byte };
+        let field = self.field..self.field.saturating_add(size_of::<u32>());
+        let byte = if field.contains(&self.index) { 0 } else { byte };
         self.index += 1;
         self.state ^= u32::from(byte);
         for _ in 0..8 {
