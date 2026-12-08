@@ -64,7 +64,7 @@ compiler verdict. JSON has a versioned image envelope with per-crate
 
 ## Taken addresses
 
-Every crate the driver compiles has a schema-1 sidecar
+Every crate the driver compiles has a schema-2 sidecar
 `<crate><extra-filename>.taken.json`: each function whose address the code
 generated for the crate takes, each indirect call it makes, each
 function pointer given another class, and each cast that would make a
@@ -114,6 +114,25 @@ MIR inlined, the inlined callee's):
 | `pointer-cast` | a pointer cast to a pointer to a type holding a function pointer, from a pointer to a type that holds none at that place, or from an integer |
 | `transmute` | a transmute into a type holding a function pointer, from a type that holds none at that place |
 | `union` | a union whose fields hold function pointers of different classes |
+
+**The calls.** The sidecar also lists the bodies it read and their direct
+calls, which a closure over the image reads:
+
+- `instances`: every instance whose body was read, `generated` by the
+  crate or `not-generated`. The crate's generated instances are read, and
+  so is every callee with a body they reach that the crate does not
+  generate, such as a precondition check behind the UB checks in a body
+  `core` optimised: a body is read whether it is generated or not.
+- `edges`: every direct call of a body read, to the resolved callee's
+  symbol, and every drop of a place that is no trait object, to its drop
+  glue. A virtual call, an intrinsic and an empty shim are no edge.
+- `bodiless`: every callee the compiler has no body for, by kind: `shim`,
+  `foreign` (the linker's, an assembly's or the ROM's), `constructor`, or
+  `item` (a function of another crate whose metadata carries no MIR, such
+  as a non-generic function of the prebuilt `core`).
+
+A class is read only from a function pointer type (`bridge::FnPointer`),
+so the rule by place never meets a place without one.
 
 The pinned public API panics on an async closure's kind
 (`CoroutineClosure`): the bridge answers it as the tuple of its captures,

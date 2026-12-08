@@ -17,10 +17,21 @@ use rustc_middle::{
 };
 use rustc_public::{
     mir::{alloc::AllocId, mono::Instance, mono::StaticDef},
-    ty::{FnDef, Span, Ty},
+    ty::{FnDef, RigidTy, Span, Ty, TyKind},
 };
 
 use crate::taken::Class;
+
+/// A function pointer type, which [`Classes::pointer`] classes.
+#[derive(Clone, Copy, Debug)]
+pub struct FnPointer(Ty);
+
+impl FnPointer {
+    /// `ty`, where `kind` (its kind) is a function pointer's.
+    pub fn of(kind: &TyKind, ty: Ty) -> Option<Self> {
+        matches!(kind, TyKind::RigidTy(RigidTy::FnPtr(..))).then_some(Self(ty))
+    }
+}
 
 /// What the compiler generates for the crate, and the questions about it
 /// only its private crates answer.
@@ -37,8 +48,8 @@ pub struct Generated<'a> {
 /// The class of an indirect call or of a target, by the compiler's types.
 pub trait Classes {
     /// A function pointer type's class: its signature with its ABI, regions
-    /// erased and `unsafe` dropped. `None` for any other type.
-    fn pointer(&self, ty: Ty) -> Option<Class>;
+    /// erased and `unsafe` dropped.
+    fn pointer(&self, pointer: FnPointer) -> Class;
     /// The trait method `def` names, or that an impl's method implements.
     fn method(&self, def: FnDef) -> Class;
     /// The drop of a trait object type (regions erased).
@@ -203,12 +214,9 @@ impl Classes for Compiler<'_> {
         }
     }
 
-    fn pointer(&self, ty: Ty) -> Option<Class> {
-        let ty: ty::Ty<'_> = rustc_public::rustc_internal::internal(self.0, ty);
-        match ty.kind() {
-            ty::FnPtr(..) | ty::FnDef(..) => Some(self.signature(ty.fn_sig(self.0))),
-            _ => None,
-        }
+    fn pointer(&self, pointer: FnPointer) -> Class {
+        let ty: ty::Ty<'_> = rustc_public::rustc_internal::internal(self.0, pointer.0);
+        self.signature(ty.fn_sig(self.0))
     }
 
     fn method(&self, def: FnDef) -> Class {

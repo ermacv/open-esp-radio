@@ -168,3 +168,31 @@ pub fn async_closure(function: fn(u32)) {
     };
     core::hint::black_box(closure);
 }
+
+#[inline(never)]
+pub fn calls_direct() -> u32 {
+    plain(&3)
+}
+
+/// `core`'s generic body, generated here through its pointer: its MIR keeps
+/// the UB checks' precondition call, a callee with a body no crate
+/// generates.
+#[inline(never)]
+pub fn raw_parts() -> unsafe fn(*const u32, usize) -> &'static [u32] {
+    core::slice::from_raw_parts::<u32>
+}
+
+unsafe extern "C" {
+    fn external(value: u32) -> u32;
+}
+
+#[inline(never)]
+pub fn calls_external() -> u32 {
+    // SAFETY: the fixture is compiled, never run.
+    unsafe { external(1) }
+}
+
+#[inline(never)]
+pub fn wrapped(value: Option<u32>) -> Option<Option<u32>> {
+    value.map(Some)
+}
