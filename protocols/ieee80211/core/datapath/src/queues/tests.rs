@@ -12,12 +12,16 @@ const VO: WmmUserPriority = WmmUserPriority::UP6;
 type Station = TxQueues<u32, 16, 1>;
 type Access = TxQueues<u32, 32, 3>;
 
-fn q(tid: WmmUserPriority) -> QueueId {
+fn q(tid: WmmUserPriority) -> QueueId<1> {
     QueueId::of_tid(tid)
 }
 
-fn of(peer: u8, tid: WmmUserPriority) -> QueueId {
-    QueueId::new(peer, tid).unwrap()
+fn peer<const PEERS: usize>(number: u8) -> Peer<PEERS> {
+    Peer::new(number).unwrap()
+}
+
+fn of<const PEERS: usize>(number: u8, tid: WmmUserPriority) -> QueueId<PEERS> {
+    QueueId::new(peer(number), tid)
 }
 
 fn msdu(tag: u32, priority: WmmUserPriority) -> OutboundMsdu<u32> {
@@ -148,7 +152,7 @@ fn peers_share_the_air_and_several_tids_earn_a_peer_no_more() {
     let mut turns = [0_u32; 2];
     for _ in 0..12 {
         let queue = queues.select(None).unwrap();
-        turns[usize::from(queue.peer())] += 1;
+        turns[usize::from(queue.peer().to_u8())] += 1;
         let _msdu = queues.pop(queue);
         queues.charge(queue, estimated(1000));
     }
@@ -162,16 +166,19 @@ fn peers_share_the_air_and_several_tids_earn_a_peer_no_more() {
     let mut air = [0_u32; 2];
     for _ in 0..9 {
         let queue = queues.select(None).unwrap();
-        let cost = if queue.peer() == 0 { 2000 } else { 1000 };
-        air[usize::from(queue.peer())] += cost;
+        let cost = if queue.peer().to_u8() == 0 {
+            2000
+        } else {
+            1000
+        };
+        air[usize::from(queue.peer().to_u8())] += cost;
         let _msdu = queues.pop(queue);
         queues.charge(queue, estimated(cost));
     }
     assert!(air[0].abs_diff(air[1]) <= 2000, "{air:?}");
 }
 
-/// A full pool refuses with the MSDU back; a stop takes every MSDU, once;
-/// a queue past the peers is refused.
+/// A full pool refuses with the MSDU back; a stop takes every MSDU, once.
 #[test]
 fn a_full_pool_refuses_and_a_drain_returns_every_msdu_once() {
     let mut queues = TxQueues::<u32, 4, 1>::new();
@@ -189,11 +196,6 @@ fn a_full_pool_refuses_and_a_drain_returns_every_msdu_once() {
     back.sort_unstable();
     assert_eq!(back, [0, 1, 2, 3]);
     assert!(queues.count() == 0 && queues.has_room());
-    assert_eq!(
-        queues.push(of(1, BE), msdu(7, BE)).err().map(|m| m.memory),
-        Some(7),
-        "one peer only"
-    );
     for tag in 0..4 {
         assert!(queues.push(q(VO), msdu(tag, VO)).is_ok());
     }
@@ -274,10 +276,10 @@ fn a_peer_s_drain_returns_its_msdus_and_only_its_own() {
     queues.charge(of(0, BE), estimated(5_000));
     queues.block(of(0, BE3));
     let mut back = Vec::new();
-    while let Some(msdu) = queues.pop_peer(0) {
+    while let Some(msdu) = queues.pop_peer(peer(0)) {
         back.push(msdu.memory);
     }
-    queues.reset_peer(0);
+    queues.reset_peer(peer(0));
     back.sort_unstable();
     assert_eq!(back, [1, 2]);
     assert_eq!(

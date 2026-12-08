@@ -17,46 +17,87 @@
 //! it. An MSDU the pool cannot take stays in the network's queue.
 
 use crate::plane::OutboundMsdu;
+use oer_portable_bounded::Index;
 use oer_protocols_ieee80211_contracts_port::TxEstimate;
 use oer_protocols_ieee80211_wire::qos::WmmUserPriority;
 
+use crate::engine::Peer;
+
 /// No place: the end of a list.
 const END: u8 = u8::MAX;
+/// The bits of a TID in a queue's position.
+const TID_BITS: u32 = 3;
 /// TIDs, hence queues, of one peer.
-const TIDS: usize = 8;
+const TIDS: usize = 1 << TID_BITS;
 
 /// One logical queue: a peer's TID.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct QueueId(u8);
+pub struct QueueId<const PEERS: usize> {
+    peer: Peer<PEERS>,
+    tid: WmmUserPriority,
+}
 
-impl QueueId {
-    /// `peer`'s queue of `tid`; `None` past the queues there are.
-    pub const fn new(peer: u8, tid: WmmUserPriority) -> Option<Self> {
-        match peer.checked_mul(TIDS as u8) {
-            Some(base) => match base.checked_add(tid.value()) {
-                Some(id) if (id as usize) < 128 => Some(Self(id)),
-                _ => None,
-            },
-            None => None,
+impl<const PEERS: usize> QueueId<PEERS> {
+    /// `peer`'s queue of `tid`.
+    pub const fn new(peer: Peer<PEERS>, tid: WmmUserPriority) -> Self {
+        Self { peer, tid }
+    }
+
+    pub const fn peer(self) -> Peer<PEERS> {
+        self.peer
+    }
+
+    pub const fn tid(self) -> WmmUserPriority {
+        self.tid
+    }
+
+    /// The TID as an index of a peer's queues.
+    fn tid_index(self) -> Index<TIDS> {
+        Index::residue(usize::from(self.tid.value()))
+    }
+
+    /// The queue's position in the masks: its peer's eight bits, then its
+    /// TID's. Every queue of `PEERS` peers has a bit of a `u128`, or the
+    /// queues refuse to build.
+    fn position(self) -> u32 {
+        const {
+            if PEERS == 0 || PEERS * TIDS > 128 {
+                panic!("one to sixteen peers: a queue is a bit of a u128");
+            }
+        };
+        u32::from(self.peer.to_u8()).wrapping_shl(TID_BITS) | u32::from(self.tid.value())
+    }
+
+    /// `table`'s entry of this queue.
+    fn read<T: Copy>(self, table: &[[T; TIDS]; PEERS]) -> T {
+        self.tid_index().read(self.peer.entry(table))
+    }
+
+    fn slot<T>(self, table: &mut [[T; TIDS]; PEERS]) -> &mut T {
+        self.tid_index().slot(self.peer.slot(table))
+    }
+
+    fn bit(self) -> u128 {
+        1_u128.wrapping_shl(self.position())
+    }
+
+    /// The queue of a set bit of the masks, `position` its trailing zeros.
+    /// A mask holds the bits of queues alone, below 128: the low byte is
+    /// the whole position, its peer one of the `PEERS` (the reduction
+    /// below `PEERS` is the reads' own).
+    fn of_bit(position: u32) -> Self {
+        let [low, ..] = position.to_le_bytes();
+        Self {
+            peer: Peer::of_index(Index::residue(usize::from(low.wrapping_shr(TID_BITS)))),
+            tid: Index::<TIDS>::residue(usize::from(low)).read(&WmmUserPriority::ALL),
         }
     }
+}
 
+impl QueueId<1> {
     /// The station's one peer's queue of `tid`.
     pub const fn of_tid(tid: WmmUserPriority) -> Self {
-        Self(tid.value())
-    }
-
-    pub const fn peer(self) -> u8 {
-        self.0 >> 3
-    }
-
-    pub fn tid(self) -> WmmUserPriority {
-        // Below 8.
-        WmmUserPriority::new(self.0 & 7).unwrap_or(WmmUserPriority::UP0)
-    }
-
-    const fn bit(self) -> u128 {
-        1 << (self.0 & 127)
+        Self::new(crate::engine::ACCESS_POINT, tid)
     }
 }
 
@@ -98,9 +139,6 @@ impl<M, const POOL: usize, const PEERS: usize> TxQueues<M, POOL, PEERS> {
         const {
             if POOL >= END as usize {
                 panic!("a pool place is a u8 below END");
-            }
-            if PEERS == 0 || PEERS * TIDS > 128 {
-                panic!("one to sixteen peers: a queue is a bit of a u128");
             }
         };
         Self {
@@ -151,7 +189,7 @@ impl<M, const POOL: usize, const PEERS: usize> TxQueues<M, POOL, PEERS> {
     }
 
     /// Whether `queue` holds an MSDU and does not wait.
-    pub const fn ready(&self, queue: QueueId) -> bool {
+    pub fn ready(&self, queue: QueueId<PEERS>) -> bool {
         self.active & !self.blocked & queue.bit() != 0
     }
 
@@ -159,10 +197,10 @@ impl<M, const POOL: usize, const PEERS: usize> TxQueues<M, POOL, PEERS> {
     /// queue's others, written into its pool place.
     ///
     /// # Errors
-    /// The memory back: the pool is full or `queue` is past the peers.
+    /// The memory back: the pool is full.
     pub fn push_parts(
         &mut self,
-        queue: QueueId,
+        queue: QueueId<PEERS>,
         memory: M,
         length: usize,
         priority: WmmUserPriority,
@@ -181,11 +219,12 @@ impl<M, const POOL: usize, const PEERS: usize> TxQueues<M, POOL, PEERS> {
     /// Queue `msdu` behind its queue's others.
     ///
     /// # Errors
-    /// The MSDU back: the pool is full or `queue` is past the peers.
-    pub fn push(&mut self, queue: QueueId, msdu: OutboundMsdu<M>) -> Result<(), OutboundMsdu<M>> {
-        if usize::from(queue.peer()) >= PEERS {
-            return Err(msdu);
-        }
+    /// The MSDU back: the pool is full.
+    pub fn push(
+        &mut self,
+        queue: QueueId<PEERS>,
+        msdu: OutboundMsdu<M>,
+    ) -> Result<(), OutboundMsdu<M>> {
         let Some(place) = self.take_free() else {
             return Err(msdu);
         };
@@ -205,15 +244,12 @@ impl<M, const POOL: usize, const PEERS: usize> TxQueues<M, POOL, PEERS> {
     ///
     /// # Errors
     /// The MSDU back: the pool is full, which a place just emptied rules
-    /// out, or `queue` is past the peers.
+    /// out.
     pub fn push_front(
         &mut self,
-        queue: QueueId,
+        queue: QueueId<PEERS>,
         msdu: OutboundMsdu<M>,
     ) -> Result<(), OutboundMsdu<M>> {
-        if usize::from(queue.peer()) >= PEERS {
-            return Err(msdu);
-        }
         let Some(place) = self.take_free() else {
             return Err(msdu);
         };
@@ -228,7 +264,7 @@ impl<M, const POOL: usize, const PEERS: usize> TxQueues<M, POOL, PEERS> {
     }
 
     /// The oldest MSDU of `queue`.
-    pub fn pop(&mut self, queue: QueueId) -> Option<OutboundMsdu<M>> {
+    pub fn pop(&mut self, queue: QueueId<PEERS>) -> Option<OutboundMsdu<M>> {
         let place = self.head(queue);
         if place == END {
             return None;
@@ -250,13 +286,15 @@ impl<M, const POOL: usize, const PEERS: usize> TxQueues<M, POOL, PEERS> {
 
     /// The oldest MSDU of any queue: for a stop, which returns them all.
     pub fn pop_any(&mut self) -> Option<OutboundMsdu<M>> {
-        let queue = QueueId(u8::try_from(self.active.trailing_zeros()).ok()?);
-        self.pop(queue)
+        if self.active == 0 {
+            return None;
+        }
+        self.pop(QueueId::of_bit(self.active.trailing_zeros()))
     }
 
     /// `queue`'s head waits for its window: the queue is not ready until
     /// [`Self::unblock`].
-    pub fn block(&mut self, queue: QueueId) {
+    pub fn block(&mut self, queue: QueueId<PEERS>) {
         self.blocked |= queue.bit();
     }
 
@@ -267,7 +305,7 @@ impl<M, const POOL: usize, const PEERS: usize> TxQueues<M, POOL, PEERS> {
     }
 
     /// The queue the next transmission starts from, `hold` aside.
-    pub fn select(&self, hold: Option<QueueId>) -> Option<QueueId> {
+    pub fn select(&self, hold: Option<QueueId<PEERS>>) -> Option<QueueId<PEERS>> {
         let mut ready = self.active & !self.blocked;
         if let Some(hold) = hold {
             ready &= !hold.bit();
@@ -277,25 +315,23 @@ impl<M, const POOL: usize, const PEERS: usize> TxQueues<M, POOL, PEERS> {
         }
         // Only one: no comparison.
         if ready.is_power_of_two() {
-            return u8::try_from(ready.trailing_zeros()).ok().map(QueueId);
+            return Some(QueueId::of_bit(ready.trailing_zeros()));
         }
         // The highest category any ready queue holds.
-        let rank = (0..PEERS)
-            .flat_map(|peer| WmmUserPriority::ALL.into_iter().map(move |tid| (peer, tid)))
-            .filter_map(|(peer, tid)| QueueId::new(u8::try_from(peer).ok()?, tid))
+        let rank = Peer::<PEERS>::every()
+            .flat_map(|peer| {
+                WmmUserPriority::ALL
+                    .into_iter()
+                    .map(move |tid| QueueId::new(peer, tid))
+            })
             .filter(|queue| ready & queue.bit() != 0)
             .map(|queue| rank(queue.tid()))
             .max()?;
-        let mut best: Option<(u32, u32, QueueId)> = None;
-        for peer in 0..PEERS {
-            let Some(peer_id) = u8::try_from(peer).ok() else {
-                continue;
-            };
-            let peer_air = self.peer_served.get(peer).copied().unwrap_or(0);
+        let mut best: Option<(u32, u32, QueueId<PEERS>)> = None;
+        for peer in Peer::<PEERS>::every() {
+            let peer_air = peer.read(&self.peer_served);
             for tid in WmmUserPriority::ALL {
-                let Some(queue) = QueueId::new(peer_id, tid) else {
-                    continue;
-                };
+                let queue = QueueId::new(peer, tid);
                 if ready & queue.bit() == 0 || self::rank(tid) != rank {
                     continue;
                 }
@@ -314,7 +350,7 @@ impl<M, const POOL: usize, const PEERS: usize> TxQueues<M, POOL, PEERS> {
     /// One attempt of `queue` ended, costing `cost`: its queue and its peer
     /// take it once. An attempt of unknown cost takes the dearest known
     /// one, never nothing.
-    pub fn charge(&mut self, queue: QueueId, cost: TxEstimate) {
+    pub fn charge(&mut self, queue: QueueId<PEERS>, cost: TxEstimate) {
         // The counters hold microseconds in a `u32`: an estimate past it
         // is charged as an unknown one.
         let known = match cost {
@@ -328,17 +364,10 @@ impl<M, const POOL: usize, const PEERS: usize> TxQueues<M, POOL, PEERS> {
             }
             None => self.dearest.max(1),
         };
-        let peer = usize::from(queue.peer());
-        if let Some(served) = self
-            .served
-            .get_mut(peer)
-            .and_then(|tids| tids.get_mut(usize::from(queue.tid().value())))
-        {
-            *served = served.saturating_add(micros);
-        }
-        if let Some(served) = self.peer_served.get_mut(peer) {
-            *served = served.saturating_add(micros);
-        }
+        let served = queue.slot(&mut self.served);
+        *served = served.saturating_add(micros);
+        let served = queue.peer().slot(&mut self.peer_served);
+        *served = served.saturating_add(micros);
         // Accounts are compared with each other only: once one nears its
         // end, every account of its kind halves, which keeps their order
         // (a < b gives a / 2 <= b / 2) in every category, so none saturates.
@@ -347,9 +376,8 @@ impl<M, const POOL: usize, const PEERS: usize> TxQueues<M, POOL, PEERS> {
                 *served >>= 1;
             }
         }
-        if let Some(tids) = self.served.get_mut(peer)
-            && tids.iter().any(|served| *served > u32::MAX / 2)
-        {
+        let tids = queue.peer().slot(&mut self.served);
+        if tids.iter().any(|served| *served > u32::MAX / 2) {
             for served in tids {
                 *served >>= 1;
             }
@@ -358,26 +386,21 @@ impl<M, const POOL: usize, const PEERS: usize> TxQueues<M, POOL, PEERS> {
 
     /// The oldest MSDU of any of `peer`'s queues: for an association that
     /// ended, whose MSDUs go back one by one.
-    pub fn pop_peer(&mut self, peer: u8) -> Option<OutboundMsdu<M>> {
+    pub fn pop_peer(&mut self, peer: Peer<PEERS>) -> Option<OutboundMsdu<M>> {
         let mine = self.active & Self::peer_mask(peer);
         if mine == 0 {
             return None;
         }
-        let queue = QueueId(u8::try_from(mine.trailing_zeros()).ok()?);
-        self.pop(queue)
+        self.pop(QueueId::of_bit(mine.trailing_zeros()))
     }
 
     /// Start `peer`'s accounts anew and clear its waits, its queues empty:
     /// no later association of its place is charged for an earlier one's
     /// air or waits on its window.
-    pub fn reset_peer(&mut self, peer: u8) {
+    pub fn reset_peer(&mut self, peer: Peer<PEERS>) {
         self.blocked &= !Self::peer_mask(peer);
-        if let Some(tids) = self.served.get_mut(usize::from(peer)) {
-            *tids = [0; TIDS];
-        }
-        if let Some(served) = self.peer_served.get_mut(usize::from(peer)) {
-            *served = 0;
-        }
+        *peer.slot(&mut self.served) = [0; TIDS];
+        *peer.slot(&mut self.peer_served) = 0;
     }
 
     /// Hand every queued MSDU to `returned`, every queue emptied.
@@ -388,19 +411,13 @@ impl<M, const POOL: usize, const PEERS: usize> TxQueues<M, POOL, PEERS> {
         self.blocked = 0;
     }
 
-    const fn peer_mask(peer: u8) -> u128 {
-        match (peer as u32).checked_mul(TIDS as u32) {
-            Some(shift) if shift < 128 => 0xff << shift,
-            _ => 0,
-        }
+    /// The bits of `peer`'s queues: its first queue's eight.
+    fn peer_mask(peer: Peer<PEERS>) -> u128 {
+        0xff_u128.wrapping_shl(QueueId::new(peer, WmmUserPriority::UP0).position())
     }
 
-    pub fn air(&self, queue: QueueId) -> u32 {
-        self.served
-            .get(usize::from(queue.peer()))
-            .and_then(|tids| tids.get(usize::from(queue.tid().value())))
-            .copied()
-            .unwrap_or(0)
+    pub fn air(&self, queue: QueueId<PEERS>) -> u32 {
+        queue.read(&self.served)
     }
 
     fn take_free(&mut self) -> Option<u8> {
@@ -431,46 +448,26 @@ impl<M, const POOL: usize, const PEERS: usize> TxQueues<M, POOL, PEERS> {
         }
     }
 
-    fn head(&self, queue: QueueId) -> u8 {
-        self.heads
-            .get(usize::from(queue.peer()))
-            .and_then(|tids| tids.get(usize::from(queue.tid().value())))
-            .copied()
-            .unwrap_or(END)
+    fn head(&self, queue: QueueId<PEERS>) -> u8 {
+        queue.read(&self.heads)
     }
 
-    fn tail(&self, queue: QueueId) -> u8 {
-        self.tails
-            .get(usize::from(queue.peer()))
-            .and_then(|tids| tids.get(usize::from(queue.tid().value())))
-            .copied()
-            .unwrap_or(END)
+    fn tail(&self, queue: QueueId<PEERS>) -> u8 {
+        queue.read(&self.tails)
     }
 
-    fn set_head(&mut self, queue: QueueId, place: u8) {
-        if let Some(slot) = self
-            .heads
-            .get_mut(usize::from(queue.peer()))
-            .and_then(|tids| tids.get_mut(usize::from(queue.tid().value())))
-        {
-            *slot = place;
-        }
+    fn set_head(&mut self, queue: QueueId<PEERS>, place: u8) {
+        *queue.slot(&mut self.heads) = place;
     }
 
-    fn set_tail(&mut self, queue: QueueId, place: u8) {
-        if let Some(slot) = self
-            .tails
-            .get_mut(usize::from(queue.peer()))
-            .and_then(|tids| tids.get_mut(usize::from(queue.tid().value())))
-        {
-            *slot = place;
-        }
+    fn set_tail(&mut self, queue: QueueId<PEERS>, place: u8) {
+        *queue.slot(&mut self.tails) = place;
     }
 
     /// `queue` starts to hold MSDUs: neither it nor its peer takes credit
     /// for air it did not ask for while idle. Each starts level with the
     /// least served of its kind that holds MSDUs.
-    fn activated(&mut self, queue: QueueId) {
+    fn activated(&mut self, queue: QueueId<PEERS>) {
         let peer = queue.peer();
         let peer_was_idle = self.active & Self::peer_mask(peer) == 0;
         self.active |= queue.bit();
@@ -478,30 +475,22 @@ impl<M, const POOL: usize, const PEERS: usize> TxQueues<M, POOL, PEERS> {
         let least_queue = WmmUserPriority::ALL
             .into_iter()
             .filter(|tid| *tid != queue.tid() && rank(*tid) == category)
-            .filter_map(|tid| QueueId::new(peer, tid))
+            .map(|tid| QueueId::new(peer, tid))
             .filter(|other| self.active & other.bit() != 0)
             .map(|other| self.air(other))
             .min();
-        if let (Some(least), Some(served)) = (
-            least_queue,
-            self.served
-                .get_mut(usize::from(peer))
-                .and_then(|tids| tids.get_mut(usize::from(queue.tid().value()))),
-        ) {
+        if let Some(least) = least_queue {
+            let served = queue.slot(&mut self.served);
             *served = (*served).max(least);
         }
         if peer_was_idle {
-            let least_peer = (0..PEERS)
-                .filter(|other| *other != usize::from(peer))
-                .filter(|other| {
-                    u8::try_from(*other)
-                        .is_ok_and(|other| self.active & Self::peer_mask(other) != 0)
-                })
-                .filter_map(|other| self.peer_served.get(other).copied())
+            let least_peer = Peer::<PEERS>::every()
+                .filter(|other| *other != peer)
+                .filter(|other| self.active & Self::peer_mask(*other) != 0)
+                .map(|other| other.read(&self.peer_served))
                 .min();
-            if let (Some(least), Some(served)) =
-                (least_peer, self.peer_served.get_mut(usize::from(peer)))
-            {
+            if let Some(least) = least_peer {
+                let served = peer.slot(&mut self.peer_served);
                 *served = (*served).max(least);
             }
         }
