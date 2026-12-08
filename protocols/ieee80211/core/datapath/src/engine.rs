@@ -3624,9 +3624,9 @@ where
             let tid = queue.tid();
             // The queue's lane and its link, asked once: a free lane's proof
             // goes to the send.
-            let (QueueNow::Free(free), Some(Entry::Linked(linked))) = (
+            let (QueueNow::Free(free), Entry::Linked(linked)) = (
                 lanes.at_mut(tid.access_category()).state(),
-                Some(queue.peer().slot(entries)),
+                queue.peer().slot(entries),
             ) else {
                 // This queue waits for its hardware queue, or for its link.
                 queues.block(queue);
