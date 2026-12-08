@@ -118,6 +118,17 @@ pub(super) struct Net {
     /// The frames its storage takes now: a copy takes one, and the test
     /// gives room back as the network would when it consumes a copy.
     pub copy_room: u8,
+    /// What it does with memory handed home.
+    pub homing: Homing,
+}
+
+/// What the model network does with memory handed home.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum Homing {
+    /// It keeps it.
+    Keep,
+    /// It offers it again at once, behind what it offers.
+    OfferAgain,
 }
 
 /// An Ethernet frame the network received.
@@ -139,6 +150,7 @@ impl Default for Net {
             received: Vec::new(),
             lend_limit: 4,
             copy_room: 4,
+            homing: Homing::Keep,
         }
     }
 }
@@ -188,6 +200,9 @@ impl Network<ModelMemory, ModelLent> for Net {
 
     fn home(&mut self, memory: ModelMemory) {
         self.home.push(memory.id);
+        if self.homing == Homing::OfferAgain {
+            self.offered.push_back(memory);
+        }
     }
 
     fn room(&self) -> Room {
@@ -2057,5 +2072,28 @@ fn an_access_points_fill_with_every_queue_blocked_ends_with_each_queue_blocked()
                 assert!(!engine.queues.ready(queue), "{peer} {tid:?} is blocked");
             }
         }
+    });
+}
+
+/// A network that offers again at once each MSDU handed home, of no linked
+/// client: a turn takes `POOL` of it, refuses each, and ends; what it
+/// still offers stays with it, and the turn asks a round.
+#[test]
+fn a_turn_takes_at_most_its_pool_of_a_network_that_offers_again_what_comes_home() {
+    running::<AccessPointModel<2>, _>(|run| {
+        let mut engine = ApEngine::<'_, 2, 8>::new(4, POLICY);
+        let mut around = access_point(run, &mut engine);
+        around.net.homing = Homing::OfferAgain;
+        around
+            .net
+            .offer(1, WmmUserPriority::UP0, [2, 0, 0, 0, 0, 0x40]);
+        assert_eq!(
+            engine.offered(&mut around.turn()),
+            Rest::Round,
+            "a round is owed"
+        );
+        assert_eq!(around.net.home, [1; 8], "eight takes, each refused home");
+        assert_eq!(around.net.offered.len(), 1, "the rest stays offered");
+        assert_eq!(engine.queued(), 0);
     });
 }

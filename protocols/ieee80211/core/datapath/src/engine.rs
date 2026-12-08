@@ -115,7 +115,8 @@ pub trait Network<M, L> {
     fn frame<'m>(&'m self, memory: &'m M, length: usize) -> &'m [u8];
 
     /// The memory comes home: the MSDU was delivered, lost, refused or
-    /// copied out.
+    /// copied out. The engine does not rely on what the network does with
+    /// it: a turn takes at most `POOL` MSDUs, whatever the network offers.
     fn home(&mut self, memory: M);
 
     /// What the network takes of received frames now. The value is read
@@ -1692,15 +1693,23 @@ where
 
     /// What the network offers, into the queues while the pool has room;
     /// what has no link goes back at once. Whether it moved anything.
+    ///
+    /// Longest run: `POOL` takes a turn. Every take, queued or refused,
+    /// counts against `drawn`, which the turn's passes share: a refused
+    /// MSDU takes no place, and the network may offer again at once what
+    /// it was handed home. What it still offers at the bound stays with it,
+    /// and the turn answers `Rest::Round` (`intake`).
     fn drain<N: Network<P::Memory, P::Lent>, R, E: EventSink<DataEvent>, C>(
         &mut self,
         turn: &mut Turn<'_, P, N, R, E, C>,
+        drawn: &mut usize,
     ) -> bool {
         let mut moved = false;
-        while self.queues.has_room() {
+        while *drawn < POOL && self.queues.has_room() {
             let Some(memory) = turn.network.take() else {
                 break;
             };
+            *drawn = drawn.saturating_add(1);
             moved = true;
             match self.route(Seal(()), turn.network, &memory) {
                 Ok(queue) => {
@@ -1848,7 +1857,14 @@ where
 
     /// The intake: drain, fill, publish, again while it moved something,
     /// within one budget. A round is owed when the budget ran out with more
-    /// to take.
+    /// to take, or the turn took its `POOL` from the network.
+    ///
+    /// Longest run: budget + `POOL` + 2 passes. A pass goes on only when it
+    /// moved something: a take from the network (at most `POOL` a turn,
+    /// `drain`), an MSDU into the form (at most the budget a turn, `fill`),
+    /// or a publication (at most one a turn: a published arena is on the
+    /// air until its end, which no pass brings); one more pass finds
+    /// nothing.
     fn intake<
         N: Network<P::Memory, P::Lent>,
         R: Rates<'id, P::Caps>,
@@ -1860,15 +1876,16 @@ where
     ) -> Rest {
         self.tell_drained(Seal(()), turn.told);
         let mut taken = 0;
+        let mut drawn = 0;
         loop {
-            let drained = self.drain(turn);
+            let drained = self.drain(turn, &mut drawn);
             let filled = self.fill(Seal(()), turn, &mut taken);
             let published = self.publish(Seal(()), turn);
             if !drained && filled == 0 && published.is_none() {
                 break;
             }
         }
-        if taken >= self.budget && self.next_queue(Seal(())).is_some() {
+        if (taken >= self.budget && self.next_queue(Seal(())).is_some()) || drawn >= POOL {
             Rest::Round
         } else {
             Rest::Wake(None)
@@ -2153,8 +2170,10 @@ where
         // next poll.
         let _: Rest = engine.receive_round(Seal(()), turn);
         engine.advance_stop(turn);
-        // With no link, what the network still offers goes back.
-        engine.drain(turn);
+        // With no link, what the network still offers goes back, up to
+        // `POOL` takes; what it offers past them stays its own.
+        let mut drawn = 0;
+        engine.drain(turn, &mut drawn);
         engine.finish()
     }
 }
