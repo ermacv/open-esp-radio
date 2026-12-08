@@ -53,6 +53,7 @@ mod base;
 mod declared;
 mod effects;
 mod extensions;
+mod fields;
 mod float;
 mod reg;
 
@@ -65,9 +66,9 @@ pub use extensions::{
     AddressOp, BasicOp, Csr, CsrOp, Integer, RegisterList, SingleBitOp, Stack, TableJump,
     list_registers, register_name,
 };
+pub use fields::{AmoOp, AmoOrdering, Fence, FenceSet, Imm};
 pub use float::{Float, Register, Rounding};
 pub use reg::{FReg, Reg};
-pub use rv_asm::{AmoOp, AmoOrdering, Fence, FenceSet, Imm};
 
 /// A set of instruction-set extensions beside the RV32I base.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -399,7 +400,7 @@ fn decode_any(bytes: &[u8], length: Length) -> Option<(Instruction, Extensions)>
     // every consumer sees the ISA's signed immediate (C extension, integer ALU).
     let inst = match (length, inst) {
         (Length::Bits16, rv_asm::Inst::Andi { imm, dest, src1 }) => rv_asm::Inst::Andi {
-            imm: Imm::new_i32((imm.as_u32() << 26).cast_signed() >> 26),
+            imm: rv_asm::Imm::new_i32((imm.as_u32() << 26).cast_signed() >> 26),
             dest,
             src1,
         },
