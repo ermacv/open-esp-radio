@@ -26,9 +26,8 @@
 //! (`config_wrapper`, `modem_clock_device_control`), shared by every chip.
 //! Each chip supplies its device order and module dependency sets, from its
 //! `modem/port/<chip>/modem_clock_impl.c` and the device order of
-//! `modem/include/modem/modem_clock_impl.h`, as a [`ModemClockDependency`]
-//! table and a [`ModemClockModule`] list, and performs each edge through
-//! [`execution`].
+//! `modem/include/modem/modem_clock_impl.h`, as a [`ModemClockTable`]
+//! table, and performs each edge through [`execution`].
 //!
 //! The modem's power state (the chip's ICG code and maps) is the edge of
 //! "any holder": the set leaving empty publishes it, and the set reaching
@@ -56,185 +55,26 @@ extern crate std;
 /// Physical execution over a chip register port.
 pub mod execution;
 
-use core::{fmt, marker::PhantomData};
+use core::fmt;
+use oer_portable_bounded::{Member, Set};
 
-/// Most dependencies one chip table may name.
-pub const DEPENDENCY_CAPACITY: usize = 32;
+/// One chip's modem clock table: its radio modules, its dependencies in
+/// the vendor device order (a member's place is its device's position,
+/// proven when the chip's enum is declared), and what each module lists.
+pub trait ModemClockTable: 'static {
+    /// The chip's radio modules.
+    type Module: Member + Eq + fmt::Debug;
+    /// The chip's modem clock dependencies, lowest vendor device first.
+    type Dependency: Member + Eq + fmt::Debug;
 
-/// A bit position within the fixed dependency capacity.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct DependencyIndex(u8);
-
-impl DependencyIndex {
-    /// A fixed position checked when this constructor is monomorphized.
-    ///
-    /// ```compile_fail
-    /// use oer_chips_family_radio_modem_clock::DependencyIndex;
-    /// let _ = DependencyIndex::constant::<32>();
-    /// ```
-    pub const fn constant<const INDEX: u8>() -> Self {
-        const {
-            if (INDEX as usize) >= DEPENDENCY_CAPACITY {
-                panic!("dependency index exceeds capacity")
-            }
-        }
-        Self(INDEX)
-    }
-
-    pub const fn get(self) -> usize {
-        self.0 as usize
-    }
-
-    const fn bit(self) -> u32 {
-        1 << self.0
-    }
+    /// The dependencies `module` lists.
+    fn dependencies(module: Self::Module) -> Set<Self::Dependency>;
 }
 
-/// One chip's modem clock dependencies, in the vendor device order.
-///
-/// The chip proves at build time that every `index` equals its position in
-/// [`Self::LOW_BIT_FIRST`].
-pub trait ModemClockDependency: Copy + Eq + fmt::Debug + 'static {
-    /// Every dependency, lowest vendor device first; at most
-    /// [`DEPENDENCY_CAPACITY`].
-    const LOW_BIT_FIRST: &'static [Self];
-
-    /// Position of `self` in [`Self::LOW_BIT_FIRST`].
-    fn index(self) -> DependencyIndex;
-}
-
-/// One module's dependency membership. No raw mask crosses the crate
-/// boundary.
-pub struct DependencySet<D> {
-    mask: u32,
-    _dependency: PhantomData<fn() -> D>,
-}
-
-impl<D> Clone for DependencySet<D> {
-    fn clone(&self) -> Self {
-        *self
-    }
-}
-
-impl<D> Copy for DependencySet<D> {}
-
-impl<D> PartialEq for DependencySet<D> {
-    fn eq(&self, other: &Self) -> bool {
-        self.mask == other.mask
-    }
-}
-
-impl<D> Eq for DependencySet<D> {}
-
-impl<D: ModemClockDependency> fmt::Debug for DependencySet<D> {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.debug_set().entries(self.low_bit_first()).finish()
-    }
-}
-
-impl<D: ModemClockDependency> DependencySet<D> {
-    const EMPTY: Self = Self {
-        mask: 0,
-        _dependency: PhantomData,
-    };
-
-    /// The set of `dependencies`.
-    pub fn of(dependencies: &[D]) -> Self {
-        Self::of_iter(dependencies.iter().copied())
-    }
-
-    /// A set from chip profile values mapped into the dependency port.
-    pub fn of_iter(dependencies: impl IntoIterator<Item = D>) -> Self {
-        let mut set = Self::EMPTY;
-        for dependency in dependencies {
-            set.insert(dependency);
-        }
-        set
-    }
-
-    pub fn contains(self, dependency: D) -> bool {
-        self.mask & dependency.index().bit() != 0
-    }
-
-    fn insert(&mut self, dependency: D) {
-        self.mask |= dependency.index().bit();
-    }
-
-    const fn union(self, other: Self) -> Self {
-        Self {
-            mask: self.mask | other.mask,
-            _dependency: PhantomData,
-        }
-    }
-
-    const fn without(self, other: Self) -> Self {
-        Self {
-            mask: self.mask & !other.mask,
-            _dependency: PhantomData,
-        }
-    }
-
-    /// The members, lowest vendor device first.
-    pub fn low_bit_first(self) -> impl Iterator<Item = D> {
-        D::LOW_BIT_FIRST
-            .iter()
-            .copied()
-            .filter(move |dependency| self.contains(*dependency))
-    }
-}
-
-/// Most modules one chip list may name.
-pub const MODULE_CAPACITY: usize = 32;
-
-/// A bit position within the fixed module capacity.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct ModuleIndex(u8);
-
-impl ModuleIndex {
-    /// A fixed position checked when this constructor is monomorphized.
-    ///
-    /// ```compile_fail
-    /// use oer_chips_family_radio_modem_clock::ModuleIndex;
-    /// let _ = ModuleIndex::constant::<32>();
-    /// ```
-    pub const fn constant<const INDEX: u8>() -> Self {
-        const {
-            if (INDEX as usize) >= MODULE_CAPACITY {
-                panic!("module index exceeds capacity")
-            }
-        }
-        Self(INDEX)
-    }
-
-    pub const fn get(self) -> usize {
-        self.0 as usize
-    }
-
-    const fn bit(self) -> u32 {
-        1 << self.0
-    }
-}
-
-/// One chip's radio modules, each with its dependency set.
-///
-/// The chip proves at build time that every `index` equals its position in
-/// [`Self::ALL`].
-pub trait ModemClockModule: Copy + Eq + fmt::Debug + 'static {
-    /// The chip's dependency table.
-    type Dependency: ModemClockDependency;
-    /// Every module; at most [`MODULE_CAPACITY`].
-    const ALL: &'static [Self];
-    /// Position of `self` in [`Self::ALL`].
-    fn index(self) -> ModuleIndex;
-    /// The module's dependencies.
-    fn dependencies(self) -> DependencySet<Self::Dependency>;
-}
-
-/// The modules each of a chip's radio modules holds, and the edge of "any
-/// holder": a bit a module, the set empty when none is held.
-pub struct ModemClocks<M> {
-    modules: u32,
-    _module: PhantomData<fn() -> M>,
+/// The modules a chip's table holds, and the edge of "any holder": the set
+/// empty when none is held.
+pub struct ModemClocks<T: ModemClockTable> {
+    modules: Set<T::Module>,
 }
 
 /// What a release did.
@@ -244,10 +84,10 @@ pub enum Released<D> {
     NotHeld,
     /// Released, other modules still held: the dependencies whose release
     /// edge is due.
-    Held { edges: DependencySet<D> },
+    Held { edges: Set<D> },
     /// Released, the last held module: its due edges, then the withdrawal
     /// of the modem's power state.
-    Last { edges: DependencySet<D> },
+    Last { edges: Set<D> },
 }
 
 impl<D> Clone for Released<D> {
@@ -258,7 +98,7 @@ impl<D> Clone for Released<D> {
 
 impl<D> Copy for Released<D> {}
 
-impl<D: ModemClockDependency> fmt::Debug for Released<D> {
+impl<D: Member + fmt::Debug> fmt::Debug for Released<D> {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::NotHeld => formatter.write_str("NotHeld"),
@@ -274,66 +114,70 @@ impl<D: ModemClockDependency> fmt::Debug for Released<D> {
     }
 }
 
-impl<M: ModemClockModule> Default for ModemClocks<M> {
+impl<T: ModemClockTable> fmt::Debug for ModemClocks<T> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("ModemClocks")
+            .field("modules", &self.modules)
+            .finish()
+    }
+}
+
+impl<T: ModemClockTable> Default for ModemClocks<T> {
     fn default() -> Self {
         Self::new()
     }
 }
 
-impl<M: ModemClockModule> ModemClocks<M> {
+impl<T: ModemClockTable> ModemClocks<T> {
     /// No module held.
     pub const fn new() -> Self {
         Self {
-            modules: 0,
-            _module: PhantomData,
+            modules: Set::EMPTY,
         }
     }
 
     /// Whether `module` is held.
-    pub fn holds(&self, module: M) -> bool {
-        self.modules & module.index().bit() != 0
+    pub fn holds(&self, module: T::Module) -> bool {
+        self.modules.contains(module)
     }
 
     /// Whether a held module lists `dependency`: whether its edge is on.
-    pub fn on(&self, dependency: M::Dependency) -> bool {
-        self.listed_by(self.modules).contains(dependency)
+    pub fn on(&self, dependency: T::Dependency) -> bool {
+        Self::listed_by(self.modules).contains(dependency)
     }
 
     /// The dependencies the modules of `modules` list.
-    fn listed_by(&self, modules: u32) -> DependencySet<M::Dependency> {
-        M::ALL
-            .iter()
-            .filter(|module| modules & module.index().bit() != 0)
-            .fold(DependencySet::EMPTY, |listed, module| {
-                listed.union(module.dependencies())
-            })
+    fn listed_by(modules: Set<T::Module>) -> Set<T::Dependency> {
+        modules.members().fold(Set::EMPTY, |listed, module| {
+            listed.union(T::dependencies(module))
+        })
     }
 
     /// Hold `module`: the dependencies whose acquire edge is due, those it
     /// lists that no other held module lists. The first hold of anything
     /// publishes the modem's power state first (`publish`). A module
     /// already held changes nothing and has no edge.
-    pub fn acquire(&mut self, module: M, publish: impl FnOnce()) -> DependencySet<M::Dependency> {
-        if self.modules == 0 {
+    pub fn acquire(&mut self, module: T::Module, publish: impl FnOnce()) -> Set<T::Dependency> {
+        if self.modules.is_empty() {
             publish();
         }
-        let edges = module.dependencies().without(self.listed_by(self.modules));
-        self.modules |= module.index().bit();
+        let edges = T::dependencies(module).without(Self::listed_by(self.modules));
+        self.modules = self.modules.union(Set::of(module));
         edges
     }
 
     /// Release `module`: the dependencies whose release edge is due, those
     /// it lists that no module still held lists, and whether it was the
     /// last held module.
-    pub fn release(&mut self, module: M) -> Released<M::Dependency> {
-        let bit = module.index().bit();
-        if self.modules & bit == 0 {
+    pub fn release(&mut self, module: T::Module) -> Released<T::Dependency> {
+        if !self.modules.contains(module) {
             return Released::NotHeld;
         }
-        let rest = self.modules & !bit;
-        let edges = module.dependencies().without(self.listed_by(rest));
+        let rest = self.modules.without(Set::of(module));
+        let edges = T::dependencies(module).without(Self::listed_by(rest));
         self.modules = rest;
-        if rest == 0 {
+        if rest.is_empty() {
             Released::Last { edges }
         } else {
             Released::Held { edges }

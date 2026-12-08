@@ -6,6 +6,7 @@
 //! BSSBasicRateSet.
 
 use crate::phy::{DsssPreamble, LegacyRate};
+use oer_portable_bounded::Set;
 
 oer_portable_wire::bitfield! {
     /// SOURCE: IEEE Std 802.11-2020, 9.4.2.3 (Supported Rates and BSS
@@ -17,31 +18,87 @@ oer_portable_wire::bitfield! {
     }
 }
 
-/// The non-HT rates a rate field names, in 500-kb/s units, each with its
-/// long-preamble form. Entry `i` is bit `i` of a [`LegacyRateSet`].
-/// SOURCE: IEEE Std 802.11-2020, 9.4.2.3 (rates of Clauses 15 to 18).
-pub const LEGACY_RATES: [(u8, LegacyRate); 12] = [
-    (2, LegacyRate::Dsss1M),
-    (4, LegacyRate::Dsss2M(DsssPreamble::Long)),
-    (11, LegacyRate::Cck5M5(DsssPreamble::Long)),
-    (22, LegacyRate::Cck11M(DsssPreamble::Long)),
-    (12, LegacyRate::Ofdm6M),
-    (18, LegacyRate::Ofdm9M),
-    (24, LegacyRate::Ofdm12M),
-    (36, LegacyRate::Ofdm18M),
-    (48, LegacyRate::Ofdm24M),
-    (72, LegacyRate::Ofdm36M),
-    (96, LegacyRate::Ofdm48M),
-    (108, LegacyRate::Ofdm54M),
-];
-
-/// The bits of a [`LegacyRateSet`] that name an entry of [`LEGACY_RATES`].
-const RATE_BITS: u16 = const {
-    match 1_u16.checked_shl(crate::encoding::octet::<{ LEGACY_RATES.len() }>() as u32) {
-        Some(beyond) => beyond.wrapping_sub(1),
-        None => panic!("every legacy rate has a bit"),
+oer_portable_bounded::members! {
+    /// A rate the Supported Rates and BSS Membership Selectors element
+    /// names: one of the non-HT rates of Clauses 15 to 18, its code the
+    /// rate in 500-kb/s units in bits 0 to 6 of a rate field. A member's
+    /// place is its position here, a set's bit.
+    /// SOURCE: IEEE Std 802.11-2020, 9.4.2.3 (Supported Rates and BSS
+    /// Membership Selectors element).
+    #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+    pub enum SupportedRate {
+        Dsss1M,
+        Dsss2M,
+        Cck5M5,
+        Cck11M,
+        Ofdm6M,
+        Ofdm9M,
+        Ofdm12M,
+        Ofdm18M,
+        Ofdm24M,
+        Ofdm36M,
+        Ofdm48M,
+        Ofdm54M,
     }
-};
+}
+
+impl SupportedRate {
+    /// Its code in a rate field: the rate in 500-kb/s units.
+    pub const fn units(self) -> u8 {
+        match self {
+            Self::Dsss1M => 2,
+            Self::Dsss2M => 4,
+            Self::Cck5M5 => 11,
+            Self::Cck11M => 22,
+            Self::Ofdm6M => 12,
+            Self::Ofdm9M => 18,
+            Self::Ofdm12M => 24,
+            Self::Ofdm18M => 36,
+            Self::Ofdm24M => 48,
+            Self::Ofdm36M => 72,
+            Self::Ofdm48M => 96,
+            Self::Ofdm54M => 108,
+        }
+    }
+
+    /// The rate a rate field's code names; `None` for a membership selector
+    /// or an encoding of no rate of these clauses.
+    pub const fn of_units(units: u8) -> Option<Self> {
+        Some(match units {
+            2 => Self::Dsss1M,
+            4 => Self::Dsss2M,
+            11 => Self::Cck5M5,
+            22 => Self::Cck11M,
+            12 => Self::Ofdm6M,
+            18 => Self::Ofdm9M,
+            24 => Self::Ofdm12M,
+            36 => Self::Ofdm18M,
+            48 => Self::Ofdm24M,
+            72 => Self::Ofdm36M,
+            96 => Self::Ofdm48M,
+            108 => Self::Ofdm54M,
+            _ => return None,
+        })
+    }
+
+    /// The rate, DSSS and CCK with their long preamble.
+    pub const fn rate(self) -> LegacyRate {
+        match self {
+            Self::Dsss1M => LegacyRate::Dsss1M,
+            Self::Dsss2M => LegacyRate::Dsss2M(DsssPreamble::Long),
+            Self::Cck5M5 => LegacyRate::Cck5M5(DsssPreamble::Long),
+            Self::Cck11M => LegacyRate::Cck11M(DsssPreamble::Long),
+            Self::Ofdm6M => LegacyRate::Ofdm6M,
+            Self::Ofdm9M => LegacyRate::Ofdm9M,
+            Self::Ofdm12M => LegacyRate::Ofdm12M,
+            Self::Ofdm18M => LegacyRate::Ofdm18M,
+            Self::Ofdm24M => LegacyRate::Ofdm24M,
+            Self::Ofdm36M => LegacyRate::Ofdm36M,
+            Self::Ofdm48M => LegacyRate::Ofdm48M,
+            Self::Ofdm54M => LegacyRate::Ofdm54M,
+        }
+    }
+}
 
 /// Which rate fields of the elements a set collects.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -52,63 +109,21 @@ pub enum RateSelection {
     Basic,
 }
 
-/// A set of the rates of [`LEGACY_RATES`]; bit `i` is entry `i`.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub struct LegacyRateSet(u16);
-
-impl LegacyRateSet {
-    /// No rate.
-    pub const EMPTY: Self = Self(0);
-
-    /// The set whose bit `i` names entry `i` of [`LEGACY_RATES`]; bits
-    /// above the table name no rate.
-    pub const fn from_bits(bits: u16) -> Self {
-        Self(bits & RATE_BITS)
-    }
-
-    /// The rates `selection` admits in Supported Rates and Extended
-    /// Supported Rates element bodies. Membership selectors and unknown
-    /// encodings name no legacy rate.
-    pub fn from_rate_elements(supported: &[u8], extended: &[u8], selection: RateSelection) -> Self {
-        let mut bits = 0_u16;
-        for field in supported
-            .iter()
-            .chain(extended)
-            .map(|&octet| RateField::from_bytes([octet]))
-        {
-            if selection == RateSelection::Basic && !field.basic() {
-                continue;
-            }
-            for (bit, (units, _)) in (0_u16..).zip(LEGACY_RATES) {
-                if field.rate() == units {
-                    bits |= 1_u16.checked_shl(u32::from(bit)).unwrap_or(0);
-                }
-            }
-        }
-        Self(bits)
-    }
-
-    /// The set's bits, entry `i` of [`LEGACY_RATES`] at bit `i`.
-    pub const fn bits(self) -> u16 {
-        self.0
-    }
-
-    /// Whether no rate is present.
-    pub const fn is_empty(self) -> bool {
-        self.0 == 0
-    }
-
-    /// The rates of the set in table order, each with its long preamble.
-    pub fn rates(self) -> impl Iterator<Item = LegacyRate> {
-        (0_u16..)
-            .zip(LEGACY_RATES)
-            .filter(move |(bit, _)| {
-                self.0
-                    .checked_shr(u32::from(*bit))
-                    .is_some_and(|rest| rest & 1 != 0)
-            })
-            .map(|(_, (_, rate))| rate)
-    }
+/// The rates `selection` admits in Supported Rates and Extended Supported
+/// Rates element bodies. Membership selectors and unknown encodings name no
+/// rate.
+pub fn of_rate_elements(
+    supported: &[u8],
+    extended: &[u8],
+    selection: RateSelection,
+) -> Set<SupportedRate> {
+    supported
+        .iter()
+        .chain(extended)
+        .map(|&octet| RateField::from_bytes([octet]))
+        .filter(|field| selection == RateSelection::All || field.basic())
+        .filter_map(|field| SupportedRate::of_units(field.rate()))
+        .fold(Set::EMPTY, |set, rate| set.union(rate.set()))
 }
 
 #[cfg(test)]

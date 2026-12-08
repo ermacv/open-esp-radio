@@ -17,6 +17,23 @@ pub trait LatchSet: Copy {
     fn of_word(word: u32) -> Self;
 }
 
+/// A set of an enum's members is what a latch holds: its word stays
+/// between this crate and `oer-portable-bounded`, and a word taken from the
+/// latch keeps only the members' bits.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the latch is the one home of a set's word outside its crate"
+)]
+impl<M: oer_portable_bounded::Member> LatchSet for oer_portable_bounded::Set<M> {
+    fn word(self) -> u32 {
+        self.latch_word()
+    }
+
+    fn of_word(word: u32) -> Self {
+        Self::of_latch_word(word)
+    }
+}
+
 /// A latch of sets `S`, in its static. [`Latch::split`] gives its two ends
 /// once.
 pub struct Latch<S> {

@@ -1,6 +1,7 @@
 //! Performing the accounting's edges over a chip's register port.
 
-use super::{ModemClockDependency, ModemClockModule, ModemClocks, Released};
+use super::{ModemClockTable, ModemClocks, Released};
+use oer_portable_bounded::Member;
 
 /// The chip profile binds a dependency to one physical action.
 pub enum Action<Device, Clock> {
@@ -15,7 +16,7 @@ pub enum Action<Device, Clock> {
 
 /// A chip's register atoms and platform clocks for the modem's edges. None
 /// can refuse.
-pub trait RegisterPort<D: ModemClockDependency> {
+pub trait RegisterPort<D: Member> {
     type Device;
     type Clock;
 
@@ -34,13 +35,13 @@ pub trait RegisterPort<D: ModemClockDependency> {
 
 /// Hold `module`, publishing the power state at the first hold of
 /// anything, and perform each due edge, lowest device first.
-pub fn acquire<M: ModemClockModule, P: RegisterPort<M::Dependency>>(
-    clocks: &mut ModemClocks<M>,
-    module: M,
+pub fn acquire<T: ModemClockTable, P: RegisterPort<T::Dependency>>(
+    clocks: &mut ModemClocks<T>,
+    module: T::Module,
     port: &mut P,
 ) {
     let edges = clocks.acquire(module, || port.publish_power_state());
-    for dependency in edges.low_bit_first() {
+    for dependency in edges.members() {
         match P::action(dependency) {
             Action::Device(device) => port.enable_device(device),
             Action::Platform(clock) => port.acquire_clock(clock),
@@ -55,9 +56,9 @@ pub fn acquire<M: ModemClockModule, P: RegisterPort<M::Dependency>>(
 /// Release `module` and perform each due edge, lowest device first: a
 /// device closes before its source. The last release of everything then
 /// withdraws the power state.
-pub fn release<M: ModemClockModule, P: RegisterPort<M::Dependency>>(
-    clocks: &mut ModemClocks<M>,
-    module: M,
+pub fn release<T: ModemClockTable, P: RegisterPort<T::Dependency>>(
+    clocks: &mut ModemClocks<T>,
+    module: T::Module,
     port: &mut P,
 ) {
     let (edges, last) = match clocks.release(module) {
@@ -65,7 +66,7 @@ pub fn release<M: ModemClockModule, P: RegisterPort<M::Dependency>>(
         Released::Held { edges } => (edges, false),
         Released::Last { edges } => (edges, true),
     };
-    for dependency in edges.low_bit_first() {
+    for dependency in edges.members() {
         match P::action(dependency) {
             Action::Device(device) => port.disable_device(device),
             Action::Platform(clock) => port.release_clock(clock),

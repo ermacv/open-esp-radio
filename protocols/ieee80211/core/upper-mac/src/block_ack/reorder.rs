@@ -3,7 +3,7 @@
 //! IEEE Std 802.11-2020 10.25.6 makes the recipient of a Block Ack
 //! agreement release MSDUs to the upper layer in sequence order. Reordering
 //! is software above the lower-MAC port unless a backend reports
-//! `HardwareServices::RX_REORDER`. [`RxReorderBuffer`] is that software: it
+//! `HardwareService::RxReorder`. [`RxReorderBuffer`] is that software: it
 //! holds the window of one agreement and decides which buffered MPDUs a
 //! received MPDU, a BlockAckReq, a gap timeout or a teardown releases.
 //!

@@ -1,6 +1,7 @@
+use oer_portable_bounded::Set;
 use super::*;
 
-fn tracked(temperature: i16, micros: u32, branches: Branches) -> Tick {
+fn tracked(temperature: i16, micros: u32, branches: Set<Branch>) -> Tick {
     Tick {
         ran: Ran::Tracked(branches),
         temperature: Some(temperature),
@@ -12,13 +13,13 @@ fn tracked(temperature: i16, micros: u32, branches: Branches) -> Tick {
 fn a_reading_counts_ticks_and_branches_and_keeps_its_epoch_s_extremes() {
     let counter = TrackingCounter::new();
     // In epoch 0: counted, but its extremes are not epoch 1's.
-    counter.observe(tracked(90, 5_000, Branches::default()), 0);
+    counter.observe(tracked(90, 5_000, Set::EMPTY), 0);
     let start = counter.sample(1).unwrap();
     assert_eq!(start.temperature_min, None, "epoch 1 has no tick yet");
     assert_eq!((start.ticks, start.tick_us), (1, 5_000));
-    let corrected = Branches::NONE
-        .with(Branch::RfpllCorrected)
-        .with(Branch::CalibrationTransmit);
+    let corrected = Branch::RfpllCorrected
+        .set()
+        .union(Branch::CalibrationTransmit.set());
     counter.observe(tracked(40, 300, corrected), 1);
     counter.observe(
         Tick {
@@ -29,10 +30,10 @@ fn a_reading_counts_ticks_and_branches_and_keeps_its_epoch_s_extremes() {
         1,
     );
     counter.observe(
-        tracked(-7, 1_200, Branches::NONE.with(Branch::WifiI2cChanged)),
+        tracked(-7, 1_200, Branch::WifiI2cChanged.set()),
         1,
     );
-    counter.observe(tracked(12, 100, Branches::default()), 1);
+    counter.observe(tracked(12, 100, Set::EMPTY), 1);
     counter.observe(
         Tick {
             ran: Ran::Unavailable,
@@ -66,7 +67,7 @@ fn a_reading_counts_ticks_and_branches_and_keeps_its_epoch_s_extremes() {
 #[test]
 fn a_reading_of_another_epoch_reports_no_temperature_or_longest_tick() {
     let counter = TrackingCounter::new();
-    counter.observe(tracked(30, 10, Branches::default()), 3);
+    counter.observe(tracked(30, 10, Set::EMPTY), 3);
     let sample = counter.sample(4).unwrap();
     assert_eq!(
         (
@@ -90,8 +91,8 @@ fn a_sample_during_a_write_is_refused() {
 #[test]
 fn the_extreme_temperatures_of_the_type_round_trip() {
     let counter = TrackingCounter::new();
-    counter.observe(tracked(i16::MIN, 0, Branches::default()), 1);
-    counter.observe(tracked(i16::MAX, u32::MAX, Branches::default()), 1);
+    counter.observe(tracked(i16::MIN, 0, Set::EMPTY), 1);
+    counter.observe(tracked(i16::MAX, u32::MAX, Set::EMPTY), 1);
     let sample = counter.sample(1).unwrap();
     assert_eq!(
         (
@@ -136,9 +137,9 @@ fn a_tick_with_one_branch_counts_in_that_branch_s_word_and_no_other() {
         words[at] = 1;
         words
     };
-    for branch in Branch::ALL {
+    for &branch in <Branch as oer_portable_bounded::Member>::ALL {
         let counter = TrackingCounter::new();
-        counter.observe(tracked(20, 10, Branches::NONE.with(branch)), 1);
+        counter.observe(tracked(20, 10, branch.set()), 1);
         let sample = counter.sample(1).unwrap();
         assert_eq!(sample.ticks, 1, "{branch:?}");
         assert_eq!(counts(&sample), expected(branch), "{branch:?}");

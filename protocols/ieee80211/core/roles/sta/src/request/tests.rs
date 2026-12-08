@@ -135,19 +135,20 @@ fn the_domain_decides_the_scan_set() {
 
 #[test]
 fn a_listen_only_channel_is_scanned_without_probe_requests() {
-    use oer_protocols_radio_regulatory::{FrequencySpan, Rule, RuleFlags};
+    use oer_portable_bounded::Set;
+    use oer_protocols_radio_regulatory::{FrequencySpan, Rule, RuleFlag};
     static RULES: [Rule; 2] = [
         Rule::new(
             FrequencySpan::new(2_400_000, 2_450_000).unwrap(),
             40_000,
             2000,
-            RuleFlags::NONE,
+            Set::EMPTY,
         ),
         Rule::new(
             FrequencySpan::new(2_450_000, 2_483_500).unwrap(),
             40_000,
             2000,
-            RuleFlags::NO_IR,
+            RuleFlag::NoIr.set(),
         ),
     ];
     let domain = RegulatoryDomain::new(Country::new(*b"XX").unwrap(), &RULES).unwrap();

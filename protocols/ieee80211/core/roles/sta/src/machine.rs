@@ -68,6 +68,7 @@
 
 use core::marker::PhantomData;
 use oer_protocols_ieee802_wire::{EtherType, Eui48, GroupAddress, IndividualAddress};
+use oer_protocols_ieee80211_contracts_port::ReceiveRule;
 use oer_protocols_ieee80211_wire::ccmp::GroupKeyId;
 /// Why an EAPOL-Key packet is not one, as [`StaDisconnectReason::InvalidEapol`]
 /// carries it.
@@ -79,9 +80,9 @@ use oer_protocols_ieee80211_wire::status::ReasonCode;
 use crate::events::{ConnectStep, RsnDrop, ScanOutcome, StaEvent};
 use oer_portable_events::{EventSink, report};
 use oer_protocols_ieee80211_contracts_port::{
-    AckHeader, ConnectionFrame, HeaderSpec, Ieee80211Capabilities, MpduLength, ReceiveFilter,
-    RxMetadata, SingleEnd, SingleOutcome, SizedFrame, Station as StationRole, StationReceive,
-    SupportedChannel, SupportedEdca, SupportedFilter, TxOutcome,
+    AckHeader, ConnectionFrame, HeaderSpec, Ieee80211Capabilities, MpduLength, RxMetadata,
+    SingleEnd, SingleOutcome, SizedFrame, Station as StationRole, StationReceive, SupportedChannel,
+    SupportedEdca, SupportedFilter, TxOutcome,
 };
 use oer_protocols_ieee80211_core_arbiter::{
     AbsenceAnswer, AbsencePlace, Answer, ChannelRequest, Lease, LeaseId, LeasePlace, LeaveReason,
@@ -992,7 +993,7 @@ struct Rules<K>(PhantomData<fn() -> K>);
 impl<K: Ieee80211Capabilities> Rules<K> {
     /// The network's frames alone.
     const MEMBER: SupportedFilter<K, StationRole> = {
-        match SupportedFilter::new(ReceiveFilter::BSS_MEMBER) {
+        match SupportedFilter::new(ReceiveRule::BSS_MEMBER) {
             Some(filter) => filter,
             None => panic!("a station's port receives its network's frames"),
         }
@@ -1001,7 +1002,7 @@ impl<K: Ieee80211Capabilities> Rules<K> {
     /// the network's own channel in a background scan.
     const WIDENED: SupportedFilter<K, StationRole> = {
         match SupportedFilter::new(
-            ReceiveFilter::BSS_MEMBER.union(ReceiveFilter::OTHER_BSS_MANAGEMENT),
+            ReceiveRule::BSS_MEMBER.union(ReceiveRule::OtherBssManagement.set()),
         ) {
             Some(filter) => filter,
             None => panic!("a station's port hears the other networks beside its own"),

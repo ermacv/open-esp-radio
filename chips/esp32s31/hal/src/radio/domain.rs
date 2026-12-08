@@ -28,7 +28,7 @@
 
 use crate::radio::ieee80211::registers::WifiRadioRegisters;
 
-use crate::power::clock::{ModemClockModule, ModemClocks, ModemExecution, Module};
+use crate::power::clock::{ModemClockModule, ModemClocks, ModemExecution};
 pub use crate::power::radio::{RadioClient, RadioMember, WifiMember};
 #[cfg(test)]
 use crate::radio::coex::PhyGrantProtectError;
@@ -334,7 +334,7 @@ impl RadioDomain {
         let state = self.state_mut();
         oer_chips_family_radio_modem_clock::execution::acquire(
             &mut state.clocks,
-            Module(module),
+            module,
             &mut ModemExecution {
                 port: &mut state.registers.radio_phy,
                 platform: &mut state.registers.platform,
@@ -346,7 +346,7 @@ impl RadioDomain {
         let state = self.state_mut();
         oer_chips_family_radio_modem_clock::execution::release(
             &mut state.clocks,
-            Module(module),
+            module,
             &mut ModemExecution {
                 port: &mut state.registers.radio_phy,
                 platform: &mut state.registers.platform,
@@ -357,15 +357,16 @@ impl RadioDomain {
     /// Whether `module` is held, for a test of the accounting.
     #[cfg(test)]
     pub(crate) fn module_held(&self, module: ModemClockModule) -> bool {
-        self.state().clocks.holds(Module(module))
+        self.state().clocks.holds(module)
     }
 
     /// Whether each modem clock dependency `module` lists is on, for a test
     /// of the accounting.
     #[cfg(test)]
     pub(crate) fn module_dependencies_on(&self, module: ModemClockModule) -> std::vec::Vec<bool> {
-        crate::power::clock::module_dependencies(module)
-            .low_bit_first()
+        module
+            .dependencies()
+            .members()
             .map(|dependency| self.state().clocks.on(dependency))
             .collect()
     }

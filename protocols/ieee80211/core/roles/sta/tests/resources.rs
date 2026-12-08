@@ -8,11 +8,11 @@ struct Caps;
 impl Ieee80211Capabilities for Caps {
     type SppScope = oer_protocols_ieee80211_wire::security::spp::Association;
     const CAPS: LowerMacCapabilities = LowerMacCapabilities {
-        bands: BandSet::GHZ2_4,
+        bands: Band::Ghz2_4.set(),
         formats: oer_protocols_ieee80211_contracts_port::FormatWidths {
-            non_ht: WidthSet::MHZ20,
-            ht: WidthSet::MHZ20,
-            he: WidthSet::MHZ20,
+            non_ht: Width::Mhz20.set(),
+            ht: Width::Mhz20.set(),
+            he: Width::Mhz20.set(),
         },
         rates: RateSupport {
             dsss_cck: oer_protocols_ieee80211_contracts_port::Support::Supported,
@@ -24,14 +24,14 @@ impl Ieee80211Capabilities for Caps {
             he_ldpc: oer_protocols_ieee80211_contracts_port::Support::Unsupported,
             spatial_streams: 1,
         },
-        services: HardwareServices::FCS,
+        services: HardwareService::Fcs.set(),
         tx_queues: 4,
         max_mpdu_length: 2304,
         tx_power_ceiling_min_dbm: None,
-        individual_no_ack: PhyFormatSet::NON_HT,
-        station_receive_filters: ReceiveFilter::BSS_MEMBER
-            .union(ReceiveFilter::OTHER_BSS_MANAGEMENT),
-        access_point_receive_filters: ReceiveFilter::BSS_MEMBER,
+        individual_no_ack: PhyFormat::NonHt.set(),
+        station_receive_filters: ReceiveRule::BSS_MEMBER
+            .union(ReceiveRule::OtherBssManagement.set()),
+        access_point_receive_filters: ReceiveRule::BSS_MEMBER,
         rx_block_ack_max_tid: oer_protocols_ieee80211_wire::qos::Tid::constant::<0>(),
         rx_block_ack_max_window: 0,
         rx_amsdu_in_ampdu: true,

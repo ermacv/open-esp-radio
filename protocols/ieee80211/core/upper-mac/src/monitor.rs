@@ -3,6 +3,7 @@
 //! The tap publishes every frame at its point of the receive path; these
 //! values select which frames a monitor keeps.
 
+use oer_portable_bounded::Set;
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee80211_contracts_port::{
     MonitorFrame, MonitorInjectionChannelBinding, MonitorInjectionRate, MonitorInjectionRequest,
@@ -25,37 +26,18 @@ pub fn stored_injection_request(
         .map(|mpdu| MonitorInjectionRequest::new(binding, rate, mpdu))
 }
 
-/// IEEE 802.11 frame class used by the bounded monitor filter.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-#[repr(u8)]
-pub enum MonitorFrameType {
-    Management = 0,
-    Control = 1,
-    Data = 2,
-    Extension = 3,
-}
-
-/// Fixed-size set of IEEE 802.11 frame classes.
-///
-/// This is deliberately not an allocated predicate tree. Filtering remains a
-/// bounded amount of work in the RX bottom half, before capture-pool copying.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct MonitorFrameTypeMask(u8);
-
-impl MonitorFrameTypeMask {
-    pub const NONE: Self = Self(0);
-    pub const MANAGEMENT: Self = Self(1 << MonitorFrameType::Management as u8);
-    pub const CONTROL: Self = Self(1 << MonitorFrameType::Control as u8);
-    pub const DATA: Self = Self(1 << MonitorFrameType::Data as u8);
-    pub const EXTENSION: Self = Self(1 << MonitorFrameType::Extension as u8);
-    pub const ALL: Self = Self(0x0f);
-
-    pub const fn union(self, other: Self) -> Self {
-        Self(self.0 | other.0)
-    }
-
-    pub const fn contains(self, frame_type: MonitorFrameType) -> bool {
-        self.0 & (1 << frame_type as u8) != 0
+oer_portable_bounded::members! {
+    /// IEEE 802.11 frame class used by the bounded monitor filter. A set of
+    /// them is fixed in size, not an allocated predicate tree: filtering
+    /// stays a bounded amount of work in the RX bottom half, before
+    /// capture-pool copying.
+    #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+    #[repr(u8)]
+    pub enum MonitorFrameType {
+        Management = 0,
+        Control = 1,
+        Data = 2,
+        Extension = 3,
     }
 }
 
@@ -66,7 +48,7 @@ impl MonitorFrameTypeMask {
 /// fields defined by the decoded IEEE 802.11 frame class, never payload bytes.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct MonitorFilter {
-    frame_types: MonitorFrameTypeMask,
+    frame_types: Set<MonitorFrameType>,
     minimum_rssi: RssiFloor,
     address: AddressMatch,
 }
@@ -92,13 +74,13 @@ pub enum AddressMatch {
 impl MonitorFilter {
     pub const fn all() -> Self {
         Self {
-            frame_types: MonitorFrameTypeMask::ALL,
+            frame_types: Set::all(),
             minimum_rssi: RssiFloor::Any,
             address: AddressMatch::Any,
         }
     }
 
-    pub const fn frame_types(mut self, frame_types: MonitorFrameTypeMask) -> Self {
+    pub const fn frame_types(mut self, frame_types: Set<MonitorFrameType>) -> Self {
         self.frame_types = frame_types;
         self
     }
@@ -113,7 +95,7 @@ impl MonitorFilter {
         self
     }
 
-    pub const fn selected_frame_types(self) -> MonitorFrameTypeMask {
+    pub const fn selected_frame_types(self) -> Set<MonitorFrameType> {
         self.frame_types
     }
 

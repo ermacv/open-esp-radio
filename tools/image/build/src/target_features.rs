@@ -5,7 +5,8 @@
 //! name of the standard is left out. The same option asks for the
 //! linker's relaxation (`relax`), which is no extension of the harts.
 
-use oer_portable_riscv_isa::{Isa, Names};
+use oer_portable_bounded::Set;
+use oer_portable_riscv_isa::{Isa, Name};
 
 use crate::Result;
 
@@ -16,11 +17,11 @@ pub const RELAX: &str = "relax";
 
 /// The names the harts hold beyond the Rust target.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct TargetFeatures(Names);
+pub struct TargetFeatures(Set<Name>);
 
 impl TargetFeatures {
     /// No name beyond the target: the target's own set.
-    pub const NONE: Self = Self(Names::NONE);
+    pub const NONE: Self = Self(Set::EMPTY);
 
     /// The names `isa` holds that the bare-metal RV32 `rust_target`
     /// (`riscv32<letters>-unknown-none-elf`) does not.
@@ -37,13 +38,7 @@ impl TargetFeatures {
         if !harts.held().includes(target.held()) {
             return Err(format!("`{rust_target}` holds names ISA `{isa}` does not").into());
         }
-        Ok(Self(
-            harts
-                .held()
-                .iter()
-                .filter(|name| !target.holds(*name))
-                .fold(Names::NONE, Names::with),
-        ))
+        Ok(Self(harts.held().without(target.held())))
     }
 
     /// The codegen option enabling the names, in the order of
@@ -51,7 +46,7 @@ impl TargetFeatures {
     pub fn option(self) -> String {
         let names: Vec<String> = self
             .0
-            .iter()
+            .members()
             .map(|name| format!("+{}", name.text()))
             .chain([format!("+{RELAX}")])
             .collect();

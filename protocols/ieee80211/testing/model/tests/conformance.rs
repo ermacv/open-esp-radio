@@ -19,10 +19,10 @@
 )]
 
 use oer_protocols_ieee802_wire::Eui48;
+use oer_protocols_ieee80211_contracts_port::ReceiveRule;
 use oer_protocols_ieee80211_contracts_port::{
     Channel, ChannelWidth, EthernetAddresses, InterfaceRole, MpduLength, PortPools, RadioPort,
-    ReceiveFilter, RegulatedChannel, Round, RxMeta, Station, StationReceive, SupportedChannel,
-    SupportedFilter,
+    RegulatedChannel, Round, RxMeta, Station, StationReceive, SupportedChannel, SupportedFilter,
 };
 use oer_protocols_ieee80211_testing_conformance as suite;
 use oer_protocols_ieee80211_testing_model::{
@@ -308,7 +308,7 @@ fn the_receive_rule_is_a_right() {
         let bss =
             oer_protocols_ieee802_wire::IndividualAddress::new(Eui48::new([2, 0, 0, 0, 0, 9]))
                 .unwrap();
-        let filter = SupportedFilter::<ModelCaps, Station>::new(ReceiveFilter::BSS_MEMBER).unwrap();
+        let filter = SupportedFilter::<ModelCaps, Station>::new(ReceiveRule::BSS_MEMBER).unwrap();
         suite::the_receive_rule_is_a_right(
             &mut model,
             rights,
@@ -416,7 +416,7 @@ fn two_interfaces() -> suite::TwoInterfaces<ModelCaps> {
         station: address(1),
         station_rule: StationReceive::Bss {
             bssid: address(9),
-            filter: SupportedFilter::<ModelCaps, Station>::new(ReceiveFilter::BSS_MEMBER).unwrap(),
+            filter: SupportedFilter::<ModelCaps, Station>::new(ReceiveRule::BSS_MEMBER).unwrap(),
         },
         access_point: address(9),
         access_point_rule:
@@ -424,7 +424,7 @@ fn two_interfaces() -> suite::TwoInterfaces<ModelCaps> {
                 filter: SupportedFilter::<
                     ModelCaps,
                     oer_protocols_ieee80211_contracts_port::AccessPoint,
-                >::new(ReceiveFilter::BSS_MEMBER)
+                >::new(ReceiveRule::BSS_MEMBER)
                 .unwrap(),
             },
         client: address(3),
@@ -495,7 +495,7 @@ fn the_receive_rule_is_a_right_fails_when_an_ended_rule_stays() {
         let bss =
             oer_protocols_ieee802_wire::IndividualAddress::new(Eui48::new([2, 0, 0, 0, 0, 9]))
                 .unwrap();
-        let filter = SupportedFilter::<ModelCaps, Station>::new(ReceiveFilter::BSS_MEMBER).unwrap();
+        let filter = SupportedFilter::<ModelCaps, Station>::new(ReceiveRule::BSS_MEMBER).unwrap();
         suite::the_receive_rule_is_a_right(
             &mut model,
             rights,

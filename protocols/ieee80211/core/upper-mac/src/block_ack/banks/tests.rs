@@ -5,10 +5,13 @@ extern crate std;
 
 use super::*;
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
+use oer_protocols_ieee80211_contracts_port::PhyFormat;
+use oer_protocols_ieee80211_contracts_port::ReceiveRule;
+use oer_protocols_ieee80211_contracts_port::Width;
 use oer_protocols_ieee80211_contracts_port::{
-    BandSet, Channel, ChannelWidth, HardwareServices, LowerMacCapabilities, PhyFormatSet,
-    RateSupport, ReceiveFilter, RxMeta, WidthSet,
+    Channel, ChannelWidth, HardwareService, LowerMacCapabilities, RateSupport, RxMeta,
 };
+use oer_protocols_ieee80211_wire::channel::Band;
 use oer_protocols_ieee80211_wire::management::DialogToken;
 use oer_protocols_ieee80211_wire::phy::{HeMcs, HtMcs};
 use oer_protocols_ieee80211_wire::{
@@ -29,11 +32,11 @@ struct Caps;
 impl Ieee80211Capabilities for Caps {
     type SppScope = oer_protocols_ieee80211_wire::security::spp::Association;
     const CAPS: LowerMacCapabilities = LowerMacCapabilities {
-        bands: BandSet::GHZ2_4,
+        bands: Band::Ghz2_4.set(),
         formats: oer_protocols_ieee80211_contracts_port::FormatWidths {
-            non_ht: WidthSet::MHZ20,
-            ht: WidthSet::MHZ20,
-            he: WidthSet::MHZ20,
+            non_ht: Width::Mhz20.set(),
+            ht: Width::Mhz20.set(),
+            he: Width::Mhz20.set(),
         },
         rates: RateSupport {
             dsss_cck: oer_protocols_ieee80211_contracts_port::Support::Supported,
@@ -45,13 +48,13 @@ impl Ieee80211Capabilities for Caps {
             he_ldpc: oer_protocols_ieee80211_contracts_port::Support::Unsupported,
             spatial_streams: 1,
         },
-        services: HardwareServices::FCS,
+        services: HardwareService::Fcs.set(),
         tx_queues: 4,
         max_mpdu_length: 2304,
         tx_power_ceiling_min_dbm: None,
-        individual_no_ack: PhyFormatSet::NON_HT,
-        station_receive_filters: ReceiveFilter::BSS_MEMBER,
-        access_point_receive_filters: ReceiveFilter::BSS_MEMBER,
+        individual_no_ack: PhyFormat::NonHt.set(),
+        station_receive_filters: ReceiveRule::BSS_MEMBER,
+        access_point_receive_filters: ReceiveRule::BSS_MEMBER,
         rx_block_ack_max_tid: oer_protocols_ieee80211_wire::qos::Tid::constant::<7>(),
         rx_block_ack_max_window: 64,
         rx_amsdu_in_ampdu: true,

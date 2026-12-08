@@ -9,10 +9,9 @@ use oer_protocols_ieee80211_wire::phy::{HeGiLtf, PhyRate, PpduBandwidth};
 
 use oer_protocols_ieee80211_wire::tsf::{Ieee80211Tsf, TsfDuration, TsfInstant};
 
-use crate::{
-    capabilities::PhyFormatSet,
-    control::{VifRole, VifRoleSet},
-};
+use crate::PhyFormat;
+use crate::control::VifRole;
+use oer_portable_bounded::Set;
 
 /// The limits of A-MPDU attempts.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -21,7 +20,7 @@ pub struct AmpduCapabilities {
     pub max_subframes: u16,
     /// The PPDU formats an A-MPDU attempt is sent in; an attempt at a rate
     /// of another format has no checked aggregate rate.
-    pub formats: PhyFormatSet,
+    pub formats: Set<PhyFormat>,
     /// The longest A-MPDU in octets, delimiters and padding included, that
     /// the backend sends at each rate of `formats`. The caller sizes an
     /// aggregate within it at the aggregate's rate, and within the
@@ -316,14 +315,14 @@ impl From<oer_portable_time::ProjectionError> for TsfProjectionError {
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub struct BeaconTimingCapabilities {
     /// Roles whose TSF `LowerMacBeaconTiming::tsf` reads.
-    pub tsf_read: VifRoleSet,
+    pub tsf_read: Set<VifRole>,
     /// Roles whose TSF `LowerMacBeaconTiming::set_tsf` sets to any value.
-    pub tsf_set: VifRoleSet,
+    pub tsf_set: Set<VifRole>,
     /// Roles whose TSF `LowerMacBeaconTiming::set_tsf` restarts from zero.
-    pub tsf_restart: VifRoleSet,
+    pub tsf_restart: Set<VifRole>,
     /// Roles whose TBTT schedule `LowerMacBeaconTiming::set_tbtt`
     /// programs.
-    pub tbtt: VifRoleSet,
+    pub tbtt: Set<VifRole>,
 }
 
 #[cfg(test)]

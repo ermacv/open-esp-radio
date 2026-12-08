@@ -194,11 +194,11 @@ struct NonHtNoAck;
 impl Ieee80211Capabilities for NonHtNoAck {
     type SppScope = oer_protocols_ieee80211_wire::security::spp::Association;
     const CAPS: crate::LowerMacCapabilities = crate::LowerMacCapabilities {
-        bands: crate::BandSet::GHZ2_4,
+        bands: crate::Band::Ghz2_4.set(),
         formats: crate::FormatWidths {
-            non_ht: crate::WidthSet::MHZ20,
-            ht: crate::WidthSet::MHZ20,
-            he: crate::WidthSet::MHZ20,
+            non_ht: crate::Width::Mhz20.set(),
+            ht: crate::Width::Mhz20.set(),
+            he: crate::Width::Mhz20.set(),
         },
         rates: crate::RateSupport {
             dsss_cck: crate::Support::Supported,
@@ -210,13 +210,13 @@ impl Ieee80211Capabilities for NonHtNoAck {
             he_ldpc: crate::Support::Unsupported,
             spatial_streams: 1,
         },
-        services: crate::HardwareServices::FCS,
+        services: crate::HardwareService::Fcs.set(),
         tx_queues: 4,
         max_mpdu_length: 2304,
         tx_power_ceiling_min_dbm: Some(oer_protocols_ieee80211_wire::power::Dbm::new(0)),
-        individual_no_ack: crate::PhyFormatSet::NON_HT,
-        station_receive_filters: crate::ReceiveFilter::BSS_MEMBER,
-        access_point_receive_filters: crate::ReceiveFilter::BSS_MEMBER,
+        individual_no_ack: crate::PhyFormat::NonHt.set(),
+        station_receive_filters: crate::ReceiveRule::BSS_MEMBER,
+        access_point_receive_filters: crate::ReceiveRule::BSS_MEMBER,
         rx_block_ack_max_tid: oer_protocols_ieee80211_wire::qos::Tid::constant::<7>(),
         rx_block_ack_max_window: 64,
         rx_amsdu_in_ampdu: true,

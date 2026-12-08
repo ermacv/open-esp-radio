@@ -10,6 +10,7 @@ description = "The ESP32-S31 Wi-Fi port's receive side over the HAL's ring: its 
 readme = "README.md"
 
 [dependencies]
+oer-portable-bounded = { path = "../../../../../portable/bounded" }
 oer-chips-esp32s31-hal = { path = "../../../hal" }
 oer-chips-family-drivers-receive-list = { workspace = true }
 oer-chips-family-platform-interrupt-table = { path = "../../../../family/platform/interrupt-table" }

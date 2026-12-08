@@ -222,14 +222,16 @@ mod associated_peer {
 
 mod request {
     use super::super::{StaPhyRequest, StaPhyRequestError};
+    use oer_portable_bounded::Set;
     use oer_protocols_ieee80211_contracts_port::{
-        BandSet, FormatWidths, HardwareServices, Ieee80211Capabilities, LowerMacCapabilities,
-        PhyFormat, PhyFormatSet, RateSupport, ReceiveFilter, Support, Width, WidthSet,
+        FormatWidths, HardwareService, Ieee80211Capabilities, LowerMacCapabilities, PhyFormat,
+        RateSupport, ReceiveRule, Support, Width,
     };
+    use oer_protocols_ieee80211_wire::channel::Band;
 
     const fn capabilities(formats: FormatWidths) -> LowerMacCapabilities {
         LowerMacCapabilities {
-            bands: BandSet::GHZ2_4,
+            bands: Band::Ghz2_4.set(),
             formats,
             rates: RateSupport {
                 dsss_cck: Support::Supported,
@@ -240,13 +242,13 @@ mod request {
                 he_ldpc: Support::Supported,
                 spatial_streams: 1,
             },
-            services: HardwareServices::FCS,
+            services: HardwareService::Fcs.set(),
             tx_queues: 4,
             max_mpdu_length: 2304,
             tx_power_ceiling_min_dbm: Some(oer_protocols_ieee80211_wire::power::Dbm::new(0)),
-            individual_no_ack: PhyFormatSet::NON_HT,
-            station_receive_filters: ReceiveFilter::BSS_MEMBER,
-            access_point_receive_filters: ReceiveFilter::BSS_MEMBER,
+            individual_no_ack: PhyFormat::NonHt.set(),
+            station_receive_filters: ReceiveRule::BSS_MEMBER,
+            access_point_receive_filters: ReceiveRule::BSS_MEMBER,
             rx_block_ack_max_tid: oer_protocols_ieee80211_wire::qos::Tid::constant::<7>(),
             rx_block_ack_max_window: 64,
             rx_amsdu_in_ampdu: true,
@@ -263,9 +265,9 @@ mod request {
     impl Ieee80211Capabilities for WithoutHe {
         type SppScope = oer_protocols_ieee80211_wire::security::spp::Association;
         const CAPS: LowerMacCapabilities = capabilities(FormatWidths {
-            non_ht: WidthSet::MHZ20,
-            ht: WidthSet::MHZ20.union(WidthSet::MHZ40),
-            he: WidthSet::NONE,
+            non_ht: Width::Mhz20.set(),
+            ht: Width::Mhz20.set().union(Width::Mhz40.set()),
+            he: Set::<Width>::EMPTY,
         });
     }
 
@@ -274,28 +276,28 @@ mod request {
     impl Ieee80211Capabilities for Narrow {
         type SppScope = oer_protocols_ieee80211_wire::security::spp::Association;
         const CAPS: LowerMacCapabilities = capabilities(FormatWidths {
-            non_ht: WidthSet::MHZ20,
-            ht: WidthSet::MHZ20,
-            he: WidthSet::MHZ20,
+            non_ht: Width::Mhz20.set(),
+            ht: Width::Mhz20.set(),
+            he: Width::Mhz20.set(),
         });
     }
 
-    const BELOW_HE: PhyFormatSet = PhyFormatSet::NON_HT.union(PhyFormatSet::HT);
+    const BELOW_HE: Set<PhyFormat> = PhyFormat::NonHt.set().union(PhyFormat::Ht.set());
 
     /// The constructor answers a request at run time as it does a constant:
     /// each refusal with its datum, and the requests the chip offers built.
     #[test]
     fn a_request_outside_the_chip_is_refused_with_its_reason() {
         assert_eq!(
-            StaPhyRequest::<WithoutHe>::new(PhyFormatSet::NONE, Width::Mhz20),
+            StaPhyRequest::<WithoutHe>::new(Set::<PhyFormat>::EMPTY, Width::Mhz20),
             Err(StaPhyRequestError::NoFormat)
         );
         assert_eq!(
-            StaPhyRequest::<WithoutHe>::new(PhyFormatSet::HE, Width::Mhz20),
+            StaPhyRequest::<WithoutHe>::new(PhyFormat::He.set(), Width::Mhz20),
             Err(StaPhyRequestError::FormatNotOffered(PhyFormat::He))
         );
         assert_eq!(
-            StaPhyRequest::<WithoutHe>::new(BELOW_HE.union(PhyFormatSet::HE), Width::Mhz40),
+            StaPhyRequest::<WithoutHe>::new(BELOW_HE.union(PhyFormat::He.set()), Width::Mhz40),
             Err(StaPhyRequestError::FormatNotOffered(PhyFormat::He))
         );
         let below_he = StaPhyRequest::<WithoutHe>::new(BELOW_HE, Width::Mhz40)
@@ -309,9 +311,9 @@ mod request {
             Err(StaPhyRequestError::WidthNotOffered(Width::Mhz40))
         );
         assert_eq!(
-            StaPhyRequest::<Narrow>::new(PhyFormatSet::HE, Width::Mhz40),
+            StaPhyRequest::<Narrow>::new(PhyFormat::He.set(), Width::Mhz40),
             Err(StaPhyRequestError::WidthNotOffered(Width::Mhz40))
         );
-        assert!(StaPhyRequest::<Narrow>::new(PhyFormatSet::HE, Width::Mhz20).is_ok());
+        assert!(StaPhyRequest::<Narrow>::new(PhyFormat::He.set(), Width::Mhz20).is_ok());
     }
 }

@@ -16,7 +16,7 @@ use oer_chips_esp32s31_pac::{
 };
 use oer_portable_mmio::Placement;
 
-use crate::set::{Set, members};
+use oer_portable_bounded::{Set, members};
 
 use crate::radio::ieee80211::registers::{
     Chip, MacInterruptMask, MacPlacement, WifiRadioRegisters,
@@ -27,7 +27,7 @@ members! {
     ///
     /// These are not register lanes. The generated PAC owns STATUS field
     /// geometry; higher layers can only combine named causes.
-    pub enum MacInterruptCause {
+    #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]    pub enum MacInterruptCause {
         TxComplete,
         TxQueueCollision,
         RxSuccess,
@@ -40,7 +40,7 @@ pub type MacInterruptEvents = Set<MacInterruptCause>;
 
 members! {
     /// What a sampled MAC interrupt image holds beside its work causes.
-    pub enum MacInterruptSideEvent {
+    #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]    pub enum MacInterruptSideEvent {
         /// An acknowledge-only auxiliary RX event.
         Auxiliary,
         /// A cause no driver handles.
@@ -98,7 +98,7 @@ impl MacInterruptObservation {
     /// The observation as the set a latch holds.
     pub fn seen(self) -> MacInterruptSeenSet {
         let cause = |cause: MacInterruptCause, seen: MacInterruptSeen| {
-            Set::of_bit(self.work_events.contains(cause), seen)
+            Set::of_present([(self.work_events.contains(cause), seen)])
         };
         cause(MacInterruptCause::TxComplete, MacInterruptSeen::TxComplete)
             .union(cause(
@@ -113,14 +113,14 @@ impl MacInterruptObservation {
                 MacInterruptCause::TxTimeout,
                 MacInterruptSeen::TxTimeout,
             ))
-            .union(Set::of_bit(
+            .union(Set::of_present([(
                 self.has_auxiliary_event(),
                 MacInterruptSeen::Auxiliary,
-            ))
-            .union(Set::of_bit(
+            )]))
+            .union(Set::of_present([(
                 self.has_unhandled_event(),
                 MacInterruptSeen::Unhandled,
-            ))
+            )]))
     }
 }
 
@@ -128,7 +128,7 @@ members! {
     /// What the MAC handler saw in its samples since its reader's last
     /// take: the work causes, the side events, and the fatal assertion with
     /// whether its word was kept.
-    pub enum MacInterruptSeen {
+    #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]    pub enum MacInterruptSeen {
         TxComplete,
         TxQueueCollision,
         RxSuccess,
@@ -157,7 +157,7 @@ members! {
     /// Independently selectable RX-associated lanes of the MAC interrupt
     /// bank. The auxiliary names identify register lanes, not established
     /// event causes.
-    pub enum MacRxLane {
+    #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]    pub enum MacRxLane {
         Auxiliary5,
         Success,
         Auxiliary24,
@@ -174,12 +174,11 @@ impl MacInterruptSnapshot {
     }
 
     pub fn rx_causes(&self) -> MacRxInterrupts {
-        Set::of_bit(self.0.rx_associated_auxiliary_5(), MacRxLane::Auxiliary5)
-            .union(Set::of_bit(self.0.rx_success(), MacRxLane::Success))
-            .union(Set::of_bit(
-                self.0.rx_associated_auxiliary_24(),
-                MacRxLane::Auxiliary24,
-            ))
+        Set::of_present([
+            (self.0.rx_associated_auxiliary_5(), MacRxLane::Auxiliary5),
+            (self.0.rx_success(), MacRxLane::Success),
+            (self.0.rx_associated_auxiliary_24(), MacRxLane::Auxiliary24),
+        ])
     }
 
     /// Consume this sample, retaining only selected RX lanes for acknowledgement.
@@ -214,19 +213,15 @@ impl MacInterruptSnapshot {
 
     pub fn observation(&self) -> MacInterruptObservation {
         let sample = &self.0;
-        let work_events = Set::of_bit(sample.tx_complete(), MacInterruptCause::TxComplete)
-            .union(Set::of_bit(
+        let work_events = Set::of_present([
+            (sample.tx_complete(), MacInterruptCause::TxComplete),
+            (
                 sample.tx_queue_collision(),
                 MacInterruptCause::TxQueueCollision,
-            ))
-            .union(Set::of_bit(
-                sample.rx_success(),
-                MacInterruptCause::RxSuccess,
-            ))
-            .union(Set::of_bit(
-                sample.tx_timeout(),
-                MacInterruptCause::TxTimeout,
-            ));
+            ),
+            (sample.rx_success(), MacInterruptCause::RxSuccess),
+            (sample.tx_timeout(), MacInterruptCause::TxTimeout),
+        ]);
         let auxiliary_event =
             sample.rx_associated_auxiliary_5() || sample.rx_associated_auxiliary_24();
         let unhandled_event = sample.bits_0_4_opaque().get() != 0
@@ -248,10 +243,10 @@ impl MacInterruptSnapshot {
         // this STATUS sample can be acknowledged.
         MacInterruptObservation::from_semantic_events(
             work_events,
-            Set::of_bit(auxiliary_event, MacInterruptSideEvent::Auxiliary).union(Set::of_bit(
-                unhandled_event,
-                MacInterruptSideEvent::Unhandled,
-            )),
+            Set::of_present([
+                (auxiliary_event, MacInterruptSideEvent::Auxiliary),
+                (unhandled_event, MacInterruptSideEvent::Unhandled),
+            ]),
         )
     }
 }
@@ -306,24 +301,14 @@ impl MacPowerInterruptSnapshot {
             || sample.bit_18_opaque()
             || sample.beacon_miss()
             || sample.bits_20_31_opaque().get() != 0;
-        Set::of_bit(sample.tsf_timer_0(), MacPowerInterruptCause::TsfTimer0)
-            .union(Set::of_bit(
-                sample.tsf_timer_1(),
-                MacPowerInterruptCause::TsfTimer1,
-            ))
-            .union(Set::of_bit(
-                sample.tsf_timer_2(),
-                MacPowerInterruptCause::TsfTimer2,
-            ))
-            .union(Set::of_bit(
-                sample.tsf_timer_3(),
-                MacPowerInterruptCause::TsfTimer3,
-            ))
-            .union(Set::of_bit(
-                sample.tbtt_0(),
-                MacPowerInterruptCause::StaTbtt,
-            ))
-            .union(Set::of_bit(unhandled, MacPowerInterruptCause::Unhandled))
+        Set::of_present([
+            (sample.tsf_timer_0(), MacPowerInterruptCause::TsfTimer0),
+            (sample.tsf_timer_1(), MacPowerInterruptCause::TsfTimer1),
+            (sample.tsf_timer_2(), MacPowerInterruptCause::TsfTimer2),
+            (sample.tsf_timer_3(), MacPowerInterruptCause::TsfTimer3),
+            (sample.tbtt_0(), MacPowerInterruptCause::StaTbtt),
+            (unhandled, MacPowerInterruptCause::Unhandled),
+        ])
     }
 }
 
@@ -340,7 +325,7 @@ members! {
     /// Semantic WDEVPWR causes sampled through generated PAC field
     /// accessors. Their places do not match WDEVPWR register geometry,
     /// which remains behind generated accessors.
-    pub enum MacPowerInterruptCause {
+    #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]    pub enum MacPowerInterruptCause {
         TsfTimer0,
         TsfTimer1,
         TsfTimer2,

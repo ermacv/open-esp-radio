@@ -53,7 +53,6 @@ fn step(
         port: &mut Silent,
         platform,
     };
-    let module = crate::power::clock::Module(module);
     if acquire {
         oer_chips_family_radio_modem_clock::execution::acquire(
             &mut state.clocks,

@@ -3,12 +3,13 @@
 //! SOURCE: https://git.kernel.org/pub/scm/linux/kernel/git/wens/wireless-regdb.git
 //! (ISC licence, see the repository NOTICE).
 
-use crate::{Country, FrequencySpan, RegulatoryDomain, Rule, RuleFlags};
+use crate::{Country, FrequencySpan, RegulatoryDomain, Rule, RuleFlag};
+use oer_portable_bounded::Set;
 
 const fn rule<const LOW: u32, const HIGH: u32>(
     max_bandwidth_khz: u32,
     max_eirp_mbm: i32,
-    flags: RuleFlags,
+    flags: Set<RuleFlag>,
 ) -> Rule {
     const {
         if LOW >= HIGH {
@@ -27,13 +28,17 @@ const fn rule<const LOW: u32, const HIGH: u32>(
 }
 
 const DE: &[Rule] = &[
-    rule::<2_400_000, 2_483_500>(40_000, 2000, RuleFlags::NONE),
-    rule::<5_150_000, 5_250_000>(80_000, 2301, RuleFlags::NO_OUTDOOR),
-    rule::<5_250_000, 5_350_000>(80_000, 2000, RuleFlags::DFS.union(RuleFlags::NO_OUTDOOR)),
-    rule::<5_470_000, 5_725_000>(160_000, 2699, RuleFlags::DFS),
-    rule::<5_725_000, 5_875_000>(80_000, 1398, RuleFlags::NONE),
-    rule::<5_945_000, 6_425_000>(320_000, 2300, RuleFlags::NO_OUTDOOR),
-    rule::<57_000_000, 66_000_000>(2_160_000, 4000, RuleFlags::NONE),
+    rule::<2_400_000, 2_483_500>(40_000, 2000, Set::EMPTY),
+    rule::<5_150_000, 5_250_000>(80_000, 2301, RuleFlag::NoOutdoor.set()),
+    rule::<5_250_000, 5_350_000>(
+        80_000,
+        2000,
+        RuleFlag::Dfs.set().union(RuleFlag::NoOutdoor.set()),
+    ),
+    rule::<5_470_000, 5_725_000>(160_000, 2699, RuleFlag::Dfs.set()),
+    rule::<5_725_000, 5_875_000>(80_000, 1398, Set::EMPTY),
+    rule::<5_945_000, 6_425_000>(320_000, 2300, RuleFlag::NoOutdoor.set()),
+    rule::<57_000_000, 66_000_000>(2_160_000, 4000, Set::EMPTY),
 ];
 
 /// The generated domains, by country.

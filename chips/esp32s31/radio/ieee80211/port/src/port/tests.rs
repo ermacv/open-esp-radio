@@ -447,7 +447,7 @@ fn a_stop_after_an_anomaly_gives_its_outcome_and_takes_the_indication() {
     );
     assert_eq!(
         fixture.port.ends.indication.take(),
-        Indication::NONE,
+        Indication::EMPTY,
         "the indication's life ended with the stop"
     );
 }

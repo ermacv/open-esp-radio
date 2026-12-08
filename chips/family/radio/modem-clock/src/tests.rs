@@ -1,113 +1,62 @@
 use std::vec::Vec;
 
 use super::*;
+use oer_portable_bounded::{Member, Set};
 
-/// A dependency table shaped after the ESP32-S31 vendor device order.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Fixture {
-    ModemAdcCommonFe,
-    ModemPrivateFe,
-    Pll160AndModemSource,
-    Coexistence,
-    AnalogI2cMaster,
-    WifiApb,
-    WifiBb44m,
-    WifiMac,
-    WifiBb,
-    WifiBb80x1,
-    Etm,
-    BtMac,
-    BtPeripheral,
-    BtApbAndSecurity,
-    BtIeee802154CommonBaseband,
-    Ieee802154ApbAndMac,
-}
-
-impl ModemClockDependency for Fixture {
-    const LOW_BIT_FIRST: &'static [Self] = &[
-        Self::ModemAdcCommonFe,
-        Self::ModemPrivateFe,
-        Self::Pll160AndModemSource,
-        Self::Coexistence,
-        Self::AnalogI2cMaster,
-        Self::WifiApb,
-        Self::WifiBb44m,
-        Self::WifiMac,
-        Self::WifiBb,
-        Self::WifiBb80x1,
-        Self::Etm,
-        Self::BtMac,
-        Self::BtPeripheral,
-        Self::BtApbAndSecurity,
-        Self::BtIeee802154CommonBaseband,
-        Self::Ieee802154ApbAndMac,
-    ];
-
-    fn index(self) -> crate::DependencyIndex {
-        use crate::DependencyIndex;
-        match self {
-            Self::ModemAdcCommonFe => DependencyIndex::constant::<0>(),
-            Self::ModemPrivateFe => DependencyIndex::constant::<1>(),
-            Self::Pll160AndModemSource => DependencyIndex::constant::<2>(),
-            Self::Coexistence => DependencyIndex::constant::<3>(),
-            Self::AnalogI2cMaster => DependencyIndex::constant::<4>(),
-            Self::WifiApb => DependencyIndex::constant::<5>(),
-            Self::WifiBb44m => DependencyIndex::constant::<6>(),
-            Self::WifiMac => DependencyIndex::constant::<7>(),
-            Self::WifiBb => DependencyIndex::constant::<8>(),
-            Self::WifiBb80x1 => DependencyIndex::constant::<9>(),
-            Self::Etm => DependencyIndex::constant::<10>(),
-            Self::BtMac => DependencyIndex::constant::<11>(),
-            Self::BtPeripheral => DependencyIndex::constant::<12>(),
-            Self::BtApbAndSecurity => DependencyIndex::constant::<13>(),
-            Self::BtIeee802154CommonBaseband => DependencyIndex::constant::<14>(),
-            Self::Ieee802154ApbAndMac => DependencyIndex::constant::<15>(),
-        }
+oer_portable_bounded::members! {
+    /// A dependency table shaped after the ESP32-S31 vendor device order.
+    #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+    enum Fixture {
+        ModemAdcCommonFe,
+        ModemPrivateFe,
+        Pll160AndModemSource,
+        Coexistence,
+        AnalogI2cMaster,
+        WifiApb,
+        WifiBb44m,
+        WifiMac,
+        WifiBb,
+        WifiBb80x1,
+        Etm,
+        BtMac,
+        BtPeripheral,
+        BtApbAndSecurity,
+        BtIeee802154CommonBaseband,
+        Ieee802154ApbAndMac,
     }
 }
 
-/// Module sets shaped after the ESP32-S31 ones.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Module {
-    AnalogI2cMaster,
-    Phy,
-    Wifi,
-    Bluetooth,
-    Ieee802154,
+oer_portable_bounded::members! {
+    /// Module sets shaped after the ESP32-S31 ones.
+    #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+    enum Module {
+        AnalogI2cMaster,
+        Phy,
+        Wifi,
+        Bluetooth,
+        Ieee802154,
+    }
 }
 
-impl ModemClockModule for Module {
+/// The fixture's table.
+struct Table;
+
+impl ModemClockTable for Table {
+    type Module = Module;
     type Dependency = Fixture;
-    const ALL: &'static [Self] = &[
-        Self::AnalogI2cMaster,
-        Self::Phy,
-        Self::Wifi,
-        Self::Bluetooth,
-        Self::Ieee802154,
-    ];
 
-    fn index(self) -> ModuleIndex {
-        match self {
-            Self::AnalogI2cMaster => ModuleIndex::constant::<0>(),
-            Self::Phy => ModuleIndex::constant::<1>(),
-            Self::Wifi => ModuleIndex::constant::<2>(),
-            Self::Bluetooth => ModuleIndex::constant::<3>(),
-            Self::Ieee802154 => ModuleIndex::constant::<4>(),
-        }
-    }
-
-    fn dependencies(self) -> DependencySet<Fixture> {
+    fn dependencies(module: Module) -> Set<Fixture> {
         use Fixture::*;
-        DependencySet::of(match self {
-            Self::AnalogI2cMaster => &[AnalogI2cMaster],
-            Self::Phy => &[
+        match module {
+            Module::AnalogI2cMaster => Set::of_each([AnalogI2cMaster]),
+            Module::Phy => Set::of_each([
                 ModemAdcCommonFe,
                 ModemPrivateFe,
                 Pll160AndModemSource,
                 WifiBb80x1,
                 AnalogI2cMaster,
-            ],
-            Self::Wifi => &[
+            ]),
+            Module::Wifi => Set::of_each([
                 WifiMac,
                 WifiApb,
                 WifiBb,
@@ -115,8 +64,8 @@ impl ModemClockModule for Module {
                 Coexistence,
                 WifiBb80x1,
                 Pll160AndModemSource,
-            ],
-            Self::Bluetooth => &[
+            ]),
+            Module::Bluetooth => Set::of_each([
                 BtMac,
                 BtIeee802154CommonBaseband,
                 Etm,
@@ -125,8 +74,8 @@ impl ModemClockModule for Module {
                 Pll160AndModemSource,
                 BtApbAndSecurity,
                 BtPeripheral,
-            ],
-            Self::Ieee802154 => &[
+            ]),
+            Module::Ieee802154 => Set::of_each([
                 Ieee802154ApbAndMac,
                 BtIeee802154CommonBaseband,
                 Etm,
@@ -134,8 +83,8 @@ impl ModemClockModule for Module {
                 WifiBb80x1,
                 Pll160AndModemSource,
                 BtApbAndSecurity,
-            ],
-        })
+            ]),
+        }
     }
 }
 
@@ -150,10 +99,10 @@ const IEEE802154_EDGES: [Fixture; 7] = [
     Fixture::Ieee802154ApbAndMac,
 ];
 
-type Clocks = ModemClocks<Module>;
+type Clocks = ModemClocks<Table>;
 
-fn edges(set: DependencySet<Fixture>) -> Vec<Fixture> {
-    set.low_bit_first().collect()
+fn edges(set: Set<Fixture>) -> Vec<Fixture> {
+    set.members().collect()
 }
 
 /// The edges of a release, and whether it was the last.
@@ -166,19 +115,9 @@ fn released(released: Released<Fixture>) -> (Vec<Fixture>, Option<bool>) {
 }
 
 fn none_on(clocks: &Clocks) -> bool {
-    Fixture::LOW_BIT_FIRST
+    <Fixture as Member>::ALL
         .iter()
         .all(|dependency| !clocks.on(*dependency))
-}
-
-#[test]
-fn the_fixture_tables_are_in_index_order() {
-    for (position, dependency) in Fixture::LOW_BIT_FIRST.iter().enumerate() {
-        assert_eq!(dependency.index().get(), position);
-    }
-    for (position, module) in Module::ALL.iter().enumerate() {
-        assert_eq!(module.index().get(), position);
-    }
 }
 
 #[test]
@@ -290,19 +229,19 @@ fn a_held_module_held_again_and_a_free_one_released_change_nothing() {
 
 #[test]
 fn a_set_lists_its_members_lowest_device_first_and_nothing_else() {
-    let set = DependencySet::of(&[Fixture::WifiMac, Fixture::ModemAdcCommonFe]);
+    let set = Set::of_each([Fixture::WifiMac, Fixture::ModemAdcCommonFe]);
     assert_eq!(edges(set), [Fixture::ModemAdcCommonFe, Fixture::WifiMac]);
     assert!(!set.contains(Fixture::Etm));
     assert_eq!(
         set,
-        DependencySet::of_iter([Fixture::ModemAdcCommonFe, Fixture::WifiMac])
+        Set::of_each([Fixture::ModemAdcCommonFe, Fixture::WifiMac])
     );
-    assert_ne!(set, DependencySet::of(&[Fixture::WifiMac]));
+    assert_ne!(set, Set::of_each([Fixture::WifiMac]));
 }
 
 #[test]
 fn a_set_shows_its_members_lowest_device_first() {
-    let set = DependencySet::of(&[Fixture::WifiMac, Fixture::ModemAdcCommonFe]);
+    let set = Set::of_each([Fixture::WifiMac, Fixture::ModemAdcCommonFe]);
     assert_eq!(std::format!("{set:?}"), "{ModemAdcCommonFe, WifiMac}");
 }
 
@@ -325,7 +264,7 @@ fn the_power_state_is_published_at_the_first_hold_and_withdrawn_at_the_last() {
 
 #[test]
 fn a_release_shows_what_it_did() {
-    let edges = DependencySet::of(&[Fixture::WifiMac]);
+    let edges = Set::of_each([Fixture::WifiMac]);
     assert_eq!(
         std::format!("{:?}", Released::<Fixture>::NotHeld),
         "NotHeld"

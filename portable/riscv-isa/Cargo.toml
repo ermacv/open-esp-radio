@@ -7,6 +7,9 @@ license.workspace = true
 repository.workspace = true
 description = "The names of a RISC-V ISA read from the standard's string, with the names the standard implies"
 
+[dependencies]
+oer-portable-bounded = { path = "../bounded" }
+
 [lints]
 workspace = true
 

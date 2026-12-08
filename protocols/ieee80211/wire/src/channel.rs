@@ -35,13 +35,15 @@ impl ChannelWidth {
     }
 }
 
-/// Frequency band of a channel.
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-pub enum Band {
-    /// The 2.4 GHz band, channels 1 through 14.
-    Ghz2_4,
-    /// The 5 GHz band.
-    Ghz5,
+oer_portable_bounded::members! {
+    /// Frequency band of a channel.
+    #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+    pub enum Band {
+        /// The 2.4 GHz band, channels 1 through 14.
+        Ghz2_4,
+        /// The 5 GHz band.
+        Ghz5,
+    }
 }
 
 /// Validated IEEE 802.11 channel in the 2.4 GHz or 5 GHz band.

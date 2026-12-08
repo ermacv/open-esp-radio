@@ -57,6 +57,10 @@ use core::cell::Cell;
 use core::num::NonZeroU16;
 use core::task::{Context, Poll};
 use oer_protocols_ieee802_wire::IndividualAddress;
+use oer_protocols_ieee80211_contracts_port::PhyFormat;
+use oer_protocols_ieee80211_contracts_port::ReceiveRule;
+use oer_protocols_ieee80211_contracts_port::Width;
+use oer_protocols_ieee80211_wire::channel::Band;
 use oer_protocols_ieee80211_wire::qos::{Tid, WmmAccessCategory};
 use std::collections::VecDeque;
 use std::rc::Rc;
@@ -66,19 +70,18 @@ use oer_portable_time::Instant;
 use oer_protocols_ieee80211_contracts_port::data::Sealed;
 use oer_protocols_ieee80211_contracts_port::{
     AccessPoint, AggregateEnd, AggregateOutcome, AgreementCommand, AgreementEnd, AgreementHeld,
-    Air as OnAirAir, AmpduCapabilities, AmpduLengthTable, ArenaOutcome, BandSet, BlockAckReport,
-    Buffers, ChainOf, Channel, CloseGate, CommandPlace, CommandPoll, Complete, DataPort, Ended,
+    Air as OnAirAir, AmpduCapabilities, AmpduLengthTable, ArenaOutcome, BlockAckReport, Buffers,
+    ChainOf, Channel, CloseGate, CommandPlace, CommandPoll, Complete, DataPort, Ended,
     EthernetAddresses, Facts, First, FrameSet, GateClosed, GateIssuer, GateLent, GateOpen,
-    GroupCommand, GroupEnd, GroupHeld, HEADROOM, HardwareServices, HeaderLen,
-    Ieee80211Capabilities, Ieee80211Instant, InCommand, IndeterminateCause, InterfaceLayout,
-    InterfaceRole, Layout, LayoutRights, Lendable, LongChain, LongIn, LongPpdu,
-    LowerMacCapabilities, MpduLength, OnePpdu, OutsideTheUnit, PairwiseCommand, PairwiseEnd,
-    PairwiseHeld, PhyFormatSet, PortKey, PortSink, Protection, Queue, RadioLayout, RadioPort,
-    RateSupport, ReceiveCommand, ReceiveEnd, ReceiveFilter, ReceiveHeld, ReceivePort, Rest,
-    Retired, RetunePoll, Retuning, Running, RxHead, RxMeta, Second, Signal, SingleEnd,
-    SingleOutcome, SingleResponse, Staged, StagedPlaces, StartFailure, StartPoll, Starting,
-    Station, StopFrom, StopPoll, StopRight, Stopped, Stopping, SupportedChannel, TxFacts,
-    TxOutcome, TxSlot, TxSlotOf, UnitsHome, ValueCommand, ValueEnd, ValueKind, VifRole, WidthSet,
+    GroupCommand, GroupEnd, GroupHeld, HEADROOM, HardwareService, HeaderLen, Ieee80211Capabilities,
+    Ieee80211Instant, InCommand, IndeterminateCause, InterfaceLayout, InterfaceRole, Layout,
+    LayoutRights, Lendable, LongChain, LongIn, LongPpdu, LowerMacCapabilities, MpduLength, OnePpdu,
+    OutsideTheUnit, PairwiseCommand, PairwiseEnd, PairwiseHeld, PortKey, PortSink, Protection,
+    Queue, RadioLayout, RadioPort, RateSupport, ReceiveCommand, ReceiveEnd, ReceiveHeld,
+    ReceivePort, Rest, Retired, RetunePoll, Retuning, Running, RxHead, RxMeta, Second, Signal,
+    SingleEnd, SingleOutcome, SingleResponse, Staged, StagedPlaces, StartFailure, StartPoll,
+    Starting, Station, StopFrom, StopPoll, StopRight, Stopped, Stopping, SupportedChannel, TxFacts,
+    TxOutcome, TxSlot, TxSlotOf, UnitsHome, ValueCommand, ValueEnd, ValueKind, VifRole,
     WithdrawCause,
 };
 use oer_protocols_ieee80211_wire::phy::{HeMcs, HtMcs, PhyRate};
@@ -116,11 +119,11 @@ pub static MODEL_AMPDU_LENGTHS: AmpduLengthTable = {
 
 /// What the model serves.
 pub const MODEL_CAPABILITIES: LowerMacCapabilities = LowerMacCapabilities {
-    bands: BandSet::GHZ2_4.union(BandSet::GHZ5),
+    bands: Band::Ghz2_4.set().union(Band::Ghz5.set()),
     formats: oer_protocols_ieee80211_contracts_port::FormatWidths {
-        non_ht: WidthSet::MHZ20,
-        ht: WidthSet::MHZ20.union(WidthSet::MHZ40),
-        he: WidthSet::MHZ20,
+        non_ht: Width::Mhz20.set(),
+        ht: Width::Mhz20.set().union(Width::Mhz40.set()),
+        he: Width::Mhz20.set(),
     },
     rates: RateSupport {
         dsss_cck: oer_protocols_ieee80211_contracts_port::Support::Supported,
@@ -132,16 +135,17 @@ pub const MODEL_CAPABILITIES: LowerMacCapabilities = LowerMacCapabilities {
         he_ldpc: oer_protocols_ieee80211_contracts_port::Support::Supported,
         spatial_streams: 1,
     },
-    services: HardwareServices::FCS
-        .union(HardwareServices::IMMEDIATE_ACK)
-        .union(HardwareServices::CIPHER_TRANSFORM)
-        .union(HardwareServices::RX_BLOCK_ACK_MATCHING),
+    services: HardwareService::Fcs
+        .set()
+        .union(HardwareService::ImmediateAck.set())
+        .union(HardwareService::CipherTransform.set())
+        .union(HardwareService::RxBlockAckMatching.set()),
     tx_queues: 4,
     max_mpdu_length: MODEL_MAX_MPDU as u16,
     tx_power_ceiling_min_dbm: Some(oer_protocols_ieee80211_wire::power::Dbm::new(0)),
-    individual_no_ack: PhyFormatSet::NON_HT,
-    station_receive_filters: ReceiveFilter::BSS_MEMBER.union(ReceiveFilter::OTHER_BSS_MANAGEMENT),
-    access_point_receive_filters: ReceiveFilter::BSS_MEMBER.union(ReceiveFilter::PROBE_REQUESTS),
+    individual_no_ack: PhyFormat::NonHt.set(),
+    station_receive_filters: ReceiveRule::BSS_MEMBER.union(ReceiveRule::OtherBssManagement.set()),
+    access_point_receive_filters: ReceiveRule::BSS_MEMBER.union(ReceiveRule::ProbeRequests.set()),
     rx_block_ack_max_tid: Tid::constant::<7>(),
     rx_block_ack_max_window: 64,
     rx_amsdu_in_ampdu: true,
@@ -1654,7 +1658,7 @@ impl<'id, L: Served, const PLACES: usize, const TX_FRONT: usize> DataPort<'id>
     fn ampdu_capabilities(&self) -> AmpduCapabilities {
         AmpduCapabilities {
             max_subframes: u16::from(MODEL_ARENA_SLOTS),
-            formats: PhyFormatSet::HT.union(PhyFormatSet::HE),
+            formats: PhyFormat::Ht.set().union(PhyFormat::He.set()),
             max_length: &MODEL_AMPDU_LENGTHS,
         }
     }

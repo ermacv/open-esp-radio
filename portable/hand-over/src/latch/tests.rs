@@ -53,3 +53,25 @@ fn a_raiser_on_another_thread_loses_no_fact_to_the_reader() {
     seen = Facts(seen.0 | take.take().0);
     assert_eq!(seen, Facts(0b111));
 }
+
+oer_portable_bounded::members! {
+    #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+    enum Cause {
+        Receive,
+        Transmit,
+    }
+}
+
+/// A latch of an enum's set takes and gives the set itself: the raises'
+/// union, and nothing after the take.
+#[test]
+fn a_latch_of_a_set_gives_the_union_of_its_raises() {
+    let (raise, mut take) = Box::leak(Box::new(Latch::new())).split();
+    raise.raise(Cause::Transmit.set());
+    raise.raise(Cause::Receive.set());
+    assert_eq!(
+        take.take(),
+        Cause::Receive.set().union(Cause::Transmit.set())
+    );
+    assert_eq!(take.take(), oer_portable_bounded::Set::EMPTY);
+}

@@ -13,14 +13,14 @@ pub fn render(revision: &str, countries: &[(&str, &[Rule])]) -> Result<String, S
          //!\n\
          //! SOURCE: https://git.kernel.org/pub/scm/linux/kernel/git/wens/wireless-regdb.git\n\
          //! (ISC licence, see the repository NOTICE).\n\n\
-         use crate::{{Country, FrequencySpan, RegulatoryDomain, Rule, RuleFlags}};\n\n"
+         use crate::{{Country, FrequencySpan, RegulatoryDomain, Rule, RuleFlag}};\n         use oer_portable_bounded::Set;\n\n"
     ))?;
     write(format_args!(
         "{}",
         r#"const fn rule<const LOW: u32, const HIGH: u32>(
     max_bandwidth_khz: u32,
     max_eirp_mbm: i32,
-    flags: RuleFlags,
+    flags: Set<RuleFlag>,
 ) -> Rule {
     const {
         if LOW >= HIGH {
@@ -75,16 +75,16 @@ pub fn render(revision: &str, countries: &[(&str, &[Rule])]) -> Result<String, S
 fn flags(rule: &Rule) -> String {
     let mut parts = Vec::new();
     if rule.no_ir {
-        parts.push("RuleFlags::NO_IR");
+        parts.push("RuleFlag::NoIr.set()");
     }
     if rule.dfs {
-        parts.push("RuleFlags::DFS");
+        parts.push("RuleFlag::Dfs.set()");
     }
     if rule.no_outdoor {
-        parts.push("RuleFlags::NO_OUTDOOR");
+        parts.push("RuleFlag::NoOutdoor.set()");
     }
     let Some((first, rest)) = parts.split_first() else {
-        return "RuleFlags::NONE".into();
+        return "Set::EMPTY".into();
     };
     let mut expression = (*first).to_string();
     for part in rest {
@@ -124,7 +124,7 @@ mod tests {
         };
         let source = render("abc", &[("DE", std::slice::from_ref(&rule))]).unwrap();
         assert!(source.contains(
-            "rule::<5_250_000, 5_350_000>(80_000, 2000, RuleFlags::DFS.union(RuleFlags::NO_OUTDOOR))"
+            "rule::<5_250_000, 5_350_000>(80_000, 2000, RuleFlag::Dfs.set().union(RuleFlag::NoOutdoor.set()))"
         ));
         assert!(source.contains("RegulatoryDomain { country, rules: DE }"));
         assert!(source.contains("at abc"));

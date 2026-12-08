@@ -102,7 +102,7 @@ fn erp_protection_sends_cts_to_self_at_a_dsss_rate_for_every_receiver() {
             decision.protection,
             Protection::CtsToSelf { rate: CCK11_SHORT }
         );
-        assert_eq!(decision.reasons, TxProtectionReasons::ERP);
+        assert_eq!(decision.reasons, TxProtectionReason::Erp.set());
         assert_eq!(
             decision.protection,
             Protection::CtsToSelf { rate: CCK11_SHORT }
@@ -225,13 +225,16 @@ fn control_rate_is_the_fastest_basic_rate_not_faster_than_the_data_rate() {
 
 #[test]
 fn every_basic_set_selects_the_required_control_rate() {
-    for mask in 0..1 << oer_protocols_ieee80211_wire::rates::LEGACY_RATES.len() {
+    use oer_portable_bounded::Member;
+    use oer_protocols_ieee80211_wire::rates::SupportedRate;
+    let rows = <SupportedRate as Member>::ALL;
+    for mask in 0..1 << rows.len() {
         for dsss_only in [false, true] {
-            let encoded: std::vec::Vec<_> = oer_protocols_ieee80211_wire::rates::LEGACY_RATES
+            let encoded: std::vec::Vec<_> = rows
                 .iter()
                 .enumerate()
                 .filter(|(i, _)| mask & (1 << i) != 0)
-                .map(|(_, (units, _))| units | 0x80)
+                .map(|(_, row)| row.units() | 0x80)
                 .collect();
             let selected = BasicRates::from_rate_elements(&encoded, &[]);
             let eligible = |rate: &LegacyRate| !dsss_only || !rate.is_ofdm();
@@ -249,7 +252,7 @@ fn every_basic_set_selects_the_required_control_rate() {
                 HtProtectionMode::None,
                 selected,
             );
-            for (_, data) in oer_protocols_ieee80211_wire::rates::LEGACY_RATES {
+            for data in rows.iter().map(|row| row.rate()) {
                 let expected = candidates
                     .rates()
                     .filter(eligible)
@@ -286,7 +289,7 @@ fn the_length_threshold_protects_only_long_individual_mpdus() {
         Protection::None
     );
     let long = select(mpdu(rate, TxReceiver::Individual, 2347));
-    assert_eq!(long.reasons, TxProtectionReasons::LENGTH);
+    assert_eq!(long.reasons, TxProtectionReason::Length.set());
     assert!(matches!(long.protection, Protection::RtsCts { .. }));
     assert_eq!(
         select(mpdu(rate, TxReceiver::Group, 4000)).protection,
@@ -324,7 +327,7 @@ fn the_he_txop_budget_protects_individual_he_ppdus_above_it() {
         Protection::None
     );
     let decision = policy.select(ampdu(rate, TxReceiver::Individual, 1_001), &budget);
-    assert_eq!(decision.reasons, TxProtectionReasons::HE_TXOP_DURATION);
+    assert_eq!(decision.reasons, TxProtectionReason::HeTxopDuration.set());
     assert!(matches!(decision.protection, Protection::RtsCts { .. }));
     assert_eq!(
         policy
@@ -417,12 +420,23 @@ fn a_threshold_turned_off_protects_no_long_mpdu() {
     let long = mpdu(OFDM24, TxReceiver::Individual, 2_347);
     assert_eq!(
         policy.select(long, &budget).reasons,
-        TxProtectionReasons::LENGTH
+        TxProtectionReason::Length.set()
     );
     policy.set_rts_threshold(RtsThreshold::Off);
     assert_eq!(policy.rts_threshold(), RtsThreshold::Off);
     assert_eq!(
         policy.select(long, &budget).reasons,
-        TxProtectionReasons::default()
+        oer_portable_bounded::Set::EMPTY
     );
+}
+
+#[test]
+fn the_erp_mandatory_rates_are_the_seven_every_erp_station_supports() {
+    // SOURCE: IEEE Std 802.11-2020, 15.4.4.1 and 16.3.1 (DSSS 1 and 2,
+    // HR/DSSS 5.5 and 11), 18.1.1 (ERP-OFDM 6, 12 and 24 Mb/s mandatory).
+    let kbps: std::vec::Vec<u32> = BasicRates::ERP_MANDATORY
+        .rates()
+        .map(LegacyRate::kbps)
+        .collect();
+    assert_eq!(kbps, [1000, 2000, 5500, 11_000, 6000, 12_000, 24_000]);
 }
