@@ -9,7 +9,7 @@ const LENGTH: usize = 26;
 fn a_protected_frame_verifies_under_its_own_identifier_and_key_alone() {
     let mut frame = [0; 64];
     frame[0] = 0xc0;
-    let ipn = oer_portable_wire::U64::new(5).unwrap();
+    let ipn = oer_portable_bounded::bits::U64::new(5).unwrap();
     let protected = protect(
         &mut SoftwareAes128,
         IgtkKeyId::Five,

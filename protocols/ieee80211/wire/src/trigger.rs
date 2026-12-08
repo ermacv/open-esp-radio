@@ -78,7 +78,7 @@ impl TriggerType {
         self.field().get()
     }
     /// The four bits of the Trigger Type subfield.
-    const fn field(self) -> oer_portable_wire::U8<4> {
+    const fn field(self) -> oer_portable_bounded::bits::U8<4> {
         TriggerCommonFields::from_bytes([self.raw(), 0, 0, 0, 0, 0, 0, 0]).trigger_type()
     }
 }
@@ -286,7 +286,7 @@ macro_rules! dbm_values {
 }
 
 impl TriggerTargetRssi {
-    const fn from_user_encoding(value: oer_portable_wire::U8<7>) -> Self {
+    const fn from_user_encoding(value: oer_portable_bounded::bits::U8<7>) -> Self {
         dbm_values!(value, 110, 1;
             0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15,
             16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31,
@@ -299,7 +299,7 @@ impl TriggerTargetRssi {
             ; Self::Reserved
         )
     }
-    const fn from_trs_encoding(value: oer_portable_wire::U8<5>) -> Self {
+    const fn from_trs_encoding(value: oer_portable_bounded::bits::U8<5>) -> Self {
         dbm_values!(value, 45, 2;
             0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15,
             16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30
@@ -315,7 +315,7 @@ pub enum TriggerApTxPower {
 }
 
 impl TriggerApTxPower {
-    const fn from_common_encoding(value: oer_portable_wire::U8<6>) -> Self {
+    const fn from_common_encoding(value: oer_portable_bounded::bits::U8<6>) -> Self {
         dbm_values!(value, 20, 1;
             0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15,
             16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31,
@@ -324,7 +324,7 @@ impl TriggerApTxPower {
             ; Self::Dbm(43)
         )
     }
-    const fn from_trs_encoding(value: oer_portable_wire::U8<5>) -> Self {
+    const fn from_trs_encoding(value: oer_portable_bounded::bits::U8<5>) -> Self {
         dbm_values!(value, 10, 2;
             0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15,
             16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30

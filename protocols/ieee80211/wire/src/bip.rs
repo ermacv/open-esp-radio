@@ -22,12 +22,12 @@ const MANAGEMENT_MIC_BODY_LEN: usize = 2 + IPN_LEN + BIP_MIC_LEN;
 pub const MANAGEMENT_MIC_ELEMENT_LEN: usize = 2 + MANAGEMENT_MIC_BODY_LEN;
 
 /// The IPN six little-endian octets carry.
-pub const fn ipn_from_bytes(bytes: [u8; IPN_LEN]) -> oer_portable_wire::U64<48> {
+pub const fn ipn_from_bytes(bytes: [u8; IPN_LEN]) -> oer_portable_bounded::bits::U64<48> {
     IpnField::from_bytes(bytes).value()
 }
 
 /// The six little-endian octets of an IPN.
-pub const fn ipn_to_bytes(value: oer_portable_wire::U64<48>) -> [u8; IPN_LEN] {
+pub const fn ipn_to_bytes(value: oer_portable_bounded::bits::U64<48>) -> [u8; IPN_LEN] {
     IpnField::from_bytes([0; IPN_LEN])
         .with_value(value)
         .to_bytes()
@@ -131,7 +131,7 @@ pub struct BipFrame<'a> {
     body: &'a [u8],
     mme_before_mic: &'a [u8],
     key_id: KeyIdField,
-    packet_number: oer_portable_wire::U64<48>,
+    packet_number: oer_portable_bounded::bits::U64<48>,
     mic: &'a [u8; BIP_MIC_LEN],
 }
 
@@ -173,7 +173,7 @@ impl<'a> BipFrame<'a> {
     }
 
     /// The element's IPN.
-    pub const fn packet_number(&self) -> oer_portable_wire::U64<48> {
+    pub const fn packet_number(&self) -> oer_portable_bounded::bits::U64<48> {
         self.packet_number
     }
 
@@ -206,7 +206,7 @@ impl<'a> BipProtection<'a> {
         buffer: &'a mut [u8],
         length: usize,
         key_id: IgtkKeyId,
-        packet_number: oer_portable_wire::U64<48>,
+        packet_number: oer_portable_bounded::bits::U64<48>,
     ) -> Result<Self, BipFormatError> {
         let protected = length
             .checked_add(MANAGEMENT_MIC_ELEMENT_LEN)

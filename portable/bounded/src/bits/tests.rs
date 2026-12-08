@@ -1,0 +1,147 @@
+use super::{U8, U16, U32, U64, ValueError};
+
+const WORDS: [u32; 6] = [
+    0,
+    u32::MAX,
+    0xdead_beef,
+    0x8000_0001,
+    0x1234_5678,
+    0x5555_aaaa,
+];
+
+/// The literal forms a register accessor wrote before the cut had its own
+/// definition: the getter `(word >> START) & mask`, the setter
+/// `(word & !(mask << START)) | (value << START)`.
+fn literal_get(word: u32, start: u32, width: u32) -> u32 {
+    let mask = u32::MAX.wrapping_shr(32_u32.wrapping_sub(width));
+    word.wrapping_shr(start) & mask
+}
+
+fn literal_set(word: u32, start: u32, width: u32, value: u32) -> u32 {
+    let mask = u32::MAX.wrapping_shr(32_u32.wrapping_sub(width));
+    (word & !mask.wrapping_shl(start)) | value.wrapping_shl(start)
+}
+
+fn check_at<const WIDTH: u32, const START: u32>() {
+    for word in WORDS {
+        let got = U32::<WIDTH>::field::<START>(word);
+        assert_eq!(
+            got.get(),
+            literal_get(word, START, WIDTH),
+            "{word:#x} {START} {WIDTH}"
+        );
+        for value in [
+            0,
+            U32::<WIDTH>::MAX,
+            U32::<WIDTH>::MAX.wrapping_shr(1),
+            1 & U32::<WIDTH>::MAX,
+        ] {
+            let number = U32::<WIDTH>::new(value).unwrap();
+            assert_eq!(
+                number.place::<START>(word),
+                literal_set(word, START, WIDTH, value),
+                "{word:#x} {START} {WIDTH} {value:#x}"
+            );
+        }
+    }
+}
+
+#[test]
+#[rustfmt::skip]
+fn field_and_place_equal_the_literal_forms_at_every_start_and_width() {
+    macro_rules! starts {
+        ($width:literal; $($start:literal)*) => {$( check_at::<$width, $start>(); )*};
+    }
+    macro_rules! widths {
+        ($($width:literal: $($start:literal)*;)*) => {$( starts!($width; $($start)*); )*};
+    }
+    // Every width with every start at which its field lies in the word.
+    widths! {
+        1: 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31;
+        2: 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30;
+        3: 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29;
+        4: 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28;
+        5: 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27;
+        6: 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26;
+        7: 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25;
+        8: 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24;
+        9: 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23;
+        10: 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22;
+        11: 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21;
+        12: 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20;
+        13: 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19;
+        14: 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18;
+        15: 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17;
+        16: 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16;
+        17: 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15;
+        18: 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14;
+        19: 0 1 2 3 4 5 6 7 8 9 10 11 12 13;
+        20: 0 1 2 3 4 5 6 7 8 9 10 11 12;
+        21: 0 1 2 3 4 5 6 7 8 9 10 11;
+        22: 0 1 2 3 4 5 6 7 8 9 10;
+        23: 0 1 2 3 4 5 6 7 8 9;
+        24: 0 1 2 3 4 5 6 7 8;
+        25: 0 1 2 3 4 5 6 7;
+        26: 0 1 2 3 4 5 6;
+        27: 0 1 2 3 4 5;
+        28: 0 1 2 3 4;
+        29: 0 1 2 3;
+        30: 0 1 2;
+        31: 0 1;
+        32: 0;
+    }
+}
+
+#[test]
+fn a_number_admits_its_width_and_refuses_the_next_value() {
+    assert_eq!(U8::<4>::new(15).map(U8::get), Ok(15));
+    assert_eq!(
+        U8::<4>::new(16),
+        Err(ValueError {
+            value: 16,
+            width: 4
+        })
+    );
+    assert_eq!(
+        U16::<12>::new(4096),
+        Err(ValueError {
+            value: 4096,
+            width: 12
+        })
+    );
+    assert_eq!(U32::<32>::MAX, u32::MAX);
+    assert_eq!(U64::<33>::MAX, (1 << 33) - 1);
+    assert_eq!(U8::<3>::constant::<5>().get(), 5);
+    assert_eq!(U16::<9>::ZERO.get(), 0);
+    assert_eq!(U8::<4>::default(), U8::<4>::ZERO);
+}
+
+#[test]
+fn widening_and_splitting_keep_every_bit() {
+    assert_eq!(U16::<4>::constant::<9>().widen::<12>().get(), 9);
+    let (low, high) = U32::<10>::constant::<0b10_1100_1101>().split::<4, 6>();
+    assert_eq!((low.get(), high.get()), (0b1101, 0b10_1100));
+    assert_eq!(U64::<32>::constant::<0xffff_fffe>().to_u32(), 0xffff_fffe);
+    assert_eq!(u8::from(U8::<5>::constant::<17>()), 17);
+}
+
+#[test]
+fn the_raw_widths_cut_and_place_like_the_word() {
+    assert_eq!(U8::<3>::field::<5>(0b1010_0000).get(), 0b101);
+    assert_eq!(
+        U8::<3>::constant::<0b011>().place::<5>(0b1111_1111),
+        0b0111_1111
+    );
+    assert_eq!(U64::<8>::field::<56>(0xab00_0000_0000_0000).get(), 0xab);
+    assert_eq!(U16::<16>::constant::<0xbeef>().place::<0>(0), 0xbeef);
+}
+
+#[test]
+fn the_word_number_takes_what_loses_nothing() {
+    assert_eq!(U32::<8>::from(0xa5_u8).get(), 0xa5);
+    assert_eq!(U32::<16>::from(0xbeef_u16).get(), 0xbeef);
+    let index = crate::Index::<4>::new(3).unwrap();
+    assert_eq!(U32::<2>::from(index).get(), 3);
+    assert_eq!(U32::<12>::affine::<16, 8, 4>(index).get(), 56);
+    assert_eq!(U32::<16>::from_le_bytes([0x34, 0x12]).get(), 0x1234);
+}

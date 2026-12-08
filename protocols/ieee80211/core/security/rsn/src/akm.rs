@@ -20,7 +20,7 @@ pub const RSN_MIC_LEN: usize = 16;
 /// The per-suite key hierarchy and EAPOL-Key integrity of an [`Akm`].
 pub(crate) trait AkmKeys {
     /// Key Information descriptor version carried by every EAPOL-Key frame.
-    fn key_descriptor_version(self) -> oer_portable_wire::U8<3>;
+    fn key_descriptor_version(self) -> oer_portable_bounded::bits::U8<3>;
     /// Expand a PMK over the canonical address/nonce context into a PTK.
     fn expand_ptk(self, pmk: &Pmk, context: &[u8; 76], output: &mut [[u8; 16]; 3]);
     /// The suite's EAPOL-Key MIC under `kck` of the message whose pieces
@@ -44,14 +44,14 @@ pub(crate) trait AkmKeys {
 }
 
 impl AkmKeys for Akm {
-    fn key_descriptor_version(self) -> oer_portable_wire::U8<3> {
+    fn key_descriptor_version(self) -> oer_portable_bounded::bits::U8<3> {
         // SOURCE: IEEE Std 802.11-2020, 12.7.2 (Key Descriptor Version: 2 for
         // HMAC-SHA-1-128 with AES key wrap, 3 for AES-128-CMAC, 0 when the
         // AKM defines the algorithms).
         match self {
-            Self::Psk => oer_portable_wire::U8::constant::<2>(),
-            Self::PskSha256 => oer_portable_wire::U8::constant::<3>(),
-            Self::Sae => oer_portable_wire::U8::ZERO,
+            Self::Psk => oer_portable_bounded::bits::U8::constant::<2>(),
+            Self::PskSha256 => oer_portable_bounded::bits::U8::constant::<3>(),
+            Self::Sae => oer_portable_bounded::bits::U8::ZERO,
         }
     }
 

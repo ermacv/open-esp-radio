@@ -8,7 +8,7 @@ is a compile-time error unless at least one field in that pair carries the
 explicit `, view` suffix. A view never permits overlaps between other ordinary
 fields.
 
-Parenthesized integer fields (for example `(u16)`) return a `U16<WIDTH>` proof
+Parenthesized integer fields (for example `(u16)`) return an `oer_portable_bounded::bits::U16<WIDTH>` proof
 and take that same proof in an infallible setter; raw integer fields admit input with
 `Result`. `constant::<VALUE>()` checks a fixed value at compile time. Numeric
 proofs and `oer_portable_bounded::Length<N>` retain admission instead of asserting it during

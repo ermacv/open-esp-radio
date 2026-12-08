@@ -934,7 +934,7 @@ mod tests {
     #[test]
     fn key_information_round_trips_big_endian() {
         let info = KeyInformation::EMPTY
-            .with_descriptor_version(oer_portable_wire::U8::constant::<2>())
+            .with_descriptor_version(oer_portable_bounded::bits::U8::constant::<2>())
             .with_pairwise(true)
             .with_install(true)
             .with_ack(true)

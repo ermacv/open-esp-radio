@@ -19,6 +19,7 @@ oer-portable-time = { path = "../../../../../portable/time" }
 oer-protocols-ieee80211-contracts-security = { path = "../../../contracts/security" }
 
 [dev-dependencies]
+oer-portable-bounded = { path = "../../../../../portable/bounded" }
 oer-portable-wire = { path = "../../../../../portable/wire" }
 
 [lints]

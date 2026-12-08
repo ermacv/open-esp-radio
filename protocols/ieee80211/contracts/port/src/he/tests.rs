@@ -16,7 +16,7 @@ fn aid(value: u16) -> oer_protocols_ieee80211_wire::management::AidField {
 fn operation_fields() -> HeOperationFields {
     HeOperationFields::from_bytes([0; 6])
         .with_default_pe(DefaultPeDuration::Us16)
-        .with_bss_color(oer_portable_wire::U8::constant::<42>())
+        .with_bss_color(oer_portable_bounded::bits::U8::constant::<42>())
         .with_basic_mcs_nss(0xfffc)
         .with_partial_bss_color(true)
 }

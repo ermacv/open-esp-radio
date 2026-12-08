@@ -65,7 +65,7 @@ fn end_of<B>(stack: &mut Stack<B>, ends: &Ends<B>) -> Option<(WorkId, u32, Outco
 #[test]
 fn a_declared_work_holds_a_place_and_no_block() {
     world!(|stack| {
-        let dscp = Dscp::from_field(oer_portable_wire::U8::constant::<46>());
+        let dscp = Dscp::from_field(oer_portable_bounded::bits::U8::constant::<46>());
         let socket = stack.open_local(6000, dscp).unwrap();
         let work = stack.declare(at(0), &socket, broadcast(), 100, 1).unwrap();
         assert_eq!(stack.pool().free(), BLOCKS, "no block");
@@ -135,7 +135,7 @@ fn a_declaration_is_refused_as_a_send_is() {
 fn a_produced_frame_is_written_in_the_slot_and_its_checksum_verifies() {
     world!(|stack| {
         knows_peer(stack);
-        let dscp = Dscp::from_field(oer_portable_wire::U8::constant::<10>());
+        let dscp = Dscp::from_field(oer_portable_bounded::bits::U8::constant::<10>());
         let socket = stack.open_local(6000, dscp).unwrap();
         let work = stack.declare(at(1), &socket, peer(), 37, 10).unwrap();
         let calls = Cell::new(0);

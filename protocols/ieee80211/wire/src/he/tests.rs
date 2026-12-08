@@ -481,7 +481,7 @@ fn the_element_has_no_ppe_thresholds_and_a_20_mhz_only_width_set() {
     // fields this 24-octet element does not carry.
     let phy = HePhyCapabilities::from_bytes([0xff; 11])
         .with_ppe_present(true)
-        .with_channel_width_set(oer_portable_wire::U8::constant::<0x7f>());
+        .with_channel_width_set(oer_portable_bounded::bits::U8::constant::<0x7f>());
     let element = he_capability_ie(
         mcs9_local(HeMacCapabilities::from_bytes([0; 6]), phy),
         HeChannelWidthSet::MHZ20,
@@ -531,13 +531,15 @@ fn the_named_fields_reproduce_the_vendor_s31_station_element() {
         .with_htc_he(true)
         .with_twt_requester(true)
         .with_trigger_frame_mac_padding(HeMacCapabilities::TRIGGER_FRAME_MAC_PADDING_16_US)
-        .with_multi_tid_aggregation_rx(oer_portable_wire::U8::constant::<1>())
+        .with_multi_tid_aggregation_rx(oer_portable_bounded::bits::U8::constant::<1>())
         .with_trs(true)
         .with_bsr(true)
         .with_broadcast_twt(true)
         .with_ack_enabled_aggregation(true)
         .with_om_control(true)
-        .with_maximum_ampdu_length_exponent_extension(oer_portable_wire::U8::constant::<1>())
+        .with_maximum_ampdu_length_exponent_extension(
+            oer_portable_bounded::bits::U8::constant::<1>(),
+        )
         .with_flexible_twt_schedule(true)
         .with_rx_control_frame_to_multi_bss(true)
         .with_ndp_feedback_report(true)
@@ -552,7 +554,7 @@ fn the_named_fields_reproduce_the_vendor_s31_station_element() {
         .with_dcm_receive(3)
         .unwrap()
         .with_su_beamformee(true)
-        .with_beamformee_sts_under_80_mhz(oer_portable_wire::U8::constant::<3>())
+        .with_beamformee_sts_under_80_mhz(oer_portable_bounded::bits::U8::constant::<3>())
         .with_ng16_su_feedback(true)
         .with_ng16_mu_feedback(true)
         .with_codebook_size_42_su(true)
@@ -581,13 +583,15 @@ fn the_named_fields_reproduce_the_archive_station_element() {
     let mac = HeMacCapabilities::from_bytes([0; 6])
         .with_htc_he(true)
         .with_trigger_frame_mac_padding(HeMacCapabilities::TRIGGER_FRAME_MAC_PADDING_16_US)
-        .with_multi_tid_aggregation_rx(oer_portable_wire::U8::constant::<1>())
+        .with_multi_tid_aggregation_rx(oer_portable_bounded::bits::U8::constant::<1>())
         .with_trs(true)
         .with_bsr(true)
         .with_broadcast_twt(true)
         .with_ack_enabled_aggregation(true)
         .with_om_control(true)
-        .with_maximum_ampdu_length_exponent_extension(oer_portable_wire::U8::constant::<1>())
+        .with_maximum_ampdu_length_exponent_extension(
+            oer_portable_bounded::bits::U8::constant::<1>(),
+        )
         .with_flexible_twt_schedule(true)
         .with_rx_control_frame_to_multi_bss(true)
         .with_ndp_feedback_report(true)
@@ -660,7 +664,7 @@ fn a_co_hosted_bss_names_its_max_co_hosted_bssid_indicator() {
 #[test]
 fn an_operation_s_color_is_enabled_by_its_clear_disabled_bit_and_rts_disabled_at_0_and_1023() {
     let fields = HeOperationFields::from_bytes([0; 6])
-        .with_bss_color(oer_portable_wire::U8::constant::<5>());
+        .with_bss_color(oer_portable_bounded::bits::U8::constant::<5>());
     let operation = HeOperation { fields };
     assert!(operation.bss_color_enabled() && operation.effective_bss_color().get() == 5);
     let operation = HeOperation {

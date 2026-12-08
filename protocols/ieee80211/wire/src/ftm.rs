@@ -179,12 +179,12 @@ impl RetryAfter {
 /// Parameters carried by an initial FTM Request.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct FtmRequestParameters {
-    number_of_bursts_exponent: oer_portable_wire::U8<4>,
+    number_of_bursts_exponent: oer_portable_bounded::bits::U8<4>,
     burst_duration: FtmBurstDuration,
     min_delta_ftm: MinDeltaFtm,
     partial_tsf_timer: Option<u16>,
     asap: FtmAsap,
-    ftms_per_burst: oer_portable_wire::U8<5>,
+    ftms_per_burst: oer_portable_bounded::bits::U8<5>,
     format_and_bandwidth: FtmFormatAndBandwidth,
     burst_period: BurstPeriod,
 }
@@ -204,14 +204,14 @@ impl FtmRequestParameters {
         format_and_bandwidth: FtmFormatAndBandwidth,
         burst_period: BurstPeriod,
     ) -> Result<Self, FtmParameterError> {
-        let number_of_bursts_exponent = match oer_portable_wire::U8::new(number_of_bursts_exponent)
-        {
-            Some(value) => value,
-            None => return Err(FtmParameterError::ValueOutOfRange),
-        };
-        let ftms_per_burst = match oer_portable_wire::U8::new(ftms_per_burst) {
-            Some(value) => value,
-            None => return Err(FtmParameterError::ValueOutOfRange),
+        let number_of_bursts_exponent =
+            match oer_portable_bounded::bits::U8::new(number_of_bursts_exponent) {
+                Ok(value) => value,
+                Err(_) => return Err(FtmParameterError::ValueOutOfRange),
+            };
+        let ftms_per_burst = match oer_portable_bounded::bits::U8::new(ftms_per_burst) {
+            Ok(value) => value,
+            Err(_) => return Err(FtmParameterError::ValueOutOfRange),
         };
         if let Some(partial_tsf_timer) = partial_tsf_timer
             && partial_tsf_timer > MAX_UNAMBIGUOUS_PARTIAL_TSF
@@ -426,10 +426,10 @@ impl FtmResponseParameters {
     }
 
     pub fn encode_element(self) -> Result<[u8; FTM_PARAMETERS_ELEMENT_LEN], FtmParameterError> {
-        let bursts = oer_portable_wire::U8::new(self.number_of_bursts_exponent)
-            .ok_or(FtmParameterError::ValueOutOfRange)?;
-        let ftms = oer_portable_wire::U8::new(self.ftms_per_burst)
-            .ok_or(FtmParameterError::ValueOutOfRange)?;
+        let bursts = oer_portable_bounded::bits::U8::new(self.number_of_bursts_exponent)
+            .map_err(|_| FtmParameterError::ValueOutOfRange)?;
+        let ftms = oer_portable_bounded::bits::U8::new(self.ftms_per_burst)
+            .map_err(|_| FtmParameterError::ValueOutOfRange)?;
         let (status, retry) = match self.status {
             FtmResponseStatus::Success => (1, 0),
             FtmResponseStatus::Incapable => (2, 0),
@@ -550,15 +550,15 @@ pub const fn encode_request_trigger(trigger: FtmTrigger) -> [u8; FTM_REQUEST_PRE
 
 /// One 48-bit timestamp in the picosecond wire domain.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
-pub struct FtmTimestampPs(oer_portable_wire::U64<48>);
+pub struct FtmTimestampPs(oer_portable_bounded::bits::U64<48>);
 
 impl FtmTimestampPs {
-    pub const ZERO: Self = Self(oer_portable_wire::U64::ZERO);
+    pub const ZERO: Self = Self(oer_portable_bounded::bits::U64::ZERO);
 
     pub const fn new(value: u64) -> Result<Self, FtmWireError> {
-        match oer_portable_wire::U64::new(value) {
-            Some(value) => Ok(Self(value)),
-            None => Err(FtmWireError::TimestampOutOfRange),
+        match oer_portable_bounded::bits::U64::new(value) {
+            Ok(value) => Ok(Self(value)),
+            Err(_) => Err(FtmWireError::TimestampOutOfRange),
         }
     }
 

@@ -534,10 +534,10 @@ pub enum QosAckPolicy {
 
 impl QosAckPolicy {
     /// The two-bit subfield.
-    pub const fn field(self) -> oer_portable_wire::U8<2> {
+    pub const fn field(self) -> oer_portable_bounded::bits::U8<2> {
         match self {
-            Self::Normal => oer_portable_wire::U8::constant::<0>(),
-            Self::NoAck => oer_portable_wire::U8::constant::<1>(),
+            Self::Normal => oer_portable_bounded::bits::U8::constant::<0>(),
+            Self::NoAck => oer_portable_bounded::bits::U8::constant::<1>(),
         }
     }
 }

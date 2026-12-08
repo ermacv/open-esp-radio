@@ -25,9 +25,9 @@ macro_rules! closed_code {
             }
 
             /// The code as its field holds it.
-            pub const fn wire(self) -> oer_portable_wire::U8<$width> {
+            pub const fn wire(self) -> oer_portable_bounded::bits::U8<$width> {
                 match self {
-                    $(Self::$variant => oer_portable_wire::U8::constant::<$value>(),)+
+                    $(Self::$variant => oer_portable_bounded::bits::U8::constant::<$value>(),)+
                 }
             }
         }

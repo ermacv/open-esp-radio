@@ -13,7 +13,7 @@
 //! vendor's WMM access-category parameters; ESS, Short Preamble and Short
 //! Slot Time capability information.
 
-use oer_portable_wire::U8;
+use oer_portable_bounded::bits::U8;
 use oer_protocols_ieee80211_wire::{
     ap::profile::{Advertisement, LegacyRates, WmmParameters},
     extensions::wmm::WmmAcParameters,

@@ -513,8 +513,8 @@ pub fn read_sig_b_user_field(complete_bytes: &[u8], bit_offset: u16) -> Option<u
     oer_portable_wire::Reader::new(complete_bytes)
         .bits::<21>(usize::from(bit_offset))
         .ok()
-        .and_then(oer_portable_wire::U64::<21>::new)
-        .map(oer_portable_wire::U64::to_u32)
+        .and_then(|bits| oer_portable_bounded::bits::U64::<21>::new(bits).ok())
+        .map(oer_portable_bounded::bits::U64::to_u32)
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -541,11 +541,11 @@ impl HeMcsNssSupport {
     }
 
     /// The two-bit Max HE-MCS For n SS code of this support.
-    const fn encoding(self) -> oer_portable_wire::U8<2> {
+    const fn encoding(self) -> oer_portable_bounded::bits::U8<2> {
         match self {
-            Self::Mcs0To7 => oer_portable_wire::U8::constant::<0>(),
-            Self::Mcs0To9 => oer_portable_wire::U8::constant::<1>(),
-            Self::Mcs0To11 => oer_portable_wire::U8::constant::<2>(),
+            Self::Mcs0To7 => oer_portable_bounded::bits::U8::constant::<0>(),
+            Self::Mcs0To9 => oer_portable_bounded::bits::U8::constant::<1>(),
+            Self::Mcs0To11 => oer_portable_bounded::bits::U8::constant::<2>(),
             Self::NotSupported => HeMcsMap::NOT_SUPPORTED,
         }
     }
@@ -672,22 +672,22 @@ impl HeCapabilities {
 /// assert!(BssColor::new(63).is_some());
 /// ```
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct BssColor(oer_portable_wire::U8<6>);
+pub struct BssColor(oer_portable_bounded::bits::U8<6>);
 
 impl BssColor {
     /// Color zero: no BSS color.
-    pub const ZERO: Self = Self(oer_portable_wire::U8::constant::<0>());
+    pub const ZERO: Self = Self(oer_portable_bounded::bits::U8::constant::<0>());
 
     /// `color`, when it is a BSS color, 0 to 63.
     pub const fn new(color: u8) -> Option<Self> {
-        match oer_portable_wire::U8::new(color) {
-            Some(color) => Some(Self(color)),
-            None => None,
+        match oer_portable_bounded::bits::U8::new(color) {
+            Ok(color) => Some(Self(color)),
+            Err(_) => None,
         }
     }
 
     /// The color its field holds.
-    pub const fn from_field(field: oer_portable_wire::U8<6>) -> Self {
+    pub const fn from_field(field: oer_portable_bounded::bits::U8<6>) -> Self {
         Self(field)
     }
 
@@ -906,7 +906,7 @@ impl HeChannelWidthSet {
     }
 
     /// The field's value.
-    pub const fn field(self) -> oer_portable_wire::U8<7> {
+    pub const fn field(self) -> oer_portable_bounded::bits::U8<7> {
         self.0.set()
     }
 }
@@ -990,7 +990,9 @@ pub enum HePacketPadding {
 
 impl HePacketPadding {
     /// The padding a Nominal Packet Padding code names; code 3 is reserved.
-    pub const fn from_nominal_code(code: oer_portable_wire::U8<2>) -> Result<Self, HeElementError> {
+    pub const fn from_nominal_code(
+        code: oer_portable_bounded::bits::U8<2>,
+    ) -> Result<Self, HeElementError> {
         match code.get() {
             0 => Ok(Self::None),
             1 => Ok(Self::Us8),
@@ -1194,8 +1196,8 @@ oer_portable_wire::bitfield! {
 
 impl HeMacCapabilities {
     /// Trigger Frame MAC Padding Duration code of 16 us.
-    pub const TRIGGER_FRAME_MAC_PADDING_16_US: oer_portable_wire::U8<2> =
-        oer_portable_wire::U8::constant::<2>();
+    pub const TRIGGER_FRAME_MAC_PADDING_16_US: oer_portable_bounded::bits::U8<2> =
+        oer_portable_bounded::bits::U8::constant::<2>();
 }
 
 oer_portable_wire::bitfield! {
@@ -1273,8 +1275,8 @@ oer_portable_wire::bitfield! {
 
 impl HePhyCapabilities {
     /// Nominal Packet Padding code of 16 us for every constellation.
-    pub const NOMINAL_PADDING_16_US: oer_portable_wire::U8<2> =
-        oer_portable_wire::U8::constant::<2>();
+    pub const NOMINAL_PADDING_16_US: oer_portable_bounded::bits::U8<2> =
+        oer_portable_bounded::bits::U8::constant::<2>();
 }
 oer_portable_wire::bitfield! {
     /// SOURCE: IEEE Std 802.11ax-2021, 9.4.2.249 (HE Operation element).
@@ -1334,7 +1336,8 @@ oer_portable_wire::bitfield! {
 
 impl HeMcsMap {
     /// The Max HE-MCS For n SS code of a stream that is not supported.
-    pub const NOT_SUPPORTED: oer_portable_wire::U8<2> = oer_portable_wire::U8::constant::<3>();
+    pub const NOT_SUPPORTED: oer_portable_bounded::bits::U8<2> =
+        oer_portable_bounded::bits::U8::constant::<3>();
 }
 oer_portable_wire::bitfield! {
     /// SOURCE: IEEE Std 802.11ax-2021, 9.4.2.248.5 (PPE Thresholds field).

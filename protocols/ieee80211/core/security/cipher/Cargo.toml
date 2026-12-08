@@ -8,6 +8,7 @@ repository.workspace = true
 description = "Stateless IEEE 802.11 CCMP and BIP transforms and the WPA2 key data's place, over a caller's AES engine"
 
 [dependencies]
+oer-portable-bounded = { path = "../../../../../portable/bounded" }
 oer-portable-crypto = { path = "../../../../../portable/crypto" }
 oer-portable-wire = { path = "../../../../../portable/wire" }
 oer-protocols-ieee80211-wire = { path = "../../../wire" }
