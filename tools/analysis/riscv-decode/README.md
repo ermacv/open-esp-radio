@@ -38,7 +38,9 @@ Zcb's `c.zext.b`.
 
 rv-asm decodes RV32I with M, A and C; its one type also admits the RV64
 forms. The `base` module translates its RV32 forms once into the crate's own
-`Base`, `Multiply` and `Atomic`, and back to rv-asm's type for the text. The
+`Base`, `Multiply` and `Atomic`, with the crate's own fields (`fields`:
+`Imm`, RV32's 32-bit value, `Fence`, `FenceSet`, `AmoOp` and
+`AmoOrdering`), and back to rv-asm's type for the text. The
 crate corrects rv-asm's unsigned C.ANDI immediate to the ISA's signed
 six-bit value and rejects the reserved C.ADDI16SP with a zero immediate,
 which rv-asm decodes, as the

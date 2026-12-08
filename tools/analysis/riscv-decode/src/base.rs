@@ -2,32 +2,32 @@
 //!
 //! rv-asm 0.2.1 decodes all three into one `Inst`, which also admits the
 //! RV64 forms. Here its RV32 forms are translated once into three types,
-//! with the same variant and field names, so that a reader's `match` names
-//! the extension it handles. The translation back gives rv-asm's assembler
-//! text unchanged.
+//! with the same variant and field names and this crate's fields
+//! ([`crate::fields`]), so that a reader's `match` names the extension it
+//! handles. The translation back gives rv-asm's assembler text unchanged.
+//! The translation leaves when this crate decodes the forms itself.
 use crate::Extensions;
 use crate::Reg;
 use crate::effects::{Access, AccessKind, Extend, LoadWidth, Memory, Registers, Width};
+use crate::fields::{AmoOp, AmoOrdering, Fence, FenceSet, Imm};
 use crate::float::Register;
-use rv_asm::{AmoOp, AmoOrdering, Fence, Imm, Inst};
+use rv_asm::Inst;
 
-/// An immediate shift's amount: 0 to 31, as RV32 shifts. rv-asm keeps it
-/// as an `Imm`, which also holds RV64's 32 to 63; such a form is RV64's
-/// and is no `Base`.
+/// An immediate shift's amount: 0 to 31, as RV32 shifts. An `Imm` also
+/// holds RV64's 32 to 63; such a form is RV64's and is no `Base`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct ShiftAmount(u8);
 
 impl ShiftAmount {
-    /// The amount `imm` holds, if RV32 shifts by it.
-    const fn of(imm: Imm) -> Option<Self> {
-        let amount = imm.as_u32();
-        let [low, _, _, _] = amount.to_le_bytes();
+    /// The amount `amount` is, if RV32 shifts by it.
+    const fn of(amount: u64) -> Option<Self> {
+        let [low, _, _, _, _, _, _, _] = amount.to_le_bytes();
         if amount < 32 { Some(Self(low)) } else { None }
     }
 
     /// An amount of 0 to 31; none for a larger one.
     pub const fn new(amount: u32) -> Option<Self> {
-        Self::of(Imm::new_u32(amount))
+        Self::of(amount as u64)
     }
 
     /// The amount.
@@ -57,22 +57,120 @@ impl Field for Reg {
     }
 }
 
-/// Fields this crate keeps as rv-asm has them.
-macro_rules! same {
-    ($($type:ty),*) => {$(
-        impl Field for $type {
-            type Asm = $type;
-            fn from_asm(asm: $type) -> Self {
-                asm
-            }
-            fn to_asm(self) -> $type {
-                self
-            }
-        }
-    )*};
+/// rv-asm's immediate holds RV64's 64 bits; an RV32 form's is its low 32.
+impl Field for Imm {
+    type Asm = rv_asm::Imm;
+    fn from_asm(asm: rv_asm::Imm) -> Self {
+        Imm::new_u32(asm.as_u32())
+    }
+    fn to_asm(self) -> rv_asm::Imm {
+        rv_asm::Imm::new_u32(self.as_u32())
+    }
 }
 
-same!(Imm, Fence, AmoOrdering, AmoOp);
+impl Field for FenceSet {
+    type Asm = rv_asm::FenceSet;
+    fn from_asm(asm: rv_asm::FenceSet) -> Self {
+        let rv_asm::FenceSet {
+            device_input,
+            device_output,
+            memory_read,
+            memory_write,
+        } = asm;
+        Self {
+            device_input,
+            device_output,
+            memory_read,
+            memory_write,
+        }
+    }
+    fn to_asm(self) -> rv_asm::FenceSet {
+        let Self {
+            device_input,
+            device_output,
+            memory_read,
+            memory_write,
+        } = self;
+        rv_asm::FenceSet {
+            device_input,
+            device_output,
+            memory_read,
+            memory_write,
+        }
+    }
+}
+
+impl Field for Fence {
+    type Asm = rv_asm::Fence;
+    fn from_asm(asm: rv_asm::Fence) -> Self {
+        Self {
+            fm: asm.fm,
+            pred: Field::from_asm(asm.pred),
+            succ: Field::from_asm(asm.succ),
+            dest: Field::from_asm(asm.dest),
+            src: Field::from_asm(asm.src),
+        }
+    }
+    fn to_asm(self) -> rv_asm::Fence {
+        rv_asm::Fence {
+            fm: self.fm,
+            pred: self.pred.to_asm(),
+            succ: self.succ.to_asm(),
+            dest: self.dest.to_asm(),
+            src: self.src.to_asm(),
+        }
+    }
+}
+
+impl Field for AmoOrdering {
+    type Asm = rv_asm::AmoOrdering;
+    fn from_asm(asm: rv_asm::AmoOrdering) -> Self {
+        match asm {
+            rv_asm::AmoOrdering::Relaxed => Self::Relaxed,
+            rv_asm::AmoOrdering::Acquire => Self::Acquire,
+            rv_asm::AmoOrdering::Release => Self::Release,
+            rv_asm::AmoOrdering::SeqCst => Self::SeqCst,
+        }
+    }
+    fn to_asm(self) -> rv_asm::AmoOrdering {
+        match self {
+            Self::Relaxed => rv_asm::AmoOrdering::Relaxed,
+            Self::Acquire => rv_asm::AmoOrdering::Acquire,
+            Self::Release => rv_asm::AmoOrdering::Release,
+            Self::SeqCst => rv_asm::AmoOrdering::SeqCst,
+        }
+    }
+}
+
+impl Field for AmoOp {
+    type Asm = rv_asm::AmoOp;
+    fn from_asm(asm: rv_asm::AmoOp) -> Self {
+        match asm {
+            rv_asm::AmoOp::Swap => Self::Swap,
+            rv_asm::AmoOp::Add => Self::Add,
+            rv_asm::AmoOp::Xor => Self::Xor,
+            rv_asm::AmoOp::And => Self::And,
+            rv_asm::AmoOp::Or => Self::Or,
+            rv_asm::AmoOp::Min => Self::Min,
+            rv_asm::AmoOp::Max => Self::Max,
+            rv_asm::AmoOp::Minu => Self::Minu,
+            rv_asm::AmoOp::Maxu => Self::Maxu,
+        }
+    }
+    fn to_asm(self) -> rv_asm::AmoOp {
+        match self {
+            Self::Swap => rv_asm::AmoOp::Swap,
+            Self::Add => rv_asm::AmoOp::Add,
+            Self::Xor => rv_asm::AmoOp::Xor,
+            Self::And => rv_asm::AmoOp::And,
+            Self::Or => rv_asm::AmoOp::Or,
+            Self::Min => rv_asm::AmoOp::Min,
+            Self::Max => rv_asm::AmoOp::Max,
+            Self::Minu => rv_asm::AmoOp::Minu,
+            Self::Maxu => rv_asm::AmoOp::Maxu,
+        }
+    }
+}
 
 /// One type of rv-asm forms: each variant with its fields, translated into
 /// and out of `Inst` by name.
@@ -101,7 +199,7 @@ macro_rules! forms {
                         $($field: <$type as Field>::from_asm($field)),*
                     }),)*
                     $($(Inst::$shift { imm, dest, src1 } => Some(Self::$shift {
-                        shamt: ShiftAmount::of(imm)?,
+                        shamt: ShiftAmount::of(imm.as_u64())?,
                         dest: Field::from_asm(dest),
                         src1: Field::from_asm(src1),
                     }),)*)?
@@ -117,7 +215,7 @@ macro_rules! forms {
                         $($field: Field::to_asm($field)),*
                     },)*
                     $($(Self::$shift { shamt, dest, src1 } => Inst::$shift {
-                        imm: Imm::new_u32(shamt.get()),
+                        imm: rv_asm::Imm::new_u32(shamt.get()),
                         dest: Field::to_asm(dest),
                         src1: Field::to_asm(src1),
                     },)*)?

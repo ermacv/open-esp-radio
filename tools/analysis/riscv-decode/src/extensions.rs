@@ -11,9 +11,9 @@
 use crate::Reg;
 use crate::base::{Base, Multiply};
 use crate::effects::{Direction, Memory, Registers, StackAccess};
+use crate::fields::Imm;
 use crate::{Extensions, Instruction, Operand, field};
 use core::fmt;
-use rv_asm::Imm;
 
 /// `dest = left op right`, the integer form of a Zba, Zbb or Zbs
 /// operation; a unary operation's `right` is `Immediate(0)`.
