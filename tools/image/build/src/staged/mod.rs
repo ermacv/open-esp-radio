@@ -251,7 +251,10 @@ pub(crate) fn build<H: Hold>(
 
 /// The QIO application image of the bootstrap ELF `elf` for the partition
 /// at the flash map's application offset of the tree at `root` in `fs`,
-/// audited against that partition.
+/// audited against that partition. The vendor's second stage loads it, so
+/// an ELF without the application descriptor it reads is refused before
+/// encoding ([`encode::require_app_descriptor`]): `espflash`'s encoder
+/// encodes one without an error.
 ///
 /// Public as the pipeline's encoder of an image's application: what the
 /// shared bootstrap script links encodes as the loader requires, checked
@@ -263,6 +266,12 @@ pub fn encode_application(
     elf: &[u8],
     bundle: &ImageBundle,
 ) -> Result<(Vec<u8>, Option<String>)> {
+    encode::require_app_descriptor(elf).map_err(|error| {
+        format!(
+            "the bootstrap of the image at {}: {error}",
+            bundle.directory.display()
+        )
+    })?;
     let table = partitions(fs, root, &bundle.flash)?;
     let partition = table
         .iter()

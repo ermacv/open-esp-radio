@@ -366,8 +366,13 @@ pub fn require_partition_table(bytes: &[u8]) -> Result<()> {
     Ok(())
 }
 
-/// Fails unless the ELF holds the ESP-IDF application descriptor the
-/// second-stage bootloader requires.
+/// Fails unless the ELF holds the ESP-IDF application descriptor
+/// (`esp_app_desc`): the requirement of the vendor's second-stage
+/// bootloader, which reads it from the application it loads. SOURCE:
+/// ESP-IDF `bootloader_support`, the application image's `esp_app_desc_t`;
+/// the `espflash` binary checks it (`check_idf_bootloader`), and the
+/// library's `IdfBootloaderFormat::new`, which the pipeline encodes with,
+/// encodes an ELF without one without an error.
 pub fn require_app_descriptor(elf: &[u8]) -> Result<()> {
     let elf = oer_tools_analysis_elf::Elf::parse(elf)?;
     if elf.symbols().any(|symbol| symbol.name == "esp_app_desc")
