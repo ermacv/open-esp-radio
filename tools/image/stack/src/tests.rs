@@ -740,6 +740,74 @@ fn an_empty_candidate_set_is_a_hole() {
 }
 
 #[test]
+fn a_refusal_is_a_hole_of_every_bound_its_scope_reaches() {
+    let root = Symbol {
+        name: "root",
+        words: vec![
+            SP_DOWN_16, SAVE_RA, LOAD_SLOT, CALL_A5, LOAD_RA, SP_UP_16, RET,
+        ],
+        frame: Some(16),
+    };
+    let small = Symbol {
+        name: "small",
+        words: vec![SP_DOWN_16, SP_UP_16, RET],
+        frame: Some(16),
+    };
+    let alone = Symbol {
+        name: "alone",
+        words: vec![SP_DOWN_16, SP_UP_16, RET],
+        frame: Some(16),
+    };
+    let analysis = analyze(&executable(&[root, small, alone]), &[], &[]).unwrap();
+    let site = TEXT + 12;
+    let small = TEXT + 7 * 4;
+    let alone = small + 3 * 4;
+    let refused = |at, reason| Refused {
+        at,
+        reason,
+        detail: String::new(),
+    };
+    let mut resolutions = Resolutions::new();
+    resolutions.add(site, Fact::WakerVtables, [small]);
+    assert_eq!(
+        analysis.bound_with(TEXT, &resolutions).unwrap().bytes,
+        Some(32)
+    );
+    // A refused site is a hole whatever another fact gives it.
+    let mut site_refused = resolutions.clone();
+    site_refused.refuse_site(refused(site, Reason::NoClassMember));
+    let bound = analysis.bound_with(TEXT, &site_refused).unwrap();
+    assert_eq!(bound.bytes, None);
+    assert_eq!(bound.unresolved, [(site, Reason::NoClassMember)]);
+    // A refused function is a hole of the bounds that reach it, only.
+    let mut function_refused = resolutions.clone();
+    function_refused.refuse_function(small, refused(small, Reason::PrebuiltSite));
+    assert_eq!(
+        analysis
+            .bound_with(TEXT, &function_refused)
+            .unwrap()
+            .unresolved,
+        [(small, Reason::PrebuiltSite)]
+    );
+    assert_eq!(
+        analysis.bound_with(alone, &function_refused).unwrap().bytes,
+        Some(16)
+    );
+    // A refusal of the image is a hole of every bound.
+    let mut image_refused = resolutions;
+    image_refused.refuse_image(refused(0x9000, Reason::Unexplained));
+    for root in [TEXT, alone] {
+        assert_eq!(
+            analysis
+                .bound_with(root, &image_refused)
+                .unwrap()
+                .unresolved,
+            [(0x9000, Reason::Unexplained)]
+        );
+    }
+}
+
+#[test]
 fn recursion_leaves_the_bound_unknown() {
     let image = executable(&[Symbol {
         name: "root",

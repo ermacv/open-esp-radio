@@ -236,12 +236,49 @@ fn executable_with_aliases(
     out
 }
 
+/// The compiler's facts a fixture stands for: every function of `elf` a
+/// member of an erased class, so the census places every address the
+/// fixture makes; no function has a body of ours, so no site takes classes.
+pub(crate) fn explained(elf: &[u8]) -> oer_tools_image_stack::taken::Fact {
+    use oer_tools_image_stack::taken::{Class, Form, Target};
+    let targets = oer_tools_analysis_elf::Elf::parse(elf)
+        .expect("a fixture is an ELF")
+        .functions()
+        .expect("a fixture's functions")
+        .into_iter()
+        .flat_map(|function| function.names)
+        .map(|symbol| Target {
+            symbol,
+            form: Form::Static,
+            class: Class::Erased {
+                place: "fixture".into(),
+            },
+            by: "fixture".into(),
+        })
+        .collect();
+    oer_tools_image_stack::taken::Fact {
+        targets,
+        ..oer_tools_image_stack::taken::Fact::default()
+    }
+}
+
+/// [`Image::new`] of a fixture, with the facts it stands for.
+pub(crate) fn fixture(
+    elf: Vec<u8>,
+    companions: &[&[u8]],
+    summaries: &[Summary],
+    contract: Option<Contract>,
+) -> Result<Image> {
+    let taken = explained(&elf);
+    Image::new(elf, companions, summaries, contract, &taken)
+}
+
 pub(crate) fn image(code: &[Code], data: &[(&str, u32, u32)]) -> Image {
-    Image::new(executable(code, data), &[], &[], None).unwrap()
+    fixture(executable(code, data), &[], &[], None).unwrap()
 }
 
 pub(crate) fn from_bytes(elf: Vec<u8>) -> Image {
-    Image::new(elf, &[], &[], None).unwrap()
+    fixture(elf, &[], &[], None).unwrap()
 }
 
 mod frame_limits {
@@ -505,7 +542,7 @@ fn bootstrap_exports_a_rom_summary_the_runtime_does_not_apply_and_its_coverage_r
         frame: 0,
         calls: vec![],
     }];
-    let runtime = Image::new(
+    let runtime = fixture(
         executable(
             &[Code {
                 name: "runtime_main",
@@ -590,9 +627,10 @@ flash-xip = { access = "rx", kind = "cached" }
         critical_section_hart: 0,
         stage_two_elf: None,
         panics: None,
+        taken: &oer_tools_image_stack::taken::Fact::default(),
     };
     for checks in [&[Check::Stack][..], &[Check::Frames][..]] {
-        let image = Image::new(bootstrap.clone(), &[&rom], &summaries, None)
+        let image = fixture(bootstrap.clone(), &[&rom], &summaries, None)
             .expect("the synthetic bootstrap is valid");
         let outcome = Gates::of(checks)
             .bootstrap_image(&input, image)
@@ -1517,7 +1555,7 @@ fn a_root_that_reaches_forbidden_rom_fails() {
         &[],
     );
     let calling = |target: u32| {
-        Image::new(
+        fixture(
             executable(
                 &[Code {
                     name: "runtime_main",
