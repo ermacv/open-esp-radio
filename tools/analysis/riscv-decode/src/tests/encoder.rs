@@ -322,7 +322,8 @@ fn hex(value: i32) -> String {
 /// address in 32 bits, and beside it in 64.
 fn target(at: usize, offset: Imm) -> String {
     let address = i64::try_from(at).unwrap() + i64::from(offset.as_i32());
-    format!("0x{:x} <.text+0x{:x}>", address as u32, address as u64)
+    let wide = address.cast_unsigned();
+    format!("0x{:x} <.text+0x{wide:x}>", wide & u64::from(u32::MAX))
 }
 
 fn name(register: Reg) -> &'static str {

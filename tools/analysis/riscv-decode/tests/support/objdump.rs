@@ -28,6 +28,11 @@ fn objdump() -> PathBuf {
         .join("bin/llvm-objdump")
 }
 
+/// A size or an offset of the probes' ELF, which are small.
+fn word(value: usize) -> u32 {
+    u32::try_from(value).unwrap()
+}
+
 /// A relocatable RV32 ELF whose only content is `code` in `.text`.
 fn elf(code: &[u8]) -> Vec<u8> {
     let names = b"\0.text\0.shstrtab\0";
@@ -39,7 +44,7 @@ fn elf(code: &[u8]) -> Vec<u8> {
     for half in [1u16, 243] {
         out.extend_from_slice(&half.to_le_bytes()); // ET_REL, EM_RISCV
     }
-    for word in [1u32, 0, 0, sections as u32, 1] {
+    for word in [1u32, 0, 0, word(sections), 1] {
         out.extend_from_slice(&word.to_le_bytes()); // version .. e_flags (RVC)
     }
     for half in [52u16, 0, 0, 40, 3, 2] {
@@ -57,12 +62,12 @@ fn elf(code: &[u8]) -> Vec<u8> {
     // .text: PROGBITS, ALLOC | EXECINSTR.
     header(
         &mut out,
-        [1, 1, 6, 0, text as u32, code.len() as u32, 0, 0, 2, 0],
+        [1, 1, 6, 0, word(text), word(code.len()), 0, 0, 2, 0],
     );
     // .shstrtab: STRTAB.
     header(
         &mut out,
-        [7, 3, 0, 0, strings as u32, names.len() as u32, 0, 0, 1, 0],
+        [7, 3, 0, 0, word(strings), word(names.len()), 0, 0, 1, 0],
     );
     out
 }
