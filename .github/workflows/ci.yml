@@ -220,6 +220,8 @@ jobs:
       - name: Image build
         # Every probe whose manifest declares its task stacks proven, built
         # as an image, whose build proves them; `cargo fw probe` refuses it.
+        # Each at both levels: the product's size and speed (level 3), each
+        # of which must link with its proofs.
         run: |
           meta=$(cargo metadata --format-version 1 --no-deps --locked)
           images=$(jq -r '.packages[]
@@ -228,10 +230,12 @@ jobs:
             | .manifest_path | split("/") | .[-2]' <<<"$meta")
           while read -r image; do
             cargo fw build "$image"
+            cargo fw build "$image" --level speed
           done <<<"$images"
       - name: HIL image builds
-        # Every HIL image the workspace builds, with the linked image's checks;
-        # one outside the workspace (its `exclude`) is not built.
+        # Every HIL image the workspace builds, with the linked image's checks,
+        # at both levels; one outside the workspace (its `exclude`) is not
+        # built.
         run: |
           meta=$(cargo metadata --format-version 1 --no-deps --locked)
           images=$(jq -r '.packages[]
@@ -239,7 +243,36 @@ jobs:
             | .manifest_path | split("/") | .[-2]' <<<"$meta")
           while read -r image; do
             cargo fw build "hil-$image"
+            cargo fw build "hil-$image" --level speed
           done <<<"$images"
+      - name: Image sizes at both levels
+        # One table: each image built at both levels, its `runtime.bin` at
+        # each, the difference, and each hart's interrupt-stack bound at each
+        # (`sizes.json` of `target/fw/<image>/` and
+        # `target/fw/speed/<image>/`).
+        if: ${{ !cancelled() }}
+        run: |
+          bounds() {
+            jq -r '[.elfs.runtime.bounds | to_entries[]
+              | select(.key | test("^irq hart [0-9]+$"))
+              | "h\(.key | ltrimstr("irq hart ")) \(.value.bytes // "?")"] | join(", ")' "$1"
+          }
+          {
+            echo "| image | size: runtime.bin | speed: runtime.bin | speed - size | interrupt stack bound, size | interrupt stack bound, speed |"
+            echo "|---|---:|---:|---:|---|---|"
+            for speed in target/fw/speed/*/sizes.json; do
+              [ -f "$speed" ] || continue
+              image=$(basename "$(dirname "$speed")")
+              size="target/fw/$image/sizes.json"
+              if [ ! -f "$size" ]; then
+                echo "| $image | not built | $(jq '.image_files."runtime.bin"' "$speed") | | | $(bounds "$speed") |"
+                continue
+              fi
+              small=$(jq '.image_files."runtime.bin"' "$size")
+              fast=$(jq '.image_files."runtime.bin"' "$speed")
+              echo "| $image | $small | $fast | $((fast - small)) | $(bounds "$size") | $(bounds "$speed") |"
+            done
+          } | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Probe images
         # Compile every probe, including board self-checks, without vendor pins.
         # Discover packages from the workspace so new probes join this check;
@@ -264,6 +297,8 @@ jobs:
           path: |
             target/fw/*/*.txt
             target/fw/*/*.json
+            target/fw/speed/*/*.txt
+            target/fw/speed/*/*.json
             target/fw/probes/*/*.txt
             target/fw/probes/*/*.json
           if-no-files-found: warn

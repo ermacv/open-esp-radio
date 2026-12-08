@@ -568,6 +568,12 @@ opt-level = "s"
 panic = "abort"
 strip = false
 
+# The same images built for speed (`cargo fw build --level speed`): the
+# firmware profile at level 3, which CI builds beside it to print both sizes.
+[profile.firmware-speed]
+inherits = "firmware"
+opt-level = 3
+
 [profile.dev]
 debug = "line-tables-only"
 

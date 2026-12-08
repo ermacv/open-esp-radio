@@ -288,6 +288,7 @@ fn runtime_checks_refuse_requested_link_time_gates() {
         runtime_environment: Vec::new(),
         output: "/no-such-checkout/target/fw/station".into(),
         checks: Some(requested(false)),
+        level: crate::Level::Size,
     };
     for check in [RuntimeCheck::Types, RuntimeCheck::Clippy] {
         let error = super::check(oer_tools_os_process::Parent::test_owner(), &spec, check)

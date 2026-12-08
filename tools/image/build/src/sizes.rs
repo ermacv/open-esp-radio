@@ -158,17 +158,8 @@ impl Summary {
         let manifest: toml::Table =
             toml::from_str(&std::fs::read_to_string(spec.root.join("Cargo.toml"))?)?;
         let profiles = manifest.get("profile").ok_or("missing Cargo profiles")?;
-        let firmware = profiles
-            .get(crate::FIRMWARE_PROFILE)
-            .ok_or("missing firmware profile")?;
-        let parent = firmware
-            .get("inherits")
-            .and_then(toml::Value::as_str)
-            .ok_or("firmware profile has no parent")?;
-        let profile_settings = format!(
-            "{firmware}\n{parent}: {}",
-            profiles.get(parent).ok_or("missing parent profile")?
-        );
+        let level = spec.level.profile();
+        let profile_settings = profile_settings(profiles, level)?;
         let mut features = spec.application.features.clone();
         features.sort();
         features.dedup();
@@ -183,7 +174,7 @@ impl Summary {
                 package: spec.application.package.clone(),
                 binary: spec.application.binary.clone(),
                 target: profile.facts.rust_target.clone(),
-                profile: crate::FIRMWARE_PROFILE.into(),
+                profile: level.into(),
                 profile_settings,
                 features,
                 default_features: spec.application.default_features,
@@ -340,4 +331,51 @@ fn capture(parent: Parent, command: &mut Program) -> Result<String> {
         .into());
     }
     Ok(String::from_utf8(output.stdout)?.trim().into())
+}
+
+/// The settings of the Cargo profile `name` of `profiles` (the root
+/// manifest's `[profile]`), then of each profile it inherits, by name.
+fn profile_settings(profiles: &toml::Value, name: &str) -> Result<String> {
+    let profile = profiles
+        .get(name)
+        .ok_or_else(|| format!("missing profile `{name}`"))?;
+    let mut settings = profile.to_string();
+    let mut inherited = profile;
+    while let Some(parent) = inherited.get("inherits").and_then(toml::Value::as_str) {
+        inherited = profiles
+            .get(parent)
+            .ok_or_else(|| format!("missing parent profile `{parent}`"))?;
+        settings.push_str(&format!("\n{parent}: {inherited}"));
+    }
+    Ok(settings)
+}
+
+#[cfg(test)]
+mod level_tests {
+    use super::*;
+
+    #[test]
+    fn a_levels_settings_name_every_profile_it_inherits() {
+        let profiles: toml::Value = toml::from_str(
+            "[firmware]\ninherits = \"release\"\nopt-level = \"s\"\n\
+             [firmware-speed]\ninherits = \"firmware\"\nopt-level = 3\n\
+             [release]\nlto = \"fat\"\n",
+        )
+        .unwrap();
+        let speed = profile_settings(&profiles, crate::Level::Speed.profile()).unwrap();
+        let lines: Vec<&str> = speed.lines().collect();
+        assert!(lines[0].contains("opt-level = 3"), "{speed}");
+        assert!(
+            lines.iter().any(|line| line.starts_with("firmware: ")),
+            "{speed}"
+        );
+        assert!(
+            lines.iter().any(|line| line.starts_with("release: ")),
+            "{speed}"
+        );
+        let size = profile_settings(&profiles, crate::Level::Size.profile()).unwrap();
+        assert!(size.contains("opt-level = \"s\""), "{size}");
+        assert!(!size.contains("firmware: "), "{size}");
+        assert!(profile_settings(&profiles, "absent").is_err());
+    }
 }
