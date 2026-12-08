@@ -494,20 +494,19 @@ wrapper preserves Cargo artifact hashes and the image compiler flags.
 CI uploads the `*.txt` and `*.json` reports of every image it builds as its
 run's `image-reports` artifact, also when a later build fails.
 
-Every staged app and HIL image has `taken.json` beside its ELFs: the
-image's taken-address fact (`src/taken.rs`), assembled from the taken
-sidecar of every unit compiled for the target, the workspace's and its
-dependencies' (`tools/image/compiler-facts`). Each unit's sidecar is read
-from Cargo's artifact messages as the large values' are, current with its
-outputs, and a missing or stale one invalidates its unit, a dependency's
-by its package id's name. The fact holds a fact a stage (`stages`: the
-runtime's and the bootstrap's, each its own ELF), which merges that stage's
-units' lists: a symbol read in any unit is a body, generated where any
-unit generates it, and a callee is bodiless only where no unit read it. The bodiless functions are read in
-the toolchain's own archives the sidecars name, with the Rust target's
-set (`target_features::target_set`), by the stack analysis's reader
-(`tools/image/stack/README.md`, "The toolchain's archives"). A symbol no
-archive defines is listed.
+Compiler facts are an input of the link. The wrapper writes each crate's
+taken sidecar before code generation and, beside the output of a crate
+that links, the list of the crates that link holds
+(`tools/image/compiler-facts`). The runtime link's stack analysis
+assembles its fact from that list, and every staged app and HIL image has
+`taken.json` beside its ELFs (`src/taken.rs`): the fact of each link the
+build made (`links`, each with its stage and binary), assembled from the
+same list by the same function, `oer_tools_image_stack::taken::assemble`
+(`tools/image/stack/README.md`, "A link's taken fact"). A sidecar is its
+archive's when it names the crate hash the list names; a unit whose
+sidecar is missing, unreadable or of another build is named in the fact
+and invalidated by its Cargo unit, a dependency's by its package id's
+name, and a binary without its list by its own.
 
 Every staged app and HIL image has `large-values.json` and `large-values.txt`
 beside its ELFs; probe reports are in `target/fw/probes/<package>/`. These
@@ -531,8 +530,8 @@ ambiguous variants. Copy timestamps do not replace compiler-output freshness. Th
 full ELF digest verifies the contents. Even byte-identical feature variants
 retain their own facts.
 Missing or stale facts invalidate only the affected units' fingerprints in
-that image cache (the workspace packages' for large values, every target
-unit's for taken facts), then rerun Cargo once. A remaining missing
+that image cache (the workspace packages' for large values, a link's
+units' for taken facts), then rerun Cargo once. A remaining missing
 report or inspection error is explicit. The image JSON envelope and each
 crate's compiler facts have independent schema versions.
 

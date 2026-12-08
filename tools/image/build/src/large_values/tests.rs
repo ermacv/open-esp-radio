@@ -137,6 +137,8 @@ fn collector(manifest: &Path, release: &Path, intermediates: &Path) -> Collector
         intermediates: intermediates.into(),
         driver_id: "current".into(),
         limit: 4096,
+        extensions: oer_tools_image_stack::taken::target_set("riscv32imac-unknown-none-elf")
+            .unwrap(),
     }
 }
 
@@ -151,16 +153,36 @@ fn facts(manifest: &Path, hash: &str, binary: Option<String>, records: Value) ->
     facts
 }
 
-/// The taken sidecar of the unit `hash` of `name` in `deps`, written at
-/// `second`.
+/// The taken sidecar of the unit `hash` of `name` in `deps`, naming the
+/// crate hash `name` (as a link's list does), written at `second`.
 fn taken(view: &View, deps: &Path, name: &str, hash: &str, second: u64) {
     view.file(
         &deps.join(format!("{name}-{hash}.taken.json")),
-        serde_json::json!({"schema":2,"driver_id":"current","metadata_hash":hash,
-            "crate_name":name})
+        serde_json::json!({"schema":3,"driver_id":"current","metadata_hash":hash,
+            "crate_hash":name,"crate_name":name,"instances":[],"edges":[],"bodiless":[],
+            "targets":[],"calls":[],"retypings":[],"refusals":[],"errors":[]})
         .to_string()
         .as_bytes(),
         second,
+    );
+}
+
+/// The list of the link of the binary `binary` in `deps`: its own sidecar
+/// and the sidecar of each `(name, hash)` of `crates`, whose crate hash is
+/// its name.
+fn link_list(view: &View, deps: &Path, binary: &str, crates: &[(&str, &str)]) {
+    let mut listed = Vec::from([serde_json::json!({"name": binary.split('-').next(),
+        "hash": null, "sidecar": deps.join(format!("{binary}.taken.json")), "archive": null})]);
+    for (name, hash) in crates {
+        listed.push(serde_json::json!({"name": name, "hash": name,
+            "sidecar": deps.join(format!("{name}-{hash}.taken.json")), "archive": null}));
+    }
+    view.file(
+        &deps.join(format!("{binary}.taken-link.json")),
+        serde_json::json!({"schema":1,"driver_id":"current","crates":listed})
+            .to_string()
+            .as_bytes(),
+        0,
     );
 }
 
@@ -301,6 +323,9 @@ fn copied_uplifts_in_a_separate_build_directory_require_unique_matching_outputs(
         );
         view.file(&sidecar, facts.to_string().as_bytes(), 11);
         taken(&view, &deps, "fixture", "0123456789abcdef", 11);
+        if binary {
+            link_list(&view, &deps, "fixture-0123456789abcdef", &[]);
+        }
         // Cargo copies the unit across file systems after the facts.
         let uplift = release.join(name);
         view.copy(&uplift, &hashed, 12);
@@ -451,14 +476,8 @@ fn only_the_workspace_s_target_units_are_checked_and_the_rest_are_named() {
         .find_map(|coverage| coverage.facts.as_ref())
         .expect("checked facts");
     assert_eq!(checked["records"], records);
-    // Every unit built for the target has its taken facts, a dependency's
-    // too; the host's have none.
-    let taken = report
-        .taken
-        .iter()
-        .map(|unit| (unit.package_id.as_str(), unit.status.as_str()))
-        .collect::<Vec<_>>();
-    assert_eq!(taken, [("fixture", "checked"), ("external", "checked")]);
+    // A library links nothing: no link's fact.
+    assert!(report.taken.is_empty());
     // A unit whose manifest is not its package's is refused.
     let other = Path::new("/root/other/Cargo.toml");
     view.file(other, b"other", 0);
@@ -651,39 +670,83 @@ fn the_workspace_is_its_members_and_the_build_directory_cargo_names() {
 }
 
 #[test]
-fn a_dependency_without_taken_facts_is_invalidated_by_its_package_name() {
+fn a_links_unit_without_its_taken_facts_is_invalidated_by_its_package_name() {
     let view = View::default();
     let manifest = Path::new("/root/Cargo.toml");
     view.file(manifest, b"fixture", 0);
     let release = Path::new("/root/cache/firmware");
-    let collector = collector(manifest, release, release);
+    // The binary's package lies outside the workspace: no large values.
+    let collector = Collector {
+        packages: BTreeMap::new(),
+        ..collector(manifest, release, release)
+    };
     let deps = release.join("deps");
     let unit = deps.join("libserde_core-2222222222222222.rlib");
     view.file(&unit, b"dependency", 1);
-    let message = serde_json::json!({"reason":"compiler-artifact",
-        "package_id":"registry+https://github.com/rust-lang/crates.io-index#serde_core@1.0.228",
-        "manifest_path":"/registry/serde_core/Cargo.toml",
-        "target":{"name":"serde_core","kind":["lib"]},"filenames":[unit]})
-    .to_string();
-    let (report, missing) = collector
-        .collect(&view, message.as_bytes(), "runtime")
-        .expect("collect");
+    let binary = deps.join("fixture-0123456789abcdef");
+    view.file(&binary, b"elf", 2);
+    view.link(&release.join("fixture"), &binary);
+    taken(&view, &deps, "fixture", "0123456789abcdef", 2);
+    link_list(
+        &view,
+        &deps,
+        "fixture-0123456789abcdef",
+        &[("serde_core", "2222222222222222")],
+    );
+    let messages = [
+        serde_json::json!({"reason":"compiler-artifact",
+            "package_id":"registry+https://github.com/rust-lang/crates.io-index#serde_core@1.0.228",
+            "manifest_path":"/registry/serde_core/Cargo.toml",
+            "target":{"name":"serde_core","kind":["lib"]},"filenames":[unit]}),
+        serde_json::json!({"reason":"compiler-artifact","package_id":"path+file:///root#fixture@0.1.0",
+            "manifest_path":manifest,"target":{"name":"fixture","kind":["bin"]},
+            "filenames":[release.join("fixture")],"executable":release.join("fixture")}),
+    ]
+    .map(|message| message.to_string())
+    .join("\n");
+    let collect = || {
+        collector
+            .collect(&view, messages.as_bytes(), "runtime")
+            .expect("collect")
+    };
+    let (report, missing) = collect();
     assert_eq!(
         missing,
         [("serde_core".into(), "2222222222222222".into())].into()
     );
-    assert_eq!(report.taken[0].status, "missing taken facts");
-    // Facts older than the unit are stale.
-    taken(&view, &deps, "serde_core", "2222222222222222", 0);
-    let (report, missing) = collector
-        .collect(&view, message.as_bytes(), "runtime")
-        .expect("collect");
-    assert_eq!(missing.len(), 1);
+    let link = &report.taken[0];
     assert_eq!(
-        report.taken[0].error.as_deref(),
-        Some("taken facts predate the artifact")
+        (link.stage.as_str(), link.binary.as_str()),
+        ("runtime", "fixture")
     );
-    let fingerprint = release.join(".fingerprint/serde_core-2222222222222222");
+    let names: Vec<&str> = link.fact.missing().map(|unit| unit.name.as_str()).collect();
+    assert_eq!(names, ["serde_core"]);
+    // A sidecar written for another build of the crate (another hash) is
+    // stale, however recent.
+    view.file(
+        &deps.join("serde_core-2222222222222222.taken.json"),
+        serde_json::json!({"schema":3,"driver_id":"current","crate_hash":"another",
+            "crate_name":"serde_core","instances":[],"edges":[],"bodiless":[],
+            "targets":[],"calls":[],"retypings":[],"refusals":[],"errors":[]})
+        .to_string()
+        .as_bytes(),
+        9,
+    );
+    let (_, missing) = collect();
+    assert_eq!(missing.len(), 1);
+    // Its own: checked, the link whole.
+    taken(&view, &deps, "serde_core", "2222222222222222", 0);
+    let (report, missing) = collect();
+    assert!(missing.is_empty());
+    assert_eq!(report.taken[0].fact.missing().count(), 0);
+    // A binary without its list is its own unit to rebuild.
+    view.remove(&deps.join("fixture-0123456789abcdef.taken-link.json"));
+    let (_, missing) = collect();
+    assert_eq!(
+        missing,
+        [("fixture".into(), "0123456789abcdef".into())].into()
+    );
+    let fingerprint = release.join(".fingerprint/fixture-0123456789abcdef");
     view.directory(&fingerprint);
     collector.invalidate(&view, &missing).expect("invalidate");
     assert!(!view.holds_directory(&fingerprint));

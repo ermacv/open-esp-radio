@@ -231,7 +231,7 @@ pub fn build(parent: Parent, root: &Path, package: &str, jobs: Option<usize>) ->
     if let Err(error) = values.borrow_mut().publish(&output) {
         eprintln!("warning: large-values report: {error}");
     }
-    if let Err(error) = values.borrow().publish_taken(&output, target) {
+    if let Err(error) = values.borrow().publish_taken(&output) {
         eprintln!("warning: taken report: {error}");
     }
     for elf in images.borrow().iter() {
