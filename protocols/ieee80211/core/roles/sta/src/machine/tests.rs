@@ -7,14 +7,16 @@ use crate::join::test_support::{BSSID, LOCAL, answer_authentication, association
 use core::num::NonZeroU16;
 use oer_portable_aes_software::SoftwareAes128;
 use oer_protocols_ieee80211_contracts_port::ArbiterPool;
+use oer_protocols_ieee80211_contracts_port::PhyFormat;
+use oer_protocols_ieee80211_contracts_port::ReceiveRule;
 use oer_protocols_ieee80211_contracts_port::Width;
 use oer_protocols_ieee80211_contracts_port::{
-    BandSet, Channel, ChannelWidth, GateIssuer, HardwareServices, LowerMacCapabilities,
-    PhyFormatSet, RateSupport, RxMeta, WidthSet,
+    Channel, ChannelWidth, GateIssuer, HardwareServices, LowerMacCapabilities, RateSupport, RxMeta,
 };
 use oer_protocols_ieee80211_core_arbiter::{
     AccessPointCommand, AccessPointFact, Arbiter, ArbiterAction, ArbiterPolicy, NoReservation,
 };
+use oer_protocols_ieee80211_wire::channel::Band;
 use oer_protocols_ieee80211_wire::extensions::wmm::{WmmParameterSet, parse_wmm_parameter_element};
 use oer_protocols_ieee80211_wire::phy::{HeMcs, HtMcs, LegacyRate, PhyRate};
 use oer_protocols_ieee80211_wire::qos::Tid;
@@ -44,11 +46,11 @@ struct Caps;
 impl Ieee80211Capabilities for Caps {
     type SppScope = oer_protocols_ieee80211_wire::security::spp::Association;
     const CAPS: LowerMacCapabilities = LowerMacCapabilities {
-        bands: BandSet::GHZ2_4,
+        bands: Band::Ghz2_4.set(),
         formats: oer_protocols_ieee80211_contracts_port::FormatWidths {
-            non_ht: WidthSet::MHZ20,
-            ht: WidthSet::MHZ20.union(WidthSet::MHZ40),
-            he: WidthSet::MHZ20,
+            non_ht: Width::Mhz20.set(),
+            ht: Width::Mhz20.set().union(Width::Mhz40.set()),
+            he: Width::Mhz20.set(),
         },
         rates: RateSupport {
             dsss_cck: oer_protocols_ieee80211_contracts_port::Support::Supported,
@@ -64,10 +66,10 @@ impl Ieee80211Capabilities for Caps {
         tx_queues: 4,
         max_mpdu_length: 2304,
         tx_power_ceiling_min_dbm: Some(oer_protocols_ieee80211_wire::power::Dbm::new(0)),
-        individual_no_ack: PhyFormatSet::NON_HT,
-        station_receive_filters: ReceiveFilter::BSS_MEMBER
-            .union(ReceiveFilter::OTHER_BSS_MANAGEMENT),
-        access_point_receive_filters: ReceiveFilter::BSS_MEMBER,
+        individual_no_ack: PhyFormat::NonHt.set(),
+        station_receive_filters: ReceiveRule::BSS_MEMBER
+            .union(ReceiveRule::OtherBssManagement.set()),
+        access_point_receive_filters: ReceiveRule::BSS_MEMBER,
         rx_block_ack_max_tid: oer_protocols_ieee80211_wire::qos::Tid::constant::<7>(),
         rx_block_ack_max_window: 64,
         rx_amsdu_in_ampdu: true,
@@ -928,7 +930,7 @@ impl<'id, const G: usize> World<'id, G> {
                             StaReceive::Off => "off",
                             StaReceive::Rule(StationReceive::OtherBssManagement) => "scan",
                             StaReceive::Rule(StationReceive::Bss { filter, .. })
-                                if filter.get() == ReceiveFilter::BSS_MEMBER =>
+                                if filter.get() == ReceiveRule::BSS_MEMBER =>
                             {
                                 "bss"
                             }
@@ -5603,9 +5605,9 @@ impl Ieee80211Capabilities for WideCaps {
     type SppScope = oer_protocols_ieee80211_wire::security::spp::Association;
     const CAPS: LowerMacCapabilities = LowerMacCapabilities {
         formats: oer_protocols_ieee80211_contracts_port::FormatWidths {
-            non_ht: WidthSet::MHZ20,
-            ht: WidthSet::MHZ20.union(WidthSet::MHZ40),
-            he: WidthSet::MHZ20,
+            non_ht: Width::Mhz20.set(),
+            ht: Width::Mhz20.set().union(Width::Mhz40.set()),
+            he: Width::Mhz20.set(),
         },
         ..Caps::CAPS
     };
@@ -5699,13 +5701,13 @@ fn a_40_mhz_join_tunes_the_secondary_the_access_point_names() {
 }
 
 const PHY_NONE: oer_protocols_ieee80211_contracts_port::PhyFormatSet =
-    oer_protocols_ieee80211_contracts_port::PhyFormatSet::NONE;
+    oer_protocols_ieee80211_contracts_port::PhyFormatSet::EMPTY;
 const PHY_NON_HT: oer_protocols_ieee80211_contracts_port::PhyFormatSet =
-    oer_protocols_ieee80211_contracts_port::PhyFormatSet::NON_HT;
+    oer_protocols_ieee80211_contracts_port::PhyFormat::NonHt.set();
 const PHY_HT: oer_protocols_ieee80211_contracts_port::PhyFormatSet =
-    oer_protocols_ieee80211_contracts_port::PhyFormatSet::HT;
+    oer_protocols_ieee80211_contracts_port::PhyFormat::Ht.set();
 const PHY_HE: oer_protocols_ieee80211_contracts_port::PhyFormatSet =
-    oer_protocols_ieee80211_contracts_port::PhyFormatSet::HE;
+    oer_protocols_ieee80211_contracts_port::PhyFormat::He.set();
 const PHY_NON_HT_AND_HT: oer_protocols_ieee80211_contracts_port::PhyFormatSet =
     PHY_NON_HT.union(PHY_HT);
 

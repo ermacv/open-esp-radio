@@ -2,11 +2,11 @@ use super::*;
 
 /// The capabilities record of a backend of these tests.
 const CAPS: crate::LowerMacCapabilities = crate::LowerMacCapabilities {
-    bands: crate::BandSet::GHZ2_4,
+    bands: crate::Band::Ghz2_4.set(),
     formats: crate::FormatWidths {
-        non_ht: crate::WidthSet::MHZ20,
-        ht: crate::WidthSet::MHZ20,
-        he: crate::WidthSet::MHZ20,
+        non_ht: crate::Width::Mhz20.set(),
+        ht: crate::Width::Mhz20.set(),
+        he: crate::Width::Mhz20.set(),
     },
     rates: crate::RateSupport {
         dsss_cck: crate::Support::Supported,
@@ -22,9 +22,9 @@ const CAPS: crate::LowerMacCapabilities = crate::LowerMacCapabilities {
     tx_queues: 4,
     max_mpdu_length: 2304,
     tx_power_ceiling_min_dbm: Some(oer_protocols_ieee80211_wire::power::Dbm::new(0)),
-    individual_no_ack: crate::PhyFormatSet::NON_HT,
-    station_receive_filters: crate::ReceiveFilter::BSS_MEMBER,
-    access_point_receive_filters: crate::ReceiveFilter::BSS_MEMBER,
+    individual_no_ack: crate::PhyFormat::NonHt.set(),
+    station_receive_filters: crate::ReceiveRule::BSS_MEMBER,
+    access_point_receive_filters: crate::ReceiveRule::BSS_MEMBER,
     rx_block_ack_max_tid: oer_protocols_ieee80211_wire::qos::Tid::constant::<7>(),
     rx_block_ack_max_window: 64,
     rx_amsdu_in_ampdu: true,
@@ -92,7 +92,7 @@ fn a_beacon_contends_as_voice() {
 #[test]
 fn an_access_points_receive_rule_prints_its_filter() {
     let filter =
-        SupportedFilter::<Sourced, AccessPoint>::new(crate::ReceiveFilter::BSS_MEMBER).unwrap();
+        SupportedFilter::<Sourced, AccessPoint>::new(crate::ReceiveRule::BSS_MEMBER).unwrap();
     let rule = AccessPointReceive { filter };
     assert_eq!(
         std::format!("{rule:?}"),

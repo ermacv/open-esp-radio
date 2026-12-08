@@ -92,15 +92,15 @@ impl<K: Ieee80211Capabilities> StaPhyRequest<K> {
         while let [format, rest @ ..] = remaining {
             remaining = rest;
             let format = *format;
-            if !formats.contains(format) {
+            if !formats.includes(format.set()) {
                 continue;
             }
             any = true;
             let widths = offered.of(format);
-            if !widths.contains_width(Width::Mhz20) && !widths.contains_width(Width::Mhz40) {
+            if widths.is_empty() {
                 return Err(StaPhyRequestError::FormatNotOffered(format));
             }
-            admitted_widest = admitted_widest || widths.contains_width(widest);
+            admitted_widest = admitted_widest || widths.includes(widest.set());
         }
         if !any {
             return Err(StaPhyRequestError::NoFormat);
@@ -159,22 +159,21 @@ pub fn negotiate<K: Ieee80211Capabilities>(
     }
     if formats.contains(PhyFormat::Ht) && access_point.ht_capability_ie_bytes().is_some() {
         let primary = scanned.channel();
-        let wide = (request.widest == Width::Mhz40
-            && K::CAPS.formats.ht.contains_width(Width::Mhz40))
-        .then(|| access_point.secondary_channel(primary.number()))
-        .flatten()
-        .and_then(|secondary| {
-            let width = match secondary {
-                HtSecondaryChannel::Above => ChannelWidth::Mhz40Above,
-                HtSecondaryChannel::Below => ChannelWidth::Mhz40Below,
-            };
-            wide.iter().copied().find(|channel| {
-                let channel = channel.channel();
-                channel.band() == primary.band()
-                    && channel.number() == primary.number()
-                    && channel.width() == width
-            })
-        });
+        let wide = (request.widest == Width::Mhz40 && K::CAPS.formats.ht.contains(Width::Mhz40))
+            .then(|| access_point.secondary_channel(primary.number()))
+            .flatten()
+            .and_then(|secondary| {
+                let width = match secondary {
+                    HtSecondaryChannel::Above => ChannelWidth::Mhz40Above,
+                    HtSecondaryChannel::Below => ChannelWidth::Mhz40Below,
+                };
+                wide.iter().copied().find(|channel| {
+                    let channel = channel.channel();
+                    channel.band() == primary.band()
+                        && channel.number() == primary.number()
+                        && channel.width() == width
+                })
+            });
         return Some(match wide {
             Some(channel) => (
                 channel,

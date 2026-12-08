@@ -104,7 +104,7 @@ pub use capabilities::{
     BandSet, FormatWidths, HardwareServices, LowerMacCapabilities, PhyFormat, PhyFormatSet,
     RateSupport, Support, Width, WidthSet,
 };
-pub use control::{ReceiveFilter, VifRole, VifRoleSet};
+pub use control::{ReceiveFilter, ReceiveRule, VifRole, VifRoleSet};
 pub use extensions::{
     AmpduCapabilities, AmpduLengthTable, AmpduRateRefused, BeaconTimingCapabilities, TSF_DRIFT_PPM,
     TSF_RELATION, TbttEvent, TsfArithmeticError, TsfGeneration, TsfProjectionError, TsfSample,

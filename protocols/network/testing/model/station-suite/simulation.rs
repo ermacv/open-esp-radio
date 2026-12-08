@@ -288,7 +288,7 @@ fn profile(protected: bool, pmk: [u8; 32]) -> StaProfile {
             StaSecurity::Open
         },
         phy: oer_protocols_ieee80211_core_roles_sta::association::StaPhyRequest::new(
-            oer_protocols_ieee80211_contracts_port::PhyFormatSet::NON_HT,
+            oer_protocols_ieee80211_contracts_port::PhyFormat::NonHt.set(),
             oer_protocols_ieee80211_contracts_port::Width::Mhz20,
         )
         .unwrap(),

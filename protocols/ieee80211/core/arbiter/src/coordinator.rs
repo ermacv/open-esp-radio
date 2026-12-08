@@ -32,6 +32,7 @@
 //!   follows `after` later ([`ChannelCoordinator::upstream_rescan`]).
 
 use core::num::{NonZeroU8, NonZeroU64};
+use oer_protocols_ieee80211_wire::channel::Band;
 
 use oer_portable_time::{Duration, Instant};
 use oer_protocols_ieee80211_contracts_port::{BandSet, Ieee80211Capabilities, SupportedChannel};
@@ -100,7 +101,7 @@ impl ApFollowPolicy {
     pub const DEFAULT: Self = Self {
         // The 2.4 GHz band alone: the access point's peers that know no
         // other band never lose it to a move.
-        bands: BandSet::GHZ2_4,
+        bands: Band::Ghz2_4.set(),
         unservable: ApUnservable::StopAccessPoint,
         announce_count: const { NonZeroU8::new(5).unwrap() },
         min_follow_interval: Duration::from_secs(30),
@@ -109,7 +110,7 @@ impl ApFollowPolicy {
 
     /// Whether the access point may serve `channel`.
     pub const fn serves(&self, channel: Channel) -> bool {
-        self.bands.contains(channel.band()) && !requires_radar_detection(channel)
+        self.bands.includes(channel.band().set()) && !requires_radar_detection(channel)
     }
 }
 

@@ -59,8 +59,8 @@
 //! # impl Ieee80211Capabilities for TwoFourOnly {
 //! #     type SppScope = oer_protocols_ieee80211_wire::security::spp::Association;
 //! #     const CAPS: LowerMacCapabilities = LowerMacCapabilities {
-//! #         bands: BandSet::GHZ2_4,
-//! #         formats: oer_protocols_ieee80211_contracts_port::FormatWidths { non_ht: WidthSet::MHZ20, ht: WidthSet::MHZ20, he: WidthSet::MHZ20 },
+//! #         bands: Band::Ghz2_4.set(),
+//! #         formats: oer_protocols_ieee80211_contracts_port::FormatWidths { non_ht: Width::Mhz20.set(), ht: Width::Mhz20.set(), he: Width::Mhz20.set() },
 //! #         rates: RateSupport {
 //! #             dsss_cck: oer_protocols_ieee80211_contracts_port::Support::Supported,
 //! #             ofdm: oer_protocols_ieee80211_contracts_port::Support::Supported,
@@ -75,9 +75,9 @@
 //! #         tx_queues: 4,
 //! #         max_mpdu_length: 2304,
 //! #         tx_power_ceiling_min_dbm: Some(oer_protocols_ieee80211_wire::power::Dbm::new(0)),
-//! #         individual_no_ack: PhyFormatSet::NON_HT,
-//! #         station_receive_filters: ReceiveFilter::BSS_MEMBER,
-//! #         access_point_receive_filters: ReceiveFilter::BSS_MEMBER,
+//! #         individual_no_ack: PhyFormat::NonHt.set(),
+//! #         station_receive_filters: ReceiveRule::BSS_MEMBER,
+//! #         access_point_receive_filters: ReceiveRule::BSS_MEMBER,
 //! #         rx_block_ack_max_tid: oer_protocols_ieee80211_wire::qos::Tid::constant::<7>(),
 //! #         rx_block_ack_max_window: 64,
 //! #         rx_amsdu_in_ampdu: true,
@@ -101,8 +101,8 @@
 //! # impl Ieee80211Capabilities for TwoFourOnly {
 //! #     type SppScope = oer_protocols_ieee80211_wire::security::spp::Association;
 //! #     const CAPS: LowerMacCapabilities = LowerMacCapabilities {
-//! #         bands: BandSet::GHZ2_4,
-//! #         formats: oer_protocols_ieee80211_contracts_port::FormatWidths { non_ht: WidthSet::MHZ20, ht: WidthSet::MHZ20, he: WidthSet::MHZ20 },
+//! #         bands: Band::Ghz2_4.set(),
+//! #         formats: oer_protocols_ieee80211_contracts_port::FormatWidths { non_ht: Width::Mhz20.set(), ht: Width::Mhz20.set(), he: Width::Mhz20.set() },
 //! #         rates: RateSupport {
 //! #             dsss_cck: oer_protocols_ieee80211_contracts_port::Support::Supported,
 //! #             ofdm: oer_protocols_ieee80211_contracts_port::Support::Supported,
@@ -117,9 +117,9 @@
 //! #         tx_queues: 4,
 //! #         max_mpdu_length: 2304,
 //! #         tx_power_ceiling_min_dbm: Some(oer_protocols_ieee80211_wire::power::Dbm::new(0)),
-//! #         individual_no_ack: PhyFormatSet::NON_HT,
-//! #         station_receive_filters: ReceiveFilter::BSS_MEMBER,
-//! #         access_point_receive_filters: ReceiveFilter::BSS_MEMBER,
+//! #         individual_no_ack: PhyFormat::NonHt.set(),
+//! #         station_receive_filters: ReceiveRule::BSS_MEMBER,
+//! #         access_point_receive_filters: ReceiveRule::BSS_MEMBER,
 //! #         rx_block_ack_max_tid: oer_protocols_ieee80211_wire::qos::Tid::constant::<7>(),
 //! #         rx_block_ack_max_window: 64,
 //! #         rx_amsdu_in_ampdu: true,
@@ -270,7 +270,7 @@ pub struct SupportedFilter<K, R> {
 impl<K: Ieee80211Capabilities, R: InterfaceRole> SupportedFilter<K, R> {
     /// `filter`, when `K` admits every rule of it for role `R`.
     pub const fn new(filter: ReceiveFilter) -> Option<Self> {
-        if K::CAPS.receive_filters(R::ROLE).contains(filter) {
+        if K::CAPS.receive_filters(R::ROLE).includes(filter) {
             Some(Self {
                 filter,
                 brand: PhantomData,
@@ -579,7 +579,10 @@ impl<'t, K: Ieee80211Capabilities> PortRate<'t, K> {
     ///
     /// The rate, when they do not.
     pub fn no_ack(self) -> Result<SupportedNoAck<'t, K>, Self> {
-        if K::CAPS.individual_no_ack.contains_rate(self.rate) {
+        if K::CAPS
+            .individual_no_ack
+            .contains(crate::PhyFormat::of_rate(self.rate))
+        {
             Ok(SupportedNoAck(self))
         } else {
             Err(self)

@@ -1,7 +1,7 @@
 #![no_std]
 use oer_protocols_ieee80211_contracts_port::{
-    BandSet, FormatWidths, HardwareServices, Ieee80211Capabilities, LowerMacCapabilities,
-    PhyFormatSet, RateSupport, ReceiveFilter, Support, Width, WidthSet,
+    Band, FormatWidths, HardwareServices, Ieee80211Capabilities, LowerMacCapabilities,
+    PhyFormat, PhyFormatSet, RateSupport, ReceiveRule, Support, Width,
 };
 use oer_protocols_ieee80211_core_roles_sta::association::StaPhyRequest;
 
@@ -12,11 +12,11 @@ pub struct HtWideHeNarrow;
 impl Ieee80211Capabilities for HtWideHeNarrow {
     type SppScope = oer_protocols_ieee80211_wire::security::spp::Association;
     const CAPS: LowerMacCapabilities = LowerMacCapabilities {
-        bands: BandSet::GHZ2_4,
+        bands: Band::Ghz2_4.set(),
         formats: FormatWidths {
-            non_ht: WidthSet::MHZ20,
-            ht: WidthSet::MHZ20.union(WidthSet::MHZ40),
-            he: WidthSet::MHZ20,
+            non_ht: Width::Mhz20.set(),
+            ht: Width::Mhz20.set().union(Width::Mhz40.set()),
+            he: Width::Mhz20.set(),
         },
         rates: RateSupport {
             dsss_cck: Support::Supported,
@@ -31,9 +31,9 @@ impl Ieee80211Capabilities for HtWideHeNarrow {
         tx_queues: 4,
         max_mpdu_length: 2304,
         tx_power_ceiling_min_dbm: Some(oer_protocols_ieee80211_wire::power::Dbm::new(0)),
-        individual_no_ack: PhyFormatSet::NON_HT,
-        station_receive_filters: ReceiveFilter::BSS_MEMBER,
-        access_point_receive_filters: ReceiveFilter::BSS_MEMBER,
+        individual_no_ack: PhyFormat::NonHt.set(),
+        station_receive_filters: ReceiveRule::BSS_MEMBER,
+        access_point_receive_filters: ReceiveRule::BSS_MEMBER,
         rx_block_ack_max_tid: oer_protocols_ieee80211_wire::qos::Tid::constant::<7>(),
         rx_block_ack_max_window: 64,
         rx_amsdu_in_ampdu: true,
@@ -45,14 +45,14 @@ impl Ieee80211Capabilities for HtWideHeNarrow {
 
 /// HE alone at 20 MHz: offered, and the constant builds.
 pub const HE_AT_20_MHZ: StaPhyRequest<HtWideHeNarrow> =
-    match StaPhyRequest::new(PhyFormatSet::HE, Width::Mhz20) {
+    match StaPhyRequest::new(PhyFormat::He.set(), Width::Mhz20) {
         Ok(request) => request,
         Err(_) => panic!("HE alone at 20 MHz is not offered"),
     };
 
 /// HT and HE up to 40 MHz: HT is offered at 40 MHz, and the constant builds.
 pub const HT_AND_HE_AT_40_MHZ: StaPhyRequest<HtWideHeNarrow> =
-    match StaPhyRequest::new(PhyFormatSet::HT.union(PhyFormatSet::HE), Width::Mhz40) {
+    match StaPhyRequest::new(PhyFormat::Ht.set().union(PhyFormat::He.set()), Width::Mhz40) {
         Ok(request) => request,
         Err(_) => panic!("HT and HE up to 40 MHz are not offered"),
     };
@@ -60,7 +60,7 @@ pub const HT_AND_HE_AT_40_MHZ: StaPhyRequest<HtWideHeNarrow> =
 /// HE alone at 40 MHz: the capability offers HE at 20 MHz only.
 #[cfg(ui_reject)]
 pub const HE_AT_40_MHZ: StaPhyRequest<HtWideHeNarrow> =
-    match StaPhyRequest::new(PhyFormatSet::HE, Width::Mhz40) {
+    match StaPhyRequest::new(PhyFormat::He.set(), Width::Mhz40) {
         Ok(request) => request,
         Err(_) => panic!("the capability offers no HE at 40 MHz"), // ui-error: E0080: evaluation panicked: the capability offers no HE at 40 MHz
     };
@@ -68,7 +68,7 @@ pub const HE_AT_40_MHZ: StaPhyRequest<HtWideHeNarrow> =
 /// The empty set: a request admits some format.
 #[cfg(ui_reject)]
 pub const NO_FORMAT: StaPhyRequest<HtWideHeNarrow> =
-    match StaPhyRequest::new(PhyFormatSet::NONE, Width::Mhz20) {
+    match StaPhyRequest::new(PhyFormatSet::EMPTY, Width::Mhz20) {
         Ok(request) => request,
         Err(_) => panic!("a request admits no format"), // ui-error: E0080: evaluation panicked: a request admits no format
     };

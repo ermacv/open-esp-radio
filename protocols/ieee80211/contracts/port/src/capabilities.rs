@@ -9,42 +9,21 @@ use oer_protocols_ieee80211_wire::{
 };
 
 use crate::control::{ReceiveFilter, VifRole};
+use oer_portable_bounded::Set;
 
 /// A set of bands.
-#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-pub struct BandSet(u8);
+pub type BandSet = Set<Band>;
 
-impl BandSet {
-    /// No radio bands.
-    pub const NONE: Self = Self(0);
-    /// The 2.4 GHz band.
-    pub const GHZ2_4: Self = Self(1 << 0);
-    /// The 5 GHz band.
-    pub const GHZ5: Self = Self(1 << 1);
-
-    /// All bands present in either set.
-    pub const fn union(self, other: Self) -> Self {
-        Self(self.0 | other.0)
+oer_portable_bounded::members! {
+    /// A channel width without its geometry: the side of a 40 MHz channel's
+    /// secondary is the access point's.
+    #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+    pub enum Width {
+        /// 20 MHz.
+        Mhz20,
+        /// 40 MHz.
+        Mhz40,
     }
-
-    /// Whether this set includes `band`.
-    pub const fn contains(self, band: Band) -> bool {
-        let bit = match band {
-            Band::Ghz2_4 => Self::GHZ2_4.0,
-            Band::Ghz5 => Self::GHZ5.0,
-        };
-        self.0 & bit != 0
-    }
-}
-
-/// A channel width without its geometry: the side of a 40 MHz channel's
-/// secondary is the access point's.
-#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-pub enum Width {
-    /// 20 MHz.
-    Mhz20,
-    /// 40 MHz.
-    Mhz40,
 }
 
 impl Width {
@@ -53,6 +32,16 @@ impl Width {
         match width {
             ChannelWidth::Mhz20 => Self::Mhz20,
             ChannelWidth::Mhz40Above | ChannelWidth::Mhz40Below => Self::Mhz40,
+        }
+    }
+
+    /// The width of a PPDU of `bandwidth`, when a width names it: 20 and
+    /// 40 MHz do.
+    pub const fn of_bandwidth(bandwidth: PpduBandwidth) -> Option<Self> {
+        match bandwidth {
+            PpduBandwidth::Mhz20 => Some(Self::Mhz20),
+            PpduBandwidth::Mhz40 => Some(Self::Mhz40),
+            PpduBandwidth::Mhz80 | PpduBandwidth::Mhz160 => None,
         }
     }
 
@@ -66,64 +55,19 @@ impl Width {
 }
 
 /// A set of channel widths.
-#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-pub struct WidthSet(u8);
+pub type WidthSet = Set<Width>;
 
-impl WidthSet {
-    /// No channel widths.
-    pub const NONE: Self = Self(0);
-    /// Twenty-megahertz channels.
-    pub const MHZ20: Self = Self(1 << 0);
-    /// Both forty-megahertz geometries.
-    pub const MHZ40: Self = Self(1 << 1);
-
-    /// All widths present in either set.
-    pub const fn union(self, other: Self) -> Self {
-        Self(self.0 | other.0)
+oer_portable_bounded::members! {
+    /// A PPDU format.
+    #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+    pub enum PhyFormat {
+        /// Non-HT: DSSS, CCK and OFDM.
+        NonHt,
+        /// High throughput.
+        Ht,
+        /// High efficiency.
+        He,
     }
-
-    /// The set of `width` alone.
-    pub const fn of(width: Width) -> Self {
-        match width {
-            Width::Mhz20 => Self::MHZ20,
-            Width::Mhz40 => Self::MHZ40,
-        }
-    }
-
-    /// Whether this set includes `width`.
-    pub const fn contains_width(self, width: Width) -> bool {
-        self.0 & Self::of(width).0 != 0
-    }
-
-    /// Whether this set includes a PPDU of `bandwidth`: 20 and 40 MHz are
-    /// the widths a set names.
-    pub const fn contains_bandwidth(self, bandwidth: PpduBandwidth) -> bool {
-        match bandwidth {
-            PpduBandwidth::Mhz20 => self.0 & Self::MHZ20.0 != 0,
-            PpduBandwidth::Mhz40 => self.0 & Self::MHZ40.0 != 0,
-            PpduBandwidth::Mhz80 | PpduBandwidth::Mhz160 => false,
-        }
-    }
-
-    /// Whether this set includes the channel geometry `width`.
-    pub const fn contains(self, width: ChannelWidth) -> bool {
-        let bit = match width {
-            ChannelWidth::Mhz20 => Self::MHZ20.0,
-            ChannelWidth::Mhz40Above | ChannelWidth::Mhz40Below => Self::MHZ40.0,
-        };
-        self.0 & bit != 0
-    }
-}
-
-/// A PPDU format.
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-pub enum PhyFormat {
-    /// Non-HT: DSSS, CCK and OFDM.
-    NonHt,
-    /// High throughput.
-    Ht,
-    /// High efficiency.
-    He,
 }
 
 impl PhyFormat {
@@ -138,43 +82,7 @@ impl PhyFormat {
 }
 
 /// A set of PPDU formats.
-#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-pub struct PhyFormatSet(u8);
-
-impl PhyFormatSet {
-    /// No PPDU formats.
-    pub const NONE: Self = Self(0);
-    /// Non-HT PPDUs: DSSS, CCK and OFDM.
-    pub const NON_HT: Self = Self(1 << 0);
-    /// High-throughput PPDUs.
-    pub const HT: Self = Self(1 << 1);
-    /// High-efficiency PPDUs.
-    pub const HE: Self = Self(1 << 2);
-
-    /// All PPDU formats present in either set.
-    pub const fn union(self, other: Self) -> Self {
-        Self(self.0 | other.0)
-    }
-
-    /// The set of `format` alone.
-    pub const fn of(format: PhyFormat) -> Self {
-        match format {
-            PhyFormat::NonHt => Self::NON_HT,
-            PhyFormat::Ht => Self::HT,
-            PhyFormat::He => Self::HE,
-        }
-    }
-
-    /// Whether `format` is in the set.
-    pub const fn contains(self, format: PhyFormat) -> bool {
-        self.0 & Self::of(format).0 != 0
-    }
-
-    /// Whether the format of `rate` is in the set.
-    pub const fn contains_rate(self, rate: PhyRate) -> bool {
-        self.contains(PhyFormat::of_rate(rate))
-    }
-}
+pub type PhyFormatSet = Set<PhyFormat>;
 
 /// The channel widths a backend sends and receives each PPDU format at: the
 /// pairs of a format and a width it offers.
@@ -213,15 +121,15 @@ impl FormatWidths {
     /// SOURCE: IEEE Std 802.11ax-2021, 9.4.2.248.3; see
     /// [`HeChannelWidthSet`].
     pub const fn he_channel_width_set(self, bands: BandSet) -> Option<HeChannelWidthSet> {
-        let wide = self.he.contains_bandwidth(PpduBandwidth::Mhz40);
-        if bands.0 == 0 {
+        let wide = self.he.includes(Width::Mhz40.set());
+        if bands.is_empty() {
             return None;
         }
         let mut field = HeChannelWidthSet::MHZ20;
-        if bands.contains(Band::Ghz2_4) && wide {
+        if bands.includes(Band::Ghz2_4.set()) && wide {
             field = field.union(HeChannelWidthSet::GHZ2_4_MHZ40);
         }
-        if bands.contains(Band::Ghz5) && wide {
+        if bands.includes(Band::Ghz5.set()) && wide {
             return None;
         }
         Some(field)
@@ -397,7 +305,11 @@ pub struct LowerMacCapabilities {
 impl LowerMacCapabilities {
     /// Whether the backend tunes to `channel`.
     pub const fn supports_channel(self, channel: Channel) -> bool {
-        self.bands.contains(channel.band()) && self.formats.channels().contains(channel.width())
+        self.bands.includes(channel.band().set())
+            && self
+                .formats
+                .channels()
+                .includes(Width::of(channel.width()).set())
     }
 
     /// Whether the backend sends `rate` on `channel`.
@@ -406,10 +318,13 @@ impl LowerMacCapabilities {
             && matches!(rate, PhyRate::Legacy(legacy) if !legacy.is_ofdm());
         self.rates.supports(rate)
             && !dsss_in_5ghz
-            && self
-                .formats
-                .of(PhyFormat::of_rate(rate))
-                .contains_bandwidth(rate.bandwidth())
+            && match Width::of_bandwidth(rate.bandwidth()) {
+                Some(width) => self
+                    .formats
+                    .of(PhyFormat::of_rate(rate))
+                    .includes(width.set()),
+                None => false,
+            }
             && rate.bandwidth().mhz() <= channel.bandwidth_mhz()
     }
 
@@ -434,6 +349,7 @@ impl LowerMacCapabilities {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ReceiveRule;
     use oer_protocols_ieee80211_wire::{
         channel::Ghz2_4Channel,
         phy::{Dcm, HeGiLtf, HeRate, HtGuardInterval, HtRate, SpatialStreams},
@@ -441,11 +357,11 @@ mod tests {
 
     fn capabilities(ht: WidthSet) -> LowerMacCapabilities {
         LowerMacCapabilities {
-            bands: BandSet::GHZ2_4,
+            bands: Band::Ghz2_4.set(),
             formats: FormatWidths {
-                non_ht: WidthSet::MHZ20,
+                non_ht: Width::Mhz20.set(),
                 ht,
-                he: WidthSet::MHZ20,
+                he: Width::Mhz20.set(),
             },
             rates: RateSupport {
                 dsss_cck: Support::Supported,
@@ -460,9 +376,9 @@ mod tests {
             tx_queues: 4,
             max_mpdu_length: 2304,
             tx_power_ceiling_min_dbm: Some(oer_protocols_ieee80211_wire::power::Dbm::new(0)),
-            individual_no_ack: PhyFormatSet::NON_HT,
-            station_receive_filters: ReceiveFilter::BSS_MEMBER,
-            access_point_receive_filters: ReceiveFilter::BSS_MEMBER,
+            individual_no_ack: PhyFormat::NonHt.set(),
+            station_receive_filters: ReceiveRule::BSS_MEMBER,
+            access_point_receive_filters: ReceiveRule::BSS_MEMBER,
             rx_block_ack_max_tid: oer_protocols_ieee80211_wire::qos::Tid::constant::<7>(),
             rx_block_ack_max_window: 64,
             rx_amsdu_in_ampdu: true,
@@ -500,11 +416,11 @@ mod tests {
             )
             .unwrap(),
         );
-        let wide = capabilities(WidthSet::MHZ20.union(WidthSet::MHZ40));
+        let wide = capabilities(Width::Mhz20.set().union(Width::Mhz40.set()));
         assert!(wide.supports_channel(channel));
         assert!(wide.supports_rate(ht, channel));
         assert!(!wide.supports_rate(he, channel));
-        let narrow = capabilities(WidthSet::MHZ20);
+        let narrow = capabilities(Width::Mhz20.set());
         assert!(!narrow.supports_rate(ht, channel));
         assert!(!narrow.supports_rate(he, channel));
     }
