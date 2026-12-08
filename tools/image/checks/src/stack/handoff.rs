@@ -356,10 +356,11 @@ pub(super) fn installs_stack_pointer(
             Instruction::I(Base::Auipc { uimm, dest }) => Some((dest, relative(uimm.as_u32()))),
             _ => None,
         };
+        let sp = Register::Integer(Reg::SP);
         // A CSR access (`csrr t0, mhartid`) touches no memory: it may not
-        // write `sp`, and the `reads_register` check below covers its reads.
-        if let Instruction::Zicsr(_) = instruction {
-            if matches!(operation, SemanticOp::Opaque { dest: 2 }) {
+        // write `sp`, and the reads' check below covers its reads.
+        if instruction.csr().is_some() {
+            if instruction.writes().contains(sp) {
                 return Err(format!("sp is written at {pc:#010x} by a CSR access"));
             }
             pending.push((next, None));
@@ -382,7 +383,7 @@ pub(super) fn installs_stack_pointer(
                 ));
             }
         }
-        if operation.reads_register(2) {
+        if instruction.reads().contains(sp) {
             return Err(format!("sp is read at {pc:#010x} before it is installed"));
         }
         pending.push((

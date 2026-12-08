@@ -225,6 +225,41 @@ impl Instruction {
         }
     }
 
+    /// Every register the instruction reads. The empty set is "reads
+    /// nothing": `lui`, `jal`, `unimp`.
+    pub fn reads(self) -> Registers {
+        match self {
+            Self::Unimp | Self::Zifencei | Self::TrapReturn(_) => Registers::NONE,
+            Self::I(base) => base.reads(),
+            Self::M(multiply) => multiply.reads(),
+            Self::A(atomic) => atomic.reads(),
+            Self::F(float) => float.reads(),
+            Self::Zicsr(csr) => csr.reads(),
+            Self::Zba(integer) => integer.reads(),
+            Self::Zbb(integer) => integer.reads(),
+            Self::Zbs(integer) => integer.reads(),
+            Self::Zcmp(stack) => stack.reads(),
+        }
+    }
+
+    /// The CSR access the instruction makes, if any.
+    pub const fn csr(self) -> Option<Csr> {
+        match self {
+            Self::Zicsr(csr) => Some(csr),
+            Self::Unimp
+            | Self::I(_)
+            | Self::M(_)
+            | Self::A(_)
+            | Self::F(_)
+            | Self::Zba(_)
+            | Self::Zbb(_)
+            | Self::Zbs(_)
+            | Self::Zcmp(_)
+            | Self::Zifencei
+            | Self::TrapReturn(_) => None,
+        }
+    }
+
     /// The instruction's memory access.
     pub fn memory(self) -> Memory {
         match self {

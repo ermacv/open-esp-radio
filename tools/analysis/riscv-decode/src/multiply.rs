@@ -89,6 +89,21 @@ impl fmt::Display for Multiply {
 }
 
 impl Multiply {
+    /// The registers the instruction reads: its two sources.
+    pub const fn reads(self) -> Registers {
+        let (Self::Mul { src1, src2, .. }
+        | Self::Mulh { src1, src2, .. }
+        | Self::Mulhsu { src1, src2, .. }
+        | Self::Mulhu { src1, src2, .. }
+        | Self::Div { src1, src2, .. }
+        | Self::Divu { src1, src2, .. }
+        | Self::Rem { src1, src2, .. }
+        | Self::Remu { src1, src2, .. }) = self;
+        Registers::integer(src1).union(Registers::integer(src2))
+    }
+}
+
+impl Multiply {
     /// The registers the instruction writes: its destination.
     pub const fn writes(self) -> Registers {
         match self {

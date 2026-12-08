@@ -82,6 +82,27 @@ impl Float {
         }
     }
 
+    /// The registers the instruction reads: a load's base; a store's base
+    /// and source; an operation's operands after its destination.
+    pub fn reads(self) -> Registers {
+        match self {
+            Self::Load { base, .. } => Registers::integer(base),
+            Self::Store { source, base, .. } => {
+                Registers::integer(base).union(Registers::of(Register::Float(source)))
+            }
+            Self::Operation {
+                operands: [_, first, second, third],
+                ..
+            } => {
+                let read = |operand: Option<Register>| match operand {
+                    Some(register) => Registers::of(register),
+                    None => Registers::NONE,
+                };
+                read(first).union(read(second)).union(read(third))
+            }
+        }
+    }
+
     /// The instruction's memory access: a load or a store of one word.
     pub const fn memory(self) -> Memory {
         match self {

@@ -718,6 +718,56 @@ impl Base {
         }
     }
 
+    /// The registers the instruction reads: its sources, a jump's or an
+    /// access's base, a store's value. `fence`'s reserved `rs1` is no
+    /// source: implementations ignore it.
+    pub fn reads(self) -> Registers {
+        let one = Registers::integer;
+        let two = |a: Reg, b: Reg| Registers::integer(a).union(Registers::integer(b));
+        match self {
+            Self::Jalr { base, .. }
+            | Self::Lb { base, .. }
+            | Self::Lbu { base, .. }
+            | Self::Lh { base, .. }
+            | Self::Lhu { base, .. }
+            | Self::Lw { base, .. } => one(base),
+            Self::Sb { src, base, .. }
+            | Self::Sh { src, base, .. }
+            | Self::Sw { src, base, .. } => two(src, base),
+            Self::Beq { src1, src2, .. }
+            | Self::Bne { src1, src2, .. }
+            | Self::Blt { src1, src2, .. }
+            | Self::Bge { src1, src2, .. }
+            | Self::Bltu { src1, src2, .. }
+            | Self::Bgeu { src1, src2, .. }
+            | Self::Add { src1, src2, .. }
+            | Self::Sub { src1, src2, .. }
+            | Self::Sll { src1, src2, .. }
+            | Self::Slt { src1, src2, .. }
+            | Self::Sltu { src1, src2, .. }
+            | Self::Xor { src1, src2, .. }
+            | Self::Srl { src1, src2, .. }
+            | Self::Sra { src1, src2, .. }
+            | Self::Or { src1, src2, .. }
+            | Self::And { src1, src2, .. } => two(src1, src2),
+            Self::Addi { src1, .. }
+            | Self::Slti { src1, .. }
+            | Self::Sltiu { src1, .. }
+            | Self::Xori { src1, .. }
+            | Self::Ori { src1, .. }
+            | Self::Andi { src1, .. }
+            | Self::Slli { src1, .. }
+            | Self::Srli { src1, .. }
+            | Self::Srai { src1, .. } => one(src1),
+            Self::Lui { .. }
+            | Self::Auipc { .. }
+            | Self::Jal { .. }
+            | Self::Fence { .. }
+            | Self::Ecall
+            | Self::Ebreak => Registers::NONE,
+        }
+    }
+
     /// The registers the instruction writes: its destination, if it has
     /// one.
     pub const fn writes(self) -> Registers {

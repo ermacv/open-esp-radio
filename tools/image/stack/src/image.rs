@@ -454,7 +454,7 @@ fn hands_back(code: &[u8], start: u32, first: u64) -> bool {
                 // over: not this way out.
                 Flow::Return { .. } => return memory == Memory::None,
                 Flow::Next => match instruction {
-                    Instruction::Zicsr(_) => {}
+                    _ if instruction.csr().is_some() => {}
                     Instruction::I(_) if matches!(memory, Memory::Access(access) if access.base != sp) =>
                         {}
                     _ => return false,

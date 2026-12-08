@@ -19,6 +19,16 @@ impl<Op> Integer<Op> {
     pub const fn writes(&self) -> Registers {
         Registers::integer(self.dest)
     }
+
+    /// The registers the instruction reads: its left operand and a right
+    /// register; a unary operation's or an immediate form's right is none.
+    pub const fn reads(&self) -> Registers {
+        let left = Registers::integer(self.left);
+        match self.right {
+            Operand::Register(right) => left.union(Registers::integer(right)),
+            Operand::Immediate(_) => left,
+        }
+    }
 }
 
 /// `mnemonic dest, left[, right]`: an integer form's text; a unary
