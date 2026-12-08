@@ -9587,6 +9587,18 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         BY_PHY_PROGRAMS,
     ),
     (
+        "chips/esp32s31/radio/phy/src/ordinal.rs",
+        "clippy::arithmetic_side_effects",
+        1,
+        "the index type's home: a const fn takes no remainder by a NonZeroUsize, SIZE proves N nonzero",
+    ),
+    (
+        "chips/esp32s31/radio/phy/src/ordinal.rs",
+        "clippy::indexing_slicing",
+        2,
+        "the index type's home: the index is reduced below N",
+    ),
+    (
         "chips/esp32s31/radio/phy/src/target_port/domain.rs",
         "clippy::result_large_err",
         1,
