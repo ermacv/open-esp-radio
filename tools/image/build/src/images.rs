@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 
-use crate::{Application, Gates, ImageSpec, Result};
+use crate::{Application, Gates, ImageSpec, Level, Result};
 use oer_tools_chip_profile::Profile;
 use oer_tools_image_bundle::{ImageBundle, Purpose};
 use oer_tools_image_checks::{Enforced, interrupts::Required};
@@ -26,9 +26,14 @@ pub const DIRECTORIES: [(&str, &str); 3] =
 /// feature from the build, never from its own manifest.
 const ENTRY: &str = "oer";
 
-/// An image's bundle directory below the repository `root`.
-pub fn output(root: &Path, image: &str) -> PathBuf {
-    root.join("target/fw").join(image)
+/// An image's bundle directory below the repository `root` at `level`: the
+/// product's level's directly below `target/fw/`, the other's below
+/// `target/fw/<level>/`, so that neither overwrites the other's reports.
+pub fn output(root: &Path, image: &str, level: Level) -> PathBuf {
+    match level {
+        Level::Size => root.join("target/fw").join(image),
+        Level::Speed => root.join("target/fw").join(level.name()).join(image),
+    }
 }
 
 /// The package directory of `image` in the tree at `root` in `fs`: its
@@ -124,6 +129,7 @@ pub fn spec(
     profile: &Profile,
     image: &str,
     enforced: Enforced,
+    level: Level,
 ) -> Result<ImageSpec> {
     let manifest = manifest(fs, root, image)?;
     let features = chip_features(&manifest, CHIP);
@@ -141,11 +147,12 @@ pub fn spec(
         stack_policy: profile.stack_policy(),
         layout_seed: None,
         runtime_environment: Vec::new(),
-        output: output(root, image),
+        output: output(root, image, level),
         checks: Some(Gates {
             enforced,
             ..Gates::all(Required::Product)
         }),
+        level,
     })
 }
 
@@ -153,7 +160,8 @@ pub fn spec(
 /// files checked against its manifest.
 pub fn bundle(fs: &dyn FileSystem, root: &Path, image: &str) -> Result<ImageBundle> {
     package(fs, root, image)?;
-    let directory = output(root, image);
+    // A board runs the product's level.
+    let directory = output(root, image, Level::Size);
     ImageBundle::load(fs, &directory).map_err(|error| {
         format!(
             "image `{image}` is not built ({}: {error}); run `cargo fw build {image}`",
@@ -171,6 +179,19 @@ mod tests {
 
     /// The repository's root in a test's file system.
     const ROOT: &str = "/repository";
+
+    /// The spec of `image` at the speed level.
+    fn spec_at_speed(fs: &dyn FileSystem, image: &str, enforced: Enforced) -> ImageSpec {
+        spec(
+            fs,
+            Path::new(ROOT),
+            &profile(),
+            image,
+            enforced,
+            Level::Speed,
+        )
+        .unwrap()
+    }
 
     /// A repository holding the image manifests at `images`.
     fn repository(images: &[&str]) -> Memory {
@@ -207,10 +228,22 @@ mod tests {
                 Enforced::Only([Check::Interrupts].into()),
                 Enforced::Reported,
             ] {
-                let spec = spec(&fs, root, &profile(), image, enforced.clone()).unwrap();
+                let spec =
+                    spec(&fs, root, &profile(), image, enforced.clone(), Level::Size).unwrap();
                 assert_eq!(spec.application.package, package);
                 assert_eq!(spec.purpose, Purpose::Flash);
-                assert_eq!(spec.output, output(root, image));
+                assert_eq!(spec.output, output(root, image, Level::Size));
+                assert_eq!(spec.output, Path::new(ROOT).join("target/fw").join(image));
+                assert_eq!(spec.level, Level::Size);
+                // The speed level builds the same image into its own
+                // directory, so that neither overwrites the other's reports.
+                let speed = spec_at_speed(&fs, image, enforced.clone());
+                assert_eq!(speed.level, Level::Speed);
+                assert_eq!(
+                    speed.output,
+                    Path::new(ROOT).join("target/fw/speed").join(image)
+                );
+                assert_eq!(speed.application, spec.application);
                 assert_eq!(
                     spec.stack_policy,
                     Path::new("chips/esp32s31/facts/stack.toml")
@@ -268,16 +301,40 @@ mod tests {
             b"[package]\nname = \"oer-examples-entry\"\n[dependencies]\noer = { path = \"../../oer\" }\n",
         )
         .unwrap();
-        let entry = spec(&fs, root, &profile(), "entry", Enforced::Reported).unwrap();
+        let entry = spec(
+            &fs,
+            root,
+            &profile(),
+            "entry",
+            Enforced::Reported,
+            Level::Size,
+        )
+        .unwrap();
         assert_eq!(entry.application.features, [format!("oer/{CHIP}")]);
         fs.put(
             &root.join("examples/targeted/Cargo.toml"),
             b"[package]\nname = \"oer-examples-targeted\"\n[target.'cfg(target_arch = \"riscv32\")'.dependencies]\noer = { path = \"../../oer\" }\n",
         )
         .unwrap();
-        let targeted = spec(&fs, root, &profile(), "targeted", Enforced::Reported).unwrap();
+        let targeted = spec(
+            &fs,
+            root,
+            &profile(),
+            "targeted",
+            Enforced::Reported,
+            Level::Size,
+        )
+        .unwrap();
         assert_eq!(targeted.application.features, [format!("oer/{CHIP}")]);
-        let plain = spec(&fs, root, &profile(), "plain", Enforced::Reported).unwrap();
+        let plain = spec(
+            &fs,
+            root,
+            &profile(),
+            "plain",
+            Enforced::Reported,
+            Level::Size,
+        )
+        .unwrap();
         assert!(plain.application.features.is_empty());
     }
 
@@ -288,7 +345,7 @@ mod tests {
         let profile = profile();
         for image in ["retired-wifi-station", "retired-bluetooth-controller"] {
             assert!(package(&fs, root, image).is_err());
-            let output = output(root, image);
+            let output = output(root, image, Level::Size);
             let built = ImageBundle::new(
                 &output,
                 &profile,

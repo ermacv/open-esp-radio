@@ -75,6 +75,22 @@ struct Cli {
     command: Command,
 }
 
+/// `--level`: an image's optimisation level by name.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, clap::ValueEnum)]
+enum LevelArg {
+    Size,
+    Speed,
+}
+
+impl From<LevelArg> for oer_tools_image_build::Level {
+    fn from(level: LevelArg) -> Self {
+        match level {
+            LevelArg::Size => Self::Size,
+            LevelArg::Speed => Self::Speed,
+        }
+    }
+}
+
 #[derive(Subcommand)]
 enum Command {
     /// Render typed boot diagnostics from a captured console file; no board I/O.
@@ -95,6 +111,10 @@ enum Command {
         /// Build without the image package's default features.
         #[arg(long)]
         no_default_features: bool,
+        /// What the code is optimised for: `size` (the product's, the
+        /// default) or `speed` (level 3), into target/fw/speed/<image>/.
+        #[arg(long, value_enum, default_value_t = LevelArg::Size)]
+        level: LevelArg,
     },
     /// Print the `--cfg` flags of the instrumentation a build of `package`
     /// compiles, as the image pipeline sets them; builds nothing.
@@ -246,6 +266,7 @@ fn tool(parent: oer_tools_os_process::Parent) -> ExitCode {
                 diagnostic,
                 features,
                 no_default_features,
+                level,
             } => command::build(
                 parent,
                 &root,
@@ -255,6 +276,7 @@ fn tool(parent: oer_tools_os_process::Parent) -> ExitCode {
                 &image::Choice {
                     features,
                     default_features: !no_default_features,
+                    level: level.into(),
                 },
             )?,
             Command::Sizes {
@@ -322,9 +344,11 @@ fn tool(parent: oer_tools_os_process::Parent) -> ExitCode {
                     &image,
                     &board,
                     timeout,
+                    // A board runs the product's level.
                     &image::Choice {
                         features,
                         default_features: !no_default_features,
+                        level: oer_tools_image_build::Level::Size,
                     },
                 );
             }
@@ -393,6 +417,22 @@ mod tests {
                 ..
             }
         ));
+        // The level: the product's size by default, speed by its name.
+        for (line, level) in [
+            ("fw build esp32s31-rx-ring", LevelArg::Size),
+            ("fw build esp32s31-rx-ring --level size", LevelArg::Size),
+            ("fw build esp32s31-rx-ring --level speed", LevelArg::Speed),
+        ] {
+            match parse(line).unwrap().command {
+                Command::Build { level: parsed, .. } => assert_eq!(parsed, level, "{line}"),
+                _ => panic!("a build"),
+            }
+        }
+        assert!(parse("fw build esp32s31-rx-ring --level fast").is_err());
+        assert_eq!(
+            oer_tools_image_build::Level::from(LevelArg::Speed).profile(),
+            "firmware-speed"
+        );
         match parse("fw build wifi-station --features station,extra --features third")
             .unwrap()
             .command

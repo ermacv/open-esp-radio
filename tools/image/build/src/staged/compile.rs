@@ -41,7 +41,7 @@ pub(crate) fn cargo(
     // Every image uplifts into the same `<target>/firmware` of the
     // checkout's cache: each build holds it until its ELF and dependency information
     // are copied out.
-    let release = cache.join(target).join(crate::FIRMWARE_PROFILE);
+    let release = cache.join(target).join(spec.level.profile());
     let runtime_elf = {
         let runtime_cache = crate::compiler::lock_compile_cache(&cache)?;
         let mut runtime =
@@ -72,7 +72,7 @@ pub(crate) fn cargo(
                         "clean",
                         "--locked",
                         "--profile",
-                        crate::FIRMWARE_PROFILE,
+                        spec.level.profile(),
                         "--target",
                         target,
                         "-p",
@@ -93,7 +93,7 @@ pub(crate) fn cargo(
                     root,
                     cache: &cache,
                     target,
-                    profile: crate::FIRMWARE_PROFILE,
+                    profile: spec.level.profile(),
                 },
                 "runtime",
                 output,
@@ -205,7 +205,7 @@ pub(crate) fn cargo(
     bootstrap
         .current_dir(root)
         .args(["build", "--locked", "-p", &bootstrap_package])
-        .args(["--profile", crate::FIRMWARE_PROFILE, "--target", target])
+        .args(["--profile", spec.level.profile(), "--target", target])
         .env("CARGO_TARGET_DIR", &cache)
         .env("CARGO_INCREMENTAL", "0")
         .env("PSRAM_RUNTIME_BIN", &embedded);
@@ -234,7 +234,7 @@ pub(crate) fn cargo(
             root,
             cache: &cache,
             target,
-            profile: crate::FIRMWARE_PROFILE,
+            profile: spec.level.profile(),
         },
         "bootstrap",
         output,

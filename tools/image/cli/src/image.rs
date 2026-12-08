@@ -16,6 +16,9 @@ pub struct Choice {
     pub features: Vec<String>,
     /// The package's default features, off with `--no-default-features`.
     pub default_features: bool,
+    /// What the code is optimised for, `--level`: the product's size by
+    /// default.
+    pub level: oer_tools_image_build::Level,
 }
 
 /// Build `image` into its bundle.
@@ -52,7 +55,7 @@ fn specification(
     binary: Option<&str>,
     choice: &Choice,
 ) -> Result<oer_tools_image_build::ImageSpec> {
-    let mut specification = images::spec(fs, root, profile, image, enforced)?;
+    let mut specification = images::spec(fs, root, profile, image, enforced, choice.level)?;
     if let Some(binary) = binary {
         specification.application.binary = binary.to_owned();
     }
@@ -143,6 +146,7 @@ mod tests {
             &Choice {
                 features: features.to_vec(),
                 default_features: true,
+                level: oer_tools_image_build::Level::Size,
             },
         )
         .unwrap();
@@ -158,6 +162,7 @@ mod tests {
             &Choice {
                 features: Vec::new(),
                 default_features: true,
+                level: oer_tools_image_build::Level::Size,
             },
         )
         .unwrap();
@@ -172,6 +177,7 @@ mod tests {
             &Choice {
                 features: Vec::new(),
                 default_features: false,
+                level: oer_tools_image_build::Level::Size,
             },
         )
         .unwrap();
@@ -251,7 +257,11 @@ mod tests {
         let fs = repository();
         let root = Path::new(ROOT);
         let profile = profile();
-        let output = output(root, "esp32s31-boot-smoke");
+        let output = output(
+            root,
+            "esp32s31-boot-smoke",
+            oer_tools_image_build::Level::Size,
+        );
         let mut built = ImageBundle::new(
             &output,
             &profile,
@@ -277,7 +287,11 @@ mod tests {
         let fs = repository();
         let root = Path::new(ROOT);
         let profile = profile();
-        let output = output(root, "esp32s31-timer-facts");
+        let output = output(
+            root,
+            "esp32s31-timer-facts",
+            oer_tools_image_build::Level::Size,
+        );
         for purpose in [Purpose::Analysis, Purpose::Flash] {
             let mut built = ImageBundle::new(
                 &output,

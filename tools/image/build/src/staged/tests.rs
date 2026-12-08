@@ -225,6 +225,7 @@ fn analysis(profile: &oer_tools_chip_profile::Profile, checks: Option<crate::Gat
         runtime_environment: vec![],
         output: root.join("bundle"),
         checks,
+        level: crate::Level::Size,
     }
 }
 
@@ -377,7 +378,7 @@ fn build_refuses_a_cached_bootstrap_even_with_no_or_reported_gates() {
                             package: "fixture".into(),
                             binary: "fixture".into(),
                             target: profile.facts.rust_target.clone(),
-                            profile: crate::FIRMWARE_PROFILE.into(),
+                            profile: crate::Level::Size.profile().into(),
                             profile_settings: String::new(),
                             features: vec![],
                             default_features: true,

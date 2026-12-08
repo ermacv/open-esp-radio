@@ -21,7 +21,7 @@ pub const PROBE_CFG: &str = "oer_probe";
 pub const PROBE_PACKAGE_PREFIX: &str = "oer-hil-probes-";
 /// The target directory of probe builds, below the checkout's `target/`.
 pub const TARGET_SUBDIRECTORY: &str = "fw-probe";
-const PROFILE: &str = crate::FIRMWARE_PROFILE;
+const PROFILE: &str = crate::Level::Size.profile();
 
 /// The chip of the probe package `package`
 /// (`oer-hil-probes-<chip>-<name>`), one of `chips`.

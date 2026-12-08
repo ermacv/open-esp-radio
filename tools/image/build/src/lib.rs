@@ -102,8 +102,33 @@ pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + S
 use oer_tools_image_bundle::{CheckRecord, CheckResult, CheckedElf};
 pub use oer_tools_image_checks::{Check, CheckInput, CheckOutcome, Enforced, Gates};
 
-/// The Cargo profile every image builds with (the root `Cargo.toml`).
-pub const FIRMWARE_PROFILE: &str = "firmware";
+/// What an image's code is optimised for: the product's size, or speed
+/// (level 3). Each is a Cargo profile of the root `Cargo.toml`; the speed
+/// profile inherits the size profile and differs in its level alone.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum Level {
+    #[default]
+    Size,
+    Speed,
+}
+
+impl Level {
+    /// The level's Cargo profile.
+    pub const fn profile(self) -> &'static str {
+        match self {
+            Self::Size => "firmware",
+            Self::Speed => "firmware-speed",
+        }
+    }
+
+    /// The level's name, as `cargo fw build --level` takes it.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Size => "size",
+            Self::Speed => "speed",
+        }
+    }
+}
 
 /// What to build.
 pub struct ImageSpec {
@@ -127,6 +152,8 @@ pub struct ImageSpec {
     pub output: PathBuf,
     /// The checks to run; `None` runs none.
     pub checks: Option<Gates>,
+    /// What the image's code is optimised for.
+    pub level: Level,
 }
 
 /// The application crate of an image, a member of the root's one
@@ -302,7 +329,7 @@ fn runtime_command(
         ])
         .args([
             "--profile",
-            FIRMWARE_PROFILE,
+            spec.level.profile(),
             "--target",
             &profile.facts.rust_target,
         ])
