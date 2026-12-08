@@ -204,6 +204,7 @@ pub(crate) fn build<H: Hold>(
                     critical_section_hart,
                     stage_two_elf: Some(&runtime_elf),
                     panics: Some(panics),
+                    taken: values.taken("bootstrap", None)?,
                 },
             )
             .map_err(|error| log.failed("bootstrap checks", error))?;

@@ -135,6 +135,8 @@ pub struct CheckInput<'a> {
     pub stage_two_elf: Option<&'a Path>,
     /// The crate layers and the image's panic budget, for the panic check.
     pub panics: Option<&'a panics::Contract>,
+    /// The compiler's taken-address facts of this ELF's link.
+    pub taken: &'a oer_tools_image_stack::taken::Fact,
 }
 
 /// What the checks passed with.
@@ -412,7 +414,10 @@ impl Gates {
                 input.root,
                 profile,
                 input.elf,
-                oer_chips_family_facts::generate::Stage::Runtime,
+                crate::stack::Link {
+                    stage: oer_chips_family_facts::generate::Stage::Runtime,
+                    taken: input.taken,
+                },
             )
             .and_then(|mut image| {
                 image.hold_irq_stacks_to(input.policy)?;
@@ -754,7 +759,10 @@ impl Gates {
             input.root,
             input.profile,
             input.elf,
-            oer_chips_family_facts::generate::Stage::Bootstrap,
+            crate::stack::Link {
+                stage: oer_chips_family_facts::generate::Stage::Bootstrap,
+                taken: input.taken,
+            },
         ) {
             Ok(image) => image,
             Err(error) => {

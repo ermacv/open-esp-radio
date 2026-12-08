@@ -160,6 +160,15 @@ level number or a handler's name, decides the rules:
 Exceptions retain strict placement throughout. Calls into the panic machinery
 from each context's strict code are reported with their sites, not gated.
 
+Compiler facts are an input of every analysis of an image: the link's own
+reads the taken fact its link's list names
+(`oer_tools_image_stack::taken::assemble`), the checks after the build, a
+probe's report and `sizes-refresh` read the fact of the same link from the
+image's `taken.json`. The analysis gives each indirect site the compiler's
+classes beside its other facts, and the stack report names the facts'
+refusals and counts the calls without a body by kind
+(`tools/image/stack/README.md`, "The compiler's classes").
+
 The `panics` check counts the panic sites each root reaches: a direct call or
 jump into a panic entry (`core::panicking::*`, `unwrap_failed`,
 `expect_failed`, the slice-index failures, `panic_already_*`,

@@ -32,6 +32,15 @@ use std::rc::Rc;
 
 use oer_chips_family_facts::generate::{RootKind, Stage};
 use oer_tools_analysis_riscv_program::facts::ImageFacts;
+use oer_tools_image_stack::taken::Fact as Taken;
+
+/// The link that made an ELF: its stage (which roots it holds) and the
+/// compiler's facts that link read.
+#[derive(Clone, Copy, Debug)]
+pub struct Link<'a> {
+    pub stage: Stage,
+    pub taken: &'a Taken,
+}
 use oer_tools_image_stack::{
     Analysis, Bound, Dwarf, Function, Reason, Resolutions, Summary, analyze, image_resolutions,
     location_queries, parse_summaries, read_debug, read_locations, stack_sizes,
@@ -161,6 +170,10 @@ pub struct Image {
     /// The roots and bounds the contract declares, as the image holds them;
     /// none without a contract.
     pub roots: crate::roots::Checks,
+    /// The calls of the compiler's facts to a callee with no body anywhere
+    /// (no instance read, not in the archives), by kind (`tasks/628`, rule
+    /// 4): counted, no code to read.
+    pub bodiless: BTreeMap<oer_tools_image_stack::taken::BodilessKind, usize>,
     /// What the analysis used of its [`budget`].
     pub resources: Box<oer_tools_analysis_riscv_model::AnalysisResources>,
     /// The family's selectors, which apply even when an image supplies its
@@ -179,7 +192,7 @@ impl Image {
         root: &Path,
         profile: &oer_tools_chip_profile::Profile,
         elf: &Path,
-        stage: Stage,
+        link: Link<'_>,
     ) -> Result<Self> {
         Self::read_with_inputs(
             parent,
@@ -187,7 +200,7 @@ impl Image {
             root,
             profile,
             elf,
-            stage,
+            link,
             &mut oer_tools_os_durable::inputs::Inputs::default(),
         )
     }
@@ -200,13 +213,13 @@ impl Image {
         root: &Path,
         profile: &oer_tools_chip_profile::Profile,
         elf: &Path,
-        stage: Stage,
+        link: Link<'_>,
         inputs: &mut oer_tools_os_durable::inputs::Inputs,
     ) -> Result<Self> {
         let elf = fs
             .read(elf)
             .map_err(|error| format!("cannot read {}: {error}", elf.display()))?;
-        Self::of_bytes_with_inputs(parent, fs, root, profile, elf, stage, inputs)
+        Self::of_bytes_with_inputs(parent, fs, root, profile, elf, link, inputs)
     }
 
     /// Hold the interrupt stacks to `policy`'s margin: the image's own, where
@@ -230,7 +243,7 @@ impl Image {
         root: &Path,
         profile: &oer_tools_chip_profile::Profile,
         elf: Vec<u8>,
-        stage: Stage,
+        link: Link<'_>,
     ) -> Result<Self> {
         Self::of_bytes_with_inputs(
             parent,
@@ -238,7 +251,7 @@ impl Image {
             root,
             profile,
             elf,
-            stage,
+            link,
             &mut oer_tools_os_durable::inputs::Inputs::default(),
         )
     }
@@ -249,7 +262,7 @@ impl Image {
         root: &Path,
         profile: &oer_tools_chip_profile::Profile,
         elf: Vec<u8>,
-        stage: Stage,
+        link: Link<'_>,
         inputs: &mut oer_tools_os_durable::inputs::Inputs,
     ) -> Result<Self> {
         let rom = profile.facts.rom.as_ref().ok_or_else(|| {
@@ -278,11 +291,11 @@ impl Image {
                     &root.join(profile.stack_policy()),
                     inputs,
                 )?;
-                Contract::of(profile, policy.irq_stack_margin_percent()?, stage)?
+                Contract::of(profile, policy.irq_stack_margin_percent()?, link.stage)?
             }
             _ => None,
         };
-        let mut image = Self::new(elf, &[&rom_elf], &summaries, contract)?;
+        let mut image = Self::new(elf, &[&rom_elf], &summaries, contract, link.taken)?;
         image.observed_functions = profile.facts.observed_functions.clone();
         Ok(image)
     }
@@ -294,6 +307,7 @@ impl Image {
         companions: &[&[u8]],
         summaries: &[Summary],
         contract: Option<Contract>,
+        taken: &Taken,
     ) -> Result<Self> {
         let mut control = crate::stack::budget::of_image();
         // The image's bytes move into the buffer the DWARF readers share,
@@ -386,7 +400,40 @@ impl Image {
             let queries = location_queries(&facts, &analysis, &mut control)?;
             read_locations(&mut types, &queries, &mut control)?;
         }
-        let resolutions = image_resolutions(&facts, &analysis, &dwarf, &types, &mut control)?;
+        let mut resolutions = image_resolutions(&facts, &analysis, &dwarf, &types, &mut control)?;
+        // The compiler's classes, beside today's facts; each refusal of
+        // theirs is a hole of its own (`tasks/628`). What the pipeline
+        // declares, checked above, the census does not ask of the classes.
+        let declared = roots
+            .roots
+            .iter()
+            .map(|root| root.address)
+            .chain(roots.bounds.iter().map(|&(_, address)| address))
+            .collect();
+        // The vector table the pipeline generates: every word an entry the
+        // hardware enters, each hart's of the chip, whether this image uses
+        // the hart or not.
+        let mut holders = Vec::new();
+        if let Some(contract) = &contract
+            && contract.stage == Stage::Runtime
+            && let Some(table) = oer_tools_analysis_elf::Elf::parse(&elf)?
+                .symbol(&contract.interrupts.vector_table_symbol)
+        {
+            let start = u32::try_from(table.address)?;
+            let end = start.saturating_add(u32::try_from(table.size)?);
+            holders.push((start, end));
+        }
+        let (view, sizes) =
+            oer_tools_image_stack::classes::view(&facts, &analysis, declared, holders);
+        let mut bodiless = BTreeMap::new();
+        for callee in &taken.bodiless {
+            if taken.prebuilt.missing.contains(&callee.symbol) {
+                *bodiless.entry(callee.kind).or_insert(0) += 1;
+            }
+        }
+        resolutions.extend(oer_tools_image_stack::classes::resolutions(
+            &view, &sizes, taken,
+        ));
         drop(types);
         let stack_sizes = stack_sizes(&facts, &mut control)?;
         drop(companions);
@@ -402,6 +449,7 @@ impl Image {
             resolutions: Resolutions::new(),
             contract,
             roots,
+            bodiless,
             resources: Box::new(budget::resources(0, Default::default())),
             observed_functions: Vec::new(),
         };
@@ -512,6 +560,11 @@ pub struct StackAudit {
     pub handoff: Option<handoff::Handoff>,
     /// The declared roots and bounds, as the image holds them.
     pub roots: crate::roots::Checks,
+    /// The calls without a body anywhere, by kind ([`Image::bodiless`]).
+    pub bodiless: BTreeMap<oer_tools_image_stack::taken::BodilessKind, usize>,
+    /// The compiler facts' refusals: the image's, its functions', its
+    /// sites', each with what it names.
+    pub refusals: Vec<String>,
 }
 
 /// One stack's budget and its root's bound.
@@ -634,6 +687,17 @@ impl StackAudit {
         Ok(Self {
             expression_limited_functions: image.analysis.expression_limited_functions(),
             roots: image.roots.clone(),
+            bodiless: image.bodiless.clone(),
+            refusals: image
+                .resolutions
+                .refusals()
+                .map(|refused| {
+                    format!(
+                        "{:#010x} {}: {}",
+                        refused.at, refused.reason, refused.detail
+                    )
+                })
+                .collect(),
             traps: image.traps.clone(),
             coverage,
             stacks: bounds,
@@ -779,6 +843,19 @@ impl StackAudit {
         let _ = writeln!(out, "layout bounds: {}", self.roots.bounds.len());
         for (symbol, address) in &self.roots.bounds {
             let _ = writeln!(out, "  {address:#010x} {symbol}");
+        }
+        let _ = writeln!(
+            out,
+            "calls without a body anywhere (counted, no code): {}",
+            self.bodiless
+                .iter()
+                .map(|(kind, count)| format!("{kind:?} {count}"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
+        let _ = writeln!(out, "compiler facts' refusals: {}", self.refusals.len());
+        for refusal in &self.refusals {
+            let _ = writeln!(out, "  {refusal}");
         }
         let _ = writeln!(
             out,

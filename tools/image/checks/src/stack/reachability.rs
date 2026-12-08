@@ -13,15 +13,22 @@ pub const INTERRUPT_REPORT: &str = "interrupt-reachability.txt";
 
 /// Standalone probes have no post-build stack gate. Analyse each linked
 /// boot entry (deduplicating aliases), without introducing a build verdict.
+///
+/// `elf` names the probe's ELF, the stem its reports take and its link's
+/// facts.
 pub fn probe(
     parent: oer_tools_os_process::Parent,
     environment: super::Environment<'_>,
     root: &std::path::Path,
     profile: &oer_tools_chip_profile::Profile,
     policy: &StackPolicy,
-    elf: &std::path::Path,
-    output: &std::path::Path,
+    elf: ProbeElf<'_>,
 ) -> super::Result<()> {
+    let ProbeElf {
+        path: elf,
+        output,
+        taken,
+    } = elf;
     // The probe images are runtime images.
     let image = Image::read(
         parent,
@@ -29,7 +36,11 @@ pub fn probe(
         root,
         profile,
         elf,
-        oer_chips_family_facts::generate::Stage::Runtime,
+        super::Link {
+            // The probe images are runtime images.
+            stage: oer_chips_family_facts::generate::Stage::Runtime,
+            taken,
+        },
     )?;
     let report = Report::new(&image, policy);
     let mut body = {
@@ -253,3 +264,11 @@ impl<'a> Report<'a> {
 
 #[cfg(test)]
 mod tests;
+
+/// A probe's ELF: its path, the stem of its reports and its link's facts.
+#[derive(Clone, Copy, Debug)]
+pub struct ProbeElf<'a> {
+    pub path: &'a std::path::Path,
+    pub output: &'a std::path::Path,
+    pub taken: &'a oer_tools_image_stack::taken::Fact,
+}

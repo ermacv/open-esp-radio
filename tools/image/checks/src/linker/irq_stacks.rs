@@ -158,7 +158,24 @@ pub(super) fn verify(stacks: &InterruptStacks, planned: &[Allocation]) -> Result
         if linked.bytes != allocation.bytes || linked.from_bound != allocation.from_bound {
             return Err(format!("hart {}'s final IRQ stack is {} bytes (from_bound={}), expected {} (from_bound={})", hart.core, linked.bytes, linked.from_bound, allocation.bytes, allocation.from_bound).into());
         }
-        verify_bound(allocation, hart.bytes, &stacks.contract)?;
+        verify_bound(allocation, hart.bytes, &stacks.contract).map_err(|error| {
+            // A refusal names its sites: what the final link leaves
+            // unresolved on this hart.
+            let mut holes: Vec<String> = hart
+                .levels
+                .iter()
+                .chain(std::iter::once(&hart.exception))
+                .flat_map(|level| level.bound.unresolved.iter())
+                .map(|(at, reason)| format!("{at:#010x} ({reason})"))
+                .collect();
+            holes.sort();
+            holes.dedup();
+            if holes.is_empty() {
+                error
+            } else {
+                format!("{error}; unresolved: {}", holes.join(", ")).into()
+            }
+        })?;
     }
     Ok(())
 }

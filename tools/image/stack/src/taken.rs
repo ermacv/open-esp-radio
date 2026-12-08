@@ -101,6 +101,61 @@ impl Fact {
     }
 }
 
+/// The schema of an image's `taken.json`.
+pub const IMAGE_SCHEMA: u32 = 2;
+
+/// One link of an image's build: its stage, its binary and its fact.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct Link {
+    pub stage: String,
+    pub binary: String,
+    pub fact: Fact,
+}
+
+/// An image's `taken.json`: the fact of each link its build made.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct Links {
+    pub schema: u32,
+    pub links: Vec<Link>,
+}
+
+impl Links {
+    /// The fact of the link of `stage` whose binary is `binary`, or of the
+    /// stage's one link where `binary` is `None`.
+    ///
+    /// # Errors
+    ///
+    /// The file is of another schema, or no link (or more than one, without
+    /// a binary named) answers.
+    pub fn fact(&self, stage: &str, binary: Option<&str>) -> Result<&Fact> {
+        if self.schema != IMAGE_SCHEMA {
+            return Err(format!(
+                "taken.json of schema {} where {IMAGE_SCHEMA} is read",
+                self.schema
+            )
+            .into());
+        }
+        find(&self.links, stage, binary)
+    }
+}
+
+/// The fact of the link of `stage` among `links` whose binary is `binary`,
+/// or of the stage's one link where `binary` is `None`.
+///
+/// # Errors
+///
+/// No link, or more than one, answers.
+pub fn find<'a>(links: &'a [Link], stage: &str, binary: Option<&str>) -> Result<&'a Fact> {
+    let mut found = links
+        .iter()
+        .filter(|link| link.stage == stage && binary.is_none_or(|binary| link.binary == binary));
+    match (found.next(), found.next()) {
+        (Some(link), None) => Ok(&link.fact),
+        (None, _) => Err(format!("no link of the {stage} stage has its taken fact").into()),
+        (Some(_), Some(_)) => Err(format!("several links of the {stage} stage").into()),
+    }
+}
+
 /// The files the assembler reads: the list, the sidecars and the archives.
 pub trait Files {
     fn read(&self, path: &Path) -> std::io::Result<Vec<u8>>;

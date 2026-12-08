@@ -740,6 +740,86 @@ fn an_empty_candidate_set_is_a_hole() {
 }
 
 #[test]
+fn a_refusal_is_a_hole_of_every_bound_its_scope_reaches() {
+    let root = Symbol {
+        name: "root",
+        words: vec![
+            SP_DOWN_16, SAVE_RA, LOAD_SLOT, CALL_A5, LOAD_RA, SP_UP_16, RET,
+        ],
+        frame: Some(16),
+    };
+    let small = Symbol {
+        name: "small",
+        words: vec![SP_DOWN_16, SP_UP_16, RET],
+        frame: Some(16),
+    };
+    let alone = Symbol {
+        name: "alone",
+        words: vec![SP_DOWN_16, SP_UP_16, RET],
+        frame: Some(16),
+    };
+    let analysis = analyze(&executable(&[root, small, alone]), &[], &[]).unwrap();
+    let site = TEXT + 12;
+    let small = TEXT + 7 * 4;
+    let alone = small + 3 * 4;
+    let refused = |at, reason| Refused {
+        at,
+        reason,
+        detail: String::new(),
+    };
+    let mut resolutions = Resolutions::new();
+    resolutions.add(site, Fact::WakerVtables, [small]);
+    assert_eq!(
+        analysis.bound_with(TEXT, &resolutions).unwrap().bytes,
+        Some(32)
+    );
+    // A refused site is a hole whatever another fact gives it.
+    let mut site_refused = resolutions.clone();
+    site_refused.refuse_site(refused(site, Reason::NoClassMember));
+    let bound = analysis.bound_with(TEXT, &site_refused).unwrap();
+    assert_eq!(bound.bytes, None);
+    assert_eq!(bound.unresolved, [(site, Reason::NoClassMember)]);
+    // A refused function is a hole of the bounds that reach it, only.
+    let mut function_refused = resolutions.clone();
+    function_refused.refuse_function(small, refused(small, Reason::PrebuiltSite));
+    assert_eq!(
+        analysis
+            .bound_with(TEXT, &function_refused)
+            .unwrap()
+            .unresolved,
+        [(small, Reason::PrebuiltSite)]
+    );
+    assert_eq!(
+        analysis.bound_with(alone, &function_refused).unwrap().bytes,
+        Some(16)
+    );
+    // A refusal of the facts is a hole of every bound that reaches a site
+    // the machine code leaves unresolved, whatever facts give it, and of no
+    // other.
+    let mut facts_refused = resolutions.clone();
+    facts_refused.refuse_facts(refused(0, Reason::FactsMissing));
+    let bound = analysis.bound_with(TEXT, &facts_refused).unwrap();
+    assert_eq!(bound.bytes, None);
+    assert_eq!(bound.unresolved, [(0, Reason::FactsMissing)]);
+    assert_eq!(
+        analysis.bound_with(alone, &facts_refused).unwrap().bytes,
+        Some(16)
+    );
+    // A refusal of every bound reaches a bound with no site too.
+    let mut every_bound = resolutions;
+    every_bound.refuse_every_bound(refused(0x9000, Reason::Unexplained));
+    for root in [TEXT, alone] {
+        let bound = analysis.bound_with(root, &every_bound).unwrap();
+        assert_eq!(bound.bytes, None);
+        assert!(
+            bound.unresolved.contains(&(0x9000, Reason::Unexplained)),
+            "{:?}",
+            bound.unresolved
+        );
+    }
+}
+
+#[test]
 fn recursion_leaves_the_bound_unknown() {
     let image = executable(&[Symbol {
         name: "root",

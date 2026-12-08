@@ -368,6 +368,7 @@ fn every_category_and_hardware_excess_is_reported_without_a_failed_check() {
         critical_section_hart: 0,
         stage_two_elf: None,
         panics: Some(&contract),
+        taken: &oer_tools_image_stack::taken::Fact::default(),
     };
     let gates = crate::Gates::all(crate::interrupts::Required::Product);
     for elf in [CheckedElf::Runtime, CheckedElf::Bootstrap] {

@@ -226,7 +226,7 @@ pub(crate) struct Report {
     /// Every link the build made, with its taken fact, which
     /// [`Report::publish_taken`] writes as the image's.
     #[serde(skip)]
-    taken: Vec<crate::taken::Link>,
+    taken: Vec<oer_tools_image_stack::taken::Link>,
 }
 
 impl Report {
@@ -242,6 +242,16 @@ impl Report {
     pub(crate) fn append(&mut self, other: Self) {
         self.crates.extend(other.crates);
         self.taken.extend(other.taken);
+    }
+
+    /// The taken fact of the link of `stage` whose binary is `binary`, or
+    /// of the stage's one link.
+    pub(crate) fn taken(
+        &self,
+        stage: &str,
+        binary: Option<&str>,
+    ) -> Result<&oer_tools_image_stack::taken::Fact> {
+        oer_tools_image_stack::taken::find(&self.taken, stage, binary)
     }
 
     /// Write the image's taken-address fact (`taken.json`) into `output`.
@@ -618,7 +628,7 @@ impl Collector {
                     missing.insert((name.to_owned(), hash.clone()));
                 }
             }
-            report.taken.push(crate::taken::Link {
+            report.taken.push(oer_tools_image_stack::taken::Link {
                 stage: stage.into(),
                 binary,
                 fact,
