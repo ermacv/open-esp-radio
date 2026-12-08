@@ -39,7 +39,11 @@ fn a_set_holds_what_was_put_in_and_lists_it_in_order() {
     assert_eq!(Set::of_each([Three::Third, Three::First]), SET);
     assert_eq!(SET | Three::Second.set(), Set::all());
     assert_eq!(
-        Set::of_present([(true, Three::First), (false, Three::Second), (true, Three::Third)]),
+        Set::of_present([
+            (true, Three::First),
+            (false, Three::Second),
+            (true, Three::Third)
+        ]),
         SET
     );
 }

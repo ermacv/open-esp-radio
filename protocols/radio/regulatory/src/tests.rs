@@ -14,19 +14,19 @@ const RULES: &[Rule] = &[
         FrequencySpan::new(2_400_000, 2_483_500).unwrap(),
         40_000,
         2000,
-        RuleFlags::NONE,
+        Set::EMPTY,
     ),
     Rule::new(
         FrequencySpan::new(5_150_000, 5_250_000).unwrap(),
         80_000,
         2300,
-        RuleFlags::NO_IR,
+        RuleFlag::NoIr.set(),
     ),
     Rule::new(
         FrequencySpan::new(5_250_000, 5_350_000).unwrap(),
         80_000,
         2000,
-        RuleFlags::DFS,
+        RuleFlag::Dfs.set(),
     ),
 ];
 
@@ -54,13 +54,13 @@ fn domain_rejects_unsorted_and_overlapping_rules() {
             FrequencySpan::new(2_400_000, 2_450_000).unwrap(),
             40_000,
             2000,
-            RuleFlags::NONE,
+            Set::EMPTY,
         ),
         Rule::new(
             FrequencySpan::new(2_440_000, 2_483_500).unwrap(),
             40_000,
             2000,
-            RuleFlags::NONE,
+            Set::EMPTY,
         ),
     ];
     static UNSORTED: [Rule; 2] = [
@@ -68,13 +68,13 @@ fn domain_rejects_unsorted_and_overlapping_rules() {
             FrequencySpan::new(5_150_000, 5_250_000).unwrap(),
             80_000,
             2000,
-            RuleFlags::NONE,
+            Set::EMPTY,
         ),
         Rule::new(
             FrequencySpan::new(2_400_000, 2_483_500).unwrap(),
             40_000,
             2000,
-            RuleFlags::NONE,
+            Set::EMPTY,
         ),
     ];
     let country = Country::new(*b"XX").unwrap();
@@ -141,13 +141,13 @@ fn a_channel_across_touching_rules_takes_the_least_ceiling_and_every_flag() {
             FrequencySpan::new(2_400_000, 2_440_000).unwrap(),
             40_000,
             2000,
-            RuleFlags::NONE,
+            Set::EMPTY,
         ),
         Rule::new(
             FrequencySpan::new(2_440_000, 2_483_500).unwrap(),
             40_000,
             1000,
-            RuleFlags::NO_IR,
+            RuleFlag::NoIr.set(),
         ),
     ];
     let touching = RegulatoryDomain::new(Country::new(*b"XX").unwrap(), &TOUCHING).unwrap();
@@ -163,13 +163,13 @@ fn a_gap_between_rules_refuses() {
             FrequencySpan::new(2_400_000, 2_440_000).unwrap(),
             40_000,
             2000,
-            RuleFlags::NONE,
+            Set::EMPTY,
         ),
         Rule::new(
             FrequencySpan::new(2_441_000, 2_483_500).unwrap(),
             40_000,
             2000,
-            RuleFlags::NONE,
+            Set::EMPTY,
         ),
     ];
     let gap = RegulatoryDomain::new(Country::new(*b"XX").unwrap(), &GAP).unwrap();
@@ -220,7 +220,7 @@ fn indoor_only_rules_are_reported() {
         FrequencySpan::new(5_150_000, 5_250_000).unwrap(),
         80_000,
         2300,
-        RuleFlags::NO_OUTDOOR,
+        RuleFlag::NoOutdoor.set(),
     )];
     let indoor = RegulatoryDomain::new(Country::new(*b"XX").unwrap(), &INDOOR).unwrap();
     assert!(
@@ -304,9 +304,9 @@ fn span_width_covers_the_entire_u32_domain_without_overflow() {
 #[test]
 fn overlap_reports_the_later_rules_index_after_a_valid_prefix() {
     const MANY: &[Rule] = &[
-        Rule::new(FrequencySpan::new(0, 1).unwrap(), 1, 0, RuleFlags::NONE),
-        Rule::new(FrequencySpan::new(1, 2).unwrap(), 1, 0, RuleFlags::NONE),
-        Rule::new(FrequencySpan::new(1, 3).unwrap(), 1, 0, RuleFlags::NONE),
+        Rule::new(FrequencySpan::new(0, 1).unwrap(), 1, 0, Set::EMPTY),
+        Rule::new(FrequencySpan::new(1, 2).unwrap(), 1, 0, Set::EMPTY),
+        Rule::new(FrequencySpan::new(1, 3).unwrap(), 1, 0, Set::EMPTY),
     ];
     assert_eq!(
         RegulatoryDomain::new(Country::new(*b"XX").unwrap(), MANY),

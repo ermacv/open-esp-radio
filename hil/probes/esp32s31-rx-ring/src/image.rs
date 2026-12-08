@@ -861,13 +861,13 @@ async fn window(
     let hart = own.hart();
     let (arena, station, sender) = (*arena, *station, *sender);
     loop {
-        counts.indications = counts
-            .indications
-            .saturating_add(u32::from(receive
+        counts.indications = counts.indications.saturating_add(u32::from(
+            receive
                 .ends
                 .indication
                 .take()
-                .contains(oer_chips_esp32s31_radio_ieee80211_port::Indicated::Anomaly)));
+                .contains(oer_chips_esp32s31_radio_ieee80211_port::Indicated::Anomaly),
+        ));
         let mut back = false;
         while let Ok(down) = receive.ends.down.try_receive() {
             back = true;

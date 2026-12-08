@@ -2525,6 +2525,9 @@ dependencies = [
 [[package]]
 name = "oer-protocols-radio-regulatory"
 version = "0.1.0"
+dependencies = [
+ "oer-portable-bounded",
+]
 
 [[package]]
 name = "oer-tools-analysis-blobray"

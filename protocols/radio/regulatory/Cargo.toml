@@ -12,6 +12,9 @@ readme = "README.md"
 # A domain that permits every 2.4 GHz and 5 GHz channel, for tests of the callers.
 test-support = []
 
+[dependencies]
+oer-portable-bounded = { path = "../../../portable/bounded" }
+
 [lints]
 workspace = true
 

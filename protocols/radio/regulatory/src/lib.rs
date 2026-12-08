@@ -120,28 +120,16 @@ pub const fn radar_detection_required(span: FrequencySpan) -> bool {
     false
 }
 
-/// What a rule restricts besides power.
-#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-pub struct RuleFlags(u8);
-
-impl RuleFlags {
-    /// No restriction.
-    pub const NONE: Self = Self(0);
-    /// No initiating radiation: listen only, never transmit first.
-    pub const NO_IR: Self = Self(1);
-    /// Dynamic frequency selection applies.
-    pub const DFS: Self = Self(2);
-    /// Indoor use only.
-    pub const NO_OUTDOOR: Self = Self(4);
-
-    /// Both sets of flags.
-    pub const fn union(self, other: Self) -> Self {
-        Self(self.0 | other.0)
-    }
-
-    /// Whether every flag of `other` is set.
-    pub const fn contains(self, other: Self) -> bool {
-        self.0 & other.0 == other.0
+oer_portable_bounded::members! {
+    /// What a rule restricts besides power; a rule holds a set of them.
+    #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+    pub enum RuleFlag {
+        /// No initiating radiation: listen only, never transmit first.
+        NoIr,
+        /// Dynamic frequency selection applies.
+        Dfs,
+        /// Indoor use only.
+        NoOutdoor,
     }
 }
 
@@ -151,7 +139,7 @@ pub struct Rule {
     span: FrequencySpan,
     max_bandwidth_khz: u32,
     max_eirp_mbm: i32,
-    flags: RuleFlags,
+    flags: Set<RuleFlag>,
 }
 
 impl Rule {
@@ -161,7 +149,7 @@ impl Rule {
         span: FrequencySpan,
         max_bandwidth_khz: u32,
         max_eirp_mbm: i32,
-        flags: RuleFlags,
+        flags: Set<RuleFlag>,
     ) -> Self {
         Self {
             span,
@@ -238,7 +226,7 @@ impl RegulatoryDomain {
         let bandwidth_khz = channel.bandwidth_khz();
         let mut covered_to = span.low_khz;
         let mut ceiling_mbm = i32::MAX;
-        let mut flags = RuleFlags::NONE;
+        let mut flags = Set::EMPTY;
         for rule in self.rules {
             if rule.span.high_khz <= covered_to {
                 continue;
@@ -259,10 +247,10 @@ impl RegulatoryDomain {
         if covered_to < span.high_khz {
             return Err(Refused::NotAllocated);
         }
-        if flags.contains(RuleFlags::DFS) {
+        if flags.contains(RuleFlag::Dfs) {
             return Err(Refused::RadarDetectionRequired);
         }
-        let initiate = if flags.contains(RuleFlags::NO_IR) {
+        let initiate = if flags.contains(RuleFlag::NoIr) {
             Initiate::PassiveOnly
         } else {
             Initiate::Allowed
@@ -271,7 +259,7 @@ impl RegulatoryDomain {
             channel,
             ceiling_mbm,
             initiate,
-            indoor_only: flags.contains(RuleFlags::NO_OUTDOOR),
+            indoor_only: flags.contains(RuleFlag::NoOutdoor),
         })
     }
 }
@@ -288,7 +276,7 @@ pub const TEST_DOMAIN: RegulatoryDomain = {
             },
             40_000,
             3000,
-            RuleFlags::NONE,
+            Set::EMPTY,
         ),
         Rule::new(
             match FrequencySpan::new(5_100_000, 5_900_000) {
@@ -297,7 +285,7 @@ pub const TEST_DOMAIN: RegulatoryDomain = {
             },
             160_000,
             3000,
-            RuleFlags::NONE,
+            Set::EMPTY,
         ),
     ];
     RegulatoryDomain {
