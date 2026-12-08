@@ -14,7 +14,7 @@ oer-tools-analysis-riscv-decode = { path = "../riscv-decode" }
 [dev-dependencies]
 oer-tools-analysis-riscv-lift = { path = "../riscv-lift" }
 oer-tools-analysis-riscv-model = { path = "../riscv-model" }
-rv-asm = { workspace = true }
+oer-tools-analysis-riscv-decode = { path = "../riscv-decode", features = ["test-support"] }
 
 [lints]
 workspace = true

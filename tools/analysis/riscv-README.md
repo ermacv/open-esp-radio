@@ -62,7 +62,7 @@ The table describes repository dependencies, excluding test-only fixtures.
 
 A third-party library that reads a format has one owner, and no other
 package takes it as a normal or build dependency in this layer: `object`,
-`gimli` and `addr2line` belong to `oer-tools-analysis-elf`. `rv-asm` is no package's normal dependency: it is the test oracle of `oer-tools-analysis-riscv-decode` and the test encoder of `oer-tools-analysis-riscv-execute`.
+`gimli` and `addr2line` belong to `oer-tools-analysis-elf`.
 `object` has one more owner, `oer-tools-analysis-blobray-artifacts`, Blobray's streaming
 reader: it reads archive members and sections metered under Blobray's work
 budget, keeps the artifact identities its evidence names, and writes ELF

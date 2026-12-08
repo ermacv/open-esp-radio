@@ -8,13 +8,13 @@ repository.workspace = true
 publish = false
 description = "RV32 instruction decoding: the base, M, A, C, F, Zicsr, Zifencei, Zba, Zbb, Zbs, Zcb and Zcmp forms"
 
+[features]
+# The encoder of the base, M and A forms, for other packages' tests.
+test-support = []
+
 [dependencies]
 oer-portable-bounded = { path = "../../../portable/bounded" }
 oer-portable-riscv-isa = { path = "../../../portable/riscv-isa" }
-
-[dev-dependencies]
-# The oracle of `tests/rv_asm_oracle.rs`, the decoder this crate replaced.
-rv-asm = { workspace = true }
 
 [lints]
 workspace = true
