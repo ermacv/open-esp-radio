@@ -67,11 +67,15 @@ pub(crate) fn page_with(readings: &[Reading], then: &[Reading], page: u8) -> Sna
 pub(crate) fn cold(
     reset_cause: u32,
     observed: (RadioPowerWords, ModemBus<'_>),
+    agc_disable: Value,
     platform: ChipClockWords,
     console: UsbReceived,
     debugger: Attached,
 ) -> Readings {
     let mut readings = cause_and_power(reset_cause, observed, platform);
+    // Before the first registration: the AGC's disable gate as the boot
+    // left it, beside the reset's cause.
+    push(&mut readings, Item::AgcDisableGate, 0, agc_disable);
     push(
         &mut readings,
         Item::DebuggerAttached,
@@ -97,6 +101,21 @@ pub(crate) fn cold(
         push(&mut readings, item, 0, Value::Word(word));
     }
     readings
+}
+
+/// The AGC's disable gate (`AGC_ANTENNA_CONTROL` bit 29) as `radio` reads
+/// it behind the open modem register bus of `bus`; unreadable when it is
+/// closed.
+pub(crate) fn agc_disable(
+    radio: &oer_chips_esp32s31_hal::system::root::RadioHardware,
+    bus: &ModemBus<'_>,
+) -> Value {
+    match bus {
+        ModemBus::Open { proof, .. } => Value::Word(u32::from(
+            radio.observe_agc_antenna_control(proof).bit_29_opaque(),
+        )),
+        ModemBus::Closed => Value::Unreadable,
+    }
 }
 
 /// Whether a debugger is attached to a hart, as the executor's idle reads

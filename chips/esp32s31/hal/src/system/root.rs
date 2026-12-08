@@ -451,6 +451,19 @@ impl RadioHardware {
         self.partitions.shared.radio_phy().observe_power()
     }
 
+    /// The AGC's antenna control word behind the open modem register bus
+    /// `bus`, as the PHY's registers observe it, before the split. Writes
+    /// nothing.
+    pub fn observe_agc_antenna_control(
+        &self,
+        bus: &crate::radio::phy::power_words::ModemBusOpen<'_>,
+    ) -> oer_chips_esp32s31_pac::wifi_bb::agc_antenna_control::R {
+        self.partitions
+            .shared
+            .radio_phy()
+            .observe_agc_antenna_control(bus)
+    }
+
     /// The platform clock words, as the domain observes them
     /// ([`RadioDomain::observe_platform_clocks`]), before the split. Writes
     /// nothing.

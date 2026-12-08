@@ -78,6 +78,8 @@ oer_protocols_hil_protocol::messages! {
     topic LevelRestarted = "radio-pair/level-restarted";
     endpoint RestoreFields = "radio-pair/restore-fields" => RestoreTable;
     topic RestoreTable = "radio-pair/restore-table";
+    endpoint LastPass = "radio-pair/last-pass" => LastPassed;
+    topic LastPassed = "radio-pair/last-passed";
 }
 
 /// The most waits one [`LevelWait`] answers.
@@ -380,6 +382,11 @@ pub enum Item {
     /// primary, 1 the data alternate, 2 the RTS primary, 3 the RTS
     /// alternate.
     MacTxQueuePower,
+    /// `WIFI_BB.AGC_ANTENNA_CONTROL` bit 29, the AGC's disable gate, in the
+    /// cold snapshot: 0 or 1 behind the open modem register bus,
+    /// [`Value::Unreadable`] when the bus is closed. The reset cause is
+    /// [`Item::ResetCause`] beside it.
+    AgcDisableGate,
 }
 
 /// Bring the radio up: the PHY's registration, coexistence, power, clocks,
@@ -900,6 +907,53 @@ pub struct CaseEnds {
     pub acknowledged: [u32; BEFORE],
     pub timeouts: [u32; BEFORE],
     pub other: u32,
+}
+
+/// Ask for the tracking pass the receiver's last turn ran, if it ran one.
+/// The turn's own answer has no room left in a frame for it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct LastPass;
+
+/// The answer to [`LastPass`].
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum LastPassed {
+    /// The last turn ran no tracking pass (none was due), or no turn ran.
+    NoPass,
+    Passed(TrackingPass),
+    Refused(Refusal),
+}
+
+/// A tracking pass as the PHY answered it: the temperature it read and
+/// what each child did (`PhyParamTrackingOutcome`).
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct TrackingPass {
+    /// The temperature the pass read, in the PHY sensor's units (the state's
+    /// observation after the pass), not degrees.
+    pub temperature: i16,
+    /// The RFPLL capacitance correction.
+    pub rfpll: Child,
+    /// The Wi-Fi PHY-I2C temperature band.
+    pub wifi_i2c: Child,
+    /// The Wi-Fi TX power's gain base.
+    pub tx_power: Child,
+    /// The calibration's common branch (the RX gain's recalibration).
+    pub calibration_common: Branch,
+    /// The calibration's transmit branch (the transmit references).
+    pub calibration_transmit: Branch,
+}
+
+/// Whether a child of the pass committed an update.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Child {
+    Unchanged,
+    Updated,
+}
+
+/// Whether a calibration branch ran and committed.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Branch {
+    NotRun,
+    Committed,
 }
 
 /// A command that does no work: its answer is what crossing the radio's
@@ -1528,6 +1582,7 @@ oer_protocols_hil_agent::service! {
         LevelWait(LevelWait) => command level_wait,
         LevelRestart(LevelRestart) => command level_restart,
         RestoreFields(RestoreFields) => command restore_fields,
+        LastPass(LastPass) => command last_pass,
     }
 }
 
