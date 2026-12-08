@@ -388,9 +388,21 @@ fn success_tail_releases_the_radio_and_completes() {
     let mut phy = crate::state::PhyState::new(crate::state::PhyConfig::production());
     let mut transition = PhyRegisterTransition::production();
     #[cfg(oer_trace)]
+    let point = super::RfpllCalibrationPoint {
+        lock_observed: false,
+        initial_cap: 0,
+        final_cap: 0,
+        accepted_cap_samples: 0,
+    };
+    #[cfg(oer_trace)]
     let diagnostics = Some(super::RfCalibrationDiagnostics {
         charge_pump_locked: false,
-        frequency: None,
+        frequency: super::FrequencyCalibrationDiagnostics {
+            nominal: point,
+            low: point,
+            high: point,
+            table_entries: 0,
+        },
     });
     #[cfg(oer_trace)]
     {
