@@ -106,17 +106,18 @@ fn receive_metadata_keeps_absence_and_provenance_distinct() {
 
 #[test]
 fn hardware_owned_operations_become_the_port_services() {
-    use crate::HardwareServices;
+    use crate::{HardwareService, HardwareServices};
 
     let services = CAPABILITIES.operations.hardware_services();
     assert!(
-        services.contains(
-            HardwareServices::FCS
-                .union(HardwareServices::IMMEDIATE_ACK)
-                .union(HardwareServices::BACKOFF_COUNTDOWN)
+        services.includes(
+            HardwareService::Fcs
+                .set()
+                .union(HardwareService::ImmediateAck.set())
+                .union(HardwareService::BackoffCountdown.set())
         )
     );
-    assert!(!services.contains(HardwareServices::SEQUENCE_NUMBERS));
+    assert!(!services.contains(HardwareService::SequenceNumbers));
     let everything = MacOperationOwnership {
         tx_fcs_generation: MacOperationOwner::Hardware,
         immediate_ack_response: MacOperationOwner::Hardware,
@@ -145,15 +146,16 @@ fn hardware_owned_operations_become_the_port_services() {
         tx_block_ack_capture: MacOperationOwner::Software,
         tx_ampdu_retry_selection: MacOperationOwner::Software,
     };
-    assert_eq!(nothing.hardware_services(), HardwareServices::NONE);
+    assert_eq!(nothing.hardware_services(), HardwareServices::EMPTY);
     assert!(
-        everything.hardware_services().contains(
-            HardwareServices::RX_REORDER
-                .union(HardwareServices::AMPDU_RETRY_SELECTION)
-                .union(HardwareServices::KEY_SELECTION)
-                .union(HardwareServices::CIPHER_TRANSFORM)
-                .union(HardwareServices::RX_BLOCK_ACK_MATCHING)
-                .union(HardwareServices::TX_BLOCK_ACK_CAPTURE)
+        everything.hardware_services().includes(
+            HardwareService::RxReorder
+                .set()
+                .union(HardwareService::AmpduRetrySelection.set())
+                .union(HardwareService::KeySelection.set())
+                .union(HardwareService::CipherTransform.set())
+                .union(HardwareService::RxBlockAckMatching.set())
+                .union(HardwareService::TxBlockAckCapture.set())
         )
     );
 }

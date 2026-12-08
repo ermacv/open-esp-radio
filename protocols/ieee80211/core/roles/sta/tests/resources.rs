@@ -24,7 +24,7 @@ impl Ieee80211Capabilities for Caps {
             he_ldpc: oer_protocols_ieee80211_contracts_port::Support::Unsupported,
             spatial_streams: 1,
         },
-        services: HardwareServices::FCS,
+        services: HardwareService::Fcs.set(),
         tx_queues: 4,
         max_mpdu_length: 2304,
         tx_power_ceiling_min_dbm: None,

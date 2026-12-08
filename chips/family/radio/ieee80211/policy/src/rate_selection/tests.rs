@@ -10,7 +10,7 @@ use oer_protocols_ieee80211_contracts_port::backend::RateScheduleKind;
 use std::vec::Vec;
 
 use oer_protocols_ieee80211_contracts_port::{
-    HardwareServices, LowerMacCapabilities, RETRY_STAGES, RateSupport,
+    HardwareService, LowerMacCapabilities, RETRY_STAGES, RateSupport,
 };
 use oer_protocols_ieee80211_wire::{
     ht::ht_peer_capabilities,
@@ -47,7 +47,7 @@ impl Ieee80211Capabilities for Caps {
             he_ldpc: oer_protocols_ieee80211_contracts_port::Support::Supported,
             spatial_streams: 1,
         },
-        services: HardwareServices::FCS,
+        services: HardwareService::Fcs.set(),
         tx_queues: 4,
         max_mpdu_length: 2304,
         tx_power_ceiling_min_dbm: None,

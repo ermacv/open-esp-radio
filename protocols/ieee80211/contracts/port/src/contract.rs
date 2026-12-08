@@ -1,7 +1,7 @@
 //! Split-MAC offload boundaries, service capabilities, receive metadata and
 //! the terminal status of one logical MPDU exchange.
 
-use crate::{Aggregation, HardwareServices, RxCryptoStatus, RxEvidence, TxStatus};
+use crate::{Aggregation, HardwareService, HardwareServices, RxCryptoStatus, RxEvidence, TxStatus};
 use oer_protocols_ieee80211_wire::qos::Tid;
 use oer_protocols_ieee80211_wire::{channel::Channel, phy::PhyRate};
 
@@ -111,32 +111,35 @@ impl MacOperationOwnership {
     /// The operations delegated to hardware, as the lower-MAC port's
     /// capability set reports them.
     pub const fn hardware_services(self) -> HardwareServices {
-        let mut services = HardwareServices::NONE;
+        let mut services = HardwareServices::EMPTY;
         let owned = [
-            (self.tx_fcs_generation, HardwareServices::FCS),
-            (self.immediate_ack_response, HardwareServices::IMMEDIATE_ACK),
+            (self.tx_fcs_generation, HardwareService::Fcs.set()),
+            (
+                self.immediate_ack_response,
+                HardwareService::ImmediateAck.set(),
+            ),
             (
                 self.csma_ca_backoff_countdown,
-                HardwareServices::BACKOFF_COUNTDOWN,
+                HardwareService::BackoffCountdown.set(),
             ),
             (
                 self.tx_sequence_assignment,
-                HardwareServices::SEQUENCE_NUMBERS,
+                HardwareService::SequenceNumbers.set(),
             ),
-            (self.ccmp_key_selection, HardwareServices::KEY_SELECTION),
-            (self.ccmp_transform, HardwareServices::CIPHER_TRANSFORM),
+            (self.ccmp_key_selection, HardwareService::KeySelection.set()),
+            (self.ccmp_transform, HardwareService::CipherTransform.set()),
             (
                 self.rx_block_ack_matching,
-                HardwareServices::RX_BLOCK_ACK_MATCHING,
+                HardwareService::RxBlockAckMatching.set(),
             ),
-            (self.rx_reorder, HardwareServices::RX_REORDER),
+            (self.rx_reorder, HardwareService::RxReorder.set()),
             (
                 self.tx_block_ack_capture,
-                HardwareServices::TX_BLOCK_ACK_CAPTURE,
+                HardwareService::TxBlockAckCapture.set(),
             ),
             (
                 self.tx_ampdu_retry_selection,
-                HardwareServices::AMPDU_RETRY_SELECTION,
+                HardwareService::AmpduRetrySelection.set(),
             ),
         ];
         let mut remaining = owned.as_slice();

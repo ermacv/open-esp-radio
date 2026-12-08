@@ -195,49 +195,41 @@ impl RateSupport {
     }
 }
 
-/// Work a backend performs without software on the air timeline.
-///
-/// The first six are below the port on every backend that has them; the
-/// others are work portable code performs above the port unless the
-/// backend reports it, in which case the portable owner delegates instead.
-#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-pub struct HardwareServices(u16);
-
-impl HardwareServices {
-    /// No autonomous hardware services.
-    pub const NONE: Self = Self(0);
-    /// Append the FCS to every transmitted MPDU and check it on reception.
-    pub const FCS: Self = Self(1 << 0);
-    /// Send the ACK a received individually addressed frame solicits.
-    pub const IMMEDIATE_ACK: Self = Self(1 << 1);
-    /// Count down a chosen CSMA/CA backoff and arbitrate the medium.
-    pub const BACKOFF_COUNTDOWN: Self = Self(1 << 2);
-    /// Encrypt and authenticate protected frames with an installed key.
-    pub const CIPHER_TRANSFORM: Self = Self(1 << 3);
-    /// Match received A-MPDUs against receive Block Ack agreements and
-    /// answer them with a BlockAck.
-    pub const RX_BLOCK_ACK_MATCHING: Self = Self(1 << 4);
-    /// Capture the BlockAck answering a transmitted A-MPDU.
-    pub const TX_BLOCK_ACK_CAPTURE: Self = Self(1 << 5);
-    /// Assign sequence numbers.
-    pub const SEQUENCE_NUMBERS: Self = Self(1 << 8);
-    /// Select the key of an outgoing frame.
-    pub const KEY_SELECTION: Self = Self(1 << 9);
-    /// Reorder received MPDUs of a Block Ack agreement.
-    pub const RX_REORDER: Self = Self(1 << 11);
-    /// Select the MPDUs a following A-MPDU attempt retransmits.
-    pub const AMPDU_RETRY_SELECTION: Self = Self(1 << 12);
-
-    /// All services present in either set.
-    pub const fn union(self, other: Self) -> Self {
-        Self(self.0 | other.0)
-    }
-
-    /// Whether every service in `other` is present.
-    pub const fn contains(self, other: Self) -> bool {
-        self.0 & other.0 == other.0
+oer_portable_bounded::members! {
+    /// A piece of work a backend performs without software on the air timeline.
+    ///
+    /// The first six are below the port on every backend that has them; the
+    /// others are work portable code performs above the port unless the
+    /// backend reports it, in which case the portable owner delegates instead.
+    #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+    pub enum HardwareService {
+        /// Append the FCS to every transmitted MPDU and check it on reception.
+        Fcs,
+        /// Send the ACK a received individually addressed frame solicits.
+        ImmediateAck,
+        /// Count down a chosen CSMA/CA backoff and arbitrate the medium.
+        BackoffCountdown,
+        /// Encrypt and authenticate protected frames with an installed key.
+        CipherTransform,
+        /// Match received A-MPDUs against receive Block Ack agreements and
+        /// answer them with a BlockAck.
+        RxBlockAckMatching,
+        /// Capture the BlockAck answering a transmitted A-MPDU.
+        TxBlockAckCapture,
+        /// Assign sequence numbers.
+        SequenceNumbers,
+        /// Select the key of an outgoing frame.
+        KeySelection,
+        /// Reorder received MPDUs of a Block Ack agreement.
+        RxReorder,
+        /// Select the MPDUs a following A-MPDU attempt retransmits.
+        AmpduRetrySelection,
     }
 }
+
+/// The work a backend performs without software on the air timeline: the
+/// contract's term for its set of [`HardwareService`]s.
+pub type HardwareServices = Set<HardwareService>;
 
 /// The parametric limits of a backend: which values of the base port's
 /// operations it accepts. It does not change while the port exists.
@@ -363,7 +355,7 @@ mod tests {
                 he_ldpc: Support::Supported,
                 spatial_streams: 1,
             },
-            services: HardwareServices::FCS,
+            services: HardwareService::Fcs.set(),
             tx_queues: 4,
             max_mpdu_length: 2304,
             tx_power_ceiling_min_dbm: Some(oer_protocols_ieee80211_wire::power::Dbm::new(0)),

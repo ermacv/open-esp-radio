@@ -9,7 +9,7 @@ use oer_protocols_ieee80211_contracts_port::PhyFormat;
 use oer_protocols_ieee80211_contracts_port::ReceiveRule;
 use oer_protocols_ieee80211_contracts_port::Width;
 use oer_protocols_ieee80211_contracts_port::{
-    Channel, ChannelWidth, HardwareServices, LowerMacCapabilities, RateSupport, RxMeta,
+    Channel, ChannelWidth, HardwareService, LowerMacCapabilities, RateSupport, RxMeta,
 };
 use oer_protocols_ieee80211_wire::channel::Band;
 use oer_protocols_ieee80211_wire::management::DialogToken;
@@ -48,7 +48,7 @@ impl Ieee80211Capabilities for Caps {
             he_ldpc: oer_protocols_ieee80211_contracts_port::Support::Unsupported,
             spatial_streams: 1,
         },
-        services: HardwareServices::FCS,
+        services: HardwareService::Fcs.set(),
         tx_queues: 4,
         max_mpdu_length: 2304,
         tx_power_ceiling_min_dbm: None,

@@ -224,7 +224,7 @@ mod request {
     use super::super::{StaPhyRequest, StaPhyRequestError};
     use oer_portable_bounded::Set;
     use oer_protocols_ieee80211_contracts_port::{
-        FormatWidths, HardwareServices, Ieee80211Capabilities, LowerMacCapabilities, PhyFormat,
+        FormatWidths, HardwareService, Ieee80211Capabilities, LowerMacCapabilities, PhyFormat,
         RateSupport, ReceiveRule, Support, Width,
     };
     use oer_protocols_ieee80211_wire::channel::Band;
@@ -242,7 +242,7 @@ mod request {
                 he_ldpc: Support::Supported,
                 spatial_streams: 1,
             },
-            services: HardwareServices::FCS,
+            services: HardwareService::Fcs.set(),
             tx_queues: 4,
             max_mpdu_length: 2304,
             tx_power_ceiling_min_dbm: Some(oer_protocols_ieee80211_wire::power::Dbm::new(0)),

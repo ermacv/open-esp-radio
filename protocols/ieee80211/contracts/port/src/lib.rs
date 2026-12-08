@@ -101,7 +101,8 @@ pub type Ieee80211ClockGeneration =
 pub type Ieee80211ClockSample = oer_protocols_radio_port::ClockSample<Ieee80211Radio>;
 
 pub use capabilities::{
-    FormatWidths, HardwareServices, LowerMacCapabilities, PhyFormat, RateSupport, Support, Width,
+    FormatWidths, HardwareService, HardwareServices, LowerMacCapabilities, PhyFormat, RateSupport,
+    Support, Width,
 };
 pub use control::{ReceiveFilter, ReceiveRule, VifRole};
 pub use extensions::{

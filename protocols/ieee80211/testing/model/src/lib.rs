@@ -73,16 +73,16 @@ use oer_protocols_ieee80211_contracts_port::{
     Air as OnAirAir, AmpduCapabilities, AmpduLengthTable, ArenaOutcome, BlockAckReport, Buffers,
     ChainOf, Channel, CloseGate, CommandPlace, CommandPoll, Complete, DataPort, Ended,
     EthernetAddresses, Facts, First, FrameSet, GateClosed, GateIssuer, GateLent, GateOpen,
-    GroupCommand, GroupEnd, GroupHeld, HEADROOM, HardwareServices, HeaderLen,
-    Ieee80211Capabilities, Ieee80211Instant, InCommand, IndeterminateCause, InterfaceLayout,
-    InterfaceRole, Layout, LayoutRights, Lendable, LongChain, LongIn, LongPpdu,
-    LowerMacCapabilities, MpduLength, OnePpdu, OutsideTheUnit, PairwiseCommand, PairwiseEnd,
-    PairwiseHeld, PortKey, PortSink, Protection, Queue, RadioLayout, RadioPort, RateSupport,
-    ReceiveCommand, ReceiveEnd, ReceiveHeld, ReceivePort, Rest, Retired, RetunePoll, Retuning,
-    Running, RxHead, RxMeta, Second, Signal, SingleEnd, SingleOutcome, SingleResponse, Staged,
-    StagedPlaces, StartFailure, StartPoll, Starting, Station, StopFrom, StopPoll, StopRight,
-    Stopped, Stopping, SupportedChannel, TxFacts, TxOutcome, TxSlot, TxSlotOf, UnitsHome,
-    ValueCommand, ValueEnd, ValueKind, VifRole, WithdrawCause,
+    GroupCommand, GroupEnd, GroupHeld, HEADROOM, HardwareService, HeaderLen, Ieee80211Capabilities,
+    Ieee80211Instant, InCommand, IndeterminateCause, InterfaceLayout, InterfaceRole, Layout,
+    LayoutRights, Lendable, LongChain, LongIn, LongPpdu, LowerMacCapabilities, MpduLength, OnePpdu,
+    OutsideTheUnit, PairwiseCommand, PairwiseEnd, PairwiseHeld, PortKey, PortSink, Protection,
+    Queue, RadioLayout, RadioPort, RateSupport, ReceiveCommand, ReceiveEnd, ReceiveHeld,
+    ReceivePort, Rest, Retired, RetunePoll, Retuning, Running, RxHead, RxMeta, Second, Signal,
+    SingleEnd, SingleOutcome, SingleResponse, Staged, StagedPlaces, StartFailure, StartPoll,
+    Starting, Station, StopFrom, StopPoll, StopRight, Stopped, Stopping, SupportedChannel, TxFacts,
+    TxOutcome, TxSlot, TxSlotOf, UnitsHome, ValueCommand, ValueEnd, ValueKind, VifRole,
+    WithdrawCause,
 };
 use oer_protocols_ieee80211_wire::phy::{HeMcs, HtMcs, PhyRate};
 use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
@@ -135,10 +135,11 @@ pub const MODEL_CAPABILITIES: LowerMacCapabilities = LowerMacCapabilities {
         he_ldpc: oer_protocols_ieee80211_contracts_port::Support::Supported,
         spatial_streams: 1,
     },
-    services: HardwareServices::FCS
-        .union(HardwareServices::IMMEDIATE_ACK)
-        .union(HardwareServices::CIPHER_TRANSFORM)
-        .union(HardwareServices::RX_BLOCK_ACK_MATCHING),
+    services: HardwareService::Fcs
+        .set()
+        .union(HardwareService::ImmediateAck.set())
+        .union(HardwareService::CipherTransform.set())
+        .union(HardwareService::RxBlockAckMatching.set()),
     tx_queues: 4,
     max_mpdu_length: MODEL_MAX_MPDU as u16,
     tx_power_ceiling_min_dbm: Some(oer_protocols_ieee80211_wire::power::Dbm::new(0)),
