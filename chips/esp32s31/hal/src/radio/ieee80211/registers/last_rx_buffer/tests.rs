@@ -44,3 +44,41 @@ fn the_table_takes_every_vendor_word_then_its_enable_edges() {
             .bit_27_opaque()
     );
 }
+
+/// Each entry's whole-word step stores into that entry's `ENTRY_PARAMETER_B`:
+/// the word the step changes is the one the entry's field store changes.
+#[test]
+fn each_whole_word_step_stores_its_own_entry_s_word() {
+    use super::{WholeWordStep, whole_word_step};
+    use crate::radio::ieee80211::registers::element;
+    let steps = [
+        (0, WholeWordStep::B0),
+        (1, WholeWordStep::B1),
+        (2, WholeWordStep::B2),
+        (3, WholeWordStep::B3),
+        (4, WholeWordStep::B4),
+    ];
+    for (entry, step) in steps {
+        let before = HostWords::filled(0);
+        let mut stepped = before.clone();
+        whole_word_step(
+            &mut stepped.owners().registers.mac.wifi_mac_last_rx_buffer,
+            step,
+        );
+        let mut field = before.clone();
+        field
+            .owners()
+            .registers
+            .mac
+            .wifi_mac_last_rx_buffer
+            .write_entry_parameter_b(element::<6>(entry), |w| {
+                w.set_bits_0_11_opaque(oer_chips_esp32s31_pac::Bits::constant::<1>());
+            });
+        let word = |after: &HostWords| {
+            let changes = before.changes(after);
+            assert_eq!(changes.len(), 1, "entry {entry}: {changes:?}");
+            (changes[0].0, changes[0].1)
+        };
+        assert_eq!(word(&stepped), word(&field), "entry {entry}");
+    }
+}
