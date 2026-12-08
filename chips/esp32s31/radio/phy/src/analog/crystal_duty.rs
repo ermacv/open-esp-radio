@@ -17,6 +17,8 @@ use crate::{
 /// The candidates a pass searches.
 const CANDIDATE_COUNT: u8 = 24;
 const INITIAL_SAMPLE_COUNT: u8 = 4;
+/// The samples' count as the divisor of their mean: a nonzero constant.
+const SAMPLE_DIVISOR: i64 = INITIAL_SAMPLE_COUNT as i64;
 const SIGNAL_POWER_SHIFT: u8 = 12;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -101,12 +103,7 @@ const PASS_FREQUENCIES: [u16; 2] = [0x988, 0x9b0];
 /// SOURCE: libphy `phy_rx_cal.o::phy_xtal_duty_cal`, `ets_delay_us(20)`.
 pub(crate) const CANDIDATE_SETTLE_MICROS: u64 = 20;
 const CANDIDATE_SETTLE: oer_portable_settle::SettleLimit =
-    match oer_portable_settle::SettleLimit::new(oer_portable_time::Duration::from_micros(
-        CANDIDATE_SETTLE_MICROS,
-    )) {
-        Some(limit) => limit,
-        None => panic!("a candidate's settle lies within the longest a settle may wait"),
-    };
+    oer_portable_settle::SettleLimit::constant::<CANDIDATE_SETTLE_MICROS>();
 /// The measurements one candidate takes at most: its four samples, and
 /// two more for each that lies outside its bounds.
 #[cfg(test)]
@@ -261,9 +258,11 @@ const fn first_candidate(initial: u8) -> u8 {
     if initial <= 11 {
         initial
     } else if initial <= 47 {
-        initial - 12
+        // Above 11 here: no wrap.
+        initial.wrapping_sub(12)
     } else {
-        initial - 24
+        // Above 47 here: no wrap.
+        initial.wrapping_sub(24)
     }
 }
 
@@ -333,7 +332,7 @@ fn candidate_power<
     let sum = samples
         .iter()
         .fold(0_i64, |sum, sample| sum.wrapping_add(*sample));
-    let mean = sum / i64::from(INITIAL_SAMPLE_COUNT);
+    let mean = sum / SAMPLE_DIVISOR;
     let (lower, upper) = (mean.wrapping_mul(2) / 3, mean.wrapping_mul(3) / 2);
     let outlier = |value: i64| value < lower || value > upper;
     let mut filtered = 0_i64;
@@ -350,7 +349,7 @@ fn candidate_power<
         };
         filtered = filtered.wrapping_add(kept);
     }
-    Ok(filtered / i64::from(INITIAL_SAMPLE_COUNT))
+    Ok(filtered / SAMPLE_DIVISOR)
 }
 
 /// The pass's set-up as a level run by [`crate::scope::within`]: the tone

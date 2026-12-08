@@ -152,13 +152,114 @@ impl<const COUNT: usize> Index<COUNT> {
     /// # let _ = index;
     /// ```
     pub fn residue(value: usize) -> Self {
-        let modulus = const {
-            match NonZeroUsize::new(COUNT) {
-                Some(modulus) => modulus,
-                None => panic!("the bound is not zero"),
+        Self(value % Self::LENGTH)
+    }
+
+    /// The first index. A bound of zero has none and refuses to build.
+    pub const FIRST: Self = {
+        if COUNT == 0 {
+            panic!("the bound is not zero");
+        }
+        Self(0)
+    };
+
+    /// The table's length as the divisor of a read: not zero.
+    const LENGTH: NonZeroUsize = match NonZeroUsize::new(COUNT) {
+        Some(length) => length,
+        None => panic!("the bound is not zero"),
+    };
+
+    /// The index after this one; `None` past the last.
+    pub const fn next(self) -> Option<Self> {
+        match self.0.checked_add(1) {
+            Some(next) if next < COUNT => Some(Self(next)),
+            _ => None,
+        }
+    }
+
+    /// The index before this one; `None` at the first.
+    pub const fn previous(self) -> Option<Self> {
+        match self.0.checked_sub(1) {
+            Some(previous) => Some(Self(previous)),
+            None => None,
+        }
+    }
+
+    /// The index `value`, or the last one past the bound. A bound of zero
+    /// has no last index and refuses to build.
+    pub const fn clamped(value: usize) -> Self {
+        let last = const {
+            if COUNT == 0 {
+                panic!("the bound is not zero");
+            }
+            COUNT - 1
+        };
+        Self(if value > last { last } else { value })
+    }
+
+    /// The same index under a bound `WIDER` at least as large; a narrower
+    /// one refuses to build.
+    pub const fn widen<const WIDER: usize>(self) -> Index<WIDER> {
+        const {
+            if WIDER < COUNT {
+                panic!("a wider bound holds every index of this one");
             }
         };
-        Self(value % modulus)
+        Index(self.0)
+    }
+
+    /// The index under a bound `COARSE` that divides `COUNT` evenly, each of
+    /// its indices covering `COUNT / COARSE` of these. Any other bound
+    /// refuses to build.
+    pub fn coarse<const COARSE: usize>(self) -> Index<COARSE> {
+        let step = const {
+            if COARSE == 0 || !COUNT.is_multiple_of(COARSE) {
+                panic!("a coarse bound divides this one evenly");
+            }
+            match NonZeroUsize::new(COUNT / COARSE) {
+                Some(step) => step,
+                None => panic!("a coarse index covers at least one index"),
+            }
+        };
+        Index(self.0 / step)
+    }
+
+    /// The entry of `table` at this index. The index is reduced below the
+    /// table's length where it is read, so the read has no bounds check and
+    /// no panic path.
+    ///
+    /// A table of another length than the bound is refused:
+    ///
+    /// ```compile_fail,E0308
+    /// let index = oer_portable_bounded::Index::<4>::FIRST;
+    /// let entry = index.read(&[0_u8; 5]);
+    /// # let _ = entry;
+    /// ```
+    #[expect(
+        clippy::indexing_slicing,
+        reason = "the index is reduced below the table's length, a nonzero constant"
+    )]
+    pub fn read<T: Copy>(self, table: &[T; COUNT]) -> T {
+        table[self.0 % Self::LENGTH]
+    }
+
+    /// The entry of `table` at this index, to write; reduced as
+    /// [`Self::read`] is.
+    #[expect(
+        clippy::indexing_slicing,
+        reason = "the index is reduced below the table's length, a nonzero constant"
+    )]
+    pub fn slot<T>(self, table: &mut [T; COUNT]) -> &mut T {
+        &mut table[self.0 % Self::LENGTH]
+    }
+
+    /// The byte `value`, if it is below `COUNT`.
+    pub const fn try_from_byte(value: u8) -> Option<Self> {
+        if (value as usize) < COUNT {
+            Some(Self(value as usize))
+        } else {
+            None
+        }
     }
 
     /// The byte `value`, when every byte is below `COUNT`. A smaller bound

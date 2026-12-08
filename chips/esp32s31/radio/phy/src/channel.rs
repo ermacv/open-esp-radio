@@ -52,26 +52,25 @@ pub struct PhyWifiTxGainImage {
     pub config: u16,
 }
 
+/// The ROM's 32-bit arithmetic: bytes and a channel's difference, no wrap.
 const fn interpolate_tx_gain_curve(channel: u16, curve: [u8; 6]) -> i8 {
     let channel_index = channel.wrapping_sub(1);
     let value = if channel_index <= 5 {
         let low = curve[0] as i8 as i32;
         let high = curve[1] as i8 as i32;
-        (high - low) * channel_index as i32 / 5 + low
+        (high.wrapping_sub(low).wrapping_mul(channel_index as i32) / 5).wrapping_add(low)
     } else if channel_index <= 10 {
         let low = curve[1] as i8 as i32;
         let high = curve[2] as i8 as i32;
-        (high - low) * (channel_index - 5) as i32 / 5 + low
+        (high
+            .wrapping_sub(low)
+            .wrapping_mul(channel_index.wrapping_sub(5) as i32)
+            / 5)
+        .wrapping_add(low)
     } else {
-        curve[2] as i8 as i32 + 2
+        (curve[2] as i8 as i32).wrapping_add(2)
     };
     value as i8
-}
-
-const fn write_packed_byte(words: &mut [u32; 8], index: usize, value: u8) {
-    let word = index >> 2;
-    let shift = (index & 3) << 3;
-    words[word] = (words[word] & !(0xff_u32 << shift)) | ((value as u32) << shift);
 }
 
 /// Two halfwords packed into one word, the first in the low half.
@@ -88,7 +87,7 @@ const fn packed_halfwords(first: u16, second: u16) -> u32 {
 /// supplies mode zero, and formatting is outside the radio algorithm. All
 /// inputs and outputs are ordinary values; there is no MMIO, ROM ABI, global
 /// state, allocation, callback, or wait.
-pub const fn calculate_wifi_tx_gain(request: PhyWifiTxGainRequest) -> PhyWifiTxGainImage {
+pub fn calculate_wifi_tx_gain(request: PhyWifiTxGainRequest) -> PhyWifiTxGainImage {
     let mut generator = begin_wifi_tx_gain(request);
     let mut image = PhyWifiTxGainImage {
         seed: [0; 6],
@@ -97,17 +96,20 @@ pub const fn calculate_wifi_tx_gain(request: PhyWifiTxGainRequest) -> PhyWifiTxG
         output_72: [0; 16],
         config: 0,
     };
-    // Two generated values a halfword word: the loop's bound is the words'
-    // array, so every index the loop makes is one of its words.
-    let mut word = 0;
-    while word < image.output_64.len() {
+    // Two generated values a word of each halfword image, in the order
+    // they are generated; their bytes fill half of a byte image's word.
+    for half in oer_portable_bounded::Index::<16>::every() {
         let first = next_wifi_tx_gain(&mut generator);
         let second = next_wifi_tx_gain(&mut generator);
-        write_packed_byte(&mut image.output_32, 2 * word, first.gain_32);
-        write_packed_byte(&mut image.output_32, 2 * word + 1, second.gain_32);
-        image.output_64[word] = packed_halfwords(first.gain_64, second.gain_64);
-        image.output_72[word] = packed_halfwords(first.gain_72, second.gain_72);
-        word += 1;
+        let word_32 = half.coarse::<8>().slot(&mut image.output_32);
+        let [b0, b1, b2, b3] = word_32.to_le_bytes();
+        *word_32 = u32::from_le_bytes(if half.get() & 1 == 0 {
+            [first.gain_32, second.gain_32, b2, b3]
+        } else {
+            [b0, b1, first.gain_32, second.gain_32]
+        });
+        *half.slot(&mut image.output_64) = packed_halfwords(first.gain_64, second.gain_64);
+        *half.slot(&mut image.output_72) = packed_halfwords(first.gain_72, second.gain_72);
     }
     image
 }
@@ -116,14 +118,17 @@ pub(crate) const fn begin_wifi_tx_gain(
     request: PhyWifiTxGainRequest,
 ) -> crate::tx::gain::Generator {
     crate::tx::gain::Generator {
-        target: request.base_and_delta as i16 + 0x54 - request.correction as i16,
+        // The ROM's 16-bit arithmetic: two bytes and a constant, no wrap.
+        target: (request.base_and_delta as i16)
+            .wrapping_add(0x54)
+            .wrapping_sub(request.correction as i16),
         interpolation: interpolate_tx_gain_curve(request.channel, request.calibration_curve),
         table_index: crate::tx::gain::GainPosition::FIRST,
     }
 }
 
 #[inline(always)]
-pub(crate) const fn next_wifi_tx_gain(
+pub(crate) fn next_wifi_tx_gain(
     generator: &mut crate::tx::gain::Generator,
 ) -> crate::tx::gain::Value {
     let index = crate::tx::gain::select_gain_position(
@@ -134,11 +139,11 @@ pub(crate) const fn next_wifi_tx_gain(
     generator.table_index = index;
     let residual = generator
         .target
-        .wrapping_sub(index.at(&WIFI_TX_GAIN_TABLE_HIGH) as i16);
+        .wrapping_sub(index.read(&WIFI_TX_GAIN_TABLE_HIGH) as i16);
     let value = crate::tx::gain::Value {
-        gain_72: index.at(&WIFI_TX_GAIN_TABLE_LOW),
-        gain_64: index.at(&WIFI_TX_GAIN_TABLE_MID),
-        gain_32: residual.wrapping_sub(generator.interpolation as i16) as u8,
+        gain_72: index.read(&WIFI_TX_GAIN_TABLE_LOW),
+        gain_64: index.read(&WIFI_TX_GAIN_TABLE_MID),
+        gain_32: residual.wrapping_sub(i16::from(generator.interpolation)) as u8,
     };
     generator.target = generator.target.wrapping_sub(4);
     value
@@ -243,7 +248,7 @@ pub(crate) const fn wifi_tx_gain_request(
 /// The Wi-Fi gain image of `channel` from the TX chain's places, at
 /// `gain_base`: [`wifi_tx_gain_request`]'s image, the TX DC's power
 /// detector rows as its seed, TX IQ's first word as its configuration.
-pub(crate) const fn wifi_tx_gain_image(
+pub(crate) fn wifi_tx_gain_image(
     tx: &crate::tx::chain::TxResults,
     channel: u16,
     gain_base: i8,
@@ -257,15 +262,15 @@ pub(crate) const fn wifi_tx_gain_image(
 /// Three power detector rows as the gain image's six seed words, two
 /// halfwords a word.
 pub(crate) const fn packed_seed(rows: &[[u16; 4]; 3]) -> [u32; 6] {
-    let mut seed = [0; 6];
-    let mut index = 0;
-    while index != seed.len() {
-        let first = rows[index / 2][(index % 2) * 2];
-        let second = rows[index / 2][(index % 2) * 2 + 1];
-        seed[index] = first as u32 | ((second as u32) << 16);
-        index += 1;
-    }
-    seed
+    let [[a0, a1, a2, a3], [b0, b1, b2, b3], [c0, c1, c2, c3]] = *rows;
+    [
+        packed_halfwords(a0, a1),
+        packed_halfwords(a2, a3),
+        packed_halfwords(b0, b1),
+        packed_halfwords(b2, b3),
+        packed_halfwords(c0, c1),
+        packed_halfwords(c2, c3),
+    ]
 }
 
 /// Exact pure translation of rev0 ROM `phy_chan_to_freq`.
@@ -315,14 +320,15 @@ pub(crate) const fn tx_cap_value(channel: u16, capacitance: [u8; 6]) -> u8 {
 /// current channel group. This deliberately differs from [`tx_cap_value`],
 /// whose upper two bits select the ordinary channel-programming command.
 pub(crate) const fn retained_tx_cap_value(channel: u16, capacitance: [u8; 6]) -> u8 {
-    let index = if channel <= 3 {
-        0
+    let [c0, c1, c2, c3, c4, c5] = capacitance;
+    let (low, high) = if channel <= 3 {
+        (c0, c1)
     } else if channel <= 8 {
-        2
+        (c2, c3)
     } else {
-        4
+        (c4, c5)
     };
-    capacitance[index] | capacitance[index + 1].wrapping_shl(4)
+    low | high.wrapping_shl(4)
 }
 
 #[cfg(test)]

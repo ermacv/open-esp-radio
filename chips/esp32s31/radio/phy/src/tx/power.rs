@@ -8,7 +8,6 @@
 //! command and cleanup edge remains independently completed by the async
 //! executor.
 
-use crate::ordinal::Ordinal;
 use crate::{
     analog::{
         i2c::{Address, analog_i2c},
@@ -17,6 +16,7 @@ use crate::{
     fault::PhyFault,
     tx::calibration::{PhyTxCalibrationParameters, phy_tx_power_db},
 };
+use oer_portable_bounded::Index;
 
 /// Number of signed quarter-unit targets consumed by the rev0 rate mapping.
 pub const PHY_TX_TARGET_POWER_COUNT: usize = 18;
@@ -77,16 +77,10 @@ impl PhyTxTargetPowerProfile {
 
     /// The largest calibrated target power over every rate, in quarter dBm:
     /// the most the PHY tunes any transmission to.
-    pub const fn highest_quarter_dbm(&self) -> i8 {
-        let mut highest = self.target[0];
-        let mut index = 1;
-        while index < PHY_TX_TARGET_POWER_COUNT {
-            if self.target[index] > highest {
-                highest = self.target[index];
-            }
-            index += 1;
-        }
-        highest
+    pub fn highest_quarter_dbm(&self) -> i8 {
+        // The targets are eighteen: the fold's start is below or equal to
+        // every one of them, so the result is the largest target.
+        self.target.iter().copied().fold(i8::MIN, i8::max)
     }
 
     /// Apply the transmit-power ceiling expressed in quarter-dBm: the least of
@@ -195,8 +189,8 @@ enum TargetSlot {
 }
 
 impl TargetSlot {
-    /// The slot of array index `index`; a compile-time panic past the last.
-    const fn of(index: usize) -> Self {
+    /// The slot of array index `index`, if there is one.
+    const fn of(index: usize) -> Option<Self> {
         const SLOTS: [TargetSlot; PHY_TX_TARGET_POWER_COUNT] = [
             TargetSlot::T0,
             TargetSlot::T1,
@@ -217,10 +211,10 @@ impl TargetSlot {
             TargetSlot::T16,
             TargetSlot::T17,
         ];
-        if index >= SLOTS.len() {
-            panic!("a rate maps past the recovered targets");
+        match SLOTS.split_at_checked(index) {
+            Some((_, [slot, ..])) => Some(*slot),
+            _ => None,
         }
-        SLOTS[index]
     }
 }
 
@@ -236,9 +230,11 @@ struct TargetSlots {
 /// past the targets fails the build.
 const RATE_TARGETS: [Option<TargetSlots>; 43] = {
     let mut table = [None; 43];
+    // Each rate's place in turn, walked as a slice.
+    let mut rest: &mut [Option<TargetSlots>] = &mut table;
     let mut rate = 0;
-    while rate < table.len() {
-        if let Some(index) = rate_to_target_index(rate as u8) {
+    while let [place, later @ ..] = rest {
+        if let Some(index) = rate_to_target_index(rate) {
             // The alternate of indices 6..=9 is the target eight further
             // on, as the profile's `pair` read it before this table.
             let alternate = if index >= 6 && index <= 9 {
@@ -246,12 +242,13 @@ const RATE_TARGETS: [Option<TargetSlots>; 43] = {
             } else {
                 index
             };
-            table[rate] = Some(TargetSlots {
-                primary: TargetSlot::of(index),
-                alternate: TargetSlot::of(alternate),
-            });
+            *place = match (TargetSlot::of(index), TargetSlot::of(alternate)) {
+                (Some(primary), Some(alternate)) => Some(TargetSlots { primary, alternate }),
+                _ => panic!("a rate maps past the recovered targets"),
+            };
         }
         rate += 1;
+        rest = later;
     }
     table
 };
@@ -267,8 +264,9 @@ const fn rate_to_target_index(rate: u8) -> Option<usize> {
         13 => 4,
         14 => 3,
         15 => 2,
-        16..=23 => ((((rate as i8) >> 1) as u8 & 7) + 6) as usize,
-        24..=31 => (rate - 14) as usize,
+        // Three bits plus six, and a rate of at least 24 less 14: no wrap.
+        16..=23 => ((((rate as i8) >> 1) as u8 & 7).wrapping_add(6)) as usize,
+        24..=31 => rate.wrapping_sub(14) as usize,
         41 | 42 => 0,
         _ => return None,
     };
@@ -284,7 +282,7 @@ const CHANNEL_FREQUENCIES: [TableFrequency; CHANNEL_CODES.len()] = [
     table_frequency!(CHANNEL_CODES[2]),
 ];
 
-type PointChannel = Ordinal<{ CHANNEL_CODES.len() }>;
+type PointChannel = Index<{ CHANNEL_CODES.len() }>;
 const POWER_CONTROL_MAX_ITERATIONS: u8 = 10;
 
 const fn average_measured_power(first: i16, second: i16) -> i16 {
@@ -293,14 +291,15 @@ const fn average_measured_power(first: i16, second: i16) -> i16 {
 }
 
 const fn tx_cap_value(capacitance: [u8; 6], channel_code: u16) -> u8 {
-    let index = if channel_code <= 3 {
-        0
+    let [low, _, middle, _, high, _] = capacitance;
+    let value = if channel_code <= 3 {
+        low
     } else if channel_code <= 8 {
-        2
+        middle
     } else {
-        4
+        high
     };
-    capacitance[index] | 0xc0
+    value | 0xc0
 }
 
 /// Channel six's TX capacitance written, whole, as vendor
@@ -708,7 +707,7 @@ fn calibrate<
         crate::analog::rfpll::set_table_frequency::<D, K>(
             counter,
             registers,
-            this.at(&CHANNEL_FREQUENCIES),
+            this.read(&CHANNEL_FREQUENCIES),
             record,
             WaitSite::TxPowerFrequency,
         )?;
@@ -717,7 +716,7 @@ fn calibrate<
                 counter,
                 registers,
                 TX_CAP_BYTE,
-                tx_cap_value(parameters.capacitance, this.at(&CHANNEL_CODES)),
+                tx_cap_value(parameters.capacitance, this.read(&CHANNEL_CODES)),
                 record,
                 WaitSite::TxCalibrationField,
             )?;
@@ -738,7 +737,7 @@ fn calibrate<
             counter,
             registers,
             PhyPowerControlPointRequest {
-                identity: this.get(),
+                identity: this.to_u8(),
                 target: 56_i16.wrapping_sub(i16::from(TARGET_ADJUSTMENT)),
                 tone_selector: mode.tone_selector(),
                 base_attenuation,

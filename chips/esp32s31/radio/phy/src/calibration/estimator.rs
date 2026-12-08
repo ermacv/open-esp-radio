@@ -17,6 +17,7 @@ use oer_chips_esp32s31_hal::{
     types::{PhyEstimatorMeasurement, PhyEstimatorStart},
 };
 use oer_portable_settle::{SettleCounter, SettleLimit};
+#[cfg(test)]
 use oer_portable_time::Duration;
 
 use crate::{
@@ -146,12 +147,14 @@ pub(crate) fn read_accumulators_target(
 pub(crate) const READINESS_SAMPLES: u32 = 10_000;
 /// The hold after a sample that is not ready.
 pub(crate) const READINESS_HOLD_MICROS: u64 = 1;
-const READINESS_HOLD: SettleLimit = settle_of(READINESS_HOLD_MICROS);
+const READINESS_HOLD: SettleLimit =
+    oer_portable_settle::SettleLimit::constant::<READINESS_HOLD_MICROS>();
 /// The vendor's delay after the start's enable and after the
 /// measurement's disable. SOURCE: rev0 ROM `phy_iq_est_enable` and
 /// `phy_iq_est_disable`, `ets_delay_us(1)` each.
 pub(crate) const ENABLE_SETTLE_MICROS: u64 = 1;
-const ENABLE_SETTLE: SettleLimit = settle_of(ENABLE_SETTLE_MICROS);
+const ENABLE_SETTLE: SettleLimit =
+    oer_portable_settle::SettleLimit::constant::<ENABLE_SETTLE_MICROS>();
 
 /// The longest [`dc_iq`] spins: its two enable settles and a poll that
 /// never sees ready, every sample with its hold.
@@ -159,13 +162,6 @@ const ENABLE_SETTLE: SettleLimit = settle_of(ENABLE_SETTLE_MICROS);
 pub(crate) const DC_IQ_BOUND: Duration = Duration::from_micros(
     2 * ENABLE_SETTLE_MICROS + READINESS_SAMPLES as u64 * READINESS_HOLD_MICROS,
 );
-
-const fn settle_of(micros: u64) -> SettleLimit {
-    match SettleLimit::new(Duration::from_micros(micros)) {
-        Some(limit) => limit,
-        None => panic!("the hold lies within the longest a settle may wait"),
-    }
-}
 
 /// What the readiness poll saw: ready or not, and how many samples that
 /// were not ready showed the activity indication, counted with the
@@ -298,24 +294,68 @@ pub(crate) fn dc_iq<D: PhyShortDelay, K: SettleCounter + WaitTally + ?Sized>(
 /// The lookup table is the sixteen-byte image at ROM address `0x2f84_832c`.
 /// Shift counts retain RISC-V's low-five-bit behavior.
 pub fn phy_linear_to_db(value: i32, scale: u8) -> i32 {
+    // The ROM's shifts keep RISC-V's low five bits of the count, as
+    // `wrapping_shl` and `wrapping_shr` do; the counts' subtractions are
+    // the ROM's byte arithmetic, and neither wraps on its branch.
     let scaled = if scale <= 2 {
-        value.wrapping_shl(u32::from(3 - scale))
+        value.wrapping_shl(u32::from(3_u8.wrapping_sub(scale)))
     } else {
-        value >> (u32::from(scale - 3) & 0x1f)
+        value.wrapping_shr(u32::from(scale.wrapping_sub(3)))
     };
     let exponent = i32::from((28_i32.wrapping_sub((scaled as u32).leading_zeros() as i32)) as i8);
     let (exponent, fraction) = if exponent > 0 {
         (
             exponent,
-            ((scaled >> ((exponent - 1) as u32)) & 0x0f) as usize,
+            scaled.wrapping_shr(exponent.wrapping_sub(1) as u32),
         )
     } else {
-        (0, (scaled & 0x0f) as usize)
+        (0, scaled)
     };
     let result = (exponent as u16)
         .wrapping_mul(48)
-        .wrapping_add(u16::from(LINEAR_TO_DB_FRACTION[fraction]));
+        .wrapping_add(u16::from(fraction_of(fraction)));
     i32::from(result as i16)
+}
+
+/// The table's entry for the low four bits of `value`: every nibble names
+/// one of its sixteen.
+const fn fraction_of(value: i32) -> u8 {
+    let [
+        f0,
+        f1,
+        f2,
+        f3,
+        f4,
+        f5,
+        f6,
+        f7,
+        f8,
+        f9,
+        f10,
+        f11,
+        f12,
+        f13,
+        f14,
+        f15,
+    ] = LINEAR_TO_DB_FRACTION;
+    match value & 0x0f {
+        0 => f0,
+        1 => f1,
+        2 => f2,
+        3 => f3,
+        4 => f4,
+        5 => f5,
+        6 => f6,
+        7 => f7,
+        8 => f8,
+        9 => f9,
+        10 => f10,
+        11 => f11,
+        12 => f12,
+        13 => f13,
+        14 => f14,
+        _ => f15,
+    }
 }
 
 /// Convert the three exact accumulator words read after the ready edge.
@@ -324,16 +364,17 @@ pub fn calculate_dc_iq_estimate(
     snapshot: PhyDcIqAccumulatorSnapshot,
 ) -> PhyDcIqEstimate {
     let shift = if request.mode == 0 { 6 } else { 4 };
-    let divisor = i32::from(request.control) + 1;
-    let i = (snapshot.i >> shift) / divisor;
-    let q = (snapshot.q >> shift) / divisor;
+    // The ROM divides by the control plus one, with `div`.
+    let divisor = i32::from(request.control).wrapping_add(1);
+    let i = crate::division::divide_i32(snapshot.i >> shift, divisor);
+    let q = crate::division::divide_i32(snapshot.q >> shift, divisor);
     let squares = i.wrapping_mul(i).wrapping_add(q.wrapping_mul(q));
     let squares = if request.mode == 0 {
         squares
     } else {
         squares >> 4
     };
-    let linear = (snapshot.power / divisor)
+    let linear = crate::division::divide_i32(snapshot.power, divisor)
         .wrapping_shl(3)
         .wrapping_sub(squares);
     let linear = if linear < 0 { 0 } else { linear };

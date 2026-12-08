@@ -9575,16 +9575,10 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         BY_PHY_PROGRAMS,
     ),
     (
-        "chips/esp32s31/radio/phy/src/lib.rs",
+        "portable/bounded/src/lib.rs",
         "clippy::indexing_slicing",
-        1,
-        BY_PHY_PROGRAMS,
-    ),
-    (
-        "chips/esp32s31/radio/phy/src/lib.rs",
-        "clippy::panic",
-        1,
-        BY_PHY_PROGRAMS,
+        2,
+        "the one home of a table's read by its index: reduced below the table's length",
     ),
     (
         "chips/esp32s31/radio/phy/src/target_port/domain.rs",

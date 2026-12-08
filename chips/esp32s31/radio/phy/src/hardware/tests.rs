@@ -43,9 +43,18 @@ fn tx_gain_seed_view_crosses_the_owned_field_boundary_explicitly() {
     assert_eq!(rows[4][3], 0x1b1a);
     let mut words = [0; 16];
     words[0] = 0x0f0e_0d0c;
-    assert_eq!(packed_halfword(&words, super::TxGainEntry::nth(1)), 0x0f0e);
     assert_eq!(
-        packed_byte(&image.output_32, super::TxGainEntry::nth(3)),
+        packed_halfword(
+            &words,
+            super::TxGainEntry::new(1).expect("an index of the table")
+        ),
+        0x0f0e
+    );
+    assert_eq!(
+        packed_byte(
+            &image.output_32,
+            super::TxGainEntry::new(3).expect("an index of the table")
+        ),
         0x0f
     );
 }

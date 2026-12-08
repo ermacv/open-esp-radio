@@ -225,16 +225,10 @@ impl<T: ?Sized, K: SettleCounter, W> SettleCounter for PhyTimer<'_, T, K, W> {
 }
 
 /// The vendor's one-microsecond settle.
-pub(crate) const SETTLE_ONE_MICRO: SettleLimit = match SettleLimit::new(Duration::from_micros(1)) {
-    Some(limit) => limit,
-    None => panic!("one microsecond lies within the longest a settle may wait"),
-};
+pub(crate) const SETTLE_ONE_MICRO: SettleLimit = SettleLimit::constant::<1>();
 
 /// The vendor's two-microsecond settle.
-pub(crate) const SETTLE_TWO_MICROS: SettleLimit = match SettleLimit::new(Duration::from_micros(2)) {
-    Some(limit) => limit,
-    None => panic!("two microseconds lie within the longest a settle may wait"),
-};
+pub(crate) const SETTLE_TWO_MICROS: SettleLimit = SettleLimit::constant::<2>();
 
 /// The settle of a table's `micros`, if `S` completes it synchronously: not
 /// zero and at most [`PhyShortDelay::MAX_MICROS`].

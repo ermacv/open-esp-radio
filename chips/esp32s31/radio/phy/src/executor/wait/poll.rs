@@ -2,7 +2,6 @@
 //! the time bounds of measured direct observations.
 
 use oer_portable_settle::{Settle, SettleCounter, SettleLimit, Unsettled};
-use oer_portable_time::Duration;
 
 use super::{Polled, WaitTally};
 
@@ -11,10 +10,7 @@ use super::{Polled, WaitTally};
 /// in the W2 calibration/wake measurements on s31-a.
 pub(crate) const OBSERVATION_MICROS: u64 = 20;
 const OBSERVATION_SETTLE_LIMIT: SettleLimit =
-    match SettleLimit::new(Duration::from_micros(OBSERVATION_MICROS)) {
-        Some(limit) => limit,
-        None => panic!("the observation settle limit is within the settle bound"),
-    };
+    oer_portable_settle::SettleLimit::constant::<OBSERVATION_MICROS>();
 
 /// The observation settle on `counter`: a device's wait, each use counted
 /// from its own start. A command of the analog bus waits in two (before its

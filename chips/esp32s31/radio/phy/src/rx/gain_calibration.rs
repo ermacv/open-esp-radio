@@ -126,7 +126,7 @@ impl PhyRxDcCalibrationPolicyState {
                 estimate.i,
                 estimate.q,
                 estimate.power,
-                population.max(2) - 2,
+                population.max(2).wrapping_sub(2),
             ),
             PhyRxDcCalibrationStage::Baseband => (
                 estimate.i.wrapping_sub(self.low.i),
@@ -160,7 +160,8 @@ impl PhyRxDcCalibrationPolicyState {
         // the start of each iteration into its caller's output and returns
         // that output, so the correction of the final unconverged iteration
         // is computed but never published.
-        let last = self.iteration + 1 >= maximum_iterations(request.stage);
+        // An iteration count stays below its limit: no wrap.
+        let last = self.iteration.wrapping_add(1) >= maximum_iterations(request.stage);
         if !converged && !last {
             if delta_i.wrapping_abs() > threshold {
                 self.current[0] =
@@ -172,7 +173,7 @@ impl PhyRxDcCalibrationPolicyState {
             }
         }
 
-        self.iteration += 1;
+        self.iteration = self.iteration.wrapping_add(1);
         if !converged && self.iteration < maximum_iterations(request.stage) {
             return None;
         }
@@ -205,7 +206,7 @@ pub(super) const fn calibration_threshold(
     population: u8,
 ) -> i32 {
     match request.stage {
-        PhyRxDcCalibrationStage::Radio => 2 * population as i32 + 1,
+        PhyRxDcCalibrationStage::Radio => (population as i32).wrapping_mul(2).wrapping_add(1),
         PhyRxDcCalibrationStage::Baseband if request.shared_radio => SHARED_BASEBAND_THRESHOLD,
         PhyRxDcCalibrationStage::Baseband => WIFI_BASEBAND_THRESHOLD,
     }
@@ -294,10 +295,10 @@ const FINE_CODE_TABLE: [u16; FINE_CODES] = [0x00, 0x20, 0x30, 0x38, 0x3c];
 /// Searches of `phy_rxdc_fine_cal`.
 pub const FINE_CODES: usize = 5;
 /// A search of `phy_rxdc_fine_cal`.
-pub(crate) type FinePosition = crate::ordinal::Ordinal<FINE_CODES>;
+pub(crate) type FinePosition = oer_portable_bounded::Index<FINE_CODES>;
 
-pub(crate) const fn fine_code(index: FinePosition) -> u16 {
-    index.at(&FINE_CODE_TABLE)
+pub(crate) fn fine_code(index: FinePosition) -> u16 {
+    index.read(&FINE_CODE_TABLE)
 }
 
 /// Expand complete ROM `phy_pbus_set_rxgain`, size 92, into its three

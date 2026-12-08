@@ -12,8 +12,8 @@
 
 use crate::analog::pbus::ForceTest;
 use crate::analog::pbus::{PbusPath, PbusPoint, Selector};
-use crate::ordinal::Ordinal;
 use oer_chips_esp32s31_hal::types::PhyClockPair;
+use oer_portable_bounded::Index;
 
 #[cfg(test)]
 const COMPONENT_COUNT: u8 = 2;
@@ -25,7 +25,7 @@ const MEASUREMENT_CAPACITY: usize = 100;
 const DEFAULT_DCO: [u16; 4] = [0x100; 4];
 const TX_BB_GAIN: [u16; 3] = [0, 0x80, 0x100];
 
-type Row = Ordinal<{ TX_BB_GAIN.len() }>;
+type Row = Index<{ TX_BB_GAIN.len() }>;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyTxDcPwdetSearchRequest {
@@ -234,7 +234,7 @@ fn component_result(
     for index in 0..count {
         let head = index == 0 || index == boundary + 1;
         let neighbour = if head {
-            scanned.get(index + 1).copied()
+            scanned.get(index.wrapping_add(1)).copied()
         } else {
             index
                 .checked_sub(1)
@@ -355,8 +355,11 @@ pub(crate) fn tx_dc_pwdet_search<
             let mut offset = 0_u8;
             loop {
                 let delta = match direction {
-                    Direction::Up => i16::from(positive_step) + i16::from(offset),
-                    Direction::Down => -(i16::from(negative_step) + i16::from(offset)),
+                    // Two bytes' sum and its negation cannot wrap in 16 bits.
+                    Direction::Up => i16::from(positive_step).wrapping_add(i16::from(offset)),
+                    Direction::Down => i16::from(negative_step)
+                        .wrapping_add(i16::from(offset))
+                        .wrapping_neg(),
                 };
                 component.set(&mut working, base.wrapping_add(delta as u16));
                 let sample = measure(registers, record, working)?;
@@ -366,11 +369,12 @@ pub(crate) fn tx_dc_pwdet_search<
                 count = count.saturating_add(1);
                 minimum = minimum.min(sample);
                 if (offset >= 6 && sample > minimum.wrapping_add(30))
-                    || offset + 1 == SCAN_POINT_LIMIT
+                    || offset.wrapping_add(1) == SCAN_POINT_LIMIT
                 {
                     break;
                 }
-                offset += 1;
+                // Below the scan's limit: no wrap.
+                offset = offset.wrapping_add(1);
             }
             if direction == Direction::Up {
                 boundary = offset;
@@ -530,7 +534,7 @@ pub(crate) fn tx_dc_pwdet<
                     ),
                     ForceTest::new(
                         PbusPoint::new(Selector::Bb, PbusPath::Second),
-                        row.at(&TX_BB_GAIN),
+                        row.read(&TX_BB_GAIN),
                     ),
                 ] {
                     force(counter, registers, command, record, site)?;
@@ -539,7 +543,7 @@ pub(crate) fn tx_dc_pwdet<
                     counter,
                     registers,
                     PhyTxDcPwdetSearchRequest {
-                        identity: row.get(),
+                        identity: row.to_u8(),
                         initial: dc.power_detector_row(row),
                     },
                     watch,

@@ -29,6 +29,20 @@ fn the_mismatch_is_the_vendor_s_ratio_of_the_shifted_words() {
     assert_eq!(rxiq_mismatch(14, zero), [0, 0]);
 }
 
+/// A small power, so that the gain's and the phase's quotients both
+/// depend on the exact divisor: power 5; the gain −1 536 / 5 = −307, its
+/// byte −51, halved −25; the phase 4 096 / 5 = 819, its byte 51, halved 26.
+#[test]
+fn a_small_power_divides_both_ratios_by_itself() {
+    let snapshot = PhyRxIqMismatchSnapshot {
+        sum_i: 1,
+        difference_i: 2,
+        difference_q: 0,
+        sum_q: 0,
+    };
+    assert_eq!(rxiq_mismatch(2, snapshot), [-25, 26]);
+}
+
 /// `phy_get_iq_value`: the gain the six-bit signed field at bit 7, the
 /// phase the seven-bit signed field at bit 0, the bits above ignored.
 #[test]

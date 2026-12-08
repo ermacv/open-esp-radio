@@ -16,6 +16,7 @@ use oer_chips_esp32s31_hal::{
 };
 use oer_portable_clock::Timer;
 use oer_portable_settle::{SettleCounter, SettleLimit};
+#[cfg(test)]
 use oer_portable_time::Duration;
 
 use super::{
@@ -32,13 +33,6 @@ use crate::{
     record::{PhyRecord, Transaction, WaitSite},
 };
 
-const fn settle_of(micros: u64) -> SettleLimit {
-    match SettleLimit::new(Duration::from_micros(micros)) {
-        Some(limit) => limit,
-        None => panic!("the hold lies within the longest a settle may wait"),
-    }
-}
-
 /// The SDM byte whose value says the analog supply has settled.
 const SDM_SAMPLE: Byte = routed_byte!(analog_i2c::sdm::update_enable::UPDATE_ENABLE.address());
 
@@ -51,7 +45,7 @@ const SDM_SAMPLE: Byte = routed_byte!(analog_i2c::sdm::update_enable::UPDATE_ENA
 pub(crate) const SDM_SAMPLES: u32 = 500;
 /// The hold after an unstable sample: the observation settle's length.
 const SDM_HOLD_MICROS: u64 = crate::executor::wait::poll::OBSERVATION_MICROS;
-const SDM_HOLD: SettleLimit = settle_of(SDM_HOLD_MICROS);
+const SDM_HOLD: SettleLimit = oer_portable_settle::SettleLimit::constant::<SDM_HOLD_MICROS>();
 const _: () = {
     if (SDM_SAMPLES as u64) * SDM_HOLD_MICROS < 10_000 {
         panic!("a run that never sees the SDM stable tries at least the vendor's 9 999 µs");
@@ -424,9 +418,15 @@ impl RcCalibration {
     /// Wi-Fi channel widths, and a code falls as its divisor rises; these
     /// bodies do not establish the bandwidth each code produces.
     const fn from_result(result: u8) -> Self {
-        const UPPER: [u8; 4] = [0x28, 0x14, 0x1e, 0x14];
-        const PRIMARY: [u8; 2] = [0x14, 0x28];
-        const AUX: [u8; 4] = [0x24, 0x28, 0x16, 0x20];
+        // `phy_rc_cal_init`'s arrays as the divisors and bounds of each code:
+        // the primary divisors 0x14 and 0x28 (times 10), the auxiliary
+        // 0x24, 0x28 and 0x20 (times 104; its third, 0x16, feeds no code),
+        // the bounds 0x28, 0x14, 0x1e and 0x14.
+        const PRIMARY_20: i32 = 0x14 * 10;
+        const PRIMARY_40: i32 = 0x28 * 10;
+        const AUX_0: i32 = 0x24 * 104;
+        const AUX_1: i32 = 0x28 * 104;
+        const AUX_3: i32 = 0x20 * 104;
         const fn saturate(value: i32, upper: u8, lower: u8) -> u8 {
             if value < lower as i32 {
                 lower
@@ -436,34 +436,23 @@ impl RcCalibration {
                 value as u8
             }
         }
+        // The ROM's arithmetic is 32-bit and wraps; with a base of at most
+        // 106 no step of it does.
         let bounded = if result > 45 { 50 } else { result };
-        let base = bounded as i32 + 56;
-        let mut codes = [0_u8; 5];
-        let mut index = 0;
-        while index != PRIMARY.len() {
-            let value = base * 82 / (PRIMARY[index] as i32 * 10) - 8;
-            codes[index] = saturate(value, UPPER[index], 2);
-            index += 1;
-        }
-        index = 0;
-        while index != AUX.len() {
-            let value = base * 0x334 / (AUX[index] as i32 * 104) - 8;
-            let slot = match index {
-                0 => Some(2),
-                1 => Some(3),
-                3 => Some(4),
-                _ => None,
-            };
-            if let Some(slot) = slot {
-                codes[slot] = saturate(value, UPPER[2 + (index & 1)], 0);
-            }
-            index += 1;
-        }
+        let base = (bounded as i32).wrapping_add(56);
+        let primary = base.wrapping_mul(82);
+        let auxiliary = base.wrapping_mul(0x334);
+        let codes = [
+            saturate((primary / PRIMARY_20).wrapping_sub(8), 0x28, 2),
+            saturate((primary / PRIMARY_40).wrapping_sub(8), 0x14, 2),
+            saturate((auxiliary / AUX_0).wrapping_sub(8), 0x1e, 0),
+            saturate((auxiliary / AUX_1).wrapping_sub(8), 0x14, 0),
+            saturate((auxiliary / AUX_3).wrapping_sub(8), 0x14, 0),
+        ];
+        let [c0, c1, c2, c3, c4] = codes;
         Self {
             result,
-            filter_dcap: FilterDcapParameters::new(
-                codes[0], codes[1], codes[2], codes[3], codes[4],
-            ),
+            filter_dcap: FilterDcapParameters::new(c0, c1, c2, c3, c4),
         }
     }
 
@@ -568,7 +557,8 @@ const CHARGE_PUMP_VALUE_BYTE: Byte =
 pub(crate) const CHARGE_PUMP_LOCK_ATTEMPTS: u32 = 100;
 /// `phy_rfpll_chgp_cal`'s delay before each lock read.
 const CHARGE_PUMP_SETTLE_MICROS: u64 = 20;
-const CHARGE_PUMP_SETTLE: SettleLimit = settle_of(CHARGE_PUMP_SETTLE_MICROS);
+const CHARGE_PUMP_SETTLE: SettleLimit =
+    oer_portable_settle::SettleLimit::constant::<CHARGE_PUMP_SETTLE_MICROS>();
 
 /// The longest the charge pump calibration spins: every lock settle, and
 /// every wait of the bus: the start's three field writes, the lock reads,
@@ -594,7 +584,8 @@ const fn adjusted_charge_pump(result: u8) -> FieldValue {
             panic!("the adjusted charge-pump value fills its five-bit field");
         }
     };
-    let scaled = (result as u16 * 7) / 6 + 9;
+    // The ROM's 16-bit arithmetic: at most 255 · 7 / 6 + 9, no wrap.
+    let scaled = ((result as u16).wrapping_mul(7) / 6).wrapping_add(9);
     let adjusted = if scaled > 0x1f { 0x1f } else { scaled as u8 };
     CHARGE_PUMP_VALUE.value_in(adjusted)
 }

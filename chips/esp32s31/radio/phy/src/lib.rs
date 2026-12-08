@@ -34,8 +34,6 @@
 )]
 #![expect(
     clippy::arithmetic_side_effects,
-    clippy::indexing_slicing,
-    clippy::panic,
     reason = "the PHY's procedures as programs"
 )]
 
@@ -136,7 +134,7 @@ mod calibration;
 mod channel;
 mod hardware;
 mod lifecycle;
-mod ordinal;
+
 mod rx;
 mod scope;
 pub mod state;
@@ -144,6 +142,7 @@ pub mod tracking;
 mod tx;
 
 mod diagnostic_path;
+mod division;
 pub mod fault;
 pub mod owner;
 pub mod record;

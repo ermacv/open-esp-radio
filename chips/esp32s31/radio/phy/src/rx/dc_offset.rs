@@ -103,7 +103,8 @@ impl PhyRxDcMinimumPolicyState {
             self.minimum_power = outcome.estimate.power;
         }
 
-        self.attempts += 1;
+        // At most the attempts' limit: no wrap.
+        self.attempts = self.attempts.wrapping_add(1);
         let complete = self.minimum_power < 36 || (self.attempts >= 3 && self.minimum_power < 48);
         if !complete && self.attempts < RX_DC_MINIMUM_MAX_ATTEMPTS {
             return PhyRxDcMinimumDecision::Continue;
@@ -131,7 +132,7 @@ impl PhyRxDcMinimumPolicyState {
 /// intentionally not guessed.
 pub fn rx_dco_compensation_step(measurement: i32, previous: i32, population: u8, upper: u8) -> i32 {
     let upper_group = u32::from(upper >= 4);
-    let shift = u32::from(population) + upper_group;
+    let shift = u32::from(population).wrapping_add(upper_group);
     let mut compensation = measurement >> shift;
     let delta = measurement.wrapping_sub(previous).wrapping_abs();
     let reference = measurement.wrapping_mul(3).wrapping_div(2).wrapping_abs();
@@ -191,12 +192,8 @@ const fn output_configuration(configuration: [u32; 2], i: i16, q: i16) -> [u32; 
 const RX_DCO_CONTROL: u16 = 0x0fa0;
 /// The settle before each estimate, the same calls' third argument.
 pub(crate) const RX_DCO_SETTLE_MICROS: u64 = 10;
-const RX_DCO_SETTLE: oer_portable_settle::SettleLimit = match oer_portable_settle::SettleLimit::new(
-    oer_portable_time::Duration::from_micros(RX_DCO_SETTLE_MICROS),
-) {
-    Some(limit) => limit,
-    None => panic!("the RX DCO's settle lies within the longest a settle may wait"),
-};
+const RX_DCO_SETTLE: oer_portable_settle::SettleLimit =
+    oer_portable_settle::SettleLimit::constant::<RX_DCO_SETTLE_MICROS>();
 
 /// The longest [`rx_dco`] spins: every iteration's two force tests, its
 /// settle and a DC/IQ estimate whose poll never sees ready, after the four

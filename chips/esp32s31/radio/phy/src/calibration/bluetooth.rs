@@ -105,13 +105,17 @@ pub struct PhyBluetoothTxGainImage {
     pub config: u16,
 }
 
+/// The forced value of the Bluetooth power path's transmit point: the path
+/// above 0x1c0.
+const BLUETOOTH_POWER_PATH_FORCE: u16 = crate::analog::pbus::BLUETOOTH_POWER_PATH as u16 + 0x1c0;
+
 /// Pure Rust translation of archive `phy_bt_get_tx_tab_new` and complete ROM
 /// children `phy_bt_get_tx_gain`, `phy_get_data_sat` and
 /// `phy_get_tx_gain_value`.
 ///
 /// The debug-print argument used by the vendor caller is zero and is omitted.
 /// Arithmetic retains the vendor's signed 8/16-bit domains explicitly.
-pub const fn calculate_bluetooth_tx_gain(
+pub fn calculate_bluetooth_tx_gain(
     parameters: PhyBluetoothTxGainParameters,
 ) -> PhyBluetoothTxGainImage {
     let mut image = PhyBluetoothTxGainImage {
@@ -122,13 +126,18 @@ pub const fn calculate_bluetooth_tx_gain(
         config: parameters.config,
     };
     let mut generator = begin_bluetooth_tx_gain(parameters);
-    let mut output_index = 0;
-    while output_index != 16 {
-        let (value, gain) = next_bluetooth_tx_gain(&mut generator, output_index as u8);
-        image.output_72[output_index] = value.gain_72;
-        image.output_64[output_index] = gain;
-        image.output_32[output_index] = value.gain_32;
-        output_index += 1;
+    // The sixteen entries in order, each written into its three images.
+    for (entry, ((word_72, word_64), word_32)) in (0_u8..).zip(
+        image
+            .output_72
+            .iter_mut()
+            .zip(image.output_64.iter_mut())
+            .zip(image.output_32.iter_mut()),
+    ) {
+        let (value, gain) = next_bluetooth_tx_gain(&mut generator, entry);
+        *word_72 = value.gain_72;
+        *word_64 = gain;
+        *word_32 = value.gain_32;
     }
     image
 }
@@ -145,14 +154,15 @@ pub(crate) const fn begin_bluetooth_tx_gain(
 }
 
 #[inline(always)]
-pub(crate) const fn next_bluetooth_tx_gain(
+pub(crate) fn next_bluetooth_tx_gain(
     generator: &mut crate::tx::gain::Generator,
     entry: u8,
 ) -> (crate::tx::gain::Value, PhyBluetoothBasebandGain) {
-    let driver = -96_i16 + entry as i16 * 12;
+    // The ROM's 16-bit arithmetic: an entry below sixteen, no wrap.
+    let driver = i16::from(entry).wrapping_mul(12).wrapping_sub(96);
     let target = generator
         .target
-        .wrapping_add(crate::calibration::math::saturate_signed(driver as i32, 80, -72) as i16);
+        .wrapping_add(crate::calibration::math::saturate_signed(i32::from(driver), 80, -72) as i16);
     let index = crate::tx::gain::select_gain_position(
         &BLUETOOTH_TX_GAIN_TABLE_HIGH,
         generator.table_index,
@@ -160,14 +170,14 @@ pub(crate) const fn next_bluetooth_tx_gain(
     );
     generator.table_index = index;
     let residual = target
-        .wrapping_sub(index.at(&BLUETOOTH_TX_GAIN_TABLE_HIGH) as i16)
-        .wrapping_sub(generator.interpolation as i16);
-    let gain = index.at(&BLUETOOTH_TX_GAIN_TABLE_MID);
+        .wrapping_sub(index.read(&BLUETOOTH_TX_GAIN_TABLE_HIGH) as i16)
+        .wrapping_sub(i16::from(generator.interpolation));
+    let gain = index.read(&BLUETOOTH_TX_GAIN_TABLE_MID);
     (
         crate::tx::gain::Value {
-            gain_72: index.at(&BLUETOOTH_TX_GAIN_TABLE_LOW),
+            gain_72: index.read(&BLUETOOTH_TX_GAIN_TABLE_LOW),
             gain_64: gain.word(),
-            gain_32: crate::calibration::math::saturate_signed(residual as i32, 24, -60) as u8,
+            gain_32: crate::calibration::math::saturate_signed(i32::from(residual), 24, -60) as u8,
         },
         gain,
     )
@@ -445,7 +455,7 @@ impl PhyBluetoothTxPowerTransition {
             }
             PhyBluetoothTxPowerStep::ForcePowerPath => {
                 PhyBluetoothTxPowerAction::ForcePbus(ForceTest::new(PbusPoint::new(Selector::RftxB, PbusPath::First),
-                    crate::analog::pbus::BLUETOOTH_POWER_PATH as u16 + 0x1c0,
+                    BLUETOOTH_POWER_PATH_FORCE,
                 ))
             }
             PhyBluetoothTxPowerStep::ForceRxPath => PhyBluetoothTxPowerAction::ForcePbus(
@@ -548,7 +558,8 @@ impl PhyBluetoothTxPowerTransition {
                 if index == 3 {
                     PhyBluetoothTxPowerStep::Calibration
                 } else {
-                    PhyBluetoothTxPowerStep::ProgramDco(index + 1)
+                    // Below 3 here: no wrap.
+                    PhyBluetoothTxPowerStep::ProgramDco(index.wrapping_add(1))
                 },
             )?,
             (
@@ -737,7 +748,7 @@ impl PhyBluetoothTxGainInitTransition {
     /// the TX DC's first row and the TX IQ's configuration word. Its own
     /// results start from the vendor's initial data (zero) and stay its
     /// own: nothing reads them after the step.
-    pub(crate) const fn after_chain(
+    pub(crate) fn after_chain(
         tx: &crate::tx::chain::TxResults,
         _done: crate::tx::chain::TxChainDone,
         depth: crate::analog::pbus::PhyForceTxRxDepth,
@@ -787,18 +798,6 @@ impl PhyBluetoothTxGainInitTransition {
             gain: parameters.gain,
             parameters,
         }
-    }
-
-    const fn packed_seed(rows: [[u16; 4]; 3]) -> [u32; 6] {
-        let mut seed = [0; 6];
-        let mut index = 0;
-        while index != seed.len() {
-            let first = rows[index / 2][(index % 2) * 2];
-            let second = rows[index / 2][(index % 2) * 2 + 1];
-            seed[index] = first as u32 | ((second as u32) << 16);
-            index += 1;
-        }
-        seed
     }
 
     fn tx_power_transition(&self) -> PhyBluetoothTxPowerTransition {
@@ -939,7 +938,7 @@ impl PhyBluetoothTxGainInitTransition {
             ) => match result {
                 Ok(outcome) => {
                     self.dco = outcome.dco;
-                    self.gain.seed = Self::packed_seed(self.dco);
+                    self.gain.seed = crate::channel::packed_seed(&self.dco);
                     let publication =
                         PhyBluetoothTxGainPublication::new(calculate_bluetooth_tx_gain(self.gain));
                     PhyBluetoothTxGainInitStep::Gain(PhyBluetoothTxGainChild::new(

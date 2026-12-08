@@ -20,6 +20,7 @@ oer-portable-memory = { path = "../../../../portable/memory" }
 oer-chips-family-platform-interrupt-table = { path = "../../../family/platform/interrupt-table" }
 pin-project-lite = "0.2.17"
 oer-chips-esp32s31-hal = { path = "../../hal" }
+oer-portable-bounded = { path = "../../../../portable/bounded" }
 
 [dev-dependencies]
 oer-chips-family-platform-interrupt-table = { path = "../../../family/platform/interrupt-table", features = ["test-support"] }

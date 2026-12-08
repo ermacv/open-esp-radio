@@ -50,10 +50,9 @@ impl TableEntry {
     const FIRST: Self = Self(0);
 
     const fn next(self) -> Option<Self> {
-        if self.0 < PHY_FREQUENCY_TABLE_ENTRY_COUNT - 1 {
-            Some(Self(self.0 + 1))
-        } else {
-            None
+        match self.0.checked_add(1) {
+            Some(next) if next < PHY_FREQUENCY_TABLE_ENTRY_COUNT => Some(Self(next)),
+            _ => None,
         }
     }
 
@@ -308,7 +307,9 @@ pub fn phy_frequency_cap_adjusted_word(
         read.cap_low(),
         analog_i2c::rfpll::capacitor_high::CAPACITOR_HIGH.extract(read.cap_high_byte()),
     ]);
-    let adjusted = i32::from(cap) + i32::from(correction.delta());
+    // A sixteen-bit code and a sixteen-bit delta: the sum cannot wrap in
+    // `i32`.
+    let adjusted = i32::from(cap).wrapping_add(i32::from(correction.delta()));
     let code = crate::analog::rfpll::RfpllCapacitorCode::new(u16::try_from(adjusted).ok()?)?;
     // The ROM keeps bits 15 and 13:8 of the read word, the capacitor's high
     // byte without its bit 8, and clears the SDM byte.
@@ -528,28 +529,31 @@ const fn frequency_i2c_descriptor(
     }
 }
 
-const fn phy_frequency_i2c_number_addresses(
-    rfpll_register_0b: u8,
-    sdm_register_0: u8,
-    front_end_register_3: u8,
-) -> PhyFrequencyI2cNumberAddresses {
-    let mut values = [0_u8; 11];
-    let mut index = 0;
-    while index != values.len() {
-        values[index] = frequency_i2c_descriptor(
-            index as u8,
-            rfpll_register_0b,
-            sdm_register_0,
-            front_end_register_3,
-        )
-        .number_address();
-        index += 1;
+/// `phy_freq_i2c_num_addr`'s table: each descriptor's number address
+/// depends on its fixed encoded index alone, not on the bytes read, so the
+/// table is built once, here, and checked when the crate is compiled.
+pub(crate) const NUMBER_ADDRESSES: PhyFrequencyI2cNumberAddresses = {
+    const fn of(index: u8) -> u8 {
+        frequency_i2c_descriptor(index, 0, 0, 0).number_address()
     }
+    let values = [
+        of(0),
+        of(1),
+        of(2),
+        of(3),
+        of(4),
+        of(5),
+        of(6),
+        of(7),
+        of(8),
+        of(9),
+        of(10),
+    ];
     match PhyFrequencyI2cNumberAddresses::new(values) {
         Some(addresses) => addresses,
         None => panic!("recovered PHY-I2C number address exceeds its PAC domain"),
     }
-}
+};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyChannelFrequencyInitRequest {
