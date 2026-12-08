@@ -29,7 +29,8 @@
 //!
 //! **The census is the cross-check.** Every function entry whose address
 //! the image's relocations make (a use that makes it: not the low part
-//! completing a high part) is a member of a class (a target of the facts,
+//! completing a high part, nor a linker script's absolute symbol, a
+//! section's bound) is a member of a class (a target of the facts,
 //! by any of its names), a declared root or bound, a word of a generated
 //! object whose every word the hardware enters (the vector table), or made
 //! by an archive function (the prebuilt part, whose own sites refuse where
@@ -110,6 +111,14 @@ pub fn view(
                 | oer_tools_analysis_elf::rv32::Role::AbsoluteLow
                 | oer_tools_analysis_elf::rv32::Role::Hint
         ) {
+            continue;
+        }
+        // A linker script's absolute symbol (a section's bound, typed by
+        // nothing) names no function, even where its value equals one's
+        // entry: the copy loops' bounds of a placed section.
+        if address_use.symbol.as_ref().is_some_and(|symbol| {
+            symbol.kind == oer_tools_analysis_elf::SymbolKind::Unknown && symbol.section.is_none()
+        }) {
             continue;
         }
         let Some(value) = crate::relocations::taken_address(address_use) else {
