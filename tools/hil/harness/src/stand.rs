@@ -358,6 +358,7 @@ fn build(
         &profile,
         image,
         oer_tools_image_checks::Enforced::Reported,
+        oer_tools_image_build::Level::Size,
     )?;
     spec.application.features.extend(features.iter().cloned());
     spec.application.default_features = default_features;

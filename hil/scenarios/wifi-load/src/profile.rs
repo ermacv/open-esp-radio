@@ -339,7 +339,10 @@ pub(crate) fn elf(image: &str) -> Result<PathBuf, String> {
     let root = oer_tools_repository_checkout::Checkout::discover("wifi-load")
         .map_err(|error| format!("the checkout: {error}"))?
         .root;
-    Ok(oer_tools_image_build::images::output(&root, image).join("runtime.elf"))
+    Ok(
+        oer_tools_image_build::images::output(&root, image, oer_tools_image_build::Level::Size)
+            .join("runtime.elf"),
+    )
 }
 
 #[cfg(test)]
