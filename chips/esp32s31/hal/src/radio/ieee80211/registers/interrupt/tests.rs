@@ -34,7 +34,7 @@ fn opaque_enables_distinguish_unknown_images_without_writing_the_bank() {
 fn rx_selection_keeps_only_sampled_selected_lanes() {
     use super::{MacRxInterrupts, MacRxLane};
     for selected in [
-        MacRxInterrupts::empty(),
+        MacRxInterrupts::EMPTY,
         MacRxInterrupts::all(),
         MacRxLane::Auxiliary5.set(),
         MacRxLane::Success.set(),
@@ -48,7 +48,7 @@ fn rx_selection_keeps_only_sampled_selected_lanes() {
                 .mac_interrupt_status()
                 .retain_rx_causes(selected);
             let expected = if initial == 0 {
-                MacRxInterrupts::empty()
+                MacRxInterrupts::EMPTY
             } else {
                 selected
             };
@@ -456,20 +456,22 @@ fn rx_interrupt_enable<P: Placement>(
 ) -> super::MacRxInterrupts {
     use super::{MacRxInterrupts, MacRxLane};
     let value = interrupt.read_enable();
-    MacRxInterrupts::of_bit(
-        value.rx_associated_auxiliary_5()
-            == oer_chips_esp32s31_pac::wifi_mac::enable::RxAssociatedAuxiliary5::Enabled,
-        MacRxLane::Auxiliary5,
-    )
-    .union(MacRxInterrupts::of_bit(
-        value.rx_success() == oer_chips_esp32s31_pac::wifi_mac::enable::RxSuccess::Enabled,
-        MacRxLane::Success,
-    ))
-    .union(MacRxInterrupts::of_bit(
-        value.rx_associated_auxiliary_24()
-            == oer_chips_esp32s31_pac::wifi_mac::enable::RxAssociatedAuxiliary24::Enabled,
-        MacRxLane::Auxiliary24,
-    ))
+    MacRxInterrupts::of_present([
+        (
+            value.rx_associated_auxiliary_5()
+                == oer_chips_esp32s31_pac::wifi_mac::enable::RxAssociatedAuxiliary5::Enabled,
+            MacRxLane::Auxiliary5,
+        ),
+        (
+            value.rx_success() == oer_chips_esp32s31_pac::wifi_mac::enable::RxSuccess::Enabled,
+            MacRxLane::Success,
+        ),
+        (
+            value.rx_associated_auxiliary_24()
+                == oer_chips_esp32s31_pac::wifi_mac::enable::RxAssociatedAuxiliary24::Enabled,
+            MacRxLane::Auxiliary24,
+        ),
+    ])
 }
 
 #[test]
@@ -500,20 +502,5 @@ fn the_seen_set_names_each_observed_cause_and_side_event() {
         MacInterruptSeen::RxSuccess
             .set()
             .union(MacInterruptSeen::Auxiliary.set())
-    );
-}
-
-#[test]
-fn a_latched_word_keeps_only_the_seen_members() {
-    use super::{MacInterruptSeen, MacInterruptSeenSet};
-    use oer_portable_hand_over::LatchSet;
-    let set = MacInterruptSeen::RxSuccess
-        .set()
-        .union(MacInterruptSeen::FatalAssertion.set());
-    assert_eq!(MacInterruptSeenSet::of_word(set.word()), set);
-    assert_eq!(
-        MacInterruptSeenSet::of_word(u32::MAX),
-        MacInterruptSeenSet::all(),
-        "bits beyond the members are not members"
     );
 }

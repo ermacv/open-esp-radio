@@ -39,7 +39,7 @@ use oer_chips_esp32s31_pac::{
 };
 use oer_portable_mmio::{Fixed, Placement};
 
-use crate::set::Set;
+use oer_portable_bounded::Set;
 
 #[cfg(test)]
 mod tests;
@@ -47,9 +47,9 @@ mod tests;
 /// Where the cache block lies.
 pub type CachePlacement = Fixed<{ instances::cache::BASE }>;
 
-crate::set::members! {
+oer_portable_bounded::members! {
     /// A bus the L1 cache counts.
-    pub enum Bus {
+    #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]    pub enum Bus {
         /// Instruction bus 0: core 0's fetches through L1-ICache0.
         Ibus0,
         /// Instruction bus 1: core 1's fetches through L1-ICache1.
@@ -235,10 +235,12 @@ impl<P: Placement> CacheCounters<P> {
     /// Whose counters run: each bus's enable bit.
     pub fn enabled(&self) -> Buses {
         let control = self.counters.read_l1_cache_acs_cnt_ctrl();
-        Set::of_bit(control.l1_ibus0_cnt_ena(), Bus::Ibus0)
-            .union(Set::of_bit(control.l1_ibus1_cnt_ena(), Bus::Ibus1))
-            .union(Set::of_bit(control.l1_dbus0_cnt_ena(), Bus::Dbus0))
-            .union(Set::of_bit(control.l1_dbus1_cnt_ena(), Bus::Dbus1))
+        Set::of_present([
+            (control.l1_ibus0_cnt_ena(), Bus::Ibus0),
+            (control.l1_ibus1_cnt_ena(), Bus::Ibus1),
+            (control.l1_dbus0_cnt_ena(), Bus::Dbus0),
+            (control.l1_dbus1_cnt_ena(), Bus::Dbus1),
+        ])
     }
 
     /// Every bus's counts, then the overflow bits: an overflow while the

@@ -27,7 +27,7 @@ enum Ack {
 
 /// The sample the bank gives at its next entry, and what it was told.
 static FATAL: Mutex<Option<u32>> = Mutex::new(None);
-static SEEN: Mutex<MacInterruptSeenSet> = Mutex::new(MacInterruptSeenSet::empty());
+static SEEN: Mutex<MacInterruptSeenSet> = Mutex::new(MacInterruptSeenSet::EMPTY);
 static ACKS: Mutex<Vec<Ack>> = Mutex::new(Vec::new());
 
 /// The tests' MAC bank: one sample of RAW (its fatal word) and of STATUS.

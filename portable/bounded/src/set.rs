@@ -166,6 +166,16 @@ impl<M: Member> Set<M> {
             .fold(Self::EMPTY, |set, member| set.union(Self::of(member)))
     }
 
+    /// The set of the members whose reading is present: each pair a
+    /// generated reader's value and the member it names.
+    #[must_use]
+    pub fn of_present(readings: impl IntoIterator<Item = (bool, M)>) -> Self {
+        readings
+            .into_iter()
+            .filter(|(present, _)| *present)
+            .fold(Self::EMPTY, |set, (_, member)| set.union(Self::of(member)))
+    }
+
     /// Whether `member` is in the set.
     #[must_use]
     pub fn contains(self, member: M) -> bool {

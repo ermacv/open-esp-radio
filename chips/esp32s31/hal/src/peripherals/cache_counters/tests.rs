@@ -16,7 +16,7 @@ fn changed(before: &[u32], after: &[u32]) -> usize {
     before.iter().zip(after).filter(|(a, b)| a != b).count()
 }
 
-const NONE: Buses = Buses::empty();
+const NONE: Buses = Buses::EMPTY;
 
 #[test]
 fn a_start_enables_exactly_the_selected_buses() {
