@@ -212,6 +212,15 @@ impl Resolutions {
         &self.installed_entries
     }
 
+    /// These resolutions without their installed entries: an installed
+    /// entry's own walk, which joins none to itself.
+    pub fn without_installed_entries(&self) -> Self {
+        Self {
+            installed_entries: BTreeSet::new(),
+            ..self.clone()
+        }
+    }
+
     /// Refuse the facts: a hole of every site the machine code leaves
     /// unresolved.
     pub fn refuse_facts(&mut self, refused: Refused) {

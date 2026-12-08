@@ -409,16 +409,24 @@ pub(crate) type Observe<'a> =
 
 /// Whether the first `sp` value that is not entry-relative, at `first`
 /// (an offset of the function at `start`), is a load of `sp` from memory
-/// after which the function can only leave: the instructions from it to
-/// the function's end, read in order, are loads and stores whose base is
-/// not `sp` and which neither load into nor store `sp`, CSR accesses that
-/// read and write no `sp`, and then one way out (a return or a trap
-/// return), with no transfer and no other instruction between. The
-/// function's stack is then handed back by the load: what it used before
-/// the load is its depth, and where the exit goes is not claimed.
+/// after which the function can only leave. After the load, in order to the
+/// function's end, only these may come:
+/// - a load or store whose base is not `sp` (no access through the stack
+///   the load handed over);
+/// - a CSR access;
+/// - then one way out: a return ([`crate::sweep::jalr`]'s [`Jalr::Return`])
+///   or a trap return, with no transfer and no other instruction between.
+///
+/// The load itself may read through `sp`: it reads the function's own
+/// frame, which its depth already counts. What a later instruction does with
+/// `sp`'s value (a CSR takes it, a store writes it to memory through another
+/// base, a load or a CSR read replaces it) touches no stack of this
+/// function's. The function's stack is handed back by the load: what it used
+/// before the load is its depth, and where the exit goes is not claimed.
 fn hands_back(code: &[u8], start: u32, first: u64) -> bool {
+    use crate::sweep::{Jalr, jalr};
     use oer_tools_analysis_riscv_decode::{
-        Access, AccessKind, Extensions, Instruction, Memory, Operand, Reg, Register, decode,
+        Access, AccessKind, Base, Extensions, Instruction, Memory, Reg, Register, decode,
     };
     let sp = Reg::SP;
     let Some(mut offset) = first
@@ -434,43 +442,26 @@ fn hands_back(code: &[u8], start: u32, first: u64) -> bool {
         };
         let instruction = decoded.instruction();
         let memory = instruction.memory();
-        let reads_no_sp = match memory {
-            Memory::Access(Access { base, kind, .. }) => {
-                base != sp
-                    && match kind {
-                        AccessKind::Store { from, .. } => from != Register::Integer(sp),
-                        _ => true,
-                    }
+        if !loaded {
+            // The first value off the entry's frame is the load itself.
+            match memory {
+                Memory::Access(Access {
+                    kind: AccessKind::Load { into, .. },
+                    ..
+                }) if into == Register::Integer(sp) => loaded = true,
+                _ => return false,
             }
-            _ => false,
-        };
-        match instruction {
-            _ if !loaded => {
-                // The first value off the entry's frame is the load itself.
-                match memory {
-                    Memory::Access(Access {
-                        base,
-                        kind: AccessKind::Load { into, .. },
-                        ..
-                    }) if into == Register::Integer(sp) && base != sp => loaded = true,
-                    _ => return false,
+        } else {
+            match instruction {
+                Instruction::TrapReturn(_) => return true,
+                Instruction::I(Base::Jalr { offset, base, dest }) => {
+                    return jalr(base, dest, offset.as_i32()) == Jalr::Return;
                 }
+                Instruction::Zicsr(_) => {}
+                Instruction::I(_) if matches!(memory, Memory::Access(access) if access.base != sp) =>
+                    {}
+                _ => return false,
             }
-            Instruction::TrapReturn(_) => return true,
-            Instruction::I(oer_tools_analysis_riscv_decode::Base::Jalr {
-                offset: displacement,
-                base,
-                dest,
-            }) if displacement.as_i32() == 0
-                && dest == Reg::ZERO
-                && matches!(base, Reg::RA | Reg::T0) =>
-            {
-                return true;
-            }
-            Instruction::Zicsr(csr) if csr.dest != sp && csr.source != Operand::Register(sp) => {}
-            Instruction::I(_)
-                if reads_no_sp && !instruction.writes().contains(Register::Integer(sp)) => {}
-            _ => return false,
         }
         offset += decoded.length().bytes();
     }

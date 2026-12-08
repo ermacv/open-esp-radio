@@ -872,6 +872,26 @@ fn a_load_of_sp_followed_only_by_an_exit_hands_the_stack_back() {
         frame(vec![SP_DOWN_16, LW_SP_T0, CSRRW_T0, MRET]),
         (true, Some(16))
     );
+    // The load may read through `sp` itself: its own frame.
+    const LW_SP_SP: u32 = 0x0001_2103; // lw sp, 0(sp)
+    assert_eq!(frame(vec![SP_DOWN_16, LW_SP_SP, MRET]), (true, Some(16)));
+    // After the load, `sp`'s value given to a CSR or stored through another
+    // base touches no stack of the function's.
+    const CSRW_MSCRATCH_SP: u32 = 0x3401_1073; // csrw mscratch, sp
+    const SW_SP_T0: u32 = 0x0022_a023; // sw sp, 0(t0)
+    for after in [CSRW_MSCRATCH_SP, SW_SP_T0] {
+        assert_eq!(
+            frame(vec![SP_DOWN_16, LW_SP_T0, after, MRET]),
+            (true, Some(16)),
+            "{after:#010x}"
+        );
+    }
+    // A jump through `ra` at a displacement is no return.
+    const JALR_ZERO_4_RA: u32 = 0x0040_8067; // jalr zero, 4(ra)
+    assert_eq!(
+        frame(vec![SP_DOWN_16, LW_SP_T0, JALR_ZERO_4_RA]),
+        (false, None)
+    );
     // After the load: arithmetic over `sp`, an access through it, a call.
     for after in [SP_UP_16, SW_T1_SP, JALR_RA_T1] {
         assert_eq!(
@@ -965,6 +985,23 @@ fn an_installed_entry_that_writes_mcause_is_refused_by_name() {
         .to_string();
     assert!(
         error.contains("entry") && error.contains("0x342"),
+        "{error}"
+    );
+}
+
+#[test]
+fn an_installed_entry_whose_callee_writes_mcause_is_refused_by_name() {
+    let entry = TEXT + 3 * 4;
+    let callee = entry + 2 * 4;
+    // csrw mcause, t1 in the function the entry calls.
+    let error = installed_bound(
+        vec![call(entry, callee), MRET_WORD],
+        Some(vec![0x3423_1073, RET]),
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(
+        error.contains("callee") && error.contains("0x342"),
         "{error}"
     );
 }

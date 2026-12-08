@@ -1131,14 +1131,20 @@ impl Analysis {
             // joins: no level drop of the bounds it joins, where it writes
             // neither the state that return restores the level from nor the
             // threshold.
-            if let Some(&(site, csr)) = self.functions[&entry].trap_state_writes.first() {
-                return Err(Error::new(
-                    ErrorCode::Integrity,
-                    format!(
-                        "the installed trap entry {} writes CSR {csr:#05x} at {site:#010x}",
-                        self.functions[&entry].function.label()
-                    ),
-                ));
+            // The entry and every function its walk visits.
+            let own = self.bound_cut(entry, &resolutions.without_installed_entries(), None)?;
+            for function in &own.reached {
+                if let Some(&(site, csr)) = self.functions[function].trap_state_writes.first() {
+                    return Err(Error::new(
+                        ErrorCode::Integrity,
+                        format!(
+                            "the installed trap entry {} reaches {}, which writes CSR {csr:#05x} \
+                             at {site:#010x}",
+                            self.functions[&entry].function.label(),
+                            self.functions[function].function.label()
+                        ),
+                    ));
+                }
             }
             let (depth, _) = walk.visit(entry)?;
             bytes = bytes.checked_add(depth).ok_or_else(|| {
