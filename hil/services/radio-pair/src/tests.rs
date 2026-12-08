@@ -153,6 +153,12 @@ fn the_largest_answer_of_each_endpoint_fits_one_frame() {
     };
     let windowed = Windowed::Counted {
         counts,
+        signal: Signal::Seen {
+            frames: u32::MAX,
+            least: i8::MIN,
+            greatest: i8::MIN,
+            sum: i64::MIN,
+        },
         spares: u8::MAX,
         chains: core::iter::repeat_n(chain, CASES).collect(),
         foreign: core::iter::repeat_n(foreign, FOREIGN).collect(),
@@ -448,4 +454,49 @@ fn both_images_share_the_radio_s_endpoints_and_keep_their_own_apart() {
     // with the page).
     assert_eq!(sender.len(), 13 + 8);
     assert_eq!(receiver.len(), 13 + 19);
+}
+
+fn signal_of(values: &[i8]) -> Signal {
+    let mut signal = Signal::NoFrame;
+    for &value in values {
+        signal.count(value);
+    }
+    signal
+}
+
+#[test]
+fn a_window_without_a_unit_has_no_signal() {
+    assert_eq!(signal_of(&[]), Signal::NoFrame);
+}
+
+#[test]
+fn the_signal_is_the_count_the_least_the_greatest_and_the_sum() {
+    assert_eq!(
+        signal_of(&[-40, -60, -50]),
+        Signal::Seen {
+            frames: 3,
+            least: -60,
+            greatest: -40,
+            sum: -150,
+        }
+    );
+    // The byte's sign orders the values.
+    assert_eq!(
+        signal_of(&[i8::MAX, i8::MIN, 0, -1]),
+        Signal::Seen {
+            frames: 4,
+            least: i8::MIN,
+            greatest: i8::MAX,
+            sum: -2,
+        }
+    );
+    assert_eq!(
+        signal_of(&[-30]),
+        Signal::Seen {
+            frames: 1,
+            least: -30,
+            greatest: -30,
+            sum: -30,
+        }
+    );
 }

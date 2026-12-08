@@ -65,11 +65,12 @@ fn mac(cx: &mut Cx<'_>) -> Result<(service::MacCounters, service::DecodeCounters
     }
 }
 
-/// A window of `millis`, its counts and the foreign units it named.
+/// A window of `millis`: its counts, the signal of the sender's single
+/// units and the foreign units it named.
 fn window(
     cx: &mut Cx<'_>,
     millis: u32,
-) -> Result<(service::Counts, Vec<service::ForeignUnit>), Failure> {
+) -> Result<(service::Counts, service::Signal, Vec<service::ForeignUnit>), Failure> {
     match cx.device(RECEIVER)?.call(
         Window {
             millis,
@@ -78,9 +79,33 @@ fn window(
         within(millis),
     )? {
         Windowed::Counted {
-            counts, foreign, ..
-        } => Ok((counts, foreign.to_vec())),
+            counts,
+            signal,
+            foreign,
+            ..
+        } => Ok((counts, signal, foreign.to_vec())),
         other => Err(Failure::Fail(format!("receiver: window: {other:?}"))),
+    }
+}
+
+/// A window's signal as kept: the receiver's count, least, greatest and
+/// sum, and the mean the host takes of them, in tenths of a dBm rounded
+/// toward zero.
+fn signal_record(signal: &service::Signal) -> serde_json::Value {
+    match *signal {
+        service::Signal::NoFrame => serde_json::json!({ "frames": 0 }),
+        service::Signal::Seen {
+            frames,
+            least,
+            greatest,
+            sum,
+        } => serde_json::json!({
+            "frames": frames,
+            "least": least,
+            "greatest": greatest,
+            "sum": sum,
+            "mean_tenths_dbm": sum.saturating_mul(10).checked_div(i64::from(frames)),
+        }),
     }
 }
 
@@ -160,7 +185,7 @@ pub(crate) fn top_rate_figures(cx: &mut Cx<'_>) -> Result<(), Failure> {
     let rate = cycles_per_micro(cx)?;
     let before = mac(cx)?;
     let posted = cx.device(SENDER)?.post(TOP_RATE)?;
-    let (counts, foreign) = window(cx, WINDOW_MS)?;
+    let (counts, signal, foreign) = window(cx, WINDOW_MS)?;
     let frames: Bursted = cx.device(SENDER)?.wait(posted, burst_bound(FRAMES))?;
     let after = mac(cx)?;
     let keeper = stopped(cx)?;
@@ -186,6 +211,7 @@ pub(crate) fn top_rate_figures(cx: &mut Cx<'_>) -> Result<(), Failure> {
         &serde_json::json!({
             "frames": frames,
             "window": counts,
+            "signal": signal_record(&signal),
             "foreign": foreign,
             "mac_before": before,
             "mac_after": after,
@@ -217,7 +243,7 @@ pub(crate) fn top_rate_stalled(cx: &mut Cx<'_>) -> Result<(), Failure> {
     target(cx, station)?;
     let before = mac(cx)?;
     let posted = cx.device(SENDER)?.post(TOP_RATE)?;
-    let (first, _) = window(cx, BEFORE_STALL_MS)?;
+    let (first, first_signal, _) = window(cx, BEFORE_STALL_MS)?;
     let stood = match cx
         .device(RECEIVER)?
         .call(Stall { millis: STALL_MS }, within(STALL_MS))?
@@ -227,7 +253,7 @@ pub(crate) fn top_rate_stalled(cx: &mut Cx<'_>) -> Result<(), Failure> {
             return Err(Failure::Fail(format!("receiver: stall: {other:?}")));
         }
     };
-    let (second, foreign) = window(cx, WINDOW_MS)?;
+    let (second, second_signal, foreign) = window(cx, WINDOW_MS)?;
     let frames: Bursted = cx.device(SENDER)?.wait(posted, burst_bound(FRAMES))?;
     let after = mac(cx)?;
     let keeper = stopped(cx)?;
@@ -256,8 +282,10 @@ pub(crate) fn top_rate_stalled(cx: &mut Cx<'_>) -> Result<(), Failure> {
         &serde_json::json!({
             "frames": frames,
             "before_stall": first,
+            "signal_before_stall": signal_record(&first_signal),
             "standing": stood,
             "after_stall": second,
+            "signal_after_stall": signal_record(&second_signal),
             "foreign": foreign,
             "mac_before": before,
             "mac_after": after,
@@ -337,7 +365,7 @@ pub(crate) fn handler_entries(cx: &mut Cx<'_>) -> Result<(), Failure> {
     let sender = fresh_sender(cx, None)?;
     let station = fresh_receiver(cx, sender)?;
     target(cx, station)?;
-    let (silent, silent_foreign) = window(cx, SILENT_MS)?;
+    let (silent, _, silent_foreign) = window(cx, SILENT_MS)?;
     let mut failed = Vec::new();
     if silent.sender != 0 || silent.patterns != 0 || silent.group != 0 {
         failed.push(format!(
@@ -364,12 +392,19 @@ pub(crate) fn handler_entries(cx: &mut Cx<'_>) -> Result<(), Failure> {
             gap_micros: 0,
             rate: Rate::Ofdm54M,
         })?;
-        let (counts, foreign) = window(cx, millis)?;
+        let (counts, signal, foreign) = window(cx, millis)?;
         let sent: Bursted = cx.device(SENDER)?.wait(posted, burst_bound(frames))?;
         failed.extend(given(&counts, acknowledged(&sent)?));
-        bursts.push((frames, sent, counts, foreign, entries_a_frame(&counts)));
+        bursts.push((
+            frames,
+            sent,
+            counts,
+            signal,
+            foreign,
+            entries_a_frame(&counts),
+        ));
     }
-    let a_frame: Vec<Option<u64>> = bursts.iter().map(|burst| burst.4).collect();
+    let a_frame: Vec<Option<u64>> = bursts.iter().map(|burst| burst.5).collect();
     match a_frame.as_slice() {
         [Some(first), Some(second)] => {
             let larger = (*first).max(*second);
@@ -397,10 +432,11 @@ pub(crate) fn handler_entries(cx: &mut Cx<'_>) -> Result<(), Failure> {
         &serde_json::json!({
             "silent": silent,
             "silent_foreign": silent_foreign,
-            "bursts": bursts.iter().map(|(frames, sent, counts, foreign, a_frame)| serde_json::json!({
+            "bursts": bursts.iter().map(|(frames, sent, counts, signal, foreign, a_frame)| serde_json::json!({
                 "frames": frames,
                 "sent": sent,
                 "window": counts,
+                "signal": signal_record(signal),
                 "foreign": foreign,
                 "entries_a_frame_thousandths": a_frame,
             })).collect::<Vec<_>>(),
@@ -433,9 +469,9 @@ pub(crate) fn group_silence(cx: &mut Cx<'_>) -> Result<(), Failure> {
         gap_micros: 0,
         rate: Rate::Ofdm6M,
     })?;
-    let (load, load_foreign) = window(cx, PROBES_WINDOW_MS)?;
+    let (load, _, load_foreign) = window(cx, PROBES_WINDOW_MS)?;
     let sent: Bursted = cx.device(SENDER)?.wait(posted, burst_bound(PROBES))?;
-    let (silence, silence_foreign) = window(cx, SILENCE_MS)?;
+    let (silence, _, silence_foreign) = window(cx, SILENCE_MS)?;
     let after = counters_and_ring(cx)?;
     let keeper = stopped(cx)?;
     let ended = match sent {
@@ -501,6 +537,35 @@ pub(crate) fn group_silence(cx: &mut Cx<'_>) -> Result<(), Failure> {
 
 #[cfg(test)]
 mod tests {
+
+    /// The mean is the sum in tenths of a dBm over the frames, rounded
+    /// toward zero; a window without a unit keeps its count alone.
+    #[test]
+    fn the_signal_s_mean_is_kept_in_tenths_rounded_toward_zero() {
+        let seen = |frames, sum| super::service::Signal::Seen {
+            frames,
+            least: -70,
+            greatest: -40,
+            sum,
+        };
+        // -167 over 3 frames is -55.67 dBm: -556 tenths, not -557 and not
+        // -55 or -56 whole.
+        let kept = super::signal_record(&seen(3, -167));
+        assert_eq!(kept["mean_tenths_dbm"], serde_json::json!(-556));
+        assert_eq!(kept["frames"], serde_json::json!(3));
+        assert_eq!(kept["sum"], serde_json::json!(-167));
+        assert_eq!(kept["least"], serde_json::json!(-70));
+        assert_eq!(kept["greatest"], serde_json::json!(-40));
+        // An exact mean.
+        assert_eq!(
+            super::signal_record(&seen(2, -100))["mean_tenths_dbm"],
+            serde_json::json!(-500)
+        );
+        assert_eq!(
+            super::signal_record(&super::service::Signal::NoFrame),
+            serde_json::json!({ "frames": 0 })
+        );
+    }
     use super::stalled;
 
     #[test]
