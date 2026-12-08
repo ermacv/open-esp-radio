@@ -85,6 +85,33 @@ fn an_entry_that_uses_the_stack_first_or_installs_another_stack_is_refused() {
         let error = scan(vec![code("entry", words)], "entry", RODATA).unwrap_err();
         assert!(error.contains(expected), "{error}");
     }
+    // An instruction that reads `sp` and writes another register; a CSR
+    // access that writes `sp` and reads nothing; one that reads `sp`.
+    const MV_A0_SP: u32 = 0x0001_0513; // addi a0, sp, 0
+    const CSRR_SP_MHARTID: u32 = 0xf140_2173; // csrr sp, mhartid
+    const CSRW_MSCRATCH_SP: u32 = 0x3401_1073; // csrw mscratch, sp
+    for (first, expected) in [
+        (MV_A0_SP, "sp is read at"),
+        (
+            CSRR_SP_MHARTID,
+            "sp is written at 0x00001000 by a CSR access",
+        ),
+        (
+            CSRW_MSCRATCH_SP,
+            "sp is read at 0x00001000 by a CSR access before it is installed",
+        ),
+    ] {
+        let error = scan(
+            vec![code(
+                "entry",
+                vec![first, AUIPC_SP_TO_RODATA, ADDI_SP_0, RET],
+            )],
+            "entry",
+            RODATA,
+        )
+        .unwrap_err();
+        assert!(error.contains(expected), "{first:#010x}: {error}");
+    }
     // A callee that reads the stack pointer before installing it.
     let error = scan(
         vec![

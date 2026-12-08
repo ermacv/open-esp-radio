@@ -357,11 +357,16 @@ pub(super) fn installs_stack_pointer(
             _ => None,
         };
         let sp = Register::Integer(Reg::SP);
-        // A CSR access (`csrr t0, mhartid`) touches no memory: it may not
-        // write `sp`, and the reads' check below covers its reads.
+        // A CSR access (`csrr t0, mhartid`) touches no memory: it may
+        // neither write `sp` nor read it before the installation.
         if instruction.csr().is_some() {
             if instruction.writes().contains(sp) {
                 return Err(format!("sp is written at {pc:#010x} by a CSR access"));
+            }
+            if instruction.reads().contains(sp) {
+                return Err(format!(
+                    "sp is read at {pc:#010x} by a CSR access before it is installed"
+                ));
             }
             pending.push((next, None));
             continue;
