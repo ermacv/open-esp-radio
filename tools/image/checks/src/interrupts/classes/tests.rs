@@ -173,7 +173,13 @@ fn hardware_code_neither_polls_tasks_nor_calls_wakers_and_its_data_is_reported()
     let mut resolutions = Resolutions::new();
     resolutions.add_task_poll(dequeue);
     let reached = BTreeSet::from([dequeue]);
-    let found = hardware_code("hart 0 P3 (hardware)", &analysis, &reached, &resolutions);
+    let found = hardware_code(
+        "hart 0 P3 (hardware)",
+        &analysis,
+        &reached,
+        &resolutions,
+        &BTreeSet::new(),
+    );
     assert_eq!(
         found
             .iter()
@@ -182,12 +188,34 @@ fn hardware_code_neither_polls_tasks_nor_calls_wakers_and_its_data_is_reported()
         [Breach::TaskPoll]
     );
     // Code the context does not reach is not its breach.
-    let other = hardware_code("other", &analysis, &BTreeSet::from([root]), &resolutions);
+    let other = hardware_code(
+        "other",
+        &analysis,
+        &BTreeSet::from([root]),
+        &resolutions,
+        &BTreeSet::new(),
+    );
     assert!(other.is_empty());
+    // A site that may reach a function of the waker vtable, by any fact,
+    // calls a waker; one whose targets are none of them does not.
     let mut wakers = Resolutions::new();
-    wakers.add(dequeue, Fact::WakerVtables, [shared]);
-    let found = hardware_code("waker", &analysis, &reached, &wakers);
+    wakers.add(dequeue, oer_tools_image_stack::Fact::Classes, [shared]);
+    let found = hardware_code(
+        "waker",
+        &analysis,
+        &reached,
+        &wakers,
+        &BTreeSet::from([shared]),
+    );
     assert_eq!(found[0].breach, Breach::WakerCall);
+    let found = hardware_code(
+        "waker",
+        &analysis,
+        &reached,
+        &wakers,
+        &BTreeSet::from([root]),
+    );
+    assert!(found.is_empty());
 
     // Cached data is reported, never failed.
     stacks.strict_data = vec![CachedData {
@@ -207,7 +235,13 @@ fn hardware_code_neither_polls_tasks_nor_calls_wakers_and_its_data_is_reported()
         "{report}"
     );
 
-    stacks.hardware = hardware_code("hart 0 P3 (hardware)", &analysis, &reached, &resolutions);
+    stacks.hardware = hardware_code(
+        "hart 0 P3 (hardware)",
+        &analysis,
+        &reached,
+        &resolutions,
+        &BTreeSet::new(),
+    );
     let error = stacks.check(Required::Product).unwrap_err().to_string();
     assert!(
         error.contains("hardware code of hart 0 P3 (hardware) polls tasks"),

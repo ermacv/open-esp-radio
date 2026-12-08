@@ -282,14 +282,13 @@ fn refusal(read: &archive::Read) -> Option<&'static str> {
     None
 }
 
-/// Rule 3: every transfer into `read` links `t0`, `read` does not write
-/// `t0`, and its jump through `t0` is its only way out.
+/// Rule 3 ([`crate::sweep::alternate_return`]) of an archive's function.
 fn rule_3(read: &archive::Read) -> bool {
-    let t0 = Reg::T0.number();
-    !read.entries.is_empty()
-        && read.entries.iter().all(|entry| entry.link == t0)
-        && !read.writes_t0
-        && read.exits.len() == 1
+    crate::sweep::alternate_return(
+        read.entries.iter().map(|entry| entry.link),
+        read.writes_t0,
+        read.exits.len(),
+    )
 }
 
 fn label(names: Option<&Vec<String>>, address: u32) -> String {

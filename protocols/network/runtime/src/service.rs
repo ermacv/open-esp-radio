@@ -1526,21 +1526,11 @@ impl<'a, 'm, B, const SIZE: usize, const DEPTH: usize, const LANE: usize, const 
     }
 
     /// The socket's close ended.
-    ///
-    /// Out of line, as [`Self::unsent`]: inlined into a turn, its wake and
-    /// another ending's were merged into one call whose debug scope no
-    /// longer names the waker method the image's stack proof needs.
-    #[cold]
-    #[inline(never)]
     fn closed(&mut self) {
         self.answer(Answer::Closed);
     }
 
     /// A datagram of `tag` the core never took ended with `sent`.
-    ///
-    /// Out of line, as [`Self::closed`].
-    #[cold]
-    #[inline(never)]
     fn unsent(&self, tag: u8, sent: Sent) {
         self.ended(tag, sent);
     }

@@ -579,7 +579,7 @@ fn the_first_pass_links_the_hot_levels_the_image_takes() {
 }
 
 #[test]
-fn folding_and_llvm_overrides_in_response_files_fail_before_lld_runs() {
+fn folding_and_merging_in_response_files_fail_before_lld_runs() {
     use crate::codegen::CodegenPrecondition;
     let fs = Memory::new();
     let response = Path::new("/link/nested.rsp");
@@ -588,9 +588,7 @@ fn folding_and_llvm_overrides_in_response_files_fail_before_lld_runs() {
     for flag in [
         "--icf=all",
         "--icf none",
-        "-mllvm=-enable-machine-outliner=always",
-        "--mllvm -pick-merged-source-locations",
-        "--plugin-opt=-enable-machine-outliner=always",
+        "--lto-newpm-passes=module(mergefunc)",
     ] {
         fs.put(response, flag.as_bytes()).unwrap();
         let mut arguments = expand_response_files(&fs, vec!["@/link/outer.rsp".into()]).unwrap();

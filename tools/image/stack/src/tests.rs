@@ -1,12 +1,6 @@
 use super::*;
 use oer_tools_analysis_riscv_model::UnknownCallBehavior;
 
-#[path = "waker_scope_tests.rs"]
-mod waker_scopes;
-
-#[path = "waker_location_tests.rs"]
-mod waker_locations;
-
 #[path = "recursion_tests.rs"]
 mod recursion;
 
@@ -40,9 +34,8 @@ pub(crate) fn debug(elf: &[u8]) -> (Dwarf, TypeFacts) {
 /// (no companions) asks for, read as the image pipeline reads them.
 pub(crate) fn typed_debug(elf: &[u8]) -> (Dwarf, TypeFacts) {
     let (dwarf, mut types) = debug(elf);
-    let analysis = analyze(elf, &[], &[]).unwrap();
     with_facts(elf, |image| {
-        let queries = crate::location_queries(image, &analysis, &mut Work::new(u64::MAX))?;
+        let queries = crate::location_queries(image, &mut Work::new(u64::MAX))?;
         crate::read_locations(&mut types, &queries, &mut Work::new(u64::MAX))
     })
     .unwrap();
@@ -729,13 +722,13 @@ fn an_empty_candidate_set_is_a_hole() {
     let analysis = analyze(&elf, &[], &[]).unwrap();
     let site = TEXT + 12;
     let mut found = Resolutions::new();
-    found.add(site, Fact::WakerVtables, []);
+    found.add(site, Fact::FieldType, []);
     let hole = analysis.bound_with(TEXT, &found).unwrap();
     assert_eq!(hole.bytes, None);
     assert_eq!(hole.partial, 16);
     assert_eq!(hole.unresolved, [(site, Reason::NoCandidate)]);
-    // Facts unite: a field type's candidate joins a found-empty waker set.
-    found.add(site, Fact::FieldType, [TEXT]);
+    // Facts unite: a class's member joins a found-empty field set.
+    found.add(site, Fact::Classes, [TEXT]);
     assert_eq!(found.get(site).unwrap().targets, BTreeSet::from([TEXT]));
 }
 
@@ -768,7 +761,7 @@ fn a_refusal_is_a_hole_of_every_bound_its_scope_reaches() {
         detail: String::new(),
     };
     let mut resolutions = Resolutions::new();
-    resolutions.add(site, Fact::WakerVtables, [small]);
+    resolutions.add(site, Fact::Classes, [small]);
     assert_eq!(
         analysis.bound_with(TEXT, &resolutions).unwrap().bytes,
         Some(32)
@@ -1857,6 +1850,91 @@ fn a_call_through_t0_is_unresolved_unless_its_callee_keeps_sp() {
     assert_eq!(bound.bytes, Some(48));
 }
 
+/// Rule 3 in the image's own code: a jump through `t0` is a return only
+/// where every entry links `t0`, the function does not write `t0` and the
+/// jump is its only way out; otherwise it is an indirect jump, a hole.
+#[test]
+fn a_jump_through_t0_is_a_return_only_by_rule_3() {
+    const MV_A5_A3: u32 = 0x0006_8793;
+    const LI_T0_1: u32 = 0x0010_0293; // addi t0, zero, 1
+    let callee = TEXT + 28;
+    let outlined = |words: Vec<u32>| Symbol {
+        name: "outlined",
+        words,
+        frame: None,
+    };
+    // Every condition holds: the jump returns, the bound stands.
+    let analysis = analyze(
+        &calls_through_t0(outlined(vec![MV_A5_A3, RETURN_T0])),
+        &[],
+        &[],
+    )
+    .unwrap();
+    assert!(analysis.functions[&callee].holes.is_empty());
+    assert_eq!(analysis.bound(TEXT).unwrap().bytes, Some(48));
+    // It writes `t0`.
+    let analysis = analyze(
+        &calls_through_t0(outlined(vec![LI_T0_1, RETURN_T0])),
+        &[],
+        &[],
+    )
+    .unwrap();
+    let bound = analysis.bound(TEXT).unwrap();
+    assert_eq!(bound.bytes, None);
+    assert!(
+        bound
+            .unresolved
+            .contains(&(callee + 4, Reason::IndirectJump)),
+        "{bound:?}"
+    );
+    // It has another way out.
+    let analysis = analyze(&calls_through_t0(outlined(vec![RETURN_T0, RET])), &[], &[]).unwrap();
+    let bound = analysis.bound(TEXT).unwrap();
+    assert!(
+        bound.unresolved.contains(&(callee, Reason::IndirectJump)),
+        "{bound:?}"
+    );
+    // Another entry links `ra`, or links nothing (a tail jump).
+    for second in [
+        call(TEXT + 12, callee),
+        call(TEXT + 12, callee) & !(31 << 7),
+    ] {
+        let elf = executable(&[
+            Symbol {
+                name: "root",
+                words: vec![
+                    SP_DOWN_16,
+                    SAVE_RA,
+                    call_t0(TEXT + 8, callee),
+                    second,
+                    LOAD_RA,
+                    SP_UP_16,
+                    RET,
+                ],
+                frame: Some(16),
+            },
+            outlined(vec![MV_A5_A3, RETURN_T0]),
+        ]);
+        let analysis = analyze(&elf, &[], &[]).unwrap();
+        assert_eq!(
+            analysis.functions[&callee].holes,
+            [(callee + 4, Reason::IndirectJump)],
+            "{second:#010x}"
+        );
+    }
+}
+
+#[test]
+fn rule_3_needs_an_entry_and_one_way_out() {
+    let t0 = oer_tools_analysis_riscv_decode::Reg::T0.number();
+    let ra = oer_tools_analysis_riscv_decode::Reg::RA.number();
+    assert!(crate::sweep::alternate_return([t0, t0], false, 1));
+    assert!(!crate::sweep::alternate_return([], false, 1));
+    assert!(!crate::sweep::alternate_return([t0, ra], false, 1));
+    assert!(!crate::sweep::alternate_return([t0], true, 1));
+    assert!(!crate::sweep::alternate_return([t0], false, 2));
+}
+
 /// A companion at `ROM` whose `saving` starts with `jal t0, save`, as
 /// `__riscv_save_N` callers of the ROM do, then calls `leaf` and returns.
 fn rom_saving() -> Vec<u8> {
@@ -2570,11 +2648,11 @@ fn a_function_of_a_unit_without_types_stays_a_candidate() {
 }
 
 #[test]
-fn a_waker_call_reaches_its_slot_of_the_one_waker_vtable() {
+fn the_census_finds_the_one_waker_vtable_and_charges_its_reads() {
     let elf = fixture("waker");
     let analysis = analyze(&elf, &[], &[]).unwrap();
     let (dwarf, types) = debug(&elf);
-    let vtable = census(&elf, &dwarf, &types, &analysis)
+    census(&elf, &dwarf, &types, &analysis)
         .unwrap()
         .expect("the program builds one waker vtable");
     // Every address use it reads is charged to the work budget.
@@ -2583,37 +2661,6 @@ fn a_waker_call_reaches_its_slot_of_the_one_waker_vtable() {
     })
     .unwrap_err();
     assert_eq!(error.code, ErrorCode::ResourceLimited, "{error:?}");
-    let start = functions(&elf)
-        .unwrap()
-        .into_iter()
-        .find(|function| function.names.iter().any(|name| name == "_start"))
-        .unwrap()
-        .address;
-    assert_eq!(analysis.bound(start).unwrap().bytes, None);
-    let resolutions = waker_resolutions(
-        &analysis,
-        &dwarf,
-        &types,
-        Some(&vtable),
-        &mut Work::new(u64::MAX),
-    )
-    .unwrap();
-    // `_start`'s `wake_by_ref` reaches `by_ref` (slot 2), not `wake`.
-    let site = analysis.functions[&start]
-        .transfers
-        .iter()
-        .find(|transfer| transfer.target.is_none())
-        .unwrap()
-        .site;
-    assert_eq!(
-        resolutions.get(site).unwrap().targets,
-        BTreeSet::from([vtable[2]])
-    );
-    let bound = analysis.bound_with(start, &resolutions).unwrap();
-    assert!(bound.unresolved.is_empty(), "{bound:?}");
-    assert!(bound.bytes.is_some());
-    // The census enumerated every vtable: the bound rests on no assumption.
-    assert!(bound.assumptions.is_empty(), "{bound:?}");
 }
 
 /// [`waker_vtable`] of `elf` without a work budget.
@@ -3037,9 +3084,9 @@ fn a_bound_assumes_what_the_resolutions_it_takes_assume() {
             .unwrap()
             .assumptions
     };
-    // The waker vtable census enumerates every vtable; a field's type rests
-    // on the executor invariant.
-    assert_eq!(assumed(Fact::WakerVtables), BTreeSet::new());
+    // The classes hold their premises by their refusals; a field's type
+    // rests on the executor invariant.
+    assert_eq!(assumed(Fact::Classes), BTreeSet::new());
     assert_eq!(
         assumed(Fact::FieldType),
         BTreeSet::from([Assumption::ExecutorInvariant])

@@ -135,7 +135,7 @@ fn unrelated_facts_are_not_cuts() {
     let mut resolutions = Resolutions::new();
     resolutions.add(TEXT + 12, Fact::FieldType, [TEXT + 20]);
     resolutions.add(TEXT + 24, Fact::FieldType, [TEXT + 36]);
-    resolutions.add(TEXT + 32, Fact::WakerVtables, [TEXT + 36]);
+    resolutions.add(TEXT + 32, Fact::Classes, [TEXT + 36]);
     assert!(task_poll_sites(&resolutions).is_empty());
     assert_eq!(
         analysis

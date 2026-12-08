@@ -129,7 +129,8 @@ level number or a handler's name, decides the rules:
   (`interrupt_table!` refuses them at compile time).
 - **Hardware** levels, and the handler of each `Exempt` entry, run strict
   code throughout: from SRAM/ROM, with no task poll (the executor's direct
-  calls of its marked task poll boundaries) and no call through a waker's vtable (`WakerVtables` sites).
+  calls of its marked task poll boundaries) and no call that may reach a
+  function of the executor's waker vtable (by any fact's targets).
   `Required::Product` fails a breach, `Required::Diagnostic` warns per
   context. The cached data their strict code references is reported per
   context, writable (`.data`/`.bss`) and read-only objects by name, and not
@@ -333,8 +334,8 @@ Each ELF contains:
   exception, per-hart entries and the task roots; the bootstrap root), every indirect site
   its bound took (`Bound::sites`): the site, its function and offset, the
   number of targets, the facts that give them (`JumpTable` and
-  `ValueAnalysis` from the machine code; `StageTwoEntry`,
-  `WakerVtables`, `FieldType` from outside it) and what they assume. Each root counts its sites by fact; the totals
+  `ValueAnalysis` from the machine code; `StageTwoEntry`, `FieldType`,
+  `Classes` from outside it) and what they assume. Each root counts its sites by fact; the totals
   count the distinct sites by fact and by assumption, `none` for proven
   sites. The reports read the bounds the gates computed and change no
   verdict.

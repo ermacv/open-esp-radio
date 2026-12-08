@@ -69,7 +69,9 @@ fn closed_graph_keeps_the_shared_contract_for_every_edge_and_gap() {
             for external in [false, true] {
                 let record = edge(0x1000, target, relation, external);
                 assert_eq!(
-                    observation(std::slice::from_ref(&record)).closed_graph(),
+                    observation(std::slice::from_ref(&record))
+                        .open_graph
+                        .closed(),
                     oer_tools_analysis_riscv_analysis::closes_local_graph(&record),
                     "{record:?}",
                 );
@@ -88,35 +90,53 @@ fn closed_graph_keeps_the_shared_contract_for_every_edge_and_gap() {
             reason,
         };
         assert_eq!(
-            observation(std::slice::from_ref(&record)).closed_graph(),
+            observation(std::slice::from_ref(&record))
+                .open_graph
+                .closed(),
             oer_tools_analysis_riscv_analysis::closes_local_graph(&record),
         );
     }
-    assert!(observation(&[]).closed_graph());
+    assert!(observation(&[]).open_graph.closed());
     assert!(!observation(&[]).closed_except(0x1000));
 }
 
 #[test]
 fn continuations_must_be_local_and_conflicts_and_stops_always_stay_open() {
     for relation in [EdgeKind::Fallthrough, EdgeKind::PossibleContinuation] {
-        assert!(observation(&[edge(0x1000, Some(0x1010), relation, false)]).closed_graph());
-        assert!(!observation(&[edge(0x1000, Some(0x1010), relation, true)]).closed_graph());
+        assert!(
+            observation(&[edge(0x1000, Some(0x1010), relation, false)])
+                .open_graph
+                .closed()
+        );
+        assert!(
+            !observation(&[edge(0x1000, Some(0x1010), relation, true)])
+                .open_graph
+                .closed()
+        );
     }
     for relation in [EdgeKind::Conflict, EdgeKind::Stop] {
         for target in [None, Some(0x1010)] {
             for external in [false, true] {
-                assert!(!observation(&[edge(0x1000, target, relation, external)]).closed_graph());
+                assert!(
+                    !observation(&[edge(0x1000, target, relation, external)])
+                        .open_graph
+                        .closed()
+                );
             }
         }
     }
-    assert!(observation(&[edge(0x1000, None, EdgeKind::Call, true)]).closed_graph());
+    assert!(
+        observation(&[edge(0x1000, None, EdgeKind::Call, true)])
+            .open_graph
+            .closed()
+    );
 }
 
 #[test]
 fn closed_except_requires_only_the_external_unresolved_indirect_exit() {
     let exit = edge(0x1000, None, EdgeKind::Indirect, true);
     let observed = observation(&[exit.clone(), exit.clone()]);
-    assert!(!observed.closed_graph());
+    assert!(!observed.open_graph.closed());
     assert!(observed.closed_except(0x1000));
     assert!(!observed.closed_except(0x1004));
     for other in [
@@ -133,12 +153,12 @@ fn closed_except_requires_only_the_external_unresolved_indirect_exit() {
     ] {
         for records in [[exit.clone(), other.clone()], [other.clone(), exit.clone()]] {
             let observed = observation(&records);
-            assert!(!observed.closed_graph());
+            assert!(!observed.open_graph.closed());
             assert!(!observed.closed_except(0x1000), "{records:?}");
         }
     }
     let mut observed = observed;
     observed.open_graph.whole = true;
-    assert!(!observed.closed_graph());
+    assert!(!observed.open_graph.closed());
     assert!(!observed.closed_except(0x1000));
 }

@@ -12,16 +12,13 @@ the workspace's one `Cargo.lock` (`--locked`).
 ## Code-generation preconditions
 
 The compiler setup in `src/compiler.rs` pins the conditions required by the
-[DWARF Waker-slot proof](../stack/README.md#code-generation-preconditions)
-for every Rust image build, including bootstrap and probes:
+[compiler's classes](../stack/README.md#code-generation-preconditions) for
+every Rust image build, including bootstrap and probes: an indirect site
+takes the classes of the instance whose body holds it, so no body may stand
+for two instances.
 
-- `-Zmerge-functions=disabled` keeps distinct function origins from becoming
-  one function with only one surviving DWARF description.
-- `-Cllvm-args=-enable-machine-outliner=never` disables machine outlining
-  explicitly, independently of optimization level, CPU and target features.
-  The pinned RISC-V target's `+m,+a,+c,+f` features and the harts'
-  extensions below need no outlining exception.
-- `pick-merged-source-locations` must not be set, even explicitly to false.
+- `-Zmerge-functions=disabled` keeps two instances with identical code in
+  two bodies.
 - No `--icf` option may reach LLD, including `--icf=none`; its default is off.
 
 The pinned stable toolchain accepts the unstable MergeFunctions flag through
@@ -35,8 +32,7 @@ whole argument list, and passes it as `CARGO_ENCODED_RUSTFLAGS`; probe cfgs
 extend the same list. Argument boundaries are retained, including spaces in
 LLVM options and linker paths. Conflicting settings return a typed
 `oer_tools_image_checks::codegen::CodegenPrecondition`, even if a later flag would
-override them. Explicit passes that re-enable merging or outlining are also
-refused. The [image linker](../linker/README.md) checks the actual expanded
+override them. Explicit passes that re-enable merging are also refused. The [image linker](../linker/README.md) checks the actual expanded
 link command, including build-script options and nested response files.
 These checks are unconditional; selecting reported image gates does not
 relax them.

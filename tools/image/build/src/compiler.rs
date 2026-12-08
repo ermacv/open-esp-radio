@@ -330,11 +330,11 @@ fn inherited_rustflags(plain: Option<OsString>, encoded: Option<OsString>) -> Re
 const NO_RELAX_GP: &str = "--no-relax-gp";
 
 /// Existing Rust flags with required image flags appended, checked as a
-/// whole and passed through Cargo's encoded form. The machine outliner is
-/// explicitly disabled regardless of CPU, target features or opt-level.
+/// whole and passed through Cargo's encoded form.
 ///
 /// Shared generics avoid duplicate instances after fat LTO. MergeFunctions
-/// must not conflate functions whose DWARF scopes identify different calls.
+/// must not let one body stand for two instances, whose indirect sites the
+/// compiler's classes read by instance (`oer_tools_image_checks::codegen`).
 ///
 /// Public as the pipeline's statement of the flags an image is compiled
 /// with: what rustc does under them is checked against the pinned
@@ -362,7 +362,6 @@ pub fn rustflags(
         "-Z".to_owned(),
         "share-generics=y".to_owned(),
         "-Zmerge-functions=disabled".to_owned(),
-        "-Cllvm-args=-enable-machine-outliner=never".to_owned(),
         "-C".to_owned(),
         format!("linker={linker}"),
         "-C".to_owned(),
@@ -430,7 +429,7 @@ mod tests {
             .join(" "),
             "-C debuginfo=1 -Z emit-stack-sizes -Z move-size-limit=4096 \
              -W large-assignments -Z share-generics=y \
-             -Zmerge-functions=disabled -Cllvm-args=-enable-machine-outliner=never \
+             -Zmerge-functions=disabled \
              -C linker=/repo/target/image-linker/debug/oer-image-linker -C linker-flavor=ld.lld \
              -C target-feature=+relax -C link-arg=--no-relax-gp"
         );
@@ -516,7 +515,7 @@ mod tests {
             .join(" "),
             "-Z emit-stack-sizes -Z move-size-limit=4096 -W large-assignments \
              -Z share-generics=y -Zmerge-functions=disabled \
-             -Cllvm-args=-enable-machine-outliner=never -C linker=/linker -C linker-flavor=ld.lld \
+             -C linker=/linker -C linker-flavor=ld.lld \
              -C target-feature=+relax -C link-arg=--no-relax-gp --cfg oer_trace --cfg oer_debug_control"
         );
         let root = Path::new("/checkout");
@@ -562,11 +561,8 @@ mod tests {
             Ok(())
         );
         for (variable, value) in [
-            ("RUSTFLAGS", "-C llvm-args=-pick-merged-source-locations"),
-            (
-                "CARGO_ENCODED_RUSTFLAGS",
-                "-C\x1fllvm-args=-enable-machine-outliner=always -pick-merged-source-locations",
-            ),
+            ("RUSTFLAGS", "-C passes=mergefunc"),
+            ("CARGO_ENCODED_RUSTFLAGS", "-C\x1flink-arg=--icf=all"),
             ("CARGO_ENCODED_RUSTFLAGS", "-C\x1flink-args=--icf all"),
             ("CARGO_ENCODED_RUSTFLAGS", "-Z\x1fmerge-functions=aliases"),
         ] {

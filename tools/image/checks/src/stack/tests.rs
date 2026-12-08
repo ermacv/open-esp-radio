@@ -994,7 +994,7 @@ fn resolved_through(fact: Fact) -> (Memory, StackPolicy, Image) {
 
 #[test]
 fn a_bound_is_proven_only_without_an_assumption() {
-    let (fs, policy, image) = resolved_through(Fact::WakerVtables);
+    let (fs, policy, image) = resolved_through(Fact::Classes);
     let mut audit = audit_of(&fs, &policy, &image);
     audit
         .size_sources
@@ -1036,8 +1036,9 @@ fn the_site_report_lists_each_taken_site_with_its_fact_and_assumption() {
             sites::Kind::FieldType,
             vec![Assumption::ExecutorInvariant],
         ),
-        // The waker vtable census is complete: its sites are proven.
-        (Fact::WakerVtables, sites::Kind::WakerVtables, vec![]),
+        // The classes hold their premises by their refusals: their sites
+        // are proven.
+        (Fact::Classes, sites::Kind::Classes, vec![]),
     ] {
         let (fs, policy, image) = resolved_through(fact);
         let audit = audit_of(&fs, &policy, &image);

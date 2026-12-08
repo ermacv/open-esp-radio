@@ -35,9 +35,6 @@ impl Slot {
         }
     }
 
-    // Keep obsolete-waker destruction separate from registration's wake
-    // callbacks so each indirect call retains its own Waker operation scope.
-    #[inline(never)]
     fn release_if_idle(&self) {
         if self.waking.load(Ordering::Acquire) == 0 {
             drop(self.waker.take());
@@ -140,15 +137,8 @@ impl PriorityWaker {
 }
 struct Waking<'a>(&'a Slot);
 impl Waking<'_> {
-    // An async caller can otherwise merge these scopes with its other wakes.
-    #[inline(never)]
     fn fire(&self) {
-        // Keep the fixed-slot Waker operations distinct in DWARF; consuming
-        // wake can merge into a callback with neither method scope nor location.
-        if let Some(waker) = self.0.waker.take() {
-            waker.wake_by_ref();
-            drop(waker);
-        }
+        self.0.waker.wake();
     }
 }
 impl Drop for Waking<'_> {

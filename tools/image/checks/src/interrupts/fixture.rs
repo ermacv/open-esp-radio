@@ -101,10 +101,6 @@ pub(crate) fn facts(address: u32, size: u32) -> FunctionFacts {
         expression_limited: false,
         limit_events: [0; 2],
         terminal_recursive_callees: false,
-        target_loads: BTreeMap::new(),
-        open_exit_target_loads: BTreeMap::new(),
-        load_bases: BTreeMap::new(),
-        target_predecessors: BTreeMap::new(),
         transfers: Vec::new(),
         code_facts: BTreeMap::new(),
         site_depths: BTreeMap::new(),
@@ -116,6 +112,7 @@ pub(crate) fn facts(address: u32, size: u32) -> FunctionFacts {
         float_sites: Vec::new(),
         holes: Vec::new(),
         alternate_links: Vec::new(),
+        alternate_return: None,
         keeps_sp: false,
     }
 }

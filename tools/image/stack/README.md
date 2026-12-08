@@ -13,27 +13,24 @@ table decides which relocation is an address word or a control transfer.
 
 ## Code-generation preconditions
 
-The Waker rule in `src/wakers.rs` selects a vtable slot from the innermost
-DWARF scope at the unresolved call, or at every reaching target load when
-the call's scope has ended. That scope must retain the identity of the
-operation that produced the instruction. The image pipeline fixes these
-conditions in its [compiler setup](../build/README.md#code-generation-preconditions):
+The compiler's classes ([`classes`](src/classes.rs)) give an indirect site
+the classes of the instance whose body holds it, so no machine body may
+stand for two instances. The image pipeline fixes these conditions in its
+[compiler setup](../build/README.md#code-generation-preconditions):
 
-| Condition | Why the scope proof needs it |
+| Condition | Why the classes need it |
 | --- | --- |
-| `-Zmerge-functions=disabled` | LLVM MergeFunctions can merge identical bodies from different source functions and discard one DWARF origin. |
-| `-Cllvm-args=-enable-machine-outliner=never` | Machine outlining creates functions without the original instruction scopes; the disable applies regardless of RISC-V features or optimization level. |
-| `pick-merged-source-locations` absent | Picking one merged origin can assign both wake and drop paths to `Waker::wake`, incorrectly excluding the drop slot. |
-| LLD `--icf` absent (default off) | Identical code folding can put different symbols and source origins at the same machine bytes. |
+| `-Zmerge-functions=disabled` | LLVM MergeFunctions keeps one of two identical bodies and calls it for the other's callers (or drops the other's name): a site of one instance would be classed by the other's closure. |
+| LLD `--icf` absent (default off) | Identical code folding puts two instances' symbols on one body, which the classes read by one of them. |
 
 The pipeline validates its complete rustc flags, including Cargo's encoded
 form, and the linker validates its expanded arguments. Violations are typed
-build errors. This is a precondition of the proof, not a property the analyzer
-can recover from arbitrary ELF bytes: other producers must establish it too.
-LLVM's debug-location correctness, complete vtable/relocation evidence and
-the unsafe-memory invariants below remain trusted boundaries. A lost or
-broadened scope does not itself establish a Waker method; the existing
-scope/load checks still have to identify the slot. Prebuilt compiler-runtime
+build errors. This is a precondition of the fact, not a property the
+analyzer can recover from arbitrary ELF bytes: other producers must
+establish it too. The machine outliner needs no condition: an outlined body
+holds no instance's body, so a site in it takes no class and stays a hole,
+and its jump through `t0` is a return only by rule 3
+([below](#the-alternate-link-registers-return)). Prebuilt compiler-runtime
 code retains its separate [coverage boundary](../../../docs/unsafe.md).
 
 ## A link's taken fact
@@ -74,6 +71,22 @@ No transfer and no other instruction lies between. Such a load hands the
 function's stack to whatever it loads (a trap entry giving the interrupted
 code its `sp` back). The function's depth is what it used before the load;
 where its exit goes is not claimed.
+
+## The alternate link register's return
+
+A jump through `t0` (`jr t0`) returns from its function only by rule 3
+(`sweep::alternate_return`, the one definition for the image's functions
+and the archives'): every entry into the function links `t0`, the function
+does not write `t0`, and the jump is its only way out (its returns through
+any register and its tail transfers counted). `t0` is the architecture's
+alternate link register; this is the calling convention's shape of the
+machine outliner's bodies and of millicode. In the image the entries are
+every transfer of the analysis into the function, with the register it
+links (`ra` or `t0` for a call, none for a tail transfer), and every
+address of it a relocation makes and the image's entry point, where an
+indirect transfer or the hardware enters, neither known to link `t0`.
+Where one condition fails, each such jump is a hole of its function
+(`Reason::IndirectJump`).
 
 ## The compiler's classes
 
@@ -171,16 +184,13 @@ the ELF's bytes; its inline chains are addr2line's over the same bytes
 (`Symbolizer::shared`).
 
 `read_debug` collects global storage types but no local/parameter
-locations. After the instruction pass, the image pipeline builds the
-`location_queries` of its `Analysis` and `read_locations` walks the DIEs again,
-keeping a location only when `LocationQueries` can ask for it: its half-open
-range contains a queried PC (a target load, a witness of its base, an
-unresolved transfer, or a word store, and the instruction after it, in the
-lifetime of a register an address-use low materializes), or it is a register
-place of a complete word or the whole value and intersects the PCs of a
-function with target loads, where a Waker proof joins neighbouring entries.
-Every other location is one each consumer skips on its own conditions, so
-their answers are those of the complete collection.
+locations. The image pipeline builds the `location_queries` of the image and
+`read_locations` walks the DIEs again, keeping a location only when
+`LocationQueries` can ask for it: its half-open range contains a queried PC
+(a word store, and the instruction after it, in the lifetime of a register
+an address-use low materializes). Every other location is one the consumer
+skips on its own conditions, so its answers are those of the complete
+collection.
 `audit_function_addresses` prepares instruction aliases once and audits the
 existing `ImageFacts::address_uses` observations. The resolver accepts this
 `FunctionPointerAudit`; it loads no DWARF and rebuilds no ELF/symbol
@@ -396,7 +406,7 @@ analysis left a target unresolved. Each site's targets carry the `Fact`s that
 gave them; the facts of one site unite, each being a superset of what the
 site reaches. An empty set resolves a site only where its fact is complete
 for it (`Fact::proves_empty`: the interrupt table, no tasks); an empty
-set of found facts (the waker vtable, field types) is a hole,
+set of found facts (field types) is a hole,
 `Reason::NoCandidate`, never a site that reaches nothing:
 
 - `interrupt_table` reads an image's interrupt table (the slice an exported
@@ -428,8 +438,9 @@ set of found facts (the waker vtable, field types) is a hole,
   address), a row the census cannot classify, a typed vtable the relocations
   do not show, or a second vtable fails the analysis with `Integrity`; so
   the image holds at most one vtable, the executor's, and every waker it
-  builds carries it. `Fact::WakerVtables` therefore names no `Assumption`;
-  the census itself rests on what it reads being whole:
+  builds carries it: its four functions are what a waker call reaches, and
+  the interrupt classes' check names a site whose targets hold one of them
+  a waker call. The census rests on what it reads being whole:
   - the DWARF: a function it gives no return type is found only where its
     address heads four function pointers in data, so a vtable built at run
     time from such a function (its address taken by code), or one inside an
@@ -440,62 +451,9 @@ set of found facts (the waker vtable, field types) is a hole,
     forge a `RawWakerVTable` or write the vtable pointer inside a waker by
     other means than the constructors above.
 
-  `waker_resolutions` sends an
-  unresolved call inside `Waker::wake`, `wake_by_ref`, `drop` or `clone` to
-  that slot of the vtable; without one the site keeps an empty set, a hole.
-  When the inline scope ends before the call,
-  every reaching target load in a closed local control-flow graph must
-  identify a method and its matching slot. A merge of methods keeps the
-  union of their slots; an unknown producer leaves the call unresolved.
-  An unresolved indirect tail can also use these loads when its own exit
-  is the graph's only open site. The resolution is accepted only when every
-  selected slot of the vtable targets an address outside the containing
-  function; otherwise the tail could add missing local predecessors.
 - `Analysis::constant_arguments` reads an argument register's exact value at
   every direct call of a function, complete when `taken_addresses` holds no
   relocation that takes the function's address other than a transfer.
-
-### Waker calls from typed locations
-
-`WakerVtables` also trusts the correctness of the compiler's DWARF type
-identities, member layouts and variable/parameter location lists, just as
-the method-scope rule trusts its inline scopes. This is a premise of the
-proof, not a guarantee for arbitrary ELF or incorrect debug information;
-it introduces no additional `Assumption`. Missing or unsupported metadata
-leaves the site unresolved.
-
-With locations from `read_locations`, `waker_resolutions` can prove a
-target load without a Waker method scope. Its `TypeFacts`, `Dwarf` and
-`Analysis` must describe the same ELF. It
-projects the complete four-byte `vtable` field of exactly
-`core::task::wake::Waker` or `core::task::wake::RawWaker` from the DWARF
-layout. A register piece must cover the entire byte interval from the
-chosen base witness through the end of `jalr`, including every intervening
-PC. Adjacent entries for the same variable and piece may join; a gap,
-another variable, an incomplete piece, a spill or an unsupported expression
-cannot extend that interval. User types with the same unqualified names
-supply no proof.
-
-`core::option::Option<core::task::wake::Waker>` is accepted only when DWARF
-describes a two-variant null niche at that same vtable word and a local
-machine branch proves the word nonzero on every incoming path. An
-unselected variant supplies no initialized Waker field.
-
-The retained local graph and shared instruction semantics establish that
-every reaching target load uses that vtable value plus a constant, through
-register copies, `li`, `addi` and `add` only. RV32 additions wrap; every
-resulting displacement must be exactly 0, 4, 8 or 12, and the DWARF
-`RawWakerVTable` members must confirm those four slots. The existing census
-supplies the sole vtable and the reaching-target proof connects each load
-to the transfer. Joins retain all possible slots. An unknown input,
-unsupported arithmetic, memory write, call boundary, cycle or the bounded
-128-step backward search leaves a hole. The existing value-identity
-`RegisterWitness` contract is unchanged.
-
-A closed graph is required, with the existing sole-open-tail exception
-only when all selected targets lie outside the function. Multiple open
-tails remain unresolved. No source name, source line, nearby scope or MIR
-call list substitutes for these machine and location facts.
 
 `task_poll_resolutions` finds the executor's task polls: the executor
 (`oer-chips-family-platform-executor`) polls each declared task by a direct call of its
@@ -581,9 +539,9 @@ sites may break.
 A bound also names what it assumes (`Bound::assumptions`, `Assumption`): the
 facts found from the image's types but not enumerated whole (field types)
 rest on the executor invariant, that an erased pointer is read back as its
-own type; the interrupt table and the executor's direct task polls name no
-assumption, nor does the waker vtable census, which rests only on the
-completeness of the DWARF and relocations and on memory safety (above).
+own type; the interrupt table, the executor's direct task polls and the
+compiler's classes, whose refusals hold their premises, name no
+assumption.
 `HartStack::assumptions` gathers a hart's. A hart with
 a bound and no assumption is proven; with some, conditional on them. The
 firmware gate admits exactly the named ones, each until a change proves it.

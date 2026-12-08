@@ -2,7 +2,7 @@ use crate::Analysis;
 use crate::cha::locations::Locations;
 use crate::dwarf::Reader;
 use crate::dwarf::locations::{LocalLocations, LocationQueries};
-use crate::tests::{fixture, typed_debug, with_facts};
+use crate::tests::{every_pc_debug, fixture, typed_debug, with_facts};
 use crate::{StorageEvidence, UnknownUse, audit_function_addresses};
 use oer_tools_analysis_elf::dwarf::gimli;
 use oer_tools_analysis_riscv_model::Work;
@@ -26,7 +26,8 @@ fn named(analysis: &Analysis, needle: &str) -> u32 {
 #[test]
 fn a_pointer_parameter_names_its_function_field_at_the_load() {
     let elf = fixture("audit-program");
-    let (_, types) = typed_debug(&elf);
+    // The image's own queries ask only at stores; this asks at the load.
+    let (_, types) = every_pc_debug(&elf);
     with_facts(&elf, |image| {
         let analysis = crate::analyze(
             image,
@@ -93,8 +94,8 @@ fn a_load_point_keeps_a_pointer_value_at_the_load_alone() {
             .and_then(|transfer| transfer.load)
             .expect("load provenance");
         // A pointer value (DW_OP_bregN 0; DW_OP_stack_value) of the load's
-        // base for the load's one byte: no window asks for it.
-        let queries = crate::location_queries(image, &analysis, &mut Work::new(u64::MAX))?;
+        // base for the load's one byte: a point at the load keeps it.
+        let queries = LocationQueries::asking(&[load.site]);
         let mut debug = LocalLocations::default();
         debug.variables.insert(0, (Some(pointer), None));
         debug.expression(
@@ -160,7 +161,7 @@ fn an_optimized_out_piece_does_not_shift_the_next_stack_field() {
             },
             0,
             &[(100, 200)],
-            &LocationQueries::asking(&[100], &[]),
+            &LocationQueries::asking(&[100]),
             &mut Work::new(u64::MAX),
         )
         .unwrap();
@@ -193,9 +194,8 @@ fn an_optimized_out_piece_does_not_shift_the_next_stack_field() {
 fn reading_locations_respects_the_work_budget() {
     let elf = fixture("audit-program");
     let (_, mut types) = crate::tests::debug(&elf);
-    let analysis = crate::tests::analyze(&elf, &[], &[]).unwrap();
     let queries = with_facts(&elf, |image| {
-        crate::location_queries(image, &analysis, &mut Work::new(u64::MAX))
+        crate::location_queries(image, &mut Work::new(u64::MAX))
     })
     .unwrap();
     let error = crate::read_locations(&mut types, &queries, &mut crate::exhausted())

@@ -208,14 +208,10 @@ pub(crate) struct Observation {
     /// The exact integer registers at each transfer the analysis reached.
     pub site_registers: BTreeMap<u32, [Option<u32>; 32]>,
     pub predecessors: BTreeMap<u32, Vec<u32>>,
-    open_graph: OpenGraph,
+    pub(crate) open_graph: OpenGraph,
 }
 
 impl Observation {
-    pub fn closed_graph(&self) -> bool {
-        self.open_graph.closed()
-    }
-
     /// Only this unresolved external indirect exit is missing. Its eventual
     /// targets must all be outside the function before using this proof.
     pub fn closed_except(&self, site: u32) -> bool {
@@ -250,7 +246,7 @@ impl Observation {
 }
 
 #[derive(Default)]
-struct OpenGraph {
+pub(crate) struct OpenGraph {
     // A site is eligible only if every opening record there is an
     // unresolved external indirect edge, rather than a gap or conflict.
     sites: BTreeMap<u64, bool>,
@@ -258,7 +254,7 @@ struct OpenGraph {
 }
 
 impl OpenGraph {
-    fn closed(&self) -> bool {
+    pub(crate) fn closed(&self) -> bool {
         !self.whole && self.sites.is_empty()
     }
 

@@ -21,18 +21,17 @@ binary, as the stub, and a socket pair.
 
 Every image link checks its actual arguments after recursively expanding
 response files, before invoking LLD. `--icf` is refused in every form,
-including `--icf=none`; LLD's default remains off. LLVM options passed through
-`-mllvm` or `--plugin-opt` cannot enable machine outlining or set
-`pick-merged-source-locations`. An explicit LTO pass pipeline cannot
-re-enable MergeFunctions or machine outlining. Violations return the typed
+including `--icf=none`; LLD's default remains off. An explicit LTO pass
+pipeline cannot re-enable MergeFunctions. Violations return the typed
 `oer_tools_image_checks::codegen::CodegenPrecondition` with the offending option
 and its consequence for the stack proof. Build-script link arguments pass
 through the same checks.
 
 The [compiler setup](../build/README.md#code-generation-preconditions) pins
-MergeFunctions and machine outlining off and validates rustc flags. Together
-these conditions preserve the source identity used by the analyzer's
-[DWARF Waker-slot rule](../stack/README.md#code-generation-preconditions).
+MergeFunctions off and validates rustc flags. Together these conditions keep
+one body for each instance, which the analyzer's
+[compiler's classes](../stack/README.md#code-generation-preconditions) read
+a site by.
 
 ## Placement and stacks
 

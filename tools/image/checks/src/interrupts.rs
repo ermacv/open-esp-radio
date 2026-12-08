@@ -790,6 +790,7 @@ pub fn interrupt_stacks_of(image: &Image) -> Result<InterruptStacks> {
         names,
         dwarf,
         resolutions,
+        waker_functions,
         contract,
         ..
     } = image;
@@ -939,6 +940,7 @@ pub fn interrupt_stacks_of(image: &Image) -> Result<InterruptStacks> {
             analysis,
             &context.strict,
             &resolutions,
+            waker_functions,
         );
         if found.is_empty() {
             continue;
@@ -985,6 +987,7 @@ pub fn interrupt_stacks_of(image: &Image) -> Result<InterruptStacks> {
             analysis,
             &reached,
             &resolutions,
+            waker_functions,
         ));
         strict_data.push(strict_data_of(subject, &reached)?);
     }
@@ -1376,10 +1379,6 @@ pub(crate) mod tests {
             expression_limited: false,
             limit_events: [0; 2],
             terminal_recursive_callees: false,
-            target_loads: BTreeMap::new(),
-            open_exit_target_loads: BTreeMap::new(),
-            load_bases: BTreeMap::new(),
-            target_predecessors: BTreeMap::new(),
             code_facts: BTreeMap::new(),
             transfers: callee
                 .map(|target| Transfer {
@@ -1401,6 +1400,7 @@ pub(crate) mod tests {
             float_sites: Vec::new(),
             holes: Vec::new(),
             alternate_links: Vec::new(),
+            alternate_return: None,
             keeps_sp: false,
         };
         for entry in [

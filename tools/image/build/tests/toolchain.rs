@@ -168,8 +168,11 @@ fn image_moves_above_the_policy_limit_warn_and_compile() {
     }
 }
 
+/// Two instances whose indirect calls have different classes (`A::m`,
+/// `B::n`) and identical code keep a body each: the compiler's classes read
+/// a site by the instance whose body holds it.
 #[test]
-fn pinned_codegen_keeps_different_callback_origins_in_distinct_functions() {
+fn pinned_codegen_keeps_two_instances_of_different_classes_in_distinct_bodies() {
     let build = Build::new("toolchain-callback-origins", OnFailure::Remove);
     let directory = build.case("out");
     let source = r#"

@@ -11,7 +11,6 @@ mod audit;
 mod locations;
 mod queries;
 mod references;
-mod wakers;
 pub use audit::{
     AddressUseAudit, FunctionPointerAudit, PcRelativeUse, StorageEvidence, TypedStore, UnknownUse,
     audit_function_addresses,
@@ -21,7 +20,6 @@ pub use queries::location_queries;
 /// One type's name and layout.
 #[derive(Debug)]
 struct Type {
-    waker: Option<WakerType>,
     has_variants: bool,
     discriminant: Option<(usize, Option<(u64, usize)>)>,
     variants: Vec<Variant>,
@@ -30,23 +28,12 @@ struct Type {
     size: Option<u64>,
     /// Members (variants' members included) by offset, and their types.
     members: Vec<(u64, usize)>,
-    named_members: BTreeMap<String, u64>,
     /// The type a typedef, qualifier or pointer refers to.
     target: Option<usize>,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum WakerType {
-    Waker,
-    Raw,
-    Vtable,
-    Option,
-}
-
 #[derive(Debug)]
 struct Variant {
-    supported: bool,
-    value: Option<u64>,
     members: Vec<(u64, usize)>,
 }
 
@@ -186,7 +173,6 @@ impl TypeWalk {
                 facts.types.insert(
                     offset,
                     Type {
-                        waker: None,
                         has_variants: false,
                         discriminant: None,
                         variants: Vec::new(),
@@ -194,7 +180,6 @@ impl TypeWalk {
                         name,
                         size,
                         members: Vec::new(),
-                        named_members: BTreeMap::new(),
                         target: type_of,
                     },
                 );
@@ -239,9 +224,6 @@ impl TypeWalk {
                     {
                         variant.members.push((location, member));
                     }
-                    if let Some(name) = name {
-                        owner.named_members.insert(name, location);
-                    }
                 }
             }
             gimli::DW_TAG_variant_part => {
@@ -261,13 +243,6 @@ impl TypeWalk {
                 {
                     let index = record.variants.len();
                     record.variants.push(Variant {
-                        supported: entry.attr_value(gimli::DW_AT_discr_list).is_none()
-                            && entry
-                                .attr_value(gimli::DW_AT_discr_value)
-                                .is_none_or(|value| value.udata_value().is_some()),
-                        value: entry
-                            .attr_value(gimli::DW_AT_discr_value)
-                            .and_then(|value| value.udata_value()),
                         members: Vec::new(),
                     });
                     state.variants.push((depth, owner, index));
@@ -606,7 +581,6 @@ mod tests {
         facts.types.insert(
             1,
             Type {
-                waker: None,
                 has_variants: false,
                 discriminant: None,
                 variants: Vec::new(),
@@ -614,7 +588,6 @@ mod tests {
                 name: Some("u32".into()),
                 size: Some(4),
                 members: Vec::new(),
-                named_members: BTreeMap::new(),
                 target: None,
             },
         );
