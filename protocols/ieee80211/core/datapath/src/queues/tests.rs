@@ -433,3 +433,24 @@ fn a_peer_s_last_tid_drains_and_resets_with_it() {
     assert!(queues.ready(of(0, last)), "the reset clears its wait");
     assert!(queues.ready(of(1, last)), "the other peer's stays");
 }
+
+/// A reset starts the peer's whole account anew: the next association in
+/// its place does not pay for the last one's air, and starts level with
+/// the least served busy peer.
+#[test]
+fn a_reset_peer_s_account_starts_at_zero_and_its_next_association_pays_nothing_old() {
+    let mut queues = TxQueues::<u32, 8, 2>::new();
+    assert!(queues.push(of(0, BE), msdu(1, BE)).is_ok());
+    assert!(queues.push(of(1, BE), msdu(2, BE)).is_ok());
+    assert!(queues.push(of(1, BE), msdu(3, BE)).is_ok());
+    queues.charge(of(0, BE), estimated(1_000_000));
+    queues.charge(of(1, BE), estimated(1_000));
+    while queues.pop_peer(peer(0)).is_some() {}
+    queues.reset_peer(peer(0));
+    assert_eq!(queues.peer_served, [0, 1_000], "the peer's account is zero");
+    // The next association: level with peer 1's 1 000, then peer 1 pays
+    // 500 more, so peer 0 goes first.
+    assert!(queues.push(of(0, BE), msdu(4, BE)).is_ok());
+    queues.charge(of(1, BE), estimated(500));
+    assert_eq!(queues.select(None), Some(of(0, BE)));
+}
