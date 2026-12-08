@@ -176,6 +176,10 @@ fn one(
             "bootstrap" => (files::BOOTSTRAP_ELF, true),
             _ => return Err(format!("sizes-refresh: unsupported ELF {name}").into()),
         };
+        // The facts of the saved build's links, beside its ELFs.
+        let links: oer_tools_image_stack::taken::Links =
+            serde_json::from_slice(&fs.read(&input.join("taken.json"))?)?;
+        let stage = if bootstrap { "bootstrap" } else { "runtime" };
         elfs.insert(
             name.clone(),
             Measurements::remeasure(
@@ -186,6 +190,7 @@ fn one(
                 &policy,
                 &input.join(file),
                 bootstrap,
+                links.fact(stage, None)?,
             )?,
         );
     }

@@ -22,6 +22,15 @@ pub enum Fact {
     WakerVtables,
     /// The functions whose type can be a static field's function pointer.
     FieldType,
+    /// The compiler's classes (`tasks/628`): a site in a function with a
+    /// body of ours reaches every function whose address the program takes
+    /// in a class of the indirect calls of that function's MIR closure, the
+    /// classes closed over the retypings ([`crate::classes`]). It names no
+    /// [`Assumption`]: its premises (the optimiser moves code only along
+    /// calls; the prebuilt part is read in its archive) are held by the
+    /// refusals of [`crate::classes`] and by the census, not assumed by a
+    /// bound.
+    Classes,
     /// The jump out of the bootstrap into the stage-two entry the stack
     /// policy names. The checks verify, in both ELFs, that the site jumps
     /// to the entry and that the entry installs its stack pointer before any
@@ -67,7 +76,7 @@ impl Fact {
     /// on the executor invariant.
     pub fn assumption(self) -> Option<Assumption> {
         match self {
-            Self::StageTwoEntry | Self::WakerVtables => None,
+            Self::StageTwoEntry | Self::WakerVtables | Self::Classes => None,
             Self::FieldType => Some(Assumption::ExecutorInvariant),
         }
     }
@@ -101,6 +110,25 @@ pub struct Resolutions {
     task_polls: BTreeSet<u32>,
     /// The functions those calls enter: each task's root.
     task_roots: BTreeSet<u32>,
+    /// Sites a fact refuses, whatever another fact gives them: a fact that
+    /// answers for itself ([`Fact::Classes`]) leaves its refusal a hole.
+    refused_sites: BTreeMap<u32, Refused>,
+    /// Functions a fact refuses: a hole of every bound that reaches one.
+    refused_functions: BTreeMap<u32, Vec<Refused>>,
+    /// Refusals of the whole image: a hole of every bound.
+    refused_image: Vec<Refused>,
+}
+
+/// A refusal of a fact: where it lies, why, and what it names.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Refused {
+    /// The site, the function, or (for the image) the address the refusal
+    /// is reported at.
+    pub at: u32,
+    pub reason: crate::Reason,
+    /// What the refusal names: the site's function and classes, the
+    /// archive's function, the address and its holder, the unit.
+    pub detail: String,
 }
 
 impl Resolutions {
@@ -151,8 +179,59 @@ impl Resolutions {
         &self.task_roots
     }
 
+    /// Refuse the site `refused.at`: a hole whatever other facts give it.
+    pub fn refuse_site(&mut self, refused: Refused) {
+        self.refused_sites.insert(refused.at, refused);
+    }
+
+    /// Refuse the function at `function`: a hole of every bound reaching it.
+    pub fn refuse_function(&mut self, function: u32, refused: Refused) {
+        self.refused_functions
+            .entry(function)
+            .or_default()
+            .push(refused);
+    }
+
+    /// Refuse the image: a hole of every bound.
+    pub fn refuse_image(&mut self, refused: Refused) {
+        self.refused_image.push(refused);
+    }
+
+    /// The refusal of `site`, if a fact refuses it.
+    pub fn refused_site(&self, site: u32) -> Option<&Refused> {
+        self.refused_sites.get(&site)
+    }
+
+    /// The refusals of the function at `function`.
+    pub fn refused_function(&self, function: u32) -> &[Refused] {
+        self.refused_functions
+            .get(&function)
+            .map_or(&[], Vec::as_slice)
+    }
+
+    /// The refusals of the whole image.
+    pub fn refused_image(&self) -> &[Refused] {
+        &self.refused_image
+    }
+
+    /// Every refusal, for a report: of the image, of functions, of sites.
+    pub fn refusals(&self) -> impl Iterator<Item = &Refused> {
+        self.refused_image
+            .iter()
+            .chain(self.refused_functions.values().flatten())
+            .chain(self.refused_sites.values())
+    }
+
     /// Add every resolution, exit, task poll and task root of `other`.
     pub fn extend(&mut self, other: Resolutions) {
+        self.refused_sites.extend(other.refused_sites);
+        for (function, refused) in other.refused_functions {
+            self.refused_functions
+                .entry(function)
+                .or_default()
+                .extend(refused);
+        }
+        self.refused_image.extend(other.refused_image);
         self.exits.extend(other.exits);
         self.task_polls.extend(other.task_polls);
         self.task_roots.extend(other.task_roots);

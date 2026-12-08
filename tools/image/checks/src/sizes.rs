@@ -137,6 +137,7 @@ impl Measurements {
         policy: &oer_tools_chip_profile::policy::StackPolicy,
         elf: &std::path::Path,
         bootstrap: bool,
+        taken: &oer_tools_image_stack::taken::Fact,
     ) -> Result<Self> {
         let runtime;
         let profile = if bootstrap {
@@ -150,7 +151,7 @@ impl Measurements {
         } else {
             oer_chips_family_facts::generate::Stage::Runtime
         };
-        let image = Image::read(parent, environment.fs, root, profile, elf, stage)?;
+        let image = Image::read(parent, environment.fs, root, profile, elf, stage, taken)?;
         let mut measured = Self::of(&image, profile)?;
         let tasks = if bootstrap {
             policy

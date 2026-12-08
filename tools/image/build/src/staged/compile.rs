@@ -179,6 +179,7 @@ pub(crate) fn cargo(
                     critical_section_hart,
                     stage_two_elf: None,
                     panics: Some(panics),
+                    taken: values.taken("runtime", None)?,
                 },
             )
             .map_err(|error| log.failed("runtime checks", error))?;

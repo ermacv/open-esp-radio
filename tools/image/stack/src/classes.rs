@@ -1,0 +1,414 @@
+//! The compiler's classes as a fact of the image's indirect sites
+//! (`tasks/628`), and the refusals that hold its premises.
+//!
+//! **A site's targets.** A site in a function with a body of ours (an
+//! instance the compiler read) takes the classes of the indirect calls of
+//! that function's MIR closure: its instance and every instance its direct
+//! calls reach (the optimiser moves code only along calls). Its targets are
+//! the image's functions whose address the program takes in one of those
+//! classes, the classes closed over the retypings (a pointer of class `D`
+//! given class `C` makes `D`'s members `C`'s). The graph's edges stay the
+//! image's: the closure classes a site and adds no edge (rule 1).
+//!
+//! **The fact answers for itself.** A site whose classes have no member in
+//! the image is refused ([`Reason::NoClassMember`]), whatever another fact
+//! gives it: the union with today's facts may widen a site's set and may not
+//! hide that the classes found nothing.
+//!
+//! **The prebuilt part** (rules 2 and 3). The closure continues into the
+//! functions it has no body for, read in the toolchain's archives, and
+//! through their transfers, back into ours where they lead there. A function
+//! whose closure reaches an archive function with an indirect site, an
+//! unread offset ([`archive::Read::undecoded`]) or a return through `t0`
+//! that is no return by rule 3 is refused where a bound reaches it
+//! ([`Reason::PrebuiltSite`]); so is an indirect site of the image in an
+//! archive function. Rule 3: a jump through `t0` is a return where every
+//! transfer into the function links `t0`, the function does not write
+//! `t0`, and the jump is its only way out. A table's dispatch in an archive
+//! function is a site: no structural check reads an archive's tables.
+//!
+//! **The census is the cross-check.** Every function entry whose address
+//! the image's relocations make is a member of a class (a target of the
+//! facts, by any of its names), a declared root or bound, or made by an
+//! archive function (the prebuilt part, whose own sites refuse where
+//! reached). Any other address refuses every bound
+//! ([`Reason::Unexplained`]), named with the code or data that holds it. A
+//! forging form in the facts ([`Reason::Forged`]) and a crate whose facts
+//! are missing ([`Reason::FactsMissing`]) refuse every bound too.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use oer_tools_analysis_riscv_decode::Reg;
+
+use crate::Reason;
+use crate::archive::{self, Exit};
+use crate::resolutions::{Fact, Refused, Resolutions};
+use crate::taken::{self, Class};
+
+/// What the classes read of an image.
+#[derive(Clone, Debug, Default)]
+pub struct View {
+    /// Every function's raw names, by its entry.
+    pub functions: BTreeMap<u32, Vec<String>>,
+    /// Every indirect site the image's code leaves unresolved, with the
+    /// entry of the function that holds it.
+    pub sites: Vec<(u32, u32)>,
+    /// Every function entry a relocation makes: the relocation's address
+    /// and the entry.
+    pub addresses: Vec<(u32, u32)>,
+    /// The entries the pipeline declares and the image was checked to hold
+    /// (the roots), and the layout's bounds that equal a function's entry.
+    pub declared: BTreeSet<u32>,
+}
+
+impl View {
+    /// The entry of the function that holds `address`, if one does.
+    fn holder(&self, address: u32, sizes: &BTreeMap<u32, u32>) -> Option<u32> {
+        let (&entry, _) = self.functions.range(..=address).next_back()?;
+        let size = sizes.get(&entry).copied().unwrap_or(0);
+        (u64::from(address) < u64::from(entry) + u64::from(size)).then_some(entry)
+    }
+}
+
+/// The view of `analysis` and `image`, with the `declared` entries.
+pub fn view(
+    image: &oer_tools_analysis_riscv_program::facts::ImageFacts<'_>,
+    analysis: &crate::Analysis,
+    declared: BTreeSet<u32>,
+) -> (View, BTreeMap<u32, u32>) {
+    let mut view = View {
+        declared,
+        ..View::default()
+    };
+    let mut sizes = BTreeMap::new();
+    for (&entry, facts) in &analysis.functions {
+        view.functions.insert(entry, facts.function.names.clone());
+        sizes.insert(entry, facts.function.size);
+        for transfer in &facts.transfers {
+            if transfer.target.is_none() {
+                view.sites.push((transfer.site, entry));
+            }
+        }
+    }
+    view.sites.sort_unstable();
+    view.sites.dedup();
+    for address_use in image.address_uses() {
+        let Some(value) = crate::relocations::taken_address(address_use) else {
+            continue;
+        };
+        if !analysis.functions.contains_key(&value) {
+            continue;
+        }
+        if let Ok(at) = u32::try_from(address_use.relocation.at) {
+            view.addresses.push((at, value));
+        }
+    }
+    (view, sizes)
+}
+
+/// The compiler's facts indexed for the closures.
+struct Index<'a> {
+    fact: &'a taken::Fact,
+    /// The direct callees of each instance read.
+    callees: BTreeMap<&'a str, Vec<&'a str>>,
+    /// The classes of each instance's indirect calls.
+    calls: BTreeMap<&'a str, BTreeSet<&'a Class>>,
+    /// The archive's reading by symbol.
+    archive: BTreeMap<&'a str, &'a archive::Read>,
+    /// Each class's members' symbols, closed over the retypings.
+    members: BTreeMap<&'a Class, BTreeSet<&'a str>>,
+}
+
+impl<'a> Index<'a> {
+    fn of(fact: &'a taken::Fact) -> Self {
+        let mut callees: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+        for edge in &fact.edges {
+            callees
+                .entry(edge.caller.as_str())
+                .or_default()
+                .push(edge.callee.as_str());
+        }
+        let mut calls: BTreeMap<&str, BTreeSet<&Class>> = BTreeMap::new();
+        for call in &fact.calls {
+            calls
+                .entry(call.instance.as_str())
+                .or_default()
+                .insert(&call.class);
+        }
+        let archive = fact
+            .prebuilt
+            .read
+            .iter()
+            .map(|read| (read.symbol.as_str(), read))
+            .collect();
+        // A call of class `C` reaches the members of every class retyped
+        // into `C`, transitively.
+        let mut into: BTreeMap<&Class, BTreeSet<&Class>> = BTreeMap::new();
+        for retyping in &fact.retypings {
+            into.entry(&retyping.to).or_default().insert(&retyping.from);
+        }
+        let mut direct: BTreeMap<&Class, BTreeSet<&str>> = BTreeMap::new();
+        for target in &fact.targets {
+            direct
+                .entry(&target.class)
+                .or_default()
+                .insert(target.symbol.as_str());
+        }
+        let mut members = BTreeMap::new();
+        let classes: BTreeSet<&Class> = calls.values().flatten().copied().collect();
+        for class in classes {
+            let mut seen = BTreeSet::from([class]);
+            let mut work = Vec::from([class]);
+            let mut found = BTreeSet::new();
+            while let Some(class) = work.pop() {
+                found.extend(direct.get(class).into_iter().flatten().copied());
+                for from in into.get(class).into_iter().flatten() {
+                    if seen.insert(from) {
+                        work.push(from);
+                    }
+                }
+            }
+            members.insert(class, found);
+        }
+        Self {
+            fact,
+            callees,
+            calls,
+            archive,
+            members,
+        }
+    }
+
+    /// The closure of `symbol`: the classes of its indirect calls, and the
+    /// first archive function it reaches that refuses, with why.
+    fn closure(&self, symbol: &'a str) -> (BTreeSet<&'a Class>, Option<(String, &'static str)>) {
+        let instances: BTreeSet<&str> = self
+            .fact
+            .instances
+            .iter()
+            .map(|read| read.symbol.as_str())
+            .collect();
+        let mut classes = BTreeSet::new();
+        let mut refused = None;
+        let mut seen = BTreeSet::from([symbol]);
+        let mut work = Vec::from([symbol]);
+        while let Some(symbol) = work.pop() {
+            let next: Vec<&str> = if instances.contains(symbol) {
+                classes.extend(self.calls.get(symbol).into_iter().flatten().copied());
+                self.callees.get(symbol).cloned().unwrap_or_default()
+            } else if let Some(read) = self.archive.get(symbol) {
+                if refused.is_none()
+                    && let Some(why) = refusal(read)
+                {
+                    refused = Some((read.symbol.clone(), why));
+                }
+                read.transfers.iter().map(String::as_str).collect()
+            } else {
+                // A callee without a body anywhere (rule 4): counted by kind
+                // in the fact, no code to read.
+                Vec::new()
+            };
+            for callee in next {
+                if seen.insert(callee) {
+                    work.push(callee);
+                }
+            }
+        }
+        (classes, refused)
+    }
+}
+
+/// Why the archive function `read` refuses, if it does.
+fn refusal(read: &archive::Read) -> Option<&'static str> {
+    if !read.indirect.is_empty() {
+        return Some("an indirect site");
+    }
+    if !read.undecoded.is_empty() {
+        return Some("an offset the decoder cannot read");
+    }
+    let t0 = Reg::T0.number();
+    let through_t0 = read
+        .exits
+        .iter()
+        .any(|exit| matches!(exit, Exit::Return { register, .. } if *register == t0));
+    if through_t0 && !rule_3(read) {
+        return Some("a return through `t0` that is no return by rule 3");
+    }
+    None
+}
+
+/// Rule 3: every transfer into `read` links `t0`, `read` does not write
+/// `t0`, and its jump through `t0` is its only way out.
+fn rule_3(read: &archive::Read) -> bool {
+    let t0 = Reg::T0.number();
+    !read.entries.is_empty()
+        && read.entries.iter().all(|entry| entry.link == t0)
+        && !read.writes_t0
+        && read.exits.len() == 1
+}
+
+fn label(names: Option<&Vec<String>>, address: u32) -> String {
+    names
+        .and_then(|names| names.first())
+        .cloned()
+        .unwrap_or_else(|| format!("{address:#010x}"))
+}
+
+fn describe(classes: &BTreeSet<&Class>) -> String {
+    if classes.is_empty() {
+        return "no class".into();
+    }
+    classes
+        .iter()
+        .map(|class| match class {
+            Class::Pointer { signature } => signature.clone(),
+            Class::Method { method } => method.clone(),
+            Class::Drop { object } => format!("drop of {object}"),
+            Class::Erased { place } => format!("erased in {place}"),
+        })
+        .collect::<Vec<_>>()
+        .join("; ")
+}
+
+/// The resolutions of `fact` over the image `view` (`sizes`: each
+/// function's size by entry).
+pub fn resolutions(view: &View, sizes: &BTreeMap<u32, u32>, fact: &taken::Fact) -> Resolutions {
+    let mut resolutions = Resolutions::new();
+    // Refusals of the image: missing facts, forging forms.
+    for unit in fact.missing() {
+        if let taken::Coverage::Missing { why } = &unit.coverage {
+            resolutions.refuse_image(Refused {
+                at: 0,
+                reason: Reason::FactsMissing,
+                detail: format!("{} ({}): {why}", unit.name, unit.file.display()),
+            });
+        }
+    }
+    for forged in &fact.refusals {
+        resolutions.refuse_image(Refused {
+            at: 0,
+            reason: Reason::Forged,
+            detail: format!(
+                "{:?} in {} at {}: {}",
+                forged.form, forged.instance, forged.span, forged.detail
+            ),
+        });
+    }
+    let index = Index::of(fact);
+    let instances: BTreeSet<&str> = fact
+        .instances
+        .iter()
+        .map(|read| read.symbol.as_str())
+        .collect();
+    let mut by_name: BTreeMap<&str, u32> = BTreeMap::new();
+    for (&entry, names) in &view.functions {
+        for name in names {
+            by_name.insert(name.as_str(), entry);
+        }
+    }
+    // Rule 2 by function: a function of ours whose closure reaches a
+    // refusing archive function.
+    let mut closures: BTreeMap<u32, BTreeSet<&Class>> = BTreeMap::new();
+    for (&entry, names) in &view.functions {
+        if let Some(symbol) = names.iter().find(|name| instances.contains(name.as_str())) {
+            let (classes, refused) = index.closure(symbol);
+            if let Some((archive, why)) = refused {
+                resolutions.refuse_function(
+                    entry,
+                    Refused {
+                        at: entry,
+                        reason: Reason::PrebuiltSite,
+                        detail: format!(
+                            "{} reaches the archive's {archive}, which holds {why}",
+                            label(Some(names), entry)
+                        ),
+                    },
+                );
+            }
+            closures.insert(entry, classes);
+        } else if let Some(read) = names
+            .iter()
+            .find_map(|name| index.archive.get(name.as_str()))
+            && let Some(why) = refusal(read)
+        {
+            // An archive function the image holds, refused where reached.
+            resolutions.refuse_function(
+                entry,
+                Refused {
+                    at: entry,
+                    reason: Reason::PrebuiltSite,
+                    detail: format!("the archive's {}, which holds {why}", read.symbol),
+                },
+            );
+        }
+    }
+    // Each site of a function of ours.
+    for &(site, entry) in &view.sites {
+        let Some(classes) = closures.get(&entry) else {
+            // A site in a function without a body of ours: an archive
+            // function's is refused with its function above; our assembly
+            // and the ROM keep today's facts.
+            continue;
+        };
+        let members: BTreeSet<u32> = classes
+            .iter()
+            .flat_map(|class| index.members.get(class).into_iter().flatten())
+            .filter_map(|symbol| by_name.get(symbol).copied())
+            .collect();
+        if members.is_empty() {
+            resolutions.refuse_site(Refused {
+                at: site,
+                reason: Reason::NoClassMember,
+                detail: format!(
+                    "{}+{:#x}: classes {}",
+                    label(view.functions.get(&entry), entry),
+                    site.wrapping_sub(entry),
+                    describe(classes)
+                ),
+            });
+        } else {
+            resolutions.add(site, Fact::Classes, members);
+        }
+    }
+    // The census.
+    let members: BTreeSet<u32> = fact
+        .targets
+        .iter()
+        .filter_map(|target| by_name.get(target.symbol.as_str()).copied())
+        .collect();
+    let archive_functions: BTreeSet<u32> = view
+        .functions
+        .iter()
+        .filter(|(_, names)| {
+            names
+                .iter()
+                .any(|name| index.archive.contains_key(name.as_str()))
+        })
+        .map(|(&entry, _)| entry)
+        .collect();
+    for &(at, value) in &view.addresses {
+        let holder = view.holder(at, sizes);
+        if members.contains(&value)
+            || view.declared.contains(&value)
+            || holder.is_some_and(|holder| archive_functions.contains(&holder))
+        {
+            continue;
+        }
+        resolutions.refuse_image(Refused {
+            at,
+            reason: Reason::Unexplained,
+            detail: format!(
+                "{} at {value:#010x}, held at {at:#010x}{}",
+                label(view.functions.get(&value), value),
+                holder.map_or_else(
+                    || " (data)".to_owned(),
+                    |holder| format!(" in {}", label(view.functions.get(&holder), holder))
+                )
+            ),
+        });
+    }
+    resolutions
+}
+
+#[cfg(test)]
+mod tests;

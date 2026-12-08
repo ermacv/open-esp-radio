@@ -26,6 +26,7 @@ pub enum Kind {
     StageTwoEntry,
     WakerVtables,
     FieldType,
+    Classes,
 }
 
 impl Kind {
@@ -41,6 +42,7 @@ impl Kind {
             Fact::StageTwoEntry => Self::StageTwoEntry,
             Fact::WakerVtables => Self::WakerVtables,
             Fact::FieldType => Self::FieldType,
+            Fact::Classes => Self::Classes,
         }
     }
 }

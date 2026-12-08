@@ -90,6 +90,7 @@
 
 pub mod archive;
 mod cha;
+pub mod classes;
 mod contexts;
 mod dwarf;
 mod image;
@@ -134,7 +135,7 @@ use oer_tools_analysis_riscv_analysis::{
 };
 pub use producers::{BaseBarrier, LoadBase, RegisterWitness};
 pub use relocations::taken_addresses;
-pub use resolutions::{Assumption, Fact, Resolution, Resolutions, task_poll_sites};
+pub use resolutions::{Assumption, Fact, Refused, Resolution, Resolutions, task_poll_sites};
 pub use summaries::{Summary, parse as parse_summaries};
 pub use sweep::{LevelDrop, Load, TableBase, TargetSource, Transfer, TransferKind};
 pub use tasks::{TASK_POLL_MARK, task_poll_resolutions};
@@ -332,6 +333,25 @@ pub enum Reason {
     /// `sp` lowered by its frame), to a callee whose own code does not
     /// prove it returns with `sp` at its entry value.
     UnpreservedCall,
+    /// An indirect site whose function's MIR closure names no class with a
+    /// member in the image (`tasks/628`): the compiler's classes found no
+    /// target for it, whatever another fact gives it.
+    NoClassMember,
+    /// An indirect site, an unread offset or a return through `t0` that is
+    /// no return by rule 3, in a function of the toolchain's archive that a
+    /// function's closure reaches or that the image holds (`tasks/628`,
+    /// rules 2 and 3).
+    PrebuiltSite,
+    /// A code address the image holds that is no member of a class, no
+    /// declared root or bound and made by no archive function: the census
+    /// refuses it, and with it every bound.
+    Unexplained,
+    /// A form that would make a function pointer from what holds none, in
+    /// the compiler's facts: every bound is refused.
+    Forged,
+    /// A crate of the link whose compiler facts are missing, unreadable or
+    /// of another build: every bound is refused.
+    FactsMissing,
 }
 
 impl Reason {
@@ -350,6 +370,20 @@ impl Reason {
                  function type"
             }
             Reason::RegisterCall => "known values in the target register on every path",
+            Reason::NoClassMember => {
+                "a class of the function's indirect calls with a member in the image, or the \
+                 machine site resolved by its own code"
+            }
+            Reason::PrebuiltSite => {
+                "an archive function without indirect sites or unread offsets, whose return \
+                 through `t0` holds rule 3's three conditions"
+            }
+            Reason::Unexplained => {
+                "the address as a member of a class, a declared root or bound, or made by an \
+                 archive function"
+            }
+            Reason::Forged => "no forging form in the compiler's facts",
+            Reason::FactsMissing => "every crate of the link with its current compiler facts",
             Reason::IndirectJump => {
                 "a table of exact length (a bounds check, a mask or a read-only object), or \
                  known targets on every path"
@@ -400,6 +434,11 @@ impl fmt::Display for Reason {
             Reason::Undecoded => "encoding the decoder does not know",
             Reason::SummaryOmits => "resolved target its function's summary leaves out",
             Reason::UnpreservedCall => "call outside the psABI's preserved-register contract",
+            Reason::NoClassMember => "indirect site whose classes have no member in the image",
+            Reason::PrebuiltSite => "archive function the compiler's facts cannot class",
+            Reason::Unexplained => "code address the census cannot place",
+            Reason::Forged => "forging form in the compiler's facts",
+            Reason::FactsMissing => "crate of the link without its compiler facts",
         })
     }
 }
@@ -1064,7 +1103,12 @@ impl Analysis {
             cut,
             memo: BTreeMap::new(),
             stack: Vec::new(),
-            unresolved: BTreeSet::new(),
+            // A refusal of the image is a hole of every bound.
+            unresolved: resolutions
+                .refused_image()
+                .iter()
+                .map(|refused| (refused.at, refused.reason))
+                .collect(),
             assumptions: BTreeSet::new(),
             sites: BTreeMap::new(),
             root,
@@ -1187,6 +1231,12 @@ impl Walk<'_> {
             return Ok(known.clone());
         }
         let facts = &self.analysis.functions[&address];
+        self.unresolved.extend(
+            self.resolutions
+                .refused_function(address)
+                .iter()
+                .map(|refused| (refused.at, refused.reason)),
+        );
         let frame = facts.frame.unwrap_or_else(|| {
             self.unresolved.insert((address, Reason::Unframed));
             0
@@ -1208,6 +1258,14 @@ impl Walk<'_> {
             if !self.analysis.preserves(facts, transfer) {
                 self.unresolved
                     .insert((transfer.site, Reason::UnpreservedCall));
+                continue;
+            }
+            // A fact that answers for itself refuses its site whatever
+            // another fact gives it.
+            if transfer.target.is_none()
+                && let Some(refused) = self.resolutions.refused_site(transfer.site)
+            {
+                self.unresolved.insert((refused.at, refused.reason));
                 continue;
             }
             let targets: Vec<u32> = match (transfer.target, self.resolutions.get(transfer.site)) {

@@ -32,6 +32,7 @@ use std::rc::Rc;
 
 use oer_chips_family_facts::generate::{RootKind, Stage};
 use oer_tools_analysis_riscv_program::facts::ImageFacts;
+use oer_tools_image_stack::taken::Fact as Taken;
 use oer_tools_image_stack::{
     Analysis, Bound, Dwarf, Function, Reason, Resolutions, Summary, analyze, image_resolutions,
     location_queries, parse_summaries, read_debug, read_locations, stack_sizes,
@@ -180,6 +181,7 @@ impl Image {
         profile: &oer_tools_chip_profile::Profile,
         elf: &Path,
         stage: Stage,
+        taken: &Taken,
     ) -> Result<Self> {
         Self::read_with_inputs(
             parent,
@@ -188,6 +190,7 @@ impl Image {
             profile,
             elf,
             stage,
+            taken,
             &mut oer_tools_os_durable::inputs::Inputs::default(),
         )
     }
@@ -201,12 +204,13 @@ impl Image {
         profile: &oer_tools_chip_profile::Profile,
         elf: &Path,
         stage: Stage,
+        taken: &Taken,
         inputs: &mut oer_tools_os_durable::inputs::Inputs,
     ) -> Result<Self> {
         let elf = fs
             .read(elf)
             .map_err(|error| format!("cannot read {}: {error}", elf.display()))?;
-        Self::of_bytes_with_inputs(parent, fs, root, profile, elf, stage, inputs)
+        Self::of_bytes_with_inputs(parent, fs, root, profile, elf, stage, taken, inputs)
     }
 
     /// Hold the interrupt stacks to `policy`'s margin: the image's own, where
@@ -231,6 +235,7 @@ impl Image {
         profile: &oer_tools_chip_profile::Profile,
         elf: Vec<u8>,
         stage: Stage,
+        taken: &Taken,
     ) -> Result<Self> {
         Self::of_bytes_with_inputs(
             parent,
@@ -239,6 +244,7 @@ impl Image {
             profile,
             elf,
             stage,
+            taken,
             &mut oer_tools_os_durable::inputs::Inputs::default(),
         )
     }
@@ -250,6 +256,7 @@ impl Image {
         profile: &oer_tools_chip_profile::Profile,
         elf: Vec<u8>,
         stage: Stage,
+        taken: &Taken,
         inputs: &mut oer_tools_os_durable::inputs::Inputs,
     ) -> Result<Self> {
         let rom = profile.facts.rom.as_ref().ok_or_else(|| {
@@ -282,7 +289,7 @@ impl Image {
             }
             _ => None,
         };
-        let mut image = Self::new(elf, &[&rom_elf], &summaries, contract)?;
+        let mut image = Self::new(elf, &[&rom_elf], &summaries, contract, taken)?;
         image.observed_functions = profile.facts.observed_functions.clone();
         Ok(image)
     }
@@ -294,6 +301,7 @@ impl Image {
         companions: &[&[u8]],
         summaries: &[Summary],
         contract: Option<Contract>,
+        taken: &Taken,
     ) -> Result<Self> {
         let mut control = crate::stack::budget::of_image();
         // The image's bytes move into the buffer the DWARF readers share,
@@ -386,7 +394,20 @@ impl Image {
             let queries = location_queries(&facts, &analysis, &mut control)?;
             read_locations(&mut types, &queries, &mut control)?;
         }
-        let resolutions = image_resolutions(&facts, &analysis, &dwarf, &types, &mut control)?;
+        let mut resolutions = image_resolutions(&facts, &analysis, &dwarf, &types, &mut control)?;
+        // The compiler's classes, beside today's facts; each refusal of
+        // theirs is a hole of its own (`tasks/628`). What the pipeline
+        // declares, checked above, the census does not ask of the classes.
+        let declared = roots
+            .roots
+            .iter()
+            .map(|root| root.address)
+            .chain(roots.bounds.iter().map(|&(_, address)| address))
+            .collect();
+        let (view, sizes) = oer_tools_image_stack::classes::view(&facts, &analysis, declared);
+        resolutions.extend(oer_tools_image_stack::classes::resolutions(
+            &view, &sizes, taken,
+        ));
         drop(types);
         let stack_sizes = stack_sizes(&facts, &mut control)?;
         drop(companions);

@@ -88,6 +88,13 @@ impl Spec {
         .with_image_irq_stack_guard(self.irq_stack_guard)
         .with_image_task_stack_reserve(self.task_stack_reserve_bytes);
         let profile = policy.runtime_profile(&profile)?;
+        // Compiler facts are an input of the link: the list the wrapper
+        // wrote beside this link's output names every crate's facts.
+        let taken = oer_tools_image_stack::taken::assemble(
+            &oer_tools_image_stack::taken::list_path(elf),
+            &oer_tools_image_stack::taken::Host,
+            oer_tools_image_stack::taken::target_set(&profile.facts.rust_target)?,
+        )?;
         let mut image = Image::read_with_inputs(
             parent,
             fs,
@@ -95,6 +102,7 @@ impl Spec {
             &profile,
             elf,
             oer_chips_family_facts::generate::Stage::Runtime,
+            &taken,
             inputs,
         )?;
         image.hold_irq_stacks_to(&policy)?;

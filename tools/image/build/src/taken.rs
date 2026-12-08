@@ -1,4 +1,5 @@
-//! The image's taken-address fact (`taken.json`): the fact of each link the
+//! The image's taken-address fact (`taken.json`,
+//! [`oer_tools_image_stack::taken::Links`]): the fact of each link the
 //! image's build makes, which [`oer_tools_image_stack::taken::assemble`]
 //! assembles from the list the wrapper writes beside the link's output, the
 //! same call the link's own analysis makes.
@@ -9,28 +10,16 @@
 
 use std::path::Path;
 
-use oer_tools_image_stack::taken::Fact;
-use serde::Serialize;
+use oer_tools_image_stack::taken::{IMAGE_SCHEMA, Link, Links};
 
 use crate::Result;
 
-/// One link of a stage: its binary and its fact.
-#[derive(Clone, Debug, Serialize)]
-pub(crate) struct Link {
-    pub(crate) stage: String,
-    pub(crate) binary: String,
-    pub(crate) fact: Fact,
-}
-
-#[derive(Serialize)]
-struct Image<'a> {
-    schema: u32,
-    links: &'a [Link],
-}
-
 /// The fact of `links` as JSON.
 pub(crate) fn fact(links: &[Link]) -> Result<Vec<u8>> {
-    Ok(serde_json::to_vec(&Image { schema: 2, links })?)
+    Ok(serde_json::to_vec(&Links {
+        schema: IMAGE_SCHEMA,
+        links: links.to_vec(),
+    })?)
 }
 
 /// Write the fact of `links` into `output` as `taken.json`: a thin line,

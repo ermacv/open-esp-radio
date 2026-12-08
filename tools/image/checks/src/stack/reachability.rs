@@ -21,6 +21,7 @@ pub fn probe(
     policy: &StackPolicy,
     elf: &std::path::Path,
     output: &std::path::Path,
+    taken: &oer_tools_image_stack::taken::Fact,
 ) -> super::Result<()> {
     // The probe images are runtime images.
     let image = Image::read(
@@ -30,6 +31,7 @@ pub fn probe(
         profile,
         elf,
         oer_chips_family_facts::generate::Stage::Runtime,
+        taken,
     )?;
     let report = Report::new(&image, policy);
     let mut body = {

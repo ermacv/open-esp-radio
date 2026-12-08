@@ -747,6 +747,7 @@ pub fn interrupt_stacks(
     root: &Path,
     profile: &oer_tools_chip_profile::Profile,
     elf: Vec<u8>,
+    taken: &oer_tools_image_stack::taken::Fact,
 ) -> Result<InterruptStacks> {
     let mut profile = profile.clone();
     if let Some(contract) = profile.facts.interrupts.as_mut() {
@@ -771,6 +772,7 @@ pub fn interrupt_stacks(
         &profile,
         elf,
         oer_chips_family_facts::generate::Stage::Runtime,
+        taken,
     )?)
 }
 
