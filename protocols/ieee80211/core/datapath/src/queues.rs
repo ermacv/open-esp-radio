@@ -41,6 +41,9 @@ pub struct QueueId<const PEERS: usize> {
 }
 
 impl<const PEERS: usize> QueueId<PEERS> {
+    /// The queues of `PEERS` peers: a TID's each.
+    pub const COUNT: usize = PEERS * TIDS;
+
     /// `peer`'s queue of `tid`.
     pub const fn new(peer: Peer<PEERS>, tid: WmmUserPriority) -> Self {
         Self { peer, tid }
