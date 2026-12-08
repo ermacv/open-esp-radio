@@ -92,10 +92,6 @@ impl Transition {
         Self { request, step }
     }
 
-    pub const fn request(&self) -> Request {
-        self.request
-    }
-
     #[inline(always)]
     pub const fn action(&self) -> Action {
         match &self.step {

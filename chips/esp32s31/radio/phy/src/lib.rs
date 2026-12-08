@@ -199,6 +199,6 @@ pub use target_port::{
     switch_channel, track, wake,
 };
 pub use target_port::{
-    NoopPhyTargetObserver, PhyGrantProtectPort, PhyRegisterFailed, PhyRfBoundary,
-    PhyTargetObserver, PhyTargetPortCounters, TargetPhyParamTrackingError, TargetPhyRegisterError,
+    NoopPhyTargetObserver, PhyGrantProtectPort, PhyRegisterFailed, PhyTargetObserver,
+    PhyTargetPortCounters, TargetPhyParamTrackingError, TargetPhyRegisterError,
 };

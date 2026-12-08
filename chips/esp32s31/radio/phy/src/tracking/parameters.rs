@@ -146,10 +146,6 @@ impl<'state> PhyParamTrackingRfpllTransition<'state> {
         }
     }
 
-    pub const fn request(&self) -> super::rfpll::thermal::Request {
-        self.child.request()
-    }
-
     #[inline(always)]
     pub const fn action(&self) -> super::rfpll::thermal::Action {
         self.child.action()
@@ -157,10 +153,6 @@ impl<'state> PhyParamTrackingRfpllTransition<'state> {
 
     pub(crate) fn transition_mut(&mut self) -> &mut super::rfpll::thermal::Transition {
         &mut self.child
-    }
-
-    pub const fn state(&self) -> &crate::state::PhyState {
-        self.state
     }
 
     /// Write the terminal outcome into the state: whether a capacitance

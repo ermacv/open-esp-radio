@@ -915,7 +915,6 @@ async fn vendor_pass(
                     PhyParamTrackingRfpllTransition::new(policy, state),
                     hardware,
                     grant,
-                    &mut NoopPhyTargetObserver,
                 )
                 .await
                 .map_err(|_| Child::Rfpll)?;

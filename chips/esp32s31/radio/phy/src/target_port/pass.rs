@@ -63,7 +63,6 @@ where
                 PhyParamTrackingRfpllTransition::new(policy, state),
                 registers,
                 grant,
-                observer,
             )
             .await?;
     }
@@ -73,18 +72,13 @@ where
         registers,
     )
     .map_err(super::step::port_error)?;
-    let (result, timing, gain) = crate::executor::step::power::run_param_tx_power::<D, _, _>(
+    let (result, _timing, _gain) = crate::executor::step::power::run_param_tx_power::<D, _, _>(
         timer,
         PhyParamTrackingTxPowerTransition::new(policy.diagnostics, state),
         registers,
-        O::OBSERVE_ENGINE_POLLS,
+        false,
     )
     .await;
-    if O::OBSERVE_ENGINE_POLLS {
-        let operation = crate::tracking::observation::Operation::WifiPower;
-        observer.engine_completed(operation, timing);
-        observer.power_gain_completed(operation, gain);
-    }
     outcome.tx_power.wifi = result.map_err(super::step::port_error)?;
     if policy.calibration_tracking_enabled {
         outcome.calibration = super::tracking::calibration::<D, _, _, _, _>(

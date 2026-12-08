@@ -22,7 +22,7 @@ mod tracking;
 
 use crate::{
     HARDWARE_EDGE_LIMIT, PhyRegisterRunError,
-    analog::i2c::{PhyRfInitPrefixAction, PhyRfInitPrefixCompletion},
+    analog::i2c::PhyRfInitPrefixCompletion,
     calibration::{
         bluetooth::{
             PhyBluetoothTxGainInitCompletion, PhyBluetoothTxGainInitExternalBinding,
@@ -34,7 +34,7 @@ use crate::{
             PhyRegisterTransition,
         },
     },
-    channel::{ChannelRequest, PhyChipChannelFailure, Tuned},
+    channel::ChannelRequest,
     executor::{PhyRegisterPort, run_phy_register},
     record::{PhyRecord, WaitSite},
     state::PhyState,
@@ -99,20 +99,6 @@ const RF_OPERATION_LIMIT: u32 = 100_000;
 const MAC_CHANNEL_SETTLE_US: u64 = 20;
 const MAC_CHANNEL_IDLE_SETTLE_US: u64 = 5;
 
-/// A semantic checkpoint exposed to target diagnostics without exporting raw
-/// MMIO or application logging into the driver.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum PhyRfBoundary {
-    BeforeRfInit,
-    AfterPbusClear,
-    BeforeI2cMasterRegisterInit,
-    BeforePowerDetectorRegisterInit,
-    BeforeFrontEndRegisterInit,
-    BeforeTemperatureSensorReadInit,
-    BeforeTxPowerControlBackgroundInit,
-    BeforeChannelFrequencyInit,
-}
-
 /// Optional, synchronous target observations which cannot affect PHY state.
 ///
 /// Production integrations normally use [`NoopPhyTargetObserver`]. Diagnostic
@@ -137,43 +123,14 @@ impl<'o, O> ObserverSlot<'o, O> {
 }
 
 pub trait PhyTargetObserver {
-    fn rfpll_engine_trace(
-        &mut self,
-    ) -> Option<&mut crate::tracking::observation::RfpllEngineTrace> {
-        None
-    }
-    const OBSERVE_ENGINE_POLLS: bool = false;
-    fn engine_completed(
-        &mut self,
-        _operation: crate::tracking::observation::Operation,
-        _timing: crate::tracking::observation::EngineTiming,
-    ) {
-    }
-    fn power_gain_completed(
-        &mut self,
-        _operation: crate::tracking::observation::Operation,
-        _timing: crate::tracking::observation::GainTiming,
-    ) {
-    }
-    /// Include sensor age at RFPLL entry; disabled observers add no clock read.
-    const OBSERVE_RFPLL_AGE: bool = false;
     /// One completed or expired readiness wait, measured after the 2-us settle.
     fn tx_sar_wait(&mut self, _elapsed_micros: u64, _observations: u16, _ready: bool) {}
-    /// Emitted only after the thermal child restores control and commits state.
-    fn rfpll_completed(&mut self, _observation: crate::tracking::rfpll::Observation) {}
     /// Emitted only after the sensor child commits its observed temperature.
     fn temperature_completed(
         &mut self,
         _outcome: crate::analog::temperature::PhyTemperatureOutcome,
     ) {
     }
-
-    /// A selected or switched channel tuned.
-    fn channel_completed(&mut self, _tuned: Tuned) {}
-    /// A selected or switched channel stopped.
-    fn channel_failed(&mut self, _failure: PhyChipChannelFailure) {}
-    fn mac_channel_restarted(&mut self, _channel_or_frequency: u16, _cbw: u8, _link: u8) {}
-    fn rf_boundary(&mut self, _boundary: PhyRfBoundary) {}
 }
 
 /// Observer used by production integrations which need no diagnostic side
@@ -440,14 +397,8 @@ impl<
             crate::analog::pbus::PhyForceTxRxDepth::OUTERMOST,
             request,
         ) {
-            Ok(tuned) => {
-                observer.channel_completed(tuned);
-                Ok(())
-            }
-            Err(failure) => {
-                observer.channel_failed(failure);
-                Err(PhyTargetPortError::UnexpectedBinding)
-            }
+            Ok(_tuned) => Ok(()),
+            Err(_failure) => Err(PhyTargetPortError::UnexpectedBinding),
         }
     }
 
@@ -465,12 +416,7 @@ impl<
                 delay::<D, _>(self.timer, Kind::Settle, MAC_CHANNEL_IDLE_SETTLE_US).await?;
                 self.select_channel_hal(state, request, channel, observer)
                     .await?;
-                let regdma_link = channel.restart_mac();
-                observer.mac_channel_restarted(
-                    request.channel_or_frequency,
-                    request.cbw,
-                    regdma_link,
-                );
+                channel.restart_mac();
                 return Ok(());
             }
             delay::<D, _>(self.timer, Kind::Completion, 1).await?;
@@ -478,11 +424,10 @@ impl<
         Err(PhyTargetPortError::HardwareEdgeTimedOut)
     }
 
-    async fn complete_rf<O: PhyTargetObserver>(
+    async fn complete_rf(
         &self,
         binding: PhyColdExternalBinding,
         registers: &mut (impl SharedPhyContext + crate::executor::step::Registers),
-        observer: &mut O,
         record: &mut PhyRecord,
     ) -> Result<PhyRfInitPrefixCompletion, PhyTargetPortError> {
         match binding {
@@ -559,48 +504,21 @@ impl<
                     ),
                 ))
             }
-            PhyColdExternalBinding::Mmio(binding) => {
-                let boundary = match binding.outer_action() {
-                    PhyRfInitPrefixAction::ConfigureFeBbClock => Some(PhyRfBoundary::BeforeRfInit),
-                    PhyRfInitPrefixAction::ConfigureI2cClockSelection => {
-                        Some(PhyRfBoundary::AfterPbusClear)
+            PhyColdExternalBinding::Mmio(binding) => binding
+                .execute_target(registers, || {
+                    D::settle(
+                        self.timer,
+                        oer_chips_esp32s31_hal::radio::phy::temperature::SAR_I2C_RESET_SETTLE,
+                    );
+                })
+                .map_err(|error| match error {
+                    crate::calibration::cold::PhyColdLoweringError::HardwareRestoreInvariant => {
+                        PhyTargetPortError::HardwareInvariant
                     }
-                    PhyRfInitPrefixAction::ConfigureI2cMasterRegisters => {
-                        Some(PhyRfBoundary::BeforeI2cMasterRegisterInit)
+                    crate::calibration::cold::PhyColdLoweringError::UnsupportedAction => {
+                        PhyTargetPortError::UnexpectedBinding
                     }
-                    PhyRfInitPrefixAction::ConfigurePowerDetectorRegisters => {
-                        Some(PhyRfBoundary::BeforePowerDetectorRegisterInit)
-                    }
-                    PhyRfInitPrefixAction::ConfigureFrontEndRegisters => {
-                        Some(PhyRfBoundary::BeforeFrontEndRegisterInit)
-                    }
-                    PhyRfInitPrefixAction::ConfigureTemperatureSensorRead => {
-                        Some(PhyRfBoundary::BeforeTemperatureSensorReadInit)
-                    }
-                    PhyRfInitPrefixAction::ConfigureTxPowerControlBackground => {
-                        Some(PhyRfBoundary::BeforeTxPowerControlBackgroundInit)
-                    }
-                    _ => None,
-                };
-                if let Some(boundary) = boundary {
-                    observer.rf_boundary(boundary);
-                }
-                binding
-                    .execute_target(registers, || {
-                        D::settle(
-                            self.timer,
-                            oer_chips_esp32s31_hal::radio::phy::temperature::SAR_I2C_RESET_SETTLE,
-                        );
-                    })
-                    .map_err(|error| match error {
-                        crate::calibration::cold::PhyColdLoweringError::HardwareRestoreInvariant => {
-                            PhyTargetPortError::HardwareInvariant
-                        }
-                        crate::calibration::cold::PhyColdLoweringError::UnsupportedAction => {
-                            PhyTargetPortError::UnexpectedBinding
-                        }
-                    })
-            }
+                }),
             PhyColdExternalBinding::PbusClear => Ok(PhyRfInitPrefixCompletion::PbusClear(
                 crate::analog::pbus::PhyPbusClearOutcome::of(
                     crate::analog::pbus::pbus_clear::<D, _>(
@@ -623,7 +541,6 @@ impl<
                 ))
             }
             PhyColdExternalBinding::ChannelFrequencyInit(request) => {
-                observer.rf_boundary(PhyRfBoundary::BeforeChannelFrequencyInit);
                 Ok(PhyRfInitPrefixCompletion::ChannelFrequency(
                     crate::analog::frequency::channel_frequency_init::<D, _>(
                         self.timer, registers, request, record,
@@ -639,43 +556,21 @@ impl<
         }
     }
 
-    async fn run_param_rfpll<'a, O: PhyTargetObserver>(
+    async fn run_param_rfpll<'a>(
         &'a self,
         mut child: PhyParamTrackingRfpllTransition<'a>,
         registers: &'a mut (impl SharedPhyAccess + crate::executor::step::Registers),
         grant: &'a mut impl PhyGrantProtectPort,
-        observer: &'a mut O,
     ) -> Result<bool, PhyTargetPortError> {
-        let mut timing = crate::tracking::observation::EngineTiming::default();
-        let sample_age_micros = O::OBSERVE_RFPLL_AGE
-            .then(|| self.timer.now().as_micros())
-            .and_then(|now| {
-                match child
-                    .state()
-                    .temperature_observation()
-                    .freshness(now, u64::MAX)
-                {
-                    crate::tracking::temperature::Freshness::Fresh { age_micros } => {
-                        Some(age_micros)
-                    }
-                    _ => None,
-                }
-            });
         rfpll::envelope::<D, _>(self.timer, child.transition_mut(), registers, grant)?;
         if let Some(correction) = child.transition_mut().correction_mut() {
             {
                 use crate::executor::step::{Job, drive, rfpll::Cursor};
                 let mut job = Job::rfpll(Cursor::Correction(correction), self.timer.now())
                     .map_err(step::port_error)?;
-                drive::<D, _, _>(
-                    &mut job,
-                    registers,
-                    self.timer,
-                    O::OBSERVE_ENGINE_POLLS.then_some(&mut timing),
-                    observer.rfpll_engine_trace(),
-                )
-                .await
-                .map_err(step::port_error)?;
+                drive::<D, _, _>(&mut job, registers, self.timer, None, None)
+                    .await
+                    .map_err(step::port_error)?;
             }
             child
                 .transition_mut()
@@ -683,22 +578,12 @@ impl<
                 .map_err(|_| PhyTargetPortError::UnexpectedBinding)?;
             rfpll::envelope::<D, _>(self.timer, child.transition_mut(), registers, grant)?;
         }
-        let crate::tracking::rfpll::thermal::Action::Complete(outcome) = child.action() else {
+        let crate::tracking::rfpll::thermal::Action::Complete(_) = child.action() else {
             return Err(PhyTargetPortError::UnexpectedBinding);
         };
-        let request = child.request();
-        let corrected = child
+        child
             .commit()
-            .map_err(|_| PhyTargetPortError::UnexpectedBinding)?;
-        observer.rfpll_completed(crate::tracking::rfpll::Observation {
-            request,
-            outcome,
-            sample_age_micros,
-        });
-        if O::OBSERVE_ENGINE_POLLS {
-            observer.engine_completed(crate::tracking::observation::Operation::Rfpll, timing);
-        }
-        Ok(corrected)
+            .map_err(|_| PhyTargetPortError::UnexpectedBinding)
     }
 }
 
@@ -780,7 +665,7 @@ impl<
                     Err(PhyTargetPortError::RfOperationLimit)
                 } else {
                     let completion = TargetCompleter::<D, T>::new(self.timer)
-                        .complete_rf(binding, self.registers, &mut self.observer, record)
+                        .complete_rf(binding, self.registers, record)
                         .await?;
                     self.counters.rf_operations += 1;
                     Ok(PhyRegisterCompletion::Rf(completion))

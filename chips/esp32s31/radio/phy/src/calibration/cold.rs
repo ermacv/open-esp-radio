@@ -333,10 +333,6 @@ impl PhyColdMmioBinding {
         Ok(Self { outer_action })
     }
 
-    pub const fn outer_action(&self) -> PhyRfInitPrefixAction {
-        self.outer_action
-    }
-
     pub fn into_completion(self) -> Result<PhyRfInitPrefixCompletion, PhyColdLoweringError> {
         lower_prefix_mmio_completion(self.outer_action)
             .ok_or(PhyColdLoweringError::UnsupportedAction)

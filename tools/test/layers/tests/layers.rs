@@ -7377,7 +7377,7 @@ const COMPATIBILITY: &[(&str, usize, &str)] = &[
     ("chips/esp32s31/radio/phy/src/lib.rs", 1, BY_PHY_PROGRAMS),
     (
         "chips/esp32s31/radio/phy/src/tracking.rs",
-        2,
+        1,
         BY_PHY_PROGRAMS,
     ),
     (

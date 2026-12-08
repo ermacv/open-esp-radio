@@ -834,6 +834,14 @@ fn case_c(cx: &mut Cx<'_>) -> Result<(), Failure> {
         }
         other @ Sent::Refused(_) => failed.push(format!("case C: {other:?}")),
     }
+    // The power codes the sender's ordinary queue holds after its rounds:
+    // the codes its last frames were sent with.
+    let sender_up = snapshot(cx, SENDER, Snapshot::Up)?;
+    let queue_power: Vec<_> = sender_up
+        .iter()
+        .filter(|reading| reading.item == service::Item::MacTxQueuePower)
+        .collect();
+    keep(cx, SENDER, "queue-power-after-case-c", &queue_power);
     if failed.is_empty() {
         return Ok(());
     }
