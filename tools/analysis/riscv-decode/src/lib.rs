@@ -49,15 +49,19 @@
 
 use core::fmt;
 
+mod atomic;
 mod base;
+mod compressed;
 mod declared;
 mod effects;
 mod extensions;
 mod fields;
 mod float;
+mod multiply;
 mod reg;
 
-pub use base::{Atomic, Base, Multiply, ShiftAmount};
+pub use atomic::{AmoOp, AmoOrdering, Atomic};
+pub use base::{Base, Fence, FenceSet, ShiftAmount};
 pub use declared::{Declared, DeclaredError, FileSet, NotDecoded};
 pub use effects::{
     Access, AccessKind, Direction, Extend, LoadWidth, Memory, Registers, StackAccess, Width,
@@ -66,8 +70,9 @@ pub use extensions::{
     AddressOp, BasicOp, Csr, CsrOp, Integer, RegisterList, SingleBitOp, Stack, TableJump,
     list_registers, register_name,
 };
-pub use fields::{AmoOp, AmoOrdering, Fence, FenceSet, Imm};
+pub use fields::Imm;
 pub use float::{Float, Register, Rounding};
+pub use multiply::Multiply;
 pub use reg::{FReg, Reg};
 
 /// A set of instruction-set extensions beside the RV32I base.
@@ -218,9 +223,9 @@ impl fmt::Display for Instruction {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Instruction::Unimp => f.write_str("unimp"),
-            Instruction::I(base) => fmt::Display::fmt(&base.inst(), f),
-            Instruction::M(multiply) => fmt::Display::fmt(&multiply.inst(), f),
-            Instruction::A(atomic) => fmt::Display::fmt(&atomic.inst(), f),
+            Instruction::I(base) => fmt::Display::fmt(base, f),
+            Instruction::M(multiply) => fmt::Display::fmt(multiply, f),
+            Instruction::A(atomic) => fmt::Display::fmt(atomic, f),
             Instruction::F(float) => fmt::Display::fmt(float, f),
             Instruction::Zicsr(csr) => fmt::Display::fmt(csr, f),
             Instruction::Zba(integer) => fmt::Display::fmt(integer, f),
@@ -381,32 +386,21 @@ fn decode_any(bytes: &[u8], length: Length) -> Option<(Instruction, Extensions)>
     if let Some(float) = float {
         return Some((Instruction::F(float), Extensions::F));
     }
-    // The instruction's bytes as a word: a 16-bit encoding is its low half.
-    let code = match length {
-        Length::Bits16 => [low, high, 0, 0],
-        Length::Bits32 => *bytes.first_chunk()?,
-    };
-    // C.ADDI16SP with a zero immediate is reserved; rv-asm 0.2.1 decodes it
-    // as `addi sp, sp, 0`.
-    if half == 0x6101 {
-        return None;
+    match length {
+        Length::Bits16 => {
+            compressed::half(half).map(|base| (Instruction::I(base), Extensions::NONE))
+        }
+        Length::Bits32 => {
+            let word = u32::from_le_bytes(*bytes.first_chunk()?);
+            if let Some(base) = base::word(word) {
+                Some((Instruction::I(base), Extensions::NONE))
+            } else if let Some(multiply) = multiply::word(word) {
+                Some((Instruction::M(multiply), Extensions::M))
+            } else {
+                atomic::word(word).map(|atomic| (Instruction::A(atomic), Extensions::A))
+            }
+        }
     }
-    let (inst, compressed) =
-        rv_asm::Inst::decode(u32::from_le_bytes(code), rv_asm::Xlen::Rv32).ok()?;
-    if (compressed == rv_asm::IsCompressed::Yes) != (length == Length::Bits16) {
-        return None;
-    }
-    // rv-asm 0.2.1 zero-extends C.ANDI's six-bit immediate. Normalize here so
-    // every consumer sees the ISA's signed immediate (C extension, integer ALU).
-    let inst = match (length, inst) {
-        (Length::Bits16, rv_asm::Inst::Andi { imm, dest, src1 }) => rv_asm::Inst::Andi {
-            imm: rv_asm::Imm::new_i32((imm.as_u32() << 26).cast_signed() >> 26),
-            dest,
-            src1,
-        },
-        (_, inst) => inst,
-    };
-    base::of(inst)
 }
 
 #[cfg(test)]

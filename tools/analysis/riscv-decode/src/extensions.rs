@@ -1,17 +1,18 @@
 //! RV32 bit-manipulation (Zba, Zbb, Zbs), code-size (Zcb, Zcmp) and CSR
-//! access (Zicsr) encodings, which the pinned rv-asm 0.2.1 does not decode.
+//! access (Zicsr) encodings.
 //!
-//! Zcmp occupies the 16-bit encoding
-//! space rv-asm reads as C.FSDSP, and Zcb the reserved space of quadrants 0
-//! and 1, so those spaces are classified here before rv-asm sees them. Zcmt
-//! table jumps need the `jvt` CSR and stay unsupported.
+//! Zcmp occupies the 16-bit encoding space C's map gives C.FSDSP, and Zcb
+//! the reserved space of quadrants 0 and 1, so those spaces are classified
+//! here before C's forms ([`crate::compressed`]). Zcmt table jumps need the
+//! `jvt` CSR and stay unsupported.
 //! Encodings: <https://docs.riscv.org/reference/isa/unpriv/b-st-ext.html> and
 //! <https://docs.riscv.org/reference/isa/unpriv/zc.html> and
 //! <https://docs.riscv.org/reference/isa/unpriv/zicsr.html>.
 use crate::Reg;
-use crate::base::{Base, Multiply};
+use crate::base::Base;
 use crate::effects::{Direction, Memory, Registers, StackAccess};
 use crate::fields::Imm;
+use crate::multiply::Multiply;
 use crate::{Extensions, Instruction, Operand, field};
 use core::fmt;
 

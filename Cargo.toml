@@ -349,9 +349,9 @@ proc-macro2 = "1.0.107"
 quote = "1.0.47"
 rustc-demangle = "0.1.28"
 rustix = "1.1.6"
-# Exact: the decoder's behaviour is part of the analysis identities
-# riscv-lift records (`rv-asm-0.2.1`), and riscv-decode corrects this
-# version's decoding (tools/analysis/riscv-decode/README.md).
+# Exact: the oracle riscv-decode's own decoding of the base, M, A and C
+# forms is compared with (tools/analysis/riscv-decode/tests/rv_asm_oracle.rs),
+# and riscv-execute's tests encode with it.
 rv-asm = "=0.2.1"
 serde = "1.0.229"
 serde_json = "1.0.157"
