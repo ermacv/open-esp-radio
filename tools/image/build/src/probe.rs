@@ -238,7 +238,7 @@ pub fn build(parent: Parent, root: &Path, package: &str, jobs: Option<usize>) ->
         let name = elf.file_name().ok_or("probe executable has no file name")?;
         let values = values.borrow();
         let report = values.taken("probe", name.to_str()).and_then(|taken| {
-            Ok(oer_tools_image_checks::stack::reachability::probe(
+            oer_tools_image_checks::stack::reachability::probe(
                 parent,
                 oer_tools_image_checks::stack::Environment {
                     fs: &oer_tools_os_durable::Host,
@@ -246,10 +246,12 @@ pub fn build(parent: Parent, root: &Path, package: &str, jobs: Option<usize>) ->
                 root,
                 &profile,
                 &policy,
-                elf,
-                &output.join(name),
-                taken,
-            )?)
+                oer_tools_image_checks::stack::reachability::ProbeElf {
+                    path: elf,
+                    output: &output.join(name),
+                    taken,
+                },
+            )
         });
         if let Err(error) = report {
             eprintln!(

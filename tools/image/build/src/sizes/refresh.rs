@@ -189,8 +189,14 @@ fn one(
                 &profile,
                 &policy,
                 &input.join(file),
-                bootstrap,
-                links.fact(stage, None)?,
+                oer_tools_image_checks::stack::Link {
+                    stage: if bootstrap {
+                        oer_chips_family_facts::generate::Stage::Bootstrap
+                    } else {
+                        oer_chips_family_facts::generate::Stage::Runtime
+                    },
+                    taken: links.fact(stage, None)?,
+                },
             )?,
         );
     }

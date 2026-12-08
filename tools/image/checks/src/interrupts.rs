@@ -771,8 +771,10 @@ pub fn interrupt_stacks(
         root,
         &profile,
         elf,
-        oer_chips_family_facts::generate::Stage::Runtime,
-        taken,
+        crate::stack::Link {
+            stage: oer_chips_family_facts::generate::Stage::Runtime,
+            taken,
+        },
     )?)
 }
 

@@ -414,8 +414,10 @@ impl Gates {
                 input.root,
                 profile,
                 input.elf,
-                oer_chips_family_facts::generate::Stage::Runtime,
-                input.taken,
+                crate::stack::Link {
+                    stage: oer_chips_family_facts::generate::Stage::Runtime,
+                    taken: input.taken,
+                },
             )
             .and_then(|mut image| {
                 image.hold_irq_stacks_to(input.policy)?;
@@ -757,8 +759,10 @@ impl Gates {
             input.root,
             input.profile,
             input.elf,
-            oer_chips_family_facts::generate::Stage::Bootstrap,
-            input.taken,
+            crate::stack::Link {
+                stage: oer_chips_family_facts::generate::Stage::Bootstrap,
+                taken: input.taken,
+            },
         ) {
             Ok(image) => image,
             Err(error) => {

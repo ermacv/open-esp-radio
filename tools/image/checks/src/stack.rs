@@ -33,6 +33,14 @@ use std::rc::Rc;
 use oer_chips_family_facts::generate::{RootKind, Stage};
 use oer_tools_analysis_riscv_program::facts::ImageFacts;
 use oer_tools_image_stack::taken::Fact as Taken;
+
+/// The link that made an ELF: its stage (which roots it holds) and the
+/// compiler's facts that link read.
+#[derive(Clone, Copy, Debug)]
+pub struct Link<'a> {
+    pub stage: Stage,
+    pub taken: &'a Taken,
+}
 use oer_tools_image_stack::{
     Analysis, Bound, Dwarf, Function, Reason, Resolutions, Summary, analyze, image_resolutions,
     location_queries, parse_summaries, read_debug, read_locations, stack_sizes,
@@ -184,8 +192,7 @@ impl Image {
         root: &Path,
         profile: &oer_tools_chip_profile::Profile,
         elf: &Path,
-        stage: Stage,
-        taken: &Taken,
+        link: Link<'_>,
     ) -> Result<Self> {
         Self::read_with_inputs(
             parent,
@@ -193,8 +200,7 @@ impl Image {
             root,
             profile,
             elf,
-            stage,
-            taken,
+            link,
             &mut oer_tools_os_durable::inputs::Inputs::default(),
         )
     }
@@ -207,14 +213,13 @@ impl Image {
         root: &Path,
         profile: &oer_tools_chip_profile::Profile,
         elf: &Path,
-        stage: Stage,
-        taken: &Taken,
+        link: Link<'_>,
         inputs: &mut oer_tools_os_durable::inputs::Inputs,
     ) -> Result<Self> {
         let elf = fs
             .read(elf)
             .map_err(|error| format!("cannot read {}: {error}", elf.display()))?;
-        Self::of_bytes_with_inputs(parent, fs, root, profile, elf, stage, taken, inputs)
+        Self::of_bytes_with_inputs(parent, fs, root, profile, elf, link, inputs)
     }
 
     /// Hold the interrupt stacks to `policy`'s margin: the image's own, where
@@ -238,8 +243,7 @@ impl Image {
         root: &Path,
         profile: &oer_tools_chip_profile::Profile,
         elf: Vec<u8>,
-        stage: Stage,
-        taken: &Taken,
+        link: Link<'_>,
     ) -> Result<Self> {
         Self::of_bytes_with_inputs(
             parent,
@@ -247,8 +251,7 @@ impl Image {
             root,
             profile,
             elf,
-            stage,
-            taken,
+            link,
             &mut oer_tools_os_durable::inputs::Inputs::default(),
         )
     }
@@ -259,8 +262,7 @@ impl Image {
         root: &Path,
         profile: &oer_tools_chip_profile::Profile,
         elf: Vec<u8>,
-        stage: Stage,
-        taken: &Taken,
+        link: Link<'_>,
         inputs: &mut oer_tools_os_durable::inputs::Inputs,
     ) -> Result<Self> {
         let rom = profile.facts.rom.as_ref().ok_or_else(|| {
@@ -289,11 +291,11 @@ impl Image {
                     &root.join(profile.stack_policy()),
                     inputs,
                 )?;
-                Contract::of(profile, policy.irq_stack_margin_percent()?, stage)?
+                Contract::of(profile, policy.irq_stack_margin_percent()?, link.stage)?
             }
             _ => None,
         };
-        let mut image = Self::new(elf, &[&rom_elf], &summaries, contract, taken)?;
+        let mut image = Self::new(elf, &[&rom_elf], &summaries, contract, link.taken)?;
         image.observed_functions = profile.facts.observed_functions.clone();
         Ok(image)
     }

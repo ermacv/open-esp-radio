@@ -101,8 +101,10 @@ impl Spec {
             &self.root,
             &profile,
             elf,
-            oer_chips_family_facts::generate::Stage::Runtime,
-            &taken,
+            crate::stack::Link {
+                stage: oer_chips_family_facts::generate::Stage::Runtime,
+                taken: &taken,
+            },
             inputs,
         )?;
         image.hold_irq_stacks_to(&policy)?;

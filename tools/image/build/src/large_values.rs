@@ -251,11 +251,7 @@ impl Report {
         stage: &str,
         binary: Option<&str>,
     ) -> Result<&oer_tools_image_stack::taken::Fact> {
-        Ok(oer_tools_image_stack::taken::find(
-            &self.taken,
-            stage,
-            binary,
-        )?)
+        oer_tools_image_stack::taken::find(&self.taken, stage, binary)
     }
 
     /// Write the image's taken-address fact (`taken.json`) into `output`.
