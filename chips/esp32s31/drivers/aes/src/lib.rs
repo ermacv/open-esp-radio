@@ -29,7 +29,6 @@ use oer_portable_crypto::{
     block::{Aes128Engine, Block, BlockEngine, EngineStopped},
 };
 use oer_portable_settle::{Settle, SettleCounter, SettleLimit, settle};
-use oer_portable_time::Duration;
 use zeroize::Zeroize;
 
 /// The named settle of one Typical block, from its start to `STATE`
@@ -40,10 +39,7 @@ use zeroize::Zeroize;
 /// 2026-11-02, 320.3 MHz CPU): the start to `STATE` reading idle, polled
 /// back to back, took 270–279 cycles (0.87 µs) over 256 blocks. The settle
 /// allows ten times that and stays under [`SettleLimit::MAX`].
-pub const BLOCK_SETTLE: SettleLimit = match SettleLimit::new(Duration::from_micros(10)) {
-    Some(limit) => limit,
-    None => panic!("a block's settle lies within the longest a settle may wait"),
-};
+pub const BLOCK_SETTLE: SettleLimit = SettleLimit::constant::<10>();
 
 /// What the accelerator showed when it stopped an operation: the driver's
 /// record, which its holder reads ([`AesBlocks::last_stop`]). The engine's

@@ -1091,10 +1091,7 @@ pub enum MacTxDetachReason {
 /// SOURCE: complete `libpp[lmac.o]::lmacStopTransmit` (`PROMOTED_LMAC_TX`)
 /// forces CCA to three and delays 16 us before it samples VALID.
 pub const MAC_TX_ABORT_SETTLE: oer_portable_settle::SettleLimit =
-    match oer_portable_settle::SettleLimit::new(oer_portable_time::Duration::from_micros(16)) {
-        Some(limit) => limit,
-        None => panic!("the abort's settle is within a settle's limit"),
-    };
+    oer_portable_settle::SettleLimit::constant::<16>();
 
 /// How one queue's abort ([`WifiRadioRegisters::abort_mac_tx`]) ended.
 #[derive(Debug, Eq, PartialEq)]

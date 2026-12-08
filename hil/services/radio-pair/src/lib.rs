@@ -1253,8 +1253,8 @@ pub struct KeeperRecord {
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub enum AnomalySeen {
     /// A completed descriptor's `LENGTH` the walker must not write: its
-    /// control word, when the walk read one.
-    Length { word: Option<u32> },
+    /// control word.
+    Length { word: u32 },
     /// The doorbell still pending past its settle.
     DoorbellPending,
 }

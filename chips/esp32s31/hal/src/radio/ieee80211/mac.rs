@@ -28,7 +28,6 @@ use crate::types::{
 use crate::radio::ieee80211::dma::tx_storage::CommitTxDma;
 use oer_portable_memory::PreparedTxDma;
 use oer_portable_settle::SettleLimit;
-use oer_portable_time::Duration;
 
 use crate::radio::ieee80211::registers::{WifiRadioRegisters, WifiRxDmaRegisters};
 
@@ -183,10 +182,7 @@ impl<'registers> WifiMacColdHal<'registers> {
 /// SOURCE: complete pinned `libpp.a[hal_mac.o]::hal_mac_deinit`, its wait
 /// after the stop request; run 230/3a (the vendor's order: the walker's
 /// edge, the stop request and 20 µs, then `RST_WIFIMAC`).
-pub const MAC_STOP_HOLD: SettleLimit = match SettleLimit::new(Duration::from_micros(20)) {
-    Some(limit) => limit,
-    None => panic!("the stop's hold is a valid settle"),
-};
+pub const MAC_STOP_HOLD: SettleLimit = SettleLimit::constant::<20>();
 
 /// The proof that [`WifiMacHal::open_core`] was called: the core clocked
 /// with its runtime stop held at that call. The receive ring's cold

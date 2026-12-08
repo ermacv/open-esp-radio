@@ -1311,7 +1311,6 @@ dependencies = [
  "oer-chips-esp32s31-hal",
  "oer-portable-crypto",
  "oer-portable-settle",
- "oer-portable-time",
  "zeroize",
 ]
 
@@ -2051,6 +2050,9 @@ version = "0.1.0"
 [[package]]
 name = "oer-portable-hand-over"
 version = "0.1.0"
+dependencies = [
+ "oer-portable-bounded",
+]
 
 [[package]]
 name = "oer-portable-hot"

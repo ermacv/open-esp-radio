@@ -257,6 +257,12 @@ impl<const COUNT: usize> Index<COUNT> {
         Index(self.0 / step)
     }
 
+    /// The entry of `table` at this index, by value; [`Self::entry`] reads
+    /// it.
+    pub fn read<T: Copy>(self, table: &[T; COUNT]) -> T {
+        *self.entry(table)
+    }
+
     /// The entry of `table` at this index. The index is reduced below the
     /// table's length where it is read, so the read has no bounds check and
     /// no panic path.
@@ -265,19 +271,19 @@ impl<const COUNT: usize> Index<COUNT> {
     ///
     /// ```compile_fail,E0308
     /// let index = oer_portable_bounded::Index::<4>::FIRST;
-    /// let entry = index.read(&[0_u8; 5]);
+    /// let entry = index.entry(&[0_u8; 5]);
     /// # let _ = entry;
     /// ```
     #[expect(
         clippy::indexing_slicing,
         reason = "the index is reduced below the table's length, a nonzero constant"
     )]
-    pub fn read<T: Copy>(self, table: &[T; COUNT]) -> T {
-        table[self.0 % Self::LENGTH]
+    pub fn entry<T>(self, table: &[T; COUNT]) -> &T {
+        &table[self.0 % Self::LENGTH]
     }
 
     /// The entry of `table` at this index, to write; reduced as
-    /// [`Self::read`] is.
+    /// [`Self::entry`] is.
     #[expect(
         clippy::indexing_slicing,
         reason = "the index is reduced below the table's length, a nonzero constant"

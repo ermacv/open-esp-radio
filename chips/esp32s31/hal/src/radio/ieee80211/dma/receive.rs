@@ -33,7 +33,6 @@ use core::mem::{MaybeUninit, replace};
 use oer_portable_memory::Occupied;
 use oer_portable_memory::arena::{Arena, Brand, Handle, Lent, Quiet, Released, Span};
 use oer_portable_settle::{Settle, SettleCounter, SettleLimit, Unsettled, settle};
-use oer_portable_time::Duration;
 
 use oer_chips_family_drivers_receive_list::{
     Completed, Exchangeable, Geometry, LeftRaw, Port, Raw, RawNext, Rearmable, ReceiveList, Rung,
@@ -59,10 +58,7 @@ mod tests;
 /// observation every time (`max_attempts` 1, the receive path's
 /// `RELOAD_SETTLE_LIMIT`); `HW_RX_STALL_UNDER_LOAD_EXIT_20261119`'s 15 817
 /// exits rang it under this limit, none unsettled.
-pub const RELOAD_SETTLE: SettleLimit = match SettleLimit::new(Duration::from_micros(20)) {
-    Some(limit) => limit,
-    None => panic!("the doorbell's settle is a valid settle"),
-};
+pub const RELOAD_SETTLE: SettleLimit = SettleLimit::constant::<20>();
 
 /// The descriptors of a receive ring. Placed by the image (`dma_static!`).
 #[repr(C)]
@@ -455,12 +451,7 @@ where
         let base = self.table.base;
         let (last, next) = self.walker.cursor();
         let tail = self.list.tail();
-        let tail_done = self
-            .table
-            .descriptors
-            .ring
-            .get(tail.get())
-            .is_some_and(|descriptor| descriptor.word0().rx_done());
+        let tail_done = tail.entry(&self.table.descriptors.ring).word0().rx_done();
         let again = self.walker.cursor();
         Standing {
             last: cursor_ring_index(last, base, N),
@@ -604,7 +595,7 @@ where
     K: SettleCounter + ?Sized,
 {
     type Buffer = Handle<B>;
-    type Control = Option<WifiRxDmaDescriptorControl>;
+    type Control = WifiRxDmaDescriptorControl;
     type Single = Span<B>;
     type Last = LastBytes<B>;
 
@@ -622,16 +613,18 @@ where
     }
 
     fn word(&self, at: Index<N>) -> Word {
-        match self.descriptors.get(at.get()).map(RxDescriptor::word0) {
-            Some(word) if word.rx_done() => Word::Done {
+        let word = at.entry(self.descriptors).word0();
+        if word.rx_done() {
+            Word::Done {
                 length: word.length(),
-            },
-            _ => Word::Armed,
+            }
+        } else {
+            Word::Armed
         }
     }
 
     fn control(&self, at: Index<N>) -> Self::Control {
-        self.descriptors.get(at.get()).map(RxDescriptor::word0)
+        at.entry(self.descriptors).word0()
     }
 
     fn single(&self, length: u16) -> Option<Span<B>> {
@@ -713,30 +706,25 @@ where
         // The run's links to each other are the walker's own path and stay;
         // the last one's becomes zero (it is then held), and for a chain the
         // one before it too (it becomes the tail).
-        if let Some(last) = self.descriptors.get(unit.last().get()) {
-            last.publish_next(None);
-        }
-        if unit.count() > 1
-            && let Some(tail) = self.descriptors.get(unit.last().retreat().get())
-        {
-            tail.publish_next(None);
+        unit.last().entry(self.descriptors).publish_next(None);
+        if unit.count() > 1 {
+            unit.last()
+                .retreat()
+                .entry(self.descriptors)
+                .publish_next(None);
         }
         for offset in 0..unit.count() {
-            if let Some(descriptor) = self.descriptors.get(unit.first().advance(offset).get()) {
-                descriptor.publish_word0(RxRing::<B, BYTES, N, W>::ARMED);
-            }
+            unit.first()
+                .advance(offset)
+                .entry(self.descriptors)
+                .publish_word0(RxRing::<B, BYTES, N, W>::ARMED);
         }
     }
 
     fn link(&mut self, tail: Index<N>, first: Index<N>) {
-        let (Some(tail), Some(first)) = (
-            self.descriptors.get(tail.get()),
-            self.links.get(first.get()),
-        ) else {
-            return;
-        };
+        let first = first.read(self.links);
         self.walker.fence();
-        tail.publish_next(Some(*first));
+        tail.entry(self.descriptors).publish_next(Some(first));
         self.walker.fence();
     }
 

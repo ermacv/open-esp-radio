@@ -16,10 +16,7 @@ pub mod ops;
 
 /// Named minimum settle between asserting SAR-I2C reset and enabling power.
 pub const SAR_I2C_RESET_SETTLE: oer_portable_settle::SettleLimit =
-    match oer_portable_settle::SettleLimit::new(oer_portable_time::Duration::from_micros(1)) {
-        Some(limit) => limit,
-        None => panic!("the SAR-I2C reset settle lies within the longest a settle may wait"),
-    };
+    oer_portable_settle::SettleLimit::constant::<1>();
 
 /// Why the physical temperature/SAR-I2C owner could not change epoch.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

@@ -173,13 +173,9 @@ impl<T, const DEPTH: usize, C: SpscCursor> AffineSpscQueue<T, DEPTH, C> {
         }
     }
 
-    /// The cell a cursor position names.
-    #[expect(
-        clippy::indexing_slicing,
-        reason = "internal invariant: a cursor reduced modulo DEPTH is below DEPTH"
-    )]
+    /// The cell a cursor position names: the cursor's residue by `DEPTH`.
     fn slot(&self, cursor: usize) -> &UnsafeCell<MaybeUninit<T>> {
-        &self.values[cursor % Self::SLOTS]
+        oer_portable_bounded::Index::<DEPTH>::residue(cursor).entry(&self.values)
     }
 
     const fn advance(cursor: usize) -> usize {

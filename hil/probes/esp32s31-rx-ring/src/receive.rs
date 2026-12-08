@@ -487,7 +487,7 @@ pub(crate) fn give_back_down(receive: &Receive) -> Result<(), Unclaimed> {
 /// The keeper's record and outcome in the service's words.
 pub(crate) fn record_of(
     record: &KeeperRecord,
-    outcome: KeeperOutcome<Option<WifiRxDmaDescriptorControl>>,
+    outcome: KeeperOutcome<WifiRxDmaDescriptorControl>,
 ) -> oer_hil_services_radio_pair::KeeperRecord {
     use oer_chips_family_drivers_receive_list::Anomaly;
     use oer_hil_services_radio_pair::AnomalySeen;
@@ -502,9 +502,9 @@ pub(crate) fn record_of(
         blocked: record.blocked,
         anomaly: match outcome {
             KeeperOutcome::Stopped => None,
-            KeeperOutcome::AfterAnomaly(Anomaly::Length { word }) => Some(AnomalySeen::Length {
-                word: word.map(|word| word.bits()),
-            }),
+            KeeperOutcome::AfterAnomaly(Anomaly::Length { word }) => {
+                Some(AnomalySeen::Length { word: word.bits() })
+            }
             KeeperOutcome::AfterAnomaly(Anomaly::DoorbellPending) => {
                 Some(AnomalySeen::DoorbellPending)
             }

@@ -69,10 +69,7 @@ impl EntropyStatus {
 pub const READ_GAP: Duration = Duration::from_micros(2);
 
 /// The settle that waits out [`READ_GAP`], checked when the crate compiles.
-const READ_GAP_SETTLE: SettleLimit = match SettleLimit::new(READ_GAP) {
-    Some(limit) => limit,
-    None => panic!("the read gap is a valid settle limit"),
-};
+const READ_GAP_SETTLE: SettleLimit = SettleLimit::constant::<{ READ_GAP.as_micros() }>();
 
 /// Why the generator gave no word.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
