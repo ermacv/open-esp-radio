@@ -42,7 +42,7 @@ use oer_portable_riscv::machine::{MCAUSE, MEPC, MSCRATCH, MSTATUS, status};
 use oer_portable_riscv::trigger::TCONTROL;
 use oer_tools_analysis_elf::rv32::{self, Role};
 use oer_tools_analysis_riscv_decode::{
-    Base as Rv32i, Csr, Extensions, Instruction, Reg, Stack, decode,
+    Base as Rv32i, Csr, Extensions, Instruction, Reg, Stack, TrapReturn, decode,
 };
 use oer_tools_analysis_riscv_model::{Error, ErrorCode, Result, Work};
 use oer_tools_analysis_riscv_program::facts::ImageFacts;
@@ -193,7 +193,9 @@ fn check(
             }
             let pc = state.pc;
             let bytes = code(file, pc).ok_or_else(|| fail(pc, "leaves the code"))?;
-            if bytes.get(..4) == Some(&MRET.to_le_bytes()) {
+            let decoded = decode(bytes, Extensions::ALL).map_err(|_| fail(pc, "undecodable"))?;
+            let instruction = decoded.instruction();
+            if instruction == Instruction::TrapReturn(TrapReturn::Machine) {
                 match state.phase {
                     Phase::Entry => return Err(fail(pc, "returns before calling its handler")),
                     Phase::Exit => {
@@ -202,8 +204,6 @@ fn check(
                     }
                 }
             }
-            let decoded = decode(bytes, Extensions::ALL).map_err(|_| fail(pc, "undecodable"))?;
-            let instruction = decoded.instruction();
             let next = pc.wrapping_add(decoded.length().bytes() as u32);
             let step = state.step(&instruction, pc);
             state.deepen().map_err(|message| fail(pc, message))?;
@@ -253,9 +253,6 @@ fn check(
     }
     found.ok_or_else(|| fail(entry, "never calls a handler"))
 }
-
-/// `mret`.
-const MRET: u32 = 0x3020_0073;
 
 /// The code bytes at `address`, to the end of their section.
 fn code<'a>(file: &oer_tools_analysis_elf::Elf<'a>, address: u32) -> Option<&'a [u8]> {
@@ -748,6 +745,9 @@ impl State {
 
     fn step(&mut self, instruction: &Instruction, pc: u32) -> Step {
         match *instruction {
+            // `mret` ends the walk before a step; another trap return ends
+            // no trap of machine mode.
+            Instruction::TrapReturn(_) => Step::Fail("returns by a trap return of another mode"),
             Instruction::Unimp => Step::Fail("traps before calling its handler"),
             Instruction::I(inst) => match inst {
                 Rv32i::Lb { offset, base, dest } | Rv32i::Lbu { offset, base, dest } => {

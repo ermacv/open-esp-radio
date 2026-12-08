@@ -46,12 +46,9 @@ impl FunctionDecoder for RiscvDecoder {
     fn unsupported_flow(&self, bytes: &[u8]) -> UnsupportedFlow {
         // ISA structure only, not CSR/privileged execution support. Zicsr:
         // https://docs.riscv.org/reference/isa/unpriv/zicsr.html
-        // Trap returns transfer through architectural CSR state, not a static target.
+        // The trap returns are decoded ([`InstructionFlow::TrapReturn`]).
         if let Ok(raw) = <[u8; 4]>::try_from(bytes) {
             let word = u32::from_le_bytes(raw);
-            if matches!(word, 0x30200073 | 0x10200073) {
-                return UnsupportedFlow::Indirect;
-            }
             if word == 0x10500073
                 || ((word & 0x7f) == 0x73 && matches!((word >> 12) & 7, 1 | 2 | 3 | 5 | 6 | 7))
             {
@@ -101,6 +98,7 @@ impl FunctionDecoder for RiscvDecoder {
             | Instruction::Zbs(_)
             | Instruction::Zcmp(_)
             | Instruction::Zifencei => InstructionFlow::Next,
+            Instruction::TrapReturn(_) => InstructionFlow::TrapReturn,
         };
         Some(DecodedOp {
             length: width as u8,
@@ -262,6 +260,15 @@ mod tests {
         assert_eq!((decoded.length, decoded.text.as_str()), (4, "fence.i"));
         assert_eq!(RiscvDecoder.lift(&fence_i).operation(), SemanticOp::None);
     }
+    #[test]
+    fn a_trap_return_is_its_own_flow() {
+        let flow = |word: u32| RiscvDecoder.decode(&word.to_le_bytes()).unwrap().flow;
+        // mret; sret; dret
+        for word in [0x3020_0073u32, 0x1020_0073, 0x7b20_0073] {
+            assert_eq!(flow(word), InstructionFlow::TrapReturn, "{word:#010x}");
+        }
+    }
+
     #[test]
     fn only_a_jump_through_a_link_register_at_zero_that_links_none_returns() {
         let flow = |word: u32| RiscvDecoder.decode(&word.to_le_bytes()).unwrap().flow;

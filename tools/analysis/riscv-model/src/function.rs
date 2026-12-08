@@ -113,6 +113,10 @@ pub enum InstructionFlow {
     Return {
         base: u8,
     },
+    /// A return from a trap (`mret`, `sret`, `dret`): it leaves the
+    /// function as a return does. Where control goes (the trap's saved
+    /// `epc`) the analysis does not claim.
+    TrapReturn,
     /// Illegal-instruction trap; continuation depends on image trap semantics.
     Trap,
     Stop,

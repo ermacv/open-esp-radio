@@ -512,8 +512,22 @@ const fn csr(word: u32) -> u16 {
     u16::from_le_bytes([low, high])
 }
 
-/// A Zba, Zbb, Zbs, Zicsr or Zifencei word, with the extension it needs.
+/// A Zba, Zbb, Zbs, Zicsr or Zifencei word, or a trap return, with the
+/// extension it needs.
 fn word(word: u32) -> Option<(Instruction, Extensions)> {
+    // SOURCE: the privileged ISA, "Trap-Return Instructions": MRET and SRET
+    // are SYSTEM with funct3 PRIV and rd and rs1 zero, funct12 0x302 and
+    // 0x102; the debug specification, "Debug Mode": DRET is funct12 0x7b2.
+    // Privileged instructions need no unprivileged extension.
+    let trap_return = match word {
+        0x3020_0073 => Some(crate::TrapReturn::Machine),
+        0x1020_0073 => Some(crate::TrapReturn::Supervisor),
+        0x7b20_0073 => Some(crate::TrapReturn::Debug),
+        _ => None,
+    };
+    if let Some(trap_return) = trap_return {
+        return Some((Instruction::TrapReturn(trap_return), Extensions::NONE));
+    }
     let dest = Reg::field::<7>(word);
     let funct3 = field::<12, 3>(word);
     let left = Reg::field::<15>(word);

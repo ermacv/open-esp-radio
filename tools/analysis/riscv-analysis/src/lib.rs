@@ -662,6 +662,9 @@ fn analyze_pass(
                     }
                 }
             }
+            // A trap return leaves the function as a return does; where it
+            // goes is not claimed.
+            InstructionFlow::TrapReturn => outgoing.push((None, EdgeKind::Return)),
             InstructionFlow::Trap => outgoing.push((None, EdgeKind::Trap)),
             InstructionFlow::Stop => {
                 summary.coverage.control_flow = false;
@@ -905,6 +908,93 @@ mod tests {
         fn value_relocation(&self, _: &FunctionRelocation, _: SemanticOp) -> ValueRelocation {
             unreachable!()
         }
+    }
+
+    /// Two-byte instructions: `2` is a trap return, anything else falls
+    /// through.
+    struct TrapReturns;
+    impl FunctionDecoder for TrapReturns {
+        fn decode(&self, bytes: &[u8]) -> Option<DecodedOp> {
+            Some(DecodedOp {
+                length: 2,
+                text: String::new(),
+                flow: if bytes[0] == 2 {
+                    InstructionFlow::TrapReturn
+                } else {
+                    InstructionFlow::Next
+                },
+            })
+        }
+        fn reference(
+            &self,
+            _: &FunctionRelocation,
+            _: &[FunctionRelocation],
+            _: u32,
+            _: &mut Work,
+        ) -> Result<NormalizedReference> {
+            unreachable!()
+        }
+    }
+    impl FunctionSemantics for TrapReturns {
+        fn lift(&self, _: &[u8]) -> Lifted {
+            Lifted::one(SemanticOp::None)
+        }
+        fn value_relocation(&self, _: &FunctionRelocation, _: SemanticOp) -> ValueRelocation {
+            unreachable!()
+        }
+    }
+    #[derive(Default)]
+    struct Records(Vec<FunctionRecord>);
+    impl FunctionSink for Records {
+        fn record(&mut self, record: &FunctionRecord, _: &mut Work) -> Result<()> {
+            self.0.push(record.clone());
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_trap_return_is_a_return_edge_and_closes_the_local_graph() {
+        let input = FunctionInput {
+            traps: crate::TrapSemantics::Unknown,
+            image: None,
+            section: 1,
+            extent: CodeRange {
+                start: 0,
+                length: 4,
+            },
+            bytes: &[0, 0, 2, 0],
+            relocations: &PreparedReferences::empty(),
+            data_ranges: &[],
+            jumps: &[],
+            returns: &NoSummaries,
+            call_behavior: &UnknownCallBehavior,
+        };
+        let mut records = Records::default();
+        research(
+            input,
+            &TrapReturns,
+            &mut Work::new(u64::MAX),
+            &mut records,
+            None,
+        )
+        .unwrap();
+        // The trap return's edge is a return, to no target the analysis
+        // claims.
+        assert!(
+            records.0.iter().any(|record| matches!(
+                record,
+                FunctionRecord::Edge {
+                    from: 2,
+                    target: None,
+                    relation: EdgeKind::Return,
+                    ..
+                }
+            )),
+            "{:?}",
+            records.0
+        );
+        // Every record closes the local graph: no stop, no gap.
+        assert!(records.0.iter().all(closes_local_graph), "{:?}", records.0);
     }
 
     #[test]

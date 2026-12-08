@@ -35,7 +35,9 @@ pub use oer_tools_analysis_riscv_decode::Reg;
 pub use runs::{C, Implemented, M, Runs};
 
 use memory::Fault;
-use oer_tools_analysis_riscv_decode::{Instruction, Length, LongerThan32Bits, decode, length};
+use oer_tools_analysis_riscv_decode::{
+    Instruction, Length, LongerThan32Bits, TrapReturn, decode, length,
+};
 use std::collections::BTreeMap;
 
 /// The width of an access.
@@ -150,6 +152,9 @@ pub enum Stop {
     Undecoded { parcel: u32 },
     /// An instruction whose meaning is a trap, which this machine has not.
     Trap(Trap),
+    /// A return from a trap (`mret`, `sret`, `dret`): it ends a handler,
+    /// and this machine models no privileged state to return to.
+    TrapReturn(TrapReturn),
     /// A read of a stack byte never written.
     UnwrittenStack { address: u32 },
     /// A read of a register the entry did not give and no instruction set.
@@ -296,6 +301,7 @@ impl Machine {
             | Instruction::Zbs(_)
             | Instruction::Zcmp(_)
             | Instruction::Zifencei => Err(Stop::Undecoded { parcel }),
+            Instruction::TrapReturn(trap_return) => Err(Stop::TrapReturn(trap_return)),
         }
     }
 

@@ -346,7 +346,7 @@ impl Execution<'_, '_> {
                     // function to a handler that may come back: no path ends
                     // there, so the proof does not either.
                     InstructionFlow::Trap | InstructionFlow::Stop => return Ok(None),
-                    InstructionFlow::Return { .. } => break,
+                    InstructionFlow::Return { .. } | InstructionFlow::TrapReturn => break,
                     InstructionFlow::Branch { displacement } => {
                         let Some((test, left, right)) = operation.branch else {
                             return Ok(None);

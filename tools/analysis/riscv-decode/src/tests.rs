@@ -274,10 +274,26 @@ fn zicsr_accesses_decode_with_their_csr_and_source() {
             csr: 0x340,
         })
     );
-    // mret and wfi are not CSR accesses and stay undecoded.
-    for word in [0x3020_0073u32, 0x1050_0073] {
-        assert!(!decodes(&word.to_le_bytes(), Extensions::ALL));
+    // `wfi` is no CSR access and stays undecoded.
+    assert!(!decodes(&0x1050_0073u32.to_le_bytes(), Extensions::ALL));
+}
+
+#[test]
+fn the_trap_returns_decode_with_no_extension_and_write_nothing() {
+    for (word, trap_return, text) in [
+        (0x3020_0073u32, TrapReturn::Machine, "mret"),
+        (0x1020_0073, TrapReturn::Supervisor, "sret"),
+        (0x7b20_0073, TrapReturn::Debug, "dret"),
+    ] {
+        let decoded = decode(&word.to_le_bytes(), Extensions::NONE).expect("a trap return");
+        assert_eq!(decoded.instruction(), Instruction::TrapReturn(trap_return));
+        assert_eq!(decoded.length(), Length::Bits32);
+        assert_eq!(decoded.instruction().writes(), Registers::NONE);
+        assert_eq!(decoded.instruction().memory(), Memory::None);
+        assert_eq!(decoded.instruction().to_string(), text);
     }
+    // Only the exact words: `mret` with a nonzero `rd` is no trap return.
+    assert!(!decodes(&0x3020_00f3u32.to_le_bytes(), Extensions::ALL));
 }
 
 #[test]
@@ -467,9 +483,9 @@ fn what_is_not_decoded_says_why_and_its_length_where_the_encoding_gives_one() {
         decode(&[0x1f, 0, 0, 0, 0, 0], Extensions::ALL),
         Err(Undecoded::LongerThan32Bits)
     );
-    // `mret` and the reserved `c.addi16sp sp, 0`: outside, of their length.
+    // `wfi` and the reserved `c.addi16sp sp, 0`: outside, of their length.
     assert_eq!(
-        decode(&0x3020_0073u32.to_le_bytes(), Extensions::ALL),
+        decode(&0x1050_0073u32.to_le_bytes(), Extensions::ALL),
         Err(Undecoded::Outside {
             length: Length::Bits32
         })

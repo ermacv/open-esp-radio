@@ -158,6 +158,21 @@ pub enum Instruction {
     /// Zifencei's `fence.i`: it orders the hart's instruction fetches after
     /// its earlier stores, and writes no register and no memory.
     Zifencei,
+    /// A return from a trap: it leaves the code it ends for the trap's
+    /// saved `epc` and privilege, which no field of it names. It writes no
+    /// register of either file and no memory.
+    TrapReturn(TrapReturn),
+}
+
+/// Which trap a trap return ends.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum TrapReturn {
+    /// `mret`.
+    Machine,
+    /// `sret`.
+    Supervisor,
+    /// `dret`, the end of debug mode.
+    Debug,
 }
 
 impl Instruction {
@@ -175,7 +190,7 @@ impl Instruction {
             Self::Zbb(integer) => integer.writes(),
             Self::Zbs(integer) => integer.writes(),
             Self::Zcmp(stack) => stack.writes(),
-            Self::Zifencei => Registers::NONE,
+            Self::Zifencei | Self::TrapReturn(_) => Registers::NONE,
         }
     }
 
@@ -192,7 +207,8 @@ impl Instruction {
             | Self::Zba(_)
             | Self::Zbb(_)
             | Self::Zbs(_)
-            | Self::Zifencei => Memory::None,
+            | Self::Zifencei
+            | Self::TrapReturn(_) => Memory::None,
         }
     }
 }
@@ -211,6 +227,9 @@ impl fmt::Display for Instruction {
             Instruction::Zbs(integer) => fmt::Display::fmt(integer, f),
             Instruction::Zcmp(stack) => fmt::Display::fmt(stack, f),
             Instruction::Zifencei => f.write_str("fence.i"),
+            Instruction::TrapReturn(TrapReturn::Machine) => f.write_str("mret"),
+            Instruction::TrapReturn(TrapReturn::Supervisor) => f.write_str("sret"),
+            Instruction::TrapReturn(TrapReturn::Debug) => f.write_str("dret"),
         }
     }
 }

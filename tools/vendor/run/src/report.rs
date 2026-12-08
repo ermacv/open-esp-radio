@@ -96,7 +96,11 @@ const fn stopped_at(stop: Stop) -> Option<u32> {
         | Stop::NotCode { address }
         | Stop::UnwrittenStack { address }
         | Stop::BusRefused { address, .. } => Some(address),
-        Stop::Undecoded { .. } | Stop::Trap(_) | Stop::UnsetRegister { .. } | Stop::Budget => None,
+        Stop::Undecoded { .. }
+        | Stop::Trap(_)
+        | Stop::TrapReturn(_)
+        | Stop::UnsetRegister { .. }
+        | Stop::Budget => None,
     }
 }
 

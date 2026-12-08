@@ -110,10 +110,10 @@ fn csr_accesses_write_only_their_destination() {
             "{word:#010x}"
         );
     }
-    // mret and wfi are not CSR accesses.
+    // A trap return writes no register of the model; `wfi` is not decoded.
     assert_eq!(
         RiscvDecoder.lift(&0x3020_0073u32.to_le_bytes()).operation(),
-        SemanticOp::Unsupported
+        SemanticOp::None
     );
     assert_eq!(
         RiscvDecoder.lift(&0x1050_0073u32.to_le_bytes()).operation(),
