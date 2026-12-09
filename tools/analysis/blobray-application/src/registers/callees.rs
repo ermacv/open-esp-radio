@@ -50,11 +50,14 @@ impl Callees {
                 };
                 let (_, elf) = inspect_source(bytes, &member.id, c, &mut symbols)?;
                 if !elf.as_ref().is_some_and(|elf| {
-                    elf::is_riscv32_little_endian(elf.bits, elf.little_endian, elf.machine)
-                        && matches!(
-                            elf::object_kind(elf.object_type),
-                            elf::ObjectKind::Relocatable | elf::ObjectKind::Executable
-                        )
+                    oer_tools_analysis_riscv_program::rv32::is_riscv32_little_endian(
+                        elf.bits,
+                        elf.little_endian,
+                        elf.machine,
+                    ) && matches!(
+                        elf::object_kind(elf.object_type),
+                        elf::ObjectKind::Relocatable | elf::ObjectKind::Executable
+                    )
                 }) {
                     out.definitions.truncate(start);
                     return Ok(());

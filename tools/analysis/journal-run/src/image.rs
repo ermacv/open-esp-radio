@@ -17,7 +17,7 @@
 
 use std::{collections::BTreeMap, fmt};
 
-use oer_tools_analysis_elf::{Elf, SectionKind, SymbolKind};
+use oer_tools_analysis_elf::{SectionKind, SymbolKind};
 use oer_tools_analysis_riscv_execute::{Contents, Layout, Memory, Segment};
 
 /// The tool's stack: 64 KiB, eight times a stack of 8 KiB that a base
@@ -187,7 +187,8 @@ fn lay_out(
     functions: &mut BTreeMap<u32, Function>,
     skipped: &mut Vec<String>,
 ) -> Result<Placed, LoadError> {
-    let elf = Elf::executable(bytes).map_err(|error| LoadError::Elf { file, error })?;
+    let elf = oer_tools_analysis_riscv_program::rv32::executable(bytes)
+        .map_err(|error| LoadError::Elf { file, error })?;
     let mut segments = Vec::new();
     let mut sections: Vec<(u32, u32, Option<&[u8]>)> = Vec::new();
     for section in elf.sections() {

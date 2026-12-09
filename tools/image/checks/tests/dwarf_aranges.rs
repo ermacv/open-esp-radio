@@ -173,7 +173,9 @@ fn staged_links_keep_cu_ranges_without_the_malformed_lto_accelerator() {
                 .is_some_and(|file| file.ends_with("leaf.rs"))
                 && frame.line == Some(5)
         }));
-        for function in fixed.functions().expect("fixture functions") {
+        for function in
+            oer_tools_analysis_riscv_program::code::functions(&fixed).expect("fixture functions")
+        {
             for address in (function.address..function.address + function.size).step_by(2) {
                 let frames = copied.frames(u64::from(address)).expect("staged frames");
                 assert_eq!(

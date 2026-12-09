@@ -10,6 +10,7 @@ description = "One function identity across binaries: the relocation-normalized 
 readme = "README.md"
 
 [dependencies]
+oer-tools-analysis-riscv-program = { path = "../riscv-program" }
 hex = { workspace = true }
 oer-tools-analysis-elf = { path = "../elf" }
 serde = { workspace = true, features = ["derive"] }

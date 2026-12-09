@@ -35,7 +35,8 @@ pub mod strict;
 pub mod task_stack;
 use oer_portable_bounded::Set;
 use oer_portable_riscv_isa::{BaseIsa, Isa, Name, Xlen};
-use oer_tools_analysis_elf::{Architecture, Reason};
+use oer_tools_analysis_elf::Reason;
+use oer_tools_analysis_riscv_program::attributes::{self, Architecture};
 use oer_tools_os_durable::{FileSystem, Kind};
 use oer_tools_os_process::{Parent, Program, owned::Child};
 use strict::InputSection;
@@ -146,8 +147,7 @@ fn check_architecture(
     file: &oer_tools_analysis_elf::Elf<'_>,
     harts: Harts<'_>,
 ) -> std::result::Result<(), String> {
-    let declared = match file
-        .architecture()
+    let declared = match attributes::architecture(file)
         .map_err(|error| format!("{name}: its build attributes cannot be read: {error}"))?
     {
         Architecture::Declared(declared) => declared,

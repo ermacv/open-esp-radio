@@ -152,7 +152,7 @@ fn run(cli: &Cli) -> Result<(String, u8), String> {
         Comparison::Registration => {
             let (library_path, library_pin) = pinned(&checkout.root, LIBRARY)?;
             out.push_str(&library_pin);
-            let elf = oer_tools_analysis_elf::Elf::executable(&rom_bytes)
+            let elf = oer_tools_analysis_riscv_program::rv32::executable(&rom_bytes)
                 .map_err(|error| format!("the ROM: {error}"))?;
             let script = link::script(
                 link::defined(&elf),

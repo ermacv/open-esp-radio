@@ -2625,6 +2625,7 @@ version = "0.1.0"
 dependencies = [
  "hex",
  "oer-tools-analysis-elf",
+ "oer-tools-analysis-riscv-program",
  "serde",
  "sha2 0.10.9",
 ]
@@ -2636,6 +2637,7 @@ dependencies = [
  "oer-portable-mmio",
  "oer-tools-analysis-elf",
  "oer-tools-analysis-riscv-execute",
+ "oer-tools-analysis-riscv-program",
  "oer-tools-test-journal",
 ]
 
@@ -2667,9 +2669,9 @@ dependencies = [
 name = "oer-tools-analysis-riscv-lift"
 version = "0.1.0"
 dependencies = [
- "oer-tools-analysis-elf",
  "oer-tools-analysis-riscv-decode",
  "oer-tools-analysis-riscv-model",
+ "oer-tools-analysis-riscv-program",
 ]
 
 [[package]]
@@ -2773,6 +2775,7 @@ dependencies = [
  "oer-portable-wire",
  "oer-tools-analysis-elf",
  "oer-tools-analysis-riscv-decode",
+ "oer-tools-analysis-riscv-program",
  "oer-tools-chip-profile",
  "oer-tools-image-bundle",
  "oer-tools-image-checks",
@@ -3291,6 +3294,7 @@ dependencies = [
  "oer-tools-analysis-function-identity",
  "oer-tools-analysis-riscv-lift",
  "oer-tools-analysis-riscv-model",
+ "oer-tools-analysis-riscv-program",
  "oer-tools-chip-profile",
  "oer-tools-os-durable",
  "oer-tools-os-process",
@@ -3312,8 +3316,8 @@ version = "0.1.0"
 dependencies = [
  "hex",
  "object",
- "oer-tools-analysis-elf",
  "oer-tools-analysis-function-identity",
+ "oer-tools-analysis-riscv-program",
  "serde",
  "sha2 0.10.9",
 ]
@@ -3342,9 +3346,9 @@ dependencies = [
  "oer-portable-mmio",
  "oer-portable-settle",
  "oer-portable-time",
- "oer-tools-analysis-elf",
  "oer-tools-analysis-journal-run",
  "oer-tools-analysis-riscv-execute",
+ "oer-tools-analysis-riscv-program",
  "oer-tools-chip-profile",
  "oer-tools-pins-artifacts",
  "oer-tools-repository-checkout",

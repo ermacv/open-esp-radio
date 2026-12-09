@@ -1,5 +1,5 @@
 use super::*;
-use oer_tools_analysis_elf::rv32::{
+use oer_tools_analysis_riscv_program::rv32::{
     R_RISCV_BRANCH, R_RISCV_CALL, R_RISCV_HI20, R_RISCV_JAL, R_RISCV_LO12_I, R_RISCV_RVC_BRANCH,
     R_RISCV_RVC_JUMP,
 };

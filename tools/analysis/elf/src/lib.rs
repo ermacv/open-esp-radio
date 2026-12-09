@@ -1,7 +1,8 @@
 //! The one view of ELF files and static archives: symbols with their
-//! aliases by address, sections, relocations with the one RV32 relocation
-//! table ([`rv32`]), the functions of a relocatable object with their
-//! relocation sites, and source locations from DWARF ([`dwarf`]).
+//! aliases by address, sections, segments, raw relocations, and source
+//! locations from DWARF ([`dwarf`]). It names no architecture: the reader
+//! of one gives its relocations, its functions and its attributes their
+//! meaning.
 //!
 //! Every host tool that reads an ELF reads it through this crate instead of
 //! parsing `llvm-nm` or `llvm-objdump` output or walking `object` itself.
@@ -33,19 +34,17 @@ use object::{
 use std::collections::BTreeMap;
 use std::fmt;
 
-mod attributes;
 pub mod classify;
 pub mod dwarf;
-pub mod rv32;
-
-pub use attributes::Architecture;
 
 /// Why a file could not be read.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Error(String);
 
 impl Error {
-    fn new(message: impl Into<String>) -> Self {
+    /// A refusal of a file, said in `message`: also a reader's of one
+    /// architecture, which refuses what this crate reads.
+    pub fn new(message: impl Into<String>) -> Self {
         Self(message.into())
     }
 }
@@ -351,7 +350,7 @@ pub enum Target {
     Section(usize),
     /// No symbol: the addend is the value.
     Absolute,
-    /// A form an RV32 ELF does not use.
+    /// A form this crate does not name.
     Other,
 }
 
@@ -363,7 +362,7 @@ pub struct Relocation {
     /// `r_offset`: the address it patches in a linked file, its offset in
     /// the section in a relocatable object.
     pub at: u64,
-    /// ELF `r_type`; [`rv32::kind`] describes it.
+    /// ELF `r_type`, whose meaning is the architecture's.
     pub r_type: u32,
     pub target: Target,
     pub addend: i64,
@@ -372,69 +371,23 @@ pub struct Relocation {
     pub implicit_addend: bool,
 }
 
-/// A code symbol with every other name at its address.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct Function {
-    pub address: u32,
-    pub size: u32,
-    /// Every symbol name at `address`, raw and sorted.
-    pub names: Vec<String>,
-    /// Index of the section that holds it.
-    pub section: usize,
-}
-
-impl Function {
-    /// The first name, or the address when it has none.
-    pub fn label(&self) -> String {
-        match self.names.first() {
-            Some(name) => name.clone(),
-            None => format!("{:#010x}", self.address),
-        }
-    }
-}
-
-/// What one relocation inside a relocatable function refers to.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum Reference {
-    /// A position in the function's own section: the target's offset
-    /// (addend included) from the function start. Section symbols and local
-    /// labels resolve here.
-    Local(i64),
-    /// A named symbol elsewhere.
-    Symbol(String),
-    /// A section or unnamed symbol of another section.
-    Anonymous,
-    /// A non-symbol target.
-    Other,
-}
-
-/// One relocation inside a relocatable function.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct Site {
-    /// Byte offset from the function start.
-    pub offset: usize,
-    /// ELF `r_type`.
-    pub r_type: u32,
-    pub reference: Reference,
-}
-
-/// A defined, sized function of a relocatable object (or of an ELF image)
-/// with its bytes and the relocations inside them, by offset.
-#[derive(Clone, Debug)]
-pub struct Code<'data> {
-    /// Archive member, or empty for a standalone file.
-    pub member: String,
-    /// Index of its symbol in the static symbol table.
-    pub symbol: usize,
-    pub name: &'data str,
-    pub bytes: &'data [u8],
-    pub sites: Vec<Site>,
-}
-
 /// One parsed ELF file.
 pub struct Elf<'data> {
     file: object::File<'data>,
     capture_id: u64,
+    /// `e_machine`, read from the header's bytes.
+    machine: u16,
+}
+
+/// What an ELF header says of the machine a file is for.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Header {
+    /// `e_ident[EI_CLASS]`: 32 or 64.
+    pub bits: u8,
+    /// `e_ident[EI_DATA]`.
+    pub little_endian: bool,
+    /// `e_machine`.
+    pub machine: u16,
 }
 
 /// Whether `bytes` are a static archive or an ELF file.
@@ -621,19 +574,44 @@ impl<'data> Elf<'data> {
                 |n| n.checked_add(1),
             )
             .map_err(|_| Error::new("ELF capture identities exhausted"))?;
-        Ok(Self { file, capture_id })
+        // `e_machine`: two bytes at offset 18 of both classes' header, in
+        // the file's byte order.
+        let machine = bytes
+            .get(18..20)
+            .and_then(|field| <[u8; 2]>::try_from(field).ok())
+            .map(|field| {
+                if file.is_little_endian() {
+                    u16::from_le_bytes(field)
+                } else {
+                    u16::from_be_bytes(field)
+                }
+            })
+            .ok_or_else(|| Error::new("an ELF header without its machine"))?;
+        Ok(Self {
+            file,
+            capture_id,
+            machine,
+        })
     }
 
-    /// Parse a static little-endian RV32 executable.
+    /// Parse a static executable; its machine is its reader's to refuse
+    /// ([`Elf::header`]).
     pub fn executable(bytes: &'data [u8]) -> Result<Self> {
         let elf = Self::parse(bytes)?;
-        if elf.file.kind() != object::ObjectKind::Executable
-            || elf.file.architecture() != object::Architecture::Riscv32
-            || !elf.file.is_little_endian()
-        {
-            return Err(Error::new("not a static little-endian RV32 executable"));
+        if elf.file.kind() != object::ObjectKind::Executable {
+            return Err(Error::new("not a static executable"));
         }
         Ok(elf)
+    }
+
+    /// The header's class, byte order and machine: the numbers a reader of
+    /// one architecture compares with its own.
+    pub fn header(&self) -> Header {
+        Header {
+            bits: if self.file.is_64() { 64 } else { 32 },
+            little_endian: self.file.is_little_endian(),
+            machine: self.machine,
+        }
     }
 
     /// The header's entry point (`e_entry`).
@@ -830,211 +808,6 @@ impl<'data> Elf<'data> {
         };
         Ok(base.wrapping_add_signed(relocation.addend))
     }
-
-    /// The defined code symbols of an executable as functions, ascending by
-    /// address: its function symbols, and its global untyped symbols in an
-    /// executable section outside every sized function, such as assembly
-    /// entries and a linked image's `__call_*` trampolines. Symbols at one address
-    /// are one function with all their names. A symbol without a size
-    /// extends to the next code symbol of its section, or to the section's
-    /// end. Mapping symbols (`$x`, `$d`) and local labels (`.L`) are not
-    /// functions.
-    pub fn functions(&self) -> Result<Vec<Function>> {
-        let sections: BTreeMap<usize, Section<'_>> = self
-            .sections()
-            .map(|section| (section.index, section))
-            .collect();
-        let executable = |s: &Symbol<'_>| {
-            s.section
-                .and_then(|index| sections.get(&index))
-                .is_some_and(|section| section.executable)
-        };
-        let sized = self
-            .symbols()
-            .filter(|s| s.kind == SymbolKind::Text && s.size > 0)
-            .map(|s| {
-                let end = s.address.checked_add(s.size).ok_or_else(|| {
-                    Error::new(format!(
-                        "function symbol {}: its address {:#x} and size {:#x} pass the address space",
-                        s.name, s.address, s.size
-                    ))
-                })?;
-                Ok((s.address, end))
-            })
-            .collect::<Result<Vec<(u64, u64)>>>()?;
-        let mut by_address: BTreeMap<u32, (u32, Vec<String>, usize)> = BTreeMap::new();
-        for s in self.symbols() {
-            let untyped_entry = s.kind == SymbolKind::Unknown
-                && s.global
-                && executable(&s)
-                && !sized
-                    .iter()
-                    .any(|&(start, end)| s.address > start && s.address < end);
-            if !s.defined || !(s.kind == SymbolKind::Text || untyped_entry) {
-                continue;
-            }
-            if s.name.is_empty() || s.name.starts_with('$') || s.name.starts_with(".L") {
-                continue;
-            }
-            let Some(section) = s.section else { continue };
-            let address = u32::try_from(s.address).map_err(|_| Error::new("symbol beyond RV32"))?;
-            let size = u32::try_from(s.size).map_err(|_| Error::new("symbol size beyond RV32"))?;
-            let entry = by_address
-                .entry(address)
-                .or_insert((0, Vec::new(), section));
-            entry.0 = entry.0.max(size);
-            entry.1.push(s.name.to_owned());
-        }
-        let mut functions = Vec::with_capacity(by_address.len());
-        let mut by_address = by_address.into_iter().peekable();
-        while let Some((address, (size, mut names, section))) = by_address.next() {
-            names.sort();
-            names.dedup();
-            let size = if size != 0 {
-                size
-            } else {
-                let header = sections
-                    .get(&section)
-                    .ok_or_else(|| Error::new("symbol in a missing section"))?;
-                let end = header.address.checked_add(header.size).ok_or_else(|| {
-                    Error::new(format!(
-                        "section {}: its address {:#x} and size {:#x} pass the address space",
-                        header.name, header.address, header.size
-                    ))
-                })?;
-                let next = by_address
-                    .peek()
-                    .map_or(end, |&(next, _)| u64::from(next).min(end));
-                u32::try_from(next.saturating_sub(u64::from(address)))
-                    .map_err(|_| Error::new("function extent beyond RV32"))?
-            };
-            if size == 0 {
-                continue;
-            }
-            functions.push(Function {
-                address,
-                size,
-                names,
-                section,
-            });
-        }
-        Ok(functions)
-    }
-
-    /// Every defined, sized, named function symbol with its bytes and the
-    /// relocations inside them. A relocation targeting the function's own
-    /// section through its section symbol or a local symbol is a
-    /// [`Reference::Local`] offset, addend included.
-    pub fn code(&self, member: &str) -> Result<Vec<Code<'data>>> {
-        self.sized_functions(member, |s| !s.name.is_empty())
-    }
-
-    /// Every defined, sized function symbol as [`Elf::code`] reads it,
-    /// unnamed ones included.
-    pub fn every_code(&self, member: &str) -> Result<Vec<Code<'data>>> {
-        self.sized_functions(member, |_| true)
-    }
-
-    /// The defined, sized function symbols `keep` admits, with their bytes
-    /// and relocations.
-    fn sized_functions(
-        &self,
-        member: &str,
-        keep: impl Fn(&Symbol<'data>) -> bool,
-    ) -> Result<Vec<Code<'data>>> {
-        let mut relocations: BTreeMap<usize, Vec<Relocation>> = BTreeMap::new();
-        for s in self.sections() {
-            relocations.insert(s.index, self.relocations(s.index)?.collect());
-        }
-        let mut out = Vec::new();
-        for s in self.symbols() {
-            if s.kind != SymbolKind::Text || s.size == 0 || !s.defined || !keep(&s) {
-                continue;
-            }
-            let Some(index) = s.section else { continue };
-            let header = self.section(index)?;
-            let start = s
-                .address
-                .checked_sub(header.address)
-                .ok_or_else(|| {
-                    Error::new(format!(
-                        "{member}: {} at {:#x} lies below its section {} at {:#x}",
-                        s.name, s.address, header.name, header.address
-                    ))
-                })
-                .and_then(|offset| {
-                    usize::try_from(offset).map_err(|_| Error::new("function offset overflow"))
-                })?;
-            let end = start
-                .checked_add(usize::try_from(s.size).map_err(|_| Error::new("size overflow"))?)
-                .ok_or_else(|| Error::new("function extent overflow"))?;
-            let Some(bytes) = header.data.get(start..end) else {
-                return Err(Error::new(format!(
-                    "{member}: {} exceeds its section",
-                    s.name
-                )));
-            };
-            // A position `in_section` of the function's section, with the
-            // relocation's addend, as an offset from the function's start:
-            // the file's numbers, whose sum need not fit.
-            let local = |r: &Relocation, in_section: Option<i64>| {
-                in_section
-                    .and_then(|offset| offset.checked_add(r.addend))
-                    .zip(i64::try_from(start).ok())
-                    .and_then(|(offset, start)| offset.checked_sub(start))
-                    .map(Reference::Local)
-                    .ok_or_else(|| {
-                        Error::new(format!(
-                            "{member}: {}: the relocation at {:#x} names a position outside the address space",
-                            s.name, r.at
-                        ))
-                    })
-            };
-            let mut sites = Vec::new();
-            for r in relocations.get(&index).into_iter().flatten() {
-                // The relocation's place in the function, if it is inside it.
-                let Some(offset) =
-                    r.at.checked_sub(header.address)
-                        .and_then(|o| usize::try_from(o).ok())
-                        .filter(|offset| *offset < end)
-                        .and_then(|offset| offset.checked_sub(start))
-                else {
-                    continue;
-                };
-                let reference = match r.target {
-                    Target::Symbol(target) => {
-                        let target = self.symbol_at(target)?;
-                        if target.section == Some(index)
-                            && (target.kind == SymbolKind::Section || !target.global)
-                        {
-                            local(r, signed_difference(target.address, header.address))?
-                        } else if target.name.is_empty() || target.kind == SymbolKind::Section {
-                            Reference::Anonymous
-                        } else {
-                            Reference::Symbol(target.name.to_owned())
-                        }
-                    }
-                    Target::Section(target) if target == index => local(r, Some(0))?,
-                    Target::Section(_) => Reference::Anonymous,
-                    Target::Absolute | Target::Other => Reference::Other,
-                };
-                sites.push(Site {
-                    offset,
-                    r_type: r.r_type,
-                    reference,
-                });
-            }
-            sites.sort_by_key(|site| (site.offset, site.r_type));
-            out.push(Code {
-                member: member.to_owned(),
-                symbol: s.index,
-                name: s.name,
-                bytes,
-                sites,
-            });
-        }
-        Ok(out)
-    }
 }
 
 fn raw_symbol<'data>(entry: object::Symbol<'data, '_>) -> RawSymbol<'data> {
@@ -1123,16 +896,6 @@ fn elf_section_header(file: &object::File<'_>, index: usize) -> (u32, u32) {
                 (header.sh_type(elf.endian()).0, header.sh_info(elf.endian()))
             }),
         _ => (0, 0),
-    }
-}
-
-/// `minuend - subtrahend` of two of a file's addresses, if an `i64` holds it.
-fn signed_difference(minuend: u64, subtrahend: u64) -> Option<i64> {
-    match minuend.checked_sub(subtrahend) {
-        Some(ahead) => i64::try_from(ahead).ok(),
-        None => subtrahend
-            .checked_sub(minuend)
-            .and_then(|behind| 0_i64.checked_sub_unsigned(behind)),
     }
 }
 

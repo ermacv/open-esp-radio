@@ -113,8 +113,8 @@ pub fn view(
         // address). The index holds no hint and no transfer.
         if matches!(
             address_use.role,
-            oer_tools_analysis_elf::rv32::Role::PcRelativeLow
-                | oer_tools_analysis_elf::rv32::Role::AbsoluteLow
+            oer_tools_analysis_riscv_program::rv32::Role::PcRelativeLow
+                | oer_tools_analysis_riscv_program::rv32::Role::AbsoluteLow
         ) {
             continue;
         }

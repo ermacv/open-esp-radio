@@ -4,7 +4,8 @@ The `oer-analysis-riscv-*` packages are the RV32 analysis layer that two tools s
 [Blobray](cli/README.md), which researches and compares captured code,
 and the stack analyzer [`oer-tools-image-stack`](../image/stack/README.md), which bounds the
 stacks of our firmware images. Both read ELF through [`oer-tools-analysis-elf`](elf/README.md),
-whose `rv32` table is the one classification of RV32 relocations.
+which names no architecture; [`oer-tools-analysis-riscv-program`](riscv-program/README.md)'s
+`rv32` table is the one classification of RV32 relocations.
 
 The [question-owner map](blobray-docs/design/architecture.md#question-owners)
 records which module owns each analysis question and the current overlapping

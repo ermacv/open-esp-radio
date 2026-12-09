@@ -54,7 +54,10 @@ fn object() -> Vec<u8> {
         section: SymbolSection::Undefined,
         flags: SymbolFlags::None,
     });
-    for (offset, r_type) in [(0, rv32::R_RISCV_HI20), (4, rv32::R_RISCV_LO12_I)] {
+    for (offset, r_type) in [
+        (0, object::elf::R_RISCV_HI20),
+        (4, object::elf::R_RISCV_LO12_I),
+    ] {
         writer
             .add_relocation(
                 text,
@@ -68,44 +71,6 @@ fn object() -> Vec<u8> {
             .unwrap();
     }
     writer.write().unwrap()
-}
-
-#[test]
-fn symbols_at_one_address_are_one_function_with_every_name() {
-    let bytes = object();
-    let elf = Elf::parse(&bytes).unwrap();
-    let functions = elf.functions().unwrap();
-    assert_eq!(functions.len(), 2);
-    assert_eq!(functions[0].names, ["f", "g"]);
-    assert_eq!((functions[0].address, functions[0].size), (0, 8));
-    assert_eq!(functions[1].names, ["h"]);
-    assert_eq!(functions[1].label(), "h");
-}
-
-#[test]
-fn relocatable_code_carries_its_relocation_sites() {
-    let bytes = object();
-    let elf = Elf::parse(&bytes).unwrap();
-    let code = elf.code("a.o").unwrap();
-    let f = code.iter().find(|c| c.name == "f").unwrap();
-    assert_eq!(f.bytes.len(), 8);
-    assert_eq!(
-        f.sites,
-        [
-            Site {
-                offset: 0,
-                r_type: rv32::R_RISCV_HI20.0,
-                reference: Reference::Symbol("data".into()),
-            },
-            Site {
-                offset: 4,
-                r_type: rv32::R_RISCV_LO12_I.0,
-                reference: Reference::Symbol("data".into()),
-            },
-        ]
-    );
-    let h = code.iter().find(|c| c.name == "h").unwrap();
-    assert!(h.sites.is_empty());
 }
 
 /// A GNU archive of `members` after `magic`, in memory; a thin archive's
@@ -255,144 +220,6 @@ fn rust_names_demangle_without_their_hash() {
     assert_eq!(demangle("memcpy"), "memcpy");
 }
 
-/// The table, pinned: a changed row changes every registered fingerprint and
-/// must be a deliberate change of this test and of the registered
-/// fingerprints together.
-#[test]
-fn the_relocation_table_is_pinned() {
-    use rv32::{Field as F, Role as R};
-    let rows: Vec<(u32, &str, F, R)> = (0..=66)
-        .map(|r_type| {
-            let kind = rv32::kind(r_type);
-            (r_type, kind.name, kind.field, kind.role)
-        })
-        .filter(|row| row.1 != "unknown")
-        .collect();
-    let expected = [
-        (0, "NONE", F::None, R::Hint),
-        (1, "32", F::Data(4), R::Word),
-        (2, "64", F::Data(8), R::Other),
-        (3, "RELATIVE", F::Data(4), R::Other),
-        (4, "COPY", F::None, R::Other),
-        (5, "JUMP_SLOT", F::Data(4), R::Other),
-        (6, "TLS_DTPMOD32", F::Data(4), R::Other),
-        (7, "TLS_DTPMOD64", F::Data(8), R::Other),
-        (8, "TLS_DTPREL32", F::Data(4), R::Other),
-        (9, "TLS_DTPREL64", F::Data(8), R::Other),
-        (10, "TLS_TPREL32", F::Data(4), R::Other),
-        (11, "TLS_TPREL64", F::Data(8), R::Other),
-        (12, "TLSDESC", F::Data(4), R::Other),
-        (16, "BRANCH", F::Branch, R::Branch),
-        (17, "JAL", F::Jump, R::Jump),
-        (18, "CALL", F::Call, R::Call),
-        (19, "CALL_PLT", F::Call, R::Call),
-        (20, "GOT_HI20", F::Upper, R::Other),
-        (21, "TLS_GOT_HI20", F::Upper, R::Other),
-        (22, "TLS_GD_HI20", F::Upper, R::Other),
-        (23, "PCREL_HI20", F::Upper, R::PcRelativeHigh),
-        (24, "PCREL_LO12_I", F::Immediate, R::PcRelativeLow),
-        (25, "PCREL_LO12_S", F::Store, R::PcRelativeLow),
-        (26, "HI20", F::Upper, R::AbsoluteHigh),
-        (27, "LO12_I", F::Immediate, R::AbsoluteLow),
-        (28, "LO12_S", F::Store, R::AbsoluteLow),
-        (29, "TPREL_HI20", F::Upper, R::Other),
-        (30, "TPREL_LO12_I", F::Immediate, R::Other),
-        (31, "TPREL_LO12_S", F::Store, R::Other),
-        (32, "TPREL_ADD", F::None, R::Other),
-        (33, "ADD8", F::Data(1), R::Other),
-        (34, "ADD16", F::Data(2), R::Other),
-        (35, "ADD32", F::Data(4), R::Other),
-        (36, "ADD64", F::Data(8), R::Other),
-        (37, "SUB8", F::Data(1), R::Other),
-        (38, "SUB16", F::Data(2), R::Other),
-        (39, "SUB32", F::Data(4), R::Other),
-        (40, "SUB64", F::Data(8), R::Other),
-        (41, "GOT32_PCREL", F::Data(4), R::Other),
-        (43, "ALIGN", F::None, R::Hint),
-        (44, "RVC_BRANCH", F::CompressedBranch, R::Branch),
-        (45, "RVC_JUMP", F::CompressedJump, R::Jump),
-        (46, "RVC_LUI", F::CompressedUpper, R::Other),
-        (47, "GPREL_I", F::Immediate, R::Other),
-        (48, "GPREL_S", F::Store, R::Other),
-        (49, "TPREL_I", F::Immediate, R::Other),
-        (50, "TPREL_S", F::Store, R::Other),
-        (51, "RELAX", F::None, R::Hint),
-        (52, "SUB6", F::Low6, R::Other),
-        (53, "SET6", F::Low6, R::Other),
-        (54, "SET8", F::Data(1), R::Other),
-        (55, "SET16", F::Data(2), R::Other),
-        (56, "SET32", F::Data(4), R::Other),
-        (57, "32_PCREL", F::Data(4), R::Other),
-        (58, "IRELATIVE", F::Data(4), R::Other),
-        (59, "PLT32", F::Data(4), R::Other),
-        (60, "SET_ULEB128", F::Uleb128, R::Other),
-        (61, "SUB_ULEB128", F::Uleb128, R::Other),
-        (62, "TLSDESC_HI20", F::Upper, R::Other),
-        (63, "TLSDESC_LOAD_LO12", F::Immediate, R::Other),
-        (64, "TLSDESC_ADD_LO12", F::Immediate, R::Other),
-        (65, "TLSDESC_CALL", F::None, R::Other),
-    ];
-    assert_eq!(rows, expected);
-    assert_eq!(rv32::kind(42).field, F::Unknown);
-    assert_eq!(rv32::kind(255).role, R::Other);
-}
-
-/// A relocation that may enter another function is a call or a jump of
-/// either length; a conditional branch of either length only transfers.
-#[test]
-fn every_jump_enters_and_a_conditional_branch_only_transfers() {
-    for r_type in [
-        rv32::R_RISCV_CALL,
-        rv32::R_RISCV_CALL_PLT,
-        rv32::R_RISCV_JAL,
-        rv32::R_RISCV_RVC_JUMP,
-    ] {
-        assert!(rv32::enters(r_type.0), "{r_type:?}");
-        assert!(rv32::transfers(r_type.0), "{r_type:?}");
-    }
-    for r_type in [rv32::R_RISCV_BRANCH, rv32::R_RISCV_RVC_BRANCH] {
-        assert!(!rv32::enters(r_type.0), "{r_type:?}");
-        assert!(rv32::transfers(r_type.0), "{r_type:?}");
-    }
-    for r_type in [rv32::R_RISCV_32, rv32::R_RISCV_HI20, rv32::R_RISCV_RELAX] {
-        assert!(!rv32::enters(r_type.0), "{r_type:?}");
-        assert!(!rv32::transfers(r_type.0), "{r_type:?}");
-    }
-}
-
-/// The masks, pinned per field on an all-ones location.
-#[test]
-fn each_field_masks_exactly_its_immediate_bits() {
-    let masked = |r_type: u32, length: usize| {
-        let mut bytes = vec![0xff; length];
-        rv32::mask(&mut bytes, 0, r_type);
-        bytes
-    };
-    let word = |bytes: &[u8]| u32::from_le_bytes(bytes[..4].try_into().unwrap());
-    let half = |bytes: &[u8]| u16::from_le_bytes(bytes[..2].try_into().unwrap());
-    assert_eq!(word(&masked(rv32::R_RISCV_HI20.0, 4)), 0x0000_0fff);
-    assert_eq!(word(&masked(rv32::R_RISCV_JAL.0, 4)), 0x0000_0fff);
-    assert_eq!(word(&masked(rv32::R_RISCV_LO12_I.0, 4)), 0x000f_ffff);
-    assert_eq!(word(&masked(rv32::R_RISCV_LO12_S.0, 4)), 0x01ff_f07f);
-    assert_eq!(word(&masked(rv32::R_RISCV_BRANCH.0, 4)), 0x01ff_f07f);
-    let call = masked(rv32::R_RISCV_CALL.0, 8);
-    assert_eq!((word(&call), word(&call[4..])), (0x0000_0fff, 0x000f_ffff));
-    assert_eq!(half(&masked(rv32::R_RISCV_RVC_BRANCH.0, 2)), 0xe383);
-    assert_eq!(half(&masked(rv32::R_RISCV_RVC_JUMP.0, 2)), 0xe003);
-    assert_eq!(half(&masked(rv32::R_RISCV_RVC_LUI.0, 2)), 0xef83);
-    assert_eq!(masked(rv32::R_RISCV_SET6.0, 2), [0xc0, 0xff]);
-    assert_eq!(masked(rv32::R_RISCV_ADD16.0, 4), [0, 0, 0xff, 0xff]);
-    assert_eq!(masked(rv32::R_RISCV_32.0, 4), [0; 4]);
-    assert_eq!(masked(rv32::R_RISCV_RELAX.0, 4), [0xff; 4]);
-    assert_eq!(masked(42, 4), [0; 4], "an unknown type masks its word");
-    let mut leb = vec![0xff, 0xff, 0x7f, 0xff];
-    rv32::mask(&mut leb, 0, rv32::R_RISCV_SET_ULEB128.0);
-    assert_eq!(leb, [0x80, 0x80, 0x00, 0xff]);
-    let mut short = vec![0xff; 3];
-    rv32::mask(&mut short, 0, rv32::R_RISCV_HI20.0);
-    assert_eq!(short, [0xff; 3], "a part past the end is left alone");
-}
-
 /// A hand-built ELF32 RV32 executable: a readable `PT_LOAD` of 16 bytes
 /// (four in the file at offset 116), a `PT_TLS`, `e_flags` declaring the
 /// single-float ABI and RV32E, and a writable `.dat` `PROGBITS` section over
@@ -452,9 +279,9 @@ fn program_headers_section_kinds_and_header_flags_are_typed() {
     );
     assert!(headers[0].readable() && !headers[0].writable() && !headers[0].executable());
     assert_eq!(headers[1].kind, ProgramHeaderKind::Tls);
-    let flags = rv32::header_flags(elf.header_flags());
-    assert_eq!(flags.float_abi, rv32::FloatAbi::Single);
-    assert!(flags.rve);
+    // `EF_RISCV_FLOAT_ABI_SINGLE | EF_RISCV_RVE`, as the file holds it.
+    assert_eq!(elf.header_flags(), 0x2 | 0x8);
+    assert_eq!(elf.header().machine, 243);
     let data = elf.section_by_name(".dat").unwrap();
     assert_eq!((data.kind, data.file_offset), (SectionKind::Program, 116));
     assert!(data.writable && data.allocated && !data.executable);
@@ -474,7 +301,7 @@ fn a_relocatable_object_names_its_symbol_table_section() {
     let table = elf.symbol_table_section().unwrap();
     assert_eq!(elf.section(table).unwrap().kind, SectionKind::SymbolTable);
     assert!(elf.program_headers().is_empty());
-    assert_eq!(rv32::header_flags(0).float_abi, rv32::FloatAbi::Soft);
+    assert_eq!(elf.header_flags(), 0);
 }
 
 #[test]
@@ -562,51 +389,6 @@ fn every_symbol_type_matches_the_object_reader_and_both_symbol_views() {
     }
 }
 
-/// `bytes` with the address of its section `name` set to `address`: what a
-/// file may say that no linker writes.
-fn at_address(mut bytes: Vec<u8>, name: &str, address: u64) -> Vec<u8> {
-    let index = Elf::parse(&bytes)
-        .unwrap()
-        .section_by_name(name)
-        .unwrap()
-        .index;
-    let field = |bytes: &[u8], at: usize, width: usize| {
-        let mut value = [0; 8];
-        value[..width].copy_from_slice(&bytes[at..at + width]);
-        usize::try_from(u64::from_le_bytes(value)).unwrap()
-    };
-    // ELF32 and ELF64: e_shoff, e_shentsize, sh_addr and its width.
-    let (table, entry, sh_addr, width) = match bytes[4] {
-        1 => (field(&bytes, 0x20, 4), field(&bytes, 0x2e, 2), 0x0c, 4),
-        _ => (field(&bytes, 0x28, 8), field(&bytes, 0x3a, 2), 0x10, 8),
-    };
-    let at = table + index * entry + sh_addr;
-    bytes[at..at + width].copy_from_slice(&address.to_le_bytes()[..width]);
-    bytes
-}
-
-/// A relocatable 64-bit object whose `.text` (sixteen bytes) holds `f` at
-/// offset 8, eight bytes long, a sizeless `entry` at 0, and what `more` adds.
-fn wide_object(more: impl FnOnce(&mut Writer<'_>, object::write::SectionId)) -> Vec<u8> {
-    let mut writer = Writer::new(BinaryFormat::Elf, Architecture::Riscv64, Endianness::Little);
-    let text = writer.section_id(StandardSection::Text);
-    writer.append_section_data(text, &[0; 16], 4);
-    for (name, value, size) in [("f", 8, 8), ("entry", 0, 0)] {
-        writer.add_symbol(WriteSymbol {
-            name: name.as_bytes().to_vec(),
-            value,
-            size,
-            kind: object::SymbolKind::Text,
-            scope: SymbolScope::Linkage,
-            weak: false,
-            section: SymbolSection::Section(text),
-            flags: SymbolFlags::None,
-        });
-    }
-    more(&mut writer, text);
-    writer.write().unwrap()
-}
-
 #[test]
 fn a_section_holds_the_addresses_and_words_of_its_range_alone() {
     let bytes = executable();
@@ -628,154 +410,6 @@ fn a_section_holds_the_addresses_and_words_of_its_range_alone() {
     for address in [0x1fff, 0x2001, 0x2004, u64::MAX] {
         assert_eq!(data.word(address), None, "{address:#x}");
     }
-}
-
-#[test]
-fn a_function_whose_extent_passes_the_address_space_is_refused_by_name() {
-    let bytes = wide_object(|writer, text| {
-        writer.add_symbol(WriteSymbol {
-            name: b"far".to_vec(),
-            value: u64::MAX - 1,
-            size: 4,
-            kind: object::SymbolKind::Text,
-            scope: SymbolScope::Linkage,
-            weak: false,
-            section: SymbolSection::Section(text),
-            flags: SymbolFlags::None,
-        });
-    });
-    assert_eq!(
-        Elf::parse(&bytes)
-            .unwrap()
-            .functions()
-            .unwrap_err()
-            .to_string(),
-        "function symbol far: its address 0xfffffffffffffffe and size 0x4 pass the address space"
-    );
-    // Without it the object's functions are read.
-    let bytes = wide_object(|_, _| {});
-    let functions = Elf::parse(&bytes).unwrap().functions().unwrap();
-    assert_eq!(
-        functions
-            .iter()
-            .map(|function| (function.label(), function.address, function.size))
-            .collect::<Vec<_>>(),
-        [("entry".to_owned(), 0, 8), ("f".to_owned(), 8, 8)]
-    );
-}
-
-#[test]
-fn a_section_whose_extent_passes_the_address_space_is_refused_by_name() {
-    // The sizeless `entry` extends to its section's end, which the file puts
-    // past the last address.
-    let bytes = at_address(wide_object(|_, _| {}), ".text", u64::MAX - 7);
-    assert_eq!(
-        Elf::parse(&bytes)
-            .unwrap()
-            .functions()
-            .unwrap_err()
-            .to_string(),
-        "section .text: its address 0xfffffffffffffff8 and size 0x10 pass the address space"
-    );
-}
-
-#[test]
-fn a_function_below_its_section_is_refused_by_both_names() {
-    let bytes = at_address(object(), ".text", 0x1000);
-    assert_eq!(
-        Elf::parse(&bytes)
-            .unwrap()
-            .code("a.o")
-            .unwrap_err()
-            .to_string(),
-        "a.o: f at 0x0 lies below its section .text at 0x1000"
-    );
-}
-
-#[test]
-fn a_local_reference_is_its_offset_from_the_function_or_a_refusal() {
-    // A relocation in `f` (at 8) against its own section's symbol.
-    let reference = |addend: i64| {
-        let bytes = wide_object(|writer, text| {
-            let section = writer.section_symbol(text);
-            writer
-                .add_relocation(
-                    text,
-                    WriteRelocation {
-                        offset: 12,
-                        symbol: section,
-                        addend,
-                        flags: object::RelocationFlags::Elf {
-                            r_type: rv32::R_RISCV_32,
-                        },
-                    },
-                )
-                .unwrap();
-        });
-        let elf = Elf::parse(&bytes).unwrap();
-        elf.code("a.o").map(|code| {
-            let f = code.iter().find(|code| code.name == "f").unwrap();
-            f.sites.clone()
-        })
-    };
-    let site = |local| Site {
-        offset: 4,
-        r_type: rv32::R_RISCV_32.0,
-        reference: Reference::Local(local),
-    };
-    // The section's start is eight bytes before the function.
-    assert_eq!(reference(0).unwrap(), [site(-8)]);
-    assert_eq!(reference(12).unwrap(), [site(4)]);
-    assert_eq!(reference(i64::MIN + 8).unwrap(), [site(i64::MIN)]);
-    assert_eq!(
-        reference(i64::MIN).unwrap_err().to_string(),
-        "a.o: f: the relocation at 0xc names a position outside the address space"
-    );
-    // A local symbol twelve bytes into the section: its position with the
-    // greatest addend passes an `i64` before the function's start is taken.
-    let bytes = wide_object(|writer, text| {
-        let local = writer.add_symbol(WriteSymbol {
-            name: b"local".to_vec(),
-            value: 12,
-            size: 0,
-            kind: object::SymbolKind::Data,
-            scope: SymbolScope::Compilation,
-            weak: false,
-            section: SymbolSection::Section(text),
-            flags: SymbolFlags::None,
-        });
-        writer
-            .add_relocation(
-                text,
-                WriteRelocation {
-                    offset: 12,
-                    symbol: local,
-                    addend: i64::MAX,
-                    flags: object::RelocationFlags::Elf {
-                        r_type: rv32::R_RISCV_32,
-                    },
-                },
-            )
-            .unwrap();
-    });
-    assert_eq!(
-        Elf::parse(&bytes)
-            .unwrap()
-            .code("a.o")
-            .unwrap_err()
-            .to_string(),
-        "a.o: f: the relocation at 0xc names a position outside the address space"
-    );
-}
-
-#[test]
-fn addresses_differ_by_what_an_i64_holds_or_by_nothing() {
-    assert_eq!(signed_difference(8, 3), Some(5));
-    assert_eq!(signed_difference(3, 8), Some(-5));
-    assert_eq!(signed_difference(u64::MAX, u64::MAX - 1), Some(1));
-    assert_eq!(signed_difference(0, 1 << 63), Some(i64::MIN));
-    assert_eq!(signed_difference(1 << 63, 0), None);
-    assert_eq!(signed_difference(0, u64::MAX), None);
 }
 
 #[test]

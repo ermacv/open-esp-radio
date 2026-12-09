@@ -632,7 +632,7 @@ pub fn run(root: &Path, chip: &str, budget: Budget) -> Result<()> {
         // A linked executable is a firmware image or the ROM; an archive,
         // fetched or built with a firmware, is a library.
         match (
-            oer_tools_analysis_elf::Elf::executable(&input.bytes).is_ok(),
+            oer_tools_analysis_riscv_program::rv32::executable(&input.bytes).is_ok(),
             artifact.firmware,
         ) {
             (true, true) => images.push(input),

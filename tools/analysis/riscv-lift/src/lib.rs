@@ -38,11 +38,11 @@
     clippy::unwrap_used,
     reason = "host tool: the ban covers the code an image reaches"
 )]
-use oer_tools_analysis_elf::rv32::{self, Role};
 use oer_tools_analysis_riscv_decode::{
     Comparison, DECODED, Extension, Flow, Instruction, Link, Target, Trap,
 };
 use oer_tools_analysis_riscv_model::*;
+use oer_tools_analysis_riscv_program::rv32::{self, Role};
 pub struct RiscvDecoder;
 impl FunctionDecoder for RiscvDecoder {
     fn unsupported_flow(&self, bytes: &[u8]) -> UnsupportedFlow {
@@ -156,8 +156,8 @@ impl FunctionDecoder for RiscvDecoder {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use oer_tools_analysis_elf::rv32::{R_RISCV_PCREL_HI20, R_RISCV_PCREL_LO12_I};
     use oer_tools_analysis_riscv_decode::IntegerOp;
+    use oer_tools_analysis_riscv_program::rv32::{R_RISCV_PCREL_HI20, R_RISCV_PCREL_LO12_I};
     fn relocation(offset: u64, kind: u32, target_offset: u64) -> FunctionRelocation {
         FunctionRelocation {
             section: 9,

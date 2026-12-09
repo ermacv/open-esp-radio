@@ -287,12 +287,13 @@ fn identities(inputs: &[Executable], control: &mut Work) -> Result<Identities> {
             let Ok(object) = oer_tools_analysis_elf::Elf::parse(&bytes) else {
                 return Ok(());
             };
-            let codes = object.every_code(&name).map_err(|error| {
-                Error::new(
-                    ErrorCode::Incompatible,
-                    format!("input {input} member {name:?}: functions unreadable: {error}"),
-                )
-            })?;
+            let codes = oer_tools_analysis_riscv_program::code::every_code(&object, &name)
+                .map_err(|error| {
+                    Error::new(
+                        ErrorCode::Incompatible,
+                        format!("input {input} member {name:?}: functions unreadable: {error}"),
+                    )
+                })?;
             for code in &codes {
                 c.checkpoint(u64::try_from(code.bytes.len()).unwrap_or(u64::MAX))?;
                 let function = Function::of(code);
@@ -473,7 +474,7 @@ fn collect(
         };
         let fingerprint = match (fingerprint, found.accesses.analyzed) {
             (Some(fingerprint), _) => fingerprint,
-            (None, false) => Function::of(&oer_tools_analysis_elf::Code {
+            (None, false) => Function::of(&oer_tools_analysis_riscv_program::code::Code {
                 member: found.function.member.clone(),
                 symbol: usize::try_from(symbol.index).unwrap_or(usize::MAX),
                 name: &found.function.name,
@@ -1254,7 +1255,7 @@ mod tests {
                 },
                 accesses: Accesses::default(),
             },
-            fingerprint: Function::of(&oer_tools_analysis_elf::Code {
+            fingerprint: Function::of(&oer_tools_analysis_riscv_program::code::Code {
                 member: member.into(),
                 symbol: index as usize,
                 name,

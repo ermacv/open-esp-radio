@@ -241,21 +241,21 @@ fn executable_with_aliases(
 /// fixture makes; no function has a body of ours, so no site takes classes.
 pub(crate) fn explained(elf: &[u8]) -> oer_tools_image_stack::taken::Fact {
     use oer_tools_image_stack::taken::{Class, Form, Target};
-    let targets = oer_tools_analysis_elf::Elf::parse(elf)
-        .expect("a fixture is an ELF")
-        .functions()
-        .expect("a fixture's functions")
-        .into_iter()
-        .flat_map(|function| function.names)
-        .map(|symbol| Target {
-            symbol,
-            form: Form::Static,
-            class: Class::Erased {
-                place: "fixture".into(),
-            },
-            by: "fixture".into(),
-        })
-        .collect();
+    let targets = oer_tools_analysis_riscv_program::code::functions(
+        &oer_tools_analysis_elf::Elf::parse(elf).expect("a fixture is an ELF"),
+    )
+    .expect("a fixture's functions")
+    .into_iter()
+    .flat_map(|function| function.names)
+    .map(|symbol| Target {
+        symbol,
+        form: Form::Static,
+        class: Class::Erased {
+            place: "fixture".into(),
+        },
+        by: "fixture".into(),
+    })
+    .collect();
     oer_tools_image_stack::taken::Fact {
         targets,
         ..oer_tools_image_stack::taken::Fact::default()

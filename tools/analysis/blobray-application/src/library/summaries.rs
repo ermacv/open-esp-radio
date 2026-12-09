@@ -313,11 +313,14 @@ pub(super) fn analyze(
                 gap("object payload unavailable", c)?;
             }
             if !elf.as_ref().is_some_and(|e| {
-                elf::is_riscv32_little_endian(e.bits, e.little_endian, e.machine)
-                    && matches!(
-                        elf::object_kind(e.object_type),
-                        elf::ObjectKind::Relocatable | elf::ObjectKind::Executable
-                    )
+                oer_tools_analysis_riscv_program::rv32::is_riscv32_little_endian(
+                    e.bits,
+                    e.little_endian,
+                    e.machine,
+                ) && matches!(
+                    elf::object_kind(e.object_type),
+                    elf::ObjectKind::Relocatable | elf::ObjectKind::Executable
+                )
             }) {
                 gap(
                     "object is not a supported ELF32 little-endian RISC-V relocatable or executable",

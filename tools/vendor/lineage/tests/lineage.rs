@@ -17,11 +17,11 @@ use object::{
     SymbolScope,
     write::{Object, Relocation, Symbol, SymbolSection},
 };
-use oer_tools_analysis_elf::{Code, Reference, Site};
 use oer_tools_analysis_function_identity::{
     correspond::{self, Evidence, Names, Outcome, Policy},
     fingerprint::Function,
 };
+use oer_tools_analysis_riscv_program::code::{Code, Reference, Site};
 use oer_tools_vendor_lineage::{
     archive::{Revision, read_archive},
     lineage::{NameClass, trace},

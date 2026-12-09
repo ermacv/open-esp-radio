@@ -7,7 +7,8 @@
 //! `SHT_REL` keeps an entry's addend in the table word itself, which this
 //! source does not read, so a REL table is never proven, and a section that
 //! two RELA sections relocate names no entry.
-use oer_tools_analysis_elf::{SectionKind, Target, rv32};
+use crate::rv32;
+use oer_tools_analysis_elf::{SectionKind, Target};
 use oer_tools_analysis_riscv_model::*;
 
 /// The relocated words of one object's read-only data.

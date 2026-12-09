@@ -8,6 +8,34 @@ constants it serves as `ImageMemory` to the
 [analysis](../riscv-analysis/README.md) and its executable sections. It
 performs no loading, relocation or execution, and has no filesystem access.
 
+It is also RV32's reading of an ELF file, which the ELF crate leaves to it:
+- `rv32`: the one RV32 relocation table (each type's patched `Field` and its
+  target's `Role`: call, jump, branch, absolute or PC-relative address
+  halves, data word, hint, other), `enters`, `transfers` and `mask`, which
+  clears exactly the patched bits (an unknown type masks its whole word);
+  `header_flags`, the floating-point ABI and RV32E of `e_flags`;
+  `is_riscv32_little_endian`, the header profile; and `executable(bytes)`,
+  the ELF crate's static executable of this machine, class and byte order.
+  The fingerprints, the stack analysis, the lifter and the copies report
+  all classify relocations through it; a test pins every row.
+- `code`: `functions(file)` merges every code symbol at one address into
+  one `Function` with all its names (identical-code-folded aliases), extends
+  an unsized entry to the next code symbol, and leaves out mapping symbols
+  (`$x`, `$d`) and local labels; `code(file, member)` gives the defined,
+  sized, named functions of a relocatable object with their symbol index,
+  bytes and relocation `Site`s, each target resolved to an offset in the
+  function's own section (`Reference::Local`), a named symbol, an anonymous
+  section, or nothing; `every_code` the same with unnamed functions. The
+  code fingerprints are computed over them
+  ([`oer-tools-analysis-function-identity`](../function-identity/README.md)).
+- `attributes::architecture(file)`: what the file declares of the
+  architecture it was built for, from the file-scoped `Tag_RISCV_arch` of
+  its build attributes (`SHT_RISCV_ATTRIBUTES`, the psABI's "Attributes"):
+  `Architecture::Declared` with the string as the file holds it, or
+  `Undeclared`. Two sections, two strings or a section that does not parse
+  are refused. The image linker's input check holds it against the harts'
+  set.
+
 `facts::ImageFacts` reads, in one parse under the caller's `Work`, the facts of a static executable that more than one
 analysis needs: its functions with their aliases, executable ranges,
 read-only words, sized data objects, the address words an `--emit-relocs`
@@ -17,7 +45,7 @@ section. Lookups never parse again. The stack analyzer reads images through
 it.
 
 `ImageFacts::address_uses` indexes every non-transfer, non-hint relocation
-of allocated code and data, classified by `oer-tools-analysis-elf::rv32`. It keeps
+of allocated code and data, classified by `rv32`. It keeps
 the original site, section, relocation type, target identity, addend and
 REL/RELA form, the original symbol (including aliases), the numerical target
 and its relationship to this ELF's functions. Exact entries, odd and interior

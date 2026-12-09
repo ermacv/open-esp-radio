@@ -45,10 +45,10 @@
 use crate::Analysis;
 use crate::cha::TypeFacts;
 use crate::dwarf::{Dwarf, Returned};
-use oer_tools_analysis_elf::rv32::Role;
 use oer_tools_analysis_riscv_model::{Error, ErrorCode, Result, Work};
 use oer_tools_analysis_riscv_program::facts::ImageFacts;
 use oer_tools_analysis_riscv_program::facts::addresses::TargetValue;
+use oer_tools_analysis_riscv_program::rv32::Role;
 use std::collections::{BTreeMap, BTreeSet};
 
 const RAW_WAKER: &str = "core::task::wake::RawWaker";
