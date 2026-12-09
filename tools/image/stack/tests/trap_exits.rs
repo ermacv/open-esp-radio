@@ -238,11 +238,20 @@ fn panic(_: &core::panic::PanicInfo<'_>) -> ! {{
         &format!("trap-exits-{}", NEXT.fetch_add(1, Ordering::Relaxed)),
         OnFailure::Remove,
     );
-    std::fs::read(toolchain::program_elf(
-        &build.case("main"),
+    // `oer-portable-riscv` names `oer-portable-bounded`: the program takes
+    // it as the image does, a crate of its own for the same target.
+    let directory = build.case("main");
+    let bounded = toolchain::library(
+        &directory,
+        "oer_portable_bounded",
+        "portable/bounded/src/lib.rs",
+    );
+    std::fs::read(toolchain::program_elf_with(
+        &directory,
         &source,
         "s",
         &link,
+        &[bounded],
     ))
     .unwrap()
 }

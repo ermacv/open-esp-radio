@@ -157,13 +157,47 @@ pub fn linked(link: &[&str]) -> Vec<String> {
         .collect()
 }
 
+/// The checkout's library `name`, whose crate root is `root` below the
+/// checkout, compiled for RV32 into `directory` as an image's dependency
+/// is: the `--extern` argument of a program that names it.
+pub fn library(directory: &Path, name: &str, root: &str) -> OsString {
+    run(
+        rustc(directory)
+            .args(["--crate-type", "rlib", "--crate-name", name])
+            .args(["-C", "opt-level=s", "-C", "debuginfo=2"])
+            .arg("--out-dir")
+            .arg(directory)
+            .arg(self::root().join(root)),
+        &[],
+    );
+    let mut argument = OsString::from(format!("{name}="));
+    argument.push(directory.join(format!("lib{name}.rlib")));
+    argument
+}
+
 /// `source`, a `no_std` program with an `_start`, compiled from standard
 /// input and linked into `directory` at `optimization` with debug
 /// information, and `link`'s extra linker arguments: the ELF's path.
 pub fn program_elf(directory: &Path, source: &str, optimization: &str, link: &[&str]) -> PathBuf {
+    program_elf_with(directory, source, optimization, link, &[])
+}
+
+/// [`program_elf`] with each of `externs`, a [`library`]'s argument, given
+/// to the program.
+pub fn program_elf_with(
+    directory: &Path,
+    source: &str,
+    optimization: &str,
+    link: &[&str],
+    externs: &[OsString],
+) -> PathBuf {
     let output = directory.join("main.elf");
+    let mut command = rustc(directory);
+    for argument in externs {
+        command.arg("--extern").arg(argument);
+    }
     run(
-        rustc(directory)
+        command
             .args(["--crate-type", "bin", "--crate-name", "main"])
             .args([
                 "-C",
