@@ -980,3 +980,46 @@ fn layout_field_values_and_geometry_follow_the_field() {
         assert!(load(&[("node.toml", &text)]).is_err());
     }
 }
+
+#[test]
+fn a_layout_field_is_read_from_its_own_start() {
+    // A 14-bit length at bit 14 of a 32-bit unit: cut there into its u16.
+    let model = load(&[("node.toml", NODE)]).unwrap();
+    let rust = super::render(model.layouts(), &regions()).unwrap();
+    assert!(
+        rust.contains(
+            "pub const fn length(self) -> u16 { oer_portable_bounded::bits::U16::<14>::field_u32::<14>(self.0).get() }"
+        ),
+        "{rust}"
+    );
+    // A 20-bit length at bit 8: its raw type is the unit's, cut there.
+    let wide = node_with("bits = \"27:14\"", "bits = \"27:8\"");
+    let model = load(&[("node.toml", &wide)]).unwrap();
+    let rust = super::render(model.layouts(), &regions()).unwrap();
+    assert!(
+        rust.contains(
+            "pub const fn length(self) -> u32 { oer_portable_bounded::bits::U32::<20>::field::<8>(self.0).get() }"
+        ),
+        "{rust}"
+    );
+}
+
+#[test]
+fn a_ble_pointer_at_bit_12_is_read_set_and_copied_there() {
+    let node = node_with(
+        "fields = [{ name = \"ADDRESS\", bits = \"31:0\", writer = \"cpu\", points-to = \"NODE\" }]",
+        "fields = [{ name = \"ADDRESS\", bits = \"31:12\", writer = \"cpu\", points-to = \"NODE\", encoding = \"ble-compressed\" }]",
+    );
+    let model = load(&[("node.toml", &node)]).unwrap();
+    let rust = super::render(model.layouts(), &regions()).unwrap();
+    for item in [
+        // The word index is the field's twenty bits from bit 12.
+        "pub const fn address(self) -> u32 { oer_portable_bounded::bits::U32::<20>::field::<12>(self.0).get() }",
+        // A new index is placed at bit 12, every other bit kept.
+        "Some(Self(oer_portable_bounded::bits::U32::<20>::field::<0>(index).place::<12>(self.0)))",
+        // A copy takes the other image's bits 31:12 into the same bits.
+        "Self(oer_portable_bounded::bits::U32::<20>::field::<12>(image.0).place::<12>(self.0))",
+    ] {
+        assert!(rust.contains(item), "{item}\n{rust}");
+    }
+}

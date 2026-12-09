@@ -594,21 +594,25 @@ fn a_named_value_outside_the_write_range_has_no_conversion() {
 }
 
 #[test]
-fn an_eight_or_sixteen_bit_field_is_cut_by_its_geometry_into_its_width() {
+fn an_eight_or_sixteen_bit_field_is_cut_from_its_own_start_into_its_width() {
     let rust = rendered_with(&[(
         "types/counter.toml",
         "name = \"STEP\"\nbits = \"3:0\"\nclass = \"plain\"",
-        "name = \"STEP\"\nbits = \"23:16\"\nclass = \"plain\"\n\n\
-         [[registers.fields]]\nname = \"SPAN\"\nbits = \"15:0\"\nclass = \"plain\"",
+        "name = \"STEP\"\nbits = \"15:8\"\nclass = \"plain\"\n\n\
+         [[registers.fields]]\nname = \"SPAN\"\nbits = \"31:16\"\nclass = \"plain\"",
     )]);
-    // The field is cut by its start and width into the number of its
-    // width: no mask, shift or cast is written.
+    // Each field is cut at its own start, by its width, into the number of
+    // its width: no mask, shift or cast is written.
     assert!(
-        rust.contains("oer_portable_bounded::bits::U8::<8>::field_u32::<16>(self.0).get()"),
+        rust.contains(
+            "pub const fn step(self) -> u8 {\noer_portable_bounded::bits::U8::<8>::field_u32::<8>(self.0).get()"
+        ),
         "{rust}"
     );
     assert!(
-        rust.contains("oer_portable_bounded::bits::U16::<16>::field_u32::<0>(self.0).get()"),
+        rust.contains(
+            "pub const fn span(self) -> u16 {\noer_portable_bounded::bits::U16::<16>::field_u32::<16>(self.0).get()"
+        ),
         "{rust}"
     );
     for written in ["self.0 >>", ") as u8", ") as u16", "self.0 as u"] {
