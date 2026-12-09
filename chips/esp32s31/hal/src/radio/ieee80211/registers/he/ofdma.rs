@@ -4,7 +4,7 @@ use oer_portable_bounded::Index;
 use oer_portable_bounded::bits::U32;
 
 use crate::radio::ieee80211::registers::{
-    MacPlacement, ORDINARY_QUEUE_COUNT, WifiRadioRegisters, byte, element, halfword,
+    MacPlacement, ORDINARY_QUEUE_COUNT, WifiRadioRegisters, element,
 };
 
 /// One IEEE 802.11 traffic identifier accepted by the recovered HE BSR block.
@@ -414,14 +414,14 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
 
         MacHeTriggerTxQueueSnapshot {
             logical_queue: reservation.queue.get().to_le_bytes()[0],
-            tid: byte(queue_control.tid()),
+            tid: queue_control.tid().to_u8(),
             trigger_based_enabled: queue_control.trigger_based_enable(),
-            mu_edca_timer_select: byte(queue_control.mu_edca_timer_select()),
+            mu_edca_timer_select: queue_control.mu_edca_timer_select().to_u8(),
             mu_edca_timer_enabled: timer.enable(),
-            first_link: byte(queue_control.mpdu_length_link_address()),
-            first_mpdu_length: halfword(first.mpdu_length()),
-            first_next_link: byte(first.next_link()),
-            tail_link: byte(tail.link_index()),
+            first_link: queue_control.mpdu_length_link_address().to_u8(),
+            first_mpdu_length: first.mpdu_length().to_u16(),
+            first_next_link: first.next_link().to_u8(),
+            tail_link: tail.link_index().to_u8(),
             programmed_msdu_bytes: bsr.value().get(),
             queued_msdu_bytes: bsr.value().get(),
             queue_valid: match queue.get() {

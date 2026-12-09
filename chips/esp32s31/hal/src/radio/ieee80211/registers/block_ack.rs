@@ -7,8 +7,8 @@ use oer_portable_mmio::Placement;
 
 use super::{
     MacExtraSoftApRxBlockAckEntryIndex, MacInterface, MacPlacement, MacRxBlockAckEntryIndex,
-    MacRxBlockAckStartingSequence, MacRxBlockAckTid, MacRxBlockAckWindow, WifiRadioRegisters, byte,
-    element, halfword,
+    MacRxBlockAckStartingSequence, MacRxBlockAckTid, MacRxBlockAckWindow, WifiRadioRegisters,
+    element,
 };
 
 /// The BlockAck positions one TX queue's result bank captures: the
@@ -269,8 +269,8 @@ macro_rules! tx_block_ack_words {
     ($block:expr, $control:ident, $bitmap_low:ident, $bitmap_high:ident) => {{
         let control = $block.$control();
         (
-            byte(control.tid_or_control()),
-            halfword(control.starting_sequence()),
+            control.tid_or_control().to_u8(),
+            control.starting_sequence().to_u16(),
             $block.$bitmap_low().bitmap(),
             $block.$bitmap_high().bitmap(),
         )
@@ -554,24 +554,22 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         );
         Some(RxBlockAckEntrySnapshot {
             enabled: control.enable(),
-            tid: byte(control.tid()),
+            tid: control.tid().to_u8(),
             write_enabled: control.write(),
             valid: control.valid(),
             control_unknown_clear: control.bits_1_11_opaque().get() == 0
                 && control.bits_16_29_opaque().get() == 0,
             peer: [h0, h1, h2, h3, t0, t1],
             interface: peer_tail_and_policy.interface(),
-            window: byte(peer_tail_and_policy.window()),
-            current_sequence: halfword(
-                block
-                    .read_rx_block_ack_entry_current_sequence(entry)
-                    .sequence(),
-            ),
-            loaded_start_sequence: halfword(
-                block
-                    .read_rx_block_ack_entry_start_sequence_load(entry)
-                    .sequence(),
-            ),
+            window: peer_tail_and_policy.window().to_u8(),
+            current_sequence: (block
+                .read_rx_block_ack_entry_current_sequence(entry)
+                .sequence())
+            .to_u16(),
+            loaded_start_sequence: (block
+                .read_rx_block_ack_entry_start_sequence_load(entry)
+                .sequence())
+            .to_u16(),
             bitmap_status,
             bitmap_load,
         })
@@ -620,9 +618,9 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
                 block.read_bitmap_low().bitmap(),
                 block.read_bitmap_high().bitmap(),
             ),
-            fragment_number: byte(control.fragment_number()),
-            starting_sequence: halfword(control.starting_sequence()),
-            tid: byte(control.tid()),
+            fragment_number: control.fragment_number().to_u8(),
+            starting_sequence: control.starting_sequence().to_u16(),
+            tid: control.tid().to_u8(),
         }
     }
 }

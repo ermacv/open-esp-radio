@@ -19,7 +19,7 @@ use super::{
 use crate::radio::ieee80211::registers::{
     HostWords, MacExtraSoftApRxBlockAckEntryIndex, MacInterface, MacPlacement,
     MacRxBlockAckEntryIndex, MacRxBlockAckStartingSequence, MacRxBlockAckTid, MacRxBlockAckWindow,
-    WifiRadioRegisters, byte, halfword,
+    WifiRadioRegisters,
 };
 
 const PEER: [u8; 6] = [0x02, 0x11, 0x22, 0x33, 0x44, 0x55];
@@ -434,8 +434,8 @@ fn extra_softap_rx_block_ack_entry_snapshot<M: MacPlacement>(
     let [t0, t1] = peer_tail_and_policy.peer_address_tail().to_le_bytes();
     ExtraSoftApRxBlockAckEntrySnapshot {
         enabled: control.enable(),
-        index: byte(control.index()),
-        tid: byte(control.tid()),
+        index: control.index().to_u8(),
+        tid: control.tid().to_u8(),
         write_enabled: control.write(),
         valid: control.valid(),
         control_unknown_clear: control.bits_1_4_opaque().get() == 0
@@ -443,8 +443,8 @@ fn extra_softap_rx_block_ack_entry_snapshot<M: MacPlacement>(
             && control.bits_16_29_opaque().get() == 0,
         peer: [h0, h1, h2, h3, t0, t1],
         interface: peer_tail_and_policy.interface(),
-        window: byte(peer_tail_and_policy.window()),
-        starting_sequence: halfword(starting_sequence),
+        window: peer_tail_and_policy.window().to_u8(),
+        starting_sequence: starting_sequence.to_u16(),
         bitmap: block_ack_bitmap(bitmap_low, bitmap_high),
     }
 }

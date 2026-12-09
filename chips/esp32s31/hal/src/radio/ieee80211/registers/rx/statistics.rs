@@ -2,7 +2,7 @@
 
 use oer_portable_bounded::bits::U32;
 
-use crate::radio::ieee80211::registers::{MacPlacement, WifiRadioRegisters, halfword};
+use crate::radio::ieee80211::registers::{MacPlacement, WifiRadioRegisters};
 
 /// Ordinary receive, completion and interface counters.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -201,7 +201,7 @@ pub struct MacRxStatisticsSnapshot {
 
 /// A ten-bit decoder counter, as the halfword the snapshot keeps.
 const fn count10(count: U32<10>) -> u16 {
-    halfword(count)
+    count.to_u16()
 }
 
 impl<M: MacPlacement> WifiRadioRegisters<M> {

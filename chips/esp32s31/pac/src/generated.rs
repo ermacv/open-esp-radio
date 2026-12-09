@@ -164974,10 +164974,8 @@ pub mod modem_pwr {
             #[inline]
             pub fn set_tsf_bits_35_10_window(&mut self, value: u64) -> &mut Self {
                 self.0 = (self.0 & 0xfc000000)
-                    | ({
-                        let [b0, b1, b2, b3, _, _, _, _] = (value >> 10).to_le_bytes();
-                        u32::from_le_bytes([b0, b1, b2, b3])
-                    } & 0x3ffffff);
+                    | (oer_portable_bounded::bits::U32::<32>::field_u64::<10>(value).get()
+                        & 0x3ffffff);
                 self
             }
 
@@ -293542,10 +293540,8 @@ pub mod systimer {
             #[inline]
             pub fn set_hi_window(&mut self, value: u64) -> &mut Self {
                 self.0 = (self.0 & 0xfff00000)
-                    | ({
-                        let [b0, b1, b2, b3, _, _, _, _] = (value >> 32).to_le_bytes();
-                        u32::from_le_bytes([b0, b1, b2, b3])
-                    } & 0xfffff);
+                    | (oer_portable_bounded::bits::U32::<32>::field_u64::<32>(value).get()
+                        & 0xfffff);
                 self
             }
         }
@@ -293608,10 +293604,7 @@ pub mod systimer {
             /// SOURCE: ESP_IDF_4D80C1B2_S31_SYSTIMER_LL_H_L153.
             #[inline]
             pub fn set_lo_window(&mut self, value: u64) -> &mut Self {
-                self.0 = {
-                    let [b0, b1, b2, b3, _, _, _, _] = value.to_le_bytes();
-                    u32::from_le_bytes([b0, b1, b2, b3])
-                };
+                self.0 = oer_portable_bounded::bits::U32::<32>::field_u64::<0>(value).get();
                 self
             }
         }
@@ -295344,10 +295337,7 @@ pub mod timg {
             /// SOURCE: ESP_IDF_4D80C1B2_S31_TIMER_LL_H_L279.
             #[inline]
             pub fn set_t_alarm_lo_window(&mut self, value: u64) -> &mut Self {
-                self.0 = {
-                    let [b0, b1, b2, b3, _, _, _, _] = value.to_le_bytes();
-                    u32::from_le_bytes([b0, b1, b2, b3])
-                };
+                self.0 = oer_portable_bounded::bits::U32::<32>::field_u64::<0>(value).get();
                 self
             }
         }
@@ -295414,10 +295404,8 @@ pub mod timg {
             #[inline]
             pub fn set_t_alarm_hi_window(&mut self, value: u64) -> &mut Self {
                 self.0 = (self.0 & 0xffc00000)
-                    | ({
-                        let [b0, b1, b2, b3, _, _, _, _] = (value >> 32).to_le_bytes();
-                        u32::from_le_bytes([b0, b1, b2, b3])
-                    } & 0x3fffff);
+                    | (oer_portable_bounded::bits::U32::<32>::field_u64::<32>(value).get()
+                        & 0x3fffff);
                 self
             }
         }
@@ -295810,10 +295798,7 @@ pub mod timg {
             /// SOURCE: ESP_IDF_4D80C1B2_S31_TIMER_LL_H_L279.
             #[inline]
             pub fn set_t_alarm_lo_window(&mut self, value: u64) -> &mut Self {
-                self.0 = {
-                    let [b0, b1, b2, b3, _, _, _, _] = value.to_le_bytes();
-                    u32::from_le_bytes([b0, b1, b2, b3])
-                };
+                self.0 = oer_portable_bounded::bits::U32::<32>::field_u64::<0>(value).get();
                 self
             }
         }
@@ -295880,10 +295865,8 @@ pub mod timg {
             #[inline]
             pub fn set_t_alarm_hi_window(&mut self, value: u64) -> &mut Self {
                 self.0 = (self.0 & 0xffc00000)
-                    | ({
-                        let [b0, b1, b2, b3, _, _, _, _] = (value >> 32).to_le_bytes();
-                        u32::from_le_bytes([b0, b1, b2, b3])
-                    } & 0x3fffff);
+                    | (oer_portable_bounded::bits::U32::<32>::field_u64::<32>(value).get()
+                        & 0x3fffff);
                 self
             }
         }

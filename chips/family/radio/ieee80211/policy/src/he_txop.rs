@@ -3,7 +3,6 @@
 
 use core::num::NonZeroU64;
 
-use crate::narrow::low_halfword;
 use oer_protocols_ieee80211_core_upper_mac::HeTxopRtsBudget;
 use oer_protocols_ieee80211_wire::he::{HePacketPadding, HeTxopDurationRtsThreshold};
 use oer_protocols_ieee80211_wire::phy::{HeGiLtf, HeRate};
@@ -91,7 +90,10 @@ pub fn maximum_unprotected_apep_bytes(
     // `ic_set_he_rts_threshold_bytes_tab+0x12a`) keep the vendor's low 16
     // bits. A positive sub-symbol budget produces 65533;
     // clamping that result to zero would change the recovered policy.
-    low_halfword(bits.wrapping_mul(symbols).wrapping_sub(22) >> 3)
+    oer_portable_bounded::bits::U16::<16>::field_u64::<0>(
+        (bits.wrapping_mul(symbols).wrapping_sub(22) >> 3).cast_unsigned(),
+    )
+    .get()
 }
 
 /// Round a positive fixed-point value to binary32's 24 significant bits.

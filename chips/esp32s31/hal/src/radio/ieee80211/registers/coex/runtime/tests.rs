@@ -18,3 +18,35 @@ fn the_itwt_control_byte_is_one_for_a_zero_argument_and_zero_otherwise() {
         }
     }
 }
+
+/// `hal_set_rx_beacon_time` stores the window in the low halfword and the
+/// time's second octet, bits 15:8, in the high register.
+#[test]
+fn the_rx_beacon_time_keeps_the_window_and_the_time_s_second_octet() {
+    for fill in [0, u32::MAX] {
+        let mut memory = HostWords::filled(fill);
+        memory
+            .owners()
+            .registers
+            .set_rx_beacon_time(0x1234, 0x89ab_cdef);
+        let owners = memory.owners();
+        assert_eq!(
+            owners
+                .registers
+                .mac
+                .wifi_mac_rtc_timer_update
+                .read_rx_beacon_time_low()
+                .value(),
+            0x1234
+        );
+        assert_eq!(
+            owners
+                .registers
+                .mac
+                .wifi_mac_coex_runtime
+                .read_rx_beacon_time_high()
+                .value(),
+            0xcd
+        );
+    }
+}

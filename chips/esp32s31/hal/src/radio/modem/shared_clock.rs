@@ -13,12 +13,13 @@ impl<P: crate::radio::phy::registers::RadioPlacement> RadioPhyRegisters<P> {
     /// The RTC slow-clock source, as `clk_ll_rtc_slow_get_src` reads it.
     #[doc(hidden)]
     pub fn rtc_slow_clock_source(&self) -> RtcSlowClockSource {
-        match super::field_byte(
-            self.peripherals
-                .lp_aon_radio_clock
-                .read_root_clk_conf()
-                .slow_clk_sel(),
-        ) {
+        match (self
+            .peripherals
+            .lp_aon_radio_clock
+            .read_root_clk_conf()
+            .slow_clk_sel())
+        .to_u8()
+        {
             0 => RtcSlowClockSource::SlowOscillator,
             1 => RtcSlowClockSource::Crystal32Khz,
             other => RtcSlowClockSource::Invalid(other),

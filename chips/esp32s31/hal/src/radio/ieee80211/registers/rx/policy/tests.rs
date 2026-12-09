@@ -9,7 +9,7 @@ use super::{
     STATION, clear_cold_interface_address,
 };
 use crate::radio::ieee80211::registers::{
-    HostWords, MacInterface, MacPlacement, WifiRadioRegisters, byte,
+    HostWords, MacInterface, MacPlacement, WifiRadioRegisters,
 };
 
 const BSSID: [u8; 6] = [0x02, 0x11, 0x22, 0x33, 0x44, 0x55];
@@ -280,8 +280,8 @@ fn sta_receive_policy_snapshot<M: MacPlacement>(
         .read_sta_beacon_filter_control();
     MacStaReceivePolicySnapshot {
         bssid,
-        association_id: crate::radio::ieee80211::registers::halfword(bssid_high.association_id()),
-        minimum_mpdu_start_spacing: byte(bssid_high.minimum_mpdu_start_spacing()),
+        association_id: bssid_high.association_id().to_u16(),
+        minimum_mpdu_start_spacing: bssid_high.minimum_mpdu_start_spacing().to_u8(),
         bssid_address_check_enabled: (bssid_high.address_check_enable()
             == oer_chips_esp32s31_pac::wifi_mac::bssid_high::AddressCheckEnable::Enabled),
         interface_is_soft_ap: bssid_high.interface_is_soft_ap(),

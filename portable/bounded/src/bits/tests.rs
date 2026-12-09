@@ -218,3 +218,100 @@ fn little_endian_bytes_are_one_value() {
     assert_eq!(U32::<32>::from_le_bytes([1, 2, 3, 4]).get(), 0x0403_0201);
     assert_eq!(U32::<8>::from_le_bytes([0x80]).get(), 0x80);
 }
+
+/// The literal getter over a doubleword.
+fn literal_wide(word: u64, start: u32, width: u32) -> u64 {
+    word.wrapping_shr(start) & u64::MAX.wrapping_shr(64_u32.wrapping_sub(width))
+}
+
+/// Each word of `WORDS` in its four raw widths' carriers: the halfword,
+/// the word and a doubleword whose two halves differ.
+fn carriers() -> impl Iterator<Item = (u16, u32, u64)> {
+    WORDS.into_iter().map(|word| {
+        let half = u16::try_from(word & 0xffff).unwrap();
+        let wide = u64::from(word).wrapping_mul(0x0001_0000_0001) ^ 0xa5a5_5a5a_0000_0000;
+        (half, word, wide)
+    })
+}
+
+fn byte_of_half<const WIDTH: u32, const START: u32>() {
+    for (half, _, _) in carriers() {
+        let got = U8::<WIDTH>::field_u16::<START>(half).get();
+        assert_eq!(u64::from(got), literal_wide(u64::from(half), START, WIDTH));
+    }
+}
+
+fn byte_of_word<const WIDTH: u32, const START: u32>() {
+    for (_, word, _) in carriers() {
+        let got = U8::<WIDTH>::field_u32::<START>(word).get();
+        assert_eq!(u64::from(got), literal_wide(u64::from(word), START, WIDTH));
+    }
+}
+
+fn byte_of_doubleword<const WIDTH: u32, const START: u32>() {
+    for (_, _, wide) in carriers() {
+        let got = U8::<WIDTH>::field_u64::<START>(wide).get();
+        assert_eq!(u64::from(got), literal_wide(wide, START, WIDTH));
+    }
+}
+
+fn half_of_word<const WIDTH: u32, const START: u32>() {
+    for (_, word, _) in carriers() {
+        let got = U16::<WIDTH>::field_u32::<START>(word).get();
+        assert_eq!(u64::from(got), literal_wide(u64::from(word), START, WIDTH));
+    }
+}
+
+fn half_of_doubleword<const WIDTH: u32, const START: u32>() {
+    for (_, _, wide) in carriers() {
+        let got = U16::<WIDTH>::field_u64::<START>(wide).get();
+        assert_eq!(u64::from(got), literal_wide(wide, START, WIDTH));
+    }
+}
+
+fn word_of_doubleword<const WIDTH: u32, const START: u32>() {
+    for (_, _, wide) in carriers() {
+        let got = U32::<WIDTH>::field_u64::<START>(wide).get();
+        assert_eq!(u64::from(got), literal_wide(wide, START, WIDTH));
+    }
+}
+
+/// The cut of a field out of a wider word into a narrower number equals
+/// the literal getter over the wider word: at its lowest and highest
+/// start and between, for one bit, an odd width and the whole raw width.
+#[test]
+fn a_cut_into_a_narrower_number_equals_the_literal_getter() {
+    byte_of_half::<1, 0>();
+    byte_of_half::<8, 8>();
+    byte_of_half::<3, 13>();
+    byte_of_word::<1, 31>();
+    byte_of_word::<8, 0>();
+    byte_of_word::<8, 8>();
+    byte_of_word::<8, 24>();
+    byte_of_word::<5, 11>();
+    byte_of_doubleword::<8, 0>();
+    byte_of_doubleword::<8, 56>();
+    byte_of_doubleword::<7, 33>();
+    half_of_word::<16, 0>();
+    half_of_word::<16, 16>();
+    half_of_word::<12, 4>();
+    half_of_doubleword::<16, 0>();
+    half_of_doubleword::<16, 48>();
+    half_of_doubleword::<9, 30>();
+    word_of_doubleword::<32, 0>();
+    word_of_doubleword::<32, 32>();
+    word_of_doubleword::<20, 40>();
+    word_of_doubleword::<1, 63>();
+}
+
+#[test]
+fn a_narrowing_of_a_word_number_keeps_its_value() {
+    for value in [0, 1, 0x7f, 0xff] {
+        assert_eq!(u32::from(U32::<8>::new(value).unwrap().to_u8()), value);
+        assert_eq!(u32::from(U32::<8>::new(value).unwrap().to_u16()), value);
+    }
+    for value in [0, 0x100, 0x7fff, 0xffff] {
+        assert_eq!(u32::from(U32::<16>::new(value).unwrap().to_u16()), value);
+    }
+    assert_eq!(U32::<3>::constant::<5>().to_u8(), 5);
+}

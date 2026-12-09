@@ -3,9 +3,7 @@
 
 use oer_portable_bounded::bits::U32;
 
-use crate::radio::ieee80211::registers::{
-    MacPlacement, WifiRadioRegisters, byte, element, halfword,
-};
+use crate::radio::ieee80211::registers::{MacPlacement, WifiRadioRegisters, element};
 
 /// The entries of the hardware TX MPDU-length link table.
 const MPDU_LENGTH_LINK_COUNT: usize = oer_chips_esp32s31_pac::wifi_mac::he_scratch::COUNT;
@@ -54,8 +52,8 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
             oer_portable_bounded::Index::<MPDU_LENGTH_LINK_COUNT>::new(usize::from(index)).ok()?;
         let value = self.mac.wifi_mac_he_init_suffix.read_he_scratch(index);
         Some(MacHeTxMpduLengthLink {
-            mpdu_length: halfword(value.mpdu_length()),
-            next_link: byte(value.next_link()),
+            mpdu_length: value.mpdu_length().to_u16(),
+            next_link: value.next_link().to_u8(),
         })
     }
 

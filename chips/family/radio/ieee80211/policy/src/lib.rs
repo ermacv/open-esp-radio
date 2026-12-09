@@ -68,7 +68,6 @@ pub mod classification;
 pub mod connection_coex;
 pub mod he_txop;
 pub mod lmac;
-mod narrow;
 pub mod rate_code;
 pub mod rate_control;
 pub mod rate_record;

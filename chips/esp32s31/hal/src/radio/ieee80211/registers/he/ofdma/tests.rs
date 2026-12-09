@@ -307,7 +307,7 @@ fn he_buffer_status_snapshot<M: MacPlacement>(
             (control.trigger_based_tid_6_enabled() == crate::types::MacHeTriggerBasedTid::Enabled),
             (control.trigger_based_tid_7_enabled() == crate::types::MacHeTriggerBasedTid::Enabled),
         ],
-        ac_empty_software_tid: byte(control.ac_empty_software_tid()),
+        ac_empty_software_tid: control.ac_empty_software_tid().to_u8(),
         ac_empty_uses_software_tid: control.ac_empty_use_software_tid(),
         basic_special_bsr_sequence: control.basic_special_bsr_sequence(),
         tid_limit_zero_bsr_sequence: control.tid_limit_zero_bsr_sequence(),

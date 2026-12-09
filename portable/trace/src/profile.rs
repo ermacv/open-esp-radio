@@ -60,7 +60,7 @@ impl Event for PcSample {
     }
 
     fn decode([pc, mark]: [u32; 2]) -> Option<Self> {
-        let [level, ..] = mark.to_le_bytes();
+        let level = oer_portable_bounded::bits::U8::<8>::field_u32::<0>(mark).get();
         Some(Self {
             tick: tick_of(mark),
             pc,
@@ -108,7 +108,7 @@ impl Event for ReturnSample {
     }
 
     fn decode([ra, mark]: [u32; 2]) -> Option<Self> {
-        let [low, ..] = mark.to_le_bytes();
+        let low = oer_portable_bounded::bits::U8::<8>::field_u32::<0>(mark).get();
         (low == 0).then_some(Self {
             tick: tick_of(mark),
             ra,

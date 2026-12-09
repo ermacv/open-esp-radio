@@ -942,7 +942,7 @@ const TASK_TRIGGER: clic::attr::Trig = clic::attr::Trig::PositiveEdge;
 /// A line's four byte registers as they read, for a record
 /// ([`LineObservation::of_bytes`]).
 fn line_record<W: LineBytes>(clic: &W, index: Index<{ clic::ip::COUNT }>) -> LineObservation {
-    let byte = |record: u32| record.to_le_bytes()[0];
+    let byte = |record: u32| oer_portable_bounded::bits::U8::<8>::field_u32::<0>(record).get();
     LineObservation::of_bytes([
         byte(clic.pending(index)),
         byte(clic.enable(index)),

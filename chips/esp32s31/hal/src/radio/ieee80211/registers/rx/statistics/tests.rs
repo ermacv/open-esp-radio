@@ -3,7 +3,6 @@ use super::{
     MacRxHangStatisticsDelta, MacRxPrimaryStatistics, MacRxPrimaryStatisticsDelta,
     WifiRadioRegisters,
 };
-use crate::radio::ieee80211::registers::byte;
 
 fn primary(mpdu_count: u16, buffer_full: u16) -> MacRxPrimaryStatistics {
     MacRxPrimaryStatistics {
@@ -179,8 +178,8 @@ fn he_color_collision_snapshot<M: MacPlacement>(
 
     MacHeColorCollisionSnapshot {
         observed_color_bitmap: u64::from(low) | (u64::from(high) << 32),
-        collision_threshold: byte(control.collision_threshold()),
-        timeout_seconds: byte(control.timeout_seconds()),
+        collision_threshold: control.collision_threshold().to_u8(),
+        timeout_seconds: control.timeout_seconds().to_u8(),
         color_bitmap_clear: control.color_bitmap_clear(),
         bitmap_control_high: control.bitmap_control_high(),
     }
