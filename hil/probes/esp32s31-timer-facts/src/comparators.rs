@@ -74,7 +74,7 @@ pub(crate) fn claim() -> (One, Two, Ticks) {
     let mut one = Systimer::new(one);
     for index in [ONE, TWO] {
         one.modify_target_conf(index, |conf| {
-            conf.set_period_mode(false).set_timer_unit_sel(false);
+            conf.clear_period_mode().clear_timer_unit_sel();
         });
     }
     one.modify_conf(|conf| {

@@ -31,15 +31,16 @@ struct Control<'m> {
 }
 
 /// The controls of the links whose field lies in a word `owner` holds, in
-/// `body`: `set_<instance>_<role>_clock(on)` and
-/// `set_<instance>_<role>_reset(asserted)`, or
+/// `body`: `set_<instance>_<role>_clock(gate)` and
+/// `set_<instance>_<role>_reset(reset)`, or
 /// `set_<shared control>_clock`/`_reset` for a shared field.
 ///
 /// A control is generated for a one-bit `plain` field of a word the owner
 /// holds with a read-modify-write accessor (`modify_<register>`) that sets
-/// the field as a `bool` and needs no index; any other link (a mux, a
-/// write-only or write-trigger reset, a field set through its value enum,
-/// a field in an indexed array, an observed or unclaimed word) has none.
+/// the field through its one-bit dictionary and needs no index; any other
+/// link (a mux, a write-only or write-trigger reset, a field in an indexed
+/// array, an observed or unclaimed word) has none. A linked one-bit
+/// `plain` field without named values is refused.
 pub(super) fn render(
     body: &mut String,
     plan: &TypePlan<'_>,
@@ -80,24 +81,34 @@ pub(super) fn render(
         else {
             continue;
         };
-        if !template.modified() || !field.setter() || field.setter != Setter::Native {
+        if !template.modified() || !field.setter() {
             continue;
         }
+        // The link's field carries its named values (its own or a
+        // dictionary's): its meaning and its polarity are those values'
+        // numbers, each sourced.
+        if field.setter != Setter::Enum {
+            return Err(Error::new(
+                control.field,
+                "a clock or reset link's one-bit field carries named values",
+            ));
+        }
         let (parameter, verb) = match control.kind {
-            ControlKind::Clock => ("on", "Open (`true`) or close the"),
-            ControlKind::Reset => ("asserted", "Assert (`true`) or release the"),
+            ControlKind::Clock => ("gate", "Gate"),
+            ControlKind::Reset => ("reset", "Assert or release"),
             ControlKind::Mux => continue,
         };
         let _ = writeln!(
             body,
-            "/// {verb} {} (`{}`); every other bit keeps the value read.\n\
+            "/// {verb} the {} (`{}`); every other bit keeps the value read.\n\
              ///\n/// SOURCE: {}.\n\
-             #[inline]\npub fn {}(&mut self, {parameter}: bool) {{\n\
+             #[inline]\npub fn {}(&mut self, {parameter}: {}) {{\n\
              self.modify_{stem}(|w| {{\nw.set_{}({parameter});\n}});\n}}\n",
             control.what,
             control.field,
             control.sources.join(", "),
             control.method,
+            field.write_type(Some(&template.module())),
             field.method(),
         );
     }

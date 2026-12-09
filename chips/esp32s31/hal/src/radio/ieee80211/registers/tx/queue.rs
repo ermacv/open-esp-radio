@@ -76,7 +76,7 @@ pub(crate) fn clear_software_rts<P: Placement>(
 pub(crate) fn disable_he_rts_threshold<P: Placement>(vector: &mut WifiMacTxQueueVector<P>) {
     for queue in MacTxQueueIndex::ALL {
         vector.modify_he_rts_control(bank(queue), |writer| {
-            writer.set_he_rts_disabled(true);
+            writer.set_he_rts_disabled();
         });
     }
 }
@@ -221,7 +221,7 @@ pub(crate) fn invalidate_queue<P: Placement>(
     queue: MacTxQueueIndex,
 ) {
     registers.modify_control_n(bank(queue), |writer| {
-        writer.set_valid(false);
+        writer.clear_valid();
     });
 }
 
@@ -231,7 +231,7 @@ pub(crate) fn disable_queue<P: Placement>(
     queue: MacTxQueueIndex,
 ) {
     registers.modify_control_n(bank(queue), |writer| {
-        writer.set_valid(false).set_enable(false);
+        writer.clear_valid().clear_enable();
     });
 }
 
@@ -241,7 +241,7 @@ pub(crate) fn publish_queue<P: Placement>(
     queue: MacTxQueueIndex,
 ) {
     registers.modify_control_n(bank(queue), |writer| {
-        writer.set_valid(true).set_enable(true);
+        writer.set_valid().set_enable();
     });
 }
 

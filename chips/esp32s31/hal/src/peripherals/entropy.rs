@@ -175,7 +175,9 @@ impl<K: SettleCounter, P: Placement, Q: Placement> Entropy<K, P, Q> {
         let conf = self.registers.trng.read_conf();
         let debug = self.registers.trng.read_debug_conf();
         EntropyStatus {
-            clocked: clock.lp_rng_clk_en() && !clock.lp_rng_rst_en(),
+            clocked: clock.lp_rng_clk_en()
+                == oer_chips_esp32s31_pac::dictionaries::ClockGate::Enabled
+                && clock.lp_rng_rst_en() == oer_chips_esp32s31_pac::dictionaries::Reset::Released,
             sampling: conf.sample_enable() && conf.noise_crc_en() && conf.random_output_mode(),
             health_tested: !debug.health_test_bypass() && conf.noise_source_sel().get() != 0,
             health_error: self.registers.trng.read_int_raw().error_int_raw(),

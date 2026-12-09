@@ -47,10 +47,10 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         let coex = &mut self.mac.wifi_mac_coex_init;
 
         coex.modify_default_control(|w| {
-            w.set_bit_5_opaque(true);
+            w.set_bit_5_opaque();
         });
         coex.modify_default_control(|w| {
-            w.set_default_pti_enable(true);
+            w.set_default_pti_enable();
         });
 
         // Preserve the separate setter RMWs from complete hal_init.

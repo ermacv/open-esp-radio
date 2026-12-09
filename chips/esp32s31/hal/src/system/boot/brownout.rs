@@ -89,42 +89,42 @@ impl<P: Placement> Registers for BrownoutRegisters<P> {
         // brownout_ll_ana_reset_enable(false): take mode 1 into software
         // control, then disarm its reset.
         self.0.modify_fib_enable(|w| {
-            w.set_bod_mode1_fib(false);
+            w.clear_bod_mode1_fib();
         });
         self.0.modify_bod_mode1_cntl(|w| {
-            w.set_bod_mode1_reset_ena(false);
+            w.clear_bod_mode1_reset_ena();
         });
         self.0.modify_bod_mode0_cntl(|w| {
             w.set_bod_mode0_intr_wait(settings.interrupt_wait);
         });
         self.0.modify_bod_mode0_cntl(|w| {
-            w.set_bod_mode0_close_flash_ena(settings.close_flash);
+            w.assign_bod_mode0_close_flash_ena(settings.close_flash);
         });
         self.0.modify_bod_mode0_cntl(|w| {
-            w.set_bod_mode0_pd_rf_ena(settings.power_down_rf);
+            w.assign_bod_mode0_pd_rf_ena(settings.power_down_rf);
         });
         // brownout_ll_clear_count
         self.0.modify_bod_mode0_cntl(|w| {
-            w.set_bod_mode0_cnt_clr(true);
+            w.set_bod_mode0_cnt_clr();
         });
         self.0.modify_bod_mode0_cntl(|w| {
-            w.set_bod_mode0_cnt_clr(false);
+            w.clear_bod_mode0_cnt_clr();
         });
         // brownout_ll_reset_config(true, 0x3ff, BROWNOUT_RESET_LEVEL_SYSTEM)
         self.0.modify_bod_mode0_cntl(|w| {
             w.set_bod_mode0_reset_wait(settings.reset_wait);
         });
         self.0.modify_bod_mode0_cntl(|w| {
-            w.set_bod_mode0_reset_ena(settings.reset_enabled);
+            w.assign_bod_mode0_reset_ena(settings.reset_enabled);
         });
         self.0.modify_bod_mode0_cntl(|w| {
-            w.set_bod_mode0_reset_sel(settings.system_reset);
+            w.assign_bod_mode0_reset_sel(settings.system_reset);
         });
     }
 
     fn enable(&mut self, _: Access<'_>) {
         self.0.modify_bod_mode0_cntl(|w| {
-            w.set_bod_mode0_intr_ena(true);
+            w.set_bod_mode0_intr_ena();
         });
     }
     fn mode0(&self, _: Access<'_>) -> Mode0<Self::Wait> {

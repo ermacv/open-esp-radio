@@ -490,7 +490,9 @@ fn a_word_layout_renders_cells_values_and_its_placement() {
         "pub fn write(&self, value: NodeControl) {",
         "impl oer_portable_mmio::LayoutWord for NodeControl {\ntype Word = u32;",
         "pub const fn owner(self) -> bool",
-        "pub const fn with_owner(self, value: bool) -> Self",
+        "pub const fn with_owner(self) -> Self",
+        "pub const fn without_owner(self) -> Self",
+        "pub const fn with_owner_assigned(self, value: bool) -> Self",
         "pub const fn length(self) -> u16",
         "pub const fn with_length(self, value: u16) -> Option<Self>",
         "pub const fn address(self) -> u32 { self.0 }",
@@ -556,7 +558,9 @@ fn a_cpu_written_byte_layout_renders_a_typed_writer() {
         "pub fn set_flags(&mut self, value: HeadFlags)",
         "impl oer_portable_mmio::LayoutWord for HeadFlags {\ntype Word = u32;",
         "pub struct HeadFlags(pub(crate) u32);",
-        "pub const fn with_ready(self, value: bool) -> Self",
+        "pub const fn with_ready(self) -> Self",
+        "pub const fn without_ready(self) -> Self",
+        "pub const fn with_ready_assigned(self, value: bool) -> Self",
         "pub const fn with_state(self, value: u8) -> Option<Self>",
     ] {
         assert!(rust.contains(item), "{item}\n{rust}");

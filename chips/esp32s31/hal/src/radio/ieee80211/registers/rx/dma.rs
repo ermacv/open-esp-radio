@@ -122,7 +122,7 @@ impl<M: MacPlacement> WifiRxDmaRegisters<M> {
     /// `0xcc..0x12a`.
     pub(crate) fn enable_mac_rx_hw_beacon_reload(&mut self) {
         self.dma.modify_rx_control(|w| {
-            w.set_rxbuf_reload_use_hw_beacon_enable(true);
+            w.set_rxbuf_reload_use_hw_beacon_enable();
         });
     }
 

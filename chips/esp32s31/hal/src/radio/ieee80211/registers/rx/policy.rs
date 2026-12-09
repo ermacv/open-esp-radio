@@ -181,38 +181,38 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
             let queue = crate::radio::ieee80211::registers::element::<4>(position);
 
             filters.modify_policy(queue, |w| {
-                w.set_receive_broadcast_check_bssid(true)
-                    .set_receive_unicast_check_da(true);
+                w.set_receive_broadcast_check_bssid()
+                    .set_receive_unicast_check_da();
             });
             filters.modify_policy(queue, |w| {
-                w.set_receive_management_not_check_bssid(false);
+                w.clear_receive_management_not_check_bssid();
             });
             filters.modify_policy(queue, |w| {
-                w.set_dump_unicast_check_da(true)
-                    .set_dump_broadcast_check_bssid(true);
+                w.set_dump_unicast_check_da()
+                    .set_dump_broadcast_check_bssid();
             });
             filters.modify_policy(queue, |w| {
-                w.set_check_bssid(false)
-                    .set_dump_management_not_check_bssid(false);
+                w.clear_check_bssid()
+                    .clear_dump_management_not_check_bssid();
             });
 
             if let Some(interface) = context {
                 filters.modify_policy(queue, |w| {
-                    w.set_receive_management_not_check_bssid(false)
-                        .set_pass_beacon(false);
+                    w.clear_receive_management_not_check_bssid()
+                        .clear_pass_beacon();
                 });
                 if interface == MacInterface::AccessPoint {
                     bssids.modify_bssid_high(queue, |w| {
-                        w.set_interface_is_soft_ap(true);
+                        w.set_interface_is_soft_ap();
                     });
                 } else {
                     bssids.modify_bssid_high(queue, |w| {
-                        w.set_interface_is_soft_ap(false)
+                        w.clear_interface_is_soft_ap()
                             .set_address_check_enable(oer_chips_esp32s31_pac::wifi_mac::bssid_high::AddressCheckEnable::Disabled);
                     });
                 }
                 filters.modify_policy(queue, |w| {
-                    w.set_dump_management_not_check_bssid(false);
+                    w.clear_dump_management_not_check_bssid();
                 });
                 bssids.modify_bssid_high(queue, |w| {
                     w.set_address_check_enable(
@@ -251,26 +251,26 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         // SOURCE: `libpp.a[hal_sniffer.o]::hal_sniffer_disable`, size 0x44.
         // Preserve all seven fresh-read RMW edges in blob order.
         filters.modify_policy(SNIFFER, |w| {
-            w.set_auto_ack_disable(false);
+            w.clear_auto_ack_disable();
         });
         filters.modify_policy(SNIFFER, |w| {
-            w.set_dump_unicast_check_da(true);
+            w.set_dump_unicast_check_da();
         });
         filters.modify_policy(SNIFFER, |w| {
-            w.set_dump_unicast_check_bssid(true);
+            w.set_dump_unicast_check_bssid();
         });
         filters.modify_policy(SNIFFER, |w| {
-            w.set_dump_broadcast_check_bssid(true);
+            w.set_dump_broadcast_check_bssid();
         });
         filters.modify_policy(SNIFFER, |w| {
-            w.set_abort_group(true);
+            w.set_abort_group();
         });
         filters.modify_policy(SNIFFER, |w| {
-            w.set_receive_unicast_check_bssid(true);
+            w.set_receive_unicast_check_bssid();
         });
         filters.modify_policy(SNIFFER, |w| {
-            w.set_receive_broadcast_check_bssid(true)
-                .set_receive_unicast_check_da(true);
+            w.set_receive_broadcast_check_bssid()
+                .set_receive_unicast_check_da();
         });
     }
 
@@ -293,14 +293,14 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         // Keep every complete-leaf fresh-read RMW edge separate.
         let mode_two = matches!(mode, MacStaPolicyMode::Mode2);
         filters.modify_policy(STATION, |w| {
-            w.set_receive_management_not_check_bssid(mode_two)
-                .set_pass_beacon(mode_two);
+            w.assign_receive_management_not_check_bssid(mode_two)
+                .assign_pass_beacon(mode_two);
         });
         bssids.modify_bssid_high(STATION, |w| {
-            w.set_interface_is_soft_ap(false);
+            w.clear_interface_is_soft_ap();
         });
         filters.modify_policy(STATION, |w| {
-            w.set_dump_management_not_check_bssid(false);
+            w.clear_dump_management_not_check_bssid();
         });
         bssids.modify_bssid_high(STATION, |w| {
             w.set_address_check_enable(
@@ -326,10 +326,10 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         // hardware.
         let filters = &mut self.mac.wifi_mac_rx_filter;
         filters.modify_policy(STATION, |w| {
-            w.set_receive_unicast_check_bssid(true);
+            w.set_receive_unicast_check_bssid();
         });
         filters.modify_policy(STATION, |w| {
-            w.set_dump_unicast_check_bssid(true);
+            w.set_dump_unicast_check_bssid();
         });
     }
 
@@ -349,10 +349,10 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         self.apply_sta_policy_six(bssid_address, MacStaPolicyMode::Mode2);
         let filters = &mut self.mac.wifi_mac_rx_filter;
         filters.modify_policy(STATION, |w| {
-            w.set_receive_unicast_check_bssid(false);
+            w.clear_receive_unicast_check_bssid();
         });
         filters.modify_policy(STATION, |w| {
-            w.set_dump_unicast_check_bssid(false);
+            w.clear_dump_unicast_check_bssid();
         });
     }
 
@@ -438,14 +438,14 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         let filters = &mut self.mac.wifi_mac_rx_filter;
         let bssids = &mut self.mac.wifi_mac_bssid_policy;
         filters.modify_policy(bank, |w| {
-            w.set_receive_management_not_check_bssid(false)
-                .set_pass_beacon(false);
+            w.clear_receive_management_not_check_bssid()
+                .clear_pass_beacon();
         });
         bssids.modify_bssid_high(bank, |w| {
-            w.set_interface_is_soft_ap(soft_ap);
+            w.assign_interface_is_soft_ap(soft_ap);
         });
         filters.modify_policy(bank, |w| {
-            w.set_dump_management_not_check_bssid(false);
+            w.clear_dump_management_not_check_bssid();
         });
         let (address_check, rx_policy) = match admission {
             ReceiveAdmission::Admitted => (
@@ -470,10 +470,10 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
     fn clear_sta_unicast_bssid_check(&mut self) {
         let filters = &mut self.mac.wifi_mac_rx_filter;
         filters.modify_policy(STATION, |w| {
-            w.set_receive_unicast_check_bssid(false);
+            w.clear_receive_unicast_check_bssid();
         });
         filters.modify_policy(STATION, |w| {
-            w.set_dump_unicast_check_bssid(false);
+            w.clear_dump_unicast_check_bssid();
         });
     }
 

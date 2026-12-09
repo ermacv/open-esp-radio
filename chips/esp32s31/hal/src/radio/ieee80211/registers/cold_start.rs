@@ -8,7 +8,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         self.mac
             .wifi_mac_cold_handshake
             .modify_cold_handshake_control(|w| {
-                w.set_request(true);
+                w.set_request();
             });
     }
 

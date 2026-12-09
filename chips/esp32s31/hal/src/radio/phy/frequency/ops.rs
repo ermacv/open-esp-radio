@@ -38,7 +38,7 @@ pub fn restore_read_configuration<P: PhyPlacement>(
     });
     frequency.fe.modify_frequency_control(|w| {
         w.set_memory_address_low(saved.control.memory_address_low())
-            .set_memory_address_high(saved.control.memory_address_high())
+            .assign_memory_address_high(saved.control.memory_address_high())
             .set_hardware_frequency_disable(saved.control.hardware_frequency_disable());
     });
 }
@@ -302,11 +302,11 @@ pub fn set_baseband_mode<P: PhyPlacement>(
 pub fn reset_module<P: PhyPlacement>(frequency: &mut FrequencyRegisters<P>) {
     // SOURCE: BX10_S31_FE_FREQ_RESET_CONTEXT_20261027.
     frequency.fe.modify_frequency_control(|w| {
-        w.set_memory_address_high(false);
+        w.clear_memory_address_high();
     });
     // SOURCE: BX10_S31_FE_FREQ_RESET_CONTEXT_20261027.
     frequency.fe.modify_frequency_control(|w| {
-        w.set_memory_address_high(true);
+        w.set_memory_address_high();
     });
 }
 
@@ -337,12 +337,12 @@ const REGISTER_MODE_DEFAULT: u8 = 0x42;
 pub fn initialize_registers<P: PhyPlacement>(frequency: &mut FrequencyRegisters<P>) {
     // SOURCE: ROM_REV0_PHY_FREQUENCY_CHANNEL, S31_ESP_PACS_SVD.
     frequency.fe.modify_frequency_control(|w| {
-        w.set_channel_switch_pulse(false)
+        w.clear_channel_switch_pulse()
             .set_hardware_frequency_disable(crate::types::PhyFrequencyControl::Hardware);
     });
     // SOURCE: ROM_REV0_PHY_FREQUENCY_CHANNEL, S31_ESP_PACS_SVD.
     frequency.fe.modify_frequency_control(|w| {
-        w.set_bit_30_opaque(true);
+        w.set_bit_30_opaque();
     });
     frequency.fe.modify_frequency_control(|w| {
         w.set_bits_22_29_opaque(REGISTER_MODE_DEFAULT);
@@ -362,7 +362,8 @@ pub fn write_memory<P: PhyPlacement>(
 ) {
     frequency.fe.modify_frequency_control(|w| {
         let (low, high) = address.fields();
-        w.set_memory_address_low(low).set_memory_address_high(high);
+        w.set_memory_address_low(low)
+            .assign_memory_address_high(high);
     });
     frequency.fe.write_frequency_memory_data(|w| {
         match payload {
@@ -375,11 +376,11 @@ pub fn write_memory<P: PhyPlacement>(
     });
     // SOURCE: ROM_REV0_PHY_FREQUENCY_CHANNEL, S31_ESP_PACS_SVD.
     frequency.fe.modify_frequency_control(|w| {
-        w.set_memory_write_pulse(true);
+        w.set_memory_write_pulse();
     });
     // SOURCE: ROM_REV0_PHY_FREQUENCY_CHANNEL, S31_ESP_PACS_SVD.
     frequency.fe.modify_frequency_control(|w| {
-        w.set_memory_write_pulse(false);
+        w.clear_memory_write_pulse();
     });
 }
 
@@ -391,18 +392,19 @@ pub fn read_memory<P: PhyPlacement>(
 ) -> PhyFrequencyMemoryRecordCapAndSdm {
     frequency.fe.modify_frequency_control(|w| {
         let (low, high) = address.fields();
-        w.set_memory_address_low(low).set_memory_address_high(high);
+        w.set_memory_address_low(low)
+            .assign_memory_address_high(high);
     });
     frequency.fe.modify_i2c_number_control(|w| {
         w.set_memory_read_mode(RF_MEMORY_READ_MODE);
     });
     // SOURCE: ROM_REV0_PHY_FREQUENCY_CHANNEL, S31_ESP_PACS_SVD.
     frequency.fe.modify_frequency_memory_read_control(|w| {
-        w.set_read_pulse(true);
+        w.set_read_pulse();
     });
     // SOURCE: ROM_REV0_PHY_FREQUENCY_CHANNEL, S31_ESP_PACS_SVD.
     frequency.fe.modify_frequency_memory_read_control(|w| {
-        w.set_read_pulse(false);
+        w.clear_read_pulse();
     });
     frequency
         .fe
@@ -421,16 +423,17 @@ pub fn read_memory_mode0<P: PhyPlacement>(
 ) -> u32 {
     frequency.fe.modify_frequency_control(|w| {
         let (low, high) = address.fields();
-        w.set_memory_address_low(low).set_memory_address_high(high);
+        w.set_memory_address_low(low)
+            .assign_memory_address_high(high);
     });
     frequency.fe.modify_i2c_number_control(|w| {
         w.set_memory_read_mode(DIAGNOSTIC_MEMORY_READ_MODE);
     });
     frequency.fe.modify_frequency_memory_read_control(|w| {
-        w.set_read_pulse(true);
+        w.set_read_pulse();
     });
     frequency.fe.modify_frequency_memory_read_control(|w| {
-        w.set_read_pulse(false);
+        w.clear_read_pulse();
     });
     frequency.fe.read_frequency_memory_read_result().value()
 }
@@ -485,7 +488,7 @@ pub fn start_channel_switch<P: PhyPlacement>(frequency: &mut FrequencyRegisters<
     set_channel_index(frequency, index);
     // SOURCE: ROM_REV0_PHY_FREQUENCY_CHANNEL, S31_ESP_PACS_SVD.
     frequency.fe.modify_frequency_control(|w| {
-        w.set_channel_switch_pulse(true);
+        w.set_channel_switch_pulse();
     });
 }
 
@@ -493,7 +496,7 @@ pub fn start_channel_switch<P: PhyPlacement>(frequency: &mut FrequencyRegisters<
 pub fn clear_channel_switch<P: PhyPlacement>(frequency: &mut FrequencyRegisters<P>) {
     // SOURCE: ROM_REV0_PHY_FREQUENCY_CHANNEL, S31_ESP_PACS_SVD.
     frequency.fe.modify_frequency_control(|w| {
-        w.set_channel_switch_pulse(false);
+        w.clear_channel_switch_pulse();
     });
 }
 
@@ -566,7 +569,7 @@ pub fn configure_bss_cbw_suffix<P: PhyPlacement>(frequency: &mut FrequencyRegist
     };
     // SOURCE: ROM_REV0_PHY_FREQUENCY_CHANNEL, S31_ESP_PACS_SVD.
     frequency.fe.modify_fbw_bt_filter_control(|w| {
-        w.set_bit_16_opaque(false).set_bit_19_opaque(false);
+        w.clear_bit_16_opaque().clear_bit_19_opaque();
     });
     frequency.fe.modify_fbw_bt_filter_control(|w| {
         w.set_bits_17_18_opaque(selection);
@@ -618,11 +621,11 @@ pub(crate) fn write_channel_tx_offset<P: oer_portable_mmio::Placement>(
 pub fn configure_bt_filter<P: PhyPlacement>(frequency: &mut FrequencyRegisters<P>) {
     // SOURCE: ROM_REV0_PHY_FREQUENCY_CHANNEL, S31_ESP_PACS_SVD.
     frequency.fe.modify_fbw_bt_filter_control(|w| {
-        w.set_bit_25_opaque(true);
+        w.set_bit_25_opaque();
     });
     // SOURCE: ROM_REV0_PHY_FREQUENCY_CHANNEL, S31_ESP_PACS_SVD.
     frequency.fe.modify_fbw_bt_filter_control(|w| {
-        w.set_bit_22_opaque(false);
+        w.clear_bit_22_opaque();
     });
     // SOURCE: ROM_REV0_PHY_FREQUENCY_CHANNEL, S31_ESP_PACS_SVD.
     frequency.fe.modify_fbw_bt_filter_control(|w| {

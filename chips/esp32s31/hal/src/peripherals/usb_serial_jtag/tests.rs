@@ -112,7 +112,10 @@ fn the_received_words_are_read_from_each_block_and_nothing_is_written() {
     let (_endpoint, _interrupt, usb_pads) = parts(registers);
     let received = usb_pads.received();
     assert!(received.pads.usb_pad_enable());
-    assert!(received.bus_clock.reg_usb_device_apb_clk_en());
+    assert_eq!(
+        received.bus_clock.reg_usb_device_apb_clk_en(),
+        oer_chips_esp32s31_pac::dictionaries::ClockGate::Enabled
+    );
     assert!(!received.phy_clock_reset.sys_usb_device_48m_clk_en());
     assert_eq!(
         received.phy_clock_reset.sys_usb_device_rst_en(),

@@ -180,13 +180,13 @@ impl<P: Placement> CacheCounters<P> {
     /// da26f64c3, `enable`) took the same order: trace, clear, then enable.
     pub fn start(&mut self, buses: Buses) {
         self.counters.modify_trace_ena(|w| {
-            w.set_l1_cache_trace_ena(true);
+            w.set_l1_cache_trace_ena();
         });
         self.counters.modify_l1_cache_acs_cnt_ctrl(|w| {
-            w.set_l1_ibus0_cnt_ena(false)
-                .set_l1_ibus1_cnt_ena(false)
-                .set_l1_dbus0_cnt_ena(false)
-                .set_l1_dbus1_cnt_ena(false);
+            w.clear_l1_ibus0_cnt_ena()
+                .clear_l1_ibus1_cnt_ena()
+                .clear_l1_dbus0_cnt_ena()
+                .clear_l1_dbus1_cnt_ena();
         });
         if buses.contains(Bus::Ibus0) {
             self.counters
@@ -219,10 +219,10 @@ impl<P: Placement> CacheCounters<P> {
             }
         });
         self.counters.modify_l1_cache_acs_cnt_ctrl(|w| {
-            w.set_l1_ibus0_cnt_ena(buses.contains(Bus::Ibus0))
-                .set_l1_ibus1_cnt_ena(buses.contains(Bus::Ibus1))
-                .set_l1_dbus0_cnt_ena(buses.contains(Bus::Dbus0))
-                .set_l1_dbus1_cnt_ena(buses.contains(Bus::Dbus1));
+            w.assign_l1_ibus0_cnt_ena(buses.contains(Bus::Ibus0))
+                .assign_l1_ibus1_cnt_ena(buses.contains(Bus::Ibus1))
+                .assign_l1_dbus0_cnt_ena(buses.contains(Bus::Dbus0))
+                .assign_l1_dbus1_cnt_ena(buses.contains(Bus::Dbus1));
         });
     }
 

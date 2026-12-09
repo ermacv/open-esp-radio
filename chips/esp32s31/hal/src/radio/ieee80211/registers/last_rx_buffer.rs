@@ -116,7 +116,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
             w.set_bits_1_6_opaque(oer_portable_bounded::bits::U32::constant::<0x3f>());
         });
         self.mac.wifi_mac_rx_csi_control.modify_rx_csi_control(|w| {
-            w.set_bit_27_opaque(true);
+            w.set_bit_27_opaque();
         });
     }
 }

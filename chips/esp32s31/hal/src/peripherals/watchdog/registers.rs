@@ -51,7 +51,7 @@ mod tests;
 /// # use oer_chips_esp32s31_hal::peripherals::watchdog::Mwdt0Registers;
 /// fn reset(mut watchdog: Mwdt0Registers) {
 ///     watchdog.clock.modify_timergrp0_ctrl0(|w| {
-///         w.set_reg_timergrp0_rst_en(true);
+///         w.set_reg_timergrp0_rst_en(oer_chips_esp32s31_pac::dictionaries::Reset::Asserted);
 ///     });
 /// }
 /// ```
@@ -98,7 +98,7 @@ impl<P: Placement, Q: Placement> Mwdt0Registers<P, Q> {
             w.set_reg_timergrp0_t0_src_sel(
                 oer_chips_esp32s31_pac::hp_sys_clkrst::timergrp0_ctrl0::RegTimergrp0T0SrcSel::Xtal,
             )
-            .set_reg_timergrp0_t0_clk_en(true);
+            .set_reg_timergrp0_t0_clk_en(oer_chips_esp32s31_pac::dictionaries::ClockGate::Enabled);
         });
     }
 }
@@ -123,27 +123,29 @@ impl<P: Placement, Q: Placement> Mwdt1Registers<P, Q> {
     /// the register model (T0's and T1's source and gate).
     pub fn start_clock(&mut self) {
         self.clock.modify_timergrp1_ctrl0(|w| {
-            w.set_reg_timergrp1_apb_clk_en(true);
+            w.set_reg_timergrp1_apb_clk_en(
+                oer_chips_esp32s31_pac::dictionaries::ClockGate::Enabled,
+            );
         });
         self.clock.modify_timergrp1_ctrl0(|w| {
-            w.set_reg_timergrp1_rst_en(true);
+            w.set_reg_timergrp1_rst_en(oer_chips_esp32s31_pac::dictionaries::Reset::Asserted);
         });
         self.clock.modify_timergrp1_ctrl0(|w| {
-            w.set_reg_timergrp1_rst_en(false);
+            w.set_reg_timergrp1_rst_en(oer_chips_esp32s31_pac::dictionaries::Reset::Released);
         });
         self.clock.modify_timergrp1_ctrl0(|w| {
             w.set_reg_timergrp1_wdt_src_sel(
                 oer_chips_esp32s31_pac::hp_sys_clkrst::timergrp1_ctrl0::RegTimergrp1WdtSrcSel::Xtal,
             )
-            .set_reg_timergrp1_wdt_clk_en(true)
+            .set_reg_timergrp1_wdt_clk_en(oer_chips_esp32s31_pac::dictionaries::ClockGate::Enabled)
             .set_reg_timergrp1_t0_src_sel(
                 oer_chips_esp32s31_pac::hp_sys_clkrst::timergrp1_ctrl0::RegTimergrp1T0SrcSel::Xtal,
             )
-            .set_reg_timergrp1_t0_clk_en(true)
+            .set_reg_timergrp1_t0_clk_en(oer_chips_esp32s31_pac::dictionaries::ClockGate::Enabled)
             .set_reg_timergrp1_t1_src_sel(
                 oer_chips_esp32s31_pac::hp_sys_clkrst::timergrp1_ctrl0::RegTimergrp1T1SrcSel::Xtal,
             )
-            .set_reg_timergrp1_t1_clk_en(true);
+            .set_reg_timergrp1_t1_clk_en(oer_chips_esp32s31_pac::dictionaries::ClockGate::Enabled);
         });
     }
 }
@@ -219,7 +221,7 @@ macro_rules! main_watchdog_enable {
         impl<$($generics)*> MainWatchdogEnable for $owner {
             fn set_running(&mut self, _: Access<'_>, enabled: bool, flash_boot: bool) {
                 self.$field.modify_wdtconfig0(|w| {
-                    w.set_wdt_en(enabled).set_wdt_flashboot_mod_en(flash_boot);
+                    w.assign_wdt_en(enabled).assign_wdt_flashboot_mod_en(flash_boot);
                 });
             }
 
@@ -237,8 +239,8 @@ impl<P: Placement, Q: Placement> MainWatchdogRegisters for Mwdt1Registers<P, Q> 
     fn configure(&mut self, _: Access<'_>, config: MainConfig) {
         let [stage0, stage1, stage2, stage3] = config.stages;
         self.wdt.modify_wdtconfig0(|w| {
-            w.set_wdt_en(config.enabled)
-                .set_wdt_flashboot_mod_en(config.flash_boot)
+            w.assign_wdt_en(config.enabled)
+                .assign_wdt_flashboot_mod_en(config.flash_boot)
                 .set_wdt_stg0(main_stage(stage0))
                 .set_wdt_stg1(main_stage(stage1))
                 .set_wdt_stg2(main_stage(stage2))
@@ -282,7 +284,8 @@ impl<P: Placement> WriteProtected for RwdtRegisters<P> {
 impl<P: Placement> RtcWatchdogRegisters for RwdtRegisters<P> {
     fn set_running(&mut self, _: Access<'_>, enabled: bool, flash_boot: bool) {
         self.0.modify_config0(|w| {
-            w.set_wdt_en(enabled).set_wdt_flashboot_mod_en(flash_boot);
+            w.assign_wdt_en(enabled)
+                .assign_wdt_flashboot_mod_en(flash_boot);
         });
     }
 }
@@ -313,7 +316,7 @@ impl<P: Placement> RtcWatchdogArm for RwdtRegisters<P> {
     /// `CONFIG0` bit 9).
     fn set_pause_in_sleep(&mut self, _: Access<'_>, paused: bool) {
         self.0.modify_config0(|w| {
-            w.set_wdt_pause_in_slp(paused);
+            w.assign_wdt_pause_in_slp(paused);
         });
     }
 }
@@ -329,7 +332,7 @@ impl<P: Placement> WriteProtected for SwdRegisters<P> {
 impl<P: Placement> SuperWatchdogRegisters for SwdRegisters<P> {
     fn set_auto_feed(&mut self, _: Access<'_>, enabled: bool) {
         self.0.modify_swd_config(|w| {
-            w.set_swd_auto_feed_en(enabled);
+            w.assign_swd_auto_feed_en(enabled);
         });
     }
 }

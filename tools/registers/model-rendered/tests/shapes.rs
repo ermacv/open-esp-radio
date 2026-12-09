@@ -60,7 +60,7 @@ fn shapes_behaviour() {
         task.start_cmd_go(false).expect("nothing runs");
         // The acknowledgement keeps the reserved bit it reads now.
         let status = task.sample_status();
-        task.acknowledge_status(status.retain_error(false));
+        task.acknowledge_status(status.drop_error());
         // A write from zero takes the argument no write may leave zero.
         task.write_command(
             radio::command::ArgumentRange::new(7).expect("7 is writable"),
@@ -75,7 +75,7 @@ fn shapes_behaviour() {
         // The doorbell: pending, written back as read, rung alone.
         println!("pending {}", task.rxctl_append_pending());
         task.modify_rxctl(|w| {
-            w.set_walk(true);
+            w.set_walk();
         });
         println!(
             "rxctl {}",
@@ -83,7 +83,7 @@ fn shapes_behaviour() {
         );
         // The readable word with a write-only lane, written from zero.
         task.write_mixed(|w| {
-            w.set_on(true).set_key(0x5a);
+            w.set_on().set_key(0x5a);
         });
         // The FIFO of a repeated group, by index.
         println!(

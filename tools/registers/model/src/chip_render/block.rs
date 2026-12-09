@@ -348,7 +348,10 @@ impl FieldPlan<'_> {
     /// see, and the compiler emits the same extraction.
     pub(super) fn read_expression(&self, bits: &str) -> String {
         if self.width == 1 {
-            return format!("({bits} & 0x{:08x}) != 0", self.mask());
+            return format!(
+                "oer_portable_bounded::bits::U32::<1>::field::<{}>({bits}).get() != 0",
+                self.low
+            );
         }
         let shifted = if self.low == 0 {
             bits.to_owned()
@@ -1059,6 +1062,24 @@ fn field_plan<'m>(
     })
 }
 
+/// A snapshot's choice of what it acknowledges for one field: `drop_x()`
+/// leaves the field unacknowledged, `retain_x_if(keep)` keeps it when the
+/// caller's value says so. Keeping it unconditionally changes nothing, so
+/// no such method is generated.
+pub(super) fn render_retain(output: &mut String, field: &FieldPlan<'_>) {
+    let _ = writeln!(
+        output,
+        "/// The snapshot without `{0}`: it is then not acknowledged.\n\
+         pub const fn drop_{1}(self) -> Self {{ Self({2}) }}\n\n\
+         /// The snapshot without `{0}` unless `keep`: it is then not acknowledged.\n\
+         pub const fn retain_{1}_if(self, keep: bool) -> Self {{\n\
+         if keep {{ self }} else {{ Self({2}) }}\n}}\n",
+        field.field.name,
+        field.stem,
+        without("self.0", field.mask())
+    );
+}
+
 /// The register modules of one type: masks, offsets, value types and the
 /// `R`, `W` and `Snapshot` images.
 pub(super) fn render_register_module(output: &mut String, template: &Template<'_>) {
@@ -1196,15 +1217,7 @@ pub(super) fn render_register_module(output: &mut String, template: &Template<'_
         );
         for field in &template.fields {
             render_getter(output, field, "&self");
-            let _ = writeln!(
-                output,
-                "/// The snapshot without `{}` unless `keep`: it is then not acknowledged.\n\
-                 pub const fn retain_{}(self, keep: bool) -> Self {{\n\
-                 if keep {{ self }} else {{ Self({}) }}\n}}\n",
-                field.field.name,
-                field.stem,
-                without("self.0", field.mask())
-            );
+            render_retain(output, field);
         }
         output.push_str("}\n\n");
     }
@@ -1247,6 +1260,18 @@ pub(super) fn render_register_module(output: &mut String, template: &Template<'_
                 let bits = field.write_bits_of("value");
                 let stem = field.family_stem();
                 let ones = field.ones();
+                if field.write_type(None) == "bool" {
+                    let _ = writeln!(
+                        output,
+                        "/// Set one indexed field to one, preserving every other lane.\n#[inline]\npub fn set_{stem}(&mut self, index: oer_portable_bounded::Index<{count}>) -> &mut Self {{\nlet shift = {low}u32.wrapping_add(index.to_u32().wrapping_mul({stride}u32));\nself.0 |= 1u32.wrapping_shl(shift);\nself\n}}\n\n\
+                         /// Clear one indexed field to zero, preserving every other lane.\n#[inline]\npub fn clear_{stem}(&mut self, index: oer_portable_bounded::Index<{count}>) -> &mut Self {{\nlet shift = {low}u32.wrapping_add(index.to_u32().wrapping_mul({stride}u32));\nself.0 &= !1u32.wrapping_shl(shift);\nself\n}}\n\n\
+                         /// Write one indexed field with a value the caller holds, preserving every other lane.\n#[inline]\npub fn assign_{stem}(&mut self, index: oer_portable_bounded::Index<{count}>, value: bool) -> &mut Self {{\nlet shift = {low}u32.wrapping_add(index.to_u32().wrapping_mul({stride}u32));\nlet mask = 1u32.wrapping_shl(shift);\nself.0 = (self.0 & !mask) | ({bits}).wrapping_shl(shift);\nself\n}}",
+                        count = family.count,
+                        low = field.low,
+                        stride = family.stride as u32,
+                    );
+                    continue;
+                }
                 let _ = writeln!(
                     output,
                     "/// Set one indexed field, preserving every other lane.\n#[inline]\npub fn set_{stem}(&mut self, index: oer_portable_bounded::Index<{}>, value: {}) -> &mut Self {{\nlet shift = {}u32.wrapping_add(index.to_u32().wrapping_mul({}u32));\nlet mask = {ones}u32.wrapping_shl(shift);\nself.0 = (self.0 & !mask) | ({bits}).wrapping_shl(shift);\nself\n}}",
@@ -1271,13 +1296,17 @@ pub(super) fn render_register_module(output: &mut String, template: &Template<'_
                     field.positioned()
                 )
             };
-            let _ = writeln!(
-                output,
-                "/// Set `{}`.\n#[inline]\npub fn set_{}(&mut self, value: {}) -> &mut Self {{\n{assignment}\nself\n}}\n",
-                field.field.name,
-                field.stem,
-                field.write_type(None),
-            );
+            if field.write_type(None) == "bool" {
+                render_bit_setters(output, field);
+            } else {
+                let _ = writeln!(
+                    output,
+                    "/// Set `{}`.\n#[inline]\npub fn set_{}(&mut self, value: {}) -> &mut Self {{\n{assignment}\nself\n}}\n",
+                    field.field.name,
+                    field.stem,
+                    field.write_type(None),
+                );
+            }
             for Carried { stem, ty, word, .. } in &field.carries {
                 let word = if *word != "u32" {
                     "u32::from(value.0)"
@@ -1349,10 +1378,11 @@ pub(super) fn render_register_module(output: &mut String, template: &Template<'_
             if field.width == 1 {
                 let _ = writeln!(
                     output,
-                    "/// Set the write-trigger field `{}`.\n#[inline]\npub fn {}(&mut self) -> &mut Self {{\nself.0 |= 0x{:08x};\nself\n}}\n",
+                    "/// Set the write-trigger field `{}`.\n#[inline]\npub fn {}(&mut self) -> &mut Self {{\n\
+                     self.0 = oer_portable_bounded::bits::U32::<1>::constant::<1>().place::<{}>(self.0);\nself\n}}\n",
                     field.field.name,
                     field.method(),
-                    field.mask(),
+                    field.low,
                 );
             } else {
                 let _ = writeln!(
@@ -1369,6 +1399,25 @@ pub(super) fn render_register_module(output: &mut String, template: &Template<'_
         output.push_str("}\n\n");
     }
     output.push_str("}\n\n");
+}
+
+/// A writable one-bit field without named values: `set_x()` writes one,
+/// `clear_x()` zero, `assign_x(value)` a value the caller holds from
+/// elsewhere. A literal has the pair.
+fn render_bit_setters(output: &mut String, field: &FieldPlan<'_>) {
+    // The bit is placed by its geometry: `place` clears the field and ORs
+    // the value in, every other lane kept.
+    let _ = writeln!(
+        output,
+        "/// Set `{0}` to one.\n#[inline]\npub fn set_{1}(&mut self) -> &mut Self {{\n\
+         self.0 = oer_portable_bounded::bits::U32::<1>::constant::<1>().place::<{2}>(self.0);\nself\n}}\n\n\
+         /// Clear `{0}` to zero.\n#[inline]\npub fn clear_{1}(&mut self) -> &mut Self {{\n\
+         self.0 = oer_portable_bounded::bits::U32::<1>::ZERO.place::<{2}>(self.0);\nself\n}}\n\n\
+         /// Write `{0}` with a value the caller holds: one if `value`, zero otherwise.\n#[inline]\npub fn assign_{1}(&mut self, value: bool) -> &mut Self {{\n\
+         let bit = if value {{ oer_portable_bounded::bits::U32::<1>::constant::<1>() }} else {{ oer_portable_bounded::bits::U32::<1>::ZERO }};\n\
+         self.0 = bit.place::<{2}>(self.0);\nself\n}}\n",
+        field.field.name, field.stem, field.low,
+    );
 }
 
 /// A setter of a wider number: a window's quantity or a vendor's number,
@@ -2037,11 +2086,10 @@ pub(super) fn render_methods(
                 "/// Whether the command `{}` of `{name}` still runs: the hardware\n\
                  /// clears the field when the command is done.\n\
                  #[inline]\npub fn {stem}_{}_busy(&self{index}) -> bool {{\n\
-                 (self.0.{} & 0x{:08x}) != 0\n}}\n",
+                 {}\n}}\n",
                 field.field.name,
                 field.stem,
-                call.read(),
-                field.mask()
+                field.read_expression(&format!("self.0.{}", call.read())),
             );
         }
         for field in template.fields.iter().filter(|field| field.doorbell) {
@@ -2050,11 +2098,10 @@ pub(super) fn render_methods(
                 "/// Whether the doorbell `{}` of `{name}` still waits: the hardware\n\
                  /// clears it when it accepts the request.\n\
                  #[inline]\npub fn {stem}_{}_pending(&self{index}) -> bool {{\n\
-                 (self.0.{} & 0x{:08x}) != 0\n}}\n",
+                 {}\n}}\n",
                 field.field.name,
                 field.stem,
-                call.read(),
-                field.mask()
+                field.read_expression(&format!("self.0.{}", call.read())),
             );
         }
     }
@@ -2126,6 +2173,12 @@ fn render_owned(
         if let [field] = template.fields.as_slice()
             && field.port_setter()
         {
+            if field.write_type(Some(&module)) == "bool" {
+                return Err(Error::new(
+                    &entity(template, field),
+                    "a data word of one bit has no `bool` store: it needs the pair and the value form",
+                ));
+            }
             let _ = writeln!(
                 body,
                 "/// Store the data word `{name}` whole: its one field `{}`, zero in every\n\
@@ -2420,16 +2473,36 @@ fn render_shared(
                     "a shared store of its word has no admitted value type",
                 ));
             }
-            let _ = writeln!(
-                body,
-                "/// Store `{name}` whole: its one field `{}`, zero in every other bit,\n\
-                 /// nothing read back.\n\
-                 #[inline]\npub fn store_{stem}(&self, value: {}) {{\n\
-                 self.0.write_shared::<0x{offset:x}>({});\n}}\n",
-                field.field.name,
-                field.write_type(Some(&module)),
-                field.positioned()
-            );
+            if field.write_type(Some(&module)) == "bool" {
+                let _ = writeln!(
+                    body,
+                    "/// Store `{name}` whole: its one field `{0}` one, zero in every other\n\
+                     /// bit, nothing read back.\n\
+                     #[inline]\npub fn store_set_{stem}(&self) {{\n\
+                     self.0.write_shared::<0x{offset:x}>(0x{1:08x});\n}}\n\n\
+                     /// Store `{name}` whole: zero in every bit, nothing read back.\n\
+                     #[inline]\npub fn store_clear_{stem}(&self) {{\n\
+                     self.0.write_shared::<0x{offset:x}>(0);\n}}\n\n\
+                     /// Store `{name}` whole: its one field `{0}` one if `value`, zero in\n\
+                     /// every other bit, nothing read back.\n\
+                     #[inline]\npub fn store_assign_{stem}(&self, value: bool) {{\n\
+                     self.0.write_shared::<0x{offset:x}>({2});\n}}\n",
+                    field.field.name,
+                    field.mask(),
+                    field.positioned()
+                );
+            } else {
+                let _ = writeln!(
+                    body,
+                    "/// Store `{name}` whole: its one field `{}`, zero in every other bit,\n\
+                     /// nothing read back.\n\
+                     #[inline]\npub fn store_{stem}(&self, value: {}) {{\n\
+                     self.0.write_shared::<0x{offset:x}>({});\n}}\n",
+                    field.field.name,
+                    field.write_type(Some(&module)),
+                    field.positioned()
+                );
+            }
         }
     }
     Ok(())

@@ -215,6 +215,7 @@ reserved = { mask = 0x7fffffff, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGIST
 
 [[registers.fields]]
 name = "LP_AONCLKRST_LP_WDT_RST_EN"
+values = { dictionary = "RESET" }
 bits = "31"
 class = "plain"
 description = "need_des"

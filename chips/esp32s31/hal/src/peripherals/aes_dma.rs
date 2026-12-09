@@ -67,16 +67,16 @@ impl AesDmaChannel {
         output: DmaRef<AxiDmaDescriptor>,
     ) {
         self.channel.modify_in_conf0_ch0(|w| {
-            w.set_in_rst_ch0(true);
+            w.set_in_rst_ch0();
         });
         self.channel.modify_in_conf0_ch0(|w| {
-            w.set_in_rst_ch0(false);
+            w.clear_in_rst_ch0();
         });
         self.channel.modify_out_conf0_ch0(|w| {
-            w.set_out_rst_ch0(true);
+            w.set_out_rst_ch0();
         });
         self.channel.modify_out_conf0_ch0(|w| {
-            w.set_out_rst_ch0(false);
+            w.clear_out_rst_ch0();
         });
         self.channel.modify_out_link2_ch0(|w| {
             w.set_outlink_addr_ch0(input);
@@ -96,14 +96,14 @@ pub(crate) fn prepare<C: oer_portable_mmio::Placement, P: oer_portable_mmio::Pla
     channel: &mut axi_dma::AxiDmaChannel0<P>,
 ) {
     clock.modify_axi_pdma_ctrl0(|w| {
-        w.set_reg_axi_pdma_sys_clk_en(true);
-        w.set_reg_axi_pdma_rst_en(true);
+        w.set_reg_axi_pdma_sys_clk_en(oer_chips_esp32s31_pac::dictionaries::ClockGate::Enabled);
+        w.set_reg_axi_pdma_rst_en(oer_chips_esp32s31_pac::dictionaries::Reset::Asserted);
     });
     clock.modify_axi_pdma_ctrl0(|w| {
-        w.set_reg_axi_pdma_rst_en(false);
+        w.set_reg_axi_pdma_rst_en(oer_chips_esp32s31_pac::dictionaries::Reset::Released);
     });
     channel.modify_misc_conf(|w| {
-        w.set_clk_en(true);
+        w.set_clk_en();
     });
     let window = crate::layouts::DMA_WINDOW;
     channel.modify_intr_mem_start_addr(|w| {
@@ -125,7 +125,7 @@ pub(crate) fn prepare<C: oer_portable_mmio::Placement, P: oer_portable_mmio::Pla
         w.set_peri_out_sel_ch0(axi_dma::out_peri_sel_ch0::PeriOutSelCh0::Aes.into());
     });
     channel.modify_in_conf0_ch0(|w| {
-        w.set_mem_trans_en_ch0(false);
+        w.clear_mem_trans_en_ch0();
     });
 }
 
@@ -303,11 +303,9 @@ impl AesDma {
         let input = AxiDmaDescriptorControl::ZERO
             .with_size(bytes)?
             .with_length(bytes)?
-            .with_suc_eof(true)
-            .with_owner(true);
-        let output = AxiDmaDescriptorControl::ZERO
-            .with_size(bytes)?
-            .with_owner(true);
+            .with_suc_eof()
+            .with_owner();
+        let output = AxiDmaDescriptorControl::ZERO.with_size(bytes)?.with_owner();
         for (descriptor, buffer) in [
             (&self.storage.input_descriptor, input_buffer),
             (&self.storage.output_descriptor, output_buffer),

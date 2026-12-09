@@ -36,10 +36,10 @@ fn requested(timer: &mut PhyGrantProtectTimer<oer_portable_mmio::Host<'_>>) {
         w.set_secondary_tick_image_low_bits(0);
     });
     timer.modify_disable_control5(|w| {
-        w.set_disable(false);
+        w.clear_disable();
     });
     timer.modify_enable_control5(|w| {
-        w.set_enable(true);
+        w.set_enable();
     });
 }
 
@@ -47,10 +47,10 @@ fn requested(timer: &mut PhyGrantProtectTimer<oer_portable_mmio::Host<'_>>) {
 /// disable high.
 fn withdrawn(timer: &mut PhyGrantProtectTimer<oer_portable_mmio::Host<'_>>) {
     timer.modify_enable_control5(|w| {
-        w.set_enable(false);
+        w.clear_enable();
     });
     timer.modify_disable_control5(|w| {
-        w.set_disable(true);
+        w.set_disable();
     });
 }
 

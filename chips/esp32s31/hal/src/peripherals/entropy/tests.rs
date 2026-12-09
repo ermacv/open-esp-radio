@@ -143,3 +143,29 @@ fn a_read_sooner_than_the_gap_waits_it_out_and_a_later_one_does_not_wait() {
         counter.0.now().wrapping_sub(before)
     );
 }
+
+#[test]
+fn the_generator_is_clocked_only_with_its_clock_enabled_and_its_reset_released() {
+    use oer_chips_esp32s31_pac::dictionaries::{ClockGate, Reset};
+    use oer_chips_esp32s31_pac::lp_peri_clkrst::LpPericlkrstRngInit;
+    for (gate, reset, clocked) in [
+        (ClockGate::Enabled, Reset::Released, true),
+        (ClockGate::Enabled, Reset::Asserted, false),
+        (ClockGate::Disabled, Reset::Released, false),
+    ] {
+        let mut trng = memory(instances::trng::SIZE, 0);
+        let mut clock_words = memory(instances::lp_periclkrst::SIZE, 0);
+        LpPericlkrstRngInit::host(&mut clock_words)
+            .expect("host memory holds the block")
+            .modify_rng_ctrl(|w| {
+                w.set_lp_rng_clk_en(gate).set_lp_rng_rst_en(reset);
+            });
+        let counter = VirtualCounter::new(0, 1);
+        let entropy = Entropy::new(
+            EntropyRegisters::host(&mut trng, &mut clock_words)
+                .expect("host memory holds the blocks"),
+            &counter,
+        );
+        assert_eq!(entropy.status().clocked, clocked, "{gate:?} {reset:?}");
+    }
+}

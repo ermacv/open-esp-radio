@@ -247,7 +247,7 @@ impl<P: Placement, Q: Placement, R: Placement, S: Placement> CpuClockRegisters
                 .set_reg_cpu_clk_div_denominator(zero);
         });
         clocks.modify_mem_freq_ctrl0(|w| {
-            w.set_reg_mem_clk_div_num(dividers.mem == MemDivider::Half);
+            w.assign_reg_mem_clk_div_num(dividers.mem == MemDivider::Half);
         });
         clocks.modify_sys_freq_ctrl0(|w| {
             w.set_reg_sys_clk_div_num(dividers.sys)
@@ -292,7 +292,7 @@ impl<P: Placement, Q: Placement, R: Placement, S: Placement> PllRegisters
 
     fn start_calibration(&mut self, _: Access<'_>) {
         self.hp_sys_clkrst.modify_ana_pll_ctrl0(|w| {
-            w.set_reg_cpu_pll_cal_stop(false);
+            w.clear_reg_cpu_pll_cal_stop();
         });
     }
 
@@ -304,7 +304,7 @@ impl<P: Placement, Q: Placement, R: Placement, S: Placement> PllRegisters
 
     fn stop_calibration(&mut self, _: Access<'_>) {
         self.hp_sys_clkrst.modify_ana_pll_ctrl0(|w| {
-            w.set_reg_cpu_pll_cal_stop(true);
+            w.set_reg_cpu_pll_cal_stop();
         });
     }
 }
@@ -367,7 +367,7 @@ impl<P: Placement, Q: Placement, R: Placement, S: Placement> PllPower
         self.pmu
             .trigger_imm_hp_ck_power_1_tie_high_global_pll_icg(lane);
         self.hp_alive_sys.modify_hp_clk_ctrl(|w| {
-            w.set_hp_cpll_300m_clk_en(true);
+            w.set_hp_cpll_300m_clk_en();
         });
     }
 }
@@ -398,9 +398,9 @@ impl<P: Placement, Q: Placement, R: Placement, S: Placement> FlashClockRegisters
 
     fn select_tuning_clock(&mut self, _: Access<'_>) {
         self.hp_sys_clkrst.modify_flash_ctrl0(|w| {
-            w.set_reg_flash_sys_clk_en(true)
-                .set_reg_flash_pll_clk_en(true)
-                .set_reg_flash_core_clk_en(true)
+            w.set_reg_flash_sys_clk_en(oer_chips_esp32s31_pac::dictionaries::ClockGate::Enabled)
+                .set_reg_flash_pll_clk_en(oer_chips_esp32s31_pac::dictionaries::ClockGate::Enabled)
+                .set_reg_flash_core_clk_en(oer_chips_esp32s31_pac::dictionaries::ClockGate::Enabled)
                 .set_reg_flash_clk_src_sel(FLASH_TUNING_SOURCE)
                 .set_reg_flash_core_clk_div_num(FLASH_TUNING_DIVIDER);
         });
@@ -452,14 +452,20 @@ impl<P: Placement, Q: Placement, R: Placement, S: Placement> MemoryClockRegister
 
     fn open_controller_clock(&mut self, _: Access<'_>) {
         self.hp_sys_clkrst.modify_psram_ctrl0(|w| {
-            w.set_reg_psram_sys_clk_en(true);
+            w.set_reg_psram_sys_clk_en(oer_chips_esp32s31_pac::dictionaries::ClockGate::Enabled);
         });
     }
 
     fn reset_controller(&mut self, _: Access<'_>, asserted: bool) {
+        // The family's driver contract says the reset's state as a value.
+        let reset = if asserted {
+            oer_chips_esp32s31_pac::dictionaries::Reset::Asserted
+        } else {
+            oer_chips_esp32s31_pac::dictionaries::Reset::Released
+        };
         self.hp_sys_clkrst.modify_psram_ctrl0(|w| {
-            w.set_reg_psram_axi_rst_en(asserted)
-                .set_reg_psram_apb_rst_en(asserted);
+            w.set_reg_psram_axi_rst_en(reset)
+                .set_reg_psram_apb_rst_en(reset);
         });
     }
 
@@ -471,7 +477,7 @@ impl<P: Placement, Q: Placement, R: Placement, S: Placement> MemoryClockRegister
 
     fn limit_supply_current(&mut self, _: Access<'_>, limited: bool) {
         self.pmu.modify_ext_ldo_ctrl(|w| {
-            w.set_ext_cur_lim(limited);
+            w.assign_ext_cur_lim(limited);
         });
     }
 
@@ -479,19 +485,19 @@ impl<P: Placement, Q: Placement, R: Placement, S: Placement> MemoryClockRegister
         self.pmu.modify_ext_ldo_ctrl(|w| {
             w.set_ext_ldo_mul(level.mul)
                 .set_ext_ldo_dref(level.dref)
-                .set_ext_ldo_tie_high(false);
+                .clear_ext_ldo_tie_high();
         });
     }
 
     fn enable_supply_detector(&mut self, _: Access<'_>) {
         self.pmu.modify_ext_ldo_ctrl(|w| {
-            w.set_ext_ldo_en_vdet(true);
+            w.set_ext_ldo_en_vdet();
         });
     }
 
     fn power_supply(&mut self, _: Access<'_>) {
         self.pmu.modify_psram_cfg(|w| {
-            w.set_psram_xpd(true);
+            w.set_psram_xpd();
         });
     }
 
@@ -503,7 +509,7 @@ impl<P: Placement, Q: Placement, R: Placement, S: Placement> MemoryClockRegister
             w.set_reg_ref_50m_clk_div_num(REFERENCE_50M_DIVIDER);
         });
         self.hp_sys_clkrst.modify_ref_500m_ctrl0(|w| {
-            w.set_reg_ref_500m_sel(true);
+            w.set_reg_ref_500m_sel();
         });
     }
 
@@ -515,14 +521,16 @@ impl<P: Placement, Q: Placement, R: Placement, S: Placement> MemoryClockRegister
         self.pmu
             .trigger_imm_hp_ck_power_1_tie_high_xpd_pll_i2c(lane);
         self.hp_alive_sys.modify_hp_clk_ctrl(|w| {
-            w.set_hp_mpll_500m_clk_en(true);
+            w.set_hp_mpll_500m_clk_en();
         });
     }
 
     fn open_function_clock(&mut self, _: Access<'_>) {
         self.hp_sys_clkrst.modify_psram_ctrl0(|w| {
-            w.set_reg_psram_pll_clk_en(true)
-                .set_reg_psram_core_clk_en(true);
+            w.set_reg_psram_pll_clk_en(oer_chips_esp32s31_pac::dictionaries::ClockGate::Enabled)
+                .set_reg_psram_core_clk_en(
+                    oer_chips_esp32s31_pac::dictionaries::ClockGate::Enabled,
+                );
         });
     }
 }

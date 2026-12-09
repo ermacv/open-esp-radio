@@ -45,7 +45,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         self.mac
             .wifi_mac_txrx_prefix
             .modify_txrx_prefix_feature_edges(|w| {
-                w.set_bit_28_opaque(true);
+                w.set_bit_28_opaque();
             });
 
         let csi = &mut self.mac.wifi_mac_rx_csi_control;
@@ -61,7 +61,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
 
         let rtc = &mut self.mac.wifi_mac_rtc_timer_update;
         rtc.modify_rtc_timer_update_control(|w| {
-            w.set_lp_clock_sync_enable(true);
+            w.set_lp_clock_sync_enable();
         });
         rtc.modify_slow_clock_calibration(|w| {
             w.set_slow_clock_calibration_low_bits(slow_clock_calibration.value());

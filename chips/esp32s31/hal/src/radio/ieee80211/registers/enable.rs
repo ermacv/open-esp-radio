@@ -32,8 +32,8 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
     fn open_mac_control_cold(&mut self) {
         self.mac.wifi_mac_control.modify_control(|w| {
             w.set_bits_0_11_opaque(U32::constant::<0>())
-                .set_no_retention_stop_request(false)
-                .set_tx_block_stop_request_low(false)
+                .clear_no_retention_stop_request()
+                .clear_tx_block_stop_request_low()
                 .set_power_save_tx_block(PowerSaveTxBlock::Run)
                 .set_tx_block_stop_request_high(U32::constant::<0>())
                 .set_bits_24_31_opaque(0);

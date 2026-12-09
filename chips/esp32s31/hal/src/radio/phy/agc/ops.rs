@@ -30,7 +30,7 @@ pub fn update_baseband_registers<P: PhyPlacement>(agc: &mut AgcRegisters<P>) {
     agc.wifi_bb.initialize_agc_update_78a4();
     // SOURCE: ROM_REV0_PHY_AGC, S31_ESP_PACS_SVD.
     agc.wifi_bb_brx.modify_rx_11b_mode_control(|w| {
-        w.set_bit_26_opaque(false);
+        w.clear_bit_26_opaque();
     });
     agc.wifi_bb_brx.initialize_agc_update_8010();
     agc.wifi_bb_brx.initialize_agc_update_8018();
@@ -65,7 +65,7 @@ pub fn update_baseband_registers<P: PhyPlacement>(agc: &mut AgcRegisters<P>) {
 pub fn disable<P: PhyPlacement>(agc: &mut AgcRegisters<P>) {
     // SOURCE: ROM_REV0_PHY_AGC, S31_ESP_PACS_SVD.
     agc.wifi_bb.modify_agc_antenna_control(|w| {
-        w.set_bit_29_opaque(true);
+        w.set_bit_29_opaque();
     });
 }
 
@@ -74,7 +74,7 @@ pub fn enable<P: PhyPlacement>(agc: &mut AgcRegisters<P>) {
     use oer_chips_esp32s31_pac::wifi_bb::agc_shared_control::ForcedGainEnable;
     // SOURCE: ROM_REV0_PHY_AGC, S31_ESP_PACS_SVD.
     agc.wifi_bb.modify_agc_antenna_control(|w| {
-        w.set_bit_29_opaque(false);
+        w.clear_bit_29_opaque();
     });
     // SOURCE: ROM_REV0_PHY_AGC, S31_ESP_PACS_SVD.
     agc.wifi_bb.modify_agc_shared_control(|w| {
@@ -102,11 +102,11 @@ pub fn configure_rx_compensation<P: PhyPlacement>(agc: &mut AgcRegisters<P>) {
 pub fn clear_dc_memory<P: PhyPlacement>(agc: &mut AgcRegisters<P>) {
     // SOURCE: BLOB_LIBPHY_PHY_DC_MEM_CLR, S31_ESP_PACS_SVD.
     agc.wifi_bb.modify_dc_memory_control(|w| {
-        w.set_bit_20_opaque(true);
+        w.set_bit_20_opaque();
     });
     // SOURCE: BLOB_LIBPHY_PHY_DC_MEM_CLR, S31_ESP_PACS_SVD.
     agc.wifi_bb.modify_dc_memory_control(|w| {
-        w.set_bit_20_opaque(false);
+        w.clear_bit_20_opaque();
     });
 }
 
@@ -190,7 +190,7 @@ pub fn configure_antenna<P: PhyPlacement>(agc: &mut AgcRegisters<P>) {
     // SOURCE: ROM_REV0_PHY_ANT_INIT, S31_ESP_PACS_SVD.
     agc.wifi_bb.modify_antenna_control_0(|w| {
         w.set_bits_0_10_opaque(U32::constant::<0x0>())
-            .set_bit_12_opaque(false);
+            .clear_bit_12_opaque();
     });
     // SOURCE: ROM_REV0_PHY_ANT_INIT, S31_ESP_PACS_SVD.
     agc.wifi_bb.modify_agc_antenna_control(|w| {
@@ -208,9 +208,9 @@ pub fn enable_rf_rx_saturation<P: PhyPlacement>(agc: &mut AgcRegisters<P>) {
 
     // SOURCE: ROM_REV0_PHY_AGC, S31_ESP_PACS_SVD.
     agc.wifi_bb.modify_agc_saturation_control(|w| {
-        w.set_bit_19_opaque(true)
-            .set_bit_24_opaque(true)
-            .set_bit_28_opaque(true)
+        w.set_bit_19_opaque()
+            .set_bit_24_opaque()
+            .set_bit_28_opaque()
             .set_bits_30_31_opaque(U32::constant::<0x3>());
     });
     // SOURCE: ROM_REV0_PHY_AGC, S31_ESP_PACS_SVD.
@@ -225,9 +225,9 @@ pub fn disable_rf_rx_saturation<P: PhyPlacement>(agc: &mut AgcRegisters<P>) {
 
     // SOURCE: ROM_REV0_PHY_AGC, S31_ESP_PACS_SVD.
     agc.wifi_bb.modify_agc_saturation_control(|w| {
-        w.set_bit_19_opaque(false)
-            .set_bit_24_opaque(false)
-            .set_bit_28_opaque(false)
+        w.clear_bit_19_opaque()
+            .clear_bit_24_opaque()
+            .clear_bit_28_opaque()
             .set_bits_30_31_opaque(U32::constant::<0x0>());
     });
     // SOURCE: ROM_REV0_PHY_AGC, S31_ESP_PACS_SVD.
@@ -270,7 +270,7 @@ pub fn set_saturation_gain<P: PhyPlacement>(agc: &mut AgcRegisters<P>, value: u3
 pub fn update_post_initialization<P: PhyPlacement>(agc: &mut AgcRegisters<P>) {
     // SOURCE: BLOB_LIBPHY_PHY_REG_UPDATE_NEW, S31_ESP_PACS_SVD.
     agc.wifi_bb.modify_agc_saturation_control(|w| {
-        w.set_bit_26_opaque(true);
+        w.set_bit_26_opaque();
     });
     set_saturation_gain(agc, POST_INITIALIZATION_SATURATION_GAIN);
     // SOURCE: BLOB_LIBPHY_PHY_REG_UPDATE_NEW, S31_ESP_PACS_SVD.

@@ -34,7 +34,7 @@ fn layout_constant_values_are_checked_even_in_runtime_builders() {
     // The fields on both sides of OWNER set by their own setters; the
     // constant setter replaces OWNER's three bits and keeps the others.
     let image = layouts::RxDescriptorControl::ZERO
-        .with_top(true)
+        .with_top()
         .with_length(0x0abc_def0)
         .and_then(|image| image.with_owner(3))
         .expect("the values fit their fields")
@@ -43,4 +43,11 @@ fn layout_constant_values_are_checked_even_in_runtime_builders() {
     assert!(image.top());
     assert_eq!(image.length(), 0x0abc_def0);
     assert_eq!(image.word(), 0xfabc_def0);
+    // A one-bit field's pair and value form, its neighbours kept.
+    let cleared = image.without_top();
+    assert!(!cleared.top());
+    assert_eq!((cleared.owner(), cleared.length()), (7, 0x0abc_def0));
+    assert!(cleared.with_top().top());
+    assert!(cleared.with_top_assigned(true).top());
+    assert!(!image.with_top_assigned(false).top());
 }

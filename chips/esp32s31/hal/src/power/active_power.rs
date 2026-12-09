@@ -106,10 +106,10 @@ impl<P: Placement> ActivePower<Plls, P> {
     /// bit of the word keeps the value read.
     fn set_pll_power(&mut self, power: PllPower) {
         self.part.modify_hp_active_hp_ck_power(|w| {
-            w.set_hp_active_xpd_cpll(power.cpll)
-                .set_hp_active_xpd_cpll_i2c(power.cpll_i2c)
-                .set_hp_active_xpd_mpll(power.mpll)
-                .set_hp_active_xpd_mpll_i2c(power.mpll_i2c);
+            w.assign_hp_active_xpd_cpll(power.cpll)
+                .assign_hp_active_xpd_cpll_i2c(power.cpll_i2c)
+                .assign_hp_active_xpd_mpll(power.mpll)
+                .assign_hp_active_xpd_mpll_i2c(power.mpll_i2c);
         });
     }
 }
@@ -142,7 +142,7 @@ impl<P: Placement> ActivePower<Radio, P> {
         self.part.modify_hp_active_hp_ck_power(|w| {
             // SOURCE: BLOB_ROM_S31_PMU_ACTIVE_CK_LOW4; observed configuration image.
             w.set_bits_0_3_opaque(U32::constant::<0xf>());
-            w.set_hp_active_xpd_bb_i2c(true);
+            w.set_hp_active_xpd_bb_i2c();
         });
     }
 
@@ -156,7 +156,7 @@ impl<P: Placement> ActivePower<Radio, P> {
     /// word's power-on image `0x44000000`, the bit clear).
     pub(crate) fn disable_frontend_baseband_i2c_power(&mut self) {
         self.part.modify_hp_active_hp_ck_power(|w| {
-            w.set_hp_active_xpd_bb_i2c(false);
+            w.clear_hp_active_xpd_bb_i2c();
         });
     }
 

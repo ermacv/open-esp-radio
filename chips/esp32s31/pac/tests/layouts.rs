@@ -26,19 +26,19 @@ fn an_rx_control_word_reads_back_what_its_builders_set() {
         .with_size(1664)
         .and_then(|value| value.with_length(1664))
         .expect("1664 fits both fields")
-        .with_owner(true);
+        .with_owner();
     assert!(armed.owner());
     assert!(!armed.rx_done());
     assert!(!armed.sosf());
     assert_eq!((armed.size(), armed.length()), (1664, 1664));
 
-    let done = armed.with_rx_done(true).with_length(268).expect("268 fits");
+    let done = armed.with_rx_done().with_length(268).expect("268 fits");
     assert!(done.rx_done() && done.owner());
     assert_eq!((done.size(), done.length()), (1664, 268));
     // Clearing one bit leaves the others.
-    let detached = done.with_owner(false);
+    let detached = done.without_owner();
     assert!(!detached.owner() && detached.rx_done());
-    assert_eq!(detached.with_owner(true), done);
+    assert_eq!(detached.with_owner(), done);
 }
 
 #[test]
@@ -61,7 +61,7 @@ fn descriptor_cells_hold_what_was_written() {
     };
     let rx = WifiRxDmaDescriptor::zeroed();
     assert_eq!(rx.control().read(), WifiRxDmaDescriptorControl::ZERO);
-    let value = WifiRxDmaDescriptorControl::ZERO.with_owner(true);
+    let value = WifiRxDmaDescriptorControl::ZERO.with_owner();
     rx.control().write(value);
     rx.buffer().write(rx.buffer().read().with_address(buffer));
     rx.next().write(rx.next().read().with_address(Some(next)));
@@ -75,8 +75,8 @@ fn descriptor_cells_hold_what_was_written() {
     let tx = WifiTxDmaDescriptor::zeroed();
     tx.control().write(
         WifiTxDmaDescriptorControl::ZERO
-            .with_tx_owned(true)
-            .with_tx_last(true),
+            .with_tx_owned()
+            .with_tx_last(),
     );
     assert!(tx.control().read().tx_owned() && tx.control().read().tx_last());
     let zero: WifiTxDmaDescriptor = bytemuck::Zeroable::zeroed();
@@ -112,16 +112,16 @@ fn the_tx_metadata_entry_sets_only_the_field_it_names() {
     let mut bytes = [0x1c, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
     assert_eq!(bytes.len(), WifiTxMetadataEntry::SIZE);
     let mut entry = WifiTxMetadataEntryMut::new(&mut bytes);
-    let control = entry.control().with_single(true);
+    let control = entry.control().with_single();
     entry.set_control(control);
     assert!(entry.view().control().single());
     assert_eq!(entry.view().control().mpdu_len(), 0x1c);
     assert_eq!(bytes, [0x1c, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00]);
 
     let mut entry = WifiTxMetadataEntryMut::new(&mut bytes);
-    let control = entry.control().with_single(false);
+    let control = entry.control().without_single();
     entry.set_control(control);
-    let delimiters = entry.delimiters().with_htc(true);
+    let delimiters = entry.delimiters().with_htc();
     entry.set_delimiters(delimiters);
     assert_eq!(bytes, [0x1c, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01]);
 

@@ -1393,16 +1393,27 @@ fn render_field(
     let keep = (!shifted) & ((1u64 << unit_bits) - 1);
     push_doc(output, &doc, "    ");
     if field.width == 1 {
+        // The bit is cut and placed by its geometry, in the number of the
+        // unit's width.
+        let bit = format!("oer_portable_bounded::bits::U{unit_bits}::<1>");
+        let low = field.low;
         let _ = writeln!(
             output,
-            "    pub const fn {name}(self) -> bool {{ self.0 & 0x{shifted:x} != 0 }}\n"
+            "    pub const fn {name}(self) -> bool {{ {bit}::field::<{low}>(self.0).get() != 0 }}\n"
         );
         if builders {
+            // A one-bit field: the pair without an argument for a literal,
+            // the value form for a value the caller holds.
             let _ = writeln!(
                 output,
-                "    /// This value with `{}` set to `value`.\n\
-                 pub const fn with_{name}(self, value: bool) -> Self {{\n\
-                 if value {{ Self(self.0 | 0x{shifted:x}) }} else {{ Self(self.0 & 0x{keep:x}) }}\n\
+                "    /// This value with `{0}` set to one.\n\
+                 pub const fn with_{name}(self) -> Self {{ Self({bit}::constant::<1>().place::<{low}>(self.0)) }}\n\n\
+                 /// This value with `{0}` cleared to zero.\n\
+                 pub const fn without_{name}(self) -> Self {{ Self({bit}::ZERO.place::<{low}>(self.0)) }}\n\n\
+                 /// This value with `{0}` one if `value`, zero otherwise.\n\
+                 pub const fn with_{name}_assigned(self, value: bool) -> Self {{\n\
+                 let bit = if value {{ {bit}::constant::<1>() }} else {{ {bit}::ZERO }};\n\
+                 Self(bit.place::<{low}>(self.0))\n\
                  }}\n",
                 field.name
             );

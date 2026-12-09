@@ -160,9 +160,11 @@ impl<P: Placement, Q: Placement, R: Placement, S: Placement, T: Placement>
         self.clocks
             .modify_hpcore_ctrl0(core.hart().index(), |control| {
                 control
-                    .set_reg_core_cpu_clk_en(false)
-                    .set_reg_core_clic_clk_en(false)
-                    .set_reg_core_global_rst_en(true);
+                    .clear_reg_core_cpu_clk_en()
+                    .set_reg_core_clic_clk_en(
+                        oer_chips_esp32s31_pac::dictionaries::ClockGate::Disabled,
+                    )
+                    .set_reg_core_global_rst_en();
             });
     }
 
@@ -174,7 +176,7 @@ impl<P: Placement, Q: Placement, R: Placement, S: Placement, T: Placement>
     pub(crate) fn enable_cpu_clock(&mut self, core: SecondaryHart) {
         self.clocks
             .modify_hpcore_ctrl0(core.hart().index(), |control| {
-                control.set_reg_core_cpu_clk_en(true);
+                control.set_reg_core_cpu_clk_en();
             });
     }
 
@@ -185,7 +187,9 @@ impl<P: Placement, Q: Placement, R: Placement, S: Placement, T: Placement>
     pub(crate) fn enable_clic_clock(&mut self, core: SecondaryHart) {
         self.clocks
             .modify_hpcore_ctrl0(core.hart().index(), |control| {
-                control.set_reg_core_clic_clk_en(true);
+                control.set_reg_core_clic_clk_en(
+                    oer_chips_esp32s31_pac::dictionaries::ClockGate::Enabled,
+                );
             });
     }
 
@@ -196,7 +200,7 @@ impl<P: Placement, Q: Placement, R: Placement, S: Placement, T: Placement>
     pub(crate) fn release_reset(&mut self, core: SecondaryHart) {
         self.clocks
             .modify_hpcore_ctrl0(core.hart().index(), |control| {
-                control.set_reg_core_global_rst_en(false);
+                control.clear_reg_core_global_rst_en();
             });
     }
 
@@ -232,7 +236,7 @@ impl<P: Placement> Uart0ClockRegisters<P> {
                 .set_reg_uart0_sclk_div_num(UART0_UNDIVIDED)
                 .set_reg_uart0_sclk_div_numerator(UART0_UNDIVIDED)
                 .set_reg_uart0_sclk_div_denominator(UART0_UNDIVIDED)
-                .set_reg_uart0_clk_en(true);
+                .set_reg_uart0_clk_en(oer_chips_esp32s31_pac::dictionaries::ClockGate::Enabled);
         });
     }
 }

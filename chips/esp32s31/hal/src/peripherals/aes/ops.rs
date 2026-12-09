@@ -36,59 +36,59 @@ const _: () = if aes::text_in::COUNT != 4 || aes::text_out::COUNT != 4 || aes::k
 };
 
 pub(super) fn enable_clock<P: Placement>(clock: &mut hp_sys_clkrst::CryptoClock<P>) {
-    clock.set_aes_bus_clock(true);
+    clock.set_aes_bus_clock(oer_chips_esp32s31_pac::dictionaries::ClockGate::Enabled);
 }
 pub(super) fn disable_clock<P: Placement>(clock: &mut hp_sys_clkrst::CryptoClock<P>) {
-    clock.set_aes_bus_clock(false);
+    clock.set_aes_bus_clock(oer_chips_esp32s31_pac::dictionaries::ClockGate::Disabled);
 }
 pub(super) fn assert_reset<P: Placement>(clock: &mut hp_sys_clkrst::CryptoClock<P>) {
-    clock.set_aes_module_reset(true);
+    clock.set_aes_module_reset(oer_chips_esp32s31_pac::dictionaries::Reset::Asserted);
 }
 pub(super) fn release_reset<P: Placement>(clock: &mut hp_sys_clkrst::CryptoClock<P>) {
-    clock.set_aes_module_reset(false);
+    clock.set_aes_module_reset(oer_chips_esp32s31_pac::dictionaries::Reset::Released);
 }
 /// SOURCE: S31 aes_ll_reset_register: parent crypto and DS resets hold AES.
 pub(super) fn release_parent_resets<P: Placement>(clock: &mut hp_sys_clkrst::CryptoClock<P>) {
     clock.modify_crypto_ctrl0(|w| {
-        w.set_reg_crypto_rst_en(false);
-        w.set_reg_crypto_ds_rst_en(false);
+        w.clear_reg_crypto_rst_en();
+        w.clear_reg_crypto_ds_rst_en();
     });
 }
 pub(super) fn disable_interrupt<P: Placement>(program: &mut aes::AesProgram<P>) {
     program.modify_int_ena(|w| {
-        w.set_int_ena(false);
+        w.clear_int_ena();
     });
 }
 pub(super) fn enable_interrupt<P: Placement>(program: &mut aes::AesProgram<P>) {
     program.modify_int_ena(|w| {
-        w.set_int_ena(true);
+        w.set_int_ena();
     });
 }
 pub(super) fn disable_dma<P: Placement>(program: &mut aes::AesProgram<P>) {
     program.modify_dma_enable(|w| {
-        w.set_dma_enable(false);
+        w.clear_dma_enable();
     });
 }
 pub(super) fn decrypt128<P: Placement>(program: &mut aes::AesProgram<P>) {
     program.modify_mode(|w| {
         w.set_mode(aes::mode::Mode::Decrypt128);
-        w.set_use_hardware_key(false);
+        w.clear_use_hardware_key();
     });
 }
 pub(super) fn encrypt128<P: Placement>(program: &mut aes::AesProgram<P>) {
     program.modify_mode(|w| {
         w.set_mode(aes::mode::Mode::Encrypt128);
-        w.set_use_hardware_key(false);
+        w.clear_use_hardware_key();
     });
 }
 pub(super) fn disable_pseudo_rounds<P: Placement>(program: &mut aes::AesProgram<P>) {
     program.modify_pseudo(|w| {
-        w.set_pseudo_en(false);
+        w.clear_pseudo_en();
     });
 }
 pub(super) fn hold<P: Placement>(program: &mut aes::AesProgram<P>) {
     program.modify_free(|w| {
-        w.set_free(false);
+        w.clear_free();
     });
 }
 pub(super) fn write_key<P: Placement>(program: &mut aes::AesProgram<P>, words: &KeyWords) {
@@ -141,10 +141,10 @@ pub(super) fn start_dma<P: Placement>(
     // SOURCE: ESP_IDF_4D80C1B2_S31_AES_DMA: INC_SEL 0 increments the
     // counter block's last 32 bits.
     program.modify_inc_sel(|w| {
-        w.set_inc_sel(false);
+        w.clear_inc_sel();
     });
     program.modify_dma_enable(|w| {
-        w.set_dma_enable(true);
+        w.set_dma_enable();
     });
     program.modify_block_num(|w| {
         w.set_block_num(u32::from(length / 16));
@@ -155,7 +155,7 @@ pub(super) fn start_dma<P: Placement>(
 pub(super) fn finish_dma<P: Placement>(program: &mut aes::AesProgram<P>) {
     program.trigger_dma_exit_dma_exit();
     program.modify_dma_enable(|w| {
-        w.set_dma_enable(false);
+        w.clear_dma_enable();
     });
 }
 pub(super) fn clear_interrupt<P: Placement>(part: &mut aes::AesInterrupt<P>) {

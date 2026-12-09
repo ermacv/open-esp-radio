@@ -111,13 +111,13 @@ impl<P: Placement, Q: Placement, R: Placement> PsramControllerRegisters
             (divider - 1, divider / 2 - 1)
         };
         self.memspi2.modify_sram_clk(|w| {
-            w.set_sclk_equ_sysclk(undivided)
+            w.assign_sclk_equ_sysclk(undivided)
                 .set_sclkcnt_n(n)
                 .set_sclkcnt_h(h)
                 .set_sclkcnt_l(n);
         });
         self.memspi3.modify_clock(|w| {
-            w.set_clk_equ_sysclk(undivided)
+            w.assign_clk_equ_sysclk(undivided)
                 .set_clkcnt_n(n)
                 .set_clkcnt_h(h)
                 .set_clkcnt_l(n);
@@ -126,10 +126,10 @@ impl<P: Placement, Q: Placement, R: Placement> PsramControllerRegisters
 
     fn enable_dll(&mut self, _: Access<'_>) {
         self.memspi2.modify_timing_cali(|w| {
-            w.set_dll_timing_cali(true);
+            w.set_dll_timing_cali();
         });
         self.memspi2.modify_smem_timing_cali(|w| {
-            w.set_dll_timing_cali(true);
+            w.set_dll_timing_cali();
         });
     }
 
@@ -161,7 +161,7 @@ impl<P: Placement, Q: Placement, R: Placement> PsramControllerRegisters
         });
         pins.modify_psram_dqs_0_pin0(|w| {
             w.set_reg_psram_dqs_0_drv(PAD_DRIVE)
-                .set_reg_psram_dqs_0_xpd(true);
+                .set_reg_psram_dqs_0_xpd();
         });
         pins.modify_psram_ck_pin0(|w| {
             w.set_reg_psram_ck_drv(PAD_DRIVE);
@@ -179,9 +179,9 @@ impl<P: Placement, Q: Placement, R: Placement> PsramControllerRegisters
     /// chip-select setup/hold 4, hold delay 3).
     fn set_chip_select_timing(&mut self, _: Access<'_>) {
         self.memspi2.modify_smem_ac(|w| {
-            w.set_cs_setup(true)
-                .set_cs_hold(true)
-                .set_split_trans_en(true)
+            w.set_cs_setup()
+                .set_cs_hold()
+                .set_split_trans_en()
                 .set_cs_setup_time(U32::constant::<{ 4 - 1 }>())
                 .set_cs_hold_time(U32::constant::<{ 4 - 1 }>())
                 .set_cs_hold_delay(U32::constant::<{ 3 - 1 }>());
@@ -199,24 +199,24 @@ impl<P: Placement, Q: Placement, R: Placement> PsramControllerRegisters
     fn configure_cache_access(&mut self, _: Access<'_>) {
         let spi = &mut self.memspi2;
         spi.modify_cache_sctrl(|w| {
-            w.set_cache_usr_saddr_4byte(true)
-                .set_usr_wr_sram_dummy(true)
-                .set_usr_rd_sram_dummy(true)
-                .set_cache_sram_usr_rcmd(true)
+            w.set_cache_usr_saddr_4byte()
+                .set_usr_wr_sram_dummy()
+                .set_usr_rd_sram_dummy()
+                .set_cache_sram_usr_rcmd()
                 .set_sram_rdummy_cyclelen(U32::constant::<{ 34 - 1 }>())
                 .set_sram_wdummy_cyclelen(U32::constant::<{ 16 - 1 }>())
                 .set_sram_addr_bitlen(ADDRESS_BITLEN)
-                .set_cache_sram_usr_wcmd(true)
-                .set_sram_oct(true);
+                .set_cache_sram_usr_wcmd()
+                .set_sram_oct();
         });
         spi.modify_sram_cmd(|w| {
-            w.set_sdin_oct(true)
-                .set_sdout_oct(true)
-                .set_saddr_oct(true)
-                .set_scmd_oct(true)
-                .set_sdummy_wout(true)
-                .set_sdin_hex(false)
-                .set_sdout_hex(false);
+            w.set_sdin_oct()
+                .set_sdout_oct()
+                .set_saddr_oct()
+                .set_scmd_oct()
+                .set_sdummy_wout()
+                .clear_sdin_hex()
+                .clear_sdout_hex();
         });
         spi.modify_sram_drd_cmd(|w| {
             w.set_cache_sram_usr_rd_cmd_bitlen(COMMAND_BITLEN)
@@ -231,16 +231,13 @@ impl<P: Placement, Q: Placement, R: Placement> PsramControllerRegisters
             );
         });
         spi.modify_ctrl1(|w| {
-            w.set_ar_splice_en(true).set_aw_splice_en(true);
+            w.set_ar_splice_en().set_aw_splice_en();
         });
         spi.modify_smem_ddr(|w| {
-            w.set_var_dummy(true)
-                .set_rdat_swp(false)
-                .set_wdat_swp(false)
-                .set_en(true);
+            w.set_var_dummy().clear_rdat_swp().clear_wdat_swp().set_en();
         });
         spi.modify_cache_fctrl(|w| {
-            w.set_axi_req_en(true).set_close_axi_inf_en(false);
+            w.set_axi_req_en().clear_close_axi_inf_en();
         });
     }
 }
@@ -275,25 +272,25 @@ impl<P: Placement, Q: Placement, R: Placement> PsramCommandRegisters for PsramRe
     fn set_octal_ddr_mode(&mut self, _: Access<'_>) {
         let spi = &mut self.memspi3;
         spi.modify_ctrl(|w| {
-            w.set_fcmd_quad(false)
-                .set_fread_dual(false)
-                .set_fread_quad(false)
-                .set_fread_dio(false)
-                .set_fread_qio(false)
-                .set_fdout_oct(true)
-                .set_fdin_oct(true)
-                .set_faddr_oct(true)
-                .set_fcmd_oct(true)
-                .set_fastrd_mode(true);
+            w.clear_fcmd_quad()
+                .clear_fread_dual()
+                .clear_fread_quad()
+                .clear_fread_dio()
+                .clear_fread_qio()
+                .set_fdout_oct()
+                .set_fdin_oct()
+                .set_faddr_oct()
+                .set_fcmd_oct()
+                .set_fastrd_mode();
         });
         spi.modify_user(|w| {
-            w.set_fwrite_dual(false)
-                .set_fwrite_quad(false)
-                .set_fwrite_dio(false)
-                .set_fwrite_qio(false);
+            w.clear_fwrite_dual()
+                .clear_fwrite_quad()
+                .clear_fwrite_dio()
+                .clear_fwrite_qio();
         });
         spi.modify_ddr(|w| {
-            w.set_cmd_dis(false).set_en(true);
+            w.clear_cmd_dis().set_en();
         });
     }
 
@@ -328,11 +325,11 @@ impl<P: Placement, Q: Placement, R: Placement> PsramCommandRegisters for PsramRe
                 .set_usr_command_value(opcode);
         });
         spi.modify_user(|w| {
-            w.set_usr_command(true)
-                .set_usr_addr(true)
-                .set_usr_mosi(output.is_some())
-                .set_usr_miso(input.is_some())
-                .set_usr_dummy(dummy.is_some());
+            w.set_usr_command()
+                .set_usr_addr()
+                .assign_usr_mosi(output.is_some())
+                .assign_usr_miso(input.is_some())
+                .assign_usr_dummy(dummy.is_some());
         });
         spi.modify_user1(|w| {
             w.set_usr_addr_bitlen(U32::constant::<{ 32 - 1 }>())
@@ -342,7 +339,7 @@ impl<P: Placement, Q: Placement, R: Placement> PsramCommandRegisters for PsramRe
             w.set_usr_addr_value(address);
         });
         spi.modify_cache_fctrl(|w| {
-            w.set_cache_usr_addr_4byte(true);
+            w.set_cache_usr_addr_4byte();
         });
         spi.modify_mosi_dlen(|w| {
             w.set_usr_mosi_dbitlen(output.unwrap_or(U32::constant::<0>()));
@@ -358,7 +355,7 @@ impl<P: Placement, Q: Placement, R: Placement> PsramCommandRegisters for PsramRe
 
     fn select_psram(&mut self, _: Access<'_>) {
         self.memspi3.modify_misc(|w| {
-            w.set_cs1_dis(false).set_cs0_dis(true);
+            w.clear_cs1_dis().set_cs0_dis();
         });
     }
 
@@ -407,9 +404,9 @@ impl<P: Placement, Q: Placement, R: Placement> MmuRegisters for PsramRegisters<P
         });
         self.memspi2.modify_mmu_item_content(|w| {
             w.set_paddr(page.unwrap_or(U32::constant::<0>()))
-                .set_access_psram(true)
-                .set_valid(page.is_some())
-                .set_sensitive(false);
+                .set_access_psram()
+                .assign_valid(page.is_some())
+                .clear_sensitive();
         });
     }
 }

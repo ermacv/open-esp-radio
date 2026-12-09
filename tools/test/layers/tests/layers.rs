@@ -8260,7 +8260,7 @@ fn wifi_path(path: &str) -> bool {
 /// campaign.
 const DEFERRED_BOOL_LINTS: &[(&str, usize, usize, &str)] = &[
     ("chips/esp32s31/drivers/aes", 2, 0, BY_UNOWNED_ROWS),
-    ("chips/esp32s31/hal", 14, 7, BY_FIELD_KINDS),
+    ("chips/esp32s31/hal", 14, 6, BY_FIELD_KINDS),
     ("chips/esp32s31/platform/runtime", 0, 2, BY_EXCEPTION_PATH),
     ("chips/esp32s31/radio/phy", 38, 5, BY_PHY_PROGRAMS),
     ("chips/family/boot", 5, 2, BY_UNOWNED_ROWS),
@@ -8280,8 +8280,8 @@ const DEFERRED_BOOL_LINTS: &[(&str, usize, usize, &str)] = &[
 ];
 
 /// The package whose one `bool` parameter is a bit's value: the PAC (the
-/// layer tests' role `Pac`), whose generated setters take it. It expects
-/// `fn_params_excessive_bools` at its crate root for good.
+/// layer tests' role `Pac`), whose generated value forms of a one-bit field
+/// take it. It expects `fn_params_excessive_bools` at its crate root for good.
 fn bit_parameters(path: &str) -> bool {
     matches!(role(path), Some(Role::Pac))
 }
@@ -9482,7 +9482,7 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "chips/esp32s31/pac/src/lib.rs",
         "clippy::fn_params_excessive_bools",
         1,
-        "generated: a field setter's one bool parameter is the bit's value",
+        "generated, for good: the value form of a one-bit field (`assign_`, `retain_…_if`, `with_…_assigned`, `store_assign_`) takes the bit's value, one fact and not a choice of behaviour; a literal has the pair without an argument",
     ),
     (
         "chips/esp32s31/pac/src/lib.rs",

@@ -281,21 +281,25 @@ reserved = { mask = 0xfffffff0, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUD
 
 [[registers.fields]]
 name = "CLK_WIFIPWR_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "0"
 class = "plain"
 
 [[registers.fields]]
 name = "CLK_COEX_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "1"
 class = "plain"
 
 [[registers.fields]]
 name = "CLK_I2C_MST_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "2"
 class = "plain"
 
 [[registers.fields]]
 name = "CLK_LP_TIMER_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "3"
 class = "plain"
 

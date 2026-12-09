@@ -58,7 +58,7 @@ impl CacheRegisters {
 impl<P: Placement> FetchSuspendRegisters for CacheRegisters<P> {
     fn shut_fetch(&mut self, _: Access<'_>, shut: bool) {
         self.0.modify_l1_icache_ctrl(|w| {
-            w.set_l1_icache_shut_ibus0(shut);
+            w.assign_l1_icache_shut_ibus0(shut);
         });
     }
 
@@ -70,7 +70,7 @@ impl<P: Placement> FetchSuspendRegisters for CacheRegisters<P> {
 
     fn set_autoload(&mut self, _: Access<'_>, enabled: bool) {
         self.0.modify_l1_icache0_autoload_ctrl(|w| {
-            w.set_l1_icache0_autoload_ena(enabled);
+            w.assign_l1_icache0_autoload_ena(enabled);
         });
     }
 
@@ -96,13 +96,13 @@ impl<P: Placement> FetchSuspendRegisters for CacheRegisters<P> {
 
     fn select_freeze_mode_zero(&mut self, _: Access<'_>) {
         self.0.modify_l1_cache_freeze_ctrl(|w| {
-            w.set_l1_icache0_freeze_mode(false);
+            w.clear_l1_icache0_freeze_mode();
         });
     }
 
     fn set_freeze(&mut self, _: Access<'_>, frozen: bool) {
         self.0.modify_l1_cache_freeze_ctrl(|w| {
-            w.set_l1_icache0_freeze_en(frozen);
+            w.assign_l1_icache0_freeze_en(frozen);
         });
     }
 
@@ -141,7 +141,7 @@ impl<P: Placement> SecondaryFetchRegisters for CacheRegisters<P> {
     ) {
         match hart {
             crate::system::platform::SecondaryHart::H1 => self.0.modify_l1_icache_ctrl(|w| {
-                w.set_l1_icache_shut_ibus1(shut);
+                w.assign_l1_icache_shut_ibus1(shut);
             }),
         }
     }
@@ -168,7 +168,7 @@ impl<P: Placement> SecondaryFetchRegisters for CacheRegisters<P> {
         match hart {
             crate::system::platform::SecondaryHart::H1 => {
                 self.0.modify_l1_icache1_autoload_ctrl(|w| {
-                    w.set_l1_icache1_autoload_ena(enabled);
+                    w.assign_l1_icache1_autoload_ena(enabled);
                 })
             }
         }
@@ -199,7 +199,7 @@ impl<P: Placement> SecondaryFetchRegisters for CacheRegisters<P> {
     ) {
         match hart {
             crate::system::platform::SecondaryHart::H1 => self.0.modify_l1_cache_freeze_ctrl(|w| {
-                w.set_l1_icache1_freeze_mode(false);
+                w.clear_l1_icache1_freeze_mode();
             }),
         }
     }
@@ -212,7 +212,7 @@ impl<P: Placement> SecondaryFetchRegisters for CacheRegisters<P> {
     ) {
         match hart {
             crate::system::platform::SecondaryHart::H1 => self.0.modify_l1_cache_freeze_ctrl(|w| {
-                w.set_l1_icache1_freeze_en(frozen);
+                w.assign_l1_icache1_freeze_en(frozen);
             }),
         }
     }

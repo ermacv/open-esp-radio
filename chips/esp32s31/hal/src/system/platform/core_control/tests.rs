@@ -67,7 +67,11 @@ fn holding_core_1_gates_its_clocks_and_asserts_its_reset() {
     let control = registers
         .clocks
         .read_hpcore_ctrl0(Hart::SECONDARIES[0].hart().index());
-    assert!(!control.reg_core_clic_clk_en() && !control.reg_core_force_norst());
+    assert_eq!(
+        control.reg_core_clic_clk_en(),
+        oer_chips_esp32s31_pac::dictionaries::ClockGate::Disabled
+    );
+    assert!(!control.reg_core_force_norst());
 }
 
 #[test]
@@ -102,10 +106,19 @@ fn uart0_s_clock_returns_to_undivided_xtal_with_its_gate_open() {
         ),
         (0, 0, 0)
     );
-    assert!(clock.reg_uart0_clk_en());
-    assert!(
-        clock.reg_uart0_apb_clk_en() && clock.reg_uart0_core_rst_en(),
-        "the bus clock and reset bits are kept"
+    assert_eq!(
+        clock.reg_uart0_clk_en(),
+        oer_chips_esp32s31_pac::dictionaries::ClockGate::Enabled
+    );
+    assert_eq!(
+        clock.reg_uart0_apb_clk_en(),
+        oer_chips_esp32s31_pac::dictionaries::ClockGate::Enabled,
+        "the bus clock bit is kept"
+    );
+    assert_eq!(
+        clock.reg_uart0_core_rst_en(),
+        oer_chips_esp32s31_pac::dictionaries::Reset::Asserted,
+        "the reset bit is kept"
     );
 }
 

@@ -29,13 +29,13 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
 
         let init = &mut self.mac.wifi_mac_he_init_prefix;
         init.modify_bf_timing_control(|w| {
-            w.set_non_tb_beam_ru_select(false);
+            w.clear_non_tb_beam_ru_select();
         });
         init.modify_bf_timing_control(|w| {
-            w.set_bit_23_opaque(false);
+            w.clear_bit_23_opaque();
         });
         init.modify_bf_timing_control(|w| {
-            w.set_he_beam_hw_sequence_enable(true);
+            w.set_he_beam_hw_sequence_enable();
         });
         init.modify_bf_timing_control(|w| {
             w.set_he_beam_ndp_time(0x71);
@@ -50,11 +50,11 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
             w.set_he_beam_hw_sequence_select(U32::constant::<5>());
         });
         init.modify_bf_timing_control(|w| {
-            w.set_bit_25_opaque(true);
+            w.set_bit_25_opaque();
         });
 
         init.modify_bf_enable(|w| {
-            w.set_bit_31_opaque(true);
+            w.set_bit_31_opaque();
         });
         init.modify_bf_vector_control(|w| {
             w.set_bits_12_23_opaque(U32::constant::<0x801>());
@@ -63,10 +63,10 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
             w.set_bits_20_31_opaque(U32::constant::<0x690>());
         });
         init.modify_bf_mode_control(|w| {
-            w.set_high_selector_class(false);
+            w.clear_high_selector_class();
         });
         init.modify_bf_mode_control(|w| {
-            w.set_high_selector_parity(true);
+            w.set_high_selector_parity();
         });
 
         // Complete hal_he_set_bf_report_rate(1, 0x10, 0, 0) derives signal
@@ -116,13 +116,13 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
             w.set_timeout_seconds(U32::constant::<0x3c>());
         });
         init.modify_interrupt_1_enable(|w| {
-            w.set_bss_color_collision_enable(true);
+            w.set_bss_color_collision_enable();
         });
         init.modify_tb_tx_control(|w| {
-            w.set_clear_15(false);
+            w.clear_clear_15();
         });
         init.modify_tb_tx_control(|w| {
-            w.set_clear_14(false);
+            w.clear_clear_14();
         });
     }
 }

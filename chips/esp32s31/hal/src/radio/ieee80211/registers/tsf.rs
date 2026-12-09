@@ -112,7 +112,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
             w.set_value(high);
         });
         load.modify_tsf_load_control(|w| {
-            w.set_load_station_tsf(true);
+            w.set_load_station_tsf();
         });
         oer_portable_riscv::fence();
     }
@@ -125,7 +125,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
     pub fn enable_station_tsf(&mut self) {
         let control = &mut self.mac.wifi_mac_rtc_timer_update;
         control.modify_sta_tsf_control(|w| {
-            w.set_sta_tsf_enable_low(true).set_sta_tsf_enable_high(true);
+            w.set_sta_tsf_enable_low().set_sta_tsf_enable_high();
         });
         control.modify_sta_tsf_control(|w| {
             w.set_sta_tsf_mode(StaTsfMode::Enabled);
@@ -162,7 +162,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
             w.set_tsf_bits_35_10_window(schedule.first_tbtt_tsf);
         });
         self.mac.wifi_mac_tsf_load.modify_tsf_load_control(|w| {
-            w.set_load_station_tbtt_target(true);
+            w.set_load_station_tbtt_target();
         });
         let rtc = &mut self.mac.wifi_mac_rtc_timer_update;
         rtc.modify_sta_tsf_control(|w| {
@@ -173,12 +173,12 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         });
 
         rtc.modify_soc_wakeup_clear(|w| {
-            w.set_clear_request(true);
+            w.set_clear_request();
         });
         self.mac
             .wifi_mac_tsf_status
             .modify_wakeup_signal_clear(|w| {
-                w.set_clear(true);
+                w.set_clear();
             });
         oer_portable_riscv::fence();
     }

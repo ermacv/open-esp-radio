@@ -39,10 +39,10 @@ fn the_calibration_clock_is_bit_2_set_then_cleared() {
         },
         |clock| {
             clock.fe.modify_word_0800_opaque(|w| {
-                w.set_bit_2_opaque(true);
+                w.set_bit_2_opaque();
             });
             clock.fe.modify_word_0800_opaque(|w| {
-                w.set_bit_2_opaque(false);
+                w.clear_bit_2_opaque();
             });
         },
     );

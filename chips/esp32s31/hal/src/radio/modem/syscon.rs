@@ -6,11 +6,11 @@
 
 #![forbid(unsafe_code)]
 
+use oer_chips_esp32s31_pac::dictionaries::ClockGate;
 use oer_chips_esp32s31_pac::dictionaries::Reset;
 use oer_chips_esp32s31_pac::modem_syscon::{
     ModemSysconClockReset,
     clk_conf::ClkI2cMstSel160m,
-    dictionaries::ClockGate,
     wifi_bb_cfg::{Bit28Opaque, WifiEnable},
 };
 use oer_portable_mmio::Placement;
@@ -308,77 +308,77 @@ impl<P: crate::radio::phy::registers::RadioPlacement> RadioPhyRegisters<P> {
             BluetoothPhysicalClock::WifiBaseband80x1,
             matches!(
                 wifi_baseband_80x1_enabled,
-                oer_chips_esp32s31_pac::modem_syscon::dictionaries::ClockGate::Enabled
+                oer_chips_esp32s31_pac::dictionaries::ClockGate::Enabled
             ),
         );
         baseline.record(
             BluetoothPhysicalClock::Etm,
             matches!(
                 etm_enabled,
-                oer_chips_esp32s31_pac::modem_syscon::dictionaries::ClockGate::Enabled
+                oer_chips_esp32s31_pac::dictionaries::ClockGate::Enabled
             ),
         );
         baseline.record(
             BluetoothPhysicalClock::BluetoothMac,
             matches!(
                 bluetooth_mac_enabled,
-                oer_chips_esp32s31_pac::modem_syscon::dictionaries::ClockGate::Enabled
+                oer_chips_esp32s31_pac::dictionaries::ClockGate::Enabled
             ),
         );
         baseline.record(
             BluetoothPhysicalClock::ModemSecurity,
             matches!(
                 modem_security_enabled,
-                oer_chips_esp32s31_pac::modem_syscon::dictionaries::ClockGate::Enabled
+                oer_chips_esp32s31_pac::dictionaries::ClockGate::Enabled
             ),
         );
         baseline.record(
             BluetoothPhysicalClock::ModemSecurityEcb,
             matches!(
                 modem_security_ecb_enabled,
-                oer_chips_esp32s31_pac::modem_syscon::dictionaries::ClockGate::Enabled
+                oer_chips_esp32s31_pac::dictionaries::ClockGate::Enabled
             ),
         );
         baseline.record(
             BluetoothPhysicalClock::ModemSecurityCcm,
             matches!(
                 modem_security_ccm_enabled,
-                oer_chips_esp32s31_pac::modem_syscon::dictionaries::ClockGate::Enabled
+                oer_chips_esp32s31_pac::dictionaries::ClockGate::Enabled
             ),
         );
         baseline.record(
             BluetoothPhysicalClock::ModemSecurityBah,
             matches!(
                 modem_security_bah_enabled,
-                oer_chips_esp32s31_pac::modem_syscon::dictionaries::ClockGate::Enabled
+                oer_chips_esp32s31_pac::dictionaries::ClockGate::Enabled
             ),
         );
         baseline.record(
             BluetoothPhysicalClock::BleTimer,
             matches!(
                 ble_timer_enabled,
-                oer_chips_esp32s31_pac::modem_syscon::dictionaries::ClockGate::Enabled
+                oer_chips_esp32s31_pac::dictionaries::ClockGate::Enabled
             ),
         );
         baseline.record(
             BluetoothPhysicalClock::BluetoothApb,
             matches!(
                 bluetooth_apb_enabled,
-                oer_chips_esp32s31_pac::modem_syscon::dictionaries::ClockGate::Enabled
+                oer_chips_esp32s31_pac::dictionaries::ClockGate::Enabled
             ),
         );
         baseline.record(
             BluetoothPhysicalClock::ModemSecurityApb,
             matches!(
                 modem_security_apb_enabled,
-                oer_chips_esp32s31_pac::modem_syscon::dictionaries::ClockGate::Enabled
+                oer_chips_esp32s31_pac::dictionaries::ClockGate::Enabled
             ),
         );
         baseline.record(
             BluetoothPhysicalClock::BluetoothBaseband,
             matches!(
                 bluetooth_baseband_enabled,
-                oer_chips_esp32s31_pac::modem_syscon::dictionaries::ClockGate::Enabled
+                oer_chips_esp32s31_pac::dictionaries::ClockGate::Enabled
             ),
         );
         let mut baselines = [BluetoothClockBaseline::default(); BLUETOOTH_CLOCK_COUNT];

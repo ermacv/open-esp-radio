@@ -235,17 +235,17 @@ pub(crate) fn data<P: Placement>(master: &I2cAnaMst<P>, host: Host) -> u8 {
 pub(crate) fn configure_host_map<P: Placement>(master: &mut I2cAnaMst<P>) {
     // SOURCE: ROM_REV0_PHY_I2C, S31_ESP_PACS_SVD.
     master.modify_ana_conf2(|w| {
-        w.set_bbtop_mst0_select(false)
-            .set_txrf_mst0_select(false)
-            .set_sdm_mst0_select(false)
-            .set_rfpll_mst0_select(false)
-            .set_bias_mst0_select(false)
-            .set_bbpll_mst0_select(true)
-            .set_ulp_bod_mst0_select(false)
+        w.clear_bbtop_mst0_select()
+            .clear_txrf_mst0_select()
+            .clear_sdm_mst0_select()
+            .clear_rfpll_mst0_select()
+            .clear_bias_mst0_select()
+            .set_bbpll_mst0_select()
+            .clear_ulp_bod_mst0_select()
             .set_bits_11_12_opaque(U32::constant::<3>())
-            .set_saradc_mst0_select(true)
+            .set_saradc_mst0_select()
             .set_bits_14_16_opaque(U32::constant::<7>())
-            .set_dig_reg_mst0_select(true);
+            .set_dig_reg_mst0_select();
     });
 }
 
@@ -253,17 +253,17 @@ pub(crate) fn configure_host_map<P: Placement>(master: &mut I2cAnaMst<P>) {
 pub(crate) fn select_parallel_host_map<P: Placement>(master: &mut I2cAnaMst<P>) {
     // SOURCE: BLOB_LIBPHY_PHY_I2C_INIT2_20260907, S31_ESP_PACS_SVD.
     master.modify_ana_conf2(|w| {
-        w.set_bbtop_mst0_select(false)
-            .set_txrf_mst0_select(true)
-            .set_sdm_mst0_select(false)
-            .set_rfpll_mst0_select(true)
-            .set_bias_mst0_select(false)
-            .set_bbpll_mst0_select(false)
-            .set_ulp_bod_mst0_select(false)
+        w.clear_bbtop_mst0_select()
+            .set_txrf_mst0_select()
+            .clear_sdm_mst0_select()
+            .set_rfpll_mst0_select()
+            .clear_bias_mst0_select()
+            .clear_bbpll_mst0_select()
+            .clear_ulp_bod_mst0_select()
             .set_bits_11_12_opaque(U32::constant::<0>())
-            .set_saradc_mst0_select(false)
+            .clear_saradc_mst0_select()
             .set_bits_14_16_opaque(U32::constant::<0>())
-            .set_dig_reg_mst0_select(false);
+            .clear_dig_reg_mst0_select();
     });
 }
 
@@ -289,14 +289,14 @@ pub(crate) fn publish_command<P: Placement>(
                 .set_slave_reg_addr(address.index())
                 .set_data(value)
                 .set_read_write(direction)
-                .set_start_or_reset(true);
+                .set_start_or_reset();
         }),
         Host::Host1 => master.write_i2c1_ctrl(|w| {
             w.set_slave_addr(address.block())
                 .set_slave_reg_addr(address.index())
                 .set_data(value)
                 .set_read_write(direction)
-                .set_start_or_reset(true);
+                .set_start_or_reset();
         }),
     }
 }
@@ -305,10 +305,10 @@ pub(crate) fn publish_command<P: Placement>(
 pub(crate) fn pulse_master_reset<P: Placement>(master: &mut I2cAnaMst<P>, host: Host) {
     match host {
         Host::Host0 => master.write_i2c0_ctrl(|w| {
-            w.set_start_or_reset(true);
+            w.set_start_or_reset();
         }),
         Host::Host1 => master.write_i2c1_ctrl(|w| {
-            w.set_start_or_reset(true);
+            w.set_start_or_reset();
         }),
     }
 }
@@ -351,7 +351,7 @@ pub(crate) fn configure_master_registers<P: Placement>(master: &mut I2cAnaMst<P>
     });
     // SOURCE: ROM_REV0_PHY_I2C, S31_ESP_PACS_SVD.
     master.modify_ana_conf0(|w| {
-        w.set_phy_register_enable(true);
+        w.set_phy_register_enable();
     });
 }
 

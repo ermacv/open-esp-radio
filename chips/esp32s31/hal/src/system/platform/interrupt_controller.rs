@@ -1092,7 +1092,7 @@ impl<B: RouteBank, const H: u8, C: Placement, P: LineStores<H>> InterruptControl
                     control,
                 } => {
                     self.clic.modify_attr(index, |byte| {
-                        byte.set_shv(vectored).set_trig(trigger);
+                        byte.assign_shv(vectored).set_trig(trigger);
                     });
                     self.clic.modify_ctl(index, |byte| {
                         byte.set_ctl(control.bits());

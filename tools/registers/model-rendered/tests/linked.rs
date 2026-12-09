@@ -36,10 +36,10 @@ fn controls() {
     let mut memory = [0_u32, 0, 0x5, 0];
     {
         let mut mode = counter::Mode::host(&mut memory).expect("memory holds the block");
-        mode.set_radio0_bus_clock(true);
-        mode.set_radio_common_clock(true);
-        mode.set_radio0_block_reset(true);
-        mode.set_radio0_block_reset(false);
+        mode.set_radio0_bus_clock(counter::mode::RadioClkEn::Open);
+        mode.set_radio_common_clock(counter::mode::CommonClkEn::Open);
+        mode.set_radio0_block_reset(counter::mode::RadioRst::Asserted);
+        mode.set_radio0_block_reset(counter::mode::RadioRst::Released);
     }
     println!("{:#x}", memory[2]);
 }
@@ -48,9 +48,9 @@ fn controls() {
 fn a_root_link_is_a_control_on_the_part_holding_its_word() {
     let rendered = RENDERED;
     for method in [
-        "pub fn set_radio0_bus_clock(&mut self, on: bool)",
-        "pub fn set_radio0_block_reset(&mut self, asserted: bool)",
-        "pub fn set_radio_common_clock(&mut self, on: bool)",
+        "pub fn set_radio0_bus_clock(&mut self, gate: mode::RadioClkEn)",
+        "pub fn set_radio0_block_reset(&mut self, reset: mode::RadioRst)",
+        "pub fn set_radio_common_clock(&mut self, gate: mode::CommonClkEn)",
     ] {
         assert!(rendered.contains(method), "{method} is generated");
     }

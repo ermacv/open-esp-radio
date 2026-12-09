@@ -81,7 +81,7 @@ fn select(hardware: &mut Hardware<'_, '_>) {
         .fe
         .modify_frequency_control(|w| {
             w.set_memory_address_low(U32::constant::<0x0a5>())
-                .set_memory_address_high(true);
+                .set_memory_address_high();
         });
 }
 
@@ -97,10 +97,10 @@ fn a_memory_write_selects_the_address_writes_the_word_and_pulses() {
                 w.set_data_cap_and_sdm(record(0x56, 0x34, 0x12)).set_mode(7);
             });
             fe.modify_frequency_control(|w| {
-                w.set_memory_write_pulse(true);
+                w.set_memory_write_pulse();
             });
             fe.modify_frequency_control(|w| {
-                w.set_memory_write_pulse(false);
+                w.clear_memory_write_pulse();
             });
         },
     );
@@ -151,10 +151,10 @@ fn an_rf_read_selects_the_address_and_mode_pulses_and_reads_the_result() {
                 w.set_memory_read_mode(U32::constant::<2>());
             });
             fe.modify_frequency_memory_read_control(|w| {
-                w.set_read_pulse(true);
+                w.set_read_pulse();
             });
             fe.modify_frequency_memory_read_control(|w| {
-                w.set_read_pulse(false);
+                w.clear_read_pulse();
             });
             fe.read_frequency_memory_read_result();
         },
@@ -186,10 +186,10 @@ fn a_mode_zero_read_selects_the_address_and_mode_pulses_and_reads_the_result() {
                 w.set_memory_read_mode(U32::constant::<0>());
             });
             fe.modify_frequency_memory_read_control(|w| {
-                w.set_read_pulse(true);
+                w.set_read_pulse();
             });
             fe.modify_frequency_memory_read_control(|w| {
-                w.set_read_pulse(false);
+                w.clear_read_pulse();
             });
             fe.read_frequency_memory_read_result();
         },
@@ -235,10 +235,10 @@ fn a_switch_selects_its_index_pulses_and_its_clear_ends_the_pulse() {
                 w.set_channel_index(0x31);
             });
             fe.modify_frequency_control(|w| {
-                w.set_channel_switch_pulse(true);
+                w.set_channel_switch_pulse();
             });
             fe.modify_frequency_control(|w| {
-                w.set_channel_switch_pulse(false);
+                w.clear_channel_switch_pulse();
             });
         },
     );
@@ -328,10 +328,10 @@ fn the_module_reset_takes_the_address_bit_low_then_high() {
         |hardware| {
             let frequency = &mut phy_blocks_mut(hardware).phy_frequency_channel_oracle;
             frequency.fe.modify_frequency_control(|w| {
-                w.set_memory_address_high(false);
+                w.clear_memory_address_high();
             });
             frequency.fe.modify_frequency_control(|w| {
-                w.set_memory_address_high(true);
+                w.set_memory_address_high();
             });
         },
     );
@@ -346,10 +346,10 @@ fn the_bluetooth_filter_sets_bit_25_clears_bit_22_then_the_two_bits_above() {
         |hardware| {
             let frequency = &mut phy_blocks_mut(hardware).phy_frequency_channel_oracle;
             frequency.fe.modify_fbw_bt_filter_control(|w| {
-                w.set_bit_25_opaque(true);
+                w.set_bit_25_opaque();
             });
             frequency.fe.modify_fbw_bt_filter_control(|w| {
-                w.set_bit_22_opaque(false);
+                w.clear_bit_22_opaque();
             });
             frequency.fe.modify_fbw_bt_filter_control(|w| {
                 w.set_bits_23_24_opaque(U32::constant::<0x0>());
@@ -404,11 +404,11 @@ fn the_bss_bandwidth_writes_its_offset_the_modem_s_40_mhz_state_then_the_filter(
                 blocks.modem_syscon_radio.modify_wifi_bb_cfg(|w| {
                     w.set_bss_cbw_40_digital(state);
                     // Both states clear the adjacent bit.
-                    w.set_bit_3_opaque(false);
+                    w.clear_bit_3_opaque();
                 });
                 let frequency = &mut blocks.phy_frequency_channel_oracle;
                 frequency.fe.modify_fbw_bt_filter_control(|w| {
-                    w.set_bit_16_opaque(false).set_bit_19_opaque(false);
+                    w.clear_bit_16_opaque().clear_bit_19_opaque();
                 });
                 frequency.fe.modify_fbw_bt_filter_control(|w| {
                     w.set_bits_17_18_opaque(selection);
@@ -469,7 +469,7 @@ fn the_common_control_s_preparation_clears_bit_0_and_the_wifi_enable() {
             phy_blocks_mut(hardware)
                 .modem_syscon_radio
                 .modify_wifi_bb_cfg(|w| {
-                    w.set_bit_0_opaque(false);
+                    w.clear_bit_0_opaque();
                     w.set_wifi_enable(WifiEnable::Disabled);
                 });
         },

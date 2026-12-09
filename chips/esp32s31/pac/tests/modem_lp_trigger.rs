@@ -41,7 +41,7 @@ fn ordinary_mode_update_never_replays_a_read_trigger_lane() {
     {
         let mut owner = BtdmRuntimeControl::host(&mut memory).expect("owned host aperture");
         owner.modify_word_0058_opaque(|w| {
-            w.set_control_0(false).set_control_4(true);
+            w.clear_control_0().set_control_4();
         });
     }
     let expected =

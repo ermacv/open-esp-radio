@@ -1,6 +1,6 @@
 #![expect(
     clippy::fn_params_excessive_bools,
-    reason = "generated: a field setter's one bool parameter is the bit's value"
+    reason = "generated, for good: the value form of a one-bit field (`assign_`, `retain_…_if`, `with_…_assigned`, `store_assign_`) takes the bit's value, one fact and not a choice of behaviour; a literal has the pair without an argument"
 )]
 //! The ESP32-S31 PAC: the exact hardware model generated from the chip's
 //! register model (`chips/esp32s31/registers/`) by `cargo registers
@@ -34,7 +34,7 @@
 //! # use oer_chips_esp32s31_pac::ownership::TimerGroup0Peripherals;
 //! fn reset(mut timer: TimerGroup0Peripherals) {
 //!     timer.hp_sys_clkrst_timg0.modify_timergrp0_ctrl0(|w| {
-//!         w.set_reg_timergrp0_rst_en(true);
+//!         w.set_reg_timergrp0_rst_en(oer_chips_esp32s31_pac::dictionaries::Reset::Asserted);
 //!     });
 //! }
 //! ```
@@ -44,7 +44,7 @@
 //! ```compile_fail,E0599
 //! # use oer_chips_esp32s31_pac::timg::Timg0InterruptBank;
 //! fn enable(mut irq: Timg0InterruptBank) {
-//!     irq.modify_int_ena_timers(|w| { w.set_t0_int_ena(true); });
+//!     irq.modify_int_ena_timers(|w| { w.set_t0_int_ena(); });
 //! }
 //! ```
 //!

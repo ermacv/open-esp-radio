@@ -57,7 +57,7 @@ fn behaviour() {
         // The modify keeps read-only and reserved bits, zeroes the trigger
         // and the zero-only field.
         task.modify_config(|w| {
-            w.set_enable(true)
+            w.set_enable()
                 .set_level(radio::config::LevelRange::new(3).expect("3 is writable"));
         });
         println!(
@@ -70,7 +70,7 @@ fn behaviour() {
         });
         let status = task.sample_status();
         println!("status done={} error={}", status.done(), status.error());
-        task.acknowledge_status(status.retain_error(false));
+        task.acknowledge_status(status.drop_error());
         let busy = task.start_cmd_go(true).expect_err("BUSY reads one");
         println!(
             "busy running={:x} go_busy={}",
@@ -84,7 +84,7 @@ fn behaviour() {
             w.set_value(0x1234);
         });
         task.modify_ch_conf(oer_portable_bounded::Index::new(1).expect("index 1"), |w| {
-            w.set_en(true);
+            w.set_en();
         });
         println!("ch1 cnt {:x}", task.read_ch1_cnt().n());
         task.store_vendor_word();
@@ -93,10 +93,7 @@ fn behaviour() {
         println!("observed version {}", irq.read_config().version());
         let events = irq.sample_radio_events();
         println!("events rx={} tx={}", events.rx(), events.tx());
-        irq.acknowledge_radio_events(
-            events.retain_tx(false),
-            Some(radio::RadioEventsConsumed::Aux),
-        );
+        irq.acknowledge_radio_events(events.drop_tx(), Some(radio::RadioEventsConsumed::Aux));
         irq.mask_and_clear_events();
     }
     for (offset, what) in [
@@ -181,6 +178,50 @@ fn behaviour() {
 
 fn memory_word(_low: &etm::EtmLow<oer_portable_mmio::Host<'_>>) -> u32 {
     0
+}
+
+#[test]
+fn a_one_bit_field_is_set_cleared_and_assigned_and_its_neighbours_kept() {
+    let mut memory = [0_u32; 0x40];
+    let (mut task, _irq) = radio::radio0_host(&mut memory).expect("memory holds the block");
+    let level = || radio::config::LevelRange::new(3).expect("3 is writable");
+    task.modify_config(|w| {
+        w.set_enable().set_level(level());
+    });
+    assert!(task.read_config().enable());
+    task.modify_config(|w| {
+        w.clear_enable();
+    });
+    assert!(!task.read_config().enable());
+    assert_eq!(task.read_config().level().get(), 3, "the level is kept");
+    for value in [true, false, true] {
+        task.modify_config(|w| {
+            w.assign_enable(value);
+        });
+        assert_eq!(task.read_config().enable(), value);
+        assert_eq!(task.read_config().level().get(), 3);
+    }
+}
+
+#[test]
+fn a_snapshot_keeps_a_field_by_the_caller_s_value_and_drops_it_otherwise() {
+    let mut memory = [0_u32; 0x40];
+    memory[0x08 / 4] = 0b11;
+    let (task, _irq) = radio::radio0_host(&mut memory).expect("memory holds the block");
+    let sample = task.sample_status();
+    assert!(sample.error());
+    let kept = sample.retain_error_if(true);
+    assert!(
+        kept.error() && kept.done(),
+        "kept: the field and the others"
+    );
+    let dropped = kept.retain_error_if(false);
+    assert!(
+        !dropped.error() && dropped.done(),
+        "dropped: the field alone"
+    );
+    let dropped = task.sample_status().drop_error();
+    assert!(!dropped.error() && dropped.done());
 }
 
 #[test]

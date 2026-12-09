@@ -105,11 +105,11 @@ impl TxFrame {
             .control()
             .with_mpdu_len(psdu_length)
             .ok_or(TxFrameRefused::TooLong)?
-            .with_single(entry.single);
+            .with_single_assigned(entry.single);
         let delimiters = written
             .delimiters()
             .with_deli_num(entry.delimiters)
-            .with_htc(entry.htc);
+            .with_htc_assigned(entry.htc);
         written.set_control(control);
         written.set_delimiters(delimiters);
         rest.get_mut(mpdu_length..descriptor_capacity.saturating_sub(TX_ENTRY_BYTES))

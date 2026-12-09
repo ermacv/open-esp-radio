@@ -194,9 +194,9 @@ fn variants() -> Vec<(&'static str, Vec<Edit>)> {
                     "types/counter.toml",
                     "name = \"STEP\"\nbits = \"3:0\"\nclass = \"plain\"\n",
                     "name = \"STEP\"\nbits = \"3:0\"\nclass = \"plain\"\n\n\
-             [[registers.fields]]\nname = \"RADIO_CLK_EN\"\nbits = \"4\"\nclass = \"plain\"\n\n\
-             [[registers.fields]]\nname = \"RADIO_RST\"\nbits = \"5\"\nclass = \"plain\"\n\n\
-             [[registers.fields]]\nname = \"COMMON_CLK_EN\"\nbits = \"6\"\nclass = \"plain\"\n",
+             [[registers.fields]]\nname = \"RADIO_CLK_EN\"\nbits = \"4\"\nclass = \"plain\"\nvalues = [{ name = \"CLOSED\", value = 0x0, sources = [\"SRC_HEADER\"] }, { name = \"OPEN\", value = 0x1, sources = [\"SRC_HEADER\"] }]\n\n\
+             [[registers.fields]]\nname = \"RADIO_RST\"\nbits = \"5\"\nclass = \"plain\"\nvalues = [{ name = \"RELEASED\", value = 0x0, sources = [\"SRC_HEADER\"] }, { name = \"ASSERTED\", value = 0x1, sources = [\"SRC_HEADER\"] }]\n\n\
+             [[registers.fields]]\nname = \"COMMON_CLK_EN\"\nbits = \"6\"\nclass = \"plain\"\nvalues = [{ name = \"CLOSED\", value = 0x0, sources = [\"SRC_HEADER\"] }, { name = \"OPEN\", value = 0x1, sources = [\"SRC_HEADER\"] }]\n",
                 ),
                 (
                     "chip.toml",
@@ -305,6 +305,14 @@ fn variants() -> Vec<(&'static str, Vec<Edit>)> {
              [[registers.fields]]\nname = \"STATES\"\nbits = \"15:12\"\nclass = \"plain\"\nflags = \"STATE_MAP\"",
                 ),
             ]),
+        ),
+        (
+            "one_bit_store",
+            owned(&[(
+                "types/counter.toml",
+                "name = \"VALUE\"\nbits = \"31:0\"\nclass = \"plain\"",
+                "name = \"VALUE\"\nbits = \"3\"\nclass = \"plain\"",
+            )]),
         ),
         (
             "byte_array",
