@@ -189,7 +189,13 @@ fn a_shared_object_blocks_its_functions_and_the_run_goes_on() {
                 (b"first".to_vec(), outside),
                 (b"second".to_vec(), outside),
                 (b"third".to_vec(), None),
+            ],
+            "call summaries {call_summaries}"
+        );
+    }
+}
 
+#[test]
 fn a_function_below_its_section_blocks_itself_and_the_run_goes_on() {
     // `.text` at 0x1000; `below`, a sized function whose value 0x10 lies
     // below it, and `f` in it.
