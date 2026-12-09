@@ -9,7 +9,11 @@
 //! initializer: bytes other than zero, or a relocation. Those regions are
 //! `NOLOAD`, so such an initializer would be dropped without a trace in the
 //! image. LLVM emits a named section such as `.psram.bss.x` as `PROGBITS`
-//! even for zero bytes, so the type alone does not decide. Otherwise it runs
+//! even for zero bytes, so the type alone does not decide. It also refuses
+//! an ELF object whose declared architecture (`Tag_RISCV_arch`) is no subset
+//! of the image's harts' (`OER_IMAGE_HARTS_ISA`, the chip facts' `isa`):
+//! one that declares none, a name of another base, a name the ISA reader
+//! does not know, or a name the harts do not hold. Otherwise it runs
 //! `rust-lld -flavor gnu` with the same arguments, as rustc would for the
 //! target's `rust-lld` linker.
 //!
@@ -29,7 +33,9 @@ pub mod hot;
 pub mod irq_stacks;
 pub mod strict;
 pub mod task_stack;
-use oer_tools_analysis_elf::Reason;
+use oer_portable_bounded::Set;
+use oer_portable_riscv_isa::{BaseIsa, Isa, Name, Xlen};
+use oer_tools_analysis_elf::{Architecture, Reason};
 use oer_tools_os_durable::{FileSystem, Kind};
 use oer_tools_os_process::{Parent, Program, owned::Child};
 use strict::InputSection;
@@ -68,6 +74,11 @@ impl fmt::Display for InitializedZeroSection {
 /// which such an image's own build script does not set.
 pub const RUNTIME_LINK_ENV: &str = "OER_IMAGE_RUNTIME_LINK";
 
+/// The ISA string of the image's harts (the chip facts' `isa`) that the
+/// image pipeline hands a link: every ELF object among its inputs is held
+/// against it.
+pub const HARTS_ISA_ENV: &str = "OER_IMAGE_HARTS_ISA";
+
 /// What the image pipeline hands a link in its environment, which the
 /// linker's `main` reads.
 #[derive(Clone, Debug, Default)]
@@ -76,6 +87,101 @@ pub struct Handed {
     pub runtime_link: Option<PathBuf>,
     /// The analysis specification [`strict::SPEC_ENV`] names.
     pub spec: Option<PathBuf>,
+    /// The string [`HARTS_ISA_ENV`] holds.
+    pub harts_isa: Option<String>,
+}
+
+/// What the image's harts hold, read once from their ISA string: the set
+/// every link input's declared architecture is held against. Sets are
+/// compared, not strings: a compiler writes the names a set implies
+/// (`zmmul` of `m`), and a name wholly made of the harts' parts (`b`,
+/// `zce`), as it likes ([`Isa::composed`]).
+#[derive(Clone, Copy, Debug)]
+pub struct Harts<'a> {
+    isa: &'a str,
+    xlen: Xlen,
+    base: BaseIsa,
+    held: Set<Name>,
+}
+
+impl<'a> Harts<'a> {
+    /// The harts of the ISA string `isa`, refused when it is none or
+    /// writes a name the ISA reader does not know.
+    ///
+    /// # Errors
+    ///
+    /// `isa` is no ISA string, or writes an unknown name.
+    pub fn read(isa: &'a str) -> std::result::Result<Self, String> {
+        let parsed =
+            Isa::parse(isa).map_err(|error| format!("the harts' ISA `{isa}`: {error:?}"))?;
+        if let Some(unknown) = parsed.unknown().next() {
+            return Err(format!(
+                "the harts' ISA `{isa}` writes `{unknown}`, which the ISA reader does not know"
+            ));
+        }
+        Ok(Self {
+            isa,
+            xlen: parsed.xlen(),
+            base: parsed.base(),
+            held: parsed.composed(),
+        })
+    }
+}
+
+/// Whether the object `file` can put nothing into the image: it has no
+/// allocated section (no byte) and no defined symbol (no address, an
+/// absolute one included).
+fn puts_nothing(file: &oer_tools_analysis_elf::Elf<'_>) -> bool {
+    !file.sections().any(|section| section.allocated)
+        && !file.symbols().any(|symbol| symbol.defined)
+}
+
+/// Refuses the ELF object `name` unless the architecture it declares is
+/// one the harts run: its width and base theirs, every name it writes
+/// known to the ISA reader, and every name it holds one they hold. An
+/// object that declares none is refused: every object an image's link
+/// takes from its compiler declares one.
+fn check_architecture(
+    name: &str,
+    file: &oer_tools_analysis_elf::Elf<'_>,
+    harts: Harts<'_>,
+) -> std::result::Result<(), String> {
+    let declared = match file
+        .architecture()
+        .map_err(|error| format!("{name}: its build attributes cannot be read: {error}"))?
+    {
+        Architecture::Declared(declared) => declared,
+        Architecture::Undeclared => {
+            return Err(format!(
+                "{name}: declares no architecture (`Tag_RISCV_arch`), which the harts' `{}` \
+                 is held against",
+                harts.isa
+            ));
+        }
+    };
+    let isa = Isa::parse(declared)
+        .map_err(|error| format!("{name}: declares `{declared}`, no ISA string: {error:?}"))?;
+    if (isa.xlen(), isa.base()) != (harts.xlen, harts.base) {
+        return Err(format!(
+            "{name}: declares `{declared}`, of another width or base than the harts' `{}`",
+            harts.isa
+        ));
+    }
+    if let Some(unknown) = isa.unknown().next() {
+        return Err(format!(
+            "{name}: declares `{declared}`, whose `{unknown}` the ISA reader does not know"
+        ));
+    }
+    let outside = isa.composed().without(harts.held);
+    if !outside.is_empty() {
+        let names: Vec<&str> = outside.members().map(Name::text).collect();
+        return Err(format!(
+            "{name}: declares `{declared}`, which holds {} outside the harts' `{}`",
+            names.join(", "),
+            harts.isa
+        ));
+    }
+    Ok(())
 }
 
 /// The arguments of the [`Handed::runtime_link`] file at `path` in `fs`,
@@ -136,11 +242,25 @@ pub fn run(
         eprintln!("oer-image-linker: {error}");
         return 1;
     }
+    let harts = match handed.harts_isa.as_deref().map(Harts::read) {
+        Some(Ok(harts)) => harts,
+        Some(Err(error)) => {
+            eprintln!("oer-image-linker: {error}");
+            return 1;
+        }
+        None => {
+            eprintln!(
+                "oer-image-linker: the image pipeline handed no harts' ISA ({HARTS_ISA_ENV}); \
+                 build images through cargo fw build, cargo fw probe or cargo hil"
+            );
+            return 1;
+        }
+    };
     let Inspection {
         violations,
         sections,
         notes,
-    } = match inspect_inputs(fs, &arguments, zeroed) {
+    } = match inspect_inputs(fs, &arguments, zeroed, harts) {
         Ok(inspection) => inspection,
         Err(error) => {
             eprintln!("oer-image-linker: {error}");
@@ -500,14 +620,15 @@ pub fn is_zeroed_input(zeroed: &[String], name: &str) -> bool {
 
 /// The initialized zero sections of every ELF object among the inputs and
 /// their archive members. An input that cannot be read, a malformed object,
-/// a thin archive and LLVM bitcode are refused by name; see
-/// [`inspect_inputs`].
+/// a thin archive, LLVM bitcode and an object whose architecture `harts`
+/// do not run are refused by name; see [`inspect_inputs`].
 pub fn check_inputs(
     fs: &dyn FileSystem,
     arguments: &[OsString],
     zeroed: &[String],
+    harts: Harts<'_>,
 ) -> Result<Vec<InitializedZeroSection>, String> {
-    inspect_inputs(fs, arguments, zeroed).map(|inspection| inspection.violations)
+    inspect_inputs(fs, arguments, zeroed, harts).map(|inspection| inspection.violations)
 }
 
 /// What the link check read from the link's inputs.
@@ -526,13 +647,20 @@ pub(crate) fn inspect_inputs(
     fs: &dyn FileSystem,
     arguments: &[OsString],
     zeroed: &[String],
+    harts: Harts<'_>,
 ) -> Result<Inspection, String> {
     let mut inspection = Inspection::default();
     for input in inputs(fs, arguments) {
         let data = fs
             .read(&input)
             .map_err(|error| format!("cannot read {}: {error}", input.display()))?;
-        check_file(&input.display().to_string(), &data, zeroed, &mut inspection)?;
+        check_file(
+            &input.display().to_string(),
+            &data,
+            zeroed,
+            harts,
+            &mut inspection,
+        )?;
     }
     Ok(inspection)
 }
@@ -544,6 +672,7 @@ fn check_file(
     name: &str,
     data: &[u8],
     zeroed: &[String],
+    harts: Harts<'_>,
     inspection: &mut Inspection,
 ) -> Result<(), String> {
     let objects = oer_tools_analysis_elf::objects(data)
@@ -559,6 +688,18 @@ fn check_file(
                         format!("{name}:{}", object.member),
                     )
                 };
+                // An object with no allocated section and no defined
+                // symbol puts no byte and no address into the image
+                // (`rustc`'s metadata members are such): its architecture
+                // is not held, and the notes say so.
+                if puts_nothing(&object.elf) {
+                    inspection.notes.push(format!(
+                        "{shown}: no allocated section and no defined symbol, it puts nothing \
+                         into the image; its architecture is not held against the harts'"
+                    ));
+                } else {
+                    check_architecture(&shown, &object.elf, harts)?;
+                }
                 check_object(&shown, &selector, &object.elf, zeroed, inspection)?;
             }
             Err(not) => {

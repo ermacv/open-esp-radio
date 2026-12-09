@@ -21,6 +21,7 @@ fn link(parent: oer_tools_os_process::Parent) -> std::process::ExitCode {
     let handed = linker::Handed {
         runtime_link: std::env::var_os(linker::RUNTIME_LINK_ENV).map(Into::into),
         spec: std::env::var_os(linker::strict::SPEC_ENV).map(Into::into),
+        harts_isa: std::env::var(linker::HARTS_ISA_ENV).ok(),
     };
     let code = linker::run(
         parent,
