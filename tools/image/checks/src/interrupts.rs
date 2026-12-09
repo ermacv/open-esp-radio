@@ -703,6 +703,18 @@ impl InterruptStacks {
 /// Reuse the stack report's containing-function lookup for unresolved sites,
 /// with their source lines, including exception paths; an unmapped address
 /// keeps its numeric label.
+/// The refusals of the image itself, which `resolutions` holds at address
+/// 0, with what each names.
+fn image_refusals(
+    resolutions: &oer_tools_image_stack::Resolutions,
+) -> Vec<(oer_tools_image_stack::Reason, String)> {
+    resolutions
+        .refusals()
+        .filter(|refused| refused.at == 0)
+        .map(|refused| (refused.reason, refused.detail.clone()))
+        .collect()
+}
+
 fn report_names(image: &Image, harts: &[HartStack]) -> Result<BTreeMap<u32, String>> {
     let mut names = image.names.clone();
     for hart in harts {
@@ -1032,12 +1044,7 @@ pub fn interrupt_stacks_of(image: &Image) -> Result<InterruptStacks> {
         expression_limited_functions: analysis.expression_limited_functions(),
         traps: image.traps.clone(),
         names: report_names(image, &harts)?,
-        image_refusals: image
-            .resolutions
-            .refusals()
-            .filter(|refused| refused.at == 0)
-            .map(|refused| (refused.reason, refused.detail.clone()))
-            .collect(),
+        image_refusals: image_refusals(resolutions),
         harts,
         handlers,
         summaries: analysis.summaries.clone(),
@@ -1515,6 +1522,42 @@ pub(crate) mod tests {
         // The proven part alone must fit the usable stack with the margin.
         let over = u64::from(partial(0).usable_bytes(0).unwrap());
         assert!(partial(over).check(Required::Diagnostic).is_err());
+    }
+
+    #[test]
+    fn an_image_without_a_crates_facts_names_it_in_the_open_sites() {
+        use crate::stack::tests::{image_without, program};
+        let image = image_without(
+            &program(false),
+            oer_tools_image_stack::taken::Unit {
+                name: "oer_portable_waker".into(),
+                file: "deps/oer_portable_waker-0123.taken.json".into(),
+                coverage: oer_tools_image_stack::taken::Coverage::Missing {
+                    why: "written by another driver".into(),
+                },
+            },
+        );
+        let root = image.symbol("indirect").unwrap();
+        let bound = image.analysis.bound_with(root, &image.resolutions).unwrap();
+        let mut report = partial(bound.partial);
+        let mut level = report.harts[0].exception.clone();
+        level.level = 2;
+        level.bound = bound;
+        report.harts[0].levels.push(level);
+        report.names = report_names(&image, &report.harts).unwrap();
+        report.image_refusals = image_refusals(&image.resolutions);
+        let sites = report.open_sites(0);
+        assert!(
+            sites.iter().any(|site| site.contains(
+                "oer_portable_waker (deps/oer_portable_waker-0123.taken.json): written by \
+                 another driver"
+            )),
+            "{sites:?}"
+        );
+        assert!(
+            sites.iter().all(|site| !site.contains("at 0x00000000 in")),
+            "{sites:?}"
+        );
     }
 
     #[test]

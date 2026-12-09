@@ -273,6 +273,15 @@ pub(crate) fn fixture(
     Image::new(elf, companions, summaries, contract, &taken, &[])
 }
 
+/// [`image`] of `code` whose link holds `unit` as well, a unit of the link
+/// without its facts.
+pub(crate) fn image_without(code: &[Code], unit: oer_tools_image_stack::taken::Unit) -> Image {
+    let elf = executable(code, &[]);
+    let mut taken = explained(&elf);
+    taken.units.push(unit);
+    Image::new(elf, &[], &[], None, &taken, &[]).unwrap()
+}
+
 pub(crate) fn image(code: &[Code], data: &[(&str, u32, u32)]) -> Image {
     fixture(executable(code, data), &[], &[], None).unwrap()
 }
