@@ -450,6 +450,40 @@ fn the_loader_count_gate_rejects_one_and_three_mappings_without_executable_code(
     }
 }
 
+/// The vendor's second stage reads the application descriptor: the
+/// pipeline's encoder of the application refuses a bootstrap without one,
+/// naming the image, and encodes the same bootstrap with it.
+#[test]
+fn a_bootstrap_without_the_application_descriptor_is_refused_before_encoding() {
+    let fs = Memory::new();
+    let root = Path::new(crate::tests::ROOT);
+    let mut profile = oer_tools_chip_profile::Profile::tracked("esp32s31").unwrap();
+    let _table = crate::tests::held_partition_table(&fs, &mut profile);
+    let elf = include_bytes!("fixtures/bootstrap-loader.elf");
+    fs.create_dir(Path::new("/bundle")).unwrap();
+    let bundle = ImageBundle::new(
+        Path::new("/bundle"),
+        &profile,
+        profile.facts.flash.clone().unwrap(),
+        crate::tests::package_build(),
+    );
+    assert!(encode_application(&fs, root, &profile, elf, &bundle).is_ok());
+    // The same ELF with its descriptor's section renamed (one byte of the
+    // section-name table): no `esp_app_desc` symbol is in it either.
+    let name = b".flash.appdesc";
+    let at = elf
+        .windows(name.len())
+        .position(|window| window == name)
+        .unwrap();
+    let mut without = elf.to_vec();
+    without[at + name.len() - 1] = b'x';
+    let error = encode_application(&fs, root, &profile, &without, &bundle)
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("/bundle"), "{error}");
+    assert!(error.contains("esp_app_desc"), "{error}");
+}
+
 /// What the library's bundled loader decides is the boot file alone: a
 /// bootstrap linked through the shared script encodes to the application
 /// image held here, whichever loader the library bundles. The boot file is
