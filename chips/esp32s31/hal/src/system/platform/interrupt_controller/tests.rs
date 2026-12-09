@@ -873,3 +873,32 @@ fn a_bind_and_a_disable_store_the_enable_images_in_their_line_s_byte_alone() {
     );
     assert!(!memory.stored_enabled(20));
 }
+
+#[test]
+fn a_line_whose_control_byte_reads_a_higher_level_is_not_held() {
+    let expected = Control::level::<3, LEVEL_BITS>();
+    let higher = Control::level::<4, LEVEL_BITS>();
+    // The higher level's byte has every bit of the expected one set, and
+    // more: the line holds another level, not the one bound.
+    assert_eq!(higher.byte() & expected.byte(), expected.byte());
+    assert_ne!(higher, expected);
+    let routed = |control: Control| {
+        let mut memory = Memory::filled(0);
+        set_line(
+            &mut memory,
+            30,
+            (
+                false,
+                true,
+                clic::attr::Shv::Vectored,
+                clic::attr::Trig::PositiveLevel,
+                control.byte(),
+            ),
+        );
+        memory
+            .controller()
+            .check(clic_line(30), LineExpectation::Bound(expected))
+    };
+    assert_eq!(routed(expected), Ok(()));
+    assert!(routed(higher).is_err());
+}
