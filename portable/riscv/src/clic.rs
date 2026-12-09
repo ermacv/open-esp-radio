@@ -132,10 +132,18 @@ impl LevelBits {
 pub struct Control(u8);
 
 impl Control {
-    pub const fn from_bits(bits: u8) -> Self {
-        Self(bits)
+    /// The byte of a line that is disabled: no level, every bit zero.
+    pub const DISABLED: Self = Self(0);
+
+    /// The byte the hardware holds for a line, as read: every bit
+    /// observed, the unimplemented ones included (they read as ones).
+    pub const fn observed(byte: u8) -> Self {
+        Self(byte)
     }
-    pub const fn bits(self) -> u8 {
+
+    /// The byte the control is: what a write stores in the line's
+    /// `clicintctl`, or a record keeps.
+    pub const fn byte(self) -> u8 {
         self.0
     }
 
@@ -169,14 +177,23 @@ mod tests {
             for level in 1..=geometry.levels() {
                 let control = geometry.control(level).expect("level inside geometry");
                 if let Some(previous) = previous {
-                    assert!(control.bits() > previous);
+                    assert!(control.byte() > previous);
                 }
                 let missing = 8u32.wrapping_sub(bits.into());
-                assert_eq!(u16::from(control.bits()).wrapping_add(1), level << missing);
-                previous = Some(control.bits());
+                assert_eq!(u16::from(control.byte()).wrapping_add(1), level << missing);
+                previous = Some(control.byte());
             }
             assert_eq!(previous, Some(u8::MAX));
         }
+    }
+
+    #[test]
+    fn an_observed_byte_is_the_byte_it_was_read_as() {
+        for byte in 0..=u8::MAX {
+            assert_eq!(Control::observed(byte).byte(), byte);
+        }
+        assert_eq!(Control::DISABLED.byte(), 0);
+        assert_eq!(Control::observed(0), Control::DISABLED);
     }
 
     #[test]
@@ -201,8 +218,8 @@ mod tests {
                 );
             }
         }
-        assert_eq!(Control::level::<1, 0>().bits(), 255);
-        assert_eq!(Control::level::<1, 8>().bits(), 0);
-        assert_eq!(Control::level::<256, 8>().bits(), 255);
+        assert_eq!(Control::level::<1, 0>().byte(), 255);
+        assert_eq!(Control::level::<1, 8>().byte(), 0);
+        assert_eq!(Control::level::<256, 8>().byte(), 255);
     }
 }

@@ -1056,7 +1056,7 @@ fn line_steps(write: LineWrite, enabled: bool) -> [Option<LineStep>; 4] {
             Some(LineStep::AttributesAndLevel {
                 vectoring: clic::attr::Shv::NonVectored,
                 trigger: ROUTED_TRIGGER,
-                control: Control::from_bits(0),
+                control: Control::DISABLED,
             }),
             None,
             None,
@@ -1076,7 +1076,7 @@ impl<B: RouteBank, const H: u8, C: Placement, P: LineStores<H>> InterruptControl
         let attributes = self.clic.read_attr(index);
         attributes.shv() == clic::attr::Shv::Vectored
             && attributes.trig() == trigger
-            && self.clic.read_ctl(index).ctl() == control.bits()
+            && Control::observed(self.clic.read_ctl(index).ctl()) == control
     }
 
     /// The line's bind or take-down ([`line_steps`]), each step one byte.
@@ -1095,7 +1095,7 @@ impl<B: RouteBank, const H: u8, C: Placement, P: LineStores<H>> InterruptControl
                         byte.set_shv(vectoring).set_trig(trigger);
                     });
                     self.clic.modify_ctl(index, |byte| {
-                        byte.set_ctl(control.bits());
+                        byte.set_ctl(control.byte());
                     });
                 }
                 LineStep::PendingClear => self.bytes.clear(index, &self.hart),

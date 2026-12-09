@@ -100,7 +100,7 @@ impl LineExpectation {
             Self::Bound(control) => (0x100, control),
             Self::Task(control) => (0x200, control),
         };
-        kind | control.bits() as u32
+        kind | control.byte() as u32
     }
 }
 
