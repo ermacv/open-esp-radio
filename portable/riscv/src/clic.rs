@@ -188,6 +188,15 @@ mod tests {
     }
 
     #[test]
+    fn an_observed_byte_is_the_byte_it_was_read_as() {
+        for byte in 0..=u8::MAX {
+            assert_eq!(Control::observed(byte).byte(), byte);
+        }
+        assert_eq!(Control::DISABLED.byte(), 0);
+        assert_eq!(Control::observed(0), Control::DISABLED);
+    }
+
+    #[test]
     fn the_interrupt_level_is_mintstatus_top_byte() {
         assert_eq!(mil(0), 0);
         assert_eq!(mil(0x0300_00ff), 3);

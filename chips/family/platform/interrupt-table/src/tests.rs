@@ -147,6 +147,11 @@ fn a_task_line_s_record_names_its_kind_apart_from_a_routed_line() {
         LineExpectation::Task(control).record(),
         0x200 | u32::from(control.byte())
     );
+    // The highest level's byte is all ones: the record keeps every bit.
+    assert_eq!(
+        LineExpectation::Bound(Control::level::<8, 3>()).record(),
+        0x1ff
+    );
 }
 
 #[test]
