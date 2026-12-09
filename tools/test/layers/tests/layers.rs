@@ -8172,7 +8172,7 @@ fn wifi_path(path: &str) -> bool {
 /// campaign.
 const DEFERRED_BOOL_LINTS: &[(&str, usize, usize, &str)] = &[
     ("chips/esp32s31/drivers/aes", 2, 0, BY_UNOWNED_ROWS),
-    ("chips/esp32s31/hal", 14, 7, BY_FIELD_KINDS),
+    ("chips/esp32s31/hal", 14, 6, BY_FIELD_KINDS),
     ("chips/esp32s31/platform/runtime", 0, 2, BY_EXCEPTION_PATH),
     ("chips/esp32s31/radio/phy", 38, 5, BY_PHY_PROGRAMS),
     ("chips/family/boot", 5, 2, BY_UNOWNED_ROWS),

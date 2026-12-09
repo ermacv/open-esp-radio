@@ -181,6 +181,50 @@ fn memory_word(_low: &etm::EtmLow<oer_portable_mmio::Host<'_>>) -> u32 {
 }
 
 #[test]
+fn a_one_bit_field_is_set_cleared_and_assigned_and_its_neighbours_kept() {
+    let mut memory = [0_u32; 0x40];
+    let (mut task, _irq) = radio::radio0_host(&mut memory).expect("memory holds the block");
+    let level = || radio::config::LevelRange::new(3).expect("3 is writable");
+    task.modify_config(|w| {
+        w.set_enable().set_level(level());
+    });
+    assert!(task.read_config().enable());
+    task.modify_config(|w| {
+        w.clear_enable();
+    });
+    assert!(!task.read_config().enable());
+    assert_eq!(task.read_config().level().get(), 3, "the level is kept");
+    for value in [true, false, true] {
+        task.modify_config(|w| {
+            w.assign_enable(value);
+        });
+        assert_eq!(task.read_config().enable(), value);
+        assert_eq!(task.read_config().level().get(), 3);
+    }
+}
+
+#[test]
+fn a_snapshot_keeps_a_field_by_the_caller_s_value_and_drops_it_otherwise() {
+    let mut memory = [0_u32; 0x40];
+    memory[0x08 / 4] = 0b11;
+    let (task, _irq) = radio::radio0_host(&mut memory).expect("memory holds the block");
+    let sample = task.sample_status();
+    assert!(sample.error());
+    let kept = sample.retain_error_if(true);
+    assert!(
+        kept.error() && kept.done(),
+        "kept: the field and the others"
+    );
+    let dropped = kept.retain_error_if(false);
+    assert!(
+        !dropped.error() && dropped.done(),
+        "dropped: the field alone"
+    );
+    let dropped = task.sample_status().drop_error();
+    assert!(!dropped.error() && dropped.done());
+}
+
+#[test]
 fn every_owner_reaches_its_words_with_the_accessors_of_their_classes() {
     behaviour();
     let output = printed();
