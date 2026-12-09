@@ -1,6 +1,6 @@
 //! Typed ownership of HE trigger-based control and diagnostics.
 
-use crate::radio::ieee80211::registers::{MacPlacement, WifiRadioRegisters, byte, halfword};
+use crate::radio::ieee80211::registers::{MacPlacement, WifiRadioRegisters};
 
 /// Monotonic hardware counters for HE Trigger reception and TB responses.
 ///
@@ -94,23 +94,23 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
 
         MacHeTbTxDiagnostics {
             tx_time: timing.tx_time(),
-            symbol_count: halfword(timing.symbol_count()),
-            pre_fec_padding_phy: byte(timing.pre_fec_padding_phy()),
+            symbol_count: timing.symbol_count().to_u16(),
+            pre_fec_padding_phy: timing.pre_fec_padding_phy().to_u8(),
             psdu_length: psdu.psdu_length().get(),
-            minimum_subframe_length: halfword(psdu.minimum_subframe_length()),
-            packet_extension_time: byte(psdu.packet_extension_time()),
-            tx_20_packet_count: byte(trigger.tx_20_packet_count()),
-            qos_null_append_count: byte(trigger.qos_null_append_count()),
-            trigger_type: byte(trigger.trigger_type()),
-            uplink_length: halfword(trigger.uplink_length()),
-            gi_and_ltf: byte(trigger.gi_and_ltf()),
-            tid_limit: byte(trigger.tid_limit()),
-            association_id: halfword(user.association_id()),
-            ru_allocation: byte(user.ru_allocation()),
-            uplink_mcs: byte(user.uplink_mcs()),
-            basic_preferred_ac: byte(user.basic_preferred_ac()),
-            basic_spacing_factor: byte(user.basic_spacing_factor()),
-            uplink_packet_extension: byte(user.uplink_packet_extension()),
+            minimum_subframe_length: psdu.minimum_subframe_length().to_u16(),
+            packet_extension_time: psdu.packet_extension_time().to_u8(),
+            tx_20_packet_count: trigger.tx_20_packet_count().to_u8(),
+            qos_null_append_count: trigger.qos_null_append_count().to_u8(),
+            trigger_type: trigger.trigger_type().to_u8(),
+            uplink_length: trigger.uplink_length().to_u16(),
+            gi_and_ltf: trigger.gi_and_ltf().to_u8(),
+            tid_limit: trigger.tid_limit().to_u8(),
+            association_id: user.association_id().to_u16(),
+            ru_allocation: user.ru_allocation().to_u8(),
+            uplink_mcs: user.uplink_mcs().to_u8(),
+            basic_preferred_ac: user.basic_preferred_ac().to_u8(),
+            basic_spacing_factor: user.basic_spacing_factor().to_u8(),
+            uplink_packet_extension: user.uplink_packet_extension().to_u8(),
         }
     }
 }

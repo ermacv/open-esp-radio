@@ -18,7 +18,7 @@ use oer_portable_memory::{HardwareOwnedTxDma, PreparedTxDma};
 
 use crate::radio::ieee80211::registers::{
     MacInterface, MacPlacement, MacPti, MacTxPtiCount, MacTxQueueIndex, WifiDescriptorAddressLow,
-    WifiRadioRegisters, byte, halfword,
+    WifiRadioRegisters,
 };
 
 const DESCRIPTOR_ADDRESS_LOW_MASK: u32 = WifiDescriptorAddressLow::MAX;
@@ -1224,24 +1224,24 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         let rx = &self.mac.wifi_mac_rx_statistics;
         MacOrdinaryTxQueueSnapshot {
             descriptor_address_low: control.descriptor_address_low().get(),
-            plcp_format: byte(control.plcp_format()),
-            legacy_signal: halfword(plcp1.legacy_signal()),
-            rate: byte(plcp1.rate()),
-            key_entry_index: byte(plcp1.key_entry_index()),
-            bssid_select: byte(plcp1.bssid_select()),
-            vector_format: byte(plcp1.vector_format()),
+            plcp_format: control.plcp_format().to_u8(),
+            legacy_signal: plcp1.legacy_signal().to_u16(),
+            rate: plcp1.rate().to_u8(),
+            key_entry_index: plcp1.key_entry_index().to_u8(),
+            bssid_select: plcp1.bssid_select().to_u8(),
+            vector_format: plcp1.vector_format().to_u8(),
             interface: config.interface(),
-            aifsn: byte(config.aifsn()),
-            contention_window: halfword(config.contention_window()),
-            scheduler_priority: byte(config.scheduler_priority()),
+            aifsn: config.aifsn().to_u8(),
+            contention_window: config.contention_window().to_u16(),
+            scheduler_priority: config.scheduler_priority().to_u8(),
             power_codes: [
                 power.data_primary() as i8,
                 power.data_alternate() as i8,
                 power.rts_primary() as i8,
                 power.rts_alternate() as i8,
             ],
-            cca_force: byte(cca.force()),
-            cca_aux_force: byte(cca.phy_aux_force()),
+            cca_force: cca.force().to_u8(),
+            cca_aux_force: cca.phy_aux_force().to_u8(),
             mac_active_state: self.mac_channel_active_state(),
             hang: self.rx_hang_statistics_snapshot(),
             rx_mpdu_count: rx.read_mpdu_and_cfo().mpdu_count(),
@@ -1951,45 +1951,44 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
             MacTxQueueIndex::Zero => {
                 let information = tx_results.read_tx_queue_information_q0();
                 (
-                    byte(information.trigger_based_packet_count()),
+                    information.trigger_based_packet_count().to_u8(),
                     information.last_tx_was_trigger_based(),
                 )
             }
             MacTxQueueIndex::One => {
                 let information = tx_results.read_tx_queue_information_q1();
                 (
-                    byte(information.trigger_based_packet_count()),
+                    information.trigger_based_packet_count().to_u8(),
                     information.last_tx_was_trigger_based(),
                 )
             }
             MacTxQueueIndex::Two => {
                 let information = tx_results.read_tx_queue_information_q2();
                 (
-                    byte(information.trigger_based_packet_count()),
+                    information.trigger_based_packet_count().to_u8(),
                     information.last_tx_was_trigger_based(),
                 )
             }
             MacTxQueueIndex::Three => {
                 let information = tx_results.read_tx_queue_information_q3();
                 (
-                    byte(information.trigger_based_packet_count()),
+                    information.trigger_based_packet_count().to_u8(),
                     information.last_tx_was_trigger_based(),
                 )
             }
         };
         let completion = &self.mac.wifi_mac_tx_completion;
-        let secondary_trigger_based_packet_count = byte(
-            completion
-                .read_aux_c(bank)
-                .secondary_trigger_based_packet_count(),
-        );
+        let secondary_trigger_based_packet_count = (completion
+            .read_aux_c(bank)
+            .secondary_trigger_based_packet_count())
+        .to_u8();
         let primary = completion.read_primary(bank);
         let alternate = completion.read_alternate(bank);
         let last_transmission = MacTxFlow::observed(last_tx_was_trigger_based);
         let (status, detail) = if matches!(last_transmission, MacTxFlow::TriggerBased) {
-            (byte(alternate.status()), alternate.detail())
+            (alternate.status().to_u8(), alternate.detail())
         } else {
-            (byte(primary.status()), primary.detail())
+            (primary.status().to_u8(), primary.detail())
         };
         let common = &mut self.mac.wifi_mac_tx_common;
         let flow = MacTxFlow::observed(queue::queue_in_trigger_flow(common, queue));

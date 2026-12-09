@@ -36,7 +36,6 @@ use oer_chips_esp32s31_pac::{
     },
 };
 use oer_portable_bounded::Index;
-use oer_portable_bounded::bits::U32;
 use oer_portable_mmio::{Fixed, Placement};
 
 pub use values::*;
@@ -485,27 +484,6 @@ pub(crate) const fn element<const N: usize>(position: usize) -> Index<N> {
         Ok(index) => index,
         Err(_) => panic!("a position below the count is an index"),
     }
-}
-
-/// A field of at most eight bits, as the byte it holds.
-pub(crate) const fn byte<const WIDTH: u32>(value: U32<WIDTH>) -> u8 {
-    const {
-        if WIDTH > 8 {
-            panic!("the field fits a byte")
-        }
-    };
-    value.get().to_le_bytes()[0]
-}
-
-/// A field of at most sixteen bits, as the halfword it holds.
-pub(crate) const fn halfword<const WIDTH: u32>(value: U32<WIDTH>) -> u16 {
-    const {
-        if WIDTH > 16 {
-            panic!("the field fits a halfword")
-        }
-    };
-    let [low, high, _, _] = value.get().to_le_bytes();
-    u16::from_le_bytes([low, high])
 }
 
 mod values;

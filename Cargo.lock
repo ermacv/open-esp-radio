@@ -2147,6 +2147,7 @@ dependencies = [
 name = "oer-portable-trace"
 version = "0.1.0"
 dependencies = [
+ "oer-portable-bounded",
  "tempfile",
 ]
 

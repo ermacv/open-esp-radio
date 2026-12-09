@@ -4,7 +4,7 @@
 //! Only Wi-Fi touches these words, so they belong to the Wi-Fi register set
 //! and need no shared radio lease.
 
-use super::{MacPlacement, WifiRadioRegisters, halfword};
+use super::{MacPlacement, WifiRadioRegisters};
 
 /// The signed quarter-dB noise floor of the measurement's twelve-bit code.
 ///
@@ -68,12 +68,12 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
 
     /// The measurement's signed sixteenth-dB twelve-bit code.
     fn noise_floor_code(&self) -> u16 {
-        halfword(
-            self.mac
-                .wifi_phy_rate_oracle_wifi_bb
-                .read_noise_floor_measurement()
-                .signed_sixteenth_db_code(),
-        )
+        (self
+            .mac
+            .wifi_phy_rate_oracle_wifi_bb
+            .read_noise_floor_measurement()
+            .signed_sixteenth_db_code())
+        .to_u16()
     }
 }
 

@@ -75,9 +75,7 @@ impl<M: MacPlacement> WifiRxDmaRegisters<M> {
         let observation = self.dma.read_rx_next_descriptor();
         MacRxNextDescriptorObservation {
             address_low: observation.address_low().get(),
-            upper_opaque: crate::radio::ieee80211::registers::halfword(
-                observation.bits_20_31_opaque(),
-            ),
+            upper_opaque: (observation.bits_20_31_opaque()).to_u16(),
         }
     }
 

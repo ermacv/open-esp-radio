@@ -147,6 +147,57 @@ impl<const WIDTH: u32> U64<WIDTH> {
     }
 }
 
+/// The cut of a field out of a wider raw word into a narrower number: the
+/// field's `WIDTH` bits at `START`, checked where it is monomorphized to lie
+/// in the word and to fit the narrower raw type. The masked value fits it,
+/// so the narrowing through the word's octets loses nothing.
+macro_rules! cut {
+    ($name:ident, $raw:ty, $method:ident, $wide:ty, [$($kept:ident),+]) => {
+        impl<const WIDTH: u32> $name<WIDTH> {
+            /// The field of `WIDTH` bits at `START` of the wider `word`.
+            #[inline]
+            pub const fn $method<const START: u32>(word: $wide) -> Self {
+                const {
+                    if !(START as u64 + WIDTH as u64 <= <$wide>::BITS as u64) {
+                        panic!("the field lies in the word");
+                    }
+                    if !(WIDTH >= 1 && WIDTH <= <$raw>::BITS) {
+                        panic!("the field fits the narrower raw type");
+                    }
+                };
+                let wide = word.wrapping_shr(START) & <$wide>::MAX.wrapping_shr(<$wide>::BITS.wrapping_sub(WIDTH));
+                // `wide` has at most `WIDTH` bits, all in the low octets
+                // the pattern keeps.
+                let [$($kept),+, ..] = wide.to_le_bytes();
+                Self(<$raw>::from_le_bytes([$($kept),+]))
+            }
+        }
+    };
+}
+
+cut!(U8, u8, field_u16, u16, [b0]);
+cut!(U8, u8, field_u32, u32, [b0]);
+cut!(U8, u8, field_u64, u64, [b0]);
+cut!(U16, u16, field_u32, u32, [b0, b1]);
+cut!(U16, u16, field_u64, u64, [b0, b1]);
+cut!(U32, u32, field_u64, u64, [b0, b1, b2, b3]);
+
+impl<const WIDTH: u32> U32<WIDTH> {
+    /// The value in 16 bits. It is lossless: a width of at most 16 bits is
+    /// checked where it is monomorphized.
+    #[inline]
+    pub const fn to_u16(self) -> u16 {
+        U16::<WIDTH>::field_u32::<0>(self.0).get()
+    }
+
+    /// The value in 8 bits. It is lossless: a width of at most 8 bits is
+    /// checked where it is monomorphized.
+    #[inline]
+    pub const fn to_u8(self) -> u8 {
+        U8::<WIDTH>::field_u32::<0>(self.0).get()
+    }
+}
+
 impl<const WIDTH: u32> U32<WIDTH> {
     /// The value as its low `LOW` bits and its high `HIGH` bits, the
     /// two fields one number is written to: `LOW + HIGH` is the
@@ -270,6 +321,21 @@ impl<const COUNT: usize, const WIDTH: u32> From<crate::Index<COUNT>> for U32<WID
 /// ```
 /// ```compile_fail
 /// let _ = oer_portable_bounded::bits::U32::<5>::ZERO.split::<2, 2>();
+/// ```
+/// ```compile_fail
+/// // A field of nine bits does not fit a byte.
+/// let _ = oer_portable_bounded::bits::U8::<9>::field_u32::<0>(0);
+/// ```
+/// ```compile_fail
+/// // A field of eight bits at 60 leaves the doubleword.
+/// let _ = oer_portable_bounded::bits::U8::<8>::field_u64::<60>(0);
+/// ```
+/// ```compile_fail
+/// // A number of seventeen bits does not fit a halfword.
+/// let _ = oer_portable_bounded::bits::U32::<17>::ZERO.to_u16();
+/// ```
+/// ```compile_fail
+/// let _ = oer_portable_bounded::bits::U32::<9>::ZERO.to_u8();
 /// ```
 ///
 /// A conversion that loses nothing refuses to build where the number does

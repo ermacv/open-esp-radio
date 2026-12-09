@@ -2,7 +2,7 @@
 
 use oer_portable_bounded::bits::U32;
 
-use super::super::{MacPlacement, MacPti, WifiRadioRegisters, byte};
+use super::super::{MacPlacement, MacPti, WifiRadioRegisters};
 
 /// Live value-only projection of the cold MAC coexistence priorities.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -24,9 +24,9 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         let coex = &self.mac.wifi_mac_coex_init;
         let rx = coex.read_rx_pti();
         MacCoexPrioritySnapshot {
-            rx_active: byte(rx.rx_active()),
-            rx_ack: byte(rx.rx_ack()),
-            wifi_default: byte(coex.read_default_control().wifi_default_pti()),
+            rx_active: rx.rx_active().to_u8(),
+            rx_ack: rx.rx_ack().to_u8(),
+            wifi_default: coex.read_default_control().wifi_default_pti().to_u8(),
         }
     }
 

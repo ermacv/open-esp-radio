@@ -103,8 +103,7 @@ pub(crate) fn read_result<P: Placement>(pbus: &PhyPbus<P>, point: super::PbusPoi
         (RftxA, Second) => pbus.read_read_result_4().bits_18_26_opaque(),
         (RftxB, _) => pbus.read_read_result_4().bits_9_17_opaque(),
     };
-    let [low, high, _, _] = bits.get().to_le_bytes();
-    u16::from_le_bytes([low, high])
+    bits.to_u16()
 }
 
 /// Enable or disable both recovered RX clock bits as one pair.

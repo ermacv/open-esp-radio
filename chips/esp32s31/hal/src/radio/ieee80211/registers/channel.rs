@@ -3,7 +3,7 @@
 use crate::types::MacPowerSaveTxBlock as PowerSaveTxBlock;
 use oer_chips_esp32s31_pac::modem_pwr::regdma_control::ActiveLink;
 
-use super::{MacPlacement, WifiRadioRegisters, byte};
+use super::{MacPlacement, WifiRadioRegisters};
 
 impl<M: MacPlacement> WifiRadioRegisters<M> {
     /// Request the complete `WIFI_PS_NONE` MAC stop used before retuning PHY.
@@ -39,7 +39,11 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
 
     /// Sample the three activity bits polled by the vendor channel switch.
     pub fn mac_channel_active_state(&self) -> u8 {
-        byte(self.mac.wifi_mac_control.read_control().active_state())
+        self.mac
+            .wifi_mac_control
+            .read_control()
+            .active_state()
+            .to_u8()
     }
 
     /// Clear the no-power-save MAC stop request after PHY retuning.
@@ -65,12 +69,12 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
 
     /// Read the active REGDMA link for diagnostics and hardware assertions.
     pub fn wifi_mac_regdma_link(&self) -> u8 {
-        byte(
-            self.mac
-                .wifi_mac_regdma_control
-                .read_regdma_control()
-                .active_link(),
-        )
+        (self
+            .mac
+            .wifi_mac_regdma_control
+            .read_regdma_control()
+            .active_link())
+        .to_u8()
     }
 }
 

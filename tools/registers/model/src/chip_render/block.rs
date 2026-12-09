@@ -1467,9 +1467,18 @@ fn render_narrowed(
     let word = match value {
         Integer::U8 | Integer::U16 => format!("u32::from({number})"),
         Integer::U32 => number,
-        Integer::U64 => format!(
-            "{{ let [b0, b1, b2, b3, _, _, _, _] = {number}.to_le_bytes(); u32::from_le_bytes([b0, b1, b2, b3]) }}"
-        ),
+        // The 32 bits at the window's start of the `u64`, cut by geometry.
+        Integer::U64 => match number
+            .strip_prefix("(value >> ")
+            .and_then(|from| from.strip_suffix(')'))
+        {
+            Some(from) => {
+                format!("oer_portable_bounded::bits::U32::<32>::field_u64::<{from}>(value).get()")
+            }
+            None => {
+                format!("oer_portable_bounded::bits::U32::<32>::field_u64::<0>({number}).get()")
+            }
+        },
         Integer::I32 => format!("{number}.cast_unsigned()"),
         Integer::I8 | Integer::I16 => format!("u32::from({number}.cast_unsigned())"),
     };

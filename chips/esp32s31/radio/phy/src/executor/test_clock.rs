@@ -55,8 +55,7 @@ impl<const N: usize> oer_portable_settle::SettleCounter for VirtualClock<N> {
 
 /// A settle counter's sample at `now`: its microsecond, wrapping.
 pub(crate) fn sample_at(now: Instant) -> u32 {
-    let [a, b, c, d, ..] = now.as_micros().to_le_bytes();
-    u32::from_le_bytes([a, b, c, d])
+    oer_portable_bounded::bits::U32::<32>::field_u64::<0>(now.as_micros()).get()
 }
 /// A bare counter counts no wait: the tests that read a tally give their own.
 impl crate::executor::wait::WaitTally for oer_portable_time_virtual::VirtualCounter {

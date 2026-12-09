@@ -427,8 +427,11 @@ where
         wait,
         deadline,
     )?;
-    let [low, high, ..] = port.input(Access::new()).to_le_bytes();
-    Ok((low, high))
+    let input = port.input(Access::new());
+    Ok((
+        oer_portable_bounded::bits::U8::<8>::field_u32::<0>(input).get(),
+        oer_portable_bounded::bits::U8::<8>::field_u32::<8>(input).get(),
+    ))
 }
 
 /// Write the mode register pair at `address`.

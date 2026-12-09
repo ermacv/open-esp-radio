@@ -7,6 +7,9 @@ license.workspace = true
 repository.workspace = true
 description = "Typed trace events, decoding, caller-owned record buffers and the observer contract"
 
+[dependencies]
+oer-portable-bounded = { path = "../bounded" }
+
 [dev-dependencies]
 tempfile = "=3.27.0"
 
