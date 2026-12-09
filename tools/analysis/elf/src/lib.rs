@@ -39,19 +39,32 @@ pub mod dwarf;
 
 /// Why a file could not be read.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct Error(String);
+pub enum Error {
+    /// The file breaks its format, or a reader refuses it: said in its
+    /// message.
+    Refused(String),
+    /// A well-formed ELF file of another `e_type` than a relocatable object
+    /// or an executable (a shared object, a core file).
+    OtherKind(u16),
+}
 
 impl Error {
     /// A refusal of a file, said in `message`: also a reader's of one
     /// architecture, which refuses what this crate reads.
     pub fn new(message: impl Into<String>) -> Self {
-        Self(message.into())
+        Self::Refused(message.into())
     }
 }
 
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
+        match self {
+            Self::Refused(message) => f.write_str(message),
+            Self::OtherKind(e_type) => write!(
+                f,
+                "an ELF file of type {e_type}, neither a relocatable object nor an executable"
+            ),
+        }
     }
 }
 
@@ -60,7 +73,7 @@ impl std::error::Error for Error {}
 /// An `object` parse failure as this crate's error; private, so no `object`
 /// type appears in the public interface.
 fn parse_error(error: object::Error) -> Error {
-    Error(error.to_string())
+    Error::Refused(error.to_string())
 }
 
 pub type Result<T> = std::result::Result<T, Error>;
@@ -578,7 +591,7 @@ impl fmt::Display for NotObject<'_> {
 
 impl From<NotObject<'_>> for Error {
     fn from(not: NotObject<'_>) -> Self {
-        Self(not.to_string())
+        Self::Refused(not.to_string())
     }
 }
 
@@ -609,10 +622,7 @@ impl<'data> File<'data> {
                 contents: Contents::of(reading, Addressing::Offsets),
             })),
             object::ObjectKind::Executable => Executable::of(reading).map(Self::Executable),
-            _ => Err(Error::new(format!(
-                "an ELF file of type {}, neither a relocatable object nor an executable",
-                reading.e_type
-            ))),
+            _ => Err(Error::OtherKind(reading.e_type)),
         }
     }
 }

@@ -139,7 +139,15 @@ pub fn prepare_captured<'a>(
             "function payload differs from captured inventory",
         ));
     }
-    let parsed = oer_tools_analysis_elf::File::read(bytes).map_err(elf)?;
+    let parsed = match oer_tools_analysis_elf::File::read(bytes) {
+        Ok(parsed) => parsed,
+        // A well-formed file of another kind is outside the profile: its
+        // functions are blocked, the run goes on.
+        Err(oer_tools_analysis_elf::Error::OtherKind(_)) => {
+            return Ok(Err(OutsideProfile::NotRv32Object));
+        }
+        Err(error) => return Err(elf(error)),
+    };
     let contents = match &parsed {
         oer_tools_analysis_elf::File::Object(object) => object.contents(),
         oer_tools_analysis_elf::File::Executable(executable) => executable.contents(),
