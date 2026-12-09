@@ -2669,7 +2669,6 @@ dependencies = [
 name = "oer-tools-analysis-riscv-lift"
 version = "0.1.0"
 dependencies = [
- "oer-tools-analysis-elf",
  "oer-tools-analysis-riscv-decode",
  "oer-tools-analysis-riscv-model",
  "oer-tools-analysis-riscv-program",
@@ -3317,7 +3316,6 @@ version = "0.1.0"
 dependencies = [
  "hex",
  "object",
- "oer-tools-analysis-elf",
  "oer-tools-analysis-function-identity",
  "oer-tools-analysis-riscv-program",
  "serde",
@@ -3348,7 +3346,6 @@ dependencies = [
  "oer-portable-mmio",
  "oer-portable-settle",
  "oer-portable-time",
- "oer-tools-analysis-elf",
  "oer-tools-analysis-journal-run",
  "oer-tools-analysis-riscv-execute",
  "oer-tools-analysis-riscv-program",
