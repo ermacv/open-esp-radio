@@ -470,6 +470,57 @@ fn an_object_that_declares_no_architecture_is_refused_by_name_and_member() {
     );
 }
 
+/// An object as `rustc` writes an rlib's metadata member: one excluded,
+/// unallocated section, no symbol but the null one, no architecture.
+fn metadata_object() -> WriteObject<'static> {
+    let mut object = WriteObject::new(BinaryFormat::Elf, Architecture::Riscv32, Endianness::Little);
+    let section = object.add_section(Vec::new(), b".rmeta".to_vec(), SectionKind::Other);
+    object.section_mut(section).flags = object::SectionFlags::Elf {
+        sh_type: object::elf::SHT_PROGBITS,
+        sh_flags: object::elf::SHF_EXCLUDE,
+    };
+    object.append_section_data(section, b"rust", 1);
+    object
+}
+
+#[test]
+fn an_object_that_puts_nothing_into_the_image_is_noted_not_held() {
+    let empty = metadata_object().write().unwrap();
+    let inspection = inspected("libcore.rlib", &archive(&[("lib.rmeta", &empty)])).unwrap();
+    assert_eq!(inspection.notes.len(), 1, "{:?}", inspection.notes);
+    assert!(
+        inspection.notes[0].starts_with("libcore.rlib(lib.rmeta): no allocated section"),
+        "{:?}",
+        inspection.notes
+    );
+    // One allocated section: a byte in the image, so it is held.
+    let mut allocated = metadata_object();
+    let data = allocated.add_section(Vec::new(), b".rodata".to_vec(), SectionKind::ReadOnlyData);
+    allocated.append_section_data(data, &[1], 1);
+    refused(
+        inspected("x.o", &allocated.write().unwrap()),
+        "x.o",
+        "declares no architecture",
+    );
+    // One defined absolute symbol: an address in the image, so it is held.
+    let mut absolute = metadata_object();
+    absolute.add_symbol(Symbol {
+        name: b"ADDRESS".to_vec(),
+        value: 0x4000_0000,
+        size: 0,
+        kind: SymbolKind::Data,
+        scope: SymbolScope::Linkage,
+        weak: false,
+        section: SymbolSection::Absolute,
+        flags: SymbolFlags::None,
+    });
+    refused(
+        inspected("x.o", &absolute.write().unwrap()),
+        "x.o",
+        "declares no architecture",
+    );
+}
+
 #[test]
 fn an_object_that_writes_a_name_the_isa_reader_does_not_know_is_refused() {
     refused(

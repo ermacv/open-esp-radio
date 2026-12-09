@@ -128,6 +128,14 @@ impl<'a> Harts<'a> {
     }
 }
 
+/// Whether the object `file` can put nothing into the image: it has no
+/// allocated section (no byte) and no defined symbol (no address, an
+/// absolute one included).
+fn puts_nothing(file: &oer_tools_analysis_elf::Elf<'_>) -> bool {
+    !file.sections().any(|section| section.allocated)
+        && !file.symbols().any(|symbol| symbol.defined)
+}
+
 /// Refuses the ELF object `name` unless the architecture it declares is
 /// one the harts run: its width and base theirs, every name it writes
 /// known to the ISA reader, and every name it holds one they hold. An
@@ -680,7 +688,18 @@ fn check_file(
                         format!("{name}:{}", object.member),
                     )
                 };
-                check_architecture(&shown, &object.elf, harts)?;
+                // An object with no allocated section and no defined
+                // symbol puts no byte and no address into the image
+                // (`rustc`'s metadata members are such): its architecture
+                // is not held, and the notes say so.
+                if puts_nothing(&object.elf) {
+                    inspection.notes.push(format!(
+                        "{shown}: no allocated section and no defined symbol, it puts nothing \
+                         into the image; its architecture is not held against the harts'"
+                    ));
+                } else {
+                    check_architecture(&shown, &object.elf, harts)?;
+                }
                 check_object(&shown, &selector, &object.elf, zeroed, inspection)?;
             }
             Err(not) => {
