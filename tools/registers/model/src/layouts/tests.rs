@@ -524,8 +524,8 @@ fn a_byte_layout_renders_a_fixed_size_decoder() {
         "pub const fn new(bytes: &'a [u8; 8]) -> Self",
         "pub const fn rssi(self) -> PrefixRssi { PrefixRssi(u8::from_le_bytes([self.bytes[0]])) }",
         "pub const fn rate(self) -> PrefixRate { PrefixRate(u16::from_le_bytes([self.bytes[1], self.bytes[2]])) }",
-        "pub const fn index(self) -> u8 { (self.0 & 0x1f) as u8 }",
-        "pub const fn format(self) -> u8 { (self.0 >> 12) as u8 }",
+        "pub const fn index(self) -> u8 { oer_portable_bounded::bits::U8::<5>::field_u16::<0>(self.0).get() }",
+        "pub const fn format(self) -> u8 { oer_portable_bounded::bits::U8::<4>::field_u16::<12>(self.0).get() }",
         "pub const fn value(self) -> u32 { self.0 }",
     ] {
         assert!(rust.contains(item), "{item}\n{rust}");
@@ -610,8 +610,8 @@ fn a_cpu_number_renders_its_split_alone() {
         "pub low: oer_portable_bounded::bits::U8<3>,",
         "pub middle: oer_portable_bounded::bits::U8<8>,",
         "pub const fn split(number: u32) -> Self {",
-        "low: oer_portable_bounded::bits::U8::<3>::field::<0>((number & 0x7) as u8),",
-        "middle: oer_portable_bounded::bits::U8::<8>::field::<0>(((number >> 3) & 0xff) as u8),",
+        "low: oer_portable_bounded::bits::U8::<3>::field_u32::<0>(number),",
+        "middle: oer_portable_bounded::bits::U8::<8>::field_u32::<3>(number),",
     ] {
         assert!(rust.contains(item), "{item}\n{rust}");
     }
@@ -978,5 +978,48 @@ fn layout_field_values_and_geometry_follow_the_field() {
             &format!("name = \"LENGTH\"\nvalues = {values}"),
         );
         assert!(load(&[("node.toml", &text)]).is_err());
+    }
+}
+
+#[test]
+fn a_layout_field_is_read_from_its_own_start() {
+    // A 14-bit length at bit 14 of a 32-bit unit: cut there into its u16.
+    let model = load(&[("node.toml", NODE)]).unwrap();
+    let rust = super::render(model.layouts(), &regions()).unwrap();
+    assert!(
+        rust.contains(
+            "pub const fn length(self) -> u16 { oer_portable_bounded::bits::U16::<14>::field_u32::<14>(self.0).get() }"
+        ),
+        "{rust}"
+    );
+    // A 20-bit length at bit 8: its raw type is the unit's, cut there.
+    let wide = node_with("bits = \"27:14\"", "bits = \"27:8\"");
+    let model = load(&[("node.toml", &wide)]).unwrap();
+    let rust = super::render(model.layouts(), &regions()).unwrap();
+    assert!(
+        rust.contains(
+            "pub const fn length(self) -> u32 { oer_portable_bounded::bits::U32::<20>::field::<8>(self.0).get() }"
+        ),
+        "{rust}"
+    );
+}
+
+#[test]
+fn a_ble_pointer_at_bit_12_is_read_set_and_copied_there() {
+    let node = node_with(
+        "fields = [{ name = \"ADDRESS\", bits = \"31:0\", writer = \"cpu\", points-to = \"NODE\" }]",
+        "fields = [{ name = \"ADDRESS\", bits = \"31:12\", writer = \"cpu\", points-to = \"NODE\", encoding = \"ble-compressed\" }]",
+    );
+    let model = load(&[("node.toml", &node)]).unwrap();
+    let rust = super::render(model.layouts(), &regions()).unwrap();
+    for item in [
+        // The word index is the field's twenty bits from bit 12.
+        "pub const fn address(self) -> u32 { oer_portable_bounded::bits::U32::<20>::field::<12>(self.0).get() }",
+        // A new index is placed at bit 12, every other bit kept.
+        "Some(Self(oer_portable_bounded::bits::U32::<20>::field::<0>(index).place::<12>(self.0)))",
+        // A copy takes the other image's bits 31:12 into the same bits.
+        "Self(oer_portable_bounded::bits::U32::<20>::field::<12>(image.0).place::<12>(self.0))",
+    ] {
+        assert!(rust.contains(item), "{item}\n{rust}");
     }
 }

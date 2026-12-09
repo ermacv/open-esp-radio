@@ -316,6 +316,15 @@ fn a_cut_into_a_narrower_number_equals_the_literal_getter() {
 }
 
 #[test]
+fn ones_is_every_bit_of_the_width() {
+    assert_eq!(U32::<1>::ONES.get(), 1);
+    assert_eq!(U32::<5>::ONES.get(), 0x1f);
+    assert_eq!(U32::<32>::ONES.get(), u32::MAX);
+    assert_eq!(U8::<8>::ONES.get(), 0xff);
+    assert_eq!(U32::<3>::ONES.place::<4>(0), 0x70);
+}
+
+#[test]
 fn a_narrowing_of_a_word_number_keeps_its_value() {
     for value in [0, 1, 0x7f, 0xff] {
         assert_eq!(u32::from(U32::<8>::new(value).unwrap().to_u8()), value);

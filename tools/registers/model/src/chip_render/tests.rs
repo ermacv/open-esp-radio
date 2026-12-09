@@ -594,19 +594,30 @@ fn a_named_value_outside_the_write_range_has_no_conversion() {
 }
 
 #[test]
-fn an_eight_or_sixteen_bit_field_is_masked_to_its_width_before_its_cast() {
+fn an_eight_or_sixteen_bit_field_is_cut_from_its_own_start_into_its_width() {
     let rust = rendered_with(&[(
         "types/counter.toml",
         "name = \"STEP\"\nbits = \"3:0\"\nclass = \"plain\"",
-        "name = \"STEP\"\nbits = \"23:16\"\nclass = \"plain\"\n\n\
-         [[registers.fields]]\nname = \"SPAN\"\nbits = \"15:0\"\nclass = \"plain\"",
+        "name = \"STEP\"\nbits = \"15:8\"\nclass = \"plain\"\n\n\
+         [[registers.fields]]\nname = \"SPAN\"\nbits = \"31:16\"\nclass = \"plain\"",
     )]);
-    // The cast keeps the field's bits only: the mask proves its range, to
-    // the cast lints as to a reader, and no unmasked cast is left.
-    assert!(rust.contains("((self.0 >> 16) & 0xff) as u8"), "{rust}");
-    assert!(rust.contains("(self.0 & 0xffff) as u16"), "{rust}");
-    assert!(!rust.contains("(self.0 >> 16) as u8"), "{rust}");
-    assert!(!rust.contains("self.0 as u16"), "{rust}");
+    // Each field is cut at its own start, by its width, into the number of
+    // its width: no mask, shift or cast is written.
+    assert!(
+        rust.contains(
+            "pub const fn step(self) -> u8 {\noer_portable_bounded::bits::U8::<8>::field_u32::<8>(self.0).get()"
+        ),
+        "{rust}"
+    );
+    assert!(
+        rust.contains(
+            "pub const fn span(self) -> u16 {\noer_portable_bounded::bits::U16::<16>::field_u32::<16>(self.0).get()"
+        ),
+        "{rust}"
+    );
+    for written in ["self.0 >>", ") as u8", ") as u16", "self.0 as u"] {
+        assert!(!rust.contains(written), "{written}\n{rust}");
+    }
 }
 
 #[test]
@@ -720,9 +731,33 @@ fn a_carried_word_is_cut_to_its_field_and_read_back_to_its_range_s_bits() {
     // The setter writes the word's four low bits alone into bits 7:4; the
     // range's word is the register's width, so it is not widened.
     assert!(
-        rendered.contains("self.0 = (self.0 & 0xffffff0f) | ((value.0 & 0xf) << 4);"),
+        rendered.contains(
+            "self.0 = oer_portable_bounded::bits::U32::<4>::field::<0>(value.0).place::<4>(self.0);"
+        ),
         "{rendered}"
     );
-    // The getter hands the range only the bit its field reaches.
-    assert!(rendered.contains("super::super::layouts::RxDescriptorControl((self.0 >> 4) & 0x8)"));
+    // The getter hands the range only the bit its field reaches: the field
+    // cut up to that bit, the three bits below it cleared.
+    assert!(rendered.contains(
+        "super::super::layouts::RxDescriptorControl(oer_portable_bounded::bits::U32::<3>::ZERO.place::<0>(oer_portable_bounded::bits::U32::<4>::field::<4>(self.0).get()))"
+    ));
+}
+
+#[test]
+fn a_pointer_to_a_member_writes_the_member_s_address() {
+    let rust = rendered_with(&[(
+        "types/radio.toml",
+        "encoding = { width = 32, shift = 0 }, sources = [\"SRC_DRIVER\"] }",
+        "encoding = { width = 32, shift = 0 }, sources = [\"SRC_DRIVER\"], member-offset = 4 }",
+    )]);
+    // The layout's address with the member's offset added is the whole
+    // word the field holds; the bare layout address is never written.
+    assert!(
+        rust.contains("value.address().get().wrapping_add(0x4)"),
+        "{rust}"
+    );
+    assert!(
+        !rust.contains("self.0.read::<0x5c>() | value.address().get());"),
+        "{rust}"
+    );
 }

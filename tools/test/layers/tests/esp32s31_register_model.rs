@@ -661,7 +661,7 @@ fn the_thin_renderer_renders_the_esp32s31_root_and_policy() {
     for item in [
         "pub fn set_address(&mut self, value: oer_portable_memory::DmaRef<super::super::layouts::WifiRxDmaDescriptor>) -> &mut Self",
         "pub fn set_address_high_prefix(&mut self) -> &mut Self",
-        "self.0 = (self.0 & 0x000fffff) | 0x2f000000;",
+        "self.0 = oer_portable_bounded::bits::U32::<12>::constant::<0x2f0>().place::<20>(self.0);",
         "pub fn rx_control_append_descriptor_reload_pending(&self) -> bool",
         "pub fn trigger_rx_control_append_descriptor_reload(&mut self)",
         "pub fn modify_rx_control(&mut self, change: impl FnOnce(&mut rx_control::W))",

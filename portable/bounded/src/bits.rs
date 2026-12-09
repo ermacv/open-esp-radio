@@ -44,6 +44,9 @@ macro_rules! number {
             /// Zero.
             pub const ZERO: Self = Self::constant::<0>();
 
+            /// Every bit of the width one: the largest value.
+            pub const ONES: Self = Self(Self::MAX);
+
             /// The value `value`, if it fits `WIDTH` bits.
             pub const fn new(value: $raw) -> Result<Self, ValueError<$raw>> {
                 if value <= Self::MAX {
