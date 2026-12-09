@@ -124,8 +124,14 @@ fn malformed_symbol_name_keeps_raw_entry_and_following_symbols() {
 fn refused(bytes: &[u8]) {
     let result = inventory(bytes);
     assert!(result.elf.is_none());
-    assert_eq!(result.diagnostics.len(), 1, "{:?}", result.diagnostics);
-    assert_eq!(result.diagnostics[0].code, DiagnosticCode::MalformedObject);
+    assert_eq!(
+        result
+            .diagnostics
+            .iter()
+            .map(|d| d.code)
+            .collect::<Vec<_>>(),
+        [DiagnosticCode::MalformedObject]
+    );
 }
 
 #[test]
