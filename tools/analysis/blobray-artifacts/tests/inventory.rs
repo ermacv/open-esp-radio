@@ -509,3 +509,61 @@ fn a_shared_object_is_one_unsupported_format_diagnostic_and_no_records() {
     );
     assert!(result.diagnostics[0].message.contains("type 3"));
 }
+
+#[test]
+fn an_executables_thread_local_and_outside_symbols_keep_their_places() {
+    use oer_tools_analysis_blobray_domain::SymbolPlace;
+    let mut object = Object::new(BinaryFormat::Elf, Architecture::Riscv32, Endianness::Little);
+    let text = object.add_section(Vec::new(), b".text".to_vec(), SectionKind::Text);
+    object.append_section_data(text, &0x0000_8067_u32.to_le_bytes(), 4);
+    let tbss = object.add_section(Vec::new(), b".tbss".to_vec(), SectionKind::UninitializedTls);
+    object.append_section_bss(tbss, 0x20, 4);
+    for (name, value, kind, section) in [
+        (b"f".as_slice(), 0, SymbolKind::Text, text),
+        (b"t".as_slice(), 0x10, SymbolKind::Tls, tbss),
+    ] {
+        object.add_symbol(Symbol {
+            name: name.to_vec(),
+            value,
+            size: 4,
+            kind,
+            scope: SymbolScope::Linkage,
+            weak: false,
+            section: SymbolSection::Section(section),
+            flags: SymbolFlags::None,
+        });
+    }
+    let mut bytes = object.write().unwrap();
+    let sections = inventory(&bytes).elf.unwrap().sections;
+    let index = |name: &[u8]| {
+        sections
+            .iter()
+            .find(|s| s.name.as_deref() == Some(name))
+            .unwrap()
+            .index
+    };
+    let (text, tbss) = (index(b".text"), index(b".tbss"));
+    // An executable whose two sections lie at 0x1000, the values kept: `f`
+    // at 0 lies below `.text`, and `t` is a thread-local offset.
+    let header = elf::FileHeader32::<LittleEndian>::parse(bytes.as_slice()).unwrap();
+    let (table, entry) = (
+        header.e_shoff(LittleEndian) as usize,
+        usize::from(header.e_shentsize(LittleEndian)),
+    );
+    for section in [text, tbss] {
+        // sh_addr at 0x0c.
+        let at = table + section as usize * entry + 0x0c;
+        bytes[at..at + 4].copy_from_slice(&0x1000_u32.to_le_bytes());
+    }
+    bytes[16..18].copy_from_slice(&2u16.to_le_bytes());
+    let elf = inventory(&bytes).elf.unwrap();
+    let place = |name: &[u8]| {
+        elf.symbols
+            .iter()
+            .find(|s| s.name.as_deref() == Some(name))
+            .unwrap()
+            .place
+    };
+    assert_eq!(place(b"f"), SymbolPlace::Outside { section: text });
+    assert_eq!(place(b"t"), SymbolPlace::ThreadLocal { section: tbss });
+}

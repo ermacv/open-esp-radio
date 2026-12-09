@@ -89,3 +89,54 @@ fn read(
     // An object outside the profile refuses the request for its data.
     .map_err(|outside| Error::new(ErrorCode::Incompatible, outside.to_string()))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use object::write::Object;
+    use object::{Architecture, BinaryFormat, Endianness, SectionKind};
+
+    /// An RV32 object of `e_type` whose `.data` holds four bytes, and that
+    /// section's index.
+    fn object(e_type: u16) -> (Vec<u8>, u32) {
+        let mut object = Object::new(BinaryFormat::Elf, Architecture::Riscv32, Endianness::Little);
+        let data = object.add_section(Vec::new(), b".data".to_vec(), SectionKind::Data);
+        object.append_section_data(data, &[1, 2, 3, 4], 4);
+        let mut bytes = object.write().unwrap();
+        let index = oer_tools_analysis_elf::Object::read(&bytes)
+            .unwrap()
+            .contents()
+            .section_by_name(".data")
+            .unwrap()
+            .index;
+        bytes[16..18].copy_from_slice(&e_type.to_le_bytes());
+        (bytes, u32::try_from(index).unwrap())
+    }
+
+    fn exported(e_type: u16) -> Result<DataExport> {
+        let (bytes, section) = object(e_type);
+        let executable = Executable::new(bytes);
+        let request = DataRequest {
+            object: ObjectId {
+                artifact: executable.id().clone(),
+                location: ObjectLocation::Standalone,
+            },
+            symbol: None,
+            ranges: vec![DataSelector::Section {
+                section,
+                offset: 0,
+                length: 4,
+            }],
+        };
+        export(&request, &[executable], &mut Work::new(u64::MAX))
+    }
+
+    #[test]
+    fn a_shared_objects_data_is_refused_as_outside_the_profile() {
+        assert_eq!(exported(1).expect("an object's data").bytes, [1, 2, 3, 4]);
+        // `e_type` 3: the reading's `OtherKind`, outside the profile.
+        let error = exported(3).expect_err("refused");
+        assert_eq!(error.code, ErrorCode::Incompatible);
+        assert_eq!(error.message, OutsideProfile::NotRv32Object.to_string());
+    }
+}
