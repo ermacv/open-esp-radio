@@ -226,10 +226,7 @@ fn layout_constant_values_are_checked_even_in_runtime_builders(libraries: &Libra
         }"#,
     );
     assert!(errors.contains("E0080"), "{errors}");
-    assert!(
-        errors.contains("the constant fits the layout field"),
-        "{errors}"
-    );
+    assert!(errors.contains("the value fits the width"), "{errors}");
 }
 
 fn hart_geometry_accepts_one_and_three_and_rejects_runtime_constant_misuse(libraries: &Libraries) {

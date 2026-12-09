@@ -393,7 +393,7 @@ pub(super) fn render(
             // The fixed W1C set does not come from a status sample. Read
             // only to preserve undeclared bits, as affine ack does.
             let read = target.read(entity, owner)?;
-            format!("({read} & 0x{:08x}) | {constant}", !declared)
+            format!("{} | {constant}", super::block::without(&read, declared))
         } else if configuration {
             let mask = target
                 .template
@@ -407,7 +407,7 @@ pub(super) fn render(
                 })
                 .fold(0, |mask, field| mask | field.mask());
             let read = target.read(entity, owner)?;
-            format!("({read} & 0x{:08x}) | {constant}", !mask)
+            format!("{} | {constant}", super::block::without(&read, mask))
         } else {
             constant
         };
@@ -680,7 +680,7 @@ fn render_pointer_or(
     let kept = if zero == 0 {
         read
     } else {
-        format!("{read} & 0x{:08x}", !zero)
+        super::block::without(&read, zero)
     };
     let write = target.write(
         entity,
@@ -873,9 +873,8 @@ fn render_snapshot(
     let (kept, keep) = if replayable {
         (
             format!(
-                "let kept = {} & 0x{:08x};\n",
-                clear.read(entity, owner)?,
-                !clear.template.declared()
+                "let kept = {};\n",
+                super::block::without(&clear.read(entity, owner)?, clear.template.declared())
             ),
             "kept | ".to_owned(),
         )

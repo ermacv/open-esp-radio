@@ -524,8 +524,8 @@ fn a_byte_layout_renders_a_fixed_size_decoder() {
         "pub const fn new(bytes: &'a [u8; 8]) -> Self",
         "pub const fn rssi(self) -> PrefixRssi { PrefixRssi(u8::from_le_bytes([self.bytes[0]])) }",
         "pub const fn rate(self) -> PrefixRate { PrefixRate(u16::from_le_bytes([self.bytes[1], self.bytes[2]])) }",
-        "pub const fn index(self) -> u8 { (self.0 & 0x1f) as u8 }",
-        "pub const fn format(self) -> u8 { (self.0 >> 12) as u8 }",
+        "pub const fn index(self) -> u8 { oer_portable_bounded::bits::U8::<5>::field_u16::<0>(self.0).get() }",
+        "pub const fn format(self) -> u8 { oer_portable_bounded::bits::U8::<4>::field_u16::<12>(self.0).get() }",
         "pub const fn value(self) -> u32 { self.0 }",
     ] {
         assert!(rust.contains(item), "{item}\n{rust}");
@@ -610,8 +610,8 @@ fn a_cpu_number_renders_its_split_alone() {
         "pub low: oer_portable_bounded::bits::U8<3>,",
         "pub middle: oer_portable_bounded::bits::U8<8>,",
         "pub const fn split(number: u32) -> Self {",
-        "low: oer_portable_bounded::bits::U8::<3>::field::<0>((number & 0x7) as u8),",
-        "middle: oer_portable_bounded::bits::U8::<8>::field::<0>(((number >> 3) & 0xff) as u8),",
+        "low: oer_portable_bounded::bits::U8::<3>::field_u32::<0>(number),",
+        "middle: oer_portable_bounded::bits::U8::<8>::field_u32::<3>(number),",
     ] {
         assert!(rust.contains(item), "{item}\n{rust}");
     }

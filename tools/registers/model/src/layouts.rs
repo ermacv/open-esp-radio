@@ -268,11 +268,6 @@ impl LayoutUnit {
 }
 
 impl LayoutField {
-    /// The field's ones, at bit 0.
-    fn mask_ones(&self) -> u32 {
-        u32::MAX >> (32 - self.width)
-    }
-
     fn is_cpu_written(&self) -> bool {
         self.writer == LayoutWriter::Cpu
             || self
@@ -1140,8 +1135,10 @@ fn render_addresses(output: &mut String, layouts: &[MemoryLayout]) {
         output.push_str(
             "/// The nonzero BLE word index of `address`, if it is encodable.\n\
             pub const fn ble_word_index(address: u32) -> Option<u32> {\n\
-            let index = (address >> 2) & 0x000f_ffff;\n\
-            if address & 0xffc0_0003 != 0x2f00_0000 || index == 0 { None } else { Some(index) }\n\
+            let index = oer_portable_bounded::bits::U32::<20>::field::<2>(address).get();\n\
+            let window = oer_portable_bounded::bits::U32::<20>::ZERO.place::<2>(address);\n\
+            let lanes = oer_portable_bounded::bits::U32::<2>::ZERO.place::<0>(window);\n\
+            if lanes != 0x2f00_0000 || oer_portable_bounded::bits::U32::<2>::field::<0>(address).get() != 0 || index == 0 { None } else { Some(index) }\n\
             }\n",
         );
     }
@@ -1388,9 +1385,6 @@ fn render_field(
     if let Some(line) = sources_line(&layout.review, &entity) {
         let _ = write!(doc, "\n{line}");
     }
-    let mask = (1u64 << field.width) - 1;
-    let shifted = mask << field.low;
-    let keep = (!shifted) & ((1u64 << unit_bits) - 1);
     push_doc(output, &doc, "    ");
     if field.width == 1 {
         // The bit is cut and placed by its geometry, in the number of the
@@ -1423,21 +1417,17 @@ fn render_field(
     if field.is_address() {
         if field.encoding == Some(PointerEncoding::BleCompressed) {
             let low = field.low;
-            let (read, placed) = if low == 0 {
-                (format!("self.0 & 0x{mask:x}"), "index".to_owned())
-            } else {
-                (
-                    format!("(self.0 >> {low}) & 0x{mask:x}"),
-                    format!("(index << {low})"),
-                )
-            };
+            let width = field.width;
+            let number = format!("oer_portable_bounded::bits::U32::<{width}>");
+            let read = format!("{number}::field::<{low}>(self.0).get()");
+            let placed = format!("{number}::field::<0>(index).place::<{low}>(self.0)");
             let _ = writeln!(
                 output,
                 "    pub const fn {name}(self) -> u32 {{ {read} }}\n\
                 /// The decoded address, without granting a reference to the memory.\n\
                 pub const fn {name}_address(self) -> Option<u32> {{\n\
                 let index = self.{name}();\n\
-                if index == 0 {{ None }} else {{ Some(0x2f00_0000 | (index << 2)) }}\n\
+                if index == 0 {{ None }} else {{ Some(oer_portable_bounded::bits::U32::<20>::field::<0>(index).place::<2>(0x2f00_0000)) }}\n\
                 }}\n"
             );
             if builders {
@@ -1456,18 +1446,18 @@ fn render_field(
                     "    /// Set a BLE pointer, preserving the other fields; reject an unencodable address.\n\
                     pub const fn with_{name}(self, value: {parameter}) -> Option<Self> {{\n\
                     let index = {index};\n\
-                    Some(Self((self.0 & 0x{keep:x}) | {placed}))\n\
+                    Some(Self({placed}))\n\
                     }}\n\
                     /// Copy the encoded pointer from another word image, preserving every other bit.\n\
                     pub const fn with_{name}_from(self, image: Self) -> Self {{\n\
-                    Self((self.0 & 0x{keep:x}) | (image.0 & 0x{shifted:x}))\n\
+                    Self({number}::field::<{low}>(image.0).place::<{low}>(self.0))\n\
                     }}\n"
                 );
                 if field.points_to.is_none() {
                     let _ = writeln!(
                         output,
                         "    /// Clear the buffer pointer, preserving the other fields.\n\
-                        pub const fn without_{name}(self) -> Self {{ Self(self.0 & 0x{keep:x}) }}\n"
+                        pub const fn without_{name}(self) -> Self {{ Self({number}::ZERO.place::<{low}>(self.0)) }}\n"
                     );
                 }
             }
@@ -1501,19 +1491,24 @@ fn render_field(
         "u16" => 16,
         _ => 32,
     };
+    // The field cut by its geometry, into its own raw type.
+    let field_number = format!(
+        "oer_portable_bounded::bits::U{field_type_bits}::<{}>",
+        field.width
+    );
+    let unit_number = format!(
+        "oer_portable_bounded::bits::U{unit_bits}::<{}>",
+        field.width
+    );
     let read = if field.low == 0 && field.width == unit_bits {
         "self.0".to_owned()
-    } else if field.low == 0 {
-        format!("self.0 & 0x{mask:x}")
-    } else if field.low + field.width == unit_bits {
-        format!("self.0 >> {}", field.low)
+    } else if field_type == unit_type {
+        format!("{field_number}::field::<{}>(self.0).get()", field.low)
     } else {
-        format!("(self.0 >> {}) & 0x{mask:x}", field.low)
-    };
-    let read = if field_type == unit_type {
-        read
-    } else {
-        format!("({read}) as {field_type}")
+        format!(
+            "{field_number}::field_{unit_type}::<{}>(self.0).get()",
+            field.low
+        )
     };
     let _ = writeln!(
         output,
@@ -1527,16 +1522,17 @@ fn render_field(
     } else {
         format!("value as {unit_type}")
     };
-    let placed = if field.low == 0 {
-        widened
-    } else {
-        format!("({widened}) << {}", field.low)
-    };
+    // The value, which fits the field, placed by the field's geometry in the
+    // unit, every other bit kept.
+    let placed = format!(
+        "{unit_number}::field::<0>({widened}).place::<{}>(self.0)",
+        field.low
+    );
     if field.width == field_type_bits {
         let combined = if field.width == unit_bits {
             "Self(value)".to_owned()
         } else {
-            format!("Self((self.0 & 0x{keep:x}) | {placed})")
+            format!("Self({placed})")
         };
         let _ = writeln!(
             output,
@@ -1550,7 +1546,7 @@ fn render_field(
             "    /// This value with `{}` set to `value`, or `None` when `value` does not\n\
              /// fit its {} bits.\n\
              pub const fn with_{name}(self, value: {field_type}) -> Option<Self> {{\n\
-             if value > 0x{mask:x} {{ None }} else {{ Some(Self((self.0 & 0x{keep:x}) | {placed})) }}\n\
+             match {field_number}::new(value) {{ Ok(_) => Some(Self({placed})), Err(_) => None }}\n\
              }}\n",
             field.name, field.width
         );
@@ -1558,9 +1554,8 @@ fn render_field(
             output,
             "    /// This value with `{}` set to `VALUE`, checked at compile time.\n\
              pub const fn with_{name}_constant<const VALUE: {field_type}>(self) -> Self {{\n\
-             const {{ if VALUE > 0x{mask:x} {{ panic!(\"the constant fits the layout field\") }} }};\n\
-             let value = VALUE;\n\
-             Self((self.0 & 0x{keep:x}) | {placed})\n\
+             let value = {field_number}::constant::<VALUE>().get();\n\
+             Self({placed})\n\
              }}\n",
             field.name
         );
@@ -1710,27 +1705,19 @@ fn render_number(output: &mut String, layout: &MemoryLayout) {
         }
         let ((part_bits, part_name), part_type) = part(field);
         let _ = writeln!(output, "pub {}: {part_type},", snake(&field.name));
-        let shifted = if field.low == 0 {
-            "number".to_owned()
+        // The part cut out of the number by its geometry, into its own raw
+        // type.
+        let cut = if 8 * unit.size == part_bits {
+            "field".to_owned()
         } else {
-            format!("(number >> {})", field.low)
-        };
-        // The part's own width masked before the cast: the cast keeps every
-        // bit the mask leaves.
-        let carried = if 8 * unit.size == part_bits {
-            shifted
-        } else {
-            format!(
-                "({shifted} & 0x{:x}) as {}",
-                field.mask_ones(),
-                storage(part_bits)
-            )
+            format!("field_{}", storage(8 * unit.size))
         };
         let _ = writeln!(
             cuts,
-            "{}: oer_portable_bounded::bits::{part_name}::<{}>::field::<0>({carried}),",
+            "{}: oer_portable_bounded::bits::{part_name}::<{}>::{cut}::<{}>(number),",
             snake(&field.name),
-            field.width
+            field.width,
+            field.low
         );
         let _ = writeln!(
             widths,
