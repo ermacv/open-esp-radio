@@ -779,6 +779,28 @@ impl<'data> Reading<'data> {
             object::File::Elf64(elf) => symbol_table(elf)?,
             _ => return Err(Error::new("not an ELF file")),
         };
+        // Every section's name and bytes, and every loadable segment's
+        // bytes, lie in the file: a header that places them past its end
+        // breaks the file.
+        for section in file.sections() {
+            let index = section.index().0;
+            section
+                .name()
+                .map_err(|_| Error::new(format!("section {index} has no readable name")))?;
+            section.data().map_err(|_| {
+                Error::new(format!(
+                    "the bytes of section {index} lie past the end of the file"
+                ))
+            })?;
+        }
+        for segment in file.segments() {
+            segment.data().map_err(|_| {
+                Error::new(format!(
+                    "the bytes of the segment at {:#x} lie past the end of the file",
+                    segment.address()
+                ))
+            })?;
+        }
         Ok(Self {
             file,
             capture_id,
@@ -1275,6 +1297,8 @@ impl<'data> Executable<'data> {
                     segment.flags(),
                     object::SegmentFlags::Elf { p_flags, .. } if p_flags.contains(object::elf::PF_X)
                 ),
+                // The reading refused a segment whose bytes lie past the
+                // end of the file.
                 data: segment.data().unwrap_or_default(),
             })
     }
@@ -1388,6 +1412,7 @@ fn section<'data>(
     let kind = SectionKind::of(sh_type);
     LinkedSection {
         index: header.index().0,
+        // The reading refused a section without a readable name.
         name: header.name().unwrap_or_default(),
         address: header.address(),
         size: header.size(),
@@ -1404,6 +1429,8 @@ fn section<'data>(
         data: if nobits {
             &[]
         } else {
+            // The reading refused a section whose bytes lie past the end
+            // of the file.
             header.data().unwrap_or_default()
         },
     }

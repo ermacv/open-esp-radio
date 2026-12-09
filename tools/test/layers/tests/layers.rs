@@ -10889,12 +10889,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     ),
     (
         "tools/analysis/blobray-artifacts/src/lib.rs",
-        "clippy::unwrap_used",
-        1,
-        "host tool: the ban covers the code an image reaches",
-    ),
-    (
-        "tools/analysis/blobray-artifacts/src/lib.rs",
         "clippy::wildcard_imports",
         1,
         "host tool: the rule covers the code an image reaches",
