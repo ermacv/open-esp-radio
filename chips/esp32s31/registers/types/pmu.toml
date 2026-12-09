@@ -319,12 +319,14 @@ description = "need_des"
 
 [[registers.fields]]
 name = "HP_ACTIVE_LP_PAD_HOLD_ALL"
+values = { dictionary = "PAD_HOLD" }
 bits = "25"
 class = "plain"
 description = "need_des"
 
 [[registers.fields]]
 name = "HP_ACTIVE_HP_PAD_HOLD_ALL"
+values = { dictionary = "PAD_HOLD" }
 bits = "26"
 class = "plain"
 description = "need_des"
@@ -337,12 +339,14 @@ description = "need_des"
 
 [[registers.fields]]
 name = "HP_ACTIVE_DIG_PAUSE_WDT"
+values = { dictionary = "WATCHDOG_PAUSE" }
 bits = "28"
 class = "plain"
 description = "need_des"
 
 [[registers.fields]]
 name = "HP_ACTIVE_DIG_CPU_STALL"
+values = { dictionary = "CPU_STALL" }
 bits = "29"
 class = "plain"
 description = "need_des"
@@ -453,6 +457,7 @@ description = "need_des"
 
 [[registers.fields]]
 name = "HP_ACTIVE_PD_CUR"
+values = { dictionary = "POWER_DOWN" }
 bits = "30"
 class = "plain"
 description = "need_des"
@@ -1165,12 +1170,14 @@ reserved = { mask = 0xfffff, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_
 
 [[registers.fields]]
 name = "HP_SLEEP_VDD_SPI_PD_EN"
+values = { dictionary = "POWER_DOWN" }
 bits = "20"
 class = "plain"
 description = "need_des"
 
 [[registers.fields]]
 name = "HP_SLEEP_PD_HP_ALIVE_PD_EN"
+values = { dictionary = "POWER_DOWN" }
 bits = "21"
 class = "plain"
 description = "need_des"
@@ -1189,30 +1196,35 @@ description = "need_des"
 
 [[registers.fields]]
 name = "HP_SLEEP_PD_MODEM_TOP_PD_EN"
+values = { dictionary = "POWER_DOWN" }
 bits = "27"
 class = "plain"
 description = "need_des"
 
 [[registers.fields]]
 name = "HP_SLEEP_PD_HP_CNNT_PD_EN"
+values = { dictionary = "POWER_DOWN" }
 bits = "28"
 class = "plain"
 description = "need_des"
 
 [[registers.fields]]
 name = "HP_SLEEP_PD_HP_CPU_PD_EN"
+values = { dictionary = "POWER_DOWN" }
 bits = "29"
 class = "plain"
 description = "need_des"
 
 [[registers.fields]]
 name = "HP_SLEEP_PD_MODEM_PWR_PD_EN"
+values = { dictionary = "POWER_DOWN" }
 bits = "30"
 class = "plain"
 description = "need_des"
 
 [[registers.fields]]
 name = "HP_SLEEP_PD_TOP_PD_EN"
+values = { dictionary = "POWER_DOWN" }
 bits = "31"
 class = "plain"
 description = "need_des"
@@ -1301,12 +1313,14 @@ description = "need_des"
 
 [[registers.fields]]
 name = "HP_SLEEP_LP_PAD_HOLD_ALL"
+values = { dictionary = "PAD_HOLD" }
 bits = "25"
 class = "plain"
 description = "need_des"
 
 [[registers.fields]]
 name = "HP_SLEEP_HP_PAD_HOLD_ALL"
+values = { dictionary = "PAD_HOLD" }
 bits = "26"
 class = "plain"
 description = "need_des"
@@ -1319,12 +1333,14 @@ description = "need_des"
 
 [[registers.fields]]
 name = "HP_SLEEP_DIG_PAUSE_WDT"
+values = { dictionary = "WATCHDOG_PAUSE" }
 bits = "28"
 class = "plain"
 description = "need_des"
 
 [[registers.fields]]
 name = "HP_SLEEP_DIG_CPU_STALL"
+values = { dictionary = "CPU_STALL" }
 bits = "29"
 class = "plain"
 description = "need_des"
@@ -1344,6 +1360,7 @@ description = "need_des"
 
 [[registers.fields]]
 name = "HP_SLEEP_I2C_ISO_EN"
+values = [{ name = "NOT_ISOLATED", value = 0x0, description = "The analog I2C is not isolated.", sources = ["ESP_IDF_4D80C1B2_S31_PMU_LL_I2C_ISO"] }, { name = "ISOLATED", value = 0x1, description = "The analog I2C is isolated.", sources = ["ESP_IDF_4D80C1B2_S31_PMU_LL_I2C_ISO"] }]
 bits = "20"
 class = "plain"
 description = "need_des"
@@ -1429,6 +1446,7 @@ description = "need_des"
 
 [[registers.fields]]
 name = "HP_SLEEP_PD_CUR"
+values = { dictionary = "POWER_DOWN" }
 bits = "30"
 class = "plain"
 description = "need_des"
@@ -1896,6 +1914,7 @@ description = "need_des"
 
 [[registers.fields]]
 name = "LP_SLEEP_PD_CUR"
+values = { dictionary = "POWER_DOWN" }
 bits = "30"
 class = "plain"
 description = "need_des"
@@ -4193,3 +4212,24 @@ description = "need_des"
 
 [review.entity."SLP_WAKEUP_STATUS0.WAKEUP_CAUSE"]
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_PMU_REG_H", "HW21_S31_LP_AWAKE_ROUTE_20261027"]
+
+[[dictionaries]]
+name = "POWER_DOWN"
+description = "A domain or current of the PMU in one power mode: powered, or powered down."
+width = 1
+values = [{ name = "POWERED", value = 0x0, description = "Powered.", sources = ["ESP_IDF_4D80C1B2_S31_PMU_LL_POWER_OFF", "ESP_IDF_4D80C1B2_S31_PMU_SLEEP_PD_FLAGS"] }, { name = "POWERED_DOWN", value = 0x1, description = "Powered down.", sources = ["ESP_IDF_4D80C1B2_S31_PMU_LL_POWER_OFF", "ESP_IDF_4D80C1B2_S31_PMU_SLEEP_PD_FLAGS"] }]
+sources = ["ESP_IDF_4D80C1B2_S31_PMU_LL_POWER_OFF", "ESP_IDF_4D80C1B2_S31_PMU_SLEEP_PD_FLAGS"]
+
+[[dictionaries]]
+name = "PAD_HOLD"
+description = "Every pad of a domain in one HP power mode: released, or held."
+width = 1
+values = [{ name = "RELEASED", value = 0x0, description = "The pads are released.", sources = ["ESP_IDF_4D80C1B2_S31_PMU_LL_PAD_HOLD"] }, { name = "HELD", value = 0x1, description = "Every pad of the domain is held.", sources = ["ESP_IDF_4D80C1B2_S31_PMU_LL_PAD_HOLD"] }]
+sources = ["ESP_IDF_4D80C1B2_S31_PMU_LL_PAD_HOLD"]
+
+[[dictionaries]]
+name = "CPU_STALL"
+description = "The CPU in one HP power mode: running, or stalled."
+width = 1
+values = [{ name = "RUNNING", value = 0x0, description = "The CPU runs.", sources = ["ESP_IDF_4D80C1B2_S31_PMU_LL_CPU_STALL"] }, { name = "STALLED", value = 0x1, description = "The CPU is stalled.", sources = ["ESP_IDF_4D80C1B2_S31_PMU_LL_CPU_STALL"] }]
+sources = ["ESP_IDF_4D80C1B2_S31_PMU_LL_CPU_STALL"]

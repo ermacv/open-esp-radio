@@ -201,7 +201,7 @@ fn stopping_the_rtc_watchdog_keeps_its_reset_lengths_and_sleep_pause() {
     let config = view.0.read_config0();
     assert!(!config.wdt_en() && !config.wdt_flashboot_mod_en());
     assert!(
-        config.wdt_pause_in_slp(),
+        config.wdt_pause_in_slp() == oer_chips_esp32s31_pac::dictionaries::WatchdogPause::Paused,
         "a whole-word zero would clear it"
     );
     assert_eq!(config.wdt_cpu_reset_length().get(), 7);
@@ -246,7 +246,9 @@ fn the_rtc_watchdog_counts_through_sleep_keeping_its_other_fields() {
     drop(armed);
     let view = RwdtRegisters::host(&mut words).expect("host memory holds the block");
     let config = view.0.read_config0();
-    assert!(!config.wdt_pause_in_slp());
+    assert!(
+        config.wdt_pause_in_slp() == oer_chips_esp32s31_pac::dictionaries::WatchdogPause::Running
+    );
     assert!(config.wdt_en(), "the watchdog stays armed");
     assert_eq!(
         config.wdt_stg0().get(),
@@ -269,4 +271,29 @@ fn the_super_watchdog_feeds_itself_and_keeps_its_signal_width() {
     assert_eq!(view.0.read_swd_wprotect().swd_wkey(), LOCK, "locked again");
     drop(view);
     assert_eq!(changed(&before, &words), [0x1c, 0x20]);
+}
+
+#[test]
+fn the_rtc_watchdog_paused_in_sleep_writes_its_pause() {
+    for (paused, pause) in [
+        (
+            true,
+            oer_chips_esp32s31_pac::dictionaries::WatchdogPause::Paused,
+        ),
+        (
+            false,
+            oer_chips_esp32s31_pac::dictionaries::WatchdogPause::Running,
+        ),
+    ] {
+        // The field reads the other value before.
+        let fill = if paused { 0 } else { u32::MAX };
+        let mut words = memory(instances::lp_wdt::SIZE, fill);
+        let mut armed =
+            RtcWatchdog::new(RwdtRegisters::host(&mut words).expect("host memory holds it"))
+                .arm_rtc_reset(super::super::RTC_WATCHDOG_STAGE0_HOLD);
+        armed.pause_in_sleep(paused);
+        drop(armed);
+        let view = RwdtRegisters::host(&mut words).expect("host memory holds the block");
+        assert_eq!(view.0.read_config0().wdt_pause_in_slp(), pause);
+    }
 }

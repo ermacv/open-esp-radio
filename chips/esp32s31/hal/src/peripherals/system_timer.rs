@@ -235,7 +235,10 @@ impl<P: Placement> Comparators for SystimerComparators<P> {
     fn bind<A: AlarmPart>(&mut self, alarm: &mut A) {
         let comparator = A::COMPARATOR;
         self.0.modify_target_conf(index(comparator), |conf| {
-            conf.clear_period_mode().clear_timer_unit_sel();
+            conf.set_period_mode(oer_chips_esp32s31_pac::systimer::target_conf::PeriodMode::Target)
+                .set_timer_unit_sel(
+                    oer_chips_esp32s31_pac::systimer::target_conf::TimerUnitSel::Unit0,
+                );
         });
         self.set_work(
             comparator,

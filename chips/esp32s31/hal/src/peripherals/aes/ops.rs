@@ -72,13 +72,13 @@ pub(super) fn disable_dma<P: Placement>(program: &mut aes::AesProgram<P>) {
 pub(super) fn decrypt128<P: Placement>(program: &mut aes::AesProgram<P>) {
     program.modify_mode(|w| {
         w.set_mode(aes::mode::Mode::Decrypt128);
-        w.clear_use_hardware_key();
+        w.set_use_hardware_key(aes::mode::UseHardwareKey::Software);
     });
 }
 pub(super) fn encrypt128<P: Placement>(program: &mut aes::AesProgram<P>) {
     program.modify_mode(|w| {
         w.set_mode(aes::mode::Mode::Encrypt128);
-        w.clear_use_hardware_key();
+        w.set_use_hardware_key(aes::mode::UseHardwareKey::Software);
     });
 }
 pub(super) fn disable_pseudo_rounds<P: Placement>(program: &mut aes::AesProgram<P>) {
@@ -141,7 +141,7 @@ pub(super) fn start_dma<P: Placement>(
     // SOURCE: ESP_IDF_4D80C1B2_S31_AES_DMA: INC_SEL 0 increments the
     // counter block's last 32 bits.
     program.modify_inc_sel(|w| {
-        w.clear_inc_sel();
+        w.set_inc_sel(aes::inc_sel::IncSel::Inc32);
     });
     program.modify_dma_enable(|w| {
         w.set_dma_enable();

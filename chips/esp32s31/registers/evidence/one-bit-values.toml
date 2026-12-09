@@ -1,0 +1,63 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# The sources of one-bit fields' named values; facts only, no source code copied.
+schema = 1
+
+[[sources]]
+id = "ESP_IDF_4D80C1B2_S31_PMU_LL_POWER_OFF"
+description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d, components/esp_hal_pmu/esp32s31/include/hal/pmu_ll.h:193-197 (pmu_ll_hp_set_current_power_off(hw, mode, bool off) stores off in bias.pd_cur) and 431-436 (pmu_ll_lp_set_current_power_off, the LP sleep mode's bias.pd_cur): one powers the current off."
+
+[[sources]]
+id = "ESP_IDF_4D80C1B2_S31_PMU_SLEEP_PD_FLAGS"
+description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d, components/esp_hw_support/port/esp32s31/private_include/pmu_param.h:293-299: vdd_spi_pd_en, pd_hp_alive_pd_en, pd_modem_top_pd_en, pd_hp_cnnt_pd_en, pd_hp_cpu_pd_en, pd_modem_pwr_pd_en and pd_top_pd_en are each 1 when the sleep flags ask the domain powered down (PMU_SLEEP_PD_VDDSDIO, _MEM, _MODEM, _CNNT, _CPU, _MEM, _TOP) and 0 otherwise."
+
+[[sources]]
+id = "ESP_IDF_4D80C1B2_S31_PMU_LL_PAD_HOLD"
+description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d, components/esp_hal_pmu/esp32s31/include/hal/pmu_ll.h:122-130: pmu_ll_hp_set_hold_all_lp_pad and pmu_ll_hp_set_hold_all_hp_pad(hw, mode, bool hold_all) store hold_all in syscntl.lp_pad_hold_all and syscntl.hp_pad_hold_all: one holds every pad of the domain."
+
+[[sources]]
+id = "ESP_IDF_4D80C1B2_S31_PMU_LL_PAUSE_WDT"
+description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d, components/esp_hal_pmu/esp32s31/include/hal/pmu_ll.h:137-140: pmu_ll_hp_set_pause_watchdog(hw, mode, bool pause_wdt) stores pause_wdt in syscntl.dig_pause_wdt: one pauses the digital watchdogs in that mode."
+
+[[sources]]
+id = "ESP_IDF_4D80C1B2_S31_PMU_LL_CPU_STALL"
+description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d, components/esp_hal_pmu/esp32s31/include/hal/pmu_ll.h:142-145: pmu_ll_hp_set_cpu_stall(hw, mode, bool cpu_stall) stores cpu_stall in syscntl.dig_cpu_stall: one stalls the CPU in that mode."
+
+[[sources]]
+id = "ESP_IDF_4D80C1B2_S31_PMU_LL_I2C_ISO"
+description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d, components/esp_hal_pmu/esp32s31/include/hal/pmu_ll.h:172-176: pmu_ll_hp_set_ana_i2c_power(hw, mode, xpd_bb_i2c, bool iso_en, retention) stores iso_en in clk_power.i2c_iso_en: one isolates the analog I2C."
+
+[[sources]]
+id = "ESP_IDF_4D80C1B2_S31_RWDT_LL_PAUSE_IN_SLEEP"
+description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d, components/esp_hal_wdt/esp32s31/include/hal/rwdt_ll.h:228-236: rwdt_ll_set_pause_in_sleep_en(hw, bool enable) stores 1 in config0.wdt_pause_in_slp to pause the RTC watchdog while the chip sleeps, 0 to keep it running."
+
+[[sources]]
+id = "ESP_IDF_4D80C1B2_S31_REF_500M_SEL"
+description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d, components/esp_hw_support/port/esp32s31/esp_clk_tree.c:44-45 (ref_500m_sel: 0 = CPLL, 1 = MPLL) and components/esp_hal_clock/esp32s31/include/hal/clk_tree_ll.h:770-774 (clk_ll_ref_500m_set_src stores in_sel, 0 or 1, in ref_500m_ctrl0.reg_ref_500m_sel)."
+
+[[sources]]
+id = "ESP_IDF_4D80C1B2_S31_CLIC_SHV"
+description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d, components/riscv/vectors_clic.S:44-48: the CPU enters the common MTVEC entry for an interrupt configured as non-vectored, CLIC_INT_ATTR.shv = 0; one selects the line's hardware vector."
+
+[[sources]]
+id = "ESP_IDF_4D80C1B2_S31_MSPI_DDR_CMD_DIS"
+description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d, components/soc/esp32s31/register/soc/spi1_mem_s_reg.h:1429-1431 (SPI1_MEM_S_FMEM_DDR_CMD_DIS) and spi_mem_s_reg.h:1573-1575 (SPI_FMEM_S_DDR_CMD_DIS), 1698-1700 (SPI_SMEM_S_DDR_CMD_DIS): the bit disables dual edge in the command phase in DDR mode."
+
+[[sources]]
+id = "ESP_IDF_4D80C1B2_S31_MSPI_CLK_EQU_SYSCLK"
+description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d, components/soc/esp32s31/register/soc/spi_mem_s_reg.h:385-388 (SPI_MEM_S_CLK_EQU_SYSCLK: 1, one-division mode, the bus clock equals the MSPI module clock), 1070-1074 (SPI_MEM_S_SCLK_EQU_SYSCLK: 1, spi_mem_clk equals the system clock; 0, it is divided from it) and spi_mem_c_reg.h:397-400 (SPI_MEM_C_CLK_EQU_SYSCLK, as the first)."
+
+[[sources]]
+id = "IEEE80211_HT_SIG2_BITS"
+description = "IEEE Std 802.11-2020, 19.3.9.4.3 and Table 19-11 (HT-SIG fields): Not Sounding is 0 for a sounding PPDU and 1 otherwise; FEC coding is 0 for BCC and 1 for LDPC; Short GI is 1 for the short guard interval in the data part and 0 otherwise."
+
+[[sources]]
+id = "IEEE80211_VHT_SIG_A2_SHORT_GI"
+description = "IEEE Std 802.11-2020, 21.3.8.3.3 and Table 21-12 (VHT-SIG-A2 B0, Short GI): 1 for the short guard interval in the data field, 0 otherwise."
+
+[[sources]]
+id = "IEEE80211_HE_SU_SIG_A1_FORMAT_UL"
+description = "IEEE Std 802.11ax-2021, 27.3.11.7.2 and Table 27-18 (HE-SIG-A1 of an HE SU PPDU): B0 Format is 1 for an HE SU or HE ER SU PPDU and 0 for an HE TB PPDU; B2 UL/DL is 1 for a PPDU sent to an AP and 0 for one sent by an AP."
+
+[[sources]]
+id = "ESP_IDF_4D80C1B2_S31_PSRAM_BUS_CLOCK"
+description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d, components/esp_hal_mspi/esp32s31/include/hal/psram_ctrlr_ll.h:488-500: psram_ctrlr_ll_set_bus_clock writes SPI_MEM_S_SCLK_EQU_SYSCLK (MSPI2) or SPI1_MEM_S_CLK_EQU_SYSCLK (MSPI3) alone for a divider of one and the divider's counts otherwise: one is the undivided clock."

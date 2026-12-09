@@ -499,6 +499,7 @@ description = "In the master mode it is the divider of spi_mem_clk. So spi_mem_c
 
 [[registers.fields]]
 name = "CLK_EQU_SYSCLK"
+values = { dictionary = "MSPI_CLOCK_DIVISION" }
 bits = "31"
 class = "plain"
 description = "1: 1-division mode, the frequency of SPI bus clock equals to that of MSPI module clock."
@@ -1036,6 +1037,7 @@ description = "For SPI0 external RAM  interface, it is the divider of spi_mem_cl
 
 [[registers.fields]]
 name = "SCLK_EQU_SYSCLK"
+values = { dictionary = "MSPI_CLOCK_DIVISION" }
 bits = "31"
 class = "plain"
 description = "For SPI0 external RAM  interface, 1: spi_mem_clk is equal to system 0: spi_mem_clk is divided from system clock. This field is only for internal debugging purposes. Do not use it in applications."
@@ -1462,6 +1464,7 @@ description = "Set the bit to reorder tx data of the word in spi DDR mode."
 
 [[registers.fields]]
 name = "CMD_DIS"
+values = { dictionary = "DDR_COMMAND_EDGE" }
 bits = "4"
 class = "plain"
 description = "the bit is used to disable dual edge in command phase when DDR mode."
@@ -1565,6 +1568,7 @@ description = "Set the bit to reorder tx data of the word in spi DDR mode."
 
 [[registers.fields]]
 name = "CMD_DIS"
+values = { dictionary = "DDR_COMMAND_EDGE" }
 bits = "4"
 class = "plain"
 description = "the bit is used to disable dual edge in command phase when DDR mode."

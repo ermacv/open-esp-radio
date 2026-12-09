@@ -93,6 +93,7 @@ reserved = { mask = 0x1ff, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SO
 
 [[registers.fields]]
 name = "WDT_PAUSE_IN_SLP"
+values = { dictionary = "WATCHDOG_PAUSE" }
 bits = "9"
 class = "plain"
 description = "Pauses the watchdog while the chip sleeps."

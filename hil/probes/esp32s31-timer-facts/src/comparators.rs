@@ -74,7 +74,10 @@ pub(crate) fn claim() -> (One, Two, Ticks) {
     let mut one = Systimer::new(one);
     for index in [ONE, TWO] {
         one.modify_target_conf(index, |conf| {
-            conf.clear_period_mode().clear_timer_unit_sel();
+            conf.set_period_mode(oer_chips_esp32s31_pac::systimer::target_conf::PeriodMode::Target)
+                .set_timer_unit_sel(
+                    oer_chips_esp32s31_pac::systimer::target_conf::TimerUnitSel::Unit0,
+                );
         });
     }
     one.modify_conf(|conf| {

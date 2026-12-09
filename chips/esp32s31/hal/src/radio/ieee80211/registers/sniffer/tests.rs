@@ -28,7 +28,10 @@ fn promiscuous_receive_rewrites_only_the_sniffer_policy_and_misc_classes() {
     let owners = words.owners();
     let filter = &owners.registers.mac.wifi_mac_rx_filter;
     let sniffer = filter.read_policy(Index::constant::<3>());
-    assert!(sniffer.auto_ack_disable());
+    assert_eq!(
+        sniffer.auto_ack_disable(),
+        oer_chips_esp32s31_pac::wifi_mac::policy::AutoAckDisable::NoAutoAck
+    );
     for (cleared, name) in [
         (sniffer.dump_unicast_check_da(), "dump DA"),
         (sniffer.dump_unicast_check_bssid(), "dump unicast BSSID"),
@@ -53,7 +56,11 @@ fn promiscuous_receive_rewrites_only_the_sniffer_policy_and_misc_classes() {
         let index = Index::<4>::new(other).expect("an ordinary policy index");
         let policy = filter.read_policy(index);
         assert!(policy.dump_unicast_check_da() && policy.receive_unicast_check_da());
-        assert!(policy.abort_group() && policy.auto_ack_disable());
+        assert!(policy.abort_group());
+        assert_eq!(
+            policy.auto_ack_disable(),
+            oer_chips_esp32s31_pac::wifi_mac::policy::AutoAckDisable::NoAutoAck
+        );
     }
 }
 
@@ -83,7 +90,10 @@ fn promiscuous_receive_opens_every_misc_packet_class() {
     assert_eq!(misc.open_misc_packet_classes(), 0xff);
     assert_eq!(misc.bits_0_7_opaque(), 0);
     let sniffer = filter.read_policy(Index::constant::<3>());
-    assert!(sniffer.auto_ack_disable());
+    assert_eq!(
+        sniffer.auto_ack_disable(),
+        oer_chips_esp32s31_pac::wifi_mac::policy::AutoAckDisable::NoAutoAck
+    );
     // From an all-zero word only the auto-ACK disable is set.
     assert!(!(sniffer.pass_beacon() || sniffer.check_bssid() || sniffer.not_group()));
     assert_eq!(sniffer.bits_20_31_opaque().get(), 0);

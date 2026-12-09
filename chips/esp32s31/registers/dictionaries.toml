@@ -24,3 +24,24 @@ description = "A modem clock domain's ICG state map: each bit keeps the domain's
 width = 4
 bits = [{ name = "NOGATING_SLEEP", bit = 0, description = "ICG_NOGATING_SLEEP, BIT(PMU_HP_ICG_MODEM_CODE_SLEEP): the clock stays ungated in HP_SLEEP.", sources = ["ESP_HAL_63E97BE_S31_MODEM_CLOCK_MAP", "ESP_IDF_4D59230D_S31_PMU_ACTIVE_ICG"] }, { name = "NOGATING_MODEM", bit = 1, description = "ICG_NOGATING_MODEM, BIT(PMU_HP_ICG_MODEM_CODE_MODEM): the clock stays ungated in HP_MODEM.", sources = ["ESP_HAL_63E97BE_S31_MODEM_CLOCK_MAP", "ESP_IDF_4D59230D_S31_PMU_ACTIVE_ICG"] }, { name = "NOGATING_ACTIVE", bit = 2, description = "ICG_NOGATING_ACTIVE, BIT(PMU_HP_ICG_MODEM_CODE_ACTIVE): the clock stays ungated in HP_ACTIVE.", sources = ["ESP_HAL_63E97BE_S31_MODEM_CLOCK_MAP", "ESP_IDF_4D59230D_S31_PMU_ACTIVE_ICG"] }]
 sources = ["ESP_HAL_63E97BE_S31_MODEM_CLOCK_MAP", "ESP_IDF_4D59230D_S31_PMU_ACTIVE_ICG"]
+
+[[dictionaries]]
+name = "WATCHDOG_PAUSE"
+description = "A watchdog in a power mode or in sleep: running, or paused."
+width = 1
+values = [{ name = "RUNNING", value = 0x0, description = "The watchdog runs.", sources = ["ESP_IDF_4D80C1B2_S31_PMU_LL_PAUSE_WDT", "ESP_IDF_4D80C1B2_S31_RWDT_LL_PAUSE_IN_SLEEP"] }, { name = "PAUSED", value = 0x1, description = "The watchdog is paused.", sources = ["ESP_IDF_4D80C1B2_S31_PMU_LL_PAUSE_WDT", "ESP_IDF_4D80C1B2_S31_RWDT_LL_PAUSE_IN_SLEEP"] }]
+sources = ["ESP_IDF_4D80C1B2_S31_PMU_LL_PAUSE_WDT", "ESP_IDF_4D80C1B2_S31_RWDT_LL_PAUSE_IN_SLEEP"]
+
+[[dictionaries]]
+name = "DDR_COMMAND_EDGE"
+description = "The command phase of an MSPI transfer in DDR mode: on both edges, or with dual edge disabled."
+width = 1
+values = [{ name = "DUAL", value = 0x0, description = "Dual edge in the command phase.", sources = ["ESP_IDF_4D80C1B2_S31_MSPI_DDR_CMD_DIS"] }, { name = "DUAL_DISABLED", value = 0x1, description = "Dual edge disabled in the command phase.", sources = ["ESP_IDF_4D80C1B2_S31_MSPI_DDR_CMD_DIS"] }]
+sources = ["ESP_IDF_4D80C1B2_S31_MSPI_DDR_CMD_DIS"]
+
+[[dictionaries]]
+name = "MSPI_CLOCK_DIVISION"
+description = "An MSPI bus clock: divided from its source, or equal to it (one-division mode)."
+width = 1
+values = [{ name = "DIVIDED", value = 0x0, description = "The bus clock is divided from its source.", sources = ["ESP_IDF_4D80C1B2_S31_MSPI_CLK_EQU_SYSCLK", "ESP_IDF_4D80C1B2_S31_PSRAM_BUS_CLOCK"] }, { name = "UNDIVIDED", value = 0x1, description = "The bus clock equals its source.", sources = ["ESP_IDF_4D80C1B2_S31_MSPI_CLK_EQU_SYSCLK", "ESP_IDF_4D80C1B2_S31_PSRAM_BUS_CLOCK"] }]
+sources = ["ESP_IDF_4D80C1B2_S31_MSPI_CLK_EQU_SYSCLK", "ESP_IDF_4D80C1B2_S31_PSRAM_BUS_CLOCK"]

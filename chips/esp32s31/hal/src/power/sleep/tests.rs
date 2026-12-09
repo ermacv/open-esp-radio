@@ -59,10 +59,53 @@ fn a_sleep_keeps_every_domain_and_oscillator_on_and_stalls_the_cpu() {
         assert!(matches!(slept.outcome, Outcome::Rejected { .. }));
         let state = &owner.state;
         let power = state.read_hp_sleep_dig_power();
-        assert!(!power.hp_sleep_pd_top_pd_en());
-        assert!(!power.hp_sleep_pd_hp_cpu_pd_en());
-        assert!(!power.hp_sleep_pd_modem_pwr_pd_en());
-        assert!(state.read_hp_sleep_hp_sys_cntl().hp_sleep_dig_cpu_stall());
+        assert_eq!(
+            power.hp_sleep_pd_top_pd_en(),
+            oer_chips_esp32s31_pac::pmu::dictionaries::PowerDown::Powered
+        );
+        assert_eq!(
+            power.hp_sleep_pd_hp_cpu_pd_en(),
+            oer_chips_esp32s31_pac::pmu::dictionaries::PowerDown::Powered
+        );
+        assert_eq!(
+            power.hp_sleep_pd_modem_pwr_pd_en(),
+            oer_chips_esp32s31_pac::pmu::dictionaries::PowerDown::Powered
+        );
+        assert_eq!(
+            state.read_hp_sleep_hp_sys_cntl().hp_sleep_dig_cpu_stall(),
+            oer_chips_esp32s31_pac::pmu::dictionaries::CpuStall::Stalled
+        );
+        // Every word read ones before: each named value below is written.
+        {
+            use oer_chips_esp32s31_pac::{
+                dictionaries::WatchdogPause,
+                pmu::dictionaries::{CpuStall, PadHold, PowerDown},
+            };
+            for powered in [
+                power.hp_sleep_vdd_spi_pd_en(),
+                power.hp_sleep_pd_hp_alive_pd_en(),
+                power.hp_sleep_pd_modem_top_pd_en(),
+                power.hp_sleep_pd_hp_cnnt_pd_en(),
+                state.read_hp_sleep_bias().hp_sleep_pd_cur(),
+                state.read_lp_sleep_bias().lp_sleep_pd_cur(),
+                state.read_hp_active_bias().hp_active_pd_cur(),
+            ] {
+                assert_eq!(powered, PowerDown::Powered);
+            }
+            let sleep = state.read_hp_sleep_hp_sys_cntl();
+            assert_eq!(sleep.hp_sleep_lp_pad_hold_all(), PadHold::Released);
+            assert_eq!(sleep.hp_sleep_hp_pad_hold_all(), PadHold::Released);
+            assert_eq!(sleep.hp_sleep_dig_pause_wdt(), WatchdogPause::Paused);
+            let active = state.read_hp_active_hp_sys_cntl();
+            assert_eq!(active.hp_active_lp_pad_hold_all(), PadHold::Released);
+            assert_eq!(active.hp_active_hp_pad_hold_all(), PadHold::Released);
+            assert_eq!(active.hp_active_dig_pause_wdt(), WatchdogPause::Running);
+            assert_eq!(active.hp_active_dig_cpu_stall(), CpuStall::Running);
+            assert_eq!(
+                state.read_hp_sleep_hp_ck_power().hp_sleep_i2c_iso_en(),
+                oer_chips_esp32s31_pac::pmu::hp_sleep_hp_ck_power::HpSleepI2cIsoEn::NotIsolated
+            );
+        }
         assert!(state.read_hp_sleep_xtal().hp_sleep_xpd_xtal());
         assert!(state.read_lp_sleep_xtal().lp_sleep_xpd_xtal());
         let pll = state.read_hp_sleep_hp_ck_power();
@@ -84,7 +127,10 @@ fn a_sleep_keeps_every_domain_and_oscillator_on_and_stalls_the_cpu() {
             state.read_hp_active_sysclk().hp_active_icg_sys_clock_en(),
             "the wake returns to an open system clock gate"
         );
-        assert!(!state.read_hp_active_hp_sys_cntl().hp_active_dig_cpu_stall());
+        assert_eq!(
+            state.read_hp_active_hp_sys_cntl().hp_active_dig_cpu_stall(),
+            oer_chips_esp32s31_pac::pmu::dictionaries::CpuStall::Running
+        );
         assert!(state.read_hp_active_bias().hp_active_xpd_bias());
     });
 }

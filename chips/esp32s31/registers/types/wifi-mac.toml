@@ -7317,6 +7317,7 @@ class = "plain"
 
 [[registers.fields]]
 name = "AUTO_ACK_DISABLE"
+values = [{ name = "AUTO_ACK", value = 0x0, description = "The queue acknowledges by itself.", sources = ["BLOB_LIBPP_HAL_SNIFFER_ENABLE", "BLOB_LIBPP_HAL_RX_MISC_DEBUG"] }, { name = "NO_AUTO_ACK", value = 0x1, description = "The queue's automatic acknowledgement is disabled (the vendor's AUTOACK_DISABLE).", sources = ["BLOB_LIBPP_HAL_SNIFFER_ENABLE", "BLOB_LIBPP_HAL_RX_MISC_DEBUG"] }]
 bits = "17"
 class = "plain"
 description = "Complete hal_sniffer_enable sets this bit first on queue three; the debug decoder names it AUTOACK_DISABLE."
@@ -13740,6 +13741,7 @@ class = "plain"
 
 [[registers.fields]]
 name = "CBW40"
+values = { dictionary = "HT_CHANNEL_WIDTH" }
 bits = "29"
 class = "plain"
 description = "Complete libpp[hal_mac_tx.o]::mac_tx_set_plcp1 sets this bit for the guarded non-HE HT40 branch."
@@ -13847,6 +13849,7 @@ write-range = { min = 0x0, max = 0x7f }
 
 [[registers.fields]]
 name = "CBW40"
+values = { dictionary = "HT_CHANNEL_WIDTH" }
 bits = "7"
 class = "plain"
 description = "Standard HT-SIG1 channel-width bit: zero selects 20 MHz and one selects 40 MHz."
@@ -13866,6 +13869,7 @@ description = "Standard HT-SIG2 smoothing bit; the reviewed formatter publishes 
 
 [[registers.fields]]
 name = "NOT_SOUNDING"
+values = [{ name = "SOUNDING", value = 0x0, description = "A sounding PPDU.", sources = ["IEEE80211_HT_SIG2_BITS"] }, { name = "NOT_SOUNDING", value = 0x1, description = "Not a sounding PPDU.", sources = ["IEEE80211_HT_SIG2_BITS"] }]
 bits = "25"
 class = "plain"
 description = "Standard HT-SIG2 not-sounding bit; the reviewed formatter publishes one."
@@ -13891,11 +13895,13 @@ write-range = { min = 0x0, max = 0x3 }
 
 [[registers.fields]]
 name = "FEC_CODING"
+values = { dictionary = "FEC_CODING" }
 bits = "30"
 class = "plain"
 
 [[registers.fields]]
 name = "SHORT_GI"
+values = { dictionary = "GUARD_INTERVAL" }
 bits = "31"
 class = "plain"
 description = "Standard HT-SIG2 short guard-interval bit."
@@ -13928,6 +13934,7 @@ class = "plain"
 
 [[registers.fields]]
 name = "SHORT_GI"
+values = { dictionary = "GUARD_INTERVAL" }
 bits = "24"
 class = "plain"
 
@@ -13971,6 +13978,7 @@ description = "Complete libpp[hal_mac_tx.o]::mac_tx_set_hesig writes this HE SU 
 
 [[registers.fields]]
 name = "FORMAT"
+values = [{ name = "HE_TB", value = 0x0, description = "An HE TB PPDU.", sources = ["IEEE80211_HE_SU_SIG_A1_FORMAT_UL", "BLOB_LIBPP_HAL_HE_TX"] }, { name = "HE_SU", value = 0x1, description = "An HE SU or HE ER SU PPDU.", sources = ["IEEE80211_HE_SU_SIG_A1_FORMAT_UL", "BLOB_LIBPP_HAL_HE_TX"] }]
 bits = "0"
 class = "plain"
 
@@ -13981,6 +13989,7 @@ class = "plain"
 
 [[registers.fields]]
 name = "UPLINK"
+values = [{ name = "DOWNLINK", value = 0x0, description = "Sent by an AP.", sources = ["IEEE80211_HE_SU_SIG_A1_FORMAT_UL", "BLOB_LIBPP_HAL_HE_TX"] }, { name = "UPLINK", value = 0x1, description = "Sent to an AP.", sources = ["IEEE80211_HE_SU_SIG_A1_FORMAT_UL", "BLOB_LIBPP_HAL_HE_TX"] }]
 bits = "2"
 class = "plain"
 
@@ -14058,6 +14067,7 @@ description = "Bounded HE SU formatter-required low control bit."
 
 [[registers.fields]]
 name = "FEC_CODING"
+values = { dictionary = "FEC_CODING" }
 bits = "1"
 class = "plain"
 description = "Zero selects BCC and one selects LDPC in the bounded HE SU formatter."
@@ -15192,3 +15202,24 @@ description = "Whether a beamforming report response is an extended-range SU PPD
 width = 1
 values = [{ name = "DISABLED", value = 0x0, description = "The report response is no extended-range SU PPDU.", sources = ["BLOB_LIBPP_HAL_HE_INIT_PREFIX", "BLOB_LIBPP_HAL_BF_CONFIG"] }, { name = "ENABLED", value = 0x1, description = "The report response is an extended-range SU PPDU.", sources = ["BLOB_LIBPP_HAL_HE_INIT_PREFIX", "BLOB_LIBPP_HAL_BF_CONFIG"] }]
 sources = ["BLOB_LIBPP_HAL_HE_INIT_PREFIX", "BLOB_LIBPP_HAL_BF_CONFIG"]
+
+[[dictionaries]]
+name = "HT_CHANNEL_WIDTH"
+description = "An HT PPDU's channel width: 20 MHz, or 40 MHz."
+width = 1
+values = [{ name = "MHZ_20", value = 0x0, description = "20 MHz.", sources = ["IEEE80211_HT_SIG", "BLOB_LIBPP_HAL_MAC_TX"] }, { name = "MHZ_40", value = 0x1, description = "40 MHz.", sources = ["IEEE80211_HT_SIG", "BLOB_LIBPP_HAL_MAC_TX"] }]
+sources = ["IEEE80211_HT_SIG", "BLOB_LIBPP_HAL_MAC_TX"]
+
+[[dictionaries]]
+name = "GUARD_INTERVAL"
+description = "The guard interval of a PPDU's data part: the normal one, or the short one."
+width = 1
+values = [{ name = "NORMAL", value = 0x0, description = "The normal guard interval.", sources = ["IEEE80211_HT_SIG2_BITS", "IEEE80211_VHT_SIG_A2_SHORT_GI"] }, { name = "SHORT", value = 0x1, description = "The short guard interval.", sources = ["IEEE80211_HT_SIG2_BITS", "IEEE80211_VHT_SIG_A2_SHORT_GI"] }]
+sources = ["IEEE80211_HT_SIG2_BITS", "IEEE80211_VHT_SIG_A2_SHORT_GI"]
+
+[[dictionaries]]
+name = "FEC_CODING"
+description = "A PPDU's forward error correction: BCC, or LDPC."
+width = 1
+values = [{ name = "BCC", value = 0x0, description = "BCC.", sources = ["IEEE80211_HT_SIG2_BITS", "BLOB_LIBPP_HAL_HE_TX"] }, { name = "LDPC", value = 0x1, description = "LDPC.", sources = ["IEEE80211_HT_SIG2_BITS", "BLOB_LIBPP_HAL_HE_TX"] }]
+sources = ["IEEE80211_HT_SIG2_BITS", "BLOB_LIBPP_HAL_HE_TX"]

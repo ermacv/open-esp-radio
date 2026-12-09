@@ -111,6 +111,7 @@ reset = { value = 0xc0, mask = 0xc7 }
 
 [[registers.fields]]
 name = "SHV"
+values = [{ name = "NON_VECTORED", value = 0x0, description = "The line enters the common trap vector.", sources = ["ESP_IDF_4D80C1B2_S31_CLIC_SHV"] }, { name = "VECTORED", value = 0x1, description = "The line enters its hardware vector.", sources = ["ESP_IDF_4D80C1B2_S31_CLIC_SHV"] }]
 bits = "0"
 class = "plain"
 description = "Selects hardware vectoring for the line."

@@ -315,8 +315,14 @@ impl<P: Placement> RtcWatchdogArm for RwdtRegisters<P> {
     /// SOURCE: ESP-IDF 4d80c1b2 `rtc_wdt_reg.h` (`RTC_WDT_PAUSE_IN_SLP`,
     /// `CONFIG0` bit 9).
     fn set_pause_in_sleep(&mut self, _: Access<'_>, paused: bool) {
+        // The family's driver contract says the pause as a `bool`.
+        let pause = if paused {
+            oer_chips_esp32s31_pac::dictionaries::WatchdogPause::Paused
+        } else {
+            oer_chips_esp32s31_pac::dictionaries::WatchdogPause::Running
+        };
         self.0.modify_config0(|w| {
-            w.assign_wdt_pause_in_slp(paused);
+            w.set_wdt_pause_in_slp(pause);
         });
     }
 }

@@ -17,7 +17,9 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         // Every line below is a separate fresh-read RMW in the complete
         // hal_sniffer_enable leaf.
         filter.modify_policy(policy, |w| {
-            w.set_auto_ack_disable();
+            w.set_auto_ack_disable(
+                oer_chips_esp32s31_pac::wifi_mac::policy::AutoAckDisable::NoAutoAck,
+            );
         });
         filter.modify_policy(policy, |w| {
             w.clear_dump_unicast_check_da();

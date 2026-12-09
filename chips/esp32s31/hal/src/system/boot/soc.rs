@@ -154,7 +154,9 @@ impl<P: Placement, Q: Placement, R: Placement, S: Placement, T: Placement, C> en
     }
     fn configure_health_test(&mut self, _: Access<'_>, samples: u16) {
         self.trng.modify_debug_conf(|w| {
-            w.set_startup_test_limit(samples).clear_health_test_bypass();
+            w.set_startup_test_limit(samples).set_health_test_bypass(
+                oer_chips_esp32s31_pac::trng::debug_conf::HealthTestBypass::NotBypassed,
+            );
         });
     }
     fn enable_sampling(&mut self, _: Access<'_>) {

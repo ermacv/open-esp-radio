@@ -3580,6 +3580,7 @@ reserved = { mask = 0xfffffffe, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGIST
 
 [[registers.fields]]
 name = "REG_REF_500M_SEL"
+values = [{ name = "CPLL", value = 0x0, description = "The CPLL.", sources = ["ESP_IDF_4D80C1B2_S31_REF_500M_SEL"] }, { name = "MPLL", value = 0x1, description = "The MPLL.", sources = ["ESP_IDF_4D80C1B2_S31_REF_500M_SEL"] }]
 bits = "0"
 class = "plain"
 description = "need_des"

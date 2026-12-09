@@ -1338,6 +1338,7 @@ description = "In the master mode it is the divider of spi_mem_clk. So spi_mem_c
 
 [[registers.fields]]
 name = "SPI_MEM_CLK_EQU_SYSCLK"
+values = { dictionary = "MSPI_CLOCK_DIVISION" }
 bits = "31"
 class = "plain"
 description = "1: 1-division mode, the frequency of SPI bus clock equals to that of MSPI module clock."

@@ -206,10 +206,12 @@ impl<P: Placement, Q: Placement> FlashTimingRegisters for FlashRegisters<P, Q> {
 
     fn select_tuning_input(&mut self, _: Access<'_>) {
         self.spi0.modify_spi_mem_clock(|w| {
-            w.set_spi_mem_clk_equ_sysclk()
-                .set_spi_mem_clkcnt_n(0)
-                .set_spi_mem_clkcnt_h(0)
-                .set_spi_mem_clkcnt_l(0);
+            w.set_spi_mem_clk_equ_sysclk(
+                oer_chips_esp32s31_pac::dictionaries::MspiClockDivision::Undivided,
+            )
+            .set_spi_mem_clkcnt_n(0)
+            .set_spi_mem_clkcnt_h(0)
+            .set_spi_mem_clkcnt_l(0);
         });
         self.spi1.modify_clock(|w| {
             w.set_clk_equ_sysclk()
@@ -270,7 +272,7 @@ impl<P: Placement, Q: Placement> FlashTimingRegisters for FlashRegisters<P, Q> {
     fn restore_timing(&mut self, _: Access<'_>, saved: FlashTimingWords) {
         let clock = saved.spi0_clock;
         self.spi0.modify_spi_mem_clock(|w| {
-            w.assign_spi_mem_clk_equ_sysclk(clock.spi_mem_clk_equ_sysclk())
+            w.set_spi_mem_clk_equ_sysclk(clock.spi_mem_clk_equ_sysclk())
                 .set_spi_mem_clkcnt_n(clock.spi_mem_clkcnt_n())
                 .set_spi_mem_clkcnt_h(clock.spi_mem_clkcnt_h())
                 .set_spi_mem_clkcnt_l(clock.spi_mem_clkcnt_l());
