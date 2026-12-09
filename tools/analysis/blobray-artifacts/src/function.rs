@@ -348,25 +348,10 @@ impl<'data> PreparedObject<'data> {
                     ReferenceTarget {
                         symbol: symbol_id,
                         name: owned_name,
-                        section: match symbol.place {
-                            Place::InSection { section, .. } => Some(section as u32),
-                            Place::ThreadLocal { .. }
-                            | Place::Outside { .. }
-                            | Place::Absolute
-                            | Place::Common
-                            | Place::Undefined => None,
-                        },
+                        section: target_section(symbol.place),
                         offset: symbol.value,
                         binding: symbol.binding,
-                        definition: match symbol.place {
-                            Place::Undefined => SymbolDefinition::Undefined,
-                            Place::Common => SymbolDefinition::Common,
-                            Place::Absolute => SymbolDefinition::Absolute,
-                            Place::InSection { .. } => SymbolDefinition::Section,
-                            Place::ThreadLocal { .. } | Place::Outside { .. } => {
-                                SymbolDefinition::Other
-                            }
-                        },
+                        definition: target_definition(symbol.place),
                         symbol_type: symbol.symbol_type,
                     }
                 };
@@ -529,6 +514,70 @@ impl<'data> PreparedObject<'data> {
             control,
         )
         .map(Ok)
+    }
+}
+
+/// The section a relocation target names as its home: the one it lies in,
+/// none where its value is no address in a section.
+fn target_section(place: Place) -> Option<u32> {
+    match place {
+        Place::InSection { section, .. } => Some(section as u32),
+        Place::ThreadLocal { .. }
+        | Place::Outside { .. }
+        | Place::Absolute
+        | Place::Common
+        | Place::Undefined => None,
+    }
+}
+
+/// How a relocation target is defined: a thread-local offset and a value
+/// below its section are neither a place in a section nor an absolute
+/// address, so `Other`.
+fn target_definition(place: Place) -> SymbolDefinition {
+    match place {
+        Place::Undefined => SymbolDefinition::Undefined,
+        Place::Common => SymbolDefinition::Common,
+        Place::Absolute => SymbolDefinition::Absolute,
+        Place::InSection { .. } => SymbolDefinition::Section,
+        Place::ThreadLocal { .. } | Place::Outside { .. } => SymbolDefinition::Other,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_target_with_no_address_in_a_section_is_other_and_has_no_section() {
+        for place in [
+            Place::ThreadLocal {
+                section: 3,
+                offset: 0x10,
+            },
+            Place::Outside {
+                section: 3,
+                value: 0,
+            },
+        ] {
+            assert_eq!(
+                (target_section(place), target_definition(place)),
+                (None, SymbolDefinition::Other),
+                "{place:?}"
+            );
+        }
+        let in_section = Place::InSection {
+            section: 3,
+            offset: 4,
+        };
+        assert_eq!(
+            (target_section(in_section), target_definition(in_section)),
+            (Some(3), SymbolDefinition::Section)
+        );
+        assert_eq!(
+            target_definition(Place::Absolute),
+            SymbolDefinition::Absolute
+        );
+        assert_eq!(target_section(Place::Absolute), None);
     }
 }
 
