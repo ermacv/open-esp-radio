@@ -11,7 +11,12 @@ use object::LittleEndian;
 use object::elf::{FileHeader32, SHT_RISCV_ATTRIBUTES, Tag_File};
 use object::read::elf::AttributesSection;
 
-use crate::{Elf, Error, Result, SectionKind, parse_error};
+use oer_tools_analysis_elf::{Elf, Error, Result, SectionKind};
+
+/// An `object` parse failure as the ELF crate's error.
+fn parse_error(error: object::Error) -> Error {
+    Error::new(error.to_string())
+}
 
 /// `Tag_RISCV_arch`.
 const TAG_RISCV_ARCH: u64 = 5;
@@ -28,12 +33,16 @@ pub enum Architecture<'data> {
     Undeclared,
 }
 
-impl<'data> Elf<'data> {
-    /// The architecture the file declares in its build attributes. Two
-    /// attribute sections, or two architecture strings, are refused, as is
-    /// a section that does not parse.
-    pub fn architecture(&self) -> Result<Architecture<'data>> {
-        let mut sections = self
+/// The architecture `file` declares in its build attributes. Two
+/// attribute sections, or two architecture strings, are refused, as is a
+/// section that does not parse.
+///
+/// # Errors
+///
+/// Two attribute sections, two strings, or a section that does not parse.
+pub fn architecture<'data>(file: &Elf<'data>) -> Result<Architecture<'data>> {
+    {
+        let mut sections = file
             .sections()
             .filter(|section| section.kind == SectionKind::Other(SHT_RISCV_ATTRIBUTES.0));
         let Some(section) = sections.next() else {
@@ -42,12 +51,12 @@ impl<'data> Elf<'data> {
         if sections.next().is_some() {
             return Err(Error::new("two RISC-V attribute sections"));
         }
-        architecture(section.data)
+        of_section(section.data)
     }
 }
 
 /// The file-scoped `Tag_RISCV_arch` of an attributes section's bytes.
-fn architecture(data: &[u8]) -> Result<Architecture<'_>> {
+fn of_section(data: &[u8]) -> Result<Architecture<'_>> {
     let section = AttributesSection::<FileHeader32<LittleEndian>>::new(LittleEndian, data)
         .map_err(parse_error)?;
     let mut found = Architecture::Undeclared;
@@ -115,7 +124,7 @@ mod tests {
     fn the_file_scope_s_architecture_is_declared_past_integer_tags() {
         let arch = "rv32i2p1_m2p0_a2p1_c2p0_zmmul1p0";
         assert_eq!(
-            architecture(&section(VENDOR, &attributes(arch))).unwrap(),
+            of_section(&section(VENDOR, &attributes(arch))).unwrap(),
             Architecture::Declared(arch)
         );
     }
@@ -123,11 +132,11 @@ mod tests {
     #[test]
     fn a_section_without_the_tag_or_of_another_vendor_declares_nothing() {
         assert_eq!(
-            architecture(&section(VENDOR, &[4, 16, 6, 0])).unwrap(),
+            of_section(&section(VENDOR, &[4, 16, 6, 0])).unwrap(),
             Architecture::Undeclared
         );
         assert_eq!(
-            architecture(&section(b"gnu", &attributes("rv32i"))).unwrap(),
+            of_section(&section(b"gnu", &attributes("rv32i"))).unwrap(),
             Architecture::Undeclared
         );
     }
@@ -136,9 +145,9 @@ mod tests {
     fn a_broken_or_doubled_architecture_is_refused() {
         let mut twice = attributes("rv32i");
         twice.extend(attributes("rv32ic"));
-        assert!(architecture(&section(VENDOR, &twice)).is_err());
-        assert!(architecture(&section(VENDOR, &[5, 0xff, 0])).is_err());
-        assert!(architecture(&section(VENDOR, &[5, b'r', b'v'])).is_err());
-        assert!(architecture(b"B").is_err());
+        assert!(of_section(&section(VENDOR, &twice)).is_err());
+        assert!(of_section(&section(VENDOR, &[5, 0xff, 0])).is_err());
+        assert!(of_section(&section(VENDOR, &[5, b'r', b'v'])).is_err());
+        assert!(of_section(b"B").is_err());
     }
 }

@@ -15,9 +15,9 @@
 
 mod support;
 
-use oer_tools_analysis_elf::Code;
 use oer_tools_analysis_function_identity::correspond::Names;
 use oer_tools_analysis_function_identity::fingerprint::Function;
+use oer_tools_analysis_riscv_program::code::Code;
 use support::budget::{self, Ran, Refused};
 
 /// Every limit up to `cost` where it is at most this; otherwise the ends

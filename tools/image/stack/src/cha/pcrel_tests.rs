@@ -1,9 +1,9 @@
 use super::*;
 use crate::tests::{every_pc_debug, fixture, typed_debug, with_facts};
 use crate::{Analysis, StorageEvidence, UnknownUse};
-use oer_tools_analysis_elf::rv32::{self, Role};
 use oer_tools_analysis_riscv_model::{ErrorCode, UnknownCallBehavior};
 use oer_tools_analysis_riscv_program::facts::ImageFacts;
+use oer_tools_analysis_riscv_program::rv32::{self, Role};
 
 fn named(analysis: &Analysis, name: &str) -> u32 {
     analysis

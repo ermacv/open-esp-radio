@@ -9,6 +9,7 @@ publish = false
 description = "RV32 function decoding, relocation interpretation and lifting to the program model's operations"
 
 [dependencies]
+oer-tools-analysis-riscv-program = { path = "../riscv-program" }
 oer-tools-analysis-elf = { path = "../elf" }
 oer-tools-analysis-riscv-decode = { path = "../riscv-decode" }
 oer-tools-analysis-riscv-model = { path = "../riscv-model" }

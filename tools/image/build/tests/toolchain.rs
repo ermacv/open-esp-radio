@@ -271,7 +271,7 @@ fn under_the_image_flags_every_call_is_marked_for_the_linker_s_relaxation() {
         diagnostics.contains("unstable feature specified for `-Ctarget-feature`: `relax`"),
         "{diagnostics}"
     );
-    use oer_tools_analysis_elf::rv32;
+    use oer_tools_analysis_riscv_program::rv32;
     let bytes = std::fs::read(object).unwrap();
     let elf = oer_tools_analysis_elf::Elf::parse(&bytes).unwrap();
     let mut calls = Vec::new();

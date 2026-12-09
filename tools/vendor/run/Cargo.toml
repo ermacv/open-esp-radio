@@ -9,6 +9,7 @@ publish = false
 description = "cargo vendor-run: the vendor's procedure executed from its pinned bytes and our procedure, over the same journal models, compared in two planes"
 
 [dependencies]
+oer-tools-analysis-riscv-program = { path = "../../analysis/riscv-program" }
 oer-chips-esp32s31-hal = { path = "../../../chips/esp32s31/hal", features = ["test-support"] }
 oer-chips-esp32s31-radio-phy = { path = "../../../chips/esp32s31/radio/phy" }
 oer-portable-mmio = { path = "../../../portable/mmio", features = ["test-support"] }

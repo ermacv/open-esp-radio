@@ -288,8 +288,8 @@ fn unknown_roles_and_external_targets_survive_among_known_uses() {
 #[test]
 fn unsupported_targets_are_retained_and_numerical_projection_fails_explicitly() {
     let bytes = image(0x1000, false, false, &[]);
-    let file = Elf::executable(&bytes).unwrap();
-    let functions = file.functions().unwrap();
+    let file = crate::rv32::executable(&bytes).unwrap();
+    let functions = crate::code::functions(&file).unwrap();
     let lookup = FunctionLookup::new(&functions, &mut Work::new(u64::MAX)).unwrap();
     let relocation = Relocation {
         section: 1,
@@ -312,8 +312,8 @@ fn unsupported_targets_are_retained_and_numerical_projection_fails_explicitly() 
 #[test]
 fn a_direct_section_target_resolves_its_addend_in_its_own_elf() {
     let bytes = image(0x1000, false, false, &[]);
-    let file = Elf::executable(&bytes).unwrap();
-    let functions = file.functions().unwrap();
+    let file = crate::rv32::executable(&bytes).unwrap();
+    let functions = crate::code::functions(&file).unwrap();
     let section = file.section_by_name(".text").unwrap().index;
     let lookup = FunctionLookup::new(&functions, &mut Work::new(u64::MAX)).unwrap();
     let relocation = Relocation {

@@ -16,6 +16,7 @@ serde = { workspace = true, features = ["derive"] }
 sha2 = { workspace = true }
 
 [dev-dependencies]
+oer-tools-analysis-riscv-program = { path = "../../analysis/riscv-program" }
 oer-tools-analysis-elf = { path = "../../analysis/elf" }
 object = { workspace = true, features = ["archive", "elf", "read_core", "std", "write"] }
 

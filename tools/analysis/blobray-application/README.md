@@ -62,7 +62,8 @@ inventory and data exporter with the caller's memory and control; raw ELF
 symbol, section, flag and header classification comes from
 `oer_tools_analysis_elf::{SymbolKind, SectionKind}` and `classify`. Both captured
 queries and parsed ELF views use the same type and flag classifications;
-`classify::is_riscv32_little_endian` owns their shared machine/header profile.
+`oer_tools_analysis_riscv_program::rv32::is_riscv32_little_endian` owns their
+shared machine/header profile.
 
 ## Data export
 

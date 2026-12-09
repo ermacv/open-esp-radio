@@ -3,8 +3,9 @@
 //! objects, the address uses an `--emit-relocs` link kept and the
 //! compiler's jump-table labels. One parse reads them all under the caller's
 //! working memory and run control; lookups never parse again.
-use oer_tools_analysis_elf::rv32::{self, Role};
-use oer_tools_analysis_elf::{Function, SymbolKind};
+use crate::code::Function;
+use crate::rv32::{self, Role};
+use oer_tools_analysis_elf::SymbolKind;
 use oer_tools_analysis_riscv_model::*;
 
 pub mod addresses;
@@ -59,16 +60,15 @@ impl<'a> ImageFacts<'a> {
     /// whatever their flags say.
     pub fn new(bytes: &'a [u8], read_only: &[ReadOnlyWindow], c: &mut Work) -> Result<Self> {
         c.bytes(bytes.len())?;
-        let file = oer_tools_analysis_elf::Elf::executable(bytes)
+        let file = rv32::executable(bytes)
             .map_err(|_| invalid("a static little-endian RV32 executable is required"))?;
         // One step a symbol: `functions` grows by at most one entry and one
         // name each.
         for _ in file.symbols() {
             c.checkpoint(1)?;
         }
-        let functions = file
-            .functions()
-            .map_err(|error| invalid(error.to_string()))?;
+        let functions =
+            crate::code::functions(&file).map_err(|error| invalid(error.to_string()))?;
         let mut facts = Self {
             functions,
             executable: Vec::new(),

@@ -270,3 +270,30 @@ pub fn header_flags(e_flags: u32) -> HeaderFlags {
         rve: e_flags.contains(EF_RISCV_RVE),
     }
 }
+
+/// Whether a header is an RV32 little-endian file's, whether it is
+/// relocatable or executable.
+pub fn is_riscv32_little_endian(bits: u8, little_endian: bool, machine: u16) -> bool {
+    bits == 32 && little_endian && machine == object::elf::EM_RISCV.0
+}
+
+/// A static little-endian RV32 executable, read from `bytes`: the ELF
+/// crate's executable, of this machine.
+///
+/// # Errors
+///
+/// `bytes` are no static executable, or one of another machine, class or
+/// byte order.
+pub fn executable(bytes: &[u8]) -> oer_tools_analysis_elf::Result<oer_tools_analysis_elf::Elf<'_>> {
+    let elf = oer_tools_analysis_elf::Elf::executable(bytes)?;
+    let header = elf.header();
+    if !is_riscv32_little_endian(header.bits, header.little_endian, header.machine) {
+        return Err(oer_tools_analysis_elf::Error::new(
+            "not a static little-endian RV32 executable",
+        ));
+    }
+    Ok(elf)
+}
+
+#[cfg(test)]
+mod tests;

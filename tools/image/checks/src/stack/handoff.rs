@@ -60,7 +60,7 @@ impl Image {
         stage_two: &[u8],
         stack_top: &str,
     ) -> Result<Handoff> {
-        let elf = Elf::executable(stage_two)?;
+        let elf = oer_tools_analysis_riscv_program::rv32::executable(stage_two)?;
         let entry = u32::try_from(elf.address(symbol).ok_or_else(|| {
             format!("the stage-two ELF has no `{symbol}`, the bootstrap policy's handoff")
         })?)?;
@@ -71,7 +71,7 @@ impl Image {
         installs_stack_pointer(&elf, entry, top, 0, &mut BTreeSet::new())
             .map_err(|problem| format!("stage-two entry `{symbol}`: {problem}"))?;
 
-        let own = Elf::executable(&self.elf)?;
+        let own = oer_tools_analysis_riscv_program::rv32::executable(&self.elf)?;
         let mut sites = Vec::new();
         for facts in self.analysis.functions.values() {
             for transfer in &facts.transfers {
@@ -111,7 +111,7 @@ impl Image {
 /// holds all of them.
 pub(super) fn function_code<'a>(
     elf: &Elf<'a>,
-    function: &oer_tools_analysis_elf::Function,
+    function: &oer_tools_analysis_riscv_program::code::Function,
 ) -> Option<&'a [u8]> {
     let address = u64::from(function.address);
     let section = elf.sections().find(|section| section.contains(address))?;
@@ -154,7 +154,7 @@ fn add_immediate(instruction: Instruction) -> Option<(Reg, Reg, u32)> {
 /// on either the `addi` or the `jr` (the constant is the only way in).
 pub(super) fn constant_jump_target(
     elf: &Elf<'_>,
-    function: &oer_tools_analysis_elf::Function,
+    function: &oer_tools_analysis_riscv_program::code::Function,
     site: u32,
 ) -> Option<u32> {
     let code = function_code(elf, function)?;
@@ -267,8 +267,7 @@ pub(super) fn installs_stack_pointer(
     if depth > CALL_DEPTH {
         return Err("calls nest too deeply before the stack pointer is installed".into());
     }
-    let function = elf
-        .functions()
+    let function = oer_tools_analysis_riscv_program::code::functions(elf)
         .map_err(|error| error.to_string())?
         .into_iter()
         .find(|function| function.address == entry)

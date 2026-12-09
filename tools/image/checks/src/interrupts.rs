@@ -1081,7 +1081,7 @@ fn cached_hook_references(
     reached: &BTreeSet<u32>,
     memory: &oer_chips_family_facts::Memory,
 ) -> Result<Vec<(u32, u32, u64)>> {
-    use oer_tools_analysis_elf::rv32::{Role, kind};
+    use oer_tools_analysis_riscv_program::rv32::{Role, kind};
     let mut references = BTreeSet::new();
     for section in elf.sections().filter(|section| section.executable) {
         for relocation in elf.relocations(section.index)? {

@@ -29,7 +29,7 @@ fn code(name: &'static str, words: Vec<u32>) -> Code {
 
 fn scan(code: Vec<Code>, entry: &str, top: u32) -> std::result::Result<(), String> {
     let bytes = executable(&code, &[]);
-    let elf = oer_tools_analysis_elf::Elf::executable(&bytes).unwrap();
+    let elf = oer_tools_analysis_riscv_program::rv32::executable(&bytes).unwrap();
     let address = elf.address(entry).unwrap() as u32;
     installs_stack_pointer(&elf, address, top, 0, &mut Default::default())
 }
@@ -181,8 +181,10 @@ fn a_jal_or_c_jal_call_on_the_path_is_followed_as_the_auipc_jalr_pair_is() {
 
 fn jump_target(words: Vec<u32>, site: u32) -> Option<u32> {
     let bytes = executable(&[code("jumper", words)], &[]);
-    let elf = oer_tools_analysis_elf::Elf::executable(&bytes).unwrap();
-    let function = elf.functions().unwrap().remove(0);
+    let elf = oer_tools_analysis_riscv_program::rv32::executable(&bytes).unwrap();
+    let function = oer_tools_analysis_riscv_program::code::functions(&elf)
+        .unwrap()
+        .remove(0);
     constant_jump_target(&elf, &function, site)
 }
 
@@ -270,8 +272,10 @@ fn a_functions_bytes_come_from_its_address_whatever_section_index_it_carries() {
         )],
         &[("label", 0, 0)],
     );
-    let elf = oer_tools_analysis_elf::Elf::executable(&bytes).unwrap();
-    let mut function = elf.functions().unwrap().remove(0);
+    let elf = oer_tools_analysis_riscv_program::rv32::executable(&bytes).unwrap();
+    let mut function = oer_tools_analysis_riscv_program::code::functions(&elf)
+        .unwrap()
+        .remove(0);
     let above = elf
         .sections()
         .position(|section| section.address > u64::from(function.address))

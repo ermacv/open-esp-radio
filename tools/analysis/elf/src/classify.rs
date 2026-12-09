@@ -78,12 +78,6 @@ pub fn object_kind(raw: u16) -> ObjectKind {
     }
 }
 
-/// The captured header profile shared by RV32 operations, independently of
-/// whether the object is relocatable or executable.
-pub fn is_riscv32_little_endian(bits: u8, little_endian: bool, machine: u16) -> bool {
-    bits == 32 && little_endian && machine == elf::EM_RISCV.0
-}
-
 /// Header-only recognition of a little-endian executable. This deliberately
 /// does not validate the remaining ELF structure or select an ISA.
 pub fn is_executable_image(bytes: &[u8]) -> bool {
@@ -156,16 +150,6 @@ mod tests {
                 expected
             );
         }
-    }
-
-    #[test]
-    fn rv32_profile_requires_the_machine_class_and_byte_order() {
-        assert!(is_riscv32_little_endian(32, true, elf::EM_RISCV.0));
-        for machine in [elf::EM_NONE, elf::EM_386, elf::EM_X86_64] {
-            assert!(!is_riscv32_little_endian(32, true, machine.0));
-        }
-        assert!(!is_riscv32_little_endian(64, true, elf::EM_RISCV.0));
-        assert!(!is_riscv32_little_endian(32, false, elf::EM_RISCV.0));
     }
 
     #[test]

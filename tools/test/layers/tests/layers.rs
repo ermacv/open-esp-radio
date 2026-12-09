@@ -437,6 +437,94 @@ fn scoped_dependencies(
         .collect()
 }
 
+/// The words of `source` that name an architecture: a RISC-V name
+/// (`riscv`, `rv32`, `rv64` in any case, as a word or a part of one), a
+/// machine constant (`EM_*`), a header flag of one (`EF_*`) or a
+/// relocation type (`R_<ARCH>_*`).
+fn architecture_names(source: &str) -> Vec<String> {
+    source
+        .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+        .filter(|word| {
+            let lower = word.to_ascii_lowercase();
+            lower.contains("riscv")
+                || lower.contains("rv32")
+                || lower.contains("rv64")
+                || word.starts_with("EM_")
+                || word.starts_with("EF_")
+                || (word.starts_with("R_")
+                    && word.get(2..).is_some_and(|rest| {
+                        rest.contains('_') && rest.starts_with(|c: char| c.is_ascii_uppercase())
+                    }))
+        })
+        .map(str::to_owned)
+        .collect()
+}
+
+/// The non-test source of the Rust files under `directory`: each file but a
+/// test file (`tests.rs`, `*_tests.rs`, a `tests/` directory), up to its
+/// first `#[cfg(test)]`.
+fn production_sources(directory: &Path, found: &mut Vec<(PathBuf, String)>) {
+    let Ok(entries) = std::fs::read_dir(directory) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if path.is_dir() {
+            if name != "tests" {
+                production_sources(&path, found);
+            }
+        } else if name.ends_with(".rs") && name != "tests.rs" && !name.ends_with("_tests.rs") {
+            let text = std::fs::read_to_string(&path).expect("a source file");
+            let production = text.split("#[cfg(test)]").next().unwrap_or("").to_owned();
+            found.push((path, production));
+        }
+    }
+}
+
+/// The ELF crate names no architecture: what one architecture gives an ELF
+/// file (its relocations, functions, attributes, machine) is its reader's,
+/// `tools/analysis/riscv-program` for RV32.
+#[test]
+fn the_elf_crate_names_no_architecture() {
+    let mut sources = Vec::new();
+    production_sources(&root().join("tools/analysis/elf/src"), &mut sources);
+    assert!(!sources.is_empty(), "the ELF crate has sources");
+    let named: Vec<String> = sources
+        .iter()
+        .flat_map(|(path, text)| {
+            architecture_names(text)
+                .into_iter()
+                .map(move |word| format!("{}: {word}", path.display()))
+        })
+        .collect();
+    assert!(named.is_empty(), "{named:#?}");
+}
+
+#[test]
+fn an_architecture_is_named_by_its_words_and_constants() {
+    for named in [
+        "pub mod rv32;",
+        "object::Architecture::Riscv32",
+        "use crate::riscv;",
+        "elf::EM_RISCV.0",
+        "EF_RISCV_RVE",
+        "R_RISCV_HI20",
+        "R_ARM_ABS32",
+        "\"rv64imac\"",
+    ] {
+        assert!(!architecture_names(named).is_empty(), "{named}");
+    }
+    for clean in [
+        "pub fn relocations(&self, index: usize)",
+        "R_ = 1; RVALUE",
+        "fn header(&self) -> Header",
+        "e_machine",
+    ] {
+        assert!(architecture_names(clean).is_empty(), "{clean}");
+    }
+}
+
 /// Every manifest under `directory`, `target` aside.
 fn manifests(directory: &Path, found: &mut Vec<PathBuf>) {
     let Ok(entries) = std::fs::read_dir(directory) else {

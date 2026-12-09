@@ -280,7 +280,7 @@ fn each_clause_of_an_installed_trap_refuses_by_name() {
 /// absolute symbol `__bound` equal to `h`'s address; and in `.rela.text`
 /// a `PCREL_HI20` at `f` naming `__bound` and one at `f + 4` naming `h`.
 fn relocated() -> Vec<u8> {
-    use oer_tools_analysis_elf::rv32::R_RISCV_PCREL_HI20;
+    use oer_tools_analysis_riscv_program::rv32::R_RISCV_PCREL_HI20;
     const BASE: u32 = 0x1000;
     let (f, h) = (BASE, BASE + 12);
     let auipc = |rd: u32, from: u32, to: u32| {

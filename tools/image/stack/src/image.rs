@@ -18,7 +18,7 @@ const SP: u8 = 2;
 mod tests;
 
 /// A defined code symbol and every alias at its address.
-pub use oer_tools_analysis_elf::Function;
+pub use oer_tools_analysis_riscv_program::code::Function;
 
 fn invalid(message: impl Into<String>) -> Error {
     Error::new(ErrorCode::Integrity, message)

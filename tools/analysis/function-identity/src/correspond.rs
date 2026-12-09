@@ -1274,7 +1274,7 @@ mod tests {
         jaccard_ppm, rows,
     };
     use crate::fingerprint::Function;
-    use oer_tools_analysis_elf::Code;
+    use oer_tools_analysis_riscv_program::code::Code;
     use std::convert::Infallible;
 
     /// A function of `name` in member `member` at symbol `symbol`, one

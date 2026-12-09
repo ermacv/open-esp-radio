@@ -27,11 +27,12 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use oer_tools_analysis_elf::{Elf, SymbolKind, Target, objects, rv32};
+use oer_tools_analysis_elf::{Elf, SymbolKind, Target, objects};
 use oer_tools_analysis_riscv_decode::{
     Computation, Extensions, Flow, Input, Instruction, Link, Reg, Register, Target as Jump, Value,
     decode,
 };
+use oer_tools_analysis_riscv_program::rv32;
 use serde::{Deserialize, Serialize};
 
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;

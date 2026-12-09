@@ -40,10 +40,13 @@
     clippy::indexing_slicing,
     reason = "host tool: the ban covers the code an image reaches"
 )]
+pub mod attributes;
+pub mod code;
 pub mod facts;
 pub mod mapping;
+pub mod rv32;
 pub mod tables;
-use oer_tools_analysis_elf::{ProgramHeaderKind, SectionKind, rv32};
+use oer_tools_analysis_elf::{ProgramHeaderKind, SectionKind};
 use oer_tools_analysis_riscv_model::*;
 
 /// `PF_X` of an [`ImageSegment`]'s raw ELF permissions.

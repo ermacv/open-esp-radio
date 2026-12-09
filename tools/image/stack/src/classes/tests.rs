@@ -488,7 +488,7 @@ fn an_unexplained_address_held_in_a_function_of_ours_is_refused() {
 /// - `HI20` at `f + 12` naming `g` (a use that makes `g`'s address),
 /// - `LO12_I` at `f + 16` naming `g` (its low part).
 fn relocated() -> Vec<u8> {
-    use oer_tools_analysis_elf::rv32::{
+    use oer_tools_analysis_riscv_program::rv32::{
         R_RISCV_HI20, R_RISCV_LO12_I, R_RISCV_PCREL_HI20, R_RISCV_PCREL_LO12_I, R_RISCV_RELAX,
     };
     const BASE: u32 = 0x1000;

@@ -9,6 +9,7 @@ publish = false
 description = "`cargo vendor-check`: vendor pins fetched, vendor diffs, provenance, the ROM and library copies, symbol lineage and the PHY archive audit"
 
 [dependencies]
+oer-tools-analysis-riscv-program = { path = "../../analysis/riscv-program" }
 oer-tools-analysis-blobray-application = { path = "../../analysis/blobray-application" }
 oer-tools-analysis-blobray-domain = { path = "../../analysis/blobray-domain" }
 oer-tools-chip-profile = { path = "../../chip/profile" }

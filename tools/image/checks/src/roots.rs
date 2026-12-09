@@ -73,7 +73,7 @@ impl View {
     /// words, where the stage has one.
     pub fn of(elf: &Elf<'_>, vector_table: Option<(&str, u32)>, holders: &[&str]) -> Result<Self> {
         let mut functions = BTreeMap::new();
-        for function in elf.functions()? {
+        for function in oer_tools_analysis_riscv_program::code::functions(elf)? {
             let end = function.address.saturating_add(function.size);
             for name in function.names {
                 functions.insert(name, (function.address, end));

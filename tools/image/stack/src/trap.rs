@@ -40,7 +40,6 @@ use crate::image::Function;
 use oer_portable_riscv::clic::MINTTHRESH;
 use oer_portable_riscv::machine::{MCAUSE, MEPC, MSCRATCH, MSTATUS, status};
 use oer_portable_riscv::trigger::TCONTROL;
-use oer_tools_analysis_elf::rv32::{self, Role};
 use oer_tools_analysis_riscv_decode::DECODED;
 use oer_tools_analysis_riscv_decode::{
     Access, AccessKind, Comparison, Csr, Extension, Flow, Input, Instruction, IntegerOp, Memory,
@@ -48,6 +47,7 @@ use oer_tools_analysis_riscv_decode::{
 };
 use oer_tools_analysis_riscv_model::{Error, ErrorCode, Result, Work};
 use oer_tools_analysis_riscv_program::facts::ImageFacts;
+use oer_tools_analysis_riscv_program::rv32::{self, Role};
 use std::collections::BTreeMap;
 
 /// The image symbol whose words an interrupt entry may store into outside

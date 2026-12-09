@@ -3,7 +3,7 @@
 //! Relocatable objects leave every relocated field unresolved, so identical
 //! source produces identical bytes except inside those fields. A function's
 //! fingerprint covers its code bytes with exactly the bits each relocation
-//! patches cleared ([`oer_tools_analysis_elf::rv32::mask`], the one relocation table),
+//! patches cleared ([`oer_tools_analysis_riscv_program::rv32::mask`], the one relocation table),
 //! followed by each relocation's type and, for a target inside the
 //! function's own section, its offset from the function start. Opcodes,
 //! registers and the relocation shape stay significant.
@@ -17,7 +17,8 @@
 //! relocations; the token sequence is the similarity feature of changed
 //! functions ([`similarity_ppm`]).
 
-use oer_tools_analysis_elf::{Code, Reference, Site, rv32};
+use oer_tools_analysis_riscv_program::code::{Code, Reference, Site};
+use oer_tools_analysis_riscv_program::rv32;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -161,7 +162,11 @@ pub fn functions_and_symbols(
     let mut symbols = BTreeSet::new();
     for object in oer_tools_analysis_elf::objects(bytes)? {
         let oer_tools_analysis_elf::Object { member, elf, .. } = object?;
-        functions.extend(elf.code(&member)?.iter().map(Function::of));
+        functions.extend(
+            oer_tools_analysis_riscv_program::code::code(&elf, &member)?
+                .iter()
+                .map(Function::of),
+        );
         symbols.extend(
             elf.symbols()
                 .filter(|s| {

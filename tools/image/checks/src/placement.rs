@@ -27,7 +27,7 @@ pub const BOOTSTRAP_REPORT: &str = "bootstrap-placement.txt";
 /// the linked bootstrap's bytes; this is the API the image pipeline and the
 /// shared script's link tests (`tests/placement.rs`) stand behind.
 pub fn bootstrap(sram: Region, flash: Region, elf: &[u8]) -> Result<String> {
-    let elf = oer_tools_analysis_elf::Elf::executable(elf)?;
+    let elf = oer_tools_analysis_riscv_program::rv32::executable(elf)?;
     let mut violations = Vec::new();
     let mut code_bytes = 0_u64;
     let mut constant_bytes = 0_u64;
@@ -114,7 +114,7 @@ pub struct Contract<'a> {
 pub fn audit(contract: &Contract<'_>, elf: &Path, binary: Option<&Path>) -> Result<String> {
     let (memory, placement) = (contract.memory, contract.placement);
     let bytes = fs::read(elf)?;
-    let elf = oer_tools_analysis_elf::Elf::executable(&bytes)?;
+    let elf = oer_tools_analysis_riscv_program::rv32::executable(&bytes)?;
     let symbols = elf.addresses();
     let symbol = |name: &str| -> Result<u64> {
         symbols

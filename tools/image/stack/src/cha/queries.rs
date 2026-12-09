@@ -7,11 +7,11 @@
 //! consumer skips still adds its PC.
 use super::audit::lifetime;
 use crate::dwarf::locations::LocationQueries;
-use oer_tools_analysis_elf::rv32::Role;
 use oer_tools_analysis_riscv_decode::IntegerOp;
 use oer_tools_analysis_riscv_lift::RiscvDecoder;
 use oer_tools_analysis_riscv_model::*;
 use oer_tools_analysis_riscv_program::facts::ImageFacts;
+use oer_tools_analysis_riscv_program::rv32::Role;
 
 /// The location queries of `image`, for [`crate::read_locations`] of the
 /// same ELF.
