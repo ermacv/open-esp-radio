@@ -13,7 +13,7 @@ use oer_tools_analysis_riscv_model::*;
 
 /// The relocated words of one object's read-only data.
 pub struct ObjectTables<'a> {
-    file: oer_tools_analysis_elf::Elf<'a>,
+    file: oer_tools_analysis_elf::Object<'a>,
     /// The static symbol table's section.
     symbol_table: Option<usize>,
     /// `((section, offset), (target section, target offset))`, sorted.
@@ -28,12 +28,13 @@ impl<'a> ObjectTables<'a> {
     /// Read the table words of the relocatable object `bytes`.
     pub fn new(bytes: &'a [u8], control: &mut Work) -> Result<Self> {
         control.bytes(bytes.len())?;
-        let file = oer_tools_analysis_elf::Elf::parse(bytes)
+        let file = oer_tools_analysis_elf::Object::read(bytes)
             .map_err(|error| invalid(error.to_string()))?;
+        let contents = file.contents();
         // The sections each RELA section relocates, sorted, to count the
         // RELA sections of a section by a search.
         let mut relocated = Vec::new();
-        for section in file.sections() {
+        for section in contents.sections() {
             control.checkpoint(1)?;
             if section.kind == SectionKind::Rela
                 && let Some(target) = section.relocates
@@ -44,7 +45,7 @@ impl<'a> ObjectTables<'a> {
         control.checkpoint(relocated.len() as u64)?;
         relocated.sort_unstable();
         let mut words = Vec::new();
-        for section in file.sections() {
+        for section in contents.sections() {
             control.checkpoint(1)?;
             let read_only_data = section.kind == SectionKind::Program
                 && section.allocated
@@ -61,7 +62,7 @@ impl<'a> ObjectTables<'a> {
             if rela != 1 {
                 continue;
             }
-            let relocations = file
+            let relocations = contents
                 .relocations(section.index)
                 .map_err(|error| invalid(error.to_string()))?;
             for relocation in relocations {
@@ -74,13 +75,17 @@ impl<'a> ObjectTables<'a> {
                 }
                 let (target_section, value) = match relocation.target {
                     Target::Symbol(index) => {
-                        let Ok(symbol) = file.raw_symbol_at(index) else {
+                        let Ok(symbol) = contents.raw_symbol_at(index) else {
                             continue;
                         };
-                        let Some(target_section) = symbol.section else {
+                        let oer_tools_analysis_elf::Place::InSection {
+                            section: target_section,
+                            offset,
+                        } = symbol.place
+                        else {
                             continue;
                         };
-                        (target_section, symbol.address)
+                        (target_section, offset)
                     }
                     Target::Section(index) => (index, 0),
                     Target::Absolute | Target::Other => continue,
@@ -88,13 +93,13 @@ impl<'a> ObjectTables<'a> {
                 let Some(target) = value.checked_add_signed(relocation.addend) else {
                     continue;
                 };
-                words.push(((section.index, relocation.at), (target_section, target)));
+                words.push(((section.index, relocation.offset), (target_section, target)));
             }
         }
         control.checkpoint(words.len() as u64)?;
         words.sort_unstable_by_key(|(key, _)| *key);
         drop(relocated);
-        let symbol_table = file.symbol_table_section();
+        let symbol_table = contents.symbol_table_section();
         Ok(Self {
             file,
             symbol_table,
@@ -134,12 +139,17 @@ impl TableEntries for ObjectTables<'_> {
         let Ok(index) = usize::try_from(symbol.index) else {
             return Ok(None);
         };
-        let Ok(table) = self.file.raw_symbol_at(index) else {
+        let Ok(table) = self.file.contents().raw_symbol_at(index) else {
             return Ok(None);
         };
-        let (Some(table_section), Some(start)) =
-            (table.section, table.address.checked_add_signed(*addend))
+        let oer_tools_analysis_elf::Place::InSection {
+            section: table_section,
+            offset,
+        } = table.place
         else {
+            return Ok(None);
+        };
+        let Some(start) = offset.checked_add_signed(*addend) else {
             return Ok(None);
         };
         let mut entries = Vec::new();
@@ -284,8 +294,9 @@ mod tests {
             )
             .unwrap();
         let bytes = object.write().unwrap();
-        let index = oer_tools_analysis_elf::Elf::parse(&bytes)
+        let index = oer_tools_analysis_elf::Object::read(&bytes)
             .unwrap()
+            .contents()
             .raw_symbols()
             .find(|s| s.name == Some(b".Ltable".as_slice()))
             .unwrap()
@@ -295,7 +306,8 @@ mod tests {
 
     /// The section header of the section named `name`: its file offset.
     fn header(bytes: &[u8], name: &str) -> usize {
-        let file = oer_tools_analysis_elf::Elf::parse(bytes).unwrap();
+        let read = oer_tools_analysis_elf::Object::read(bytes).unwrap();
+        let file = read.contents();
         let index = file.sections().find(|s| s.name == name).unwrap().index;
         let word = |at: usize| u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap());
         let half = |at: usize| u16::from_le_bytes(bytes[at..at + 2].try_into().unwrap());
@@ -304,7 +316,8 @@ mod tests {
 
     fn entries(bytes: &[u8], table: u64, count: Option<u32>) -> Option<Vec<u64>> {
         let tables = ObjectTables::new(bytes, &mut Work::new(u64::MAX)).unwrap();
-        let file = oer_tools_analysis_elf::Elf::parse(bytes).unwrap();
+        let read = oer_tools_analysis_elf::Object::read(bytes).unwrap();
+        let file = read.contents();
         let symbol = SymbolId {
             object: ObjectId {
                 artifact: ArtifactId::of_bytes(b"object"),
@@ -369,8 +382,9 @@ mod tests {
     #[test]
     fn a_section_two_rela_sections_relocate_names_no_entry() {
         let (mut bytes, table) = object(1);
-        let rodata = oer_tools_analysis_elf::Elf::parse(&bytes)
+        let rodata = oer_tools_analysis_elf::Object::read(&bytes)
             .unwrap()
+            .contents()
             .sections()
             .find(|s| s.name == ".rodata")
             .unwrap()

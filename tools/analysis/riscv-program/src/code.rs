@@ -1,9 +1,13 @@
-//! The functions of an RV32 file: its code symbols with every name at
-//! their address (`$x`, `$d` and `.L` are no functions), and a relocatable
-//! object's functions with their bytes and the relocations inside them.
-//! Addresses and sizes are RV32's, 32 bits.
+//! The functions of an RV32 file: an executable's code symbols with every
+//! name at their address (`$x`, `$d` and `.L` are no functions), and the
+//! functions of either kind with their bytes and the relocations inside
+//! them, at their places in their sections. Addresses and sizes are
+//! RV32's, 32 bits.
 
-use oer_tools_analysis_elf::{Elf, Error, Relocation, Result, Section, Symbol, SymbolKind, Target};
+use oer_tools_analysis_elf::{
+    Contents, Error, Executable, LinkedSection, LinkedSymbol, Place, Relocation, Result, Symbol,
+    SymbolKind, Target,
+};
 use std::collections::BTreeMap;
 
 /// A code symbol with every other name at its address.
@@ -73,12 +77,12 @@ pub struct Code<'data> {
 /// extends to the next code symbol of its section, or to the section's
 /// end. Mapping symbols (`$x`, `$d`) and local labels (`.L`) are not
 /// functions.
-pub fn functions(file: &Elf<'_>) -> Result<Vec<Function>> {
-    let sections: BTreeMap<usize, Section<'_>> = file
+pub fn functions(file: &Executable<'_>) -> Result<Vec<Function>> {
+    let sections: BTreeMap<usize, LinkedSection<'_>> = file
         .sections()
         .map(|section| (section.index, section))
         .collect();
-    let executable = |s: &Symbol<'_>| {
+    let executable = |s: &LinkedSymbol<'_>| {
         s.section
             .and_then(|index| sections.get(&index))
             .is_some_and(|section| section.executable)
@@ -159,46 +163,41 @@ pub fn functions(file: &Elf<'_>) -> Result<Vec<Function>> {
 /// relocations inside them. A relocation targeting the function's own
 /// section through its section symbol or a local symbol is a
 /// [`Reference::Local`] offset, addend included.
-pub fn code<'data>(file: &Elf<'data>, member: &str) -> Result<Vec<Code<'data>>> {
+pub fn code<'data>(file: &Contents<'data>, member: &str) -> Result<Vec<Code<'data>>> {
     sized_functions(file, member, |s| !s.name.is_empty())
 }
 
 /// Every defined, sized function symbol as [`code`] reads it,
 /// unnamed ones included.
-pub fn every_code<'data>(file: &Elf<'data>, member: &str) -> Result<Vec<Code<'data>>> {
+pub fn every_code<'data>(file: &Contents<'data>, member: &str) -> Result<Vec<Code<'data>>> {
     sized_functions(file, member, |_| true)
 }
 
 /// The defined, sized function symbols `keep` admits, with their bytes
 /// and relocations.
 fn sized_functions<'data>(
-    file: &Elf<'data>,
+    file: &Contents<'data>,
     member: &str,
     keep: impl Fn(&Symbol<'data>) -> bool,
 ) -> Result<Vec<Code<'data>>> {
     let mut relocations: BTreeMap<usize, Vec<Relocation>> = BTreeMap::new();
     for s in file.sections() {
-        relocations.insert(s.index, file.relocations(s.index)?.collect());
+        relocations.insert(s.index, file.relocations(s.index)?);
     }
     let mut out = Vec::new();
     for s in file.symbols() {
-        if s.kind != SymbolKind::Text || s.size == 0 || !s.defined || !keep(&s) {
+        if s.kind != SymbolKind::Text || s.size == 0 || !keep(&s) {
             continue;
         }
-        let Some(index) = s.section else { continue };
+        let Place::InSection {
+            section: index,
+            offset,
+        } = s.place
+        else {
+            continue;
+        };
         let header = file.section(index)?;
-        let start = s
-            .address
-            .checked_sub(header.address)
-            .ok_or_else(|| {
-                Error::new(format!(
-                    "{member}: {} at {:#x} lies below its section {} at {:#x}",
-                    s.name, s.address, header.name, header.address
-                ))
-            })
-            .and_then(|offset| {
-                usize::try_from(offset).map_err(|_| Error::new("function offset overflow"))
-            })?;
+        let start = usize::try_from(offset).map_err(|_| Error::new("function offset overflow"))?;
         let end = start
             .checked_add(usize::try_from(s.size).map_err(|_| Error::new("size overflow"))?)
             .ok_or_else(|| Error::new("function extent overflow"))?;
@@ -220,28 +219,37 @@ fn sized_functions<'data>(
                 .ok_or_else(|| {
                     Error::new(format!(
                         "{member}: {}: the relocation at {:#x} names a position outside the address space",
-                        s.name, r.at
+                        s.name, r.offset
                     ))
                 })
         };
         let mut sites = Vec::new();
         for r in relocations.get(&index).into_iter().flatten() {
             // The relocation's place in the function, if it is inside it.
-            let Some(offset) =
-                r.at.checked_sub(header.address)
-                    .and_then(|o| usize::try_from(o).ok())
-                    .filter(|offset| *offset < end)
-                    .and_then(|offset| offset.checked_sub(start))
+            let Some(offset) = usize::try_from(r.offset)
+                .ok()
+                .filter(|offset| *offset < end)
+                .and_then(|offset| offset.checked_sub(start))
             else {
                 continue;
             };
             let reference = match r.target {
                 Target::Symbol(target) => {
-                    let target = file.symbol_at(target)?;
-                    if target.section == Some(index)
-                        && (target.kind == SymbolKind::Section || !target.global)
-                    {
-                        local(r, signed_difference(target.address, header.address))?
+                    let target: Symbol<'_> = file.symbol_at(target)?;
+                    let own = match target.place {
+                        Place::InSection { section, offset }
+                            if section == index
+                                && (target.kind == SymbolKind::Section || !target.global) =>
+                        {
+                            Some(offset)
+                        }
+                        Place::InSection { .. }
+                        | Place::Absolute
+                        | Place::Common
+                        | Place::Undefined => None,
+                    };
+                    if let Some(offset) = own {
+                        local(r, i64::try_from(offset).ok())?
                     } else if target.name.is_empty() || target.kind == SymbolKind::Section {
                         Reference::Anonymous
                     } else {
@@ -268,16 +276,6 @@ fn sized_functions<'data>(
         });
     }
     Ok(out)
-}
-
-/// `minuend - subtrahend` of two of a file's addresses, if an `i64` holds it.
-fn signed_difference(minuend: u64, subtrahend: u64) -> Option<i64> {
-    match minuend.checked_sub(subtrahend) {
-        Some(ahead) => i64::try_from(ahead).ok(),
-        None => subtrahend
-            .checked_sub(minuend)
-            .and_then(|behind| 0_i64.checked_sub_unsigned(behind)),
-    }
 }
 
 #[cfg(test)]

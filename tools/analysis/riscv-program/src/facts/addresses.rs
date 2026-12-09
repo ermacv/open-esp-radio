@@ -2,7 +2,9 @@
 use super::invalid;
 use crate::code::Function;
 use crate::rv32;
-use oer_tools_analysis_elf::{Elf, Relocation, Symbol, Target};
+use oer_tools_analysis_elf::{
+    Executable, LinkedRelocation as Relocation, LinkedSymbol as Symbol, Target,
+};
 use oer_tools_analysis_riscv_model::*;
 
 /// A relocation's numerical ELF value. An undefined symbol's value is kept
@@ -68,7 +70,7 @@ pub struct AddressUse<'a> {
 
 impl<'a> AddressUse<'a> {
     pub(super) fn new(
-        file: &Elf<'a>,
+        file: &Executable<'a>,
         relocation: Relocation,
         lookup: &FunctionLookup<'_>,
         control: &mut Work,

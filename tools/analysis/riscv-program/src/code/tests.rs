@@ -4,6 +4,7 @@ use object::write::{
     SymbolSection,
 };
 use object::{Architecture, BinaryFormat, Endianness, SymbolFlags, SymbolScope};
+use oer_tools_analysis_elf::Object;
 
 /// A relocatable RV32 object whose `.text` holds `f` and its alias `g` at
 /// offset 0 (eight bytes: `lui a5, 0; lw a4, 0(a5)`, both relocated against
@@ -61,7 +62,8 @@ fn object() -> Vec<u8> {
 #[test]
 fn symbols_at_one_address_are_one_function_with_every_name() {
     let bytes = object();
-    let elf = Elf::parse(&bytes).unwrap();
+    let linked = linked(bytes, 0);
+    let elf = Executable::read(&linked).unwrap();
     let functions = functions(&elf).unwrap();
     assert_eq!(functions.len(), 2);
     assert_eq!(functions[0].names, ["f", "g"]);
@@ -73,8 +75,8 @@ fn symbols_at_one_address_are_one_function_with_every_name() {
 #[test]
 fn relocatable_code_carries_its_relocation_sites() {
     let bytes = object();
-    let elf = Elf::parse(&bytes).unwrap();
-    let code = code(&elf, "a.o").unwrap();
+    let elf = Object::read(&bytes).unwrap();
+    let code = code(elf.contents(), "a.o").unwrap();
     let f = code.iter().find(|c| c.name == "f").unwrap();
     assert_eq!(f.bytes.len(), 8);
     assert_eq!(
@@ -99,8 +101,9 @@ fn relocatable_code_carries_its_relocation_sites() {
 /// `bytes` with the address of its section `name` set to `address`: what a
 /// file may say that no linker writes.
 fn at_address(mut bytes: Vec<u8>, name: &str, address: u64) -> Vec<u8> {
-    let index = Elf::parse(&bytes)
+    let index = Object::read(&bytes)
         .unwrap()
+        .contents()
         .section_by_name(name)
         .unwrap()
         .index;
@@ -116,6 +119,58 @@ fn at_address(mut bytes: Vec<u8>, name: &str, address: u64) -> Vec<u8> {
     };
     let at = table + index * entry + sh_addr;
     bytes[at..at + width].copy_from_slice(&address.to_le_bytes()[..width]);
+    bytes
+}
+
+/// `bytes`, a relocatable object of either class, as a linked executable
+/// at `base`: its type `ET_EXEC`, every allocated section's address `base`
+/// and each of their symbols' values moved by `base`, as a link writes
+/// them.
+fn linked(mut bytes: Vec<u8>, base: u64) -> Vec<u8> {
+    let (sections, symbols) = {
+        let object = Object::read(&bytes).unwrap();
+        let contents = object.contents();
+        let sections: Vec<usize> = contents
+            .sections()
+            .filter(|s| s.allocated)
+            .map(|s| s.index)
+            .collect();
+        let symbols = contents
+            .sections()
+            .find(|s| s.kind == oer_tools_analysis_elf::SectionKind::SymbolTable)
+            .map(|s| (s.file_offset as usize, s.data.len()))
+            .unwrap();
+        (sections, symbols)
+    };
+    let wide = bytes[4] == 2;
+    let field = |bytes: &[u8], at: usize, width: usize| {
+        let mut value = [0; 8];
+        value[..width].copy_from_slice(&bytes[at..at + width]);
+        u64::from_le_bytes(value)
+    };
+    let add = |bytes: &mut Vec<u8>, at: usize, width: usize| {
+        let value = field(bytes, at, width).wrapping_add(base);
+        bytes[at..at + width].copy_from_slice(&value.to_le_bytes()[..width]);
+    };
+    bytes[16..18].copy_from_slice(&2u16.to_le_bytes());
+    // e_shoff, e_shentsize and sh_addr, and a symbol's st_shndx, st_value
+    // and size, by class.
+    let (table, entry, sh_addr, width) = if wide {
+        (field(&bytes, 0x28, 8), field(&bytes, 0x3a, 2), 0x10, 8)
+    } else {
+        (field(&bytes, 0x20, 4), field(&bytes, 0x2e, 2), 0x0c, 4)
+    };
+    let (table, entry) = (table as usize, entry as usize);
+    for &index in &sections {
+        add(&mut bytes, table + index * entry + sh_addr, width);
+    }
+    let (shndx, value, size) = if wide { (6, 8, 24) } else { (14, 4, 16) };
+    let (at, length) = symbols;
+    for symbol in (at..at + length).step_by(size) {
+        if sections.contains(&(field(&bytes, symbol + shndx, 2) as usize)) {
+            add(&mut bytes, symbol + value, width);
+        }
+    }
     bytes
 }
 
@@ -156,14 +211,14 @@ fn a_function_whose_extent_passes_the_address_space_is_refused_by_name() {
         });
     });
     assert_eq!(
-        functions(&Elf::parse(&bytes).unwrap())
+        functions(&Executable::read(&linked(bytes, 0)).unwrap())
             .unwrap_err()
             .to_string(),
         "function symbol far: its address 0xfffffffffffffffe and size 0x4 pass the address space"
     );
-    // Without it the object's functions are read.
-    let bytes = wide_object(|_, _| {});
-    let functions = functions(&Elf::parse(&bytes).unwrap()).unwrap();
+    // Without it the image's functions are read.
+    let bytes = linked(wide_object(|_, _| {}), 0);
+    let functions = functions(&Executable::read(&bytes).unwrap()).unwrap();
     assert_eq!(
         functions
             .iter()
@@ -174,26 +229,43 @@ fn a_function_whose_extent_passes_the_address_space_is_refused_by_name() {
 }
 
 #[test]
-fn a_section_whose_extent_passes_the_address_space_is_refused_by_name() {
-    // The sizeless `entry` extends to its section's end, which the file puts
-    // past the last address.
-    let bytes = at_address(wide_object(|_, _| {}), ".text", u64::MAX - 7);
+fn a_function_at_an_address_beyond_rv32_is_refused() {
+    // A sizeless `entry` at the start of a section the file puts at the last
+    // sixteen bytes but eight: an executable's symbol lies in its section,
+    // so its address is past RV32's before the section's end is.
+    let mut writer = Writer::new(BinaryFormat::Elf, Architecture::Riscv64, Endianness::Little);
+    let text = writer.section_id(StandardSection::Text);
+    writer.append_section_data(text, &[0; 16], 4);
+    writer.add_symbol(WriteSymbol {
+        name: b"entry".to_vec(),
+        value: 0,
+        size: 0,
+        kind: object::SymbolKind::Text,
+        scope: SymbolScope::Linkage,
+        weak: false,
+        section: SymbolSection::Section(text),
+        flags: SymbolFlags::None,
+    });
+    let bytes = linked(writer.write().unwrap(), u64::MAX - 7);
     assert_eq!(
-        functions(&Elf::parse(&bytes).unwrap())
+        functions(&Executable::read(&bytes).unwrap())
             .unwrap_err()
             .to_string(),
-        "section .text: its address 0xfffffffffffffff8 and size 0x10 pass the address space"
+        "symbol beyond RV32"
     );
 }
 
 #[test]
-fn a_function_below_its_section_is_refused_by_both_names() {
+fn an_object_s_function_is_at_its_place_whatever_its_section_s_address() {
+    // A relocatable object's values are places in their sections: an
+    // address the file gives its `.text` moves nothing.
     let bytes = at_address(object(), ".text", 0x1000);
+    let object = Object::read(&bytes).unwrap();
+    let code = code(object.contents(), "a.o").unwrap();
+    let f = code.iter().find(|c| c.name == "f").unwrap();
     assert_eq!(
-        code(&Elf::parse(&bytes).unwrap(), "a.o")
-            .unwrap_err()
-            .to_string(),
-        "a.o: f at 0x0 lies below its section .text at 0x1000"
+        f.bytes,
+        &object.contents().section_by_name(".text").unwrap().data[..8]
     );
 }
 
@@ -217,8 +289,8 @@ fn a_local_reference_is_its_offset_from_the_function_or_a_refusal() {
                 )
                 .unwrap();
         });
-        let elf = Elf::parse(&bytes).unwrap();
-        code(&elf, "a.o").map(|code| {
+        let elf = Object::read(&bytes).unwrap();
+        code(elf.contents(), "a.o").map(|code| {
             let f = code.iter().find(|code| code.name == "f").unwrap();
             f.sites.clone()
         })
@@ -264,19 +336,9 @@ fn a_local_reference_is_its_offset_from_the_function_or_a_refusal() {
             .unwrap();
     });
     assert_eq!(
-        code(&Elf::parse(&bytes).unwrap(), "a.o")
+        code(Object::read(&bytes).unwrap().contents(), "a.o")
             .unwrap_err()
             .to_string(),
         "a.o: f: the relocation at 0xc names a position outside the address space"
     );
-}
-
-#[test]
-fn addresses_differ_by_what_an_i64_holds_or_by_nothing() {
-    assert_eq!(signed_difference(8, 3), Some(5));
-    assert_eq!(signed_difference(3, 8), Some(-5));
-    assert_eq!(signed_difference(u64::MAX, u64::MAX - 1), Some(1));
-    assert_eq!(signed_difference(0, 1 << 63), Some(i64::MIN));
-    assert_eq!(signed_difference(1 << 63, 0), None);
-    assert_eq!(signed_difference(0, u64::MAX), None);
 }

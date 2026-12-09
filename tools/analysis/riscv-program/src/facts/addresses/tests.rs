@@ -126,7 +126,8 @@ fn image(
     let mut bytes = object.write().unwrap();
     // Convert the writer's ET_REL layout to ET_EXEC, placing its sections,
     // symbols and relocation sites at linked addresses. No second parser.
-    let file = Elf::parse(&bytes).unwrap();
+    let read = oer_tools_analysis_elf::Object::read(&bytes).unwrap();
+    let file = read.contents();
     let mut patches = Vec::new();
     let shoff = u32::from_le_bytes(bytes[32..36].try_into().unwrap()) as usize;
     for section in file.sections() {
@@ -153,13 +154,12 @@ fn image(
     }
     let symbols = file.section(file.symbol_table_section().unwrap()).unwrap();
     for symbol in file.symbols() {
-        if symbol
-            .section
-            .is_some_and(|index| file.section(index).unwrap().name == ".text")
+        if let oer_tools_analysis_elf::Place::InSection { section, offset } = symbol.place
+            && file.section(section).unwrap().name == ".text"
         {
             patches.push((
                 symbols.file_offset as usize + symbol.index * 16 + 4,
-                base + symbol.address as u32,
+                base + offset as u32,
             ));
         }
     }

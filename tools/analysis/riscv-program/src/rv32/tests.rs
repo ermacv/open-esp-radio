@@ -208,7 +208,7 @@ fn only_a_static_little_endian_rv32_executable_is_an_rv32_executable() {
     // The ELF crate reads every one of these as an executable or an ELF;
     // the wrapper refuses all but RV32.
     let rv32 = header(exec, riscv, false, true);
-    assert!(oer_tools_analysis_elf::Elf::executable(&rv32).is_ok());
+    assert!(oer_tools_analysis_elf::Executable::read(&rv32).is_ok());
     let rv32 = executable(&rv32).unwrap();
     assert_eq!(rv32.header().machine, riscv);
     for (name, bytes) in [
@@ -218,7 +218,7 @@ fn only_a_static_little_endian_rv32_executable_is_an_rv32_executable() {
         ("relocatable", header(ET_REL.0, riscv, false, true)),
     ] {
         assert!(
-            oer_tools_analysis_elf::Elf::parse(&bytes).is_ok(),
+            oer_tools_analysis_elf::File::read(&bytes).is_ok(),
             "{name}: an ELF"
         );
         assert!(executable(&bytes).is_err(), "{name}");
@@ -228,7 +228,7 @@ fn only_a_static_little_endian_rv32_executable_is_an_rv32_executable() {
         header(exec, riscv, true, true),
         header(exec, riscv, false, false),
     ] {
-        assert!(oer_tools_analysis_elf::Elf::executable(&bytes).is_ok());
+        assert!(oer_tools_analysis_elf::Executable::read(&bytes).is_ok());
         assert_eq!(
             executable(&bytes).err().map(|error| error.to_string()),
             Some("not a static little-endian RV32 executable".to_owned())

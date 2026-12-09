@@ -168,12 +168,12 @@ fn linked(mut bytes: Vec<u8>, base: u32, move_places: bool) -> Vec<u8> {
         let symbols = contents
             .sections()
             .find(|s| s.kind == SectionKind::SymbolTable)
-            .map(|s| (s.file_offset as usize, s.data.len()))
+            .map(|s| (usize::try_from(s.file_offset).unwrap(), s.data.len()))
             .unwrap();
         let relocations: Vec<(usize, usize)> = contents
             .sections()
             .filter(|s| s.kind == SectionKind::Rela)
-            .map(|s| (s.file_offset as usize, s.data.len()))
+            .map(|s| (usize::try_from(s.file_offset).unwrap(), s.data.len()))
             .collect();
         (sections, symbols, relocations)
     };

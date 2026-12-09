@@ -732,9 +732,9 @@ impl<'data> Reading<'data> {
             .map_err(|_| Error::new("ELF capture identities exhausted"))?;
         // `e_type` and `e_machine`: two bytes each at offsets 16 and 18 of
         // both classes' header, in the file's byte order.
-        let half = |at: usize| {
+        let half = |at: std::ops::Range<usize>| {
             bytes
-                .get(at..at + 2)
+                .get(at)
                 .and_then(|field| <[u8; 2]>::try_from(field).ok())
                 .map(|field| {
                     if file.is_little_endian() {
@@ -745,7 +745,7 @@ impl<'data> Reading<'data> {
                 })
                 .ok_or_else(|| Error::new("an ELF header without its type and machine"))
         };
-        let (e_type, machine) = (half(16)?, half(18)?);
+        let (e_type, machine) = (half(16..18)?, half(18..20)?);
         Ok(Self {
             file,
             capture_id,
