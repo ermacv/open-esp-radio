@@ -272,7 +272,10 @@ mod driver_flag_tests {
     #[test]
     fn the_driver_flag_is_its_own_and_no_other_cfg() {
         assert!(is_driver_flag(OsStr::new(&driver_flag("0123"))));
-        assert_eq!(driver_flag("0123"), "--cfg=oer_compiler_facts_driver=\"0123\"");
+        assert_eq!(
+            driver_flag("0123"),
+            "--cfg=oer_compiler_facts_driver=\"0123\""
+        );
         for other in ["--cfg=feature=\"x\"", "--cfg", "oer_compiler_facts_driver"] {
             assert!(!is_driver_flag(OsStr::new(other)), "{other}");
         }
