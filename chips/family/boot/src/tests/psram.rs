@@ -67,7 +67,8 @@ const PROFILE: OctalPsramProfile<u8> = OctalPsramProfile {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Op {
     ControllerClock,
-    Reset(bool),
+    AssertReset,
+    ReleaseReset,
     SelectPll,
     LimitCurrent(bool),
     SupplyLevel(u8),
@@ -147,8 +148,11 @@ impl MemoryClockRegisters for Owner {
     fn open_controller_clock(&mut self, _: Access<'_>) {
         self.record(Op::ControllerClock);
     }
-    fn reset_controller(&mut self, _: Access<'_>, asserted: bool) {
-        self.record(Op::Reset(asserted));
+    fn assert_controller_reset(&mut self, _: Access<'_>) {
+        self.record(Op::AssertReset);
+    }
+    fn release_controller_reset(&mut self, _: Access<'_>) {
+        self.record(Op::ReleaseReset);
     }
     fn select_memory_pll(&mut self, _: Access<'_>) {
         self.record(Op::SelectPll);
@@ -416,8 +420,8 @@ fn a_cold_psram_is_powered_clocked_configured_and_mapped_in_order() {
         ops[..7],
         [
             Op::ControllerClock,
-            Op::Reset(true),
-            Op::Reset(false),
+            Op::AssertReset,
+            Op::ReleaseReset,
             Op::SelectPll,
             Op::LimitCurrent(true),
             Op::SupplyLevel(7),

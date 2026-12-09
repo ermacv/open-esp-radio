@@ -367,7 +367,8 @@ enum Event {
     Memory,
     BusClock,
     Clock,
-    Reset(bool),
+    AssertReset,
+    ReleaseReset,
     Noise(u8, u8, u16, u16),
     Health(u16),
     Sample,
@@ -416,8 +417,11 @@ impl entropy::Registers for Soc<'_> {
     fn open_clock(&mut self, _: Access<'_>) {
         self.log.push(Event::Clock);
     }
-    fn reset(&mut self, _: Access<'_>, asserted: bool) {
-        self.log.push(Event::Reset(asserted));
+    fn assert_reset(&mut self, _: Access<'_>) {
+        self.log.push(Event::AssertReset);
+    }
+    fn release_reset(&mut self, _: Access<'_>) {
+        self.log.push(Event::ReleaseReset);
     }
     fn configure_noise(&mut self, _: Access<'_>, p: &entropy::Profile<u8, u16>) {
         self.log.push(Event::Noise(
@@ -475,8 +479,8 @@ fn soc_contains_every_secondary_opens_filters_then_starts_entropy_without_anothe
                 Event::Memory,
                 Event::BusClock,
                 Event::Clock,
-                Event::Reset(true),
-                Event::Reset(false),
+                Event::AssertReset,
+                Event::ReleaseReset,
                 Event::Noise(9, 10, 11, 12),
                 Event::Health(100),
                 Event::Sample,

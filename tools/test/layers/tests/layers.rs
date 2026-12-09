@@ -8254,29 +8254,28 @@ fn wifi_path(path: &str) -> bool {
 /// two lints, which expect them at their crate root with the step that
 /// cleans them as the reason: each with its sites of
 /// `struct_excessive_bools` and of `fn_params_excessive_bools` (one Clippy
-/// run of the branch, host and chip, the lints as warnings; a record, not
-/// checked) and what cleans it. An entry leaves in the change that cleans
+/// run on the host, the crate root's expectation of the two lints removed,
+/// the lints as warnings; code built only for the chip is not counted; a
+/// record, not checked) and what cleans it. An entry leaves in the change that cleans
 /// its package; none is added. The list is emptied after the stand
 /// campaign.
 const DEFERRED_BOOL_LINTS: &[(&str, usize, usize, &str)] = &[
-    ("chips/esp32s31/drivers/aes", 2, 0, BY_UNOWNED_ROWS),
     ("chips/esp32s31/hal", 14, 6, BY_FIELD_KINDS),
-    ("chips/esp32s31/platform/runtime", 0, 2, BY_EXCEPTION_PATH),
-    ("chips/esp32s31/radio/phy", 38, 5, BY_PHY_PROGRAMS),
-    ("chips/family/boot", 5, 2, BY_UNOWNED_ROWS),
-    ("chips/family/drivers/pmu", 2, 0, BY_UNOWNED_ROWS),
+    ("chips/esp32s31/platform/runtime", 0, 1, BY_EXCEPTION_PATH),
+    ("chips/esp32s31/radio/phy", 6, 28, BY_PHY_PROGRAMS),
+    ("chips/family/boot", 1, 12, BY_UNOWNED_ROWS),
+    ("chips/family/drivers/pmu", 1, 1, BY_UNOWNED_ROWS),
     (
         "chips/family/drivers/usb-serial-jtag",
-        2,
+        1,
         0,
         BY_UNOWNED_ROWS,
     ),
-    ("chips/family/drivers/watchdog", 1, 2, BY_UNOWNED_ROWS),
-    ("chips/family/platform/executor", 0, 3, BY_PUMP),
+    ("chips/family/drivers/watchdog", 1, 5, BY_UNOWNED_ROWS),
+    ("chips/family/platform/executor", 0, 0, BY_PUMP),
     ("chips/family/platform/interrupt-table", 0, 1, BY_PUMP),
-    ("chips/family/platform/runtime", 0, 2, BY_EXCEPTION_PATH),
-    ("chips/family/radio/coex", 1, 0, BY_RECEIVE),
-    ("chips/family/radio/phy", 2, 1, BY_PHY_PROGRAMS),
+    ("chips/family/platform/runtime", 0, 1, BY_EXCEPTION_PATH),
+    ("chips/family/radio/phy", 0, 7, BY_PHY_PROGRAMS),
 ];
 
 /// The package whose one `bool` parameter is a bit's value: the PAC (the

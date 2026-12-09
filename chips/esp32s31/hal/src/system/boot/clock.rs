@@ -456,16 +456,17 @@ impl<P: Placement, Q: Placement, R: Placement, S: Placement> MemoryClockRegister
         });
     }
 
-    fn reset_controller(&mut self, _: Access<'_>, asserted: bool) {
-        // The family's driver contract says the reset's state as a value.
-        let reset = if asserted {
-            oer_chips_esp32s31_pac::dictionaries::Reset::Asserted
-        } else {
-            oer_chips_esp32s31_pac::dictionaries::Reset::Released
-        };
+    fn assert_controller_reset(&mut self, _: Access<'_>) {
         self.hp_sys_clkrst.modify_psram_ctrl0(|w| {
-            w.set_reg_psram_axi_rst_en(reset)
-                .set_reg_psram_apb_rst_en(reset);
+            w.set_reg_psram_axi_rst_en(oer_chips_esp32s31_pac::dictionaries::Reset::Asserted)
+                .set_reg_psram_apb_rst_en(oer_chips_esp32s31_pac::dictionaries::Reset::Asserted);
+        });
+    }
+
+    fn release_controller_reset(&mut self, _: Access<'_>) {
+        self.hp_sys_clkrst.modify_psram_ctrl0(|w| {
+            w.set_reg_psram_axi_rst_en(oer_chips_esp32s31_pac::dictionaries::Reset::Released)
+                .set_reg_psram_apb_rst_en(oer_chips_esp32s31_pac::dictionaries::Reset::Released);
         });
     }
 
@@ -557,6 +558,24 @@ impl<'a, 'b, 'c, 'd>
             pmu: PmuBootClock::host(pmu)?,
             hp_alive_sys: HpAliveSysPllClock::host(hp_alive_sys)?,
         })
+    }
+}
+
+#[cfg(test)]
+impl<P: Placement, Q: Placement, R: Placement, S: Placement> ClockRegisters<P, Q, R, S> {
+    /// The clock owner over the blocks a test places.
+    pub(crate) fn parts(
+        hp_sys_clkrst: HpSysClkrstBootClock<P>,
+        lp_aon_clkrst: LpAonClkrstCpll<Q>,
+        pmu: PmuBootClock<R>,
+        hp_alive_sys: HpAliveSysPllClock<S>,
+    ) -> Self {
+        Self {
+            hp_sys_clkrst,
+            lp_aon_clkrst,
+            pmu,
+            hp_alive_sys,
+        }
     }
 }
 
