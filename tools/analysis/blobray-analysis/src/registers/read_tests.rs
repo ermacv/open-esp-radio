@@ -705,3 +705,16 @@ fn audit_stack_collection_preserves_live_maps_and_shared_roots() {
         );
     }
 }
+
+#[test]
+fn opaque_reads_are_a_csr_source_and_an_f_operation_s_integer_operands() {
+    let mask = |word: u32| opaque_read_registers(&word.to_le_bytes(), SemanticOp::None);
+    // `fcvt.s.w fa0, a0` reads `a0`.
+    assert_eq!(mask(0xd005_7553), 1 << 10);
+    // `flw fa0, 0(a0)`: its base is an address the model reads, no
+    // opaque read.
+    assert_eq!(mask(0x0005_2507), 0);
+    // `csrrw a0, mstatus, a1` reads `a1`; `addi a0, a0, 1` nothing opaque.
+    assert_eq!(mask(0x3005_9573), 1 << 11);
+    assert_eq!(mask(0x0015_0513), 0);
+}

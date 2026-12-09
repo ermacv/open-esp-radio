@@ -3106,6 +3106,43 @@ fn only_an_instruction_that_lowers_the_level_breaks_the_nesting_rule() {
 }
 
 #[test]
+fn a_trap_entry_refuses_every_zcmp_form() {
+    // Each 16-bit form in the low half of a word, `c.nop` in the high:
+    // `cm.push {ra}, -16`, which stores, and `cm.mvsa01 s1, s0`, which only
+    // copies two registers.
+    for (half, form) in [(0xb842_u32, "cm.push"), (0xaca2, "cm.mvsa01")] {
+        let mut entry = vec![0x0001_0000 | half];
+        entry.extend(PLATFORM_ENTRY);
+        let (elf, _) = trap_image(&entry);
+        let error = trap_entry(&elf, TEXT).unwrap_err();
+        assert!(
+            error.message.contains("a Zcmp instruction in a trap entry"),
+            "{form}: {error:?}"
+        );
+    }
+}
+
+#[test]
+fn a_trap_entry_refuses_a_jump_that_links_a_register_other_than_ra() {
+    // `jal t0, 8`; `lui a1, 0x42000; jalr a0, 0(a1)`: each target known.
+    for (words, form) in [
+        (vec![0x0080_02ef_u32], "jal t0"),
+        (vec![0x4200_05b7, 0x0005_8567], "jalr a0"),
+    ] {
+        let mut entry = words;
+        entry.extend(PLATFORM_ENTRY);
+        let (elf, _) = trap_image(&entry);
+        let error = trap_entry(&elf, TEXT).unwrap_err();
+        assert!(
+            error
+                .message
+                .contains("a jump that links a register other than ra"),
+            "{form}: {error:?}"
+        );
+    }
+}
+
+#[test]
 fn a_trap_entry_must_not_lower_the_level_before_its_handler() {
     let mut entry = PLATFORM_ENTRY.to_vec();
     entry.push(TAKE_NEXT);

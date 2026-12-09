@@ -345,7 +345,7 @@ fn audit_stack_swap_entries(
     entries: &[Symbols],
 ) -> Result<()> {
     use oer_portable_riscv::machine::MSCRATCH;
-    use oer_tools_analysis_riscv_decode::{Csr, CsrOp, Instruction, Operand, Reg};
+    use oer_tools_analysis_riscv_decode::{Csr, CsrOp, Operand, Reg};
     for name in entries.iter().flat_map(Symbols::names) {
         let address = *symbols
             .get(name.as_str())
@@ -361,15 +361,13 @@ fn audit_stack_swap_entries(
             .and_then(|bytes| oer_tools_analysis_riscv_decode::decode(bytes, DECODED).ok())
             .map(oer_tools_analysis_riscv_decode::Decoded::instruction)
             .ok_or_else(|| format!("the code has no instruction for `{name}`"))?;
-        let swaps = matches!(
-            instruction,
-            Instruction::Zicsr(Csr {
+        let swaps = instruction.csr()
+            == Some(Csr {
                 op: CsrOp::Write,
                 dest: Reg::SP,
                 source: Operand::Register(Reg::SP),
                 csr: MSCRATCH,
-            })
-        );
+            });
         if !swaps {
             return Err(format!(
                 "`{name}` touches the interrupted stack before swapping to its own: `{instruction}`"

@@ -43,7 +43,8 @@ use oer_portable_riscv::trigger::TCONTROL;
 use oer_tools_analysis_elf::rv32::{self, Role};
 use oer_tools_analysis_riscv_decode::DECODED;
 use oer_tools_analysis_riscv_decode::{
-    Base as Rv32i, Csr, Instruction, Reg, Stack, TrapReturn, decode,
+    Access, AccessKind, Comparison, Csr, Extension, Flow, Input, Instruction, IntegerOp, Memory,
+    Reg, Register, Target, Trap as DecodedTrap, TrapReturn, Width, decode,
 };
 use oer_tools_analysis_riscv_model::{Error, ErrorCode, Result, Work};
 use oer_tools_analysis_riscv_program::facts::ImageFacts;
@@ -196,7 +197,7 @@ fn check(
             let bytes = code(file, pc).ok_or_else(|| fail(pc, "leaves the code"))?;
             let decoded = decode(bytes, DECODED).map_err(|_| fail(pc, "undecodable"))?;
             let instruction = decoded.instruction();
-            if instruction == Instruction::TrapReturn(TrapReturn::Machine) {
+            if instruction.flow() == Flow::TrapReturn(TrapReturn::Machine) {
                 match state.phase {
                     Phase::Entry => return Err(fail(pc, "returns before calling its handler")),
                     Phase::Exit => {
@@ -744,177 +745,185 @@ impl State {
         Step::Next
     }
 
+    /// One instruction, as the decoder describes it: its flow, its
+    /// extension, its CSR access, its fence, its access and its
+    /// computations, asked in that order.
     fn step(&mut self, instruction: &Instruction, pc: u32) -> Step {
-        match *instruction {
+        let flow = instruction.flow();
+        match flow {
             // `mret` ends the walk before a step; another trap return ends
             // no trap of machine mode.
-            Instruction::TrapReturn(_) => Step::Fail("returns by a trap return of another mode"),
-            Instruction::Unimp => Step::Fail("traps before calling its handler"),
-            Instruction::I(inst) => match inst {
-                Rv32i::Lb { offset, base, dest } | Rv32i::Lbu { offset, base, dest } => {
-                    self.load(base, offset.as_i32().into(), 1, dest)
-                }
-                Rv32i::Lh { offset, base, dest } | Rv32i::Lhu { offset, base, dest } => {
-                    self.load(base, offset.as_i32().into(), 2, dest)
-                }
-                Rv32i::Lw { offset, base, dest } => {
-                    self.load(base, offset.as_i32().into(), 4, dest)
-                }
-                Rv32i::Sb { offset, base, src } => {
-                    self.store(base, offset.as_i32().into(), 1, self.get(src))
-                }
-                Rv32i::Sh { offset, base, src } => {
-                    self.store(base, offset.as_i32().into(), 2, self.get(src))
-                }
-                Rv32i::Sw { offset, base, src } => {
-                    self.store(base, offset.as_i32().into(), 4, self.get(src))
-                }
-                Rv32i::Lui { uimm, dest } => {
-                    self.set(dest, Value::Constant(uimm.as_u32()));
-                    Step::Next
-                }
-                Rv32i::Auipc { uimm, dest } => {
-                    self.set(dest, Value::Constant(pc.wrapping_add(uimm.as_u32())));
-                    Step::Next
-                }
-                Rv32i::Addi { imm, dest, src1 } => {
-                    let value = self.get(src1).add(imm.as_i32().into());
-                    self.set(dest, value);
-                    Step::Next
-                }
-                Rv32i::Add { dest, src1, src2 } => {
-                    let value = match (self.get(src1), self.get(src2)) {
-                        (Value::Constant(c), other) | (other, Value::Constant(c)) => {
-                            other.add(i64::from(c as i32))
-                        }
-                        _ => Value::Unknown,
-                    };
-                    self.set(dest, value);
-                    Step::Next
-                }
-                Rv32i::Xor { dest, src1, src2 } => {
-                    let value = self.get(src1).xor(self.get(src2));
-                    self.set(dest, value);
-                    Step::Next
-                }
-                Rv32i::Jal { offset, dest } => {
-                    let target = pc.wrapping_add(offset.as_u32());
-                    match dest {
-                        Reg::ZERO => Step::Jump(target),
-                        Reg::RA => Step::Call(target),
-                        _ => Step::Fail("a jump that links a register other than ra"),
-                    }
-                }
-                Rv32i::Jalr { offset, base, dest } => {
-                    let Value::Constant(target) = self.get(base).add(offset.as_i32().into()) else {
-                        return Step::Fail("an indirect transfer to an unknown target");
-                    };
-                    match dest {
-                        Reg::ZERO => Step::Jump(target & !1),
-                        Reg::RA => Step::Call(target & !1),
-                        _ => Step::Fail("a jump that links a register other than ra"),
-                    }
-                }
-                Rv32i::Bltu { offset, src1, src2 } | Rv32i::Bgeu { offset, src1, src2 } => {
-                    let target = pc.wrapping_add(offset.as_u32());
-                    let below = matches!(inst, Rv32i::Bltu { .. });
-                    let Some((lower_first, lower_second)) =
-                        self.compare(self.get(src1), self.get(src2))
-                    else {
-                        return self.fork(target);
-                    };
-                    // `bltu a, b` is taken when `a` is lower, `bgeu a, b`
-                    // when `b` is.
-                    let (mut taken, fallthrough) = if below {
-                        (lower_first, lower_second)
-                    } else {
-                        (lower_second, lower_first)
-                    };
-                    taken.pc = target;
-                    *self = fallthrough;
-                    Step::Branch(Box::new(taken))
-                }
-                Rv32i::Beq { offset, src1, src2 } | Rv32i::Bne { offset, src1, src2 } => {
-                    let target = pc.wrapping_add(offset.as_u32());
-                    // A flag the frame holds decides the branch.
-                    match (self.get(src1), self.get(src2)) {
-                        (Value::Constant(a), Value::Constant(b)) => {
-                            if (a == b) == matches!(inst, Rv32i::Beq { .. }) {
-                                Step::Jump(target)
-                            } else {
-                                Step::Next
-                            }
-                        }
-                        _ => self.fork(target),
-                    }
-                }
-                Rv32i::Blt { offset, .. } | Rv32i::Bge { offset, .. } => {
-                    self.fork(pc.wrapping_add(offset.as_u32()))
-                }
-                Rv32i::Fence { .. } => Step::Next,
-                Rv32i::Ecall | Rv32i::Ebreak => Step::Fail("a nested trap in a trap entry"),
-                other @ (Rv32i::Slti { .. }
-                | Rv32i::Sltiu { .. }
-                | Rv32i::Xori { .. }
-                | Rv32i::Ori { .. }
-                | Rv32i::Andi { .. }
-                | Rv32i::Slli { .. }
-                | Rv32i::Srli { .. }
-                | Rv32i::Srai { .. }
-                | Rv32i::Sub { .. }
-                | Rv32i::Sll { .. }
-                | Rv32i::Slt { .. }
-                | Rv32i::Sltu { .. }
-                | Rv32i::Srl { .. }
-                | Rv32i::Sra { .. }
-                | Rv32i::Or { .. }
-                | Rv32i::And { .. }) => {
-                    for dest in Instruction::I(other).writes().integers() {
-                        self.set(dest, Value::Unknown);
-                    }
-                    Step::Next
-                }
-            },
-            Instruction::Zicsr(
-                access @ Csr {
-                    op,
-                    dest,
-                    source,
-                    csr,
-                },
-            ) => {
-                use oer_tools_analysis_riscv_decode::Operand;
-                let operand = match source {
-                    Operand::Register(register) => self.get(register),
-                    Operand::Immediate(value) => Value::Constant(value),
-                };
-                let writes = access.writes_csr();
-                if crate::LevelDrop::of_csr(access).is_some() {
-                    return Step::Fail("an entry that lowers the interrupt level");
-                }
-                self.csr(op, dest, operand, writes, csr)
+            Flow::TrapReturn(_) => return Step::Fail("returns by a trap return of another mode"),
+            Flow::Trap(DecodedTrap::Illegal) => {
+                return Step::Fail("traps before calling its handler");
             }
-            Instruction::A(_) => Step::Fail("an atomic access in a trap entry"),
-            // `fence.i` writes no register and accesses no memory, as a fence.
-            Instruction::Zifencei => Step::Next,
-            Instruction::Zcmp(
-                Stack::Push { .. }
-                | Stack::Pop { .. }
-                | Stack::MoveToSaved { .. }
-                | Stack::MoveFromSaved { .. },
-            ) => Step::Fail("a Zcmp instruction in a trap entry"),
-            Instruction::M(_) | Instruction::Zba(_) | Instruction::Zbb(_) | Instruction::Zbs(_) => {
-                for dest in instruction.writes().integers() {
-                    self.set(dest, Value::Unknown);
-                }
-                Step::Next
+            Flow::Trap(DecodedTrap::EnvironmentCall | DecodedTrap::Breakpoint) => {
+                return Step::Fail("a nested trap in a trap entry");
             }
+            Flow::Next | Flow::Branch { .. } | Flow::Jump { .. } | Flow::Return { .. } => {}
+        }
+        match instruction.extension() {
+            Some(Extension::A) => return Step::Fail("an atomic access in a trap entry"),
             // Every floating-point instruction reads or changes a register
             // or `fcsr` of the interrupted code, which no trap saves.
-            Instruction::F(_) => {
-                Step::Fail("a floating-point instruction, whose state no trap saves")
+            Some(Extension::F) => {
+                return Step::Fail("a floating-point instruction, whose state no trap saves");
             }
+            Some(Extension::Zcmp) => return Step::Fail("a Zcmp instruction in a trap entry"),
+            _ => {}
         }
+        if let Some(
+            access @ Csr {
+                op,
+                dest,
+                source,
+                csr,
+            },
+        ) = instruction.csr()
+        {
+            use oer_tools_analysis_riscv_decode::Operand;
+            let operand = match source {
+                Operand::Register(register) => self.get(register),
+                Operand::Immediate(value) => Value::Constant(value),
+            };
+            let writes = access.writes_csr();
+            if crate::LevelDrop::of_csr(access).is_some() {
+                return Step::Fail("an entry that lowers the interrupt level");
+            }
+            return self.csr(op, dest, operand, writes, csr);
+        }
+        if instruction.fence().is_some() {
+            return Step::Next;
+        }
+        let bytes = |width| match width {
+            Width::Byte => 1,
+            Width::Half => 2,
+            Width::Word => 4,
+        };
+        match instruction.memory() {
+            Memory::None => {}
+            Memory::Access(Access {
+                base,
+                displacement,
+                kind,
+            }) => {
+                return match kind {
+                    AccessKind::Load {
+                        into: Register::Integer(dest),
+                        width,
+                    } => self.load(base, displacement.into(), bytes(width.width()), dest),
+                    AccessKind::Store {
+                        from: Register::Integer(src),
+                        width,
+                    } => self.store(base, displacement.into(), bytes(width), self.get(src)),
+                    // The A and F extensions failed above.
+                    AccessKind::Load { .. } | AccessKind::Store { .. } => {
+                        Step::Fail("a floating-point instruction, whose state no trap saves")
+                    }
+                    AccessKind::LoadReserved { .. }
+                    | AccessKind::StoreConditional { .. }
+                    | AccessKind::Atomic { .. } => Step::Fail("an atomic access in a trap entry"),
+                };
+            }
+            // Zcmp failed above.
+            Memory::Stack(_) => return Step::Fail("a Zcmp instruction in a trap entry"),
+        }
+        // A jump links `x0` or `ra`.
+        let transfer = |target: u32, link: Option<Reg>| match link {
+            None => Step::Jump(target),
+            Some(Reg::RA) => Step::Call(target),
+            Some(_) => Step::Fail("a jump that links a register other than ra"),
+        };
+        match flow {
+            Flow::Jump {
+                target: Target::Direct { offset },
+                link,
+            } => return transfer(pc.wrapping_add(offset.as_u32()), link.written()),
+            Flow::Jump {
+                target: Target::Indirect { base, offset },
+                link,
+            } => {
+                let Value::Constant(target) = self.get(base).add(offset.as_i32().into()) else {
+                    return Step::Fail("an indirect transfer to an unknown target");
+                };
+                return transfer(target & !1, link.written());
+            }
+            // `jalr x0, 0(ra)` or `0(t0)`.
+            Flow::Return { through } => {
+                let Value::Constant(target) = self.get(through) else {
+                    return Step::Fail("an indirect transfer to an unknown target");
+                };
+                return transfer(target & !1, None);
+            }
+            Flow::Branch {
+                comparison,
+                left,
+                right,
+                offset,
+            } => {
+                let target = pc.wrapping_add(offset.as_u32());
+                return match comparison {
+                    Comparison::LessUnsigned | Comparison::GreaterOrEqualUnsigned => {
+                        let Some((lower_first, lower_second)) =
+                            self.compare(self.get(left), self.get(right))
+                        else {
+                            return self.fork(target);
+                        };
+                        // `bltu a, b` is taken when `a` is lower, `bgeu a, b`
+                        // when `b` is.
+                        let (mut taken, fallthrough) = if comparison == Comparison::LessUnsigned {
+                            (lower_first, lower_second)
+                        } else {
+                            (lower_second, lower_first)
+                        };
+                        taken.pc = target;
+                        *self = fallthrough;
+                        Step::Branch(Box::new(taken))
+                    }
+                    // A flag the frame holds decides the branch.
+                    Comparison::Equal | Comparison::NotEqual => {
+                        match (self.get(left), self.get(right)) {
+                            (Value::Constant(a), Value::Constant(b)) => {
+                                if (a == b) == (comparison == Comparison::Equal) {
+                                    Step::Jump(target)
+                                } else {
+                                    Step::Next
+                                }
+                            }
+                            _ => self.fork(target),
+                        }
+                    }
+                    Comparison::Less | Comparison::GreaterOrEqual => self.fork(target),
+                };
+            }
+            Flow::Next | Flow::TrapReturn(_) | Flow::Trap(_) => {}
+        }
+        // `lui` and `auipc` give constants, `addi`, `add` and `xor` the
+        // values the walk follows; every other computation an unknown.
+        for computation in instruction.value().computations() {
+            let value = match computation.constant(pc) {
+                Some(constant) => Value::Constant(constant),
+                None => match (computation.op, computation.left, computation.right) {
+                    (IntegerOp::Add, Input::Register(src1), Input::Immediate(imm)) => {
+                        self.get(src1).add(imm.cast_signed().into())
+                    }
+                    (IntegerOp::Add, Input::Register(src1), Input::Register(src2)) => {
+                        match (self.get(src1), self.get(src2)) {
+                            (Value::Constant(c), other) | (other, Value::Constant(c)) => {
+                                other.add(i64::from(c as i32))
+                            }
+                            _ => Value::Unknown,
+                        }
+                    }
+                    (IntegerOp::Xor, Input::Register(src1), Input::Register(src2)) => {
+                        self.get(src1).xor(self.get(src2))
+                    }
+                    _ => Value::Unknown,
+                },
+            };
+            self.set(computation.dest, value);
+        }
+        Step::Next
     }
 
     fn fork(&self, target: u32) -> Step {
