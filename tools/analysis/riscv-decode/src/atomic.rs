@@ -5,9 +5,9 @@
 //! "A Extension for Atomic Instructions" (Zalrsc, Zaamo).
 use crate::Reg;
 use crate::effects::{Access, AccessKind, Memory, Registers};
-use crate::field;
 use crate::register_name;
 use core::fmt;
+use oer_portable_bounded::bits::U8;
 
 /// An atomic memory operation's ordering: its `aq` and `rl` bits.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -65,10 +65,15 @@ pub enum Atomic {
 
 /// The A instruction a 32-bit `word` encodes, if it is one.
 pub(crate) fn word(word: u32) -> Option<Atomic> {
-    if field::<0, 7>(word) != 0b010_1111 || field::<12, 3>(word) != 0b010 {
+    if U8::<7>::field_u32::<0>(word).get() != 0b010_1111
+        || U8::<3>::field_u32::<12>(word).get() != 0b010
+    {
         return None;
     }
-    let order = match (field::<26, 1>(word), field::<25, 1>(word)) {
+    let order = match (
+        U8::<1>::field_u32::<26>(word).get(),
+        U8::<1>::field_u32::<25>(word).get(),
+    ) {
         (0, 0) => AmoOrdering::Relaxed,
         (1, 0) => AmoOrdering::Acquire,
         (0, _) => AmoOrdering::Release,
@@ -79,7 +84,7 @@ pub(crate) fn word(word: u32) -> Option<Atomic> {
         Reg::field::<15>(word),
         Reg::field::<20>(word),
     );
-    let op = match field::<27, 5>(word) {
+    let op = match U8::<5>::field_u32::<27>(word).get() {
         0b00010 if src == Reg::ZERO => return Some(Atomic::LrW { order, dest, addr }),
         0b00011 => {
             return Some(Atomic::ScW {

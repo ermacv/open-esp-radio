@@ -2,6 +2,7 @@
 //! rights. What no segment holds is the bus's or nobody's.
 
 use crate::Width;
+use oer_portable_bounded::bits::{U8, U16};
 
 /// What a segment holds and what may be done with it.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -223,10 +224,23 @@ impl Memory {
         if !fits && !matches!(segment.contents, Contents::Code(_) | Contents::ReadOnly(_)) {
             return Some(Err(Fault::Unmapped(past)));
         }
-        let bytes = value.to_le_bytes();
-        let written = bytes
-            .iter()
-            .take(usize::try_from(width.bytes()).unwrap_or(0));
+        // The stored octets: the value's low `width` of them, each one
+        // written.
+        let (byte, half, word);
+        let written: &[u8] = match width {
+            Width::Byte => {
+                byte = [U8::<8>::field_u32::<0>(value).get()];
+                &byte
+            }
+            Width::Half => {
+                half = U16::<16>::field_u32::<0>(value).get().to_le_bytes();
+                &half
+            }
+            Width::Word => {
+                word = value.to_le_bytes();
+                &word
+            }
+        };
         Some(match &mut segment.contents {
             Contents::Code(_) | Contents::ReadOnly(_) => Err(Fault::ReadOnly),
             Contents::Data(memory) => {

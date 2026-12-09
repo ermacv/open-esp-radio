@@ -8,8 +8,8 @@
 //! of each quadrant).
 use crate::Reg;
 use crate::base::{Base, ShiftAmount};
-use crate::field;
 use crate::fields::{Imm, bits, signed};
+use oer_portable_bounded::bits::U8;
 
 /// The half of zeros: illegal by the ISA, and so decoded as `unimp`.
 ///
@@ -55,7 +55,7 @@ const fn six(word: u32) -> Imm {
 /// shifts by its low five bits only: bit 12 set is reserved (a custom
 /// extension's on RV32).
 fn shift(word: u32) -> Option<ShiftAmount> {
-    if field::<12, 1>(word) == 0 {
+    if U8::<1>::field_u32::<12>(word).get() == 0 {
         ShiftAmount::new(bits::<2, 5, 0>(word))
     } else {
         None
@@ -71,11 +71,11 @@ const fn word_offset(word: u32) -> Imm {
 /// The base form a 16-bit `half` of C expands to, if it is one.
 pub(crate) fn half(half: u16) -> Option<Base> {
     let word = u32::from(half);
-    let funct3 = field::<13, 3>(word);
+    let funct3 = U8::<3>::field_u32::<13>(word).get();
     let rd = Reg::field::<7>(word);
     let rs2 = Reg::field::<2>(word);
     let (rd_prime, rs2_prime) = (Reg::prime::<7>(word), Reg::prime::<2>(word));
-    let form = match (field::<0, 2>(word), funct3) {
+    let form = match (U8::<2>::field_u32::<0>(word).get(), funct3) {
         // C.ADDI4SPN: `addi rd', sp, nzuimm`; a zero immediate is reserved.
         (0b00, 0b000) => {
             let imm = bits::<11, 2, 4>(word)
@@ -152,7 +152,7 @@ pub(crate) fn half(half: u16) -> Option<Base> {
             Base::Lui { uimm, dest: rd }
         }
         // The arithmetic of quadrant 1 on `rd'`.
-        (0b01, 0b100) => match field::<10, 2>(word) {
+        (0b01, 0b100) => match U8::<2>::field_u32::<10>(word).get() {
             0b00 => Base::Srli {
                 shamt: shift(word)?,
                 dest: rd_prime,
@@ -170,10 +170,10 @@ pub(crate) fn half(half: u16) -> Option<Base> {
                 src1: rd_prime,
             },
             // C.SUB, C.XOR, C.OR, C.AND; bit 12 set is RV64's or Zcb's.
-            _ if field::<12, 1>(word) != 0 => return None,
+            _ if U8::<1>::field_u32::<12>(word).get() != 0 => return None,
             _ => {
                 let (dest, src1, src2) = (rd_prime, rd_prime, rs2_prime);
-                match field::<5, 2>(word) {
+                match U8::<2>::field_u32::<5>(word).get() {
                     0b00 => Base::Sub { dest, src1, src2 },
                     0b01 => Base::Xor { dest, src1, src2 },
                     0b10 => Base::Or { dest, src1, src2 },
@@ -208,7 +208,11 @@ pub(crate) fn half(half: u16) -> Option<Base> {
             base: Reg::SP,
         },
         // C.JR, C.MV, C.EBREAK, C.JALR, C.ADD.
-        (0b10, 0b100) => match (field::<12, 1>(word), rd == Reg::ZERO, rs2 == Reg::ZERO) {
+        (0b10, 0b100) => match (
+            U8::<1>::field_u32::<12>(word).get(),
+            rd == Reg::ZERO,
+            rs2 == Reg::ZERO,
+        ) {
             (0, true, true) => return None,
             (0, false, true) => Base::Jalr {
                 offset: Imm::ZERO,

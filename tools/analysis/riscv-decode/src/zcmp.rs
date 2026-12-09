@@ -7,8 +7,9 @@ use crate::effects::{Direction, Memory, Registers, StackAccess};
 use crate::extensions::Classified;
 use crate::flow::Flow;
 use crate::value::{Computation, Value};
-use crate::{Instruction, IntegerOp, Reg, field, register_name};
+use crate::{Instruction, IntegerOp, Reg, register_name};
 use core::fmt;
+use oer_portable_bounded::bits::U8;
 
 /// A Zcmp form: the stack forms have no 32-bit counterpart.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
@@ -132,7 +133,7 @@ const SAVED: [Reg; 12] = [
 
 /// Zcmp's three-bit saved-register field at bit `AT`: `s0`..`s7`.
 fn saved_prime<const AT: u32>(word: u32) -> Reg {
-    match field::<AT, 3>(word) {
+    match U8::<3>::field_u32::<AT>(word).get() {
         0 => Reg::constant::<8>(),
         1 => Reg::constant::<9>(),
         2 => Reg::constant::<18>(),
@@ -167,7 +168,7 @@ impl RegisterList {
     /// The list the four-bit `rlist` field of `word` names; the values
     /// below 4 name none.
     const fn of(word: u32) -> Option<Self> {
-        Some(match field::<4, 4>(word) {
+        Some(match U8::<4>::field_u32::<4>(word).get() {
             4 => Self::Ra,
             5 => Self::S0,
             6 => Self::S1,
@@ -212,7 +213,7 @@ impl RegisterList {
             Self::S7 | Self::S8 | Self::S9 => [48, 64, 80, 96],
             Self::S11 => [64, 80, 96, 112],
         };
-        match field::<2, 2>(word) {
+        match U8::<2>::field_u32::<2>(word).get() {
             0 => none,
             1 => one,
             2 => two,
@@ -253,7 +254,11 @@ pub fn list_registers(list: RegisterList) -> impl Iterator<Item = Reg> {
 /// form or reserved (Zcmt's table jumps, in the same space, are asked
 /// first: [`crate::zcmt`]).
 pub(crate) fn half(word: u32) -> Option<Classified> {
-    if (field::<0, 2>(word), field::<13, 3>(word)) != (2, 5) {
+    if (
+        U8::<2>::field_u32::<0>(word).get(),
+        U8::<3>::field_u32::<13>(word).get(),
+    ) != (2, 5)
+    {
         return None;
     }
     let zcmp = |stack| Classified::Found(Instruction::Zcmp(stack), Extension::Zcmp.set());
@@ -268,9 +273,9 @@ pub(crate) fn half(word: u32) -> Option<Classified> {
     };
     Some(
         match (
-            field::<8, 5>(word),
-            field::<10, 6>(word),
-            field::<5, 2>(word),
+            U8::<5>::field_u32::<8>(word).get(),
+            U8::<6>::field_u32::<10>(word).get(),
+            U8::<2>::field_u32::<5>(word).get(),
         ) {
             (0b11000, ..) => {
                 stack(frame.map(|(list, adjustment)| Stack::Push { list, adjustment }))
@@ -278,7 +283,9 @@ pub(crate) fn half(word: u32) -> Option<Classified> {
             (0b11010, ..) => pop(None),
             (0b11100, ..) => pop(Some(true)),
             (0b11110, ..) => pop(Some(false)),
-            (_, 0b101011, 1) if field::<7, 3>(word) != field::<2, 3>(word) => {
+            (_, 0b101011, 1)
+                if U8::<3>::field_u32::<7>(word).get() != U8::<3>::field_u32::<2>(word).get() =>
+            {
                 zcmp(Stack::MoveToSaved {
                     first: saved_prime::<7>(word),
                     second: saved_prime::<2>(word),

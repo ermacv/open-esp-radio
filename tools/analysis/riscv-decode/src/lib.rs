@@ -146,19 +146,6 @@ pub const DECODED: Extensions = RV32IMAC
     .union(Extension::Zcb.set())
     .union(Extension::Zcmp.set());
 
-/// The `WIDTH` bits of `word` from bit `AT` up, one to eight of them, as a
-/// byte: every field of an instruction is taken through here.
-pub(crate) const fn field<const AT: u32, const WIDTH: u32>(word: u32) -> u8 {
-    let (shift, mask) = const {
-        match (AT.checked_add(WIDTH), 8_u32.checked_sub(WIDTH)) {
-            (Some(end), Some(spare)) if WIDTH != 0 && end <= u32::BITS => (AT, u8::MAX >> spare),
-            _ => panic!("an instruction field is one to eight bits inside its word"),
-        }
-    };
-    let [low, ..] = (word >> shift).to_le_bytes();
-    low & mask
-}
-
 /// The right operand of a Zba, Zbb or Zbs integer form, or a CSR access's
 /// source.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

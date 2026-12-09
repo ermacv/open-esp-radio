@@ -5,8 +5,9 @@
 use crate::Extension;
 use crate::integer::{Integer, text};
 use crate::value::Value;
-use crate::{Extensions, Instruction, IntegerOp, Operand, Reg, field};
+use crate::{Extensions, Instruction, IntegerOp, Operand, Reg};
 use core::fmt;
+use oer_portable_bounded::bits::U8;
 
 /// A Zbs operation on the bit the right operand names.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -20,11 +21,11 @@ pub enum SingleBitOp {
 /// The Zbs form `word` encodes, if it is one.
 pub(crate) fn word(word: u32) -> Option<(Instruction, Extensions)> {
     let register = Operand::Register(Reg::field::<20>(word));
-    let shamt = Operand::Immediate(u32::from(field::<20, 5>(word)));
+    let shamt = Operand::Immediate(u32::from(U8::<5>::field_u32::<20>(word).get()));
     let (op, right) = match (
-        field::<0, 7>(word),
-        field::<25, 7>(word),
-        field::<12, 3>(word),
+        U8::<7>::field_u32::<0>(word).get(),
+        U8::<7>::field_u32::<25>(word).get(),
+        U8::<3>::field_u32::<12>(word).get(),
     ) {
         (0x33, 0x14, 1) => (SingleBitOp::Set, register),
         (0x33, 0x24, 1) => (SingleBitOp::Clear, register),

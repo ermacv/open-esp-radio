@@ -9,6 +9,7 @@ publish = false
 description = "Concrete RV32 execution of a function, under the extensions its caller gives, over typed memory segments and a bus, ending in its return or a typed stop"
 
 [dependencies]
+oer-portable-bounded = { path = "../../../portable/bounded" }
 oer-tools-analysis-riscv-decode = { path = "../riscv-decode" }
 
 [dev-dependencies]

@@ -4,10 +4,10 @@
 //! SOURCE: The RISC-V Instruction Set Manual, Volume I: Unprivileged ISA,
 //! "M Extension for Integer Multiplication and Division".
 use crate::effects::Registers;
-use crate::field;
 use crate::value::{Computation, Value};
 use crate::{IntegerOp, Reg, register_name};
 use core::fmt;
+use oer_portable_bounded::bits::U8;
 
 /// An M-extension instruction.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -24,7 +24,9 @@ pub enum Multiply {
 
 /// The M instruction a 32-bit `word` encodes, if it is one.
 pub(crate) fn word(word: u32) -> Option<Multiply> {
-    if field::<0, 7>(word) != 0b011_0011 || field::<25, 7>(word) != 0b000_0001 {
+    if U8::<7>::field_u32::<0>(word).get() != 0b011_0011
+        || U8::<7>::field_u32::<25>(word).get() != 0b000_0001
+    {
         return None;
     }
     let (dest, src1, src2) = (
@@ -32,7 +34,7 @@ pub(crate) fn word(word: u32) -> Option<Multiply> {
         Reg::field::<15>(word),
         Reg::field::<20>(word),
     );
-    Some(match field::<12, 3>(word) {
+    Some(match U8::<3>::field_u32::<12>(word).get() {
         0b000 => Multiply::Mul { dest, src1, src2 },
         0b001 => Multiply::Mulh { dest, src1, src2 },
         0b010 => Multiply::Mulhsu { dest, src1, src2 },

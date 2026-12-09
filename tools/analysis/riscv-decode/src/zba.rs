@@ -5,8 +5,9 @@
 use crate::Extension;
 use crate::integer::{Integer, text};
 use crate::value::Value;
-use crate::{Extensions, Instruction, IntegerOp, Operand, Reg, field};
+use crate::{Extensions, Instruction, IntegerOp, Operand, Reg};
 use core::fmt;
+use oer_portable_bounded::bits::U8;
 
 /// A Zba operation: `shNadd`, the left operand shifted by N, plus the
 /// right.
@@ -20,9 +21,9 @@ pub enum AddressOp {
 /// The Zba form `word` encodes, if it is one.
 pub(crate) fn word(word: u32) -> Option<(Instruction, Extensions)> {
     let op = match (
-        field::<0, 7>(word),
-        field::<25, 7>(word),
-        field::<12, 3>(word),
+        U8::<7>::field_u32::<0>(word).get(),
+        U8::<7>::field_u32::<25>(word).get(),
+        U8::<3>::field_u32::<12>(word).get(),
     ) {
         (0x33, 0x10, 2) => AddressOp::ShiftAdd1,
         (0x33, 0x10, 4) => AddressOp::ShiftAdd2,

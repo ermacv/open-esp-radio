@@ -6,13 +6,13 @@
 //! "RV32I Base Integer Instruction Set" (its instruction formats and the
 //! table of RV32I opcodes) and "Memory Ordering Instructions" (`fence`).
 use crate::effects::{Access, AccessKind, Extend, LoadWidth, Memory, Registers, Width};
-use crate::field;
 use crate::fields::{Imm, bits, immediate};
 use crate::float::Register;
 use crate::flow::{Comparison, Flow, Link, Target, Trap};
 use crate::value::{Computation, Input, Value};
 use crate::{IntegerOp, Reg, register_name};
 use core::fmt;
+use oer_portable_bounded::bits::U8;
 
 /// An immediate shift's amount: 0 to 31, as RV32 shifts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -21,8 +21,11 @@ pub struct ShiftAmount(u8);
 impl ShiftAmount {
     /// An amount of 0 to 31; none for a larger one.
     pub const fn new(amount: u32) -> Option<Self> {
-        let [low, _, _, _] = amount.to_le_bytes();
-        if amount < 32 { Some(Self(low)) } else { None }
+        if amount < 32 {
+            Some(Self(U8::<5>::field_u32::<0>(amount).get()))
+        } else {
+            None
+        }
     }
 
     /// The amount.
@@ -32,7 +35,7 @@ impl ShiftAmount {
 
     /// The five-bit amount of `word` at bit 20.
     const fn of(word: u32) -> Self {
-        Self(field::<20, 5>(word))
+        Self(U8::<5>::field_u32::<20>(word).get())
     }
 }
 
@@ -65,7 +68,7 @@ impl FenceSet {
     /// The set of the four bits of `word` from bit `AT` up: I, O, R, W
     /// from the highest.
     fn of<const AT: u32>(word: u32) -> Self {
-        let set = field::<AT, 4>(word);
+        let set = U8::<4>::field_u32::<AT>(word).get();
         Self {
             device_input: set & 0b1000 != 0,
             device_output: set & 0b0100 != 0,
@@ -343,10 +346,10 @@ pub(crate) fn word(word: u32) -> Option<Base> {
     let dest = Reg::field::<7>(word);
     let src1 = Reg::field::<15>(word);
     let src2 = Reg::field::<20>(word);
-    let funct3 = field::<12, 3>(word);
-    let funct7 = field::<25, 7>(word);
+    let funct3 = U8::<3>::field_u32::<12>(word).get();
+    let funct7 = U8::<7>::field_u32::<25>(word).get();
     let base = src1;
-    let form = match field::<0, 7>(word) {
+    let form = match U8::<7>::field_u32::<0>(word).get() {
         0b011_0111 => Base::Lui {
             uimm: imm_u(word),
             dest,
@@ -429,7 +432,7 @@ pub(crate) fn word(word: u32) -> Option<Base> {
         // `rs1`), as the ISA has implementations ignore them.
         0b000_1111 if funct3 == 0 => Base::Fence {
             fence: Fence {
-                fm: field::<28, 4>(word),
+                fm: U8::<4>::field_u32::<28>(word).get(),
                 pred: FenceSet::of::<24>(word),
                 succ: FenceSet::of::<20>(word),
                 dest,

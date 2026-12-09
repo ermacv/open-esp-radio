@@ -1,13 +1,13 @@
 //! The registers an encoding names: an integer register and a float
 //! register, each one of 32, made only from the encoding.
-use crate::field;
 use core::fmt;
 use oer_portable_bounded::Index;
+use oer_portable_bounded::bits::U8;
 
 /// The register a compressed form's three-bit field at bit `AT` names:
 /// the eighth to the fifteenth, of either file.
 fn prime<const AT: u32>(word: u32) -> Index<32> {
-    match field::<AT, 3>(word) {
+    match U8::<3>::field_u32::<AT>(word).get() {
         0 => Index::constant::<8>(),
         1 => Index::constant::<9>(),
         2 => Index::constant::<10>(),
@@ -33,9 +33,10 @@ macro_rules! register {
             }
 
             /// The register the five-bit field of `word` at bit `AT`
-            /// names: the shifted word's residue by 32 is that field.
+            /// names. The field is below 32, so its residue by 32 is
+            /// itself.
             pub(crate) fn field<const AT: u32>(word: u32) -> Self {
-                Self(Index::residue(word.wrapping_shr(AT) as usize))
+                Self(Index::residue(usize::from(U8::<5>::field_u32::<AT>(word).get())))
             }
 
             /// The register a compressed form's three-bit field at bit

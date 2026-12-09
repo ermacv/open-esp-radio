@@ -10,8 +10,9 @@
 //! Zfh formats and `C.FLD`/`C.FSD` are not single precision and stay
 //! undecoded.
 use crate::effects::{Access, AccessKind, LoadWidth, Memory, Registers, Width};
-use crate::{FReg, Reg, field};
+use crate::{FReg, Reg};
 use core::fmt;
+use oer_portable_bounded::bits::U8;
 
 /// One operand register and the file it names.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
@@ -134,7 +135,7 @@ impl Float {
 /// The rounding-mode field of `word`: 0–4 name a mode, 7 selects `frm`, 5
 /// and 6 are reserved.
 const fn rounding(word: u32) -> Option<Option<Rounding>> {
-    match field::<12, 3>(word) {
+    match U8::<3>::field_u32::<12>(word).get() {
         0 => Some(Some(Rounding::NearestEven)),
         1 => Some(Some(Rounding::TowardZero)),
         2 => Some(Some(Rounding::Down)),
@@ -151,10 +152,10 @@ pub(crate) fn word(word: u32) -> Option<Float> {
     use Register::{Float as F, Integer as X};
     // A register field names a register of the file its operand is in.
     let (xd, fd) = (Reg::field::<7>(word), FReg::field::<7>(word));
-    let funct3 = field::<12, 3>(word);
+    let funct3 = U8::<3>::field_u32::<12>(word).get();
     let (x1, f1) = (Reg::field::<15>(word), FReg::field::<15>(word));
     let f2 = FReg::field::<20>(word);
-    let funct7 = field::<25, 7>(word);
+    let funct7 = U8::<7>::field_u32::<25>(word).get();
     let operation = |mnemonic, operands, rounding| {
         Some(Float::Operation {
             mnemonic,
@@ -163,7 +164,7 @@ pub(crate) fn word(word: u32) -> Option<Float> {
         })
     };
     let fused = |mnemonic| {
-        if field::<25, 2>(word) != 0 {
+        if U8::<2>::field_u32::<25>(word).get() != 0 {
             return None;
         }
         let f3 = FReg::field::<27>(word);
@@ -173,7 +174,7 @@ pub(crate) fn word(word: u32) -> Option<Float> {
             rounding(word)?,
         )
     };
-    match field::<0, 7>(word) {
+    match U8::<7>::field_u32::<0>(word).get() {
         0x07 if funct3 == 2 => Some(Float::Load {
             dest: fd,
             base: x1,
@@ -228,10 +229,13 @@ pub(crate) fn word(word: u32) -> Option<Float> {
 pub(crate) fn compressed(half: u16) -> Option<Float> {
     let word = u32::from(half);
     // C.FLW/C.FSW: uimm[5:3] = [12:10], uimm[2] = [6], uimm[6] = [5].
-    let register_offset = (i32::from(field::<10, 3>(word)) << 3)
-        | (i32::from(field::<6, 1>(word)) << 2)
-        | (i32::from(field::<5, 1>(word)) << 6);
-    match (field::<0, 2>(word), field::<13, 3>(word)) {
+    let register_offset = (i32::from(U8::<3>::field_u32::<10>(word).get()) << 3)
+        | (i32::from(U8::<1>::field_u32::<6>(word).get()) << 2)
+        | (i32::from(U8::<1>::field_u32::<5>(word).get()) << 6);
+    match (
+        U8::<2>::field_u32::<0>(word).get(),
+        U8::<3>::field_u32::<13>(word).get(),
+    ) {
         (0, 3) => Some(Float::Load {
             dest: FReg::prime::<2>(word),
             base: Reg::prime::<7>(word),
@@ -246,15 +250,16 @@ pub(crate) fn compressed(half: u16) -> Option<Float> {
         (2, 3) => Some(Float::Load {
             dest: FReg::field::<7>(word),
             base: Reg::SP,
-            offset: (i32::from(field::<12, 1>(word)) << 5)
-                | (i32::from(field::<4, 3>(word)) << 2)
-                | (i32::from(field::<2, 2>(word)) << 6),
+            offset: (i32::from(U8::<1>::field_u32::<12>(word).get()) << 5)
+                | (i32::from(U8::<3>::field_u32::<4>(word).get()) << 2)
+                | (i32::from(U8::<2>::field_u32::<2>(word).get()) << 6),
         }),
         // C.FSWSP: uimm[5:2] = [12:9], uimm[7:6] = [8:7].
         (2, 7) => Some(Float::Store {
             source: FReg::field::<2>(word),
             base: Reg::SP,
-            offset: (i32::from(field::<9, 4>(word)) << 2) | (i32::from(field::<7, 2>(word)) << 6),
+            offset: (i32::from(U8::<4>::field_u32::<9>(word).get()) << 2)
+                | (i32::from(U8::<2>::field_u32::<7>(word).get()) << 6),
         }),
         _ => None,
     }
