@@ -64,7 +64,10 @@ one line of the table, and the lock is committed with it.
 [`deny.toml`](../deny.toml) states what the whole workspace may depend on:
 every advisory and yanked version is an error unless ignored with what
 removes it, each duplicate version is listed with who asks it, and crates
-come from crates.io alone. CI runs it on the `host` job; locally:
+come from crates.io alone. CI runs it as the `dependencies` job, beside
+`host`: what it reads changes outside the repository (a yanked version, a
+new advisory), so its failure ends that job red and leaves the lint and
+the tests running. Locally:
 
 ```sh
 cargo install cargo-deny --locked --version 0.22.3 --root <dir>

@@ -45,28 +45,6 @@ jobs:
         run: rustup show active-toolchain || rustup toolchain install
       - name: Format
         run: cargo fmt --all -- --check
-      # cargo-deny is built once a version and kept in the Actions cache,
-      # beside the repository, not in it; it is saved as soon as it is built,
-      # so a later red step does not lose it.
-      - name: The dependency check's program, from the cache
-        id: deny-cache
-        uses: actions/cache/restore@v4
-        with:
-          path: ~/.cargo-deny
-          key: cargo-deny-0.22.3-${{ runner.os }}
-      - name: The dependency check's program, built
-        if: steps.deny-cache.outputs.cache-hit != 'true'
-        run: cargo install cargo-deny --locked --version 0.22.3 --root ~/.cargo-deny
-      - name: The dependency check's program, into the cache
-        if: steps.deny-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
-        with:
-          path: ~/.cargo-deny
-          key: cargo-deny-0.22.3-${{ runner.os }}
-      - name: Dependencies
-        # Advisories, duplicate versions and sources by deny.toml; a stale
-        # entry of its lists is a warning, which `-D warnings` refuses.
-        run: ~/.cargo-deny/bin/cargo-deny check -D warnings advisories bans sources
       - name: Clippy
         # The workspace's lint table denies every warning of the compiler and
         # of Clippy, in every package: the command's exit is the gate.
@@ -101,6 +79,39 @@ jobs:
             RUSTFLAGS="--cfg $cfg" CARGO_TARGET_DIR="$PWD/target/cfg/$cfg" \
               cargo test --locked $packages
           done
+
+  # The dependency check is a job of its own: what it reads changes outside
+  # the repository (a yanked version, a new advisory), and its red must not
+  # skip the host job's lint and tests, which read only the repository.
+  dependencies:
+    if: github.event_name != 'workflow_dispatch' || inputs.mutants-package == ''
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Toolchain from rust-toolchain.toml
+        run: rustup show active-toolchain || rustup toolchain install
+      # cargo-deny is built once a version and kept in the Actions cache,
+      # beside the repository, not in it; it is saved as soon as it is built,
+      # so a later red step does not lose it.
+      - name: The dependency check's program, from the cache
+        id: deny-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.cargo-deny
+          key: cargo-deny-0.22.3-${{ runner.os }}
+      - name: The dependency check's program, built
+        if: steps.deny-cache.outputs.cache-hit != 'true'
+        run: cargo install cargo-deny --locked --version 0.22.3 --root ~/.cargo-deny
+      - name: The dependency check's program, into the cache
+        if: steps.deny-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.cargo-deny
+          key: cargo-deny-0.22.3-${{ runner.os }}
+      - name: Dependencies
+        # Advisories, duplicate versions and sources by deny.toml; a stale
+        # entry of its lists is a warning, which `-D warnings` refuses.
+        run: ~/.cargo-deny/bin/cargo-deny check -D warnings advisories bans sources
 
   chip:
     # Not on a pull request, nor on a push to clean-architecture.
