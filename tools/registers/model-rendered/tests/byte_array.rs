@@ -48,7 +48,7 @@ fn entries() {
             pairs
                 .entry(index)
                 .expect("an element")
-                .set_low(PairLow::from_bits(0xa0 + index as u8));
+                .set_low(PairLow::ZERO.with_low_value(0xa0 + index as u8));
         }
         println!("{}", pairs.entry(4).is_none());
     }

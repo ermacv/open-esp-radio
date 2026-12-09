@@ -488,7 +488,7 @@ fn a_word_layout_renders_cells_values_and_its_placement() {
         "pub const fn control(&self) -> &NodeControlCell {",
         "pub fn read(&self) -> NodeControl {",
         "pub fn write(&self, value: NodeControl) {",
-        "impl crate::LayoutWord for NodeControl {\ntype Word = u32;",
+        "impl oer_portable_mmio::LayoutWord for NodeControl {\ntype Word = u32;",
         "pub const fn owner(self) -> bool",
         "pub const fn with_owner(self, value: bool) -> Self",
         "pub const fn length(self) -> u16",
@@ -554,7 +554,7 @@ fn a_cpu_written_byte_layout_renders_a_typed_writer() {
     for item in [
         "pub struct HeadMut<'a> {\nbytes: &'a mut [u8; 8],",
         "pub fn set_flags(&mut self, value: HeadFlags)",
-        "impl crate::LayoutWord for HeadFlags {\ntype Word = u32;",
+        "impl oer_portable_mmio::LayoutWord for HeadFlags {\ntype Word = u32;",
         "pub struct HeadFlags(pub(crate) u32);",
         "pub const fn with_ready(self, value: bool) -> Self",
         "pub const fn with_state(self, value: u8) -> Option<Self>",

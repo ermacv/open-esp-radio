@@ -324205,7 +324205,7 @@ pub mod layouts {
         }
     }
 
-    impl crate::LayoutWord for WifiRxRateControlFlagsFlags {
+    impl oer_portable_mmio::LayoutWord for WifiRxRateControlFlagsFlags {
         type Word = u8;
 
         #[inline]
@@ -324339,7 +324339,7 @@ pub mod layouts {
         }
     }
 
-    impl crate::LayoutWord for WifiTxDescriptorPrefixFlags {
+    impl oer_portable_mmio::LayoutWord for WifiTxDescriptorPrefixFlags {
         type Word = u32;
 
         #[inline]
@@ -324426,7 +324426,7 @@ pub mod layouts {
         }
     }
 
-    impl crate::LayoutWord for WifiTxDescriptorPrefixPriority {
+    impl oer_portable_mmio::LayoutWord for WifiTxDescriptorPrefixPriority {
         type Word = u8;
 
         #[inline]
@@ -324501,7 +324501,7 @@ pub mod layouts {
         }
     }
 
-    impl crate::LayoutWord for WifiTxDescriptorPrefixSecurity {
+    impl oer_portable_mmio::LayoutWord for WifiTxDescriptorPrefixSecurity {
         type Word = u32;
 
         #[inline]
@@ -324666,7 +324666,7 @@ pub mod layouts {
         }
     }
 
-    impl crate::LayoutWord for PhyFrequencyI2cCommandCommand {
+    impl oer_portable_mmio::LayoutWord for PhyFrequencyI2cCommandCommand {
         type Word = u32;
 
         #[inline]
@@ -324826,7 +324826,7 @@ pub mod layouts {
         }
     }
 
-    impl crate::LayoutWord for PhyFrequencyMemoryRecordCapAndSdm {
+    impl oer_portable_mmio::LayoutWord for PhyFrequencyMemoryRecordCapAndSdm {
         type Word = u32;
 
         #[inline]
@@ -324898,7 +324898,7 @@ pub mod layouts {
         }
     }
 
-    impl crate::LayoutWord for PhyFrequencyMemoryRecordSdmHigh {
+    impl oer_portable_mmio::LayoutWord for PhyFrequencyMemoryRecordSdmHigh {
         type Word = u32;
 
         #[inline]
@@ -324936,7 +324936,7 @@ pub mod layouts {
         }
     }
 
-    impl crate::LayoutWord for PhyFrequencyMemoryRecordXtalDuty {
+    impl oer_portable_mmio::LayoutWord for PhyFrequencyMemoryRecordXtalDuty {
         type Word = u32;
 
         #[inline]
@@ -325305,7 +325305,7 @@ pub mod layouts {
         }
     }
 
-    impl crate::LayoutWord for WifiRxDmaDescriptorControl {
+    impl oer_portable_mmio::LayoutWord for WifiRxDmaDescriptorControl {
         type Word = u32;
 
         #[inline]
@@ -325362,7 +325362,7 @@ pub mod layouts {
         }
     }
 
-    impl crate::LayoutWord for WifiRxDmaDescriptorBuffer {
+    impl oer_portable_mmio::LayoutWord for WifiRxDmaDescriptorBuffer {
         type Word = u32;
 
         #[inline]
@@ -325422,7 +325422,7 @@ pub mod layouts {
         }
     }
 
-    impl crate::LayoutWord for WifiRxDmaDescriptorNext {
+    impl oer_portable_mmio::LayoutWord for WifiRxDmaDescriptorNext {
         type Word = u32;
 
         #[inline]
@@ -325668,7 +325668,7 @@ pub mod layouts {
         }
     }
 
-    impl crate::LayoutWord for WifiBeaconRxDescriptorControl {
+    impl oer_portable_mmio::LayoutWord for WifiBeaconRxDescriptorControl {
         type Word = u32;
 
         #[inline]
@@ -325725,7 +325725,7 @@ pub mod layouts {
         }
     }
 
-    impl crate::LayoutWord for WifiBeaconRxDescriptorBuffer {
+    impl oer_portable_mmio::LayoutWord for WifiBeaconRxDescriptorBuffer {
         type Word = u32;
 
         #[inline]
@@ -325782,7 +325782,7 @@ pub mod layouts {
         }
     }
 
-    impl crate::LayoutWord for WifiBeaconRxDescriptorNext {
+    impl oer_portable_mmio::LayoutWord for WifiBeaconRxDescriptorNext {
         type Word = u32;
 
         #[inline]
@@ -325928,7 +325928,7 @@ pub mod layouts {
         }
     }
 
-    impl crate::LayoutWord for WifiTxopEntryControl {
+    impl oer_portable_mmio::LayoutWord for WifiTxopEntryControl {
         type Word = u32;
 
         #[inline]
@@ -326210,7 +326210,7 @@ pub mod layouts {
         }
     }
 
-    impl crate::LayoutWord for WifiTxDmaDescriptorControl {
+    impl oer_portable_mmio::LayoutWord for WifiTxDmaDescriptorControl {
         type Word = u32;
 
         #[inline]
@@ -326267,7 +326267,7 @@ pub mod layouts {
         }
     }
 
-    impl crate::LayoutWord for WifiTxDmaDescriptorBuffer {
+    impl oer_portable_mmio::LayoutWord for WifiTxDmaDescriptorBuffer {
         type Word = u32;
 
         #[inline]
@@ -326327,7 +326327,7 @@ pub mod layouts {
         }
     }
 
-    impl crate::LayoutWord for WifiTxDmaDescriptorNext {
+    impl oer_portable_mmio::LayoutWord for WifiTxDmaDescriptorNext {
         type Word = u32;
 
         #[inline]
@@ -326556,7 +326556,7 @@ pub mod layouts {
         }
     }
 
-    impl crate::LayoutWord for AxiDmaDescriptorControl {
+    impl oer_portable_mmio::LayoutWord for AxiDmaDescriptorControl {
         type Word = u32;
 
         #[inline]
@@ -326611,7 +326611,7 @@ pub mod layouts {
         }
     }
 
-    impl crate::LayoutWord for AxiDmaDescriptorBuffer {
+    impl oer_portable_mmio::LayoutWord for AxiDmaDescriptorBuffer {
         type Word = u32;
 
         #[inline]
@@ -326669,7 +326669,7 @@ pub mod layouts {
         }
     }
 
-    impl crate::LayoutWord for AxiDmaDescriptorNext {
+    impl oer_portable_mmio::LayoutWord for AxiDmaDescriptorNext {
         type Word = u32;
 
         #[inline]
@@ -326709,7 +326709,7 @@ pub mod layouts {
         pub const ZERO: Self = Self(0);
     }
 
-    impl crate::LayoutWord for AxiDmaDescriptorPadding {
+    impl oer_portable_mmio::LayoutWord for AxiDmaDescriptorPadding {
         type Word = u32;
 
         #[inline]
@@ -326854,7 +326854,7 @@ pub mod layouts {
         }
     }
 
-    impl crate::LayoutWord for WifiRxControlPrefixRssi {
+    impl oer_portable_mmio::LayoutWord for WifiRxControlPrefixRssi {
         type Word = u8;
 
         #[inline]
@@ -326926,7 +326926,7 @@ pub mod layouts {
         }
     }
 
-    impl crate::LayoutWord for WifiRxControlPrefixRate {
+    impl oer_portable_mmio::LayoutWord for WifiRxControlPrefixRate {
         type Word = u8;
 
         #[inline]
@@ -326959,7 +326959,7 @@ pub mod layouts {
         }
     }
 
-    impl crate::LayoutWord for WifiRxControlPrefixHeSiga1 {
+    impl oer_portable_mmio::LayoutWord for WifiRxControlPrefixHeSiga1 {
         type Word = u32;
 
         #[inline]
@@ -326992,7 +326992,7 @@ pub mod layouts {
         }
     }
 
-    impl crate::LayoutWord for WifiRxControlPrefixRxendState {
+    impl oer_portable_mmio::LayoutWord for WifiRxControlPrefixRxendState {
         type Word = u8;
 
         #[inline]
@@ -327025,7 +327025,7 @@ pub mod layouts {
         }
     }
 
-    impl crate::LayoutWord for WifiRxControlPrefixHeSiga2 {
+    impl oer_portable_mmio::LayoutWord for WifiRxControlPrefixHeSiga2 {
         type Word = u16;
 
         #[inline]
@@ -327058,7 +327058,7 @@ pub mod layouts {
         }
     }
 
-    impl crate::LayoutWord for WifiRxControlPrefixTimestamp {
+    impl oer_portable_mmio::LayoutWord for WifiRxControlPrefixTimestamp {
         type Word = u32;
 
         #[inline]
@@ -327091,7 +327091,7 @@ pub mod layouts {
         }
     }
 
-    impl crate::LayoutWord for WifiRxControlPrefixHeMuRuSize {
+    impl oer_portable_mmio::LayoutWord for WifiRxControlPrefixHeMuRuSize {
         type Word = u8;
 
         #[inline]
@@ -327124,7 +327124,7 @@ pub mod layouts {
         }
     }
 
-    impl crate::LayoutWord for WifiRxControlPrefixHeMuRuPosition {
+    impl oer_portable_mmio::LayoutWord for WifiRxControlPrefixHeMuRuPosition {
         type Word = u8;
 
         #[inline]
@@ -327157,7 +327157,7 @@ pub mod layouts {
         }
     }
 
-    impl crate::LayoutWord for WifiRxControlPrefixSingleMpdu {
+    impl oer_portable_mmio::LayoutWord for WifiRxControlPrefixSingleMpdu {
         type Word = u8;
 
         #[inline]
@@ -327190,7 +327190,7 @@ pub mod layouts {
         }
     }
 
-    impl crate::LayoutWord for WifiRxControlPrefixBbFormat {
+    impl oer_portable_mmio::LayoutWord for WifiRxControlPrefixBbFormat {
         type Word = u8;
 
         #[inline]
@@ -327235,7 +327235,7 @@ pub mod layouts {
         }
     }
 
-    impl crate::LayoutWord for WifiRxControlPrefixChannelEstimate {
+    impl oer_portable_mmio::LayoutWord for WifiRxControlPrefixChannelEstimate {
         type Word = u16;
 
         #[inline]
@@ -327304,7 +327304,7 @@ pub mod layouts {
         }
     }
 
-    impl crate::LayoutWord for WifiRxControlPrefixHeSigB {
+    impl oer_portable_mmio::LayoutWord for WifiRxControlPrefixHeSigB {
         type Word = u32;
 
         #[inline]
@@ -327337,7 +327337,7 @@ pub mod layouts {
         }
     }
 
-    impl crate::LayoutWord for WifiRxControlPrefixHeMuCommon {
+    impl oer_portable_mmio::LayoutWord for WifiRxControlPrefixHeMuCommon {
         type Word = u32;
 
         #[inline]
@@ -327417,7 +327417,7 @@ pub mod layouts {
         }
     }
 
-    impl crate::LayoutWord for WifiRxControlTailSignalLength {
+    impl oer_portable_mmio::LayoutWord for WifiRxControlTailSignalLength {
         type Word = u16;
 
         #[inline]
@@ -327450,7 +327450,7 @@ pub mod layouts {
         }
     }
 
-    impl crate::LayoutWord for WifiRxControlTailDumpLength {
+    impl oer_portable_mmio::LayoutWord for WifiRxControlTailDumpLength {
         type Word = u16;
 
         #[inline]
@@ -327483,7 +327483,7 @@ pub mod layouts {
         }
     }
 
-    impl crate::LayoutWord for WifiRxControlTailRxState {
+    impl oer_portable_mmio::LayoutWord for WifiRxControlTailRxState {
         type Word = u8;
 
         #[inline]
@@ -327516,7 +327516,7 @@ pub mod layouts {
         }
     }
 
-    impl crate::LayoutWord for WifiRxControlTailByte0005Opaque {
+    impl oer_portable_mmio::LayoutWord for WifiRxControlTailByte0005Opaque {
         type Word = u8;
 
         #[inline]
@@ -327724,7 +327724,7 @@ pub mod layouts {
         }
     }
 
-    impl crate::LayoutWord for WifiTxMetadataEntryControl {
+    impl oer_portable_mmio::LayoutWord for WifiTxMetadataEntryControl {
         type Word = u32;
 
         #[inline]
@@ -327817,7 +327817,7 @@ pub mod layouts {
         }
     }
 
-    impl crate::LayoutWord for WifiTxMetadataEntryDelimiters {
+    impl oer_portable_mmio::LayoutWord for WifiTxMetadataEntryDelimiters {
         type Word = u32;
 
         #[inline]
@@ -328022,7 +328022,7 @@ pub mod layouts {
         }
     }
 
-    impl crate::LayoutWord for BleBufferHeaderNext {
+    impl oer_portable_mmio::LayoutWord for BleBufferHeaderNext {
         type Word = u32;
 
         #[inline]
@@ -328101,7 +328101,7 @@ pub mod layouts {
         }
     }
 
-    impl crate::LayoutWord for BleBufferHeaderPacketBase {
+    impl oer_portable_mmio::LayoutWord for BleBufferHeaderPacketBase {
         type Word = u32;
 
         #[inline]
@@ -328243,7 +328243,7 @@ pub mod layouts {
         }
     }
 
-    impl crate::LayoutWord for BleBufferHeaderPduTarget {
+    impl oer_portable_mmio::LayoutWord for BleBufferHeaderPduTarget {
         type Word = u32;
 
         #[inline]
@@ -328304,7 +328304,7 @@ pub mod layouts {
         }
     }
 
-    impl crate::LayoutWord for BleBufferHeaderCompletion {
+    impl oer_portable_mmio::LayoutWord for BleBufferHeaderCompletion {
         type Word = u32;
 
         #[inline]
@@ -328424,7 +328424,7 @@ pub mod layouts {
         }
     }
 
-    impl crate::LayoutWord for BleBufferHeaderAllocation {
+    impl oer_portable_mmio::LayoutWord for BleBufferHeaderAllocation {
         type Word = u32;
 
         #[inline]
@@ -328484,7 +328484,7 @@ pub mod layouts {
         }
     }
 
-    impl crate::LayoutWord for BleBufferHeaderPrevious {
+    impl oer_portable_mmio::LayoutWord for BleBufferHeaderPrevious {
         type Word = u32;
 
         #[inline]
@@ -328610,7 +328610,7 @@ pub mod layouts {
         pub const ZERO: Self = Self(0);
     }
 
-    impl crate::LayoutWord for BleRxPacketPrefixByte0000Opaque {
+    impl oer_portable_mmio::LayoutWord for BleRxPacketPrefixByte0000Opaque {
         type Word = u32;
 
         #[inline]
@@ -328673,7 +328673,7 @@ pub mod layouts {
         }
     }
 
-    impl crate::LayoutWord for BleRxPacketPrefixByte0004Opaque {
+    impl oer_portable_mmio::LayoutWord for BleRxPacketPrefixByte0004Opaque {
         type Word = u32;
 
         #[inline]
@@ -328694,7 +328694,7 @@ pub mod layouts {
         pub const ZERO: Self = Self(0);
     }
 
-    impl crate::LayoutWord for BleRxPacketPrefixByte0008Opaque {
+    impl oer_portable_mmio::LayoutWord for BleRxPacketPrefixByte0008Opaque {
         type Word = u32;
 
         #[inline]
@@ -328945,7 +328945,7 @@ pub mod layouts {
         }
     }
 
-    impl crate::LayoutWord for BleRxPacketPrefixResult {
+    impl oer_portable_mmio::LayoutWord for BleRxPacketPrefixResult {
         type Word = u32;
 
         #[inline]
@@ -328978,7 +328978,7 @@ pub mod layouts {
         }
     }
 
-    impl crate::LayoutWord for BleRxPacketPrefixByte0010Opaque {
+    impl oer_portable_mmio::LayoutWord for BleRxPacketPrefixByte0010Opaque {
         type Word = u32;
 
         #[inline]
@@ -328999,7 +328999,7 @@ pub mod layouts {
         pub const ZERO: Self = Self(0);
     }
 
-    impl crate::LayoutWord for BleRxPacketPrefixByte0014Opaque {
+    impl oer_portable_mmio::LayoutWord for BleRxPacketPrefixByte0014Opaque {
         type Word = u32;
 
         #[inline]
@@ -329037,7 +329037,7 @@ pub mod layouts {
         }
     }
 
-    impl crate::LayoutWord for BleRxPacketPrefixAuxiliary {
+    impl oer_portable_mmio::LayoutWord for BleRxPacketPrefixAuxiliary {
         type Word = u32;
 
         #[inline]
@@ -329070,7 +329070,7 @@ pub mod layouts {
         }
     }
 
-    impl crate::LayoutWord for BleRxPacketPrefixPduHeader {
+    impl oer_portable_mmio::LayoutWord for BleRxPacketPrefixPduHeader {
         type Word = u8;
 
         #[inline]
@@ -329103,7 +329103,7 @@ pub mod layouts {
         }
     }
 
-    impl crate::LayoutWord for BleRxPacketPrefixPayloadLength {
+    impl oer_portable_mmio::LayoutWord for BleRxPacketPrefixPayloadLength {
         type Word = u8;
 
         #[inline]
@@ -329260,7 +329260,7 @@ pub mod layouts {
         pub const ZERO: Self = Self(0);
     }
 
-    impl crate::LayoutWord for BleTxPacketPrefixByte0000Opaque {
+    impl oer_portable_mmio::LayoutWord for BleTxPacketPrefixByte0000Opaque {
         type Word = u32;
 
         #[inline]
@@ -329321,7 +329321,7 @@ pub mod layouts {
         }
     }
 
-    impl crate::LayoutWord for BleTxPacketPrefixAllocation {
+    impl oer_portable_mmio::LayoutWord for BleTxPacketPrefixAllocation {
         type Word = u32;
 
         #[inline]
@@ -329342,7 +329342,7 @@ pub mod layouts {
         pub const ZERO: Self = Self(0);
     }
 
-    impl crate::LayoutWord for BleTxPacketPrefixByte0008Opaque {
+    impl oer_portable_mmio::LayoutWord for BleTxPacketPrefixByte0008Opaque {
         type Word = u32;
 
         #[inline]
@@ -329363,7 +329363,7 @@ pub mod layouts {
         pub const ZERO: Self = Self(0);
     }
 
-    impl crate::LayoutWord for BleTxPacketPrefixByte000cOpaque {
+    impl oer_portable_mmio::LayoutWord for BleTxPacketPrefixByte000cOpaque {
         type Word = u32;
 
         #[inline]
@@ -329401,7 +329401,7 @@ pub mod layouts {
         }
     }
 
-    impl crate::LayoutWord for BleTxPacketPrefixPduHeader {
+    impl oer_portable_mmio::LayoutWord for BleTxPacketPrefixPduHeader {
         type Word = u8;
 
         #[inline]
@@ -329439,7 +329439,7 @@ pub mod layouts {
         }
     }
 
-    impl crate::LayoutWord for BleTxPacketPrefixPayloadLength {
+    impl oer_portable_mmio::LayoutWord for BleTxPacketPrefixPayloadLength {
         type Word = u8;
 
         #[inline]
@@ -329925,7 +329925,7 @@ pub mod layouts {
         }
     }
 
-    impl crate::LayoutWord for BleSchedulerItemHardwareNext {
+    impl oer_portable_mmio::LayoutWord for BleSchedulerItemHardwareNext {
         type Word = u32;
 
         #[inline]
@@ -330026,7 +330026,7 @@ pub mod layouts {
         }
     }
 
-    impl crate::LayoutWord for BleSchedulerItemContext {
+    impl oer_portable_mmio::LayoutWord for BleSchedulerItemContext {
         type Word = u32;
 
         #[inline]
@@ -330151,7 +330151,7 @@ pub mod layouts {
         }
     }
 
-    impl crate::LayoutWord for BleSchedulerItemLinkState {
+    impl oer_portable_mmio::LayoutWord for BleSchedulerItemLinkState {
         type Word = u32;
 
         #[inline]
@@ -330208,7 +330208,7 @@ pub mod layouts {
         }
     }
 
-    impl crate::LayoutWord for BleSchedulerItemSequenceStart {
+    impl oer_portable_mmio::LayoutWord for BleSchedulerItemSequenceStart {
         type Word = u32;
 
         #[inline]
@@ -330265,7 +330265,7 @@ pub mod layouts {
         }
     }
 
-    impl crate::LayoutWord for BleSchedulerItemSequenceDuration {
+    impl oer_portable_mmio::LayoutWord for BleSchedulerItemSequenceDuration {
         type Word = u32;
 
         #[inline]
@@ -330394,7 +330394,7 @@ pub mod layouts {
         }
     }
 
-    impl crate::LayoutWord for BleSchedulerItemRateAndPower {
+    impl oer_portable_mmio::LayoutWord for BleSchedulerItemRateAndPower {
         type Word = u32;
 
         #[inline]
@@ -330533,7 +330533,7 @@ pub mod layouts {
         }
     }
 
-    impl crate::LayoutWord for BleSchedulerItemChannelAndPriority {
+    impl oer_portable_mmio::LayoutWord for BleSchedulerItemChannelAndPriority {
         type Word = u32;
 
         #[inline]
@@ -330639,7 +330639,7 @@ pub mod layouts {
         }
     }
 
-    impl crate::LayoutWord for BleSchedulerItemWord001cOpaque {
+    impl oer_portable_mmio::LayoutWord for BleSchedulerItemWord001cOpaque {
         type Word = u32;
 
         #[inline]
@@ -330712,7 +330712,7 @@ pub mod layouts {
         }
     }
 
-    impl crate::LayoutWord for BleSchedulerItemAllocationNumber {
+    impl oer_portable_mmio::LayoutWord for BleSchedulerItemAllocationNumber {
         type Word = u32;
 
         #[inline]
@@ -330884,7 +330884,7 @@ pub mod layouts {
         }
     }
 
-    impl crate::LayoutWord for BleSchedulerItemCoexistencePriority {
+    impl oer_portable_mmio::LayoutWord for BleSchedulerItemCoexistencePriority {
         type Word = u32;
 
         #[inline]
@@ -330924,7 +330924,7 @@ pub mod layouts {
         pub const ZERO: Self = Self(0);
     }
 
-    impl crate::LayoutWord for BleSchedulerItemWord0028Opaque {
+    impl oer_portable_mmio::LayoutWord for BleSchedulerItemWord0028Opaque {
         type Word = u32;
 
         #[inline]
@@ -331014,7 +331014,7 @@ pub mod layouts {
         }
     }
 
-    impl crate::LayoutWord for BleSchedulerItemReceiveWait {
+    impl oer_portable_mmio::LayoutWord for BleSchedulerItemReceiveWait {
         type Word = u32;
 
         #[inline]
@@ -331075,7 +331075,7 @@ pub mod layouts {
         }
     }
 
-    impl crate::LayoutWord for BleSchedulerItemListPolicy {
+    impl oer_portable_mmio::LayoutWord for BleSchedulerItemListPolicy {
         type Word = u32;
 
         #[inline]
@@ -331132,7 +331132,7 @@ pub mod layouts {
         }
     }
 
-    impl crate::LayoutWord for BleSchedulerItemCapturedAnchor {
+    impl oer_portable_mmio::LayoutWord for BleSchedulerItemCapturedAnchor {
         type Word = u32;
 
         #[inline]
@@ -331268,7 +331268,7 @@ pub mod layouts {
         }
     }
 
-    impl crate::LayoutWord for BleSchedulerItemStatus {
+    impl oer_portable_mmio::LayoutWord for BleSchedulerItemStatus {
         type Word = u32;
 
         #[inline]
@@ -331308,7 +331308,7 @@ pub mod layouts {
         pub const ZERO: Self = Self(0);
     }
 
-    impl crate::LayoutWord for BleSchedulerItemWord003cOpaque {
+    impl oer_portable_mmio::LayoutWord for BleSchedulerItemWord003cOpaque {
         type Word = u32;
 
         #[inline]
@@ -331348,7 +331348,7 @@ pub mod layouts {
         pub const ZERO: Self = Self(0);
     }
 
-    impl crate::LayoutWord for BleSchedulerItemWord0040Opaque {
+    impl oer_portable_mmio::LayoutWord for BleSchedulerItemWord0040Opaque {
         type Word = u32;
 
         #[inline]
@@ -331405,7 +331405,7 @@ pub mod layouts {
         }
     }
 
-    impl crate::LayoutWord for BleSchedulerItemRawStart {
+    impl oer_portable_mmio::LayoutWord for BleSchedulerItemRawStart {
         type Word = u32;
 
         #[inline]
@@ -331462,7 +331462,7 @@ pub mod layouts {
         }
     }
 
-    impl crate::LayoutWord for BleSchedulerItemRawEnd {
+    impl oer_portable_mmio::LayoutWord for BleSchedulerItemRawEnd {
         type Word = u32;
 
         #[inline]
@@ -331677,7 +331677,7 @@ pub mod layouts {
         }
     }
 
-    impl crate::LayoutWord for BleSchedulerItemControl {
+    impl oer_portable_mmio::LayoutWord for BleSchedulerItemControl {
         type Word = u32;
 
         #[inline]
@@ -331737,7 +331737,7 @@ pub mod layouts {
         }
     }
 
-    impl crate::LayoutWord for BleSchedulerItemPrevious {
+    impl oer_portable_mmio::LayoutWord for BleSchedulerItemPrevious {
         type Word = u32;
 
         #[inline]
@@ -331797,7 +331797,7 @@ pub mod layouts {
         }
     }
 
-    impl crate::LayoutWord for BleSchedulerItemCompletionNext {
+    impl oer_portable_mmio::LayoutWord for BleSchedulerItemCompletionNext {
         type Word = u32;
 
         #[inline]
@@ -331854,7 +331854,7 @@ pub mod layouts {
         }
     }
 
-    impl crate::LayoutWord for BleSchedulerItemRecycleCallback {
+    impl oer_portable_mmio::LayoutWord for BleSchedulerItemRecycleCallback {
         type Word = u32;
 
         #[inline]
@@ -331911,7 +331911,7 @@ pub mod layouts {
         }
     }
 
-    impl crate::LayoutWord for BleSchedulerItemBufferRecycleCallback {
+    impl oer_portable_mmio::LayoutWord for BleSchedulerItemBufferRecycleCallback {
         type Word = u32;
 
         #[inline]
@@ -332357,7 +332357,7 @@ pub mod layouts {
         }
     }
 
-    impl crate::LayoutWord for BleLinkStateTxPath {
+    impl oer_portable_mmio::LayoutWord for BleLinkStateTxPath {
         type Word = u32;
 
         #[inline]
@@ -332500,7 +332500,7 @@ pub mod layouts {
         }
     }
 
-    impl crate::LayoutWord for BleLinkStateScanResponse {
+    impl oer_portable_mmio::LayoutWord for BleLinkStateScanResponse {
         type Word = u32;
 
         #[inline]
@@ -332627,7 +332627,7 @@ pub mod layouts {
         }
     }
 
-    impl crate::LayoutWord for BleLinkStateRxPath {
+    impl oer_portable_mmio::LayoutWord for BleLinkStateRxPath {
         type Word = u32;
 
         #[inline]
@@ -332775,7 +332775,7 @@ pub mod layouts {
         }
     }
 
-    impl crate::LayoutWord for BleLinkStateControlPolicy {
+    impl oer_portable_mmio::LayoutWord for BleLinkStateControlPolicy {
         type Word = u32;
 
         #[inline]
@@ -332848,7 +332848,7 @@ pub mod layouts {
         }
     }
 
-    impl crate::LayoutWord for BleLinkStateWord0010Opaque {
+    impl oer_portable_mmio::LayoutWord for BleLinkStateWord0010Opaque {
         type Word = u32;
 
         #[inline]
@@ -332924,7 +332924,7 @@ pub mod layouts {
         }
     }
 
-    impl crate::LayoutWord for BleLinkStatePacketPolicy {
+    impl oer_portable_mmio::LayoutWord for BleLinkStatePacketPolicy {
         type Word = u32;
 
         #[inline]
@@ -333147,7 +333147,7 @@ pub mod layouts {
         }
     }
 
-    impl crate::LayoutWord for BleLinkStateReceiveContext {
+    impl oer_portable_mmio::LayoutWord for BleLinkStateReceiveContext {
         type Word = u32;
 
         #[inline]
@@ -333187,7 +333187,7 @@ pub mod layouts {
         pub const ZERO: Self = Self(0);
     }
 
-    impl crate::LayoutWord for BleLinkStateWord001cOpaque {
+    impl oer_portable_mmio::LayoutWord for BleLinkStateWord001cOpaque {
         type Word = u32;
 
         #[inline]
@@ -333302,7 +333302,7 @@ pub mod layouts {
         }
     }
 
-    impl crate::LayoutWord for BleLinkStateRxList {
+    impl oer_portable_mmio::LayoutWord for BleLinkStateRxList {
         type Word = u32;
 
         #[inline]
@@ -333513,7 +333513,7 @@ pub mod layouts {
         }
     }
 
-    impl crate::LayoutWord for BleLinkStateOwnAddressPolicy {
+    impl oer_portable_mmio::LayoutWord for BleLinkStateOwnAddressPolicy {
         type Word = u32;
 
         #[inline]
@@ -333553,7 +333553,7 @@ pub mod layouts {
         pub const ZERO: Self = Self(0);
     }
 
-    impl crate::LayoutWord for BleLinkStateWord0028Opaque {
+    impl oer_portable_mmio::LayoutWord for BleLinkStateWord0028Opaque {
         type Word = u32;
 
         #[inline]
@@ -333680,7 +333680,7 @@ pub mod layouts {
         }
     }
 
-    impl crate::LayoutWord for BleLinkStateCrcInitialization {
+    impl oer_portable_mmio::LayoutWord for BleLinkStateCrcInitialization {
         type Word = u32;
 
         #[inline]
@@ -333857,7 +333857,7 @@ pub mod layouts {
         }
     }
 
-    impl crate::LayoutWord for BleLinkStateSequencePolicy {
+    impl oer_portable_mmio::LayoutWord for BleLinkStateSequencePolicy {
         type Word = u32;
 
         #[inline]
@@ -333914,7 +333914,7 @@ pub mod layouts {
         }
     }
 
-    impl crate::LayoutWord for BleLinkStateEventSpan {
+    impl oer_portable_mmio::LayoutWord for BleLinkStateEventSpan {
         type Word = u32;
 
         #[inline]
@@ -333971,7 +333971,7 @@ pub mod layouts {
         }
     }
 
-    impl crate::LayoutWord for BleLinkStateAccessAddress {
+    impl oer_portable_mmio::LayoutWord for BleLinkStateAccessAddress {
         type Word = u32;
 
         #[inline]
@@ -334028,7 +334028,7 @@ pub mod layouts {
         }
     }
 
-    impl crate::LayoutWord for BleLinkStateOwnAddressLow {
+    impl oer_portable_mmio::LayoutWord for BleLinkStateOwnAddressLow {
         type Word = u32;
 
         #[inline]
@@ -334118,7 +334118,7 @@ pub mod layouts {
         }
     }
 
-    impl crate::LayoutWord for BleLinkStateOwnAddressHigh {
+    impl oer_portable_mmio::LayoutWord for BleLinkStateOwnAddressHigh {
         type Word = u32;
 
         #[inline]
@@ -334175,7 +334175,7 @@ pub mod layouts {
         }
     }
 
-    impl crate::LayoutWord for BleLinkStateWord0044Opaque {
+    impl oer_portable_mmio::LayoutWord for BleLinkStateWord0044Opaque {
         type Word = u32;
 
         #[inline]
@@ -334286,7 +334286,7 @@ pub mod layouts {
         }
     }
 
-    impl crate::LayoutWord for BleLinkStateWord0048Opaque {
+    impl oer_portable_mmio::LayoutWord for BleLinkStateWord0048Opaque {
         type Word = u32;
 
         #[inline]
@@ -334343,7 +334343,7 @@ pub mod layouts {
         }
     }
 
-    impl crate::LayoutWord for BleLinkStateWord004cOpaque {
+    impl oer_portable_mmio::LayoutWord for BleLinkStateWord004cOpaque {
         type Word = u32;
 
         #[inline]
@@ -334531,7 +334531,7 @@ pub mod layouts {
         }
     }
 
-    impl crate::LayoutWord for BleLinkStateDirectionFinding {
+    impl oer_portable_mmio::LayoutWord for BleLinkStateDirectionFinding {
         type Word = u32;
 
         #[inline]
@@ -334637,7 +334637,7 @@ pub mod layouts {
         }
     }
 
-    impl crate::LayoutWord for BleLinkStateDirectionFindingPolicy {
+    impl oer_portable_mmio::LayoutWord for BleLinkStateDirectionFindingPolicy {
         type Word = u32;
 
         #[inline]
@@ -334677,7 +334677,7 @@ pub mod layouts {
         pub const ZERO: Self = Self(0);
     }
 
-    impl crate::LayoutWord for BleLinkStateWord0058Opaque {
+    impl oer_portable_mmio::LayoutWord for BleLinkStateWord0058Opaque {
         type Word = u32;
 
         #[inline]
@@ -334717,7 +334717,7 @@ pub mod layouts {
         pub const ZERO: Self = Self(0);
     }
 
-    impl crate::LayoutWord for BleLinkStateWord005cOpaque {
+    impl oer_portable_mmio::LayoutWord for BleLinkStateWord005cOpaque {
         type Word = u32;
 
         #[inline]
@@ -334791,7 +334791,7 @@ pub mod layouts {
         }
     }
 
-    impl crate::LayoutWord for BleLinkStateEvent {
+    impl oer_portable_mmio::LayoutWord for BleLinkStateEvent {
         type Word = u32;
 
         #[inline]
@@ -334851,7 +334851,7 @@ pub mod layouts {
         }
     }
 
-    impl crate::LayoutWord for BleLinkStateSchedulerHead {
+    impl oer_portable_mmio::LayoutWord for BleLinkStateSchedulerHead {
         type Word = u32;
 
         #[inline]
@@ -334911,7 +334911,7 @@ pub mod layouts {
         }
     }
 
-    impl crate::LayoutWord for BleLinkStateRxHead {
+    impl oer_portable_mmio::LayoutWord for BleLinkStateRxHead {
         type Word = u32;
 
         #[inline]
@@ -334971,7 +334971,7 @@ pub mod layouts {
         }
     }
 
-    impl crate::LayoutWord for BleLinkStateTxHead {
+    impl oer_portable_mmio::LayoutWord for BleLinkStateTxHead {
         type Word = u32;
 
         #[inline]
@@ -335031,7 +335031,7 @@ pub mod layouts {
         }
     }
 
-    impl crate::LayoutWord for BleLinkStateRxTail {
+    impl oer_portable_mmio::LayoutWord for BleLinkStateRxTail {
         type Word = u32;
 
         #[inline]
@@ -335091,7 +335091,7 @@ pub mod layouts {
         }
     }
 
-    impl crate::LayoutWord for BleLinkStateTxTail {
+    impl oer_portable_mmio::LayoutWord for BleLinkStateTxTail {
         type Word = u32;
 
         #[inline]
@@ -335151,7 +335151,7 @@ pub mod layouts {
         }
     }
 
-    impl crate::LayoutWord for BleLinkStateRxReserve {
+    impl oer_portable_mmio::LayoutWord for BleLinkStateRxReserve {
         type Word = u32;
 
         #[inline]
@@ -335208,7 +335208,7 @@ pub mod layouts {
         }
     }
 
-    impl crate::LayoutWord for BleLinkStateRxQueueConfiguration {
+    impl oer_portable_mmio::LayoutWord for BleLinkStateRxQueueConfiguration {
         type Word = u32;
 
         #[inline]
@@ -335248,7 +335248,7 @@ pub mod layouts {
         pub const ZERO: Self = Self(0);
     }
 
-    impl crate::LayoutWord for BleLinkStateWord0080Opaque {
+    impl oer_portable_mmio::LayoutWord for BleLinkStateWord0080Opaque {
         type Word = u32;
 
         #[inline]
@@ -335483,7 +335483,7 @@ pub mod layouts {
         pub const ZERO: Self = Self(0);
     }
 
-    impl crate::LayoutWord for BleSchedulerContextWord0000Opaque {
+    impl oer_portable_mmio::LayoutWord for BleSchedulerContextWord0000Opaque {
         type Word = u32;
 
         #[inline]
@@ -335523,7 +335523,7 @@ pub mod layouts {
         pub const ZERO: Self = Self(0);
     }
 
-    impl crate::LayoutWord for BleSchedulerContextWord0004Opaque {
+    impl oer_portable_mmio::LayoutWord for BleSchedulerContextWord0004Opaque {
         type Word = u32;
 
         #[inline]
@@ -335563,7 +335563,7 @@ pub mod layouts {
         pub const ZERO: Self = Self(0);
     }
 
-    impl crate::LayoutWord for BleSchedulerContextWord0008Opaque {
+    impl oer_portable_mmio::LayoutWord for BleSchedulerContextWord0008Opaque {
         type Word = u32;
 
         #[inline]
@@ -335603,7 +335603,7 @@ pub mod layouts {
         pub const ZERO: Self = Self(0);
     }
 
-    impl crate::LayoutWord for BleSchedulerContextWord000cOpaque {
+    impl oer_portable_mmio::LayoutWord for BleSchedulerContextWord000cOpaque {
         type Word = u32;
 
         #[inline]
@@ -335643,7 +335643,7 @@ pub mod layouts {
         pub const ZERO: Self = Self(0);
     }
 
-    impl crate::LayoutWord for BleSchedulerContextWord0010Opaque {
+    impl oer_portable_mmio::LayoutWord for BleSchedulerContextWord0010Opaque {
         type Word = u32;
 
         #[inline]
@@ -335683,7 +335683,7 @@ pub mod layouts {
         pub const ZERO: Self = Self(0);
     }
 
-    impl crate::LayoutWord for BleSchedulerContextWord0014Opaque {
+    impl oer_portable_mmio::LayoutWord for BleSchedulerContextWord0014Opaque {
         type Word = u32;
 
         #[inline]
@@ -335723,7 +335723,7 @@ pub mod layouts {
         pub const ZERO: Self = Self(0);
     }
 
-    impl crate::LayoutWord for BleSchedulerContextWord0018Opaque {
+    impl oer_portable_mmio::LayoutWord for BleSchedulerContextWord0018Opaque {
         type Word = u32;
 
         #[inline]
@@ -335763,7 +335763,7 @@ pub mod layouts {
         pub const ZERO: Self = Self(0);
     }
 
-    impl crate::LayoutWord for BleSchedulerContextWord001cOpaque {
+    impl oer_portable_mmio::LayoutWord for BleSchedulerContextWord001cOpaque {
         type Word = u32;
 
         #[inline]
@@ -335803,7 +335803,7 @@ pub mod layouts {
         pub const ZERO: Self = Self(0);
     }
 
-    impl crate::LayoutWord for BleSchedulerContextWord0020Opaque {
+    impl oer_portable_mmio::LayoutWord for BleSchedulerContextWord0020Opaque {
         type Word = u32;
 
         #[inline]
@@ -335843,7 +335843,7 @@ pub mod layouts {
         pub const ZERO: Self = Self(0);
     }
 
-    impl crate::LayoutWord for BleSchedulerContextWord0024Opaque {
+    impl oer_portable_mmio::LayoutWord for BleSchedulerContextWord0024Opaque {
         type Word = u32;
 
         #[inline]
@@ -335883,7 +335883,7 @@ pub mod layouts {
         pub const ZERO: Self = Self(0);
     }
 
-    impl crate::LayoutWord for BleSchedulerContextWord0028Opaque {
+    impl oer_portable_mmio::LayoutWord for BleSchedulerContextWord0028Opaque {
         type Word = u32;
 
         #[inline]
@@ -335923,7 +335923,7 @@ pub mod layouts {
         pub const ZERO: Self = Self(0);
     }
 
-    impl crate::LayoutWord for BleSchedulerContextWord002cOpaque {
+    impl oer_portable_mmio::LayoutWord for BleSchedulerContextWord002cOpaque {
         type Word = u32;
 
         #[inline]
@@ -335963,7 +335963,7 @@ pub mod layouts {
         pub const ZERO: Self = Self(0);
     }
 
-    impl crate::LayoutWord for BleSchedulerContextWord0030Opaque {
+    impl oer_portable_mmio::LayoutWord for BleSchedulerContextWord0030Opaque {
         type Word = u32;
 
         #[inline]
@@ -336003,7 +336003,7 @@ pub mod layouts {
         pub const ZERO: Self = Self(0);
     }
 
-    impl crate::LayoutWord for BleSchedulerContextWord0034Opaque {
+    impl oer_portable_mmio::LayoutWord for BleSchedulerContextWord0034Opaque {
         type Word = u32;
 
         #[inline]
@@ -336043,7 +336043,7 @@ pub mod layouts {
         pub const ZERO: Self = Self(0);
     }
 
-    impl crate::LayoutWord for BleSchedulerContextWord0038Opaque {
+    impl oer_portable_mmio::LayoutWord for BleSchedulerContextWord0038Opaque {
         type Word = u32;
 
         #[inline]
@@ -336083,7 +336083,7 @@ pub mod layouts {
         pub const ZERO: Self = Self(0);
     }
 
-    impl crate::LayoutWord for BleSchedulerContextWord003cOpaque {
+    impl oer_portable_mmio::LayoutWord for BleSchedulerContextWord003cOpaque {
         type Word = u32;
 
         #[inline]
@@ -336123,7 +336123,7 @@ pub mod layouts {
         pub const ZERO: Self = Self(0);
     }
 
-    impl crate::LayoutWord for BleSchedulerContextWord0040Opaque {
+    impl oer_portable_mmio::LayoutWord for BleSchedulerContextWord0040Opaque {
         type Word = u32;
 
         #[inline]
@@ -336163,7 +336163,7 @@ pub mod layouts {
         pub const ZERO: Self = Self(0);
     }
 
-    impl crate::LayoutWord for BleSchedulerContextWord0044Opaque {
+    impl oer_portable_mmio::LayoutWord for BleSchedulerContextWord0044Opaque {
         type Word = u32;
 
         #[inline]
@@ -336535,7 +336535,7 @@ pub mod layouts {
         pub const ZERO: Self = Self(0);
     }
 
-    impl crate::LayoutWord for BlePhyEnvironmentWord0000Opaque {
+    impl oer_portable_mmio::LayoutWord for BlePhyEnvironmentWord0000Opaque {
         type Word = u32;
 
         #[inline]
@@ -336575,7 +336575,7 @@ pub mod layouts {
         pub const ZERO: Self = Self(0);
     }
 
-    impl crate::LayoutWord for BlePhyEnvironmentWord0004Opaque {
+    impl oer_portable_mmio::LayoutWord for BlePhyEnvironmentWord0004Opaque {
         type Word = u32;
 
         #[inline]
@@ -336615,7 +336615,7 @@ pub mod layouts {
         pub const ZERO: Self = Self(0);
     }
 
-    impl crate::LayoutWord for BlePhyEnvironmentWord0008Opaque {
+    impl oer_portable_mmio::LayoutWord for BlePhyEnvironmentWord0008Opaque {
         type Word = u32;
 
         #[inline]
@@ -336655,7 +336655,7 @@ pub mod layouts {
         pub const ZERO: Self = Self(0);
     }
 
-    impl crate::LayoutWord for BlePhyEnvironmentWord000cOpaque {
+    impl oer_portable_mmio::LayoutWord for BlePhyEnvironmentWord000cOpaque {
         type Word = u32;
 
         #[inline]
@@ -336695,7 +336695,7 @@ pub mod layouts {
         pub const ZERO: Self = Self(0);
     }
 
-    impl crate::LayoutWord for BlePhyEnvironmentWord0010Opaque {
+    impl oer_portable_mmio::LayoutWord for BlePhyEnvironmentWord0010Opaque {
         type Word = u32;
 
         #[inline]
@@ -336735,7 +336735,7 @@ pub mod layouts {
         pub const ZERO: Self = Self(0);
     }
 
-    impl crate::LayoutWord for BlePhyEnvironmentWord0014Opaque {
+    impl oer_portable_mmio::LayoutWord for BlePhyEnvironmentWord0014Opaque {
         type Word = u32;
 
         #[inline]
@@ -336775,7 +336775,7 @@ pub mod layouts {
         pub const ZERO: Self = Self(0);
     }
 
-    impl crate::LayoutWord for BlePhyEnvironmentWord0018Opaque {
+    impl oer_portable_mmio::LayoutWord for BlePhyEnvironmentWord0018Opaque {
         type Word = u32;
 
         #[inline]
@@ -336815,7 +336815,7 @@ pub mod layouts {
         pub const ZERO: Self = Self(0);
     }
 
-    impl crate::LayoutWord for BlePhyEnvironmentWord001cOpaque {
+    impl oer_portable_mmio::LayoutWord for BlePhyEnvironmentWord001cOpaque {
         type Word = u32;
 
         #[inline]
@@ -336855,7 +336855,7 @@ pub mod layouts {
         pub const ZERO: Self = Self(0);
     }
 
-    impl crate::LayoutWord for BlePhyEnvironmentWord0020Opaque {
+    impl oer_portable_mmio::LayoutWord for BlePhyEnvironmentWord0020Opaque {
         type Word = u32;
 
         #[inline]
@@ -336895,7 +336895,7 @@ pub mod layouts {
         pub const ZERO: Self = Self(0);
     }
 
-    impl crate::LayoutWord for BlePhyEnvironmentWord0024Opaque {
+    impl oer_portable_mmio::LayoutWord for BlePhyEnvironmentWord0024Opaque {
         type Word = u32;
 
         #[inline]
@@ -336935,7 +336935,7 @@ pub mod layouts {
         pub const ZERO: Self = Self(0);
     }
 
-    impl crate::LayoutWord for BlePhyEnvironmentWord0028Opaque {
+    impl oer_portable_mmio::LayoutWord for BlePhyEnvironmentWord0028Opaque {
         type Word = u32;
 
         #[inline]
@@ -336975,7 +336975,7 @@ pub mod layouts {
         pub const ZERO: Self = Self(0);
     }
 
-    impl crate::LayoutWord for BlePhyEnvironmentWord002cOpaque {
+    impl oer_portable_mmio::LayoutWord for BlePhyEnvironmentWord002cOpaque {
         type Word = u32;
 
         #[inline]
@@ -337032,7 +337032,7 @@ pub mod layouts {
         }
     }
 
-    impl crate::LayoutWord for BlePhyEnvironmentChannelFrequencyOffsets {
+    impl oer_portable_mmio::LayoutWord for BlePhyEnvironmentChannelFrequencyOffsets {
         type Word = u32;
 
         #[inline]
@@ -337089,7 +337089,7 @@ pub mod layouts {
         }
     }
 
-    impl crate::LayoutWord for BlePhyEnvironmentPacketStartOffsets {
+    impl oer_portable_mmio::LayoutWord for BlePhyEnvironmentPacketStartOffsets {
         type Word = u32;
 
         #[inline]
@@ -337146,7 +337146,7 @@ pub mod layouts {
         }
     }
 
-    impl crate::LayoutWord for BlePhyEnvironmentRxAddressDelays {
+    impl oer_portable_mmio::LayoutWord for BlePhyEnvironmentRxAddressDelays {
         type Word = u32;
 
         #[inline]
@@ -337186,7 +337186,7 @@ pub mod layouts {
         pub const ZERO: Self = Self(0);
     }
 
-    impl crate::LayoutWord for BlePhyEnvironmentWord003cOpaque {
+    impl oer_portable_mmio::LayoutWord for BlePhyEnvironmentWord003cOpaque {
         type Word = u32;
 
         #[inline]
@@ -337226,7 +337226,7 @@ pub mod layouts {
         pub const ZERO: Self = Self(0);
     }
 
-    impl crate::LayoutWord for BlePhyEnvironmentWord0040Opaque {
+    impl oer_portable_mmio::LayoutWord for BlePhyEnvironmentWord0040Opaque {
         type Word = u32;
 
         #[inline]
@@ -337266,7 +337266,7 @@ pub mod layouts {
         pub const ZERO: Self = Self(0);
     }
 
-    impl crate::LayoutWord for BlePhyEnvironmentWord0044Opaque {
+    impl oer_portable_mmio::LayoutWord for BlePhyEnvironmentWord0044Opaque {
         type Word = u32;
 
         #[inline]
@@ -337306,7 +337306,7 @@ pub mod layouts {
         pub const ZERO: Self = Self(0);
     }
 
-    impl crate::LayoutWord for BlePhyEnvironmentWord0048Opaque {
+    impl oer_portable_mmio::LayoutWord for BlePhyEnvironmentWord0048Opaque {
         type Word = u32;
 
         #[inline]
@@ -337363,7 +337363,7 @@ pub mod layouts {
         }
     }
 
-    impl crate::LayoutWord for BlePhyEnvironmentTxPowerLevels {
+    impl oer_portable_mmio::LayoutWord for BlePhyEnvironmentTxPowerLevels {
         type Word = u32;
 
         #[inline]
@@ -337420,7 +337420,7 @@ pub mod layouts {
         }
     }
 
-    impl crate::LayoutWord for BlePhyEnvironmentTxPowerLevelCount {
+    impl oer_portable_mmio::LayoutWord for BlePhyEnvironmentTxPowerLevelCount {
         type Word = u32;
 
         #[inline]
@@ -337460,7 +337460,7 @@ pub mod layouts {
         pub const ZERO: Self = Self(0);
     }
 
-    impl crate::LayoutWord for BlePhyEnvironmentWord0054Opaque {
+    impl oer_portable_mmio::LayoutWord for BlePhyEnvironmentWord0054Opaque {
         type Word = u32;
 
         #[inline]
@@ -337500,7 +337500,7 @@ pub mod layouts {
         pub const ZERO: Self = Self(0);
     }
 
-    impl crate::LayoutWord for BlePhyEnvironmentWord0058Opaque {
+    impl oer_portable_mmio::LayoutWord for BlePhyEnvironmentWord0058Opaque {
         type Word = u32;
 
         #[inline]
@@ -337540,7 +337540,7 @@ pub mod layouts {
         pub const ZERO: Self = Self(0);
     }
 
-    impl crate::LayoutWord for BlePhyEnvironmentWord005cOpaque {
+    impl oer_portable_mmio::LayoutWord for BlePhyEnvironmentWord005cOpaque {
         type Word = u32;
 
         #[inline]
@@ -337580,7 +337580,7 @@ pub mod layouts {
         pub const ZERO: Self = Self(0);
     }
 
-    impl crate::LayoutWord for BlePhyEnvironmentWord0060Opaque {
+    impl oer_portable_mmio::LayoutWord for BlePhyEnvironmentWord0060Opaque {
         type Word = u32;
 
         #[inline]
@@ -337620,7 +337620,7 @@ pub mod layouts {
         pub const ZERO: Self = Self(0);
     }
 
-    impl crate::LayoutWord for BlePhyEnvironmentWord0064Opaque {
+    impl oer_portable_mmio::LayoutWord for BlePhyEnvironmentWord0064Opaque {
         type Word = u32;
 
         #[inline]
@@ -337660,7 +337660,7 @@ pub mod layouts {
         pub const ZERO: Self = Self(0);
     }
 
-    impl crate::LayoutWord for BlePhyEnvironmentWord0068Opaque {
+    impl oer_portable_mmio::LayoutWord for BlePhyEnvironmentWord0068Opaque {
         type Word = u32;
 
         #[inline]
@@ -337700,7 +337700,7 @@ pub mod layouts {
         pub const ZERO: Self = Self(0);
     }
 
-    impl crate::LayoutWord for BlePhyEnvironmentWord006cOpaque {
+    impl oer_portable_mmio::LayoutWord for BlePhyEnvironmentWord006cOpaque {
         type Word = u32;
 
         #[inline]
@@ -337740,7 +337740,7 @@ pub mod layouts {
         pub const ZERO: Self = Self(0);
     }
 
-    impl crate::LayoutWord for BlePhyEnvironmentWord0070Opaque {
+    impl oer_portable_mmio::LayoutWord for BlePhyEnvironmentWord0070Opaque {
         type Word = u32;
 
         #[inline]
@@ -337780,7 +337780,7 @@ pub mod layouts {
         pub const ZERO: Self = Self(0);
     }
 
-    impl crate::LayoutWord for BlePhyEnvironmentWord0074Opaque {
+    impl oer_portable_mmio::LayoutWord for BlePhyEnvironmentWord0074Opaque {
         type Word = u32;
 
         #[inline]
@@ -337820,7 +337820,7 @@ pub mod layouts {
         pub const ZERO: Self = Self(0);
     }
 
-    impl crate::LayoutWord for BlePhyEnvironmentWord0078Opaque {
+    impl oer_portable_mmio::LayoutWord for BlePhyEnvironmentWord0078Opaque {
         type Word = u32;
 
         #[inline]
@@ -337877,7 +337877,7 @@ pub mod layouts {
         }
     }
 
-    impl crate::LayoutWord for BlePhyEnvironmentTxPowerFirstLevel {
+    impl oer_portable_mmio::LayoutWord for BlePhyEnvironmentTxPowerFirstLevel {
         type Word = u32;
 
         #[inline]
@@ -337934,7 +337934,7 @@ pub mod layouts {
         }
     }
 
-    impl crate::LayoutWord for BlePhyEnvironmentTxPowerLastLevel {
+    impl oer_portable_mmio::LayoutWord for BlePhyEnvironmentTxPowerLastLevel {
         type Word = u32;
 
         #[inline]
@@ -338002,7 +338002,7 @@ pub mod layouts {
         }
     }
 
-    impl crate::LayoutWord for BlePhyChannelFrequencyOffsetValue {
+    impl oer_portable_mmio::LayoutWord for BlePhyChannelFrequencyOffsetValue {
         type Word = u8;
 
         #[inline]
@@ -338163,7 +338163,7 @@ pub mod layouts {
         }
     }
 
-    impl crate::LayoutWord for BlePhyPacketStartOffsetsLeCodedS2 {
+    impl oer_portable_mmio::LayoutWord for BlePhyPacketStartOffsetsLeCodedS2 {
         type Word = u16;
 
         #[inline]
@@ -338201,7 +338201,7 @@ pub mod layouts {
         }
     }
 
-    impl crate::LayoutWord for BlePhyPacketStartOffsetsLe1m {
+    impl oer_portable_mmio::LayoutWord for BlePhyPacketStartOffsetsLe1m {
         type Word = u16;
 
         #[inline]
@@ -338239,7 +338239,7 @@ pub mod layouts {
         }
     }
 
-    impl crate::LayoutWord for BlePhyPacketStartOffsetsLe2m {
+    impl oer_portable_mmio::LayoutWord for BlePhyPacketStartOffsetsLe2m {
         type Word = u16;
 
         #[inline]
@@ -338277,7 +338277,7 @@ pub mod layouts {
         }
     }
 
-    impl crate::LayoutWord for BlePhyPacketStartOffsetsLeCodedS8 {
+    impl oer_portable_mmio::LayoutWord for BlePhyPacketStartOffsetsLeCodedS8 {
         type Word = u16;
 
         #[inline]
@@ -338427,7 +338427,7 @@ pub mod layouts {
         }
     }
 
-    impl crate::LayoutWord for BlePhyRxAddressDelaysLeCodedS2 {
+    impl oer_portable_mmio::LayoutWord for BlePhyRxAddressDelaysLeCodedS2 {
         type Word = u8;
 
         #[inline]
@@ -338465,7 +338465,7 @@ pub mod layouts {
         }
     }
 
-    impl crate::LayoutWord for BlePhyRxAddressDelaysLe1m {
+    impl oer_portable_mmio::LayoutWord for BlePhyRxAddressDelaysLe1m {
         type Word = u8;
 
         #[inline]
@@ -338503,7 +338503,7 @@ pub mod layouts {
         }
     }
 
-    impl crate::LayoutWord for BlePhyRxAddressDelaysLe2m {
+    impl oer_portable_mmio::LayoutWord for BlePhyRxAddressDelaysLe2m {
         type Word = u8;
 
         #[inline]
@@ -338541,7 +338541,7 @@ pub mod layouts {
         }
     }
 
-    impl crate::LayoutWord for BlePhyRxAddressDelaysLeCodedS8 {
+    impl oer_portable_mmio::LayoutWord for BlePhyRxAddressDelaysLeCodedS8 {
         type Word = u8;
 
         #[inline]
@@ -338842,7 +338842,7 @@ pub mod layouts {
         }
     }
 
-    impl crate::LayoutWord for BleResolvingListWord0000Opaque {
+    impl oer_portable_mmio::LayoutWord for BleResolvingListWord0000Opaque {
         type Word = u32;
 
         #[inline]
@@ -338882,7 +338882,7 @@ pub mod layouts {
         pub const ZERO: Self = Self(0);
     }
 
-    impl crate::LayoutWord for BleResolvingListWord0004Opaque {
+    impl oer_portable_mmio::LayoutWord for BleResolvingListWord0004Opaque {
         type Word = u32;
 
         #[inline]
@@ -338922,7 +338922,7 @@ pub mod layouts {
         pub const ZERO: Self = Self(0);
     }
 
-    impl crate::LayoutWord for BleResolvingListWord0008Opaque {
+    impl oer_portable_mmio::LayoutWord for BleResolvingListWord0008Opaque {
         type Word = u32;
 
         #[inline]
@@ -338962,7 +338962,7 @@ pub mod layouts {
         pub const ZERO: Self = Self(0);
     }
 
-    impl crate::LayoutWord for BleResolvingListWord000cOpaque {
+    impl oer_portable_mmio::LayoutWord for BleResolvingListWord000cOpaque {
         type Word = u32;
 
         #[inline]
@@ -339002,7 +339002,7 @@ pub mod layouts {
         pub const ZERO: Self = Self(0);
     }
 
-    impl crate::LayoutWord for BleResolvingListWord0010Opaque {
+    impl oer_portable_mmio::LayoutWord for BleResolvingListWord0010Opaque {
         type Word = u32;
 
         #[inline]
@@ -339042,7 +339042,7 @@ pub mod layouts {
         pub const ZERO: Self = Self(0);
     }
 
-    impl crate::LayoutWord for BleResolvingListWord0014Opaque {
+    impl oer_portable_mmio::LayoutWord for BleResolvingListWord0014Opaque {
         type Word = u32;
 
         #[inline]
@@ -339082,7 +339082,7 @@ pub mod layouts {
         pub const ZERO: Self = Self(0);
     }
 
-    impl crate::LayoutWord for BleResolvingListWord0018Opaque {
+    impl oer_portable_mmio::LayoutWord for BleResolvingListWord0018Opaque {
         type Word = u32;
 
         #[inline]
@@ -339122,7 +339122,7 @@ pub mod layouts {
         pub const ZERO: Self = Self(0);
     }
 
-    impl crate::LayoutWord for BleResolvingListWord001cOpaque {
+    impl oer_portable_mmio::LayoutWord for BleResolvingListWord001cOpaque {
         type Word = u32;
 
         #[inline]
@@ -339162,7 +339162,7 @@ pub mod layouts {
         pub const ZERO: Self = Self(0);
     }
 
-    impl crate::LayoutWord for BleResolvingListWord0020Opaque {
+    impl oer_portable_mmio::LayoutWord for BleResolvingListWord0020Opaque {
         type Word = u32;
 
         #[inline]
@@ -339202,7 +339202,7 @@ pub mod layouts {
         pub const ZERO: Self = Self(0);
     }
 
-    impl crate::LayoutWord for BleResolvingListWord0024Opaque {
+    impl oer_portable_mmio::LayoutWord for BleResolvingListWord0024Opaque {
         type Word = u32;
 
         #[inline]
@@ -339242,7 +339242,7 @@ pub mod layouts {
         pub const ZERO: Self = Self(0);
     }
 
-    impl crate::LayoutWord for BleResolvingListWord0028Opaque {
+    impl oer_portable_mmio::LayoutWord for BleResolvingListWord0028Opaque {
         type Word = u32;
 
         #[inline]
@@ -339282,7 +339282,7 @@ pub mod layouts {
         pub const ZERO: Self = Self(0);
     }
 
-    impl crate::LayoutWord for BleResolvingListWord002cOpaque {
+    impl oer_portable_mmio::LayoutWord for BleResolvingListWord002cOpaque {
         type Word = u32;
 
         #[inline]
@@ -339322,7 +339322,7 @@ pub mod layouts {
         pub const ZERO: Self = Self(0);
     }
 
-    impl crate::LayoutWord for BleResolvingListWord0030Opaque {
+    impl oer_portable_mmio::LayoutWord for BleResolvingListWord0030Opaque {
         type Word = u32;
 
         #[inline]
@@ -339362,7 +339362,7 @@ pub mod layouts {
         pub const ZERO: Self = Self(0);
     }
 
-    impl crate::LayoutWord for BleResolvingListWord0034Opaque {
+    impl oer_portable_mmio::LayoutWord for BleResolvingListWord0034Opaque {
         type Word = u32;
 
         #[inline]
@@ -339402,7 +339402,7 @@ pub mod layouts {
         pub const ZERO: Self = Self(0);
     }
 
-    impl crate::LayoutWord for BleResolvingListWord0038Opaque {
+    impl oer_portable_mmio::LayoutWord for BleResolvingListWord0038Opaque {
         type Word = u32;
 
         #[inline]
@@ -339442,7 +339442,7 @@ pub mod layouts {
         pub const ZERO: Self = Self(0);
     }
 
-    impl crate::LayoutWord for BleResolvingListWord003cOpaque {
+    impl oer_portable_mmio::LayoutWord for BleResolvingListWord003cOpaque {
         type Word = u32;
 
         #[inline]
@@ -339688,7 +339688,7 @@ pub mod layouts {
         }
     }
 
-    impl crate::LayoutWord for BleDeviceTableEntryFlagsAndAddress {
+    impl oer_portable_mmio::LayoutWord for BleDeviceTableEntryFlagsAndAddress {
         type Word = u32;
 
         #[inline]
@@ -339745,7 +339745,7 @@ pub mod layouts {
         }
     }
 
-    impl crate::LayoutWord for BleDeviceTableEntryAddressHigh {
+    impl oer_portable_mmio::LayoutWord for BleDeviceTableEntryAddressHigh {
         type Word = u32;
 
         #[inline]
@@ -339910,7 +339910,7 @@ pub mod layouts {
         }
     }
 
-    impl crate::LayoutWord for BleDirectionFindingConfigurationWord0000Opaque {
+    impl oer_portable_mmio::LayoutWord for BleDirectionFindingConfigurationWord0000Opaque {
         type Word = u32;
 
         #[inline]
@@ -340038,7 +340038,7 @@ pub mod layouts {
         }
     }
 
-    impl crate::LayoutWord for BleDirectionFindingDescriptorWord0000Opaque {
+    impl oer_portable_mmio::LayoutWord for BleDirectionFindingDescriptorWord0000Opaque {
         type Word = u32;
 
         #[inline]
@@ -340080,7 +340080,7 @@ pub mod layouts {
         pub const ZERO: Self = Self(0);
     }
 
-    impl crate::LayoutWord for BleDirectionFindingDescriptorWord0004Opaque {
+    impl oer_portable_mmio::LayoutWord for BleDirectionFindingDescriptorWord0004Opaque {
         type Word = u32;
 
         #[inline]
@@ -340122,7 +340122,7 @@ pub mod layouts {
         pub const ZERO: Self = Self(0);
     }
 
-    impl crate::LayoutWord for BleDirectionFindingDescriptorWord0008Opaque {
+    impl oer_portable_mmio::LayoutWord for BleDirectionFindingDescriptorWord0008Opaque {
         type Word = u32;
 
         #[inline]
@@ -340164,7 +340164,7 @@ pub mod layouts {
         pub const ZERO: Self = Self(0);
     }
 
-    impl crate::LayoutWord for BleDirectionFindingDescriptorWord000cOpaque {
+    impl oer_portable_mmio::LayoutWord for BleDirectionFindingDescriptorWord000cOpaque {
         type Word = u32;
 
         #[inline]
@@ -340311,7 +340311,7 @@ pub mod layouts {
         pub const ZERO: Self = Self(0);
     }
 
-    impl crate::LayoutWord for BleDirectionFindingWorkspaceWord0000Opaque {
+    impl oer_portable_mmio::LayoutWord for BleDirectionFindingWorkspaceWord0000Opaque {
         type Word = u32;
 
         #[inline]
@@ -340353,7 +340353,7 @@ pub mod layouts {
         pub const ZERO: Self = Self(0);
     }
 
-    impl crate::LayoutWord for BleDirectionFindingWorkspaceWord0004Opaque {
+    impl oer_portable_mmio::LayoutWord for BleDirectionFindingWorkspaceWord0004Opaque {
         type Word = u32;
 
         #[inline]
@@ -340445,7 +340445,7 @@ pub mod layouts {
         }
     }
 
-    impl crate::LayoutWord for BleDirectionFindingWorkspaceWord0008Opaque {
+    impl oer_portable_mmio::LayoutWord for BleDirectionFindingWorkspaceWord0008Opaque {
         type Word = u32;
 
         #[inline]
@@ -340504,7 +340504,7 @@ pub mod layouts {
         }
     }
 
-    impl crate::LayoutWord for BleDirectionFindingWorkspaceWord000cOpaque {
+    impl oer_portable_mmio::LayoutWord for BleDirectionFindingWorkspaceWord000cOpaque {
         type Word = u32;
 
         #[inline]
@@ -340546,7 +340546,7 @@ pub mod layouts {
         pub const ZERO: Self = Self(0);
     }
 
-    impl crate::LayoutWord for BleDirectionFindingWorkspaceWord0010Opaque {
+    impl oer_portable_mmio::LayoutWord for BleDirectionFindingWorkspaceWord0010Opaque {
         type Word = u32;
 
         #[inline]
@@ -340588,7 +340588,7 @@ pub mod layouts {
         pub const ZERO: Self = Self(0);
     }
 
-    impl crate::LayoutWord for BleDirectionFindingWorkspaceWord0014Opaque {
+    impl oer_portable_mmio::LayoutWord for BleDirectionFindingWorkspaceWord0014Opaque {
         type Word = u32;
 
         #[inline]
@@ -340630,7 +340630,7 @@ pub mod layouts {
         pub const ZERO: Self = Self(0);
     }
 
-    impl crate::LayoutWord for BleDirectionFindingWorkspaceWord0018Opaque {
+    impl oer_portable_mmio::LayoutWord for BleDirectionFindingWorkspaceWord0018Opaque {
         type Word = u32;
 
         #[inline]
@@ -340672,7 +340672,7 @@ pub mod layouts {
         pub const ZERO: Self = Self(0);
     }
 
-    impl crate::LayoutWord for BleDirectionFindingWorkspaceWord001cOpaque {
+    impl oer_portable_mmio::LayoutWord for BleDirectionFindingWorkspaceWord001cOpaque {
         type Word = u32;
 
         #[inline]

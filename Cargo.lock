@@ -1770,6 +1770,7 @@ dependencies = [
  "oer-portable-diagnostics",
  "oer-portable-embassy-time",
  "oer-portable-memory",
+ "oer-portable-mmio",
  "oer-portable-riscv",
  "oer-portable-sync",
  "oer-portable-time",

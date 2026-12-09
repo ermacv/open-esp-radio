@@ -30,7 +30,13 @@ use pac::*;
 
 #[test]
 fn layout_constant_values_are_checked_even_in_runtime_builders() {
-    let image = layouts::RxDescriptorControl::from_bits(0x8abc_def0).with_owner_constant::<7>();
+    use oer_portable_mmio::LayoutWord;
+    // An image is made in the generated crate alone: from its zero and its
+    // fields. The constant setter replaces the field's three bits.
+    let image = layouts::RxDescriptorControl::ZERO
+        .with_owner(3)
+        .expect("three fits the field")
+        .with_owner_constant::<7>();
     assert_eq!(image.owner(), 7);
-    assert_eq!(image.bits(), 0xfabc_def0);
+    assert_eq!(image.word(), 0x7000_0000);
 }

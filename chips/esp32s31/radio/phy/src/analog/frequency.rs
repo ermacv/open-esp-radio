@@ -229,7 +229,7 @@ pub const fn phy_frequency_memory_record(
 /// vendor's packed images.
 #[cfg(test)]
 pub(crate) fn payload_bits(payload: FrequencyMemoryPayload) -> u32 {
-    use oer_chips_esp32s31_hal::LayoutWord;
+    use oer_portable_mmio::LayoutWord;
     match payload {
         FrequencyMemoryPayload::CapAndSdm(word) => word.word(),
         FrequencyMemoryPayload::SdmHigh(word) => word.word(),

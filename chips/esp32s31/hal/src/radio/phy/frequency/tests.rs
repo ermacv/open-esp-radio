@@ -2,9 +2,9 @@
 //! register accesses, over its model: each operation against the PAC's
 //! accessors with literal values, and what the model holds after it.
 
-use crate::LayoutWord;
 use oer_chips_esp32s31_pac::layouts::PhyFrequencyMemoryRecordCapAndSdm;
 use oer_portable_bounded::bits::U32;
+use oer_portable_mmio::LayoutWord;
 use oer_tools_test_journal::{AsWritten, JournalLog, Unmarked, compare_runs};
 
 use super::{

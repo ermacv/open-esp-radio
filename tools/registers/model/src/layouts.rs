@@ -1736,12 +1736,13 @@ fn render_number(output: &mut String, layout: &MemoryLayout) {
     );
 }
 
-/// An image's word, read through the PAC's one trait: probes and tests read
-/// it, the product does not (the root `clippy.toml` bans the method).
+/// An image's word, read through `oer_portable_mmio::LayoutWord`: probes and
+/// tests read it, the product does not (the root `clippy.toml` bans the
+/// method).
 fn render_layout_word(output: &mut String, value: &str, word: &str) {
     let _ = writeln!(
         output,
-        "impl crate::LayoutWord for {value} {{\n\
+        "impl oer_portable_mmio::LayoutWord for {value} {{\n\
          type Word = {word};\n\n\
          #[inline]\nfn word(self) -> {word} {{ self.0 }}\n}}\n"
     );

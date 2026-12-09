@@ -2,7 +2,6 @@
 //! of line 20 (P3), the queues and latches between it and the radio task,
 //! and the types the port crate's operations run over.
 
-use oer_chips_esp32s31_hal::LayoutWord;
 use oer_chips_esp32s31_hal::layouts::WifiRxDmaDescriptorControl;
 use oer_chips_esp32s31_hal::radio::ieee80211::dma::receive::{NextAt, Standing};
 use oer_chips_esp32s31_hal::radio::ieee80211::registers::WifiRxDmaRegisters;
@@ -17,6 +16,7 @@ use oer_chips_family_platform_executor::{LevelLine, LevelRaise, OwnLevel, Restin
 use oer_chips_family_platform_interrupt_table::Pend;
 use oer_portable_hand_over::{AffineSpscQueue, AffineSpscTrySendError, Latch, Question};
 use oer_portable_memory::arena::Handle;
+use oer_portable_mmio::LayoutWord;
 use oer_portable_receive_keeper::{Down, Ends, Place};
 
 use crate::image::{BYTES, COPY, KeeperTask, RING, RadioTask, RingRx, SPARES, WakeToken, WifiIrq};

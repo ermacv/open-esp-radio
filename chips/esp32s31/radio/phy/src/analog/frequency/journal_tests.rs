@@ -4,7 +4,6 @@
 //! frequency publication cold and at the wake, and the channel frequency's
 //! initialization with its record, its bound and the fault at each command.
 
-use oer_chips_esp32s31_hal::LayoutWord;
 use oer_chips_esp32s31_hal::{
     layouts::{
         PhyFrequencyI2cCommandCommand, PhyFrequencyMemoryRecordCapAndSdm,
@@ -29,6 +28,7 @@ use oer_chips_esp32s31_hal::{
         },
     },
 };
+use oer_portable_mmio::LayoutWord;
 use oer_tools_test_journal::{
     Access, AsWritten, JournalLog, Unmarked, compare_runs, compare_runs_by,
 };

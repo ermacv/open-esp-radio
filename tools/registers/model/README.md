@@ -203,8 +203,8 @@ register.
 
 A memory layout's image (a word or a range) is made inside the PAC only: by
 its `ZERO` and field setters, or by the PAC's own read of a register field
-that carries it. It has no `from_bits`. Its raw word is read through the
-PAC's one trait, `LayoutWord::word`, which the root `clippy.toml` bans: tests
+that carries it. It has no `from_bits`. Its raw word is read through one trait,
+`oer_portable_mmio::LayoutWord::word`, which the root `clippy.toml` bans: tests
 take it by their crate's test line and a probe allows it at its site with
 its reason; the product reads an image by its fields.
 

@@ -2,8 +2,8 @@
 //! `descriptor`, which forbids `unsafe`: a host test makes its typed
 //! addresses through the HAL's placed source.
 
-use crate::LayoutWord;
 use crate::system::memory::dma_address;
+use oer_portable_mmio::LayoutWord;
 
 use crate::radio::ieee80211::dma::descriptor::{
     RxDescriptor, TxDescriptor, rx_armed_word, tx_owned_word,

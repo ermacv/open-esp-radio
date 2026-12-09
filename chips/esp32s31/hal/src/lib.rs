@@ -79,8 +79,6 @@ pub mod wait;
 pub(crate) use system::owner::phy_pac_mut;
 pub(crate) use system::owner::{phy_blocks, phy_blocks_mut, sealed};
 
-/// The word of a layout image, read by probes and tests alone.
-pub use oer_chips_esp32s31_pac::LayoutWord;
 /// The memory layouts the radio hardware reads and writes in RAM, from the
 /// PAC: the protocol layers above reach them through these types only.
 pub use oer_chips_esp32s31_pac::layouts;

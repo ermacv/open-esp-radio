@@ -3,7 +3,7 @@
 //! SOURCE: HIL_W1_RX_WALKER_2026_10_18 in registers/evidence/hil-open.toml.
 
 use super::*;
-use crate::LayoutWord;
+use oer_portable_mmio::LayoutWord;
 
 /// A receive control word by its fields: the stand's completed images
 /// carry the received length 268 in a 1664-byte buffer.

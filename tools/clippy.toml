@@ -25,7 +25,7 @@ disallowed-methods = [
     { path = "oer_chips_family_platform_interrupt_table::__private::Unique::new", reason = "interrupt entry tokens come from interrupt_table!'s once gate, never direct construction" },
     # A memory layout's image is read by its fields; its raw word is for
     # probes and tests, which take it at their sites.
-    { path = "oer_chips_esp32s31_pac::LayoutWord::word", reason = "a layout image's word is read by probes and tests alone" },
+    { path = "oer_portable_mmio::LayoutWord::word", reason = "a layout image's word is read by probes and tests alone" },
 ]
 
 # The same input, the same bytes: under `tools/` nothing is hashed. A hashed

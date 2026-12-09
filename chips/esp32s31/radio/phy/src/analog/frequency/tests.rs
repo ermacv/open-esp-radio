@@ -3,7 +3,7 @@ use super::{
     TableEntry, payload_bits, phy_frequency_cap_adjusted_word, phy_frequency_channel_index,
     phy_frequency_memory_record, phy_frequency_xtal_duty, read_word, record_address,
 };
-use oer_chips_esp32s31_hal::LayoutWord;
+use oer_portable_mmio::LayoutWord;
 
 const REQUEST: PhyFrequencyTableRequest = PhyFrequencyTableRequest {
     parameters: PhyFrequencyTableParameters {

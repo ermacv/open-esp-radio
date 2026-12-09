@@ -11,7 +11,6 @@ use crate::radio::{
 };
 use crate::usb;
 use core::mem::MaybeUninit;
-use oer_chips_esp32s31_hal::LayoutWord;
 use oer_chips_esp32s31_hal::{
     layouts::DmaWindow,
     peripherals::usb_serial_jtag::ConsoleInterrupt,
@@ -40,6 +39,7 @@ use oer_portable_clock::{Clock, Timer};
 use oer_portable_diagnostics::{Name, name};
 use oer_portable_embassy_time::EmbassyClock;
 use oer_portable_memory::arena::{Arena, Handle};
+use oer_portable_mmio::LayoutWord;
 use oer_portable_time::Duration;
 
 /// The sender's receive ring: eight descriptors, each buffer of 256

@@ -351,6 +351,20 @@ pub trait Registers {
 /// The sealed sharing policy of a register block.
 pub trait Sharing: sealed::Sharing {}
 
+/// The word of a memory layout's image, as the hardware reads it. The
+/// register model's generator implements it for every word and range image
+/// it renders, and makes images inside the generated crate alone; the root
+/// `clippy.toml` bans [`LayoutWord::word`] for the product, which reads an
+/// image by its fields: probes and tests read the word, a probe allowing it
+/// at its site.
+pub trait LayoutWord {
+    /// The image's raw word.
+    type Word;
+
+    /// The word.
+    fn word(self) -> Self::Word;
+}
+
 /// Sharing policies of generated register-word lists.
 mod volatile;
 pub use volatile::{read_volatile, write_volatile};
