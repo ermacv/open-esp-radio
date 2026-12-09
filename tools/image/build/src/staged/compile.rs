@@ -216,7 +216,7 @@ pub(crate) fn cargo(
     for (name, _) in &spec.runtime_environment {
         bootstrap.env_remove(name);
     }
-    crate::zeroed_inputs(&mut bootstrap, profile);
+    crate::link_inputs(&mut bootstrap, profile);
     crate::compiler::configure(
         parent,
         &mut bootstrap,

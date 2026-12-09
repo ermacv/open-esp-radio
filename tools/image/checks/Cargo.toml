@@ -10,7 +10,9 @@ description = "The checks of an image: the stack, interrupt-stack and placement 
 
 
 [dependencies]
+oer-portable-bounded = { path = "../../../portable/bounded" }
 oer-portable-riscv = { path = "../../../portable/riscv" }
+oer-portable-riscv-isa = { path = "../../../portable/riscv-isa" }
 oer-tools-analysis-elf = { path = "../../analysis/elf" }
 oer-tools-analysis-riscv-decode = { path = "../../analysis/riscv-decode" }
 oer-tools-analysis-riscv-lift = { path = "../../analysis/riscv-lift" }

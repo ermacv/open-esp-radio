@@ -158,7 +158,7 @@ pub fn build(parent: Parent, root: &Path, package: &str, jobs: Option<usize>) ->
             instrumentation: crate::instrumentation::Instrumentation::default(),
         },
     )?;
-    cargo.env(crate::compiler::ZEROED_INPUTS_ENV, profile.zeroed_inputs());
+    crate::link_inputs(&mut cargo, &profile);
     let specification = strict::configure(
         &oer_tools_os_durable::Host,
         &mut cargo,

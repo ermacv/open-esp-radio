@@ -36,7 +36,7 @@ const fn decoding(name: Name) -> Decoding {
         Name::Zcmp => Decoding::Member(Extension::Zcmp),
         Name::Zicsr => Decoding::Member(Extension::Zicsr),
         Name::Zifencei => Decoding::Member(Extension::Zifencei),
-        Name::B => Decoding::Parts,
+        Name::B | Name::Zce => Decoding::Parts,
         Name::D
         | Name::Q
         | Name::Zmmul
@@ -213,6 +213,17 @@ mod tests {
         );
         // `b` is wholly its three parts, each decoded.
         assert_eq!(not_decoded(&implied), []);
+        // `zce` is its parts, Zcb and Zcmp decoded among them; Zcmt is not,
+        // so `zce` itself is reported, by its name (no longer as written
+        // outside the reader's enum).
+        let compact = declared("rv32ifc_zce");
+        assert!(
+            compact
+                .set
+                .includes(Extension::Zcb.set().union(Extension::Zcmp.set()))
+        );
+        assert!(compact.set.contains(Extension::Zcmt));
+        assert_eq!(not_decoded(&compact), [NotDecoded::Name(Name::Zce)]);
     }
 
     #[test]

@@ -155,8 +155,12 @@ fn two_handlers_at_one_level_are_both_linked_into_sram() {
             }
         });
         let code = same_level_handler_placement(handlers.clone());
-        let sections =
-            inspect_inputs(&oer_tools_os_durable::Host, &[OsString::from(input)]).unwrap();
+        let sections = inspect_inputs(
+            &oer_tools_os_durable::Host,
+            &[OsString::from(input)],
+            "rv32imac",
+        )
+        .unwrap();
         let requests: Vec<_> = code
             .strict_cached()
             .map(|(address, size)| {

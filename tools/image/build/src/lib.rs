@@ -348,7 +348,7 @@ fn runtime_command(
     if let Some(seed) = spec.layout_seed {
         command.env(LAYOUT_SEED_ENV, seed.to_string());
     }
-    zeroed_inputs(&mut command, profile);
+    link_inputs(&mut command, profile);
     crate::compiler::configure(
         parent,
         &mut command,
@@ -411,13 +411,19 @@ fn runtime_link(command: &mut oer_tools_os_process::Program, spec: &ImageSpec) -
     Ok(())
 }
 
-/// Hand the image linker the input sections the chip's staged boot zeroes,
-/// which it refuses initialized bytes in.
-pub(crate) fn zeroed_inputs(
+/// Hand the image linker what it holds the link's inputs against: the
+/// input sections the chip's staged boot zeroes, which it refuses
+/// initialized bytes in, and the harts' ISA, which every object's declared
+/// architecture is held against.
+pub(crate) fn link_inputs(
     command: &mut oer_tools_os_process::Program,
     profile: &oer_tools_chip_profile::Profile,
 ) {
     command.env(crate::compiler::ZEROED_INPUTS_ENV, profile.zeroed_inputs());
+    command.env(
+        oer_tools_image_checks::linker::HARTS_ISA_ENV,
+        &profile.facts.isa,
+    );
 }
 
 /// The host's directory of the image build slots

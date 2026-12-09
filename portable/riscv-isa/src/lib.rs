@@ -70,6 +70,7 @@ oer_portable_bounded::members! {
         Zcb,
         Zcmp,
         Zcmt,
+        Zce,
         Zba,
         Zbb,
         Zbs,
@@ -98,6 +99,7 @@ impl Name {
             Self::Zcb => "zcb",
             Self::Zcmp => "zcmp",
             Self::Zcmt => "zcmt",
+            Self::Zce => "zce",
             Self::Zba => "zba",
             Self::Zbb => "zbb",
             Self::Zbs => "zbs",
@@ -144,6 +146,10 @@ impl Name {
             Self::Zcb | Self::Zcmp | Self::Zcf | Self::Zcd => names(&[Self::Zca]),
             // "Zc*": "Zcmt requires Zca and Zicsr".
             Self::Zcmt => names(&[Self::Zca, Self::Zicsr]),
+            // "Zc*", "Zce": "Specifying Zce on RV32 without F includes Zca,
+            // Zcb, Zcmp, Zcmt"; with F it includes Zcf as well, which
+            // [`Isa::parse`] adds beside F.
+            Self::Zce => names(&[Self::Zca, Self::Zcb, Self::Zcmp, Self::Zcmt, Self::Zicsr]),
             Self::Zicsr
             | Self::Zifencei
             | Self::Zmmul
@@ -266,8 +272,11 @@ impl<'a> Isa<'a> {
             }
         }
         let closed = closed(written.union(general));
-        // "Zc*": Zcf with C and F on RV32 alone, Zcd with C and D.
-        let zcf = xlen == Xlen::Rv32 && closed.contains(Name::C) && closed.contains(Name::F);
+        // "Zc*": Zcf with C and F on RV32 alone, Zcd with C and D; "Zce":
+        // "Specifying Zce on RV32 with F includes ... Zcf".
+        let zcf = xlen == Xlen::Rv32
+            && (closed.contains(Name::C) || closed.contains(Name::Zce))
+            && closed.contains(Name::F);
         let zcd = closed.contains(Name::C) && closed.contains(Name::D);
         let held = match (zcf, zcd) {
             (true, true) => closed.union(Name::Zcf.set()).union(Name::Zcd.set()),
@@ -553,6 +562,36 @@ mod tests {
         assert!(!Isa::parse("rv32ic").unwrap().holds(Name::Zcf));
         assert!(Isa::parse("rv64ifdc").unwrap().holds(Name::Zcd));
         assert!(!Isa::parse("rv64ifd").unwrap().holds(Name::Zcd));
+        // `zce` is its parts, and `zcf` beside `f` on RV32, without `c`;
+        // the string the pinned compiler writes into the images' objects
+        // holds what the harts' facts hold.
+        let zce = Isa::parse("rv32if_zce").unwrap();
+        assert_eq!(
+            zce.held(),
+            names(&[
+                Name::F,
+                Name::Zicsr,
+                Name::Zce,
+                Name::Zca,
+                Name::Zcb,
+                Name::Zcmp,
+                Name::Zcmt,
+                Name::Zcf,
+            ])
+        );
+        assert!(!Isa::parse("rv32i_zce").unwrap().holds(Name::Zcf));
+        assert!(!Isa::parse("rv64if_zce").unwrap().holds(Name::Zcf));
+        assert_eq!(Isa::parse("rv32i_zce").unwrap().unknown().count(), 0);
+        let object = Isa::parse(
+            "rv32i2p1_m2p0_a2p1_f2p2_c2p0_b1p0_zicsr2p0_zifencei2p0_zmmul1p0_zaamo1p0_\
+             zalrsc1p0_zca1p0_zcb1p0_zce1p0_zcf1p0_zcmp1p0_zcmt1p0_zba1p0_zbb1p0_zbs1p0",
+        )
+        .unwrap();
+        let harts = Isa::parse("rv32imafc_zicsr_zifencei_zba_zbb_zbs_zcb_zcmp_zcmt").unwrap();
+        assert_eq!(
+            object.held().without(Name::B.set().union(Name::Zce.set())),
+            harts.held()
+        );
         // Closed over chains: `q` reaches `d`, `f` and `zicsr`.
         let wide = Isa::parse("rv32iqb_zcmt").unwrap();
         assert_eq!(
@@ -617,6 +656,7 @@ mod tests {
             (Zcb, &[Zca]),
             (Zcmp, &[Zca]),
             (Zcmt, &[Zca, Zicsr]),
+            (Zce, &[Zca, Zcb, Zcmp, Zcmt, Zicsr]),
             (Zba, &[]),
             (Zbb, &[]),
             (Zbs, &[]),

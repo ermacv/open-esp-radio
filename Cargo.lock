@@ -2804,8 +2804,10 @@ version = "0.1.0"
 dependencies = [
  "object",
  "oer-chips-family-facts",
+ "oer-portable-bounded",
  "oer-portable-hot",
  "oer-portable-riscv",
+ "oer-portable-riscv-isa",
  "oer-tools-analysis-elf",
  "oer-tools-analysis-riscv-decode",
  "oer-tools-analysis-riscv-lift",

@@ -25,12 +25,15 @@ pub struct Requested {
 /// One input section of the link's inputs, as the selection reads it.
 pub struct InputSection(crate::linker::strict::InputSection);
 
-/// The input sections of the link `arguments` name, read in `fs`.
+/// The input sections of the link `arguments` name, read in `fs`, each
+/// object held against the harts' ISA `isa`.
 pub fn inspect_inputs(
     fs: &dyn oer_tools_os_durable::FileSystem,
     arguments: &[OsString],
+    isa: &str,
 ) -> Result<Vec<InputSection>, String> {
-    Ok(crate::linker::inspect_inputs(fs, arguments, &[])?
+    let harts = crate::linker::Harts::read(isa)?;
+    Ok(crate::linker::inspect_inputs(fs, arguments, &[], harts)?
         .sections
         .into_iter()
         .map(InputSection)
