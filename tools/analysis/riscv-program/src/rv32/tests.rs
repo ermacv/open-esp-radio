@@ -157,3 +157,81 @@ fn rv32_profile_requires_the_machine_class_and_byte_order() {
     assert!(!is_riscv32_little_endian(64, true, elf::EM_RISCV.0));
     assert!(!is_riscv32_little_endian(32, false, elf::EM_RISCV.0));
 }
+
+/// An ELF header alone, of `kind` (`e_type`) and `machine`, in the class
+/// (`wide`: ELF64) and byte order (`little`) given: no program or section
+/// headers.
+fn header(kind: u16, machine: u16, wide: bool, little: bool) -> Vec<u8> {
+    let half = |v: u16| {
+        if little {
+            v.to_le_bytes()
+        } else {
+            v.to_be_bytes()
+        }
+    };
+    let word = |v: u32| {
+        if little {
+            v.to_le_bytes()
+        } else {
+            v.to_be_bytes()
+        }
+    };
+    let mut b = vec![
+        0x7f,
+        b'E',
+        b'L',
+        b'F',
+        if wide { 2 } else { 1 },
+        if little { 1 } else { 2 },
+        1,
+    ];
+    b.resize(16, 0);
+    b.extend(half(kind));
+    b.extend(half(machine));
+    b.extend(word(1));
+    // e_entry, e_phoff, e_shoff: zero, a word or a doubleword each.
+    b.resize(b.len() + if wide { 24 } else { 12 }, 0);
+    b.extend(word(0)); // e_flags
+    b.extend(half(if wide { 64 } else { 52 })); // e_ehsize
+    b.extend(half(if wide { 56 } else { 32 })); // e_phentsize
+    b.extend(half(0));
+    b.extend(half(if wide { 64 } else { 40 })); // e_shentsize
+    b.extend(half(0));
+    b.extend(half(0));
+    b
+}
+
+#[test]
+fn only_a_static_little_endian_rv32_executable_is_an_rv32_executable() {
+    use object::elf::{EM_RISCV, EM_X86_64, ET_EXEC, ET_REL};
+    let (riscv, exec) = (EM_RISCV.0, ET_EXEC.0);
+    // The ELF crate reads every one of these as an executable or an ELF;
+    // the wrapper refuses all but RV32.
+    let rv32 = header(exec, riscv, false, true);
+    assert!(oer_tools_analysis_elf::Elf::executable(&rv32).is_ok());
+    let rv32 = executable(&rv32).unwrap();
+    assert_eq!(rv32.header().machine, riscv);
+    for (name, bytes) in [
+        ("another machine", header(exec, EM_X86_64.0, false, true)),
+        ("64-bit", header(exec, riscv, true, true)),
+        ("big-endian", header(exec, riscv, false, false)),
+        ("relocatable", header(ET_REL.0, riscv, false, true)),
+    ] {
+        assert!(
+            oer_tools_analysis_elf::Elf::parse(&bytes).is_ok(),
+            "{name}: an ELF"
+        );
+        assert!(executable(&bytes).is_err(), "{name}");
+    }
+    for bytes in [
+        header(exec, EM_X86_64.0, false, true),
+        header(exec, riscv, true, true),
+        header(exec, riscv, false, false),
+    ] {
+        assert!(oer_tools_analysis_elf::Elf::executable(&bytes).is_ok());
+        assert_eq!(
+            executable(&bytes).err().map(|error| error.to_string()),
+            Some("not a static little-endian RV32 executable".to_owned())
+        );
+    }
+}
