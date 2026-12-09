@@ -2,7 +2,7 @@
 //! register, each one of 32, made only from the encoding.
 use core::fmt;
 use oer_portable_bounded::Index;
-use oer_portable_bounded::bits::U8;
+use oer_portable_bounded::bits::{U8, U32};
 
 /// The register a compressed form's three-bit field at bit `AT` names:
 /// the eighth to the fifteenth, of either file.
@@ -33,10 +33,9 @@ macro_rules! register {
             }
 
             /// The register the five-bit field of `word` at bit `AT`
-            /// names. The field is below 32, so its residue by 32 is
-            /// itself.
-            pub(crate) fn field<const AT: u32>(word: u32) -> Self {
-                Self(Index::residue(usize::from(U8::<5>::field_u32::<AT>(word).get())))
+            /// names: every value of five bits is one of the 32.
+            pub(crate) const fn field<const AT: u32>(word: u32) -> Self {
+                Self(Index::of_number(U32::<5>::field::<AT>(word)))
             }
 
             /// The register a compressed form's three-bit field at bit
