@@ -67,8 +67,7 @@ pub(crate) fn checked_hart() -> Option<Hart> {
 #[inline(always)]
 pub(crate) fn interrupt_level() -> u8 {
     let status = oer_portable_riscv::read_mintstatus();
-    // `mil` is the top byte: the truncation keeps exactly the field.
-    (status >> oer_portable_riscv::clic::MINTSTATUS_MIL_SHIFT) as u8
+    oer_portable_riscv::clic::mil(status)
 }
 
 /// Publish the counter latch, from the system timer's handoff, once its

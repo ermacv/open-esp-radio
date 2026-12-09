@@ -1,6 +1,7 @@
-//! Unsigned numbers of exactly `WIDTH` bits, in four raw widths: a
+//! Unsigned numbers of exactly `WIDTH` bits, in five raw widths: a
 //! protocol structure stores the narrowest that holds its field, a
-//! register word the 32-bit one. A number is made by its checked
+//! register word the 32-bit one, an architectural register of the
+//! machine's width (XLEN) the machine word. A number is made by its checked
 //! constructor, a constant checked when it is built, a conversion that
 //! loses nothing, or the cut of a field out of a word by its geometry:
 //! none keeps the low bits of any value.
@@ -133,6 +134,11 @@ number!(
 number!(
     /// A number of exactly `WIDTH` bits, stored in a doubleword.
     U64, u64
+);
+number!(
+    /// A number of exactly `WIDTH` bits, stored in a machine word: a field
+    /// of an architectural register as wide as the machine (XLEN).
+    Usize, usize
 );
 
 impl<const WIDTH: u32> U64<WIDTH> {

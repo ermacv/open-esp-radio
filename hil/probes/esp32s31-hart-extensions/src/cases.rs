@@ -114,7 +114,7 @@ ext_enter:
     la t1, ext_vectors
     csrw {mtvt}, t1
     la t1, ext_trap
-    ori t1, t1, 3
+    ori t1, t1, {clic_mode}
     csrw mtvec, t1
     ret
     .size ext_enter, . - ext_enter
@@ -389,6 +389,7 @@ ext_record:
     mie = const MIE,
     mpie = const MPIE,
     mtvt = const oer_portable_riscv::clic::MTVT,
+    clic_mode = const oer_portable_riscv::machine::MTVEC_CLIC_MODE,
     vector_words = const VECTOR_WORDS,
     vector_bytes = const VECTOR_WORDS * 4,
 );

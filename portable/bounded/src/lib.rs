@@ -321,6 +321,25 @@ impl<const COUNT: usize> Index<COUNT> {
         &mut table[self.0 % Self::LENGTH]
     }
 
+    /// The index a number of `WIDTH` bits names, when the width's every
+    /// value is an index: `COUNT` is `2^WIDTH`, checked where it is
+    /// monomorphized. Another bound refuses to build:
+    ///
+    /// ```compile_fail,E0080
+    /// use oer_portable_bounded::{bits::U32, Index};
+    /// let index = Index::<31>::of_number(U32::<5>::constant::<3>());
+    /// # let _ = index;
+    /// ```
+    pub const fn of_number<const WIDTH: u32>(number: bits::U32<WIDTH>) -> Self {
+        const {
+            if !(WIDTH < usize::BITS && COUNT == 1 << WIDTH) {
+                panic!("the bound is two to the number's width");
+            }
+        };
+        // The number is below `2^WIDTH`, which is `COUNT`, a `usize`.
+        Self(number.get() as usize)
+    }
+
     /// The byte `value`, if it is below `COUNT`.
     pub const fn try_from_byte(value: u8) -> Option<Self> {
         if (value as usize) < COUNT {
