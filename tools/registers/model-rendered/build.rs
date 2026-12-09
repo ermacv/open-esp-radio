@@ -248,10 +248,15 @@ fn variants() -> Vec<(&'static str, Vec<Edit>)> {
         ),
         (
             "layout_constant",
+            // OWNER between two fields of its word, so that a constant
+            // setter's keeping of the others is seen through their getters.
             owned(&[(
                 "layouts/rx-descriptor.toml",
                 "bits = \"31\"",
-                "bits = \"30:28\"",
+                "bits = \"30:28\"\nwriter = \"cpu\"\ndescription = \"Who holds the descriptor.\"\n\n\
+                 [[layout.words.fields]]\nname = \"LENGTH\"\nbits = \"27:0\"\nwriter = \"cpu\"\n\
+                 description = \"The bits below the owner.\"\n\n\
+                 [[layout.words.fields]]\nname = \"TOP\"\nbits = \"31\"",
             )]),
         ),
         ("symbolic_harts_1", symbolic_harts(1)),
