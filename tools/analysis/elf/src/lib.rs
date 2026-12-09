@@ -86,7 +86,7 @@ impl StorageBounds {
         })
     }
 
-    pub fn range(file: &Elf<'_>, bottom: &str, top: &str) -> Result<Option<Self>> {
+    pub fn range(file: &Executable<'_>, bottom: &str, top: &str) -> Result<Option<Self>> {
         match (file.address(bottom), file.address(top)) {
             (None, None) => Ok(None),
             (Some(start), Some(end)) => Self::new(start, end).map(Some),
@@ -107,7 +107,7 @@ impl StorageBounds {
         Ok(self)
     }
 
-    pub fn symbol(file: &Elf<'_>, name: &str) -> Result<Option<Self>> {
+    pub fn symbol(file: &Executable<'_>, name: &str) -> Result<Option<Self>> {
         let Some(symbol) = file.symbol(name) else {
             return Ok(None);
         };
@@ -146,9 +146,57 @@ impl SymbolKind {
     }
 }
 
-/// One entry of the static symbol table.
+/// Where a symbol of [`Contents`] is: in a section, at a place in it; or
+/// without a section. Its address is an executable's ([`LinkedSymbol`]).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Place {
+    /// Defined in the section at `section`, `offset` bytes from its start
+    /// (past its end for a symbol a linker script defines there).
+    InSection { section: usize, offset: u64 },
+    /// Defined with no section (`SHN_ABS`).
+    Absolute,
+    /// A common symbol: storage the link allocates.
+    Common,
+    /// Undefined in this file.
+    Undefined,
+}
+
+/// One entry of the static symbol table, as both kinds of file hold it:
+/// its place, not its address.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Symbol<'data> {
+    /// Index in the symbol table.
+    pub index: usize,
+    pub name: &'data str,
+    pub size: u64,
+    pub kind: SymbolKind,
+    pub global: bool,
+    pub place: Place,
+}
+
+impl Symbol<'_> {
+    /// Defined in this file: neither undefined nor common.
+    pub fn defined(&self) -> bool {
+        matches!(self.place, Place::InSection { .. } | Place::Absolute)
+    }
+
+    /// The index of the section that defines it.
+    pub fn section(&self) -> Option<usize> {
+        match self.place {
+            Place::InSection { section, .. } => Some(section),
+            Place::Absolute | Place::Common | Place::Undefined => None,
+        }
+    }
+
+    /// The name demangled, without Rust's legacy hash.
+    pub fn demangled(&self) -> String {
+        demangle(self.name)
+    }
+}
+
+/// One entry of an executable's static symbol table, with its address.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct LinkedSymbol<'data> {
     /// Index in the symbol table.
     pub index: usize,
     pub name: &'data str,
@@ -163,7 +211,7 @@ pub struct Symbol<'data> {
     pub section: Option<usize>,
 }
 
-impl Symbol<'_> {
+impl LinkedSymbol<'_> {
     /// The name demangled, without Rust's legacy hash.
     pub fn demangled(&self) -> String {
         demangle(self.name)
@@ -175,26 +223,49 @@ pub fn demangle(name: &str) -> String {
     addr2line::demangle_auto(name.into(), None).into_owned()
 }
 
-/// One symbol-table entry whose name is kept as raw bytes.
+/// One symbol-table entry whose name is kept as raw bytes, at its place.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RawSymbol<'data> {
     /// Index in its symbol table.
     pub index: usize,
     /// The name's bytes; `None` when the name cannot be read.
     pub name: Option<&'data [u8]>,
-    pub address: u64,
     pub size: u64,
     pub kind: SymbolKind,
-    /// Defined in this file: neither undefined nor common.
-    pub defined: bool,
     pub global: bool,
-    /// Index of the section that defines it.
-    pub section: Option<usize>,
+    pub place: Place,
 }
 
-/// One section header.
+/// One section header, as both kinds of file hold it: no address.
 #[derive(Clone, Debug)]
 pub struct Section<'data> {
+    pub index: usize,
+    pub name: &'data str,
+    pub size: u64,
+    /// `SHF_ALLOC`: occupies memory at run time.
+    pub allocated: bool,
+    /// `SHF_WRITE`.
+    pub writable: bool,
+    /// `SHF_EXECINSTR`.
+    pub executable: bool,
+    /// `SHF_TLS`.
+    pub tls: bool,
+    /// `SHT_NOBITS`: no bytes in the file.
+    pub nobits: bool,
+    /// What the section header says it holds.
+    pub kind: SectionKind,
+    /// For a `SHT_REL` or `SHT_RELA` section, the section it relocates
+    /// (`sh_info`).
+    pub relocates: Option<usize>,
+    /// Where its bytes start in the file; zero for `NOBITS`.
+    pub file_offset: u64,
+    /// The section's bytes in the file; empty for `NOBITS`.
+    pub data: &'data [u8],
+}
+
+/// One section header of an executable, with its address.
+#[derive(Clone, Debug)]
+pub struct LinkedSection<'data> {
     pub index: usize,
     pub name: &'data str,
     pub address: u64,
@@ -305,7 +376,7 @@ pub enum ProgramHeaderKind {
     Other(u32),
 }
 
-impl Section<'_> {
+impl LinkedSection<'_> {
     /// Whether `address` lies in the section's address range.
     pub fn contains(&self, address: u64) -> bool {
         address
@@ -354,13 +425,31 @@ pub enum Target {
     Other,
 }
 
-/// One relocation of a section.
+/// One relocation of a section, as both kinds of file hold it: the place
+/// it patches.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Relocation {
     /// The section it patches.
     pub section: usize,
-    /// `r_offset`: the address it patches in a linked file, its offset in
-    /// the section in a relocatable object.
+    /// Its place in that section: `r_offset` in a relocatable object, less
+    /// the section's address in a linked file.
+    pub offset: u64,
+    /// ELF `r_type`, whose meaning is the architecture's.
+    pub r_type: u32,
+    pub target: Target,
+    pub addend: i64,
+    /// The addend is the patched word's own contents (`SHT_REL`), not an
+    /// explicit field (`SHT_RELA`).
+    pub implicit_addend: bool,
+}
+
+/// One relocation an executable kept (`--emit-relocs`), at the address it
+/// patches.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct LinkedRelocation {
+    /// The section it patches.
+    pub section: usize,
+    /// `r_offset`: the address it patches.
     pub at: u64,
     /// ELF `r_type`, whose meaning is the architecture's.
     pub r_type: u32,
@@ -371,12 +460,14 @@ pub struct Relocation {
     pub implicit_addend: bool,
 }
 
-/// One parsed ELF file.
-pub struct Elf<'data> {
+/// One parsed ELF file, read once: the reading both kinds hold.
+struct Reading<'data> {
     file: object::File<'data>,
     capture_id: u64,
     /// `e_machine`, read from the header's bytes.
     machine: u16,
+    /// `e_type`, read from the header's bytes.
+    e_type: u16,
 }
 
 /// What an ELF header says of the machine a file is for.
@@ -395,15 +486,16 @@ pub fn is_binary(bytes: &[u8]) -> bool {
     bytes.starts_with(b"!<arch>\n") || bytes.starts_with(b"\x7fELF")
 }
 
-/// One member of [`objects`] that is an ELF file: its place in the
-/// archive, its member name (empty for a single file) and the parsed file.
-pub struct Object<'data> {
+/// One member of an [`Archive`] that is a relocatable object: its place in
+/// the archive, its member name and the object.
+pub struct Member<'data> {
     pub index: usize,
-    pub member: String,
-    pub elf: Elf<'data>,
+    pub name: String,
+    pub object: Object<'data>,
 }
 
-/// One member of [`objects`] that is no ELF object, by name, with why.
+/// One member of an [`Archive`] that is no relocatable object, by name,
+/// with why.
 #[derive(Debug, Eq, PartialEq)]
 pub struct NotObject<'data> {
     pub index: usize,
@@ -423,6 +515,9 @@ pub enum Reason<'data> {
     Thin,
     /// ELF magic, but the file does not parse.
     Malformed(Error),
+    /// An ELF file of another kind than a relocatable object (`e_type`): an
+    /// executable, a shared object.
+    NotRelocatable(u16),
     /// The archive's member header or data cannot be read; no member after
     /// it is read.
     Unreadable(Error),
@@ -435,6 +530,9 @@ impl fmt::Display for Reason<'_> {
             Self::Bitcode(_) => f.write_str("LLVM bitcode"),
             Self::Thin => f.write_str("a thin archive's member, whose bytes live elsewhere"),
             Self::Malformed(error) => write!(f, "malformed ELF: {error}"),
+            Self::NotRelocatable(e_type) => {
+                write!(f, "an ELF file of type {e_type}, no relocatable object")
+            }
             Self::Unreadable(error) => write!(f, "unreadable member: {error}"),
         }
     }
@@ -461,43 +559,92 @@ pub fn is_bitcode(bytes: &[u8]) -> bool {
     bytes.starts_with(b"BC\xc0\xde") || bytes.starts_with(&[0xde, 0xc0, 0x17, 0x0b])
 }
 
-/// Every member of `bytes`, in archive order, as an [`Object`] or as the
-/// [`NotObject`] that names why it is none: each member of a static or thin
-/// archive, or the single file `bytes` with an empty name. An archive whose
-/// header cannot be read is refused.
-pub fn objects(bytes: &[u8]) -> Result<Objects<'_>> {
-    if bytes.starts_with(b"!<arch>\n") || bytes.starts_with(b"!<thin>\n") {
-        let archive = ArchiveFile::parse(bytes).map_err(parse_error)?;
-        return Ok(Objects(Members::Archive {
-            bytes,
-            members: archive.members(),
-            index: 0,
-        }));
-    }
-    Ok(Objects(Members::Single(Some(bytes))))
+/// What an input's bytes are, read once: an archive of objects, a
+/// relocatable object, or a linked executable.
+pub enum File<'data> {
+    Archive(Archive<'data>),
+    Object(Object<'data>),
+    Executable(Executable<'data>),
 }
 
-/// The members [`objects`] reads, one at a time.
-pub struct Objects<'data>(Members<'data>);
+impl<'data> File<'data> {
+    /// Read `bytes`: a static or thin archive, or an ELF file of either
+    /// kind. Another ELF (a shared object, a core file) is refused by its
+    /// `e_type`, as is what is neither.
+    pub fn read(bytes: &'data [u8]) -> Result<Self> {
+        if bytes.starts_with(b"!<arch>\n") || bytes.starts_with(b"!<thin>\n") {
+            return Archive::read(bytes).map(Self::Archive);
+        }
+        let reading = Reading::parse(bytes)?;
+        match reading.file.kind() {
+            object::ObjectKind::Relocatable => Ok(Self::Object(Object {
+                contents: Contents::of(reading, Addressing::Offsets),
+            })),
+            object::ObjectKind::Executable => Executable::of(reading).map(Self::Executable),
+            _ => Err(Error::new(format!(
+                "an ELF file of type {}, neither a relocatable object nor an executable",
+                reading.e_type
+            ))),
+        }
+    }
+}
 
-enum Members<'data> {
-    Single(Option<&'data [u8]>),
+/// A static or thin archive.
+pub struct Archive<'data> {
+    bytes: &'data [u8],
+}
+
+impl<'data> Archive<'data> {
+    /// Read `bytes` as an archive; one whose header cannot be read is
+    /// refused.
+    pub fn read(bytes: &'data [u8]) -> Result<Self> {
+        ArchiveFile::parse(bytes).map_err(parse_error)?;
+        Ok(Self { bytes })
+    }
+
+    /// Every member, in archive order, as a [`Member`] or as the
+    /// [`NotObject`] that names why it is none. An unreadable member ends the
+    /// archive.
+    pub fn members(&self) -> Members<'data> {
+        match ArchiveFile::parse(self.bytes) {
+            Ok(archive) => Members(Walk::Archive {
+                bytes: self.bytes,
+                members: archive.members(),
+                index: 0,
+            }),
+            Err(error) => Members(Walk::Unreadable(Some(parse_error(error)))),
+        }
+    }
+}
+
+/// The members of an [`Archive`], one at a time.
+pub struct Members<'data>(Walk<'data>);
+
+enum Walk<'data> {
     Archive {
         bytes: &'data [u8],
         members: object::read::archive::ArchiveMemberIterator<'data>,
         index: usize,
     },
+    /// The archive did not parse again: its one item is the refusal.
+    Unreadable(Option<Error>),
     /// After an unreadable member header: nothing after it can be found.
     Ended,
 }
 
-impl<'data> Iterator for Objects<'data> {
-    type Item = std::result::Result<Object<'data>, NotObject<'data>>;
+impl<'data> Iterator for Members<'data> {
+    type Item = std::result::Result<Member<'data>, NotObject<'data>>;
 
     fn next(&mut self) -> Option<Self::Item> {
         match &mut self.0 {
-            Members::Single(bytes) => bytes.take().map(|bytes| classify(0, String::new(), bytes)),
-            Members::Archive {
+            Walk::Unreadable(error) => error.take().map(|error| {
+                Err(NotObject {
+                    index: 0,
+                    member: String::new(),
+                    reason: Reason::Unreadable(error),
+                })
+            }),
+            Walk::Archive {
                 bytes,
                 members,
                 index,
@@ -507,7 +654,7 @@ impl<'data> Iterator for Objects<'data> {
                 let member = match members.next()? {
                     Ok(member) => member,
                     Err(error) => {
-                        self.0 = Members::Ended;
+                        self.0 = Walk::Ended;
                         return Some(Err(NotObject {
                             index: at,
                             member: String::new(),
@@ -532,7 +679,7 @@ impl<'data> Iterator for Objects<'data> {
                     }),
                 })
             }
-            Members::Ended => None,
+            Walk::Ended => None,
         }
     }
 }
@@ -541,10 +688,19 @@ fn classify<'data>(
     index: usize,
     member: String,
     bytes: &'data [u8],
-) -> std::result::Result<Object<'data>, NotObject<'data>> {
+) -> std::result::Result<Member<'data>, NotObject<'data>> {
     let reason = if bytes.starts_with(b"\x7fELF") {
-        match Elf::parse(bytes) {
-            Ok(elf) => return Ok(Object { index, member, elf }),
+        match Reading::parse(bytes) {
+            Ok(reading) if reading.file.kind() == object::ObjectKind::Relocatable => {
+                return Ok(Member {
+                    index,
+                    name: member,
+                    object: Object {
+                        contents: Contents::of(reading, Addressing::Offsets),
+                    },
+                });
+            }
+            Ok(reading) => Reason::NotRelocatable(reading.e_type),
             Err(error) => Reason::Malformed(error),
         }
     } else if is_bitcode(bytes) {
@@ -559,9 +715,9 @@ fn classify<'data>(
     })
 }
 
-impl<'data> Elf<'data> {
+impl<'data> Reading<'data> {
     /// Parse an ELF file.
-    pub fn parse(bytes: &'data [u8]) -> Result<Self> {
+    fn parse(bytes: &'data [u8]) -> Result<Self> {
         let file = object::File::parse(bytes).map_err(parse_error)?;
         if file.format() != object::BinaryFormat::Elf {
             return Err(Error::new("not an ELF file"));
@@ -574,82 +730,363 @@ impl<'data> Elf<'data> {
                 |n| n.checked_add(1),
             )
             .map_err(|_| Error::new("ELF capture identities exhausted"))?;
-        // `e_machine`: two bytes at offset 18 of both classes' header, in
-        // the file's byte order.
-        let machine = bytes
-            .get(18..20)
-            .and_then(|field| <[u8; 2]>::try_from(field).ok())
-            .map(|field| {
-                if file.is_little_endian() {
-                    u16::from_le_bytes(field)
-                } else {
-                    u16::from_be_bytes(field)
-                }
-            })
-            .ok_or_else(|| Error::new("an ELF header without its machine"))?;
+        // `e_type` and `e_machine`: two bytes each at offsets 16 and 18 of
+        // both classes' header, in the file's byte order.
+        let half = |at: usize| {
+            bytes
+                .get(at..at + 2)
+                .and_then(|field| <[u8; 2]>::try_from(field).ok())
+                .map(|field| {
+                    if file.is_little_endian() {
+                        u16::from_le_bytes(field)
+                    } else {
+                        u16::from_be_bytes(field)
+                    }
+                })
+                .ok_or_else(|| Error::new("an ELF header without its type and machine"))
+        };
+        let (e_type, machine) = (half(16)?, half(18)?);
         Ok(Self {
             file,
             capture_id,
             machine,
+            e_type,
         })
     }
 
-    /// Parse a static executable; its machine is its reader's to refuse
-    /// ([`Elf::header`]).
-    pub fn executable(bytes: &'data [u8]) -> Result<Self> {
-        let elf = Self::parse(bytes)?;
-        if elf.file.kind() != object::ObjectKind::Executable {
-            return Err(Error::new("not a static executable"));
-        }
-        Ok(elf)
-    }
-
-    /// The header's class, byte order and machine: the numbers a reader of
-    /// one architecture compares with its own.
-    pub fn header(&self) -> Header {
+    fn header(&self) -> Header {
         Header {
             bits: if self.file.is_64() { 64 } else { 32 },
             little_endian: self.file.is_little_endian(),
             machine: self.machine,
         }
     }
+}
 
-    /// The header's entry point (`e_entry`).
-    pub fn entry(&self) -> u64 {
-        self.file.entry()
-    }
+/// How a file's numbers place its symbols and relocations: as offsets in
+/// their sections (a relocatable object), or as addresses (an executable).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Addressing {
+    Offsets,
+    Addresses,
+}
 
-    /// Whether the file is a relocatable object.
-    pub fn is_relocatable(&self) -> bool {
-        self.file.kind() == object::ObjectKind::Relocatable
-    }
+/// What both kinds of file hold: symbols at their places in sections,
+/// sections, relocations at their places, the header. No address: an
+/// executable's addresses are [`Executable`]'s.
+pub struct Contents<'data> {
+    reading: Reading<'data>,
+    addressing: Addressing,
+}
 
-    /// Whether the file has a static symbol table.
-    pub fn has_symbol_table(&self) -> bool {
-        self.file.symbol_table().is_some()
+impl<'data> Contents<'data> {
+    fn of(reading: Reading<'data>, addressing: Addressing) -> Self {
+        Self {
+            reading,
+            addressing,
+        }
     }
 
     /// The underlying `object` view, for this crate's DWARF reader only:
     /// no `object` type leaves the crate.
     pub(crate) fn object(&self) -> &object::File<'data> {
-        &self.file
+        &self.reading.file
     }
 
-    /// Every symbol of the static symbol table, in table order. Symbols
-    /// whose name is unreadable are skipped.
-    pub fn symbols(&self) -> impl Iterator<Item = Symbol<'data>> + '_ {
-        self.file.symbols().filter_map(symbol)
+    /// The header's class, byte order and machine: the numbers a reader of
+    /// one architecture compares with its own.
+    pub fn header(&self) -> Header {
+        self.reading.header()
+    }
+
+    /// The raw `e_flags` of the file header.
+    pub fn header_flags(&self) -> u32 {
+        match self.reading.file.flags() {
+            object::FileFlags::Elf { e_flags, .. } => e_flags.0,
+            _ => 0,
+        }
     }
 
     /// Process-local identity of this immutable parsed capture. A newly
-    /// parsed image, including identical bytes, requires fresh proof context.
+    /// parsed file, including identical bytes, requires fresh proof context.
     pub fn capture_id(&self) -> u64 {
-        self.capture_id
+        self.reading.capture_id
+    }
+
+    /// Whether the file has a static symbol table.
+    pub fn has_symbol_table(&self) -> bool {
+        self.reading.file.symbol_table().is_some()
+    }
+
+    fn placed(&self, entry: &object::Symbol<'data, '_>) -> Option<Symbol<'data>> {
+        let name = entry.name().ok()?;
+        Some(Symbol {
+            index: entry.index().0,
+            name,
+            size: entry.size(),
+            kind: symbol_kind(entry),
+            global: entry.is_global(),
+            place: place(self, entry)?,
+        })
+    }
+
+    /// Every symbol of the static symbol table, in table order, at its
+    /// place. Symbols whose name is unreadable are skipped.
+    pub fn symbols(&self) -> impl Iterator<Item = Symbol<'data>> + '_ {
+        self.reading
+            .file
+            .symbols()
+            .filter_map(|entry| self.placed(&entry))
     }
 
     /// The symbol at `index` of the static symbol table.
     pub fn symbol_at(&self, index: usize) -> Result<Symbol<'data>> {
         let entry = self
+            .reading
+            .file
+            .symbol_by_index(object::SymbolIndex(index))
+            .map_err(parse_error)?;
+        self.placed(&entry)
+            .ok_or_else(|| Error::new(format!("symbol {index} has no readable name")))
+    }
+
+    /// The first defined symbol named `name`.
+    pub fn symbol(&self, name: &str) -> Option<Symbol<'data>> {
+        self.symbols().find(|s| s.defined() && s.name == name)
+    }
+
+    /// Every symbol of the dynamic symbol table, in table order. Symbols
+    /// whose name is unreadable are skipped.
+    pub fn dynamic_symbols(&self) -> impl Iterator<Item = Symbol<'data>> + '_ {
+        self.reading
+            .file
+            .dynamic_symbols()
+            .filter_map(|entry| self.placed(&entry))
+    }
+
+    fn raw(&self, entry: &object::Symbol<'data, '_>) -> Option<RawSymbol<'data>> {
+        Some(RawSymbol {
+            index: entry.index().0,
+            name: entry.name_bytes().ok(),
+            size: entry.size(),
+            kind: symbol_kind(entry),
+            global: entry.is_global(),
+            place: place(self, entry)?,
+        })
+    }
+
+    /// Every entry of the static and then the dynamic symbol table, in table
+    /// order, with its name as raw bytes: `None` when the name cannot be
+    /// read. Unlike [`Contents::symbols`], no entry is skipped for its name,
+    /// so a reader can select entries by section first and refuse an
+    /// unreadable name only where it matters.
+    pub fn raw_symbols(&self) -> impl Iterator<Item = RawSymbol<'data>> + '_ {
+        self.reading
+            .file
+            .symbols()
+            .chain(self.reading.file.dynamic_symbols())
+            .filter_map(|entry| self.raw(&entry))
+    }
+
+    /// The entry at `index` of the static symbol table, its name as raw
+    /// bytes and never required to be readable.
+    pub fn raw_symbol_at(&self, index: usize) -> Result<RawSymbol<'data>> {
+        let entry = self
+            .reading
+            .file
+            .symbol_by_index(object::SymbolIndex(index))
+            .map_err(parse_error)?;
+        self.raw(&entry)
+            .ok_or_else(|| Error::new(format!("symbol {index} lies below its section")))
+    }
+
+    /// The section index of the static symbol table, when the file has one.
+    pub fn symbol_table_section(&self) -> Option<usize> {
+        self.sections()
+            .find(|section| section.kind == SectionKind::SymbolTable)
+            .map(|section| section.index)
+    }
+
+    /// Every section header, in table order.
+    pub fn sections(&self) -> impl Iterator<Item = Section<'data>> + '_ {
+        self.reading
+            .file
+            .sections()
+            .map(|s| unplaced(section(&self.reading.file, &s)))
+    }
+
+    /// The section at `index`.
+    pub fn section(&self, index: usize) -> Result<Section<'data>> {
+        self.linked_section(index).map(unplaced)
+    }
+
+    /// The first section named `name`.
+    pub fn section_by_name(&self, name: &str) -> Option<Section<'data>> {
+        self.reading
+            .file
+            .section_by_name(name)
+            .map(|s| unplaced(section(&self.reading.file, &s)))
+    }
+
+    fn linked_section(&self, index: usize) -> Result<LinkedSection<'data>> {
+        Ok(section(
+            &self.reading.file,
+            &self
+                .reading
+                .file
+                .section_by_index(object::SectionIndex(index))
+                .map_err(parse_error)?,
+        ))
+    }
+
+    fn linked_relocations(
+        &self,
+        index: usize,
+    ) -> Result<impl Iterator<Item = LinkedRelocation> + '_> {
+        let header = self
+            .reading
+            .file
+            .section_by_index(object::SectionIndex(index))
+            .map_err(parse_error)?;
+        Ok(header
+            .relocations()
+            .filter_map(move |(at, r)| relocation(index, at, &r)))
+    }
+
+    /// The relocations of the section at `index`, in file order, each at
+    /// its place in the section it patches. A linked file's relocation
+    /// below its section is refused.
+    pub fn relocations(&self, index: usize) -> Result<Vec<Relocation>> {
+        let base = match self.addressing {
+            Addressing::Offsets => 0,
+            Addressing::Addresses => self.linked_section(index)?.address,
+        };
+        self.linked_relocations(index)?
+            .map(|r| {
+                let offset = r.at.checked_sub(base).ok_or_else(|| {
+                    Error::new(format!(
+                        "a relocation at {:#x} lies below its section {index} at {base:#x}",
+                        r.at
+                    ))
+                })?;
+                Ok(Relocation {
+                    section: r.section,
+                    offset,
+                    r_type: r.r_type,
+                    target: r.target,
+                    addend: r.addend,
+                    implicit_addend: r.implicit_addend,
+                })
+            })
+            .collect()
+    }
+}
+
+/// `section` without its address.
+fn unplaced(section: LinkedSection<'_>) -> Section<'_> {
+    Section {
+        index: section.index,
+        name: section.name,
+        size: section.size,
+        allocated: section.allocated,
+        writable: section.writable,
+        executable: section.executable,
+        tls: section.tls,
+        nobits: section.nobits,
+        kind: section.kind,
+        relocates: section.relocates,
+        file_offset: section.file_offset,
+        data: section.data,
+    }
+}
+
+/// A relocatable object: sections without addresses, relocations to apply.
+pub struct Object<'data> {
+    contents: Contents<'data>,
+}
+
+impl<'data> Object<'data> {
+    /// Read `bytes` as a relocatable object; another kind is refused by its
+    /// `e_type`.
+    pub fn read(bytes: &'data [u8]) -> Result<Self> {
+        let reading = Reading::parse(bytes)?;
+        if reading.file.kind() != object::ObjectKind::Relocatable {
+            return Err(Error::new(format!(
+                "an ELF file of type {}, no relocatable object",
+                reading.e_type
+            )));
+        }
+        Ok(Self {
+            contents: Contents::of(reading, Addressing::Offsets),
+        })
+    }
+
+    pub fn contents(&self) -> &Contents<'data> {
+        &self.contents
+    }
+}
+
+/// A linked executable: segments, a memory layout, an entry, and the
+/// addresses of its symbols, sections and kept relocations.
+pub struct Executable<'data> {
+    contents: Contents<'data>,
+}
+
+impl<'data> Executable<'data> {
+    /// Read `bytes` as a static executable, of any machine (its reader
+    /// refuses another by [`Contents::header`]); another kind is refused by
+    /// its `e_type`, and so is a file with a defined symbol below its
+    /// section, which has no place there.
+    pub fn read(bytes: &'data [u8]) -> Result<Self> {
+        let reading = Reading::parse(bytes)?;
+        if reading.file.kind() != object::ObjectKind::Executable {
+            return Err(Error::new(format!(
+                "an ELF file of type {}, no static executable",
+                reading.e_type
+            )));
+        }
+        Self::of(reading)
+    }
+
+    fn of(reading: Reading<'data>) -> Result<Self> {
+        let contents = Contents::of(reading, Addressing::Addresses);
+        for entry in contents.reading.file.symbols() {
+            if place(&contents, &entry).is_none() {
+                return Err(Error::new(format!(
+                    "symbol {} at {:#x} lies below its section",
+                    entry.name().unwrap_or("?"),
+                    object::ObjectSymbol::address(&entry)
+                )));
+            }
+        }
+        Ok(Self { contents })
+    }
+
+    pub fn contents(&self) -> &Contents<'data> {
+        &self.contents
+    }
+
+    /// The header's class, byte order and machine.
+    pub fn header(&self) -> Header {
+        self.contents.header()
+    }
+
+    /// The header's entry point (`e_entry`).
+    pub fn entry(&self) -> u64 {
+        self.contents.reading.file.entry()
+    }
+
+    /// Every symbol of the static symbol table, in table order, with its
+    /// address. Symbols whose name is unreadable are skipped.
+    pub fn symbols(&self) -> impl Iterator<Item = LinkedSymbol<'data>> + '_ {
+        self.contents.reading.file.symbols().filter_map(symbol)
+    }
+
+    /// The symbol at `index` of the static symbol table.
+    pub fn symbol_at(&self, index: usize) -> Result<LinkedSymbol<'data>> {
+        let entry = self
+            .contents
+            .reading
             .file
             .symbol_by_index(object::SymbolIndex(index))
             .map_err(parse_error)?;
@@ -657,7 +1094,7 @@ impl<'data> Elf<'data> {
     }
 
     /// The first defined symbol named `name`.
-    pub fn symbol(&self, name: &str) -> Option<Symbol<'data>> {
+    pub fn symbol(&self, name: &str) -> Option<LinkedSymbol<'data>> {
         self.symbols().find(|s| s.defined && s.name == name)
     }
 
@@ -699,107 +1136,62 @@ impl<'data> Elf<'data> {
                 })
                 .collect()
         }
-        match &self.file {
+        match &self.contents.reading.file {
             object::File::Elf32(file) => headers(file),
             object::File::Elf64(file) => headers(file),
             _ => Vec::new(),
         }
     }
 
-    /// The raw `e_flags` of the file header.
-    pub fn header_flags(&self) -> u32 {
-        match self.file.flags() {
-            object::FileFlags::Elf { e_flags, .. } => e_flags.0,
-            _ => 0,
-        }
-    }
-
-    /// The section index of the static symbol table, when the file has one.
-    pub fn symbol_table_section(&self) -> Option<usize> {
-        self.sections()
-            .find(|section| section.kind == SectionKind::SymbolTable)
-            .map(|section| section.index)
-    }
-
-    /// Every entry of the static and then the dynamic symbol table, in table
-    /// order, with its name as raw bytes: `None` when the name cannot be
-    /// read. Unlike [`Elf::symbols`], no entry is skipped, so a reader can
-    /// select entries by section first and refuse an unreadable name only
-    /// where it matters.
-    pub fn raw_symbols(&self) -> impl Iterator<Item = RawSymbol<'data>> + '_ {
-        self.file
-            .symbols()
-            .chain(self.file.dynamic_symbols())
-            .map(raw_symbol)
-    }
-
-    /// The entry at `index` of the static symbol table, its name as raw
-    /// bytes and never required to be readable.
-    pub fn raw_symbol_at(&self, index: usize) -> Result<RawSymbol<'data>> {
-        Ok(raw_symbol(
-            self.file
-                .symbol_by_index(object::SymbolIndex(index))
-                .map_err(parse_error)?,
-        ))
-    }
-
-    /// Every symbol of the dynamic symbol table, in table order. Symbols
-    /// whose name is unreadable are skipped.
-    pub fn dynamic_symbols(&self) -> impl Iterator<Item = Symbol<'data>> + '_ {
-        self.file.dynamic_symbols().filter_map(symbol)
-    }
-
     /// Every loadable segment, in program-header order.
     pub fn segments(&self) -> impl Iterator<Item = Segment<'data>> + '_ {
-        self.file.segments().map(|segment| Segment {
-            address: segment.address(),
-            size: segment.size(),
-            executable: matches!(
-                segment.flags(),
-                object::SegmentFlags::Elf { p_flags, .. } if p_flags.contains(object::elf::PF_X)
-            ),
-            data: segment.data().unwrap_or_default(),
-        })
-    }
-
-    /// Every section header, in table order.
-    pub fn sections(&self) -> impl Iterator<Item = Section<'data>> + '_ {
-        self.file.sections().map(|s| section(&self.file, &s))
-    }
-
-    /// The section at `index`.
-    pub fn section(&self, index: usize) -> Result<Section<'data>> {
-        Ok(section(
-            &self.file,
-            &self
-                .file
-                .section_by_index(object::SectionIndex(index))
-                .map_err(parse_error)?,
-        ))
-    }
-
-    /// The first section named `name`.
-    pub fn section_by_name(&self, name: &str) -> Option<Section<'data>> {
-        self.file
-            .section_by_name(name)
-            .map(|s| section(&self.file, &s))
-    }
-
-    /// The relocations of the section at `index`, in file order, read as
-    /// the caller iterates: nothing is collected.
-    pub fn relocations(&self, index: usize) -> Result<impl Iterator<Item = Relocation> + '_> {
-        let header = self
+        self.contents
+            .reading
             .file
-            .section_by_index(object::SectionIndex(index))
-            .map_err(parse_error)?;
-        Ok(header
-            .relocations()
-            .filter_map(move |(at, r)| relocation(index, at, &r)))
+            .segments()
+            .map(|segment| Segment {
+                address: segment.address(),
+                size: segment.size(),
+                executable: matches!(
+                    segment.flags(),
+                    object::SegmentFlags::Elf { p_flags, .. } if p_flags.contains(object::elf::PF_X)
+                ),
+                data: segment.data().unwrap_or_default(),
+            })
     }
 
-    /// The value a relocation's symbol, section or absolute target plus its
-    /// addend designates: an address in a linked file.
-    pub fn target_address(&self, relocation: &Relocation) -> Result<u64> {
+    /// Every section header, in table order, with its address.
+    pub fn sections(&self) -> impl Iterator<Item = LinkedSection<'data>> + '_ {
+        self.contents
+            .reading
+            .file
+            .sections()
+            .map(|s| section(&self.contents.reading.file, &s))
+    }
+
+    /// The section at `index`, with its address.
+    pub fn section(&self, index: usize) -> Result<LinkedSection<'data>> {
+        self.contents.linked_section(index)
+    }
+
+    /// The first section named `name`, with its address.
+    pub fn section_by_name(&self, name: &str) -> Option<LinkedSection<'data>> {
+        self.contents
+            .reading
+            .file
+            .section_by_name(name)
+            .map(|s| section(&self.contents.reading.file, &s))
+    }
+
+    /// The relocations the link kept of the section at `index`, in file
+    /// order, each at the address it patches.
+    pub fn relocations(&self, index: usize) -> Result<impl Iterator<Item = LinkedRelocation> + '_> {
+        self.contents.linked_relocations(index)
+    }
+
+    /// The address a kept relocation's symbol, section or absolute target
+    /// plus its addend designates.
+    pub fn target_address(&self, relocation: &LinkedRelocation) -> Result<u64> {
         let base = match relocation.target {
             Target::Symbol(index) => self.symbol_at(index)?.address,
             Target::Section(index) => self.section(index)?.address,
@@ -810,17 +1202,35 @@ impl<'data> Elf<'data> {
     }
 }
 
-fn raw_symbol<'data>(entry: object::Symbol<'data, '_>) -> RawSymbol<'data> {
-    RawSymbol {
-        index: entry.index().0,
-        name: entry.name_bytes().ok(),
-        address: entry.address(),
-        size: entry.size(),
-        kind: symbol_kind(&entry),
-        defined: !entry.is_undefined() && !entry.is_common(),
-        global: entry.is_global(),
-        section: entry.section_index().map(|index| index.0),
+/// The place of `entry` in `contents`: its value, in a linked file less
+/// its section's address. `None` for a symbol below its section, which
+/// [`Executable`]'s reading refuses, so none of its symbols is without one.
+fn place(contents: &Contents<'_>, entry: &object::Symbol<'_, '_>) -> Option<Place> {
+    if entry.is_undefined() {
+        return Some(Place::Undefined);
     }
+    if entry.is_common() {
+        return Some(Place::Common);
+    }
+    let Some(section) = entry.section_index() else {
+        return Some(Place::Absolute);
+    };
+    let offset = match contents.addressing {
+        Addressing::Offsets => entry.address(),
+        Addressing::Addresses => {
+            let base = contents
+                .reading
+                .file
+                .section_by_index(section)
+                .ok()
+                .map_or(0, |header| object::ObjectSection::address(&header));
+            entry.address().checked_sub(base)?
+        }
+    };
+    Some(Place::InSection {
+        section: section.0,
+        offset,
+    })
 }
 
 fn symbol_kind(entry: &object::Symbol<'_, '_>) -> SymbolKind {
@@ -830,9 +1240,9 @@ fn symbol_kind(entry: &object::Symbol<'_, '_>) -> SymbolKind {
     }
 }
 
-fn symbol<'data>(entry: object::Symbol<'data, '_>) -> Option<Symbol<'data>> {
+fn symbol<'data>(entry: object::Symbol<'data, '_>) -> Option<LinkedSymbol<'data>> {
     let name = entry.name().ok()?;
-    Some(Symbol {
+    Some(LinkedSymbol {
         index: entry.index().0,
         name,
         address: entry.address(),
@@ -847,7 +1257,7 @@ fn symbol<'data>(entry: object::Symbol<'data, '_>) -> Option<Symbol<'data>> {
 fn section<'data>(
     file: &object::File<'data>,
     header: &object::Section<'data, '_>,
-) -> Section<'data> {
+) -> LinkedSection<'data> {
     let flags = classify::SectionFlags(match header.flags() {
         object::SectionFlags::Elf { sh_flags, .. } => sh_flags.0,
         _ => 0,
@@ -857,7 +1267,7 @@ fn section<'data>(
     let nobits = file_range.is_none();
     let (sh_type, sh_info) = elf_section_header(file, header.index().0);
     let kind = SectionKind::of(sh_type);
-    Section {
+    LinkedSection {
         index: header.index().0,
         name: header.name().unwrap_or_default(),
         address: header.address(),
@@ -899,11 +1309,11 @@ fn elf_section_header(file: &object::File<'_>, index: usize) -> (u32, u32) {
     }
 }
 
-fn relocation(section: usize, at: u64, r: &object::Relocation) -> Option<Relocation> {
+fn relocation(section: usize, at: u64, r: &object::Relocation) -> Option<LinkedRelocation> {
     let RelocationFlags::Elf { r_type } = r.flags() else {
         return None;
     };
-    Some(Relocation {
+    Some(LinkedRelocation {
         section,
         at,
         r_type: r_type.0,

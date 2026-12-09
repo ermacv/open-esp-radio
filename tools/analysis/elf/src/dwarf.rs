@@ -3,7 +3,7 @@
 //! gives the debug information itself to analyses that read DWARF entries
 //! (return types, variable declarations).
 
-use crate::{Elf, Error, Result};
+use crate::{Contents, Error, Executable, Result};
 use std::path::Path;
 use std::rc::Rc;
 
@@ -17,7 +17,7 @@ pub type Reader = gimli::EndianRcSlice<gimli::RunTimeEndian>;
 pub type Dwarf = gimli::Dwarf<Reader>;
 
 /// Load the debug sections of `elf`; a missing section reads empty.
-pub fn load(elf: &Elf<'_>) -> Result<Dwarf> {
+pub fn load(elf: &Contents<'_>) -> Result<Dwarf> {
     use object::{Object, ObjectSection};
     let endian = if elf.object().is_little_endian() {
         gimli::RunTimeEndian::Little
@@ -76,7 +76,7 @@ impl<'data> DebugSections<'data> {
     }
 
     /// The debug sections of `elf`; a missing section reads empty.
-    pub fn load(elf: &Elf<'data>) -> Result<Self> {
+    pub fn load(elf: &Contents<'data>) -> Result<Self> {
         use object::Object;
         let endian = if elf.object().is_little_endian() {
             gimli::RunTimeEndian::Little
@@ -121,9 +121,9 @@ pub struct Symbolizer {
 }
 
 impl Symbolizer {
-    /// The symbolizer of the ELF `bytes`.
+    /// The symbolizer of the executable `bytes`: it answers by address.
     pub fn new(bytes: &[u8]) -> Result<Self> {
-        let dwarf = load(&Elf::parse(bytes)?)?;
+        let dwarf = load(Executable::read(bytes)?.contents())?;
         let context = addr2line::Context::from_dwarf(dwarf)
             .map_err(|error| Error::new(format!("DWARF: {error}")))?;
         Ok(Self { context })
@@ -135,7 +135,8 @@ impl Symbolizer {
     pub fn shared(bytes: Rc<[u8]>) -> Result<Self> {
         use gimli::Reader as _;
         use object::{Object, ObjectSection};
-        let elf = Elf::parse(&bytes)?;
+        let executable = Executable::read(&bytes)?;
+        let elf = executable.contents();
         let endian = if elf.object().is_little_endian() {
             gimli::RunTimeEndian::Little
         } else {
