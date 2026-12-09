@@ -548,6 +548,50 @@ impl<'f, 'a> CallSites<'f, 'a> {
 mod tests {
     use super::*;
 
+    /// One RV32 member that defines the function `f`, with `e_type` as
+    /// given.
+    fn member(e_type: u16) -> Executable {
+        let mut object = object::write::Object::new(
+            object::BinaryFormat::Elf,
+            object::Architecture::Riscv32,
+            object::Endianness::Little,
+        );
+        let text = object.add_section(Vec::new(), b".text".to_vec(), object::SectionKind::Text);
+        object.append_section_data(text, &[0x13, 0, 0, 0], 4);
+        object.add_symbol(object::write::Symbol {
+            name: b"f".to_vec(),
+            value: 0,
+            size: 4,
+            kind: object::SymbolKind::Text,
+            scope: object::SymbolScope::Linkage,
+            weak: false,
+            section: object::write::SymbolSection::Section(text),
+            flags: object::SymbolFlags::None,
+        });
+        let mut bytes = object.write().expect("synthetic object");
+        bytes
+            .get_mut(16..18)
+            .expect("ELF header")
+            .copy_from_slice(&e_type.to_le_bytes());
+        Executable::new(bytes)
+    }
+
+    #[test]
+    fn only_an_object_or_an_executable_defines_callees() {
+        let defined = |e_type: u16| {
+            Callees::capture(&[member(e_type)], &mut Work::new(u64::MAX))
+                .expect("captured")
+                .definitions
+                .iter()
+                .filter_map(|d| d.name.clone())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(defined(1), [b"f".to_vec()], "ET_REL");
+        // ET_DYN: a shared library's symbols are streamed, but they are not
+        // definitions of the called.
+        assert_eq!(defined(3), Vec::<Vec<u8>>::new(), "ET_DYN");
+    }
+
     #[test]
     fn equal_rom_addresses_keep_a_common_name_without_selecting_an_image() {
         {
