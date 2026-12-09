@@ -41,20 +41,21 @@ fn archive_symbols(
     ctx: &Checkout,
     bytes: &[u8],
 ) -> Result<Symbols> {
-    let members = oer_tools_analysis_elf::objects(bytes)
-        .map_err(|error| format!("PHY archive must contain its own members: {error}"))?;
+    let members = oer_tools_analysis_elf::Archive::read(bytes)
+        .map_err(|error| format!("PHY archive must contain its own members: {error}"))?
+        .members();
     let mut symbols = Symbols::default();
     let mut code_members = 0;
     let mut llvm_nm = None;
     let temporary = tempfile::tempdir()?;
     for member in members {
         let (index, metadata) = match &member {
-            Ok(object) => (object.index, is_metadata(&object.member)),
+            Ok(member) => (member.index, is_metadata(&member.name)),
             Err(not) => (not.index, is_metadata(&not.member)),
         };
         match member {
-            Ok(object) => elf_symbols(&object.elf, &mut symbols, !metadata)
-                .map_err(|error| format!("invalid ELF member {}: {error}", object.member))?,
+            Ok(member) => elf_symbols(member.object.contents(), &mut symbols, !metadata)
+                .map_err(|error| format!("invalid ELF member {}: {error}", member.name))?,
             Err(not) => {
                 let data = bitcode(&not)?;
                 let tool = match &llvm_nm {
@@ -91,20 +92,21 @@ fn is_metadata(name: &str) -> bool {
 fn bitcode<'data>(not: &NotObject<'data>) -> std::result::Result<&'data [u8], String> {
     match not.reason {
         Reason::Bitcode(data) => Ok(data),
-        Reason::NotElf | Reason::Thin | Reason::Malformed(_) | Reason::Unreadable(_) => Err(
-            format!("PHY archive member {not}; no symbols were assumed absent"),
-        ),
+        Reason::NotElf
+        | Reason::Thin
+        | Reason::Malformed(_)
+        | Reason::Unreadable(_)
+        | Reason::NotRelocatable(_) => Err(format!(
+            "PHY archive member {not}; no symbols were assumed absent"
+        )),
     }
 }
 
 fn elf_symbols(
-    file: &oer_tools_analysis_elf::Elf<'_>,
+    file: &oer_tools_analysis_elf::Contents<'_>,
     symbols: &mut Symbols,
     require_table: bool,
 ) -> Result<()> {
-    if !file.is_relocatable() {
-        return Err("expected a relocatable ELF archive member".into());
-    }
     if require_table && !file.has_symbol_table() {
         return Err(
             "compiled ELF member has no symbol table; external references cannot be audited".into(),
@@ -118,7 +120,7 @@ fn elf_symbols(
         {
             continue;
         }
-        if symbol.defined {
+        if symbol.defined() {
             symbols.defined.insert(symbol.name.to_owned());
         } else {
             symbols.undefined.insert(symbol.name.to_owned());

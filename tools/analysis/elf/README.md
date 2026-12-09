@@ -8,13 +8,30 @@ file (its relocation table, its functions, its build attributes, the
 machine an executable must be) is
 [`oer-tools-analysis-riscv-program`](../riscv-program/README.md)'s.
 
-- `Elf::parse` (any ELF), `Elf::executable` (a static executable, of any
-  machine: `header()` gives its class, byte order and `e_machine` for its
-  reader to refuse), `objects(bytes)` and `is_binary`. `objects` yields every member
-  of an archive, or the one file with an empty name, in order: an `Object`,
-  or a `NotObject` naming its `Reason` (`NotElf`, `Bitcode`, `Thin`,
-  `Malformed`, `Unreadable`); no member is dropped, and each caller decides
-  what each reason means to it. An unreadable member ends the archive.
+- A file is read once as its kind: `File::read(bytes)` gives
+  `File::{Archive, Object, Executable}`, and refuses another ELF (a shared
+  object, a core file) by its `e_type`. A reader of one kind reads that
+  kind (`Object::read`, `Executable::read`, `Archive::read`), which refuses
+  another by its `e_type`; a reader of any input matches the `File` once.
+- `Archive::members()` yields every member in order: a `Member` (its index,
+  name and `Object`), or a `NotObject` naming its `Reason` (`NotElf`,
+  `Bitcode`, `Thin`, `Malformed`, `Unreadable`, `NotRelocatable` with the
+  member's `e_type`); no member is dropped, and each caller decides what
+  each reason means to it. An unreadable member ends the archive.
+- What both kinds hold is `Contents`, reached by `contents()`: symbols at
+  their `Place` (`InSection { section, offset }`, `Absolute`, `Common`,
+  `Undefined`), sections without addresses, relocations at their `offset`
+  in the section they patch, the `header()` (class, byte order,
+  `e_machine`) and `header_flags()`. It gives no address and takes none.
+  An executable's addresses are `Executable`'s: its `symbols()`
+  (`LinkedSymbol`), `symbol`, `address`, `addresses`, `sections()`
+  (`LinkedSection`, with `contains` and `word`), `relocations()`
+  (`LinkedRelocation`, at the address it patches), `target_address`,
+  `entry`, `program_headers` and `segments`. An executable with a defined
+  symbol below its section, which has no place there, is refused at its
+  reading. `StorageBounds` and the DWARF `Symbolizer`, which answer by
+  address, take an `Executable`; `dwarf::load` and `DebugSections` read
+  `Contents`. `is_binary` and `is_bitcode` recognize the bytes.
 - `SymbolKind::of_type` and `SectionKind::of` classify raw symbol and section
   types into the same types the parsed views use. Symbol classification
   matches `object`, including common data and GNU indirect functions.
@@ -23,8 +40,7 @@ machine an executable must be) is
   `is_executable_image` recognizes little-endian executables without another
   inventory pass. Consumers of captured ELF facts share these classifications
   without depending on `object`.
-- Symbols: `symbols()`, `symbol(name)`, `address(name)`, `addresses()`,
-  `demangle(name)`.
+- Symbols: `symbols()`, `symbol(name)`, `demangle(name)`.
 - Sections: `sections()`, `section(index)`, `section_by_name`, with their
   allocation, write, execute, TLS and `NOBITS` flags, header type
   (`SectionKind`), the section a `REL`/`RELA` section relocates
@@ -42,7 +58,8 @@ machine an executable must be) is
   reader and object writer, is the one other owner of `object`
   ([format libraries](../riscv-README.md#format-libraries)).
 - Relocations: `relocations(section)`, each with an explicit or implicit
-  (`SHT_REL`, in the patched word) addend, and `target_address`. A
+  (`SHT_REL`, in the patched word) addend; an executable's
+  `target_address`. A
   relocation's `r_type` is a number here; its meaning is the
   architecture's.
 - `dwarf::Symbolizer::frames(address)`: the inline chain at an address with

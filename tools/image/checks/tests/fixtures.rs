@@ -286,7 +286,7 @@ const READ: &[&str] = &[
 /// `llvm-objcopy`, into `directory`: the fixture's path.
 fn stripped(elf: &Path, directory: &Path) -> PathBuf {
     let bytes = std::fs::read(elf).unwrap();
-    let file = oer_tools_analysis_elf::Elf::parse(&bytes).unwrap();
+    let file = oer_tools_analysis_elf::Executable::read(&bytes).unwrap();
     let names: Vec<&str> = file.sections().map(|section| section.name).collect();
     // A relocation section goes before the section it relocates.
     let removed: Vec<String> = names

@@ -162,8 +162,9 @@ pub(crate) fn origin_reference(unit: &Unit<'_>, entry: &Entry<'_>) -> Option<usi
 /// PC-specific local/parameter locations are not read here: they need the
 /// instruction pass's [`LocationQueries`] ([`read_locations`]).
 pub fn read(elf: &Rc<[u8]>, control: &mut Work) -> Result<(Dwarf, TypeFacts)> {
-    let file = oer_tools_analysis_elf::Elf::parse(elf).map_err(|_| invalid("invalid ELF"))?;
-    let sections = DebugSections::load(&file).map_err(|error| invalid(error.to_string()))?;
+    let file = oer_tools_analysis_elf::Executable::read(elf).map_err(|_| invalid("invalid ELF"))?;
+    let sections =
+        DebugSections::load(file.contents()).map_err(|error| invalid(error.to_string()))?;
     let dwarf = sections
         .dwarf()
         .map_err(|error| invalid(error.to_string()))?;
@@ -229,8 +230,10 @@ pub fn read_locations(
         .source
         .clone()
         .ok_or_else(|| Error::new(ErrorCode::Incompatible, "type facts have no source ELF"))?;
-    let file = oer_tools_analysis_elf::Elf::parse(&elf).map_err(|_| invalid("invalid ELF"))?;
-    let sections = DebugSections::load(&file).map_err(|error| invalid(error.to_string()))?;
+    let file =
+        oer_tools_analysis_elf::Executable::read(&elf).map_err(|_| invalid("invalid ELF"))?;
+    let sections =
+        DebugSections::load(file.contents()).map_err(|error| invalid(error.to_string()))?;
     let dwarf = sections
         .dwarf()
         .map_err(|error| invalid(error.to_string()))?;

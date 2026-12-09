@@ -148,7 +148,7 @@ impl SymbolKind {
 
 /// Where a symbol of [`Contents`] is: in a section, at a place in it; or
 /// without a section. Its address is an executable's ([`LinkedSymbol`]).
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub enum Place {
     /// Defined in the section at `section`, `offset` bytes from its start
     /// (past its end for a symbol a linker script defines there).

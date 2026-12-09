@@ -342,7 +342,7 @@ fn runtime_links_match(
 ) -> Result<bool> {
     for image in images {
         let bytes = fs.read(image)?;
-        let elf = oer_tools_analysis_elf::Elf::parse(&bytes)?;
+        let elf = oer_tools_analysis_elf::Executable::read(&bytes)?;
         // The runtime script defines this boundary. The package's other
         // binary uses a standalone script and writes no placement record.
         if elf.symbol("__runtime_image_start").is_some()
@@ -498,7 +498,10 @@ mod tests {
                 section: SymbolSection::Section(section),
                 flags: SymbolFlags::None,
             });
-            object.write().unwrap()
+            // A link of it at zero: a static executable.
+            let mut bytes = object.write().unwrap();
+            bytes[16..18].copy_from_slice(&2u16.to_le_bytes());
+            bytes
         };
         fs.put(&ordinary, &make_elf("ordinary_entry", 0)).unwrap();
         fs.put(&runtime, &make_elf("__runtime_image_start", 0))

@@ -138,7 +138,7 @@ pub(crate) fn scan(address: u32, code: &[u8]) -> Vec<Site> {
 /// The report of the runtime image: one row a masking instruction, by
 /// address, with the function that holds it; or that there is none.
 pub fn report(image: &Image) -> Result<String> {
-    let elf = oer_tools_analysis_elf::Elf::parse(&image.elf)?;
+    let elf = oer_tools_analysis_elf::Executable::read(&image.elf)?;
     let mut rows = Vec::new();
     for function in &image.functions {
         let section = elf.section(function.section)?;

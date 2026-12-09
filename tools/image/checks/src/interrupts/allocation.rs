@@ -2,7 +2,7 @@
 
 use super::{InterruptStacks, Result};
 use oer_chips_family_facts::{InterruptContract, Memory};
-use oer_tools_analysis_elf::{Elf, StorageBounds};
+use oer_tools_analysis_elf::{Executable, StorageBounds};
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
@@ -15,7 +15,7 @@ pub struct LinkedStack {
 }
 
 pub(crate) fn read(
-    elf: &Elf<'_>,
+    elf: &Executable<'_>,
     contract: &InterruptContract,
     memory: &Memory,
 ) -> Result<BTreeMap<u32, LinkedStack>> {

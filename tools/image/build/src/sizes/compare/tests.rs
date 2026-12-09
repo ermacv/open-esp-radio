@@ -538,8 +538,10 @@ fn embedded_copy_is_identified_by_bytes_not_section_name() {
     );
     writer.append_section_data(section, &[0; 17], 1);
     writer.append_section_data(section, payload, 1);
-    fs.put(&directory.join("bootstrap.elf"), &writer.write().unwrap())
-        .unwrap();
+    let mut bytes = writer.write().unwrap();
+    // A link of it at zero: a static executable.
+    bytes[16..18].copy_from_slice(&2u16.to_le_bytes());
+    fs.put(&directory.join("bootstrap.elf"), &bytes).unwrap();
     let mut s = summary();
     s.contents(&fs, directory).unwrap();
     assert_eq!(s.embedded_payloads.len(), 1);

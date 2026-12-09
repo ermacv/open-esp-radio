@@ -18,17 +18,18 @@ It is also RV32's reading of an ELF file, which the ELF crate leaves to it:
   the ELF crate's static executable of this machine, class and byte order.
   The fingerprints, the stack analysis, the lifter and the copies report
   all classify relocations through it; a test pins every row.
-- `code`: `functions(file)` merges every code symbol at one address into
-  one `Function` with all its names (identical-code-folded aliases), extends
+- `code`: `functions(executable)` merges every code symbol at one address
+  into one `Function` with all its names (identical-code-folded aliases), extends
   an unsized entry to the next code symbol, and leaves out mapping symbols
-  (`$x`, `$d`) and local labels; `code(file, member)` gives the defined,
-  sized, named functions of a relocatable object with their symbol index,
-  bytes and relocation `Site`s, each target resolved to an offset in the
+  (`$x`, `$d`) and local labels; `code(contents, member)` gives the defined,
+  sized, named functions of a file of either kind, at their places in
+  their sections, with their symbol index, bytes and relocation `Site`s,
+  each target resolved to an offset in the
   function's own section (`Reference::Local`), a named symbol, an anonymous
   section, or nothing; `every_code` the same with unnamed functions. The
   code fingerprints are computed over them
   ([`oer-tools-analysis-function-identity`](../function-identity/README.md)).
-- `attributes::architecture(file)`: what the file declares of the
+- `attributes::architecture(contents)`: what the file declares of the
   architecture it was built for, from the file-scoped `Tag_RISCV_arch` of
   its build attributes (`SHT_RISCV_ATTRIBUTES`, the psABI's "Attributes"):
   `Architecture::Declared` with the string as the file holds it, or

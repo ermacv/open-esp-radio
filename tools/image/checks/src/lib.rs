@@ -168,7 +168,7 @@ fn forbidden_rom(profile: &oer_tools_chip_profile::Profile) -> &[oer_chips_famil
 pub const PLACEMENT_REPORT: &str = "placement.txt";
 
 /// An audit of the runtime ELF that the caller adds to the checks.
-pub type Audit = Box<dyn Fn(&oer_tools_analysis_elf::Elf<'_>) -> Result<()> + Send + Sync>;
+pub type Audit = Box<dyn Fn(&oer_tools_analysis_elf::Executable<'_>) -> Result<()> + Send + Sync>;
 
 /// One check a developer can request.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
@@ -297,7 +297,7 @@ fn rom_code(
         &profile.facts.id,
         &rom.elf,
     )?)?;
-    let elf = oer_tools_analysis_elf::Elf::parse(&bytes)?;
+    let elf = oer_tools_analysis_elf::Executable::read(&bytes)?;
     elf.sections()
         .filter(|section| section.allocated && section.executable && section.size > 0)
         .map(|section| {
@@ -727,7 +727,7 @@ impl Gates {
         }
         if let Some(audit) = &self.audit {
             let result = ran((|| -> Result<()> {
-                audit(&oer_tools_analysis_elf::Elf::parse(
+                audit(&oer_tools_analysis_elf::Executable::read(
                     &input.fs.read(input.elf)?,
                 )?)
             })());

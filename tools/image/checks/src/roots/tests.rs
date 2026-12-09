@@ -361,7 +361,7 @@ fn relocated() -> Vec<u8> {
 #[test]
 fn a_linker_scripts_absolute_symbol_is_no_use_of_the_object_it_equals() {
     let elf = relocated();
-    let view = View::of(&Elf::parse(&elf).expect("an ELF"), None, &["h"]).expect("a view");
+    let view = View::of(&Executable::read(&elf).expect("an ELF"), None, &["h"]).expect("a view");
     // `h`'s address made through `h` counts; through `__bound`, equal to
     // it, not.
     assert_eq!(view.uses, [(0x1004, 0x100c)]);

@@ -3,7 +3,7 @@
 use super::TYPE_MIN_BYTES;
 use crate::Result;
 use oer_tools_analysis_elf::{
-    Elf,
+    Executable,
     dwarf::{DebugSections, gimli},
 };
 use std::collections::{BTreeMap, BTreeSet};
@@ -19,8 +19,8 @@ struct Type {
     dimensions: Vec<u64>,
 }
 
-pub(super) fn read(file: &Elf<'_>) -> Result<BTreeMap<String, u64>> {
-    let sections = DebugSections::load(file)?;
+pub(super) fn read(file: &Executable<'_>) -> Result<BTreeMap<String, u64>> {
+    let sections = DebugSections::load(file.contents())?;
     let dwarf = sections.dwarf()?;
     let mut types = BTreeMap::<usize, Type>::new();
     let mut units = dwarf.units();
@@ -220,7 +220,7 @@ mod tests {
         // Types of one name in two modules, a generic over each and two
         // instances of an async function (`fixtures/README.md`).
         let bytes = include_bytes!("../../fixtures/type-identities/fixture.elf");
-        let file = Elf::parse(bytes).unwrap();
+        let file = Executable::read(bytes).unwrap();
         let types = read(&file).unwrap();
         for (name, bytes) in [
             ("fixture::alpha::State", 256),

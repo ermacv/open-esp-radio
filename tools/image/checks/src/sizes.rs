@@ -168,7 +168,7 @@ impl Measurements {
     }
 
     pub(crate) fn of(image: &Image, profile: &Profile) -> Result<Self> {
-        let file = oer_tools_analysis_elf::Elf::parse(&image.elf)?;
+        let file = oer_tools_analysis_elf::Executable::read(&image.elf)?;
         let memory = profile
             .facts
             .memory

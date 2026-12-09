@@ -1,9 +1,9 @@
 //! Input-free linker ranges, identified by existing boundary contracts, never
 //! by output section names: the runtime minimum payload tail and bootstrap
 //! alignment between its embedded payload and cold-reference pages.
-use oer_tools_analysis_elf::{Elf, Section};
+use oer_tools_analysis_elf::{Executable, LinkedSection as Section};
 
-pub(super) fn ranges(file: &Elf<'_>, section: &Section<'_>) -> Vec<super::Filler> {
+pub(super) fn ranges(file: &Executable<'_>, section: &Section<'_>) -> Vec<super::Filler> {
     let mut ranges = Vec::new();
     if let Some((start, end)) = payload_tail(file)
         && section.address == start
@@ -32,7 +32,7 @@ pub(super) fn ranges(file: &Elf<'_>, section: &Section<'_>) -> Vec<super::Filler
     ranges
 }
 
-fn input_free_zeroes(file: &Elf<'_>, section: &Section<'_>, start: u64, end: u64) -> bool {
+fn input_free_zeroes(file: &Executable<'_>, section: &Section<'_>, start: u64, end: u64) -> bool {
     let Some(from) = start
         .checked_sub(section.address)
         .and_then(|n| usize::try_from(n).ok())
@@ -65,7 +65,7 @@ fn input_free_zeroes(file: &Elf<'_>, section: &Section<'_>, start: u64, end: u64
             .is_ok_and(|mut r| !r.any(|rel| rel.at >= start && rel.at < end))
 }
 
-fn payload_tail(file: &Elf<'_>) -> Option<(u64, u64)> {
+fn payload_tail(file: &Executable<'_>) -> Option<(u64, u64)> {
     let initialized_end = file.address("__runtime_data_load_end")?;
     let start = initialized_end.checked_add(15)? & !15;
     let image_start = file.address("__runtime_image_start")?;
@@ -136,6 +136,13 @@ mod tests {
         writer.write().unwrap()
     }
 
+    /// `bytes`, a writer's object at section addresses zero, as the static
+    /// executable a link of it at zero is (`e_type` `ET_EXEC`).
+    fn image(mut bytes: Vec<u8>) -> Vec<u8> {
+        bytes[16..18].copy_from_slice(&2u16.to_le_bytes());
+        bytes
+    }
+
     #[test]
     fn linker_boundary_contract_not_section_name_identifies_padding() {
         for (name, writable) in [
@@ -144,7 +151,8 @@ mod tests {
             (".inherited_flags", true),
         ] {
             let bytes = object(name, true, false, false, writable);
-            let elf = Elf::parse(&bytes).unwrap();
+            let linked = image(bytes);
+            let elf = Executable::read(&linked).unwrap();
             let section = elf.sections().find(|s| s.name == name).unwrap();
             assert_eq!(section.writable, writable);
             assert_eq!(ranges(&elf, &section).len(), 1);
@@ -155,7 +163,8 @@ mod tests {
             (true, false, true),
         ] {
             let bytes = object(".runtime.payload_end", markers, input, nonzero, false);
-            let elf = Elf::parse(&bytes).unwrap();
+            let linked = image(bytes);
+            let elf = Executable::read(&linked).unwrap();
             let section = elf
                 .sections()
                 .find(|s| s.name == ".runtime.payload_end")
@@ -215,7 +224,8 @@ mod tests {
                 )
                 .unwrap();
             let bytes = writer.write().unwrap();
-            let elf = Elf::parse(&bytes).unwrap();
+            let linked = image(bytes);
+            let elf = Executable::read(&linked).unwrap();
             let section = elf
                 .sections()
                 .find(|s| s.name == ".arbitrary.constants")

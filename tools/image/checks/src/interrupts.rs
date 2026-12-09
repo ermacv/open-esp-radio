@@ -751,7 +751,7 @@ pub fn interrupt_stacks(
 ) -> Result<InterruptStacks> {
     let mut profile = profile.clone();
     if let Some(contract) = profile.facts.interrupts.as_mut() {
-        let file = oer_tools_analysis_elf::Elf::parse(&elf)?;
+        let file = oer_tools_analysis_elf::Executable::read(&elf)?;
         let mut harts = Vec::new();
         for &hart in &contract.harts {
             let range = oer_tools_analysis_elf::StorageBounds::range(
@@ -903,7 +903,7 @@ pub fn interrupt_stacks_of(image: &Image) -> Result<InterruptStacks> {
         &contract.memory,
     )?;
     let interrupt_code = code_placement.handler_code(analysis, names, &contract.memory);
-    let parsed = oer_tools_analysis_elf::Elf::parse(elf)?;
+    let parsed = oer_tools_analysis_elf::Executable::read(elf)?;
     let code_sections: Vec<_> = parsed
         .sections()
         .filter(|section| section.executable)
@@ -997,7 +997,7 @@ pub fn interrupt_stacks_of(image: &Image) -> Result<InterruptStacks> {
         .find(|(_, name)| *name == "oer_platform_panic_hook");
     let panic_hook_data = match hook {
         Some((&address, _)) => cached_hook_references(
-            &oer_tools_analysis_elf::Elf::parse(elf)?,
+            &oer_tools_analysis_elf::Executable::read(elf)?,
             functions,
             &analysis.bound_with(address, resolutions)?.reached,
             &contract.memory,
@@ -1007,7 +1007,7 @@ pub fn interrupt_stacks_of(image: &Image) -> Result<InterruptStacks> {
     Ok(InterruptStacks {
         resources: image.resources.clone(),
         allocations: allocation::read(
-            &oer_tools_analysis_elf::Elf::parse(elf)?,
+            &oer_tools_analysis_elf::Executable::read(elf)?,
             interrupts,
             &contract.memory,
         )?,
@@ -1040,7 +1040,7 @@ pub fn interrupt_stacks_of(image: &Image) -> Result<InterruptStacks> {
 /// Each exempt entry's handler slot and its reason: the bytes of the symbol
 /// named by `prefix` and a name of the slot's symbol.
 fn exemption_reasons(
-    elf: &oer_tools_analysis_elf::Elf<'_>,
+    elf: &oer_tools_analysis_elf::Executable<'_>,
     table: &[TableEntry],
     prefix: &str,
 ) -> Result<Vec<(u32, String)>> {
@@ -1076,7 +1076,7 @@ fn exemption_reasons(
 /// unlike task-only metadata extraction in the platform handler, none of its
 /// own static references may depend on the cache.
 fn cached_hook_references(
-    elf: &oer_tools_analysis_elf::Elf<'_>,
+    elf: &oer_tools_analysis_elf::Executable<'_>,
     functions: &[oer_tools_image_stack::Function],
     reached: &BTreeSet<u32>,
     memory: &oer_chips_family_facts::Memory,

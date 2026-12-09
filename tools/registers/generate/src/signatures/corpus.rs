@@ -89,35 +89,42 @@ pub(super) fn capture(
             role: pin.id,
             sha256: oer_tools_os_durable::sha256_bytes(&bytes),
         });
-        for object in oer_tools_analysis_elf::objects(&bytes)? {
-            let elf = object
-                .map_err(|not| format!("{}: {not}", pin.path.display()))?
-                .elf;
+        // An archive's members, or the one file of either kind (a pinned
+        // ROM is an executable): each read at its symbols' places.
+        let mut read = |elf: &oer_tools_analysis_elf::Contents<'_>| {
             let executable: BTreeMap<_, _> = elf
                 .sections()
                 .filter(|s| s.executable && !s.data.is_empty())
-                .map(|s| (s.index, (s.address, s.data.len() as u64)))
+                .map(|s| (s.index, s.data.len() as u64))
                 .collect();
             for symbol in elf.symbols().filter(|s| s.global) {
-                let code =
-                    symbol
-                        .section
-                        .and_then(|i| executable.get(&i))
-                        .is_some_and(|(start, size)| {
-                            symbol.address >= *start && symbol.address - start < *size
-                        });
+                let code = match symbol.place {
+                    oer_tools_analysis_elf::Place::InSection { section, offset } => {
+                        executable.get(&section).is_some_and(|size| offset < *size)
+                    }
+                    oer_tools_analysis_elf::Place::Absolute
+                    | oer_tools_analysis_elf::Place::Common
+                    | oer_tools_analysis_elf::Place::Undefined => false,
+                };
                 if !symbol.name.is_empty() {
                     names.insert(symbol.name.to_owned());
                 }
                 // An absolute import can have a defined symbol without a
                 // captured body. Bytes, not SHN_ABS, establish a definition.
-                if symbol.defined
-                    && code
-                    && matches!(symbol.kind, SymbolKind::Text | SymbolKind::Unknown)
-                {
+                if code && matches!(symbol.kind, SymbolKind::Text | SymbolKind::Unknown) {
                     defined.insert(symbol.name.to_owned());
                 }
             }
+        };
+        match oer_tools_analysis_elf::File::read(&bytes)? {
+            oer_tools_analysis_elf::File::Archive(archive) => {
+                for member in archive.members() {
+                    let member = member.map_err(|not| format!("{}: {not}", pin.path.display()))?;
+                    read(member.object.contents());
+                }
+            }
+            oer_tools_analysis_elf::File::Object(object) => read(object.contents()),
+            oer_tools_analysis_elf::File::Executable(image) => read(image.contents()),
         }
     }
     if inputs.is_empty() || names.is_empty() {

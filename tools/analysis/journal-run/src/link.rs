@@ -14,7 +14,7 @@ use std::{
     process::Command,
 };
 
-use oer_tools_analysis_elf::{Elf, Symbol, SymbolKind};
+use oer_tools_analysis_elf::{Executable, LinkedSymbol as Symbol, SymbolKind};
 
 /// The input section families the script places beside the toolchain's,
 /// each as `name name.*`: into the code, and into the data.
@@ -40,7 +40,7 @@ fn plain(name: &str) -> bool {
 
 /// A base image's global names and their addresses: an archive's outside
 /// name binds to a global, never to a file's static.
-pub fn defined<'e>(base: &'e Elf<'_>) -> impl Iterator<Item = (&'e str, u64)> + 'e {
+pub fn defined<'e>(base: &'e Executable<'_>) -> impl Iterator<Item = (&'e str, u64)> + 'e {
     provided(base.symbols())
 }
 

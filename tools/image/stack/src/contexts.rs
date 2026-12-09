@@ -42,7 +42,7 @@ pub struct Stacks<'a> {
 
 /// Read the runtime's required absolute nesting metadata, independently of
 /// function symbols. Missing, non-absolute or zero metadata is refused.
-pub fn exception_copies(file: &oer_tools_analysis_elf::Elf<'_>) -> Result<u32> {
+pub fn exception_copies(file: &oer_tools_analysis_elf::Executable<'_>) -> Result<u32> {
     let invalid = || {
         Error::new(
             ErrorCode::Integrity,

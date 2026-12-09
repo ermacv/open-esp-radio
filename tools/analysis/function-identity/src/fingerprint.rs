@@ -160,17 +160,19 @@ pub fn functions_and_symbols(
 ) -> oer_tools_analysis_elf::Result<(Vec<Function>, BTreeSet<String>)> {
     let mut functions = vec![];
     let mut symbols = BTreeSet::new();
-    for object in oer_tools_analysis_elf::objects(bytes)? {
-        let oer_tools_analysis_elf::Object { member, elf, .. } = object?;
+    // An archive's members, or the one file, whichever kind: a pinned ROM
+    // is an executable whose functions are read as an object's are, at
+    // their places in their sections.
+    let mut read = |member: &str, elf: &oer_tools_analysis_elf::Contents<'_>| {
         functions.extend(
-            oer_tools_analysis_riscv_program::code::code(&elf, &member)?
+            oer_tools_analysis_riscv_program::code::code(elf, member)?
                 .iter()
                 .map(Function::of),
         );
         symbols.extend(
             elf.symbols()
                 .filter(|s| {
-                    s.defined
+                    s.defined()
                         && !s.name.is_empty()
                         && !matches!(
                             s.kind,
@@ -180,6 +182,17 @@ pub fn functions_and_symbols(
                 })
                 .map(|s| s.name.to_owned()),
         );
+        oer_tools_analysis_elf::Result::Ok(())
+    };
+    match oer_tools_analysis_elf::File::read(bytes)? {
+        oer_tools_analysis_elf::File::Archive(archive) => {
+            for member in archive.members() {
+                let member = member?;
+                read(&member.name, member.object.contents())?;
+            }
+        }
+        oer_tools_analysis_elf::File::Object(object) => read("", object.contents())?,
+        oer_tools_analysis_elf::File::Executable(image) => read("", image.contents())?,
     }
     Ok((functions, symbols))
 }

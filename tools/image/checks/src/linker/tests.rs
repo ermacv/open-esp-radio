@@ -848,3 +848,22 @@ fn ordinary_link_arguments_pass_through_the_codegen_guard() {
         0
     );
 }
+
+#[test]
+fn a_linked_executable_given_as_a_link_input_is_refused_by_name() {
+    // An image's link takes objects and archives of them: the rustc link
+    // line of `hil-aes` names its LTO object and `compiler_builtins`.
+    let mut image = object_declaring(Some(HARTS));
+    image[16..18].copy_from_slice(&2u16.to_le_bytes());
+    refused(
+        inspected("image.elf", &image),
+        "image.elf",
+        "a linked executable",
+    );
+    // As an archive's member it is no object of the archive.
+    refused(
+        inspected("libimage.a", &archive(&[("image.elf", &image)])),
+        "libimage.a(image.elf)",
+        "no relocatable object",
+    );
+}

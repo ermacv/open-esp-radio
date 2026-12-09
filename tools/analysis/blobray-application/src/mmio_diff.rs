@@ -284,10 +284,15 @@ fn identities(inputs: &[Executable], control: &mut Work) -> Result<Identities> {
             // The copy is released when the member's functions are read.
             let mut bytes = vec![0; length];
             source.read_at(0, &mut bytes, c)?;
-            let Ok(object) = oer_tools_analysis_elf::Elf::parse(&bytes) else {
-                return Ok(());
+            // A member of either kind: its functions at their places. What
+            // does not read as one gives no fingerprint, as before.
+            let file = oer_tools_analysis_elf::File::read(&bytes);
+            let contents = match &file {
+                Ok(oer_tools_analysis_elf::File::Object(object)) => object.contents(),
+                Ok(oer_tools_analysis_elf::File::Executable(image)) => image.contents(),
+                Ok(oer_tools_analysis_elf::File::Archive(_)) | Err(_) => return Ok(()),
             };
-            let codes = oer_tools_analysis_riscv_program::code::every_code(&object, &name)
+            let codes = oer_tools_analysis_riscv_program::code::every_code(contents, &name)
                 .map_err(|error| {
                     Error::new(
                         ErrorCode::Incompatible,

@@ -629,12 +629,9 @@ pub fn run(root: &Path, chip: &str, budget: Budget) -> Result<()> {
             id: artifact.id,
             bytes,
         };
-        // A linked executable is a firmware image or the ROM; an archive,
-        // fetched or built with a firmware, is a library.
-        match (
-            oer_tools_analysis_riscv_program::rv32::executable(&input.bytes).is_ok(),
-            artifact.firmware,
-        ) {
+        let executable = linked(&input.bytes)
+            .map_err(|error| format!("{}: {error}", artifact.path.display()))?;
+        match (executable, artifact.firmware) {
             (true, true) => images.push(input),
             (true, false) => roms.push(input),
             (false, _) => libraries.push(input),
@@ -786,6 +783,22 @@ impl Budget {
     }
     fn control(self) -> Work {
         Work::new(self.max_work_units)
+    }
+}
+
+/// Whether a pin's `bytes` are a linked RV32 executable (a firmware image or
+/// the ROM) rather than a library (an archive or an object). What reads as
+/// none of them is refused with why, never taken for a library.
+fn linked(bytes: &[u8]) -> std::result::Result<bool, String> {
+    match oer_tools_analysis_elf::File::read(bytes).map_err(|error| error.to_string())? {
+        oer_tools_analysis_elf::File::Executable(_) => {
+            oer_tools_analysis_riscv_program::rv32::executable(bytes)
+                .map_err(|error| error.to_string())?;
+            Ok(true)
+        }
+        oer_tools_analysis_elf::File::Archive(_) | oer_tools_analysis_elf::File::Object(_) => {
+            Ok(false)
+        }
     }
 }
 

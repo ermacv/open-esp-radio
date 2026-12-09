@@ -257,7 +257,7 @@ fn check(
 }
 
 /// The code bytes at `address`, to the end of their section.
-fn code<'a>(file: &oer_tools_analysis_elf::Elf<'a>, address: u32) -> Option<&'a [u8]> {
+fn code<'a>(file: &oer_tools_analysis_elf::Executable<'a>, address: u32) -> Option<&'a [u8]> {
     let address = u64::from(address);
     file.sections().find_map(|section| {
         if !section.executable || !section.contains(address) {

@@ -27,7 +27,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use oer_tools_analysis_elf::{Elf, SymbolKind, Target, objects};
+use oer_tools_analysis_elf::{File, Place, Reason, SymbolKind, Target};
 use oer_tools_analysis_riscv_decode::{
     Computation, Extensions, Flow, Input, Instruction, Link, Reg, Register, Target as Jump, Value,
     decode,
@@ -114,7 +114,7 @@ struct Object<'data> {
     extensions: Extensions,
     archive: String,
     member: String,
-    elf: Elf<'data>,
+    elf: oer_tools_analysis_elf::Object<'data>,
     functions: BTreeMap<String, Function>,
     /// Each code section's relocations, in offset order.
     relocations: BTreeMap<usize, Vec<Relocation>>,
@@ -145,16 +145,21 @@ fn is_address(r_type: u32) -> bool {
 }
 
 impl<'data> Object<'data> {
-    fn of(archive: &str, member: String, elf: Elf<'data>, extensions: Extensions) -> Result<Self> {
-        let executable: BTreeSet<usize> = elf
+    fn of(
+        archive: &str,
+        member: String,
+        elf: oer_tools_analysis_elf::Object<'data>,
+        extensions: Extensions,
+    ) -> Result<Self> {
+        let contents = elf.contents();
+        let executable: BTreeSet<usize> = contents
             .sections()
             .filter(|section| section.executable)
             .map(|section| section.index)
             .collect();
         let mut functions = BTreeMap::new();
-        for symbol in elf.symbols() {
-            if let Some(section) = symbol.section
-                && symbol.defined
+        for symbol in contents.symbols() {
+            if let Place::InSection { section, offset } = symbol.place
                 && symbol.kind == SymbolKind::Text
                 && executable.contains(&section)
             {
@@ -162,7 +167,7 @@ impl<'data> Object<'data> {
                     symbol.name.to_owned(),
                     Function {
                         section,
-                        start: symbol.address,
+                        start: offset,
                         size: symbol.size,
                     },
                 );
@@ -171,14 +176,14 @@ impl<'data> Object<'data> {
         let mut relocations = BTreeMap::new();
         for &section in &executable {
             let mut list = Vec::new();
-            for relocation in elf.relocations(section)? {
+            for relocation in contents.relocations(section)? {
                 let Target::Symbol(index) = relocation.target else {
                     continue;
                 };
                 list.push(Relocation {
-                    at: relocation.at,
+                    at: relocation.offset,
                     r_type: relocation.r_type,
-                    symbol: elf.symbol_at(index)?.name.to_owned(),
+                    symbol: contents.symbol_at(index)?.name.to_owned(),
                 });
             }
             list.sort_by_key(|relocation| relocation.at);
@@ -196,7 +201,7 @@ impl<'data> Object<'data> {
 
     /// The decoded instruction at `offset` of `section`.
     fn instruction(&self, section: usize, offset: u64) -> Option<(Instruction, u64)> {
-        let data = self.elf.section(section).ok()?.data;
+        let data = self.elf.contents().section(section).ok()?.data;
         let bytes = data.get(usize::try_from(offset).ok()?..)?;
         let decoded = decode(bytes, self.extensions).ok()?;
         Some((
@@ -422,12 +427,41 @@ pub fn read(
 ) -> Result<Prebuilt> {
     let mut objects_read = Vec::new();
     for (name, bytes) in archives {
-        for member in objects(bytes)? {
-            // A member that is no object (the metadata) holds no code.
-            let Ok(object) = member else {
-                continue;
-            };
-            objects_read.push(Object::of(name, object.member, object.elf, extensions)?);
+        match File::read(bytes)? {
+            File::Archive(archive) => {
+                for member in archive.members() {
+                    match member {
+                        Ok(member) => objects_read.push(Object::of(
+                            name,
+                            member.name,
+                            member.object,
+                            extensions,
+                        )?),
+                        // A member of another kind is no prebuilt code: its
+                        // addresses are no places in sections.
+                        Err(
+                            not @ oer_tools_analysis_elf::NotObject {
+                                reason: Reason::NotRelocatable(_),
+                                ..
+                            },
+                        ) => {
+                            return Err(oer_tools_analysis_elf::Error::from(not).into());
+                        }
+                        // A member that is no object (the metadata) holds no
+                        // code.
+                        Err(_) => {}
+                    }
+                }
+            }
+            File::Object(object) => {
+                objects_read.push(Object::of(name, String::new(), object, extensions)?);
+            }
+            File::Executable(_) => {
+                return Err(format!(
+                    "{name}: a linked executable, no archive or object of prebuilt code"
+                )
+                .into());
+            }
         }
     }
     let mut prebuilt = Prebuilt::default();

@@ -735,3 +735,40 @@ fn one_copy_a_side_leaves_unanalyzed_is_unknown_however_the_other_is_compared() 
         Verdict::Unknown
     );
 }
+
+/// An RV32 relocatable object with one function, as its writer makes it.
+fn relocatable() -> Vec<u8> {
+    let mut object = Object::new(BinaryFormat::Elf, Architecture::Riscv32, Endianness::Little);
+    let text = object.add_section(Vec::new(), b".text".to_vec(), SectionKind::Text);
+    object.append_section_data(text, &RET.to_le_bytes(), 4);
+    object.add_symbol(Symbol {
+        name: b"f".to_vec(),
+        value: 0,
+        size: 4,
+        kind: SymbolKind::Text,
+        scope: SymbolScope::Linkage,
+        weak: false,
+        section: SymbolSection::Section(text),
+        flags: SymbolFlags::None,
+    });
+    object.write().unwrap()
+}
+
+#[test]
+fn a_pin_is_a_linked_rv32_image_a_library_or_refused() {
+    let object = relocatable();
+    assert_eq!(linked(&object), Ok(false));
+    // The same file as a static executable: an image or the ROM.
+    let mut image = object.clone();
+    image[16..18].copy_from_slice(&2u16.to_le_bytes());
+    assert_eq!(linked(&image), Ok(true));
+    // A static executable of another machine is refused, not a library.
+    let mut other = image.clone();
+    other[18..20].copy_from_slice(&62u16.to_le_bytes());
+    assert!(linked(&other).unwrap_err().contains("RV32"));
+    // A shared object, and what is no ELF, are refused too.
+    let mut shared = object.clone();
+    shared[16..18].copy_from_slice(&3u16.to_le_bytes());
+    assert!(linked(&shared).unwrap_err().contains("type 3"));
+    assert!(linked(b"\x7fELF\x01").is_err());
+}

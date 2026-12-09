@@ -267,7 +267,7 @@ impl Summary {
             return Err("sizes: embedded runtime payload is empty".into());
         }
         let data = fs.read(&bootstrap)?;
-        let elf = oer_tools_analysis_elf::Elf::parse(&data)?;
+        let elf = oer_tools_analysis_elf::Executable::read(&data)?;
         for section in elf
             .sections()
             .filter(|s| s.allocated && !s.writable && !s.nobits)
