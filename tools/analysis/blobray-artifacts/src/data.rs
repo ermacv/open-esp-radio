@@ -38,7 +38,7 @@ impl PreparedObject<'_> {
                     .selected_symbol(occurrence, symbol)?
                     .ok_or_else(|| invalid("symbol belongs to another object or physical table"))?;
                 let Place::InSection { section, offset } = symbol.place else {
-                    return Err(invalid("data symbol has no defined section"));
+                    return Err(invalid("data symbol has no address in a section"));
                 };
                 let length = length.unwrap_or(symbol.size);
                 if symbol.size != 0 && length > symbol.size {

@@ -342,3 +342,30 @@ fn a_local_reference_is_its_offset_from_the_function_or_a_refusal() {
         "a.o: f: the relocation at 0xc names a position outside the address space"
     );
 }
+
+#[test]
+fn a_sized_function_below_its_section_is_refused_by_name_where_its_code_is_taken() {
+    // `f`, a `ret`, alone in `.text`; then `.text` at 0x1000 with `f`'s
+    // value kept, below it.
+    let mut writer = Writer::new(BinaryFormat::Elf, Architecture::Riscv32, Endianness::Little);
+    let text = writer.section_id(StandardSection::Text);
+    writer.append_section_data(text, &0x0000_8067_u32.to_le_bytes(), 4);
+    writer.add_symbol(WriteSymbol {
+        name: b"f".to_vec(),
+        value: 0,
+        size: 4,
+        kind: object::SymbolKind::Text,
+        scope: SymbolScope::Linkage,
+        weak: false,
+        section: SymbolSection::Section(text),
+        flags: SymbolFlags::None,
+    });
+    let mut bytes = at_address(writer.write().unwrap(), ".text", 0x1000);
+    bytes[16..18].copy_from_slice(&2u16.to_le_bytes());
+    let image = oer_tools_analysis_elf::Executable::read(&bytes).unwrap();
+    let error = code(image.contents(), "image").unwrap_err().to_string();
+    assert!(
+        error.contains("function f at 0x0 lies below its section"),
+        "{error}"
+    );
+}

@@ -350,7 +350,11 @@ impl<'data> PreparedObject<'data> {
                         name: owned_name,
                         section: match symbol.place {
                             Place::InSection { section, .. } => Some(section as u32),
-                            Place::Absolute | Place::Common | Place::Undefined => None,
+                            Place::ThreadLocal { .. }
+                            | Place::Outside { .. }
+                            | Place::Absolute
+                            | Place::Common
+                            | Place::Undefined => None,
                         },
                         offset: symbol.value,
                         binding: symbol.binding,
@@ -359,6 +363,9 @@ impl<'data> PreparedObject<'data> {
                             Place::Common => SymbolDefinition::Common,
                             Place::Absolute => SymbolDefinition::Absolute,
                             Place::InSection { .. } => SymbolDefinition::Section,
+                            Place::ThreadLocal { .. } | Place::Outside { .. } => {
+                                SymbolDefinition::Other
+                            }
                         },
                         symbol_type: symbol.symbol_type,
                     }
@@ -441,14 +448,18 @@ impl<'data> PreparedObject<'data> {
         let symbol = self
             .selected_symbol(occurrence, symbol)?
             .ok_or_else(|| invariant("symbol belongs to another object or physical table"))?;
-        // INVARIANT: the selection chose the symbol by its executable
-        // section. Removed by the selected-function token.
-        let Place::InSection {
-            section: section_index,
-            offset,
-        } = symbol.place
-        else {
-            return Err(invariant("function symbol has no defined section"));
+        let (section_index, offset) = match symbol.place {
+            Place::InSection { section, offset } => (section, offset),
+            // The selection takes a symbol by the section its header names:
+            // a value that is no address in it is the function's own fact.
+            Place::ThreadLocal { .. } | Place::Outside { .. } => {
+                return Ok(Err(FunctionBlock::ExtentOutsideSection));
+            }
+            // INVARIANT: the selection chose the symbol by its executable
+            // section. Removed by the selected-function token.
+            Place::Absolute | Place::Common | Place::Undefined => {
+                return Err(invariant("function symbol has no defined section"));
+            }
         };
         if symbol.size == 0 {
             return Ok(Err(FunctionBlock::UnknownExtent));

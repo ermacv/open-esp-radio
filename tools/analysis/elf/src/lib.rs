@@ -160,12 +160,23 @@ impl SymbolKind {
 }
 
 /// Where a symbol of [`Contents`] is: in a section, at a place in it; or
-/// without a section. Its address is an executable's ([`LinkedSymbol`]).
+/// what its value says where it has no place in its section. Its address
+/// is an executable's ([`LinkedSymbol`]).
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub enum Place {
-    /// Defined in the section at `section`, `offset` bytes from its start
-    /// (past its end for a symbol a linker script defines there).
+    /// Defined in the section at `section`, `offset` bytes from its start.
+    /// A linker script's symbol past the section's end is here too: its
+    /// offset is representable, and the section's address plus it gives
+    /// the symbol's value back.
     InSection { section: usize, offset: u64 },
+    /// A thread-local symbol of an executable (`STT_TLS`), whose header
+    /// names `section`: its value is `offset` in the thread-local block,
+    /// not an address, wherever the section lies.
+    ThreadLocal { section: usize, offset: u64 },
+    /// A symbol of an executable whose header names `section` and whose
+    /// `value` lies below the section's address (a linker script's length
+    /// or value): no place in the section, so the value is kept as it is.
+    Outside { section: usize, value: u64 },
     /// Defined with no section (`SHN_ABS`).
     Absolute,
     /// A common symbol: storage the link allocates.
@@ -190,13 +201,24 @@ pub struct Symbol<'data> {
 impl Symbol<'_> {
     /// Defined in this file: neither undefined nor common.
     pub fn defined(&self) -> bool {
-        matches!(self.place, Place::InSection { .. } | Place::Absolute)
+        matches!(
+            self.place,
+            Place::InSection { .. }
+                | Place::ThreadLocal { .. }
+                | Place::Outside { .. }
+                | Place::Absolute
+        )
     }
 
-    /// The index of the section that defines it.
+    /// The index of the section its header names (`st_shndx`): the one
+    /// that holds it, and for a thread-local or outside symbol the one it
+    /// is given, where it has no address. Only [`Place::InSection`] says
+    /// that it lies in the section.
     pub fn section(&self) -> Option<usize> {
         match self.place {
-            Place::InSection { section, .. } => Some(section),
+            Place::InSection { section, .. }
+            | Place::ThreadLocal { section, .. }
+            | Place::Outside { section, .. } => Some(section),
             Place::Absolute | Place::Common | Place::Undefined => None,
         }
     }
@@ -892,7 +914,7 @@ impl<'data> Contents<'data> {
             size: entry.size(),
             kind: symbol_kind(entry),
             global: entry.is_global(),
-            place: place(self, entry)?,
+            place: place(self, entry),
         })
     }
 
@@ -930,15 +952,23 @@ impl<'data> Contents<'data> {
             .filter_map(|entry| self.placed(&entry))
     }
 
-    fn raw(&self, entry: &object::Symbol<'data, '_>) -> Option<RawSymbol<'data>> {
+    /// `entry` of `table` as it is held: `None` only where its raw entry
+    /// cannot be read again, which the reading of `entry` already did.
+    fn raw(&self, entry: &object::Symbol<'data, '_>, table: Table) -> Option<RawSymbol<'data>> {
         Some(RawSymbol {
             index: entry.index().0,
             name: entry.name_bytes().ok(),
             size: entry.size(),
             kind: symbol_kind(entry),
             global: entry.is_global(),
-            place: place(self, entry)?,
-            value: entry.address(),
+            place: place(self, entry),
+            // `object` gives a common symbol's value as 0; the raw
+            // `st_value` is its alignment.
+            value: if entry.is_common() {
+                st_value(&self.reading.file, table, entry.index().0)?
+            } else {
+                entry.address()
+            },
             binding: match entry.flags() {
                 object::SymbolFlags::Elf { st_info, .. } => st_info.st_bind().0,
                 _ => 0,
@@ -959,8 +989,13 @@ impl<'data> Contents<'data> {
         self.reading
             .file
             .symbols()
-            .chain(self.reading.file.dynamic_symbols())
-            .filter_map(|entry| self.raw(&entry))
+            .filter_map(|entry| self.raw(&entry, Table::Static))
+            .chain(
+                self.reading
+                    .file
+                    .dynamic_symbols()
+                    .filter_map(|entry| self.raw(&entry, Table::Dynamic)),
+            )
     }
 
     /// The entry at `index` of the static symbol table, its name as raw
@@ -971,8 +1006,8 @@ impl<'data> Contents<'data> {
             .file
             .symbol_by_index(object::SymbolIndex(index))
             .map_err(parse_error)?;
-        self.raw(&entry)
-            .ok_or_else(|| Error::new(format!("symbol {index} lies below its section")))
+        self.raw(&entry, Table::Static)
+            .ok_or_else(|| Error::new(format!("symbol {index} cannot be read")))
     }
 
     /// The section index of the static symbol table, when the file has one.
@@ -1007,8 +1042,8 @@ impl<'data> Contents<'data> {
             .ok_or_else(|| Error::new("no dynamic symbol table"))?
             .symbol_by_index(object::SymbolIndex(index))
             .map_err(parse_error)?;
-        self.raw(&entry)
-            .ok_or_else(|| Error::new(format!("dynamic symbol {index} lies below its section")))
+        self.raw(&entry, Table::Dynamic)
+            .ok_or_else(|| Error::new(format!("dynamic symbol {index} cannot be read")))
     }
 
     /// The records of the relocation section at `index`, in table order,
@@ -1201,15 +1236,6 @@ impl<'data> Executable<'data> {
 
     fn of(reading: Reading<'data>) -> Result<Self> {
         let contents = Contents::of(reading, Addressing::Addresses);
-        for entry in contents.reading.file.symbols() {
-            if place(&contents, &entry).is_none() {
-                return Err(Error::new(format!(
-                    "symbol {} at {:#x} lies below its section",
-                    entry.name().unwrap_or("?"),
-                    object::ObjectSymbol::address(&entry)
-                )));
-            }
-        }
         Ok(Self { contents })
     }
 
@@ -1356,34 +1382,77 @@ impl<'data> Executable<'data> {
 }
 
 /// The place of `entry` in `contents`: its value, in a linked file less
-/// its section's address. `None` for a symbol below its section, which
-/// [`Executable`]'s reading refuses, so none of its symbols is without one.
-fn place(contents: &Contents<'_>, entry: &object::Symbol<'_, '_>) -> Option<Place> {
+/// its section's address; in a linked file, a thread-local symbol's offset
+/// in its block, or a value below its section kept as it is.
+fn place(contents: &Contents<'_>, entry: &object::Symbol<'_, '_>) -> Place {
     if entry.is_undefined() {
-        return Some(Place::Undefined);
+        return Place::Undefined;
     }
     if entry.is_common() {
-        return Some(Place::Common);
+        return Place::Common;
     }
     let Some(section) = entry.section_index() else {
-        return Some(Place::Absolute);
+        return Place::Absolute;
     };
-    let offset = match contents.addressing {
-        Addressing::Offsets => entry.address(),
+    let (section, value) = (section.0, entry.address());
+    match contents.addressing {
+        Addressing::Offsets => Place::InSection {
+            section,
+            offset: value,
+        },
+        Addressing::Addresses if symbol_kind(entry) == SymbolKind::Tls => Place::ThreadLocal {
+            section,
+            offset: value,
+        },
         Addressing::Addresses => {
             let base = contents
                 .reading
                 .file
-                .section_by_index(section)
+                .section_by_index(object::SectionIndex(section))
                 .ok()
                 .map_or(0, |header| object::ObjectSection::address(&header));
-            entry.address().checked_sub(base)?
+            match value.checked_sub(base) {
+                Some(offset) => Place::InSection { section, offset },
+                None => Place::Outside { section, value },
+            }
         }
-    };
-    Some(Place::InSection {
-        section: section.0,
-        offset,
-    })
+    }
+}
+
+/// Which symbol table of a file an entry was read from.
+#[derive(Clone, Copy)]
+enum Table {
+    Static,
+    Dynamic,
+}
+
+/// The raw `st_value` of the entry at `index` of `table` in `file`.
+fn st_value(file: &object::File<'_>, table: Table, index: usize) -> Option<u64> {
+    use object::read::elf::Sym;
+    let index = object::SymbolIndex(index);
+    match file {
+        object::File::Elf32(elf) => {
+            let symbols = match table {
+                Table::Static => elf.elf_symbol_table(),
+                Table::Dynamic => elf.elf_dynamic_symbol_table(),
+            };
+            symbols
+                .symbol(index)
+                .ok()
+                .map(|entry| u64::from(entry.st_value(elf.endian())))
+        }
+        object::File::Elf64(elf) => {
+            let symbols = match table {
+                Table::Static => elf.elf_symbol_table(),
+                Table::Dynamic => elf.elf_dynamic_symbol_table(),
+            };
+            symbols
+                .symbol(index)
+                .ok()
+                .map(|entry| entry.st_value(elf.endian()))
+        }
+        _ => None,
+    }
 }
 
 fn symbol_kind(entry: &object::Symbol<'_, '_>) -> SymbolKind {

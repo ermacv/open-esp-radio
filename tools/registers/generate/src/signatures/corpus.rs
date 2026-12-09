@@ -102,7 +102,9 @@ pub(super) fn capture(
                     oer_tools_analysis_elf::Place::InSection { section, offset } => {
                         executable.get(&section).is_some_and(|size| offset < *size)
                     }
-                    oer_tools_analysis_elf::Place::Absolute
+                    oer_tools_analysis_elf::Place::ThreadLocal { .. }
+                    | oer_tools_analysis_elf::Place::Outside { .. }
+                    | oer_tools_analysis_elf::Place::Absolute
                     | oer_tools_analysis_elf::Place::Common
                     | oer_tools_analysis_elf::Place::Undefined => false,
                 };

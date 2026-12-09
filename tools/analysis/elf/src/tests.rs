@@ -251,11 +251,106 @@ fn contents_place_symbols_and_relocations_where_an_executable_has_addresses() {
 }
 
 #[test]
-fn an_executable_with_a_symbol_below_its_section_is_refused() {
-    // The sections move, the symbols stay: each lies below its section.
-    let bytes = linked(object(), 0x1000, false);
-    let error = Executable::read(&bytes).err().unwrap().to_string();
-    assert!(error.contains("below its section"), "{error}");
+fn a_symbol_below_its_section_is_outside_it_and_the_executable_is_read() {
+    // The sections move, the symbols stay: each lies below its section, as
+    // a linker script's length does.
+    let relocatable = object();
+    let text = Object::read(&relocatable)
+        .unwrap()
+        .contents()
+        .section_by_name(".text")
+        .unwrap()
+        .index;
+    let bytes = linked(relocatable, 0x1000, false);
+    let image = Executable::read(&bytes).unwrap();
+    let h = image.contents().symbol("h").unwrap();
+    assert_eq!(
+        h.place,
+        Place::Outside {
+            section: text,
+            value: 8
+        }
+    );
+    assert!(h.defined());
+    assert_eq!(h.section(), Some(text));
+    assert_eq!(image.symbol("h").unwrap().address, 8);
+}
+
+/// A relocatable RV32 object whose `.tbss` (at its place 0) holds the
+/// thread-local `t` at 0x10.
+fn thread_local() -> Vec<u8> {
+    let mut writer = Writer::new(BinaryFormat::Elf, Architecture::Riscv32, Endianness::Little);
+    let tbss = writer.add_section(
+        Vec::new(),
+        b".tbss".to_vec(),
+        object::SectionKind::UninitializedTls,
+    );
+    writer.append_section_bss(tbss, 0x20, 4);
+    writer.add_symbol(WriteSymbol {
+        name: b"t".to_vec(),
+        value: 0x10,
+        size: 4,
+        kind: object::SymbolKind::Tls,
+        scope: SymbolScope::Linkage,
+        weak: false,
+        section: SymbolSection::Section(tbss),
+        flags: SymbolFlags::None,
+    });
+    writer.write().unwrap()
+}
+
+#[test]
+fn a_thread_local_symbol_of_an_executable_is_its_offset_in_the_block() {
+    let relocatable = thread_local();
+    let object = Object::read(&relocatable).unwrap();
+    let tbss = object.contents().section_by_name(".tbss").unwrap().index;
+    // In an object: its place in `.tbss`.
+    assert_eq!(
+        object.contents().symbol("t").unwrap().place,
+        Place::InSection {
+            section: tbss,
+            offset: 0x10
+        }
+    );
+    // Linked with `.tbss` above the value, and at 8, below it: a
+    // thread-local offset either way, by the symbol's type.
+    for base in [0x4080_0000, 8] {
+        let bytes = linked(relocatable.clone(), base, false);
+        let image = Executable::read(&bytes).unwrap();
+        let t = image.contents().symbol("t").unwrap();
+        assert_eq!(
+            t.place,
+            Place::ThreadLocal {
+                section: tbss,
+                offset: 0x10
+            },
+            "{base:#x}"
+        );
+        assert_eq!(t.section(), Some(tbss));
+    }
+}
+
+#[test]
+fn a_common_symbols_value_is_its_alignment() {
+    let mut writer = Writer::new(BinaryFormat::Elf, Architecture::Riscv32, Endianness::Little);
+    writer.add_symbol(WriteSymbol {
+        name: b"c".to_vec(),
+        value: 8,
+        size: 4,
+        kind: object::SymbolKind::Data,
+        scope: SymbolScope::Linkage,
+        weak: false,
+        section: SymbolSection::Common,
+        flags: SymbolFlags::None,
+    });
+    let bytes = writer.write().unwrap();
+    let object = Object::read(&bytes).unwrap();
+    let c = object
+        .contents()
+        .raw_symbols()
+        .find(|s| s.name == Some(b"c".as_slice()))
+        .unwrap();
+    assert_eq!((c.place, c.value), (Place::Common, 8));
 }
 
 #[test]

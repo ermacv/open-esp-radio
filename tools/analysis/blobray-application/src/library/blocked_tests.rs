@@ -189,6 +189,24 @@ fn a_shared_object_blocks_its_functions_and_the_run_goes_on() {
                 (b"first".to_vec(), outside),
                 (b"second".to_vec(), outside),
                 (b"third".to_vec(), None),
+
+fn a_function_below_its_section_blocks_itself_and_the_run_goes_on() {
+    // `.text` at 0x1000; `below`, a sized function whose value 0x10 lies
+    // below it, and `f` in it.
+    let bytes = crate::references::tests::image(
+        0x1000,
+        &[RET, RET],
+        &[("below", 0x10, 4, 2, 1), ("f", 0x1004, 4, 2, 1)],
+        false,
+    );
+    for call_summaries in [false, true] {
+        let (result, seen) = outcomes(&[Executable::new(bytes.clone())], call_summaries);
+        result.expect("the run goes on");
+        assert_eq!(
+            seen,
+            [
+                (b"below".to_vec(), Some(FunctionBlock::ExtentOutsideSection)),
+                (b"f".to_vec(), None),
             ],
             "call summaries {call_summaries}"
         );
