@@ -50,11 +50,11 @@ fn verify_expects_a_level_task_line_disabled_or_bound_as_a_task_at_its_level() {
     for (held, observed) in [
         (
             FakeLine::Bound(Control::level::<3, 3>()),
-            0x100 | u32::from(Control::level::<3, 3>().bits()),
+            0x100 | u32::from(Control::level::<3, 3>().byte()),
         ),
         (
             FakeLine::Task(Control::level::<2, 3>()),
-            0x200 | u32::from(Control::level::<2, 3>().bits()),
+            0x200 | u32::from(Control::level::<2, 3>().byte()),
         ),
         (FakeLine::Foreign(0x5f03_0100), 0x5f03_0100),
     ] {
@@ -141,11 +141,11 @@ fn a_task_line_s_record_names_its_kind_apart_from_a_routed_line() {
     assert_eq!(LineExpectation::Disabled.record(), 0);
     assert_eq!(
         LineExpectation::Bound(control).record(),
-        0x100 | u32::from(control.bits())
+        0x100 | u32::from(control.byte())
     );
     assert_eq!(
         LineExpectation::Task(control).record(),
-        0x200 | u32::from(control.bits())
+        0x200 | u32::from(control.byte())
     );
 }
 
@@ -169,7 +169,7 @@ fn verify_refuses_a_foreign_route_a_wrong_line_and_a_stray_enabled_line() {
         router.verify(),
         Err(Error::WrongLine {
             line: 16,
-            observed: LineObservation::of_word(0x100 | u32::from(Control::level::<2, 3>().bits())),
+            observed: LineObservation::of_word(0x100 | u32::from(Control::level::<2, 3>().byte())),
             expected: LineExpectation::Bound(Control::level::<1, 3>()),
         })
     );
@@ -197,7 +197,7 @@ fn verify_refuses_a_foreign_route_a_wrong_line_and_a_stray_enabled_line() {
         router.verify(),
         Err(Error::WrongLine {
             line: 40,
-            observed: LineObservation::of_word(0x100 | u32::from(Control::level::<3, 3>().bits())),
+            observed: LineObservation::of_word(0x100 | u32::from(Control::level::<3, 3>().byte())),
             expected: LineExpectation::Disabled,
         })
     );
@@ -210,7 +210,7 @@ fn verify_refuses_a_foreign_route_a_wrong_line_and_a_stray_enabled_line() {
         router.verify(),
         Err(Error::WrongLine {
             line: 16,
-            observed: LineObservation::of_word(0x100 | u32::from(Control::level::<1, 3>().bits())),
+            observed: LineObservation::of_word(0x100 | u32::from(Control::level::<1, 3>().byte())),
             expected: LineExpectation::Disabled,
         })
     );

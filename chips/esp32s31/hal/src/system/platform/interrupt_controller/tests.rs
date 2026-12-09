@@ -336,7 +336,7 @@ fn the_fatal_view_reads_exactly_the_routes_and_lines_the_words_hold() {
             true,
             clic::attr::Shv::Vectored,
             clic::attr::Trig::PositiveEdge,
-            Control::level::<3, LEVEL_BITS>().bits(),
+            Control::level::<3, LEVEL_BITS>().byte(),
         ),
     );
     let matrix_before = memory.matrix.clone();
@@ -438,7 +438,7 @@ fn a_bound_and_a_disabled_line_check_as_written_and_keep_their_pending_byte_and_
     assert!(clic.read_ie(line(30)).ie());
     assert_eq!(attributes.shv(), clic::attr::Shv::Vectored);
     assert_eq!(attributes.trig(), clic::attr::Trig::PositiveLevel);
-    assert_eq!(clic.read_ctl(line(30)).ctl(), level.bits());
+    assert_eq!(clic.read_ctl(line(30)).ctl(), level.byte());
     assert!(
         clic.read_ip(line(30)).ip(),
         "the pending byte set before the bind stays"
@@ -493,7 +493,7 @@ fn a_line_another_writer_left_edge_triggered_is_no_binding() {
             true,
             clic::attr::Shv::Vectored,
             clic::attr::Trig::PositiveEdge,
-            Control::level::<3, 3>().bits(),
+            Control::level::<3, 3>().byte(),
         ),
     );
     let controller = memory.controller();
@@ -570,7 +570,7 @@ fn the_router_silences_boot_leftovers_then_binds_a_line_on_its_level() {
     assert_eq!(attributes.trig(), clic::attr::Trig::PositiveLevel);
     assert_eq!(
         clic.read_ctl(line(20)).ctl(),
-        Control::level::<3, 3>().bits()
+        Control::level::<3, 3>().byte()
     );
 }
 
@@ -663,7 +663,7 @@ fn a_bound_line_with_any_one_of_its_four_facts_wrong_is_no_binding() {
             "level",
             |memory| {
                 memory.clic().modify_ctl(line(20), |byte| {
-                    byte.set_ctl(Control::level::<1, LEVEL_BITS>().bits());
+                    byte.set_ctl(Control::level::<1, LEVEL_BITS>().byte());
                 });
             },
             0x1f01_0100,
@@ -703,7 +703,7 @@ fn a_bind_enables_last_and_a_take_down_disables_first() {
     let disabled = LineStep::AttributesAndLevel {
         vectoring: clic::attr::Shv::NonVectored,
         trigger: clic::attr::Trig::PositiveLevel,
-        control: Control::from_bits(0),
+        control: Control::DISABLED,
     };
     assert_eq!(
         line_steps(LineWrite::Bind(level), true),
@@ -774,7 +774,7 @@ fn a_task_line_binds_vectored_positive_edge_at_its_level_with_its_pending_byte_c
             true,
             clic::attr::Shv::NonVectored,
             clic::attr::Trig::PositiveLevel,
-            Control::level::<1, LEVEL_BITS>().bits(),
+            Control::level::<1, LEVEL_BITS>().byte(),
         ),
     );
     let mut controller = memory.controller();
@@ -788,7 +788,7 @@ fn a_task_line_binds_vectored_positive_edge_at_its_level_with_its_pending_byte_c
     // host model the controller's pending bytes lie in their own memory.
     assert_eq!(
         controller.check(clic_line(34), LineExpectation::Bound(level)),
-        Err(LineObservation::of_bytes([1, 1, 0x03, level.bits()]))
+        Err(LineObservation::of_bytes([1, 1, 0x03, level.byte()]))
     );
     controller.bind(clic_line(35), level);
     assert!(
@@ -810,7 +810,7 @@ fn a_task_line_binds_vectored_positive_edge_at_its_level_with_its_pending_byte_c
     let attributes = clic.read_attr(line(34));
     assert_eq!(attributes.shv(), clic::attr::Shv::Vectored);
     assert_eq!(attributes.trig(), clic::attr::Trig::PositiveEdge);
-    assert_eq!(clic.read_ctl(line(34)).ctl(), level.bits());
+    assert_eq!(clic.read_ctl(line(34)).ctl(), level.byte());
 }
 
 /// A line's handle, which the hart's pend lines give for a line fixed at

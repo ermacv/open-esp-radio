@@ -304,9 +304,10 @@ mod tests {
                 Error::WrongLine {
                     line: 17,
                     observed: LineObservation::of_word(0x3f02_0101),
-                    expected: LineExpectation::Bound(oer_portable_riscv::clic::Control::from_bits(
-                        0x5f
-                    )),
+                    expected: LineExpectation::Bound(oer_portable_riscv::clic::Control::level::<
+                        3,
+                        3,
+                    >()),
                 }
             ),
             (FaultReason::RouteWrongLine, [2, 17, 0x3f02_0101, 0x15f])
