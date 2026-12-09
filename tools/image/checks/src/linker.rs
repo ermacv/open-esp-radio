@@ -94,7 +94,8 @@ pub struct Handed {
 /// What the image's harts hold, read once from their ISA string: the set
 /// every link input's declared architecture is held against. Sets are
 /// compared, not strings: a compiler writes the names a set implies
-/// (`zmmul` of `m`) as it likes.
+/// (`zmmul` of `m`), and a name wholly made of the harts' parts (`b`,
+/// `zce`), as it likes ([`Isa::composed`]).
 #[derive(Clone, Copy, Debug)]
 pub struct Harts<'a> {
     isa: &'a str,
@@ -122,7 +123,7 @@ impl<'a> Harts<'a> {
             isa,
             xlen: parsed.xlen(),
             base: parsed.base(),
-            held: parsed.held(),
+            held: parsed.composed(),
         })
     }
 }
@@ -163,7 +164,7 @@ fn check_architecture(
             "{name}: declares `{declared}`, whose `{unknown}` the ISA reader does not know"
         ));
     }
-    let outside = isa.held().without(harts.held);
+    let outside = isa.composed().without(harts.held);
     if !outside.is_empty() {
         let names: Vec<&str> = outside.members().map(Name::text).collect();
         return Err(format!(

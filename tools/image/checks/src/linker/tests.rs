@@ -497,6 +497,17 @@ fn two_strings_of_the_harts_set_both_pass() {
             "{isa}"
         );
     }
+    // A name made wholly of the harts' parts is theirs: `rv32imac` holds
+    // `a` by Zaamo and Zalrsc, and the images' compiler writes `b` and
+    // `zce` beside their parts.
+    assert!(inspected("x.o", &object_declaring(Some("rv32im_zaamo_zalrsc_zca"))).is_ok());
+    let images = Harts::read("rv32imafc_zicsr_zifencei_zba_zbb_zbs_zcb_zcmp_zcmt").unwrap();
+    let object = object_declaring(Some(
+        "rv32i2p1_m2p0_a2p1_f2p2_c2p0_b1p0_zicsr2p0_zifencei2p0_zmmul1p0_zaamo1p0_zalrsc1p0_\
+         zca1p0_zcb1p0_zce1p0_zcf1p0_zcmp1p0_zcmt1p0_zba1p0_zbb1p0_zbs1p0",
+    ));
+    let mut inspection = Inspection::default();
+    assert!(check_file("x.o", &object, &zeroed(), images, &mut inspection).is_ok());
     // An object that holds less than the harts passes too.
     assert!(inspected("x.o", &object_declaring(Some("rv32im"))).is_ok());
 }

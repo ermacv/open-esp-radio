@@ -312,6 +312,33 @@ impl<'a> Isa<'a> {
         self.held
     }
 
+    /// What the ISA holds, and each name the standard defines as wholly
+    /// its parts where it holds every part: `a` with Zaamo and Zalrsc, `b`
+    /// with Zba, Zbb and Zbs, `zce` with Zca, Zcb, Zcmp and Zcmt (and Zcf
+    /// beside F on RV32). Two strings of one set compose to one set, so a
+    /// file that writes `b` and one that writes its parts are compared
+    /// alike.
+    ///
+    /// SOURCE: Unprivileged ISA, "A" Extension: "comprises instructions
+    /// provided by the Zaamo and Zalrsc extensions"; "B" Extension:
+    /// "comprises instructions provided by the Zba, Zbb, and Zbs
+    /// extensions"; "Zc*", "Zce": "Specifying Zce on RV32 without F
+    /// includes Zca, Zcb, Zcmp, Zcmt", and with F also Zcf.
+    pub fn composed(&self) -> Set<Name> {
+        let held = self.held;
+        let float = self.xlen == Xlen::Rv32 && held.contains(Name::F);
+        [Name::A, Name::B, Name::Zce]
+            .into_iter()
+            .filter(|name| {
+                let parts = match (*name, float) {
+                    (Name::Zce, true) => name.implies().union(Name::Zcf.set()),
+                    _ => name.implies(),
+                };
+                held.includes(parts)
+            })
+            .fold(held, |set, name| set.union(name.set()))
+    }
+
     /// Whether the ISA holds `name`.
     pub const fn holds(&self, name: Name) -> bool {
         self.held.includes(name.set())
@@ -591,6 +618,40 @@ mod tests {
         assert_eq!(
             object.held().without(Name::B.set().union(Name::Zce.set())),
             harts.held()
+        );
+        // Composed, the two are one set: the harts hold `b` and `zce` by
+        // their parts.
+        assert_eq!(object.composed(), harts.composed());
+        assert!(
+            harts
+                .composed()
+                .includes(Name::B.set().union(Name::Zce.set()))
+        );
+        // A part missing composes nothing: no Zbs, no `b`; no Zcf beside F
+        // on RV32, no `zce`; without F, `zce` needs no Zcf.
+        assert!(
+            !Isa::parse("rv32i_zba_zbb")
+                .unwrap()
+                .composed()
+                .contains(Name::B)
+        );
+        assert!(
+            !Isa::parse("rv32if_zca_zcb_zcmp_zcmt")
+                .unwrap()
+                .composed()
+                .contains(Name::Zce)
+        );
+        assert!(
+            Isa::parse("rv32i_zca_zcb_zcmp_zcmt")
+                .unwrap()
+                .composed()
+                .contains(Name::Zce)
+        );
+        assert!(
+            Isa::parse("rv32i_zaamo_zalrsc")
+                .unwrap()
+                .composed()
+                .contains(Name::A)
         );
         // Closed over chains: `q` reaches `d`, `f` and `zicsr`.
         let wide = Isa::parse("rv32iqb_zcmt").unwrap();
