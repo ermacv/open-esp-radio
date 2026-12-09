@@ -378,9 +378,9 @@ fn captured_preparation_verifies_identity_and_reuses_metadata() {
 }
 
 /// A `.data` section of three words: `R_RISCV_32` at 0, `R_RISCV_ADD32` at
-/// 4 and `R_RISCV_NONE` at 8.
+/// 4, `R_RISCV_SET8` at 5, and `R_RISCV_NONE` and `R_RISCV_RELAX` at 8.
 #[test]
-fn a_data_span_knows_the_width_of_none_32_and_64_alone() {
+fn a_data_span_takes_the_width_of_every_data_relocation() {
     use oer_tools_analysis_blobray_artifacts::prepare_captured;
     use oer_tools_analysis_blobray_domain::DataSelector;
     use oer_tools_analysis_riscv_model::*;
@@ -400,7 +400,9 @@ fn a_data_span_knows_the_width_of_none_32_and_64_alone() {
     for (offset, r_type) in [
         (0, elf::R_RISCV_32),
         (4, elf::R_RISCV_ADD32),
+        (5, elf::R_RISCV_SET8),
         (8, elf::R_RISCV_NONE),
+        (8, elf::R_RISCV_RELAX),
     ] {
         object
             .add_relocation(
@@ -454,9 +456,11 @@ fn a_data_span_knows_the_width_of_none_32_and_64_alone() {
                 )
                 .expect("data view")
         };
-    // `32` is four bytes wide, `ADD32` an unknown extent, `NONE` nothing.
+    // `32` and `ADD32` are four bytes wide, `SET8` one, `NONE` nothing;
+    // `RELAX` has no extent.
     assert_eq!(span(0, &mut prepared), (4, 1, 1));
-    assert_eq!(span(4, &mut prepared), (4, 0, 1));
+    assert_eq!(span(4, &mut prepared), (4, 2, 1));
+    assert_eq!(span(8, &mut prepared), (4, 0, 1));
 }
 
 #[test]
