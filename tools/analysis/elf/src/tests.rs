@@ -148,7 +148,11 @@ fn an_archive_member_of_another_kind_is_no_object() {
     let bytes = archive(b"!<arch>\n", &[("image.elf", &image)]);
     assert_eq!(
         items(&bytes),
-        [(0, "image.elf".to_owned(), Some(Reason::NotRelocatable(2)))]
+        [(
+            0,
+            "image.elf".to_owned(),
+            Some(Reason::NotRelocatable(2, image.as_slice()))
+        )]
     );
 }
 
@@ -383,9 +387,9 @@ fn objects_reports_each_member_it_does_not_yield() {
             (4, "wrapped.bc")
         ]
     );
-    assert_eq!(items[0].2, Some(Reason::NotElf));
+    assert!(matches!(items[0].2, Some(Reason::NotElf(_))));
     assert_eq!(items[1].2, Some(Reason::Bitcode(raw_bitcode)));
-    assert!(matches!(items[2].2, Some(Reason::Malformed(_))));
+    assert!(matches!(items[2].2, Some(Reason::Malformed(..))));
     assert_eq!(items[3].2, None);
     assert_eq!(items[4].2, Some(Reason::Bitcode(wrapped_bitcode)));
 }
@@ -790,7 +794,7 @@ fn a_symbol_table_whose_entry_0_is_not_null_is_refused() {
         assert!(
             matches!(
                 items(&archive).as_slice(),
-                [(0, _, Some(Reason::Malformed(_)))]
+                [(0, _, Some(Reason::Malformed(..)))]
             ),
             "{field}"
         );
@@ -842,7 +846,7 @@ fn a_section_or_segment_past_the_end_of_the_file_is_refused() {
         let archive = archive(b"!<arch>\n", &[("bad.o", &bytes)]);
         assert!(matches!(
             items(&archive).as_slice(),
-            [(0, _, Some(Reason::Malformed(_)))]
+            [(0, _, Some(Reason::Malformed(..)))]
         ));
     }
     // The executable's `PT_LOAD`: p_offset at 52 + 4.

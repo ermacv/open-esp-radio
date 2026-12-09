@@ -64,7 +64,7 @@
     reason = "host tool: the ban covers the code an image reaches"
 )]
 
-use oer_tools_analysis_blobray_artifacts::{MemberCursor, inspect_source};
+use oer_tools_analysis_blobray_artifacts::inspect_source;
 use oer_tools_analysis_blobray_domain::*;
 use oer_tools_analysis_riscv_model::*;
 

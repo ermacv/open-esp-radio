@@ -41,8 +41,8 @@ pub fn export(
                 format!("object bytes unavailable: {}", d.message),
             )
         })?;
-        let payload = hash_source(bytes, c)?;
-        export = Some(read(request, bytes, payload, c)?);
+        let payload = hash_source(&bytes, c)?;
+        export = Some(read(request, &bytes, payload, c)?);
         Ok(())
     })?;
     export.ok_or_else(|| Error::new(ErrorCode::NotFound, "object absent from its executable"))

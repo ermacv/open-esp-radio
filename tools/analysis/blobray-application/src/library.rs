@@ -528,7 +528,7 @@ impl FunctionSink for Records<'_> {
 #[allow(clippy::too_many_arguments)]
 fn analyze_object(
     input: u64,
-    member: Member<'_>,
+    member: Member<'_, '_>,
     abi: Option<oer_tools_analysis_riscv_model::CallAbi>,
     constants: ConstantMemory<'_>,
     names: &[String],
@@ -543,7 +543,7 @@ fn analyze_object(
     let mut selection = Selection::default();
     let (bytes, payload, elf) = match member.bytes {
         Ok(bytes) => {
-            let (payload, elf) = inspect_source(bytes, &object, control, &mut selection)?;
+            let (payload, elf) = inspect_source(&bytes, &object, control, &mut selection)?;
             (Some(bytes), Some(payload), elf)
         }
         Err(diagnostic) => {
@@ -618,7 +618,7 @@ fn analyze_object(
         return Ok(());
     }
     let prepared = oer_tools_analysis_blobray_artifacts::with_prepared_object(
-        bytes,
+        &bytes,
         &payload,
         constants,
         control,

@@ -3,7 +3,7 @@ use super::*;
 use crate::registers::{CallKey, CallLinks, CallSites, Callees, Calls};
 use oer_tools_analysis_blobray_analysis::registers::{ArgumentProgram, ArgumentSource};
 use oer_tools_analysis_blobray_artifacts::{
-    MemberIndex, PreparedKind, PreparedObject, prepare_captured,
+    PreparedKind, PreparedObject, prepare_captured,
 };
 use oer_tools_analysis_blobray_domain::ElfKind;
 use oer_tools_analysis_riscv_analysis::{AnalysisSummary, PreparedReferences, ProvenTables};
@@ -279,23 +279,17 @@ pub(super) fn analyze(
     // without summaries, and once below with its completed callee contracts.
     for (input, executable) in inputs.iter().enumerate() {
         let input = input as u64;
-        let source = executable.bytes();
-        let index = match MemberIndex::new(&source, c) {
-            Ok(index) => Some(index),
-            Err(e) if e.code == ErrorCode::Integrity => None,
-            Err(e) => return Err(e),
-        };
         let container = visit_members(executable, c, &mut |member, c| {
             let object = member.id;
             let mut selection = Selection::default();
-            let (payload, elf) = match member.bytes {
+            let (bytes, payload, elf) = match member.bytes {
                 Ok(bytes) => {
-                    let (payload, elf) = inspect_source(bytes, &object, c, &mut selection)?;
-                    (Some(payload), elf)
+                    let (payload, elf) = inspect_source(&bytes, &object, c, &mut selection)?;
+                    (Some(bytes), Some(payload), elf)
                 }
                 Err(d) => {
                     selection.diagnostics.push(d);
-                    (None, None)
+                    (None, None, None)
                 }
             };
             let mut safe = true;
@@ -342,20 +336,9 @@ pub(super) fn analyze(
             if selection.functions.is_empty() {
                 return Ok(());
             }
-            let ordinal = match object.location {
-                ObjectLocation::Standalone => 0,
-                ObjectLocation::ArchiveMember { ordinal } => ordinal,
-            };
-            let Some((offset, length)) = index.as_ref().ok_or_else(invariant)?.get(ordinal)? else {
+            let Some(bytes) = bytes else {
                 return Ok(());
             };
-            let end = offset.checked_add(length).ok_or_else(invariant)?;
-            let bytes = source
-                .get(
-                    usize::try_from(offset).map_err(|_| invariant())?
-                        ..usize::try_from(end).map_err(|_| invariant())?,
-                )
-                .ok_or_else(invariant)?;
             let prepared = match prepare_captured(bytes, &payload, assumptions.constants(), c)? {
                 Ok(p) => p,
                 // An object outside the profile blocks each of its functions.

@@ -30,10 +30,8 @@
 )]
 use oer_tools_analysis_blobray_domain::*;
 use oer_tools_analysis_riscv_model::*;
-mod cursor;
 mod meter;
 mod stream;
-pub use cursor::{MemberCursor, MemberIndex, MemberRange};
 pub use stream::{inspect_payload, inspect_source};
 
 fn diagnostic(

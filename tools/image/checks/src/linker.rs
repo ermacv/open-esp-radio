@@ -719,14 +719,14 @@ fn check_file(
             Err(not) => {
                 let shown = format!("{name}({})", not.member);
                 match not.reason {
-                    Reason::NotElf => inspection.notes.push(format!(
+                    Reason::NotElf(_) => inspection.notes.push(format!(
                         "{shown}: not ELF, no object lld takes from the archive"
                     )),
                     Reason::Bitcode(_)
                     | Reason::Thin
-                    | Reason::Malformed(_)
+                    | Reason::Malformed(..)
                     | Reason::Unreadable(_)
-                    | Reason::NotRelocatable(_) => {
+                    | Reason::NotRelocatable(..) => {
                         return Err(format!(
                             "{shown}: {}; the zero-init check cannot read it",
                             not.reason

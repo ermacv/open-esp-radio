@@ -92,11 +92,11 @@ fn is_metadata(name: &str) -> bool {
 fn bitcode<'data>(not: &NotObject<'data>) -> std::result::Result<&'data [u8], String> {
     match not.reason {
         Reason::Bitcode(data) => Ok(data),
-        Reason::NotElf
+        Reason::NotElf(_)
         | Reason::Thin
-        | Reason::Malformed(_)
+        | Reason::Malformed(..)
         | Reason::Unreadable(_)
-        | Reason::NotRelocatable(_) => Err(format!(
+        | Reason::NotRelocatable(..) => Err(format!(
             "PHY archive member {not}; no symbols were assumed absent"
         )),
     }
