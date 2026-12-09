@@ -133,7 +133,6 @@ pub(crate) fn visit_members(
 struct Tables {
     sections: Vec<SectionRecord>,
     symbols: Vec<SymbolRecord>,
-    relocations: Vec<RelocationRecord>,
     diagnostics: Vec<Diagnostic>,
 }
 impl ElfSink for Tables {
@@ -143,10 +142,6 @@ impl ElfSink for Tables {
     }
     fn symbol(&mut self, record: &SymbolRecord, _: &mut Work) -> Result<()> {
         self.symbols.push(record.clone());
-        Ok(())
-    }
-    fn relocation(&mut self, record: &RelocationRecord, _: &mut Work) -> Result<()> {
-        self.relocations.push(record.clone());
         Ok(())
     }
     fn diagnostic(&mut self, record: &Diagnostic, _: &mut Work) -> Result<()> {
@@ -176,7 +171,6 @@ pub(crate) fn object_inventory(member: Member<'_>, control: &mut Work) -> Result
         elf: elf.map(|elf| ElfInventory {
             sections: tables.sections,
             symbols: tables.symbols,
-            relocations: tables.relocations,
             ..elf
         }),
         diagnostics: tables.diagnostics,

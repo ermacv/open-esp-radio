@@ -6,7 +6,7 @@ use crate::in_process::Executable;
 use oer_tools_analysis_blobray_domain::{
     ArtifactInventory, ElfInventory, LibraryFunction, SectionRecord,
 };
-use oer_tools_analysis_elf::classify::{self, SectionFlags};
+use oer_tools_analysis_elf::classify::SectionFlags;
 use oer_tools_analysis_elf::{SectionKind, SymbolKind};
 use oer_tools_analysis_riscv_model::{Error, ErrorCode, FunctionRecord, ObjectId, Result, Work};
 use serde::{Deserialize, Serialize};
@@ -87,7 +87,7 @@ pub fn rows(
             let Some(name) = symbol.name.as_deref().filter(|name| !name.is_empty()) else {
                 continue;
             };
-            if !classify::symbol_section(symbol.raw_section, symbol.extended_section).is_defined() {
+            if !symbol.place.is_defined() {
                 continue;
             }
             let name = String::from_utf8_lossy(name).into_owned();
@@ -100,8 +100,9 @@ pub fn rows(
                 2 => "weak",
                 _ => "other",
             };
-            let section = classify::symbol_section(symbol.raw_section, symbol.extended_section)
-                .index()
+            let section = symbol
+                .place
+                .section()
                 .and_then(|index| elf.sections.iter().find(|section| section.index == index))
                 .and_then(|section| section.name.as_deref())
                 .map(|name| String::from_utf8_lossy(name).into_owned());
@@ -220,7 +221,7 @@ pub fn string_sections(
         for object in &inventory.objects {
             let Some(elf) = &object.elf else { continue };
             let defines = elf.symbols.iter().any(|symbol| {
-                classify::symbol_section(symbol.raw_section, symbol.extended_section).is_defined()
+                symbol.place.is_defined()
                     && symbol
                         .name
                         .as_deref()

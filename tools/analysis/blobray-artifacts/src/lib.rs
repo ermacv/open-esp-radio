@@ -35,9 +35,6 @@ mod cursor;
 mod meter;
 mod stream;
 pub use cursor::{MemberCursor, MemberIndex, MemberRange};
-use object::endian::Endian;
-use object::read::elf::{FileHeader, Rel, Rela, SectionHeader, Sym};
-use object::{Endianness, FileKind, elf};
 pub use stream::{inspect_payload, inspect_source};
 
 fn diagnostic(

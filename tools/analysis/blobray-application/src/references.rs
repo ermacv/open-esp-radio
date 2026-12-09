@@ -55,11 +55,10 @@ impl Targets {
                 };
                 for symbol in &elf.symbols {
                     c.checkpoint(1)?;
-                    if !elf::symbol_section(symbol.raw_section, symbol.extended_section)
-                        .is_defined()
+                    if !symbol.place.is_defined()
                         || (SymbolKind::of_type(symbol.symbol_type) != SymbolKind::Text
-                            && elf::symbol_section(symbol.raw_section, symbol.extended_section)
-                                != elf::SymbolSection::Absolute)
+                            && symbol.place
+                                != oer_tools_analysis_blobray_domain::SymbolPlace::Absolute)
                     {
                         continue;
                     }
@@ -358,7 +357,21 @@ impl StoredScan {
                         c,
                     )?;
                     self.summary.sections += 1;
-                    let first = ((4 - section.address % 4) % 4) as usize;
+                    // INVARIANT: the inventory gives each section of an
+                    // executable its address. Removed by an executable's
+                    // inventory whose sections are linked records.
+                    let base = section.address.ok_or_else(|| {
+                        oer_tools_analysis_riscv_model::Error::new(
+                            oer_tools_analysis_riscv_model::ErrorCode::Invariant,
+                            "an executable's section without address",
+                        )
+                    })?;
+                    let first = usize::try_from((4 - base % 4) % 4).map_err(|_| {
+                        oer_tools_analysis_riscv_model::Error::new(
+                            oer_tools_analysis_riscv_model::ErrorCode::Invariant,
+                            "a word offset beyond usize",
+                        )
+                    })?;
                     for (word, bytes) in export
                         .bytes
                         .get(first..)
@@ -380,16 +393,12 @@ impl StoredScan {
                         } else {
                             u32::from_be_bytes(*bytes)
                         };
-                        let address = section.address + first as u64 + word as u64 * 4;
+                        let address = base + first as u64 + word as u64 * 4;
                         for target in targets.at(u64::from(value), c)? {
                             let mut owners = Vec::new();
                             for symbol in &elf.symbols {
                                 c.checkpoint(1)?;
-                                let index = elf::symbol_section(
-                                    symbol.raw_section,
-                                    symbol.extended_section,
-                                )
-                                .index();
+                                let index = symbol.place.section();
                                 if SymbolKind::of_type(symbol.symbol_type) == SymbolKind::Data
                                     && index == Some(section.index)
                                     && symbol.value <= address

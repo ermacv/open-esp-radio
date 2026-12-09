@@ -14,7 +14,7 @@
 //! ambiguous, compared with none of them.
 use crate::in_process::Executable;
 use crate::*;
-use oer_tools_analysis_elf::{SymbolKind, classify as elf};
+use oer_tools_analysis_elf::SymbolKind;
 use oer_tools_analysis_function_identity::correspond::{
     Correspondence, Fingerprinted, Member, Names, Outcome as CorrespondenceOutcome, Policy,
     correlate,
@@ -203,8 +203,7 @@ fn symbols(inputs: &[Executable], control: &mut Work) -> Result<Vec<Symbols>> {
                 control.checkpoint(1)?;
                 // A defined function or data object with a size.
                 if symbol.size == 0
-                    || !elf::symbol_section(symbol.raw_section, symbol.extended_section)
-                        .is_defined()
+                    || !symbol.place.is_defined()
                     || !matches!(
                         SymbolKind::of_type(symbol.symbol_type),
                         SymbolKind::Data | SymbolKind::Text

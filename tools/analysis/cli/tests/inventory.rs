@@ -103,7 +103,6 @@ fn a_standalone_elf_is_one_object_with_its_tables() {
     assert_eq!(object.content.as_ref(), Some(executable.id()));
     let tables = object.elf.as_ref().unwrap();
     assert!(!tables.sections.is_empty() && !tables.symbols.is_empty());
-    assert!(!tables.relocations.is_empty());
     assert!(inventory.complete());
 }
 

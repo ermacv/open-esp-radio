@@ -67,7 +67,6 @@ impl Callees {
                             definition.address = u32::try_from(definition.offset).ok();
                         }
                     }
-                    ElfKind::Other(_) => out.definitions.truncate(start),
                 }
                 Ok(())
             })?;
@@ -354,11 +353,10 @@ impl ElfSink for Symbols<'_> {
     }
     fn symbol(&mut self, r: &SymbolRecord, c: &mut Work) -> Result<()> {
         c.checkpoint(1)?;
-        let section = elf::symbol_section(r.raw_section, r.extended_section).index();
+        let section = r.place.section();
         let function = SymbolKind::of_type(r.symbol_type) == SymbolKind::Text
             && section.is_some_and(|s| self.executable.contains(&s));
-        let absolute =
-            elf::symbol_section(r.raw_section, r.extended_section) == elf::SymbolSection::Absolute;
+        let absolute = r.place == SymbolPlace::Absolute;
         if !function && !absolute {
             return Ok(());
         }
@@ -372,9 +370,6 @@ impl ElfSink for Symbols<'_> {
             function,
             binding: r.binding,
         });
-        Ok(())
-    }
-    fn relocation(&mut self, _: &RelocationRecord, _: &mut Work) -> Result<()> {
         Ok(())
     }
     fn diagnostic(&mut self, _: &Diagnostic, _: &mut Work) -> Result<()> {

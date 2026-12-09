@@ -115,8 +115,6 @@ pub enum ElfKind {
     Object,
     /// A linked executable (`ET_EXEC`).
     Executable,
-    /// Another kind, by its `e_type`: a shared object, a core file.
-    Other(u16),
 }
 
 impl ObjectInventory {
@@ -136,10 +134,8 @@ pub struct ElfInventory {
     pub little_endian: bool,
     pub machine: u16,
     pub kind: ElfKind,
-    pub entry: u64,
     pub sections: Vec<SectionRecord>,
     pub symbols: Vec<SymbolRecord>,
-    pub relocations: Vec<RelocationRecord>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -150,13 +146,9 @@ pub struct SectionRecord {
     pub name: Option<Vec<u8>>,
     pub section_type: u32,
     pub flags: u64,
-    pub address: u64,
-    pub file_offset: u64,
+    /// Its address in a linked executable; an object's sections have none.
+    pub address: Option<u64>,
     pub size: u64,
-    pub link: u32,
-    pub info: u32,
-    pub alignment: u64,
-    pub entry_size: u64,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -165,24 +157,48 @@ pub struct SymbolRecord {
     pub id: SymbolId,
     #[serde(with = "oer_tools_analysis_riscv_model::symbol_name::option")]
     pub name: Option<Vec<u8>>,
-    pub name_offset: u32,
+    /// The raw `st_value`.
     pub value: u64,
     pub size: u64,
     pub binding: u8,
     pub symbol_type: u8,
-    pub other: u8,
-    pub raw_section: u16,
-    pub extended_section: Option<u32>,
+    pub place: SymbolPlace,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct RelocationRecord {
-    pub section: u32,
-    pub index: u64,
-    pub offset: u64,
-    pub relocation_type: u32,
-    pub symbol_table_section: u32,
-    pub symbol_index: u32,
-    pub addend: Option<i64>,
+/// Where a symbol is, as the reading places it, by the section index its
+/// header names.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum SymbolPlace {
+    /// In the section `section`.
+    InSection { section: u32 },
+    /// A thread-local symbol of an executable, given the section `section`.
+    ThreadLocal { section: u32 },
+    /// A symbol of an executable whose value lies below the section
+    /// `section` its header names.
+    Outside { section: u32 },
+    /// With no section (`SHN_ABS`, or a reserved index).
+    Absolute,
+    /// A common symbol.
+    Common,
+    /// Undefined in this file.
+    Undefined,
+}
+
+impl SymbolPlace {
+    /// The index of the section its header names: the one it lies in, or
+    /// for a thread-local or outside symbol the one it is given.
+    pub fn section(self) -> Option<u32> {
+        match self {
+            Self::InSection { section }
+            | Self::ThreadLocal { section }
+            | Self::Outside { section } => Some(section),
+            Self::Absolute | Self::Common | Self::Undefined => None,
+        }
+    }
+
+    /// Defined or common: anything but undefined.
+    pub fn is_defined(self) -> bool {
+        !matches!(self, Self::Undefined)
+    }
 }
