@@ -640,4 +640,4 @@ pub struct Caller {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

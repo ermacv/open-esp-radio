@@ -29,9 +29,11 @@ fn executable(code: &[u32]) -> Vec<u8> {
 }
 
 // (name, address, size, ELF type, ELF section).
-type Sym<'a> = (&'a str, u32, u32, u8, u16);
+pub(crate) type Sym<'a> = (&'a str, u32, u32, u8, u16);
 
-fn image(base: u32, code: &[u32], symbols: &[Sym<'_>], tables: bool) -> Vec<u8> {
+/// An RV32 executable at `base`: one loaded `.text` of `code`, the
+/// `symbols`, and with `tables` a `.rodata` and a `.data`.
+pub(crate) fn image(base: u32, code: &[u32], symbols: &[Sym<'_>], tables: bool) -> Vec<u8> {
     let put = |b: &mut Vec<u8>, value: u32| b.extend_from_slice(&value.to_le_bytes());
     let place = |b: &mut Vec<u8>, bytes: &[u8]| {
         while !b.len().is_multiple_of(4) {

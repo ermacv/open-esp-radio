@@ -189,12 +189,19 @@ fn sized_functions<'data>(
         if s.kind != SymbolKind::Text || s.size == 0 || !keep(&s) {
             continue;
         }
-        let Place::InSection {
-            section: index,
-            offset,
-        } = s.place
-        else {
-            continue;
+        let (index, offset) = match s.place {
+            Place::InSection { section, offset } => (section, offset),
+            // A sized function whose value is no address in its section
+            // has no code to take.
+            Place::Outside { value, .. } => {
+                return Err(Error::new(format!(
+                    "function {} at {value:#x} lies below its section",
+                    s.name
+                )));
+            }
+            Place::ThreadLocal { .. } | Place::Absolute | Place::Common | Place::Undefined => {
+                continue;
+            }
         };
         let header = file.section(index)?;
         let start = usize::try_from(offset).map_err(|_| Error::new("function offset overflow"))?;
@@ -244,6 +251,8 @@ fn sized_functions<'data>(
                             Some(offset)
                         }
                         Place::InSection { .. }
+                        | Place::ThreadLocal { .. }
+                        | Place::Outside { .. }
                         | Place::Absolute
                         | Place::Common
                         | Place::Undefined => None,
