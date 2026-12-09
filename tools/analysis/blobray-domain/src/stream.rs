@@ -61,7 +61,6 @@ pub fn read_scratch(source: &dyn ByteSource, control: &mut Work) -> Result<Vec<u
 pub trait ElfSink {
     fn section(&mut self, record: &SectionRecord, control: &mut Work) -> Result<()>;
     fn symbol(&mut self, record: &SymbolRecord, control: &mut Work) -> Result<()>;
-    fn relocation(&mut self, record: &RelocationRecord, control: &mut Work) -> Result<()>;
     fn diagnostic(&mut self, record: &Diagnostic, control: &mut Work) -> Result<()>;
 }
 
@@ -70,9 +69,6 @@ impl ElfSink for () {
         Ok(())
     }
     fn symbol(&mut self, _: &SymbolRecord, _: &mut Work) -> Result<()> {
-        Ok(())
-    }
-    fn relocation(&mut self, _: &RelocationRecord, _: &mut Work) -> Result<()> {
         Ok(())
     }
     fn diagnostic(&mut self, _: &Diagnostic, _: &mut Work) -> Result<()> {

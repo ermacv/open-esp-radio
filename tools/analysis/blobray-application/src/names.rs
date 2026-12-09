@@ -128,7 +128,7 @@ impl ElfSink for Holdings<'_> {
         let Some(name) = record.name.as_deref().filter(|name| !name.is_empty()) else {
             return Ok(());
         };
-        let section = elf::symbol_section(record.raw_section, record.extended_section).index();
+        let section = record.place.section();
         let function = SymbolKind::of_type(record.symbol_type) == SymbolKind::Text
             && section.is_some_and(|section| self.executable.binary_search(&section).is_ok());
         for (option, found) in self.options.iter().zip(&mut self.found) {
@@ -142,9 +142,6 @@ impl ElfSink for Holdings<'_> {
             }
         }
         control.checkpoint(1)
-    }
-    fn relocation(&mut self, _: &RelocationRecord, _: &mut Work) -> Result<()> {
-        Ok(())
     }
     fn diagnostic(&mut self, _: &Diagnostic, _: &mut Work) -> Result<()> {
         self.diagnosed = true;

@@ -333,7 +333,7 @@ other relocation references retain their relocation classification; they do
 not imply a call. Repeat `--symbol NAME` for several exact target names.
 
 The JSON document is
-`{"schema":6,"analysis_resources":{...},"inputs":[...],"abi":...,"call_summaries":...,"read_only":[...],"symbols":[...],"callers":[...],"stored":[...],"scan":{...},"functions":N,"blocked":[...],"partial":N,"partial_causes":{...},"gaps":N}`.
+`{"schema":7,"analysis_resources":{...},"inputs":[...],"abi":...,"call_summaries":...,"read_only":[...],"symbols":[...],"callers":[...],"stored":[...],"scan":{...},"functions":N,"blocked":[...],"partial":N,"partial_causes":{...},"gaps":N}`.
 Each `callers` entry has a `function` and `references`. A reference carries
 `{offset, site, kind, target, destination, relocation_kind, alternatives}`.
 `offset` retains the relocation's original offset or the transfer instruction's

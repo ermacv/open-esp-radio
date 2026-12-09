@@ -1,7 +1,7 @@
-//! Adapt object::ReadRef so delimiter scans have bounded cooperative checkpoints.
-use object::read::ReadRef;
+//! A run's control lent to a record walk: the first failure of a
+//! checkpoint or of the sink is kept and ends the walk.
 use oer_tools_analysis_riscv_model::*;
-use std::{cell::RefCell, ops::Range};
+use std::cell::RefCell;
 
 pub(crate) struct Meter<'a> {
     control: RefCell<&'a mut Work>,
@@ -39,9 +39,6 @@ impl<'a> Meter<'a> {
         }
         result
     }
-    pub fn failed(&self) -> bool {
-        self.error.borrow().is_some()
-    }
     pub fn copy(&self, bytes: &[u8]) -> Result<Vec<u8>> {
         let mut output = Vec::new();
         output.try_reserve_exact(bytes.len()).map_err(|_| {
@@ -61,36 +58,5 @@ impl<'a> Meter<'a> {
             Some(error) => Err(error),
             None => value,
         }
-    }
-}
-#[derive(Clone, Copy)]
-pub(crate) struct Bytes<'data, 'meter, 'control> {
-    pub bytes: &'data [u8],
-    pub meter: &'meter Meter<'control>,
-}
-impl<'data> ReadRef<'data> for Bytes<'data, '_, '_> {
-    fn len(self) -> std::result::Result<u64, ()> {
-        Ok(self.bytes.len() as u64)
-    }
-    fn read_bytes_at(self, offset: u64, size: u64) -> std::result::Result<&'data [u8], ()> {
-        self.meter.checkpoint(0).map_err(|_| ())?;
-        // Borrowing a range is O(1); actual scans/copies and visited records pay work.
-        self.bytes.read_bytes_at(offset, size)
-    }
-    fn read_bytes_at_until(
-        self,
-        range: Range<u64>,
-        delimiter: u8,
-    ) -> std::result::Result<&'data [u8], ()> {
-        let start = usize::try_from(range.start).map_err(|_| ())?;
-        let end = usize::try_from(range.end).map_err(|_| ())?;
-        let bytes = self.bytes.get(start..end).ok_or(())?;
-        for (i, chunk) in bytes.chunks(WORK_BLOCK).enumerate() {
-            self.meter.checkpoint(1).map_err(|_| ())?;
-            if let Some(index) = chunk.iter().position(|&b| b == delimiter) {
-                return Ok(&bytes[..i * WORK_BLOCK + index]);
-            }
-        }
-        Err(())
     }
 }

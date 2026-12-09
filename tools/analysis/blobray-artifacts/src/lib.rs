@@ -26,7 +26,6 @@
 #![expect(
     clippy::arithmetic_side_effects,
     clippy::indexing_slicing,
-    clippy::unreachable,
     reason = "host tool: the ban covers the code an image reaches"
 )]
 use oer_tools_analysis_blobray_domain::*;
@@ -35,9 +34,6 @@ mod cursor;
 mod meter;
 mod stream;
 pub use cursor::{MemberCursor, MemberIndex, MemberRange};
-use object::endian::Endian;
-use object::read::elf::{FileHeader, Rel, Rela, SectionHeader, Sym};
-use object::{Endianness, FileKind, elf};
 pub use stream::{inspect_payload, inspect_source};
 
 fn diagnostic(

@@ -69,7 +69,7 @@ fn is_false(value: &bool) -> bool {
 /// A name no input defines is refused before the analysis.
 pub const FUNCTION_RECORDS_SCHEMA: u32 = 14;
 pub const FIELD_ACCESSES_SCHEMA: u32 = 7;
-pub const CALLERS_SCHEMA: u32 = 6;
+pub const CALLERS_SCHEMA: u32 = 7;
 
 /// Every memory access of the analyzed functions that lands on one field
 /// offset, as a field of its root ([`oer_tools_analysis_blobray_application::field`]), and the functions no
@@ -231,7 +231,7 @@ pub struct CallArgumentsDocument {
 /// (`{"schema":2,"inputs":[...],"abi":...,"call_summaries":...,"read_only":[...],"symbol":...,"parameter":N,"origins":[...],"shared":[...],"stores":[...]?,"blocked":[...],"partial":N,"partial_causes":{...},"gaps":N,"scan":{...}}`).
 /// Schema 2: the names the walk joined that several functions define
 /// (`shared`), and the parameter's stores (`stores`, with `--stores`).
-pub const PARAMETER_ORIGINS_SCHEMA: u32 = 3;
+pub const PARAMETER_ORIGINS_SCHEMA: u32 = 4;
 
 /// Every origin of one parameter of one function.
 #[derive(Clone, Debug, Serialize, Deserialize)]

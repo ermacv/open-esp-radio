@@ -854,3 +854,38 @@ fn a_section_or_segment_past_the_end_of_the_file_is_refused() {
         assert!(error.to_string().contains("segment"), "{error}");
     }
 }
+
+#[test]
+fn a_symbol_of_a_missing_section_or_a_wrong_table_stride_is_refused() {
+    let bytes = object();
+    let symbols = Object::read(&bytes)
+        .unwrap()
+        .contents()
+        .sections()
+        .find(|s| s.kind == SectionKind::SymbolTable)
+        .unwrap();
+    // ELF32: e_shoff at 0x20, e_shentsize at 0x2e; sh_entsize at 0x24.
+    let table = u32::from_le_bytes(bytes[0x20..0x24].try_into().unwrap()) as usize;
+    let entry = u16::from_le_bytes(bytes[0x2e..0x30].try_into().unwrap()) as usize;
+    let stride = table + symbols.index * entry + 0x24;
+    // Elf32_Sym of entry 1: st_shndx at 16 + 14.
+    let first = usize::try_from(symbols.file_offset).unwrap() + 16 + 14;
+    for (bytes, expected) in [
+        (patched(bytes.clone(), stride, 1), "entries of 1 bytes"),
+        (
+            {
+                let mut bytes = bytes.clone();
+                bytes[first..first + 2].copy_from_slice(&100u16.to_le_bytes());
+                bytes
+            },
+            "names section 100",
+        ),
+    ] {
+        for error in [
+            File::read(&bytes).err().unwrap(),
+            Object::read(&bytes).err().unwrap(),
+        ] {
+            assert!(error.to_string().contains(expected), "{error}");
+        }
+    }
+}

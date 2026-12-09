@@ -297,6 +297,8 @@ pub struct Section<'data> {
     pub nobits: bool,
     /// What the section header says it holds.
     pub kind: SectionKind,
+    /// The raw `sh_flags`, whose bits the booleans above name in part.
+    pub flags: u64,
     /// For a `SHT_REL` or `SHT_RELA` section, the section it relocates
     /// (`sh_info`).
     pub relocates: Option<usize>,
@@ -330,6 +332,8 @@ pub struct LinkedSection<'data> {
     pub nobits: bool,
     /// What the section header says it holds.
     pub kind: SectionKind,
+    /// The raw `sh_flags`, whose bits the booleans above name in part.
+    pub flags: u64,
     /// For a `SHT_REL` or `SHT_RELA` section, the section it relocates
     /// (`sh_info`).
     pub relocates: Option<usize>,
@@ -366,6 +370,21 @@ pub enum SectionKind {
 }
 
 impl SectionKind {
+    /// The raw `sh_type` this kind is of.
+    pub fn raw(self) -> u32 {
+        use object::elf::*;
+        match self {
+            Self::Program => SHT_PROGBITS.0,
+            Self::NoBits => SHT_NOBITS.0,
+            Self::SymbolTable => SHT_SYMTAB.0,
+            Self::DynamicSymbolTable => SHT_DYNSYM.0,
+            Self::Rel => SHT_REL.0,
+            Self::Rela => SHT_RELA.0,
+            Self::Dynamic => SHT_DYNAMIC.0,
+            Self::Other(raw) => raw,
+        }
+    }
+
     /// Classify the raw section-header `sh_type`.
     pub fn of(sh_type: u32) -> Self {
         use object::elf::*;
@@ -952,62 +971,35 @@ impl<'data> Contents<'data> {
             .filter_map(|entry| self.placed(&entry))
     }
 
-    /// `entry` of `table` as it is held: `None` only where its raw entry
-    /// cannot be read again, which the reading of `entry` already did.
-    fn raw(&self, entry: &object::Symbol<'data, '_>, table: Table) -> Option<RawSymbol<'data>> {
-        Some(RawSymbol {
-            index: entry.index().0,
-            name: entry.name_bytes().ok(),
-            size: entry.size(),
-            kind: symbol_kind(entry),
-            global: entry.is_global(),
-            place: place(self, entry),
-            // `object` gives a common symbol's value as 0; the raw
-            // `st_value` is its alignment.
-            value: if entry.is_common() {
-                st_value(&self.reading.file, table, entry.index().0)?
-            } else {
-                entry.address()
-            },
-            binding: match entry.flags() {
-                object::SymbolFlags::Elf { st_info, .. } => st_info.st_bind().0,
-                _ => 0,
-            },
-            symbol_type: match entry.flags() {
-                object::SymbolFlags::Elf { st_info, .. } => st_info.st_type().0,
-                _ => 0,
-            },
-        })
-    }
-
     /// Every entry of the static and then the dynamic symbol table, in table
     /// order, with its name as raw bytes: `None` when the name cannot be
     /// read. Unlike [`Contents::symbols`], no entry is skipped for its name,
     /// so a reader can select entries by section first and refuse an
     /// unreadable name only where it matters.
     pub fn raw_symbols(&self) -> impl Iterator<Item = RawSymbol<'data>> + '_ {
-        self.reading
-            .file
-            .symbols()
-            .filter_map(|entry| self.raw(&entry, Table::Static))
-            .chain(
-                self.reading
-                    .file
-                    .dynamic_symbols()
-                    .filter_map(|entry| self.raw(&entry, Table::Dynamic)),
-            )
+        self.raw_symbols_of(SymbolTable::Static)
+            .chain(self.raw_symbols_of(SymbolTable::Dynamic))
+    }
+
+    /// Every entry of the symbol table `table`, in table order, its null
+    /// entry excepted, as [`Contents::raw_symbols`] gives them.
+    pub fn raw_symbols_of(
+        &self,
+        table: SymbolTable,
+    ) -> impl Iterator<Item = RawSymbol<'data>> + '_ {
+        let entries = match &self.reading.file {
+            object::File::Elf32(elf) => raw_entries(self, elf, table),
+            object::File::Elf64(elf) => raw_entries(self, elf, table),
+            // `Reading::parse` read an ELF file of either class alone.
+            _ => Vec::new(),
+        };
+        entries.into_iter()
     }
 
     /// The entry at `index` of the static symbol table, its name as raw
     /// bytes and never required to be readable.
     pub fn raw_symbol_at(&self, index: usize) -> Result<RawSymbol<'data>> {
-        let entry = self
-            .reading
-            .file
-            .symbol_by_index(object::SymbolIndex(index))
-            .map_err(parse_error)?;
-        self.raw(&entry, Table::Static)
-            .ok_or_else(|| Error::new(format!("symbol {index} cannot be read")))
+        self.raw_entry_at(SymbolTable::Static, index)
     }
 
     /// The section index of the static symbol table, when the file has one.
@@ -1034,16 +1026,15 @@ impl<'data> Contents<'data> {
     /// The entry at `index` of the dynamic symbol table, its name as raw
     /// bytes and never required to be readable.
     pub fn raw_dynamic_symbol_at(&self, index: usize) -> Result<RawSymbol<'data>> {
-        use object::ObjectSymbolTable;
-        let entry = self
-            .reading
-            .file
-            .dynamic_symbol_table()
-            .ok_or_else(|| Error::new("no dynamic symbol table"))?
-            .symbol_by_index(object::SymbolIndex(index))
-            .map_err(parse_error)?;
-        self.raw(&entry, Table::Dynamic)
-            .ok_or_else(|| Error::new(format!("dynamic symbol {index} cannot be read")))
+        self.raw_entry_at(SymbolTable::Dynamic, index)
+    }
+
+    fn raw_entry_at(&self, table: SymbolTable, index: usize) -> Result<RawSymbol<'data>> {
+        match &self.reading.file {
+            object::File::Elf32(elf) => raw_entry_at(self, elf, table, index),
+            object::File::Elf64(elf) => raw_entry_at(self, elf, table, index),
+            _ => Err(Error::new("not an ELF file")),
+        }
     }
 
     /// The records of the relocation section at `index`, in table order,
@@ -1178,6 +1169,7 @@ fn unplaced(section: LinkedSection<'_>) -> Section<'_> {
         tls: section.tls,
         nobits: section.nobits,
         kind: section.kind,
+        flags: section.flags,
         relocates: section.relocates,
         links: section.links,
         compressed: section.compressed,
@@ -1384,7 +1376,7 @@ impl<'data> Executable<'data> {
 /// The place of `entry` in `contents`: its value, in a linked file less
 /// its section's address; in a linked file, a thread-local symbol's offset
 /// in its block, or a value below its section kept as it is.
-fn place(contents: &Contents<'_>, entry: &object::Symbol<'_, '_>) -> Place {
+fn place<'data>(contents: &Contents<'_>, entry: &impl object::ObjectSymbol<'data>) -> Place {
     if entry.is_undefined() {
         return Place::Undefined;
     }
@@ -1419,43 +1411,89 @@ fn place(contents: &Contents<'_>, entry: &object::Symbol<'_, '_>) -> Place {
     }
 }
 
-/// Which symbol table of a file an entry was read from.
-#[derive(Clone, Copy)]
-enum Table {
+/// One of a file's two symbol tables.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SymbolTable {
+    /// `SHT_SYMTAB`.
     Static,
+    /// `SHT_DYNSYM`.
     Dynamic,
 }
 
-/// The raw `st_value` of the entry at `index` of `table` in `file`.
-fn st_value(file: &object::File<'_>, table: Table, index: usize) -> Option<u64> {
-    use object::read::elf::Sym;
-    let index = object::SymbolIndex(index);
-    match file {
-        object::File::Elf32(elf) => {
-            let symbols = match table {
-                Table::Static => elf.elf_symbol_table(),
-                Table::Dynamic => elf.elf_dynamic_symbol_table(),
-            };
-            symbols
-                .symbol(index)
-                .ok()
-                .map(|entry| u64::from(entry.st_value(elf.endian())))
-        }
-        object::File::Elf64(elf) => {
-            let symbols = match table {
-                Table::Static => elf.elf_symbol_table(),
-                Table::Dynamic => elf.elf_dynamic_symbol_table(),
-            };
-            symbols
-                .symbol(index)
-                .ok()
-                .map(|entry| entry.st_value(elf.endian()))
-        }
-        _ => None,
+/// `entry` as it is held, with `value`, its raw `st_value` read with it:
+/// `object` gives a common symbol's value as 0, where it is its alignment.
+fn raw_of<'data>(
+    contents: &Contents<'data>,
+    entry: &impl object::ObjectSymbol<'data>,
+    value: u64,
+) -> RawSymbol<'data> {
+    RawSymbol {
+        index: entry.index().0,
+        name: entry.name_bytes().ok(),
+        size: entry.size(),
+        kind: symbol_kind(entry),
+        global: entry.is_global(),
+        place: place(contents, entry),
+        value,
+        binding: match entry.flags() {
+            object::SymbolFlags::Elf { st_info, .. } => st_info.st_bind().0,
+            _ => 0,
+        },
+        symbol_type: match entry.flags() {
+            object::SymbolFlags::Elf { st_info, .. } => st_info.st_type().0,
+            _ => 0,
+        },
     }
 }
 
-fn symbol_kind(entry: &object::Symbol<'_, '_>) -> SymbolKind {
+/// Every entry of `file`'s symbol table `table`, its null entry excepted.
+fn raw_entries<'data, Elf, R>(
+    contents: &Contents<'data>,
+    file: &object::read::elf::ElfFile<'data, Elf, R>,
+    table: SymbolTable,
+) -> Vec<RawSymbol<'data>>
+where
+    Elf: object::read::elf::FileHeader,
+    R: object::ReadRef<'data>,
+{
+    use object::read::elf::Sym;
+    let endian = file.endian();
+    let entries = match table {
+        SymbolTable::Static => file.symbols(),
+        SymbolTable::Dynamic => file.dynamic_symbols(),
+    };
+    entries
+        .map(|entry| raw_of(contents, &entry, entry.elf_symbol().st_value(endian).into()))
+        .collect()
+}
+
+/// The entry at `index` of `table` in `file`.
+fn raw_entry_at<'data, Elf, R>(
+    contents: &Contents<'data>,
+    file: &object::read::elf::ElfFile<'data, Elf, R>,
+    table: SymbolTable,
+    index: usize,
+) -> Result<RawSymbol<'data>>
+where
+    Elf: object::read::elf::FileHeader,
+    R: object::ReadRef<'data>,
+{
+    use object::read::elf::Sym;
+    use object::{Object as _, ObjectSymbolTable as _};
+    let index = object::SymbolIndex(index);
+    let entry = match table {
+        SymbolTable::Static => file.symbol_by_index(index),
+        SymbolTable::Dynamic => file
+            .dynamic_symbol_table()
+            .ok_or_else(|| Error::new("no dynamic symbol table"))?
+            .symbol_by_index(index),
+    }
+    .map_err(parse_error)?;
+    let value = entry.elf_symbol().st_value(file.endian()).into();
+    Ok(raw_of(contents, &entry, value))
+}
+
+fn symbol_kind<'data>(entry: &impl object::ObjectSymbol<'data>) -> SymbolKind {
     match entry.flags() {
         object::SymbolFlags::Elf { st_info, .. } => SymbolKind::of_type(st_info.st_type().0),
         _ => SymbolKind::Unknown,
@@ -1501,6 +1539,7 @@ fn section<'data>(
         tls: flags.tls(),
         nobits,
         kind,
+        flags: flags.0,
         relocates: matches!(kind, SectionKind::Rel | SectionKind::Rela).then_some(sh_info as usize),
         links: sh_link as usize,
         compressed: flags.compressed(),
@@ -1549,7 +1588,9 @@ fn elf_section_header(file: &object::File<'_>, index: usize) -> (u32, u32, u32) 
 
 /// The static symbol table's entry count. Its entry 0, when it has one,
 /// is the null symbol, all of whose fields are zero (ELF gABI, "Symbol
-/// Table", index 0); another is refused.
+/// Table", index 0); another is refused, and so is a symbol of either
+/// table whose section index names no section of the file, and a symbol or
+/// relocation table whose entry size is not its type's.
 fn symbol_table<'data, Elf, R>(file: &object::read::elf::ElfFile<'data, Elf, R>) -> Result<usize>
 where
     Elf: object::read::elf::FileHeader,
@@ -1569,6 +1610,42 @@ where
         return Err(Error::new(
             "the symbol table's entry 0 is not the null symbol",
         ));
+    }
+    // A table's entries are of its type's size, and fill it (ELF gABI,
+    // "Sections", `sh_entsize`).
+    {
+        use object::read::elf::SectionHeader;
+        for (index, header) in file.elf_section_table().enumerate() {
+            let entry = match header.sh_type(endian) {
+                object::elf::SHT_SYMTAB | object::elf::SHT_DYNSYM => size_of::<Elf::Sym>(),
+                object::elf::SHT_REL => size_of::<Elf::Rel>(),
+                object::elf::SHT_RELA => size_of::<Elf::Rela>(),
+                _ => continue,
+            } as u64;
+            let (stride, size) = (
+                header.sh_entsize(endian).into(),
+                header.sh_size(endian).into(),
+            );
+            if stride != entry || !size.is_multiple_of(entry) {
+                return Err(Error::new(format!(
+                    "section {} holds entries of {stride} bytes in {size}, not of {entry}",
+                    index.0
+                )));
+            }
+        }
+    }
+    // A symbol defined in a section names one of the file's sections.
+    let sections = file.elf_section_table().len();
+    for entry in file.symbols().chain(file.dynamic_symbols()) {
+        if let Some(section) = object::ObjectSymbol::section_index(&entry)
+            && section.0 >= sections
+        {
+            return Err(Error::new(format!(
+                "symbol {} names section {}, which the file does not have",
+                object::ObjectSymbol::index(&entry).0,
+                section.0
+            )));
+        }
     }
     Ok(symbols.len())
 }

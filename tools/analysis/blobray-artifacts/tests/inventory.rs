@@ -43,7 +43,6 @@ fn collect(
     struct Records {
         sections: Vec<SectionRecord>,
         symbols: Vec<SymbolRecord>,
-        relocations: Vec<RelocationRecord>,
         diagnostics: Vec<Diagnostic>,
     }
     impl ElfSink for Records {
@@ -53,10 +52,6 @@ fn collect(
         }
         fn symbol(&mut self, record: &SymbolRecord, _: &mut Work) -> Result<()> {
             self.symbols.push(record.clone());
-            Ok(())
-        }
-        fn relocation(&mut self, record: &RelocationRecord, _: &mut Work) -> Result<()> {
-            self.relocations.push(record.clone());
             Ok(())
         }
         fn diagnostic(&mut self, record: &Diagnostic, _: &mut Work) -> Result<()> {
@@ -78,7 +73,6 @@ fn collect(
     if let Some(header) = &mut elf {
         header.sections = records.sections;
         header.symbols = records.symbols;
-        header.relocations = records.relocations;
     }
     Ok(ObjectInventory {
         id,
@@ -113,9 +107,10 @@ fn malformed_symbol_name_keeps_raw_entry_and_following_symbols() {
     let after = inventory(&bytes);
     let symbols = &after.elf.as_ref().unwrap().symbols;
     assert_eq!(symbols.len(), before.elf.unwrap().symbols.len());
-    assert_eq!(symbols[1].name, None);
-    assert_eq!(symbols[1].name_offset, u32::MAX);
-    assert_eq!((symbols[1].binding, symbols[1].symbol_type), (13, 14));
+    // The null entry is no record: the first is the reading's entry 1.
+    assert_eq!(symbols[0].id.index, 1);
+    assert_eq!(symbols[0].name, None);
+    assert_eq!((symbols[0].binding, symbols[0].symbol_type), (13, 14));
     assert!(
         after
             .diagnostics
@@ -124,32 +119,39 @@ fn malformed_symbol_name_keeps_raw_entry_and_following_symbols() {
     );
 }
 
-#[test]
-fn missing_string_table_keeps_raw_symbol_inventory() {
-    let mut bytes = fixture(Architecture::Riscv32, Endianness::Little);
-    let (section, _) = symbol_offsets(&bytes);
-    let before = inventory(&bytes).elf.unwrap().symbols.len();
-    bytes[section + 24..section + 28].copy_from_slice(&u32::MAX.to_le_bytes());
-    let after = inventory(&bytes);
-    assert_eq!(after.elf.as_ref().unwrap().symbols.len(), before);
-    assert!(after.elf.unwrap().symbols.iter().all(|s| s.name.is_none()));
-    assert!(
-        after
+/// A file the reading refuses is one diagnostic carrying the refusal,
+/// and no records.
+fn refused(bytes: &[u8]) {
+    let result = inventory(bytes);
+    assert!(result.elf.is_none());
+    assert_eq!(
+        result
             .diagnostics
             .iter()
-            .any(|d| d.code == DiagnosticCode::MalformedTable)
+            .map(|d| d.code)
+            .collect::<Vec<_>>(),
+        [DiagnosticCode::MalformedObject]
     );
 }
 
 #[test]
-fn dynamic_symbols_have_distinct_table_kind_and_null_entry() {
+fn a_missing_string_table_is_refused_with_no_records() {
+    let mut bytes = fixture(Architecture::Riscv32, Endianness::Little);
+    let (section, _) = symbol_offsets(&bytes);
+    bytes[section + 24..section + 28].copy_from_slice(&u32::MAX.to_le_bytes());
+    refused(&bytes);
+}
+
+#[test]
+fn dynamic_symbols_have_their_own_table_kind() {
     let mut bytes = fixture(Architecture::Riscv32, Endianness::Little);
     let (section, _) = symbol_offsets(&bytes);
     bytes[section + 4..section + 8].copy_from_slice(&elf::SHT_DYNSYM.0.to_le_bytes());
     let after = inventory(&bytes);
     assert!(after.diagnostics.is_empty(), "{:?}", after.diagnostics);
     let symbols = &after.elf.as_ref().unwrap().symbols;
-    assert_eq!(symbols[0].id.index, 0);
+    // The null entry is no record.
+    assert_eq!(symbols[0].id.index, 1);
     assert!(
         symbols
             .iter()
@@ -169,36 +171,19 @@ fn elf64_big_endian_is_not_narrowed_to_selected_rv32_target() {
 }
 
 #[test]
-fn malformed_table_stride_does_not_claim_complete_inventory() {
+fn a_malformed_table_stride_is_refused_with_no_records() {
     let mut bytes = fixture(Architecture::Riscv32, Endianness::Little);
     let (section, _) = symbol_offsets(&bytes);
     bytes[section + 36..section + 40].copy_from_slice(&1u32.to_le_bytes());
-    let result = inventory(&bytes);
-    assert!(!result.diagnostics.is_empty());
-    assert!(result.elf.is_some());
-    assert!(
-        result
-            .diagnostics
-            .iter()
-            .any(|d| d.code == DiagnosticCode::MalformedTable)
-    );
+    refused(&bytes);
 }
 
 #[test]
-fn invalid_symbol_section_remains_raw_and_marks_inventory_incomplete() {
+fn a_symbol_of_a_missing_section_is_refused_with_no_records() {
     let mut bytes = fixture(Architecture::Riscv32, Endianness::Little);
     let (_, table) = symbol_offsets(&bytes);
     bytes[table + 30..table + 32].copy_from_slice(&100u16.to_le_bytes());
-    let result = inventory(&bytes);
-    assert!(!result.diagnostics.is_empty());
-    let object = &result;
-    assert_eq!(object.elf.as_ref().unwrap().symbols[1].raw_section, 100);
-    assert!(
-        object
-            .diagnostics
-            .iter()
-            .any(|d| d.code == DiagnosticCode::MalformedTable)
-    );
+    refused(&bytes);
 }
 
 /// The positions at which `bytes`' inventory stops, one a limit of work
@@ -295,9 +280,6 @@ fn stream_consumer_failure_is_not_malformed_elf_coverage() {
             ))
         }
         fn symbol(&mut self, _: &SymbolRecord, _: &mut Work) -> Result<()> {
-            Ok(())
-        }
-        fn relocation(&mut self, _: &RelocationRecord, _: &mut Work) -> Result<()> {
             Ok(())
         }
         fn diagnostic(&mut self, _: &Diagnostic, _: &mut Work) -> Result<()> {
@@ -511,4 +493,77 @@ fn a_compressed_data_section_is_refused() {
         .expect_err("refused");
     assert_eq!(error.code, ErrorCode::Incompatible);
     assert!(error.message.contains("compressed"), "{}", error.message);
+}
+
+#[test]
+fn a_shared_object_is_one_unsupported_format_diagnostic_and_no_records() {
+    let mut bytes = fixture(Architecture::Riscv32, Endianness::Little);
+    // `e_type` 3: a shared object.
+    bytes[16..18].copy_from_slice(&3u16.to_le_bytes());
+    let result = inventory(&bytes);
+    assert!(result.elf.is_none());
+    assert_eq!(result.diagnostics.len(), 1, "{:?}", result.diagnostics);
+    assert_eq!(
+        result.diagnostics[0].code,
+        oer_tools_analysis_blobray_domain::DiagnosticCode::UnsupportedFormat
+    );
+    assert!(result.diagnostics[0].message.contains("type 3"));
+}
+
+#[test]
+fn an_executables_thread_local_and_outside_symbols_keep_their_places() {
+    use oer_tools_analysis_blobray_domain::SymbolPlace;
+    let mut object = Object::new(BinaryFormat::Elf, Architecture::Riscv32, Endianness::Little);
+    let text = object.add_section(Vec::new(), b".text".to_vec(), SectionKind::Text);
+    object.append_section_data(text, &0x0000_8067_u32.to_le_bytes(), 4);
+    let tbss = object.add_section(Vec::new(), b".tbss".to_vec(), SectionKind::UninitializedTls);
+    object.append_section_bss(tbss, 0x20, 4);
+    for (name, value, kind, section) in [
+        (b"f".as_slice(), 0, SymbolKind::Text, text),
+        (b"t".as_slice(), 0x10, SymbolKind::Tls, tbss),
+    ] {
+        object.add_symbol(Symbol {
+            name: name.to_vec(),
+            value,
+            size: 4,
+            kind,
+            scope: SymbolScope::Linkage,
+            weak: false,
+            section: SymbolSection::Section(section),
+            flags: SymbolFlags::None,
+        });
+    }
+    let mut bytes = object.write().unwrap();
+    let sections = inventory(&bytes).elf.unwrap().sections;
+    let index = |name: &[u8]| {
+        sections
+            .iter()
+            .find(|s| s.name.as_deref() == Some(name))
+            .unwrap()
+            .index
+    };
+    let (text, tbss) = (index(b".text"), index(b".tbss"));
+    // An executable whose two sections lie at 0x1000, the values kept: `f`
+    // at 0 lies below `.text`, and `t` is a thread-local offset.
+    let header = elf::FileHeader32::<LittleEndian>::parse(bytes.as_slice()).unwrap();
+    let (table, entry) = (
+        header.e_shoff(LittleEndian) as usize,
+        usize::from(header.e_shentsize(LittleEndian)),
+    );
+    for section in [text, tbss] {
+        // sh_addr at 0x0c.
+        let at = table + section as usize * entry + 0x0c;
+        bytes[at..at + 4].copy_from_slice(&0x1000_u32.to_le_bytes());
+    }
+    bytes[16..18].copy_from_slice(&2u16.to_le_bytes());
+    let elf = inventory(&bytes).elf.unwrap();
+    let place = |name: &[u8]| {
+        elf.symbols
+            .iter()
+            .find(|s| s.name.as_deref() == Some(name))
+            .unwrap()
+            .place
+    };
+    assert_eq!(place(b"f"), SymbolPlace::Outside { section: text });
+    assert_eq!(place(b"t"), SymbolPlace::ThreadLocal { section: tbss });
 }

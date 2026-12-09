@@ -406,7 +406,7 @@ fn parameter_origins_follow_a_direct_call_to_its_constant_or_name_where_it_stops
             String::from_utf8_lossy(&output.stderr)
         );
         let doc: Value = serde_json::from_slice(&output.stdout).unwrap();
-        assert_eq!(doc["schema"], 3);
+        assert_eq!(doc["schema"], 4);
         // Without `--stores` the document holds no stores; no name is shared.
         assert!(doc.get("stores").is_none(), "{doc}");
         assert_eq!(doc["shared"], json!([]));

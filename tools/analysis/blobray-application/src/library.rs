@@ -417,15 +417,12 @@ impl ElfSink for Selection {
         c.checkpoint(1)
     }
     fn symbol(&mut self, r: &SymbolRecord, _: &mut Work) -> Result<()> {
-        let section = elf::symbol_section(r.raw_section, r.extended_section).index();
+        let section = r.place.section();
         if SymbolKind::of_type(r.symbol_type) == SymbolKind::Text
             && section.is_some_and(|s| self.executable.binary_search(&s).is_ok())
         {
             self.functions.push(r.clone());
         }
-        Ok(())
-    }
-    fn relocation(&mut self, _: &RelocationRecord, _: &mut Work) -> Result<()> {
         Ok(())
     }
     fn diagnostic(&mut self, r: &Diagnostic, _: &mut Work) -> Result<()> {
