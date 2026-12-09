@@ -93,12 +93,12 @@ impl RfpllCapacitorCode {
 
     /// The low byte, for `RFPLL_CAPACITOR_LOW`.
     pub const fn low_byte(self) -> u8 {
-        self.0.to_le_bytes()[0]
+        oer_portable_bounded::bits::U8::<8>::field_u16::<0>(self.0).get()
     }
 
     /// Bit 8, for the one-bit `RFPLL_CAPACITOR_HIGH`.
     pub const fn high_bit(self) -> u8 {
-        self.0.to_le_bytes()[1]
+        oer_portable_bounded::bits::U8::<8>::field_u16::<8>(self.0).get()
     }
 
     /// Bit 8 in `RFPLL_CAPACITOR_HIGH`: one of the one-bit field's two

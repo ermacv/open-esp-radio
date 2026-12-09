@@ -546,7 +546,7 @@ pub(crate) const POWER_ATTENUATION_BOUND: oer_portable_time::Duration =
 /// from bit 15), and the tone's argument is its low byte (`andi a2, s9,
 /// 255` at +0x42, before `phy_start_tx_tone_step`).
 pub(crate) const fn attenuation_byte(attenuation: i16) -> u8 {
-    attenuation.to_le_bytes()[0]
+    oer_portable_bounded::bits::U8::<8>::field_u16::<0>(attenuation.cast_unsigned()).get()
 }
 
 /// `phy_get_power_atten`, whole: up to

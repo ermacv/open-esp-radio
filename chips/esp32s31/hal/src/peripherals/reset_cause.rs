@@ -42,7 +42,7 @@ impl ResetCauses {
                     .0
                     .read_hpcore_reset_cause(hart.index())
                     .hpcore_reset_cause();
-                ResetCause::from_code(cause.get().to_le_bytes()[0])
+                ResetCause::from_code(cause.to_u8())
             }),
         }
     }

@@ -182,7 +182,10 @@ impl DeviceByte {
         // store through `&self` writes a whole byte it lists, as a shared
         // word store does. The value's low byte is the register's whole
         // value.
-        unsafe { self.0.write_volatile(value.to_le_bytes()[0]) }
+        unsafe {
+            self.0
+                .write_volatile(oer_portable_bounded::bits::U8::<8>::field_u32::<0>(value).get())
+        }
     }
 }
 

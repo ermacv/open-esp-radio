@@ -749,7 +749,7 @@ fn lay_out<P>(tx: TxSlot<P>, memory: &ModelMemory) -> Vec<u8> {
             *to = from;
         }
     }
-    let tag = memory.id.to_le_bytes()[0];
+    let tag = oer_portable_bounded::bits::U8::<8>::field_u32::<0>(memory.id).get();
     if let Some(octets) = slot.get_mut(tx.body_at()..tx.body_at().saturating_add(body)) {
         octets.fill(tag);
     }

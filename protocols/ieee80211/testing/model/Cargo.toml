@@ -8,6 +8,7 @@ repository.workspace = true
 description = "A host model of hardware behind the IEEE 802.11 port's contract: the conformance suite's subject"
 
 [dependencies]
+oer-portable-bounded = { path = "../../../../portable/bounded" }
 oer-protocols-ieee802-wire = { path = "../../../ieee802/wire" }
 oer-protocols-ieee80211-contracts-port = { path = "../../contracts/port" }
 oer-protocols-ieee80211-wire = { path = "../../wire" }

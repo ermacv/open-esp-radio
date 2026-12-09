@@ -125,7 +125,10 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         }
         match max_co_hosted_bssid_indicator {
             Some(indicator) => {
-                let mask = u32::MAX.wrapping_shl(u32::from(indicator)).to_le_bytes()[0];
+                let mask = oer_portable_bounded::bits::U8::<8>::field_u32::<0>(
+                    u32::MAX.wrapping_shl(u32::from(indicator)),
+                )
+                .get();
                 control.modify_multi_bssid_control(|w| {
                     w.set_co_hosted_enable();
                 });

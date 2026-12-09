@@ -178,6 +178,7 @@ macro_rules! cut {
 cut!(U8, u8, field_u16, u16, [b0]);
 cut!(U8, u8, field_u32, u32, [b0]);
 cut!(U8, u8, field_u64, u64, [b0]);
+cut!(U8, u8, field_usize, usize, [b0]);
 cut!(U16, u16, field_u32, u32, [b0, b1]);
 cut!(U16, u16, field_u64, u64, [b0, b1]);
 cut!(U32, u32, field_u64, u64, [b0, b1, b2, b3]);
