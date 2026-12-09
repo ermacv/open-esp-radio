@@ -61,6 +61,11 @@ impl SectionFlags {
     pub fn tls(self) -> bool {
         self.0 & elf::SHF_TLS.0 != 0
     }
+
+    /// `SHF_COMPRESSED`: the bytes hold a compression header and data.
+    pub fn compressed(self) -> bool {
+        self.0 & elf::SHF_COMPRESSED.0 != 0
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

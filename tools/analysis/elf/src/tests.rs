@@ -559,3 +559,203 @@ fn the_entry_point_is_the_headers() {
     let file = Executable::read(&header).unwrap();
     assert_eq!(file.entry(), 0x2f00_0000);
 }
+
+#[test]
+fn a_relocation_section_is_read_as_its_own_table() {
+    let relocatable = object();
+    let object = Object::read(&relocatable).unwrap();
+    let contents = object.contents();
+    let text = contents.section_by_name(".text").unwrap().index;
+    let rela = contents
+        .sections()
+        .find(|s| s.relocates == Some(text))
+        .unwrap();
+    assert_eq!(Some(rela.links), contents.symbol_table_section());
+    let data = contents.symbols().find(|s| s.name == "data").unwrap().index;
+    let records = |contents: &Contents<'_>| {
+        contents
+            .relocation_records(rela.index)
+            .unwrap()
+            .iter()
+            .map(|r| {
+                (
+                    r.index,
+                    r.relocation.offset,
+                    r.relocation.r_type,
+                    r.relocation.target,
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    let expected = [
+        (0, 0, object::elf::R_RISCV_HI20.0, Target::Symbol(data)),
+        (1, 4, object::elf::R_RISCV_LO12_I.0, Target::Symbol(data)),
+    ];
+    assert_eq!(records(contents), expected);
+    assert!(
+        contents
+            .relocation_records(rela.index)
+            .unwrap()
+            .iter()
+            .all(|r| r.relocation.section == text && !r.relocation.implicit_addend)
+    );
+    // Linked at 0x1000: the same records at the same places.
+    let bytes = linked(relocatable.clone(), 0x1000, true);
+    let image = Executable::read(&bytes).unwrap();
+    assert_eq!(records(image.contents()), expected);
+    // A section of another type has no records.
+    assert!(contents.relocation_records(text).is_err());
+}
+
+#[test]
+fn raw_symbols_keep_their_value_binding_and_type() {
+    let bytes = object();
+    let object = Object::read(&bytes).unwrap();
+    let contents = object.contents();
+    let raw = |name: &[u8]| {
+        contents
+            .raw_symbols()
+            .find(|s| s.name == Some(name))
+            .unwrap()
+    };
+    let h = raw(b"h");
+    assert_eq!(
+        (h.value, h.binding, h.symbol_type),
+        (8, object::elf::STB_GLOBAL.0, object::elf::STT_FUNC.0)
+    );
+    let data = raw(b"data");
+    assert_eq!(
+        (data.binding, data.symbol_type),
+        // The writer gives an undefined symbol no type.
+        (object::elf::STB_GLOBAL.0, object::elf::STT_NOTYPE.0)
+    );
+    let last = contents.raw_symbols().map(|s| s.index).max().unwrap();
+    assert_eq!(contents.symbol_count(), last + 1);
+    assert_eq!(contents.raw_symbol_at(h.index).unwrap(), h);
+    // No dynamic symbol table, no entry of one.
+    assert_eq!(contents.dynamic_symbol_table_section(), None);
+    assert!(contents.raw_dynamic_symbol_at(1).is_err());
+}
+
+#[test]
+fn a_compressed_section_says_so() {
+    let mut bytes = object();
+    let text = Object::read(&bytes)
+        .unwrap()
+        .contents()
+        .section_by_name(".text")
+        .unwrap()
+        .index;
+    assert!(
+        !Object::read(&bytes)
+            .unwrap()
+            .contents()
+            .section(text)
+            .unwrap()
+            .compressed
+    );
+    // ELF32: e_shoff at 0x20, e_shentsize at 0x2e; sh_flags at 0x08.
+    let table = u32::from_le_bytes(bytes[0x20..0x24].try_into().unwrap()) as usize;
+    let entry = u16::from_le_bytes(bytes[0x2e..0x30].try_into().unwrap()) as usize;
+    let at = table + text * entry + 0x08;
+    let flags = u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap());
+    bytes[at..at + 4].copy_from_slice(
+        &(flags | u32::try_from(object::elf::SHF_COMPRESSED.0).unwrap()).to_le_bytes(),
+    );
+    let object = Object::read(&bytes).unwrap();
+    let section = object.contents().section(text).unwrap();
+    assert!(section.compressed && section.executable);
+}
+
+#[test]
+fn a_symbol_table_whose_entry_0_is_not_null_is_refused() {
+    let bytes = object();
+    let symbols = Object::read(&bytes)
+        .unwrap()
+        .contents()
+        .sections()
+        .find(|s| s.kind == SectionKind::SymbolTable)
+        .map(|s| usize::try_from(s.file_offset).unwrap())
+        .unwrap();
+    // Elf32_Sym: st_name at 0, st_value at 4, st_size at 8, st_info at 12,
+    // st_other at 13, st_shndx at 14: each made nonzero on its own.
+    for field in [0, 4, 8, 12, 13, 14] {
+        let mut bytes = bytes.clone();
+        bytes[symbols + field] = 1;
+        for error in [
+            File::read(&bytes).err().unwrap(),
+            Object::read(&bytes).err().unwrap(),
+        ] {
+            assert!(
+                error.to_string().contains("null symbol"),
+                "{field}: {error}"
+            );
+        }
+        let archive = archive(b"!<arch>\n", &[("bad.o", &bytes)]);
+        assert!(
+            matches!(
+                items(&archive).as_slice(),
+                [(0, _, Some(Reason::Malformed(_)))]
+            ),
+            "{field}"
+        );
+    }
+    // The executable: the same rule.
+    let mut image = linked(bytes, 0x1000, true);
+    image[symbols + 4] = 1;
+    let error = Executable::read(&image).err().unwrap().to_string();
+    assert!(error.contains("null symbol"), "{error}");
+}
+
+/// `bytes` with the 32-bit word at `at` set to `value`.
+fn patched(mut bytes: Vec<u8>, at: usize, value: u32) -> Vec<u8> {
+    bytes[at..at + 4].copy_from_slice(&value.to_le_bytes());
+    bytes
+}
+
+#[test]
+fn a_section_or_segment_past_the_end_of_the_file_is_refused() {
+    let relocatable = object();
+    let text = Object::read(&relocatable)
+        .unwrap()
+        .contents()
+        .section_by_name(".text")
+        .unwrap()
+        .index;
+    // ELF32: e_shoff at 0x20, e_shentsize at 0x2e; sh_name at 0x00,
+    // sh_offset at 0x10.
+    let table = u32::from_le_bytes(relocatable[0x20..0x24].try_into().unwrap()) as usize;
+    let entry = u16::from_le_bytes(relocatable[0x2e..0x30].try_into().unwrap()) as usize;
+    let header = table + text * entry;
+    let image = linked(relocatable.clone(), 0x1000, true);
+    for (at, expected) in [
+        (header + 0x10, "past the end"),
+        (header, "no readable name"),
+    ] {
+        let bytes = patched(relocatable.clone(), at, 0x00ff_ffff);
+        for error in [
+            File::read(&bytes).err().unwrap(),
+            Object::read(&bytes).err().unwrap(),
+        ] {
+            assert!(error.to_string().contains(expected), "{error}");
+        }
+        let error = Executable::read(&patched(image.clone(), at, 0x00ff_ffff))
+            .err()
+            .unwrap()
+            .to_string();
+        assert!(error.contains(expected), "{error}");
+        let archive = archive(b"!<arch>\n", &[("bad.o", &bytes)]);
+        assert!(matches!(
+            items(&archive).as_slice(),
+            [(0, _, Some(Reason::Malformed(_)))]
+        ));
+    }
+    // The executable's `PT_LOAD`: p_offset at 52 + 4.
+    let image = patched(executable(), 56, 0x00ff_ffff);
+    for error in [
+        File::read(&image).err().unwrap(),
+        Executable::read(&image).err().unwrap(),
+    ] {
+        assert!(error.to_string().contains("segment"), "{error}");
+    }
+}
