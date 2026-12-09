@@ -163,3 +163,34 @@ fn an_input_fault_inside_a_function_ends_the_run_and_blocks_nothing() {
         );
     }
 }
+
+#[test]
+fn a_shared_object_blocks_its_functions_and_the_run_goes_on() {
+    let mut bytes = object(&[RET, RET], &[(b"first", 0, 4), (b"second", 4, 4)], 0)
+        .0
+        .write()
+        .unwrap();
+    // `e_type` 3: a shared object.
+    bytes[16..18].copy_from_slice(&3_u16.to_le_bytes());
+    let other = object(&[RET], &[(b"third", 0, 4)], 0).0.write().unwrap();
+    for call_summaries in [false, true] {
+        let (result, seen) = outcomes(
+            &[
+                Executable::new(bytes.clone()),
+                Executable::new(other.clone()),
+            ],
+            call_summaries,
+        );
+        result.expect("the run goes on");
+        let outside = Some(FunctionBlock::Object(OutsideProfile::NotRv32Object));
+        assert_eq!(
+            seen,
+            [
+                (b"first".to_vec(), outside),
+                (b"second".to_vec(), outside),
+                (b"third".to_vec(), None),
+            ],
+            "call summaries {call_summaries}"
+        );
+    }
+}
