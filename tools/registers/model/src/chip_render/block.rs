@@ -348,7 +348,10 @@ impl FieldPlan<'_> {
     /// see, and the compiler emits the same extraction.
     pub(super) fn read_expression(&self, bits: &str) -> String {
         if self.width == 1 {
-            return format!("({bits} & 0x{:08x}) != 0", self.mask());
+            return format!(
+                "oer_portable_bounded::bits::U32::<1>::field::<{}>({bits}).get() != 0",
+                self.low
+            );
         }
         let shifted = if self.low == 0 {
             bits.to_owned()
@@ -1375,10 +1378,11 @@ pub(super) fn render_register_module(output: &mut String, template: &Template<'_
             if field.width == 1 {
                 let _ = writeln!(
                     output,
-                    "/// Set the write-trigger field `{}`.\n#[inline]\npub fn {}(&mut self) -> &mut Self {{\nself.0 |= 0x{:08x};\nself\n}}\n",
+                    "/// Set the write-trigger field `{}`.\n#[inline]\npub fn {}(&mut self) -> &mut Self {{\n\
+                     self.0 = oer_portable_bounded::bits::U32::<1>::constant::<1>().place::<{}>(self.0);\nself\n}}\n",
                     field.field.name,
                     field.method(),
-                    field.mask(),
+                    field.low,
                 );
             } else {
                 let _ = writeln!(
@@ -1401,16 +1405,18 @@ pub(super) fn render_register_module(output: &mut String, template: &Template<'_
 /// `clear_x()` zero, `assign_x(value)` a value the caller holds from
 /// elsewhere. A literal has the pair.
 fn render_bit_setters(output: &mut String, field: &FieldPlan<'_>) {
+    // The bit is placed by its geometry: `place` clears the field and ORs
+    // the value in, every other lane kept.
     let _ = writeln!(
         output,
-        "/// Set `{0}` to one.\n#[inline]\npub fn set_{1}(&mut self) -> &mut Self {{\nself.0 |= 0x{2:08x};\nself\n}}\n\n\
-         /// Clear `{0}` to zero.\n#[inline]\npub fn clear_{1}(&mut self) -> &mut Self {{\nself.0 &= 0x{3:08x};\nself\n}}\n\n\
-         /// Write `{0}` with a value the caller holds: one if `value`, zero otherwise.\n#[inline]\npub fn assign_{1}(&mut self, value: bool) -> &mut Self {{\nself.0 = (self.0 & 0x{3:08x}) | {4};\nself\n}}\n",
-        field.field.name,
-        field.stem,
-        field.mask(),
-        !field.mask(),
-        field.positioned(),
+        "/// Set `{0}` to one.\n#[inline]\npub fn set_{1}(&mut self) -> &mut Self {{\n\
+         self.0 = oer_portable_bounded::bits::U32::<1>::constant::<1>().place::<{2}>(self.0);\nself\n}}\n\n\
+         /// Clear `{0}` to zero.\n#[inline]\npub fn clear_{1}(&mut self) -> &mut Self {{\n\
+         self.0 = oer_portable_bounded::bits::U32::<1>::ZERO.place::<{2}>(self.0);\nself\n}}\n\n\
+         /// Write `{0}` with a value the caller holds: one if `value`, zero otherwise.\n#[inline]\npub fn assign_{1}(&mut self, value: bool) -> &mut Self {{\n\
+         let bit = if value {{ oer_portable_bounded::bits::U32::<1>::constant::<1>() }} else {{ oer_portable_bounded::bits::U32::<1>::ZERO }};\n\
+         self.0 = bit.place::<{2}>(self.0);\nself\n}}\n",
+        field.field.name, field.stem, field.low,
     );
 }
 
@@ -2080,11 +2086,10 @@ pub(super) fn render_methods(
                 "/// Whether the command `{}` of `{name}` still runs: the hardware\n\
                  /// clears the field when the command is done.\n\
                  #[inline]\npub fn {stem}_{}_busy(&self{index}) -> bool {{\n\
-                 (self.0.{} & 0x{:08x}) != 0\n}}\n",
+                 {}\n}}\n",
                 field.field.name,
                 field.stem,
-                call.read(),
-                field.mask()
+                field.read_expression(&format!("self.0.{}", call.read())),
             );
         }
         for field in template.fields.iter().filter(|field| field.doorbell) {
@@ -2093,11 +2098,10 @@ pub(super) fn render_methods(
                 "/// Whether the doorbell `{}` of `{name}` still waits: the hardware\n\
                  /// clears it when it accepts the request.\n\
                  #[inline]\npub fn {stem}_{}_pending(&self{index}) -> bool {{\n\
-                 (self.0.{} & 0x{:08x}) != 0\n}}\n",
+                 {}\n}}\n",
                 field.field.name,
                 field.stem,
-                call.read(),
-                field.mask()
+                field.read_expression(&format!("self.0.{}", call.read())),
             );
         }
     }
