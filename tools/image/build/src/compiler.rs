@@ -175,7 +175,7 @@ pub fn configure(
     compiler: &ImageCompiler<'_>,
 ) -> Result<()> {
     let linker = build_linker(parent, compiler.root, compiler.linker_target)?;
-    crate::large_values::configure(
+    let driver = crate::large_values::configure(
         parent,
         command,
         compiler.root,
@@ -210,6 +210,7 @@ pub fn configure(
         &linker,
         &compiler.instrumentation,
         compiler.target_features,
+        &driver,
     )?;
 
     Ok(())
@@ -289,8 +290,9 @@ fn configure_flags(
     linker: &Path,
     instrumentation: &Instrumentation,
     target_features: TargetFeatures,
+    driver: &str,
 ) -> Result<()> {
-    let flags = rustflags(
+    let mut flags = rustflags(
         inherited_rustflags(
             environment(command, "RUSTFLAGS"),
             environment(command, "CARGO_ENCODED_RUSTFLAGS"),
@@ -300,6 +302,10 @@ fn configure_flags(
         instrumentation,
         target_features,
     )?;
+    // The driver's identity among the flags Cargo fingerprints: a changed
+    // driver compiles every target crate again in this build, before a link
+    // reads facts another driver wrote.
+    flags.push(oer_tools_image_taken::driver_flag(driver));
     command
         .env("RUSTC_BOOTSTRAP", "1")
         .env_remove("RUSTFLAGS")
@@ -545,6 +551,7 @@ mod tests {
             Path::new("/a b/linker"),
             &Instrumentation::default(),
             TargetFeatures::NONE,
+            "driver",
         )
         .unwrap();
         let encoded = environment(&command, "CARGO_ENCODED_RUSTFLAGS")
@@ -554,6 +561,8 @@ mod tests {
         let arguments: Vec<_> = encoded.split('\x1f').map(str::to_owned).collect();
         assert!(arguments.contains(&"value=\"two words\"".to_owned()));
         assert!(arguments.contains(&"linker=/a b/linker".to_owned()));
+        // The facts driver's identity is among the flags Cargo fingerprints.
+        assert!(arguments.contains(&oer_tools_image_taken::driver_flag("driver")));
         assert!(environment(&command, "RUSTFLAGS").is_none());
         assert_eq!(environment(&command, "RUSTC_BOOTSTRAP").unwrap(), "1");
         assert_eq!(
@@ -577,6 +586,7 @@ mod tests {
                 Path::new("/linker"),
                 &Instrumentation::default(),
                 TargetFeatures::NONE,
+                "driver",
             )
             .unwrap_err();
             assert!(

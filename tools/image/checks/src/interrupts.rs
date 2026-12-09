@@ -52,6 +52,10 @@ pub struct InterruptStacks {
     pub handlers: Vec<(u32, Vec<u32>)>,
     /// Function and unresolved-site names by address, for the report.
     names: BTreeMap<u32, String>,
+    /// The refusals of the image itself (a crate of the link without its
+    /// compiler facts, a forged form), with what each names: reported at
+    /// address 0, which names no site.
+    image_refusals: Vec<(oer_tools_image_stack::Reason, String)>,
     /// Own function frames, read from the analysis rather than a bound's
     /// critical path: a shorter path can still contain the largest frame.
     pub frames: BTreeMap<u32, Option<u64>>,
@@ -139,6 +143,20 @@ impl InterruptStacks {
                     format!("level {}", level.level)
                 };
                 for &(site, reason) in &level.bound.unresolved {
+                    let image: Vec<&String> = self
+                        .image_refusals
+                        .iter()
+                        .filter(|(refused, _)| site == 0 && *refused == reason)
+                        .map(|(_, detail)| detail)
+                        .collect();
+                    if !image.is_empty() {
+                        sites.extend(
+                            image
+                                .into_iter()
+                                .map(|detail| format!("{label}: {reason}: {detail}")),
+                        );
+                        continue;
+                    }
                     let place = self
                         .names
                         .get(&site)
@@ -1014,6 +1032,12 @@ pub fn interrupt_stacks_of(image: &Image) -> Result<InterruptStacks> {
         expression_limited_functions: analysis.expression_limited_functions(),
         traps: image.traps.clone(),
         names: report_names(image, &harts)?,
+        image_refusals: image
+            .resolutions
+            .refusals()
+            .filter(|refused| refused.at == 0)
+            .map(|refused| (refused.reason, refused.detail.clone()))
+            .collect(),
         harts,
         handlers,
         summaries: analysis.summaries.clone(),
@@ -1286,6 +1310,7 @@ pub(crate) mod tests {
             summaries: BTreeSet::new(),
             handlers,
             names: BTreeMap::from([(timer(), "TIMER".to_owned())]),
+            image_refusals: Vec::new(),
             frames: BTreeMap::new(),
             level_writers: Vec::new(),
             handler_code: HandlerCode::default(),
@@ -1490,6 +1515,26 @@ pub(crate) mod tests {
         // The proven part alone must fit the usable stack with the margin.
         let over = u64::from(partial(0).usable_bytes(0).unwrap());
         assert!(partial(over).check(Required::Diagnostic).is_err());
+    }
+
+    #[test]
+    fn an_open_site_of_missing_facts_names_the_crate_its_file_and_why() {
+        let reason = oer_tools_image_stack::Reason::FactsMissing;
+        let mut report = partial(0);
+        report.harts[0].exception.bound.unresolved = vec![(0, reason)];
+        report.image_refusals = vec![(
+            reason,
+            "oer_portable_waker (deps/oer_portable_waker-0123.taken.json): written by \
+             another driver"
+                .to_owned(),
+        )];
+        assert_eq!(
+            report.open_sites(0),
+            [format!(
+                "exception: {reason}: oer_portable_waker \
+                 (deps/oer_portable_waker-0123.taken.json): written by another driver"
+            )]
+        );
     }
 
     #[test]

@@ -27,6 +27,27 @@ pub const SIDECAR_SCHEMA: u32 = 3;
 /// The link list's schema.
 pub const LIST_SCHEMA: u32 = 1;
 
+/// The prefix of the target rustflag that names the facts driver.
+///
+/// The image build adds it to the rustflags of every crate it compiles for
+/// the target, with the driver's identity, so that Cargo, which fingerprints
+/// a unit's flags, compiles every crate again when the driver changes,
+/// before a link reads facts another driver wrote. The driver removes it
+/// before rustc reads the arguments.
+const DRIVER_FLAG: &str = "--cfg=oer_compiler_facts_driver=";
+
+/// The target rustflag naming the facts driver `identity`.
+pub fn driver_flag(identity: &str) -> String {
+    format!("{DRIVER_FLAG}\"{identity}\"")
+}
+
+/// Whether `argument` is a [`driver_flag`].
+pub fn is_driver_flag(argument: &std::ffi::OsStr) -> bool {
+    argument
+        .to_str()
+        .is_some_and(|argument| argument.starts_with(DRIVER_FLAG))
+}
+
 /// The sidecar of the crate whose output stem is `stem`
 /// (`<out-dir>/<crate><extra-filename>`).
 pub fn sidecar_path(stem: &Path) -> PathBuf {
@@ -242,3 +263,18 @@ pub struct List {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod driver_flag_tests {
+    use super::{driver_flag, is_driver_flag};
+    use std::ffi::OsStr;
+
+    #[test]
+    fn the_driver_flag_is_its_own_and_no_other_cfg() {
+        assert!(is_driver_flag(OsStr::new(&driver_flag("0123"))));
+        assert_eq!(driver_flag("0123"), "--cfg=oer_compiler_facts_driver=\"0123\"");
+        for other in ["--cfg=feature=\"x\"", "--cfg", "oer_compiler_facts_driver"] {
+            assert!(!is_driver_flag(OsStr::new(other)), "{other}");
+        }
+    }
+}

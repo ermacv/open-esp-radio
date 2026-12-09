@@ -531,3 +531,66 @@ fn the_shared_script_encodes_two_read_only_mappings_and_the_loader_rejects_one()
         }
     }
 }
+
+/// Whether the one crate of the pinned Cargo's build of the manifest
+/// `manifest`, under the facts driver `identity`'s flag, was compiled again
+/// (not `fresh`).
+fn compiled(manifest: &Path, target: &Path, identity: &str) -> bool {
+    let cargo = oer_tools_repository_toolchain::program(Parent::test_owner(), Tool::Cargo).unwrap();
+    let output = Command::new(cargo)
+        .current_dir(root())
+        .env_remove("RUSTFLAGS")
+        .env_remove("RUSTC_WRAPPER")
+        .env_remove("RUSTC_WORKSPACE_WRAPPER")
+        .env(
+            "CARGO_ENCODED_RUSTFLAGS",
+            oer_tools_image_taken::driver_flag(identity),
+        )
+        .args([
+            "build",
+            "--offline",
+            "--message-format=json",
+            "--manifest-path",
+        ])
+        .arg(manifest)
+        .arg("--target-dir")
+        .arg(target)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let artifacts: Vec<serde_json::Value> = output
+        .stdout
+        .split(|byte| *byte == b'\n')
+        .filter(|line| !line.is_empty())
+        .map(|line| serde_json::from_slice(line).unwrap())
+        .filter(|message: &serde_json::Value| message["reason"] == "compiler-artifact")
+        .collect();
+    assert_eq!(artifacts.len(), 1, "{artifacts:?}");
+    artifacts[0]["fresh"] == false
+}
+
+#[test]
+fn a_changed_facts_driver_compiles_a_reused_crate_again() {
+    let build = Build::new("toolchain-driver-flag", OnFailure::Remove);
+    let package = build.case("package");
+    std::fs::write(
+        package.join("Cargo.toml"),
+        "[package]\nname = \"facts_driver_case\"\nversion = \"0.0.0\"\nedition = \"2024\"\n\n\
+         [lib]\npath = \"lib.rs\"\n\n[workspace]\n",
+    )
+    .unwrap();
+    std::fs::write(package.join("lib.rs"), "pub fn f() {}\n").unwrap();
+    let (manifest, target) = (package.join("Cargo.toml"), build.case("target"));
+    assert!(compiled(&manifest, &target, "driver-a"), "the first build");
+    assert!(
+        !compiled(&manifest, &target, "driver-a"),
+        "the same driver reuses it"
+    );
+    // Another driver: Cargo's fingerprint of the unit's flags differs, so
+    // the crate is compiled again in the same build, before any link.
+    assert!(compiled(&manifest, &target, "driver-b"), "another driver");
+}

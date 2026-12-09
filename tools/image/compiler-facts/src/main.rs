@@ -26,7 +26,11 @@ fn main() -> ExitCode {
         eprintln!("usage: oer-tools-image-compiler-facts <rustc> <rustc arguments...>");
         return ExitCode::FAILURE;
     };
-    let arguments: Vec<OsString> = arguments.collect();
+    // The image build's flag naming this driver reaches Cargo's fingerprint
+    // alone, never rustc.
+    let arguments: Vec<OsString> = arguments
+        .filter(|argument| !oer_tools_image_taken::is_driver_flag(argument))
+        .collect();
     let configuration = report::Configuration::from_arguments(&arguments);
     // Cargo also invokes wrappers for dependencies, host build scripts, macros,
     // compiler probes and type checks: those run the original compiler.
