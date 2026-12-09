@@ -118,13 +118,16 @@ fn thin_members_and_broken_framing_stay_visible_as_incomplete() {
 
     let mut truncated = support::archive(&[(b"first.o", &elf), (b"second.o", &elf)], false);
     truncated.truncate(truncated.len() - 3);
-    // A member whose bytes end early is still a known member, without ELF.
+    // An archive cut inside a member: the members before the cut and one
+    // diagnostic, the rest of the membership unknown.
     let (_, short) = inventory_of(truncated);
-    assert!(short.members_complete);
-    assert_eq!(short.objects.len(), 2);
+    assert!(!short.members_complete);
+    assert_eq!(short.objects.len(), 1);
     assert!(short.objects[0].elf.is_some());
-    assert!(short.objects[1].elf.is_none());
-    assert!(!short.objects[1].diagnostics.is_empty(), "{short:?}");
+    assert_eq!(
+        short.diagnostics.iter().map(|d| d.code).collect::<Vec<_>>(),
+        [DiagnosticCode::MalformedContainer]
+    );
     assert!(!short.complete());
 
     // Broken member framing leaves the remaining membership unknown.

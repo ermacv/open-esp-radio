@@ -161,7 +161,10 @@ impl ElfSink for Tables {
 
 /// The inventory of one object: its content identity, ELF tables and
 /// diagnostics.
-pub(crate) fn object_inventory(member: Member<'_, '_>, control: &mut Work) -> Result<ObjectInventory> {
+pub(crate) fn object_inventory(
+    member: Member<'_, '_>,
+    control: &mut Work,
+) -> Result<ObjectInventory> {
     let mut tables = Tables::default();
     let (content, elf) = match member.bytes {
         Ok(bytes) => {

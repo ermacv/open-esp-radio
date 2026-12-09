@@ -2,9 +2,7 @@
 use super::*;
 use crate::registers::{CallKey, CallLinks, CallSites, Callees, Calls};
 use oer_tools_analysis_blobray_analysis::registers::{ArgumentProgram, ArgumentSource};
-use oer_tools_analysis_blobray_artifacts::{
-    PreparedKind, PreparedObject, prepare_captured,
-};
+use oer_tools_analysis_blobray_artifacts::{PreparedKind, PreparedObject, prepare_captured};
 use oer_tools_analysis_blobray_domain::ElfKind;
 use oer_tools_analysis_riscv_analysis::{AnalysisSummary, PreparedReferences, ProvenTables};
 use oer_tools_analysis_riscv_program::{
