@@ -234,6 +234,14 @@ pub struct RawSymbol<'data> {
     pub kind: SymbolKind,
     pub global: bool,
     pub place: Place,
+    /// The raw `st_value`: an offset in its section in an object, an
+    /// address in an executable, the value of an absolute symbol, the
+    /// alignment of a common one.
+    pub value: u64,
+    /// The raw `st_bind` of `st_info`.
+    pub binding: u8,
+    /// The raw `st_type` of `st_info`.
+    pub symbol_type: u8,
 }
 
 /// One section header, as both kinds of file hold it: no address.
@@ -257,6 +265,11 @@ pub struct Section<'data> {
     /// For a `SHT_REL` or `SHT_RELA` section, the section it relocates
     /// (`sh_info`).
     pub relocates: Option<usize>,
+    /// `sh_link`, whose meaning is the section type's: for a relocation
+    /// section, its symbol table.
+    pub links: usize,
+    /// `SHF_COMPRESSED`: the bytes are a compression header and data.
+    pub compressed: bool,
     /// Where its bytes start in the file; zero for `NOBITS`.
     pub file_offset: u64,
     /// The section's bytes in the file; empty for `NOBITS`.
@@ -285,6 +298,11 @@ pub struct LinkedSection<'data> {
     /// For a `SHT_REL` or `SHT_RELA` section, the section it relocates
     /// (`sh_info`).
     pub relocates: Option<usize>,
+    /// `sh_link`, whose meaning is the section type's: for a relocation
+    /// section, its symbol table.
+    pub links: usize,
+    /// `SHF_COMPRESSED`: the bytes are a compression header and data.
+    pub compressed: bool,
     /// Where its bytes start in the file; zero for `NOBITS`.
     pub file_offset: u64,
     /// The section's bytes in the file; empty for `NOBITS`.
@@ -443,6 +461,14 @@ pub struct Relocation {
     pub implicit_addend: bool,
 }
 
+/// One record of one relocation section: its index in that section's
+/// table and the relocation it holds.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Record {
+    pub index: usize,
+    pub relocation: Relocation,
+}
+
 /// One relocation an executable kept (`--emit-relocs`), at the address it
 /// patches.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -468,6 +494,8 @@ struct Reading<'data> {
     machine: u16,
     /// `e_type`, read from the header's bytes.
     e_type: u16,
+    /// The static symbol table's entry count, the null symbol included.
+    symbol_count: usize,
 }
 
 /// What an ELF header says of the machine a file is for.
@@ -746,11 +774,17 @@ impl<'data> Reading<'data> {
                 .ok_or_else(|| Error::new("an ELF header without its type and machine"))
         };
         let (e_type, machine) = (half(16..18)?, half(18..20)?);
+        let symbol_count = match &file {
+            object::File::Elf32(elf) => symbol_table(elf)?,
+            object::File::Elf64(elf) => symbol_table(elf)?,
+            _ => return Err(Error::new("not an ELF file")),
+        };
         Ok(Self {
             file,
             capture_id,
             machine,
             e_type,
+            symbol_count,
         })
     }
 
@@ -872,6 +906,15 @@ impl<'data> Contents<'data> {
             kind: symbol_kind(entry),
             global: entry.is_global(),
             place: place(self, entry)?,
+            value: entry.address(),
+            binding: match entry.flags() {
+                object::SymbolFlags::Elf { st_info, .. } => st_info.st_bind().0,
+                _ => 0,
+            },
+            symbol_type: match entry.flags() {
+                object::SymbolFlags::Elf { st_info, .. } => st_info.st_type().0,
+                _ => 0,
+            },
         })
     }
 
@@ -905,6 +948,80 @@ impl<'data> Contents<'data> {
         self.sections()
             .find(|section| section.kind == SectionKind::SymbolTable)
             .map(|section| section.index)
+    }
+
+    /// The number of entries of the static symbol table, the null symbol
+    /// at index 0 included; zero without one.
+    pub fn symbol_count(&self) -> usize {
+        self.reading.symbol_count
+    }
+
+    /// The section index of the dynamic symbol table, when the file has
+    /// one.
+    pub fn dynamic_symbol_table_section(&self) -> Option<usize> {
+        self.sections()
+            .find(|section| section.kind == SectionKind::DynamicSymbolTable)
+            .map(|section| section.index)
+    }
+
+    /// The entry at `index` of the dynamic symbol table, its name as raw
+    /// bytes and never required to be readable.
+    pub fn raw_dynamic_symbol_at(&self, index: usize) -> Result<RawSymbol<'data>> {
+        use object::ObjectSymbolTable;
+        let entry = self
+            .reading
+            .file
+            .dynamic_symbol_table()
+            .ok_or_else(|| Error::new("no dynamic symbol table"))?
+            .symbol_by_index(object::SymbolIndex(index))
+            .map_err(parse_error)?;
+        self.raw(&entry)
+            .ok_or_else(|| Error::new(format!("dynamic symbol {index} lies below its section")))
+    }
+
+    /// The records of the relocation section at `index`, in table order,
+    /// each with its index there and at its place in the section it
+    /// patches. A section of another type, and a linked file's record
+    /// below the section it patches, are refused.
+    pub fn relocation_records(&self, index: usize) -> Result<Vec<Record>> {
+        let patched = self
+            .linked_section(index)?
+            .relocates
+            .ok_or_else(|| Error::new(format!("section {index} is not a relocation section")))?;
+        let base = match self.addressing {
+            Addressing::Offsets => 0,
+            Addressing::Addresses => self.linked_section(patched)?.address,
+        };
+        let raw = match &self.reading.file {
+            object::File::Elf32(elf) => raw_records(elf, index)?,
+            object::File::Elf64(elf) => raw_records(elf, index)?,
+            _ => return Err(Error::new("not an ELF file")),
+        };
+        raw.into_iter()
+            .enumerate()
+            .map(|(record, raw)| {
+                let offset = raw.at.checked_sub(base).ok_or_else(|| {
+                    Error::new(format!(
+                        "a relocation at {:#x} lies below its section {patched} at {base:#x}",
+                        raw.at
+                    ))
+                })?;
+                Ok(Record {
+                    index: record,
+                    relocation: Relocation {
+                        section: patched,
+                        offset,
+                        r_type: raw.r_type,
+                        target: match raw.symbol {
+                            0 => Target::Absolute,
+                            symbol => Target::Symbol(symbol as usize),
+                        },
+                        addend: raw.addend,
+                        implicit_addend: raw.implicit_addend,
+                    },
+                })
+            })
+            .collect()
     }
 
     /// Every section header, in table order.
@@ -995,6 +1112,8 @@ fn unplaced(section: LinkedSection<'_>) -> Section<'_> {
         nobits: section.nobits,
         kind: section.kind,
         relocates: section.relocates,
+        links: section.links,
+        compressed: section.compressed,
         file_offset: section.file_offset,
         data: section.data,
     }
@@ -1265,7 +1384,7 @@ fn section<'data>(
     // Only `SHT_NOBITS` (and the null section) occupy no file bytes.
     let file_range = header.file_range();
     let nobits = file_range.is_none();
-    let (sh_type, sh_info) = elf_section_header(file, header.index().0);
+    let (sh_type, sh_link, sh_info) = elf_section_header(file, header.index().0);
     let kind = SectionKind::of(sh_type);
     LinkedSection {
         index: header.index().0,
@@ -1279,6 +1398,8 @@ fn section<'data>(
         nobits,
         kind,
         relocates: matches!(kind, SectionKind::Rel | SectionKind::Rela).then_some(sh_info as usize),
+        links: sh_link as usize,
+        compressed: flags.compressed(),
         file_offset: file_range.map_or(0, |(offset, _)| offset),
         data: if nobits {
             &[]
@@ -1288,25 +1409,118 @@ fn section<'data>(
     }
 }
 
-/// The `sh_type` and `sh_info` of the section at `index` of `file`.
-fn elf_section_header(file: &object::File<'_>, index: usize) -> (u32, u32) {
+/// The `sh_type`, `sh_link` and `sh_info` of the section at `index` of
+/// `file`.
+fn elf_section_header(file: &object::File<'_>, index: usize) -> (u32, u32, u32) {
     use object::read::elf::SectionHeader;
     let index = object::SectionIndex(index);
     match file {
-        object::File::Elf32(elf) => elf
-            .elf_section_table()
-            .section(index)
-            .map_or((0, 0), |header| {
-                (header.sh_type(elf.endian()).0, header.sh_info(elf.endian()))
-            }),
-        object::File::Elf64(elf) => elf
-            .elf_section_table()
-            .section(index)
-            .map_or((0, 0), |header| {
-                (header.sh_type(elf.endian()).0, header.sh_info(elf.endian()))
-            }),
-        _ => (0, 0),
+        object::File::Elf32(elf) => {
+            elf.elf_section_table()
+                .section(index)
+                .map_or((0, 0, 0), |header| {
+                    (
+                        header.sh_type(elf.endian()).0,
+                        header.sh_link(elf.endian()),
+                        header.sh_info(elf.endian()),
+                    )
+                })
+        }
+        object::File::Elf64(elf) => {
+            elf.elf_section_table()
+                .section(index)
+                .map_or((0, 0, 0), |header| {
+                    (
+                        header.sh_type(elf.endian()).0,
+                        header.sh_link(elf.endian()),
+                        header.sh_info(elf.endian()),
+                    )
+                })
+        }
+        _ => (0, 0, 0),
     }
+}
+
+/// The static symbol table's entry count. Its entry 0, when it has one,
+/// is the null symbol, all of whose fields are zero (ELF gABI, "Symbol
+/// Table", index 0); another is refused.
+fn symbol_table<'data, Elf, R>(file: &object::read::elf::ElfFile<'data, Elf, R>) -> Result<usize>
+where
+    Elf: object::read::elf::FileHeader,
+    R: object::ReadRef<'data>,
+{
+    use object::read::elf::Sym;
+    let endian = file.endian();
+    let symbols = file.elf_symbol_table().symbols();
+    if let Some(zero) = symbols.first()
+        && (zero.st_name(endian) != 0
+            || zero.st_value(endian).into() != 0
+            || zero.st_size(endian).into() != 0
+            || zero.st_info().0 != 0
+            || zero.st_other().0 != 0
+            || zero.st_shndx(endian).0 != 0)
+    {
+        return Err(Error::new(
+            "the symbol table's entry 0 is not the null symbol",
+        ));
+    }
+    Ok(symbols.len())
+}
+
+/// One record of a relocation section, its fields as the file holds them.
+struct RawRecord {
+    /// `r_offset`.
+    at: u64,
+    r_type: u32,
+    /// `r_sym`: an index in the section's symbol table, 0 for none.
+    symbol: u32,
+    addend: i64,
+    implicit_addend: bool,
+}
+
+/// The records of the `SHT_REL` or `SHT_RELA` section at `index`.
+fn raw_records<'data, Elf, R>(
+    file: &object::read::elf::ElfFile<'data, Elf, R>,
+    index: usize,
+) -> Result<Vec<RawRecord>>
+where
+    Elf: object::read::elf::FileHeader,
+    R: object::ReadRef<'data>,
+{
+    use object::read::elf::{Rel, Rela, SectionHeader};
+    let endian = file.endian();
+    let header = file
+        .elf_section_table()
+        .section(object::SectionIndex(index))
+        .map_err(parse_error)?;
+    if let Some((records, _)) = header.rel(endian, file.data()).map_err(parse_error)? {
+        return Ok(records
+            .iter()
+            .map(|r| RawRecord {
+                at: r.r_offset(endian).into(),
+                r_type: r.r_type(endian).0,
+                symbol: r.r_sym(endian),
+                addend: 0,
+                implicit_addend: true,
+            })
+            .collect());
+    }
+    if let Some((records, _)) = header.rela(endian, file.data()).map_err(parse_error)? {
+        let mips64el = file.elf_header().is_mips64el(endian);
+        return Ok(records
+            .iter()
+            .map(|r| RawRecord {
+                at: r.r_offset(endian).into(),
+                r_type: r.r_type(endian, mips64el).0,
+                symbol: r.r_sym(endian, mips64el),
+                addend: r.r_addend(endian).into(),
+                implicit_addend: false,
+            })
+            .collect());
+    }
+    Err(Error::new(format!(
+        "section {index} is not a relocation section"
+    )))
 }
 
 fn relocation(section: usize, at: u64, r: &object::Relocation) -> Option<LinkedRelocation> {

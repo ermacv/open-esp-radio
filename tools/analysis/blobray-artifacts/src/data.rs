@@ -1,5 +1,6 @@
 //! Borrowed data slices from the same prepared ELF owner as function views.
 use super::*;
+use oer_tools_analysis_riscv_program::rv32::Field;
 pub struct DataView<'a> {
     pub span: DataSpan,
     pub bytes: &'a [u8],
@@ -31,43 +32,38 @@ impl PreparedObject<'_> {
                 section,
                 offset,
                 length,
-            } => (object::SectionIndex(*section as usize), *offset, *length),
+            } => (*section as usize, *offset, *length),
             DataSelector::Symbol { symbol, length } => {
                 let symbol = self
                     .selected_symbol(occurrence, symbol)?
                     .ok_or_else(|| invalid("symbol belongs to another object or physical table"))?;
-                let index = symbol
-                    .section_index()
-                    .ok_or_else(|| invalid("data symbol has no defined section"))?;
-                let section = self.file.section_by_index(index).map_err(parse)?;
-                let offset = symbol
-                    .address()
-                    .checked_sub(section.address())
-                    .ok_or_else(|| invalid("symbol precedes section"))?;
-                let length = length.unwrap_or(symbol.size());
-                if symbol.size() != 0 && length > symbol.size() {
+                let Place::InSection { section, offset } = symbol.place else {
+                    return Err(invalid("data symbol has no defined section"));
+                };
+                let length = length.unwrap_or(symbol.size);
+                if symbol.size != 0 && length > symbol.size {
                     return Err(invalid("requested bytes exceed declared symbol size"));
                 }
-                (index, offset, length)
+                (section, offset, length)
             }
             DataSelector::Image { address, length } => {
-                let Read::Executable(_) = &self.elf else {
+                let Read::Executable { file, .. } = &self.read else {
                     return Err(invalid("image addresses require executable ELF"));
                 };
                 let end = address
                     .checked_add(*length)
                     .ok_or_else(|| invalid("image range overflow"))?;
                 let mut found = None;
-                for s in self.file.sections() {
+                for s in file.sections() {
                     control.checkpoint(1)?;
-                    if matches!(s.flags(), object::SectionFlags::Elf { sh_flags, .. } if sh_flags.intersects(object::elf::SHF_ALLOC))
-                        && *address >= s.address()
-                        && s.address().checked_add(s.size()).is_some_and(|n| end <= n)
+                    if s.allocated
+                        && *address >= s.address
+                        && s.address.checked_add(s.size).is_some_and(|n| end <= n)
                     {
                         if found.is_some() {
                             return Err(invalid("ambiguous image data range"));
                         }
-                        found = Some((s.index(), address - s.address(), *length));
+                        found = Some((s.index, address - s.address, *length));
                     }
                 }
                 found.ok_or_else(|| invalid("image range has no exact section"))?
@@ -79,50 +75,48 @@ impl PreparedObject<'_> {
                 "data requires a nonempty explicit range or sized symbol",
             ));
         }
-        let section = self.file.section_by_index(index).map_err(parse)?;
-        if matches!(section.flags(), object::SectionFlags::Elf { sh_flags, .. } if sh_flags.intersects(object::elf::SHF_COMPRESSED))
-        {
+        let section = self.read.contents().section(index).map_err(elf)?;
+        if section.compressed {
             return Err(Error::new(
                 ErrorCode::Incompatible,
                 "compressed data sections require an explicit decompression profile",
             ));
         }
-        let end = offset
+        // A section other than `NOBITS` occupies its size in the file, so
+        // a range inside the section is inside its file backing.
+        offset
             .checked_add(length)
-            .filter(|end| *end <= section.size())
+            .filter(|end| *end <= section.size)
             .ok_or_else(|| invalid("data range exceeds section"))?;
-        let file_range = if let Some((file_offset, file_length)) = section.file_range() {
-            if end > file_length {
-                return Err(invalid("data range exceeds file backing"));
-            }
+        let file_range = if section.nobits {
+            None
+        } else {
             Some(CodeRange {
-                start: file_offset
+                start: section
+                    .file_offset
                     .checked_add(offset)
                     .ok_or_else(|| invalid("file range overflow"))?,
                 length,
             })
-        } else {
-            None
         };
-        let allocated = matches!(section.flags(), object::SectionFlags::Elf { sh_flags, .. } if sh_flags.intersects(object::elf::SHF_ALLOC));
         Ok(DataLocation {
             selector: selector.clone(),
-            section: index.0 as u32,
+            section: index as u32,
             section_range: CodeRange {
                 start: offset,
                 length,
             },
             file_range,
-            image_address: match (&self.elf, allocated) {
-                (Read::Executable(_), true) => Some(
-                    section
-                        .address()
+            image_address: match (&self.read, section.allocated) {
+                (Read::Executable { .. }, true) => Some(
+                    self.read
+                        .origin(index)?
                         .checked_add(offset)
                         .ok_or_else(|| invalid("data address overflow"))?,
                 ),
-                (Read::Executable(_), false) | (Read::Object(_), _) => None,
+                (Read::Executable { .. }, false) | (Read::Object(_), _) => None,
             },
-            section_writable: matches!(section.flags(), object::SectionFlags::Elf { sh_flags, .. } if sh_flags.intersects(object::elf::SHF_WRITE)),
+            section_writable: section.writable,
         })
     }
     pub fn with_data<T>(
@@ -133,7 +127,7 @@ impl PreparedObject<'_> {
         consume: impl FnOnce(DataView<'_>, &mut Work) -> Result<T>,
     ) -> Result<T> {
         let location = self.data_location(occurrence, selector, control)?;
-        let index = object::SectionIndex(location.section as usize);
+        let index = location.section as usize;
         let offset = location.section_range.start;
         let length = location.section_range.length;
         let end = offset + length; // Checked by data_location.
@@ -144,24 +138,28 @@ impl PreparedObject<'_> {
         // data, as it blocks a function in it.
         self.prepare_section(index, occurrence, control)?
             .map_err(|block| Error::new(ErrorCode::Incompatible, block.to_string()))?;
-        let section = self.file.section_by_index(index).map_err(parse)?;
-        let data = section.data().map_err(parse)?;
-        let bytes = data
+        let contents = self.read.contents();
+        let section = contents.section(index).map_err(elf)?;
+        let bytes = section
+            .data
             .get(
                 usize::try_from(offset).map_err(|_| invalid("data offset overflow"))?
                     ..usize::try_from(end).map_err(|_| invalid("data end overflow"))?,
             )
             .ok_or_else(|| invalid("missing data bytes"))?;
         let file_start = file_range.start;
-        let prepared = self.sections[index.0].as_ref().unwrap();
-        let allocated = matches!(section.flags(), object::SectionFlags::Elf { sh_flags, .. } if sh_flags.intersects(object::elf::SHF_ALLOC));
-        let mut writable = matches!(section.flags(), object::SectionFlags::Elf { sh_flags, .. } if sh_flags.intersects(object::elf::SHF_WRITE));
-        if let Some(image) = &self.image
-            && allocated
+        let prepared = self
+            .sections
+            .get(index)
+            .and_then(Option::as_ref)
+            .ok_or_else(|| invalid("prepared section missing"))?;
+        let origin = self.read.origin(index)?;
+        let mut writable = section.writable;
+        if let Read::Executable { image, .. } = &self.read
+            && section.allocated
         {
             writable |= image.data_range(
-                section
-                    .address()
+                origin
                     .checked_add(offset)
                     .ok_or_else(|| invalid("data address overflow"))?,
                 file_start,
@@ -172,34 +170,37 @@ impl PreparedObject<'_> {
         let mut max_relocation_width = 0;
         let mut overlapping_relocations = 0;
         let mut unknown_relocation_extents = 0;
-        // Use structural widths supplied by the pinned ELF parser. Unknown
-        // transformations may affect layout; their offset cannot prove exclusion.
-        for (site, relocation) in section.relocations() {
+        for relocation in contents.relocations(index).map_err(elf)? {
             control.checkpoint(1)?;
-            if relocation.kind() == object::RelocationKind::None {
-                continue;
-            }
-            let width = relocation.size();
-            if width == 0 || !width.is_multiple_of(8) {
-                unknown_relocation_extents += 1;
-                continue;
-            }
-            max_relocation_width = max_relocation_width.max(width / 8);
-            let start = match &self.elf {
-                Read::Executable(_) => site
-                    .checked_sub(section.address())
-                    .ok_or_else(|| invalid("relocation precedes target section"))?,
-                Read::Object(_) => site,
+            // RESTRICTION: the widths of the reading this one replaced
+            // (`object` 0.40), which knew `NONE`, `32` and `64` alone; every
+            // other type counts as an unknown extent. Removed by tasks/619's
+            // next pull request, which takes the table's `Data(n)` of every
+            // type.
+            let known = matches!(
+                object::elf::RelocationType(relocation.r_type),
+                object::elf::R_RISCV_NONE | object::elf::R_RISCV_32 | object::elf::R_RISCV_64
+            );
+            let width = match oer_tools_analysis_riscv_program::rv32::kind(relocation.r_type).field
+            {
+                Field::None if known => continue,
+                Field::Data(width) if known => width,
+                _ => {
+                    unknown_relocation_extents += 1;
+                    continue;
+                }
             };
+            max_relocation_width = max_relocation_width.max(width);
+            let start = relocation.offset;
             let write_end = start
-                .checked_add(u64::from(width / 8))
-                .filter(|end| *end <= section.size())
+                .checked_add(u64::from(width))
+                .filter(|end| *end <= section.size)
                 .ok_or_else(|| invalid("relocation write exceeds target section"))?;
             overlapping_relocations += u64::from(start < end && offset < write_end);
         }
         let span = DataSpan {
             selector: selector.clone(),
-            section: index.0 as u32,
+            section: index as u32,
             section_range: CodeRange {
                 start: offset,
                 length,
@@ -208,14 +209,13 @@ impl PreparedObject<'_> {
                 start: file_start,
                 length,
             },
-            image_address: match (&self.elf, allocated) {
-                (Read::Executable(_), true) => Some(
-                    section
-                        .address()
+            image_address: match (&self.read, section.allocated) {
+                (Read::Executable { .. }, true) => Some(
+                    origin
                         .checked_add(offset)
                         .ok_or_else(|| invalid("image address overflow"))?,
                 ),
-                (Read::Executable(_), false) | (Read::Object(_), _) => None,
+                (Read::Executable { .. }, false) | (Read::Object(_), _) => None,
             },
             writable,
             digest: ArtifactId::of_bytes_controlled(bytes, control)?,
@@ -229,11 +229,11 @@ impl PreparedObject<'_> {
                 span,
                 bytes,
                 relocations: &prepared.relocations,
-                address_space: match &self.elf {
-                    Read::Executable(_) => CodeAddressSpace::Image,
+                address_space: match &self.read {
+                    Read::Executable { .. } => CodeAddressSpace::Image,
                     Read::Object(_) => CodeAddressSpace::Section,
                 },
-                section_address: section.address(),
+                section_address: origin,
                 max_relocation_width,
             },
             control,

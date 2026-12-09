@@ -376,3 +376,85 @@ fn captured_preparation_verifies_identity_and_reuses_metadata() {
     }
     drop(prepared);
 }
+
+/// A `.data` section of three words: `R_RISCV_32` at 0, `R_RISCV_ADD32` at
+/// 4 and `R_RISCV_NONE` at 8.
+#[test]
+fn a_data_span_knows_the_width_of_none_32_and_64_alone() {
+    use oer_tools_analysis_blobray_artifacts::prepare_captured;
+    use oer_tools_analysis_blobray_domain::DataSelector;
+    use oer_tools_analysis_riscv_model::*;
+    let mut object = Object::new(BinaryFormat::Elf, Architecture::Riscv32, Endianness::Little);
+    let data = object.add_section(Vec::new(), b".data".to_vec(), SectionKind::Data);
+    object.append_section_data(data, &[0; 12], 4);
+    let target = object.add_symbol(Symbol {
+        name: b"target".to_vec(),
+        value: 0,
+        size: 0,
+        kind: SymbolKind::Data,
+        scope: SymbolScope::Linkage,
+        weak: false,
+        section: SymbolSection::Undefined,
+        flags: SymbolFlags::None,
+    });
+    for (offset, r_type) in [
+        (0, elf::R_RISCV_32),
+        (4, elf::R_RISCV_ADD32),
+        (8, elf::R_RISCV_NONE),
+    ] {
+        object
+            .add_relocation(
+                data,
+                object::write::Relocation {
+                    offset,
+                    symbol: target,
+                    addend: 0,
+                    flags: object::RelocationFlags::Elf { r_type },
+                },
+            )
+            .unwrap();
+    }
+    let bytes = object.write().unwrap();
+    let inventory = inventory(&bytes);
+    let section = inventory
+        .elf
+        .as_ref()
+        .expect("ELF")
+        .sections
+        .iter()
+        .find(|s| s.name.as_deref() == Some(b".data"))
+        .expect(".data")
+        .index;
+    let mut prepared = prepare_captured(
+        &bytes,
+        &ArtifactId::of_bytes(&bytes),
+        ConstantMemory::default(),
+        &mut Work::new(u64::MAX),
+    )
+    .expect("captured metadata")
+    .expect("inside the profile");
+    let span =
+        |offset: u64, prepared: &mut oer_tools_analysis_blobray_artifacts::PreparedObject<'_>| {
+            prepared
+                .with_data(
+                    &inventory.id,
+                    &DataSelector::Section {
+                        section,
+                        offset,
+                        length: 4,
+                    },
+                    &mut Work::new(u64::MAX),
+                    |view, _| {
+                        Ok((
+                            view.max_relocation_width,
+                            view.span.overlapping_relocations,
+                            view.span.unknown_relocation_extents,
+                        ))
+                    },
+                )
+                .expect("data view")
+        };
+    // `32` is four bytes wide, `ADD32` an unknown extent, `NONE` nothing.
+    assert_eq!(span(0, &mut prepared), (4, 1, 1));
+    assert_eq!(span(4, &mut prepared), (4, 0, 1));
+}
