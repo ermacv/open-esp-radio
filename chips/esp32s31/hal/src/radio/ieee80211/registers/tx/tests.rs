@@ -320,7 +320,7 @@ fn valid_queue(memory: &mut HostWords, queue: MacTxQueueIndex, valid: bool) {
         .mac
         .wifi_mac_tx_queue_control
         .modify_control_n(queue::bank(queue), |writer| {
-            writer.set_valid(valid).set_enable(true);
+            writer.assign_valid(valid).set_enable();
         });
 }
 

@@ -171,7 +171,9 @@ is gone both fail, so every list only shrinks:
   cleans it, expect the lints at their crate root with that step as the
   reason; the list only shrinks, each package emptied by the step of the
   plan that writes its code last.
-  The PAC alone, whose generated setters take a bit's value as a `bool`,
+  The PAC alone, whose generated value forms of a one-bit field
+  (`assign_`, `retain_…_if`, `with_…_assigned`, `store_assign_`) take the
+  bit's value as a `bool` (a literal has the pair without an argument),
   expects `fn_params_excessive_bools` at its crate root for good; no other
   package has a `bool` parameter. `SILENCED` counts each expectation.
   The Wi-Fi path (`protocols/ieee80211`, every path holding

@@ -249,7 +249,7 @@ impl<P: Placement> Timg1AlarmProgram<P> {
     /// read-modify-writes INT_ENA_TIMERS with TIMER_LL_EVENT_ALARM(1)).
     pub fn open_timer1(&mut self) {
         self.0.modify_int_ena_timers(|w| {
-            w.set_t1_int_ena(true);
+            w.set_t1_int_ena();
         });
         oer_portable_riscv::fence();
     }

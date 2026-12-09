@@ -11,11 +11,12 @@
 use super::ops;
 use super::values::*;
 use oer_chips_esp32s31_pac::{
+    dictionaries::ClockGate,
     dictionaries::Reset,
     hp_sys_clkrst::HpSysClkrstRadio,
     instances,
     modem_lpcon::ModemLpconPower,
-    modem_syscon::{ModemSysconClockReset, ModemSysconRadio, dictionaries::ClockGate},
+    modem_syscon::{ModemSysconClockReset, ModemSysconRadio},
     pmu::PmuRadio,
 };
 use std::{vec, vec::Vec};

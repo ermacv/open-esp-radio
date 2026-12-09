@@ -132,31 +132,31 @@ fn publish_key_entry_validity<P: Placement>(
         v24,
     ] = validity;
     control.modify_key_valid_bitmap(|w| {
-        w.set_entry_0_valid(v0)
-            .set_entry_1_valid(v1)
-            .set_entry_2_valid(v2)
-            .set_entry_3_valid(v3)
-            .set_entry_4_valid(v4)
-            .set_entry_5_valid(v5)
-            .set_entry_6_valid(v6)
-            .set_entry_7_valid(v7)
-            .set_entry_8_valid(v8)
-            .set_entry_9_valid(v9)
-            .set_entry_10_valid(v10)
-            .set_entry_11_valid(v11)
-            .set_entry_12_valid(v12)
-            .set_entry_13_valid(v13)
-            .set_entry_14_valid(v14)
-            .set_entry_15_valid(v15)
-            .set_entry_16_valid(v16)
-            .set_entry_17_valid(v17)
-            .set_entry_18_valid(v18)
-            .set_entry_19_valid(v19)
-            .set_entry_20_valid(v20)
-            .set_entry_21_valid(v21)
-            .set_entry_22_valid(v22)
-            .set_entry_23_valid(v23)
-            .set_entry_24_valid(v24);
+        w.assign_entry_0_valid(v0)
+            .assign_entry_1_valid(v1)
+            .assign_entry_2_valid(v2)
+            .assign_entry_3_valid(v3)
+            .assign_entry_4_valid(v4)
+            .assign_entry_5_valid(v5)
+            .assign_entry_6_valid(v6)
+            .assign_entry_7_valid(v7)
+            .assign_entry_8_valid(v8)
+            .assign_entry_9_valid(v9)
+            .assign_entry_10_valid(v10)
+            .assign_entry_11_valid(v11)
+            .assign_entry_12_valid(v12)
+            .assign_entry_13_valid(v13)
+            .assign_entry_14_valid(v14)
+            .assign_entry_15_valid(v15)
+            .assign_entry_16_valid(v16)
+            .assign_entry_17_valid(v17)
+            .assign_entry_18_valid(v18)
+            .assign_entry_19_valid(v19)
+            .assign_entry_20_valid(v20)
+            .assign_entry_21_valid(v21)
+            .assign_entry_22_valid(v22)
+            .assign_entry_23_valid(v23)
+            .assign_entry_24_valid(v24);
     });
 }
 
@@ -183,23 +183,23 @@ fn store_interface_control<P: Placement>(
     match Index::new(index.get()) {
         Ok(sta_ap) => control.modify_interface_control(sta_ap, |w| {
             w.set_bits_0_1_opaque(value.bits_0_1)
-                .set_bit_8_opaque(value.bit_8)
+                .assign_bit_8_opaque(value.bit_8)
                 .set_spp_amsdu(value.spp_amsdu)
-                .set_bit_16_opaque(value.bit_16)
-                .set_mgmt_rx_crypto_enabled(value.bit_17)
-                .set_wep_mode(false)
-                .set_bit_30_opaque(false)
-                .set_sms4_mode(false);
+                .assign_bit_16_opaque(value.bit_16)
+                .assign_mgmt_rx_crypto_enabled(value.bit_17)
+                .clear_wep_mode()
+                .clear_bit_30_opaque()
+                .clear_sms4_mode();
         }),
         Err(_) => control.modify_context2_crypto_control(|w| {
             w.set_bits_0_1_opaque(value.bits_0_1)
-                .set_bit_8_opaque(value.bit_8)
+                .assign_bit_8_opaque(value.bit_8)
                 .set_spp_amsdu(value.spp_amsdu)
-                .set_bit_16_opaque(value.bit_16)
-                .set_bit_17_opaque(value.bit_17)
-                .set_wep_mode(false)
-                .set_bit_30_opaque(false)
-                .set_sms4_mode(false);
+                .assign_bit_16_opaque(value.bit_16)
+                .assign_bit_17_opaque(value.bit_17)
+                .clear_wep_mode()
+                .clear_bit_30_opaque()
+                .clear_sms4_mode();
         }),
     }
 }
@@ -225,13 +225,13 @@ fn store_peer_control<P: Placement>(
 ) {
     table.modify_entry_peer_control(index, |w| {
         w.set_peer_high(value.peer_high)
-            .set_wep104(false)
-            .set_bit_17_opaque(false)
+            .clear_wep104()
+            .clear_bit_17_opaque()
             .set_algorithm(value.algorithm)
             .set_direction(value.direction)
             .set_interface(value.interface)
-            .set_gcmp_256_bit_key(false)
-            .set_logical_index_not_three(value.logical_index_not_three)
+            .clear_gcmp_256_bit_key()
+            .assign_logical_index_not_three(value.logical_index_not_three)
             .set_logical_key_index(value.logical_key_index);
     });
 }
@@ -316,10 +316,10 @@ fn enable_ccmp<P: Placement>(
     });
     match Index::new(index.get()) {
         Ok(sta_ap) => control.modify_interface_control(sta_ap, |w| {
-            w.set_bit_30_opaque(false).set_sms4_mode(false);
+            w.clear_bit_30_opaque().clear_sms4_mode();
         }),
         Err(_) => control.modify_context2_crypto_control(|w| {
-            w.set_bit_30_opaque(false).set_sms4_mode(false);
+            w.clear_bit_30_opaque().clear_sms4_mode();
         }),
     }
 }

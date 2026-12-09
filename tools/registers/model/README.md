@@ -1036,21 +1036,27 @@ the only others are the generated controls of the root's links (below).
 | Accessor | Given to |
 | --- | --- |
 | `read_<register>(&self) -> <register>::R`, a getter `<field>()` per readable field | a register read without a side effect |
-| `modify_<register>(&mut self, change)`; `change` takes `&mut <register>::W`, whose `set_<field>(value)` sets one field | a readable register whose write-back replays nothing: every other bit keeps the value read, every trigger, command bit and zero-only field is zero |
+| `modify_<register>(&mut self, change)`; `change` takes `&mut <register>::W`, whose `set_<field>(value)` sets one field (a one-bit field without values: `set_<field>()`, `clear_<field>()`, `assign_<field>(value)`) | a readable register whose write-back replays nothing: every other bit keeps the value read, every trigger, command bit and zero-only field is zero |
 | `write_<register>(&mut self, <required>..., change)`, the same `W` from zero | a register with writable fields and no readable one, or a readable one with `write-only` lanes and only `plain`, `read-only`, trigger and write-one-to-clear fields beside them; the fields no write may leave zero are arguments |
 | `trigger_<register>_<field>(&mut self)`, or with `value` for a wider field | each `write-trigger` field whose writes are not zero only, and each doorbell |
 | `trigger_<register>(&mut self, change)`; `change` takes `&mut <register>::T`, whose `<field>()` (or `<field>(value)`) sets one trigger | a word whose every field is `write-trigger` or `read-only`, at least two triggers settable: several triggers in one write |
 | `<register>_<doorbell>_pending(&self) -> bool` | each doorbell |
 | `start_<register>_<command>(&mut self, <qualifier>: bool, ...) -> Result<(), CommandBusy>` and `<register>_<command>_busy(&self) -> bool` | each command of a `[[commands]]` register |
-| `sample_<register>(&self) -> <register>::Snapshot` and `acknowledge_<register>(&mut self, snapshot)` | a register of only `write-one-to-clear` fields |
+| `sample_<register>(&self) -> <register>::Snapshot` and `acknowledge_<register>(&mut self, snapshot)`; the snapshot's `drop_<field>()` leaves a field unacknowledged and `retain_<field>_if(keep)` keeps it when the caller's value says so | a register of only `write-one-to-clear` fields |
 | `pop_<register>(&mut self)`, `push_<register>(&mut self, value)` | a FIFO port |
 | `write_<register>(&mut self, value)` | a data port's word, stored whole |
-| `trigger_<register>_<field>(&self)`, `store_<register>(&self, value)` | the strobes and whole-word stores of a `shared` part, per element of an array |
-| `set_<instance>_<role>_clock(&mut self, on: bool)`, `set_<instance>_<role>_reset(&mut self, asserted: bool)` | each clock or reset link of the root (a fact: which field gates or resets which instance) whose one-bit `plain` field, set as a `bool`, lies in a word the part holds with a `modify_<register>` that needs no index; a field in `[[shared-controls]]` takes one `set_<shared control>_clock` or `_reset` instead of one per user; muxes and other links have none |
+| `trigger_<register>_<field>(&self)`, `store_<register>(&self, value)` (one bit: `store_set_<register>()`, `store_clear_<register>()`, `store_assign_<register>(value)`) | the strobes and whole-word stores of a `shared` part, per element of an array |
+| `set_<instance>_<role>_clock(&mut self, gate: Values)`, `set_<instance>_<role>_reset(&mut self, reset: Values)` | each clock or reset link of the root (a fact: which field gates or resets which instance) whose one-bit `plain` field lies in a word the part holds with a `modify_<register>` that needs no index; it takes the field's named values (its own or a dictionary's: `CLOCK_GATE`, `RESET`), whose numbers, each sourced, are the link's polarity; a linked one-bit `plain` field without named values is refused; a field in `[[shared-controls]]` takes one `set_<shared control>_clock` or `_reset` instead of one per user; muxes and other links have none |
 
 Names are the model's in snake case (`r#` before a keyword). A repeated
-register takes `index: oer_portable_bounded::Index<COUNT>` first. A field value is
-`bool` for one bit, the native integer for 8, 16 and 32 bits,
+register takes `index: oer_portable_bounded::Index<COUNT>` first. A one-bit
+field without named values has no setter of a `bool`: `set_<field>()`
+writes one, `clear_<field>()` zero, and `assign_<field>(value)` a value the
+caller holds from elsewhere; a literal has the pair. Its getter reads
+`bool`. A layout's builder has `with_<field>()`, `without_<field>()` and
+`with_<field>_assigned(value)` the same way. A one-bit field with named
+values (its own or a dictionary's) has the values' setter and getter alone.
+A field value is the native integer for 8, 16 and 32 bits,
 `oer_portable_bounded::bits::U32<WIDTH>` otherwise. A field limited to its `values` by
 `write-values-only`, or one whose `values` cover its width, takes its enum
 unless a narrower `write-range` bounds it: then it takes a bounded

@@ -32,7 +32,7 @@ fn indexed() {
     let mut memory = [0_u32; 0x40];
     let (mut task, _) = radio::radio0_host(&mut memory).unwrap();
     task.modify_config(|w| {
-        w.set_hart_enable(oer_portable_bounded::Index::constant::<1>(), true);
+        w.set_hart_enable(oer_portable_bounded::Index::constant::<1>());
     });
     assert!(
         task.read_config()

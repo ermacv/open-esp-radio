@@ -178,7 +178,7 @@ pub(crate) fn write_back_wifi_mac_foreign_words<
             .set_minimum_power_high(U32::constant::<MINIMUM_POWER_HIGH>());
     });
     channel.modify_channel_tx_offset_control(|w| {
-        w.set_bit_17_opaque(true);
+        w.set_bit_17_opaque();
     });
     init.modify_radio_init_control(|w| {
         w.set_bits_0_11_opaque(U32::constant::<0x0f0>());

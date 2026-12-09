@@ -193,15 +193,15 @@ impl<P: Placement, Q: Placement, T: Placement> Registers for SleepRegisters<P, Q
         };
         let state = &mut self.state;
         state.modify_hp_sleep_dig_power(|w| {
-            w.set_hp_sleep_vdd_spi_pd_en(false)
-                .set_hp_sleep_pd_hp_alive_pd_en(false)
-                .set_hp_sleep_hp_mem_dslp(false)
+            w.clear_hp_sleep_vdd_spi_pd_en()
+                .clear_hp_sleep_pd_hp_alive_pd_en()
+                .clear_hp_sleep_hp_mem_dslp()
                 .set_hp_sleep_pd_hp_mem_pd_en(U32::constant::<0>())
-                .set_hp_sleep_pd_modem_top_pd_en(false)
-                .set_hp_sleep_pd_hp_cnnt_pd_en(false)
-                .set_hp_sleep_pd_hp_cpu_pd_en(false)
-                .set_hp_sleep_pd_modem_pwr_pd_en(false)
-                .set_hp_sleep_pd_top_pd_en(false);
+                .clear_hp_sleep_pd_modem_top_pd_en()
+                .clear_hp_sleep_pd_hp_cnnt_pd_en()
+                .clear_hp_sleep_pd_hp_cpu_pd_en()
+                .clear_hp_sleep_pd_modem_pwr_pd_en()
+                .clear_hp_sleep_pd_top_pd_en();
         });
         state.modify_hp_sleep_icg_hp_func(|w| {
             w.set_hp_sleep_dig_icg_func_en(gates);
@@ -224,10 +224,10 @@ impl<P: Placement, Q: Placement, T: Placement> Registers for SleepRegisters<P, Q
         // (`sysclk_slp_sel` 1, `pmu_param.c:160-173`) because its sleep
         // powers the PLLs down.
         state.modify_hp_sleep_sysclk(|w| {
-            w.set_hp_sleep_dig_sys_clk_no_div(false)
-                .set_hp_sleep_icg_sys_clock_en(matches!(clocks, SleepClocks::Running))
-                .set_hp_sleep_sys_clk_slp_sel(false)
-                .set_hp_sleep_icg_slp_sel(true)
+            w.clear_hp_sleep_dig_sys_clk_no_div()
+                .assign_hp_sleep_icg_sys_clock_en(matches!(clocks, SleepClocks::Running))
+                .clear_hp_sleep_sys_clk_slp_sel()
+                .set_hp_sleep_icg_slp_sel()
                 .set_hp_sleep_dig_sys_clk_sel(HpSleepDigSysClkSel::Xtal);
         });
         // No domain powers down: the pads keep their active configuration
@@ -235,13 +235,13 @@ impl<P: Placement, Q: Placement, T: Placement> Registers for SleepRegisters<P, Q
         // PSRAM pins held, `pmu_sleep.c:354-366`) and the C channel stays
         // open; the watchdogs pause and the CPU stalls.
         state.modify_hp_sleep_hp_sys_cntl(|w| {
-            w.set_hp_sleep_c_channel(true)
-                .set_hp_sleep_uart_wakeup_en(true)
-                .set_hp_sleep_lp_pad_hold_all(false)
-                .set_hp_sleep_hp_pad_hold_all(false)
-                .set_hp_sleep_dig_pad_slp_sel(false)
-                .set_hp_sleep_dig_pause_wdt(true)
-                .set_hp_sleep_dig_cpu_stall(true);
+            w.set_hp_sleep_c_channel()
+                .set_hp_sleep_uart_wakeup_en()
+                .clear_hp_sleep_lp_pad_hold_all()
+                .clear_hp_sleep_hp_pad_hold_all()
+                .clear_hp_sleep_dig_pad_slp_sel()
+                .set_hp_sleep_dig_pause_wdt()
+                .set_hp_sleep_dig_cpu_stall();
         });
         // The active state the PMU returns to on the wake, as the vendor's
         // `pmu_init` leaves it before any sleep; the reset leaves the
@@ -251,56 +251,56 @@ impl<P: Placement, Q: Placement, T: Placement> Registers for SleepRegisters<P, Q
         // (`PMU_HP_ACTIVE_CLOCK_CONFIG_DEFAULT`, `..._DIGITAL_...`,
         // `..._ANALOG_...` bias) and `pmu_init.c:72-142`.
         state.modify_hp_active_sysclk(|w| {
-            w.set_hp_active_dig_sys_clk_no_div(false)
-                .set_hp_active_icg_sys_clock_en(true)
-                .set_hp_active_sys_clk_slp_sel(false)
-                .set_hp_active_icg_slp_sel(false);
+            w.clear_hp_active_dig_sys_clk_no_div()
+                .set_hp_active_icg_sys_clock_en()
+                .clear_hp_active_sys_clk_slp_sel()
+                .clear_hp_active_icg_slp_sel();
         });
         state.modify_hp_active_hp_sys_cntl(|w| {
-            w.set_hp_active_c_channel(true)
-                .set_hp_active_uart_wakeup_en(false)
-                .set_hp_active_lp_pad_hold_all(false)
-                .set_hp_active_hp_pad_hold_all(false)
-                .set_hp_active_dig_pad_slp_sel(false)
-                .set_hp_active_dig_pause_wdt(false)
-                .set_hp_active_dig_cpu_stall(false);
+            w.set_hp_active_c_channel()
+                .clear_hp_active_uart_wakeup_en()
+                .clear_hp_active_lp_pad_hold_all()
+                .clear_hp_active_hp_pad_hold_all()
+                .clear_hp_active_dig_pad_slp_sel()
+                .clear_hp_active_dig_pause_wdt()
+                .clear_hp_active_dig_cpu_stall();
         });
         state.modify_hp_active_bias(|w| {
-            w.set_hp_active_xpd_bias(true)
+            w.set_hp_active_xpd_bias()
                 .set_hp_active_dbg_atten(U32::constant::<0>())
-                .set_hp_active_pd_cur(false)
-                .set_sleep(false);
+                .clear_hp_active_pd_cur()
+                .clear_sleep();
         });
         // The CPU, baseband and MSPI PLLs and their analog I2C stay powered
         // as in the active state; the audio PLL stays off.
         state.modify_hp_sleep_hp_ck_power(|w| {
-            w.set_hp_sleep_xpd_xtalx2(false)
-                .set_hp_sleep_i2c_iso_en(false)
-                .set_hp_sleep_i2c_retention(false)
-                .set_hp_sleep_xpd_bb_i2c(true)
-                .set_hp_sleep_xpd_cpll_i2c(true)
-                .set_hp_sleep_xpd_bbpll_i2c(true)
-                .set_hp_sleep_xpd_apll_i2c(false)
-                .set_hp_sleep_xpd_mpll_i2c(true)
-                .set_hp_sleep_xpd_cpll(true)
-                .set_hp_sleep_xpd_bbpll(true)
-                .set_hp_sleep_xpd_apll(false)
-                .set_hp_sleep_xpd_mpll(true);
+            w.clear_hp_sleep_xpd_xtalx2()
+                .clear_hp_sleep_i2c_iso_en()
+                .clear_hp_sleep_i2c_retention()
+                .set_hp_sleep_xpd_bb_i2c()
+                .set_hp_sleep_xpd_cpll_i2c()
+                .set_hp_sleep_xpd_bbpll_i2c()
+                .clear_hp_sleep_xpd_apll_i2c()
+                .set_hp_sleep_xpd_mpll_i2c()
+                .set_hp_sleep_xpd_cpll()
+                .set_hp_sleep_xpd_bbpll()
+                .clear_hp_sleep_xpd_apll()
+                .set_hp_sleep_xpd_mpll();
         });
         state.modify_hp_sleep_xtal(|w| {
-            w.set_hp_sleep_xpd_xtal(true);
+            w.set_hp_sleep_xpd_xtal();
         });
         state.modify_hp_sleep_bias(|w| {
-            w.set_hp_sleep_xpd_bias(false)
+            w.clear_hp_sleep_xpd_bias()
                 .set_hp_sleep_dbg_atten(U32::constant::<0>())
-                .set_hp_sleep_pd_cur(false)
-                .set_sleep(true);
+                .clear_hp_sleep_pd_cur()
+                .set_sleep();
         });
         state.modify_hp_sleep_hp_regulator0(|w| {
-            w.set_hp_sleep_hp_regulator_slp_connect_en(false)
-                .set_hp_sleep_hp_regulator_slp_mem_xpd(false)
-                .set_hp_sleep_hp_regulator_slp_logic_xpd(false)
-                .set_hp_sleep_hp_regulator_xpd(true)
+            w.clear_hp_sleep_hp_regulator_slp_connect_en()
+                .clear_hp_sleep_hp_regulator_slp_mem_xpd()
+                .clear_hp_sleep_hp_regulator_slp_logic_xpd()
+                .set_hp_sleep_hp_regulator_xpd()
                 .set_hp_sleep_hp_regulator_slp_mem_dbias(U32::constant::<0>())
                 .set_hp_sleep_hp_regulator_slp_logic_dbias(U32::constant::<0>())
                 .set_hp_sleep_hp_regulator_dbias(ACTIVE_DBIAS);
@@ -311,27 +311,27 @@ impl<P: Placement, Q: Placement, T: Placement> Registers for SleepRegisters<P, Q
         // The LP system's sleep: its peripherals and the fast RC oscillator
         // stay on, the 32 kHz oscillators stay off.
         state.modify_lp_sleep_lp_dig_power(|w| {
-            w.set_lp_sleep_lp_mem_dslp(false)
-                .set_lp_sleep_pd_lp_peri_pd_en(false);
+            w.clear_lp_sleep_lp_mem_dslp()
+                .clear_lp_sleep_pd_lp_peri_pd_en();
         });
         state.modify_lp_sleep_lp_ck_power(|w| {
-            w.set_lp_sleep_xpd_xtal32k(false)
-                .set_lp_sleep_xpd_rc32k(false)
-                .set_lp_sleep_xpd_fosc_clk(true)
-                .set_lp_sleep_pd_osc_clk(false);
+            w.clear_lp_sleep_xpd_xtal32k()
+                .clear_lp_sleep_xpd_rc32k()
+                .set_lp_sleep_xpd_fosc_clk()
+                .clear_lp_sleep_pd_osc_clk();
         });
         state.modify_lp_sleep_xtal(|w| {
-            w.set_lp_sleep_xpd_xtal(true);
+            w.set_lp_sleep_xpd_xtal();
         });
         state.modify_lp_sleep_bias(|w| {
-            w.set_lp_sleep_xpd_bias(false)
+            w.clear_lp_sleep_xpd_bias()
                 .set_lp_sleep_dbg_atten(U32::constant::<0>())
-                .set_lp_sleep_pd_cur(false)
-                .set_sleep(true);
+                .clear_lp_sleep_pd_cur()
+                .set_sleep();
         });
         state.modify_lp_sleep_lp_regulator0(|w| {
-            w.set_lp_sleep_lp_regulator_slp_xpd(false)
-                .set_lp_sleep_lp_regulator_xpd(true)
+            w.clear_lp_sleep_lp_regulator_slp_xpd()
+                .set_lp_sleep_lp_regulator_xpd()
                 .set_lp_sleep_lp_regulator_slp_dbias(U32::constant::<0>())
                 .set_lp_sleep_lp_regulator_dbias(ACTIVE_DBIAS);
         });
@@ -420,7 +420,7 @@ impl<P: Placement, Q: Placement, T: Placement> Registers for SleepRegisters<P, Q
             w.set_sleep_reject_ena(0);
         });
         self.control.modify_slp_wakeup_cntl0(|w| {
-            w.set_slp_reject_en(false);
+            w.clear_slp_reject_en();
         });
     }
 

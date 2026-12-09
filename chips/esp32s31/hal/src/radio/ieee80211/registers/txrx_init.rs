@@ -45,59 +45,59 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         let init = &mut self.mac.wifi_mac_txrx_prefix;
 
         init.modify_txrx_prefix_feature_edges(|w| {
-            w.set_bit_31_opaque(true)
-                .set_bit_23_opaque(true)
-                .set_bit_15_opaque(true)
-                .set_bit_13_opaque(true);
+            w.set_bit_31_opaque()
+                .set_bit_23_opaque()
+                .set_bit_15_opaque()
+                .set_bit_13_opaque();
         });
         init.modify_txrx_prefix_feature_edges(|w| {
-            w.set_bit_12_opaque(true);
+            w.set_bit_12_opaque();
         });
         init.modify_txrx_prefix_feature_edges(|w| {
-            w.set_bit_28_opaque(true);
+            w.set_bit_28_opaque();
         });
         init.modify_mode_control(|w| {
-            w.set_bit_3_opaque(false);
+            w.clear_bit_3_opaque();
         });
 
         for queue in 0..4 {
             init.modify_rx_control_frame_dump(element(queue), |w| {
                 w.set_bits_16_22_opaque(U32::constant::<0>())
-                    .set_control_wrapper_enable(false)
-                    .set_block_ack_request_enable(false)
-                    .set_block_ack_enable(false)
-                    .set_ps_poll_enable(false)
-                    .set_rts_enable(false)
-                    .set_cts_enable(false)
-                    .set_ack_enable(false)
-                    .set_cf_end_enable(false)
-                    .set_cf_end_ack_enable(false);
+                    .clear_control_wrapper_enable()
+                    .clear_block_ack_request_enable()
+                    .clear_block_ack_enable()
+                    .clear_ps_poll_enable()
+                    .clear_rts_enable()
+                    .clear_cts_enable()
+                    .clear_ack_enable()
+                    .clear_cf_end_enable()
+                    .clear_cf_end_ack_enable();
             });
         }
         init.modify_rx_control_frame_dump(element(0), |w| {
-            w.set_block_ack_request_enable(true);
+            w.set_block_ack_request_enable();
         });
         init.modify_rx_control_frame_dump(element(1), |w| {
-            w.set_block_ack_request_enable(true);
+            w.set_block_ack_request_enable();
         });
         init.modify_rx_control_frame_dump(element(0), |w| {
-            w.set_ps_poll_enable(true);
+            w.set_ps_poll_enable();
         });
         init.modify_rx_control_frame_dump(element(1), |w| {
-            w.set_ps_poll_enable(true);
+            w.set_ps_poll_enable();
         });
 
         init.modify_txrx_prefix_feature_edges(|w| {
-            w.set_bit_9_opaque(true);
+            w.set_bit_9_opaque();
         });
         init.modify_control_edges(|w| {
-            w.set_bit_0_opaque(true);
+            w.set_bit_0_opaque();
         });
         init.modify_control_edges(|w| {
-            w.set_bit_4_opaque(true);
+            w.set_bit_4_opaque();
         });
         init.modify_timing_control(|w| {
-            w.set_bit_31_opaque(true);
+            w.set_bit_31_opaque();
         });
         init.modify_timing_control(|w| {
             w.set_bits_20_27_opaque(0x1b);
@@ -169,7 +169,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
                 oer_chips_esp32s31_pac::wifi_mac::ack_cck_rate_table::Rate2mShortPreamble::Dsss2mShort.into(),
             )
             .set_bits_24_27_opaque(U32::constant::<0>())
-            .set_bit_30_opaque(false);
+            .clear_bit_30_opaque();
         });
         callbacks.modify_cts_cck_rate_table(|w| {
             w.set_rate_1m(
@@ -197,10 +197,10 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
     pub fn initialize_mac_txrx_suffix(&mut self, rx_dma: &mut WifiRxDmaRegisters<M>) {
         let callbacks = &mut self.mac.wifi_mac_txrx_callbacks;
         callbacks.modify_bb_rx_hang_control(|w| {
-            w.set_bit_31_opaque(true);
+            w.set_bit_31_opaque();
         });
         callbacks.modify_bb_rx_hang_control(|w| {
-            w.set_bit_30_opaque(true);
+            w.set_bit_30_opaque();
         });
         let init = &mut self.mac.wifi_mac_txrx_suffix;
         init.modify_default_image_a(|w| {
@@ -213,10 +213,10 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
             w.set_bits_16_30_opaque(U32::constant::<0x7fff>());
         });
         init.modify_gate_control(|w| {
-            w.set_bit_31_opaque(true);
+            w.set_bit_31_opaque();
         });
         init.modify_aux_enable(|w| {
-            w.set_bit_1_opaque(true);
+            w.set_bit_1_opaque();
         });
         rx_dma.clear_mac_rx_walker_enable();
     }

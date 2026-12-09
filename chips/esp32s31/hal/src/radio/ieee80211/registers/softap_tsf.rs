@@ -13,7 +13,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
     pub fn reset_and_start_softap_tsf(&mut self) {
         let control = &mut self.mac.wifi_mac_aux_tsf_control;
         control.modify_softap_control(|w| {
-            w.set_tsf_enable(false).set_bit_30_opaque(false);
+            w.clear_tsf_enable().clear_bit_30_opaque();
         });
 
         let load = &mut self.mac.wifi_mac_tsf_load;
@@ -24,13 +24,13 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
             w.set_value(0);
         });
         load.modify_tsf_load_control(|w| {
-            w.set_load_softap_tsf(true);
+            w.set_load_softap_tsf();
         });
 
         self.mac
             .wifi_mac_aux_tsf_control
             .modify_softap_control(|w| {
-                w.set_tsf_enable(true).set_bit_30_opaque(true);
+                w.set_tsf_enable().set_bit_30_opaque();
             });
     }
 
@@ -44,7 +44,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         self.mac
             .wifi_mac_aux_tsf_control
             .modify_softap_control(|w| {
-                w.set_tsf_enable(false).set_bit_30_opaque(false);
+                w.clear_tsf_enable().clear_bit_30_opaque();
             });
     }
 }

@@ -170,17 +170,17 @@ fn the_host_map_selects_host_0_for_bbpll_saradc_and_dig_reg() {
         },
         |master, _| {
             master.modify_ana_conf2(|w| {
-                w.set_bbtop_mst0_select(false)
-                    .set_txrf_mst0_select(false)
-                    .set_sdm_mst0_select(false)
-                    .set_rfpll_mst0_select(false)
-                    .set_bias_mst0_select(false)
-                    .set_bbpll_mst0_select(true)
-                    .set_ulp_bod_mst0_select(false)
+                w.clear_bbtop_mst0_select()
+                    .clear_txrf_mst0_select()
+                    .clear_sdm_mst0_select()
+                    .clear_rfpll_mst0_select()
+                    .clear_bias_mst0_select()
+                    .set_bbpll_mst0_select()
+                    .clear_ulp_bod_mst0_select()
                     .set_bits_11_12_opaque(U32::constant::<3>())
-                    .set_saradc_mst0_select(true)
+                    .set_saradc_mst0_select()
                     .set_bits_14_16_opaque(U32::constant::<7>())
-                    .set_dig_reg_mst0_select(true);
+                    .set_dig_reg_mst0_select();
             });
         },
     );
@@ -195,17 +195,17 @@ fn the_parallel_host_map_selects_host_0_for_txrf_and_rfpll() {
         },
         |master, _| {
             master.modify_ana_conf2(|w| {
-                w.set_bbtop_mst0_select(false)
-                    .set_txrf_mst0_select(true)
-                    .set_sdm_mst0_select(false)
-                    .set_rfpll_mst0_select(true)
-                    .set_bias_mst0_select(false)
-                    .set_bbpll_mst0_select(false)
-                    .set_ulp_bod_mst0_select(false)
+                w.clear_bbtop_mst0_select()
+                    .set_txrf_mst0_select()
+                    .clear_sdm_mst0_select()
+                    .set_rfpll_mst0_select()
+                    .clear_bias_mst0_select()
+                    .clear_bbpll_mst0_select()
+                    .clear_ulp_bod_mst0_select()
                     .set_bits_11_12_opaque(U32::constant::<0>())
-                    .set_saradc_mst0_select(false)
+                    .clear_saradc_mst0_select()
                     .set_bits_14_16_opaque(U32::constant::<0>())
-                    .set_dig_reg_mst0_select(false);
+                    .clear_dig_reg_mst0_select();
             });
         },
     );
@@ -240,7 +240,7 @@ fn a_command_is_one_write_of_its_host_s_control_word() {
                         .set_slave_reg_addr(4)
                         .set_data(0x5a)
                         .set_read_write(direction)
-                        .set_start_or_reset(true);
+                        .set_start_or_reset();
                 });
             },
         );
@@ -255,7 +255,7 @@ fn a_command_is_one_write_of_its_host_s_control_word() {
                         .set_slave_reg_addr(2)
                         .set_data(0xa5)
                         .set_read_write(direction)
-                        .set_start_or_reset(true);
+                        .set_start_or_reset();
                 });
             },
         );
@@ -269,7 +269,7 @@ fn a_master_reset_is_its_host_s_start_bit_alone() {
         |master, _| pulse_master_reset(master, Host::Host0),
         |master, _| {
             master.write_i2c0_ctrl(|w| {
-                w.set_start_or_reset(true);
+                w.set_start_or_reset();
             });
         },
     );
@@ -278,7 +278,7 @@ fn a_master_reset_is_its_host_s_start_bit_alone() {
         |master, _| pulse_master_reset(master, Host::Host1),
         |master, _| {
             master.write_i2c1_ctrl(|w| {
-                w.set_start_or_reset(true);
+                w.set_start_or_reset();
             });
         },
     );
@@ -326,7 +326,7 @@ fn the_master_registers_are_mode_two_then_the_enable() {
                 w.set_phy_register_mode(U32::constant::<2>());
             });
             master.modify_ana_conf0(|w| {
-                w.set_phy_register_enable(true);
+                w.set_phy_register_enable();
             });
         },
     );

@@ -14,7 +14,7 @@ use oer_portable_mmio::Placement;
 /// SOURCE: BLOB_LIBPHY_PHY_TSENS_READ_INIT.
 pub(crate) fn enable_register_bank<P: Placement>(tsens: &mut LpTsens<P>) {
     tsens.modify_clk_conf(|w| {
-        w.set_clk_en(true);
+        w.set_clk_en();
     });
 }
 
@@ -47,7 +47,7 @@ pub(crate) fn set_reset<P: Placement>(
 /// SOURCE: BLOB_LIBPHY_PHY_TSENS_READ_INIT.
 pub(crate) fn enable_phy_readout<P: Placement>(tsens: &mut LpTsens<P>) {
     tsens.modify_clk_conf(|w| {
-        w.set_bit_23_opaque(true);
+        w.set_bit_23_opaque();
     });
 }
 
@@ -56,7 +56,7 @@ pub(crate) fn enable_phy_readout<P: Placement>(tsens: &mut LpTsens<P>) {
 /// SOURCE: BLOB_LIBPHY_PHY_TSENS_READ_INIT.
 pub(crate) fn enable_phy_conversion<P: Placement>(tsens: &mut LpTsens<P>) {
     tsens.modify_clk_conf(|w| {
-        w.set_bit_9_opaque(true);
+        w.set_bit_9_opaque();
     });
 }
 

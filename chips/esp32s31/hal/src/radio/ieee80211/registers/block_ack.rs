@@ -187,12 +187,12 @@ fn clear_rx_block_ack_bitmap_load<P: Placement>(block: &mut WifiMacBlockAck<P>, 
 /// The `clear_rx_block_ack_entry_control` zero write of one ordinary entry.
 fn clear_rx_block_ack_entry_control<P: Placement>(block: &mut WifiMacBlockAck<P>, entry: Index<8>) {
     block.modify_rx_block_ack_entry_control(entry, |w| {
-        w.set_enable(false)
+        w.clear_enable()
             .set_bits_1_11_opaque(U32::constant::<0>())
             .set_tid(U32::constant::<0>())
             .set_bits_16_29_opaque(U32::constant::<0>())
-            .set_write(false)
-            .set_valid(false);
+            .clear_write()
+            .clear_valid();
     });
 }
 
@@ -216,12 +216,12 @@ fn publish_rx_block_ack_active_control<P: Placement>(
     tid: MacRxBlockAckTid,
 ) {
     block.modify_rx_block_ack_entry_control(entry, |w| {
-        w.set_enable(true)
+        w.set_enable()
             .set_bits_1_11_opaque(U32::constant::<0>())
             .set_tid(tid.field())
             .set_bits_16_29_opaque(U32::constant::<0>())
-            .set_write(true)
-            .set_valid(true);
+            .set_write()
+            .set_valid();
     });
 }
 
@@ -256,10 +256,10 @@ fn set_extra_softap_latch<P: Placement>(
 /// Pulse the extra-SoftAP commit bit: set, then clear.
 fn commit_extra_softap_entry<P: Placement>(block: &mut WifiMacBlockAck<P>) {
     block.modify_rx_block_ack_agreement_update(|w| {
-        w.set_extra_softap_commit(true);
+        w.set_extra_softap_commit();
     });
     block.modify_rx_block_ack_agreement_update(|w| {
-        w.set_extra_softap_commit(false);
+        w.clear_extra_softap_commit();
     });
 }
 
@@ -338,7 +338,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
             w.set_sequence(starting_sequence.field());
         });
         block.modify_rx_block_ack_entry_control(entry, |w| {
-            w.set_valid(false);
+            w.clear_valid();
         });
         clear_rx_block_ack_bitmap_load(block, entry);
         request_rx_block_ack_entry_update(block, hardware_index);
@@ -352,11 +352,11 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         let block = &mut self.mac.wifi_mac_block_ack;
         let entry = rx_block_ack_element(hardware_index);
         block.modify_rx_block_ack_entry_control(entry, |w| {
-            w.set_valid(false);
+            w.clear_valid();
         });
         clear_rx_block_ack_bitmap_load(block, entry);
         block.modify_rx_block_ack_entry_control(entry, |w| {
-            w.set_valid(true);
+            w.set_valid();
         });
         // The final full-word zero is a distinct observable edge in the blob.
         clear_rx_block_ack_entry_control(block, entry);
@@ -430,14 +430,14 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         clear_extra_softap_bitmap(block);
         // The zero-based `extra_softap_rx_block_ack_active_control` store.
         block.modify_extra_softap_rx_block_ack_control(|w| {
-            w.set_enable(true)
+            w.set_enable()
                 .set_bits_1_4_opaque(U32::constant::<0>())
                 .set_index(index)
                 .set_bits_10_11_opaque(U32::constant::<0>())
                 .set_tid(tid.field())
                 .set_bits_16_29_opaque(U32::constant::<0>())
-                .set_write(true)
-                .set_valid(true);
+                .set_write()
+                .set_valid();
         });
 
         commit_extra_softap_entry(block);
@@ -516,7 +516,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         let _ = block.read_extra_softap_rx_block_ack_control();
         set_extra_softap_latch(block, oer_chips_esp32s31_pac::wifi_mac::rx_block_ack_agreement_update::ExtraSoftapReadbackLatch::Released);
         block.modify_extra_softap_rx_block_ack_control(|w| {
-            w.set_valid(false);
+            w.clear_valid();
         });
         clear_extra_softap_bitmap(block);
         commit_extra_softap_entry(block);

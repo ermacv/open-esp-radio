@@ -16,19 +16,19 @@ impl<'a, P: Placement> CoexGrantTimerRegisters<'a, P> {
     // SOURCE: BLOB_LIBCOEX_HW_TIMER, S31_ESP_PACS_SVD. Fresh-read edges stay separate.
     pub fn enable(&mut self) {
         self.grant.modify_disable_control5(|w| {
-            w.set_disable(false);
+            w.clear_disable();
         });
         self.grant.modify_enable_control5(|w| {
-            w.set_enable(true);
+            w.set_enable();
         });
     }
     // SOURCE: BLOB_LIBCOEX_HW_TIMER, S31_ESP_PACS_SVD.
     pub fn disable(&mut self) {
         self.grant.modify_enable_control5(|w| {
-            w.set_enable(false);
+            w.clear_enable();
         });
         self.grant.modify_disable_control5(|w| {
-            w.set_disable(true);
+            w.set_disable();
         });
     }
     // SOURCE: BLOB_LIBCOEX_HW_TIMER. Client precedes PTI, each with a fresh read.

@@ -1466,12 +1466,12 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
             .modify_control_n(queue::bank(queue), |w| {
                 w.set_descriptor_address_low(descriptor_head)
                     .set_bits_20_21_opaque(U32::constant::<2>())
-                    .set_bit_22_opaque(true)
-                    .set_bit_23_opaque(false)
+                    .set_bit_22_opaque()
+                    .clear_bit_23_opaque()
                     .set_plcp_format(plcp_format.into())
                     .set_bits_27_29_opaque(U32::constant::<0>())
-                    .set_valid(false)
-                    .set_enable(false);
+                    .clear_valid()
+                    .clear_enable();
             });
         queue::clear_software_rts(&mut self.mac.wifi_mac_tx_queue_control, queue);
     }
@@ -1486,8 +1486,8 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
                     .set_key_entry_index(plcp1.key_entry_index)
                     .set_bssid_select(super::values::interface_bssid_select(plcp1.interface))
                     .set_vector_format(plcp1.vector_format.into())
-                    .set_high_control_28(false)
-                    .set_cbw40(plcp1.cbw40)
+                    .clear_high_control_28()
+                    .assign_cbw40(plcp1.cbw40)
                     .set_high_control_31_30(U32::constant::<0>());
             });
     }
@@ -1497,7 +1497,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         self.mac.wifi_mac_he_init_suffix.modify_queue_control(
             queue::he_queue_control(queue),
             |w| {
-                w.set_trigger_based_enable(false);
+                w.clear_trigger_based_enable();
             },
         );
     }
@@ -1525,12 +1525,12 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         self.mac
             .wifi_mac_tx_queue_vector
             .modify_length_control(queue::bank(queue), |w| {
-                w.set_txrx_queue_antenna_last(false)
-                    .set_txrx_queue_antenna_value(false)
-                    .set_txrx_queue_antenna_enable(true)
-                    .set_tx_queue_antenna_last(false)
-                    .set_tx_queue_antenna_value(false)
-                    .set_tx_queue_antenna_enable(false)
+                w.clear_txrx_queue_antenna_last()
+                    .clear_txrx_queue_antenna_value()
+                    .set_txrx_queue_antenna_enable()
+                    .clear_tx_queue_antenna_last()
+                    .clear_tx_queue_antenna_value()
+                    .clear_tx_queue_antenna_enable()
                     .set_rts_rate(rts_rate.into())
                     .set_bits_14_21_opaque(0)
                     .set_ht20_eof_count(ht20_eof_count)
@@ -1719,15 +1719,15 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         let vectors = &mut self.mac.wifi_mac_tx_queue_vector;
         vectors.modify_ht_signal(bank, |w| {
             w.set_mcs(parameters.rate.mcs.signal_mcs().into())
-                .set_cbw40(cbw40)
+                .assign_cbw40(cbw40)
                 .set_length(parameters.length)
-                .set_smoothing(true)
-                .set_not_sounding(true)
-                .set_required_one(true)
-                .set_aggregation(matches!(parameters.format, MacHtTxFormat::Ampdu))
+                .set_smoothing()
+                .set_not_sounding()
+                .set_required_one()
+                .assign_aggregation(matches!(parameters.format, MacHtTxFormat::Ampdu))
                 .set_stbc(oer_chips_esp32s31_pac::wifi_mac::ht_signal::Stbc::None.into())
-                .set_fec_coding(false)
-                .set_short_gi(matches!(
+                .clear_fec_coding()
+                .assign_short_gi(matches!(
                     parameters.rate.guard_interval,
                     MacHtGuardInterval::Short
                 ));
@@ -1849,13 +1849,13 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         // descriptor counts.
         let vectors = &mut self.mac.wifi_mac_tx_queue_vector;
         vectors.modify_he_su_signal_a1(bank, |w| {
-            w.set_format(true)
-                .set_beam_change(true)
-                .set_uplink(true)
+            w.set_format()
+                .set_beam_change()
+                .set_uplink()
                 .set_mcs(parameters.rate.mcs.signal_mcs().into())
-                .set_dcm(parameters.rate.dcm)
+                .assign_dcm(parameters.rate.dcm)
                 .set_bss_color(program.bss_color)
-                .set_vector_required_14(true)
+                .set_vector_required_14()
                 .set_spatial_reuse(program.spatial_reuse)
                 .set_bandwidth(oer_chips_esp32s31_pac::wifi_mac::he_su_signal_a1::Bandwidth::Mhz20.into())
                 .set_gi_ltf(parameters.rate.guard_interval_and_ltf)
@@ -1863,9 +1863,9 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
                 .set_vector_required_high(U32::constant::<0x3f>());
         });
         vectors.modify_he_su_signal_a2_length(bank, |w| {
-            w.set_control_required_0(true)
-                .set_fec_coding(matches!(parameters.rate.fec_coding, MacHeFecCoding::Ldpc))
-                .set_control_required_2(true)
+            w.set_control_required_0()
+                .assign_fec_coding(matches!(parameters.rate.fec_coding, MacHeFecCoding::Ldpc))
+                .set_control_required_2()
                 // SOURCE: BLOB_LIBPP_HE_SU_A2_METADATA_COPY_20261108. The
                 // vendor formatter copies TX metadata head bits 26:25 and 28
                 // here and keeps bit 8 set unless head bits 27:25 are 0b100;
@@ -1873,11 +1873,11 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
                 // ordinary frame carries zero and bit 8. Their meaning is not
                 // established.
                 .set_bits_5_7_opaque(U32::constant::<0>())
-                .set_control_required_8(true)
-                .set_descriptor_class_match(false)
+                .set_control_required_8()
+                .clear_descriptor_class_match()
                 .set_apep_length(parameters.apep_length)
-                .set_ampdu_length_valid(matches!(parameters.format, MacHeTxFormat::Ampdu))
-                .set_bit_27_opaque(false);
+                .assign_ampdu_length_valid(matches!(parameters.format, MacHeTxFormat::Ampdu))
+                .clear_bit_27_opaque();
         });
         // Unlike HT's three fresh-read edges, the HE leaf writes all three
         // descriptor counts as one register image, from zero
@@ -1887,7 +1887,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
             w.set_descriptor_count_a(count)
                 .set_descriptor_count_b(count)
                 .set_descriptor_count_a_copy(count)
-                .set_bit_21_opaque(false);
+                .clear_bit_21_opaque();
         });
         // SOURCE: complete libpp[hal_mac_tx.o]::mac_tx_set_hesig then replaces the three finite
         // channel-width minimum-MPDU lanes and clears software CTS in one
@@ -1925,7 +1925,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
             w.set_value(he_control);
         });
         vectors.modify_he_control_config(bank, |w| {
-            w.set_software_he_control_enable(software_he_control_enabled);
+            w.assign_software_he_control_enable(software_he_control_enabled);
         });
         // The complete parent selects and publishes the data/RTS power pair
         // only after the HE-Control leaf returns.

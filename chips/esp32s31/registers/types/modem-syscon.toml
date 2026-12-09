@@ -335,6 +335,7 @@ reset = { value = 0x200002, mask = 0xffe01fff }
 
 [[registers.fields]]
 name = "PWDET_SAR_CLOCK_ENA"
+values = { dictionary = "CLOCK_GATE" }
 bits = "0"
 class = "plain"
 
@@ -374,6 +375,7 @@ description = "Observed source use; the individual hardware meaning is unknown. 
 
 [[registers.fields]]
 name = "CLK_DATA_DUMP_MUX"
+values = { dictionary = "CLOCK_GATE" }
 bits = "21"
 class = "plain"
 
@@ -451,6 +453,7 @@ write-values-only = true
 
 [[registers.fields]]
 name = "CLK_DATA_DUMP_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "31"
 class = "plain"
 description = "Observed source use; the individual hardware meaning is unknown."
@@ -610,26 +613,31 @@ write-values-only = true
 
 [[registers.fields]]
 name = "RST_FE_PWDET_ADC"
+values = { dictionary = "RESET" }
 bits = "10"
 class = "plain"
 
 [[registers.fields]]
 name = "RST_FE_DAC"
+values = { dictionary = "RESET" }
 bits = "11"
 class = "plain"
 
 [[registers.fields]]
 name = "RST_FE_ADC"
+values = { dictionary = "RESET" }
 bits = "12"
 class = "plain"
 
 [[registers.fields]]
 name = "RST_FE_AHB"
+values = { dictionary = "RESET" }
 bits = "13"
 class = "plain"
 
 [[registers.fields]]
 name = "RST_FE"
+values = { dictionary = "RESET" }
 bits = "14"
 class = "plain"
 
@@ -651,11 +659,13 @@ write-values-only = true
 
 [[registers.fields]]
 name = "RST_BTBB_APB"
+values = { dictionary = "RESET" }
 bits = "17"
 class = "plain"
 
 [[registers.fields]]
 name = "RST_BTBB"
+values = { dictionary = "RESET" }
 bits = "18"
 class = "plain"
 
@@ -671,6 +681,7 @@ class = "plain"
 
 [[registers.fields]]
 name = "RST_ETM"
+values = { dictionary = "RESET" }
 bits = "22"
 class = "plain"
 
@@ -732,6 +743,7 @@ write-values-only = true
 
 [[registers.fields]]
 name = "RST_DATA_DUMP"
+values = { dictionary = "RESET" }
 bits = "31"
 class = "plain"
 
@@ -1030,11 +1042,4 @@ reserved = { mask = 0xf0000000, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUD
 name = "DATE"
 bits = "27:0"
 class = "plain"
-
-[[dictionaries]]
-name = "CLOCK_GATE"
-description = "A modem clock gate: the selected block's clock is disabled or enabled."
-width = 1
-values = [{ name = "DISABLED", value = 0x0, description = "The selected MODEM_SYSCON clock gate is disabled.", sources = ["S31_MODEM_SYSCON_STRUCT", "S31_ESP_PACS_SVD"] }, { name = "ENABLED", value = 0x1, description = "The selected MODEM_SYSCON clock gate is enabled.", sources = ["S31_MODEM_SYSCON_STRUCT", "S31_ESP_PACS_SVD"] }]
-sources = ["S31_MODEM_SYSCON_STRUCT", "S31_ESP_PACS_SVD"]
 

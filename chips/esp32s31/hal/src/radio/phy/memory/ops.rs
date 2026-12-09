@@ -227,8 +227,8 @@ pub(crate) fn program_pbus_memory_entry<P: Placement>(
     let [index, high, _, _] = command.0.get().to_le_bytes();
     memory.modify_memory_command(|w| {
         w.set_memory_index(index)
-            .set_gain_write_or_pbus_command_bit_8(high & 1 != 0)
-            .set_pbus_command_bit_9(high & 2 != 0);
+            .assign_gain_write_or_pbus_command_bit_8(high & 1 != 0)
+            .assign_pbus_command_bit_9(high & 2 != 0);
     });
 }
 
@@ -262,11 +262,11 @@ pub(crate) fn program_tx_cfr_entry<P: Placement>(memory: &mut PhyMemory<P>, data
     });
     // SOURCE: BLOB_LIBPHY_PHY_SET_TX_CFR_MEM, S31_ESP_PACS_SVD.
     memory.modify_memory_command(|w| {
-        w.set_tx_cfr_commit(true);
+        w.set_tx_cfr_commit();
     });
     // SOURCE: BLOB_LIBPHY_PHY_SET_TX_CFR_MEM, S31_ESP_PACS_SVD.
     memory.modify_memory_command(|w| {
-        w.set_tx_cfr_commit(false);
+        w.clear_tx_cfr_commit();
     });
 }
 
@@ -291,6 +291,6 @@ pub(crate) fn program_gain_memory_entry<P: Placement>(
     memory.modify_memory_command(|w| {
         w.set_bits_0_10_opaque(U32::constant::<0>())
             .set_memory_index(entry.index)
-            .set_gain_write_or_pbus_command_bit_8(true);
+            .set_gain_write_or_pbus_command_bit_8();
     });
 }

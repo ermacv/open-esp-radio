@@ -40,7 +40,11 @@ it:
   crate whose sites are only in its tests, under `cfg_attr(test, …)`).
   Every attribute that silences a lint in built code outside tests is
   listed in `SILENCED` (S8d) by file and lint, with its reason; the list
-  only shrinks.
+  only shrinks. The PAC expects `fn_params_excessive_bools` at its root
+  for good: the value form of a one-bit field (`assign_`,
+  `retain_…_if`, `with_…_assigned`, `store_assign_`) takes the bit's value,
+  one fact and not a choice of behaviour, and a literal has the pair
+  without an argument.
   The root also sets `suppress-restriction-lint-in-const = false`: a
   runtime-callable `const fn` is not a compile-time-only check.
 - The panic lints (`unwrap_used`, `expect_used`, `panic`, `unreachable`,

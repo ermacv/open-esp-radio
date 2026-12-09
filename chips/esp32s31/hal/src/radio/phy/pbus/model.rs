@@ -222,7 +222,7 @@ impl Pbus {
         self.busy_at_last_read.set(Some(!idle));
         with_fe_mut(read.written(), status_clock_force::OFFSET, |pbus| {
             pbus.modify_status_clock_force(|w| {
-                w.set_busy(!idle);
+                w.assign_busy(!idle);
             });
         })
     }

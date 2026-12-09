@@ -14,8 +14,8 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
     /// mask the vendor leaf sets bit 12 and bits 23:16 in one RMW.
     pub fn request_mac_channel_stop_without_power_save(&mut self) {
         self.mac.wifi_mac_control.modify_control(|w| {
-            w.set_no_retention_stop_request(true)
-                .set_tx_block_stop_request_low(true)
+            w.set_no_retention_stop_request()
+                .set_tx_block_stop_request_low()
                 .set_power_save_tx_block(PowerSaveTxBlock::Blocked)
                 .set_tx_block_stop_request_high(
                     oer_chips_esp32s31_pac::wifi_mac::control::TxBlockStopRequestHigh::StopAll
@@ -45,8 +45,8 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
     /// Clear the no-power-save MAC stop request after PHY retuning.
     pub fn resume_mac_channel_without_power_save(&mut self) {
         self.mac.wifi_mac_control.modify_control(|w| {
-            w.set_no_retention_stop_request(false)
-                .set_tx_block_stop_request_low(false)
+            w.clear_no_retention_stop_request()
+                .clear_tx_block_stop_request_low()
                 .set_power_save_tx_block(PowerSaveTxBlock::Run)
                 .set_tx_block_stop_request_high(
                     oer_chips_esp32s31_pac::wifi_mac::control::TxBlockStopRequestHigh::Run.into(),

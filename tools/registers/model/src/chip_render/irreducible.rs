@@ -697,6 +697,12 @@ fn render_pointer_or(
         register,
         &modify.sources,
     );
+    if field.write_type(Some(&target.template.module())) == "bool" {
+        return Err(Error::new(
+            &modify.name,
+            "an OR of one bit has no `bool` argument: it needs the pair and the value form",
+        ));
+    }
     let _ = writeln!(
         body,
         "#[inline]\npub fn {}(&mut self, value: {}) {{\n{write};\n}}\n",
@@ -797,18 +803,13 @@ fn render_snapshot(
     {
         let _ = writeln!(
             output,
-            "/// The `{}` field.\n#[inline]\npub const fn {}(&self) -> {} {{\n{}\n}}\n\n\
-             /// The snapshot without `{}` unless `keep`: it is then not acknowledged.\n\
-             pub const fn retain_{}(self, keep: bool) -> Self {{\n\
-             if keep {{ self }} else {{ Self({}) }}\n}}\n",
+            "/// The `{}` field.\n#[inline]\npub const fn {}(&self) -> {} {{\n{}\n}}\n",
             field.field.name,
             field.method(),
             field.native(),
             field.read_expression("self.0"),
-            field.field.name,
-            field.stem,
-            super::block::without("self.0", field.mask())
         );
+        super::block::render_retain(output, field);
     }
     output.push_str("}\n\n");
     let mut consumed_parameter = String::new();

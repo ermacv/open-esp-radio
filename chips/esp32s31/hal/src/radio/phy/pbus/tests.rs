@@ -170,7 +170,7 @@ fn a_force_test_publishes_its_command_observes_until_idle_and_closes_it() {
     let command = ForceTest::new(PbusPoint::new(Selector::DcoB, PbusPath::Second), 0xfe42);
     let publish = |hardware: &mut Hardware<'_, '_>| {
         phy_blocks_mut(hardware).phy_pbus.modify_pbus_command(|w| {
-            w.set_transaction_start(true)
+            w.set_transaction_start()
                 .set_selector(U32::from(Selector::DcoB))
                 .set_test_value_of_command(0x042)
                 .set_path_of_command(0b11);
@@ -193,7 +193,7 @@ fn a_force_test_publishes_its_command_observes_until_idle_and_closes_it() {
                 let _ = phy_blocks(hardware).phy_pbus.read_status_clock_force();
             }
             phy_blocks_mut(hardware).phy_pbus.modify_pbus_command(|w| {
-                w.set_transaction_start(false);
+                w.clear_transaction_start();
             });
         },
     );
@@ -653,7 +653,7 @@ fn the_front_end_s_pbus_edge_sets_bit_20_of_the_first_result_word() {
         |hardware, _| super::ops::initialize_front_end(&mut phy_blocks_mut(hardware).phy_pbus),
         |hardware, _| {
             phy_blocks_mut(hardware).phy_pbus.modify_read_result_0(|w| {
-                w.set_bit_20_opaque(true);
+                w.set_bit_20_opaque();
             });
         },
     );

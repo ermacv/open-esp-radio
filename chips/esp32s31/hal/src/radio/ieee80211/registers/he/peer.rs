@@ -49,7 +49,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
     fn initialize_interface_zero_he_bssid(&mut self) {
         let control = &mut self.mac.wifi_mac_he_init_suffix;
         control.modify_multi_bssid_control(|w| {
-            w.set_he_bssid_enable(true);
+            w.set_he_bssid_enable();
         });
         control.modify_multi_bssid_control(|w| {
             w.set_bssid_select(
@@ -60,10 +60,10 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
 
         let power_save = &mut self.mac.wifi_mac_rx_power_save;
         power_save.modify_rx_power_save_control(|w| {
-            w.set_intra_ppdu_ps_enable(true);
+            w.set_intra_ppdu_ps_enable();
         });
         power_save.modify_rx_power_save_control(|w| {
-            w.set_intra_ps_check_bss_color_enable(true);
+            w.set_intra_ps_check_bss_color_enable();
         });
     }
 
@@ -75,7 +75,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         self.mac
             .wifi_mac_he_init_prefix
             .modify_rx_field_control(|w| {
-                w.set_color_bitmap_clear(true);
+                w.set_color_bitmap_clear();
             });
     }
 
@@ -127,7 +127,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
             Some(indicator) => {
                 let mask = u32::MAX.wrapping_shl(u32::from(indicator)).to_le_bytes()[0];
                 control.modify_multi_bssid_control(|w| {
-                    w.set_co_hosted_enable(true);
+                    w.set_co_hosted_enable();
                 });
                 control.modify_multi_bssid_control(|w| {
                     w.set_multi_bssid_mask(mask);
@@ -135,7 +135,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
             }
             None => {
                 control.modify_multi_bssid_control(|w| {
-                    w.set_co_hosted_enable(false);
+                    w.clear_co_hosted_enable();
                 });
                 control.modify_multi_bssid_control(|w| {
                     w.set_multi_bssid_mask(0xff);
@@ -278,19 +278,19 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
             w.set_association_id(association);
         });
         init.modify_broadcast_ru_low(|w| {
-            w.set_enable(true);
+            w.set_enable();
         });
         init.modify_broadcast_ru_low(|w| {
             w.set_value(U32::constant::<0>());
         });
         init.modify_broadcast_ru_high(|w| {
-            w.set_low_enable(true);
+            w.set_low_enable();
         });
         init.modify_broadcast_ru_high(|w| {
             w.set_low_value(U32::constant::<0>());
         });
         init.modify_broadcast_ru_high(|w| {
-            w.set_high_enable(true);
+            w.set_high_enable();
         });
         init.modify_broadcast_ru_high(|w| {
             w.set_high_value(U32::constant::<0>());
@@ -312,7 +312,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         self.mac
             .wifi_mac_he_init_suffix
             .modify_multi_bssid_control(|w| {
-                w.set_he_bssid_enable(false);
+                w.clear_he_bssid_enable();
             });
         self.clear_he_color_bitmap();
         self.set_interface_zero_he_bss_color(

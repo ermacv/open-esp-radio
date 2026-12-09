@@ -186,28 +186,30 @@ impl MacInterruptSnapshot {
     pub const fn retain_rx_causes(self, selected: MacRxInterrupts) -> Self {
         Self(
             self.0
-                .retain_bits_0_4_opaque(false)
-                .retain_rx_associated_auxiliary_5(selected.includes(MacRxLane::Auxiliary5.set()))
-                .retain_bit_6_opaque(false)
-                .retain_tx_complete(false)
-                .retain_tx_queue_collision(false)
-                .retain_bits_9_10_opaque(false)
-                .retain_watchdog(false)
-                .retain_bit_12_opaque(false)
-                .retain_bit_13_opaque(false)
-                .retain_rx_success(selected.includes(MacRxLane::Success.set()))
-                .retain_sta_beacon_filter(false)
-                .retain_bits_16_18_opaque(false)
-                .retain_tx_timeout(false)
-                .retain_bit_20_opaque(false)
-                .retain_fatal_assertion(false)
-                .retain_bit_22_opaque(false)
-                .retain_bit_23_opaque(false)
-                .retain_rx_associated_auxiliary_24(selected.includes(MacRxLane::Auxiliary24.set()))
-                .retain_bits_25_26_opaque(false)
-                .retain_wdev_timer_0(false)
-                .retain_wdev_timer_1(false)
-                .retain_bits_29_31_opaque(false),
+                .drop_bits_0_4_opaque()
+                .retain_rx_associated_auxiliary_5_if(selected.includes(MacRxLane::Auxiliary5.set()))
+                .drop_bit_6_opaque()
+                .drop_tx_complete()
+                .drop_tx_queue_collision()
+                .drop_bits_9_10_opaque()
+                .drop_watchdog()
+                .drop_bit_12_opaque()
+                .drop_bit_13_opaque()
+                .retain_rx_success_if(selected.includes(MacRxLane::Success.set()))
+                .drop_sta_beacon_filter()
+                .drop_bits_16_18_opaque()
+                .drop_tx_timeout()
+                .drop_bit_20_opaque()
+                .drop_fatal_assertion()
+                .drop_bit_22_opaque()
+                .drop_bit_23_opaque()
+                .retain_rx_associated_auxiliary_24_if(
+                    selected.includes(MacRxLane::Auxiliary24.set()),
+                )
+                .drop_bits_25_26_opaque()
+                .drop_wdev_timer_0()
+                .drop_wdev_timer_1()
+                .drop_bits_29_31_opaque(),
         )
     }
 
@@ -362,9 +364,9 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         self.mac
             .wifi_mac_sta_beacon_filter
             .modify_sta_beacon_filter_control(|w| {
-                w.set_beacon_filter_enable(false)
-                    .set_broadcast_wakeup_enable(false)
-                    .set_unicast_wakeup_enable(false);
+                w.clear_beacon_filter_enable()
+                    .clear_broadcast_wakeup_enable()
+                    .clear_unicast_wakeup_enable();
             });
         ConnectedStaWithoutPowerSavePrepared { _private: () }
     }
@@ -400,25 +402,25 @@ fn publish_mac_interrupt_mask<P: Placement>(
     interrupt.modify_enable(|w| {
         w.set_bits_0_4_opaque(U32::constant::<0>())
             .set_rx_associated_auxiliary_5(auxiliary_5)
-            .set_bit_6_opaque(station)
-            .set_tx_complete(station)
-            .set_tx_queue_collision(false)
+            .assign_bit_6_opaque(station)
+            .assign_tx_complete(station)
+            .clear_tx_queue_collision()
             .set_bits_9_10_opaque(U32::constant::<0>())
-            .set_watchdog(station)
-            .set_bit_12_opaque(station)
-            .set_bit_13_opaque(station)
+            .assign_watchdog(station)
+            .assign_bit_12_opaque(station)
+            .assign_bit_13_opaque(station)
             .set_rx_success(success)
-            .set_sta_beacon_filter(false)
+            .clear_sta_beacon_filter()
             .set_bits_16_18_opaque(U32::constant::<0>())
-            .set_tx_timeout(station)
-            .set_bit_20_opaque(false)
-            .set_fatal_assertion(station)
-            .set_bit_22_opaque(false)
-            .set_bit_23_opaque(station)
+            .assign_tx_timeout(station)
+            .clear_bit_20_opaque()
+            .assign_fatal_assertion(station)
+            .clear_bit_22_opaque()
+            .assign_bit_23_opaque(station)
             .set_rx_associated_auxiliary_24(auxiliary_24)
             .set_bits_25_26_opaque(U32::constant::<0>())
-            .set_wdev_timer_0(station)
-            .set_wdev_timer_1(station)
+            .assign_wdev_timer_0(station)
+            .assign_wdev_timer_1(station)
             .set_bits_29_31_opaque(U32::constant::<0>());
     });
 }
@@ -441,7 +443,7 @@ fn mask_mac_power_interrupts<P: Placement>(power: &mut WifiMacPowerInterrupt<P>)
             .set_beacon_filter_wake(
                 oer_chips_esp32s31_pac::modem_pwr::dictionaries::EventEnable::Disabled,
             )
-            .set_bit_18_opaque(false)
+            .clear_bit_18_opaque()
             .set_beacon_miss(oer_chips_esp32s31_pac::modem_pwr::dictionaries::EventEnable::Disabled)
             .set_bits_20_31_opaque(U32::constant::<0>());
     });

@@ -86,31 +86,31 @@ impl<P: Placement, Q: Placement, R: Placement, S: Placement, T: Placement> acces
 {
     fn open_lp_filter(&mut self, _: Access<'_>) {
         self.lp_apm.modify_func_ctrl(|w| {
-            w.set_m0_func_en(false)
-                .set_m1_func_en(false)
-                .set_m2_func_en(false)
-                .set_m3_func_en(false);
+            w.clear_m0_func_en()
+                .clear_m1_func_en()
+                .clear_m2_func_en()
+                .clear_m3_func_en();
         });
     }
     fn open_hp_filter(&mut self, _: Access<'_>) {
         self.hp_apm.modify_func_ctrl(|w| {
-            w.set_m0_func_en(false)
-                .set_m1_func_en(false)
-                .set_m2_func_en(false)
-                .set_m3_func_en(false)
-                .set_m4_func_en(false)
-                .set_m5_func_en(false)
-                .set_m6_func_en(false);
+            w.clear_m0_func_en()
+                .clear_m1_func_en()
+                .clear_m2_func_en()
+                .clear_m3_func_en()
+                .clear_m4_func_en()
+                .clear_m5_func_en()
+                .clear_m6_func_en();
         });
     }
     fn open_memory_filter(&mut self, _: Access<'_>) {
         self.hp_mem_apm.modify_func_ctrl(|w| {
-            w.set_m0_func_en(false)
-                .set_m1_func_en(false)
-                .set_m2_func_en(false)
-                .set_m3_func_en(false)
-                .set_m4_func_en(false)
-                .set_m5_func_en(false);
+            w.clear_m0_func_en()
+                .clear_m1_func_en()
+                .clear_m2_func_en()
+                .clear_m3_func_en()
+                .clear_m4_func_en()
+                .clear_m5_func_en();
         });
     }
 }
@@ -121,17 +121,23 @@ impl<P: Placement, Q: Placement, R: Placement, S: Placement, T: Placement> entro
     type Cutoff = U32<9>;
     fn open_bus_clock(&mut self, _: Access<'_>) {
         self.rng_clock.modify_rng_ctrl(|w| {
-            w.set_lp_rng_clk_en(true);
+            w.set_lp_rng_clk_en(oer_chips_esp32s31_pac::dictionaries::ClockGate::Enabled);
         });
     }
     fn open_clock(&mut self, _: Access<'_>) {
         self.trng.modify_date(|w| {
-            w.set_clk_en(true);
+            w.set_clk_en();
         });
     }
     fn reset(&mut self, _: Access<'_>, asserted: bool) {
+        // The family's driver contract says the reset's state as a value.
+        let reset = if asserted {
+            oer_chips_esp32s31_pac::dictionaries::Reset::Asserted
+        } else {
+            oer_chips_esp32s31_pac::dictionaries::Reset::Released
+        };
         self.rng_clock.modify_rng_ctrl(|w| {
-            w.set_lp_rng_rst_en(asserted);
+            w.set_lp_rng_rst_en(reset);
         });
     }
     fn configure_noise(
@@ -148,15 +154,14 @@ impl<P: Placement, Q: Placement, R: Placement, S: Placement, T: Placement> entro
     }
     fn configure_health_test(&mut self, _: Access<'_>, samples: u16) {
         self.trng.modify_debug_conf(|w| {
-            w.set_startup_test_limit(samples)
-                .set_health_test_bypass(false);
+            w.set_startup_test_limit(samples).clear_health_test_bypass();
         });
     }
     fn enable_sampling(&mut self, _: Access<'_>) {
         self.trng.modify_conf(|w| {
-            w.set_random_output_mode(true)
-                .set_noise_crc_en(true)
-                .set_sample_enable(true);
+            w.set_random_output_mode()
+                .set_noise_crc_en()
+                .set_sample_enable();
         });
     }
     fn start_health_test(&mut self, _: Access<'_>) {

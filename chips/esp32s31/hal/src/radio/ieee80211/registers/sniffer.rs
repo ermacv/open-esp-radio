@@ -17,26 +17,26 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         // Every line below is a separate fresh-read RMW in the complete
         // hal_sniffer_enable leaf.
         filter.modify_policy(policy, |w| {
-            w.set_auto_ack_disable(true);
+            w.set_auto_ack_disable();
         });
         filter.modify_policy(policy, |w| {
-            w.set_dump_unicast_check_da(false);
+            w.clear_dump_unicast_check_da();
         });
         filter.modify_policy(policy, |w| {
-            w.set_dump_unicast_check_bssid(false);
+            w.clear_dump_unicast_check_bssid();
         });
         filter.modify_policy(policy, |w| {
-            w.set_dump_broadcast_check_bssid(false);
+            w.clear_dump_broadcast_check_bssid();
         });
         filter.modify_policy(policy, |w| {
-            w.set_abort_group(false);
+            w.clear_abort_group();
         });
         filter.modify_policy(policy, |w| {
-            w.set_receive_unicast_check_bssid(false);
+            w.clear_receive_unicast_check_bssid();
         });
         filter.modify_policy(policy, |w| {
-            w.set_receive_broadcast_check_bssid(false)
-                .set_receive_unicast_check_da(false);
+            w.clear_receive_broadcast_check_bssid()
+                .clear_receive_unicast_check_da();
         });
 
         // The open frontier enables all eight hardware-qualified miscellaneous

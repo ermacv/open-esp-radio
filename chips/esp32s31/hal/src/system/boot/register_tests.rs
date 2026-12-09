@@ -300,7 +300,7 @@ fn qio_spi1() -> Vec<u32> {
     let mut words = memory(instances::spi1::SIZE, 0);
     let mut view = Spi1::host(&mut words).expect("host memory holds it");
     view.modify_ctrl(|w| {
-        w.set_fread_qio(true).set_fastrd_mode(true);
+        w.set_fread_qio().set_fastrd_mode();
     });
     words
 }
@@ -427,11 +427,11 @@ fn each_read_mode_writes_its_rom_opcode_address_bits_and_dummy_cycles() {
         Spi1::host(&mut spi1)
             .expect("host memory holds it")
             .modify_ctrl(|w| {
-                w.set_fread_qio(qio)
-                    .set_fastrd_mode(fast)
-                    .set_fread_dio(dio)
-                    .set_fread_quad(quad)
-                    .set_fread_dual(dual);
+                w.assign_fread_qio(qio)
+                    .assign_fastrd_mode(fast)
+                    .assign_fread_dio(dio)
+                    .assign_fread_quad(quad)
+                    .assign_fread_dual(dual);
             });
         let virtual_clock = VirtualClock::new();
         let ticking = Ticking(&virtual_clock);
@@ -612,7 +612,7 @@ fn a_psram_entry_needs_its_access_flag_and_valid_flag() {
     {
         let mut view = Memspi2::host(&mut words.memspi2).expect("host memory holds it");
         view.modify_mmu_item_content(|w| {
-            w.set_valid(true).set_paddr(U32::constant::<5>());
+            w.set_valid().set_paddr(U32::constant::<5>());
         });
     }
     let mut owner = words.owner();
@@ -722,7 +722,7 @@ fn a_cold_psram_is_powered_and_clocked_and_its_first_mode_register_read_never_en
     {
         let mut view = Pmu::host(&mut clock.pmu).expect("host memory holds it");
         view.modify_ext_ldo_ctrl(|w| {
-            w.set_ext_ldo_tie_high(true);
+            w.set_ext_ldo_tie_high();
         });
     }
     let mut psram = PsramMemory::new();
@@ -763,11 +763,26 @@ fn a_cold_psram_is_powered_and_clocked_and_its_first_mode_register_read_never_en
 
     let view = HpSysClkrst::host(&mut clock.clkrst).expect("host memory holds it");
     let ctrl = view.read_psram_ctrl0();
-    assert!(
-        ctrl.reg_psram_sys_clk_en() && ctrl.reg_psram_pll_clk_en() && ctrl.reg_psram_core_clk_en()
+    assert_eq!(
+        ctrl.reg_psram_sys_clk_en(),
+        oer_chips_esp32s31_pac::dictionaries::ClockGate::Enabled
     );
-    assert!(
-        !ctrl.reg_psram_axi_rst_en() && !ctrl.reg_psram_apb_rst_en(),
+    assert_eq!(
+        ctrl.reg_psram_pll_clk_en(),
+        oer_chips_esp32s31_pac::dictionaries::ClockGate::Enabled
+    );
+    assert_eq!(
+        ctrl.reg_psram_core_clk_en(),
+        oer_chips_esp32s31_pac::dictionaries::ClockGate::Enabled
+    );
+    assert_eq!(
+        ctrl.reg_psram_axi_rst_en(),
+        oer_chips_esp32s31_pac::dictionaries::Reset::Released,
+        "reset released"
+    );
+    assert_eq!(
+        ctrl.reg_psram_apb_rst_en(),
+        oer_chips_esp32s31_pac::dictionaries::Reset::Released,
         "reset released"
     );
     assert_eq!(ctrl.reg_psram_clk_src_sel().get(), 1, "MPLL");
@@ -1010,7 +1025,7 @@ fn hart_1_s_thaw_that_never_reports_restores_its_cache_and_keeps_its_bus_shut() 
     {
         let (_buses, mut view) = cache_host(&mut words).expect("host memory holds it");
         view.modify_l1_icache_ctrl(|w| {
-            w.set_l1_icache_shut_ibus1(false);
+            w.clear_l1_icache_shut_ibus1();
         });
     }
     let virtual_clock = VirtualClock::new();
@@ -1050,11 +1065,9 @@ fn assert_active_power(words: &mut [u32], before: &[u32], cpu: bool) {
         oer_chips_esp32s31_pac::pmu::PmuActiveCkPower::host(&mut expected).expect("host PMU");
     view.modify_hp_active_hp_ck_power(|w| {
         if cpu {
-            w.set_hp_active_xpd_cpll(true)
-                .set_hp_active_xpd_cpll_i2c(true);
+            w.set_hp_active_xpd_cpll().set_hp_active_xpd_cpll_i2c();
         } else {
-            w.set_hp_active_xpd_mpll(true)
-                .set_hp_active_xpd_mpll_i2c(true);
+            w.set_hp_active_xpd_mpll().set_hp_active_xpd_mpll_i2c();
         }
     });
     assert_eq!(

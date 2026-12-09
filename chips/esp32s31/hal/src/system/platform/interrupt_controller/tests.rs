@@ -287,7 +287,7 @@ fn set_line(
     memory.set_enabled(number, enabled);
     let mut clic = memory.clic();
     clic.modify_attr(line(number), |byte| {
-        byte.set_shv(vectored).set_trig(trigger);
+        byte.assign_shv(vectored).set_trig(trigger);
     });
     clic.modify_ctl(line(number), |byte| {
         byte.set_ctl(control);
@@ -638,7 +638,7 @@ fn a_bound_line_with_any_one_of_its_four_facts_wrong_is_no_binding() {
             "vectoring",
             |memory| {
                 memory.clic().modify_attr(line(20), |byte| {
-                    byte.set_shv(false);
+                    byte.clear_shv();
                 });
             },
             0x5f00_0100,

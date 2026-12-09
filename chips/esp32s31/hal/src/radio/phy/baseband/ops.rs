@@ -108,12 +108,11 @@ pub(crate) fn configure_tone_path_0<P: PhyPlacement>(
 pub(crate) fn reset_frontend_txrx<P: Placement>(fedata: &mut PhyFedataRecovered<P>) {
     // SOURCE: ROM_REV0_PHY_BLOBRAY_GAPS.
     fedata.modify_word_0440_opaque(|w| {
-        w.set_tx_rx_reset_bit_25(false)
-            .set_tx_rx_reset_bit_26(false);
+        w.clear_tx_rx_reset_bit_25().clear_tx_rx_reset_bit_26();
     });
     // SOURCE: ROM_REV0_PHY_BLOBRAY_GAPS.
     fedata.modify_word_0440_opaque(|w| {
-        w.set_tx_rx_reset_bit_25(true).set_tx_rx_reset_bit_26(true);
+        w.set_tx_rx_reset_bit_25().set_tx_rx_reset_bit_26();
     });
 }
 
@@ -124,13 +123,13 @@ pub(crate) fn reset_frontend_txrx<P: Placement>(fedata: &mut PhyFedataRecovered<
 pub fn enable_iq_correction_modes<P: PhyPlacement>(bb: &mut BasebandRegisters<P>) {
     // SOURCE: ROM_REV0_PHY_FE_REG_INIT, ROM_REV0_PHY_REGISTER_INITIALIZATION, S31_ESP_PACS_SVD.
     bb.fe.modify_iq_correction_control(|w| {
-        w.set_rx_iq_correction_mode_low(true)
-            .set_rx_iq_correction_mode_high(true);
+        w.set_rx_iq_correction_mode_low()
+            .set_rx_iq_correction_mode_high();
     });
     // SOURCE: ROM_REV0_PHY_FE_REG_INIT, ROM_REV0_PHY_REGISTER_INITIALIZATION, S31_ESP_PACS_SVD.
     bb.fe.modify_iq_correction_aux(|w| {
-        w.set_tx_iq_correction_mode_low(true)
-            .set_tx_iq_correction_mode_high(true);
+        w.set_tx_iq_correction_mode_low()
+            .set_tx_iq_correction_mode_high();
     });
 }
 
@@ -138,19 +137,19 @@ pub fn enable_iq_correction_modes<P: PhyPlacement>(bb: &mut BasebandRegisters<P>
 pub(crate) fn begin_rxiq_root_correction<P: PhyPlacement>(bb: &mut BasebandRegisters<P>) {
     // SOURCE: BLOB_LIBPHY_PHY_RXIQ_CAL_INIT, S31_ESP_PACS_SVD.
     bb.fe.modify_iq_correction_control(|w| {
-        w.set_rx_iq_correction_mode_low(true);
+        w.set_rx_iq_correction_mode_low();
     });
     // SOURCE: BLOB_LIBPHY_PHY_RXIQ_CAL_INIT, S31_ESP_PACS_SVD.
     bb.fe.modify_iq_correction_aux(|w| {
-        w.set_tx_iq_correction_mode_low(true);
+        w.set_tx_iq_correction_mode_low();
     });
     // SOURCE: BLOB_LIBPHY_PHY_RXIQ_CAL_INIT, S31_ESP_PACS_SVD.
     bb.fe.modify_iq_correction_control(|w| {
-        w.set_rx_iq_correction_mode_high(false);
+        w.clear_rx_iq_correction_mode_high();
     });
     // SOURCE: BLOB_LIBPHY_PHY_RXIQ_CAL_INIT, S31_ESP_PACS_SVD.
     bb.fe.modify_iq_correction_aux(|w| {
-        w.set_tx_iq_correction_mode_high(false);
+        w.clear_tx_iq_correction_mode_high();
     });
 }
 
@@ -161,15 +160,15 @@ pub(crate) fn end_rxiq_root_correction<P: PhyPlacement>(
 ) {
     // SOURCE: BLOB_LIBPHY_PHY_RXIQ_CAL_INIT, S31_ESP_PACS_SVD.
     bb.fe.modify_iq_correction_control(|w| {
-        w.set_rx_iq_correction_mode_high(true);
+        w.set_rx_iq_correction_mode_high();
     });
     // SOURCE: BLOB_LIBPHY_PHY_RXIQ_CAL_INIT, S31_ESP_PACS_SVD.
     bb.fe.modify_iq_correction_aux(|w| {
-        w.set_tx_iq_correction_mode_high(true);
+        w.set_tx_iq_correction_mode_high();
     });
     // SOURCE: BLOB_LIBPHY_PHY_RXIQ_CAL_INIT, S31_ESP_PACS_SVD.
     bb.fe.modify_iq_correction_control(|w| {
-        w.set_rx_iq_correction_mode_low(false);
+        w.clear_rx_iq_correction_mode_low();
     });
     crate::radio::phy::pbus::ops::clear_rxiq_root_status_second(pbus);
 }
@@ -196,11 +195,11 @@ pub fn configure_tx_power_tracking<P: PhyPlacement>(
     // The complete body clears the adjacent bits through separate reads.
     // SOURCE: BLOB_LIBPHY_PHY_BASEBAND_CONFIG, S31_ESP_PACS_SVD.
     bb.wifi_bb.modify_tx_power_track_control_1(|w| {
-        w.set_bit_0_opaque(false);
+        w.clear_bit_0_opaque();
     });
     // SOURCE: BLOB_LIBPHY_PHY_BASEBAND_CONFIG, S31_ESP_PACS_SVD.
     bb.wifi_bb.modify_tx_power_track_control_1(|w| {
-        w.set_bit_1_opaque(false);
+        w.clear_bit_1_opaque();
     });
 
     // SOURCE: BLOB_LIBPHY_PHY_BASEBAND_CONFIG, S31_ESP_PACS_SVD.
@@ -260,7 +259,7 @@ pub fn configure_i2c_tx_rate<P: PhyPlacement>(bb: &mut BasebandRegisters<P>) {
 pub fn configure_watchdog<P: PhyPlacement>(bb: &mut BasebandRegisters<P>) {
     // SOURCE: ROM_REV0_PHY_REGISTER_INITIALIZATION, S31_ESP_PACS_SVD.
     bb.wifi_bb.modify_baseband_watchdog_control(|w| {
-        w.set_bits_0_15_opaque(0xaa).set_bit_30_opaque(true);
+        w.set_bits_0_15_opaque(0xaa).set_bit_30_opaque();
     });
     // SOURCE: ROM_REV0_PHY_REGISTER_INITIALIZATION, S31_ESP_PACS_SVD.
     bb.wifi_bb.modify_baseband_watchdog_enable(|w| {
@@ -274,19 +273,19 @@ pub fn configure_watchdog<P: PhyPlacement>(bb: &mut BasebandRegisters<P>) {
 pub fn configure_noise_floor_auto<P: PhyPlacement>(bb: &mut BasebandRegisters<P>) {
     // SOURCE: ROM_REV0_PHY_REGISTER_INITIALIZATION, S31_ESP_PACS_SVD.
     bb.wifi_bb.modify_noise_floor_control(|w| {
-        w.set_bit_23_opaque(true);
+        w.set_bit_23_opaque();
     });
     // SOURCE: ROM_REV0_PHY_REGISTER_INITIALIZATION, S31_ESP_PACS_SVD.
     bb.wifi_bb.modify_noise_floor_control(|w| {
-        w.set_bit_28_opaque(true);
+        w.set_bit_28_opaque();
     });
     // SOURCE: ROM_REV0_PHY_REGISTER_INITIALIZATION, S31_ESP_PACS_SVD.
     bb.wifi_bb.modify_noise_floor_enable_0(|w| {
-        w.set_bit_0_opaque(true);
+        w.set_bit_0_opaque();
     });
     // SOURCE: ROM_REV0_PHY_REGISTER_INITIALIZATION, S31_ESP_PACS_SVD.
     bb.wifi_bb.modify_noise_floor_enable_1(|w| {
-        w.set_bit_0_opaque(true);
+        w.set_bit_0_opaque();
     });
 }
 
@@ -335,7 +334,7 @@ pub fn initialize_baseband_middle<P: PhyPlacement>(bb: &mut BasebandRegisters<P>
     });
     // SOURCE: ROM_REV0_PHY_REGISTER_INITIALIZATION, S31_ESP_PACS_SVD.
     bb.wifi_bb.modify_word_08e4_opaque(|w| {
-        w.set_bit_22_opaque(false);
+        w.clear_bit_22_opaque();
     });
     // SOURCE: ROM_REV0_PHY_REGISTER_INITIALIZATION, S31_ESP_PACS_SVD.
     bb.wifi_bb.modify_baseband_tx_pa_timing(|w| {
@@ -343,41 +342,41 @@ pub fn initialize_baseband_middle<P: PhyPlacement>(bb: &mut BasebandRegisters<P>
     });
     // SOURCE: ROM_REV0_PHY_REGISTER_INITIALIZATION, S31_ESP_PACS_SVD.
     bb.wifi_bb.modify_word_090c_opaque(|w| {
-        w.set_bit_11_opaque(false);
+        w.clear_bit_11_opaque();
     });
     // SOURCE: ROM_REV0_PHY_REGISTER_INITIALIZATION, S31_ESP_PACS_SVD.
     bb.wifi_bb.modify_word_0ca8_opaque(|w| {
-        w.set_bit_20_opaque(true);
+        w.set_bit_20_opaque();
     });
     // SOURCE: ROM_REV0_PHY_REGISTER_INITIALIZATION, S31_ESP_PACS_SVD.
     bb.wifi_bb.modify_word_0980_opaque(|w| {
-        w.set_bit_25_opaque(false);
+        w.clear_bit_25_opaque();
     });
 
     // Complete ROM updates the adjacent mode bits through separate reads.
     // SOURCE: ROM_REV0_PHY_CBW_FEATURE_WATCHDOG, ROM_REV0_PHY_REGISTER_INITIALIZATION, S31_ESP_PACS_SVD.
     bb.wifi_bb.modify_word_0890_opaque(|w| {
-        w.set_he_ru26_good_response_disable(false);
+        w.clear_he_ru26_good_response_disable();
     });
     // SOURCE: ROM_REV0_PHY_CBW_FEATURE_WATCHDOG, ROM_REV0_PHY_REGISTER_INITIALIZATION, S31_ESP_PACS_SVD.
     bb.wifi_bb.modify_word_0890_opaque(|w| {
-        w.set_he_ru26_good_response_enable(true);
+        w.set_he_ru26_good_response_enable();
     });
     // SOURCE: ROM_REV0_PHY_REGISTER_INITIALIZATION, S31_ESP_PACS_SVD.
     bb.wifi_bb.modify_word_0a28_opaque(|w| {
-        w.set_bit_22_opaque(false);
+        w.clear_bit_22_opaque();
     });
     // SOURCE: ROM_REV0_PHY_REGISTER_INITIALIZATION, S31_ESP_PACS_SVD.
     bb.wifi_bb.modify_word_0cd0_opaque(|w| {
-        w.set_bit_0_opaque(true)
-            .set_bit_1_opaque(true)
-            .set_bit_2_opaque(true)
-            .set_bit_3_opaque(true)
+        w.set_bit_0_opaque()
+            .set_bit_1_opaque()
+            .set_bit_2_opaque()
+            .set_bit_3_opaque()
             .set_bits_16_19_opaque(U32::constant::<0xf>());
     });
     // SOURCE: ROM_REV0_PHY_REGISTER_INITIALIZATION, S31_ESP_PACS_SVD.
     bb.wifi_bb.modify_baseband_tx_pa_control(|w| {
-        w.set_bit_9_opaque(true);
+        w.set_bit_9_opaque();
     });
 }
 
@@ -390,11 +389,11 @@ pub fn initialize_baseband_tail<P: PhyPlacement>(bb: &mut BasebandRegisters<P>) 
     });
     // SOURCE: ROM_REV0_PHY_REGISTER_INITIALIZATION, S31_ESP_PACS_SVD.
     bb.wifi_bb.modify_word_043c_opaque(|w| {
-        w.set_bit_8_opaque(false);
+        w.clear_bit_8_opaque();
     });
     // SOURCE: ROM_REV0_PHY_REGISTER_INITIALIZATION, S31_ESP_PACS_SVD.
     bb.wifi_bb.modify_word_0428_opaque(|w| {
-        w.set_bit_14_opaque(true);
+        w.set_bit_14_opaque();
     });
     // SOURCE: ROM_REV0_PHY_REGISTER_INITIALIZATION, S31_ESP_PACS_SVD.
     bb.wifi_bb.modify_word_0428_opaque(|w| {
@@ -402,10 +401,10 @@ pub fn initialize_baseband_tail<P: PhyPlacement>(bb: &mut BasebandRegisters<P>) 
     });
     // SOURCE: ROM_REV0_PHY_REGISTER_INITIALIZATION, S31_ESP_PACS_SVD.
     bb.wifi_bb.modify_word_0cd0_opaque(|w| {
-        w.set_bit_0_opaque(true)
-            .set_bit_1_opaque(true)
-            .set_bit_2_opaque(true)
-            .set_bit_3_opaque(true)
+        w.set_bit_0_opaque()
+            .set_bit_1_opaque()
+            .set_bit_2_opaque()
+            .set_bit_3_opaque()
             .set_bits_16_19_opaque(U32::constant::<0xf>());
     });
 }
@@ -439,15 +438,15 @@ pub fn initialize_power_detector_registers<P: PhyPlacement>(bb: &mut BasebandReg
 pub fn configure_power_detector_enabled<P: PhyPlacement>(bb: &mut BasebandRegisters<P>) {
     // SOURCE: ROM_REV0_PHY_POWER_DETECTOR, S31_ESP_PACS_SVD.
     bb.fe.modify_power_detector_control(|w| {
-        w.set_bit_2_opaque(false);
+        w.clear_bit_2_opaque();
     });
     // SOURCE: ROM_REV0_PHY_POWER_DETECTOR, S31_ESP_PACS_SVD.
     bb.fe.modify_power_detector_control(|w| {
-        w.set_bit_1_opaque(false);
+        w.clear_bit_1_opaque();
     });
     // SOURCE: ROM_REV0_PHY_POWER_DETECTOR, S31_ESP_PACS_SVD.
     bb.fe.modify_power_detector_control(|w| {
-        w.set_bit_3_opaque(false);
+        w.clear_bit_3_opaque();
     });
     // SOURCE: ROM_REV0_PHY_POWER_DETECTOR, S31_ESP_PACS_SVD.
     bb.fe.modify_power_detector_sar_control_status(|w| {
@@ -455,7 +454,7 @@ pub fn configure_power_detector_enabled<P: PhyPlacement>(bb: &mut BasebandRegist
     });
     // SOURCE: ROM_REV0_PHY_POWER_DETECTOR, S31_ESP_PACS_SVD.
     bb.fe.modify_power_detector_sar_control_status(|w| {
-        w.set_bit_9_opaque(false);
+        w.clear_bit_9_opaque();
     });
     write_power_detector_reference(bb, POWER_DETECTOR_ENABLED_REFERENCE);
 }
@@ -464,7 +463,7 @@ pub fn configure_power_detector_enabled<P: PhyPlacement>(bb: &mut BasebandRegist
 pub fn enable_power_detector_background_control<P: PhyPlacement>(bb: &mut BasebandRegisters<P>) {
     // SOURCE: ROM_REV0_PHY_POWER_DETECTOR, S31_ESP_PACS_SVD.
     bb.fe.modify_power_detector_control(|w| {
-        w.set_bit_16_opaque(true);
+        w.set_bit_16_opaque();
     });
 }
 
@@ -524,11 +523,11 @@ pub fn write_power_detector_reference<P: PhyPlacement>(bb: &mut BasebandRegister
 pub fn trigger_power_detector_sar<P: PhyPlacement>(bb: &mut BasebandRegisters<P>) {
     // SOURCE: ROM_REV0_PHY_POWER_DETECTOR, S31_ESP_PACS_SVD.
     bb.fe.modify_power_detector_control(|w| {
-        w.set_sar_trigger(false);
+        w.clear_sar_trigger();
     });
     // SOURCE: ROM_REV0_PHY_POWER_DETECTOR, S31_ESP_PACS_SVD.
     bb.fe.modify_power_detector_control(|w| {
-        w.set_sar_trigger(true);
+        w.set_sar_trigger();
     });
 }
 
@@ -621,7 +620,7 @@ fn configure_tone_paths<P: PhyPlacement>(
             .set_negated_step_or_attenuation(
                 fe::tone_path_1_control::NegatedStepOrAttenuation::Cleared,
             )
-            .set_tone_enable_or_arm(false)
+            .clear_tone_enable_or_arm()
             .set_bits_19_27_opaque(fe::tone_path_1_control::Bits19_27Opaque::Cleared);
     });
 }
@@ -832,7 +831,7 @@ pub fn stop_calibration_tone_paths<P: PhyPlacement>(bb: &mut BasebandRegisters<P
     });
     // SOURCE: BLOB_LIBPHY_PHY_START_TX_TONE_STEP_NEW, ROM_REV0_PHY_START_STOP_TX_TONE, S31_ESP_PACS_SVD.
     bb.fe.modify_tone_path_1_control(|w| {
-        w.set_tone_enable_or_arm(false);
+        w.clear_tone_enable_or_arm();
     });
     // SOURCE: BLOB_LIBPHY_PHY_START_TX_TONE_STEP_NEW, ROM_REV0_PHY_START_STOP_TX_TONE, S31_ESP_PACS_SVD.
     bb.fe.modify_front_end_and_tone_stop_control(|w| {
@@ -844,8 +843,8 @@ pub fn stop_calibration_tone_paths<P: PhyPlacement>(bb: &mut BasebandRegisters<P
 pub fn begin_tx_iq_correction<P: PhyPlacement>(bb: &mut BasebandRegisters<P>) {
     // SOURCE: ROM_REV0_PHY_RFCAL_TXIQ, S31_ESP_PACS_SVD.
     bb.fe.modify_iq_correction_aux(|w| {
-        w.set_tx_iq_correction_mode_low(true)
-            .set_tx_iq_correction_mode_high(false);
+        w.set_tx_iq_correction_mode_low()
+            .clear_tx_iq_correction_mode_high();
     });
 }
 
@@ -853,7 +852,7 @@ pub fn begin_tx_iq_correction<P: PhyPlacement>(bb: &mut BasebandRegisters<P>) {
 pub fn end_tx_iq_correction<P: PhyPlacement>(bb: &mut BasebandRegisters<P>) {
     // SOURCE: ROM_REV0_PHY_RFCAL_TXIQ, S31_ESP_PACS_SVD.
     bb.fe.modify_iq_correction_aux(|w| {
-        w.set_tx_iq_correction_mode_high(true);
+        w.set_tx_iq_correction_mode_high();
     });
 }
 
@@ -861,8 +860,8 @@ pub fn end_tx_iq_correction<P: PhyPlacement>(bb: &mut BasebandRegisters<P>) {
 pub fn configure_rx_iq_calibration_mode<P: PhyPlacement>(bb: &mut BasebandRegisters<P>) {
     // SOURCE: ROM_REV0_PHY_IQ_ESTIMATOR, S31_ESP_PACS_SVD.
     bb.fe.modify_iq_correction_control(|w| {
-        w.set_rx_iq_correction_mode_low(true)
-            .set_rx_iq_correction_mode_high(false);
+        w.set_rx_iq_correction_mode_low()
+            .clear_rx_iq_correction_mode_high();
     });
 }
 
@@ -904,15 +903,15 @@ pub fn set_rx_iq_phase_coefficient<P: PhyPlacement>(
 pub fn trigger_tx_dc_measurement<P: PhyPlacement>(bb: &mut BasebandRegisters<P>) {
     // SOURCE: ROM_REV0_PHY_TXDC_CAL, S31_ESP_PACS_SVD.
     bb.fe.modify_tx_dc_measurement_control_status(|w| {
-        w.set_measurement_enable(true);
+        w.set_measurement_enable();
     });
     // SOURCE: ROM_REV0_PHY_TXDC_CAL, S31_ESP_PACS_SVD.
     bb.fe.modify_tx_dc_measurement_control_status(|w| {
-        w.set_measurement_start(false);
+        w.clear_measurement_start();
     });
     // SOURCE: ROM_REV0_PHY_TXDC_CAL, S31_ESP_PACS_SVD.
     bb.fe.modify_tx_dc_measurement_control_status(|w| {
-        w.set_measurement_start(true);
+        w.set_measurement_start();
     });
 }
 
@@ -939,11 +938,11 @@ pub fn sample_tx_dc_comparators<P: PhyPlacement>(bb: &BasebandRegisters<P>) -> [
 pub fn clear_tx_dc_measurement<P: PhyPlacement>(bb: &mut BasebandRegisters<P>) {
     // SOURCE: ROM_REV0_PHY_TXDC_CAL, S31_ESP_PACS_SVD.
     bb.fe.modify_tx_dc_measurement_control_status(|w| {
-        w.set_measurement_enable(false);
+        w.clear_measurement_enable();
     });
     // SOURCE: ROM_REV0_PHY_TXDC_CAL, S31_ESP_PACS_SVD.
     bb.fe.modify_tx_dc_measurement_control_status(|w| {
-        w.set_measurement_start(false);
+        w.clear_measurement_start();
     });
 }
 
@@ -982,15 +981,15 @@ pub(crate) fn initialize_front_end_prefix<P: PhyPlacement>(
     crate::radio::phy::pbus::ops::initialize_front_end(pbus);
     // SOURCE: BLOB_LIBPHY_PHY_FE_REG_UPDATE, ROM_REV0_PHY_FE_REG_INIT, S31_ESP_PACS_SVD.
     bb.fe.modify_word_0c08_opaque(|w| {
-        w.set_bit_25_opaque(true);
+        w.set_bit_25_opaque();
     });
     // SOURCE: BLOB_LIBPHY_PHY_FE_REG_UPDATE, ROM_REV0_PHY_FE_REG_INIT, S31_ESP_PACS_SVD.
     bb.fe.modify_word_0c08_opaque(|w| {
-        w.set_bit_26_opaque(true);
+        w.set_bit_26_opaque();
     });
     // SOURCE: ROM_REV0_PHY_FE_REG_INIT, S31_ESP_PACS_SVD.
     bb.fe.modify_front_end_clear_control(|w| {
-        w.set_bit_8_opaque(false);
+        w.clear_bit_8_opaque();
     });
 }
 
@@ -1002,21 +1001,21 @@ pub(crate) fn initialize_front_end_prefix<P: PhyPlacement>(
 pub fn initialize_front_end_suffix<P: PhyPlacement>(bb: &mut BasebandRegisters<P>) {
     // SOURCE: ROM_REV0_PHY_FE_REG_INIT, S31_ESP_PACS_SVD.
     bb.fe.modify_front_end_and_tone_stop_control(|w| {
-        w.set_bit_2_opaque(true);
+        w.set_bit_2_opaque();
     });
     // SOURCE: ROM_REV0_PHY_FE_REG_INIT, ROM_REV0_PHY_REGISTER_INITIALIZATION, S31_ESP_PACS_SVD.
     bb.fe.modify_iq_correction_control(|w| {
-        w.set_rx_iq_correction_mode_low(true)
-            .set_rx_iq_correction_mode_high(true);
+        w.set_rx_iq_correction_mode_low()
+            .set_rx_iq_correction_mode_high();
     });
     // SOURCE: ROM_REV0_PHY_FE_REG_INIT, ROM_REV0_PHY_REGISTER_INITIALIZATION, S31_ESP_PACS_SVD.
     bb.fe.modify_iq_correction_aux(|w| {
-        w.set_tx_iq_correction_mode_low(true)
-            .set_tx_iq_correction_mode_high(true);
+        w.set_tx_iq_correction_mode_low()
+            .set_tx_iq_correction_mode_high();
     });
     // SOURCE: ROM_REV0_PHY_FE_REG_INIT, S31_ESP_PACS_SVD.
     bb.fe.modify_front_end_clear_control(|w| {
-        w.set_bit_11_opaque(false);
+        w.clear_bit_11_opaque();
     });
     // SOURCE: ROM_REV0_PHY_FE_REG_INIT, S31_ESP_PACS_SVD.
     bb.fe.modify_adc_rate_and_front_end_control(|w| {
@@ -1048,11 +1047,11 @@ pub fn initialize_front_end_suffix<P: PhyPlacement>(bb: &mut BasebandRegisters<P
     });
     // SOURCE: ROM_REV0_PHY_FE_REG_INIT, S31_ESP_PACS_SVD.
     bb.fe.modify_iq_correction_control(|w| {
-        w.set_bit_31_opaque(true);
+        w.set_bit_31_opaque();
     });
     // SOURCE: ROM_REV0_PHY_FE_REG_INIT, S31_ESP_PACS_SVD.
     bb.fe.modify_iq_correction_aux(|w| {
-        w.set_bit_15_opaque(true);
+        w.set_bit_15_opaque();
     });
     // SOURCE: ROM_REV0_PHY_FE_REG_INIT, S31_ESP_PACS_SVD.
     bb.fe.modify_word_0c20_opaque(|w| {
@@ -1067,11 +1066,11 @@ pub fn initialize_front_end_suffix<P: PhyPlacement>(bb: &mut BasebandRegisters<P
 pub fn update_front_end<P: PhyPlacement>(bb: &mut BasebandRegisters<P>) {
     // SOURCE: BLOB_LIBPHY_PHY_FE_REG_UPDATE, ROM_REV0_PHY_FE_REG_INIT, S31_ESP_PACS_SVD.
     bb.fe.modify_word_0c08_opaque(|w| {
-        w.set_bit_25_opaque(true);
+        w.set_bit_25_opaque();
     });
     // SOURCE: BLOB_LIBPHY_PHY_FE_REG_UPDATE, ROM_REV0_PHY_FE_REG_INIT, S31_ESP_PACS_SVD.
     bb.fe.modify_word_0c08_opaque(|w| {
-        w.set_bit_26_opaque(true);
+        w.set_bit_26_opaque();
     });
     // SOURCE: BLOB_LIBPHY_PHY_FE_REG_UPDATE, S31_ESP_PACS_SVD.
     bb.fe.modify_adc_rate_and_front_end_control(|w| {

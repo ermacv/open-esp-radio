@@ -147,6 +147,7 @@ reserved = { mask = 0x7fffffff, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGIST
 
 [[registers.fields]]
 name = "HP_PAD_UART0_SLP_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "31"
 class = "plain"
 description = "UART0 SLP Clock From Pad Enable."

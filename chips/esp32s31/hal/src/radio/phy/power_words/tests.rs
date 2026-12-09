@@ -21,7 +21,7 @@ fn gate<P: RadioPlacement>(
         });
     });
     parts.hp_sys_clkrst_radio.modify_modem_conf(|w| {
-        w.set_modem_apb_clk_en(apb).set_modem_rst_en(reset);
+        w.assign_modem_apb_clk_en(apb).assign_modem_rst_en(reset);
     });
 }
 

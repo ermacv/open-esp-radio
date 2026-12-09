@@ -285,7 +285,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         self.mac
             .wifi_mac_he_mu_edca_timer
             .modify_timer(element(queue.get()), |w| {
-                w.set_enable(true);
+                w.set_enable();
             });
 
         self.write_he_mpdu_length_link(reservation, 0, mpdu_lengths[0]);
@@ -299,8 +299,8 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
             .qos_null_to_translated_bss();
         suffix.modify_queue_control(physical_queue, |w| {
             w.set_low_cleared_by_tb_setup(U32::constant::<0>())
-                .set_qos_null_to_translated_bss(qos_null_to_translated_bss)
-                .set_trigger_based_enable(true)
+                .assign_qos_null_to_translated_bss(qos_null_to_translated_bss)
+                .set_trigger_based_enable()
                 .set_mu_edca_timer_select(U32::from(queue))
                 .set_mpdu_length_link_address(U32::from(reservation.first))
                 .set_tid(tid.field())
@@ -324,10 +324,10 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         // validity RMW changes observable behavior.
         status.modify_he_buffer_status_control(|w| {
             match queue.get() {
-                0 => w.set_valid_0(true),
-                1 => w.set_valid_1(true),
-                2 => w.set_valid_2(true),
-                _ => w.set_valid_3(true),
+                0 => w.set_valid_0(),
+                1 => w.set_valid_1(),
+                2 => w.set_valid_2(),
+                _ => w.set_valid_3(),
             };
         });
         let mut snapshot = self.he_trigger_based_queue_snapshot(reservation);
@@ -379,7 +379,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         self.mac.wifi_mac_he_init_suffix.modify_queue_control(
             trigger_queue_element(reservation.queue),
             |w| {
-                w.set_trigger_based_enable(false);
+                w.clear_trigger_based_enable();
             },
         );
     }

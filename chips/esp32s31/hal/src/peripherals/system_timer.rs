@@ -198,16 +198,16 @@ impl<P: Placement> CounterLatch for SystimerCounter<P> {
 /// `systimer_ll_enable_clock`).
 pub(crate) fn open_clock<P: Placement>(clock: &mut HpSysClkrstSystimer<P>) {
     clock.modify_systimer_ctrl0(|w| {
-        w.set_reg_systimer_apb_clk_en(true);
+        w.set_reg_systimer_apb_clk_en(oer_chips_esp32s31_pac::dictionaries::ClockGate::Enabled);
     });
     clock.modify_systimer_ctrl0(|w| {
-        w.set_reg_systimer_rst_en(true);
+        w.set_reg_systimer_rst_en(oer_chips_esp32s31_pac::dictionaries::Reset::Asserted);
     });
     clock.modify_systimer_ctrl0(|w| {
-        w.set_reg_systimer_rst_en(false);
+        w.set_reg_systimer_rst_en(oer_chips_esp32s31_pac::dictionaries::Reset::Released);
     });
     clock.modify_systimer_ctrl0(|w| {
-        w.set_reg_systimer_clk_en(true);
+        w.set_reg_systimer_clk_en(oer_chips_esp32s31_pac::dictionaries::ClockGate::Enabled);
     });
 }
 
@@ -235,7 +235,7 @@ impl<P: Placement> Comparators for SystimerComparators<P> {
     fn bind<A: AlarmPart>(&mut self, alarm: &mut A) {
         let comparator = A::COMPARATOR;
         self.0.modify_target_conf(index(comparator), |conf| {
-            conf.set_period_mode(false).set_timer_unit_sel(false);
+            conf.clear_period_mode().clear_timer_unit_sel();
         });
         self.set_work(
             comparator,

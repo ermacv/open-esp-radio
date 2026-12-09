@@ -1,8 +1,8 @@
 //! Register-local modem operations over the physical generated parts.
 #![forbid(unsafe_code)]
 use super::values::ModemLowPowerClockDivider;
+use oer_chips_esp32s31_pac::dictionaries::ClockGate;
 use oer_chips_esp32s31_pac::dictionaries::{IcgState, Reset};
-use oer_chips_esp32s31_pac::modem_syscon::dictionaries::ClockGate;
 use oer_portable_bounded::bits::U32;
 use oer_portable_mmio::Placement;
 
@@ -72,7 +72,7 @@ pub(crate) fn clear_cold_start_wifi_control<P: Placement>(
     registers: &mut oer_chips_esp32s31_pac::modem_syscon::ModemSysconRadio<P>,
 ) {
     registers.modify_wifi_bb_cfg(|w| {
-        w.set_bit_0_opaque(false);
+        w.clear_bit_0_opaque();
         w.set_wifi_enable(oer_chips_esp32s31_pac::modem_syscon::wifi_bb_cfg::WifiEnable::Disabled);
     });
 }
@@ -95,7 +95,7 @@ pub(crate) fn set_wifi_baseband_40mhz_state<P: Placement>(
     registers.modify_wifi_bb_cfg(|w| {
         w.set_bss_cbw_40_digital(value);
         // Both states clear the adjacent bit.
-        w.set_bit_3_opaque(false);
+        w.clear_bit_3_opaque();
     });
 }
 
@@ -489,7 +489,7 @@ pub(crate) fn power_on_analog_i2c<P: Placement>(
     registers: &mut oer_chips_esp32s31_pac::pmu::PmuRadio<P>,
 ) {
     registers.modify_ana_peri_pwr_ctrl(|w| {
-        w.set_xpd_perif_i2c(true);
+        w.set_xpd_perif_i2c();
     });
 }
 
@@ -498,7 +498,7 @@ pub(crate) fn power_off_analog_i2c<P: Placement>(
     registers: &mut oer_chips_esp32s31_pac::pmu::PmuRadio<P>,
 ) {
     registers.modify_ana_peri_pwr_ctrl(|w| {
-        w.set_xpd_perif_i2c(false);
+        w.clear_xpd_perif_i2c();
     });
 }
 
@@ -507,7 +507,7 @@ pub(crate) fn release_analog_i2c_reset<P: Placement>(
     registers: &mut oer_chips_esp32s31_pac::pmu::PmuRadio<P>,
 ) {
     registers.modify_ana_peri_pwr_ctrl(|w| {
-        w.set_rstb_perif_i2c(true);
+        w.set_rstb_perif_i2c();
     });
 }
 
@@ -516,7 +516,7 @@ pub(crate) fn assert_analog_i2c_reset<P: Placement>(
     registers: &mut oer_chips_esp32s31_pac::pmu::PmuRadio<P>,
 ) {
     registers.modify_ana_peri_pwr_ctrl(|w| {
-        w.set_rstb_perif_i2c(false);
+        w.clear_rstb_perif_i2c();
     });
 }
 
@@ -553,7 +553,7 @@ pub(crate) fn deselect_wifi_low_power_clock_slow_oscillator<P: Placement>(
     registers: &mut oer_chips_esp32s31_pac::modem_lpcon::ModemLpconPower<P>,
 ) {
     registers.modify_wifi_lp_clk_conf(|w| {
-        w.set_clk_wifipwr_lp_sel_osc_slow(false);
+        w.clear_clk_wifipwr_lp_sel_osc_slow();
     });
 }
 
@@ -562,7 +562,7 @@ pub(crate) fn deselect_wifi_low_power_clock_fast_oscillator<P: Placement>(
     registers: &mut oer_chips_esp32s31_pac::modem_lpcon::ModemLpconPower<P>,
 ) {
     registers.modify_wifi_lp_clk_conf(|w| {
-        w.set_clk_wifipwr_lp_sel_osc_fast(false);
+        w.clear_clk_wifipwr_lp_sel_osc_fast();
     });
 }
 
@@ -571,7 +571,7 @@ pub(crate) fn deselect_wifi_low_power_clock_crystal_32khz<P: Placement>(
     registers: &mut oer_chips_esp32s31_pac::modem_lpcon::ModemLpconPower<P>,
 ) {
     registers.modify_wifi_lp_clk_conf(|w| {
-        w.set_clk_wifipwr_lp_sel_xtal32k(false);
+        w.clear_clk_wifipwr_lp_sel_xtal32k();
     });
 }
 
@@ -580,7 +580,7 @@ pub(crate) fn deselect_wifi_low_power_clock_crystal<P: Placement>(
     registers: &mut oer_chips_esp32s31_pac::modem_lpcon::ModemLpconPower<P>,
 ) {
     registers.modify_wifi_lp_clk_conf(|w| {
-        w.set_clk_wifipwr_lp_sel_xtal(false);
+        w.clear_clk_wifipwr_lp_sel_xtal();
     });
 }
 
@@ -589,7 +589,7 @@ pub(crate) fn select_wifi_low_power_clock_slow_oscillator<P: Placement>(
     registers: &mut oer_chips_esp32s31_pac::modem_lpcon::ModemLpconPower<P>,
 ) {
     registers.modify_wifi_lp_clk_conf(|w| {
-        w.set_clk_wifipwr_lp_sel_osc_slow(true);
+        w.set_clk_wifipwr_lp_sel_osc_slow();
     });
 }
 
@@ -598,7 +598,7 @@ pub(crate) fn select_wifi_low_power_clock_crystal_32khz<P: Placement>(
     registers: &mut oer_chips_esp32s31_pac::modem_lpcon::ModemLpconPower<P>,
 ) {
     registers.modify_wifi_lp_clk_conf(|w| {
-        w.set_clk_wifipwr_lp_sel_xtal32k(true);
+        w.set_clk_wifipwr_lp_sel_xtal32k();
     });
 }
 

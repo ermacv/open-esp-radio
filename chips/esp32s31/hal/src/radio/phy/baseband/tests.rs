@@ -82,7 +82,7 @@ fn the_watchdog_writes_its_period_then_its_reset_enable() {
         |hardware| {
             let bb = &mut phy_blocks_mut(hardware).phy_baseband_config_oracle;
             bb.wifi_bb.modify_baseband_watchdog_control(|w| {
-                w.set_bits_0_15_opaque(0xaa).set_bit_30_opaque(true);
+                w.set_bits_0_15_opaque(0xaa).set_bit_30_opaque();
             });
             bb.wifi_bb.modify_baseband_watchdog_enable(|w| {
                 w.set_watchdog_reset_enable(WatchdogResetEnable::Enabled);
@@ -100,16 +100,16 @@ fn the_automatic_noise_floor_sets_its_four_bits_in_order() {
         |hardware| {
             let bb = &mut phy_blocks_mut(hardware).phy_baseband_config_oracle;
             bb.wifi_bb.modify_noise_floor_control(|w| {
-                w.set_bit_23_opaque(true);
+                w.set_bit_23_opaque();
             });
             bb.wifi_bb.modify_noise_floor_control(|w| {
-                w.set_bit_28_opaque(true);
+                w.set_bit_28_opaque();
             });
             bb.wifi_bb.modify_noise_floor_enable_0(|w| {
-                w.set_bit_0_opaque(true);
+                w.set_bit_0_opaque();
             });
             bb.wifi_bb.modify_noise_floor_enable_1(|w| {
-                w.set_bit_0_opaque(true);
+                w.set_bit_0_opaque();
             });
         },
     );
@@ -124,12 +124,12 @@ fn the_iq_correction_enables_both_modes_of_both_directions() {
         |hardware| {
             let bb = &mut phy_blocks_mut(hardware).phy_baseband_config_oracle;
             bb.fe.modify_iq_correction_control(|w| {
-                w.set_rx_iq_correction_mode_low(true)
-                    .set_rx_iq_correction_mode_high(true);
+                w.set_rx_iq_correction_mode_low()
+                    .set_rx_iq_correction_mode_high();
             });
             bb.fe.modify_iq_correction_aux(|w| {
-                w.set_tx_iq_correction_mode_low(true)
-                    .set_tx_iq_correction_mode_high(true);
+                w.set_tx_iq_correction_mode_low()
+                    .set_tx_iq_correction_mode_high();
             });
         },
     );
@@ -144,10 +144,10 @@ fn the_front_end_update_sets_two_bits_then_both_rate_bits_high() {
         |hardware| {
             let bb = &mut phy_blocks_mut(hardware).phy_baseband_config_oracle;
             bb.fe.modify_word_0c08_opaque(|w| {
-                w.set_bit_25_opaque(true);
+                w.set_bit_25_opaque();
             });
             bb.fe.modify_word_0c08_opaque(|w| {
-                w.set_bit_26_opaque(true);
+                w.set_bit_26_opaque();
             });
             bb.fe.modify_adc_rate_and_front_end_control(|w| {
                 w.set_bit_0_opaque(Bit0Opaque::High)
@@ -171,25 +171,25 @@ fn the_root_correction_s_begin_and_end_alternate_the_modes_and_clear_the_status(
             let blocks = phy_blocks_mut(hardware);
             let bb = &mut blocks.phy_baseband_config_oracle;
             bb.fe.modify_iq_correction_control(|w| {
-                w.set_rx_iq_correction_mode_low(true);
+                w.set_rx_iq_correction_mode_low();
             });
             bb.fe.modify_iq_correction_aux(|w| {
-                w.set_tx_iq_correction_mode_low(true);
+                w.set_tx_iq_correction_mode_low();
             });
             bb.fe.modify_iq_correction_control(|w| {
-                w.set_rx_iq_correction_mode_high(false);
+                w.clear_rx_iq_correction_mode_high();
             });
             bb.fe.modify_iq_correction_aux(|w| {
-                w.set_tx_iq_correction_mode_high(false);
+                w.clear_tx_iq_correction_mode_high();
             });
             bb.fe.modify_iq_correction_control(|w| {
-                w.set_rx_iq_correction_mode_high(true);
+                w.set_rx_iq_correction_mode_high();
             });
             bb.fe.modify_iq_correction_aux(|w| {
-                w.set_tx_iq_correction_mode_high(true);
+                w.set_tx_iq_correction_mode_high();
             });
             bb.fe.modify_iq_correction_control(|w| {
-                w.set_rx_iq_correction_mode_low(false);
+                w.clear_rx_iq_correction_mode_low();
             });
             blocks.phy_pbus.modify_status_clock_force(|w| {
                 w.set_bit_15_opaque(
@@ -308,17 +308,17 @@ fn the_front_end_initialization_writes_its_prefix_then_the_table_base_0xa0_then_
         |hardware| {
             let blocks = phy_blocks_mut(hardware);
             blocks.phy_pbus.modify_read_result_0(|w| {
-                w.set_bit_20_opaque(true);
+                w.set_bit_20_opaque();
             });
             let bb = &mut blocks.phy_baseband_config_oracle;
             bb.fe.modify_word_0c08_opaque(|w| {
-                w.set_bit_25_opaque(true);
+                w.set_bit_25_opaque();
             });
             bb.fe.modify_word_0c08_opaque(|w| {
-                w.set_bit_26_opaque(true);
+                w.set_bit_26_opaque();
             });
             bb.fe.modify_front_end_clear_control(|w| {
-                w.set_bit_8_opaque(false);
+                w.clear_bit_8_opaque();
             });
             blocks
                 .phy_clock_oracle
@@ -342,11 +342,10 @@ fn the_front_end_reset_lowers_both_bits_then_raises_both() {
         |hardware| {
             let fedata = &mut phy_blocks_mut(hardware).phy_fedata_recovered;
             fedata.modify_word_0440_opaque(|w| {
-                w.set_tx_rx_reset_bit_25(false)
-                    .set_tx_rx_reset_bit_26(false);
+                w.clear_tx_rx_reset_bit_25().clear_tx_rx_reset_bit_26();
             });
             fedata.modify_word_0440_opaque(|w| {
-                w.set_tx_rx_reset_bit_25(true).set_tx_rx_reset_bit_26(true);
+                w.set_tx_rx_reset_bit_25().set_tx_rx_reset_bit_26();
             });
         },
     );

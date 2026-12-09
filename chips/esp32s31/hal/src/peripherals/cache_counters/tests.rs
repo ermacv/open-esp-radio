@@ -67,7 +67,7 @@ fn expected_after_start(fill: u32, buses: Buses) -> Vec<u32> {
     let mut words = memory(fill);
     let mut part = CacheAccessCounters::host(&mut words).expect("host memory");
     part.modify_trace_ena(|w| {
-        w.set_l1_cache_trace_ena(true);
+        w.set_l1_cache_trace_ena();
     });
     part.trigger_l1_cache_acs_cnt_int_clr(|t| {
         if buses.contains(Bus::Ibus0) {
@@ -84,10 +84,10 @@ fn expected_after_start(fill: u32, buses: Buses) -> Vec<u32> {
         }
     });
     part.modify_l1_cache_acs_cnt_ctrl(|w| {
-        w.set_l1_ibus0_cnt_ena(buses.contains(Bus::Ibus0))
-            .set_l1_ibus1_cnt_ena(buses.contains(Bus::Ibus1))
-            .set_l1_dbus0_cnt_ena(buses.contains(Bus::Dbus0))
-            .set_l1_dbus1_cnt_ena(buses.contains(Bus::Dbus1));
+        w.assign_l1_ibus0_cnt_ena(buses.contains(Bus::Ibus0))
+            .assign_l1_ibus1_cnt_ena(buses.contains(Bus::Ibus1))
+            .assign_l1_dbus0_cnt_ena(buses.contains(Bus::Dbus0))
+            .assign_l1_dbus1_cnt_ena(buses.contains(Bus::Dbus1));
     });
     drop(part);
     words

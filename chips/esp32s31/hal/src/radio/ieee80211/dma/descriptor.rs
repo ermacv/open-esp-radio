@@ -256,7 +256,7 @@ const fn capacity_field(capacity: u32) -> Option<u16> {
 /// `RX_DONE`, the length and the size stay.
 #[inline]
 pub const fn rx_detached_word(word0: WifiRxDmaDescriptorControl) -> WifiRxDmaDescriptorControl {
-    word0.with_owner(false)
+    word0.without_owner()
 }
 
 /// Fresh/recycled RX word: `OWNER` set, `RX_DONE` and `SOSF`
@@ -272,7 +272,7 @@ pub const fn rx_armed_word(capacity: u32) -> Option<WifiRxDmaDescriptorControl> 
     };
     match WifiRxDmaDescriptorControl::ZERO.with_size(capacity) {
         Some(word0) => match word0.with_length(capacity) {
-            Some(word0) => Some(word0.with_owner(true)),
+            Some(word0) => Some(word0.with_owner()),
             None => None,
         },
         None => None,
@@ -290,7 +290,7 @@ pub const fn rx_rearm_word(
         return None;
     }
     match word0.with_length(capacity) {
-        Some(word0) => Some(word0.with_sosf(false).with_rx_done(false).with_owner(true)),
+        Some(word0) => Some(word0.without_sosf().without_rx_done().with_owner()),
         None => None,
     }
 }
@@ -310,7 +310,7 @@ pub const fn rx_completed_word(
         return None;
     }
     match word0.with_length(length as u16) {
-        Some(word0) => Some(word0.with_rx_done(terminal).with_owner(true)),
+        Some(word0) => Some(word0.with_rx_done_assigned(terminal).with_owner()),
         None => None,
     }
 }
@@ -352,7 +352,7 @@ pub const fn tx_owned_word(
     }
     match WifiTxDmaDescriptorControl::ZERO.with_size(capacity) {
         Some(word0) => match word0.with_length(transfer_length as u16) {
-            Some(word0) => Some(word0.with_tx_last(true).with_tx_owned(true)),
+            Some(word0) => Some(word0.with_tx_last().with_tx_owned()),
             None => None,
         },
         None => None,

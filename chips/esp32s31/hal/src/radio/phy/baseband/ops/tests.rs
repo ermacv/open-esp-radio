@@ -224,10 +224,10 @@ mod operations {
                     w.set_bits_5_9_opaque(U32::constant::<0x1f>());
                 });
                 w.modify_tx_power_track_control_1(|w| {
-                    w.set_bit_0_opaque(false);
+                    w.clear_bit_0_opaque();
                 });
                 w.modify_tx_power_track_control_1(|w| {
-                    w.set_bit_1_opaque(false);
+                    w.clear_bit_1_opaque();
                 });
                 w.modify_tx_power_track_control_3(|w| {
                     w.set_bits_8_15_opaque(0x79);
@@ -282,56 +282,56 @@ mod operations {
                     w.set_bits_7_13_opaque(U32::constant::<0x2>());
                 });
                 w.modify_word_08e4_opaque(|w| {
-                    w.set_bit_22_opaque(false);
+                    w.clear_bit_22_opaque();
                 });
                 w.modify_baseband_tx_pa_timing(|w| {
                     w.set_bits_12_19_opaque(0x0);
                 });
                 w.modify_word_090c_opaque(|w| {
-                    w.set_bit_11_opaque(false);
+                    w.clear_bit_11_opaque();
                 });
                 w.modify_word_0ca8_opaque(|w| {
-                    w.set_bit_20_opaque(true);
+                    w.set_bit_20_opaque();
                 });
                 w.modify_word_0980_opaque(|w| {
-                    w.set_bit_25_opaque(false);
+                    w.clear_bit_25_opaque();
                 });
                 w.modify_word_0890_opaque(|w| {
-                    w.set_he_ru26_good_response_disable(false);
+                    w.clear_he_ru26_good_response_disable();
                 });
                 w.modify_word_0890_opaque(|w| {
-                    w.set_he_ru26_good_response_enable(true);
+                    w.set_he_ru26_good_response_enable();
                 });
                 w.modify_word_0a28_opaque(|w| {
-                    w.set_bit_22_opaque(false);
+                    w.clear_bit_22_opaque();
                 });
                 w.modify_word_0cd0_opaque(|w| {
-                    w.set_bit_0_opaque(true)
-                        .set_bit_1_opaque(true)
-                        .set_bit_2_opaque(true)
-                        .set_bit_3_opaque(true)
+                    w.set_bit_0_opaque()
+                        .set_bit_1_opaque()
+                        .set_bit_2_opaque()
+                        .set_bit_3_opaque()
                         .set_bits_16_19_opaque(U32::constant::<0xf>());
                 });
                 w.modify_baseband_tx_pa_control(|w| {
-                    w.set_bit_9_opaque(true);
+                    w.set_bit_9_opaque();
                 });
                 w.modify_word_043c_opaque(|w| {
                     w.set_bits_6_7_opaque(U32::constant::<0x0>());
                 });
                 w.modify_word_043c_opaque(|w| {
-                    w.set_bit_8_opaque(false);
+                    w.clear_bit_8_opaque();
                 });
                 w.modify_word_0428_opaque(|w| {
-                    w.set_bit_14_opaque(true);
+                    w.set_bit_14_opaque();
                 });
                 w.modify_word_0428_opaque(|w| {
                     w.set_bits_8_13_opaque(U32::constant::<0x15>());
                 });
                 w.modify_word_0cd0_opaque(|w| {
-                    w.set_bit_0_opaque(true)
-                        .set_bit_1_opaque(true)
-                        .set_bit_2_opaque(true)
-                        .set_bit_3_opaque(true)
+                    w.set_bit_0_opaque()
+                        .set_bit_1_opaque()
+                        .set_bit_2_opaque()
+                        .set_bit_3_opaque()
                         .set_bits_16_19_opaque(U32::constant::<0xf>());
                 });
             },
@@ -426,7 +426,7 @@ mod operations {
                 .set_negated_step_or_attenuation(
                     fe::tone_path_1_control::NegatedStepOrAttenuation::Cleared,
                 )
-                .set_tone_enable_or_arm(false)
+                .clear_tone_enable_or_arm()
                 .set_bits_19_27_opaque(fe::tone_path_1_control::Bits19_27Opaque::Cleared);
         });
     }
@@ -499,7 +499,7 @@ mod operations {
                         .set_negated_step_or_attenuation(
                             fe::tone_path_1_control::NegatedStepOrAttenuation::Cleared,
                         )
-                        .set_tone_enable_or_arm(false)
+                        .clear_tone_enable_or_arm()
                         .set_bits_19_27_opaque(fe::tone_path_1_control::Bits19_27Opaque::Cleared);
                 });
             },
@@ -626,11 +626,11 @@ mod operations {
             },
             |bb| {
                 bb.fe.modify_iq_correction_aux(|w| {
-                    w.set_tx_iq_correction_mode_low(true)
-                        .set_tx_iq_correction_mode_high(false);
+                    w.set_tx_iq_correction_mode_low()
+                        .clear_tx_iq_correction_mode_high();
                 });
                 bb.fe.modify_iq_correction_aux(|w| {
-                    w.set_tx_iq_correction_mode_high(true);
+                    w.set_tx_iq_correction_mode_high();
                 });
             },
         );
@@ -645,8 +645,8 @@ mod operations {
             },
             |bb| {
                 bb.fe.modify_iq_correction_control(|w| {
-                    w.set_rx_iq_correction_mode_low(true)
-                        .set_rx_iq_correction_mode_high(false);
+                    w.set_rx_iq_correction_mode_low()
+                        .clear_rx_iq_correction_mode_high();
                 });
             },
         );
@@ -663,18 +663,18 @@ mod operations {
             |bb| {
                 let f = &mut bb.fe;
                 f.modify_front_end_and_tone_stop_control(|w| {
-                    w.set_bit_2_opaque(true);
+                    w.set_bit_2_opaque();
                 });
                 f.modify_iq_correction_control(|w| {
-                    w.set_rx_iq_correction_mode_low(true)
-                        .set_rx_iq_correction_mode_high(true);
+                    w.set_rx_iq_correction_mode_low()
+                        .set_rx_iq_correction_mode_high();
                 });
                 f.modify_iq_correction_aux(|w| {
-                    w.set_tx_iq_correction_mode_low(true)
-                        .set_tx_iq_correction_mode_high(true);
+                    w.set_tx_iq_correction_mode_low()
+                        .set_tx_iq_correction_mode_high();
                 });
                 f.modify_front_end_clear_control(|w| {
-                    w.set_bit_11_opaque(false);
+                    w.clear_bit_11_opaque();
                 });
                 f.modify_adc_rate_and_front_end_control(|w| {
                     w.set_bit_1_opaque(Bit1Opaque::High);
@@ -692,10 +692,10 @@ mod operations {
                     w.set_bit_1_opaque(Bit1Opaque::High);
                 });
                 f.modify_iq_correction_control(|w| {
-                    w.set_bit_31_opaque(true);
+                    w.set_bit_31_opaque();
                 });
                 f.modify_iq_correction_aux(|w| {
-                    w.set_bit_15_opaque(true);
+                    w.set_bit_15_opaque();
                 });
                 f.modify_word_0c20_opaque(|w| {
                     w.set_bits_0_7_opaque(0x57);

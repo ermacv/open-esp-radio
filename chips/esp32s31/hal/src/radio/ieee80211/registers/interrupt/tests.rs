@@ -9,10 +9,10 @@ fn opaque_enables_distinguish_unknown_images_without_writing_the_bank() {
         {
             let mut owners = words.owners();
             owners.mac_interrupt_enable.enable.modify_enable(|w| {
-                w.set_bit_6_opaque(selected & 1 != 0)
-                    .set_bit_12_opaque(selected & 2 != 0)
-                    .set_bit_13_opaque(selected & 4 != 0)
-                    .set_bit_23_opaque(selected & 8 != 0);
+                w.assign_bit_6_opaque(selected & 1 != 0)
+                    .assign_bit_12_opaque(selected & 2 != 0)
+                    .assign_bit_13_opaque(selected & 4 != 0)
+                    .assign_bit_23_opaque(selected & 8 != 0);
             });
         }
         let before = words.clone();

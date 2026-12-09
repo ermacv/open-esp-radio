@@ -296,11 +296,11 @@ mod operations {
         }
         same_on_frequency(initialize, |frequency| {
             frequency.fe.modify_frequency_control(|w| {
-                w.set_channel_switch_pulse(false)
+                w.clear_channel_switch_pulse()
                     .set_hardware_frequency_disable(PhyFrequencyControl::Hardware);
             });
             frequency.fe.modify_frequency_control(|w| {
-                w.set_bit_30_opaque(true);
+                w.set_bit_30_opaque();
             });
             frequency.fe.modify_frequency_control(|w| {
                 w.set_bits_22_29_opaque(0x42);
@@ -326,11 +326,11 @@ mod operations {
         on_journal(&mut log, 0, |hardware| {
             let frequency = &mut phy_blocks_mut(hardware).phy_frequency_channel_oracle;
             frequency.fe.modify_frequency_control(|w| {
-                w.set_channel_switch_pulse(true);
+                w.set_channel_switch_pulse();
             });
             assert!(capture_read_configuration(frequency).is_none());
             frequency.fe.modify_frequency_control(|w| {
-                w.set_channel_switch_pulse(false);
+                w.clear_channel_switch_pulse();
             });
             let saved = capture_read_configuration(frequency).expect("a quiet engine");
             set_hardware_control(frequency, PhyFrequencyControl::Software);

@@ -70,25 +70,25 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
     pub fn initialize_he_buffer_status_report(&mut self) {
         let init = &mut self.mac.wifi_mac_he_init_suffix;
         init.modify_ersu_and_vht_control(|w| {
-            w.set_bsr_enable(true);
+            w.set_bsr_enable();
         });
         init.modify_he_default_control(|w| {
-            w.set_bsr_update_enable(true);
+            w.set_bsr_update_enable();
         });
         init.modify_ersu_and_vht_control(|w| {
-            w.set_ignore_valid_edca(true);
+            w.set_ignore_valid_edca();
         });
         init.modify_ersu_and_vht_control(|w| {
-            w.set_ignore_valid_tb(true);
+            w.set_ignore_valid_tb();
         });
         init.modify_ersu_and_vht_control(|w| {
-            w.set_qos_data_update_bsr(true);
+            w.set_qos_data_update_bsr();
         });
         init.modify_ersu_and_vht_control(|w| {
-            w.set_preac_no_resource_enable_bsr(false);
+            w.clear_preac_no_resource_enable_bsr();
         });
         init.modify_ersu_and_vht_control(|w| {
-            w.set_ac_empty_single_bsr(false);
+            w.clear_ac_empty_single_bsr();
         });
         init.modify_ersu_and_vht_control(|w| {
             w.set_bsr_aci_high_comparison_method(oer_chips_esp32s31_pac::wifi_mac::ersu_and_vht_control::BsrAciHighComparisonMethod::Method1.into());
@@ -158,17 +158,17 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         self.initialize_mac_software_cts();
 
         self.mac.wifi_mac_txrx_prefix.modify_mode_control(|w| {
-            w.set_bit_2_opaque(true);
+            w.set_bit_2_opaque();
         });
         let init = &mut self.mac.wifi_mac_he_init_suffix;
         init.modify_he_init_suffix_shared_enable_control(|w| {
-            w.set_bit_31_opaque(true);
+            w.set_bit_31_opaque();
         });
         init.modify_he_init_suffix_feature_edges(|w| {
-            w.set_enable_1(true);
+            w.set_enable_1();
         });
         init.modify_he_init_suffix_feature_edges(|w| {
-            w.set_enable_0(true);
+            w.set_enable_0();
         });
         init.modify_tx_mode_control(|w| {
             w.set_beacon_filter_frame_crc_state(U32::constant::<1>());
@@ -176,19 +176,19 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
 
         // Complete hal_he_set_bcast_ru(0x7fd, 0, 0): six independent RMWs.
         init.modify_broadcast_ru_low(|w| {
-            w.set_enable(true);
+            w.set_enable();
         });
         init.modify_broadcast_ru_low(|w| {
             w.set_value(U32::constant::<0x7fd>());
         });
         init.modify_broadcast_ru_high(|w| {
-            w.set_low_enable(true);
+            w.set_low_enable();
         });
         init.modify_broadcast_ru_high(|w| {
             w.set_low_value(U32::constant::<0>());
         });
         init.modify_broadcast_ru_high(|w| {
-            w.set_high_enable(true);
+            w.set_high_enable();
         });
         init.modify_broadcast_ru_high(|w| {
             w.set_high_value(U32::constant::<0>());
@@ -205,20 +205,20 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         // Here the vendor sets bit 17 of the channel TX-offset word: the MAC
         // reset's.
         init.modify_dump_complete_hesigb(|w| {
-            w.set_enable(false);
+            w.clear_enable();
         });
         // SOURCE: BLOB_MAC_VHT_BW_SIGNALING_20261103. The current pinned
         // leaf changes the named enable and preserves the opaque bit 22.
         init.modify_ersu_and_vht_control(|w| {
-            w.set_vht_bw_signaling_rts(false);
+            w.clear_vht_bw_signaling_rts();
         });
 
         // Two parent RMWs precede the complete clear leaf.
         init.modify_multi_bssid_control(|w| {
-            w.set_multi_bssid_enable(false);
+            w.clear_multi_bssid_enable();
         });
         init.modify_multi_bssid_control(|w| {
-            w.set_co_hosted_enable(false);
+            w.clear_co_hosted_enable();
         });
 
         // Complete hal_he_clr_multi_bssid. Preserve its explicit guard read
@@ -226,7 +226,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         // the same bit.
         if !init.read_multi_bssid_control().co_hosted_enable() {
             init.modify_multi_bssid_control(|w| {
-                w.set_multi_bssid_enable(false);
+                w.clear_multi_bssid_enable();
             });
             init.modify_multi_bssid_control(|w| {
                 w.set_multi_bssid_mask(0xff);
@@ -239,7 +239,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
             });
             for physical in (0..8).rev() {
                 init.modify_queue_control(element(physical), |w| {
-                    w.set_qos_null_to_translated_bss(false);
+                    w.clear_qos_null_to_translated_bss();
                 });
             }
         }
@@ -248,7 +248,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         // guard read and the repeated hosted-mask OR.
         if !init.read_multi_bssid_control().multi_bssid_enable() {
             init.modify_multi_bssid_control(|w| {
-                w.set_co_hosted_enable(false);
+                w.clear_co_hosted_enable();
             });
             init.modify_multi_bssid_control(|w| {
                 w.set_multi_bssid_mask(0xff);

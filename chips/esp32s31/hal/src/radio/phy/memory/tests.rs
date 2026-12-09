@@ -87,8 +87,8 @@ fn an_entry_writes_its_boundary_then_its_data_then_its_command() {
         });
         memory.modify_memory_command(|w| {
             w.set_memory_index(index)
-                .set_gain_write_or_pbus_command_bit_8(bit_8)
-                .set_pbus_command_bit_9(bit_9);
+                .assign_gain_write_or_pbus_command_bit_8(bit_8)
+                .assign_pbus_command_bit_9(bit_9);
         });
     };
     same_accesses(
@@ -143,7 +143,7 @@ fn gain_entry(hardware: &mut Hardware<'_, '_>, [data_0, data_1, data_2]: [u32; 3
     memory.modify_memory_command(|w| {
         w.set_bits_0_10_opaque(oer_portable_bounded::bits::U32::constant::<0>())
             .set_memory_index(index)
-            .set_gain_write_or_pbus_command_bit_8(true);
+            .set_gain_write_or_pbus_command_bit_8();
     });
 }
 
@@ -317,10 +317,10 @@ fn a_tx_cfr_entry_writes_its_word_its_index_then_pulses_the_commit() {
                 w.set_memory_index(0x9c);
             });
             memory.modify_memory_command(|w| {
-                w.set_tx_cfr_commit(true);
+                w.set_tx_cfr_commit();
             });
             memory.modify_memory_command(|w| {
-                w.set_tx_cfr_commit(false);
+                w.clear_tx_cfr_commit();
             });
         },
     );

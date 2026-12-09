@@ -80,10 +80,10 @@ fn a_sar_trigger_clears_then_sets_its_bit() {
         |hardware| {
             let fe = &mut phy_blocks_mut(hardware).phy_baseband_config_oracle.fe;
             fe.modify_power_detector_control(|w| {
-                w.set_sar_trigger(false);
+                w.clear_sar_trigger();
             });
             fe.modify_power_detector_control(|w| {
-                w.set_sar_trigger(true);
+                w.set_sar_trigger();
             });
         },
     );
@@ -190,22 +190,22 @@ fn a_tx_dc_measurement_sets_enable_then_pulses_start_and_its_clear_drops_both() 
         |hardware| {
             let fe = &mut phy_blocks_mut(hardware).phy_baseband_config_oracle.fe;
             fe.modify_tx_dc_measurement_control_status(|w| {
-                w.set_measurement_enable(true);
+                w.set_measurement_enable();
             });
             fe.modify_tx_dc_measurement_control_status(|w| {
-                w.set_measurement_start(false);
+                w.clear_measurement_start();
             });
             fe.modify_tx_dc_measurement_control_status(|w| {
-                w.set_measurement_start(true);
+                w.set_measurement_start();
             });
             let _ready = fe.read_tx_dc_measurement_control_status();
             let _i = fe.read_tx_dc_measurement_control_status();
             let _q = fe.read_tx_dc_measurement_control_status();
             fe.modify_tx_dc_measurement_control_status(|w| {
-                w.set_measurement_enable(false);
+                w.clear_measurement_enable();
             });
             fe.modify_tx_dc_measurement_control_status(|w| {
-                w.set_measurement_start(false);
+                w.clear_measurement_start();
             });
         },
     );
@@ -463,7 +463,7 @@ fn the_power_control_tone_clears_its_stop_and_scales_then_arms_its_first_path_at
                 w.set_selector_high(path_1::SelectorHigh::Cleared)
                     .set_bits_8_9_opaque(path_1::Bits8_9Opaque::Cleared)
                     .set_negated_step_or_attenuation(path_1::NegatedStepOrAttenuation::Cleared)
-                    .set_tone_enable_or_arm(false)
+                    .clear_tone_enable_or_arm()
                     .set_bits_19_27_opaque(path_1::Bits19_27Opaque::Cleared);
             });
         },
@@ -483,7 +483,7 @@ fn the_power_detector_s_tone_stop_disarms_both_paths_and_restores_the_scales() {
                 w.set_tone_enable_or_arm(crate::types::PhyTone::Disarmed);
             });
             fe.modify_tone_path_1_control(|w| {
-                w.set_tone_enable_or_arm(false);
+                w.clear_tone_enable_or_arm();
             });
             fe.modify_front_end_and_tone_stop_control(|w| {
                 w.set_bits_0_1_opaque(U32::constant::<3>());
@@ -535,19 +535,19 @@ fn the_power_detector_s_enable_clears_three_bits_sets_its_sar_and_reference_and_
             let blocks = phy_blocks_mut(hardware);
             let fe = &mut blocks.phy_baseband_config_oracle.fe;
             fe.modify_power_detector_control(|w| {
-                w.set_bit_2_opaque(false);
+                w.clear_bit_2_opaque();
             });
             fe.modify_power_detector_control(|w| {
-                w.set_bit_1_opaque(false);
+                w.clear_bit_1_opaque();
             });
             fe.modify_power_detector_control(|w| {
-                w.set_bit_3_opaque(false);
+                w.clear_bit_3_opaque();
             });
             fe.modify_power_detector_sar_control_status(|w| {
                 w.set_bits_12_13_opaque(U32::constant::<3>());
             });
             fe.modify_power_detector_sar_control_status(|w| {
-                w.set_bit_9_opaque(false);
+                w.clear_bit_9_opaque();
             });
             fe.write_power_detector_reference(|w| {
                 w.set_reference_code(0x016a);
@@ -580,19 +580,19 @@ fn the_background_mode_enables_the_detector_selects_mode_four_then_sets_bit_16()
                 let blocks = phy_blocks_mut(hardware);
                 let bb = &mut blocks.phy_baseband_config_oracle;
                 bb.fe.modify_power_detector_control(|w| {
-                    w.set_bit_2_opaque(false);
+                    w.clear_bit_2_opaque();
                 });
                 bb.fe.modify_power_detector_control(|w| {
-                    w.set_bit_1_opaque(false);
+                    w.clear_bit_1_opaque();
                 });
                 bb.fe.modify_power_detector_control(|w| {
-                    w.set_bit_3_opaque(false);
+                    w.clear_bit_3_opaque();
                 });
                 bb.fe.modify_power_detector_sar_control_status(|w| {
                     w.set_bits_12_13_opaque(U32::constant::<0x3>());
                 });
                 bb.fe.modify_power_detector_sar_control_status(|w| {
-                    w.set_bit_9_opaque(false);
+                    w.clear_bit_9_opaque();
                 });
                 bb.fe.write_power_detector_reference(|w| {
                     w.set_reference_code(0x016a);
@@ -604,7 +604,7 @@ fn the_background_mode_enables_the_detector_selects_mode_four_then_sets_bit_16()
                     .phy_baseband_config_oracle
                     .fe
                     .modify_power_detector_control(|w| {
-                        w.set_bit_16_opaque(true);
+                        w.set_bit_16_opaque();
                     });
             },
         );

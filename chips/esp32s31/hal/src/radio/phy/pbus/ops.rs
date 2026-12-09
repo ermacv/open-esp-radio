@@ -60,7 +60,7 @@ pub(crate) fn publish_command<P: Placement>(pbus: &mut PhyPbus<P>, command: supe
     use oer_chips_esp32s31_pac::fe::pbus_command::TEST_VALUE_WIDTH;
     let value = u32::from(command.value);
     pbus.modify_pbus_command(|w| {
-        w.set_transaction_start(true)
+        w.set_transaction_start()
             .set_selector(command.point.selector.into())
             .set_test_value_of_command(value)
             .set_path_of_command(
@@ -75,7 +75,7 @@ pub(crate) fn publish_command<P: Placement>(pbus: &mut PhyPbus<P>, command: supe
 /// SOURCE: ROM_REV0_PHY_PBUS.
 pub(crate) fn clear_transaction<P: Placement>(pbus: &mut PhyPbus<P>) {
     pbus.modify_pbus_command(|w| {
-        w.set_transaction_start(false);
+        w.clear_transaction_start();
     });
 }
 
@@ -158,6 +158,6 @@ pub(crate) fn clear_rxiq_root_status_second<P: Placement>(pbus: &mut PhyPbus<P>)
 pub(crate) fn initialize_front_end<P: Placement>(pbus: &mut PhyPbus<P>) {
     // SOURCE: ROM_REV0_PHY_FE_REG_INIT, S31_ESP_PACS_SVD.
     pbus.modify_read_result_0(|w| {
-        w.set_bit_20_opaque(true);
+        w.set_bit_20_opaque();
     });
 }

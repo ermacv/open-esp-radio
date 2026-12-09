@@ -169,10 +169,10 @@ impl<P: Placement, B: Placement, C: Placement> UsbPads<P, B, C> {
     pub fn disconnect(self) {
         let Self { mut pads, .. } = self;
         pads.modify_conf0(|pads| {
-            pads.set_pad_pull_override(true)
-                .set_dp_pullup(false)
-                .set_dm_pullup(false)
-                .set_usb_pad_enable(false);
+            pads.set_pad_pull_override()
+                .clear_dp_pullup()
+                .clear_dm_pullup()
+                .clear_usb_pad_enable();
         });
     }
 }
@@ -227,8 +227,8 @@ impl<P: Placement> EndpointRegisters for Endpoint<P> {
     ) {
         self.0.modify_int_ena(|enables| {
             enables
-                .set_serial_in_empty_int_ena(true)
-                .set_serial_out_recv_pkt_int_ena(true);
+                .set_serial_in_empty_int_ena()
+                .set_serial_out_recv_pkt_int_ena();
         });
     }
 }

@@ -144,6 +144,7 @@ impl<P: Placement, Q: Placement> PlatformClocks<P, Q> {
     /// Whether the Wi-Fi power gate reads open.
     pub(crate) fn wifi_power_open(&self) -> bool {
         self.lpcon.read_clk_conf().clk_wifipwr_en()
+            == oer_chips_esp32s31_pac::dictionaries::ClockGate::Enabled
     }
 }
 
@@ -154,7 +155,10 @@ impl<P: Placement, Q: Placement> PlatformClocks<P, Q> {
         if let ClockState::Held = *self.clocks.of(clock) {
             return;
         }
-        self.set_gate(clock, true);
+        self.set_gate(
+            clock,
+            oer_chips_esp32s31_pac::dictionaries::ClockGate::Enabled,
+        );
         if let PlatformClock::AnalogI2cMaster = clock {
             // SOURCE: ESP-IDF 4d80c1b2
             // `esp_hal_regi2c/esp32s31/include/hal/regi2c_ctrl_ll.h:66-69`
@@ -184,9 +188,15 @@ impl<P: Placement, Q: Placement> PlatformClocks<P, Q> {
                 // SOURCE: S31_ESP_PACS_SVD and the IDF header (the select's
                 // reset value 0, `ClkI2cMstSel160m::Default`).
                 source.set_i2c_master_source(ClkI2cMstSel160m::Default);
-                self.set_gate(clock, false);
+                self.set_gate(
+                    clock,
+                    oer_chips_esp32s31_pac::dictionaries::ClockGate::Disabled,
+                );
             }
-            PlatformClock::ModemCoexistence => self.set_gate(clock, false),
+            PlatformClock::ModemCoexistence => self.set_gate(
+                clock,
+                oer_chips_esp32s31_pac::dictionaries::ClockGate::Disabled,
+            ),
         }
         *self.clocks.of(clock) = ClockState::Free;
     }
@@ -196,12 +206,16 @@ impl<P: Placement, Q: Placement> PlatformClocks<P, Q> {
     /// SOURCE: esp-hal 1f646c5 `esp-hal/src/rtc_cntl/rtc/esp32s31.rs:670`
     /// and `esp-hal/src/soc/esp32s31/regi2c.rs` (`enable_wifi_power_clock`).
     pub(crate) fn open_wifi_power(&mut self) {
-        self.lpcon.set_modem_pwr_wifi_power_clock(true);
+        self.lpcon.set_modem_pwr_wifi_power_clock(
+            oer_chips_esp32s31_pac::dictionaries::ClockGate::Enabled,
+        );
     }
 
     /// Close the Wi-Fi power gate: the last write of Wi-Fi's power-down.
     pub(crate) fn close_wifi_power(&mut self) {
-        self.lpcon.set_modem_pwr_wifi_power_clock(false);
+        self.lpcon.set_modem_pwr_wifi_power_clock(
+            oer_chips_esp32s31_pac::dictionaries::ClockGate::Disabled,
+        );
     }
 
     /// Whether `clock`'s gate reads open: a test's and a diagnostic's
@@ -210,19 +224,34 @@ impl<P: Placement, Q: Placement> PlatformClocks<P, Q> {
     pub(crate) fn gate_open(&self, clock: PlatformClock) -> bool {
         match clock {
             PlatformClock::Pll160m => self.pll_f160m.read_ref_160m_ctrl0().reg_ref_160m_clk_en(),
-            PlatformClock::AnalogI2cMaster => self.lpcon.read_clk_conf().clk_i2c_mst_en(),
-            PlatformClock::ModemCoexistence => self.lpcon.read_clk_conf().clk_coex_en(),
+            PlatformClock::AnalogI2cMaster => {
+                self.lpcon.read_clk_conf().clk_i2c_mst_en()
+                    == oer_chips_esp32s31_pac::dictionaries::ClockGate::Enabled
+            }
+            PlatformClock::ModemCoexistence => {
+                self.lpcon.read_clk_conf().clk_coex_en()
+                    == oer_chips_esp32s31_pac::dictionaries::ClockGate::Enabled
+            }
         }
     }
 
-    fn set_gate(&mut self, clock: PlatformClock, on: bool) {
+    fn set_gate(
+        &mut self,
+        clock: PlatformClock,
+        gate: oer_chips_esp32s31_pac::dictionaries::ClockGate,
+    ) {
         match clock {
             // SOURCE: ESP-IDF 4d80c1b2 `components/esp_hal_clock/esp32s31/include/hal/clk_gate_ll.h:321-327`.
-            PlatformClock::Pll160m => self.pll_f160m.modify_ref_160m_ctrl0(|w| {
-                w.set_reg_ref_160m_clk_en(on);
+            PlatformClock::Pll160m => self.pll_f160m.modify_ref_160m_ctrl0(|w| match gate {
+                oer_chips_esp32s31_pac::dictionaries::ClockGate::Enabled => {
+                    w.set_reg_ref_160m_clk_en();
+                }
+                oer_chips_esp32s31_pac::dictionaries::ClockGate::Disabled => {
+                    w.clear_reg_ref_160m_clk_en();
+                }
             }),
-            PlatformClock::AnalogI2cMaster => self.lpcon.set_i2c_ana_mst_master_clock(on),
-            PlatformClock::ModemCoexistence => self.lpcon.set_coex_function_clock(on),
+            PlatformClock::AnalogI2cMaster => self.lpcon.set_i2c_ana_mst_master_clock(gate),
+            PlatformClock::ModemCoexistence => self.lpcon.set_coex_function_clock(gate),
         }
     }
 

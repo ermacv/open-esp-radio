@@ -223,7 +223,7 @@ fn an_enabled_multiple_bssid_keeps_the_co_hosted_fields() {
         .mac
         .wifi_mac_he_init_suffix
         .modify_multi_bssid_control(|w| {
-            w.set_multi_bssid_enable(true);
+            w.set_multi_bssid_enable();
         });
     let mut hosted = peer(crate::types::MacHeAutoAckErsu::Allowed);
     hosted.max_co_hosted_bssid_indicator = Some(3);

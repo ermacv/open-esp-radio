@@ -328,7 +328,7 @@ mod on_the_journal {
             let sensor = &mut phy_blocks_mut(hardware).lp_tsens;
             ops::set_power(sensor, PowerUp::Enabled);
             sensor.modify_clk_conf(|w| {
-                w.set_clk_en(true);
+                w.set_clk_en();
             });
             let sensor = &phy_blocks(hardware).lp_tsens;
             (sensor.read_ctrl(), sensor.read_clk_conf())
@@ -368,13 +368,13 @@ mod on_the_journal {
     fn acquired(hardware: &mut Hardware<'_, '_>) {
         let blocks = phy_blocks_mut(hardware);
         blocks.pmu_radio.modify_ana_peri_pwr_ctrl(|w| {
-            w.set_rstb_perif_i2c(false);
+            w.clear_rstb_perif_i2c();
         });
         blocks.pmu_radio.modify_ana_peri_pwr_ctrl(|w| {
-            w.set_xpd_perif_i2c(true);
+            w.set_xpd_perif_i2c();
         });
         blocks.pmu_radio.modify_ana_peri_pwr_ctrl(|w| {
-            w.set_rstb_perif_i2c(true);
+            w.set_rstb_perif_i2c();
         });
         blocks.lp_periclkrst.modify_tsens_ctrl(|w| {
             w.set_lp_tsens_clk_en(LpTsensClkEn::Enabled);
@@ -400,7 +400,7 @@ mod on_the_journal {
             w.set_lp_tsens_clk_en(LpTsensClkEn::Disabled);
         });
         blocks.pmu_radio.modify_ana_peri_pwr_ctrl(|w| {
-            w.set_xpd_perif_i2c(false);
+            w.clear_xpd_perif_i2c();
         });
     }
 
@@ -436,16 +436,16 @@ mod on_the_journal {
             |hardware| {
                 let blocks = phy_blocks_mut(hardware);
                 blocks.lp_tsens.modify_clk_conf(|w| {
-                    w.set_clk_en(true);
+                    w.set_clk_en();
                 });
                 blocks.lp_periclkrst.modify_tsens_ctrl(|w| {
                     w.set_lp_tsens_clk_en(LpTsensClkEn::Enabled);
                 });
                 blocks.lp_tsens.modify_clk_conf(|w| {
-                    w.set_bit_23_opaque(true);
+                    w.set_bit_23_opaque();
                 });
                 blocks.lp_tsens.modify_clk_conf(|w| {
-                    w.set_bit_9_opaque(true);
+                    w.set_bit_9_opaque();
                 });
                 acquired(hardware);
             },
@@ -468,16 +468,16 @@ mod on_the_journal {
             |hardware| {
                 let blocks = phy_blocks_mut(hardware);
                 blocks.lp_tsens.modify_clk_conf(|w| {
-                    w.set_clk_en(true);
+                    w.set_clk_en();
                 });
                 blocks.lp_periclkrst.modify_tsens_ctrl(|w| {
                     w.set_lp_tsens_clk_en(LpTsensClkEn::Enabled);
                 });
                 blocks.lp_tsens.modify_clk_conf(|w| {
-                    w.set_bit_23_opaque(true);
+                    w.set_bit_23_opaque();
                 });
                 blocks.lp_tsens.modify_clk_conf(|w| {
-                    w.set_bit_9_opaque(true);
+                    w.set_bit_9_opaque();
                 });
                 acquired(hardware);
                 released(hardware);

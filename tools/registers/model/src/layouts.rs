@@ -1398,10 +1398,16 @@ fn render_field(
             "    pub const fn {name}(self) -> bool {{ self.0 & 0x{shifted:x} != 0 }}\n"
         );
         if builders {
+            // A one-bit field: the pair without an argument for a literal,
+            // the value form for a value the caller holds.
             let _ = writeln!(
                 output,
-                "    /// This value with `{}` set to `value`.\n\
-                 pub const fn with_{name}(self, value: bool) -> Self {{\n\
+                "    /// This value with `{0}` set to one.\n\
+                 pub const fn with_{name}(self) -> Self {{ Self(self.0 | 0x{shifted:x}) }}\n\n\
+                 /// This value with `{0}` cleared to zero.\n\
+                 pub const fn without_{name}(self) -> Self {{ Self(self.0 & 0x{keep:x}) }}\n\n\
+                 /// This value with `{0}` one if `value`, zero otherwise.\n\
+                 pub const fn with_{name}_assigned(self, value: bool) -> Self {{\n\
                  if value {{ Self(self.0 | 0x{shifted:x}) }} else {{ Self(self.0 & 0x{keep:x}) }}\n\
                  }}\n",
                 field.name

@@ -17,14 +17,14 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
             self.mac
                 .wifi_mac_tx_queue_vector
                 .modify_length_control(element(bank), |w| {
-                    w.set_txrx_queue_antenna_enable(false);
+                    w.clear_txrx_queue_antenna_enable();
                 });
         }
         for bank in (0..4).rev() {
             self.mac
                 .wifi_mac_antenna_init
                 .modify_bank_control(element(bank), |w| {
-                    w.set_bit_2_opaque(false);
+                    w.clear_bit_2_opaque();
                 });
         }
 
@@ -33,34 +33,34 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         for bank in (0..4).rev() {
             let vectors = &mut self.mac.wifi_mac_tx_queue_vector;
             vectors.modify_length_control(element(bank), |w| {
-                w.set_tx_queue_antenna_last(false);
+                w.clear_tx_queue_antenna_last();
             });
             vectors.modify_length_control(element(bank), |w| {
-                w.set_tx_queue_antenna_enable(true);
+                w.set_tx_queue_antenna_enable();
             });
             vectors.modify_length_control(element(bank), |w| {
-                w.set_tx_queue_antenna_value(false);
+                w.clear_tx_queue_antenna_value();
             });
         }
         for bank in (0..4).rev() {
             let init = &mut self.mac.wifi_mac_antenna_init;
             init.modify_bank_control(element(bank), |w| {
-                w.set_bit_3_opaque(false);
+                w.clear_bit_3_opaque();
             });
             init.modify_bank_control(element(bank), |w| {
-                w.set_bit_5_opaque(true);
+                w.set_bit_5_opaque();
             });
             init.modify_bank_control(element(bank), |w| {
-                w.set_bit_4_opaque(false);
+                w.clear_bit_4_opaque();
             });
         }
 
         let init = &mut self.mac.wifi_mac_antenna_init;
         init.modify_common_control(|w| {
-            w.set_bit_2_opaque(false);
+            w.clear_bit_2_opaque();
         });
         init.modify_common_control(|w| {
-            w.set_bit_5_opaque(true);
+            w.set_bit_5_opaque();
         });
     }
 }

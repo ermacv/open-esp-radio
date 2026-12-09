@@ -71,7 +71,10 @@ fn timer0_clock_start_preserves_reset_and_the_watchdog_and_timer1_clocks() {
         let before = mwdt.clock.read_timergrp0_ctrl0();
         mwdt.start_timer0_clock();
         let after = mwdt.clock.read_timergrp0_ctrl0();
-        assert!(after.reg_timergrp0_t0_clk_en());
+        assert_eq!(
+            after.reg_timergrp0_t0_clk_en(),
+            oer_chips_esp32s31_pac::dictionaries::ClockGate::Enabled
+        );
         assert_eq!(after.reg_timergrp0_t0_src_sel().get(), 0, "XTAL");
         assert_eq!(after.reg_timergrp0_rst_en(), before.reg_timergrp0_rst_en());
         assert_eq!(
@@ -160,15 +163,28 @@ fn group_one_runs_out_of_reset_with_its_watchdog_and_both_timers_on_xtal() {
         Mwdt1Registers::host(&mut words, &mut clock).expect("host memory holds the blocks");
     mwdt.start_clock();
     let control = mwdt.clock.read_timergrp1_ctrl0();
-    assert!(
-        control.reg_timergrp1_apb_clk_en()
-            && !control.reg_timergrp1_rst_en()
-            && control.reg_timergrp1_wdt_clk_en()
+    assert_eq!(
+        control.reg_timergrp1_apb_clk_en(),
+        oer_chips_esp32s31_pac::dictionaries::ClockGate::Enabled
+    );
+    assert_eq!(
+        control.reg_timergrp1_rst_en(),
+        oer_chips_esp32s31_pac::dictionaries::Reset::Released
+    );
+    assert_eq!(
+        control.reg_timergrp1_wdt_clk_en(),
+        oer_chips_esp32s31_pac::dictionaries::ClockGate::Enabled
     );
     assert_eq!(control.reg_timergrp1_wdt_src_sel().get(), 0, "XTAL");
-    assert!(control.reg_timergrp1_t0_clk_en());
+    assert_eq!(
+        control.reg_timergrp1_t0_clk_en(),
+        oer_chips_esp32s31_pac::dictionaries::ClockGate::Enabled
+    );
     assert_eq!(control.reg_timergrp1_t0_src_sel().get(), 0, "XTAL");
-    assert!(control.reg_timergrp1_t1_clk_en());
+    assert_eq!(
+        control.reg_timergrp1_t1_clk_en(),
+        oer_chips_esp32s31_pac::dictionaries::ClockGate::Enabled
+    );
     assert_eq!(control.reg_timergrp1_t1_src_sel().get(), 0, "XTAL");
     assert!(control.reg_timergrp1_force_norst(), "other fields are kept");
     drop(mwdt);

@@ -230,12 +230,14 @@ reserved = { mask = 0x3fffffff, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGIST
 
 [[registers.fields]]
 name = "LP_EFUSE_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "30"
 class = "plain"
 description = "need_des"
 
 [[registers.fields]]
 name = "LP_EFUSE_RST_EN"
+values = { dictionary = "RESET" }
 bits = "31"
 class = "plain"
 description = "need_des"
@@ -347,12 +349,14 @@ reserved = { mask = 0x3fffffff, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGIST
 
 [[registers.fields]]
 name = "LP_RNG_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "30"
 class = "plain"
 description = "Random number generator clock enable; set after reset."
 
 [[registers.fields]]
 name = "LP_RNG_RST_EN"
+values = { dictionary = "RESET" }
 bits = "31"
 class = "plain"
 description = "Random number generator reset; the generator runs only while it is clear."

@@ -34,7 +34,7 @@ fn layout_constant_values_are_checked_even_in_runtime_builders() {
     // The fields on both sides of OWNER set by their own setters; the
     // constant setter replaces OWNER's three bits and keeps the others.
     let image = layouts::RxDescriptorControl::ZERO
-        .with_top(true)
+        .with_top()
         .with_length(0x0abc_def0)
         .and_then(|image| image.with_owner(3))
         .expect("the values fit their fields")

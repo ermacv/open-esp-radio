@@ -57,7 +57,7 @@ fn behaviour() {
         // The modify keeps read-only and reserved bits, zeroes the trigger
         // and the zero-only field.
         task.modify_config(|w| {
-            w.set_enable(true)
+            w.set_enable()
                 .set_level(radio::config::LevelRange::new(3).expect("3 is writable"));
         });
         println!(
@@ -70,7 +70,7 @@ fn behaviour() {
         });
         let status = task.sample_status();
         println!("status done={} error={}", status.done(), status.error());
-        task.acknowledge_status(status.retain_error(false));
+        task.acknowledge_status(status.drop_error());
         let busy = task.start_cmd_go(true).expect_err("BUSY reads one");
         println!(
             "busy running={:x} go_busy={}",
@@ -84,7 +84,7 @@ fn behaviour() {
             w.set_value(0x1234);
         });
         task.modify_ch_conf(oer_portable_bounded::Index::new(1).expect("index 1"), |w| {
-            w.set_en(true);
+            w.set_en();
         });
         println!("ch1 cnt {:x}", task.read_ch1_cnt().n());
         task.store_vendor_word();
@@ -93,10 +93,7 @@ fn behaviour() {
         println!("observed version {}", irq.read_config().version());
         let events = irq.sample_radio_events();
         println!("events rx={} tx={}", events.rx(), events.tx());
-        irq.acknowledge_radio_events(
-            events.retain_tx(false),
-            Some(radio::RadioEventsConsumed::Aux),
-        );
+        irq.acknowledge_radio_events(events.drop_tx(), Some(radio::RadioEventsConsumed::Aux));
         irq.mask_and_clear_events();
     }
     for (offset, what) in [

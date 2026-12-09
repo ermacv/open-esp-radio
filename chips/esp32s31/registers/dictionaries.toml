@@ -10,6 +10,13 @@ width = 1
 values = [{ name = "RELEASED", value = 0x0, description = "The block's reset is released.", sources = ["S31_MODEM_SYSCON_STRUCT", "S31_ESP_PACS_SVD", "IDF_S31_TSENS_POWER_LIFECYCLE"] }, { name = "ASSERTED", value = 0x1, description = "The block's reset is asserted.", sources = ["S31_MODEM_SYSCON_STRUCT", "S31_ESP_PACS_SVD", "IDF_S31_TSENS_POWER_LIFECYCLE"] }]
 sources = ["S31_MODEM_SYSCON_STRUCT", "S31_ESP_PACS_SVD", "IDF_S31_TSENS_POWER_LIFECYCLE"]
 
+[[dictionaries]]
+name = "CLOCK_GATE"
+description = "A block's clock gate: the block's clock is disabled or enabled. A field's membership is its clock link's source."
+width = 1
+values = [{ name = "DISABLED", value = 0x0, description = "The block's clock is disabled.", sources = ["S31_MODEM_SYSCON_STRUCT", "S31_ESP_PACS_SVD"] }, { name = "ENABLED", value = 0x1, description = "The block's clock is enabled.", sources = ["S31_MODEM_SYSCON_STRUCT", "S31_ESP_PACS_SVD"] }]
+sources = ["S31_MODEM_SYSCON_STRUCT", "S31_ESP_PACS_SVD"]
+
 [[flags]]
 name = "ICG_STATE_MAP"
 flag = "ICG_STATE"

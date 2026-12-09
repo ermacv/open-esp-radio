@@ -63,7 +63,10 @@ fn a_release_writes_the_known_values_whatever_the_boot_left() {
     let (mut lpcon, mut clkrst) = memory();
     let mut clocks = PlatformClocks::host(&mut lpcon, &mut clkrst).expect("memory holds the words");
     for clock in ALL {
-        clocks.set_gate(clock, true);
+        clocks.set_gate(
+            clock,
+            oer_chips_esp32s31_pac::dictionaries::ClockGate::Enabled,
+        );
     }
     let mut source = Source(ClkI2cMstSel160m::I2cMst160m);
     for clock in ALL {
@@ -90,7 +93,10 @@ fn a_release_writes_the_known_values_whatever_the_boot_left() {
 /// no release writes it, whatever was there.
 #[test]
 fn the_160_mhz_gate_is_opened_and_never_written_at_a_release() {
-    for before in [false, true] {
+    for before in [
+        oer_chips_esp32s31_pac::dictionaries::ClockGate::Disabled,
+        oer_chips_esp32s31_pac::dictionaries::ClockGate::Enabled,
+    ] {
         let (mut lpcon, mut clkrst) = memory();
         let mut source = Source(ClkI2cMstSel160m::Default);
         {
@@ -137,7 +143,7 @@ fn the_modem_low_power_word_is_read_only_with_the_radio_s_open_bus() {
             w.set_reg_modem_clk_en(RegModemClkEn::Enabled);
         });
         parts.hp_sys_clkrst_radio.modify_modem_conf(|w| {
-            w.set_modem_apb_clk_en(true).set_modem_rst_en(false);
+            w.set_modem_apb_clk_en().clear_modem_rst_en();
         });
         let (_, bus) = registers.observe_power();
         assert!(

@@ -144,7 +144,9 @@ fn names_lose_the_block_prefix() {
     let rust = rendered();
     for item in [
         "pub fn modify_config(&mut self, change: impl FnOnce(&mut config::W))",
-        "pub fn set_enable(&mut self, value: bool)",
+        "pub fn set_enable(&mut self) -> &mut Self",
+        "pub fn clear_enable(&mut self) -> &mut Self",
+        "pub fn assign_enable(&mut self, value: bool) -> &mut Self",
         "pub fn read_slot(&self, index: oer_portable_bounded::Index<4>) -> slot::R",
         "pub fn read_ch_conf(&self, index: oer_portable_bounded::Index<2>) -> ch_conf::R",
         "pub fn read_ch1_cnt(&self) -> ch_cnt::R",
@@ -391,6 +393,57 @@ fn a_link_into_an_unheld_word_has_no_control() {
         ),
     ]);
     assert!(!rendered.contains("fn set_radio0_bus_clock"));
+}
+
+/// The fixture with `RADIO_CLK_EN` in the held `MODE` word, linked as
+/// `RADIO0`'s bus clock, and `field` the field's other lines.
+fn linked_clock(field: &str) -> [(&'static str, String, String); 2] {
+    [
+        (
+            "types/counter.toml",
+            "name = \"STEP\"\nbits = \"3:0\"\nclass = \"plain\"\n".to_owned(),
+            format!(
+                "name = \"STEP\"\nbits = \"3:0\"\nclass = \"plain\"\n\n\
+                 [[registers.fields]]\nname = \"RADIO_CLK_EN\"\nbits = \"4\"\nclass = \"plain\"\n{field}"
+            ),
+        ),
+        (
+            "chip.toml",
+            "name = \"RADIO0\"\ntype = \"RADIO\"\nbase = 0x60000000\nextent = { size = 0x1000 }\nsources = [\"SRC_HEADER\"]\n".to_owned(),
+            "name = \"RADIO0\"\ntype = \"RADIO\"\nbase = 0x60000000\nextent = { size = 0x1000 }\nsources = [\"SRC_HEADER\"]\n\
+             clocks = [\n  { role = \"bus\", field = \"COUNTER.MODE.RADIO_CLK_EN\", sources = [\"SRC_HEADER\"] },\n]\n"
+                .to_owned(),
+        ),
+    ]
+}
+
+fn edits<'a>(owned: &'a [(&'static str, String, String)]) -> Vec<(&'static str, &'a str, &'a str)> {
+    owned
+        .iter()
+        .map(|(path, from, to)| (*path, from.as_str(), to.as_str()))
+        .collect()
+}
+
+#[test]
+fn a_linked_one_bit_field_without_named_values_is_refused() {
+    let error = rejection(&edits(&linked_clock("")));
+    assert!(error.reason.contains("carries named values"), "{error}");
+}
+
+#[test]
+fn a_linked_field_s_control_takes_its_named_values() {
+    let rendered = rendered_with(&edits(&linked_clock(
+        "values = [{ name = \"CLOSED\", value = 0x0, sources = [\"SRC_HEADER\"] }, \
+         { name = \"OPEN\", value = 0x1, sources = [\"SRC_HEADER\"] }]\n",
+    )));
+    assert!(
+        rendered.contains("pub fn set_radio0_bus_clock(&mut self, gate: mode::RadioClkEn)"),
+        "{rendered}"
+    );
+    // The field has its values' setter and getter, not the bit's forms.
+    assert!(rendered.contains("pub fn set_radio_clk_en(&mut self, value: RadioClkEn)"));
+    assert!(!rendered.contains("pub fn clear_radio_clk_en("));
+    assert!(!rendered.contains("pub fn assign_radio_clk_en("));
 }
 
 #[test]

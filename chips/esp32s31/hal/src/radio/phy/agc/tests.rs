@@ -84,7 +84,7 @@ fn the_baseband_update_writes_its_images_and_fields_in_the_rom_s_order() {
             agc.wifi_bb_brx.initialize_agc_update_8070();
             agc.wifi_bb.initialize_agc_update_78a4();
             agc.wifi_bb_brx.modify_rx_11b_mode_control(|w| {
-                w.set_bit_26_opaque(false);
+                w.clear_bit_26_opaque();
             });
             agc.wifi_bb_brx.initialize_agc_update_8010();
             agc.wifi_bb_brx.initialize_agc_update_8018();
@@ -123,7 +123,7 @@ fn the_enable_clears_the_antenna_bit_and_pulses_the_force() {
         },
         |agc| {
             agc.wifi_bb.modify_agc_antenna_control(|w| {
-                w.set_bit_29_opaque(false);
+                w.clear_bit_29_opaque();
             });
             agc.wifi_bb.modify_agc_shared_control(|w| {
                 w.set_forced_gain_enable(ForcedGainEnable::Enabled);
@@ -144,7 +144,7 @@ fn the_disable_sets_the_antenna_bit() {
         },
         |agc| {
             agc.wifi_bb.modify_agc_antenna_control(|w| {
-                w.set_bit_29_opaque(true);
+                w.set_bit_29_opaque();
             });
         },
     );
@@ -221,9 +221,9 @@ fn the_saturation_s_enable_and_disable_differ_in_their_bits_and_threshold() {
         |agc| {
             agc.wifi_bb.initialize_rf_rx_saturation_config();
             agc.wifi_bb.modify_agc_saturation_control(|w| {
-                w.set_bit_19_opaque(true)
-                    .set_bit_24_opaque(true)
-                    .set_bit_28_opaque(true)
+                w.set_bit_19_opaque()
+                    .set_bit_24_opaque()
+                    .set_bit_28_opaque()
                     .set_bits_30_31_opaque(U32::constant::<0x3>());
             });
             agc.wifi_bb.modify_agc_saturation_control(|w| {
@@ -238,9 +238,9 @@ fn the_saturation_s_enable_and_disable_differ_in_their_bits_and_threshold() {
         |agc| {
             agc.wifi_bb.initialize_rf_rx_saturation_config();
             agc.wifi_bb.modify_agc_saturation_control(|w| {
-                w.set_bit_19_opaque(false)
-                    .set_bit_24_opaque(false)
-                    .set_bit_28_opaque(false)
+                w.clear_bit_19_opaque()
+                    .clear_bit_24_opaque()
+                    .clear_bit_28_opaque()
                     .set_bits_30_31_opaque(U32::constant::<0x0>());
             });
             agc.wifi_bb.modify_agc_saturation_control(|w| {
@@ -260,7 +260,7 @@ fn the_post_initialization_writes_the_saturation_gain_to_both_words() {
         },
         |agc| {
             agc.wifi_bb.modify_agc_saturation_control(|w| {
-                w.set_bit_26_opaque(true);
+                w.set_bit_26_opaque();
             });
             agc.wifi_bb.write_saturation_gain_low(|w| {
                 w.set_value(0x0818_212d);
@@ -346,7 +346,7 @@ fn the_antenna_clears_its_selection_then_sets_0x34_then_both_thresholds_0x1e() {
             let agc = &mut phy_blocks_mut(hardware).phy_agc_oracle;
             agc.wifi_bb.modify_antenna_control_0(|w| {
                 w.set_bits_0_10_opaque(U32::constant::<0x0>())
-                    .set_bit_12_opaque(false);
+                    .clear_bit_12_opaque();
             });
             agc.wifi_bb.modify_agc_antenna_control(|w| {
                 w.set_bits_11_17_opaque(U32::constant::<0x34>());
@@ -383,10 +383,10 @@ fn the_dc_memory_clear_sets_its_bit_then_clears_it() {
         |hardware| {
             let agc = &mut phy_blocks_mut(hardware).phy_agc_oracle;
             agc.wifi_bb.modify_dc_memory_control(|w| {
-                w.set_bit_20_opaque(true);
+                w.set_bit_20_opaque();
             });
             agc.wifi_bb.modify_dc_memory_control(|w| {
-                w.set_bit_20_opaque(false);
+                w.clear_bit_20_opaque();
             });
         },
     );

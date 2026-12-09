@@ -77,11 +77,11 @@ impl<P: Placement, Q: Placement> FlashCommandRegisters for FlashRegisters<P, Q> 
             DummyPhase::Cycles(length) => (true, length),
         };
         self.spi1.modify_user(|w| {
-            w.set_usr_mosi(false)
-                .set_usr_miso(true)
-                .set_usr_command(true)
-                .set_usr_addr(true)
-                .set_usr_dummy(dummy);
+            w.clear_usr_mosi()
+                .set_usr_miso()
+                .set_usr_command()
+                .set_usr_addr()
+                .assign_usr_dummy(dummy);
         });
         self.spi1.modify_user2(|w| {
             w.set_usr_command_bitlen(U32::constant::<7>())
@@ -206,22 +206,22 @@ impl<P: Placement, Q: Placement> FlashTimingRegisters for FlashRegisters<P, Q> {
 
     fn select_tuning_input(&mut self, _: Access<'_>) {
         self.spi0.modify_spi_mem_clock(|w| {
-            w.set_spi_mem_clk_equ_sysclk(true)
+            w.set_spi_mem_clk_equ_sysclk()
                 .set_spi_mem_clkcnt_n(0)
                 .set_spi_mem_clkcnt_h(0)
                 .set_spi_mem_clkcnt_l(0);
         });
         self.spi1.modify_clock(|w| {
-            w.set_clk_equ_sysclk(true)
+            w.set_clk_equ_sysclk()
                 .set_clkcnt_n(0)
                 .set_clkcnt_h(0)
                 .set_clkcnt_l(0);
         });
         self.spi0.modify_spi_mem_ctrl(|w| {
-            w.set_spi_mem_fdummy_rin(true);
+            w.set_spi_mem_fdummy_rin();
         });
         self.spi1.modify_ctrl(|w| {
-            w.set_fdummy_rin(true);
+            w.set_fdummy_rin();
         });
     }
 
@@ -252,15 +252,15 @@ impl<P: Placement, Q: Placement> FlashTimingRegisters for FlashRegisters<P, Q> {
         });
         let calibrated = timing.extra_dummy.get() != 0;
         self.spi0.modify_spi_mem_timing_cali(|w| {
-            w.set_spi_mem_timing_clk_ena(true);
+            w.set_spi_mem_timing_clk_ena();
             if cache {
-                w.set_spi_mem_timing_cali(calibrated)
+                w.assign_spi_mem_timing_cali(calibrated)
                     .set_spi_mem_extra_dummy_cyclelen(timing.extra_dummy);
             }
         });
         self.spi0.trigger_spi_mem_timing_cali_update();
         self.spi1.modify_timing_cali(|w| {
-            w.set_timing_cali(calibrated)
+            w.assign_timing_cali(calibrated)
                 .set_extra_dummy_cyclelen(timing.extra_dummy);
         });
         // SPI1 has no update: FLASH_SPI0's latches the shared delay path.
@@ -270,23 +270,23 @@ impl<P: Placement, Q: Placement> FlashTimingRegisters for FlashRegisters<P, Q> {
     fn restore_timing(&mut self, _: Access<'_>, saved: FlashTimingWords) {
         let clock = saved.spi0_clock;
         self.spi0.modify_spi_mem_clock(|w| {
-            w.set_spi_mem_clk_equ_sysclk(clock.spi_mem_clk_equ_sysclk())
+            w.assign_spi_mem_clk_equ_sysclk(clock.spi_mem_clk_equ_sysclk())
                 .set_spi_mem_clkcnt_n(clock.spi_mem_clkcnt_n())
                 .set_spi_mem_clkcnt_h(clock.spi_mem_clkcnt_h())
                 .set_spi_mem_clkcnt_l(clock.spi_mem_clkcnt_l());
         });
         let clock = saved.spi1_clock;
         self.spi1.modify_clock(|w| {
-            w.set_clk_equ_sysclk(clock.clk_equ_sysclk())
+            w.assign_clk_equ_sysclk(clock.clk_equ_sysclk())
                 .set_clkcnt_n(clock.clkcnt_n())
                 .set_clkcnt_h(clock.clkcnt_h())
                 .set_clkcnt_l(clock.clkcnt_l());
         });
         self.spi0.modify_spi_mem_ctrl(|w| {
-            w.set_spi_mem_fdummy_rin(saved.spi0_fdummy_rin);
+            w.assign_spi_mem_fdummy_rin(saved.spi0_fdummy_rin);
         });
         self.spi1.modify_ctrl(|w| {
-            w.set_fdummy_rin(saved.spi1_fdummy_rin);
+            w.assign_fdummy_rin(saved.spi1_fdummy_rin);
         });
         let mode = saved.din_mode;
         self.spi0.modify_spi_mem_din_mode(|w| {
@@ -314,13 +314,13 @@ impl<P: Placement, Q: Placement> FlashTimingRegisters for FlashRegisters<P, Q> {
         });
         let timing = saved.spi1_timing;
         self.spi1.modify_timing_cali(|w| {
-            w.set_timing_cali(timing.timing_cali())
+            w.assign_timing_cali(timing.timing_cali())
                 .set_extra_dummy_cyclelen(timing.extra_dummy_cyclelen());
         });
         let timing = saved.spi0_timing;
         self.spi0.modify_spi_mem_timing_cali(|w| {
-            w.set_spi_mem_timing_clk_ena(timing.spi_mem_timing_clk_ena())
-                .set_spi_mem_timing_cali(timing.spi_mem_timing_cali())
+            w.assign_spi_mem_timing_clk_ena(timing.spi_mem_timing_clk_ena())
+                .assign_spi_mem_timing_cali(timing.spi_mem_timing_cali())
                 .set_spi_mem_extra_dummy_cyclelen(timing.spi_mem_extra_dummy_cyclelen());
         });
         self.spi0.trigger_spi_mem_timing_cali_update();
@@ -357,8 +357,8 @@ impl<P: Placement, Q: Placement> MmuRegisters for FlashRegisters<P, Q> {
         });
         self.spi0.modify_mmu_item_content(|w| {
             w.set_paddr(page.unwrap_or(U32::constant::<0>()))
-                .set_valid(page.is_some())
-                .set_sensitive(false);
+                .assign_valid(page.is_some())
+                .clear_sensitive();
         });
     }
 }

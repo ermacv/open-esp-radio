@@ -28,7 +28,7 @@ pub(crate) fn clear_rf_baseband_control<P: Placement>(syscon: &mut ModemSysconRa
 /// before executing the baseband calibration sequence.
 pub fn enable_calibration_clock<P: PhyPlacement>(clock: &mut ClockRegisters<P>) {
     clock.fe.modify_word_0800_opaque(|w| {
-        w.set_bit_2_opaque(true);
+        w.set_bit_2_opaque();
     });
 }
 
@@ -37,7 +37,7 @@ pub fn enable_calibration_clock<P: PhyPlacement>(clock: &mut ClockRegisters<P>) 
 /// SOURCE: BLOB_LIBPHY_PHY_BB_INIT.
 pub fn disable_calibration_clock<P: PhyPlacement>(clock: &mut ClockRegisters<P>) {
     clock.fe.modify_word_0800_opaque(|w| {
-        w.set_bit_2_opaque(false);
+        w.clear_bit_2_opaque();
     });
 }
 
