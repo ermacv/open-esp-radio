@@ -27,6 +27,16 @@ pub const SIDECAR_SCHEMA: u32 = 3;
 /// The link list's schema.
 pub const LIST_SCHEMA: u32 = 1;
 
+/// The target rustflag naming the facts driver `identity`.
+///
+/// The image build adds it to the rustflags of every crate it compiles for
+/// the target, so that Cargo, which fingerprints a unit's flags, compiles
+/// every crate again when the driver changes, before a link reads facts
+/// another driver wrote. rustc takes the `cfg` and no code reads it.
+pub fn driver_flag(identity: &str) -> String {
+    format!("--cfg=oer_compiler_facts_driver=\"{identity}\"")
+}
+
 /// The sidecar of the crate whose output stem is `stem`
 /// (`<out-dir>/<crate><extra-filename>`).
 pub fn sidecar_path(stem: &Path) -> PathBuf {

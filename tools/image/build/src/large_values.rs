@@ -152,7 +152,9 @@ fn workspace(cache: &impl Cache, stdout: &[u8]) -> Result<Workspace> {
     })
 }
 
-/// Install the reporter without changing Cargo's artifact namespace or rustc arguments.
+/// Install the reporter without changing Cargo's artifact namespace or rustc
+/// arguments: the driver's identity, which the caller gives Cargo as a
+/// target rustflag ([`oer_tools_image_taken::driver_flag`]).
 pub(crate) fn configure(
     parent: Parent,
     command: &mut Program,
@@ -160,8 +162,9 @@ pub(crate) fn configure(
     target: &Path,
     rust_target: &str,
     limit: u64,
-) -> Result<()> {
+) -> Result<String> {
     let binary = crate::compiler::build_host_tool(parent, root, target, BINARY, BINARY)?;
+    let identity = oer_tools_os_durable::sha256_file(&oer_tools_os_durable::Host, &binary)?;
     let manifests: Vec<_> = workspace(&HostCache, &metadata(parent, root, target)?)?
         .packages
         .into_iter()
@@ -176,11 +179,8 @@ pub(crate) fn configure(
         )
         .env("OER_LARGE_VALUES_TARGET", rust_target)
         .env("OER_LARGE_VALUES_LIMIT", limit.to_string())
-        .env(
-            "OER_LARGE_VALUES_DRIVER_ID",
-            oer_tools_os_durable::sha256_file(&oer_tools_os_durable::Host, &binary)?,
-        );
-    Ok(())
+        .env("OER_LARGE_VALUES_DRIVER_ID", &identity);
+    Ok(identity)
 }
 
 #[derive(Deserialize)]
