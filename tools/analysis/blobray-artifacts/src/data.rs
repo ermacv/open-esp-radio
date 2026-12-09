@@ -172,19 +172,20 @@ impl PreparedObject<'_> {
         let mut unknown_relocation_extents = 0;
         for relocation in contents.relocations(index).map_err(elf)? {
             control.checkpoint(1)?;
-            // RESTRICTION: the widths of the reading this one replaced
-            // (`object` 0.40), which knew `NONE`, `32` and `64` alone; every
-            // other type counts as an unknown extent. Removed by tasks/619's
-            // next pull request, which takes the table's `Data(n)` of every
-            // type.
-            let known = matches!(
-                object::elf::RelocationType(relocation.r_type),
-                object::elf::R_RISCV_NONE | object::elf::R_RISCV_32 | object::elf::R_RISCV_64
-            );
+            // The bytes a relocation writes are the table's `Data(n)`;
+            // `NONE` writes none. Every other form (an instruction's
+            // immediate, a ULEB128, a hint such as `RELAX` or `ALIGN`, which
+            // a link may answer by moving bytes) has no extent this reader
+            // establishes.
             let width = match oer_tools_analysis_riscv_program::rv32::kind(relocation.r_type).field
             {
-                Field::None if known => continue,
-                Field::Data(width) if known => width,
+                Field::Data(width) => width,
+                Field::None
+                    if object::elf::RelocationType(relocation.r_type)
+                        == object::elf::R_RISCV_NONE =>
+                {
+                    continue;
+                }
                 _ => {
                     unknown_relocation_extents += 1;
                     continue;
