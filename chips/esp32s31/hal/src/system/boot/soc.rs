@@ -37,13 +37,14 @@ pub struct Soc<
     R: Placement = Fixed<{ instances::hp_mem_apm::BASE }>,
     S: Placement = Fixed<{ instances::trng::BASE }>,
     T: Placement = Fixed<{ instances::lp_periclkrst::BASE }>,
+    C = CoreControlRegisters,
 > {
     lp_apm: LpApmFilter<P>,
     hp_apm: HpApmFilter<Q>,
     hp_mem_apm: HpMemApmFilter<R>,
     trng: TrngInit<S>,
     rng_clock: LpPericlkrstRngInit<T>,
-    cores: CoreControlRegisters,
+    cores: C,
 }
 
 impl Soc {
@@ -81,8 +82,8 @@ impl<P: Placement, Q: Placement, R: Placement, S: Placement, T: Placement> cores
         self.cores.set_boot_address(hart, 0);
     }
 }
-impl<P: Placement, Q: Placement, R: Placement, S: Placement, T: Placement> access_control::Registers
-    for Soc<P, Q, R, S, T>
+impl<P: Placement, Q: Placement, R: Placement, S: Placement, T: Placement, C>
+    access_control::Registers for Soc<P, Q, R, S, T, C>
 {
     fn open_lp_filter(&mut self, _: Access<'_>) {
         self.lp_apm.modify_func_ctrl(|w| {
@@ -114,8 +115,8 @@ impl<P: Placement, Q: Placement, R: Placement, S: Placement, T: Placement> acces
         });
     }
 }
-impl<P: Placement, Q: Placement, R: Placement, S: Placement, T: Placement> entropy::Registers
-    for Soc<P, Q, R, S, T>
+impl<P: Placement, Q: Placement, R: Placement, S: Placement, T: Placement, C> entropy::Registers
+    for Soc<P, Q, R, S, T, C>
 {
     type Noise = U32<5>;
     type Cutoff = U32<9>;
@@ -129,15 +130,14 @@ impl<P: Placement, Q: Placement, R: Placement, S: Placement, T: Placement> entro
             w.set_clk_en();
         });
     }
-    fn reset(&mut self, _: Access<'_>, asserted: bool) {
-        // The family's driver contract says the reset's state as a value.
-        let reset = if asserted {
-            oer_chips_esp32s31_pac::dictionaries::Reset::Asserted
-        } else {
-            oer_chips_esp32s31_pac::dictionaries::Reset::Released
-        };
+    fn assert_reset(&mut self, _: Access<'_>) {
         self.rng_clock.modify_rng_ctrl(|w| {
-            w.set_lp_rng_rst_en(reset);
+            w.set_lp_rng_rst_en(oer_chips_esp32s31_pac::dictionaries::Reset::Asserted);
+        });
+    }
+    fn release_reset(&mut self, _: Access<'_>) {
+        self.rng_clock.modify_rng_ctrl(|w| {
+            w.set_lp_rng_rst_en(oer_chips_esp32s31_pac::dictionaries::Reset::Released);
         });
     }
     fn configure_noise(
@@ -166,5 +166,27 @@ impl<P: Placement, Q: Placement, R: Placement, S: Placement, T: Placement> entro
     }
     fn start_health_test(&mut self, _: Access<'_>) {
         self.trng.trigger_debug_conf_startup_test_start();
+    }
+}
+
+#[cfg(test)]
+impl<P: Placement, Q: Placement, R: Placement, S: Placement, T: Placement> Soc<P, Q, R, S, T, ()> {
+    /// The SoC's blocks as a test places them, without the core-control
+    /// words, which no test of the filters or the entropy source reaches.
+    pub(crate) fn parts(
+        lp_apm: LpApmFilter<P>,
+        hp_apm: HpApmFilter<Q>,
+        hp_mem_apm: HpMemApmFilter<R>,
+        trng: TrngInit<S>,
+        rng_clock: LpPericlkrstRngInit<T>,
+    ) -> Self {
+        Self {
+            lp_apm,
+            hp_apm,
+            hp_mem_apm,
+            trng,
+            rng_clock,
+            cores: (),
+        }
     }
 }

@@ -1075,3 +1075,155 @@ fn assert_active_power(words: &mut [u32], before: &[u32], cpu: bool) {
         "only this PLL's active-state power changes"
     );
 }
+
+#[test]
+fn the_entropy_start_asserts_then_releases_the_generator_s_reset() {
+    use oer_chips_esp32s31_pac::{
+        dictionaries::Reset, hp_apm::HpApmFilter, hp_mem_apm::HpMemApmFilter, lp_apm::LpApmFilter,
+        lp_peri_clkrst::LpPericlkrstRngInit,
+    };
+    use oer_chips_family_boot::drivers::entropy;
+    use oer_portable_mmio::Block;
+    use oer_tools_test_journal::{AsWritten, Direction, JournalLog};
+
+    use crate::regions;
+
+    for fill in [0, u32::MAX] {
+        let mut log = JournalLog::new(AsWritten);
+        let lp_apm = log.block(regions::lp_apm::REGION, fill);
+        let hp_apm = log.block(regions::hp_apm::REGION, fill);
+        let hp_mem_apm = log.block(regions::hp_mem_apm::REGION, fill);
+        let trng = log.block(regions::trng::REGION, fill);
+        let rng_clock = log.block(regions::lp_periclkrst::REGION, fill);
+        {
+            let mut soc = super::Soc::parts(
+                LpApmFilter::new(Block::hooked(&log, lp_apm).expect("the memory holds it")),
+                HpApmFilter::new(Block::hooked(&log, hp_apm).expect("the memory holds it")),
+                HpMemApmFilter::new(Block::hooked(&log, hp_mem_apm).expect("the memory holds it")),
+                oer_chips_esp32s31_pac::trng::trng_divide(
+                    Block::hooked(&log, trng).expect("the memory holds it"),
+                )
+                .0,
+                LpPericlkrstRngInit::new(
+                    Block::hooked(&log, rng_clock).expect("the memory holds it"),
+                ),
+            );
+            entropy::start(
+                &mut soc,
+                &entropy::Profile {
+                    noise_source: U32::constant::<1>(),
+                    noise_position: U32::constant::<2>(),
+                    repetition_cutoff: U32::constant::<3>(),
+                    adaptive_cutoff: U32::constant::<4>(),
+                    startup_samples: 5,
+                },
+            );
+        }
+        // Each write to the clock block, its reset field read by the PAC
+        // from a copy of the block holding the written word alone.
+        let resets: Vec<Reset> = log
+            .accesses()
+            .into_iter()
+            .filter(|access| {
+                access.region == regions::lp_periclkrst::REGION
+                    && access.direction == Direction::Write
+            })
+            .map(|access| {
+                let mut words = memory(instances::lp_periclkrst::SIZE, fill);
+                words[access.offset / 4] = access.value;
+                LpPericlkrstRngInit::host(&mut words)
+                    .expect("host memory holds it")
+                    .read_rng_ctrl()
+                    .lp_rng_rst_en()
+            })
+            .collect();
+        assert_eq!(
+            resets.last_chunk::<2>(),
+            Some(&[Reset::Asserted, Reset::Released]),
+            "{fill:#x}"
+        );
+    }
+}
+
+#[test]
+fn the_psram_start_asserts_then_releases_both_controller_resets() {
+    use oer_chips_esp32s31_pac::dictionaries::Reset;
+    use oer_portable_mmio::Block;
+    use oer_tools_test_journal::{AsWritten, Direction, JournalLog};
+
+    use crate::regions;
+
+    let mut log = JournalLog::new(AsWritten);
+    let clkrst = log.block(regions::hp_sys_clkrst::REGION, 0);
+    let aon = log.block(regions::lp_aon_clkrst::REGION, 0);
+    let pmu = log.block(regions::pmu::REGION, 0);
+    let alive = log.block(regions::hp_alive_sys::REGION, 0);
+    {
+        let mut view = Pmu::new(Block::hooked(&log, pmu).expect("the memory holds it"));
+        view.modify_ext_ldo_ctrl(|w| {
+            w.set_ext_ldo_tie_high();
+        });
+    }
+    let mut psram = PsramMemory::new();
+    let mut cache_words = memory(instances::cache::SIZE, 0);
+    let mut active_words = memory(instances::pmu::SIZE, 0);
+    let virtual_clock = VirtualClock::new();
+    let ticking = Ticking(&virtual_clock);
+    let deadline = BootDeadline::start(&ticking, budget());
+    {
+        let mut clock_owner = ClockRegisters::parts(
+            HpSysClkrst::new(Block::hooked(&log, clkrst).expect("the memory holds it")),
+            LpAonClkrst::new(Block::hooked(&log, aon).expect("the memory holds it")),
+            Pmu::new(Block::hooked(&log, pmu).expect("the memory holds it")),
+            HpAliveSys::new(Block::hooked(&log, alive).expect("the memory holds it")),
+        );
+        let mut active = crate::power::active_power::ActivePower::<
+            crate::power::active_power::Plls,
+            _,
+        >::host(&mut active_words)
+        .expect("host memory holds it");
+        let mut cache_owner = CacheRegisters::host(&mut cache_words).expect("host memory holds it");
+        let outcome = psram::bring_up(
+            PsramOwners {
+                clock: &mut clock_owner,
+                active: &mut active,
+                psram: psram.owner(),
+                cache: &mut cache_owner,
+            },
+            PSRAM_PROFILE,
+            GEOMETRY,
+            PSRAM_WAITS,
+            &deadline,
+        )
+        .map(|mapped| mapped.mapped())
+        .map_err(|error| error.failure());
+        assert_eq!(
+            outcome,
+            Err(BootFailure::Wait(WaitFailure::TimedOut("psram-command")))
+        );
+    }
+    // The clock block as each of its writes left it, the two resets of
+    // the controller read from it by the PAC, a change at a time.
+    let mut words = memory(instances::hp_sys_clkrst::SIZE, 0);
+    let mut resets: Vec<(Reset, Reset)> = Vec::new();
+    for access in log.accesses() {
+        if access.region != regions::hp_sys_clkrst::REGION || access.direction != Direction::Write {
+            continue;
+        }
+        words[access.offset / 4] = access.value;
+        let ctrl = HpSysClkrst::host(&mut words)
+            .expect("host memory holds it")
+            .read_psram_ctrl0();
+        let pair = (ctrl.reg_psram_axi_rst_en(), ctrl.reg_psram_apb_rst_en());
+        if resets.last() != Some(&pair) {
+            resets.push(pair);
+        }
+    }
+    assert_eq!(
+        resets.last_chunk::<2>(),
+        Some(&[
+            (Reset::Asserted, Reset::Asserted),
+            (Reset::Released, Reset::Released)
+        ])
+    );
+}

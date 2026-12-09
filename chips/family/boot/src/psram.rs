@@ -54,8 +54,10 @@ pub trait MemoryClockRegisters {
     type SupplyLevel: Copy;
     /// Open the controller's bus clock.
     fn open_controller_clock(&mut self, access: Access<'_>);
-    /// Assert or release the controller's reset.
-    fn reset_controller(&mut self, access: Access<'_>, asserted: bool);
+    /// Assert the controller's reset.
+    fn assert_controller_reset(&mut self, access: Access<'_>);
+    /// Release the controller's reset.
+    fn release_controller_reset(&mut self, access: Access<'_>);
     /// Clock the controller from the memory PLL.
     fn select_memory_pll(&mut self, access: Access<'_>);
     /// Limit, or stop limiting, the supply's inrush current.
@@ -338,8 +340,8 @@ where
     } = owners;
 
     clock.open_controller_clock(Access::new());
-    clock.reset_controller(Access::new(), true);
-    clock.reset_controller(Access::new(), false);
+    clock.assert_controller_reset(Access::new());
+    clock.release_controller_reset(Access::new());
     clock.select_memory_pll(Access::new());
 
     clock.limit_supply_current(Access::new(), true);
