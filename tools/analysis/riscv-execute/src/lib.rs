@@ -34,6 +34,7 @@ pub use oer_tools_analysis_riscv_decode::Reg;
 pub use runs::{C, Implemented, M, Runs};
 
 use memory::Fault;
+use oer_portable_bounded::bits::U8;
 use oer_tools_analysis_riscv_decode::{
     Access, AccessKind, Computation, Extend, Extension, Flow, Input, Instruction, Length,
     LoadWidth, LongerThan32Bits, Memory as Accesses, Register, Target, Trap as DecodedTrap,
@@ -410,8 +411,7 @@ impl Machine {
             });
         }
         let low = self.fetch_parcel(pc, Width::Half)?;
-        let [first, ..] = low.to_le_bytes();
-        let (parcel, width) = match length(first) {
+        let (parcel, width) = match length(U8::<8>::field_u32::<0>(low).get()) {
             Ok(Length::Bits16) => (low, Width::Half),
             Ok(Length::Bits32) => (self.fetch_parcel(pc, Width::Word)?, Width::Word),
             // Where a longer instruction ends is not the decoder's to guess:

@@ -6,6 +6,7 @@
 //! (integer computational instructions), "M Extension for Integer
 //! Multiplication and Division" (the division-by-zero and overflow results
 //! of its table), and "B Extension for Bit Manipulation" (Zba, Zbb, Zbs).
+use oer_portable_bounded::bits::{U8, U16, U32};
 use serde::{Deserialize, Serialize};
 
 /// An integer operation over two words. A unary operation ignores its
@@ -62,8 +63,7 @@ pub enum IntegerOp {
 
 /// The high word of a 64-bit product.
 const fn high(product: u64) -> u32 {
-    let [_, _, _, _, a, b, c, d] = product.to_le_bytes();
-    u32::from_le_bytes([a, b, c, d])
+    U32::<32>::field_u64::<32>(product).get()
 }
 
 impl IntegerOp {
@@ -75,7 +75,6 @@ impl IntegerOp {
         // bits of the right operand.
         let amount = b & 31;
         let bit = 1_u32.wrapping_shl(amount);
-        let [low, half, ..] = a.to_le_bytes();
         match self {
             Add => a.wrapping_add(b),
             Sub => a.wrapping_sub(b),
@@ -126,8 +125,12 @@ impl IntegerOp {
             CountLeadingZeros => a.leading_zeros(),
             CountTrailingZeros => a.trailing_zeros(),
             PopCount => a.count_ones(),
-            SignExtendByte => i32::from(low.cast_signed()).cast_unsigned(),
-            SignExtendHalf => i32::from(i16::from_le_bytes([low, half])).cast_unsigned(),
+            SignExtendByte => {
+                i32::from(U8::<8>::field_u32::<0>(a).get().cast_signed()).cast_unsigned()
+            }
+            SignExtendHalf => {
+                i32::from(U16::<16>::field_u32::<0>(a).get().cast_signed()).cast_unsigned()
+            }
             OrCombineBytes => {
                 let [b0, b1, b2, b3] = a.to_le_bytes();
                 let or = |byte: u8| if byte == 0 { 0 } else { 0xff };

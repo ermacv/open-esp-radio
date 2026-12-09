@@ -2668,6 +2668,7 @@ dependencies = [
 name = "oer-tools-analysis-riscv-execute"
 version = "0.1.0"
 dependencies = [
+ "oer-portable-bounded",
  "oer-tools-analysis-riscv-decode",
 ]
 

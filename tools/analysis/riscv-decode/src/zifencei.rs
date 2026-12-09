@@ -1,6 +1,7 @@
 //! Zifencei: `fence.i`.
 use crate::Extension;
-use crate::{Extensions, Instruction, field};
+use crate::{Extensions, Instruction};
+use oer_portable_bounded::bits::U8;
 
 /// `fence.i`, if `word` encodes it.
 ///
@@ -10,6 +11,6 @@ use crate::{Extensions, Instruction, field};
 /// For forward compatibility, base implementations shall ignore these
 /// fields": any value of them is `fence.i`.
 pub(crate) fn word(word: u32) -> Option<(Instruction, Extensions)> {
-    (field::<0, 7>(word) == 0x0f && field::<12, 3>(word) == 1)
+    (U8::<7>::field_u32::<0>(word).get() == 0x0f && U8::<3>::field_u32::<12>(word).get() == 1)
         .then_some((Instruction::Zifencei, Extension::Zifencei.set()))
 }

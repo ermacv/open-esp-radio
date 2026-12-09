@@ -3,6 +3,7 @@
 
 use crate::memory::Fault;
 use crate::{Attempt, Bus, Called, Loaded, Machine, Repeat, Stop, Stored, Width, aligned};
+use oer_portable_bounded::bits::{U8, U16};
 use oer_tools_analysis_riscv_decode::Reg;
 
 /// The integer registers: `x0` is zero, every other is set by the entry or
@@ -151,10 +152,11 @@ impl Machine {
 
 /// `value`'s low `width` bytes, sign-extended.
 pub(crate) const fn extend(value: u32, width: Width) -> u32 {
-    let [low, next, _, _] = value.to_le_bytes();
     match width {
-        Width::Byte => (low.cast_signed() as i32).cast_unsigned(),
-        Width::Half => (i16::from_le_bytes([low, next]) as i32).cast_unsigned(),
+        Width::Byte => (U8::<8>::field_u32::<0>(value).get().cast_signed() as i32).cast_unsigned(),
+        Width::Half => {
+            (U16::<16>::field_u32::<0>(value).get().cast_signed() as i32).cast_unsigned()
+        }
         Width::Word => value,
     }
 }

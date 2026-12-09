@@ -5,8 +5,9 @@
 use crate::Extension;
 use crate::integer::{Integer, text};
 use crate::value::{Computation, Value};
-use crate::{Extensions, Instruction, IntegerOp, Operand, Reg, field};
+use crate::{Extensions, Instruction, IntegerOp, Operand, Reg};
 use core::fmt;
+use oer_portable_bounded::bits::U8;
 
 /// A Zbb operation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -35,14 +36,14 @@ pub enum BasicOp {
 /// The Zbb form `word` encodes, if it is one.
 pub(crate) fn word(word: u32) -> Option<(Instruction, Extensions)> {
     use BasicOp::*;
-    let rs2 = field::<20, 5>(word);
+    let rs2 = U8::<5>::field_u32::<20>(word).get();
     let register = Operand::Register(Reg::field::<20>(word));
     let shamt = Operand::Immediate(u32::from(rs2));
     let none = Operand::Immediate(0);
     let (op, right) = match (
-        field::<0, 7>(word),
-        field::<25, 7>(word),
-        field::<12, 3>(word),
+        U8::<7>::field_u32::<0>(word).get(),
+        U8::<7>::field_u32::<25>(word).get(),
+        U8::<3>::field_u32::<12>(word).get(),
     ) {
         (0x33, 0x20, 7) => (AndNot, register),
         (0x33, 0x20, 6) => (OrNot, register),

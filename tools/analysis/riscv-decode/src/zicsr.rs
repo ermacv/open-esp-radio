@@ -5,8 +5,9 @@
 //! SOURCE: <https://docs.riscv.org/reference/isa/unpriv/zicsr.html>.
 use crate::Extension;
 use crate::effects::Registers;
-use crate::{Extensions, Instruction, Operand, Reg, field, register_name};
+use crate::{Extensions, Instruction, Operand, Reg, register_name};
 use core::fmt;
+use oer_portable_bounded::bits::{U8, U16};
 
 /// `csrrw`, `csrrs`, `csrrc` and their immediate forms: `dest` takes the
 /// old value of `csr`, which `source` then writes, sets or clears.
@@ -65,8 +66,7 @@ pub enum CsrOp {
 
 /// The twelve bits of a CSR's number, the word's highest.
 const fn csr(word: u32) -> u16 {
-    let [low, high, ..] = (word >> 20).to_le_bytes();
-    u16::from_le_bytes([low, high])
+    U16::<12>::field_u32::<20>(word).get()
 }
 
 /// `unimp` as the assembler writes it: `csrrw zero, cycle, zero`, which
@@ -81,8 +81,8 @@ pub(crate) const fn unimp(word: u32) -> bool {
 
 /// The Zicsr access `word` encodes, if it is one.
 pub(crate) fn word(word: u32) -> Option<(Instruction, Extensions)> {
-    let funct3 = field::<12, 3>(word);
-    if field::<0, 7>(word) != 0x73 || !matches!(funct3, 1..=3 | 5..=7) {
+    let funct3 = U8::<3>::field_u32::<12>(word).get();
+    if U8::<7>::field_u32::<0>(word).get() != 0x73 || !matches!(funct3, 1..=3 | 5..=7) {
         return None;
     }
     let left = Reg::field::<15>(word);
