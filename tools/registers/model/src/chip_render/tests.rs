@@ -738,3 +738,22 @@ fn a_carried_word_is_cut_to_its_field_and_read_back_to_its_range_s_bits() {
         "super::super::layouts::RxDescriptorControl(oer_portable_bounded::bits::U32::<3>::ZERO.place::<0>(oer_portable_bounded::bits::U32::<4>::field::<4>(self.0).get()))"
     ));
 }
+
+#[test]
+fn a_pointer_to_a_member_writes_the_member_s_address() {
+    let rust = rendered_with(&[(
+        "types/radio.toml",
+        "encoding = { width = 32, shift = 0 }, sources = [\"SRC_DRIVER\"] }",
+        "encoding = { width = 32, shift = 0 }, sources = [\"SRC_DRIVER\"], member-offset = 4 }",
+    )]);
+    // The layout's address with the member's offset added is the whole
+    // word the field holds; the bare layout address is never written.
+    assert!(
+        rust.contains("value.address().get().wrapping_add(0x4)"),
+        "{rust}"
+    );
+    assert!(
+        !rust.contains("self.0.read::<0x5c>() | value.address().get());"),
+        "{rust}"
+    );
+}
