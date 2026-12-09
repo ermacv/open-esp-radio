@@ -51,9 +51,9 @@ impl PreparedObject<'_> {
                 (index, offset, length)
             }
             DataSelector::Image { address, length } => {
-                if self.file.kind() != object::ObjectKind::Executable {
+                let Read::Executable(_) = &self.elf else {
                     return Err(invalid("image addresses require executable ELF"));
-                }
+                };
                 let end = address
                     .checked_add(*length)
                     .ok_or_else(|| invalid("image range overflow"))?;
@@ -113,15 +113,14 @@ impl PreparedObject<'_> {
                 length,
             },
             file_range,
-            image_address: if self.file.kind() == object::ObjectKind::Executable && allocated {
-                Some(
+            image_address: match (&self.elf, allocated) {
+                (Read::Executable(_), true) => Some(
                     section
                         .address()
                         .checked_add(offset)
                         .ok_or_else(|| invalid("data address overflow"))?,
-                )
-            } else {
-                None
+                ),
+                (Read::Executable(_), false) | (Read::Object(_), _) => None,
             },
             section_writable: matches!(section.flags(), object::SectionFlags::Elf { sh_flags, .. } if sh_flags.intersects(object::elf::SHF_WRITE)),
         })
@@ -186,11 +185,11 @@ impl PreparedObject<'_> {
                 continue;
             }
             max_relocation_width = max_relocation_width.max(width / 8);
-            let start = if self.file.kind() == object::ObjectKind::Executable {
-                site.checked_sub(section.address())
-                    .ok_or_else(|| invalid("relocation precedes target section"))?
-            } else {
-                site
+            let start = match &self.elf {
+                Read::Executable(_) => site
+                    .checked_sub(section.address())
+                    .ok_or_else(|| invalid("relocation precedes target section"))?,
+                Read::Object(_) => site,
             };
             let write_end = start
                 .checked_add(u64::from(width / 8))
@@ -209,15 +208,14 @@ impl PreparedObject<'_> {
                 start: file_start,
                 length,
             },
-            image_address: if self.file.kind() == object::ObjectKind::Executable && allocated {
-                Some(
+            image_address: match (&self.elf, allocated) {
+                (Read::Executable(_), true) => Some(
                     section
                         .address()
                         .checked_add(offset)
                         .ok_or_else(|| invalid("image address overflow"))?,
-                )
-            } else {
-                None
+                ),
+                (Read::Executable(_), false) | (Read::Object(_), _) => None,
             },
             writable,
             digest: ArtifactId::of_bytes_controlled(bytes, control)?,
@@ -231,10 +229,9 @@ impl PreparedObject<'_> {
                 span,
                 bytes,
                 relocations: &prepared.relocations,
-                address_space: if self.file.kind() == object::ObjectKind::Executable {
-                    CodeAddressSpace::Image
-                } else {
-                    CodeAddressSpace::Section
+                address_space: match &self.elf {
+                    Read::Executable(_) => CodeAddressSpace::Image,
+                    Read::Object(_) => CodeAddressSpace::Section,
                 },
                 section_address: section.address(),
                 max_relocation_width,

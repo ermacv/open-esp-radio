@@ -196,11 +196,7 @@ fn symbols(inputs: &[Executable], control: &mut Work) -> Result<Vec<Symbols>> {
         let inventory = crate::captured::inventory(input, control)?;
         let mut symbols = Symbols::default();
         for object in &inventory.objects {
-            let Some(elf) = object
-                .elf
-                .as_ref()
-                .filter(|elf| elf::object_kind(elf.object_type) == elf::ObjectKind::Executable)
-            else {
+            let Some(elf) = object.executable() else {
                 continue;
             };
             for symbol in &elf.symbols {

@@ -2,6 +2,7 @@
 use super::*;
 use crate::captured::visit_members;
 use crate::in_process::Executable;
+use oer_tools_analysis_blobray_domain::ElfKind;
 use oer_tools_analysis_elf::{SymbolKind, classify as elf};
 
 struct Definition {
@@ -49,25 +50,24 @@ impl Callees {
                     executable: Vec::new(),
                 };
                 let (_, elf) = inspect_source(bytes, &member.id, c, &mut symbols)?;
-                if !elf.as_ref().is_some_and(|elf| {
+                let Some(elf) = elf.filter(|elf| {
                     oer_tools_analysis_riscv_program::rv32::is_riscv32_little_endian(
                         elf.bits,
                         elf.little_endian,
                         elf.machine,
-                    ) && matches!(
-                        elf::object_kind(elf.object_type),
-                        elf::ObjectKind::Relocatable | elf::ObjectKind::Executable
                     )
-                }) {
+                }) else {
                     out.definitions.truncate(start);
                     return Ok(());
-                }
-                if elf.is_some_and(|elf| {
-                    elf::object_kind(elf.object_type) == elf::ObjectKind::Executable
-                }) {
-                    for definition in out.definitions.get_mut(start..).ok_or_else(invariant)? {
-                        definition.address = u32::try_from(definition.offset).ok();
+                };
+                match elf.kind {
+                    ElfKind::Object => {}
+                    ElfKind::Executable => {
+                        for definition in out.definitions.get_mut(start..).ok_or_else(invariant)? {
+                            definition.address = u32::try_from(definition.offset).ok();
+                        }
                     }
+                    ElfKind::Other(_) => out.definitions.truncate(start),
                 }
                 Ok(())
             })?;
@@ -547,6 +547,50 @@ impl<'f, 'a> CallSites<'f, 'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// One RV32 member that defines the function `f`, with `e_type` as
+    /// given.
+    fn member(e_type: u16) -> Executable {
+        let mut object = object::write::Object::new(
+            object::BinaryFormat::Elf,
+            object::Architecture::Riscv32,
+            object::Endianness::Little,
+        );
+        let text = object.add_section(Vec::new(), b".text".to_vec(), object::SectionKind::Text);
+        object.append_section_data(text, &[0x13, 0, 0, 0], 4);
+        object.add_symbol(object::write::Symbol {
+            name: b"f".to_vec(),
+            value: 0,
+            size: 4,
+            kind: object::SymbolKind::Text,
+            scope: object::SymbolScope::Linkage,
+            weak: false,
+            section: object::write::SymbolSection::Section(text),
+            flags: object::SymbolFlags::None,
+        });
+        let mut bytes = object.write().expect("synthetic object");
+        bytes
+            .get_mut(16..18)
+            .expect("ELF header")
+            .copy_from_slice(&e_type.to_le_bytes());
+        Executable::new(bytes)
+    }
+
+    #[test]
+    fn only_an_object_or_an_executable_defines_callees() {
+        let defined = |e_type: u16| {
+            Callees::capture(&[member(e_type)], &mut Work::new(u64::MAX))
+                .expect("captured")
+                .definitions
+                .iter()
+                .filter_map(|d| d.name.clone())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(defined(1), [b"f".to_vec()], "ET_REL");
+        // ET_DYN: a shared library's symbols are streamed, but they are not
+        // definitions of the called.
+        assert_eq!(defined(3), Vec::<Vec<u8>>::new(), "ET_DYN");
+    }
 
     #[test]
     fn equal_rom_addresses_keep_a_common_name_without_selecting_an_image() {

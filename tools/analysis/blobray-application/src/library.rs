@@ -3,6 +3,8 @@ use crate::captured::{Member, visit_members};
 use crate::in_process::Executable;
 use crate::*;
 use oer_tools_analysis_blobray_analysis::navigation::Facts;
+use oer_tools_analysis_blobray_artifacts::PreparedKind;
+use oer_tools_analysis_blobray_domain::ElfKind;
 use oer_tools_analysis_elf::{SymbolKind, classify as elf};
 use std::collections::BTreeSet;
 #[cfg(test)]
@@ -570,10 +572,7 @@ fn analyze_object(
             e.bits,
             e.little_endian,
             e.machine,
-        ) && matches!(
-            elf::object_kind(e.object_type),
-            elf::ObjectKind::Relocatable | elf::ObjectKind::Executable
-        )
+        ) && matches!(e.kind, ElfKind::Object | ElfKind::Executable)
     }) {
         gap(
             "object is not a supported ELF32 little-endian RISC-V relocatable or executable",
@@ -590,14 +589,13 @@ fn analyze_object(
         && (!selection.executable.is_empty()
             || elf
                 .as_ref()
-                .is_some_and(|e| elf::object_kind(e.object_type) == elf::ObjectKind::Executable))
+                .is_some_and(|e| matches!(e.kind, ElfKind::Executable)))
     {
         gap(
             "executable sections have no selected function symbols",
             control,
         )?;
     }
-    let object_type = elf.as_ref().map(|e| elf::object_kind(e.object_type));
     let (Some(bytes), Some(payload)) = (bytes, payload) else {
         return Ok(());
     };
@@ -644,14 +642,14 @@ fn analyze_object(
             };
             let mut object_tables = None;
             let mut image_facts = None;
-            match object_type {
-                Some(elf::ObjectKind::Relocatable) => {
+            match prepared.kind() {
+                PreparedKind::Object => {
                     match oer_tools_analysis_riscv_program::tables::ObjectTables::new(bytes, c) {
                         Ok(tables) => object_tables = Some(tables),
                         Err(error) => unreadable(error, c)?,
                     }
                 }
-                Some(elf::ObjectKind::Executable) => {
+                PreparedKind::Executable => {
                     match oer_tools_analysis_riscv_program::facts::ImageFacts::new(
                         bytes,
                         constants.read_only,
@@ -661,7 +659,6 @@ fn analyze_object(
                         Err(error) => unreadable(error, c)?,
                     }
                 }
-                _ => {}
             }
             let image_tables = image_facts
                 .as_ref()

@@ -131,7 +131,11 @@ pub(super) fn inspect_elf_stream<Elf: FileHeader>(
         bits: if header.is_type_64() { 64 } else { 32 },
         little_endian: endian.is_little_endian(),
         machine: header.e_machine(endian).0,
-        object_type: header.e_type(endian).0,
+        kind: match oer_tools_analysis_elf::classify::object_kind(header.e_type(endian).0) {
+            oer_tools_analysis_elf::classify::ObjectKind::Relocatable => ElfKind::Object,
+            oer_tools_analysis_elf::classify::ObjectKind::Executable => ElfKind::Executable,
+            oer_tools_analysis_elf::classify::ObjectKind::Other(e_type) => ElfKind::Other(e_type),
+        },
         entry: header.e_entry(endian).into(),
         sections: Vec::new(),
         symbols: Vec::new(),
