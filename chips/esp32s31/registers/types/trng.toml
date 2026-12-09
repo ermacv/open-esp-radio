@@ -177,6 +177,7 @@ description = "health test end Writing one ends the health test; reads zero."
 
 [[registers.fields]]
 name = "HEALTH_TEST_BYPASS"
+values = [{ name = "NOT_BYPASSED", value = 0x0, description = "The health tests run.", sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_TRNG_REG_H"] }, { name = "BYPASSED", value = 0x1, description = "The health tests are bypassed.", sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_TRNG_REG_H"] }]
 bits = "30"
 class = "plain"
 description = "health test bypass Bypasses the health tests."

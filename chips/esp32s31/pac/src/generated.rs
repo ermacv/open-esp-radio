@@ -1332,6 +1332,105 @@ pub mod dictionaries {
         }
     }
 
+    /// A watchdog in a power mode or in sleep: running, or paused.
+    ///
+    /// SOURCE: ESP_IDF_4D80C1B2_S31_PMU_LL_PAUSE_WDT, ESP_IDF_4D80C1B2_S31_RWDT_LL_PAUSE_IN_SLEEP.
+    /// The declared values of the `WATCHDOG_PAUSE` dictionary.
+    #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+    pub enum WatchdogPause {
+        /// The watchdog runs.
+        Running = 0x0,
+        /// The watchdog is paused.
+        Paused = 0x1,
+    }
+
+    impl WatchdogPause {
+        /// The value as the number of its field's width.
+        #[inline]
+        pub const fn bits(self) -> oer_portable_bounded::bits::U32<1> {
+            match self {
+                WatchdogPause::Running => oer_portable_bounded::bits::U32::constant::<0x0>(),
+                WatchdogPause::Paused => oer_portable_bounded::bits::U32::constant::<0x1>(),
+            }
+        }
+
+        /// The value of the field in the low bits of `bits`; the field has
+        /// exactly the declared values.
+        #[inline]
+        pub const fn from_field(bits: u32) -> Self {
+            match bits & 0x1 {
+                0x0 => Self::Running,
+                _ => Self::Paused,
+            }
+        }
+    }
+
+    /// The command phase of an MSPI transfer in DDR mode: on both edges, or with dual edge disabled.
+    ///
+    /// SOURCE: ESP_IDF_4D80C1B2_S31_MSPI_DDR_CMD_DIS.
+    /// The declared values of the `DDR_COMMAND_EDGE` dictionary.
+    #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+    pub enum DdrCommandEdge {
+        /// Dual edge in the command phase.
+        Dual = 0x0,
+        /// Dual edge disabled in the command phase.
+        DualDisabled = 0x1,
+    }
+
+    impl DdrCommandEdge {
+        /// The value as the number of its field's width.
+        #[inline]
+        pub const fn bits(self) -> oer_portable_bounded::bits::U32<1> {
+            match self {
+                DdrCommandEdge::Dual => oer_portable_bounded::bits::U32::constant::<0x0>(),
+                DdrCommandEdge::DualDisabled => oer_portable_bounded::bits::U32::constant::<0x1>(),
+            }
+        }
+
+        /// The value of the field in the low bits of `bits`; the field has
+        /// exactly the declared values.
+        #[inline]
+        pub const fn from_field(bits: u32) -> Self {
+            match bits & 0x1 {
+                0x0 => Self::Dual,
+                _ => Self::DualDisabled,
+            }
+        }
+    }
+
+    /// An MSPI bus clock: divided from its source, or equal to it (one-division mode).
+    ///
+    /// SOURCE: ESP_IDF_4D80C1B2_S31_MSPI_CLK_EQU_SYSCLK, ESP_IDF_4D80C1B2_S31_PSRAM_BUS_CLOCK.
+    /// The declared values of the `MSPI_CLOCK_DIVISION` dictionary.
+    #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+    pub enum MspiClockDivision {
+        /// The bus clock is divided from its source.
+        Divided = 0x0,
+        /// The bus clock equals its source.
+        Undivided = 0x1,
+    }
+
+    impl MspiClockDivision {
+        /// The value as the number of its field's width.
+        #[inline]
+        pub const fn bits(self) -> oer_portable_bounded::bits::U32<1> {
+            match self {
+                MspiClockDivision::Divided => oer_portable_bounded::bits::U32::constant::<0x0>(),
+                MspiClockDivision::Undivided => oer_portable_bounded::bits::U32::constant::<0x1>(),
+            }
+        }
+
+        /// The value of the field in the low bits of `bits`; the field has
+        /// exactly the declared values.
+        #[inline]
+        pub const fn from_field(bits: u32) -> Self {
+            match bits & 0x1 {
+                0x0 => Self::Divided,
+                _ => Self::Undivided,
+            }
+        }
+    }
+
     /// A modem clock domain's ICG state map: each bit keeps the domain's clock ungated in one HP power state, at the bit position of that state's ICG modem code; the vendor ORs its configured bits into the map it reads.
     ///
     /// One flag of [`IcgStateMap`].
@@ -1611,6 +1710,42 @@ pub mod aes {
         /// Positioned bits of `USE_HARDWARE_KEY`.
         pub const USE_HARDWARE_KEY_MASK: u32 = 0x10;
 
+        /// The declared values of the `USE_HARDWARE_KEY` field.
+        #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+        pub enum UseHardwareKey {
+            /// Software key.
+            Software = 0x0,
+            /// Hardware key.
+            Hardware = 0x1,
+        }
+
+        impl UseHardwareKey {
+            /// The value as the number of its field's width.
+            #[inline]
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<1> {
+                match self {
+                    UseHardwareKey::Software => oer_portable_bounded::bits::U32::constant::<0x0>(),
+                    UseHardwareKey::Hardware => oer_portable_bounded::bits::U32::constant::<0x1>(),
+                }
+            }
+
+            /// The value positioned in its register.
+            #[inline]
+            pub const fn register_bits(self) -> u32 {
+                self.bits().get() << 4
+            }
+
+            /// The value of the field in the low bits of `bits`; the field has
+            /// exactly the declared values.
+            #[inline]
+            pub const fn from_field(bits: u32) -> Self {
+                match bits & 0x1 {
+                    0x0 => Self::Software,
+                    _ => Self::Hardware,
+                }
+            }
+        }
+
         /// One observation of the register.
         #[derive(Clone, Copy, Debug, Eq, PartialEq)]
         pub struct R(pub(super) u32);
@@ -1630,8 +1765,8 @@ pub mod aes {
 
             /// The `USE_HARDWARE_KEY` field.
             #[inline]
-            pub const fn use_hardware_key(self) -> bool {
-                oer_portable_bounded::bits::U32::<1>::field::<4>(self.0).get() != 0
+            pub const fn use_hardware_key(self) -> UseHardwareKey {
+                UseHardwareKey::from_field(self.0 >> 4)
             }
         }
 
@@ -1653,8 +1788,8 @@ pub mod aes {
 
             /// The `USE_HARDWARE_KEY` field.
             #[inline]
-            pub const fn use_hardware_key(&self) -> bool {
-                oer_portable_bounded::bits::U32::<1>::field::<4>(self.0).get() != 0
+            pub const fn use_hardware_key(&self) -> UseHardwareKey {
+                UseHardwareKey::from_field(self.0 >> 4)
             }
 
             /// Set `MODE`.
@@ -1664,29 +1799,10 @@ pub mod aes {
                 self
             }
 
-            /// Set `USE_HARDWARE_KEY` to one.
+            /// Set `USE_HARDWARE_KEY`.
             #[inline]
-            pub fn set_use_hardware_key(&mut self) -> &mut Self {
-                self.0 = oer_portable_bounded::bits::U32::<1>::constant::<1>().place::<4>(self.0);
-                self
-            }
-
-            /// Clear `USE_HARDWARE_KEY` to zero.
-            #[inline]
-            pub fn clear_use_hardware_key(&mut self) -> &mut Self {
-                self.0 = oer_portable_bounded::bits::U32::<1>::ZERO.place::<4>(self.0);
-                self
-            }
-
-            /// Write `USE_HARDWARE_KEY` with a value the caller holds: one if `value`, zero otherwise.
-            #[inline]
-            pub fn assign_use_hardware_key(&mut self, value: bool) -> &mut Self {
-                let bit = if value {
-                    oer_portable_bounded::bits::U32::<1>::constant::<1>()
-                } else {
-                    oer_portable_bounded::bits::U32::<1>::ZERO
-                };
-                self.0 = bit.place::<4>(self.0);
+            pub fn set_use_hardware_key(&mut self, value: UseHardwareKey) -> &mut Self {
+                self.0 = (self.0 & 0xffffffef) | (value.bits().get() << 4);
                 self
             }
         }
@@ -2291,6 +2407,42 @@ pub mod aes {
         /// Positioned bits of `INC_SEL`.
         pub const INC_SEL_MASK: u32 = 0x1;
 
+        /// The declared values of the `INC_SEL` field.
+        #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+        pub enum IncSel {
+            /// The standard incrementing function INC_32.
+            Inc32 = 0x0,
+            /// The standard incrementing function INC_128.
+            Inc128 = 0x1,
+        }
+
+        impl IncSel {
+            /// The value as the number of its field's width.
+            #[inline]
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<1> {
+                match self {
+                    IncSel::Inc32 => oer_portable_bounded::bits::U32::constant::<0x0>(),
+                    IncSel::Inc128 => oer_portable_bounded::bits::U32::constant::<0x1>(),
+                }
+            }
+
+            /// The value positioned in its register.
+            #[inline]
+            pub const fn register_bits(self) -> u32 {
+                self.bits().get()
+            }
+
+            /// The value of the field in the low bits of `bits`; the field has
+            /// exactly the declared values.
+            #[inline]
+            pub const fn from_field(bits: u32) -> Self {
+                match bits & 0x1 {
+                    0x0 => Self::Inc32,
+                    _ => Self::Inc128,
+                }
+            }
+        }
+
         /// One observation of the register.
         #[derive(Clone, Copy, Debug, Eq, PartialEq)]
         pub struct R(pub(super) u32);
@@ -2298,8 +2450,8 @@ pub mod aes {
         impl R {
             /// The `INC_SEL` field.
             #[inline]
-            pub const fn inc_sel(self) -> bool {
-                oer_portable_bounded::bits::U32::<1>::field::<0>(self.0).get() != 0
+            pub const fn inc_sel(self) -> IncSel {
+                IncSel::from_field(self.0)
             }
         }
 
@@ -2309,33 +2461,14 @@ pub mod aes {
         impl W {
             /// The `INC_SEL` field.
             #[inline]
-            pub const fn inc_sel(&self) -> bool {
-                oer_portable_bounded::bits::U32::<1>::field::<0>(self.0).get() != 0
+            pub const fn inc_sel(&self) -> IncSel {
+                IncSel::from_field(self.0)
             }
 
-            /// Set `INC_SEL` to one.
+            /// Set `INC_SEL`.
             #[inline]
-            pub fn set_inc_sel(&mut self) -> &mut Self {
-                self.0 = oer_portable_bounded::bits::U32::<1>::constant::<1>().place::<0>(self.0);
-                self
-            }
-
-            /// Clear `INC_SEL` to zero.
-            #[inline]
-            pub fn clear_inc_sel(&mut self) -> &mut Self {
-                self.0 = oer_portable_bounded::bits::U32::<1>::ZERO.place::<0>(self.0);
-                self
-            }
-
-            /// Write `INC_SEL` with a value the caller holds: one if `value`, zero otherwise.
-            #[inline]
-            pub fn assign_inc_sel(&mut self, value: bool) -> &mut Self {
-                let bit = if value {
-                    oer_portable_bounded::bits::U32::<1>::constant::<1>()
-                } else {
-                    oer_portable_bounded::bits::U32::<1>::ZERO
-                };
-                self.0 = bit.place::<0>(self.0);
+            pub fn set_inc_sel(&mut self, value: IncSel) -> &mut Self {
+                self.0 = (self.0 & 0xfffffffe) | value.bits().get();
                 self
             }
         }
@@ -47189,6 +47322,42 @@ pub mod cache {
     /// Ways of the L1 data cache; no ESP32-S31 register selects another associativity.
     /// Hardware geometry. SOURCE: S31_CACHE_WAY_GEOMETRY.
     pub const L1_DCACHE_WAYS: u32 = 2;
+    /// Value lists fields of one meaning share, each with its sources.
+    pub mod dictionaries {
+        /// An instruction bus's access to the L1 instruction cache: enabled, or disabled.
+        ///
+        /// SOURCE: ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_CACHE_REG_H.
+        /// The declared values of the `IBUS_ACCESS` dictionary.
+        #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+        pub enum IbusAccess {
+            /// The bus accesses the cache.
+            Enabled = 0x0,
+            /// The bus's access to the cache is disabled.
+            Disabled = 0x1,
+        }
+
+        impl IbusAccess {
+            /// The value as the number of its field's width.
+            #[inline]
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<1> {
+                match self {
+                    IbusAccess::Enabled => oer_portable_bounded::bits::U32::constant::<0x0>(),
+                    IbusAccess::Disabled => oer_portable_bounded::bits::U32::constant::<0x1>(),
+                }
+            }
+
+            /// The value of the field in the low bits of `bits`; the field has
+            /// exactly the declared values.
+            #[inline]
+            pub const fn from_field(bits: u32) -> Self {
+                match bits & 0x1 {
+                    0x0 => Self::Enabled,
+                    _ => Self::Disabled,
+                }
+            }
+        }
+    }
+
     /// The `L1_ICACHE_CTRL` register.
     ///
     /// L1 instruction Cache(L1-ICache) control register
@@ -47240,14 +47409,14 @@ pub mod cache {
         impl R {
             /// Configures whether to disable IBUS0 to access icache.\\1: Disable\\
             #[inline]
-            pub const fn l1_icache_shut_ibus0(self) -> bool {
-                oer_portable_bounded::bits::U32::<1>::field::<0>(self.0).get() != 0
+            pub const fn l1_icache_shut_ibus0(self) -> super::dictionaries::IbusAccess {
+                super::dictionaries::IbusAccess::from_field(self.0)
             }
 
             /// Configures whether to disable IBUS1 to access icache.\\1: Disable\\
             #[inline]
-            pub const fn l1_icache_shut_ibus1(self) -> bool {
-                oer_portable_bounded::bits::U32::<1>::field::<1>(self.0).get() != 0
+            pub const fn l1_icache_shut_ibus1(self) -> super::dictionaries::IbusAccess {
+                super::dictionaries::IbusAccess::from_field(self.0 >> 1)
             }
 
             /// Configures whether to disable IBUS2 to access ROM cache.\\1: Disable\\
@@ -47269,14 +47438,14 @@ pub mod cache {
         impl W {
             /// Configures whether to disable IBUS0 to access icache.\\1: Disable\\
             #[inline]
-            pub const fn l1_icache_shut_ibus0(&self) -> bool {
-                oer_portable_bounded::bits::U32::<1>::field::<0>(self.0).get() != 0
+            pub const fn l1_icache_shut_ibus0(&self) -> super::dictionaries::IbusAccess {
+                super::dictionaries::IbusAccess::from_field(self.0)
             }
 
             /// Configures whether to disable IBUS1 to access icache.\\1: Disable\\
             #[inline]
-            pub const fn l1_icache_shut_ibus1(&self) -> bool {
-                oer_portable_bounded::bits::U32::<1>::field::<1>(self.0).get() != 0
+            pub const fn l1_icache_shut_ibus1(&self) -> super::dictionaries::IbusAccess {
+                super::dictionaries::IbusAccess::from_field(self.0 >> 1)
             }
 
             /// Configures whether to disable IBUS2 to access ROM cache.\\1: Disable\\
@@ -47291,55 +47460,23 @@ pub mod cache {
                 oer_portable_bounded::bits::U32::<1>::field::<3>(self.0).get() != 0
             }
 
-            /// Set `L1_ICACHE_SHUT_IBUS0` to one.
+            /// Set `L1_ICACHE_SHUT_IBUS0`.
             #[inline]
-            pub fn set_l1_icache_shut_ibus0(&mut self) -> &mut Self {
-                self.0 = oer_portable_bounded::bits::U32::<1>::constant::<1>().place::<0>(self.0);
+            pub fn set_l1_icache_shut_ibus0(
+                &mut self,
+                value: super::dictionaries::IbusAccess,
+            ) -> &mut Self {
+                self.0 = (self.0 & 0xfffffffe) | value.bits().get();
                 self
             }
 
-            /// Clear `L1_ICACHE_SHUT_IBUS0` to zero.
+            /// Set `L1_ICACHE_SHUT_IBUS1`.
             #[inline]
-            pub fn clear_l1_icache_shut_ibus0(&mut self) -> &mut Self {
-                self.0 = oer_portable_bounded::bits::U32::<1>::ZERO.place::<0>(self.0);
-                self
-            }
-
-            /// Write `L1_ICACHE_SHUT_IBUS0` with a value the caller holds: one if `value`, zero otherwise.
-            #[inline]
-            pub fn assign_l1_icache_shut_ibus0(&mut self, value: bool) -> &mut Self {
-                let bit = if value {
-                    oer_portable_bounded::bits::U32::<1>::constant::<1>()
-                } else {
-                    oer_portable_bounded::bits::U32::<1>::ZERO
-                };
-                self.0 = bit.place::<0>(self.0);
-                self
-            }
-
-            /// Set `L1_ICACHE_SHUT_IBUS1` to one.
-            #[inline]
-            pub fn set_l1_icache_shut_ibus1(&mut self) -> &mut Self {
-                self.0 = oer_portable_bounded::bits::U32::<1>::constant::<1>().place::<1>(self.0);
-                self
-            }
-
-            /// Clear `L1_ICACHE_SHUT_IBUS1` to zero.
-            #[inline]
-            pub fn clear_l1_icache_shut_ibus1(&mut self) -> &mut Self {
-                self.0 = oer_portable_bounded::bits::U32::<1>::ZERO.place::<1>(self.0);
-                self
-            }
-
-            /// Write `L1_ICACHE_SHUT_IBUS1` with a value the caller holds: one if `value`, zero otherwise.
-            #[inline]
-            pub fn assign_l1_icache_shut_ibus1(&mut self, value: bool) -> &mut Self {
-                let bit = if value {
-                    oer_portable_bounded::bits::U32::<1>::constant::<1>()
-                } else {
-                    oer_portable_bounded::bits::U32::<1>::ZERO
-                };
-                self.0 = bit.place::<1>(self.0);
+            pub fn set_l1_icache_shut_ibus1(
+                &mut self,
+                value: super::dictionaries::IbusAccess,
+            ) -> &mut Self {
+                self.0 = (self.0 & 0xfffffffd) | (value.bits().get() << 1);
                 self
             }
 
@@ -65701,6 +65838,42 @@ pub mod clic {
         /// Positioned bits of `SHV`.
         pub const SHV_MASK: u32 = 0x1;
 
+        /// The declared values of the `SHV` field.
+        #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+        pub enum Shv {
+            /// The line enters the common trap vector.
+            NonVectored = 0x0,
+            /// The line enters its hardware vector.
+            Vectored = 0x1,
+        }
+
+        impl Shv {
+            /// The value as the number of its field's width.
+            #[inline]
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<1> {
+                match self {
+                    Shv::NonVectored => oer_portable_bounded::bits::U32::constant::<0x0>(),
+                    Shv::Vectored => oer_portable_bounded::bits::U32::constant::<0x1>(),
+                }
+            }
+
+            /// The value positioned in its register.
+            #[inline]
+            pub const fn register_bits(self) -> u32 {
+                self.bits().get()
+            }
+
+            /// The value of the field in the low bits of `bits`; the field has
+            /// exactly the declared values.
+            #[inline]
+            pub const fn from_field(bits: u32) -> Self {
+                match bits & 0x1 {
+                    0x0 => Self::NonVectored,
+                    _ => Self::Vectored,
+                }
+            }
+        }
+
         /// Width of `TRIG` in bits.
         pub const TRIG_WIDTH: u32 = 2;
         /// Greatest unsigned image of `TRIG`.
@@ -65762,8 +65935,8 @@ pub mod clic {
         impl R {
             /// Selects hardware vectoring for the line.
             #[inline]
-            pub const fn shv(self) -> bool {
-                oer_portable_bounded::bits::U32::<1>::field::<0>(self.0).get() != 0
+            pub const fn shv(self) -> Shv {
+                Shv::from_field(self.0)
             }
 
             /// Trigger: bit 0 clear is level, set is edge; bit 1 selects the negative polarity.
@@ -65792,8 +65965,8 @@ pub mod clic {
         impl W {
             /// Selects hardware vectoring for the line.
             #[inline]
-            pub const fn shv(&self) -> bool {
-                oer_portable_bounded::bits::U32::<1>::field::<0>(self.0).get() != 0
+            pub const fn shv(&self) -> Shv {
+                Shv::from_field(self.0)
             }
 
             /// Trigger: bit 0 clear is level, set is edge; bit 1 selects the negative polarity.
@@ -65808,29 +65981,10 @@ pub mod clic {
                 oer_portable_bounded::bits::U32::<2>::field::<6>(self.0)
             }
 
-            /// Set `SHV` to one.
+            /// Set `SHV`.
             #[inline]
-            pub fn set_shv(&mut self) -> &mut Self {
-                self.0 = oer_portable_bounded::bits::U32::<1>::constant::<1>().place::<0>(self.0);
-                self
-            }
-
-            /// Clear `SHV` to zero.
-            #[inline]
-            pub fn clear_shv(&mut self) -> &mut Self {
-                self.0 = oer_portable_bounded::bits::U32::<1>::ZERO.place::<0>(self.0);
-                self
-            }
-
-            /// Write `SHV` with a value the caller holds: one if `value`, zero otherwise.
-            #[inline]
-            pub fn assign_shv(&mut self, value: bool) -> &mut Self {
-                let bit = if value {
-                    oer_portable_bounded::bits::U32::<1>::constant::<1>()
-                } else {
-                    oer_portable_bounded::bits::U32::<1>::ZERO
-                };
-                self.0 = bit.place::<0>(self.0);
+            pub fn set_shv(&mut self, value: Shv) -> &mut Self {
+                self.0 = (self.0 & 0xfffffffe) | value.bits().get();
                 self
             }
 
@@ -125911,6 +126065,42 @@ pub mod hp_sys_clkrst {
         /// Positioned bits of `REG_REF_500M_SEL`.
         pub const REG_REF_500M_SEL_MASK: u32 = 0x1;
 
+        /// The declared values of the `REG_REF_500M_SEL` field.
+        #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+        pub enum RegRef500mSel {
+            /// The CPLL.
+            Cpll = 0x0,
+            /// The MPLL.
+            Mpll = 0x1,
+        }
+
+        impl RegRef500mSel {
+            /// The value as the number of its field's width.
+            #[inline]
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<1> {
+                match self {
+                    RegRef500mSel::Cpll => oer_portable_bounded::bits::U32::constant::<0x0>(),
+                    RegRef500mSel::Mpll => oer_portable_bounded::bits::U32::constant::<0x1>(),
+                }
+            }
+
+            /// The value positioned in its register.
+            #[inline]
+            pub const fn register_bits(self) -> u32 {
+                self.bits().get()
+            }
+
+            /// The value of the field in the low bits of `bits`; the field has
+            /// exactly the declared values.
+            #[inline]
+            pub const fn from_field(bits: u32) -> Self {
+                match bits & 0x1 {
+                    0x0 => Self::Cpll,
+                    _ => Self::Mpll,
+                }
+            }
+        }
+
         /// One observation of the register.
         #[derive(Clone, Copy, Debug, Eq, PartialEq)]
         pub struct R(pub(super) u32);
@@ -125918,8 +126108,8 @@ pub mod hp_sys_clkrst {
         impl R {
             /// need_des
             #[inline]
-            pub const fn reg_ref_500m_sel(self) -> bool {
-                oer_portable_bounded::bits::U32::<1>::field::<0>(self.0).get() != 0
+            pub const fn reg_ref_500m_sel(self) -> RegRef500mSel {
+                RegRef500mSel::from_field(self.0)
             }
         }
 
@@ -125929,33 +126119,14 @@ pub mod hp_sys_clkrst {
         impl W {
             /// need_des
             #[inline]
-            pub const fn reg_ref_500m_sel(&self) -> bool {
-                oer_portable_bounded::bits::U32::<1>::field::<0>(self.0).get() != 0
+            pub const fn reg_ref_500m_sel(&self) -> RegRef500mSel {
+                RegRef500mSel::from_field(self.0)
             }
 
-            /// Set `REG_REF_500M_SEL` to one.
+            /// Set `REG_REF_500M_SEL`.
             #[inline]
-            pub fn set_reg_ref_500m_sel(&mut self) -> &mut Self {
-                self.0 = oer_portable_bounded::bits::U32::<1>::constant::<1>().place::<0>(self.0);
-                self
-            }
-
-            /// Clear `REG_REF_500M_SEL` to zero.
-            #[inline]
-            pub fn clear_reg_ref_500m_sel(&mut self) -> &mut Self {
-                self.0 = oer_portable_bounded::bits::U32::<1>::ZERO.place::<0>(self.0);
-                self
-            }
-
-            /// Write `REG_REF_500M_SEL` with a value the caller holds: one if `value`, zero otherwise.
-            #[inline]
-            pub fn assign_reg_ref_500m_sel(&mut self, value: bool) -> &mut Self {
-                let bit = if value {
-                    oer_portable_bounded::bits::U32::<1>::constant::<1>()
-                } else {
-                    oer_portable_bounded::bits::U32::<1>::ZERO
-                };
-                self.0 = bit.place::<0>(self.0);
+            pub fn set_reg_ref_500m_sel(&mut self, value: RegRef500mSel) -> &mut Self {
+                self.0 = (self.0 & 0xfffffffe) | value.bits().get();
                 self
             }
         }
@@ -177589,6 +177760,108 @@ pub mod modem_timer {
 ///
 /// The power management unit: power states of the HP and LP domains, the modem power domain and the cores' stall requests.
 pub mod pmu {
+    /// Value lists fields of one meaning share, each with its sources.
+    pub mod dictionaries {
+        /// A domain or current of the PMU in one power mode: powered, or powered down.
+        ///
+        /// SOURCE: ESP_IDF_4D80C1B2_S31_PMU_LL_POWER_OFF, ESP_IDF_4D80C1B2_S31_PMU_SLEEP_PD_FLAGS.
+        /// The declared values of the `POWER_DOWN` dictionary.
+        #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+        pub enum PowerDown {
+            /// Powered.
+            Powered = 0x0,
+            /// Powered down.
+            PoweredDown = 0x1,
+        }
+
+        impl PowerDown {
+            /// The value as the number of its field's width.
+            #[inline]
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<1> {
+                match self {
+                    PowerDown::Powered => oer_portable_bounded::bits::U32::constant::<0x0>(),
+                    PowerDown::PoweredDown => oer_portable_bounded::bits::U32::constant::<0x1>(),
+                }
+            }
+
+            /// The value of the field in the low bits of `bits`; the field has
+            /// exactly the declared values.
+            #[inline]
+            pub const fn from_field(bits: u32) -> Self {
+                match bits & 0x1 {
+                    0x0 => Self::Powered,
+                    _ => Self::PoweredDown,
+                }
+            }
+        }
+
+        /// Every pad of a domain in one HP power mode: released, or held.
+        ///
+        /// SOURCE: ESP_IDF_4D80C1B2_S31_PMU_LL_PAD_HOLD.
+        /// The declared values of the `PAD_HOLD` dictionary.
+        #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+        pub enum PadHold {
+            /// The pads are released.
+            Released = 0x0,
+            /// Every pad of the domain is held.
+            Held = 0x1,
+        }
+
+        impl PadHold {
+            /// The value as the number of its field's width.
+            #[inline]
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<1> {
+                match self {
+                    PadHold::Released => oer_portable_bounded::bits::U32::constant::<0x0>(),
+                    PadHold::Held => oer_portable_bounded::bits::U32::constant::<0x1>(),
+                }
+            }
+
+            /// The value of the field in the low bits of `bits`; the field has
+            /// exactly the declared values.
+            #[inline]
+            pub const fn from_field(bits: u32) -> Self {
+                match bits & 0x1 {
+                    0x0 => Self::Released,
+                    _ => Self::Held,
+                }
+            }
+        }
+
+        /// The CPU in one HP power mode: running, or stalled.
+        ///
+        /// SOURCE: ESP_IDF_4D80C1B2_S31_PMU_LL_CPU_STALL.
+        /// The declared values of the `CPU_STALL` dictionary.
+        #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+        pub enum CpuStall {
+            /// The CPU runs.
+            Running = 0x0,
+            /// The CPU is stalled.
+            Stalled = 0x1,
+        }
+
+        impl CpuStall {
+            /// The value as the number of its field's width.
+            #[inline]
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<1> {
+                match self {
+                    CpuStall::Running => oer_portable_bounded::bits::U32::constant::<0x0>(),
+                    CpuStall::Stalled => oer_portable_bounded::bits::U32::constant::<0x1>(),
+                }
+            }
+
+            /// The value of the field in the low bits of `bits`; the field has
+            /// exactly the declared values.
+            #[inline]
+            pub const fn from_field(bits: u32) -> Self {
+                match bits & 0x1 {
+                    0x0 => Self::Running,
+                    _ => Self::Stalled,
+                }
+            }
+        }
+    }
+
     /// The `HP_ACTIVE_DIG_POWER` register.
     ///
     /// need_des
@@ -178438,14 +178711,14 @@ pub mod pmu {
 
             /// need_des
             #[inline]
-            pub const fn hp_active_lp_pad_hold_all(self) -> bool {
-                oer_portable_bounded::bits::U32::<1>::field::<25>(self.0).get() != 0
+            pub const fn hp_active_lp_pad_hold_all(self) -> super::dictionaries::PadHold {
+                super::dictionaries::PadHold::from_field(self.0 >> 25)
             }
 
             /// need_des
             #[inline]
-            pub const fn hp_active_hp_pad_hold_all(self) -> bool {
-                oer_portable_bounded::bits::U32::<1>::field::<26>(self.0).get() != 0
+            pub const fn hp_active_hp_pad_hold_all(self) -> super::dictionaries::PadHold {
+                super::dictionaries::PadHold::from_field(self.0 >> 26)
             }
 
             /// need_des
@@ -178456,14 +178729,16 @@ pub mod pmu {
 
             /// need_des
             #[inline]
-            pub const fn hp_active_dig_pause_wdt(self) -> bool {
-                oer_portable_bounded::bits::U32::<1>::field::<28>(self.0).get() != 0
+            pub const fn hp_active_dig_pause_wdt(
+                self,
+            ) -> super::super::dictionaries::WatchdogPause {
+                super::super::dictionaries::WatchdogPause::from_field(self.0 >> 28)
             }
 
             /// need_des
             #[inline]
-            pub const fn hp_active_dig_cpu_stall(self) -> bool {
-                oer_portable_bounded::bits::U32::<1>::field::<29>(self.0).get() != 0
+            pub const fn hp_active_dig_cpu_stall(self) -> super::dictionaries::CpuStall {
+                super::dictionaries::CpuStall::from_field(self.0 >> 29)
             }
         }
 
@@ -178485,14 +178760,14 @@ pub mod pmu {
 
             /// need_des
             #[inline]
-            pub const fn hp_active_lp_pad_hold_all(&self) -> bool {
-                oer_portable_bounded::bits::U32::<1>::field::<25>(self.0).get() != 0
+            pub const fn hp_active_lp_pad_hold_all(&self) -> super::dictionaries::PadHold {
+                super::dictionaries::PadHold::from_field(self.0 >> 25)
             }
 
             /// need_des
             #[inline]
-            pub const fn hp_active_hp_pad_hold_all(&self) -> bool {
-                oer_portable_bounded::bits::U32::<1>::field::<26>(self.0).get() != 0
+            pub const fn hp_active_hp_pad_hold_all(&self) -> super::dictionaries::PadHold {
+                super::dictionaries::PadHold::from_field(self.0 >> 26)
             }
 
             /// need_des
@@ -178503,14 +178778,16 @@ pub mod pmu {
 
             /// need_des
             #[inline]
-            pub const fn hp_active_dig_pause_wdt(&self) -> bool {
-                oer_portable_bounded::bits::U32::<1>::field::<28>(self.0).get() != 0
+            pub const fn hp_active_dig_pause_wdt(
+                &self,
+            ) -> super::super::dictionaries::WatchdogPause {
+                super::super::dictionaries::WatchdogPause::from_field(self.0 >> 28)
             }
 
             /// need_des
             #[inline]
-            pub const fn hp_active_dig_cpu_stall(&self) -> bool {
-                oer_portable_bounded::bits::U32::<1>::field::<29>(self.0).get() != 0
+            pub const fn hp_active_dig_cpu_stall(&self) -> super::dictionaries::CpuStall {
+                super::dictionaries::CpuStall::from_field(self.0 >> 29)
             }
 
             /// Set `HP_ACTIVE_C_CHANNEL` to one.
@@ -178565,55 +178842,23 @@ pub mod pmu {
                 self
             }
 
-            /// Set `HP_ACTIVE_LP_PAD_HOLD_ALL` to one.
+            /// Set `HP_ACTIVE_LP_PAD_HOLD_ALL`.
             #[inline]
-            pub fn set_hp_active_lp_pad_hold_all(&mut self) -> &mut Self {
-                self.0 = oer_portable_bounded::bits::U32::<1>::constant::<1>().place::<25>(self.0);
+            pub fn set_hp_active_lp_pad_hold_all(
+                &mut self,
+                value: super::dictionaries::PadHold,
+            ) -> &mut Self {
+                self.0 = (self.0 & 0xfdffffff) | (value.bits().get() << 25);
                 self
             }
 
-            /// Clear `HP_ACTIVE_LP_PAD_HOLD_ALL` to zero.
+            /// Set `HP_ACTIVE_HP_PAD_HOLD_ALL`.
             #[inline]
-            pub fn clear_hp_active_lp_pad_hold_all(&mut self) -> &mut Self {
-                self.0 = oer_portable_bounded::bits::U32::<1>::ZERO.place::<25>(self.0);
-                self
-            }
-
-            /// Write `HP_ACTIVE_LP_PAD_HOLD_ALL` with a value the caller holds: one if `value`, zero otherwise.
-            #[inline]
-            pub fn assign_hp_active_lp_pad_hold_all(&mut self, value: bool) -> &mut Self {
-                let bit = if value {
-                    oer_portable_bounded::bits::U32::<1>::constant::<1>()
-                } else {
-                    oer_portable_bounded::bits::U32::<1>::ZERO
-                };
-                self.0 = bit.place::<25>(self.0);
-                self
-            }
-
-            /// Set `HP_ACTIVE_HP_PAD_HOLD_ALL` to one.
-            #[inline]
-            pub fn set_hp_active_hp_pad_hold_all(&mut self) -> &mut Self {
-                self.0 = oer_portable_bounded::bits::U32::<1>::constant::<1>().place::<26>(self.0);
-                self
-            }
-
-            /// Clear `HP_ACTIVE_HP_PAD_HOLD_ALL` to zero.
-            #[inline]
-            pub fn clear_hp_active_hp_pad_hold_all(&mut self) -> &mut Self {
-                self.0 = oer_portable_bounded::bits::U32::<1>::ZERO.place::<26>(self.0);
-                self
-            }
-
-            /// Write `HP_ACTIVE_HP_PAD_HOLD_ALL` with a value the caller holds: one if `value`, zero otherwise.
-            #[inline]
-            pub fn assign_hp_active_hp_pad_hold_all(&mut self, value: bool) -> &mut Self {
-                let bit = if value {
-                    oer_portable_bounded::bits::U32::<1>::constant::<1>()
-                } else {
-                    oer_portable_bounded::bits::U32::<1>::ZERO
-                };
-                self.0 = bit.place::<26>(self.0);
+            pub fn set_hp_active_hp_pad_hold_all(
+                &mut self,
+                value: super::dictionaries::PadHold,
+            ) -> &mut Self {
+                self.0 = (self.0 & 0xfbffffff) | (value.bits().get() << 26);
                 self
             }
 
@@ -178643,55 +178888,23 @@ pub mod pmu {
                 self
             }
 
-            /// Set `HP_ACTIVE_DIG_PAUSE_WDT` to one.
+            /// Set `HP_ACTIVE_DIG_PAUSE_WDT`.
             #[inline]
-            pub fn set_hp_active_dig_pause_wdt(&mut self) -> &mut Self {
-                self.0 = oer_portable_bounded::bits::U32::<1>::constant::<1>().place::<28>(self.0);
+            pub fn set_hp_active_dig_pause_wdt(
+                &mut self,
+                value: super::super::dictionaries::WatchdogPause,
+            ) -> &mut Self {
+                self.0 = (self.0 & 0xefffffff) | (value.bits().get() << 28);
                 self
             }
 
-            /// Clear `HP_ACTIVE_DIG_PAUSE_WDT` to zero.
+            /// Set `HP_ACTIVE_DIG_CPU_STALL`.
             #[inline]
-            pub fn clear_hp_active_dig_pause_wdt(&mut self) -> &mut Self {
-                self.0 = oer_portable_bounded::bits::U32::<1>::ZERO.place::<28>(self.0);
-                self
-            }
-
-            /// Write `HP_ACTIVE_DIG_PAUSE_WDT` with a value the caller holds: one if `value`, zero otherwise.
-            #[inline]
-            pub fn assign_hp_active_dig_pause_wdt(&mut self, value: bool) -> &mut Self {
-                let bit = if value {
-                    oer_portable_bounded::bits::U32::<1>::constant::<1>()
-                } else {
-                    oer_portable_bounded::bits::U32::<1>::ZERO
-                };
-                self.0 = bit.place::<28>(self.0);
-                self
-            }
-
-            /// Set `HP_ACTIVE_DIG_CPU_STALL` to one.
-            #[inline]
-            pub fn set_hp_active_dig_cpu_stall(&mut self) -> &mut Self {
-                self.0 = oer_portable_bounded::bits::U32::<1>::constant::<1>().place::<29>(self.0);
-                self
-            }
-
-            /// Clear `HP_ACTIVE_DIG_CPU_STALL` to zero.
-            #[inline]
-            pub fn clear_hp_active_dig_cpu_stall(&mut self) -> &mut Self {
-                self.0 = oer_portable_bounded::bits::U32::<1>::ZERO.place::<29>(self.0);
-                self
-            }
-
-            /// Write `HP_ACTIVE_DIG_CPU_STALL` with a value the caller holds: one if `value`, zero otherwise.
-            #[inline]
-            pub fn assign_hp_active_dig_cpu_stall(&mut self, value: bool) -> &mut Self {
-                let bit = if value {
-                    oer_portable_bounded::bits::U32::<1>::constant::<1>()
-                } else {
-                    oer_portable_bounded::bits::U32::<1>::ZERO
-                };
-                self.0 = bit.place::<29>(self.0);
+            pub fn set_hp_active_dig_cpu_stall(
+                &mut self,
+                value: super::dictionaries::CpuStall,
+            ) -> &mut Self {
+                self.0 = (self.0 & 0xdfffffff) | (value.bits().get() << 29);
                 self
             }
         }
@@ -179364,8 +179577,8 @@ pub mod pmu {
 
             /// need_des
             #[inline]
-            pub const fn hp_active_pd_cur(self) -> bool {
-                oer_portable_bounded::bits::U32::<1>::field::<30>(self.0).get() != 0
+            pub const fn hp_active_pd_cur(self) -> super::dictionaries::PowerDown {
+                super::dictionaries::PowerDown::from_field(self.0 >> 30)
             }
 
             /// need_des
@@ -179393,8 +179606,8 @@ pub mod pmu {
 
             /// need_des
             #[inline]
-            pub const fn hp_active_pd_cur(&self) -> bool {
-                oer_portable_bounded::bits::U32::<1>::field::<30>(self.0).get() != 0
+            pub const fn hp_active_pd_cur(&self) -> super::dictionaries::PowerDown {
+                super::dictionaries::PowerDown::from_field(self.0 >> 30)
             }
 
             /// need_des
@@ -179439,29 +179652,13 @@ pub mod pmu {
                 self
             }
 
-            /// Set `HP_ACTIVE_PD_CUR` to one.
+            /// Set `HP_ACTIVE_PD_CUR`.
             #[inline]
-            pub fn set_hp_active_pd_cur(&mut self) -> &mut Self {
-                self.0 = oer_portable_bounded::bits::U32::<1>::constant::<1>().place::<30>(self.0);
-                self
-            }
-
-            /// Clear `HP_ACTIVE_PD_CUR` to zero.
-            #[inline]
-            pub fn clear_hp_active_pd_cur(&mut self) -> &mut Self {
-                self.0 = oer_portable_bounded::bits::U32::<1>::ZERO.place::<30>(self.0);
-                self
-            }
-
-            /// Write `HP_ACTIVE_PD_CUR` with a value the caller holds: one if `value`, zero otherwise.
-            #[inline]
-            pub fn assign_hp_active_pd_cur(&mut self, value: bool) -> &mut Self {
-                let bit = if value {
-                    oer_portable_bounded::bits::U32::<1>::constant::<1>()
-                } else {
-                    oer_portable_bounded::bits::U32::<1>::ZERO
-                };
-                self.0 = bit.place::<30>(self.0);
+            pub fn set_hp_active_pd_cur(
+                &mut self,
+                value: super::dictionaries::PowerDown,
+            ) -> &mut Self {
+                self.0 = (self.0 & 0xbfffffff) | (value.bits().get() << 30);
                 self
             }
 
@@ -183700,14 +183897,14 @@ pub mod pmu {
         impl R {
             /// need_des
             #[inline]
-            pub const fn hp_sleep_vdd_spi_pd_en(self) -> bool {
-                oer_portable_bounded::bits::U32::<1>::field::<20>(self.0).get() != 0
+            pub const fn hp_sleep_vdd_spi_pd_en(self) -> super::dictionaries::PowerDown {
+                super::dictionaries::PowerDown::from_field(self.0 >> 20)
             }
 
             /// need_des
             #[inline]
-            pub const fn hp_sleep_pd_hp_alive_pd_en(self) -> bool {
-                oer_portable_bounded::bits::U32::<1>::field::<21>(self.0).get() != 0
+            pub const fn hp_sleep_pd_hp_alive_pd_en(self) -> super::dictionaries::PowerDown {
+                super::dictionaries::PowerDown::from_field(self.0 >> 21)
             }
 
             /// need_des
@@ -183724,32 +183921,32 @@ pub mod pmu {
 
             /// need_des
             #[inline]
-            pub const fn hp_sleep_pd_modem_top_pd_en(self) -> bool {
-                oer_portable_bounded::bits::U32::<1>::field::<27>(self.0).get() != 0
+            pub const fn hp_sleep_pd_modem_top_pd_en(self) -> super::dictionaries::PowerDown {
+                super::dictionaries::PowerDown::from_field(self.0 >> 27)
             }
 
             /// need_des
             #[inline]
-            pub const fn hp_sleep_pd_hp_cnnt_pd_en(self) -> bool {
-                oer_portable_bounded::bits::U32::<1>::field::<28>(self.0).get() != 0
+            pub const fn hp_sleep_pd_hp_cnnt_pd_en(self) -> super::dictionaries::PowerDown {
+                super::dictionaries::PowerDown::from_field(self.0 >> 28)
             }
 
             /// need_des
             #[inline]
-            pub const fn hp_sleep_pd_hp_cpu_pd_en(self) -> bool {
-                oer_portable_bounded::bits::U32::<1>::field::<29>(self.0).get() != 0
+            pub const fn hp_sleep_pd_hp_cpu_pd_en(self) -> super::dictionaries::PowerDown {
+                super::dictionaries::PowerDown::from_field(self.0 >> 29)
             }
 
             /// need_des
             #[inline]
-            pub const fn hp_sleep_pd_modem_pwr_pd_en(self) -> bool {
-                oer_portable_bounded::bits::U32::<1>::field::<30>(self.0).get() != 0
+            pub const fn hp_sleep_pd_modem_pwr_pd_en(self) -> super::dictionaries::PowerDown {
+                super::dictionaries::PowerDown::from_field(self.0 >> 30)
             }
 
             /// need_des
             #[inline]
-            pub const fn hp_sleep_pd_top_pd_en(self) -> bool {
-                oer_portable_bounded::bits::U32::<1>::field::<31>(self.0).get() != 0
+            pub const fn hp_sleep_pd_top_pd_en(self) -> super::dictionaries::PowerDown {
+                super::dictionaries::PowerDown::from_field(self.0 >> 31)
             }
         }
 
@@ -183759,14 +183956,14 @@ pub mod pmu {
         impl W {
             /// need_des
             #[inline]
-            pub const fn hp_sleep_vdd_spi_pd_en(&self) -> bool {
-                oer_portable_bounded::bits::U32::<1>::field::<20>(self.0).get() != 0
+            pub const fn hp_sleep_vdd_spi_pd_en(&self) -> super::dictionaries::PowerDown {
+                super::dictionaries::PowerDown::from_field(self.0 >> 20)
             }
 
             /// need_des
             #[inline]
-            pub const fn hp_sleep_pd_hp_alive_pd_en(&self) -> bool {
-                oer_portable_bounded::bits::U32::<1>::field::<21>(self.0).get() != 0
+            pub const fn hp_sleep_pd_hp_alive_pd_en(&self) -> super::dictionaries::PowerDown {
+                super::dictionaries::PowerDown::from_field(self.0 >> 21)
             }
 
             /// need_des
@@ -183783,83 +183980,51 @@ pub mod pmu {
 
             /// need_des
             #[inline]
-            pub const fn hp_sleep_pd_modem_top_pd_en(&self) -> bool {
-                oer_portable_bounded::bits::U32::<1>::field::<27>(self.0).get() != 0
+            pub const fn hp_sleep_pd_modem_top_pd_en(&self) -> super::dictionaries::PowerDown {
+                super::dictionaries::PowerDown::from_field(self.0 >> 27)
             }
 
             /// need_des
             #[inline]
-            pub const fn hp_sleep_pd_hp_cnnt_pd_en(&self) -> bool {
-                oer_portable_bounded::bits::U32::<1>::field::<28>(self.0).get() != 0
+            pub const fn hp_sleep_pd_hp_cnnt_pd_en(&self) -> super::dictionaries::PowerDown {
+                super::dictionaries::PowerDown::from_field(self.0 >> 28)
             }
 
             /// need_des
             #[inline]
-            pub const fn hp_sleep_pd_hp_cpu_pd_en(&self) -> bool {
-                oer_portable_bounded::bits::U32::<1>::field::<29>(self.0).get() != 0
+            pub const fn hp_sleep_pd_hp_cpu_pd_en(&self) -> super::dictionaries::PowerDown {
+                super::dictionaries::PowerDown::from_field(self.0 >> 29)
             }
 
             /// need_des
             #[inline]
-            pub const fn hp_sleep_pd_modem_pwr_pd_en(&self) -> bool {
-                oer_portable_bounded::bits::U32::<1>::field::<30>(self.0).get() != 0
+            pub const fn hp_sleep_pd_modem_pwr_pd_en(&self) -> super::dictionaries::PowerDown {
+                super::dictionaries::PowerDown::from_field(self.0 >> 30)
             }
 
             /// need_des
             #[inline]
-            pub const fn hp_sleep_pd_top_pd_en(&self) -> bool {
-                oer_portable_bounded::bits::U32::<1>::field::<31>(self.0).get() != 0
+            pub const fn hp_sleep_pd_top_pd_en(&self) -> super::dictionaries::PowerDown {
+                super::dictionaries::PowerDown::from_field(self.0 >> 31)
             }
 
-            /// Set `HP_SLEEP_VDD_SPI_PD_EN` to one.
+            /// Set `HP_SLEEP_VDD_SPI_PD_EN`.
             #[inline]
-            pub fn set_hp_sleep_vdd_spi_pd_en(&mut self) -> &mut Self {
-                self.0 = oer_portable_bounded::bits::U32::<1>::constant::<1>().place::<20>(self.0);
+            pub fn set_hp_sleep_vdd_spi_pd_en(
+                &mut self,
+                value: super::dictionaries::PowerDown,
+            ) -> &mut Self {
+                self.0 = (self.0 & 0xffefffff) | (value.bits().get() << 20);
                 self
             }
 
-            /// Clear `HP_SLEEP_VDD_SPI_PD_EN` to zero.
+            /// Set `HP_SLEEP_PD_HP_ALIVE_PD_EN`.
             #[inline]
-            pub fn clear_hp_sleep_vdd_spi_pd_en(&mut self) -> &mut Self {
-                self.0 = oer_portable_bounded::bits::U32::<1>::ZERO.place::<20>(self.0);
-                self
-            }
-
-            /// Write `HP_SLEEP_VDD_SPI_PD_EN` with a value the caller holds: one if `value`, zero otherwise.
-            #[inline]
-            pub fn assign_hp_sleep_vdd_spi_pd_en(&mut self, value: bool) -> &mut Self {
-                let bit = if value {
-                    oer_portable_bounded::bits::U32::<1>::constant::<1>()
-                } else {
-                    oer_portable_bounded::bits::U32::<1>::ZERO
-                };
-                self.0 = bit.place::<20>(self.0);
-                self
-            }
-
-            /// Set `HP_SLEEP_PD_HP_ALIVE_PD_EN` to one.
-            #[inline]
-            pub fn set_hp_sleep_pd_hp_alive_pd_en(&mut self) -> &mut Self {
-                self.0 = oer_portable_bounded::bits::U32::<1>::constant::<1>().place::<21>(self.0);
-                self
-            }
-
-            /// Clear `HP_SLEEP_PD_HP_ALIVE_PD_EN` to zero.
-            #[inline]
-            pub fn clear_hp_sleep_pd_hp_alive_pd_en(&mut self) -> &mut Self {
-                self.0 = oer_portable_bounded::bits::U32::<1>::ZERO.place::<21>(self.0);
-                self
-            }
-
-            /// Write `HP_SLEEP_PD_HP_ALIVE_PD_EN` with a value the caller holds: one if `value`, zero otherwise.
-            #[inline]
-            pub fn assign_hp_sleep_pd_hp_alive_pd_en(&mut self, value: bool) -> &mut Self {
-                let bit = if value {
-                    oer_portable_bounded::bits::U32::<1>::constant::<1>()
-                } else {
-                    oer_portable_bounded::bits::U32::<1>::ZERO
-                };
-                self.0 = bit.place::<21>(self.0);
+            pub fn set_hp_sleep_pd_hp_alive_pd_en(
+                &mut self,
+                value: super::dictionaries::PowerDown,
+            ) -> &mut Self {
+                self.0 = (self.0 & 0xffdfffff) | (value.bits().get() << 21);
                 self
             }
 
@@ -183899,133 +184064,53 @@ pub mod pmu {
                 self
             }
 
-            /// Set `HP_SLEEP_PD_MODEM_TOP_PD_EN` to one.
+            /// Set `HP_SLEEP_PD_MODEM_TOP_PD_EN`.
             #[inline]
-            pub fn set_hp_sleep_pd_modem_top_pd_en(&mut self) -> &mut Self {
-                self.0 = oer_portable_bounded::bits::U32::<1>::constant::<1>().place::<27>(self.0);
+            pub fn set_hp_sleep_pd_modem_top_pd_en(
+                &mut self,
+                value: super::dictionaries::PowerDown,
+            ) -> &mut Self {
+                self.0 = (self.0 & 0xf7ffffff) | (value.bits().get() << 27);
                 self
             }
 
-            /// Clear `HP_SLEEP_PD_MODEM_TOP_PD_EN` to zero.
+            /// Set `HP_SLEEP_PD_HP_CNNT_PD_EN`.
             #[inline]
-            pub fn clear_hp_sleep_pd_modem_top_pd_en(&mut self) -> &mut Self {
-                self.0 = oer_portable_bounded::bits::U32::<1>::ZERO.place::<27>(self.0);
+            pub fn set_hp_sleep_pd_hp_cnnt_pd_en(
+                &mut self,
+                value: super::dictionaries::PowerDown,
+            ) -> &mut Self {
+                self.0 = (self.0 & 0xefffffff) | (value.bits().get() << 28);
                 self
             }
 
-            /// Write `HP_SLEEP_PD_MODEM_TOP_PD_EN` with a value the caller holds: one if `value`, zero otherwise.
+            /// Set `HP_SLEEP_PD_HP_CPU_PD_EN`.
             #[inline]
-            pub fn assign_hp_sleep_pd_modem_top_pd_en(&mut self, value: bool) -> &mut Self {
-                let bit = if value {
-                    oer_portable_bounded::bits::U32::<1>::constant::<1>()
-                } else {
-                    oer_portable_bounded::bits::U32::<1>::ZERO
-                };
-                self.0 = bit.place::<27>(self.0);
+            pub fn set_hp_sleep_pd_hp_cpu_pd_en(
+                &mut self,
+                value: super::dictionaries::PowerDown,
+            ) -> &mut Self {
+                self.0 = (self.0 & 0xdfffffff) | (value.bits().get() << 29);
                 self
             }
 
-            /// Set `HP_SLEEP_PD_HP_CNNT_PD_EN` to one.
+            /// Set `HP_SLEEP_PD_MODEM_PWR_PD_EN`.
             #[inline]
-            pub fn set_hp_sleep_pd_hp_cnnt_pd_en(&mut self) -> &mut Self {
-                self.0 = oer_portable_bounded::bits::U32::<1>::constant::<1>().place::<28>(self.0);
+            pub fn set_hp_sleep_pd_modem_pwr_pd_en(
+                &mut self,
+                value: super::dictionaries::PowerDown,
+            ) -> &mut Self {
+                self.0 = (self.0 & 0xbfffffff) | (value.bits().get() << 30);
                 self
             }
 
-            /// Clear `HP_SLEEP_PD_HP_CNNT_PD_EN` to zero.
+            /// Set `HP_SLEEP_PD_TOP_PD_EN`.
             #[inline]
-            pub fn clear_hp_sleep_pd_hp_cnnt_pd_en(&mut self) -> &mut Self {
-                self.0 = oer_portable_bounded::bits::U32::<1>::ZERO.place::<28>(self.0);
-                self
-            }
-
-            /// Write `HP_SLEEP_PD_HP_CNNT_PD_EN` with a value the caller holds: one if `value`, zero otherwise.
-            #[inline]
-            pub fn assign_hp_sleep_pd_hp_cnnt_pd_en(&mut self, value: bool) -> &mut Self {
-                let bit = if value {
-                    oer_portable_bounded::bits::U32::<1>::constant::<1>()
-                } else {
-                    oer_portable_bounded::bits::U32::<1>::ZERO
-                };
-                self.0 = bit.place::<28>(self.0);
-                self
-            }
-
-            /// Set `HP_SLEEP_PD_HP_CPU_PD_EN` to one.
-            #[inline]
-            pub fn set_hp_sleep_pd_hp_cpu_pd_en(&mut self) -> &mut Self {
-                self.0 = oer_portable_bounded::bits::U32::<1>::constant::<1>().place::<29>(self.0);
-                self
-            }
-
-            /// Clear `HP_SLEEP_PD_HP_CPU_PD_EN` to zero.
-            #[inline]
-            pub fn clear_hp_sleep_pd_hp_cpu_pd_en(&mut self) -> &mut Self {
-                self.0 = oer_portable_bounded::bits::U32::<1>::ZERO.place::<29>(self.0);
-                self
-            }
-
-            /// Write `HP_SLEEP_PD_HP_CPU_PD_EN` with a value the caller holds: one if `value`, zero otherwise.
-            #[inline]
-            pub fn assign_hp_sleep_pd_hp_cpu_pd_en(&mut self, value: bool) -> &mut Self {
-                let bit = if value {
-                    oer_portable_bounded::bits::U32::<1>::constant::<1>()
-                } else {
-                    oer_portable_bounded::bits::U32::<1>::ZERO
-                };
-                self.0 = bit.place::<29>(self.0);
-                self
-            }
-
-            /// Set `HP_SLEEP_PD_MODEM_PWR_PD_EN` to one.
-            #[inline]
-            pub fn set_hp_sleep_pd_modem_pwr_pd_en(&mut self) -> &mut Self {
-                self.0 = oer_portable_bounded::bits::U32::<1>::constant::<1>().place::<30>(self.0);
-                self
-            }
-
-            /// Clear `HP_SLEEP_PD_MODEM_PWR_PD_EN` to zero.
-            #[inline]
-            pub fn clear_hp_sleep_pd_modem_pwr_pd_en(&mut self) -> &mut Self {
-                self.0 = oer_portable_bounded::bits::U32::<1>::ZERO.place::<30>(self.0);
-                self
-            }
-
-            /// Write `HP_SLEEP_PD_MODEM_PWR_PD_EN` with a value the caller holds: one if `value`, zero otherwise.
-            #[inline]
-            pub fn assign_hp_sleep_pd_modem_pwr_pd_en(&mut self, value: bool) -> &mut Self {
-                let bit = if value {
-                    oer_portable_bounded::bits::U32::<1>::constant::<1>()
-                } else {
-                    oer_portable_bounded::bits::U32::<1>::ZERO
-                };
-                self.0 = bit.place::<30>(self.0);
-                self
-            }
-
-            /// Set `HP_SLEEP_PD_TOP_PD_EN` to one.
-            #[inline]
-            pub fn set_hp_sleep_pd_top_pd_en(&mut self) -> &mut Self {
-                self.0 = oer_portable_bounded::bits::U32::<1>::constant::<1>().place::<31>(self.0);
-                self
-            }
-
-            /// Clear `HP_SLEEP_PD_TOP_PD_EN` to zero.
-            #[inline]
-            pub fn clear_hp_sleep_pd_top_pd_en(&mut self) -> &mut Self {
-                self.0 = oer_portable_bounded::bits::U32::<1>::ZERO.place::<31>(self.0);
-                self
-            }
-
-            /// Write `HP_SLEEP_PD_TOP_PD_EN` with a value the caller holds: one if `value`, zero otherwise.
-            #[inline]
-            pub fn assign_hp_sleep_pd_top_pd_en(&mut self, value: bool) -> &mut Self {
-                let bit = if value {
-                    oer_portable_bounded::bits::U32::<1>::constant::<1>()
-                } else {
-                    oer_portable_bounded::bits::U32::<1>::ZERO
-                };
-                self.0 = bit.place::<31>(self.0);
+            pub fn set_hp_sleep_pd_top_pd_en(
+                &mut self,
+                value: super::dictionaries::PowerDown,
+            ) -> &mut Self {
+                self.0 = (self.0 & 0x7fffffff) | (value.bits().get() << 31);
                 self
             }
         }
@@ -184426,14 +184511,14 @@ pub mod pmu {
 
             /// need_des
             #[inline]
-            pub const fn hp_sleep_lp_pad_hold_all(self) -> bool {
-                oer_portable_bounded::bits::U32::<1>::field::<25>(self.0).get() != 0
+            pub const fn hp_sleep_lp_pad_hold_all(self) -> super::dictionaries::PadHold {
+                super::dictionaries::PadHold::from_field(self.0 >> 25)
             }
 
             /// need_des
             #[inline]
-            pub const fn hp_sleep_hp_pad_hold_all(self) -> bool {
-                oer_portable_bounded::bits::U32::<1>::field::<26>(self.0).get() != 0
+            pub const fn hp_sleep_hp_pad_hold_all(self) -> super::dictionaries::PadHold {
+                super::dictionaries::PadHold::from_field(self.0 >> 26)
             }
 
             /// need_des
@@ -184444,14 +184529,14 @@ pub mod pmu {
 
             /// need_des
             #[inline]
-            pub const fn hp_sleep_dig_pause_wdt(self) -> bool {
-                oer_portable_bounded::bits::U32::<1>::field::<28>(self.0).get() != 0
+            pub const fn hp_sleep_dig_pause_wdt(self) -> super::super::dictionaries::WatchdogPause {
+                super::super::dictionaries::WatchdogPause::from_field(self.0 >> 28)
             }
 
             /// need_des
             #[inline]
-            pub const fn hp_sleep_dig_cpu_stall(self) -> bool {
-                oer_portable_bounded::bits::U32::<1>::field::<29>(self.0).get() != 0
+            pub const fn hp_sleep_dig_cpu_stall(self) -> super::dictionaries::CpuStall {
+                super::dictionaries::CpuStall::from_field(self.0 >> 29)
             }
         }
 
@@ -184473,14 +184558,14 @@ pub mod pmu {
 
             /// need_des
             #[inline]
-            pub const fn hp_sleep_lp_pad_hold_all(&self) -> bool {
-                oer_portable_bounded::bits::U32::<1>::field::<25>(self.0).get() != 0
+            pub const fn hp_sleep_lp_pad_hold_all(&self) -> super::dictionaries::PadHold {
+                super::dictionaries::PadHold::from_field(self.0 >> 25)
             }
 
             /// need_des
             #[inline]
-            pub const fn hp_sleep_hp_pad_hold_all(&self) -> bool {
-                oer_portable_bounded::bits::U32::<1>::field::<26>(self.0).get() != 0
+            pub const fn hp_sleep_hp_pad_hold_all(&self) -> super::dictionaries::PadHold {
+                super::dictionaries::PadHold::from_field(self.0 >> 26)
             }
 
             /// need_des
@@ -184491,14 +184576,16 @@ pub mod pmu {
 
             /// need_des
             #[inline]
-            pub const fn hp_sleep_dig_pause_wdt(&self) -> bool {
-                oer_portable_bounded::bits::U32::<1>::field::<28>(self.0).get() != 0
+            pub const fn hp_sleep_dig_pause_wdt(
+                &self,
+            ) -> super::super::dictionaries::WatchdogPause {
+                super::super::dictionaries::WatchdogPause::from_field(self.0 >> 28)
             }
 
             /// need_des
             #[inline]
-            pub const fn hp_sleep_dig_cpu_stall(&self) -> bool {
-                oer_portable_bounded::bits::U32::<1>::field::<29>(self.0).get() != 0
+            pub const fn hp_sleep_dig_cpu_stall(&self) -> super::dictionaries::CpuStall {
+                super::dictionaries::CpuStall::from_field(self.0 >> 29)
             }
 
             /// Set `HP_SLEEP_C_CHANNEL` to one.
@@ -184553,55 +184640,23 @@ pub mod pmu {
                 self
             }
 
-            /// Set `HP_SLEEP_LP_PAD_HOLD_ALL` to one.
+            /// Set `HP_SLEEP_LP_PAD_HOLD_ALL`.
             #[inline]
-            pub fn set_hp_sleep_lp_pad_hold_all(&mut self) -> &mut Self {
-                self.0 = oer_portable_bounded::bits::U32::<1>::constant::<1>().place::<25>(self.0);
+            pub fn set_hp_sleep_lp_pad_hold_all(
+                &mut self,
+                value: super::dictionaries::PadHold,
+            ) -> &mut Self {
+                self.0 = (self.0 & 0xfdffffff) | (value.bits().get() << 25);
                 self
             }
 
-            /// Clear `HP_SLEEP_LP_PAD_HOLD_ALL` to zero.
+            /// Set `HP_SLEEP_HP_PAD_HOLD_ALL`.
             #[inline]
-            pub fn clear_hp_sleep_lp_pad_hold_all(&mut self) -> &mut Self {
-                self.0 = oer_portable_bounded::bits::U32::<1>::ZERO.place::<25>(self.0);
-                self
-            }
-
-            /// Write `HP_SLEEP_LP_PAD_HOLD_ALL` with a value the caller holds: one if `value`, zero otherwise.
-            #[inline]
-            pub fn assign_hp_sleep_lp_pad_hold_all(&mut self, value: bool) -> &mut Self {
-                let bit = if value {
-                    oer_portable_bounded::bits::U32::<1>::constant::<1>()
-                } else {
-                    oer_portable_bounded::bits::U32::<1>::ZERO
-                };
-                self.0 = bit.place::<25>(self.0);
-                self
-            }
-
-            /// Set `HP_SLEEP_HP_PAD_HOLD_ALL` to one.
-            #[inline]
-            pub fn set_hp_sleep_hp_pad_hold_all(&mut self) -> &mut Self {
-                self.0 = oer_portable_bounded::bits::U32::<1>::constant::<1>().place::<26>(self.0);
-                self
-            }
-
-            /// Clear `HP_SLEEP_HP_PAD_HOLD_ALL` to zero.
-            #[inline]
-            pub fn clear_hp_sleep_hp_pad_hold_all(&mut self) -> &mut Self {
-                self.0 = oer_portable_bounded::bits::U32::<1>::ZERO.place::<26>(self.0);
-                self
-            }
-
-            /// Write `HP_SLEEP_HP_PAD_HOLD_ALL` with a value the caller holds: one if `value`, zero otherwise.
-            #[inline]
-            pub fn assign_hp_sleep_hp_pad_hold_all(&mut self, value: bool) -> &mut Self {
-                let bit = if value {
-                    oer_portable_bounded::bits::U32::<1>::constant::<1>()
-                } else {
-                    oer_portable_bounded::bits::U32::<1>::ZERO
-                };
-                self.0 = bit.place::<26>(self.0);
+            pub fn set_hp_sleep_hp_pad_hold_all(
+                &mut self,
+                value: super::dictionaries::PadHold,
+            ) -> &mut Self {
+                self.0 = (self.0 & 0xfbffffff) | (value.bits().get() << 26);
                 self
             }
 
@@ -184631,55 +184686,23 @@ pub mod pmu {
                 self
             }
 
-            /// Set `HP_SLEEP_DIG_PAUSE_WDT` to one.
+            /// Set `HP_SLEEP_DIG_PAUSE_WDT`.
             #[inline]
-            pub fn set_hp_sleep_dig_pause_wdt(&mut self) -> &mut Self {
-                self.0 = oer_portable_bounded::bits::U32::<1>::constant::<1>().place::<28>(self.0);
+            pub fn set_hp_sleep_dig_pause_wdt(
+                &mut self,
+                value: super::super::dictionaries::WatchdogPause,
+            ) -> &mut Self {
+                self.0 = (self.0 & 0xefffffff) | (value.bits().get() << 28);
                 self
             }
 
-            /// Clear `HP_SLEEP_DIG_PAUSE_WDT` to zero.
+            /// Set `HP_SLEEP_DIG_CPU_STALL`.
             #[inline]
-            pub fn clear_hp_sleep_dig_pause_wdt(&mut self) -> &mut Self {
-                self.0 = oer_portable_bounded::bits::U32::<1>::ZERO.place::<28>(self.0);
-                self
-            }
-
-            /// Write `HP_SLEEP_DIG_PAUSE_WDT` with a value the caller holds: one if `value`, zero otherwise.
-            #[inline]
-            pub fn assign_hp_sleep_dig_pause_wdt(&mut self, value: bool) -> &mut Self {
-                let bit = if value {
-                    oer_portable_bounded::bits::U32::<1>::constant::<1>()
-                } else {
-                    oer_portable_bounded::bits::U32::<1>::ZERO
-                };
-                self.0 = bit.place::<28>(self.0);
-                self
-            }
-
-            /// Set `HP_SLEEP_DIG_CPU_STALL` to one.
-            #[inline]
-            pub fn set_hp_sleep_dig_cpu_stall(&mut self) -> &mut Self {
-                self.0 = oer_portable_bounded::bits::U32::<1>::constant::<1>().place::<29>(self.0);
-                self
-            }
-
-            /// Clear `HP_SLEEP_DIG_CPU_STALL` to zero.
-            #[inline]
-            pub fn clear_hp_sleep_dig_cpu_stall(&mut self) -> &mut Self {
-                self.0 = oer_portable_bounded::bits::U32::<1>::ZERO.place::<29>(self.0);
-                self
-            }
-
-            /// Write `HP_SLEEP_DIG_CPU_STALL` with a value the caller holds: one if `value`, zero otherwise.
-            #[inline]
-            pub fn assign_hp_sleep_dig_cpu_stall(&mut self, value: bool) -> &mut Self {
-                let bit = if value {
-                    oer_portable_bounded::bits::U32::<1>::constant::<1>()
-                } else {
-                    oer_portable_bounded::bits::U32::<1>::ZERO
-                };
-                self.0 = bit.place::<29>(self.0);
+            pub fn set_hp_sleep_dig_cpu_stall(
+                &mut self,
+                value: super::dictionaries::CpuStall,
+            ) -> &mut Self {
+                self.0 = (self.0 & 0xdfffffff) | (value.bits().get() << 29);
                 self
             }
         }
@@ -184714,6 +184737,44 @@ pub mod pmu {
         pub const HP_SLEEP_I2C_ISO_EN_MAX: u32 = 0x1;
         /// Positioned bits of `HP_SLEEP_I2C_ISO_EN`.
         pub const HP_SLEEP_I2C_ISO_EN_MASK: u32 = 0x100000;
+
+        /// The declared values of the `HP_SLEEP_I2C_ISO_EN` field.
+        #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+        pub enum HpSleepI2cIsoEn {
+            /// The analog I2C is not isolated.
+            NotIsolated = 0x0,
+            /// The analog I2C is isolated.
+            Isolated = 0x1,
+        }
+
+        impl HpSleepI2cIsoEn {
+            /// The value as the number of its field's width.
+            #[inline]
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<1> {
+                match self {
+                    HpSleepI2cIsoEn::NotIsolated => {
+                        oer_portable_bounded::bits::U32::constant::<0x0>()
+                    }
+                    HpSleepI2cIsoEn::Isolated => oer_portable_bounded::bits::U32::constant::<0x1>(),
+                }
+            }
+
+            /// The value positioned in its register.
+            #[inline]
+            pub const fn register_bits(self) -> u32 {
+                self.bits().get() << 20
+            }
+
+            /// The value of the field in the low bits of `bits`; the field has
+            /// exactly the declared values.
+            #[inline]
+            pub const fn from_field(bits: u32) -> Self {
+                match bits & 0x1 {
+                    0x0 => Self::NotIsolated,
+                    _ => Self::Isolated,
+                }
+            }
+        }
 
         /// Width of `HP_SLEEP_I2C_RETENTION` in bits.
         pub const HP_SLEEP_I2C_RETENTION_WIDTH: u32 = 1;
@@ -184798,8 +184859,8 @@ pub mod pmu {
 
             /// need_des
             #[inline]
-            pub const fn hp_sleep_i2c_iso_en(self) -> bool {
-                oer_portable_bounded::bits::U32::<1>::field::<20>(self.0).get() != 0
+            pub const fn hp_sleep_i2c_iso_en(self) -> HpSleepI2cIsoEn {
+                HpSleepI2cIsoEn::from_field(self.0 >> 20)
             }
 
             /// need_des
@@ -184875,8 +184936,8 @@ pub mod pmu {
 
             /// need_des
             #[inline]
-            pub const fn hp_sleep_i2c_iso_en(&self) -> bool {
-                oer_portable_bounded::bits::U32::<1>::field::<20>(self.0).get() != 0
+            pub const fn hp_sleep_i2c_iso_en(&self) -> HpSleepI2cIsoEn {
+                HpSleepI2cIsoEn::from_field(self.0 >> 20)
             }
 
             /// need_des
@@ -184965,29 +185026,10 @@ pub mod pmu {
                 self
             }
 
-            /// Set `HP_SLEEP_I2C_ISO_EN` to one.
+            /// Set `HP_SLEEP_I2C_ISO_EN`.
             #[inline]
-            pub fn set_hp_sleep_i2c_iso_en(&mut self) -> &mut Self {
-                self.0 = oer_portable_bounded::bits::U32::<1>::constant::<1>().place::<20>(self.0);
-                self
-            }
-
-            /// Clear `HP_SLEEP_I2C_ISO_EN` to zero.
-            #[inline]
-            pub fn clear_hp_sleep_i2c_iso_en(&mut self) -> &mut Self {
-                self.0 = oer_portable_bounded::bits::U32::<1>::ZERO.place::<20>(self.0);
-                self
-            }
-
-            /// Write `HP_SLEEP_I2C_ISO_EN` with a value the caller holds: one if `value`, zero otherwise.
-            #[inline]
-            pub fn assign_hp_sleep_i2c_iso_en(&mut self, value: bool) -> &mut Self {
-                let bit = if value {
-                    oer_portable_bounded::bits::U32::<1>::constant::<1>()
-                } else {
-                    oer_portable_bounded::bits::U32::<1>::ZERO
-                };
-                self.0 = bit.place::<20>(self.0);
+            pub fn set_hp_sleep_i2c_iso_en(&mut self, value: HpSleepI2cIsoEn) -> &mut Self {
+                self.0 = (self.0 & 0xffefffff) | (value.bits().get() << 20);
                 self
             }
 
@@ -185316,8 +185358,8 @@ pub mod pmu {
 
             /// need_des
             #[inline]
-            pub const fn hp_sleep_pd_cur(self) -> bool {
-                oer_portable_bounded::bits::U32::<1>::field::<30>(self.0).get() != 0
+            pub const fn hp_sleep_pd_cur(self) -> super::dictionaries::PowerDown {
+                super::dictionaries::PowerDown::from_field(self.0 >> 30)
             }
 
             /// need_des
@@ -185345,8 +185387,8 @@ pub mod pmu {
 
             /// need_des
             #[inline]
-            pub const fn hp_sleep_pd_cur(&self) -> bool {
-                oer_portable_bounded::bits::U32::<1>::field::<30>(self.0).get() != 0
+            pub const fn hp_sleep_pd_cur(&self) -> super::dictionaries::PowerDown {
+                super::dictionaries::PowerDown::from_field(self.0 >> 30)
             }
 
             /// need_des
@@ -185391,29 +185433,13 @@ pub mod pmu {
                 self
             }
 
-            /// Set `HP_SLEEP_PD_CUR` to one.
+            /// Set `HP_SLEEP_PD_CUR`.
             #[inline]
-            pub fn set_hp_sleep_pd_cur(&mut self) -> &mut Self {
-                self.0 = oer_portable_bounded::bits::U32::<1>::constant::<1>().place::<30>(self.0);
-                self
-            }
-
-            /// Clear `HP_SLEEP_PD_CUR` to zero.
-            #[inline]
-            pub fn clear_hp_sleep_pd_cur(&mut self) -> &mut Self {
-                self.0 = oer_portable_bounded::bits::U32::<1>::ZERO.place::<30>(self.0);
-                self
-            }
-
-            /// Write `HP_SLEEP_PD_CUR` with a value the caller holds: one if `value`, zero otherwise.
-            #[inline]
-            pub fn assign_hp_sleep_pd_cur(&mut self, value: bool) -> &mut Self {
-                let bit = if value {
-                    oer_portable_bounded::bits::U32::<1>::constant::<1>()
-                } else {
-                    oer_portable_bounded::bits::U32::<1>::ZERO
-                };
-                self.0 = bit.place::<30>(self.0);
+            pub fn set_hp_sleep_pd_cur(
+                &mut self,
+                value: super::dictionaries::PowerDown,
+            ) -> &mut Self {
+                self.0 = (self.0 & 0xbfffffff) | (value.bits().get() << 30);
                 self
             }
 
@@ -188033,8 +188059,8 @@ pub mod pmu {
 
             /// need_des
             #[inline]
-            pub const fn lp_sleep_pd_cur(self) -> bool {
-                oer_portable_bounded::bits::U32::<1>::field::<30>(self.0).get() != 0
+            pub const fn lp_sleep_pd_cur(self) -> super::dictionaries::PowerDown {
+                super::dictionaries::PowerDown::from_field(self.0 >> 30)
             }
 
             /// need_des
@@ -188062,8 +188088,8 @@ pub mod pmu {
 
             /// need_des
             #[inline]
-            pub const fn lp_sleep_pd_cur(&self) -> bool {
-                oer_portable_bounded::bits::U32::<1>::field::<30>(self.0).get() != 0
+            pub const fn lp_sleep_pd_cur(&self) -> super::dictionaries::PowerDown {
+                super::dictionaries::PowerDown::from_field(self.0 >> 30)
             }
 
             /// need_des
@@ -188108,29 +188134,13 @@ pub mod pmu {
                 self
             }
 
-            /// Set `LP_SLEEP_PD_CUR` to one.
+            /// Set `LP_SLEEP_PD_CUR`.
             #[inline]
-            pub fn set_lp_sleep_pd_cur(&mut self) -> &mut Self {
-                self.0 = oer_portable_bounded::bits::U32::<1>::constant::<1>().place::<30>(self.0);
-                self
-            }
-
-            /// Clear `LP_SLEEP_PD_CUR` to zero.
-            #[inline]
-            pub fn clear_lp_sleep_pd_cur(&mut self) -> &mut Self {
-                self.0 = oer_portable_bounded::bits::U32::<1>::ZERO.place::<30>(self.0);
-                self
-            }
-
-            /// Write `LP_SLEEP_PD_CUR` with a value the caller holds: one if `value`, zero otherwise.
-            #[inline]
-            pub fn assign_lp_sleep_pd_cur(&mut self, value: bool) -> &mut Self {
-                let bit = if value {
-                    oer_portable_bounded::bits::U32::<1>::constant::<1>()
-                } else {
-                    oer_portable_bounded::bits::U32::<1>::ZERO
-                };
-                self.0 = bit.place::<30>(self.0);
+            pub fn set_lp_sleep_pd_cur(
+                &mut self,
+                value: super::dictionaries::PowerDown,
+            ) -> &mut Self {
+                self.0 = (self.0 & 0xbfffffff) | (value.bits().get() << 30);
                 self
             }
 
@@ -202015,8 +202025,8 @@ pub mod rtc_wdt {
         impl R {
             /// Pauses the watchdog while the chip sleeps.
             #[inline]
-            pub const fn wdt_pause_in_slp(self) -> bool {
-                oer_portable_bounded::bits::U32::<1>::field::<9>(self.0).get() != 0
+            pub const fn wdt_pause_in_slp(self) -> super::super::dictionaries::WatchdogPause {
+                super::super::dictionaries::WatchdogPause::from_field(self.0 >> 9)
             }
 
             /// Unmasks the CPU reset of the application core.
@@ -202086,8 +202096,8 @@ pub mod rtc_wdt {
         impl W {
             /// Pauses the watchdog while the chip sleeps.
             #[inline]
-            pub const fn wdt_pause_in_slp(&self) -> bool {
-                oer_portable_bounded::bits::U32::<1>::field::<9>(self.0).get() != 0
+            pub const fn wdt_pause_in_slp(&self) -> super::super::dictionaries::WatchdogPause {
+                super::super::dictionaries::WatchdogPause::from_field(self.0 >> 9)
             }
 
             /// Unmasks the CPU reset of the application core.
@@ -202150,29 +202160,13 @@ pub mod rtc_wdt {
                 oer_portable_bounded::bits::U32::<1>::field::<31>(self.0).get() != 0
             }
 
-            /// Set `WDT_PAUSE_IN_SLP` to one.
+            /// Set `WDT_PAUSE_IN_SLP`.
             #[inline]
-            pub fn set_wdt_pause_in_slp(&mut self) -> &mut Self {
-                self.0 = oer_portable_bounded::bits::U32::<1>::constant::<1>().place::<9>(self.0);
-                self
-            }
-
-            /// Clear `WDT_PAUSE_IN_SLP` to zero.
-            #[inline]
-            pub fn clear_wdt_pause_in_slp(&mut self) -> &mut Self {
-                self.0 = oer_portable_bounded::bits::U32::<1>::ZERO.place::<9>(self.0);
-                self
-            }
-
-            /// Write `WDT_PAUSE_IN_SLP` with a value the caller holds: one if `value`, zero otherwise.
-            #[inline]
-            pub fn assign_wdt_pause_in_slp(&mut self, value: bool) -> &mut Self {
-                let bit = if value {
-                    oer_portable_bounded::bits::U32::<1>::constant::<1>()
-                } else {
-                    oer_portable_bounded::bits::U32::<1>::ZERO
-                };
-                self.0 = bit.place::<9>(self.0);
+            pub fn set_wdt_pause_in_slp(
+                &mut self,
+                value: super::super::dictionaries::WatchdogPause,
+            ) -> &mut Self {
+                self.0 = (self.0 & 0xfffffdff) | (value.bits().get() << 9);
                 self
             }
 
@@ -248367,6 +248361,42 @@ pub mod spi1_mem_c {
 ///
 /// The PSRAM SPI controller's command side: user commands and their data words.
 pub mod spi1_mem_s {
+    /// Value lists fields of one meaning share, each with its sources.
+    pub mod dictionaries {
+        /// A chip-select pin of the MSPI: active to select its device, or disabled.
+        ///
+        /// SOURCE: ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_SPI1_MEM_S_REG_H.
+        /// The declared values of the `CHIP_SELECT` dictionary.
+        #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+        pub enum ChipSelect {
+            /// The pin selects its device.
+            Active = 0x0,
+            /// The pin is disabled.
+            Disabled = 0x1,
+        }
+
+        impl ChipSelect {
+            /// The value as the number of its field's width.
+            #[inline]
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<1> {
+                match self {
+                    ChipSelect::Active => oer_portable_bounded::bits::U32::constant::<0x0>(),
+                    ChipSelect::Disabled => oer_portable_bounded::bits::U32::constant::<0x1>(),
+                }
+            }
+
+            /// The value of the field in the low bits of `bits`; the field has
+            /// exactly the declared values.
+            #[inline]
+            pub const fn from_field(bits: u32) -> Self {
+                match bits & 0x1 {
+                    0x0 => Self::Active,
+                    _ => Self::Disabled,
+                }
+            }
+        }
+    }
+
     /// The `CMD` register.
     ///
     /// SPI1 memory command register
@@ -249655,8 +249685,8 @@ pub mod spi1_mem_s {
 
             /// The clock is the system clock, undivided.
             #[inline]
-            pub const fn clk_equ_sysclk(self) -> bool {
-                oer_portable_bounded::bits::U32::<1>::field::<31>(self.0).get() != 0
+            pub const fn clk_equ_sysclk(self) -> super::super::dictionaries::MspiClockDivision {
+                super::super::dictionaries::MspiClockDivision::from_field(self.0 >> 31)
             }
         }
 
@@ -249684,8 +249714,8 @@ pub mod spi1_mem_s {
 
             /// The clock is the system clock, undivided.
             #[inline]
-            pub const fn clk_equ_sysclk(&self) -> bool {
-                oer_portable_bounded::bits::U32::<1>::field::<31>(self.0).get() != 0
+            pub const fn clk_equ_sysclk(&self) -> super::super::dictionaries::MspiClockDivision {
+                super::super::dictionaries::MspiClockDivision::from_field(self.0 >> 31)
             }
 
             /// Set `CLKCNT_L`.
@@ -249709,29 +249739,13 @@ pub mod spi1_mem_s {
                 self
             }
 
-            /// Set `CLK_EQU_SYSCLK` to one.
+            /// Set `CLK_EQU_SYSCLK`.
             #[inline]
-            pub fn set_clk_equ_sysclk(&mut self) -> &mut Self {
-                self.0 = oer_portable_bounded::bits::U32::<1>::constant::<1>().place::<31>(self.0);
-                self
-            }
-
-            /// Clear `CLK_EQU_SYSCLK` to zero.
-            #[inline]
-            pub fn clear_clk_equ_sysclk(&mut self) -> &mut Self {
-                self.0 = oer_portable_bounded::bits::U32::<1>::ZERO.place::<31>(self.0);
-                self
-            }
-
-            /// Write `CLK_EQU_SYSCLK` with a value the caller holds: one if `value`, zero otherwise.
-            #[inline]
-            pub fn assign_clk_equ_sysclk(&mut self, value: bool) -> &mut Self {
-                let bit = if value {
-                    oer_portable_bounded::bits::U32::<1>::constant::<1>()
-                } else {
-                    oer_portable_bounded::bits::U32::<1>::ZERO
-                };
-                self.0 = bit.place::<31>(self.0);
+            pub fn set_clk_equ_sysclk(
+                &mut self,
+                value: super::super::dictionaries::MspiClockDivision,
+            ) -> &mut Self {
+                self.0 = (self.0 & 0x7fffffff) | (value.bits().get() << 31);
                 self
             }
         }
@@ -250759,14 +250773,14 @@ pub mod spi1_mem_s {
         impl R {
             /// Disable chip select 0.
             #[inline]
-            pub const fn cs0_dis(self) -> bool {
-                oer_portable_bounded::bits::U32::<1>::field::<0>(self.0).get() != 0
+            pub const fn cs0_dis(self) -> super::dictionaries::ChipSelect {
+                super::dictionaries::ChipSelect::from_field(self.0)
             }
 
             /// Disable chip select 1, the PSRAM's.
             #[inline]
-            pub const fn cs1_dis(self) -> bool {
-                oer_portable_bounded::bits::U32::<1>::field::<1>(self.0).get() != 0
+            pub const fn cs1_dis(self) -> super::dictionaries::ChipSelect {
+                super::dictionaries::ChipSelect::from_field(self.0 >> 1)
             }
 
             /// The clock's idle level: 1 high, 0 low.
@@ -250788,14 +250802,14 @@ pub mod spi1_mem_s {
         impl W {
             /// Disable chip select 0.
             #[inline]
-            pub const fn cs0_dis(&self) -> bool {
-                oer_portable_bounded::bits::U32::<1>::field::<0>(self.0).get() != 0
+            pub const fn cs0_dis(&self) -> super::dictionaries::ChipSelect {
+                super::dictionaries::ChipSelect::from_field(self.0)
             }
 
             /// Disable chip select 1, the PSRAM's.
             #[inline]
-            pub const fn cs1_dis(&self) -> bool {
-                oer_portable_bounded::bits::U32::<1>::field::<1>(self.0).get() != 0
+            pub const fn cs1_dis(&self) -> super::dictionaries::ChipSelect {
+                super::dictionaries::ChipSelect::from_field(self.0 >> 1)
             }
 
             /// The clock's idle level: 1 high, 0 low.
@@ -250810,55 +250824,17 @@ pub mod spi1_mem_s {
                 oer_portable_bounded::bits::U32::<1>::field::<10>(self.0).get() != 0
             }
 
-            /// Set `CS0_DIS` to one.
+            /// Set `CS0_DIS`.
             #[inline]
-            pub fn set_cs0_dis(&mut self) -> &mut Self {
-                self.0 = oer_portable_bounded::bits::U32::<1>::constant::<1>().place::<0>(self.0);
+            pub fn set_cs0_dis(&mut self, value: super::dictionaries::ChipSelect) -> &mut Self {
+                self.0 = (self.0 & 0xfffffffe) | value.bits().get();
                 self
             }
 
-            /// Clear `CS0_DIS` to zero.
+            /// Set `CS1_DIS`.
             #[inline]
-            pub fn clear_cs0_dis(&mut self) -> &mut Self {
-                self.0 = oer_portable_bounded::bits::U32::<1>::ZERO.place::<0>(self.0);
-                self
-            }
-
-            /// Write `CS0_DIS` with a value the caller holds: one if `value`, zero otherwise.
-            #[inline]
-            pub fn assign_cs0_dis(&mut self, value: bool) -> &mut Self {
-                let bit = if value {
-                    oer_portable_bounded::bits::U32::<1>::constant::<1>()
-                } else {
-                    oer_portable_bounded::bits::U32::<1>::ZERO
-                };
-                self.0 = bit.place::<0>(self.0);
-                self
-            }
-
-            /// Set `CS1_DIS` to one.
-            #[inline]
-            pub fn set_cs1_dis(&mut self) -> &mut Self {
-                self.0 = oer_portable_bounded::bits::U32::<1>::constant::<1>().place::<1>(self.0);
-                self
-            }
-
-            /// Clear `CS1_DIS` to zero.
-            #[inline]
-            pub fn clear_cs1_dis(&mut self) -> &mut Self {
-                self.0 = oer_portable_bounded::bits::U32::<1>::ZERO.place::<1>(self.0);
-                self
-            }
-
-            /// Write `CS1_DIS` with a value the caller holds: one if `value`, zero otherwise.
-            #[inline]
-            pub fn assign_cs1_dis(&mut self, value: bool) -> &mut Self {
-                let bit = if value {
-                    oer_portable_bounded::bits::U32::<1>::constant::<1>()
-                } else {
-                    oer_portable_bounded::bits::U32::<1>::ZERO
-                };
-                self.0 = bit.place::<1>(self.0);
+            pub fn set_cs1_dis(&mut self, value: super::dictionaries::ChipSelect) -> &mut Self {
+                self.0 = (self.0 & 0xfffffffd) | (value.bits().get() << 1);
                 self
             }
 
@@ -252844,8 +252820,8 @@ pub mod spi1_mem_s {
 
             /// the bit is used to disable dual edge in command phase when ddr mode.
             #[inline]
-            pub const fn cmd_dis(self) -> bool {
-                oer_portable_bounded::bits::U32::<1>::field::<4>(self.0).get() != 0
+            pub const fn cmd_dis(self) -> super::super::dictionaries::DdrCommandEdge {
+                super::super::dictionaries::DdrCommandEdge::from_field(self.0 >> 4)
             }
 
             /// It is the minimum output data length in the panda device.
@@ -252933,8 +252909,8 @@ pub mod spi1_mem_s {
 
             /// the bit is used to disable dual edge in command phase when ddr mode.
             #[inline]
-            pub const fn cmd_dis(&self) -> bool {
-                oer_portable_bounded::bits::U32::<1>::field::<4>(self.0).get() != 0
+            pub const fn cmd_dis(&self) -> super::super::dictionaries::DdrCommandEdge {
+                super::super::dictionaries::DdrCommandEdge::from_field(self.0 >> 4)
             }
 
             /// It is the minimum output data length in the panda device.
@@ -253095,29 +253071,13 @@ pub mod spi1_mem_s {
                 self
             }
 
-            /// Set `CMD_DIS` to one.
+            /// Set `CMD_DIS`.
             #[inline]
-            pub fn set_cmd_dis(&mut self) -> &mut Self {
-                self.0 = oer_portable_bounded::bits::U32::<1>::constant::<1>().place::<4>(self.0);
-                self
-            }
-
-            /// Clear `CMD_DIS` to zero.
-            #[inline]
-            pub fn clear_cmd_dis(&mut self) -> &mut Self {
-                self.0 = oer_portable_bounded::bits::U32::<1>::ZERO.place::<4>(self.0);
-                self
-            }
-
-            /// Write `CMD_DIS` with a value the caller holds: one if `value`, zero otherwise.
-            #[inline]
-            pub fn assign_cmd_dis(&mut self, value: bool) -> &mut Self {
-                let bit = if value {
-                    oer_portable_bounded::bits::U32::<1>::constant::<1>()
-                } else {
-                    oer_portable_bounded::bits::U32::<1>::ZERO
-                };
-                self.0 = bit.place::<4>(self.0);
+            pub fn set_cmd_dis(
+                &mut self,
+                value: super::super::dictionaries::DdrCommandEdge,
+            ) -> &mut Self {
+                self.0 = (self.0 & 0xffffffef) | (value.bits().get() << 4);
                 self
             }
 
@@ -255318,8 +255278,10 @@ pub mod spi_mem_c {
 
             /// 1: 1-division mode, the frequency of SPI bus clock equals to that of MSPI module clock.
             #[inline]
-            pub const fn spi_mem_clk_equ_sysclk(self) -> bool {
-                oer_portable_bounded::bits::U32::<1>::field::<31>(self.0).get() != 0
+            pub const fn spi_mem_clk_equ_sysclk(
+                self,
+            ) -> super::super::dictionaries::MspiClockDivision {
+                super::super::dictionaries::MspiClockDivision::from_field(self.0 >> 31)
             }
         }
 
@@ -255347,8 +255309,10 @@ pub mod spi_mem_c {
 
             /// 1: 1-division mode, the frequency of SPI bus clock equals to that of MSPI module clock.
             #[inline]
-            pub const fn spi_mem_clk_equ_sysclk(&self) -> bool {
-                oer_portable_bounded::bits::U32::<1>::field::<31>(self.0).get() != 0
+            pub const fn spi_mem_clk_equ_sysclk(
+                &self,
+            ) -> super::super::dictionaries::MspiClockDivision {
+                super::super::dictionaries::MspiClockDivision::from_field(self.0 >> 31)
             }
 
             /// Set `SPI_MEM_CLKCNT_L`.
@@ -255372,29 +255336,13 @@ pub mod spi_mem_c {
                 self
             }
 
-            /// Set `SPI_MEM_CLK_EQU_SYSCLK` to one.
+            /// Set `SPI_MEM_CLK_EQU_SYSCLK`.
             #[inline]
-            pub fn set_spi_mem_clk_equ_sysclk(&mut self) -> &mut Self {
-                self.0 = oer_portable_bounded::bits::U32::<1>::constant::<1>().place::<31>(self.0);
-                self
-            }
-
-            /// Clear `SPI_MEM_CLK_EQU_SYSCLK` to zero.
-            #[inline]
-            pub fn clear_spi_mem_clk_equ_sysclk(&mut self) -> &mut Self {
-                self.0 = oer_portable_bounded::bits::U32::<1>::ZERO.place::<31>(self.0);
-                self
-            }
-
-            /// Write `SPI_MEM_CLK_EQU_SYSCLK` with a value the caller holds: one if `value`, zero otherwise.
-            #[inline]
-            pub fn assign_spi_mem_clk_equ_sysclk(&mut self, value: bool) -> &mut Self {
-                let bit = if value {
-                    oer_portable_bounded::bits::U32::<1>::constant::<1>()
-                } else {
-                    oer_portable_bounded::bits::U32::<1>::ZERO
-                };
-                self.0 = bit.place::<31>(self.0);
+            pub fn set_spi_mem_clk_equ_sysclk(
+                &mut self,
+                value: super::super::dictionaries::MspiClockDivision,
+            ) -> &mut Self {
+                self.0 = (self.0 & 0x7fffffff) | (value.bits().get() << 31);
                 self
             }
         }
@@ -278232,8 +278180,8 @@ pub mod spi_mem_s {
 
             /// 1: 1-division mode, the frequency of SPI bus clock equals to that of MSPI module clock.
             #[inline]
-            pub const fn clk_equ_sysclk(self) -> bool {
-                oer_portable_bounded::bits::U32::<1>::field::<31>(self.0).get() != 0
+            pub const fn clk_equ_sysclk(self) -> super::super::dictionaries::MspiClockDivision {
+                super::super::dictionaries::MspiClockDivision::from_field(self.0 >> 31)
             }
         }
 
@@ -278261,8 +278209,8 @@ pub mod spi_mem_s {
 
             /// 1: 1-division mode, the frequency of SPI bus clock equals to that of MSPI module clock.
             #[inline]
-            pub const fn clk_equ_sysclk(&self) -> bool {
-                oer_portable_bounded::bits::U32::<1>::field::<31>(self.0).get() != 0
+            pub const fn clk_equ_sysclk(&self) -> super::super::dictionaries::MspiClockDivision {
+                super::super::dictionaries::MspiClockDivision::from_field(self.0 >> 31)
             }
 
             /// Set `CLKCNT_L`.
@@ -278286,29 +278234,13 @@ pub mod spi_mem_s {
                 self
             }
 
-            /// Set `CLK_EQU_SYSCLK` to one.
+            /// Set `CLK_EQU_SYSCLK`.
             #[inline]
-            pub fn set_clk_equ_sysclk(&mut self) -> &mut Self {
-                self.0 = oer_portable_bounded::bits::U32::<1>::constant::<1>().place::<31>(self.0);
-                self
-            }
-
-            /// Clear `CLK_EQU_SYSCLK` to zero.
-            #[inline]
-            pub fn clear_clk_equ_sysclk(&mut self) -> &mut Self {
-                self.0 = oer_portable_bounded::bits::U32::<1>::ZERO.place::<31>(self.0);
-                self
-            }
-
-            /// Write `CLK_EQU_SYSCLK` with a value the caller holds: one if `value`, zero otherwise.
-            #[inline]
-            pub fn assign_clk_equ_sysclk(&mut self, value: bool) -> &mut Self {
-                let bit = if value {
-                    oer_portable_bounded::bits::U32::<1>::constant::<1>()
-                } else {
-                    oer_portable_bounded::bits::U32::<1>::ZERO
-                };
-                self.0 = bit.place::<31>(self.0);
+            pub fn set_clk_equ_sysclk(
+                &mut self,
+                value: super::super::dictionaries::MspiClockDivision,
+            ) -> &mut Self {
+                self.0 = (self.0 & 0x7fffffff) | (value.bits().get() << 31);
                 self
             }
         }
@@ -281099,8 +281031,8 @@ pub mod spi_mem_s {
 
             /// For SPI0 external RAM  interface, 1: spi_mem_clk is equal to system 0: spi_mem_clk is divided from system clock. This field is only for internal debugging purposes. Do not use it in applications.
             #[inline]
-            pub const fn sclk_equ_sysclk(self) -> bool {
-                oer_portable_bounded::bits::U32::<1>::field::<31>(self.0).get() != 0
+            pub const fn sclk_equ_sysclk(self) -> super::super::dictionaries::MspiClockDivision {
+                super::super::dictionaries::MspiClockDivision::from_field(self.0 >> 31)
             }
         }
 
@@ -281128,8 +281060,8 @@ pub mod spi_mem_s {
 
             /// For SPI0 external RAM  interface, 1: spi_mem_clk is equal to system 0: spi_mem_clk is divided from system clock. This field is only for internal debugging purposes. Do not use it in applications.
             #[inline]
-            pub const fn sclk_equ_sysclk(&self) -> bool {
-                oer_portable_bounded::bits::U32::<1>::field::<31>(self.0).get() != 0
+            pub const fn sclk_equ_sysclk(&self) -> super::super::dictionaries::MspiClockDivision {
+                super::super::dictionaries::MspiClockDivision::from_field(self.0 >> 31)
             }
 
             /// Set `SCLKCNT_L`.
@@ -281153,29 +281085,13 @@ pub mod spi_mem_s {
                 self
             }
 
-            /// Set `SCLK_EQU_SYSCLK` to one.
+            /// Set `SCLK_EQU_SYSCLK`.
             #[inline]
-            pub fn set_sclk_equ_sysclk(&mut self) -> &mut Self {
-                self.0 = oer_portable_bounded::bits::U32::<1>::constant::<1>().place::<31>(self.0);
-                self
-            }
-
-            /// Clear `SCLK_EQU_SYSCLK` to zero.
-            #[inline]
-            pub fn clear_sclk_equ_sysclk(&mut self) -> &mut Self {
-                self.0 = oer_portable_bounded::bits::U32::<1>::ZERO.place::<31>(self.0);
-                self
-            }
-
-            /// Write `SCLK_EQU_SYSCLK` with a value the caller holds: one if `value`, zero otherwise.
-            #[inline]
-            pub fn assign_sclk_equ_sysclk(&mut self, value: bool) -> &mut Self {
-                let bit = if value {
-                    oer_portable_bounded::bits::U32::<1>::constant::<1>()
-                } else {
-                    oer_portable_bounded::bits::U32::<1>::ZERO
-                };
-                self.0 = bit.place::<31>(self.0);
+            pub fn set_sclk_equ_sysclk(
+                &mut self,
+                value: super::super::dictionaries::MspiClockDivision,
+            ) -> &mut Self {
+                self.0 = (self.0 & 0x7fffffff) | (value.bits().get() << 31);
                 self
             }
         }
@@ -283070,8 +282986,8 @@ pub mod spi_mem_s {
 
             /// the bit is used to disable dual edge in command phase when DDR mode.
             #[inline]
-            pub const fn cmd_dis(self) -> bool {
-                oer_portable_bounded::bits::U32::<1>::field::<4>(self.0).get() != 0
+            pub const fn cmd_dis(self) -> super::super::dictionaries::DdrCommandEdge {
+                super::super::dictionaries::DdrCommandEdge::from_field(self.0 >> 4)
             }
 
             /// It is the minimum output data length in the panda device.
@@ -283171,8 +283087,8 @@ pub mod spi_mem_s {
 
             /// the bit is used to disable dual edge in command phase when DDR mode.
             #[inline]
-            pub const fn cmd_dis(&self) -> bool {
-                oer_portable_bounded::bits::U32::<1>::field::<4>(self.0).get() != 0
+            pub const fn cmd_dis(&self) -> super::super::dictionaries::DdrCommandEdge {
+                super::super::dictionaries::DdrCommandEdge::from_field(self.0 >> 4)
             }
 
             /// It is the minimum output data length in the panda device.
@@ -283345,29 +283261,13 @@ pub mod spi_mem_s {
                 self
             }
 
-            /// Set `CMD_DIS` to one.
+            /// Set `CMD_DIS`.
             #[inline]
-            pub fn set_cmd_dis(&mut self) -> &mut Self {
-                self.0 = oer_portable_bounded::bits::U32::<1>::constant::<1>().place::<4>(self.0);
-                self
-            }
-
-            /// Clear `CMD_DIS` to zero.
-            #[inline]
-            pub fn clear_cmd_dis(&mut self) -> &mut Self {
-                self.0 = oer_portable_bounded::bits::U32::<1>::ZERO.place::<4>(self.0);
-                self
-            }
-
-            /// Write `CMD_DIS` with a value the caller holds: one if `value`, zero otherwise.
-            #[inline]
-            pub fn assign_cmd_dis(&mut self, value: bool) -> &mut Self {
-                let bit = if value {
-                    oer_portable_bounded::bits::U32::<1>::constant::<1>()
-                } else {
-                    oer_portable_bounded::bits::U32::<1>::ZERO
-                };
-                self.0 = bit.place::<4>(self.0);
+            pub fn set_cmd_dis(
+                &mut self,
+                value: super::super::dictionaries::DdrCommandEdge,
+            ) -> &mut Self {
+                self.0 = (self.0 & 0xffffffef) | (value.bits().get() << 4);
                 self
             }
 
@@ -283786,8 +283686,8 @@ pub mod spi_mem_s {
 
             /// the bit is used to disable dual edge in command phase when DDR mode.
             #[inline]
-            pub const fn cmd_dis(self) -> bool {
-                oer_portable_bounded::bits::U32::<1>::field::<4>(self.0).get() != 0
+            pub const fn cmd_dis(self) -> super::super::dictionaries::DdrCommandEdge {
+                super::super::dictionaries::DdrCommandEdge::from_field(self.0 >> 4)
             }
 
             /// It is the minimum output data length in the DDR psram.
@@ -283887,8 +283787,8 @@ pub mod spi_mem_s {
 
             /// the bit is used to disable dual edge in command phase when DDR mode.
             #[inline]
-            pub const fn cmd_dis(&self) -> bool {
-                oer_portable_bounded::bits::U32::<1>::field::<4>(self.0).get() != 0
+            pub const fn cmd_dis(&self) -> super::super::dictionaries::DdrCommandEdge {
+                super::super::dictionaries::DdrCommandEdge::from_field(self.0 >> 4)
             }
 
             /// It is the minimum output data length in the DDR psram.
@@ -284061,29 +283961,13 @@ pub mod spi_mem_s {
                 self
             }
 
-            /// Set `CMD_DIS` to one.
+            /// Set `CMD_DIS`.
             #[inline]
-            pub fn set_cmd_dis(&mut self) -> &mut Self {
-                self.0 = oer_portable_bounded::bits::U32::<1>::constant::<1>().place::<4>(self.0);
-                self
-            }
-
-            /// Clear `CMD_DIS` to zero.
-            #[inline]
-            pub fn clear_cmd_dis(&mut self) -> &mut Self {
-                self.0 = oer_portable_bounded::bits::U32::<1>::ZERO.place::<4>(self.0);
-                self
-            }
-
-            /// Write `CMD_DIS` with a value the caller holds: one if `value`, zero otherwise.
-            #[inline]
-            pub fn assign_cmd_dis(&mut self, value: bool) -> &mut Self {
-                let bit = if value {
-                    oer_portable_bounded::bits::U32::<1>::constant::<1>()
-                } else {
-                    oer_portable_bounded::bits::U32::<1>::ZERO
-                };
-                self.0 = bit.place::<4>(self.0);
+            pub fn set_cmd_dis(
+                &mut self,
+                value: super::super::dictionaries::DdrCommandEdge,
+            ) -> &mut Self {
+                self.0 = (self.0 & 0xffffffef) | (value.bits().get() << 4);
                 self
             }
 
@@ -293767,12 +293651,84 @@ pub mod systimer {
         /// Positioned bits of `PERIOD_MODE`.
         pub const PERIOD_MODE_MASK: u32 = 0x40000000;
 
+        /// The declared values of the `PERIOD_MODE` field.
+        #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+        pub enum PeriodMode {
+            /// Target mode.
+            Target = 0x0,
+            /// Period mode.
+            Period = 0x1,
+        }
+
+        impl PeriodMode {
+            /// The value as the number of its field's width.
+            #[inline]
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<1> {
+                match self {
+                    PeriodMode::Target => oer_portable_bounded::bits::U32::constant::<0x0>(),
+                    PeriodMode::Period => oer_portable_bounded::bits::U32::constant::<0x1>(),
+                }
+            }
+
+            /// The value positioned in its register.
+            #[inline]
+            pub const fn register_bits(self) -> u32 {
+                self.bits().get() << 30
+            }
+
+            /// The value of the field in the low bits of `bits`; the field has
+            /// exactly the declared values.
+            #[inline]
+            pub const fn from_field(bits: u32) -> Self {
+                match bits & 0x1 {
+                    0x0 => Self::Target,
+                    _ => Self::Period,
+                }
+            }
+        }
+
         /// Width of `TIMER_UNIT_SEL` in bits.
         pub const TIMER_UNIT_SEL_WIDTH: u32 = 1;
         /// Greatest unsigned image of `TIMER_UNIT_SEL`.
         pub const TIMER_UNIT_SEL_MAX: u32 = 0x1;
         /// Positioned bits of `TIMER_UNIT_SEL`.
         pub const TIMER_UNIT_SEL_MASK: u32 = 0x80000000;
+
+        /// The declared values of the `TIMER_UNIT_SEL` field.
+        #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+        pub enum TimerUnitSel {
+            /// Compares with unit 0's count.
+            Unit0 = 0x0,
+            /// Compares with unit 1's count.
+            Unit1 = 0x1,
+        }
+
+        impl TimerUnitSel {
+            /// The value as the number of its field's width.
+            #[inline]
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<1> {
+                match self {
+                    TimerUnitSel::Unit0 => oer_portable_bounded::bits::U32::constant::<0x0>(),
+                    TimerUnitSel::Unit1 => oer_portable_bounded::bits::U32::constant::<0x1>(),
+                }
+            }
+
+            /// The value positioned in its register.
+            #[inline]
+            pub const fn register_bits(self) -> u32 {
+                self.bits().get() << 31
+            }
+
+            /// The value of the field in the low bits of `bits`; the field has
+            /// exactly the declared values.
+            #[inline]
+            pub const fn from_field(bits: u32) -> Self {
+                match bits & 0x1 {
+                    0x0 => Self::Unit0,
+                    _ => Self::Unit1,
+                }
+            }
+        }
 
         /// One observation of the register.
         #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -293787,14 +293743,14 @@ pub mod systimer {
 
             /// Selects the two alarm modes for COMP0. \\ 0: Target mode\\ 1: Period mode\\
             #[inline]
-            pub const fn period_mode(self) -> bool {
-                oer_portable_bounded::bits::U32::<1>::field::<30>(self.0).get() != 0
+            pub const fn period_mode(self) -> PeriodMode {
+                PeriodMode::from_field(self.0 >> 30)
             }
 
             /// Chooses the counter value for comparison with COMP0.\\ 0: Use the count value from UNIT$0\\ 1: Use the count value from UNIT$1\\
             #[inline]
-            pub const fn timer_unit_sel(self) -> bool {
-                oer_portable_bounded::bits::U32::<1>::field::<31>(self.0).get() != 0
+            pub const fn timer_unit_sel(self) -> TimerUnitSel {
+                TimerUnitSel::from_field(self.0 >> 31)
             }
         }
 
@@ -293810,14 +293766,14 @@ pub mod systimer {
 
             /// Selects the two alarm modes for COMP0. \\ 0: Target mode\\ 1: Period mode\\
             #[inline]
-            pub const fn period_mode(&self) -> bool {
-                oer_portable_bounded::bits::U32::<1>::field::<30>(self.0).get() != 0
+            pub const fn period_mode(&self) -> PeriodMode {
+                PeriodMode::from_field(self.0 >> 30)
             }
 
             /// Chooses the counter value for comparison with COMP0.\\ 0: Use the count value from UNIT$0\\ 1: Use the count value from UNIT$1\\
             #[inline]
-            pub const fn timer_unit_sel(&self) -> bool {
-                oer_portable_bounded::bits::U32::<1>::field::<31>(self.0).get() != 0
+            pub const fn timer_unit_sel(&self) -> TimerUnitSel {
+                TimerUnitSel::from_field(self.0 >> 31)
             }
 
             /// Set `PERIOD`.
@@ -293827,55 +293783,17 @@ pub mod systimer {
                 self
             }
 
-            /// Set `PERIOD_MODE` to one.
+            /// Set `PERIOD_MODE`.
             #[inline]
-            pub fn set_period_mode(&mut self) -> &mut Self {
-                self.0 = oer_portable_bounded::bits::U32::<1>::constant::<1>().place::<30>(self.0);
+            pub fn set_period_mode(&mut self, value: PeriodMode) -> &mut Self {
+                self.0 = (self.0 & 0xbfffffff) | (value.bits().get() << 30);
                 self
             }
 
-            /// Clear `PERIOD_MODE` to zero.
+            /// Set `TIMER_UNIT_SEL`.
             #[inline]
-            pub fn clear_period_mode(&mut self) -> &mut Self {
-                self.0 = oer_portable_bounded::bits::U32::<1>::ZERO.place::<30>(self.0);
-                self
-            }
-
-            /// Write `PERIOD_MODE` with a value the caller holds: one if `value`, zero otherwise.
-            #[inline]
-            pub fn assign_period_mode(&mut self, value: bool) -> &mut Self {
-                let bit = if value {
-                    oer_portable_bounded::bits::U32::<1>::constant::<1>()
-                } else {
-                    oer_portable_bounded::bits::U32::<1>::ZERO
-                };
-                self.0 = bit.place::<30>(self.0);
-                self
-            }
-
-            /// Set `TIMER_UNIT_SEL` to one.
-            #[inline]
-            pub fn set_timer_unit_sel(&mut self) -> &mut Self {
-                self.0 = oer_portable_bounded::bits::U32::<1>::constant::<1>().place::<31>(self.0);
-                self
-            }
-
-            /// Clear `TIMER_UNIT_SEL` to zero.
-            #[inline]
-            pub fn clear_timer_unit_sel(&mut self) -> &mut Self {
-                self.0 = oer_portable_bounded::bits::U32::<1>::ZERO.place::<31>(self.0);
-                self
-            }
-
-            /// Write `TIMER_UNIT_SEL` with a value the caller holds: one if `value`, zero otherwise.
-            #[inline]
-            pub fn assign_timer_unit_sel(&mut self, value: bool) -> &mut Self {
-                let bit = if value {
-                    oer_portable_bounded::bits::U32::<1>::constant::<1>()
-                } else {
-                    oer_portable_bounded::bits::U32::<1>::ZERO
-                };
-                self.0 = bit.place::<31>(self.0);
+            pub fn set_timer_unit_sel(&mut self, value: TimerUnitSel) -> &mut Self {
+                self.0 = (self.0 & 0x7fffffff) | (value.bits().get() << 31);
                 self
             }
         }
@@ -299186,6 +299104,46 @@ pub mod trng {
         /// Positioned bits of `HEALTH_TEST_BYPASS`.
         pub const HEALTH_TEST_BYPASS_MASK: u32 = 0x40000000;
 
+        /// The declared values of the `HEALTH_TEST_BYPASS` field.
+        #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+        pub enum HealthTestBypass {
+            /// The health tests run.
+            NotBypassed = 0x0,
+            /// The health tests are bypassed.
+            Bypassed = 0x1,
+        }
+
+        impl HealthTestBypass {
+            /// The value as the number of its field's width.
+            #[inline]
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<1> {
+                match self {
+                    HealthTestBypass::NotBypassed => {
+                        oer_portable_bounded::bits::U32::constant::<0x0>()
+                    }
+                    HealthTestBypass::Bypassed => {
+                        oer_portable_bounded::bits::U32::constant::<0x1>()
+                    }
+                }
+            }
+
+            /// The value positioned in its register.
+            #[inline]
+            pub const fn register_bits(self) -> u32 {
+                self.bits().get() << 30
+            }
+
+            /// The value of the field in the low bits of `bits`; the field has
+            /// exactly the declared values.
+            #[inline]
+            pub const fn from_field(bits: u32) -> Self {
+                match bits & 0x1 {
+                    0x0 => Self::NotBypassed,
+                    _ => Self::Bypassed,
+                }
+            }
+        }
+
         /// One observation of the register.
         #[derive(Clone, Copy, Debug, Eq, PartialEq)]
         pub struct R(pub(super) u32);
@@ -299217,8 +299175,8 @@ pub mod trng {
 
             /// health test bypass Bypasses the health tests.
             #[inline]
-            pub const fn health_test_bypass(self) -> bool {
-                oer_portable_bounded::bits::U32::<1>::field::<30>(self.0).get() != 0
+            pub const fn health_test_bypass(self) -> HealthTestBypass {
+                HealthTestBypass::from_field(self.0 >> 30)
             }
         }
 
@@ -299252,8 +299210,8 @@ pub mod trng {
 
             /// health test bypass Bypasses the health tests.
             #[inline]
-            pub const fn health_test_bypass(&self) -> bool {
-                oer_portable_bounded::bits::U32::<1>::field::<30>(self.0).get() != 0
+            pub const fn health_test_bypass(&self) -> HealthTestBypass {
+                HealthTestBypass::from_field(self.0 >> 30)
             }
 
             /// Set `STARTUP_TEST_LIMIT`.
@@ -299289,29 +299247,10 @@ pub mod trng {
                 self
             }
 
-            /// Set `HEALTH_TEST_BYPASS` to one.
+            /// Set `HEALTH_TEST_BYPASS`.
             #[inline]
-            pub fn set_health_test_bypass(&mut self) -> &mut Self {
-                self.0 = oer_portable_bounded::bits::U32::<1>::constant::<1>().place::<30>(self.0);
-                self
-            }
-
-            /// Clear `HEALTH_TEST_BYPASS` to zero.
-            #[inline]
-            pub fn clear_health_test_bypass(&mut self) -> &mut Self {
-                self.0 = oer_portable_bounded::bits::U32::<1>::ZERO.place::<30>(self.0);
-                self
-            }
-
-            /// Write `HEALTH_TEST_BYPASS` with a value the caller holds: one if `value`, zero otherwise.
-            #[inline]
-            pub fn assign_health_test_bypass(&mut self, value: bool) -> &mut Self {
-                let bit = if value {
-                    oer_portable_bounded::bits::U32::<1>::constant::<1>()
-                } else {
-                    oer_portable_bounded::bits::U32::<1>::ZERO
-                };
-                self.0 = bit.place::<30>(self.0);
+            pub fn set_health_test_bypass(&mut self, value: HealthTestBypass) -> &mut Self {
+                self.0 = (self.0 & 0xbfffffff) | (value.bits().get() << 30);
                 self
             }
         }
@@ -324655,6 +324594,105 @@ pub mod wifi_mac {
                 }
             }
         }
+
+        /// An HT PPDU's channel width: 20 MHz, or 40 MHz.
+        ///
+        /// SOURCE: IEEE80211_HT_SIG, BLOB_LIBPP_HAL_MAC_TX.
+        /// The declared values of the `HT_CHANNEL_WIDTH` dictionary.
+        #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+        pub enum HtChannelWidth {
+            /// 20 MHz.
+            Mhz20 = 0x0,
+            /// 40 MHz.
+            Mhz40 = 0x1,
+        }
+
+        impl HtChannelWidth {
+            /// The value as the number of its field's width.
+            #[inline]
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<1> {
+                match self {
+                    HtChannelWidth::Mhz20 => oer_portable_bounded::bits::U32::constant::<0x0>(),
+                    HtChannelWidth::Mhz40 => oer_portable_bounded::bits::U32::constant::<0x1>(),
+                }
+            }
+
+            /// The value of the field in the low bits of `bits`; the field has
+            /// exactly the declared values.
+            #[inline]
+            pub const fn from_field(bits: u32) -> Self {
+                match bits & 0x1 {
+                    0x0 => Self::Mhz20,
+                    _ => Self::Mhz40,
+                }
+            }
+        }
+
+        /// The guard interval of a PPDU's data part: the normal one, or the short one.
+        ///
+        /// SOURCE: IEEE80211_HT_SIG2_BITS, IEEE80211_VHT_SIG_A2_SHORT_GI.
+        /// The declared values of the `GUARD_INTERVAL` dictionary.
+        #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+        pub enum GuardInterval {
+            /// The normal guard interval.
+            Normal = 0x0,
+            /// The short guard interval.
+            Short = 0x1,
+        }
+
+        impl GuardInterval {
+            /// The value as the number of its field's width.
+            #[inline]
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<1> {
+                match self {
+                    GuardInterval::Normal => oer_portable_bounded::bits::U32::constant::<0x0>(),
+                    GuardInterval::Short => oer_portable_bounded::bits::U32::constant::<0x1>(),
+                }
+            }
+
+            /// The value of the field in the low bits of `bits`; the field has
+            /// exactly the declared values.
+            #[inline]
+            pub const fn from_field(bits: u32) -> Self {
+                match bits & 0x1 {
+                    0x0 => Self::Normal,
+                    _ => Self::Short,
+                }
+            }
+        }
+
+        /// A PPDU's forward error correction: BCC, or LDPC.
+        ///
+        /// SOURCE: IEEE80211_HT_SIG2_BITS, BLOB_LIBPP_HAL_HE_TX.
+        /// The declared values of the `FEC_CODING` dictionary.
+        #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+        pub enum FecCoding {
+            /// BCC.
+            Bcc = 0x0,
+            /// LDPC.
+            Ldpc = 0x1,
+        }
+
+        impl FecCoding {
+            /// The value as the number of its field's width.
+            #[inline]
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<1> {
+                match self {
+                    FecCoding::Bcc => oer_portable_bounded::bits::U32::constant::<0x0>(),
+                    FecCoding::Ldpc => oer_portable_bounded::bits::U32::constant::<0x1>(),
+                }
+            }
+
+            /// The value of the field in the low bits of `bits`; the field has
+            /// exactly the declared values.
+            #[inline]
+            pub const fn from_field(bits: u32) -> Self {
+                match bits & 0x1 {
+                    0x0 => Self::Bcc,
+                    _ => Self::Ldpc,
+                }
+            }
+        }
     }
 
     /// The `BSSID_LOW%s` register.
@@ -328364,6 +328402,42 @@ pub mod wifi_mac {
         /// Positioned bits of `AUTO_ACK_DISABLE`.
         pub const AUTO_ACK_DISABLE_MASK: u32 = 0x20000;
 
+        /// The declared values of the `AUTO_ACK_DISABLE` field.
+        #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+        pub enum AutoAckDisable {
+            /// The queue acknowledges by itself.
+            AutoAck = 0x0,
+            /// The queue's automatic acknowledgement is disabled (the vendor's AUTOACK_DISABLE).
+            NoAutoAck = 0x1,
+        }
+
+        impl AutoAckDisable {
+            /// The value as the number of its field's width.
+            #[inline]
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<1> {
+                match self {
+                    AutoAckDisable::AutoAck => oer_portable_bounded::bits::U32::constant::<0x0>(),
+                    AutoAckDisable::NoAutoAck => oer_portable_bounded::bits::U32::constant::<0x1>(),
+                }
+            }
+
+            /// The value positioned in its register.
+            #[inline]
+            pub const fn register_bits(self) -> u32 {
+                self.bits().get() << 17
+            }
+
+            /// The value of the field in the low bits of `bits`; the field has
+            /// exactly the declared values.
+            #[inline]
+            pub const fn from_field(bits: u32) -> Self {
+                match bits & 0x1 {
+                    0x0 => Self::AutoAck,
+                    _ => Self::NoAutoAck,
+                }
+            }
+        }
+
         /// Width of `SECURITY_ERROR_DISABLE` in bits.
         pub const SECURITY_ERROR_DISABLE_WIDTH: u32 = 1;
         /// Greatest unsigned image of `SECURITY_ERROR_DISABLE`.
@@ -328494,8 +328568,8 @@ pub mod wifi_mac {
 
             /// Complete hal_sniffer_enable sets this bit first on queue three; the debug decoder names it AUTOACK_DISABLE.
             #[inline]
-            pub const fn auto_ack_disable(self) -> bool {
-                oer_portable_bounded::bits::U32::<1>::field::<17>(self.0).get() != 0
+            pub const fn auto_ack_disable(self) -> AutoAckDisable {
+                AutoAckDisable::from_field(self.0 >> 17)
             }
 
             /// The `SECURITY_ERROR_DISABLE` field.
@@ -328625,8 +328699,8 @@ pub mod wifi_mac {
 
             /// Complete hal_sniffer_enable sets this bit first on queue three; the debug decoder names it AUTOACK_DISABLE.
             #[inline]
-            pub const fn auto_ack_disable(&self) -> bool {
-                oer_portable_bounded::bits::U32::<1>::field::<17>(self.0).get() != 0
+            pub const fn auto_ack_disable(&self) -> AutoAckDisable {
+                AutoAckDisable::from_field(self.0 >> 17)
             }
 
             /// The `SECURITY_ERROR_DISABLE` field.
@@ -329089,29 +329163,10 @@ pub mod wifi_mac {
                 self
             }
 
-            /// Set `AUTO_ACK_DISABLE` to one.
+            /// Set `AUTO_ACK_DISABLE`.
             #[inline]
-            pub fn set_auto_ack_disable(&mut self) -> &mut Self {
-                self.0 = oer_portable_bounded::bits::U32::<1>::constant::<1>().place::<17>(self.0);
-                self
-            }
-
-            /// Clear `AUTO_ACK_DISABLE` to zero.
-            #[inline]
-            pub fn clear_auto_ack_disable(&mut self) -> &mut Self {
-                self.0 = oer_portable_bounded::bits::U32::<1>::ZERO.place::<17>(self.0);
-                self
-            }
-
-            /// Write `AUTO_ACK_DISABLE` with a value the caller holds: one if `value`, zero otherwise.
-            #[inline]
-            pub fn assign_auto_ack_disable(&mut self, value: bool) -> &mut Self {
-                let bit = if value {
-                    oer_portable_bounded::bits::U32::<1>::constant::<1>()
-                } else {
-                    oer_portable_bounded::bits::U32::<1>::ZERO
-                };
-                self.0 = bit.place::<17>(self.0);
+            pub fn set_auto_ack_disable(&mut self, value: AutoAckDisable) -> &mut Self {
+                self.0 = (self.0 & 0xfffdffff) | (value.bits().get() << 17);
                 self
             }
 
@@ -359066,8 +359121,8 @@ pub mod wifi_mac {
 
             /// Complete libpp[hal_mac_tx.o]::mac_tx_set_plcp1 sets this bit for the guarded non-HE HT40 branch.
             #[inline]
-            pub const fn cbw40(self) -> bool {
-                oer_portable_bounded::bits::U32::<1>::field::<29>(self.0).get() != 0
+            pub const fn cbw40(self) -> super::dictionaries::HtChannelWidth {
+                super::dictionaries::HtChannelWidth::from_field(self.0 >> 29)
             }
 
             /// The `HIGH_CONTROL_31_30` field.
@@ -359131,8 +359186,8 @@ pub mod wifi_mac {
 
             /// Complete libpp[hal_mac_tx.o]::mac_tx_set_plcp1 sets this bit for the guarded non-HE HT40 branch.
             #[inline]
-            pub const fn cbw40(&self) -> bool {
-                oer_portable_bounded::bits::U32::<1>::field::<29>(self.0).get() != 0
+            pub const fn cbw40(&self) -> super::dictionaries::HtChannelWidth {
+                super::dictionaries::HtChannelWidth::from_field(self.0 >> 29)
             }
 
             /// The `HIGH_CONTROL_31_30` field.
@@ -359214,29 +359269,10 @@ pub mod wifi_mac {
                 self
             }
 
-            /// Set `CBW40` to one.
+            /// Set `CBW40`.
             #[inline]
-            pub fn set_cbw40(&mut self) -> &mut Self {
-                self.0 = oer_portable_bounded::bits::U32::<1>::constant::<1>().place::<29>(self.0);
-                self
-            }
-
-            /// Clear `CBW40` to zero.
-            #[inline]
-            pub fn clear_cbw40(&mut self) -> &mut Self {
-                self.0 = oer_portable_bounded::bits::U32::<1>::ZERO.place::<29>(self.0);
-                self
-            }
-
-            /// Write `CBW40` with a value the caller holds: one if `value`, zero otherwise.
-            #[inline]
-            pub fn assign_cbw40(&mut self, value: bool) -> &mut Self {
-                let bit = if value {
-                    oer_portable_bounded::bits::U32::<1>::constant::<1>()
-                } else {
-                    oer_portable_bounded::bits::U32::<1>::ZERO
-                };
-                self.0 = bit.place::<29>(self.0);
+            pub fn set_cbw40(&mut self, value: super::dictionaries::HtChannelWidth) -> &mut Self {
+                self.0 = (self.0 & 0xdfffffff) | (value.bits().get() << 29);
                 self
             }
 
@@ -359790,6 +359826,42 @@ pub mod wifi_mac {
         /// Positioned bits of `NOT_SOUNDING`.
         pub const NOT_SOUNDING_MASK: u32 = 0x2000000;
 
+        /// The declared values of the `NOT_SOUNDING` field.
+        #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+        pub enum NotSounding {
+            /// A sounding PPDU.
+            Sounding = 0x0,
+            /// Not a sounding PPDU.
+            NotSounding = 0x1,
+        }
+
+        impl NotSounding {
+            /// The value as the number of its field's width.
+            #[inline]
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<1> {
+                match self {
+                    NotSounding::Sounding => oer_portable_bounded::bits::U32::constant::<0x0>(),
+                    NotSounding::NotSounding => oer_portable_bounded::bits::U32::constant::<0x1>(),
+                }
+            }
+
+            /// The value positioned in its register.
+            #[inline]
+            pub const fn register_bits(self) -> u32 {
+                self.bits().get() << 25
+            }
+
+            /// The value of the field in the low bits of `bits`; the field has
+            /// exactly the declared values.
+            #[inline]
+            pub const fn from_field(bits: u32) -> Self {
+                match bits & 0x1 {
+                    0x0 => Self::Sounding,
+                    _ => Self::NotSounding,
+                }
+            }
+        }
+
         /// Width of `REQUIRED_ONE` in bits.
         pub const REQUIRED_ONE_WIDTH: u32 = 1;
         /// Greatest unsigned image of `REQUIRED_ONE`.
@@ -359885,8 +359957,8 @@ pub mod wifi_mac {
 
             /// Standard HT-SIG1 channel-width bit: zero selects 20 MHz and one selects 40 MHz.
             #[inline]
-            pub const fn cbw40(self) -> bool {
-                oer_portable_bounded::bits::U32::<1>::field::<7>(self.0).get() != 0
+            pub const fn cbw40(self) -> super::dictionaries::HtChannelWidth {
+                super::dictionaries::HtChannelWidth::from_field(self.0 >> 7)
             }
 
             /// Sixteen-bit HT length printed by complete dbg_read_tx_sig.
@@ -359903,8 +359975,8 @@ pub mod wifi_mac {
 
             /// Standard HT-SIG2 not-sounding bit; the reviewed formatter publishes one.
             #[inline]
-            pub const fn not_sounding(self) -> bool {
-                oer_portable_bounded::bits::U32::<1>::field::<25>(self.0).get() != 0
+            pub const fn not_sounding(self) -> NotSounding {
+                NotSounding::from_field(self.0 >> 25)
             }
 
             /// Required one bit retained by every reviewed HT queue vector.
@@ -359933,14 +360005,14 @@ pub mod wifi_mac {
 
             /// The `FEC_CODING` field.
             #[inline]
-            pub const fn fec_coding(self) -> bool {
-                oer_portable_bounded::bits::U32::<1>::field::<30>(self.0).get() != 0
+            pub const fn fec_coding(self) -> super::dictionaries::FecCoding {
+                super::dictionaries::FecCoding::from_field(self.0 >> 30)
             }
 
             /// Standard HT-SIG2 short guard-interval bit.
             #[inline]
-            pub const fn short_gi(self) -> bool {
-                oer_portable_bounded::bits::U32::<1>::field::<31>(self.0).get() != 0
+            pub const fn short_gi(self) -> super::dictionaries::GuardInterval {
+                super::dictionaries::GuardInterval::from_field(self.0 >> 31)
             }
         }
 
@@ -359962,8 +360034,8 @@ pub mod wifi_mac {
 
             /// Standard HT-SIG1 channel-width bit: zero selects 20 MHz and one selects 40 MHz.
             #[inline]
-            pub const fn cbw40(&self) -> bool {
-                oer_portable_bounded::bits::U32::<1>::field::<7>(self.0).get() != 0
+            pub const fn cbw40(&self) -> super::dictionaries::HtChannelWidth {
+                super::dictionaries::HtChannelWidth::from_field(self.0 >> 7)
             }
 
             /// Sixteen-bit HT length printed by complete dbg_read_tx_sig.
@@ -359980,8 +360052,8 @@ pub mod wifi_mac {
 
             /// Standard HT-SIG2 not-sounding bit; the reviewed formatter publishes one.
             #[inline]
-            pub const fn not_sounding(&self) -> bool {
-                oer_portable_bounded::bits::U32::<1>::field::<25>(self.0).get() != 0
+            pub const fn not_sounding(&self) -> NotSounding {
+                NotSounding::from_field(self.0 >> 25)
             }
 
             /// Required one bit retained by every reviewed HT queue vector.
@@ -360010,14 +360082,14 @@ pub mod wifi_mac {
 
             /// The `FEC_CODING` field.
             #[inline]
-            pub const fn fec_coding(&self) -> bool {
-                oer_portable_bounded::bits::U32::<1>::field::<30>(self.0).get() != 0
+            pub const fn fec_coding(&self) -> super::dictionaries::FecCoding {
+                super::dictionaries::FecCoding::from_field(self.0 >> 30)
             }
 
             /// Standard HT-SIG2 short guard-interval bit.
             #[inline]
-            pub const fn short_gi(&self) -> bool {
-                oer_portable_bounded::bits::U32::<1>::field::<31>(self.0).get() != 0
+            pub const fn short_gi(&self) -> super::dictionaries::GuardInterval {
+                super::dictionaries::GuardInterval::from_field(self.0 >> 31)
             }
 
             /// Set `MCS`.
@@ -360027,29 +360099,10 @@ pub mod wifi_mac {
                 self
             }
 
-            /// Set `CBW40` to one.
+            /// Set `CBW40`.
             #[inline]
-            pub fn set_cbw40(&mut self) -> &mut Self {
-                self.0 = oer_portable_bounded::bits::U32::<1>::constant::<1>().place::<7>(self.0);
-                self
-            }
-
-            /// Clear `CBW40` to zero.
-            #[inline]
-            pub fn clear_cbw40(&mut self) -> &mut Self {
-                self.0 = oer_portable_bounded::bits::U32::<1>::ZERO.place::<7>(self.0);
-                self
-            }
-
-            /// Write `CBW40` with a value the caller holds: one if `value`, zero otherwise.
-            #[inline]
-            pub fn assign_cbw40(&mut self, value: bool) -> &mut Self {
-                let bit = if value {
-                    oer_portable_bounded::bits::U32::<1>::constant::<1>()
-                } else {
-                    oer_portable_bounded::bits::U32::<1>::ZERO
-                };
-                self.0 = bit.place::<7>(self.0);
+            pub fn set_cbw40(&mut self, value: super::dictionaries::HtChannelWidth) -> &mut Self {
+                self.0 = (self.0 & 0xffffff7f) | (value.bits().get() << 7);
                 self
             }
 
@@ -360086,29 +360139,10 @@ pub mod wifi_mac {
                 self
             }
 
-            /// Set `NOT_SOUNDING` to one.
+            /// Set `NOT_SOUNDING`.
             #[inline]
-            pub fn set_not_sounding(&mut self) -> &mut Self {
-                self.0 = oer_portable_bounded::bits::U32::<1>::constant::<1>().place::<25>(self.0);
-                self
-            }
-
-            /// Clear `NOT_SOUNDING` to zero.
-            #[inline]
-            pub fn clear_not_sounding(&mut self) -> &mut Self {
-                self.0 = oer_portable_bounded::bits::U32::<1>::ZERO.place::<25>(self.0);
-                self
-            }
-
-            /// Write `NOT_SOUNDING` with a value the caller holds: one if `value`, zero otherwise.
-            #[inline]
-            pub fn assign_not_sounding(&mut self, value: bool) -> &mut Self {
-                let bit = if value {
-                    oer_portable_bounded::bits::U32::<1>::constant::<1>()
-                } else {
-                    oer_portable_bounded::bits::U32::<1>::ZERO
-                };
-                self.0 = bit.place::<25>(self.0);
+            pub fn set_not_sounding(&mut self, value: NotSounding) -> &mut Self {
+                self.0 = (self.0 & 0xfdffffff) | (value.bits().get() << 25);
                 self
             }
 
@@ -360171,55 +360205,17 @@ pub mod wifi_mac {
                 self
             }
 
-            /// Set `FEC_CODING` to one.
+            /// Set `FEC_CODING`.
             #[inline]
-            pub fn set_fec_coding(&mut self) -> &mut Self {
-                self.0 = oer_portable_bounded::bits::U32::<1>::constant::<1>().place::<30>(self.0);
+            pub fn set_fec_coding(&mut self, value: super::dictionaries::FecCoding) -> &mut Self {
+                self.0 = (self.0 & 0xbfffffff) | (value.bits().get() << 30);
                 self
             }
 
-            /// Clear `FEC_CODING` to zero.
+            /// Set `SHORT_GI`.
             #[inline]
-            pub fn clear_fec_coding(&mut self) -> &mut Self {
-                self.0 = oer_portable_bounded::bits::U32::<1>::ZERO.place::<30>(self.0);
-                self
-            }
-
-            /// Write `FEC_CODING` with a value the caller holds: one if `value`, zero otherwise.
-            #[inline]
-            pub fn assign_fec_coding(&mut self, value: bool) -> &mut Self {
-                let bit = if value {
-                    oer_portable_bounded::bits::U32::<1>::constant::<1>()
-                } else {
-                    oer_portable_bounded::bits::U32::<1>::ZERO
-                };
-                self.0 = bit.place::<30>(self.0);
-                self
-            }
-
-            /// Set `SHORT_GI` to one.
-            #[inline]
-            pub fn set_short_gi(&mut self) -> &mut Self {
-                self.0 = oer_portable_bounded::bits::U32::<1>::constant::<1>().place::<31>(self.0);
-                self
-            }
-
-            /// Clear `SHORT_GI` to zero.
-            #[inline]
-            pub fn clear_short_gi(&mut self) -> &mut Self {
-                self.0 = oer_portable_bounded::bits::U32::<1>::ZERO.place::<31>(self.0);
-                self
-            }
-
-            /// Write `SHORT_GI` with a value the caller holds: one if `value`, zero otherwise.
-            #[inline]
-            pub fn assign_short_gi(&mut self, value: bool) -> &mut Self {
-                let bit = if value {
-                    oer_portable_bounded::bits::U32::<1>::constant::<1>()
-                } else {
-                    oer_portable_bounded::bits::U32::<1>::ZERO
-                };
-                self.0 = bit.place::<31>(self.0);
+            pub fn set_short_gi(&mut self, value: super::dictionaries::GuardInterval) -> &mut Self {
+                self.0 = (self.0 & 0x7fffffff) | (value.bits().get() << 31);
                 self
             }
         }
@@ -360328,8 +360324,8 @@ pub mod wifi_mac {
 
             /// The `SHORT_GI` field.
             #[inline]
-            pub const fn short_gi(self) -> bool {
-                oer_portable_bounded::bits::U32::<1>::field::<24>(self.0).get() != 0
+            pub const fn short_gi(self) -> super::dictionaries::GuardInterval {
+                super::dictionaries::GuardInterval::from_field(self.0 >> 24)
             }
 
             /// The `SHORT_GI_SYMBOL_DISAMBIGUATION` field.
@@ -360381,8 +360377,8 @@ pub mod wifi_mac {
 
             /// The `SHORT_GI` field.
             #[inline]
-            pub const fn short_gi(&self) -> bool {
-                oer_portable_bounded::bits::U32::<1>::field::<24>(self.0).get() != 0
+            pub const fn short_gi(&self) -> super::dictionaries::GuardInterval {
+                super::dictionaries::GuardInterval::from_field(self.0 >> 24)
             }
 
             /// The `SHORT_GI_SYMBOL_DISAMBIGUATION` field.
@@ -360437,29 +360433,10 @@ pub mod wifi_mac {
                 self
             }
 
-            /// Set `SHORT_GI` to one.
+            /// Set `SHORT_GI`.
             #[inline]
-            pub fn set_short_gi(&mut self) -> &mut Self {
-                self.0 = oer_portable_bounded::bits::U32::<1>::constant::<1>().place::<24>(self.0);
-                self
-            }
-
-            /// Clear `SHORT_GI` to zero.
-            #[inline]
-            pub fn clear_short_gi(&mut self) -> &mut Self {
-                self.0 = oer_portable_bounded::bits::U32::<1>::ZERO.place::<24>(self.0);
-                self
-            }
-
-            /// Write `SHORT_GI` with a value the caller holds: one if `value`, zero otherwise.
-            #[inline]
-            pub fn assign_short_gi(&mut self, value: bool) -> &mut Self {
-                let bit = if value {
-                    oer_portable_bounded::bits::U32::<1>::constant::<1>()
-                } else {
-                    oer_portable_bounded::bits::U32::<1>::ZERO
-                };
-                self.0 = bit.place::<24>(self.0);
+            pub fn set_short_gi(&mut self, value: super::dictionaries::GuardInterval) -> &mut Self {
+                self.0 = (self.0 & 0xfeffffff) | (value.bits().get() << 24);
                 self
             }
 
@@ -360637,6 +360614,42 @@ pub mod wifi_mac {
         /// Positioned bits of `FORMAT`.
         pub const FORMAT_MASK: u32 = 0x1;
 
+        /// The declared values of the `FORMAT` field.
+        #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+        pub enum Format {
+            /// An HE TB PPDU.
+            HeTb = 0x0,
+            /// An HE SU or HE ER SU PPDU.
+            HeSu = 0x1,
+        }
+
+        impl Format {
+            /// The value as the number of its field's width.
+            #[inline]
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<1> {
+                match self {
+                    Format::HeTb => oer_portable_bounded::bits::U32::constant::<0x0>(),
+                    Format::HeSu => oer_portable_bounded::bits::U32::constant::<0x1>(),
+                }
+            }
+
+            /// The value positioned in its register.
+            #[inline]
+            pub const fn register_bits(self) -> u32 {
+                self.bits().get()
+            }
+
+            /// The value of the field in the low bits of `bits`; the field has
+            /// exactly the declared values.
+            #[inline]
+            pub const fn from_field(bits: u32) -> Self {
+                match bits & 0x1 {
+                    0x0 => Self::HeTb,
+                    _ => Self::HeSu,
+                }
+            }
+        }
+
         /// Width of `BEAM_CHANGE` in bits.
         pub const BEAM_CHANGE_WIDTH: u32 = 1;
         /// Greatest unsigned image of `BEAM_CHANGE`.
@@ -360650,6 +360663,42 @@ pub mod wifi_mac {
         pub const UPLINK_MAX: u32 = 0x1;
         /// Positioned bits of `UPLINK`.
         pub const UPLINK_MASK: u32 = 0x4;
+
+        /// The declared values of the `UPLINK` field.
+        #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+        pub enum Uplink {
+            /// Sent by an AP.
+            Downlink = 0x0,
+            /// Sent to an AP.
+            Uplink = 0x1,
+        }
+
+        impl Uplink {
+            /// The value as the number of its field's width.
+            #[inline]
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<1> {
+                match self {
+                    Uplink::Downlink => oer_portable_bounded::bits::U32::constant::<0x0>(),
+                    Uplink::Uplink => oer_portable_bounded::bits::U32::constant::<0x1>(),
+                }
+            }
+
+            /// The value positioned in its register.
+            #[inline]
+            pub const fn register_bits(self) -> u32 {
+                self.bits().get() << 2
+            }
+
+            /// The value of the field in the low bits of `bits`; the field has
+            /// exactly the declared values.
+            #[inline]
+            pub const fn from_field(bits: u32) -> Self {
+                match bits & 0x1 {
+                    0x0 => Self::Downlink,
+                    _ => Self::Uplink,
+                }
+            }
+        }
 
         /// Width of `MCS` in bits.
         pub const MCS_WIDTH: u32 = 4;
@@ -360924,8 +360973,8 @@ pub mod wifi_mac {
         impl R {
             /// The `FORMAT` field.
             #[inline]
-            pub const fn format(self) -> bool {
-                oer_portable_bounded::bits::U32::<1>::field::<0>(self.0).get() != 0
+            pub const fn format(self) -> Format {
+                Format::from_field(self.0)
             }
 
             /// The `BEAM_CHANGE` field.
@@ -360936,8 +360985,8 @@ pub mod wifi_mac {
 
             /// The `UPLINK` field.
             #[inline]
-            pub const fn uplink(self) -> bool {
-                oer_portable_bounded::bits::U32::<1>::field::<2>(self.0).get() != 0
+            pub const fn uplink(self) -> Uplink {
+                Uplink::from_field(self.0 >> 2)
             }
 
             /// The `MCS` field.
@@ -361023,8 +361072,8 @@ pub mod wifi_mac {
         impl W {
             /// The `FORMAT` field.
             #[inline]
-            pub const fn format(&self) -> bool {
-                oer_portable_bounded::bits::U32::<1>::field::<0>(self.0).get() != 0
+            pub const fn format(&self) -> Format {
+                Format::from_field(self.0)
             }
 
             /// The `BEAM_CHANGE` field.
@@ -361035,8 +361084,8 @@ pub mod wifi_mac {
 
             /// The `UPLINK` field.
             #[inline]
-            pub const fn uplink(&self) -> bool {
-                oer_portable_bounded::bits::U32::<1>::field::<2>(self.0).get() != 0
+            pub const fn uplink(&self) -> Uplink {
+                Uplink::from_field(self.0 >> 2)
             }
 
             /// The `MCS` field.
@@ -361117,29 +361166,10 @@ pub mod wifi_mac {
                 oer_portable_bounded::bits::U32::<6>::field::<26>(self.0)
             }
 
-            /// Set `FORMAT` to one.
+            /// Set `FORMAT`.
             #[inline]
-            pub fn set_format(&mut self) -> &mut Self {
-                self.0 = oer_portable_bounded::bits::U32::<1>::constant::<1>().place::<0>(self.0);
-                self
-            }
-
-            /// Clear `FORMAT` to zero.
-            #[inline]
-            pub fn clear_format(&mut self) -> &mut Self {
-                self.0 = oer_portable_bounded::bits::U32::<1>::ZERO.place::<0>(self.0);
-                self
-            }
-
-            /// Write `FORMAT` with a value the caller holds: one if `value`, zero otherwise.
-            #[inline]
-            pub fn assign_format(&mut self, value: bool) -> &mut Self {
-                let bit = if value {
-                    oer_portable_bounded::bits::U32::<1>::constant::<1>()
-                } else {
-                    oer_portable_bounded::bits::U32::<1>::ZERO
-                };
-                self.0 = bit.place::<0>(self.0);
+            pub fn set_format(&mut self, value: Format) -> &mut Self {
+                self.0 = (self.0 & 0xfffffffe) | value.bits().get();
                 self
             }
 
@@ -361169,29 +361199,10 @@ pub mod wifi_mac {
                 self
             }
 
-            /// Set `UPLINK` to one.
+            /// Set `UPLINK`.
             #[inline]
-            pub fn set_uplink(&mut self) -> &mut Self {
-                self.0 = oer_portable_bounded::bits::U32::<1>::constant::<1>().place::<2>(self.0);
-                self
-            }
-
-            /// Clear `UPLINK` to zero.
-            #[inline]
-            pub fn clear_uplink(&mut self) -> &mut Self {
-                self.0 = oer_portable_bounded::bits::U32::<1>::ZERO.place::<2>(self.0);
-                self
-            }
-
-            /// Write `UPLINK` with a value the caller holds: one if `value`, zero otherwise.
-            #[inline]
-            pub fn assign_uplink(&mut self, value: bool) -> &mut Self {
-                let bit = if value {
-                    oer_portable_bounded::bits::U32::<1>::constant::<1>()
-                } else {
-                    oer_portable_bounded::bits::U32::<1>::ZERO
-                };
-                self.0 = bit.place::<2>(self.0);
+            pub fn set_uplink(&mut self, value: Uplink) -> &mut Self {
+                self.0 = (self.0 & 0xfffffffb) | (value.bits().get() << 2);
                 self
             }
 
@@ -361405,8 +361416,8 @@ pub mod wifi_mac {
 
             /// Zero selects BCC and one selects LDPC in the bounded HE SU formatter.
             #[inline]
-            pub const fn fec_coding(self) -> bool {
-                oer_portable_bounded::bits::U32::<1>::field::<1>(self.0).get() != 0
+            pub const fn fec_coding(self) -> super::dictionaries::FecCoding {
+                super::dictionaries::FecCoding::from_field(self.0 >> 1)
             }
 
             /// Bounded HE SU formatter-required low control bit.
@@ -361464,8 +361475,8 @@ pub mod wifi_mac {
 
             /// Zero selects BCC and one selects LDPC in the bounded HE SU formatter.
             #[inline]
-            pub const fn fec_coding(&self) -> bool {
-                oer_portable_bounded::bits::U32::<1>::field::<1>(self.0).get() != 0
+            pub const fn fec_coding(&self) -> super::dictionaries::FecCoding {
+                super::dictionaries::FecCoding::from_field(self.0 >> 1)
             }
 
             /// Bounded HE SU formatter-required low control bit.
@@ -361536,29 +361547,10 @@ pub mod wifi_mac {
                 self
             }
 
-            /// Set `FEC_CODING` to one.
+            /// Set `FEC_CODING`.
             #[inline]
-            pub fn set_fec_coding(&mut self) -> &mut Self {
-                self.0 = oer_portable_bounded::bits::U32::<1>::constant::<1>().place::<1>(self.0);
-                self
-            }
-
-            /// Clear `FEC_CODING` to zero.
-            #[inline]
-            pub fn clear_fec_coding(&mut self) -> &mut Self {
-                self.0 = oer_portable_bounded::bits::U32::<1>::ZERO.place::<1>(self.0);
-                self
-            }
-
-            /// Write `FEC_CODING` with a value the caller holds: one if `value`, zero otherwise.
-            #[inline]
-            pub fn assign_fec_coding(&mut self, value: bool) -> &mut Self {
-                let bit = if value {
-                    oer_portable_bounded::bits::U32::<1>::constant::<1>()
-                } else {
-                    oer_portable_bounded::bits::U32::<1>::ZERO
-                };
-                self.0 = bit.place::<1>(self.0);
+            pub fn set_fec_coding(&mut self, value: super::dictionaries::FecCoding) -> &mut Self {
+                self.0 = (self.0 & 0xfffffffd) | (value.bits().get() << 1);
                 self
             }
 

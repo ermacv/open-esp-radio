@@ -335,12 +335,14 @@ description = "Configures COMP0 alarm period."
 
 [[registers.fields]]
 name = "PERIOD_MODE"
+values = [{ name = "TARGET", value = 0x0, description = "Target mode.", sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_SYSTIMER_REG_H"] }, { name = "PERIOD", value = 0x1, description = "Period mode.", sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_SYSTIMER_REG_H"] }]
 bits = "30"
 class = "plain"
 description = "Selects the two alarm modes for COMP0. \\\\ 0: Target mode\\\\ 1: Period mode\\\\"
 
 [[registers.fields]]
 name = "TIMER_UNIT_SEL"
+values = [{ name = "UNIT0", value = 0x0, description = "Compares with unit 0's count.", sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_SYSTIMER_REG_H"] }, { name = "UNIT1", value = 0x1, description = "Compares with unit 1's count.", sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_SYSTIMER_REG_H"] }]
 bits = "31"
 class = "plain"
 description = "Chooses the counter value for comparison with COMP0.\\\\ 0: Use the count value from UNIT$0\\\\ 1: Use the count value from UNIT$1\\\\"

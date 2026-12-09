@@ -990,7 +990,7 @@ enum LineStep {
     /// The attribute byte (vectored or not, the trigger) and the level
     /// byte.
     AttributesAndLevel {
-        vectored: bool,
+        vectoring: clic::attr::Shv,
         trigger: clic::attr::Trig,
         control: Control,
     },
@@ -1024,7 +1024,7 @@ fn line_steps(write: LineWrite, enabled: bool) -> [Option<LineStep>; 4] {
         LineWrite::Bind(control) => [
             off,
             Some(LineStep::AttributesAndLevel {
-                vectored: true,
+                vectoring: clic::attr::Shv::Vectored,
                 trigger: ROUTED_TRIGGER,
                 control,
             }),
@@ -1034,7 +1034,7 @@ fn line_steps(write: LineWrite, enabled: bool) -> [Option<LineStep>; 4] {
         LineWrite::Task(control) => [
             off,
             Some(LineStep::AttributesAndLevel {
-                vectored: true,
+                vectoring: clic::attr::Shv::Vectored,
                 trigger: TASK_TRIGGER,
                 control,
             }),
@@ -1044,7 +1044,7 @@ fn line_steps(write: LineWrite, enabled: bool) -> [Option<LineStep>; 4] {
         LineWrite::TaskLine(control) => [
             off,
             Some(LineStep::AttributesAndLevel {
-                vectored: true,
+                vectoring: clic::attr::Shv::Vectored,
                 trigger: TASK_TRIGGER,
                 control,
             }),
@@ -1054,7 +1054,7 @@ fn line_steps(write: LineWrite, enabled: bool) -> [Option<LineStep>; 4] {
         LineWrite::Disable => [
             off,
             Some(LineStep::AttributesAndLevel {
-                vectored: false,
+                vectoring: clic::attr::Shv::NonVectored,
                 trigger: ROUTED_TRIGGER,
                 control: Control::from_bits(0),
             }),
@@ -1074,7 +1074,7 @@ impl<B: RouteBank, const H: u8, C: Placement, P: LineStores<H>> InterruptControl
         control: Control,
     ) -> bool {
         let attributes = self.clic.read_attr(index);
-        attributes.shv()
+        attributes.shv() == clic::attr::Shv::Vectored
             && attributes.trig() == trigger
             && self.clic.read_ctl(index).ctl() == control.bits()
     }
@@ -1087,12 +1087,12 @@ impl<B: RouteBank, const H: u8, C: Placement, P: LineStores<H>> InterruptControl
             match step {
                 LineStep::EnableOff => self.bytes.disable(index, &self.hart),
                 LineStep::AttributesAndLevel {
-                    vectored,
+                    vectoring,
                     trigger,
                     control,
                 } => {
                     self.clic.modify_attr(index, |byte| {
-                        byte.assign_shv(vectored).set_trig(trigger);
+                        byte.set_shv(vectoring).set_trig(trigger);
                     });
                     self.clic.modify_ctl(index, |byte| {
                         byte.set_ctl(control.bits());

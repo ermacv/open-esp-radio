@@ -788,7 +788,10 @@ fn a_cold_psram_is_powered_and_clocked_and_its_first_mode_register_read_never_en
     assert_eq!(ctrl.reg_psram_clk_src_sel().get(), 1, "MPLL");
     assert_eq!(view.read_ref_25m_ctrl0().reg_ref_25m_clk_div_num(), 19);
     assert_eq!(view.read_ref_50m_ctrl0().reg_ref_50m_clk_div_num(), 9);
-    assert!(view.read_ref_500m_ctrl0().reg_ref_500m_sel());
+    assert!(
+        view.read_ref_500m_ctrl0().reg_ref_500m_sel()
+            == oer_chips_esp32s31_pac::hp_sys_clkrst::ref_500m_ctrl0::RegRef500mSel::Mpll
+    );
     let pmu = Pmu::host(&mut clock.pmu).expect("host memory holds it");
     let ldo = pmu.read_ext_ldo_ctrl();
     assert!(!ldo.ext_cur_lim(), "the current limit ends");
@@ -800,7 +803,10 @@ fn a_cold_psram_is_powered_and_clocked_and_its_first_mode_register_read_never_en
 
     let spi2 = Memspi2::host(&mut psram.memspi2).expect("host memory holds it");
     let sram_clk = spi2.read_sram_clk();
-    assert!(!sram_clk.sclk_equ_sysclk());
+    assert!(
+        sram_clk.sclk_equ_sysclk()
+            == oer_chips_esp32s31_pac::dictionaries::MspiClockDivision::Divided
+    );
     assert_eq!(
         (
             sram_clk.sclkcnt_n(),
@@ -841,7 +847,11 @@ fn a_cold_psram_is_powered_and_clocked_and_its_first_mode_register_read_never_en
             && ctrl.fcmd_oct()
             && ctrl.fastrd_mode()
     );
-    assert!(spi3.read_ddr().en() && !spi3.read_ddr().cmd_dis());
+    assert!(
+        spi3.read_ddr().en()
+            && spi3.read_ddr().cmd_dis()
+                == oer_chips_esp32s31_pac::dictionaries::DdrCommandEdge::Dual
+    );
     let user2 = spi3.read_user2();
     assert_eq!(
         (user2.usr_command_bitlen().get(), user2.usr_command_value()),
@@ -865,7 +875,12 @@ fn a_cold_psram_is_powered_and_clocked_and_its_first_mode_register_read_never_en
             && !user.usr_mosi()
     );
     let misc = spi3.read_misc();
-    assert!(!misc.cs1_dis() && misc.cs0_dis(), "the PSRAM's chip select");
+    assert!(
+        misc.cs1_dis() == oer_chips_esp32s31_pac::spi1_mem_s::dictionaries::ChipSelect::Active
+            && misc.cs0_dis()
+                == oer_chips_esp32s31_pac::spi1_mem_s::dictionaries::ChipSelect::Disabled,
+        "the PSRAM's chip select"
+    );
     assert!(spi3.read_cmd().usr(), "the mode register read started");
     let pins = IomuxMspiPin::host(&mut psram.pins).expect("host memory holds it");
     assert_eq!(pins.read_psram_d_pin0().reg_psram_d_drv().get(), 2);
@@ -926,7 +941,10 @@ fn a_cache_that_never_reports_idle_has_fetch_opened_again() {
     );
     drop(owner);
     let (_buses, view) = cache_host(&mut words).expect("host memory holds it");
-    assert!(!view.read_l1_icache_ctrl().l1_icache_shut_ibus0());
+    assert!(
+        view.read_l1_icache_ctrl().l1_icache_shut_ibus0()
+            == oer_chips_esp32s31_pac::cache::dictionaries::IbusAccess::Enabled
+    );
     assert!(
         !view
             .read_l1_icache0_autoload_ctrl()
@@ -951,11 +969,13 @@ fn a_thaw_that_never_reports_restores_fetch_autoload_and_freeze() {
     drop(owner);
     let (_buses, view) = cache_host(&mut words).expect("host memory holds it");
     assert!(
-        !view.read_l1_icache_ctrl().l1_icache_shut_ibus0(),
+        view.read_l1_icache_ctrl().l1_icache_shut_ibus0()
+            == oer_chips_esp32s31_pac::cache::dictionaries::IbusAccess::Enabled,
         "fetch open"
     );
     assert!(
-        view.read_l1_icache_ctrl().l1_icache_shut_ibus1(),
+        view.read_l1_icache_ctrl().l1_icache_shut_ibus1()
+            == oer_chips_esp32s31_pac::cache::dictionaries::IbusAccess::Disabled,
         "bus 1 kept"
     );
     assert!(
@@ -1005,8 +1025,16 @@ fn hart_1_s_suspension_shuts_only_its_bus_and_keeps_it_shut_on_a_failed_wait() {
     drop(owner);
     let (buses, view) = cache_host(&mut words).expect("host memory holds it");
     let control = buses.read_l1_icache_ctrl();
-    assert!(control.l1_icache_shut_ibus1(), "hart 1's bus shut");
-    assert!(!control.l1_icache_shut_ibus0(), "hart 0's bus kept");
+    assert!(
+        control.l1_icache_shut_ibus1()
+            == oer_chips_esp32s31_pac::cache::dictionaries::IbusAccess::Disabled,
+        "hart 1's bus shut"
+    );
+    assert!(
+        control.l1_icache_shut_ibus0()
+            == oer_chips_esp32s31_pac::cache::dictionaries::IbusAccess::Enabled,
+        "hart 0's bus kept"
+    );
     assert!(!control.l1_icache_shut_ibus2() && !control.l1_icache_shut_ibus3());
     assert!(!buses.read_l1_dcache_ctrl().l1_dcache_shut_dbus0());
     assert!(
@@ -1025,7 +1053,9 @@ fn hart_1_s_thaw_that_never_reports_restores_its_cache_and_keeps_its_bus_shut() 
     {
         let (_buses, mut view) = cache_host(&mut words).expect("host memory holds it");
         view.modify_l1_icache_ctrl(|w| {
-            w.clear_l1_icache_shut_ibus1();
+            w.set_l1_icache_shut_ibus1(
+                oer_chips_esp32s31_pac::cache::dictionaries::IbusAccess::Enabled,
+            );
         });
     }
     let virtual_clock = VirtualClock::new();
@@ -1039,8 +1069,16 @@ fn hart_1_s_thaw_that_never_reports_restores_its_cache_and_keeps_its_bus_shut() 
     drop(owner);
     let (buses, view) = cache_host(&mut words).expect("host memory holds it");
     let control = buses.read_l1_icache_ctrl();
-    assert!(control.l1_icache_shut_ibus1(), "hart 1's bus shut");
-    assert!(control.l1_icache_shut_ibus0(), "hart 0's bus kept");
+    assert!(
+        control.l1_icache_shut_ibus1()
+            == oer_chips_esp32s31_pac::cache::dictionaries::IbusAccess::Disabled,
+        "hart 1's bus shut"
+    );
+    assert!(
+        control.l1_icache_shut_ibus0()
+            == oer_chips_esp32s31_pac::cache::dictionaries::IbusAccess::Disabled,
+        "hart 0's bus kept"
+    );
     assert!(
         view.read_l1_icache1_autoload_ctrl()
             .l1_icache1_autoload_ena(),
@@ -1142,6 +1180,20 @@ fn the_entropy_start_asserts_then_releases_the_generator_s_reset() {
             Some(&[Reset::Asserted, Reset::Released]),
             "{fill:#x}"
         );
+        // The health tests run: the TRNG's debug word as the start left it.
+        let mut trng_words = memory(instances::trng::SIZE, fill);
+        for access in log.accesses() {
+            if access.region == regions::trng::REGION && access.direction == Direction::Write {
+                trng_words[access.offset / 4] = access.value;
+            }
+        }
+        let (trng, _) =
+            oer_chips_esp32s31_pac::trng::trng_host(&mut trng_words).expect("host memory holds it");
+        assert_eq!(
+            trng.read_debug_conf().health_test_bypass(),
+            oer_chips_esp32s31_pac::trng::debug_conf::HealthTestBypass::NotBypassed,
+            "{fill:#x}"
+        );
     }
 }
 
@@ -1224,6 +1276,57 @@ fn the_psram_start_asserts_then_releases_both_controller_resets() {
         Some(&[
             (Reset::Asserted, Reset::Asserted),
             (Reset::Released, Reset::Released)
+        ])
+    );
+}
+
+#[test]
+fn a_suspension_shuts_the_fetch_bus_and_opens_it_again() {
+    use oer_chips_esp32s31_pac::cache::dictionaries::IbusAccess;
+    use oer_portable_mmio::Block;
+    use oer_tools_test_journal::{AsWritten, Direction, JournalLog};
+
+    use crate::regions;
+
+    // All ones: autoload runs and every idle and done flag reads set.
+    let mut log = JournalLog::new(AsWritten);
+    let block = log.block(regions::cache::REGION, u32::MAX);
+    let virtual_clock = VirtualClock::new();
+    let ticking = Ticking(&virtual_clock);
+    let deadline = BootDeadline::start(&ticking, budget());
+    {
+        let (_buses, cache) = oer_chips_esp32s31_pac::cache::cache_divide(
+            Block::hooked(&log, block).expect("the memory holds it"),
+        );
+        let mut cache = cache;
+        // The bus open before the suspension, as a boot leaves it.
+        cache.modify_l1_icache_ctrl(|w| {
+            w.set_l1_icache_shut_ibus0(IbusAccess::Enabled);
+        });
+        let mut owner = CacheRegisters::part(cache);
+        let _ = with_fetch_suspended(&mut owner, SUSPEND, &deadline, || ());
+    }
+    // The bus's access as each write to the cache left it, a change at a
+    // time.
+    let mut words = memory(instances::cache::SIZE, u32::MAX);
+    let mut accesses: Vec<IbusAccess> = Vec::new();
+    for access in log.accesses() {
+        if access.region != regions::cache::REGION || access.direction != Direction::Write {
+            continue;
+        }
+        words[access.offset / 4] = access.value;
+        let (_buses, view) = cache_host(&mut words).expect("host memory holds it");
+        let state = view.read_l1_icache_ctrl().l1_icache_shut_ibus0();
+        if accesses.last() != Some(&state) {
+            accesses.push(state);
+        }
+    }
+    assert_eq!(
+        accesses.last_chunk::<3>(),
+        Some(&[
+            IbusAccess::Enabled,
+            IbusAccess::Disabled,
+            IbusAccess::Enabled
         ])
     );
 }

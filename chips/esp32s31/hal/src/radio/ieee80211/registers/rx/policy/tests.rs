@@ -204,7 +204,10 @@ fn closing_promiscuous_receive_restores_queue_three_filtering_and_auto_ack() {
         .disable_open_mac_promiscuous_receive();
     let owners = after.owners();
     let filter = owners.registers.mac.wifi_mac_rx_filter.read_policy(SNIFFER);
-    assert!(!filter.auto_ack_disable());
+    assert_eq!(
+        filter.auto_ack_disable(),
+        oer_chips_esp32s31_pac::wifi_mac::policy::AutoAckDisable::AutoAck
+    );
     assert!(filter.dump_unicast_check_da() && filter.dump_unicast_check_bssid());
     assert!(filter.dump_broadcast_check_bssid() && filter.abort_group());
     assert!(filter.receive_unicast_check_bssid());

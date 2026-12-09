@@ -357,6 +357,7 @@ description = "The divider: the PSRAM command port's clock runs at the system cl
 
 [[registers.fields]]
 name = "CLK_EQU_SYSCLK"
+values = { dictionary = "MSPI_CLOCK_DIVISION" }
 bits = "31"
 class = "plain"
 description = "The clock is the system clock, undivided."
@@ -550,12 +551,14 @@ reserved = { mask = 0xfffff9fc, sources = ["ESP_IDF_4D59230D_ESP_HAL_MSPI_ESP32S
 
 [[registers.fields]]
 name = "CS0_DIS"
+values = { dictionary = "CHIP_SELECT" }
 bits = "0"
 class = "plain"
 description = "Disable chip select 0."
 
 [[registers.fields]]
 name = "CS1_DIS"
+values = { dictionary = "CHIP_SELECT" }
 bits = "1"
 class = "plain"
 description = "Disable chip select 1, the PSRAM's."
@@ -1083,6 +1086,7 @@ description = "Set the bit to reorder tx data of the word in spi ddr mode."
 
 [[registers.fields]]
 name = "CMD_DIS"
+values = { dictionary = "DDR_COMMAND_EDGE" }
 bits = "4"
 class = "plain"
 description = "the bit is used to disable dual edge in command phase when ddr mode."
@@ -1191,3 +1195,10 @@ register = "CMD"
 commands = ["USR"]
 held = ["FLASH_PE", "FLASH_HPM", "FLASH_RES", "FLASH_DP", "FLASH_CE", "FLASH_BE", "FLASH_SE", "FLASH_PP", "FLASH_WRSR", "FLASH_RDSR", "FLASH_RDID", "FLASH_WRDI", "FLASH_WREN", "FLASH_READ"]
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_SPI1_MEM_S_REG_H_L16"]
+
+[[dictionaries]]
+name = "CHIP_SELECT"
+description = "A chip-select pin of the MSPI: active to select its device, or disabled."
+width = 1
+values = [{ name = "ACTIVE", value = 0x0, description = "The pin selects its device.", sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_SPI1_MEM_S_REG_H"] }, { name = "DISABLED", value = 0x1, description = "The pin is disabled.", sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_SPI1_MEM_S_REG_H"] }]
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_SPI1_MEM_S_REG_H"]

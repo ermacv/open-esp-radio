@@ -251,7 +251,9 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         // SOURCE: `libpp.a[hal_sniffer.o]::hal_sniffer_disable`, size 0x44.
         // Preserve all seven fresh-read RMW edges in blob order.
         filters.modify_policy(SNIFFER, |w| {
-            w.clear_auto_ack_disable();
+            w.set_auto_ack_disable(
+                oer_chips_esp32s31_pac::wifi_mac::policy::AutoAckDisable::AutoAck,
+            );
         });
         filters.modify_policy(SNIFFER, |w| {
             w.set_dump_unicast_check_da();

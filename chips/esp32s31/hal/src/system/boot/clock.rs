@@ -510,7 +510,9 @@ impl<P: Placement, Q: Placement, R: Placement, S: Placement> MemoryClockRegister
             w.set_reg_ref_50m_clk_div_num(REFERENCE_50M_DIVIDER);
         });
         self.hp_sys_clkrst.modify_ref_500m_ctrl0(|w| {
-            w.set_reg_ref_500m_sel();
+            w.set_reg_ref_500m_sel(
+                oer_chips_esp32s31_pac::hp_sys_clkrst::ref_500m_ctrl0::RegRef500mSel::Mpll,
+            );
         });
     }
 

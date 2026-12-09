@@ -161,7 +161,11 @@ fn whole_word_publications_clear_every_other_field_while_updates_keep_them() {
     let bank = queue::bank(MacTxQueueIndex::constant::<0>());
     let vectors = &owners.registers.mac.wifi_mac_tx_queue_vector;
     let plcp1 = vectors.read_plcp1(bank);
-    assert!(!plcp1.high_control_28() && !plcp1.cbw40());
+    assert!(
+        !plcp1.high_control_28()
+            && plcp1.cbw40()
+                == oer_chips_esp32s31_pac::wifi_mac::dictionaries::HtChannelWidth::Mhz20
+    );
     assert_eq!(plcp1.high_control_31_30().get(), 0);
     let length = vectors.read_length_control(bank);
     assert!(!length.tx_queue_antenna_enable() && !length.txrx_queue_antenna_last());
@@ -621,22 +625,14 @@ fn every_ht_mcs_and_guard_interval_selects_the_models_ht_rate() {
         ),
     ];
     for (mcs, normal, short, signal, ht40) in table {
-        for channel_width in [MacHtChannelWidth::Mhz20, MacHtChannelWidth::Mhz40] {
+        for channel_width in [HtChannelWidth::Mhz20, HtChannelWidth::Mhz40] {
             let rate = |guard_interval| MacHtRate {
                 mcs,
                 guard_interval,
                 channel_width,
             };
-            assert_eq!(
-                rate(MacHtGuardInterval::Normal).plcp_rate(),
-                normal,
-                "{mcs:?}"
-            );
-            assert_eq!(
-                rate(MacHtGuardInterval::Short).plcp_rate(),
-                short,
-                "{mcs:?}"
-            );
+            assert_eq!(rate(GuardInterval::Normal).plcp_rate(), normal, "{mcs:?}");
+            assert_eq!(rate(GuardInterval::Short).plcp_rate(), short, "{mcs:?}");
         }
         assert_eq!(mcs.signal_mcs(), signal, "{mcs:?}");
         assert_eq!(mcs.ht40_mcs(), ht40, "{mcs:?}");
@@ -668,7 +664,7 @@ fn every_he_mcs_selects_the_models_he_rate() {
             GiLtf::TwoLtf1600ns,
             GiLtf::FourLtf3200ns,
         ] {
-            for fec_coding in [MacHeFecCoding::Bcc, MacHeFecCoding::Ldpc] {
+            for fec_coding in [FecCoding::Bcc, FecCoding::Ldpc] {
                 for dcm in [false, true] {
                     let rate = MacHeRate {
                         mcs,
@@ -718,5 +714,66 @@ fn a_tx_queue_of_each_interface_carries_its_selector() {
             .wifi_mac_tx_queue_control
             .read_config(bank);
         assert_eq!(config.interface(), interface);
+    }
+}
+
+/// An HT publication carries its rate's guard interval and channel width
+/// into HT-SIG, and the width into PLCP1, for each of the two values.
+#[test]
+fn an_ht_publication_carries_its_guard_interval_and_width() {
+    for (guard_interval, channel_width) in [
+        (GuardInterval::Short, HtChannelWidth::Mhz40),
+        (GuardInterval::Normal, HtChannelWidth::Mhz20),
+    ] {
+        let dma = dma();
+        let program = MacHtTxProgram::new(
+            &dma,
+            MacHtTxParameters {
+                control: MacTxControlFrame {
+                    protection: MacTxProtection::None,
+                    rate: MacLegacyRate::Ofdm6M,
+                    power_primary: 0x21,
+                    power_alternate: 0x22,
+                },
+                rate: MacHtRate {
+                    mcs: MacHtMcs::Mcs7,
+                    guard_interval,
+                    channel_width,
+                },
+                format: MacHtTxFormat::SingleMpdu,
+                length: 1500,
+                descriptor_count: 1,
+                data_power_primary: 0x31,
+                data_power_alternate: 0x32,
+                protection_spacing: MacHtProtectionSpacing::Density0To4,
+                timeout: 0x456,
+                scheduler_priority: 0x5,
+                packet_priority: 0x6,
+                priority_count: 0x789,
+                aifsn: 0x2,
+                contention_window: 0x0f,
+                interface: MacInterface::Station,
+                hardware_key_selector: 0x11,
+                txop: crate::types::MacTxop::None,
+            },
+        )
+        .expect("the parameters lie in their fields");
+        // Every word reads ones before: each field is written, not kept.
+        let mut memory = HostWords::filled(u32::MAX);
+        let mut owners = memory.owners();
+        owners
+            .registers
+            .program_ht_mac_tx_ppdu(MacTxQueueIndex::constant::<0>(), program);
+        let bank = queue::bank(MacTxQueueIndex::constant::<0>());
+        let vectors = &owners.registers.mac.wifi_mac_tx_queue_vector;
+        let signal = vectors.read_ht_signal(bank);
+        assert_eq!(signal.short_gi(), guard_interval);
+        assert_eq!(signal.cbw40(), channel_width);
+        assert_eq!(signal.fec_coding(), FecCoding::Bcc);
+        assert_eq!(
+            signal.not_sounding(),
+            oer_chips_esp32s31_pac::wifi_mac::ht_signal::NotSounding::NotSounding
+        );
+        assert_eq!(vectors.read_plcp1(bank).cbw40(), channel_width);
     }
 }

@@ -37,6 +37,14 @@ impl CacheMap {
 #[must_use = "dropping a register owner permanently loses its register authority"]
 pub struct CacheRegisters<P: Placement = Fixed<{ instances::cache::BASE }>>(CacheBoot<P>);
 
+#[cfg(test)]
+impl<P: Placement> CacheRegisters<P> {
+    /// The cache part a test places.
+    pub(crate) fn part(cache: CacheBoot<P>) -> Self {
+        Self(cache)
+    }
+}
+
 impl CacheRegisters {
     /// Own the bootstrap's cache part.
     pub(crate) fn new(cache: CacheBoot) -> Self {
@@ -57,8 +65,14 @@ impl CacheRegisters {
 /// (`oer_chips_family_boot::cache`).
 impl<P: Placement> FetchSuspendRegisters for CacheRegisters<P> {
     fn shut_fetch(&mut self, _: Access<'_>, shut: bool) {
+        // The family's cache contract says the bus's state as a `bool`.
+        let access = if shut {
+            oer_chips_esp32s31_pac::cache::dictionaries::IbusAccess::Disabled
+        } else {
+            oer_chips_esp32s31_pac::cache::dictionaries::IbusAccess::Enabled
+        };
         self.0.modify_l1_icache_ctrl(|w| {
-            w.assign_l1_icache_shut_ibus0(shut);
+            w.set_l1_icache_shut_ibus0(access);
         });
     }
 
@@ -139,9 +153,15 @@ impl<P: Placement> SecondaryFetchRegisters for CacheRegisters<P> {
         hart: crate::system::platform::SecondaryHart,
         shut: bool,
     ) {
+        // The family's cache contract says the bus's state as a `bool`.
+        let access = if shut {
+            oer_chips_esp32s31_pac::cache::dictionaries::IbusAccess::Disabled
+        } else {
+            oer_chips_esp32s31_pac::cache::dictionaries::IbusAccess::Enabled
+        };
         match hart {
             crate::system::platform::SecondaryHart::H1 => self.0.modify_l1_icache_ctrl(|w| {
-                w.assign_l1_icache_shut_ibus1(shut);
+                w.set_l1_icache_shut_ibus1(access);
             }),
         }
     }

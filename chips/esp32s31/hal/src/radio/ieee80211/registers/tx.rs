@@ -593,19 +593,9 @@ impl MacHtMcs {
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum MacHtGuardInterval {
-    /// The 800 ns guard interval.
-    Normal,
-    /// The short, 400 ns, guard interval.
-    Short,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum MacHtChannelWidth {
-    Mhz20,
-    Mhz40,
-}
+pub use oer_chips_esp32s31_pac::wifi_mac::dictionaries::{
+    FecCoding, GuardInterval, HtChannelWidth,
+};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum MacHtProtectionSpacing {
@@ -640,29 +630,29 @@ pub enum MacHtTxFormat {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct MacHtRate {
     pub mcs: MacHtMcs,
-    pub guard_interval: MacHtGuardInterval,
-    pub channel_width: MacHtChannelWidth,
+    pub guard_interval: GuardInterval,
+    pub channel_width: HtChannelWidth,
 }
 
 impl MacHtRate {
     const fn plcp_rate(self) -> PlcpRate {
         match (self.guard_interval, self.mcs) {
-            (MacHtGuardInterval::Normal, MacHtMcs::Mcs0) => crate::types::MacPlcpRate::HtLongMcs0,
-            (MacHtGuardInterval::Normal, MacHtMcs::Mcs1) => crate::types::MacPlcpRate::HtLongMcs1,
-            (MacHtGuardInterval::Normal, MacHtMcs::Mcs2) => crate::types::MacPlcpRate::HtLongMcs2,
-            (MacHtGuardInterval::Normal, MacHtMcs::Mcs3) => crate::types::MacPlcpRate::HtLongMcs3,
-            (MacHtGuardInterval::Normal, MacHtMcs::Mcs4) => crate::types::MacPlcpRate::HtLongMcs4,
-            (MacHtGuardInterval::Normal, MacHtMcs::Mcs5) => crate::types::MacPlcpRate::HtLongMcs5,
-            (MacHtGuardInterval::Normal, MacHtMcs::Mcs6) => crate::types::MacPlcpRate::HtLongMcs6,
-            (MacHtGuardInterval::Normal, MacHtMcs::Mcs7) => crate::types::MacPlcpRate::HtLongMcs7,
-            (MacHtGuardInterval::Short, MacHtMcs::Mcs0) => crate::types::MacPlcpRate::HtShortMcs0,
-            (MacHtGuardInterval::Short, MacHtMcs::Mcs1) => crate::types::MacPlcpRate::HtShortMcs1,
-            (MacHtGuardInterval::Short, MacHtMcs::Mcs2) => crate::types::MacPlcpRate::HtShortMcs2,
-            (MacHtGuardInterval::Short, MacHtMcs::Mcs3) => crate::types::MacPlcpRate::HtShortMcs3,
-            (MacHtGuardInterval::Short, MacHtMcs::Mcs4) => crate::types::MacPlcpRate::HtShortMcs4,
-            (MacHtGuardInterval::Short, MacHtMcs::Mcs5) => crate::types::MacPlcpRate::HtShortMcs5,
-            (MacHtGuardInterval::Short, MacHtMcs::Mcs6) => crate::types::MacPlcpRate::HtShortMcs6,
-            (MacHtGuardInterval::Short, MacHtMcs::Mcs7) => crate::types::MacPlcpRate::HtShortMcs7,
+            (GuardInterval::Normal, MacHtMcs::Mcs0) => crate::types::MacPlcpRate::HtLongMcs0,
+            (GuardInterval::Normal, MacHtMcs::Mcs1) => crate::types::MacPlcpRate::HtLongMcs1,
+            (GuardInterval::Normal, MacHtMcs::Mcs2) => crate::types::MacPlcpRate::HtLongMcs2,
+            (GuardInterval::Normal, MacHtMcs::Mcs3) => crate::types::MacPlcpRate::HtLongMcs3,
+            (GuardInterval::Normal, MacHtMcs::Mcs4) => crate::types::MacPlcpRate::HtLongMcs4,
+            (GuardInterval::Normal, MacHtMcs::Mcs5) => crate::types::MacPlcpRate::HtLongMcs5,
+            (GuardInterval::Normal, MacHtMcs::Mcs6) => crate::types::MacPlcpRate::HtLongMcs6,
+            (GuardInterval::Normal, MacHtMcs::Mcs7) => crate::types::MacPlcpRate::HtLongMcs7,
+            (GuardInterval::Short, MacHtMcs::Mcs0) => crate::types::MacPlcpRate::HtShortMcs0,
+            (GuardInterval::Short, MacHtMcs::Mcs1) => crate::types::MacPlcpRate::HtShortMcs1,
+            (GuardInterval::Short, MacHtMcs::Mcs2) => crate::types::MacPlcpRate::HtShortMcs2,
+            (GuardInterval::Short, MacHtMcs::Mcs3) => crate::types::MacPlcpRate::HtShortMcs3,
+            (GuardInterval::Short, MacHtMcs::Mcs4) => crate::types::MacPlcpRate::HtShortMcs4,
+            (GuardInterval::Short, MacHtMcs::Mcs5) => crate::types::MacPlcpRate::HtShortMcs5,
+            (GuardInterval::Short, MacHtMcs::Mcs6) => crate::types::MacPlcpRate::HtShortMcs6,
+            (GuardInterval::Short, MacHtMcs::Mcs7) => crate::types::MacPlcpRate::HtShortMcs7,
         }
     }
 }
@@ -792,16 +782,10 @@ impl MacHeMcs {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum MacHeFecCoding {
-    Bcc,
-    Ldpc,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct MacHeRate {
     pub mcs: MacHeMcs,
     pub guard_interval_and_ltf: crate::types::MacHeGiLtf,
-    pub fec_coding: MacHeFecCoding,
+    pub fec_coding: FecCoding,
     pub dcm: bool,
 }
 
@@ -1487,7 +1471,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
                     .set_bssid_select(super::values::interface_bssid_select(plcp1.interface))
                     .set_vector_format(plcp1.vector_format.into())
                     .clear_high_control_28()
-                    .assign_cbw40(plcp1.cbw40)
+                    .set_cbw40(plcp1.channel_width)
                     .set_high_control_31_30(U32::constant::<0>());
             });
     }
@@ -1615,7 +1599,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
                 key_entry_index: program.fields.key_entry_index,
                 interface: parameters.interface,
                 vector_format: oer_chips_esp32s31_pac::wifi_mac::plcp1::VectorFormat::Legacy,
-                cbw40: false,
+                channel_width: HtChannelWidth::Mhz20,
             },
         );
         self.clear_trigger_based_enable(queue);
@@ -1681,7 +1665,6 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         let parameters = program.parameters;
 
         let bank = queue::bank(queue);
-        let cbw40 = matches!(parameters.rate.channel_width, MacHtChannelWidth::Mhz40);
         self.publish_prepared_control(
             queue,
             program.descriptor_head,
@@ -1702,7 +1685,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
                 key_entry_index: program.fields.key_entry_index,
                 interface: parameters.interface,
                 vector_format: oer_chips_esp32s31_pac::wifi_mac::plcp1::VectorFormat::Ht,
-                cbw40,
+                channel_width: parameters.rate.channel_width,
             },
         );
         self.clear_trigger_based_enable(queue);
@@ -1719,18 +1702,17 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         let vectors = &mut self.mac.wifi_mac_tx_queue_vector;
         vectors.modify_ht_signal(bank, |w| {
             w.set_mcs(parameters.rate.mcs.signal_mcs().into())
-                .assign_cbw40(cbw40)
+                .set_cbw40(parameters.rate.channel_width)
                 .set_length(parameters.length)
                 .set_smoothing()
-                .set_not_sounding()
+                .set_not_sounding(
+                    oer_chips_esp32s31_pac::wifi_mac::ht_signal::NotSounding::NotSounding,
+                )
                 .set_required_one()
                 .assign_aggregation(matches!(parameters.format, MacHtTxFormat::Ampdu))
                 .set_stbc(oer_chips_esp32s31_pac::wifi_mac::ht_signal::Stbc::None.into())
-                .clear_fec_coding()
-                .assign_short_gi(matches!(
-                    parameters.rate.guard_interval,
-                    MacHtGuardInterval::Short
-                ));
+                .set_fec_coding(FecCoding::Bcc)
+                .set_short_gi(parameters.rate.guard_interval);
         });
         let count = program.descriptor_count;
         vectors.modify_ht_descriptor_counts(bank, |w| {
@@ -1835,7 +1817,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
                 key_entry_index: program.fields.key_entry_index,
                 interface: parameters.interface,
                 vector_format: oer_chips_esp32s31_pac::wifi_mac::plcp1::VectorFormat::He,
-                cbw40: false,
+                channel_width: HtChannelWidth::Mhz20,
             },
         );
         self.clear_trigger_based_enable(queue);
@@ -1849,9 +1831,9 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         // descriptor counts.
         let vectors = &mut self.mac.wifi_mac_tx_queue_vector;
         vectors.modify_he_su_signal_a1(bank, |w| {
-            w.set_format()
+            w.set_format(oer_chips_esp32s31_pac::wifi_mac::he_su_signal_a1::Format::HeSu)
                 .set_beam_change()
-                .set_uplink()
+                .set_uplink(oer_chips_esp32s31_pac::wifi_mac::he_su_signal_a1::Uplink::Uplink)
                 .set_mcs(parameters.rate.mcs.signal_mcs().into())
                 .assign_dcm(parameters.rate.dcm)
                 .set_bss_color(program.bss_color)
@@ -1864,7 +1846,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         });
         vectors.modify_he_su_signal_a2_length(bank, |w| {
             w.set_control_required_0()
-                .assign_fec_coding(matches!(parameters.rate.fec_coding, MacHeFecCoding::Ldpc))
+                .set_fec_coding(parameters.rate.fec_coding)
                 .set_control_required_2()
                 // SOURCE: BLOB_LIBPP_HE_SU_A2_METADATA_COPY_20261108. The
                 // vendor formatter copies TX metadata head bits 26:25 and 28
@@ -2148,7 +2130,7 @@ struct Plcp1 {
     key_entry_index: U32<{ oer_chips_esp32s31_pac::wifi_mac::plcp1::KEY_ENTRY_INDEX_WIDTH }>,
     interface: MacInterface,
     vector_format: VectorFormat,
-    cbw40: bool,
+    channel_width: HtChannelWidth,
 }
 
 pub mod power_init;

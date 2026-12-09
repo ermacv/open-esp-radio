@@ -215,7 +215,8 @@ pub(super) fn start_with<
     }
     // (2) Its instruction bus and the shared data bus reach the cache: the
     // bootstrap opened them for the image's declared harts.
-    let ibus1 = buses.read_l1_icache_ctrl().l1_icache_shut_ibus1();
+    let ibus1 = buses.read_l1_icache_ctrl().l1_icache_shut_ibus1()
+        == oer_chips_esp32s31_pac::cache::dictionaries::IbusAccess::Disabled;
     let dbus0 = buses.read_l1_dcache_ctrl().l1_dcache_shut_dbus0();
     if ibus1 || dbus0 {
         return Err(StartError::FetchBusShut { ibus1, dbus0 });

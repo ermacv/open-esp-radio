@@ -104,20 +104,27 @@ impl<P: Placement, Q: Placement, R: Placement> PsramControllerRegisters
     for PsramRegisters<P, Q, R>
 {
     fn set_bus_divider(&mut self, _: Access<'_>, divider: u8) {
-        let undivided = divider <= 1;
-        let (n, h) = if undivided {
-            (0, 0)
+        let (division, n, h) = if divider <= 1 {
+            (
+                oer_chips_esp32s31_pac::dictionaries::MspiClockDivision::Undivided,
+                0,
+                0,
+            )
         } else {
-            (divider - 1, divider / 2 - 1)
+            (
+                oer_chips_esp32s31_pac::dictionaries::MspiClockDivision::Divided,
+                divider - 1,
+                divider / 2 - 1,
+            )
         };
         self.memspi2.modify_sram_clk(|w| {
-            w.assign_sclk_equ_sysclk(undivided)
+            w.set_sclk_equ_sysclk(division)
                 .set_sclkcnt_n(n)
                 .set_sclkcnt_h(h)
                 .set_sclkcnt_l(n);
         });
         self.memspi3.modify_clock(|w| {
-            w.assign_clk_equ_sysclk(undivided)
+            w.set_clk_equ_sysclk(division)
                 .set_clkcnt_n(n)
                 .set_clkcnt_h(h)
                 .set_clkcnt_l(n);
@@ -290,7 +297,8 @@ impl<P: Placement, Q: Placement, R: Placement> PsramCommandRegisters for PsramRe
                 .clear_fwrite_qio();
         });
         spi.modify_ddr(|w| {
-            w.clear_cmd_dis().set_en();
+            w.set_cmd_dis(oer_chips_esp32s31_pac::dictionaries::DdrCommandEdge::Dual)
+                .set_en();
         });
     }
 
@@ -355,7 +363,10 @@ impl<P: Placement, Q: Placement, R: Placement> PsramCommandRegisters for PsramRe
 
     fn select_psram(&mut self, _: Access<'_>) {
         self.memspi3.modify_misc(|w| {
-            w.clear_cs1_dis().set_cs0_dis();
+            w.set_cs1_dis(oer_chips_esp32s31_pac::spi1_mem_s::dictionaries::ChipSelect::Active)
+                .set_cs0_dis(
+                    oer_chips_esp32s31_pac::spi1_mem_s::dictionaries::ChipSelect::Disabled,
+                );
         });
     }
 

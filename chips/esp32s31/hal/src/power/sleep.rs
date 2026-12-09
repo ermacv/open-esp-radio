@@ -17,10 +17,15 @@
 //! and outcome).
 
 use oer_chips_esp32s31_pac::{
+    dictionaries::WatchdogPause,
     ownership::SleepPeripherals,
     pmu::{
-        PmuSleepControl, PmuSleepState, hp_sleep_icg_modem::HpSleepDigIcgModemCode,
-        hp_sleep_sysclk::HpSleepDigSysClkSel, slp_wakeup_cntl3::SleepPrtSel,
+        PmuSleepControl, PmuSleepState,
+        dictionaries::{CpuStall, PadHold, PowerDown},
+        hp_sleep_hp_ck_power::HpSleepI2cIsoEn,
+        hp_sleep_icg_modem::HpSleepDigIcgModemCode,
+        hp_sleep_sysclk::HpSleepDigSysClkSel,
+        slp_wakeup_cntl3::SleepPrtSel,
     },
     rtc_timer::RtcTimerWake,
 };
@@ -193,15 +198,15 @@ impl<P: Placement, Q: Placement, T: Placement> Registers for SleepRegisters<P, Q
         };
         let state = &mut self.state;
         state.modify_hp_sleep_dig_power(|w| {
-            w.clear_hp_sleep_vdd_spi_pd_en()
-                .clear_hp_sleep_pd_hp_alive_pd_en()
+            w.set_hp_sleep_vdd_spi_pd_en(PowerDown::Powered)
+                .set_hp_sleep_pd_hp_alive_pd_en(PowerDown::Powered)
                 .clear_hp_sleep_hp_mem_dslp()
                 .set_hp_sleep_pd_hp_mem_pd_en(U32::constant::<0>())
-                .clear_hp_sleep_pd_modem_top_pd_en()
-                .clear_hp_sleep_pd_hp_cnnt_pd_en()
-                .clear_hp_sleep_pd_hp_cpu_pd_en()
-                .clear_hp_sleep_pd_modem_pwr_pd_en()
-                .clear_hp_sleep_pd_top_pd_en();
+                .set_hp_sleep_pd_modem_top_pd_en(PowerDown::Powered)
+                .set_hp_sleep_pd_hp_cnnt_pd_en(PowerDown::Powered)
+                .set_hp_sleep_pd_hp_cpu_pd_en(PowerDown::Powered)
+                .set_hp_sleep_pd_modem_pwr_pd_en(PowerDown::Powered)
+                .set_hp_sleep_pd_top_pd_en(PowerDown::Powered);
         });
         state.modify_hp_sleep_icg_hp_func(|w| {
             w.set_hp_sleep_dig_icg_func_en(gates);
@@ -237,11 +242,11 @@ impl<P: Placement, Q: Placement, T: Placement> Registers for SleepRegisters<P, Q
         state.modify_hp_sleep_hp_sys_cntl(|w| {
             w.set_hp_sleep_c_channel()
                 .set_hp_sleep_uart_wakeup_en()
-                .clear_hp_sleep_lp_pad_hold_all()
-                .clear_hp_sleep_hp_pad_hold_all()
+                .set_hp_sleep_lp_pad_hold_all(PadHold::Released)
+                .set_hp_sleep_hp_pad_hold_all(PadHold::Released)
                 .clear_hp_sleep_dig_pad_slp_sel()
-                .set_hp_sleep_dig_pause_wdt()
-                .set_hp_sleep_dig_cpu_stall();
+                .set_hp_sleep_dig_pause_wdt(WatchdogPause::Paused)
+                .set_hp_sleep_dig_cpu_stall(CpuStall::Stalled);
         });
         // The active state the PMU returns to on the wake, as the vendor's
         // `pmu_init` leaves it before any sleep; the reset leaves the
@@ -259,23 +264,23 @@ impl<P: Placement, Q: Placement, T: Placement> Registers for SleepRegisters<P, Q
         state.modify_hp_active_hp_sys_cntl(|w| {
             w.set_hp_active_c_channel()
                 .clear_hp_active_uart_wakeup_en()
-                .clear_hp_active_lp_pad_hold_all()
-                .clear_hp_active_hp_pad_hold_all()
+                .set_hp_active_lp_pad_hold_all(PadHold::Released)
+                .set_hp_active_hp_pad_hold_all(PadHold::Released)
                 .clear_hp_active_dig_pad_slp_sel()
-                .clear_hp_active_dig_pause_wdt()
-                .clear_hp_active_dig_cpu_stall();
+                .set_hp_active_dig_pause_wdt(WatchdogPause::Running)
+                .set_hp_active_dig_cpu_stall(CpuStall::Running);
         });
         state.modify_hp_active_bias(|w| {
             w.set_hp_active_xpd_bias()
                 .set_hp_active_dbg_atten(U32::constant::<0>())
-                .clear_hp_active_pd_cur()
+                .set_hp_active_pd_cur(PowerDown::Powered)
                 .clear_sleep();
         });
         // The CPU, baseband and MSPI PLLs and their analog I2C stay powered
         // as in the active state; the audio PLL stays off.
         state.modify_hp_sleep_hp_ck_power(|w| {
             w.clear_hp_sleep_xpd_xtalx2()
-                .clear_hp_sleep_i2c_iso_en()
+                .set_hp_sleep_i2c_iso_en(HpSleepI2cIsoEn::NotIsolated)
                 .clear_hp_sleep_i2c_retention()
                 .set_hp_sleep_xpd_bb_i2c()
                 .set_hp_sleep_xpd_cpll_i2c()
@@ -293,7 +298,7 @@ impl<P: Placement, Q: Placement, T: Placement> Registers for SleepRegisters<P, Q
         state.modify_hp_sleep_bias(|w| {
             w.clear_hp_sleep_xpd_bias()
                 .set_hp_sleep_dbg_atten(U32::constant::<0>())
-                .clear_hp_sleep_pd_cur()
+                .set_hp_sleep_pd_cur(PowerDown::Powered)
                 .set_sleep();
         });
         state.modify_hp_sleep_hp_regulator0(|w| {
@@ -326,7 +331,7 @@ impl<P: Placement, Q: Placement, T: Placement> Registers for SleepRegisters<P, Q
         state.modify_lp_sleep_bias(|w| {
             w.clear_lp_sleep_xpd_bias()
                 .set_lp_sleep_dbg_atten(U32::constant::<0>())
-                .clear_lp_sleep_pd_cur()
+                .set_lp_sleep_pd_cur(PowerDown::Powered)
                 .set_sleep();
         });
         state.modify_lp_sleep_lp_regulator0(|w| {

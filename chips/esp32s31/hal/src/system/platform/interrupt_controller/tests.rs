@@ -281,13 +281,19 @@ fn line(number: u8) -> Index<{ clic::ip::COUNT }> {
 fn set_line(
     memory: &mut Memory,
     number: u8,
-    (pending, enabled, vectored, trigger, control): (bool, bool, bool, clic::attr::Trig, u8),
+    (pending, enabled, vectoring, trigger, control): (
+        bool,
+        bool,
+        clic::attr::Shv,
+        clic::attr::Trig,
+        u8,
+    ),
 ) {
     memory.set_pending(number, pending);
     memory.set_enabled(number, enabled);
     let mut clic = memory.clic();
     clic.modify_attr(line(number), |byte| {
-        byte.assign_shv(vectored).set_trig(trigger);
+        byte.set_shv(vectoring).set_trig(trigger);
     });
     clic.modify_ctl(line(number), |byte| {
         byte.set_ctl(control);
@@ -328,7 +334,7 @@ fn the_fatal_view_reads_exactly_the_routes_and_lines_the_words_hold() {
         (
             true,
             true,
-            true,
+            clic::attr::Shv::Vectored,
             clic::attr::Trig::PositiveEdge,
             Control::level::<3, LEVEL_BITS>().bits(),
         ),
@@ -429,7 +435,8 @@ fn a_bound_and_a_disabled_line_check_as_written_and_keep_their_pending_byte_and_
     drop(controller);
     let clic = memory.clic();
     let attributes = clic.read_attr(line(30));
-    assert!(clic.read_ie(line(30)).ie() && attributes.shv());
+    assert!(clic.read_ie(line(30)).ie());
+    assert_eq!(attributes.shv(), clic::attr::Shv::Vectored);
     assert_eq!(attributes.trig(), clic::attr::Trig::PositiveLevel);
     assert_eq!(clic.read_ctl(line(30)).ctl(), level.bits());
     assert!(
@@ -449,7 +456,7 @@ fn a_bound_and_a_disabled_line_check_as_written_and_keep_their_pending_byte_and_
     let clic = memory.clic();
     assert!(
         !clic.read_ie(line(30)).ie()
-            && !clic.read_attr(line(30)).shv()
+            && clic.read_attr(line(30)).shv() == clic::attr::Shv::NonVectored
             && clic.read_ctl(line(30)).ctl() == 0
     );
     assert!(clic.read_ip(line(30)).ip(), "the pending byte stays");
@@ -484,7 +491,7 @@ fn a_line_another_writer_left_edge_triggered_is_no_binding() {
         (
             false,
             true,
-            true,
+            clic::attr::Shv::Vectored,
             clic::attr::Trig::PositiveEdge,
             Control::level::<3, 3>().bits(),
         ),
@@ -559,7 +566,7 @@ fn the_router_silences_boot_leftovers_then_binds_a_line_on_its_level() {
     drop(controller);
     let clic = memory.clic();
     let attributes = clic.read_attr(line(20));
-    assert!(attributes.shv());
+    assert_eq!(attributes.shv(), clic::attr::Shv::Vectored);
     assert_eq!(attributes.trig(), clic::attr::Trig::PositiveLevel);
     assert_eq!(
         clic.read_ctl(line(20)).ctl(),
@@ -638,7 +645,7 @@ fn a_bound_line_with_any_one_of_its_four_facts_wrong_is_no_binding() {
             "vectoring",
             |memory| {
                 memory.clic().modify_attr(line(20), |byte| {
-                    byte.clear_shv();
+                    byte.set_shv(clic::attr::Shv::NonVectored);
                 });
             },
             0x5f00_0100,
@@ -689,12 +696,12 @@ fn a_bind_enables_last_and_a_take_down_disables_first() {
     use super::{LineStep, LineWrite, line_steps};
     let level = Control::level::<3, LEVEL_BITS>();
     let bound = LineStep::AttributesAndLevel {
-        vectored: true,
+        vectoring: clic::attr::Shv::Vectored,
         trigger: clic::attr::Trig::PositiveLevel,
         control: level,
     };
     let disabled = LineStep::AttributesAndLevel {
-        vectored: false,
+        vectoring: clic::attr::Shv::NonVectored,
         trigger: clic::attr::Trig::PositiveLevel,
         control: Control::from_bits(0),
     };
@@ -730,7 +737,7 @@ fn a_task_line_clears_its_pending_byte_between_its_edge_and_its_enable() {
     use super::{LineStep, LineWrite, line_steps};
     let level = Control::level::<3, LEVEL_BITS>();
     let edge = LineStep::AttributesAndLevel {
-        vectored: true,
+        vectoring: clic::attr::Shv::Vectored,
         trigger: clic::attr::Trig::PositiveEdge,
         control: level,
     };
@@ -765,7 +772,7 @@ fn a_task_line_binds_vectored_positive_edge_at_its_level_with_its_pending_byte_c
         (
             true,
             true,
-            false,
+            clic::attr::Shv::NonVectored,
             clic::attr::Trig::PositiveLevel,
             Control::level::<1, LEVEL_BITS>().bits(),
         ),
@@ -801,7 +808,7 @@ fn a_task_line_binds_vectored_positive_edge_at_its_level_with_its_pending_byte_c
     let clic = memory.clic();
     assert!(clic.read_ie(line(34)).ie());
     let attributes = clic.read_attr(line(34));
-    assert!(attributes.shv());
+    assert_eq!(attributes.shv(), clic::attr::Shv::Vectored);
     assert_eq!(attributes.trig(), clic::attr::Trig::PositiveEdge);
     assert_eq!(clic.read_ctl(line(34)).ctl(), level.bits());
 }

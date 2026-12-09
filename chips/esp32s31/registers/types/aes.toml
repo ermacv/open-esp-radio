@@ -59,6 +59,7 @@ values = [{ name = "ENCRYPT128", value = 0, sources = ["TRM_S31_V01_AES"] }, { n
 
 [[registers.fields]]
 name = "USE_HARDWARE_KEY"
+values = [{ name = "SOFTWARE", value = 0x0, description = "Software key.", sources = ["ESP_IDF_4D80C1B2_S31_AES"] }, { name = "HARDWARE", value = 0x1, description = "Hardware key.", sources = ["ESP_IDF_4D80C1B2_S31_AES"] }]
 bits = "4"
 class = "plain"
 
@@ -177,6 +178,7 @@ reserved = { mask = 0xfffffffe, sources = ["ESP_IDF_4D80C1B2_S31_AES", "TRM_S31_
 
 [[registers.fields]]
 name = "INC_SEL"
+values = [{ name = "INC_32", value = 0x0, description = "The standard incrementing function INC_32.", sources = ["ESP_IDF_4D80C1B2_S31_AES"] }, { name = "INC_128", value = 0x1, description = "The standard incrementing function INC_128.", sources = ["ESP_IDF_4D80C1B2_S31_AES"] }]
 bits = "0"
 class = "plain"
 
