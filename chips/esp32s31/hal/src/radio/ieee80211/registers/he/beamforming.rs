@@ -72,13 +72,11 @@ impl MacHeBeamformingReportProfile {
     }
 
     pub const fn signal_mode(self) -> u8 {
-        // Two bits: the low byte is the whole value.
-        self.signal_mode.get().to_le_bytes()[0]
+        self.signal_mode.to_u8()
     }
 
     pub const fn normalized_rate(self) -> u8 {
-        // Five bits: the low byte is the whole value.
-        self.normalized_rate.get().to_le_bytes()[0]
+        self.normalized_rate.to_u8()
     }
 
     pub const fn dcm(self) -> crate::types::MacHeBeamformingReportDcm {

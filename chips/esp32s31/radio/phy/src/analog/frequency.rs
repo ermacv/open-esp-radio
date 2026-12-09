@@ -200,7 +200,7 @@ pub const fn phy_frequency_memory_record(
         .apply(0),
     );
     // The code's high bit is one bit: either image of the one-bit field.
-    let cap_high = if cap.to_le_bytes()[1] == 0 {
+    let cap_high = if oer_portable_bounded::bits::U8::<8>::field_u16::<8>(cap).get() == 0 {
         placed!(analog_i2c::rfpll::capacitor_high::CAPACITOR_HIGH, 0).apply(CAP_CONFIGURATION)
     } else {
         placed!(analog_i2c::rfpll::capacitor_high::CAPACITOR_HIGH, 1).apply(CAP_CONFIGURATION)
@@ -214,7 +214,7 @@ pub const fn phy_frequency_memory_record(
 
     PhyFrequencyMemoryRecord {
         cap_and_sdm: PhyFrequencyMemoryRecordCapAndSdm::ZERO
-            .with_cap_low(cap.to_le_bytes()[0])
+            .with_cap_low(oer_portable_bounded::bits::U8::<8>::field_u16::<0>(cap).get())
             .with_cap_high_byte(cap_high)
             .with_sdm_low_byte(sdm_low),
         sdm_high: PhyFrequencyMemoryRecordSdmHigh::ZERO

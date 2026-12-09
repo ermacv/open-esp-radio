@@ -1638,6 +1638,7 @@ dependencies = [
  "oer-chips-family-platform-interrupt-table",
  "oer-chips-family-platform-layout",
  "oer-chips-family-platform-port",
+ "oer-portable-bounded",
  "oer-portable-clock",
  "oer-portable-diagnostics",
  "oer-portable-memory",
@@ -2101,6 +2102,9 @@ dependencies = [
 [[package]]
 name = "oer-portable-riscv"
 version = "0.1.0"
+dependencies = [
+ "oer-portable-bounded",
+]
 
 [[package]]
 name = "oer-portable-riscv-isa"
@@ -2411,6 +2415,7 @@ dependencies = [
 name = "oer-protocols-ieee80211-testing-model"
 version = "0.1.0"
 dependencies = [
+ "oer-portable-bounded",
  "oer-portable-time",
  "oer-protocols-ieee802-wire",
  "oer-protocols-ieee80211-contracts-port",

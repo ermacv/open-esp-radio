@@ -255,6 +255,14 @@ fn byte_of_doubleword<const WIDTH: u32, const START: u32>() {
     }
 }
 
+fn byte_of_usize<const WIDTH: u32, const START: u32>() {
+    for (_, word, _) in carriers() {
+        let wide = usize::try_from(word).unwrap();
+        let got = U8::<WIDTH>::field_usize::<START>(wide).get();
+        assert_eq!(u64::from(got), literal_wide(u64::from(word), START, WIDTH));
+    }
+}
+
 fn half_of_word<const WIDTH: u32, const START: u32>() {
     for (_, word, _) in carriers() {
         let got = U16::<WIDTH>::field_u32::<START>(word).get();
@@ -292,6 +300,9 @@ fn a_cut_into_a_narrower_number_equals_the_literal_getter() {
     byte_of_doubleword::<8, 0>();
     byte_of_doubleword::<8, 56>();
     byte_of_doubleword::<7, 33>();
+    byte_of_usize::<8, 0>();
+    byte_of_usize::<8, 24>();
+    byte_of_usize::<3, 29>();
     half_of_word::<16, 0>();
     half_of_word::<16, 16>();
     half_of_word::<12, 4>();

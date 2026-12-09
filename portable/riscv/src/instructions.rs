@@ -138,7 +138,7 @@ pub fn swap_interrupt_threshold(threshold: u8) -> u8 {
             threshold = in(reg) usize::from(threshold), csr = const crate::clic::MINTTHRESH,
             options(nomem, nostack))
     };
-    previous.to_le_bytes()[0]
+    oer_portable_bounded::bits::U8::<8>::field_usize::<0>(previous).get()
 }
 
 /// Restore a raw CLIC threshold and give pending interrupts three instructions

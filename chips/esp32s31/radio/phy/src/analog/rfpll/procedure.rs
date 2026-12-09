@@ -57,7 +57,7 @@ impl TableFrequency {
 
     /// The table's index: MHz above 2 400, at most 84.
     const fn index(self) -> u8 {
-        self.mhz.wrapping_sub(2_400).to_le_bytes()[0]
+        oer_portable_bounded::bits::U8::<8>::field_u16::<0>(self.mhz.wrapping_sub(2_400)).get()
     }
 }
 

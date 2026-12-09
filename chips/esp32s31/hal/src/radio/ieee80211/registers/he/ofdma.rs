@@ -28,8 +28,7 @@ impl MacHeTid {
     }
 
     pub const fn value(self) -> u8 {
-        // Below `COUNT`: the low byte is the whole value.
-        self.0.get().to_le_bytes()[0]
+        self.0.to_u8()
     }
 
     /// The TID as the queue control's field.
@@ -161,8 +160,7 @@ impl MacHeTbLinkReservation {
     }
 
     pub const fn first(self) -> u8 {
-        // Below 120: the low byte is the whole index.
-        self.first.get().to_le_bytes()[0]
+        self.first.to_u8()
     }
 
     pub const fn count(self) -> u8 {
@@ -413,7 +411,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         let control = status.read_he_buffer_status_control();
 
         MacHeTriggerTxQueueSnapshot {
-            logical_queue: reservation.queue.get().to_le_bytes()[0],
+            logical_queue: reservation.queue.to_u8(),
             tid: queue_control.tid().to_u8(),
             trigger_based_enabled: queue_control.trigger_based_enable(),
             mu_edca_timer_select: queue_control.mu_edca_timer_select().to_u8(),

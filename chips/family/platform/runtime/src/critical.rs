@@ -49,7 +49,7 @@ pub(crate) fn release(mask: &mut impl Mask, token: u32) {
     if token & MIE != 0 {
         mask.give_interrupts();
     }
-    mask.restore_threshold(token.to_le_bytes()[1]);
+    mask.restore_threshold(oer_portable_bounded::bits::U8::<8>::field_u32::<8>(token).get());
 }
 
 #[cfg(target_arch = "riscv32")]

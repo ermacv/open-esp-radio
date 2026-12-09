@@ -12,5 +12,8 @@ description = "Architectural RISC-V instructions and constants: CSR access, loca
 ## never on the target.
 test-support = []
 
+[dependencies]
+oer-portable-bounded = { path = "../bounded" }
+
 [lints]
 workspace = true
