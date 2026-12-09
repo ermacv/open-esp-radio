@@ -99,7 +99,7 @@ _runtime_start:
 16:
     fence.i
     la t0, _start_trap
-    ori t0, t0, 3
+    ori t0, t0, {clic_mode}
     csrw mtvec, t0
     la t0, _runtime_mtvt
     csrw {mtvt}, t0
@@ -118,6 +118,7 @@ _runtime_start:
 "#,
     boot_hart = const crate::BOOT_HART,
     mtvt = const oer_portable_riscv::clic::MTVT,
+    clic_mode = const oer_portable_riscv::machine::MTVEC_CLIC_MODE,
 );
 
 // A core with the F extension (`riscv32imafc`) starts its task code with the
@@ -208,7 +209,7 @@ _runtime_secondary_report_h\hart:
 \entry:
     csrrci zero, mstatus, {mie}
     csrr t0, mtvec
-    andi t0, t0, 3
+    andi t0, t0, {mtvec_mode}
     la t1, \fault
     or t1, t1, t0
     csrw mtvec, t1
@@ -250,6 +251,7 @@ _runtime_secondary_report_h\hart:
     include_str!(concat!(env!("OUT_DIR"), "/secondary.s")),
     handshake = sym crate::secondary::HANDSHAKE,
     mie = const oer_portable_riscv::machine::status::MIE,
+    mtvec_mode = const oer_portable_riscv::machine::MTVEC_MODE,
     entered = const core::mem::offset_of!(crate::secondary::Handshake, entered),
     ack = const core::mem::offset_of!(crate::secondary::Handshake, ack),
     ready = const core::mem::offset_of!(crate::secondary::Handshake, ready),

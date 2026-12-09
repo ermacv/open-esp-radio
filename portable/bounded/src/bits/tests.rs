@@ -1,4 +1,4 @@
-use super::{U8, U16, U32, U64, ValueError};
+use super::{U8, U16, U32, U64, Usize, ValueError};
 use crate::Index;
 
 const WORDS: [u32; 6] = [
@@ -334,4 +334,18 @@ fn a_narrowing_of_a_word_number_keeps_its_value() {
         assert_eq!(u32::from(U32::<16>::new(value).unwrap().to_u16()), value);
     }
     assert_eq!(U32::<3>::constant::<5>().to_u8(), 5);
+}
+
+#[test]
+fn a_machine_word_number_cuts_and_places_like_the_others() {
+    assert_eq!(Usize::<2>::constant::<0b11>().place::<0>(0x1000), 0x1003);
+    assert_eq!(Usize::<1>::ONES.place::<3>(0), 0b1000);
+    assert_eq!(Usize::<2>::ONES.place::<13>(usize::MAX), usize::MAX);
+    assert_eq!(Usize::<2>::ZERO.place::<13>(usize::MAX), !0x6000);
+    assert_eq!(Usize::<4>::field::<7>(0b101_1000_0000).get(), 0b1011);
+    // The machine word's top bit is a field of it.
+    assert_eq!(
+        Usize::<1>::ONES.place::<{ usize::BITS - 1 }>(0),
+        !(usize::MAX >> 1)
+    );
 }

@@ -154,3 +154,14 @@ fn positions_wrap_and_keep_their_distance() {
     let last = Index::<{ usize::MAX }>::new(usize::MAX - 1).expect("below the bound");
     assert_eq!(last.advance(2).get(), 1);
 }
+
+#[test]
+fn a_number_whose_width_spans_the_bound_names_its_own_index() {
+    use crate::bits::U32;
+    for value in 0..32 {
+        let number = U32::<5>::new(value).unwrap();
+        assert_eq!(Index::<32>::of_number(number).get(), value as usize);
+    }
+    assert_eq!(Index::<2>::of_number(U32::<1>::ONES).get(), 1);
+    assert_eq!(Index::<256>::of_number(U32::<8>::ONES).get(), 255);
+}

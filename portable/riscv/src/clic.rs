@@ -31,7 +31,17 @@ pub const MINTSTATUS: u16 = 0xfb1;
 ///
 /// SOURCE: RISC-V CLIC specification, "CLIC CSRs", `mintstatus` (field
 /// `mil`, bits 31:24).
-pub const MINTSTATUS_MIL_SHIFT: u32 = 24;
+pub const MINTSTATUS_MIL_START: u32 = 24;
+/// The width of `mintstatus.mil`: a level is a byte.
+pub const MINTSTATUS_MIL_WIDTH: u32 = 8;
+
+/// `mintstatus.mil` of the CSR's value `mintstatus`, cut by its geometry.
+pub const fn mil(mintstatus: usize) -> u8 {
+    oer_portable_bounded::bits::U8::<MINTSTATUS_MIL_WIDTH>::field_usize::<MINTSTATUS_MIL_START>(
+        mintstatus,
+    )
+    .get()
+}
 
 /// `mintthresh`: machine interrupt-level threshold.
 ///
@@ -167,6 +177,14 @@ mod tests {
             }
             assert_eq!(previous, Some(u8::MAX));
         }
+    }
+
+    #[test]
+    fn the_interrupt_level_is_mintstatus_top_byte() {
+        assert_eq!(mil(0), 0);
+        assert_eq!(mil(0x0300_00ff), 3);
+        assert_eq!(mil(0xff00_0000), 0xff);
+        assert_eq!(mil(0x00ff_ffff), 0);
     }
 
     #[test]
