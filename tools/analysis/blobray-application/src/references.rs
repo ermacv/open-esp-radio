@@ -50,10 +50,9 @@ impl Targets {
             c.set_position(position);
             let inventory = captured::inventory(executable, c)?;
             for object in &inventory.objects {
-                let Some(elf) = &object.elf else { continue };
-                if elf::object_kind(elf.object_type) != elf::ObjectKind::Executable {
+                let Some(elf) = object.executable() else {
                     continue;
-                }
+                };
                 for symbol in &elf.symbols {
                     c.checkpoint(1)?;
                     if !elf::symbol_section(symbol.raw_section, symbol.extended_section)
@@ -315,19 +314,18 @@ impl StoredScan {
             let inventory = captured::inventory(executable, c)?;
             // Classification, symbols and section metadata all come from the
             // artifact parser's captured inventory, including for archive inputs.
-            if !inventory.objects.iter().any(|object| {
-                object.elf.as_ref().is_some_and(|elf| {
-                    elf::object_kind(elf.object_type) == elf::ObjectKind::Executable
-                })
-            }) {
+            if !inventory
+                .objects
+                .iter()
+                .any(|object| object.executable().is_some())
+            {
                 continue;
             }
             self.summary.incomplete_inventories += u64::from(!inventory.complete());
             for object in &inventory.objects {
-                let Some(elf) = &object.elf else { continue };
-                if elf::object_kind(elf.object_type) != elf::ObjectKind::Executable {
+                let Some(elf) = object.executable() else {
                     continue;
-                }
+                };
                 for section in &elf.sections {
                     c.checkpoint(1)?;
                     if !elf::SectionFlags(section.flags).allocated()

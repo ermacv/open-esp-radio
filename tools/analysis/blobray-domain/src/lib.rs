@@ -106,13 +106,36 @@ pub struct ObjectInventory {
     pub diagnostics: Vec<Diagnostic>,
 }
 
+/// The kind an ELF header declares (`e_type`), named once where the
+/// inventory reads the header: no reader compares the number again.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ElfKind {
+    /// A relocatable object (`ET_REL`).
+    Object,
+    /// A linked executable (`ET_EXEC`).
+    Executable,
+    /// Another kind, by its `e_type`: a shared object, a core file.
+    Other(u16),
+}
+
+impl ObjectInventory {
+    /// The ELF record of a linked executable, or none: the one place a
+    /// reader of executables' records takes them by the record's kind.
+    pub fn executable(&self) -> Option<&ElfInventory> {
+        self.elf
+            .as_ref()
+            .filter(|elf| matches!(elf.kind, ElfKind::Executable))
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ElfInventory {
     pub bits: u8,
     pub little_endian: bool,
     pub machine: u16,
-    pub object_type: u16,
+    pub kind: ElfKind,
     pub entry: u64,
     pub sections: Vec<SectionRecord>,
     pub symbols: Vec<SymbolRecord>,

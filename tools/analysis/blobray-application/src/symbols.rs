@@ -6,7 +6,7 @@ use crate::in_process::Executable;
 use oer_tools_analysis_blobray_domain::{
     ArtifactInventory, ElfInventory, LibraryFunction, SectionRecord,
 };
-use oer_tools_analysis_elf::classify::{self, ObjectKind, SectionFlags};
+use oer_tools_analysis_elf::classify::{self, SectionFlags};
 use oer_tools_analysis_elf::{SectionKind, SymbolKind};
 use oer_tools_analysis_riscv_model::{Error, ErrorCode, FunctionRecord, ObjectId, Result, Work};
 use serde::{Deserialize, Serialize};
@@ -299,26 +299,28 @@ pub type ImageFunctions = Vec<(u64, u64, String)>;
 
 /// The sized function symbols of `executable` when it is one little-endian
 /// executable image (ET_EXEC), whose transfers carry no relocations to name
-/// them. Other inputs are recognized from their first bytes and inventoried
-/// no further.
+/// them. Other inputs are read as their kind and inventoried no further.
 pub fn image_symbols(
     executable: &Executable,
     control: &mut Work,
 ) -> Result<Option<ImageFunctions>> {
-    // Decide from the ELF header alone, so an archive or relocatable object
-    // costs no second inventory pass against the analysis' shared budget.
-    if !classify::is_executable_image(executable.bytes()) {
-        return Ok(None);
+    // Decide by reading the input as its kind, so an archive or a
+    // relocatable object costs no second inventory pass against the
+    // analysis' shared budget.
+    match oer_tools_analysis_elf::File::read(executable.bytes()) {
+        Ok(oer_tools_analysis_elf::File::Executable(_)) => {}
+        Ok(oer_tools_analysis_elf::File::Archive(_) | oer_tools_analysis_elf::File::Object(_)) => {
+            return Ok(None);
+        }
+        // Names are presentation: an input the reader refuses has none, and
+        // the analysis that follows reports its refusal.
+        Err(_) => return Ok(None),
     }
     let inventory = crate::captured::inventory(executable, control)?;
     let [object] = inventory.objects.as_slice() else {
         return Ok(None);
     };
-    let Some(elf) = object
-        .elf
-        .as_ref()
-        .filter(|elf| classify::object_kind(elf.object_type) == ObjectKind::Executable)
-    else {
+    let Some(elf) = object.executable() else {
         return Ok(None);
     };
     Ok(Some(

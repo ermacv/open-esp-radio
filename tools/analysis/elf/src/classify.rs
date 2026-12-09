@@ -78,17 +78,6 @@ pub fn object_kind(raw: u16) -> ObjectKind {
     }
 }
 
-/// Header-only recognition of a little-endian executable. This deliberately
-/// does not validate the remaining ELF structure or select an ISA.
-pub fn is_executable_image(bytes: &[u8]) -> bool {
-    bytes.starts_with(&elf::ELFMAG)
-        && bytes.get(5) == Some(&elf::ELFDATA2LSB.0)
-        && bytes
-            .get(16..18)
-            .and_then(|kind| <[u8; 2]>::try_from(kind).ok())
-            .is_some_and(|kind| object_kind(u16::from_le_bytes(kind)) == ObjectKind::Executable)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -150,43 +139,5 @@ mod tests {
                 expected
             );
         }
-    }
-
-    #[test]
-    fn executable_recognition_uses_only_the_header_and_rejects_short_inputs() {
-        let mut bytes = [0; 18];
-        bytes[..4].copy_from_slice(&elf::ELFMAG);
-        bytes[5] = elf::ELFDATA2LSB.0;
-        bytes[16..18].copy_from_slice(&elf::ET_EXEC.0.to_le_bytes());
-        assert!(is_executable_image(&bytes));
-        for end in 0..bytes.len() {
-            assert!(!is_executable_image(&bytes[..end]));
-        }
-        bytes[16..18].copy_from_slice(&elf::ET_REL.0.to_le_bytes());
-        assert!(!is_executable_image(&bytes));
-        bytes[16..18].copy_from_slice(&elf::ET_EXEC.0.to_le_bytes());
-        bytes[5] = elf::ELFDATA2MSB.0;
-        assert!(!is_executable_image(&bytes));
-    }
-}
-
-#[cfg(test)]
-mod header_tests {
-    use super::is_executable_image;
-    #[test]
-    fn only_a_little_endian_executable_header_is_an_image() {
-        let mut header = vec![0x7f, b'E', b'L', b'F', 1, 1, 1, 0];
-        header.resize(16, 0);
-        let image = [header.clone(), vec![2, 0]].concat();
-        assert!(is_executable_image(&image));
-        assert!(
-            !is_executable_image(&[header.clone(), vec![1, 0]].concat()),
-            "ET_REL"
-        );
-        let mut big = image.clone();
-        big[5] = 2;
-        assert!(!is_executable_image(&big), "big-endian");
-        assert!(!is_executable_image(b"!<arch>\n"), "an archive");
-        assert!(!is_executable_image(&header), "a truncated header");
     }
 }

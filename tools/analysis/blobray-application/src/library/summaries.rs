@@ -2,8 +2,10 @@
 use super::*;
 use crate::registers::{CallKey, CallLinks, CallSites, Callees, Calls};
 use oer_tools_analysis_blobray_analysis::registers::{ArgumentProgram, ArgumentSource};
-use oer_tools_analysis_blobray_artifacts::{MemberIndex, PreparedObject, prepare_captured};
-use oer_tools_analysis_elf::classify as elf;
+use oer_tools_analysis_blobray_artifacts::{
+    MemberIndex, PreparedKind, PreparedObject, prepare_captured,
+};
+use oer_tools_analysis_blobray_domain::ElfKind;
 use oer_tools_analysis_riscv_analysis::{AnalysisSummary, PreparedReferences, ProvenTables};
 use oer_tools_analysis_riscv_program::{
     facts::ImageFacts,
@@ -260,7 +262,6 @@ struct Object<'a> {
     payload: ArtifactId,
     input: u64,
     safe: bool,
-    linked: bool,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -317,10 +318,7 @@ pub(super) fn analyze(
                     e.bits,
                     e.little_endian,
                     e.machine,
-                ) && matches!(
-                    elf::object_kind(e.object_type),
-                    elf::ObjectKind::Relocatable | elf::ObjectKind::Executable
-                )
+                ) && matches!(e.kind, ElfKind::Object | ElfKind::Executable)
             }) {
                 gap(
                     "object is not a supported ELF32 little-endian RISC-V relocatable or executable",
@@ -332,9 +330,9 @@ pub(super) fn analyze(
             }
             if selection.functions.is_empty()
                 && (!selection.executable.is_empty()
-                    || elf.as_ref().is_some_and(|e| {
-                        elf::object_kind(e.object_type) == elf::ObjectKind::Executable
-                    }))
+                    || elf
+                        .as_ref()
+                        .is_some_and(|e| matches!(e.kind, ElfKind::Executable)))
             {
                 gap("executable sections have no selected function symbols", c)?;
             }
@@ -382,14 +380,13 @@ pub(super) fn analyze(
             };
             let mut object_tables = None;
             let mut image_facts = None;
-            let facts_result = match elf.as_ref().map(|e| elf::object_kind(e.object_type)) {
-                Some(elf::ObjectKind::Relocatable) => {
+            let facts_result = match prepared.kind() {
+                PreparedKind::Object => {
                     ObjectTables::new(bytes, c).map(|t| object_tables = Some(t))
                 }
-                Some(elf::ObjectKind::Executable) => {
+                PreparedKind::Executable => {
                     ImageFacts::new(bytes, assumptions.read_only, c).map(|t| image_facts = Some(t))
                 }
-                _ => Ok(()),
             };
             if let Err(e) = facts_result {
                 if e.code != ErrorCode::Integrity {
@@ -407,9 +404,6 @@ pub(super) fn analyze(
                 payload,
                 input,
                 safe,
-                linked: elf.as_ref().is_some_and(|e| {
-                    elf::object_kind(e.object_type) == elf::ObjectKind::Executable
-                }),
             });
             for selected in &selection.functions {
                 let function = LibraryFunction {
@@ -564,9 +558,11 @@ pub(super) fn analyze(
                     let signature = assumptions
                         .signatures
                         .and_then(|s| function.name.as_deref().and_then(|n| s.get(n)));
-                    let linked = objects.get(object).ok_or_else(invariant)?.linked;
-                    let applied_signature = signature.filter(|_| !linked);
-                    let rom_signature = signature.filter(|_| linked);
+                    let (applied_signature, rom_signature) =
+                        match objects.get(object).ok_or_else(invariant)?.prepared.kind() {
+                            PreparedKind::Object => (signature, None),
+                            PreparedKind::Executable => (None, signature),
+                        };
                     let computed = Computed(&table);
                     let mut scoped = Scoped {
                         table: &table,

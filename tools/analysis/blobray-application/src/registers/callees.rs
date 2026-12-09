@@ -2,6 +2,7 @@
 use super::*;
 use crate::captured::visit_members;
 use crate::in_process::Executable;
+use oer_tools_analysis_blobray_domain::ElfKind;
 use oer_tools_analysis_elf::{SymbolKind, classify as elf};
 
 struct Definition {
@@ -49,25 +50,24 @@ impl Callees {
                     executable: Vec::new(),
                 };
                 let (_, elf) = inspect_source(bytes, &member.id, c, &mut symbols)?;
-                if !elf.as_ref().is_some_and(|elf| {
+                let Some(elf) = elf.filter(|elf| {
                     oer_tools_analysis_riscv_program::rv32::is_riscv32_little_endian(
                         elf.bits,
                         elf.little_endian,
                         elf.machine,
-                    ) && matches!(
-                        elf::object_kind(elf.object_type),
-                        elf::ObjectKind::Relocatable | elf::ObjectKind::Executable
                     )
-                }) {
+                }) else {
                     out.definitions.truncate(start);
                     return Ok(());
-                }
-                if elf.is_some_and(|elf| {
-                    elf::object_kind(elf.object_type) == elf::ObjectKind::Executable
-                }) {
-                    for definition in out.definitions.get_mut(start..).ok_or_else(invariant)? {
-                        definition.address = u32::try_from(definition.offset).ok();
+                };
+                match elf.kind {
+                    ElfKind::Object => {}
+                    ElfKind::Executable => {
+                        for definition in out.definitions.get_mut(start..).ok_or_else(invariant)? {
+                            definition.address = u32::try_from(definition.offset).ok();
+                        }
                     }
+                    ElfKind::Other(_) => out.definitions.truncate(start),
                 }
                 Ok(())
             })?;

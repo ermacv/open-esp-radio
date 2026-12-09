@@ -74,6 +74,15 @@ impl<'a> Read<'a> {
     }
 }
 
+/// Which of the two kinds a prepared object was read as.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PreparedKind {
+    /// A relocatable object: places are section offsets.
+    Object,
+    /// A linked executable: places are image addresses.
+    Executable,
+}
+
 struct PreparedSection {
     relocations: Vec<FunctionRelocation>,
     mappings: oer_tools_analysis_riscv_program::mapping::DataRanges,
@@ -141,10 +150,6 @@ pub fn prepare_captured<'a>(
     if file.is_64()
         || !file.is_little_endian()
         || file.architecture() != object::Architecture::Riscv32
-        || !matches!(
-            file.kind(),
-            object::ObjectKind::Relocatable | object::ObjectKind::Executable
-        )
     {
         return Ok(Err(OutsideProfile::NotRv32Object));
     }
@@ -436,6 +441,14 @@ impl<'data> PreparedObject<'data> {
     /// readers of further facts of the same file.
     pub fn bytes(&self) -> &'data [u8] {
         self.bytes
+    }
+
+    /// The kind the object was read as.
+    pub fn kind(&self) -> PreparedKind {
+        match self.elf {
+            Read::Object(_) => PreparedKind::Object,
+            Read::Executable(_) => PreparedKind::Executable,
+        }
     }
 
     /// The function `symbol` defines, over its declared size. A fact of the
