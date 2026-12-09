@@ -504,8 +504,7 @@ fn a_compressed_data_section_is_refused() {
             },
             &mut Work::new(u64::MAX),
         )
-        .err()
-        .expect("refused");
+        .expect_err("refused");
     assert_eq!(error.code, ErrorCode::Incompatible);
     assert!(error.message.contains("compressed"), "{}", error.message);
 }
