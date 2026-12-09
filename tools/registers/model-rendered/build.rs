@@ -307,6 +307,14 @@ fn variants() -> Vec<(&'static str, Vec<Edit>)> {
             ]),
         ),
         (
+            "one_bit_store",
+            owned(&[(
+                "types/counter.toml",
+                "name = \"VALUE\"\nbits = \"31:0\"\nclass = \"plain\"",
+                "name = \"VALUE\"\nbits = \"3\"\nclass = \"plain\"",
+            )]),
+        ),
+        (
             "byte_array",
             owned(&[
                 ("layouts/pair.toml", "", PAIR),
