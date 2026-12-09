@@ -3,6 +3,7 @@ use super::{
     TableEntry, payload_bits, phy_frequency_cap_adjusted_word, phy_frequency_channel_index,
     phy_frequency_memory_record, phy_frequency_xtal_duty, read_word, record_address,
 };
+use oer_portable_mmio::LayoutWord;
 
 const REQUEST: PhyFrequencyTableRequest = PhyFrequencyTableRequest {
     parameters: PhyFrequencyTableParameters {
@@ -136,7 +137,7 @@ fn modeled_frequency_records_match_the_old_packing() {
 
 #[test]
 fn modeled_cap_correction_writes_only_nine_bit_codes_as_the_rom_does() {
-    for raw in [0, 1, 0x00aa_bf00, 0x00aa_bfff, 0x00aa_ffff, u32::MAX] {
+    for raw in [0, 1, 0x00aa_bf00, 0x00aa_bfff, 0x00aa_ffff, 0x00ff_ffff] {
         for delta in [i16::MIN, -512, -5, -1, 0, 1, 2, 512, i16::MAX] {
             let correction = PhyFrequencyCapCorrection::from_delta(delta);
             let cap = i32::try_from((raw & 0xff) | ((raw >> 6) & 0x100)).unwrap();
@@ -147,7 +148,7 @@ fn modeled_cap_correction_writes_only_nine_bit_codes_as_the_rom_does() {
                 // the low byte and bit 8 at bit 14 placed, nothing spilled.
                 let adjusted = u32::try_from(adjusted).unwrap();
                 let rom = (raw & 0xbf00) | (adjusted & 0xff) | ((adjusted >> 8) << 14);
-                assert_eq!(word.map(|word| word.bits()), Some(rom), "{raw:#x} {delta}");
+                assert_eq!(word.map(|word| word.word()), Some(rom), "{raw:#x} {delta}");
             } else {
                 assert_eq!(word, None, "{raw:#x} {delta}");
             }

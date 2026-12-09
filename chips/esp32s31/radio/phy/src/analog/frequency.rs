@@ -228,19 +228,26 @@ pub const fn phy_frequency_memory_record(
 /// A payload's word as a number, for tests that compare it with the
 /// vendor's packed images.
 #[cfg(test)]
-pub(crate) const fn payload_bits(payload: FrequencyMemoryPayload) -> u32 {
+pub(crate) fn payload_bits(payload: FrequencyMemoryPayload) -> u32 {
+    use oer_portable_mmio::LayoutWord;
     match payload {
-        FrequencyMemoryPayload::CapAndSdm(word) => word.bits(),
-        FrequencyMemoryPayload::SdmHigh(word) => word.bits(),
-        FrequencyMemoryPayload::XtalDuty(word) => word.bits(),
-        FrequencyMemoryPayload::I2cCommand(word) => word.bits(),
+        FrequencyMemoryPayload::CapAndSdm(word) => word.word(),
+        FrequencyMemoryPayload::SdmHigh(word) => word.word(),
+        FrequencyMemoryPayload::XtalDuty(word) => word.word(),
+        FrequencyMemoryPayload::I2cCommand(word) => word.word(),
     }
 }
 
-/// A word read from frequency memory, for tests.
+/// A word read from frequency memory, for tests: its three bytes, low
+/// first, into the record's fields; the memory's word has no fourth.
 #[cfg(test)]
-pub(crate) const fn read_word(bits: u32) -> PhyFrequencyMemoryRecordCapAndSdm {
-    PhyFrequencyMemoryRecordCapAndSdm::from_bits(bits)
+pub(crate) fn read_word(bits: u32) -> PhyFrequencyMemoryRecordCapAndSdm {
+    let [cap_low, cap_high, sdm_low, rest] = bits.to_le_bytes();
+    assert_eq!(rest, 0, "a frequency memory word is 24 bits");
+    PhyFrequencyMemoryRecordCapAndSdm::ZERO
+        .with_cap_low(cap_low)
+        .with_cap_high_byte(cap_high)
+        .with_sdm_low_byte(sdm_low)
 }
 
 /// Exact non-I/O arithmetic of complete rev0 ROM

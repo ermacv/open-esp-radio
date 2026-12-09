@@ -667,12 +667,9 @@ fn a_carried_word_is_cut_to_its_field_and_read_back_to_its_range_s_bits() {
     // The setter writes the word's four low bits alone into bits 7:4; the
     // range's word is the register's width, so it is not widened.
     assert!(
-        rendered.contains("self.0 = (self.0 & 0xffffff0f) | ((value.bits() & 0xf) << 4);"),
+        rendered.contains("self.0 = (self.0 & 0xffffff0f) | ((value.0 & 0xf) << 4);"),
         "{rendered}"
     );
     // The getter hands the range only the bit its field reaches.
-    assert!(
-        rendered
-            .contains("super::super::layouts::RxDescriptorControl::from_bits((self.0 >> 4) & 0x8)")
-    );
+    assert!(rendered.contains("super::super::layouts::RxDescriptorControl((self.0 >> 4) & 0x8)"));
 }

@@ -538,19 +538,22 @@ pub(crate) fn counters(
 /// word, in the ring's order.
 pub(crate) fn ring_state<const N: usize>(
     standing: Standing,
-    controls: [oer_chips_esp32s31_hal::layouts::WifiRxDmaDescriptorControl; N],
+    controls: [u32; N],
+    seats: [service::Seat; N],
 ) -> service::RingState {
     // `from_array` refuses at build a ring of more descriptors than the
     // service's state holds.
     service::RingState {
         standing: standing_of(standing),
-        controls: heapless::Vec::from_array(controls.map(|control| control.bits())),
-        seats: heapless::Vec::from_array(controls.map(seat)),
+        controls: heapless::Vec::from_array(controls),
+        seats: heapless::Vec::from_array(seats),
     }
 }
 
 /// A descriptor's control word as its fields read.
-fn seat(control: oer_chips_esp32s31_hal::layouts::WifiRxDmaDescriptorControl) -> service::Seat {
+pub(crate) fn seat(
+    control: oer_chips_esp32s31_hal::layouts::WifiRxDmaDescriptorControl,
+) -> service::Seat {
     if control.rx_done() {
         service::Seat::Done {
             length: control.length(),

@@ -2403,8 +2403,8 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
                 };
                 receiving = state;
                 let ring = words.map(|words| {
-                    let (standing, controls) = crate::receive::ring_report(words);
-                    pair::ring_state(standing, controls)
+                    let (standing, controls, seats) = crate::receive::ring_report(words);
+                    pair::ring_state(standing, controls, seats)
                 });
                 match turns.access.as_ref() {
                     Some((access, _)) => answer(id, pair::counters(access, ring)),
@@ -2968,7 +2968,7 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
                         receiving = state;
                         match words {
                             Some(words) => {
-                                let (standing, _) = crate::receive::ring_report(words);
+                                let (standing, _, _) = crate::receive::ring_report(words);
                                 answer(id, service::Stood::Standing(pair::standing_of(standing)));
                             }
                             None => answer(id, service::Stood::Refused(Refusal::Down)),

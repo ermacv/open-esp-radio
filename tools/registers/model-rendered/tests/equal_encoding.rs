@@ -39,7 +39,7 @@ fn geometry() {
         radio::config::Mode::Fast.bits()
     );
     assert_eq!(
-        radio::config::Mode::from_bits(1),
+        radio::config::Mode::from_bits(oer_portable_bounded::bits::U32::constant::<1>()),
         Some(radio::config::Mode::Fast)
     );
     assert_eq!(radio::config::Mode::FastWrite.register_bits(), 1 << 8);

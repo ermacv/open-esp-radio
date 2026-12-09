@@ -196,8 +196,17 @@ named values must lie inside a declared `value-range`.
 Names are unique within a field. Several context-specific names may denote
 the same numeric encoding: the first is its read variant, and subsequent
 names are associated constants of the same value type. They do not create
-ambiguous read variants. `bits()` returns the field image; `register_bits()`
-positions that image in its register.
+ambiguous read variants. `bits()` returns the field image as a number of the
+field's width (`oer_portable_bounded::bits::U32<W>`), and an open list's
+`from_bits` takes that number; `register_bits()` positions the image in its
+register.
+
+A memory layout's image (a word or a range) is made inside the PAC only: by
+its `ZERO` and field setters, or by the PAC's own read of a register field
+that carries it. It has no `from_bits`. Its raw word is read through one trait,
+`oer_portable_mmio::LayoutWord::word`, which the root `clippy.toml` bans: tests
+take it by their crate's test line and a probe allows it at its site with
+its reason; the product reads an image by its fields.
 
 Fields of one meaning share one value list: a type's top-level
 `[[dictionaries]]` entry has a `name`, a `description`, a `width`, its
@@ -507,6 +516,20 @@ still describe bytes or words, but is not a DMA target. A `points-to`
 target must be a word layout or word array placed in `dma-window` only.
 After root placement, the loader checks pointer targets, equal array and
 element placements, and `same-geometry-as` (including equal placement).
+
+A layout's `carrier` says what its fields lie in: `memory` (the default), a
+structure in RAM whose format the hardware defines, or `cpu-number`, a
+number the CPU computes and packs into named parts, such as the RFPLL code
+the ROM's arithmetic splits into four analog-register payloads. A
+`cpu-number` layout is one range of owned bytes whose fields the CPU alone
+writes, with no placement, phases, pointer, values or `same-geometry-as`;
+no other layout names it and the root places it in no region: loading
+refuses the mark on anything the hardware reads or writes. The PAC renders
+it as one structure of its parts, each a bounded number of its field's
+width, and one function, `split`, from the number to the parts. The number
+is taken whole: bits outside every part are not stored, and the layout's
+description says so with its `SOURCE:`. It has no image, no setter and no
+word.
 
 Loading expands every instance: each register element and field gets an
 absolute address (an `AnalogAddress` in the analog space) and the identity

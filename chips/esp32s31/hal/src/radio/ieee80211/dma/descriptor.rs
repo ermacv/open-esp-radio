@@ -119,25 +119,6 @@ impl RxDescriptor {
         self.0.control().write(word0);
     }
 
-    /// Fault model: memory corruption or a foreign write overwrites all three
-    /// descriptor words. It bypasses none of the product's checks.
-    #[cfg(any(test, feature = "test-support"))]
-    #[inline]
-    pub fn inject_corrupt_words(
-        &self,
-        word0: WifiRxDmaDescriptorControl,
-        buffer_address: u32,
-        next_address: u32,
-    ) {
-        self.0
-            .buffer()
-            .write(WifiRxDmaDescriptorBuffer::from_bits(buffer_address));
-        self.0
-            .next()
-            .write(WifiRxDmaDescriptorNext::from_bits(next_address));
-        self.0.control().write(word0);
-    }
-
     /// Model one hardware ownership-word update.
     ///
     /// Production target code cannot call this safe method: live descriptor

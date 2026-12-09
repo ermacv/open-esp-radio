@@ -267,16 +267,15 @@ impl MacLegacyRate {
         }
     }
 
-    /// The rate's rate-control byte (`wifi_phy_rate_t`), which is its
-    /// `PLCP1%s.RATE` code: the number the backend's rate control and the
-    /// receive descriptors carry.
-    pub const fn code(self) -> u8 {
-        self.plcp_rate().bits() as u8
+    /// The rate's `PLCP1%s.RATE` code (`wifi_phy_rate_t`): the number the
+    /// backend's rate control and the receive descriptors carry.
+    pub const fn code(self) -> U32<5> {
+        self.plcp_rate().bits()
     }
 
-    /// The non-HT rate of a rate-control byte; an unknown or HT code has none.
-    pub const fn from_code(code: u8) -> Option<Self> {
-        match PlcpRate::from_bits(code as u32) {
+    /// The non-HT rate of a rate code; an unknown or HT code has none.
+    pub const fn from_code(code: U32<5>) -> Option<Self> {
+        match PlcpRate::from_bits(code) {
             Some(rate) => Self::from_plcp_rate(rate),
             None => None,
         }

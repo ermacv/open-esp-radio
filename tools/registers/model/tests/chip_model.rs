@@ -1202,6 +1202,57 @@ rejects!(
     ErrorKind::Duplicate(_)
 );
 
+/// A number the CPU computes, packed into one part: no memory.
+const CODE_LAYOUT: &str = r#"
+schema = 1
+[layout]
+name = "CODE"
+description = "Synthetic number the CPU computes."
+size = 4
+align = 1
+carrier = "cpu-number"
+[layout.review]
+sources = ["SRC_HEADER"]
+provenance = "reviewed"
+accuracy = "exact"
+completeness = "complete"
+naming = "descriptive"
+[[layout.bytes]]
+name = "NUMBER"
+offset = 0
+size = 4
+access = "owned"
+[[layout.bytes.fields]]
+name = "LOW"
+bits = "2:0"
+writer = "cpu"
+description = "The low part."
+"#;
+
+#[test]
+fn the_root_places_no_number_the_cpu_computes() -> TestResult {
+    let fixture = Fixture::new()?;
+    fixture.write("layouts/code.toml", CODE_LAYOUT)?;
+    fixture.edit(
+        "root.toml",
+        "layouts = [\"layouts/rx-descriptor.toml\"]",
+        "layouts = [\"layouts/rx-descriptor.toml\", \"layouts/code.toml\"]",
+    )?;
+    // Unplaced, it loads.
+    fixture.load()?;
+    fixture.edit(
+        "root.toml",
+        "[[layout-placements]]",
+        "[[layout-placements]]\nlayout = \"CODE\"\nregions = [\"dma-window\"]\n\n[[layout-placements]]",
+    )?;
+    let error = fixture.rejection()?;
+    assert!(
+        matches!(error.kind, ErrorKind::Placement(ref reason) if reason.contains("no memory")),
+        "{error}"
+    );
+    Ok(())
+}
+
 // Cross-review regressions: validate relationships after root placement.
 #[test]
 fn root_places_pointer_targets() -> TestResult {

@@ -3,6 +3,7 @@
 //! addresses through the HAL's placed source.
 
 use crate::system::memory::dma_address;
+use oer_portable_mmio::LayoutWord;
 
 use crate::radio::ieee80211::dma::descriptor::{
     RxDescriptor, TxDescriptor, rx_armed_word, tx_owned_word,
@@ -41,7 +42,7 @@ fn a_descriptor_publishes_its_three_words() {
     );
     tx.clear();
     assert_eq!(
-        (tx.word0().bits(), tx.buffer_address(), tx.next_address()),
+        (tx.word0().word(), tx.buffer_address(), tx.next_address()),
         (0, 0, 0)
     );
 }

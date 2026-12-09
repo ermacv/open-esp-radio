@@ -9,8 +9,8 @@ use oer_portable_crypto::{
 use std::{cell::RefCell, rc::Rc};
 
 /// The `STATE` codes the fake answers, by their generated names.
-const IDLE: AesStateField = AesStateField::constant::<{ AesState::Idle.bits() }>();
-const WORK: AesStateField = AesStateField::constant::<{ AesState::Work.bits() }>();
+const IDLE: AesStateField = AesState::Idle.bits();
+const WORK: AesStateField = AesState::Work.bits();
 
 /// The fake's clock gate.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]

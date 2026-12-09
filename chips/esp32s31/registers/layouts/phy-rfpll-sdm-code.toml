@@ -2,9 +2,10 @@ schema = 1
 
 [layout]
 name = "PHY_RFPLL_SDM_CODE"
-description = "The encoded RFPLL sigma-delta value split into the four analog-register payloads by phy_rfpll_set_freq / phy_write_rfpll_sdm."
+description = "The encoded RFPLL sigma-delta value split into the four analog-register payloads by phy_rfpll_set_freq / phy_write_rfpll_sdm. The ROM's arithmetic adds 0xff00_0000 to the code, and its stores keep bits 26:0 in the four payloads: the bits above are not stored."
 size = 4
 align = 1
+carrier = "cpu-number"
 
 [layout.review]
 sources = ["ROM_REV0_PHY_RFPLL_VALUE_PACKING"]

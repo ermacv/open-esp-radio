@@ -16,6 +16,7 @@ use oer_chips_family_platform_executor::{LevelLine, LevelRaise, OwnLevel, Restin
 use oer_chips_family_platform_interrupt_table::Pend;
 use oer_portable_hand_over::{AffineSpscQueue, AffineSpscTrySendError, Latch, Question};
 use oer_portable_memory::arena::Handle;
+use oer_portable_mmio::LayoutWord;
 use oer_portable_receive_keeper::{Down, Ends, Place};
 
 use crate::image::{BYTES, COPY, KeeperTask, RING, RadioTask, RingRx, SPARES, WakeToken, WifiIrq};
@@ -23,7 +24,7 @@ use crate::image::{BYTES, COPY, KeeperTask, RING, RadioTask, RingRx, SPARES, Wak
 /// The long places a chain is joined into.
 pub(crate) const LONG: usize = 2;
 /// The words of the ring's state: its standing's four and one a descriptor.
-pub(crate) const REPORT: usize = RING + 4;
+pub(crate) const REPORT: usize = 2 * RING + 4;
 
 /// The ring as the HAL publishes it to the port.
 pub(crate) type PortRing = HalRing<RingRx, BYTES, RING, WifiRxDmaRegisters, RingState>;
@@ -503,7 +504,12 @@ pub(crate) fn record_of(
         anomaly: match outcome {
             KeeperOutcome::Stopped => None,
             KeeperOutcome::AfterAnomaly(Anomaly::Length { word }) => {
-                Some(AnomalySeen::Length { word: word.bits() })
+                #[expect(
+                    clippy::disallowed_methods,
+                    reason = "the probe records the anomaly's control word as the hardware held it"
+                )]
+                let word = word.word();
+                Some(AnomalySeen::Length { word })
             }
             KeeperOutcome::AfterAnomaly(Anomaly::DoorbellPending) => {
                 Some(AnomalySeen::DoorbellPending)
@@ -513,7 +519,9 @@ pub(crate) fn record_of(
 }
 
 /// The ring's state as the keeper tells it: the standing's four words,
-/// then each descriptor's control word.
+/// then each descriptor's control word, then each descriptor's seat. The
+/// keeper reads each image once, on its own task; the probe's side keeps
+/// the numbers and no image.
 pub(crate) struct RingState;
 
 /// The words before the descriptors' control words.
@@ -524,8 +532,8 @@ const NONE: u32 = u32::MAX;
 const ELSEWHERE: u32 = u32::MAX - 1;
 
 const _: () = {
-    if REPORT != RING + HEAD {
-        panic!("a ring's report is its standing's words and one a descriptor")
+    if REPORT != 2 * RING + HEAD {
+        panic!("a ring's report is its standing's words and two a descriptor")
     }
 };
 
@@ -542,18 +550,37 @@ impl RingWords<RING, REPORT> for RingState {
             index(standing.tail),
             u32::from(standing.tail_done) | (u32::from(standing.unchanged) << 1),
         ];
-        core::array::from_fn(|at| match at.checked_sub(HEAD) {
+        core::array::from_fn(|at| {
+            match at.checked_sub(HEAD) {
             None => head.get(at).copied().unwrap_or(NONE),
-            Some(descriptor) => controls
-                .get(descriptor)
-                .map_or(NONE, |control| control.bits()),
+            Some(descriptor) => match descriptor.checked_sub(RING) {
+                None => controls
+                    .get(descriptor)
+                    .map_or(NONE, |control| {
+                        #[expect(
+                            clippy::disallowed_methods,
+                            reason = "the probe reports a descriptor's control word as the hardware holds it"
+                        )]
+                        control.word()
+                    }),
+                Some(seat) => controls.get(seat).map_or(NONE, |control| {
+                    crate::seat::seat_word(crate::pair::seat(*control))
+                }),
+            },
+        }
         })
     }
 }
 
-/// The ring's standing and its descriptors' control words, from the
-/// keeper's answer.
-pub(crate) fn ring_report(words: [u32; REPORT]) -> (Standing, [WifiRxDmaDescriptorControl; RING]) {
+/// The ring's standing, its descriptors' control words and their seats,
+/// from the keeper's answer.
+pub(crate) fn ring_report(
+    words: [u32; REPORT],
+) -> (
+    Standing,
+    [u32; RING],
+    [oer_hil_services_radio_pair::Seat; RING],
+) {
     let word = |at: usize| words.get(at).copied().unwrap_or(NONE);
     let index = |word: u32| usize::try_from(word).ok();
     let flags = word(3);
@@ -571,8 +598,9 @@ pub(crate) fn ring_report(words: [u32; REPORT]) -> (Standing, [WifiRxDmaDescript
         tail_done: flags & 1 != 0,
         unchanged: flags & 2 != 0,
     };
-    let controls = core::array::from_fn(|at| {
-        WifiRxDmaDescriptorControl::from_bits(word(at.saturating_add(HEAD)))
+    let controls = core::array::from_fn(|at| word(at.saturating_add(HEAD)));
+    let seats = core::array::from_fn(|at| {
+        crate::seat::seat_of_word(word(at.saturating_add(HEAD).saturating_add(RING)))
     });
-    (standing, controls)
+    (standing, controls, seats)
 }

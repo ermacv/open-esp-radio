@@ -129,6 +129,22 @@
 //!     wake.modify_slp_wakeup_cntl2(|_| {});
 //! }
 //! ```
+//!
+//! A memory layout's image is made in this crate alone, neither by its
+//! constructor:
+//!
+//! ```compile_fail,E0423
+//! use oer_chips_esp32s31_pac::layouts::WifiRxDmaDescriptorControl;
+//! let _made = WifiRxDmaDescriptorControl(0);
+//! ```
+//!
+//! nor by a conversion from a word; its word is read through
+//! `oer_portable_mmio::LayoutWord`:
+//!
+//! ```compile_fail,E0599
+//! use oer_chips_esp32s31_pac::layouts::WifiRxDmaDescriptorControl;
+//! let _made = WifiRxDmaDescriptorControl::from_bits(0);
+//! ```
 
 #![no_std]
 #![deny(unsafe_code, clippy::undocumented_unsafe_blocks)]

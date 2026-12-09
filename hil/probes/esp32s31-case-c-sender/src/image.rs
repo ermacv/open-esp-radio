@@ -39,6 +39,7 @@ use oer_portable_clock::{Clock, Timer};
 use oer_portable_diagnostics::{Name, name};
 use oer_portable_embassy_time::EmbassyClock;
 use oer_portable_memory::arena::{Arena, Handle};
+use oer_portable_mmio::LayoutWord;
 use oer_portable_time::Duration;
 
 /// The sender's receive ring: eight descriptors, each buffer of 256
@@ -949,10 +950,20 @@ async fn worker(
                 id,
                 pair::counters(
                     &access,
-                    Some(pair::ring_state(
-                        ring.standing(),
-                        ring.descriptor_controls(),
-                    )),
+                    Some({
+                        let controls = ring.descriptor_controls();
+                        pair::ring_state(
+                            ring.standing(),
+                            controls.map(|control| {
+                                #[expect(
+                                    clippy::disallowed_methods,
+                                    reason = "the probe reports a descriptor's control word as the hardware holds it"
+                                )]
+                                control.word()
+                            }),
+                            controls.map(pair::seat),
+                        )
+                    }),
                 ),
             ),
             SenderCommand::Target(_) if matches!(steps, Steps::Failed) => {

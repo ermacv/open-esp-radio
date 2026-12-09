@@ -1145,7 +1145,10 @@ fn only_the_done_code_is_done() {
         let program = aes::AesProgram::host(&mut memory).expect("memory holds the part");
         assert_eq!(
             ops::is_done(&program),
-            aes::state::State::from_bits(code) == Some(aes::state::State::Done),
+            oer_portable_bounded::bits::U32::<2>::new(code)
+                .ok()
+                .and_then(aes::state::State::from_bits)
+                == Some(aes::state::State::Done),
             "code {code}"
         );
     }

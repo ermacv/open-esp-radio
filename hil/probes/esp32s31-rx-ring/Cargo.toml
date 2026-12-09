@@ -85,4 +85,5 @@ runtime = { hal = 15, chips = 310, portable = 1, firmware = 23, unnamed = 5, har
 bootstrap = { unnamed = 2 }
 
 [dependencies]
+oer-portable-bounded = { path = "../../../portable/bounded" }
 oer-portable-clock = { path = "../../../portable/clock" }
