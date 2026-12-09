@@ -20,7 +20,7 @@
 use std::collections::BTreeMap;
 
 use oer_chips_family_facts::generate::{Presence, Root, RootKind};
-use oer_tools_analysis_elf::Elf;
+use oer_tools_analysis_elf::Executable;
 
 use crate::Result;
 
@@ -71,7 +71,11 @@ pub struct View {
 impl View {
     /// The view of `elf`, whose vector table is `vector_table` with `words`
     /// words, where the stage has one.
-    pub fn of(elf: &Elf<'_>, vector_table: Option<(&str, u32)>, holders: &[&str]) -> Result<Self> {
+    pub fn of(
+        elf: &Executable<'_>,
+        vector_table: Option<(&str, u32)>,
+        holders: &[&str],
+    ) -> Result<Self> {
         let mut functions = BTreeMap::new();
         for function in oer_tools_analysis_riscv_program::code::functions(elf)? {
             let end = function.address.saturating_add(function.size);

@@ -4,7 +4,7 @@
 use super::{InterruptStacks, Result, cached_hook_references, code::Role};
 use crate::stack::Image;
 use oer_chips_family_facts::Region;
-use oer_tools_analysis_elf::{Elf, SymbolKind};
+use oer_tools_analysis_elf::{Executable, SymbolKind};
 use oer_tools_chip_profile::Profile;
 use oer_tools_image_stack::{Analysis, HartStack};
 use std::collections::{BTreeMap, BTreeSet};
@@ -78,7 +78,7 @@ struct Sram {
 }
 
 impl Sram {
-    fn of(elf: &Elf<'_>, profile: &Profile, region: Region) -> Self {
+    fn of(elf: &Executable<'_>, profile: &Profile, region: Region) -> Self {
         let symbols = elf.addresses();
         let mut ranges = Vec::new();
         if let Some(placement) = &profile.facts.placement {
@@ -174,7 +174,7 @@ impl InterruptPlacement {
     /// Reuse the analysis's function sizes and the loaded ELF's relocations,
     /// symbols and section/range addresses; do not read an ELF from disk.
     pub fn of(image: &Image, stacks: &InterruptStacks, profile: &Profile) -> Result<Self> {
-        let elf = Elf::parse(&image.elf)?;
+        let elf = Executable::read(&image.elf)?;
         let (functions, _) = cached_functions(&image.analysis, stacks);
         let reached = stacks
             .harts
@@ -395,7 +395,7 @@ fn cached_functions(
 }
 
 fn cached_data(
-    elf: &Elf<'_>,
+    elf: &Executable<'_>,
     references: &[(u32, u32, u64)],
     stacks: &InterruptStacks,
 ) -> (Vec<DataReference>, BTreeMap<(u64, u64), DataObject>) {

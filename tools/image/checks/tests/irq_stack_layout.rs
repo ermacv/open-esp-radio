@@ -313,7 +313,7 @@ fn per_hart_allocations_keep_both_guard_bottoms_aligned_without_growing_other_st
             profile.facts.memory.as_ref().unwrap().sram.origin(),
         )
         .unwrap();
-        let elf = oer_tools_analysis_elf::Elf::parse(&bytes).unwrap();
+        let elf = oer_tools_analysis_elf::Executable::read(&bytes).unwrap();
         for &hart in &contract.harts {
             let bottom = elf
                 .address(&format!("__runtime_cpu{hart}_irq_stack_bottom"))

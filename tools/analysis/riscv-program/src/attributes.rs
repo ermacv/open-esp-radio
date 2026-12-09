@@ -11,7 +11,7 @@ use object::LittleEndian;
 use object::elf::{FileHeader32, SHT_RISCV_ATTRIBUTES, Tag_File};
 use object::read::elf::AttributesSection;
 
-use oer_tools_analysis_elf::{Elf, Error, Result, SectionKind};
+use oer_tools_analysis_elf::{Contents, Error, Result, SectionKind};
 
 /// An `object` parse failure as the ELF crate's error.
 fn parse_error(error: object::Error) -> Error {
@@ -40,7 +40,7 @@ pub enum Architecture<'data> {
 /// # Errors
 ///
 /// Two attribute sections, two strings, or a section that does not parse.
-pub fn architecture<'data>(file: &Elf<'data>) -> Result<Architecture<'data>> {
+pub fn architecture<'data>(file: &Contents<'data>) -> Result<Architecture<'data>> {
     {
         let mut sections = file
             .sections()

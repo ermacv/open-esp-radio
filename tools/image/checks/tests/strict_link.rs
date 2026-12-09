@@ -143,7 +143,7 @@ fn two_handlers_at_one_level_are_both_linked_into_sram() {
     // Exercise both direct objects and archive-qualified input selectors.
     for input in [object.to_str().unwrap(), archived.1.as_str()] {
         let first_bytes = link(input, "", &output);
-        let first = oer_tools_analysis_elf::Elf::parse(&first_bytes).unwrap();
+        let first = oer_tools_analysis_elf::Executable::read(&first_bytes).unwrap();
         let handlers = ["worst_handler", "other_handler"].map(|name| {
             let function = first.symbol(name).unwrap();
             assert!(function.address >= 0x50000000);
@@ -178,7 +178,7 @@ fn two_handlers_at_one_level_are_both_linked_into_sram() {
         let mut plan = select(&requests, &sections, 4096).unwrap();
         assert!(plan.fragment().contains(".text.unlikely.actual_section"));
         let second_bytes = link(input, &plan.fragment(), &output);
-        let second = oer_tools_analysis_elf::Elf::parse(&second_bytes).unwrap();
+        let second = oer_tools_analysis_elf::Executable::read(&second_bytes).unwrap();
         for handler in &handlers {
             let symbol = second.symbol(&handler.names[0]).unwrap();
             assert!(

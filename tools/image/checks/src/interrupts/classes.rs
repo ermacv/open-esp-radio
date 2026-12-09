@@ -208,7 +208,7 @@ pub(super) fn waive(
 /// data symbol covering it, else by its address.
 pub(super) fn cached_data(
     subject: String,
-    elf: &oer_tools_analysis_elf::Elf<'_>,
+    elf: &oer_tools_analysis_elf::Executable<'_>,
     references: &[(u32, u32, u64)],
 ) -> CachedData {
     let mut data = CachedData {

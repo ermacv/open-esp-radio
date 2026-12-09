@@ -242,3 +242,39 @@ fn a_jump_through_another_register_is_an_indirect_site_of_the_function() {
         }]
     );
 }
+
+#[test]
+fn a_linked_executable_is_no_prebuilt_code() {
+    // Its addresses are no places in sections: read as one, its functions
+    // would lie at the wrong offsets. Refused, alone and in an archive.
+    let mut image = fixture();
+    image[16..18].copy_from_slice(&2u16.to_le_bytes());
+    let wanted = ["outlined".to_owned()].into_iter().collect();
+    let refusal = |bytes: Vec<u8>| {
+        read(&[("core".to_owned(), bytes)], &wanted, RV32IMAC)
+            .err()
+            .map(|error| error.to_string())
+            .unwrap_or_default()
+    };
+    assert!(refusal(image.clone()).contains("a linked executable"));
+    let mut archive = b"!<arch>\n".to_vec();
+    archive.extend(
+        format!(
+            "{:<16}{:<12}{:<6}{:<6}{:<8}{:<10}`\n",
+            "image.o/",
+            0,
+            0,
+            0,
+            644,
+            image.len()
+        )
+        .as_bytes(),
+    );
+    archive.extend(&image);
+    if image.len() % 2 == 1 {
+        archive.push(b'\n');
+    }
+    assert!(refusal(archive).contains("no relocatable object"));
+    // The relocatable fixture, alone or not, is read.
+    assert!(read(&[("core".to_owned(), fixture())], &wanted, RV32IMAC).is_ok());
+}

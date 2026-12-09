@@ -173,7 +173,7 @@ pub fn stack_sizes(image: &ImageFacts<'_>, control: &mut Work) -> Result<BTreeMa
 
 /// The bytes of `function` in its section.
 pub(crate) fn function_bytes<'a>(
-    file: &oer_tools_analysis_elf::Elf<'a>,
+    file: &oer_tools_analysis_elf::Executable<'a>,
     function: &Function,
 ) -> Result<&'a [u8]> {
     let section = file

@@ -13,7 +13,7 @@ use addresses::{AddressUse, FunctionLookup};
 
 pub struct ImageFacts<'a> {
     bytes: &'a [u8],
-    file: oer_tools_analysis_elf::Elf<'a>,
+    file: oer_tools_analysis_elf::Executable<'a>,
     functions: Vec<Function>,
     executable: Vec<(u32, u32)>,
     /// Allocated sections with file contents, neither executable nor
@@ -206,7 +206,7 @@ impl<'a> ImageFacts<'a> {
     }
 
     /// The parsed file.
-    pub fn file(&self) -> &oer_tools_analysis_elf::Elf<'a> {
+    pub fn file(&self) -> &oer_tools_analysis_elf::Executable<'a> {
         &self.file
     }
 

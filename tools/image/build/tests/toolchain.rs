@@ -213,15 +213,16 @@ fn pinned_codegen_keeps_two_instances_of_different_classes_in_distinct_bodies() 
             String::from_utf8_lossy(&output.stderr)
         );
         let bytes = std::fs::read(object).unwrap();
-        let elf = oer_tools_analysis_elf::Elf::parse(&bytes).unwrap();
-        let origins = elf
+        let object = oer_tools_analysis_elf::Object::read(&bytes).unwrap();
+        let origins = object
+            .contents()
             .symbols()
             .filter(|symbol| {
-                symbol.defined
+                symbol.defined()
                     && (symbol.demangled().ends_with("::call_a")
                         || symbol.demangled().ends_with("::call_b"))
             })
-            .map(|symbol| (symbol.section, symbol.address))
+            .map(|symbol| symbol.place)
             .collect::<std::collections::BTreeSet<_>>();
         assert_eq!(
             origins.len(),
@@ -273,12 +274,13 @@ fn under_the_image_flags_every_call_is_marked_for_the_linker_s_relaxation() {
     );
     use oer_tools_analysis_riscv_program::rv32;
     let bytes = std::fs::read(object).unwrap();
-    let elf = oer_tools_analysis_elf::Elf::parse(&bytes).unwrap();
+    let object = oer_tools_analysis_elf::Object::read(&bytes).unwrap();
+    let elf = object.contents();
     let mut calls = Vec::new();
     let mut relaxed = std::collections::BTreeSet::new();
     for section in elf.sections().filter(|section| section.executable) {
         for relocation in elf.relocations(section.index).unwrap() {
-            let site = (section.index, relocation.at);
+            let site = (section.index, relocation.offset);
             match relocation.r_type {
                 r_type if r_type == rv32::R_RISCV_CALL_PLT.0 => calls.push(site),
                 r_type if r_type == rv32::R_RISCV_RELAX.0 => {

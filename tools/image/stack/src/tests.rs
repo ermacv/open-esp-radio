@@ -2478,7 +2478,7 @@ fn an_empty_table_needs_no_pointer_relocation() {
 fn a_corrupt_table_length_fails_on_the_table_not_the_budget() {
     let mut elf = table_image(&[(25, 16, 1, 0, 0, Some(TEXT))], true);
     let at = {
-        let file = oer_tools_analysis_elf::Elf::parse(&elf).unwrap();
+        let file = oer_tools_analysis_elf::Executable::read(&elf).unwrap();
         let table = file.symbol("__OER_INTERRUPT_TABLE").unwrap();
         let section = file.section(table.section.unwrap()).unwrap();
         (section.file_offset + table.address + 4 - section.address) as usize
@@ -3317,9 +3317,11 @@ fn every_image_query_charges_its_reads_to_the_work_budget() {
     // size claims: the words past the data are never charged.
     let mut oversized = image(&[leaf(Some(32))], &[TEXT, TEXT], true);
     let at = {
-        let file = oer_tools_analysis_elf::Elf::parse(&oversized).unwrap();
+        let file = oer_tools_analysis_elf::Executable::read(&oversized).unwrap();
         let table = file.symbol("table").unwrap();
-        let symtab = file.section(file.symbol_table_section().unwrap()).unwrap();
+        let symtab = file
+            .section(file.contents().symbol_table_section().unwrap())
+            .unwrap();
         // `st_size` of the table's ELF32 symbol entry.
         (symtab.file_offset + 16 * table.index as u64 + 8) as usize
     };
@@ -3520,7 +3522,7 @@ fn a_compressed_debug_section_is_an_error_not_a_read() {
 #[test]
 fn the_typed_storage_audit_takes_the_source_symbol_of_either_kind() {
     use crate::relocations::function_use;
-    use oer_tools_analysis_elf::{Elf, SectionKind};
+    use oer_tools_analysis_elf::{Executable, SectionKind};
     let f = Symbol {
         name: "f",
         words: vec![RET],
@@ -3533,12 +3535,14 @@ fn the_typed_storage_audit_takes_the_source_symbol_of_either_kind() {
     };
     let original = labelled(&[f, g], &[TEXT + 4]);
     let (info_at, symbol_at, symbol_index) = {
-        let file = Elf::parse(&original).unwrap();
+        let file = Executable::read(&original).unwrap();
         let relocation = file
             .sections()
             .find(|section| section.kind == SectionKind::Rela)
             .unwrap();
-        let symbols = file.section(file.symbol_table_section().unwrap()).unwrap();
+        let symbols = file
+            .section(file.contents().symbol_table_section().unwrap())
+            .unwrap();
         let f = file.symbol("f").unwrap();
         (
             relocation.file_offset as usize + 4,
@@ -3590,7 +3594,7 @@ fn main_and_companion_address_uses_keep_independent_elf_identities() {
     let old_sizes = companion[shoff + 80..shoff + 120].to_vec();
     companion[shoff + 40..shoff + 80].copy_from_slice(&old_sizes);
     companion[shoff + 80..shoff + 120].copy_from_slice(&old_text);
-    let symtab = oer_tools_analysis_elf::Elf::parse(&companion)
+    let symtab = oer_tools_analysis_elf::Executable::read(&companion)
         .unwrap()
         .section(3)
         .unwrap()

@@ -303,7 +303,7 @@ fn handler_violations(
 
 /// The address of the defined symbol whose demangled name is `name`: a
 /// mangled Rust symbol, whose hash differs between builds.
-fn by_demangled_name(elf: &oer_tools_analysis_elf::Elf<'_>, name: &str) -> Option<u64> {
+fn by_demangled_name(elf: &oer_tools_analysis_elf::Executable<'_>, name: &str) -> Option<u64> {
     elf.symbols()
         .find(|symbol| symbol.defined && symbol.demangled() == name)
         .map(|symbol| symbol.address)
@@ -313,7 +313,7 @@ fn by_demangled_name(elf: &oer_tools_analysis_elf::Elf<'_>, name: &str) -> Optio
 /// each entry `bytes` long with its handler word at `handler`, named as
 /// `kind` and its index; an empty entry has none.
 fn interrupt_handlers(
-    elf: &oer_tools_analysis_elf::Elf<'_>,
+    elf: &oer_tools_analysis_elf::Executable<'_>,
     table: u64,
     (bytes, handler): (u32, u32),
     kind: &str,
@@ -340,7 +340,7 @@ fn interrupt_handlers(
 /// Each named entry's first instruction swaps `sp` with `mscratch`
 /// (`csrrw sp, mscratch, sp`) before anything touches the interrupted stack.
 fn audit_stack_swap_entries(
-    elf: &oer_tools_analysis_elf::Elf<'_>,
+    elf: &oer_tools_analysis_elf::Executable<'_>,
     symbols: &BTreeMap<&str, u64>,
     entries: &[Symbols],
 ) -> Result<()> {

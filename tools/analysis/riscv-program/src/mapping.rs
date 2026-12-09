@@ -37,24 +37,35 @@ fn name<'d>(symbol: &oer_tools_analysis_elf::RawSymbol<'d>) -> Result<&'d [u8]> 
         .name
         .ok_or_else(|| invalid("invalid mapping symbol name"))
 }
+/// The place of a symbol of the section `index`, or none for a symbol of
+/// another section or of none.
+fn offset_in(symbol: &oer_tools_analysis_elf::RawSymbol<'_>, index: usize) -> Option<u64> {
+    match symbol.place {
+        oer_tools_analysis_elf::Place::InSection { section, offset } if section == index => {
+            Some(offset)
+        }
+        _ => None,
+    }
+}
+
 /// The data ranges the mapping symbols of `section_index` mark, or the
-/// mapping beyond RV32 one of them declares.
+/// mapping beyond RV32 one of them declares. A range starts at `origin`
+/// plus its place in the section: the section's address in an image, zero
+/// where its offsets are the code's addresses (an object).
 pub fn data_ranges(
-    file: &oer_tools_analysis_elf::Elf<'_>,
+    file: &oer_tools_analysis_elf::Contents<'_>,
     section_index: usize,
+    origin: u64,
     control: &mut Work,
 ) -> Result<std::result::Result<DataRanges, MappingBeyondRv32>> {
     let section = file
         .section(section_index)
         .map_err(|_| invalid("invalid mapping section"))?;
-    let end = section
-        .address
-        .checked_add(section.size)
-        .ok_or_else(|| invalid("mapping section extent overflow"))?;
+    let end = section.size;
     let mut count = 0usize;
     for symbol in file.raw_symbols() {
         control.checkpoint(1)?;
-        if symbol.section != Some(section_index) {
+        if offset_in(&symbol, section_index).is_none() {
             continue;
         }
         let Ok(found) = kind(name(&symbol)?) else {
@@ -74,9 +85,9 @@ pub fn data_ranges(
     ranges.try_reserve_exact(count).map_err(|_| allocation())?;
     for symbol in file.raw_symbols() {
         control.checkpoint(1)?;
-        if symbol.section != Some(section_index) {
+        let Some(offset) = offset_in(&symbol, section_index) else {
             continue;
-        }
+        };
         // Every mapping symbol of the section was classified above.
         let Ok(Some(is_data)) = kind(name(&symbol)?) else {
             continue;
@@ -84,13 +95,12 @@ pub fn data_ranges(
         if symbol.global
             || symbol.kind != oer_tools_analysis_elf::SymbolKind::Unknown
             || symbol.size != 0
-            || symbol.address < section.address
-            || symbol.address > end
-            || (!is_data && symbol.address & 1 != 0)
+            || offset > end
+            || (!is_data && offset & 1 != 0)
         {
             return Err(invalid("invalid ELF mapping symbol"));
         }
-        mappings.push((symbol.address, is_data));
+        mappings.push((offset, is_data));
     }
     // In-place, bounded storage; charge the comparison bound before sorting.
     control.checkpoint(
@@ -106,7 +116,9 @@ pub fn data_ranges(
         }
         if is_data && next > start {
             ranges.push(CodeRange {
-                start,
+                start: origin
+                    .checked_add(start)
+                    .ok_or_else(|| invalid("mapping range overflow"))?,
                 length: next - start,
             });
         }
@@ -137,8 +149,9 @@ mod tests {
             flags: SymbolFlags::None,
         });
         let bytes = object.write().unwrap();
-        let index = oer_tools_analysis_elf::Elf::parse(&bytes)
+        let index = oer_tools_analysis_elf::Object::read(&bytes)
             .unwrap()
+            .contents()
             .section_by_name(".text")
             .unwrap()
             .index;
@@ -149,8 +162,11 @@ mod tests {
     fn a_mapping_symbol_marks_data_and_an_unreadable_name_fails() {
         let (mut bytes, text) = object();
         let ranges = data_ranges(
-            &oer_tools_analysis_elf::Elf::parse(&bytes).unwrap(),
+            oer_tools_analysis_elf::Object::read(&bytes)
+                .unwrap()
+                .contents(),
             text,
+            0,
             &mut Work::new(u64::MAX),
         )
         .unwrap()
@@ -164,7 +180,8 @@ mod tests {
             }]
         );
         // Point the `$d` symbol's name outside the string table.
-        let elf = oer_tools_analysis_elf::Elf::parse(&bytes).unwrap();
+        let read = oer_tools_analysis_elf::Object::read(&bytes).unwrap();
+        let elf = read.contents();
         let table = elf.section(elf.symbol_table_section().unwrap()).unwrap();
         let entry = elf
             .raw_symbols()
@@ -174,8 +191,11 @@ mod tests {
         let at = (table.file_offset + 16 * entry as u64) as usize;
         bytes[at..at + 4].copy_from_slice(&0x00ff_ffffu32.to_le_bytes());
         let error = data_ranges(
-            &oer_tools_analysis_elf::Elf::parse(&bytes).unwrap(),
+            oer_tools_analysis_elf::Object::read(&bytes)
+                .unwrap()
+                .contents(),
             text,
+            0,
             &mut Work::new(u64::MAX),
         )
         .err()
@@ -201,7 +221,8 @@ mod tests {
             flags: SymbolFlags::None,
         });
         let mut bytes = object.write().unwrap();
-        let elf = oer_tools_analysis_elf::Elf::parse(&bytes).unwrap();
+        let read = oer_tools_analysis_elf::Object::read(&bytes).unwrap();
+        let elf = read.contents();
         let text = elf.section_by_name(".text").unwrap().index;
         let table = elf.section(elf.symbol_table_section().unwrap()).unwrap();
         let entry = elf
@@ -212,8 +233,11 @@ mod tests {
         let at = (table.file_offset + 16 * entry as u64) as usize;
         bytes[at..at + 4].copy_from_slice(&0x00ff_ffffu32.to_le_bytes());
         let ranges = data_ranges(
-            &oer_tools_analysis_elf::Elf::parse(&bytes).unwrap(),
+            oer_tools_analysis_elf::Object::read(&bytes)
+                .unwrap()
+                .contents(),
             text,
+            0,
             &mut Work::new(u64::MAX),
         )
         .unwrap()
@@ -238,9 +262,10 @@ mod tests {
             flags: SymbolFlags::None,
         });
         let bytes = object.write().unwrap();
-        let elf = oer_tools_analysis_elf::Elf::parse(&bytes).unwrap();
+        let read = oer_tools_analysis_elf::Object::read(&bytes).unwrap();
+        let elf = read.contents();
         let index = elf.section_by_name(".text").unwrap().index;
-        let refused = data_ranges(&elf, index, &mut Work::new(u64::MAX)).unwrap();
+        let refused = data_ranges(elf, index, 0, &mut Work::new(u64::MAX)).unwrap();
         assert!(matches!(refused, Err(MappingBeyondRv32)));
     }
 }

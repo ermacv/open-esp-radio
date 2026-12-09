@@ -27,7 +27,7 @@ fn entries(first: impl Fn(usize) -> u32) -> Vec<u8> {
             flags: SymbolFlags::None,
         });
     }
-    writer.write().unwrap()
+    executable(writer.write().unwrap())
 }
 
 /// The entries of [`entries`], as a placement contract names them.
@@ -45,7 +45,7 @@ fn swapping() -> Vec<Symbols> {
 }
 
 fn audit_entries(bytes: &[u8]) -> Result<()> {
-    let elf = oer_tools_analysis_elf::Elf::parse(bytes).unwrap();
+    let elf = oer_tools_analysis_elf::Executable::read(bytes).unwrap();
     audit_stack_swap_entries(&elf, &elf.addresses(), &swapping())
 }
 
@@ -121,8 +121,8 @@ fn a_mangled_rust_symbol_is_found_by_its_demangled_name() {
         section: SymbolSection::Section(text),
         flags: SymbolFlags::None,
     });
-    let bytes = writer.write().unwrap();
-    let elf = oer_tools_analysis_elf::Elf::parse(&bytes).unwrap();
+    let bytes = executable(writer.write().unwrap());
+    let elf = oer_tools_analysis_elf::Executable::read(&bytes).unwrap();
     assert_eq!(
         by_demangled_name(&elf, "__rustc::rust_begin_unwind"),
         Some(offset)
@@ -145,4 +145,11 @@ fn an_sram_entry_does_not_excuse_a_cached_callee_or_constant() {
     let error = bootstrap(SRAM, FLASH, elf).unwrap_err().to_string();
     assert!(error.contains("dependency_helper"), "{error}");
     assert!(error.contains("dependency_constant"), "{error}");
+}
+
+/// `bytes`, a writer's object at section addresses zero, as the static
+/// executable a link of it at zero is (`e_type` `ET_EXEC`).
+fn executable(mut bytes: Vec<u8>) -> Vec<u8> {
+    bytes[16..18].copy_from_slice(&2u16.to_le_bytes());
+    bytes
 }

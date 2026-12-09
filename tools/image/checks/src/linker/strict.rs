@@ -298,7 +298,7 @@ impl Placement {
     /// Relaxation after relocation can change the final function sizes:
     /// they are read from the final ELF's bytes `elf`.
     pub(crate) fn final_sizes(&mut self, elf: &[u8]) -> Result<()> {
-        let elf = oer_tools_analysis_elf::Elf::parse(elf)?;
+        let elf = oer_tools_analysis_elf::Executable::read(elf)?;
         let functions = oer_tools_analysis_riscv_program::code::functions(&elf)?;
         for function in self.functions.iter_mut() {
             function.size = u64::from(

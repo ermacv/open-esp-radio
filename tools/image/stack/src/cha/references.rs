@@ -35,7 +35,7 @@ pub(super) fn visit(
         artifact: ArtifactId::of_bytes_controlled(image.bytes(), control)?,
         location: ObjectLocation::Standalone,
     };
-    let table_section = image.file().symbol_table_section().unwrap_or(0) as u32;
+    let table_section = image.file().contents().symbol_table_section().unwrap_or(0) as u32;
     let mut at = 0;
     while at < uses.len() {
         let section = uses[at].relocation.section;

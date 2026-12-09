@@ -284,8 +284,10 @@ pub fn is_riscv32_little_endian(bits: u8, little_endian: bool, machine: u16) -> 
 ///
 /// `bytes` are no static executable, or one of another machine, class or
 /// byte order.
-pub fn executable(bytes: &[u8]) -> oer_tools_analysis_elf::Result<oer_tools_analysis_elf::Elf<'_>> {
-    let elf = oer_tools_analysis_elf::Elf::executable(bytes)?;
+pub fn executable(
+    bytes: &[u8],
+) -> oer_tools_analysis_elf::Result<oer_tools_analysis_elf::Executable<'_>> {
+    let elf = oer_tools_analysis_elf::Executable::read(bytes)?;
     let header = elf.header();
     if !is_riscv32_little_endian(header.bits, header.little_endian, header.machine) {
         return Err(oer_tools_analysis_elf::Error::new(

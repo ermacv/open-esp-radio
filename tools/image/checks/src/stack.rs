@@ -354,7 +354,7 @@ impl Image {
                     .filter_map(|trap| trap.holder.as_deref())
                     .collect();
                 let view = crate::roots::View::of(
-                    &oer_tools_analysis_elf::Elf::parse(&elf)?,
+                    &oer_tools_analysis_elf::Executable::read(&elf)?,
                     vector_table,
                     &holders,
                 )?;
@@ -440,7 +440,7 @@ impl Image {
         let mut holders = Vec::new();
         if let Some(contract) = &contract
             && contract.stage == Stage::Runtime
-            && let Some(table) = oer_tools_analysis_elf::Elf::parse(&elf)?
+            && let Some(table) = oer_tools_analysis_elf::Executable::read(&elf)?
                 .symbol(&contract.interrupts.vector_table_symbol)
         {
             let start = u32::try_from(table.address)?;
@@ -554,7 +554,7 @@ impl Image {
         &self,
         storage: Storage<'_>,
     ) -> Result<Option<oer_tools_analysis_elf::StorageBounds>> {
-        let file = oer_tools_analysis_elf::Elf::parse(&self.elf)?;
+        let file = oer_tools_analysis_elf::Executable::read(&self.elf)?;
         let bounds = match storage {
             Storage::Symbol(name) => oer_tools_analysis_elf::StorageBounds::symbol(&file, name)?,
             Storage::Range { bottom, top } => {

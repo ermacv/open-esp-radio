@@ -169,7 +169,7 @@ struct PairBytes {
 }
 
 fn pair_bytes(elf: &[u8]) -> PairBytes {
-    let file = oer_tools_analysis_elf::Elf::parse(elf).unwrap();
+    let file = oer_tools_analysis_elf::Executable::read(elf).unwrap();
     let function = file.symbols().find(|s| s.name == "different").unwrap();
     let (section, high) = file
         .sections()
@@ -203,7 +203,7 @@ fn pair_bytes(elf: &[u8]) -> PairBytes {
                 && s.relocates == Some(section.index)
         })
         .unwrap();
-    let offset = |r: &oer_tools_analysis_elf::Relocation| {
+    let offset = |r: &oer_tools_analysis_elf::LinkedRelocation| {
         rela.file_offset as usize
             + 12 * rela
                 .data
@@ -235,7 +235,7 @@ fn pair_bytes(elf: &[u8]) -> PairBytes {
         high_site: high.at as u32,
         label,
         symbols: file
-            .section(file.symbol_table_section().unwrap())
+            .section(file.contents().symbol_table_section().unwrap())
             .unwrap()
             .file_offset as usize,
         target: function.address as u32,
@@ -295,7 +295,7 @@ fn label_identity_pairs_nonadjacent_uses_even_with_equal_symbol_names() {
     let mut elf = fixture("pcrel-label-identity");
     let p = pair_bytes(&elf);
     let other_label = {
-        let file = oer_tools_analysis_elf::Elf::parse(&elf).unwrap();
+        let file = oer_tools_analysis_elf::Executable::read(&elf).unwrap();
         file.relocations(p.section)
             .unwrap()
             .filter(|r| r.r_type == rv32::R_RISCV_PCREL_LO12_I.0)
@@ -341,7 +341,7 @@ fn absent_ambiguous_wrong_and_cross_section_pairs_never_use_the_label_as_a_callb
                 elf[p.spare..p.spare + 12].copy_from_slice(&copy);
             }
             2 => {
-                let file = oer_tools_analysis_elf::Elf::parse(&elf).unwrap();
+                let file = oer_tools_analysis_elf::Executable::read(&elf).unwrap();
                 let wrong = file
                     .symbols()
                     .find(|s| s.name == "different")
@@ -408,7 +408,7 @@ fn addends_and_interior_symbols_keep_the_original_function_possible() {
     assert_barrier(&addend, UnknownUse::NonExactAddress);
     let mut interior = original;
     let (index, section) = {
-        let file = oer_tools_analysis_elf::Elf::parse(&interior).unwrap();
+        let file = oer_tools_analysis_elf::Executable::read(&interior).unwrap();
         let index = file
             .symbols()
             .find(|s| {

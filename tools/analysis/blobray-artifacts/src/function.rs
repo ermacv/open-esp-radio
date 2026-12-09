@@ -39,13 +39,41 @@ pub struct PreparedObject<'a> {
     file: object::File<'a>,
     /// The same bytes through the repository's ELF view, for the static
     /// image and mapping-symbol readers of `oer-tools-analysis-riscv-program`.
-    elf: oer_tools_analysis_elf::Elf<'a>,
+    elf: Read<'a>,
     occurrence: Option<ObjectId>,
     image: Option<oer_tools_analysis_riscv_program::ProgramView<'a>>,
     abi: RiscvAbi,
     targets: Vec<Option<std::sync::Arc<ReferenceTarget>>>,
     sections: Vec<Option<PreparedSection>>,
 }
+/// The same bytes read once as their kind, for the static image and
+/// mapping-symbol readers of `oer-tools-analysis-riscv-program`.
+enum Read<'a> {
+    Object(oer_tools_analysis_elf::Object<'a>),
+    Executable(oer_tools_analysis_elf::Executable<'a>),
+}
+
+impl<'a> Read<'a> {
+    fn contents(&self) -> &oer_tools_analysis_elf::Contents<'a> {
+        match self {
+            Self::Object(object) => object.contents(),
+            Self::Executable(executable) => executable.contents(),
+        }
+    }
+
+    /// Where the place 0 of `section` lies in the function's address
+    /// space: the section's address in an image, its start in an object.
+    fn origin(&self, section: usize) -> Result<u64> {
+        match self {
+            Self::Object(_) => Ok(0),
+            Self::Executable(executable) => executable
+                .section(section)
+                .map(|section| section.address)
+                .map_err(|error| Error::new(ErrorCode::Integrity, error.to_string())),
+        }
+    }
+}
+
 struct PreparedSection {
     relocations: Vec<FunctionRelocation>,
     mappings: oer_tools_analysis_riscv_program::mapping::DataRanges,
@@ -103,8 +131,13 @@ pub fn prepare_captured<'a>(
         ));
     }
     let file = object::File::parse(bytes).map_err(parse)?;
-    let view = oer_tools_analysis_elf::Elf::parse(bytes)
-        .map_err(|e| Error::new(ErrorCode::Integrity, e.to_string()))?;
+    let view = match oer_tools_analysis_elf::File::read(bytes)
+        .map_err(|e| Error::new(ErrorCode::Integrity, e.to_string()))?
+    {
+        oer_tools_analysis_elf::File::Object(object) => Read::Object(object),
+        oer_tools_analysis_elf::File::Executable(executable) => Read::Executable(executable),
+        oer_tools_analysis_elf::File::Archive(_) => return Ok(Err(OutsideProfile::NotRv32Object)),
+    };
     if file.is_64()
         || !file.is_little_endian()
         || file.architecture() != object::Architecture::Riscv32
@@ -133,16 +166,18 @@ pub fn prepare_captured<'a>(
         // The ELF gABI allows one section of each symbol table type.
         return Err(malformed("ambiguous physical symbol tables"));
     }
-    let image = if file.kind() == object::ObjectKind::Executable {
-        match oer_tools_analysis_riscv_program::ProgramView::new(bytes, &view, constants, control)?
-        {
-            Ok(image) => Some(image),
-            Err(outside) => return Ok(Err(outside)),
+    let image = match &view {
+        Read::Executable(executable) => {
+            match oer_tools_analysis_riscv_program::ProgramView::new(
+                bytes, executable, constants, control,
+            )? {
+                Ok(image) => Some(image),
+                Err(outside) => return Ok(Err(outside)),
+            }
         }
-    } else {
-        None
+        Read::Object(_) => None,
     };
-    let abi = match oer_tools_analysis_riscv_program::abi(&view) {
+    let abi = match oer_tools_analysis_riscv_program::abi(view.contents()) {
         Ok(abi) => abi,
         Err(outside) => return Ok(Err(outside)),
     };
@@ -381,8 +416,9 @@ impl<'data> PreparedObject<'data> {
             )?;
             relocations.sort_unstable_by_key(|r| (r.offset, r.section, r.index));
             let Ok(mappings) = oer_tools_analysis_riscv_program::mapping::data_ranges(
-                &self.elf,
+                self.elf.contents(),
                 section_index.0,
+                self.elf.origin(section_index.0)?,
                 control,
             )?
             else {

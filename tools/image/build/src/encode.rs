@@ -374,7 +374,7 @@ pub fn require_partition_table(bytes: &[u8]) -> Result<()> {
 /// library's `IdfBootloaderFormat::new`, which the pipeline encodes with,
 /// encodes an ELF without one without an error.
 pub fn require_app_descriptor(elf: &[u8]) -> Result<()> {
-    let elf = oer_tools_analysis_elf::Elf::parse(elf)?;
+    let elf = oer_tools_analysis_elf::Executable::read(elf)?;
     if elf.symbols().any(|symbol| symbol.name == "esp_app_desc")
         || elf.section_by_name(".flash.appdesc").is_some()
         || elf.section_by_name(".rodata_desc").is_some()

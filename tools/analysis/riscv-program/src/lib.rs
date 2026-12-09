@@ -89,7 +89,7 @@ impl Region {
 /// The ELF-declared floating-point calling convention of an RV32 image, or
 /// the convention outside the profile it declares.
 pub fn abi(
-    file: &oer_tools_analysis_elf::Elf<'_>,
+    file: &oer_tools_analysis_elf::Contents<'_>,
 ) -> std::result::Result<RiscvAbi, OutsideProfile> {
     let flags = rv32::header_flags(file.header_flags());
     if flags.rve {
@@ -143,7 +143,7 @@ impl<'a> ProgramView<'a> {
     /// outside that profile is the inner refusal.
     pub fn new(
         bytes: &'a [u8],
-        file: &oer_tools_analysis_elf::Elf<'_>,
+        file: &oer_tools_analysis_elf::Executable<'_>,
         constants: ConstantMemory<'a>,
         c: &mut Work,
     ) -> Result<std::result::Result<Self, OutsideProfile>> {
@@ -157,7 +157,7 @@ impl<'a> ProgramView<'a> {
                 return Ok(Err(OutsideProfile::DynamicLoading));
             }
         }
-        if let Err(outside) = abi(file) {
+        if let Err(outside) = abi(file.contents()) {
             return Ok(Err(outside));
         }
         let sections = file.sections().count();
@@ -239,7 +239,7 @@ impl<'a> ProgramView<'a> {
         }
         let view = Self {
             bytes,
-            capture_id: file.capture_id(),
+            capture_id: file.contents().capture_id(),
             regions,
             declarations: constants.declarations,
         };
@@ -463,7 +463,7 @@ pub(crate) mod tests {
         b
     }
     fn view(bytes: &[u8], read_only: &[ReadOnlyWindow]) -> Result<Option<[u8; 4]>> {
-        let file = oer_tools_analysis_elf::Elf::parse(bytes).unwrap();
+        let file = oer_tools_analysis_elf::Executable::read(bytes).unwrap();
         let constants = ConstantMemory {
             read_only,
             declarations: &[],
@@ -528,7 +528,7 @@ pub(crate) mod tests {
             &[(1, A | W, 0x3000, 0, 8)],
             &[0x11, 0x22, 0x33, 0x44, 0, 0, 0, 0],
         );
-        let file = oer_tools_analysis_elf::Elf::parse(&bytes).unwrap();
+        let file = oer_tools_analysis_elf::Executable::read(&bytes).unwrap();
         let read = |declarations: &[Declaration], address: u32, length: usize| {
             let constants = ConstantMemory {
                 read_only: &[],
@@ -616,7 +616,7 @@ pub(crate) mod tests {
         );
         // The RWE segment's data loads, but stays writable.
         assert_eq!(view(&bytes, &[]).unwrap(), None);
-        let file = oer_tools_analysis_elf::Elf::parse(bytes.as_slice()).unwrap();
+        let file = oer_tools_analysis_elf::Executable::read(bytes.as_slice()).unwrap();
         let window = [ReadOnlyWindow {
             start: 0x4000,
             length: 0x1000,

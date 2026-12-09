@@ -150,7 +150,10 @@ fn elf_with(name: &str, section: &str) -> Vec<u8> {
         section: SymbolSection::Section(id),
         flags: SymbolFlags::None,
     });
-    object.write().unwrap()
+    // A link of it at zero: a static executable.
+    let mut bytes = object.write().unwrap();
+    bytes[16..18].copy_from_slice(&2u16.to_le_bytes());
+    bytes
 }
 
 #[test]

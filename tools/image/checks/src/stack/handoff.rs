@@ -16,7 +16,7 @@
 use oer_tools_analysis_riscv_decode::DECODED;
 use std::collections::BTreeSet;
 
-use oer_tools_analysis_elf::Elf;
+use oer_tools_analysis_elf::Executable;
 use oer_tools_analysis_riscv_decode::{
     Computation, Flow, Imm, Input, Instruction, IntegerOp, Link, Reg, Register, Target, decode,
 };
@@ -110,7 +110,7 @@ impl Image {
 /// The file bytes of `function`: found by its address, in the section that
 /// holds all of them.
 pub(super) fn function_code<'a>(
-    elf: &Elf<'a>,
+    elf: &Executable<'a>,
     function: &oer_tools_analysis_riscv_program::code::Function,
 ) -> Option<&'a [u8]> {
     let address = u64::from(function.address);
@@ -153,7 +153,7 @@ fn add_immediate(instruction: Instruction) -> Option<(Reg, Reg, u32)> {
 /// instructions right before it, and no branch or jump of the function lands
 /// on either the `addi` or the `jr` (the constant is the only way in).
 pub(super) fn constant_jump_target(
-    elf: &Elf<'_>,
+    elf: &Executable<'_>,
     function: &oer_tools_analysis_riscv_program::code::Function,
     site: u32,
 ) -> Option<u32> {
@@ -258,7 +258,7 @@ const STEP_LIMIT: usize = 4096;
 /// A call is followed into its callee, which must do the same; the
 /// installation then holds on return.
 pub(super) fn installs_stack_pointer(
-    elf: &Elf<'_>,
+    elf: &Executable<'_>,
     entry: u32,
     top: u32,
     depth: usize,
@@ -424,7 +424,7 @@ pub(super) fn installs_stack_pointer(
 }
 
 fn call(
-    elf: &Elf<'_>,
+    elf: &Executable<'_>,
     target: u32,
     top: u32,
     depth: usize,

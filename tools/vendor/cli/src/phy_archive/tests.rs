@@ -105,10 +105,10 @@ fn an_elf_without_a_symbol_table_cannot_hide_external_references() {
     elf[20..24].copy_from_slice(&1u32.to_le_bytes());
     elf[52..54].copy_from_slice(&64u16.to_le_bytes());
     elf[58..60].copy_from_slice(&64u16.to_le_bytes());
-    let Ok(elf) = oer_tools_analysis_elf::Elf::parse(&elf) else {
+    let Ok(elf) = oer_tools_analysis_elf::Object::read(&elf) else {
         panic!("a stripped relocatable header parses");
     };
-    let error = elf_symbols(&elf, &mut Symbols::default(), true)
+    let error = elf_symbols(elf.contents(), &mut Symbols::default(), true)
         .unwrap_err()
         .to_string();
     assert!(error.contains("no symbol table"), "{error}");
@@ -125,7 +125,7 @@ fn not_object(member: &str, reason: Reason<'static>) -> NotObject<'static> {
 
 /// An `elf` error, as a malformed or unreadable member carries one.
 fn error() -> oer_tools_analysis_elf::Error {
-    oer_tools_analysis_elf::Elf::parse(b"not ELF")
+    oer_tools_analysis_elf::File::read(b"not ELF")
         .err()
         .unwrap()
 }

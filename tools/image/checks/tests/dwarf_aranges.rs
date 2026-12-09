@@ -13,7 +13,7 @@
 //! `CARGO_TARGET_TMPDIR`; a later program reads an earlier one's output
 //! there (a crate through `--extern`).
 use oer_tools_analysis_elf::{
-    Elf,
+    Executable,
     dwarf::{Symbolizer, load},
 };
 use oer_tools_repository_toolchain::{Tool, program};
@@ -132,10 +132,10 @@ fn staged_links_keep_cu_ranges_without_the_malformed_lto_accelerator() {
         };
         let before = link("before.elf", false);
         let after = link("after.elf", true);
-        let original = Elf::parse(&before).expect("original ELF");
-        let fixed = Elf::parse(&after).expect("staged ELF");
+        let original = Executable::read(&before).expect("original ELF");
+        let fixed = Executable::read(&after).expect("staged ELF");
 
-        let dwarf = load(&original).expect("original DWARF");
+        let dwarf = load(original.contents()).expect("original DWARF");
         let mut headers = dwarf.debug_aranges.headers();
         let mut overflow = false;
         while let Some(header) = headers.next().expect("aranges header") {
@@ -147,7 +147,7 @@ fn staged_links_keep_cu_ranges_without_the_malformed_lto_accelerator() {
         assert!(overflow, "the pinned LTO must reproduce the backward span");
         assert!(fixed.section_by_name(".debug_aranges").is_none());
         assert!(fixed.section_by_name(".rela.debug_aranges").is_none());
-        let allocated = |elf: &Elf<'_>| {
+        let allocated = |elf: &Executable<'_>| {
             elf.sections()
                 .filter(|section| section.allocated)
                 .map(|section| {

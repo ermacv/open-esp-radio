@@ -242,7 +242,7 @@ fn executable_with_aliases(
 pub(crate) fn explained(elf: &[u8]) -> oer_tools_image_stack::taken::Fact {
     use oer_tools_image_stack::taken::{Class, Form, Target};
     let targets = oer_tools_analysis_riscv_program::code::functions(
-        &oer_tools_analysis_elf::Elf::parse(elf).expect("a fixture is an ELF"),
+        &oer_tools_analysis_elf::Executable::read(elf).expect("a fixture is an ELF"),
     )
     .expect("a fixture's functions")
     .into_iter()

@@ -139,7 +139,7 @@ pub fn view(
 /// object, even where its value equals one's address, as a placed
 /// section's copy loop bounds do. The census and the check of an image's
 /// installed traps both leave its uses out.
-pub fn names_a_bound(symbol: &oer_tools_analysis_elf::Symbol<'_>) -> bool {
+pub fn names_a_bound(symbol: &oer_tools_analysis_elf::LinkedSymbol<'_>) -> bool {
     symbol.kind == oer_tools_analysis_elf::SymbolKind::Unknown && symbol.section.is_none()
 }
 

@@ -230,7 +230,7 @@ fn an_instruction_longer_than_32_bits_has_no_length() {
         }],
         &[],
     );
-    let elf = oer_tools_analysis_elf::Elf::parse(&image.elf).unwrap();
+    let elf = oer_tools_analysis_elf::Executable::read(&image.elf).unwrap();
     assert_eq!(instruction_length(&elf, TEXT), None);
     assert_eq!(instruction_length(&elf, TEXT + 4), Some(4));
     assert_eq!(instruction_length(&elf, TEXT + 8), Some(2));

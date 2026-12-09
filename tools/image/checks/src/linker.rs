@@ -35,7 +35,7 @@ pub mod strict;
 pub mod task_stack;
 use oer_portable_bounded::Set;
 use oer_portable_riscv_isa::{BaseIsa, Isa, Name, Xlen};
-use oer_tools_analysis_elf::Reason;
+use oer_tools_analysis_elf::{File, Reason};
 use oer_tools_analysis_riscv_program::attributes::{self, Architecture};
 use oer_tools_os_durable::{FileSystem, Kind};
 use oer_tools_os_process::{Parent, Program, owned::Child};
@@ -132,9 +132,9 @@ impl<'a> Harts<'a> {
 /// Whether the object `file` can put nothing into the image: it has no
 /// allocated section (no byte) and no defined symbol (no address, an
 /// absolute one included).
-fn puts_nothing(file: &oer_tools_analysis_elf::Elf<'_>) -> bool {
+fn puts_nothing(file: &oer_tools_analysis_elf::Contents<'_>) -> bool {
     !file.sections().any(|section| section.allocated)
-        && !file.symbols().any(|symbol| symbol.defined)
+        && !file.symbols().any(|symbol| symbol.defined())
 }
 
 /// Refuses the ELF object `name` unless the architecture it declares is
@@ -144,7 +144,7 @@ fn puts_nothing(file: &oer_tools_analysis_elf::Elf<'_>) -> bool {
 /// takes from its compiler declares one.
 fn check_architecture(
     name: &str,
-    file: &oer_tools_analysis_elf::Elf<'_>,
+    file: &oer_tools_analysis_elf::Contents<'_>,
     harts: Harts<'_>,
 ) -> std::result::Result<(), String> {
     let declared = match attributes::architecture(file)
@@ -675,50 +675,58 @@ fn check_file(
     harts: Harts<'_>,
     inspection: &mut Inspection,
 ) -> Result<(), String> {
-    let objects = oer_tools_analysis_elf::objects(data)
-        .map_err(|error| format!("cannot read the archive {name}: {error}"))?;
-    for object in objects {
-        match object {
-            Ok(object) => {
-                let (shown, selector) = if object.member.is_empty() {
-                    (name.to_owned(), name.to_owned())
-                } else {
-                    (
-                        format!("{name}({})", object.member),
-                        format!("{name}:{}", object.member),
-                    )
-                };
-                // An object with no allocated section and no defined
-                // symbol puts no byte and no address into the image
-                // (`rustc`'s metadata members are such): its architecture
-                // is not held, and the notes say so.
-                if puts_nothing(&object.elf) {
-                    inspection.notes.push(format!(
-                        "{shown}: no allocated section and no defined symbol, it puts nothing \
-                         into the image; its architecture is not held against the harts'"
-                    ));
-                } else {
-                    check_architecture(&shown, &object.elf, harts)?;
-                }
-                check_object(&shown, &selector, &object.elf, zeroed, inspection)?;
-            }
+    // What is neither an archive nor an ELF file is a script to lld, or
+    // bitcode it would compile after this check.
+    if !oer_tools_analysis_elf::is_binary(data) && !data.starts_with(b"!<thin>\n") {
+        if oer_tools_analysis_elf::is_bitcode(data) {
+            return Err(format!(
+                "{name}: LLVM bitcode; the zero-init check cannot read it"
+            ));
+        }
+        inspection
+            .notes
+            .push(format!("{name}: not ELF, lld reads it as a linker script"));
+        return Ok(());
+    }
+    let file = File::read(data).map_err(|error| {
+        if data.starts_with(b"\x7fELF") {
+            format!("{name}: malformed ELF: {error}; the zero-init check cannot read it")
+        } else {
+            format!("cannot read the archive {name}: {error}")
+        }
+    })?;
+    let archive = match file {
+        File::Object(object) => {
+            return check_relocatable(name, name, object.contents(), zeroed, harts, inspection);
+        }
+        File::Executable(_) => {
+            return Err(format!(
+                "{name}: a linked executable, which an image's link takes as no input"
+            ));
+        }
+        File::Archive(archive) => archive,
+    };
+    for member in archive.members() {
+        match member {
+            Ok(member) => check_relocatable(
+                &format!("{name}({})", member.name),
+                &format!("{name}:{}", member.name),
+                member.object.contents(),
+                zeroed,
+                harts,
+                inspection,
+            )?,
             Err(not) => {
-                let shown = if not.member.is_empty() {
-                    name.to_owned()
-                } else {
-                    format!("{name}({})", not.member)
-                };
+                let shown = format!("{name}({})", not.member);
                 match not.reason {
-                    Reason::NotElf if not.member.is_empty() => inspection
-                        .notes
-                        .push(format!("{shown}: not ELF, lld reads it as a linker script")),
                     Reason::NotElf => inspection.notes.push(format!(
                         "{shown}: not ELF, no object lld takes from the archive"
                     )),
                     Reason::Bitcode(_)
                     | Reason::Thin
                     | Reason::Malformed(_)
-                    | Reason::Unreadable(_) => {
+                    | Reason::Unreadable(_)
+                    | Reason::NotRelocatable(_) => {
                         return Err(format!(
                             "{shown}: {}; the zero-init check cannot read it",
                             not.reason
@@ -731,10 +739,34 @@ fn check_file(
     Ok(())
 }
 
+/// Checks one relocatable object, `shown` in a refusal and `selector` in
+/// the strict placement's input sections.
+fn check_relocatable(
+    shown: &str,
+    selector: &str,
+    contents: &oer_tools_analysis_elf::Contents<'_>,
+    zeroed: &[String],
+    harts: Harts<'_>,
+    inspection: &mut Inspection,
+) -> Result<(), String> {
+    // An object with no allocated section and no defined symbol puts no
+    // byte and no address into the image (`rustc`'s metadata members are
+    // such): its architecture is not held, and the notes say so.
+    if puts_nothing(contents) {
+        inspection.notes.push(format!(
+            "{shown}: no allocated section and no defined symbol, it puts nothing \
+             into the image; its architecture is not held against the harts'"
+        ));
+    } else {
+        check_architecture(shown, contents, harts)?;
+    }
+    check_object(shown, selector, contents, zeroed, inspection)
+}
+
 fn check_object(
     name: &str,
     selector: &str,
-    file: &oer_tools_analysis_elf::Elf<'_>,
+    file: &oer_tools_analysis_elf::Contents<'_>,
     zeroed: &[String],
     inspection: &mut Inspection,
 ) -> Result<(), String> {
@@ -747,7 +779,7 @@ fn check_object(
                 size: section.size,
                 symbols: file
                     .symbols()
-                    .filter(|symbol| symbol.defined && symbol.section == Some(section.index))
+                    .filter(|symbol| symbol.section() == Some(section.index))
                     .map(|symbol| symbol.name.to_owned())
                     .filter(|name| !name.is_empty() && !name.starts_with('$'))
                     .collect(),
@@ -765,13 +797,13 @@ fn check_object(
                     section.name
                 )
             })?
-            .count() as u64;
+            .len() as u64;
         if nonzero_bytes == 0 && relocations == 0 {
             continue;
         }
         let symbols = file
             .symbols()
-            .filter(|symbol| symbol.section == Some(section.index))
+            .filter(|symbol| symbol.section() == Some(section.index))
             .map(|symbol| symbol.name.to_owned())
             .filter(|symbol| !symbol.is_empty() && !symbol.starts_with('$'))
             .collect();

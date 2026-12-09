@@ -183,13 +183,13 @@ fn data_elf() -> (Vec<u8>, InterruptStacks) {
             )
             .unwrap();
     }
-    (writer.write().unwrap(), stacks)
+    (executable(writer.write().unwrap()), stacks)
 }
 
 #[test]
 fn psram_data_references_use_the_whole_sized_object_once_and_ignore_sram() {
     let (bytes, stacks) = data_elf();
-    let elf = Elf::parse(&bytes).unwrap();
+    let elf = Executable::read(&bytes).unwrap();
     let references = cached_hook_references(
         &elf,
         &[Function {
@@ -226,7 +226,7 @@ fn psram_data_references_use_the_whole_sized_object_once_and_ignore_sram() {
 #[test]
 fn cached_code_targets_are_not_counted_as_data() {
     let (bytes, stacks) = data_elf();
-    let elf = Elf::parse(&bytes).unwrap();
+    let elf = Executable::read(&bytes).unwrap();
     // The synthetic text section occupies 0..32; the data classifier should
     // reject a code target even when the caller supplied it as a reference.
     let (data, objects) = cached_data(&elf, &[(0, 4, 16)], &stacks);
@@ -308,13 +308,18 @@ fn sram_inventory_reads_placement_symbols_sections_and_the_boundary_source() {
     let mut bytes = writer.write().unwrap();
     // object::write emits relocatables; give .text an SRAM sh_addr to
     // represent allocated code outside the contract's explicit ranges.
-    let elf = Elf::parse(&bytes).unwrap();
-    let index = elf.section_by_name(".text").unwrap().index;
+    let index = oer_tools_analysis_elf::Object::read(&bytes)
+        .unwrap()
+        .contents()
+        .section_by_name(".text")
+        .unwrap()
+        .index;
     let headers = u32::from_le_bytes(bytes[32..36].try_into().unwrap()) as usize;
     let width = u16::from_le_bytes(bytes[46..48].try_into().unwrap()) as usize;
     let at = headers + index * width + 12;
     bytes[at..at + 4].copy_from_slice(&(region.origin() + 0x700).to_le_bytes());
-    let elf = Elf::parse(&bytes).unwrap();
+    let bytes = executable(bytes);
+    let elf = Executable::read(&bytes).unwrap();
     let sram = Sram::of(&elf, &profile, region);
     assert_eq!(sram.placed, 0x520);
     // Stage two owns the whole internal SRAM: everything unplaced is free.
@@ -389,4 +394,11 @@ fn summaries_and_full_report_headings_are_stable() {
         stacks.check(super::super::Required::Diagnostic).unwrap(),
         before
     );
+}
+
+/// `bytes`, a writer's object at section addresses zero, as the static
+/// executable a link of it at zero is (`e_type` `ET_EXEC`).
+fn executable(mut bytes: Vec<u8>) -> Vec<u8> {
+    bytes[16..18].copy_from_slice(&2u16.to_le_bytes());
+    bytes
 }

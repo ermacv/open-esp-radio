@@ -57,7 +57,7 @@ fn the_direct_task_polls_are_the_cut_and_their_bound_assumes_nothing() {
     assert_eq!(resolutions.task_roots(), &polls);
     assert!(resolutions.is_empty(), "no indirect site needs a fact");
 
-    let root = oer_tools_analysis_elf::Elf::parse(&elf)
+    let root = oer_tools_analysis_elf::Executable::read(&elf)
         .unwrap()
         .symbol("_start")
         .unwrap()

@@ -276,7 +276,7 @@ fn checked(elf: &[u8]) -> Result<(Vec<Option<TrapEntry>>, TrapEntry)> {
 
 fn address(elf: &[u8], name: &str) -> u32 {
     u32::try_from(
-        oer_tools_analysis_elf::Elf::parse(elf)
+        oer_tools_analysis_elf::Executable::read(elf)
             .unwrap()
             .address(name)
             .unwrap(),
@@ -308,7 +308,7 @@ fn every_runtime_entry_returns_through_the_checked_exit() {
         }
         assert_eq!(exception.frame, 96);
         assert_eq!(
-            exception_copies(&oer_tools_analysis_elf::Elf::parse(&elf).unwrap()).unwrap(),
+            exception_copies(&oer_tools_analysis_elf::Executable::read(&elf).unwrap()).unwrap(),
             3
         );
         assert_eq!(exception.handler, address(&elf, "oer_exception_handler"));
@@ -332,7 +332,7 @@ fn every_traced_entry_records_ra_and_returns_through_the_checked_exit() {
     }
     // The traced entries reference the hart words; the plain ones do not.
     let words = |elf: &[u8]| {
-        oer_tools_analysis_elf::Elf::parse(elf)
+        oer_tools_analysis_elf::Executable::read(elf)
             .unwrap()
             .symbols()
             .any(|symbol| symbol.demangled().contains("INTERRUPTED_RA"))
@@ -523,6 +523,8 @@ fn malformed_exception_nesting_metadata_is_refused() {
         ),
     ] {
         let elf = runtime(&vectors, &s31());
-        assert!(exception_copies(&oer_tools_analysis_elf::Elf::parse(&elf).unwrap()).is_err());
+        assert!(
+            exception_copies(&oer_tools_analysis_elf::Executable::read(&elf).unwrap()).is_err()
+        );
     }
 }

@@ -15,9 +15,12 @@ fn storage_extents_distinguish_empty_placement_from_a_stack_budget() {
     assert!(empty.nonempty().is_err());
     assert!(StorageBounds::new(512, 256).is_err());
     let bytes = object();
-    let file = Elf::parse(&bytes).unwrap();
-    let another = Elf::parse(&bytes).unwrap();
-    assert_ne!(file.capture_id(), another.capture_id());
+    let file = Object::read(&bytes).unwrap();
+    let another = Object::read(&bytes).unwrap();
+    assert_ne!(
+        file.contents().capture_id(),
+        another.contents().capture_id()
+    );
 }
 
 /// A relocatable RV32 object whose `.text` holds `f` and its alias `g` at
@@ -98,40 +101,161 @@ fn archive(magic: &[u8], members: &[(&str, &[u8])]) -> Vec<u8> {
     bytes
 }
 
-/// Each item of [`objects`] as its index, its name and either `None` for an
-/// object or the reason it is none.
+/// Each member of the archive `bytes` as its index, its name and either
+/// `None` for an object or the reason it is none.
 fn items(bytes: &[u8]) -> Vec<(usize, String, Option<Reason<'_>>)> {
-    objects(bytes)
+    Archive::read(bytes)
         .unwrap()
+        .members()
         .map(|item| match item {
-            Ok(object) => (object.index, object.member, None),
+            Ok(member) => (member.index, member.name, None),
             Err(not) => (not.index, not.member, Some(not.reason)),
         })
         .collect()
 }
 
 #[test]
-fn a_single_object_is_its_own_member_and_text_is_not_binary() {
+fn a_file_is_read_once_as_its_kind_and_text_is_not_binary() {
     let bytes = object();
     assert!(is_binary(&bytes));
     assert!(!is_binary(b"#include <stdint.h>\n"));
-    assert_eq!(items(&bytes), [(0, String::new(), None)]);
-    assert!(
-        Elf::executable(&bytes).is_err(),
-        "a relocatable object is no image"
+    assert!(matches!(File::read(&bytes), Ok(File::Object(_))));
+    assert!(Object::read(&bytes).is_ok());
+    let error = Executable::read(&bytes).err().unwrap().to_string();
+    assert!(error.contains("no static executable"), "{error}");
+    let image = executable();
+    assert!(matches!(File::read(&image), Ok(File::Executable(_))));
+    let error = Object::read(&image).err().unwrap().to_string();
+    assert!(error.contains("no relocatable object"), "{error}");
+    let archive = archive(b"!<arch>\n", &[("a.o", &bytes)]);
+    assert!(matches!(File::read(&archive), Ok(File::Archive(_))));
+}
+
+#[test]
+fn a_file_of_another_kind_or_no_elf_is_refused() {
+    // A shared object: `e_type` 3.
+    let mut shared = object();
+    shared[16..18].copy_from_slice(&3u16.to_le_bytes());
+    let error = File::read(&shared).err().unwrap().to_string();
+    assert!(error.contains("type 3"), "{error}");
+    assert!(File::read(b"#include <stdint.h>\n").is_err());
+    assert!(File::read(b"\x7fELF\x01").is_err());
+}
+
+#[test]
+fn an_archive_member_of_another_kind_is_no_object() {
+    let image = executable();
+    let bytes = archive(b"!<arch>\n", &[("image.elf", &image)]);
+    assert_eq!(
+        items(&bytes),
+        [(0, "image.elf".to_owned(), Some(Reason::NotRelocatable(2)))]
+    );
+}
+
+/// `bytes`, a relocatable object, as a linked executable at `base`: its
+/// type `ET_EXEC`, every section's address `base`, and each symbol's value
+/// and each relocation's offset moved by `base`, as a link writes them.
+/// With `move_places` false, only the sections move.
+fn linked(mut bytes: Vec<u8>, base: u32, move_places: bool) -> Vec<u8> {
+    let (sections, symbols, relocations) = {
+        let object = Object::read(&bytes).unwrap();
+        let contents = object.contents();
+        let sections: Vec<usize> = contents
+            .sections()
+            .filter(|s| s.allocated)
+            .map(|s| s.index)
+            .collect();
+        let symbols = contents
+            .sections()
+            .find(|s| s.kind == SectionKind::SymbolTable)
+            .map(|s| (usize::try_from(s.file_offset).unwrap(), s.data.len()))
+            .unwrap();
+        let relocations: Vec<(usize, usize)> = contents
+            .sections()
+            .filter(|s| s.kind == SectionKind::Rela)
+            .map(|s| (usize::try_from(s.file_offset).unwrap(), s.data.len()))
+            .collect();
+        (sections, symbols, relocations)
+    };
+    let word = |bytes: &mut Vec<u8>, at: usize, add: u32| {
+        let value = u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap());
+        bytes[at..at + 4].copy_from_slice(&(value + add).to_le_bytes());
+    };
+    bytes[16..18].copy_from_slice(&2u16.to_le_bytes());
+    // ELF32: e_shoff at 0x20, e_shentsize at 0x2e; sh_addr at 0x0c.
+    let table = u32::from_le_bytes(bytes[0x20..0x24].try_into().unwrap()) as usize;
+    let entry = u16::from_le_bytes(bytes[0x2e..0x30].try_into().unwrap()) as usize;
+    for &index in &sections {
+        word(&mut bytes, table + index * entry + 0x0c, base);
+    }
+    if move_places {
+        // Elf32_Sym: st_value at 4, st_shndx at 14, 16 bytes each.
+        let (at, length) = symbols;
+        for symbol in (at..at + length).step_by(16) {
+            let shndx = u16::from_le_bytes(bytes[symbol + 14..symbol + 16].try_into().unwrap());
+            if sections.contains(&usize::from(shndx)) {
+                word(&mut bytes, symbol + 4, base);
+            }
+        }
+        // Elf32_Rela: r_offset at 0, 12 bytes each.
+        for (at, length) in relocations {
+            for relocation in (at..at + length).step_by(12) {
+                word(&mut bytes, relocation, base);
+            }
+        }
+    }
+    bytes
+}
+
+#[test]
+fn contents_place_symbols_and_relocations_where_an_executable_has_addresses() {
+    let relocatable = object();
+    let object = Object::read(&relocatable).unwrap();
+    let text = object.contents().section_by_name(".text").unwrap().index;
+    let h = object.contents().symbol("h").unwrap();
+    assert_eq!(
+        h.place,
+        Place::InSection {
+            section: text,
+            offset: 8
+        }
+    );
+    let offsets = |contents: &Contents<'_>| {
+        contents
+            .relocations(text)
+            .unwrap()
+            .iter()
+            .map(|r| r.offset)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(offsets(object.contents()), [0, 4]);
+    // The same object linked at 0x1000: the same places, and addresses.
+    let bytes = linked(relocatable.clone(), 0x1000, true);
+    let image = Executable::read(&bytes).unwrap();
+    assert_eq!(image.contents().symbol("h").unwrap().place, h.place);
+    assert_eq!(image.symbol("h").unwrap().address, 0x1008);
+    assert_eq!(offsets(image.contents()), [0, 4]);
+    let at: Vec<u64> = image.relocations(text).unwrap().map(|r| r.at).collect();
+    assert_eq!(at, [0x1000, 0x1004]);
+    assert_eq!(image.section(text).unwrap().address, 0x1000);
+    // The undefined `data` has no place in a section.
+    assert_eq!(
+        image
+            .contents()
+            .symbols()
+            .find(|s| s.name == "data")
+            .unwrap()
+            .place,
+        Place::Undefined
     );
 }
 
 #[test]
-fn a_single_file_that_is_no_object_is_named_with_its_reason() {
-    assert_eq!(
-        items(b"#include <stdint.h>\n"),
-        [(0, String::new(), Some(Reason::NotElf))]
-    );
-    let malformed = b"\x7fELF\x01";
-    let Some(Reason::Malformed(_)) = items(malformed).remove(0).2 else {
-        panic!("an ELF magic without an ELF file is malformed");
-    };
+fn an_executable_with_a_symbol_below_its_section_is_refused() {
+    // The sections move, the symbols stay: each lies below its section.
+    let bytes = linked(object(), 0x1000, false);
+    let error = Executable::read(&bytes).err().unwrap().to_string();
+    assert!(error.contains("below its section"), "{error}");
 }
 
 #[test]
@@ -201,13 +325,19 @@ fn an_unreadable_member_is_reported_and_ends_the_archive() {
 
 #[test]
 fn an_archive_whose_header_cannot_be_read_is_refused() {
-    assert!(objects(b"!<arch>\nnot a member header").is_err());
+    assert!(Archive::read(b"!<arch>\nnot a member header").is_err());
 }
 
 #[test]
 fn a_member_that_is_no_object_becomes_an_error_naming_it() {
     let bytes = archive(b"!<arch>\n", &[("script.ld", b"SECTIONS {}\n")]);
-    let not = objects(&bytes).unwrap().next().unwrap().err().unwrap();
+    let not = Archive::read(&bytes)
+        .unwrap()
+        .members()
+        .next()
+        .unwrap()
+        .err()
+        .unwrap();
     assert_eq!(Error::from(not).to_string(), "script.ld: not an ELF object");
 }
 
@@ -264,7 +394,7 @@ fn executable() -> Vec<u8> {
 #[test]
 fn program_headers_section_kinds_and_header_flags_are_typed() {
     let bytes = executable();
-    let elf = Elf::executable(&bytes).unwrap();
+    let elf = Executable::read(&bytes).unwrap();
     let headers = elf.program_headers();
     assert_eq!(headers.len(), 2);
     assert_eq!(headers[0].kind, ProgramHeaderKind::Load);
@@ -280,7 +410,7 @@ fn program_headers_section_kinds_and_header_flags_are_typed() {
     assert!(headers[0].readable() && !headers[0].writable() && !headers[0].executable());
     assert_eq!(headers[1].kind, ProgramHeaderKind::Tls);
     // `EF_RISCV_FLOAT_ABI_SINGLE | EF_RISCV_RVE`, as the file holds it.
-    assert_eq!(elf.header_flags(), 0x2 | 0x8);
+    assert_eq!(elf.contents().header_flags(), 0x2 | 0x8);
     assert_eq!(elf.header().machine, 243);
     let data = elf.section_by_name(".dat").unwrap();
     assert_eq!((data.kind, data.file_offset), (SectionKind::Program, 116));
@@ -290,17 +420,17 @@ fn program_headers_section_kinds_and_header_flags_are_typed() {
         SectionKind::Other(3)
     );
     // No symbol table at all.
-    assert_eq!(elf.symbol_table_section(), None);
-    assert_eq!(elf.dynamic_symbols().count(), 0);
+    assert_eq!(elf.contents().symbol_table_section(), None);
+    assert_eq!(elf.contents().dynamic_symbols().count(), 0);
 }
 
 #[test]
 fn a_relocatable_object_names_its_symbol_table_section() {
     let bytes = object();
-    let elf = Elf::parse(&bytes).unwrap();
+    let object = Object::read(&bytes).unwrap();
+    let elf = object.contents();
     let table = elf.symbol_table_section().unwrap();
     assert_eq!(elf.section(table).unwrap().kind, SectionKind::SymbolTable);
-    assert!(elf.program_headers().is_empty());
     assert_eq!(elf.header_flags(), 0);
 }
 
@@ -312,7 +442,8 @@ fn section_views_share_raw_flags_including_tls() {
     let data = writer.section_id(StandardSection::Tls);
     writer.append_section_data(data, &[0; 4], 4);
     let bytes = writer.write().unwrap();
-    let elf = Elf::parse(&bytes).unwrap();
+    let object = Object::read(&bytes).unwrap();
+    let elf = object.contents();
     let text = elf.section_by_name(".text").unwrap();
     assert!(text.allocated && text.executable && !text.writable && !text.tls);
     let data = elf.section_by_name(".tdata").unwrap();
@@ -363,7 +494,8 @@ fn every_symbol_type_matches_the_object_reader_and_both_symbol_views() {
     }
     let bytes = writer.write().unwrap();
     let file = object::File::parse(bytes.as_slice()).unwrap();
-    let elf = Elf::parse(&bytes).unwrap();
+    let object = Object::read(&bytes).unwrap();
+    let elf = object.contents();
     for (st_type, expected) in (0_u8..).zip(expected) {
         let name = format!("type_{st_type}");
         assert_eq!(SymbolKind::of_type(st_type), expected, "{name}");
@@ -392,7 +524,7 @@ fn every_symbol_type_matches_the_object_reader_and_both_symbol_views() {
 #[test]
 fn a_section_holds_the_addresses_and_words_of_its_range_alone() {
     let bytes = executable();
-    let elf = Elf::parse(&bytes).unwrap();
+    let elf = Executable::read(&bytes).unwrap();
     let data = elf.section_by_name(".dat").unwrap();
     assert_eq!((data.address, data.size), (0x2000, 4));
     for (address, inside) in [
@@ -424,6 +556,6 @@ fn the_entry_point_is_the_headers() {
     header[24..28].copy_from_slice(&0x2f00_0000u32.to_le_bytes());
     header[40..42].copy_from_slice(&52u16.to_le_bytes());
     header[46..48].copy_from_slice(&40u16.to_le_bytes());
-    let file = Elf::parse(&header).unwrap();
+    let file = Executable::read(&header).unwrap();
     assert_eq!(file.entry(), 0x2f00_0000);
 }

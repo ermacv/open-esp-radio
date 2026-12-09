@@ -115,7 +115,10 @@ impl Fixture {
                 object.add_section(Vec::new(), name.as_bytes().to_vec(), SectionKind::Debug);
             object.append_section_data(section, &bytes, 1);
         }
-        Rc::from(object.write().unwrap())
+        // A link of it at zero: a static executable.
+        let mut bytes = object.write().unwrap();
+        bytes[16..18].copy_from_slice(&2u16.to_le_bytes());
+        Rc::from(bytes)
     }
 }
 fn read_fixture(elf: &Rc<[u8]>) -> (Dwarf, TypeFacts) {
