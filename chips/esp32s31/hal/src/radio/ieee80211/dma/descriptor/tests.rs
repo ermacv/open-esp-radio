@@ -5,29 +5,24 @@
 use super::*;
 use oer_portable_mmio::LayoutWord;
 
-/// A receive control word by its fields: the stand's completed images
-/// carry the received length 268 in a 1664-byte buffer.
-fn completed(owner: Flag, sosf: Flag, offset: Flag, size: u16) -> WifiRxDmaDescriptorControl {
+/// `0xc043_0680`: the stand's LAST image at exhaustion, owner and done set,
+/// the received length 268 in a 1664-byte buffer.
+fn last_at_exhaustion() -> WifiRxDmaDescriptorControl {
     WifiRxDmaDescriptorControl::ZERO
-        .with_owner(owner == Flag::Set)
+        .with_owner(true)
         .with_rx_done(true)
-        .with_sosf(sosf == Flag::Set)
-        .with_offset(offset == Flag::Set)
         .with_length(268)
-        .and_then(|word| word.with_size(size))
+        .and_then(|word| word.with_size(1664))
         .expect("the stand's fields fit")
 }
 
-/// One bit of the stand's image.
-#[derive(Clone, Copy, PartialEq)]
-enum Flag {
-    Set,
-    Clear,
-}
-
-/// `0xc043_0680`: the stand's LAST image at exhaustion.
-fn last_at_exhaustion() -> WifiRxDmaDescriptorControl {
-    completed(Flag::Set, Flag::Clear, Flag::Clear, 1664)
+/// `0x4043_0680`: the same image with the owner clear.
+fn done_without_owner() -> WifiRxDmaDescriptorControl {
+    WifiRxDmaDescriptorControl::ZERO
+        .with_rx_done(true)
+        .with_length(268)
+        .and_then(|word| word.with_size(1664))
+        .expect("the stand's fields fit")
 }
 
 #[test]
@@ -53,10 +48,7 @@ fn an_armed_rx_word_is_the_stand_s_armed_image() {
 fn detaching_clears_only_the_owner_bit() {
     // The stand's LAST image at exhaustion and its detached form.
     assert_eq!(rx_detached_word(last_at_exhaustion()).word(), 0x4043_0680);
-    assert_eq!(
-        rx_detached_word(completed(Flag::Clear, Flag::Clear, Flag::Clear, 1664)).word(),
-        0x4043_0680
-    );
+    assert_eq!(rx_detached_word(done_without_owner()).word(), 0x4043_0680);
 }
 
 #[test]
@@ -66,19 +58,23 @@ fn rearming_restores_the_armed_image_and_keeps_unrelated_bits() {
         Some(0x81a0_0680)
     );
     assert_eq!(
-        rx_rearm_word(completed(Flag::Clear, Flag::Clear, Flag::Clear, 1664))
-            .map(|word0| word0.word()),
+        rx_rearm_word(done_without_owner()).map(|word0| word0.word()),
         Some(0x81a0_0680)
     );
     // SOSF (bit 29) is cleared, OFFSET (bit 28) kept.
+    let first_with_offset = last_at_exhaustion().with_sosf(true).with_offset(true);
     assert_eq!(
-        rx_rearm_word(completed(Flag::Set, Flag::Set, Flag::Set, 1664)).map(|word0| word0.word()),
+        rx_rearm_word(first_with_offset).map(|word0| word0.word()),
         Some(0x91a0_0680)
     );
-    assert_eq!(
-        rx_rearm_word(completed(Flag::Set, Flag::Clear, Flag::Clear, 0)),
-        None
-    );
+    // A buffer of no bytes cannot be armed again.
+    let empty_buffer = WifiRxDmaDescriptorControl::ZERO
+        .with_owner(true)
+        .with_rx_done(true)
+        .with_length(268)
+        .and_then(|word| word.with_size(0))
+        .expect("the fields fit");
+    assert_eq!(rx_rearm_word(empty_buffer), None);
 }
 
 #[test]
