@@ -2,7 +2,6 @@ use super::*;
 use crate::serial::PhyI2cError;
 use oer_portable_clock::Timer;
 mod power;
-mod wifi_i2c;
 pub(crate) struct TestDelay;
 impl crate::executor::wait::PhyShortDelay for TestDelay {
     const MAX_MICROS: u32 = 20;

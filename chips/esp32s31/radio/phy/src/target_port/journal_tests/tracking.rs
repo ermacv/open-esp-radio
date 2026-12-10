@@ -892,7 +892,6 @@ async fn vendor_pass(
 ) -> Result<crate::tracking::parameters::PhyParamTrackingOutcome, Child> {
     use crate::tracking::parameters::{
         PhyParamTrackingRfpllTransition, PhyParamTrackingTxPowerTransition,
-        PhyParamTrackingWifiI2cTransition,
     };
     let mut outcome = crate::tracking::parameters::PhyParamTrackingOutcome {
         tracking_inhibited: policy.tracking_inhibited,
@@ -920,12 +919,8 @@ async fn vendor_pass(
                 .map_err(|_| Child::Rfpll)?;
     }
     before(Child::WifiI2c, grant);
-    outcome.wifi_i2c_changed = crate::executor::step::wifi_i2c::run_param_wifi_i2c(
-        timer,
-        PhyParamTrackingWifiI2cTransition::new(state),
-        hardware,
-    )
-    .map_err(|_| Child::WifiI2c)?;
+    outcome.wifi_i2c_changed =
+        crate::tracking::i2c::track(timer, hardware, state).map_err(|_| Child::WifiI2c)?;
     before(Child::TxPower, grant);
     let (power, _, _) = crate::executor::step::power::run_param_tx_power::<RomShortDelay, _, _>(
         timer,
@@ -1202,15 +1197,8 @@ fn a_disabled_child_does_not_run() {
         |log| ours = Some(pass(log, warm, disabled)),
         |log| {
             let _ran = over(log, warm, async |timer, hardware, _grant, state| {
-                use crate::tracking::parameters::{
-                    PhyParamTrackingTxPowerTransition, PhyParamTrackingWifiI2cTransition,
-                };
-                crate::executor::step::wifi_i2c::run_param_wifi_i2c(
-                    timer,
-                    PhyParamTrackingWifiI2cTransition::new(state),
-                    hardware,
-                )
-                .expect("the I2C band ends");
+                use crate::tracking::parameters::PhyParamTrackingTxPowerTransition;
+                crate::tracking::i2c::track(timer, hardware, state).expect("the I2C band ends");
                 let (power, _, _) =
                     crate::executor::step::power::run_param_tx_power::<RomShortDelay, _, _>(
                         timer,

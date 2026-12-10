@@ -18,9 +18,7 @@ use crate::{
     rx::iq::PhyRxIqInitParameters,
     rx::saturation::PhyRxSaturation,
     tracking::calibration::PhyCalibrationTrackingParameters,
-    tracking::i2c::{
-        PhyWifiI2cTrackingBand, PhyWifiI2cTrackingOutcome, PhyWifiI2cTrackingParameters,
-    },
+    tracking::i2c::PhyWifiI2cTrackingBand,
     tracking::power::{PhyTxPowerTrackingOutcome, PhyTxPowerTrackingParameters},
     tx::chain::TxResults,
     tx::dc_power_detector::{PhyTxDcPwdetOutcome, PhyTxDcPwdetParameters},
@@ -339,15 +337,19 @@ impl PhyState {
         &self.config
     }
 
-    pub const fn wifi_i2c_tracking_parameters(&self) -> PhyWifiI2cTrackingParameters {
-        PhyWifiI2cTrackingParameters {
-            current_temperature: self.common.temperature,
-            previous_band: self.wifi.tx_i2c_tracking_band,
-        }
+    /// The temperature the last sample gave.
+    pub(crate) const fn temperature(&self) -> i16 {
+        self.common.temperature
     }
 
-    pub fn apply_wifi_i2c_tracking_outcome(&mut self, outcome: PhyWifiI2cTrackingOutcome) {
-        self.wifi.tx_i2c_tracking_band = outcome.band;
+    /// The Wi-Fi PHY-I2C band the tracking last wrote.
+    pub(crate) const fn wifi_i2c_band(&self) -> PhyWifiI2cTrackingBand {
+        self.wifi.tx_i2c_tracking_band
+    }
+
+    /// Write the band the tracking has just written to the bus.
+    pub(crate) const fn set_wifi_i2c_band(&mut self, band: PhyWifiI2cTrackingBand) {
+        self.wifi.tx_i2c_tracking_band = band;
     }
 
     pub(crate) fn tracking_gain_generator(

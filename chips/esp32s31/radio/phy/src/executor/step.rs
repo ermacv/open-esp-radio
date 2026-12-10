@@ -2,7 +2,6 @@
 mod io;
 pub(crate) mod power;
 pub(crate) mod rfpll;
-pub(crate) mod wifi_i2c;
 pub(crate) use io::Registers;
 use oer_portable_cooperate::CooperativeTimer as Timer;
 
