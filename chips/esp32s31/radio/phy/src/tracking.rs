@@ -7,10 +7,6 @@ pub(crate) mod parameters;
 pub(crate) mod power;
 pub(crate) mod rfpll;
 
-/// The temperature band Wi-Fi I2C tracking last applied, which
-/// [`crate::PhyState::wifi_i2c_band`] reports.
-pub use i2c::PhyWifiI2cTrackingBand;
-
 pub(crate) mod temperature;
 
 /// Terminal shared-PHY policy and its required hardware postcondition.

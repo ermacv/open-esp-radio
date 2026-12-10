@@ -338,12 +338,12 @@ impl PhyState {
     }
 
     /// The temperature the last sample gave.
-    pub const fn temperature(&self) -> i16 {
+    pub(crate) const fn temperature(&self) -> i16 {
         self.common.temperature
     }
 
     /// The Wi-Fi PHY-I2C band the tracking last wrote.
-    pub const fn wifi_i2c_band(&self) -> PhyWifiI2cTrackingBand {
+    pub(crate) const fn wifi_i2c_band(&self) -> PhyWifiI2cTrackingBand {
         self.wifi.tx_i2c_tracking_band
     }
 
