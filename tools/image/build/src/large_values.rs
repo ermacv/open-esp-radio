@@ -460,12 +460,44 @@ impl Collector {
             }
         }
         // Cargo copies uplifts across filesystems. Content proves the copied
-        // unit only when it is unique; byte-identical variants stay ambiguous.
+        // unit only when it is unique. Among byte-identical units, this
+        // build's is the one its driver compiled: a unit of an earlier
+        // driver stays beside it with its own hash and the same bytes.
+        if copies.len() > 1 {
+            copies.retain(|path| self.compiled_by_this_driver(cache, path, artifact));
+        }
         match copies.as_slice() {
             [path] => Ok(path.clone()),
             [] => Err(format!("no hashed Cargo artifact for {}", selected.display()).into()),
             _ => Err(format!("ambiguous copied Cargo artifact for {}", selected.display()).into()),
         }
+    }
+
+    /// Whether this build's driver wrote the taken sidecar of the hashed
+    /// unit `path` of `artifact`.
+    fn compiled_by_this_driver(
+        &self,
+        cache: &impl Cache,
+        path: &Path,
+        artifact: &Artifact,
+    ) -> bool {
+        let Some(stem) = path.file_stem().and_then(|stem| stem.to_str()) else {
+            return false;
+        };
+        let name = if artifact.executable.is_some() {
+            Some(stem)
+        } else {
+            stem.strip_prefix("lib")
+        };
+        name.and_then(|name| {
+            cache
+                .read(&oer_tools_image_taken::sidecar_path(
+                    &path.with_file_name(name),
+                ))
+                .ok()
+        })
+        .and_then(|bytes| serde_json::from_slice::<oer_tools_image_taken::Sidecar>(&bytes).ok())
+        .is_some_and(|sidecar| sidecar.driver_id == self.driver_id)
     }
 
     fn facts(&self, cache: &impl Cache, artifact: &Artifact, manifest: &Path) -> Result<Value> {

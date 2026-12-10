@@ -405,6 +405,16 @@ fn copied_uplifts_in_a_separate_build_directory_require_unique_matching_outputs(
                 .replace("0123456789abcdef", "1111111111111111"),
         );
         view.copy(&duplicate, &hashed, 10);
+        // A byte-equal unit this build's driver did not compile (it has no
+        // taken sidecar of this driver) is not this build's.
+        assert_eq!(
+            collector
+                .artifact(&view, &artifact)
+                .expect("this build's unit"),
+            hashed
+        );
+        // Two of this driver's stay ambiguous.
+        taken(&view, &deps, "fixture", "1111111111111111", 11);
         assert!(
             collector
                 .artifact(&view, &artifact)
@@ -413,6 +423,7 @@ fn copied_uplifts_in_a_separate_build_directory_require_unique_matching_outputs(
                 .contains("ambiguous copied Cargo artifact")
         );
         view.remove(&duplicate);
+        view.remove(&deps.join("fixture-1111111111111111.taken.json"));
     }
 }
 
@@ -785,4 +796,54 @@ fn a_package_ids_name_is_its_specs_or_its_sources_last_segment() {
         Some("member")
     );
     assert_eq!(package_name("fixture"), None);
+}
+
+#[test]
+fn of_equal_copied_units_the_one_this_driver_compiled_is_this_builds() {
+    let view = View::default();
+    let manifest = Path::new("/root/Cargo.toml");
+    view.file(manifest, b"fixture", 0);
+    let release = Path::new("/root/outputs/firmware");
+    let intermediates = Path::new("/root/intermediates/firmware");
+    let deps = intermediates.join("deps");
+    let collector = collector(manifest, release, intermediates);
+    // The unit an earlier driver compiled stays beside this build's, with
+    // its own hash and the same bytes: the driver's flag changes the hash
+    // alone.
+    let earlier = deps.join("fixture-1111111111111111");
+    let current = deps.join("fixture-0123456789abcdef");
+    for path in [&earlier, &current] {
+        view.file(path, b"the same unit", 10);
+    }
+    let mut stale: oer_tools_image_taken::Sidecar =
+        serde_json::from_slice(&sidecar("fixture", "1111111111111111")).unwrap();
+    stale.driver_id = "earlier".into();
+    view.file(
+        &oer_tools_image_taken::sidecar_path(&earlier),
+        &serde_json::to_vec(&stale).unwrap(),
+        11,
+    );
+    taken(&view, &deps, "fixture", "0123456789abcdef", 11);
+    let uplift = release.join("fixture");
+    view.copy(&uplift, &current, 12);
+    let artifact: Artifact = serde_json::from_value(serde_json::json!({
+        "reason":"compiler-artifact","package_id":"fixture","manifest_path":manifest,
+        "target":{"name":"fixture","kind":["bin"]},"filenames":[uplift],"executable":uplift}))
+    .expect("Cargo artifact");
+    assert_eq!(
+        collector
+            .artifact(&view, &artifact)
+            .expect("this build's unit"),
+        current
+    );
+    // Two equal units of this driver stay ambiguous: content cannot tell
+    // them apart and neither is older.
+    taken(&view, &deps, "fixture", "1111111111111111", 11);
+    assert!(
+        collector
+            .artifact(&view, &artifact)
+            .unwrap_err()
+            .to_string()
+            .contains("ambiguous copied Cargo artifact")
+    );
 }
