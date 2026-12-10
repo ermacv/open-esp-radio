@@ -621,20 +621,6 @@ impl fmt::Display for Reason<'_> {
     }
 }
 
-impl<'data> NotObject<'data> {
-    /// The member's bytes, where the archive holds them: none for a thin
-    /// archive's member or an unreadable one.
-    pub fn bytes(&self) -> Option<&'data [u8]> {
-        match self.reason {
-            Reason::NotElf(bytes)
-            | Reason::Bitcode(bytes)
-            | Reason::Malformed(_, bytes)
-            | Reason::NotRelocatable(_, bytes) => Some(bytes),
-            Reason::Thin | Reason::Unreadable(_) => None,
-        }
-    }
-}
-
 impl fmt::Display for NotObject<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         if self.member.is_empty() {

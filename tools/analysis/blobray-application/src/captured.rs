@@ -48,35 +48,28 @@ pub(crate) fn visit_members<'e>(
         context: context.into(),
         message: error.to_string(),
     };
-    if !matches!(kind, ContainerKind::Archive | ContainerKind::ThinArchive) {
-        visit(
-            Member {
-                id: ObjectId {
-                    artifact: executable.id().clone(),
-                    location: ObjectLocation::Standalone,
-                },
-                name: None,
-                bytes: Ok(source),
-            },
-            control,
-        )?;
-        return Ok(Container {
-            kind,
-            framing: None,
-        });
-    }
+    // An archive is walked by its members; any other file, read or refused,
+    // is its own one member.
     let archive = match oer_tools_analysis_elf::File::read(source) {
         Ok(oer_tools_analysis_elf::File::Archive(archive)) => archive,
-        Ok(_) => {
-            return Err(Error::new(
-                ErrorCode::Invariant,
-                "an archive's magic read as another file",
-            ));
-        }
-        Err(error) => {
+        Ok(
+            oer_tools_analysis_elf::File::Object(_) | oer_tools_analysis_elf::File::Executable(_),
+        )
+        | Err(_) => {
+            visit(
+                Member {
+                    id: ObjectId {
+                        artifact: executable.id().clone(),
+                        location: ObjectLocation::Standalone,
+                    },
+                    name: None,
+                    bytes: Ok(source),
+                },
+                control,
+            )?;
             return Ok(Container {
                 kind,
-                framing: Some(framing("archive header; membership unknown", &error)),
+                framing: None,
             });
         }
     };
@@ -84,19 +77,20 @@ pub(crate) fn visit_members<'e>(
         control.checkpoint(1)?;
         let (index, name, bytes) = match item {
             Ok(member) => (member.index, member.name, Ok(member.bytes)),
-            Err(not) => match not.reason {
-                oer_tools_analysis_elf::Reason::Unreadable(error) => {
-                    return Ok(Container {
-                        kind,
-                        framing: Some(framing(
-                            "archive member; remaining membership unknown",
-                            &error,
-                        )),
-                    });
+            Err(oer_tools_analysis_elf::NotObject {
+                index,
+                member,
+                reason,
+            }) => match reason {
+                oer_tools_analysis_elf::Reason::NotElf(bytes)
+                | oer_tools_analysis_elf::Reason::Bitcode(bytes)
+                | oer_tools_analysis_elf::Reason::Malformed(_, bytes)
+                | oer_tools_analysis_elf::Reason::NotRelocatable(_, bytes) => {
+                    (index, member, Ok(bytes))
                 }
                 oer_tools_analysis_elf::Reason::Thin => (
-                    not.index,
-                    not.member,
+                    index,
+                    member,
                     Err(Diagnostic {
                         code: DiagnosticCode::MissingMember,
                         context: "thin member".into(),
@@ -105,11 +99,14 @@ pub(crate) fn visit_members<'e>(
                             .into(),
                     }),
                 ),
-                _ => {
-                    let bytes = not.bytes().ok_or_else(|| {
-                        Error::new(ErrorCode::Invariant, "an archive member without its bytes")
-                    })?;
-                    (not.index, not.member, Ok(bytes))
+                oer_tools_analysis_elf::Reason::Unreadable(error) => {
+                    return Ok(Container {
+                        kind,
+                        framing: Some(framing(
+                            "archive member; remaining membership unknown",
+                            &error,
+                        )),
+                    });
                 }
             },
         };
