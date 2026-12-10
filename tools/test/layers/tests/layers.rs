@@ -6952,11 +6952,6 @@ const ERROR_STATES: &[(&str, usize, &str)] = &[
         BY_PHY_PROGRAMS,
     ),
     (
-        "chips/esp32s31/radio/phy/src/tracking/power.rs",
-        1,
-        BY_PHY_PROGRAMS,
-    ),
-    (
         "chips/esp32s31/radio/phy/src/tracking/rfpll.rs",
         1,
         BY_PHY_PROGRAMS,
@@ -9579,12 +9574,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "clippy::result_large_err",
         1,
         "a registration's failure is its report, made once an operation",
-    ),
-    (
-        "chips/esp32s31/radio/phy/src/tracking/parameters.rs",
-        "dead_code",
-        1,
-        "the pinned ESP32-S31 policy disables diagnostic printing",
     ),
     (
         "chips/family/app/src/lib.rs",
