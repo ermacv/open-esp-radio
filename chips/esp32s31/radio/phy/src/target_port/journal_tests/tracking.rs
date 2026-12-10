@@ -836,7 +836,6 @@ const fn policy(threshold: Option<u8>) -> crate::tracking::parameters::PhyParamT
         rfpll_cap_tracking_enabled: true,
         rfpll_cap_tracking_threshold: None,
         calibration_tracking_threshold: threshold,
-        diagnostics: crate::tracking::parameters::PhyTrackingDiagnostics::Disabled,
         calibration_tracking_enabled: true,
     }
 }
@@ -890,9 +889,7 @@ async fn vendor_pass(
     policy: crate::tracking::parameters::PhyParamTrackingPolicy,
     commands: &mut std::vec::Vec<(Child, usize)>,
 ) -> Result<crate::tracking::parameters::PhyParamTrackingOutcome, Child> {
-    use crate::tracking::parameters::{
-        PhyParamTrackingRfpllTransition, PhyParamTrackingTxPowerTransition,
-    };
+    use crate::tracking::parameters::PhyParamTrackingRfpllTransition;
     let mut outcome = crate::tracking::parameters::PhyParamTrackingOutcome {
         tracking_inhibited: policy.tracking_inhibited,
         rfpll_corrected: false,
@@ -922,14 +919,10 @@ async fn vendor_pass(
     outcome.wifi_i2c_changed =
         crate::tracking::i2c::track(timer, hardware, state).map_err(|_| Child::WifiI2c)?;
     before(Child::TxPower, grant);
-    let (power, _, _) = crate::executor::step::power::run_param_tx_power::<RomShortDelay, _, _>(
-        timer,
-        PhyParamTrackingTxPowerTransition::new(policy.diagnostics, state),
-        hardware,
-        false,
+    outcome.tx_power.wifi = crate::target_port::tracking::tx_power::<RomShortDelay, _, _, _>(
+        timer, hardware, grant, state,
     )
-    .await;
-    outcome.tx_power.wifi = power.map_err(|_| Child::TxPower)?;
+    .map_err(|_| Child::TxPower)?;
     if policy.calibration_tracking_enabled {
         before(Child::Calibration, grant);
         outcome.calibration = calibration::<RomShortDelay, _, _, _, _>(
@@ -1182,8 +1175,9 @@ fn a_failed_child_ends_the_pass_before_the_temperature() {
 }
 
 /// A policy without the RFPLL and the calibration runs neither: the trace
-/// is the vendor order's without them, no grant is asked, the outcome
-/// names neither.
+/// is the vendor order's without them, the outcome names neither, and the
+/// one grant asked is the TX power's around its gain publication
+/// (`phy_wifi_set_tx_gain_new`), requested then released.
 #[test]
 fn a_disabled_child_does_not_run() {
     let disabled = crate::tracking::parameters::PhyParamTrackingPolicy {
@@ -1196,18 +1190,12 @@ fn a_disabled_child_does_not_run() {
         ready,
         |log| ours = Some(pass(log, warm, disabled)),
         |log| {
-            let _ran = over(log, warm, async |timer, hardware, _grant, state| {
-                use crate::tracking::parameters::PhyParamTrackingTxPowerTransition;
+            let _ran = over(log, warm, async |timer, hardware, grant, state| {
                 crate::tracking::i2c::track(timer, hardware, state).expect("the I2C band ends");
-                let (power, _, _) =
-                    crate::executor::step::power::run_param_tx_power::<RomShortDelay, _, _>(
-                        timer,
-                        PhyParamTrackingTxPowerTransition::new(disabled.diagnostics, state),
-                        hardware,
-                        false,
-                    )
-                    .await;
-                power.expect("the TX power ends");
+                crate::target_port::tracking::tx_power::<RomShortDelay, _, _, _>(
+                    timer, hardware, grant, state,
+                )
+                .expect("the TX power ends");
                 crate::analog::temperature::temperature(
                     timer,
                     hardware,
@@ -1227,5 +1215,182 @@ fn a_disabled_child_does_not_run() {
     };
     assert!(!outcome.rfpll_corrected);
     assert_eq!(outcome.calibration, CalibrationProgress::default());
-    assert!(ran.edges.is_empty());
+    assert!(outcome.tx_power.wifi);
+    let [(true, _), (false, _)] = ran.edges[..] else {
+        panic!("the TX power's one grant, released: {:?}", ran.edges)
+    };
+}
+
+/// A state whose temperature has moved 60 degrees from the TX power's
+/// last tracking: its gain base is recomputed and differs from the one
+/// published.
+fn power_due(state: &mut PhyState) {
+    fresh(state);
+    state.apply_temperature_outcome(at(60));
+}
+
+/// The gain base the TX power's decision gives over `state`.
+fn power_gain_base(state: &PhyState) -> i8 {
+    crate::tracking::power::decide_tx_power_tracking(
+        crate::tracking::power::PhyTxPowerTrackingRequest {
+            enabled: true,
+            wifi_channel: state.current_wifi_channel(),
+        },
+        state.tx_power_tracking_parameters(),
+    )
+    .gain_base
+}
+
+/// `phy_txpwr_cal_track_new` for Wi-Fi written out as HAL operations: the
+/// BBPLL calibration on; `phy_wifi_set_tx_gain_new`'s grant, force, the 32
+/// records of Wi-Fi's bank from the table memory's base, release and
+/// grant released; the BBPLL calibration off (SOURCE: libphy, Blobray
+/// `function-records`, pin `esp32s31/libphy`).
+fn vendor_tx_power<A: Answers>(
+    timer: &super::Stepping<'_>,
+    hardware: &mut Hardware<'_, '_, A>,
+    grant: &mut Grant<'_, A>,
+    state: &PhyState,
+    gain_base: i8,
+) {
+    use oer_chips_esp32s31_hal::{
+        radio::phy::{i2c::configure_bbpll_calibration, memory},
+        types::{PhyBbpllCalibration, PhyGainMemoryEntry},
+    };
+    configure_bbpll_calibration(hardware, PhyBbpllCalibration::Enabled);
+    grant.set_grant_protect(true).expect("the grant is free");
+    crate::analog::pbus::force_txrx::<RomShortDelay, _>(timer, hardware, ForceTxRx::Hold);
+    let base = memory::read_table_memory_base_index(hardware);
+    let mut generator = state.tracking_gain_generator(state.current_wifi_channel(), gain_base);
+    for entry in 0..32u8 {
+        let value = crate::channel::next_wifi_tx_gain(&mut generator);
+        let (seed, config) = state
+            .tracking_gain_seed(value.gain_64)
+            .expect("a seed row the profile selects");
+        memory::program_gain_memory_entry(
+            hardware,
+            PhyGainMemoryEntry::transmit(
+                base.wrapping_add(entry),
+                value.gain_72,
+                value.gain_64,
+                value.gain_32,
+                seed,
+                config,
+            ),
+        );
+    }
+    crate::analog::pbus::force_txrx::<RomShortDelay, _>(timer, hardware, ForceTxRx::Release);
+    grant.set_grant_protect(false).expect("the grant is held");
+    configure_bbpll_calibration(hardware, PhyBbpllCalibration::Disabled);
+}
+
+/// The TX power's whole trace is the vendor's order written out, the
+/// grant's two edges where that order puts them, and the new gain base
+/// with the temperature it was recomputed at written into the state.
+#[test]
+fn the_tx_power_publishes_wifi_gain_in_the_vendor_order() {
+    let mut ours = None;
+    let mut vendor = None;
+    let difference = oer_tools_test_journal::compare_runs(
+        ready,
+        |log| {
+            ours = Some(over(
+                log,
+                power_due,
+                async |timer, hardware, grant, state| {
+                    crate::target_port::tracking::tx_power::<RomShortDelay, _, _, _>(
+                        timer, hardware, grant, state,
+                    )
+                },
+            ));
+        },
+        |log| {
+            vendor = Some(over(
+                log,
+                power_due,
+                async |timer, hardware, grant, state| {
+                    let gain_base = power_gain_base(state);
+                    vendor_tx_power(timer, hardware, grant, state, gain_base);
+                    gain_base
+                },
+            ));
+        },
+    );
+    assert_eq!(difference, None);
+    let (Some(ours), Some(vendor)) = (ours, vendor) else {
+        panic!("both ran")
+    };
+    assert_eq!(ours.answer, Ok(true));
+    assert_eq!(ours.edges, vendor.edges);
+    assert_eq!(ours.edges.len(), 2);
+    let gain_base = vendor.answer;
+    assert_ne!(gain_base, 0, "the published base was 0: a change");
+    let parameters = ours.state.tx_power_tracking_parameters();
+    assert_eq!(parameters.wifi_gain_base, gain_base);
+    assert_eq!(parameters.previous_tracking_gain_base, gain_base);
+    assert_eq!(parameters.previous_tracking_temperature, 60);
+}
+
+/// A gain base the decision keeps is no work: the second pass at the same
+/// temperature reaches no hardware and asks no grant.
+#[test]
+fn an_unchanged_gain_base_touches_no_hardware() {
+    let ran = over(
+        &mut JournalLog::new(ready()),
+        power_due,
+        async |timer, hardware, grant, state| {
+            let first = crate::target_port::tracking::tx_power::<RomShortDelay, _, _, _>(
+                timer, hardware, grant, state,
+            );
+            let accesses = grant.log.accesses().len();
+            let second = crate::target_port::tracking::tx_power::<RomShortDelay, _, _, _>(
+                timer, hardware, grant, state,
+            );
+            (first, second, grant.log.accesses().len() - accesses)
+        },
+    );
+    assert_eq!(ran.answer, (Ok(true), Ok(false), 0));
+    assert_eq!(ran.edges.len(), 2, "the first pass's grant alone");
+}
+
+/// A refused grant ends the TX power with its error after the take-downs:
+/// the grant's own, which releases all the same (a level's stop writes
+/// known values, `scope::within`), then the BBPLL calibration's, on and
+/// then off; the force and the gain are never reached.
+#[test]
+fn a_refused_grant_takes_down_the_bbpll_calibration() {
+    use oer_chips_esp32s31_hal::{
+        radio::phy::i2c::configure_bbpll_calibration, types::PhyBbpllCalibration,
+    };
+    let mut ours = None;
+    let difference = oer_tools_test_journal::compare_runs(
+        ready,
+        |log| {
+            ours = Some(over(
+                log,
+                power_due,
+                async |timer, hardware, grant, state| {
+                    // Held already: the request is refused.
+                    grant.held = true;
+                    crate::target_port::tracking::tx_power::<RomShortDelay, _, _, _>(
+                        timer, hardware, grant, state,
+                    )
+                },
+            ));
+        },
+        |log| {
+            let _ran = over(log, power_due, async |_timer, hardware, _grant, _state| {
+                configure_bbpll_calibration(hardware, PhyBbpllCalibration::Enabled);
+                configure_bbpll_calibration(hardware, PhyBbpllCalibration::Disabled);
+            });
+        },
+    );
+    assert_eq!(difference, None);
+    let Some(ours) = ours else {
+        panic!("the TX power ran")
+    };
+    assert_eq!(ours.answer, Err(PhyTargetPortError::HardwareInvariant));
+    let [(false, _)] = ours.edges[..] else {
+        panic!("the grant's take-down alone: {:?}", ours.edges)
+    };
 }

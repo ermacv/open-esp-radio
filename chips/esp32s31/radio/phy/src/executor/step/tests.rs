@@ -1,7 +1,6 @@
 use super::*;
 use crate::serial::PhyI2cError;
 use oer_portable_clock::Timer;
-mod power;
 pub(crate) struct TestDelay;
 impl crate::executor::wait::PhyShortDelay for TestDelay {
     const MAX_MICROS: u32 = 20;
@@ -49,10 +48,6 @@ pub(crate) struct Io {
     rfpll_statuses: Vec<crate::tracking::rfpll::search::Status>,
     rfpll_samples: usize,
     rfpll_failure: Option<usize>,
-    power_actions: Vec<crate::tracking::power::PhyTxPowerTrackingAction>,
-    power_failure: Option<usize>,
-    power_gain_entries: Vec<oer_chips_esp32s31_hal::types::PhyGainMemoryEntry>,
-    power_gain_failure: Option<usize>,
     byte: u8,
     busy: Rc<Cell<bool>>,
     pub(crate) atoms: Rc<Cell<usize>>,
@@ -236,29 +231,6 @@ impl Registers for Io {
             super::io::Io::Test(self),
             clock,
         )
-    }
-    fn advance_power<
-        D: crate::executor::wait::PhyShortDelay,
-        C: oer_portable_clock::Clock
-            + oer_portable_settle::SettleCounter
-            + crate::executor::wait::WaitTally,
-    >(
-        &mut self,
-        child: &mut crate::tracking::parameters::PhyParamTrackingTxPowerTransition<'_>,
-        gain: &mut super::power::Cursor,
-        action: crate::tracking::power::PhyTxPowerTrackingAction,
-        clock: &C,
-        measured: bool,
-    ) -> Step {
-        super::power::advance::<D, _, oer_chips_esp32s31_hal::radio::phy::registers::ChipPlacement>(
-            &mut super::io::Io::Test(self),
-            child,
-            gain,
-            action,
-            clock,
-            measured,
-        )
-        .unwrap_or_else(Step::Failure)
     }
 }
 fn context() -> (Waker, Arc<WakeCount>) {

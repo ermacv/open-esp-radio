@@ -126,6 +126,13 @@ impl From<crate::fault::PhyFault> for PhyTargetPortError {
     }
 }
 
+/// A level that cannot fail is no port's failure.
+impl From<core::convert::Infallible> for PhyTargetPortError {
+    fn from(never: core::convert::Infallible) -> Self {
+        match never {}
+    }
+}
+
 /// Failure while completing a finite target PHY hardware operation.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PhyTargetPortError {

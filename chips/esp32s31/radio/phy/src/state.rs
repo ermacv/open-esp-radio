@@ -19,7 +19,7 @@ use crate::{
     rx::saturation::PhyRxSaturation,
     tracking::calibration::PhyCalibrationTrackingParameters,
     tracking::i2c::PhyWifiI2cTrackingBand,
-    tracking::power::{PhyTxPowerTrackingOutcome, PhyTxPowerTrackingParameters},
+    tracking::power::PhyTxPowerTrackingParameters,
     tx::chain::TxResults,
     tx::dc_power_detector::{PhyTxDcPwdetOutcome, PhyTxDcPwdetParameters},
 };
@@ -567,16 +567,16 @@ impl PhyState {
         }
     }
 
-    /// Commit a completed tracking transaction to the live radio owner.
-    pub fn apply_tx_power_tracking_outcome(&mut self, outcome: PhyTxPowerTrackingOutcome) {
-        if !outcome.gain_updated {
-            return;
-        }
+    /// Write the tracking's new gain base, with the temperature it was
+    /// recomputed at as the tracking's reference: the vendor's writes of
+    /// `phy_param+0x4`, `+0x122` and Wi-Fi's `+0x123` in
+    /// `phy_txpwr_cal_track_new`, before the gain's publication.
+    pub(crate) fn set_tx_power_tracking(&mut self, gain_base: i8) {
         self.common
             .references
-            .commit_power_tracking(outcome.tracking_temperature);
-        self.common.tracking_gain_base = outcome.tracking_gain_base;
-        self.wifi.tracking_gain_base = outcome.wifi_gain_base as u8;
+            .commit_power_tracking(self.common.temperature);
+        self.common.tracking_gain_base = gain_base;
+        self.wifi.tracking_gain_base = gain_base as u8;
     }
 
     pub fn apply_dcode_outcome(&mut self, outcome: PhyDcodeOutcome) {

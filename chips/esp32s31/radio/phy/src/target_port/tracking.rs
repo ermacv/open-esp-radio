@@ -34,7 +34,7 @@ use core::convert::Infallible;
 
 use oer_chips_esp32s31_hal::{
     system::owner::{PhyInitializationAccess, SharedPhyContext},
-    types::{BasebandMode, PhyForcedDigitalGain},
+    types::{BasebandMode, PhyBbpllCalibration, PhyForcedDigitalGain, PhyGainMemoryEntry},
 };
 
 use super::{ObserverSlot, PhyGrantProtectPort, PhyTargetObserver};
@@ -88,6 +88,52 @@ impl<R: SharedPhyContext, G: PhyGrantProtectPort> Level for Granted<'_, '_, R, G
     fn take_down(&mut self) -> Option<PhyTargetPortError> {
         oer_chips_esp32s31_hal::radio::phy::baseband::restore_tx_gain_compensation(self.registers);
         self.grant.set_grant_protect(false).err()
+    }
+}
+
+/// The grant protect of the TX power's gain publication: requested at its
+/// set-up, released at its take-down, with no TX-gain compensation
+/// restore (`phy_wifi_set_tx_gain_new` has none, unlike
+/// `phy_cal_param_track`).
+struct Protected<'r, 'g, R, G> {
+    registers: &'r mut R,
+    grant: &'g mut G,
+}
+
+impl<R, G: PhyGrantProtectPort> Level for Protected<'_, '_, R, G> {
+    type Fault = PhyTargetPortError;
+
+    fn set_up(&mut self) -> Result<(), PhyTargetPortError> {
+        self.grant.set_grant_protect(true)
+    }
+
+    fn take_down(&mut self) -> Option<PhyTargetPortError> {
+        self.grant.set_grant_protect(false).err()
+    }
+}
+
+/// The BBPLL's calibration enabled, disabled at its take-down.
+struct BbpllCalibration<'r, R> {
+    registers: &'r mut R,
+}
+
+impl<R: SharedPhyContext> Level for BbpllCalibration<'_, R> {
+    type Fault = Infallible;
+
+    fn set_up(&mut self) -> Result<(), Infallible> {
+        oer_chips_esp32s31_hal::radio::phy::i2c::configure_bbpll_calibration(
+            self.registers,
+            PhyBbpllCalibration::Enabled,
+        );
+        Ok(())
+    }
+
+    fn take_down(&mut self) -> Option<Infallible> {
+        oer_chips_esp32s31_hal::radio::phy::i2c::configure_bbpll_calibration(
+            self.registers,
+            PhyBbpllCalibration::Disabled,
+        );
+        None
     }
 }
 
@@ -214,6 +260,113 @@ impl<R: SharedPhyContext> Level for BandwidthZero<'_, R> {
         );
         None
     }
+}
+
+/// `phy_wifi_track_tx_power_new` → `phy_txpwr_cal_track_new` for Wi-Fi as
+/// one plain function: whether the gain base changed and was published.
+///
+/// The decision is `tracking::power`'s. On a change the tracking's
+/// temperature and gain base are written into the state, at the vendor's
+/// point (after its BBPLL calibration is on, before the publication), then
+/// the levels, each taken down once on every way out:
+/// the BBPLL calibration ⊃ the grant protect ⊃ the forced TX/RX ⊃ the 32
+/// gain records of Wi-Fi's bank from the table memory's base.
+///
+/// SOURCE: libphy `phy_txpwr_cal_track_new` (`phy_bbpll_cal(1)`, the
+/// state's writes, `phy_wifi_set_tx_gain_new`, `phy_bbpll_cal(0)` as its
+/// tail) and `phy_wifi_set_tx_gain_new` (`phy_acquire_grant_protect`,
+/// `phy_force_txrx_off_new(1)`, `phy_set_tx_gain_mem_new(0, 32, ..)`,
+/// `phy_force_txrx_off_new(0)`, `phy_release_grant_protect`; Blobray
+/// `function-records`, pin `esp32s31/libphy`). The vendor skips the
+/// publication when the byte at `phy_param+7` is set; its initial data
+/// leaves it clear. No wait leaves through the timer: the force's settles
+/// are 1 µs each.
+///
+/// # Errors
+///
+/// The grant's request, or a generated record whose seed row neither
+/// pinned profile selects (`UnexpectedBinding`, as before), after the
+/// take-downs of the levels it had opened.
+pub(crate) fn tx_power<D, K, R, G>(
+    counter: &K,
+    registers: &mut R,
+    grant: &mut G,
+    state: &mut PhyState,
+) -> Result<bool, PhyTargetPortError>
+where
+    D: PhyShortDelay,
+    K: oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally + ?Sized,
+    R: SharedPhyContext,
+    G: PhyGrantProtectPort,
+{
+    let channel = state.current_wifi_channel();
+    let decision = crate::tracking::power::decide_tx_power_tracking(
+        crate::tracking::power::PhyTxPowerTrackingRequest {
+            enabled: true,
+            wifi_channel: channel,
+        },
+        state.tx_power_tracking_parameters(),
+    );
+    if !decision.update_required {
+        return Ok(false);
+    }
+    state.set_tx_power_tracking(decision.gain_base);
+    within(
+        BbpllCalibration { registers },
+        |calibration: &mut BbpllCalibration<'_, R>| {
+            within(
+                Protected {
+                    registers: &mut *calibration.registers,
+                    grant,
+                },
+                |protected: &mut Protected<'_, '_, R, G>| {
+                    within(
+                        Forced::<D, _, _> {
+                            counter,
+                            registers: &mut *protected.registers,
+                            delay: core::marker::PhantomData,
+                        },
+                        |forced: &mut Forced<'_, '_, D, K, R>| {
+                            publish_wifi_gain(forced.registers, state, channel, decision.gain_base)
+                        },
+                    )
+                },
+            )
+        },
+    )?;
+    Ok(true)
+}
+
+/// Wi-Fi's 32 gain records, generated for `channel` at `gain_base` and
+/// written from the table memory's base (bank 0).
+fn publish_wifi_gain<R: SharedPhyContext>(
+    registers: &mut R,
+    state: &PhyState,
+    channel: u16,
+    gain_base: i8,
+) -> Result<(), PhyTargetPortError> {
+    let mut generator = state.tracking_gain_generator(channel, gain_base);
+    let base = oer_chips_esp32s31_hal::radio::phy::memory::read_table_memory_base_index(registers);
+    for entry in 0..32u8 {
+        let value = crate::channel::next_wifi_tx_gain(&mut generator);
+        // The quartet of the general seed view; both pinned profiles select
+        // its seed rows, and a record of another row is refused.
+        let (seed, config) = state
+            .tracking_gain_seed(value.gain_64)
+            .ok_or(PhyTargetPortError::UnexpectedBinding)?;
+        oer_chips_esp32s31_hal::radio::phy::memory::program_gain_memory_entry(
+            registers,
+            PhyGainMemoryEntry::transmit(
+                base.wrapping_add(entry),
+                value.gain_72,
+                value.gain_64,
+                value.gain_32,
+                seed,
+                config,
+            ),
+        );
+    }
+    Ok(())
 }
 
 /// One pass of the calibration tracking over `state`'s places, the

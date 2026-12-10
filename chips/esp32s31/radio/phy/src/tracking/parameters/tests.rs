@@ -5,7 +5,6 @@ const POLICY: PhyParamTrackingPolicy = PhyParamTrackingPolicy {
     rfpll_cap_tracking_enabled: true,
     rfpll_cap_tracking_threshold: None,
     calibration_tracking_threshold: None,
-    diagnostics: PhyTrackingDiagnostics::Enabled,
     calibration_tracking_enabled: true,
 };
 
@@ -169,7 +168,6 @@ fn registered_policy_projects_cold_facts_and_live_tracking_state() {
     assert!(cold.rfpll_cap_tracking_enabled);
     assert_eq!(cold.rfpll_cap_tracking_threshold, None);
     assert_eq!(cold.calibration_tracking_threshold, None);
-    assert_eq!(cold.diagnostics, PhyTrackingDiagnostics::Disabled);
     assert!(cold.calibration_tracking_enabled);
 
     state.set_temperature_tracking_debug(3, 17);

@@ -1,16 +1,16 @@
-//! Source-owned ESP32-S31 temperature-driven TX-power tracking.
+//! The decision of ESP32-S31's temperature-driven TX-power tracking.
 //!
 //! The pinned archive parent `phy_txpwr_cal_track_new` is 104 instructions in
-//! 21 finite basic blocks. This module preserves its decision arithmetic,
-//! state-commit point, BBPLL boundary and Wi-Fi's gain publication order. The vendor's optional `phy_printf` call is diagnostic-only and has
-//! no radio or retained-state effect, so it is deliberately absent.
+//! 21 finite basic blocks. This module holds its decision arithmetic; the
+//! procedure that writes the state and publishes Wi-Fi's gain is
+//! `target_port::tracking::tx_power`. The vendor's optional `phy_printf`
+//! call is diagnostic-only and has no radio or retained-state effect, so it
+//! is deliberately absent.
 
 use crate::{
-    analog::pbus::ForceTxRx,
     calibration::math::{absolute_temperature, saturate_signed},
     tracking::parameters::temperature_to_tracking_power,
 };
-use oer_chips_esp32s31_hal::types::PhyBbpllCalibration;
 
 /// The tracking's threshold, in degrees: the relaxed one, selected by the
 /// byte `phy_txpwr_cal_track_new` reads, which is set; the strict pair
@@ -76,215 +76,6 @@ pub const fn decide_tx_power_tracking(
         gain_base,
         recomputed,
         update_required: request.enabled && gain_base != published_gain_base,
-    }
-}
-
-/// Retained result committed only after the gain child and BBPLL tail finish.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct PhyTxPowerTrackingOutcome {
-    pub gain_updated: bool,
-    pub tracking_temperature: i16,
-    pub tracking_gain_base: i8,
-    pub wifi_gain_base: i8,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum PhyTxPowerTrackingAction {
-    SetBbpllCalibration {
-        calibration: PhyBbpllCalibration,
-    },
-    /// The force or the release of the gain child's outermost force-TX/RX
-    /// pair, whole.
-    ForceTxRx(ForceTxRx),
-    RegenerateWifiGain {
-        channel: u16,
-        gain_base: i8,
-    },
-    Complete(PhyTxPowerTrackingOutcome),
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum PhyTxPowerTrackingCompletion {
-    BbpllCalibrationSet { calibration: PhyBbpllCalibration },
-    TxRxForced(ForceTxRx),
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum PhyTxPowerTrackingTransitionError {
-    WrongCompletion,
-    AlreadyComplete,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum PhyTxPowerTrackingStep {
-    BbpllOn,
-    ForceTxRx,
-    RegenerateGain,
-    ReleaseTxRx,
-    BbpllOff,
-    Complete,
-}
-
-/// Exact finite I/O ordering of archive `phy_txpwr_cal_track_new`.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct PhyTxPowerTrackingTransition {
-    request: PhyTxPowerTrackingRequest,
-    decision: PhyTxPowerTrackingDecision,
-    outcome: PhyTxPowerTrackingOutcome,
-    step: PhyTxPowerTrackingStep,
-}
-
-impl PhyTxPowerTrackingTransition {
-    pub const fn new(
-        request: PhyTxPowerTrackingRequest,
-        parameters: PhyTxPowerTrackingParameters,
-    ) -> Self {
-        let decision = decide_tx_power_tracking(request, parameters);
-        let mut outcome = PhyTxPowerTrackingOutcome {
-            gain_updated: decision.update_required,
-            tracking_temperature: parameters.previous_tracking_temperature,
-            tracking_gain_base: parameters.previous_tracking_gain_base,
-            wifi_gain_base: parameters.wifi_gain_base,
-        };
-        let step = if decision.update_required {
-            outcome.tracking_temperature = parameters.current_temperature;
-            outcome.tracking_gain_base = decision.gain_base;
-            outcome.wifi_gain_base = decision.gain_base;
-            PhyTxPowerTrackingStep::BbpllOn
-        } else {
-            PhyTxPowerTrackingStep::Complete
-        };
-
-        Self {
-            request,
-            decision,
-            outcome,
-            step,
-        }
-    }
-
-    pub const fn action(self) -> PhyTxPowerTrackingAction {
-        match self.step {
-            PhyTxPowerTrackingStep::BbpllOn => PhyTxPowerTrackingAction::SetBbpllCalibration {
-                calibration: PhyBbpllCalibration::Enabled,
-            },
-            PhyTxPowerTrackingStep::ForceTxRx => {
-                PhyTxPowerTrackingAction::ForceTxRx(ForceTxRx::Hold)
-            }
-            PhyTxPowerTrackingStep::ReleaseTxRx => {
-                PhyTxPowerTrackingAction::ForceTxRx(ForceTxRx::Release)
-            }
-            PhyTxPowerTrackingStep::RegenerateGain => {
-                PhyTxPowerTrackingAction::RegenerateWifiGain {
-                    channel: self.request.wifi_channel,
-                    gain_base: self.decision.gain_base,
-                }
-            }
-            PhyTxPowerTrackingStep::BbpllOff => PhyTxPowerTrackingAction::SetBbpllCalibration {
-                calibration: PhyBbpllCalibration::Disabled,
-            },
-            PhyTxPowerTrackingStep::Complete => PhyTxPowerTrackingAction::Complete(self.outcome),
-        }
-    }
-
-    /// The gain child publishes and therefore brackets itself with the
-    /// outermost `phy_force_txrx_off_new` pair; power tracking runs at
-    /// nesting level zero. The vendor skips the publication when a
-    /// `phy_param` byte is set; the initial data leaves it clear.
-    const fn after_gain(&self) -> PhyTxPowerTrackingStep {
-        PhyTxPowerTrackingStep::ReleaseTxRx
-    }
-
-    /// Internal acknowledgement after the cursor consumed every complete record
-    /// (or the unchanged skip branch). The same live child owns the request.
-    pub(crate) fn gain_published(&mut self) -> Result<(), PhyTxPowerTrackingTransitionError> {
-        if !matches!(self.step, PhyTxPowerTrackingStep::RegenerateGain) {
-            return Err(PhyTxPowerTrackingTransitionError::WrongCompletion);
-        }
-        self.step = self.after_gain();
-        Ok(())
-    }
-
-    #[inline(always)]
-    pub fn advance(
-        &mut self,
-        completion: PhyTxPowerTrackingCompletion,
-    ) -> Result<(), PhyTxPowerTrackingTransitionError> {
-        self.step = match (self.step, completion) {
-            (
-                PhyTxPowerTrackingStep::BbpllOn,
-                PhyTxPowerTrackingCompletion::BbpllCalibrationSet {
-                    calibration: PhyBbpllCalibration::Enabled,
-                },
-            ) => PhyTxPowerTrackingStep::ForceTxRx,
-            (
-                PhyTxPowerTrackingStep::ForceTxRx,
-                PhyTxPowerTrackingCompletion::TxRxForced(ForceTxRx::Hold),
-            ) => PhyTxPowerTrackingStep::RegenerateGain,
-            (
-                PhyTxPowerTrackingStep::ReleaseTxRx,
-                PhyTxPowerTrackingCompletion::TxRxForced(ForceTxRx::Release),
-            ) => PhyTxPowerTrackingStep::BbpllOff,
-            (
-                PhyTxPowerTrackingStep::BbpllOff,
-                PhyTxPowerTrackingCompletion::BbpllCalibrationSet {
-                    calibration: PhyBbpllCalibration::Disabled,
-                },
-            ) => PhyTxPowerTrackingStep::Complete,
-            (PhyTxPowerTrackingStep::Complete, _) => {
-                return Err(PhyTxPowerTrackingTransitionError::AlreadyComplete);
-            }
-            _ => return Err(PhyTxPowerTrackingTransitionError::WrongCompletion),
-        };
-        Ok(())
-    }
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum PhyTxPowerTrackingBindingError {
-    UnsupportedAction,
-}
-
-/// Affine small control edge. A stepped gain publisher never lowers a whole
-/// image through this route, even on the conservative common-driver path.
-pub(crate) struct ControlBinding(ControlEdge);
-/// The control edges a [`ControlBinding`] admits.
-#[derive(Clone, Copy)]
-enum ControlEdge {
-    SetBbpllCalibration { calibration: PhyBbpllCalibration },
-    ForceTxRx(ForceTxRx),
-}
-impl ControlBinding {
-    pub fn lower(action: PhyTxPowerTrackingAction) -> Result<Self, PhyTxPowerTrackingBindingError> {
-        match action {
-            PhyTxPowerTrackingAction::SetBbpllCalibration { calibration } => {
-                Ok(Self(ControlEdge::SetBbpllCalibration { calibration }))
-            }
-            PhyTxPowerTrackingAction::ForceTxRx(force) => Ok(Self(ControlEdge::ForceTxRx(force))),
-            _ => Err(PhyTxPowerTrackingBindingError::UnsupportedAction),
-        }
-    }
-    pub fn execute_target<
-        D: crate::executor::wait::PhyShortDelay,
-        K: oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally + ?Sized,
-    >(
-        self,
-        counter: &K,
-        registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,
-    ) -> PhyTxPowerTrackingCompletion {
-        match self.0 {
-            ControlEdge::SetBbpllCalibration { calibration } => {
-                oer_chips_esp32s31_hal::radio::phy::i2c::configure_bbpll_calibration(
-                    registers,
-                    calibration,
-                );
-                PhyTxPowerTrackingCompletion::BbpllCalibrationSet { calibration }
-            }
-            ControlEdge::ForceTxRx(force) => {
-                crate::analog::pbus::force_txrx::<D, _>(counter, registers, force);
-                PhyTxPowerTrackingCompletion::TxRxForced(force)
-            }
-        }
     }
 }
 

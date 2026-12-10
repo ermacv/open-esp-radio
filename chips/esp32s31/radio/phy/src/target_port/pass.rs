@@ -18,7 +18,6 @@ use crate::{
     state::PhyState,
     tracking::parameters::{
         PhyParamTrackingOutcome, PhyParamTrackingPolicy, PhyParamTrackingRfpllTransition,
-        PhyParamTrackingTxPowerTransition,
     },
 };
 use oer_chips_esp32s31_hal::system::owner::{PhyInitializationAccess, SharedPhyAccess};
@@ -68,14 +67,8 @@ where
     }
     outcome.wifi_i2c_changed = crate::tracking::i2c::track(timer, registers, state)
         .map_err(|fault| TargetPhyParamTrackingError::Step(fault.into()))?;
-    let (result, _timing, _gain) = crate::executor::step::power::run_param_tx_power::<D, _, _>(
-        timer,
-        PhyParamTrackingTxPowerTransition::new(policy.diagnostics, state),
-        registers,
-        false,
-    )
-    .await;
-    outcome.tx_power.wifi = result.map_err(super::step::port_error)?;
+    outcome.tx_power.wifi =
+        super::tracking::tx_power::<D, _, _, _>(timer, registers, grant, state)?;
     if policy.calibration_tracking_enabled {
         outcome.calibration = super::tracking::calibration::<D, _, _, _, _>(
             timer,

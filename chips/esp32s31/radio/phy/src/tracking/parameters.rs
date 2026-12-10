@@ -10,28 +10,6 @@
 
 use core::fmt;
 
-/// Diagnostic-print policy forwarded to the recovered vendor children.
-///
-/// Diagnostics do not identify or acknowledge hardware work; the TX power's
-/// child carries them so its observer can reproduce the source-visible
-/// policy.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum PhyTrackingDiagnostics {
-    Disabled,
-    /// The vendor's diagnostic printing. The pinned ESP32-S31 policy
-    /// ([`PhyParamTrackingPolicy::for_registered_state`]) never selects it;
-    /// host tests drive the children with it to show it changes no hardware
-    /// work.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "the pinned ESP32-S31 policy disables diagnostic printing"
-        )
-    )]
-    Enabled,
-}
-
 /// Driver-owned projections consumed by the outer tracking function.
 ///
 /// `tracking_inhibited` is the OR of the two vendor guard bytes. Collapsing
@@ -45,15 +23,15 @@ pub(crate) struct PhyParamTrackingPolicy {
     pub(crate) rfpll_cap_tracking_enabled: bool,
     pub(crate) rfpll_cap_tracking_threshold: Option<u8>,
     pub(crate) calibration_tracking_threshold: Option<u8>,
-    pub(crate) diagnostics: PhyTrackingDiagnostics,
     pub(crate) calibration_tracking_enabled: bool,
 }
 
 impl PhyParamTrackingPolicy {
     /// Project the pinned ESP32-S31 policy for one active registered epoch.
     ///
-    /// Both lifecycle guards are clear, diagnostic printing is disabled, and
-    /// calibration and RFPLL-cap tracking are enabled. Compiled comparisons
+    /// Both lifecycle guards are clear, and calibration and RFPLL-cap
+    /// tracking are enabled. The vendor's diagnostic printing has no
+    /// counterpart: it changes no hardware work. Compiled comparisons
     /// cover current child effects and the RFPLL-enabled parent. The selected
     /// RFPLL action already uses `tracking::rfpll::thermal`, including the
     /// current measured search and frequency-control envelope. Runtime service
@@ -66,7 +44,6 @@ impl PhyParamTrackingPolicy {
             rfpll_cap_tracking_enabled: true,
             rfpll_cap_tracking_threshold: debug.rfpll_threshold_override(),
             calibration_tracking_threshold: debug.calibration_threshold_override(),
-            diagnostics: PhyTrackingDiagnostics::Disabled,
             calibration_tracking_enabled: true,
         }
     }
@@ -164,71 +141,6 @@ impl<'state> PhyParamTrackingRfpllTransition<'state> {
         };
         self.state.commit_rfpll_tracking(outcome);
         Ok(outcome.correction.is_some())
-    }
-}
-
-/// The pass's Wi-Fi TX-power child over the live state: its terminal
-/// outcome is written into the state by [`Self::commit`].
-pub struct PhyParamTrackingTxPowerTransition<'state> {
-    diagnostics: PhyTrackingDiagnostics,
-    child: crate::tracking::power::PhyTxPowerTrackingTransition,
-    state: &'state mut crate::state::PhyState,
-}
-
-impl fmt::Debug for PhyParamTrackingTxPowerTransition<'_> {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter
-            .debug_struct("PhyParamTrackingTxPowerTransition")
-            .field("diagnostics", &self.diagnostics)
-            .field("action", &self.child.action())
-            .finish_non_exhaustive()
-    }
-}
-
-impl<'state> PhyParamTrackingTxPowerTransition<'state> {
-    /// The child enabled, as `phy_param_track_tot` always runs it.
-    pub(crate) fn new(
-        diagnostics: PhyTrackingDiagnostics,
-        state: &'state mut crate::state::PhyState,
-    ) -> Self {
-        let request = crate::tracking::power::PhyTxPowerTrackingRequest {
-            enabled: true,
-            wifi_channel: state.current_wifi_channel(),
-        };
-        Self {
-            diagnostics,
-            child: crate::tracking::power::PhyTxPowerTrackingTransition::new(
-                request,
-                state.tx_power_tracking_parameters(),
-            ),
-            state,
-        }
-    }
-
-    pub(crate) fn parts(
-        &mut self,
-    ) -> (
-        &mut crate::tracking::power::PhyTxPowerTrackingTransition,
-        &crate::state::PhyState,
-    ) {
-        (&mut self.child, self.state)
-    }
-
-    pub const fn action(&self) -> crate::tracking::power::PhyTxPowerTrackingAction {
-        self.child.action()
-    }
-
-    /// Write the terminal outcome into the state: whether the gain base
-    /// changed and was republished. An incomplete child is returned
-    /// unchanged.
-    pub fn commit(self) -> Result<bool, Self> {
-        let crate::tracking::power::PhyTxPowerTrackingAction::Complete(outcome) =
-            self.child.action()
-        else {
-            return Err(self);
-        };
-        self.state.apply_tx_power_tracking_outcome(outcome);
-        Ok(outcome.gain_updated)
     }
 }
 
