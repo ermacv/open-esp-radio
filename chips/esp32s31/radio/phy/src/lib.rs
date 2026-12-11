@@ -206,7 +206,7 @@ pub use target_executor::RomShortDelay;
 pub use target_port::{
     ChannelFailure, CloseFailure, PhyParts, Registered, RegistrationFailure, RfClosed, RfOpen,
     TrackingFailure, WakeFailure, close, disable_wifi_rx, enable_wifi_rx, register, select_channel,
-    switch_channel, track, wake,
+    switch_channel, track, trial_force_loop, wake,
 };
 pub use target_port::{
     NoopPhyTargetObserver, PhyGrantProtectPort, PhyRegisterFailed, PhyTargetObserver,

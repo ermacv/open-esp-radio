@@ -80,6 +80,8 @@ oer_protocols_hil_protocol::messages! {
     topic RestoreTable = "radio-pair/restore-table";
     endpoint LastPass = "radio-pair/last-pass" => LastPassed;
     endpoint BringUpTracked = "radio-pair/bring-up-tracked" => TrackedUp;
+    endpoint PbusLoop = "radio-pair/pbus-loop" => PbusLooped;
+    topic PbusLooped = "radio-pair/pbus-looped";
     topic TrackedUp = "radio-pair/tracked-up";
     topic LastPassed = "radio-pair/last-passed";
 }
@@ -916,7 +918,23 @@ pub struct CaseEnds {
 /// pass with RF open before the MAC's preparation and the ring's start,
 /// its CPU cycles read at its two ends.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
-pub struct BringUpTracked;
+pub struct BringUpTracked {
+    pub threshold: PassThreshold,
+}
+
+/// TRIAL (tasks/648, measure branch): `count` PBUS force tests while up,
+/// their cycles read at their two ends.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct PbusLoop {
+    pub count: u32,
+}
+
+/// The answer to [`PbusLoop`].
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum PbusLooped {
+    Looped { cycles: u32 },
+    Refused(Refusal),
+}
 
 /// The answer to [`BringUpTracked`].
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
@@ -1611,6 +1629,7 @@ oer_protocols_hil_agent::service! {
         RestoreFields(RestoreFields) => command restore_fields,
         LastPass(LastPass) => command last_pass,
         BringUpTracked(BringUpTracked) => command bring_up_tracked,
+        PbusLoop(PbusLoop) => command pbus_loop,
     }
 }
 
