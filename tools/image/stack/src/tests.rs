@@ -1221,6 +1221,30 @@ fn an_undecoded_encoding_leaves_a_recorded_function_s_bound_partial() {
 }
 
 #[test]
+fn a_frame_set_by_a_shift_add_of_a_constant_is_observed() {
+    // A frame of more than 4 KiB: `li a0, -0x31a; shNadd sp, a0, sp`, and
+    // `li a0, 0x31a; shNadd sp, a0, sp` gives it back.
+    const LI_DOWN: u32 = 0xce60_0513; // li a0, -0x31a
+    const LI_UP: u32 = 0x31a0_0513; // li a0, 0x31a
+    for (shift_add, frame) in [
+        (0x2025_2133, 0x31a << 1), // sh1add sp, a0, sp
+        (0x2025_4133, 0x31a << 2), // sh2add sp, a0, sp
+        (0x2025_6133, 0x31a << 3), // sh3add sp, a0, sp
+    ] {
+        let image = executable(&[Symbol {
+            name: "root",
+            words: vec![LI_DOWN, shift_add, LI_UP, shift_add, RET],
+            frame: None,
+        }]);
+        let analysis = analyze(&image, &[], &[]).unwrap();
+        let facts = &analysis.functions[&TEXT];
+        assert!(facts.complete, "{shift_add:#x}");
+        assert_eq!(facts.observed, Some(frame), "{shift_add:#x}");
+        assert_eq!(analysis.bound(TEXT).unwrap().bytes, Some(frame));
+    }
+}
+
+#[test]
 fn a_frame_is_observed_across_fence_i_without_a_record() {
     // Zifencei is decoded: `fence.i` is no gap of the local graph, so the
     // frame a function without a `.stack_sizes` record observes bounds it.

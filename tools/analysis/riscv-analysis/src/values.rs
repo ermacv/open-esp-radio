@@ -432,6 +432,12 @@ fn integer(op: IntegerOp, a: Value, b: Value) -> Value {
             offset(v, i64::from(n as i32))
         }
         (Sub, v, Value::Constant(n)) => offset(v, -i64::from(n as i32)),
+        // Zba `shNadd rd, rs1, rs2` is `(rs1 << N) + rs2`: a constant first
+        // operand is a constant added, as a frame of more than 4 KiB is
+        // set (`li a0, N; sh3add sp, a0, sp`) and given back.
+        (ShiftAdd1 | ShiftAdd2 | ShiftAdd3, Value::Constant(n), v) => {
+            offset(v, i64::from(op.evaluate(n, 0).cast_signed()))
+        }
         _ => Value::Unknown,
     }
 }
@@ -2086,6 +2092,26 @@ mod tests {
             control,
             sets,
         )
+    }
+
+    #[test]
+    fn a_shift_add_of_a_constant_offsets_the_stack() {
+        let down = (-0x31a_i32).cast_unsigned();
+        for (op, scale) in [
+            (IntegerOp::ShiftAdd1, 2),
+            (IntegerOp::ShiftAdd2, 4),
+            (IntegerOp::ShiftAdd3, 8),
+        ] {
+            let lowered = integer(op, Value::Constant(down), Value::Stack(-16));
+            assert!(matches!(lowered, Value::Stack(at) if at == -16 - 0x31a * scale));
+            let back = integer(op, Value::Constant(0x31a), lowered);
+            assert!(matches!(back, Value::Stack(-16)));
+            // The stack pointer shifted is no offset of the entry's.
+            assert!(matches!(
+                integer(op, Value::Stack(-16), Value::Constant(0x31a)),
+                Value::Unknown
+            ));
+        }
     }
 
     #[test]
