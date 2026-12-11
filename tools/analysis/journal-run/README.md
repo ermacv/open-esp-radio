@@ -14,7 +14,7 @@ against what, on which models and from which files is its caller's
 | An image laid out as the evaluator's memory, by sections: code, constants, its RAM (each `.data` section's bytes, the rest zero) by the toolchain's families and the RAM families the caller gives, and a 64 KiB stack below its RAM, all within the RAM the caller gives; an archive linked over it laid out the same way beside it; segments the caller gives (a table an argument points to) beside both, sharing no address | `image` |
 | An archive linked over a base image by the pinned toolchain's `rust-lld` with a script written from the base image's symbol table: its global names at their addresses (an outside name binds to a global, never to a file's static), the names the caller gives that neither defines at the addresses it gives, the archive's sections from the base the caller gives, with the input families the caller gives beside the toolchain's, comments, unwind tables and the GNU property note discarded; a global given two addresses, or one a script cannot hold, refuses the link, and so does any section the script does not place | `link` |
 | The function run: `ra` a sentinel, `sp` the stack's top and `s0`–`s11` given named values and checked after the return; the arguments the caller gives in their registers; every other register unset | `run`, over `oer-tools-analysis-riscv-execute`, `Runs::base().with(M).with(C)` |
-| The bus: an address a journal memory holds is its access (`JournalLog::block_at`); a half-word is refused; a load the machine names a repeat of one that changed nothing moves the time one microsecond and is marked; a call to the address the caller names is taken as a hold of `a0` microseconds; a call to an address the caller answers returns that answer in `a0`, unmarked | `run` |
+| The bus: an address a journal memory holds is its access (`JournalLog::block_at`); a half-word is refused; a load the machine names a repeat of one that changed nothing, of the word the last read recorded, moves the time one microsecond and is answered by the models without being recorded (`JournalLog::sample`): the samples are counted and their count marked once, before the next entry or at the run's end; a call to the address the caller names is taken as a hold of `a0` microseconds; a call to an address the caller answers returns that answer in `a0`, unmarked | `run` |
 | The two planes of a record, two views compared | `planes` |
 | The two planes printed, each side under its caller's label | `report` |
 
@@ -31,7 +31,7 @@ The record stays whole. A view (`planes::view`) gives each entry a plane:
   and printed, never compared.
 - A procedure run natively marks through its counter: a settle whose poll
   ends before the next mark bounds a wait; a settle no poll ends is a hold.
-- A run on the machine: a read followed by repeats of the same word is a
+- A run on the machine: a read followed by the count of its samples is a
   wait without a bound; a read found ready at once shows no wait; a taken
   call is a hold.
 - A settle the next mark of which is a poll's start is a hold before the

@@ -407,7 +407,9 @@ impl<A: Answers, M: Copy> JournalLog<A, M> {
             .map_or(UNHELD, |memory| memory.region)
     }
 
-    fn read(&self, index: usize, offset: usize, width: Width) -> u32 {
+    /// The models' answer to a read of `width` at `offset` of the memory
+    /// `index`, at the run's time.
+    fn answer(&self, index: usize, offset: usize, width: Width) -> u32 {
         let read = Read {
             region: self.region(index),
             offset,
@@ -415,11 +417,21 @@ impl<A: Answers, M: Copy> JournalLog<A, M> {
             now: self.time.now(),
             written: value_at(self.memories.get(index), offset, width),
         };
-        let value = match width {
+        match width {
             Width::Word => self.answers.answer(&read),
             Width::Byte => self.answers.answer(&read) & 0xff,
-        };
-        let region = read.region;
+        }
+    }
+
+    /// A read of a wait's sample: answered by the models as every read is,
+    /// and not recorded. Its reader counts it.
+    pub fn sample(&self, memory: JournalBlock, offset: usize, width: Width) -> u32 {
+        self.answer(memory.index, offset, width)
+    }
+
+    fn read(&self, index: usize, offset: usize, width: Width) -> u32 {
+        let value = self.answer(index, offset, width);
+        let region = self.region(index);
         let mut accesses = self.accesses.take();
         accesses.push(Access {
             region,

@@ -527,3 +527,20 @@ fn the_memories_are_given_as_the_run_left_them() {
         ]
     );
 }
+
+#[test]
+fn a_sample_is_answered_by_the_models_and_not_recorded() {
+    /// Answers each read with the run's time.
+    struct Clocked;
+    impl Answers for Clocked {
+        fn written(&self, _: &Write) {}
+        fn answer(&self, read: &Read) -> u32 {
+            read.now.wrapping_add(read.written())
+        }
+    }
+    let (log, memory) = log(Clocked, 0x10);
+    log.time().advance(3);
+    assert_eq!(log.sample(memory, 4, Width::Word), 0x13);
+    assert_eq!(log.sample(memory, 4, Width::Byte), 0x13);
+    assert_eq!(log.entries(), []);
+}

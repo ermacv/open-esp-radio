@@ -67,7 +67,7 @@ fn an_address_no_memory_holds_is_not_the_bus_s() {
 }
 
 #[test]
-fn a_repeat_moves_one_microsecond_and_is_marked_before_its_read() {
+fn a_repeat_moves_one_microsecond_is_answered_and_counted_not_recorded() {
     let log = log();
     let mut bus = JournalBus::new(&log, HELD);
     assert_eq!(
@@ -79,10 +79,77 @@ fn a_repeat_moves_one_microsecond_and_is_marked_before_its_read() {
         bus.load(0x6000_0008, Width::Word, CODE, Repeat::Unchanged),
         Loaded::Value(0x55)
     );
-    assert_eq!(log.time().now(), 1);
-    assert_eq!(log.entries(), [read(8), Entry::Mark(Mark::Repeat), read(8)]);
+    assert_eq!(
+        bus.load(0x6000_0008, Width::Word, CODE, Repeat::Unchanged),
+        Loaded::Value(0x55)
+    );
+    assert_eq!(log.time().now(), 2);
+    // The samples are not recorded: their count is, before the next entry.
+    assert_eq!(log.entries(), [read(8)]);
+    assert_eq!(bus.store(0x6000_0004, Width::Word, 1, CODE), Stored::Done);
+    let entries = log.entries();
+    assert_eq!(
+        entries.get(..2),
+        Some(&[read(8), Entry::Mark(Mark::Samples(2))][..])
+    );
+    assert_eq!(entries.len(), 3);
     // One address, one label, from the first entry.
     assert_eq!(bus.labels, [(0, CODE)]);
+}
+
+#[test]
+fn a_repeat_of_another_word_than_the_last_read_is_recorded_as_a_read() {
+    let log = log();
+    let mut bus = JournalBus::new(&log, HELD);
+    bus.load(0x6000_0008, Width::Word, CODE, Repeat::Changed);
+    assert_eq!(
+        bus.load(0x6000_000c, Width::Word, CODE, Repeat::Unchanged),
+        Loaded::Value(0x55)
+    );
+    assert_eq!(log.entries(), [read(8), read(12)]);
+    assert_eq!(log.time().now(), 0, "no sample moved the time");
+    // After a store, no read waits: a repeat is recorded.
+    bus.store(0x6000_0004, Width::Word, 1, CODE);
+    bus.load(0x6000_000c, Width::Word, CODE, Repeat::Unchanged);
+    assert_eq!(log.entries().len(), 4);
+}
+
+#[test]
+fn the_samples_a_run_ends_in_are_marked_at_its_end() {
+    use oer_tools_analysis_riscv_execute::{Contents, Memory, Segment};
+    // `lw a1, 8(a0)` and a jump back to it: a wait that never ends.
+    let load = (8 << 20) | (10 << 15) | (0b010 << 12) | (11 << 7) | 0x03;
+    let back: u32 = 0xffdf_f06f; // `jal x0, -4`
+    let bytes = [load, back]
+        .iter()
+        .flat_map(|word| word.to_le_bytes())
+        .collect();
+    let memory = Memory::new(vec![
+        Segment::new(CODE, Contents::Code(bytes)),
+        Segment::stack(0x3000_0000, 0x100),
+    ])
+    .unwrap();
+    let image = Image::of(memory, 0x3000_0100);
+    let log = log();
+    let run = run(&image, CODE, &[(Reg::A0, 0x6000_0000)], NOTHING, &log);
+    assert!(
+        matches!(
+            run.ended,
+            Ended::Stopped {
+                stop: Stop::Budget,
+                ..
+            }
+        ),
+        "{:?}",
+        run.ended
+    );
+    let entries = log.entries();
+    assert_eq!(entries.first(), Some(&read(8)));
+    assert!(
+        matches!(entries.get(1), Some(Entry::Mark(Mark::Samples(samples))) if *samples > 1_000_000),
+        "{entries:?}"
+    );
+    assert_eq!(entries.len(), 2);
 }
 
 #[test]
