@@ -266,7 +266,7 @@ fn loads_of_different_widths_stay_separate_entries() {
 #[test]
 fn an_indexed_observation_is_selected_by_the_words_its_progression_reaches() {
     use oer_tools_analysis_blobray_domain::IndexedAddress;
-    let mut record = observation("coex_hw_timer_set", MemoryKind::Store, None, None);
+    let mut record = observation("indexed_store", MemoryKind::Store, None, None);
     if let RegisterAccess::Observation { indexed, .. } = &mut record {
         *indexed = Some(IndexedAddress {
             base: 0x2010_f400,
