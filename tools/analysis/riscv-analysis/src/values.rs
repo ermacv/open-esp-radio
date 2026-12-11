@@ -848,10 +848,11 @@ fn table_dispatch(
     };
     let (index, base, scale) = match op {
         IntegerOp::ShiftAdd1 | IntegerOp::ShiftAdd2 | IntegerOp::ShiftAdd3 => {
-            let scale = match op {
-                IntegerOp::ShiftAdd1 => 1,
-                IntegerOp::ShiftAdd2 => 2,
-                _ => 3,
+            let Some(scale) = op
+                .shift_add_scale()
+                .and_then(|scale| u8::try_from(scale).ok())
+            else {
+                return Ok(None);
             };
             (value(add, left), value(add, right), scale)
         }

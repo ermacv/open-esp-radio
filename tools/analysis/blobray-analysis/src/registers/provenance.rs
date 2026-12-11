@@ -114,11 +114,7 @@ impl ProvenanceValue {
                 a.wire(|i| (i < low).then_some(i), Tag::UNKNOWN)
             }
             ShiftAdd1 | ShiftAdd2 | ShiftAdd3 => {
-                let by = match op {
-                    ShiftAdd1 => 1,
-                    ShiftAdd2 => 2,
-                    _ => 3,
-                };
+                let by = op.shift_add_scale().map_or(0, |scale| scale as usize);
                 Self::integer(Add, a.wire(|i| i.checked_sub(by), Tag::ZERO), b, amount)
             }
             Shl | Shr | Sar | RotateLeft | RotateRight | BitExtract if amount.is_some() => {

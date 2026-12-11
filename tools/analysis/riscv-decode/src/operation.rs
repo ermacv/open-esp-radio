@@ -67,6 +67,20 @@ const fn high(product: u64) -> u32 {
 }
 
 impl IntegerOp {
+    /// The shift of the left operand of a Zba shift-and-add, `shNadd`:
+    /// `(left << N) + right`. None for every other operation.
+    ///
+    /// SOURCE: RISC-V Bit-Manipulation ISA-extensions, Zba: `sh1add`,
+    /// `sh2add` and `sh3add` shift `rs1` left by 1, 2 and 3 bits.
+    pub const fn shift_add_scale(self) -> Option<u32> {
+        match self {
+            Self::ShiftAdd1 => Some(1),
+            Self::ShiftAdd2 => Some(2),
+            Self::ShiftAdd3 => Some(3),
+            _ => None,
+        }
+    }
+
     /// The RV32 result of this operation on two words.
     pub fn evaluate(self, a: u32, b: u32) -> u32 {
         use IntegerOp::*;
@@ -106,9 +120,10 @@ impl IntegerOp {
                 None => 0,
             },
             Remu => a.checked_rem(b).unwrap_or(a),
-            ShiftAdd1 => a.wrapping_shl(1).wrapping_add(b),
-            ShiftAdd2 => a.wrapping_shl(2).wrapping_add(b),
-            ShiftAdd3 => a.wrapping_shl(3).wrapping_add(b),
+            ShiftAdd1 | ShiftAdd2 | ShiftAdd3 => self
+                .shift_add_scale()
+                .map_or(a, |scale| a.wrapping_shl(scale))
+                .wrapping_add(b),
             AndNot => a & !b,
             OrNot => a | !b,
             XorNot => !(a ^ b),
@@ -147,3 +162,31 @@ impl IntegerOp {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod shift_add_tests {
+    use super::IntegerOp;
+
+    #[test]
+    fn a_shift_add_shifts_its_left_operand_by_its_scale_and_no_other_operation_has_one() {
+        for (op, scale) in [
+            (IntegerOp::ShiftAdd1, 1),
+            (IntegerOp::ShiftAdd2, 2),
+            (IntegerOp::ShiftAdd3, 3),
+        ] {
+            assert_eq!(op.shift_add_scale(), Some(scale));
+            assert_eq!(
+                op.evaluate(0x8000_0003, 5),
+                (0x8000_0003_u32 << scale).wrapping_add(5)
+            );
+        }
+        for op in [
+            IntegerOp::Add,
+            IntegerOp::Shl,
+            IntegerOp::Mul,
+            IntegerOp::Sub,
+        ] {
+            assert_eq!(op.shift_add_scale(), None);
+        }
+    }
+}

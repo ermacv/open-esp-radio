@@ -1748,11 +1748,7 @@ fn read_operation(
             }
         }
         ShiftAdd1 | ShiftAdd2 | ShiftAdd3 => {
-            let by = match op {
-                ShiftAdd1 => 1,
-                ShiftAdd2 => 2,
-                _ => 3,
-            };
+            let by = op.shift_add_scale().map_or(0, |scale| scale as usize);
             out = read_operation(
                 Add,
                 ReadKnown::default(),
@@ -1895,11 +1891,7 @@ fn linear<'a>(
                 _ => Some(Some(term)),
             },
             IntegerOp::ShiftAdd1 | IntegerOp::ShiftAdd2 | IntegerOp::ShiftAdd3 => {
-                let by = match op {
-                    IntegerOp::ShiftAdd1 => 2,
-                    IntegerOp::ShiftAdd2 => 4,
-                    _ => 8,
-                };
+                let by = op.shift_add_scale().map_or(1, |scale| 1 << scale);
                 match (operand(left, memo, c)?, operand(right, memo, c)?) {
                     (Some(l), Some(r)) => Some(match (l, r) {
                         (Some(l), Some(r)) => l.scale(by).add(r),
