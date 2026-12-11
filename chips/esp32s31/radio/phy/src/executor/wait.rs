@@ -102,6 +102,32 @@ pub trait WaitTally {
     /// Trial (tasks/648, not for a PR): one event of the RX gain's DC
     /// searches, at `cycles`.
     fn dc(&self, _event: DcEvent, _cycles: u32) {}
+    /// Trial (tasks/648, not for a PR): one operation of `op` took `cycles`.
+    fn op(&self, _op: Op, _cycles: u32) {}
+}
+
+/// Trial (tasks/648, not for a PR): the kinds of operation priced one by
+/// one where they run.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Op {
+    Force,
+    Estimate,
+    Sar,
+    Bus,
+    GainMemory,
+}
+
+/// Trial (tasks/648): run `f`, one operation of `op`, and give its cycles
+/// to the tally.
+pub(crate) fn timed<K: oer_portable_settle::SettleCounter + WaitTally + ?Sized, R>(
+    counter: &K,
+    op: Op,
+    f: impl FnOnce() -> R,
+) -> R {
+    let first = counter.sample();
+    let result = f();
+    counter.op(op, counter.sample().wrapping_sub(first));
+    result
 }
 
 /// Trial (tasks/648, not for a PR): the RX gain's DC searches by their
@@ -175,6 +201,9 @@ impl<W: WaitTally + ?Sized> WaitTally for &W {
     fn dc(&self, event: DcEvent, cycles: u32) {
         (**self).dc(event, cycles);
     }
+    fn op(&self, op: Op, cycles: u32) {
+        (**self).op(op, cycles);
+    }
 }
 
 /// The PHY's timer beside its settle counter: what an executor gives the
@@ -231,6 +260,9 @@ impl<T: ?Sized, K, W: WaitTally> WaitTally for PhyTimer<'_, T, K, W> {
     }
     fn dc(&self, event: DcEvent, cycles: u32) {
         self.tally.dc(event, cycles);
+    }
+    fn op(&self, op: Op, cycles: u32) {
+        self.tally.op(op, cycles);
     }
 }
 

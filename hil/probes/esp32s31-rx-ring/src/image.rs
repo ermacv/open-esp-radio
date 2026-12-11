@@ -1168,6 +1168,13 @@ pub(crate) enum Answer {
     LastPassed(service::LastPassed),
     PassSegmented(service::PassSegmented),
     DcPaged(service::DcPaged),
+    OpsPriced(service::OpsPriced),
+}
+
+impl From<service::OpsPriced> for Answer {
+    fn from(answer: service::OpsPriced) -> Self {
+        Self::OpsPriced(answer)
+    }
 }
 
 impl From<service::DcPaged> for Answer {
@@ -1323,6 +1330,7 @@ impl oer_hil_agent::serve::Answer for Answer {
             Self::RestoreTable(answer) => frame.write(answer),
             Self::LastPassed(answer) => frame.write(answer),
             Self::DcPaged(answer) => frame.write(answer),
+            Self::OpsPriced(answer) => frame.write(answer),
             Self::PassSegmented(answer) => frame.write(answer),
         }
     }
@@ -1877,6 +1885,13 @@ fn refuse(
             answer(identity, service::PassSegmented::Refused(refusal));
         }
         ReceiverCommand::DcJournal(_) => answer(identity, service::DcPaged::Refused(refusal)),
+        ReceiverCommand::PassOps(_) => answer(identity, service::OpsPriced::Refused(refusal)),
+        ReceiverCommand::PassWaits(request) => {
+            answer(
+                identity,
+                crate::radio::pass_segments::waits(request.segment),
+            );
+        }
         ReceiverCommand::BringUpTracked(_) => {
             answer(identity, service::BroughtUp::Refused(refusal));
         }
@@ -2635,6 +2650,15 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
             ReceiverCommand::DcJournal(request) => {
                 answer(id, crate::radio::dc_journal::page(request.page));
             }
+            ReceiverCommand::PassOps(_) => {
+                answer(
+                    id,
+                    service::OpsPriced::Priced(crate::radio::pass_segments::ops()),
+                );
+            }
+            ReceiverCommand::PassWaits(request) => {
+                answer(id, crate::radio::pass_segments::waits(request.segment));
+            }
             ReceiverCommand::BringUpTracked(_) => {
                 answer(id, service::BroughtUp::Refused(Refusal::AlreadyUp));
             }
@@ -3050,6 +3074,8 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
                     | ReceiverCommand::RestoreFields(_)
                     | ReceiverCommand::LastPass(_)
                     | ReceiverCommand::DcJournal(_)
+                    | ReceiverCommand::PassOps(_)
+                    | ReceiverCommand::PassWaits(_)
                     | ReceiverCommand::BringUpTracked(_)
                     | ReceiverCommand::PassSegments(_) => {}
                 }

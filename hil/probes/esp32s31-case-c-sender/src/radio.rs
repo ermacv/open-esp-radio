@@ -133,6 +133,9 @@ impl WaitTally for WaitBook {
     fn dc(&self, event: oer_chips_esp32s31_radio_phy::executor::wait::DcEvent, cycles: u32) {
         dc_journal::push(event, cycles);
     }
+    fn op(&self, op: oer_chips_esp32s31_radio_phy::executor::wait::Op, cycles: u32) {
+        pass_segments::op(op, cycles);
+    }
 }
 
 /// TRIAL (tasks/648, measure branch, not for a PR): the last tracking
@@ -143,7 +146,36 @@ pub(crate) mod pass_segments {
     use oer_chips_esp32s31_radio_phy::PassMark;
     use oer_hil_services_radio_pair::{PASS_SEGMENTS, Segment, Waits};
 
+    use oer_hil_services_radio_pair::{ReadinessPoll, ReadinessPolls, Wait};
+    const ZERO_WAIT: Wait = Wait {
+        count: 0,
+        asked_micros: 0,
+        taken_micros: 0,
+    };
+    const ZERO_POLL: ReadinessPoll = ReadinessPoll {
+        count: 0,
+        reads: 0,
+        ready: 0,
+        taken_micros: 0,
+        most_reads: 0,
+        longest_micros: 0,
+    };
+    const ZERO_POLLS: ReadinessPolls = ReadinessPolls {
+        dc_iq_readiness: ZERO_POLL,
+        tone_sar_ready: ZERO_POLL,
+        pwdet_ready: ZERO_POLL,
+        tx_dc_ready: ZERO_POLL,
+        frequency_ready: ZERO_POLL,
+        rfpll_lock: ZERO_POLL,
+        bus_command: ZERO_POLL,
+        pbus_force_test: ZERO_POLL,
+        sdm_stable: ZERO_POLL,
+        charge_pump_lock: ZERO_POLL,
+    };
+
     pub(crate) struct Slot {
+        waits: Cell<[Waits; PASS_SEGMENTS]>,
+        ops: Cell<[oer_hil_services_radio_pair::OpTally; 5]>,
         segments: Cell<[Segment; PASS_SEGMENTS]>,
         last: Cell<u32>,
         next: Cell<usize>,
@@ -153,6 +185,24 @@ pub(crate) mod pass_segments {
     #[expect(unsafe_code, reason = "tasks/648 trial")]
     unsafe impl Sync for Slot {}
     static SLOT: Slot = Slot {
+        waits: Cell::new(
+            [Waits {
+                settle_spun: ZERO_WAIT,
+                settle_timed: ZERO_WAIT,
+                completion: ZERO_WAIT,
+                bus_busy: ZERO_WAIT,
+                yields: ZERO_WAIT,
+                polls: ZERO_POLLS,
+            }; PASS_SEGMENTS],
+        ),
+        ops: Cell::new(
+            [oer_hil_services_radio_pair::OpTally {
+                count: 0,
+                cycles: 0,
+                least: 0,
+                most: 0,
+            }; 5],
+        ),
         segments: Cell::new(
             [Segment {
                 mark: 0xff,
@@ -216,6 +266,9 @@ pub(crate) mod pass_segments {
                 };
             }
             SLOT.segments.set(empty);
+            SLOT.waits.set([Waits::default(); PASS_SEGMENTS]);
+            SLOT.ops
+                .set([oer_hil_services_radio_pair::OpTally::default(); 5]);
             SLOT.next.set(0);
             SLOT.last.set(cycles);
             SLOT.passed.set(true);
@@ -226,9 +279,49 @@ pub(crate) mod pass_segments {
         if let Some(slot) = segments.get_mut(index) {
             *slot = segment(at, cycles.wrapping_sub(SLOT.last.get()), &waits);
         }
+        let mut all = SLOT.waits.get();
+        if let Some(slot) = all.get_mut(index) {
+            *slot = waits;
+        }
+        SLOT.waits.set(all);
         SLOT.segments.set(segments);
         SLOT.next.set(index.saturating_add(1));
         SLOT.last.set(cycles);
+    }
+
+    pub(crate) fn op(op: oer_chips_esp32s31_radio_phy::executor::wait::Op, cycles: u32) {
+        use oer_chips_esp32s31_radio_phy::executor::wait::Op;
+        let index = match op {
+            Op::Force => 0,
+            Op::Estimate => 1,
+            Op::Sar => 2,
+            Op::Bus => 3,
+            Op::GainMemory => 4,
+        };
+        let mut ops = SLOT.ops.get();
+        if let Some(tally) = ops.get_mut(index) {
+            tally.least = if tally.count == 0 {
+                cycles
+            } else {
+                tally.least.min(cycles)
+            };
+            tally.most = tally.most.max(cycles);
+            tally.count = tally.count.saturating_add(1);
+            tally.cycles = tally.cycles.saturating_add(u64::from(cycles));
+        }
+        SLOT.ops.set(ops);
+    }
+
+    pub(crate) fn ops() -> [oer_hil_services_radio_pair::OpTally; 5] {
+        SLOT.ops.get()
+    }
+
+    pub(crate) fn waits(segment: u8) -> Waits {
+        SLOT.waits
+            .get()
+            .get(usize::from(segment))
+            .copied()
+            .unwrap_or_default()
     }
 
     pub(crate) fn last() -> Option<[Segment; PASS_SEGMENTS]> {

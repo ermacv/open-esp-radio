@@ -81,6 +81,9 @@ oer_protocols_hil_protocol::messages! {
     endpoint LastPass = "radio-pair/last-pass" => LastPassed;
     endpoint PassSegments = "radio-pair/pass-segments" => PassSegmented;
     endpoint DcJournal = "radio-pair/dc-journal" => DcPaged;
+    endpoint PassOps = "radio-pair/pass-ops" => OpsPriced;
+    topic OpsPriced = "radio-pair/ops-priced";
+    endpoint PassWaits = "radio-pair/pass-waits" => Waits;
     topic DcPaged = "radio-pair/dc-paged";
     endpoint BringUpTracked = "radio-pair/bring-up-tracked" => BroughtUp;
     topic PassSegmented = "radio-pair/pass-segmented";
@@ -954,6 +957,35 @@ pub struct DcJournal {
     pub page: u16,
 }
 
+/// TRIAL (tasks/648): the last pass's operations priced one by one, by
+/// kind: force test, estimate, SAR conversion, bus transaction, gain
+/// memory entry.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct PassOps;
+
+/// One kind's operations: count, cycles in all, least and most.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct OpTally {
+    pub count: u32,
+    pub cycles: u64,
+    pub least: u32,
+    pub most: u32,
+}
+
+/// The answer to [`PassOps`].
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum OpsPriced {
+    Priced([OpTally; 5]),
+    Refused(Refusal),
+}
+
+/// TRIAL (tasks/648): the waits of the last pass's step `segment`, as the
+/// step marks cut them; empty past the last.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct PassWaits {
+    pub segment: u8,
+}
+
 /// The words a [`DcPaged`] page carries.
 pub const DC_PAGE_WORDS: usize = 80;
 
@@ -1661,6 +1693,8 @@ oer_protocols_hil_agent::service! {
         LastPass(LastPass) => command last_pass,
         PassSegments(PassSegments) => command pass_segments,
         DcJournal(DcJournal) => command dc_journal,
+        PassOps(PassOps) => command pass_ops,
+        PassWaits(PassWaits) => command pass_waits,
         BringUpTracked(BringUpTracked) => command bring_up_tracked,
     }
 }

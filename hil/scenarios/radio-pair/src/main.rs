@@ -738,6 +738,8 @@ fn r6_alone(cx: &mut Cx<'_>) -> Result<(), Failure> {
     let mut segments = Vec::new();
     let mut journals = Vec::new();
     let mut downs = Vec::new();
+    let mut ops = Vec::new();
+    let mut waits = Vec::new();
     for _ in 0..TRACKED_TURNS {
         let up = cx
             .device(RECEIVER)?
@@ -750,6 +752,15 @@ fn r6_alone(cx: &mut Cx<'_>) -> Result<(), Failure> {
         passes.push(cx.device(RECEIVER)?.call(LastPass, STEP)?);
         segments.push(cx.device(RECEIVER)?.call(PassSegments, STEP)?);
         journals.push(dc_journal(cx)?);
+        ops.push(cx.device(RECEIVER)?.call(service::PassOps, STEP)?);
+        let mut steps = Vec::new();
+        for segment in 0..u8::try_from(service::PASS_SEGMENTS).unwrap_or(u8::MAX) {
+            steps.push(
+                cx.device(RECEIVER)?
+                    .call(service::PassWaits { segment }, STEP)?,
+            );
+        }
+        waits.push(steps);
         downs.push(cx.device(RECEIVER)?.call(
             service::TakeDown {
                 kind: service::TakeDownKind::FromOpen,
@@ -762,6 +773,8 @@ fn r6_alone(cx: &mut Cx<'_>) -> Result<(), Failure> {
     keep(cx, RECEIVER, "r6-alone-segments", &segments);
     keep(cx, RECEIVER, "r6-alone-dc", &journals);
     keep(cx, RECEIVER, "r6-alone-downs", &downs);
+    keep(cx, RECEIVER, "r6-alone-ops", &ops);
+    keep(cx, RECEIVER, "r6-alone-waits", &waits);
     Ok(())
 }
 

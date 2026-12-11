@@ -568,10 +568,12 @@ fn publish<D: PhyShortDelay, K: SettleCounter + WaitTally + ?Sized, R: SharedPhy
         let table = generated_table(bank);
         let mut entry = PhyRxGainEntry::FIRST;
         loop {
-            gain_memory::program_gain_memory_entry(
-                registers,
-                phy_generated_rx_gain_memory_entry(tables, memory, bank, table, entry),
-            );
+            crate::executor::wait::timed(counter, crate::executor::wait::Op::GainMemory, || {
+                gain_memory::program_gain_memory_entry(
+                    registers,
+                    phy_generated_rx_gain_memory_entry(tables, memory, bank, table, entry),
+                );
+            });
             match entry.next() {
                 Some(next) if entry.to_u8() != table.last_index => entry = next,
                 _ => break,

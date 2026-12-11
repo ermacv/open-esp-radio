@@ -107,66 +107,78 @@ pub(crate) fn convert<D: PhyShortDelay, K: SettleCounter + WaitTally + ?Sized, W
     record: &mut PhyRecord,
     site: WaitSite,
 ) -> Result<u16, PhyFault> {
-    use oer_chips_esp32s31_hal::radio::phy::power_detector;
-    const {
-        if (D::MAX_MICROS as u64) < TRIGGER_SETTLE_MICROS {
-            panic!("the backend completes a conversion's settles");
-        }
-    }
-    crate::hardware::arm_phy_power_detector_tone(registers);
-    D::settle(counter, crate::executor::wait::SETTLE_ONE_MICRO);
-    power_detector::trigger_sar(registers);
-    D::settle(counter, crate::executor::wait::SETTLE_TWO_MICROS);
-    let started = if K::COUNTS || W::WATCHES {
-        counter.sample()
-    } else {
-        0
-    };
-    let (kind, reads, ready) = match poll {
-        ReadyPoll::Tone => {
-            let mut reads = 0_u16;
-            let mut ready = false;
-            for sample in 1..=READY_SAMPLES {
-                reads = sample;
-                if power_detector::sample_ready(registers) {
-                    ready = true;
-                    break;
-                }
-                if sample < READY_SAMPLES {
-                    D::settle(counter, READY_HOLD);
+    crate::executor::wait::timed(
+        counter,
+        crate::executor::wait::Op::Sar,
+        || -> Result<u16, PhyFault> {
+            use oer_chips_esp32s31_hal::radio::phy::power_detector;
+            const {
+                if (D::MAX_MICROS as u64) < TRIGGER_SETTLE_MICROS {
+                    panic!("the backend completes a conversion's settles");
                 }
             }
-            (Polled::ToneSarReady, reads, ready)
-        }
-        ReadyPoll::Reference => {
-            let mut reads = 0_u16;
-            let ready = crate::executor::wait::poll::settled(counter, || {
-                reads = reads.saturating_add(1);
-                power_detector::sample_ready(registers).then_some(())
-            })
-            .is_ok();
-            (Polled::PwdetReady, reads, ready)
-        }
-    };
-    if W::WATCHES {
-        watch.conversion(Readiness {
-            elapsed_micros: crate::executor::wait::poll::micros_of(
+            crate::hardware::arm_phy_power_detector_tone(registers);
+            D::settle(counter, crate::executor::wait::SETTLE_ONE_MICRO);
+            power_detector::trigger_sar(registers);
+            D::settle(counter, crate::executor::wait::SETTLE_TWO_MICROS);
+            let started = if K::COUNTS || W::WATCHES {
+                counter.sample()
+            } else {
+                0
+            };
+            let (kind, reads, ready) = match poll {
+                ReadyPoll::Tone => {
+                    let mut reads = 0_u16;
+                    let mut ready = false;
+                    for sample in 1..=READY_SAMPLES {
+                        reads = sample;
+                        if power_detector::sample_ready(registers) {
+                            ready = true;
+                            break;
+                        }
+                        if sample < READY_SAMPLES {
+                            D::settle(counter, READY_HOLD);
+                        }
+                    }
+                    (Polled::ToneSarReady, reads, ready)
+                }
+                ReadyPoll::Reference => {
+                    let mut reads = 0_u16;
+                    let ready = crate::executor::wait::poll::settled(counter, || {
+                        reads = reads.saturating_add(1);
+                        power_detector::sample_ready(registers).then_some(())
+                    })
+                    .is_ok();
+                    (Polled::PwdetReady, reads, ready)
+                }
+            };
+            if W::WATCHES {
+                watch.conversion(Readiness {
+                    elapsed_micros: crate::executor::wait::poll::micros_of(
+                        counter,
+                        counter.sample().wrapping_sub(started),
+                    ),
+                    observations: reads,
+                    ready,
+                });
+            }
+            crate::executor::wait::poll::poll_ended(
                 counter,
-                counter.sample().wrapping_sub(started),
-            ),
-            observations: reads,
-            ready,
-        });
-    }
-    crate::executor::wait::poll::poll_ended(counter, kind, started, u32::from(reads), ready);
-    if !ready {
-        record.exhausted(site, Transaction::SarReady);
-        return Err(PhyFault::SarReady);
-    }
-    if arm == ToneArm::Cleared {
-        crate::hardware::clear_phy_power_detector_tone_arm(registers);
-    }
-    Ok(power_detector::sample_sar(registers))
+                kind,
+                started,
+                u32::from(reads),
+                ready,
+            );
+            if !ready {
+                record.exhausted(site, Transaction::SarReady);
+                return Err(PhyFault::SarReady);
+            }
+            if arm == ToneArm::Cleared {
+                crate::hardware::clear_phy_power_detector_tone_arm(registers);
+            }
+            Ok(power_detector::sample_sar(registers))
+        },
+    )
 }
 
 /// `samples` conversions ([`convert`] by `poll`) and their average,

@@ -106,15 +106,21 @@ pub(crate) fn force<K: SettleCounter + WaitTally + ?Sized>(
     record: &mut PhyRecord,
     site: WaitSite,
 ) -> Result<(), PhyFault> {
-    oer_chips_esp32s31_hal::radio::phy::pbus::force_test(
-        registers,
-        command,
-        observed(counter, Polled::PbusForceTest),
+    crate::executor::wait::timed(
+        counter,
+        crate::executor::wait::Op::Force,
+        || -> Result<(), PhyFault> {
+            oer_chips_esp32s31_hal::radio::phy::pbus::force_test(
+                registers,
+                command,
+                observed(counter, Polled::PbusForceTest),
+            )
+            .map_err(|fault| {
+                record.exhausted(site, Transaction::Pbus(fault.command));
+                PhyFault::Pbus
+            })
+        },
     )
-    .map_err(|fault| {
-        record.exhausted(site, Transaction::Pbus(fault.command));
-        PhyFault::Pbus
-    })
 }
 
 /// A parent's force test, as the parent names it: its command, and its two

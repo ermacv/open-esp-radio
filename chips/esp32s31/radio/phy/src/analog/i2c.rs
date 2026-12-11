@@ -138,12 +138,21 @@ pub(crate) fn write_field<
     record: &mut crate::record::PhyRecord,
     site: crate::record::WaitSite,
 ) -> Result<(), crate::fault::PhyFault> {
-    oer_chips_esp32s31_hal::peripherals::analog_bus::write_field(
-        oer_chips_esp32s31_hal::radio::phy::registers::analog_master(registers),
-        value,
-        crate::executor::wait::poll::observed(counter, crate::executor::wait::Polled::BusCommand),
+    crate::executor::wait::timed(
+        counter,
+        crate::executor::wait::Op::Bus,
+        || -> Result<(), crate::fault::PhyFault> {
+            oer_chips_esp32s31_hal::peripherals::analog_bus::write_field(
+                oer_chips_esp32s31_hal::radio::phy::registers::analog_master(registers),
+                value,
+                crate::executor::wait::poll::observed(
+                    counter,
+                    crate::executor::wait::Polled::BusCommand,
+                ),
+            )
+            .map_err(|fault| bus_fault(record, site, fault.address))
+        },
     )
-    .map_err(|fault| bus_fault(record, site, fault.address))
 }
 
 /// A byte the PHY reads or writes on the analog bus, routed (`routed_byte!`).
@@ -177,12 +186,21 @@ pub(crate) fn read_byte<
     record: &mut crate::record::PhyRecord,
     site: crate::record::WaitSite,
 ) -> Result<u8, crate::fault::PhyFault> {
-    oer_chips_esp32s31_hal::peripherals::analog_bus::read_byte(
-        oer_chips_esp32s31_hal::radio::phy::registers::analog_master(registers),
-        byte,
-        crate::executor::wait::poll::observed(counter, crate::executor::wait::Polled::BusCommand),
+    crate::executor::wait::timed(
+        counter,
+        crate::executor::wait::Op::Bus,
+        || -> Result<u8, crate::fault::PhyFault> {
+            oer_chips_esp32s31_hal::peripherals::analog_bus::read_byte(
+                oer_chips_esp32s31_hal::radio::phy::registers::analog_master(registers),
+                byte,
+                crate::executor::wait::poll::observed(
+                    counter,
+                    crate::executor::wait::Polled::BusCommand,
+                ),
+            )
+            .map_err(|fault| bus_fault(record, site, fault.address))
+        },
     )
-    .map_err(|fault| bus_fault(record, site, fault.address))
 }
 
 /// `phy_chip_i2c_writeReg`: the bus's byte write, one transaction, each of its
@@ -201,13 +219,22 @@ pub(crate) fn write_byte<
     record: &mut crate::record::PhyRecord,
     site: crate::record::WaitSite,
 ) -> Result<(), crate::fault::PhyFault> {
-    oer_chips_esp32s31_hal::peripherals::analog_bus::write_byte(
-        oer_chips_esp32s31_hal::radio::phy::registers::analog_master(registers),
-        byte,
-        value,
-        crate::executor::wait::poll::observed(counter, crate::executor::wait::Polled::BusCommand),
+    crate::executor::wait::timed(
+        counter,
+        crate::executor::wait::Op::Bus,
+        || -> Result<(), crate::fault::PhyFault> {
+            oer_chips_esp32s31_hal::peripherals::analog_bus::write_byte(
+                oer_chips_esp32s31_hal::radio::phy::registers::analog_master(registers),
+                byte,
+                value,
+                crate::executor::wait::poll::observed(
+                    counter,
+                    crate::executor::wait::Polled::BusCommand,
+                ),
+            )
+            .map_err(|fault| bus_fault(record, site, fault.address))
+        },
     )
-    .map_err(|fault| bus_fault(record, site, fault.address))
 }
 
 /// `phy_i2c_readReg_Mask`: the bus's field read, one transaction, each of its
@@ -225,12 +252,21 @@ pub(crate) fn read_field<
     record: &mut crate::record::PhyRecord,
     site: crate::record::WaitSite,
 ) -> Result<u8, crate::fault::PhyFault> {
-    oer_chips_esp32s31_hal::peripherals::analog_bus::read_field(
-        oer_chips_esp32s31_hal::radio::phy::registers::analog_master(registers),
-        field,
-        crate::executor::wait::poll::observed(counter, crate::executor::wait::Polled::BusCommand),
+    crate::executor::wait::timed(
+        counter,
+        crate::executor::wait::Op::Bus,
+        || -> Result<u8, crate::fault::PhyFault> {
+            oer_chips_esp32s31_hal::peripherals::analog_bus::read_field(
+                oer_chips_esp32s31_hal::radio::phy::registers::analog_master(registers),
+                field,
+                crate::executor::wait::poll::observed(
+                    counter,
+                    crate::executor::wait::Polled::BusCommand,
+                ),
+            )
+            .map_err(|fault| bus_fault(record, site, fault.address))
+        },
     )
-    .map_err(|fault| bus_fault(record, site, fault.address))
 }
 
 /// Five explicit parameter bytes consumed by ROM `phy_filter_dcap_set`.

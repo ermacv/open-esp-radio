@@ -272,21 +272,27 @@ pub(crate) fn dc_iq<D: PhyShortDelay, K: SettleCounter + WaitTally + ?Sized>(
     record: &mut PhyRecord,
     site: WaitSite,
 ) -> Result<PhyDcIqEstimateOutcome, PhyFault> {
-    enable::<D, K>(counter, registers, request.control);
-    let readiness = await_ready::<D, K>(counter, registers);
-    let accumulators = readiness.ready.then(|| read_accumulators_target(registers));
-    disable::<D, K>(counter, registers);
-    match accumulators {
-        Some(accumulators) => Ok(PhyDcIqEstimateOutcome {
-            request,
-            estimate: calculate_dc_iq_estimate(request, accumulators),
-            readiness_activity_edges: readiness.activity_edges,
-        }),
-        None => {
-            record.exhausted(site, Transaction::EstimatorReady);
-            Err(PhyFault::EstimatorReady)
-        }
-    }
+    crate::executor::wait::timed(
+        counter,
+        crate::executor::wait::Op::Estimate,
+        || -> Result<PhyDcIqEstimateOutcome, PhyFault> {
+            enable::<D, K>(counter, registers, request.control);
+            let readiness = await_ready::<D, K>(counter, registers);
+            let accumulators = readiness.ready.then(|| read_accumulators_target(registers));
+            disable::<D, K>(counter, registers);
+            match accumulators {
+                Some(accumulators) => Ok(PhyDcIqEstimateOutcome {
+                    request,
+                    estimate: calculate_dc_iq_estimate(request, accumulators),
+                    readiness_activity_edges: readiness.activity_edges,
+                }),
+                None => {
+                    record.exhausted(site, Transaction::EstimatorReady);
+                    Err(PhyFault::EstimatorReady)
+                }
+            }
+        },
+    )
 }
 
 /// Exact stateless translation of rev0 ROM `phy_linear_to_db`.
