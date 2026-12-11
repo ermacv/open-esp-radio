@@ -382,8 +382,8 @@ pub(super) fn analyze(
             Ok(Requested {
                 name: image
                     .names
-                    .get(&address)
-                    .cloned()
+                    .label(address)
+                    .map(str::to_owned)
                     .unwrap_or_else(|| format!("{address:#x}")),
                 symbols: function.names.clone(),
                 size: u64::from(size),

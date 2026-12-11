@@ -89,7 +89,7 @@ fn executable_at(text_address: u32, code: &[Code], data: &[(&str, u32, u32)]) ->
 
 /// [`executable_at`] where each `(alias, function)` adds the global function
 /// symbol `alias` at `function`'s address and size: two names, one body.
-fn executable_with_aliases(
+pub(crate) fn executable_with_aliases(
     text_address: u32,
     code: &[Code],
     data: &[(&str, u32, u32)],
@@ -1490,7 +1490,7 @@ minimum_free_bytes = 16
             &[("aaa_shared_body", starter_name)],
         ));
         let address = image.symbol(starter_name).unwrap();
-        assert_eq!(image.names[&address], "aaa_shared_body");
+        assert_eq!(image.names.label(address), Some("aaa_shared_body"));
         let error = cores::audit_runtime(&image, &policy, &chip())
             .unwrap_err()
             .to_string();

@@ -153,6 +153,63 @@ pub fn audit_bootstrap_stack(
     audit.check().map(Some)
 }
 
+/// Every name of each function's address, demangled, in the ELF's order: a
+/// decision about a function reads all of them, for two names may be one
+/// body (an alias); a report labels it by the first.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct Names(BTreeMap<u32, Vec<String>>);
+
+impl Names {
+    /// Add `name` to the names of `address`.
+    pub fn add(&mut self, address: u32, name: String) {
+        self.0.entry(address).or_default().push(name);
+    }
+
+    /// The label of `address` in a report: its first name.
+    pub fn label(&self, address: u32) -> Option<&str> {
+        self.0
+            .get(&address)
+            .and_then(|names| names.first())
+            .map(String::as_str)
+    }
+
+    /// Whether any name of `address` is one `is`.
+    pub fn any(&self, address: u32, is: impl Fn(&str) -> bool) -> bool {
+        self.0
+            .get(&address)
+            .is_some_and(|names| names.iter().any(|name| is(name)))
+    }
+
+    /// Every address with a name that is one `is`.
+    pub fn addresses<'a>(
+        &'a self,
+        is: impl Fn(&str) -> bool + 'a,
+    ) -> impl Iterator<Item = u32> + 'a {
+        self.0
+            .iter()
+            .filter(move |(_, names)| names.iter().any(|name| is(name)))
+            .map(|(&address, _)| address)
+    }
+
+    /// Each address's label, for a report.
+    pub fn labels(&self) -> BTreeMap<u32, String> {
+        self.0
+            .iter()
+            .filter_map(|(&address, names)| Some((address, names.first()?.clone())))
+            .collect()
+    }
+}
+
+impl FromIterator<(u32, String)> for Names {
+    fn from_iter<I: IntoIterator<Item = (u32, String)>>(names: I) -> Self {
+        let mut all = Self::default();
+        for (address, name) in names {
+            all.add(address, name);
+        }
+        all
+    }
+}
+
 /// One image's analysis with its pinned ROM, and the facts outside the
 /// machine code every stack bound resolves indirect sites with.
 pub struct Image {
@@ -163,8 +220,8 @@ pub struct Image {
     pub functions: Vec<Function>,
     /// The compiler's frame record of each function (`.stack_sizes`).
     pub stack_sizes: BTreeMap<u32, u64>,
-    /// The image's function names, demangled, by address.
-    pub names: BTreeMap<u32, String>,
+    /// Every name of each function's address, demangled.
+    pub names: Names,
     pub dwarf: Dwarf,
     pub resolutions: Resolutions,
     /// The functions of the image's one waker vtable, the executor's
@@ -425,12 +482,12 @@ impl Image {
             &mut control,
         )?;
         let mut functions = Vec::new();
-        let mut names = BTreeMap::new();
+        let mut names = Names::default();
         for function in facts.functions() {
             control.checkpoint(1)?;
             functions.push(function.clone());
-            if let Some(name) = function.names.first() {
-                names.insert(function.address, oer_tools_analysis_elf::demangle(name));
+            for name in &function.names {
+                names.add(function.address, oer_tools_analysis_elf::demangle(name));
             }
         }
         // The typed locations the resolutions can ask for, which only the
@@ -526,11 +583,7 @@ impl Image {
 
     /// The image's functions whose demangled name is `path`.
     pub fn address_of(&self, path: &str) -> Vec<u32> {
-        self.names
-            .iter()
-            .filter(|(_, name)| name.as_str() == path)
-            .map(|(&address, _)| address)
-            .collect()
+        self.names.addresses(|name| name == path).collect()
     }
 
     /// The name of the function (of the image or a companion) that holds
@@ -562,8 +615,8 @@ impl Image {
         }
         let name = self
             .names
-            .get(&start)
-            .cloned()
+            .label(start)
+            .map(str::to_owned)
             .unwrap_or_else(|| oer_tools_analysis_elf::demangle(&facts.function.label()));
         Some((name, address - start))
     }

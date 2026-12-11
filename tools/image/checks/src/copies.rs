@@ -77,8 +77,8 @@ pub struct Site {
 
 /// The copy sites in every function of `analysis` that is not itself a
 /// copy entry.
-pub fn sites(analysis: &Analysis, names: &BTreeMap<u32, String>) -> Vec<Site> {
-    let entry = |address: u32| names.get(&address).is_some_and(|name| copy_entry(name));
+pub fn sites(analysis: &Analysis, names: &crate::stack::Names) -> Vec<Site> {
+    let entry = |address: u32| names.any(address, copy_entry);
     let mut sites = Vec::new();
     for (&caller, facts) in &analysis.functions {
         if entry(caller) {
@@ -201,13 +201,13 @@ impl Totals {
 /// analysed.
 pub fn render(
     sites: &[Site],
-    names: &BTreeMap<u32, String>,
+    names: &crate::stack::Names,
     locate: &impl Locate,
     root: &Path,
     roots: Option<&[Root]>,
 ) -> String {
     let name = |address: u32| {
-        names.get(&address).map_or_else(
+        names.label(address).map_or_else(
             || format!("{address:#010x}"),
             |name| strip_hash(name).to_owned(),
         )
@@ -372,7 +372,7 @@ pub fn copies(
 ) -> Result<Copies> {
     let elf = oer_tools_analysis_elf::Executable::read(&image.elf)?;
     let code = |address: u32| Code {
-        name: image.names.get(&address).map_or_else(
+        name: image.names.label(address).map_or_else(
             || format!("{address:#010x}"),
             |name| strip_hash(name).to_owned(),
         ),

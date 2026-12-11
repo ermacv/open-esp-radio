@@ -102,7 +102,7 @@ impl CodePlacement {
     pub(super) fn handler_code(
         &self,
         analysis: &Analysis,
-        names: &BTreeMap<u32, String>,
+        names: &crate::stack::Names,
         memory: &Memory,
     ) -> super::HandlerCode {
         let reached = self

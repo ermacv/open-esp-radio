@@ -153,8 +153,8 @@ pub fn report(image: &Image) -> Result<String> {
         };
         let name = image
             .names
-            .get(&function.address)
-            .cloned()
+            .label(function.address)
+            .map(str::to_owned)
             .unwrap_or_else(|| format!("{:#010x}", function.address));
         rows.extend(
             scan(function.address, code, set)
