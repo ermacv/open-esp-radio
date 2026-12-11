@@ -27,9 +27,9 @@ use std::{
 
 use oer_hil_services_radio_pair::{
     self as service, BringUp, BroughtUp, Counters, Expect, Expecting, HandOver, HandedOver,
-    LastPass, PhyRecord, ReceiveCounters, ReceiverRequest, Record, RegistrationWaits, Round,
-    SenderRequest, Sent, SnapshotCold, SnapshotPage, SnapshotUp, Stall, Stood, Stop, Stopped,
-    Target, Targeted, Turn, TurnKind, Turned, TurnedRf, Window, Windowed,
+    LastPass, PassThreshold, PhyRecord, ReceiveCounters, ReceiverRequest, Record,
+    RegistrationWaits, Round, SenderRequest, Sent, SnapshotCold, SnapshotPage, SnapshotUp, Stall,
+    Stood, Stop, Stopped, Target, Targeted, Turn, TurnKind, Turned, TurnedRf, Window, Windowed,
 };
 use oer_protocols_hil_protocol::Service as _;
 use oer_tools_hil_harness::{Case, Cx, Failure, Role, Scenario, check};
@@ -168,11 +168,12 @@ const COUNTED_ROUND_MICROS: u32 = 7_000;
 /// `evidence/477`: 453 ms a turn for 400 ms of windows).
 const TURN_OVERHEAD_MS: u32 = 60;
 /// The receiver's schedule after the rounds' post, in milliseconds: R1 and
-/// R2's window, R3's stall and window, and R4 to R7's turns.
+/// R2's window, R3's stall and window, and R4 to R7's turns, R6V's among
+/// them.
 const RECEIVER_SCHEDULE_MS: u32 = WINDOW_MS
     + STALL_MS
     + EXIT_MS
-    + (TURNS + TURNS + TRACKED_TURNS + POWER_TURNS) * (2 * TURN_MS + TURN_OVERHEAD_MS);
+    + (TURNS + TURNS + 2 * TRACKED_TURNS + POWER_TURNS) * (2 * TURN_MS + TURN_OVERHEAD_MS);
 
 /// The receiver's windows (`tasks/277`, `281`).
 const WINDOW_MS: u32 = 2_000;
@@ -181,7 +182,8 @@ const STALL_MS: u32 = 100;
 const DRAIN_MS: u32 = 100;
 const EXIT_MS: u32 = 1_000;
 const TURNS: u32 = 50;
-/// R6's turns: each runs a tracking pass with both branches due.
+/// R6's turns, each a tracking pass with both branches due, and R6V's, each
+/// at the vendor's threshold.
 const TRACKED_TURNS: u32 = 10;
 const TURN_MS: u32 = 200;
 /// The pass thresholds of `tasks/277` and `281`.
@@ -627,9 +629,16 @@ fn turns(
                         (TurnKind::Restart, TurnedRf::Kept)
                         | (TurnKind::CloseAndWake, TurnedRf::ClosedAndWoken { .. })
                         | (TurnKind::PowerTurn, TurnedRf::PowerTurned { .. }) => true,
-                        (TurnKind::CloseWakeAndTrack, TurnedRf::Tracked { conversions, .. }) => {
-                            conversions.ready > 0 && conversions.not_ready == 0
-                        }
+                        (
+                            TurnKind::CloseWakeAndTrack(PassThreshold::Zero),
+                            TurnedRf::Tracked { conversions, .. },
+                        ) => conversions.ready > 0 && conversions.not_ready == 0,
+                        // The light pass runs the power detector only if its
+                        // transmit branch became due.
+                        (
+                            TurnKind::CloseWakeAndTrack(PassThreshold::Vendor),
+                            TurnedRf::Tracked { conversions, .. },
+                        ) => conversions.not_ready == 0,
                         _ => false,
                     }
             }
@@ -772,9 +781,19 @@ fn case_c(cx: &mut Cx<'_>) -> Result<(), Failure> {
         cx,
         &mut timeline,
         &mut failed,
-        TurnKind::CloseWakeAndTrack,
+        TurnKind::CloseWakeAndTrack(PassThreshold::Zero),
         TRACKED_TURNS,
         "r6",
+    )?;
+    // R6V: R6's turns at the vendor's threshold, the references R6 left
+    // fresh: the light pass.
+    turns(
+        cx,
+        &mut timeline,
+        &mut failed,
+        TurnKind::CloseWakeAndTrack(PassThreshold::Vendor),
+        TRACKED_TURNS,
+        "r6v",
     )?;
     // R7: turns of power with RF woken, then the words of the points.
     turns(
